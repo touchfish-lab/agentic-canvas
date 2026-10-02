@@ -1,0 +1,34 @@
+# M0 · 项目奠基:脚手架、CI 与接口冻结
+
+## Why
+
+三人小组按三条子系统线并行开发(成员 A 画布引擎与协同通道、成员 B Agent Runtime 与检索、成员 C 工具协议与安全机制),B、C 都依赖 A 的 store 接口,B 依赖 C 的工具协议。接口不先冻结,并行开发就会在联调阶段集中返工;仓库脚手架与 CI 不先就位,代码规范与测试门禁就无法执行。本 change 是全项目第一个变更,为 M1~M4 的所有后续变更提供前提。
+
+## What Changes
+
+- 初始化仓库脚手架:React + Vite + TypeScript + Zustand,统一 tsconfig、ESLint、Prettier 配置与目录结构(`src/shared`、`src/canvas`、`src/agent`、`src/tools`、`src/server`、`src/app`)。
+- 建立 CI 流水线:GitHub Actions 执行 lint 与 vitest,作为所有 PR 的合并门禁。
+- 定案并落成三份接口约定文件:画布数据模型与 store API(成员 A 主笔)、工具协议 schema(成员 C 主笔)、Agent Runtime 接口(成员 B 主笔)。
+- 定案 11 项跨线接口决策(接口事务语义、ID 分配与临时引用、provider 无关 schema、持久化归属、affectedIds 反查、归因事务流格式、冲突策略、撤销语义、服务器职责边界、降级开关等),写入 specs 与 design。
+- 搭建 OpenSpec 流程:后续 M1~M4 的开发变更一律通过 `propose → apply → archive` 循环推进。
+
+## Capabilities
+
+### New Capabilities
+
+- `project-scaffold`:仓库脚手架、代码规范与 CI 门禁。覆盖目录结构约定、lint/test 规则、PR 必须通过 CI 才能合并的流程要求。
+- `canvas-data-model`:画布数据模型与序列化。覆盖三类元素(文本、图形、连线)的字段结构、connector 的元素 ID 引用表示、`CanvasDocument` 与 `schemaVersion` 的序列化格式。
+- `canvas-store`:画布 store 与归因事务流。覆盖事务写入 API(batch 形态、`origin`/`actorId`/`episode` 必填)、唯一写入路径约束、结构不变量检查、撤销语义(逆向 patch、按 episode 分组、撤销即广播事务)、元素级 last-write-wins 冲突策略、快照读取与事件订阅、highlight/focus 瞬态状态。
+- `tool-calling-protocol`:工具调用协议与执行。覆盖 provider 无关的工具描述 schema(名称、入参 JSON Schema、结果与错误结构)、Tool Registry 注册与 dry-run、执行层真实 ID 分配与临时引用映射、入参校验规则(非法坐标、空文本、重复 ID、悬挂引用)、diff 与操作日志从归因事务流产出。
+- `agent-runtime`:Agent Runtime 接口。覆盖统一 Runtime 接口(发起对话、接收事件流)、Mock Agent 与真实供应商实现的可替换性、provider 原生 function calling 的使用约束、纯文本回复流式与工具调用回合非流式的行为约定。
+
+### Modified Capabilities
+
+(无——本 change 是项目首个变更,不存在已有能力的规格修改。)
+
+## Impact
+
+- 新增仓库级初始代码结构与配置文件,影响整个 `src/` 布局与构建配置。
+- 三份接口约定文件与 11 项决策是 M1~M4 全部实现工作的输入;接口进入 main 后,`shared/` 目录的改动需要三人同意(小 PR + 群里说明)。
+- 引入依赖:React、Vite、TypeScript、Zustand、vitest、ESLint、Prettier;协同时代的 WebSocket 服务器(Node + ws)在本 change 只预留 `src/server` 目录,实现属于后续变更。
+- 无破坏性变更(绿地项目);Mock Agent 在本 change 只定义接口,实现属于 M1。
