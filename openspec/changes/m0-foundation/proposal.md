@@ -8,8 +8,9 @@
 
 - 初始化仓库脚手架:React + Vite + TypeScript + Zustand,仓库采用单包形态(前端与 server 共用 `package.json`,server 使用独立 tsconfig),统一 tsconfig、ESLint、Prettier 配置与目录结构(`src/shared`、`src/canvas`、`src/agent`、`src/tools`、`src/server`、`src/app`)。
 - 建立 CI 流水线:GitHub Actions 执行 lint 与 vitest,作为所有 PR 的合并门禁。
+- 定案模型调用位置:Runtime 实现运行在 server 进程,前端经本地 server 访问模型,key 只存在于 server 端环境变量(D7)。
 - 定案并落成三份接口约定文件:画布数据模型与 store API(成员 A 主笔)、工具协议 schema(成员 C 主笔)、Agent Runtime 接口(成员 B 主笔)。
-- 定案 11 项跨线接口决策(画布数据模型与连线表示、接口事务语义、ID 分配与临时引用、provider 无关 schema、执行记录持久化归属、affectedIds 反查、归因事务流格式、冲突策略、撤销语义、服务器职责边界、降级开关):D7~D15 写入 specs 与 design,D16/D17(服务器职责边界、降级开关)写入 design,其 spec requirement 在 M2 协同变更提出时补充。
+- 定案 11 项跨线接口决策(画布数据模型与连线表示、接口事务语义、ID 分配与临时引用、provider 无关 schema、执行记录持久化归属、affectedIds 反查、归因事务流格式、冲突策略、撤销语义、服务器职责边界、降级开关):D8~D16 写入 specs 与 design,D17/D18(服务器职责边界、降级开关)写入 design,其 spec requirement 在 M2 协同变更提出时补充。
 - 搭建 OpenSpec 流程:后续 M1~M4 的开发变更一律通过 `propose → apply → archive` 循环推进。
 
 ## Capabilities
@@ -30,5 +31,5 @@
 
 - 新增仓库级初始代码结构与配置文件,影响整个 `src/` 布局与构建配置。
 - 三份接口约定文件与 11 项决策是 M1~M4 全部实现工作的输入;接口进入 main 后,`shared/` 目录的改动需要三人同意(小 PR + 群里说明)。
-- 引入依赖:React、Vite、TypeScript、Zustand、vitest、ESLint、Prettier;协同时代的 WebSocket 服务器(Node + ws)在本 change 只预留 `src/server` 目录与 server 独立 tsconfig,实现属于后续变更。
+- 引入依赖:React、Vite、TypeScript、Zustand、vitest、ESLint、Prettier;Node 服务器(协同中继 + 模型调用代理)在本 change 只预留 `src/server` 目录与 server 独立 tsconfig,实现属于后续变更。
 - 无破坏性变更(绿地项目);Mock Agent 在本 change 只定义接口,实现属于 M1。

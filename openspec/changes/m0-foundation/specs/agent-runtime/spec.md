@@ -3,14 +3,18 @@
 ## ADDED Requirements
 
 ### Requirement: 统一 Runtime 接口
-Agent Runtime 的接口定义必须(MUST)位于 `src/shared/`:包含发起对话、接收事件流(文本增量、工具调用、工具结果、错误)的统一签名。对话面板与工具执行层必须(MUST)只依赖该接口,禁止依赖任何具体供应商实现。
+Agent Runtime 的接口定义必须(MUST)位于 `src/shared/`:包含发起对话、接收事件流(文本增量、工具调用、工具结果、错误)的统一签名。对话面板与工具执行层必须(MUST)只依赖该接口,禁止依赖任何具体供应商实现。Runtime 必须(MUST)在用户指令发起时生成新的 `episode` ID 并传入工具执行上下文,同一用户指令下的全部工具执行共享同一 `episode`;`episode` 由工具执行层只引用不生成(见 design D14)。
 
 #### Scenario: 调用方与实现解耦
 - **WHEN** 对话面板发起一轮用户指令
 - **THEN** 面板通过 shared 接口接收事件流,对当前注入的是哪一个 Runtime 实现无感知
 
+#### Scenario: episode 生成与共享
+- **WHEN** 一条用户指令依次触发多次工具调用,随后用户发起下一条指令
+- **THEN** 第一条指令的全部工具执行共享同一 `episode`,第二条指令的工具执行使用新的 `episode`
+
 ### Requirement: 可替换实现
-Runtime 接口必须(MUST)至少有三个实现:Mock Agent、OpenAI 兼容实现、Anthropic 实现,由组装层注入选择。同一套脚本化测试场景必须(MUST)在 Mock 实现与真实供应商实现上都能通过,以验证可替换性成立。
+Runtime 接口必须(MUST)至少有三个实现:Mock Agent、OpenAI 兼容实现、Anthropic 实现,由组装层注入选择。同一套脚本化测试场景必须(MUST)在 Mock 实现与真实供应商实现上都能通过,以验证可替换性成立;CI 中该验证仅以 Mock 实现执行,真实供应商实现的一致性在里程碑联调与发布前人工验证(可录制回放),不进入 CI 门禁。
 
 #### Scenario: 切换实现
 - **WHEN** 组装层将注入的 Runtime 从 Mock 切换为任一真实供应商实现

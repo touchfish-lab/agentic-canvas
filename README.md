@@ -4,7 +4,7 @@
 
 ## 开发流程
 
-本仓库采用 OpenSpec 规格驱动开发流程(CLI:`@fission-ai/openspec`,安装:`npm install -g @fission-ai/openspec@latest`)。开发变更一律通过三步循环推进:
+本仓库采用 OpenSpec 规格驱动开发流程(CLI:`@fission-ai/openspec`,安装:`npm install -g @fission-ai/openspec@1.14.0`,本仓库固定该版本;升级后运行 `openspec update` 重新生成 AI 指引)。开发变更一律通过三步循环推进:
 
 ```
 /opsx:propose -> 创建 change 与四件工件(proposal / specs / design / tasks)
