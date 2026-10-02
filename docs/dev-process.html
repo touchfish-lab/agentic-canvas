@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>软件研发全流程：从需求到上线</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: #f6f8fb;
+    color: #0f172a;
+    line-height: 1.75;
+  }
+  .container { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
+
+  /* ---------- Hero ---------- */
+  .hero {
+    background: linear-gradient(135deg, #1e293b 0%, #334155 55%, #3b5b8c 100%);
+    color: #fff;
+    padding: 56px 0 48px;
+  }
+  .hero h1 { font-size: 32px; letter-spacing: .5px; margin-bottom: 10px; }
+  .hero p.sub { color: #cbd5e1; font-size: 15.5px; max-width: 760px; margin-bottom: 28px; }
+  .hero .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 18px; }
+  .hero .chip {
+    background: rgba(255,255,255,.12);
+    border: 1px solid rgba(255,255,255,.22);
+    border-radius: 999px;
+    padding: 6px 16px;
+    font-size: 14px;
+    font-weight: 600;
+    backdrop-filter: blur(4px);
+  }
+  .hero .chip .e { margin-right: 6px; }
+  .hero .chip-gaps { color: #94a3b8; font-weight: 700; }
+  .hero .note {
+    display: inline-block;
+    background: rgba(250, 204, 21, .14);
+    border: 1px solid rgba(250, 204, 21, .35);
+    color: #fde68a;
+    border-radius: 10px;
+    padding: 8px 16px;
+    font-size: 13.5px;
+  }
+
+  /* ---------- Section headers ---------- */
+  section.block { padding: 44px 0 8px; }
+  .sec-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  .sec-head h2 { font-size: 22px; }
+  .sec-head .kicker {
+    font-size: 12px; font-weight: 700; color: #2563eb;
+    background: #dbeafe; border-radius: 999px; padding: 3px 10px; letter-spacing: 1px;
+  }
+  .sec-desc { color: #64748b; font-size: 14px; margin-bottom: 20px; }
+
+  /* ---------- Flow diagram ---------- */
+  .flow-wrap { overflow-x: auto; padding-bottom: 8px; }
+  .flow-track {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    min-width: 980px;
+    padding-top: 66px;
+    padding-bottom: 86px;
+  }
+  .loop-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+  .node {
+    position: relative; z-index: 1;
+    flex: 1 1 0;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-top: 4px solid var(--c);
+    border-radius: 14px;
+    padding: 14px 12px 12px;
+    cursor: pointer;
+    transition: transform .18s ease, box-shadow .18s ease;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, .06);
+    display: flex; flex-direction: column;
+  }
+  .node:hover { transform: translateY(-4px); box-shadow: 0 10px 24px rgba(15,23,42,.12); }
+  .node:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+  .node-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .node .num {
+    width: 24px; height: 24px; border-radius: 50%;
+    background: var(--c); color: #fff;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 700;
+  }
+  .node .ico { font-size: 24px; }
+  .node-title { font-size: 15px; font-weight: 700; color: #0f172a; line-height: 1.35; }
+  .node-sub { font-size: 12px; color: #64748b; margin-top: 4px; line-height: 1.5; }
+  .connector {
+    flex: 0 0 54px;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    gap: 3px; position: relative; z-index: 1;
+  }
+  .c-label { font-size: 11.5px; color: #64748b; white-space: nowrap; font-weight: 600; }
+  .c-line { width: 100%; height: 2px; background: #94a3b8; position: relative; }
+  .c-line::after {
+    content: ''; position: absolute; right: -1px; top: -4px;
+    border-left: 8px solid #94a3b8;
+    border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+  }
+  .flow-hint { text-align: center; color: #94a3b8; font-size: 13px; margin-top: 2px; }
+  .flow-hint b { color: #475569; }
+
+  /* ---------- Stage detail cards ---------- */
+  .stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 20px; }
+  .stage {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-top: 4px solid var(--c);
+    border-radius: 16px;
+    padding: 22px 24px 20px;
+    box-shadow: 0 1px 3px rgba(15,23,42,.05);
+    scroll-margin-top: 24px;
+  }
+  .stage.flash { animation: flashRing 1s ease 2; }
+  @keyframes flashRing {
+    0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 45%, transparent); }
+    100% { box-shadow: 0 0 0 20px color-mix(in srgb, var(--c) 0%, transparent); }
+  }
+  .stage-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .stage-head .badge {
+    width: 38px; height: 38px; border-radius: 50%;
+    background: color-mix(in srgb, var(--c) 14%, white);
+    color: var(--c);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px; font-weight: 800; flex-shrink: 0;
+  }
+  .stage-head h3 { font-size: 17px; line-height: 1.3; }
+  .stage-head .role { display: block; font-size: 12px; color: #64748b; font-weight: 400; }
+  .steps { list-style: none; margin-bottom: 14px; }
+  .steps li {
+    position: relative; padding-left: 18px; margin-bottom: 7px;
+    font-size: 13.5px; color: #334155;
+  }
+  .steps li::before {
+    content: ''; position: absolute; left: 2px; top: 10px;
+    width: 6px; height: 6px; border-radius: 50%;
+    background: color-mix(in srgb, var(--c) 70%, white);
+  }
+  .steps li b { color: #0f172a; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .tags .tag-cap { font-size: 12px; color: #94a3b8; font-weight: 600; margin-right: 2px; }
+  .tags span.t {
+    font-size: 12px; padding: 3px 10px; border-radius: 999px;
+    background: color-mix(in srgb, var(--c) 10%, white);
+    color: color-mix(in srgb, var(--c) 70%, black);
+    border: 1px solid color-mix(in srgb, var(--c) 30%, white);
+  }
+  .tip {
+    margin-top: 14px;
+    background: #fffbeb; border: 1px solid #fde68a;
+    border-radius: 10px; padding: 10px 14px;
+    font-size: 13px; color: #92400e;
+  }
+  .tip b { color: #78350f; }
+
+  /* ---------- Waterfall vs Agile ---------- */
+  .vs { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 760px) { .vs { grid-template-columns: 1fr; } }
+  .vs-card {
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 16px;
+    padding: 24px; box-shadow: 0 1px 3px rgba(15,23,42,.05);
+  }
+  .vs-card h3 { font-size: 17px; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+  .vs-card .mode-tag {
+    font-size: 11.5px; font-weight: 700; border-radius: 999px; padding: 2px 10px;
+  }
+  .vs-card.waterfall h3 .mode-tag { background: #e0f2fe; color: #0369a1; }
+  .vs-card.agile h3 .mode-tag { background: #dcfce7; color: #15803d; }
+  .vs-card p.lead { font-size: 13.5px; color: #64748b; margin-bottom: 12px; }
+  .vs-card ul { list-style: none; }
+  .vs-card ul li {
+    position: relative; padding-left: 20px; margin-bottom: 8px; font-size: 13.5px; color: #334155;
+  }
+  .vs-card.waterfall ul li::before { content: '▪'; position: absolute; left: 2px; color: #0ea5e9; }
+  .vs-card.agile ul li::before { content: '▪'; position: absolute; left: 2px; color: #22c55e; }
+
+  /* ---------- Roles ---------- */
+  .roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .role {
+    display: flex; align-items: flex-start; gap: 12px;
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 14px;
+    padding: 14px 18px;
+  }
+  .role .r-ico {
+    width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
+    background: #eef2ff; display: flex; align-items: center; justify-content: center; font-size: 20px;
+  }
+  .role b { font-size: 14.5px; display: block; }
+  .role span { font-size: 13px; color: #64748b; }
+
+  /* ---------- Insight ---------- */
+  .insight {
+    background: linear-gradient(135deg, #1e293b, #312e81);
+    border-radius: 20px; color: #fff;
+    padding: 36px 40px; margin: 40px 0 12px;
+    display: flex; gap: 20px; align-items: flex-start;
+  }
+  .insight .bulb { font-size: 36px; line-height: 1; }
+  .insight h3 { font-size: 19px; margin-bottom: 8px; color: #fde68a; }
+  .insight p { color: #cbd5e1; font-size: 14.5px; max-width: 820px; }
+  .insight p b { color: #fff; }
+
+  footer { text-align: center; color: #94a3b8; font-size: 12.5px; padding: 28px 0 40px; }
+</style>
+</head>
+<body>
+
+<!-- ======================= HERO ======================= -->
+<header class="hero">
+  <div class="container">
+    <h1>软件研发全流程：从需求到上线</h1>
+    <p class="sub">标准版本是：<b>产品（提需求）→ 设计 → 开发 → 测试 → 产品（验收）→ 运维（上线）</b>。"产品"出现两次是合理的——第一次是"决定做什么"，第二次是"检查做得对不对"，中间被打回就会形成循环。</p>
+    <div class="chips">
+      <span class="chip"><span class="e">📋</span>产品</span><span class="chip-gaps">→</span>
+      <span class="chip"><span class="e">🎨</span>设计</span><span class="chip-gaps">→</span>
+      <span class="chip"><span class="e">💻</span>开发</span><span class="chip-gaps">→</span>
+      <span class="chip"><span class="e">🧪</span>测试</span><span class="chip-gaps">→</span>
+      <span class="chip"><span class="e">🔍</span>产品验收</span><span class="chip-gaps">→</span>
+      <span class="chip"><span class="e">🚀</span>运维上线</span>
+    </div>
+    <span class="note">⚠️ 这条流程本质是"环"而不是"线"：验收不通过会打回，上线后的反馈又会开启下一轮。</span>
+  </div>
+</header>
+
+<main class="container">
+
+  <!-- ======================= FLOW ======================= -->
+  <section class="block" id="flow">
+    <div class="sec-head"><span class="kicker">全景图</span><h2>一张图看懂整条链路</h2></div>
+    <p class="sec-desc">实线箭头是正常推进方向，虚线是两条循环：<span style="color:#e11d48;font-weight:600">红色"打回"循环</span>（验收不通过 → 回到开发）和 <span style="color:#6366f1;font-weight:600">蓝色"迭代"循环</span>（上线后的反馈 → 变成新需求）。<b>点击任意节点，可跳转到下方详细说明。</b></p>
+
+    <div class="flow-wrap">
+      <div class="flow-track" id="flowTrack">
+        <svg class="loop-svg" id="loopSvg" aria-hidden="true">
+          <defs>
+            <marker id="arrRose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="#e11d48"/>
+            </marker>
+            <marker id="arrIndigo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="#6366f1"/>
+            </marker>
+          </defs>
+          <path id="loopReject" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="8 6" marker-end="url(#arrRose)" opacity=".85">
+            <animate attributeName="stroke-dashoffset" from="0" to="-28" dur="1.2s" repeatCount="indefinite"/>
+          </path>
+          <text id="loopRejectLabel" font-size="12.5" font-weight="600" fill="#e11d48" text-anchor="middle">不通过 → 打回开发，修复后重新测试</text>
+          <path id="loopIterate" fill="none" stroke="#6366f1" stroke-width="2" stroke-dasharray="8 6" marker-end="url(#arrIndigo)" opacity=".85">
+            <animate attributeName="stroke-dashoffset" from="0" to="-28" dur="1.2s" repeatCount="indefinite"/>
+          </path>
+          <text id="loopIterateLabel" font-size="12.5" font-weight="600" fill="#6366f1" text-anchor="middle">产生新需求，进入下一轮迭代</text>
+        </svg>
+
+        <div class="node" style="--c:#3b82f6" data-t="s1" role="button" tabindex="0" aria-label="查看产品阶段详情">
+          <div class="node-top"><span class="num">①</span><span class="ico">📋</span></div>
+          <div class="node-title">产品 · 提需求</div>
+          <div class="node-sub">需求池 / PRD / 原型 / 需求评审会</div>
+        </div>
+        <div class="connector"><span class="c-label">评审通过</span><span class="c-line"></span></div>
+
+        <div class="node" style="--c:#8b5cf6" data-t="s2" role="button" tabindex="0" aria-label="查看设计阶段详情">
+          <div class="node-top"><span class="num">②</span><span class="ico">🎨</span></div>
+          <div class="node-title">设计</div>
+          <div class="node-sub">交互稿 / 视觉稿 / 可实现性确认</div>
+        </div>
+        <div class="connector"><span class="c-label">&nbsp;</span><span class="c-line"></span></div>
+
+        <div class="node" style="--c:#10b981" data-t="s3" role="button" tabindex="0" aria-label="查看开发阶段详情">
+          <div class="node-top"><span class="num">③</span><span class="ico">💻</span></div>
+          <div class="node-title">开发</div>
+          <div class="node-sub">技术方案评审 / 编码 / 自测联调 / 提测</div>
+        </div>
+        <div class="connector"><span class="c-label">提测</span><span class="c-line"></span></div>
+
+        <div class="node" style="--c:#f59e0b" data-t="s4" role="button" tabindex="0" aria-label="查看测试阶段详情">
+          <div class="node-top"><span class="num">④</span><span class="ico">🧪</span></div>
+          <div class="node-title">测试</div>
+          <div class="node-sub">冒烟 / 功能测试 / bug 单 / 回归</div>
+        </div>
+        <div class="connector"><span class="c-label">测试通过</span><span class="c-line"></span></div>
+
+        <div class="node" style="--c:#ec4899" data-t="s5" role="button" tabindex="0" aria-label="查看产品验收详情">
+          <div class="node-top"><span class="num">⑤</span><span class="ico">🔍</span></div>
+          <div class="node-title">产品验收</div>
+          <div class="node-sub">对照 PRD 逐条验收</div>
+        </div>
+        <div class="connector"><span class="c-label">验收通过</span><span class="c-line"></span></div>
+
+        <div class="node" style="--c:#06b6d4" data-t="s6" role="button" tabindex="0" aria-label="查看运维上线详情">
+          <div class="node-top"><span class="num">⑥</span><span class="ico">🚀</span></div>
+          <div class="node-title">运维 · 上线</div>
+          <div class="node-sub">发布单 / 灰度 / 全量 / 监控告警</div>
+        </div>
+        <div class="connector"><span class="c-label">&nbsp;</span><span class="c-line"></span></div>
+
+        <div class="node" style="--c:#6366f1" data-t="s7" role="button" tabindex="0" aria-label="查看上线后详情">
+          <div class="node-top"><span class="num">⑦</span><span class="ico">🔄</span></div>
+          <div class="node-title">上线之后</div>
+          <div class="node-sub">看数据 / 复盘 / 收集新反馈</div>
+        </div>
+      </div>
+    </div>
+    <p class="flow-hint">💡 <b>点击节点</b>查看该环节的详细说明与关键产出（小屏幕可左右滑动流程图）</p>
+  </section>
+
+  <!-- ======================= STAGE DETAILS ======================= -->
+  <section class="block" id="stages">
+    <div class="sec-head"><span class="kicker">环节详解</span><h2>各环节在做什么、产出什么</h2></div>
+    <p class="sec-desc">七个环节的关键动作、交付物和易踩的坑。</p>
+
+    <div class="stages">
+      <div class="stage" id="s1" style="--c:#3b82f6">
+        <div class="stage-head">
+          <div class="badge">①</div>
+          <h3>产品（第一个"产品"）<span class="role">角色：产品经理 🧑‍💼</span></h3>
+        </div>
+        <ul class="steps">
+          <li>从用户反馈、数据分析、老板/业务方指令里收集需求，整理进<b>需求池</b></li>
+          <li>挑出优先级高的，写成 <b>PRD</b>（产品需求文档）并画原型</li>
+          <li>召开<b>需求评审会</b>：开发、测试、设计一起过——做不做？为什么做？做成什么样？</li>
+        </ul>
+        <div class="tags"><span class="tag-cap">关键产出</span><span class="t">PRD</span><span class="t">原型图</span><span class="t">需求池</span></div>
+        <div class="tip">💡 歧义必须在这一步消除：这是整个流程里<b>改起来成本最低</b>的地方。</div>
+      </div>
+
+      <div class="stage" id="s2" style="--c:#8b5cf6">
+        <div class="stage-head">
+          <div class="badge">②</div>
+          <h3>设计<span class="role">角色：交互设计师 / UI 设计师 🎨</span></h3>
+        </div>
+        <ul class="steps">
+          <li>交互设计师出<b>交互稿</b>：页面怎么跳转、点了会发生什么</li>
+          <li>UI 设计师出<b>视觉稿</b></li>
+          <li>和开发一起过一遍<b>可实现性</b>，避免开发到一半发现设计稿做不出来</li>
+        </ul>
+        <div class="tags"><span class="tag-cap">关键产出</span><span class="t">交互稿</span><span class="t">视觉稿</span></div>
+      </div>
+
+      <div class="stage" id="s3" style="--c:#10b981">
+        <div class="stage-head">
+          <div class="badge">③</div>
+          <h3>开发<span class="role">角色：前端 / 后端 / 客户端 / 算法工程师 👩‍💻</span></h3>
+        </div>
+        <ul class="steps">
+          <li>先写<b>技术方案文档</b>（架构选型、接口定义、数据结构），开<b>技术方案评审</b>——让资深同事提前发现设计缺陷</li>
+          <li>进入编码，前端、后端<b>并行</b></li>
+          <li>自测 + 联调，完成后<b>提测</b>（提交给测试，附自测报告）</li>
+        </ul>
+        <div class="tags"><span class="tag-cap">关键产出</span><span class="t">技术方案文档</span><span class="t">代码</span><span class="t">自测报告</span></div>
+        <div class="tip">💡 测试同学写测试用例是与编码<b>并行</b>的，不是等开发做完才开始。</div>
+      </div>
+
+      <div class="stage" id="s4" style="--c:#f59e0b">
+        <div class="stage-head">
+          <div class="badge">④</div>
+          <h3>测试<span class="role">角色：测试工程师（QA）🐞</span></h3>
+        </div>
+        <ul class="steps">
+          <li><b>冒烟测试</b>：主流程能不能跑通？跑不通说明质量太差，直接打回，不进入详细测试</li>
+          <li><b>功能测试</b> → 发现 bug 提 <b>bug 单</b> → 开发修复 → <b>回归测试</b></li>
+          <li>出<b>测试报告</b>：覆盖了多少用例、遗留什么风险</li>
+        </ul>
+        <div class="tags"><span class="tag-cap">关键产出</span><span class="t">测试用例</span><span class="t">bug 单</span><span class="t">测试报告</span></div>
+      </div>
+
+      <div class="stage" id="s5" style="--c:#ec4899">
+        <div class="stage-head">
+          <div class="badge">⑤</div>
+          <h3>产品验收（第二个"产品"）<span class="role">角色：产品经理 🧑‍💼</span></h3>
+        </div>
+        <ul class="steps">
+          <li>产品经理拿着 <b>PRD 逐条验收</b>：功能是否符合需求、体验是否达标</li>
+          <li>不通过 → <b>打回开发</b> → 修完再走一轮测试</li>
+          <li>这就是这条流程本质是<b>"环"而不是"线"</b>的原因</li>
+        </ul>
+        <div class="tags"><span class="tag-cap">关键产出</span><span class="t">验收结论</span></div>
+      </div>
+
+      <div class="stage" id="s6" style="--c:#06b6d4">
+        <div class="stage-head">
+          <div class="badge">⑥</div>
+          <h3>运维 · 上线<span class="role">角色：运维 / SRE / DevOps 🛡️</span></h3>
+        </div>
+        <ul class="steps">
+          <li>申请<b>发布单</b>（变更单）——线上事故大多源于变更，所以审批很严</li>
+          <li><b>灰度发布</b>：先放 5% 的流量观察指标，没问题再<b>全量</b></li>
+          <li>上线后靠<b>监控大盘、日志、告警</b>盯着；出问题第一反应是<b>回滚</b>，紧急修复走简化的 <b>hotfix</b> 流程</li>
+          <li>现在常叫 SRE / DevOps：发布动作多由开发通过 <b>CI/CD 流水线</b>触发，运维负责环境、容量和稳定性</li>
+        </ul>
+        <div class="tags"><span class="tag-cap">关键产出</span><span class="t">发布单</span><span class="t">监控大盘</span><span class="t">告警</span></div>
+      </div>
+
+      <div class="stage" id="s7" style="--c:#6366f1">
+        <div class="stage-head">
+          <div class="badge">⑦</div>
+          <h3>上线之后<span class="role">角色：全员 🔄</span></h3>
+        </div>
+        <ul class="steps">
+          <li><b>看数据</b>：验证是否达到预期</li>
+          <li>开<b>复盘会</b>（retro）：哪些做得好、哪里堵了</li>
+          <li>收集新反馈——变成<b>下一轮的需求输入</b>，循环重新开始</li>
+        </ul>
+        <div class="tags"><span class="tag-cap">关键产出</span><span class="t">数据报告</span><span class="t">复盘结论</span><span class="t">新需求</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= WATERFALL VS AGILE ======================= -->
+  <section class="block" id="modes">
+    <div class="sec-head"><span class="kicker">补充一</span><h2>这套循环有两种跑法</h2></div>
+    <p class="sec-desc">同样的环节，不同的节奏。现在是敏捷为主流。</p>
+    <div class="vs">
+      <div class="vs-card waterfall">
+        <h3>🌊 瀑布式 <span class="mode-tag">Waterfall</span></h3>
+        <p class="lead">一次把整条链路走完，再统一上线。</p>
+        <ul>
+          <li>需求在开工前就<b>完全确定</b>，阶段严格串行</li>
+          <li>适合需求非常确定的<b>传统场景</b>（硬件、外包验收制项目等）</li>
+          <li>缺点：周期长，中途需求一变，返工成本很高</li>
+        </ul>
+      </div>
+      <div class="vs-card agile">
+        <h3>🏃 敏捷 <span class="mode-tag">Scrum · 主流</span></h3>
+        <p class="lead">需求切成小批次，固定节奏小步快跑。</p>
+        <ul>
+          <li>固定节奏（比如<b>双周一个 Sprint</b>），每轮都完整走一遍上面的循环</li>
+          <li>每日<b>站会</b>同步进度与阻塞</li>
+          <li>所以你会看到"小步快跑、<b>每周都在发版</b>"的团队</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= ROLES ======================= -->
+  <section class="block" id="roles">
+    <div class="sec-head"><span class="kicker">补充二</span><h2>常见角色速查</h2></div>
+    <p class="sec-desc">大团队还会有项目经理 PMO 专管排期和风险，小团队则由技术负责人兼任。</p>
+    <div class="roles">
+      <div class="role"><div class="r-ico">🧑‍💼</div><div><b>产品经理</b><span>需求定义与最终验收，对"做对了什么"负责</span></div></div>
+      <div class="role"><div class="r-ico">🎨</div><div><b>UI / UX 设计</b><span>交互与视觉，对"好不好用、好不好看"负责</span></div></div>
+      <div class="role"><div class="r-ico">👩‍💻</div><div><b>开发工程师</b><span>前端 / 后端 / 客户端 / 算法，编码与自测</span></div></div>
+      <div class="role"><div class="r-ico">🐞</div><div><b>测试 QA</b><span>质量把关，对"上线前有没有坑"负责</span></div></div>
+      <div class="role"><div class="r-ico">🛡️</div><div><b>运维 / SRE</b><span>发布与稳定性，对"线上挂不挂"负责</span></div></div>
+      <div class="role"><div class="r-ico">📅</div><div><b>PMO / 技术负责人</b><span>排期、风险与进度协调（大团队 PMO，小团队兼任）</span></div></div>
+    </div>
+  </section>
+
+  <!-- ======================= INSIGHT ======================= -->
+  <div class="insight" id="insight">
+    <div class="bulb">💡</div>
+    <div>
+      <h3>一个关键直觉</h3>
+      <p>这套流程的本质是<b>把"犯错"尽可能地前移</b>——需求阶段改一句话是零成本，上线后改就是事故。每个评审会（需求评审、技术方案评审、用例评审）都是<b>提前拦截错误的关卡</b>。</p>
+    </div>
+  </div>
+
+</main>
+
+<footer>
+  软件研发全流程 · 交互式说明页 · 生成于 2026-10-02
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ---------- 节点点击 → 跳转到对应详情卡片并高亮 ---------- */
+  var nodes = document.querySelectorAll('.flow-track .node');
+  nodes.forEach(function (n) {
+    function go() {
+      var target = document.getElementById(n.getAttribute('data-t'));
+      if (!target) return;
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.classList.remove('flash');
+      void target.offsetWidth; /* 重启动画 */
+      target.classList.add('flash');
+    }
+    n.addEventListener('click', go);
+    n.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
+    });
+  });
+
+  /* ---------- 画两条循环虚线（打回：⑤→③；迭代：⑦→①） ---------- */
+  var svg = document.getElementById('loopSvg');
+  var track = document.getElementById('flowTrack');
+  var rejectPath = document.getElementById('loopReject');
+  var rejectLabel = document.getElementById('loopRejectLabel');
+  var iteratePath = document.getElementById('loopIterate');
+  var iterateLabel = document.getElementById('loopIterateLabel');
+
+  function geo(el) {
+    return {
+      cx: el.offsetLeft + el.offsetWidth / 2,
+      top: el.offsetTop,
+      bottom: el.offsetTop + el.offsetHeight
+    };
+  }
+
+  function roundedHBend(x1, y1, y, x2, y2) {
+    var r = 12;
+    var dir = x2 > x1 ? -1 : 1;
+    return 'M ' + x1 + ' ' + y1 +
+      ' L ' + x1 + ' ' + (y - r) +
+      ' Q ' + x1 + ' ' + y + ' ' + (x1 + dir * r) + ' ' + y +
+      ' L ' + (x2 - dir * r) + ' ' + y +
+      ' Q ' + x2 + ' ' + y + ' ' + x2 + ' ' + (y - r) +
+      ' L ' + x2 + ' ' + y2;
+  }
+
+  function drawLoops() {
+    if (!track || nodes.length < 7) return;
+    var w = track.scrollWidth, h = track.offsetHeight;
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    svg.setAttribute('width', w);
+    svg.setAttribute('height', h);
+
+    var n1 = geo(nodes[0]), n3 = geo(nodes[2]), n5 = geo(nodes[4]), n7 = geo(nodes[6]);
+
+    /* 打回循环：⑤ 底部 → ③ 底部 */
+    var yB = Math.max(n3.bottom, n5.bottom) + 40;
+    rejectPath.setAttribute('d', roundedHBend(n5.cx, n5.bottom + 6, yB, n3.cx, n3.bottom + 10));
+    rejectLabel.setAttribute('x', (n5.cx + n3.cx) / 2);
+    rejectLabel.setAttribute('y', yB + 18);
+
+    /* 迭代循环：⑦ 顶部 → ① 顶部 */
+    var yT = Math.min(n1.top, n7.top) - 34;
+    iteratePath.setAttribute('d', roundedHBend(n7.cx, n7.top - 6, yT, n1.cx, n1.top - 10));
+    iterateLabel.setAttribute('x', (n7.cx + n1.cx) / 2);
+    iterateLabel.setAttribute('y', yT - 8);
+  }
+
+  function safeDraw() { try { drawLoops(); } catch (e) { /* 布局未就绪时忽略 */ } }
+
+  window.addEventListener('resize', safeDraw);
+  window.addEventListener('load', safeDraw);
+  document.addEventListener('DOMContentLoaded', safeDraw);
+  safeDraw();
+  setTimeout(safeDraw, 300);
+})();
+</script>
+</body>
+</html>
