@@ -53,11 +53,11 @@ store 必须(MUST)提供 `highlight` 与 `focus` 瞬态状态,用于对话面板
 - **THEN** 其他端应用同一逆向 patch,画布状态与端 A 一致
 
 ### Requirement: 元素级 last-write-wins 冲突策略
-协同模式下,不同端对同一元素的并发写入必须(MUST)按元素粒度以最后写入为准(last-write-wins);并发写入必须(MUST)按 `(HLC, actorId)` 字典序全序比较(HLC 为事务携带的混合逻辑时钟时间戳,见 design D14),取比较值大者为最终值;事务必须(MUST)原子应用,禁止出现半应用状态。
+协同模式下,不同端对同一元素的并发写入必须(MUST)按元素粒度以最后写入为准(last-write-wins):并发写入按 `(HLC, actorId)` 字典序全序比较(HLC 为事务携带的混合逻辑时钟二元组,见 design D14),取比较结果较大的事务为最终值;每个事务只分配一个 HLC;事务必须(MUST)原子应用,禁止出现半应用状态。
 
 #### Scenario: 双端并发写同一元素
 - **WHEN** 端 A 与端 B 几乎同时修改同一元素的位置
-- **THEN** 两端最终状态一致,该元素取 `(HLC, actorId)` 比较值较大的写入
+- **THEN** 两端最终状态一致,该元素取 `(HLC, actorId)` 比较结果较大的事务的值
 
 #### Scenario: 两端时钟偏斜并发写同一元素
 - **WHEN** 端 A 与端 B 的本地时钟存在明显偏斜,两端几乎同时对同一元素写入

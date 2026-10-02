@@ -8,7 +8,7 @@
 
 - 初始化仓库脚手架:React + Vite + TypeScript + Zustand,仓库采用单包形态(前端与 server 共用 `package.json`,server 使用独立 tsconfig),统一 tsconfig、ESLint、Prettier 配置与目录结构(`src/shared`、`src/canvas`、`src/agent`、`src/tools`、`src/server`、`src/app`)。
 - 建立 CI 流水线:GitHub Actions 执行 lint 与 vitest,作为所有 PR 的合并门禁。
-- 定案模型调用位置:Runtime 实现运行在 server 进程,前端经本地 server 访问模型,key 只存在于 server 端环境变量(D7)。
+- 定案模型调用位置:真实供应商 Runtime 实现运行在 server 进程,Mock 实现允许进程内运行,模型代理端点归成员 B 负责,key 只存在于 server 端环境变量(D7)。
 - 定案并落成三份接口约定文件:画布数据模型与 store API(成员 A 主笔)、工具协议 schema(成员 C 主笔)、Agent Runtime 接口(成员 B 主笔)。
 - 定案 11 项跨线接口决策(画布数据模型与连线表示、接口事务语义、ID 分配与临时引用、provider 无关 schema、执行记录持久化归属、affectedIds 反查、归因事务流格式、冲突策略、撤销语义、服务器职责边界、降级开关):D8~D16 写入 specs 与 design,D17/D18(服务器职责边界、降级开关)写入 design,其 spec requirement 在 M2 协同变更提出时补充。
 - 搭建 OpenSpec 流程:后续 M1~M4 的开发变更一律通过 `propose → apply → archive` 循环推进。
