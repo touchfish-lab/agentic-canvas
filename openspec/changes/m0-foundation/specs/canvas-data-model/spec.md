@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: 三类画布元素
-画布数据模型必须(SHALL)支持三种元素类型:文本(text)、图形(shape)、连线(connector)。每种元素必须(MUST)包含唯一 `id`、`type`、位置(`position`)、尺寸(`size`)、文本内容(`text`)与样式(`style`)字段。
+画布数据模型必须(SHALL)支持三种元素类型:文本(text)、图形(shape)、连线(connector)。每种元素必须(MUST)包含唯一 `id`、`type`、位置(`position`)、尺寸(`size`)与样式(`style`)字段;文本内容字段 `text` 对 text 与 shape 元素必填,对 connector 可选(连线无标签时为空)。
 
 #### Scenario: 创建文本元素
 - **WHEN** 通过工具或用户交互创建一个文本元素

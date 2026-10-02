@@ -3,7 +3,7 @@
 ## 1. 仓库脚手架与 CI(负责人:C)
 
 - [ ] 1.1 (C) 初始化 Vite + React + TypeScript 工程,引入 Zustand、vitest 依赖
-- [ ] 1.2 (C) 统一 tsconfig、ESLint、Prettier 配置,lint 以零错误为通过标准
+- [ ] 1.2 (C) 统一 tsconfig(含 server 独立 `tsconfig.server.json`,D5 单包形态)、ESLint、Prettier 配置,lint 以零错误为通过标准
 - [ ] 1.3 (C) 建立模块目录:`src/shared/`、`src/canvas/`、`src/agent/`、`src/tools/`、`src/server/`、`src/app/`
 - [ ] 1.4 (C) 配置 GitHub Actions:PR 上执行 lint 与 vitest,未通过不得合并
 - [ ] 1.5 (C) main 分支保护:要求 PR 与至少一人 approve
@@ -37,6 +37,6 @@
 
 ## 6. 收敛会与接口定稿(负责人:三人共同)
 
-- [ ] 6.1 三人收敛会(2 小时):逐项过 design.md 的 11 项接口决策与三份接口文件;定案模型供应商、调试/演示两档模型与 key 管理人(成员 B);确认 localStorage 或 IndexedDB
+- [ ] 6.1 三人收敛会(2 小时):逐项过 design.md 的 11 项接口决策(D7~D17)与三份接口文件;定案模型供应商、调试/演示两档模型与 key 管理人(成员 B);确认 localStorage 或 IndexedDB;确认仓库单包形态(D5)
 - [ ] 6.2 接口文件与 headless store 骨架经 PR 合入 main,CI 首次完整把关
 - [ ] 6.3 确认 M1(最小垂直切片)的变更范围,提出下一个 change 的 proposal
