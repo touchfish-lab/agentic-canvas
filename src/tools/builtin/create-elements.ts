@@ -8,7 +8,7 @@
  * 后续真实执行会重新分配,两者不保证一致)。
  *
  * 元素负载为宽形状占位(id/type/position/size/text/style/fromId/toId),
- * 字段收窄以 A 线数据模型(PR #4)合并后为准;HLC 为极简单机实现(见 nowHlc 注释)。
+ * 字段收窄以 A 线数据模型定案为准;HLC 使用 shared/transaction 的标准实现。
  */
 
 import type {
@@ -20,18 +20,10 @@ import type {
 } from '../protocol'
 import { isTempId } from '../temp-id'
 import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
-import type { AttributedTransaction, CanvasOperation, HlcTimestamp } from '../transaction'
+import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
-
-/**
- * 极简 HLC(单机版):physical 取当前毫秒,counter 恒为 0。
- * 替换点:M2 联调时换用 shared/PR #4 的标准 HLC 实现(含逻辑计数与远程合并),
- * 本函数仅保证 M1 单机垂直切片的事务时间戳形状合法。
- */
-function nowHlc(): HlcTimestamp {
-  return { physical: Date.now(), counter: 0 }
-}
+import { createHlc } from '../../shared/transaction'
 
 /** 元素种类(m1 spec: text | shape | connector)。 */
 type ElementKind = 'text' | 'shape' | 'connector'
@@ -397,7 +389,7 @@ export const createElementsHandler: BuiltinToolHandler = {
       origin: 'agent',
       actorId: ctx.actorId,
       episode: ctx.episode,
-      hlc: nowHlc(),
+      hlc: createHlc(),
       operations,
     }
     ctx.store.apply(transaction)
