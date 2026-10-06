@@ -150,6 +150,8 @@ describe('Mock Agent Runtime(M1 任务 3.2~3.3)', () => {
     }
     expect(reached).toBeDefined()
     expect(reached).toMatchObject({ kind: 'tool-call', call: callA })
+    // 到达 tool-call 为止的事件按序排列(首事件 episode + 第一段 say + tool-call)
+    expect(kindsOf(before)).toEqual(['episode-started', 'text-delta', 'text-done', 'tool-call'])
 
     // 未 resume 前,下一事件不得产生(工具执行是调用方职责,Runtime 必须阻塞等待)
     const nextEvent = stream.next()
