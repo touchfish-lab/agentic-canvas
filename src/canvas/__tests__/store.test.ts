@@ -1,0 +1,522 @@
+import { describe, expect, it, vi } from 'vitest'
+import {
+  createCanvasStore,
+  StoreAttributionError,
+  StoreInvariantError,
+  StoreOperationError,
+} from '../index'
+import type {
+  AttributedTransaction,
+  CanvasStoreEvent,
+  ConnectorElement,
+  ShapeElement,
+  TextElement,
+} from '../../shared'
+import { createHlc } from '../../shared'
+
+describe('CanvasStore 归因字段校验 (任务 5.1, D9)', () => {
+  it('缺失 origin 字段的事务必须被拒绝并抛出 StoreAttributionError, 画布状态不变', () => {
+    const store = createCanvasStore()
+    const invalidTx = {
+      id: 'tx-1',
+      actorId: 'user-1',
+      episode: 'ep-1',
+      hlc: createHlc(),
+      operations: [],
+    } as unknown as AttributedTransaction
+
+    expect(() => store.applyTransaction(invalidTx)).toThrow(StoreAttributionError)
+    expect(store.getDocument().elements).toEqual({})
+  })
+
+  it('非法 origin 字段 (非 user / agent) 必须被拒绝', () => {
+    const store = createCanvasStore()
+    const invalidTx = {
+      id: 'tx-2',
+      origin: 'robot',
+      actorId: 'user-1',
+      episode: 'ep-1',
+      hlc: createHlc(),
+      operations: [],
+    } as unknown as AttributedTransaction
+
+    expect(() => store.applyTransaction(invalidTx)).toThrow(StoreAttributionError)
+  })
+
+  it('缺失 actorId 或为空字符串的事务必须被拒绝', () => {
+    const store = createCanvasStore()
+    const invalidTx: AttributedTransaction = {
+      id: 'tx-3',
+      origin: 'agent',
+      actorId: '',
+      episode: 'ep-1',
+      hlc: createHlc(),
+      operations: [],
+    }
+
+    expect(() => store.applyTransaction(invalidTx)).toThrow(StoreAttributionError)
+  })
+
+  it('缺失 episode 或为空字符串的事务必须被拒绝', () => {
+    const store = createCanvasStore()
+    const invalidTx: AttributedTransaction = {
+      id: 'tx-4',
+      origin: 'agent',
+      actorId: 'agent-1',
+      episode: '',
+      hlc: createHlc(),
+      operations: [],
+    }
+
+    expect(() => store.applyTransaction(invalidTx)).toThrow(StoreAttributionError)
+  })
+
+  it('缺失有效 HLC 时间戳的事务必须被拒绝', () => {
+    const store = createCanvasStore()
+    const invalidTx = {
+      id: 'tx-5',
+      origin: 'agent',
+      actorId: 'agent-1',
+      episode: 'ep-1',
+      operations: [],
+    } as unknown as AttributedTransaction
+
+    expect(() => store.applyTransaction(invalidTx)).toThrow(StoreAttributionError)
+  })
+
+  it('合法归因事务 (origin: agent, actorId, episode, hlc 齐备) 校验通过并记录归因', () => {
+    const store = createCanvasStore()
+    const validTx: AttributedTransaction = {
+      id: 'tx-6',
+      origin: 'agent',
+      actorId: 'agent-executor',
+      episode: 'ep-test-1',
+      hlc: createHlc(1759800000000, 1),
+      operations: [],
+    }
+
+    const res = store.applyTransaction(validTx)
+    expect(res.transactionId).toBe('tx-6')
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+    expect(store.getSnapshot().transactions[0]?.origin).toBe('agent')
+  })
+})
+
+describe('CanvasStore 事务原子性与回滚 (任务 5.2)', () => {
+  it('批次中任一操作失败时整体回滚, 前序操作不生效, 画布状态与提交前一致', () => {
+    const store = createCanvasStore()
+
+    const initialText: TextElement = {
+      id: 'txt-1',
+      type: 'text',
+      position: { x: 0, y: 0 },
+      size: { width: 100, height: 40 },
+      text: '已存在文本',
+      style: { fontSize: 14 },
+    }
+
+    // 初始合法事务
+    store.applyTransaction({
+      id: 'tx-init',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-0',
+      hlc: createHlc(),
+      operations: [{ kind: 'create', element: initialText }],
+    })
+    expect(store.getDocument().elements['txt-1']).toBeDefined()
+
+    // 构造一个包含两个操作的事务: 第 1 个成功创建 txt-2, 第 2 个操作因为更新不存在的 txt-unknown 失败
+    const failingTx: AttributedTransaction = {
+      id: 'tx-batch-fail',
+      origin: 'agent',
+      actorId: 'agent-1',
+      episode: 'ep-1',
+      hlc: createHlc(),
+      operations: [
+        {
+          kind: 'create',
+          element: {
+            id: 'txt-2',
+            type: 'text',
+            position: { x: 50, y: 50 },
+            size: { width: 100, height: 40 },
+            text: '临时创建',
+            style: {},
+          },
+        },
+        {
+          kind: 'update',
+          elementId: 'txt-non-existent',
+          patch: { text: '不可能成功' },
+        },
+      ],
+    }
+
+    expect(() => store.applyTransaction(failingTx)).toThrow(StoreOperationError)
+
+    // 断言: txt-2 绝对不能残留, 画布只有初始 txt-1, 事务历史未增加
+    const elements = store.getDocument().elements
+    expect(elements['txt-2']).toBeUndefined()
+    expect(elements['txt-1']).toBeDefined()
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+  })
+
+  it('尝试创建重复 ID 的元素时事务失败并整体回滚', () => {
+    const store = createCanvasStore()
+    const text: TextElement = {
+      id: 'duplicate-id',
+      type: 'text',
+      position: { x: 10, y: 10 },
+      size: { width: 100, height: 30 },
+      text: '原元素',
+      style: {},
+    }
+    store.applyTransaction({
+      id: 'tx-first',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-1',
+      hlc: createHlc(),
+      operations: [{ kind: 'create', element: text }],
+    })
+
+    const duplicateTx: AttributedTransaction = {
+      id: 'tx-second',
+      origin: 'agent',
+      actorId: 'agent-1',
+      episode: 'ep-2',
+      hlc: createHlc(),
+      operations: [{ kind: 'create', element: text }],
+    }
+
+    expect(() => store.applyTransaction(duplicateTx)).toThrow(StoreOperationError)
+  })
+})
+
+describe('CanvasStore 结构不变量检查与悬挂引用拒绝 (任务 5.3, D8)', () => {
+  it('连线引用不存在的 fromId 时被拒绝并整体回滚', () => {
+    const store = createCanvasStore()
+    const shape: ShapeElement = {
+      id: 'shape-1',
+      type: 'shape',
+      shapeKind: 'rectangle',
+      position: { x: 200, y: 100 },
+      size: { width: 120, height: 60 },
+      text: '节点 1',
+      style: {},
+    }
+
+    // 单个事务中尝试创建 shape-1 和一个起点悬挂的 connector
+    const invalidTx: AttributedTransaction = {
+      id: 'tx-dangling-from',
+      origin: 'agent',
+      actorId: 'agent-1',
+      episode: 'ep-1',
+      hlc: createHlc(),
+      operations: [
+        { kind: 'create', element: shape },
+        {
+          kind: 'create',
+          element: {
+            id: 'conn-1',
+            type: 'connector',
+            fromId: 'missing-node-id',
+            toId: 'shape-1',
+            position: { x: 0, y: 0 },
+            size: { width: 0, height: 0 },
+            style: {},
+          },
+        },
+      ],
+    }
+
+    expect(() => store.applyTransaction(invalidTx)).toThrow(StoreInvariantError)
+    // 结构校验失败, 事务原子性保证 shape 也未被写入
+    expect(store.getDocument().elements).toEqual({})
+  })
+
+  it('连线引用不存在的 toId 时被拒绝并整体回滚', () => {
+    const store = createCanvasStore()
+    const shape: ShapeElement = {
+      id: 'shape-1',
+      type: 'shape',
+      shapeKind: 'circle',
+      position: { x: 0, y: 0 },
+      size: { width: 80, height: 80 },
+      text: '起点',
+      style: {},
+    }
+
+    const invalidTx: AttributedTransaction = {
+      id: 'tx-dangling-to',
+      origin: 'agent',
+      actorId: 'agent-1',
+      episode: 'ep-1',
+      hlc: createHlc(),
+      operations: [
+        { kind: 'create', element: shape },
+        {
+          kind: 'create',
+          element: {
+            id: 'conn-1',
+            type: 'connector',
+            fromId: 'shape-1',
+            toId: 'missing-target-id',
+            position: { x: 0, y: 0 },
+            size: { width: 0, height: 0 },
+            style: {},
+          },
+        },
+      ],
+    }
+
+    expect(() => store.applyTransaction(invalidTx)).toThrow(StoreInvariantError)
+    expect(store.getDocument().elements).toEqual({})
+  })
+
+  it('两端均有效的连线可以正常创建并记录', () => {
+    const store = createCanvasStore()
+    const n1: ShapeElement = {
+      id: 'node-a',
+      type: 'shape',
+      shapeKind: 'rectangle',
+      position: { x: 10, y: 10 },
+      size: { width: 100, height: 50 },
+      text: 'A',
+      style: {},
+    }
+    const n2: ShapeElement = {
+      id: 'node-b',
+      type: 'shape',
+      shapeKind: 'rectangle',
+      position: { x: 200, y: 10 },
+      size: { width: 100, height: 50 },
+      text: 'B',
+      style: {},
+    }
+    const conn: ConnectorElement = {
+      id: 'conn-ab',
+      type: 'connector',
+      fromId: 'node-a',
+      toId: 'node-b',
+      fromAnchor: 'right',
+      toAnchor: 'left',
+      position: { x: 110, y: 35 },
+      size: { width: 90, height: 1 },
+      style: { stroke: '#333' },
+    }
+
+    const tx: AttributedTransaction = {
+      id: 'tx-valid-connection',
+      origin: 'agent',
+      actorId: 'agent-1',
+      episode: 'ep-1',
+      hlc: createHlc(),
+      operations: [
+        { kind: 'create', element: n1 },
+        { kind: 'create', element: n2 },
+        { kind: 'create', element: conn },
+      ],
+    }
+
+    const res = store.applyTransaction(tx)
+    expect(res.affectedIds).toEqual(expect.arrayContaining(['node-a', 'node-b', 'conn-ab']))
+    expect(Object.keys(store.getDocument().elements)).toHaveLength(3)
+  })
+})
+
+describe('connector 级联删除机制 (任务 2.4, D8)', () => {
+  it('删除被引用的节点时, 相连的 connector 自动级联删除, 消除悬挂引用', () => {
+    const store = createCanvasStore()
+    const n1: ShapeElement = {
+      id: 'box-1',
+      type: 'shape',
+      shapeKind: 'rectangle',
+      position: { x: 0, y: 0 },
+      size: { width: 100, height: 50 },
+      text: '1',
+      style: {},
+    }
+    const n2: ShapeElement = {
+      id: 'box-2',
+      type: 'shape',
+      shapeKind: 'rectangle',
+      position: { x: 200, y: 0 },
+      size: { width: 100, height: 50 },
+      text: '2',
+      style: {},
+    }
+    const conn: ConnectorElement = {
+      id: 'conn-1-2',
+      type: 'connector',
+      fromId: 'box-1',
+      toId: 'box-2',
+      position: { x: 100, y: 25 },
+      size: { width: 100, height: 1 },
+      style: {},
+    }
+
+    store.applyTransaction({
+      id: 'tx-setup',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-0',
+      hlc: createHlc(),
+      operations: [
+        { kind: 'create', element: n1 },
+        { kind: 'create', element: n2 },
+        { kind: 'create', element: conn },
+      ],
+    })
+
+    // 用户删除 box-1
+    const deleteTx: AttributedTransaction = {
+      id: 'tx-delete-box-1',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-del',
+      hlc: createHlc(),
+      operations: [{ kind: 'delete', elementId: 'box-1' }],
+    }
+
+    const res = store.applyTransaction(deleteTx)
+    // 级联删除了 conn-1-2
+    expect(res.affectedIds).toContain('box-1')
+    expect(res.affectedIds).toContain('conn-1-2')
+
+    const elements = store.getDocument().elements
+    expect(elements['box-1']).toBeUndefined()
+    expect(elements['conn-1-2']).toBeUndefined()
+    expect(elements['box-2']).toBeDefined()
+  })
+})
+
+describe('快照读取与事件订阅 (任务 5.4)', () => {
+  it('事务提交后订阅者收到包含事务信息与最新快照的事件', () => {
+    const store = createCanvasStore()
+    const events: CanvasStoreEvent[] = []
+    const unsub = store.subscribe((_snapshot, event) => {
+      events.push(event)
+    })
+
+    const tx: AttributedTransaction = {
+      id: 'tx-sub-1',
+      origin: 'user',
+      actorId: 'user-main',
+      episode: 'ep-sub',
+      hlc: createHlc(),
+      operations: [
+        {
+          kind: 'create',
+          element: {
+            id: 't-sub',
+            type: 'text',
+            position: { x: 0, y: 0 },
+            size: { width: 60, height: 20 },
+            text: 'Hello Sub',
+            style: {},
+          },
+        },
+      ],
+    }
+
+    store.applyTransaction(tx)
+
+    expect(events).toHaveLength(1)
+    expect(events[0]?.type).toBe('transaction_applied')
+    expect(events[0]?.transaction?.id).toBe('tx-sub-1')
+    expect(events[0]?.snapshot.document.elements['t-sub']?.text).toBe('Hello Sub')
+
+    // 取消订阅后不再触发
+    unsub()
+    store.applyTransaction({
+      id: 'tx-sub-2',
+      origin: 'user',
+      actorId: 'user-main',
+      episode: 'ep-sub',
+      hlc: createHlc(),
+      operations: [],
+    })
+    expect(events).toHaveLength(1)
+  })
+
+  it('监听器异常被隔离, 不破坏 store 内部逻辑', () => {
+    const store = createCanvasStore()
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    store.subscribe(() => {
+      throw new Error('Listener crash!')
+    })
+
+    expect(() => {
+      store.applyTransaction({
+        id: 'tx-safe',
+        origin: 'user',
+        actorId: 'u',
+        episode: 'e',
+        hlc: createHlc(),
+        operations: [],
+      })
+    }).not.toThrow()
+
+    expect(errSpy).toHaveBeenCalled()
+    errSpy.mockRestore()
+  })
+})
+
+describe('瞬态状态 highlight 与 focus (任务 2.3, D13)', () => {
+  it('设置与清除 highlight/focus 触发 transient_changed 事件, 且不进入 document', () => {
+    const store = createCanvasStore()
+    const events: CanvasStoreEvent[] = []
+    store.subscribe((_snapshot, event) => {
+      events.push(event)
+    })
+
+    store.setHighlight(['elem-1', 'elem-2'])
+    expect(store.getSnapshot().highlightedIds).toEqual(['elem-1', 'elem-2'])
+    expect(events[0]?.type).toBe('transient_changed')
+
+    store.setFocus('elem-1')
+    expect(store.getSnapshot().focusedId).toBe('elem-1')
+
+    store.clearTransientStates()
+    expect(store.getSnapshot().highlightedIds).toEqual([])
+    expect(store.getSnapshot().focusedId).toBeNull()
+
+    // 确认 document 中没有任何瞬态字段污染
+    const docKeys = Object.keys(store.getDocument())
+    expect(docKeys).not.toContain('highlightedIds')
+    expect(docKeys).not.toContain('focusedId')
+  })
+})
+
+describe('ToolStorePort 接口兼容性 (D9, 成员 C 接入)', () => {
+  it('store.apply 直接满足 ToolStorePort 形状并返回 { transactionId }', () => {
+    const store = createCanvasStore()
+    const tx: AttributedTransaction = {
+      id: 'tx-c-port',
+      origin: 'agent',
+      actorId: 'tool-executor',
+      episode: 'ep-c',
+      hlc: createHlc(),
+      operations: [
+        {
+          kind: 'create',
+          element: {
+            id: 'elem-port',
+            type: 'text',
+            position: { x: 0, y: 0 },
+            size: { width: 50, height: 20 },
+            text: 'C port',
+            style: {},
+          },
+        },
+      ],
+    }
+
+    const portResult = store.apply(tx)
+    expect(portResult).toEqual({ transactionId: 'tx-c-port' })
+    expect(store.getDocument().elements['elem-port']).toBeDefined()
+  })
+})

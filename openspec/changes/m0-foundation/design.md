@@ -55,7 +55,7 @@
 
 **D13 · 受影响元素反查。** C 的执行结果携带 `affectedIds`,A 的 store 提供 highlight/focus 瞬态状态。理由:对话面板「点击引用定位高亮」依赖两处接口,漏掉会在 M2 出现第一次跨线改接口。
 
-**D14 · 事务流格式。** 一条事务 = 操作数组 + `origin` + `actorId` + `episode` + HLC 时间戳;操作日志、协同广播、历史上下文共用此格式。HLC 采用标准混合逻辑时钟,表示为二元组(物理毫秒时间戳 `physical`,逻辑计数器 `counter`),序列化时各自为整数。生成规则:本地事件(发出事务)时,若本地物理时钟 P 大于最后一次 HLC 的 `physical`,则 HLC = (P, 0),否则 HLC = (最后 `physical`,最后 `counter` + 1);接收事件(收到远端事务的 HLC(Pr, cr))时,若本地物理时钟 P 小于 Pr,则 HLC = (Pr, max(cr, 最后 `counter`)),否则 HLC = (P, 最后 `counter` + 1)。一个事务只分配一个 HLC,在事务发出时生成,原子应用期间不再更新。HLC 由写入端客户端生成,独立于协同组件,单机与协同模式统一适用;中继服务器不编号,保持 D17 的纯中继。排序规则:同元素并发写入按 `(HLC, actorId)` 字典序全序比较(HLC 相等时比较 `actorId`),最后写入为准。episode:「用户指令」指用户在对话面板发出的一条消息;B 在指令发起时生成新的 episode ID(全局唯一字符串,UUID v4),该指令触发的全部工具执行共享同一 episode,工具执行层只引用不生成;下一条用户消息生成新 episode。
+**D14 · 事务流格式。** 一条事务 = 操作数组 + `origin` + `actorId` + `episode` + HLC 时间戳;操作日志、协同广播、历史上下文共用此格式。HLC 采用标准混合逻辑时钟(Kulkarni),表示为二元组(物理毫秒时间戳 `physical`,逻辑计数器 `counter`),序列化时各自为整数。生成规则:本地事件(发出事务)时,物理时钟分量 `l' = max(last.physical, P)`,若 `l' == last.physical` 则逻辑计数器 `c' = last.counter + 1`,否则 `c' = 0`,即 HLC = (l', c');接收事件(收到远端事务的 HLC(Pr, cr))时,物理时钟分量 `l' = max(last.physical, Pr, P)`,若 `l' == last.physical` 且 `l' == Pr` 则 `c' = max(last.counter, cr) + 1`,若 `l' == last.physical` 则 `c' = last.counter + 1`,若 `l' == Pr` 则 `c' = cr + 1`,否则 `c' = 0`。该算法保证严格单调递增,避免物理时钟回拨或滞后导致 HLC 倒退。一个事务只分配一个 HLC,在事务发出时生成,原子应用期间不再更新。HLC 由写入端客户端生成,独立于协同组件,单机与协同模式统一适用;中继服务器不编号,保持 D17 的纯中继。排序规则:同元素并发写入按 `(HLC, actorId)` 字典序全序比较(HLC 相等时比较 `actorId`),最后写入为准。episode:「用户指令」指用户在对话面板发出的一条消息;B 在指令发起时生成新的 episode ID(全局唯一字符串,UUID v4),该指令触发的全部工具执行共享同一 episode,工具执行层只引用不生成;下一条用户消息生成新 episode。
 
 **D15 · 冲突策略。** 元素级 last-write-wins + 事务原子应用。数据同步层不引入 CRDT(如 Yjs):它符合课题禁库条款,但撤销、diff、归因都要围绕其文档模型整体重写;课题演示规模 2~3 人,LWW 够用。
 
