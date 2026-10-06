@@ -2,10 +2,10 @@
 
 ## 1. 仓库脚手架与 CI(负责人:C)
 
-- [ ] 1.1 (C) 初始化 Vite + React + TypeScript 工程,引入 Zustand、vitest 依赖
-- [ ] 1.2 (C) 统一 tsconfig(含 server 独立 `tsconfig.server.json`,D5 单包形态)、ESLint、Prettier 配置,lint 以零错误为通过标准
-- [ ] 1.3 (C) 建立模块目录:`src/shared/`、`src/canvas/`、`src/agent/`、`src/tools/`、`src/server/`、`src/app/`
-- [ ] 1.4 (C) 配置 GitHub Actions:PR 上执行 lint 与 vitest,未通过不得合并
+- [x] 1.1 (C) 初始化 Vite + React + TypeScript 工程,引入 Zustand、vitest 依赖
+- [x] 1.2 (C) 统一 tsconfig(含 server 独立 `tsconfig.server.json`,D5 单包形态)、ESLint、Prettier 配置,lint 以零错误为通过标准
+- [x] 1.3 (C) 建立模块目录:`src/shared/`、`src/canvas/`、`src/agent/`、`src/tools/`、`src/server/`、`src/app/`
+- [x] 1.4 (C) 配置 GitHub Actions:PR 上执行 lint 与 vitest,未通过不得合并
 - [ ] 1.5 (C) main 分支保护:要求 PR 与至少一人 approve
 
 ## 2. 公共类型与归因事务格式(负责人:A,C、B 评审)
@@ -17,9 +17,9 @@
 
 ## 3. 工具协议接口(负责人:C)
 
-- [ ] 3.1 (C) 定义 provider 无关的工具描述 schema:工具名、描述、入参 JSON Schema、执行结果与错误结构
-- [ ] 3.2 (C) 定义 Tool Registry 接口:注册、`execute`、dry-run(产出计划改动而不应用)
-- [ ] 3.3 (C) 定义执行层真实 ID 分配与模型临时引用(`tempId`)的映射规则
+- [x] 3.1 (C) 定义 provider 无关的工具描述 schema:工具名、描述、入参 JSON Schema、执行结果与错误结构
+- [x] 3.2 (C) 定义 Tool Registry 接口:注册、`execute`、dry-run(产出计划改动而不应用)
+- [x] 3.3 (C) 定义执行层真实 ID 分配与模型临时引用(`tempId`)的映射规则
 
 ## 4. Agent Runtime 接口(负责人:B)
 
