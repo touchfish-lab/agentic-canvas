@@ -1,10 +1,14 @@
 // src/app —— 组装层:页面布局、Runtime 与 Registry 装配、配置。
-// M0 为最小可运行入口,仅确认脚手架链路(dev/build/CI)通畅。
+// M1:AgentPanel 经 assembly.ts 装配(Mock 模式)后挂载;布局保持 M0 骨架,
+// 画布渲染由 A 线 M1 PR 挂载,此处只新增面板区。
+
+import { AgentPanel } from '../agent/panel'
+import { appAssembly } from './assembly'
 
 const MODULES = [
   { name: 'shared', owner: '全员共管', status: 'M0 数据模型与事务格式已落地' },
   { name: 'canvas', owner: '成员 A', status: 'M0 store 骨架已落地' },
-  { name: 'agent', owner: '成员 B', status: 'M0 Runtime 接口待落地' },
+  { name: 'agent', owner: '成员 B', status: 'M1 面板骨架已落地' },
   { name: 'tools', owner: '成员 C', status: 'M0 协议接口已落地' },
   { name: 'server', owner: '成员 A + B', status: 'M2 实现' },
 ] as const
@@ -34,6 +38,10 @@ export function App() {
           ))}
         </tbody>
       </table>
+      <section aria-label="Agent 对话面板" style={{ marginTop: '2rem' }}>
+        <h2>Agent 对话(M1 Mock)</h2>
+        <AgentPanel deps={appAssembly.panelDeps} />
+      </section>
     </main>
   )
 }
