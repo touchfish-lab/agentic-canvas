@@ -14,10 +14,9 @@
  * tsconfig.server.json(nodenext 解析)检查。
  */
 
-// 过渡依赖:AttributedTransaction 权威定义当前在 src/tools/transaction.ts,
-// 其文件头已约定随 M0 收敛会上移 shared;届时本行改为 `from './transaction.js'`。
-// 仅 type-only import,编译后完全擦除,不构成 shared → tools 的运行时依赖。
-import type { AttributedTransaction } from '../tools/transaction.js'
+// AttributedTransaction 权威定义在 src/shared/transaction.ts(PR #4 合入后直连,
+// 不再经 src/tools/transaction.js 的兼容 re-export 绕行)。
+import type { AttributedTransaction } from './transaction.js'
 
 /** JSON Schema 节点(2020-12 子集):保留任意关键字原样传递,具体校验器在 validate(M1)落地。 */
 export type JsonSchemaNode = {
