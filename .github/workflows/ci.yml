@@ -1,0 +1,39 @@
+# CI 合并门禁(project-scaffold 规格):
+# 每个 PR 执行 lint 与 vitest,未通过不得合并;main 分支保护(任务 1.5)在仓库设置中配置。
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  lint-and-test:
+    name: lint + typecheck + test + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: Lint(零错误为通过标准)
+        run: npm run lint
+
+      - name: 格式检查
+        run: npm run format:check
+
+      - name: 类型检查(前端 + server)
+        run: npm run typecheck
+
+      - name: 单元测试(vitest)
+        run: npm test
+
+      - name: 构建
+        run: npm run build
