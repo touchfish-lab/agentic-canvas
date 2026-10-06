@@ -5,7 +5,7 @@
 - [x] 1.1 (C) 初始化 Vite + React + TypeScript 工程,引入 Zustand、vitest 依赖
 - [x] 1.2 (C) 统一 tsconfig(含 server 独立 `tsconfig.server.json`,D5 单包形态)、ESLint、Prettier 配置,lint 以零错误为通过标准
 - [x] 1.3 (C) 建立模块目录:`src/shared/`、`src/canvas/`、`src/agent/`、`src/tools/`、`src/server/`、`src/app/`
-- [ ] 1.4 (C) 配置 GitHub Actions:PR 上执行 lint 与 vitest,未通过不得合并
+- [x] 1.4 (C) 配置 GitHub Actions:PR 上执行 lint 与 vitest,未通过不得合并
 - [ ] 1.5 (C) main 分支保护:要求 PR 与至少一人 approve
 
 ## 2. 公共类型与归因事务格式(负责人:A,C、B 评审)
