@@ -56,27 +56,30 @@
 
 ### 议题 3 · connector 端点重算的锚点模式(design Open Questions)
 
-三档选型:
+**状态更新(2026-10-06)**:PR #4 已落地平铺表示并带实现与测试,C 方评审后撤回原嵌套式草案,采纳 A 版:
+
+```ts
+// PR #4 已合入形状(src/shared/element.ts)
+type AnchorPosition = 'top' | 'right' | 'bottom' | 'left' | 'center' | 'auto'
+
+interface ConnectorElement extends BaseElement {
+  fromId: string
+  toId: string
+  fromAnchor?: AnchorPosition   // 默认按 'auto' 处理
+  toAnchor?: AnchorPosition
+  text?: string                 // 连线标签,可选
+}
+```
+
+收敛会只剩两个确认点:
+
+1. **`'auto'` 的几何算法**:建议「中心连线 + 包围盒求交」(方案 b,见下表),bbox/求交函数放 shared geometry(A7 主笔,B 的 NearbyElements 与 C 的 arrange_elements 共用)
+2. **`'center'` 锚点语义**:与 `'auto'` 的区别是什么(center 是否=连线画到元素中心、穿过元素体?)——需 A 给出定义并写进渲染注释
 
 | 方案 | 内容 | 优 | 劣 |
 |------|------|----|----|
 | a 中心连线 | 端点=两元素中心 | 零几何代码 | 线穿过元素,观感差 |
-| b 边界交点 | 中心连线与包围盒求交,交点为端点 | 观感正确;纯几何无新字段 | 需 bbox 求交(几十行) |
-| c 手动锚点 | 8 锚点 + side 字段手动指定 | 表达力最强 | 字段多、M2 工作量大 |
-
-**C 草案建议:方案 b + 可选 side 提示字段**:
-
-```ts
-// connector 端点引用(草案,供任务 2.1 采纳)
-interface ConnectorEndpoint {
-  elementId: string
-  /** 锚点侧提示,默认 'auto'(边界交点自动计算);手动指定时画到对应边中点 */
-  side?: 'auto' | 'top' | 'bottom' | 'left' | 'right'
-}
-```
-
-- M1/M2 只实现 `side: 'auto'`(bbox 求交),`side` 手动值留给后续;数据模型一次定形不改接口
-- bbox/求交函数放 shared geometry(A7 主笔,B 的 NearbyElements 与 C 的 arrange_elements 共用)
+| b 边界交点(建议) | 中心连线与包围盒求交,交点为端点 | 观感正确;纯几何无新字段 | 需 bbox 求交(几十行) |
 
 ### 议题 4 · 流程杂项
 
