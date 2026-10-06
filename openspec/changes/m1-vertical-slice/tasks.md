@@ -22,14 +22,14 @@
 - [x] 3.1 (B) Runtime 接口类型落 `src/shared/`(converse/resume 事件流、episode 生成、MockScript 脚本化约定),按 m0-foundation agent-runtime 规格;shared 小 PR 单独评审合并
 - [x] 3.2 (B) Mock Agent 实现:脚本装载、text-delta 回放、tool-call 后等待 resume 再继续、错误注入;不依赖网络
 - [x] 3.3 (B) vitest:同一套脚本场景在接口契约下回放正确(episode 共享、多工具调用序列)
-- [ ] 3.4 (B) 组装层注入点:app 层默认装配 Mock,面板对实现无感知
+- [x] 3.4 (B) 组装层注入点:app 层默认装配 Mock,面板对实现无感知
 
 ## 4. 对话面板骨架(负责人:B)
 
-- [ ] 4.1 (B) 输入框 + 消息流(用户指令、Agent 流式文本);一条消息生成新 episode
-- [ ] 4.2 (B) 执行记录展示:工具名、入参摘要、成功(影响摘要)/失败(错误信息),按 episode 分组
-- [ ] 4.3 (B) 点击执行记录的元素引用 → store highlight/focus 联动
-- [ ] 4.4 (B) vitest(组件级):消息流渲染、执行记录出现、引用点击触发瞬态
+- [x] 4.1 (B) 输入框 + 消息流(用户指令、Agent 流式文本);一条消息生成新 episode
+- [x] 4.2 (B) 执行记录展示:工具名、入参摘要、成功(影响摘要)/失败(错误信息),按 episode 分组
+- [x] 4.3 (B) 点击执行记录的元素引用 → store highlight/focus 联动
+- [x] 4.4 (B) vitest(组件级):消息流渲染、执行记录出现、引用点击触发瞬态
 
 ## 5. store 补完与持久化基础(负责人:A)
 

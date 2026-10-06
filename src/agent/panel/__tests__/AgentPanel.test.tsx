@@ -1,0 +1,193 @@
+/**
+ * 对话面板组件级测试(M1 任务 4.4,规格 agent-panel)。
+ *
+ * 使用真实 Mock Runtime(任务 3.2~3.3)+ stub 的 executeTool/onHighlight,
+ * 验证面板经 AgentPanelDeps 注入后的完整链路:
+ * 消息流渲染、工具执行循环(executeTool → resume → 流继续)、
+ * 执行记录出现与 episode 分组、引用 chip 点击触发 onHighlight、错误事件展示。
+ */
+
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AgentPanel } from '../AgentPanel'
+import type { AgentPanelDeps } from '../types'
+import { createMockRuntimeProvider } from '../../runtime'
+import type {
+  MockScript,
+  RuntimeDeps,
+  ScriptedRuntime,
+  ToolRegistryFacade,
+} from '../../../shared/agent-runtime'
+import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
+
+/** UUID v4 格式(规格:episode 为全局唯一字符串,UUID v4) */
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/** 最小工具门面:Mock Runtime 只消费 list() */
+const registryFacade: ToolRegistryFacade = {
+  list: () => [],
+  execute: async () => {
+    throw new Error('测试门面不应被调用')
+  },
+  dryRun: async () => {
+    throw new Error('测试门面不应被调用')
+  },
+}
+const runtimeDeps: RuntimeDeps = { config: {}, registry: registryFacade }
+
+const callA: ToolCall = {
+  callId: 'call-a',
+  toolName: 'create_elements',
+  input: { elements: [{ tempId: 'tmp-1', kind: 'text', text: '你好' }] },
+}
+
+const callB: ToolCall = {
+  callId: 'call-b',
+  toolName: 'create_elements',
+  input: { elements: [{ tempId: 'tmp-2', kind: 'shape' }] },
+}
+
+/** 构造成功结果(默认 executeTool stub 的返回形态) */
+function makeSuccess(call: ToolCall): ToolExecutionResult {
+  return {
+    ok: true,
+    toolName: call.toolName,
+    callId: call.callId,
+    affectedIds: ['elem-1'],
+    transaction: {
+      id: `txn-${call.callId}`,
+      origin: 'agent',
+      actorId: 'agent-main',
+      episode: 'ep-test',
+      hlc: { physical: 1759800000000, counter: 1 },
+      operations: [{ kind: 'create', element: { id: 'elem-1', type: 'text' } }],
+    },
+    summary: '已创建 1 个元素',
+  }
+}
+
+/** 构造失败结果(工具校验层回传模型自纠的形态) */
+function makeFailure(call: ToolCall): ToolExecutionResult {
+  return {
+    ok: false,
+    toolName: call.toolName,
+    callId: call.callId,
+    code: 'invalid_params',
+    message: '第 1 个元素文本为空:请提供非空 text 字段',
+    path: '/elements/0/text',
+  }
+}
+
+/** 渲染面板:装载脚本的 Mock Runtime + stub 桥接回调 */
+async function renderPanel(
+  script: MockScript,
+  resultFor?: (call: ToolCall) => ToolExecutionResult,
+) {
+  const runtime = createMockRuntimeProvider().createRuntime(runtimeDeps) as ScriptedRuntime
+  runtime.load(script)
+  const executeTool = vi.fn(async (call: ToolCall): Promise<ToolExecutionResult> =>
+    (resultFor ?? makeSuccess)(call),
+  )
+  const onHighlight = vi.fn()
+  const deps: AgentPanelDeps = { runtime, executeTool, onHighlight }
+  render(<AgentPanel deps={deps} />)
+
+  const user = userEvent.setup()
+  const send = async (message: string): Promise<void> => {
+    await user.type(screen.getByRole('textbox', { name: '指令输入' }), message)
+    await user.click(screen.getByRole('button', { name: '发送' }))
+  }
+  return { executeTool, onHighlight, send }
+}
+
+afterEach(cleanup)
+
+describe('AgentPanel(M1 任务 4.1~4.4)', () => {
+  it('发送指令:消息流出现用户消息与 Mock 流式回复(拼接完整)', async () => {
+    const reply =
+      '你好,我是 Mock Agent,这是一段超过单个分片粒度的流式回复,验证 text-delta 追加渲染与 text-done 定型。'
+    const { send } = await renderPanel([{ kind: 'say', text: reply }])
+
+    await send('帮我画个流程图')
+
+    expect(await screen.findByText('帮我画个流程图')).toBeInTheDocument()
+    // 多分片文本追加后渲染为一条完整消息
+    expect(await screen.findByText(reply)).toBeInTheDocument()
+  })
+
+  it('工具调用循环:executeTool 收到 call 与 episode,resume 被消费后流继续,执行记录出现', async () => {
+    const { executeTool, send } = await renderPanel([
+      { kind: 'say', text: '我来创建元素。' },
+      { kind: 'call', call: callA },
+      { kind: 'say', text: '创建完成。' },
+    ])
+
+    await send('创建一个文本')
+
+    // resume 被消费的证明:工具调用之后的脚本步骤继续回放
+    expect(await screen.findByText('创建完成。')).toBeInTheDocument()
+
+    // executeTool 以 tool-call 事件的 call 与 episode(UUID)被调用
+    expect(executeTool).toHaveBeenCalledTimes(1)
+    expect(executeTool).toHaveBeenCalledWith(callA, expect.stringMatching(UUID_V4))
+
+    // 执行记录:工具名 + 成功摘要
+    const log = screen.getByLabelText('执行记录')
+    expect(within(log).getByText('create_elements')).toBeInTheDocument()
+    expect(within(log).getByText('已创建 1 个元素')).toBeInTheDocument()
+  })
+
+  it('引用定位:点击执行记录的 affectedIds chip → onHighlight 收到该元素 ID', async () => {
+    const { onHighlight, send } = await renderPanel([{ kind: 'call', call: callA }])
+
+    await send('创建一个文本')
+    const chip = await screen.findByRole('button', { name: 'elem-1' })
+    await userEvent.click(chip)
+
+    expect(onHighlight).toHaveBeenCalledTimes(1)
+    expect(onHighlight).toHaveBeenCalledWith(['elem-1'])
+  })
+
+  it('失败结果:执行记录展示错误码、自纠提示与入参位置', async () => {
+    const { send } = await renderPanel([{ kind: 'call', call: callA }], makeFailure)
+
+    await send('创建一个空文本元素')
+
+    const record = await screen.findByText(/invalid_params:第 1 个元素文本为空/)
+    expect(record).toHaveTextContent('(/elements/0/text)')
+  })
+
+  it('错误事件:展示可读信息与可重试提示,且不终止本轮回放', async () => {
+    const { send } = await renderPanel([
+      {
+        kind: 'fail',
+        error: { code: 'provider_error', message: '模拟供应商故障', retryable: true },
+      },
+      { kind: 'say', text: '兜底回复。' },
+    ])
+
+    await send('触发故障')
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('模拟供应商故障')).toBeInTheDocument()
+    expect(within(alert).getByText('(可重试)')).toBeInTheDocument()
+    // error 不终止流:兜底回复仍然出现
+    expect(await screen.findByText('兜底回复。')).toBeInTheDocument()
+  })
+
+  it('同一消息内多工具调用:执行记录归入同一 episode 分组', async () => {
+    const { send } = await renderPanel([
+      { kind: 'call', call: callA },
+      { kind: 'call', call: callB },
+    ])
+
+    await send('创建两个元素')
+    const toolNames = await screen.findAllByText('create_elements')
+    expect(toolNames).toHaveLength(2)
+
+    const groups = document.querySelectorAll('[data-episode]')
+    expect(groups).toHaveLength(1)
+    expect(within(groups[0] as HTMLElement).getAllByText('create_elements')).toHaveLength(2)
+  })
+})
