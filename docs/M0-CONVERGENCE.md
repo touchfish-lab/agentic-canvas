@@ -1,0 +1,107 @@
+# M0 收敛会材料(任务 6.1 准备)
+
+> 起草:成员 C(技术负责人) · 按 TEAM_PLAN M0 流程「C 出草案 → 三人异步评论 → 2 小时收敛会定稿」
+> 用法:会前各成员对第一部分每项决策标注 👍(同意)或写评论;会上只讨论有异议的项与第二部分待定案项。
+
+---
+
+## 第一部分 · 11 项接口决策确认(D8~D18,已写入 design.md)
+
+已随 PR #2 落形为代码的决策标注如下,评审时重点看代码形状是否与决策一致。
+
+| # | 决策 | 一句话内容 | 相关线 | 落形位置 | A | B | C |
+|---|------|-----------|--------|----------|---|---|---|
+| D8 | 数据模型与连线 | 三类元素;connector 以元素 ID 引用,端点随移动重算 | A,C,B | 待 A(2.1) | | | 👍 |
+| D9 | store 事务写入 | 只有 batch/事务形态;整体成败;origin/actorId/episode 必填 | A,B,C | `src/tools/registry.ts` ToolStorePort | | | 👍 |
+| D10 | ID 生成与引用 | 真实 ID 执行层分配;模型用 tempId 引用 | C,B | `src/tools/temp-id.ts` | | | 👍 |
+| D11 | 工具协议 provider 无关 | 中立 schema;翻译归 Runtime | C,B | `src/tools/protocol.ts` | | | 👍 |
+| D12 | 执行记录持久化 | A 提供分命名空间存储;B/C 持有各自记录结构 | A,B,C | 待 A | | | 👍 |
+| D13 | affectedIds 反查 | 执行结果携带 affectedIds;store 提供 highlight/focus | C,A,B | protocol.ts + registry.ts | | | 👍 |
+| D14 | 事务流格式 | 操作数组 + origin + actorId + episode + HLC;排序按 (HLC, actorId) | 全员 | `src/tools/transaction.ts` | | | 👍 |
+| D15 | 冲突策略 | 元素级 LWW + 事务原子应用;不用 CRDT | A,C | — | | | 👍 |
+| D16 | 撤销语义 | 逆向 patch;粒度 episode;撤销即广播事务 | C,A,B | — | | | 👍 |
+| D17 | 服务器职责 | 纯中继 + 房间 + 在线列表;校验只在发起端 | A,C | — | | | 👍 |
+| D18 | 降级开关 | 协同故障切单机;P0 独立于协同组件 | A,B | — | | | 👍 |
+
+另需会上正式确认(已在 proposal.md 定案、走个流程):**D5 仓库单包形态**(前后端共用 package.json + `tsconfig.server.json`,已落地)、**D7 模型调用经 server 中转**(key 只在 server 端环境变量)。
+
+---
+
+## 第二部分 · 待定案项(C 草案,会上定稿)
+
+### 议题 1 · 模型供应商与调试/演示两档模型
+
+**决策格式**(会上填空):
+
+- 调试档:________(供应商 / 模型名)
+- 演示档:________(供应商 / 模型名)
+- key 管理人:成员 B(确认)
+- 环境变量约定(建议,server 端):`MODEL_BASE_URL` / `MODEL_API_KEY` / `MODEL_NAME`,两档用前缀区分(如 `MODEL_DEBUG_*` / `MODEL_DEMO_*`)
+
+**C 草案建议**:
+
+- 两档都走 **OpenAI 兼容端点**(D4 允许 OpenAI 兼容 + Anthropic SDK 双实现;调试档若选国内可达的兼容服务,网络与费用都稳,演示前再用演示档跑通)
+- 调试档标准:便宜、快、function calling 稳定(国内兼容端点的 flash/turbo 级)
+- 演示档标准:指令跟随与多步工具编排强(旗舰级),演示视频用它
+- B 会上报告手头可用的 key 与额度,据实填空;Anthropic 直连如不可达,演示档在国内兼容端点的旗舰模型里选
+
+### 议题 2 · localStorage vs IndexedDB(D6 待确认)
+
+**C 草案建议:localStorage**。理由:
+
+- 负载估算:课题规模百级元素,JSON 序列化 < 100KB,localStorage 5MB 上限余量充足;执行记录 TEAM_PLAN A5 已要求设条数上限
+- 同步 API:store 集成零时序问题;IndexedDB 异步加载会牵连 store 初始化与「刷新后恢复」链路
+- D6 已定义两者接口等价,后续真要切不影响其他线
+- 反对条件:若 A 在实现中发现单键超限或性能问题,再评估 IndexedDB(会上给 A 一票否决权)
+
+### 议题 3 · connector 端点重算的锚点模式(design Open Questions)
+
+三档选型:
+
+| 方案 | 内容 | 优 | 劣 |
+|------|------|----|----|
+| a 中心连线 | 端点=两元素中心 | 零几何代码 | 线穿过元素,观感差 |
+| b 边界交点 | 中心连线与包围盒求交,交点为端点 | 观感正确;纯几何无新字段 | 需 bbox 求交(几十行) |
+| c 手动锚点 | 8 锚点 + side 字段手动指定 | 表达力最强 | 字段多、M2 工作量大 |
+
+**C 草案建议:方案 b + 可选 side 提示字段**:
+
+```ts
+// connector 端点引用(草案,供任务 2.1 采纳)
+interface ConnectorEndpoint {
+  elementId: string
+  /** 锚点侧提示,默认 'auto'(边界交点自动计算);手动指定时画到对应边中点 */
+  side?: 'auto' | 'top' | 'bottom' | 'left' | 'right'
+}
+```
+
+- M1/M2 只实现 `side: 'auto'`(bbox 求交),`side` 手动值留给后续;数据模型一次定形不改接口
+- bbox/求交函数放 shared geometry(A7 主笔,B 的 NearbyElements 与 C 的 arrange_elements 共用)
+
+### 议题 4 · 流程杂项
+
+1. **分支保护(任务 1.5,卡在权限)**:owner 二选一——网页配置(要求 PR + 1 approve + required check `lint + typecheck + test + build`),或给 C admin 由脚本配置。若私有仓库分支保护灰掉(Team 计划限制),决定:升计划 / 转 public / CI+自觉软约束
+2. **看板建档**:GitHub Projects 建 M0 看板,11 项决策与议题各建 issue,谁领谁关
+3. **M1 变更范围**(任务 6.3):确认后由任一成员发起 `/opsx:propose`(M1 最小垂直切片:Mock Agent + 首工具端到端)
+
+---
+
+## 第三部分 · 收敛会议程(2 小时)
+
+| 时长 | 议题 |
+|------|------|
+| 15min | PR #2 评审收口:工具协议接口形状,重点 `transaction.ts`(D14)与任务 2.2 的对齐方式 |
+| 40min | 逐项过 D8~D18(只讨论有异议项;无异议项静默通过) |
+| 25min | 议题 1~3 定稿(供应商 / 存储 / 锚点) |
+| 20min | A/B 接口草案评审(见 [M0-INTERFACE-DRAFTS.md](./M0-INTERFACE-DRAFTS.md)),A/B 认领改写 |
+| 10min | 议题 4 流程杂项 |
+| 10min | 缓冲与会后动作分派 |
+
+## 会后动作清单
+
+- [ ] A:任务 2.1~2.4 接口文件 PR(参照草案改写,合入 main 即接口冻结)
+- [ ] B:任务 4.1~4.3 接口文件 PR(同上)
+- [ ] A:任务 5.x headless store 骨架 PR
+- [ ] 三人:M1 change proposal(6.3)
+- [ ] owner:分支保护配置(1.5)
+- [ ] 议题 1~3 定案回写 design.md 与 TEAM_PLAN
