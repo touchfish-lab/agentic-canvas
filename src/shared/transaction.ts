@@ -65,22 +65,26 @@ export function createHlc(physical: number = Date.now(), counter: number = 0): H
 }
 
 /**
- * 本地发出事件时推进 HLC (D14):
- * 若本地物理时钟 P 大于最后一次 HLC 的 physical, 则 HLC = (P, 0);
- * 否则 HLC = (最后 physical, 最后 counter + 1)。
+ * 本地发出事件时推进 HLC (D14, 标准 Kulkarni 混合逻辑时钟):
+ * l' = max(last.physical, P)
+ * 若 l' === last.physical 则 c' = last.counter + 1; 否则 c' = 0
  */
 export function nextHlcLocal(lastHlc: HlcTimestamp, nowMs: number = Date.now()): HlcTimestamp {
   const physicalNow = Math.floor(nowMs)
-  if (physicalNow > lastHlc.physical) {
-    return { physical: physicalNow, counter: 0 }
+  const l = Math.max(lastHlc.physical, physicalNow)
+  if (l === lastHlc.physical) {
+    return { physical: l, counter: lastHlc.counter + 1 }
   }
-  return { physical: lastHlc.physical, counter: lastHlc.counter + 1 }
+  return { physical: l, counter: 0 }
 }
 
 /**
- * 接收远端事务时更新本地 HLC (D14):
- * 若本地物理时钟 P 小于 Pr, 则 HLC = (Pr, max(cr, 最后 counter) + 1);
- * 否则 HLC = (P, 最后 counter + 1)。
+ * 接收远端事务时更新本地 HLC (D14, 标准 Kulkarni 混合逻辑时钟):
+ * l' = max(last.physical, remote.physical, P)
+ * 若 l' === last.physical 且 l' === remote.physical 则 c' = max(last.counter, remote.counter) + 1
+ * 若 l' === last.physical 则 c' = last.counter + 1
+ * 若 l' === remote.physical 则 c' = remote.counter + 1
+ * 否则 (即 P 严格大于两端物理时间) 则 c' = 0
  */
 export function nextHlcRemote(
   lastHlc: HlcTimestamp,
@@ -88,16 +92,20 @@ export function nextHlcRemote(
   nowMs: number = Date.now(),
 ): HlcTimestamp {
   const physicalNow = Math.floor(nowMs)
-  if (physicalNow < remoteHlc.physical) {
-    return {
-      physical: remoteHlc.physical,
-      counter: Math.max(remoteHlc.counter, lastHlc.counter) + 1,
-    }
+  const l = Math.max(lastHlc.physical, remoteHlc.physical, physicalNow)
+
+  let c: number
+  if (l === lastHlc.physical && l === remoteHlc.physical) {
+    c = Math.max(lastHlc.counter, remoteHlc.counter) + 1
+  } else if (l === lastHlc.physical) {
+    c = lastHlc.counter + 1
+  } else if (l === remoteHlc.physical) {
+    c = remoteHlc.counter + 1
+  } else {
+    c = 0
   }
-  return {
-    physical: physicalNow,
-    counter: (physicalNow === lastHlc.physical ? lastHlc.counter : 0) + 1,
-  }
+
+  return { physical: l, counter: c }
 }
 
 /**

@@ -57,7 +57,45 @@ describe('HLC 混合逻辑时钟算法 (D14)', () => {
 
     const updated = nextHlcRemote(localHlc, remoteHlc, 1200)
     expect(updated.physical).toBe(1500)
-    expect(updated.counter).toBe(6) // Math.max(5, 2) + 1
+    expect(updated.counter).toBe(6) // remote.counter + 1
+    expect(compareHlc(updated, localHlc)).toBeGreaterThan(0)
+    expect(compareHlc(updated, remoteHlc)).toBeGreaterThan(0)
+  })
+
+  it('接收远端事务: 本地物理时钟落后且远端物理时钟较小时, 严格保持单调递增不回退', () => {
+    const localHlc = createHlc(1000, 5)
+    const remoteHlc = createHlc(850, 2)
+    const localPhysicalClock = 900 // 物理时钟落后于已推进的时钟
+
+    const updated = nextHlcRemote(localHlc, remoteHlc, localPhysicalClock)
+    expect(updated.physical).toBe(1000)
+    expect(updated.counter).toBe(6) // last.counter + 1
+    expect(compareHlc(updated, localHlc)).toBeGreaterThan(0)
+    expect(compareHlc(updated, remoteHlc)).toBeGreaterThan(0)
+  })
+
+  it('接收远端事务: 两端物理时钟相同且本地物理时钟滞后时, 取最大 counter 并递增', () => {
+    const localHlc = createHlc(1000, 5)
+    const remoteHlc = createHlc(1000, 8)
+    const localPhysicalClock = 900
+
+    const updated = nextHlcRemote(localHlc, remoteHlc, localPhysicalClock)
+    expect(updated.physical).toBe(1000)
+    expect(updated.counter).toBe(9) // Math.max(5, 8) + 1
+    expect(compareHlc(updated, localHlc)).toBeGreaterThan(0)
+    expect(compareHlc(updated, remoteHlc)).toBeGreaterThan(0)
+  })
+
+  it('接收远端事务: 当本地物理时钟超越两端时, physical 推进到最新且 counter 归零', () => {
+    const localHlc = createHlc(1000, 5)
+    const remoteHlc = createHlc(850, 2)
+    const localPhysicalClock = 1500
+
+    const updated = nextHlcRemote(localHlc, remoteHlc, localPhysicalClock)
+    expect(updated.physical).toBe(1500)
+    expect(updated.counter).toBe(0)
+    expect(compareHlc(updated, localHlc)).toBeGreaterThan(0)
+    expect(compareHlc(updated, remoteHlc)).toBeGreaterThan(0)
   })
 
   it('比较 HLC 大小: 物理时间优先, 物理时间相同时计数器优先', () => {
