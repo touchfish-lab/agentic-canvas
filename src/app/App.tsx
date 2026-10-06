@@ -2,8 +2,8 @@
 // M0 为最小可运行入口,仅确认脚手架链路(dev/build/CI)通畅。
 
 const MODULES = [
-  { name: 'shared', owner: '全员共管', status: 'M0 接口冻结中' },
-  { name: 'canvas', owner: '成员 A', status: 'M0 store 骨架待落地' },
+  { name: 'shared', owner: '全员共管', status: 'M0 数据模型与事务格式已落地' },
+  { name: 'canvas', owner: '成员 A', status: 'M0 store 骨架已落地' },
   { name: 'agent', owner: '成员 B', status: 'M0 Runtime 接口待落地' },
   { name: 'tools', owner: '成员 C', status: 'M0 协议接口已落地' },
   { name: 'server', owner: '成员 A + B', status: 'M2 实现' },

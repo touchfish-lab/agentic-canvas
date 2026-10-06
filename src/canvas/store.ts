@@ -1,0 +1,344 @@
+/**
+ * 画布 Headless Store 实现(任务 2.3, 5.1~5.4, D3, D8, D9, D12, D13)
+ *
+ * 规范依据: openspec/changes/m0-foundation/specs/canvas-store/spec.md
+ * 设计依据: openspec/changes/m0-foundation/design.md (D3, D8, D9, D12, D13)
+ * 职责归属: 成员 A (画布引擎与协同通道)
+ *
+ * 核心实现要点:
+ * 1. 事务唯一写入路径 (5.1, D9): 归因必填字段校验, 缺失即拒绝
+ * 2. 事务原子性 (5.2): 操作在草稿态批次执行, 任一失败整体回滚
+ * 3. 结构不变量检查 (5.3): 提交前检查连线两端存在性, 悬挂引用整体拒绝
+ * 4. 快照读取与事件订阅 (5.4): 同步快照读取与变更监听
+ * 5. 瞬态状态 (D13): highlight/focus 用于对话面板元素定位与高亮
+ * 6. connector 级联删除 (2.4, D8): 删除元素时相连 connector 自动级联清理
+ */
+
+import { createStore, type StoreApi } from 'zustand/vanilla'
+import {
+  type CanvasDocument,
+  type CanvasElement,
+  createEmptyCanvasDocument,
+  isConnectorElement,
+} from '../shared/element'
+import {
+  type AttributedTransaction,
+  type CanvasOperation,
+  validateTransactionAttribution,
+} from '../shared/transaction'
+import type {
+  CanvasStore,
+  CanvasStoreEvent,
+  CanvasStoreListener,
+  CanvasStoreSnapshot,
+  TransactionApplyResult,
+} from '../shared/store'
+import { StoreAttributionError, StoreOperationError } from './errors'
+import { checkStructureInvariants } from './invariants'
+
+/** Store 内部状态 */
+interface InternalStoreState {
+  document: CanvasDocument
+  selectedIds: readonly string[]
+  highlightedIds: readonly string[]
+  focusedId: string | null
+  transactions: readonly AttributedTransaction[]
+}
+
+/**
+ * 画布 Store 具体实现类 (Headless, 零 DOM 依赖, vitest 直接驱动)
+ */
+export class CanvasStoreImpl implements CanvasStore {
+  private readonly zustandStore: StoreApi<InternalStoreState>
+  private readonly listeners = new Set<CanvasStoreListener>()
+
+  constructor(initialDocument?: CanvasDocument) {
+    const doc = initialDocument ?? createEmptyCanvasDocument()
+    this.zustandStore = createStore<InternalStoreState>(() => ({
+      document: doc,
+      selectedIds: [],
+      highlightedIds: [],
+      focusedId: null,
+      transactions: [],
+    }))
+  }
+
+  /** 获取当前不可变快照 (5.4) */
+  getSnapshot(): CanvasStoreSnapshot {
+    const state = this.zustandStore.getState()
+    return {
+      document: state.document,
+      selectedIds: state.selectedIds,
+      highlightedIds: state.highlightedIds,
+      focusedId: state.focusedId,
+      transactions: state.transactions,
+    }
+  }
+
+  /** 获取当前文档 */
+  getDocument(): CanvasDocument {
+    return this.zustandStore.getState().document
+  }
+
+  /**
+   * 提交归因事务 (5.1~5.3, D9)
+   * 步骤:
+   * 1. 归因字段校验: origin, actorId, episode, id, hlc 完整性 (5.1)
+   * 2. 创建元素草稿, 批次应用操作 (5.2)
+   * 3. 级联删除相连 connector, 避免残留悬挂引用 (2.4)
+   * 4. 提交前进行结构不变量检查 (5.3)
+   * 5. 原子提交状态并通知订阅者 (5.4)
+   */
+  applyTransaction(tx: AttributedTransaction): TransactionApplyResult {
+    // 1. 归因字段严格校验 (5.1)
+    const attributionCheck = validateTransactionAttribution(tx)
+    if (!attributionCheck.ok) {
+      throw new StoreAttributionError(attributionCheck.error ?? '事务归因字段校验失败')
+    }
+
+    const currentState = this.zustandStore.getState()
+    const draftElements: Record<string, CanvasElement> = { ...currentState.document.elements }
+    const affectedIds = new Set<string>()
+
+    // 2. 批次执行操作 (草稿态执行, 遇到任何异常直接抛出, 状态不变保证原子性 5.2)
+    for (const op of tx.operations) {
+      this.applyOperation(op, draftElements, affectedIds)
+    }
+
+    // 3. 结构不变量严格校验 (5.3)
+    checkStructureInvariants(draftElements)
+
+    // 4. 全部校验通过, 原子生效新状态
+    const now = Date.now()
+    const nextDoc: CanvasDocument = {
+      ...currentState.document,
+      elements: Object.freeze(draftElements),
+      updatedAt: now,
+    }
+    const nextTransactions = [...currentState.transactions, tx]
+
+    this.zustandStore.setState({
+      document: nextDoc,
+      transactions: nextTransactions,
+    })
+
+    const snapshot = this.getSnapshot()
+    const event: CanvasStoreEvent = {
+      type: 'transaction_applied',
+      snapshot,
+      transaction: tx,
+      timestamp: now,
+    }
+
+    this.emitEvent(snapshot, event)
+
+    return {
+      transactionId: tx.id,
+      affectedIds: Array.from(affectedIds),
+    }
+  }
+
+  /** 兼容成员 C ToolStorePort 端口 (D9) */
+  apply(tx: AttributedTransaction): { transactionId: string } {
+    const res = this.applyTransaction(tx)
+    return { transactionId: res.transactionId }
+  }
+
+  /**
+   * 单个操作在草稿中的应用逻辑 (含级联删除与基本合法性校验)
+   */
+  private applyOperation(
+    op: CanvasOperation,
+    draft: Record<string, CanvasElement>,
+    affected: Set<string>,
+  ): void {
+    switch (op.kind) {
+      case 'create': {
+        const rawElem = op.element as Partial<CanvasElement>
+        if (!rawElem || typeof rawElem !== 'object') {
+          throw new StoreOperationError('创建操作失败: element 必须是非空对象')
+        }
+        if (!rawElem.id || typeof rawElem.id !== 'string') {
+          throw new StoreOperationError('创建操作失败: 元素必须包含有效的 "id"')
+        }
+        if (
+          !rawElem.type ||
+          (rawElem.type !== 'text' && rawElem.type !== 'shape' && rawElem.type !== 'connector')
+        ) {
+          throw new StoreOperationError(`创建操作失败: 元素 type "${String(rawElem.type)}" 非法`)
+        }
+        if (draft[rawElem.id]) {
+          throw new StoreOperationError(
+            `创建操作失败: 元素 ID "${rawElem.id}" 已存在, 禁止重复创建`,
+          )
+        }
+
+        // 类型特异性校验
+        if (rawElem.type === 'text' && typeof rawElem.text !== 'string') {
+          throw new StoreOperationError(`创建文本元素失败: "text" 字段必填且必须为字符串`)
+        }
+        if (rawElem.type === 'shape' && typeof rawElem.text !== 'string') {
+          throw new StoreOperationError(`创建图形元素失败: "text" 字段必填且必须为字符串`)
+        }
+        if (rawElem.type === 'connector') {
+          if (!rawElem.fromId || typeof rawElem.fromId !== 'string') {
+            throw new StoreOperationError('创建连线失败: 缺少有效的 "fromId"')
+          }
+          if (!rawElem.toId || typeof rawElem.toId !== 'string') {
+            throw new StoreOperationError('创建连线失败: 缺少有效的 "toId"')
+          }
+        }
+
+        draft[rawElem.id] = rawElem as CanvasElement
+        affected.add(rawElem.id)
+        break
+      }
+
+      case 'update': {
+        if (!op.elementId || typeof op.elementId !== 'string') {
+          throw new StoreOperationError('更新操作失败: 缺少目标 elementId')
+        }
+        const existing = draft[op.elementId]
+        if (!existing) {
+          throw new StoreOperationError(`更新操作失败: 未找到目标元素 "${op.elementId}"`)
+        }
+        const patch = op.patch as Partial<CanvasElement>
+        if (!patch || typeof patch !== 'object') {
+          throw new StoreOperationError('更新操作失败: patch 必须是非空对象')
+        }
+        if (patch.id !== undefined && patch.id !== op.elementId) {
+          throw new StoreOperationError(
+            `更新操作失败: 禁止修改元素 ID ("${op.elementId}" -> "${patch.id}")`,
+          )
+        }
+        if (patch.type !== undefined && patch.type !== existing.type) {
+          throw new StoreOperationError(
+            `更新操作失败: 禁止修改元素类型 ("${existing.type}" -> "${patch.type}")`,
+          )
+        }
+
+        // 浅合并并更新草稿
+        draft[op.elementId] = {
+          ...existing,
+          ...patch,
+        } as CanvasElement
+
+        affected.add(op.elementId)
+        break
+      }
+
+      case 'delete': {
+        if (!op.elementId || typeof op.elementId !== 'string') {
+          throw new StoreOperationError('删除操作失败: 缺少目标 elementId')
+        }
+        if (!draft[op.elementId]) {
+          throw new StoreOperationError(`删除操作失败: 未找到待删除元素 "${op.elementId}"`)
+        }
+
+        delete draft[op.elementId]
+        affected.add(op.elementId)
+
+        // 级联删除引用该元素的 connector (2.4, D8)
+        for (const [key, elem] of Object.entries(draft)) {
+          if (isConnectorElement(elem)) {
+            if (elem.fromId === op.elementId || elem.toId === op.elementId) {
+              delete draft[key]
+              affected.add(key)
+            }
+          }
+        }
+        break
+      }
+
+      default: {
+        const unknownOp = op as { kind: string }
+        throw new StoreOperationError(`不支持的操作类型: "${unknownOp.kind}"`)
+      }
+    }
+  }
+
+  /** 订阅状态变更 (5.4) */
+  subscribe(listener: CanvasStoreListener): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  /** 设置高亮瞬态状态 (D13) */
+  setHighlight(ids: readonly string[]): void {
+    this.zustandStore.setState({ highlightedIds: [...ids] })
+    const snapshot = this.getSnapshot()
+    this.emitEvent(snapshot, {
+      type: 'transient_changed',
+      snapshot,
+      timestamp: Date.now(),
+    })
+  }
+
+  /** 设置聚焦瞬态状态 (D13) */
+  setFocus(id: string | null): void {
+    this.zustandStore.setState({ focusedId: id })
+    const snapshot = this.getSnapshot()
+    this.emitEvent(snapshot, {
+      type: 'transient_changed',
+      snapshot,
+      timestamp: Date.now(),
+    })
+  }
+
+  /** 设置选中元素集合 */
+  setSelection(ids: readonly string[]): void {
+    this.zustandStore.setState({ selectedIds: [...ids] })
+    const snapshot = this.getSnapshot()
+    this.emitEvent(snapshot, {
+      type: 'transient_changed',
+      snapshot,
+      timestamp: Date.now(),
+    })
+  }
+
+  /** 清除所有瞬态状态 */
+  clearTransientStates(): void {
+    this.zustandStore.setState({ highlightedIds: [], focusedId: null })
+    const snapshot = this.getSnapshot()
+    this.emitEvent(snapshot, {
+      type: 'transient_changed',
+      snapshot,
+      timestamp: Date.now(),
+    })
+  }
+
+  /** 重置画布文档状态 */
+  reset(doc?: CanvasDocument): void {
+    const nextDoc = doc ?? createEmptyCanvasDocument()
+    this.zustandStore.setState({
+      document: nextDoc,
+      selectedIds: [],
+      highlightedIds: [],
+      focusedId: null,
+      transactions: [],
+    })
+    const snapshot = this.getSnapshot()
+    this.emitEvent(snapshot, {
+      type: 'reset',
+      snapshot,
+      timestamp: Date.now(),
+    })
+  }
+
+  private emitEvent(snapshot: CanvasStoreSnapshot, event: CanvasStoreEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(snapshot, event)
+      } catch (err) {
+        console.error('CanvasStore listener execution error:', err)
+      }
+    }
+  }
+}
+
+/** 工厂函数: 创建画布 Store 实例 */
+export function createCanvasStore(initialDocument?: CanvasDocument): CanvasStore {
+  return new CanvasStoreImpl(initialDocument)
+}
