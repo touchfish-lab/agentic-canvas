@@ -68,7 +68,7 @@ export const createElementsTool: ToolDefinition = {
             },
             position: {
               type: 'object',
-              description: '画布坐标',
+              description: '画布坐标(仅 text/shape 必填;connector 端点由几何派生,无需提供)',
               properties: {
                 x: { type: 'number', description: '横坐标' },
                 y: { type: 'number', description: '纵坐标' },
@@ -78,7 +78,7 @@ export const createElementsTool: ToolDefinition = {
             },
             size: {
               type: 'object',
-              description: '元素尺寸,宽高必须大于 0',
+              description: '元素尺寸,宽高必须大于 0(仅 text/shape 必填)',
               properties: {
                 width: { type: 'number', description: '宽度(> 0)' },
                 height: { type: 'number', description: '高度(> 0)' },
@@ -103,7 +103,7 @@ export const createElementsTool: ToolDefinition = {
               description: '可选样式键值(任意样式键均放行)',
             },
           },
-          required: ['kind', 'tempId', 'position', 'size'],
+          required: ['kind', 'tempId'],
           additionalProperties: false,
         },
       },
@@ -190,39 +190,47 @@ function parseAndValidate(
     }
     seenTempIds.add(tempId)
 
-    // 坐标有限(结构层已拒绝 NaN/Infinity,此处按语义规则双保险)
-    const position = element.position
-    if (!isPlainObject(position)) {
-      return {
-        ok: false,
-        issue: { path: `${base}/position`, message: `${label} 缺少 position 对象` },
+    // 坐标与尺寸:仅 text/shape 必填(connector 端点由几何派生,入参不收坐标,
+    // 见审查 2.4;缺省以零值占位与数据模型兼容,渲染层不读 connector 的 position/size)
+    let position = { x: 0, y: 0 }
+    let size = { width: 0, height: 0 }
+    if (kind === 'text' || kind === 'shape') {
+      // 坐标有限(结构层已拒绝 NaN/Infinity,此处按语义规则双保险)
+      const rawPosition = element.position
+      if (!isPlainObject(rawPosition)) {
+        return {
+          ok: false,
+          issue: { path: `${base}/position`, message: `${label} 缺少 position 对象` },
+        }
       }
-    }
-    for (const axis of ['x', 'y'] as const) {
-      const issue = requireFiniteNumber(
-        position[axis],
-        `${base}/position/${axis}`,
-        `${label} 的 position.${axis}`,
-      )
-      if (issue !== undefined) {
-        return { ok: false, issue }
+      for (const axis of ['x', 'y'] as const) {
+        const issue = requireFiniteNumber(
+          rawPosition[axis],
+          `${base}/position/${axis}`,
+          `${label} 的 position.${axis}`,
+        )
+        if (issue !== undefined) {
+          return { ok: false, issue }
+        }
       }
-    }
 
-    // 尺寸为正(0 与负数拒绝)
-    const size = element.size
-    if (!isPlainObject(size)) {
-      return { ok: false, issue: { path: `${base}/size`, message: `${label} 缺少 size 对象` } }
-    }
-    for (const dimension of ['width', 'height'] as const) {
-      const issue = requirePositiveNumber(
-        size[dimension],
-        `${base}/size/${dimension}`,
-        `${label} 的 size.${dimension}`,
-      )
-      if (issue !== undefined) {
-        return { ok: false, issue }
+      // 尺寸为正(0 与负数拒绝)
+      const rawSize = element.size
+      if (!isPlainObject(rawSize)) {
+        return { ok: false, issue: { path: `${base}/size`, message: `${label} 缺少 size 对象` } }
       }
+      for (const dimension of ['width', 'height'] as const) {
+        const issue = requirePositiveNumber(
+          rawSize[dimension],
+          `${base}/size/${dimension}`,
+          `${label} 的 size.${dimension}`,
+        )
+        if (issue !== undefined) {
+          return { ok: false, issue }
+        }
+      }
+      position = { x: rawPosition.x as number, y: rawPosition.y as number }
+      size = { width: rawSize.width as number, height: rawSize.height as number }
     }
 
     // 文本/图形:文本必填且非空白;连线:端点字段必填(引用存在性在第 ③ 步统一校验)

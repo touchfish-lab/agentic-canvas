@@ -36,8 +36,7 @@ const validInput = {
     {
       kind: 'connector',
       tempId: 'tmp-link',
-      position: { x: 0, y: 0 },
-      size: { width: 1, height: 1 },
+      // 连线不提供 position/size(审查 2.4:端点由几何派生,入参不收坐标)
       fromTempId: 'tmp-title',
       toTempId: 'tmp-box',
     },
@@ -252,6 +251,49 @@ describe('create_elements · 非法入参整批拒绝(m1 spec:画布状态不变
       },
       '/elements/0/fromTempId',
     )
+  })
+
+  it('text 缺 position → /elements/0/position(坐标仅 text/shape 必填,审查 2.4)', async () => {
+    await expectRejectedCleanly(
+      {
+        elements: [
+          { kind: 'text', tempId: 'tmp-a', text: '缺坐标', size: { width: 1, height: 1 } },
+        ],
+      },
+      '/elements/0/position',
+    )
+  })
+
+  it('connector 不带 position/size 可创建成功(端点由几何派生,零值占位落库)', async () => {
+    const registry = createBuiltinToolRegistry()
+    const { ctx, store } = setup()
+    const result = await registry.execute(
+      call({
+        elements: [
+          {
+            kind: 'text',
+            tempId: 'tmp-a',
+            text: 'A',
+            position: { x: 0, y: 0 },
+            size: { width: 1, height: 1 },
+          },
+          {
+            kind: 'text',
+            tempId: 'tmp-b',
+            text: 'B',
+            position: { x: 9, y: 9 },
+            size: { width: 1, height: 1 },
+          },
+          { kind: 'connector', tempId: 'tmp-l', fromTempId: 'tmp-a', toTempId: 'tmp-b' },
+        ],
+      }),
+      ctx,
+    )
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.affectedIds).toHaveLength(3)
+    }
+    expect(store.getElements().get('elem-3')?.type).toBe('connector')
   })
 
   it('元素级未知字段(additionalProperties: false)→ /elements/0/foo', async () => {

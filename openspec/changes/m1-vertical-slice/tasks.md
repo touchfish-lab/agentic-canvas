@@ -12,7 +12,7 @@
 
 ## 2. 内置工具 create_elements(负责人:C)
 
-- [x] 2.1 (C) 实现 `create_elements`:入参 schema(批量 elements,每项含 kind/text/position/size/style/tempId)、按 M1-C 流程执行、单条归因事务写入
+- [x] 2.1 (C) 实现 `create_elements`:入参 schema(批量 elements,每项含 kind/tempId 必填;text/shape 另必填 text/position/size,connector 另必填 fromTempId/toTempId、不收坐标——端点由几何派生,审查 2.4)、按 M1-C 流程执行、单条归因事务写入
 - [x] 2.2 (C) tempId 全链路:执行时分配真实 ID、批内绑定与解析(连线引用同批 tempId 可解析)、`affectedIds` 返回真实 ID
 - [x] 2.3 (C) dry-run 产出 PlannedChanges(creates 清单含预分配 ID),与 execute 共享校验路径
 - [x] 2.4 (C) vitest:批量创建文本+图形+连线(tempId 引用)端到端断言 store 状态;失败用例画布状态不变

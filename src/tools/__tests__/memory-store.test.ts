@@ -18,12 +18,22 @@ const textElement = (id: string, text = '文本'): CanvasOperation => ({
 })
 
 describe('内存版 store 适配(任务 1.5:ToolStorePort + 结构不变量最终防线)', () => {
-  it('apply 返回 transactionId,元素与事务落盘', () => {
+  it('apply 返回 transactionId 与 affectedIds(含全部受影响元素),元素与事务落盘', () => {
     const store = createMemoryStore()
-    const result = store.apply(tx([textElement('e1')]))
-    expect(result).toEqual({ transactionId: 'txn-1' })
-    expect(store.getElements().size).toBe(1)
+    const result = store.apply(tx([textElement('e1'), textElement('e2')]))
+    expect(result.transactionId).toBe('txn-1')
+    expect(result.affectedIds).toEqual(['e1', 'e2'])
+    expect(store.getElements().size).toBe(2)
     expect(store.getTransactions()).toHaveLength(1)
+  })
+
+  it('getDocument 返回 CanvasDocument 形状(schemaVersion 与元素字典)', () => {
+    const store = createMemoryStore()
+    store.apply(tx([textElement('e1')]))
+    const doc = store.getDocument()
+    expect(doc.schemaVersion).toBe(1)
+    expect(Object.keys(doc.elements)).toContain('e1')
+    expect(doc.id).toBe('memory-document')
   })
 
   it('create 重复 ID 拒绝(store 已有 / 同事务内重复均算)', () => {

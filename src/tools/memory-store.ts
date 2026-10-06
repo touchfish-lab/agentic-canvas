@@ -14,6 +14,7 @@
 
 import { ToolExecutionAbort, type ToolStorePort } from './registry'
 import type { AttributedTransaction } from './transaction'
+import { CURRENT_SCHEMA_VERSION, type CanvasDocument, type CanvasElement } from '../shared/element'
 
 /** 元素负载:宽形状占位,字段形状以 A 线数据模型(PR #4)定案后收敛。 */
 type MemoryElement = Record<string, unknown>
@@ -30,6 +31,7 @@ export interface MemoryStore extends ToolStorePort {
 export function createMemoryStore(): MemoryStore {
   const elements = new Map<string, MemoryElement>()
   const transactions: AttributedTransaction[] = []
+  const createdAt = Date.now()
 
   /** 读取元素,不存在视为内部错误(前置检查已保证存在)。 */
   const mustGet = (staged: Map<string, MemoryElement>, id: string): MemoryElement => {
@@ -41,7 +43,10 @@ export function createMemoryStore(): MemoryStore {
   }
 
   return {
-    apply(transaction: AttributedTransaction): { transactionId: string } {
+    apply(transaction: AttributedTransaction): {
+      transactionId: string
+      affectedIds: readonly string[]
+    } {
       if (typeof transaction.id !== 'string' || transaction.id === '') {
         throw new ToolExecutionAbort('事务缺少有效 id')
       }
@@ -49,8 +54,9 @@ export function createMemoryStore(): MemoryStore {
         throw new ToolExecutionAbort(`事务 '${transaction.id}' 的 operations 必须是数组`)
       }
 
-      // 暂存副本上预演全部操作:任一不变量被破坏即整体拒绝
+      // 暂存副本上预演全部操作:任一不变量被破坏即整体拒绝;同时追踪受影响元素
       const staged = new Map(elements)
+      const affected = new Set<string>()
       for (const operation of transaction.operations) {
         if (typeof operation !== 'object' || operation === null || !('kind' in operation)) {
           throw new ToolExecutionAbort(`事务 '${transaction.id}' 包含非法操作`)
@@ -84,6 +90,7 @@ export function createMemoryStore(): MemoryStore {
             }
           }
           staged.set(id, { ...element })
+          affected.add(id)
         } else if (operation.kind === 'update') {
           if (!staged.has(operation.elementId)) {
             throw new ToolExecutionAbort(
@@ -103,6 +110,7 @@ export function createMemoryStore(): MemoryStore {
             ...mustGet(staged, operation.elementId),
             ...operation.patch,
           })
+          affected.add(operation.elementId)
         } else if (operation.kind === 'delete') {
           if (!staged.has(operation.elementId)) {
             throw new ToolExecutionAbort(
@@ -110,6 +118,7 @@ export function createMemoryStore(): MemoryStore {
             )
           }
           staged.delete(operation.elementId)
+          affected.add(operation.elementId)
         } else {
           throw new ToolExecutionAbort(`事务 '${transaction.id}' 包含未知操作 kind`)
         }
@@ -121,8 +130,18 @@ export function createMemoryStore(): MemoryStore {
         elements.set(id, element)
       }
       transactions.push(transaction)
-      return { transactionId: transaction.id }
+      return { transactionId: transaction.id, affectedIds: [...affected] }
     },
+
+    getDocument: (): CanvasDocument => ({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      id: 'memory-document',
+      title: '内存测试画布',
+      // 宽形状负载投影为 CanvasElement:内存版只承载测试数据,字段合法性由写入侧校验
+      elements: Object.fromEntries(elements) as unknown as Readonly<Record<string, CanvasElement>>,
+      createdAt,
+      updatedAt: transactions.at(-1)?.hlc.physical ?? createdAt,
+    }),
 
     getElements: (): ReadonlyMap<string, MemoryElement> => new Map(elements),
 

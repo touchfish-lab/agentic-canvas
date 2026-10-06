@@ -17,6 +17,7 @@ import type {
 } from './protocol'
 import type { AttributedTransaction } from './transaction'
 import type { TempIdMapper } from './temp-id'
+import type { CanvasDocument } from '../shared/element'
 import { validateSchema } from './validate'
 
 /**
@@ -28,8 +29,19 @@ export interface ToolStorePort {
   /**
    * 以归因事务批量写入 store:整体成功或整体失败(D9)。
    * 结构不变量检查(悬挂引用、connector 两端缺失)由 store 侧执行,拒绝时抛错。
+   * 返回 affectedIds 含级联受影响元素(如级联删除的 connector),与
+   * `CanvasStore.applyTransaction` 的 `TransactionApplyResult` 形状一致。
    */
-  apply(transaction: AttributedTransaction): { transactionId: string }
+  apply(transaction: AttributedTransaction): {
+    transactionId: string
+    affectedIds: readonly string[]
+  }
+  /**
+   * 只读查询当前画布文档:供工具层在 execute/dry-run 预检查引用存在性
+   * (dry-run 不写 store,store 侧不变量不会触发,悬挂引用必须在此预检),
+   * 与 `CanvasStore.getDocument` 形状一致。
+   */
+  getDocument(): CanvasDocument
 }
 
 /** 工具执行上下文:归因信息与跨线端口的注入点(组装层负责装配)。 */
