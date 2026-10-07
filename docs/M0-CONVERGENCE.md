@@ -11,13 +11,13 @@
 
 | # | 决策 | 一句话内容 | 相关线 | 落形位置 | A | B | C |
 |---|------|-----------|--------|----------|---|---|---|
-| D8 | 数据模型与连线 | 三类元素;connector 以元素 ID 引用,端点随移动重算 | A,C,B | 待 A(2.1) | | | 👍 |
-| D9 | store 事务写入 | 只有 batch/事务形态;整体成败;origin/actorId/episode 必填 | A,B,C | `src/tools/registry.ts` ToolStorePort | | | 👍 |
-| D10 | ID 生成与引用 | 真实 ID 执行层分配;模型用 tempId 引用 | C,B | `src/tools/temp-id.ts` | | | 👍 |
-| D11 | 工具协议 provider 无关 | 中立 schema;翻译归 Runtime | C,B | `src/tools/protocol.ts` | | | 👍 |
-| D12 | 执行记录持久化 | A 提供分命名空间存储;B/C 持有各自记录结构 | A,B,C | 待 A | | | 👍 |
-| D13 | affectedIds 反查 | 执行结果携带 affectedIds;store 提供 highlight/focus | C,A,B | protocol.ts + registry.ts | | | 👍 |
-| D14 | 事务流格式 | 操作数组 + origin + actorId + episode + HLC;排序按 (HLC, actorId) | 全员 | `src/tools/transaction.ts` | | | 👍 |
+| D8 | 数据模型与连线 | 三类元素;connector 以元素 ID 引用,端点随移动重算 | A,C,B | `src/shared/element.ts`(PR #4) | | | 👍 |
+| D9 | store 事务写入 | 只有 batch/事务形态;整体成败;origin/actorId/episode 必填 | A,B,C | `src/shared/transaction.ts` 校验 + `src/canvas/store.ts`(PR #4);端口见 `src/shared/tool-protocol.ts` | | | 👍 |
+| D10 | ID 生成与引用 | 真实 ID 执行层分配;模型用 tempId 引用 | C,B | `src/tools/temp-id.ts`(PR #2) | | | 👍 |
+| D11 | 工具协议 provider 无关 | 中立 schema;翻译归 Runtime | C,B | `src/shared/tool-protocol.ts`(PR #10 上移) | | | 👍 |
+| D12 | 执行记录持久化 | A 提供分命名空间存储;B/C 持有各自记录结构 | A,B,C | `src/shared/persistence.ts`(PR #4) | | | 👍 |
+| D13 | affectedIds 反查 | 执行结果携带 affectedIds;store 提供 highlight/focus | C,A,B | `src/shared/tool-protocol.ts` + `src/canvas/store.ts`(PR #4/#10/#12) | | | 👍 |
+| D14 | 事务流格式 | 操作数组 + origin + actorId + episode + HLC;排序按 (HLC, actorId) | 全员 | `src/shared/transaction.ts`(PR #4,含标准 Kulkarni HLC) | | | 👍 |
 | D15 | 冲突策略 | 元素级 LWW + 事务原子应用;不用 CRDT | A,C | — | | | 👍 |
 | D16 | 撤销语义 | 逆向 patch;粒度 episode;撤销即广播事务 | C,A,B | — | | | 👍 |
 | D17 | 服务器职责 | 纯中继 + 房间 + 在线列表;校验只在发起端 | A,C | — | | | 👍 |

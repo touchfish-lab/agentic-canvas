@@ -1,5 +1,12 @@
 # M0 接口草案 · store API 与 Agent Runtime(供 A/B 评审后各自主笔)
 
+> **状态更新(2026-10-06)**:本草案已完成历史使命,大部分形状已被正式实现取代——
+> 数据模型与 store 见 `src/shared/element.ts`、`src/shared/store.ts`、`src/shared/transaction.ts`、`src/canvas/store.ts`(PR #4);
+> Runtime 接口见 `src/shared/agent-runtime.ts`(PR #10,接口落 shared 修正了本草案 §二 的位置建议);
+> 工具协议权威类型见 `src/shared/tool-protocol.ts`(PR #10 上移)。
+> 与草案的已知分歧:A 实现为平铺 `fromId/toId`(优于草案嵌套式,评审已确认)、
+> `BaseElement/shapeKind/Record` 命名(以实现为准)。以下原文仅作决策过程存档,不再作为实现依据。
+
 > 起草:成员 C(技术负责人)。按 TEAM_PLAN M0 流程,接口文件由主笔人落地;
 > 本草案的作用是给出与已合入协议(见下)对齐的起点形状,把三条线的开发并行化。
 > A/B 评审时直接在本文件上改(异步评论),定稿后以各自 PR 落入代码,接口冻结生效。
