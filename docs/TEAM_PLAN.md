@@ -139,7 +139,7 @@ M0 同时定案的事项:
 
 | 机制 | 规则 |
 |---|---|
-| 分支 | main 保护;一条线一个 feature 分支,小步提交、小步 PR |
+| 分支 | 只经 PR 合入 main;一条线一个 feature 分支,小步提交、小步 PR;分支保护在组织当前套餐下不可配置,见 [issue #15](https://github.com/touchfish-lab/agentic-canvas/issues/15) |
 | 代码评审 | PR 必须由另外两人中至少一人 review 后合并;PR 必带对应测试 |
 | shared 目录 | 公共类型与常量;改动需三人同意,走小 PR 并在群里说明 |
 | 看板 | GitHub Projects;issue 认领,谁领谁关 |
