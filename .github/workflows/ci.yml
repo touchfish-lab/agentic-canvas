@@ -1,5 +1,5 @@
 # CI 合并门禁(project-scaffold 规格):
-# 每个 PR 执行 lint 与 vitest,未通过不得合并;main 分支保护(任务 1.5)在仓库设置中配置。
+# 每个 PR 执行 lint 与 vitest,未通过不得合并;main 分支保护在组织当前套餐下不可配置(见 issue #15),评审要求由 PR 记录承载。
 name: CI
 
 on:
