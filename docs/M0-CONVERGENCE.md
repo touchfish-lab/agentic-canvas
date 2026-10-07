@@ -83,7 +83,7 @@ interface ConnectorElement extends BaseElement {
 
 ### 议题 4 · 流程杂项
 
-1. **分支保护(任务 1.5,卡在权限)**:owner 二选一——网页配置(要求 PR + 1 approve + required check `lint + typecheck + test + build`),或给 C admin 由脚本配置。若私有仓库分支保护灰掉(Team 计划限制),决定:升计划 / 转 public / CI+自觉软约束
+1. **分支保护(任务 1.5)**:已定案,不配置。核实结论:组织 `touchfish-lab` 为 GitHub Free 计划,该计划对私有仓库不提供分支保护功能,条目从 `m0-foundation` 任务清单移除;所有者决定组织套餐、仓库可见性与仓库归属均维持现状。决策记录与后续触发条件见 [issue #15](https://github.com/touchfish-lab/agentic-canvas/issues/15)。由此合并门禁中的「至少一人 approve」由评审纪律与 PR 记录承载,CI 状态检查也不阻断合并,合并前需人工确认。
 2. **看板建档**:GitHub Projects 建 M0 看板,11 项决策与议题各建 issue,谁领谁关
 3. **M1 变更范围**(任务 6.3):确认后由任一成员发起 `/opsx:propose`(M1 最小垂直切片:Mock Agent + 首工具端到端)
 
@@ -106,5 +106,5 @@ interface ConnectorElement extends BaseElement {
 - [ ] B:任务 4.1~4.3 接口文件 PR(同上)
 - [ ] A:任务 5.x headless store 骨架 PR
 - [ ] 三人:M1 change proposal(6.3)
-- [ ] owner:分支保护配置(1.5)
+- [x] owner:分支保护(1.5)——决定不配置,组织套餐、仓库可见性与归属维持现状,记录见 [issue #15](https://github.com/touchfish-lab/agentic-canvas/issues/15)
 - [ ] 议题 1~3 定案回写 design.md 与 TEAM_PLAN
