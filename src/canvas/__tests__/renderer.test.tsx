@@ -1,0 +1,191 @@
+import { describe, expect, it, afterEach } from 'vitest'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { createCanvasStore } from '../store'
+import { CanvasView } from '../renderer/CanvasView'
+import { type AttributedTransaction, createHlc } from '../../shared/transaction'
+import type {
+  CanvasElement,
+  ShapeElement,
+  TextElement,
+  ConnectorElement,
+} from '../../shared/element'
+
+afterEach(cleanup)
+
+let txCounter = 0
+
+/** 构造测试用创建事务 */
+function createTx(elements: readonly CanvasElement[]): AttributedTransaction {
+  txCounter += 1
+  return {
+    id: `txn-render-${txCounter}`,
+    origin: 'agent',
+    actorId: 'agent-test',
+    episode: `ep-render-${txCounter}`,
+    hlc: createHlc(Date.now(), txCounter),
+    operations: elements.map((element) => ({ kind: 'create' as const, element })),
+  }
+}
+
+function shape(id: string, kind: ShapeElement['shapeKind'], x: number, y: number): ShapeElement {
+  return {
+    id,
+    type: 'shape',
+    shapeKind: kind,
+    position: { x, y },
+    size: { width: 100, height: 60 },
+    text: `标签-${id}`,
+    style: {},
+  }
+}
+
+function textElement(id: string, x: number, y: number, content: string): TextElement {
+  return {
+    id,
+    type: 'text',
+    position: { x, y },
+    size: { width: 200, height: 60 },
+    text: content,
+    style: {},
+  }
+}
+
+function connector(id: string, fromId: string, toId: string): ConnectorElement {
+  return {
+    id,
+    type: 'connector',
+    fromId,
+    toId,
+    position: { x: 0, y: 0 },
+    size: { width: 0, height: 0 },
+    style: {},
+  }
+}
+
+function setupStore(): ReturnType<typeof createCanvasStore> {
+  const store = createCanvasStore()
+  store.applyTransaction(
+    createTx([
+      textElement('t1', 100, 100, 'hello 画布'),
+      shape('r1', 'rectangle', 300, 100),
+      shape('c1', 'circle', 500, 100),
+      shape('d1', 'diamond', 300, 300),
+      shape('tri1', 'triangle', 500, 300),
+      connector('conn1', 'r1', 'c1'),
+    ]),
+  )
+  return store
+}
+
+describe('SVG 渲染三类元素(任务 6.1)', () => {
+  it('文本、四种图形与连线全部出现在 DOM 中', () => {
+    const store = setupStore()
+    const { container } = render(<CanvasView store={store} />)
+
+    const groups = container.querySelectorAll('[data-element-id]')
+    expect(groups).toHaveLength(6)
+
+    // 文本经 foreignObject 容器渲染
+    const textDiv = container.querySelector('[data-element-id="t1"] foreignObject div')
+    expect(textDiv?.textContent).toBe('hello 画布')
+
+    // 四类图形节点
+    expect(container.querySelector('[data-element-id="r1"] rect')).not.toBeNull()
+    expect(container.querySelector('[data-element-id="c1"] ellipse')).not.toBeNull()
+    expect(container.querySelectorAll('[data-element-id="d1"] polygon')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-element-id="tri1"] polygon')).toHaveLength(1)
+
+    // 图形标签
+    expect(container.querySelector('[data-element-id="r1"] text')?.textContent).toBe('标签-r1')
+  })
+
+  it('connector auto 端点按两端元素几何计算: 并排矩形与椭圆连线落在相接边缘', () => {
+    const store = setupStore()
+    const { container } = render(<CanvasView store={store} />)
+
+    const line = container.querySelector('[data-element-id="conn1"] line')
+    expect(line).not.toBeNull()
+    // r1: (300,100,100,60) 右缘 x=400; c1: (500,100,100,60) 左缘 x=500; 纵向中心 y=130
+    expect(line?.getAttribute('x1')).toBe('400')
+    expect(line?.getAttribute('y1')).toBe('130')
+    expect(line?.getAttribute('x2')).toBe('500')
+    expect(line?.getAttribute('y2')).toBe('130')
+  })
+
+  it('store 事务应用后渲染自动更新(订阅驱动, 任务 5.4)', () => {
+    const store = setupStore()
+    const { container } = render(<CanvasView store={store} />)
+
+    act(() => {
+      store.applyTransaction({
+        id: 'txn-move-1',
+        origin: 'agent',
+        actorId: 'agent-test',
+        episode: 'ep-move-1',
+        hlc: createHlc(Date.now(), 99),
+        operations: [
+          {
+            kind: 'update',
+            elementId: 'r1',
+            patch: { position: { x: 800, y: 500 } },
+          },
+        ],
+      })
+    })
+
+    const rect = container.querySelector('[data-element-id="r1"] rect')
+    expect(rect?.getAttribute('x')).toBe('800')
+    expect(rect?.getAttribute('y')).toBe('500')
+
+    // 移动后 conn1 的起点跟随重算: 新中心 (850,530) 朝 c1 中心连线从上缘穿出
+    const line = container.querySelector('[data-element-id="conn1"] line')
+    expect(line?.getAttribute('x1')).toBe('827.5')
+    expect(line?.getAttribute('y1')).toBe('500')
+  })
+
+  it('高亮与聚焦瞬态呈现可区分视觉, 清除后恢复常态', () => {
+    const store = setupStore()
+    const { container } = render(<CanvasView store={store} />)
+
+    act(() => {
+      store.setHighlight(['t1'])
+      store.setFocus('r1')
+    })
+
+    const highlighted = container.querySelector('[data-element-id="t1"]')
+    expect(highlighted?.getAttribute('data-highlighted')).toBe('true')
+    expect(
+      container.querySelector('[data-element-id="t1"] [data-role="highlight-ring"]'),
+    ).not.toBeNull()
+
+    const focused = container.querySelector('[data-element-id="r1"]')
+    expect(focused?.getAttribute('data-focused')).toBe('true')
+    expect(
+      container.querySelector('[data-element-id="r1"] [data-role="focus-ring"]'),
+    ).not.toBeNull()
+
+    act(() => {
+      store.clearTransientStates()
+    })
+    expect(
+      container.querySelector('[data-element-id="t1"] [data-role="highlight-ring"]'),
+    ).toBeNull()
+    expect(container.querySelector('[data-element-id="r1"] [data-role="focus-ring"]')).toBeNull()
+  })
+
+  it('双击画布空白触发回调, 双击元素内部不触发', () => {
+    const store = setupStore()
+    const points: { x: number; y: number }[] = []
+    const { container } = render(
+      <CanvasView store={store} onCanvasDoubleClick={(point) => points.push(point)} />,
+    )
+
+    const background = container.querySelector('[data-role="canvas-background"]') as Element
+    fireEvent.dblClick(background, { clientX: 220, clientY: 150 })
+    expect(points).toEqual([{ x: 220, y: 150 }])
+
+    const shapeRect = container.querySelector('[data-element-id="r1"] rect') as Element
+    fireEvent.dblClick(shapeRect, { clientX: 350, clientY: 130 })
+    expect(points).toHaveLength(1)
+  })
+})
