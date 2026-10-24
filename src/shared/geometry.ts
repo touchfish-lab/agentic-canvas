@@ -1,0 +1,212 @@
+/**
+ * 共享几何算法库(任务 6.2, A7, M1-F)
+ *
+ * 规范依据: openspec/changes/m1-vertical-slice/specs/canvas-rendering/spec.md
+ * 设计依据: openspec/changes/m1-vertical-slice/design.md (M1-F)
+ * 职责归属: 成员 A 主笔, 供 A 线渲染、B 线上下文构建与 C 线布局工具共用
+ *
+ * 核心约定:
+ * 1. 全部为纯函数, 无状态、无副作用, 可在 node 与浏览器环境直接运行
+ * 2. connector auto 锚点 = 两端元素中心连线与元素几何边界求交(收敛会议题 3 方案 b)
+ * 3. 边界形状三类: 矩形(text 及默认)、椭圆(shapeKind circle)、菱形(shapeKind diamond);
+ *    triangle 以外接包围盒矩形近似(M1 渲染精度要求内)
+ */
+
+import type { AnchorPosition, CanvasElement, Point, ShapeKind, Size } from './element.js'
+
+/** 轴对齐包围盒, x/y 为左上角 */
+export interface BoundingBox {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+/** 求交边界形状类别 */
+export type BoundaryShape = 'rectangle' | 'ellipse' | 'diamond'
+
+/** 根据 position 与 size 计算包围盒 */
+export function computeBoundingBox(position: Point, size: Size): BoundingBox {
+  return { x: position.x, y: position.y, width: size.width, height: size.height }
+}
+
+/** 计算元素的包围盒(connector 使用其持久化的投影 bbox) */
+export function computeElementBoundingBox(element: CanvasElement): BoundingBox {
+  return computeBoundingBox(element.position, element.size)
+}
+
+/** 包围盒中心点 */
+export function boundingBoxCenter(bbox: BoundingBox): Point {
+  return { x: bbox.x + bbox.width / 2, y: bbox.y + bbox.height / 2 }
+}
+
+/** 两点欧氏距离 */
+export function distanceBetweenPoints(a: Point, b: Point): number {
+  return Math.hypot(b.x - a.x, b.y - a.y)
+}
+
+/**
+ * 判定两个包围盒是否重叠
+ * @param tolerance 容差, 边缘相接(间距 <= tolerance)即视为重叠
+ */
+export function boundingBoxesOverlap(a: BoundingBox, b: BoundingBox, tolerance = 0): boolean {
+  return (
+    a.x < b.x + b.width + tolerance &&
+    a.x + a.width > b.x - tolerance &&
+    a.y < b.y + b.height + tolerance &&
+    a.y + a.height > b.y - tolerance
+  )
+}
+
+/** 最近邻查询结果 */
+export interface NearestElement {
+  readonly element: CanvasElement
+  readonly distance: number
+}
+
+/**
+ * 查找包围盒中心距离指定点最近的元素(供 B 线上下文构建 NearbyElements 使用)
+ * @returns 元素列表为空时返回 null
+ */
+export function findNearestElement(
+  point: Point,
+  elements: readonly CanvasElement[],
+): NearestElement | null {
+  let best: NearestElement | null = null
+  for (const element of elements) {
+    const distance = distanceBetweenPoints(
+      point,
+      boundingBoxCenter(computeElementBoundingBox(element)),
+    )
+    if (best === null || distance < best.distance) {
+      best = { element, distance }
+    }
+  }
+  return best
+}
+
+/** 图形种类的求交边界形状映射(circle 以椭圆边界求交, triangle 以矩形近似) */
+export function boundaryShapeOfShapeKind(shapeKind: ShapeKind): BoundaryShape {
+  switch (shapeKind) {
+    case 'circle':
+      return 'ellipse'
+    case 'diamond':
+      return 'diamond'
+    case 'rectangle':
+    case 'triangle':
+      return 'rectangle'
+  }
+}
+
+/**
+ * 中心连线与包围盒几何边界求交(任务 6.2 核心, 收敛会议题 3 方案 b)
+ *
+ * 语义: from 位于图形内部(通常为元素中心), 求从 from 出发沿 toward 方向的射线
+ * 与指定边界形状的交点。三个公式统一为「沿方向 d 的边界缩放系数 t」:
+ * - rectangle: t = min(hw/|dx|, hh/|dy|)(仅对非零分量)
+ * - ellipse:   (dx/hw)^2 + (dy/hh)^2 = 1 的正根
+ * - diamond:   |dx|/hw + |dy|/hh = 1 的正根
+ * 当 from 与 toward 重合或包围盒退化(width/height 为 0)时返回 from 本身。
+ */
+export function intersectBoundingBox(
+  from: Point,
+  toward: Point,
+  bbox: BoundingBox,
+  shape: BoundaryShape = 'rectangle',
+): Point {
+  const dx = toward.x - from.x
+  const dy = toward.y - from.y
+  const hw = bbox.width / 2
+  const hh = bbox.height / 2
+
+  if (hw <= 0 || hh <= 0 || (dx === 0 && dy === 0)) {
+    return { x: from.x, y: from.y }
+  }
+
+  let t: number
+  switch (shape) {
+    case 'ellipse': {
+      const denom = Math.hypot(dx / hw, dy / hh)
+      t = denom === 0 ? 0 : 1 / denom
+      break
+    }
+    case 'diamond': {
+      const sum = Math.abs(dx) / hw + Math.abs(dy) / hh
+      t = sum === 0 ? 0 : 1 / sum
+      break
+    }
+    case 'rectangle': {
+      let candidate = Infinity
+      if (dx !== 0) candidate = Math.min(candidate, hw / Math.abs(dx))
+      if (dy !== 0) candidate = Math.min(candidate, hh / Math.abs(dy))
+      t = candidate
+      break
+    }
+  }
+
+  return { x: from.x + dx * t, y: from.y + dy * t }
+}
+
+/**
+ * 计算元素的锚点坐标
+ *
+ * - 'auto': 中心连线与元素几何边界求交(默认, 端点不穿入图形)
+ * - 'top' | 'right' | 'bottom' | 'left': 对应边中点
+ * - 'center': 元素中心
+ *
+ * @param toward 对端元素中心(auto 模式下决定求交方向)
+ */
+export function computeAnchorPoint(
+  element: CanvasElement,
+  anchor: AnchorPosition,
+  toward: Point,
+): Point {
+  const bbox = computeElementBoundingBox(element)
+  const center = boundingBoxCenter(bbox)
+
+  switch (anchor) {
+    case 'center':
+      return center
+    case 'top':
+      return { x: center.x, y: bbox.y }
+    case 'bottom':
+      return { x: center.x, y: bbox.y + bbox.height }
+    case 'left':
+      return { x: bbox.x, y: center.y }
+    case 'right':
+      return { x: bbox.x + bbox.width, y: center.y }
+    case 'auto': {
+      let shape: BoundaryShape = 'rectangle'
+      if (element.type === 'shape') {
+        shape = boundaryShapeOfShapeKind(element.shapeKind)
+      }
+      return intersectBoundingBox(center, toward, bbox, shape)
+    }
+  }
+}
+
+/** connector 两端点计算结果 */
+export interface ConnectorEndpoints {
+  readonly from: Point
+  readonly to: Point
+}
+
+/**
+ * 计算 connector 的实际渲染端点(任务 6.2: 端点随两端元素移动自动重算)
+ *
+ * 双方锚点均沿同一条中心连线计算: 起点用 from 元素边界朝 to 中心求交,
+ * 终点用 to 元素边界朝 from 中心求交, 保证两端一致跟随。
+ */
+export function computeConnectorEndpoints(
+  fromElement: CanvasElement,
+  toElement: CanvasElement,
+  fromAnchor: AnchorPosition = 'auto',
+  toAnchor: AnchorPosition = 'auto',
+): ConnectorEndpoints {
+  const fromCenter = boundingBoxCenter(computeElementBoundingBox(fromElement))
+  const toCenter = boundingBoxCenter(computeElementBoundingBox(toElement))
+  return {
+    from: computeAnchorPoint(fromElement, fromAnchor, toCenter),
+    to: computeAnchorPoint(toElement, toAnchor, fromCenter),
+  }
+}
