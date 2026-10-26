@@ -30,6 +30,7 @@
 - 严重级别：CRITICAL
 - 现状描述：任务 5.1（HLC 单调性修正与 D14 规范同步）与任务 5.2（StorageAdapter 持久化抽象与命名空间持久化服务）已经在 PR #4 中实施并通过单测验证，但在 M1 任务清单中仍显示为未完成状态 `- [ ]`。
 - 整改方案：将 M1 任务 5.1 与 5.2 标记为勾选状态 `[x]`，并注明已随 PR #4 合入 main。
+- 整改状态：5.2 已随 PR #19 勾选；5.1 已随 PR #19 补勾（df722e2，经核实 `nextHlcRemote` 实现与 D14 算法文本一致且单测覆盖单调性，修复实际已随 PR #4 合入）。
 
 ### 1.5 收敛会决策确认表中的成员确认列仍为空
 - 涉及位置：`docs/M0-CONVERGENCE.md:14-24`
@@ -86,24 +87,28 @@
 - 严重级别：CRITICAL
 - 现状描述：`reset` 方法直接替换内部文档对象，未执行 `checkStructureInvariants` 结构完整性校验，允许未经检查的文档数据绕过事务机制注入系统。
 - 整改方案：在 `reset` 执行时调用 `checkStructureInvariants` 强制校验，校验失败直接拒绝。
+- 整改状态：已整改（PR #19，df722e2）；恢复链路联动：结构非法数据在 `restoreCanvasFromStorage` 兜底空画布并返回 warning。
 
 ### 3.2 快照暴露对象未深层冻结
 - 涉及位置：`src/canvas/store.ts:67-76`
 - 严重级别：CRITICAL
 - 现状描述：`getSnapshot` 与 `getDocument` 仅冻结了外层字典，内部具体元素对象未递归执行 `Object.freeze`，外部调用方仍可就地篡改元素属性。
 - 整改方案：返回快照时对内部元素对象执行深层只读保护。
+- 整改状态：已整改（PR #19，df722e2）：事务提交/构造/reset 产出文档统一经 `deepFreeze`，元素字典、元素及其嵌套 position/size/style 全部只读。
 
 ### 3.3 批量级联删除执行异常
 - 涉及位置：`src/canvas/store.ts:230-251`
 - 严重级别：CRITICAL
 - 现状描述：在批量事务中，如果前置操作删除了节点，系统会自动级联清除连接该节点的连线；如果后续操作显式指定删除同一连线，系统因找不到该连线而抛出异常，导致整个合法事务被整体回滚。
 - 整改方案：在 `applyOperation` 删除分支中增加判定，若目标元素已在本事务的前置级联操作中移除，转为幂等跳过，禁止抛出错误。
+- 整改状态：已整改（PR #19，df722e2）：引入 `removedInTx` 集合记录本事务内已删元素，幂等跳过；删除从未存在元素仍拒绝。
 
 ### 3.4 连线不变量判定漏洞
 - 涉及位置：`src/canvas/invariants.ts:33-61`
 - 严重级别：CRITICAL
 - 现状描述：结构不变量校验未限制连线两端引用的元素类型，允许连线端点连接至另一条连线，且允许 `fromId === toId` 的自身环路。
 - 整改方案：增加校验规则，禁止连线两端指向 connector 元素，禁止自环连接。
+- 整改状态：已整改（PR #19，df722e2）：不变量新增禁自环与禁连线连连线两条规则，事务与 reset 路径共用。
 
 ---
 
@@ -114,9 +119,11 @@
 - 严重级别：CRITICAL
 - 现状描述：仅针对 `MemoryStorageAdapter` 编写了测试，真实环境使用的 `LocalStorageNamespaceAdapter` 测试覆盖为零；规格要求数据损坏时给出明确提示，但 store 层没有设计警告通知载体，导致恢复提示在自动化测试中不可验证。
 - 整改方案：补充针对 `LocalStorageNamespaceAdapter` 的单元测试；在 store 中增加恢复警告状态读取或事件广播机制，并在单测中断言损坏数据下的警告文本。
+- 整改状态：已整改（PR #19，df722e2）：适配器新增 5 例单测；warning 载体为 `RestoreResult.warning`，损坏与结构非法数据均有断言。测试过程中额外发现并修复降级分支接口误接（`MemoryStorageAdapter` 被强转为 `StorageLike`，参数错位致降级路径不可用，已改为形状匹配的 `InMemoryStorageLike`）。
 
 ### 4.2 DOM 测试环境配置缺失
 - 涉及位置：`vitest.config.ts:8` 与 `openspec/changes/m1-vertical-slice/tasks.md:33, 46`
 - 严重级别：CRITICAL
 - 现状描述：当前测试环境配置为 `environment: 'node'`，项目中未安装 `jsdom` 与组件测试辅助工具，无法执行任务 4.4（面板组件测试）与任务 6.4（渲染冒烟测试）。
 - 整改方案：安装测试环境依赖，或明确将 M1 冒烟测试划分为纯模型驱动测试。
+- 整改状态：已整改（PR #19）：vitest 拆分 node/jsdom 双 project，引入 `jsdom` 与 `@testing-library/react`，渲染冒烟与交互测试均可在 CI 运行。
