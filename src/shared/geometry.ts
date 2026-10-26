@@ -101,12 +101,15 @@ export function boundaryShapeOfShapeKind(shapeKind: ShapeKind): BoundaryShape {
 /**
  * 中心连线与包围盒几何边界求交(任务 6.2 核心, 收敛会议题 3 方案 b)
  *
- * 语义: from 位于图形内部(通常为元素中心), 求从 from 出发沿 toward 方向的射线
+ * 契约: 仅支持 from 为包围盒中心的情形 —— 求从中心出发沿 toward 方向的射线
  * 与指定边界形状的交点。三个公式统一为「沿方向 d 的边界缩放系数 t」:
  * - rectangle: t = min(hw/|dx|, hh/|dy|)(仅对非零分量)
  * - ellipse:   (dx/hw)^2 + (dy/hh)^2 = 1 的正根
  * - diamond:   |dx|/hw + |dy|/hh = 1 的正根
- * 当 from 与 toward 重合或包围盒退化(width/height 为 0)时返回 from 本身。
+ *
+ * 注意: 任意内部点(非中心)的射线求交未实现 —— 上述公式均以中心为原点,
+ * 传入偏心内部点会得到错误交点;M2 若需要(如拖拽连线落在图形内部的重定向),
+ * 需扩展为一般参数方程求解。当 from 与 toward 重合或包围盒退化(width/height 为 0)时返回 from 本身。
  */
 export function intersectBoundingBox(
   from: Point,
