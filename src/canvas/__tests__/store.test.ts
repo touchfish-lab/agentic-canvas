@@ -607,6 +607,15 @@ describe('审查整改 3.1~3.4: reset 校验 / 快照深冻结 / 级联删除幂
     expect(Object.isFrozen(store.getDocument().elements['fix-shp'])).toBe(true)
   })
 
+  it('整改 3.1 补齐: 构造函数注入含悬挂引用的文档同样被拒绝 (与 reset 同为文档注入入口)', () => {
+    const brokenDoc: CanvasDocument = {
+      ...createEmptyCanvasDocument(),
+      elements: { [fixConn.id]: { ...fixConn, toId: 'missing-node' } },
+    }
+
+    expect(() => createCanvasStore(brokenDoc)).toThrow(StoreInvariantError)
+  })
+
   it('整改 3.2: 事务提交后的元素对象深层冻结, 就地篡改任意嵌套字段抛出 TypeError', () => {
     const store = seedStore()
 

@@ -79,7 +79,10 @@ export class CanvasStoreImpl implements CanvasStore {
   private readonly listeners = new Set<CanvasStoreListener>()
 
   constructor(initialDocument?: CanvasDocument) {
-    const doc = freezeDocument(initialDocument ?? createEmptyCanvasDocument())
+    const source = initialDocument ?? createEmptyCanvasDocument()
+    // 审查整改 3.1 补齐: 构造函数与 reset 同为文档注入入口, 同样强制结构不变量校验
+    checkStructureInvariants(source.elements)
+    const doc = freezeDocument(source)
     this.zustandStore = createStore<InternalStoreState>(() => ({
       document: doc,
       selectedIds: [],
@@ -114,6 +117,9 @@ export class CanvasStoreImpl implements CanvasStore {
    * 3. 级联删除相连 connector, 避免残留悬挂引用 (2.4)
    * 4. 提交前进行结构不变量检查 (5.3)
    * 5. 原子提交状态并通知订阅者 (5.4)
+   *
+   * 所有权约定 (审查整改 3.2): 提交成功后, 事务中 create/update 传入的元素对象与
+   * patch 嵌套对象会被 store 深层冻结并接管, 调用方不得在提交后继续复用或修改同一对象
    */
   applyTransaction(tx: AttributedTransaction): TransactionApplyResult {
     // 1. 归因字段严格校验 (5.1)
