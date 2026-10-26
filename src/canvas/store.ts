@@ -46,6 +46,32 @@ interface InternalStoreState {
 }
 
 /**
+ * 递归冻结纯数据对象 (审查整改 3.2: 快照深层只读保护)
+ * 元素及其嵌套 position/size/style 均为可 JSON 序列化的普通对象, 递归深度可控
+ */
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const key of Object.keys(value)) {
+      deepFreeze((value as Record<string, unknown>)[key])
+    }
+  }
+  return value
+}
+
+/**
+ * 生成深层冻结的画布文档 (审查整改 3.2)
+ * 文档对象、元素字典、每个元素及其嵌套字段全部只读, 杜绝调用方就地篡改快照内容
+ */
+function freezeDocument(doc: CanvasDocument): CanvasDocument {
+  const elements = { ...doc.elements }
+  for (const id of Object.keys(elements)) {
+    deepFreeze(elements[id])
+  }
+  return Object.freeze({ ...doc, elements: Object.freeze(elements) })
+}
+
+/**
  * 画布 Store 具体实现类 (Headless, 零 DOM 依赖, vitest 直接驱动)
  */
 export class CanvasStoreImpl implements CanvasStore {
@@ -53,7 +79,7 @@ export class CanvasStoreImpl implements CanvasStore {
   private readonly listeners = new Set<CanvasStoreListener>()
 
   constructor(initialDocument?: CanvasDocument) {
-    const doc = initialDocument ?? createEmptyCanvasDocument()
+    const doc = freezeDocument(initialDocument ?? createEmptyCanvasDocument())
     this.zustandStore = createStore<InternalStoreState>(() => ({
       document: doc,
       selectedIds: [],
@@ -99,22 +125,24 @@ export class CanvasStoreImpl implements CanvasStore {
     const currentState = this.zustandStore.getState()
     const draftElements: Record<string, CanvasElement> = { ...currentState.document.elements }
     const affectedIds = new Set<string>()
+    // 审查整改 3.3: 记录本事务内已删除(显式或级联)的元素 ID, 供后续删除操作幂等判定
+    const removedInTx = new Set<string>()
 
     // 2. 批次执行操作 (草稿态执行, 遇到任何异常直接抛出, 状态不变保证原子性 5.2)
     for (const op of tx.operations) {
-      this.applyOperation(op, draftElements, affectedIds)
+      this.applyOperation(op, draftElements, affectedIds, removedInTx)
     }
 
     // 3. 结构不变量严格校验 (5.3)
     checkStructureInvariants(draftElements)
 
-    // 4. 全部校验通过, 原子生效新状态
+    // 4. 全部校验通过, 原子生效新状态 (深层冻结, 审查整改 3.2)
     const now = Date.now()
-    const nextDoc: CanvasDocument = {
+    const nextDoc: CanvasDocument = freezeDocument({
       ...currentState.document,
-      elements: Object.freeze(draftElements),
+      elements: draftElements,
       updatedAt: now,
-    }
+    })
     const nextTransactions = [...currentState.transactions, tx]
 
     this.zustandStore.setState({
@@ -146,11 +174,13 @@ export class CanvasStoreImpl implements CanvasStore {
 
   /**
    * 单个操作在草稿中的应用逻辑 (含级联删除与基本合法性校验)
+   * @param removedInTx 本事务内已被删除的元素 ID 集合 (审查整改 3.3 幂等判定依据)
    */
   private applyOperation(
     op: CanvasOperation,
     draft: Record<string, CanvasElement>,
     affected: Set<string>,
+    removedInTx: Set<string>,
   ): void {
     switch (op.kind) {
       case 'create': {
@@ -232,10 +262,15 @@ export class CanvasStoreImpl implements CanvasStore {
           throw new StoreOperationError('删除操作失败: 缺少目标 elementId')
         }
         if (!draft[op.elementId]) {
+          // 审查整改 3.3: 目标已被本事务前置操作(显式或级联)删除时, 幂等跳过而非拒绝整个事务
+          if (removedInTx.has(op.elementId)) {
+            break
+          }
           throw new StoreOperationError(`删除操作失败: 未找到待删除元素 "${op.elementId}"`)
         }
 
         delete draft[op.elementId]
+        removedInTx.add(op.elementId)
         affected.add(op.elementId)
 
         // 级联删除引用该元素的 connector (2.4, D8)
@@ -243,6 +278,7 @@ export class CanvasStoreImpl implements CanvasStore {
           if (isConnectorElement(elem)) {
             if (elem.fromId === op.elementId || elem.toId === op.elementId) {
               delete draft[key]
+              removedInTx.add(key)
               affected.add(key)
             }
           }
@@ -309,9 +345,14 @@ export class CanvasStoreImpl implements CanvasStore {
     })
   }
 
-  /** 重置画布文档状态 */
+  /**
+   * 重置画布文档状态
+   * 审查整改 3.1: 注入文档必须先通过结构不变量校验, 非法数据拒绝进入; 合法文档同样深层冻结
+   */
   reset(doc?: CanvasDocument): void {
-    const nextDoc = doc ?? createEmptyCanvasDocument()
+    const source = doc ?? createEmptyCanvasDocument()
+    checkStructureInvariants(source.elements)
+    const nextDoc = freezeDocument(source)
     this.zustandStore.setState({
       document: nextDoc,
       selectedIds: [],

@@ -3,7 +3,11 @@ import { createCanvasStore } from '../store'
 import { attachPersistenceSaver, restoreCanvasFromStorage } from '../persistence'
 import { MemoryStorageAdapter } from '../../shared/persistence'
 import { type AttributedTransaction, createHlc } from '../../shared/transaction'
-import type { CanvasElement, ShapeElement } from '../../shared/element'
+import {
+  createEmptyCanvasDocument,
+  type CanvasElement,
+  type ShapeElement,
+} from '../../shared/element'
 
 /** 构造一个含单个图形元素的测试事务 */
 function buildCreateTransaction(element: CanvasElement, index: number): AttributedTransaction {
@@ -75,6 +79,37 @@ describe('画布刷新恢复链路 (任务 5.3, M1-G)', () => {
 
     expect(result.warning).toBeDefined()
     expect(store.getDocument().elements).toEqual({})
+  })
+
+  it('结构非法文档 (悬挂连线) 在 reset 校验层被拒, 同样空画布兜底并返回 warning (整改 3.1 联动)', () => {
+    const storage = new MemoryStorageAdapter()
+    // JSON 合法且 schemaVersion 正确, 但连线引用了不存在的元素: 序列化层不拦截, 由 store.reset 的不变量校验拒绝
+    const structuralBroken = JSON.stringify({
+      ...createEmptyCanvasDocument(),
+      elements: {
+        'dangling-conn': {
+          id: 'dangling-conn',
+          type: 'connector',
+          fromId: 'missing-a',
+          toId: 'missing-b',
+          position: { x: 0, y: 0 },
+          size: { width: 10, height: 1 },
+          style: {},
+        },
+      },
+    })
+    storage.setItem('canvas', 'agentic_canvas_doc', structuralBroken)
+
+    const store = createCanvasStore()
+    const result = restoreCanvasFromStorage(store, storage)
+
+    expect(result.restored).toBe(true)
+    expect(result.warning).toContain('空画布兜底')
+    expect(store.getDocument().elements).toEqual({})
+
+    // 兜底后画布仍可用
+    const applyResult = store.applyTransaction(buildCreateTransaction(shape('el-after-broken'), 0))
+    expect(applyResult.affectedIds).toEqual(['el-after-broken'])
   })
 
   it('存储为空时不重置初始文档, 返回 restored false', () => {

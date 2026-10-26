@@ -7,12 +7,13 @@ import {
 } from '../index'
 import type {
   AttributedTransaction,
+  CanvasDocument,
   CanvasStoreEvent,
   ConnectorElement,
   ShapeElement,
   TextElement,
 } from '../../shared'
-import { createHlc } from '../../shared'
+import { createEmptyCanvasDocument, createHlc } from '../../shared'
 
 describe('CanvasStore 归因字段校验 (任务 5.1, D9)', () => {
   it('缺失 origin 字段的事务必须被拒绝并抛出 StoreAttributionError, 画布状态不变', () => {
@@ -518,5 +519,194 @@ describe('ToolStorePort 接口兼容性 (D9, 成员 C 接入)', () => {
     const portResult = store.apply(tx)
     expect(portResult).toEqual({ transactionId: 'tx-c-port' })
     expect(store.getDocument().elements['elem-port']).toBeDefined()
+  })
+})
+
+describe('审查整改 3.1~3.4: reset 校验 / 快照深冻结 / 级联删除幂等 / 连线不变量', () => {
+  const fixText: TextElement = {
+    id: 'fix-txt',
+    type: 'text',
+    position: { x: 0, y: 0 },
+    size: { width: 120, height: 30 },
+    text: '整改基准文本',
+    style: { fontSize: 14 },
+  }
+  const fixShape: ShapeElement = {
+    id: 'fix-shp',
+    type: 'shape',
+    shapeKind: 'rectangle',
+    position: { x: 200, y: 0 },
+    size: { width: 100, height: 60 },
+    text: '整改基准图形',
+    style: {},
+  }
+  const fixConn: ConnectorElement = {
+    id: 'fix-conn',
+    type: 'connector',
+    fromId: 'fix-txt',
+    toId: 'fix-shp',
+    position: { x: 120, y: 15 },
+    size: { width: 80, height: 1 },
+    style: {},
+  }
+
+  /** 建立含 文本+图形+连线 的基准画布 */
+  function seedStore() {
+    const store = createCanvasStore()
+    store.applyTransaction({
+      id: 'tx-fix-seed',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-fix',
+      hlc: createHlc(),
+      operations: [
+        { kind: 'create', element: fixText },
+        { kind: 'create', element: fixShape },
+        { kind: 'create', element: fixConn },
+      ],
+    })
+    return store
+  }
+
+  it('整改 3.1: reset 注入含悬挂引用的文档必须被拒绝, 画布状态保持不变', () => {
+    const store = seedStore()
+    const brokenDoc: CanvasDocument = {
+      ...createEmptyCanvasDocument(),
+      elements: { [fixConn.id]: { ...fixConn, fromId: 'missing-node' } },
+    }
+
+    expect(() => store.reset(brokenDoc)).toThrow(StoreInvariantError)
+    // 原状态完整保留
+    expect(store.getDocument().elements['fix-txt']).toBeDefined()
+    expect(store.getDocument().elements['fix-conn']).toBeDefined()
+  })
+
+  it('整改 3.1: reset 注入自环连线的文档同样被拒绝', () => {
+    const store = createCanvasStore()
+    const selfLoopDoc: CanvasDocument = {
+      ...createEmptyCanvasDocument(),
+      elements: {
+        [fixText.id]: fixText,
+        [fixConn.id]: { ...fixConn, fromId: 'fix-txt', toId: 'fix-txt' },
+      },
+    }
+
+    expect(() => store.reset(selfLoopDoc)).toThrow(StoreInvariantError)
+  })
+
+  it('整改 3.1: reset 注入合法文档正常生效且结果被深层冻结', () => {
+    const store = createCanvasStore()
+    const validDoc: CanvasDocument = {
+      ...createEmptyCanvasDocument(),
+      elements: { [fixText.id]: fixText, [fixShape.id]: fixShape },
+    }
+
+    store.reset(validDoc)
+    expect(store.getDocument().elements['fix-txt']).toBeDefined()
+    expect(Object.isFrozen(store.getDocument())).toBe(true)
+    expect(Object.isFrozen(store.getDocument().elements['fix-shp'])).toBe(true)
+  })
+
+  it('整改 3.2: 事务提交后的元素对象深层冻结, 就地篡改任意嵌套字段抛出 TypeError', () => {
+    const store = seedStore()
+
+    const snapshot = store.getSnapshot()
+    const el = snapshot.document.elements['fix-txt'] as TextElement
+    expect(Object.isFrozen(snapshot.document.elements)).toBe(true)
+    expect(Object.isFrozen(el)).toBe(true)
+    expect(Object.isFrozen(el.position)).toBe(true)
+    expect(Object.isFrozen(el.size)).toBe(true)
+    expect(Object.isFrozen(el.style)).toBe(true)
+    expect(() => {
+      ;(el.position as { x: number }).x = 999
+    }).toThrow(TypeError)
+    expect(() => {
+      ;(el as { text: string }).text = '篡改'
+    }).toThrow(TypeError)
+
+    const doc = store.getDocument()
+    expect(Object.isFrozen(doc)).toBe(true)
+    const shp = doc.elements['fix-shp'] as ShapeElement
+    expect(() => {
+      ;(shp.size as { width: number }).width = 0
+    }).toThrow(TypeError)
+  })
+
+  it('整改 3.3: 同一事务内先删节点再显式删除已级联清除的连线, 幂等跳过而非整体回滚', () => {
+    const store = seedStore()
+
+    store.applyTransaction({
+      id: 'tx-fix-delete',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-fix',
+      hlc: createHlc(),
+      operations: [
+        { kind: 'delete', elementId: 'fix-txt' }, // 级联删除 fix-conn
+        { kind: 'delete', elementId: 'fix-conn' }, // 已被级联删除 → 幂等跳过
+      ],
+    })
+
+    const elements = store.getDocument().elements
+    expect(elements['fix-txt']).toBeUndefined()
+    expect(elements['fix-conn']).toBeUndefined()
+    expect(elements['fix-shp']).toBeDefined()
+  })
+
+  it('整改 3.3: 删除从未存在且未被本事务删除的元素仍然拒绝并整体回滚', () => {
+    const store = seedStore()
+
+    expect(() =>
+      store.applyTransaction({
+        id: 'tx-fix-ghost',
+        origin: 'user',
+        actorId: 'user-1',
+        episode: 'ep-fix',
+        hlc: createHlc(),
+        operations: [{ kind: 'delete', elementId: 'ghost-id' }],
+      }),
+    ).toThrow(StoreOperationError)
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+  })
+
+  it('整改 3.4: 自环连线 (fromId === toId) 必须被结构不变量拒绝且事务整体回滚', () => {
+    const store = createCanvasStore()
+
+    expect(() =>
+      store.applyTransaction({
+        id: 'tx-fix-selfloop',
+        origin: 'agent',
+        actorId: 'agent-1',
+        episode: 'ep-fix',
+        hlc: createHlc(),
+        operations: [
+          { kind: 'create', element: fixText },
+          { kind: 'create', element: { ...fixConn, fromId: 'fix-txt', toId: 'fix-txt' } },
+        ],
+      }),
+    ).toThrow(StoreInvariantError)
+    // 原子性: 前序创建的元素不残留
+    expect(store.getDocument().elements['fix-txt']).toBeUndefined()
+  })
+
+  it('整改 3.4: 连线端点指向另一条连线必须被拒绝', () => {
+    const store = createCanvasStore()
+
+    expect(() =>
+      store.applyTransaction({
+        id: 'tx-fix-conn2conn',
+        origin: 'agent',
+        actorId: 'agent-1',
+        episode: 'ep-fix',
+        hlc: createHlc(),
+        operations: [
+          { kind: 'create', element: fixText },
+          { kind: 'create', element: fixShape },
+          { kind: 'create', element: fixConn },
+          { kind: 'create', element: { ...fixConn, id: 'fix-conn-2', fromId: 'fix-conn' } },
+        ],
+      }),
+    ).toThrow(StoreInvariantError)
+    expect(store.getDocument().elements['fix-txt']).toBeUndefined()
   })
 })
