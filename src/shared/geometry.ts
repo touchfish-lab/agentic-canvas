@@ -47,7 +47,8 @@ export function distanceBetweenPoints(a: Point, b: Point): number {
 
 /**
  * 判定两个包围盒是否重叠
- * @param tolerance 容差, 边缘相接(间距 <= tolerance)即视为重叠
+ * @param tolerance 容差, 两盒边缘间距严格小于 tolerance 时视为重叠;
+ *                 间距恰好等于 tolerance 不算重叠, tolerance 为 0 时边缘相接不重叠(与测试断言一致, 审查整改 5.3)
  */
 export function boundingBoxesOverlap(a: BoundingBox, b: BoundingBox, tolerance = 0): boolean {
   return (

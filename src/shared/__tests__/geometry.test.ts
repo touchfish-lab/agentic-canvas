@@ -98,6 +98,9 @@ describe('重叠判定与最近邻 (A7)', () => {
     // 边缘恰好相接默认判为不重叠, 容差内判为重叠
     expect(boundingBoxesOverlap(a, touching)).toBe(false)
     expect(boundingBoxesOverlap(a, touching, 1)).toBe(true)
+    // 审查整改 5.3: 语义定为严格小于 —— 间距恰好等于容差不判重叠, 略大于容差即判重叠
+    expect(boundingBoxesOverlap(a, separated, 50)).toBe(false)
+    expect(boundingBoxesOverlap(a, separated, 50.001)).toBe(true)
   })
 
   it('findNearestElement 返回包围盒中心最近的元素, 空列表返回 null', () => {
