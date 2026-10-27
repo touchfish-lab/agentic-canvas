@@ -90,6 +90,35 @@ export interface StorageLike {
 }
 
 /**
+ * 符合 StorageLike 形状的最小内存后端 (审查整改 4.1 测试发现)
+ * 注意: 不能直接用 MemoryStorageAdapter 降级 —— 它是命名空间三参接口, 与 StorageLike 形状不匹配,
+ * 旧实现 `as unknown as StorageLike` 强转后 setItem/getItem 参数错位, 降级路径完全不可用
+ */
+class InMemoryStorageLike implements StorageLike {
+  private readonly map = new Map<string, string>()
+
+  get length(): number {
+    return this.map.size
+  }
+
+  getItem(key: string): string | null {
+    return this.map.has(key) ? (this.map.get(key) as string) : null
+  }
+
+  setItem(key: string, value: string): void {
+    this.map.set(key, value)
+  }
+
+  removeItem(key: string): void {
+    this.map.delete(key)
+  }
+
+  key(index: number): string | null {
+    return Array.from(this.map.keys())[index] ?? null
+  }
+}
+
+/**
  * 基于 localStorage 的命名空间存储适配器 (支持浏览器环境与安全降级)
  */
 export class LocalStorageNamespaceAdapter implements NamespaceStorageService {
@@ -105,7 +134,8 @@ export class LocalStorageNamespaceAdapter implements NamespaceStorageService {
     ) {
       this.storage = globalThis.localStorage as unknown as StorageLike
     } else {
-      this.storage = new MemoryStorageAdapter() as unknown as StorageLike
+      // 无可用 localStorage 时降级为内存后端 (接口形状必须与 StorageLike 一致, 见 InMemoryStorageLike 注释)
+      this.storage = new InMemoryStorageLike()
     }
   }
 

@@ -1,0 +1,307 @@
+/**
+ * 三类元素的 SVG 渲染组件(任务 6.1, M1-F)
+ *
+ * 规范依据: openspec/changes/m1-vertical-slice/specs/canvas-rendering/spec.md
+ * 职责归属: 成员 A (画布引擎与协同通道)
+ *
+ * 约定:
+ * 1. 渲染层只读数据, 组件均为无状态纯展示
+ * 2. 每个元素渲染为一个 <g data-element-id="...">, 瞬态状态以
+ *    data-highlighted / data-focused 属性呈现, 供样式与测试定位
+ * 3. connector 端点实时按两端元素几何重算(auto 锚点走 shared geometry),
+ *    connector 自身的 position/size 投影不参与端点计算
+ */
+
+import type { ReactNode } from 'react'
+import type {
+  CanvasElement,
+  ConnectorElement,
+  ShapeElement,
+  TextElement,
+  TextElementStyle,
+} from '../../shared/element'
+import { computeBoundingBox, computeConnectorEndpoints } from '../../shared/geometry'
+import {
+  CONNECTOR_DEFAULT_STROKE,
+  FOCUS_PADDING,
+  FOCUS_STROKE,
+  HIGHLIGHT_PADDING,
+  HIGHLIGHT_STROKE,
+} from './theme'
+
+/** 文本元素: foreignObject 承载自动换行的 HTML 文本容器 */
+function TextElementView({ element }: { element: TextElement }) {
+  const style = element.style as TextElementStyle
+  return (
+    <foreignObject
+      x={element.position.x}
+      y={element.position.y}
+      width={element.size.width}
+      height={element.size.height}
+    >
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent:
+            style.textAlign === 'center'
+              ? 'center'
+              : style.textAlign === 'right'
+                ? 'flex-end'
+                : 'flex-start',
+          fontSize: style.fontSize ?? 14,
+          fontFamily: style.fontFamily ?? 'sans-serif',
+          fontWeight: style.fontWeight,
+          color: style.color ?? '#1e293b',
+          opacity: style.opacity,
+          lineHeight: 1.5,
+          overflowWrap: 'break-word',
+          whiteSpace: 'pre-wrap',
+        }}
+      >
+        {element.text}
+      </div>
+    </foreignObject>
+  )
+}
+
+/** 图形元素: 按 shapeKind 渲染矩形/椭圆/菱形/三角形, 标签居中 */
+function ShapeElementView({ element }: { element: ShapeElement }) {
+  const { x, y } = element.position
+  const { width, height } = element.size
+  const cx = x + width / 2
+  const cy = y + height / 2
+  const style = element.style
+  const stroke = style.stroke ?? '#475569'
+  const strokeWidth = style.strokeWidth ?? 1.5
+  const fill = style.fill ?? '#ffffff'
+
+  let shapeNode: ReactNode
+  switch (element.shapeKind) {
+    case 'rectangle':
+      shapeNode = (
+        <rect
+          x={x}
+          y={y}
+          width={width}
+          height={height}
+          rx={style.borderRadius ?? 8}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+        />
+      )
+      break
+    case 'circle':
+      shapeNode = (
+        <ellipse
+          cx={cx}
+          cy={cy}
+          rx={width / 2}
+          ry={height / 2}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+        />
+      )
+      break
+    case 'diamond':
+      shapeNode = (
+        <polygon
+          points={`${cx},${y} ${x + width},${cy} ${cx},${y + height} ${x},${cy}`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+        />
+      )
+      break
+    case 'triangle':
+      shapeNode = (
+        <polygon
+          points={`${cx},${y} ${x + width},${y + height} ${x},${y + height}`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+        />
+      )
+      break
+  }
+
+  return (
+    <g>
+      {shapeNode}
+      {element.text !== '' && (
+        <text
+          x={cx}
+          y={cy}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fontSize={style.fontSize ?? 14}
+          fontFamily="sans-serif"
+          fill={style.color ?? '#1e293b'}
+        >
+          {element.text}
+        </text>
+      )}
+    </g>
+  )
+}
+
+/** 连线元素: 端点按两端元素实时几何计算, 支持箭头与标签 */
+function ConnectorElementView({
+  element,
+  fromElement,
+  toElement,
+}: {
+  element: ConnectorElement
+  fromElement: CanvasElement
+  toElement: CanvasElement
+}) {
+  const endpoints = computeConnectorEndpoints(
+    fromElement,
+    toElement,
+    element.fromAnchor ?? 'auto',
+    element.toAnchor ?? 'auto',
+  )
+  const style = element.style
+  const stroke = style.stroke ?? CONNECTOR_DEFAULT_STROKE
+  const strokeWidth = style.strokeWidth ?? 2
+
+  const midX = (endpoints.from.x + endpoints.to.x) / 2
+  const midY = (endpoints.from.y + endpoints.to.y) / 2
+
+  return (
+    <g>
+      <line
+        x1={endpoints.from.x}
+        y1={endpoints.from.y}
+        x2={endpoints.to.x}
+        y2={endpoints.to.y}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeDasharray={style.strokeStyle === 'dashed' ? '8 6' : undefined}
+        markerStart={style.arrowStart ? 'url(#connector-arrow-start)' : undefined}
+        markerEnd={style.arrowEnd ? 'url(#connector-arrow-end)' : undefined}
+      />
+      {element.text !== undefined && element.text !== '' && (
+        <text
+          x={midX}
+          y={midY - 8}
+          textAnchor="middle"
+          fontSize={12}
+          fontFamily="sans-serif"
+          fill="#334155"
+          stroke="#ffffff"
+          strokeWidth={3}
+          paintOrder="stroke"
+        >
+          {element.text}
+        </text>
+      )}
+    </g>
+  )
+}
+
+/**
+ * 单个元素的渲染入口(含高亮/聚焦瞬态视觉)
+ *
+ * 高亮/聚焦以元素包围盒外的描边环呈现;connector 的包围盒
+ * 按实时端点计算而非持久化投影, 保证环贴合实际连线。
+ */
+export function ElementView({
+  element,
+  elements,
+  highlighted,
+  focused,
+}: {
+  element: CanvasElement
+  elements: Readonly<Record<string, CanvasElement>>
+  highlighted: boolean
+  focused: boolean
+}) {
+  let content: ReactNode = null
+  if (element.type === 'text') {
+    content = <TextElementView element={element} />
+  } else if (element.type === 'shape') {
+    content = <ShapeElementView element={element} />
+  } else {
+    const fromElement = elements[element.fromId]
+    const toElement = elements[element.toId]
+    // 结构不变量保证两端存在;渲染层遇到缺口时跳过该连线, 不崩溃
+    if (fromElement && toElement) {
+      content = (
+        <ConnectorElementView element={element} fromElement={fromElement} toElement={toElement} />
+      )
+    }
+  }
+
+  const overlayBBox =
+    element.type === 'connector' && content !== null
+      ? connectorRuntimeBoundingBox(element, elements)
+      : computeBoundingBox(element.position, element.size)
+
+  return (
+    <g
+      data-element-id={element.id}
+      data-type={element.type}
+      data-highlighted={highlighted ? 'true' : undefined}
+      data-focused={focused ? 'true' : undefined}
+    >
+      {content}
+      {highlighted && (
+        <rect
+          data-role="highlight-ring"
+          x={overlayBBox.x - HIGHLIGHT_PADDING}
+          y={overlayBBox.y - HIGHLIGHT_PADDING}
+          width={overlayBBox.width + HIGHLIGHT_PADDING * 2}
+          height={overlayBBox.height + HIGHLIGHT_PADDING * 2}
+          rx={6}
+          fill="none"
+          stroke={HIGHLIGHT_STROKE}
+          strokeWidth={2}
+        />
+      )}
+      {focused && (
+        <rect
+          data-role="focus-ring"
+          x={overlayBBox.x - FOCUS_PADDING}
+          y={overlayBBox.y - FOCUS_PADDING}
+          width={overlayBBox.width + FOCUS_PADDING * 2}
+          height={overlayBBox.height + FOCUS_PADDING * 2}
+          rx={4}
+          fill="none"
+          stroke={FOCUS_STROKE}
+          strokeWidth={2.5}
+        />
+      )}
+    </g>
+  )
+}
+
+/** 按实时端点计算 connector 的运行时包围盒 */
+function connectorRuntimeBoundingBox(
+  element: ConnectorElement,
+  elements: Readonly<Record<string, CanvasElement>>,
+) {
+  const fromElement = elements[element.fromId]
+  const toElement = elements[element.toId]
+  const endpoints = computeConnectorEndpoints(
+    fromElement,
+    toElement,
+    element.fromAnchor ?? 'auto',
+    element.toAnchor ?? 'auto',
+  )
+  const minX = Math.min(endpoints.from.x, endpoints.to.x)
+  const minY = Math.min(endpoints.from.y, endpoints.to.y)
+  const maxX = Math.max(endpoints.from.x, endpoints.to.x)
+  const maxY = Math.max(endpoints.from.y, endpoints.to.y)
+  // 水平/垂直直线的包围盒按最小 1px 撑开, 保证高亮环可见
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(maxX - minX, 1),
+    height: Math.max(maxY - minY, 1),
+  }
+}

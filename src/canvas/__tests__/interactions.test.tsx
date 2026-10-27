@@ -1,0 +1,106 @@
+import { describe, expect, it, afterEach } from 'vitest'
+import { cleanup, fireEvent, render } from '@testing-library/react'
+import { Toolbar } from '../interactions/Toolbar'
+import { InlineTextEditor } from '../interactions/InlineTextEditor'
+import {
+  LOCAL_USER_ACTOR_ID,
+  LocalHlcClock,
+  buildShapeElement,
+  buildTextElement,
+  buildUserCreateTransaction,
+} from '../interactions/userTransactions'
+import { compareHlc } from '../../shared/transaction'
+
+afterEach(cleanup)
+
+describe('工具栏(任务 6.3)', () => {
+  it('点击文本按钮触发 onCreateText, 点击图形按钮携带种类回调', () => {
+    const textCalls: number[] = []
+    const shapeCalls: string[] = []
+    const { getByTestId } = render(
+      <Toolbar
+        onCreateText={() => textCalls.push(1)}
+        onCreateShape={(kind) => shapeCalls.push(kind)}
+      />,
+    )
+
+    fireEvent.click(getByTestId('toolbar-create-text'))
+    expect(textCalls).toHaveLength(1)
+
+    fireEvent.click(getByTestId('toolbar-create-rectangle'))
+    fireEvent.click(getByTestId('toolbar-create-circle'))
+    fireEvent.click(getByTestId('toolbar-create-diamond'))
+    fireEvent.click(getByTestId('toolbar-create-triangle'))
+    expect(shapeCalls).toEqual(['rectangle', 'circle', 'diamond', 'triangle'])
+  })
+})
+
+describe('用户创建事务构造(任务 6.3)', () => {
+  it('事务 origin 为 user, actorId 为本地用户, 操作为 create 批次', () => {
+    const element = buildTextElement({ x: 10, y: 20 }, '手动创建')
+    const tx = buildUserCreateTransaction([element])
+
+    expect(tx.origin).toBe('user')
+    expect(tx.actorId).toBe(LOCAL_USER_ACTOR_ID)
+    expect(tx.operations).toEqual([{ kind: 'create', element }])
+  })
+
+  it('同一时钟连续生成的事务 HLC 严格递增, 元素 ID 互不重复', () => {
+    const clock = new LocalHlcClock()
+    const first = clock.next()
+    const second = clock.next()
+    expect(compareHlc(second, first)).toBeGreaterThan(0)
+
+    const a = buildShapeElement({ x: 0, y: 0 }, 'rectangle')
+    const b = buildShapeElement({ x: 0, y: 0 }, 'rectangle')
+    expect(a.id).not.toBe(b.id)
+  })
+})
+
+describe('行内文本编辑器(任务 6.3)', () => {
+  it('输入文本后 Enter 提交内容', () => {
+    const committed: string[] = []
+    const { getByTestId } = render(
+      <InlineTextEditor
+        point={{ x: 10, y: 10 }}
+        onCommit={(text) => committed.push(text)}
+        onCancel={() => {}}
+      />,
+    )
+
+    const input = getByTestId('inline-text-editor') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '流程开始' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(committed).toEqual(['流程开始'])
+  })
+
+  it('Escape 取消, 空文本 Enter 提交同样走取消路径', () => {
+    const committed: string[] = []
+    const cancelled: number[] = []
+
+    const first = render(
+      <InlineTextEditor
+        point={{ x: 10, y: 10 }}
+        onCommit={(text) => committed.push(text)}
+        onCancel={() => cancelled.push(1)}
+      />,
+    )
+    fireEvent.keyDown(first.getByTestId('inline-text-editor'), { key: 'Escape' })
+    expect(cancelled).toHaveLength(1)
+    expect(committed).toHaveLength(0)
+    first.unmount()
+
+    const second = render(
+      <InlineTextEditor
+        point={{ x: 10, y: 10 }}
+        onCommit={(text) => committed.push(text)}
+        onCancel={() => cancelled.push(1)}
+      />,
+    )
+    fireEvent.change(second.getByTestId('inline-text-editor'), { target: { value: '   ' } })
+    fireEvent.keyDown(second.getByTestId('inline-text-editor'), { key: 'Enter' })
+    expect(cancelled).toHaveLength(2)
+    expect(committed).toHaveLength(0)
+  })
+})

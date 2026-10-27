@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest'
+import { createCanvasStore } from '../store'
+import { attachPersistenceSaver, restoreCanvasFromStorage } from '../persistence'
+import { MemoryStorageAdapter } from '../../shared/persistence'
+import { type AttributedTransaction, createHlc } from '../../shared/transaction'
+import {
+  createEmptyCanvasDocument,
+  type CanvasElement,
+  type ShapeElement,
+} from '../../shared/element'
+
+/** 构造一个含单个图形元素的测试事务 */
+function buildCreateTransaction(element: CanvasElement, index: number): AttributedTransaction {
+  return {
+    id: `txn-test-${index}`,
+    origin: 'user',
+    actorId: 'user-test',
+    episode: `ep-test-${index}`,
+    hlc: createHlc(Date.now(), index),
+    operations: [{ kind: 'create', element }],
+  }
+}
+
+function shape(id: string): ShapeElement {
+  return {
+    id,
+    type: 'shape',
+    shapeKind: 'rectangle',
+    position: { x: 10, y: 20 },
+    size: { width: 100, height: 60 },
+    text: '节点',
+    style: {},
+  }
+}
+
+describe('画布刷新恢复链路 (任务 5.3, M1-G)', () => {
+  it('事务写入后自动保存, 新 store 启动恢复出相同元素集合', () => {
+    const storage = new MemoryStorageAdapter()
+    const source = createCanvasStore()
+    const detach = attachPersistenceSaver(source, storage)
+
+    source.applyTransaction(buildCreateTransaction(shape('el-1'), 0))
+    source.applyTransaction(buildCreateTransaction(shape('el-2'), 1))
+    expect(source.getSnapshot().transactions).toHaveLength(2)
+
+    // 模拟页面刷新: 全新 store 从同一存储启动
+    const restored = createCanvasStore()
+    const result = restoreCanvasFromStorage(restored, storage)
+
+    expect(result.restored).toBe(true)
+    expect(result.warning).toBeUndefined()
+    expect(Object.keys(restored.getDocument().elements)).toEqual(['el-1', 'el-2'])
+    expect(restored.getDocument().elements['el-1']).toEqual(shape('el-1'))
+    detach()
+  })
+
+  it('存储数据损坏时以空画布兜底并返回 warning, 画布仍可继续写入', () => {
+    const storage = new MemoryStorageAdapter()
+    storage.setItem('canvas', 'agentic_canvas_doc', '{ corrupt-data ')
+
+    const store = createCanvasStore()
+    const result = restoreCanvasFromStorage(store, storage)
+
+    expect(result.restored).toBe(true)
+    expect(result.warning).toBeDefined()
+    expect(store.getDocument().elements).toEqual({})
+
+    // 兜底后画布保持可用: 新事务可写入
+    const applyResult = store.applyTransaction(buildCreateTransaction(shape('el-x'), 0))
+    expect(applyResult.affectedIds).toEqual(['el-x'])
+  })
+
+  it('schemaVersion 高于当前版本时同样空画布兜底并提示', () => {
+    const storage = new MemoryStorageAdapter()
+    storage.setItem('canvas', 'agentic_canvas_doc', JSON.stringify({ schemaVersion: 999 }))
+
+    const store = createCanvasStore()
+    const result = restoreCanvasFromStorage(store, storage)
+
+    expect(result.warning).toBeDefined()
+    expect(store.getDocument().elements).toEqual({})
+  })
+
+  it('结构非法文档 (悬挂连线) 在 reset 校验层被拒, 同样空画布兜底并返回 warning (整改 3.1 联动)', () => {
+    const storage = new MemoryStorageAdapter()
+    // JSON 合法且 schemaVersion 正确, 但连线引用了不存在的元素: 序列化层不拦截, 由 store.reset 的不变量校验拒绝
+    const structuralBroken = JSON.stringify({
+      ...createEmptyCanvasDocument(),
+      elements: {
+        'dangling-conn': {
+          id: 'dangling-conn',
+          type: 'connector',
+          fromId: 'missing-a',
+          toId: 'missing-b',
+          position: { x: 0, y: 0 },
+          size: { width: 10, height: 1 },
+          style: {},
+        },
+      },
+    })
+    storage.setItem('canvas', 'agentic_canvas_doc', structuralBroken)
+
+    const store = createCanvasStore()
+    const result = restoreCanvasFromStorage(store, storage)
+
+    expect(result.restored).toBe(true)
+    expect(result.warning).toContain('空画布兜底')
+    expect(store.getDocument().elements).toEqual({})
+
+    // 兜底后画布仍可用
+    const applyResult = store.applyTransaction(buildCreateTransaction(shape('el-after-broken'), 0))
+    expect(applyResult.affectedIds).toEqual(['el-after-broken'])
+  })
+
+  it('存储中元素缺 position (字段级损坏) 同样被不变量拒绝, 空画布兜底并返回 warning (整改 5.2 联动)', () => {
+    const storage = new MemoryStorageAdapter()
+    // JSON 合法且 schemaVersion 正确, 但 text 元素缺 position: 反序列化层不拦截,
+    // 由 store.reset 的元素级字段校验拒绝, 防止流入渲染层后 undefined 算术崩溃白屏
+    const fieldBroken = JSON.stringify({
+      ...createEmptyCanvasDocument(),
+      elements: {
+        'no-position': {
+          id: 'no-position',
+          type: 'text',
+          text: '损坏元素',
+          size: { width: 80, height: 20 },
+          style: {},
+        },
+      },
+    })
+    storage.setItem('canvas', 'agentic_canvas_doc', fieldBroken)
+
+    const store = createCanvasStore()
+    const result = restoreCanvasFromStorage(store, storage)
+
+    expect(result.restored).toBe(true)
+    expect(result.warning).toContain('position')
+    expect(result.warning).toContain('空画布兜底')
+    expect(store.getDocument().elements).toEqual({})
+
+    // 兜底后画布仍可用
+    const applyResult = store.applyTransaction(
+      buildCreateTransaction(shape('el-after-field-broken'), 0),
+    )
+    expect(applyResult.affectedIds).toEqual(['el-after-field-broken'])
+  })
+
+  it('存储为空时不重置初始文档, 返回 restored false', () => {
+    const storage = new MemoryStorageAdapter()
+    const store = createCanvasStore()
+    const initialId = store.getDocument().id
+
+    const result = restoreCanvasFromStorage(store, storage)
+
+    expect(result.restored).toBe(false)
+    expect(result.warning).toBeUndefined()
+    expect(store.getDocument().id).toBe(initialId)
+  })
+
+  it('瞬态状态变化不触发保存, 只有事务与重置写入存储', () => {
+    const storage = new MemoryStorageAdapter()
+    const store = createCanvasStore()
+    const detach = attachPersistenceSaver(store, storage)
+
+    store.setHighlight(['el-none'])
+    store.setFocus('el-none')
+    expect(storage.getItem<string>('canvas', 'agentic_canvas_doc')).toBeNull()
+
+    store.applyTransaction(buildCreateTransaction(shape('el-1'), 0))
+    expect(storage.getItem<string>('canvas', 'agentic_canvas_doc')).toContain('el-1')
+
+    detach()
+  })
+})
