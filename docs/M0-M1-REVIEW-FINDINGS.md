@@ -127,3 +127,52 @@
 - 现状描述：当前测试环境配置为 `environment: 'node'`，项目中未安装 `jsdom` 与组件测试辅助工具，无法执行任务 4.4（面板组件测试）与任务 6.4（渲染冒烟测试）。
 - 整改方案：安装测试环境依赖，或明确将 M1 冒烟测试划分为纯模型驱动测试。
 - 整改状态：已整改（PR #19）：vitest 拆分 node/jsdom 双 project，引入 `jsdom` 与 `@testing-library/react`，渲染冒烟与交互测试均可在 CI 运行。
+
+## 五、PR #18/#19 复审补充发现
+
+### 5.1 CI 工作流不响应 PR 改基, 堆叠 PR 存在“未跑 CI 即合并”风险
+- 涉及位置：`.github/workflows/ci.yml` 的 `on.pull_request`（默认 types 不含 edited, 且 branches 过滤目标分支）
+- 严重级别：P0（流程风险, 非代码缺陷）
+- 现状描述：PR #19 堆叠在 #18 分支上时因 base 分支过滤从未运行过 CI；#18 合并后 GitHub 也不会自动改基（仓库 delete_branch_on_merge=false, 仅 base 分支删除时才自动 retarget）与自动触发（无 edited 类型）。原群消息所述“合并后自动改基并触发 CI”与仓库实际行为不符。
+- 整改方案：`pull_request` 增加 `types: [opened, synchronize, reopened, edited]`；合并 #18 后手动 `gh pr edit 19 --base main`，edited 事件即自动触发 CI；PR 分支上的 workflow 定义对自身事件生效，堆叠 PR 携带本修复后改基场景即被覆盖。
+- 整改状态：已整改（PR #19）：ci.yml 已加 edited 类型；合并顺序操作改为“合并 #18 → 分支同步 main → push → 改基 #19 → CI 自动运行 → 绿后合并 #19”。
+
+### 5.2 结构不变量缺少元素级字段校验, 字段损坏数据可致白屏
+- 涉及位置：`src/canvas/invariants.ts` 的 `checkStructureInvariants`、`src/canvas/store.ts` create 路径
+- 严重级别：P1
+- 现状描述：反序列化仅校验文档顶层字段与 schemaVersion, 不变量仅查 id 一致性与连线引用；“合法 JSON + 正确版本 + 元素缺 position”可通过 reset 校验流入渲染层, `computeBoundingBox` 访问 undefined 属性 → TypeError → 白屏, 违背“损坏数据以空画布兜底、画布保持可用”的持久化承诺。
+- 整改方案：`checkStructureInvariants` 新增元素级字段校验（position/size 为有限数值且 size 非负、text/shape 元素的 text 为字符串、shapeKind 与锚点枚举合法、connector 可选 text 若存在必须为字符串）；事务提交、reset、构造函数三条路径共用同一收口，恢复链路自动联动空画布兜底。
+- 整改状态：已整改（PR #19）：新增上述全部校验与单测（缺 position/NaN/负 size/非字符串 text/非法 shapeKind/非法锚点/reset 拒绝），恢复链路新增“字段损坏→空画布兜底且可继续写入”测试。
+
+### 5.3 boundingBoxesOverlap 文档注释与实现语义不一致
+- 涉及位置：`src/shared/geometry.ts`
+- 严重级别：P2（接口语义, B 线 NearbyElements 将复用）
+- 现状描述：注释声称“间距 <= tolerance 即视为重叠”, 实现与既有测试断言均为严格小于（间距恰等于 tolerance 判不重叠, 容差 0 时边缘相接不重叠）。
+- 整改方案：保留实现（行为已被测试锁定）, 修正注释为严格小于语义, 并补边界断言（间距恰等于容差 → false）。
+- 整改状态：已整改（PR #18 补充提交）。
+
+### 5.4 update 操作 patch 校验与 create 不对称
+- 涉及位置：`src/canvas/store.ts` update 分支
+- 严重级别：P2（M1 用户路径无影响）
+- 现状描述：`patch: { text: 123 }` 或注入任意未知字段可通过 update；现依赖 5.2 的字段级不变量在提交层拦截字段值损坏，但未知字段注入仍会被浅合并进元素。
+- 整改方案：C 线 update 工具接入前补 patch 白名单校验或合并后结果形状校验。
+- 整改状态：记录待办（挂 M1 收尾/M2，随 C 线 update 工具一并处理）。
+
+### 5.5 crypto.randomUUID 依赖 secure context
+- 涉及位置：`src/canvas/interactions/userTransactions.ts`
+- 严重级别：P2（部署形态相关）
+- 现状描述：http + 非 localhost 环境打开时创建功能不可用。
+- 整改方案：部署形态确认时补充降级路径或统一 https。
+- 整改状态：记录待办（部署前处理）。
+
+### 5.6 箭头 marker fill="context-stroke" 旧版 Safari 不支持
+- 涉及位置：`src/canvas/renderer/CanvasView.tsx`
+- 严重级别：P2（视觉降级, 不影响结构）
+- 整改方案：M2 样式统一时改为显式 stroke 色或 CSS 变量方案。
+- 整改状态：记录待办（M2）。
+
+### 5.7 connector 端点每帧双算与 InlineTextEditor 卸载注释不准
+- 涉及位置：`src/canvas/renderer/ElementView.tsx`（渲染与包围盒各算一次端点）、`src/canvas/components/InlineTextEditor.tsx:11`（注释称卸载会触发 blur, 实际 React 卸载不派发 blur 事件；守卫本身无害）
+- 严重级别：P3（微性能/注释准确性）
+- 整改方案：M2 收敛端点计算为单一来源；顺手修正注释。
+- 整改状态：记录待办（M2）。

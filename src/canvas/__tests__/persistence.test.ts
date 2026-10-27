@@ -112,6 +112,39 @@ describe('画布刷新恢复链路 (任务 5.3, M1-G)', () => {
     expect(applyResult.affectedIds).toEqual(['el-after-broken'])
   })
 
+  it('存储中元素缺 position (字段级损坏) 同样被不变量拒绝, 空画布兜底并返回 warning (整改 5.2 联动)', () => {
+    const storage = new MemoryStorageAdapter()
+    // JSON 合法且 schemaVersion 正确, 但 text 元素缺 position: 反序列化层不拦截,
+    // 由 store.reset 的元素级字段校验拒绝, 防止流入渲染层后 undefined 算术崩溃白屏
+    const fieldBroken = JSON.stringify({
+      ...createEmptyCanvasDocument(),
+      elements: {
+        'no-position': {
+          id: 'no-position',
+          type: 'text',
+          text: '损坏元素',
+          size: { width: 80, height: 20 },
+          style: {},
+        },
+      },
+    })
+    storage.setItem('canvas', 'agentic_canvas_doc', fieldBroken)
+
+    const store = createCanvasStore()
+    const result = restoreCanvasFromStorage(store, storage)
+
+    expect(result.restored).toBe(true)
+    expect(result.warning).toContain('position')
+    expect(result.warning).toContain('空画布兜底')
+    expect(store.getDocument().elements).toEqual({})
+
+    // 兜底后画布仍可用
+    const applyResult = store.applyTransaction(
+      buildCreateTransaction(shape('el-after-field-broken'), 0),
+    )
+    expect(applyResult.affectedIds).toEqual(['el-after-field-broken'])
+  })
+
   it('存储为空时不重置初始文档, 返回 restored false', () => {
     const storage = new MemoryStorageAdapter()
     const store = createCanvasStore()

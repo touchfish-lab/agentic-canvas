@@ -5,6 +5,10 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    # edited: PR 改基/标题/正文变更也触发 CI。
+    # 背景: 堆叠 PR 改基到 main 时默认类型不含 edited, CI 不会自动运行(审查整改 5.1);
+    # 且本 PR 分支上的 workflow 定义同样生效于自身事件, 堆叠 PR 携带本修复后改基即可自动触发。
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 

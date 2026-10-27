@@ -719,3 +719,122 @@ describe('审查整改 3.1~3.4: reset 校验 / 快照深冻结 / 级联删除幂
     expect(store.getDocument().elements['fix-txt']).toBeUndefined()
   })
 })
+
+describe('审查整改 5.2: 元素级字段完整性不变量', () => {
+  const baseTx = (element: unknown): AttributedTransaction =>
+    ({
+      id: `tx-field-${Math.random().toString(36).slice(2, 8)}`,
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-1',
+      hlc: createHlc(),
+      operations: [{ kind: 'create', element }],
+    }) as AttributedTransaction
+
+  const validText: TextElement = {
+    id: 'text-1',
+    type: 'text',
+    text: 'hello',
+    position: { x: 0, y: 0 },
+    size: { width: 80, height: 20 },
+    style: {},
+  }
+
+  const validShape: ShapeElement = {
+    id: 'shape-1',
+    type: 'shape',
+    shapeKind: 'circle',
+    position: { x: 100, y: 0 },
+    size: { width: 10, height: 10 },
+    text: '',
+    style: {},
+  }
+
+  it('缺 position 的元素在事务提交层被拒绝, 画布保持空', () => {
+    const store = createCanvasStore()
+    expect(() => store.applyTransaction(baseTx({ ...validText, position: undefined }))).toThrow(
+      StoreInvariantError,
+    )
+    expect(store.getDocument().elements).toEqual({})
+  })
+
+  it('position 含 NaN 或 size 为负数被拒绝', () => {
+    const store = createCanvasStore()
+    expect(() =>
+      store.applyTransaction(
+        baseTx({ ...validText, id: 'nan-pos', position: { x: Number.NaN, y: 0 } }),
+      ),
+    ).toThrow(StoreInvariantError)
+    expect(() =>
+      store.applyTransaction(
+        baseTx({ ...validText, id: 'neg-size', size: { width: -10, height: 20 } }),
+      ),
+    ).toThrow(StoreInvariantError)
+    expect(store.getDocument().elements).toEqual({})
+  })
+
+  it('text 非字符串在操作层被拒, 非法 shapeKind 在不变量层被拒 (分层防御)', () => {
+    const store = createCanvasStore()
+    // text 字段损坏: create 操作层即拦截 (StoreOperationError)
+    expect(() =>
+      store.applyTransaction(baseTx({ ...validText, id: 'bad-text', text: 123 })),
+    ).toThrow(StoreOperationError)
+    // shapeKind 非法: 操作层不校验, 由提交层不变量拦截 (StoreInvariantError, 审查整改 5.2)
+    expect(() =>
+      store.applyTransaction(
+        baseTx({ ...validShape, shapeKind: 'hexagon' as ShapeElement['shapeKind'] }),
+      ),
+    ).toThrow(StoreInvariantError)
+    expect(store.getDocument().elements).toEqual({})
+  })
+
+  it('connector 非法锚点与可选 text 非字符串被拒绝, 画布状态不变', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(baseTx(validText))
+    store.applyTransaction(baseTx(validShape))
+
+    const badAnchor = {
+      id: 'conn-bad-anchor',
+      type: 'connector',
+      fromId: 'text-1',
+      toId: 'shape-1',
+      fromAnchor: 'topLeft',
+      position: { x: 0, y: 0 },
+      size: { width: 0, height: 0 },
+      style: {},
+    }
+    expect(() => store.applyTransaction(baseTx(badAnchor))).toThrow(StoreInvariantError)
+
+    const badConnText = {
+      id: 'conn-bad-text',
+      type: 'connector',
+      fromId: 'text-1',
+      toId: 'shape-1',
+      text: 42,
+      position: { x: 0, y: 0 },
+      size: { width: 0, height: 0 },
+      style: {},
+    }
+    expect(() => store.applyTransaction(baseTx(badConnText))).toThrow(StoreInvariantError)
+
+    expect(Object.keys(store.getDocument().elements)).toEqual(['text-1', 'shape-1'])
+  })
+
+  it('reset 注入字段损坏文档同样被拒绝 (构造/reset/事务提交同一收口)', () => {
+    const store = createCanvasStore()
+    const doc: CanvasDocument = {
+      ...createEmptyCanvasDocument(),
+      elements: {
+        broken: { ...validText, id: 'broken', position: null } as unknown as TextElement,
+      },
+    }
+    expect(() => store.reset(doc)).toThrow(StoreInvariantError)
+  })
+
+  it('合法最小元素集合通过校验', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(baseTx(validText))
+    store.applyTransaction(baseTx(validShape))
+    expect(Object.keys(store.getDocument().elements)).toEqual(['text-1', 'shape-1'])
+  })
+})
