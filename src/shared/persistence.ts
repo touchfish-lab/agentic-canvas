@@ -30,11 +30,24 @@ export const DEFAULT_JOURNAL_STORAGE_KEY = 'agentic_canvas_journal'
 
 /**
  * 命名空间隔离存储服务接口 (D12)
+ *
+ * 读取有两层语义, 调用方按自己的数据格式选择:
+ * - getRawItem: 原始文本, 不解析内容。键不存在返回 null, 内容损坏原样返回。
+ *   需要自己判定损坏的调用方(画布文档恢复)走这里。
+ * - getItem: 类型化便捷层, 内容无法解析时抛出错误而非返回 null ——
+ *   返回 null 会把损坏数据伪装成键不存在, 让损坏在无人察觉的情况下被丢弃。
  */
 export interface NamespaceStorageService {
-  /** 获取指定命名空间下的数据 */
+  /** 读取原始文本; 键不存在返回 null, 不解析内容 */
+  getRawItem(namespace: string, key: string): string | null
+  /** 以原始文本写入, 不再序列化 */
+  setRawItem(namespace: string, key: string, raw: string): void
+  /**
+   * 读取并解析 JSON
+   * @throws {Error} 内容存在但无法解析为 JSON 时抛出, 错误信息包含命名空间与键名
+   */
   getItem<T>(namespace: string, key: string): T | null
-  /** 写入指定命名空间下的数据 */
+  /** 序列化为 JSON 后写入 */
   setItem<T>(namespace: string, key: string, value: T): void
   /** 移除指定命名空间下的数据 */
   removeItem(namespace: string, key: string): void
@@ -52,18 +65,28 @@ export class MemoryStorageAdapter implements NamespaceStorageService {
     return `${namespace}::${key}`
   }
 
-  getItem<T>(namespace: string, key: string): T | null {
+  getRawItem(namespace: string, key: string): string | null {
     const raw = this.store.get(this.toFullKey(namespace, key))
-    if (!raw) return null
+    return raw === undefined ? null : raw
+  }
+
+  setRawItem(namespace: string, key: string, raw: string): void {
+    this.store.set(this.toFullKey(namespace, key), raw)
+  }
+
+  getItem<T>(namespace: string, key: string): T | null {
+    const raw = this.getRawItem(namespace, key)
+    if (raw === null) return null
     try {
       return JSON.parse(raw) as T
-    } catch {
-      return null
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err)
+      throw new Error(`存储内容无法解析 (命名空间 "${namespace}", 键 "${key}"): ${reason}`)
     }
   }
 
   setItem<T>(namespace: string, key: string, value: T): void {
-    this.store.set(this.toFullKey(namespace, key), JSON.stringify(value))
+    this.setRawItem(namespace, key, JSON.stringify(value))
   }
 
   removeItem(namespace: string, key: string): void {
@@ -143,22 +166,36 @@ export class LocalStorageNamespaceAdapter implements NamespaceStorageService {
     return `ac::${namespace}::${key}`
   }
 
-  getItem<T>(namespace: string, key: string): T | null {
+  getRawItem(namespace: string, key: string): string | null {
     try {
-      const raw = this.storage.getItem(this.toFullKey(namespace, key))
-      if (!raw) return null
-      return JSON.parse(raw) as T
+      return this.storage.getItem(this.toFullKey(namespace, key))
     } catch {
+      // 存储不可用 (如隐私模式禁用 localStorage) 时按无数据处理, 与内容损坏区分
       return null
     }
   }
 
-  setItem<T>(namespace: string, key: string, value: T): void {
+  setRawItem(namespace: string, key: string, raw: string): void {
     try {
-      this.storage.setItem(this.toFullKey(namespace, key), JSON.stringify(value))
+      this.storage.setItem(this.toFullKey(namespace, key), raw)
     } catch {
       // 容错: 存储配额超出时不崩溃
     }
+  }
+
+  getItem<T>(namespace: string, key: string): T | null {
+    const raw = this.getRawItem(namespace, key)
+    if (raw === null) return null
+    try {
+      return JSON.parse(raw) as T
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err)
+      throw new Error(`存储内容无法解析 (命名空间 "${namespace}", 键 "${key}"): ${reason}`)
+    }
+  }
+
+  setItem<T>(namespace: string, key: string, value: T): void {
+    this.setRawItem(namespace, key, JSON.stringify(value))
   }
 
   removeItem(namespace: string, key: string): void {
@@ -205,34 +242,40 @@ export function appendJournalWithLimit<T>(
 
 /**
  * 保存画布文档到存储
+ * 文档键内保存的就是文档序列化文本本身, 恢复时由同一份文本判定是否损坏
  */
 export function saveDocumentToStorage(
   storage: NamespaceStorageService,
   doc: CanvasDocument,
   key: string = DEFAULT_DOCUMENT_STORAGE_KEY,
 ): void {
-  storage.setItem('canvas', key, serializeCanvasDocument(doc))
+  storage.setRawItem('canvas', key, serializeCanvasDocument(doc))
 }
 
 /**
  * 从存储中加载画布文档 (带损坏兜底与空文档回退, 保证画布不崩溃)
+ *
+ * `found` 区分「存储中没有文档」与「有文档但损坏」: 后者必须给出 warning,
+ * 否则用户无法区分画布本来就空与数据坏了被丢弃。
  */
 export function loadDocumentFromStorage(
   storage: NamespaceStorageService,
   key: string = DEFAULT_DOCUMENT_STORAGE_KEY,
-): { document: CanvasDocument; warning?: string } {
-  const raw = storage.getItem<string>('canvas', key)
-  if (!raw) {
-    return { document: createEmptyCanvasDocument() }
+): { document: CanvasDocument; found: boolean; warning?: string } {
+  // 经原始文本入口读取: 必须拿到损坏内容本身, 才能由反序列化校验给出可读原因
+  const raw = storage.getRawItem('canvas', key)
+  if (raw === null) {
+    return { document: createEmptyCanvasDocument(), found: false }
   }
 
   const result = deserializeCanvasDocument(raw)
   if (result.ok) {
-    return { document: result.document }
+    return { document: result.document, found: true }
   }
 
   return {
     document: result.fallbackDocument,
+    found: true,
     warning: result.error,
   }
 }

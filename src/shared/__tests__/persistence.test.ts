@@ -7,7 +7,11 @@ import {
   saveDocumentToStorage,
   type StorageLike,
 } from '../persistence'
-import { createEmptyCanvasDocument, CURRENT_SCHEMA_VERSION } from '../element'
+import {
+  createEmptyCanvasDocument,
+  serializeCanvasDocument,
+  CURRENT_SCHEMA_VERSION,
+} from '../element'
 
 /** 模拟浏览器 localStorage 的最小桩 (审查整改 4.1: 补 LocalStorageNamespaceAdapter 真实适配器覆盖) */
 class MapStorageStub implements StorageLike {
@@ -63,13 +67,44 @@ describe('分键持久化与命名空间存储 (D6, D12, spec)', () => {
 
   it('存储数据损坏时给出 warning 并安全回退到空文档, 禁止崩溃 (spec)', () => {
     const storage = new MemoryStorageAdapter()
-    // 写入损坏的 JSON
-    storage.setItem('canvas', 'agentic_canvas_doc', '{ corrupt-data ')
+    // 直接在最终键写入损坏文本: 真实世界的损坏数据走这条路径, 不经 setItem 的序列化
+    storage.setRawItem('canvas', 'agentic_canvas_doc', '{ corrupt-data ')
 
     const loaded = loadDocumentFromStorage(storage)
+    expect(loaded.found).toBe(true)
     expect(loaded.warning).toBeDefined()
-    expect(loaded.document).toBeDefined()
     expect(loaded.document.elements).toEqual({})
+  })
+
+  it('键不存在时 found 为 false 且无 warning', () => {
+    const storage = new MemoryStorageAdapter()
+
+    const loaded = loadDocumentFromStorage(storage)
+    expect(loaded.found).toBe(false)
+    expect(loaded.warning).toBeUndefined()
+    expect(loaded.document.elements).toEqual({})
+  })
+
+  it('画布文档以单层文本存储: 直接写入合法文档 JSON 可正常恢复且无 warning', () => {
+    const storage = new MemoryStorageAdapter()
+    const doc = createEmptyCanvasDocument({ title: '直接写入' })
+    storage.setRawItem('canvas', 'agentic_canvas_doc', serializeCanvasDocument(doc))
+
+    const loaded = loadDocumentFromStorage(storage)
+    expect(loaded.found).toBe(true)
+    expect(loaded.warning).toBeUndefined()
+    expect(loaded.document.title).toBe('直接写入')
+  })
+
+  it('saveDocumentToStorage 写入的是文档 JSON 本身, 未被额外编码一层', () => {
+    const storage = new MemoryStorageAdapter()
+    const doc = createEmptyCanvasDocument({ title: '单层' })
+    saveDocumentToStorage(storage, doc)
+
+    const raw = storage.getRawItem('canvas', 'agentic_canvas_doc')
+    expect(raw).toBe(serializeCanvasDocument(doc))
+    // 单层编码: 直接解析即得到文档对象, 而非再套一层字符串
+    expect(JSON.parse(raw as string)).toMatchObject({ schemaVersion: CURRENT_SCHEMA_VERSION })
   })
 })
 
@@ -100,16 +135,40 @@ describe('LocalStorageNamespaceAdapter 真实适配器 (审查整改 4.1)', () =
     expect(storage.getItem('agent_journal', 'entries')).toEqual([1, 2])
   })
 
-  it('removeItem 删除指定键; getItem 读取不存在或损坏 JSON 的键返回 null 不抛错', () => {
+  it('removeItem 删除指定键; getItem 读取不存在的键返回 null', () => {
     const backend = new MapStorageStub()
     const storage = new LocalStorageNamespaceAdapter(backend)
 
     storage.setItem('canvas', 'doc', { a: 1 })
     storage.removeItem('canvas', 'doc')
     expect(storage.getItem('canvas', 'doc')).toBeNull()
+  })
+
+  it('getItem 遇损坏内容抛出含键名的错误, 不返回 null 把损坏伪装成键不存在', () => {
+    const backend = new MapStorageStub()
+    const storage = new LocalStorageNamespaceAdapter(backend)
+    backend.setItem('ac::canvas::broken', '###not-json###')
+
+    expect(() => storage.getItem('canvas', 'broken')).toThrow(/命名空间 "canvas", 键 "broken"/)
+  })
+
+  it('getRawItem 对损坏内容原样返回, 由调用方判定损坏; 键不存在返回 null', () => {
+    const backend = new MapStorageStub()
+    const storage = new LocalStorageNamespaceAdapter(backend)
+
+    expect(storage.getRawItem('canvas', 'missing')).toBeNull()
 
     backend.setItem('ac::canvas::broken', '###not-json###')
-    expect(storage.getItem('canvas', 'broken')).toBeNull()
+    expect(storage.getRawItem('canvas', 'broken')).toBe('###not-json###')
+  })
+
+  it('setRawItem 不再序列化, 底层写入的就是传入文本', () => {
+    const backend = new MapStorageStub()
+    const storage = new LocalStorageNamespaceAdapter(backend)
+
+    storage.setRawItem('canvas', 'doc', '{"schemaVersion":1}')
+
+    expect(backend.getItem('ac::canvas::doc')).toBe('{"schemaVersion":1}')
   })
 
   it('底层存储抛异常 (如配额耗尽) 时各操作容错不崩溃', () => {
