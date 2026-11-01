@@ -831,6 +831,59 @@ describe('审查整改 5.2: 元素级字段完整性不变量', () => {
     expect(() => store.reset(doc)).toThrow(StoreInvariantError)
   })
 
+  it('缺 style 或 style 非对象被拒绝, 画布保持空 (审查整改 5.8)', () => {
+    const store = createCanvasStore()
+    // 缺失 / null / 字符串 / 数组: 渲染层对 element.style 整体解引用, 这四种都会在渲染期崩
+    const brokenStyles: ReadonlyArray<[string, unknown]> = [
+      ['missing', undefined],
+      ['null', null],
+      ['string', 'x'],
+      ['array', []],
+    ]
+    for (const [label, style] of brokenStyles) {
+      expect(() =>
+        store.applyTransaction(baseTx({ ...validText, id: `style-${label}`, style })),
+      ).toThrow(StoreInvariantError)
+      expect(() =>
+        store.applyTransaction(baseTx({ ...validShape, id: `shape-style-${label}`, style })),
+      ).toThrow(StoreInvariantError)
+    }
+    expect(store.getDocument().elements).toEqual({})
+
+    // 构造 / reset 入口与事务提交同一收口
+    const brokenDoc: CanvasDocument = {
+      ...createEmptyCanvasDocument(),
+      elements: {
+        broken: { ...validText, id: 'broken', style: undefined } as unknown as TextElement,
+      },
+    }
+    expect(() => createCanvasStore(brokenDoc)).toThrow(StoreInvariantError)
+    expect(() => store.reset(brokenDoc)).toThrow(StoreInvariantError)
+    expect(store.getDocument().elements).toEqual({})
+  })
+
+  it('三类元素以最小 style: {} 提交均通过 (style 内部字段缺失不阻断)', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(baseTx(validText))
+    store.applyTransaction(baseTx(validShape))
+    store.applyTransaction(
+      baseTx({
+        id: 'conn-min-style',
+        type: 'connector',
+        fromId: 'text-1',
+        toId: 'shape-1',
+        position: { x: 0, y: 0 },
+        size: { width: 0, height: 0 },
+        style: {},
+      }),
+    )
+    expect(Object.keys(store.getDocument().elements)).toEqual([
+      'text-1',
+      'shape-1',
+      'conn-min-style',
+    ])
+  })
+
   it('合法最小元素集合通过校验', () => {
     const store = createCanvasStore()
     store.applyTransaction(baseTx(validText))
