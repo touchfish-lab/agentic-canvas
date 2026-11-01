@@ -10,7 +10,8 @@
  * 3. 基础元素 ID 与字典键必须完全一致
  * 4. connector 禁止自环: fromId 与 toId 不得指向同一元素 (审查整改 3.4)
  * 5. connector 两端不得指向另一条连线, 端点必须是 text/shape 元素 (审查整改 3.4)
- * 6. 元素级字段完整性: position/size 必须为有限数值, text/shapeKind/锚点类型合法 (审查整改 5.2)
+ * 6. 元素级字段完整性 (审查整改 5.2 / 5.8): position/size 必须为有限数值, text/shapeKind/锚点类型合法,
+ *    style 整体必须为对象 —— 渲染层对 element.style 整体解引用, 缺失会在渲染期抛 TypeError 导致白屏
  */
 
 import type { CanvasElement } from '../shared/element'
@@ -80,6 +81,16 @@ export function checkStructureInvariants(elements: Readonly<Record<string, Canva
     if (!isPlainSize(size)) {
       throw new StoreInvariantError(
         `画布元素 "${id}" 数据无效: "size" 必须是包含非负有限数值 width/height 的对象`,
+      )
+    }
+
+    // 审查整改 5.8: style 必须是对象。渲染层 (ElementView.tsx:34/:76/:168) 直接解引用
+    // element.style 读取 textAlign/stroke/fill 等, 整个对象缺失或非对象会在渲染期抛 TypeError,
+    // 表现为整块画布白屏。对 style 内部字段的取值校验属于工具 schema 的职责, 此处只堵结构缺失。
+    const style = (element as { style?: unknown }).style
+    if (!style || typeof style !== 'object' || Array.isArray(style)) {
+      throw new StoreInvariantError(
+        `画布元素 "${id}" 数据无效: "style" 必须是对象 (缺失或非对象会在渲染层导致白屏)`,
       )
     }
 
