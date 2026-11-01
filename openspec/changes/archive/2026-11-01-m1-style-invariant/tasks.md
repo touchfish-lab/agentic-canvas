@@ -18,4 +18,4 @@
 
 - [x] 3.1 (A) 本地门禁全绿:`npm run lint`、`npm run format:check`、`npm run typecheck`、`npm test`、`npm run build`
 - [x] 3.2 (A) `openspec validate m1-style-invariant` 通过
-- [ ] 3.3 (A) PR 关联 issue #20,CI 全绿,交由 B / C 至少一人 review
+- [x] 3.3 (A) PR 关联 issue #20,CI 全绿,交由 B / C 至少一人 review(PR #21 已合并)
