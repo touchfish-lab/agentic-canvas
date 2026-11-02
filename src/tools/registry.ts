@@ -29,6 +29,10 @@ export interface ToolStorePort {
   /**
    * 以归因事务批量写入 store:整体成功或整体失败(D9)。
    * 结构不变量检查(悬挂引用、connector 两端缺失)由 store 侧执行,拒绝时抛错。
+   * 预期内的拒绝(结构不变量/操作非法)应抛 `ToolExecutionAbort`,registry 会映射为
+   * `execution_failed` 并保留可读信息;其他异常一律视为 `internal_error`。
+   * 真实 store 适配器(A 的 CanvasStore)负责把 StoreInvariantError/StoreOperationError
+   * 包装成 ToolExecutionAbort,避免模型看到无法自纠的「内部错误」。
    * 返回 affectedIds 含级联受影响元素(如级联删除的 connector),与
    * `CanvasStore.applyTransaction` 的 `TransactionApplyResult` 形状一致。
    */

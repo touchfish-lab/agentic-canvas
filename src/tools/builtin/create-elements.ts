@@ -7,8 +7,9 @@
  * 但不 bind、不 apply,产出 PlannedChanges(计划中的预分配 ID 仅用于展示,
  * 后续真实执行会重新分配,两者不保证一致)。
  *
- * 元素负载为宽形状占位(id/type/position/size/text/style/fromId/toId),
- * 字段收窄以 A 线数据模型定案为准;HLC 使用 shared/transaction 的标准实现。
+ * 元素负载对齐 A 线 CanvasElement(id/type/position/size/text/style/shapeKind/fromId/toId),
+ * 其中 style 始终写入(缺省空对象),shape 始终写入 shapeKind(缺省 rectangle);
+ * HLC 使用 shared/transaction 的标准实现。
  */
 
 import type {
@@ -24,9 +25,16 @@ import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
 import { createHlc } from '../../shared/transaction'
+import type { ShapeKind } from '../../shared/element'
 
 /** 元素种类(m1 spec: text | shape | connector)。 */
 type ElementKind = 'text' | 'shape' | 'connector'
+
+/** 图形种类,A 线数据模型与渲染层的合法取值。 */
+const SHAPE_KINDS: readonly ShapeKind[] = ['rectangle', 'circle', 'diamond', 'triangle']
+
+/** shape 未显式指定 shapeKind 时的默认值:保证工具输出始终满足 A 线结构不变量。 */
+const DEFAULT_SHAPE_KIND: ShapeKind = 'rectangle'
 
 /** 语义校验通过后的元素草稿:负载字段已提炼为强类型。 */
 interface ElementDraft {
@@ -35,7 +43,10 @@ interface ElementDraft {
   readonly position: { readonly x: number; readonly y: number }
   readonly size: { readonly width: number; readonly height: number }
   readonly text?: string
-  readonly style?: Readonly<Record<string, unknown>>
+  /** 始终存在:A 线结构不变量要求所有元素具备 object 形 style(缺省空对象) */
+  readonly style: Readonly<Record<string, unknown>>
+  /** 仅 shape:图形种类,缺省 rectangle */
+  readonly shapeKind?: ShapeKind
   /** 仅 connector:引用同批 tempId,执行阶段解析为真实 ID */
   readonly fromTempId?: string
   readonly toTempId?: string
@@ -47,7 +58,8 @@ export const createElementsTool: ToolDefinition = {
   description:
     '批量创建画布元素(文本、图形、连线)。每个元素以 tempId(必须 tmp- 前缀、批内唯一)' +
     '作为调用内临时引用,由执行层分配真实 ID;连线用 fromTempId/toTempId 引用同批创建的' +
-    '非连线元素。全部元素构成一条事务写入,任一元素校验失败则整批拒绝。',
+    '非连线元素。图形元素用 shapeKind 指定矩形/圆/菱形/三角形(缺省 rectangle);style 可选,' +
+    '缺省为空对象。全部元素构成一条事务写入,任一元素校验失败则整批拒绝。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -61,6 +73,11 @@ export const createElementsTool: ToolDefinition = {
               type: 'string',
               enum: ['text', 'shape', 'connector'],
               description: '元素种类:文本 / 图形 / 连线',
+            },
+            shapeKind: {
+              type: 'string',
+              enum: ['rectangle', 'circle', 'diamond', 'triangle'],
+              description: '图形种类,仅 shape 使用;缺省 rectangle。text/connector 不要传该字段',
             },
             tempId: {
               type: 'string',
@@ -100,7 +117,7 @@ export const createElementsTool: ToolDefinition = {
             },
             style: {
               type: 'object',
-              description: '可选样式键值(任意样式键均放行)',
+              description: '可选样式键值(任意样式键均放行;缺省为空对象)',
             },
           },
           required: ['kind', 'tempId'],
@@ -164,6 +181,36 @@ function parseAndValidate(
         issue: {
           path: `${base}/kind`,
           message: `${label} 的 kind 必须是 text/shape/connector 之一`,
+        },
+      }
+    }
+
+    // shapeKind:仅 shape 使用;缺省 rectangle,非法值拒绝(不能靠渲染层兜底)
+    let shapeKind: ShapeKind | undefined
+    if (kind === 'shape') {
+      const rawShapeKind = element.shapeKind
+      if (rawShapeKind === undefined) {
+        shapeKind = DEFAULT_SHAPE_KIND
+      } else if (
+        typeof rawShapeKind === 'string' &&
+        (SHAPE_KINDS as readonly string[]).includes(rawShapeKind)
+      ) {
+        shapeKind = rawShapeKind as ShapeKind
+      } else {
+        return {
+          ok: false,
+          issue: {
+            path: `${base}/shapeKind`,
+            message: `${label} 的 shapeKind '${String(rawShapeKind)}' 非法:必须是 rectangle/circle/diamond/triangle 之一`,
+          },
+        }
+      }
+    } else if (element.shapeKind !== undefined) {
+      return {
+        ok: false,
+        issue: {
+          path: `${base}/shapeKind`,
+          message: `${label} 不是图形元素,不能提供 shapeKind`,
         },
       }
     }
@@ -260,17 +307,18 @@ function parseAndValidate(
       toTempId = element.toTempId as string
     }
 
-    const style = isPlainObject(element.style)
-      ? (element.style as Record<string, unknown>)
-      : undefined
+    // A 线结构不变量要求所有元素具备 object 形 style;模型未传时补空对象,
+    // 不能依赖渲染层对 undefined 做默认值(缺失 style 会直接触发 store 拒绝)。
+    const style = isPlainObject(element.style) ? (element.style as Record<string, unknown>) : {}
 
     drafts.push({
       kind,
       tempId,
       position: { x: position.x as number, y: position.y as number },
       size: { width: size.width as number, height: size.height as number },
+      style,
       ...(kind === 'text' || kind === 'shape' ? { text: text as string } : {}),
-      ...(style !== undefined ? { style } : {}),
+      ...(kind === 'shape' ? { shapeKind } : {}),
       ...(kind === 'connector' ? { fromTempId, toTempId } : {}),
     })
   }
@@ -311,7 +359,7 @@ function parseAndValidate(
   return { ok: true, drafts }
 }
 
-/** 构造落库元素负载(id 由执行层分配;字段形状以 A 线数据模型定案后收敛)。 */
+/** 构造落库元素负载(id 由执行层分配;字段形状对齐 A 线 CanvasElement)。 */
 function buildElementPayload(
   draft: ElementDraft,
   realId: string,
@@ -322,18 +370,42 @@ function buildElementPayload(
     type: draft.kind,
     position: { ...draft.position },
     size: { ...draft.size },
+    // style 必须始终存在(A 线结构不变量与渲染层均假定其为对象)
+    style: { ...draft.style },
   }
   if (draft.text !== undefined) {
     element.text = draft.text
   }
-  if (draft.style !== undefined) {
-    element.style = { ...draft.style }
+  if (draft.kind === 'shape') {
+    // shape 必须带合法 shapeKind,否则 A 线 store 会以结构不变量拒绝
+    element.shapeKind = draft.shapeKind ?? DEFAULT_SHAPE_KIND
   }
   if (endpoints !== undefined) {
     element.fromId = endpoints.fromId
     element.toId = endpoints.toId
   }
   return element
+}
+
+/**
+ * 检查本 episode 内是否复用了已绑定的 tempId。
+ * execute 与 dryRun 共用同一检查,保证「dry-run 与执行校验一致」。
+ */
+function findReusedTempId(
+  drafts: readonly ElementDraft[],
+  ctx: ToolExecutionContext,
+): SchemaIssue | undefined {
+  for (let index = 0; index < drafts.length; index += 1) {
+    const draft = drafts[index]
+    if (draft === undefined) continue
+    if (ctx.tempIds.resolve(draft.tempId).kind === 'real') {
+      return {
+        path: `/elements/${index}/tempId`,
+        message: `tempId '${draft.tempId}' 已在本次用户指令中使用过:每次工具调用必须使用新的 tempId`,
+      }
+    }
+  }
+  return undefined
 }
 
 /**
@@ -359,7 +431,14 @@ export const createElementsHandler: BuiltinToolHandler = {
       return invalidParams(call, parsed.issue)
     }
 
-    // 语义校验通过后才分配/绑定真实 ID:失败路径不产生任何绑定,画布与映射表均不变
+    // 先拒绝本 episode 内已使用过的 tempId,再做任何分配/写入。
+    // 否则 bind 在 store.apply 之前发生时,store 拒绝会留下悬空绑定,导致重试永久失败。
+    const reusedTempId = findReusedTempId(parsed.drafts, ctx)
+    if (reusedTempId !== undefined) {
+      return invalidParams(call, reusedTempId)
+    }
+
+    // 语义校验通过后才分配真实 ID(不 bind):失败路径不产生任何绑定
     const realIdOf = allocateRealIds(parsed.drafts, ctx)
     // 操作排序:非连线元素在前、连线在后——连线端点依赖同批元素先落库,
     // store 按事务顺序校验引用存在性(结构不变量为最终防线,design M1-C ⑤)
@@ -373,7 +452,6 @@ export const createElementsHandler: BuiltinToolHandler = {
       if (realId === undefined) {
         throw new Error(`内部错误: tempId '${draft.tempId}' 未完成 ID 分配`)
       }
-      ctx.tempIds.bind(draft.tempId, realId)
       if (draft.kind === 'connector') {
         const fromId = realIdOf.get(draft.fromTempId ?? '')
         const toId = realIdOf.get(draft.toTempId ?? '')
@@ -402,6 +480,15 @@ export const createElementsHandler: BuiltinToolHandler = {
     }
     ctx.store.apply(transaction)
 
+    // 写 store 成功后才提交 tempId 绑定:store 拒绝时映射表保持原样,同一 episode 可安全重试。
+    for (const draft of parsed.drafts) {
+      const realId = realIdOf.get(draft.tempId)
+      if (realId === undefined) {
+        throw new Error(`内部错误: tempId '${draft.tempId}' 未完成 ID 分配`)
+      }
+      ctx.tempIds.bind(draft.tempId, realId)
+    }
+
     return {
       ok: true,
       toolName: createElementsTool.name,
@@ -416,6 +503,12 @@ export const createElementsHandler: BuiltinToolHandler = {
     const parsed = parseAndValidate(call.input)
     if (!parsed.ok) {
       return { kind: 'error', error: invalidParams(call, parsed.issue) }
+    }
+
+    // 与 execute 共用 tempId 复用检查:dry-run 也不能给一个必然失败的调用出计划
+    const reusedTempId = findReusedTempId(parsed.drafts, ctx)
+    if (reusedTempId !== undefined) {
+      return { kind: 'error', error: invalidParams(call, reusedTempId) }
     }
 
     // 同执行路径的 ID 预分配,但不 bind、不构造事务、不写 store(dry-run 不产生任何副作用)
