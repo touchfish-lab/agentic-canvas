@@ -18,6 +18,8 @@ import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
 import type { CanvasElement, Point, ShapeKind } from '../shared/element'
 import { Sidebar } from './ui/Sidebar'
+import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
+import { TemplatePreview } from './ui/TemplatePreview'
 import { ChevronDownIcon, DownloadIcon, GridIcon, RedoIcon, ShareIcon, UndoIcon } from './ui/icons'
 
 const CANVAS_WIDTH = 1200
@@ -103,6 +105,11 @@ export function App() {
 
   const handleCreateShape = (kind: ShapeKind) => {
     commitCreate([buildShapeElement(nextToolbarPoint(), kind)])
+  }
+
+  /** 空画布模板:一次用户事务写入一组示例元素,方便直接看到画布效果 */
+  const handleUseTemplate = (template: TemplateId) => {
+    commitCreate(createTemplateElements(template))
   }
 
   const handleEditorCommit = (text: string) => {
@@ -206,10 +213,27 @@ export function App() {
           </div>
 
           {elementCount === 0 && (
-            <div className="canvas-empty-hint" aria-hidden="true">
+            <div className="canvas-empty">
               <span className="canvas-empty-kicker">空白画布</span>
               <strong>从一个想法开始</strong>
-              <p>双击画布创建文本，或在下方让 Agent 帮你生成。</p>
+              <p>选择一个模板快速开始，或双击画布 / 让下方 Agent 生成。</p>
+              <div className="template-grid">
+                {TEMPLATES.map((template) => (
+                  <button
+                    key={template.id}
+                    type="button"
+                    className="template-card"
+                    data-testid={`template-${template.id}`}
+                    onClick={() => handleUseTemplate(template.id)}
+                  >
+                    <span className="template-preview">
+                      <TemplatePreview template={template.id} />
+                    </span>
+                    <strong>{template.title}</strong>
+                    <span>{template.description}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 

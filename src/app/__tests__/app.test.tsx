@@ -71,6 +71,16 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
   })
 
+  it('空画布模板: 点击流程图模板写入一组示例元素', () => {
+    render(<App />)
+
+    fireEvent.click(screen.getByTestId('template-flow'))
+
+    expect(screen.getByText('元素 6')).toBeTruthy()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
+    expect(screen.queryByTestId('template-flow')).toBeNull()
+  })
+
   it('Mock 指令经真实 registry 创建元素, 面板显示成功记录(#27)', async () => {
     render(<App />)
 
