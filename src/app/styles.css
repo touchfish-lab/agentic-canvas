@@ -88,14 +88,54 @@ summary:focus-visible {
    -------------------------------------------------------------------------- */
 
 .app-shell {
+  --accent: #0f766e;
+  --accent-2: #0284c7;
+  --accent-3: #7c3aed;
+  --accent-soft: #e6f2f0;
+  --accent-gradient: linear-gradient(135deg, #0f766e 0%, #0284c7 100%);
+  --heading-gradient: linear-gradient(100deg, #0f766e 0%, #0284c7 48%, #7c3aed 100%);
+  --glow-a: 45, 212, 191;
+  --glow-b: 56, 189, 248;
+  --glow-c: 129, 140, 248;
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
   background:
-    radial-gradient(900px 600px at 12% 0%, rgba(15, 118, 110, 0.06), transparent 62%),
-    radial-gradient(720px 520px at 92% 6%, rgba(56, 189, 248, 0.05), transparent 60%), var(--bg);
+    radial-gradient(900px 600px at 12% 0%, rgba(var(--glow-a), 0.06), transparent 62%),
+    radial-gradient(720px 520px at 92% 6%, rgba(var(--glow-b), 0.05), transparent 60%), var(--bg);
+}
+
+.app-shell[data-theme='sunset'] {
+  --accent: #c2410c;
+  --accent-2: #db2777;
+  --accent-3: #f59e0b;
+  --accent-soft: #fbe9df;
+  --accent-gradient: linear-gradient(135deg, #c2410c 0%, #db2777 100%);
+  --heading-gradient: linear-gradient(100deg, #c2410c 0%, #db2777 52%, #f59e0b 100%);
+  --glow-a: 251, 146, 60;
+  --glow-b: 244, 114, 182;
+  --glow-c: 251, 191, 36;
+}
+
+.app-shell[data-theme='mono'] {
+  --accent: #475569;
+  --accent-2: #64748b;
+  --accent-3: #94a3b8;
+  --accent-soft: #eef2f6;
+  --accent-gradient: linear-gradient(135deg, #334155 0%, #64748b 100%);
+  --heading-gradient: linear-gradient(100deg, #334155 0%, #64748b 55%, #94a3b8 100%);
+  --glow-a: 148, 163, 184;
+  --glow-b: 100, 116, 139;
+  --glow-c: 203, 213, 225;
+}
+
+.app-shell.is-workspace {
+  background:
+    radial-gradient(460px 560px at 0% 20%, rgba(var(--glow-a), 0.14), transparent 66%),
+    radial-gradient(520px 520px at 2% 18%, rgba(var(--glow-a), 0.08), transparent 62%),
+    radial-gradient(460px 420px at 4% 82%, rgba(var(--glow-b), 0.08), transparent 64%), var(--bg);
 }
 
 /* --------------------------------------------------------------------------
@@ -573,7 +613,7 @@ summary:focus-visible {
   overflow: hidden;
   padding: 28px 30px 230px;
   background:
-    radial-gradient(680px 420px at 30% 16%, rgba(15, 118, 110, 0.05), transparent 68%),
+    radial-gradient(680px 420px at 30% 16%, rgba(var(--glow-a), 0.05), transparent 68%),
     radial-gradient(520px 360px at 82% 30%, rgba(29, 35, 43, 0.035), transparent 70%), #eef0f3;
 }
 
@@ -965,7 +1005,7 @@ summary:focus-visible {
   height: 28px;
   border-radius: 8px;
   color: #fff;
-  background: var(--ink);
+  background: var(--accent-gradient);
   box-shadow: 0 4px 10px rgba(29, 35, 43, 0.16);
   transition:
     transform 150ms ease,
@@ -974,7 +1014,7 @@ summary:focus-visible {
 }
 
 .send-btn:hover:not(:disabled) {
-  background: #000;
+  filter: brightness(1.08);
   transform: translateY(-1px);
 }
 
@@ -1056,7 +1096,7 @@ summary:focus-visible {
 .user-bubble {
   padding: 9px 12px;
   border-radius: 13px 13px 3px 13px;
-  background: var(--ink);
+  background: var(--accent-gradient);
   color: #fff;
   font-size: 12px;
   line-height: 1.65;
@@ -1514,13 +1554,13 @@ summary:focus-visible {
 }
 
 /* ==========================================================================
-   首页命令行 · 暗色渐变光效
+   首页命令行 · 浅色渐变光效
    ========================================================================== */
 
 .app-shell.is-landing {
   background:
-    radial-gradient(560px 520px at 4% 18%, rgba(45, 212, 191, 0.14), transparent 66%),
-    radial-gradient(620px 520px at 92% 12%, rgba(56, 189, 248, 0.12), transparent 68%), var(--bg);
+    radial-gradient(560px 520px at 4% 18%, rgba(var(--glow-a), 0.14), transparent 66%),
+    radial-gradient(620px 520px at 92% 12%, rgba(var(--glow-b), 0.12), transparent 68%), var(--bg);
 }
 
 .landing {
@@ -1531,9 +1571,9 @@ summary:focus-visible {
   min-width: 0;
   overflow: hidden;
   background:
-    radial-gradient(520px 520px at 6% 22%, rgba(45, 212, 191, 0.16), transparent 66%),
-    radial-gradient(640px 520px at 92% 16%, rgba(56, 189, 248, 0.14), transparent 68%),
-    radial-gradient(520px 420px at 74% 94%, rgba(129, 140, 248, 0.1), transparent 70%),
+    radial-gradient(520px 520px at 6% 22%, rgba(var(--glow-a), 0.16), transparent 66%),
+    radial-gradient(640px 520px at 92% 16%, rgba(var(--glow-b), 0.14), transparent 68%),
+    radial-gradient(520px 420px at 74% 94%, rgba(var(--glow-c), 0.1), transparent 70%),
     linear-gradient(160deg, #f8fafc 0%, #f1f5f9 55%, #f8fafc 100%);
 }
 
@@ -1563,7 +1603,7 @@ summary:focus-visible {
   left: 10%;
   width: 540px;
   height: 540px;
-  background: #2dd4bf;
+  background: var(--accent);
 }
 
 .aurora-b {
@@ -1571,7 +1611,7 @@ summary:focus-visible {
   bottom: -18%;
   width: 580px;
   height: 580px;
-  background: #60a5fa;
+  background: var(--accent-2);
   opacity: 0.2;
   animation-delay: -5s;
 }
@@ -1581,7 +1621,7 @@ summary:focus-visible {
   right: 22%;
   width: 320px;
   height: 320px;
-  background: #a78bfa;
+  background: var(--accent-3);
   opacity: 0.14;
   animation-delay: -9s;
 }
@@ -1617,8 +1657,8 @@ summary:focus-visible {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #0f766e;
-  box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.09);
+  background: var(--accent);
+  box-shadow: 0 0 0 4px rgba(var(--glow-a), 0.09);
 }
 
 .landing h1 {
@@ -1631,10 +1671,22 @@ summary:focus-visible {
 }
 
 .gradient-text {
-  background: linear-gradient(100deg, #0f766e 0%, #0284c7 48%, #7c3aed 100%);
+  background: var(--heading-gradient);
+  background-size: 200% 100%;
+  animation: gradient-pan 9s ease-in-out infinite;
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
+}
+
+@keyframes gradient-pan {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
 }
 
 .landing-subtitle {
@@ -1645,46 +1697,39 @@ summary:focus-visible {
 }
 
 .landing-prompt {
-  margin-top: 32px;
-  padding: 13px 15px 11px;
-  border: 1px solid #e2e8f0;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.84);
-  box-shadow:
-    0 26px 70px rgba(15, 23, 42, 0.1),
-    0 2px 8px rgba(15, 23, 42, 0.04),
-    0 1px 0 rgba(255, 255, 255, 0.9) inset;
-  backdrop-filter: blur(20px) saturate(130%);
+  margin-top: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   text-align: left;
-  transition:
-    border-color 160ms ease,
-    box-shadow 160ms ease;
-}
-
-.landing-prompt:focus-within {
-  border-color: #99c9bc;
-  box-shadow:
-    0 28px 80px rgba(15, 23, 42, 0.12),
-    0 0 0 3px rgba(15, 118, 110, 0.06);
 }
 
 .landing-prompt-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 42px;
+  min-height: 50px;
+  padding: 4px 2px 11px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.14);
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.landing-prompt:focus-within .landing-prompt-row {
+  border-color: var(--accent);
+  box-shadow: 0 12px 30px -26px rgba(var(--glow-a), 0.9);
 }
 
 .landing-prompt-icon {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 24px;
+  height: 24px;
   flex: 0 0 auto;
-  border: 1px solid #cfe3dc;
-  border-radius: 9px;
-  background: #e8f3ef;
-  color: #0f766e;
+  color: var(--accent);
+  background: transparent;
 }
 
 .landing-input {
@@ -1711,7 +1756,7 @@ summary:focus-visible {
   flex: 0 0 auto;
   border-radius: 10px;
   color: #fff;
-  background: linear-gradient(135deg, #0f766e 0%, #0284c7 100%);
+  background: var(--accent-gradient);
   box-shadow: 0 8px 18px rgba(2, 132, 199, 0.18);
   transition:
     transform 150ms ease,
@@ -1734,9 +1779,8 @@ summary:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 10px;
-  padding-top: 9px;
-  border-top: 1px solid #e8edf2;
+  margin-top: 9px;
+  padding-top: 0;
 }
 
 .landing-chips {
@@ -1761,7 +1805,7 @@ summary:focus-visible {
 .landing-chip:hover {
   border-color: #b7d4ca;
   background: #eef6f3;
-  color: #0f766e;
+  color: var(--accent);
 }
 
 .landing-mode {
@@ -1790,7 +1834,7 @@ summary:focus-visible {
 }
 
 .landing-blank:hover {
-  color: #0f766e;
+  color: var(--accent);
 }
 
 /* 进入工作区:画布缓缓浮现 */
@@ -1846,6 +1890,16 @@ summary:focus-visible {
 
   .landing h1 {
     font-size: 30px;
+  }
+
+  @keyframes gradient-pan {
+    0%,
+    100% {
+      background-position: 0% 50%;
+    }
+    50% {
+      background-position: 100% 50%;
+    }
   }
 
   .landing-subtitle {
@@ -2068,8 +2122,8 @@ summary:focus-visible {
 }
 
 .inspector-element-icon.type-text {
-  background: #eef4f2;
-  color: #0f766e;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .inspector-element-icon.type-shape {
@@ -2146,8 +2200,8 @@ summary:focus-visible {
   overflow: hidden;
   padding: 20px 28px 16px;
   background:
-    radial-gradient(640px 460px at 50% -10%, rgba(15, 118, 110, 0.05), transparent 66%),
-    radial-gradient(520px 420px at 88% 12%, rgba(56, 189, 248, 0.04), transparent 68%), var(--bg);
+    radial-gradient(640px 460px at 50% -10%, rgba(var(--glow-a), 0.05), transparent 66%),
+    radial-gradient(520px 420px at 88% 12%, rgba(var(--glow-b), 0.04), transparent 68%), var(--bg);
 }
 
 .feed-main {
@@ -2356,4 +2410,44 @@ summary:focus-visible {
   .result-canvas-view [data-component='canvas-view'] {
     transform: scale(0.7);
   }
+}
+
+.theme-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 10px;
+}
+
+.theme-switcher-label {
+  color: var(--dim);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.theme-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.theme-dot {
+  width: 13px;
+  height: 13px;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.12);
+  transition:
+    transform 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.theme-dot:hover {
+  transform: scale(1.12);
+}
+
+.theme-dot.active {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px var(--accent);
 }

@@ -18,6 +18,7 @@ import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
 import type { CanvasElement, Point, ShapeKind } from '../shared/element'
 import { Sidebar } from './ui/Sidebar'
+import { DEFAULT_THEME, isThemeId, type ThemeId } from './ui/themes'
 import { LandingHero } from './ui/LandingHero'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
 import { TemplatePreview } from './ui/TemplatePreview'
@@ -96,6 +97,11 @@ export function App() {
   const [started, setStarted] = useState(false)
   /** feed:提交后的单列对话流;canvas:完整编辑器 */
   const [view, setView] = useState<'feed' | 'canvas'>('feed')
+  /** 界面主题只影响强调色/背景光效,不影响数据 */
+  const [theme, setTheme] = useState<ThemeId>(() => {
+    const saved = window.localStorage.getItem('ac::ui::theme')
+    return isThemeId(saved) ? saved : DEFAULT_THEME
+  })
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, started)
@@ -156,12 +162,23 @@ export function App() {
     document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')?.focus()
   }
 
+  const handleThemeChange = (next: ThemeId) => {
+    setTheme(next)
+    try {
+      window.localStorage.setItem('ac::ui::theme', next)
+    } catch {
+      // 主题偏好写失败不影响使用
+    }
+  }
+
   return (
-    <div className={`app-shell ${started ? 'is-workspace' : 'is-landing'}`}>
+    <div className={`app-shell ${started ? 'is-workspace' : 'is-landing'}`} data-theme={theme}>
       <Sidebar
         onCreateText={handleCreateText}
         onCreateShape={handleCreateShape}
         onFocusAgent={focusAgent}
+        theme={theme}
+        onThemeChange={handleThemeChange}
       />
 
       {!started ? (
