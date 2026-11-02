@@ -83,13 +83,19 @@ export interface AgentRuntime {
    * 文本/工具调用/错误事件 → turn-done 收尾。
    * 工具执行是调用方职责:收到 tool-call 事件 → 经 ToolRegistryFacade 执行
    * (episode 与 actorId 填入 ctx)→ resume 回传结果 → 流继续。
+   * 并发约定(审查 C1 冻结):同一实例允许多条 converse 流并发,各流状态
+   * (等待回传的挂起点、回传缓冲、脚本快照)相互隔离,流间经 callId 配对、
+   * 互不串扰;实现不得以实例级单值承载单流状态。
    */
   converse(input: ConversationInput): AsyncIterable<AgentEvent>
 
   /**
-   * 工具执行结果回传:callId 必须与 tool-call 事件的 call.callId 配对。
-   * 结果在流的下一次等待点被消费;ok:false 的结果同样回传,
-   * 由实现决定后续行为(真实 provider 交模型自纠,Mock 一律继续回放)。
+   * 工具执行结果回传:callId 必须与「本实例某条活跃流已发出的 tool-call 事件」
+   * 配对,且每个 callId 只接受一次回传;不匹配(从未发出、已回传、流已结束)
+   * 直接抛错(fast-fail,审查 I1 冻结:调用方配对错误不得被静默吞掉)。
+   * 回传可先于流到达等待点(事件流是拉取驱动):实现负责缓冲到配对流消费。
+   * 结果 ok:false 同样回传,由实现决定后续行为
+   * (真实 provider 交模型自纠,Mock 一律继续回放)。
    */
   resume(callId: string, result: ToolExecutionResult): void
 

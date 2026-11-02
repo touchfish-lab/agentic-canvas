@@ -266,3 +266,131 @@ describe('Mock Agent Runtime(M1 任务 3.2~3.3)', () => {
     expect(runtime.tools()).toEqual(sampleTools)
   })
 })
+
+describe('并发 converse 与 resume 配对(审查 C1/I1 整改)', () => {
+  /**
+   * 把流推进到 tool-call 事件,并已发起后续 next(流停在等待点)。
+   * 返回的 suspended 是那次未完成的 next:每个 Promise 只 await 一次
+   * (重复 await 同一 Promise 只会拿到缓存结果,不能当作「取下一个事件」)。
+   */
+  async function advanceToCall(
+    runtime: ScriptedRuntime,
+    input: ConversationInput,
+  ): Promise<{
+    call: ToolCall
+    iterator: AsyncIterator<AgentEvent>
+    suspended: Promise<IteratorResult<AgentEvent>>
+  }> {
+    const iterator = runtime.converse(input)[Symbol.asyncIterator]()
+    const started = await iterator.next()
+    if (started.value?.kind !== 'episode-started') throw new Error('首事件应为 episode-started')
+    const emitted = await iterator.next()
+    if (emitted.value?.kind !== 'tool-call') throw new Error('第二事件应为 tool-call')
+    const event = emitted.value
+    if (event.kind !== 'tool-call') throw new Error('unreachable')
+    const suspended = iterator.next() // 发起推进:流进入 waitForResume 挂起
+    return { call: event.call, iterator, suspended }
+  }
+
+  it('两条流并发重叠在同一 call 步骤:逐次 resume 各自放行,无流挂起', async () => {
+    const runtime = makeRuntime([
+      { kind: 'call', call: callA },
+      { kind: 'say', text: '完' },
+    ])
+    // 两条流先后发起,重叠停在同一个 call 步骤(面板「上一轮未结束用户又发一条」场景)
+    const first = await advanceToCall(runtime, { message: '第一轮' })
+    const second = await advanceToCall(runtime, { message: '第二轮' })
+    expect(first.call.callId).toBe(callA.callId)
+    expect(second.call.callId).toBe(callA.callId)
+
+    // 各回传一次:旧实现下第二条流的挂起点被覆写,永久挂起;修复后各自放行
+    runtime.resume(callA.callId, makeSuccess(callA))
+    runtime.resume(callA.callId, makeSuccess(callA))
+    const [r1, r2] = await Promise.all([first.suspended, second.suspended])
+    expect(r1.value?.kind).toBe('text-delta')
+    expect(r2.value?.kind).toBe('text-delta')
+    // say '完' 之后:text-done → turn-done
+    expect((await first.iterator.next()).value?.kind).toBe('text-done')
+    expect((await first.iterator.next()).value?.kind).toBe('turn-done')
+    expect((await second.iterator.next()).value?.kind).toBe('text-done')
+    expect((await second.iterator.next()).value?.kind).toBe('turn-done')
+  })
+
+  it('流结束后迟到的重复回传:fast-fail 抛错,不滞留缓冲污染下一轮', async () => {
+    const runtime = makeRuntime([
+      { kind: 'call', call: callA },
+      { kind: 'call', call: callB },
+    ])
+    await collect(runtime, { message: '第一轮' })
+
+    // turn-done 之后同一 callId 再回传:必须抛错,而不是静默入缓冲
+    expect(() => runtime.resume(callA.callId, makeSuccess(callA))).toThrow(/call-a/)
+
+    // 第二轮同 callId 的 call 步骤必须正常等待本轮回传,不被陈旧缓冲直接放行
+    const second = await advanceToCall(runtime, { message: '第二轮' })
+    const winner = await Promise.race([
+      second.suspended.then(() => 'resolved' as const),
+      new Promise((resolve) => setTimeout(() => resolve('timeout' as const), 30)),
+    ])
+    expect(winner).toBe('timeout')
+    runtime.resume(second.call.callId, makeSuccess(second.call))
+    // 第二轮脚本还有 callB 步骤:回传后直接发出第二个 tool-call(旧缓冲未污染本轮配对)
+    const followUp = await second.suspended
+    expect(followUp.value?.kind).toBe('tool-call')
+    if (followUp.value?.kind === 'tool-call') {
+      runtime.resume(followUp.value.call.callId, makeSuccess(followUp.value.call))
+    }
+    expect((await second.iterator.next()).value?.kind).toBe('turn-done')
+  })
+
+  it('resume 从未发出过的 callId:直接抛错,不静默缓冲', () => {
+    const runtime = makeRuntime([])
+    expect(() => runtime.resume('no-such-call', makeSuccess(callA))).toThrow(/no-such-call/)
+  })
+
+  it('同一 callId 重复回传:第二次抛错(每 callId 只接受一次回传)', async () => {
+    const runtime = makeRuntime([{ kind: 'call', call: callA }])
+    const iterator = runtime.converse({ message: '一轮' })[Symbol.asyncIterator]()
+    await iterator.next()
+    const emitted = await iterator.next()
+    if (emitted.value?.kind !== 'tool-call') throw new Error('应为 tool-call')
+
+    // 回传先于等待点到达:入缓冲,等待点消费
+    runtime.resume(callA.callId, makeSuccess(callA))
+    // 同 callId 第二次:配对错误,抛错
+    expect(() => runtime.resume(callA.callId, makeSuccess(callA))).toThrow(/call-a/)
+    expect((await iterator.next()).value?.kind).toBe('turn-done')
+  })
+
+  it('回放中途再次 load:进行中的流按旧脚本走完(拷贝快照承诺)', async () => {
+    const runtime = makeRuntime([
+      { kind: 'say', text: '旧脚本' },
+      { kind: 'call', call: callA },
+      { kind: 'say', text: '继续旧脚本' },
+    ])
+    const events: AgentEvent[] = []
+    const draining = (async () => {
+      for await (const event of runtime.converse({ message: '开始' })) {
+        events.push(event)
+        if (event.kind === 'tool-call') {
+          runtime.resume(event.call.callId, makeSuccess(event.call))
+        }
+      }
+    })()
+
+    // 流已开始:换成完全不同的短脚本,进行中的流不应受影响
+    runtime.load([{ kind: 'say', text: '新脚本' }])
+    await draining
+
+    expect(kindsOf(events)).toEqual([
+      'episode-started',
+      'text-delta',
+      'text-done',
+      'tool-call',
+      'text-delta',
+      'text-done',
+      'turn-done',
+    ])
+    expect(events.some((e) => e.kind === 'tool-call')).toBe(true) // 旧脚本 call 步骤仍执行
+  })
+})
