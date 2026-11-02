@@ -33,7 +33,7 @@ const MAX_TEMP_ID_SCOPES = 100
 const DEMO_SCRIPT: MockScript = [
   {
     kind: 'say',
-    text: '你好,我是 Mock Agent。这次会通过真实工具链路创建文本、图形和连线,请看画布与「工具执行」记录。',
+    text: '你好,我是 Mock Agent。这次会通过真实工具链路创建一条三步流程,请看画布与「工具执行」记录。',
   },
   {
     kind: 'call',
@@ -44,26 +44,51 @@ const DEMO_SCRIPT: MockScript = [
         elements: [
           {
             kind: 'text',
-            tempId: 'tmp-demo-1',
-            position: { x: 300, y: 120 },
-            size: { width: 240, height: 64 },
-            text: 'Mock 指令创建',
-            style: { color: '#1d232b' },
+            tempId: 'tmp-title',
+            position: { x: 400, y: 70 },
+            size: { width: 400, height: 40 },
+            text: 'Mock 示例流程',
+            style: { color: '#1d232b', fontSize: 18, textAlign: 'center' },
           },
           {
             kind: 'shape',
             shapeKind: 'rectangle',
-            tempId: 'tmp-demo-2',
-            position: { x: 680, y: 120 },
-            size: { width: 240, height: 96 },
-            text: '真实工具链路',
+            tempId: 'tmp-step-1',
+            position: { x: 160, y: 200 },
+            size: { width: 200, height: 84 },
+            text: '用户指令',
+            style: { fill: '#e8f2ef', stroke: '#b7cfc7', color: '#24312e' },
+          },
+          {
+            kind: 'shape',
+            shapeKind: 'rectangle',
+            tempId: 'tmp-step-2',
+            position: { x: 500, y: 200 },
+            size: { width: 200, height: 84 },
+            text: 'Agent 推理',
+            style: { fill: '#e8f2ef', stroke: '#b7cfc7', color: '#24312e' },
+          },
+          {
+            kind: 'shape',
+            shapeKind: 'rectangle',
+            tempId: 'tmp-step-3',
+            position: { x: 840, y: 200 },
+            size: { width: 200, height: 84 },
+            text: '画布更新',
             style: { fill: '#e8f2ef', stroke: '#b7cfc7', color: '#24312e' },
           },
           {
             kind: 'connector',
-            tempId: 'tmp-demo-3',
-            fromTempId: 'tmp-demo-1',
-            toTempId: 'tmp-demo-2',
+            tempId: 'tmp-link-1',
+            fromTempId: 'tmp-step-1',
+            toTempId: 'tmp-step-2',
+            style: { stroke: '#9aa6a3' },
+          },
+          {
+            kind: 'connector',
+            tempId: 'tmp-link-2',
+            fromTempId: 'tmp-step-2',
+            toTempId: 'tmp-step-3',
             style: { stroke: '#9aa6a3' },
           },
         ],
@@ -72,7 +97,7 @@ const DEMO_SCRIPT: MockScript = [
   },
   {
     kind: 'say',
-    text: '已通过 C 的 registry 创建 3 个元素;执行记录里的元素 chip 可点击定位到画布。',
+    text: '已通过 C 的 registry 创建 6 个元素;执行记录里的元素 chip 可点击定位到画布。',
   },
 ]
 

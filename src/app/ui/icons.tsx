@@ -180,3 +180,11 @@ export function SendIcon(props: AppIconProps) {
     </Icon>
   )
 }
+
+export function ConnectorIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 12h10M14 8l4 4-4 4" />
+    </Icon>
+  )
+}

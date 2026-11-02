@@ -109,13 +109,13 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
     // 面板执行记录出现成功摘要(说明 registry.execute 真实执行了 create_elements)
-    expect(await screen.findByText('已创建 3 个元素')).toBeTruthy()
+    expect(await screen.findByText('已创建 6 个元素')).toBeTruthy()
     expect(screen.queryByText(/unknown_tool/)).toBeNull()
 
     // 画布出现文本 + 图形 + 连线三个元素, 与面板共用同一个 store
     await waitFor(() => {
-      expect(document.querySelectorAll('[data-element-id]')).toHaveLength(3)
+      expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
     })
-    expect(screen.getByText('元素 3')).toBeTruthy()
+    expect(screen.getByText('元素 6')).toBeTruthy()
   })
 })

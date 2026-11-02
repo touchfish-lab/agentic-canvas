@@ -21,6 +21,7 @@ import { Sidebar } from './ui/Sidebar'
 import { LandingHero } from './ui/LandingHero'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
 import { TemplatePreview } from './ui/TemplatePreview'
+import { Inspector } from './ui/Inspector'
 import { ChevronDownIcon, DownloadIcon, GridIcon, RedoIcon, ShareIcon, UndoIcon } from './ui/icons'
 
 const CANVAS_WIDTH = 1200
@@ -93,7 +94,8 @@ export function App() {
   useEffect(() => attachPersistenceSaver(store, storage), [store, storage])
 
   const snapshot = useCanvasSnapshot(store)
-  const elementCount = Object.keys(snapshot.document.elements).length
+  const elements = Object.values(snapshot.document.elements)
+  const elementCount = elements.length
 
   /** 工具栏新建位置: 按元素数量阶梯错开, 避免完全堆叠 */
   const nextToolbarPoint = (): Point => {
@@ -204,64 +206,75 @@ export function App() {
             </div>
           </header>
 
-          <div className="canvas-stage" ref={stageRef}>
-            <div className="canvas-reveal">
-              <div
-                className="canvas-frame"
-                style={{
-                  width: CANVAS_WIDTH,
-                  height: CANVAS_HEIGHT,
-                  transform: `scale(${canvasScale})`,
-                }}
-              >
-                <CanvasView
-                  store={store}
-                  width={CANVAS_WIDTH}
-                  height={CANVAS_HEIGHT}
-                  onCanvasDoubleClick={(point) => setEditorPoint(point)}
+          <div className="workspace-body">
+            <div className="canvas-stage" ref={stageRef}>
+              <div className="canvas-reveal">
+                <div
+                  className="canvas-frame"
+                  style={{
+                    width: CANVAS_WIDTH,
+                    height: CANVAS_HEIGHT,
+                    transform: `scale(${canvasScale})`,
+                  }}
                 >
-                  {editorPoint && (
-                    <InlineTextEditor
-                      point={editorPoint}
-                      onCommit={handleEditorCommit}
-                      onCancel={handleEditorCancel}
-                    />
-                  )}
-                </CanvasView>
-              </div>
-            </div>
-
-            {elementCount === 0 && (
-              <div className="canvas-empty">
-                <span className="canvas-empty-kicker">空白画布</span>
-                <strong>从一个想法开始</strong>
-                <p>选择一个模板快速开始，或双击画布 / 让下方 Agent 生成。</p>
-                <div className="template-grid">
-                  {TEMPLATES.map((template) => (
-                    <button
-                      key={template.id}
-                      type="button"
-                      className="template-card"
-                      data-testid={`template-${template.id}`}
-                      onClick={() => handleUseTemplate(template.id)}
-                    >
-                      <span className="template-preview">
-                        <TemplatePreview template={template.id} />
-                      </span>
-                      <strong>{template.title}</strong>
-                      <span>{template.description}</span>
-                    </button>
-                  ))}
+                  <CanvasView
+                    store={store}
+                    width={CANVAS_WIDTH}
+                    height={CANVAS_HEIGHT}
+                    onCanvasDoubleClick={(point) => setEditorPoint(point)}
+                  >
+                    {editorPoint && (
+                      <InlineTextEditor
+                        point={editorPoint}
+                        onCommit={handleEditorCommit}
+                        onCancel={handleEditorCancel}
+                      />
+                    )}
+                  </CanvasView>
                 </div>
               </div>
-            )}
 
-            <div className="zoom-pill">
-              <GridIcon size={14} />
-              {Math.round(canvasScale * 100)}%
+              {elementCount === 0 && (
+                <div className="canvas-empty">
+                  <span className="canvas-empty-kicker">空白画布</span>
+                  <strong>从一个想法开始</strong>
+                  <p>选择一个模板快速开始，或双击画布 / 让下方 Agent 生成。</p>
+                  <div className="template-grid">
+                    {TEMPLATES.map((template) => (
+                      <button
+                        key={template.id}
+                        type="button"
+                        className="template-card"
+                        data-testid={`template-${template.id}`}
+                        onClick={() => handleUseTemplate(template.id)}
+                      >
+                        <span className="template-preview">
+                          <TemplatePreview template={template.id} />
+                        </span>
+                        <strong>{template.title}</strong>
+                        <span>{template.description}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="zoom-pill">
+                <GridIcon size={14} />
+                {Math.round(canvasScale * 100)}%
+              </div>
+
+              <AgentPanel deps={panelDeps} initialPrompt={initialPrompt} />
             </div>
 
-            <AgentPanel deps={panelDeps} initialPrompt={initialPrompt} />
+            <Inspector
+              elements={elements}
+              highlightedIds={snapshot.highlightedIds}
+              onSelect={(id) => {
+                store.setHighlight([id])
+                store.setFocus(id)
+              }}
+            />
           </div>
         </section>
       )}
