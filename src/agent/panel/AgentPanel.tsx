@@ -14,7 +14,7 @@
  *   画布 store 均无感知(规格「Mock 模式装配」)。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import { ExecutionLog } from './ExecutionLog'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
@@ -69,9 +69,22 @@ export interface AgentPanelProps {
   readonly deps: AgentPanelDeps
   /** 从首页命令行带入的首条指令:挂载后自动执行一次 */
   readonly initialPrompt?: string
+  /** dock:底部浮层;feed:对话流中的内联 Agent 区域 */
+  readonly variant?: 'dock' | 'feed'
+  /** feed 模式下插在消息与执行记录之间的画布结果卡片 */
+  readonly canvasSlot?: ReactNode
+  /** 首条 prompt 已被消费:避免切换视图/重挂载时重复执行 */
+  readonly onPromptConsumed?: () => void
 }
 
-export function AgentPanel({ deps, initialPrompt }: AgentPanelProps) {
+export function AgentPanel({
+  deps,
+  initialPrompt,
+  variant = 'dock',
+  canvasSlot,
+  onPromptConsumed,
+}: AgentPanelProps) {
+  const isFeed = variant === 'feed'
   const [entries, setEntries] = useState<readonly ChatEntry[]>([])
   const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>([])
   /** episode 顺序表:episode-started 记录,执行记录按它分组展示(规格) */
@@ -85,9 +98,9 @@ export function AgentPanel({ deps, initialPrompt }: AgentPanelProps) {
 
   // 新消息/执行记录/运行状态变化时滚到底部(jsdom 未实现 scrollIntoView 时安全跳过)
   useEffect(() => {
-    if (!threadOpen) return
+    if (!threadOpen || isFeed) return
     endRef.current?.scrollIntoView?.({ block: 'end' })
-  }, [entries, records, busy, threadOpen])
+  }, [entries, records, busy, threadOpen, isFeed])
 
   /** 执行一次工具调用并回传:任何桥接异常都兜底为失败结果,保证 resume 必然发生、流不悬挂 */
   const executeToolCall = useCallback(
@@ -220,15 +233,16 @@ export function AgentPanel({ deps, initialPrompt }: AgentPanelProps) {
     if (initialPrompt === undefined || initialConsumed.current) return
     initialConsumed.current = true
     void sendInstruction(initialPrompt)
-  }, [initialPrompt, sendInstruction])
+    onPromptConsumed?.()
+  }, [initialPrompt, sendInstruction, onPromptConsumed])
 
   const isEmpty = entries.length === 0 && records.length === 0
 
   return (
-    <section className="agent-dock" aria-label="Agent 面板">
-      {!isEmpty && threadOpen && (
-        <div className="agent-thread">
-          <div className="agent-thread-scroll">
+    <section className={isFeed ? 'agent-feed' : 'agent-dock'} aria-label="Agent 面板">
+      {!isEmpty && (isFeed || threadOpen) && (
+        <div className={isFeed ? 'feed-thread' : 'agent-thread'}>
+          <div className={isFeed ? 'feed-thread-inner' : 'agent-thread-scroll'}>
             <ol className="message-list" aria-label="消息流">
               {entries.map((entry) => {
                 if (entry.kind === 'user') {
@@ -290,6 +304,8 @@ export function AgentPanel({ deps, initialPrompt }: AgentPanelProps) {
               )}
             </ol>
 
+            {isFeed && canvasSlot}
+
             <ExecutionLog records={records} episodes={episodes} onHighlight={deps.onHighlight} />
             <div ref={endRef} />
           </div>
@@ -312,7 +328,7 @@ export function AgentPanel({ deps, initialPrompt }: AgentPanelProps) {
             <span>Mock · 离线演示模式</span>
           </div>
           <span className="composer-badge">M1</span>
-          {!isEmpty && (
+          {!isEmpty && !isFeed && (
             <button
               type="button"
               className="dock-toggle"
@@ -325,7 +341,7 @@ export function AgentPanel({ deps, initialPrompt }: AgentPanelProps) {
           )}
         </div>
 
-        {isEmpty && (
+        {isEmpty && !isFeed && (
           <div className="dock-suggestions">
             {SUGGESTIONS.map((suggestion) => {
               const SuggestionIcon = suggestion.icon

@@ -100,6 +100,23 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(screen.queryByTestId('template-flow')).toBeNull()
   })
 
+  it('对话流可打开完整画布, 切换视图不会重复执行 Agent', async () => {
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText('指令输入'), {
+      target: { value: '画一个三层架构图' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    expect(await screen.findByText('已创建 6 个元素')).toBeTruthy()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
+
+    fireEvent.click(document.querySelector('.view-toggle') as HTMLElement)
+    expect(await screen.findByRole('button', { name: '返回对话' })).toBeTruthy()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
+    expect(screen.getByText('元素 6')).toBeTruthy()
+  })
+
   it('Mock 指令经真实 registry 创建元素, 面板显示成功记录(#27)', async () => {
     render(<App />)
 

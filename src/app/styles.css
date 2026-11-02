@@ -2133,3 +2133,227 @@ summary:focus-visible {
     display: none;
   }
 }
+
+/* ==========================================================================
+   提交后的单列对话流(feed)
+   ========================================================================== */
+
+.feed-shell {
+  display: flex;
+  justify-content: center;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 20px 28px 16px;
+  background:
+    radial-gradient(640px 460px at 50% -10%, rgba(15, 118, 110, 0.05), transparent 66%),
+    radial-gradient(520px 420px at 88% 12%, rgba(56, 189, 248, 0.04), transparent 68%), var(--bg);
+}
+
+.feed-main {
+  display: flex;
+  flex-direction: column;
+  width: min(1000px, 100%);
+  min-height: 0;
+}
+
+.feed-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 4px 16px;
+}
+
+.feed-heading h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+}
+
+.feed-heading p {
+  margin: 4px 0 0;
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.feed-heading > span {
+  color: var(--dim);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-feed {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.agent-feed .feed-thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 4px 18px;
+  scrollbar-width: thin;
+  scrollbar-color: #d3d8df transparent;
+}
+
+.agent-feed .feed-thread::-webkit-scrollbar {
+  width: 6px;
+}
+
+.agent-feed .feed-thread::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: #d3d8df;
+}
+
+.agent-feed .feed-thread-inner {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+}
+
+.agent-feed .agent-composer {
+  flex: 0 0 auto;
+  margin-top: 8px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(20px);
+}
+
+.agent-feed .message-list {
+  max-width: 100%;
+}
+
+.agent-feed .message-body {
+  max-width: 88%;
+}
+
+.result-card {
+  margin-top: 18px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 14px 38px rgba(35, 43, 54, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.9) inset;
+}
+
+.result-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.result-kicker {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--dim);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.result-header strong {
+  display: block;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.result-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10px;
+  transition:
+    border-color 150ms ease,
+    color 150ms ease,
+    background 150ms ease;
+}
+
+.result-open:hover {
+  border-color: #b9d6cb;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.result-canvas {
+  padding: 12px;
+  background: #f1f4f7;
+}
+
+.result-canvas-view {
+  width: 900px;
+  height: 600px;
+  max-width: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid #e4e9ef;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(35, 43, 54, 0.06);
+}
+
+.result-canvas-view [data-component='canvas-view'] {
+  transform: scale(0.75);
+  transform-origin: top left;
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+
+.result-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 9.5px;
+}
+
+.result-footer span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.result-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+@media (max-width: 1100px) {
+  .feed-shell {
+    padding: 16px 18px 12px;
+  }
+
+  .result-canvas {
+    padding: 8px;
+  }
+
+  .result-canvas-view {
+    width: 100%;
+    height: 540px;
+  }
+
+  .result-canvas-view [data-component='canvas-view'] {
+    transform: scale(0.7);
+  }
+}

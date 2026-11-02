@@ -22,7 +22,15 @@ import { LandingHero } from './ui/LandingHero'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
 import { TemplatePreview } from './ui/TemplatePreview'
 import { Inspector } from './ui/Inspector'
-import { ChevronDownIcon, DownloadIcon, GridIcon, RedoIcon, ShareIcon, UndoIcon } from './ui/icons'
+import {
+  ChevronDownIcon,
+  DownloadIcon,
+  GridIcon,
+  RedoIcon,
+  ShareIcon,
+  SparklesIcon,
+  UndoIcon,
+} from './ui/icons'
 
 const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
@@ -84,8 +92,10 @@ function useCanvasScale(
 export function App() {
   const [{ store, storage, restoreWarning, panelDeps }] = useState(createAppAssembly)
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
-  /** 首页命令行 → 画布工作区的切换;初始不渲染画布 */
+  /** 首页命令行 → 工作区的切换;初始不渲染画布 */
   const [started, setStarted] = useState(false)
+  /** feed:提交后的单列对话流;canvas:完整编辑器 */
+  const [view, setView] = useState<'feed' | 'canvas'>('feed')
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, started)
@@ -137,6 +147,7 @@ export function App() {
   /** 首页命令行或侧栏入口进入画布;prompt 会由 AgentPanel 挂载后自动执行 */
   const startWorkspace = (prompt?: string) => {
     setInitialPrompt(prompt)
+    setView(prompt === undefined ? 'canvas' : 'feed')
     setStarted(true)
   }
 
@@ -179,6 +190,23 @@ export function App() {
                   本地数据已损坏, 已恢复为空画布
                 </span>
               )}
+              <button
+                type="button"
+                className="topbar-text-btn view-toggle"
+                onClick={() => setView(view === 'feed' ? 'canvas' : 'feed')}
+              >
+                {view === 'feed' ? (
+                  <>
+                    <GridIcon size={16} />
+                    打开画布
+                  </>
+                ) : (
+                  <>
+                    <SparklesIcon size={16} />
+                    返回对话
+                  </>
+                )}
+              </button>
               <span className="count-pill">元素 {elementCount}</span>
               <span className="mode-pill">
                 <span className="mode-dot" />
@@ -206,76 +234,132 @@ export function App() {
             </div>
           </header>
 
-          <div className="workspace-body">
-            <div className="canvas-stage" ref={stageRef}>
-              <div className="canvas-reveal">
-                <div
-                  className="canvas-frame"
-                  style={{
-                    width: CANVAS_WIDTH,
-                    height: CANVAS_HEIGHT,
-                    transform: `scale(${canvasScale})`,
-                  }}
-                >
-                  <CanvasView
-                    store={store}
-                    width={CANVAS_WIDTH}
-                    height={CANVAS_HEIGHT}
-                    onCanvasDoubleClick={(point) => setEditorPoint(point)}
-                  >
-                    {editorPoint && (
-                      <InlineTextEditor
-                        point={editorPoint}
-                        onCommit={handleEditorCommit}
-                        onCancel={handleEditorCancel}
-                      />
-                    )}
-                  </CanvasView>
-                </div>
-              </div>
-
-              {elementCount === 0 && (
-                <div className="canvas-empty">
-                  <span className="canvas-empty-kicker">空白画布</span>
-                  <strong>从一个想法开始</strong>
-                  <p>选择一个模板快速开始，或双击画布 / 让下方 Agent 生成。</p>
-                  <div className="template-grid">
-                    {TEMPLATES.map((template) => (
-                      <button
-                        key={template.id}
-                        type="button"
-                        className="template-card"
-                        data-testid={`template-${template.id}`}
-                        onClick={() => handleUseTemplate(template.id)}
-                      >
-                        <span className="template-preview">
-                          <TemplatePreview template={template.id} />
+          {view === 'feed' ? (
+            <div className="feed-shell">
+              <div className="feed-main">
+                <header className="feed-heading">
+                  <div>
+                    <h2>Today</h2>
+                    <p>未命名画布 · Mock 模式</p>
+                  </div>
+                  <span>{elements.length} 个元素</span>
+                </header>
+                <AgentPanel
+                  deps={panelDeps}
+                  initialPrompt={initialPrompt}
+                  variant="feed"
+                  onPromptConsumed={() => setInitialPrompt(undefined)}
+                  canvasSlot={
+                    <div className="result-card">
+                      <header className="result-header">
+                        <div>
+                          <span className="result-kicker">Canvas result</span>
+                          <strong>{elementCount} 个元素</strong>
+                        </div>
+                        <button
+                          type="button"
+                          className="result-open"
+                          onClick={() => setView('canvas')}
+                        >
+                          打开画布
+                          <span aria-hidden="true">→</span>
+                        </button>
+                      </header>
+                      <div className="result-canvas">
+                        <div className="result-canvas-view">
+                          <CanvasView store={store} width={CANVAS_WIDTH} height={CANVAS_HEIGHT} />
+                        </div>
+                      </div>
+                      <footer className="result-footer">
+                        <span>
+                          <span className="result-dot" />
+                          Mock 模式
                         </span>
-                        <strong>{template.title}</strong>
-                        <span>{template.description}</span>
-                      </button>
-                    ))}
+                        <span>
+                          {elements.filter((element) => element.type === 'connector').length} 条连线
+                        </span>
+                      </footer>
+                    </div>
+                  }
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="workspace-body">
+              <div className="canvas-stage" ref={stageRef}>
+                <div className="canvas-reveal">
+                  <div
+                    className="canvas-frame"
+                    style={{
+                      width: CANVAS_WIDTH,
+                      height: CANVAS_HEIGHT,
+                      transform: `scale(${canvasScale})`,
+                    }}
+                  >
+                    <CanvasView
+                      store={store}
+                      width={CANVAS_WIDTH}
+                      height={CANVAS_HEIGHT}
+                      onCanvasDoubleClick={(point) => setEditorPoint(point)}
+                    >
+                      {editorPoint && (
+                        <InlineTextEditor
+                          point={editorPoint}
+                          onCommit={handleEditorCommit}
+                          onCancel={handleEditorCancel}
+                        />
+                      )}
+                    </CanvasView>
                   </div>
                 </div>
-              )}
 
-              <div className="zoom-pill">
-                <GridIcon size={14} />
-                {Math.round(canvasScale * 100)}%
+                {elementCount === 0 && (
+                  <div className="canvas-empty">
+                    <span className="canvas-empty-kicker">空白画布</span>
+                    <strong>从一个想法开始</strong>
+                    <p>选择一个模板快速开始，或双击画布 / 让下方 Agent 生成。</p>
+                    <div className="template-grid">
+                      {TEMPLATES.map((template) => (
+                        <button
+                          key={template.id}
+                          type="button"
+                          className="template-card"
+                          data-testid={`template-${template.id}`}
+                          onClick={() => handleUseTemplate(template.id)}
+                        >
+                          <span className="template-preview">
+                            <TemplatePreview template={template.id} />
+                          </span>
+                          <strong>{template.title}</strong>
+                          <span>{template.description}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="zoom-pill">
+                  <GridIcon size={14} />
+                  {Math.round(canvasScale * 100)}%
+                </div>
+
+                <AgentPanel
+                  deps={panelDeps}
+                  initialPrompt={initialPrompt}
+                  onPromptConsumed={() => setInitialPrompt(undefined)}
+                />
               </div>
 
-              <AgentPanel deps={panelDeps} initialPrompt={initialPrompt} />
+              <Inspector
+                elements={elements}
+                highlightedIds={snapshot.highlightedIds}
+                onSelect={(id) => {
+                  store.setHighlight([id])
+                  store.setFocus(id)
+                }}
+              />
             </div>
-
-            <Inspector
-              elements={elements}
-              highlightedIds={snapshot.highlightedIds}
-              onSelect={(id) => {
-                store.setHighlight([id])
-                store.setFocus(id)
-              }}
-            />
-          </div>
+          )}
         </section>
       )}
     </div>
