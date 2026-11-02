@@ -65,7 +65,13 @@ const SUGGESTIONS: readonly Suggestion[] = [
   },
 ]
 
-export function AgentPanel({ deps }: { deps: AgentPanelDeps }) {
+export interface AgentPanelProps {
+  readonly deps: AgentPanelDeps
+  /** 从首页命令行带入的首条指令:挂载后自动执行一次 */
+  readonly initialPrompt?: string
+}
+
+export function AgentPanel({ deps, initialPrompt }: AgentPanelProps) {
   const [entries, setEntries] = useState<readonly ChatEntry[]>([])
   const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>([])
   /** episode 顺序表:episode-started 记录,执行记录按它分组展示(规格) */
@@ -208,6 +214,14 @@ export function AgentPanel({ deps }: { deps: AgentPanelDeps }) {
     void sendInstruction(input)
   }
 
+  // 首页命令行提交后把 prompt 带入 dock:仅在挂载后自动执行一次
+  const initialConsumed = useRef(false)
+  useEffect(() => {
+    if (initialPrompt === undefined || initialConsumed.current) return
+    initialConsumed.current = true
+    void sendInstruction(initialPrompt)
+  }, [initialPrompt, sendInstruction])
+
   const isEmpty = entries.length === 0 && records.length === 0
 
   return (
@@ -333,6 +347,7 @@ export function AgentPanel({ deps }: { deps: AgentPanelDeps }) {
         <div className="composer-shell">
           <textarea
             aria-label="指令输入"
+            data-agent-input
             className="composer-input"
             rows={1}
             value={input}

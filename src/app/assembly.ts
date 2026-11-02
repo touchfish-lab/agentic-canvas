@@ -45,7 +45,7 @@ const DEMO_SCRIPT: MockScript = [
           {
             kind: 'text',
             tempId: 'tmp-demo-1',
-            position: { x: 300, y: 230 },
+            position: { x: 300, y: 120 },
             size: { width: 240, height: 64 },
             text: 'Mock 指令创建',
             style: { color: '#1d232b' },
@@ -54,7 +54,7 @@ const DEMO_SCRIPT: MockScript = [
             kind: 'shape',
             shapeKind: 'rectangle',
             tempId: 'tmp-demo-2',
-            position: { x: 680, y: 220 },
+            position: { x: 680, y: 120 },
             size: { width: 240, height: 96 },
             text: '真实工具链路',
             style: { fill: '#e8f2ef', stroke: '#b7cfc7', color: '#24312e' },

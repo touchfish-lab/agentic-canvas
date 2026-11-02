@@ -1,5 +1,5 @@
 // src/app —— 组装层:页面布局、Store 与持久化装配。
-// M1:左侧导航 + 中央画布 + 底部 Agent 输入,共用同一个 store。
+// M1:首页命令行 → 画布工作区(左栏 + 中央画布 + 底部 Agent dock)。
 
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { createCanvasStore } from '../canvas/store'
@@ -18,6 +18,7 @@ import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
 import type { CanvasElement, Point, ShapeKind } from '../shared/element'
 import { Sidebar } from './ui/Sidebar'
+import { LandingHero } from './ui/LandingHero'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
 import { TemplatePreview } from './ui/TemplatePreview'
 import { ChevronDownIcon, DownloadIcon, GridIcon, RedoIcon, ShareIcon, UndoIcon } from './ui/icons'
@@ -51,10 +52,12 @@ function useCanvasScale(
   stageRef: RefObject<HTMLDivElement | null>,
   width: number,
   height: number,
+  enabled: boolean,
 ): number {
   const [scale, setScale] = useState(1)
 
   useEffect(() => {
+    if (!enabled) return
     const element = stageRef.current
     if (element === null) return
     const update = () => {
@@ -72,7 +75,7 @@ function useCanvasScale(
       observer?.disconnect()
       window.removeEventListener('resize', update)
     }
-  }, [stageRef, width, height])
+  }, [stageRef, width, height, enabled])
 
   return scale
 }
@@ -80,8 +83,11 @@ function useCanvasScale(
 export function App() {
   const [{ store, storage, restoreWarning, panelDeps }] = useState(createAppAssembly)
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
+  /** 首页命令行 → 画布工作区的切换;初始不渲染画布 */
+  const [started, setStarted] = useState(false)
+  const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const stageRef = useRef<HTMLDivElement>(null)
-  const canvasScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT)
+  const canvasScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, started)
 
   // 挂接自动保存(刷新恢复链路的写入侧)
   useEffect(() => attachPersistenceSaver(store, storage), [store, storage])
@@ -100,10 +106,12 @@ export function App() {
   }
 
   const handleCreateText = () => {
+    setStarted(true)
     commitCreate([buildTextElement(nextToolbarPoint(), '文本')])
   }
 
   const handleCreateShape = (kind: ShapeKind) => {
+    setStarted(true)
     commitCreate([buildShapeElement(nextToolbarPoint(), kind)])
   }
 
@@ -124,127 +132,139 @@ export function App() {
     setEditorPoint(null)
   }
 
-  /** 侧栏的“新建画布 / Agent / 执行历史”统一聚焦底部 Agent 输入 */
+  /** 首页命令行或侧栏入口进入画布;prompt 会由 AgentPanel 挂载后自动执行 */
+  const startWorkspace = (prompt?: string) => {
+    setInitialPrompt(prompt)
+    setStarted(true)
+  }
+
+  /** 侧栏的“新建画布 / Agent / 执行历史”统一聚焦当前输入入口 */
   const focusAgent = () => {
-    document.querySelector<HTMLTextAreaElement>('textarea[aria-label="指令输入"]')?.focus()
+    document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')?.focus()
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${started ? 'is-workspace' : 'is-landing'}`}>
       <Sidebar
         onCreateText={handleCreateText}
         onCreateShape={handleCreateShape}
         onFocusAgent={focusAgent}
       />
 
-      <section className="workspace">
-        <header className="topbar">
-          <div className="doc-meta">
-            <div className="breadcrumb">
-              <span>Canvas AI</span>
-              <ChevronDownIcon size={12} />
-              <span className="breadcrumb-current">工作区</span>
-            </div>
-            <div className="doc-title-row">
-              <h1>未命名画布</h1>
-              <span className="autosave">
-                <span className="autosave-dot" />
-                已自动保存
-              </span>
-            </div>
-          </div>
-
-          <div className="topbar-actions">
-            {restoreWarning && (
-              <span role="alert" data-testid="restore-warning" className="restore-warning">
-                本地数据已损坏, 已恢复为空画布
-              </span>
-            )}
-            <span className="count-pill">元素 {elementCount}</span>
-            <span className="mode-pill">
-              <span className="mode-dot" />
-              Mock
-            </span>
-            <div className="icon-group">
-              <button type="button" className="icon-btn" disabled title="撤销（M2）">
-                <UndoIcon size={17} />
-              </button>
-              <button type="button" className="icon-btn" disabled title="重做（M2）">
-                <RedoIcon size={17} />
-              </button>
-            </div>
-            <button type="button" className="topbar-text-btn" disabled title="导出（M2）">
-              <DownloadIcon size={16} />
-              导出
-            </button>
-            <button type="button" className="topbar-text-btn" disabled title="分享（M2）">
-              <ShareIcon size={16} />
-              分享
-            </button>
-            <div className="avatar" title="成员 B">
-              B
-            </div>
-          </div>
-        </header>
-
-        <div className="canvas-stage" ref={stageRef}>
-          <div
-            className="canvas-frame"
-            style={{
-              width: CANVAS_WIDTH,
-              height: CANVAS_HEIGHT,
-              transform: `scale(${canvasScale})`,
-            }}
-          >
-            <CanvasView
-              store={store}
-              width={CANVAS_WIDTH}
-              height={CANVAS_HEIGHT}
-              onCanvasDoubleClick={(point) => setEditorPoint(point)}
-            >
-              {editorPoint && (
-                <InlineTextEditor
-                  point={editorPoint}
-                  onCommit={handleEditorCommit}
-                  onCancel={handleEditorCancel}
-                />
-              )}
-            </CanvasView>
-          </div>
-
-          {elementCount === 0 && (
-            <div className="canvas-empty">
-              <span className="canvas-empty-kicker">空白画布</span>
-              <strong>从一个想法开始</strong>
-              <p>选择一个模板快速开始，或双击画布 / 让下方 Agent 生成。</p>
-              <div className="template-grid">
-                {TEMPLATES.map((template) => (
-                  <button
-                    key={template.id}
-                    type="button"
-                    className="template-card"
-                    data-testid={`template-${template.id}`}
-                    onClick={() => handleUseTemplate(template.id)}
-                  >
-                    <span className="template-preview">
-                      <TemplatePreview template={template.id} />
-                    </span>
-                    <strong>{template.title}</strong>
-                    <span>{template.description}</span>
-                  </button>
-                ))}
+      {!started ? (
+        <LandingHero onSubmit={startWorkspace} onStartBlank={() => startWorkspace()} />
+      ) : (
+        <section className="workspace">
+          <header className="topbar">
+            <div className="doc-meta">
+              <div className="breadcrumb">
+                <span>Canvas AI</span>
+                <ChevronDownIcon size={12} />
+                <span className="breadcrumb-current">工作区</span>
+              </div>
+              <div className="doc-title-row">
+                <h1>未命名画布</h1>
+                <span className="autosave">
+                  <span className="autosave-dot" />
+                  已自动保存
+                </span>
               </div>
             </div>
-          )}
 
-          <div className="zoom-pill">
-            <GridIcon size={14} />
-            {Math.round(canvasScale * 100)}%
+            <div className="topbar-actions">
+              {restoreWarning && (
+                <span role="alert" data-testid="restore-warning" className="restore-warning">
+                  本地数据已损坏, 已恢复为空画布
+                </span>
+              )}
+              <span className="count-pill">元素 {elementCount}</span>
+              <span className="mode-pill">
+                <span className="mode-dot" />
+                Mock
+              </span>
+              <div className="icon-group">
+                <button type="button" className="icon-btn" disabled title="撤销（M2）">
+                  <UndoIcon size={17} />
+                </button>
+                <button type="button" className="icon-btn" disabled title="重做（M2）">
+                  <RedoIcon size={17} />
+                </button>
+              </div>
+              <button type="button" className="topbar-text-btn" disabled title="导出（M2）">
+                <DownloadIcon size={16} />
+                导出
+              </button>
+              <button type="button" className="topbar-text-btn" disabled title="分享（M2）">
+                <ShareIcon size={16} />
+                分享
+              </button>
+              <div className="avatar" title="成员 B">
+                B
+              </div>
+            </div>
+          </header>
+
+          <div className="canvas-stage" ref={stageRef}>
+            <div className="canvas-reveal">
+              <div
+                className="canvas-frame"
+                style={{
+                  width: CANVAS_WIDTH,
+                  height: CANVAS_HEIGHT,
+                  transform: `scale(${canvasScale})`,
+                }}
+              >
+                <CanvasView
+                  store={store}
+                  width={CANVAS_WIDTH}
+                  height={CANVAS_HEIGHT}
+                  onCanvasDoubleClick={(point) => setEditorPoint(point)}
+                >
+                  {editorPoint && (
+                    <InlineTextEditor
+                      point={editorPoint}
+                      onCommit={handleEditorCommit}
+                      onCancel={handleEditorCancel}
+                    />
+                  )}
+                </CanvasView>
+              </div>
+            </div>
+
+            {elementCount === 0 && (
+              <div className="canvas-empty">
+                <span className="canvas-empty-kicker">空白画布</span>
+                <strong>从一个想法开始</strong>
+                <p>选择一个模板快速开始，或双击画布 / 让下方 Agent 生成。</p>
+                <div className="template-grid">
+                  {TEMPLATES.map((template) => (
+                    <button
+                      key={template.id}
+                      type="button"
+                      className="template-card"
+                      data-testid={`template-${template.id}`}
+                      onClick={() => handleUseTemplate(template.id)}
+                    >
+                      <span className="template-preview">
+                        <TemplatePreview template={template.id} />
+                      </span>
+                      <strong>{template.title}</strong>
+                      <span>{template.description}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="zoom-pill">
+              <GridIcon size={14} />
+              {Math.round(canvasScale * 100)}%
+            </div>
+
+            <AgentPanel deps={panelDeps} initialPrompt={initialPrompt} />
           </div>
-
-          <AgentPanel deps={panelDeps} />
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   )
 }

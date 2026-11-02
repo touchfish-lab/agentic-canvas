@@ -8,9 +8,22 @@ beforeEach(() => {
   window.localStorage.clear()
 })
 
+function enterWorkspace(): void {
+  fireEvent.click(screen.getByRole('button', { name: '从空白画布开始' }))
+}
+
 describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
+  it('初始为命令行首页, 不渲染大画布', () => {
+    render(<App />)
+
+    expect(screen.getByText('画成一张图')).toBeTruthy()
+    expect(screen.getByLabelText('指令输入')).toBeTruthy()
+    expect(document.querySelector('[data-component="canvas-view"]')).toBeNull()
+  })
+
   it('空画布启动: 工具栏与画布渲染, 无恢复提示', () => {
     const { getByTestId, getByText } = render(<App />)
+    enterWorkspace()
 
     expect(getByTestId('toolbar-create-text')).toBeTruthy()
     expect(getByText('元素 0')).toBeTruthy()
@@ -20,6 +33,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
 
   it('工具栏创建文本: 元素出现在画布并写入 localStorage', () => {
     const { getByTestId, getByText } = render(<App />)
+    enterWorkspace()
 
     fireEvent.click(getByTestId('toolbar-create-text'))
 
@@ -30,6 +44,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
 
   it('双击空白输入文本创建元素, 位置为双击坐标', () => {
     const { getByTestId } = render(<App />)
+    enterWorkspace()
 
     const background = document.querySelector('[data-role="canvas-background"]') as Element
     fireEvent.dblClick(background, { clientX: 260, clientY: 180 })
@@ -48,6 +63,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
 
   it('重新挂载(模拟刷新)后画布从 localStorage 恢复', () => {
     const first = render(<App />)
+    enterWorkspace()
     fireEvent.click(first.getByTestId('toolbar-create-text'))
     fireEvent.click(first.getByTestId('toolbar-create-rectangle'))
     expect(first.getByText('元素 2')).toBeTruthy()
@@ -55,6 +71,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
 
     // 模拟页面刷新: 全新 App 实例从同一 localStorage 启动
     const second = render(<App />)
+    enterWorkspace()
     expect(second.getByText('元素 2')).toBeTruthy()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(2)
     expect(second.queryByTestId('restore-warning')).toBeNull()
@@ -65,6 +82,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     adapter.setItem('canvas', 'agentic_canvas_doc', '{ corrupt-data ')
 
     const { getByTestId, getByText } = render(<App />)
+    enterWorkspace()
 
     expect(getByTestId('restore-warning')).toBeTruthy()
     expect(getByText('元素 0')).toBeTruthy()
@@ -73,6 +91,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
 
   it('空画布模板: 点击流程图模板写入一组示例元素', () => {
     render(<App />)
+    enterWorkspace()
 
     fireEvent.click(screen.getByTestId('template-flow'))
 
