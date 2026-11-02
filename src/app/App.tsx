@@ -265,7 +265,6 @@ export function App() {
           </div>
         </section>
       )}
-      {started && <div className="page-transition" aria-hidden="true" />}
     </div>
   )
 }

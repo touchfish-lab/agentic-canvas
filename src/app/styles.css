@@ -109,10 +109,12 @@ summary:focus-visible {
   padding: 18px 14px 14px;
   overflow-y: auto;
   border-right: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.4);
-  backdrop-filter: blur(32px) saturate(165%);
-  -webkit-backdrop-filter: blur(32px) saturate(165%);
-  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.55);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.04));
+  backdrop-filter: blur(46px) saturate(200%);
+  -webkit-backdrop-filter: blur(46px) saturate(200%);
+  box-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
   scrollbar-width: none;
   transition:
     background 420ms ease,
@@ -1516,7 +1518,9 @@ summary:focus-visible {
    ========================================================================== */
 
 .app-shell.is-landing {
-  background: #070b12;
+  background:
+    radial-gradient(560px 520px at 4% 18%, rgba(45, 212, 191, 0.14), transparent 66%),
+    radial-gradient(620px 520px at 92% 12%, rgba(56, 189, 248, 0.12), transparent 68%), var(--bg);
 }
 
 .landing {
@@ -1527,20 +1531,18 @@ summary:focus-visible {
   min-width: 0;
   overflow: hidden;
   background:
-    radial-gradient(430px 560px at 0% 24%, rgba(45, 212, 191, 0.32), transparent 68%),
-    radial-gradient(520px 500px at 5% 26%, rgba(45, 212, 191, 0.2), transparent 62%),
-    radial-gradient(900px 560px at 50% -12%, rgba(45, 212, 191, 0.18), transparent 62%),
-    radial-gradient(720px 520px at 88% 82%, rgba(56, 189, 248, 0.14), transparent 66%),
-    radial-gradient(620px 420px at 8% 78%, rgba(129, 140, 248, 0.12), transparent 68%),
-    linear-gradient(160deg, #070b12 0%, #0a111c 48%, #070b12 100%);
+    radial-gradient(520px 520px at 6% 22%, rgba(45, 212, 191, 0.16), transparent 66%),
+    radial-gradient(640px 520px at 92% 16%, rgba(56, 189, 248, 0.14), transparent 68%),
+    radial-gradient(520px 420px at 74% 94%, rgba(129, 140, 248, 0.1), transparent 70%),
+    linear-gradient(160deg, #f8fafc 0%, #f1f5f9 55%, #f8fafc 100%);
 }
 
 .landing-grid {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    linear-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 23, 42, 0.045) 1px, transparent 1px);
   background-size: 56px 56px;
   mask-image: radial-gradient(ellipse at 50% 45%, #000 10%, transparent 72%);
   opacity: 0.7;
@@ -1551,36 +1553,36 @@ summary:focus-visible {
   position: absolute;
   border-radius: 50%;
   filter: blur(90px);
-  opacity: 0.5;
+  opacity: 0.24;
   pointer-events: none;
   animation: aurora-drift 14s ease-in-out infinite alternate;
 }
 
 .aurora-a {
   top: -18%;
-  left: 12%;
-  width: 520px;
-  height: 520px;
-  background: #0d9488;
+  left: 10%;
+  width: 540px;
+  height: 540px;
+  background: #2dd4bf;
 }
 
 .aurora-b {
-  right: 4%;
+  right: 2%;
   bottom: -18%;
-  width: 560px;
-  height: 560px;
-  background: #2563eb;
-  opacity: 0.36;
+  width: 580px;
+  height: 580px;
+  background: #60a5fa;
+  opacity: 0.2;
   animation-delay: -5s;
 }
 
 .aurora-c {
-  top: 20%;
-  right: 24%;
-  width: 300px;
-  height: 300px;
-  background: #7c3aed;
-  opacity: 0.22;
+  top: 16%;
+  right: 22%;
+  width: 320px;
+  height: 320px;
+  background: #a78bfa;
+  opacity: 0.14;
   animation-delay: -9s;
 }
 
@@ -1604,9 +1606,9 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: rgba(226, 238, 255, 0.62);
+  color: #64748b;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 650;
   letter-spacing: 0.2em;
   text-transform: uppercase;
 }
@@ -1615,21 +1617,21 @@ summary:focus-visible {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #5eead4;
-  box-shadow: 0 0 12px rgba(94, 234, 212, 0.8);
+  background: #0f766e;
+  box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.09);
 }
 
 .landing h1 {
   margin: 20px 0 0;
-  color: #f2f6fc;
+  color: #0f172a;
   font-size: clamp(38px, 5vw, 58px);
-  font-weight: 650;
-  letter-spacing: -0.045em;
+  font-weight: 680;
+  letter-spacing: -0.05em;
   line-height: 1.08;
 }
 
 .gradient-text {
-  background: linear-gradient(100deg, #5eead4 0%, #38bdf8 48%, #a78bfa 100%);
+  background: linear-gradient(100deg, #0f766e 0%, #0284c7 48%, #7c3aed 100%);
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
@@ -1637,7 +1639,7 @@ summary:focus-visible {
 
 .landing-subtitle {
   margin: 18px 0 0;
-  color: rgba(203, 216, 235, 0.58);
+  color: #64748b;
   font-size: 13px;
   line-height: 1.9;
 }
@@ -1645,15 +1647,25 @@ summary:focus-visible {
 .landing-prompt {
   margin-top: 32px;
   padding: 13px 15px 11px;
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  border: 1px solid #e2e8f0;
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.84);
   box-shadow:
-    0 30px 80px rgba(0, 0, 0, 0.42),
-    0 0 0 1px rgba(255, 255, 255, 0.02) inset,
-    0 1px 0 rgba(255, 255, 255, 0.08) inset;
-  backdrop-filter: blur(22px) saturate(145%);
+    0 26px 70px rgba(15, 23, 42, 0.1),
+    0 2px 8px rgba(15, 23, 42, 0.04),
+    0 1px 0 rgba(255, 255, 255, 0.9) inset;
+  backdrop-filter: blur(20px) saturate(130%);
   text-align: left;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.landing-prompt:focus-within {
+  border-color: #99c9bc;
+  box-shadow:
+    0 28px 80px rgba(15, 23, 42, 0.12),
+    0 0 0 3px rgba(15, 118, 110, 0.06);
 }
 
 .landing-prompt-row {
@@ -1669,10 +1681,10 @@ summary:focus-visible {
   width: 30px;
   height: 30px;
   flex: 0 0 auto;
-  border: 1px solid rgba(94, 234, 212, 0.22);
+  border: 1px solid #cfe3dc;
   border-radius: 9px;
-  background: rgba(94, 234, 212, 0.1);
-  color: #5eead4;
+  background: #e8f3ef;
+  color: #0f766e;
 }
 
 .landing-input {
@@ -1682,13 +1694,13 @@ summary:focus-visible {
   border: 0;
   outline: 0;
   background: transparent;
-  color: #f2f6fc;
+  color: #0f172a;
   font-size: 14.5px;
   line-height: 1.5;
 }
 
 .landing-input::placeholder {
-  color: rgba(185, 201, 224, 0.42);
+  color: #94a3b8;
 }
 
 .landing-send {
@@ -1698,9 +1710,9 @@ summary:focus-visible {
   height: 34px;
   flex: 0 0 auto;
   border-radius: 10px;
-  color: #04121a;
-  background: linear-gradient(135deg, #5eead4 0%, #38bdf8 100%);
-  box-shadow: 0 8px 22px rgba(56, 189, 248, 0.24);
+  color: #fff;
+  background: linear-gradient(135deg, #0f766e 0%, #0284c7 100%);
+  box-shadow: 0 8px 18px rgba(2, 132, 199, 0.18);
   transition:
     transform 150ms ease,
     filter 150ms ease,
@@ -1724,7 +1736,7 @@ summary:focus-visible {
   gap: 12px;
   margin-top: 10px;
   padding-top: 9px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-top: 1px solid #e8edf2;
 }
 
 .landing-chips {
@@ -1735,10 +1747,10 @@ summary:focus-visible {
 
 .landing-chip {
   padding: 4px 9px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid #e2e8f0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(211, 224, 242, 0.68);
+  background: rgba(255, 255, 255, 0.7);
+  color: #475569;
   font-size: 10px;
   transition:
     border-color 150ms ease,
@@ -1747,13 +1759,13 @@ summary:focus-visible {
 }
 
 .landing-chip:hover {
-  border-color: rgba(94, 234, 212, 0.35);
-  background: rgba(94, 234, 212, 0.08);
-  color: #b8f5e9;
+  border-color: #b7d4ca;
+  background: #eef6f3;
+  color: #0f766e;
 }
 
 .landing-mode {
-  color: rgba(172, 190, 216, 0.38);
+  color: #94a3b8;
   font-size: 9px;
   white-space: nowrap;
 }
@@ -1764,7 +1776,7 @@ summary:focus-visible {
   justify-content: center;
   gap: 18px;
   margin-top: 20px;
-  color: rgba(172, 190, 216, 0.38);
+  color: #94a3b8;
   font-size: 10px;
 }
 
@@ -1772,13 +1784,13 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: rgba(216, 229, 247, 0.62);
+  color: #475569;
   font-size: 10.5px;
   transition: color 150ms ease;
 }
 
 .landing-blank:hover {
-  color: #5eead4;
+  color: #0f766e;
 }
 
 /* 进入工作区:画布缓缓浮现 */
@@ -1815,125 +1827,6 @@ summary:focus-visible {
   to {
     opacity: 1;
   }
-}
-
-/* ==========================================================================
-   侧栏:磨砂玻璃
-   - 首页:深色玻璃,叠在渐变上,透明度更低
-   - 工作区:浅色玻璃,和浅色画布同一色温
-   ========================================================================== */
-
-.app-shell.is-landing .sidebar {
-  border-right-color: rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(38px) saturate(185%);
-  -webkit-backdrop-filter: blur(38px) saturate(185%);
-  box-shadow:
-    inset -1px 0 0 rgba(255, 255, 255, 0.07),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-
-.app-shell.is-landing .sidebar .brand-mark {
-  background: linear-gradient(135deg, #5eead4 0%, #38bdf8 100%);
-  color: #04121a;
-  box-shadow: 0 8px 20px rgba(56, 189, 248, 0.2);
-}
-
-.app-shell.is-landing .sidebar .brand-text strong {
-  color: #edf4fd;
-}
-
-.app-shell.is-landing .sidebar .brand-text span {
-  color: rgba(180, 197, 219, 0.45);
-}
-
-.app-shell.is-landing .sidebar .new-canvas-btn {
-  border-color: rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.08);
-  color: #e7eefa;
-  box-shadow: none;
-}
-
-.app-shell.is-landing .sidebar .new-canvas-btn:hover {
-  border-color: rgba(94, 234, 212, 0.28);
-  background: rgba(94, 234, 212, 0.07);
-}
-
-.app-shell.is-landing .sidebar .nav-item {
-  color: rgba(190, 205, 225, 0.55);
-}
-
-.app-shell.is-landing .sidebar .nav-item:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #edf4fd;
-}
-
-.app-shell.is-landing .sidebar .nav-item.active {
-  background: rgba(255, 255, 255, 0.09);
-  color: #f2f7ff;
-}
-
-.app-shell.is-landing .sidebar .nav-new {
-  background: rgba(94, 234, 212, 0.1);
-  color: #5eead4;
-}
-
-.app-shell.is-landing .sidebar .sidebar-label {
-  color: rgba(160, 179, 204, 0.42);
-}
-
-.app-shell.is-landing .sidebar .side-tool {
-  color: rgba(190, 205, 225, 0.55);
-}
-
-.app-shell.is-landing .sidebar .side-tool:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #edf4fd;
-  box-shadow: none;
-}
-
-.app-shell.is-landing .sidebar .side-tool-icon {
-  border-color: rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(190, 205, 225, 0.6);
-}
-
-.app-shell.is-landing .sidebar .recent-item {
-  color: rgba(190, 205, 225, 0.55);
-}
-
-.app-shell.is-landing .sidebar .recent-item.active {
-  background: rgba(255, 255, 255, 0.08);
-  color: #edf4fd;
-  box-shadow: none;
-}
-
-.app-shell.is-landing .sidebar .recent-item.muted,
-.app-shell.is-landing .sidebar .recent-meta,
-.app-shell.is-landing .sidebar .recent-icon {
-  color: rgba(160, 179, 204, 0.38);
-}
-
-.app-shell.is-landing .sidebar .sidebar-footer {
-  border-top-color: rgba(255, 255, 255, 0.08);
-}
-
-.app-shell.is-landing .sidebar .user-meta strong {
-  color: #e7eefa;
-}
-
-.app-shell.is-landing .sidebar .user-meta span {
-  color: rgba(160, 179, 204, 0.42);
-}
-
-.app-shell.is-landing .sidebar .user-settings {
-  color: rgba(160, 179, 204, 0.42);
-}
-
-.app-shell.is-landing .sidebar .avatar {
-  border-color: rgba(255, 255, 255, 0.16);
-  background: linear-gradient(135deg, #5eead4, #38bdf8);
-  color: #04121a;
 }
 
 @media (max-width: 900px) {
@@ -1975,24 +1868,5 @@ summary:focus-visible {
 
   .landing-mode {
     display: none;
-  }
-}
-
-/* 首页 → 工作区的暗场过场,避免深色首页直接闪成浅色工作区 */
-.page-transition {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  pointer-events: none;
-  background: #070b12;
-  animation: page-curtain 760ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
-}
-
-@keyframes page-curtain {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
   }
 }
