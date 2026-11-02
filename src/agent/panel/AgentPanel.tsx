@@ -1,6 +1,9 @@
 /**
  * Agent 对话面板(M1 任务 4.1~4.3,规格 agent-panel)。
  *
+ * 当前形态为画布底部的 Agent dock:空状态展示建议,发送后在上方展开消息与执行记录,
+ * 收起后只保留输入区,不遮挡画布。
+ *
  * 职责与边界:
  * - 输入框 + 消息流:一条用户消息即一条用户指令,发起一轮 converse;
  *   Agent 文本按 text-delta 追加渲染、text-done 定型;
@@ -8,7 +11,7 @@
  *   runtime.resume 回传结果 → 继续消费流直到 turn-done(执行是调用方职责);
  * - 执行记录与引用定位(ExecutionLog)、错误展示均在本组件内装配;
  * - 本组件只依赖 shared 接口与注入回调(AgentPanelDeps),对 Runtime 实现、
- *   画布 store 均无感知,替换实现时零改动(规格「Mock 模式装配」)。
+ *   画布 store 均无感知(规格「Mock 模式装配」)。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -20,7 +23,6 @@ import {
   BotIcon,
   ChevronIcon,
   LayersIcon,
-  MoreIcon,
   PaperclipIcon,
   SendIcon,
   SparklesIcon,
@@ -41,7 +43,6 @@ const nextViewId = (prefix: string): string => `view-${prefix}-${(viewSeq += 1)}
 
 interface Suggestion {
   readonly title: string
-  readonly description: string
   readonly prompt: string
   readonly icon: typeof SparklesIcon
 }
@@ -49,19 +50,16 @@ interface Suggestion {
 const SUGGESTIONS: readonly Suggestion[] = [
   {
     title: '生成示例流程图',
-    description: '用 Mock 脚本创建文本、图形和连线',
     prompt: '生成示例流程图',
     icon: SparklesIcon,
   },
   {
     title: '整理当前画布',
-    description: '让 Agent 重新排列元素（M2）',
     prompt: '整理当前画布',
     icon: LayersIcon,
   },
   {
     title: '解释选中的内容',
-    description: '说明画布结构与元素关系（M2）',
     prompt: '解释选中的内容',
     icon: BotIcon,
   },
@@ -75,12 +73,15 @@ export function AgentPanel({ deps }: { deps: AgentPanelDeps }) {
   const [input, setInput] = useState('')
   /** 一轮指令进行中:禁用输入,避免并发 converse */
   const [busy, setBusy] = useState(false)
+  /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
+  const [threadOpen, setThreadOpen] = useState(true)
   const endRef = useRef<HTMLDivElement>(null)
 
   // 新消息/执行记录/运行状态变化时滚到底部(jsdom 未实现 scrollIntoView 时安全跳过)
   useEffect(() => {
+    if (!threadOpen) return
     endRef.current?.scrollIntoView?.({ block: 'end' })
-  }, [entries, records, busy])
+  }, [entries, records, busy, threadOpen])
 
   /** 执行一次工具调用并回传:任何桥接异常都兜底为失败结果,保证 resume 必然发生、流不悬挂 */
   const executeToolCall = useCallback(
@@ -125,6 +126,7 @@ export function AgentPanel({ deps }: { deps: AgentPanelDeps }) {
     async (raw: string): Promise<void> => {
       const text = raw.trim()
       if (text === '' || busy) return
+      setThreadOpen(true)
       setInput('')
       setEntries((prev) => [...prev, { kind: 'user', id: nextViewId('user'), text }])
       setBusy(true)
@@ -209,128 +211,125 @@ export function AgentPanel({ deps }: { deps: AgentPanelDeps }) {
   const isEmpty = entries.length === 0 && records.length === 0
 
   return (
-    <aside className="agent-panel" aria-label="Agent 面板">
-      <header className="panel-header">
-        <div className="panel-orb">
-          <SparklesIcon size={18} />
-        </div>
-        <div className="panel-title">
-          <strong>Agent</strong>
-          <span>Mock · 离线演示模式</span>
-        </div>
-        <span className="panel-badge">M1</span>
-        <button type="button" className="panel-more" aria-label="更多" title="更多（M2）" disabled>
-          <MoreIcon size={17} />
-        </button>
-      </header>
-
-      <div className="panel-scroll">
-        {isEmpty ? (
-          <div className="empty-state">
-            <div className="empty-orb">
-              <SparklesIcon size={26} />
-            </div>
-            <h2 className="empty-title">把想法画出来</h2>
-            <p className="empty-copy">
-              用一句话描述你想创建的内容，Agent 会通过工具在画布上创建、连接和整理元素。
-            </p>
-            <div className="suggestions">
-              {SUGGESTIONS.map((suggestion) => {
-                const SuggestionIcon = suggestion.icon
-                return (
-                  <button
-                    key={suggestion.title}
-                    type="button"
-                    className="suggestion"
-                    onClick={() => void sendInstruction(suggestion.prompt)}
-                  >
-                    <span className="suggestion-icon">
-                      <SuggestionIcon size={15} />
-                    </span>
-                    <span className="suggestion-text">
-                      <strong>{suggestion.title}</strong>
-                      <span>{suggestion.description}</span>
-                    </span>
-                    <ChevronIcon size={13} className="suggestion-arrow" />
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        ) : (
-          <ol className="message-list" aria-label="消息流">
-            {entries.map((entry) => {
-              if (entry.kind === 'user') {
-                return (
-                  <li key={entry.id} className="message-row user">
-                    <div className="message-body">
-                      <div className="message-meta">你</div>
-                      <div className="user-bubble">{entry.text}</div>
-                    </div>
-                  </li>
-                )
-              }
-              if (entry.kind === 'agent-text') {
+    <section className="agent-dock" aria-label="Agent 面板">
+      {!isEmpty && threadOpen && (
+        <div className="agent-thread">
+          <div className="agent-thread-scroll">
+            <ol className="message-list" aria-label="消息流">
+              {entries.map((entry) => {
+                if (entry.kind === 'user') {
+                  return (
+                    <li key={entry.id} className="message-row user">
+                      <div className="message-body">
+                        <div className="message-meta">你</div>
+                        <div className="user-bubble">{entry.text}</div>
+                      </div>
+                    </li>
+                  )
+                }
+                if (entry.kind === 'agent-text') {
+                  return (
+                    <li key={entry.id} className="message-row agent">
+                      <div className="agent-avatar">
+                        <BotIcon size={13} />
+                      </div>
+                      <div className="message-body">
+                        <div className="message-meta">Agent</div>
+                        <div className="agent-text">
+                          {entry.text}
+                          {!entry.done && <span className="streaming-cursor" aria-hidden="true" />}
+                        </div>
+                      </div>
+                    </li>
+                  )
+                }
                 return (
                   <li key={entry.id} className="message-row agent">
                     <div className="agent-avatar">
-                      <BotIcon size={14} />
+                      <AlertIcon size={13} />
                     </div>
                     <div className="message-body">
                       <div className="message-meta">Agent</div>
-                      <div className="agent-text">
-                        {entry.text}
-                        {!entry.done && <span className="streaming-cursor" aria-hidden="true" />}
+                      <div className="error-bubble" role="alert">
+                        <AlertIcon size={13} />
+                        <span>{entry.message}</span>
+                        {entry.retryable && <span className="error-retry">(可重试)</span>}
                       </div>
                     </div>
                   </li>
                 )
-              }
-              return (
-                <li key={entry.id} className="message-row agent">
+              })}
+              {busy && (
+                <li className="message-row agent">
                   <div className="agent-avatar">
-                    <AlertIcon size={14} />
+                    <BotIcon size={13} />
                   </div>
-                  <div className="message-body">
-                    <div className="message-meta">Agent</div>
-                    <div className="error-bubble" role="alert">
-                      <AlertIcon size={13} />
-                      <span>{entry.message}</span>
-                      {entry.retryable && <span className="error-retry">(可重试)</span>}
-                    </div>
+                  <div className="typing-row">
+                    <span className="typing-dots" aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                    Agent 正在执行…
                   </div>
                 </li>
-              )
-            })}
-            {busy && (
-              <li className="message-row agent">
-                <div className="agent-avatar">
-                  <BotIcon size={14} />
-                </div>
-                <div className="typing-row">
-                  <span className="typing-dots" aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                  </span>
-                  Agent 正在执行…
-                </div>
-              </li>
-            )}
-          </ol>
-        )}
+              )}
+            </ol>
 
-        <ExecutionLog records={records} episodes={episodes} onHighlight={deps.onHighlight} />
-        <div ref={endRef} />
-      </div>
+            <ExecutionLog records={records} episodes={episodes} onHighlight={deps.onHighlight} />
+            <div ref={endRef} />
+          </div>
+        </div>
+      )}
 
       <form
-        className="composer"
+        className="agent-composer"
         onSubmit={(event) => {
           event.preventDefault()
           handleSubmit()
         }}
       >
+        <div className="composer-head">
+          <div className="agent-orb">
+            <SparklesIcon size={16} />
+          </div>
+          <div className="composer-title">
+            <strong>Agent</strong>
+            <span>Mock · 离线演示模式</span>
+          </div>
+          <span className="composer-badge">M1</span>
+          {!isEmpty && (
+            <button
+              type="button"
+              className="dock-toggle"
+              aria-label={threadOpen ? '收起对话' : '展开对话'}
+              title={threadOpen ? '收起对话' : '展开对话'}
+              onClick={() => setThreadOpen((open) => !open)}
+            >
+              <ChevronIcon size={14} className={threadOpen ? 'rotated' : ''} />
+            </button>
+          )}
+        </div>
+
+        {isEmpty && (
+          <div className="dock-suggestions">
+            {SUGGESTIONS.map((suggestion) => {
+              const SuggestionIcon = suggestion.icon
+              return (
+                <button
+                  key={suggestion.title}
+                  type="button"
+                  className="dock-suggestion"
+                  onClick={() => void sendInstruction(suggestion.prompt)}
+                >
+                  <SuggestionIcon size={13} />
+                  {suggestion.title}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
         <div className="composer-shell">
           <textarea
             aria-label="指令输入"
@@ -373,6 +372,6 @@ export function AgentPanel({ deps }: { deps: AgentPanelDeps }) {
           <span>Mock 模式</span>
         </div>
       </form>
-    </aside>
+    </section>
   )
 }

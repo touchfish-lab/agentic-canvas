@@ -146,3 +146,29 @@ export function MousePointerIcon(props: AppIconProps) {
     </Icon>
   )
 }
+
+export function HistoryIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3 12a9 9 0 109-9 9 9 0 00-7.7 4.3" />
+      <path d="M3 4v5h5M12 7v5l3 2" />
+    </Icon>
+  )
+}
+
+export function SettingsIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21h-4v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.9.3l-.1.1-2.8-2.8.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3v-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.9l-.1-.1 2.8-2.8.1.1a1.7 1.7 0 001.9.3 1.7 1.7 0 001-1.5V3h4v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1 2.8 2.8-.1.1a1.7 1.7 0 00-.3 1.9 1.7 1.7 0 001.5 1h.1v4h-.1a1.7 1.7 0 00-1.5 1z" />
+    </Icon>
+  )
+}
+
+export function FolderIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
+    </Icon>
+  )
+}

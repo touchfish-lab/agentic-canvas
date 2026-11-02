@@ -1,5 +1,5 @@
 // src/app —— 组装层:页面布局、Store 与持久化装配。
-// M1:画布 + Agent 面板共存,共用同一个 store;UI 采用深色工作台 + 亮色画布。
+// M1:左侧导航 + 中央画布 + 底部 Agent 输入,共用同一个 store。
 
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { createCanvasStore } from '../canvas/store'
@@ -17,19 +17,13 @@ import {
 import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
 import type { CanvasElement, Point, ShapeKind } from '../shared/element'
-import { ToolRail } from './ui/ToolRail'
-import {
-  ChevronDownIcon,
-  DownloadIcon,
-  GridIcon,
-  MousePointerIcon,
-  RedoIcon,
-  ShareIcon,
-  UndoIcon,
-} from './ui/icons'
+import { Sidebar } from './ui/Sidebar'
+import { ChevronDownIcon, DownloadIcon, GridIcon, RedoIcon, ShareIcon, UndoIcon } from './ui/icons'
 
 const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
+/** 底部 Agent dock 预留高度,避免画布被输入区遮住 */
+const DOCK_SPACE = 250
 
 interface AppAssembly {
   readonly store: CanvasStore
@@ -64,7 +58,9 @@ function useCanvasScale(
     const update = () => {
       const rect = element.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
-      setScale(Math.min((rect.width - 64) / width, (rect.height - 64) / height, 1))
+      const availableWidth = rect.width - 72
+      const availableHeight = rect.height - DOCK_SPACE
+      setScale(Math.min(availableWidth / width, availableHeight / height, 1))
     }
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
@@ -121,9 +117,18 @@ export function App() {
     setEditorPoint(null)
   }
 
+  /** 侧栏的“新建画布 / Agent / 执行历史”统一聚焦底部 Agent 输入 */
+  const focusAgent = () => {
+    document.querySelector<HTMLTextAreaElement>('textarea[aria-label="指令输入"]')?.focus()
+  }
+
   return (
     <div className="app-shell">
-      <ToolRail onCreateText={handleCreateText} onCreateShape={handleCreateShape} />
+      <Sidebar
+        onCreateText={handleCreateText}
+        onCreateShape={handleCreateShape}
+        onFocusAgent={focusAgent}
+      />
 
       <section className="workspace">
         <header className="topbar">
@@ -200,18 +205,22 @@ export function App() {
             </CanvasView>
           </div>
 
-          <div className="canvas-hint">
-            <MousePointerIcon size={14} />
-            双击空白处创建文本 · 左侧工具栏添加图形
-          </div>
+          {elementCount === 0 && (
+            <div className="canvas-empty-hint" aria-hidden="true">
+              <span className="canvas-empty-kicker">空白画布</span>
+              <strong>从一个想法开始</strong>
+              <p>双击画布创建文本，或在下方让 Agent 帮你生成。</p>
+            </div>
+          )}
+
           <div className="zoom-pill">
             <GridIcon size={14} />
             {Math.round(canvasScale * 100)}%
           </div>
+
+          <AgentPanel deps={panelDeps} />
         </div>
       </section>
-
-      <AgentPanel deps={panelDeps} />
     </div>
   )
 }
