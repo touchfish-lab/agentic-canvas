@@ -79,6 +79,15 @@ summary:focus-visible {
   outline-offset: 2px;
 }
 
+/* 输入/文本域不使用矩形焦点框:用 caret + 局部微光/背景表达焦点 */
+.landing-input:focus-visible,
+.canvas-agent-input:focus-visible,
+.composer-input:focus-visible {
+  outline: none;
+  outline-offset: 0;
+  box-shadow: none;
+}
+
 ::selection {
   background: rgba(15, 118, 110, 0.18);
 }
@@ -918,19 +927,14 @@ summary:focus-visible {
 }
 
 .composer-shell {
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 11px;
-  background: var(--surface-2);
-  transition:
-    border-color 150ms ease,
-    box-shadow 150ms ease,
-    background 150ms ease;
+  background: transparent;
+  transition: background 150ms ease;
 }
 
 .composer-shell:focus-within {
-  border-color: #b2d2c7;
-  background: var(--surface);
-  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.07);
+  background: rgba(255, 255, 255, 0.5);
 }
 
 .composer-input {
