@@ -6,7 +6,7 @@
  */
 
 /** 画布背景色 */
-export const CANVAS_BACKGROUND = '#f8fafc'
+export const CANVAS_BACKGROUND = '#fffdf9'
 
 /** 默认连线描边色(与箭头 marker 一致) */
 export const CONNECTOR_DEFAULT_STROKE = '#475569'

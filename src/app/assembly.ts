@@ -48,6 +48,7 @@ const DEMO_SCRIPT: MockScript = [
             position: { x: 300, y: 230 },
             size: { width: 240, height: 64 },
             text: 'Mock 指令创建',
+            style: { color: '#2b2722' },
           },
           {
             kind: 'shape',
@@ -56,13 +57,14 @@ const DEMO_SCRIPT: MockScript = [
             position: { x: 680, y: 220 },
             size: { width: 240, height: 96 },
             text: '真实工具链路',
-            style: { fill: '#e0e7ff' },
+            style: { fill: '#f4e7dc', stroke: '#c8a68d', color: '#4a4138' },
           },
           {
             kind: 'connector',
             tempId: 'tmp-demo-3',
             fromTempId: 'tmp-demo-1',
             toTempId: 'tmp-demo-2',
+            style: { stroke: '#a89b8a' },
           },
         ],
       },

@@ -93,7 +93,7 @@ export function CanvasView({
         <defs>
           {/* 工作台视觉:极浅的点阵网格,让空白画布保持可读的空间感 */}
           <pattern id="canvas-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-            <circle cx="1" cy="1" r="1" fill="#cbd5e1" opacity="0.5" />
+            <circle cx="1" cy="1" r="1" fill="#ded6c8" opacity="0.55" />
           </pattern>
           <marker
             id="connector-arrow-end"
