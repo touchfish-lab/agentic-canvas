@@ -305,18 +305,13 @@ export function App() {
     }, 0)
   }
 
-  /** 侧栏的 “Agent / 新建画布 / 执行历史” 统一回到对话流并聚焦输入 */
+  /** 点击 Agent:进入独立的对话流界面(不是新建画布),并聚焦输入 */
   const focusAgent = () => {
-    if (view === 'canvas') {
-      setView('feed')
-      window.setTimeout(() => {
-        document
-          .querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')
-          ?.focus()
-      }, 0)
-      return
-    }
-    document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')?.focus()
+    setStarted(true)
+    setView('feed')
+    window.setTimeout(() => {
+      document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')?.focus()
+    }, 0)
   }
 
   return (
@@ -329,6 +324,7 @@ export function App() {
         onShowCanvas={showCanvas}
         onShowHistory={showHistory}
         activeView={started ? view : null}
+        workspaceStarted={started}
         canvases={sessions.map((session) => ({
           id: session.id,
           title: session.title,

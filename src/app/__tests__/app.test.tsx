@@ -21,6 +21,16 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelector('[data-component="canvas-view"]')).toBeNull()
   })
 
+  it('首页 Agent 入口打开对话流界面, 不创建新画布', () => {
+    render(<App />)
+
+    fireEvent.click(document.querySelectorAll('.nav-item')[1] as HTMLElement)
+
+    expect(screen.getByText('Today')).toBeTruthy()
+    expect(document.querySelector('[data-component="canvas-view"]')).toBeNull()
+    expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(false)
+  })
+
   it('空画布启动: 工具栏与画布渲染, 无恢复提示', () => {
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()
