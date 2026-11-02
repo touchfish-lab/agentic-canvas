@@ -1687,68 +1687,85 @@ summary:focus-visible {
 }
 
 .landing-prompt {
-  margin-top: 32px;
-  padding: 0;
+  position: relative;
+  margin-top: 30px;
+  padding: 16px 16px 13px;
   border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  outline: none;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.58);
+  box-shadow:
+    0 26px 80px rgba(15, 23, 42, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(28px) saturate(145%);
   text-align: left;
+  transition:
+    background 200ms ease,
+    box-shadow 200ms ease;
 }
 
 .landing-prompt:focus-within {
-  background: transparent;
-  box-shadow: none;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 30px 86px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.landing-prompt-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+}
+
+.landing-attach {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 62px;
+  height: 68px;
+  flex: 0 0 auto;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.055);
+  color: var(--muted);
+  transition:
+    background 150ms ease,
+    color 150ms ease;
+}
+
+.landing-attach:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.landing-attach span {
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+}
+
+.landing-prompt-editor {
+  min-width: 0;
+  flex: 1;
 }
 
 .landing-prompt-main {
-  position: relative;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 50px;
-}
-
-/* 键盘聚焦:不加矩形 outline,只用底部一条主题色微光提示焦点 */
-.landing-prompt:has(.landing-input:focus-visible) .landing-prompt-main::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: 1px;
-  left: 34px;
-  height: 1px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent), rgba(var(--glow-b), 0));
-  opacity: 0.75;
-  pointer-events: none;
+  align-items: flex-start;
+  min-height: 46px;
 }
 
 .landing-input {
-  caret-color: var(--accent);
-}
-
-.landing-prompt-icon {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 auto;
-  color: var(--accent);
-  background: transparent;
-}
-
-.landing-input {
-  flex: 1;
-  min-width: 0;
-  padding: 8px 0;
+  width: 100%;
+  min-height: 46px;
+  max-height: 160px;
+  padding: 3px 2px;
+  resize: none;
   border: 0;
   outline: 0;
   background: transparent;
   color: #0f172a;
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: 14.5px;
+  line-height: 1.65;
 }
 
 .landing-input:focus,
@@ -1767,8 +1784,6 @@ summary:focus-visible {
   justify-content: space-between;
   gap: 12px;
   margin-top: 4px;
-  padding-top: 0;
-  border-top: 0;
 }
 
 .landing-tools {
@@ -1781,14 +1796,23 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: #94a3b8;
   font-size: 10px;
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .landing-tool.active {
   color: var(--accent);
   font-weight: 600;
+  cursor: default;
+}
+
+.landing-tool:not(.active):hover {
+  color: var(--accent);
 }
 
 .landing-submit {
@@ -1827,6 +1851,34 @@ summary:focus-visible {
 .landing-send:disabled {
   opacity: 0.3;
   box-shadow: none;
+}
+
+.landing-skills-menu {
+  position: absolute;
+  bottom: 58px;
+  left: 84px;
+  z-index: 5;
+  display: grid;
+  gap: 2px;
+  min-width: 190px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14);
+}
+
+.landing-skill {
+  padding: 7px 9px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-align: left;
+}
+
+.landing-skill:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .landing-suggestions {

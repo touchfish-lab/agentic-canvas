@@ -3,9 +3,9 @@
  * 提交后由 App 切到画布工作区,并把 prompt 交给 AgentPanel 自动执行。
  */
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ChevronIcon } from '../../agent/panel/icons'
-import { SendIcon, SparklesIcon } from './icons'
+import { PlusIcon, SendIcon, SparklesIcon } from './icons'
 
 const SUGGESTIONS = ['生成示例流程图', '画一个三层架构图', '把画布整理成三层']
 
@@ -16,11 +16,18 @@ export interface LandingHeroProps {
 
 export function LandingHero({ onSubmit, onStartBlank }: LandingHeroProps) {
   const [value, setValue] = useState('')
+  const [skillsOpen, setSkillsOpen] = useState(false)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
 
   const submit = (text: string): void => {
     const prompt = text.trim()
     if (prompt === '') return
     onSubmit(prompt)
+  }
+
+  const insertMention = (): void => {
+    setValue((current) => `${current}@`)
+    inputRef.current?.focus()
   }
 
   return (
@@ -52,40 +59,91 @@ export function LandingHero({ onSubmit, onStartBlank }: LandingHeroProps) {
             submit(value)
           }}
         >
-          <div className="landing-prompt-main">
-            <span className="landing-prompt-icon">
-              <SparklesIcon size={19} />
-            </span>
-            <input
-              aria-label="指令输入"
-              data-agent-input
-              className="landing-input"
-              value={value}
-              onChange={(event) => setValue(event.target.value)}
-              placeholder="描述你想创建的画布，例如：画一个三层架构图…"
-              autoComplete="off"
-            />
+          <div className="landing-prompt-body">
+            <button
+              type="button"
+              className="landing-attach"
+              onClick={onStartBlank}
+              aria-label="新建空白画布"
+              title="新建空白画布"
+            >
+              <PlusIcon size={17} />
+              <span>空白</span>
+            </button>
+
+            <div className="landing-prompt-editor">
+              <div className="landing-prompt-main">
+                <textarea
+                  ref={inputRef}
+                  aria-label="指令输入"
+                  data-agent-input
+                  className="landing-input"
+                  value={value}
+                  rows={2}
+                  onChange={(event) => setValue(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault()
+                      submit(value)
+                    }
+                  }}
+                  placeholder="描述你想创建的画布，例如：画一个三层架构图…"
+                  autoComplete="off"
+                />
+              </div>
+
+              <div className="landing-prompt-bottom">
+                <div className="landing-tools">
+                  <span className="landing-tool active">
+                    <SparklesIcon size={13} />
+                    AI Agent
+                  </span>
+                  <button
+                    type="button"
+                    className="landing-tool"
+                    aria-expanded={skillsOpen}
+                    onClick={() => setSkillsOpen((open) => !open)}
+                  >
+                    <SparklesIcon size={13} />
+                    Skills
+                  </button>
+                  <button type="button" className="landing-tool" onClick={insertMention}>
+                    @ 提及
+                  </button>
+                </div>
+                <div className="landing-submit">
+                  <span className="landing-model">Mock · M1</span>
+                  <button
+                    type="submit"
+                    className="landing-send"
+                    aria-label="发送"
+                    disabled={value.trim() === ''}
+                  >
+                    <SendIcon size={16} />
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="landing-prompt-bottom">
-            <div className="landing-tools">
-              <span className="landing-tool active">
-                <SparklesIcon size={13} />
-                AI Agent
-              </span>
+          {skillsOpen && (
+            <div className="landing-skills-menu" role="menu" aria-label="技能快捷入口">
+              {SUGGESTIONS.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  className="landing-skill"
+                  role="menuitem"
+                  onClick={() => {
+                    setSkillsOpen(false)
+                    submit(suggestion)
+                  }}
+                >
+                  {suggestion}
+                </button>
+              ))}
             </div>
-            <div className="landing-submit">
-              <span className="landing-model">Mock · M1</span>
-              <button
-                type="submit"
-                className="landing-send"
-                aria-label="发送"
-                disabled={value.trim() === ''}
-              >
-                <SendIcon size={16} />
-              </button>
-            </div>
-          </div>
+          )}
         </form>
 
         <div className="landing-suggestions">
