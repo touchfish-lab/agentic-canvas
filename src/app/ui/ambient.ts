@@ -1,11 +1,13 @@
 /**
  * 环境色:在同一种青绿/青蓝/靛紫色系内做低频随机漂移。
- * 不提供主题开关,页面自己缓慢变化。
+ *
+ * 通过直接改目标元素的 CSS 变量来实现,不进入 React state,
+ * 避免每 9 秒让整棵 App 树重新渲染。
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, type RefObject } from 'react'
 
-export interface AmbientPalette {
+interface AmbientPalette {
   readonly accent: string
   readonly accent2: string
   readonly accent3: string
@@ -54,23 +56,56 @@ const PALETTES: readonly AmbientPalette[] = [
   },
 ]
 
-/** 每 9 秒随机切到另一组同色系配色,给页面一点呼吸感。 */
-export function useAmbientPalette(): AmbientPalette {
-  const [index, setIndex] = useState(0)
+const VARS = [
+  ['--accent', 'accent'],
+  ['--accent-2', 'accent2'],
+  ['--accent-3', 'accent3'],
+  ['--accent-soft', 'soft'],
+  ['--glow-a', 'glowA'],
+  ['--glow-b', 'glowB'],
+  ['--glow-c', 'glowC'],
+] as const
 
+function applyPalette(element: HTMLElement, palette: AmbientPalette): void {
+  for (const [cssVar, key] of VARS) {
+    element.style.setProperty(cssVar, palette[key])
+  }
+  element.style.setProperty(
+    '--accent-gradient',
+    `linear-gradient(135deg, ${palette.accent} 0%, ${palette.accent2} 100%)`,
+  )
+  element.style.setProperty(
+    '--heading-gradient',
+    `linear-gradient(100deg, ${palette.accent} 0%, ${palette.accent2} 50%, ${palette.accent3} 100%)`,
+  )
+}
+
+/** 每 9 秒随机切到另一组同色系配色,只改 CSS 变量,不触发 React 重渲染。 */
+export function useAmbientPalette(target: RefObject<HTMLElement | null>): void {
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setIndex((current) => {
-        if (PALETTES.length < 2) return current
-        let next = current
-        while (next === current) {
-          next = Math.floor(Math.random() * PALETTES.length)
-        }
-        return next
-      })
-    }, 9000)
-    return () => window.clearInterval(timer)
-  }, [])
+    const element = target.current
+    if (!element) return
 
-  return PALETTES[index] ?? PALETTES[0]!
+    let index = 0
+    applyPalette(element, PALETTES[index]!)
+
+    const timer = window.setInterval(() => {
+      if (PALETTES.length < 2) return
+      let next = index
+      while (next === index) {
+        next = Math.floor(Math.random() * PALETTES.length)
+      }
+      index = next
+      applyPalette(element, PALETTES[index]!)
+    }, 9000)
+
+    return () => {
+      window.clearInterval(timer)
+      for (const [cssVar] of VARS) {
+        element.style.removeProperty(cssVar)
+      }
+      element.style.removeProperty('--accent-gradient')
+      element.style.removeProperty('--heading-gradient')
+    }
+  }, [target])
 }

@@ -7,10 +7,11 @@
  * 执行记录出现与 episode 分组、引用 chip 点击触发 onHighlight、错误事件展示。
  */
 
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentPanel } from '../AgentPanel'
+import { AGENT_THREAD_STORAGE_KEY } from '../storage'
 import type { AgentPanelDeps } from '../types'
 import { createMockRuntimeProvider } from '../../runtime'
 import type {
@@ -102,6 +103,9 @@ async function renderPanel(
 }
 
 afterEach(cleanup)
+beforeEach(() => {
+  window.localStorage.clear()
+})
 
 describe('AgentPanel(M1 任务 4.1~4.4)', () => {
   it('发送指令:消息流出现用户消息与 Mock 流式回复(拼接完整)', async () => {
@@ -174,6 +178,28 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     expect(within(alert).getByText('(可重试)')).toBeInTheDocument()
     // error 不终止流:兜底回复仍然出现
     expect(await screen.findByText('兜底回复。')).toBeInTheDocument()
+  })
+
+  it('刷新恢复:重新挂载后消息与执行记录从本地快照恢复', async () => {
+    const reply = '这条回复会被写入本地快照。'
+    const { send } = await renderPanel([
+      { kind: 'say', text: reply },
+      { kind: 'call', call: callA },
+    ])
+
+    await send('创建一个文本并写入历史')
+    expect(await screen.findByText(reply)).toBeInTheDocument()
+    expect(await screen.findByText('已创建 1 个元素')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(window.localStorage.getItem(AGENT_THREAD_STORAGE_KEY)).not.toBeNull(),
+    )
+
+    cleanup()
+    await renderPanel([])
+
+    expect(await screen.findByText('创建一个文本并写入历史')).toBeInTheDocument()
+    expect(await screen.findByText(reply)).toBeInTheDocument()
+    expect(await screen.findByText('已创建 1 个元素')).toBeInTheDocument()
   })
 
   it('同一消息内多工具调用:执行记录归入同一 episode 分组', async () => {

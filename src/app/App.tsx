@@ -1,13 +1,14 @@
 // src/app —— 组装层:页面布局、Store 与持久化装配。
 // M1:首页命令行 → 画布工作区(左栏 + 中央画布 + 底部 Agent dock)。
 
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { createCanvasStore } from '../canvas/store'
 import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/persistence'
 import { CanvasView } from '../canvas/renderer/CanvasView'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import { AgentPanel } from '../agent/panel'
+import { AGENT_THREAD_STORAGE_KEY } from '../agent/panel/storage'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import {
   buildShapeElement,
@@ -100,25 +101,16 @@ export function App() {
     Object.keys(store.getDocument().elements).length > 0 ? 'canvas' : 'feed',
   )
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
+  const [conversationKey, setConversationKey] = useState(0)
   const stageRef = useRef<HTMLDivElement>(null)
-  const ambient = useAmbientPalette()
+  const appRef = useRef<HTMLDivElement>(null)
+  useAmbientPalette(appRef)
   const canvasScale = useCanvasScale(
     stageRef,
     CANVAS_WIDTH,
     CANVAS_HEIGHT,
     started && view === 'canvas',
   )
-  const ambientStyle = {
-    '--accent': ambient.accent,
-    '--accent-2': ambient.accent2,
-    '--accent-3': ambient.accent3,
-    '--accent-soft': ambient.soft,
-    '--accent-gradient': `linear-gradient(135deg, ${ambient.accent} 0%, ${ambient.accent2} 100%)`,
-    '--heading-gradient': `linear-gradient(100deg, ${ambient.accent} 0%, ${ambient.accent2} 50%, ${ambient.accent3} 100%)`,
-    '--glow-a': ambient.glowA,
-    '--glow-b': ambient.glowB,
-    '--glow-c': ambient.glowC,
-  } as CSSProperties
 
   // 挂接自动保存(刷新恢复链路的写入侧)
   useEffect(() => attachPersistenceSaver(store, storage), [store, storage])
@@ -173,7 +165,33 @@ export function App() {
     setStarted(true)
   }
 
-  /** 侧栏的“新建画布 / Agent / 执行历史”统一回到对话流并聚焦输入 */
+  /** 清空画布并重置对话线程,开始一张真正的新画布 */
+  const handleNewCanvas = () => {
+    if (elementCount > 0 && !window.confirm('新建画布会清空当前画布和对话记录，确定继续吗？')) {
+      return
+    }
+    window.localStorage.removeItem(AGENT_THREAD_STORAGE_KEY)
+    store.reset()
+    setConversationKey((key) => key + 1)
+    setInitialPrompt(undefined)
+    setEditorPoint(null)
+    setView('canvas')
+    setStarted(true)
+  }
+
+  const showCanvas = () => {
+    setView('canvas')
+  }
+
+  /** 回到对话流,并把执行记录滚到可视区 */
+  const showHistory = () => {
+    setView('feed')
+    window.setTimeout(() => {
+      document.querySelector('.execution-log')?.scrollIntoView?.({ block: 'start' })
+    }, 0)
+  }
+
+  /** 侧栏的 “Agent / 新建画布 / 执行历史” 统一回到对话流并聚焦输入 */
   const focusAgent = () => {
     if (view === 'canvas') {
       setView('feed')
@@ -188,11 +206,15 @@ export function App() {
   }
 
   return (
-    <div className={`app-shell ${started ? 'is-workspace' : 'is-landing'}`} style={ambientStyle}>
+    <div ref={appRef} className={`app-shell ${started ? 'is-workspace' : 'is-landing'}`}>
       <Sidebar
         onCreateText={handleCreateText}
         onCreateShape={handleCreateShape}
         onFocusAgent={focusAgent}
+        onNewCanvas={handleNewCanvas}
+        onShowCanvas={showCanvas}
+        onShowHistory={showHistory}
+        activeView={started ? view : null}
       />
 
       {!started ? (
@@ -275,6 +297,7 @@ export function App() {
                 <span>{elements.length} 个元素</span>
               </header>
               <AgentPanel
+                key={conversationKey}
                 deps={panelDeps}
                 initialPrompt={initialPrompt}
                 variant="feed"
@@ -375,6 +398,10 @@ export function App() {
                   <GridIcon size={14} />
                   {Math.round(canvasScale * 100)}%
                 </div>
+
+                <button type="button" className="canvas-agent-cta" onClick={focusAgent}>
+                  <SparklesIcon size={15} />让 Agent 修改
+                </button>
               </div>
 
               <Inspector

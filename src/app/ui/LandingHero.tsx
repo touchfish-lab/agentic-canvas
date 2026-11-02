@@ -73,8 +73,6 @@ export function LandingHero({ onSubmit, onStartBlank }: LandingHeroProps) {
                 <SparklesIcon size={13} />
                 AI Agent
               </span>
-              <span className="landing-tool">Auto</span>
-              <span className="landing-tool">@ 引用</span>
             </div>
             <div className="landing-submit">
               <span className="landing-model">Mock · M1</span>

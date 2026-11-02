@@ -587,7 +587,7 @@ summary:focus-visible {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 28px 30px 230px;
+  padding: 28px 30px 28px;
   background:
     radial-gradient(680px 420px at 30% 16%, rgba(var(--glow-a), 0.05), transparent 68%),
     radial-gradient(520px 360px at 82% 30%, rgba(29, 35, 43, 0.035), transparent 70%), #eef0f3;
@@ -1456,7 +1456,7 @@ summary:focus-visible {
   }
 
   .canvas-stage {
-    padding: 14px 14px 210px;
+    padding: 14px;
   }
 
   .agent-dock {
@@ -1697,10 +1697,29 @@ summary:focus-visible {
 }
 
 .landing-prompt-main {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   min-height: 50px;
+}
+
+/* 键盘聚焦:不加矩形 outline,只用底部一条主题色微光提示焦点 */
+.landing-prompt:has(.landing-input:focus-visible) .landing-prompt-main::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 1px;
+  left: 34px;
+  height: 1px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), rgba(var(--glow-b), 0));
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+.landing-input {
+  caret-color: var(--accent);
 }
 
 .landing-prompt-icon {
@@ -2431,4 +2450,40 @@ summary:focus-visible {
 
 .view-hidden {
   display: none !important;
+}
+
+.canvas-agent-cta {
+  position: absolute;
+  right: 28px;
+  bottom: 24px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid rgba(var(--glow-a), 0.22);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(18px);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  box-shadow: 0 8px 22px rgba(24, 32, 44, 0.08);
+  transition:
+    transform 150ms ease,
+    border-color 150ms ease,
+    background 150ms ease;
+}
+
+.canvas-agent-cta:hover {
+  border-color: rgba(var(--glow-a), 0.42);
+  background: rgba(255, 255, 255, 0.92);
+  transform: translateY(-1px);
+}
+
+@media (max-width: 900px) {
+  .canvas-agent-cta {
+    right: 14px;
+    bottom: 14px;
+  }
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach, beforeEach } from 'vitest'
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App } from '../App'
 import { LocalStorageNamespaceAdapter } from '../../shared/persistence'
@@ -74,6 +74,30 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(second.getByText('元素 2')).toBeTruthy()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(2)
     expect(second.queryByTestId('restore-warning')).toBeNull()
+  })
+
+  it('新建画布清空画布并进入空白编辑器', async () => {
+    const { getByTestId, getByText } = render(<App />)
+    enterWorkspace()
+    fireEvent.click(getByTestId('toolbar-create-text'))
+    expect(getByText('元素 1')).toBeTruthy()
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
+
+    expect(await screen.findByText('元素 0')).toBeTruthy()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
+    confirmSpy.mockRestore()
+  })
+
+  it('执行历史入口从编辑器回到对话流', () => {
+    render(<App />)
+    enterWorkspace()
+
+    fireEvent.click(screen.getByRole('button', { name: '执行历史' }))
+
+    expect(screen.getByText('Today')).toBeTruthy()
+    expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(false)
   })
 
   it('存储数据损坏时空画布兜底并显示提示', () => {

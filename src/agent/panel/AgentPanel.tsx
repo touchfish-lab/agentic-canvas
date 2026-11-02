@@ -31,6 +31,77 @@ import {
 /** 入参摘要长度上限:超出截断展示(完整入参可见于执行历史/后续 devtools) */
 const INPUT_SUMMARY_LIMIT = 120
 
+import { AGENT_THREAD_STORAGE_KEY } from './storage'
+
+const THREAD_ENTRY_LIMIT = 200
+
+interface PersistedThread {
+  readonly entries: readonly ChatEntry[]
+  readonly records: readonly ExecutionRecordEntry[]
+  readonly episodes: readonly string[]
+}
+
+function isChatEntry(value: unknown): value is ChatEntry {
+  if (value === null || typeof value !== 'object') return false
+  const entry = value as Record<string, unknown>
+  if (entry.kind === 'user') return typeof entry.id === 'string' && typeof entry.text === 'string'
+  if (entry.kind === 'agent-text') {
+    return (
+      typeof entry.id === 'string' &&
+      typeof entry.text === 'string' &&
+      typeof entry.done === 'boolean'
+    )
+  }
+  if (entry.kind === 'error') {
+    return (
+      typeof entry.id === 'string' &&
+      typeof entry.message === 'string' &&
+      typeof entry.retryable === 'boolean'
+    )
+  }
+  return false
+}
+
+function isExecutionRecord(value: unknown): value is ExecutionRecordEntry {
+  if (value === null || typeof value !== 'object') return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.callId === 'string' &&
+    typeof record.toolName === 'string' &&
+    typeof record.episode === 'string' &&
+    typeof record.inputSummary === 'string' &&
+    (record.status === 'success' || record.status === 'failure')
+  )
+}
+
+function loadPersistedThread(): PersistedThread | null {
+  try {
+    const raw = window.localStorage.getItem(AGENT_THREAD_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<PersistedThread>
+    if (
+      !Array.isArray(parsed.entries) ||
+      !Array.isArray(parsed.records) ||
+      !Array.isArray(parsed.episodes)
+    ) {
+      return null
+    }
+    const entries = parsed.entries
+      .filter(isChatEntry)
+      .map((entry) =>
+        entry.kind === 'agent-text' && !entry.done ? { ...entry, done: true } : entry,
+      )
+      .slice(-THREAD_ENTRY_LIMIT)
+    const records = parsed.records.filter(isExecutionRecord).slice(-THREAD_ENTRY_LIMIT)
+    const episodes = parsed.episodes.filter(
+      (episode): episode is string => typeof episode === 'string',
+    )
+    return { entries, records, episodes }
+  } catch {
+    return null
+  }
+}
+
 /** 入参摘要:序列化后截断,失败兜底为空对象展示 */
 function summarizeInput(input: Readonly<Record<string, unknown>>): string {
   const json = JSON.stringify(input) ?? '{}'
@@ -85,10 +156,13 @@ export function AgentPanel({
   onPromptConsumed,
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
-  const [entries, setEntries] = useState<readonly ChatEntry[]>([])
-  const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>([])
+  const [initialThread] = useState(loadPersistedThread)
+  const [entries, setEntries] = useState<readonly ChatEntry[]>(initialThread?.entries ?? [])
+  const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>(
+    initialThread?.records ?? [],
+  )
   /** episode 顺序表:episode-started 记录,执行记录按它分组展示(规格) */
-  const [episodes, setEpisodes] = useState<readonly string[]>([])
+  const [episodes, setEpisodes] = useState<readonly string[]>(initialThread?.episodes ?? [])
   const [input, setInput] = useState('')
   /** 一轮指令进行中:禁用输入,避免并发 converse */
   const [busy, setBusy] = useState(false)
@@ -101,6 +175,19 @@ export function AgentPanel({
     if (!threadOpen || isFeed) return
     endRef.current?.scrollIntoView?.({ block: 'end' })
   }, [entries, records, busy, threadOpen, isFeed])
+
+  // 一轮结束后落一次本地快照;不在流式过程中逐 token 写 localStorage
+  useEffect(() => {
+    if (busy) return
+    try {
+      window.localStorage.setItem(
+        AGENT_THREAD_STORAGE_KEY,
+        JSON.stringify({ entries, records, episodes }),
+      )
+    } catch {
+      // 本地存储写失败不影响对话
+    }
+  }, [entries, records, episodes, busy])
 
   /** 执行一次工具调用并回传:任何桥接异常都兜底为失败结果,保证 resume 必然发生、流不悬挂 */
   const executeToolCall = useCallback(

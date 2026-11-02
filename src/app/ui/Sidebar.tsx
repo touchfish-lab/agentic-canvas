@@ -62,11 +62,26 @@ const TOOL_ITEMS: readonly ToolItem[] = [
 export interface SidebarProps {
   readonly onCreateText: () => void
   readonly onCreateShape: (kind: ShapeKind) => void
-  /** 聚焦底部 Agent 输入框:用于“新建画布”和导航入口 */
+  /** 聚焦对话流里的 Agent 输入框 */
   readonly onFocusAgent: () => void
+  /** 清空画布,开始一张新画布 */
+  readonly onNewCanvas: () => void
+  /** 切到完整画布编辑器 */
+  readonly onShowCanvas: () => void
+  /** 回到对话流并定位执行记录 */
+  readonly onShowHistory: () => void
+  readonly activeView: 'feed' | 'canvas' | null
 }
 
-export function Sidebar({ onCreateText, onCreateShape, onFocusAgent }: SidebarProps) {
+export function Sidebar({
+  onCreateText,
+  onCreateShape,
+  onFocusAgent,
+  onNewCanvas,
+  onShowCanvas,
+  onShowHistory,
+  activeView,
+}: SidebarProps) {
   return (
     <aside className="sidebar" aria-label="工作区导航">
       <div className="sidebar-brand">
@@ -79,22 +94,32 @@ export function Sidebar({ onCreateText, onCreateShape, onFocusAgent }: SidebarPr
         </div>
       </div>
 
-      <button type="button" className="new-canvas-btn" onClick={onFocusAgent}>
+      <button type="button" className="new-canvas-btn" onClick={onNewCanvas}>
         <PlusIcon size={17} />
         新建画布
       </button>
 
       <nav className="sidebar-nav" aria-label="主导航">
-        <button type="button" className="nav-item active" aria-current="page">
+        <button
+          type="button"
+          className={`nav-item${activeView === 'canvas' ? ' active' : ''}`}
+          aria-current={activeView === 'canvas' ? 'page' : undefined}
+          onClick={onShowCanvas}
+        >
           <GridIcon size={16} />
           画布
         </button>
-        <button type="button" className="nav-item" onClick={onFocusAgent}>
+        <button
+          type="button"
+          className={`nav-item${activeView === 'feed' ? ' active' : ''}`}
+          aria-current={activeView === 'feed' ? 'page' : undefined}
+          onClick={onFocusAgent}
+        >
           <SparklesIcon size={16} />
           Agent
           <span className="nav-new">AI</span>
         </button>
-        <button type="button" className="nav-item" onClick={onFocusAgent}>
+        <button type="button" className="nav-item" onClick={onShowHistory}>
           <HistoryIcon size={16} />
           执行历史
         </button>
