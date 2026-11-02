@@ -93,7 +93,9 @@ summary:focus-visible {
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
-  background: var(--bg);
+  background:
+    radial-gradient(900px 600px at 12% 0%, rgba(15, 118, 110, 0.06), transparent 62%),
+    radial-gradient(720px 520px at 92% 6%, rgba(56, 189, 248, 0.05), transparent 60%), var(--bg);
 }
 
 /* --------------------------------------------------------------------------
@@ -107,8 +109,14 @@ summary:focus-visible {
   padding: 18px 14px 14px;
   overflow-y: auto;
   border-right: 1px solid var(--line);
-  background: var(--sidebar);
+  background: rgba(255, 255, 255, 0.4);
+  backdrop-filter: blur(32px) saturate(165%);
+  -webkit-backdrop-filter: blur(32px) saturate(165%);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.55);
   scrollbar-width: none;
+  transition:
+    background 420ms ease,
+    border-color 420ms ease;
 }
 
 .sidebar::-webkit-scrollbar {
@@ -1519,6 +1527,8 @@ summary:focus-visible {
   min-width: 0;
   overflow: hidden;
   background:
+    radial-gradient(430px 560px at 0% 24%, rgba(45, 212, 191, 0.32), transparent 68%),
+    radial-gradient(520px 500px at 5% 26%, rgba(45, 212, 191, 0.2), transparent 62%),
     radial-gradient(900px 560px at 50% -12%, rgba(45, 212, 191, 0.18), transparent 62%),
     radial-gradient(720px 520px at 88% 82%, rgba(56, 189, 248, 0.14), transparent 66%),
     radial-gradient(620px 420px at 8% 78%, rgba(129, 140, 248, 0.12), transparent 68%),
@@ -1637,7 +1647,7 @@ summary:focus-visible {
   padding: 13px 15px 11px;
   border: 1px solid rgba(255, 255, 255, 0.13);
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.055);
+  background: rgba(255, 255, 255, 0.08);
   box-shadow:
     0 30px 80px rgba(0, 0, 0, 0.42),
     0 0 0 1px rgba(255, 255, 255, 0.02) inset,
@@ -1808,114 +1818,119 @@ summary:focus-visible {
 }
 
 /* ==========================================================================
-   侧栏:半透明磨砂(参考 DSH 桌面版)
+   侧栏:磨砂玻璃
+   - 首页:深色玻璃,叠在渐变上,透明度更低
+   - 工作区:浅色玻璃,和浅色画布同一色温
    ========================================================================== */
 
-.sidebar {
-  border-right-color: rgba(255, 255, 255, 0.08);
-  background: rgba(9, 14, 23, 0.8);
-  backdrop-filter: blur(26px) saturate(150%);
-  -webkit-backdrop-filter: blur(26px) saturate(150%);
+.app-shell.is-landing .sidebar {
+  border-right-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(38px) saturate(185%);
+  -webkit-backdrop-filter: blur(38px) saturate(185%);
+  box-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-.sidebar .brand-mark {
+.app-shell.is-landing .sidebar .brand-mark {
   background: linear-gradient(135deg, #5eead4 0%, #38bdf8 100%);
   color: #04121a;
   box-shadow: 0 8px 20px rgba(56, 189, 248, 0.2);
 }
 
-.sidebar .brand-text strong {
+.app-shell.is-landing .sidebar .brand-text strong {
   color: #edf4fd;
 }
 
-.sidebar .brand-text span {
+.app-shell.is-landing .sidebar .brand-text span {
   color: rgba(180, 197, 219, 0.45);
 }
 
-.sidebar .new-canvas-btn {
+.app-shell.is-landing .sidebar .new-canvas-btn {
   border-color: rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.055);
+  background: rgba(255, 255, 255, 0.08);
   color: #e7eefa;
   box-shadow: none;
 }
 
-.sidebar .new-canvas-btn:hover {
+.app-shell.is-landing .sidebar .new-canvas-btn:hover {
   border-color: rgba(94, 234, 212, 0.28);
   background: rgba(94, 234, 212, 0.07);
 }
 
-.sidebar .nav-item {
+.app-shell.is-landing .sidebar .nav-item {
   color: rgba(190, 205, 225, 0.55);
 }
 
-.sidebar .nav-item:hover {
-  background: rgba(255, 255, 255, 0.055);
+.app-shell.is-landing .sidebar .nav-item:hover {
+  background: rgba(255, 255, 255, 0.08);
   color: #edf4fd;
 }
 
-.sidebar .nav-item.active {
+.app-shell.is-landing .sidebar .nav-item.active {
   background: rgba(255, 255, 255, 0.09);
   color: #f2f7ff;
 }
 
-.sidebar .nav-new {
+.app-shell.is-landing .sidebar .nav-new {
   background: rgba(94, 234, 212, 0.1);
   color: #5eead4;
 }
 
-.sidebar .sidebar-label {
+.app-shell.is-landing .sidebar .sidebar-label {
   color: rgba(160, 179, 204, 0.42);
 }
 
-.sidebar .side-tool {
+.app-shell.is-landing .sidebar .side-tool {
   color: rgba(190, 205, 225, 0.55);
 }
 
-.sidebar .side-tool:hover {
-  background: rgba(255, 255, 255, 0.055);
-  color: #edf4fd;
-  box-shadow: none;
-}
-
-.sidebar .side-tool-icon {
-  border-color: rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(190, 205, 225, 0.6);
-}
-
-.sidebar .recent-item {
-  color: rgba(190, 205, 225, 0.55);
-}
-
-.sidebar .recent-item.active {
+.app-shell.is-landing .sidebar .side-tool:hover {
   background: rgba(255, 255, 255, 0.08);
   color: #edf4fd;
   box-shadow: none;
 }
 
-.sidebar .recent-item.muted,
-.sidebar .recent-meta,
-.sidebar .recent-icon {
+.app-shell.is-landing .sidebar .side-tool-icon {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(190, 205, 225, 0.6);
+}
+
+.app-shell.is-landing .sidebar .recent-item {
+  color: rgba(190, 205, 225, 0.55);
+}
+
+.app-shell.is-landing .sidebar .recent-item.active {
+  background: rgba(255, 255, 255, 0.08);
+  color: #edf4fd;
+  box-shadow: none;
+}
+
+.app-shell.is-landing .sidebar .recent-item.muted,
+.app-shell.is-landing .sidebar .recent-meta,
+.app-shell.is-landing .sidebar .recent-icon {
   color: rgba(160, 179, 204, 0.38);
 }
 
-.sidebar .sidebar-footer {
+.app-shell.is-landing .sidebar .sidebar-footer {
   border-top-color: rgba(255, 255, 255, 0.08);
 }
 
-.sidebar .user-meta strong {
+.app-shell.is-landing .sidebar .user-meta strong {
   color: #e7eefa;
 }
 
-.sidebar .user-meta span {
+.app-shell.is-landing .sidebar .user-meta span {
   color: rgba(160, 179, 204, 0.42);
 }
 
-.sidebar .user-settings {
+.app-shell.is-landing .sidebar .user-settings {
   color: rgba(160, 179, 204, 0.42);
 }
 
-.sidebar .avatar {
+.app-shell.is-landing .sidebar .avatar {
   border-color: rgba(255, 255, 255, 0.16);
   background: linear-gradient(135deg, #5eead4, #38bdf8);
   color: #04121a;
@@ -1960,5 +1975,24 @@ summary:focus-visible {
 
   .landing-mode {
     display: none;
+  }
+}
+
+/* 首页 → 工作区的暗场过场,避免深色首页直接闪成浅色工作区 */
+.page-transition {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  background: #070b12;
+  animation: page-curtain 760ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes page-curtain {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }
