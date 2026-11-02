@@ -1,5 +1,5 @@
 /**
- * Agent 对话面板(M1 任务 4.1~4.3 骨架,规格 agent-panel)。
+ * Agent 对话面板(M1 任务 4.1~4.3,规格 agent-panel)。
  *
  * 职责与边界:
  * - 输入框 + 消息流:一条用户消息即一条用户指令,发起一轮 converse;
@@ -11,10 +11,20 @@
  *   画布 store 均无感知,替换实现时零改动(规格「Mock 模式装配」)。
  */
 
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import { ExecutionLog } from './ExecutionLog'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
+import {
+  AlertIcon,
+  BotIcon,
+  ChevronIcon,
+  LayersIcon,
+  MoreIcon,
+  PaperclipIcon,
+  SendIcon,
+  SparklesIcon,
+} from './icons'
 
 /** 入参摘要长度上限:超出截断展示(完整入参可见于执行历史/后续 devtools) */
 const INPUT_SUMMARY_LIMIT = 120
@@ -29,6 +39,34 @@ function summarizeInput(input: Readonly<Record<string, unknown>>): string {
 let viewSeq = 0
 const nextViewId = (prefix: string): string => `view-${prefix}-${(viewSeq += 1)}`
 
+interface Suggestion {
+  readonly title: string
+  readonly description: string
+  readonly prompt: string
+  readonly icon: typeof SparklesIcon
+}
+
+const SUGGESTIONS: readonly Suggestion[] = [
+  {
+    title: '生成示例流程图',
+    description: '用 Mock 脚本创建文本、图形和连线',
+    prompt: '生成示例流程图',
+    icon: SparklesIcon,
+  },
+  {
+    title: '整理当前画布',
+    description: '让 Agent 重新排列元素（M2）',
+    prompt: '整理当前画布',
+    icon: LayersIcon,
+  },
+  {
+    title: '解释选中的内容',
+    description: '说明画布结构与元素关系（M2）',
+    prompt: '解释选中的内容',
+    icon: BotIcon,
+  },
+]
+
 export function AgentPanel({ deps }: { deps: AgentPanelDeps }) {
   const [entries, setEntries] = useState<readonly ChatEntry[]>([])
   const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>([])
@@ -37,6 +75,12 @@ export function AgentPanel({ deps }: { deps: AgentPanelDeps }) {
   const [input, setInput] = useState('')
   /** 一轮指令进行中:禁用输入,避免并发 converse */
   const [busy, setBusy] = useState(false)
+  const endRef = useRef<HTMLDivElement>(null)
+
+  // 新消息/执行记录/运行状态变化时滚到底部(jsdom 未实现 scrollIntoView 时安全跳过)
+  useEffect(() => {
+    endRef.current?.scrollIntoView?.({ block: 'end' })
+  }, [entries, records, busy])
 
   /** 执行一次工具调用并回传:任何桥接异常都兜底为失败结果,保证 resume 必然发生、流不悬挂 */
   const executeToolCall = useCallback(
@@ -77,137 +121,258 @@ export function AgentPanel({ deps }: { deps: AgentPanelDeps }) {
     [deps],
   )
 
-  const handleSend = useCallback(async (): Promise<void> => {
-    const text = input.trim()
-    if (text === '' || busy) return
-    setInput('')
-    setEntries((prev) => [...prev, { kind: 'user', id: nextViewId('user'), text }])
-    setBusy(true)
+  const sendInstruction = useCallback(
+    async (raw: string): Promise<void> => {
+      const text = raw.trim()
+      if (text === '' || busy) return
+      setInput('')
+      setEntries((prev) => [...prev, { kind: 'user', id: nextViewId('user'), text }])
+      setBusy(true)
 
-    // 当前流式文本的条目 ID:首条 delta 开流,text-done 定型后置空
-    let streamId: string | null = null
-    const finalizeStream = (): void => {
-      if (streamId === null) return
-      const id = streamId
-      streamId = null
-      setEntries((prev) =>
-        prev.map((entry) =>
-          entry.kind === 'agent-text' && entry.id === id ? { ...entry, done: true } : entry,
-        ),
-      )
-    }
+      // 当前流式文本的条目 ID:首条 delta 开流,text-done 定型后置空
+      let streamId: string | null = null
+      const finalizeStream = (): void => {
+        if (streamId === null) return
+        const id = streamId
+        streamId = null
+        setEntries((prev) =>
+          prev.map((entry) =>
+            entry.kind === 'agent-text' && entry.id === id ? { ...entry, done: true } : entry,
+          ),
+        )
+      }
 
-    try {
-      for await (const event of deps.runtime.converse({ message: text })) {
-        switch (event.kind) {
-          case 'episode-started':
-            // 记录当前 episode(去重),执行记录分组展示依据
-            setEpisodes((prev) => (prev.includes(event.episode) ? prev : [...prev, event.episode]))
-            break
-          case 'text-delta':
-            if (streamId === null) {
-              streamId = nextViewId('agent')
-              const id = streamId
+      try {
+        for await (const event of deps.runtime.converse({ message: text })) {
+          switch (event.kind) {
+            case 'episode-started':
+              // 记录当前 episode(去重),执行记录分组展示依据
+              setEpisodes((prev) =>
+                prev.includes(event.episode) ? prev : [...prev, event.episode],
+              )
+              break
+            case 'text-delta':
+              if (streamId === null) {
+                streamId = nextViewId('agent')
+                const id = streamId
+                setEntries((prev) => [
+                  ...prev,
+                  { kind: 'agent-text', id, text: event.text, done: false },
+                ])
+              } else {
+                const id = streamId
+                setEntries((prev) =>
+                  prev.map((entry) =>
+                    entry.kind === 'agent-text' && entry.id === id
+                      ? { ...entry, text: entry.text + event.text }
+                      : entry,
+                  ),
+                )
+              }
+              break
+            case 'text-done':
+              finalizeStream()
+              break
+            case 'tool-call':
+              // 工具调用回合非流式:先定型已有文本,再进入执行 → resume 循环
+              finalizeStream()
+              await executeToolCall(event.call, event.episode)
+              break
+            case 'error':
+              // error 不终止流(实现可能先出错、后兜底),仅展示可读信息
               setEntries((prev) => [
                 ...prev,
-                { kind: 'agent-text', id, text: event.text, done: false },
+                {
+                  kind: 'error',
+                  id: nextViewId('error'),
+                  message: event.error.message,
+                  retryable: event.error.retryable,
+                },
               ])
-            } else {
-              const id = streamId
-              setEntries((prev) =>
-                prev.map((entry) =>
-                  entry.kind === 'agent-text' && entry.id === id
-                    ? { ...entry, text: entry.text + event.text }
-                    : entry,
-                ),
-              )
-            }
-            break
-          case 'text-done':
-            finalizeStream()
-            break
-          case 'tool-call':
-            // 工具调用回合非流式:先定型已有文本,再进入执行 → resume 循环
-            finalizeStream()
-            await executeToolCall(event.call, event.episode)
-            break
-          case 'error':
-            // error 不终止流(实现可能先出错、后兜底),仅展示可读信息
-            setEntries((prev) => [
-              ...prev,
-              {
-                kind: 'error',
-                id: nextViewId('error'),
-                message: event.error.message,
-                retryable: event.error.retryable,
-              },
-            ])
-            break
-          case 'turn-done':
-            break // 终止事件:由 finally 恢复输入态
+              break
+            case 'turn-done':
+              break // 终止事件:由 finally 恢复输入态
+          }
         }
+      } finally {
+        finalizeStream() // 兜底:实现漏发 text-done 时也定型
+        setBusy(false)
       }
-    } finally {
-      finalizeStream() // 兜底:实现漏发 text-done 时也定型
-      setBusy(false)
-    }
-  }, [input, busy, deps, executeToolCall])
+    },
+    [busy, deps, executeToolCall],
+  )
+
+  const handleSubmit = () => {
+    void sendInstruction(input)
+  }
+
+  const isEmpty = entries.length === 0 && records.length === 0
 
   return (
-    <div style={{ display: 'grid', gap: '0.75rem' }}>
-      <ol
-        aria-label="消息流"
-        style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '0.4rem' }}
-      >
-        {entries.map((entry) => {
-          if (entry.kind === 'user') {
-            return (
-              <li key={entry.id} style={{ textAlign: 'right' }}>
-                <span style={{ fontWeight: 600 }}>用户:</span>
-                <span>{entry.text}</span>
-              </li>
-            )
-          }
-          if (entry.kind === 'agent-text') {
-            return (
-              <li key={entry.id}>
-                <span style={{ fontWeight: 600 }}>Agent:</span>
-                <span>{entry.text}</span>
-                {!entry.done && <span aria-hidden="true">▍</span>}
-              </li>
-            )
-          }
-          return (
-            <li key={entry.id} role="alert" style={{ color: '#b00020' }}>
-              <span style={{ fontWeight: 600 }}>Agent 出错:</span>
-              <span>{entry.message}</span>
-              {entry.retryable && <span>(可重试)</span>}
-            </li>
-          )
-        })}
-      </ol>
+    <aside className="agent-panel" aria-label="Agent 面板">
+      <header className="panel-header">
+        <div className="panel-orb">
+          <SparklesIcon size={18} />
+        </div>
+        <div className="panel-title">
+          <strong>Agent</strong>
+          <span>Mock · 离线演示模式</span>
+        </div>
+        <span className="panel-badge">M1</span>
+        <button type="button" className="panel-more" aria-label="更多" title="更多（M2）" disabled>
+          <MoreIcon size={17} />
+        </button>
+      </header>
 
-      <ExecutionLog records={records} episodes={episodes} onHighlight={deps.onHighlight} />
+      <div className="panel-scroll">
+        {isEmpty ? (
+          <div className="empty-state">
+            <div className="empty-orb">
+              <SparklesIcon size={26} />
+            </div>
+            <h2 className="empty-title">把想法画出来</h2>
+            <p className="empty-copy">
+              用一句话描述你想创建的内容，Agent 会通过工具在画布上创建、连接和整理元素。
+            </p>
+            <div className="suggestions">
+              {SUGGESTIONS.map((suggestion) => {
+                const SuggestionIcon = suggestion.icon
+                return (
+                  <button
+                    key={suggestion.title}
+                    type="button"
+                    className="suggestion"
+                    onClick={() => void sendInstruction(suggestion.prompt)}
+                  >
+                    <span className="suggestion-icon">
+                      <SuggestionIcon size={15} />
+                    </span>
+                    <span className="suggestion-text">
+                      <strong>{suggestion.title}</strong>
+                      <span>{suggestion.description}</span>
+                    </span>
+                    <ChevronIcon size={13} className="suggestion-arrow" />
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : (
+          <ol className="message-list" aria-label="消息流">
+            {entries.map((entry) => {
+              if (entry.kind === 'user') {
+                return (
+                  <li key={entry.id} className="message-row user">
+                    <div className="message-body">
+                      <div className="message-meta">你</div>
+                      <div className="user-bubble">{entry.text}</div>
+                    </div>
+                  </li>
+                )
+              }
+              if (entry.kind === 'agent-text') {
+                return (
+                  <li key={entry.id} className="message-row agent">
+                    <div className="agent-avatar">
+                      <BotIcon size={14} />
+                    </div>
+                    <div className="message-body">
+                      <div className="message-meta">Agent</div>
+                      <div className="agent-text">
+                        {entry.text}
+                        {!entry.done && <span className="streaming-cursor" aria-hidden="true" />}
+                      </div>
+                    </div>
+                  </li>
+                )
+              }
+              return (
+                <li key={entry.id} className="message-row agent">
+                  <div className="agent-avatar">
+                    <AlertIcon size={14} />
+                  </div>
+                  <div className="message-body">
+                    <div className="message-meta">Agent</div>
+                    <div className="error-bubble" role="alert">
+                      <AlertIcon size={13} />
+                      <span>{entry.message}</span>
+                      {entry.retryable && <span className="error-retry">(可重试)</span>}
+                    </div>
+                  </div>
+                </li>
+              )
+            })}
+            {busy && (
+              <li className="message-row agent">
+                <div className="agent-avatar">
+                  <BotIcon size={14} />
+                </div>
+                <div className="typing-row">
+                  <span className="typing-dots" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  Agent 正在执行…
+                </div>
+              </li>
+            )}
+          </ol>
+        )}
+
+        <ExecutionLog records={records} episodes={episodes} onHighlight={deps.onHighlight} />
+        <div ref={endRef} />
+      </div>
 
       <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          void handleSend()
+        className="composer"
+        onSubmit={(event) => {
+          event.preventDefault()
+          handleSubmit()
         }}
-        style={{ display: 'flex', gap: '0.5rem' }}
       >
-        <input
-          aria-label="指令输入"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="输入指令,例如:帮我创建一个流程图"
-          disabled={busy}
-          style={{ flex: 1 }}
-        />
-        <button type="submit" disabled={busy || input.trim() === ''}>
-          发送
-        </button>
+        <div className="composer-shell">
+          <textarea
+            aria-label="指令输入"
+            className="composer-input"
+            rows={1}
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault()
+                handleSubmit()
+              }
+            }}
+            placeholder="描述你想创建的画布内容…"
+            disabled={busy}
+          />
+          <div className="composer-actions">
+            <button
+              type="button"
+              className="composer-btn"
+              aria-label="添加附件"
+              title="添加附件（M2）"
+              disabled
+            >
+              <PaperclipIcon size={16} />
+            </button>
+            <span className="composer-spacer" />
+            <button
+              type="submit"
+              className="send-btn"
+              aria-label="发送"
+              disabled={busy || input.trim() === ''}
+            >
+              <SendIcon size={15} />
+            </button>
+          </div>
+        </div>
+        <div className="composer-hint">
+          <span>Enter 发送 · Shift + Enter 换行</span>
+          <span>Mock 模式</span>
+        </div>
       </form>
-    </div>
+    </aside>
   )
 }

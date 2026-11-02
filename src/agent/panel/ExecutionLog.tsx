@@ -8,6 +8,7 @@
  */
 
 import type { AgentPanelDeps, ExecutionRecordEntry } from './types'
+import { AlertIcon, CheckIcon, LoaderIcon } from './icons'
 
 export function ExecutionLog({
   records,
@@ -35,15 +36,17 @@ export function ExecutionLog({
   for (const episode of grouped.keys()) if (!groups.includes(episode)) groups.push(episode)
 
   return (
-    <section aria-label="执行记录" style={{ borderTop: '1px solid #ddd', paddingTop: '0.5rem' }}>
-      <h3 style={{ margin: '0 0 0.4rem', fontSize: '0.95rem' }}>工具执行({records.length} 次)</h3>
+    <section className="execution-log" aria-label="执行记录">
+      <div className="exec-header">
+        <h3 className="exec-title">
+          工具执行
+          <span className="exec-count">{records.length} 次</span>
+        </h3>
+      </div>
+
       {groups.map((episode, index) => (
-        <article
-          key={episode}
-          data-episode={episode}
-          style={{ borderBottom: '1px dashed #eee', padding: '0.4rem 0' }}
-        >
-          <header style={{ fontSize: '0.8rem', color: '#666' }}>指令 {index + 1}</header>
+        <article key={episode} className="exec-group" data-episode={episode}>
+          <header className="exec-group-header">指令 {index + 1}</header>
           {[...(grouped.get(episode) ?? [])].map((record) => (
             <RecordCard key={record.callId} record={record} onHighlight={onHighlight} />
           ))}
@@ -67,41 +70,65 @@ function RecordCard({
       : null
 
   return (
-    <div data-call-id={record.callId} style={{ padding: '0.3rem 0' }}>
-      <code style={{ fontSize: '0.85rem' }}>{record.toolName}</code>
-      <pre
-        aria-label="入参摘要"
-        style={{ margin: '0.2rem 0', fontSize: '0.75rem', whiteSpace: 'pre-wrap' }}
-      >
-        {record.inputSummary}
-      </pre>
-      {record.status === 'running' && <p style={{ margin: 0, color: '#666' }}>执行中…</p>}
-      {success !== null && (
-        <p style={{ margin: '0.2rem 0' }}>
-          {success.summary ?? `影响 ${success.affectedIds.length} 个元素`}
-          {success.affectedIds.length > 0 && (
-            <span aria-label="受影响元素" style={{ marginLeft: '0.5rem' }}>
-              {success.affectedIds.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  // 点击引用 → 定位高亮该元素(D13 瞬态,经组装层注入)
-                  onClick={() => onHighlight([id])}
-                  style={{ margin: '0 0.2rem', fontSize: '0.75rem' }}
-                >
-                  {id}
-                </button>
-              ))}
-            </span>
+    <div className="exec-card" data-call-id={record.callId}>
+      <div className="exec-card-top">
+        <span className="exec-tool">{record.toolName}</span>
+        <span className={`exec-status ${record.status}`}>
+          {record.status === 'running' ? (
+            <>
+              <LoaderIcon size={10} className="exec-spinner" />
+              执行中
+            </>
+          ) : record.status === 'success' ? (
+            <>
+              <CheckIcon size={10} />
+              成功
+            </>
+          ) : (
+            <>
+              <AlertIcon size={10} />
+              失败
+            </>
           )}
-        </p>
+        </span>
+      </div>
+
+      {success !== null && (
+        <div className="exec-summary">
+          <span>{success.summary ?? `影响 ${success.affectedIds.length} 个元素`}</span>
+        </div>
       )}
+      {success !== null && success.affectedIds.length > 0 && (
+        <div className="exec-refs" aria-label="受影响元素">
+          {success.affectedIds.map((id) => (
+            <button
+              key={id}
+              type="button"
+              className="exec-ref"
+              // 点击引用 → 定位高亮该元素(D13 瞬态,经组装层注入)
+              onClick={() => onHighlight([id])}
+              title={id}
+            >
+              {id}
+            </button>
+          ))}
+        </div>
+      )}
+
       {failure !== null && (
-        <p role="alert" style={{ margin: '0.2rem 0', color: '#b00020', fontSize: '0.8rem' }}>
-          {failure.code}:{failure.message}
-          {failure.path !== undefined && `(${failure.path})`}
+        <p className="exec-error" role="alert">
+          <AlertIcon size={11} />
+          <span>
+            {failure.code}:{failure.message}
+            {failure.path !== undefined && `(${failure.path})`}
+          </span>
         </p>
       )}
+
+      <details className="exec-params">
+        <summary>入参</summary>
+        <pre aria-label="入参摘要">{record.inputSummary}</pre>
+      </details>
     </div>
   )
 }
