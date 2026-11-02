@@ -180,11 +180,13 @@ export function App() {
   }
 
   const showCanvas = () => {
+    setStarted(true)
     setView('canvas')
   }
 
   /** 回到对话流,并把执行记录滚到可视区 */
   const showHistory = () => {
+    setStarted(true)
     setView('feed')
     window.setTimeout(() => {
       document.querySelector('.execution-log')?.scrollIntoView?.({ block: 'start' })
