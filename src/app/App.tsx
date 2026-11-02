@@ -93,10 +93,12 @@ function useCanvasScale(
 export function App() {
   const [{ store, storage, restoreWarning, panelDeps }] = useState(createAppAssembly)
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
-  /** 首页命令行 → 工作区的切换;初始不渲染画布 */
-  const [started, setStarted] = useState(false)
+  /** 首页命令行 → 工作区的切换;有恢复内容时直接进入编辑器,避免刷新后“藏起画布” */
+  const [started, setStarted] = useState(() => Object.keys(store.getDocument().elements).length > 0)
   /** feed:提交后的单列对话流;canvas:完整编辑器 */
-  const [view, setView] = useState<'feed' | 'canvas'>('feed')
+  const [view, setView] = useState<'feed' | 'canvas'>(() =>
+    Object.keys(store.getDocument().elements).length > 0 ? 'canvas' : 'feed',
+  )
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const stageRef = useRef<HTMLDivElement>(null)
   const ambient = useAmbientPalette()
@@ -348,7 +350,7 @@ export function App() {
                   <div className="canvas-empty">
                     <span className="canvas-empty-kicker">空白画布</span>
                     <strong>从一个想法开始</strong>
-                    <p>选择一个模板快速开始，或双击画布 / 让下方 Agent 生成。</p>
+                    <p>选择一个模板快速开始，或返回对话让 Agent 生成。</p>
                     <div className="template-grid">
                       {TEMPLATES.map((template) => (
                         <button

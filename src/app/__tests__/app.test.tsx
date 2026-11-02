@@ -69,9 +69,8 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(first.getByText('元素 2')).toBeTruthy()
     first.unmount()
 
-    // 模拟页面刷新: 全新 App 实例从同一 localStorage 启动
+    // 模拟页面刷新: 有恢复内容时直接进入编辑器, 不再先落回首页
     const second = render(<App />)
-    enterWorkspace()
     expect(second.getByText('元素 2')).toBeTruthy()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(2)
     expect(second.queryByTestId('restore-warning')).toBeNull()
