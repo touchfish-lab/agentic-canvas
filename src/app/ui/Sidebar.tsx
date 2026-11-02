@@ -5,7 +5,6 @@
  */
 
 import type { ShapeKind } from '../../shared/element'
-import { THEME_OPTIONS, type ThemeId } from './themes'
 import {
   CircleIcon,
   DiamondIcon,
@@ -65,17 +64,9 @@ export interface SidebarProps {
   readonly onCreateShape: (kind: ShapeKind) => void
   /** 聚焦底部 Agent 输入框:用于“新建画布”和导航入口 */
   readonly onFocusAgent: () => void
-  readonly theme: ThemeId
-  readonly onThemeChange: (theme: ThemeId) => void
 }
 
-export function Sidebar({
-  onCreateText,
-  onCreateShape,
-  onFocusAgent,
-  theme,
-  onThemeChange,
-}: SidebarProps) {
+export function Sidebar({ onCreateText, onCreateShape, onFocusAgent }: SidebarProps) {
   return (
     <aside className="sidebar" aria-label="工作区导航">
       <div className="sidebar-brand">
@@ -163,23 +154,6 @@ export function Sidebar({
       <div className="sidebar-spacer" />
 
       <div className="sidebar-footer">
-        <div className="theme-switcher" aria-label="界面主题">
-          <span className="theme-switcher-label">主题</span>
-          <div className="theme-dots">
-            {THEME_OPTIONS.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                className={`theme-dot${theme === option.id ? ' active' : ''}`}
-                style={{ background: option.color }}
-                aria-label={`${option.label}主题`}
-                aria-pressed={theme === option.id}
-                title={`${option.label}主题`}
-                onClick={() => onThemeChange(option.id)}
-              />
-            ))}
-          </div>
-        </div>
         <div className="user-chip">
           <div className="avatar">B</div>
           <div className="user-meta">

@@ -1,7 +1,7 @@
 // src/app —— 组装层:页面布局、Store 与持久化装配。
 // M1:首页命令行 → 画布工作区(左栏 + 中央画布 + 底部 Agent dock)。
 
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { createCanvasStore } from '../canvas/store'
 import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/persistence'
 import { CanvasView } from '../canvas/renderer/CanvasView'
@@ -18,7 +18,7 @@ import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
 import type { CanvasElement, Point, ShapeKind } from '../shared/element'
 import { Sidebar } from './ui/Sidebar'
-import { DEFAULT_THEME, isThemeId, type ThemeId } from './ui/themes'
+import { useAmbientPalette } from './ui/ambient'
 import { LandingHero } from './ui/LandingHero'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
 import { TemplatePreview } from './ui/TemplatePreview'
@@ -97,14 +97,21 @@ export function App() {
   const [started, setStarted] = useState(false)
   /** feed:提交后的单列对话流;canvas:完整编辑器 */
   const [view, setView] = useState<'feed' | 'canvas'>('feed')
-  /** 界面主题只影响强调色/背景光效,不影响数据 */
-  const [theme, setTheme] = useState<ThemeId>(() => {
-    const saved = window.localStorage.getItem('ac::ui::theme')
-    return isThemeId(saved) ? saved : DEFAULT_THEME
-  })
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const stageRef = useRef<HTMLDivElement>(null)
+  const ambient = useAmbientPalette()
   const canvasScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, started)
+  const ambientStyle = {
+    '--accent': ambient.accent,
+    '--accent-2': ambient.accent2,
+    '--accent-3': ambient.accent3,
+    '--accent-soft': ambient.soft,
+    '--accent-gradient': `linear-gradient(135deg, ${ambient.accent} 0%, ${ambient.accent2} 100%)`,
+    '--heading-gradient': `linear-gradient(100deg, ${ambient.accent} 0%, ${ambient.accent2} 50%, ${ambient.accent3} 100%)`,
+    '--glow-a': ambient.glowA,
+    '--glow-b': ambient.glowB,
+    '--glow-c': ambient.glowC,
+  } as CSSProperties
 
   // 挂接自动保存(刷新恢复链路的写入侧)
   useEffect(() => attachPersistenceSaver(store, storage), [store, storage])
@@ -162,23 +169,12 @@ export function App() {
     document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')?.focus()
   }
 
-  const handleThemeChange = (next: ThemeId) => {
-    setTheme(next)
-    try {
-      window.localStorage.setItem('ac::ui::theme', next)
-    } catch {
-      // 主题偏好写失败不影响使用
-    }
-  }
-
   return (
-    <div className={`app-shell ${started ? 'is-workspace' : 'is-landing'}`} data-theme={theme}>
+    <div className={`app-shell ${started ? 'is-workspace' : 'is-landing'}`} style={ambientStyle}>
       <Sidebar
         onCreateText={handleCreateText}
         onCreateShape={handleCreateShape}
         onFocusAgent={focusAgent}
-        theme={theme}
-        onThemeChange={handleThemeChange}
       />
 
       {!started ? (

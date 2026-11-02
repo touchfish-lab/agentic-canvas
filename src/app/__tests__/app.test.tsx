@@ -13,19 +13,6 @@ function enterWorkspace(): void {
 }
 
 describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
-  it('首页主题切换: 极光 / 日落 / 单色应用到工作台', () => {
-    render(<App />)
-
-    fireEvent.click(screen.getByRole('button', { name: '日落主题' }))
-    expect(document.querySelector('.app-shell')?.getAttribute('data-theme')).toBe('sunset')
-
-    fireEvent.click(screen.getByRole('button', { name: '单色主题' }))
-    expect(document.querySelector('.app-shell')?.getAttribute('data-theme')).toBe('mono')
-
-    fireEvent.click(screen.getByRole('button', { name: '极光主题' }))
-    expect(document.querySelector('.app-shell')?.getAttribute('data-theme')).toBe('aurora')
-  })
-
   it('初始为命令行首页, 不渲染大画布', () => {
     render(<App />)
 

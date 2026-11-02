@@ -52,7 +52,7 @@ export function LandingHero({ onSubmit, onStartBlank }: LandingHeroProps) {
             submit(value)
           }}
         >
-          <div className="landing-prompt-row">
+          <div className="landing-prompt-main">
             <span className="landing-prompt-icon">
               <SparklesIcon size={19} />
             </span>
@@ -65,31 +65,43 @@ export function LandingHero({ onSubmit, onStartBlank }: LandingHeroProps) {
               placeholder="描述你想创建的画布，例如：画一个三层架构图…"
               autoComplete="off"
             />
-            <button
-              type="submit"
-              className="landing-send"
-              aria-label="发送"
-              disabled={value.trim() === ''}
-            >
-              <SendIcon size={17} />
-            </button>
           </div>
-          <div className="landing-prompt-footer">
-            <div className="landing-chips">
-              {SUGGESTIONS.map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  className="landing-chip"
-                  onClick={() => submit(suggestion)}
-                >
-                  {suggestion}
-                </button>
-              ))}
+
+          <div className="landing-prompt-bottom">
+            <div className="landing-tools">
+              <span className="landing-tool active">
+                <SparklesIcon size={13} />
+                AI Agent
+              </span>
+              <span className="landing-tool">Auto</span>
+              <span className="landing-tool">@ 引用</span>
             </div>
-            <span className="landing-mode">Mock · 本地演示</span>
+            <div className="landing-submit">
+              <span className="landing-model">Mock · M1</span>
+              <button
+                type="submit"
+                className="landing-send"
+                aria-label="发送"
+                disabled={value.trim() === ''}
+              >
+                <SendIcon size={16} />
+              </button>
+            </div>
           </div>
         </form>
+
+        <div className="landing-suggestions">
+          {SUGGESTIONS.map((suggestion) => (
+            <button
+              key={suggestion}
+              type="button"
+              className="landing-chip"
+              onClick={() => submit(suggestion)}
+            >
+              {suggestion}
+            </button>
+          ))}
+        </div>
 
         <div className="landing-foot">
           <button type="button" className="landing-blank" onClick={onStartBlank}>
