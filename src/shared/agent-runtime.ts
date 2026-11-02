@@ -21,7 +21,13 @@ import type {
 // 事件流(任务 4.1:接收文本增量、工具调用、错误;工具结果经 resume 回传)
 // ---------------------------------------------------------------------------
 
-/** Runtime 层错误码,与工具层 ToolErrorCode 分离(后者以 tool result 形式回传模型自纠)。 */
+/**
+ * Runtime 层错误码,与工具层 ToolErrorCode 分离(后者以 tool result 形式回传模型自纠)。
+ *
+ * `aborted` 目前没有产生路径:接口未提供取消入口(AbortSignal),调用方中断对话只能提前放弃
+ * 拉取事件流(M1 可接受)。M2 接入真实 provider 前必须二选一——增加显式取消入口并在用户中断时
+ * 发出该错误码,或删除该码(I5,已记入 M2 待办)。
+ */
 export type AgentErrorCode = 'provider_error' | 'network_error' | 'protocol_error' | 'aborted'
 
 /** Runtime 层错误载荷。 */

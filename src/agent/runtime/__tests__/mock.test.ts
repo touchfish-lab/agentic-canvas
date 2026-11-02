@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type {
   AgentEvent,
   ConversationInput,
@@ -129,6 +129,56 @@ describe('Mock Agent Runtime(M1 任务 3.2~3.3)', () => {
     const textDoneIndex = events.findIndex((e) => e.kind === 'text-done')
     expect(textDoneIndex).toBe(deltas.length + 1) // episode-started + N 个 delta 之后紧接 text-done
     expect(events.at(-1)?.kind).toBe('turn-done' as const)
+  })
+
+  it('分片不拆碎 surrogate pair:emoji 落在分片边界也不产生孤立代理项(I3)', async () => {
+    // 7 个 ASCII + 1 个 emoji:按 UTF-16 code unit 切分会把 emoji 劈成两半
+    const text = 'abcdefg😀hijklmnop'
+    const events = await collect(makeRuntime([{ kind: 'say', text }]), { message: '发个表情' })
+    const deltas = events.flatMap((e) => (e.kind === 'text-delta' ? [e.text] : []))
+
+    const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+    for (const delta of deltas) expect(delta).not.toMatch(LONE_SURROGATE)
+    expect(deltas.join('')).toBe(text)
+    expect(deltas[0]).toBe('abcdefg😀')
+  })
+
+  it('回放中途再次 load:进行中的流按旧脚本快照走完(I3)', async () => {
+    const runtime = makeRuntime([
+      { kind: 'call', call: callA },
+      { kind: 'say', text: '旧脚本' },
+    ])
+    const iterator = runtime.converse({ message: '一轮' })[Symbol.asyncIterator]()
+    await iterator.next()
+    const emitted = await iterator.next()
+    if (emitted.value?.kind !== 'tool-call') throw new Error('应为 tool-call')
+
+    // 流挂起在 call 步骤时换脚本:进行中的流不应被新脚本打断
+    runtime.load([{ kind: 'say', text: '新脚本' }])
+    runtime.resume(callA.callId, makeSuccess(callA))
+
+    const rest: AgentEvent[] = []
+    for (;;) {
+      const next = await iterator.next()
+      if (next.done) break
+      rest.push(next.value)
+    }
+    expect(kindsOf(rest)).toEqual(['text-delta', 'text-done', 'turn-done'])
+    const first = rest[0]
+    expect(first.kind === 'text-delta' ? first.text : null).toBe('旧脚本')
+  })
+
+  it('非安全上下文(无 crypto.randomUUID)时 episode 仍为 UUID v4 形状(I4)', async () => {
+    const real = globalThis.crypto
+    vi.stubGlobal('crypto', { getRandomValues: real.getRandomValues.bind(real) })
+    try {
+      const events = await collect(makeRuntime([{ kind: 'say', text: '你好' }]), {
+        message: '你好',
+      })
+      expect(episodeOf(events)).toMatch(UUID_V4)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('call 步骤:发出 tool-call 事件,且在 resume 前不产生后续事件', async () => {

@@ -26,8 +26,29 @@ import type {
 } from '../../shared/agent-runtime'
 import type { ToolDefinition, ToolExecutionResult } from '../../shared/tool-protocol'
 
-/** say 步骤的 text-delta 分片粒度(字符数):只影响流式观感,不影响拼接结果 */
+/** say 步骤的 text-delta 分片粒度(字符数,按 code point 计数):只影响流式观感,不影响拼接结果 */
 const TEXT_DELTA_CHUNK_SIZE = 8
+
+/**
+ * 生成 UUID v4 形状的 episode ID(I4)。
+ * `crypto.randomUUID` 只在安全上下文(HTTPS / localhost)提供,面板经局域网 HTTP
+ * 访问时会直接抛 TypeError,故降级到 getRandomValues,再降级到 Math.random 拼装。
+ */
+function createEpisodeId(): string {
+  const cryptoApi = globalThis.crypto as Crypto | undefined
+  if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID()
+  const bytes = new Uint8Array(16)
+  if (typeof cryptoApi?.getRandomValues === 'function') {
+    cryptoApi.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256)
+  }
+  // RFC 4122 v4:第 7 字节高 4 位固定 0100,第 9 字节高 2 位固定 10
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
 
 /** 等待回传的挂起点:resume 按 callId 配对后放行 */
 interface PendingResume {
@@ -104,15 +125,18 @@ class MockRuntimeImpl implements ScriptedRuntime {
     }
     this.sessions.add(session)
     try {
-      const episode = crypto.randomUUID()
+      const episode = createEpisodeId()
       yield { kind: 'episode-started', episode }
 
       for (const step of session.script) {
         if (step.kind === 'say') {
-          for (let start = 0; start < step.text.length; start += TEXT_DELTA_CHUNK_SIZE) {
+          // 按 code point 分片:不能按 UTF-16 code unit 切,否则 emoji 等增补平面字符
+          // 的 surrogate pair 会被拆进相邻两个分片(I3)
+          const codePoints = Array.from(step.text)
+          for (let start = 0; start < codePoints.length; start += TEXT_DELTA_CHUNK_SIZE) {
             yield {
               kind: 'text-delta',
-              text: step.text.slice(start, start + TEXT_DELTA_CHUNK_SIZE),
+              text: codePoints.slice(start, start + TEXT_DELTA_CHUNK_SIZE).join(''),
             }
           }
           yield { kind: 'text-done' }
