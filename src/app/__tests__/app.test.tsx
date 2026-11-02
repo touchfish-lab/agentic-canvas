@@ -115,6 +115,12 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(await screen.findByRole('button', { name: '返回对话' })).toBeTruthy()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
     expect(screen.getByText('元素 6')).toBeTruthy()
+
+    // 返回对话流:Agent 消息与结果卡片仍在, 不因切换视图丢状态
+    fireEvent.click(document.querySelector('.view-toggle') as HTMLElement)
+    expect(await screen.findByText('已创建 6 个元素')).toBeTruthy()
+    expect(screen.getByText('画一个三层架构图')).toBeTruthy()
+    expect(screen.getByText('Today')).toBeTruthy()
   })
 
   it('Mock 指令经真实 registry 创建元素, 面板显示成功记录(#27)', async () => {

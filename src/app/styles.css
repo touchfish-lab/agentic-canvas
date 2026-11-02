@@ -2428,3 +2428,7 @@ summary:focus-visible {
     transform: scale(0.7);
   }
 }
+
+.view-hidden {
+  display: none !important;
+}

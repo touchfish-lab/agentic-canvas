@@ -100,7 +100,12 @@ export function App() {
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const stageRef = useRef<HTMLDivElement>(null)
   const ambient = useAmbientPalette()
-  const canvasScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, started)
+  const canvasScale = useCanvasScale(
+    stageRef,
+    CANVAS_WIDTH,
+    CANVAS_HEIGHT,
+    started && view === 'canvas',
+  )
   const ambientStyle = {
     '--accent': ambient.accent,
     '--accent-2': ambient.accent2,
@@ -132,11 +137,13 @@ export function App() {
 
   const handleCreateText = () => {
     setStarted(true)
+    setView('canvas')
     commitCreate([buildTextElement(nextToolbarPoint(), '文本')])
   }
 
   const handleCreateShape = (kind: ShapeKind) => {
     setStarted(true)
+    setView('canvas')
     commitCreate([buildShapeElement(nextToolbarPoint(), kind)])
   }
 
@@ -164,8 +171,17 @@ export function App() {
     setStarted(true)
   }
 
-  /** 侧栏的“新建画布 / Agent / 执行历史”统一聚焦当前输入入口 */
+  /** 侧栏的“新建画布 / Agent / 执行历史”统一回到对话流并聚焦输入 */
   const focusAgent = () => {
+    if (view === 'canvas') {
+      setView('feed')
+      window.setTimeout(() => {
+        document
+          .querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')
+          ?.focus()
+      }, 0)
+      return
+    }
     document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')?.focus()
   }
 
@@ -247,22 +263,22 @@ export function App() {
             </div>
           </header>
 
-          {view === 'feed' ? (
-            <div className="feed-shell">
-              <div className="feed-main">
-                <header className="feed-heading">
-                  <div>
-                    <h2>Today</h2>
-                    <p>未命名画布 · Mock 模式</p>
-                  </div>
-                  <span>{elements.length} 个元素</span>
-                </header>
-                <AgentPanel
-                  deps={panelDeps}
-                  initialPrompt={initialPrompt}
-                  variant="feed"
-                  onPromptConsumed={() => setInitialPrompt(undefined)}
-                  canvasSlot={
+          <div className={`feed-shell${view === 'feed' ? '' : ' view-hidden'}`}>
+            <div className="feed-main">
+              <header className="feed-heading">
+                <div>
+                  <h2>Today</h2>
+                  <p>未命名画布 · Mock 模式</p>
+                </div>
+                <span>{elements.length} 个元素</span>
+              </header>
+              <AgentPanel
+                deps={panelDeps}
+                initialPrompt={initialPrompt}
+                variant="feed"
+                onPromptConsumed={() => setInitialPrompt(undefined)}
+                canvasSlot={
+                  view === 'feed' ? (
                     <div className="result-card">
                       <header className="result-header">
                         <div>
@@ -293,11 +309,13 @@ export function App() {
                         </span>
                       </footer>
                     </div>
-                  }
-                />
-              </div>
+                  ) : undefined
+                }
+              />
             </div>
-          ) : (
+          </div>
+
+          {view === 'canvas' && (
             <div className="workspace-body">
               <div className="canvas-stage" ref={stageRef}>
                 <div className="canvas-reveal">
@@ -355,12 +373,6 @@ export function App() {
                   <GridIcon size={14} />
                   {Math.round(canvasScale * 100)}%
                 </div>
-
-                <AgentPanel
-                  deps={panelDeps}
-                  initialPrompt={initialPrompt}
-                  onPromptConsumed={() => setInitialPrompt(undefined)}
-                />
               </div>
 
               <Inspector
