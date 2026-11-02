@@ -11,13 +11,13 @@
 
 | # | 决策 | 一句话内容 | 相关线 | 落形位置 | A | B | C |
 |---|------|-----------|--------|----------|---|---|---|
-| D8 | 数据模型与连线 | 三类元素;connector 以元素 ID 引用,端点随移动重算 | A,C,B | 待 A(2.1) | | | 👍 |
-| D9 | store 事务写入 | 只有 batch/事务形态;整体成败;origin/actorId/episode 必填 | A,B,C | `src/tools/registry.ts` ToolStorePort | | | 👍 |
-| D10 | ID 生成与引用 | 真实 ID 执行层分配;模型用 tempId 引用 | C,B | `src/tools/temp-id.ts` | | | 👍 |
-| D11 | 工具协议 provider 无关 | 中立 schema;翻译归 Runtime | C,B | `src/tools/protocol.ts` | | | 👍 |
-| D12 | 执行记录持久化 | A 提供分命名空间存储;B/C 持有各自记录结构 | A,B,C | 待 A | | | 👍 |
-| D13 | affectedIds 反查 | 执行结果携带 affectedIds;store 提供 highlight/focus | C,A,B | protocol.ts + registry.ts | | | 👍 |
-| D14 | 事务流格式 | 操作数组 + origin + actorId + episode + HLC;排序按 (HLC, actorId) | 全员 | `src/tools/transaction.ts` | | | 👍 |
+| D8 | 数据模型与连线 | 三类元素;connector 以元素 ID 引用,端点随移动重算 | A,C,B | `src/shared/element.ts`(PR #4) | | | 👍 |
+| D9 | store 事务写入 | 只有 batch/事务形态;整体成败;origin/actorId/episode 必填 | A,B,C | `src/shared/transaction.ts` 校验 + `src/canvas/store.ts`(PR #4);端口见 `src/shared/tool-protocol.ts` | | | 👍 |
+| D10 | ID 生成与引用 | 真实 ID 执行层分配;模型用 tempId 引用 | C,B | `src/tools/temp-id.ts`(PR #2) | | | 👍 |
+| D11 | 工具协议 provider 无关 | 中立 schema;翻译归 Runtime | C,B | `src/shared/tool-protocol.ts`(PR #10 上移) | | | 👍 |
+| D12 | 执行记录持久化 | A 提供分命名空间存储;B/C 持有各自记录结构 | A,B,C | `src/shared/persistence.ts`(PR #4) | | | 👍 |
+| D13 | affectedIds 反查 | 执行结果携带 affectedIds;store 提供 highlight/focus | C,A,B | `src/shared/tool-protocol.ts` + `src/canvas/store.ts`(PR #4/#10/#12) | | | 👍 |
+| D14 | 事务流格式 | 操作数组 + origin + actorId + episode + HLC;排序按 (HLC, actorId) | 全员 | `src/shared/transaction.ts`(PR #4,含标准 Kulkarni HLC) | | | 👍 |
 | D15 | 冲突策略 | 元素级 LWW + 事务原子应用;不用 CRDT | A,C | — | | | 👍 |
 | D16 | 撤销语义 | 逆向 patch;粒度 episode;撤销即广播事务 | C,A,B | — | | | 👍 |
 | D17 | 服务器职责 | 纯中继 + 房间 + 在线列表;校验只在发起端 | A,C | — | | | 👍 |
@@ -83,7 +83,7 @@ interface ConnectorElement extends BaseElement {
 
 ### 议题 4 · 流程杂项
 
-1. **分支保护(任务 1.5,卡在权限)**:owner 二选一——网页配置(要求 PR + 1 approve + required check `lint + typecheck + test + build`),或给 C admin 由脚本配置。若私有仓库分支保护灰掉(Team 计划限制),决定:升计划 / 转 public / CI+自觉软约束
+1. **分支保护(任务 1.5)**:已定案,不配置。核实结论:组织 `touchfish-lab` 为 GitHub Free 计划,该计划对私有仓库不提供分支保护功能,条目从 `m0-foundation` 任务清单移除;所有者决定组织套餐、仓库可见性与仓库归属均维持现状。决策记录与后续触发条件见 [issue #15](https://github.com/touchfish-lab/agentic-canvas/issues/15)。由此合并门禁中的「至少一人 approve」由评审纪律与 PR 记录承载,CI 状态检查也不阻断合并,合并前需人工确认。
 2. **看板建档**:GitHub Projects 建 M0 看板,11 项决策与议题各建 issue,谁领谁关
 3. **M1 变更范围**(任务 6.3):确认后由任一成员发起 `/opsx:propose`(M1 最小垂直切片:Mock Agent + 首工具端到端)
 
@@ -106,5 +106,5 @@ interface ConnectorElement extends BaseElement {
 - [ ] B:任务 4.1~4.3 接口文件 PR(同上)
 - [ ] A:任务 5.x headless store 骨架 PR
 - [ ] 三人:M1 change proposal(6.3)
-- [ ] owner:分支保护配置(1.5)
+- [x] owner:分支保护(1.5)——决定不配置,组织套餐、仓库可见性与归属维持现状,记录见 [issue #15](https://github.com/touchfish-lab/agentic-canvas/issues/15)
 - [ ] 议题 1~3 定案回写 design.md 与 TEAM_PLAN

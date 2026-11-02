@@ -1,0 +1,97 @@
+/**
+ * 用户创建入口的事务构造(任务 6.3, M1-F)
+ *
+ * 规范依据: openspec/changes/m1-vertical-slice/specs/canvas-rendering/spec.md(用户创建元素入口)
+ * 职责归属: 成员 A (画布引擎与协同通道)
+ *
+ * 约束: 用户手动新增与 Agent 的 create_elements 各自独立,
+ * 但都走 store.applyTransaction 唯一写入路径, origin 固定为 'user'。
+ */
+
+import type {
+  CanvasElement,
+  Point,
+  ShapeElement,
+  ShapeKind,
+  TextElement,
+} from '../../shared/element'
+import {
+  type AttributedTransaction,
+  type HlcTimestamp,
+  createHlc,
+  nextHlcLocal,
+} from '../../shared/transaction'
+
+/** 单机模式下的本地用户 actorId(协同接入后换为会话用户 ID) */
+export const LOCAL_USER_ACTOR_ID = 'user-local'
+
+/** 用户默认文本元素尺寸 */
+export const DEFAULT_TEXT_SIZE = { width: 200, height: 60 }
+
+/** 用户默认图形元素尺寸 */
+export const DEFAULT_SHAPE_SIZE = { width: 140, height: 80 }
+
+/**
+ * 本地 HLC 时钟: 同一毫秒内的多次事务以 counter 递增,
+ * 保证用户连续创建的事务在 LWW 全序下严格递增
+ */
+export class LocalHlcClock {
+  private last: HlcTimestamp = createHlc(0, 0)
+
+  next(): HlcTimestamp {
+    this.last = nextHlcLocal(this.last)
+    return this.last
+  }
+}
+
+/** 模块级共享时钟: 同一页面会话内用户事务全序递增 */
+export const localUserHlcClock = new LocalHlcClock()
+
+function generateId(): string {
+  return crypto.randomUUID()
+}
+
+/** 构造文本元素(默认字号与颜色由渲染层主题承担) */
+export function buildTextElement(position: Point, text: string): TextElement {
+  return {
+    id: `el-${generateId()}`,
+    type: 'text',
+    position,
+    size: { ...DEFAULT_TEXT_SIZE },
+    text,
+    style: {},
+  }
+}
+
+/** 构造图形元素 */
+export function buildShapeElement(position: Point, shapeKind: ShapeKind, text = ''): ShapeElement {
+  return {
+    id: `el-${generateId()}`,
+    type: 'shape',
+    shapeKind,
+    position,
+    size: { ...DEFAULT_SHAPE_SIZE },
+    text,
+    style: {},
+  }
+}
+
+/**
+ * 构造一条用户创建事务(一次入口操作 = 一条原子事务 = 一个 episode)
+ *
+ * @param elements 本次创建的元素批次
+ * @param episode 关联的 episode ID, 缺省每次操作独立生成
+ */
+export function buildUserCreateTransaction(
+  elements: readonly CanvasElement[],
+  episode: string = `ep-user-${generateId()}`,
+): AttributedTransaction {
+  return {
+    id: `txn-${generateId()}`,
+    origin: 'user',
+    actorId: LOCAL_USER_ACTOR_ID,
+    episode,
+    hlc: localUserHlcClock.next(),
+    operations: elements.map((element) => ({ kind: 'create' as const, element })),
+  }
+}
