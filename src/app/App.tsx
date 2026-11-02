@@ -1,5 +1,6 @@
 // src/app —— 组装层:页面布局、Store 与持久化装配(M1 任务 5.3/6.3 联动)。
-// M1 装配内容:画布 store + 刷新恢复/自动保存 + 工具栏与双击创建 + SVG 渲染。
+// M1 装配内容:画布 store + 刷新恢复/自动保存 + 工具栏与双击创建 + SVG 渲染;
+// Agent 对话面板(B 线 Mock)经 assembly.ts 装配后挂载,并与画布共享同一 store。
 
 import { useEffect, useState } from 'react'
 import { createCanvasStore } from '../canvas/store'
@@ -8,6 +9,8 @@ import { CanvasView } from '../canvas/renderer/CanvasView'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { Toolbar } from '../canvas/interactions/Toolbar'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
+import { AgentPanel } from '../agent/panel'
+import { createAppAssembly as createPanelAssembly } from './assembly'
 import {
   buildShapeElement,
   buildTextElement,
@@ -21,18 +24,20 @@ interface AppAssembly {
   readonly store: CanvasStore
   readonly storage: LocalStorageNamespaceAdapter
   readonly restoreWarning: string | undefined
+  readonly panelDeps: ReturnType<typeof createPanelAssembly>['panelDeps']
 }
 
-/** 创建 store 并在首次渲染前完成启动恢复(任务 5.3) */
+/** 创建 store 并在首次渲染前完成启动恢复(任务 5.3);面板装配复用同一 store */
 function createAppAssembly(): AppAssembly {
   const storage = new LocalStorageNamespaceAdapter()
   const store = createCanvasStore()
   const { warning } = restoreCanvasFromStorage(store, storage)
-  return { store, storage, restoreWarning: warning }
+  const { panelDeps } = createPanelAssembly(store)
+  return { store, storage, restoreWarning: warning, panelDeps }
 }
 
 export function App() {
-  const [{ store, storage, restoreWarning }] = useState(createAppAssembly)
+  const [{ store, storage, restoreWarning, panelDeps }] = useState(createAppAssembly)
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
 
   // 挂接自动保存(刷新恢复链路的写入侧)
@@ -111,6 +116,10 @@ export function App() {
         <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 8 }}>
           双击画布空白处输入文本创建元素;工具栏可新增文本与图形;刷新页面自动恢复画布。
         </p>
+        <section aria-label="Agent 对话面板" style={{ marginTop: '1.5rem' }}>
+          <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>Agent 对话(M1 Mock)</h2>
+          <AgentPanel deps={panelDeps} />
+        </section>
       </main>
     </div>
   )

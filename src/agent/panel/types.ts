@@ -1,0 +1,56 @@
+/**
+ * 对话面板装配依赖与视图类型(M1 任务 3.4、4.1~4.3)。
+ *
+ * 面板对 Runtime 实现与画布 store 均无感知(规格 agent-panel「Mock 模式装配」:
+ * 组装层切换 Runtime 实现时面板代码零改动):
+ * - runtime:只依赖 shared 的 AgentRuntime 接口;
+ * - executeTool:工具执行桥接。面板收到 tool-call 事件后经它执行并拿到
+ *   ToolExecutionResult,再经 runtime.resume 回传;组装层负责把
+ *   ToolRegistryFacade(PR #12 合并后接 createToolRegistry)与画布 store 装配进去;
+ * - onHighlight:引用定位回调。点击执行记录的 affectedIds chip 时触发,
+ *   由组装层接 store 的 highlight/focus 瞬态(D13),面板不直接依赖 CanvasStore 类型。
+ */
+
+import type { AgentRuntime } from '../../shared/agent-runtime'
+import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+
+/** 对话面板的装配依赖(组装层注入,面板自身零实现知识)。 */
+export interface AgentPanelDeps {
+  readonly runtime: AgentRuntime
+  /**
+   * 执行一次工具调用。episode 由面板从 tool-call 事件透传
+   * (D14:episode 由 Runtime 生成,执行层只引用不生成)。
+   */
+  readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
+  /** 元素引用定位:ids 为被点击引用指向的元素 ID。 */
+  readonly onHighlight: (ids: readonly string[]) => void
+}
+
+/** 消息流条目(视图模型):用户指令 / Agent 流式文本 / Runtime 错误。 */
+export type ChatEntry =
+  | { readonly kind: 'user'; readonly id: string; readonly text: string }
+  | {
+      readonly kind: 'agent-text'
+      readonly id: string
+      readonly text: string
+      /** text-done 是否已定型(未定型时渲染流式光标) */
+      readonly done: boolean
+    }
+  | {
+      readonly kind: 'error'
+      readonly id: string
+      readonly message: string
+      readonly retryable: boolean
+    }
+
+/** 执行记录条目(视图模型,渲染时按 episode 分组)。 */
+export interface ExecutionRecordEntry {
+  readonly callId: string
+  readonly toolName: string
+  readonly episode: string
+  /** 入参摘要(JSON 截断展示) */
+  readonly inputSummary: string
+  readonly status: 'running' | 'success' | 'failure'
+  /** 执行结果(status 离开 running 后填充) */
+  readonly result?: ToolExecutionResult
+}
