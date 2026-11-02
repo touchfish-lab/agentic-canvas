@@ -6,7 +6,7 @@
  * - runtime:只依赖 shared 的 AgentRuntime 接口;
  * - executeTool:工具执行桥接。面板收到 tool-call 事件后经它执行并拿到
  *   ToolExecutionResult,再经 runtime.resume 回传;组装层负责把
- *   ToolRegistryFacade(PR #12 合并后接 createToolRegistry)与画布 store 装配进去;
+ *   createBuiltinToolRegistry 与画布 store 装配进去;
  * - onHighlight:引用定位回调。点击执行记录的 affectedIds chip 时触发,
  *   由组装层接 store 的 highlight/focus 瞬态(D13),面板不直接依赖 CanvasStore 类型。
  */

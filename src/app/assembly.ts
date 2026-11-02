@@ -1,87 +1,140 @@
 /**
- * 组装层装配(M1 任务 3.4):集中「Runtime + 工具执行桥接 + 画布瞬态联动」的接线,
- * App.tsx 保持薄壳只负责挂载(规格 agent-panel「Mock 模式装配」:面板对实现无感知)。
+ * 组装层装配(M1 任务 3.4 / issue #27):集中「Runtime + 工具注册表 + 画布 store」的接线。
  *
  * 当前装配形态(M1 Mock 模式):
  * - Runtime:createMockRuntimeProvider + 演示脚本装载(离线、脚本化回放);
- * - 工具执行桥接:【占位】C 线 createToolRegistry 尚在 PR #12 未合并,此处返回
- *   unknown_tool 失败结果以保证「tool-call → 执行 → resume → 继续」链路完整可演示;
+ * - 工具执行:直接使用 C 的 createBuiltinToolRegistry(),不再有 unknown_tool 占位;
+ * - store 适配:把 A 的 CanvasStore 适配为 C 的 ToolStorePort,并把预期内的
+ *   store 拒绝包装为 ToolExecutionAbort,让模型看到 execution_failed 而非 internal_error;
+ * - tempId:按 episode 缓存 TempIdMapper,同一用户指令的多次工具调用共享映射;
  * - 引用定位:onHighlight → 画布 store 的 highlight/focus 瞬态(D13)。
  */
 
-import { createCanvasStore } from '../canvas/store'
+import { CanvasStoreError } from '../canvas/errors'
 import type { AgentPanelDeps } from '../agent/panel'
 import { createMockRuntimeProvider } from '../agent/runtime'
+import { createBuiltinToolRegistry } from '../tools/builtin'
+import { ToolExecutionAbort, type ToolStorePort } from '../tools/registry'
+import { createTempIdScope, type TempIdMapper } from '../tools/temp-id'
 import type { CanvasStore } from '../shared/store'
-import type { MockScript, ScriptedRuntime, ToolRegistryFacade } from '../shared/agent-runtime'
+import type { MockScript, ScriptedRuntime } from '../shared/agent-runtime'
+
+/** Agent 在事务归因中的固定 actorId(M1 只有内置 Mock 一个 Agent 身份)。 */
+const AGENT_ACTOR_ID = 'agent-main'
+
+/** episode 级 tempId 作用域上限:防止长时间会话无限增长(面板同一时刻只跑一轮)。 */
+const MAX_TEMP_ID_SCOPES = 100
 
 /**
  * 演示脚本:Mock 模式下 dev 面板的脚本化回复(离线、可重复)。
- * 含一次工具调用,便于直观看到「流式回复 → 执行记录 → 继续回复」的完整循环;
- * 执行结果当前为占位桥接的失败提示(见 executeTool),注册表装配后即为真实执行。
+ * 一次 create_elements 批量创建文本、图形和连线,直接打穿
+ * 「tool-call → registry.execute → CanvasStore → 画布渲染 → 面板记录」整条链路。
  */
 const DEMO_SCRIPT: MockScript = [
   {
     kind: 'say',
-    text: '你好,我是 Mock Agent。M1 阶段我按脚本回放:下面这次工具调用会走完整执行循环,结果见「工具执行」记录。',
+    text: '你好,我是 Mock Agent。这次会通过真实工具链路创建文本、图形和连线,请看画布与「工具执行」记录。',
   },
   {
     kind: 'call',
     call: {
       callId: 'demo-call-1',
       toolName: 'create_elements',
-      input: { elements: [{ tempId: 'tmp-demo-1', kind: 'text', text: '演示元素' }] },
+      input: {
+        elements: [
+          {
+            kind: 'text',
+            tempId: 'tmp-demo-1',
+            position: { x: 80, y: 80 },
+            size: { width: 200, height: 48 },
+            text: 'Mock 指令创建',
+          },
+          {
+            kind: 'shape',
+            shapeKind: 'rectangle',
+            tempId: 'tmp-demo-2',
+            position: { x: 80, y: 180 },
+            size: { width: 200, height: 80 },
+            text: '真实工具链路',
+            style: { fill: '#e0e7ff' },
+          },
+          {
+            kind: 'connector',
+            tempId: 'tmp-demo-3',
+            fromTempId: 'tmp-demo-1',
+            toTempId: 'tmp-demo-2',
+          },
+        ],
+      },
     },
   },
-  { kind: 'say', text: '工具调用已回传执行结果。画布渲染与真实工具执行随 M1 后续 PR 装配。' },
+  {
+    kind: 'say',
+    text: '已通过 C 的 registry 创建 3 个元素;执行记录里的元素 chip 可点击定位到画布。',
+  },
 ]
 
 /**
- * Mock Runtime 的依赖门面:Mock 只经 registry.list() 提供 tools() 数据,
- * 真实执行路径由 executeTool 桥接(见下),不经此门面。
- * PR #12 合并后:由 createToolRegistry 的实例同时供给两者。
- */
-const registryFacade: ToolRegistryFacade = {
-  list: () => [],
-  execute: async () => {
-    throw new Error('组装层占位门面不应被直接调用')
-  },
-  dryRun: async () => {
-    throw new Error('组装层占位门面不应被直接调用')
-  },
-}
-
-/**
- * 组装 M1 Mock 模式的面板依赖(装配细节见文件头注释)。
+ * 组装 M1 Mock 模式的面板依赖。
  *
- * @param store 画布 store(注入复用, 与 App 的画布同一实例;缺省自建,
- *              供面板独立测试/装配场景)。引用定位瞬态 highlight/focus 落在同一
- *              store 上, 渲染层才能看到面板触发的定位效果。
+ * @param store 画布 store(必须与 App 的 CanvasView 使用同一实例)。
+ *              引用定位与工具写入都落在这个 store 上,否则画布看不到任何变化。
  */
-export function createAppAssembly(store: CanvasStore = createCanvasStore()): {
+export function createAppAssembly(store: CanvasStore): {
   readonly panelDeps: AgentPanelDeps
 } {
+  const registry = createBuiltinToolRegistry()
   const runtime = createMockRuntimeProvider().createRuntime({
     config: {},
-    registry: registryFacade,
+    registry,
   }) as ScriptedRuntime
   runtime.load(DEMO_SCRIPT)
 
   /**
-   * 工具执行桥接。【占位】PR #12 合并后接 createToolRegistry:
-   *   const registry = createToolRegistry({ store, ... })
-   *   executeTool = (call, episode) => registry.execute(call, {
-   *     actorId, episode, store, tempIds: episode 级 TempIdMapper,
-   *   })
-   * 当前返回 unknown_tool 失败结果:真实、可回传(面板记录失败信息),流不悬挂。
+   * A 的 CanvasStore → C 的 ToolStorePort。
+   * applyTransaction 返回 { transactionId, affectedIds },与 ToolStorePort 对齐;
+   * 预期内的 CanvasStoreError 转成 ToolExecutionAbort,registry 会映射为 execution_failed。
    */
-  const executeTool: AgentPanelDeps['executeTool'] = async (call) => ({
-    ok: false,
-    toolName: call.toolName,
-    callId: call.callId,
-    code: 'unknown_tool',
-    message: `工具「${call.toolName}」未执行:工具注册表尚未装配(C 线 PR #12 合并后接 createToolRegistry)`,
-  })
+  const storePort: ToolStorePort = {
+    apply: (transaction) => {
+      try {
+        return store.applyTransaction(transaction)
+      } catch (error) {
+        if (error instanceof CanvasStoreError) {
+          throw new ToolExecutionAbort(error.message)
+        }
+        throw error
+      }
+    },
+    getDocument: () => store.getDocument(),
+  }
+
+  /** episode → tempId 映射:同一指令内的多次 tool-call 共享,不同指令互不影响。 */
+  const tempIdScopes = new Map<string, TempIdMapper>()
+  const tempIdsFor = (episode: string): TempIdMapper => {
+    const existing = tempIdScopes.get(episode)
+    if (existing !== undefined) {
+      return existing
+    }
+    const scope = createTempIdScope(() => crypto.randomUUID())
+    tempIdScopes.set(episode, scope)
+    if (tempIdScopes.size > MAX_TEMP_ID_SCOPES) {
+      const oldestEpisode = tempIdScopes.keys().next().value
+      if (oldestEpisode !== undefined) {
+        tempIdScopes.delete(oldestEpisode)
+      }
+    }
+    return scope
+  }
+
+  /** 面板只依赖这个回调:执行一次工具调用,并把结果交回面板 resume。 */
+  const executeTool: AgentPanelDeps['executeTool'] = (call, episode) =>
+    registry.execute(call, {
+      actorId: AGENT_ACTOR_ID,
+      episode,
+      store: storePort,
+      tempIds: tempIdsFor(episode),
+    })
 
   // 引用定位 → 画布 highlight/focus 瞬态(D13:不入持久化,渲染层消费)
   const onHighlight: AgentPanelDeps['onHighlight'] = (ids) => {
