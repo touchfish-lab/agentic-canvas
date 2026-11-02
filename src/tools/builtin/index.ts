@@ -1,0 +1,22 @@
+/**
+ * 内置工具接入(M1 任务 2.x)。
+ *
+ * 只暴露注册入口(createBuiltinToolRegistry / registerBuiltinTools),
+ * 不导出具体 handler——registry 是唯一执行入口(spec「幂等校验路径:不存在绕过校验的入口」),
+ * 调用方(组装层/Runtime)只能经 registry.execute / registry.dryRun 触达工具。
+ */
+
+import { createToolRegistry, type BuiltinToolRegistry } from '../registry'
+import { createElementsHandler, createElementsTool } from './create-elements'
+
+/** 向已有注册表注册全部内置工具。 */
+export function registerBuiltinTools(registry: BuiltinToolRegistry): void {
+  registry.register(createElementsTool, createElementsHandler)
+}
+
+/** 创建已注册全部内置工具的注册表(组装层默认装配入口)。 */
+export function createBuiltinToolRegistry(): BuiltinToolRegistry {
+  const registry = createToolRegistry()
+  registerBuiltinTools(registry)
+  return registry
+}

@@ -4,18 +4,18 @@
 
 ## 1. Tool Registry 实现(负责人:C)
 
-- [ ] 1.1 (C) 实现 `createToolRegistry`:register(重名拒绝)、unregister、has、list、execute、dryRun;校验全部发生在 execute/dryRun 内部,无旁路入口
-- [ ] 1.2 (C) 引入 ajv 做 inputSchema 结构校验(收敛会确认;否决则执行备选:手写子集校验器),校验失败映射 `invalid_params` + JSON Pointer
-- [ ] 1.3 (C) 实现语义校验器:tempId 前缀与批内可解析性、连线引用存在性、文本非空、坐标有限、重复 ID 拒绝
-- [ ] 1.4 (C) vitest 覆盖:重名注册拒绝、unknown_tool、四类非法入参(空文本/非法坐标/重复 ID/悬挂引用)、dry-run 不落库、成功路径 affectedIds 与事务归因
-- [ ] 1.5 (C) 提供内存版 store 适配(实现 ToolStorePort),供 C 线自测与联调前开发
+- [x] 1.1 (C) 实现 `createToolRegistry`:register(重名拒绝)、unregister、has、list、execute、dryRun;校验全部发生在 execute/dryRun 内部,无旁路入口
+- [x] 1.2 (C) 引入 ajv 做 inputSchema 结构校验(收敛会确认;否决则执行备选:手写子集校验器),校验失败映射 `invalid_params` + JSON Pointer
+- [x] 1.3 (C) 实现语义校验器:tempId 前缀与批内可解析性、连线引用存在性、文本非空、坐标有限、重复 ID 拒绝
+- [x] 1.4 (C) vitest 覆盖:重名注册拒绝、unknown_tool、四类非法入参(空文本/非法坐标/重复 ID/悬挂引用)、dry-run 不落库、成功路径 affectedIds 与事务归因
+- [x] 1.5 (C) 提供内存版 store 适配(实现 ToolStorePort),供 C 线自测与联调前开发
 
 ## 2. 内置工具 create_elements(负责人:C)
 
-- [ ] 2.1 (C) 实现 `create_elements`:入参 schema(批量 elements,每项含 kind/text/position/size/style/tempId)、按 M1-C 流程执行、单条归因事务写入
-- [ ] 2.2 (C) tempId 全链路:执行时分配真实 ID、批内绑定与解析(连线引用同批 tempId 可解析)、`affectedIds` 返回真实 ID
-- [ ] 2.3 (C) dry-run 产出 PlannedChanges(creates 清单含预分配 ID),与 execute 共享校验路径
-- [ ] 2.4 (C) vitest:批量创建文本+图形+连线(tempId 引用)端到端断言 store 状态;失败用例画布状态不变
+- [x] 2.1 (C) 实现 `create_elements`:入参 schema(批量 elements,每项含 kind/tempId 必填;text/shape 另必填 text/position/size,connector 另必填 fromTempId/toTempId、不收坐标——端点由几何派生,审查 2.4)、按 M1-C 流程执行、单条归因事务写入
+- [x] 2.2 (C) tempId 全链路:执行时分配真实 ID、批内绑定与解析(连线引用同批 tempId 可解析)、`affectedIds` 返回真实 ID
+- [x] 2.3 (C) dry-run 产出 PlannedChanges(creates 清单含预分配 ID),与 execute 共享校验路径
+- [x] 2.4 (C) vitest:批量创建文本+图形+连线(tempId 引用)端到端断言 store 状态;失败用例画布状态不变
 
 ## 3. Agent Runtime 接口与 Mock 实现(负责人:B)
 
