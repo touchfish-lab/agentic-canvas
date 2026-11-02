@@ -1,10 +1,14 @@
 # CI 合并门禁(project-scaffold 规格):
-# 每个 PR 执行 lint 与 vitest,未通过不得合并;main 分支保护(任务 1.5)在仓库设置中配置。
+# 每个 PR 执行 lint 与 vitest,未通过不得合并;main 分支保护在组织当前套餐下不可配置(见 issue #15),评审要求由 PR 记录承载。
 name: CI
 
 on:
   pull_request:
     branches: [main]
+    # edited: PR 改基/标题/正文变更也触发 CI。
+    # 背景: 堆叠 PR 改基到 main 时默认类型不含 edited, CI 不会自动运行(审查整改 5.1);
+    # 且本 PR 分支上的 workflow 定义同样生效于自身事件, 堆叠 PR 携带本修复后改基即可自动触发。
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 

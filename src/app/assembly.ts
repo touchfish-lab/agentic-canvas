@@ -12,6 +12,7 @@
 import { createCanvasStore } from '../canvas/store'
 import type { AgentPanelDeps } from '../agent/panel'
 import { createMockRuntimeProvider } from '../agent/runtime'
+import type { CanvasStore } from '../shared/store'
 import type { MockScript, ScriptedRuntime, ToolRegistryFacade } from '../shared/agent-runtime'
 
 /**
@@ -50,11 +51,16 @@ const registryFacade: ToolRegistryFacade = {
   },
 }
 
-/** 组装 M1 Mock 模式的面板依赖(装配细节见文件头注释)。 */
-export function createAppAssembly(): { readonly panelDeps: AgentPanelDeps } {
-  // 画布 store(A 线):面板引用定位驱动的瞬态落在 store,渲染层(M1 后续 PR)消费
-  const store = createCanvasStore()
-
+/**
+ * 组装 M1 Mock 模式的面板依赖(装配细节见文件头注释)。
+ *
+ * @param store 画布 store(注入复用, 与 App 的画布同一实例;缺省自建,
+ *              供面板独立测试/装配场景)。引用定位瞬态 highlight/focus 落在同一
+ *              store 上, 渲染层才能看到面板触发的定位效果。
+ */
+export function createAppAssembly(store: CanvasStore = createCanvasStore()): {
+  readonly panelDeps: AgentPanelDeps
+} {
   const runtime = createMockRuntimeProvider().createRuntime({
     config: {},
     registry: registryFacade,
@@ -85,6 +91,3 @@ export function createAppAssembly(): { readonly panelDeps: AgentPanelDeps } {
 
   return { panelDeps: { runtime, executeTool, onHighlight } }
 }
-
-/** 应用装配单例:App 挂载即取用,组件树内零装配逻辑。 */
-export const appAssembly = createAppAssembly()

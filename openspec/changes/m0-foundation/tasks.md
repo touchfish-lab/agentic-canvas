@@ -6,7 +6,8 @@
 - [x] 1.2 (C) 统一 tsconfig(含 server 独立 `tsconfig.server.json`,D5 单包形态)、ESLint、Prettier 配置,lint 以零错误为通过标准
 - [x] 1.3 (C) 建立模块目录:`src/shared/`、`src/canvas/`、`src/agent/`、`src/tools/`、`src/server/`、`src/app/`
 - [x] 1.4 (C) 配置 GitHub Actions:PR 上执行 lint 与 vitest,未通过不得合并
-- [ ] 1.5 (C) main 分支保护:要求 PR 与至少一人 approve
+
+分支保护条目已从本清单移除:组织 `touchfish-lab` 为 GitHub Free 计划,该计划对私有仓库不提供分支保护功能,条目在当前条件下无法完成。现状核实与三条候选路线见 [issue #15](https://github.com/touchfish-lab/agentic-canvas/issues/15)。
 
 ## 2. 公共类型与归因事务格式(负责人:A,C、B 评审)
 
