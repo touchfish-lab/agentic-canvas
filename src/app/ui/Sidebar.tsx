@@ -71,6 +71,12 @@ export interface SidebarProps {
   /** 回到对话流并定位执行记录 */
   readonly onShowHistory: () => void
   readonly activeView: 'feed' | 'canvas' | null
+  readonly canvases: readonly {
+    readonly id: string
+    readonly title: string
+    readonly active: boolean
+  }[]
+  readonly onSwitchCanvas: (id: string) => void
 }
 
 export function Sidebar({
@@ -81,6 +87,8 @@ export function Sidebar({
   onShowCanvas,
   onShowHistory,
   activeView,
+  canvases,
+  onSwitchCanvas,
 }: SidebarProps) {
   return (
     <aside className="sidebar" aria-label="工作区导航">
@@ -159,20 +167,21 @@ export function Sidebar({
       <div className="sidebar-section sidebar-recent">
         <div className="sidebar-label">最近画布</div>
         <div className="recent-list">
-          <div className="recent-item active">
-            <span className="recent-icon">
-              <FolderIcon size={14} />
-            </span>
-            <span className="recent-name">未命名画布</span>
-            <span className="recent-meta">当前</span>
-          </div>
-          <div className="recent-item muted">
-            <span className="recent-icon">
-              <FolderIcon size={14} />
-            </span>
-            <span className="recent-name">示例：登录流程</span>
-            <span className="recent-meta">示例</span>
-          </div>
+          {canvases.map((canvas) => (
+            <button
+              key={canvas.id}
+              type="button"
+              className={`recent-item${canvas.active ? ' active' : ''}`}
+              aria-current={canvas.active ? 'page' : undefined}
+              onClick={() => onSwitchCanvas(canvas.id)}
+            >
+              <span className="recent-icon">
+                <FolderIcon size={14} />
+              </span>
+              <span className="recent-name">{canvas.title}</span>
+              <span className="recent-meta">{canvas.active ? '当前' : '切换'}</span>
+            </button>
+          ))}
         </div>
       </div>
 

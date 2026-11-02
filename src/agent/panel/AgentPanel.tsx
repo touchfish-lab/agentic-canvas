@@ -146,6 +146,9 @@ export interface AgentPanelProps {
   readonly canvasSlot?: ReactNode
   /** 首条 prompt 已被消费:避免切换视图/重挂载时重复执行 */
   readonly onPromptConsumed?: () => void
+  /** 从编辑器底部 composer 提交的指令:由面板消费一次 */
+  readonly externalPrompt?: { readonly id: number; readonly text: string } | null
+  readonly onExternalPromptConsumed?: () => void
 }
 
 export function AgentPanel({
@@ -154,6 +157,8 @@ export function AgentPanel({
   variant = 'dock',
   canvasSlot,
   onPromptConsumed,
+  externalPrompt,
+  onExternalPromptConsumed,
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
   const [initialThread] = useState(loadPersistedThread)
@@ -322,6 +327,17 @@ export function AgentPanel({
     void sendInstruction(initialPrompt)
     onPromptConsumed?.()
   }, [initialPrompt, sendInstruction, onPromptConsumed])
+
+  // 编辑器底部 composer 的指令:面板已在 feed 中挂载,直接复用同一套对话状态
+  useEffect(() => {
+    if (!externalPrompt) return
+    // 放到下一拍,避免在 effect 同步 setState 触发级联渲染
+    const timer = window.setTimeout(() => {
+      void sendInstruction(externalPrompt.text)
+      onExternalPromptConsumed?.()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [externalPrompt, sendInstruction, onExternalPromptConsumed])
 
   const isEmpty = entries.length === 0 && records.length === 0
 

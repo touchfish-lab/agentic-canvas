@@ -110,7 +110,7 @@ export function Inspector({ elements, highlightedIds, onSelect }: InspectorProps
 
         <section className="inspector-section inspector-tip">
           <div className="inspector-label">提示</div>
-          <p>点击元素可在画布中高亮；让 Agent 修改请返回对话，执行记录会出现在对话流。</p>
+          <p>点击元素可在画布中高亮；在下方输入指令，执行记录会出现在对话流。</p>
         </section>
       </div>
     </aside>
