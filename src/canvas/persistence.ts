@@ -43,12 +43,11 @@ export function restoreCanvasFromStorage(
   storage: NamespaceStorageService,
   key: string = DEFAULT_DOCUMENT_STORAGE_KEY,
 ): RestoreResult {
-  const raw = storage.getItem<string>('canvas', key)
-  if (raw === null) {
+  const { document, found, warning } = loadDocumentFromStorage(storage, key)
+  if (!found) {
     return { restored: false }
   }
 
-  const { document, warning } = loadDocumentFromStorage(storage, key)
   // store.reset 现已强制结构不变量校验 (审查整改 3.1), 结构非法数据在此兜底而非向上抛出
   try {
     store.reset(document)
