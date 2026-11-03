@@ -28,7 +28,7 @@ import {
   SparklesIcon,
 } from './icons'
 
-import { AGENT_THREAD_STORAGE_KEY } from './storage'
+import { DEFAULT_CANVAS_ID, threadStorageKey } from './storage'
 
 const THREAD_ENTRY_LIMIT = 200
 
@@ -71,9 +71,9 @@ function isExecutionRecord(value: unknown): value is ExecutionRecordEntry {
   )
 }
 
-function loadPersistedThread(): PersistedThread | null {
+function loadPersistedThread(canvasId: string): PersistedThread | null {
   try {
-    const raw = window.localStorage.getItem(AGENT_THREAD_STORAGE_KEY)
+    const raw = window.localStorage.getItem(threadStorageKey(canvasId))
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<PersistedThread>
     if (
@@ -136,6 +136,8 @@ export interface AgentPanelProps {
   /** 从编辑器底部 composer 提交的指令:由面板消费一次 */
   readonly externalPrompt?: { readonly id: number; readonly text: string } | null
   readonly onExternalPromptConsumed?: () => void
+  /** per-canvas 对话命名空间;缺省为 M1 的 default 键 */
+  readonly canvasId?: string
 }
 
 export function AgentPanel({
@@ -146,10 +148,11 @@ export function AgentPanel({
   onPromptConsumed,
   externalPrompt,
   onExternalPromptConsumed,
+  canvasId = DEFAULT_CANVAS_ID,
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
-  const [initialThread] = useState(loadPersistedThread)
-  const { entries, records, episodes, busy, send } = useAgentHarness(deps, initialThread)
+  const [initialThread] = useState(() => loadPersistedThread(canvasId))
+  const { entries, records, episodes, busy, send } = useAgentHarness(deps, initialThread, canvasId)
   const [input, setInput] = useState('')
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
@@ -166,13 +169,13 @@ export function AgentPanel({
     if (busy) return
     try {
       window.localStorage.setItem(
-        AGENT_THREAD_STORAGE_KEY,
+        threadStorageKey(canvasId),
         JSON.stringify({ entries, records, episodes }),
       )
     } catch {
       // 本地存储写失败不影响对话
     }
-  }, [entries, records, episodes, busy])
+  }, [entries, records, episodes, busy, canvasId])
 
   const handleSubmit = () => {
     const text = input.trim()

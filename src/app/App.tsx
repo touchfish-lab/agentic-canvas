@@ -8,7 +8,6 @@ import { CanvasView } from '../canvas/renderer/CanvasView'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import { AgentPanel } from '../agent/panel'
-import { AGENT_THREAD_STORAGE_KEY } from '../agent/panel/storage'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import {
   buildShapeElement,
@@ -242,7 +241,6 @@ export function App() {
       ],
       activeId: session.id,
     }))
-    window.localStorage.removeItem(AGENT_THREAD_STORAGE_KEY)
     store.reset(session.document)
     setConversationKey((key) => key + 1)
     setInitialPrompt(undefined)
@@ -272,7 +270,6 @@ export function App() {
     if (id === activeId) return
     const target = sessions.find((session) => session.id === id)
     if (!target) return
-    window.localStorage.removeItem(AGENT_THREAD_STORAGE_KEY)
     setConversationKey((key) => key + 1)
     setCanvasPrompt(null)
     const currentDocument = store.getDocument()

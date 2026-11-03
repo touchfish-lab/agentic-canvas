@@ -7,6 +7,7 @@
 
 import { useCallback, useRef, useState } from 'react'
 import { AgentHarness } from '../harness'
+import { LocalLoopMemory } from '../memory/local'
 import type { HarnessEvent } from '../harness/types'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
 
@@ -41,6 +42,7 @@ export interface UseAgentHarnessResult {
 export function useAgentHarness(
   deps: AgentPanelDeps,
   initial?: PersistedAgentThread | null,
+  canvasId?: string,
 ): UseAgentHarnessResult {
   const [entries, setEntries] = useState<readonly ChatEntry[]>(initial?.entries ?? [])
   const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>(initial?.records ?? [])
@@ -54,6 +56,7 @@ export function useAgentHarness(
     harnessRef.current = new AgentHarness({
       runtime: deps.runtime,
       executeTool: deps.executeTool,
+      ...(canvasId === undefined ? {} : { memory: new LocalLoopMemory(canvasId) }),
     })
   }
 

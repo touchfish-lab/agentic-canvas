@@ -12,10 +12,10 @@
 
 ## 2. Loop Memory
 
-- [ ] 2.1 (B) 定义 per-canvas 记忆模型：user/assistant/tool-call/tool-result/context 记录
+- [x] 2.1 (B) 定义 per-canvas 记忆模型：user/assistant/tool-call/tool-result/context 记录
 - [ ] 2.2 (B) 实现 append-only 存储与 token 预算；压缩策略先裁历史、再裁附近元素
 - [ ] 2.3 (B) 持久化键 `ac::agent::memory::<canvasId>`；迁移 M1 `ac::agent::thread::v1` 一次
-- [ ] 2.4 (B) 切换/新建画布时加载/隔离记忆；刷新恢复
+- [x] 2.4 (B) 切换/新建画布时加载/隔离记忆；刷新恢复
 - [ ] 2.5 (B) vitest：命名空间隔离、超预算压缩、损坏数据兜底、刷新往返
 
 ## 3. Context Builder

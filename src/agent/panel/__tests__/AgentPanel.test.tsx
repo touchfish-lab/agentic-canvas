@@ -84,6 +84,7 @@ function makeFailure(call: ToolCall): ToolExecutionResult {
 async function renderPanel(
   script: MockScript,
   resultFor?: (call: ToolCall) => ToolExecutionResult,
+  canvasId?: string,
 ) {
   const runtime = createMockRuntimeProvider().createRuntime(runtimeDeps) as ScriptedRuntime
   runtime.load(script)
@@ -92,7 +93,7 @@ async function renderPanel(
   )
   const onHighlight = vi.fn()
   const deps: AgentPanelDeps = { runtime, executeTool, onHighlight }
-  render(<AgentPanel deps={deps} />)
+  render(<AgentPanel deps={deps} canvasId={canvasId} />)
 
   const user = userEvent.setup()
   const send = async (message: string): Promise<void> => {
@@ -178,6 +179,25 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     expect(within(alert).getByText('(可重试)')).toBeInTheDocument()
     // error 不终止流:兜底回复仍然出现
     expect(await screen.findByText('兜底回复。')).toBeInTheDocument()
+  })
+
+  it('不同 canvasId 的记忆互相隔离', async () => {
+    const first = await renderPanel([{ kind: 'say', text: 'A 画布的回复' }], undefined, 'canvas-a')
+    await first.send('A 画布的消息')
+    expect(await screen.findByText('A 画布的回复')).toBeInTheDocument()
+    await waitFor(() => expect(window.localStorage.length).toBeGreaterThan(0))
+
+    cleanup()
+
+    await renderPanel([], undefined, 'canvas-b')
+    expect(screen.queryByText('A 画布的回复')).toBeNull()
+    expect(screen.queryByText('A 画布的消息')).toBeNull()
+
+    cleanup()
+
+    await renderPanel([], undefined, 'canvas-a')
+    expect(await screen.findByText('A 画布的回复')).toBeInTheDocument()
+    expect(await screen.findByText('A 画布的消息')).toBeInTheDocument()
   })
 
   it('刷新恢复:重新挂载后消息与执行记录从本地快照恢复', async () => {
