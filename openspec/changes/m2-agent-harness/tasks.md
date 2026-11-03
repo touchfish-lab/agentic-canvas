@@ -1,0 +1,48 @@
+# M2 · Agent Harness 与 Loop Memory:任务清单
+
+> 前置：M1 收口（画布/Mock/首工具 E2E 通过）。本 change 只负责 B 线 harness、memory、context 与 provider；C 线工具/undo 由后续 `m2-p0-tools` 承载。
+
+## 1. Harness 边界
+
+- [ ] 1.1 (B) 定义 `AgentHarness` 接口、事件与错误类型：`send/stop/retry`，事件 `turn-started/text-delta/tool-started/tool-finished/turn-finished/turn-failed/turn-aborted`
+- [ ] 1.2 (B) 从 `AgentPanel` 抽出 loop，面板只订阅 harness 事件；Mock 下保持 M1 行为
+- [ ] 1.3 (B) 实现取消：AbortController、未完成 tool-call 不再执行、`turn-aborted` 可区分
+- [ ] 1.4 (B) 实现重试：保留用户消息、丢弃未完成 assistant/tool 记录、新 turn
+- [ ] 1.5 (B) vitest：纯 TS 驱动 Mock Runtime，断言事件顺序、executeTool 参数、resume 次数
+
+## 2. Loop Memory
+
+- [ ] 2.1 (B) 定义 per-canvas 记忆模型：user/assistant/tool-call/tool-result/context 记录
+- [ ] 2.2 (B) 实现 append-only 存储与 token 预算；压缩策略先裁历史、再裁附近元素
+- [ ] 2.3 (B) 持久化键 `ac::agent::memory::<canvasId>`；迁移 M1 `ac::agent::thread::v1` 一次
+- [ ] 2.4 (B) 切换/新建画布时加载/隔离记忆；刷新恢复
+- [ ] 2.5 (B) vitest：命名空间隔离、超预算压缩、损坏数据兜底、刷新往返
+
+## 3. Context Builder
+
+- [ ] 3.1 (B) 实现 `CanvasSummary`、`SelectedElements`、`NearbyElements`、`HistorySummary`
+- [ ] 3.2 (B) token 预算与优先级：选中 > 附近 > 摘要 > 历史
+- [ ] 3.3 (B) 与 A 的 CanvasStore 快照/瞬态对接；不直接读 DOM
+- [ ] 3.4 (B) vitest：选中优先、大画布裁剪、历史按 episode 摘要、provider 无关结构
+
+## 4. 真实 Runtime
+
+- [ ] 4.1 (B) `openai-compatible` adapter：原生 tools、文本流、tool-call 聚合、错误映射
+- [ ] 4.2 (B) `anthropic` adapter：tool_use、文本流、tool result resume、错误映射
+- [ ] 4.3 (B) 服务端代理持有 API key；浏览器不接触 key；Mock 仍为默认离线模式
+- [ ] 4.4 (B) provider fixture 测试：统一事件序列、工具参数、失败/取消
+- [ ] 4.5 (B) DSH 适配 spike：验证 tool-call/resume 语义；结论回写本 change，不阻塞主链路
+
+## 5. Panel 集成
+
+- [ ] 5.1 (B) `AgentPanel` 改为 harness 视图：消息、执行记录、停止、重试
+- [ ] 5.2 (B) 模型选择/模式标识与 Mock/真实切换；错误提示不暴露 key
+- [ ] 5.3 (B) 每张画布独立记忆；切换画布不串消息
+- [ ] 5.4 (B) 回归 M1 手工链路；更新相关 jsdom 测试
+
+## 6. 验收
+
+- [ ] 6.1 (B) Mock harness E2E：文本 + tool-call + resume + 事件断言
+- [ ] 6.2 (B) 真实 provider 手工/受控验证：自然语言 → 工具调用 → 画布更新
+- [ ] 6.3 (B) 取消、失败重试、刷新恢复、画布切换四条路径手工验证
+- [ ] 6.4 (A/C) 评审 harness 接口与 shared 改动；确认与 `m2-p0-tools` 的接口一致

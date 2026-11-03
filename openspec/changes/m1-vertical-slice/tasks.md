@@ -48,6 +48,9 @@
 ## 7. 端到端联调与验收(负责人:三人,C 主笔用例)
 
 - [ ] 7.1 (C) 端到端集成测试:Mock 脚本 → Runtime tool-call → registry.execute → 真实 store 写入 → 订阅事件断言 → 面板执行记录断言;进 CI
+  - 证据:`src/app/__tests__/m1-e2e.test.tsx`(2026-11-03,集成复核)
 - [ ] 7.2 (A) 手工链路核验:dev 模式下「用户双击建元素 + Agent 批量建元素」画布均正确呈现,刷新后恢复
+  - 2026-11-03 B 集成复核:用户双击创建 1 个、Mock 创建 6 个,刷新均恢复;证据 `docs/M1-ACCEPTANCE.md`(待 A 追认)
 - [ ] 7.3 三线对照 M1 完成标志逐条验收:画布可创建、数据可序列化(刷新恢复);Mock 对话可用;首工具端到端通过
-- [ ] 7.4 提出下一个 change 的 proposal(M2:真实模型接入 + P0 全链路)
+- [x] 7.4 提出下一个 change 的 proposal(M2:真实模型接入 + P0 全链路)
+  - 已建 `openspec/changes/m2-agent-harness/`,并通过 `openspec validate m2-agent-harness`
