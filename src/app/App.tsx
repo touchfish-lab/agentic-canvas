@@ -547,6 +547,11 @@ export function App() {
                       width={CANVAS_WIDTH}
                       height={CANVAS_HEIGHT}
                       onCanvasDoubleClick={(point) => setEditorPoint(point)}
+                      onElementSelect={(id) => {
+                        store.setSelection(id === null ? [] : [id])
+                        store.setHighlight(id === null ? [] : [id])
+                        store.setFocus(id)
+                      }}
                     >
                       {editorPoint && (
                         <InlineTextEditor
@@ -597,6 +602,7 @@ export function App() {
                 elements={elements}
                 highlightedIds={snapshot.highlightedIds}
                 onSelect={(id) => {
+                  store.setSelection([id])
                   store.setHighlight([id])
                   store.setFocus(id)
                 }}

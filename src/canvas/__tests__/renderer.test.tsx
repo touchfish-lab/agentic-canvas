@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from 'vitest'
+import { describe, expect, it, afterEach, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { createCanvasStore } from '../store'
 import { CanvasView } from '../renderer/CanvasView'
@@ -187,5 +187,20 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     const shapeRect = container.querySelector('[data-element-id="r1"] rect') as Element
     fireEvent.dblClick(shapeRect, { clientX: 350, clientY: 130 })
     expect(points).toHaveLength(1)
+  })
+
+  it('点击元素触发 onElementSelect, 点击空白返回 null', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(createTx([shape('r-select', 'rectangle', 10, 10)]))
+    const onSelect = vi.fn()
+    const { container } = render(
+      <CanvasView store={store} width={400} height={300} onElementSelect={onSelect} />,
+    )
+
+    fireEvent.click(container.querySelector('[data-element-id="r-select"]') as Element)
+    expect(onSelect).toHaveBeenLastCalledWith('r-select')
+
+    fireEvent.click(container.querySelector('[data-role="canvas-background"]') as Element)
+    expect(onSelect).toHaveBeenLastCalledWith(null)
   })
 })

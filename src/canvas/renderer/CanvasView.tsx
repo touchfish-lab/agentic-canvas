@@ -30,6 +30,8 @@ export interface CanvasViewProps {
   readonly height?: number
   /** 双击画布空白处的回调, 参数为双击位置的画布逻辑坐标 */
   readonly onCanvasDoubleClick?: (point: Point) => void
+  /** 点击元素/空白处的选择回调;null 表示清空选择 */
+  readonly onElementSelect?: (id: string | null) => void
   /** 叠加层(行内文本编辑器等), 渲染在画布容器内、SVG 之上 */
   readonly children?: ReactNode
 }
@@ -39,6 +41,7 @@ export function CanvasView({
   width = CANVAS_DEFAULT_WIDTH,
   height = CANVAS_DEFAULT_HEIGHT,
   onCanvasDoubleClick,
+  onElementSelect,
   children,
 }: CanvasViewProps) {
   const svgRef = useRef<SVGSVGElement>(null)
@@ -50,6 +53,13 @@ export function CanvasView({
   const elementMap = snapshot.document.elements
   const highlightedSet = new Set(snapshot.highlightedIds)
   const focusedId = snapshot.focusedId
+
+  const handleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
+    if (!onElementSelect) return
+    const target = event.target as Element
+    const group = target.closest('[data-element-id]')
+    onElementSelect(group?.getAttribute('data-element-id') ?? null)
+  }
 
   const handleDoubleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
     if (!onCanvasDoubleClick) {
@@ -87,6 +97,7 @@ export function CanvasView({
         width={width}
         height={height}
         viewBox={`0 0 ${width} ${height}`}
+        onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         style={{ display: 'block' }}
       >
