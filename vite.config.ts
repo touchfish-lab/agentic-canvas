@@ -1,7 +1,7 @@
 import { URL, fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
+import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
 import { handleProviderProxy, type ProviderProxyOptions } from './src/server/provider-proxy'
 
 // 路径别名与 tsconfig.json 的 paths 保持一致
@@ -33,24 +33,27 @@ function toHeaders(request: IncomingMessage): Headers {
   return headers
 }
 
-function proxyOptions(): ProviderProxyOptions {
+function proxyOptions(env: Readonly<Record<string, string>>): ProviderProxyOptions {
   return {
-    ...(process.env.OPENAI_API_KEY === undefined ? {} : { openaiKey: process.env.OPENAI_API_KEY }),
-    ...(process.env.ANTHROPIC_API_KEY === undefined
+    ...(env.OPENAI_API_KEY === undefined || env.OPENAI_API_KEY === ''
       ? {}
-      : { anthropicKey: process.env.ANTHROPIC_API_KEY }),
-    ...(process.env.OPENAI_BASE_URL === undefined
+      : { openaiKey: env.OPENAI_API_KEY }),
+    ...(env.ANTHROPIC_API_KEY === undefined || env.ANTHROPIC_API_KEY === ''
       ? {}
-      : { openaiBaseURL: process.env.OPENAI_BASE_URL }),
-    ...(process.env.ANTHROPIC_BASE_URL === undefined
+      : { anthropicKey: env.ANTHROPIC_API_KEY }),
+    ...(env.OPENAI_BASE_URL === undefined || env.OPENAI_BASE_URL === ''
       ? {}
-      : { anthropicBaseURL: process.env.ANTHROPIC_BASE_URL }),
+      : { openaiBaseURL: env.OPENAI_BASE_URL }),
+    ...(env.ANTHROPIC_BASE_URL === undefined || env.ANTHROPIC_BASE_URL === ''
+      ? {}
+      : { anthropicBaseURL: env.ANTHROPIC_BASE_URL }),
   }
 }
 
 async function providerProxyMiddleware(
   request: IncomingMessage,
   response: ServerResponse,
+  env: Readonly<Record<string, string>>,
 ): Promise<void> {
   const stripped = request.url ?? ''
   if (!stripped.startsWith('/openai/') && !stripped.startsWith('/anthropic/')) {
@@ -67,7 +70,7 @@ async function providerProxyMiddleware(
       headers: toHeaders(request),
       body: body === undefined ? undefined : new Blob([body]),
     })
-    const proxyResponse = await handleProviderProxy(webRequest, proxyOptions())
+    const proxyResponse = await handleProviderProxy(webRequest, proxyOptions(env))
     response.statusCode = proxyResponse.status
     proxyResponse.headers.forEach((value, key) => response.setHeader(key, value))
 
@@ -93,19 +96,26 @@ async function providerProxyMiddleware(
   }
 }
 
-function providerProxyPlugin(): Plugin {
+function providerProxyPlugin(env: Readonly<Record<string, string>>): Plugin {
   return {
     name: 'provider-proxy',
     configureServer(server: ViteDevServer) {
-      server.middlewares.use('/api', providerProxyMiddleware)
+      server.middlewares.use('/api', (request, response) =>
+        providerProxyMiddleware(request, response, env),
+      )
     },
     configurePreviewServer(server: PreviewServer) {
-      server.middlewares.use('/api', providerProxyMiddleware)
+      server.middlewares.use('/api', (request, response) =>
+        providerProxyMiddleware(request, response, env),
+      )
     },
   }
 }
 
-export default defineConfig({
-  plugins: [react(), providerProxyPlugin()],
-  resolve: { alias: aliases },
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '')
+  return {
+    plugins: [react(), providerProxyPlugin(env)],
+    resolve: { alias: aliases },
+  }
 })
