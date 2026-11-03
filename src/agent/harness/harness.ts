@@ -48,7 +48,11 @@ export class AgentHarness {
 
   private emit(event: HarnessEvent): HarnessEvent {
     for (const plugin of this.plugins) {
-      plugin.onEvent?.(event)
+      try {
+        plugin.onEvent?.(event)
+      } catch {
+        // 插件是旁路能力(telemetry/memory/context),失败不能打断主 turn
+      }
     }
     return event
   }
@@ -63,6 +67,11 @@ export class AgentHarness {
   /** 取消当前 turn;未完成的工具调用不会再 resume。 */
   stop(): void {
     this.activeTurn?.controller.abort()
+  }
+
+  /** 当前是否具备重试条件(不忙且存在上一轮输入)。 */
+  canRetry(): boolean {
+    return this.activeTurn === null && this.lastInput !== null
   }
 
   /** 重试上一轮用户输入;只在当前空闲时可用。 */

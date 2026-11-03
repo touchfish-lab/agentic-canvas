@@ -182,6 +182,23 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     expect(await screen.findByText('兜底回复。')).toBeInTheDocument()
   })
 
+  it('刷新恢复的旧错误没有 lastInput, 不显示无效的重试按钮', async () => {
+    window.localStorage.setItem(
+      AGENT_THREAD_STORAGE_KEY,
+      JSON.stringify({
+        entries: [{ kind: 'error', id: 'old-error', message: '上次会话的错误', retryable: true }],
+        records: [],
+        episodes: [],
+      }),
+    )
+
+    await renderPanel([])
+
+    expect(screen.getByText('上次会话的错误')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    expect(screen.queryByText('(可重试)')).toBeNull()
+  })
+
   it('不同 canvasId 的记忆互相隔离', async () => {
     const first = await renderPanel([{ kind: 'say', text: 'A 画布的回复' }], undefined, 'canvas-a')
     await first.send('A 画布的消息')

@@ -153,7 +153,7 @@ export function AgentPanel({
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
   const [initialThread] = useState(() => loadPersistedThread(canvasId))
-  const { entries, records, episodes, busy, send, retry, stop } = useAgentHarness(
+  const { entries, records, episodes, busy, send, retry, stop, canRetry } = useAgentHarness(
     deps,
     initialThread,
     canvasId,
@@ -257,15 +257,17 @@ export function AgentPanel({
                       <div className="error-bubble" role="alert">
                         <AlertIcon size={13} />
                         <span>{entry.message}</span>
-                        {entry.retryable && <span className="error-retry">(可重试)</span>}
-                        {entry.retryable && (
-                          <button
-                            type="button"
-                            className="error-retry-btn"
-                            onClick={() => void retry()}
-                          >
-                            重试
-                          </button>
+                        {entry.retryable && canRetry && (
+                          <>
+                            <span className="error-retry">(可重试)</span>
+                            <button
+                              type="button"
+                              className="error-retry-btn"
+                              onClick={() => void retry()}
+                            >
+                              重试
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>

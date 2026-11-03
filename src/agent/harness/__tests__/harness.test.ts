@@ -181,6 +181,26 @@ describe('AgentHarness', () => {
     )
   })
 
+  it('plugin 抛异常不会打断 turn', async () => {
+    const runtime = createRuntime([{ kind: 'say', text: '仍然完成' }])
+    const harness = new AgentHarness({
+      runtime,
+      executeTool: async (toolCall) => success(toolCall),
+      plugins: [
+        {
+          name: 'broken-telemetry',
+          onEvent: () => {
+            throw new Error('插件故障')
+          },
+        },
+      ],
+    })
+
+    const events = await collect(harness.send('你好'))
+    expect(events.at(-1)?.kind).toBe('turn-finished')
+    expect(events.some((event) => event.kind === 'turn-failed')).toBe(false)
+  })
+
   it('同一实例不允许并发 turn', async () => {
     const runtime = createRuntime([{ kind: 'say', text: '慢回复' }])
     const harness = new AgentHarness({

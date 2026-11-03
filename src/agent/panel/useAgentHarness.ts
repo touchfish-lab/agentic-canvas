@@ -5,10 +5,11 @@
  * 并负责 busy 状态、流式条目和 running 记录的收尾。AgentPanel 不再自己 for-await Runtime。
  */
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AgentHarness } from '../harness'
 import { LocalLoopMemory } from '../memory/local'
 import type { HarnessEvent } from '../harness/types'
+import type { ToolExecutionResult } from '../../shared/tool-protocol'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
 
 const INPUT_SUMMARY_LIMIT = 120
@@ -38,6 +39,7 @@ export interface UseAgentHarnessResult {
   readonly send: (text: string) => Promise<void>
   readonly retry: () => Promise<void>
   readonly stop: () => void
+  readonly canRetry: boolean
 }
 
 export function useAgentHarness(
@@ -49,6 +51,7 @@ export function useAgentHarness(
   const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>(initial?.records ?? [])
   const [episodes, setEpisodes] = useState<readonly string[]>(initial?.episodes ?? [])
   const [busy, setBusy] = useState(false)
+  const [canRetry, setCanRetry] = useState(false)
   const busyRef = useRef(false)
   const streamIdRef = useRef<string | null>(null)
   const harnessRef = useRef<AgentHarness | null>(null)
@@ -60,6 +63,14 @@ export function useAgentHarness(
       ...(canvasId === undefined ? {} : { memory: new LocalLoopMemory(canvasId) }),
     })
   }
+
+  // 组件卸载/切换画布时停止旧 turn,避免不可见会话继续写 memory
+  useEffect(
+    () => () => {
+      harnessRef.current?.stop()
+    },
+    [],
+  )
 
   const finalizeStream = useCallback(() => {
     const id = streamIdRef.current
@@ -156,9 +167,17 @@ export function useAgentHarness(
           break
         case 'turn-aborted':
           setRecords((prev) =>
-            prev.map((record) =>
-              record.status === 'running' ? { ...record, status: 'failure' as const } : record,
-            ),
+            prev.map((record) => {
+              if (record.status !== 'running') return record
+              const aborted: ToolExecutionResult = {
+                ok: false,
+                toolName: record.toolName,
+                callId: record.callId,
+                code: 'execution_failed',
+                message: '用户已停止,该工具调用的结果未完成',
+              }
+              return { ...record, status: 'failure' as const, result: aborted }
+            }),
           )
           break
         case 'turn-finished':
@@ -190,6 +209,7 @@ export function useAgentHarness(
         finalizeStream()
         busyRef.current = false
         setBusy(false)
+        setCanRetry(harnessRef.current?.canRetry() ?? false)
       }
     },
     [applyEvent, finalizeStream],
@@ -210,12 +230,16 @@ export function useAgentHarness(
     const harness = harnessRef.current
     if (harness === null || busyRef.current) return
     const stream = harness.retry()
-    if (stream !== null) await consume(stream)
+    if (stream === null) {
+      setCanRetry(false)
+      return
+    }
+    await consume(stream)
   }, [consume])
 
   const stop = useCallback(() => {
     harnessRef.current?.stop()
   }, [])
 
-  return { entries, records, episodes, busy, send, retry, stop }
+  return { entries, records, episodes, busy, send, retry, stop, canRetry }
 }
