@@ -54,6 +54,53 @@ describe('provider adapters', () => {
     }
   })
 
+  it('OpenAI-compatible 把 system context 放到 messages 首位', async () => {
+    let body: Record<string, unknown> | undefined
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: async (_url, init) => {
+        body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return responseFrom(['data: [DONE]\n\n'])
+      },
+    })
+
+    for await (const event of adapter.stream({
+      model: 'gpt-test',
+      messages: [{ role: 'user', content: '用户' }],
+      tools: [],
+      system: '画布上下文',
+    })) {
+      void event
+    }
+
+    expect((body?.messages as Array<{ role: string; content: string }>)[0]).toEqual({
+      role: 'system',
+      content: '画布上下文',
+    })
+  })
+
+  it('Anthropic 把 system context 放在顶层 system 字段', async () => {
+    let body: Record<string, unknown> | undefined
+    const adapter = new AnthropicAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: async (_url, init) => {
+        body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return responseFrom(['data: {"type":"message_stop"}\n\n'])
+      },
+    })
+
+    for await (const event of adapter.stream({
+      model: 'claude-test',
+      messages: [{ role: 'user', content: '用户' }],
+      tools: [],
+      system: '画布上下文',
+    })) {
+      void event
+    }
+
+    expect(body?.system).toBe('画布上下文')
+  })
+
   it('Anthropic 解析 text_delta 与 tool_use', async () => {
     const adapter = new AnthropicAdapter({
       baseURL: 'http://provider.test/v1',

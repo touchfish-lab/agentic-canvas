@@ -24,8 +24,8 @@ interface OpenAIAccumulator {
   arguments: string
 }
 
-function toOpenAIMessages(messages: readonly ProviderMessage[]) {
-  return messages.map((message) => {
+function toOpenAIMessages(messages: readonly ProviderMessage[], system?: string) {
+  const converted = messages.map((message) => {
     if (message.role === 'user') return { role: 'user', content: message.content }
     if (message.role === 'tool') {
       return {
@@ -51,6 +51,9 @@ function toOpenAIMessages(messages: readonly ProviderMessage[]) {
           }),
     }
   })
+  return system === undefined || system === ''
+    ? converted
+    : [{ role: 'system', content: system }, ...converted]
 }
 
 function toOpenAITools(tools: readonly ToolDefinition[]) {
@@ -98,7 +101,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       body: JSON.stringify({
         model: request.model,
         stream: true,
-        messages: toOpenAIMessages(request.messages),
+        messages: toOpenAIMessages(request.messages, request.system),
         ...(request.tools.length === 0 ? {} : { tools: toOpenAITools(request.tools) }),
         ...(this.maxTokens === undefined ? {} : { max_tokens: this.maxTokens }),
       }),

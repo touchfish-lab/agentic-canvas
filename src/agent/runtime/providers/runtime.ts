@@ -90,6 +90,7 @@ export class ProviderRuntime implements AgentRuntime {
           model: this.model,
           messages: this.messages,
           tools: this.registry.list(),
+          ...(input.context === undefined ? {} : { system: input.context }),
         })) {
           if (event.kind === 'text-delta') {
             textChunks.push(event.text)

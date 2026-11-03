@@ -98,6 +98,9 @@ export class AnthropicAdapter implements ProviderAdapter {
         model: request.model,
         max_tokens: this.maxTokens,
         stream: true,
+        ...(request.system === undefined || request.system === ''
+          ? {}
+          : { system: request.system }),
         messages: toAnthropicMessages(request.messages),
         ...(request.tools.length === 0 ? {} : { tools: toAnthropicTools(request.tools) }),
       }),

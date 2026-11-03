@@ -11,6 +11,7 @@ export interface ProviderStreamRequest {
   readonly model: string
   readonly messages: readonly ProviderMessage[]
   readonly tools: readonly ToolDefinition[]
+  readonly system?: string
   readonly signal?: AbortSignal
 }
 

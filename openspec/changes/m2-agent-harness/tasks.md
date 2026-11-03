@@ -26,6 +26,7 @@
 - [x] 3.2 (B) token 预算与优先级：选中 > 附近 > 摘要 > 历史
 - [x] 3.3 (B) 与 A 的 CanvasStore 快照/瞬态对接；不直接读 DOM
 - [x] 3.4 (B) vitest：选中优先、大画布裁剪、历史按 episode 摘要、provider 无关结构
+- [x] 3.5 (B) ContextBuilder → AgentHarness → ProviderRuntime system context（4000 chars 预算）
 
 ## 4. 真实 Runtime
 

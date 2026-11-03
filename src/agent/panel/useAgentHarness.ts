@@ -57,6 +57,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
       runtime: deps.runtime,
       executeTool: deps.executeTool,
       history: () => buildSessionHistory(session.events()),
+      ...(deps.context === undefined ? {} : { context: deps.context }),
       plugins: [new SessionRecorder(session)],
     })
   }

@@ -24,6 +24,8 @@ export interface AgentPanelDeps {
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
   /** 元素引用定位:ids 为被点击引用指向的元素 ID。 */
   readonly onHighlight: (ids: readonly string[]) => void
+  /** 当前画布上下文(每次 turn 取一次);找不到时返回 undefined。 */
+  readonly context?: () => string | undefined
 }
 
 /** 消息流条目(视图模型):用户指令 / Agent 流式文本 / Runtime 错误。 */

@@ -39,6 +39,8 @@ export interface AgentHarnessDeps {
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
   /** 本轮开始前的 session 历史;真实 provider 用于多轮上下文。 */
   readonly history?: () => readonly AgentHistoryMessage[]
+  /** 本轮画布上下文;真实 provider 作为 system 注入。 */
+  readonly context?: () => string | undefined
   /** M2 扩展点:telemetry、context、memory recorder 等以插件观察事件。 */
   readonly plugins?: readonly HarnessPlugin[]
 }

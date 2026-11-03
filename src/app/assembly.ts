@@ -11,6 +11,8 @@
  */
 
 import { CanvasStoreError } from '../canvas/errors'
+import { buildCanvasContext } from '../agent/context/build'
+import { renderCanvasContext } from '../agent/context/render'
 import type { AgentPanelDeps } from '../agent/panel'
 import { createMockRuntimeProvider } from '../agent/runtime'
 import { createBuiltinToolRegistry } from '../tools/builtin'
@@ -186,5 +188,8 @@ export function createAppAssembly(
     store.setFocus(ids.length > 0 ? ids[0] : null)
   }
 
-  return { panelDeps: { runtime, executeTool, onHighlight } }
+  // 每次 turn 从真实 store 快照构建 bounded context;不读 DOM、不塞完整文档
+  const context = () => renderCanvasContext(buildCanvasContext(store, { maxChars: 4000 }))
+
+  return { panelDeps: { runtime, executeTool, onHighlight, context } }
 }

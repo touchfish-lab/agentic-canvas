@@ -114,6 +114,28 @@ describe('ProviderRuntime', () => {
     expect(adapter.requests.at(-1)?.messages[0]).toEqual({ role: 'user', content: '上一轮' })
   })
 
+  it('把 context 作为 system 传给 adapter', async () => {
+    let system: string | undefined
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        system = request.system
+        yield { kind: 'text-delta' as const, text: '收到' }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+    const events: AgentEvent[] = []
+    for await (const event of runtime.converse({
+      message: '看上下文',
+      context: '这是画布上下文',
+    })) {
+      events.push(event)
+    }
+    expect(system).toBe('这是画布上下文')
+    expect(events.at(-1)?.kind).toBe('turn-done')
+  })
+
   it('并发 turn 返回可读错误而非互相覆盖', async () => {
     const adapter = new FakeAdapter()
     const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())

@@ -34,6 +34,7 @@ export class AgentHarness {
   private readonly executeTool: AgentHarnessDeps['executeTool']
   private readonly plugins: readonly HarnessPlugin[]
   private readonly history?: () => readonly AgentHistoryMessage[]
+  private readonly context?: () => string | undefined
   private activeTurn: { id: string; controller: AbortController } | null = null
   private lastInput: string | null = null
 
@@ -42,6 +43,7 @@ export class AgentHarness {
     this.executeTool = deps.executeTool
     this.plugins = deps.plugins ?? []
     this.history = deps.history
+    this.context = deps.context
   }
 
   private emit(event: HarnessEvent): HarnessEvent {
@@ -91,6 +93,7 @@ export class AgentHarness {
     this.lastInput = input
     // 必须在 turn-started 之前取历史:SessionRecorder 会在 turn-started 时写入当前 user
     const priorHistory = this.history?.()
+    const turnContext = this.context?.()
 
     yield this.emit({ kind: 'turn-started', turnId, input })
 
@@ -98,6 +101,7 @@ export class AgentHarness {
       for await (const event of this.runtime.converse({
         message: input,
         ...(priorHistory === undefined ? {} : { history: priorHistory }),
+        ...(turnContext === undefined ? {} : { context: turnContext }),
       })) {
         if (controller.signal.aborted) {
           yield this.emit({ kind: 'turn-aborted', turnId })
