@@ -17,7 +17,12 @@ import { createBuiltinToolRegistry } from '../tools/builtin'
 import { ToolExecutionAbort, type ToolStorePort } from '../tools/registry'
 import { createTempIdScope, type TempIdMapper } from '../tools/temp-id'
 import type { CanvasStore } from '../shared/store'
-import type { MockScript, ScriptedRuntime } from '../shared/agent-runtime'
+import type {
+  AgentRuntimeProvider,
+  MockScript,
+  RuntimeConfig,
+  ScriptedRuntime,
+} from '../shared/agent-runtime'
 
 /** Agent 在事务归因中的固定 actorId(M1 只有内置 Mock 一个 Agent 身份)。 */
 const AGENT_ACTOR_ID = 'agent-main'
@@ -107,15 +112,27 @@ const DEMO_SCRIPT: MockScript = [
  * @param store 画布 store(必须与 App 的 CanvasView 使用同一实例)。
  *              引用定位与工具写入都落在这个 store 上,否则画布看不到任何变化。
  */
-export function createAppAssembly(store: CanvasStore): {
+export interface AppAssemblyOptions {
+  /** 默认 Mock;真实 provider 由外层注入,避免把 key 或 provider 细节带进面板。 */
+  readonly runtimeProvider?: AgentRuntimeProvider
+  readonly runtimeConfig?: RuntimeConfig
+}
+
+export function createAppAssembly(
+  store: CanvasStore,
+  options: AppAssemblyOptions = {},
+): {
   readonly panelDeps: AgentPanelDeps
 } {
   const registry = createBuiltinToolRegistry()
-  const runtime = createMockRuntimeProvider().createRuntime({
-    config: {},
+  const runtimeProvider = options.runtimeProvider ?? createMockRuntimeProvider()
+  const runtime = runtimeProvider.createRuntime({
+    config: options.runtimeConfig ?? {},
     registry,
-  }) as ScriptedRuntime
-  runtime.load(DEMO_SCRIPT)
+  })
+  if (runtimeProvider.id === 'mock') {
+    ;(runtime as ScriptedRuntime).load(DEMO_SCRIPT)
+  }
 
   /**
    * A 的 CanvasStore → C 的 ToolStorePort。
