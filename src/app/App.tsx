@@ -144,23 +144,35 @@ function useCanvasScale(
 
 export function App() {
   const [{ store, storage, restoreWarning, panelDeps, runtimeLabel }] = useState(createAppAssembly)
+  // 会话列表只读一次;损坏提示与文档恢复提示合并展示,两者都是「本地数据坏了」这一类信息
+  const [sessionsLoad] = useState(loadCanvasSessions)
   const [sessionState, setSessionState] = useState<CanvasSessionState>(() => {
-    const saved = loadCanvasSessions()
-    if (saved) return saved
+    if (sessionsLoad.state) return sessionsLoad.state
     const session = createCanvasSession('未命名画布', store.getDocument())
     return { sessions: [session], activeId: session.id }
   })
+  const sessionsWarning = sessionsLoad.warning
   const { sessions, activeId } = sessionState
   const activeIdRef = useRef(activeId)
   const activeSession = sessions.find((session) => session.id === activeId) ?? sessions[0]
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
-  /** 首页命令行 → 工作区的切换;有恢复内容时直接进入编辑器,避免刷新后“藏起画布” */
+  /**
+   * 首页命令行 → 工作区的切换;有恢复内容或存在恢复提示时直接进入工作区。
+   * 提示只渲染在 workspace topbar,停留在首页会静默丢失(issue #33)。
+   */
   const [started, setStarted] = useState(
-    () => Object.keys(activeSession?.document.elements ?? {}).length > 0,
+    () =>
+      Object.keys(activeSession?.document.elements ?? {}).length > 0 ||
+      restoreWarning !== undefined ||
+      sessionsWarning !== undefined,
   )
   /** feed:提交后的单列对话流;canvas:完整编辑器 */
   const [view, setView] = useState<'feed' | 'canvas'>(() =>
-    Object.keys(activeSession?.document.elements ?? {}).length > 0 ? 'canvas' : 'feed',
+    Object.keys(activeSession?.document.elements ?? {}).length > 0 ||
+    restoreWarning !== undefined ||
+    sessionsWarning !== undefined
+      ? 'canvas'
+      : 'feed',
   )
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const [conversationKey, setConversationKey] = useState(0)
@@ -425,6 +437,16 @@ export function App() {
               {restoreWarning && (
                 <span role="alert" data-testid="restore-warning" className="restore-warning">
                   本地数据已损坏, 已恢复为空画布
+                </span>
+              )}
+              {sessionsWarning && (
+                <span
+                  role="alert"
+                  data-testid="sessions-warning"
+                  className="restore-warning"
+                  title={sessionsWarning}
+                >
+                  {sessionsWarning}
                 </span>
               )}
               <button

@@ -1,6 +1,12 @@
 /** 本地多画布会话:M1 只做单机切换,不涉及协同或服务端。 */
 
-import { createEmptyCanvasDocument, type CanvasDocument } from '../shared/element'
+import { checkStructureInvariants } from '../canvas/invariants'
+import {
+  createEmptyCanvasDocument,
+  CURRENT_SCHEMA_VERSION,
+  type CanvasDocument,
+  type CanvasElement,
+} from '../shared/element'
 
 export interface CanvasSession {
   readonly id: string
@@ -12,6 +18,13 @@ export interface CanvasSession {
 export interface CanvasSessionState {
   readonly sessions: readonly CanvasSession[]
   readonly activeId: string
+}
+
+/** 会话列表读取结果:state 为 null 表示没有可用会话(首次启动或全部损坏) */
+export interface CanvasSessionsLoadResult {
+  readonly state: CanvasSessionState | null
+  /** 会话数据损坏时的可读原因,由 App 与恢复提示合并展示 */
+  readonly warning?: string
 }
 
 export const CANVAS_SESSIONS_STORAGE_KEY = 'ac::canvas::sessions::v1'
@@ -30,30 +43,80 @@ export function createCanvasSession(
   return { id: createId(), title, document, updatedAt: Date.now() }
 }
 
-export function loadCanvasSessions(): CanvasSessionState | null {
+/**
+ * 会话快照的结构校验。
+ *
+ * 会话键是第二条持久化路径,内容同样可能被写坏(旧版本格式、手工改库、外部写入)。
+ * 若把未经校验的文档交给 `store.reset`,结构不变量会在 effect 中抛错并卸载整棵树
+ * (表现为整页白屏),因此这里在读取边界就按与 store 相同的规则校验一遍。
+ */
+function isRecoverableDocument(value: unknown): boolean {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const document = value as Partial<CanvasDocument>
+  if (typeof document.schemaVersion !== 'number') return false
+  if (document.schemaVersion > CURRENT_SCHEMA_VERSION) return false
+  const elements = document.elements
+  if (elements === null || typeof elements !== 'object' || Array.isArray(elements)) return false
   try {
-    const raw = window.localStorage.getItem(CANVAS_SESSIONS_STORAGE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<CanvasSessionState>
-    if (!Array.isArray(parsed.sessions) || typeof parsed.activeId !== 'string') return null
-    const sessions = parsed.sessions.filter(
-      (session): session is CanvasSession =>
-        session !== null &&
-        typeof session === 'object' &&
-        typeof session.id === 'string' &&
-        typeof session.title === 'string' &&
-        typeof session.document === 'object' &&
-        session.document !== null,
-    )
-    if (sessions.length === 0) return null
-    return {
-      sessions,
-      activeId: sessions.some((session) => session.id === parsed.activeId)
-        ? parsed.activeId
-        : sessions[0]!.id,
-    }
+    checkStructureInvariants(elements as Readonly<Record<string, CanvasElement>>)
+    return true
   } catch {
-    return null
+    return false
+  }
+}
+
+export function loadCanvasSessions(): CanvasSessionsLoadResult {
+  let raw: string | null
+  try {
+    raw = window.localStorage.getItem(CANVAS_SESSIONS_STORAGE_KEY)
+  } catch {
+    // 存储不可用(隐私模式等):按首次启动处理,不视为数据损坏
+    return { state: null }
+  }
+  if (!raw) return { state: null }
+
+  const parsed = ((): Partial<CanvasSessionState> | null => {
+    try {
+      return JSON.parse(raw) as Partial<CanvasSessionState>
+    } catch {
+      return null
+    }
+  })()
+  if (parsed === null || !Array.isArray(parsed.sessions)) {
+    return { state: null, warning: '本地画布列表无法解析, 已按新画布启动' }
+  }
+
+  const candidates = parsed.sessions.filter(
+    (session): session is CanvasSession =>
+      session !== null &&
+      typeof session === 'object' &&
+      typeof session.id === 'string' &&
+      typeof session.title === 'string' &&
+      typeof session.updatedAt === 'number',
+  )
+  const sessions = candidates.filter((session) => isRecoverableDocument(session.document))
+  const dropped = parsed.sessions.length - sessions.length
+
+  if (sessions.length === 0) {
+    return {
+      state: null,
+      warning:
+        dropped > 0
+          ? `本地画布数据损坏, 已跳过 ${dropped} 个无法恢复的画布并新建空画布`
+          : '本地画布列表为空, 已新建空画布',
+    }
+  }
+
+  return {
+    state: {
+      sessions,
+      activeId:
+        typeof parsed.activeId === 'string' &&
+        sessions.some((session) => session.id === parsed.activeId)
+          ? parsed.activeId
+          : sessions[0]!.id,
+    },
+    ...(dropped > 0 ? { warning: `本地画布数据损坏, 已跳过 ${dropped} 个无法恢复的画布` } : {}),
   }
 }
 

@@ -152,10 +152,11 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(false)
   })
 
-  it('存储数据损坏时空画布兜底并显示提示', () => {
+  it('存储数据损坏时空画布兜底并显示提示 (issue #33: 首页也要可见, 不应静默丢失)', () => {
     const adapter = new LocalStorageNamespaceAdapter(window.localStorage)
     adapter.setRawItem('canvas', 'agentic_canvas_doc', '{ corrupt-data ')
 
+    // 不主动调用 enterWorkspace:验证真实用户路径——损坏后停在首页也必须看到提示
     const { getByTestId, getByText } = render(<App />)
 
     expect(getByTestId('restore-warning')).toBeTruthy()
@@ -168,11 +169,107 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     window.localStorage.setItem('ac::canvas::agentic_canvas_doc', '{ corrupt-data ')
 
     const { getByTestId, getByText } = render(<App />)
-    enterWorkspace()
 
     expect(getByTestId('restore-warning')).toBeTruthy()
     expect(getByText('元素 0')).toBeTruthy()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
+  })
+
+  it('会话键内文档缺 style 时不白屏, 坏会话被跳过并给出提示 (issue #33)', () => {
+    // 绕过 store 直接写坏会话快照:此前会在 effect 里抛 StoreInvariantError 并卸载整棵树
+    window.localStorage.setItem(
+      'ac::canvas::sessions::v1',
+      JSON.stringify({
+        sessions: [
+          {
+            id: 'bad-session',
+            title: '坏画布',
+            updatedAt: Date.now(),
+            document: {
+              schemaVersion: 1,
+              id: 'bad-doc',
+              title: '坏画布',
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+              elements: {
+                e1: {
+                  id: 'e1',
+                  type: 'text',
+                  position: { x: 0, y: 0 },
+                  size: { width: 10, height: 10 },
+                  text: 'x',
+                  // 故意缺 style:渲染层会 TypeError, store 结构不变量会拒绝
+                },
+              },
+            },
+          },
+        ],
+        activeId: 'bad-session',
+      }),
+    )
+
+    const { getByTestId, getByText } = render(<App />)
+
+    // 页面仍在(未白屏), bad session 被跳过, 以空画布继续
+    expect(getByTestId('sessions-warning')).toBeTruthy()
+    expect(getByText('元素 0')).toBeTruthy()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
+    expect(document.querySelector('.app-shell')).not.toBeNull()
+  })
+
+  it('会话键不是合法 JSON 时兜底为空画布并提示, 不白屏 (issue #33)', () => {
+    window.localStorage.setItem('ac::canvas::sessions::v1', '{ broken')
+
+    const { getByTestId } = render(<App />)
+
+    expect(getByTestId('sessions-warning')).toBeTruthy()
+    expect(document.querySelector('.app-shell')).not.toBeNull()
+  })
+
+  it('合法会话数据不受影响: 坏会话被跳过, 好会话仍可恢复 (issue #33)', () => {
+    window.localStorage.setItem(
+      'ac::canvas::sessions::v1',
+      JSON.stringify({
+        sessions: [
+          {
+            id: 'bad-session',
+            title: '坏画布',
+            updatedAt: Date.now(),
+            document: { schemaVersion: 1, elements: { e1: { id: 'e1' } } },
+          },
+          {
+            id: 'good-session',
+            title: '好画布',
+            updatedAt: Date.now(),
+            document: {
+              schemaVersion: 1,
+              id: 'good-doc',
+              title: '好画布',
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+              elements: {
+                e2: {
+                  id: 'e2',
+                  type: 'text',
+                  position: { x: 10, y: 20 },
+                  size: { width: 120, height: 40 },
+                  text: '保留的文本',
+                  style: {},
+                },
+              },
+            },
+          },
+        ],
+        activeId: 'bad-session',
+      }),
+    )
+
+    const { getByTestId } = render(<App />)
+
+    expect(getByTestId('sessions-warning')).toBeTruthy()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+    // 画布与检查器会各渲染一份文本,这里只断言确实恢复出了该元素
+    expect(screen.getAllByText('保留的文本').length).toBeGreaterThan(0)
   })
 
   it('空画布模板: 点击流程图模板写入一组示例元素', () => {
