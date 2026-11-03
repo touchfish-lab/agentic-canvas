@@ -153,7 +153,18 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
 
   it('存储数据损坏时空画布兜底并显示提示', () => {
     const adapter = new LocalStorageNamespaceAdapter(window.localStorage)
-    adapter.setItem('canvas', 'agentic_canvas_doc', '{ corrupt-data ')
+    adapter.setRawItem('canvas', 'agentic_canvas_doc', '{ corrupt-data ')
+
+    const { getByTestId, getByText } = render(<App />)
+
+    expect(getByTestId('restore-warning')).toBeTruthy()
+    expect(getByText('元素 0')).toBeTruthy()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
+  })
+
+  it('直接向最终键写入损坏文本后刷新, 恢复提示出现且画布为空 (issue #22 真实损坏路径)', () => {
+    // 绕过适配器, 模拟浏览器中数据被写坏的实际情况
+    window.localStorage.setItem('ac::canvas::agentic_canvas_doc', '{ corrupt-data ')
 
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()
