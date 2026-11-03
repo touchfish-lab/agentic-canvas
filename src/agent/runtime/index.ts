@@ -2,3 +2,5 @@
 // 已落地:mock;待落地(M2):openai-compatible、anthropic。
 
 export { createMockRuntimeProvider } from './mock'
+
+export * from './providers'

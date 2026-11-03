@@ -1,0 +1,164 @@
+/** OpenAI-compatible Chat Completions adapter(SSE + native function calling)。 */
+
+import type { ToolDefinition } from '../../../shared/tool-protocol'
+import { ProviderRequestError } from './errors'
+import { readSseData } from './sse'
+import type {
+  ProviderAdapter,
+  ProviderMessage,
+  ProviderStreamEvent,
+  ProviderStreamRequest,
+  ProviderTransport,
+} from './types'
+
+export interface OpenAICompatibleOptions {
+  readonly baseURL?: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly fetchImpl?: ProviderTransport
+  readonly maxTokens?: number
+}
+
+interface OpenAIAccumulator {
+  id?: string
+  name?: string
+  arguments: string
+}
+
+function toOpenAIMessages(messages: readonly ProviderMessage[]) {
+  return messages.map((message) => {
+    if (message.role === 'user') return { role: 'user', content: message.content }
+    if (message.role === 'tool') {
+      return {
+        role: 'tool',
+        tool_call_id: message.toolCallId,
+        content: message.content,
+      }
+    }
+    return {
+      role: 'assistant',
+      content: message.content === '' ? null : message.content,
+      ...(message.toolCalls === undefined
+        ? {}
+        : {
+            tool_calls: message.toolCalls.map((call) => ({
+              id: call.callId,
+              type: 'function',
+              function: {
+                name: call.toolName,
+                arguments: JSON.stringify(call.input),
+              },
+            })),
+          }),
+    }
+  })
+}
+
+function toOpenAITools(tools: readonly ToolDefinition[]) {
+  return tools.map((tool) => ({
+    type: 'function',
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema,
+    },
+  }))
+}
+
+function parseArguments(value: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(value) as unknown
+    return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+export class OpenAICompatibleAdapter implements ProviderAdapter {
+  readonly id = 'openai-compatible' as const
+  private readonly baseURL: string
+  private readonly headers: Readonly<Record<string, string>>
+  private readonly fetchImpl: ProviderTransport
+  private readonly maxTokens?: number
+
+  constructor(options: OpenAICompatibleOptions = {}) {
+    this.baseURL = (options.baseURL ?? 'https://api.openai.com/v1').replace(/\/$/, '')
+    this.headers = options.headers ?? {}
+    this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init))
+    this.maxTokens = options.maxTokens
+  }
+
+  async *stream(request: ProviderStreamRequest): AsyncIterable<ProviderStreamEvent> {
+    const response = await this.fetchImpl(`${this.baseURL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        ...this.headers,
+      },
+      body: JSON.stringify({
+        model: request.model,
+        stream: true,
+        messages: toOpenAIMessages(request.messages),
+        ...(request.tools.length === 0 ? {} : { tools: toOpenAITools(request.tools) }),
+        ...(this.maxTokens === undefined ? {} : { max_tokens: this.maxTokens }),
+      }),
+      signal: request.signal,
+    })
+
+    if (!response.ok) {
+      throw new ProviderRequestError(
+        `OpenAI-compatible 请求失败: HTTP ${response.status}`,
+        response.status,
+      )
+    }
+
+    const calls = new Map<number, OpenAIAccumulator>()
+    for await (const data of readSseData(response)) {
+      if (data === '[DONE]') break
+      let payload: unknown
+      try {
+        payload = JSON.parse(data)
+      } catch {
+        continue
+      }
+      const choice = (payload as { choices?: Array<Record<string, unknown>> }).choices?.[0]
+      if (choice === undefined) continue
+      const delta = choice.delta as
+        | {
+            content?: string
+            tool_calls?: Array<{
+              index?: number
+              id?: string
+              function?: { name?: string; arguments?: string }
+            }>
+          }
+        | undefined
+      if (delta?.content !== undefined && delta.content !== '') {
+        yield { kind: 'text-delta', text: delta.content }
+      }
+      for (const toolCall of delta?.tool_calls ?? []) {
+        const index = toolCall.index ?? 0
+        const acc = calls.get(index) ?? { arguments: '' }
+        if (toolCall.id !== undefined) acc.id = toolCall.id
+        if (toolCall.function?.name !== undefined) acc.name = toolCall.function.name
+        if (toolCall.function?.arguments !== undefined) {
+          acc.arguments += toolCall.function.arguments
+        }
+        calls.set(index, acc)
+      }
+    }
+
+    for (const [index, call] of [...calls.entries()].sort(([a], [b]) => a - b)) {
+      if (call.name === undefined) continue
+      yield {
+        kind: 'tool-call',
+        call: {
+          callId: call.id ?? `openai-call-${index}`,
+          toolName: call.name,
+          input: parseArguments(call.arguments),
+        },
+      }
+    }
+    yield { kind: 'done' }
+  }
+}

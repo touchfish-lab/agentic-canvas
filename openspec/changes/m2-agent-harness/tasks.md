@@ -29,11 +29,13 @@
 
 ## 4. 真实 Runtime
 
-- [ ] 4.1 (B) `openai-compatible` adapter：原生 tools、文本流、tool-call 聚合、错误映射
-- [ ] 4.2 (B) `anthropic` adapter：tool_use、文本流、tool result resume、错误映射
+- [x] 4.1 (B) `openai-compatible` adapter：原生 tools、文本流、tool-call 聚合、错误映射
+- [x] 4.2 (B) `anthropic` adapter：tool_use、文本流、tool result resume、错误映射
 - [ ] 4.3 (B) 服务端代理持有 API key；浏览器不接触 key；Mock 仍为默认离线模式
-- [ ] 4.4 (B) provider fixture 测试：统一事件序列、工具参数、失败/取消
+- [x] 4.4 (B) provider fixture 测试：统一事件序列、工具参数、失败/取消
 - [ ] 4.5 (B) DSH 适配 spike：验证 tool-call/resume 语义；结论回写本 change，不阻塞主链路
+
+> 4.3 的 server proxy handler 已具备，HTTP 进程接线与真实 key 验证仍待做。
 
 ## 5. Panel 集成
 

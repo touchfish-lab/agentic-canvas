@@ -1,0 +1,115 @@
+/** ProviderRuntime:工具循环、resume 配对与多轮消息。 */
+
+import { describe, expect, it } from 'vitest'
+import type { AgentEvent, RuntimeDeps } from '../../../../shared/agent-runtime'
+import type { ToolCall, ToolExecutionResult } from '../../../../shared/tool-protocol'
+import { ProviderRuntime } from '../runtime'
+import type { ProviderAdapter, ProviderStreamRequest } from '../types'
+
+const toolCall: ToolCall = {
+  callId: 'call-1',
+  toolName: 'create_elements',
+  input: { elements: [] },
+}
+
+function success(): ToolExecutionResult {
+  return {
+    ok: true,
+    toolName: 'create_elements',
+    callId: 'call-1',
+    affectedIds: ['e1'],
+    transaction: {
+      id: 'tx1',
+      origin: 'agent',
+      actorId: 'agent-main',
+      episode: 'ep-1',
+      hlc: { physical: 1, counter: 1 },
+      operations: [],
+    },
+    summary: '已创建 1 个元素',
+  }
+}
+
+function fakeRegistry(): RuntimeDeps['registry'] {
+  return {
+    list: () => [],
+    execute: async () => {
+      throw new Error('不应由 provider 执行工具')
+    },
+    dryRun: async () => {
+      throw new Error('不应由 provider dry-run')
+    },
+  }
+}
+
+class FakeAdapter implements ProviderAdapter {
+  readonly id = 'openai-compatible' as const
+  readonly requests: ProviderStreamRequest[] = []
+
+  async *stream(request: ProviderStreamRequest) {
+    this.requests.push(request)
+    if (this.requests.length === 1) {
+      yield { kind: 'text-delta' as const, text: '先创建。' }
+      yield { kind: 'tool-call' as const, call: toolCall }
+    } else {
+      yield { kind: 'text-delta' as const, text: '创建完成。' }
+    }
+    yield { kind: 'done' as const }
+  }
+}
+
+async function collectWithResume(runtime: ProviderRuntime, message: string): Promise<AgentEvent[]> {
+  const events: AgentEvent[] = []
+  for await (const event of runtime.converse({ message })) {
+    events.push(event)
+    if (event.kind === 'tool-call') {
+      runtime.resume(event.call.callId, success())
+    }
+  }
+  return events
+}
+
+describe('ProviderRuntime', () => {
+  it('执行 tool-call → resume → 下一轮 provider 请求', async () => {
+    const adapter = new FakeAdapter()
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+    const events = await collectWithResume(runtime, '创建元素')
+
+    expect(adapter.requests).toHaveLength(2)
+    expect(events.some((event) => event.kind === 'tool-call')).toBe(true)
+    expect(events.at(-1)?.kind).toBe('turn-done')
+    expect(
+      adapter.requests[1]?.messages.some(
+        (message) => message.role === 'tool' && message.toolCallId === 'call-1',
+      ),
+    ).toBe(true)
+  })
+
+  it('多轮对话把上一轮 assistant 消息带入下一次请求', async () => {
+    const adapter = new FakeAdapter()
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+    await collectWithResume(runtime, '第一轮')
+    await collectWithResume(runtime, '第二轮')
+
+    expect(adapter.requests).toHaveLength(3)
+    expect(
+      adapter.requests[2]?.messages.some(
+        (message) => message.role === 'assistant' && message.content.includes('创建完成'),
+      ),
+    ).toBe(true)
+  })
+
+  it('并发 turn 返回可读错误而非互相覆盖', async () => {
+    const adapter = new FakeAdapter()
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+    const first = runtime.converse({ message: '第一轮' })
+    const iterator = first[Symbol.asyncIterator]()
+    await iterator.next()
+
+    const events: AgentEvent[] = []
+    for await (const event of runtime.converse({ message: '第二轮' })) events.push(event)
+    expect(events.some((event) => event.kind === 'error')).toBe(true)
+    expect(events.at(-1)?.kind).toBe('turn-done')
+    await iterator.return?.()
+  })
+})
