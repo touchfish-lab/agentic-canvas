@@ -101,6 +101,8 @@ export interface ConversationInput {
   readonly message: string
   /** 本轮开始前的会话历史;真实 provider 用于恢复多轮上下文。 */
   readonly history?: readonly AgentHistoryMessage[]
+  /** 已渲染的画布上下文;由组装层生成,provider 作为 system 注入。 */
+  readonly context?: string
 }
 
 /** 统一 Runtime 接口:面板与工具执行层只依赖此抽象。 */
