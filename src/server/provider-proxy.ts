@@ -60,9 +60,14 @@ export async function handleProviderProxy(
   if (init.body !== undefined) init.duplex = 'half'
   const upstream = await fetchImpl(target, init)
 
+  // Node fetch 会自动解压上游 body;必须去掉压缩/长度头,否则浏览器会按 zstd/gzip 再解压失败
+  const responseHeaders = new Headers(upstream.headers)
+  responseHeaders.delete('content-encoding')
+  responseHeaders.delete('content-length')
+  responseHeaders.delete('transfer-encoding')
   return new Response(upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,
-    headers: upstream.headers,
+    headers: responseHeaders,
   })
 }

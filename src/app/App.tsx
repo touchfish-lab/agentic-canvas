@@ -64,7 +64,7 @@ function configuredRuntime(): {
   const model = import.meta.env.VITE_AGENT_MODEL
   const configuredBaseURL = import.meta.env.VITE_AGENT_BASE_URL
   if (providerId === 'openai-compatible') {
-    const baseURL = configuredBaseURL ?? '/api/openai/v1'
+    const baseURL = configuredBaseURL ?? '/api/openai'
     return {
       runtimeProvider: createOpenAICompatibleProvider({ baseURL }),
       runtimeLabel: 'OpenAI',
@@ -73,7 +73,7 @@ function configuredRuntime(): {
     }
   }
   if (providerId === 'anthropic') {
-    const baseURL = configuredBaseURL ?? '/api/anthropic/v1'
+    const baseURL = configuredBaseURL ?? '/api/anthropic'
     return {
       runtimeProvider: createAnthropicProvider({ baseURL }),
       runtimeLabel: 'Anthropic',
