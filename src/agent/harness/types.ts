@@ -28,11 +28,19 @@ export type HarnessEvent =
   | { readonly kind: 'turn-failed'; readonly turnId: string; readonly message: string }
   | { readonly kind: 'turn-aborted'; readonly turnId: string }
 
+export interface HarnessPlugin {
+  readonly name: string
+  /** 只观察 harness 事件;不得改变事件顺序或吞掉异常。 */
+  onEvent?(event: HarnessEvent): void
+}
+
 export interface AgentHarnessDeps {
   readonly runtime: AgentRuntime
   /** 工具执行桥接:与现有 AgentPanelDeps 同形,由组装层注入。 */
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
   readonly memory?: LoopMemory
+  /** M2 扩展点:telemetry、context、memory recorder 等以插件观察事件。 */
+  readonly plugins?: readonly HarnessPlugin[]
 }
 
 export interface HarnessState {

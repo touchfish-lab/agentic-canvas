@@ -2630,3 +2630,22 @@ summary:focus-visible {
     width: calc(100% - 28px);
   }
 }
+
+/* M2: Agent 停止/重试 */
+.stop-btn {
+  background: #1d232b;
+}
+
+.error-retry-btn {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid rgba(15, 118, 110, 0.25);
+  border-radius: 5px;
+  color: var(--accent);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.error-retry-btn:hover {
+  background: var(--accent-soft);
+}

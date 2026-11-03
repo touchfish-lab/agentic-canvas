@@ -26,6 +26,7 @@ import {
   PaperclipIcon,
   SendIcon,
   SparklesIcon,
+  StopIcon,
 } from './icons'
 
 import { DEFAULT_CANVAS_ID, threadStorageKey } from './storage'
@@ -152,7 +153,11 @@ export function AgentPanel({
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
   const [initialThread] = useState(() => loadPersistedThread(canvasId))
-  const { entries, records, episodes, busy, send } = useAgentHarness(deps, initialThread, canvasId)
+  const { entries, records, episodes, busy, send, retry, stop } = useAgentHarness(
+    deps,
+    initialThread,
+    canvasId,
+  )
   const [input, setInput] = useState('')
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
@@ -253,6 +258,15 @@ export function AgentPanel({
                         <AlertIcon size={13} />
                         <span>{entry.message}</span>
                         {entry.retryable && <span className="error-retry">(可重试)</span>}
+                        {entry.retryable && (
+                          <button
+                            type="button"
+                            className="error-retry-btn"
+                            onClick={() => void retry()}
+                          >
+                            重试
+                          </button>
+                        )}
                       </div>
                     </div>
                   </li>
@@ -362,14 +376,20 @@ export function AgentPanel({
               <PaperclipIcon size={16} />
             </button>
             <span className="composer-spacer" />
-            <button
-              type="submit"
-              className="send-btn"
-              aria-label="发送"
-              disabled={busy || input.trim() === ''}
-            >
-              <SendIcon size={15} />
-            </button>
+            {busy ? (
+              <button type="button" className="send-btn stop-btn" aria-label="停止" onClick={stop}>
+                <StopIcon size={15} />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="send-btn"
+                aria-label="发送"
+                disabled={input.trim() === ''}
+              >
+                <SendIcon size={15} />
+              </button>
+            )}
           </div>
         </div>
         <div className="composer-hint">

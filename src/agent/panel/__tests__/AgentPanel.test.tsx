@@ -177,6 +177,7 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('模拟供应商故障')).toBeInTheDocument()
     expect(within(alert).getByText('(可重试)')).toBeInTheDocument()
+    expect(within(alert).getByRole('button', { name: '重试' })).toBeInTheDocument()
     // error 不终止流:兜底回复仍然出现
     expect(await screen.findByText('兜底回复。')).toBeInTheDocument()
   })

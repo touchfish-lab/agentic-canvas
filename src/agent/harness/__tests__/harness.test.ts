@@ -160,6 +160,27 @@ describe('AgentHarness', () => {
     )
   })
 
+  it('plugin 通过 onEvent 观察完整事件流', async () => {
+    const runtime = createRuntime([{ kind: 'say', text: '插件观察' }])
+    const seen: string[] = []
+    const harness = new AgentHarness({
+      runtime,
+      executeTool: async (toolCall) => success(toolCall),
+      plugins: [
+        {
+          name: 'test-recorder',
+          onEvent: (event) => seen.push(event.kind),
+        },
+      ],
+    })
+
+    await collect(harness.send('你好'))
+
+    expect(seen).toEqual(
+      expect.arrayContaining(['turn-started', 'text-delta', 'text-done', 'turn-finished']),
+    )
+  })
+
   it('同一实例不允许并发 turn', async () => {
     const runtime = createRuntime([{ kind: 'say', text: '慢回复' }])
     const harness = new AgentHarness({

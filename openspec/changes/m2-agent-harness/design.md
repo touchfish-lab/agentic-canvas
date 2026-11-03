@@ -37,6 +37,8 @@ M2 需要同时解决：真实模型、多轮工具调用、可取消、可重�
 
 **M2-G · 取消与重试。** Harness 保存 AbortController；`stop()` 触发 `turn-aborted`，不再 resume 未完成工具；重试创建新 turn，保留用户消息、丢弃未完成 assistant/tool 记录。
 
+**M2-I · 轻量 HarnessPlugin，而不是自建 DI 容器。** 插件只实现 `onEvent(event)`，用于 telemetry、memory recorder、context 观察；不接管 Runtime、不改变事件顺序。真正的 provider/memory/context 仍通过显式依赖注入，避免把 3 人项目做成插件框架。
+
 **M2-H · DSH 适配 spike。** 先写一个只读适配器验证事件/工具调用映射；若 DSH 的 loop 与本地 `AgentHarness` 重叠，则只把 DSH 当 Runtime provider，不接管本地 memory。
 
 ## Risks / Trade-offs

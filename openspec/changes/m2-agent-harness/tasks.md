@@ -10,6 +10,8 @@
 - [x] 1.4 (B) 实现重试：保留用户消息、丢弃未完成 assistant/tool 记录、新 turn
 - [x] 1.5 (B) vitest：纯 TS 驱动 Mock Runtime，断言事件顺序、executeTool 参数、resume 次数
 
+- [x] 1.6 (B) HarnessPlugin 事件扩展点：插件只观察事件，不改写事件顺序；telemetry/memory/context 可后置接入
+
 ## 2. Loop Memory
 
 - [x] 2.1 (B) 定义 per-canvas 记忆模型：user/assistant/tool-call/tool-result/context 记录
@@ -35,9 +37,9 @@
 
 ## 5. Panel 集成
 
-- [ ] 5.1 (B) `AgentPanel` 改为 harness 视图：消息、执行记录、停止、重试
+- [x] 5.1 (B) `AgentPanel` 改为 harness 视图：消息、执行记录、停止、重试
 - [ ] 5.2 (B) 模型选择/模式标识与 Mock/真实切换；错误提示不暴露 key
-- [ ] 5.3 (B) 每张画布独立记忆；切换画布不串消息
+- [x] 5.3 (B) 每张画布独立记忆；切换画布不串消息
 - [ ] 5.4 (B) 回归 M1 手工链路；更新相关 jsdom 测试
 
 ## 6. 验收

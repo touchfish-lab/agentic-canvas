@@ -36,6 +36,7 @@ export interface UseAgentHarnessResult {
   readonly episodes: readonly string[]
   readonly busy: boolean
   readonly send: (text: string) => Promise<void>
+  readonly retry: () => Promise<void>
   readonly stop: () => void
 }
 
@@ -167,18 +168,12 @@ export function useAgentHarness(
     [finalizeStream],
   )
 
-  const send = useCallback(
-    async (raw: string): Promise<void> => {
-      const harness = harnessRef.current
-      if (harness === null) return
-      if (busyRef.current) return
-      const text = raw.trim()
-      if (text === '') return
-
+  const consume = useCallback(
+    async (stream: AsyncIterable<HarnessEvent>): Promise<void> => {
       busyRef.current = true
       setBusy(true)
       try {
-        for await (const event of harness.send(text)) {
+        for await (const event of stream) {
           applyEvent(event)
         }
       } catch (error) {
@@ -200,9 +195,27 @@ export function useAgentHarness(
     [applyEvent, finalizeStream],
   )
 
+  const send = useCallback(
+    async (raw: string): Promise<void> => {
+      const harness = harnessRef.current
+      if (harness === null || busyRef.current) return
+      const text = raw.trim()
+      if (text === '') return
+      await consume(harness.send(text))
+    },
+    [consume],
+  )
+
+  const retry = useCallback(async (): Promise<void> => {
+    const harness = harnessRef.current
+    if (harness === null || busyRef.current) return
+    const stream = harness.retry()
+    if (stream !== null) await consume(stream)
+  }, [consume])
+
   const stop = useCallback(() => {
     harnessRef.current?.stop()
   }, [])
 
-  return { entries, records, episodes, busy, send, stop }
+  return { entries, records, episodes, busy, send, retry, stop }
 }

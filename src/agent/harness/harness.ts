@@ -12,7 +12,7 @@ import type { AgentError } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import { InMemoryLoopMemory } from '../memory/in-memory'
 import type { LoopMemory } from '../memory/types'
-import type { AgentHarnessDeps, HarnessEvent, HarnessState } from './types'
+import type { AgentHarnessDeps, HarnessEvent, HarnessPlugin, HarnessState } from './types'
 
 let turnSeq = 0
 
@@ -35,6 +35,7 @@ export class AgentHarness {
   private readonly runtime: AgentHarnessDeps['runtime']
   private readonly executeTool: AgentHarnessDeps['executeTool']
   private readonly memory: LoopMemory
+  private readonly plugins: readonly HarnessPlugin[]
   private activeTurn: { id: string; controller: AbortController } | null = null
   private lastInput: string | null = null
 
@@ -42,6 +43,14 @@ export class AgentHarness {
     this.runtime = deps.runtime
     this.executeTool = deps.executeTool
     this.memory = deps.memory ?? new InMemoryLoopMemory()
+    this.plugins = deps.plugins ?? []
+  }
+
+  private emit(event: HarnessEvent): HarnessEvent {
+    for (const plugin of this.plugins) {
+      plugin.onEvent?.(event)
+    }
+    return event
   }
 
   state(): HarnessState {
@@ -75,7 +84,7 @@ export class AgentHarness {
     this.lastInput = input
     this.memory.append({ kind: 'user', turnId, text: input, at: Date.now() })
 
-    yield { kind: 'turn-started', turnId, input }
+    yield this.emit({ kind: 'turn-started', turnId, input })
 
     let streamText = ''
     const appendAssistant = (text: string): void => {
@@ -86,7 +95,7 @@ export class AgentHarness {
     try {
       for await (const event of this.runtime.converse({ message: input })) {
         if (controller.signal.aborted) {
-          yield { kind: 'turn-aborted', turnId }
+          yield this.emit({ kind: 'turn-aborted', turnId })
           return
         }
 
@@ -98,28 +107,28 @@ export class AgentHarness {
               episode: event.episode,
               at: Date.now(),
             })
-            yield { kind: 'episode-started', turnId, episode: event.episode }
+            yield this.emit({ kind: 'episode-started', turnId, episode: event.episode })
             break
 
           case 'text-delta':
             streamText += event.text
-            yield { kind: 'text-delta', turnId, text: event.text }
+            yield this.emit({ kind: 'text-delta', turnId, text: event.text })
             break
 
           case 'text-done':
             appendAssistant(streamText)
             streamText = ''
-            yield { kind: 'text-done', turnId }
+            yield this.emit({ kind: 'text-done', turnId })
             break
 
           case 'tool-call': {
             this.memory.append({ kind: 'tool-call', turnId, call: event.call, at: Date.now() })
-            yield {
+            yield this.emit({
               kind: 'tool-started',
               turnId,
               call: event.call,
               episode: event.episode,
-            }
+            })
 
             let result: ToolExecutionResult
             try {
@@ -135,10 +144,10 @@ export class AgentHarness {
               result,
               at: Date.now(),
             })
-            yield { kind: 'tool-finished', turnId, call: event.call, result }
+            yield this.emit({ kind: 'tool-finished', turnId, call: event.call, result })
 
             if (controller.signal.aborted) {
-              yield { kind: 'turn-aborted', turnId }
+              yield this.emit({ kind: 'turn-aborted', turnId })
               return
             }
 
@@ -147,22 +156,24 @@ export class AgentHarness {
           }
 
           case 'error':
-            yield { kind: 'error', turnId, error: event.error }
+            yield this.emit({ kind: 'error', turnId, error: event.error })
             break
 
           case 'turn-done':
-            yield { kind: 'turn-finished', turnId }
+            yield this.emit({ kind: 'turn-finished', turnId })
             return
         }
       }
 
       // Runtime 流没有显式 turn-done 时的兜底
-      yield controller.signal.aborted
-        ? { kind: 'turn-aborted', turnId }
-        : { kind: 'turn-finished', turnId }
+      yield this.emit(
+        controller.signal.aborted
+          ? { kind: 'turn-aborted', turnId }
+          : { kind: 'turn-finished', turnId },
+      )
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      yield { kind: 'turn-failed', turnId, message }
+      yield this.emit({ kind: 'turn-failed', turnId, message })
     } finally {
       appendAssistant(streamText)
       this.activeTurn = null
