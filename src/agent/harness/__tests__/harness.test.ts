@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type { MockScript, ScriptedRuntime } from '../../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
 import { createMockRuntimeProvider } from '../../runtime'
-import { InMemoryLoopMemory } from '../../memory/in-memory'
 import { AgentHarness } from '../harness'
 import type { HarnessEvent } from '../types'
 
@@ -63,8 +62,7 @@ describe('AgentHarness', () => {
       { kind: 'say', text: '创建完成。' },
     ])
     const executeTool = vi.fn(async (toolCall: ToolCall) => success(toolCall))
-    const memory = new InMemoryLoopMemory()
-    const harness = new AgentHarness({ runtime, executeTool, memory })
+    const harness = new AgentHarness({ runtime, executeTool })
 
     const events = await collect(harness.send('创建文本'))
 
@@ -81,12 +79,6 @@ describe('AgentHarness', () => {
     expect(events.some((event) => event.kind === 'tool-finished' && event.result.ok)).toBe(true)
     expect(events.at(-1)?.kind).toBe('turn-finished')
     expect(harness.state().busy).toBe(false)
-
-    const recordKinds = memory.records().map((record) => record.kind)
-    expect(recordKinds).toContain('user')
-    expect(recordKinds).toContain('assistant')
-    expect(recordKinds).toContain('tool-call')
-    expect(recordKinds).toContain('tool-result')
   })
 
   it('工具桥接异常被规范化为失败结果,流不悬挂', async () => {
@@ -141,11 +133,18 @@ describe('AgentHarness', () => {
     const runtime = createRuntime([
       { kind: 'fail', error: { code: 'provider_error', message: '模拟失败', retryable: true } },
     ])
-    const memory = new InMemoryLoopMemory()
+    const started: string[] = []
     const harness = new AgentHarness({
       runtime,
       executeTool: async (toolCall) => success(toolCall),
-      memory,
+      plugins: [
+        {
+          name: 'turn-recorder',
+          onEvent: (event) => {
+            if (event.kind === 'turn-started') started.push(event.input)
+          },
+        },
+      ],
     })
 
     await collect(harness.send('重试我'))
@@ -153,11 +152,7 @@ describe('AgentHarness', () => {
     expect(retryStream).not.toBeNull()
     await collect(retryStream!)
 
-    const userRecords = memory.records().filter((record) => record.kind === 'user')
-    expect(userRecords).toHaveLength(2)
-    expect(userRecords.every((record) => record.kind === 'user' && record.text === '重试我')).toBe(
-      true,
-    )
+    expect(started).toEqual(['重试我', '重试我'])
   })
 
   it('plugin 通过 onEvent 观察完整事件流', async () => {

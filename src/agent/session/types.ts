@@ -1,0 +1,62 @@
+/** per-canvas agent session: append-only typed event log。 */
+
+import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+
+interface BaseEvent {
+  readonly id: string
+  readonly turnId: string
+  readonly at: number
+}
+
+export type AgentSessionEvent =
+  | (BaseEvent & { readonly kind: 'user'; readonly text: string })
+  | (BaseEvent & { readonly kind: 'assistant'; readonly text: string })
+  | (BaseEvent & {
+      readonly kind: 'tool-call'
+      readonly call: ToolCall
+      readonly episode: string
+    })
+  | (BaseEvent & {
+      readonly kind: 'tool-result'
+      readonly call: ToolCall
+      readonly result: ToolExecutionResult
+    })
+  | (BaseEvent & {
+      readonly kind: 'error'
+      readonly message: string
+      readonly retryable: boolean
+    })
+  | (BaseEvent & { readonly kind: 'episode'; readonly episode: string })
+  | (BaseEvent & {
+      readonly kind: 'turn'
+      readonly status: 'finished' | 'failed' | 'aborted'
+    })
+
+/** append 时由 session 生成 id/at。 */
+export type AgentSessionEventInput =
+  | { readonly kind: 'user'; readonly turnId: string; readonly text: string }
+  | { readonly kind: 'assistant'; readonly turnId: string; readonly text: string }
+  | {
+      readonly kind: 'tool-call'
+      readonly turnId: string
+      readonly call: ToolCall
+      readonly episode: string
+    }
+  | {
+      readonly kind: 'tool-result'
+      readonly turnId: string
+      readonly call: ToolCall
+      readonly result: ToolExecutionResult
+    }
+  | {
+      readonly kind: 'error'
+      readonly turnId: string
+      readonly message: string
+      readonly retryable: boolean
+    }
+  | { readonly kind: 'episode'; readonly turnId: string; readonly episode: string }
+  | {
+      readonly kind: 'turn'
+      readonly turnId: string
+      readonly status: 'finished' | 'failed' | 'aborted'
+    }

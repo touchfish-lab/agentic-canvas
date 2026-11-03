@@ -3,7 +3,6 @@
 import type { AgentRuntime } from '../../shared/agent-runtime'
 import type { AgentError } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
-import type { LoopMemory } from '../memory/types'
 
 /** UI 消费的 harness 事件。 */
 export type HarnessEvent =
@@ -38,7 +37,6 @@ export interface AgentHarnessDeps {
   readonly runtime: AgentRuntime
   /** 工具执行桥接:与现有 AgentPanelDeps 同形,由组装层注入。 */
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
-  readonly memory?: LoopMemory
   /** M2 扩展点:telemetry、context、memory recorder 等以插件观察事件。 */
   readonly plugins?: readonly HarnessPlugin[]
 }

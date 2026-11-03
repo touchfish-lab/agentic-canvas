@@ -1,8 +1,8 @@
 /**
  * Agent 对话面板(M1 任务 4.1~4.3,规格 agent-panel)。
  *
- * 当前形态为画布底部的 Agent dock:空状态展示建议,发送后在上方展开消息与执行记录,
- * 收起后只保留输入区,不遮挡画布。
+ * M2 形态:消息/执行记录从 per-canvas AgentSession 派生,loop 由 AgentHarness 驱动。
+ * 组件本身不再持有 Runtime 循环,也不再单独持久化 thread 快照。
  *
  * 职责与边界:
  * - 输入框 + 消息流:一条用户消息即一条用户指令,发起一轮 converse;
@@ -17,7 +17,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useAgentHarness } from './useAgentHarness'
 import { ExecutionLog } from './ExecutionLog'
-import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
+import type { AgentPanelDeps } from './types'
 import {
   AlertIcon,
   BotIcon,
@@ -29,76 +29,7 @@ import {
   StopIcon,
 } from './icons'
 
-import { DEFAULT_CANVAS_ID, threadStorageKey } from './storage'
-
-const THREAD_ENTRY_LIMIT = 200
-
-interface PersistedThread {
-  readonly entries: readonly ChatEntry[]
-  readonly records: readonly ExecutionRecordEntry[]
-  readonly episodes: readonly string[]
-}
-
-function isChatEntry(value: unknown): value is ChatEntry {
-  if (value === null || typeof value !== 'object') return false
-  const entry = value as Record<string, unknown>
-  if (entry.kind === 'user') return typeof entry.id === 'string' && typeof entry.text === 'string'
-  if (entry.kind === 'agent-text') {
-    return (
-      typeof entry.id === 'string' &&
-      typeof entry.text === 'string' &&
-      typeof entry.done === 'boolean'
-    )
-  }
-  if (entry.kind === 'error') {
-    return (
-      typeof entry.id === 'string' &&
-      typeof entry.message === 'string' &&
-      typeof entry.retryable === 'boolean'
-    )
-  }
-  return false
-}
-
-function isExecutionRecord(value: unknown): value is ExecutionRecordEntry {
-  if (value === null || typeof value !== 'object') return false
-  const record = value as Record<string, unknown>
-  return (
-    typeof record.callId === 'string' &&
-    typeof record.toolName === 'string' &&
-    typeof record.episode === 'string' &&
-    typeof record.inputSummary === 'string' &&
-    (record.status === 'success' || record.status === 'failure')
-  )
-}
-
-function loadPersistedThread(canvasId: string): PersistedThread | null {
-  try {
-    const raw = window.localStorage.getItem(threadStorageKey(canvasId))
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<PersistedThread>
-    if (
-      !Array.isArray(parsed.entries) ||
-      !Array.isArray(parsed.records) ||
-      !Array.isArray(parsed.episodes)
-    ) {
-      return null
-    }
-    const entries = parsed.entries
-      .filter(isChatEntry)
-      .map((entry) =>
-        entry.kind === 'agent-text' && !entry.done ? { ...entry, done: true } : entry,
-      )
-      .slice(-THREAD_ENTRY_LIMIT)
-    const records = parsed.records.filter(isExecutionRecord).slice(-THREAD_ENTRY_LIMIT)
-    const episodes = parsed.episodes.filter(
-      (episode): episode is string => typeof episode === 'string',
-    )
-    return { entries, records, episodes }
-  } catch {
-    return null
-  }
-}
+import { DEFAULT_CANVAS_ID } from './storage'
 
 interface Suggestion {
   readonly title: string
@@ -152,10 +83,8 @@ export function AgentPanel({
   canvasId = DEFAULT_CANVAS_ID,
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
-  const [initialThread] = useState(() => loadPersistedThread(canvasId))
   const { entries, records, episodes, busy, send, retry, stop, canRetry } = useAgentHarness(
     deps,
-    initialThread,
     canvasId,
   )
   const [input, setInput] = useState('')
@@ -168,19 +97,6 @@ export function AgentPanel({
     if (!threadOpen || isFeed) return
     endRef.current?.scrollIntoView?.({ block: 'end' })
   }, [entries, records, busy, threadOpen, isFeed])
-
-  // 一轮结束后落一次本地快照;不在流式过程中逐 token 写 localStorage
-  useEffect(() => {
-    if (busy) return
-    try {
-      window.localStorage.setItem(
-        threadStorageKey(canvasId),
-        JSON.stringify({ entries, records, episodes }),
-      )
-    } catch {
-      // 本地存储写失败不影响对话
-    }
-  }, [entries, records, episodes, busy, canvasId])
 
   const handleSubmit = () => {
     const text = input.trim()

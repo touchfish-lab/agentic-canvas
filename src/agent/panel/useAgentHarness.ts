@@ -7,7 +7,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AgentHarness } from '../harness'
-import { LocalLoopMemory } from '../memory/local'
+import { AgentSession } from '../session/session'
+import { SessionRecorder } from '../session/recorder'
+import { deriveSessionView } from './sessionView'
 import type { HarnessEvent } from '../harness/types'
 import type { ToolExecutionResult } from '../../shared/tool-protocol'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
@@ -25,12 +27,6 @@ function nextViewId(prefix: string): string {
   return `view-${prefix}-${viewSeq}`
 }
 
-export interface PersistedAgentThread {
-  readonly entries: readonly ChatEntry[]
-  readonly records: readonly ExecutionRecordEntry[]
-  readonly episodes: readonly string[]
-}
-
 export interface UseAgentHarnessResult {
   readonly entries: readonly ChatEntry[]
   readonly records: readonly ExecutionRecordEntry[]
@@ -42,35 +38,43 @@ export interface UseAgentHarnessResult {
   readonly canRetry: boolean
 }
 
-export function useAgentHarness(
-  deps: AgentPanelDeps,
-  initial?: PersistedAgentThread | null,
-  canvasId?: string,
-): UseAgentHarnessResult {
-  const [entries, setEntries] = useState<readonly ChatEntry[]>(initial?.entries ?? [])
-  const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>(initial?.records ?? [])
-  const [episodes, setEpisodes] = useState<readonly string[]>(initial?.episodes ?? [])
+export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAgentHarnessResult {
+  const [session] = useState(() => new AgentSession(canvasId ?? 'default'))
+  const [initialView] = useState(() => deriveSessionView(session.events()))
+  const [entries, setEntries] = useState<readonly ChatEntry[]>(initialView.entries)
+  const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>(initialView.records)
+  const [episodes, setEpisodes] = useState<readonly string[]>(initialView.episodes)
   const [busy, setBusy] = useState(false)
   const [canRetry, setCanRetry] = useState(false)
   const busyRef = useRef(false)
   const streamIdRef = useRef<string | null>(null)
   const harnessRef = useRef<AgentHarness | null>(null)
+  const cleanupTimerRef = useRef<number | null>(null)
 
   if (harnessRef.current === null) {
     harnessRef.current = new AgentHarness({
       runtime: deps.runtime,
       executeTool: deps.executeTool,
-      ...(canvasId === undefined ? {} : { memory: new LocalLoopMemory(canvasId) }),
+      plugins: [new SessionRecorder(session)],
     })
   }
 
-  // 组件卸载/切换画布时停止旧 turn,避免不可见会话继续写 memory
-  useEffect(
-    () => () => {
-      harnessRef.current?.stop()
-    },
-    [],
-  )
+  // 组件卸载/切换画布时停止旧 turn,避免不可见会话继续写 memory。
+  // 延迟一拍再 stop:React StrictMode 会 setup → cleanup → setup,
+  // 若在 cleanup 同步 stop,开发模式下会把 initialPrompt 的 turn 直接取消。
+  useEffect(() => {
+    if (cleanupTimerRef.current !== null) {
+      window.clearTimeout(cleanupTimerRef.current)
+      cleanupTimerRef.current = null
+    }
+    return () => {
+      session.flush()
+      cleanupTimerRef.current = window.setTimeout(() => {
+        harnessRef.current?.stop()
+        cleanupTimerRef.current = null
+      }, 0)
+    }
+  }, [session])
 
   const finalizeStream = useCallback(() => {
     const id = streamIdRef.current

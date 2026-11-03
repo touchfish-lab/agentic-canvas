@@ -27,9 +27,9 @@ M2 需要同时解决：真实模型、多轮工具调用、可取消、可重�
 
 **M2-B · 事件流而非共享可变状态。** Harness 向 UI 发出 `turn-started` / `text-delta` / `tool-started` / `tool-finished` / `turn-finished` / `turn-failed` / `turn-aborted`。UI 维持只读视图模型，不反向修改 harness 内部状态。
 
-**M2-C · LoopMemory 采用 append-only 记录 + 派生上下文。** 原始记录包括 user、assistant、tool-call、tool-result；派生上下文按 token 预算裁剪。压缩只生成摘要记录，不删除原始记录；原始记录用于审计/重放，摘要用于 prompt。
+**M2-C · AgentSession 采用 append-only event log + 派生视图。** 原始事件包括 user、assistant、tool-call、tool-result、error、episode、turn；UI 视图和模型上下文都从 events 派生。压缩只生成摘要事件（shadow），不删除原始事件。
 
-**M2-D · per-canvas 命名空间。** 记忆键为 `ac::agent::memory::<canvasId>`；画布切换加载对应记忆，新建画布创建新命名空间。M1 的全局 `ac::agent::thread::v1` 只做迁移兜底，不继续写入。
+**M2-D · per-canvas 命名空间。** session 键为 `ac::agent::session::v1::<canvasId>`；画布切换加载对应 session，新建画布创建新命名空间。M1 的 thread 快照只做迁移兜底，不继续写入。
 
 **M2-E · 上下文优先级。** `SelectedElements` > `NearbyElements` > `CanvasSummary` > `HistorySummary`。超预算时先裁历史，再裁附近元素，最后压缩摘要；选中元素永不静默丢弃。
 
@@ -51,7 +51,7 @@ M2 需要同时解决：真实模型、多轮工具调用、可取消、可重�
 
 ## Migration Plan
 
-1. 新增 harness/memory 类型与单元测试，不动 UI。
+1. 新增 AgentSession/harness 类型与单元测试，不动 UI。
 2. `AgentPanel` 改为 harness 订阅者；Mock 下保持 M1 行为。
 3. 迁移 M1 thread 快照到 `memory::<canvasId>`（读取旧键一次，写新键）。
 4. 接入真实 provider，保留 Mock 开关。

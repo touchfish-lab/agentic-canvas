@@ -4,7 +4,7 @@
 
 ### Requirement: per-canvas 记忆隔离
 
-LoopMemory 必须（MUST）以 canvasId 作为命名空间，切换画布时加载对应记忆，新建画布不得（MUST NOT）继承旧画的对话或工具结果。
+AgentSession 必须（MUST）以 canvasId 作为命名空间，切换画布时加载对应记忆，新建画布不得（MUST NOT）继承旧画的对话或工具结果。
 
 #### Scenario: 切换画布
 - **WHEN** 用户从画布 A 切到画布 B
@@ -16,7 +16,7 @@ LoopMemory 必须（MUST）以 canvasId 作为命名空间，切换画布时加�
 
 ### Requirement: 记忆记录与压缩
 
-LoopMemory 必须（MUST）记录 user、assistant、tool-call、tool-result；当上下文超过 token 预算时必须（MUST）裁剪或摘要，且保留当前 turn 与选中元素。
+AgentSession 必须（MUST）记录 user、assistant、tool-call、tool-result、error、episode、turn；当上下文超过 token 预算时必须（MUST）裁剪或摘要，且保留当前 turn 与选中元素。
 
 #### Scenario: 超预算
 - **WHEN** 历史消息与工具结果超过预算
@@ -24,7 +24,7 @@ LoopMemory 必须（MUST）记录 user、assistant、tool-call、tool-result；�
 
 ### Requirement: 记忆持久化
 
-记忆必须（MUST）持久化到本地命名空间，并在刷新后恢复；损坏或版本不兼容时以空记忆启动并提示，不得（MUST NOT）导致 harness 崩溃。
+AgentSession 必须（MUST）持久化到本地命名空间，并在刷新后恢复；损坏或版本不兼容时以空记忆启动并提示，不得（MUST NOT）导致 harness 崩溃。
 
 #### Scenario: 刷新恢复
 - **WHEN** 用户在完成一轮对话后刷新

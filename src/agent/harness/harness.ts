@@ -4,14 +4,12 @@
  * 职责边界:
  * - 拥有一次 turn 的完整 Runtime 消费与 tool-call/resume 循环;
  * - UI 只消费 HarnessEvent,不直接 for-await Runtime;
- * - 记忆通过 LoopMemory 追加,不在 harness 内保存 UI 状态;
+ * - session/记忆由插件观察事件后写入,harness 本身不持有 UI 状态;
  * - 取消/失败与正常结束分开表达。
  */
 
 import type { AgentError } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
-import { InMemoryLoopMemory } from '../memory/in-memory'
-import type { LoopMemory } from '../memory/types'
 import type { AgentHarnessDeps, HarnessEvent, HarnessPlugin, HarnessState } from './types'
 
 let turnSeq = 0
@@ -34,7 +32,6 @@ function normalizeToolFailure(call: ToolCall, error: unknown): ToolExecutionResu
 export class AgentHarness {
   private readonly runtime: AgentHarnessDeps['runtime']
   private readonly executeTool: AgentHarnessDeps['executeTool']
-  private readonly memory: LoopMemory
   private readonly plugins: readonly HarnessPlugin[]
   private activeTurn: { id: string; controller: AbortController } | null = null
   private lastInput: string | null = null
@@ -42,7 +39,6 @@ export class AgentHarness {
   constructor(deps: AgentHarnessDeps) {
     this.runtime = deps.runtime
     this.executeTool = deps.executeTool
-    this.memory = deps.memory ?? new InMemoryLoopMemory()
     this.plugins = deps.plugins ?? []
   }
 
@@ -91,15 +87,8 @@ export class AgentHarness {
     const controller = new AbortController()
     this.activeTurn = { id: turnId, controller }
     this.lastInput = input
-    this.memory.append({ kind: 'user', turnId, text: input, at: Date.now() })
 
     yield this.emit({ kind: 'turn-started', turnId, input })
-
-    let streamText = ''
-    const appendAssistant = (text: string): void => {
-      if (text === '') return
-      this.memory.append({ kind: 'assistant', turnId, text, at: Date.now() })
-    }
 
     try {
       for await (const event of this.runtime.converse({ message: input })) {
@@ -110,28 +99,18 @@ export class AgentHarness {
 
         switch (event.kind) {
           case 'episode-started':
-            this.memory.append({
-              kind: 'episode',
-              turnId,
-              episode: event.episode,
-              at: Date.now(),
-            })
             yield this.emit({ kind: 'episode-started', turnId, episode: event.episode })
             break
 
           case 'text-delta':
-            streamText += event.text
             yield this.emit({ kind: 'text-delta', turnId, text: event.text })
             break
 
           case 'text-done':
-            appendAssistant(streamText)
-            streamText = ''
             yield this.emit({ kind: 'text-done', turnId })
             break
 
           case 'tool-call': {
-            this.memory.append({ kind: 'tool-call', turnId, call: event.call, at: Date.now() })
             yield this.emit({
               kind: 'tool-started',
               turnId,
@@ -146,13 +125,6 @@ export class AgentHarness {
               result = normalizeToolFailure(event.call, error)
             }
 
-            this.memory.append({
-              kind: 'tool-result',
-              turnId,
-              callId: event.call.callId,
-              result,
-              at: Date.now(),
-            })
             yield this.emit({ kind: 'tool-finished', turnId, call: event.call, result })
 
             if (controller.signal.aborted) {
@@ -184,7 +156,6 @@ export class AgentHarness {
       const message = error instanceof Error ? error.message : String(error)
       yield this.emit({ kind: 'turn-failed', turnId, message })
     } finally {
-      appendAssistant(streamText)
       this.activeTurn = null
     }
   }

@@ -13,7 +13,7 @@ M1 已经用 Mock 打穿「指令 → tool-call → registry → 真实 CanvasSt
 ## What Changes
 
 - **AgentHarness**：从 `AgentPanel` 抽出 turn/工具循环状态机，负责 `converse → tool-call → executeTool → resume → turn-done`、取消、重试、错误终止与 episode 生命周期；UI 只提交输入和渲染事件。
-- **LoopMemory**：per-canvas 的 append-only 会话记忆，记录 user / assistant / tool-call / tool-result / canvas context，提供 token 预算、裁剪与摘要；切换画布恢复对应记忆，新建画布隔离。
+- **AgentSession**：per-canvas 的 append-only 事件日志，记录 user / assistant / tool-call / tool-result / error / episode / turn；UI 与上下文都从事件派生。切换画布恢复对应 session，新建画布隔离。
 - **ContextBuilder**：构建 `CanvasSummary`、`SelectedElements`、`NearbyElements`、`HistorySummary`，控制注入 token，不让整张画布 JSON 直接进 prompt。
 - **真实 Runtime**：OpenAI 兼容与 Anthropic 适配器，使用 provider 原生 tool calling；Mock 继续作为测试/离线实现。
 - **Panel 重构**：`AgentPanel` 只作为视图层，展示 harness 事件、执行记录、停止/重试；工具执行仍经组装层注入的 `executeTool`。
@@ -25,7 +25,7 @@ M1 已经用 Mock 打穿「指令 → tool-call → registry → 真实 CanvasSt
 ### New Capabilities
 
 - `agent-harness`：可独立于 UI 运行的 agent turn 状态机，负责工具循环、取消、错误与 episode。
-- `loop-memory`：按画布隔离的会话/工具记忆、持久化、token 预算与压缩。
+- `loop-memory`：按画布隔离的 AgentSession 事件日志、派生的会话/工具记忆、持久化、token 预算与压缩。
 - `agent-context`：画布摘要、选中/附近元素、历史摘要的构建与裁剪。
 
 ### Modified Capabilities

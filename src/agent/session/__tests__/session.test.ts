@@ -1,0 +1,126 @@
+/** AgentSession: append-only、按画布持久化与 derive 输入。 */
+
+import { beforeEach, describe, expect, it } from 'vitest'
+import { AgentSession } from '../session'
+import { agentSessionStorageKey, clearSessionEvents } from '../storage'
+import { deriveSessionView } from '../../panel/sessionView'
+
+class TestStorage implements Storage {
+  private readonly map = new Map<string, string>()
+  get length(): number {
+    return this.map.size
+  }
+  clear(): void {
+    this.map.clear()
+  }
+  getItem(key: string): string | null {
+    return this.map.get(key) ?? null
+  }
+  key(index: number): string | null {
+    return [...this.map.keys()][index] ?? null
+  }
+  removeItem(key: string): void {
+    this.map.delete(key)
+  }
+  setItem(key: string, value: string): void {
+    this.map.set(key, value)
+  }
+}
+
+describe('AgentSession', () => {
+  let storage: TestStorage
+
+  beforeEach(() => {
+    storage = new TestStorage()
+  })
+
+  it('flush 后按 canvasId 恢复事件', () => {
+    const session = new AgentSession('canvas-a', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '你好' })
+    session.append({ kind: 'assistant', turnId: 't1', text: '你好' })
+    session.flush()
+
+    const restored = new AgentSession('canvas-a', storage)
+    expect(restored.events().map((event) => event.kind)).toEqual(['user', 'assistant'])
+    expect(new AgentSession('canvas-b', storage).events()).toEqual([])
+  })
+
+  it('迁移 M1 thread 快照后删除旧键', () => {
+    storage.setItem(
+      'ac::agent::thread::v1::canvas-legacy',
+      JSON.stringify({
+        entries: [
+          { kind: 'user', id: 'u1', text: '旧消息' },
+          { kind: 'agent-text', id: 'a1', text: '旧回复', done: true },
+          { kind: 'error', id: 'e1', message: '旧错误', retryable: true },
+        ],
+        records: [],
+        episodes: ['ep-old'],
+      }),
+    )
+
+    const session = new AgentSession('canvas-legacy', storage)
+    expect(session.events().map((event) => event.kind)).toEqual([
+      'user',
+      'assistant',
+      'error',
+      'episode',
+    ])
+    expect(storage.getItem('ac::agent::thread::v1::canvas-legacy')).toBeNull()
+    expect(storage.getItem(agentSessionStorageKey('canvas-legacy'))).not.toBeNull()
+  })
+
+  it('损坏的 session 数据回退为空, 不崩溃', () => {
+    storage.setItem(agentSessionStorageKey('broken'), '{bad')
+    expect(new AgentSession('broken', storage).events()).toEqual([])
+  })
+
+  it('deriveSessionView 从事件派生消息、执行记录和 episode', () => {
+    const session = new AgentSession('canvas-view', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '画图' })
+    session.append({ kind: 'episode', turnId: 't1', episode: 'ep-1' })
+    session.append({
+      kind: 'tool-call',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'create_elements', input: {} },
+    })
+    session.append({
+      kind: 'tool-result',
+      turnId: 't1',
+      call: { callId: 'c1', toolName: 'create_elements', input: {} },
+      result: {
+        ok: true,
+        toolName: 'create_elements',
+        callId: 'c1',
+        affectedIds: ['e1'],
+        transaction: {
+          id: 'tx1',
+          origin: 'agent',
+          actorId: 'agent-main',
+          episode: 'ep-1',
+          hlc: { physical: 1, counter: 1 },
+          operations: [],
+        },
+        summary: '已创建 1 个元素',
+      },
+    })
+    session.append({ kind: 'assistant', turnId: 't1', text: '完成' })
+
+    const view = deriveSessionView(session.events())
+    expect(view.entries.map((entry) => entry.kind)).toEqual(['user', 'agent-text'])
+    expect(view.records).toHaveLength(1)
+    expect(view.records[0]?.status).toBe('success')
+    expect(view.episodes).toEqual(['ep-1'])
+  })
+
+  it('clear 删除指定画布的日志', () => {
+    const session = new AgentSession('canvas-clear', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '删除' })
+    session.flush()
+    session.clear()
+    expect(storage.getItem(agentSessionStorageKey('canvas-clear'))).toBeNull()
+    expect(session.events()).toEqual([])
+    clearSessionEvents('canvas-clear', storage)
+  })
+})

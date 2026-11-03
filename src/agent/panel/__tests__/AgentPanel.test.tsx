@@ -11,7 +11,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentPanel } from '../AgentPanel'
-import { AGENT_THREAD_STORAGE_KEY } from '../storage'
+import { agentSessionStorageKey } from '../../session/storage'
 import type { AgentPanelDeps } from '../types'
 import { createMockRuntimeProvider } from '../../runtime'
 import type {
@@ -184,12 +184,17 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
 
   it('刷新恢复的旧错误没有 lastInput, 不显示无效的重试按钮', async () => {
     window.localStorage.setItem(
-      AGENT_THREAD_STORAGE_KEY,
-      JSON.stringify({
-        entries: [{ kind: 'error', id: 'old-error', message: '上次会话的错误', retryable: true }],
-        records: [],
-        episodes: [],
-      }),
+      agentSessionStorageKey('default'),
+      JSON.stringify([
+        {
+          id: 'old-error',
+          turnId: 'old-turn',
+          at: 1,
+          kind: 'error',
+          message: '上次会话的错误',
+          retryable: true,
+        },
+      ]),
     )
 
     await renderPanel([])
@@ -229,7 +234,7 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     expect(await screen.findByText(reply)).toBeInTheDocument()
     expect(await screen.findByText('已创建 1 个元素')).toBeInTheDocument()
     await waitFor(() =>
-      expect(window.localStorage.getItem(AGENT_THREAD_STORAGE_KEY)).not.toBeNull(),
+      expect(window.localStorage.getItem(agentSessionStorageKey('default'))).not.toBeNull(),
     )
 
     cleanup()

@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { describe, expect, it, afterEach, beforeEach } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
@@ -195,6 +196,24 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(await screen.findByText('已创建 6 个元素')).toBeTruthy()
     expect(screen.getByText('画一个三层架构图')).toBeTruthy()
     expect(screen.getByText('Today')).toBeTruthy()
+  })
+
+  it('StrictMode 下首轮 prompt 不会被 cleanup 误取消', async () => {
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+
+    fireEvent.change(screen.getByLabelText('指令输入'), {
+      target: { value: '画一个三层架构图' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    expect(await screen.findByText('已创建 6 个元素')).toBeTruthy()
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
+    })
   })
 
   it('Mock 指令经真实 registry 创建元素, 面板显示成功记录(#27)', async () => {

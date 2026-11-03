@@ -12,11 +12,11 @@
 
 - [x] 1.6 (B) HarnessPlugin 事件扩展点：插件只观察事件，不改写事件顺序；telemetry/memory/context 可后置接入
 
-## 2. Loop Memory
+## 2. AgentSession / Loop Memory
 
-- [x] 2.1 (B) 定义 per-canvas 记忆模型：user/assistant/tool-call/tool-result/context 记录
-- [ ] 2.2 (B) 实现 append-only 存储与 token 预算；压缩策略先裁历史、再裁附近元素
-- [ ] 2.3 (B) 持久化键 `ac::agent::memory::<canvasId>`；迁移 M1 `ac::agent::thread::v1` 一次
+- [x] 2.1 (B) 定义 per-canvas AgentSession event 模型：user/assistant/tool-call/tool-result/error/episode/turn
+- [ ] 2.2 (B) 实现 AgentSession append-only 存储 + token 预算；压缩策略先裁历史、再裁附近元素
+- [x] 2.3 (B) 持久化键 `ac::agent::session::v1::<canvasId>`；迁移 M1 thread 一次
 - [x] 2.4 (B) 切换/新建画布时加载/隔离记忆；刷新恢复
 - [ ] 2.5 (B) vitest：命名空间隔离、超预算压缩、损坏数据兜底、刷新往返
 

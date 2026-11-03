@@ -437,6 +437,7 @@ export function App() {
               </header>
               <AgentPanel
                 key={conversationKey}
+                canvasId={activeSession?.id}
                 deps={panelDeps}
                 initialPrompt={initialPrompt}
                 variant="feed"
