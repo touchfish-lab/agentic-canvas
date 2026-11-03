@@ -14,8 +14,8 @@
  *   画布 store 均无感知(规格「Mock 模式装配」)。
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useAgentHarness } from './useAgentHarness'
 import { ExecutionLog } from './ExecutionLog'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
 import {
@@ -27,9 +27,6 @@ import {
   SendIcon,
   SparklesIcon,
 } from './icons'
-
-/** 入参摘要长度上限:超出截断展示(完整入参可见于执行历史/后续 devtools) */
-const INPUT_SUMMARY_LIMIT = 120
 
 import { AGENT_THREAD_STORAGE_KEY } from './storage'
 
@@ -102,16 +99,6 @@ function loadPersistedThread(): PersistedThread | null {
   }
 }
 
-/** 入参摘要:序列化后截断,失败兜底为空对象展示 */
-function summarizeInput(input: Readonly<Record<string, unknown>>): string {
-  const json = JSON.stringify(input) ?? '{}'
-  return json.length > INPUT_SUMMARY_LIMIT ? `${json.slice(0, INPUT_SUMMARY_LIMIT)}…` : json
-}
-
-/** 视图条目 ID:组件实例外单调自增即可保证唯一(仅用作 React key) */
-let viewSeq = 0
-const nextViewId = (prefix: string): string => `view-${prefix}-${(viewSeq += 1)}`
-
 interface Suggestion {
   readonly title: string
   readonly prompt: string
@@ -162,15 +149,8 @@ export function AgentPanel({
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
   const [initialThread] = useState(loadPersistedThread)
-  const [entries, setEntries] = useState<readonly ChatEntry[]>(initialThread?.entries ?? [])
-  const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>(
-    initialThread?.records ?? [],
-  )
-  /** episode 顺序表:episode-started 记录,执行记录按它分组展示(规格) */
-  const [episodes, setEpisodes] = useState<readonly string[]>(initialThread?.episodes ?? [])
+  const { entries, records, episodes, busy, send } = useAgentHarness(deps, initialThread)
   const [input, setInput] = useState('')
-  /** 一轮指令进行中:禁用输入,避免并发 converse */
-  const [busy, setBusy] = useState(false)
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
   const endRef = useRef<HTMLDivElement>(null)
@@ -194,129 +174,12 @@ export function AgentPanel({
     }
   }, [entries, records, episodes, busy])
 
-  /** 执行一次工具调用并回传:任何桥接异常都兜底为失败结果,保证 resume 必然发生、流不悬挂 */
-  const executeToolCall = useCallback(
-    async (call: ToolCall, episode: string): Promise<void> => {
-      setRecords((prev) => [
-        ...prev,
-        {
-          callId: call.callId,
-          toolName: call.toolName,
-          episode,
-          inputSummary: summarizeInput(call.input),
-          status: 'running',
-        },
-      ])
-
-      let result: ToolExecutionResult
-      try {
-        result = await deps.executeTool(call, episode)
-      } catch (err) {
-        result = {
-          ok: false,
-          toolName: call.toolName,
-          callId: call.callId,
-          code: 'execution_failed',
-          message: `工具桥接执行异常:${err instanceof Error ? err.message : String(err)}`,
-        }
-      }
-
-      setRecords((prev) =>
-        prev.map((record) =>
-          record.callId === call.callId
-            ? { ...record, status: result.ok ? 'success' : 'failure', result }
-            : record,
-        ),
-      )
-      deps.runtime.resume(call.callId, result)
-    },
-    [deps],
-  )
-
-  const sendInstruction = useCallback(
-    async (raw: string): Promise<void> => {
-      const text = raw.trim()
-      if (text === '' || busy) return
-      setThreadOpen(true)
-      setInput('')
-      setEntries((prev) => [...prev, { kind: 'user', id: nextViewId('user'), text }])
-      setBusy(true)
-
-      // 当前流式文本的条目 ID:首条 delta 开流,text-done 定型后置空
-      let streamId: string | null = null
-      const finalizeStream = (): void => {
-        if (streamId === null) return
-        const id = streamId
-        streamId = null
-        setEntries((prev) =>
-          prev.map((entry) =>
-            entry.kind === 'agent-text' && entry.id === id ? { ...entry, done: true } : entry,
-          ),
-        )
-      }
-
-      try {
-        for await (const event of deps.runtime.converse({ message: text })) {
-          switch (event.kind) {
-            case 'episode-started':
-              // 记录当前 episode(去重),执行记录分组展示依据
-              setEpisodes((prev) =>
-                prev.includes(event.episode) ? prev : [...prev, event.episode],
-              )
-              break
-            case 'text-delta':
-              if (streamId === null) {
-                streamId = nextViewId('agent')
-                const id = streamId
-                setEntries((prev) => [
-                  ...prev,
-                  { kind: 'agent-text', id, text: event.text, done: false },
-                ])
-              } else {
-                const id = streamId
-                setEntries((prev) =>
-                  prev.map((entry) =>
-                    entry.kind === 'agent-text' && entry.id === id
-                      ? { ...entry, text: entry.text + event.text }
-                      : entry,
-                  ),
-                )
-              }
-              break
-            case 'text-done':
-              finalizeStream()
-              break
-            case 'tool-call':
-              // 工具调用回合非流式:先定型已有文本,再进入执行 → resume 循环
-              finalizeStream()
-              await executeToolCall(event.call, event.episode)
-              break
-            case 'error':
-              // error 不终止流(实现可能先出错、后兜底),仅展示可读信息
-              setEntries((prev) => [
-                ...prev,
-                {
-                  kind: 'error',
-                  id: nextViewId('error'),
-                  message: event.error.message,
-                  retryable: event.error.retryable,
-                },
-              ])
-              break
-            case 'turn-done':
-              break // 终止事件:由 finally 恢复输入态
-          }
-        }
-      } finally {
-        finalizeStream() // 兜底:实现漏发 text-done 时也定型
-        setBusy(false)
-      }
-    },
-    [busy, deps, executeToolCall],
-  )
-
   const handleSubmit = () => {
-    void sendInstruction(input)
+    const text = input.trim()
+    if (text === '') return
+    setInput('')
+    setThreadOpen(true)
+    void send(text)
   }
 
   // 首页命令行提交后把 prompt 带入 dock:仅在挂载后自动执行一次
@@ -324,20 +187,22 @@ export function AgentPanel({
   useEffect(() => {
     if (initialPrompt === undefined || initialConsumed.current) return
     initialConsumed.current = true
-    void sendInstruction(initialPrompt)
+    setThreadOpen(true)
+    void send(initialPrompt)
     onPromptConsumed?.()
-  }, [initialPrompt, sendInstruction, onPromptConsumed])
+  }, [initialPrompt, send, onPromptConsumed])
 
   // 编辑器底部 composer 的指令:面板已在 feed 中挂载,直接复用同一套对话状态
   useEffect(() => {
     if (!externalPrompt) return
     // 放到下一拍,避免在 effect 同步 setState 触发级联渲染
     const timer = window.setTimeout(() => {
-      void sendInstruction(externalPrompt.text)
+      setThreadOpen(true)
+      void send(externalPrompt.text)
       onExternalPromptConsumed?.()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [externalPrompt, sendInstruction, onExternalPromptConsumed])
+  }, [externalPrompt, send, onExternalPromptConsumed])
 
   const isEmpty = entries.length === 0 && records.length === 0
 
@@ -453,7 +318,10 @@ export function AgentPanel({
                   key={suggestion.title}
                   type="button"
                   className="dock-suggestion"
-                  onClick={() => void sendInstruction(suggestion.prompt)}
+                  onClick={() => {
+                    setThreadOpen(true)
+                    void send(suggestion.prompt)
+                  }}
                 >
                   <SuggestionIcon size={13} />
                   {suggestion.title}

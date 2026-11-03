@@ -137,6 +137,29 @@ describe('AgentHarness', () => {
     expect(harness.state().busy).toBe(false)
   })
 
+  it('retry 复用上一轮用户输入, 创建新的 turn', async () => {
+    const runtime = createRuntime([
+      { kind: 'fail', error: { code: 'provider_error', message: '模拟失败', retryable: true } },
+    ])
+    const memory = new InMemoryLoopMemory()
+    const harness = new AgentHarness({
+      runtime,
+      executeTool: async (toolCall) => success(toolCall),
+      memory,
+    })
+
+    await collect(harness.send('重试我'))
+    const retryStream = harness.retry()
+    expect(retryStream).not.toBeNull()
+    await collect(retryStream!)
+
+    const userRecords = memory.records().filter((record) => record.kind === 'user')
+    expect(userRecords).toHaveLength(2)
+    expect(userRecords.every((record) => record.kind === 'user' && record.text === '重试我')).toBe(
+      true,
+    )
+  })
+
   it('同一实例不允许并发 turn', async () => {
     const runtime = createRuntime([{ kind: 'say', text: '慢回复' }])
     const harness = new AgentHarness({

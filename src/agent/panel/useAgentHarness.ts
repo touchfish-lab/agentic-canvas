@@ -1,0 +1,205 @@
+/**
+ * AgentPanel 与 headless AgentHarness 之间的视图适配层。
+ *
+ * harness 只产出领域事件;这里把它们翻译成面板的 ChatEntry / ExecutionRecordEntry,
+ * 并负责 busy 状态、流式条目和 running 记录的收尾。AgentPanel 不再自己 for-await Runtime。
+ */
+
+import { useCallback, useRef, useState } from 'react'
+import { AgentHarness } from '../harness'
+import type { HarnessEvent } from '../harness/types'
+import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
+
+const INPUT_SUMMARY_LIMIT = 120
+
+function summarizeInput(input: Readonly<Record<string, unknown>>): string {
+  const json = JSON.stringify(input) ?? '{}'
+  return json.length > INPUT_SUMMARY_LIMIT ? `${json.slice(0, INPUT_SUMMARY_LIMIT)}…` : json
+}
+
+let viewSeq = 0
+function nextViewId(prefix: string): string {
+  viewSeq += 1
+  return `view-${prefix}-${viewSeq}`
+}
+
+export interface PersistedAgentThread {
+  readonly entries: readonly ChatEntry[]
+  readonly records: readonly ExecutionRecordEntry[]
+  readonly episodes: readonly string[]
+}
+
+export interface UseAgentHarnessResult {
+  readonly entries: readonly ChatEntry[]
+  readonly records: readonly ExecutionRecordEntry[]
+  readonly episodes: readonly string[]
+  readonly busy: boolean
+  readonly send: (text: string) => Promise<void>
+  readonly stop: () => void
+}
+
+export function useAgentHarness(
+  deps: AgentPanelDeps,
+  initial?: PersistedAgentThread | null,
+): UseAgentHarnessResult {
+  const [entries, setEntries] = useState<readonly ChatEntry[]>(initial?.entries ?? [])
+  const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>(initial?.records ?? [])
+  const [episodes, setEpisodes] = useState<readonly string[]>(initial?.episodes ?? [])
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  const streamIdRef = useRef<string | null>(null)
+  const harnessRef = useRef<AgentHarness | null>(null)
+
+  if (harnessRef.current === null) {
+    harnessRef.current = new AgentHarness({
+      runtime: deps.runtime,
+      executeTool: deps.executeTool,
+    })
+  }
+
+  const finalizeStream = useCallback(() => {
+    const id = streamIdRef.current
+    if (id === null) return
+    streamIdRef.current = null
+    setEntries((prev) =>
+      prev.map((entry) =>
+        entry.kind === 'agent-text' && entry.id === id ? { ...entry, done: true } : entry,
+      ),
+    )
+  }, [])
+
+  const applyEvent = useCallback(
+    (event: HarnessEvent): void => {
+      switch (event.kind) {
+        case 'turn-started':
+          setEntries((prev) => [
+            ...prev,
+            { kind: 'user', id: nextViewId('user'), text: event.input },
+          ])
+          break
+        case 'episode-started':
+          setEpisodes((prev) => (prev.includes(event.episode) ? prev : [...prev, event.episode]))
+          break
+        case 'text-delta':
+          if (streamIdRef.current === null) {
+            const id = nextViewId('agent')
+            streamIdRef.current = id
+            setEntries((prev) => [
+              ...prev,
+              { kind: 'agent-text', id, text: event.text, done: false },
+            ])
+          } else {
+            const id = streamIdRef.current
+            setEntries((prev) =>
+              prev.map((entry) =>
+                entry.kind === 'agent-text' && entry.id === id
+                  ? { ...entry, text: entry.text + event.text }
+                  : entry,
+              ),
+            )
+          }
+          break
+        case 'text-done':
+          finalizeStream()
+          break
+        case 'tool-started':
+          finalizeStream()
+          setRecords((prev) => [
+            ...prev,
+            {
+              callId: event.call.callId,
+              toolName: event.call.toolName,
+              episode: event.episode,
+              inputSummary: summarizeInput(event.call.input),
+              status: 'running',
+            },
+          ])
+          break
+        case 'tool-finished':
+          setRecords((prev) =>
+            prev.map((record) =>
+              record.callId === event.call.callId
+                ? {
+                    ...record,
+                    status: event.result.ok ? 'success' : 'failure',
+                    result: event.result,
+                  }
+                : record,
+            ),
+          )
+          break
+        case 'error':
+          setEntries((prev) => [
+            ...prev,
+            {
+              kind: 'error',
+              id: nextViewId('error'),
+              message: event.error.message,
+              retryable: event.error.retryable,
+            },
+          ])
+          break
+        case 'turn-failed':
+          setEntries((prev) => [
+            ...prev,
+            {
+              kind: 'error',
+              id: nextViewId('error'),
+              message: event.message,
+              retryable: true,
+            },
+          ])
+          break
+        case 'turn-aborted':
+          setRecords((prev) =>
+            prev.map((record) =>
+              record.status === 'running' ? { ...record, status: 'failure' as const } : record,
+            ),
+          )
+          break
+        case 'turn-finished':
+          break
+      }
+    },
+    [finalizeStream],
+  )
+
+  const send = useCallback(
+    async (raw: string): Promise<void> => {
+      const harness = harnessRef.current
+      if (harness === null) return
+      if (busyRef.current) return
+      const text = raw.trim()
+      if (text === '') return
+
+      busyRef.current = true
+      setBusy(true)
+      try {
+        for await (const event of harness.send(text)) {
+          applyEvent(event)
+        }
+      } catch (error) {
+        setEntries((prev) => [
+          ...prev,
+          {
+            kind: 'error',
+            id: nextViewId('error'),
+            message: error instanceof Error ? error.message : String(error),
+            retryable: false,
+          },
+        ])
+      } finally {
+        finalizeStream()
+        busyRef.current = false
+        setBusy(false)
+      }
+    },
+    [applyEvent, finalizeStream],
+  )
+
+  const stop = useCallback(() => {
+    harnessRef.current?.stop()
+  }, [])
+
+  return { entries, records, episodes, busy, send, stop }
+}

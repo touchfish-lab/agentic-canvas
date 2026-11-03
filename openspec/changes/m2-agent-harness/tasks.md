@@ -4,11 +4,11 @@
 
 ## 1. Harness 边界
 
-- [ ] 1.1 (B) 定义 `AgentHarness` 接口、事件与错误类型：`send/stop/retry`，事件 `turn-started/text-delta/tool-started/tool-finished/turn-finished/turn-failed/turn-aborted`
-- [ ] 1.2 (B) 从 `AgentPanel` 抽出 loop，面板只订阅 harness 事件；Mock 下保持 M1 行为
-- [ ] 1.3 (B) 实现取消：AbortController、未完成 tool-call 不再执行、`turn-aborted` 可区分
-- [ ] 1.4 (B) 实现重试：保留用户消息、丢弃未完成 assistant/tool 记录、新 turn
-- [ ] 1.5 (B) vitest：纯 TS 驱动 Mock Runtime，断言事件顺序、executeTool 参数、resume 次数
+- [x] 1.1 (B) 定义 `AgentHarness` 接口、事件与错误类型：`send/stop/retry`，事件 `turn-started/text-delta/tool-started/tool-finished/turn-finished/turn-failed/turn-aborted`
+- [x] 1.2 (B) 从 `AgentPanel` 抽出 loop，面板只订阅 harness 事件；Mock 下保持 M1 行为
+- [x] 1.3 (B) 实现取消：AbortController、未完成 tool-call 不再执行、`turn-aborted` 可区分
+- [x] 1.4 (B) 实现重试：保留用户消息、丢弃未完成 assistant/tool 记录、新 turn
+- [x] 1.5 (B) vitest：纯 TS 驱动 Mock Runtime，断言事件顺序、executeTool 参数、resume 次数
 
 ## 2. Loop Memory
 
@@ -20,10 +20,10 @@
 
 ## 3. Context Builder
 
-- [ ] 3.1 (B) 实现 `CanvasSummary`、`SelectedElements`、`NearbyElements`、`HistorySummary`
-- [ ] 3.2 (B) token 预算与优先级：选中 > 附近 > 摘要 > 历史
-- [ ] 3.3 (B) 与 A 的 CanvasStore 快照/瞬态对接；不直接读 DOM
-- [ ] 3.4 (B) vitest：选中优先、大画布裁剪、历史按 episode 摘要、provider 无关结构
+- [x] 3.1 (B) 实现 `CanvasSummary`、`SelectedElements`、`NearbyElements`、`HistorySummary`
+- [x] 3.2 (B) token 预算与优先级：选中 > 附近 > 摘要 > 历史
+- [x] 3.3 (B) 与 A 的 CanvasStore 快照/瞬态对接；不直接读 DOM
+- [x] 3.4 (B) vitest：选中优先、大画布裁剪、历史按 episode 摘要、provider 无关结构
 
 ## 4. 真实 Runtime
 
@@ -42,7 +42,7 @@
 
 ## 6. 验收
 
-- [ ] 6.1 (B) Mock harness E2E：文本 + tool-call + resume + 事件断言
+- [x] 6.1 (B) Mock harness E2E：文本 + tool-call + resume + 事件断言
 - [ ] 6.2 (B) 真实 provider 手工/受控验证：自然语言 → 工具调用 → 画布更新
 - [ ] 6.3 (B) 取消、失败重试、刷新恢复、画布切换四条路径手工验证
 - [ ] 6.4 (A/C) 评审 harness 接口与 shared 改动；确认与 `m2-p0-tools` 的接口一致
