@@ -8,7 +8,7 @@
  * - 取消/失败与正常结束分开表达。
  */
 
-import type { AgentError } from '../../shared/agent-runtime'
+import type { AgentError, AgentHistoryMessage } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { AgentHarnessDeps, HarnessEvent, HarnessPlugin, HarnessState } from './types'
 
@@ -33,6 +33,7 @@ export class AgentHarness {
   private readonly runtime: AgentHarnessDeps['runtime']
   private readonly executeTool: AgentHarnessDeps['executeTool']
   private readonly plugins: readonly HarnessPlugin[]
+  private readonly history?: () => readonly AgentHistoryMessage[]
   private activeTurn: { id: string; controller: AbortController } | null = null
   private lastInput: string | null = null
 
@@ -40,6 +41,7 @@ export class AgentHarness {
     this.runtime = deps.runtime
     this.executeTool = deps.executeTool
     this.plugins = deps.plugins ?? []
+    this.history = deps.history
   }
 
   private emit(event: HarnessEvent): HarnessEvent {
@@ -87,11 +89,16 @@ export class AgentHarness {
     const controller = new AbortController()
     this.activeTurn = { id: turnId, controller }
     this.lastInput = input
+    // 必须在 turn-started 之前取历史:SessionRecorder 会在 turn-started 时写入当前 user
+    const priorHistory = this.history?.()
 
     yield this.emit({ kind: 'turn-started', turnId, input })
 
     try {
-      for await (const event of this.runtime.converse({ message: input })) {
+      for await (const event of this.runtime.converse({
+        message: input,
+        ...(priorHistory === undefined ? {} : { history: priorHistory }),
+      })) {
         if (controller.signal.aborted) {
           yield this.emit({ kind: 'turn-aborted', turnId })
           return

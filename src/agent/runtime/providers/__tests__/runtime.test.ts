@@ -99,6 +99,21 @@ describe('ProviderRuntime', () => {
     ).toBe(true)
   })
 
+  it('显式 history 会替换内部消息并进入 provider 请求', async () => {
+    const adapter = new FakeAdapter()
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+    await collectWithResume(runtime, '当前轮')
+    const events: AgentEvent[] = []
+    for await (const event of runtime.converse({
+      message: '带历史',
+      history: [{ role: 'user', content: '上一轮' }],
+    })) {
+      events.push(event)
+      if (event.kind === 'tool-call') runtime.resume(event.call.callId, success())
+    }
+    expect(adapter.requests.at(-1)?.messages[0]).toEqual({ role: 'user', content: '上一轮' })
+  })
+
   it('并发 turn 返回可读错误而非互相覆盖', async () => {
     const adapter = new FakeAdapter()
     const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())

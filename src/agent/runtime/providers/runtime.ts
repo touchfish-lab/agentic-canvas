@@ -75,6 +75,9 @@ export class ProviderRuntime implements AgentRuntime {
     }
     this.active = true
     const episode = createEpisodeId()
+    if (input.history !== undefined) {
+      this.messages = [...input.history]
+    }
     this.messages.push({ role: 'user', content: input.message })
     yield { kind: 'episode-started', episode }
 

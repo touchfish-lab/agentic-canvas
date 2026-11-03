@@ -73,12 +73,34 @@ export type AgentEvent =
 // 对话发起与 Runtime 主接口(任务 4.1)
 // ---------------------------------------------------------------------------
 
+/** provider 无关的历史工具调用(用于把 AgentSession 回放给真实模型)。 */
+export interface AgentHistoryToolCall {
+  readonly callId: string
+  readonly toolName: string
+  readonly input: Readonly<Record<string, unknown>>
+}
+
+/** provider 无关的历史消息。 */
+export type AgentHistoryMessage =
+  | { readonly role: 'user'; readonly content: string }
+  | {
+      readonly role: 'assistant'
+      readonly content: string
+      readonly toolCalls?: readonly AgentHistoryToolCall[]
+    }
+  | {
+      readonly role: 'tool'
+      readonly toolCallId: string
+      readonly content: string
+      readonly isError?: boolean
+    }
+
 /** 一条用户指令 = 对话面板发出的一条用户消息(规格)。 */
 export interface ConversationInput {
   /** 用户消息文本 */
   readonly message: string
-  // M2(B2)预留扩展:画布上下文 payload(CanvasSummary / SelectedElements /
-  // NearbyElements / HistorySummary);M1 垂直切片不需要,不提前占位。
+  /** 本轮开始前的会话历史;真实 provider 用于恢复多轮上下文。 */
+  readonly history?: readonly AgentHistoryMessage[]
 }
 
 /** 统一 Runtime 接口:面板与工具执行层只依赖此抽象。 */

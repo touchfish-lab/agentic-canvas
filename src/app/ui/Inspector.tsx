@@ -10,6 +10,7 @@ interface InspectorProps {
   readonly elements: readonly CanvasElement[]
   readonly highlightedIds: readonly string[]
   readonly onSelect: (id: string) => void
+  readonly modeLabel?: string
 }
 
 function elementLabel(element: CanvasElement): string {
@@ -39,7 +40,12 @@ function elementKindLabel(element: CanvasElement): string {
   return element.shapeKind
 }
 
-export function Inspector({ elements, highlightedIds, onSelect }: InspectorProps) {
+export function Inspector({
+  elements,
+  highlightedIds,
+  onSelect,
+  modeLabel = 'Mock',
+}: InspectorProps) {
   const nodes = elements.filter((element) => element.type !== 'connector')
   const connectors = elements.filter((element) => element.type === 'connector')
   const highlighted = new Set(highlightedIds)
@@ -69,7 +75,7 @@ export function Inspector({ elements, highlightedIds, onSelect }: InspectorProps
           </div>
           <div className="inspector-status">
             <span className="inspector-status-dot" />
-            Mock 模式 · 自动保存
+            {modeLabel} · 自动保存
           </div>
         </section>
 

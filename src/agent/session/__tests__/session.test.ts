@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentSession } from '../session'
 import { agentSessionStorageKey, clearSessionEvents } from '../storage'
 import { deriveSessionView } from '../../panel/sessionView'
+import { buildSessionHistory } from '../history'
 
 class TestStorage implements Storage {
   private readonly map = new Map<string, string>()
@@ -112,6 +113,47 @@ describe('AgentSession', () => {
     expect(view.records).toHaveLength(1)
     expect(view.records[0]?.status).toBe('success')
     expect(view.episodes).toEqual(['ep-1'])
+  })
+
+  it('buildSessionHistory 生成 provider 可用的 assistant toolCalls + tool result', () => {
+    const session = new AgentSession('canvas-history', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '画图' })
+    session.append({ kind: 'assistant', turnId: 't1', text: '我来创建。' })
+    session.append({
+      kind: 'tool-call',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'create_elements', input: { elements: [] } },
+    })
+    session.append({
+      kind: 'tool-result',
+      turnId: 't1',
+      call: { callId: 'c1', toolName: 'create_elements', input: { elements: [] } },
+      result: {
+        ok: true,
+        toolName: 'create_elements',
+        callId: 'c1',
+        affectedIds: ['e1'],
+        transaction: {
+          id: 'tx1',
+          origin: 'agent',
+          actorId: 'agent-main',
+          episode: 'ep-1',
+          hlc: { physical: 1, counter: 1 },
+          operations: [],
+        },
+        summary: '已创建 1 个元素',
+      },
+    })
+
+    const history = buildSessionHistory(session.events())
+    expect(history[0]).toEqual({ role: 'user', content: '画图' })
+    expect(history[1]).toMatchObject({
+      role: 'assistant',
+      content: '我来创建。',
+      toolCalls: [{ callId: 'c1', toolName: 'create_elements' }],
+    })
+    expect(history[2]).toMatchObject({ role: 'tool', toolCallId: 'c1' })
   })
 
   it('clear 删除指定画布的日志', () => {

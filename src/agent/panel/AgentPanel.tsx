@@ -70,6 +70,8 @@ export interface AgentPanelProps {
   readonly onExternalPromptConsumed?: () => void
   /** per-canvas 对话命名空间;缺省为 M1 的 default 键 */
   readonly canvasId?: string
+  /** Mock / OpenAI / Anthropic 等运行模式标签 */
+  readonly modeLabel?: string
 }
 
 export function AgentPanel({
@@ -81,6 +83,7 @@ export function AgentPanel({
   externalPrompt,
   onExternalPromptConsumed,
   canvasId = DEFAULT_CANVAS_ID,
+  modeLabel = 'Mock 模式',
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
   const { entries, records, episodes, busy, send, retry, stop, canRetry } = useAgentHarness(
@@ -312,7 +315,7 @@ export function AgentPanel({
         </div>
         <div className="composer-hint">
           <span>Enter 发送 · Shift + Enter 换行</span>
-          <span>Mock 模式</span>
+          <span>{modeLabel}</span>
         </div>
       </form>
     </section>

@@ -9,6 +9,7 @@ import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import { AgentPanel } from '../agent/panel'
 import { createAppAssembly as createPanelAssembly } from './assembly'
+import { createAnthropicProvider, createOpenAICompatibleProvider } from '../agent/runtime/providers'
 import {
   buildShapeElement,
   buildTextElement,
@@ -50,6 +51,37 @@ interface AppAssembly {
   readonly storage: LocalStorageNamespaceAdapter
   readonly restoreWarning: string | undefined
   readonly panelDeps: ReturnType<typeof createPanelAssembly>['panelDeps']
+  readonly runtimeLabel: string
+}
+
+function configuredRuntime(): {
+  runtimeProvider?: ReturnType<typeof createOpenAICompatibleProvider>
+  runtimeLabel: string
+  model?: string
+  baseURL?: string
+} {
+  const providerId = import.meta.env.VITE_AGENT_PROVIDER
+  const model = import.meta.env.VITE_AGENT_MODEL
+  const configuredBaseURL = import.meta.env.VITE_AGENT_BASE_URL
+  if (providerId === 'openai-compatible') {
+    const baseURL = configuredBaseURL ?? '/api/openai/v1'
+    return {
+      runtimeProvider: createOpenAICompatibleProvider({ baseURL }),
+      runtimeLabel: 'OpenAI',
+      ...(model === undefined ? {} : { model }),
+      baseURL,
+    }
+  }
+  if (providerId === 'anthropic') {
+    const baseURL = configuredBaseURL ?? '/api/anthropic/v1'
+    return {
+      runtimeProvider: createAnthropicProvider({ baseURL }),
+      runtimeLabel: 'Anthropic',
+      ...(model === undefined ? {} : { model }),
+      baseURL,
+    }
+  }
+  return { runtimeLabel: 'Mock' }
 }
 
 /** 创建 store 并在首次渲染前完成启动恢复(任务 5.3);面板装配复用同一 store */
@@ -57,8 +89,21 @@ function createAppAssembly(): AppAssembly {
   const storage = new LocalStorageNamespaceAdapter()
   const store = createCanvasStore()
   const { warning } = restoreCanvasFromStorage(store, storage)
-  const { panelDeps } = createPanelAssembly(store)
-  return { store, storage, restoreWarning: warning, panelDeps }
+  const runtime = configuredRuntime()
+  const { panelDeps } = createPanelAssembly(store, {
+    ...(runtime.runtimeProvider === undefined ? {} : { runtimeProvider: runtime.runtimeProvider }),
+    runtimeConfig: {
+      ...(runtime.model === undefined ? {} : { model: runtime.model }),
+      ...(runtime.baseURL === undefined ? {} : { baseURL: runtime.baseURL }),
+    },
+  })
+  return {
+    store,
+    storage,
+    restoreWarning: warning,
+    panelDeps,
+    runtimeLabel: runtime.runtimeLabel,
+  }
 }
 
 /**
@@ -98,7 +143,7 @@ function useCanvasScale(
 }
 
 export function App() {
-  const [{ store, storage, restoreWarning, panelDeps }] = useState(createAppAssembly)
+  const [{ store, storage, restoreWarning, panelDeps, runtimeLabel }] = useState(createAppAssembly)
   const [sessionState, setSessionState] = useState<CanvasSessionState>(() => {
     const saved = loadCanvasSessions()
     if (saved) return saved
@@ -402,7 +447,7 @@ export function App() {
               <span className="count-pill">元素 {elementCount}</span>
               <span className="mode-pill">
                 <span className="mode-dot" />
-                Mock
+                {runtimeLabel}
               </span>
               <div className="icon-group">
                 <button type="button" className="icon-btn" disabled title="撤销（M2）">
@@ -431,7 +476,9 @@ export function App() {
               <header className="feed-heading">
                 <div>
                   <h2>Today</h2>
-                  <p>{activeSession?.title ?? '未命名画布'} · Mock 模式</p>
+                  <p>
+                    {activeSession?.title ?? '未命名画布'} · {runtimeLabel}
+                  </p>
                 </div>
                 <span>{elements.length} 个元素</span>
               </header>
@@ -444,6 +491,7 @@ export function App() {
                 onPromptConsumed={() => setInitialPrompt(undefined)}
                 externalPrompt={canvasPrompt}
                 onExternalPromptConsumed={() => setCanvasPrompt(null)}
+                modeLabel={runtimeLabel}
                 canvasSlot={
                   view === 'feed' ? (
                     <div className="result-card">
@@ -469,7 +517,7 @@ export function App() {
                       <footer className="result-footer">
                         <span>
                           <span className="result-dot" />
-                          Mock 模式
+                          {runtimeLabel}
                         </span>
                         <span>
                           {elements.filter((element) => element.type === 'connector').length} 条连线
@@ -545,6 +593,7 @@ export function App() {
               </div>
 
               <Inspector
+                modeLabel={runtimeLabel}
                 elements={elements}
                 highlightedIds={snapshot.highlightedIds}
                 onSelect={(id) => {

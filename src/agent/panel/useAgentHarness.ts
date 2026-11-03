@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AgentHarness } from '../harness'
 import { AgentSession } from '../session/session'
 import { SessionRecorder } from '../session/recorder'
+import { buildSessionHistory } from '../session/history'
 import { deriveSessionView } from './sessionView'
 import type { HarnessEvent } from '../harness/types'
 import type { ToolExecutionResult } from '../../shared/tool-protocol'
@@ -55,6 +56,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     harnessRef.current = new AgentHarness({
       runtime: deps.runtime,
       executeTool: deps.executeTool,
+      history: () => buildSessionHistory(session.events()),
       plugins: [new SessionRecorder(session)],
     })
   }

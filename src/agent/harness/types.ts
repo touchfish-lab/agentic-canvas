@@ -1,6 +1,6 @@
 /** AgentHarness:独立于 React 的 turn/工具循环。 */
 
-import type { AgentRuntime } from '../../shared/agent-runtime'
+import type { AgentHistoryMessage, AgentRuntime } from '../../shared/agent-runtime'
 import type { AgentError } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 
@@ -37,6 +37,8 @@ export interface AgentHarnessDeps {
   readonly runtime: AgentRuntime
   /** 工具执行桥接:与现有 AgentPanelDeps 同形,由组装层注入。 */
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
+  /** 本轮开始前的 session 历史;真实 provider 用于多轮上下文。 */
+  readonly history?: () => readonly AgentHistoryMessage[]
   /** M2 扩展点:telemetry、context、memory recorder 等以插件观察事件。 */
   readonly plugins?: readonly HarnessPlugin[]
 }

@@ -52,12 +52,13 @@ export async function handleProviderProxy(
   else headers.set('x-api-key', key)
 
   const fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init))
-  const upstream = await fetchImpl(target, {
+  const init = {
     method: request.method,
     headers,
     body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
-    duplex: 'half',
-  })
+  } as RequestInit & { duplex?: 'half' }
+  if (init.body !== undefined) init.duplex = 'half'
+  const upstream = await fetchImpl(target, init)
 
   return new Response(upstream.body, {
     status: upstream.status,
