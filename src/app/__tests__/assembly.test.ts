@@ -61,6 +61,37 @@ describe('createAppAssembly(#27)', () => {
     expect(Object.keys(store.getDocument().elements)).toHaveLength(1)
   })
 
+  it('panelDeps.context 从真实 store 生成画布上下文', () => {
+    const store = createCanvasStore()
+    store.applyTransaction({
+      id: 'ctx-tx',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-ctx',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [
+        {
+          kind: 'create',
+          element: {
+            id: 'ctx-elem',
+            type: 'text',
+            position: { x: 10, y: 20 },
+            size: { width: 200, height: 50 },
+            text: '上下文元素',
+            style: {},
+          },
+        },
+      ],
+    })
+
+    const { panelDeps } = createAppAssembly(store)
+    const context = panelDeps.context?.()
+
+    expect(context).toContain('<canvas_context>')
+    expect(context).toContain('上下文元素')
+    expect(context).not.toContain('schemaVersion')
+  })
+
   it('onHighlight 写入同一个 store 的 highlight/focus 瞬态', () => {
     const store = createCanvasStore()
     const { panelDeps } = createAppAssembly(store)
