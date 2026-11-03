@@ -1,0 +1,154 @@
+/** AgentHarness 第一版:M2 任务 1.1~1.4 的 headless 行为测试。 */
+
+import { describe, expect, it, vi } from 'vitest'
+import type { MockScript, ScriptedRuntime } from '../../../shared/agent-runtime'
+import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
+import { createMockRuntimeProvider } from '../../runtime'
+import { InMemoryLoopMemory } from '../../memory/in-memory'
+import { AgentHarness } from '../harness'
+import type { HarnessEvent } from '../types'
+
+const call: ToolCall = {
+  callId: 'call-harness-1',
+  toolName: 'create_elements',
+  input: { elements: [{ kind: 'text', tempId: 'tmp-1', text: '你好' }] },
+}
+
+function success(call: ToolCall): ToolExecutionResult {
+  return {
+    ok: true,
+    toolName: call.toolName,
+    callId: call.callId,
+    affectedIds: ['elem-1'],
+    transaction: {
+      id: 'txn-1',
+      origin: 'agent',
+      actorId: 'agent-main',
+      episode: 'ep-test',
+      hlc: { physical: 1, counter: 1 },
+      operations: [],
+    },
+    summary: '已创建 1 个元素',
+  }
+}
+
+async function collect(stream: AsyncIterable<HarnessEvent>): Promise<HarnessEvent[]> {
+  const events: HarnessEvent[] = []
+  for await (const event of stream) events.push(event)
+  return events
+}
+
+function createRuntime(script: MockScript): ScriptedRuntime {
+  const runtime = createMockRuntimeProvider().createRuntime({
+    config: {},
+    registry: {
+      list: () => [],
+      execute: async () => {
+        throw new Error('Runtime 不应直接执行工具')
+      },
+      dryRun: async () => {
+        throw new Error('Runtime 不应直接 dry-run')
+      },
+    },
+  }) as ScriptedRuntime
+  runtime.load(script)
+  return runtime
+}
+
+describe('AgentHarness', () => {
+  it('消费文本与工具循环,并把记录写入 loop memory', async () => {
+    const runtime = createRuntime([
+      { kind: 'say', text: '开始创建。' },
+      { kind: 'call', call },
+      { kind: 'say', text: '创建完成。' },
+    ])
+    const executeTool = vi.fn(async (toolCall: ToolCall) => success(toolCall))
+    const memory = new InMemoryLoopMemory()
+    const harness = new AgentHarness({ runtime, executeTool, memory })
+
+    const events = await collect(harness.send('创建文本'))
+
+    expect(executeTool).toHaveBeenCalledTimes(1)
+    expect(events.map((event) => event.kind)).toEqual(
+      expect.arrayContaining([
+        'turn-started',
+        'text-delta',
+        'tool-started',
+        'tool-finished',
+        'turn-finished',
+      ]),
+    )
+    expect(events.some((event) => event.kind === 'tool-finished' && event.result.ok)).toBe(true)
+    expect(events.at(-1)?.kind).toBe('turn-finished')
+    expect(harness.state().busy).toBe(false)
+
+    const recordKinds = memory.records().map((record) => record.kind)
+    expect(recordKinds).toContain('user')
+    expect(recordKinds).toContain('assistant')
+    expect(recordKinds).toContain('tool-call')
+    expect(recordKinds).toContain('tool-result')
+  })
+
+  it('工具桥接异常被规范化为失败结果,流不悬挂', async () => {
+    const runtime = createRuntime([{ kind: 'call', call }])
+    const executeTool = vi.fn(async () => {
+      throw new Error('网络中断')
+    })
+    const harness = new AgentHarness({ runtime, executeTool })
+
+    const events = await collect(harness.send('创建文本'))
+    const finished = events.find((event) => event.kind === 'tool-finished')
+
+    expect(finished?.kind).toBe('tool-finished')
+    if (finished?.kind === 'tool-finished') {
+      expect(finished.result.ok).toBe(false)
+      expect(finished.result.ok === false && finished.result.message).toContain('网络中断')
+    }
+    expect(events.at(-1)?.kind).toBe('turn-finished')
+  })
+
+  it('stop 后不再 resume 未完成工具,并发出 turn-aborted', async () => {
+    const runtime = createRuntime([{ kind: 'call', call }])
+    const resumeSpy = vi.spyOn(runtime, 'resume')
+    let release: (result: ToolExecutionResult) => void = () => undefined
+    const pending = new Promise<ToolExecutionResult>((resolve) => {
+      release = resolve
+    })
+    const harness = new AgentHarness({
+      runtime,
+      executeTool: async () => pending,
+    })
+
+    const events: HarnessEvent[] = []
+    const consuming = (async () => {
+      for await (const event of harness.send('创建文本')) {
+        events.push(event)
+        if (event.kind === 'tool-started') {
+          harness.stop()
+          release(success(call))
+        }
+      }
+    })()
+
+    await consuming
+    expect(events.some((event) => event.kind === 'turn-aborted')).toBe(true)
+    expect(events.some((event) => event.kind === 'turn-finished')).toBe(false)
+    expect(resumeSpy).not.toHaveBeenCalled()
+    expect(harness.state().busy).toBe(false)
+  })
+
+  it('同一实例不允许并发 turn', async () => {
+    const runtime = createRuntime([{ kind: 'say', text: '慢回复' }])
+    const harness = new AgentHarness({
+      runtime,
+      executeTool: async () => success(call),
+    })
+    const first = harness.send('第一条')
+    const iterator = first[Symbol.asyncIterator]()
+    await iterator.next() // turn-started 后仍处于 busy
+
+    await expect(collect(harness.send('第二条'))).rejects.toThrow('不能并发')
+    harness.stop()
+    await iterator.return?.()
+  })
+})
