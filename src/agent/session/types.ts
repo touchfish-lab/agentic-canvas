@@ -47,6 +47,14 @@ export type AgentSessionEvent =
       readonly outputTokens: number
     })
   | (BaseEvent & {
+      readonly kind: 'compaction-start'
+      readonly compactionId: string
+    })
+  | (BaseEvent & {
+      readonly kind: 'compaction-end'
+      readonly compactionId: string
+    })
+  | (BaseEvent & {
       readonly kind: 'compaction'
       readonly summary: string
       readonly compactedMessages: number
@@ -102,6 +110,16 @@ export type AgentSessionEventInput =
       readonly estimatedTokens: number
       readonly contextWindow: number
       readonly outputTokens: number
+    }
+  | {
+      readonly kind: 'compaction-start'
+      readonly turnId: string
+      readonly compactionId: string
+    }
+  | {
+      readonly kind: 'compaction-end'
+      readonly turnId: string
+      readonly compactionId: string
     }
   | {
       readonly kind: 'compaction'

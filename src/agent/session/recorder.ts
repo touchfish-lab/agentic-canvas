@@ -65,10 +65,19 @@ export class SessionRecorder implements HarnessPlugin {
         break
       case 'compaction': {
         // durable checkpoint: 本轮之前的原始事件仍保留,但后续派生历史从 summary 开始
+        const compactionId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `compaction-${Date.now()}`
         const shadowedEventIds = this.session
           .events()
           .filter((entry) => entry.turnId !== event.turnId)
           .map((entry) => entry.id)
+        this.session.append({
+          kind: 'compaction-start',
+          turnId: event.turnId,
+          compactionId,
+        })
         this.session.append({
           kind: 'compaction',
           turnId: event.turnId,
@@ -77,6 +86,11 @@ export class SessionRecorder implements HarnessPlugin {
           tokensBefore: event.tokensBefore,
           tokensAfter: event.tokensAfter,
           shadowedEventIds,
+        })
+        this.session.append({
+          kind: 'compaction-end',
+          turnId: event.turnId,
+          compactionId,
         })
         break
       }

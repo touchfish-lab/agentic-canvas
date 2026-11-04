@@ -8,13 +8,13 @@ import type {
   RuntimeDeps,
 } from '../../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
-import { COMPACTION_INSTRUCTION, messagesTokens, planCompaction } from '../../context/compaction'
+import { COMPACTION_INSTRUCTION, planCompaction } from '../../context/compaction'
 import {
   estimateJsonTokens,
-  estimateTokens,
   resolveTokenBudget,
   type TokenBudgetOptions,
 } from '../../context/tokens'
+import { assembleRequest } from '../request-assembly'
 import { ProviderRequestError } from './errors'
 import { AnthropicAdapter, type AnthropicOptions } from './anthropic'
 import { OpenAICompatibleAdapter, type OpenAICompatibleOptions } from './openai'
@@ -80,12 +80,16 @@ export class ProviderRuntime implements AgentRuntime {
     const systemParts = [this.systemContext, plan.systemSuffix].filter(
       (part): part is string => part !== undefined && part !== '',
     )
-    return {
-      tools,
+    const assembled = assembleRequest({
+      provider: this.adapter.id,
+      model: this.model,
+      ...(systemParts.length === 0 ? {} : { system: systemParts.join('\n\n') }),
       messages: plan.messages,
-      system: systemParts.length === 0 ? undefined : systemParts.join('\n\n'),
-      plan,
-    }
+      tools,
+      ...(this.contextHash === undefined ? {} : { contextHash: this.contextHash }),
+      budget: this.budget,
+    })
+    return { ...assembled, plan }
   }
 
   tools() {
@@ -203,22 +207,18 @@ export class ProviderRuntime implements AgentRuntime {
           }
         }
 
-        const estimatedTokens =
-          (request.system === undefined ? 0 : estimateTokens(request.system)) +
-          estimateJsonTokens(request.tools) +
-          messagesTokens(request.messages)
-        const signature = `${episode}|${this.adapter.id}|${this.model}|${request.tools.map((tool) => tool.name).join(',')}|${this.contextHash ?? ''}|${estimatedTokens}`
+        const signature = `${episode}|${request.provider}|${request.model}|${request.toolNames.join(',')}|${request.contextHash ?? ''}|${request.estimatedTokens}`
         if (signature !== this.requestSignature) {
           this.requestSignature = signature
           yield {
             kind: 'request',
-            provider: this.adapter.id,
-            model: this.model,
-            toolNames: request.tools.map((tool) => tool.name),
-            ...(this.contextHash === undefined ? {} : { contextHash: this.contextHash }),
-            estimatedTokens,
-            contextWindow: this.budget.contextWindow,
-            outputTokens: this.budget.outputTokens,
+            provider: request.provider,
+            model: request.model,
+            toolNames: request.toolNames,
+            ...(request.contextHash === undefined ? {} : { contextHash: request.contextHash }),
+            estimatedTokens: request.estimatedTokens,
+            contextWindow: request.contextWindow,
+            outputTokens: request.outputTokens,
           }
         }
 

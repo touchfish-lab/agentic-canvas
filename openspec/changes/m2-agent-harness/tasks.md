@@ -36,7 +36,10 @@
 - [x] 3.12 (B) durable compaction checkpoint：compaction 事件 shadow 旧事件，后续 history 从 checkpoint 派生
 - [x] 3.13 (B) DSH 风格 thresholdRatio=0.8 / retainRatio=0.16 / token tail / 64k headroom
 - [x] 3.14 (B) LLM compaction checkpoint（结构化 summary，失败回退确定性摘要）
-- [x] 3.15 (B) provider context overflow：丢弃本轮前历史并重试一次
+- [x] 3.15 (B) provider context overflow：先强制 summary，失败再丢弃旧历史重试
+- [x] 3.16 (B) SessionSurface：model-visible surface、compaction checkpoint 插入旧范围、UI/history 从 surface 派生
+- [x] 3.17 (B) Compaction transaction：compaction-start / summary / compaction-end
+- [x] 3.18 (B) RequestAssembler：system/tools/messages/contextHash/budget trace 冻结
 
 ## 4. 真实 Runtime
 

@@ -206,6 +206,31 @@ describe('AgentSession', () => {
     expect(history.some((message) => message.content === '当前回答')).toBe(true)
   })
 
+  it('compaction checkpoint 插入旧范围位置, surface 从 checkpoint 开始', () => {
+    const session = new AgentSession('canvas-surface', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '旧问题' })
+    session.append({ kind: 'assistant', turnId: 't1', text: '旧回答' })
+    session.append({ kind: 'user', turnId: 't2', text: '当前问题' })
+
+    new SessionRecorder(session).onEvent({
+      kind: 'compaction',
+      turnId: 't2',
+      summary: 'surface checkpoint',
+      compactedMessages: 2,
+      tokensBefore: 4000,
+      tokensAfter: 800,
+    })
+
+    const surface = session.surfaceEvents()
+    expect(surface.map((event) => event.kind)).toEqual(['compaction', 'user'])
+    expect(surface[1]?.kind).toBe('user')
+    if (surface[1]?.kind === 'user') expect(surface[1].text).toBe('当前问题')
+
+    session.flush()
+    const reloaded = new AgentSession('canvas-surface', storage)
+    expect(reloaded.surfaceEvents().map((event) => event.kind)).toEqual(['compaction', 'user'])
+  })
+
   it('SessionRecorder 把 compaction 事件写入 session', () => {
     const session = new AgentSession('canvas-compaction', storage)
     new SessionRecorder(session).onEvent({

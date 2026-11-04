@@ -17,8 +17,19 @@ function nextEventId(): string {
   return `event-${Date.now()}-${seq}`
 }
 
+function isSurfaceEventKind(kind: AgentSessionEvent['kind']): boolean {
+  return (
+    kind === 'user' ||
+    kind === 'assistant' ||
+    kind === 'tool-call' ||
+    kind === 'tool-result' ||
+    kind === 'compaction'
+  )
+}
+
 export class AgentSession {
   private readonly items: AgentSessionEvent[]
+  private surfaceIds: string[] = []
   private readonly canvasId: string
   private readonly storage: Storage
   private dirty = false
@@ -27,6 +38,7 @@ export class AgentSession {
     this.canvasId = canvasId
     this.storage = storage
     this.items = loadSessionEvents(canvasId, storage)
+    this.rebuildSurface()
     if (this.items.length === 0) {
       const legacy = migrateLegacyThread(canvasId, storage)
       if (legacy.length > 0) {
@@ -61,11 +73,37 @@ export class AgentSession {
       }
     }
     this.dirty = true
+    this.rebuildSurface()
     return event
   }
 
   events(): readonly AgentSessionEvent[] {
     return [...this.items]
+  }
+
+  /** 当前 model-visible surface;compaction 已 shadow 的旧节点不在这里。 */
+  surfaceEvents(): readonly AgentSessionEvent[] {
+    const byId = new Map(this.items.map((event) => [event.id, event]))
+    return this.surfaceIds
+      .map((id) => byId.get(id))
+      .filter((event): event is AgentSessionEvent => event !== undefined)
+  }
+
+  private rebuildSurface(): void {
+    let surface: string[] = []
+    for (const event of this.items) {
+      if (event.kind === 'compaction') {
+        const shadowed = new Set(event.shadowedEventIds ?? [])
+        const insertAt = surface.findIndex((id) => shadowed.has(id))
+        const kept = surface.filter((id) => !shadowed.has(id))
+        const index = insertAt >= 0 ? Math.min(insertAt, kept.length) : kept.length
+        kept.splice(index, 0, event.id)
+        surface = kept
+      } else if (isSurfaceEventKind(event.kind)) {
+        surface.push(event.id)
+      }
+    }
+    this.surfaceIds = surface
   }
 
   /** 一轮结束后批量写一次,避免每个 delta 同步写 localStorage。 */
