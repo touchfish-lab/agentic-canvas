@@ -5,6 +5,7 @@ import { MemoryStorageAdapter } from '../../shared/persistence'
 import { type AttributedTransaction, createHlc } from '../../shared/transaction'
 import {
   createEmptyCanvasDocument,
+  serializeCanvasDocument,
   type CanvasElement,
   type ShapeElement,
 } from '../../shared/element'
@@ -56,7 +57,7 @@ describe('画布刷新恢复链路 (任务 5.3, M1-G)', () => {
 
   it('存储数据损坏时以空画布兜底并返回 warning, 画布仍可继续写入', () => {
     const storage = new MemoryStorageAdapter()
-    storage.setItem('canvas', 'agentic_canvas_doc', '{ corrupt-data ')
+    storage.setRawItem('canvas', 'agentic_canvas_doc', '{ corrupt-data ')
 
     const store = createCanvasStore()
     const result = restoreCanvasFromStorage(store, storage)
@@ -72,7 +73,7 @@ describe('画布刷新恢复链路 (任务 5.3, M1-G)', () => {
 
   it('schemaVersion 高于当前版本时同样空画布兜底并提示', () => {
     const storage = new MemoryStorageAdapter()
-    storage.setItem('canvas', 'agentic_canvas_doc', JSON.stringify({ schemaVersion: 999 }))
+    storage.setRawItem('canvas', 'agentic_canvas_doc', JSON.stringify({ schemaVersion: 999 }))
 
     const store = createCanvasStore()
     const result = restoreCanvasFromStorage(store, storage)
@@ -98,7 +99,7 @@ describe('画布刷新恢复链路 (任务 5.3, M1-G)', () => {
         },
       },
     })
-    storage.setItem('canvas', 'agentic_canvas_doc', structuralBroken)
+    storage.setRawItem('canvas', 'agentic_canvas_doc', structuralBroken)
 
     const store = createCanvasStore()
     const result = restoreCanvasFromStorage(store, storage)
@@ -128,7 +129,7 @@ describe('画布刷新恢复链路 (任务 5.3, M1-G)', () => {
         },
       },
     })
-    storage.setItem('canvas', 'agentic_canvas_doc', fieldBroken)
+    storage.setRawItem('canvas', 'agentic_canvas_doc', fieldBroken)
 
     const store = createCanvasStore()
     const result = restoreCanvasFromStorage(store, storage)
@@ -145,7 +146,7 @@ describe('画布刷新恢复链路 (任务 5.3, M1-G)', () => {
     expect(applyResult.affectedIds).toEqual(['el-after-field-broken'])
   })
 
-  it('存储为空时不重置初始文档, 返回 restored false', () => {
+  it('键不存在时 restored 为 false 且无 warning', () => {
     const storage = new MemoryStorageAdapter()
     const store = createCanvasStore()
     const initialId = store.getDocument().id
@@ -157,6 +158,33 @@ describe('画布刷新恢复链路 (任务 5.3, M1-G)', () => {
     expect(store.getDocument().id).toBe(initialId)
   })
 
+  it('直接写入损坏文本时 warning 含可读解析原因 (issue #22 真实损坏路径)', () => {
+    const storage = new MemoryStorageAdapter()
+    // 不经 setItem 的序列化, 直接在最终键写入无法解析的文本
+    storage.setRawItem('canvas', 'agentic_canvas_doc', '{ corrupt-data ')
+
+    const store = createCanvasStore()
+    const result = restoreCanvasFromStorage(store, storage)
+
+    expect(result.restored).toBe(true)
+    expect(result.warning).toContain('反序列化')
+    expect(result.warning).toContain('JSON')
+    expect(store.getDocument().elements).toEqual({})
+  })
+
+  it('直接写入合法文档 JSON 时正常恢复且无 warning (不产生回归)', () => {
+    const storage = new MemoryStorageAdapter()
+    const doc = createEmptyCanvasDocument({ title: '直接写入的文档' })
+    storage.setRawItem('canvas', 'agentic_canvas_doc', serializeCanvasDocument(doc))
+
+    const store = createCanvasStore()
+    const result = restoreCanvasFromStorage(store, storage)
+
+    expect(result.restored).toBe(true)
+    expect(result.warning).toBeUndefined()
+    expect(store.getDocument().title).toBe('直接写入的文档')
+  })
+
   it('瞬态状态变化不触发保存, 只有事务与重置写入存储', () => {
     const storage = new MemoryStorageAdapter()
     const store = createCanvasStore()
@@ -164,10 +192,10 @@ describe('画布刷新恢复链路 (任务 5.3, M1-G)', () => {
 
     store.setHighlight(['el-none'])
     store.setFocus('el-none')
-    expect(storage.getItem<string>('canvas', 'agentic_canvas_doc')).toBeNull()
+    expect(storage.getRawItem('canvas', 'agentic_canvas_doc')).toBeNull()
 
     store.applyTransaction(buildCreateTransaction(shape('el-1'), 0))
-    expect(storage.getItem<string>('canvas', 'agentic_canvas_doc')).toContain('el-1')
+    expect(storage.getRawItem('canvas', 'agentic_canvas_doc')).toContain('el-1')
 
     detach()
   })
