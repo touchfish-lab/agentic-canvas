@@ -8,13 +8,9 @@ import type {
   RuntimeDeps,
 } from '../../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
-import { COMPACTION_INSTRUCTION, planCompaction } from '../../context/compaction'
-import {
-  estimateJsonTokens,
-  resolveTokenBudget,
-  type TokenBudgetOptions,
-} from '../../context/tokens'
-import { assembleRequest } from '../request-assembly'
+import { COMPACTION_INSTRUCTION, type CompactionPlan } from '../../context/compaction'
+import { resolveTokenBudget, type TokenBudgetOptions } from '../../context/tokens'
+import { planStep } from '../step-planner'
 import { ProviderRequestError } from './errors'
 import { AnthropicAdapter, type AnthropicOptions } from './anthropic'
 import { OpenAICompatibleAdapter, type OpenAICompatibleOptions } from './openai'
@@ -66,30 +62,23 @@ export class ProviderRuntime implements AgentRuntime {
   }
 
   /** 当前 step 的 messages/system/tool 预算视图;压缩只影响请求,不删除内部完整历史。 */
-  private buildRequest(summaryOverride?: string) {
-    const tools = this.registry.list()
-    const plan = planCompaction(this.messages, {
-      budget: this.budget,
-      ...(this.systemContext === undefined ? {} : { system: this.systemContext }),
-      toolsTokens: estimateJsonTokens(tools),
-      preserveFrom: this.turnStartIndex,
-      retainTokens: this.budget.retainTokens,
-      ...(this.forceCompaction ? { force: true } : {}),
-      ...(summaryOverride === undefined ? {} : { summaryOverride }),
-    })
-    const systemParts = [this.systemContext, plan.systemSuffix].filter(
-      (part): part is string => part !== undefined && part !== '',
-    )
-    const assembled = assembleRequest({
+  private buildRequest(summaryOverride?: string): {
+    readonly request: import('../request-assembly').RequestAssembly
+    readonly plan: CompactionPlan
+  } {
+    const planned = planStep({
       provider: this.adapter.id,
       model: this.model,
-      ...(systemParts.length === 0 ? {} : { system: systemParts.join('\n\n') }),
-      messages: plan.messages,
-      tools,
+      messages: this.messages,
+      tools: this.registry.list(),
+      ...(this.systemContext === undefined ? {} : { system: this.systemContext }),
       ...(this.contextHash === undefined ? {} : { contextHash: this.contextHash }),
       budget: this.budget,
+      preserveFrom: this.turnStartIndex,
+      ...(summaryOverride === undefined ? {} : { summaryOverride }),
+      ...(this.forceCompaction ? { forceCompaction: true } : {}),
     })
-    return { ...assembled, plan }
+    return { request: planned.request, plan: planned.compaction }
   }
 
   tools() {
@@ -207,18 +196,20 @@ export class ProviderRuntime implements AgentRuntime {
           }
         }
 
-        const signature = `${episode}|${request.provider}|${request.model}|${request.toolNames.join(',')}|${request.contextHash ?? ''}|${request.estimatedTokens}`
+        const signature = `${episode}|${request.request.provider}|${request.request.model}|${request.request.toolNames.join(',')}|${request.request.contextHash ?? ''}|${request.request.estimatedTokens}`
         if (signature !== this.requestSignature) {
           this.requestSignature = signature
           yield {
             kind: 'request',
-            provider: request.provider,
-            model: request.model,
-            toolNames: request.toolNames,
-            ...(request.contextHash === undefined ? {} : { contextHash: request.contextHash }),
-            estimatedTokens: request.estimatedTokens,
-            contextWindow: request.contextWindow,
-            outputTokens: request.outputTokens,
+            provider: request.request.provider,
+            model: request.request.model,
+            toolNames: request.request.toolNames,
+            ...(request.request.contextHash === undefined
+              ? {}
+              : { contextHash: request.request.contextHash }),
+            estimatedTokens: request.request.estimatedTokens,
+            contextWindow: request.request.contextWindow,
+            outputTokens: request.request.outputTokens,
           }
         }
 
@@ -239,9 +230,9 @@ export class ProviderRuntime implements AgentRuntime {
         try {
           for await (const event of this.adapter.stream({
             model: this.model,
-            messages: request.messages,
-            tools: request.tools,
-            ...(request.system === undefined ? {} : { system: request.system }),
+            messages: request.request.messages,
+            tools: request.request.tools,
+            ...(request.request.system === undefined ? {} : { system: request.request.system }),
           })) {
             if (event.kind === 'text-delta') {
               textChunks.push(event.text)

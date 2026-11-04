@@ -40,6 +40,8 @@
 - [x] 3.16 (B) SessionSurface：model-visible surface、compaction checkpoint 插入旧范围、UI/history 从 surface 派生
 - [x] 3.17 (B) Compaction transaction：compaction-start / summary / compaction-end
 - [x] 3.18 (B) RequestAssembler：system/tools/messages/contextHash/budget trace 冻结
+- [x] 3.19 (B) SystemPromptAssembler：有序 section、空 section 过滤、确定性拼接
+- [x] 3.20 (B) StepPlanner：compaction + request 组装集中到一次 step plan
 
 ## 4. 真实 Runtime
 
