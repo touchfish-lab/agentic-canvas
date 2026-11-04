@@ -3,6 +3,7 @@
 import type { AgentHistoryMessage } from '../../shared/agent-runtime'
 import type { ToolDefinition } from '../../shared/tool-protocol'
 import { planCompaction, type CompactionPlan } from '../context/compaction'
+import { pruneToolResults } from '../context/pruner'
 import { estimateJsonTokens, type TokenBudget } from '../context/tokens'
 import { assembleRequest, type RequestAssembly } from './request-assembly'
 
@@ -24,10 +25,12 @@ export interface StepPlanInput {
 export interface StepPlan {
   readonly request: RequestAssembly
   readonly compaction: CompactionPlan
+  readonly prunedToolResults: number
 }
 
 export function planStep(input: StepPlanInput): StepPlan {
-  const compaction = planCompaction(input.messages, {
+  const pruned = pruneToolResults(input.messages, input.preserveFrom)
+  const compaction = planCompaction(pruned.messages, {
     budget: input.budget,
     ...(input.system === undefined ? {} : { system: input.system }),
     toolsTokens: estimateJsonTokens(input.tools),
@@ -50,5 +53,5 @@ export function planStep(input: StepPlanInput): StepPlan {
     budget: input.budget,
   })
 
-  return { request, compaction }
+  return { request, compaction, prunedToolResults: pruned.prunedCount }
 }

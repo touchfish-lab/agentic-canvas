@@ -44,6 +44,7 @@
 - [x] 3.20 (B) StepPlanner：compaction + request 组装集中到一次 step plan
 - [x] 3.21 (B) Harness 注入 StepPlanner；ProviderRuntime 不再硬编码 planner
 - [x] 3.22 (B) StepPlanner 可由 AgentHarnessDeps 配置，便于 pre-step/测试替换
+- [x] 3.23 (B) ToolResultPruner：压缩前独立裁剪旧的大工具结果
 
 ## 4. 真实 Runtime
 
