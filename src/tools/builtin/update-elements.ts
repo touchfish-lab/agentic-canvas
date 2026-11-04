@@ -1,0 +1,254 @@
+/** 内置工具 update_elements:按真实元素 ID 修改已有元素,避免重复创建。 */
+
+import { createHlc } from '../../shared/transaction'
+import type { CanvasElement, ShapeKind } from '../../shared/element'
+import type { AttributedTransaction, CanvasOperation } from '../transaction'
+import type {
+  DryRunResult,
+  PlannedElement,
+  ToolCall,
+  ToolDefinition,
+  ToolExecutionFailure,
+  ToolExecutionResult,
+} from '../protocol'
+import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
+import type { SchemaIssue } from '../validate'
+import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
+import { isPlainObject } from './create-elements'
+
+const SHAPE_KINDS: readonly ShapeKind[] = ['rectangle', 'circle', 'diamond', 'triangle']
+
+interface UpdateDraft {
+  readonly element: CanvasElement
+  readonly patch: Record<string, unknown>
+}
+
+export const updateElementsTool: ToolDefinition = {
+  name: 'update_elements',
+  description:
+    '修改画布上已经存在的元素,必须使用元素的真实 elementId。' +
+    '移动、改尺寸、改文本、改样式、改图形种类都使用本工具;不要为了修改而重复 create_elements。' +
+    '支持批量修改,所有修改构成一条事务。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      updates: {
+        type: 'array',
+        description: '待修改元素清单,不能为空',
+        items: {
+          type: 'object',
+          properties: {
+            elementId: { type: 'string', description: '要修改的真实元素 ID' },
+            position: {
+              type: 'object',
+              properties: {
+                x: { type: 'number', description: '横坐标' },
+                y: { type: 'number', description: '纵坐标' },
+              },
+              required: ['x', 'y'],
+              additionalProperties: false,
+            },
+            size: {
+              type: 'object',
+              properties: {
+                width: { type: 'number', description: '宽度(>0)' },
+                height: { type: 'number', description: '高度(>0)' },
+              },
+              required: ['width', 'height'],
+              additionalProperties: false,
+            },
+            text: { type: 'string', description: '新的展示文本(text/shape)' },
+            shapeKind: {
+              type: 'string',
+              enum: ['rectangle', 'circle', 'diamond', 'triangle'],
+              description: '新的图形种类(仅 shape)',
+            },
+            style: {
+              type: 'object',
+              description: '样式 patch;会与已有 style 合并',
+            },
+          },
+          required: ['elementId'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['updates'],
+    additionalProperties: false,
+  },
+}
+
+function invalid(call: ToolCall, issue: SchemaIssue): ToolExecutionFailure {
+  return {
+    ok: false,
+    toolName: updateElementsTool.name,
+    callId: call.callId,
+    code: 'invalid_params',
+    message: issue.message,
+    path: issue.path,
+  }
+}
+
+function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | ToolExecutionFailure {
+  const rawUpdates = call.input.updates
+  if (!Array.isArray(rawUpdates) || rawUpdates.length === 0) {
+    return invalid(call, {
+      path: '/updates',
+      message: 'updates 必须是非空数组:请提供至少一个待修改元素',
+    })
+  }
+  const document = ctx.store.getDocument()
+  const seen = new Set<string>()
+  const drafts: UpdateDraft[] = []
+
+  for (let index = 0; index < rawUpdates.length; index += 1) {
+    const base = `/updates/${index}`
+    const raw = rawUpdates[index]
+    if (!isPlainObject(raw)) {
+      return invalid(call, { path: base, message: `第 ${index + 1} 个修改必须是对象` })
+    }
+    const elementId = raw.elementId
+    if (typeof elementId !== 'string' || elementId === '') {
+      return invalid(call, { path: `${base}/elementId`, message: 'elementId 必须是非空字符串' })
+    }
+    if (seen.has(elementId)) {
+      return invalid(call, { path: `${base}/elementId`, message: `elementId '${elementId}' 重复` })
+    }
+    seen.add(elementId)
+    const element = document.elements[elementId]
+    if (element === undefined) {
+      return invalid(call, {
+        path: `${base}/elementId`,
+        message: `元素 '${elementId}' 不存在:请使用当前画布上下文中的真实 ID,不要臆造`,
+      })
+    }
+
+    const patch: Record<string, unknown> = {}
+    if (raw.position !== undefined) {
+      if (!isPlainObject(raw.position)) {
+        return invalid(call, { path: `${base}/position`, message: 'position 必须是对象' })
+      }
+      for (const key of ['x', 'y'] as const) {
+        const issue = requireFiniteNumber(
+          raw.position[key],
+          `${base}/position/${key}`,
+          `position.${key}`,
+        )
+        if (issue !== undefined) return invalid(call, issue)
+      }
+      patch.position = { x: raw.position.x, y: raw.position.y }
+    }
+    if (raw.size !== undefined) {
+      if (!isPlainObject(raw.size)) {
+        return invalid(call, { path: `${base}/size`, message: 'size 必须是对象' })
+      }
+      for (const key of ['width', 'height'] as const) {
+        const issue = requirePositiveNumber(raw.size[key], `${base}/size/${key}`, `size.${key}`)
+        if (issue !== undefined) return invalid(call, issue)
+      }
+      patch.size = { width: raw.size.width, height: raw.size.height }
+    }
+    if (raw.text !== undefined) {
+      if (element.type === 'connector') {
+        return invalid(call, {
+          path: `${base}/text`,
+          message: '连线元素没有文本:请不要给 connector 设置 text',
+        })
+      }
+      const issue = requireNonBlankText(raw.text, `${base}/text`, 'text')
+      if (issue !== undefined) return invalid(call, issue)
+      patch.text = raw.text
+    }
+    if (raw.shapeKind !== undefined) {
+      if (element.type !== 'shape') {
+        return invalid(call, {
+          path: `${base}/shapeKind`,
+          message: '只有 shape 元素可以修改 shapeKind',
+        })
+      }
+      if (
+        typeof raw.shapeKind !== 'string' ||
+        !(SHAPE_KINDS as readonly string[]).includes(raw.shapeKind)
+      ) {
+        return invalid(call, {
+          path: `${base}/shapeKind`,
+          message: 'shapeKind 必须是 rectangle/circle/diamond/triangle 之一',
+        })
+      }
+      patch.shapeKind = raw.shapeKind
+    }
+    if (raw.style !== undefined) {
+      if (!isPlainObject(raw.style)) {
+        return invalid(call, { path: `${base}/style`, message: 'style 必须是对象' })
+      }
+      patch.style = { ...element.style, ...raw.style }
+    }
+    if (Object.keys(patch).length === 0) {
+      return invalid(call, {
+        path: base,
+        message: '每个 update 至少提供一个要修改的字段(position/size/text/shapeKind/style)',
+      })
+    }
+    drafts.push({ element, patch })
+  }
+  return drafts
+}
+
+function buildOperations(drafts: readonly UpdateDraft[]): CanvasOperation[] {
+  return drafts.map((draft) => ({
+    kind: 'update' as const,
+    elementId: draft.element.id,
+    patch: draft.patch,
+  }))
+}
+
+function success(
+  call: ToolCall,
+  ctx: ToolExecutionContext,
+  drafts: readonly UpdateDraft[],
+): ToolExecutionResult {
+  const transaction: AttributedTransaction = {
+    id: crypto.randomUUID(),
+    origin: 'agent',
+    actorId: ctx.actorId,
+    episode: ctx.episode,
+    hlc: createHlc(),
+    operations: buildOperations(drafts),
+  }
+  const applied = ctx.store.apply(transaction)
+  return {
+    ok: true,
+    toolName: updateElementsTool.name,
+    callId: call.callId,
+    affectedIds: applied.affectedIds,
+    transaction,
+    summary: `已更新 ${drafts.length} 个元素`,
+  }
+}
+
+export const updateElementsHandler: BuiltinToolHandler = {
+  async execute(call, ctx) {
+    const result = validate(call, ctx)
+    if (!Array.isArray(result)) return result
+    return success(call, ctx, result)
+  },
+  async dryRun(call, ctx): Promise<DryRunResult> {
+    const result = validate(call, ctx)
+    if (!Array.isArray(result)) return { kind: 'error', error: result }
+    const updates: PlannedElement[] = result.map((draft) => ({
+      id: draft.element.id,
+      type: draft.element.type,
+      data: draft.patch,
+    }))
+    return {
+      kind: 'plan',
+      plan: {
+        toolName: updateElementsTool.name,
+        callId: call.callId,
+        creates: [],
+        updates,
+        deletes: [],
+      },
+    }
+  },
+}

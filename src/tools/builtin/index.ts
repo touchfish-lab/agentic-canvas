@@ -8,10 +8,14 @@
 
 import { createToolRegistry, type BuiltinToolRegistry } from '../registry'
 import { createElementsHandler, createElementsTool } from './create-elements'
+import { deleteElementsHandler, deleteElementsTool } from './delete-elements'
+import { updateElementsHandler, updateElementsTool } from './update-elements'
 
 /** 向已有注册表注册全部内置工具。 */
 export function registerBuiltinTools(registry: BuiltinToolRegistry): void {
   registry.register(createElementsTool, createElementsHandler)
+  registry.register(updateElementsTool, updateElementsHandler)
+  registry.register(deleteElementsTool, deleteElementsHandler)
 }
 
 /** 创建已注册全部内置工具的注册表(组装层默认装配入口)。 */
