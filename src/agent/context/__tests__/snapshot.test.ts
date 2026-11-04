@@ -19,6 +19,7 @@ describe('createContextSnapshot', () => {
     expect(snapshot.selectedIds).toEqual([element.id])
     expect(snapshot.elementCount).toBe(1)
     expect(snapshot.estimatedChars).toBe(snapshot.text.length)
+    expect(snapshot.estimatedTokens).toBeGreaterThan(0)
     expect(createContextSnapshot(store, { maxChars: 2000 }).hash).toBe(snapshot.hash)
   })
 

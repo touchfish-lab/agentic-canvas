@@ -32,6 +32,14 @@ export type HarnessEvent =
       readonly turnId: string
       readonly context: ContextSnapshot
     }
+  | {
+      readonly kind: 'compaction'
+      readonly turnId: string
+      readonly summary: string
+      readonly compactedMessages: number
+      readonly tokensBefore: number
+      readonly tokensAfter: number
+    }
 
 export interface HarnessPlugin {
   readonly name: string

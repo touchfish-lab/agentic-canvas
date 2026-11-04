@@ -15,10 +15,10 @@
 ## 2. AgentSession / Loop Memory
 
 - [x] 2.1 (B) 定义 per-canvas AgentSession event 模型：user/assistant/tool-call/tool-result/error/episode/turn
-- [ ] 2.2 (B) 实现 AgentSession append-only 存储 + token 预算；压缩策略先裁历史、再裁附近元素
+- [x] 2.2 (B) 实现 AgentSession append-only 存储 + token 预算；压缩策略先裁历史、再裁附近元素
 - [x] 2.3 (B) 持久化键 `ac::agent::session::v1::<canvasId>`；迁移 M1 thread 一次
 - [x] 2.4 (B) 切换/新建画布时加载/隔离记忆；刷新恢复
-- [ ] 2.5 (B) vitest：命名空间隔离、超预算压缩、损坏数据兜底、刷新往返
+- [x] 2.5 (B) vitest：命名空间隔离、超预算压缩、损坏数据兜底、刷新往返
 
 ## 3. Context Builder
 
@@ -29,6 +29,8 @@
 - [x] 3.5 (B) ContextBuilder → AgentHarness → ProviderRuntime system context（4000 chars 预算）
 - [x] 3.6 (B) ContextSnapshot 落 session；工具执行后按 step 刷新 provider system
 - [x] 3.7 (B) Canvas history 只保留 user origin；Agent 变更统一走 session tool history
+- [x] 3.8 (B) token meter：CJK/ASCII 估算、模型 contextWindow、output/tools reserve
+- [x] 3.9 (B) P4 compaction shadow：超预算旧历史 summary、compaction session 事件、当前 turn 不压缩
 
 ## 4. 真实 Runtime
 

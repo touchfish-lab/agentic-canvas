@@ -161,6 +161,42 @@ describe('ProviderRuntime', () => {
     expect(events.at(-1)?.kind).toBe('turn-done')
   })
 
+  it('超 token 预算时压缩旧历史并发出 compaction 事件', async () => {
+    let requestSystem: string | undefined
+    let requestMessages = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        requestSystem = request.system
+        requestMessages = request.messages.length
+        yield { kind: 'text-delta' as const, text: '完成' }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry(), {
+      contextWindow: 300,
+      outputTokens: 50,
+    })
+    const history = Array.from({ length: 20 }, (_, index) => ({
+      role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `旧消息 ${index} `.repeat(30),
+    }))
+    const events: AgentEvent[] = []
+    for await (const event of runtime.converse({
+      message: '当前问题',
+      history,
+      context: '当前画布',
+    })) {
+      events.push(event)
+    }
+
+    const compaction = events.find((event) => event.kind === 'compaction')
+    expect(compaction?.kind).toBe('compaction')
+    expect(requestMessages).toBe(1)
+    expect(requestSystem).toContain('<conversation_summary>')
+    expect(events.at(-1)?.kind).toBe('turn-done')
+  })
+
   it('并发 turn 返回可读错误而非互相覆盖', async () => {
     const adapter = new FakeAdapter()
     const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())

@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest'
+import type { AgentHistoryMessage } from '../../../shared/agent-runtime'
+import { messagesTokens, planCompaction } from '../compaction'
+import { resolveTokenBudget } from '../tokens'
+
+function history(): AgentHistoryMessage[] {
+  const messages: AgentHistoryMessage[] = []
+  for (let index = 0; index < 8; index += 1) {
+    messages.push({ role: 'user', content: `用户消息 ${index} `.repeat(20) })
+    messages.push({ role: 'assistant', content: `Agent 回复 ${index} `.repeat(20) })
+  }
+  return messages
+}
+
+describe('planCompaction', () => {
+  it('超预算时把当前 turn 之前的历史压缩为 summary', () => {
+    const messages = history()
+    messages.push({ role: 'user', content: '当前 turn' })
+    const budget = resolveTokenBudget('test', { contextWindow: 300, outputTokens: 50 })
+    const plan = planCompaction(messages, {
+      budget,
+      system: 'system',
+      toolsTokens: 0,
+      preserveFrom: messages.length - 1,
+    })
+
+    expect(plan.compactedMessages).toBeGreaterThan(0)
+    expect(plan.messages.at(-1)).toEqual({ role: 'user', content: '当前 turn' })
+    expect(plan.summary).toContain('用户:')
+    expect(plan.systemSuffix).toContain('<conversation_summary>')
+    expect(plan.tokensAfter).toBeLessThan(plan.tokensBefore)
+    expect(messagesTokens(plan.messages)).toBeLessThan(messagesTokens(messages))
+  })
+
+  it('未超预算时不压缩', () => {
+    const messages: AgentHistoryMessage[] = [
+      { role: 'user', content: '短消息' },
+      { role: 'assistant', content: '短回复' },
+    ]
+    const plan = planCompaction(messages, {
+      budget: resolveTokenBudget('test', { contextWindow: 10_000, outputTokens: 100 }),
+      toolsTokens: 0,
+      preserveFrom: 1,
+    })
+    expect(plan.compactedMessages).toBe(0)
+    expect(plan.summary).toBeUndefined()
+    expect(plan.messages).toEqual(messages)
+  })
+})

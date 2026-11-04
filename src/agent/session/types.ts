@@ -34,6 +34,14 @@ export type AgentSessionEvent =
       readonly selectedIds: readonly string[]
       readonly elementCount: number
       readonly estimatedChars: number
+      readonly estimatedTokens: number
+    })
+  | (BaseEvent & {
+      readonly kind: 'compaction'
+      readonly summary: string
+      readonly compactedMessages: number
+      readonly tokensBefore: number
+      readonly tokensAfter: number
     })
   | (BaseEvent & {
       readonly kind: 'turn'
@@ -71,6 +79,15 @@ export type AgentSessionEventInput =
       readonly selectedIds: readonly string[]
       readonly elementCount: number
       readonly estimatedChars: number
+      readonly estimatedTokens: number
+    }
+  | {
+      readonly kind: 'compaction'
+      readonly turnId: string
+      readonly summary: string
+      readonly compactedMessages: number
+      readonly tokensBefore: number
+      readonly tokensAfter: number
     }
   | {
       readonly kind: 'turn'

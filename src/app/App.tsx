@@ -54,15 +54,25 @@ interface AppAssembly {
   readonly runtimeLabel: string
 }
 
+function positiveNumber(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === '') return undefined
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+}
+
 function configuredRuntime(): {
   runtimeProvider?: ReturnType<typeof createOpenAICompatibleProvider>
   runtimeLabel: string
   model?: string
   baseURL?: string
+  contextWindow?: number
+  outputTokens?: number
 } {
   const providerId = import.meta.env.VITE_AGENT_PROVIDER
   const model = import.meta.env.VITE_AGENT_MODEL
   const configuredBaseURL = import.meta.env.VITE_AGENT_BASE_URL
+  const contextWindow = positiveNumber(import.meta.env.VITE_AGENT_CONTEXT_WINDOW)
+  const outputTokens = positiveNumber(import.meta.env.VITE_AGENT_OUTPUT_TOKENS)
   if (providerId === 'openai-compatible') {
     const baseURL = configuredBaseURL ?? '/api/openai'
     return {
@@ -70,6 +80,8 @@ function configuredRuntime(): {
       runtimeLabel: 'OpenAI',
       ...(model === undefined ? {} : { model }),
       baseURL,
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(outputTokens === undefined ? {} : { outputTokens }),
     }
   }
   if (providerId === 'anthropic') {
@@ -79,6 +91,8 @@ function configuredRuntime(): {
       runtimeLabel: 'Anthropic',
       ...(model === undefined ? {} : { model }),
       baseURL,
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(outputTokens === undefined ? {} : { outputTokens }),
     }
   }
   return { runtimeLabel: 'Mock' }
@@ -95,6 +109,8 @@ function createAppAssembly(): AppAssembly {
     runtimeConfig: {
       ...(runtime.model === undefined ? {} : { model: runtime.model }),
       ...(runtime.baseURL === undefined ? {} : { baseURL: runtime.baseURL }),
+      ...(runtime.contextWindow === undefined ? {} : { contextWindow: runtime.contextWindow }),
+      ...(runtime.outputTokens === undefined ? {} : { outputTokens: runtime.outputTokens }),
     },
   })
   return {

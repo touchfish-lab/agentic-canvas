@@ -1,6 +1,7 @@
 /** 生成可记录、可回放的 context snapshot。 */
 
 import type { CanvasStore } from '../../shared/store'
+import { estimateTokens } from './tokens'
 import { buildCanvasContext, type BuildContextOptions } from './build'
 import { renderCanvasContext } from './render'
 import type { ContextSnapshot } from './types'
@@ -25,5 +26,6 @@ export function createContextSnapshot(
     selectedIds: context.selected.map((element) => element.id),
     elementCount: context.summary.total,
     estimatedChars: text.length,
+    estimatedTokens: estimateTokens(text),
   }
 }

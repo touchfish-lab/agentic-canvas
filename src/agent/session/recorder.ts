@@ -47,6 +47,17 @@ export class SessionRecorder implements HarnessPlugin {
           selectedIds: event.context.selectedIds,
           elementCount: event.context.elementCount,
           estimatedChars: event.context.estimatedChars,
+          estimatedTokens: event.context.estimatedTokens,
+        })
+        break
+      case 'compaction':
+        this.session.append({
+          kind: 'compaction',
+          turnId: event.turnId,
+          summary: event.summary,
+          compactedMessages: event.compactedMessages,
+          tokensBefore: event.tokensBefore,
+          tokensAfter: event.tokensAfter,
         })
         break
       case 'tool-started':

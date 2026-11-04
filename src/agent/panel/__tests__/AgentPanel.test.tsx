@@ -221,6 +221,7 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
         selectedIds: [],
         elementCount: 0,
         estimatedChars: 14,
+        estimatedTokens: 4,
       }),
     )
 

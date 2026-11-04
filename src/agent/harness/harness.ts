@@ -174,6 +174,17 @@ export class AgentHarness {
             yield this.emit({ kind: 'error', turnId, error: event.error })
             break
 
+          case 'compaction':
+            yield this.emit({
+              kind: 'compaction',
+              turnId,
+              summary: event.summary,
+              compactedMessages: event.compactedMessages,
+              tokensBefore: event.tokensBefore,
+              tokensAfter: event.tokensAfter,
+            })
+            break
+
           case 'turn-done':
             yield this.emit({ kind: 'turn-finished', turnId })
             return

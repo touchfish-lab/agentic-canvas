@@ -2,6 +2,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentSession } from '../session'
+import { SessionRecorder } from '../recorder'
 import { agentSessionStorageKey, clearSessionEvents } from '../storage'
 import { deriveSessionView } from '../../panel/sessionView'
 import { buildSessionHistory } from '../history'
@@ -167,6 +168,7 @@ describe('AgentSession', () => {
         selectedIds: [],
         elementCount: 0,
         estimatedChars: 6,
+        estimatedTokens: 2,
       })
     }
 
@@ -177,6 +179,25 @@ describe('AgentSession', () => {
     const last = contexts.at(-1)
     expect(last?.kind).toBe('context')
     if (last?.kind === 'context') expect(last.text).toBe('ctx-24')
+  })
+
+  it('SessionRecorder 把 compaction 事件写入 session', () => {
+    const session = new AgentSession('canvas-compaction', storage)
+    new SessionRecorder(session).onEvent({
+      kind: 'compaction',
+      turnId: 't-compact',
+      summary: '旧对话摘要',
+      compactedMessages: 12,
+      tokensBefore: 4000,
+      tokensAfter: 900,
+    })
+
+    const event = session.events().find((entry) => entry.kind === 'compaction')
+    expect(event?.kind).toBe('compaction')
+    if (event?.kind === 'compaction') {
+      expect(event.summary).toBe('旧对话摘要')
+      expect(event.tokensBefore).toBe(4000)
+    }
   })
 
   it('clear 删除指定画布的日志', () => {

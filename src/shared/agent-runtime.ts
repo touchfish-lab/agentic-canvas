@@ -68,6 +68,14 @@ export type AgentEvent =
   | { readonly kind: 'turn-done' }
   /** 错误事件(含可重试标记) */
   | { readonly kind: 'error'; readonly error: AgentError }
+  /** 旧历史被压缩成 summary;原始 session 仍保留 */
+  | {
+      readonly kind: 'compaction'
+      readonly summary: string
+      readonly compactedMessages: number
+      readonly tokensBefore: number
+      readonly tokensAfter: number
+    }
 
 // ---------------------------------------------------------------------------
 // 对话发起与 Runtime 主接口(任务 4.1)
@@ -158,6 +166,10 @@ export interface RuntimeConfig {
   readonly model?: string
   /** API 端点,真实模式经 server 代理(真实 provider 使用;Mock 忽略) */
   readonly baseURL?: string
+  /** provider context window;缺省按模型映射 */
+  readonly contextWindow?: number
+  /** 输出 token reserve;缺省 2048 */
+  readonly outputTokens?: number
   /** 其余供应商特定选项原样透传给对应实现 */
   readonly options?: Readonly<Record<string, unknown>>
 }

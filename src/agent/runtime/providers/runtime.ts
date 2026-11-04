@@ -8,6 +8,12 @@ import type {
   RuntimeDeps,
 } from '../../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
+import { planCompaction } from '../../context/compaction'
+import {
+  estimateJsonTokens,
+  resolveTokenBudget,
+  type TokenBudgetOptions,
+} from '../../context/tokens'
 import { AnthropicAdapter, type AnthropicOptions } from './anthropic'
 import { OpenAICompatibleAdapter, type OpenAICompatibleOptions } from './openai'
 import type { ProviderAdapter, ProviderMessage, ProviderToolCall } from './types'
@@ -31,13 +37,42 @@ export class ProviderRuntime implements AgentRuntime {
   private messages: ProviderMessage[] = []
   private readonly pending = new Map<string, (result: ToolExecutionResult) => void>()
   private readonly buffered = new Map<string, ToolExecutionResult>()
+  private readonly budget
   private systemContext: string | undefined
+  private turnStartIndex = 0
+  private compactionSignature: string | undefined
   private active = false
 
-  constructor(adapter: ProviderAdapter, model: string, registry: RuntimeDeps['registry']) {
+  constructor(
+    adapter: ProviderAdapter,
+    model: string,
+    registry: RuntimeDeps['registry'],
+    budgetOptions: TokenBudgetOptions = {},
+  ) {
     this.adapter = adapter
     this.model = model
     this.registry = registry
+    this.budget = resolveTokenBudget(model, budgetOptions)
+  }
+
+  /** 当前 step 的 messages/system/tool 预算视图;压缩只影响请求,不删除内部完整历史。 */
+  private buildRequest() {
+    const tools = this.registry.list()
+    const plan = planCompaction(this.messages, {
+      budget: this.budget,
+      ...(this.systemContext === undefined ? {} : { system: this.systemContext }),
+      toolsTokens: estimateJsonTokens(tools),
+      preserveFrom: this.turnStartIndex,
+    })
+    const systemParts = [this.systemContext, plan.systemSuffix].filter(
+      (part): part is string => part !== undefined && part !== '',
+    )
+    return {
+      tools,
+      messages: plan.messages,
+      system: systemParts.length === 0 ? undefined : systemParts.join('\n\n'),
+      plan,
+    }
   }
 
   tools() {
@@ -81,22 +116,39 @@ export class ProviderRuntime implements AgentRuntime {
     this.active = true
     const episode = createEpisodeId()
     this.systemContext = input.context
+    this.compactionSignature = undefined
     if (input.history !== undefined) {
       this.messages = [...input.history]
     }
     this.messages.push({ role: 'user', content: input.message })
+    this.turnStartIndex = this.messages.length - 1
     yield { kind: 'episode-started', episode }
 
     try {
       while (true) {
         const textChunks: string[] = []
         const calls: ToolCall[] = []
+        const request = this.buildRequest()
+        if (
+          request.plan.summary !== undefined &&
+          request.plan.compactedMessages > 0 &&
+          this.compactionSignature !== `${episode}:${request.plan.summary}`
+        ) {
+          this.compactionSignature = `${episode}:${request.plan.summary}`
+          yield {
+            kind: 'compaction',
+            summary: request.plan.summary,
+            compactedMessages: request.plan.compactedMessages,
+            tokensBefore: request.plan.tokensBefore,
+            tokensAfter: request.plan.tokensAfter,
+          }
+        }
 
         for await (const event of this.adapter.stream({
           model: this.model,
-          messages: this.messages,
-          tools: this.registry.list(),
-          ...(this.systemContext === undefined ? {} : { system: this.systemContext }),
+          messages: request.messages,
+          tools: request.tools,
+          ...(request.system === undefined ? {} : { system: request.system }),
         })) {
           if (event.kind === 'text-delta') {
             textChunks.push(event.text)
@@ -165,6 +217,14 @@ export function createOpenAICompatibleProvider(
         }),
         model,
         deps.registry,
+        {
+          ...(deps.config.contextWindow === undefined
+            ? {}
+            : { contextWindow: deps.config.contextWindow }),
+          ...(deps.config.outputTokens === undefined
+            ? {}
+            : { outputTokens: deps.config.outputTokens }),
+        },
       )
     },
   }
@@ -182,6 +242,14 @@ export function createAnthropicProvider(options: AnthropicOptions = {}): AgentRu
         }),
         model,
         deps.registry,
+        {
+          ...(deps.config.contextWindow === undefined
+            ? {}
+            : { contextWindow: deps.config.contextWindow }),
+          ...(deps.config.outputTokens === undefined
+            ? {}
+            : { outputTokens: deps.config.outputTokens }),
+        },
       )
     },
   }
