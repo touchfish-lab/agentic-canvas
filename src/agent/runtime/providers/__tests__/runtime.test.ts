@@ -192,7 +192,7 @@ describe('ProviderRuntime', () => {
 
     const compaction = events.find((event) => event.kind === 'compaction')
     expect(compaction?.kind).toBe('compaction')
-    expect(requestMessages).toBe(1)
+    expect(requestMessages).toBeGreaterThan(1)
     expect(requestSystem).toContain('<conversation_summary>')
     expect(events.at(-1)?.kind).toBe('turn-done')
   })

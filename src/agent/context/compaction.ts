@@ -19,6 +19,8 @@ export interface CompactionOptions {
   /** 当前 turn 的起始索引;此前的历史可以压缩,当前 turn 永远保留。 */
   readonly preserveFrom: number
   readonly summaryMaxTokens?: number
+  /** 保留最近多少条旧消息(按 user 边界切),默认 6。 */
+  readonly keepRecentMessages?: number
 }
 
 export function messagesTokens(messages: readonly AgentHistoryMessage[]): number {
@@ -74,8 +76,16 @@ export function planCompaction(
     }
   }
 
-  const old = messages.slice(0, options.preserveFrom)
-  const kept = messages.slice(options.preserveFrom)
+  // 保留最近几轮旧消息,但只在 user 边界切,避免拆开 assistant/tool 对
+  const recentFloor = Math.max(0, options.preserveFrom - (options.keepRecentMessages ?? 6))
+  let recentStart = recentFloor
+  while (recentStart < options.preserveFrom && messages[recentStart]?.role !== 'user') {
+    recentStart += 1
+  }
+  if (recentStart >= options.preserveFrom) recentStart = options.preserveFrom
+
+  const old = messages.slice(0, recentStart)
+  const kept = messages.slice(recentStart)
   const maxSummaryTokens =
     options.summaryMaxTokens ??
     Math.min(1_024, Math.max(64, Math.floor(options.budget.inputLimit / 8)))
