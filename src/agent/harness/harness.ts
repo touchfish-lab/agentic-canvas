@@ -37,6 +37,7 @@ export class AgentHarness {
   private readonly plugins: readonly HarnessPlugin[]
   private readonly history?: () => readonly AgentHistoryMessage[]
   private readonly context?: () => ContextSnapshot | undefined
+  private readonly stepPlanner: StepPlanner
   private activeTurn: { id: string; controller: AbortController } | null = null
   private lastInput: string | null = null
 
@@ -46,10 +47,11 @@ export class AgentHarness {
     this.plugins = deps.plugins ?? []
     this.history = deps.history
     this.context = deps.context
+    this.stepPlanner = deps.stepPlanner ?? planStep
     const plannerHost = this.runtime as unknown as {
       setStepPlanner?: (planner: StepPlanner) => void
     }
-    plannerHost.setStepPlanner?.(planStep)
+    plannerHost.setStepPlanner?.(this.stepPlanner)
   }
 
   private emit(event: HarnessEvent): HarnessEvent {
