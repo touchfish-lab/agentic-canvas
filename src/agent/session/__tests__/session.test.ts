@@ -156,6 +156,29 @@ describe('AgentSession', () => {
     expect(history[2]).toMatchObject({ role: 'tool', toolCallId: 'c1' })
   })
 
+  it('只保留最近 20 份 context 全文, 避免 localStorage 被 system prompt 撑爆', () => {
+    const session = new AgentSession('canvas-context-cap', storage)
+    for (let index = 0; index < 25; index += 1) {
+      session.append({
+        kind: 'context',
+        turnId: `t-${index}`,
+        text: `ctx-${index}`,
+        hash: `h-${index}`,
+        selectedIds: [],
+        elementCount: 0,
+        estimatedChars: 6,
+      })
+    }
+
+    const contexts = session.events().filter((event) => event.kind === 'context')
+    expect(contexts).toHaveLength(25)
+    expect(contexts[0]?.kind).toBe('context')
+    if (contexts[0]?.kind === 'context') expect(contexts[0].text).toBe('')
+    const last = contexts.at(-1)
+    expect(last?.kind).toBe('context')
+    if (last?.kind === 'context') expect(last.text).toBe('ctx-24')
+  })
+
   it('clear 删除指定画布的日志', () => {
     const session = new AgentSession('canvas-clear', storage)
     session.append({ kind: 'user', turnId: 't1', text: '删除' })

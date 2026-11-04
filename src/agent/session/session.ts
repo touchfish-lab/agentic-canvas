@@ -6,6 +6,9 @@ import type { AgentSessionEvent, AgentSessionEventInput } from './types'
 
 let seq = 0
 
+/** localStorage 有限:只保留最近若干份 context 全文,更早的只留 hash/元数据。 */
+const MAX_CONTEXT_TEXT_SNAPSHOTS = 20
+
 function nextEventId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
@@ -44,6 +47,18 @@ export class AgentSession {
     this.items.push(event)
     if (this.items.length > 1000) {
       this.items.splice(0, this.items.length - 1000)
+    }
+    if (event.kind === 'context') {
+      // 保留最近 20 份完整 system context;旧事件仍保留 hash/selected/elementCount 供审计
+      let seen = 0
+      for (let index = this.items.length - 1; index >= 0; index -= 1) {
+        const item = this.items[index]
+        if (item.kind !== 'context' || item.text === '') continue
+        seen += 1
+        if (seen > MAX_CONTEXT_TEXT_SNAPSHOTS) {
+          this.items[index] = { ...item, text: '' }
+        }
+      }
     }
     this.dirty = true
     return event

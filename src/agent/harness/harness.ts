@@ -93,8 +93,20 @@ export class AgentHarness {
     this.activeTurn = { id: turnId, controller }
     this.lastInput = input
     // 必须在 turn-started 之前取历史:SessionRecorder 会在 turn-started 时写入当前 user
-    const priorHistory = this.history?.()
-    const turnContext = this.context?.()
+    let priorHistory: readonly AgentHistoryMessage[] | undefined
+    let turnContext: ContextSnapshot | undefined
+    try {
+      priorHistory = this.history?.()
+      turnContext = this.context?.()
+    } catch (error) {
+      this.activeTurn = null
+      yield this.emit({
+        kind: 'turn-failed',
+        turnId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return
+    }
 
     yield this.emit({ kind: 'turn-started', turnId, input })
     if (turnContext !== undefined) {
