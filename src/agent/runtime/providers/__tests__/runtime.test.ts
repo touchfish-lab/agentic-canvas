@@ -136,6 +136,31 @@ describe('ProviderRuntime', () => {
     expect(events.at(-1)?.kind).toBe('turn-done')
   })
 
+  it('updateContext 在工具结果后影响下一 step 的 system', async () => {
+    const adapter = new FakeAdapter()
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+    const stream = runtime.converse({
+      message: '创建',
+      context: '旧上下文',
+    })
+    const iterator = stream[Symbol.asyncIterator]()
+
+    const events: AgentEvent[] = []
+    while (true) {
+      const next = await iterator.next()
+      if (next.done) break
+      events.push(next.value)
+      if (next.value.kind === 'tool-call') {
+        runtime.updateContext('新上下文')
+        runtime.resume(next.value.call.callId, success())
+      }
+    }
+
+    expect(adapter.requests[0]?.system).toBe('旧上下文')
+    expect(adapter.requests[1]?.system).toBe('新上下文')
+    expect(events.at(-1)?.kind).toBe('turn-done')
+  })
+
   it('并发 turn 返回可读错误而非互相覆盖', async () => {
     const adapter = new FakeAdapter()
     const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())

@@ -1,6 +1,7 @@
 /** AgentHarness:独立于 React 的 turn/工具循环。 */
 
 import type { AgentHistoryMessage, AgentRuntime } from '../../shared/agent-runtime'
+import type { ContextSnapshot } from '../context/types'
 import type { AgentError } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 
@@ -26,6 +27,11 @@ export type HarnessEvent =
   | { readonly kind: 'turn-finished'; readonly turnId: string }
   | { readonly kind: 'turn-failed'; readonly turnId: string; readonly message: string }
   | { readonly kind: 'turn-aborted'; readonly turnId: string }
+  | {
+      readonly kind: 'context-snapshot'
+      readonly turnId: string
+      readonly context: ContextSnapshot
+    }
 
 export interface HarnessPlugin {
   readonly name: string
@@ -40,7 +46,7 @@ export interface AgentHarnessDeps {
   /** 本轮开始前的 session 历史;真实 provider 用于多轮上下文。 */
   readonly history?: () => readonly AgentHistoryMessage[]
   /** 本轮画布上下文;真实 provider 作为 system 注入。 */
-  readonly context?: () => string | undefined
+  readonly context?: () => ContextSnapshot | undefined
   /** M2 扩展点:telemetry、context、memory recorder 等以插件观察事件。 */
   readonly plugins?: readonly HarnessPlugin[]
 }

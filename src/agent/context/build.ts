@@ -74,6 +74,8 @@ function buildHistory(
 ): HistorySummary[] {
   const grouped = new Map<string, HistorySummary>()
   for (const transaction of transactions) {
+    // Agent 工具变更已经由 session tool history 表达,这里只保留用户手动变更,避免重复注入
+    if (transaction.origin !== 'user') continue
     const existing = grouped.get(transaction.episode)
     const ids = transaction.operations.map((operation) =>
       operation.kind === 'create'

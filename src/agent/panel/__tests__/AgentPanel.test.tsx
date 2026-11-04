@@ -85,6 +85,7 @@ async function renderPanel(
   script: MockScript,
   resultFor?: (call: ToolCall) => ToolExecutionResult,
   canvasId?: string,
+  context?: AgentPanelDeps['context'],
 ) {
   const runtime = createMockRuntimeProvider().createRuntime(runtimeDeps) as ScriptedRuntime
   runtime.load(script)
@@ -92,7 +93,12 @@ async function renderPanel(
     (resultFor ?? makeSuccess)(call),
   )
   const onHighlight = vi.fn()
-  const deps: AgentPanelDeps = { runtime, executeTool, onHighlight }
+  const deps: AgentPanelDeps = {
+    runtime,
+    executeTool,
+    onHighlight,
+    ...(context === undefined ? {} : { context }),
+  }
   render(<AgentPanel deps={deps} canvasId={canvasId} />)
 
   const user = userEvent.setup()
@@ -202,6 +208,30 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     expect(screen.getByText('上次会话的错误')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
     expect(screen.queryByText('(可重试)')).toBeNull()
+  })
+
+  it('context snapshot 作为 session 事件落盘', async () => {
+    const { send } = await renderPanel(
+      [{ kind: 'say', text: '带上下文' }],
+      undefined,
+      undefined,
+      () => ({
+        text: 'system context',
+        hash: 'deadbeef',
+        selectedIds: [],
+        elementCount: 0,
+        estimatedChars: 14,
+      }),
+    )
+
+    await send('看上下文')
+    await waitFor(() =>
+      expect(window.localStorage.getItem(agentSessionStorageKey('default'))).not.toBeNull(),
+    )
+    const events = JSON.parse(
+      window.localStorage.getItem(agentSessionStorageKey('default')) ?? '[]',
+    ) as Array<{ kind: string; hash?: string; text?: string }>
+    expect(events.some((event) => event.kind === 'context' && event.hash === 'deadbeef')).toBe(true)
   })
 
   it('不同 canvasId 的记忆互相隔离', async () => {

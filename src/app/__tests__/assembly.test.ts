@@ -87,9 +87,9 @@ describe('createAppAssembly(#27)', () => {
     const { panelDeps } = createAppAssembly(store)
     const context = panelDeps.context?.()
 
-    expect(context).toContain('<canvas_context>')
-    expect(context).toContain('上下文元素')
-    expect(context).not.toContain('schemaVersion')
+    expect(context?.text).toContain('<canvas_context>')
+    expect(context?.text).toContain('上下文元素')
+    expect(context?.text).not.toContain('schemaVersion')
   })
 
   it('onHighlight 写入同一个 store 的 highlight/focus 瞬态', () => {

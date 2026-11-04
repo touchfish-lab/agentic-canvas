@@ -38,6 +38,17 @@ export class SessionRecorder implements HarnessPlugin {
       case 'text-done':
         this.flushText(event.turnId)
         break
+      case 'context-snapshot':
+        this.session.append({
+          kind: 'context',
+          turnId: event.turnId,
+          text: event.context.text,
+          hash: event.context.hash,
+          selectedIds: event.context.selectedIds,
+          elementCount: event.context.elementCount,
+          estimatedChars: event.context.estimatedChars,
+        })
+        break
       case 'tool-started':
         this.flushText(event.turnId)
         this.session.append({

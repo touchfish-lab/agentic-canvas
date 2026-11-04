@@ -12,6 +12,7 @@
  */
 
 import type { AgentRuntime } from '../../shared/agent-runtime'
+import type { ContextSnapshot } from '../context/types'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 
 /** 对话面板的装配依赖(组装层注入,面板自身零实现知识)。 */
@@ -25,7 +26,7 @@ export interface AgentPanelDeps {
   /** 元素引用定位:ids 为被点击引用指向的元素 ID。 */
   readonly onHighlight: (ids: readonly string[]) => void
   /** 当前画布上下文(每次 turn 取一次);找不到时返回 undefined。 */
-  readonly context?: () => string | undefined
+  readonly context?: () => ContextSnapshot | undefined
 }
 
 /** 消息流条目(视图模型):用户指令 / Agent 流式文本 / Runtime 错误。 */

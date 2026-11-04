@@ -187,6 +187,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
             }),
           )
           break
+        case 'context-snapshot':
         case 'turn-finished':
           break
       }

@@ -53,8 +53,9 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
         }
         break
       }
+      case 'context':
       case 'turn':
-        // turn 生命周期不直接生成 UI 条目;保留用于 future replay/compaction
+        // context/turn 生命周期不直接生成 UI 条目;保留用于 replay/compaction
         break
     }
   }

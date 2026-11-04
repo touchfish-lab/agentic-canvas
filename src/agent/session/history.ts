@@ -48,6 +48,7 @@ export function buildSessionHistory(
           ...(event.result.ok ? {} : { isError: true }),
         })
         break
+      case 'context':
       case 'error':
       case 'episode':
       case 'turn':

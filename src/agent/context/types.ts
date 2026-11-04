@@ -24,6 +24,7 @@ export interface CanvasSummary {
   } | null
 }
 
+/** 用户手动画布变更摘要;Agent 变更走 session tool history。 */
 export interface HistorySummary {
   readonly episode: string
   readonly origin: 'user' | 'agent'
@@ -38,5 +39,14 @@ export interface CanvasContext {
   readonly nearby: readonly ContextElement[]
   readonly history: readonly HistorySummary[]
   /** 供调试/预算观测:估算的 JSON 字符数 */
+  readonly estimatedChars: number
+}
+
+/** 一次 step 使用的 context 快照:记录进 session,也是 provider 的实际 system 文本来源。 */
+export interface ContextSnapshot {
+  readonly text: string
+  readonly hash: string
+  readonly selectedIds: readonly string[]
+  readonly elementCount: number
   readonly estimatedChars: number
 }

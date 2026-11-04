@@ -28,6 +28,14 @@ export type AgentSessionEvent =
     })
   | (BaseEvent & { readonly kind: 'episode'; readonly episode: string })
   | (BaseEvent & {
+      readonly kind: 'context'
+      readonly text: string
+      readonly hash: string
+      readonly selectedIds: readonly string[]
+      readonly elementCount: number
+      readonly estimatedChars: number
+    })
+  | (BaseEvent & {
       readonly kind: 'turn'
       readonly status: 'finished' | 'failed' | 'aborted'
     })
@@ -55,6 +63,15 @@ export type AgentSessionEventInput =
       readonly retryable: boolean
     }
   | { readonly kind: 'episode'; readonly turnId: string; readonly episode: string }
+  | {
+      readonly kind: 'context'
+      readonly turnId: string
+      readonly text: string
+      readonly hash: string
+      readonly selectedIds: readonly string[]
+      readonly elementCount: number
+      readonly estimatedChars: number
+    }
   | {
       readonly kind: 'turn'
       readonly turnId: string

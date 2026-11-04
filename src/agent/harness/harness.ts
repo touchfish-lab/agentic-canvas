@@ -10,6 +10,7 @@
 
 import type { AgentError, AgentHistoryMessage } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import type { ContextSnapshot } from '../context/types'
 import type { AgentHarnessDeps, HarnessEvent, HarnessPlugin, HarnessState } from './types'
 
 let turnSeq = 0
@@ -34,7 +35,7 @@ export class AgentHarness {
   private readonly executeTool: AgentHarnessDeps['executeTool']
   private readonly plugins: readonly HarnessPlugin[]
   private readonly history?: () => readonly AgentHistoryMessage[]
-  private readonly context?: () => string | undefined
+  private readonly context?: () => ContextSnapshot | undefined
   private activeTurn: { id: string; controller: AbortController } | null = null
   private lastInput: string | null = null
 
@@ -96,12 +97,15 @@ export class AgentHarness {
     const turnContext = this.context?.()
 
     yield this.emit({ kind: 'turn-started', turnId, input })
+    if (turnContext !== undefined) {
+      yield this.emit({ kind: 'context-snapshot', turnId, context: turnContext })
+    }
 
     try {
       for await (const event of this.runtime.converse({
         message: input,
         ...(priorHistory === undefined ? {} : { history: priorHistory }),
-        ...(turnContext === undefined ? {} : { context: turnContext }),
+        ...(turnContext === undefined ? {} : { context: turnContext.text }),
       })) {
         if (controller.signal.aborted) {
           yield this.emit({ kind: 'turn-aborted', turnId })
@@ -137,6 +141,13 @@ export class AgentHarness {
             }
 
             yield this.emit({ kind: 'tool-finished', turnId, call: event.call, result })
+
+            // DSH 风格:工具执行后、下一 step 前刷新 context/system
+            const nextContext = this.context?.()
+            if (nextContext !== undefined) {
+              yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })
+              this.runtime.updateContext?.(nextContext.text)
+            }
 
             if (controller.signal.aborted) {
               yield this.emit({ kind: 'turn-aborted', turnId })

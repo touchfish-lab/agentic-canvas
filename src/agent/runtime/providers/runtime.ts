@@ -31,6 +31,7 @@ export class ProviderRuntime implements AgentRuntime {
   private messages: ProviderMessage[] = []
   private readonly pending = new Map<string, (result: ToolExecutionResult) => void>()
   private readonly buffered = new Map<string, ToolExecutionResult>()
+  private systemContext: string | undefined
   private active = false
 
   constructor(adapter: ProviderAdapter, model: string, registry: RuntimeDeps['registry']) {
@@ -41,6 +42,10 @@ export class ProviderRuntime implements AgentRuntime {
 
   tools() {
     return this.registry.list()
+  }
+
+  updateContext(context: string | undefined): void {
+    this.systemContext = context
   }
 
   resume(callId: string, result: ToolExecutionResult): void {
@@ -75,6 +80,7 @@ export class ProviderRuntime implements AgentRuntime {
     }
     this.active = true
     const episode = createEpisodeId()
+    this.systemContext = input.context
     if (input.history !== undefined) {
       this.messages = [...input.history]
     }
@@ -90,7 +96,7 @@ export class ProviderRuntime implements AgentRuntime {
           model: this.model,
           messages: this.messages,
           tools: this.registry.list(),
-          ...(input.context === undefined ? {} : { system: input.context }),
+          ...(this.systemContext === undefined ? {} : { system: this.systemContext }),
         })) {
           if (event.kind === 'text-delta') {
             textChunks.push(event.text)

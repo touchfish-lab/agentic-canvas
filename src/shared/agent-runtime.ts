@@ -131,6 +131,12 @@ export interface AgentRuntime {
 
   /** 当前全部可调用工具的 provider 无关描述(D11:翻译为供应商格式是 Runtime 实现的职责)。 */
   tools(): readonly ToolDefinition[]
+
+  /**
+   * 工具执行后更新当前 turn 的 system context。
+   * 可选:Mock/不支持动态上下文的实现可以忽略;ProviderRuntime 会在下一 step 使用新值。
+   */
+  updateContext?(context: string | undefined): void
 }
 
 // ---------------------------------------------------------------------------

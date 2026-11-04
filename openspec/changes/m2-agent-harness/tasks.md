@@ -27,6 +27,8 @@
 - [x] 3.3 (B) 与 A 的 CanvasStore 快照/瞬态对接；不直接读 DOM
 - [x] 3.4 (B) vitest：选中优先、大画布裁剪、历史按 episode 摘要、provider 无关结构
 - [x] 3.5 (B) ContextBuilder → AgentHarness → ProviderRuntime system context（4000 chars 预算）
+- [x] 3.6 (B) ContextSnapshot 落 session；工具执行后按 step 刷新 provider system
+- [x] 3.7 (B) Canvas history 只保留 user origin；Agent 变更统一走 session tool history
 
 ## 4. 真实 Runtime
 
