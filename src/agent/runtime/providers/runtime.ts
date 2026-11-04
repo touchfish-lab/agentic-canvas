@@ -144,6 +144,19 @@ export class ProviderRuntime implements AgentRuntime {
           }
         }
 
+        if (request.plan.overBudget) {
+          yield {
+            kind: 'error',
+            error: {
+              code: 'context_budget_exceeded',
+              message: `上下文预算不足:压缩后约 ${request.plan.tokensAfter} tokens,超过 input limit ${this.budget.inputLimit}。请缩短当前指令、减少工具结果或提高 context window。`,
+              retryable: false,
+            },
+          }
+          yield { kind: 'turn-done' }
+          return
+        }
+
         for await (const event of this.adapter.stream({
           model: this.model,
           messages: request.messages,

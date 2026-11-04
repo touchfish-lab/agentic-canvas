@@ -11,8 +11,8 @@ export function estimateTokens(text: string): number {
 }
 
 const MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
-  'deepseek-chat': 64_000,
-  'deepseek-reasoner': 64_000,
+  'deepseek-chat': 128_000,
+  'deepseek-reasoner': 128_000,
   'gpt-4o': 128_000,
   'gpt-4o-mini': 128_000,
   'gpt-4.1': 1_000_000,
@@ -31,7 +31,7 @@ export interface TokenBudget {
   readonly inputLimit: number
 }
 
-const DEFAULT_CONTEXT_WINDOW = 32_000
+const DEFAULT_CONTEXT_WINDOW = 128_000
 const DEFAULT_OUTPUT_TOKENS = 2_048
 
 export function resolveTokenBudget(model: string, options: TokenBudgetOptions = {}): TokenBudget {

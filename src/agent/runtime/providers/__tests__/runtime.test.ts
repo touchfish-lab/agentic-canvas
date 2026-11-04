@@ -192,8 +192,36 @@ describe('ProviderRuntime', () => {
 
     const compaction = events.find((event) => event.kind === 'compaction')
     expect(compaction?.kind).toBe('compaction')
-    expect(requestMessages).toBeGreaterThan(1)
+    expect(requestMessages).toBe(1)
     expect(requestSystem).toContain('<conversation_summary>')
+    expect(events.at(-1)?.kind).toBe('turn-done')
+  })
+
+  it('压缩后仍超预算时不调用 provider, 返回 context_budget_exceeded', async () => {
+    let called = false
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        called = true
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry(), {
+      contextWindow: 60,
+      outputTokens: 30,
+    })
+    const events: AgentEvent[] = []
+    for await (const event of runtime.converse({
+      message: '当前问题',
+      context: '上下文'.repeat(200),
+    })) {
+      events.push(event)
+    }
+
+    expect(called).toBe(false)
+    const error = events.find((event) => event.kind === 'error')
+    expect(error?.kind).toBe('error')
+    if (error?.kind === 'error') expect(error.error.code).toBe('context_budget_exceeded')
     expect(events.at(-1)?.kind).toBe('turn-done')
   })
 

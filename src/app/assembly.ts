@@ -188,7 +188,12 @@ export function createAppAssembly(
   }
 
   // 每次 turn 从真实 store 快照构建 bounded context;不读 DOM、不塞完整文档
-  const context = () => createContextSnapshot(store, { maxChars: 4000 })
+  const contextWindow = options.runtimeConfig?.contextWindow
+  const contextMaxChars =
+    contextWindow === undefined
+      ? 4000
+      : Math.min(16_000, Math.max(1_000, Math.floor(contextWindow * 0.125)))
+  const context = () => createContextSnapshot(store, { maxChars: contextMaxChars })
 
   return { panelDeps: { runtime, executeTool, onHighlight, context } }
 }

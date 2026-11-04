@@ -3,6 +3,9 @@
 import type { AgentHistoryMessage } from '../../shared/agent-runtime'
 import { estimateTokens, type TokenBudget } from './tokens'
 
+const DEFAULT_KEEP_RECENT_MESSAGES = 6
+const TOOL_RESULT_TRUNCATE_AT = 800
+
 export interface CompactionPlan {
   readonly messages: readonly AgentHistoryMessage[]
   readonly summary: string | undefined
@@ -10,6 +13,9 @@ export interface CompactionPlan {
   readonly compactedMessages: number
   readonly tokensBefore: number
   readonly tokensAfter: number
+  /** 压缩/裁剪后仍放不下;ProviderRuntime 不得发送该请求。 */
+  readonly overBudget: boolean
+  readonly truncatedToolResults: number
 }
 
 export interface CompactionOptions {
@@ -57,6 +63,24 @@ function summarizeMessages(messages: readonly AgentHistoryMessage[], maxTokens: 
   return summary
 }
 
+function truncateToolResults(messages: readonly AgentHistoryMessage[]): {
+  readonly messages: readonly AgentHistoryMessage[]
+  readonly count: number
+} {
+  let count = 0
+  const next = messages.map((message) => {
+    if (message.role !== 'tool' || message.content.length <= TOOL_RESULT_TRUNCATE_AT) {
+      return message
+    }
+    count += 1
+    return {
+      ...message,
+      content: `[tool result truncated: ${message.content.length} chars]`,
+    }
+  })
+  return count === 0 ? { messages, count } : { messages: next, count }
+}
+
 export function planCompaction(
   messages: readonly AgentHistoryMessage[],
   options: CompactionOptions,
@@ -73,11 +97,16 @@ export function planCompaction(
       compactedMessages: 0,
       tokensBefore: before,
       tokensAfter: before,
+      overBudget,
+      truncatedToolResults: 0,
     }
   }
 
   // 保留最近几轮旧消息,但只在 user 边界切,避免拆开 assistant/tool 对
-  const recentFloor = Math.max(0, options.preserveFrom - (options.keepRecentMessages ?? 6))
+  const recentFloor = Math.max(
+    0,
+    options.preserveFrom - (options.keepRecentMessages ?? DEFAULT_KEEP_RECENT_MESSAGES),
+  )
   let recentStart = recentFloor
   while (recentStart < options.preserveFrom && messages[recentStart]?.role !== 'user') {
     recentStart += 1
@@ -85,25 +114,44 @@ export function planCompaction(
   if (recentStart >= options.preserveFrom) recentStart = options.preserveFrom
 
   const old = messages.slice(0, recentStart)
-  const kept = messages.slice(recentStart)
+  let kept: readonly AgentHistoryMessage[] = messages.slice(recentStart)
   const maxSummaryTokens =
     options.summaryMaxTokens ??
     Math.min(1_024, Math.max(64, Math.floor(options.budget.inputLimit / 8)))
   const summary = summarizeMessages(old, maxSummaryTokens)
   const systemSuffix =
     summary === '' ? undefined : `<conversation_summary>\n${summary}\n</conversation_summary>`
-  const after =
-    systemTokens +
-    (systemSuffix === undefined ? 0 : estimateTokens(systemSuffix)) +
-    options.toolsTokens +
-    messagesTokens(kept)
+
+  const summaryTokens = systemSuffix === undefined ? 0 : estimateTokens(systemSuffix)
+  const fixedTokens = systemTokens + summaryTokens + options.toolsTokens
+  let after = fixedTokens + messagesTokens(kept)
+  let truncatedToolResults = 0
+
+  // 兜底 1:裁剪当前可见的大工具结果(保留 tool-call/tool-result 协议对)
+  if (after > options.budget.inputLimit) {
+    const truncated = truncateToolResults(kept)
+    if (truncated.count > 0) {
+      kept = truncated.messages
+      truncatedToolResults = truncated.count
+      after = fixedTokens + messagesTokens(kept)
+    }
+  }
+
+  // 兜底 2:当前 turn 之前的最近旧消息全部让位;summary 已覆盖更早历史
+  const currentTurnIndex = options.preserveFrom - recentStart
+  if (after > options.budget.inputLimit && currentTurnIndex > 0) {
+    kept = kept.slice(currentTurnIndex)
+    after = fixedTokens + messagesTokens(kept)
+  }
 
   return {
     messages: kept,
     summary: summary === '' ? undefined : summary,
     systemSuffix,
-    compactedMessages: old.length,
+    compactedMessages: messages.length - kept.length,
     tokensBefore: before,
     tokensAfter: after,
+    overBudget: after > options.budget.inputLimit,
+    truncatedToolResults,
   }
 }

@@ -11,8 +11,8 @@ describe('token budget', () => {
 
   it('按模型解析 contextWindow 并保留 output reserve', () => {
     const deepseek = resolveTokenBudget('deepseek-chat')
-    expect(deepseek.contextWindow).toBe(64_000)
-    expect(deepseek.inputLimit).toBe(64_000 - deepseek.outputTokens)
+    expect(deepseek.contextWindow).toBe(128_000)
+    expect(deepseek.inputLimit).toBe(128_000 - deepseek.outputTokens)
 
     const custom = resolveTokenBudget('unknown', { contextWindow: 1_000, outputTokens: 100 })
     expect(custom.inputLimit).toBe(900)

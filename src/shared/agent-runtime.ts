@@ -28,7 +28,8 @@ import type {
  * 拉取事件流(M1 可接受)。M2 接入真实 provider 前必须二选一——增加显式取消入口并在用户中断时
  * 发出该错误码,或删除该码(I5,已记入 M2 待办)。
  */
-export type AgentErrorCode = 'provider_error' | 'network_error' | 'protocol_error' | 'aborted'
+export type AgentErrorCode =
+  'provider_error' | 'network_error' | 'protocol_error' | 'context_budget_exceeded' | 'aborted'
 
 /** Runtime 层错误载荷。 */
 export interface AgentError {

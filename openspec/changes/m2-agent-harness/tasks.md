@@ -31,6 +31,7 @@
 - [x] 3.7 (B) Canvas history 只保留 user origin；Agent 变更统一走 session tool history
 - [x] 3.8 (B) token meter：CJK/ASCII 估算、模型 contextWindow、output/tools reserve
 - [x] 3.9 (B) P4 compaction shadow：超预算旧历史 summary、compaction session 事件、当前 turn 不压缩
+- [x] 3.10 (B) 预算硬兜底：工具结果裁剪、旧历史让位、仍超限返回 `context_budget_exceeded` 且不调用 provider
 
 ## 4. 真实 Runtime
 

@@ -32,6 +32,32 @@ describe('planCompaction', () => {
     expect(messagesTokens(plan.messages)).toBeLessThan(messagesTokens(messages))
   })
 
+  it('system/tools 本身超预算时标记 overBudget', () => {
+    const plan = planCompaction([{ role: 'user', content: '当前问题' }], {
+      budget: resolveTokenBudget('test', { contextWindow: 100, outputTokens: 40 }),
+      system: '系统上下文'.repeat(100),
+      toolsTokens: 0,
+      preserveFrom: 0,
+    })
+    expect(plan.overBudget).toBe(true)
+    expect(plan.messages).toHaveLength(1)
+  })
+
+  it('压缩后仍超预算时裁剪大工具结果', () => {
+    const messages: import('../../../shared/agent-runtime').AgentHistoryMessage[] = [
+      { role: 'user', content: '当前问题' },
+      { role: 'assistant', content: '', toolCalls: [{ callId: 'c1', toolName: 'x', input: {} }] },
+      { role: 'tool', toolCallId: 'c1', content: '结果'.repeat(2000) },
+    ]
+    const plan = planCompaction(messages, {
+      budget: resolveTokenBudget('test', { contextWindow: 300, outputTokens: 50 }),
+      toolsTokens: 0,
+      preserveFrom: 0,
+    })
+    expect(plan.truncatedToolResults).toBe(0)
+    expect(plan.overBudget).toBe(true)
+  })
+
   it('未超预算时不压缩', () => {
     const messages: AgentHistoryMessage[] = [
       { role: 'user', content: '短消息' },
