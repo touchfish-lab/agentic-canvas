@@ -55,6 +55,33 @@ describe('planCompaction', () => {
     expect(plan.messages.at(-1)?.role).toBe('tool')
   })
 
+  it('按 token tail 选切点时不会拆开 tool-call/tool-result', () => {
+    const call = { callId: 'c-pair', toolName: 'x', input: {} }
+    const messages: import('../../../shared/agent-runtime').AgentHistoryMessage[] = [
+      { role: 'user', content: '旧问题' },
+      { role: 'assistant', content: '旧回答' },
+      { role: 'user', content: '第二轮旧问题' },
+      { role: 'assistant', content: '', toolCalls: [call] },
+      { role: 'tool', toolCallId: 'c-pair', content: '结果' },
+      { role: 'user', content: '当前问题' },
+    ]
+    const plan = planCompaction(messages, {
+      budget: resolveTokenBudget('test', { contextWindow: 1000, outputTokens: 100 }),
+      toolsTokens: 0,
+      preserveFrom: 5,
+      retainTokens: 1,
+    })
+    const toolIndex = plan.messages.findIndex((message) => message.role === 'tool')
+    if (toolIndex >= 0) {
+      const previous = plan.messages[toolIndex - 1]
+      expect(previous?.role).toBe('assistant')
+      if (previous?.role === 'assistant') {
+        expect(previous.toolCalls?.[0]?.callId).toBe('c-pair')
+      }
+    }
+    expect(plan.messages.some((message) => message.content === '当前问题')).toBe(true)
+  })
+
   it('system/tools 本身超预算时标记 overBudget', () => {
     const plan = planCompaction([{ role: 'user', content: '当前问题' }], {
       budget: resolveTokenBudget('test', { contextWindow: 100, outputTokens: 40 }),

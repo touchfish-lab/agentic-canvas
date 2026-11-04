@@ -308,7 +308,7 @@ describe('ProviderRuntime', () => {
     expect(events.at(-1)?.kind).toBe('turn-done')
   })
 
-  it('provider context overflow 时丢弃旧历史并重试一次', async () => {
+  it('provider context overflow 时先压缩再重试', async () => {
     let calls = 0
     let secondMessages = 0
     const adapter: ProviderAdapter = {

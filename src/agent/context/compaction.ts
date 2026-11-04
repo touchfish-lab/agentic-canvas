@@ -53,6 +53,8 @@ export interface CompactionOptions {
   readonly retainTokens?: number
   /** LLM 生成的 summary;提供时替代确定性摘要。 */
   readonly summaryOverride?: string
+  /** provider overflow 恢复:即使未达 threshold 也强制压缩。 */
+  readonly force?: boolean
 }
 
 export function messagesTokens(messages: readonly AgentHistoryMessage[]): number {
@@ -111,6 +113,21 @@ function truncateToolResults(messages: readonly AgentHistoryMessage[]): {
   return count === 0 ? { messages, count } : { messages: next, count }
 }
 
+function isToolPairBalancedAt(messages: readonly AgentHistoryMessage[], index: number): boolean {
+  let pending = 0
+  for (let cursor = 0; cursor < index; cursor += 1) {
+    const message = messages[cursor]
+    if (message === undefined) continue
+    if (message.role === 'assistant') {
+      pending += message.toolCalls?.length ?? 0
+    } else if (message.role === 'tool') {
+      pending -= 1
+      if (pending < 0) return false
+    }
+  }
+  return pending === 0
+}
+
 export function planCompaction(
   messages: readonly AgentHistoryMessage[],
   options: CompactionOptions,
@@ -119,7 +136,7 @@ export function planCompaction(
   const before = systemTokens + options.toolsTokens + messagesTokens(messages)
   const pressureExceeded = before > options.budget.thresholdTokens
   const overBudget = before > options.budget.inputLimit
-  const canCompact = options.preserveFrom > 0 && pressureExceeded
+  const canCompact = options.preserveFrom > 0 && (pressureExceeded || options.force === true)
   if (!canCompact) {
     return {
       messages,
@@ -148,20 +165,26 @@ export function planCompaction(
       }
       recentStart = index
     }
-    while (recentStart < options.preserveFrom && messages[recentStart]?.role !== 'user') {
-      recentStart += 1
+    while (recentStart > 0 && messages[recentStart]?.role !== 'user') {
+      recentStart -= 1
     }
-    if (recentStart >= options.preserveFrom) recentStart = options.preserveFrom
   } else {
     const recentFloor = Math.max(
       0,
       options.preserveFrom - (options.keepRecentMessages ?? DEFAULT_KEEP_RECENT_MESSAGES),
     )
     recentStart = recentFloor
-    while (recentStart < options.preserveFrom && messages[recentStart]?.role !== 'user') {
-      recentStart += 1
+    while (recentStart > 0 && messages[recentStart]?.role !== 'user') {
+      recentStart -= 1
     }
-    if (recentStart >= options.preserveFrom) recentStart = options.preserveFrom
+  }
+
+  // overflow 强制压缩:不再保留旧历史 tail,只保留当前 turn
+  if (options.force) recentStart = options.preserveFrom
+  // 不在 assistant tool-call / tool-result 之间切;必要时把切点前移,多保留几条旧消息
+  if (recentStart < 0) recentStart = 0
+  while (recentStart > 0 && !isToolPairBalancedAt(messages, recentStart)) {
+    recentStart -= 1
   }
 
   const old = messages.slice(0, recentStart)

@@ -42,7 +42,9 @@ export class ProviderRuntime implements AgentRuntime {
   private readonly budget
   private readonly enableLlmSummary: boolean
   private generatedSummary: string | undefined
-  private overflowRetryUsed = false
+  private overflowSummaryAttempted = false
+  private overflowDropUsed = false
+  private forceCompaction = false
   private systemContext: string | undefined
   private contextHash: string | undefined
   private requestSignature: string | undefined
@@ -72,6 +74,7 @@ export class ProviderRuntime implements AgentRuntime {
       toolsTokens: estimateJsonTokens(tools),
       preserveFrom: this.turnStartIndex,
       retainTokens: this.budget.retainTokens,
+      ...(this.forceCompaction ? { force: true } : {}),
       ...(summaryOverride === undefined ? {} : { summaryOverride }),
     })
     const systemParts = [this.systemContext, plan.systemSuffix].filter(
@@ -158,7 +161,9 @@ export class ProviderRuntime implements AgentRuntime {
     this.compactionSignature = undefined
     this.requestSignature = undefined
     this.generatedSummary = undefined
-    this.overflowRetryUsed = false
+    this.overflowSummaryAttempted = false
+    this.overflowDropUsed = false
+    this.forceCompaction = false
     if (input.history !== undefined) {
       this.messages = [...input.history]
     }
@@ -252,12 +257,27 @@ export class ProviderRuntime implements AgentRuntime {
         if (
           streamError !== undefined &&
           this.isContextOverflow(streamError) &&
-          !this.overflowRetryUsed
+          !this.overflowSummaryAttempted
         ) {
-          this.overflowRetryUsed = true
+          // DSH 风格:先强制 summary,而不是直接丢历史
+          this.overflowSummaryAttempted = true
+          this.forceCompaction = true
+          this.generatedSummary = undefined
+          this.compactionSignature = undefined
+          this.requestSignature = undefined
+          continue
+        }
+        if (
+          streamError !== undefined &&
+          this.isContextOverflow(streamError) &&
+          !this.overflowDropUsed
+        ) {
+          // summary 后仍 overflow:最后兜底只保留当前 turn
+          this.overflowDropUsed = true
           const dropped = this.turnStartIndex
           this.messages = this.messages.slice(this.turnStartIndex)
           this.turnStartIndex = 0
+          this.forceCompaction = false
           this.generatedSummary = undefined
           this.compactionSignature = undefined
           this.requestSignature = undefined

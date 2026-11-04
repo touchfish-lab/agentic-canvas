@@ -16,6 +16,10 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useAgentHarness } from './useAgentHarness'
+
+function formatTokenCount(value: number): string {
+  return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
+}
 import { ExecutionLog } from './ExecutionLog'
 import type { AgentPanelDeps } from './types'
 import {
@@ -86,10 +90,8 @@ export function AgentPanel({
   modeLabel = 'Mock 模式',
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
-  const { entries, records, episodes, busy, send, retry, stop, canRetry } = useAgentHarness(
-    deps,
-    canvasId,
-  )
+  const { entries, records, episodes, busy, send, retry, stop, canRetry, diagnostics } =
+    useAgentHarness(deps, canvasId)
   const [input, setInput] = useState('')
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
@@ -315,7 +317,13 @@ export function AgentPanel({
         </div>
         <div className="composer-hint">
           <span>Enter 发送 · Shift + Enter 换行</span>
-          <span>{modeLabel}</span>
+          <span>
+            {modeLabel}
+            {diagnostics.request === undefined
+              ? ''
+              : ` · ${formatTokenCount(diagnostics.request.estimatedTokens)} / ${formatTokenCount(diagnostics.request.contextWindow)}`}
+            {diagnostics.compactionCount === 0 ? '' : ` · 已压缩 ${diagnostics.compactionCount} 次`}
+          </span>
         </div>
       </form>
     </section>

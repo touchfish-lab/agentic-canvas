@@ -11,6 +11,7 @@ import { AgentSession } from '../session/session'
 import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
 import { deriveSessionView } from './sessionView'
+import { deriveSessionDiagnostics, type SessionDiagnostics } from '../session/diagnostics'
 import type { HarnessEvent } from '../harness/types'
 import type { ToolExecutionResult } from '../../shared/tool-protocol'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
@@ -37,11 +38,13 @@ export interface UseAgentHarnessResult {
   readonly retry: () => Promise<void>
   readonly stop: () => void
   readonly canRetry: boolean
+  readonly diagnostics: SessionDiagnostics
 }
 
 export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAgentHarnessResult {
   const [session] = useState(() => new AgentSession(canvasId ?? 'default'))
   const [initialView] = useState(() => deriveSessionView(session.events()))
+  const [diagnostics, setDiagnostics] = useState(() => deriveSessionDiagnostics(session.events()))
   const [entries, setEntries] = useState<readonly ChatEntry[]>(initialView.entries)
   const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>(initialView.records)
   const [episodes, setEpisodes] = useState<readonly string[]>(initialView.episodes)
@@ -187,8 +190,24 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
             }),
           )
           break
-        case 'compaction':
         case 'request':
+          setDiagnostics((prev) => ({
+            ...prev,
+            request: {
+              provider: event.provider,
+              model: event.model,
+              estimatedTokens: event.estimatedTokens,
+              contextWindow: event.contextWindow,
+            },
+          }))
+          break
+        case 'compaction':
+          setDiagnostics((prev) => ({
+            ...prev,
+            compactionCount: prev.compactionCount + 1,
+            lastCompactionTokens: event.tokensAfter,
+          }))
+          break
         case 'context-snapshot':
         case 'turn-finished':
           break
@@ -251,5 +270,5 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     harnessRef.current?.stop()
   }, [])
 
-  return { entries, records, episodes, busy, send, retry, stop, canRetry }
+  return { entries, records, episodes, busy, send, retry, stop, canRetry, diagnostics }
 }
