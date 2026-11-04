@@ -233,7 +233,11 @@ export function AgentPanel({
           </div>
           <div className="composer-title">
             <strong>Agent</strong>
-            <span>Mock · 离线演示模式</span>
+            <span>
+              {modeLabel.toLowerCase().includes('mock')
+                ? 'Mock · 离线演示模式'
+                : `${modeLabel} · 实时模型`}
+            </span>
           </div>
           <span className="composer-badge">M1</span>
           {!isEmpty && !isFeed && (
