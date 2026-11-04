@@ -1,0 +1,77 @@
+# M1 验收记录
+
+> 分支：`dev/szzkzhang` · 提交：以 PR #30 当前 head 为准
+> 日期：2026-11-03
+> 范围：`openspec/changes/m1-vertical-slice`
+
+## 1. 完成标志
+
+| 标志 | 状态 | 证据 |
+|---|---|---|
+| 画布可创建 | 通过 | 工具栏创建、双击创建、Agent 批量创建均有自动化测试 |
+| 数据可序列化 / 刷新恢复 | 通过 | `src/canvas/__tests__/persistence.test.ts`、`src/app/__tests__/app.test.tsx` |
+| Mock 对话可用 | 通过 | `src/agent/panel/__tests__/AgentPanel.test.tsx`、`src/app/__tests__/m1-e2e.test.tsx` |
+| 首工具端到端通过 | 通过 | `src/app/__tests__/m1-e2e.test.tsx`：Mock → tool-call → registry → 真实 store → 订阅事件 → 面板记录 |
+| 端到端用例进 CI | 通过 | CI workflow 的 `npm test` 会执行上述测试 |
+
+## 2. 自动化验证
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run format:check
+```
+
+结果：
+
+- 19→20 个测试文件（新增 `src/app/__tests__/m1-e2e.test.tsx`）
+- 207 个测试通过
+- lint / typecheck / build / format:check 全绿
+
+## 3. 手工链路核验（dev 模式）
+
+2026-11-03 在 `http://127.0.0.1:5173/` 执行：
+
+1. 从首页进入空白画布；
+2. 双击画布创建文本元素，输入「手工创建的文本」并确认；
+3. 画布出现 1 个元素，`data-element-id` 数量为 1；
+4. 刷新页面，元素数量仍为 1，画布自动恢复；
+5. 清空 localStorage，从首页发送「画一个三层架构图」；
+6. Mock Agent 创建 6 个元素，执行记录出现「已创建 6 个元素」；
+7. 刷新页面，元素数量仍为 6，画布自动恢复。
+
+结论：用户创建链路与 Agent 批量创建链路均正常，刷新恢复正常。
+
+## 4. 三线验收
+
+| 线 | 验收内容 | 状态 |
+|---|---|---|
+| A | 画布/store/渲染/用户创建/持久化 | 待 A 确认 |
+| B | Runtime/Mock/面板/执行记录/引用定位 | 待 B 自检 + C 复核 |
+| C | Registry/create_elements/校验/tempId | 待 C 确认 |
+
+> 说明：B 已在集成分支完成自动化与手工复核；A/C 的最终勾选在 PR #30 review 中完成，避免代签。
+
+## 5. M2 proposal
+
+M1 任务 7.4 已产出：
+
+```text
+openspec/changes/m2-agent-harness/
+```
+
+范围：AgentHarness、loop memory、context builder、真实 provider、DSH 适配 spike。已通过 `openspec validate m2-agent-harness`。
+
+## 6. 非目标 / 已知缺口
+
+- 真实模型 API（M2）；
+- 画布上下文与 token 压缩（M2）；
+- `update_elements` / `delete_elements` / undo / diff（后续 M2 工具 change）；
+- 协同、检索、P1（M2/M3）；
+- 切换画布会重置当前对话线程；画布内容保留，per-canvas memory 由 M2 解决。
+
+## 7. 结论
+
+M1 的**技术验收条件已具备**，剩余是 A/C 在 PR #30 上的 review 与 7.3 勾选；在 review 通过前不把 M1 标记为正式关闭。

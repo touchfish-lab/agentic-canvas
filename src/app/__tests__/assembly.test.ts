@@ -1,0 +1,73 @@
+/**
+ * 组装层工具桥接测试(#27):
+ * - A 的 CanvasStore 适配为 C 的 ToolStorePort;
+ * - 预期内的 store 拒绝映射为 execution_failed(不是 internal_error);
+ * - 失败不残留 episode 级 tempId 绑定,同一 episode 可重试。
+ */
+
+import { describe, expect, it } from 'vitest'
+import { createAppAssembly } from '../assembly'
+import { createCanvasStore } from '../../canvas/store'
+import { StoreInvariantError } from '../../canvas/errors'
+import type { ToolCall } from '../../shared/tool-protocol'
+
+const call: ToolCall = {
+  callId: 'call-1',
+  toolName: 'create_elements',
+  input: {
+    elements: [
+      {
+        kind: 'text',
+        tempId: 'tmp-assembly-retry',
+        position: { x: 10, y: 10 },
+        size: { width: 120, height: 40 },
+        text: '组装层测试',
+      },
+    ],
+  },
+}
+
+describe('createAppAssembly(#27)', () => {
+  it('store 拒绝返回 execution_failed, 且失败不残留 tempId, 可重试成功', async () => {
+    const store = createCanvasStore()
+    const originalApply = store.applyTransaction.bind(store)
+    let shouldReject = true
+
+    // 模拟 A 的结构不变量拒绝:第一次 apply 抛 StoreInvariantError, 之后恢复正常
+    store.applyTransaction = (transaction) => {
+      if (shouldReject) {
+        shouldReject = false
+        throw new StoreInvariantError('模拟 store 结构不变量拒绝')
+      }
+      return originalApply(transaction)
+    }
+
+    const { panelDeps } = createAppAssembly(store)
+
+    const first = await panelDeps.executeTool(call, 'ep-assembly')
+    expect(first.ok).toBe(false)
+    if (!first.ok) {
+      expect(first.code).toBe('execution_failed')
+      expect(first.message).toContain('模拟 store 结构不变量拒绝')
+    }
+    expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
+
+    // 同一 episode、同一 tempId 重试:若失败路径残留绑定, 这里会变成 invalid_params
+    const retry = await panelDeps.executeTool({ ...call, callId: 'call-2' }, 'ep-assembly')
+    expect(retry.ok).toBe(true)
+    if (retry.ok) {
+      expect(retry.affectedIds).toHaveLength(1)
+    }
+    expect(Object.keys(store.getDocument().elements)).toHaveLength(1)
+  })
+
+  it('onHighlight 写入同一个 store 的 highlight/focus 瞬态', () => {
+    const store = createCanvasStore()
+    const { panelDeps } = createAppAssembly(store)
+
+    panelDeps.onHighlight(['elem-1'])
+
+    expect(store.getSnapshot().highlightedIds).toEqual(['elem-1'])
+    expect(store.getSnapshot().focusedId).toBe('elem-1')
+  })
+})

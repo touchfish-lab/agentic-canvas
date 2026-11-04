@@ -1,7 +1,9 @@
 import { defineConfig } from 'vitest/config'
 
-// 按 D5 单包形态:server 与纯逻辑测试以 node 环境运行;
-// 前端 DOM 测试(渲染、交互,*.test.tsx)以 jsdom 环境运行(M1 任务 6.4 引入)。
+// M1 起拆分双 project(D5 单包形态,原 node 单环境配置见 git 历史):
+// - node:逻辑/协议/store 等无 DOM 测试(*.test.ts,含 server 侧);
+// - jsdom:组件级 DOM 测试(*.test.tsx,如对话面板,及后续渲染冒烟)。
+// 以扩展名划分归属:同名目录下两类测试互不串环境。
 export default defineConfig({
   test: {
     projects: [
@@ -17,6 +19,7 @@ export default defineConfig({
           name: 'jsdom',
           environment: 'jsdom',
           include: ['src/**/*.test.tsx'],
+          setupFiles: ['src/test/setup.ts'],
         },
       },
     ],

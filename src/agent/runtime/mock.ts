@@ -1,0 +1,178 @@
+/**
+ * Mock Agent Runtime(M0 任务 4.3 脚本化约定 · M1 任务 3.2~3.3 实现)。
+ *
+ * 完全离线:不发起任何网络与模型 API 调用(规格:Mock Agent 离线可用),
+ * 按装载的 MockScript 按序回放:
+ * - say:text-delta 按 8 字符分片流式输出,随后发 text-done;
+ * - call:发出 tool-call 事件后阻塞,等待调用方 resume 回传执行结果才继续
+ *   后续步骤(工具执行是调用方职责:面板/测试经 ToolRegistryFacade 执行后回传;
+ *   回传结果内容不影响回放——真实 provider 才把结果交给模型自纠,Mock 一律继续,
+ *   这正是「失败路径继续」的 Mock 等价物);
+ * - fail:原样发出错误事件,不终止回放;
+ * 脚本回放完毕发 turn-done;未 load 脚本时等效空脚本(episode-started → turn-done)。
+ *
+ * episode 在 converse 开始时以 crypto.randomUUID() 生成(规格:指令发起时生成、
+ * 同一指令的全部工具执行共享),经首个 episode-started 事件与每个 tool-call 事件
+ * 告知调用方,由其填入 ToolExecutionContext(执行层只引用不生成,D14)。
+ */
+
+import type {
+  AgentEvent,
+  AgentRuntimeProvider,
+  ConversationInput,
+  MockScript,
+  RuntimeDeps,
+  ScriptedRuntime,
+} from '../../shared/agent-runtime'
+import type { ToolDefinition, ToolExecutionResult } from '../../shared/tool-protocol'
+
+/** say 步骤的 text-delta 分片粒度(字符数,按 code point 计数):只影响流式观感,不影响拼接结果 */
+const TEXT_DELTA_CHUNK_SIZE = 8
+
+/**
+ * 生成 UUID v4 形状的 episode ID(I4)。
+ * `crypto.randomUUID` 只在安全上下文(HTTPS / localhost)提供,面板经局域网 HTTP
+ * 访问时会直接抛 TypeError,故降级到 getRandomValues,再降级到 Math.random 拼装。
+ */
+function createEpisodeId(): string {
+  const cryptoApi = globalThis.crypto as Crypto | undefined
+  if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID()
+  const bytes = new Uint8Array(16)
+  if (typeof cryptoApi?.getRandomValues === 'function') {
+    cryptoApi.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256)
+  }
+  // RFC 4122 v4:第 7 字节高 4 位固定 0100,第 9 字节高 2 位固定 10
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+/** 等待回传的挂起点:resume 按 callId 配对后放行 */
+interface PendingResume {
+  readonly callId: string
+  readonly resolve: (result: ToolExecutionResult) => void
+}
+
+/**
+ * 一条活跃 converse 流的会话状态(并发隔离单元,审查 C1 整改):
+ * 流间互不共享等待点与缓冲,并发/重叠 converse 不再互相覆写挂起状态;
+ * resume 只对活跃流已发出的 callId 生效,不匹配直接抛错(fast-fail,接口注释冻结)。
+ */
+interface ConversationSession {
+  /** 装载脚本快照:回放中再次 load 不影响本流(实现「拷贝快照」承诺) */
+  readonly script: MockScript
+  /** 等待回传的挂起点(同一流同一时刻至多一个) */
+  pending: PendingResume | null
+  /** 回传先于等待点到达时的缓冲(仅本流可见,流结束即丢弃 → 不跨轮残留) */
+  readonly resumeBuffer: Map<string, ToolExecutionResult>
+  /** 本流已发出、尚未回传的 callId(每个 callId 只接受一次回传) */
+  readonly awaitingCallIds: Set<string>
+}
+
+class MockRuntimeImpl implements ScriptedRuntime {
+  private readonly deps: RuntimeDeps
+  private script: MockScript = []
+  /** 活跃会话集合:resume 在其中按 callId 配对,流结束(含提前中断)即注销 */
+  private readonly sessions = new Set<ConversationSession>()
+
+  constructor(deps: RuntimeDeps) {
+    this.deps = deps
+  }
+
+  /** 装载脚本(拷贝快照:再次 load 不影响已开始的回放)。 */
+  load(script: MockScript): void {
+    this.script = [...script]
+  }
+
+  tools(): readonly ToolDefinition[] {
+    return this.deps.registry.list()
+  }
+
+  resume(callId: string, result: ToolExecutionResult): void {
+    // 挂起中的流优先:callId 与等待点配对,直接放行
+    for (const session of this.sessions) {
+      if (session.pending !== null && session.pending.callId === callId) {
+        session.pending.resolve(result)
+        session.pending = null
+        session.awaitingCallIds.delete(callId)
+        return
+      }
+    }
+    // 回传先于等待点(拉取驱动):只缓冲进「已发出该 callId 的活跃流」,跨流不串扰
+    for (const session of this.sessions) {
+      if (session.awaitingCallIds.has(callId)) {
+        session.resumeBuffer.set(callId, result)
+        session.awaitingCallIds.delete(callId)
+        return
+      }
+    }
+    // 从未发出过的 callId(拼写错误 / 重复回传 / 流已结束):fast-fail,不静默缓冲
+    throw new Error(
+      `resume 的 callId「${callId}」不匹配任何活跃对话流的 tool-call 事件(未发出、已回传或流已结束)`,
+    )
+  }
+
+  async *converse(input: ConversationInput): AsyncIterable<AgentEvent> {
+    void input // Mock 不消费消息内容:回复完全由脚本决定,签名保留以对齐真实 Runtime
+    const session: ConversationSession = {
+      script: this.script,
+      pending: null,
+      resumeBuffer: new Map(),
+      awaitingCallIds: new Set(),
+    }
+    this.sessions.add(session)
+    try {
+      const episode = createEpisodeId()
+      yield { kind: 'episode-started', episode }
+
+      for (const step of session.script) {
+        if (step.kind === 'say') {
+          // 按 code point 分片:不能按 UTF-16 code unit 切,否则 emoji 等增补平面字符
+          // 的 surrogate pair 会被拆进相邻两个分片(I3)
+          const codePoints = Array.from(step.text)
+          for (let start = 0; start < codePoints.length; start += TEXT_DELTA_CHUNK_SIZE) {
+            yield {
+              kind: 'text-delta',
+              text: codePoints.slice(start, start + TEXT_DELTA_CHUNK_SIZE).join(''),
+            }
+          }
+          yield { kind: 'text-done' }
+        } else if (step.kind === 'call') {
+          // callId 在事件产出前登记:调用方收到 tool-call 即可 resume(拉取驱动时序)
+          session.awaitingCallIds.add(step.call.callId)
+          yield { kind: 'tool-call', call: step.call, episode }
+          await this.waitForResume(session, step.call.callId)
+        } else {
+          yield { kind: 'error', error: step.error }
+        }
+      }
+      yield { kind: 'turn-done' }
+    } finally {
+      // 流结束(正常/异常/调用方提前中断)即注销:此后迟到的 resume 走 fast-fail,不再滞留
+      this.sessions.delete(session)
+    }
+  }
+
+  /** 等待调用方 resume:先查本流缓冲(回传先于等待点到达),否则挂起直到配对的 resume。 */
+  private async waitForResume(session: ConversationSession, callId: string): Promise<void> {
+    if (session.resumeBuffer.has(callId)) {
+      session.resumeBuffer.delete(callId)
+      return
+    }
+    // 结果内容不影响 Mock 回放(真实 provider 才把结果交给模型自纠),此处只消费「已回传」事实
+    await new Promise<ToolExecutionResult>((resolve) => {
+      session.pending = { callId, resolve }
+    })
+  }
+}
+
+/** Mock provider:id 'mock',组装层注入后面板对实现无感知(规格:可替换实现)。 */
+export function createMockRuntimeProvider(): AgentRuntimeProvider {
+  return {
+    id: 'mock',
+    createRuntime: (deps) => new MockRuntimeImpl(deps),
+  }
+}

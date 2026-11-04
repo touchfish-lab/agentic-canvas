@@ -1,13 +1,15 @@
-// src/app —— 组装层:页面布局、Store 与持久化装配(M1 任务 5.3/6.3 联动)。
-// M1 装配内容:画布 store + 刷新恢复/自动保存 + 工具栏与双击创建 + SVG 渲染。
+// src/app —— 组装层:页面布局、Store 与持久化装配。
+// M1:首页命令行 → 画布工作区(左栏 + 中央画布 + 底部 Agent dock)。
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { createCanvasStore } from '../canvas/store'
 import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/persistence'
 import { CanvasView } from '../canvas/renderer/CanvasView'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
-import { Toolbar } from '../canvas/interactions/Toolbar'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
+import { AgentPanel } from '../agent/panel'
+import { AGENT_THREAD_STORAGE_KEY } from '../agent/panel/storage'
+import { createAppAssembly as createPanelAssembly } from './assembly'
 import {
   buildShapeElement,
   buildTextElement,
@@ -16,30 +18,168 @@ import {
 import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
 import type { CanvasElement, Point, ShapeKind } from '../shared/element'
+import { Sidebar } from './ui/Sidebar'
+import { useAmbientPalette } from './ui/ambient'
+import { LandingHero } from './ui/LandingHero'
+import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
+import {
+  createCanvasSession,
+  loadCanvasSessions,
+  saveCanvasSessions,
+  type CanvasSessionState,
+} from './canvasSessions'
+import { TemplatePreview } from './ui/TemplatePreview'
+import { Inspector } from './ui/Inspector'
+import { CanvasComposer } from './ui/CanvasComposer'
+import {
+  ChevronDownIcon,
+  DownloadIcon,
+  GridIcon,
+  RedoIcon,
+  ShareIcon,
+  SparklesIcon,
+  UndoIcon,
+} from './ui/icons'
+
+const CANVAS_WIDTH = 1200
+const CANVAS_HEIGHT = 800
+/** 底部 Agent dock 预留高度,避免画布被输入区遮住 */
+const DOCK_SPACE = 250
 
 interface AppAssembly {
   readonly store: CanvasStore
   readonly storage: LocalStorageNamespaceAdapter
   readonly restoreWarning: string | undefined
+  readonly panelDeps: ReturnType<typeof createPanelAssembly>['panelDeps']
 }
 
-/** 创建 store 并在首次渲染前完成启动恢复(任务 5.3) */
+/** 创建 store 并在首次渲染前完成启动恢复(任务 5.3);面板装配复用同一 store */
 function createAppAssembly(): AppAssembly {
   const storage = new LocalStorageNamespaceAdapter()
   const store = createCanvasStore()
   const { warning } = restoreCanvasFromStorage(store, storage)
-  return { store, storage, restoreWarning: warning }
+  const { panelDeps } = createPanelAssembly(store)
+  return { store, storage, restoreWarning: warning, panelDeps }
+}
+
+/**
+ * 画布按工作区尺寸等比缩放展示(M1 固定 1200×800 逻辑坐标)。
+ * 双击坐标换算仍由 CanvasView 基于 getBoundingClientRect 完成,缩放后依然准确。
+ */
+function useCanvasScale(
+  stageRef: RefObject<HTMLDivElement | null>,
+  width: number,
+  height: number,
+  enabled: boolean,
+): number {
+  const [scale, setScale] = useState(1)
+
+  useEffect(() => {
+    if (!enabled) return
+    const element = stageRef.current
+    if (element === null) return
+    const update = () => {
+      const rect = element.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
+      const availableWidth = rect.width - 72
+      const availableHeight = rect.height - DOCK_SPACE
+      setScale(Math.min(availableWidth / width, availableHeight / height, 1))
+    }
+    update()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(element)
+    window.addEventListener('resize', update)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [stageRef, width, height, enabled])
+
+  return scale
 }
 
 export function App() {
-  const [{ store, storage, restoreWarning }] = useState(createAppAssembly)
+  const [{ store, storage, restoreWarning, panelDeps }] = useState(createAppAssembly)
+  const [sessionState, setSessionState] = useState<CanvasSessionState>(() => {
+    const saved = loadCanvasSessions()
+    if (saved) return saved
+    const session = createCanvasSession('未命名画布', store.getDocument())
+    return { sessions: [session], activeId: session.id }
+  })
+  const { sessions, activeId } = sessionState
+  const activeIdRef = useRef(activeId)
+  const activeSession = sessions.find((session) => session.id === activeId) ?? sessions[0]
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
+  /** 首页命令行 → 工作区的切换;有恢复内容时直接进入编辑器,避免刷新后“藏起画布” */
+  const [started, setStarted] = useState(
+    () => Object.keys(activeSession?.document.elements ?? {}).length > 0,
+  )
+  /** feed:提交后的单列对话流;canvas:完整编辑器 */
+  const [view, setView] = useState<'feed' | 'canvas'>(() =>
+    Object.keys(activeSession?.document.elements ?? {}).length > 0 ? 'canvas' : 'feed',
+  )
+  const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
+  const [conversationKey, setConversationKey] = useState(0)
+  const [canvasPrompt, setCanvasPrompt] = useState<{ id: number; text: string } | null>(null)
+  const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const appRef = useRef<HTMLDivElement>(null)
+  useAmbientPalette(appRef)
+  const canvasScale = useCanvasScale(
+    stageRef,
+    CANVAS_WIDTH,
+    CANVAS_HEIGHT,
+    started && view === 'canvas',
+  )
 
   // 挂接自动保存(刷新恢复链路的写入侧)
   useEffect(() => attachPersistenceSaver(store, storage), [store, storage])
 
+  useEffect(() => {
+    activeIdRef.current = activeId
+  }, [activeId])
+
   const snapshot = useCanvasSnapshot(store)
-  const elementCount = Object.keys(snapshot.document.elements).length
+
+  // 会话列表持久化
+  useEffect(() => {
+    saveCanvasSessions(sessionState)
+  }, [sessionState])
+
+  // 从会话列表恢复时,把 store 对齐到当前画布快照
+  const hydratedSessions = useRef(false)
+  useEffect(() => {
+    if (hydratedSessions.current) return
+    hydratedSessions.current = true
+    if (activeSession && activeSession.document !== store.getDocument()) {
+      store.reset(activeSession.document)
+    }
+  }, [activeSession, store])
+
+  // 会话内的画布切换/事务都回写到会话快照(store 订阅回调,避免 effect 内同步 setState)
+  // 用 ref 读取 activeId,确保 reset 事件在 setState 渲染前也能落到正确会话。
+  useEffect(
+    () =>
+      store.subscribe((snapshot) => {
+        setSessionState((prev) => {
+          const currentId = activeIdRef.current
+          const current = prev.sessions.find((session) => session.id === currentId)
+          if (!current || current.document === snapshot.document) return prev
+          return {
+            ...prev,
+            sessions: prev.sessions.map((session) =>
+              session.id === currentId
+                ? { ...session, document: snapshot.document, updatedAt: Date.now() }
+                : session,
+            ),
+          }
+        })
+      }),
+    [store],
+  )
+
+  const elements = Object.values(snapshot.document.elements)
+  const elementCount = elements.length
 
   /** 工具栏新建位置: 按元素数量阶梯错开, 避免完全堆叠 */
   const nextToolbarPoint = (): Point => {
@@ -52,11 +192,20 @@ export function App() {
   }
 
   const handleCreateText = () => {
+    setStarted(true)
+    setView('canvas')
     commitCreate([buildTextElement(nextToolbarPoint(), '文本')])
   }
 
   const handleCreateShape = (kind: ShapeKind) => {
+    setStarted(true)
+    setView('canvas')
     commitCreate([buildShapeElement(nextToolbarPoint(), kind)])
+  }
+
+  /** 空画布模板:一次用户事务写入一组示例元素,方便直接看到画布效果 */
+  const handleUseTemplate = (template: TemplateId) => {
+    commitCreate(createTemplateElements(template))
   }
 
   const handleEditorCommit = (text: string) => {
@@ -71,47 +220,344 @@ export function App() {
     setEditorPoint(null)
   }
 
+  /** 首页命令行或侧栏入口进入画布;prompt 会由 AgentPanel 挂载后自动执行 */
+  const startWorkspace = (prompt?: string) => {
+    setInitialPrompt(prompt)
+    setView(prompt === undefined ? 'canvas' : 'feed')
+    setStarted(true)
+  }
+
+  const doNewCanvas = () => {
+    const session = createCanvasSession(`未命名画布 ${sessions.length + 1}`)
+    const currentDocument = store.getDocument()
+    activeIdRef.current = session.id
+    setSessionState((prev) => ({
+      sessions: [
+        ...prev.sessions.map((item) =>
+          item.id === prev.activeId
+            ? { ...item, document: currentDocument, updatedAt: Date.now() }
+            : item,
+        ),
+        session,
+      ],
+      activeId: session.id,
+    }))
+    window.localStorage.removeItem(AGENT_THREAD_STORAGE_KEY)
+    store.reset(session.document)
+    setConversationKey((key) => key + 1)
+    setInitialPrompt(undefined)
+    setCanvasPrompt(null)
+    setEditorPoint(null)
+    setConfirmNewCanvasOpen(false)
+    setView('canvas')
+    setStarted(true)
+  }
+
+  /** 用应用内确认框代替原生 confirm,避免 WebView/iframe 里 confirm 被拦截后无响应 */
+  const handleNewCanvas = () => {
+    if (elementCount > 0) {
+      setConfirmNewCanvasOpen(true)
+      return
+    }
+    doNewCanvas()
+  }
+
+  const showCanvas = () => {
+    setStarted(true)
+    setView('canvas')
+  }
+
+  /** 切换本地画布:先落盘当前快照,再 reset 到目标文档 */
+  const switchCanvas = (id: string) => {
+    if (id === activeId) return
+    const target = sessions.find((session) => session.id === id)
+    if (!target) return
+    window.localStorage.removeItem(AGENT_THREAD_STORAGE_KEY)
+    setConversationKey((key) => key + 1)
+    setCanvasPrompt(null)
+    const currentDocument = store.getDocument()
+    activeIdRef.current = id
+    setSessionState((prev) => ({
+      sessions: prev.sessions.map((item) =>
+        item.id === prev.activeId
+          ? { ...item, document: currentDocument, updatedAt: Date.now() }
+          : item,
+      ),
+      activeId: id,
+    }))
+    store.reset(target.document)
+    setStarted(true)
+    setView('canvas')
+  }
+
+  /** 编辑器底部指令交给已挂载的 feed AgentPanel 消费,避免双会话 */
+  const handleCanvasPrompt = (text: string) => {
+    setCanvasPrompt({ id: Date.now(), text })
+    setView('feed')
+  }
+
+  /** 回到对话流,并把执行记录滚到可视区 */
+  const showHistory = () => {
+    setStarted(true)
+    setView('feed')
+    window.setTimeout(() => {
+      document.querySelector('.execution-log')?.scrollIntoView?.({ block: 'start' })
+    }, 0)
+  }
+
+  /** 点击 Agent:进入独立的对话流界面(不是新建画布),并聚焦输入 */
+  const focusAgent = () => {
+    setStarted(true)
+    setView('feed')
+    window.setTimeout(() => {
+      document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')?.focus()
+    }, 0)
+  }
+
   return (
-    <div style={{ minHeight: '100vh', background: '#f1f5f9', fontFamily: 'sans-serif' }}>
-      <header
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 16,
-          padding: '10px 20px',
-          background: '#ffffff',
-          borderBottom: '1px solid #e2e8f0',
-        }}
-      >
-        <h1 style={{ fontSize: 18, margin: 0 }}>智能画布</h1>
-        <span style={{ fontSize: 13, color: '#64748b' }}>元素 {elementCount}</span>
-        {restoreWarning && (
-          <span
-            role="alert"
-            data-testid="restore-warning"
-            style={{ fontSize: 13, color: '#b45309' }}
+    <div ref={appRef} className={`app-shell ${started ? 'is-workspace' : 'is-landing'}`}>
+      <Sidebar
+        onCreateText={handleCreateText}
+        onCreateShape={handleCreateShape}
+        onFocusAgent={focusAgent}
+        onNewCanvas={handleNewCanvas}
+        onShowCanvas={showCanvas}
+        onShowHistory={showHistory}
+        activeView={started ? view : null}
+        workspaceStarted={started}
+        canvases={sessions.map((session) => ({
+          id: session.id,
+          title: session.title,
+          active: session.id === activeId,
+        }))}
+        onSwitchCanvas={switchCanvas}
+      />
+
+      {confirmNewCanvasOpen && (
+        <div className="confirm-backdrop" role="presentation">
+          <div
+            className="confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-new-canvas-title"
           >
-            本地画布数据已损坏或版本不兼容, 已恢复为空画布
-          </span>
-        )}
-      </header>
-      <main style={{ padding: 16 }}>
-        <Toolbar onCreateText={handleCreateText} onCreateShape={handleCreateShape} />
-        <div style={{ marginTop: 12 }}>
-          <CanvasView store={store} onCanvasDoubleClick={(point) => setEditorPoint(point)}>
-            {editorPoint && (
-              <InlineTextEditor
-                point={editorPoint}
-                onCommit={handleEditorCommit}
-                onCancel={handleEditorCancel}
-              />
-            )}
-          </CanvasView>
+            <h2 id="confirm-new-canvas-title">新建画布？</h2>
+            <p>当前画布和对话记录会被清空，这个操作不能撤销。</p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="confirm-cancel"
+                onClick={() => setConfirmNewCanvasOpen(false)}
+              >
+                取消
+              </button>
+              <button type="button" className="confirm-danger" onClick={doNewCanvas}>
+                新建画布
+              </button>
+            </div>
+          </div>
         </div>
-        <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 8 }}>
-          双击画布空白处输入文本创建元素;工具栏可新增文本与图形;刷新页面自动恢复画布。
-        </p>
-      </main>
+      )}
+
+      {!started ? (
+        <LandingHero onSubmit={startWorkspace} onStartBlank={() => startWorkspace()} />
+      ) : (
+        <section className="workspace">
+          <header className="topbar">
+            <div className="doc-meta">
+              <div className="breadcrumb">
+                <span>Canvas AI</span>
+                <ChevronDownIcon size={12} />
+                <span className="breadcrumb-current">工作区</span>
+              </div>
+              <div className="doc-title-row">
+                <h1>{activeSession?.title ?? '未命名画布'}</h1>
+                <span className="autosave">
+                  <span className="autosave-dot" />
+                  已自动保存
+                </span>
+              </div>
+            </div>
+
+            <div className="topbar-actions">
+              {restoreWarning && (
+                <span role="alert" data-testid="restore-warning" className="restore-warning">
+                  本地数据已损坏, 已恢复为空画布
+                </span>
+              )}
+              <button
+                type="button"
+                className="topbar-text-btn view-toggle"
+                onClick={() => setView(view === 'feed' ? 'canvas' : 'feed')}
+              >
+                {view === 'feed' ? (
+                  <>
+                    <GridIcon size={16} />
+                    打开画布
+                  </>
+                ) : (
+                  <>
+                    <SparklesIcon size={16} />
+                    返回对话
+                  </>
+                )}
+              </button>
+              <span className="count-pill">元素 {elementCount}</span>
+              <span className="mode-pill">
+                <span className="mode-dot" />
+                Mock
+              </span>
+              <div className="icon-group">
+                <button type="button" className="icon-btn" disabled title="撤销（M2）">
+                  <UndoIcon size={17} />
+                </button>
+                <button type="button" className="icon-btn" disabled title="重做（M2）">
+                  <RedoIcon size={17} />
+                </button>
+              </div>
+              <button type="button" className="topbar-text-btn" disabled title="导出（M2）">
+                <DownloadIcon size={16} />
+                导出
+              </button>
+              <button type="button" className="topbar-text-btn" disabled title="分享（M2）">
+                <ShareIcon size={16} />
+                分享
+              </button>
+              <div className="avatar" title="成员 B">
+                B
+              </div>
+            </div>
+          </header>
+
+          <div className={`feed-shell${view === 'feed' ? '' : ' view-hidden'}`}>
+            <div className="feed-main">
+              <header className="feed-heading">
+                <div>
+                  <h2>Today</h2>
+                  <p>{activeSession?.title ?? '未命名画布'} · Mock 模式</p>
+                </div>
+                <span>{elements.length} 个元素</span>
+              </header>
+              <AgentPanel
+                key={conversationKey}
+                deps={panelDeps}
+                initialPrompt={initialPrompt}
+                variant="feed"
+                onPromptConsumed={() => setInitialPrompt(undefined)}
+                externalPrompt={canvasPrompt}
+                onExternalPromptConsumed={() => setCanvasPrompt(null)}
+                canvasSlot={
+                  view === 'feed' ? (
+                    <div className="result-card">
+                      <header className="result-header">
+                        <div>
+                          <span className="result-kicker">Canvas result</span>
+                          <strong>{elementCount} 个元素</strong>
+                        </div>
+                        <button
+                          type="button"
+                          className="result-open"
+                          onClick={() => setView('canvas')}
+                        >
+                          打开画布
+                          <span aria-hidden="true">→</span>
+                        </button>
+                      </header>
+                      <div className="result-canvas">
+                        <div className="result-canvas-view">
+                          <CanvasView store={store} width={CANVAS_WIDTH} height={CANVAS_HEIGHT} />
+                        </div>
+                      </div>
+                      <footer className="result-footer">
+                        <span>
+                          <span className="result-dot" />
+                          Mock 模式
+                        </span>
+                        <span>
+                          {elements.filter((element) => element.type === 'connector').length} 条连线
+                        </span>
+                      </footer>
+                    </div>
+                  ) : undefined
+                }
+              />
+            </div>
+          </div>
+
+          {view === 'canvas' && (
+            <div className="workspace-body">
+              <div className="canvas-stage" ref={stageRef}>
+                <div className="canvas-reveal">
+                  <div
+                    className="canvas-frame"
+                    style={{
+                      width: CANVAS_WIDTH,
+                      height: CANVAS_HEIGHT,
+                      transform: `scale(${canvasScale})`,
+                    }}
+                  >
+                    <CanvasView
+                      store={store}
+                      width={CANVAS_WIDTH}
+                      height={CANVAS_HEIGHT}
+                      onCanvasDoubleClick={(point) => setEditorPoint(point)}
+                    >
+                      {editorPoint && (
+                        <InlineTextEditor
+                          point={editorPoint}
+                          onCommit={handleEditorCommit}
+                          onCancel={handleEditorCancel}
+                        />
+                      )}
+                    </CanvasView>
+                  </div>
+                </div>
+
+                {elementCount === 0 && (
+                  <div className="canvas-empty">
+                    <span className="canvas-empty-kicker">空白画布</span>
+                    <strong>从一个想法开始</strong>
+                    <p>选择一个模板快速开始，或在下方让 Agent 生成。</p>
+                    <div className="template-grid">
+                      {TEMPLATES.map((template) => (
+                        <button
+                          key={template.id}
+                          type="button"
+                          className="template-card"
+                          data-testid={`template-${template.id}`}
+                          onClick={() => handleUseTemplate(template.id)}
+                        >
+                          <span className="template-preview">
+                            <TemplatePreview template={template.id} />
+                          </span>
+                          <strong>{template.title}</strong>
+                          <span>{template.description}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="zoom-pill">
+                  <GridIcon size={14} />
+                  {Math.round(canvasScale * 100)}%
+                </div>
+
+                <CanvasComposer onSubmit={handleCanvasPrompt} />
+              </div>
+
+              <Inspector
+                elements={elements}
+                highlightedIds={snapshot.highlightedIds}
+                onSelect={(id) => {
+                  store.setHighlight([id])
+                  store.setFocus(id)
+                }}
+              />
+            </div>
+          )}
+        </section>
+      )}
     </div>
   )
 }

@@ -91,6 +91,10 @@ export function CanvasView({
         style={{ display: 'block' }}
       >
         <defs>
+          {/* 工作台视觉:极浅的点阵网格,让空白画布保持可读的空间感 */}
+          <pattern id="canvas-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="1" fill="#d7dde5" opacity="0.6" />
+          </pattern>
           <marker
             id="connector-arrow-end"
             viewBox="0 0 10 10"
@@ -121,6 +125,14 @@ export function CanvasView({
           width={width}
           height={height}
           fill={CANVAS_BACKGROUND}
+        />
+        <rect
+          x={0}
+          y={0}
+          width={width}
+          height={height}
+          fill="url(#canvas-dot-grid)"
+          pointerEvents="none"
         />
         <g data-layer="connectors">
           {connectors.map((element) => (
