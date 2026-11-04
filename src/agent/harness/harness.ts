@@ -12,6 +12,7 @@ import type { AgentError, AgentHistoryMessage } from '../../shared/agent-runtime
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { ContextSnapshot } from '../context/types'
 import { planStep, type StepPlanner } from '../runtime/step-planner'
+import type { SteppableRuntime } from '../runtime/step-runtime'
 import type { AgentHarnessDeps, HarnessEvent, HarnessPlugin, HarnessState } from './types'
 
 let turnSeq = 0
@@ -19,6 +20,19 @@ let turnSeq = 0
 function createTurnId(): string {
   turnSeq += 1
   return `turn-${Date.now()}-${turnSeq}`
+}
+
+function isSteppableRuntime(
+  runtime: AgentHarnessDeps['runtime'],
+): runtime is AgentHarnessDeps['runtime'] & SteppableRuntime {
+  const candidate = runtime as unknown as Partial<SteppableRuntime>
+  return (
+    typeof candidate.beginTurn === 'function' &&
+    typeof candidate.prepareStep === 'function' &&
+    typeof candidate.streamStep === 'function' &&
+    typeof candidate.resume === 'function' &&
+    typeof candidate.endTurn === 'function'
+  )
 }
 
 function normalizeToolFailure(call: ToolCall, error: unknown): ToolExecutionResult {
@@ -121,6 +135,10 @@ export class AgentHarness {
     }
 
     try {
+      if (isSteppableRuntime(this.runtime)) {
+        yield* this.runStepTurn(turnId, input, priorHistory, turnContext, controller)
+        return
+      }
       for await (const event of this.runtime.converse({
         message: input,
         ...(priorHistory === undefined ? {} : { history: priorHistory }),
@@ -224,6 +242,154 @@ export class AgentHarness {
       yield this.emit({ kind: 'turn-failed', turnId, message })
     } finally {
       this.activeTurn = null
+    }
+  }
+
+  private async *runStepTurn(
+    turnId: string,
+    input: string,
+    priorHistory: readonly AgentHistoryMessage[] | undefined,
+    turnContext: ContextSnapshot | undefined,
+    controller: AbortController,
+  ): AsyncIterable<HarnessEvent> {
+    const runtime = this.runtime as AgentHarnessDeps['runtime'] & SteppableRuntime
+    const episode = runtime.beginTurn({
+      message: input,
+      ...(priorHistory === undefined ? {} : { history: priorHistory }),
+      ...(turnContext === undefined
+        ? {}
+        : { context: turnContext.text, contextHash: turnContext.hash }),
+    })
+    try {
+      yield this.emit({ kind: 'episode-started', turnId, episode })
+      let compactionSignature: string | undefined
+      while (true) {
+        const prepared = await runtime.prepareStep(this.stepPlanner)
+        const prefix =
+          prepared.compaction.summary === undefined
+            ? undefined
+            : `${episode}:${prepared.compaction.summary}`
+        if (
+          prepared.compaction.summary !== undefined &&
+          prepared.compaction.compactedMessages > 0 &&
+          compactionSignature !== prefix
+        ) {
+          compactionSignature = prefix
+          yield this.emit({
+            kind: 'compaction',
+            turnId,
+            summary: prepared.compaction.summary,
+            compactedMessages: prepared.compaction.compactedMessages,
+            tokensBefore: prepared.compaction.tokensBefore,
+            tokensAfter: prepared.compaction.tokensAfter,
+          })
+        }
+        yield this.emit({
+          kind: 'request',
+          turnId,
+          provider: prepared.request.provider,
+          model: prepared.request.model,
+          toolNames: prepared.request.toolNames,
+          ...(prepared.request.contextHash === undefined
+            ? {}
+            : { contextHash: prepared.request.contextHash }),
+          estimatedTokens: prepared.request.estimatedTokens,
+          contextWindow: prepared.request.contextWindow,
+          outputTokens: prepared.request.outputTokens,
+        })
+        if (prepared.compaction.overBudget) {
+          yield this.emit({
+            kind: 'error',
+            turnId,
+            error: {
+              code: 'context_budget_exceeded',
+              message: `上下文预算不足:约 ${prepared.compaction.tokensAfter} tokens`,
+              retryable: false,
+            },
+          })
+          yield this.emit({ kind: 'turn-finished', turnId })
+          return
+        }
+
+        let hasTools = false
+        for await (const event of runtime.streamStep()) {
+          if (controller.signal.aborted) {
+            yield this.emit({ kind: 'turn-aborted', turnId })
+            return
+          }
+          switch (event.kind) {
+            case 'text-delta':
+              yield this.emit({ kind: 'text-delta', turnId, text: event.text })
+              break
+            case 'text-done':
+              yield this.emit({ kind: 'text-done', turnId })
+              break
+            case 'error':
+              yield this.emit({ kind: 'error', turnId, error: event.error })
+              break
+            case 'compaction':
+              yield this.emit({
+                kind: 'compaction',
+                turnId,
+                summary: event.summary,
+                compactedMessages: event.compactedMessages,
+                tokensBefore: event.tokensBefore,
+                tokensAfter: event.tokensAfter,
+              })
+              break
+            case 'request':
+              yield this.emit({
+                kind: 'request',
+                turnId,
+                provider: event.request.provider,
+                model: event.request.model,
+                toolNames: event.request.toolNames,
+                ...(event.request.contextHash === undefined
+                  ? {}
+                  : { contextHash: event.request.contextHash }),
+                estimatedTokens: event.request.estimatedTokens,
+                contextWindow: event.request.contextWindow,
+                outputTokens: event.request.outputTokens,
+              })
+              break
+            case 'tool-call': {
+              hasTools = true
+              yield this.emit({
+                kind: 'tool-started',
+                turnId,
+                call: event.call,
+                episode: event.episode,
+              })
+              let result: ToolExecutionResult
+              try {
+                result = await this.executeTool(event.call, event.episode)
+              } catch (error) {
+                result = normalizeToolFailure(event.call, error)
+              }
+              yield this.emit({ kind: 'tool-finished', turnId, call: event.call, result })
+              const nextContext = this.context?.()
+              if (nextContext !== undefined) {
+                yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })
+                this.runtime.updateContext?.(nextContext.text, nextContext.hash)
+              }
+              runtime.resume(event.call.callId, result)
+              break
+            }
+            case 'step-done':
+              break
+          }
+        }
+        if (controller.signal.aborted) {
+          yield this.emit({ kind: 'turn-aborted', turnId })
+          return
+        }
+        if (!hasTools) {
+          yield this.emit({ kind: 'turn-finished', turnId })
+          return
+        }
+      }
+    } finally {
+      runtime.endTurn()
     }
   }
 }

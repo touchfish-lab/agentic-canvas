@@ -45,6 +45,7 @@
 - [x] 3.21 (B) Harness 注入 StepPlanner；ProviderRuntime 不再硬编码 planner
 - [x] 3.22 (B) StepPlanner 可由 AgentHarnessDeps 配置，便于 pre-step/测试替换
 - [x] 3.23 (B) ToolResultPruner：压缩前独立裁剪旧的大工具结果
+- [x] 3.24 (B) AgentHarness 驱动 SteppableRuntime：prepareStep → streamStep → tool → resume → 下一 step
 
 ## 4. 真实 Runtime
 

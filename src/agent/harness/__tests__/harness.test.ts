@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { MockScript, ScriptedRuntime } from '../../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
 import { createMockRuntimeProvider } from '../../runtime'
+import { ProviderRuntime } from '../../runtime/providers/runtime'
+import type { ProviderAdapter } from '../../runtime/providers/types'
 import { AgentHarness } from '../harness'
 import type { HarnessEvent } from '../types'
 
@@ -55,6 +57,41 @@ function createRuntime(script: MockScript): ScriptedRuntime {
 }
 
 describe('AgentHarness', () => {
+  it('steppable Runtime 由 Harness 驱动 prepare → stream → tool → resume', async () => {
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        if (request.messages.some((message) => message.role === 'tool')) {
+          yield { kind: 'text-delta' as const, text: '工具完成' }
+        } else {
+          yield { kind: 'tool-call' as const, call }
+        }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', {
+      list: () => [],
+      execute: async () => {
+        throw new Error('no')
+      },
+      dryRun: async () => {
+        throw new Error('no')
+      },
+    })
+    const harness = new AgentHarness({
+      runtime,
+      executeTool: async (toolCall) => success(toolCall),
+    })
+
+    const events = await collect(harness.send('创建'))
+
+    expect(events.some((event) => event.kind === 'episode-started')).toBe(true)
+    expect(events.some((event) => event.kind === 'tool-started')).toBe(true)
+    expect(events.some((event) => event.kind === 'tool-finished')).toBe(true)
+    expect(events.some((event) => event.kind === 'request')).toBe(true)
+    expect(events.at(-1)?.kind).toBe('turn-finished')
+  })
+
   it('构造时把 StepPlanner 注入支持它的 Runtime', () => {
     const setStepPlanner = vi.fn()
     const customPlanner = vi.fn()

@@ -11,6 +11,7 @@ import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protoco
 import { COMPACTION_INSTRUCTION, type CompactionPlan } from '../../context/compaction'
 import { resolveTokenBudget, type TokenBudgetOptions } from '../../context/tokens'
 import { planStep, type StepPlanner } from '../step-planner'
+import type { StepPreparation, StepStreamEvent, SteppableRuntime } from '../step-runtime'
 import { ProviderRequestError } from './errors'
 import { AnthropicAdapter, type AnthropicOptions } from './anthropic'
 import { OpenAICompatibleAdapter, type OpenAICompatibleOptions } from './openai'
@@ -28,7 +29,7 @@ function toolResultContent(result: ToolExecutionResult): string {
   return result.ok ? (result.summary ?? '已完成') : `${result.code}: ${result.message}`
 }
 
-export class ProviderRuntime implements AgentRuntime {
+export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private readonly adapter: ProviderAdapter
   private readonly model: string
   private readonly registry: RuntimeDeps['registry']
@@ -48,6 +49,9 @@ export class ProviderRuntime implements AgentRuntime {
   private turnStartIndex = 0
   private compactionSignature: string | undefined
   private active = false
+  private stepMode = false
+  private preparedStep: ReturnType<ProviderRuntime['buildRequest']> | undefined
+  private turnEpisode = ''
 
   constructor(
     adapter: ProviderAdapter,
@@ -96,7 +100,187 @@ export class ProviderRuntime implements AgentRuntime {
     this.contextHash = hash
   }
 
+  beginTurn(input: ConversationInput): string {
+    if (this.active) throw new Error('上一轮 Agent 仍在执行')
+    this.active = true
+    this.stepMode = true
+    const episode = createEpisodeId()
+    this.turnEpisode = episode
+    this.systemContext = input.context
+    this.contextHash = input.contextHash
+    this.compactionSignature = undefined
+    this.requestSignature = undefined
+    this.generatedSummary = undefined
+    this.overflowSummaryAttempted = false
+    this.overflowDropUsed = false
+    this.forceCompaction = false
+    if (input.history !== undefined) this.messages = [...input.history]
+    this.messages.push({ role: 'user', content: input.message })
+    this.turnStartIndex = this.messages.length - 1
+    this.preparedStep = undefined
+    return episode
+  }
+
+  async prepareStep(planner: StepPlanner): Promise<StepPreparation> {
+    this.planner = planner
+    let request = this.buildRequest(this.generatedSummary)
+    if (
+      this.enableLlmSummary &&
+      this.generatedSummary === undefined &&
+      request.plan.summary !== undefined &&
+      request.plan.oldMessages.length > 0
+    ) {
+      const generated = await this.generateSummary(request.plan.oldMessages)
+      if (generated !== undefined) {
+        this.generatedSummary = generated
+        request = this.buildRequest(generated)
+      }
+    }
+    this.preparedStep = request
+    return { request: request.request, compaction: request.plan }
+  }
+
+  async *streamStep(): AsyncIterable<StepStreamEvent> {
+    while (true) {
+      const prepared = this.preparedStep
+      this.preparedStep = undefined
+      if (prepared === undefined) {
+        yield {
+          kind: 'error',
+          error: { code: 'provider_error', message: 'step 未准备', retryable: true },
+        }
+        yield { kind: 'step-done', hasToolCalls: false }
+        return
+      }
+
+      const textChunks: string[] = []
+      const calls: ToolCall[] = []
+      try {
+        for await (const event of this.adapter.stream({
+          model: prepared.request.model,
+          messages: prepared.request.messages,
+          tools: prepared.request.tools,
+          ...(prepared.request.system === undefined ? {} : { system: prepared.request.system }),
+        })) {
+          if (event.kind === 'text-delta') {
+            textChunks.push(event.text)
+            yield { kind: 'text-delta', text: event.text }
+          } else if (event.kind === 'tool-call') {
+            calls.push(event.call)
+          }
+        }
+      } catch (error) {
+        if (this.isContextOverflow(error) && !this.overflowSummaryAttempted) {
+          this.overflowSummaryAttempted = true
+          this.forceCompaction = true
+          this.generatedSummary = undefined
+          this.compactionSignature = undefined
+          this.requestSignature = undefined
+          const next = await this.prepareStep(this.planner)
+          if (next.compaction.summary !== undefined) {
+            yield {
+              kind: 'compaction',
+              summary: next.compaction.summary,
+              compactedMessages: next.compaction.compactedMessages,
+              tokensBefore: next.compaction.tokensBefore,
+              tokensAfter: next.compaction.tokensAfter,
+            }
+          }
+          yield { kind: 'request', request: next.request }
+          if (next.compaction.overBudget) {
+            yield {
+              kind: 'error',
+              error: {
+                code: 'context_budget_exceeded',
+                message: `上下文预算不足:约 ${next.compaction.tokensAfter} tokens`,
+                retryable: false,
+              },
+            }
+            yield { kind: 'step-done', hasToolCalls: false }
+            return
+          }
+          continue
+        }
+        if (this.isContextOverflow(error) && !this.overflowDropUsed) {
+          this.overflowDropUsed = true
+          const dropped = this.turnStartIndex
+          this.messages = this.messages.slice(this.turnStartIndex)
+          this.turnStartIndex = 0
+          this.forceCompaction = false
+          this.generatedSummary = undefined
+          this.compactionSignature = undefined
+          this.requestSignature = undefined
+          if (dropped > 0) {
+            yield {
+              kind: 'compaction',
+              summary:
+                'Provider context overflow: dropped prior history and retried with the current turn only.',
+              compactedMessages: dropped,
+              tokensBefore: 0,
+              tokensAfter: 0,
+            }
+          }
+          const next = await this.prepareStep(this.planner)
+          yield { kind: 'request', request: next.request }
+          continue
+        }
+        yield {
+          kind: 'error',
+          error: {
+            code: 'provider_error',
+            message: error instanceof Error ? error.message : String(error),
+            retryable: true,
+          },
+        }
+        yield { kind: 'step-done', hasToolCalls: false }
+        return
+      }
+
+      const text = textChunks.join('')
+      if (calls.length === 0) {
+        if (text !== '') {
+          this.messages.push({ role: 'assistant', content: text })
+          yield { kind: 'text-done' }
+        }
+        yield { kind: 'step-done', hasToolCalls: false }
+        return
+      }
+
+      this.messages.push({
+        role: 'assistant',
+        content: text,
+        toolCalls: calls.map((call) => ({
+          callId: call.callId,
+          toolName: call.toolName,
+          input: call.input,
+        })),
+      })
+      if (text !== '') yield { kind: 'text-done' }
+      for (const call of calls) {
+        yield { kind: 'tool-call', call, episode: this.turnEpisode }
+      }
+      yield { kind: 'step-done', hasToolCalls: true }
+      return
+    }
+  }
+
+  endTurn(): void {
+    this.active = false
+    this.stepMode = false
+    this.preparedStep = undefined
+  }
+
   resume(callId: string, result: ToolExecutionResult): void {
+    if (this.stepMode) {
+      // step 模式下由 Harness 在工具执行后同步回填,不做 Promise 等待
+      this.messages.push({
+        role: 'tool',
+        toolCallId: callId,
+        content: toolResultContent(result),
+        ...(result.ok ? {} : { isError: true }),
+      })
+      return
+    }
     const resolve = this.pending.get(callId)
     if (resolve !== undefined) {
       this.pending.delete(callId)
@@ -154,6 +338,7 @@ export class ProviderRuntime implements AgentRuntime {
       return
     }
     this.active = true
+    this.stepMode = false
     const episode = createEpisodeId()
     this.systemContext = input.context
     this.contextHash = input.contextHash
