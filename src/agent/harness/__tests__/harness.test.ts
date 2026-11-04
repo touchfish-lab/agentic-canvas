@@ -55,6 +55,27 @@ function createRuntime(script: MockScript): ScriptedRuntime {
 }
 
 describe('AgentHarness', () => {
+  it('构造时把 StepPlanner 注入支持它的 Runtime', () => {
+    const setStepPlanner = vi.fn()
+    const runtime = {
+      id: 'mock' as const,
+      setStepPlanner,
+      tools: () => [],
+      resume: () => undefined,
+      async *converse() {
+        yield { kind: 'turn-done' as const }
+      },
+    }
+
+    new AgentHarness({
+      runtime,
+      executeTool: async (toolCall) => success(toolCall),
+    })
+
+    expect(setStepPlanner).toHaveBeenCalledTimes(1)
+    expect(typeof setStepPlanner.mock.calls[0]?.[0]).toBe('function')
+  })
+
   it('消费文本与工具循环,并把记录写入 loop memory', async () => {
     const runtime = createRuntime([
       { kind: 'say', text: '开始创建。' },

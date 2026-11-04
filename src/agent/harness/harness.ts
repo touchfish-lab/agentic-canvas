@@ -11,6 +11,7 @@
 import type { AgentError, AgentHistoryMessage } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { ContextSnapshot } from '../context/types'
+import { planStep, type StepPlanner } from '../runtime/step-planner'
 import type { AgentHarnessDeps, HarnessEvent, HarnessPlugin, HarnessState } from './types'
 
 let turnSeq = 0
@@ -45,6 +46,10 @@ export class AgentHarness {
     this.plugins = deps.plugins ?? []
     this.history = deps.history
     this.context = deps.context
+    const plannerHost = this.runtime as unknown as {
+      setStepPlanner?: (planner: StepPlanner) => void
+    }
+    plannerHost.setStepPlanner?.(planStep)
   }
 
   private emit(event: HarnessEvent): HarnessEvent {

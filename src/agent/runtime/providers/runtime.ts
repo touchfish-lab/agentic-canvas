@@ -10,7 +10,7 @@ import type {
 import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
 import { COMPACTION_INSTRUCTION, type CompactionPlan } from '../../context/compaction'
 import { resolveTokenBudget, type TokenBudgetOptions } from '../../context/tokens'
-import { planStep } from '../step-planner'
+import { planStep, type StepPlanner } from '../step-planner'
 import { ProviderRequestError } from './errors'
 import { AnthropicAdapter, type AnthropicOptions } from './anthropic'
 import { OpenAICompatibleAdapter, type OpenAICompatibleOptions } from './openai'
@@ -37,6 +37,7 @@ export class ProviderRuntime implements AgentRuntime {
   private readonly buffered = new Map<string, ToolExecutionResult>()
   private readonly budget
   private readonly enableLlmSummary: boolean
+  private planner: StepPlanner = planStep
   private generatedSummary: string | undefined
   private overflowSummaryAttempted = false
   private overflowDropUsed = false
@@ -66,7 +67,7 @@ export class ProviderRuntime implements AgentRuntime {
     readonly request: import('../request-assembly').RequestAssembly
     readonly plan: CompactionPlan
   } {
-    const planned = planStep({
+    const planned = this.planner({
       provider: this.adapter.id,
       model: this.model,
       messages: this.messages,
@@ -83,6 +84,11 @@ export class ProviderRuntime implements AgentRuntime {
 
   tools() {
     return this.registry.list()
+  }
+
+  /** 由 Harness 注入;缺省使用内置 planner,方便独立测试 Runtime。 */
+  setStepPlanner(planner: StepPlanner): void {
+    this.planner = planner
   }
 
   updateContext(context: string | undefined, hash?: string): void {

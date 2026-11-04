@@ -42,6 +42,7 @@
 - [x] 3.18 (B) RequestAssembler：system/tools/messages/contextHash/budget trace 冻结
 - [x] 3.19 (B) SystemPromptAssembler：有序 section、空 section 过滤、确定性拼接
 - [x] 3.20 (B) StepPlanner：compaction + request 组装集中到一次 step plan
+- [x] 3.21 (B) Harness 注入 StepPlanner；ProviderRuntime 不再硬编码 planner
 
 ## 4. 真实 Runtime
 

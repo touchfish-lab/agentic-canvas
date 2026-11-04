@@ -6,6 +6,8 @@ import { planCompaction, type CompactionPlan } from '../context/compaction'
 import { estimateJsonTokens, type TokenBudget } from '../context/tokens'
 import { assembleRequest, type RequestAssembly } from './request-assembly'
 
+export type StepPlanner = (input: StepPlanInput) => StepPlan
+
 export interface StepPlanInput {
   readonly provider: string
   readonly model: string
