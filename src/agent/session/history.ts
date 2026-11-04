@@ -3,10 +3,23 @@
 import type { AgentHistoryMessage, AgentHistoryToolCall } from '../../shared/agent-runtime'
 import type { AgentSessionEvent } from './types'
 
+const CHECKPOINT_PREAMBLE =
+  'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.'
+
 export function buildSessionHistory(
   events: readonly AgentSessionEvent[],
 ): readonly AgentHistoryMessage[] {
+  const latestCompaction = [...events].reverse().find((event) => event.kind === 'compaction')
+  const shadowed = new Set(
+    latestCompaction?.kind === 'compaction' ? latestCompaction.shadowedEventIds : [],
+  )
   const messages: AgentHistoryMessage[] = []
+  if (latestCompaction?.kind === 'compaction' && latestCompaction.summary !== '') {
+    messages.push({
+      role: 'user',
+      content: `${CHECKPOINT_PREAMBLE}\n\n<compacted-summary>\n${latestCompaction.summary}\n</compacted-summary>`,
+    })
+  }
   let assistantText = ''
   let toolCalls: AgentHistoryToolCall[] = []
 
@@ -22,6 +35,7 @@ export function buildSessionHistory(
   }
 
   for (const event of events) {
+    if (shadowed.has(event.id)) continue
     switch (event.kind) {
       case 'user':
         flushAssistant()
@@ -49,6 +63,7 @@ export function buildSessionHistory(
         })
         break
       case 'compaction':
+      case 'request':
       case 'context':
       case 'error':
       case 'episode':

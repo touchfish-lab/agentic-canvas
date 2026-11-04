@@ -181,6 +181,31 @@ describe('AgentSession', () => {
     if (last?.kind === 'context') expect(last.text).toBe('ctx-24')
   })
 
+  it('compaction checkpoint 会 shadow 旧事件并进入后续 provider history', () => {
+    const session = new AgentSession('canvas-checkpoint', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '旧问题' })
+    session.append({ kind: 'assistant', turnId: 't1', text: '旧回答' })
+    session.append({ kind: 'user', turnId: 't2', text: '当前问题' })
+
+    new SessionRecorder(session).onEvent({
+      kind: 'compaction',
+      turnId: 't2',
+      summary: '旧对话摘要',
+      compactedMessages: 2,
+      tokensBefore: 5000,
+      tokensAfter: 1000,
+    })
+    session.append({ kind: 'assistant', turnId: 't2', text: '当前回答' })
+
+    const history = buildSessionHistory(session.events())
+    expect(history[0]?.role).toBe('user')
+    expect(history[0]?.content).toContain('<compacted-summary>')
+    expect(history[0]?.content).toContain('旧对话摘要')
+    expect(history.some((message) => message.content === '旧问题')).toBe(false)
+    expect(history.some((message) => message.content === '当前问题')).toBe(true)
+    expect(history.some((message) => message.content === '当前回答')).toBe(true)
+  })
+
   it('SessionRecorder 把 compaction 事件写入 session', () => {
     const session = new AgentSession('canvas-compaction', storage)
     new SessionRecorder(session).onEvent({

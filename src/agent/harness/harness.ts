@@ -118,6 +118,7 @@ export class AgentHarness {
         message: input,
         ...(priorHistory === undefined ? {} : { history: priorHistory }),
         ...(turnContext === undefined ? {} : { context: turnContext.text }),
+        ...(turnContext === undefined ? {} : { contextHash: turnContext.hash }),
       })) {
         if (controller.signal.aborted) {
           yield this.emit({ kind: 'turn-aborted', turnId })
@@ -158,7 +159,7 @@ export class AgentHarness {
             const nextContext = this.context?.()
             if (nextContext !== undefined) {
               yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })
-              this.runtime.updateContext?.(nextContext.text)
+              this.runtime.updateContext?.(nextContext.text, nextContext.hash)
             }
 
             if (controller.signal.aborted) {
@@ -172,6 +173,20 @@ export class AgentHarness {
 
           case 'error':
             yield this.emit({ kind: 'error', turnId, error: event.error })
+            break
+
+          case 'request':
+            yield this.emit({
+              kind: 'request',
+              turnId,
+              provider: event.provider,
+              model: event.model,
+              toolNames: event.toolNames,
+              ...(event.contextHash === undefined ? {} : { contextHash: event.contextHash }),
+              estimatedTokens: event.estimatedTokens,
+              contextWindow: event.contextWindow,
+              outputTokens: event.outputTokens,
+            })
             break
 
           case 'compaction':

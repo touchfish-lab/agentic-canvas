@@ -109,9 +109,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     })
 
     if (!response.ok) {
+      const body = await response.text().catch(() => '')
       throw new ProviderRequestError(
         `OpenAI-compatible 请求失败: HTTP ${response.status}`,
         response.status,
+        body,
       )
     }
 

@@ -108,7 +108,12 @@ export class AnthropicAdapter implements ProviderAdapter {
     })
 
     if (!response.ok) {
-      throw new ProviderRequestError(`Anthropic 请求失败: HTTP ${response.status}`, response.status)
+      const body = await response.text().catch(() => '')
+      throw new ProviderRequestError(
+        `Anthropic 请求失败: HTTP ${response.status}`,
+        response.status,
+        body,
+      )
     }
 
     const toolUses = new Map<number, { id?: string; name?: string; json: string }>()

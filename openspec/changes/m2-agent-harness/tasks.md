@@ -32,6 +32,11 @@
 - [x] 3.8 (B) token meter：CJK/ASCII 估算、模型 contextWindow、output/tools reserve
 - [x] 3.9 (B) P4 compaction shadow：超预算旧历史 summary、compaction session 事件、当前 turn 不压缩
 - [x] 3.10 (B) 预算硬兜底：工具结果裁剪、旧历史让位、仍超限返回 `context_budget_exceeded` 且不调用 provider
+- [x] 3.11 (B) request trace：provider/model/tools/contextHash/contextWindow/estimatedTokens 写入 session
+- [x] 3.12 (B) durable compaction checkpoint：compaction 事件 shadow 旧事件，后续 history 从 checkpoint 派生
+- [x] 3.13 (B) DSH 风格 thresholdRatio=0.8 / retainRatio=0.16 / token tail / 64k headroom
+- [x] 3.14 (B) LLM compaction checkpoint（结构化 summary，失败回退确定性摘要）
+- [x] 3.15 (B) provider context overflow：丢弃本轮前历史并重试一次
 
 ## 4. 真实 Runtime
 

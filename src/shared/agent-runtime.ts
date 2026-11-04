@@ -69,6 +69,17 @@ export type AgentEvent =
   | { readonly kind: 'turn-done' }
   /** 错误事件(含可重试标记) */
   | { readonly kind: 'error'; readonly error: AgentError }
+  /** 一次 provider 请求的 envelope trace;不包含 key/prompt 全文 */
+  | {
+      readonly kind: 'request'
+      readonly provider: string
+      readonly model: string
+      readonly toolNames: readonly string[]
+      readonly contextHash?: string
+      readonly estimatedTokens: number
+      readonly contextWindow: number
+      readonly outputTokens: number
+    }
   /** 旧历史被压缩成 summary;原始 session 仍保留 */
   | {
       readonly kind: 'compaction'
@@ -112,6 +123,8 @@ export interface ConversationInput {
   readonly history?: readonly AgentHistoryMessage[]
   /** 已渲染的画布上下文;由组装层生成,provider 作为 system 注入。 */
   readonly context?: string
+  /** 与 context 对应的 hash,用于 request trace。 */
+  readonly contextHash?: string
 }
 
 /** 统一 Runtime 接口:面板与工具执行层只依赖此抽象。 */
@@ -145,7 +158,7 @@ export interface AgentRuntime {
    * 工具执行后更新当前 turn 的 system context。
    * 可选:Mock/不支持动态上下文的实现可以忽略;ProviderRuntime 会在下一 step 使用新值。
    */
-  updateContext?(context: string | undefined): void
+  updateContext?(context: string | undefined, hash?: string): void
 }
 
 // ---------------------------------------------------------------------------

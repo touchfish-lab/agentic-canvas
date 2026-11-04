@@ -37,11 +37,22 @@ export type AgentSessionEvent =
       readonly estimatedTokens: number
     })
   | (BaseEvent & {
+      readonly kind: 'request'
+      readonly provider: string
+      readonly model: string
+      readonly toolNames: readonly string[]
+      readonly contextHash?: string
+      readonly estimatedTokens: number
+      readonly contextWindow: number
+      readonly outputTokens: number
+    })
+  | (BaseEvent & {
       readonly kind: 'compaction'
       readonly summary: string
       readonly compactedMessages: number
       readonly tokensBefore: number
       readonly tokensAfter: number
+      readonly shadowedEventIds: readonly string[]
     })
   | (BaseEvent & {
       readonly kind: 'turn'
@@ -82,12 +93,24 @@ export type AgentSessionEventInput =
       readonly estimatedTokens: number
     }
   | {
+      readonly kind: 'request'
+      readonly turnId: string
+      readonly provider: string
+      readonly model: string
+      readonly toolNames: readonly string[]
+      readonly contextHash?: string
+      readonly estimatedTokens: number
+      readonly contextWindow: number
+      readonly outputTokens: number
+    }
+  | {
       readonly kind: 'compaction'
       readonly turnId: string
       readonly summary: string
       readonly compactedMessages: number
       readonly tokensBefore: number
       readonly tokensAfter: number
+      readonly shadowedEventIds: readonly string[]
     }
   | {
       readonly kind: 'turn'

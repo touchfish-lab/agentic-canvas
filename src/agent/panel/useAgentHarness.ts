@@ -188,6 +188,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
           )
           break
         case 'compaction':
+        case 'request':
         case 'context-snapshot':
         case 'turn-finished':
           break

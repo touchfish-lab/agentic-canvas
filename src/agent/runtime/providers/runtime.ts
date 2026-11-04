@@ -8,12 +8,14 @@ import type {
   RuntimeDeps,
 } from '../../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
-import { planCompaction } from '../../context/compaction'
+import { COMPACTION_INSTRUCTION, messagesTokens, planCompaction } from '../../context/compaction'
 import {
   estimateJsonTokens,
+  estimateTokens,
   resolveTokenBudget,
   type TokenBudgetOptions,
 } from '../../context/tokens'
+import { ProviderRequestError } from './errors'
 import { AnthropicAdapter, type AnthropicOptions } from './anthropic'
 import { OpenAICompatibleAdapter, type OpenAICompatibleOptions } from './openai'
 import type { ProviderAdapter, ProviderMessage, ProviderToolCall } from './types'
@@ -38,7 +40,12 @@ export class ProviderRuntime implements AgentRuntime {
   private readonly pending = new Map<string, (result: ToolExecutionResult) => void>()
   private readonly buffered = new Map<string, ToolExecutionResult>()
   private readonly budget
+  private readonly enableLlmSummary: boolean
+  private generatedSummary: string | undefined
+  private overflowRetryUsed = false
   private systemContext: string | undefined
+  private contextHash: string | undefined
+  private requestSignature: string | undefined
   private turnStartIndex = 0
   private compactionSignature: string | undefined
   private active = false
@@ -47,22 +54,25 @@ export class ProviderRuntime implements AgentRuntime {
     adapter: ProviderAdapter,
     model: string,
     registry: RuntimeDeps['registry'],
-    budgetOptions: TokenBudgetOptions = {},
+    budgetOptions: TokenBudgetOptions & { readonly enableLlmSummary?: boolean } = {},
   ) {
     this.adapter = adapter
     this.model = model
     this.registry = registry
     this.budget = resolveTokenBudget(model, budgetOptions)
+    this.enableLlmSummary = budgetOptions.enableLlmSummary ?? false
   }
 
   /** 当前 step 的 messages/system/tool 预算视图;压缩只影响请求,不删除内部完整历史。 */
-  private buildRequest() {
+  private buildRequest(summaryOverride?: string) {
     const tools = this.registry.list()
     const plan = planCompaction(this.messages, {
       budget: this.budget,
       ...(this.systemContext === undefined ? {} : { system: this.systemContext }),
       toolsTokens: estimateJsonTokens(tools),
       preserveFrom: this.turnStartIndex,
+      retainTokens: this.budget.retainTokens,
+      ...(summaryOverride === undefined ? {} : { summaryOverride }),
     })
     const systemParts = [this.systemContext, plan.systemSuffix].filter(
       (part): part is string => part !== undefined && part !== '',
@@ -79,8 +89,9 @@ export class ProviderRuntime implements AgentRuntime {
     return this.registry.list()
   }
 
-  updateContext(context: string | undefined): void {
+  updateContext(context: string | undefined, hash?: string): void {
     this.systemContext = context
+    this.contextHash = hash
   }
 
   resume(callId: string, result: ToolExecutionResult): void {
@@ -104,6 +115,33 @@ export class ProviderRuntime implements AgentRuntime {
     })
   }
 
+  private isContextOverflow(error: unknown): boolean {
+    if (!(error instanceof ProviderRequestError)) return false
+    if (error.status !== 400 && error.status !== 413 && error.status !== 422) return false
+    return /context|token|too long|maximum|length/i.test(`${error.body} ${error.message}`)
+  }
+
+  private async generateSummary(
+    oldMessages: readonly ProviderMessage[],
+  ): Promise<string | undefined> {
+    if (oldMessages.length === 0) return undefined
+    const chunks: string[] = []
+    try {
+      for await (const event of this.adapter.stream({
+        model: this.model,
+        messages: [...oldMessages, { role: 'user', content: COMPACTION_INSTRUCTION }],
+        tools: [],
+        ...(this.systemContext === undefined ? {} : { system: this.systemContext }),
+      })) {
+        if (event.kind === 'text-delta') chunks.push(event.text)
+      }
+    } catch {
+      return undefined
+    }
+    const text = chunks.join('').trim()
+    return text === '' ? undefined : text
+  }
+
   async *converse(input: ConversationInput): AsyncIterable<AgentEvent> {
     if (this.active) {
       yield {
@@ -116,7 +154,11 @@ export class ProviderRuntime implements AgentRuntime {
     this.active = true
     const episode = createEpisodeId()
     this.systemContext = input.context
+    this.contextHash = input.contextHash
     this.compactionSignature = undefined
+    this.requestSignature = undefined
+    this.generatedSummary = undefined
+    this.overflowRetryUsed = false
     if (input.history !== undefined) {
       this.messages = [...input.history]
     }
@@ -128,7 +170,19 @@ export class ProviderRuntime implements AgentRuntime {
       while (true) {
         const textChunks: string[] = []
         const calls: ToolCall[] = []
-        const request = this.buildRequest()
+        let request = this.buildRequest(this.generatedSummary)
+        if (
+          this.enableLlmSummary &&
+          this.generatedSummary === undefined &&
+          request.plan.summary !== undefined &&
+          request.plan.oldMessages.length > 0
+        ) {
+          const generated = await this.generateSummary(request.plan.oldMessages)
+          if (generated !== undefined) {
+            this.generatedSummary = generated
+            request = this.buildRequest(generated)
+          }
+        }
         if (
           request.plan.summary !== undefined &&
           request.plan.compactedMessages > 0 &&
@@ -141,6 +195,25 @@ export class ProviderRuntime implements AgentRuntime {
             compactedMessages: request.plan.compactedMessages,
             tokensBefore: request.plan.tokensBefore,
             tokensAfter: request.plan.tokensAfter,
+          }
+        }
+
+        const estimatedTokens =
+          (request.system === undefined ? 0 : estimateTokens(request.system)) +
+          estimateJsonTokens(request.tools) +
+          messagesTokens(request.messages)
+        const signature = `${episode}|${this.adapter.id}|${this.model}|${request.tools.map((tool) => tool.name).join(',')}|${this.contextHash ?? ''}|${estimatedTokens}`
+        if (signature !== this.requestSignature) {
+          this.requestSignature = signature
+          yield {
+            kind: 'request',
+            provider: this.adapter.id,
+            model: this.model,
+            toolNames: request.tools.map((tool) => tool.name),
+            ...(this.contextHash === undefined ? {} : { contextHash: this.contextHash }),
+            estimatedTokens,
+            contextWindow: this.budget.contextWindow,
+            outputTokens: this.budget.outputTokens,
           }
         }
 
@@ -157,19 +230,50 @@ export class ProviderRuntime implements AgentRuntime {
           return
         }
 
-        for await (const event of this.adapter.stream({
-          model: this.model,
-          messages: request.messages,
-          tools: request.tools,
-          ...(request.system === undefined ? {} : { system: request.system }),
-        })) {
-          if (event.kind === 'text-delta') {
-            textChunks.push(event.text)
-            yield { kind: 'text-delta', text: event.text }
-          } else if (event.kind === 'tool-call') {
-            calls.push(event.call)
+        let streamError: unknown
+        try {
+          for await (const event of this.adapter.stream({
+            model: this.model,
+            messages: request.messages,
+            tools: request.tools,
+            ...(request.system === undefined ? {} : { system: request.system }),
+          })) {
+            if (event.kind === 'text-delta') {
+              textChunks.push(event.text)
+              yield { kind: 'text-delta', text: event.text }
+            } else if (event.kind === 'tool-call') {
+              calls.push(event.call)
+            }
           }
+        } catch (error) {
+          streamError = error
         }
+
+        if (
+          streamError !== undefined &&
+          this.isContextOverflow(streamError) &&
+          !this.overflowRetryUsed
+        ) {
+          this.overflowRetryUsed = true
+          const dropped = this.turnStartIndex
+          this.messages = this.messages.slice(this.turnStartIndex)
+          this.turnStartIndex = 0
+          this.generatedSummary = undefined
+          this.compactionSignature = undefined
+          this.requestSignature = undefined
+          if (dropped > 0) {
+            yield {
+              kind: 'compaction',
+              summary:
+                'Provider context overflow: dropped prior history and retried with the current turn only.',
+              compactedMessages: dropped,
+              tokensBefore: request.plan.tokensAfter,
+              tokensAfter: request.plan.tokensAfter,
+            }
+          }
+          continue
+        }
+        if (streamError !== undefined) throw streamError
 
         const text = textChunks.join('')
         if (calls.length === 0) {
@@ -237,6 +341,7 @@ export function createOpenAICompatibleProvider(
           ...(deps.config.outputTokens === undefined
             ? {}
             : { outputTokens: deps.config.outputTokens }),
+          enableLlmSummary: true,
         },
       )
     },
@@ -262,6 +367,7 @@ export function createAnthropicProvider(options: AnthropicOptions = {}): AgentRu
           ...(deps.config.outputTokens === undefined
             ? {}
             : { outputTokens: deps.config.outputTokens }),
+          enableLlmSummary: true,
         },
       )
     },

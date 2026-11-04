@@ -50,7 +50,25 @@ export class SessionRecorder implements HarnessPlugin {
           estimatedTokens: event.context.estimatedTokens,
         })
         break
-      case 'compaction':
+      case 'request':
+        this.session.append({
+          kind: 'request',
+          turnId: event.turnId,
+          provider: event.provider,
+          model: event.model,
+          toolNames: event.toolNames,
+          ...(event.contextHash === undefined ? {} : { contextHash: event.contextHash }),
+          estimatedTokens: event.estimatedTokens,
+          contextWindow: event.contextWindow,
+          outputTokens: event.outputTokens,
+        })
+        break
+      case 'compaction': {
+        // durable checkpoint: 本轮之前的原始事件仍保留,但后续派生历史从 summary 开始
+        const shadowedEventIds = this.session
+          .events()
+          .filter((entry) => entry.turnId !== event.turnId)
+          .map((entry) => entry.id)
         this.session.append({
           kind: 'compaction',
           turnId: event.turnId,
@@ -58,8 +76,10 @@ export class SessionRecorder implements HarnessPlugin {
           compactedMessages: event.compactedMessages,
           tokensBefore: event.tokensBefore,
           tokensAfter: event.tokensAfter,
+          shadowedEventIds,
         })
         break
+      }
       case 'tool-started':
         this.flushText(event.turnId)
         this.session.append({

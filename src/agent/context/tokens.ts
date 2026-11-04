@@ -23,16 +23,28 @@ const MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
 export interface TokenBudgetOptions {
   readonly contextWindow?: number
   readonly outputTokens?: number
+  /** DSH 风格的安全余量;默认按窗口/预算缩放,可用环境配置覆盖。 */
+  readonly headroomTokens?: number
+  readonly thresholdRatio?: number
+  readonly retainRatio?: number
 }
 
 export interface TokenBudget {
   readonly contextWindow: number
   readonly outputTokens: number
   readonly inputLimit: number
+  /** 达到该估算值就开始 compaction。 */
+  readonly thresholdTokens: number
+  /** 保留的最近历史 tail 预算。 */
+  readonly retainTokens: number
+  readonly headroomTokens: number
 }
 
 const DEFAULT_CONTEXT_WINDOW = 128_000
 const DEFAULT_OUTPUT_TOKENS = 2_048
+const DEFAULT_THRESHOLD_RATIO = 0.8
+const DEFAULT_RETAIN_RATIO = 0.16
+const DEFAULT_HEADROOM_TOKENS = 65_536
 
 export function resolveTokenBudget(model: string, options: TokenBudgetOptions = {}): TokenBudget {
   const contextWindow =
@@ -41,10 +53,29 @@ export function resolveTokenBudget(model: string, options: TokenBudgetOptions = 
     options.outputTokens ?? DEFAULT_OUTPUT_TOKENS,
     Math.max(256, Math.floor(contextWindow / 4)),
   )
+  const inputLimit = Math.max(256, contextWindow - outputTokens)
+  const headroomTokens = Math.min(
+    options.headroomTokens ?? DEFAULT_HEADROOM_TOKENS,
+    Math.max(0, Math.floor(inputLimit * 0.25)),
+  )
+  const pressureBudget = Math.max(0, inputLimit - headroomTokens)
+  const thresholdTokens = Math.max(
+    1,
+    Math.floor(
+      Math.min(contextWindow * (options.thresholdRatio ?? DEFAULT_THRESHOLD_RATIO), pressureBudget),
+    ),
+  )
+  const retainTokens = Math.max(
+    1,
+    Math.floor(inputLimit * (options.retainRatio ?? DEFAULT_RETAIN_RATIO)),
+  )
   return {
     contextWindow,
     outputTokens,
-    inputLimit: Math.max(256, contextWindow - outputTokens),
+    inputLimit,
+    thresholdTokens,
+    retainTokens,
+    headroomTokens,
   }
 }
 

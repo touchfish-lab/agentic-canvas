@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentEvent, RuntimeDeps } from '../../../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../../../shared/tool-protocol'
 import { ProviderRuntime } from '../runtime'
+import { ProviderRequestError } from '../errors'
 import type { ProviderAdapter, ProviderStreamRequest } from '../types'
 
 const toolCall: ToolCall = {
@@ -222,6 +223,122 @@ describe('ProviderRuntime', () => {
     const error = events.find((event) => event.kind === 'error')
     expect(error?.kind).toBe('error')
     if (error?.kind === 'error') expect(error.error.code).toBe('context_budget_exceeded')
+    expect(events.at(-1)?.kind).toBe('turn-done')
+  })
+
+  it('发出 request trace: provider/model/tools/contextHash/预算', async () => {
+    const adapter: ProviderAdapter = {
+      id: 'anthropic',
+      async *stream() {
+        yield { kind: 'text-delta' as const, text: 'ok' }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'claude-test', fakeRegistry(), {
+      contextWindow: 10_000,
+      outputTokens: 500,
+    })
+    const events: AgentEvent[] = []
+    for await (const event of runtime.converse({
+      message: 'trace',
+      context: 'system',
+      contextHash: 'ctx-hash',
+    })) {
+      events.push(event)
+    }
+
+    const request = events.find((event) => event.kind === 'request')
+    expect(request?.kind).toBe('request')
+    if (request?.kind === 'request') {
+      expect(request.provider).toBe('anthropic')
+      expect(request.model).toBe('claude-test')
+      expect(request.toolNames).toEqual([])
+      expect(request.contextHash).toBe('ctx-hash')
+      expect(request.contextWindow).toBe(10_000)
+      expect(request.outputTokens).toBe(500)
+      expect(request.estimatedTokens).toBeGreaterThan(0)
+    }
+  })
+
+  it('启用 LLM summary 时用模型生成 checkpoint', async () => {
+    const calls: string[] = []
+    let actualSystem: string | undefined
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        const last = request.messages.at(-1)
+        const isSummary =
+          last?.role === 'user' &&
+          last.content.includes('compaction engine for this Agentic Canvas')
+        calls.push(isSummary ? 'summary' : 'actual')
+        if (isSummary) {
+          yield { kind: 'text-delta' as const, text: 'LLM CHECKPOINT SUMMARY' }
+        } else {
+          actualSystem = request.system
+          yield { kind: 'text-delta' as const, text: '完成' }
+        }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry(), {
+      contextWindow: 300,
+      outputTokens: 50,
+      enableLlmSummary: true,
+    })
+    const history = Array.from({ length: 20 }, (_, index) => ({
+      role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `旧消息 ${index} `.repeat(30),
+    }))
+    const events: AgentEvent[] = []
+    for await (const event of runtime.converse({
+      message: '当前问题',
+      history,
+      context: '当前画布',
+    })) {
+      events.push(event)
+    }
+
+    expect(calls).toEqual(['summary', 'actual'])
+    const compaction = events.find((event) => event.kind === 'compaction')
+    expect(compaction?.kind).toBe('compaction')
+    if (compaction?.kind === 'compaction') {
+      expect(compaction.summary).toContain('LLM CHECKPOINT SUMMARY')
+    }
+    expect(actualSystem).toContain('LLM CHECKPOINT SUMMARY')
+    expect(events.at(-1)?.kind).toBe('turn-done')
+  })
+
+  it('provider context overflow 时丢弃旧历史并重试一次', async () => {
+    let calls = 0
+    let secondMessages = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        calls += 1
+        if (calls === 1) {
+          throw new ProviderRequestError('HTTP 400', 400, 'context_length_exceeded')
+        }
+        secondMessages = request.messages.length
+        yield { kind: 'text-delta' as const, text: '恢复完成' }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+    const events: AgentEvent[] = []
+    for await (const event of runtime.converse({
+      message: '当前',
+      history: [
+        { role: 'user', content: '旧问题' },
+        { role: 'assistant', content: '旧回答' },
+      ],
+    })) {
+      events.push(event)
+    }
+
+    expect(calls).toBe(2)
+    expect(secondMessages).toBe(1)
+    expect(events.some((event) => event.kind === 'compaction')).toBe(true)
+    expect(events.some((event) => event.kind === 'error')).toBe(false)
     expect(events.at(-1)?.kind).toBe('turn-done')
   })
 

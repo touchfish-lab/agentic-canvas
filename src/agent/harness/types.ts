@@ -33,6 +33,17 @@ export type HarnessEvent =
       readonly context: ContextSnapshot
     }
   | {
+      readonly kind: 'request'
+      readonly turnId: string
+      readonly provider: string
+      readonly model: string
+      readonly toolNames: readonly string[]
+      readonly contextHash?: string
+      readonly estimatedTokens: number
+      readonly contextWindow: number
+      readonly outputTokens: number
+    }
+  | {
       readonly kind: 'compaction'
       readonly turnId: string
       readonly summary: string
