@@ -37,6 +37,8 @@ export interface CanvasContext {
   readonly summary: CanvasSummary
   readonly selected: readonly ContextElement[]
   readonly nearby: readonly ContextElement[]
+  /** 大画布元素目录:让模型能按真实 ID 修改,而不是重复创建 */
+  readonly elementIndex: readonly ContextElement[]
   readonly history: readonly HistorySummary[]
   /** 供调试/预算观测:估算的 JSON 字符数 */
   readonly estimatedChars: number

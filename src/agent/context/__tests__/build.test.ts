@@ -27,6 +27,9 @@ describe('buildCanvasContext', () => {
     expect(context.selected.map((element) => element.id)).toEqual([text.id])
     expect(context.selected[0]?.text).toBe('标题')
     expect(context.nearby[0]?.id).toBe(nearShape.id)
+    expect(context.elementIndex.map((element) => element.id)).toEqual(
+      expect.arrayContaining([text.id, nearShape.id, farShape.id]),
+    )
     expect(context.history.map((item) => item.episode)).toEqual(['ep-1', 'ep-2'])
     expect(context.history[1]?.elementIds).toContain(farShape.id)
   })

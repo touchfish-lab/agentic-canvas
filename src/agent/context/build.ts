@@ -153,15 +153,33 @@ export function buildCanvasContext(
   const summary = buildSummary(elements)
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS
 
-  let estimatedChars = estimateChars({ summary, selected, nearby, history })
+  // 元素目录按 y/x 排列,选中元素优先;它让模型能看到超出 nearby 范围的元素 ID
+  const sortedForIndex = [...elements].sort((left, right) => {
+    if (left.position.y !== right.position.y) return left.position.y - right.position.y
+    return left.position.x - right.position.x
+  })
+  const indexById = new Map(sortedForIndex.map((element) => [element.id, element]))
+  const orderedIndex = [
+    ...selected
+      .map((element) => indexById.get(element.id))
+      .filter((element): element is NonNullable<typeof element> => element !== undefined),
+    ...sortedForIndex.filter((element) => !selectedIds.has(element.id)),
+  ]
+  let elementIndex = orderedIndex.map(toContextElement)
+
+  let estimatedChars = estimateChars({ summary, selected, nearby, elementIndex, history })
   while (estimatedChars > maxChars && history.length > 0) {
     history = history.slice(1)
-    estimatedChars = estimateChars({ summary, selected, nearby, history })
+    estimatedChars = estimateChars({ summary, selected, nearby, elementIndex, history })
   }
   while (estimatedChars > maxChars && nearby.length > 0) {
     nearby.pop()
-    estimatedChars = estimateChars({ summary, selected, nearby, history })
+    estimatedChars = estimateChars({ summary, selected, nearby, elementIndex, history })
+  }
+  while (estimatedChars > maxChars && elementIndex.length > 0) {
+    elementIndex = elementIndex.slice(0, -1)
+    estimatedChars = estimateChars({ summary, selected, nearby, elementIndex, history })
   }
 
-  return { summary, selected, nearby, history, estimatedChars }
+  return { summary, selected, nearby, elementIndex, history, estimatedChars }
 }
