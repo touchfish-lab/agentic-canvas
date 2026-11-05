@@ -873,6 +873,21 @@ summary:focus-visible {
   font-size: 9px;
 }
 
+.composer-mode {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid #d3e2dd;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--accent);
+  font-size: 10px;
+}
+
+.composer-mode:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .composer-badge {
   padding: 2px 6px;
   border: 1px solid #d3e2dd;

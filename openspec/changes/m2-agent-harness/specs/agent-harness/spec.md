@@ -69,3 +69,23 @@ Harness 必须（MUST）在不依赖 React DOM 的情况下被驱动和断言其
 #### Scenario: 未配置模型
 - **WHEN** 只配置了 provider
 - **THEN** 标识为 `OpenAI · 默认模型`，而不是空白或 undefined
+
+### Requirement: 运行模式可切换
+
+面板必须（MUST）在配置了真实 provider 时提供 Mock / 真实 provider 的选择；切换只替换 runtime，不得（MUST NOT）清空 store、会话记录或本地文档。turn 运行中必须（MUST）禁用切换；选择必须（MUST）持久化，读到无法识别的值或存储不可用时回落 Mock 并给出一次可见提示。
+
+#### Scenario: 切换到真实 provider
+- **WHEN** 用户在面板选择真实 provider
+- **THEN** 模式标识变为 `<provider> · <model>`，选择写入本地键 `ac::agent::mode::v1`，既有消息仍在
+
+#### Scenario: 本轮正在运行
+- **WHEN** turn 尚未结束
+- **THEN** 模式选择器禁用，并提示本轮结束后可切换
+
+#### Scenario: 存档损坏
+- **WHEN** `ac::agent::mode::v1` 的值不是 `mock`/`real`
+- **THEN** 以 Mock 启动并显示「本地模式设置无法识别,已回到 Mock 模式」
+
+#### Scenario: 选了 real 但环境没配置 provider
+- **WHEN** 本地存的是 `real` 而 `VITE_AGENT_PROVIDER` 未配置
+- **THEN** 实际使用 Mock，模式标识为 `Mock 模式`

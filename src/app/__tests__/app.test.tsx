@@ -1,10 +1,14 @@
 import { StrictMode } from 'react'
-import { describe, expect, it, afterEach, beforeEach } from 'vitest'
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
 import { LocalStorageNamespaceAdapter } from '../../shared/persistence'
+import { AGENT_MODE_KEY } from '../modePreference'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 beforeEach(() => {
   window.localStorage.clear()
 })
@@ -29,6 +33,23 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
 
     expect(screen.getByText('画成一张图')).toBeTruthy()
     expect(document.querySelector('[data-component="canvas-view"]')).toBeNull()
+  })
+
+  it('配置真实 provider 后可切换模式并持久化选择', async () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
+    vi.stubEnv('VITE_AGENT_MODEL', 'gpt-4o-mini')
+    render(<App />)
+    enterWorkspace()
+
+    const select = screen.getByRole('combobox', { name: 'Agent 模式' })
+    expect((select as HTMLSelectElement).value).toBe('mock')
+
+    fireEvent.change(select, { target: { value: 'real' } })
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/OpenAI · gpt-4o-mini/).length).toBeGreaterThan(0)
+    })
+    expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
   })
 
   it('空画布启动: 工具栏与画布渲染, 无恢复提示', () => {

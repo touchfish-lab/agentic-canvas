@@ -76,6 +76,10 @@ export interface AgentPanelProps {
   readonly canvasId?: string
   /** Mock / OpenAI / Anthropic 等运行模式标签 */
   readonly modeLabel?: string
+  /** 可切换的运行模式;只有一项时不渲染选择器(避免 Mock-only 环境出现空交互) */
+  readonly modeOptions?: readonly { readonly value: string; readonly label: string }[]
+  readonly activeMode?: string
+  readonly onModeChange?: (value: string) => void
 }
 
 export function AgentPanel({
@@ -88,6 +92,9 @@ export function AgentPanel({
   onExternalPromptConsumed,
   canvasId = DEFAULT_CANVAS_ID,
   modeLabel = 'Mock 模式',
+  modeOptions,
+  activeMode,
+  onModeChange,
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
   const { entries, records, episodes, busy, send, retry, stop, canRetry, diagnostics } =
@@ -240,6 +247,22 @@ export function AgentPanel({
             </span>
           </div>
           <span className="composer-badge">M1</span>
+          {modeOptions !== undefined && modeOptions.length > 1 && (
+            <select
+              className="composer-mode"
+              aria-label="Agent 模式"
+              value={activeMode ?? modeOptions[0]?.value}
+              disabled={busy}
+              title={busy === true ? '本轮结束后可切换模式' : '切换 Mock / 真实 provider'}
+              onChange={(event) => onModeChange?.(event.target.value)}
+            >
+              {modeOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          )}
           {!isEmpty && !isFeed && (
             <button
               type="button"

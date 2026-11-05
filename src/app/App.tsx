@@ -1,7 +1,7 @@
 // src/app —— 组装层:页面布局、Store 与持久化装配。
 // M1:首页命令行 → 画布工作区(左栏 + 中央画布 + 底部 Agent dock)。
 
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createCanvasStore } from '../canvas/store'
 import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/persistence'
 import { CanvasView } from '../canvas/renderer/CanvasView'
@@ -9,6 +9,7 @@ import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import { AgentPanel } from '../agent/panel'
 import { describeMode } from './modeLabel'
+import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo } from './useCanvasUndo'
 import { createAnthropicProvider, createOpenAICompatibleProvider } from '../agent/runtime/providers'
@@ -51,13 +52,11 @@ const CANVAS_HEIGHT = 800
 /** 底部 Agent dock 预留高度,避免画布被输入区遮住 */
 const DOCK_SPACE = 250
 
-interface AppAssembly {
+interface AppShell {
   readonly store: CanvasStore
   readonly storage: LocalStorageNamespaceAdapter
   readonly restoreWarning: string | undefined
-  readonly panelDeps: ReturnType<typeof createPanelAssembly>['panelDeps']
-  readonly runtimeLabel: string
-  readonly runtimeModel: string | undefined
+  readonly runtime: ReturnType<typeof configuredRuntime>
 }
 
 function positiveNumber(value: string | undefined): number | undefined {
@@ -107,28 +106,40 @@ function configuredRuntime(): {
 }
 
 /** 创建 store 并在首次渲染前完成启动恢复(任务 5.3);面板装配复用同一 store */
-function createAppAssembly(): AppAssembly {
+function createAppShell(): AppShell {
   const storage = new LocalStorageNamespaceAdapter()
   const store = createCanvasStore()
   const { warning } = restoreCanvasFromStorage(store, storage)
-  const runtime = configuredRuntime()
-  const { panelDeps } = createPanelAssembly(store, {
-    ...(runtime.runtimeProvider === undefined ? {} : { runtimeProvider: runtime.runtimeProvider }),
-    runtimeConfig: {
-      ...(runtime.model === undefined ? {} : { model: runtime.model }),
-      ...(runtime.baseURL === undefined ? {} : { baseURL: runtime.baseURL }),
-      ...(runtime.contextWindow === undefined ? {} : { contextWindow: runtime.contextWindow }),
-      ...(runtime.outputTokens === undefined ? {} : { outputTokens: runtime.outputTokens }),
-    },
-  })
-  return {
-    store,
-    storage,
-    restoreWarning: warning,
-    panelDeps,
-    runtimeLabel: runtime.runtimeLabel,
-    runtimeModel: runtime.model,
-  }
+  return { store, storage, restoreWarning: warning, runtime: configuredRuntime() }
+}
+
+/**
+ * 按当前模式装配面板依赖(任务 5.2 / issue #39)。
+ * 切模式只替换 runtime,store 与本地存储保持同一实例,会话记录不受影响。
+ */
+function createPanelDepsFor(
+  store: CanvasStore,
+  mode: AgentMode,
+  runtime: ReturnType<typeof configuredRuntime>,
+): ReturnType<typeof createPanelAssembly>['panelDeps'] {
+  const useReal = resolveAgentMode(mode, runtime.runtimeProvider !== undefined) === 'real'
+  return createPanelAssembly(store, {
+    ...(useReal && runtime.runtimeProvider !== undefined
+      ? { runtimeProvider: runtime.runtimeProvider }
+      : {}),
+    ...(useReal
+      ? {
+          runtimeConfig: {
+            ...(runtime.model === undefined ? {} : { model: runtime.model }),
+            ...(runtime.baseURL === undefined ? {} : { baseURL: runtime.baseURL }),
+            ...(runtime.contextWindow === undefined
+              ? {}
+              : { contextWindow: runtime.contextWindow }),
+            ...(runtime.outputTokens === undefined ? {} : { outputTokens: runtime.outputTokens }),
+          },
+        }
+      : {}),
+  }).panelDeps
 }
 
 /**
@@ -168,8 +179,25 @@ function useCanvasScale(
 }
 
 export function App() {
-  const [{ store, storage, restoreWarning, panelDeps, runtimeLabel, runtimeModel }] =
-    useState(createAppAssembly)
+  const [{ store, storage, restoreWarning, runtime }] = useState(createAppShell)
+  const [modePreference, setModePreference] = useState(loadAgentMode)
+  /** 环境没配置真实 provider 时,即使存过 real 也只能用 Mock */
+  const agentMode = resolveAgentMode(modePreference.mode, runtime.runtimeProvider !== undefined)
+  const panelDeps = useMemo(
+    () => createPanelDepsFor(store, agentMode, runtime),
+    [store, agentMode, runtime],
+  )
+  const runtimeLabel = agentMode === 'real' ? runtime.runtimeLabel : 'Mock'
+  const runtimeModel = agentMode === 'real' ? runtime.model : undefined
+  const modeOptions = useMemo(
+    () => [
+      { value: 'mock', label: 'Mock(离线演示)' },
+      ...(runtime.runtimeProvider === undefined
+        ? []
+        : [{ value: 'real', label: describeMode(runtime.runtimeLabel, runtime.model) }]),
+    ],
+    [runtime],
+  )
   // 会话列表只读一次;损坏提示与文档恢复提示合并展示,两者都是「本地数据坏了」这一类信息
   const [sessionsLoad] = useState(loadCanvasSessions)
   const [sessionState, setSessionState] = useState<CanvasSessionState>(() => {
@@ -600,6 +628,11 @@ export function App() {
             </div>
 
             <div className="topbar-actions">
+              {modePreference.warning !== undefined && (
+                <span role="alert" data-testid="mode-warning" className="restore-warning">
+                  {modePreference.warning}
+                </span>
+              )}
               {restoreWarning && (
                 <span role="alert" data-testid="restore-warning" className="restore-warning">
                   本地数据已损坏, 已恢复为空画布
@@ -702,6 +735,13 @@ export function App() {
                 externalPrompt={canvasPrompt}
                 onExternalPromptConsumed={() => setCanvasPrompt(null)}
                 modeLabel={describeMode(runtimeLabel, runtimeModel)}
+                modeOptions={modeOptions}
+                activeMode={agentMode}
+                onModeChange={(next) => {
+                  const mode: AgentMode = next === 'real' ? 'real' : 'mock'
+                  setModePreference({ mode })
+                  saveAgentMode(mode)
+                }}
                 canvasSlot={
                   view === 'feed' ? (
                     <div className="result-card">
