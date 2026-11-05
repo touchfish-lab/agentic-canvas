@@ -726,7 +726,7 @@ export function App() {
                 <span>{elements.length} 个元素</span>
               </header>
               <AgentPanel
-                key={conversationKey}
+                key={`${conversationKey}-${agentMode}`}
                 canvasId={activeSession?.id}
                 deps={panelDeps}
                 initialPrompt={initialPrompt}
