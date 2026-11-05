@@ -2649,3 +2649,24 @@ summary:focus-visible {
 .error-retry-btn:hover {
   background: var(--accent-soft);
 }
+
+.clear-all-btn {
+  margin-top: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #f0d4d1;
+  border-radius: 8px;
+  background: #fff8f7;
+  color: #a34740;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+
+.clear-all-btn:hover {
+  background: #fff0ee;
+  border-color: #e7bcb8;
+}

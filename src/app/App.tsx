@@ -194,6 +194,7 @@ export function App() {
   const [conversationKey, setConversationKey] = useState(0)
   const [canvasPrompt, setCanvasPrompt] = useState<{ id: number; text: string } | null>(null)
   const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
+  const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const stageRef = useRef<HTMLDivElement>(null)
   const appRef = useRef<HTMLDivElement>(null)
   useAmbientPalette(appRef)
@@ -299,6 +300,13 @@ export function App() {
     setStarted(true)
   }
 
+  const doClearAllCanvas = () => {
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith('ac::')) window.localStorage.removeItem(key)
+    }
+    window.location.reload()
+  }
+
   const doNewCanvas = () => {
     const session = createCanvasSession(`未命名画布 ${sessions.length + 1}`)
     const currentDocument = store.getDocument()
@@ -391,6 +399,7 @@ export function App() {
         onCreateShape={handleCreateShape}
         onFocusAgent={focusAgent}
         onNewCanvas={handleNewCanvas}
+        onClearAllCanvas={() => setConfirmClearAllOpen(true)}
         onShowCanvas={showCanvas}
         onShowHistory={showHistory}
         activeView={started ? view : null}
@@ -423,6 +432,32 @@ export function App() {
               </button>
               <button type="button" className="confirm-danger" onClick={doNewCanvas}>
                 新建画布
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmClearAllOpen && (
+        <div className="confirm-backdrop" role="presentation">
+          <div
+            className="confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-clear-all-title"
+          >
+            <h2 id="confirm-clear-all-title">清空所有画布？</h2>
+            <p>所有画布、对话记录和 Agent 历史都会从本机删除，这个操作不能撤销。</p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="confirm-cancel"
+                onClick={() => setConfirmClearAllOpen(false)}
+              >
+                取消
+              </button>
+              <button type="button" className="confirm-danger" onClick={doClearAllCanvas}>
+                清空所有画布
               </button>
             </div>
           </div>

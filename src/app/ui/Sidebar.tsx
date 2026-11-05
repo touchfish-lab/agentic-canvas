@@ -66,6 +66,8 @@ export interface SidebarProps {
   readonly onFocusAgent: () => void
   /** 清空画布,开始一张新画布 */
   readonly onNewCanvas: () => void
+  /** 删除本机所有画布与 Agent session */
+  readonly onClearAllCanvas: () => void
   /** 切到完整画布编辑器 */
   readonly onShowCanvas: () => void
   /** 回到对话流并定位执行记录 */
@@ -86,6 +88,7 @@ export function Sidebar({
   onCreateShape,
   onFocusAgent,
   onNewCanvas,
+  onClearAllCanvas,
   onShowCanvas,
   onShowHistory,
   activeView,
@@ -188,6 +191,9 @@ export function Sidebar({
                 </button>
               ))}
             </div>
+            <button type="button" className="clear-all-btn" onClick={onClearAllCanvas}>
+              清空所有画布
+            </button>
           </div>
         </>
       )}
