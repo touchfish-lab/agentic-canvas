@@ -87,6 +87,23 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(second.queryByTestId('restore-warning')).toBeNull()
   })
 
+  it('创建元素后可以撤销/重做', async () => {
+    const { getByTestId, getByRole } = render(<App />)
+    enterWorkspace()
+    fireEvent.click(getByTestId('toolbar-create-text'))
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+
+    const undo = getByRole('button', { name: '撤销' })
+    await waitFor(() => expect((undo as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(undo)
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
+
+    const redo = getByRole('button', { name: '重做' })
+    await waitFor(() => expect((redo as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(redo)
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+  })
+
   it('关闭当前画布后回到首页,并删除该画布会话', async () => {
     const { getByTestId } = render(<App />)
     enterWorkspace()

@@ -216,6 +216,58 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     expect(shapeLabel?.style.overflow).toBe('hidden')
   })
 
+  it('拖动元素、缩放、双击编辑与 Delete 删除回调', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(createTx([shape('r-drag', 'rectangle', 10, 10)]))
+    store.setSelection(['r-drag'])
+    const onMove = vi.fn()
+    const onResize = vi.fn()
+    const onDoubleClick = vi.fn()
+    const onDelete = vi.fn()
+    const { container } = render(
+      <CanvasView
+        store={store}
+        width={600}
+        height={400}
+        onElementMove={onMove}
+        onElementResize={onResize}
+        onElementDoubleClick={onDoubleClick}
+        onDeleteSelected={onDelete}
+      />,
+    )
+    const group = container.querySelector('[data-element-id="r-drag"]') as Element
+    fireEvent.pointerDown(group, { clientX: 10, clientY: 10, pointerId: 1 })
+    fireEvent.pointerMove(container.querySelector('svg') as Element, {
+      clientX: 60,
+      clientY: 50,
+      pointerId: 1,
+    })
+    fireEvent.pointerUp(container.querySelector('svg') as Element, { pointerId: 1 })
+    expect(onMove).toHaveBeenCalledWith('r-drag', { x: 60, y: 50 })
+
+    const handle = container.querySelector(
+      '[data-role="resize-handle"][data-corner="se"]',
+    ) as Element
+    fireEvent.pointerDown(handle, { clientX: 110, clientY: 70, pointerId: 2 })
+    fireEvent.pointerMove(container.querySelector('svg') as Element, {
+      clientX: 160,
+      clientY: 100,
+      pointerId: 2,
+    })
+    fireEvent.pointerUp(container.querySelector('svg') as Element, { pointerId: 2 })
+    expect(onResize).toHaveBeenCalledWith(
+      'r-drag',
+      expect.objectContaining({ size: { width: 150, height: 90 } }),
+    )
+
+    const currentGroup = container.querySelector('[data-element-id="r-drag"]') as Element
+    fireEvent.doubleClick(currentGroup)
+    expect(onDoubleClick).toHaveBeenCalledWith('r-drag')
+
+    fireEvent.keyDown(window, { key: 'Delete' })
+    expect(onDelete).toHaveBeenCalledWith(['r-drag'])
+  })
+
   it('点击元素触发 onElementSelect, 点击空白返回 null', () => {
     const store = createCanvasStore()
     store.applyTransaction(createTx([shape('r-select', 'rectangle', 10, 10)]))

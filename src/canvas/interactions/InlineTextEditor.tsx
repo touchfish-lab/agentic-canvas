@@ -11,13 +11,26 @@ import type { Point } from '../../shared/element'
 export interface InlineTextEditorProps {
   /** 编辑器出现的画布逻辑坐标 */
   readonly point: Point
+  /** 编辑已有元素时的初始文本 */
+  readonly initialValue?: string
+  /** 编辑已有元素时的宽度 */
+  readonly width?: number
+  /** 编辑已有元素时的高度 */
+  readonly height?: number
   /** 提交非空文本 */
   readonly onCommit: (text: string) => void
   /** 取消编辑 */
   readonly onCancel: () => void
 }
 
-export function InlineTextEditor({ point, onCommit, onCancel }: InlineTextEditorProps) {
+export function InlineTextEditor({
+  point,
+  initialValue = '',
+  width = 200,
+  height,
+  onCommit,
+  onCancel,
+}: InlineTextEditorProps) {
   // 已结束标记: Enter 提交后组件卸载会触发 blur, 防止重复回调
   const finished = useRef(false)
 
@@ -50,7 +63,7 @@ export function InlineTextEditor({ point, onCommit, onCancel }: InlineTextEditor
     <input
       data-testid="inline-text-editor"
       autoFocus
-      defaultValue=""
+      defaultValue={initialValue}
       placeholder="输入文本, Enter 确认"
       onKeyDown={handleKeyDown}
       onBlur={(event) => finish(event.currentTarget.value)}
@@ -58,7 +71,8 @@ export function InlineTextEditor({ point, onCommit, onCancel }: InlineTextEditor
         position: 'absolute',
         left: point.x,
         top: point.y,
-        width: 200,
+        width,
+        height,
         padding: '4px 8px',
         fontSize: 14,
         border: '2px solid #2563eb',

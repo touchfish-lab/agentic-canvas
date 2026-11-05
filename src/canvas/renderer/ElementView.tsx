@@ -12,7 +12,7 @@
  *    connector 自身的 position/size 投影不参与端点计算
  */
 
-import type { ReactNode } from 'react'
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import type {
   CanvasElement,
   ConnectorElement,
@@ -268,11 +268,13 @@ export function ElementView({
   elements,
   highlighted,
   focused,
+  onPointerDown,
 }: {
   element: CanvasElement
   elements: Readonly<Record<string, CanvasElement>>
   highlighted: boolean
   focused: boolean
+  onPointerDown?: (event: ReactPointerEvent<SVGGElement>) => void
 }) {
   let content: ReactNode = null
   if (element.type === 'text') {
@@ -299,6 +301,7 @@ export function ElementView({
     <g
       data-element-id={element.id}
       data-type={element.type}
+      onPointerDown={onPointerDown}
       data-highlighted={highlighted ? 'true' : undefined}
       data-focused={focused ? 'true' : undefined}
     >

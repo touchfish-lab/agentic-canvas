@@ -11,8 +11,15 @@
  *    元素内部的双击不冒泡为画布创建(就地编辑属 M2)
  */
 
-import { useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
-import type { Point } from '../../shared/element'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
+import type { CanvasElement, Point, Size } from '../../shared/element'
 import type { CanvasStore } from '../../shared/store'
 import { CANVAS_BACKGROUND } from './theme'
 import { useCanvasSnapshot } from './useCanvasSnapshot'
@@ -32,6 +39,14 @@ export interface CanvasViewProps {
   readonly onCanvasDoubleClick?: (point: Point) => void
   /** 点击元素/空白处的选择回调;null 表示清空选择 */
   readonly onElementSelect?: (id: string | null) => void
+  /** 拖动元素后提交新的位置 */
+  readonly onElementMove?: (id: string, position: Point) => void
+  /** 拖拽手柄后提交新的几何 */
+  readonly onElementResize?: (id: string, geometry: { position: Point; size: Size }) => void
+  /** 双击已有元素,用于就地编辑文字 */
+  readonly onElementDoubleClick?: (id: string) => void
+  /** Delete/Backspace 删除当前选择 */
+  readonly onDeleteSelected?: (ids: readonly string[]) => void
   /** 叠加层(行内文本编辑器等), 渲染在画布容器内、SVG 之上 */
   readonly children?: ReactNode
 }
@@ -42,17 +57,161 @@ export function CanvasView({
   height = CANVAS_DEFAULT_HEIGHT,
   onCanvasDoubleClick,
   onElementSelect,
+  onElementMove,
+  onElementResize,
+  onElementDoubleClick,
+  onDeleteSelected,
   children,
 }: CanvasViewProps) {
   const svgRef = useRef<SVGSVGElement>(null)
   const snapshot = useCanvasSnapshot(store)
+  type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se'
+  const [drag, setDrag] = useState<{
+    readonly id: string
+    readonly mode: 'move' | 'resize'
+    readonly corner?: ResizeCorner
+    readonly start: Point
+    readonly original: CanvasElement
+    readonly preview: { readonly position: Point; readonly size: Size }
+  } | null>(null)
 
-  const elements = Object.values(snapshot.document.elements)
+  const toCanvasPoint = (
+    event: ReactPointerEvent<SVGElement>,
+    svg: SVGSVGElement | null,
+  ): Point => {
+    const rect = svg?.getBoundingClientRect()
+    const scaleX = rect && rect.width > 0 ? width / rect.width : 1
+    const scaleY = rect && rect.height > 0 ? height / rect.height : 1
+    return {
+      x: (event.clientX - (rect?.left ?? 0)) * scaleX,
+      y: (event.clientY - (rect?.top ?? 0)) * scaleY,
+    }
+  }
+
+  const beginDrag = (event: ReactPointerEvent<SVGGElement>, element: CanvasElement) => {
+    if (element.type === 'connector' || (!onElementMove && !onElementResize)) return
+    event.stopPropagation()
+    event.preventDefault()
+    onElementSelect?.(element.id)
+    const svg = event.currentTarget.ownerSVGElement
+    svg?.setPointerCapture?.(event.pointerId)
+    setDrag({
+      id: element.id,
+      mode: 'move',
+      start: toCanvasPoint(event, svg),
+      original: element,
+      preview: { position: element.position, size: element.size },
+    })
+  }
+
+  const beginResize = (
+    event: ReactPointerEvent<SVGCircleElement>,
+    element: CanvasElement,
+    corner: ResizeCorner,
+  ) => {
+    if (!onElementResize) return
+    event.stopPropagation()
+    event.preventDefault()
+    onElementSelect?.(element.id)
+    const svg = event.currentTarget.ownerSVGElement
+    svg?.setPointerCapture?.(event.pointerId)
+    setDrag({
+      id: element.id,
+      mode: 'resize',
+      corner,
+      start: toCanvasPoint(event, svg),
+      original: element,
+      preview: { position: element.position, size: element.size },
+    })
+  }
+
+  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (drag === null) return
+    const point = toCanvasPoint(event, event.currentTarget)
+    const dx = point.x - drag.start.x
+    const dy = point.y - drag.start.y
+    if (drag.mode === 'move') {
+      setDrag({
+        ...drag,
+        preview: {
+          position: { x: drag.original.position.x + dx, y: drag.original.position.y + dy },
+          size: drag.original.size,
+        },
+      })
+      return
+    }
+
+    const minSize = 24
+    const original = drag.original
+    let x = original.position.x
+    let y = original.position.y
+    let nextWidth = original.size.width
+    let nextHeight = original.size.height
+    if (drag.corner === 'nw' || drag.corner === 'sw') {
+      nextWidth = Math.max(minSize, original.size.width - dx)
+      x = original.position.x + (original.size.width - nextWidth)
+    } else {
+      nextWidth = Math.max(minSize, original.size.width + dx)
+    }
+    if (drag.corner === 'nw' || drag.corner === 'ne') {
+      nextHeight = Math.max(minSize, original.size.height - dy)
+      y = original.position.y + (original.size.height - nextHeight)
+    } else {
+      nextHeight = Math.max(minSize, original.size.height + dy)
+    }
+    setDrag({
+      ...drag,
+      preview: { position: { x, y }, size: { width: nextWidth, height: nextHeight } },
+    })
+  }
+
+  const finishDrag = () => {
+    if (drag === null) return
+    const changed =
+      drag.preview.position.x !== drag.original.position.x ||
+      drag.preview.position.y !== drag.original.position.y ||
+      drag.preview.size.width !== drag.original.size.width ||
+      drag.preview.size.height !== drag.original.size.height
+    if (changed) {
+      if (drag.mode === 'move') {
+        onElementMove?.(drag.id, drag.preview.position)
+      } else {
+        onElementResize?.(drag.id, drag.preview)
+      }
+    }
+    setDrag(null)
+  }
+
+  useEffect(() => {
+    if (onDeleteSelected === undefined) return
+    // 即使焦点不在画布容器,也支持 Delete 删除当前选择;输入框焦点时不拦截
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return
+      const target = event.target
+      if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]'))
+        return
+      if (snapshot.selectedIds.length === 0) return
+      event.preventDefault()
+      onDeleteSelected(snapshot.selectedIds)
+    }
+    window.addEventListener('keydown', onWindowKeyDown)
+    return () => window.removeEventListener('keydown', onWindowKeyDown)
+  }, [onDeleteSelected, snapshot.selectedIds])
+
+  const displayMap: Record<string, CanvasElement> = { ...snapshot.document.elements }
+  if (drag !== null) {
+    const current = displayMap[drag.id]
+    if (current !== undefined) {
+      displayMap[drag.id] = { ...current, ...drag.preview } as CanvasElement
+    }
+  }
+  const elements = Object.values(displayMap)
   const connectors = elements.filter((element) => element.type === 'connector')
   const nodes = elements.filter((element) => element.type !== 'connector')
-  const elementMap = snapshot.document.elements
+  const elementMap = displayMap
   const highlightedSet = new Set(snapshot.highlightedIds)
   const focusedId = snapshot.focusedId
+  const selectedSet = new Set(snapshot.selectedIds)
 
   const handleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
     if (!onElementSelect) return
@@ -62,13 +221,14 @@ export function CanvasView({
   }
 
   const handleDoubleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
-    if (!onCanvasDoubleClick) {
-      return
-    }
     const target = event.target as Element
-    if (target.closest('[data-element-id]')) {
+    const group = target.closest('[data-element-id]')
+    if (group !== null) {
+      const id = group.getAttribute('data-element-id')
+      if (id !== null) onElementDoubleClick?.(id)
       return
     }
+    if (!onCanvasDoubleClick) return
     const rect = svgRef.current?.getBoundingClientRect()
     // jsdom 等无布局环境下 getBoundingClientRect 为零尺寸, 按 1:1 换算
     const scaleX = rect && rect.width > 0 ? width / rect.width : 1
@@ -99,6 +259,9 @@ export function CanvasView({
         viewBox={`0 0 ${width} ${height}`}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
         style={{ display: 'block' }}
       >
         <defs>
@@ -153,6 +316,7 @@ export function CanvasView({
               elements={elementMap}
               highlighted={highlightedSet.has(element.id)}
               focused={focusedId === element.id}
+              onPointerDown={(event) => beginDrag(event, element)}
             />
           ))}
         </g>
@@ -164,8 +328,56 @@ export function CanvasView({
               elements={elementMap}
               highlighted={highlightedSet.has(element.id)}
               focused={focusedId === element.id}
+              onPointerDown={(event) => beginDrag(event, element)}
             />
           ))}
+        </g>
+        <g data-layer="selection">
+          {[...selectedSet].map((id) => {
+            const element = elementMap[id]
+            if (element === undefined || element.type === 'connector') return null
+            const { x, y } = element.position
+            const { width: w, height: h } = element.size
+            return (
+              <g key={id} data-role="selection-overlay">
+                <rect
+                  x={x}
+                  y={y}
+                  width={w}
+                  height={h}
+                  fill="none"
+                  stroke="#2563eb"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                  pointerEvents="none"
+                />
+                {onElementResize !== undefined &&
+                  (
+                    [
+                      ['nw', x, y],
+                      ['ne', x + w, y],
+                      ['sw', x, y + h],
+                      ['se', x + w, y + h],
+                    ] as const
+                  ).map(([corner, cx, cy]) => (
+                    <circle
+                      key={corner}
+                      data-role="resize-handle"
+                      data-corner={corner}
+                      cx={cx}
+                      cy={cy}
+                      r={5}
+                      fill="#ffffff"
+                      stroke="#2563eb"
+                      strokeWidth={1.5}
+                      style={{ cursor: 'nwse-resize' }}
+                      onPointerDown={(event) => beginResize(event, element, corner)}
+                      onClick={(event) => event.stopPropagation()}
+                    />
+                  ))}
+              </g>
+            )
+          })}
         </g>
       </svg>
       {children}

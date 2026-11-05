@@ -9,11 +9,14 @@ import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import { AgentPanel } from '../agent/panel'
 import { createAppAssembly as createPanelAssembly } from './assembly'
+import { useCanvasUndo } from './useCanvasUndo'
 import { createAnthropicProvider, createOpenAICompatibleProvider } from '../agent/runtime/providers'
 import {
   buildShapeElement,
   buildTextElement,
   buildUserCreateTransaction,
+  buildUserDeleteTransaction,
+  buildUserUpdateTransaction,
 } from '../canvas/interactions/userTransactions'
 import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
@@ -173,6 +176,9 @@ export function App() {
   const activeIdRef = useRef(activeId)
   const activeSession = sessions.find((session) => session.id === activeId) ?? sessions[0]
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
+  const [editorTargetId, setEditorTargetId] = useState<string | null>(null)
+  const [editorInitialText, setEditorInitialText] = useState('')
+  const [editorSize, setEditorSize] = useState<{ width: number; height: number } | undefined>()
   /**
    * 首页命令行 → 工作区的切换;有恢复内容或存在恢复提示时直接进入工作区。
    * 提示只渲染在 workspace topbar,停留在首页会静默丢失(issue #33)。
@@ -215,6 +221,7 @@ export function App() {
   }, [activeId])
 
   const snapshot = useCanvasSnapshot(store)
+  const { undo, redo, canUndo, canRedo } = useCanvasUndo(store)
 
   // 会话列表持久化
   useEffect(() => {
@@ -266,6 +273,17 @@ export function App() {
     store.applyTransaction(buildUserCreateTransaction(elements))
   }
 
+  const commitUpdate = (elementId: string, patch: Record<string, unknown>) => {
+    store.applyTransaction(buildUserUpdateTransaction([{ elementId, patch }]))
+  }
+
+  const handleDeleteSelected = (ids: readonly string[]) => {
+    if (ids.length === 0) return
+    store.applyTransaction(buildUserDeleteTransaction(ids))
+    store.setSelection([])
+    store.clearTransientStates()
+  }
+
   const handleCreateText = () => {
     setStarted(true)
     setView('canvas')
@@ -285,7 +303,15 @@ export function App() {
 
   const handleEditorCommit = (text: string) => {
     const point = editorPoint
+    const targetId = editorTargetId
     setEditorPoint(null)
+    setEditorTargetId(null)
+    setEditorInitialText('')
+    setEditorSize(undefined)
+    if (targetId !== null) {
+      commitUpdate(targetId, { text })
+      return
+    }
     if (point) {
       commitCreate([buildTextElement(point, text)])
     }
@@ -293,6 +319,9 @@ export function App() {
 
   const handleEditorCancel = () => {
     setEditorPoint(null)
+    setEditorTargetId(null)
+    setEditorInitialText('')
+    setEditorSize(undefined)
   }
 
   /** 首页命令行或侧栏入口进入画布;prompt 会由 AgentPanel 挂载后自动执行 */
@@ -593,10 +622,24 @@ export function App() {
                 {runtimeLabel}
               </span>
               <div className="icon-group">
-                <button type="button" className="icon-btn" disabled title="撤销（M2）">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={!canUndo}
+                  title="撤销 (Ctrl/Cmd+Z)"
+                  aria-label="撤销"
+                  onClick={undo}
+                >
                   <UndoIcon size={17} />
                 </button>
-                <button type="button" className="icon-btn" disabled title="重做（M2）">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={!canRedo}
+                  title="重做 (Ctrl/Cmd+Shift+Z)"
+                  aria-label="重做"
+                  onClick={redo}
+                >
                   <RedoIcon size={17} />
                 </button>
               </div>
@@ -695,10 +738,31 @@ export function App() {
                         store.setHighlight(id === null ? [] : [id])
                         store.setFocus(id)
                       }}
+                      onElementMove={(id, position) => commitUpdate(id, { position })}
+                      onElementResize={(id, geometry) =>
+                        commitUpdate(id, {
+                          position: geometry.position,
+                          size: geometry.size,
+                        })
+                      }
+                      onElementDoubleClick={(id) => {
+                        const element = store.getDocument().elements[id]
+                        if (element === undefined || element.type === 'connector') return
+                        setEditorPoint(element.position)
+                        setEditorTargetId(id)
+                        setEditorInitialText(element.text)
+                        setEditorSize(element.size)
+                      }}
+                      onDeleteSelected={handleDeleteSelected}
                     >
                       {editorPoint && (
                         <InlineTextEditor
+                          key={`${editorTargetId ?? 'new'}-${editorPoint.x}-${editorPoint.y}`}
                           point={editorPoint}
+                          initialValue={editorInitialText}
+                          {...(editorSize === undefined
+                            ? {}
+                            : { width: editorSize.width, height: editorSize.height })}
                           onCommit={handleEditorCommit}
                           onCancel={handleEditorCancel}
                         />
