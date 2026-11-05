@@ -57,3 +57,15 @@ Harness 必须（MUST）在不依赖 React DOM 的情况下被驱动和断言其
 #### Scenario: 纯 TypeScript 测试
 - **WHEN** 测试注入 Mock Runtime 与 executeTool stub
 - **THEN** 可以断言事件顺序、工具调用参数和 resume 次数
+
+### Requirement: 模式标识反映真实模型
+
+面板必须（MUST）显示当前 provider 与模型：Mock 显示“Mock 模式”，真实 provider 显示 `<provider> · <model>`，未配置模型时显示“默认模型”；标识不得（MUST NOT）暴露 baseURL、key 或任何凭据。
+
+#### Scenario: 配置真实 provider
+- **WHEN** `VITE_AGENT_PROVIDER=openai-compatible`、`VITE_AGENT_MODEL=gpt-4o-mini`
+- **THEN** 面板模式标识为 `OpenAI · gpt-4o-mini`
+
+#### Scenario: 未配置模型
+- **WHEN** 只配置了 provider
+- **THEN** 标识为 `OpenAI · 默认模型`，而不是空白或 undefined

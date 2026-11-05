@@ -8,6 +8,7 @@ import { CanvasView } from '../canvas/renderer/CanvasView'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import { AgentPanel } from '../agent/panel'
+import { describeMode } from './modeLabel'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo } from './useCanvasUndo'
 import { createAnthropicProvider, createOpenAICompatibleProvider } from '../agent/runtime/providers'
@@ -56,6 +57,7 @@ interface AppAssembly {
   readonly restoreWarning: string | undefined
   readonly panelDeps: ReturnType<typeof createPanelAssembly>['panelDeps']
   readonly runtimeLabel: string
+  readonly runtimeModel: string | undefined
 }
 
 function positiveNumber(value: string | undefined): number | undefined {
@@ -125,6 +127,7 @@ function createAppAssembly(): AppAssembly {
     restoreWarning: warning,
     panelDeps,
     runtimeLabel: runtime.runtimeLabel,
+    runtimeModel: runtime.model,
   }
 }
 
@@ -165,7 +168,8 @@ function useCanvasScale(
 }
 
 export function App() {
-  const [{ store, storage, restoreWarning, panelDeps, runtimeLabel }] = useState(createAppAssembly)
+  const [{ store, storage, restoreWarning, panelDeps, runtimeLabel, runtimeModel }] =
+    useState(createAppAssembly)
   // 会话列表只读一次;损坏提示与文档恢复提示合并展示,两者都是「本地数据坏了」这一类信息
   const [sessionsLoad] = useState(loadCanvasSessions)
   const [sessionState, setSessionState] = useState<CanvasSessionState>(() => {
@@ -697,7 +701,7 @@ export function App() {
                 onPromptConsumed={() => setInitialPrompt(undefined)}
                 externalPrompt={canvasPrompt}
                 onExternalPromptConsumed={() => setCanvasPrompt(null)}
-                modeLabel={runtimeLabel}
+                modeLabel={describeMode(runtimeLabel, runtimeModel)}
                 canvasSlot={
                   view === 'feed' ? (
                     <div className="result-card">
