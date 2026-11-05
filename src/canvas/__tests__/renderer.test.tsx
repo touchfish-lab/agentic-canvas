@@ -71,6 +71,8 @@ function setupStore(): ReturnType<typeof createCanvasStore> {
       shape('c1', 'circle', 500, 100),
       shape('d1', 'diamond', 300, 300),
       shape('tri1', 'triangle', 500, 300),
+      shape('h1', 'hexagon', 700, 100),
+      shape('s1', 'star', 700, 300),
       connector('conn1', 'r1', 'c1'),
     ]),
   )
@@ -78,12 +80,12 @@ function setupStore(): ReturnType<typeof createCanvasStore> {
 }
 
 describe('SVG 渲染三类元素(任务 6.1)', () => {
-  it('文本、四种图形与连线全部出现在 DOM 中', () => {
+  it('文本、六种图形与连线全部出现在 DOM 中', () => {
     const store = setupStore()
     const { container } = render(<CanvasView store={store} />)
 
     const groups = container.querySelectorAll('[data-element-id]')
-    expect(groups).toHaveLength(6)
+    expect(groups).toHaveLength(8)
 
     // 文本经 foreignObject 容器渲染
     const textDiv = container.querySelector('[data-element-id="t1"] foreignObject div')
@@ -94,6 +96,8 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     expect(container.querySelector('[data-element-id="c1"] ellipse')).not.toBeNull()
     expect(container.querySelectorAll('[data-element-id="d1"] polygon')).toHaveLength(1)
     expect(container.querySelectorAll('[data-element-id="tri1"] polygon')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-element-id="h1"] polygon')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-element-id="s1"] polygon')).toHaveLength(1)
 
     // 图形标签
     expect(

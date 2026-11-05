@@ -18,7 +18,14 @@ import type { CanvasElement } from '../shared/element'
 import { isConnectorElement } from '../shared/element'
 import { StoreInvariantError } from './errors'
 
-const SHAPE_KINDS: ReadonlySet<string> = new Set(['rectangle', 'circle', 'diamond', 'triangle'])
+const SHAPE_KINDS: ReadonlySet<string> = new Set([
+  'rectangle',
+  'circle',
+  'diamond',
+  'triangle',
+  'hexagon',
+  'star',
+])
 const ANCHOR_POSITIONS: ReadonlySet<string> = new Set([
   'top',
   'right',

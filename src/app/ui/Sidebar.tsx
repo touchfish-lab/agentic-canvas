@@ -10,8 +10,10 @@ import {
   DiamondIcon,
   FolderIcon,
   GridIcon,
+  HexagonIcon,
   HistoryIcon,
   PlusIcon,
+  StarIcon,
   SettingsIcon,
   SparklesIcon,
   SquareIcon,
@@ -56,6 +58,20 @@ const TOOL_ITEMS: readonly ToolItem[] = [
     testId: 'toolbar-create-triangle',
     icon: TriangleIcon,
     kind: 'triangle',
+  },
+  {
+    id: 'hexagon',
+    label: '六边形',
+    testId: 'toolbar-create-hexagon',
+    icon: HexagonIcon,
+    kind: 'hexagon',
+  },
+  {
+    id: 'star',
+    label: '星形',
+    testId: 'toolbar-create-star',
+    icon: StarIcon,
+    kind: 'star',
   },
 ]
 

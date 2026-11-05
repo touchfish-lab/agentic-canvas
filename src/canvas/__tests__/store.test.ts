@@ -782,7 +782,7 @@ describe('审查整改 5.2: 元素级字段完整性不变量', () => {
     // shapeKind 非法: 操作层不校验, 由提交层不变量拦截 (StoreInvariantError, 审查整改 5.2)
     expect(() =>
       store.applyTransaction(
-        baseTx({ ...validShape, shapeKind: 'hexagon' as ShapeElement['shapeKind'] }),
+        baseTx({ ...validShape, shapeKind: 'octagon' as ShapeElement['shapeKind'] }),
       ),
     ).toThrow(StoreInvariantError)
     expect(store.getDocument().elements).toEqual({})

@@ -22,14 +22,13 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelector('[data-component="canvas-view"]')).toBeNull()
   })
 
-  it('首页 Agent 入口打开对话流界面, 不创建新画布', () => {
+  it('首页 Agent 入口聚焦创作输入, 不进入空白画布', () => {
     render(<App />)
 
     fireEvent.click(document.querySelectorAll('.nav-item')[1] as HTMLElement)
 
-    expect(screen.getByText('Today')).toBeTruthy()
+    expect(screen.getByText('画成一张图')).toBeTruthy()
     expect(document.querySelector('[data-component="canvas-view"]')).toBeNull()
-    expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(false)
   })
 
   it('空画布启动: 工具栏与画布渲染, 无恢复提示', () => {
@@ -118,7 +117,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
   })
 
-  it('新建画布清空画布并进入空白编辑器', async () => {
+  it('新建画布回到首页, 不直接进入空白画布', async () => {
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()
     fireEvent.click(getByTestId('toolbar-create-text'))
@@ -129,7 +128,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     const dialog = await screen.findByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
 
-    expect(await screen.findByText('元素 0')).toBeTruthy()
+    expect(screen.getByText('画成一张图')).toBeTruthy()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
   })
 
@@ -141,6 +140,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
+    enterWorkspace()
     expect(getByText('元素 0')).toBeTruthy()
 
     fireEvent.click(getByTestId('toolbar-create-rectangle'))

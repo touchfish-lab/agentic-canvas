@@ -31,7 +31,9 @@ describe('工具栏(任务 6.3)', () => {
     fireEvent.click(getByTestId('toolbar-create-circle'))
     fireEvent.click(getByTestId('toolbar-create-diamond'))
     fireEvent.click(getByTestId('toolbar-create-triangle'))
-    expect(shapeCalls).toEqual(['rectangle', 'circle', 'diamond', 'triangle'])
+    fireEvent.click(getByTestId('toolbar-create-hexagon'))
+    fireEvent.click(getByTestId('toolbar-create-star'))
+    expect(shapeCalls).toEqual(['rectangle', 'circle', 'diamond', 'triangle', 'hexagon', 'star'])
   })
 })
 

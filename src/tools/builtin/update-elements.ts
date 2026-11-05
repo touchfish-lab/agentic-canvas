@@ -16,7 +16,14 @@ import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
 import { isPlainObject } from './create-elements'
 
-const SHAPE_KINDS: readonly ShapeKind[] = ['rectangle', 'circle', 'diamond', 'triangle']
+const SHAPE_KINDS: readonly ShapeKind[] = [
+  'rectangle',
+  'circle',
+  'diamond',
+  'triangle',
+  'hexagon',
+  'star',
+]
 
 interface UpdateDraft {
   readonly element: CanvasElement
@@ -60,7 +67,7 @@ export const updateElementsTool: ToolDefinition = {
             text: { type: 'string', description: '新的展示文本(text/shape)' },
             shapeKind: {
               type: 'string',
-              enum: ['rectangle', 'circle', 'diamond', 'triangle'],
+              enum: ['rectangle', 'circle', 'diamond', 'triangle', 'hexagon', 'star'],
               description: '新的图形种类(仅 shape)',
             },
             style: {
@@ -172,7 +179,7 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
       ) {
         return invalid(call, {
           path: `${base}/shapeKind`,
-          message: 'shapeKind 必须是 rectangle/circle/diamond/triangle 之一',
+          message: 'shapeKind 必须是 rectangle/circle/diamond/triangle/hexagon/star 之一',
         })
       }
       patch.shapeKind = raw.shapeKind

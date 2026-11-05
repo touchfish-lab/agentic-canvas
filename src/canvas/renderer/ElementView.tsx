@@ -111,6 +111,8 @@ const SHAPE_THEME: Record<
   circle: { fill: '#f0fdf4', stroke: '#8ac59d' },
   diamond: { fill: '#fff7ed', stroke: '#e4b27b' },
   triangle: { fill: '#fdf2f8', stroke: '#d8a0c0' },
+  hexagon: { fill: '#f5f3ff', stroke: '#b8a5e3' },
+  star: { fill: '#fffbea', stroke: '#dfbf70' },
 }
 
 /** 文本元素: foreignObject 承载自动换行的 HTML 文本容器 */
@@ -194,6 +196,39 @@ function ShapeElementView({ element }: { element: ShapeElement }) {
         />
       )
       break
+    case 'hexagon':
+      shapeNode = (
+        <polygon
+          points={[
+            [x + width * 0.25, y],
+            [x + width * 0.75, y],
+            [x + width, cy],
+            [x + width * 0.75, y + height],
+            [x + width * 0.25, y + height],
+            [x, cy],
+          ]
+            .map(([px, py]) => `${px},${py}`)
+            .join(' ')}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+        />
+      )
+      break
+    case 'star': {
+      const outer = Math.min(width, height) / 2
+      const inner = outer * 0.45
+      const points: string[] = []
+      for (let index = 0; index < 10; index += 1) {
+        const angle = -Math.PI / 2 + (index * Math.PI) / 5
+        const radius = index % 2 === 0 ? outer : inner
+        points.push(`${cx + Math.cos(angle) * radius},${cy + Math.sin(angle) * radius}`)
+      }
+      shapeNode = (
+        <polygon points={points.join(' ')} fill={fill} stroke={stroke} strokeWidth={strokeWidth} />
+      )
+      break
+    }
   }
 
   return (

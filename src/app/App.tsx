@@ -397,8 +397,8 @@ export function App() {
     setCanvasPrompt(null)
     setEditorPoint(null)
     setConfirmNewCanvasOpen(false)
-    setView('canvas')
-    setStarted(true)
+    setView('feed')
+    setStarted(false)
   }
 
   /** 用应用内确认框代替原生 confirm,避免 WebView/iframe 里 confirm 被拦截后无响应 */
@@ -452,9 +452,16 @@ export function App() {
     }, 0)
   }
 
-  /** 点击 Agent:进入独立的对话流界面(不是新建画布),并聚焦输入 */
+  /** 点击 Agent:首页时聚焦首页创作输入;工作区才进入对话流 */
   const focusAgent = () => {
-    setStarted(true)
+    if (!started) {
+      window.setTimeout(() => {
+        document
+          .querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')
+          ?.focus()
+      }, 0)
+      return
+    }
     setView('feed')
     window.setTimeout(() => {
       document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')?.focus()
