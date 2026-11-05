@@ -67,4 +67,51 @@ describe('update_elements / delete_elements', () => {
     expect(deleted.ok).toBe(true)
     expect(ctx.store.getDocument().elements[id]).toBeUndefined()
   })
+
+  it('dryRun 删除节点时把级联连线一并列入计划', async () => {
+    const { registry, ctx } = setup()
+    const created = await registry.execute(
+      {
+        callId: 'create-chain',
+        toolName: 'create_elements',
+        input: {
+          elements: [
+            {
+              kind: 'shape',
+              tempId: 'tmp-a',
+              text: 'A',
+              position: { x: 0, y: 0 },
+              size: { width: 100, height: 40 },
+            },
+            {
+              kind: 'shape',
+              tempId: 'tmp-b',
+              text: 'B',
+              position: { x: 200, y: 0 },
+              size: { width: 100, height: 40 },
+            },
+            { kind: 'connector', tempId: 'tmp-c', fromTempId: 'tmp-a', toTempId: 'tmp-b' },
+          ],
+        },
+      },
+      ctx,
+    )
+    expect(created.ok).toBe(true)
+    if (!created.ok) throw new Error(created.message)
+    const [fromId, , connectorId] = created.affectedIds
+    if (fromId === undefined || connectorId === undefined) throw new Error('missing ids')
+
+    const dry = await registry.dryRun(
+      { callId: 'dry-delete', toolName: 'delete_elements', input: { elementIds: [fromId] } },
+      ctx,
+    )
+
+    expect(dry.kind).toBe('plan')
+    if (dry.kind !== 'plan') throw new Error('expected plan')
+    expect(dry.plan.deletes.map((item) => item.id)).toEqual(
+      expect.arrayContaining([fromId, connectorId]),
+    )
+    // dry-run 不能真的改动画布
+    expect(ctx.store.getDocument().elements[fromId]).toBeDefined()
+  })
 })

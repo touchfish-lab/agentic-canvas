@@ -256,6 +256,34 @@ describe('AgentHarness', () => {
     expect(events.some((event) => event.kind === 'turn-failed')).toBe(false)
   })
 
+  it('tool-started 被取消后不再执行工具,并补齐失败结果', async () => {
+    const runtime = createRuntime([{ kind: 'call', call }])
+    const execute = vi.fn(async (toolCall: ToolCall) => success(toolCall))
+    const harness: AgentHarness = new AgentHarness({
+      runtime,
+      executeTool: execute,
+      // 模拟「工具刚开始、还没执行」时用户点了停止/切了画布
+      plugins: [
+        {
+          name: 'stop-on-tool-started',
+          onEvent: (event) => {
+            if (event.kind === 'tool-started') harness?.stop()
+          },
+        },
+      ],
+    })
+
+    const events = await collect(harness.send('建个东西'))
+
+    expect(execute).not.toHaveBeenCalled()
+    expect(events.some((event) => event.kind === 'turn-aborted')).toBe(true)
+    const finished = events.find((event) => event.kind === 'tool-finished')
+    expect(finished).toBeDefined()
+    expect(finished?.kind === 'tool-finished' && finished.result.ok).toBe(false)
+    // 取消后不得 resume,也就不应该再出现新的请求
+    expect(events.some((event) => event.kind === 'turn-finished')).toBe(false)
+  })
+
   it('同一实例不允许并发 turn', async () => {
     const runtime = createRuntime([{ kind: 'say', text: '慢回复' }])
     const harness = new AgentHarness({

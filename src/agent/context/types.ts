@@ -6,6 +6,9 @@ export interface ContextElement {
   readonly id: string
   readonly type: CanvasElement['type']
   readonly kind?: string
+  /** connector 的两个端点:缺了它模型只能看到一条 position/size 都是投影盒的线 */
+  readonly from?: string
+  readonly to?: string
   readonly text: string
   readonly position: { readonly x: number; readonly y: number }
   readonly size: { readonly width: number; readonly height: number }
@@ -40,7 +43,9 @@ export interface CanvasContext {
   /** 大画布元素目录:让模型能按真实 ID 修改,而不是重复创建 */
   readonly elementIndex: readonly ContextElement[]
   readonly history: readonly HistorySummary[]
-  /** 供调试/预算观测:估算的 JSON 字符数 */
+  /** 预算不足时未能进入上下文的元素数:让模型知道目录不完整 */
+  readonly omitted: number
+  /** 供调试/预算观测:渲染后 system 文本的字符数(含身份说明) */
   readonly estimatedChars: number
 }
 

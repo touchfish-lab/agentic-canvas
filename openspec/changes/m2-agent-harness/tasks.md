@@ -80,3 +80,6 @@
 - [x] 7.4 (B) 会话历史 tool 配对、payload 逐 kind 校验、写失败保留 dirty、迁移落盘后再删旧键
 - [x] 7.5 (A) 空画布覆盖层不吃指针事件、撤销保留 transactions、拖拽钳制与陈旧提交保护、IME 组合态与光标置尾
 - [ ] 7.6 (A/C) `src/shared/store.ts` 的 `reset` 可选参数需三人同意后合入
+- [x] 7.7 (B) 工具执行前复查取消、装配层画布代际守卫(切换/重置后拒绝旧 turn 的写入)、切画布收起内联编辑器、scale 下限与模型名空串处理
+- [x] 7.8 (B) 上下文预算与真实 prompt 对齐(pretty JSON + 身份开销)、目录不再重复选中元素、`omitted` 上报、connector 携带端点且不污染 bounds/距离
+- [x] 7.9 (B) 刷新后 running 记录按 turn 事件收尾、执行记录 affectedIds 兜底、dryRun 删除计入级联连线、runtime 按 identity 清理取消信号

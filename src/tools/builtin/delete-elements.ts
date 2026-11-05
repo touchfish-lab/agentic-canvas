@@ -111,6 +111,15 @@ export const deleteElementsHandler: BuiltinToolHandler = {
       id,
       type: result.types[index] ?? 'unknown',
     }))
+    // 删除节点会级联删掉挂在它上面的连线:execute 会计入 affectedIds,dryRun 也要一致
+    const deleting = new Set(result.elementIds)
+    for (const element of Object.values(ctx.store.getDocument().elements)) {
+      if (element.type !== 'connector') continue
+      if (deleting.has(element.id)) continue
+      if (!deleting.has(element.fromId) && !deleting.has(element.toId)) continue
+      deleting.add(element.id)
+      deletes.push({ id: element.id, type: 'connector' })
+    }
     return {
       kind: 'plan',
       plan: {

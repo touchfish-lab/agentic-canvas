@@ -176,6 +176,26 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelector('[data-element-id][data-type="shape"]')).not.toBeNull()
   })
 
+  it('切换画布时内联编辑器收起, 不会把旧画布的输入带到新画布', () => {
+    const { getByTestId } = render(<App />)
+    enterWorkspace()
+    fireEvent.click(getByTestId('toolbar-create-text'))
+
+    fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '新建画布' }))
+    enterWorkspace()
+
+    const background = document.querySelector('[data-role="canvas-background"]') as Element
+    fireEvent.dblClick(background, { clientX: 220, clientY: 160 })
+    expect(getByTestId('inline-text-editor')).toBeTruthy()
+
+    // 编辑器还开着时切回上一张画布:编辑器必须收起,否则提交会命中「未找到目标元素」
+    fireEvent.click(document.querySelectorAll('.recent-item')[0] as HTMLElement)
+
+    expect(screen.queryByTestId('inline-text-editor')).toBeNull()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+  })
+
   it('执行历史入口从编辑器回到对话流', () => {
     render(<App />)
     enterWorkspace()

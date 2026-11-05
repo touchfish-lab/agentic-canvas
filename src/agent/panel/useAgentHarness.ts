@@ -10,10 +10,9 @@ import { AgentHarness } from '../harness'
 import { AgentSession } from '../session/session'
 import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
-import { deriveSessionView } from './sessionView'
+import { closeRunningRecords, deriveSessionView } from './sessionView'
 import { deriveSessionDiagnostics, type SessionDiagnostics } from '../session/diagnostics'
 import type { HarnessEvent } from '../harness/types'
-import type { ToolExecutionResult } from '../../shared/tool-protocol'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
 
 const INPUT_SUMMARY_LIMIT = 120
@@ -174,21 +173,10 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
               retryable: true,
             },
           ])
+          setRecords((prev) => closeRunningRecords(prev, '本轮失败,该工具调用没有产生结果'))
           break
         case 'turn-aborted':
-          setRecords((prev) =>
-            prev.map((record) => {
-              if (record.status !== 'running') return record
-              const aborted: ToolExecutionResult = {
-                ok: false,
-                toolName: record.toolName,
-                callId: record.callId,
-                code: 'execution_failed',
-                message: '用户已停止,该工具调用的结果未完成',
-              }
-              return { ...record, status: 'failure' as const, result: aborted }
-            }),
-          )
+          setRecords((prev) => closeRunningRecords(prev, '用户已停止,该工具调用的结果未完成'))
           break
         case 'request':
           setDiagnostics((prev) => ({

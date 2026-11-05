@@ -112,6 +112,11 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     this.signal = signal
   }
 
+  /** 只清自己注入的信号:共享 runtime 实例上不能把后一轮的取消信号抹掉。 */
+  clearAbortSignal(signal: AbortSignal | undefined): void {
+    if (this.signal === signal) this.signal = undefined
+  }
+
   beginTurn(input: ConversationInput): string {
     if (this.active) throw new Error('上一轮 Agent 仍在执行')
     this.active = true

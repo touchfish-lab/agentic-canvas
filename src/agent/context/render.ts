@@ -20,7 +20,19 @@ export function renderCanvasContext(context: CanvasContext): string {
     {
       name: 'canvas-context',
       order: 20,
-      text: `<canvas_context>\n${JSON.stringify(context, null, 2)}\n</canvas_context>`,
+      text: `<canvas_context>\n${JSON.stringify(toPromptPayload(context), null, 2)}\n</canvas_context>`,
     },
   ])
+}
+
+/** 真正进 prompt 的字段:estimatedChars 只是本地观测值,不应占模型预算。 */
+export function toPromptPayload(context: CanvasContext): Omit<CanvasContext, 'estimatedChars'> {
+  return {
+    summary: context.summary,
+    selected: context.selected,
+    nearby: context.nearby,
+    elementIndex: context.elementIndex,
+    history: context.history,
+    omitted: context.omitted,
+  }
 }

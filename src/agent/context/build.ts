@@ -7,25 +7,44 @@
 
 import type { CanvasElement } from '../../shared/element'
 import type { CanvasStore, CanvasStoreSnapshot } from '../../shared/store'
+import { renderCanvasContext, toPromptPayload } from './render'
 import type { CanvasContext, CanvasSummary, ContextElement, HistorySummary } from './types'
 
 export interface BuildContextOptions {
   readonly selectedIds?: readonly string[]
   readonly nearbyLimit?: number
   readonly historyLimit?: number
-  /** 估算字符预算;默认 6000,选中元素不计入裁剪。 */
+  /** 渲染后 system 文本的字符预算(含身份说明);默认 12000,选中元素不计入裁剪。 */
   readonly maxChars?: number
 }
 
 const DEFAULT_NEARBY_LIMIT = 8
 const DEFAULT_HISTORY_LIMIT = 5
-const DEFAULT_MAX_CHARS = 6000
+const DEFAULT_MAX_CHARS = 12_000
+
+/**
+ * 身份说明与 prompt 包裹的固定开销:预算必须按「真正发给 provider 的文本」计量,
+ * 否则 estimatedChars 只是一个比实际请求小得多的数字。
+ */
+const EMPTY_CONTEXT: CanvasContext = {
+  summary: { total: 0, text: 0, shape: 0, connector: 0, bounds: null },
+  selected: [],
+  nearby: [],
+  elementIndex: [],
+  history: [],
+  omitted: 0,
+  estimatedChars: 0,
+}
+const PROMPT_OVERHEAD_CHARS =
+  renderCanvasContext(EMPTY_CONTEXT).length -
+  JSON.stringify(toPromptPayload(EMPTY_CONTEXT), null, 2).length
 
 function toContextElement(element: CanvasElement): ContextElement {
   return {
     id: element.id,
     type: element.type,
     ...(element.type === 'shape' ? { kind: element.shapeKind } : {}),
+    ...(element.type === 'connector' ? { from: element.fromId, to: element.toId } : {}),
     text: element.type === 'connector' ? '' : element.text,
     position: element.position,
     size: element.size,
@@ -37,6 +56,20 @@ function elementCenter(element: CanvasElement): { x: number; y: number } {
     x: element.position.x + element.size.width / 2,
     y: element.position.y + element.size.height / 2,
   }
+}
+
+/** connector 的 position 是包围盒投影(常见为 0,0),排序与距离要用两端元素的中心。 */
+function anchorCenter(
+  element: CanvasElement,
+  byId: ReadonlyMap<string, CanvasElement>,
+): { x: number; y: number } {
+  if (element.type !== 'connector') return elementCenter(element)
+  const from = byId.get(element.fromId)
+  const to = byId.get(element.toId)
+  if (from === undefined || to === undefined) return elementCenter(element)
+  const a = elementCenter(from)
+  const b = elementCenter(to)
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
 }
 
 function buildSummary(elements: readonly CanvasElement[]): CanvasSummary {
@@ -51,20 +84,25 @@ function buildSummary(elements: readonly CanvasElement[]): CanvasSummary {
   for (const element of elements) {
     if (element.type === 'text') text += 1
     else if (element.type === 'shape') shape += 1
-    else connector += 1
+    else {
+      // connector 的 position/size 只是包围盒投影,不参与画布范围
+      connector += 1
+      continue
+    }
     minX = Math.min(minX, element.position.x)
     minY = Math.min(minY, element.position.y)
     maxX = Math.max(maxX, element.position.x + element.size.width)
     maxY = Math.max(maxY, element.position.y + element.size.height)
   }
 
+  const placed = text + shape
+
   return {
     total: elements.length,
     text,
     shape,
     connector,
-    bounds:
-      elements.length === 0 ? null : { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
+    bounds: placed === 0 ? null : { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
   }
 }
 
@@ -104,21 +142,23 @@ function buildHistory(
 }
 
 function estimateChars(value: unknown): number {
-  return JSON.stringify(value).length
+  // 与 renderCanvasContext 一致地按 pretty JSON 计量:预算要能对上真实请求
+  return PROMPT_OVERHEAD_CHARS + JSON.stringify(value, null, 2).length
 }
-
 export function buildCanvasContext(
   store: CanvasStore,
   options: BuildContextOptions = {},
 ): CanvasContext {
   const snapshot = store.getSnapshot()
   const elements = Object.values(snapshot.document.elements)
+  const byId = new Map(elements.map((element) => [element.id, element]))
   const selectedIds = new Set(options.selectedIds ?? snapshot.selectedIds)
   const selected = elements.filter((element) => selectedIds.has(element.id)).map(toContextElement)
 
   const selectedCenters = elements
     .filter((element) => selectedIds.has(element.id))
-    .map(elementCenter)
+    .map((element) => anchorCenter(element, byId))
+  const allCenters = elements.map((element) => anchorCenter(element, byId))
   const reference =
     selectedCenters.length > 0
       ? {
@@ -126,60 +166,64 @@ export function buildCanvasContext(
           y: selectedCenters.reduce((sum, center) => sum + center.y, 0) / selectedCenters.length,
         }
       : {
-          x:
-            elements.reduce((sum, element) => sum + elementCenter(element).x, 0) /
-            Math.max(elements.length, 1),
-          y:
-            elements.reduce((sum, element) => sum + elementCenter(element).y, 0) /
-            Math.max(elements.length, 1),
+          x: allCenters.reduce((sum, center) => sum + center.x, 0) / Math.max(allCenters.length, 1),
+          y: allCenters.reduce((sum, center) => sum + center.y, 0) / Math.max(allCenters.length, 1),
         }
 
   const nearbyLimit = options.nearbyLimit ?? DEFAULT_NEARBY_LIMIT
   const nearby = elements
     .filter((element) => !selectedIds.has(element.id))
-    .sort((a, b) => {
-      const ac = elementCenter(a)
-      const bc = elementCenter(b)
-      return (
-        Math.hypot(ac.x - reference.x, ac.y - reference.y) -
-        Math.hypot(bc.x - reference.x, bc.y - reference.y)
-      )
-    })
+    .map((element) => ({ element, center: anchorCenter(element, byId) }))
+    .sort(
+      (a, b) =>
+        Math.hypot(a.center.x - reference.x, a.center.y - reference.y) -
+        Math.hypot(b.center.x - reference.x, b.center.y - reference.y),
+    )
     .slice(0, nearbyLimit)
-    .map(toContextElement)
+    .map(({ element }) => toContextElement(element))
 
   const historyLimit = options.historyLimit ?? DEFAULT_HISTORY_LIMIT
   let history = buildHistory(snapshot.transactions, historyLimit)
   const summary = buildSummary(elements)
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS
 
-  // 元素目录按 y/x 排列,选中元素优先;它让模型能看到超出 nearby 范围的元素 ID
-  const sortedForIndex = [...elements].sort((left, right) => {
-    if (left.position.y !== right.position.y) return left.position.y - right.position.y
-    return left.position.x - right.position.x
-  })
-  const indexById = new Map(sortedForIndex.map((element) => [element.id, element]))
-  const orderedIndex = [
-    ...selected
-      .map((element) => indexById.get(element.id))
-      .filter((element): element is NonNullable<typeof element> => element !== undefined),
-    ...sortedForIndex.filter((element) => !selectedIds.has(element.id)),
-  ]
-  let elementIndex = orderedIndex.map(toContextElement)
+  // 元素目录按 y/x 排列;选中元素已由 selected 完整给出,不再在目录里重复占预算
+  const sortedForIndex = [...elements]
+    .filter((element) => !selectedIds.has(element.id))
+    .sort((left, right) => {
+      if (left.position.y !== right.position.y) return left.position.y - right.position.y
+      return left.position.x - right.position.x
+    })
+  let elementIndex = sortedForIndex.map(toContextElement)
 
-  let estimatedChars = estimateChars({ summary, selected, nearby, elementIndex, history })
+  const visibleCount = (): number => {
+    const ids = new Set<string>()
+    for (const element of selected) ids.add(element.id)
+    for (const element of nearby) ids.add(element.id)
+    for (const element of elementIndex) ids.add(element.id)
+    return ids.size
+  }
+
+  const estimate = (): number =>
+    estimateChars({ summary, selected, nearby, elementIndex, history, omitted: 0 })
+  let estimatedChars = estimate()
+  // 裁剪顺序(从代价最低到最高):历史 → 元素目录尾部 → 附近元素
   while (estimatedChars > maxChars && history.length > 0) {
     history = history.slice(1)
-    estimatedChars = estimateChars({ summary, selected, nearby, elementIndex, history })
-  }
-  while (estimatedChars > maxChars && nearby.length > 0) {
-    nearby.pop()
-    estimatedChars = estimateChars({ summary, selected, nearby, elementIndex, history })
+    estimatedChars = estimate()
   }
   while (estimatedChars > maxChars && elementIndex.length > 0) {
     elementIndex = elementIndex.slice(0, -1)
-    estimatedChars = estimateChars({ summary, selected, nearby, elementIndex, history })
+    estimatedChars = estimate()
+  }
+  while (estimatedChars > maxChars && nearby.length > 0) {
+    nearby.pop()
+    estimatedChars = estimate()
   }
 
-  return { summary, selected, nearby, elementIndex, history, estimatedChars }
+  // 预算仍不够时,显式告知模型「目录不完整」,避免它以为没列出的元素就不存在
+  const omitted = elements.length - visibleCount()
+  estimatedChars = estimateChars({ summary, selected, nearby, elementIndex, history, omitted })
+
+  return { summary, selected, nearby, elementIndex, history, omitted, estimatedChars }
 }

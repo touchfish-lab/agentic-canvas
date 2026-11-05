@@ -95,12 +95,12 @@ function RecordCard({
 
       {success !== null && (
         <div className="exec-summary">
-          <span>{success.summary ?? `影响 ${success.affectedIds.length} 个元素`}</span>
+          <span>{success.summary ?? `影响 ${success.affectedIds?.length ?? 0} 个元素`}</span>
         </div>
       )}
-      {success !== null && success.affectedIds.length > 0 && (
+      {success !== null && (success.affectedIds?.length ?? 0) > 0 && (
         <div className="exec-refs" aria-label="受影响元素">
-          {success.affectedIds.map((id) => (
+          {(success.affectedIds ?? []).map((id) => (
             <button
               key={id}
               type="button"

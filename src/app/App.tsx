@@ -73,7 +73,9 @@ function configuredRuntime(): {
   outputTokens?: number
 } {
   const providerId = import.meta.env.VITE_AGENT_PROVIDER
-  const model = import.meta.env.VITE_AGENT_MODEL
+  const rawModel = import.meta.env.VITE_AGENT_MODEL
+  // 空串/纯空格视同未配置,避免把 model: '' 传给 provider 导致每轮请求失败
+  const model = rawModel === undefined || rawModel.trim() === '' ? undefined : rawModel.trim()
   const configuredBaseURL = import.meta.env.VITE_AGENT_BASE_URL
   const contextWindow = positiveNumber(import.meta.env.VITE_AGENT_CONTEXT_WINDOW)
   const outputTokens = positiveNumber(import.meta.env.VITE_AGENT_OUTPUT_TOKENS)
@@ -147,7 +149,7 @@ function useCanvasScale(
       if (rect.width <= 0 || rect.height <= 0) return
       const availableWidth = rect.width - 72
       const availableHeight = rect.height - DOCK_SPACE
-      setScale(Math.min(availableWidth / width, availableHeight / height, 1))
+      setScale(Math.max(0.1, Math.min(availableWidth / width, availableHeight / height, 1)))
     }
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
@@ -347,15 +349,18 @@ export function App() {
   const doCloseCanvas = () => {
     const closing = activeSession
     if (closing === undefined) return
-    try {
-      window.localStorage.removeItem(`ac::agent::session::v1::${closing.id}`)
-    } catch {
-      // 本地存储不可用时仍需关闭当前画布
-    }
+    // 删除键要等面板卸载后的 flush 跑完,否则卸载时的 flush 会把会话又写回来
+    window.setTimeout(() => {
+      try {
+        window.localStorage.removeItem(`ac::agent::session::v1::${closing.id}`)
+      } catch {
+        // 本地存储不可用时仍需关闭当前画布
+      }
+    }, 0)
     const remaining = sessions.filter((session) => session.id !== closing.id)
     setConfirmCloseCanvasOpen(false)
     setCanvasPrompt(null)
-    setEditorPoint(null)
+    handleEditorCancel()
     setConversationKey((key) => key + 1)
     if (remaining.length === 0) {
       const session = createCanvasSession('未命名画布')
@@ -395,7 +400,7 @@ export function App() {
     setConversationKey((key) => key + 1)
     setInitialPrompt(undefined)
     setCanvasPrompt(null)
-    setEditorPoint(null)
+    handleEditorCancel()
     setConfirmNewCanvasOpen(false)
     setView('feed')
     setStarted(false)
@@ -422,6 +427,8 @@ export function App() {
     if (!target) return
     setConversationKey((key) => key + 1)
     setCanvasPrompt(null)
+    // 切换画布时内联编辑器必须收起:它挂在旧文档的元素上,提交会命中「未找到目标元素」
+    handleEditorCancel()
     const currentDocument = store.getDocument()
     activeIdRef.current = id
     setSessionState((prev) => ({

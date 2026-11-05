@@ -1,6 +1,8 @@
 /** ContextBuilder(M2 任务 3.4):纯函数行为。 */
 
 import { describe, expect, it } from 'vitest'
+import { createHlc } from '../../../shared'
+import type { AttributedTransaction, ConnectorElement } from '../../../shared'
 import { createCanvasStore } from '../../../canvas/store'
 import {
   buildShapeElement,
@@ -8,6 +10,7 @@ import {
   buildUserCreateTransaction,
 } from '../../../canvas/interactions/userTransactions'
 import { buildCanvasContext } from '../build'
+import { renderCanvasContext } from '../render'
 
 describe('buildCanvasContext', () => {
   it('生成摘要、选中元素、附近元素与历史摘要', () => {
@@ -27,14 +30,43 @@ describe('buildCanvasContext', () => {
     expect(context.selected.map((element) => element.id)).toEqual([text.id])
     expect(context.selected[0]?.text).toBe('标题')
     expect(context.nearby[0]?.id).toBe(nearShape.id)
+    // 选中元素已由 selected 完整给出,目录里不再重复占预算
     expect(context.elementIndex.map((element) => element.id)).toEqual(
-      expect.arrayContaining([text.id, nearShape.id, farShape.id]),
+      expect.arrayContaining([nearShape.id, farShape.id]),
     )
+    expect(context.elementIndex.map((element) => element.id)).not.toContain(text.id)
     expect(context.history.map((item) => item.episode)).toEqual(['ep-1', 'ep-2'])
     expect(context.history[1]?.elementIds).toContain(farShape.id)
   })
 
-  it('低预算时先裁历史/附近,选中元素保留', () => {
+  it('estimatedChars 与真正发给 provider 的文本长度一致', () => {
+    const store = createCanvasStore()
+    const elements = Array.from({ length: 12 }, (_, index) =>
+      buildTextElement({ x: index * 60, y: index * 40 }, `元素 ${index}`),
+    )
+    store.applyTransaction(buildUserCreateTransaction(elements, 'ep-budget'))
+    store.setSelection([elements[0]!.id])
+
+    const context = buildCanvasContext(store)
+
+    expect(context.estimatedChars).toBe(renderCanvasContext(context).length)
+  })
+
+  it('默认预算下几十个元素也能完整进入目录', () => {
+    const store = createCanvasStore()
+    const elements = Array.from({ length: 30 }, (_, index) =>
+      buildShapeElement({ x: (index % 6) * 120, y: Math.floor(index / 6) * 100 }, 'rectangle'),
+    )
+    store.applyTransaction(buildUserCreateTransaction(elements, 'ep-many'))
+
+    const context = buildCanvasContext(store)
+
+    expect(context.elementIndex).toHaveLength(30)
+    expect(context.omitted).toBe(0)
+    expect(context.estimatedChars).toBeGreaterThan(4_000)
+  })
+
+  it('低预算时先裁历史/目录,选中元素保留且显式报告 omitted', () => {
     const store = createCanvasStore()
     const selected = buildTextElement({ x: 0, y: 0 }, '必须保留的选中元素')
     const elements = [selected]
@@ -44,12 +76,13 @@ describe('buildCanvasContext', () => {
     store.applyTransaction(buildUserCreateTransaction(elements, 'ep-big'))
     store.setSelection([selected.id])
 
-    const context = buildCanvasContext(store, { maxChars: 420 })
+    const context = buildCanvasContext(store, { maxChars: 1600 })
 
     expect(context.selected.map((element) => element.id)).toEqual([selected.id])
-    expect(context.estimatedChars).toBeLessThanOrEqual(420)
+    expect(context.estimatedChars).toBeLessThanOrEqual(1600)
     expect(context.nearby.length).toBeLessThan(12)
     expect(context.history.length).toBeLessThanOrEqual(1)
+    expect(context.omitted).toBeGreaterThan(0)
   })
 
   it('没有选中元素时以画布中心为参考,附近元素按距离排序', () => {
@@ -65,5 +98,55 @@ describe('buildCanvasContext', () => {
     expect(context.nearby).toHaveLength(3)
     // 以三者中心 (约 x=550) 为参考:b 最近
     expect(context.nearby[0]?.id).toBe(b.id)
+  })
+
+  it('connector 携带端点,且不污染画布范围与附近元素距离', () => {
+    const store = createCanvasStore()
+    const left = buildTextElement({ x: 100, y: 100 }, '左')
+    const right = buildTextElement({ x: 900, y: 100 }, '右')
+    const connector: ConnectorElement = {
+      id: 'conn-lr',
+      type: 'connector',
+      fromId: left.id,
+      toId: right.id,
+      fromAnchor: 'right',
+      toAnchor: 'left',
+      // 真实渲染里 connector 的 position/size 只是包围盒投影
+      position: { x: 0, y: 0 },
+      size: { width: 0, height: 0 },
+      style: {},
+    }
+    const transaction: AttributedTransaction = {
+      id: 'tx-conn',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-conn',
+      hlc: createHlc(),
+      operations: [
+        { kind: 'create', element: left },
+        { kind: 'create', element: right },
+        { kind: 'create', element: connector },
+      ],
+    }
+    store.applyTransaction(transaction)
+
+    const context = buildCanvasContext(store)
+    const contextConnector = context.elementIndex.find((element) => element.id === connector.id)
+    const minX = Math.min(left.position.x, right.position.x)
+    const minY = Math.min(left.position.y, right.position.y)
+
+    expect(context.summary.connector).toBe(1)
+    expect(context.summary.bounds).toEqual({
+      x: minX,
+      y: minY,
+      width:
+        Math.max(left.position.x + left.size.width, right.position.x + right.size.width) - minX,
+      height:
+        Math.max(left.position.y + left.size.height, right.position.y + right.size.height) - minY,
+    })
+    expect(contextConnector?.from).toBe(left.id)
+    expect(contextConnector?.to).toBe(right.id)
+    // connector 的几何是 (0,0) 投影盒,排序必须用两端中点:它正好落在线段中央
+    expect(context.nearby[0]?.id).toBe(connector.id)
   })
 })

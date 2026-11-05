@@ -26,9 +26,33 @@ Harness 必须（MUST）支持取消进行中的 turn，并把取消与失败区
 - **WHEN** 一个 turn 因 provider 错误失败，用户重试
 - **THEN** 新 turn 保留用户消息，旧 turn 的未完成 assistant/tool 记录被标记为丢弃
 
+### Requirement: 取消贯通到 provider
+
+取消必须（MUST）沿 harness → runtime → provider 传递 AbortSignal，真正中断上游请求，而不是只停止本地消费；被取消的 turn 必须以 `aborted` 错误码结束且不可自动重试。
+
+#### Scenario: 停止时上游仍在生成
+- **WHEN** 用户在一轮请求进行中调用 stop
+- **THEN** provider 请求被 abort，harness 发出 turn-aborted，runtime 返回 `{ code: 'aborted', retryable: false }`，不记录为失败
+
+### Requirement: 流完整性与工具参数校验
+
+Provider 适配层必须（MUST）区分「流正常结束」与「流被截断」：缺少完成标记（OpenAI 的 `[DONE]`/`finish_reason`、Anthropic 的 `message_stop`）时不得（MUST NOT）把已收到的部分内容当作成功轮；工具参数不是合法 JSON 对象时必须（MUST）报错，不得（MUST NOT）用空参数执行工具。
+
+#### Scenario: 流在中途断开
+- **WHEN** 上游连接在完成标记前关闭
+- **THEN** 适配层抛出可重试错误，UI 显示失败而不是「完成」
+
+#### Scenario: 工具参数损坏
+- **WHEN** provider 返回的 tool-call arguments 无法解析为 JSON 对象
+- **THEN** 适配层抛出 `ProviderRequestError`，该工具不被执行，画布不产生半成品变更
+
 ### Requirement: Harness 可独立测试
 
 Harness 必须（MUST）在不依赖 React DOM 的情况下被驱动和断言其事件序列。
+
+#### Scenario: 并发发送被拒绝
+- **WHEN** 一个 turn 尚未结束时有第二次 send
+- **THEN** 第二次调用立即抛出「不能并发」错误，不覆盖进行中的 turn
 
 #### Scenario: 纯 TypeScript 测试
 - **WHEN** 测试注入 Mock Runtime 与 executeTool stub

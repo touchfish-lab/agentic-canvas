@@ -139,11 +139,27 @@ export function createAppAssembly(
    * A 的 CanvasStore → C 的 ToolStorePort。
    * applyTransaction 返回 { transactionId, affectedIds },与 ToolStorePort 对齐;
    * 预期内的 CanvasStoreError 转成 ToolExecutionAbort,registry 会映射为 execution_failed。
+   *
+   * 画布代际守卫:每个 episode 记住自己开工时所在的文档,若中途文档被 reset
+   * (切换/关闭画布、撤销),后续工具调用直接中止——否则会把 A 画布的工具事务写进 B。
    */
-  const storePort: ToolStorePort = {
+  const episodeDocuments = new Map<string, ReturnType<CanvasStore['getDocument']>>()
+  const storePortFor = (episode: string): ToolStorePort => ({
     apply: (transaction) => {
+      const current = store.getDocument()
+      const anchor = episodeDocuments.get(episode)
+      if (anchor !== undefined && anchor !== current) {
+        throw new ToolExecutionAbort('画布已切换或已被重置,本轮工具执行已中止')
+      }
+      if (anchor === undefined) episodeDocuments.set(episode, current)
       try {
-        return store.applyTransaction(transaction)
+        const applied = store.applyTransaction(transaction)
+        episodeDocuments.set(episode, store.getDocument())
+        if (episodeDocuments.size > MAX_TEMP_ID_SCOPES) {
+          const oldestEpisode = episodeDocuments.keys().next().value
+          if (oldestEpisode !== undefined) episodeDocuments.delete(oldestEpisode)
+        }
+        return applied
       } catch (error) {
         if (error instanceof CanvasStoreError) {
           throw new ToolExecutionAbort(error.message)
@@ -152,7 +168,7 @@ export function createAppAssembly(
       }
     },
     getDocument: () => store.getDocument(),
-  }
+  })
 
   /** episode → tempId 映射:同一指令内的多次 tool-call 共享,不同指令互不影响。 */
   const tempIdScopes = new Map<string, TempIdMapper>()
@@ -177,7 +193,7 @@ export function createAppAssembly(
     registry.execute(call, {
       actorId: AGENT_ACTOR_ID,
       episode,
-      store: storePort,
+      store: storePortFor(episode),
       tempIds: tempIdsFor(episode),
     })
 
@@ -189,9 +205,10 @@ export function createAppAssembly(
 
   // 每次 turn 从真实 store 快照构建 bounded context;不读 DOM、不塞完整文档
   const contextWindow = options.runtimeConfig?.contextWindow
+  // 4000 字符只够装十几个元素,会让 elementIndex 提前清空;默认给到 12000
   const contextMaxChars =
     contextWindow === undefined
-      ? 4000
+      ? 12_000
       : Math.min(16_000, Math.max(1_000, Math.floor(contextWindow * 0.125)))
   const context = () => createContextSnapshot(store, { maxChars: contextMaxChars })
 

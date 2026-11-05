@@ -49,6 +49,20 @@ function normalizeToolFailure(call: ToolCall, error: unknown): ToolExecutionResu
   }
 }
 
+/**
+ * 已被取消的 tool-call:返回失败结果而不是静默丢弃,
+ * 保证 session 里 tool-call 与 tool-result 仍然配对(否则后续 turn 会被 provider 拒收)。
+ */
+function abortedToolResult(call: ToolCall): ToolExecutionResult {
+  return {
+    ok: false,
+    toolName: call.toolName,
+    callId: call.callId,
+    code: 'execution_failed',
+    message: '已取消本轮生成,工具未执行',
+  }
+}
+
 export class AgentHarness {
   private readonly runtime: AgentHarnessDeps['runtime']
   private readonly executeTool: AgentHarnessDeps['executeTool']
@@ -57,7 +71,12 @@ export class AgentHarness {
   private readonly context?: () => ContextSnapshot | undefined
   private readonly stepPlanner: StepPlanner
   /** Runtime 若支持注入取消信号,stop() 才能中断卡住的上游请求。 */
-  private readonly abortable: { setAbortSignal(signal: AbortSignal | undefined): void } | undefined
+  private readonly abortable:
+    | {
+        setAbortSignal(signal: AbortSignal | undefined): void
+        clearAbortSignal?(signal: AbortSignal | undefined): void
+      }
+    | undefined
   private activeTurn: { id: string; controller: AbortController } | null = null
   private lastInput: string | null = null
 
@@ -70,10 +89,19 @@ export class AgentHarness {
     this.stepPlanner = deps.stepPlanner ?? planStep
     const abortHost = this.runtime as unknown as {
       setAbortSignal?: (signal: AbortSignal | undefined) => void
+      clearAbortSignal?: (signal: AbortSignal | undefined) => void
     }
     this.abortable =
       typeof abortHost.setAbortSignal === 'function'
-        ? { setAbortSignal: (signal) => abortHost.setAbortSignal?.(signal) }
+        ? {
+            setAbortSignal: (signal) => abortHost.setAbortSignal?.(signal),
+            ...(typeof abortHost.clearAbortSignal === 'function'
+              ? {
+                  clearAbortSignal: (signal: AbortSignal | undefined) =>
+                    abortHost.clearAbortSignal?.(signal),
+                }
+              : {}),
+          }
         : undefined
     const plannerHost = this.runtime as unknown as {
       setStepPlanner?: (planner: StepPlanner) => void
@@ -200,6 +228,18 @@ export class AgentHarness {
             })
 
             let result: ToolExecutionResult
+            // 工具执行前再检查一次:await 期间用户可能已 stop 或切换画布,
+            // 此时执行工具会写进别的画布/已关闭的文档。
+            if (controller.signal.aborted) {
+              yield this.emit({
+                kind: 'tool-finished',
+                turnId,
+                call: event.call,
+                result: abortedToolResult(event.call),
+              })
+              yield this.emit({ kind: 'turn-aborted', turnId })
+              return
+            }
             try {
               result = await this.executeTool(event.call, event.episode)
             } catch (error) {
@@ -270,7 +310,12 @@ export class AgentHarness {
       yield this.emit({ kind: 'turn-failed', turnId, message })
     } finally {
       if (this.activeTurn?.id === turnId) this.activeTurn = null
-      this.abortable?.setAbortSignal(undefined)
+      // 优先按 identity 清理,避免抹掉后一轮刚注入的信号
+      if (this.abortable?.clearAbortSignal !== undefined) {
+        this.abortable.clearAbortSignal(controller.signal)
+      } else if (this.activeTurn === null) {
+        this.abortable?.setAbortSignal(undefined)
+      }
     }
   }
 
@@ -390,6 +435,16 @@ export class AgentHarness {
                 episode: event.episode,
               })
               let result: ToolExecutionResult
+              if (controller.signal.aborted) {
+                yield this.emit({
+                  kind: 'tool-finished',
+                  turnId,
+                  call: event.call,
+                  result: abortedToolResult(event.call),
+                })
+                yield this.emit({ kind: 'turn-aborted', turnId })
+                return
+              }
               try {
                 result = await this.executeTool(event.call, event.episode)
               } catch (error) {
