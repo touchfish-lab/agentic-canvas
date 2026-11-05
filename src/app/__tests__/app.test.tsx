@@ -87,6 +87,20 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(second.queryByTestId('restore-warning')).toBeNull()
   })
 
+  it('关闭当前画布后回到首页,并删除该画布会话', async () => {
+    const { getByTestId } = render(<App />)
+    enterWorkspace()
+    fireEvent.click(getByTestId('toolbar-create-text'))
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭画布' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭画布' }))
+
+    expect(screen.getByText('画成一张图')).toBeTruthy()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
+  })
+
   it('新建画布清空画布并进入空白编辑器', async () => {
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()

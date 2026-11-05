@@ -32,6 +32,7 @@ import { TemplatePreview } from './ui/TemplatePreview'
 import { Inspector } from './ui/Inspector'
 import { CanvasComposer } from './ui/CanvasComposer'
 import {
+  CloseIcon,
   ChevronDownIcon,
   DownloadIcon,
   GridIcon,
@@ -195,6 +196,7 @@ export function App() {
   const [canvasPrompt, setCanvasPrompt] = useState<{ id: number; text: string } | null>(null)
   const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
+  const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
   const stageRef = useRef<HTMLDivElement>(null)
   const appRef = useRef<HTMLDivElement>(null)
   useAmbientPalette(appRef)
@@ -305,6 +307,38 @@ export function App() {
       if (key.startsWith('ac::')) window.localStorage.removeItem(key)
     }
     window.location.reload()
+  }
+
+  const doCloseCanvas = () => {
+    const closing = activeSession
+    if (closing === undefined) return
+    try {
+      window.localStorage.removeItem(`ac::agent::session::v1::${closing.id}`)
+    } catch {
+      // 本地存储不可用时仍需关闭当前画布
+    }
+    const remaining = sessions.filter((session) => session.id !== closing.id)
+    setConfirmCloseCanvasOpen(false)
+    setCanvasPrompt(null)
+    setEditorPoint(null)
+    setConversationKey((key) => key + 1)
+    if (remaining.length === 0) {
+      const session = createCanvasSession('未命名画布')
+      activeIdRef.current = session.id
+      setSessionState({ sessions: [session], activeId: session.id })
+      store.reset(session.document)
+      setInitialPrompt(undefined)
+      setStarted(false)
+      setView('feed')
+      return
+    }
+    const next = remaining[0]
+    if (next === undefined) return
+    activeIdRef.current = next.id
+    setSessionState({ sessions: remaining, activeId: next.id })
+    store.reset(next.document)
+    setStarted(true)
+    setView('canvas')
   }
 
   const doNewCanvas = () => {
@@ -464,6 +498,34 @@ export function App() {
         </div>
       )}
 
+      {confirmCloseCanvasOpen && (
+        <div className="confirm-backdrop" role="presentation">
+          <div
+            className="confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-close-canvas-title"
+          >
+            <h2 id="confirm-close-canvas-title">关闭当前画布？</h2>
+            <p>
+              「{activeSession?.title ?? '未命名画布'}」的画布和对话记录会删除，这个操作不能撤销。
+            </p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="confirm-cancel"
+                onClick={() => setConfirmCloseCanvasOpen(false)}
+              >
+                取消
+              </button>
+              <button type="button" className="confirm-danger" onClick={doCloseCanvas}>
+                关闭画布
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {!started ? (
         <LandingHero onSubmit={startWorkspace} onStartBlank={() => startWorkspace()} />
       ) : (
@@ -516,6 +578,14 @@ export function App() {
                     返回对话
                   </>
                 )}
+              </button>
+              <button
+                type="button"
+                className="topbar-text-btn close-canvas-btn"
+                onClick={() => setConfirmCloseCanvasOpen(true)}
+              >
+                <CloseIcon size={15} />
+                关闭画布
               </button>
               <span className="count-pill">元素 {elementCount}</span>
               <span className="mode-pill">
