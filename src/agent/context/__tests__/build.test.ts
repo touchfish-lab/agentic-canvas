@@ -150,3 +150,58 @@ describe('buildCanvasContext', () => {
     expect(context.nearby[0]?.id).toBe(connector.id)
   })
 })
+
+describe('buildCanvasContext: 撤销后的历史一致性', () => {
+  it('撤销创建后 history 不再报告已不存在的元素', () => {
+    const store = createCanvasStore()
+    const before = store.getDocument()
+    const text = buildTextElement({ x: 10, y: 20 }, '会被撤销的元素')
+    store.applyTransaction(buildUserCreateTransaction([text], 'ep-undo-me'))
+
+    expect(buildCanvasContext(store).history.map((item) => item.elementIds)).toEqual([[text.id]])
+
+    // 撤销:文档回滚,但 transactions 因 keepTransactions 保留
+    store.reset(before, { keepTransactions: true })
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+
+    const context = buildCanvasContext(store)
+    // 画布已空,历史里不得再出现该元素 ID,否则模型会去引用一个幻觉 ID
+    expect(context.summary.total).toBe(0)
+    expect(context.history).toEqual([])
+  })
+
+  it('撤销后仍存在的元素保留在 history,已失效的被剔除', () => {
+    const store = createCanvasStore()
+    const kept = buildTextElement({ x: 0, y: 0 }, '保留')
+    const removed = buildShapeElement({ x: 200, y: 0 }, 'rectangle', '撤销')
+    store.applyTransaction(buildUserCreateTransaction([kept, removed], 'ep-mixed'))
+
+    // 模拟撤销只回滚掉其中一个(与 reset 的文档快照语义一致)
+    const docWithKeptOnly = {
+      ...store.getDocument(),
+      elements: { [kept.id]: store.getDocument().elements[kept.id]! },
+    }
+    store.reset(docWithKeptOnly, { keepTransactions: true })
+
+    const history = buildCanvasContext(store).history
+    expect(history).toHaveLength(1)
+    expect(history[0]?.elementIds).toEqual([kept.id])
+  })
+
+  it('整笔操作都失效的 episode 不进 history,新旧 episode 顺序保持', () => {
+    const store = createCanvasStore()
+    const stale = buildTextElement({ x: 0, y: 0 }, '旧')
+    store.applyTransaction(buildUserCreateTransaction([stale], 'ep-stale'))
+
+    const beforeSecond = store.getDocument()
+    const live = buildShapeElement({ x: 50, y: 50 }, 'circle', '新')
+    store.applyTransaction(buildUserCreateTransaction([live], 'ep-live'))
+
+    // 回到第二笔之前:ep-live 的元素消失,ep-stale 的元素仍在
+    store.reset(beforeSecond, { keepTransactions: true })
+
+    const episodes = buildCanvasContext(store).history.map((item) => item.episode)
+    expect(episodes).toContain('ep-stale')
+    expect(episodes).not.toContain('ep-live')
+  })
+})

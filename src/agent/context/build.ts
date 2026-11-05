@@ -108,20 +108,25 @@ function buildSummary(elements: readonly CanvasElement[]): CanvasSummary {
 
 function buildHistory(
   transactions: CanvasStoreSnapshot['transactions'],
+  liveIds: ReadonlySet<string>,
   limit: number,
 ): HistorySummary[] {
   const grouped = new Map<string, HistorySummary>()
   for (const transaction of transactions) {
     // Agent 工具变更已经由 session tool history 表达,这里只保留用户手动变更,避免重复注入
     if (transaction.origin !== 'user') continue
-    const existing = grouped.get(transaction.episode)
-    const ids = transaction.operations.map((operation) =>
-      operation.kind === 'create'
-        ? ((operation.element as { id?: string }).id ?? '')
-        : operation.kind === 'update'
-          ? operation.elementId
+    // 撤销走 store.reset(带 keepTransactions):历史事务保留,但元素可能已被回滚掉。
+    // 若照搬事务里的 ID,模型会看到「用户创建了 X」而 X 已不存在,进而引用一个幻觉 ID。
+    // 只保留当前文档中确实还存在的元素;整笔操作都已失效的 episode 不进 history。
+    const ids = transaction.operations
+      .map((operation) =>
+        operation.kind === 'create'
+          ? ((operation.element as { id?: string }).id ?? '')
           : operation.elementId,
-    )
+      )
+      .filter((id): id is string => id !== '' && liveIds.has(id))
+    if (ids.length === 0) continue
+    const existing = grouped.get(transaction.episode)
     if (existing) {
       grouped.set(transaction.episode, {
         ...existing,
@@ -183,7 +188,7 @@ export function buildCanvasContext(
     .map(({ element }) => toContextElement(element))
 
   const historyLimit = options.historyLimit ?? DEFAULT_HISTORY_LIMIT
-  let history = buildHistory(snapshot.transactions, historyLimit)
+  let history = buildHistory(snapshot.transactions, new Set(byId.keys()), historyLimit)
   const summary = buildSummary(elements)
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS
 
