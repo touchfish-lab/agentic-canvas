@@ -30,6 +30,11 @@ export interface CanvasStoreSnapshot {
   readonly transactions: readonly AttributedTransaction[]
 }
 
+/** reset 的可选行为开关 */
+export interface CanvasResetOptions {
+  readonly keepTransactions?: boolean
+}
+
 /** Store 变更事件类型 */
 export type CanvasStoreEventType = 'transaction_applied' | 'transient_changed' | 'reset'
 
@@ -108,6 +113,9 @@ export interface CanvasStore {
 
   /**
    * 重置画布状态 (用于新建、清空或加载备份)
+   *
+   * options.keepTransactions: 撤销/重做恢复文档时保留 transactions 历史,
+   * 否则 Agent 上下文中的事务记录会被一次 Ctrl+Z 清空。
    */
-  reset(doc?: CanvasDocument): void
+  reset(doc?: CanvasDocument, options?: CanvasResetOptions): void
 }

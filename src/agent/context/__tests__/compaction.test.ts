@@ -122,4 +122,21 @@ describe('planCompaction', () => {
     expect(plan.summary).toBeUndefined()
     expect(plan.messages).toEqual(messages)
   })
+
+  it('兜底裁剪 recent 历史时, 被裁掉的消息仍然进入 summary(不静默丢失)', () => {
+    const messages = history()
+    messages.push({ role: 'user', content: '当前 turn' })
+    const budget = resolveTokenBudget('test', { contextWindow: 120, outputTokens: 60 })
+    const plan = planCompaction(messages, {
+      budget,
+      system: 'system',
+      toolsTokens: 0,
+      preserveFrom: messages.length - 1,
+      force: true,
+    })
+
+    // 不变量:摘要覆盖的旧消息 + 实际发送的消息 = 全部历史
+    expect(plan.oldMessages.length + plan.messages.length).toBe(messages.length)
+    expect(plan.messages.at(-1)).toEqual({ role: 'user', content: '当前 turn' })
+  })
 })

@@ -60,6 +60,8 @@ export function InlineTextEditor({
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // 输入法组合中的回车是选词,不是提交
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
     if (event.key === 'Escape') {
       finish(null)
       return
@@ -83,7 +85,12 @@ export function InlineTextEditor({
       autoFocus
       defaultValue={initialValue}
       placeholder="输入文本, Enter 确认"
-      onFocus={(event) => event.currentTarget.select()}
+      onFocus={(event) => {
+        // 编辑已有文本时光标置尾;全选会让第一次输入直接覆盖原文
+        const { currentTarget } = event
+        const end = currentTarget.value.length
+        currentTarget.setSelectionRange(end, end)
+      }}
       onKeyDown={handleKeyDown}
       onBlur={(event) => finish(event.currentTarget.value)}
       style={{

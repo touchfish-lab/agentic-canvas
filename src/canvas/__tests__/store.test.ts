@@ -890,4 +890,36 @@ describe('审查整改 5.2: 元素级字段完整性不变量', () => {
     store.applyTransaction(baseTx(validShape))
     expect(Object.keys(store.getDocument().elements)).toEqual(['text-1', 'shape-1'])
   })
+
+  it('reset(keepTransactions) 保留事务历史, 默认仍然清空', () => {
+    const store = createCanvasStore()
+    store.applyTransaction({
+      id: 'tx-keep',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-keep',
+      hlc: createHlc(),
+      operations: [
+        {
+          kind: 'create',
+          element: {
+            id: 'txt-keep',
+            type: 'text',
+            position: { x: 0, y: 0 },
+            size: { width: 100, height: 40 },
+            text: '保留事务',
+            style: {},
+          },
+        },
+      ],
+    })
+    expect(store.getSnapshot().transactions.length).toBeGreaterThan(0)
+    const doc = store.getDocument()
+
+    store.reset(doc, { keepTransactions: true })
+    expect(store.getSnapshot().transactions.length).toBeGreaterThan(0)
+
+    store.reset(doc)
+    expect(store.getSnapshot().transactions).toEqual([])
+  })
 })

@@ -27,6 +27,7 @@ import {
   validateTransactionAttribution,
 } from '../shared/transaction'
 import type {
+  CanvasResetOptions,
   CanvasStore,
   CanvasStoreEvent,
   CanvasStoreListener,
@@ -355,7 +356,7 @@ export class CanvasStoreImpl implements CanvasStore {
    * 重置画布文档状态
    * 审查整改 3.1: 注入文档必须先通过结构不变量校验, 非法数据拒绝进入; 合法文档同样深层冻结
    */
-  reset(doc?: CanvasDocument): void {
+  reset(doc?: CanvasDocument, options: CanvasResetOptions = {}): void {
     const source = doc ?? createEmptyCanvasDocument()
     checkStructureInvariants(source.elements)
     const nextDoc = freezeDocument(source)
@@ -364,7 +365,8 @@ export class CanvasStoreImpl implements CanvasStore {
       selectedIds: [],
       highlightedIds: [],
       focusedId: null,
-      transactions: [],
+      // 撤销/重做只回滚文档;transactions 是历史记录(Agent 上下文依赖它),不能被抹掉
+      ...(options.keepTransactions === true ? {} : { transactions: [] }),
     })
     const snapshot = this.getSnapshot()
     this.emitEvent(snapshot, {

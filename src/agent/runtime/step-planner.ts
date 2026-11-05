@@ -36,6 +36,8 @@ export function planStep(input: StepPlanInput): StepPlan {
     toolsTokens: estimateJsonTokens(input.tools),
     preserveFrom: input.preserveFrom,
     retainTokens: input.budget.retainTokens,
+    // 摘要必须读裁剪前的原始消息,否则摘要里只剩 "[tool result pruned]" 占位符
+    summarySource: input.messages,
     ...(input.summaryOverride === undefined ? {} : { summaryOverride: input.summaryOverride }),
     ...(input.forceCompaction === true ? { force: true } : {}),
   })

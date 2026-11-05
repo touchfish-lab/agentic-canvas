@@ -5,6 +5,12 @@ import { AnthropicAdapter } from '../anthropic'
 import { OpenAICompatibleAdapter } from '../openai'
 import type { ProviderTransport } from '../types'
 
+async function collect(stream: AsyncIterable<unknown>): Promise<unknown[]> {
+  const events: unknown[] = []
+  for await (const event of stream) events.push(event)
+  return events
+}
+
 function responseFrom(chunks: readonly string[]): Response {
   const encoder = new TextEncoder()
   return new Response(
@@ -33,6 +39,7 @@ const anthropicTransport: ProviderTransport = async () =>
     'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_elements"}}\n\n',
     'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"elements\\":[]}"}}\n\n',
     'event: content_block_stop\ndata: {"type":"content_block_stop","index":1}\n\n',
+    'event: message_stop\ndata: {"type":"message_stop"}\n\n',
   ])
 
 describe('provider adapters', () => {
@@ -118,5 +125,50 @@ describe('provider adapters', () => {
       expect(call.call.callId).toBe('toolu_1')
       expect(call.call.input).toEqual({ elements: [] })
     }
+  })
+
+  it('OpenAI-compatible 流缺少 [DONE]/finish_reason 时抛错, 不把截断当成功', async () => {
+    const truncated: ProviderTransport = async () =>
+      responseFrom([
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"create_elements","arguments":"{\\"elements\\":["}}]}}]}\n\n',
+      ])
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: truncated,
+    })
+    await expect(collect(adapter.stream({ model: 'm', messages: [], tools: [] }))).rejects.toThrow(
+      '中断',
+    )
+  })
+
+  it('OpenAI-compatible 的非法 function arguments 直接报错, 不用空参数执行工具', async () => {
+    const broken: ProviderTransport = async () =>
+      responseFrom([
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"create_elements","arguments":"{not json"}}]}}]}\n\n',
+        'data: {"choices":[{"finish_reason":"tool_calls"}]}\n\n',
+        'data: [DONE]\n\n',
+      ])
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: broken,
+    })
+    await expect(collect(adapter.stream({ model: 'm', messages: [], tools: [] }))).rejects.toThrow(
+      /不是合法 JSON/,
+    )
+  })
+
+  it('Anthropic 流缺少 message_stop 时抛错', async () => {
+    const truncated: ProviderTransport = async () =>
+      responseFrom([
+        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_elements"}}\n\n',
+        'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+      ])
+    const adapter = new AnthropicAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: truncated,
+    })
+    await expect(collect(adapter.stream({ model: 'm', messages: [], tools: [] }))).rejects.toThrow(
+      'message_stop',
+    )
   })
 })

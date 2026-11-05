@@ -105,4 +105,36 @@ describe('行内文本编辑器(任务 6.3)', () => {
     expect(cancelled).toHaveLength(2)
     expect(committed).toHaveLength(0)
   })
+
+  it('输入法组合中的 Enter 不提交', () => {
+    const committed: string[] = []
+    const cancelled: number[] = []
+    const view = render(
+      <InlineTextEditor
+        point={{ x: 0, y: 0 }}
+        onCommit={(text) => committed.push(text)}
+        onCancel={() => cancelled.push(1)}
+      />,
+    )
+    const input = view.getByTestId('inline-text-editor')
+    fireEvent.change(input, { target: { value: '你好' } })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(committed).toEqual([])
+    expect(cancelled).toEqual([])
+  })
+
+  it('编辑已有文本时光标置尾而不是全选', () => {
+    const view = render(
+      <InlineTextEditor
+        point={{ x: 0, y: 0 }}
+        initialValue="已有文本"
+        onCommit={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+    const input = view.getByTestId('inline-text-editor') as HTMLTextAreaElement
+    input.focus()
+    expect(input.selectionStart).toBe('已有文本'.length)
+    expect(input.selectionEnd).toBe('已有文本'.length)
+  })
 })

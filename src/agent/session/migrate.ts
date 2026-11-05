@@ -30,9 +30,26 @@ function legacyKey(canvasId: string): string {
   return canvasId === 'default' ? LEGACY_DEFAULT_KEY : `${LEGACY_PREFIX}${canvasId}`
 }
 
+/** M1 只有 default 一个 thread,其它 id 的画布也应尝试读取它,否则老对话永远不会被迁移。 */
+function readLegacyRaw(canvasId: string, storage: Storage): string | null {
+  return (
+    storage.getItem(legacyKey(canvasId)) ??
+    (canvasId === 'default' ? null : storage.getItem(LEGACY_DEFAULT_KEY))
+  )
+}
+
+export function clearLegacyThread(canvasId: string, storage: Storage): void {
+  try {
+    storage.removeItem(legacyKey(canvasId))
+    if (canvasId !== 'default') storage.removeItem(LEGACY_DEFAULT_KEY)
+  } catch {
+    // 忽略
+  }
+}
+
 export function migrateLegacyThread(canvasId: string, storage: Storage): AgentSessionEventInput[] {
   try {
-    const raw = storage.getItem(legacyKey(canvasId))
+    const raw = readLegacyRaw(canvasId, storage)
     if (!raw) return []
     const parsed = JSON.parse(raw) as LegacyThread
     const inputs: AgentSessionEventInput[] = []
@@ -55,26 +72,25 @@ export function migrateLegacyThread(canvasId: string, storage: Storage): AgentSe
 
     for (const record of parsed.records ?? []) {
       if (typeof record.callId !== 'string' || typeof record.toolName !== 'string') continue
+      // 只有带真实结果的调用才能成对迁移:running/failed 的记录迁移过来会变成
+      // 「有 tool-call 无 tool-result」,真实 provider 会直接 400 拒绝整段历史
+      if (record.result === null || typeof record.result !== 'object') continue
       const episode = typeof record.episode === 'string' ? record.episode : turnId
       const call = { callId: record.callId, toolName: record.toolName, input: {} }
       inputs.push({ kind: 'tool-call', turnId, call, episode })
-      if (record.result !== null && typeof record.result === 'object') {
-        inputs.push({
-          kind: 'tool-result',
-          turnId,
-          call,
-          result: record.result as never,
-        })
-      }
+      inputs.push({
+        kind: 'tool-result',
+        turnId,
+        call,
+        result: record.result as never,
+      })
     }
 
     for (const episode of parsed.episodes ?? []) {
       if (typeof episode === 'string') inputs.push({ kind: 'episode', turnId, episode })
     }
 
-    if (inputs.length > 0) {
-      storage.removeItem(legacyKey(canvasId))
-    }
+    // 旧键由调用方在 session 真正落盘后清理(clearLegacyThread),避免写失败后数据已删
     return inputs
   } catch {
     return []

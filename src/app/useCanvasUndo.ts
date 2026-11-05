@@ -54,7 +54,7 @@ export function useCanvasUndo(store: CanvasStore): CanvasUndoControls {
     redoStack.current.push(lastDocument.current)
     restoring.current = true
     try {
-      store.reset(previous)
+      store.reset(previous, { keepTransactions: true })
     } finally {
       restoring.current = false
     }
@@ -70,7 +70,7 @@ export function useCanvasUndo(store: CanvasStore): CanvasUndoControls {
     undoStack.current.push(lastDocument.current)
     restoring.current = true
     try {
-      store.reset(next)
+      store.reset(next, { keepTransactions: true })
     } finally {
       restoring.current = false
     }

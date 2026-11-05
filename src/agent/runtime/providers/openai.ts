@@ -1,6 +1,7 @@
 /** OpenAI-compatible Chat Completions adapter(SSE + native function calling)。 */
 
 import type { ToolDefinition } from '../../../shared/tool-protocol'
+import { parseToolArguments } from './arguments'
 import { ProviderRequestError } from './errors'
 import { readSseData } from './sse'
 import type {
@@ -67,15 +68,6 @@ function toOpenAITools(tools: readonly ToolDefinition[]) {
   }))
 }
 
-function parseArguments(value: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(value) as unknown
-    return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
-  } catch {
-    return {}
-  }
-}
-
 export class OpenAICompatibleAdapter implements ProviderAdapter {
   readonly id = 'openai-compatible' as const
   private readonly baseURL: string
@@ -118,8 +110,13 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
 
     const calls = new Map<number, OpenAIAccumulator>()
+    let sawDone = false
+    let sawFinishReason = false
     for await (const data of readSseData(response)) {
-      if (data === '[DONE]') break
+      if (data === '[DONE]') {
+        sawDone = true
+        break
+      }
       let payload: unknown
       try {
         payload = JSON.parse(data)
@@ -128,6 +125,9 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       }
       const choice = (payload as { choices?: Array<Record<string, unknown>> }).choices?.[0]
       if (choice === undefined) continue
+      if (typeof choice.finish_reason === 'string' && choice.finish_reason !== '') {
+        sawFinishReason = true
+      }
       const delta = choice.delta as
         | {
             content?: string
@@ -153,6 +153,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       }
     }
 
+    // 既没有 [DONE] 也没有 finish_reason:流被截断,累积的 tool-call 可能只有半截参数
+    if (!sawDone && !sawFinishReason) {
+      throw new ProviderRequestError('OpenAI-compatible 流在完成前中断', 502, '')
+    }
+
     for (const [index, call] of [...calls.entries()].sort(([a], [b]) => a - b)) {
       if (call.name === undefined) continue
       yield {
@@ -160,7 +165,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         call: {
           callId: call.id ?? `openai-call-${index}`,
           toolName: call.name,
-          input: parseArguments(call.arguments),
+          input: parseToolArguments(call.arguments, 'OpenAI-compatible'),
         },
       }
     }

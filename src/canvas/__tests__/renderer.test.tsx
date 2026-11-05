@@ -286,4 +286,65 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     fireEvent.click(container.querySelector('[data-role="canvas-background"]') as Element)
     expect(onSelect).toHaveBeenLastCalledWith(null)
   })
+
+  it('拖动超出画布边界时坐标被夹在画布内', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(createTx([shape('r-clamp', 'rectangle', 10, 10)]))
+    store.setSelection(['r-clamp'])
+    const onMove = vi.fn()
+    const { container } = render(
+      <CanvasView store={store} width={600} height={400} onElementMove={onMove} />,
+    )
+
+    fireEvent.pointerDown(container.querySelector('[data-element-id="r-clamp"]') as Element, {
+      clientX: 10,
+      clientY: 10,
+      pointerId: 11,
+    })
+    fireEvent.pointerMove(container.querySelector('svg') as Element, {
+      clientX: 5000,
+      clientY: 5000,
+      pointerId: 11,
+    })
+    fireEvent.pointerUp(container.querySelector('svg') as Element, { pointerId: 11 })
+
+    // 600-100 / 400-60:元素必须完整留在画布内
+    expect(onMove).toHaveBeenCalledWith('r-clamp', { x: 500, y: 340 })
+  })
+
+  it('拖拽期间元素被改动时, 松手不覆盖新状态', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(createTx([shape('r-stale', 'rectangle', 10, 10)]))
+    store.setSelection(['r-stale'])
+    const onMove = vi.fn()
+    const { container } = render(
+      <CanvasView store={store} width={600} height={400} onElementMove={onMove} />,
+    )
+
+    fireEvent.pointerDown(container.querySelector('[data-element-id="r-stale"]') as Element, {
+      clientX: 10,
+      clientY: 10,
+      pointerId: 12,
+    })
+    fireEvent.pointerMove(container.querySelector('svg') as Element, {
+      clientX: 60,
+      clientY: 50,
+      pointerId: 12,
+    })
+
+    // 拖拽中撤销/Agent 改了同一元素
+    const doc = store.getSnapshot().document
+    act(() => {
+      store.reset({
+        ...doc,
+        elements: {
+          ...doc.elements,
+          'r-stale': { ...(doc.elements['r-stale'] as ShapeElement), position: { x: 300, y: 300 } },
+        },
+      })
+    })
+
+    fireEvent.pointerUp(container.querySelector('svg') as Element, { pointerId: 12 })
+    expect(onMove).not.toHaveBeenCalled()
+  })
 })

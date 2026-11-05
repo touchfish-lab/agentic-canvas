@@ -1,7 +1,7 @@
 /** AgentSession:单一 append-only 事件源;UI/上下文从 events 派生。 */
 
 import { loadSessionEvents, saveSessionEvents, clearSessionEvents } from './storage'
-import { migrateLegacyThread } from './migrate'
+import { clearLegacyThread, migrateLegacyThread } from './migrate'
 import type { AgentSessionEvent, AgentSessionEventInput } from './types'
 
 let seq = 0
@@ -46,6 +46,8 @@ export class AgentSession {
           this.append(input)
         }
         this.flush()
+        // 新数据确实写进 localStorage 后才删除旧键
+        if (!this.dirty) clearLegacyThread(canvasId, storage)
       }
     }
   }
@@ -109,12 +111,14 @@ export class AgentSession {
   /** 一轮结束后批量写一次,避免每个 delta 同步写 localStorage。 */
   flush(): void {
     if (!this.dirty) return
-    saveSessionEvents(this.canvasId, this.items, this.storage)
-    this.dirty = false
+    if (saveSessionEvents(this.canvasId, this.items, this.storage)) {
+      this.dirty = false
+    }
   }
 
   clear(): void {
     this.items.length = 0
+    this.surfaceIds = []
     this.dirty = false
     clearSessionEvents(this.canvasId, this.storage)
   }

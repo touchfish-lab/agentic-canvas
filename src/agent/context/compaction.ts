@@ -53,6 +53,8 @@ export interface CompactionOptions {
   readonly retainTokens?: number
   /** LLM 生成的 summary;提供时替代确定性摘要。 */
   readonly summaryOverride?: string
+  /** 摘要取材用的原始消息(未经工具结果裁剪);长度需与 messages 一致。 */
+  readonly summarySource?: readonly AgentHistoryMessage[]
   /** provider overflow 恢复:即使未达 threshold 也强制压缩。 */
   readonly force?: boolean
 }
@@ -187,22 +189,50 @@ export function planCompaction(
     recentStart -= 1
   }
 
-  const old = messages.slice(0, recentStart)
-  let kept: readonly AgentHistoryMessage[] = messages.slice(recentStart)
+  // 摘要取材用原始消息(pruner 只影响请求尾,不该把摘要里的工具结果变成占位符)
+  const summarySource =
+    options.summarySource !== undefined && options.summarySource.length === messages.length
+      ? options.summarySource
+      : messages
   const maxSummaryTokens =
     options.summaryMaxTokens ??
     Math.min(1_024, Math.max(64, Math.floor(options.budget.inputLimit / 8)))
-  const summary =
-    options.summaryOverride === undefined
-      ? summarizeMessages(old, maxSummaryTokens)
-      : truncateSummary(options.summaryOverride, maxSummaryTokens)
-  const systemSuffix =
-    summary === '' ? undefined : `<conversation_summary>\n${summary}\n</conversation_summary>`
 
-  const summaryTokens = systemSuffix === undefined ? 0 : estimateTokens(systemSuffix)
-  const fixedTokens = systemTokens + summaryTokens + options.toolsTokens
-  let after = fixedTokens + messagesTokens(kept)
+  // 切点每次变化都重新构建摘要:保证「被摘要覆盖的」∪「保留的」== 全部消息
+  let keptStart = recentStart
+  let kept: readonly AgentHistoryMessage[] = messages.slice(keptStart)
   let truncatedToolResults = 0
+
+  // LLM summary 覆盖到 initialCut;切点后移时用确定性摘要补上新增区间,避免这段历史凭空消失
+  const initialCut = keptStart
+  const buildSummary = (cut: number) => {
+    const old = summarySource.slice(0, cut)
+    let summary: string
+    if (options.summaryOverride === undefined) {
+      summary = summarizeMessages(old, maxSummaryTokens)
+    } else {
+      const span = summarySource.slice(initialCut, cut)
+      const extra =
+        span.length === 0
+          ? ''
+          : summarizeMessages(span, Math.max(32, Math.floor(maxSummaryTokens / 2)))
+      const baseLimit = Math.max(32, maxSummaryTokens - estimateTokens(extra))
+      const base = truncateSummary(options.summaryOverride, baseLimit)
+      summary = extra === '' ? base : `${base}\n${extra}`
+    }
+    const suffix =
+      summary === '' ? undefined : `<conversation_summary>\n${summary}\n</conversation_summary>`
+    const summaryTokens = suffix === undefined ? 0 : estimateTokens(suffix)
+    return {
+      old,
+      summary,
+      suffix,
+      fixedTokens: systemTokens + summaryTokens + options.toolsTokens,
+    }
+  }
+
+  let plan = buildSummary(keptStart)
+  let after = plan.fixedTokens + messagesTokens(kept)
 
   // 兜底 1:裁剪当前可见的大工具结果(保留 tool-call/tool-result 协议对)
   if (after > options.budget.inputLimit) {
@@ -210,26 +240,28 @@ export function planCompaction(
     if (truncated.count > 0) {
       kept = truncated.messages
       truncatedToolResults = truncated.count
-      after = fixedTokens + messagesTokens(kept)
+      after = plan.fixedTokens + messagesTokens(kept)
     }
   }
 
-  // 兜底 2:当前 turn 之前的最近旧消息全部让位;summary 已覆盖更早历史
-  const currentTurnIndex = options.preserveFrom - recentStart
-  if (after > options.budget.inputLimit && currentTurnIndex > 0) {
-    kept = kept.slice(currentTurnIndex)
-    after = fixedTokens + messagesTokens(kept)
+  // 兜底 2:当前 turn 之前的最近旧消息让位给预算,但必须并入摘要,不能凭空消失。
+  // LLM summary(summaryOverride)无法覆盖新并入的区间,此时宁可上报 overBudget。
+  if (after > options.budget.inputLimit && options.preserveFrom > keptStart) {
+    keptStart = options.preserveFrom
+    kept = messages.slice(keptStart)
+    plan = buildSummary(keptStart)
+    after = plan.fixedTokens + messagesTokens(kept)
   }
 
   return {
     messages: kept,
-    summary: summary === '' ? undefined : summary,
-    systemSuffix,
+    summary: plan.summary === '' ? undefined : plan.summary,
+    systemSuffix: plan.suffix,
     compactedMessages: messages.length - kept.length,
     tokensBefore: before,
     tokensAfter: after,
     overBudget: after > options.budget.inputLimit,
     truncatedToolResults,
-    oldMessages: old,
+    oldMessages: plan.old,
   }
 }

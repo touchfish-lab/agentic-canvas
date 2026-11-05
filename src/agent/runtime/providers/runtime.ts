@@ -25,6 +25,12 @@ function createEpisodeId(): string {
   return `ep-${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 
+/** 取消与真实错误分开表达:用户点停止不应被报成 provider 失败。 */
+function isAbortError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return error.name === 'AbortError' || error.name === 'TimeoutError'
+}
+
 function toolResultContent(result: ToolExecutionResult): string {
   return result.ok ? (result.summary ?? '已完成') : `${result.code}: ${result.message}`
 }
@@ -49,6 +55,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private turnStartIndex = 0
   private compactionSignature: string | undefined
   private active = false
+  private signal: AbortSignal | undefined
   private stepMode = false
   private preparedStep: ReturnType<ProviderRuntime['buildRequest']> | undefined
   private turnEpisode = ''
@@ -98,6 +105,11 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   updateContext(context: string | undefined, hash?: string): void {
     this.systemContext = context
     this.contextHash = hash
+  }
+
+  /** Harness 注入取消信号;abort 会直接中断上游 fetch。 */
+  setAbortSignal(signal: AbortSignal | undefined): void {
+    this.signal = signal
   }
 
   beginTurn(input: ConversationInput): string {
@@ -161,6 +173,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           messages: prepared.request.messages,
           tools: prepared.request.tools,
           ...(prepared.request.system === undefined ? {} : { system: prepared.request.system }),
+          ...(this.signal === undefined ? {} : { signal: this.signal }),
         })) {
           if (event.kind === 'text-delta') {
             textChunks.push(event.text)
@@ -170,6 +183,14 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           }
         }
       } catch (error) {
+        if (isAbortError(error)) {
+          yield {
+            kind: 'error',
+            error: { code: 'aborted', message: '已取消本轮生成', retryable: false },
+          }
+          yield { kind: 'step-done', hasToolCalls: false }
+          return
+        }
         if (this.isContextOverflow(error) && !this.overflowSummaryAttempted) {
           this.overflowSummaryAttempted = true
           this.forceCompaction = true
@@ -268,6 +289,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     this.active = false
     this.stepMode = false
     this.preparedStep = undefined
+    this.buffered.clear()
   }
 
   resume(callId: string, result: ToolExecutionResult): void {
@@ -304,7 +326,10 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private isContextOverflow(error: unknown): boolean {
     if (!(error instanceof ProviderRequestError)) return false
     if (error.status !== 400 && error.status !== 413 && error.status !== 422) return false
-    return /context|token|too long|maximum|length/i.test(`${error.body} ${error.message}`)
+    // 只认 provider 明确的 overflow 特征:泛化的 "length"/"maximum" 会把普通 400 误判成超长
+    return /(context_length_exceeded|prompt is too long|request_too_large|maximum context|context window|too many tokens)/i.test(
+      `${error.body} ${error.message}`,
+    )
   }
 
   private async generateSummary(
@@ -318,6 +343,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         messages: [...oldMessages, { role: 'user', content: COMPACTION_INSTRUCTION }],
         tools: [],
         ...(this.systemContext === undefined ? {} : { system: this.systemContext }),
+        ...(this.signal === undefined ? {} : { signal: this.signal }),
       })) {
         if (event.kind === 'text-delta') chunks.push(event.text)
       }
@@ -424,6 +450,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
             messages: request.request.messages,
             tools: request.request.tools,
             ...(request.request.system === undefined ? {} : { system: request.request.system }),
+            ...(this.signal === undefined ? {} : { signal: this.signal }),
           })) {
             if (event.kind === 'text-delta') {
               textChunks.push(event.text)
@@ -509,15 +536,18 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     } catch (error) {
       yield {
         kind: 'error',
-        error: {
-          code: 'provider_error',
-          message: error instanceof Error ? error.message : String(error),
-          retryable: true,
-        },
+        error: isAbortError(error)
+          ? { code: 'aborted', message: '已取消本轮生成', retryable: false }
+          : {
+              code: 'provider_error',
+              message: error instanceof Error ? error.message : String(error),
+              retryable: true,
+            },
       }
       yield { kind: 'turn-done' }
     } finally {
       this.active = false
+      this.signal = undefined
     }
   }
 }

@@ -71,3 +71,12 @@
 - [ ] 6.2 (B) 真实 provider 手工/受控验证：自然语言 → 工具调用 → 画布更新
 - [ ] 6.3 (B) 取消、失败重试、刷新恢复、画布切换四条路径手工验证
 - [ ] 6.4 (A/C) 评审 harness 接口与 shared 改动；确认与 `m2-p0-tools` 的接口一致
+
+## 7. 自审整改(issue #38,随 PR #37 合入)
+
+- [x] 7.1 (B) Runtime 取消信号贯通到 provider;AbortError 映射为 `aborted`
+- [x] 7.2 (B) 流截断与非法工具入参显式报错(OpenAI `[DONE]`/`finish_reason`、Anthropic `message_stop`、SSE 多行 data 与 body cancel)
+- [x] 7.3 (B) 压缩摘要取裁剪前原文;兜底裁剪不丢历史;LLM summary 后移切点时补确定性摘要
+- [x] 7.4 (B) 会话历史 tool 配对、payload 逐 kind 校验、写失败保留 dirty、迁移落盘后再删旧键
+- [x] 7.5 (A) 空画布覆盖层不吃指针事件、撤销保留 transactions、拖拽钳制与陈旧提交保护、IME 组合态与光标置尾
+- [ ] 7.6 (A/C) `src/shared/store.ts` 的 `reset` 可选参数需三人同意后合入

@@ -259,4 +259,69 @@ describe('AgentSession', () => {
     expect(session.events()).toEqual([])
     clearSessionEvents('canvas-clear', storage)
   })
+
+  it('buildSessionHistory 为缺失结果的 tool-call 补一条失败结果(provider 需要成对)', () => {
+    const session = new AgentSession('canvas-unpaired', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '画图' })
+    session.append({ kind: 'assistant', turnId: 't1', text: '我来创建。' })
+    session.append({
+      kind: 'tool-call',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'create_elements', input: { elements: [] } },
+    })
+    session.append({ kind: 'user', turnId: 't2', text: '继续' })
+
+    const history = buildSessionHistory(session.events())
+    expect(history.filter((message) => message.role === 'tool')).toHaveLength(1)
+    expect(history[2]).toMatchObject({ role: 'tool', toolCallId: 'c1', isError: true })
+    expect(history.at(-1)).toEqual({ role: 'user', content: '继续' })
+  })
+
+  it('加载时丢弃 payload 不合法的历史事件', () => {
+    const events = [
+      { id: 'e1', turnId: 't1', at: 1, kind: 'user', text: '正常' },
+      // 缺 result 的 tool-result 会让 derive/buildHistory 抛错
+      {
+        id: 'e2',
+        turnId: 't1',
+        at: 2,
+        kind: 'tool-result',
+        call: { callId: 'c', toolName: 'x', input: {} },
+      },
+      { id: 'e3', turnId: 't1', at: 3, kind: 'context' },
+      { id: 'e4', turnId: 't1', at: 4, kind: 'episode', episode: 'ep-1' },
+    ]
+    storage.setItem(agentSessionStorageKey('canvas-bad-payload'), JSON.stringify(events))
+
+    const session = new AgentSession('canvas-bad-payload', storage)
+    expect(session.events().map((event) => event.kind)).toEqual(['user', 'episode'])
+  })
+
+  it('写入失败时保留 dirty, 下次 flush 重试而不是丢掉事件', () => {
+    let failing = true
+    const base = storage
+    const flaky: Storage = {
+      get length() {
+        return base.length
+      },
+      clear: () => base.clear(),
+      getItem: (key) => base.getItem(key),
+      key: (index) => base.key(index),
+      setItem: (key, value) => {
+        if (failing) throw new Error('QuotaExceededError')
+        base.setItem(key, value)
+      },
+      removeItem: (key) => base.removeItem(key),
+    }
+
+    const session = new AgentSession('canvas-quota', flaky)
+    session.append({ kind: 'user', turnId: 't1', text: '你好' })
+    session.flush()
+    expect(flaky.getItem(agentSessionStorageKey('canvas-quota'))).toBeNull()
+
+    failing = false
+    session.flush()
+    expect(flaky.getItem(agentSessionStorageKey('canvas-quota'))).not.toBeNull()
+  })
 })

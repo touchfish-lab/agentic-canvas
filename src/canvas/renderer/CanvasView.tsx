@@ -125,6 +125,12 @@ export function CanvasView({
     })
   }
 
+  // 元素必须留在画布内:拖出去之后既看不见也选不中,只能靠撤销救回来
+  const clampPosition = (position: Point, size: Size): Point => ({
+    x: Math.min(Math.max(0, position.x), Math.max(0, width - size.width)),
+    y: Math.min(Math.max(0, position.y), Math.max(0, height - size.height)),
+  })
+
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (drag === null) return
     const point = toCanvasPoint(event, event.currentTarget)
@@ -134,7 +140,10 @@ export function CanvasView({
       setDrag({
         ...drag,
         preview: {
-          position: { x: drag.original.position.x + dx, y: drag.original.position.y + dy },
+          position: clampPosition(
+            { x: drag.original.position.x + dx, y: drag.original.position.y + dy },
+            drag.original.size,
+          ),
           size: drag.original.size,
         },
       })
@@ -159,6 +168,12 @@ export function CanvasView({
     } else {
       nextHeight = Math.max(minSize, original.size.height + dy)
     }
+    // 缩放同样夹在画布内:左上角不能出界,右下角不能越过画布边
+    x = Math.min(Math.max(0, x), Math.max(0, width - minSize))
+    y = Math.min(Math.max(0, y), Math.max(0, height - minSize))
+    nextWidth = Math.min(nextWidth, width - x)
+    nextHeight = Math.min(nextHeight, height - y)
+
     setDrag({
       ...drag,
       preview: { position: { x, y }, size: { width: nextWidth, height: nextHeight } },
@@ -172,7 +187,16 @@ export function CanvasView({
       drag.preview.position.y !== drag.original.position.y ||
       drag.preview.size.width !== drag.original.size.width ||
       drag.preview.size.height !== drag.original.size.height
-    if (changed) {
+    // 拖拽期间元素可能已被撤销或 Agent 改过:此时不能拿拖拽开始时的几何覆盖新状态
+    const current = snapshot.document.elements[drag.id]
+    const stale =
+      current === undefined ||
+      current.position.x !== drag.original.position.x ||
+      current.position.y !== drag.original.position.y ||
+      current.size.width !== drag.original.size.width ||
+      current.size.height !== drag.original.size.height
+
+    if (changed && !stale) {
       if (drag.mode === 'move') {
         onElementMove?.(drag.id, drag.preview.position)
       } else {

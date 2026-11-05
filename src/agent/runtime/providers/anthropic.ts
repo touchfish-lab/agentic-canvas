@@ -1,6 +1,7 @@
 /** Anthropic Messages adapter(SSE + tool_use / tool_result)。 */
 
 import type { ToolDefinition } from '../../../shared/tool-protocol'
+import { parseToolArguments } from './arguments'
 import { ProviderRequestError } from './errors'
 import { readSseData } from './sse'
 import type {
@@ -60,15 +61,6 @@ function toAnthropicTools(tools: readonly ToolDefinition[]) {
   }))
 }
 
-function parseArguments(value: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(value) as unknown
-    return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
-  } catch {
-    return {}
-  }
-}
-
 export class AnthropicAdapter implements ProviderAdapter {
   readonly id = 'anthropic' as const
   private readonly baseURL: string
@@ -117,6 +109,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     }
 
     const toolUses = new Map<number, { id?: string; name?: string; json: string }>()
+    let sawMessageStop = false
     for await (const data of readSseData(response)) {
       let payload: Record<string, unknown>
       try {
@@ -154,16 +147,28 @@ export class AnthropicAdapter implements ProviderAdapter {
             call: {
               callId: call.id ?? `anthropic-call-${index}`,
               toolName: call.name,
-              input: parseArguments(call.json),
+              input: parseToolArguments(call.json, 'Anthropic'),
             },
           }
           toolUses.delete(index)
         }
+      } else if (type === 'message_stop') {
+        sawMessageStop = true
       } else if (type === 'error') {
-        const error = payload.error as { message?: string } | undefined
-        throw new ProviderRequestError(error?.message ?? 'Anthropic 流错误', 500)
+        const error = payload.error as { type?: string; message?: string } | undefined
+        // 带上 error.type 作为 body,让 context overflow 识别拿到 prompt is too long 等标记
+        throw new ProviderRequestError(
+          error?.message ?? 'Anthropic 流错误',
+          400,
+          `${error?.type ?? ''} ${error?.message ?? ''}`.trim(),
+        )
       }
     }
+    // 没有 message_stop 说明流被截断:未收完的 tool_use 不能当成完整调用
+    if (!sawMessageStop) {
+      throw new ProviderRequestError('Anthropic 流在 message_stop 之前中断', 502, '')
+    }
+
     yield { kind: 'done' }
   }
 }

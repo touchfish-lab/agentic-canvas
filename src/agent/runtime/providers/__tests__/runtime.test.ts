@@ -355,4 +355,35 @@ describe('ProviderRuntime', () => {
     expect(events.at(-1)?.kind).toBe('turn-done')
     await iterator.return?.()
   })
+
+  it('取消后把 AbortError 映射成 aborted, 不当成 provider_error', async () => {
+    let sawAborted = false
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request: ProviderStreamRequest) {
+        sawAborted = request.signal?.aborted === true
+        if (sawAborted) {
+          throw Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })
+        }
+        yield { kind: 'text-delta' as const, text: '不应到达' }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry(), {
+      contextWindow: 1000,
+      outputTokens: 100,
+    })
+    const controller = new AbortController()
+    runtime.setAbortSignal(controller.signal)
+    controller.abort()
+
+    const events: AgentEvent[] = []
+    for await (const event of runtime.converse({ message: '你好', context: '画布' })) {
+      events.push(event)
+    }
+
+    expect(sawAborted).toBe(true)
+    const error = events.find((event) => event.kind === 'error')
+    expect(error?.kind === 'error' ? error.error.code : undefined).toBe('aborted')
+  })
 })

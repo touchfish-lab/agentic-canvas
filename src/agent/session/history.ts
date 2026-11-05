@@ -74,5 +74,42 @@ export function buildSessionHistory(
     }
   }
   flushAssistant()
-  return messages
+  return pairToolResults(messages)
+}
+
+/**
+ * 补齐缺失的 tool 结果。
+ *
+ * 工具执行中卸载/刷新会留下「有 tool-call 无 tool-result」的历史,真实 provider 会以
+ * 400 invalid tool pairing 拒绝,之后每一轮都失败;这里按 callId 补一条失败结果兜底。
+ */
+function pairToolResults(messages: readonly AgentHistoryMessage[]): readonly AgentHistoryMessage[] {
+  const paired: AgentHistoryMessage[] = []
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]
+    if (message === undefined) continue
+    paired.push(message)
+    if (message.role !== 'assistant' || message.toolCalls === undefined) continue
+
+    const results = new Map<string, AgentHistoryMessage>()
+    let cursor = index + 1
+    while (cursor < messages.length && messages[cursor]?.role === 'tool') {
+      const result = messages[cursor] as AgentHistoryMessage & { toolCallId: string }
+      results.set(result.toolCallId, result)
+      cursor += 1
+    }
+    // tool 消息必须紧跟 assistant,且顺序与 toolCalls 一致
+    for (const call of message.toolCalls) {
+      paired.push(
+        results.get(call.callId) ?? {
+          role: 'tool',
+          toolCallId: call.callId,
+          content: 'aborted: 本轮在工具返回结果前中断,未产生结果',
+          isError: true,
+        },
+      )
+    }
+    index = cursor - 1
+  }
+  return paired
 }

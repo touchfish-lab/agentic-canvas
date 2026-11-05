@@ -7,7 +7,7 @@ import { createMockRuntimeProvider } from '../../runtime'
 import { ProviderRuntime } from '../../runtime/providers/runtime'
 import type { ProviderAdapter } from '../../runtime/providers/types'
 import { AgentHarness } from '../harness'
-import type { HarnessEvent } from '../types'
+import type { AgentHarnessDeps, HarnessEvent } from '../types'
 
 const call: ToolCall = {
   callId: 'call-harness-1',
@@ -266,8 +266,38 @@ describe('AgentHarness', () => {
     const iterator = first[Symbol.asyncIterator]()
     await iterator.next() // turn-started 后仍处于 busy
 
-    await expect(collect(harness.send('第二条'))).rejects.toThrow('不能并发')
+    // 守卫在调用 send() 时就生效,而不是等到首次 next()
+    expect(() => harness.send('第二条')).toThrow('不能并发')
     harness.stop()
     await iterator.return?.()
+  })
+
+  it('stop() 把 abort 信号注入 runtime', async () => {
+    let received: AbortSignal | undefined
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const runtime = {
+      id: 'test-runtime',
+      model: 'test-model',
+      tools: () => [],
+      setAbortSignal: (signal: AbortSignal | undefined) => {
+        received = signal
+      },
+      async *converse() {
+        await gate
+        yield { kind: 'turn-finished' as const }
+      },
+    } as unknown as AgentHarnessDeps['runtime']
+    const harness = new AgentHarness({ runtime, executeTool: async () => success(call) })
+
+    const stream = harness.send('开始')
+    expect(received?.aborted).toBe(false)
+    harness.stop()
+    expect(received?.aborted).toBe(true)
+
+    release()
+    await collect(stream).catch(() => [])
   })
 })

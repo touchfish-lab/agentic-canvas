@@ -15,6 +15,10 @@ import { planStep, type StepPlanner } from '../runtime/step-planner'
 import type { SteppableRuntime } from '../runtime/step-runtime'
 import type { AgentHarnessDeps, HarnessEvent, HarnessPlugin, HarnessState } from './types'
 
+async function* emptyEvents(): AsyncIterable<HarnessEvent> {
+  // 空输入不产生任何事件
+}
+
 let turnSeq = 0
 
 function createTurnId(): string {
@@ -52,6 +56,8 @@ export class AgentHarness {
   private readonly history?: () => readonly AgentHistoryMessage[]
   private readonly context?: () => ContextSnapshot | undefined
   private readonly stepPlanner: StepPlanner
+  /** Runtime 若支持注入取消信号,stop() 才能中断卡住的上游请求。 */
+  private readonly abortable: { setAbortSignal(signal: AbortSignal | undefined): void } | undefined
   private activeTurn: { id: string; controller: AbortController } | null = null
   private lastInput: string | null = null
 
@@ -62,6 +68,13 @@ export class AgentHarness {
     this.history = deps.history
     this.context = deps.context
     this.stepPlanner = deps.stepPlanner ?? planStep
+    const abortHost = this.runtime as unknown as {
+      setAbortSignal?: (signal: AbortSignal | undefined) => void
+    }
+    this.abortable =
+      typeof abortHost.setAbortSignal === 'function'
+        ? { setAbortSignal: (signal) => abortHost.setAbortSignal?.(signal) }
+        : undefined
     const plannerHost = this.runtime as unknown as {
       setStepPlanner?: (planner: StepPlanner) => void
     }
@@ -102,9 +115,15 @@ export class AgentHarness {
     return this.send(this.lastInput)
   }
 
-  async *send(raw: string): AsyncIterable<HarnessEvent> {
+  /**
+   * 发起一个 turn。
+   *
+   * 注意:守卫与 activeTurn 占位必须发生在「调用时」而不是「首次 next() 时」——
+   * async generator 的函数体是懒执行的,若放在生成器里,连续两次 send() 都会通过检查。
+   */
+  send(raw: string): AsyncIterable<HarnessEvent> {
     const input = raw.trim()
-    if (input === '') return
+    if (input === '') return emptyEvents()
     if (this.activeTurn !== null) {
       throw new Error('上一轮 Agent 仍在执行,不能并发发起新 turn')
     }
@@ -113,6 +132,15 @@ export class AgentHarness {
     const controller = new AbortController()
     this.activeTurn = { id: turnId, controller }
     this.lastInput = input
+    this.abortable?.setAbortSignal(controller.signal)
+    return this.runTurn(turnId, input, controller)
+  }
+
+  private async *runTurn(
+    turnId: string,
+    input: string,
+    controller: AbortController,
+  ): AsyncIterable<HarnessEvent> {
     // 必须在 turn-started 之前取历史:SessionRecorder 会在 turn-started 时写入当前 user
     let priorHistory: readonly AgentHistoryMessage[] | undefined
     let turnContext: ContextSnapshot | undefined
@@ -241,7 +269,8 @@ export class AgentHarness {
       const message = error instanceof Error ? error.message : String(error)
       yield this.emit({ kind: 'turn-failed', turnId, message })
     } finally {
-      this.activeTurn = null
+      if (this.activeTurn?.id === turnId) this.activeTurn = null
+      this.abortable?.setAbortSignal(undefined)
     }
   }
 
