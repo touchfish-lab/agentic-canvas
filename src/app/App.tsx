@@ -179,6 +179,8 @@ export function App() {
   const [editorTargetId, setEditorTargetId] = useState<string | null>(null)
   const [editorInitialText, setEditorInitialText] = useState('')
   const [editorSize, setEditorSize] = useState<{ width: number; height: number } | undefined>()
+  const [editorAlign, setEditorAlign] = useState<'left' | 'center' | 'right'>('left')
+  const [editorFontSize, setEditorFontSize] = useState(14)
   /**
    * 首页命令行 → 工作区的切换;有恢复内容或存在恢复提示时直接进入工作区。
    * 提示只渲染在 workspace topbar,停留在首页会静默丢失(issue #33)。
@@ -308,6 +310,8 @@ export function App() {
     setEditorTargetId(null)
     setEditorInitialText('')
     setEditorSize(undefined)
+    setEditorAlign('left')
+    setEditorFontSize(14)
     if (targetId !== null) {
       commitUpdate(targetId, { text })
       return
@@ -322,6 +326,8 @@ export function App() {
     setEditorTargetId(null)
     setEditorInitialText('')
     setEditorSize(undefined)
+    setEditorAlign('left')
+    setEditorFontSize(14)
   }
 
   /** 首页命令行或侧栏入口进入画布;prompt 会由 AgentPanel 挂载后自动执行 */
@@ -748,10 +754,21 @@ export function App() {
                       onElementDoubleClick={(id) => {
                         const element = store.getDocument().elements[id]
                         if (element === undefined || element.type === 'connector') return
-                        setEditorPoint(element.position)
+                        const isShape = element.type === 'shape'
+                        setEditorPoint({
+                          x: element.position.x + (isShape ? 4 : 0),
+                          y: element.position.y + (isShape ? 4 : 0),
+                        })
                         setEditorTargetId(id)
                         setEditorInitialText(element.text)
-                        setEditorSize(element.size)
+                        setEditorSize({
+                          width: Math.max(40, element.size.width - (isShape ? 8 : 0)),
+                          height: Math.max(30, element.size.height - (isShape ? 8 : 0)),
+                        })
+                        setEditorAlign(
+                          element.type === 'shape' ? 'center' : (element.style.textAlign ?? 'left'),
+                        )
+                        setEditorFontSize(element.style.fontSize ?? 14)
                       }}
                       onDeleteSelected={handleDeleteSelected}
                     >
@@ -760,6 +777,8 @@ export function App() {
                           key={`${editorTargetId ?? 'new'}-${editorPoint.x}-${editorPoint.y}`}
                           point={editorPoint}
                           initialValue={editorInitialText}
+                          align={editorAlign}
+                          fontSize={editorFontSize}
                           {...(editorSize === undefined
                             ? {}
                             : { width: editorSize.width, height: editorSize.height })}

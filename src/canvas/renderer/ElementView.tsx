@@ -88,6 +88,7 @@ function ElementLabel({
           fontWeight,
           color,
           opacity,
+          textShadow: '0 0 5px rgba(255, 255, 255, 0.95)',
           lineHeight: 1.35,
           overflow: 'hidden',
           overflowWrap: 'break-word',
@@ -99,6 +100,17 @@ function ElementLabel({
       </div>
     </foreignObject>
   )
+}
+
+/** 图形默认配色:模型未指定 style 时也保持有层次的视觉效果。 */
+const SHAPE_THEME: Record<
+  ShapeElement['shapeKind'],
+  { readonly fill: string; readonly stroke: string }
+> = {
+  rectangle: { fill: '#eef6ff', stroke: '#9dbfe8' },
+  circle: { fill: '#f0fdf4', stroke: '#8ac59d' },
+  diamond: { fill: '#fff7ed', stroke: '#e4b27b' },
+  triangle: { fill: '#fdf2f8', stroke: '#d8a0c0' },
 }
 
 /** 文本元素: foreignObject 承载自动换行的 HTML 文本容器 */
@@ -128,9 +140,10 @@ function ShapeElementView({ element }: { element: ShapeElement }) {
   const cx = x + width / 2
   const cy = y + height / 2
   const style = element.style
-  const stroke = style.stroke ?? '#475569'
+  const theme = SHAPE_THEME[element.shapeKind]
+  const stroke = style.stroke ?? theme.stroke
   const strokeWidth = style.strokeWidth ?? 1.5
-  const fill = style.fill ?? '#ffffff'
+  const fill = style.fill ?? theme.fill
 
   let shapeNode: ReactNode
   switch (element.shapeKind) {
@@ -185,7 +198,7 @@ function ShapeElementView({ element }: { element: ShapeElement }) {
 
   return (
     <g>
-      {shapeNode}
+      <g style={{ filter: 'drop-shadow(0 6px 12px rgba(31, 45, 61, 0.09))' }}>{shapeNode}</g>
       {element.text !== '' && (
         <ElementLabel
           text={element.text}
@@ -234,6 +247,7 @@ function ConnectorElementView({
         y2={endpoints.to.y}
         stroke={stroke}
         strokeWidth={strokeWidth}
+        strokeLinecap="round"
         strokeDasharray={style.strokeStyle === 'dashed' ? '8 6' : undefined}
         markerStart={style.arrowStart ? 'url(#connector-arrow-start)' : undefined}
         markerEnd={style.arrowEnd ? 'url(#connector-arrow-end)' : undefined}
