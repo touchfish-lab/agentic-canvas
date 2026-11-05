@@ -8,8 +8,11 @@ import {
   buildShapeElement,
   buildTextElement,
   buildUserCreateTransaction,
+  buildUserDeleteTransaction,
+  buildUserUpdateTransaction,
 } from '../interactions/userTransactions'
 import { compareHlc } from '../../shared/transaction'
+import { createCanvasStore } from '../store'
 
 afterEach(cleanup)
 
@@ -136,5 +139,102 @@ describe('行内文本编辑器(任务 6.3)', () => {
     input.focus()
     expect(input.selectionStart).toBe('已有文本'.length)
     expect(input.selectionEnd).toBe('已有文本'.length)
+  })
+})
+
+describe('用户更新/删除事务构造(M2 画布编辑)', () => {
+  it('更新事务 origin/actorId/操作形态正确, patch 经 store 生效', () => {
+    const store = createCanvasStore()
+    const text = buildTextElement({ x: 0, y: 0 }, '原标题')
+    store.applyTransaction(buildUserCreateTransaction([text]))
+
+    const tx = buildUserUpdateTransaction([
+      { elementId: text.id, patch: { position: { x: 120, y: 80 }, text: '新标题' } },
+    ])
+
+    expect(tx.origin).toBe('user')
+    expect(tx.actorId).toBe(LOCAL_USER_ACTOR_ID)
+    expect(tx.operations).toEqual([
+      {
+        kind: 'update',
+        elementId: text.id,
+        patch: { position: { x: 120, y: 80 }, text: '新标题' },
+      },
+    ])
+
+    store.applyTransaction(tx)
+    const updated = store.getDocument().elements[text.id]
+    expect(updated?.position).toEqual({ x: 120, y: 80 })
+    expect((updated as { text?: string } | undefined)?.text).toBe('新标题')
+  })
+
+  it('更新事务仍受结构不变量约束: 非法 patch 被拒绝且整体回滚', () => {
+    const store = createCanvasStore()
+    const text = buildTextElement({ x: 0, y: 0 }, '保留')
+    store.applyTransaction(buildUserCreateTransaction([text]))
+    const before = store.getDocument()
+
+    // style 置为字符串属于结构性损坏,必须由写入边界拒绝
+    const bad = buildUserUpdateTransaction([{ elementId: text.id, patch: { style: 'x' } }])
+    expect(() => store.applyTransaction(bad)).toThrow()
+    expect(store.getDocument()).toBe(before)
+  })
+
+  it('删除事务 origin 为 user, 删除元素后级联移除相连连线', () => {
+    const store = createCanvasStore()
+    const left = buildShapeElement({ x: 0, y: 0 }, 'rectangle', '左')
+    const right = buildShapeElement({ x: 300, y: 0 }, 'rectangle', '右')
+    store.applyTransaction(buildUserCreateTransaction([left, right]))
+
+    const connector = {
+      id: 'conn-1',
+      type: 'connector' as const,
+      fromId: left.id,
+      toId: right.id,
+      position: { x: 0, y: 0 },
+      size: { width: 0, height: 0 },
+      style: {},
+    }
+    store.applyTransaction(buildUserCreateTransaction([connector]))
+    expect(Object.keys(store.getDocument().elements)).toHaveLength(3)
+
+    const tx = buildUserDeleteTransaction([left.id])
+    expect(tx.origin).toBe('user')
+    expect(tx.actorId).toBe(LOCAL_USER_ACTOR_ID)
+    expect(tx.operations).toEqual([{ kind: 'delete', elementId: left.id }])
+
+    store.applyTransaction(tx)
+    // 被删节点与相连连线都消失,右节点保留
+    expect(store.getDocument().elements[left.id]).toBeUndefined()
+    expect(store.getDocument().elements['conn-1']).toBeUndefined()
+    expect(store.getDocument().elements[right.id]).toBeDefined()
+  })
+
+  it('删除不存在的元素被拒绝, 画布状态不变', () => {
+    const store = createCanvasStore()
+    const text = buildTextElement({ x: 0, y: 0 }, '存在的')
+    store.applyTransaction(buildUserCreateTransaction([text]))
+    const before = store.getDocument()
+
+    expect(() => store.applyTransaction(buildUserDeleteTransaction(['not-exist-id']))).toThrow()
+    expect(store.getDocument()).toBe(before)
+  })
+
+  it('同一批次内多次编辑各自成一条 update 操作, 一次提交', () => {
+    const store = createCanvasStore()
+    const a = buildTextElement({ x: 0, y: 0 }, 'A')
+    const b = buildTextElement({ x: 100, y: 0 }, 'B')
+    store.applyTransaction(buildUserCreateTransaction([a, b]))
+
+    const tx = buildUserUpdateTransaction([
+      { elementId: a.id, patch: { position: { x: 5, y: 5 } } },
+      { elementId: b.id, patch: { position: { x: 105, y: 5 } } },
+    ])
+    expect(tx.operations).toHaveLength(2)
+
+    store.applyTransaction(tx)
+    expect(store.getDocument().elements[a.id]?.position).toEqual({ x: 5, y: 5 })
+    expect(store.getDocument().elements[b.id]?.position).toEqual({ x: 105, y: 5 })
+    expect(store.getSnapshot().transactions).toHaveLength(2)
   })
 })
