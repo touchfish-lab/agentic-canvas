@@ -132,6 +132,22 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
   })
 
+  it('新建画布回到首页后, 左侧仍保留旧画布入口', async () => {
+    const { getByTestId } = render(<App />)
+    enterWorkspace()
+    fireEvent.click(getByTestId('toolbar-create-text'))
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
+
+    expect(screen.getByText('画成一张图')).toBeTruthy()
+    expect(document.querySelectorAll('.recent-item').length).toBeGreaterThanOrEqual(2)
+    fireEvent.click(document.querySelectorAll('.recent-item')[0] as HTMLElement)
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+  })
+
   it('最近画布列表可以切换回上一张画布', () => {
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()
