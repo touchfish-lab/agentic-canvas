@@ -41,6 +41,28 @@ M2 需要同时解决：真实模型、多轮工具调用、可取消、可重�
 
 **M2-H · DSH 适配 spike。** 先写一个只读适配器验证事件/工具调用映射；若 DSH 的 loop 与本地 `AgentHarness` 重叠，则只把 DSH 当 Runtime provider，不接管本地 memory。
 
+## Shared 公共契约变更（需三人确认）
+
+M2 触及 `src/shared/` 的四处公共类型。全部为**加性扩展**，不改变既有调用方行为；按 AGENTS.md 需要 A/B/C 三人确认。
+
+| 文件 | 变更 | 兼容性 | 动机 |
+|---|---|---|---|
+| `shared/agent-runtime.ts` | `AgentEvent` 增 `request` / `compaction` | 加性，未知事件类型的消费者需忽略 | request trace 与压缩可观测性（M2 3.11 / 3.9） |
+| `shared/agent-runtime.ts` | `ConversationInput` 增 `history` / `context` / `contextHash`；新增 `AgentHistoryMessage` | 加性，字段可选 | 真实 provider 多轮上下文（M2 3.5 / 4.1） |
+| `shared/agent-runtime.ts` | `AgentRuntime.updateContext?`（可选成员） | 加性，Mock 可忽略 | 工具执行后按 step 刷新 system context（M2 3.6） |
+| `shared/agent-runtime.ts` | `AgentErrorCode` 增 `context_budget_exceeded`；`RuntimeConfig` 增 `contextWindow` / `outputTokens` | 加性 | 预算硬兜底（M2 3.10 / 3.8） |
+| `shared/element.ts` | `ShapeKind` 增 `hexagon` / `star` | 加性，`invariants.ts` 与 `geometry.ts` 已同步 | M2 画布图形扩展 |
+| `shared/store.ts` | `CanvasStore.reset(doc?, options?)`，`CanvasResetOptions.keepTransactions` | 加性，参数可选 | 撤销不能抹掉 Agent 上下文依赖的事务历史 |
+
+### 关键取舍：撤销与事务历史
+
+M0 规格要求「撤销本身作为一条广播事务提交」。M2 的撤销实现是**快照栈 + `store.reset({ keepTransactions: true })`**，与规格存在差异：
+
+- 撤销不产生新事务，事务历史保留的是「被撤销之前」的记录；
+- 因此 `AgentSession` 的 user-origin history 必须按**当前文档存在性**过滤，否则模型会看到已被撤销的元素 ID（本 change 已实现，见 `src/agent/context/build.ts` 的 `buildHistory`）。
+
+**本 change 不做**：把撤销改成事务级实现（`revertedBy` 标记或逆向 patch 事务）。那属于后续 `m2-p0-tools` 范围；届时需同时移除上面这层存在性过滤，避免双重表达。
+
 ## Risks / Trade-offs
 
 - [真实模型 tool call 参数分片] → tool-call 回合使用非流式聚合，文本回合流式；adapter 做统一。
