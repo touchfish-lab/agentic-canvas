@@ -29,41 +29,95 @@ import {
   HIGHLIGHT_STROKE,
 } from './theme'
 
+/**
+ * 粗略估算可用字号:文本超过框内可容纳行数时按比例缩小,再配合裁剪兜底。
+ * 不依赖 DOM 测量,保证 jsdom/SSR 渲染稳定。
+ */
+function fitFontSize(text: string, width: number, height: number, base: number): number {
+  if (text === '') return base
+  const usableWidth = Math.max(1, width - 16)
+  const usableHeight = Math.max(1, height - 12)
+  const charsPerLine = Math.max(1, Math.floor(usableWidth / (base * 0.72)))
+  const lineCount = Math.ceil(text.length / charsPerLine)
+  const maxLines = Math.max(1, Math.floor(usableHeight / (base * 1.35)))
+  if (lineCount <= maxLines) return base
+  return Math.max(9, Math.floor((base * maxLines) / lineCount))
+}
+
+function ElementLabel({
+  text,
+  x,
+  y,
+  width,
+  height,
+  fontSize,
+  color,
+  align = 'center',
+  fontWeight,
+  fontFamily,
+  opacity,
+}: {
+  readonly text: string
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly fontSize: number
+  readonly color: string
+  readonly align?: 'left' | 'center' | 'right'
+  readonly fontWeight?: string | number
+  readonly fontFamily?: string
+  readonly opacity?: number
+}) {
+  return (
+    <foreignObject x={x} y={y} width={Math.max(1, width)} height={Math.max(1, height)}>
+      <div
+        data-role="element-label"
+        style={{
+          width: '100%',
+          height: '100%',
+          boxSizing: 'border-box',
+          padding: '6px 8px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent:
+            align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start',
+          textAlign: align,
+          fontSize: fitFontSize(text, width, height, fontSize),
+          fontFamily: fontFamily ?? 'sans-serif',
+          fontWeight,
+          color,
+          opacity,
+          lineHeight: 1.35,
+          overflow: 'hidden',
+          overflowWrap: 'break-word',
+          wordBreak: 'break-word',
+          whiteSpace: 'pre-wrap',
+        }}
+      >
+        {text}
+      </div>
+    </foreignObject>
+  )
+}
+
 /** 文本元素: foreignObject 承载自动换行的 HTML 文本容器 */
 function TextElementView({ element }: { element: TextElement }) {
   const style = element.style as TextElementStyle
   return (
-    <foreignObject
+    <ElementLabel
+      text={element.text}
       x={element.position.x}
       y={element.position.y}
       width={element.size.width}
       height={element.size.height}
-    >
-      <div
-        style={{
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent:
-            style.textAlign === 'center'
-              ? 'center'
-              : style.textAlign === 'right'
-                ? 'flex-end'
-                : 'flex-start',
-          fontSize: style.fontSize ?? 14,
-          fontFamily: style.fontFamily ?? 'sans-serif',
-          fontWeight: style.fontWeight,
-          color: style.color ?? '#1e293b',
-          opacity: style.opacity,
-          lineHeight: 1.5,
-          overflowWrap: 'break-word',
-          whiteSpace: 'pre-wrap',
-        }}
-      >
-        {element.text}
-      </div>
-    </foreignObject>
+      fontSize={style.fontSize ?? 14}
+      color={style.color ?? '#1e293b'}
+      align={style.textAlign ?? 'left'}
+      fontWeight={style.fontWeight}
+      fontFamily={style.fontFamily}
+      opacity={style.opacity}
+    />
   )
 }
 
@@ -133,17 +187,16 @@ function ShapeElementView({ element }: { element: ShapeElement }) {
     <g>
       {shapeNode}
       {element.text !== '' && (
-        <text
-          x={cx}
-          y={cy}
-          textAnchor="middle"
-          dominantBaseline="central"
+        <ElementLabel
+          text={element.text}
+          x={x + 4}
+          y={y + 4}
+          width={width - 8}
+          height={height - 8}
           fontSize={style.fontSize ?? 14}
-          fontFamily="sans-serif"
-          fill={style.color ?? '#1e293b'}
-        >
-          {element.text}
-        </text>
+          color={style.color ?? '#1e293b'}
+          align="center"
+        />
       )}
     </g>
   )

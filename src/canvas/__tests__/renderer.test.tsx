@@ -96,7 +96,9 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     expect(container.querySelectorAll('[data-element-id="tri1"] polygon')).toHaveLength(1)
 
     // 图形标签
-    expect(container.querySelector('[data-element-id="r1"] text')?.textContent).toBe('标签-r1')
+    expect(
+      container.querySelector('[data-element-id="r1"] [data-role="element-label"]')?.textContent,
+    ).toBe('标签-r1')
   })
 
   it('connector auto 端点按两端元素几何计算: 并排矩形与椭圆连线落在相接边缘', () => {
@@ -187,6 +189,31 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     const shapeRect = container.querySelector('[data-element-id="r1"] rect') as Element
     fireEvent.dblClick(shapeRect, { clientX: 350, clientY: 130 })
     expect(points).toHaveLength(1)
+  })
+
+  it('长文本会换行/缩小并裁剪在元素框内', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(
+      createTx([
+        textElement('t-long', 0, 0, '这是一个非常长的文本'.repeat(20)),
+        shape('r-long', 'rectangle', 300, 0),
+      ]),
+    )
+    const { container } = render(<CanvasView store={store} width={600} height={300} />)
+
+    const textLabel = container.querySelector(
+      '[data-element-id="t-long"] [data-role="element-label"]',
+    ) as HTMLElement | null
+    expect(textLabel).not.toBeNull()
+    expect(textLabel?.style.overflow).toBe('hidden')
+    expect(textLabel?.style.whiteSpace).toBe('pre-wrap')
+    expect(Number.parseInt(textLabel?.style.fontSize ?? '99', 10)).toBeLessThan(14)
+
+    const shapeLabel = container.querySelector(
+      '[data-element-id="r-long"] [data-role="element-label"]',
+    ) as HTMLElement | null
+    expect(shapeLabel).not.toBeNull()
+    expect(shapeLabel?.style.overflow).toBe('hidden')
   })
 
   it('点击元素触发 onElementSelect, 点击空白返回 null', () => {
