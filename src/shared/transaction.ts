@@ -198,5 +198,17 @@ export function validateTransactionAttribution(tx: unknown): AttributionValidati
     return { ok: false, error: '事务 "operations" 必须为操作数组' }
   }
 
+  // 可选字段 reverts(撤销/重做事务关联的目标事务 ID 列表)。
+  // 缺失合法;只要出现就必须是非空字符串数组,否则 context history 会把它
+  // 当成「已标记撤销」而静默丢弃合法事务(M2 撤销链路依赖该字段的数组语义)。
+  if (candidate.reverts !== undefined) {
+    if (!Array.isArray(candidate.reverts)) {
+      return { ok: false, error: '事务 "reverts" 必须为事务 ID 字符串数组' }
+    }
+    if (!candidate.reverts.every((id) => typeof id === 'string' && id.trim() !== '')) {
+      return { ok: false, error: '事务 "reverts" 的元素必须为非空字符串' }
+    }
+  }
+
   return { ok: true }
 }
