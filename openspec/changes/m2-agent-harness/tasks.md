@@ -54,7 +54,7 @@
 - [x] 4.3 (B) 服务端代理持有 API key；浏览器不接触 key；Mock 仍为默认离线模式
 - [x] 4.4 (B) provider fixture 测试：统一事件序列、工具参数、失败/取消
 - 备注: Vite dev/preview middleware 已接 `/api/openai|anthropic`; fake OpenAI 上游验证了 tool call + 多轮 history, 真实 key 手工验收仍待做。
-- [ ] 4.5 (B) DSH 适配 spike：验证 tool-call/resume 语义；结论回写本 change，不阻塞主链路
+- [x] 4.5 (B) DSH 适配 spike：验证 tool-call/resume 语义；结论回写本 change，不阻塞主链路（见 `dsh-spike.md`：事件可映射，但 DSH 自带 loop/session/压缩，不能作为 `AgentRuntime` 接入，M2 不动依赖）
 
 > 4.3 的 server proxy handler 已具备，HTTP 进程接线与真实 key 验证仍待做。
 
