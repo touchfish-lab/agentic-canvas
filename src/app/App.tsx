@@ -14,6 +14,7 @@ import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo } from './useCanvasUndo'
 import { createAnthropicProvider, createOpenAICompatibleProvider } from '../agent/runtime/providers'
 import {
+  buildConnectorElement,
   buildShapeElement,
   buildTextElement,
   buildUserCreateTransaction,
@@ -809,6 +810,14 @@ export function App() {
                           size: geometry.size,
                         })
                       }
+                      onConnect={({ fromId, toId, fromAnchor, toAnchor }) => {
+                        const elements = store.getDocument().elements
+                        const from = elements[fromId]
+                        const to = elements[toId]
+                        if (from === undefined || to === undefined) return
+                        if (from.type === 'connector' || to.type === 'connector') return
+                        commitCreate([buildConnectorElement(from, to, fromAnchor, toAnchor)])
+                      }}
                       onElementDoubleClick={(id) => {
                         const element = store.getDocument().elements[id]
                         if (element === undefined || element.type === 'connector') return

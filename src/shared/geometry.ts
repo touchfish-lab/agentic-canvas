@@ -216,3 +216,107 @@ export function computeConnectorEndpoints(
     to: computeAnchorPoint(toElement, toAnchor, fromCenter),
   }
 }
+
+/** 连接线出口方向 */
+export type ConnectorSide = 'top' | 'right' | 'bottom' | 'left'
+
+/** 根据显式锚点或两端相对位置选择出口方向(auto 取主轴方向)。 */
+export function resolveConnectorSide(
+  element: CanvasElement,
+  anchor: AnchorPosition,
+  toward: Point,
+): ConnectorSide {
+  if (anchor === 'top' || anchor === 'right' || anchor === 'bottom' || anchor === 'left') {
+    return anchor
+  }
+  const bbox = computeElementBoundingBox(element)
+  const center = boundingBoxCenter(bbox)
+  const dx = toward.x - center.x
+  const dy = toward.y - center.y
+  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? 'right' : 'left'
+  return dy >= 0 ? 'bottom' : 'top'
+}
+
+function offsetPoint(point: Point, side: ConnectorSide, distance: number): Point {
+  switch (side) {
+    case 'top':
+      return { x: point.x, y: point.y - distance }
+    case 'right':
+      return { x: point.x + distance, y: point.y }
+    case 'bottom':
+      return { x: point.x, y: point.y + distance }
+    case 'left':
+      return { x: point.x - distance, y: point.y }
+  }
+}
+
+function dedupePoints(points: readonly Point[]): Point[] {
+  const result: Point[] = []
+  for (const point of points) {
+    const last = result.at(-1)
+    if (
+      last !== undefined &&
+      Math.abs(last.x - point.x) < 0.01 &&
+      Math.abs(last.y - point.y) < 0.01
+    ) {
+      continue
+    }
+    result.push(point)
+  }
+  return result
+}
+
+/**
+ * 生成连接线的正交折线控制点。
+ *
+ * 第一版规则:
+ * - 两端先沿锚点方向外扩 CONNECTOR_GAP;
+ * - 水平-水平走中线竖直折返,垂直-垂直走中线水平折返;
+ * - 水平-垂直直接用一个肘点相接;
+ * - 不做障碍物避让,但保证路径不穿过两端节点内部。
+ */
+export const CONNECTOR_GAP = 24
+
+export function computeConnectorPathPoints(
+  fromElement: CanvasElement,
+  toElement: CanvasElement,
+  fromAnchor: AnchorPosition = 'auto',
+  toAnchor: AnchorPosition = 'auto',
+): readonly Point[] {
+  const fromCenter = boundingBoxCenter(computeElementBoundingBox(fromElement))
+  const toCenter = boundingBoxCenter(computeElementBoundingBox(toElement))
+  const fromSide = resolveConnectorSide(fromElement, fromAnchor, toCenter)
+  const toSide = resolveConnectorSide(toElement, toAnchor, fromCenter)
+  const from = computeAnchorPoint(fromElement, fromAnchor, toCenter)
+  const to = computeAnchorPoint(toElement, toAnchor, fromCenter)
+  const fromOut = offsetPoint(from, fromSide, CONNECTOR_GAP)
+  const toOut = offsetPoint(to, toSide, CONNECTOR_GAP)
+
+  const horizontal = (side: ConnectorSide) => side === 'left' || side === 'right'
+  const points: Point[] = [from, fromOut]
+
+  if (horizontal(fromSide) && horizontal(toSide)) {
+    const sameDirection = fromSide === toSide
+    const midX = sameDirection
+      ? fromSide === 'right'
+        ? Math.max(fromOut.x, toOut.x) + CONNECTOR_GAP
+        : Math.min(fromOut.x, toOut.x) - CONNECTOR_GAP
+      : (fromOut.x + toOut.x) / 2
+    points.push({ x: midX, y: fromOut.y }, { x: midX, y: toOut.y })
+  } else if (!horizontal(fromSide) && !horizontal(toSide)) {
+    const sameDirection = fromSide === toSide
+    const midY = sameDirection
+      ? fromSide === 'bottom'
+        ? Math.max(fromOut.y, toOut.y) + CONNECTOR_GAP
+        : Math.min(fromOut.y, toOut.y) - CONNECTOR_GAP
+      : (fromOut.y + toOut.y) / 2
+    points.push({ x: fromOut.x, y: midY }, { x: toOut.x, y: midY })
+  } else if (horizontal(fromSide)) {
+    points.push({ x: toOut.x, y: fromOut.y })
+  } else {
+    points.push({ x: fromOut.x, y: toOut.y })
+  }
+
+  points.push(toOut, to)
+  return dedupePoints(points)
+}
