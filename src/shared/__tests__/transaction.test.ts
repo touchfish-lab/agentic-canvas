@@ -28,6 +28,28 @@ describe('归因事务字段校验 (任务 2.2, D9)', () => {
     expect(validateTransactionAttribution({}).ok).toBe(false)
     expect(validateTransactionAttribution({ id: '1', origin: 'user', actorId: 'u' }).ok).toBe(false)
   })
+
+  it('可选字段 reverts 缺失合法, 出现时必须是非空字符串数组', () => {
+    const base = {
+      id: 'tx-reverts',
+      origin: 'user' as const,
+      actorId: 'usr-1',
+      episode: 'ep-1',
+      hlc: createHlc(1759800000000, 0),
+      operations: [{ kind: 'delete' as const, elementId: 'elem-1' }],
+    }
+
+    // 缺失合法
+    expect(validateTransactionAttribution(base).ok).toBe(true)
+    // 合法数组
+    expect(validateTransactionAttribution({ ...base, reverts: ['tx-1', 'tx-2'] }).ok).toBe(true)
+    // 非数组:会被 history 误判为「已撤销」而静默丢弃合法事务,必须拒绝
+    expect(validateTransactionAttribution({ ...base, reverts: 'tx-1' }).ok).toBe(false)
+    expect(validateTransactionAttribution({ ...base, reverts: null }).ok).toBe(false)
+    // 数组元素必须是字符串
+    expect(validateTransactionAttribution({ ...base, reverts: [1] }).ok).toBe(false)
+    expect(validateTransactionAttribution({ ...base, reverts: [''] }).ok).toBe(false)
+  })
 })
 
 describe('HLC 混合逻辑时钟算法 (D14)', () => {
