@@ -8,7 +8,13 @@ import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 
 /** UI 消费的 harness 事件。 */
 export type HarnessEvent =
-  | { readonly kind: 'turn-started'; readonly turnId: string; readonly input: string }
+  | {
+      readonly kind: 'turn-started'
+      readonly turnId: string
+      readonly input: string
+      /** 重试发起的轮次:输入与上一轮相同,消费方不应再记一条「用户消息」 */
+      readonly retry?: boolean
+    }
   | { readonly kind: 'episode-started'; readonly turnId: string; readonly episode: string }
   | { readonly kind: 'text-delta'; readonly turnId: string; readonly text: string }
   | { readonly kind: 'text-done'; readonly turnId: string }

@@ -193,7 +193,7 @@ describe('AgentHarness', () => {
     const runtime = createRuntime([
       { kind: 'fail', error: { code: 'provider_error', message: '模拟失败', retryable: true } },
     ])
-    const started: string[] = []
+    const started: Array<{ input: string; retry: boolean }> = []
     const harness = new AgentHarness({
       runtime,
       executeTool: async (toolCall) => success(toolCall),
@@ -201,7 +201,9 @@ describe('AgentHarness', () => {
         {
           name: 'turn-recorder',
           onEvent: (event) => {
-            if (event.kind === 'turn-started') started.push(event.input)
+            if (event.kind === 'turn-started') {
+              started.push({ input: event.input, retry: event.retry === true })
+            }
           },
         },
       ],
@@ -212,7 +214,11 @@ describe('AgentHarness', () => {
     expect(retryStream).not.toBeNull()
     await collect(retryStream!)
 
-    expect(started).toEqual(['重试我', '重试我'])
+    // 输入相同,但重试轮必须带标记,消费方据此不再记一条用户消息
+    expect(started).toEqual([
+      { input: '重试我', retry: false },
+      { input: '重试我', retry: true },
+    ])
   })
 
   it('plugin 通过 onEvent 观察完整事件流', async () => {

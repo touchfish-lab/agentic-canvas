@@ -86,11 +86,13 @@ async function renderPanel(
   resultFor?: (call: ToolCall) => ToolExecutionResult,
   canvasId?: string,
   context?: AgentPanelDeps['context'],
+  executeToolImpl?: (call: ToolCall) => Promise<ToolExecutionResult>,
 ) {
   const runtime = createMockRuntimeProvider().createRuntime(runtimeDeps) as ScriptedRuntime
   runtime.load(script)
-  const executeTool = vi.fn(async (call: ToolCall): Promise<ToolExecutionResult> =>
-    (resultFor ?? makeSuccess)(call),
+  const executeTool = vi.fn(
+    executeToolImpl ??
+      (async (call: ToolCall): Promise<ToolExecutionResult> => (resultFor ?? makeSuccess)(call)),
   )
   const onHighlight = vi.fn()
   const deps: AgentPanelDeps = {
@@ -106,7 +108,7 @@ async function renderPanel(
     await user.type(screen.getByRole('textbox', { name: '指令输入' }), message)
     await user.click(screen.getByRole('button', { name: '发送' }))
   }
-  return { executeTool, onHighlight, send }
+  return { runtime, executeTool, onHighlight, send }
 }
 
 afterEach(cleanup)
@@ -289,5 +291,72 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     const groups = document.querySelectorAll('[data-episode]')
     expect(groups).toHaveLength(1)
     expect(within(groups[0] as HTMLElement).getAllByText('create_elements')).toHaveLength(2)
+  })
+})
+
+describe('M2 任务 6.3:取消与失败重试', () => {
+  it('取消:点停止后本轮终止, 迟到结果不再 resume, 页面给出停止提示', async () => {
+    let release: (result: ToolExecutionResult) => void = () => undefined
+    const pending = new Promise<ToolExecutionResult>((resolve) => {
+      release = resolve
+    })
+    const { runtime, executeTool, send } = await renderPanel(
+      [{ kind: 'call', call: callA }],
+      undefined,
+      undefined,
+      undefined,
+      () => pending,
+    )
+    const resumeSpy = vi.spyOn(runtime, 'resume')
+
+    await send('创建文本')
+    expect(await screen.findByLabelText('执行记录')).toBeInTheDocument()
+
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '停止' }))
+    // 挂起中的工具调用在停止后才回传:harness 必须丢弃它而不是 resume 续写
+    release(makeSuccess(callA))
+
+    // 停止要有可见反馈(停止可能发生在工具结果已回传之后,此时没有 running 记录可关)
+    expect(await screen.findByRole('status')).toHaveTextContent('本轮已停止')
+    expect(resumeSpy).not.toHaveBeenCalled()
+    expect(executeTool).toHaveBeenCalledTimes(1)
+
+    // 停止按钮换回发送按钮,输入框恢复可用(可以立刻再发一条)
+    expect(await screen.findByRole('button', { name: '发送' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '指令输入' })).toBeEnabled()
+
+    // 下一次发送清除停止提示
+    runtime.load([{ kind: 'say', text: '重新开始' }])
+    await send('再来一次')
+    expect(await screen.findByText('重新开始')).toBeInTheDocument()
+    expect(screen.queryByText(/本轮已停止/)).toBeNull()
+  })
+
+  it('失败重试:点重试复用上一轮输入开新 turn, 用户消息不重复', async () => {
+    const { runtime, send } = await renderPanel([
+      {
+        kind: 'fail',
+        error: { code: 'provider_error', message: '模拟供应商故障', retryable: true },
+      },
+    ])
+
+    await send('帮我画个流程图')
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('模拟供应商故障')).toBeInTheDocument()
+
+    // 第二轮换成成功脚本:重试走的是同一个 runtime,只是脚本被换掉了
+    runtime.load([{ kind: 'say', text: '这次成功了' }])
+
+    const user = userEvent.setup()
+    await user.click(within(alert).getByRole('button', { name: '重试' }))
+
+    expect(await screen.findByText('这次成功了')).toBeInTheDocument()
+    // 界面上只有一条用户消息,持久化的 session 里也只有一条 user 事件
+    expect(screen.getAllByText('帮我画个流程图')).toHaveLength(1)
+    const events = JSON.parse(
+      window.localStorage.getItem(agentSessionStorageKey('default')) ?? '[]',
+    ) as Array<{ kind: string }>
+    expect(events.filter((event) => event.kind === 'user')).toHaveLength(1)
   })
 })
