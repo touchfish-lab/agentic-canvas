@@ -1,0 +1,147 @@
+import { describe, expect, it } from 'vitest'
+import { createCanvasStore } from '../../canvas/store'
+import { createBuiltinToolRegistry } from '../builtin'
+import type { ToolExecutionContext, ToolStorePort } from '../registry'
+import { createTempIdScope } from '../temp-id'
+import type { ToolCall } from '../protocol'
+
+const sceneInput = {
+  template: 'timeline',
+  title: '林李大战',
+  subtitle: '林丹 × 李宗伟',
+  timelineLabel: '对决时间轴',
+  events: [
+    { year: '2004', detail: '首次交手。' },
+    { year: '2008', detail: '林丹夺冠。' },
+    { year: '2012', detail: '林丹卫冕。' },
+  ],
+  specs: [{ label: '总交手', value: '40 次' }],
+}
+
+function setup(): {
+  registry: ReturnType<typeof createBuiltinToolRegistry>
+  store: ReturnType<typeof createCanvasStore>
+  ctx: ToolExecutionContext
+} {
+  const store = createCanvasStore()
+  const port: ToolStorePort = {
+    apply: (transaction) => store.applyTransaction(transaction),
+    getDocument: () => store.getDocument(),
+  }
+  return {
+    registry: createBuiltinToolRegistry(),
+    store,
+    ctx: {
+      actorId: 'agent-scene',
+      episode: 'ep-scene',
+      store: port,
+      tempIds: createTempIdScope(() => 'ignored'),
+    },
+  }
+}
+
+const call = (name: string, input: Record<string, unknown>, id = name): ToolCall => ({
+  callId: id,
+  toolName: name,
+  input,
+})
+
+describe('reflow_scene', () => {
+  it('保留 sceneId, 按 spec 重建子元素并只留一个场景句柄', async () => {
+    const { registry, store, ctx } = setup()
+    const created = await registry.execute(call('create_scene', sceneInput), ctx)
+    expect(created.ok).toBe(true)
+    const doc = store.getDocument()
+    const scene = Object.values(doc.elements).find((element) => element.type === 'scene')
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+    const oldChildren = Object.values(doc.elements).filter(
+      (element) => element.sceneId === scene.id,
+    )
+    expect(oldChildren.length).toBeGreaterThan(10)
+
+    const reflowed = await registry.execute(
+      call('reflow_scene', { sceneId: scene.id }, 'reflow-1'),
+      ctx,
+    )
+    expect(reflowed.ok).toBe(true)
+    if (!reflowed.ok) throw new Error(reflowed.message)
+    const after = store.getDocument()
+    const scenes = Object.values(after.elements).filter((element) => element.type === 'scene')
+    expect(scenes).toHaveLength(1)
+    expect(after.elements[scene.id]).toBeDefined()
+    const newChildren = Object.values(after.elements).filter(
+      (element) => element.sceneId === scene.id,
+    )
+    expect(newChildren.length).toBeGreaterThan(10)
+    expect(
+      newChildren.some((element) => element.type === 'connector' || element.type === 'shape'),
+    ).toBe(true)
+    expect(
+      newChildren.some(
+        (element) => element.type === 'text' && (element as { text: string }).text === '对决时间轴',
+      ),
+    ).toBe(true)
+    expect(
+      Object.values(after.elements).filter((element) => element.sceneId === scene.id).length,
+    ).toBe(newChildren.length)
+  })
+
+  it('先更新 scene.spec, 再 reflow 会改写场景内容', async () => {
+    const { registry, store, ctx } = setup()
+    const created = await registry.execute(call('create_scene', sceneInput), ctx)
+    expect(created.ok).toBe(true)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+
+    const updated = await registry.execute(
+      call(
+        'update_elements',
+        {
+          updates: [
+            {
+              elementId: scene.id,
+              spec: {
+                ...sceneInput,
+                title: '林李大战 · 新版',
+                events: [
+                  { year: '2004', detail: '首次交手。' },
+                  { year: '2008', detail: '北京奥运决赛。' },
+                  { year: '2012', detail: '伦敦卫冕。' },
+                  { year: '2016', detail: '里约半决赛。' },
+                  { year: '2018', detail: '全英第 40 次交手。' },
+                ],
+              },
+              title: '林李大战 · 新版',
+            },
+          ],
+        },
+        'update-scene',
+      ),
+      ctx,
+    )
+    expect(updated.ok).toBe(true)
+    const reflowed = await registry.execute(
+      call('reflow_scene', { sceneId: scene.id }, 'reflow-2'),
+      ctx,
+    )
+    expect(reflowed.ok).toBe(true)
+    if (!reflowed.ok) throw new Error(reflowed.message)
+    const texts = Object.values(store.getDocument().elements)
+      .filter((element) => element.sceneId === scene.id && element.type === 'text')
+      .map((element) => (element as { text: string }).text)
+    expect(texts).toContain('林李大战 · 新版')
+    expect(texts).toContain('2018')
+  })
+
+  it('不存在的 sceneId 返回 invalid_params, store 不变', async () => {
+    const { registry, store, ctx } = setup()
+    const before = store.getDocument()
+    const result = await registry.execute(call('reflow_scene', { sceneId: 'missing' }), ctx)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe('invalid_params')
+    expect(store.getDocument()).toBe(before)
+  })
+})

@@ -200,7 +200,11 @@ export class CanvasStoreImpl implements CanvasStore {
         }
         if (
           !rawElem.type ||
-          (rawElem.type !== 'text' && rawElem.type !== 'shape' && rawElem.type !== 'connector')
+          (rawElem.type !== 'text' &&
+            rawElem.type !== 'shape' &&
+            rawElem.type !== 'image' &&
+            rawElem.type !== 'scene' &&
+            rawElem.type !== 'connector')
         ) {
           throw new StoreOperationError(`创建操作失败: 元素 type "${String(rawElem.type)}" 非法`)
         }
@@ -216,6 +220,21 @@ export class CanvasStoreImpl implements CanvasStore {
         }
         if (rawElem.type === 'shape' && typeof rawElem.text !== 'string') {
           throw new StoreOperationError(`创建图形元素失败: "text" 字段必填且必须为字符串`)
+        }
+        if (rawElem.type === 'image' && (typeof rawElem.src !== 'string' || rawElem.src === '')) {
+          throw new StoreOperationError(`创建图片元素失败: "src" 字段必填且必须是非空字符串`)
+        }
+        if (rawElem.type === 'scene') {
+          const scene = rawElem as { template?: unknown; spec?: unknown; title?: unknown }
+          if (typeof scene.template !== 'string' || scene.template === '') {
+            throw new StoreOperationError('创建场景元素失败: "template" 必须是非空字符串')
+          }
+          if (!scene.spec || typeof scene.spec !== 'object' || Array.isArray(scene.spec)) {
+            throw new StoreOperationError('创建场景元素失败: "spec" 必须是对象')
+          }
+          if (typeof scene.title !== 'string') {
+            throw new StoreOperationError('创建场景元素失败: "title" 必须是字符串')
+          }
         }
         if (rawElem.type === 'connector') {
           if (!rawElem.fromId || typeof rawElem.fromId !== 'string') {

@@ -78,10 +78,10 @@ describe('buildCanvasContext', () => {
     store.applyTransaction(buildUserCreateTransaction(elements, 'ep-big'))
     store.setSelection([selected.id])
 
-    const context = buildCanvasContext(store, { maxChars: 1600 })
+    const context = buildCanvasContext(store, { maxChars: 2400 })
 
     expect(context.selected.map((element) => element.id)).toEqual([selected.id])
-    expect(context.estimatedChars).toBeLessThanOrEqual(1600)
+    expect(context.estimatedChars).toBeLessThanOrEqual(2400)
     expect(context.nearby.length).toBeLessThan(12)
     expect(context.history.length).toBeLessThanOrEqual(1)
     expect(context.omitted).toBeGreaterThan(0)
@@ -249,7 +249,9 @@ describe('buildCanvasContext: 撤销后的历史一致性', () => {
         'ep-update',
       ),
     )
-    expect(store.getDocument().elements[text.id]?.text).toBe('更新后')
+    expect((store.getDocument().elements[text.id] as { text?: string } | undefined)?.text).toBe(
+      '更新后',
+    )
 
     store.reset(beforeUpdate, { keepTransactions: true })
     const history = buildCanvasContext(store).history

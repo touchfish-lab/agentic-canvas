@@ -16,6 +16,7 @@ import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import type {
   CanvasElement,
   ConnectorElement,
+  ImageElement,
   Point,
   ShapeElement,
   TextElement,
@@ -310,6 +311,23 @@ function polylineMidpoint(points: readonly { x: number; y: number }[]): Point {
   return points.at(-1) ?? { x: 0, y: 0 }
 }
 
+function ImageElementView({ element }: { element: ImageElement }) {
+  const { x, y } = element.position
+  const { width, height } = element.size
+  return (
+    <image
+      data-role="image-element"
+      href={element.src}
+      x={x}
+      y={y}
+      width={width}
+      height={height}
+      preserveAspectRatio={element.style.fit === 'contain' ? 'xMidYMid meet' : 'xMidYMid slice'}
+      style={{ pointerEvents: 'none' }}
+    />
+  )
+}
+
 function ConnectorElementView({
   element,
   fromElement,
@@ -387,6 +405,10 @@ export function ElementView({
     content = <TextElementView element={element} />
   } else if (element.type === 'shape') {
     content = <ShapeElementView element={element} />
+  } else if (element.type === 'image') {
+    content = <ImageElementView element={element} />
+  } else if (element.type === 'scene') {
+    content = null
   } else {
     const fromElement = elements[element.fromId]
     const toElement = elements[element.toId]

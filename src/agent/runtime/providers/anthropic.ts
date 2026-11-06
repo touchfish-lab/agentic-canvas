@@ -48,7 +48,20 @@ function toAnthropicMessages(messages: readonly ProviderMessage[]) {
       result.push({ role: 'assistant', content })
       continue
     }
-    result.push({ role: 'user', content: [{ type: 'text', text: message.content }] })
+    result.push({
+      role: 'user',
+      content: [
+        ...(message.content === '' ? [] : [{ type: 'text', text: message.content }]),
+        ...(message.images ?? []).map((image) => ({
+          type: 'image',
+          source: {
+            type: 'base64',
+            media_type: image.mediaType,
+            data: image.data,
+          },
+        })),
+      ],
+    })
   }
   return result
 }

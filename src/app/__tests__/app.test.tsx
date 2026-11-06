@@ -52,6 +52,24 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
   })
 
+  it('首页输入框支持粘贴图片并带入 Agent 会话', async () => {
+    render(<App />)
+    const file = new File([new Uint8Array([1, 2, 3])], 'landing-paste.png', {
+      type: 'image/png',
+    })
+    fireEvent.paste(screen.getByLabelText('指令输入'), {
+      clipboardData: {
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+        files: [file],
+      },
+    })
+    expect(await screen.findByAltText('landing-paste.png')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => expect(screen.queryByText('画成一张图')).toBeNull())
+    expect(await screen.findAllByAltText('landing-paste.png')).not.toHaveLength(0)
+  })
+
   it('空画布启动: 工具栏与画布渲染, 无恢复提示', () => {
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()
@@ -60,6 +78,21 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(getByText('元素 0')).toBeTruthy()
     expect(document.querySelector('[data-component="canvas-view"] svg')).not.toBeNull()
     expect(document.querySelector('[data-testid="restore-warning"]')).toBeNull()
+  })
+
+  it('画布底部 composer 支持粘贴图片并显示缩略图', async () => {
+    render(<App />)
+    enterWorkspace()
+    const file = new File([new Uint8Array([1, 2, 3])], 'canvas-pasted.png', {
+      type: 'image/png',
+    })
+    fireEvent.paste(screen.getByLabelText('画布指令输入'), {
+      clipboardData: {
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+        files: [file],
+      },
+    })
+    expect(await screen.findByAltText('canvas-pasted.png')).toBeInTheDocument()
   })
 
   it('从连接点拖到已有图形创建连线', () => {

@@ -171,4 +171,55 @@ describe('provider adapters', () => {
       'message_stop',
     )
   })
+  it('OpenAI-compatible 与 Anthropic 把图片作为 image content block 发送', async () => {
+    const image = { mediaType: 'image/webp' as const, data: 'aGVsbG8=', name: 'shot.webp' }
+    let openaiBody: Record<string, unknown> | undefined
+    const openai = new OpenAICompatibleAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: async (_url, init) => {
+        openaiBody = JSON.parse(String(init.body)) as Record<string, unknown>
+        return responseFrom(['data: [DONE]\n\n'])
+      },
+    })
+    for await (const _event of openai.stream({
+      model: 'm',
+      messages: [{ role: 'user', content: '看图', images: [image] }],
+      tools: [],
+    })) {
+      void _event
+    }
+    const openaiMessages = openaiBody?.messages as Array<{
+      role: string
+      content: Array<Record<string, unknown>>
+    }>
+    expect(openaiMessages[0]?.content[0]).toEqual({ type: 'text', text: '看图' })
+    expect(openaiMessages[0]?.content[1]).toEqual({
+      type: 'image_url',
+      image_url: { url: 'data:image/webp;base64,aGVsbG8=' },
+    })
+
+    let anthropicBody: Record<string, unknown> | undefined
+    const anthropic = new AnthropicAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: async (_url, init) => {
+        anthropicBody = JSON.parse(String(init.body)) as Record<string, unknown>
+        return responseFrom(['data: {"type":"message_stop"}\n\n'])
+      },
+    })
+    for await (const _event of anthropic.stream({
+      model: 'm',
+      messages: [{ role: 'user', content: '', images: [image] }],
+      tools: [],
+    })) {
+      void _event
+    }
+    const anthropicMessages = anthropicBody?.messages as Array<{
+      role: string
+      content: Array<Record<string, unknown>>
+    }>
+    expect(anthropicMessages[0]?.content[0]).toEqual({
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/webp', data: 'aGVsbG8=' },
+    })
+  })
 })

@@ -427,7 +427,9 @@ describe('快照读取与事件订阅 (任务 5.4)', () => {
     expect(events).toHaveLength(1)
     expect(events[0]?.type).toBe('transaction_applied')
     expect(events[0]?.transaction?.id).toBe('tx-sub-1')
-    expect(events[0]?.snapshot.document.elements['t-sub']?.text).toBe('Hello Sub')
+    expect(
+      (events[0]?.snapshot.document.elements['t-sub'] as { text?: string } | undefined)?.text,
+    ).toBe('Hello Sub')
 
     // 取消订阅后不再触发
     unsub()

@@ -347,7 +347,9 @@ export function CanvasView({
   }
   const elements = Object.values(displayMap)
   const connectors = elements.filter((element) => element.type === 'connector')
-  const nodes = elements.filter((element) => element.type !== 'connector')
+  const nodes = elements.filter(
+    (element) => element.type !== 'connector' && element.type !== 'scene',
+  )
   const elementMap = displayMap
   const highlightedSet = new Set(snapshot.highlightedIds)
   const focusedId = snapshot.focusedId

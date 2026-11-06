@@ -112,8 +112,10 @@ export interface ToolExecutionSuccess {
   readonly callId: string
   /** 本次执行影响的元素 ID(D13),供对话面板引用定位高亮 */
   readonly affectedIds: readonly string[]
-  /** 已写入 store 的归因事务(origin 为 'agent');diff 与操作日志由事务流产出 */
-  readonly transaction: AttributedTransaction
+  /** 已写入 store 的归因事务(origin 为 'agent');只读工具可以省略 */
+  readonly transaction?: AttributedTransaction
+  /** 只读工具的模型可见输出(如 web_search 的来源列表) */
+  readonly output?: unknown
   /** 执行后面向用户的摘要(可选) */
   readonly summary?: string
 }
@@ -131,6 +133,7 @@ export function toToolResultPayload(result: ToolExecutionResult): Record<string,
       toolName: result.toolName,
       affectedIds: [...result.affectedIds],
       summary: result.summary ?? null,
+      ...(result.output === undefined ? {} : { output: result.output }),
     }
   }
   return {

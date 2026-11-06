@@ -1,0 +1,83 @@
+/** 结构化场景描述:模型只负责内容,不负责坐标。 */
+
+export type SceneTemplate = 'product-mindmap' | 'product-poster' | 'comparison-table' | 'timeline'
+
+export interface SceneBranch {
+  readonly label: string
+  readonly detail?: string
+}
+
+export interface SceneSpecItem {
+  readonly label: string
+  readonly value: string
+}
+
+export interface ProductImageSpec {
+  readonly url: string
+  readonly alt?: string
+}
+
+export interface ProductMindmapSpec {
+  readonly template: 'product-mindmap'
+  readonly title: string
+  readonly subtitle?: string
+  readonly intro?: string
+  /** 结构树根节点,如「羽毛球拍」 */
+  readonly root: string
+  readonly branches: readonly SceneBranch[]
+  readonly specs: readonly SceneSpecItem[]
+  readonly suitableFor?: string
+  readonly conclusion?: string
+}
+
+export interface ProductPosterSpec {
+  readonly template: 'product-poster'
+  readonly title: string
+  readonly subtitle?: string
+  readonly intro?: string
+  readonly root?: string
+  readonly price?: string
+  readonly image?: ProductImageSpec
+  readonly branches: readonly SceneBranch[]
+  readonly specs: readonly SceneSpecItem[]
+  readonly suitableFor?: string
+  readonly conclusion?: string
+}
+
+export interface ComparisonTableSpec {
+  readonly template: 'comparison-table'
+  readonly title: string
+  readonly subtitle?: string
+  readonly columns: readonly string[]
+  readonly rows: readonly (readonly string[])[]
+  readonly note?: string
+}
+
+export interface TimelineEvent {
+  readonly year: string
+  readonly title?: string
+  readonly detail: string
+}
+
+export interface TimelineSpec {
+  readonly template: 'timeline'
+  readonly title: string
+  readonly subtitle?: string
+  readonly badge?: string
+  readonly timelineLabel?: string
+  readonly intro?: string
+  readonly events: readonly TimelineEvent[]
+  readonly highlights?: readonly string[]
+  readonly specs?: readonly SceneSpecItem[]
+  readonly suitableFor?: string
+  readonly conclusion?: string
+  readonly note?: string
+}
+
+export type SceneSpec = ProductMindmapSpec | ProductPosterSpec | ComparisonTableSpec | TimelineSpec
+
+export interface SceneLayout {
+  readonly elements: readonly import('../../shared/element').CanvasElement[]
+  readonly width: number
+  readonly height: number
+}

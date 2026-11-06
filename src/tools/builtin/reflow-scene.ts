@@ -1,0 +1,169 @@
+/** reflow_scene:按已持久化的 SceneSpec 重新布局整个场景,一条事务替换子元素。 */
+
+import type {
+  DryRunResult,
+  ToolCall,
+  ToolDefinition,
+  ToolExecutionFailure,
+  ToolExecutionResult,
+} from '../protocol'
+import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
+import type { AttributedTransaction, CanvasOperation } from '../transaction'
+import { createHlc } from '../../shared/transaction'
+import { computeBoundingBox } from '../../shared/geometry'
+import type { CanvasElement, SceneElement } from '../../shared/element'
+import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
+import { validateSceneSpec } from '../../canvas/layout/validate'
+
+export const reflowSceneTool: ToolDefinition = {
+  name: 'reflow_scene',
+  description:
+    '按场景元素里持久化的 SceneSpec 重新布局整个场景。用于换字体/换模板/内容更新后重新排版;' +
+    '只接受已存在的 sceneId(上下文 elementIndex 中 type=scene 的元素),不会触碰不属于该场景的元素。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      sceneId: { type: 'string', description: '要重排的 scene 元素 ID' },
+    },
+    required: ['sceneId'],
+    additionalProperties: false,
+  },
+}
+
+function invalid(call: ToolCall, path: string, message: string): ToolExecutionFailure {
+  return {
+    ok: false,
+    toolName: reflowSceneTool.name,
+    callId: call.callId,
+    code: 'invalid_params',
+    message,
+    path,
+  }
+}
+
+function boxesOverlap(a: CanvasElement, b: CanvasElement): boolean {
+  const boxA = computeBoundingBox(a.position, a.size)
+  const boxB = computeBoundingBox(b.position, b.size)
+  return (
+    boxA.x < boxB.x + boxB.width &&
+    boxA.x + boxA.width > boxB.x &&
+    boxA.y < boxB.y + boxB.height &&
+    boxA.y + boxA.height > boxB.y
+  )
+}
+
+function plan(
+  call: ToolCall,
+  sceneId: string,
+  document: Readonly<Record<string, CanvasElement>>,
+):
+  | {
+      readonly scene: SceneElement
+      readonly oldChildren: readonly CanvasElement[]
+      readonly children: readonly CanvasElement[]
+      readonly sceneElement: SceneElement
+    }
+  | ToolExecutionFailure {
+  const scene = document[sceneId]
+  if (scene === undefined || scene.type !== 'scene') {
+    return invalid(call, '/sceneId', `sceneId '${sceneId}' 不存在或不是场景元素`)
+  }
+  const parsed = validateSceneSpec(scene.spec)
+  if (!parsed.ok) return invalid(call, parsed.issue.path, parsed.issue.message)
+  const layout = layoutScene(parsed.spec)
+  const children = attachSceneId(layout.elements, scene.id)
+  const sceneElement = buildSceneElement(parsed.spec, scene.id, children)
+  const oldChildren = Object.values(document).filter(
+    (element) => element.sceneId === sceneId && element.type !== 'scene',
+  )
+  const unrelated = Object.values(document).filter(
+    (element) => element.id !== sceneId && element.sceneId !== sceneId && element.type !== 'scene',
+  )
+  for (const child of children) {
+    for (const other of unrelated) {
+      if (boxesOverlap(child, other)) {
+        return invalid(
+          call,
+          '/sceneId',
+          `重排后的场景与现有元素 '${other.id}' 重叠;请先移动或删除冲突元素`,
+        )
+      }
+    }
+  }
+  return { scene, oldChildren, children, sceneElement }
+}
+
+function transactionFor(
+  ctx: ToolExecutionContext,
+  result: {
+    readonly oldChildren: readonly CanvasElement[]
+    readonly children: readonly CanvasElement[]
+    readonly sceneElement: SceneElement
+  },
+): AttributedTransaction {
+  const deletes: CanvasOperation[] = [
+    ...result.oldChildren.filter((element) => element.type === 'connector'),
+    ...result.oldChildren.filter((element) => element.type !== 'connector'),
+  ].map((element) => ({ kind: 'delete', elementId: element.id }))
+  const creates: CanvasOperation[] = result.children.map((element) => ({ kind: 'create', element }))
+  const update: CanvasOperation = {
+    kind: 'update',
+    elementId: result.sceneElement.id,
+    patch: {
+      template: result.sceneElement.template,
+      spec: result.sceneElement.spec,
+      title: result.sceneElement.title,
+      position: result.sceneElement.position,
+      size: result.sceneElement.size,
+    },
+  }
+  return {
+    id: crypto.randomUUID(),
+    origin: 'agent',
+    actorId: ctx.actorId,
+    episode: ctx.episode,
+    hlc: createHlc(),
+    operations: [...deletes, ...creates, update],
+  }
+}
+
+export const reflowSceneHandler: BuiltinToolHandler = {
+  async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
+    const sceneId = typeof call.input.sceneId === 'string' ? call.input.sceneId.trim() : ''
+    if (sceneId === '') return invalid(call, '/sceneId', 'sceneId 必须是非空字符串')
+    const result = plan(call, sceneId, ctx.store.getDocument().elements)
+    if ('ok' in result) return result
+    const transaction = transactionFor(ctx, result)
+    ctx.store.apply(transaction)
+    return {
+      ok: true,
+      toolName: reflowSceneTool.name,
+      callId: call.callId,
+      affectedIds: [...result.children.map((element) => element.id), result.sceneElement.id],
+      transaction,
+      summary: `已按场景模板重排「${result.scene.title}」`,
+    }
+  },
+
+  async dryRun(call: ToolCall, ctx: ToolExecutionContext): Promise<DryRunResult> {
+    const sceneId = typeof call.input.sceneId === 'string' ? call.input.sceneId.trim() : ''
+    if (sceneId === '')
+      return { kind: 'error', error: invalid(call, '/sceneId', 'sceneId 必须是非空字符串') }
+    const result = plan(call, sceneId, ctx.store.getDocument().elements)
+    if ('ok' in result) return { kind: 'error', error: result }
+    return {
+      kind: 'plan',
+      plan: {
+        toolName: reflowSceneTool.name,
+        callId: call.callId,
+        creates: result.children.map((element) => ({
+          id: element.id,
+          type: element.type,
+          data: { ...element },
+        })),
+        updates: [{ id: result.sceneElement.id, type: 'scene', data: { ...result.sceneElement } }],
+        deletes: result.oldChildren.map((element) => ({ id: element.id, type: element.type })),
+      },
+    }
+  },
+}

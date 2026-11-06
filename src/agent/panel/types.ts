@@ -11,7 +11,7 @@
  *   由组装层接 store 的 highlight/focus 瞬态(D13),面板不直接依赖 CanvasStore 类型。
  */
 
-import type { AgentRuntime } from '../../shared/agent-runtime'
+import type { AgentImage, AgentRuntime } from '../../shared/agent-runtime'
 import type { ContextSnapshot } from '../context/types'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 
@@ -31,7 +31,12 @@ export interface AgentPanelDeps {
 
 /** 消息流条目(视图模型):用户指令 / Agent 流式文本 / Runtime 错误。 */
 export type ChatEntry =
-  | { readonly kind: 'user'; readonly id: string; readonly text: string }
+  | {
+      readonly kind: 'user'
+      readonly id: string
+      readonly text: string
+      readonly images?: readonly AgentImage[]
+    }
   | {
       readonly kind: 'agent-text'
       readonly id: string

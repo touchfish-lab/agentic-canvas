@@ -394,4 +394,24 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     fireEvent.pointerUp(container.querySelector('svg') as Element, { pointerId: 12 })
     expect(onMove).not.toHaveBeenCalled()
   })
+  it('图片元素渲染为 SVG image, 保留 fit 设置', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(
+      createTx([
+        {
+          id: 'img-1',
+          type: 'image',
+          position: { x: 20, y: 20 },
+          size: { width: 120, height: 80 },
+          src: 'https://example.com/a.webp',
+          alt: '产品图',
+          style: { fit: 'contain' },
+        },
+      ]),
+    )
+    const { container } = render(<CanvasView store={store} />)
+    const image = container.querySelector('[data-element-id="img-1"] image')
+    expect(image?.getAttribute('href')).toBe('https://example.com/a.webp')
+    expect(image?.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet')
+  })
 })

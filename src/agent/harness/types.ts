@@ -1,6 +1,6 @@
 /** AgentHarness:独立于 React 的 turn/工具循环。 */
 
-import type { AgentHistoryMessage, AgentRuntime } from '../../shared/agent-runtime'
+import type { AgentHistoryMessage, AgentImage, AgentRuntime } from '../../shared/agent-runtime'
 import type { ContextSnapshot } from '../context/types'
 import type { StepPlanner } from '../runtime/step-planner'
 import type { AgentError } from '../../shared/agent-runtime'
@@ -14,6 +14,7 @@ export type HarnessEvent =
       readonly input: string
       /** 重试发起的轮次:输入与上一轮相同,消费方不应再记一条「用户消息」 */
       readonly retry?: boolean
+      readonly images?: readonly AgentImage[]
     }
   | { readonly kind: 'episode-started'; readonly turnId: string; readonly episode: string }
   | { readonly kind: 'text-delta'; readonly turnId: string; readonly text: string }

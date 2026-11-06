@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
 import { handleProviderProxy, type ProviderProxyOptions } from './src/server/provider-proxy'
+import { handleWebSearch, type WebSearchOptions } from './src/server/web-search'
 
 // 路径别名与 tsconfig.json 的 paths 保持一致
 const aliases = {
@@ -50,13 +51,28 @@ function proxyOptions(env: Readonly<Record<string, string>>): ProviderProxyOptio
   }
 }
 
+function webSearchOptions(env: Readonly<Record<string, string>>): WebSearchOptions {
+  return {
+    ...(env.OPENAI_API_KEY === undefined || env.OPENAI_API_KEY === ''
+      ? {}
+      : { apiKey: env.OPENAI_API_KEY }),
+    ...(env.WEB_SEARCH_BASE_URL === undefined || env.WEB_SEARCH_BASE_URL === ''
+      ? {}
+      : { baseURL: env.WEB_SEARCH_BASE_URL }),
+    ...(env.WEB_SEARCH_MODEL === undefined || env.WEB_SEARCH_MODEL === ''
+      ? {}
+      : { model: env.WEB_SEARCH_MODEL }),
+  }
+}
+
 async function providerProxyMiddleware(
   request: IncomingMessage,
   response: ServerResponse,
   env: Readonly<Record<string, string>>,
 ): Promise<void> {
   const stripped = request.url ?? ''
-  if (!stripped.startsWith('/openai/') && !stripped.startsWith('/anthropic/')) {
+  const isWebSearch = stripped.startsWith('/web-search')
+  if (!isWebSearch && !stripped.startsWith('/openai/') && !stripped.startsWith('/anthropic/')) {
     response.statusCode = 404
     response.end('not found')
     return
@@ -65,6 +81,20 @@ async function providerProxyMiddleware(
   try {
     const url = new URL(`/api${stripped}`, `http://${request.headers.host ?? 'localhost'}`)
     const body = await readRequestBody(request)
+    if (isWebSearch) {
+      const webResponse = await handleWebSearch(
+        new Request(url, {
+          method: request.method ?? 'POST',
+          headers: toHeaders(request),
+          body: body === undefined ? undefined : new Blob([body]),
+        }),
+        webSearchOptions(env),
+      )
+      response.statusCode = webResponse.status
+      webResponse.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await webResponse.arrayBuffer()))
+      return
+    }
     const webRequest = new Request(url, {
       method: request.method ?? 'POST',
       headers: toHeaders(request),

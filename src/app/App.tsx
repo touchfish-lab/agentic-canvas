@@ -24,6 +24,7 @@ import {
 import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
 import type { CanvasElement, Point, ShapeKind } from '../shared/element'
+import type { AgentImage } from '../shared/agent-runtime'
 import { Sidebar } from './ui/Sidebar'
 import { useAmbientPalette } from './ui/ambient'
 import { LandingHero } from './ui/LandingHero'
@@ -235,8 +236,13 @@ export function App() {
       : 'feed',
   )
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
+  const [initialImages, setInitialImages] = useState<readonly AgentImage[]>([])
   const [conversationKey, setConversationKey] = useState(0)
-  const [canvasPrompt, setCanvasPrompt] = useState<{ id: number; text: string } | null>(null)
+  const [canvasPrompt, setCanvasPrompt] = useState<{
+    id: number
+    text: string
+    images?: readonly AgentImage[]
+  } | null>(null)
   const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
@@ -366,8 +372,9 @@ export function App() {
   }
 
   /** 首页命令行或侧栏入口进入画布;prompt 会由 AgentPanel 挂载后自动执行 */
-  const startWorkspace = (prompt?: string) => {
+  const startWorkspace = (prompt?: string, images: readonly AgentImage[] = []) => {
     setInitialPrompt(prompt)
+    setInitialImages(images)
     setView(prompt === undefined ? 'canvas' : 'feed')
     setStarted(true)
   }
@@ -477,9 +484,21 @@ export function App() {
     setView('canvas')
   }
 
+  /** 场景重排:直接复用 Agent 工具桥接,保证仍走 registry + 一条事务。 */
+  const handleReflowScene = (sceneId: string) => {
+    void panelDeps.executeTool(
+      {
+        callId: `reflow-${Date.now()}`,
+        toolName: 'reflow_scene',
+        input: { sceneId },
+      },
+      `reflow-${Date.now()}`,
+    )
+  }
+
   /** 编辑器底部指令交给已挂载的 feed AgentPanel 消费,避免双会话 */
-  const handleCanvasPrompt = (text: string) => {
-    setCanvasPrompt({ id: Date.now(), text })
+  const handleCanvasPrompt = (text: string, images: readonly AgentImage[] = []) => {
+    setCanvasPrompt({ id: Date.now(), text, ...(images.length === 0 ? {} : { images }) })
     setView('feed')
   }
 
@@ -731,8 +750,12 @@ export function App() {
                 canvasId={activeSession?.id}
                 deps={panelDeps}
                 initialPrompt={initialPrompt}
+                initialImages={initialImages}
                 variant="feed"
-                onPromptConsumed={() => setInitialPrompt(undefined)}
+                onPromptConsumed={() => {
+                  setInitialPrompt(undefined)
+                  setInitialImages([])
+                }}
                 externalPrompt={canvasPrompt}
                 onExternalPromptConsumed={() => setCanvasPrompt(null)}
                 modeLabel={describeMode(runtimeLabel, runtimeModel)}
@@ -820,7 +843,13 @@ export function App() {
                       }}
                       onElementDoubleClick={(id) => {
                         const element = store.getDocument().elements[id]
-                        if (element === undefined || element.type === 'connector') return
+                        if (
+                          element === undefined ||
+                          element.type === 'connector' ||
+                          element.type === 'image' ||
+                          element.type === 'scene'
+                        )
+                          return
                         const isShape = element.type === 'shape'
                         setEditorPoint({
                           x: element.position.x + (isShape ? 4 : 0),
@@ -894,6 +923,7 @@ export function App() {
                 modeLabel={runtimeLabel}
                 elements={elements}
                 highlightedIds={snapshot.highlightedIds}
+                onReflowScene={handleReflowScene}
                 onSelect={(id) => {
                   store.setSelection([id])
                   store.setHighlight([id])

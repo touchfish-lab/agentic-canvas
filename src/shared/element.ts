@@ -6,7 +6,7 @@
  * 职责归属: 成员 A (画布引擎与协同通道)
  *
  * 核心约束:
- * 1. 支持三类元素: 文本(text)、图形(shape)、连线(connector)
+ * 1. 支持四类元素: 文本(text)、图形(shape)、图片(image)、连线(connector)
  * 2. 元素统一包含唯一 id, type, position, size, style 字段
  * 3. 文本内容 text 对 text 与 shape 必填, 对 connector 可选
  * 4. connector 必须通过被连接元素的 id (fromId, toId) 引用两端, 禁止以绝对坐标直接表示端点
@@ -57,6 +57,12 @@ export interface ShapeElementStyle extends BaseElementStyle {
   readonly borderRadius?: number
 }
 
+/** 图片元素样式: 图片按容器裁剪/完整显示。 */
+export interface ImageElementStyle extends BaseElementStyle {
+  readonly fit?: 'cover' | 'contain'
+  readonly borderRadius?: number
+}
+
 /** 连线连接锚点位置: 相对被连接元素的吸附位置 */
 export type AnchorPosition = 'top' | 'right' | 'bottom' | 'left' | 'center' | 'auto'
 
@@ -70,15 +76,18 @@ export interface ConnectorElementStyle extends BaseElementStyle {
 }
 
 /** 联合元素样式 */
-export type ElementStyle = TextElementStyle | ShapeElementStyle | ConnectorElementStyle
+export type ElementStyle =
+  TextElementStyle | ShapeElementStyle | ImageElementStyle | ConnectorElementStyle
 
 /** 元素通用基类字段 */
 export interface BaseElement {
   readonly id: string
-  readonly type: 'text' | 'shape' | 'connector'
+  readonly type: 'text' | 'shape' | 'image' | 'connector' | 'scene'
   readonly position: Point
   readonly size: Size
   readonly style: ElementStyle
+  /** 所属场景 ID(场景子元素由布局引擎生成/重排) */
+  readonly sceneId?: string
 }
 
 /**
@@ -100,6 +109,25 @@ export interface ShapeElement extends BaseElement {
   readonly shapeKind: ShapeKind
   readonly text: string
   readonly style: ShapeElementStyle
+}
+
+/** 场景元数据元素:不渲染,保存模板与结构化 spec,用于重排/主题切换。 */
+export interface SceneElement extends BaseElement {
+  readonly type: 'scene'
+  /** 模板 id:product-mindmap / product-poster / comparison-table / timeline */
+  readonly template: string
+  /** 持久化 SceneSpec(JSON 兼容) */
+  readonly spec: Readonly<Record<string, unknown>>
+  /** 场景标题,供上下文/检查器展示 */
+  readonly title: string
+}
+
+/** 图片元素 (image):src 为 http(s) 或 data:image URL;alt 仅供可访问性/回退。 */
+export interface ImageElement extends BaseElement {
+  readonly type: 'image'
+  readonly src: string
+  readonly alt?: string
+  readonly style: ImageElementStyle
 }
 
 /**
@@ -142,7 +170,8 @@ export interface ConnectorElement extends BaseElement {
 }
 
 /** 画布元素联合类型 */
-export type CanvasElement = TextElement | ShapeElement | ConnectorElement
+export type CanvasElement =
+  TextElement | ShapeElement | ImageElement | ConnectorElement | SceneElement
 
 /**
  * 画布文档模型 (CanvasDocument)
@@ -171,6 +200,14 @@ export function isTextElement(element: CanvasElement): element is TextElement {
 
 export function isShapeElement(element: CanvasElement): element is ShapeElement {
   return element.type === 'shape'
+}
+
+export function isImageElement(element: CanvasElement): element is ImageElement {
+  return element.type === 'image'
+}
+
+export function isSceneElement(element: CanvasElement): element is SceneElement {
+  return element.type === 'scene'
 }
 
 export function isConnectorElement(element: CanvasElement): element is ConnectorElement {

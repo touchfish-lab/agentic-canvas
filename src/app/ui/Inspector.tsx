@@ -11,16 +11,20 @@ interface InspectorProps {
   readonly highlightedIds: readonly string[]
   readonly onSelect: (id: string) => void
   readonly modeLabel?: string
+  readonly onReflowScene?: (id: string) => void
 }
 
 function elementLabel(element: CanvasElement): string {
   if (element.type === 'connector') return '连线'
+  if (element.type === 'image') return '图片'
+  if (element.type === 'scene') return element.title
   const text = element.text.trim()
   return text === '' ? (element.type === 'text' ? '文本' : '图形') : text
 }
 
 function elementIcon(element: CanvasElement) {
   if (element.type === 'text') return TextIcon
+  if (element.type === 'image' || element.type === 'scene') return SquareIcon
   if (element.type === 'connector') return ConnectorIcon
   switch (element.shapeKind) {
     case 'circle':
@@ -36,6 +40,8 @@ function elementIcon(element: CanvasElement) {
 
 function elementKindLabel(element: CanvasElement): string {
   if (element.type === 'text') return '文本'
+  if (element.type === 'image') return '图片'
+  if (element.type === 'scene') return element.title
   if (element.type === 'connector') return '连线'
   return element.shapeKind
 }
@@ -45,9 +51,12 @@ export function Inspector({
   highlightedIds,
   onSelect,
   modeLabel = 'Mock',
+  onReflowScene,
 }: InspectorProps) {
-  const nodes = elements.filter((element) => element.type !== 'connector')
-  const connectors = elements.filter((element) => element.type === 'connector')
+  const scenes = elements.filter((element) => element.type === 'scene')
+  const visibleElements = elements.filter((element) => element.type !== 'scene')
+  const nodes = visibleElements.filter((element) => element.type !== 'connector')
+  const connectors = visibleElements.filter((element) => element.type === 'connector')
   const highlighted = new Set(highlightedIds)
 
   return (
@@ -79,16 +88,49 @@ export function Inspector({
           </div>
         </section>
 
+        {scenes.length > 0 && (
+          <section className="inspector-section">
+            <div className="inspector-label">场景</div>
+            <div className="inspector-scenes">
+              {scenes.map((scene) => (
+                <div key={scene.id} className="inspector-scene">
+                  <button
+                    type="button"
+                    className="inspector-scene-main"
+                    onClick={() => onSelect(scene.id)}
+                    title={scene.id}
+                  >
+                    <strong>{scene.type === 'scene' ? scene.title : scene.id}</strong>
+                    <span>
+                      {scene.type === 'scene' ? scene.template : 'scene'} · {scene.id.slice(0, 6)}
+                    </span>
+                  </button>
+                  {onReflowScene !== undefined && (
+                    <button
+                      type="button"
+                      className="inspector-scene-reflow"
+                      onClick={() => onReflowScene(scene.id)}
+                      title="按持久化 SceneSpec 重新布局"
+                    >
+                      重排
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         <section className="inspector-section">
           <div className="inspector-label-row">
             <div className="inspector-label">元素</div>
-            <span className="inspector-count">{elements.length}</span>
+            <span className="inspector-count">{visibleElements.length}</span>
           </div>
-          {elements.length === 0 ? (
+          {visibleElements.length === 0 ? (
             <p className="inspector-empty">画布还是空的。从模板开始，或让下方 Agent 生成。</p>
           ) : (
             <div className="inspector-elements">
-              {elements.map((element) => {
+              {visibleElements.map((element) => {
                 const ElementIcon = elementIcon(element)
                 return (
                   <button

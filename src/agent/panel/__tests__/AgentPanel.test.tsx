@@ -7,7 +7,7 @@
  * 执行记录出现与 episode 分组、引用 chip 点击触发 onHighlight、错误事件展示。
  */
 
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentPanel } from '../AgentPanel'
@@ -276,6 +276,33 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     expect(await screen.findByText('创建一个文本并写入历史')).toBeInTheDocument()
     expect(await screen.findByText(reply)).toBeInTheDocument()
     expect(await screen.findByText('已创建 1 个元素')).toBeInTheDocument()
+  })
+
+  it('图片附件进入用户消息, 无文本也可发送', async () => {
+    await renderPanel([])
+    const file = new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' })
+    await userEvent.upload(screen.getByTestId('agent-image-input'), file)
+
+    expect(await screen.findByAltText('shot.png')).toBeInTheDocument()
+    const sendButton = screen.getByRole('button', { name: '发送' }) as HTMLButtonElement
+    expect(sendButton.disabled).toBe(false)
+    await userEvent.click(sendButton)
+
+    await waitFor(() => expect(screen.getAllByAltText('shot.png').length).toBeGreaterThan(0))
+    expect(window.localStorage.getItem(agentSessionStorageKey('default'))).toContain('image/png')
+  })
+
+  it('在输入框粘贴图片会进入待发送附件', async () => {
+    await renderPanel([])
+    const file = new File([new Uint8Array([1, 2, 3])], 'pasted.png', { type: 'image/png' })
+    fireEvent.paste(screen.getByRole('textbox', { name: '指令输入' }), {
+      clipboardData: {
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+        files: [file],
+      },
+    })
+
+    expect(await screen.findByAltText('pasted.png')).toBeInTheDocument()
   })
 
   it('同一消息内多工具调用:执行记录归入同一 episode 分组', async () => {

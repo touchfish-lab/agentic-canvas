@@ -8,7 +8,7 @@
  * - 取消/失败与正常结束分开表达。
  */
 
-import type { AgentError, AgentHistoryMessage } from '../../shared/agent-runtime'
+import type { AgentError, AgentHistoryMessage, AgentImage } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { ContextSnapshot } from '../context/types'
 import { planStep, type StepPlanner } from '../runtime/step-planner'
@@ -78,7 +78,8 @@ export class AgentHarness {
       }
     | undefined
   private activeTurn: { id: string; controller: AbortController } | null = null
-  private lastInput: string | null = null
+  private lastInput: { readonly text: string; readonly images?: readonly AgentImage[] } | null =
+    null
 
   constructor(deps: AgentHarnessDeps) {
     this.runtime = deps.runtime
@@ -141,7 +142,10 @@ export class AgentHarness {
   retry(): AsyncIterable<HarnessEvent> | null {
     if (this.activeTurn !== null || this.lastInput === null) return null
     // 重试沿用同一输入:广播 turn-started 时带上 retry 标记,消费方据此不再记用户消息
-    return this.send(this.lastInput, { retry: true })
+    return this.send(this.lastInput.text, {
+      retry: true,
+      ...(this.lastInput.images === undefined ? {} : { images: this.lastInput.images }),
+    })
   }
 
   /**
@@ -150,9 +154,13 @@ export class AgentHarness {
    * 注意:守卫与 activeTurn 占位必须发生在「调用时」而不是「首次 next() 时」——
    * async generator 的函数体是懒执行的,若放在生成器里,连续两次 send() 都会通过检查。
    */
-  send(raw: string, options: { readonly retry?: boolean } = {}): AsyncIterable<HarnessEvent> {
+  send(
+    raw: string,
+    options: { readonly retry?: boolean; readonly images?: readonly AgentImage[] } = {},
+  ): AsyncIterable<HarnessEvent> {
+    const images = options.images ?? []
     const input = raw.trim()
-    if (input === '') return emptyEvents()
+    if (input === '' && images.length === 0) return emptyEvents()
     if (this.activeTurn !== null) {
       throw new Error('上一轮 Agent 仍在执行,不能并发发起新 turn')
     }
@@ -160,14 +168,15 @@ export class AgentHarness {
     const turnId = createTurnId()
     const controller = new AbortController()
     this.activeTurn = { id: turnId, controller }
-    this.lastInput = input
+    this.lastInput = { text: input, ...(images.length === 0 ? {} : { images }) }
     this.abortable?.setAbortSignal(controller.signal)
-    return this.runTurn(turnId, input, controller, options.retry === true)
+    return this.runTurn(turnId, input, images, controller, options.retry === true)
   }
 
   private async *runTurn(
     turnId: string,
     input: string,
+    images: readonly AgentImage[],
     controller: AbortController,
     isRetry: boolean,
   ): AsyncIterable<HarnessEvent> {
@@ -192,6 +201,7 @@ export class AgentHarness {
       turnId,
       input,
       ...(isRetry ? { retry: true } : {}),
+      ...(images.length === 0 ? {} : { images }),
     })
     if (turnContext !== undefined) {
       yield this.emit({ kind: 'context-snapshot', turnId, context: turnContext })
@@ -199,11 +209,12 @@ export class AgentHarness {
 
     try {
       if (isSteppableRuntime(this.runtime)) {
-        yield* this.runStepTurn(turnId, input, priorHistory, turnContext, controller)
+        yield* this.runStepTurn(turnId, input, images, priorHistory, turnContext, controller)
         return
       }
       for await (const event of this.runtime.converse({
         message: input,
+        ...(images.length === 0 ? {} : { images }),
         ...(priorHistory === undefined ? {} : { history: priorHistory }),
         ...(turnContext === undefined ? {} : { context: turnContext.text }),
         ...(turnContext === undefined ? {} : { contextHash: turnContext.hash }),
@@ -329,6 +340,7 @@ export class AgentHarness {
   private async *runStepTurn(
     turnId: string,
     input: string,
+    images: readonly AgentImage[],
     priorHistory: readonly AgentHistoryMessage[] | undefined,
     turnContext: ContextSnapshot | undefined,
     controller: AbortController,
@@ -336,6 +348,7 @@ export class AgentHarness {
     const runtime = this.runtime as AgentHarnessDeps['runtime'] & SteppableRuntime
     const episode = runtime.beginTurn({
       message: input,
+      ...(images.length === 0 ? {} : { images }),
       ...(priorHistory === undefined ? {} : { history: priorHistory }),
       ...(turnContext === undefined
         ? {}
