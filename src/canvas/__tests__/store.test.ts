@@ -833,7 +833,9 @@ describe('审查整改 5.2: 元素级字段完整性不变量', () => {
 
   it('缺 style 或 style 非对象被拒绝, 画布保持空 (审查整改 5.8)', () => {
     const store = createCanvasStore()
-    // 缺失 / null / 字符串 / 数组: 渲染层对 element.style 整体解引用, 这四种都会在渲染期崩
+    // 缺失 / null: 渲染层对 element.style 整体解引用, 会在渲染期抛 TypeError;
+    // 字符串 / 数组: 不抛错, 但 `('x' as any).textAlign` 求值为 undefined, 样式静默失效。
+    // 四种取值都属于字段结构性损坏, 同样必须在写入边界拒绝。
     const brokenStyles: ReadonlyArray<[string, unknown]> = [
       ['missing', undefined],
       ['null', null],
@@ -860,6 +862,47 @@ describe('审查整改 5.2: 元素级字段完整性不变量', () => {
     expect(() => createCanvasStore(brokenDoc)).toThrow(StoreInvariantError)
     expect(() => store.reset(brokenDoc)).toThrow(StoreInvariantError)
     expect(store.getDocument().elements).toEqual({})
+  })
+
+  it('connector 缺 style 同样被拒绝 (校验位置在 type 分支之前, 三类元素统一适用)', () => {
+    // 先建出两端元素, 确保连线被拒的唯一原因是 style 缺失而不是悬挂引用
+    const store = createCanvasStore()
+    store.applyTransaction(baseTx(validText))
+    store.applyTransaction(baseTx(validShape))
+
+    const brokenConnector = {
+      id: 'conn-no-style',
+      type: 'connector',
+      fromId: validText.id,
+      toId: validShape.id,
+      position: { x: 0, y: 0 },
+      size: { width: 0, height: 0 },
+    }
+
+    expect(() => store.applyTransaction(baseTx(brokenConnector))).toThrow(StoreInvariantError)
+    expect(store.getDocument().elements['conn-no-style']).toBeUndefined()
+  })
+
+  it('多元素事务中任一元素非法时整笔回滚, 而非逐元素跳过', () => {
+    const store = createCanvasStore()
+    const before = store.getDocument()
+
+    // 2 个合法元素 + 1 个缺 style 的元素: 断言「整笔回滚」而非「坏的那个被跳过、好的进去了」
+    const mixedTx = {
+      ...baseTx({}),
+      operations: [
+        { kind: 'create', element: { ...validText, id: 'tx-ok-1' } },
+        { kind: 'create', element: { ...validShape, id: 'tx-ok-2' } },
+        { kind: 'create', element: { ...validText, id: 'tx-bad', style: undefined } },
+      ],
+    } as AttributedTransaction
+
+    expect(() => store.applyTransaction(mixedTx)).toThrow(StoreInvariantError)
+    // 关键: 两个合法元素也不得留下
+    expect(store.getDocument().elements['tx-ok-1']).toBeUndefined()
+    expect(store.getDocument().elements['tx-ok-2']).toBeUndefined()
+    expect(store.getDocument()).toBe(before)
+    expect(store.getSnapshot().transactions).toHaveLength(0)
   })
 
   it('三类元素以最小 style: {} 提交均通过 (style 内部字段缺失不阻断)', () => {
