@@ -5,6 +5,7 @@ import { InlineTextEditor } from '../interactions/InlineTextEditor'
 import {
   LOCAL_USER_ACTOR_ID,
   LocalHlcClock,
+  buildConnectorElement,
   buildShapeElement,
   buildTextElement,
   buildUserCreateTransaction,
@@ -236,5 +237,21 @@ describe('用户更新/删除事务构造(M2 画布编辑)', () => {
     expect(store.getDocument().elements[a.id]?.position).toEqual({ x: 5, y: 5 })
     expect(store.getDocument().elements[b.id]?.position).toEqual({ x: 105, y: 5 })
     expect(store.getSnapshot().transactions).toHaveLength(2)
+  })
+})
+
+describe('连接已有元素构造', () => {
+  it('builder 保存两端锚点并生成带箭头的 connector', () => {
+    const from = buildShapeElement({ x: 100, y: 100 }, 'rectangle', 'A')
+    const to = buildShapeElement({ x: 400, y: 100 }, 'rectangle', 'B')
+    const connector = buildConnectorElement(from, to, 'right', 'left')
+    expect(connector.type).toBe('connector')
+    expect(connector.fromId).toBe(from.id)
+    expect(connector.toId).toBe(to.id)
+    expect(connector.fromAnchor).toBe('right')
+    expect(connector.toAnchor).toBe('left')
+    expect(connector.style.arrowEnd).toBe(true)
+    expect(connector.position).toEqual({ x: 240, y: 140 })
+    expect(connector.size).toEqual({ width: 160, height: 0 })
   })
 })

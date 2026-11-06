@@ -62,6 +62,26 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelector('[data-testid="restore-warning"]')).toBeNull()
   })
 
+  it('从连接点拖到已有图形创建连线', () => {
+    const { getByTestId } = render(<App />)
+    enterWorkspace()
+    fireEvent.click(getByTestId('toolbar-create-rectangle'))
+    fireEvent.click(getByTestId('toolbar-create-rectangle'))
+    const first = document.querySelectorAll('[data-type="shape"]')[0] as SVGGElement
+    fireEvent.click(first)
+    const port = document.querySelector(
+      '[data-role="connection-port"][data-anchor="right"]',
+    ) as SVGCircleElement
+    expect(port).not.toBeNull()
+    const svg = document.querySelector('[data-component="canvas-view"] svg') as SVGSVGElement
+
+    fireEvent.pointerDown(port, { clientX: 220, clientY: 120, pointerId: 3 })
+    fireEvent.pointerMove(svg, { clientX: 198, clientY: 168, pointerId: 3 })
+    fireEvent.pointerUp(svg, { clientX: 198, clientY: 168, pointerId: 3 })
+
+    expect(document.querySelectorAll('[data-type="connector"]')).toHaveLength(1)
+  })
+
   it('工具栏创建文本: 元素出现在画布并写入 localStorage', () => {
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()

@@ -7,6 +7,7 @@ import {
   computeAnchorPoint,
   computeBoundingBox,
   computeConnectorEndpoints,
+  computeConnectorPathPoints,
   computeElementBoundingBox,
   distanceBetweenPoints,
   findNearestElement,
@@ -265,5 +266,48 @@ describe('锚点与 connector 端点计算 (任务 6.2)', () => {
     const endpoints = computeConnectorEndpoints(left, right, 'top', 'center')
     expect(endpoints.from).toEqual({ x: 50, y: 0 })
     expect(endpoints.to).toEqual({ x: 350, y: 30 })
+  })
+})
+
+describe('connector 正交折线(画布连接)', () => {
+  const from = {
+    id: 'a',
+    type: 'shape' as const,
+    shapeKind: 'rectangle' as const,
+    position: { x: 100, y: 100 },
+    size: { width: 100, height: 60 },
+    text: '',
+    style: {},
+  }
+  const to = {
+    id: 'b',
+    type: 'shape' as const,
+    shapeKind: 'rectangle' as const,
+    position: { x: 400, y: 100 },
+    size: { width: 100, height: 60 },
+    text: '',
+    style: {},
+  }
+
+  it('左右连接使用水平/垂直折线, 端点在锚点上', () => {
+    const points = computeConnectorPathPoints(from, to, 'right', 'left')
+    expect(points[0]).toEqual({ x: 200, y: 130 })
+    expect(points.at(-1)).toEqual({ x: 400, y: 130 })
+    for (let index = 1; index < points.length; index += 1) {
+      const prev = points[index - 1]!
+      const current = points[index]!
+      expect(prev.x === current.x || prev.y === current.y).toBe(true)
+    }
+  })
+
+  it('auto 锚点会按相对位置选择出口并保持正交', () => {
+    const points = computeConnectorPathPoints(from, to)
+    expect(points[0]?.x).toBeGreaterThanOrEqual(200)
+    expect(points.at(-1)?.x).toBeLessThanOrEqual(400)
+    for (let index = 1; index < points.length; index += 1) {
+      const prev = points[index - 1]!
+      const current = points[index]!
+      expect(prev.x === current.x || prev.y === current.y).toBe(true)
+    }
   })
 })

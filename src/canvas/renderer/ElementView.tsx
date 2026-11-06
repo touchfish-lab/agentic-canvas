@@ -16,11 +16,12 @@ import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import type {
   CanvasElement,
   ConnectorElement,
+  Point,
   ShapeElement,
   TextElement,
   TextElementStyle,
 } from '../../shared/element'
-import { computeBoundingBox, computeConnectorEndpoints } from '../../shared/geometry'
+import { computeBoundingBox, computeConnectorPathPoints } from '../../shared/geometry'
 import {
   CONNECTOR_DEFAULT_STROKE,
   FOCUS_PADDING,
@@ -251,6 +252,64 @@ function ShapeElementView({ element }: { element: ShapeElement }) {
 }
 
 /** 连线元素: 端点按两端元素实时几何计算, 支持箭头与标签 */
+function roundedPolylinePath(points: readonly { x: number; y: number }[]): string {
+  const first = points[0]
+  if (first === undefined) return ''
+  if (points.length === 1) return `M ${first.x} ${first.y}`
+  const round = (from: Point, to: Point, distance: number): Point => {
+    const length = Math.hypot(to.x - from.x, to.y - from.y)
+    if (length === 0) return from
+    const ratio = distance / length
+    return { x: from.x + (to.x - from.x) * ratio, y: from.y + (to.y - from.y) * ratio }
+  }
+  let path = `M ${first.x} ${first.y}`
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const previous = points[index - 1]
+    const current = points[index]
+    const next = points[index + 1]
+    if (previous === undefined || current === undefined || next === undefined) continue
+    const radius = Math.min(
+      10,
+      Math.hypot(current.x - previous.x, current.y - previous.y) / 2,
+      Math.hypot(next.x - current.x, next.y - current.y) / 2,
+    )
+    if (radius < 0.5) {
+      path += ` L ${current.x} ${current.y}`
+      continue
+    }
+    const before = round(current, previous, radius)
+    const after = round(current, next, radius)
+    path += ` L ${before.x} ${before.y} Q ${current.x} ${current.y} ${after.x} ${after.y}`
+  }
+  const last = points.at(-1)
+  if (last !== undefined) path += ` L ${last.x} ${last.y}`
+  return path
+}
+
+function polylineMidpoint(points: readonly { x: number; y: number }[]): Point {
+  const segments: { from: Point; to: Point; length: number }[] = []
+  for (let index = 1; index < points.length; index += 1) {
+    const from = points[index - 1]
+    const to = points[index]
+    if (from === undefined || to === undefined) continue
+    segments.push({ from, to, length: Math.hypot(to.x - from.x, to.y - from.y) })
+  }
+  const total = segments.reduce((sum, segment) => sum + segment.length, 0)
+  if (total === 0) return points[0] ?? { x: 0, y: 0 }
+  let remaining = total / 2
+  for (const segment of segments) {
+    if (remaining <= segment.length) {
+      const ratio = segment.length === 0 ? 0 : remaining / segment.length
+      return {
+        x: segment.from.x + (segment.to.x - segment.from.x) * ratio,
+        y: segment.from.y + (segment.to.y - segment.from.y) * ratio,
+      }
+    }
+    remaining -= segment.length
+  }
+  return points.at(-1) ?? { x: 0, y: 0 }
+}
+
 function ConnectorElementView({
   element,
   fromElement,
@@ -260,7 +319,7 @@ function ConnectorElementView({
   fromElement: CanvasElement
   toElement: CanvasElement
 }) {
-  const endpoints = computeConnectorEndpoints(
+  const points = computeConnectorPathPoints(
     fromElement,
     toElement,
     element.fromAnchor ?? 'auto',
@@ -269,28 +328,26 @@ function ConnectorElementView({
   const style = element.style
   const stroke = style.stroke ?? CONNECTOR_DEFAULT_STROKE
   const strokeWidth = style.strokeWidth ?? 2
-
-  const midX = (endpoints.from.x + endpoints.to.x) / 2
-  const midY = (endpoints.from.y + endpoints.to.y) / 2
+  const mid = polylineMidpoint(points)
 
   return (
     <g>
-      <line
-        x1={endpoints.from.x}
-        y1={endpoints.from.y}
-        x2={endpoints.to.x}
-        y2={endpoints.to.y}
+      <path
+        data-role="connector-line"
+        d={roundedPolylinePath(points)}
+        fill="none"
         stroke={stroke}
         strokeWidth={strokeWidth}
         strokeLinecap="round"
+        strokeLinejoin="round"
         strokeDasharray={style.strokeStyle === 'dashed' ? '8 6' : undefined}
         markerStart={style.arrowStart ? 'url(#connector-arrow-start)' : undefined}
         markerEnd={style.arrowEnd ? 'url(#connector-arrow-end)' : undefined}
       />
       {element.text !== undefined && element.text !== '' && (
         <text
-          x={midX}
-          y={midY - 8}
+          x={mid.x}
+          y={mid.y - 8}
           textAnchor="middle"
           fontSize={12}
           fontFamily="sans-serif"
@@ -392,16 +449,16 @@ function connectorRuntimeBoundingBox(
 ) {
   const fromElement = elements[element.fromId]
   const toElement = elements[element.toId]
-  const endpoints = computeConnectorEndpoints(
+  const points = computeConnectorPathPoints(
     fromElement,
     toElement,
     element.fromAnchor ?? 'auto',
     element.toAnchor ?? 'auto',
   )
-  const minX = Math.min(endpoints.from.x, endpoints.to.x)
-  const minY = Math.min(endpoints.from.y, endpoints.to.y)
-  const maxX = Math.max(endpoints.from.x, endpoints.to.x)
-  const maxY = Math.max(endpoints.from.y, endpoints.to.y)
+  const minX = Math.min(...points.map((point) => point.x))
+  const minY = Math.min(...points.map((point) => point.y))
+  const maxX = Math.max(...points.map((point) => point.x))
+  const maxY = Math.max(...points.map((point) => point.y))
   // 水平/垂直直线的包围盒按最小 1px 撑开, 保证高亮环可见
   return {
     x: minX,
