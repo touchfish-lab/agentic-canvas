@@ -260,6 +260,22 @@ describe('AgentSession', () => {
     clearSessionEvents('canvas-clear', storage)
   })
 
+  it('canvas 撤销观察进入 surface 与 provider history', () => {
+    const session = new AgentSession('canvas-observation', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '创建元素' })
+    session.append({
+      kind: 'canvas',
+      turnId: 'canvas-undo',
+      action: 'undo',
+      text: '用户撤销了上一次画布操作',
+    })
+
+    const surface = session.surfaceEvents()
+    expect(surface.some((event) => event.kind === 'canvas')).toBe(true)
+    const history = buildSessionHistory(surface)
+    expect(history.some((message) => message.content.includes('画布操作'))).toBe(true)
+  })
+
   it('buildSessionHistory 为缺失结果的 tool-call 补一条失败结果(provider 需要成对)', () => {
     const session = new AgentSession('canvas-unpaired', storage)
     session.append({ kind: 'user', turnId: 't1', text: '画图' })

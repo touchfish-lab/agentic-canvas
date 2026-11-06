@@ -8,6 +8,7 @@
 import { describe, expect, it, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, renderHook } from '@testing-library/react'
 import { useCanvasUndo } from '../useCanvasUndo'
+import { onCanvasObservation, type CanvasObservation } from '../../canvas/events'
 import { createCanvasStore } from '../../canvas/store'
 import {
   buildShapeElement,
@@ -41,6 +42,22 @@ describe('useCanvasUndo(M2)', () => {
     expect(store.getDocument().elements).toEqual({})
     // 关键:事务历史不能被撤销抹掉,否则 Agent 上下文会丢掉这段记录
     expect(store.getSnapshot().transactions).toHaveLength(txCountAfterCreate)
+  })
+
+  it('撤销/重做发出画布观察事件, 供 AgentSession 记录', () => {
+    const store = createCanvasStore()
+    const observations: CanvasObservation[] = []
+    const off = onCanvasObservation((observation) => observations.push(observation))
+    const view = renderHook(() => useCanvasUndo(store, 'canvas-observation-test'))
+    act(() => {
+      store.applyTransaction(buildUserCreateTransaction([buildTextElement({ x: 0, y: 0 }, '撤销')]))
+    })
+    act(() => view.result.current.undo())
+    act(() => view.result.current.redo())
+    off()
+
+    expect(observations.map((observation) => observation.type)).toEqual(['undo', 'redo'])
+    expect(observations[0]?.canvasId).toBe('canvas-observation-test')
   })
 
   it('撤销后重做回到事务后状态', () => {

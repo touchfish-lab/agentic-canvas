@@ -257,7 +257,7 @@ export function App() {
   }, [activeId])
 
   const snapshot = useCanvasSnapshot(store)
-  const { undo, redo, canUndo, canRedo } = useCanvasUndo(store)
+  const { undo, redo, canUndo, canRedo } = useCanvasUndo(store, activeSession?.id)
 
   // 会话列表持久化
   useEffect(() => {

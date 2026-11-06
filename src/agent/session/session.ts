@@ -23,6 +23,7 @@ function isSurfaceEventKind(kind: AgentSessionEvent['kind']): boolean {
     kind === 'assistant' ||
     kind === 'tool-call' ||
     kind === 'tool-result' ||
+    kind === 'canvas' ||
     kind === 'compaction'
   )
 }

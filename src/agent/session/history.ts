@@ -51,6 +51,10 @@ export function buildSessionHistory(
           input: event.call.input,
         })
         break
+      case 'canvas':
+        flushAssistant()
+        messages.push({ role: 'user', content: `[画布操作] ${event.text}` })
+        break
       case 'tool-result':
         flushAssistant()
         messages.push({

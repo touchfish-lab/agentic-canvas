@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CanvasDocument } from '../shared/element'
 import type { CanvasStore } from '../shared/store'
+import { emitCanvasObservation } from '../canvas/events'
 
 const MAX_HISTORY = 50
 
@@ -13,7 +14,7 @@ export interface CanvasUndoControls {
   readonly canRedo: boolean
 }
 
-export function useCanvasUndo(store: CanvasStore): CanvasUndoControls {
+export function useCanvasUndo(store: CanvasStore, canvasId?: string): CanvasUndoControls {
   const undoStack = useRef<CanvasDocument[]>([])
   const redoStack = useRef<CanvasDocument[]>([])
   const lastDocument = useRef(store.getDocument())
@@ -59,10 +60,17 @@ export function useCanvasUndo(store: CanvasStore): CanvasUndoControls {
       restoring.current = false
     }
     lastDocument.current = previous
+    if (canvasId !== undefined) {
+      emitCanvasObservation({
+        type: 'undo',
+        canvasId,
+        text: '用户撤销了上一次画布操作;请以当前画布上下文为准。',
+      })
+    }
     setCanUndo(undoStack.current.length > 0)
     setCanRedo(redoStack.current.length > 0)
     setVersion((value) => value + 1)
-  }, [store])
+  }, [store, canvasId])
 
   const redo = useCallback(() => {
     const next = redoStack.current.pop()
@@ -75,10 +83,17 @@ export function useCanvasUndo(store: CanvasStore): CanvasUndoControls {
       restoring.current = false
     }
     lastDocument.current = next
+    if (canvasId !== undefined) {
+      emitCanvasObservation({
+        type: 'redo',
+        canvasId,
+        text: '用户重做了上一次画布操作;请以当前画布上下文为准。',
+      })
+    }
     setCanUndo(undoStack.current.length > 0)
     setCanRedo(redoStack.current.length > 0)
     setVersion((value) => value + 1)
-  }, [store])
+  }, [store, canvasId])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

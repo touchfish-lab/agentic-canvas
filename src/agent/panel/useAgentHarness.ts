@@ -12,6 +12,7 @@ import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
 import { deriveSessionDiagnostics, type SessionDiagnostics } from '../session/diagnostics'
+import { onCanvasObservation } from '../../canvas/events'
 import type { HarnessEvent } from '../harness/types'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
 
@@ -44,6 +45,20 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
   const [session] = useState(() => new AgentSession(canvasId ?? 'default'))
   const [initialView] = useState(() => deriveSessionView(session.events()))
   const [diagnostics, setDiagnostics] = useState(() => deriveSessionDiagnostics(session.events()))
+  useEffect(
+    () =>
+      onCanvasObservation((observation) => {
+        if (canvasId !== undefined && observation.canvasId !== canvasId) return
+        session.append({
+          kind: 'canvas',
+          turnId: `canvas-${observation.type}`,
+          action: observation.type,
+          text: observation.text,
+        })
+        session.flush()
+      }),
+    [session, canvasId],
+  )
   const [entries, setEntries] = useState<readonly ChatEntry[]>(initialView.entries)
   const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>(initialView.records)
   const [episodes, setEpisodes] = useState<readonly string[]>(initialView.episodes)
