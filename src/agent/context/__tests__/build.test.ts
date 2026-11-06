@@ -154,7 +154,34 @@ describe('buildCanvasContext', () => {
 })
 
 describe('buildCanvasContext: 撤销后的历史一致性', () => {
-  it('撤销创建后 history 不再报告已不存在的元素', () => {
+  it('事务级撤销(带 reverts)后 history 不再报告已撤销的创建', () => {
+    // 与 useCanvasUndo 的生产路径一致:撤销提交一条 origin user、带 reverts 的逆向事务,
+    // 而不是 reset 文档。这里直接构造等价事务,锁住 buildHistory 对 reverts 的跳过逻辑。
+    const store = createCanvasStore()
+    const text = buildTextElement({ x: 10, y: 20 }, '会被事务级撤销的元素')
+    store.applyTransaction(buildUserCreateTransaction([text], 'ep-create'))
+
+    expect(buildCanvasContext(store).history.map((item) => item.elementIds)).toEqual([[text.id]])
+
+    const createdTx = store.getSnapshot().transactions.at(-1)!
+    store.applyTransaction({
+      id: 'undo-tx-1',
+      origin: 'user',
+      actorId: 'user-local',
+      episode: `undo:${createdTx.episode}`,
+      hlc: createHlc(1759800000000, 1),
+      operations: [{ kind: 'delete', elementId: text.id }],
+      reverts: [createdTx.id],
+    })
+
+    const context = buildCanvasContext(store)
+    expect(store.getDocument().elements[text.id]).toBeUndefined()
+    expect(context.summary.total).toBe(0)
+    // 撤销事务自身带 reverts,不作为「用户编辑」注入;原创建事务的元素已不存在,也不再报告
+    expect(context.history).toEqual([])
+  })
+
+  it('快照回滚(keepTransactions)后 history 同样不报告已不存在的元素', () => {
     const store = createCanvasStore()
     const before = store.getDocument()
     const text = buildTextElement({ x: 10, y: 20 }, '会被撤销的元素')
