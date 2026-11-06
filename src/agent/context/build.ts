@@ -112,41 +112,54 @@ function buildHistory(
   limit: number,
 ): HistorySummary[] {
   const grouped = new Map<string, HistorySummary>()
-  for (const transaction of transactions) {
+
+  // 同一元素同一字段只保留最后一笔仍成立的 update。
+  // 连续拖动/连续改文字时,中间态不再作为独立历史注入;也避免“撤销后又被另一笔事务改成同值”复活旧 episode。
+  const latestUpdate = new Map<string, number>()
+  transactions.forEach((transaction, index) => {
+    if (transaction.origin !== 'user' || transaction.reverts !== undefined) return
+    for (const operation of transaction.operations) {
+      if (operation.kind !== 'update') continue
+      for (const key of Object.keys(operation.patch)) {
+        latestUpdate.set(`${operation.elementId}:${key}`, index)
+      }
+    }
+  })
+
+  transactions.forEach((transaction, transactionIndex) => {
     // Agent 工具变更已经由 session tool history 表达,这里只保留用户手动变更,避免重复注入。
     // 撤销/重做事务带有 reverts,是新产生的状态迁移,不应再作为“用户编辑”事实注入。
-    if (transaction.origin !== 'user' || transaction.reverts !== undefined) continue
-    // 事务级撤销保留原事务,文档可能已被逆向事务回滚;历史只描述当前仍成立的用户改动。
-    // 历史只描述“当前仍成立的用户改动”:
-    // - create 只有元素仍存在才算成立;
-    // - delete 只有元素仍不存在才算成立(删除后被撤销则不能再报“已删除”);
-    // - update 只有目标仍存在才算成立。
-    const ids = transaction.operations
-      .filter((operation) => {
-        const id =
-          operation.kind === 'create'
-            ? ((operation.element as { id?: string }).id ?? '')
-            : operation.elementId
-        if (id === '') return false
-        if (operation.kind === 'delete') return !liveElements.has(id)
-        const element = liveElements.get(id)
-        if (element === undefined) return false
-        if (operation.kind === 'update') {
-          // 更新后撤销:元素仍在,但 patch 已不再等于当前值,不能报告为“刚更新”
-          const patch = operation.patch as Record<string, unknown>
-          return Object.entries(patch).every(
-            ([key, value]) =>
-              JSON.stringify(element[key as keyof CanvasElement]) === JSON.stringify(value),
-          )
-        }
-        return true
-      })
-      .map((operation) =>
+    if (transaction.origin !== 'user' || transaction.reverts !== undefined) return
+
+    const ids: string[] = []
+    for (const operation of transaction.operations) {
+      const id =
         operation.kind === 'create'
           ? ((operation.element as { id?: string }).id ?? '')
-          : operation.elementId,
-      )
-    if (ids.length === 0) continue
+          : operation.elementId
+      if (id === '') continue
+      if (operation.kind === 'delete') {
+        // 删除后被撤销则不能再报“已删除”
+        if (!liveElements.has(id)) ids.push(id)
+        continue
+      }
+      const element = liveElements.get(id)
+      if (element === undefined) continue
+      if (operation.kind === 'update') {
+        const patch = operation.patch as Record<string, unknown>
+        // 只有 patch 仍等于当前值,且是同一字段最后一笔 update 才算成立。
+        // 连续更新同一字段会被合并为最后一笔,这是有意为之。
+        const stillCurrent = Object.entries(patch).every(
+          ([key, value]) =>
+            latestUpdate.get(`${id}:${key}`) === transactionIndex &&
+            JSON.stringify(element[key as keyof CanvasElement]) === JSON.stringify(value),
+        )
+        if (!stillCurrent) continue
+      }
+      ids.push(id)
+    }
+    if (ids.length === 0) return
+
     const existing = grouped.get(transaction.episode)
     if (existing) {
       grouped.set(transaction.episode, {
@@ -163,7 +176,7 @@ function buildHistory(
         elementIds: [...new Set(ids)],
       })
     }
-  }
+  })
   return [...grouped.values()].slice(-limit)
 }
 

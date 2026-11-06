@@ -52,7 +52,9 @@
 - 撤销创建时先删连线、再删节点；
 - 同一 episode 的 Agent 多条工具事务合并为一次撤销；
 - undo/redo 仍保持 50 步上限和输入框焦点守卫；
-- `buildCanvasContext` 跳过带 `reverts` 的事务，并对原事务做当前文档存在性/语义过滤（append-only 历史的安全网）。
+- `buildCanvasContext` 跳过带 `reverts` 的事务，并对原事务做当前文档存在性/语义过滤（append-only 历史的安全网）；
+- update history 只保留同一元素同一字段的最后一笔仍成立的 update（按事务 append 顺序，HLC 单调）；连续拖动/连续改文字会合并为最后一笔，这是有意行为；
+- 不用“patch 值 == 当前值”单独判断 update 是否成立：撤销后另一笔事务改成同值时，旧 episode 也不应复活。
 
 ### 后续
 

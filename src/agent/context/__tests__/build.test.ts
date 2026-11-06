@@ -172,6 +172,45 @@ describe('buildCanvasContext: 撤销后的历史一致性', () => {
     expect(context.history).toEqual([])
   })
 
+  it('撤销后另一笔事务改成同值, 旧 update 不会复活', () => {
+    const store = createCanvasStore()
+    const text = buildTextElement({ x: 0, y: 0 }, '原值')
+    store.applyTransaction(buildUserCreateTransaction([text], 'ep-create'))
+    const beforeUpdate = store.getDocument()
+    store.applyTransaction(
+      buildUserUpdateTransaction([{ elementId: text.id, patch: { text: '更新值' } }], 'ep-update'),
+    )
+    // 模拟撤销 update 后,另一笔独立事务恰好改成同一个值
+    store.reset(beforeUpdate, { keepTransactions: true })
+    store.applyTransaction(
+      buildUserUpdateTransaction([{ elementId: text.id, patch: { text: '更新值' } }], 'ep-other'),
+    )
+
+    const history = buildCanvasContext(store).history
+    expect(history.map((item) => item.episode)).toEqual(['ep-create', 'ep-other'])
+  })
+
+  it('同一字段连续更新只保留最后一笔', () => {
+    const store = createCanvasStore()
+    const text = buildTextElement({ x: 0, y: 0 }, '拖我')
+    store.applyTransaction(buildUserCreateTransaction([text], 'ep-create'))
+    store.applyTransaction(
+      buildUserUpdateTransaction(
+        [{ elementId: text.id, patch: { position: { x: 50, y: 50 } } }],
+        'ep-move',
+      ),
+    )
+    store.applyTransaction(
+      buildUserUpdateTransaction(
+        [{ elementId: text.id, patch: { position: { x: 99, y: 99 } } }],
+        'ep-move-2',
+      ),
+    )
+
+    const history = buildCanvasContext(store).history
+    expect(history.map((item) => item.episode)).toEqual(['ep-create', 'ep-move-2'])
+  })
+
   it('撤销更新后, history 不再报告已撤销的修改', () => {
     const store = createCanvasStore()
     const text = buildTextElement({ x: 10, y: 20 }, '更新前')
