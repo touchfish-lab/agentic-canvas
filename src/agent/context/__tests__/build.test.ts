@@ -8,6 +8,8 @@ import {
   buildShapeElement,
   buildTextElement,
   buildUserCreateTransaction,
+  buildUserDeleteTransaction,
+  buildUserUpdateTransaction,
 } from '../../../canvas/interactions/userTransactions'
 import { buildCanvasContext } from '../build'
 import { renderCanvasContext } from '../render'
@@ -168,6 +170,39 @@ describe('buildCanvasContext: 撤销后的历史一致性', () => {
     // 画布已空,历史里不得再出现该元素 ID,否则模型会去引用一个幻觉 ID
     expect(context.summary.total).toBe(0)
     expect(context.history).toEqual([])
+  })
+
+  it('撤销更新后, history 不再报告已撤销的修改', () => {
+    const store = createCanvasStore()
+    const text = buildTextElement({ x: 10, y: 20 }, '更新前')
+    store.applyTransaction(buildUserCreateTransaction([text], 'ep-create'))
+    const beforeUpdate = store.getDocument()
+    store.applyTransaction(
+      buildUserUpdateTransaction(
+        [{ elementId: text.id, patch: { text: '更新后', position: { x: 100, y: 200 } } }],
+        'ep-update',
+      ),
+    )
+    expect(store.getDocument().elements[text.id]?.text).toBe('更新后')
+
+    store.reset(beforeUpdate, { keepTransactions: true })
+    const history = buildCanvasContext(store).history
+    expect(history.map((item) => item.episode)).toEqual(['ep-create'])
+  })
+
+  it('撤销删除后, history 不再报告已删除', () => {
+    const store = createCanvasStore()
+    const text = buildTextElement({ x: 10, y: 20 }, '删除后撤销')
+    store.applyTransaction(buildUserCreateTransaction([text], 'ep-create'))
+    const beforeDelete = store.getDocument()
+    store.applyTransaction(buildUserDeleteTransaction([text.id], 'ep-delete'))
+    expect(store.getDocument().elements).toEqual({})
+
+    store.reset(beforeDelete, { keepTransactions: true })
+    const history = buildCanvasContext(store).history
+    // delete 事务已被撤销,不能再作为“已删除”的事实进入上下文
+    expect(history.map((item) => item.episode)).toEqual(['ep-create'])
+    expect(history[0]?.elementIds).toEqual([text.id])
   })
 
   it('撤销后仍存在的元素保留在 history,已失效的被剔除', () => {
