@@ -658,6 +658,13 @@ summary:focus-visible {
   text-align: center;
   transform: translateX(-50%);
   z-index: 2;
+  /* 空画布提示层盖在 SVG 上:不吃指针事件,否则中央区域无法双击创建 */
+  pointer-events: none;
+}
+
+/* 模板卡片本身要能点 */
+.template-grid {
+  pointer-events: auto;
 }
 
 .canvas-empty-kicker {
@@ -864,6 +871,21 @@ summary:focus-visible {
   margin-top: 1px;
   color: var(--dim);
   font-size: 9px;
+}
+
+.composer-mode {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid #d3e2dd;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--accent);
+  font-size: 10px;
+}
+
+.composer-mode:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .composer-badge {
@@ -2629,4 +2651,44 @@ summary:focus-visible {
     left: 14px;
     width: calc(100% - 28px);
   }
+}
+
+/* M2: Agent 停止/重试 */
+.stop-btn {
+  background: #1d232b;
+}
+
+.error-retry-btn {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid rgba(15, 118, 110, 0.25);
+  border-radius: 5px;
+  color: var(--accent);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.error-retry-btn:hover {
+  background: var(--accent-soft);
+}
+
+.clear-all-btn {
+  margin-top: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #f0d4d1;
+  border-radius: 8px;
+  background: #fff8f7;
+  color: #a34740;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+
+.clear-all-btn:hover {
+  background: #fff0ee;
+  border-color: #e7bcb8;
 }

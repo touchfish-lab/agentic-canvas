@@ -1,19 +1,24 @@
 // src/app —— 组装层:页面布局、Store 与持久化装配。
 // M1:首页命令行 → 画布工作区(左栏 + 中央画布 + 底部 Agent dock)。
 
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createCanvasStore } from '../canvas/store'
 import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/persistence'
 import { CanvasView } from '../canvas/renderer/CanvasView'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import { AgentPanel } from '../agent/panel'
-import { AGENT_THREAD_STORAGE_KEY } from '../agent/panel/storage'
+import { describeMode } from './modeLabel'
+import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
 import { createAppAssembly as createPanelAssembly } from './assembly'
+import { useCanvasUndo } from './useCanvasUndo'
+import { createAnthropicProvider, createOpenAICompatibleProvider } from '../agent/runtime/providers'
 import {
   buildShapeElement,
   buildTextElement,
   buildUserCreateTransaction,
+  buildUserDeleteTransaction,
+  buildUserUpdateTransaction,
 } from '../canvas/interactions/userTransactions'
 import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
@@ -32,6 +37,7 @@ import { TemplatePreview } from './ui/TemplatePreview'
 import { Inspector } from './ui/Inspector'
 import { CanvasComposer } from './ui/CanvasComposer'
 import {
+  CloseIcon,
   ChevronDownIcon,
   DownloadIcon,
   GridIcon,
@@ -46,20 +52,94 @@ const CANVAS_HEIGHT = 800
 /** 底部 Agent dock 预留高度,避免画布被输入区遮住 */
 const DOCK_SPACE = 250
 
-interface AppAssembly {
+interface AppShell {
   readonly store: CanvasStore
   readonly storage: LocalStorageNamespaceAdapter
   readonly restoreWarning: string | undefined
-  readonly panelDeps: ReturnType<typeof createPanelAssembly>['panelDeps']
+  readonly runtime: ReturnType<typeof configuredRuntime>
+}
+
+function positiveNumber(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === '') return undefined
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+}
+
+function configuredRuntime(): {
+  runtimeProvider?: ReturnType<typeof createOpenAICompatibleProvider>
+  runtimeLabel: string
+  model?: string
+  baseURL?: string
+  contextWindow?: number
+  outputTokens?: number
+} {
+  const providerId = import.meta.env.VITE_AGENT_PROVIDER
+  const rawModel = import.meta.env.VITE_AGENT_MODEL
+  // 空串/纯空格视同未配置,避免把 model: '' 传给 provider 导致每轮请求失败
+  const model = rawModel === undefined || rawModel.trim() === '' ? undefined : rawModel.trim()
+  const configuredBaseURL = import.meta.env.VITE_AGENT_BASE_URL
+  const contextWindow = positiveNumber(import.meta.env.VITE_AGENT_CONTEXT_WINDOW)
+  const outputTokens = positiveNumber(import.meta.env.VITE_AGENT_OUTPUT_TOKENS)
+  if (providerId === 'openai-compatible') {
+    const baseURL = configuredBaseURL ?? '/api/openai'
+    return {
+      runtimeProvider: createOpenAICompatibleProvider({ baseURL }),
+      runtimeLabel: 'OpenAI',
+      ...(model === undefined ? {} : { model }),
+      baseURL,
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(outputTokens === undefined ? {} : { outputTokens }),
+    }
+  }
+  if (providerId === 'anthropic') {
+    const baseURL = configuredBaseURL ?? '/api/anthropic'
+    return {
+      runtimeProvider: createAnthropicProvider({ baseURL }),
+      runtimeLabel: 'Anthropic',
+      ...(model === undefined ? {} : { model }),
+      baseURL,
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(outputTokens === undefined ? {} : { outputTokens }),
+    }
+  }
+  return { runtimeLabel: 'Mock' }
 }
 
 /** 创建 store 并在首次渲染前完成启动恢复(任务 5.3);面板装配复用同一 store */
-function createAppAssembly(): AppAssembly {
+function createAppShell(): AppShell {
   const storage = new LocalStorageNamespaceAdapter()
   const store = createCanvasStore()
   const { warning } = restoreCanvasFromStorage(store, storage)
-  const { panelDeps } = createPanelAssembly(store)
-  return { store, storage, restoreWarning: warning, panelDeps }
+  return { store, storage, restoreWarning: warning, runtime: configuredRuntime() }
+}
+
+/**
+ * 按当前模式装配面板依赖(任务 5.2 / issue #39)。
+ * 切模式只替换 runtime,store 与本地存储保持同一实例,会话记录不受影响。
+ */
+function createPanelDepsFor(
+  store: CanvasStore,
+  mode: AgentMode,
+  runtime: ReturnType<typeof configuredRuntime>,
+): ReturnType<typeof createPanelAssembly>['panelDeps'] {
+  const useReal = resolveAgentMode(mode, runtime.runtimeProvider !== undefined) === 'real'
+  return createPanelAssembly(store, {
+    ...(useReal && runtime.runtimeProvider !== undefined
+      ? { runtimeProvider: runtime.runtimeProvider }
+      : {}),
+    ...(useReal
+      ? {
+          runtimeConfig: {
+            ...(runtime.model === undefined ? {} : { model: runtime.model }),
+            ...(runtime.baseURL === undefined ? {} : { baseURL: runtime.baseURL }),
+            ...(runtime.contextWindow === undefined
+              ? {}
+              : { contextWindow: runtime.contextWindow }),
+            ...(runtime.outputTokens === undefined ? {} : { outputTokens: runtime.outputTokens }),
+          },
+        }
+      : {}),
+  }).panelDeps
 }
 
 /**
@@ -83,7 +163,7 @@ function useCanvasScale(
       if (rect.width <= 0 || rect.height <= 0) return
       const availableWidth = rect.width - 72
       const availableHeight = rect.height - DOCK_SPACE
-      setScale(Math.min(availableWidth / width, availableHeight / height, 1))
+      setScale(Math.max(0.1, Math.min(availableWidth / width, availableHeight / height, 1)))
     }
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
@@ -99,7 +179,25 @@ function useCanvasScale(
 }
 
 export function App() {
-  const [{ store, storage, restoreWarning, panelDeps }] = useState(createAppAssembly)
+  const [{ store, storage, restoreWarning, runtime }] = useState(createAppShell)
+  const [modePreference, setModePreference] = useState(loadAgentMode)
+  /** 环境没配置真实 provider 时,即使存过 real 也只能用 Mock */
+  const agentMode = resolveAgentMode(modePreference.mode, runtime.runtimeProvider !== undefined)
+  const panelDeps = useMemo(
+    () => createPanelDepsFor(store, agentMode, runtime),
+    [store, agentMode, runtime],
+  )
+  const runtimeLabel = agentMode === 'real' ? runtime.runtimeLabel : 'Mock'
+  const runtimeModel = agentMode === 'real' ? runtime.model : undefined
+  const modeOptions = useMemo(
+    () => [
+      { value: 'mock', label: 'Mock(离线演示)' },
+      ...(runtime.runtimeProvider === undefined
+        ? []
+        : [{ value: 'real', label: describeMode(runtime.runtimeLabel, runtime.model) }]),
+    ],
+    [runtime],
+  )
   // 会话列表只读一次;损坏提示与文档恢复提示合并展示,两者都是「本地数据坏了」这一类信息
   const [sessionsLoad] = useState(loadCanvasSessions)
   const [sessionState, setSessionState] = useState<CanvasSessionState>(() => {
@@ -112,6 +210,11 @@ export function App() {
   const activeIdRef = useRef(activeId)
   const activeSession = sessions.find((session) => session.id === activeId) ?? sessions[0]
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
+  const [editorTargetId, setEditorTargetId] = useState<string | null>(null)
+  const [editorInitialText, setEditorInitialText] = useState('')
+  const [editorSize, setEditorSize] = useState<{ width: number; height: number } | undefined>()
+  const [editorAlign, setEditorAlign] = useState<'left' | 'center' | 'right'>('left')
+  const [editorFontSize, setEditorFontSize] = useState(14)
   /**
    * 首页命令行 → 工作区的切换;有恢复内容或存在恢复提示时直接进入工作区。
    * 提示只渲染在 workspace topbar,停留在首页会静默丢失(issue #33)。
@@ -134,6 +237,8 @@ export function App() {
   const [conversationKey, setConversationKey] = useState(0)
   const [canvasPrompt, setCanvasPrompt] = useState<{ id: number; text: string } | null>(null)
   const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
+  const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
+  const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
   const stageRef = useRef<HTMLDivElement>(null)
   const appRef = useRef<HTMLDivElement>(null)
   useAmbientPalette(appRef)
@@ -152,6 +257,7 @@ export function App() {
   }, [activeId])
 
   const snapshot = useCanvasSnapshot(store)
+  const { undo, redo, canUndo, canRedo } = useCanvasUndo(store, activeSession?.id)
 
   // 会话列表持久化
   useEffect(() => {
@@ -203,6 +309,17 @@ export function App() {
     store.applyTransaction(buildUserCreateTransaction(elements))
   }
 
+  const commitUpdate = (elementId: string, patch: Record<string, unknown>) => {
+    store.applyTransaction(buildUserUpdateTransaction([{ elementId, patch }]))
+  }
+
+  const handleDeleteSelected = (ids: readonly string[]) => {
+    if (ids.length === 0) return
+    store.applyTransaction(buildUserDeleteTransaction(ids))
+    store.setSelection([])
+    store.clearTransientStates()
+  }
+
   const handleCreateText = () => {
     setStarted(true)
     setView('canvas')
@@ -222,7 +339,17 @@ export function App() {
 
   const handleEditorCommit = (text: string) => {
     const point = editorPoint
+    const targetId = editorTargetId
     setEditorPoint(null)
+    setEditorTargetId(null)
+    setEditorInitialText('')
+    setEditorSize(undefined)
+    setEditorAlign('left')
+    setEditorFontSize(14)
+    if (targetId !== null) {
+      commitUpdate(targetId, { text })
+      return
+    }
     if (point) {
       commitCreate([buildTextElement(point, text)])
     }
@@ -230,6 +357,11 @@ export function App() {
 
   const handleEditorCancel = () => {
     setEditorPoint(null)
+    setEditorTargetId(null)
+    setEditorInitialText('')
+    setEditorSize(undefined)
+    setEditorAlign('left')
+    setEditorFontSize(14)
   }
 
   /** 首页命令行或侧栏入口进入画布;prompt 会由 AgentPanel 挂载后自动执行 */
@@ -237,6 +369,48 @@ export function App() {
     setInitialPrompt(prompt)
     setView(prompt === undefined ? 'canvas' : 'feed')
     setStarted(true)
+  }
+
+  const doClearAllCanvas = () => {
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith('ac::')) window.localStorage.removeItem(key)
+    }
+    window.location.reload()
+  }
+
+  const doCloseCanvas = () => {
+    const closing = activeSession
+    if (closing === undefined) return
+    // 删除键要等面板卸载后的 flush 跑完,否则卸载时的 flush 会把会话又写回来
+    window.setTimeout(() => {
+      try {
+        window.localStorage.removeItem(`ac::agent::session::v1::${closing.id}`)
+      } catch {
+        // 本地存储不可用时仍需关闭当前画布
+      }
+    }, 0)
+    const remaining = sessions.filter((session) => session.id !== closing.id)
+    setConfirmCloseCanvasOpen(false)
+    setCanvasPrompt(null)
+    handleEditorCancel()
+    setConversationKey((key) => key + 1)
+    if (remaining.length === 0) {
+      const session = createCanvasSession('未命名画布')
+      activeIdRef.current = session.id
+      setSessionState({ sessions: [session], activeId: session.id })
+      store.reset(session.document)
+      setInitialPrompt(undefined)
+      setStarted(false)
+      setView('feed')
+      return
+    }
+    const next = remaining[0]
+    if (next === undefined) return
+    activeIdRef.current = next.id
+    setSessionState({ sessions: remaining, activeId: next.id })
+    store.reset(next.document)
+    setStarted(true)
+    setView('canvas')
   }
 
   const doNewCanvas = () => {
@@ -254,15 +428,14 @@ export function App() {
       ],
       activeId: session.id,
     }))
-    window.localStorage.removeItem(AGENT_THREAD_STORAGE_KEY)
     store.reset(session.document)
     setConversationKey((key) => key + 1)
     setInitialPrompt(undefined)
     setCanvasPrompt(null)
-    setEditorPoint(null)
+    handleEditorCancel()
     setConfirmNewCanvasOpen(false)
-    setView('canvas')
-    setStarted(true)
+    setView('feed')
+    setStarted(false)
   }
 
   /** 用应用内确认框代替原生 confirm,避免 WebView/iframe 里 confirm 被拦截后无响应 */
@@ -284,9 +457,10 @@ export function App() {
     if (id === activeId) return
     const target = sessions.find((session) => session.id === id)
     if (!target) return
-    window.localStorage.removeItem(AGENT_THREAD_STORAGE_KEY)
     setConversationKey((key) => key + 1)
     setCanvasPrompt(null)
+    // 切换画布时内联编辑器必须收起:它挂在旧文档的元素上,提交会命中「未找到目标元素」
+    handleEditorCancel()
     const currentDocument = store.getDocument()
     activeIdRef.current = id
     setSessionState((prev) => ({
@@ -317,9 +491,16 @@ export function App() {
     }, 0)
   }
 
-  /** 点击 Agent:进入独立的对话流界面(不是新建画布),并聚焦输入 */
+  /** 点击 Agent:首页时聚焦首页创作输入;工作区才进入对话流 */
   const focusAgent = () => {
-    setStarted(true)
+    if (!started) {
+      window.setTimeout(() => {
+        document
+          .querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')
+          ?.focus()
+      }, 0)
+      return
+    }
     setView('feed')
     window.setTimeout(() => {
       document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')?.focus()
@@ -333,6 +514,7 @@ export function App() {
         onCreateShape={handleCreateShape}
         onFocusAgent={focusAgent}
         onNewCanvas={handleNewCanvas}
+        onClearAllCanvas={() => setConfirmClearAllOpen(true)}
         onShowCanvas={showCanvas}
         onShowHistory={showHistory}
         activeView={started ? view : null}
@@ -371,6 +553,60 @@ export function App() {
         </div>
       )}
 
+      {confirmClearAllOpen && (
+        <div className="confirm-backdrop" role="presentation">
+          <div
+            className="confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-clear-all-title"
+          >
+            <h2 id="confirm-clear-all-title">清空所有画布？</h2>
+            <p>所有画布、对话记录和 Agent 历史都会从本机删除，这个操作不能撤销。</p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="confirm-cancel"
+                onClick={() => setConfirmClearAllOpen(false)}
+              >
+                取消
+              </button>
+              <button type="button" className="confirm-danger" onClick={doClearAllCanvas}>
+                清空所有画布
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmCloseCanvasOpen && (
+        <div className="confirm-backdrop" role="presentation">
+          <div
+            className="confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-close-canvas-title"
+          >
+            <h2 id="confirm-close-canvas-title">关闭当前画布？</h2>
+            <p>
+              「{activeSession?.title ?? '未命名画布'}」的画布和对话记录会删除，这个操作不能撤销。
+            </p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="confirm-cancel"
+                onClick={() => setConfirmCloseCanvasOpen(false)}
+              >
+                取消
+              </button>
+              <button type="button" className="confirm-danger" onClick={doCloseCanvas}>
+                关闭画布
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {!started ? (
         <LandingHero onSubmit={startWorkspace} onStartBlank={() => startWorkspace()} />
       ) : (
@@ -392,6 +628,11 @@ export function App() {
             </div>
 
             <div className="topbar-actions">
+              {modePreference.warning !== undefined && (
+                <span role="alert" data-testid="mode-warning" className="restore-warning">
+                  {modePreference.warning}
+                </span>
+              )}
               {restoreWarning && (
                 <span role="alert" data-testid="restore-warning" className="restore-warning">
                   本地数据已损坏, 已恢复为空画布
@@ -424,16 +665,38 @@ export function App() {
                   </>
                 )}
               </button>
+              <button
+                type="button"
+                className="topbar-text-btn close-canvas-btn"
+                onClick={() => setConfirmCloseCanvasOpen(true)}
+              >
+                <CloseIcon size={15} />
+                关闭画布
+              </button>
               <span className="count-pill">元素 {elementCount}</span>
               <span className="mode-pill">
                 <span className="mode-dot" />
-                Mock
+                {runtimeLabel}
               </span>
               <div className="icon-group">
-                <button type="button" className="icon-btn" disabled title="撤销（M2）">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={!canUndo}
+                  title="撤销 (Ctrl/Cmd+Z)"
+                  aria-label="撤销"
+                  onClick={undo}
+                >
                   <UndoIcon size={17} />
                 </button>
-                <button type="button" className="icon-btn" disabled title="重做（M2）">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={!canRedo}
+                  title="重做 (Ctrl/Cmd+Shift+Z)"
+                  aria-label="重做"
+                  onClick={redo}
+                >
                   <RedoIcon size={17} />
                 </button>
               </div>
@@ -456,18 +719,29 @@ export function App() {
               <header className="feed-heading">
                 <div>
                   <h2>Today</h2>
-                  <p>{activeSession?.title ?? '未命名画布'} · Mock 模式</p>
+                  <p>
+                    {activeSession?.title ?? '未命名画布'} · {runtimeLabel}
+                  </p>
                 </div>
                 <span>{elements.length} 个元素</span>
               </header>
               <AgentPanel
-                key={conversationKey}
+                key={`${conversationKey}-${agentMode}`}
+                canvasId={activeSession?.id}
                 deps={panelDeps}
                 initialPrompt={initialPrompt}
                 variant="feed"
                 onPromptConsumed={() => setInitialPrompt(undefined)}
                 externalPrompt={canvasPrompt}
                 onExternalPromptConsumed={() => setCanvasPrompt(null)}
+                modeLabel={describeMode(runtimeLabel, runtimeModel)}
+                modeOptions={modeOptions}
+                activeMode={agentMode}
+                onModeChange={(next) => {
+                  const mode: AgentMode = next === 'real' ? 'real' : 'mock'
+                  setModePreference({ mode })
+                  saveAgentMode(mode)
+                }}
                 canvasSlot={
                   view === 'feed' ? (
                     <div className="result-card">
@@ -493,7 +767,7 @@ export function App() {
                       <footer className="result-footer">
                         <span>
                           <span className="result-dot" />
-                          Mock 模式
+                          {runtimeLabel}
                         </span>
                         <span>
                           {elements.filter((element) => element.type === 'connector').length} 条连线
@@ -523,10 +797,49 @@ export function App() {
                       width={CANVAS_WIDTH}
                       height={CANVAS_HEIGHT}
                       onCanvasDoubleClick={(point) => setEditorPoint(point)}
+                      onElementSelect={(id) => {
+                        store.setSelection(id === null ? [] : [id])
+                        store.setHighlight(id === null ? [] : [id])
+                        store.setFocus(id)
+                      }}
+                      onElementMove={(id, position) => commitUpdate(id, { position })}
+                      onElementResize={(id, geometry) =>
+                        commitUpdate(id, {
+                          position: geometry.position,
+                          size: geometry.size,
+                        })
+                      }
+                      onElementDoubleClick={(id) => {
+                        const element = store.getDocument().elements[id]
+                        if (element === undefined || element.type === 'connector') return
+                        const isShape = element.type === 'shape'
+                        setEditorPoint({
+                          x: element.position.x + (isShape ? 4 : 0),
+                          y: element.position.y + (isShape ? 4 : 0),
+                        })
+                        setEditorTargetId(id)
+                        setEditorInitialText(element.text)
+                        setEditorSize({
+                          width: Math.max(40, element.size.width - (isShape ? 8 : 0)),
+                          height: Math.max(30, element.size.height - (isShape ? 8 : 0)),
+                        })
+                        setEditorAlign(
+                          element.type === 'shape' ? 'center' : (element.style.textAlign ?? 'left'),
+                        )
+                        setEditorFontSize(element.style.fontSize ?? 14)
+                      }}
+                      onDeleteSelected={handleDeleteSelected}
                     >
                       {editorPoint && (
                         <InlineTextEditor
+                          key={`${editorTargetId ?? 'new'}-${editorPoint.x}-${editorPoint.y}`}
                           point={editorPoint}
+                          initialValue={editorInitialText}
+                          align={editorAlign}
+                          fontSize={editorFontSize}
+                          {...(editorSize === undefined
+                            ? {}
+                            : { width: editorSize.width, height: editorSize.height })}
                           onCommit={handleEditorCommit}
                           onCancel={handleEditorCancel}
                         />
@@ -569,9 +882,11 @@ export function App() {
               </div>
 
               <Inspector
+                modeLabel={runtimeLabel}
                 elements={elements}
                 highlightedIds={snapshot.highlightedIds}
                 onSelect={(id) => {
+                  store.setSelection([id])
                   store.setHighlight([id])
                   store.setFocus(id)
                 }}

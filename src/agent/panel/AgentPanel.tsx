@@ -1,8 +1,8 @@
 /**
  * Agent 对话面板(M1 任务 4.1~4.3,规格 agent-panel)。
  *
- * 当前形态为画布底部的 Agent dock:空状态展示建议,发送后在上方展开消息与执行记录,
- * 收起后只保留输入区,不遮挡画布。
+ * M2 形态:消息/执行记录从 per-canvas AgentSession 派生,loop 由 AgentHarness 驱动。
+ * 组件本身不再持有 Runtime 循环,也不再单独持久化 thread 快照。
  *
  * 职责与边界:
  * - 输入框 + 消息流:一条用户消息即一条用户指令,发起一轮 converse;
@@ -14,10 +14,14 @@
  *   画布 store 均无感知(规格「Mock 模式装配」)。
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useAgentHarness } from './useAgentHarness'
+
+function formatTokenCount(value: number): string {
+  return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
+}
 import { ExecutionLog } from './ExecutionLog'
-import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
+import type { AgentPanelDeps } from './types'
 import {
   AlertIcon,
   BotIcon,
@@ -26,91 +30,10 @@ import {
   PaperclipIcon,
   SendIcon,
   SparklesIcon,
+  StopIcon,
 } from './icons'
 
-/** 入参摘要长度上限:超出截断展示(完整入参可见于执行历史/后续 devtools) */
-const INPUT_SUMMARY_LIMIT = 120
-
-import { AGENT_THREAD_STORAGE_KEY } from './storage'
-
-const THREAD_ENTRY_LIMIT = 200
-
-interface PersistedThread {
-  readonly entries: readonly ChatEntry[]
-  readonly records: readonly ExecutionRecordEntry[]
-  readonly episodes: readonly string[]
-}
-
-function isChatEntry(value: unknown): value is ChatEntry {
-  if (value === null || typeof value !== 'object') return false
-  const entry = value as Record<string, unknown>
-  if (entry.kind === 'user') return typeof entry.id === 'string' && typeof entry.text === 'string'
-  if (entry.kind === 'agent-text') {
-    return (
-      typeof entry.id === 'string' &&
-      typeof entry.text === 'string' &&
-      typeof entry.done === 'boolean'
-    )
-  }
-  if (entry.kind === 'error') {
-    return (
-      typeof entry.id === 'string' &&
-      typeof entry.message === 'string' &&
-      typeof entry.retryable === 'boolean'
-    )
-  }
-  return false
-}
-
-function isExecutionRecord(value: unknown): value is ExecutionRecordEntry {
-  if (value === null || typeof value !== 'object') return false
-  const record = value as Record<string, unknown>
-  return (
-    typeof record.callId === 'string' &&
-    typeof record.toolName === 'string' &&
-    typeof record.episode === 'string' &&
-    typeof record.inputSummary === 'string' &&
-    (record.status === 'success' || record.status === 'failure')
-  )
-}
-
-function loadPersistedThread(): PersistedThread | null {
-  try {
-    const raw = window.localStorage.getItem(AGENT_THREAD_STORAGE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<PersistedThread>
-    if (
-      !Array.isArray(parsed.entries) ||
-      !Array.isArray(parsed.records) ||
-      !Array.isArray(parsed.episodes)
-    ) {
-      return null
-    }
-    const entries = parsed.entries
-      .filter(isChatEntry)
-      .map((entry) =>
-        entry.kind === 'agent-text' && !entry.done ? { ...entry, done: true } : entry,
-      )
-      .slice(-THREAD_ENTRY_LIMIT)
-    const records = parsed.records.filter(isExecutionRecord).slice(-THREAD_ENTRY_LIMIT)
-    const episodes = parsed.episodes.filter(
-      (episode): episode is string => typeof episode === 'string',
-    )
-    return { entries, records, episodes }
-  } catch {
-    return null
-  }
-}
-
-/** 入参摘要:序列化后截断,失败兜底为空对象展示 */
-function summarizeInput(input: Readonly<Record<string, unknown>>): string {
-  const json = JSON.stringify(input) ?? '{}'
-  return json.length > INPUT_SUMMARY_LIMIT ? `${json.slice(0, INPUT_SUMMARY_LIMIT)}…` : json
-}
-
-/** 视图条目 ID:组件实例外单调自增即可保证唯一(仅用作 React key) */
-let viewSeq = 0
-const nextViewId = (prefix: string): string => `view-${prefix}-${(viewSeq += 1)}`
+import { DEFAULT_CANVAS_ID } from './storage'
 
 interface Suggestion {
   readonly title: string
@@ -149,6 +72,14 @@ export interface AgentPanelProps {
   /** 从编辑器底部 composer 提交的指令:由面板消费一次 */
   readonly externalPrompt?: { readonly id: number; readonly text: string } | null
   readonly onExternalPromptConsumed?: () => void
+  /** per-canvas 对话命名空间;缺省为 M1 的 default 键 */
+  readonly canvasId?: string
+  /** Mock / OpenAI / Anthropic 等运行模式标签 */
+  readonly modeLabel?: string
+  /** 可切换的运行模式;只有一项时不渲染选择器(避免 Mock-only 环境出现空交互) */
+  readonly modeOptions?: readonly { readonly value: string; readonly label: string }[]
+  readonly activeMode?: string
+  readonly onModeChange?: (value: string) => void
 }
 
 export function AgentPanel({
@@ -159,18 +90,16 @@ export function AgentPanel({
   onPromptConsumed,
   externalPrompt,
   onExternalPromptConsumed,
+  canvasId = DEFAULT_CANVAS_ID,
+  modeLabel = 'Mock 模式',
+  modeOptions,
+  activeMode,
+  onModeChange,
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
-  const [initialThread] = useState(loadPersistedThread)
-  const [entries, setEntries] = useState<readonly ChatEntry[]>(initialThread?.entries ?? [])
-  const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>(
-    initialThread?.records ?? [],
-  )
-  /** episode 顺序表:episode-started 记录,执行记录按它分组展示(规格) */
-  const [episodes, setEpisodes] = useState<readonly string[]>(initialThread?.episodes ?? [])
+  const { entries, records, episodes, busy, send, retry, stop, canRetry, diagnostics } =
+    useAgentHarness(deps, canvasId)
   const [input, setInput] = useState('')
-  /** 一轮指令进行中:禁用输入,避免并发 converse */
-  const [busy, setBusy] = useState(false)
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
   const endRef = useRef<HTMLDivElement>(null)
@@ -181,142 +110,12 @@ export function AgentPanel({
     endRef.current?.scrollIntoView?.({ block: 'end' })
   }, [entries, records, busy, threadOpen, isFeed])
 
-  // 一轮结束后落一次本地快照;不在流式过程中逐 token 写 localStorage
-  useEffect(() => {
-    if (busy) return
-    try {
-      window.localStorage.setItem(
-        AGENT_THREAD_STORAGE_KEY,
-        JSON.stringify({ entries, records, episodes }),
-      )
-    } catch {
-      // 本地存储写失败不影响对话
-    }
-  }, [entries, records, episodes, busy])
-
-  /** 执行一次工具调用并回传:任何桥接异常都兜底为失败结果,保证 resume 必然发生、流不悬挂 */
-  const executeToolCall = useCallback(
-    async (call: ToolCall, episode: string): Promise<void> => {
-      setRecords((prev) => [
-        ...prev,
-        {
-          callId: call.callId,
-          toolName: call.toolName,
-          episode,
-          inputSummary: summarizeInput(call.input),
-          status: 'running',
-        },
-      ])
-
-      let result: ToolExecutionResult
-      try {
-        result = await deps.executeTool(call, episode)
-      } catch (err) {
-        result = {
-          ok: false,
-          toolName: call.toolName,
-          callId: call.callId,
-          code: 'execution_failed',
-          message: `工具桥接执行异常:${err instanceof Error ? err.message : String(err)}`,
-        }
-      }
-
-      setRecords((prev) =>
-        prev.map((record) =>
-          record.callId === call.callId
-            ? { ...record, status: result.ok ? 'success' : 'failure', result }
-            : record,
-        ),
-      )
-      deps.runtime.resume(call.callId, result)
-    },
-    [deps],
-  )
-
-  const sendInstruction = useCallback(
-    async (raw: string): Promise<void> => {
-      const text = raw.trim()
-      if (text === '' || busy) return
-      setThreadOpen(true)
-      setInput('')
-      setEntries((prev) => [...prev, { kind: 'user', id: nextViewId('user'), text }])
-      setBusy(true)
-
-      // 当前流式文本的条目 ID:首条 delta 开流,text-done 定型后置空
-      let streamId: string | null = null
-      const finalizeStream = (): void => {
-        if (streamId === null) return
-        const id = streamId
-        streamId = null
-        setEntries((prev) =>
-          prev.map((entry) =>
-            entry.kind === 'agent-text' && entry.id === id ? { ...entry, done: true } : entry,
-          ),
-        )
-      }
-
-      try {
-        for await (const event of deps.runtime.converse({ message: text })) {
-          switch (event.kind) {
-            case 'episode-started':
-              // 记录当前 episode(去重),执行记录分组展示依据
-              setEpisodes((prev) =>
-                prev.includes(event.episode) ? prev : [...prev, event.episode],
-              )
-              break
-            case 'text-delta':
-              if (streamId === null) {
-                streamId = nextViewId('agent')
-                const id = streamId
-                setEntries((prev) => [
-                  ...prev,
-                  { kind: 'agent-text', id, text: event.text, done: false },
-                ])
-              } else {
-                const id = streamId
-                setEntries((prev) =>
-                  prev.map((entry) =>
-                    entry.kind === 'agent-text' && entry.id === id
-                      ? { ...entry, text: entry.text + event.text }
-                      : entry,
-                  ),
-                )
-              }
-              break
-            case 'text-done':
-              finalizeStream()
-              break
-            case 'tool-call':
-              // 工具调用回合非流式:先定型已有文本,再进入执行 → resume 循环
-              finalizeStream()
-              await executeToolCall(event.call, event.episode)
-              break
-            case 'error':
-              // error 不终止流(实现可能先出错、后兜底),仅展示可读信息
-              setEntries((prev) => [
-                ...prev,
-                {
-                  kind: 'error',
-                  id: nextViewId('error'),
-                  message: event.error.message,
-                  retryable: event.error.retryable,
-                },
-              ])
-              break
-            case 'turn-done':
-              break // 终止事件:由 finally 恢复输入态
-          }
-        }
-      } finally {
-        finalizeStream() // 兜底:实现漏发 text-done 时也定型
-        setBusy(false)
-      }
-    },
-    [busy, deps, executeToolCall],
-  )
-
   const handleSubmit = () => {
-    void sendInstruction(input)
+    const text = input.trim()
+    if (text === '') return
+    setInput('')
+    setThreadOpen(true)
+    void send(text)
   }
 
   // 首页命令行提交后把 prompt 带入 dock:仅在挂载后自动执行一次
@@ -324,20 +123,22 @@ export function AgentPanel({
   useEffect(() => {
     if (initialPrompt === undefined || initialConsumed.current) return
     initialConsumed.current = true
-    void sendInstruction(initialPrompt)
+    setThreadOpen(true)
+    void send(initialPrompt)
     onPromptConsumed?.()
-  }, [initialPrompt, sendInstruction, onPromptConsumed])
+  }, [initialPrompt, send, onPromptConsumed])
 
   // 编辑器底部 composer 的指令:面板已在 feed 中挂载,直接复用同一套对话状态
   useEffect(() => {
     if (!externalPrompt) return
     // 放到下一拍,避免在 effect 同步 setState 触发级联渲染
     const timer = window.setTimeout(() => {
-      void sendInstruction(externalPrompt.text)
+      setThreadOpen(true)
+      void send(externalPrompt.text)
       onExternalPromptConsumed?.()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [externalPrompt, sendInstruction, onExternalPromptConsumed])
+  }, [externalPrompt, send, onExternalPromptConsumed])
 
   const isEmpty = entries.length === 0 && records.length === 0
 
@@ -384,7 +185,18 @@ export function AgentPanel({
                       <div className="error-bubble" role="alert">
                         <AlertIcon size={13} />
                         <span>{entry.message}</span>
-                        {entry.retryable && <span className="error-retry">(可重试)</span>}
+                        {entry.retryable && canRetry && (
+                          <>
+                            <span className="error-retry">(可重试)</span>
+                            <button
+                              type="button"
+                              className="error-retry-btn"
+                              onClick={() => void retry()}
+                            >
+                              重试
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   </li>
@@ -428,9 +240,29 @@ export function AgentPanel({
           </div>
           <div className="composer-title">
             <strong>Agent</strong>
-            <span>Mock · 离线演示模式</span>
+            <span>
+              {modeLabel.toLowerCase().includes('mock')
+                ? 'Mock · 离线演示模式'
+                : `${modeLabel} · 实时模型`}
+            </span>
           </div>
           <span className="composer-badge">M1</span>
+          {modeOptions !== undefined && modeOptions.length > 1 && (
+            <select
+              className="composer-mode"
+              aria-label="Agent 模式"
+              value={activeMode ?? modeOptions[0]?.value}
+              disabled={busy}
+              title={busy === true ? '本轮结束后可切换模式' : '切换 Mock / 真实 provider'}
+              onChange={(event) => onModeChange?.(event.target.value)}
+            >
+              {modeOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          )}
           {!isEmpty && !isFeed && (
             <button
               type="button"
@@ -453,7 +285,10 @@ export function AgentPanel({
                   key={suggestion.title}
                   type="button"
                   className="dock-suggestion"
-                  onClick={() => void sendInstruction(suggestion.prompt)}
+                  onClick={() => {
+                    setThreadOpen(true)
+                    void send(suggestion.prompt)
+                  }}
                 >
                   <SuggestionIcon size={13} />
                   {suggestion.title}
@@ -491,19 +326,31 @@ export function AgentPanel({
               <PaperclipIcon size={16} />
             </button>
             <span className="composer-spacer" />
-            <button
-              type="submit"
-              className="send-btn"
-              aria-label="发送"
-              disabled={busy || input.trim() === ''}
-            >
-              <SendIcon size={15} />
-            </button>
+            {busy ? (
+              <button type="button" className="send-btn stop-btn" aria-label="停止" onClick={stop}>
+                <StopIcon size={15} />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="send-btn"
+                aria-label="发送"
+                disabled={input.trim() === ''}
+              >
+                <SendIcon size={15} />
+              </button>
+            )}
           </div>
         </div>
         <div className="composer-hint">
           <span>Enter 发送 · Shift + Enter 换行</span>
-          <span>Mock 模式</span>
+          <span>
+            {modeLabel}
+            {diagnostics.request === undefined
+              ? ''
+              : ` · ${formatTokenCount(diagnostics.request.estimatedTokens)} / ${formatTokenCount(diagnostics.request.contextWindow)}`}
+            {diagnostics.compactionCount === 0 ? '' : ` · 已压缩 ${diagnostics.compactionCount} 次`}
+          </span>
         </div>
       </form>
     </section>

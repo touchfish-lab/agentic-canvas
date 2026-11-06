@@ -1,0 +1,79 @@
+/** sessionView:刷新后从事件日志重建视图,turn 事件必须收尾 running 记录。 */
+
+import { describe, expect, it } from 'vitest'
+import type { AgentSessionEvent } from '../../session/types'
+import { deriveSessionView } from '../sessionView'
+
+const turnId = 'turn-1'
+
+function userEvent(): AgentSessionEvent {
+  return { kind: 'user', id: 'e-1', at: 1, turnId, text: '画一个架构图' }
+}
+
+function toolCallEvent(callId: string): AgentSessionEvent {
+  return {
+    kind: 'tool-call',
+    id: `e-call-${callId}`,
+    at: 2,
+    turnId,
+    episode: 'ep-1',
+    call: { callId, toolName: 'create_elements', input: { elements: [] } },
+  }
+}
+
+function turnEvent(status: 'finished' | 'failed' | 'aborted'): AgentSessionEvent {
+  return { kind: 'turn', id: `e-turn-${status}`, at: 9, turnId, status }
+}
+
+describe('deriveSessionView', () => {
+  it('turn 失败时把没有结果的工具调用收尾,不再停留在运行中', () => {
+    const view = deriveSessionView([userEvent(), toolCallEvent('call-1'), turnEvent('failed')])
+
+    expect(view.records).toHaveLength(1)
+    const record = view.records[0]
+    expect(record?.status).toBe('failure')
+    if (record?.result === undefined || record.result.ok) throw new Error('expected failure result')
+    expect(record.result.message).toContain('本轮在工具返回结果前结束')
+  })
+
+  it('turn 被取消时给出取消文案', () => {
+    const view = deriveSessionView([toolCallEvent('call-1'), turnEvent('aborted')])
+    const record = view.records[0]
+
+    expect(record?.status).toBe('failure')
+    if (record?.result === undefined || record.result.ok) throw new Error('expected failure result')
+    expect(record.result.message).toContain('已取消')
+  })
+
+  it('已经拿到结果的调用不被 turn 事件改写', () => {
+    const result: AgentSessionEvent = {
+      kind: 'tool-result',
+      id: 'e-result',
+      at: 3,
+      turnId,
+      call: { callId: 'call-1', toolName: 'create_elements', input: {} },
+      result: {
+        ok: true,
+        toolName: 'create_elements',
+        callId: 'call-1',
+        affectedIds: ['el-1'],
+        transaction: {
+          id: 'tx-1',
+          origin: 'agent',
+          actorId: 'agent-1',
+          episode: 'ep-1',
+          hlc: { physical: 1, counter: 0 },
+          operations: [],
+        },
+      },
+    }
+
+    const view = deriveSessionView([toolCallEvent('call-1'), result, turnEvent('finished')])
+
+    const record = view.records[0]
+    expect(record?.status).toBe('success')
+    if (record?.result === undefined || !record.result.ok)
+      throw new Error('expected success result')
+    expect(record.result.affectedIds).toEqual(['el-1'])
+  })
+})

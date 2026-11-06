@@ -28,7 +28,8 @@ import type {
  * 拉取事件流(M1 可接受)。M2 接入真实 provider 前必须二选一——增加显式取消入口并在用户中断时
  * 发出该错误码,或删除该码(I5,已记入 M2 待办)。
  */
-export type AgentErrorCode = 'provider_error' | 'network_error' | 'protocol_error' | 'aborted'
+export type AgentErrorCode =
+  'provider_error' | 'network_error' | 'protocol_error' | 'context_budget_exceeded' | 'aborted'
 
 /** Runtime 层错误载荷。 */
 export interface AgentError {
@@ -68,17 +69,62 @@ export type AgentEvent =
   | { readonly kind: 'turn-done' }
   /** 错误事件(含可重试标记) */
   | { readonly kind: 'error'; readonly error: AgentError }
+  /** 一次 provider 请求的 envelope trace;不包含 key/prompt 全文 */
+  | {
+      readonly kind: 'request'
+      readonly provider: string
+      readonly model: string
+      readonly toolNames: readonly string[]
+      readonly contextHash?: string
+      readonly estimatedTokens: number
+      readonly contextWindow: number
+      readonly outputTokens: number
+    }
+  /** 旧历史被压缩成 summary;原始 session 仍保留 */
+  | {
+      readonly kind: 'compaction'
+      readonly summary: string
+      readonly compactedMessages: number
+      readonly tokensBefore: number
+      readonly tokensAfter: number
+    }
 
 // ---------------------------------------------------------------------------
 // 对话发起与 Runtime 主接口(任务 4.1)
 // ---------------------------------------------------------------------------
 
+/** provider 无关的历史工具调用(用于把 AgentSession 回放给真实模型)。 */
+export interface AgentHistoryToolCall {
+  readonly callId: string
+  readonly toolName: string
+  readonly input: Readonly<Record<string, unknown>>
+}
+
+/** provider 无关的历史消息。 */
+export type AgentHistoryMessage =
+  | { readonly role: 'user'; readonly content: string }
+  | {
+      readonly role: 'assistant'
+      readonly content: string
+      readonly toolCalls?: readonly AgentHistoryToolCall[]
+    }
+  | {
+      readonly role: 'tool'
+      readonly toolCallId: string
+      readonly content: string
+      readonly isError?: boolean
+    }
+
 /** 一条用户指令 = 对话面板发出的一条用户消息(规格)。 */
 export interface ConversationInput {
   /** 用户消息文本 */
   readonly message: string
-  // M2(B2)预留扩展:画布上下文 payload(CanvasSummary / SelectedElements /
-  // NearbyElements / HistorySummary);M1 垂直切片不需要,不提前占位。
+  /** 本轮开始前的会话历史;真实 provider 用于恢复多轮上下文。 */
+  readonly history?: readonly AgentHistoryMessage[]
+  /** 已渲染的画布上下文;由组装层生成,provider 作为 system 注入。 */
+  readonly context?: string
+  /** 与 context 对应的 hash,用于 request trace。 */
+  readonly contextHash?: string
 }
 
 /** 统一 Runtime 接口:面板与工具执行层只依赖此抽象。 */
@@ -107,6 +153,12 @@ export interface AgentRuntime {
 
   /** 当前全部可调用工具的 provider 无关描述(D11:翻译为供应商格式是 Runtime 实现的职责)。 */
   tools(): readonly ToolDefinition[]
+
+  /**
+   * 工具执行后更新当前 turn 的 system context。
+   * 可选:Mock/不支持动态上下文的实现可以忽略;ProviderRuntime 会在下一 step 使用新值。
+   */
+  updateContext?(context: string | undefined, hash?: string): void
 }
 
 // ---------------------------------------------------------------------------
@@ -128,6 +180,10 @@ export interface RuntimeConfig {
   readonly model?: string
   /** API 端点,真实模式经 server 代理(真实 provider 使用;Mock 忽略) */
   readonly baseURL?: string
+  /** provider context window;缺省按模型映射 */
+  readonly contextWindow?: number
+  /** 输出 token reserve;缺省 2048 */
+  readonly outputTokens?: number
   /** 其余供应商特定选项原样透传给对应实现 */
   readonly options?: Readonly<Record<string, unknown>>
 }

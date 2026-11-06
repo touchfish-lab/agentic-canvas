@@ -10,8 +10,10 @@ import {
   DiamondIcon,
   FolderIcon,
   GridIcon,
+  HexagonIcon,
   HistoryIcon,
   PlusIcon,
+  StarIcon,
   SettingsIcon,
   SparklesIcon,
   SquareIcon,
@@ -57,6 +59,20 @@ const TOOL_ITEMS: readonly ToolItem[] = [
     icon: TriangleIcon,
     kind: 'triangle',
   },
+  {
+    id: 'hexagon',
+    label: '六边形',
+    testId: 'toolbar-create-hexagon',
+    icon: HexagonIcon,
+    kind: 'hexagon',
+  },
+  {
+    id: 'star',
+    label: '星形',
+    testId: 'toolbar-create-star',
+    icon: StarIcon,
+    kind: 'star',
+  },
 ]
 
 export interface SidebarProps {
@@ -66,6 +82,8 @@ export interface SidebarProps {
   readonly onFocusAgent: () => void
   /** 清空画布,开始一张新画布 */
   readonly onNewCanvas: () => void
+  /** 删除本机所有画布与 Agent session */
+  readonly onClearAllCanvas: () => void
   /** 切到完整画布编辑器 */
   readonly onShowCanvas: () => void
   /** 回到对话流并定位执行记录 */
@@ -86,6 +104,7 @@ export function Sidebar({
   onCreateShape,
   onFocusAgent,
   onNewCanvas,
+  onClearAllCanvas,
   onShowCanvas,
   onShowHistory,
   activeView,
@@ -137,60 +156,61 @@ export function Sidebar({
       </nav>
 
       {workspaceStarted && (
-        <>
-          <div className="sidebar-section">
-            <div className="sidebar-label">插入元素</div>
-            <div className="side-tools">
-              {TOOL_ITEMS.map((item) => {
-                const ToolIcon = item.icon
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="side-tool"
-                    data-testid={item.testId}
-                    title={`添加${item.label}`}
-                    aria-label={`添加${item.label}`}
-                    onClick={() => {
-                      if (item.kind === 'text') {
-                        onCreateText()
-                      } else {
-                        onCreateShape(item.kind)
-                      }
-                    }}
-                  >
-                    <span className="side-tool-icon">
-                      <ToolIcon size={16} />
-                    </span>
-                    {item.label}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          <div className="sidebar-section sidebar-recent">
-            <div className="sidebar-label">最近画布</div>
-            <div className="recent-list">
-              {canvases.map((canvas) => (
+        <div className="sidebar-section">
+          <div className="sidebar-label">插入元素</div>
+          <div className="side-tools">
+            {TOOL_ITEMS.map((item) => {
+              const ToolIcon = item.icon
+              return (
                 <button
-                  key={canvas.id}
+                  key={item.id}
                   type="button"
-                  className={`recent-item${canvas.active ? ' active' : ''}`}
-                  aria-current={canvas.active ? 'page' : undefined}
-                  onClick={() => onSwitchCanvas(canvas.id)}
+                  className="side-tool"
+                  data-testid={item.testId}
+                  title={`添加${item.label}`}
+                  aria-label={`添加${item.label}`}
+                  onClick={() => {
+                    if (item.kind === 'text') {
+                      onCreateText()
+                    } else {
+                      onCreateShape(item.kind)
+                    }
+                  }}
                 >
-                  <span className="recent-icon">
-                    <FolderIcon size={14} />
+                  <span className="side-tool-icon">
+                    <ToolIcon size={16} />
                   </span>
-                  <span className="recent-name">{canvas.title}</span>
-                  <span className="recent-meta">{canvas.active ? '当前' : '切换'}</span>
+                  {item.label}
                 </button>
-              ))}
-            </div>
+              )
+            })}
           </div>
-        </>
+        </div>
       )}
+
+      <div className="sidebar-section sidebar-recent">
+        <div className="sidebar-label">最近画布</div>
+        <div className="recent-list">
+          {canvases.map((canvas) => (
+            <button
+              key={canvas.id}
+              type="button"
+              className={`recent-item${canvas.active ? ' active' : ''}`}
+              aria-current={canvas.active ? 'page' : undefined}
+              onClick={() => onSwitchCanvas(canvas.id)}
+            >
+              <span className="recent-icon">
+                <FolderIcon size={14} />
+              </span>
+              <span className="recent-name">{canvas.title}</span>
+              <span className="recent-meta">{canvas.active ? '当前' : '切换'}</span>
+            </button>
+          ))}
+        </div>
+        <button type="button" className="clear-all-btn" onClick={onClearAllCanvas}>
+          清空所有画布
+        </button>
+      </div>
 
       <div className="sidebar-spacer" />
 

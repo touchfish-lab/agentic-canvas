@@ -61,6 +61,79 @@ describe('createAppAssembly(#27)', () => {
     expect(Object.keys(store.getDocument().elements)).toHaveLength(1)
   })
 
+  it('panelDeps.context 从真实 store 生成画布上下文', () => {
+    const store = createCanvasStore()
+    store.applyTransaction({
+      id: 'ctx-tx',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-ctx',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [
+        {
+          kind: 'create',
+          element: {
+            id: 'ctx-elem',
+            type: 'text',
+            position: { x: 10, y: 20 },
+            size: { width: 200, height: 50 },
+            text: '上下文元素',
+            style: {},
+          },
+        },
+      ],
+    })
+
+    const { panelDeps } = createAppAssembly(store)
+    const context = panelDeps.context?.()
+
+    expect(context?.text).toContain('<canvas_context>')
+    expect(context?.text).toContain('上下文元素')
+    expect(context?.text).not.toContain('schemaVersion')
+  })
+
+  it('切换到另一张画布后,同一 episode 的后续工具调用被拒,不污染新画布', async () => {
+    const store = createCanvasStore()
+    const { panelDeps } = createAppAssembly(store)
+
+    const first = await panelDeps.executeTool(call, 'ep-switch')
+    expect(first.ok).toBe(true)
+    expect(Object.keys(store.getDocument().elements)).toHaveLength(1)
+
+    // 模拟 App 切换画布:store.reset 会把文档换成另一份
+    store.reset()
+
+    const second = await panelDeps.executeTool(
+      {
+        ...call,
+        callId: 'call-switch-2',
+        input: {
+          elements: [
+            {
+              kind: 'text',
+              tempId: 'tmp-assembly-switch-2',
+              position: { x: 10, y: 10 },
+              size: { width: 120, height: 40 },
+              text: '切画布后不应写入',
+            },
+          ],
+        },
+      },
+      'ep-switch',
+    )
+    expect(second.ok).toBe(false)
+    if (!second.ok) {
+      expect(second.message).toContain('画布已切换')
+    }
+    // 新画布保持为空:旧画布的工具事务没有落进来
+    expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
+
+    // 新 episode(新画布上的新指令)可以正常写入
+    const fresh = await panelDeps.executeTool({ ...call, callId: 'call-switch-3' }, 'ep-fresh')
+    expect(fresh.ok).toBe(true)
+    expect(Object.keys(store.getDocument().elements)).toHaveLength(1)
+  })
+
   it('onHighlight 写入同一个 store 的 highlight/focus 瞬态', () => {
     const store = createCanvasStore()
     const { panelDeps } = createAppAssembly(store)

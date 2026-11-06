@@ -1,0 +1,174 @@
+/** OpenAI-compatible / Anthropic SSE 适配器测试。 */
+
+import { describe, expect, it } from 'vitest'
+import { AnthropicAdapter } from '../anthropic'
+import { OpenAICompatibleAdapter } from '../openai'
+import type { ProviderTransport } from '../types'
+
+async function collect(stream: AsyncIterable<unknown>): Promise<unknown[]> {
+  const events: unknown[] = []
+  for await (const event of stream) events.push(event)
+  return events
+}
+
+function responseFrom(chunks: readonly string[]): Response {
+  const encoder = new TextEncoder()
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
+        controller.close()
+      },
+    }),
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  )
+}
+
+const openAITransport: ProviderTransport = async () =>
+  responseFrom([
+    'data: {"choices":[{"delta":{"content":"你好"}}]}\n\n',
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"create_elements","arguments":"{\\"elements\\":[]}"}}]}}]}\n\n',
+    'data: [DONE]\n\n',
+  ])
+
+const anthropicTransport: ProviderTransport = async () =>
+  responseFrom([
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text"}}\n\n',
+    'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"你好"}}\n\n',
+    'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+    'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_elements"}}\n\n',
+    'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"elements\\":[]}"}}\n\n',
+    'event: content_block_stop\ndata: {"type":"content_block_stop","index":1}\n\n',
+    'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+  ])
+
+describe('provider adapters', () => {
+  it('OpenAI-compatible 解析文本与 function call', async () => {
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: openAITransport,
+    })
+    const events = []
+    for await (const event of adapter.stream({ model: 'gpt-test', messages: [], tools: [] })) {
+      events.push(event)
+    }
+    expect(events.filter((event) => event.kind === 'text-delta')).toHaveLength(1)
+    const call = events.find((event) => event.kind === 'tool-call')
+    expect(call?.kind).toBe('tool-call')
+    if (call?.kind === 'tool-call') {
+      expect(call.call.toolName).toBe('create_elements')
+      expect(call.call.callId).toBe('call_1')
+    }
+  })
+
+  it('OpenAI-compatible 把 system context 放到 messages 首位', async () => {
+    let body: Record<string, unknown> | undefined
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: async (_url, init) => {
+        body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return responseFrom(['data: [DONE]\n\n'])
+      },
+    })
+
+    for await (const event of adapter.stream({
+      model: 'gpt-test',
+      messages: [{ role: 'user', content: '用户' }],
+      tools: [],
+      system: '画布上下文',
+    })) {
+      void event
+    }
+
+    expect((body?.messages as Array<{ role: string; content: string }>)[0]).toEqual({
+      role: 'system',
+      content: '画布上下文',
+    })
+  })
+
+  it('Anthropic 把 system context 放在顶层 system 字段', async () => {
+    let body: Record<string, unknown> | undefined
+    const adapter = new AnthropicAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: async (_url, init) => {
+        body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return responseFrom(['data: {"type":"message_stop"}\n\n'])
+      },
+    })
+
+    for await (const event of adapter.stream({
+      model: 'claude-test',
+      messages: [{ role: 'user', content: '用户' }],
+      tools: [],
+      system: '画布上下文',
+    })) {
+      void event
+    }
+
+    expect(body?.system).toBe('画布上下文')
+  })
+
+  it('Anthropic 解析 text_delta 与 tool_use', async () => {
+    const adapter = new AnthropicAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: anthropicTransport,
+    })
+    const events = []
+    for await (const event of adapter.stream({ model: 'claude-test', messages: [], tools: [] })) {
+      events.push(event)
+    }
+    expect(events.filter((event) => event.kind === 'text-delta')).toHaveLength(1)
+    const call = events.find((event) => event.kind === 'tool-call')
+    expect(call?.kind).toBe('tool-call')
+    if (call?.kind === 'tool-call') {
+      expect(call.call.toolName).toBe('create_elements')
+      expect(call.call.callId).toBe('toolu_1')
+      expect(call.call.input).toEqual({ elements: [] })
+    }
+  })
+
+  it('OpenAI-compatible 流缺少 [DONE]/finish_reason 时抛错, 不把截断当成功', async () => {
+    const truncated: ProviderTransport = async () =>
+      responseFrom([
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"create_elements","arguments":"{\\"elements\\":["}}]}}]}\n\n',
+      ])
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: truncated,
+    })
+    await expect(collect(adapter.stream({ model: 'm', messages: [], tools: [] }))).rejects.toThrow(
+      '中断',
+    )
+  })
+
+  it('OpenAI-compatible 的非法 function arguments 直接报错, 不用空参数执行工具', async () => {
+    const broken: ProviderTransport = async () =>
+      responseFrom([
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"create_elements","arguments":"{not json"}}]}}]}\n\n',
+        'data: {"choices":[{"finish_reason":"tool_calls"}]}\n\n',
+        'data: [DONE]\n\n',
+      ])
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: broken,
+    })
+    await expect(collect(adapter.stream({ model: 'm', messages: [], tools: [] }))).rejects.toThrow(
+      /不是合法 JSON/,
+    )
+  })
+
+  it('Anthropic 流缺少 message_stop 时抛错', async () => {
+    const truncated: ProviderTransport = async () =>
+      responseFrom([
+        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_elements"}}\n\n',
+        'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+      ])
+    const adapter = new AnthropicAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: truncated,
+    })
+    await expect(collect(adapter.stream({ model: 'm', messages: [], tools: [] }))).rejects.toThrow(
+      'message_stop',
+    )
+  })
+})

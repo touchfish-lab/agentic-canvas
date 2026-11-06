@@ -11,13 +11,34 @@ import type { Point } from '../../shared/element'
 export interface InlineTextEditorProps {
   /** 编辑器出现的画布逻辑坐标 */
   readonly point: Point
+  /** 编辑已有元素时的初始文本 */
+  readonly initialValue?: string
+  /** 编辑已有元素时的宽度 */
+  readonly width?: number
+  /** 编辑已有元素时的高度 */
+  readonly height?: number
+  readonly align?: 'left' | 'center' | 'right'
+  readonly fontSize?: number
+  readonly fontWeight?: string | number
+  readonly color?: string
   /** 提交非空文本 */
   readonly onCommit: (text: string) => void
   /** 取消编辑 */
   readonly onCancel: () => void
 }
 
-export function InlineTextEditor({ point, onCommit, onCancel }: InlineTextEditorProps) {
+export function InlineTextEditor({
+  point,
+  initialValue = '',
+  width = 200,
+  height,
+  align = 'left',
+  fontSize = 14,
+  fontWeight,
+  color = '#1e293b',
+  onCommit,
+  onCancel,
+}: InlineTextEditorProps) {
   // 已结束标记: Enter 提交后组件卸载会触发 blur, 防止重复回调
   const finished = useRef(false)
 
@@ -38,34 +59,61 @@ export function InlineTextEditor({ point, onCommit, onCancel }: InlineTextEditor
     }
   }
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') {
-      finish(event.currentTarget.value)
-    } else if (event.key === 'Escape') {
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // 输入法组合中的回车是选词,不是提交
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    if (event.key === 'Escape') {
       finish(null)
+      return
+    }
+    // Enter 提交;Shift+Enter 保留换行,便于编辑多行标签
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      finish(event.currentTarget.value)
     }
   }
 
+  const resolvedHeight = height ?? 42
+  const paddingTop =
+    align === 'center' && height !== undefined
+      ? Math.max(4, (resolvedHeight - fontSize * 1.35) / 2)
+      : 6
+
   return (
-    <input
+    <textarea
       data-testid="inline-text-editor"
       autoFocus
-      defaultValue=""
+      defaultValue={initialValue}
       placeholder="输入文本, Enter 确认"
+      onFocus={(event) => {
+        // 编辑已有文本时光标置尾;全选会让第一次输入直接覆盖原文
+        const { currentTarget } = event
+        const end = currentTarget.value.length
+        currentTarget.setSelectionRange(end, end)
+      }}
       onKeyDown={handleKeyDown}
       onBlur={(event) => finish(event.currentTarget.value)}
       style={{
         position: 'absolute',
         left: point.x,
         top: point.y,
-        width: 200,
-        padding: '4px 8px',
-        fontSize: 14,
+        width,
+        height: resolvedHeight,
+        boxSizing: 'border-box',
+        padding: `${paddingTop}px 8px 6px`,
+        resize: 'none',
+        overflow: 'hidden',
+        fontSize,
+        fontFamily: 'inherit',
+        fontWeight,
+        color,
+        lineHeight: 1.35,
+        textAlign: align,
         border: '2px solid #2563eb',
-        borderRadius: 4,
+        borderRadius: 8,
         outline: 'none',
         background: '#ffffff',
-        boxShadow: '0 2px 8px rgba(37, 99, 235, 0.25)',
+        boxShadow: '0 6px 18px rgba(37, 99, 235, 0.22)',
       }}
     />
   )

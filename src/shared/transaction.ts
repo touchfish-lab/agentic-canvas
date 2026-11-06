@@ -52,6 +52,11 @@ export interface AttributedTransaction {
   readonly hlc: HlcTimestamp
   /** 本事务包含的操作批次 */
   readonly operations: readonly CanvasOperation[]
+  /**
+   * 本源事务回退/重做的事务 ID。
+   * 撤销事务写入它;context history 与操作日志据此避免把撤销动作当成新的用户编辑。
+   */
+  readonly reverts?: readonly string[]
 }
 
 // ==================== HLC 混合逻辑时钟生成与比较工具 ====================
@@ -191,6 +196,18 @@ export function validateTransactionAttribution(tx: unknown): AttributionValidati
 
   if (!Array.isArray(candidate.operations)) {
     return { ok: false, error: '事务 "operations" 必须为操作数组' }
+  }
+
+  // 可选字段 reverts(撤销/重做事务关联的目标事务 ID 列表)。
+  // 缺失合法;只要出现就必须是非空字符串数组,否则 context history 会把它
+  // 当成「已标记撤销」而静默丢弃合法事务(M2 撤销链路依赖该字段的数组语义)。
+  if (candidate.reverts !== undefined) {
+    if (!Array.isArray(candidate.reverts)) {
+      return { ok: false, error: '事务 "reverts" 必须为事务 ID 字符串数组' }
+    }
+    if (!candidate.reverts.every((id) => typeof id === 'string' && id.trim() !== '')) {
+      return { ok: false, error: '事务 "reverts" 的元素必须为非空字符串' }
+    }
   }
 
   return { ok: true }

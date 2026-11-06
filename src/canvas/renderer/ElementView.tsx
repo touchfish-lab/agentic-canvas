@@ -12,7 +12,7 @@
  *    connector 自身的 position/size 投影不参与端点计算
  */
 
-import type { ReactNode } from 'react'
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import type {
   CanvasElement,
   ConnectorElement,
@@ -29,41 +29,109 @@ import {
   HIGHLIGHT_STROKE,
 } from './theme'
 
+/**
+ * 粗略估算可用字号:文本超过框内可容纳行数时按比例缩小,再配合裁剪兜底。
+ * 不依赖 DOM 测量,保证 jsdom/SSR 渲染稳定。
+ */
+function fitFontSize(text: string, width: number, height: number, base: number): number {
+  if (text === '') return base
+  const usableWidth = Math.max(1, width - 16)
+  const usableHeight = Math.max(1, height - 12)
+  const charsPerLine = Math.max(1, Math.floor(usableWidth / (base * 0.72)))
+  const lineCount = Math.ceil(text.length / charsPerLine)
+  const maxLines = Math.max(1, Math.floor(usableHeight / (base * 1.35)))
+  if (lineCount <= maxLines) return base
+  return Math.max(9, Math.floor((base * maxLines) / lineCount))
+}
+
+function ElementLabel({
+  text,
+  x,
+  y,
+  width,
+  height,
+  fontSize,
+  color,
+  align = 'center',
+  fontWeight,
+  fontFamily,
+  opacity,
+}: {
+  readonly text: string
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly fontSize: number
+  readonly color: string
+  readonly align?: 'left' | 'center' | 'right'
+  readonly fontWeight?: string | number
+  readonly fontFamily?: string
+  readonly opacity?: number
+}) {
+  return (
+    <foreignObject x={x} y={y} width={Math.max(1, width)} height={Math.max(1, height)}>
+      <div
+        data-role="element-label"
+        style={{
+          width: '100%',
+          height: '100%',
+          boxSizing: 'border-box',
+          padding: '6px 8px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent:
+            align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start',
+          textAlign: align,
+          fontSize: fitFontSize(text, width, height, fontSize),
+          fontFamily: fontFamily ?? 'sans-serif',
+          fontWeight,
+          color,
+          opacity,
+          textShadow: '0 0 5px rgba(255, 255, 255, 0.95)',
+          lineHeight: 1.35,
+          overflow: 'hidden',
+          overflowWrap: 'break-word',
+          wordBreak: 'break-word',
+          whiteSpace: 'pre-wrap',
+        }}
+      >
+        {text}
+      </div>
+    </foreignObject>
+  )
+}
+
+/** 图形默认配色:模型未指定 style 时也保持有层次的视觉效果。 */
+const SHAPE_THEME: Record<
+  ShapeElement['shapeKind'],
+  { readonly fill: string; readonly stroke: string }
+> = {
+  rectangle: { fill: '#eef6ff', stroke: '#9dbfe8' },
+  circle: { fill: '#f0fdf4', stroke: '#8ac59d' },
+  diamond: { fill: '#fff7ed', stroke: '#e4b27b' },
+  triangle: { fill: '#fdf2f8', stroke: '#d8a0c0' },
+  hexagon: { fill: '#f5f3ff', stroke: '#b8a5e3' },
+  star: { fill: '#fffbea', stroke: '#dfbf70' },
+}
+
 /** 文本元素: foreignObject 承载自动换行的 HTML 文本容器 */
 function TextElementView({ element }: { element: TextElement }) {
   const style = element.style as TextElementStyle
   return (
-    <foreignObject
+    <ElementLabel
+      text={element.text}
       x={element.position.x}
       y={element.position.y}
       width={element.size.width}
       height={element.size.height}
-    >
-      <div
-        style={{
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent:
-            style.textAlign === 'center'
-              ? 'center'
-              : style.textAlign === 'right'
-                ? 'flex-end'
-                : 'flex-start',
-          fontSize: style.fontSize ?? 14,
-          fontFamily: style.fontFamily ?? 'sans-serif',
-          fontWeight: style.fontWeight,
-          color: style.color ?? '#1e293b',
-          opacity: style.opacity,
-          lineHeight: 1.5,
-          overflowWrap: 'break-word',
-          whiteSpace: 'pre-wrap',
-        }}
-      >
-        {element.text}
-      </div>
-    </foreignObject>
+      fontSize={style.fontSize ?? 14}
+      color={style.color ?? '#1e293b'}
+      align={style.textAlign ?? 'left'}
+      fontWeight={style.fontWeight}
+      fontFamily={style.fontFamily}
+      opacity={style.opacity}
+    />
   )
 }
 
@@ -74,9 +142,10 @@ function ShapeElementView({ element }: { element: ShapeElement }) {
   const cx = x + width / 2
   const cy = y + height / 2
   const style = element.style
-  const stroke = style.stroke ?? '#475569'
+  const theme = SHAPE_THEME[element.shapeKind]
+  const stroke = style.stroke ?? theme.stroke
   const strokeWidth = style.strokeWidth ?? 1.5
-  const fill = style.fill ?? '#ffffff'
+  const fill = style.fill ?? theme.fill
 
   let shapeNode: ReactNode
   switch (element.shapeKind) {
@@ -127,23 +196,55 @@ function ShapeElementView({ element }: { element: ShapeElement }) {
         />
       )
       break
+    case 'hexagon':
+      shapeNode = (
+        <polygon
+          points={[
+            [x + width * 0.25, y],
+            [x + width * 0.75, y],
+            [x + width, cy],
+            [x + width * 0.75, y + height],
+            [x + width * 0.25, y + height],
+            [x, cy],
+          ]
+            .map(([px, py]) => `${px},${py}`)
+            .join(' ')}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+        />
+      )
+      break
+    case 'star': {
+      const outer = Math.min(width, height) / 2
+      const inner = outer * 0.45
+      const points: string[] = []
+      for (let index = 0; index < 10; index += 1) {
+        const angle = -Math.PI / 2 + (index * Math.PI) / 5
+        const radius = index % 2 === 0 ? outer : inner
+        points.push(`${cx + Math.cos(angle) * radius},${cy + Math.sin(angle) * radius}`)
+      }
+      shapeNode = (
+        <polygon points={points.join(' ')} fill={fill} stroke={stroke} strokeWidth={strokeWidth} />
+      )
+      break
+    }
   }
 
   return (
     <g>
-      {shapeNode}
+      <g style={{ filter: 'drop-shadow(0 6px 12px rgba(31, 45, 61, 0.09))' }}>{shapeNode}</g>
       {element.text !== '' && (
-        <text
-          x={cx}
-          y={cy}
-          textAnchor="middle"
-          dominantBaseline="central"
+        <ElementLabel
+          text={element.text}
+          x={x + 4}
+          y={y + 4}
+          width={width - 8}
+          height={height - 8}
           fontSize={style.fontSize ?? 14}
-          fontFamily="sans-serif"
-          fill={style.color ?? '#1e293b'}
-        >
-          {element.text}
-        </text>
+          color={style.color ?? '#1e293b'}
+          align="center"
+        />
       )}
     </g>
   )
@@ -181,6 +282,7 @@ function ConnectorElementView({
         y2={endpoints.to.y}
         stroke={stroke}
         strokeWidth={strokeWidth}
+        strokeLinecap="round"
         strokeDasharray={style.strokeStyle === 'dashed' ? '8 6' : undefined}
         markerStart={style.arrowStart ? 'url(#connector-arrow-start)' : undefined}
         markerEnd={style.arrowEnd ? 'url(#connector-arrow-end)' : undefined}
@@ -215,11 +317,13 @@ export function ElementView({
   elements,
   highlighted,
   focused,
+  onPointerDown,
 }: {
   element: CanvasElement
   elements: Readonly<Record<string, CanvasElement>>
   highlighted: boolean
   focused: boolean
+  onPointerDown?: (event: ReactPointerEvent<SVGGElement>) => void
 }) {
   let content: ReactNode = null
   if (element.type === 'text') {
@@ -246,6 +350,7 @@ export function ElementView({
     <g
       data-element-id={element.id}
       data-type={element.type}
+      onPointerDown={onPointerDown}
       data-highlighted={highlighted ? 'true' : undefined}
       data-focused={focused ? 'true' : undefined}
     >

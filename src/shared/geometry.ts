@@ -95,6 +95,8 @@ export function boundaryShapeOfShapeKind(shapeKind: ShapeKind): BoundaryShape {
       return 'diamond'
     case 'rectangle':
     case 'triangle':
+    case 'hexagon':
+    case 'star':
       return 'rectangle'
   }
 }

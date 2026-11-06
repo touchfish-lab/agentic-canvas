@@ -1,0 +1,148 @@
+/** per-canvas agent session: append-only typed event log。 */
+
+import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+
+interface BaseEvent {
+  readonly id: string
+  readonly turnId: string
+  readonly at: number
+}
+
+export type AgentSessionEvent =
+  | (BaseEvent & { readonly kind: 'user'; readonly text: string })
+  | (BaseEvent & { readonly kind: 'assistant'; readonly text: string })
+  | (BaseEvent & {
+      readonly kind: 'tool-call'
+      readonly call: ToolCall
+      readonly episode: string
+    })
+  | (BaseEvent & {
+      readonly kind: 'tool-result'
+      readonly call: ToolCall
+      readonly result: ToolExecutionResult
+    })
+  | (BaseEvent & {
+      readonly kind: 'error'
+      readonly message: string
+      readonly retryable: boolean
+    })
+  | (BaseEvent & { readonly kind: 'episode'; readonly episode: string })
+  | (BaseEvent & {
+      readonly kind: 'canvas'
+      readonly action: 'undo' | 'redo'
+      readonly text: string
+    })
+  | (BaseEvent & {
+      readonly kind: 'context'
+      readonly text: string
+      readonly hash: string
+      readonly selectedIds: readonly string[]
+      readonly elementCount: number
+      readonly estimatedChars: number
+      readonly estimatedTokens: number
+    })
+  | (BaseEvent & {
+      readonly kind: 'request'
+      readonly provider: string
+      readonly model: string
+      readonly toolNames: readonly string[]
+      readonly contextHash?: string
+      readonly estimatedTokens: number
+      readonly contextWindow: number
+      readonly outputTokens: number
+    })
+  | (BaseEvent & {
+      readonly kind: 'compaction-start'
+      readonly compactionId: string
+    })
+  | (BaseEvent & {
+      readonly kind: 'compaction-end'
+      readonly compactionId: string
+    })
+  | (BaseEvent & {
+      readonly kind: 'compaction'
+      readonly summary: string
+      readonly compactedMessages: number
+      readonly tokensBefore: number
+      readonly tokensAfter: number
+      readonly shadowedEventIds: readonly string[]
+    })
+  | (BaseEvent & {
+      readonly kind: 'turn'
+      readonly status: 'finished' | 'failed' | 'aborted'
+    })
+
+/** append 时由 session 生成 id/at。 */
+export type AgentSessionEventInput =
+  | { readonly kind: 'user'; readonly turnId: string; readonly text: string }
+  | { readonly kind: 'assistant'; readonly turnId: string; readonly text: string }
+  | {
+      readonly kind: 'tool-call'
+      readonly turnId: string
+      readonly call: ToolCall
+      readonly episode: string
+    }
+  | {
+      readonly kind: 'tool-result'
+      readonly turnId: string
+      readonly call: ToolCall
+      readonly result: ToolExecutionResult
+    }
+  | {
+      readonly kind: 'error'
+      readonly turnId: string
+      readonly message: string
+      readonly retryable: boolean
+    }
+  | { readonly kind: 'episode'; readonly turnId: string; readonly episode: string }
+  | {
+      readonly kind: 'canvas'
+      readonly turnId: string
+      readonly action: 'undo' | 'redo'
+      readonly text: string
+    }
+  | {
+      readonly kind: 'context'
+      readonly turnId: string
+      readonly text: string
+      readonly hash: string
+      readonly selectedIds: readonly string[]
+      readonly elementCount: number
+      readonly estimatedChars: number
+      readonly estimatedTokens: number
+    }
+  | {
+      readonly kind: 'request'
+      readonly turnId: string
+      readonly provider: string
+      readonly model: string
+      readonly toolNames: readonly string[]
+      readonly contextHash?: string
+      readonly estimatedTokens: number
+      readonly contextWindow: number
+      readonly outputTokens: number
+    }
+  | {
+      readonly kind: 'compaction-start'
+      readonly turnId: string
+      readonly compactionId: string
+    }
+  | {
+      readonly kind: 'compaction-end'
+      readonly turnId: string
+      readonly compactionId: string
+    }
+  | {
+      readonly kind: 'compaction'
+      readonly turnId: string
+      readonly summary: string
+      readonly compactedMessages: number
+      readonly tokensBefore: number
+      readonly tokensAfter: number
+      readonly shadowedEventIds: readonly string[]
+    }
+  | {
+      readonly kind: 'turn'
+      readonly turnId: string
+      readonly status: 'finished' | 'failed' | 'aborted'
+    }

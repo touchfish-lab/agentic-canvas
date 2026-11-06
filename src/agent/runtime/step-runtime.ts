@@ -1,0 +1,35 @@
+/** Harness 驱动的单步 Runtime 协议:planner/压缩在 Harness step,Provider 只负责一次模型请求。 */
+
+import type { AgentError, ConversationInput } from '../../shared/agent-runtime'
+import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import type { CompactionPlan } from '../context/compaction'
+import type { RequestAssembly } from './request-assembly'
+import type { StepPlanner } from './step-planner'
+
+export interface StepPreparation {
+  readonly request: RequestAssembly
+  readonly compaction: CompactionPlan
+}
+
+export type StepStreamEvent =
+  | { readonly kind: 'text-delta'; readonly text: string }
+  | { readonly kind: 'text-done' }
+  | { readonly kind: 'tool-call'; readonly call: ToolCall; readonly episode: string }
+  | { readonly kind: 'error'; readonly error: AgentError }
+  | {
+      readonly kind: 'compaction'
+      readonly summary: string
+      readonly compactedMessages: number
+      readonly tokensBefore: number
+      readonly tokensAfter: number
+    }
+  | { readonly kind: 'request'; readonly request: RequestAssembly }
+  | { readonly kind: 'step-done'; readonly hasToolCalls: boolean }
+
+export interface SteppableRuntime {
+  beginTurn(input: ConversationInput): string
+  prepareStep(planner: StepPlanner): Promise<StepPreparation>
+  streamStep(): AsyncIterable<StepStreamEvent>
+  resume(callId: string, result: ToolExecutionResult): void
+  endTurn(): void
+}

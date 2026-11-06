@@ -1,9 +1,14 @@
-import { describe, expect, it, afterEach, beforeEach } from 'vitest'
+import { StrictMode } from 'react'
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
 import { LocalStorageNamespaceAdapter } from '../../shared/persistence'
+import { AGENT_MODE_KEY } from '../modePreference'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 beforeEach(() => {
   window.localStorage.clear()
 })
@@ -21,14 +26,30 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelector('[data-component="canvas-view"]')).toBeNull()
   })
 
-  it('首页 Agent 入口打开对话流界面, 不创建新画布', () => {
+  it('首页 Agent 入口聚焦创作输入, 不进入空白画布', () => {
     render(<App />)
 
     fireEvent.click(document.querySelectorAll('.nav-item')[1] as HTMLElement)
 
-    expect(screen.getByText('Today')).toBeTruthy()
+    expect(screen.getByText('画成一张图')).toBeTruthy()
     expect(document.querySelector('[data-component="canvas-view"]')).toBeNull()
-    expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(false)
+  })
+
+  it('配置真实 provider 后可切换模式并持久化选择', async () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
+    vi.stubEnv('VITE_AGENT_MODEL', 'gpt-4o-mini')
+    render(<App />)
+    enterWorkspace()
+
+    const select = screen.getByRole('combobox', { name: 'Agent 模式' })
+    expect((select as HTMLSelectElement).value).toBe('mock')
+
+    fireEvent.change(select, { target: { value: 'real' } })
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/OpenAI · gpt-4o-mini/).length).toBeGreaterThan(0)
+    })
+    expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
   })
 
   it('空画布启动: 工具栏与画布渲染, 无恢复提示', () => {
@@ -86,7 +107,38 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(second.queryByTestId('restore-warning')).toBeNull()
   })
 
-  it('新建画布清空画布并进入空白编辑器', async () => {
+  it('创建元素后可以撤销/重做', async () => {
+    const { getByTestId, getByRole } = render(<App />)
+    enterWorkspace()
+    fireEvent.click(getByTestId('toolbar-create-text'))
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+
+    const undo = getByRole('button', { name: '撤销' })
+    await waitFor(() => expect((undo as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(undo)
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
+
+    const redo = getByRole('button', { name: '重做' })
+    await waitFor(() => expect((redo as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(redo)
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+  })
+
+  it('关闭当前画布后回到首页,并删除该画布会话', async () => {
+    const { getByTestId } = render(<App />)
+    enterWorkspace()
+    fireEvent.click(getByTestId('toolbar-create-text'))
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭画布' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭画布' }))
+
+    expect(screen.getByText('画成一张图')).toBeTruthy()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
+  })
+
+  it('新建画布回到首页, 不直接进入空白画布', async () => {
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()
     fireEvent.click(getByTestId('toolbar-create-text'))
@@ -97,8 +149,24 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     const dialog = await screen.findByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
 
-    expect(await screen.findByText('元素 0')).toBeTruthy()
+    expect(screen.getByText('画成一张图')).toBeTruthy()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
+  })
+
+  it('新建画布回到首页后, 左侧仍保留旧画布入口', async () => {
+    const { getByTestId } = render(<App />)
+    enterWorkspace()
+    fireEvent.click(getByTestId('toolbar-create-text'))
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
+
+    expect(screen.getByText('画成一张图')).toBeTruthy()
+    expect(document.querySelectorAll('.recent-item').length).toBeGreaterThanOrEqual(2)
+    fireEvent.click(document.querySelectorAll('.recent-item')[0] as HTMLElement)
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
   })
 
   it('最近画布列表可以切换回上一张画布', () => {
@@ -109,6 +177,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
+    enterWorkspace()
     expect(getByText('元素 0')).toBeTruthy()
 
     fireEvent.click(getByTestId('toolbar-create-rectangle'))
@@ -126,6 +195,26 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     fireEvent.click(document.querySelectorAll('.recent-item')[1] as HTMLElement)
     expect(getByText('元素 1')).toBeTruthy()
     expect(document.querySelector('[data-element-id][data-type="shape"]')).not.toBeNull()
+  })
+
+  it('切换画布时内联编辑器收起, 不会把旧画布的输入带到新画布', () => {
+    const { getByTestId } = render(<App />)
+    enterWorkspace()
+    fireEvent.click(getByTestId('toolbar-create-text'))
+
+    fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '新建画布' }))
+    enterWorkspace()
+
+    const background = document.querySelector('[data-role="canvas-background"]') as Element
+    fireEvent.dblClick(background, { clientX: 220, clientY: 160 })
+    expect(getByTestId('inline-text-editor')).toBeTruthy()
+
+    // 编辑器还开着时切回上一张画布:编辑器必须收起,否则提交会命中「未找到目标元素」
+    fireEvent.click(document.querySelectorAll('.recent-item')[0] as HTMLElement)
+
+    expect(screen.queryByTestId('inline-text-editor')).toBeNull()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
   })
 
   it('执行历史入口从编辑器回到对话流', () => {
@@ -303,6 +392,24 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(await screen.findByText('已创建 6 个元素')).toBeTruthy()
     expect(screen.getByText('画一个三层架构图')).toBeTruthy()
     expect(screen.getByText('Today')).toBeTruthy()
+  })
+
+  it('StrictMode 下首轮 prompt 不会被 cleanup 误取消', async () => {
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+
+    fireEvent.change(screen.getByLabelText('指令输入'), {
+      target: { value: '画一个三层架构图' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    expect(await screen.findByText('已创建 6 个元素')).toBeTruthy()
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
+    })
   })
 
   it('Mock 指令经真实 registry 创建元素, 面板显示成功记录(#27)', async () => {

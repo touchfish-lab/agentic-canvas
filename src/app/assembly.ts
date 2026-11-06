@@ -11,13 +11,19 @@
  */
 
 import { CanvasStoreError } from '../canvas/errors'
+import { createContextSnapshot } from '../agent/context/snapshot'
 import type { AgentPanelDeps } from '../agent/panel'
 import { createMockRuntimeProvider } from '../agent/runtime'
 import { createBuiltinToolRegistry } from '../tools/builtin'
 import { ToolExecutionAbort, type ToolStorePort } from '../tools/registry'
 import { createTempIdScope, type TempIdMapper } from '../tools/temp-id'
 import type { CanvasStore } from '../shared/store'
-import type { MockScript, ScriptedRuntime } from '../shared/agent-runtime'
+import type {
+  AgentRuntimeProvider,
+  MockScript,
+  RuntimeConfig,
+  ScriptedRuntime,
+} from '../shared/agent-runtime'
 
 /** Agent 在事务归因中的固定 actorId(M1 只有内置 Mock 一个 Agent 身份)。 */
 const AGENT_ACTOR_ID = 'agent-main'
@@ -107,25 +113,53 @@ const DEMO_SCRIPT: MockScript = [
  * @param store 画布 store(必须与 App 的 CanvasView 使用同一实例)。
  *              引用定位与工具写入都落在这个 store 上,否则画布看不到任何变化。
  */
-export function createAppAssembly(store: CanvasStore): {
+export interface AppAssemblyOptions {
+  /** 默认 Mock;真实 provider 由外层注入,避免把 key 或 provider 细节带进面板。 */
+  readonly runtimeProvider?: AgentRuntimeProvider
+  readonly runtimeConfig?: RuntimeConfig
+}
+
+export function createAppAssembly(
+  store: CanvasStore,
+  options: AppAssemblyOptions = {},
+): {
   readonly panelDeps: AgentPanelDeps
 } {
   const registry = createBuiltinToolRegistry()
-  const runtime = createMockRuntimeProvider().createRuntime({
-    config: {},
+  const runtimeProvider = options.runtimeProvider ?? createMockRuntimeProvider()
+  const runtime = runtimeProvider.createRuntime({
+    config: options.runtimeConfig ?? {},
     registry,
-  }) as ScriptedRuntime
-  runtime.load(DEMO_SCRIPT)
+  })
+  if (runtimeProvider.id === 'mock') {
+    ;(runtime as ScriptedRuntime).load(DEMO_SCRIPT)
+  }
 
   /**
    * A 的 CanvasStore → C 的 ToolStorePort。
    * applyTransaction 返回 { transactionId, affectedIds },与 ToolStorePort 对齐;
    * 预期内的 CanvasStoreError 转成 ToolExecutionAbort,registry 会映射为 execution_failed。
+   *
+   * 画布代际守卫:每个 episode 记住自己开工时所在的文档,若中途文档被 reset
+   * (切换/关闭画布、撤销),后续工具调用直接中止——否则会把 A 画布的工具事务写进 B。
    */
-  const storePort: ToolStorePort = {
+  const episodeDocuments = new Map<string, ReturnType<CanvasStore['getDocument']>>()
+  const storePortFor = (episode: string): ToolStorePort => ({
     apply: (transaction) => {
+      const current = store.getDocument()
+      const anchor = episodeDocuments.get(episode)
+      if (anchor !== undefined && anchor !== current) {
+        throw new ToolExecutionAbort('画布已切换或已被重置,本轮工具执行已中止')
+      }
+      if (anchor === undefined) episodeDocuments.set(episode, current)
       try {
-        return store.applyTransaction(transaction)
+        const applied = store.applyTransaction(transaction)
+        episodeDocuments.set(episode, store.getDocument())
+        if (episodeDocuments.size > MAX_TEMP_ID_SCOPES) {
+          const oldestEpisode = episodeDocuments.keys().next().value
+          if (oldestEpisode !== undefined) episodeDocuments.delete(oldestEpisode)
+        }
+        return applied
       } catch (error) {
         if (error instanceof CanvasStoreError) {
           throw new ToolExecutionAbort(error.message)
@@ -134,7 +168,7 @@ export function createAppAssembly(store: CanvasStore): {
       }
     },
     getDocument: () => store.getDocument(),
-  }
+  })
 
   /** episode → tempId 映射:同一指令内的多次 tool-call 共享,不同指令互不影响。 */
   const tempIdScopes = new Map<string, TempIdMapper>()
@@ -159,7 +193,7 @@ export function createAppAssembly(store: CanvasStore): {
     registry.execute(call, {
       actorId: AGENT_ACTOR_ID,
       episode,
-      store: storePort,
+      store: storePortFor(episode),
       tempIds: tempIdsFor(episode),
     })
 
@@ -169,5 +203,14 @@ export function createAppAssembly(store: CanvasStore): {
     store.setFocus(ids.length > 0 ? ids[0] : null)
   }
 
-  return { panelDeps: { runtime, executeTool, onHighlight } }
+  // 每次 turn 从真实 store 快照构建 bounded context;不读 DOM、不塞完整文档
+  const contextWindow = options.runtimeConfig?.contextWindow
+  // 4000 字符只够装十几个元素,会让 elementIndex 提前清空;默认给到 12000
+  const contextMaxChars =
+    contextWindow === undefined
+      ? 12_000
+      : Math.min(16_000, Math.max(1_000, Math.floor(contextWindow * 0.125)))
+  const context = () => createContextSnapshot(store, { maxChars: contextMaxChars })
+
+  return { panelDeps: { runtime, executeTool, onHighlight, context } }
 }

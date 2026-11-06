@@ -31,7 +31,14 @@ import type { ShapeKind } from '../../shared/element'
 type ElementKind = 'text' | 'shape' | 'connector'
 
 /** 图形种类,A 线数据模型与渲染层的合法取值。 */
-const SHAPE_KINDS: readonly ShapeKind[] = ['rectangle', 'circle', 'diamond', 'triangle']
+const SHAPE_KINDS: readonly ShapeKind[] = [
+  'rectangle',
+  'circle',
+  'diamond',
+  'triangle',
+  'hexagon',
+  'star',
+]
 
 /** shape 未显式指定 shapeKind 时的默认值:保证工具输出始终满足 A 线结构不变量。 */
 const DEFAULT_SHAPE_KIND: ShapeKind = 'rectangle'
@@ -58,8 +65,10 @@ export const createElementsTool: ToolDefinition = {
   description:
     '批量创建画布元素(文本、图形、连线)。每个元素以 tempId(必须 tmp- 前缀、批内唯一)' +
     '作为调用内临时引用,由执行层分配真实 ID;连线用 fromTempId/toTempId 引用同批创建的' +
-    '非连线元素。图形元素用 shapeKind 指定矩形/圆/菱形/三角形(缺省 rectangle);style 可选,' +
-    '缺省为空对象。全部元素构成一条事务写入,任一元素校验失败则整批拒绝。',
+    '非连线元素。图形元素用 shapeKind 指定矩形/圆/菱形/三角形/六边形/星形(缺省 rectangle);style 可选,' +
+    '缺省为空对象。全部元素构成一条事务写入,任一元素校验失败则整批拒绝。' +
+    '创建前先检查上下文的 elementIndex;已有元素请用 update_elements,不要重复创建。' +
+    '逻辑画布 1200×800,请把元素放在 (40,40)–(1160,760) 内,并预留节点间距。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -76,7 +85,7 @@ export const createElementsTool: ToolDefinition = {
             },
             shapeKind: {
               type: 'string',
-              enum: ['rectangle', 'circle', 'diamond', 'triangle'],
+              enum: ['rectangle', 'circle', 'diamond', 'triangle', 'hexagon', 'star'],
               description: '图形种类,仅 shape 使用;缺省 rectangle。text/connector 不要传该字段',
             },
             tempId: {
@@ -142,7 +151,7 @@ function invalidParams(call: ToolCall, issue: SchemaIssue): ToolExecutionFailure
   }
 }
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+export const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
@@ -201,7 +210,7 @@ function parseAndValidate(
           ok: false,
           issue: {
             path: `${base}/shapeKind`,
-            message: `${label} 的 shapeKind '${String(rawShapeKind)}' 非法:必须是 rectangle/circle/diamond/triangle 之一`,
+            message: `${label} 的 shapeKind '${String(rawShapeKind)}' 非法:必须是 rectangle/circle/diamond/triangle/hexagon/star 之一`,
           },
         }
       }

@@ -1,0 +1,484 @@
+/**
+ * AgentHarness(M2 任务 1.1~1.4 的第一版实现)。
+ *
+ * 职责边界:
+ * - 拥有一次 turn 的完整 Runtime 消费与 tool-call/resume 循环;
+ * - UI 只消费 HarnessEvent,不直接 for-await Runtime;
+ * - session/记忆由插件观察事件后写入,harness 本身不持有 UI 状态;
+ * - 取消/失败与正常结束分开表达。
+ */
+
+import type { AgentError, AgentHistoryMessage } from '../../shared/agent-runtime'
+import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import type { ContextSnapshot } from '../context/types'
+import { planStep, type StepPlanner } from '../runtime/step-planner'
+import type { SteppableRuntime } from '../runtime/step-runtime'
+import type { AgentHarnessDeps, HarnessEvent, HarnessPlugin, HarnessState } from './types'
+
+async function* emptyEvents(): AsyncIterable<HarnessEvent> {
+  // 空输入不产生任何事件
+}
+
+let turnSeq = 0
+
+function createTurnId(): string {
+  turnSeq += 1
+  return `turn-${Date.now()}-${turnSeq}`
+}
+
+function isSteppableRuntime(
+  runtime: AgentHarnessDeps['runtime'],
+): runtime is AgentHarnessDeps['runtime'] & SteppableRuntime {
+  const candidate = runtime as unknown as Partial<SteppableRuntime>
+  return (
+    typeof candidate.beginTurn === 'function' &&
+    typeof candidate.prepareStep === 'function' &&
+    typeof candidate.streamStep === 'function' &&
+    typeof candidate.resume === 'function' &&
+    typeof candidate.endTurn === 'function'
+  )
+}
+
+function normalizeToolFailure(call: ToolCall, error: unknown): ToolExecutionResult {
+  return {
+    ok: false,
+    toolName: call.toolName,
+    callId: call.callId,
+    code: 'execution_failed',
+    message: `工具桥接执行异常:${error instanceof Error ? error.message : String(error)}`,
+  }
+}
+
+/**
+ * 已被取消的 tool-call:返回失败结果而不是静默丢弃,
+ * 保证 session 里 tool-call 与 tool-result 仍然配对(否则后续 turn 会被 provider 拒收)。
+ */
+function abortedToolResult(call: ToolCall): ToolExecutionResult {
+  return {
+    ok: false,
+    toolName: call.toolName,
+    callId: call.callId,
+    code: 'execution_failed',
+    message: '已取消本轮生成,工具未执行',
+  }
+}
+
+export class AgentHarness {
+  private readonly runtime: AgentHarnessDeps['runtime']
+  private readonly executeTool: AgentHarnessDeps['executeTool']
+  private readonly plugins: readonly HarnessPlugin[]
+  private readonly history?: () => readonly AgentHistoryMessage[]
+  private readonly context?: () => ContextSnapshot | undefined
+  private readonly stepPlanner: StepPlanner
+  /** Runtime 若支持注入取消信号,stop() 才能中断卡住的上游请求。 */
+  private readonly abortable:
+    | {
+        setAbortSignal(signal: AbortSignal | undefined): void
+        clearAbortSignal?(signal: AbortSignal | undefined): void
+      }
+    | undefined
+  private activeTurn: { id: string; controller: AbortController } | null = null
+  private lastInput: string | null = null
+
+  constructor(deps: AgentHarnessDeps) {
+    this.runtime = deps.runtime
+    this.executeTool = deps.executeTool
+    this.plugins = deps.plugins ?? []
+    this.history = deps.history
+    this.context = deps.context
+    this.stepPlanner = deps.stepPlanner ?? planStep
+    const abortHost = this.runtime as unknown as {
+      setAbortSignal?: (signal: AbortSignal | undefined) => void
+      clearAbortSignal?: (signal: AbortSignal | undefined) => void
+    }
+    this.abortable =
+      typeof abortHost.setAbortSignal === 'function'
+        ? {
+            setAbortSignal: (signal) => abortHost.setAbortSignal?.(signal),
+            ...(typeof abortHost.clearAbortSignal === 'function'
+              ? {
+                  clearAbortSignal: (signal: AbortSignal | undefined) =>
+                    abortHost.clearAbortSignal?.(signal),
+                }
+              : {}),
+          }
+        : undefined
+    const plannerHost = this.runtime as unknown as {
+      setStepPlanner?: (planner: StepPlanner) => void
+    }
+    plannerHost.setStepPlanner?.(this.stepPlanner)
+  }
+
+  private emit(event: HarnessEvent): HarnessEvent {
+    for (const plugin of this.plugins) {
+      try {
+        plugin.onEvent?.(event)
+      } catch {
+        // 插件是旁路能力(telemetry/memory/context),失败不能打断主 turn
+      }
+    }
+    return event
+  }
+
+  state(): HarnessState {
+    return {
+      turnId: this.activeTurn?.id ?? null,
+      busy: this.activeTurn !== null,
+    }
+  }
+
+  /** 取消当前 turn;未完成的工具调用不会再 resume。 */
+  stop(): void {
+    this.activeTurn?.controller.abort()
+  }
+
+  /** 当前是否具备重试条件(不忙且存在上一轮输入)。 */
+  canRetry(): boolean {
+    return this.activeTurn === null && this.lastInput !== null
+  }
+
+  /** 重试上一轮用户输入;只在当前空闲时可用。 */
+  retry(): AsyncIterable<HarnessEvent> | null {
+    if (this.activeTurn !== null || this.lastInput === null) return null
+    return this.send(this.lastInput)
+  }
+
+  /**
+   * 发起一个 turn。
+   *
+   * 注意:守卫与 activeTurn 占位必须发生在「调用时」而不是「首次 next() 时」——
+   * async generator 的函数体是懒执行的,若放在生成器里,连续两次 send() 都会通过检查。
+   */
+  send(raw: string): AsyncIterable<HarnessEvent> {
+    const input = raw.trim()
+    if (input === '') return emptyEvents()
+    if (this.activeTurn !== null) {
+      throw new Error('上一轮 Agent 仍在执行,不能并发发起新 turn')
+    }
+
+    const turnId = createTurnId()
+    const controller = new AbortController()
+    this.activeTurn = { id: turnId, controller }
+    this.lastInput = input
+    this.abortable?.setAbortSignal(controller.signal)
+    return this.runTurn(turnId, input, controller)
+  }
+
+  private async *runTurn(
+    turnId: string,
+    input: string,
+    controller: AbortController,
+  ): AsyncIterable<HarnessEvent> {
+    // 必须在 turn-started 之前取历史:SessionRecorder 会在 turn-started 时写入当前 user
+    let priorHistory: readonly AgentHistoryMessage[] | undefined
+    let turnContext: ContextSnapshot | undefined
+    try {
+      priorHistory = this.history?.()
+      turnContext = this.context?.()
+    } catch (error) {
+      this.activeTurn = null
+      yield this.emit({
+        kind: 'turn-failed',
+        turnId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return
+    }
+
+    yield this.emit({ kind: 'turn-started', turnId, input })
+    if (turnContext !== undefined) {
+      yield this.emit({ kind: 'context-snapshot', turnId, context: turnContext })
+    }
+
+    try {
+      if (isSteppableRuntime(this.runtime)) {
+        yield* this.runStepTurn(turnId, input, priorHistory, turnContext, controller)
+        return
+      }
+      for await (const event of this.runtime.converse({
+        message: input,
+        ...(priorHistory === undefined ? {} : { history: priorHistory }),
+        ...(turnContext === undefined ? {} : { context: turnContext.text }),
+        ...(turnContext === undefined ? {} : { contextHash: turnContext.hash }),
+      })) {
+        if (controller.signal.aborted) {
+          yield this.emit({ kind: 'turn-aborted', turnId })
+          return
+        }
+
+        switch (event.kind) {
+          case 'episode-started':
+            yield this.emit({ kind: 'episode-started', turnId, episode: event.episode })
+            break
+
+          case 'text-delta':
+            yield this.emit({ kind: 'text-delta', turnId, text: event.text })
+            break
+
+          case 'text-done':
+            yield this.emit({ kind: 'text-done', turnId })
+            break
+
+          case 'tool-call': {
+            yield this.emit({
+              kind: 'tool-started',
+              turnId,
+              call: event.call,
+              episode: event.episode,
+            })
+
+            let result: ToolExecutionResult
+            // 工具执行前再检查一次:await 期间用户可能已 stop 或切换画布,
+            // 此时执行工具会写进别的画布/已关闭的文档。
+            if (controller.signal.aborted) {
+              yield this.emit({
+                kind: 'tool-finished',
+                turnId,
+                call: event.call,
+                result: abortedToolResult(event.call),
+              })
+              yield this.emit({ kind: 'turn-aborted', turnId })
+              return
+            }
+            try {
+              result = await this.executeTool(event.call, event.episode)
+            } catch (error) {
+              result = normalizeToolFailure(event.call, error)
+            }
+
+            yield this.emit({ kind: 'tool-finished', turnId, call: event.call, result })
+
+            // DSH 风格:工具执行后、下一 step 前刷新 context/system
+            const nextContext = this.context?.()
+            if (nextContext !== undefined) {
+              yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })
+              this.runtime.updateContext?.(nextContext.text, nextContext.hash)
+            }
+
+            if (controller.signal.aborted) {
+              yield this.emit({ kind: 'turn-aborted', turnId })
+              return
+            }
+
+            this.runtime.resume(event.call.callId, result)
+            break
+          }
+
+          case 'error':
+            yield this.emit({ kind: 'error', turnId, error: event.error })
+            break
+
+          case 'request':
+            yield this.emit({
+              kind: 'request',
+              turnId,
+              provider: event.provider,
+              model: event.model,
+              toolNames: event.toolNames,
+              ...(event.contextHash === undefined ? {} : { contextHash: event.contextHash }),
+              estimatedTokens: event.estimatedTokens,
+              contextWindow: event.contextWindow,
+              outputTokens: event.outputTokens,
+            })
+            break
+
+          case 'compaction':
+            yield this.emit({
+              kind: 'compaction',
+              turnId,
+              summary: event.summary,
+              compactedMessages: event.compactedMessages,
+              tokensBefore: event.tokensBefore,
+              tokensAfter: event.tokensAfter,
+            })
+            break
+
+          case 'turn-done':
+            yield this.emit({ kind: 'turn-finished', turnId })
+            return
+        }
+      }
+
+      // Runtime 流没有显式 turn-done 时的兜底
+      yield this.emit(
+        controller.signal.aborted
+          ? { kind: 'turn-aborted', turnId }
+          : { kind: 'turn-finished', turnId },
+      )
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      yield this.emit({ kind: 'turn-failed', turnId, message })
+    } finally {
+      if (this.activeTurn?.id === turnId) this.activeTurn = null
+      // 优先按 identity 清理,避免抹掉后一轮刚注入的信号
+      if (this.abortable?.clearAbortSignal !== undefined) {
+        this.abortable.clearAbortSignal(controller.signal)
+      } else if (this.activeTurn === null) {
+        this.abortable?.setAbortSignal(undefined)
+      }
+    }
+  }
+
+  private async *runStepTurn(
+    turnId: string,
+    input: string,
+    priorHistory: readonly AgentHistoryMessage[] | undefined,
+    turnContext: ContextSnapshot | undefined,
+    controller: AbortController,
+  ): AsyncIterable<HarnessEvent> {
+    const runtime = this.runtime as AgentHarnessDeps['runtime'] & SteppableRuntime
+    const episode = runtime.beginTurn({
+      message: input,
+      ...(priorHistory === undefined ? {} : { history: priorHistory }),
+      ...(turnContext === undefined
+        ? {}
+        : { context: turnContext.text, contextHash: turnContext.hash }),
+    })
+    try {
+      yield this.emit({ kind: 'episode-started', turnId, episode })
+      let compactionSignature: string | undefined
+      while (true) {
+        const prepared = await runtime.prepareStep(this.stepPlanner)
+        const prefix =
+          prepared.compaction.summary === undefined
+            ? undefined
+            : `${episode}:${prepared.compaction.summary}`
+        if (
+          prepared.compaction.summary !== undefined &&
+          prepared.compaction.compactedMessages > 0 &&
+          compactionSignature !== prefix
+        ) {
+          compactionSignature = prefix
+          yield this.emit({
+            kind: 'compaction',
+            turnId,
+            summary: prepared.compaction.summary,
+            compactedMessages: prepared.compaction.compactedMessages,
+            tokensBefore: prepared.compaction.tokensBefore,
+            tokensAfter: prepared.compaction.tokensAfter,
+          })
+        }
+        yield this.emit({
+          kind: 'request',
+          turnId,
+          provider: prepared.request.provider,
+          model: prepared.request.model,
+          toolNames: prepared.request.toolNames,
+          ...(prepared.request.contextHash === undefined
+            ? {}
+            : { contextHash: prepared.request.contextHash }),
+          estimatedTokens: prepared.request.estimatedTokens,
+          contextWindow: prepared.request.contextWindow,
+          outputTokens: prepared.request.outputTokens,
+        })
+        if (prepared.compaction.overBudget) {
+          yield this.emit({
+            kind: 'error',
+            turnId,
+            error: {
+              code: 'context_budget_exceeded',
+              message: `上下文预算不足:约 ${prepared.compaction.tokensAfter} tokens`,
+              retryable: false,
+            },
+          })
+          yield this.emit({ kind: 'turn-finished', turnId })
+          return
+        }
+
+        let hasTools = false
+        for await (const event of runtime.streamStep()) {
+          if (controller.signal.aborted) {
+            yield this.emit({ kind: 'turn-aborted', turnId })
+            return
+          }
+          switch (event.kind) {
+            case 'text-delta':
+              yield this.emit({ kind: 'text-delta', turnId, text: event.text })
+              break
+            case 'text-done':
+              yield this.emit({ kind: 'text-done', turnId })
+              break
+            case 'error':
+              yield this.emit({ kind: 'error', turnId, error: event.error })
+              break
+            case 'compaction':
+              yield this.emit({
+                kind: 'compaction',
+                turnId,
+                summary: event.summary,
+                compactedMessages: event.compactedMessages,
+                tokensBefore: event.tokensBefore,
+                tokensAfter: event.tokensAfter,
+              })
+              break
+            case 'request':
+              yield this.emit({
+                kind: 'request',
+                turnId,
+                provider: event.request.provider,
+                model: event.request.model,
+                toolNames: event.request.toolNames,
+                ...(event.request.contextHash === undefined
+                  ? {}
+                  : { contextHash: event.request.contextHash }),
+                estimatedTokens: event.request.estimatedTokens,
+                contextWindow: event.request.contextWindow,
+                outputTokens: event.request.outputTokens,
+              })
+              break
+            case 'tool-call': {
+              hasTools = true
+              yield this.emit({
+                kind: 'tool-started',
+                turnId,
+                call: event.call,
+                episode: event.episode,
+              })
+              let result: ToolExecutionResult
+              if (controller.signal.aborted) {
+                yield this.emit({
+                  kind: 'tool-finished',
+                  turnId,
+                  call: event.call,
+                  result: abortedToolResult(event.call),
+                })
+                yield this.emit({ kind: 'turn-aborted', turnId })
+                return
+              }
+              try {
+                result = await this.executeTool(event.call, event.episode)
+              } catch (error) {
+                result = normalizeToolFailure(event.call, error)
+              }
+              yield this.emit({ kind: 'tool-finished', turnId, call: event.call, result })
+              const nextContext = this.context?.()
+              if (nextContext !== undefined) {
+                yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })
+                this.runtime.updateContext?.(nextContext.text, nextContext.hash)
+              }
+              runtime.resume(event.call.callId, result)
+              break
+            }
+            case 'step-done':
+              break
+          }
+        }
+        if (controller.signal.aborted) {
+          yield this.emit({ kind: 'turn-aborted', turnId })
+          return
+        }
+        if (!hasTools) {
+          yield this.emit({ kind: 'turn-finished', turnId })
+          return
+        }
+      }
+    } finally {
+      runtime.endTurn()
+    }
+  }
+}
+
+/** 把 Runtime 错误统一成 harness 可消费的 message(测试与 UI 共用)。 */
+export function describeHarnessError(error: AgentError): string {
+  return error.message
+}

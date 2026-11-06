@@ -1,0 +1,343 @@
+/** AgentSession: append-only、按画布持久化与 derive 输入。 */
+
+import { beforeEach, describe, expect, it } from 'vitest'
+import { AgentSession } from '../session'
+import { SessionRecorder } from '../recorder'
+import { agentSessionStorageKey, clearSessionEvents } from '../storage'
+import { deriveSessionView } from '../../panel/sessionView'
+import { buildSessionHistory } from '../history'
+
+class TestStorage implements Storage {
+  private readonly map = new Map<string, string>()
+  get length(): number {
+    return this.map.size
+  }
+  clear(): void {
+    this.map.clear()
+  }
+  getItem(key: string): string | null {
+    return this.map.get(key) ?? null
+  }
+  key(index: number): string | null {
+    return [...this.map.keys()][index] ?? null
+  }
+  removeItem(key: string): void {
+    this.map.delete(key)
+  }
+  setItem(key: string, value: string): void {
+    this.map.set(key, value)
+  }
+}
+
+describe('AgentSession', () => {
+  let storage: TestStorage
+
+  beforeEach(() => {
+    storage = new TestStorage()
+  })
+
+  it('flush 后按 canvasId 恢复事件', () => {
+    const session = new AgentSession('canvas-a', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '你好' })
+    session.append({ kind: 'assistant', turnId: 't1', text: '你好' })
+    session.flush()
+
+    const restored = new AgentSession('canvas-a', storage)
+    expect(restored.events().map((event) => event.kind)).toEqual(['user', 'assistant'])
+    expect(new AgentSession('canvas-b', storage).events()).toEqual([])
+  })
+
+  it('迁移 M1 thread 快照后删除旧键', () => {
+    storage.setItem(
+      'ac::agent::thread::v1::canvas-legacy',
+      JSON.stringify({
+        entries: [
+          { kind: 'user', id: 'u1', text: '旧消息' },
+          { kind: 'agent-text', id: 'a1', text: '旧回复', done: true },
+          { kind: 'error', id: 'e1', message: '旧错误', retryable: true },
+        ],
+        records: [],
+        episodes: ['ep-old'],
+      }),
+    )
+
+    const session = new AgentSession('canvas-legacy', storage)
+    expect(session.events().map((event) => event.kind)).toEqual([
+      'user',
+      'assistant',
+      'error',
+      'episode',
+    ])
+    expect(storage.getItem('ac::agent::thread::v1::canvas-legacy')).toBeNull()
+    expect(storage.getItem(agentSessionStorageKey('canvas-legacy'))).not.toBeNull()
+  })
+
+  it('损坏的 session 数据回退为空, 不崩溃', () => {
+    storage.setItem(agentSessionStorageKey('broken'), '{bad')
+    expect(new AgentSession('broken', storage).events()).toEqual([])
+  })
+
+  it('deriveSessionView 从事件派生消息、执行记录和 episode', () => {
+    const session = new AgentSession('canvas-view', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '画图' })
+    session.append({ kind: 'episode', turnId: 't1', episode: 'ep-1' })
+    session.append({
+      kind: 'tool-call',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'create_elements', input: {} },
+    })
+    session.append({
+      kind: 'tool-result',
+      turnId: 't1',
+      call: { callId: 'c1', toolName: 'create_elements', input: {} },
+      result: {
+        ok: true,
+        toolName: 'create_elements',
+        callId: 'c1',
+        affectedIds: ['e1'],
+        transaction: {
+          id: 'tx1',
+          origin: 'agent',
+          actorId: 'agent-main',
+          episode: 'ep-1',
+          hlc: { physical: 1, counter: 1 },
+          operations: [],
+        },
+        summary: '已创建 1 个元素',
+      },
+    })
+    session.append({ kind: 'assistant', turnId: 't1', text: '完成' })
+
+    const view = deriveSessionView(session.events())
+    expect(view.entries.map((entry) => entry.kind)).toEqual(['user', 'agent-text'])
+    expect(view.records).toHaveLength(1)
+    expect(view.records[0]?.status).toBe('success')
+    expect(view.episodes).toEqual(['ep-1'])
+  })
+
+  it('buildSessionHistory 生成 provider 可用的 assistant toolCalls + tool result', () => {
+    const session = new AgentSession('canvas-history', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '画图' })
+    session.append({ kind: 'assistant', turnId: 't1', text: '我来创建。' })
+    session.append({
+      kind: 'tool-call',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'create_elements', input: { elements: [] } },
+    })
+    session.append({
+      kind: 'tool-result',
+      turnId: 't1',
+      call: { callId: 'c1', toolName: 'create_elements', input: { elements: [] } },
+      result: {
+        ok: true,
+        toolName: 'create_elements',
+        callId: 'c1',
+        affectedIds: ['e1'],
+        transaction: {
+          id: 'tx1',
+          origin: 'agent',
+          actorId: 'agent-main',
+          episode: 'ep-1',
+          hlc: { physical: 1, counter: 1 },
+          operations: [],
+        },
+        summary: '已创建 1 个元素',
+      },
+    })
+
+    const history = buildSessionHistory(session.events())
+    expect(history[0]).toEqual({ role: 'user', content: '画图' })
+    expect(history[1]).toMatchObject({
+      role: 'assistant',
+      content: '我来创建。',
+      toolCalls: [{ callId: 'c1', toolName: 'create_elements' }],
+    })
+    expect(history[2]).toMatchObject({ role: 'tool', toolCallId: 'c1' })
+  })
+
+  it('只保留最近 20 份 context 全文, 避免 localStorage 被 system prompt 撑爆', () => {
+    const session = new AgentSession('canvas-context-cap', storage)
+    for (let index = 0; index < 25; index += 1) {
+      session.append({
+        kind: 'context',
+        turnId: `t-${index}`,
+        text: `ctx-${index}`,
+        hash: `h-${index}`,
+        selectedIds: [],
+        elementCount: 0,
+        estimatedChars: 6,
+        estimatedTokens: 2,
+      })
+    }
+
+    const contexts = session.events().filter((event) => event.kind === 'context')
+    expect(contexts).toHaveLength(25)
+    expect(contexts[0]?.kind).toBe('context')
+    if (contexts[0]?.kind === 'context') expect(contexts[0].text).toBe('')
+    const last = contexts.at(-1)
+    expect(last?.kind).toBe('context')
+    if (last?.kind === 'context') expect(last.text).toBe('ctx-24')
+  })
+
+  it('compaction checkpoint 会 shadow 旧事件并进入后续 provider history', () => {
+    const session = new AgentSession('canvas-checkpoint', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '旧问题' })
+    session.append({ kind: 'assistant', turnId: 't1', text: '旧回答' })
+    session.append({ kind: 'user', turnId: 't2', text: '当前问题' })
+
+    new SessionRecorder(session).onEvent({
+      kind: 'compaction',
+      turnId: 't2',
+      summary: '旧对话摘要',
+      compactedMessages: 2,
+      tokensBefore: 5000,
+      tokensAfter: 1000,
+    })
+    session.append({ kind: 'assistant', turnId: 't2', text: '当前回答' })
+
+    const history = buildSessionHistory(session.events())
+    expect(history[0]?.role).toBe('user')
+    expect(history[0]?.content).toContain('<compacted-summary>')
+    expect(history[0]?.content).toContain('旧对话摘要')
+    expect(history.some((message) => message.content === '旧问题')).toBe(false)
+    expect(history.some((message) => message.content === '当前问题')).toBe(true)
+    expect(history.some((message) => message.content === '当前回答')).toBe(true)
+  })
+
+  it('compaction checkpoint 插入旧范围位置, surface 从 checkpoint 开始', () => {
+    const session = new AgentSession('canvas-surface', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '旧问题' })
+    session.append({ kind: 'assistant', turnId: 't1', text: '旧回答' })
+    session.append({ kind: 'user', turnId: 't2', text: '当前问题' })
+
+    new SessionRecorder(session).onEvent({
+      kind: 'compaction',
+      turnId: 't2',
+      summary: 'surface checkpoint',
+      compactedMessages: 2,
+      tokensBefore: 4000,
+      tokensAfter: 800,
+    })
+
+    const surface = session.surfaceEvents()
+    expect(surface.map((event) => event.kind)).toEqual(['compaction', 'user'])
+    expect(surface[1]?.kind).toBe('user')
+    if (surface[1]?.kind === 'user') expect(surface[1].text).toBe('当前问题')
+
+    session.flush()
+    const reloaded = new AgentSession('canvas-surface', storage)
+    expect(reloaded.surfaceEvents().map((event) => event.kind)).toEqual(['compaction', 'user'])
+  })
+
+  it('SessionRecorder 把 compaction 事件写入 session', () => {
+    const session = new AgentSession('canvas-compaction', storage)
+    new SessionRecorder(session).onEvent({
+      kind: 'compaction',
+      turnId: 't-compact',
+      summary: '旧对话摘要',
+      compactedMessages: 12,
+      tokensBefore: 4000,
+      tokensAfter: 900,
+    })
+
+    const event = session.events().find((entry) => entry.kind === 'compaction')
+    expect(event?.kind).toBe('compaction')
+    if (event?.kind === 'compaction') {
+      expect(event.summary).toBe('旧对话摘要')
+      expect(event.tokensBefore).toBe(4000)
+    }
+  })
+
+  it('clear 删除指定画布的日志', () => {
+    const session = new AgentSession('canvas-clear', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '删除' })
+    session.flush()
+    session.clear()
+    expect(storage.getItem(agentSessionStorageKey('canvas-clear'))).toBeNull()
+    expect(session.events()).toEqual([])
+    clearSessionEvents('canvas-clear', storage)
+  })
+
+  it('canvas 撤销观察进入 surface 与 provider history', () => {
+    const session = new AgentSession('canvas-observation', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '创建元素' })
+    session.append({
+      kind: 'canvas',
+      turnId: 'canvas-undo',
+      action: 'undo',
+      text: '用户撤销了上一次画布操作',
+    })
+
+    const surface = session.surfaceEvents()
+    expect(surface.some((event) => event.kind === 'canvas')).toBe(true)
+    const history = buildSessionHistory(surface)
+    expect(history.some((message) => message.content.includes('画布操作'))).toBe(true)
+  })
+
+  it('buildSessionHistory 为缺失结果的 tool-call 补一条失败结果(provider 需要成对)', () => {
+    const session = new AgentSession('canvas-unpaired', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '画图' })
+    session.append({ kind: 'assistant', turnId: 't1', text: '我来创建。' })
+    session.append({
+      kind: 'tool-call',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'create_elements', input: { elements: [] } },
+    })
+    session.append({ kind: 'user', turnId: 't2', text: '继续' })
+
+    const history = buildSessionHistory(session.events())
+    expect(history.filter((message) => message.role === 'tool')).toHaveLength(1)
+    expect(history[2]).toMatchObject({ role: 'tool', toolCallId: 'c1', isError: true })
+    expect(history.at(-1)).toEqual({ role: 'user', content: '继续' })
+  })
+
+  it('加载时丢弃 payload 不合法的历史事件', () => {
+    const events = [
+      { id: 'e1', turnId: 't1', at: 1, kind: 'user', text: '正常' },
+      // 缺 result 的 tool-result 会让 derive/buildHistory 抛错
+      {
+        id: 'e2',
+        turnId: 't1',
+        at: 2,
+        kind: 'tool-result',
+        call: { callId: 'c', toolName: 'x', input: {} },
+      },
+      { id: 'e3', turnId: 't1', at: 3, kind: 'context' },
+      { id: 'e4', turnId: 't1', at: 4, kind: 'episode', episode: 'ep-1' },
+    ]
+    storage.setItem(agentSessionStorageKey('canvas-bad-payload'), JSON.stringify(events))
+
+    const session = new AgentSession('canvas-bad-payload', storage)
+    expect(session.events().map((event) => event.kind)).toEqual(['user', 'episode'])
+  })
+
+  it('写入失败时保留 dirty, 下次 flush 重试而不是丢掉事件', () => {
+    let failing = true
+    const base = storage
+    const flaky: Storage = {
+      get length() {
+        return base.length
+      },
+      clear: () => base.clear(),
+      getItem: (key) => base.getItem(key),
+      key: (index) => base.key(index),
+      setItem: (key, value) => {
+        if (failing) throw new Error('QuotaExceededError')
+        base.setItem(key, value)
+      },
+      removeItem: (key) => base.removeItem(key),
+    }
+
+    const session = new AgentSession('canvas-quota', flaky)
+    session.append({ kind: 'user', turnId: 't1', text: '你好' })
+    session.flush()
+    expect(flaky.getItem(agentSessionStorageKey('canvas-quota'))).toBeNull()
+
+    failing = false
+    session.flush()
+    expect(flaky.getItem(agentSessionStorageKey('canvas-quota'))).not.toBeNull()
+  })
+})

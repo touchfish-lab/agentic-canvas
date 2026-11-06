@@ -95,3 +95,40 @@ export function buildUserCreateTransaction(
     operations: elements.map((element) => ({ kind: 'create' as const, element })),
   }
 }
+
+/** 构造一条用户更新事务;patch 由交互层提供,store 负责最终不变量校验。 */
+export function buildUserUpdateTransaction(
+  updates: readonly {
+    readonly elementId: string
+    readonly patch: Record<string, unknown>
+  }[],
+  episode: string = `ep-user-${generateId()}`,
+): AttributedTransaction {
+  return {
+    id: `txn-${generateId()}`,
+    origin: 'user',
+    actorId: LOCAL_USER_ACTOR_ID,
+    episode,
+    hlc: localUserHlcClock.next(),
+    operations: updates.map((update) => ({
+      kind: 'update' as const,
+      elementId: update.elementId,
+      patch: update.patch,
+    })),
+  }
+}
+
+/** 构造一条用户删除事务;store 会级联删除相关连线。 */
+export function buildUserDeleteTransaction(
+  elementIds: readonly string[],
+  episode: string = `ep-user-${generateId()}`,
+): AttributedTransaction {
+  return {
+    id: `txn-${generateId()}`,
+    origin: 'user',
+    actorId: LOCAL_USER_ACTOR_ID,
+    episode,
+    hlc: localUserHlcClock.next(),
+    operations: elementIds.map((elementId) => ({ kind: 'delete' as const, elementId })),
+  }
+}

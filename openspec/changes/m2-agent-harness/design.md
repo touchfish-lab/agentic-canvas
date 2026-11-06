@@ -27,9 +27,9 @@ M2 需要同时解决：真实模型、多轮工具调用、可取消、可重�
 
 **M2-B · 事件流而非共享可变状态。** Harness 向 UI 发出 `turn-started` / `text-delta` / `tool-started` / `tool-finished` / `turn-finished` / `turn-failed` / `turn-aborted`。UI 维持只读视图模型，不反向修改 harness 内部状态。
 
-**M2-C · LoopMemory 采用 append-only 记录 + 派生上下文。** 原始记录包括 user、assistant、tool-call、tool-result；派生上下文按 token 预算裁剪。压缩只生成摘要记录，不删除原始记录；原始记录用于审计/重放，摘要用于 prompt。
+**M2-C · AgentSession 采用 append-only event log + 派生视图。** 原始事件包括 user、assistant、tool-call、tool-result、error、episode、turn；UI 视图和模型上下文都从 events 派生。压缩只生成摘要事件（shadow），不删除原始事件。
 
-**M2-D · per-canvas 命名空间。** 记忆键为 `ac::agent::memory::<canvasId>`；画布切换加载对应记忆，新建画布创建新命名空间。M1 的全局 `ac::agent::thread::v1` 只做迁移兜底，不继续写入。
+**M2-D · per-canvas 命名空间。** session 键为 `ac::agent::session::v1::<canvasId>`；画布切换加载对应 session，新建画布创建新命名空间。M1 的 thread 快照只做迁移兜底，不继续写入。
 
 **M2-E · 上下文优先级。** `SelectedElements` > `NearbyElements` > `CanvasSummary` > `HistorySummary`。超预算时先裁历史，再裁附近元素，最后压缩摘要；选中元素永不静默丢弃。
 
@@ -37,7 +37,32 @@ M2 需要同时解决：真实模型、多轮工具调用、可取消、可重�
 
 **M2-G · 取消与重试。** Harness 保存 AbortController；`stop()` 触发 `turn-aborted`，不再 resume 未完成工具；重试创建新 turn，保留用户消息、丢弃未完成 assistant/tool 记录。
 
+**M2-I · 轻量 HarnessPlugin，而不是自建 DI 容器。** 插件只实现 `onEvent(event)`，用于 telemetry、memory recorder、context 观察；不接管 Runtime、不改变事件顺序。真正的 provider/memory/context 仍通过显式依赖注入，避免把 3 人项目做成插件框架。
+
 **M2-H · DSH 适配 spike。** 先写一个只读适配器验证事件/工具调用映射；若 DSH 的 loop 与本地 `AgentHarness` 重叠，则只把 DSH 当 Runtime provider，不接管本地 memory。
+
+## Shared 公共契约变更（需三人确认）
+
+M2 触及 `src/shared/` 的四处公共类型。全部为**加性扩展**，不改变既有调用方行为；按 AGENTS.md 需要 A/B/C 三人确认。
+
+| 文件 | 变更 | 兼容性 | 动机 |
+|---|---|---|---|
+| `shared/agent-runtime.ts` | `AgentEvent` 增 `request` / `compaction` | 加性，未知事件类型的消费者需忽略 | request trace 与压缩可观测性（M2 3.11 / 3.9） |
+| `shared/agent-runtime.ts` | `ConversationInput` 增 `history` / `context` / `contextHash`；新增 `AgentHistoryMessage` | 加性，字段可选 | 真实 provider 多轮上下文（M2 3.5 / 4.1） |
+| `shared/agent-runtime.ts` | `AgentRuntime.updateContext?`（可选成员） | 加性，Mock 可忽略 | 工具执行后按 step 刷新 system context（M2 3.6） |
+| `shared/agent-runtime.ts` | `AgentErrorCode` 增 `context_budget_exceeded`；`RuntimeConfig` 增 `contextWindow` / `outputTokens` | 加性 | 预算硬兜底（M2 3.10 / 3.8） |
+| `shared/element.ts` | `ShapeKind` 增 `hexagon` / `star` | 加性，`invariants.ts` 与 `geometry.ts` 已同步 | M2 画布图形扩展 |
+| `shared/store.ts` | `CanvasStore.reset(doc?, options?)`，`CanvasResetOptions.keepTransactions` | 加性，参数可选 | 撤销不能抹掉 Agent 上下文依赖的事务历史 |
+
+### 关键取舍：撤销与事务历史
+
+M0 规格要求「撤销本身作为一条广播事务提交」。M2 已改为**事务级撤销**（`m2-p0-tools`）：
+
+- 撤销按事务前后差异生成逆向 patch，并作为一条 `origin: 'user'` 事务提交；
+- 同一 episode 合并；
+- undo/redo 事务通过 `reverts` 关联目标；`buildHistory` 跳过这些事务，并保留当前文档存在性/语义过滤作为 append-only 历史的安全网。
+
+**后续**：执行历史的“已撤销”可视标记、协同广播接入。
 
 ## Risks / Trade-offs
 
@@ -49,7 +74,7 @@ M2 需要同时解决：真实模型、多轮工具调用、可取消、可重�
 
 ## Migration Plan
 
-1. 新增 harness/memory 类型与单元测试，不动 UI。
+1. 新增 AgentSession/harness 类型与单元测试，不动 UI。
 2. `AgentPanel` 改为 harness 订阅者；Mock 下保持 M1 行为。
 3. 迁移 M1 thread 快照到 `memory::<canvasId>`（读取旧键一次，写新键）。
 4. 接入真实 provider，保留 Mock 开关。

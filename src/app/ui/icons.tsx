@@ -45,6 +45,14 @@ export function PlusIcon(props: AppIconProps) {
   )
 }
 
+export function CloseIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </Icon>
+  )
+}
+
 export function TextIcon(props: AppIconProps) {
   return (
     <Icon {...props}>
@@ -73,6 +81,22 @@ export function DiamondIcon(props: AppIconProps) {
   return (
     <Icon {...props}>
       <path d="M12 3l9 9-9 9-9-9 9-9z" />
+    </Icon>
+  )
+}
+
+export function HexagonIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M7.5 4h9L21 12l-4.5 8h-9L3 12l4.5-8z" />
+    </Icon>
+  )
+}
+
+export function StarIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3z" />
     </Icon>
   )
 }

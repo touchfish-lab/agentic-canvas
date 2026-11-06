@@ -11,7 +11,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentPanel } from '../AgentPanel'
-import { AGENT_THREAD_STORAGE_KEY } from '../storage'
+import { agentSessionStorageKey } from '../../session/storage'
 import type { AgentPanelDeps } from '../types'
 import { createMockRuntimeProvider } from '../../runtime'
 import type {
@@ -84,6 +84,8 @@ function makeFailure(call: ToolCall): ToolExecutionResult {
 async function renderPanel(
   script: MockScript,
   resultFor?: (call: ToolCall) => ToolExecutionResult,
+  canvasId?: string,
+  context?: AgentPanelDeps['context'],
 ) {
   const runtime = createMockRuntimeProvider().createRuntime(runtimeDeps) as ScriptedRuntime
   runtime.load(script)
@@ -91,8 +93,13 @@ async function renderPanel(
     (resultFor ?? makeSuccess)(call),
   )
   const onHighlight = vi.fn()
-  const deps: AgentPanelDeps = { runtime, executeTool, onHighlight }
-  render(<AgentPanel deps={deps} />)
+  const deps: AgentPanelDeps = {
+    runtime,
+    executeTool,
+    onHighlight,
+    ...(context === undefined ? {} : { context }),
+  }
+  render(<AgentPanel deps={deps} canvasId={canvasId} />)
 
   const user = userEvent.setup()
   const send = async (message: string): Promise<void> => {
@@ -176,8 +183,75 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('模拟供应商故障')).toBeInTheDocument()
     expect(within(alert).getByText('(可重试)')).toBeInTheDocument()
+    expect(within(alert).getByRole('button', { name: '重试' })).toBeInTheDocument()
     // error 不终止流:兜底回复仍然出现
     expect(await screen.findByText('兜底回复。')).toBeInTheDocument()
+  })
+
+  it('刷新恢复的旧错误没有 lastInput, 不显示无效的重试按钮', async () => {
+    window.localStorage.setItem(
+      agentSessionStorageKey('default'),
+      JSON.stringify([
+        {
+          id: 'old-error',
+          turnId: 'old-turn',
+          at: 1,
+          kind: 'error',
+          message: '上次会话的错误',
+          retryable: true,
+        },
+      ]),
+    )
+
+    await renderPanel([])
+
+    expect(screen.getByText('上次会话的错误')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    expect(screen.queryByText('(可重试)')).toBeNull()
+  })
+
+  it('context snapshot 作为 session 事件落盘', async () => {
+    const { send } = await renderPanel(
+      [{ kind: 'say', text: '带上下文' }],
+      undefined,
+      undefined,
+      () => ({
+        text: 'system context',
+        hash: 'deadbeef',
+        selectedIds: [],
+        elementCount: 0,
+        estimatedChars: 14,
+        estimatedTokens: 4,
+      }),
+    )
+
+    await send('看上下文')
+    await waitFor(() =>
+      expect(window.localStorage.getItem(agentSessionStorageKey('default'))).not.toBeNull(),
+    )
+    const events = JSON.parse(
+      window.localStorage.getItem(agentSessionStorageKey('default')) ?? '[]',
+    ) as Array<{ kind: string; hash?: string; text?: string }>
+    expect(events.some((event) => event.kind === 'context' && event.hash === 'deadbeef')).toBe(true)
+  })
+
+  it('不同 canvasId 的记忆互相隔离', async () => {
+    const first = await renderPanel([{ kind: 'say', text: 'A 画布的回复' }], undefined, 'canvas-a')
+    await first.send('A 画布的消息')
+    expect(await screen.findByText('A 画布的回复')).toBeInTheDocument()
+    await waitFor(() => expect(window.localStorage.length).toBeGreaterThan(0))
+
+    cleanup()
+
+    await renderPanel([], undefined, 'canvas-b')
+    expect(screen.queryByText('A 画布的回复')).toBeNull()
+    expect(screen.queryByText('A 画布的消息')).toBeNull()
+
+    cleanup()
+
+    await renderPanel([], undefined, 'canvas-a')
+    expect(await screen.findByText('A 画布的回复')).toBeInTheDocument()
+    expect(await screen.findByText('A 画布的消息')).toBeInTheDocument()
   })
 
   it('刷新恢复:重新挂载后消息与执行记录从本地快照恢复', async () => {
@@ -191,7 +265,7 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     expect(await screen.findByText(reply)).toBeInTheDocument()
     expect(await screen.findByText('已创建 1 个元素')).toBeInTheDocument()
     await waitFor(() =>
-      expect(window.localStorage.getItem(AGENT_THREAD_STORAGE_KEY)).not.toBeNull(),
+      expect(window.localStorage.getItem(agentSessionStorageKey('default'))).not.toBeNull(),
     )
 
     cleanup()

@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from 'vitest'
+import { describe, expect, it, afterEach, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { createCanvasStore } from '../store'
 import { CanvasView } from '../renderer/CanvasView'
@@ -71,6 +71,8 @@ function setupStore(): ReturnType<typeof createCanvasStore> {
       shape('c1', 'circle', 500, 100),
       shape('d1', 'diamond', 300, 300),
       shape('tri1', 'triangle', 500, 300),
+      shape('h1', 'hexagon', 700, 100),
+      shape('s1', 'star', 700, 300),
       connector('conn1', 'r1', 'c1'),
     ]),
   )
@@ -78,12 +80,12 @@ function setupStore(): ReturnType<typeof createCanvasStore> {
 }
 
 describe('SVG 渲染三类元素(任务 6.1)', () => {
-  it('文本、四种图形与连线全部出现在 DOM 中', () => {
+  it('文本、六种图形与连线全部出现在 DOM 中', () => {
     const store = setupStore()
     const { container } = render(<CanvasView store={store} />)
 
     const groups = container.querySelectorAll('[data-element-id]')
-    expect(groups).toHaveLength(6)
+    expect(groups).toHaveLength(8)
 
     // 文本经 foreignObject 容器渲染
     const textDiv = container.querySelector('[data-element-id="t1"] foreignObject div')
@@ -94,9 +96,13 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     expect(container.querySelector('[data-element-id="c1"] ellipse')).not.toBeNull()
     expect(container.querySelectorAll('[data-element-id="d1"] polygon')).toHaveLength(1)
     expect(container.querySelectorAll('[data-element-id="tri1"] polygon')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-element-id="h1"] polygon')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-element-id="s1"] polygon')).toHaveLength(1)
 
     // 图形标签
-    expect(container.querySelector('[data-element-id="r1"] text')?.textContent).toBe('标签-r1')
+    expect(
+      container.querySelector('[data-element-id="r1"] [data-role="element-label"]')?.textContent,
+    ).toBe('标签-r1')
   })
 
   it('connector auto 端点按两端元素几何计算: 并排矩形与椭圆连线落在相接边缘', () => {
@@ -187,5 +193,158 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     const shapeRect = container.querySelector('[data-element-id="r1"] rect') as Element
     fireEvent.dblClick(shapeRect, { clientX: 350, clientY: 130 })
     expect(points).toHaveLength(1)
+  })
+
+  it('长文本会换行/缩小并裁剪在元素框内', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(
+      createTx([
+        textElement('t-long', 0, 0, '这是一个非常长的文本'.repeat(20)),
+        shape('r-long', 'rectangle', 300, 0),
+      ]),
+    )
+    const { container } = render(<CanvasView store={store} width={600} height={300} />)
+
+    const textLabel = container.querySelector(
+      '[data-element-id="t-long"] [data-role="element-label"]',
+    ) as HTMLElement | null
+    expect(textLabel).not.toBeNull()
+    expect(textLabel?.style.overflow).toBe('hidden')
+    expect(textLabel?.style.whiteSpace).toBe('pre-wrap')
+    expect(Number.parseInt(textLabel?.style.fontSize ?? '99', 10)).toBeLessThan(14)
+
+    const shapeLabel = container.querySelector(
+      '[data-element-id="r-long"] [data-role="element-label"]',
+    ) as HTMLElement | null
+    expect(shapeLabel).not.toBeNull()
+    expect(shapeLabel?.style.overflow).toBe('hidden')
+  })
+
+  it('拖动元素、缩放、双击编辑与 Delete 删除回调', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(createTx([shape('r-drag', 'rectangle', 10, 10)]))
+    store.setSelection(['r-drag'])
+    const onMove = vi.fn()
+    const onResize = vi.fn()
+    const onDoubleClick = vi.fn()
+    const onDelete = vi.fn()
+    const { container } = render(
+      <CanvasView
+        store={store}
+        width={600}
+        height={400}
+        onElementMove={onMove}
+        onElementResize={onResize}
+        onElementDoubleClick={onDoubleClick}
+        onDeleteSelected={onDelete}
+      />,
+    )
+    const group = container.querySelector('[data-element-id="r-drag"]') as Element
+    fireEvent.pointerDown(group, { clientX: 10, clientY: 10, pointerId: 1 })
+    fireEvent.pointerMove(container.querySelector('svg') as Element, {
+      clientX: 60,
+      clientY: 50,
+      pointerId: 1,
+    })
+    fireEvent.pointerUp(container.querySelector('svg') as Element, { pointerId: 1 })
+    expect(onMove).toHaveBeenCalledWith('r-drag', { x: 60, y: 50 })
+
+    const handle = container.querySelector(
+      '[data-role="resize-handle"][data-corner="se"]',
+    ) as Element
+    fireEvent.pointerDown(handle, { clientX: 110, clientY: 70, pointerId: 2 })
+    fireEvent.pointerMove(container.querySelector('svg') as Element, {
+      clientX: 160,
+      clientY: 100,
+      pointerId: 2,
+    })
+    fireEvent.pointerUp(container.querySelector('svg') as Element, { pointerId: 2 })
+    expect(onResize).toHaveBeenCalledWith(
+      'r-drag',
+      expect.objectContaining({ size: { width: 150, height: 90 } }),
+    )
+
+    const currentGroup = container.querySelector('[data-element-id="r-drag"]') as Element
+    fireEvent.doubleClick(currentGroup)
+    expect(onDoubleClick).toHaveBeenCalledWith('r-drag')
+
+    fireEvent.keyDown(window, { key: 'Delete' })
+    expect(onDelete).toHaveBeenCalledWith(['r-drag'])
+  })
+
+  it('点击元素触发 onElementSelect, 点击空白返回 null', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(createTx([shape('r-select', 'rectangle', 10, 10)]))
+    const onSelect = vi.fn()
+    const { container } = render(
+      <CanvasView store={store} width={400} height={300} onElementSelect={onSelect} />,
+    )
+
+    fireEvent.click(container.querySelector('[data-element-id="r-select"]') as Element)
+    expect(onSelect).toHaveBeenLastCalledWith('r-select')
+
+    fireEvent.click(container.querySelector('[data-role="canvas-background"]') as Element)
+    expect(onSelect).toHaveBeenLastCalledWith(null)
+  })
+
+  it('拖动超出画布边界时坐标被夹在画布内', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(createTx([shape('r-clamp', 'rectangle', 10, 10)]))
+    store.setSelection(['r-clamp'])
+    const onMove = vi.fn()
+    const { container } = render(
+      <CanvasView store={store} width={600} height={400} onElementMove={onMove} />,
+    )
+
+    fireEvent.pointerDown(container.querySelector('[data-element-id="r-clamp"]') as Element, {
+      clientX: 10,
+      clientY: 10,
+      pointerId: 11,
+    })
+    fireEvent.pointerMove(container.querySelector('svg') as Element, {
+      clientX: 5000,
+      clientY: 5000,
+      pointerId: 11,
+    })
+    fireEvent.pointerUp(container.querySelector('svg') as Element, { pointerId: 11 })
+
+    // 600-100 / 400-60:元素必须完整留在画布内
+    expect(onMove).toHaveBeenCalledWith('r-clamp', { x: 500, y: 340 })
+  })
+
+  it('拖拽期间元素被改动时, 松手不覆盖新状态', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(createTx([shape('r-stale', 'rectangle', 10, 10)]))
+    store.setSelection(['r-stale'])
+    const onMove = vi.fn()
+    const { container } = render(
+      <CanvasView store={store} width={600} height={400} onElementMove={onMove} />,
+    )
+
+    fireEvent.pointerDown(container.querySelector('[data-element-id="r-stale"]') as Element, {
+      clientX: 10,
+      clientY: 10,
+      pointerId: 12,
+    })
+    fireEvent.pointerMove(container.querySelector('svg') as Element, {
+      clientX: 60,
+      clientY: 50,
+      pointerId: 12,
+    })
+
+    // 拖拽中撤销/Agent 改了同一元素
+    const doc = store.getSnapshot().document
+    act(() => {
+      store.reset({
+        ...doc,
+        elements: {
+          ...doc.elements,
+          'r-stale': { ...(doc.elements['r-stale'] as ShapeElement), position: { x: 300, y: 300 } },
+        },
+      })
+    })
+
+    fireEvent.pointerUp(container.querySelector('svg') as Element, { pointerId: 12 })
+    expect(onMove).not.toHaveBeenCalled()
   })
 })

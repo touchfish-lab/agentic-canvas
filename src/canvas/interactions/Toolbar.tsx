@@ -10,13 +10,22 @@ import type { CSSProperties } from 'react'
 import type { ShapeKind } from '../../shared/element'
 
 /** 工具栏可创建的图形种类(顺序即按钮顺序) */
-const TOOLBAR_SHAPE_KINDS: readonly ShapeKind[] = ['rectangle', 'circle', 'diamond', 'triangle']
+const TOOLBAR_SHAPE_KINDS: readonly ShapeKind[] = [
+  'rectangle',
+  'circle',
+  'diamond',
+  'triangle',
+  'hexagon',
+  'star',
+]
 
 const SHAPE_LABELS: Record<ShapeKind, string> = {
   rectangle: '矩形',
   circle: '椭圆',
   diamond: '菱形',
   triangle: '三角形',
+  hexagon: '六边形',
+  star: '星形',
 }
 
 export interface ToolbarProps {

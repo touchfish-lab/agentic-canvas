@@ -1,0 +1,31 @@
+# canvas-tools 规格增量
+
+## ADDED Requirements
+
+### Requirement: 批量更新已有元素
+
+系统必须（MUST）提供 `update_elements`，按真实 elementId 批量更新位置、尺寸、文本、图形种类和样式；每个 update 至少提供一个 patch 字段；所有 update 必须在一条归因事务中原子应用。
+
+#### Scenario: 更新文本与位置
+- **WHEN** 调用 `update_elements` 更新现有文本元素的 text 与 position
+- **THEN** 元素 ID 不变，文本与位置更新，画布元素数不增加
+
+#### Scenario: 不存在的 elementId
+- **WHEN** updates 引用当前文档不存在的 elementId
+- **THEN** 返回 `invalid_params` 与 JSON Pointer，画布不改变
+
+### Requirement: 批量删除与级联
+
+系统必须（MUST）提供 `delete_elements`，按真实 elementId 删除元素；删除节点时 store 必须（MUST）级联删除相关连线；dryRun 的 deletes 必须与执行后的级联 affectedIds 一致。
+
+#### Scenario: 删除节点
+- **WHEN** 删除一个被连线引用的节点
+- **THEN** 节点与相关连线一起删除，不留下悬挂引用
+
+### Requirement: dry-run 不写画布
+
+工具 dryRun 必须（MUST）执行与 execute 相同的结构/语义校验，返回计划但不得（MUST NOT）写 store 或产生事务。
+
+#### Scenario: 删除 dry-run
+- **WHEN** 对含连线的节点调用 delete_elements dryRun
+- **THEN** 返回节点与级联连线的删除计划，画布状态不变

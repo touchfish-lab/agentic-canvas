@@ -45,7 +45,7 @@ export interface TextElementStyle extends BaseElementStyle {
 }
 
 /** 图形种类: 常用白板流程图形状 */
-export type ShapeKind = 'rectangle' | 'circle' | 'diamond' | 'triangle'
+export type ShapeKind = 'rectangle' | 'circle' | 'diamond' | 'triangle' | 'hexagon' | 'star'
 
 /** 图形元素样式 */
 export interface ShapeElementStyle extends BaseElementStyle {
