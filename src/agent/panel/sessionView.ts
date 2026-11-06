@@ -75,6 +75,7 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
         }
         break
       }
+      case 'canvas':
       case 'compaction':
       case 'compaction-start':
       case 'compaction-end':
