@@ -56,12 +56,13 @@ M2 触及 `src/shared/` 的四处公共类型。全部为**加性扩展**，不�
 
 ### 关键取舍：撤销与事务历史
 
-M0 规格要求「撤销本身作为一条广播事务提交」。M2 的撤销实现是**快照栈 + `store.reset({ keepTransactions: true })`**，与规格存在差异：
+M0 规格要求「撤销本身作为一条广播事务提交」。M2 已改为**事务级撤销**（`m2-p0-tools`）：
 
-- 撤销不产生新事务，事务历史保留的是「被撤销之前」的记录；
-- 因此 `AgentSession` 的 user-origin history 必须按**当前文档存在性**过滤，否则模型会看到已被撤销的元素 ID（本 change 已实现，见 `src/agent/context/build.ts` 的 `buildHistory`）。
+- 撤销按事务前后差异生成逆向 patch，并作为一条 `origin: 'user'` 事务提交；
+- 同一 episode 合并；
+- undo/redo 事务通过 `reverts` 关联目标；`buildHistory` 跳过这些事务，并保留当前文档存在性/语义过滤作为 append-only 历史的安全网。
 
-**本 change 不做**：把撤销改成事务级实现（`revertedBy` 标记或逆向 patch 事务）。那属于后续 `m2-p0-tools` 范围；届时需同时移除上面这层存在性过滤，避免双重表达。
+**后续**：执行历史的“已撤销”可视标记、协同广播接入。
 
 ## Risks / Trade-offs
 

@@ -1,6 +1,6 @@
 # M2 P0 Tools:任务清单
 
-> 前置：#37 已接入 `update_elements` / `delete_elements` 与过渡撤销。本 change 冻结契约；事务级撤销作为后续实施项。
+> 前置：#37 已接入 `update_elements` / `delete_elements` 与事务级撤销。本 change 冻结工具与撤销契约。
 
 ## 1. update/delete 契约
 
@@ -11,13 +11,13 @@
 
 ## 2. 撤销契约
 
-- [x] 2.1 (C) 记录当前快照栈 + `keepTransactions` 的过渡实现
-- [x] 2.2 (C/A) 记录 M0「撤销作为事务提交」与当前实现的口径差
-- [ ] 2.3 (C) 将 undo 改为提交逆向归因事务（后续实现）
-- [ ] 2.4 (C) 事务级 undo 完成后移除 context `liveIds` 临时过滤
+- [x] 2.1 (C) 实现事务级撤销:文档 diff → 逆向 operations
+- [x] 2.2 (C/A) 记录 M0「撤销作为事务提交」与实现口径
+- [x] 2.3 (C) 将 undo 改为提交逆向归因事务
+- [x] 2.4 (C) context 跳过 `reverts` 事务;保留存在性/语义过滤作为 append-only 防御
 
 ## 3. 验收
 
-- [ ] 3.1 (C) `update_elements` / `delete_elements` 执行、dryRun、级联删除测试
+- [x] 3.1 (C) `update_elements` / `delete_elements` 执行、dryRun、级联删除测试
 - [ ] 3.2 (A/C) 与 `m2-agent-harness` 6.4 对照确认
-- [ ] 3.3 (C) 撤销/重做回归与输入框焦点守卫
+- [x] 3.3 (C) 撤销/重做回归与输入框焦点守卫

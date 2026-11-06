@@ -2,18 +2,22 @@
 
 ## ADDED Requirements
 
-### Requirement: 撤销保留 Agent 事务历史
+### Requirement: 撤销作为归因事务
 
-过渡实现必须（MUST）在 undo/redo 时保留画布事务历史（`keepTransactions`），但必须（MUST）保证模型 context 不引用已被撤销且不存在的元素。
+撤销必须（MUST）以事务为粒度生成逆向操作，并作为一条 `origin: 'user'` 的广播事务提交；撤销事务必须（MUST）保留原始事务，并通过 `reverts` 关联目标事务。
 
 #### Scenario: 撤销创建
 - **WHEN** 用户创建元素后撤销
-- **THEN** 文档回到创建前，事务历史仍保留；context history 不得报告一个已不存在的元素 ID
+- **THEN** 文档回到创建前，产生一条 delete 逆向事务；原始 create 事务保留，context 不得报告已不存在的元素 ID
 
-### Requirement: 撤销事务化（目标）
+#### Scenario: 撤销删除
+- **WHEN** 用户删除被连线引用的节点后撤销
+- **THEN** 节点和级联连线都恢复，且恢复操作按节点在前、连线在后提交
 
-最终实现必须（MUST）把 undo 本身作为一条归因事务提交，携带 origin、actorId、episode、HLC 与可追溯的逆向操作；该目标完成前，`liveIds` 存在性过滤是兼容层。
+### Requirement: episode 粒度
 
-#### Scenario: 事务级撤销
-- **WHEN** 用户撤销一笔已提交事务
-- **THEN** 产生一条新的可归因撤销事务，原始事务保留，context 从当前文档派生
+同一 episode 的多条事务必须（MUST）合并为一次撤销；redo 必须（MUST）按正向操作恢复整组事务。
+
+#### Scenario: Agent 一轮多条工具事务
+- **WHEN** 同一 episode 内 Agent 先创建、再更新元素
+- **THEN** 一次 undo 回退整段 episode，而不是只回退最后一条事务

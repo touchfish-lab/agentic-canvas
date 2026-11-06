@@ -113,9 +113,10 @@ function buildHistory(
 ): HistorySummary[] {
   const grouped = new Map<string, HistorySummary>()
   for (const transaction of transactions) {
-    // Agent 工具变更已经由 session tool history 表达,这里只保留用户手动变更,避免重复注入
-    if (transaction.origin !== 'user') continue
-    // 撤销走 store.reset(带 keepTransactions):历史事务保留,但元素可能已被回滚。
+    // Agent 工具变更已经由 session tool history 表达,这里只保留用户手动变更,避免重复注入。
+    // 撤销/重做事务带有 reverts,是新产生的状态迁移,不应再作为“用户编辑”事实注入。
+    if (transaction.origin !== 'user' || transaction.reverts !== undefined) continue
+    // 事务级撤销保留原事务,文档可能已被逆向事务回滚;历史只描述当前仍成立的用户改动。
     // 历史只描述“当前仍成立的用户改动”:
     // - create 只有元素仍存在才算成立;
     // - delete 只有元素仍不存在才算成立(删除后被撤销则不能再报“已删除”);

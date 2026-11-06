@@ -33,27 +33,30 @@
 
 ## 撤销契约
 
-### 现状（M2 过渡）
+### 已实现：事务级撤销
 
-`useCanvasUndo` 保存最近 50 个文档快照：
+`useCanvasUndo` 不再保存/重置整文档快照，而是：
 
 ```text
-undo → store.reset(previous, { keepTransactions: true })
-redo → store.reset(next, { keepTransactions: true })
+事务提交前后 diff
+  → 生成逆向 operations（delete 新建 / create 被删 / update 恢复原值）
+  → 同一 episode 合并
+  → undo 提交一条 origin: user 的广播事务，reverts 指向目标事务 ID
+  → redo 提交正向 operations，reverts 指向 undo 事务 ID
 ```
 
-事务历史保留，因此 `buildCanvasContext` 必须按当前文档 `liveIds` 过滤 user history，避免模型看到被撤销的元素 ID。
+关键不变量：
 
-### 目标（本 change 的后续任务）
+- 撤销事务本身也是事务，原事务保留；
+- 删除节点撤销时先恢复节点、再恢复级联连线；
+- 撤销创建时先删连线、再删节点；
+- 同一 episode 的 Agent 多条工具事务合并为一次撤销；
+- undo/redo 仍保持 50 步上限和输入框焦点守卫；
+- `buildCanvasContext` 跳过带 `reverts` 的事务，并对原事务做当前文档存在性/语义过滤（append-only 历史的安全网）。
 
-把撤销本身变成一条归因事务：
+### 后续
 
-- 撤销路径提交 `origin: 'user'` 的逆向 operation，而不是直接 `reset`；
-- 事务记录标记 `revertedBy` / 逆向事务关联；
-- context history 不再需要 `liveIds` 存在性过滤；
-- undo/redo 仍保持 50 步上限和输入框焦点守卫。
-
-在目标实现完成前，现有过滤是**有意保留的兼容层**，不是长期语义。
+执行历史的“已撤销”可视标记、协同端广播仍待后续接入；当前 `reverts` 已提供关联数据。
 
 ## 与 m2-agent-harness 的接口
 
@@ -67,4 +70,5 @@ redo → store.reset(next, { keepTransactions: true })
 - 新增 `connect_elements`（后续连接已有元素 change）；
 - 自由绘制/图片工具；
 - 协同/CRDT；
-- 真实事务级 undo 的完整实现（本 change 只冻结契约与任务，不在 #37 内实施）。
+- 协同端撤销广播（后续接入）；
+- 执行历史的“已撤销”可视标记（`reverts` 数据已具备）。

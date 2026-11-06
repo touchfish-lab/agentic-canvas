@@ -114,8 +114,8 @@ export interface CanvasStore {
   /**
    * 重置画布状态 (用于新建、清空或加载备份)
    *
-   * options.keepTransactions: 撤销/重做恢复文档时保留 transactions 历史,
-   * 否则 Agent 上下文中的事务记录会被一次 Ctrl+Z 清空。
+   * options.keepTransactions: 兼容外部快照恢复,保留 transactions 历史;
+   * 事务级撤销不再使用 reset,而是提交逆向事务。
    */
   reset(doc?: CanvasDocument, options?: CanvasResetOptions): void
 }

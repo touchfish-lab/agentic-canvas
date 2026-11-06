@@ -1,8 +1,5 @@
 /**
- * 画布撤销/重做(M2):50 步快照栈、keepTransactions 语义与键位守卫。
- *
- * 这些是唯一会大量调用 store.reset 的路径,而 reset 的 keepTransactions 是
- * M2 新增行为 —— 撤销不能顺带抹掉 Agent 上下文依赖的事务历史。
+ * 画布撤销/重做(M2):以事务为粒度生成逆向/重放事务,而不是 reset 文档。
  */
 
 import { describe, expect, it, afterEach } from 'vitest'
@@ -10,10 +7,13 @@ import { act, cleanup, fireEvent, renderHook } from '@testing-library/react'
 import { useCanvasUndo } from '../useCanvasUndo'
 import { onCanvasObservation, type CanvasObservation } from '../../canvas/events'
 import { createCanvasStore } from '../../canvas/store'
+import type { CanvasElement } from '../../shared/element'
 import {
   buildShapeElement,
   buildTextElement,
   buildUserCreateTransaction,
+  buildUserDeleteTransaction,
+  buildUserUpdateTransaction,
 } from '../../canvas/interactions/userTransactions'
 
 afterEach(cleanup)
@@ -29,19 +29,97 @@ function setup() {
 }
 
 describe('useCanvasUndo(M2)', () => {
-  it('撤销后文档回到事务前,且 transactions 被保留(keepTransactions)', () => {
+  it('撤销提交一条逆向事务,而不是 reset 文档', () => {
     const { store, view, create } = setup()
     create('第一个')
 
-    const txCountAfterCreate = store.getSnapshot().transactions.length
-    expect(txCountAfterCreate).toBeGreaterThan(0)
+    const transactionsBeforeUndo = store.getSnapshot().transactions
+    expect(transactionsBeforeUndo).toHaveLength(1)
+    const target = transactionsBeforeUndo[0]!
     expect(Object.keys(store.getDocument().elements)).toHaveLength(1)
 
     act(() => view.result.current.undo())
 
     expect(store.getDocument().elements).toEqual({})
-    // 关键:事务历史不能被撤销抹掉,否则 Agent 上下文会丢掉这段记录
-    expect(store.getSnapshot().transactions).toHaveLength(txCountAfterCreate)
+    const transactionsAfterUndo = store.getSnapshot().transactions
+    expect(transactionsAfterUndo).toHaveLength(2)
+    const undoTransaction = transactionsAfterUndo[1]!
+    expect(undoTransaction.origin).toBe('user')
+    expect(undoTransaction.reverts).toEqual([target.id])
+    expect(undoTransaction.operations).toHaveLength(1)
+    expect(undoTransaction.operations[0]?.kind).toBe('delete')
+    // 原事务仍然保留,供审计/协同使用
+    expect(transactionsAfterUndo[0]?.id).toBe(target.id)
+  })
+
+  it('撤销更新后重做恢复更新值', () => {
+    const { store, view } = setup()
+    const text = buildTextElement({ x: 0, y: 0 }, '移动')
+    act(() => {
+      store.applyTransaction(buildUserCreateTransaction([text], 'ep-create-u'))
+      store.applyTransaction(
+        buildUserUpdateTransaction(
+          [{ elementId: text.id, patch: { position: { x: 80, y: 60 } } }],
+          'ep-update-u',
+        ),
+      )
+    })
+
+    act(() => view.result.current.undo())
+    expect(store.getDocument().elements[text.id]?.position).toEqual({ x: 0, y: 0 })
+    act(() => view.result.current.redo())
+    expect(store.getDocument().elements[text.id]?.position).toEqual({ x: 80, y: 60 })
+  })
+
+  it('撤销删除时按依赖顺序恢复节点和级联连线', () => {
+    const store = createCanvasStore()
+    const view = renderHook(() => useCanvasUndo(store))
+    const text = buildTextElement({ x: 10, y: 10 }, '节点')
+    const shape = buildShapeElement({ x: 200, y: 10 }, 'rectangle', '目标')
+    const connector: CanvasElement = {
+      id: 'conn-undo',
+      type: 'connector',
+      position: { x: 0, y: 0 },
+      size: { width: 0, height: 0 },
+      text: '',
+      style: {},
+      fromId: text.id,
+      toId: shape.id,
+    }
+    act(() => {
+      store.applyTransaction(buildUserCreateTransaction([text, shape, connector], 'ep-create'))
+      store.applyTransaction(buildUserDeleteTransaction([text.id], 'ep-delete'))
+    })
+    expect(store.getDocument().elements[connector.id]).toBeUndefined()
+
+    act(() => view.result.current.undo())
+    expect(store.getDocument().elements[text.id]).toBeDefined()
+    expect(store.getDocument().elements[connector.id]).toBeDefined()
+
+    act(() => view.result.current.redo())
+    expect(store.getDocument().elements[text.id]).toBeUndefined()
+    expect(store.getDocument().elements[connector.id]).toBeUndefined()
+  })
+
+  it('同一 episode 的多条事务合并为一次撤销', () => {
+    const { store, view } = setup()
+    const text = buildTextElement({ x: 0, y: 0 }, '分组撤销')
+    act(() => {
+      store.applyTransaction(buildUserCreateTransaction([text], 'ep-agent-turn'))
+      store.applyTransaction(
+        buildUserUpdateTransaction(
+          [{ elementId: text.id, patch: { position: { x: 120, y: 80 } } }],
+          'ep-agent-turn',
+        ),
+      )
+    })
+    expect(store.getDocument().elements[text.id]?.position).toEqual({ x: 120, y: 80 })
+
+    act(() => view.result.current.undo())
+
+    expect(store.getDocument().elements[text.id]).toBeUndefined()
+    expect(view.result.current.canUndo).toBe(false)
+    expect(store.getSnapshot().transactions).toHaveLength(3)
   })
 
   it('撤销/重做发出画布观察事件, 供 AgentSession 记录', () => {

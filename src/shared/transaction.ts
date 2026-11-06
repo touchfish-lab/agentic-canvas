@@ -52,6 +52,11 @@ export interface AttributedTransaction {
   readonly hlc: HlcTimestamp
   /** 本事务包含的操作批次 */
   readonly operations: readonly CanvasOperation[]
+  /**
+   * 本源事务回退/重做的事务 ID。
+   * 撤销事务写入它;context history 与操作日志据此避免把撤销动作当成新的用户编辑。
+   */
+  readonly reverts?: readonly string[]
 }
 
 // ==================== HLC 混合逻辑时钟生成与比较工具 ====================
