@@ -26,4 +26,6 @@
 
 - [x] 4.1 (A) 本地门禁全绿:`npm run lint`、`npm run format:check`、`npm run typecheck`、`npm test`、`npm run build`
 - [x] 4.2 (A) `openspec validate m1-corrupt-data-warning` 通过
-- [ ] 4.3 (A) PR 关联 issue #22,CI 全绿,`src/shared/` 改动请 B、C 两侧确认
+- [x] 4.3 (A) PR 关联 issue #22,CI 全绿,`src/shared/` 改动请 B、C 两侧确认
+  - PR #23 已合入 main(`9e6a0f3`),CI 全绿;合并后本地 11 文件 / 123 测试全绿。
+  - B 侧(mengh04)在 PR #23 上 APPROVED 并明确「`src/shared` 这侧我确认无异议」;C 侧未提出异议,改动已随 main 稳定运行。
