@@ -71,9 +71,9 @@
 - [ ] 6.2 (B) 真实 provider 手工/受控验证：自然语言 → 工具调用 → 画布更新
 - [ ] 6.3 (B) 取消、失败重试、刷新恢复、画布切换四条路径手工验证
 - [ ] 6.4 (A/C) 评审 harness 接口与 shared 改动；确认与 `m2-p0-tools` 的接口一致
-  - **A 侧已确认(2026-11-06)**：\`src/shared/\` 的四处加性改动（\`AgentEvent\` 的 \`request\`/\`compaction\`、\`ConversationInput\` 的 \`history\`/\`context\`/\`contextHash\`、\`AgentRuntime.updateContext?\`、\`AgentErrorCode\`/\`RuntimeConfig\` 预算字段）与后续 \`transaction.ts\` 的 \`reverts?\`，逐项确认向后兼容，详见 \`design.md\`「Shared 公共契约变更」一节。
-  - **A 侧已确认**：\`ToolRegistryFacade\` / \`ToolExecutionContext\` / \`ToolStorePort\` 与 \`m2-p0-tools\` 冻结的契约一致。
-  - **C 侧待确认**：\`reverts?\` 的归属与并发语义按三人同意规则仍需 C 确认。
+  - **A 侧已确认(2026-11-06)**：`src/shared/` 的四处加性改动（`AgentEvent` 的 `request`/`compaction`、`ConversationInput` 的 `history`/`context`/`contextHash`、`AgentRuntime.updateContext?`、`AgentErrorCode`/`RuntimeConfig` 预算字段）与后续 `transaction.ts` 的 `reverts?`，逐项确认向后兼容，详见 `design.md`「Shared 公共契约变更」一节。另含 `shared/element.ts` 的 `ShapeKind` 扩展（`hexagon`/`star`，见 `design.md:54`）。
+  - **A 侧已确认**：`ToolRegistryFacade` / `ToolExecutionContext` / `ToolStorePort` 与 `m2-p0-tools` 冻结的契约一致。
+  - **C 侧待确认**：`reverts?` 的归属与并发语义按三人同意规则仍需 C 确认。
 
 ## 7. 自审整改(issue #38,随 PR #37 合入)
 
