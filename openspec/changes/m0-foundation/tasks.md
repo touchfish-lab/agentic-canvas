@@ -39,5 +39,9 @@
 ## 6. 收敛会与接口定稿(负责人:三人共同)
 
 - [ ] 6.1 三人收敛会(2 小时):逐项过 design.md 的 11 项接口决策(D8~D18)与三份接口文件;定案模型供应商、调试/演示两档模型与 key 管理人(成员 B);确认 localStorage 或 IndexedDB;确认仓库单包形态(D5)与模型调用位置(D7)
-- [ ] 6.2 接口文件与 headless store 骨架经 PR 合入 main,CI 首次完整把关
-- [ ] 6.3 确认 M1(最小垂直切片)的变更范围,提出下一个 change 的 proposal
+  - **A 列已补签**(2026-11-06):成员 A 按「代码形状是否与决策一致」逐项确认 D8~D18,核对依据见 `docs/M0-CONVERGENCE.md` 的「A 列确认记录」;D17/D18 仅确认接口口径,实现排 M3。
+  - **B 列仍为空,本项不勾选**。`docs/M0-M1-REVIEW-FINDINGS.md` 1.5 将「A 与 B 两列全部留空」定为 CRITICAL,明确要求两列补齐后 6.1 才能勾选。待 B 补签后由三人共同勾选。
+- [x] 6.2 接口文件与 headless store 骨架经 PR 合入 main,CI 首次完整把关
+  - 已由 PR #2(脚手架/CI/工具协议)、PR #4(数据模型/事务流/headless store)、PR #10(Runtime 接口)合入 main,CI 门禁自 PR #2 起生效。
+- [x] 6.3 确认 M1(最小垂直切片)的变更范围,提出下一个 change 的 proposal
+  - M1 范围见 `openspec/changes/m1-vertical-slice/`;M2 proposal 见 `openspec/changes/m2-agent-harness/`(已通过 `openspec validate`)。
