@@ -519,7 +519,7 @@ summary:focus-visible {
 }
 
 .count-pill,
-.mode-pill {
+.mode-pill-wrap {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -533,10 +533,50 @@ summary:focus-visible {
   white-space: nowrap;
 }
 
-.mode-pill {
+.mode-pill-wrap {
   color: var(--accent);
   border-color: #cfe3dc;
   background: var(--accent-soft);
+}
+
+/* 可交互的模式胶囊(issue #56):<select> 去掉原生外观,保持与只读胶囊同一视觉 */
+.mode-pill {
+  appearance: none;
+  padding: 0 14px 0 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right 5px center,
+    right 1px center;
+  background-size:
+    4px 4px,
+    4px 4px;
+  background-repeat: no-repeat;
+}
+
+.mode-pill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mode-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.mode-pill[data-mode-static] {
+  padding: 0;
+  background-image: none;
+  cursor: default;
 }
 
 .icon-group {
@@ -1850,9 +1890,43 @@ summary:focus-visible {
 }
 
 .landing-model {
-  color: #94a3b8;
+  color: #64748b;
   font-size: 9px;
   white-space: nowrap;
+  appearance: none;
+  padding: 2px 13px 2px 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  line-height: 1.2;
+  cursor: pointer;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right 5px center,
+    right 1px center;
+  background-size:
+    4px 4px,
+    4px 4px;
+  background-repeat: no-repeat;
+}
+
+.landing-model:hover {
+  color: var(--accent);
+}
+
+.landing-model:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 只有一种模式时渲染为纯文本:不显示下拉箭头,也不暗示可点 */
+.landing-model[data-mode-static] {
+  padding: 0;
+  background-image: none;
+  cursor: default;
 }
 
 .landing-send {

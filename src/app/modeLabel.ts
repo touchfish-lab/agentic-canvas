@@ -4,6 +4,21 @@
  */
 export function describeMode(runtimeLabel: string, model?: string): string {
   if (runtimeLabel === 'Mock') return 'Mock 模式'
+  return `${runtimeLabel} · ${modelName(model)}`
+}
+
+/**
+ * 供胶囊/标签等空间紧张处使用的短标签(issue #56)。
+ *
+ * 与 `describeMode` 的唯一差别是 Mock 分支不带「模式」二字:
+ * 落地页那一行小字和画布胶囊放不下完整句子,但语义仍须与面板一致。
+ */
+export function describeModeShort(runtimeLabel: string, model?: string): string {
+  if (runtimeLabel === 'Mock') return 'Mock'
+  return `${runtimeLabel} · ${modelName(model)}`
+}
+
+function modelName(model?: string): string {
   const trimmed = model?.trim()
-  return `${runtimeLabel} · ${trimmed === undefined || trimmed === '' ? '默认模型' : trimmed}`
+  return trimmed === undefined || trimmed === '' ? '默认模型' : trimmed
 }

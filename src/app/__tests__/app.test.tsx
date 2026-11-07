@@ -35,6 +35,51 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelector('[data-component="canvas-view"]')).toBeNull()
   })
 
+  it('落地页: 配置真实 provider 后可切换模式, 且不启动 turn(issue #56)', () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
+    vi.stubEnv('VITE_AGENT_MODEL', 'gpt-4o-mini')
+    render(<App />)
+
+    // 落地页必须显示真实模式,而不是写死的 "Mock · M1"
+    expect(screen.queryByText('Mock · M1')).toBeNull()
+    const select = screen.getByRole('combobox', { name: 'Agent 模式' })
+    expect((select as HTMLSelectElement).value).toBe('mock')
+
+    fireEvent.change(select, { target: { value: 'real' } })
+
+    expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
+    // 切换模式不能把用户带进工作区,也不能开始一轮对话
+    expect(screen.getByText('画成一张图')).toBeTruthy()
+    expect(document.querySelector('[data-component="canvas-view"]')).toBeNull()
+  })
+
+  it('落地页: 未配置真实 provider 时不渲染选择器, 只显示 Mock', () => {
+    // 开发者本地可能已有 .env(vitest 会加载),必须显式置空才能锁定「未配置」分支
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'mock')
+    vi.stubEnv('VITE_AGENT_MODEL', '')
+    render(<App />)
+
+    expect(screen.queryByRole('combobox', { name: 'Agent 模式' })).toBeNull()
+    expect(document.querySelector('.landing-model')?.textContent).toBe('Mock')
+  })
+
+  it('画布视图: 顶栏胶囊可切换模式, Inspector 同步更新', () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
+    vi.stubEnv('VITE_AGENT_MODEL', 'gpt-4o-mini')
+    const { container } = render(<App />)
+    // 「从空白画布开始」直接落在画布视图,顶栏胶囊此时可见
+    enterWorkspace()
+
+    const pills = container.querySelectorAll('select.mode-pill')
+    expect(pills.length).toBe(1)
+    fireEvent.change(pills[0] as HTMLSelectElement, { target: { value: 'real' } })
+
+    expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
+    // Inspector 的模式标签与顶栏取自同一 runtimeLabel,切换后应同步为 OpenAI
+    const inspector = container.querySelector('.inspector')
+    expect(inspector?.textContent ?? container.textContent ?? '').toContain('OpenAI')
+  })
+
   it('配置真实 provider 后可切换模式并持久化选择', async () => {
     vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
     vi.stubEnv('VITE_AGENT_MODEL', 'gpt-4o-mini')

@@ -5,6 +5,7 @@
 
 import { useRef, useState } from 'react'
 import { ChevronIcon } from '../../agent/panel/icons'
+import { ModeSelect, type ModeOption } from './ModeSelect'
 import { PlusIcon, SendIcon, SparklesIcon } from './icons'
 
 const SUGGESTIONS = ['生成示例流程图', '画一个三层架构图', '把画布整理成三层']
@@ -12,9 +13,22 @@ const SUGGESTIONS = ['生成示例流程图', '画一个三层架构图', '把�
 export interface LandingHeroProps {
   readonly onSubmit: (prompt: string) => void
   readonly onStartBlank: () => void
+  /** 当前模式的短标签;只在没有可切换项时作为纯文本展示 */
+  readonly modeLabel?: string
+  /** 可切换的运行模式;缺省或只有一项时不渲染选择器 */
+  readonly modeOptions?: readonly ModeOption[]
+  readonly activeMode?: string
+  readonly onModeChange?: (value: string) => void
 }
 
-export function LandingHero({ onSubmit, onStartBlank }: LandingHeroProps) {
+export function LandingHero({
+  onSubmit,
+  onStartBlank,
+  modeLabel = 'Mock',
+  modeOptions,
+  activeMode,
+  onModeChange,
+}: LandingHeroProps) {
   const [value, setValue] = useState('')
   const [skillsOpen, setSkillsOpen] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -112,7 +126,13 @@ export function LandingHero({ onSubmit, onStartBlank }: LandingHeroProps) {
                   </button>
                 </div>
                 <div className="landing-submit">
-                  <span className="landing-model">Mock · M1</span>
+                  <ModeSelect
+                    className="landing-model"
+                    options={modeOptions ?? []}
+                    value={activeMode ?? modeOptions?.[0]?.value ?? 'mock'}
+                    onChange={(next) => onModeChange?.(next)}
+                    fallbackLabel={modeLabel}
+                  />
                   <button
                     type="submit"
                     className="landing-send"
