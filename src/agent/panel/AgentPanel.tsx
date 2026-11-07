@@ -97,7 +97,7 @@ export function AgentPanel({
   onModeChange,
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
-  const { entries, records, episodes, busy, send, retry, stop, canRetry, diagnostics } =
+  const { entries, records, episodes, busy, send, retry, stop, canRetry, notice, diagnostics } =
     useAgentHarness(deps, canvasId)
   const [input, setInput] = useState('')
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
@@ -343,7 +343,13 @@ export function AgentPanel({
           </div>
         </div>
         <div className="composer-hint">
-          <span>Enter 发送 · Shift + Enter 换行</span>
+          {notice === null ? (
+            <span>Enter 发送 · Shift + Enter 换行</span>
+          ) : (
+            <span className="composer-notice" role="status">
+              {notice}
+            </span>
+          )}
           <span>
             {modeLabel}
             {diagnostics.request === undefined

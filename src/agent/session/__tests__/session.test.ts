@@ -231,6 +231,27 @@ describe('AgentSession', () => {
     expect(reloaded.surfaceEvents().map((event) => event.kind)).toEqual(['compaction', 'user'])
   })
 
+  it('SessionRecorder 不为重试轮重复写 user 事件', () => {
+    const storage = new TestStorage()
+    const session = new AgentSession('retry', storage)
+    const recorder = new SessionRecorder(session)
+
+    recorder.onEvent({ kind: 'turn-started', turnId: 't1', input: '画个流程图' })
+    recorder.onEvent({ kind: 'turn-aborted', turnId: 't1' })
+    // 重试沿用同一输入:只该有新 turn,不该有第二条 user
+    recorder.onEvent({ kind: 'turn-started', turnId: 't2', input: '画个流程图', retry: true })
+    recorder.onEvent({ kind: 'turn-finished', turnId: 't2' })
+
+    const users = session.events().filter((event) => event.kind === 'user')
+    expect(users).toHaveLength(1)
+    expect(
+      session
+        .events()
+        .filter((event) => event.turnId === 't2')
+        .some((e) => e.kind === 'user'),
+    ).toBe(false)
+  })
+
   it('SessionRecorder 把 compaction 事件写入 session', () => {
     const session = new AgentSession('canvas-compaction', storage)
     new SessionRecorder(session).onEvent({

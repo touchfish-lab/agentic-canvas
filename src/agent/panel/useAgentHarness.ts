@@ -38,6 +38,8 @@ export interface UseAgentHarnessResult {
   readonly retry: () => Promise<void>
   readonly stop: () => void
   readonly canRetry: boolean
+  /** 本轮被用户停止等需要提示一次的状态;下一次发送/重试时清除 */
+  readonly notice: string | null
   readonly diagnostics: SessionDiagnostics
 }
 
@@ -64,6 +66,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
   const [episodes, setEpisodes] = useState<readonly string[]>(initialView.episodes)
   const [busy, setBusy] = useState(false)
   const [canRetry, setCanRetry] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
   const busyRef = useRef(false)
   const streamIdRef = useRef<string | null>(null)
   const harnessRef = useRef<AgentHarness | null>(null)
@@ -111,6 +114,8 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     (event: HarnessEvent): void => {
       switch (event.kind) {
         case 'turn-started':
+          // 重试沿用上一轮输入:视图里已有这条用户消息,不再追加(与 SessionRecorder 一致)
+          if (event.retry === true) break
           setEntries((prev) => [
             ...prev,
             { kind: 'user', id: nextViewId('user'), text: event.input },
@@ -192,6 +197,8 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
           break
         case 'turn-aborted':
           setRecords((prev) => closeRunningRecords(prev, '用户已停止,该工具调用的结果未完成'))
+          // 若停止发生在工具结果已回传之后,没有 running 记录可关,靠这里给出可见反馈
+          setNotice('本轮已停止,可以重新输入或点重试')
           break
         case 'request':
           setDiagnostics((prev) => ({
@@ -253,6 +260,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
       if (harness === null || busyRef.current) return
       const text = raw.trim()
       if (text === '') return
+      setNotice(null)
       await consume(harness.send(text))
     },
     [consume],
@@ -266,6 +274,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
       setCanRetry(false)
       return
     }
+    setNotice(null)
     await consume(stream)
   }, [consume])
 
@@ -273,5 +282,5 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     harnessRef.current?.stop()
   }, [])
 
-  return { entries, records, episodes, busy, send, retry, stop, canRetry, diagnostics }
+  return { entries, records, episodes, busy, send, retry, stop, canRetry, notice, diagnostics }
 }

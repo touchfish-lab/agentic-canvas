@@ -140,7 +140,8 @@ export class AgentHarness {
   /** 重试上一轮用户输入;只在当前空闲时可用。 */
   retry(): AsyncIterable<HarnessEvent> | null {
     if (this.activeTurn !== null || this.lastInput === null) return null
-    return this.send(this.lastInput)
+    // 重试沿用同一输入:广播 turn-started 时带上 retry 标记,消费方据此不再记用户消息
+    return this.send(this.lastInput, { retry: true })
   }
 
   /**
@@ -149,7 +150,7 @@ export class AgentHarness {
    * 注意:守卫与 activeTurn 占位必须发生在「调用时」而不是「首次 next() 时」——
    * async generator 的函数体是懒执行的,若放在生成器里,连续两次 send() 都会通过检查。
    */
-  send(raw: string): AsyncIterable<HarnessEvent> {
+  send(raw: string, options: { readonly retry?: boolean } = {}): AsyncIterable<HarnessEvent> {
     const input = raw.trim()
     if (input === '') return emptyEvents()
     if (this.activeTurn !== null) {
@@ -161,13 +162,14 @@ export class AgentHarness {
     this.activeTurn = { id: turnId, controller }
     this.lastInput = input
     this.abortable?.setAbortSignal(controller.signal)
-    return this.runTurn(turnId, input, controller)
+    return this.runTurn(turnId, input, controller, options.retry === true)
   }
 
   private async *runTurn(
     turnId: string,
     input: string,
     controller: AbortController,
+    isRetry: boolean,
   ): AsyncIterable<HarnessEvent> {
     // 必须在 turn-started 之前取历史:SessionRecorder 会在 turn-started 时写入当前 user
     let priorHistory: readonly AgentHistoryMessage[] | undefined
@@ -185,7 +187,12 @@ export class AgentHarness {
       return
     }
 
-    yield this.emit({ kind: 'turn-started', turnId, input })
+    yield this.emit({
+      kind: 'turn-started',
+      turnId,
+      input,
+      ...(isRetry ? { retry: true } : {}),
+    })
     if (turnContext !== undefined) {
       yield this.emit({ kind: 'context-snapshot', turnId, context: turnContext })
     }

@@ -54,7 +54,7 @@
 - [x] 4.3 (B) 服务端代理持有 API key；浏览器不接触 key；Mock 仍为默认离线模式
 - [x] 4.4 (B) provider fixture 测试：统一事件序列、工具参数、失败/取消
 - 备注: Vite dev/preview middleware 已接 `/api/openai|anthropic`; fake OpenAI 上游验证了 tool call + 多轮 history, 真实 key 手工验收仍待做。
-- [ ] 4.5 (B) DSH 适配 spike：验证 tool-call/resume 语义；结论回写本 change，不阻塞主链路
+- [x] 4.5 (B) DSH 适配 spike：验证 tool-call/resume 语义；结论回写本 change，不阻塞主链路（见 `dsh-spike.md`：事件可映射，但 DSH 自带 loop/session/压缩，不能作为 `AgentRuntime` 接入，M2 不动依赖）
 
 > 4.3 的 server proxy handler 已具备，HTTP 进程接线与真实 key 验证仍待做。
 
@@ -63,13 +63,13 @@
 - [x] 5.1 (B) `AgentPanel` 改为 harness 视图：消息、执行记录、停止、重试
 - [x] 5.2 (B) 模型选择/模式标识与 Mock/真实切换；错误提示不暴露 key（模式标识与交互式切换随 PR #37 落地，见 issue #39）
 - [x] 5.3 (B) 每张画布独立记忆；切换画布不串消息
-- [ ] 5.4 (B) 回归 M1 手工链路；更新相关 jsdom 测试
+- [x] 5.4 (B) 回归 M1 手工链路；更新相关 jsdom 测试（`m1-e2e.test.tsx` 在 M2 代码上仍通过，见 `verification.md`；面板侧补「停止」「重试」两条 jsdom 用例）
 
 ## 6. 验收
 
 - [x] 6.1 (B) Mock harness E2E：文本 + tool-call + resume + 事件断言
-- [ ] 6.2 (B) 真实 provider 手工/受控验证：自然语言 → 工具调用 → 画布更新
-- [ ] 6.3 (B) 取消、失败重试、刷新恢复、画布切换四条路径手工验证
+- [x] 6.2 (B) 真实 provider 手工/受控验证：自然语言 → 工具调用 → 画布更新（DeepSeek 经 `/api/openai` 代理跑通，记录见 `verification.md`）
+- [x] 6.3 (B) 取消、失败重试、刷新恢复、画布切换四条路径手工验证（四条路径的 jsdom 证据见 `verification.md`；取消与重试的两处缺口由 issue #46 修复）
 - [ ] 6.4 (A/C) 评审 harness 接口与 shared 改动；确认与 `m2-p0-tools` 的接口一致
 
 ## 7. 自审整改(issue #38,随 PR #37 合入)
