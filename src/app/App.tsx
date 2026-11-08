@@ -25,6 +25,7 @@ import type { CanvasStore } from '../shared/store'
 import type { CanvasElement, Point, ShapeKind } from '../shared/element'
 import { Sidebar } from './ui/Sidebar'
 import { useAmbientPalette } from './ui/ambient'
+import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
 import { LandingHero } from './ui/LandingHero'
 import { SettingsDrawer } from './ui/SettingsDrawer'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
@@ -248,8 +249,8 @@ export function App() {
   const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
   /** 设置抽屉(issue #57):右侧滑出,不打断当前画布 */
   const [settingsOpen, setSettingsOpen] = useState(false)
-  /** 环境光效开关:关闭后 useAmbientPalette 不再漂移 */
-  const [ambientEnabled, setAmbientEnabled] = useState(true)
+  /** 环境光效开关:关闭后 useAmbientPalette 不再漂移;偏好持久化到 localStorage */
+  const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
   const stageRef = useRef<HTMLDivElement>(null)
   const appRef = useRef<HTMLDivElement>(null)
   useAmbientPalette(appRef, ambientEnabled)
@@ -939,8 +940,13 @@ export function App() {
         activeMode={agentMode}
         onModeChange={handleModeChange}
         modeLabel={describeMode(runtimeLabel, runtimeModel)}
+        runtimeLabel={runtimeLabel}
+        runtimeModel={runtimeModel}
         ambientEnabled={ambientEnabled}
-        onAmbientToggle={setAmbientEnabled}
+        onAmbientToggle={(enabled) => {
+          setAmbientEnabled(enabled)
+          saveAmbientEnabled(enabled)
+        }}
         onClearAllCanvas={() => {
           setSettingsOpen(false)
           setConfirmClearAllOpen(true)

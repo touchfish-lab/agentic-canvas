@@ -20,7 +20,12 @@ export interface SettingsDrawerProps {
   readonly modeOptions: readonly ModeOption[]
   readonly activeMode: string
   readonly onModeChange: (value: string) => void
+  /** 完整模式文案(含「模式」与模型名),用于「当前:」一行 */
   readonly modeLabel: string
+  /** 原始 provider 标签,供页脚短标签使用(不能传 modeLabel,会重复拼接模型名) */
+  readonly runtimeLabel: string
+  /** 原始模型名,供页脚短标签使用 */
+  readonly runtimeModel?: string
   readonly ambientEnabled: boolean
   readonly onAmbientToggle: (enabled: boolean) => void
   readonly onClearAllCanvas: () => void
@@ -34,6 +39,8 @@ export function SettingsDrawer({
   activeMode,
   onModeChange,
   modeLabel,
+  runtimeLabel,
+  runtimeModel,
   ambientEnabled,
   onAmbientToggle,
   onClearAllCanvas,
@@ -151,7 +158,7 @@ export function SettingsDrawer({
 
         <footer className="settings-foot">
           <span>Canvas AI · M2</span>
-          <span>{describeModeShort(modeLabel, undefined)}</span>
+          <span>{describeModeShort(runtimeLabel, runtimeModel)}</span>
         </footer>
       </div>
     </>
