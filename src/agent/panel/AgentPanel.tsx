@@ -21,6 +21,7 @@ function formatTokenCount(value: number): string {
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
 }
 import { ExecutionLog } from './ExecutionLog'
+import { ModeSelect } from './ModeSelect'
 import type { AgentPanelDeps } from './types'
 import {
   AlertIcon,
@@ -248,20 +249,14 @@ export function AgentPanel({
           </div>
           <span className="composer-badge">M1</span>
           {modeOptions !== undefined && modeOptions.length > 1 && (
-            <select
+            <ModeSelect
               className="composer-mode"
-              aria-label="Agent 模式"
-              value={activeMode ?? modeOptions[0]?.value}
-              disabled={busy}
-              title={busy === true ? '本轮结束后可切换模式' : '切换 Mock / 真实 provider'}
-              onChange={(event) => onModeChange?.(event.target.value)}
-            >
-              {modeOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              options={modeOptions}
+              value={activeMode ?? modeOptions[0]?.value ?? ''}
+              onChange={(next) => onModeChange?.(next)}
+              busy={busy}
+              fallbackLabel={modeLabel}
+            />
           )}
           {!isEmpty && !isFeed && (
             <button

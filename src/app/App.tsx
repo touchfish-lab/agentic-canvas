@@ -7,7 +7,7 @@ import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/pers
 import { CanvasView } from '../canvas/renderer/CanvasView'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
-import { AgentPanel } from '../agent/panel'
+import { AgentPanel, ModeSelect } from '../agent/panel'
 import { describeMode, describeModeShort } from './modeLabel'
 import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
 import { createAppAssembly as createPanelAssembly } from './assembly'
@@ -26,7 +26,7 @@ import type { CanvasElement, Point, ShapeKind } from '../shared/element'
 import { Sidebar } from './ui/Sidebar'
 import { useAmbientPalette } from './ui/ambient'
 import { LandingHero } from './ui/LandingHero'
-import { ModeSelect } from './ui/ModeSelect'
+import { SettingsDrawer } from './ui/SettingsDrawer'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
 import {
   createCanvasSession,
@@ -246,9 +246,13 @@ export function App() {
   const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
+  /** 设置抽屉(issue #57):右侧滑出,不打断当前画布 */
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  /** 环境光效开关:关闭后 useAmbientPalette 不再漂移 */
+  const [ambientEnabled, setAmbientEnabled] = useState(true)
   const stageRef = useRef<HTMLDivElement>(null)
   const appRef = useRef<HTMLDivElement>(null)
-  useAmbientPalette(appRef)
+  useAmbientPalette(appRef, ambientEnabled)
   const canvasScale = useCanvasScale(
     stageRef,
     CANVAS_WIDTH,
@@ -532,6 +536,8 @@ export function App() {
           active: session.id === activeId,
         }))}
         onSwitchCanvas={switchCanvas}
+        onOpenSettings={() => setSettingsOpen(true)}
+        settingsOpen={settingsOpen}
       />
 
       {confirmNewCanvasOpen && (
@@ -925,6 +931,22 @@ export function App() {
           )}
         </section>
       )}
+
+      <SettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        modeOptions={modeOptions}
+        activeMode={agentMode}
+        onModeChange={handleModeChange}
+        modeLabel={describeMode(runtimeLabel, runtimeModel)}
+        ambientEnabled={ambientEnabled}
+        onAmbientToggle={setAmbientEnabled}
+        onClearAllCanvas={() => {
+          setSettingsOpen(false)
+          setConfirmClearAllOpen(true)
+        }}
+        canvasCount={sessions.length}
+      />
     </div>
   )
 }

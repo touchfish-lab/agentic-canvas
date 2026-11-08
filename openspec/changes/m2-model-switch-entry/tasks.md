@@ -1,10 +1,10 @@
 # m2-model-switch-entry:任务清单
 
-> 前置：issue #56；关联 issue #39（模式切换与持久化键已落地）。
+> 前置：issue #56；关联 issue #39（模式切换与持久化键已落地）、issue #57（视觉改造，并入本 change）。
 
 ## 1. 公共组件与文案
 
-- [x] 1.1 新增 `src/app/ui/ModeSelect.tsx`：统一 `aria-label="Agent 模式"`、`busy` 禁用与 title、单选项时降级为 `fallbackLabel` 文本
+- [x] 1.1 新增 `ModeSelect`（初版 `src/app/ui/`，7.1 迁至 `src/agent/panel/`）：统一 `aria-label="Agent 模式"`、`busy` 禁用与 title、单选项时降级为 `fallbackLabel` 文本
 - [x] 1.2 `src/app/modeLabel.ts` 新增 `describeModeShort`（Mock 分支不带「模式」二字，其余与 `describeMode` 同规则）
 - [x] 1.3 `src/app/__tests__/modeLabel.test.ts` 补 `describeModeShort` 三分支用例
 
@@ -37,3 +37,14 @@
 - [x] 6.1 本地门禁全绿：`npm test`、`npm run lint`、`npm run format:check`、`npm run typecheck`、`npm run build`
 - [x] 6.2 手工验证：`.env` 配 TokenHub → 落地页见 `OpenAI · deepseek/deepseek-flash` → 切换 → 提交 → 执行记录来自真实 provider → 刷新后模式保留
 - [x] 6.3 `openspec validate m2-model-switch-entry` 通过
+
+## 7. 视觉改造（issue #57）
+
+- [x] 7.1 `ModeSelect` 迁至 `src/agent/panel/`：面板层不应反向依赖 `app/ui`，由 `panel/index` 统一导出
+- [x] 7.2 `ModeSelect` 改为自定义触发器 + 弹层，保留视觉隐藏的原生 `select` 作为无障碍/测试语义层；新增 `description` 副标题
+- [x] 7.3 新增「深色外壳 + 浅色画布」设计 token 与覆盖规则（`.app-shell.is-workspace` 作用域，落地页不受影响）
+- [x] 7.4 侧栏、顶栏、画布舞台、检查器、消息流、执行记录全部深色化；修复消息文字在深底上不可读
+- [x] 7.5 新增 `SettingsDrawer`：模型切换 / 环境光效开关 / 清空数据三段，Esc 与遮罩关闭
+- [x] 7.6 `Sidebar` 设置按钮解除 `disabled`；`useAmbientPalette` 支持 `enabled` 开关
+- [x] 7.7 `AgentPanel` composer 的原生 `select` 改用 `ModeSelect`
+- [x] 7.8 浏览器实测：工作台深色、落地页浅色、三处下拉、设置抽屉、设置内切模型三处同步

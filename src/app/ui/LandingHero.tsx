@@ -5,7 +5,7 @@
 
 import { useRef, useState } from 'react'
 import { ChevronIcon } from '../../agent/panel/icons'
-import { ModeSelect, type ModeOption } from './ModeSelect'
+import { ModeSelect, type ModeOption } from '../../agent/panel'
 import { PlusIcon, SendIcon, SparklesIcon } from './icons'
 
 const SUGGESTIONS = ['生成示例流程图', '画一个三层架构图', '把画布整理成三层']

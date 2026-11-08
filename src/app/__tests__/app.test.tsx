@@ -70,9 +70,11 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     // 「从空白画布开始」直接落在画布视图,顶栏胶囊此时可见
     enterWorkspace()
 
-    const pills = container.querySelectorAll('select.mode-pill')
+    // 顶栏胶囊现在是自定义下拉:视觉层是 .mode-pill 触发器,语义层是内部的隐藏 select
+    const pills = container.querySelectorAll('.mode-select.mode-pill')
     expect(pills.length).toBe(1)
-    fireEvent.change(pills[0] as HTMLSelectElement, { target: { value: 'real' } })
+    const native = pills[0]?.querySelector('select') as HTMLSelectElement
+    fireEvent.change(native, { target: { value: 'real' } })
 
     expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
     // Inspector 的模式标签与顶栏取自同一 runtimeLabel,切换后应同步为 OpenAI

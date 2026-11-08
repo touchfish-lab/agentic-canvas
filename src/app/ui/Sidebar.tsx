@@ -97,6 +97,10 @@ export interface SidebarProps {
     readonly active: boolean
   }[]
   readonly onSwitchCanvas: (id: string) => void
+  /** 打开右侧设置抽屉(issue #57) */
+  readonly onOpenSettings: () => void
+  /** 当前是否已打开,用于高亮设置按钮 */
+  readonly settingsOpen?: boolean
 }
 
 export function Sidebar({
@@ -111,6 +115,8 @@ export function Sidebar({
   workspaceStarted,
   canvases,
   onSwitchCanvas,
+  onOpenSettings,
+  settingsOpen = false,
 }: SidebarProps) {
   return (
     <aside className="sidebar" aria-label="工作区导航">
@@ -223,10 +229,11 @@ export function Sidebar({
           </div>
           <button
             type="button"
-            className="user-settings"
+            className={`user-settings${settingsOpen ? ' active' : ''}`}
             aria-label="设置"
-            title="设置（M2）"
-            disabled
+            aria-expanded={settingsOpen}
+            title="设置"
+            onClick={onOpenSettings}
           >
             <SettingsIcon size={16} />
           </button>
