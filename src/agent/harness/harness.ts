@@ -83,6 +83,8 @@ export class AgentHarness {
     null
   /** 本轮 create_elements 已尝试创建的散元素数(含被门禁拒绝的调用)。 */
   private createdElementsInTurn = 0
+  /** 当前 turn 内的第几次模型 step;用于执行记录与 DSH 风格追踪。 */
+  private currentStep = 0
 
   constructor(deps: AgentHarnessDeps) {
     this.runtime = deps.runtime
@@ -190,6 +192,7 @@ export class AgentHarness {
     const turnId = createTurnId()
     const controller = new AbortController()
     this.createdElementsInTurn = 0
+    this.currentStep = 0
     this.activeTurn = { id: turnId, controller }
     this.lastInput = { text: input, ...(images.length === 0 ? {} : { images }) }
     this.abortable?.setAbortSignal(controller.signal)
@@ -235,6 +238,7 @@ export class AgentHarness {
         yield* this.runStepTurn(turnId, input, images, priorHistory, turnContext, controller)
         return
       }
+      this.currentStep = 1
       for await (const event of this.runtime.converse({
         message: input,
         ...(images.length === 0 ? {} : { images }),
@@ -266,6 +270,7 @@ export class AgentHarness {
               turnId,
               call: event.call,
               episode: event.episode,
+              step: this.currentStep,
             })
 
             let result: ToolExecutionResult
@@ -277,10 +282,13 @@ export class AgentHarness {
                 turnId,
                 call: event.call,
                 result: abortedToolResult(event.call),
+                step: this.currentStep,
+                durationMs: 0,
               })
               yield this.emit({ kind: 'turn-aborted', turnId })
               return
             }
+            const startedAt = Date.now()
             const guarded = this.guardResult(event.call, input)
             if (guarded !== null) {
               result = guarded
@@ -292,7 +300,14 @@ export class AgentHarness {
               }
             }
 
-            yield this.emit({ kind: 'tool-finished', turnId, call: event.call, result })
+            yield this.emit({
+              kind: 'tool-finished',
+              turnId,
+              call: event.call,
+              result,
+              step: this.currentStep,
+              durationMs: Date.now() - startedAt,
+            })
 
             // DSH 风格:工具执行后、下一 step 前刷新 context/system
             const nextContext = this.context?.()
@@ -325,6 +340,7 @@ export class AgentHarness {
               estimatedTokens: event.estimatedTokens,
               contextWindow: event.contextWindow,
               outputTokens: event.outputTokens,
+              step: this.currentStep,
             })
             break
 
@@ -385,7 +401,10 @@ export class AgentHarness {
     try {
       yield this.emit({ kind: 'episode-started', turnId, episode })
       let compactionSignature: string | undefined
+      let step = 0
       while (true) {
+        step += 1
+        this.currentStep = step
         const prepared = await runtime.prepareStep(this.stepPlanner)
         const prefix =
           prepared.compaction.summary === undefined
@@ -418,6 +437,7 @@ export class AgentHarness {
           estimatedTokens: prepared.request.estimatedTokens,
           contextWindow: prepared.request.contextWindow,
           outputTokens: prepared.request.outputTokens,
+          step,
         })
         if (prepared.compaction.overBudget) {
           yield this.emit({
@@ -472,6 +492,7 @@ export class AgentHarness {
                 estimatedTokens: event.request.estimatedTokens,
                 contextWindow: event.request.contextWindow,
                 outputTokens: event.request.outputTokens,
+                step,
               })
               break
             case 'tool-call': {
@@ -481,6 +502,7 @@ export class AgentHarness {
                 turnId,
                 call: event.call,
                 episode: event.episode,
+                step,
               })
               let result: ToolExecutionResult
               if (controller.signal.aborted) {
@@ -489,10 +511,13 @@ export class AgentHarness {
                   turnId,
                   call: event.call,
                   result: abortedToolResult(event.call),
+                  step,
+                  durationMs: 0,
                 })
                 yield this.emit({ kind: 'turn-aborted', turnId })
                 return
               }
+              const startedAt = Date.now()
               const guarded = this.guardResult(event.call, input)
               if (guarded !== null) {
                 result = guarded
@@ -503,7 +528,14 @@ export class AgentHarness {
                   result = normalizeToolFailure(event.call, error)
                 }
               }
-              yield this.emit({ kind: 'tool-finished', turnId, call: event.call, result })
+              yield this.emit({
+                kind: 'tool-finished',
+                turnId,
+                call: event.call,
+                result,
+                step,
+                durationMs: Date.now() - startedAt,
+              })
               const nextContext = this.context?.()
               if (nextContext !== undefined) {
                 yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })

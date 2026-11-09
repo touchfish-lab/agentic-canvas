@@ -25,12 +25,15 @@ export type HarnessEvent =
       readonly turnId: string
       readonly call: ToolCall
       readonly episode: string
+      readonly step?: number
     }
   | {
       readonly kind: 'tool-finished'
       readonly turnId: string
       readonly call: ToolCall
       readonly result: ToolExecutionResult
+      readonly step?: number
+      readonly durationMs?: number
     }
   | { readonly kind: 'error'; readonly turnId: string; readonly error: AgentError }
   | { readonly kind: 'turn-finished'; readonly turnId: string }
@@ -51,6 +54,7 @@ export type HarnessEvent =
       readonly estimatedTokens: number
       readonly contextWindow: number
       readonly outputTokens: number
+      readonly step?: number
     }
   | {
       readonly kind: 'compaction'

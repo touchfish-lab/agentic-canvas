@@ -25,3 +25,9 @@ DSH 的 `user/message` 独立事件、append-only session、turn/end reason 是�
 - `recoverInterruptedTurns` 在载入时把 open turn 写成显式 `turn.status='interrupted'`；
 - prompt 队列按 canvasId 写入 localStorage，刷新后恢复；
 - `buildSessionHistory` 保留 tool result output（最多 4000 字符），避免下一轮丢图片 URL/来源。
+
+## DSH step 元数据
+
+- Harness 在当前 turn 内维护 step 序号；request / tool-started / tool-finished 携带 step。
+- tool-finished 记录 durationMs；执行日志显示 Step 与耗时。
+- 未引入独立 step-start/step-end 事件；后续可拆。

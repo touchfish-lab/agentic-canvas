@@ -86,6 +86,11 @@ describe('AgentHarness', () => {
     const events = await collect(harness.send('创建'))
 
     expect(events.some((event) => event.kind === 'episode-started')).toBe(true)
+    const toolFinished = events.find((event) => event.kind === 'tool-finished')
+    expect(toolFinished).toMatchObject({ kind: 'tool-finished', step: 1 })
+    if (toolFinished?.kind === 'tool-finished') {
+      expect(toolFinished.durationMs).toBeGreaterThanOrEqual(0)
+    }
     expect(events.some((event) => event.kind === 'tool-started')).toBe(true)
     expect(events.some((event) => event.kind === 'tool-finished')).toBe(true)
     expect(events.some((event) => event.kind === 'request')).toBe(true)

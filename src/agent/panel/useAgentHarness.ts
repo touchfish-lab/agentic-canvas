@@ -207,6 +207,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
               episode: event.episode,
               inputSummary: summarizeInput(event.call.input),
               status: 'running',
+              ...(event.step === undefined ? {} : { step: event.step }),
             },
           ])
           break
@@ -218,6 +219,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
                     ...record,
                     status: event.result.ok ? 'success' : 'failure',
                     result: event.result,
+                    ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
                   }
                 : record,
             ),

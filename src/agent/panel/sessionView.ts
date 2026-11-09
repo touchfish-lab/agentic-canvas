@@ -67,6 +67,7 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
           episode: event.episode,
           inputSummary: JSON.stringify(event.call.input).slice(0, 120),
           status: 'running',
+          ...(event.step === undefined ? {} : { step: event.step }),
         })
         break
       case 'tool-result': {
@@ -76,6 +77,8 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
             ...records[index]!,
             status: event.result.ok ? 'success' : 'failure',
             result: event.result,
+            ...(event.step === undefined ? {} : { step: event.step }),
+            ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
           }
         }
         break

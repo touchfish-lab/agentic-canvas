@@ -66,6 +66,10 @@ export interface ExecutionRecordEntry {
   /** 入参摘要(JSON 截断展示) */
   readonly inputSummary: string
   readonly status: 'running' | 'success' | 'failure'
+  /** 当前 turn 内的模型 step(从 1 开始) */
+  readonly step?: number
+  /** 工具执行耗时(毫秒) */
+  readonly durationMs?: number
   /** 执行结果(status 离开 running 后填充) */
   readonly result?: ToolExecutionResult
 }

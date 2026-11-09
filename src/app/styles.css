@@ -3147,3 +3147,23 @@ summary:focus-visible {
   flex: 0 0 auto;
   gap: 4px;
 }
+
+.exec-step,
+.exec-duration {
+  color: var(--dim);
+  font-family: 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
+  font-size: 8.5px;
+  font-style: normal;
+  font-weight: 400;
+}
+
+.exec-step {
+  margin-left: 6px;
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.exec-duration {
+  flex: 0 0 auto;
+}

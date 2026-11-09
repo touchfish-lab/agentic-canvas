@@ -18,7 +18,13 @@
 - [x] 3.2 等待页轮询接管 / 只读 UI / send/retry 守卫
 - [x] 3.3 锁单元测试
 
-## 4. 验证
+## 4. Step / Metrics
 
-- [x] 4.1 lint / typecheck / test / format / build
-- [x] 4.2 openspec validate
+- [x] 4.1 turn 内 step 序号进入 request/tool 事件与 session
+- [x] 4.2 tool-finished 记录 durationMs, ExecutionLog 展示
+- [x] 4.3 单测 step=1 / duration>=0
+
+## 5. 验证
+
+- [x] 5.1 lint / typecheck / test / format / build
+- [x] 5.2 openspec validate
