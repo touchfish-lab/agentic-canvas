@@ -172,6 +172,7 @@ scene 元素（template + spec）
 | `reflow_scene` | 是 | 按 spec 重排场景，可原子更新 spec |
 | `search_elements` | 否 | 关键词检索元素 |
 | `arrange_elements` | 是 | 网格/行/列整理选中元素 |
+| `research_brief` | 否 | 事实/照片/环境/风格四类 query + artDirection |
 | `web_search` | 否 | 联网搜索资料/图片 |
 
 安全与校验：
@@ -218,6 +219,8 @@ Web search：
 - 当前用于识别，不自动转成画布 ImageElement。
 
 ## 9. 视觉研究与 Art Direction
+
+`research_brief` 会先生成 `queries.facts / photos / environment / direction` 和 `artDirection`；`editorial-poster` 使用 artDirection 的 accent/background/text/muted/overlay/typography/imageTreatment 驱动布局与图片调色。
 
 海报类任务不能只查事实。推荐把搜索拆成四类 query：
 
