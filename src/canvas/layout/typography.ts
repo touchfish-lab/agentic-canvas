@@ -15,7 +15,7 @@ export interface TypePreset {
 
 const PRESETS: Record<EditorialTypography, TypePreset> = {
   display: {
-    fontFamily: '"PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif',
+    fontFamily: '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
     fontWeight: 800,
     fontStyle: 'normal',
     letterSpacing: -1,
@@ -23,7 +23,7 @@ const PRESETS: Record<EditorialTypography, TypePreset> = {
     textShadow: 'poster',
   },
   serif: {
-    fontFamily: '"Bodoni 72", Didot, "Songti SC", "Noto Serif SC", Georgia, serif',
+    fontFamily: '"Cinzel", "Songti SC", "Noto Serif SC", Georgia, serif',
     fontWeight: 700,
     fontStyle: 'normal',
     letterSpacing: 1,
@@ -31,7 +31,7 @@ const PRESETS: Record<EditorialTypography, TypePreset> = {
     textShadow: 'poster',
   },
   cinematic: {
-    fontFamily: '"Bodoni 72", Didot, "Songti SC", "Noto Serif SC", Georgia, serif',
+    fontFamily: '"Cinzel", "Songti SC", "Noto Serif SC", Georgia, serif',
     fontWeight: 800,
     fontStyle: 'normal',
     letterSpacing: 2,
@@ -39,7 +39,7 @@ const PRESETS: Record<EditorialTypography, TypePreset> = {
     textShadow: 'poster',
   },
   condensed: {
-    fontFamily: '"DIN Condensed", "Arial Narrow", "Roboto Condensed", "PingFang SC", sans-serif',
+    fontFamily: '"Oswald", "Bebas Neue", "DIN Condensed", "Noto Sans SC", sans-serif',
     fontWeight: 900,
     fontStyle: 'normal',
     letterSpacing: -0.5,
@@ -49,7 +49,7 @@ const PRESETS: Record<EditorialTypography, TypePreset> = {
     textShadow: 'poster',
   },
   sports: {
-    fontFamily: '"Arial Black", Impact, Haettenschweiler, "PingFang SC", sans-serif',
+    fontFamily: '"Bebas Neue", "Oswald", "Noto Sans SC", "Arial Black", sans-serif',
     fontWeight: 900,
     fontStyle: 'normal',
     letterSpacing: -2,
@@ -59,7 +59,7 @@ const PRESETS: Record<EditorialTypography, TypePreset> = {
     textShadow: 'poster',
   },
   tech: {
-    fontFamily: '"Arial Narrow", "DIN Condensed", Teko, "PingFang SC", sans-serif',
+    fontFamily: '"Oswald", "Bebas Neue", "Noto Sans SC", "Arial Narrow", sans-serif',
     fontWeight: 800,
     fontStyle: 'italic',
     letterSpacing: 0,

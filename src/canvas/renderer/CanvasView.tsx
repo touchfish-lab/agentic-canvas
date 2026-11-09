@@ -388,9 +388,15 @@ export function CanvasView({
   }
   const elements = Object.values(displayMap)
   const connectors = elements.filter((element) => element.type === 'connector')
-  const nodes = elements.filter(
-    (element) => element.type !== 'connector' && element.type !== 'scene',
-  )
+  const nodeLayer = (element: CanvasElement): number => {
+    if (element.type === 'image') return 0
+    if (element.type === 'shape') return 1
+    return 2
+  }
+  // 显式分层:背景图片永远在形状/文本之下,避免文档插入顺序导致标题被盖住
+  const nodes = elements
+    .filter((element) => element.type !== 'connector' && element.type !== 'scene')
+    .sort((left, right) => nodeLayer(left) - nodeLayer(right))
   const elementMap = displayMap
   const highlightedSet = new Set(snapshot.highlightedIds)
   const focusedId = snapshot.focusedId
