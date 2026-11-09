@@ -208,7 +208,7 @@ export function isSafeHttpUrl(value: string): boolean {
   }
 }
 
-async function assertSafeRemoteUrl(value: string): Promise<boolean> {
+export async function assertSafeRemoteUrl(value: string): Promise<boolean> {
   if (!isSafeHttpUrl(value)) return false
   const host = new URL(value).hostname.replace(/^\[|\]$/g, '')
   if (isIP(host) !== 0) return true
@@ -269,63 +269,100 @@ async function fetchSafeHtml(
   return undefined
 }
 
-function extractImageUrl(html: string, baseUrl: string): string | undefined {
-  // Cyberbiz 等商品页把产品主图放在 imageMaxUrl(通常 2048x2048),og:image 只是缩略图
-  const maxMatch = /\\?['"]imageMaxUrl\\?['"]\s*:\s*\\?['"]([^'"\\]+)/i.exec(html)
-  if (maxMatch?.[1] !== undefined) {
-    try {
-      const resolved = new URL(
-        maxMatch[1].replace(/\\\//g, '/').replace(/&amp;/g, '&'),
-        baseUrl,
-      ).toString()
-      if (isSafeHttpUrl(resolved)) return resolved
-    } catch {
-      // fall through to og:image
-    }
+function extractImageUrls(html: string, baseUrl: string): string[] {
+  const candidates: string[] = []
+
+  // 1) JSON 内嵌的高清主图(部分电商/媒体站点)
+  const maxPattern = /\?['"]imageMaxUrl\?['"]\s*:\s*\?['"]([^'"\\]+)/gi
+  for (const match of html.matchAll(maxPattern)) {
+    if (match[1] !== undefined)
+      candidates.push(match[1].replace(/\\\//g, '/').replace(/&amp;/g, '&'))
   }
-  const patterns = [
-    /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i,
-    /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
-    /<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i,
+
+  // 2) 社交卡片图
+  const metaPatterns = [
+    /<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/gi,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image(?::secure_url)?["']/gi,
+    /<meta[^>]+name=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/gi,
   ]
-  for (const pattern of patterns) {
-    const match = pattern.exec(html)
-    if (match?.[1] === undefined) continue
-    try {
-      const resolved = new URL(match[1].replace(/&amp;/g, '&'), baseUrl).toString()
-      if (isSafeHttpUrl(resolved)) return resolved
-    } catch {
-      // ignore malformed image URL
+  for (const pattern of metaPatterns) {
+    for (const match of html.matchAll(pattern)) {
+      if (match[1] !== undefined) candidates.push(match[1].replace(/&amp;/g, '&'))
     }
   }
-  return undefined
+
+  // 3) 正文图片。新闻页通常只有 og:image 缺失,正文 <img> 才是真照片。
+  for (const imgMatch of html.matchAll(/<img\b[^>]*>/gi)) {
+    const tag = imgMatch[0]
+    const attrs = /(?:src|data-src|data-original|data-lazy-src|data-actualsrc)=["']([^"']+)["']/gi
+    for (const attr of tag.matchAll(attrs)) {
+      if (attr[1] !== undefined) candidates.push(attr[1].replace(/&amp;/g, '&'))
+    }
+  }
+
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of candidates) {
+    let resolved: string
+    try {
+      resolved = new URL(raw, baseUrl).toString()
+    } catch {
+      continue
+    }
+    if (!isSafeHttpUrl(resolved) || seen.has(resolved)) continue
+    // 过滤站点头图/头像/图标/二维码等非正文图
+    if (/logo|avatar|icon|sprite|emoji|qrcode|static\/|header_bg|favicon/i.test(resolved)) continue
+    seen.add(resolved)
+    result.push(resolved)
+  }
+  return result.slice(0, 6)
+}
+
+function imagePriority(url: string): number {
+  let score = 0
+  if (/news-editor|article|upload|photo|content|media/i.test(url)) score += 40
+  if (/w_\d{3,4}_h_\d{3,4}/i.test(url)) score += 20
+  if (/\.(jpe?g|webp)(\?|$)/i.test(url)) score += 10
+  if (/crop\./i.test(url)) score -= 30
+  return score
 }
 
 async function extractImages(
   sources: readonly WebSource[],
   fetchImpl: typeof fetch,
 ): Promise<readonly WebImage[]> {
-  const images: WebImage[] = []
+  const candidates: { image: WebImage; score: number }[] = []
   const seen = new Set<string>()
   await Promise.all(
-    sources.slice(0, 3).map(async (source) => {
+    sources.slice(0, 6).map(async (source) => {
       try {
         const html = await fetchSafeHtml(source.url, fetchImpl)
         if (html === undefined) return
-        const imageUrl = extractImageUrl(html, source.url)
-        if (imageUrl === undefined || seen.has(imageUrl)) return
-        seen.add(imageUrl)
-        images.push({
-          url: imageUrl,
-          sourceUrl: source.url,
-          ...(source.title === undefined ? {} : { alt: source.title }),
-        })
+        for (const imageUrl of extractImageUrls(html, source.url)) {
+          if (seen.has(imageUrl)) continue
+          seen.add(imageUrl)
+          const title = source.title ?? ''
+          const sourceBonus =
+            (/赛后|返图|合照|庆祝|现场|夺冠|战胜|决赛/i.test(title) ? 24 : 0) -
+            (/演员|观赛照|观众|花絮|广告/i.test(title) ? 18 : 0)
+          candidates.push({
+            image: {
+              url: imageUrl,
+              sourceUrl: source.url,
+              ...(source.title === undefined ? {} : { alt: source.title }),
+            },
+            score: imagePriority(imageUrl) + sourceBonus,
+          })
+        }
       } catch {
         // 图片只是增强信息;抓取失败不影响搜索结果
       }
     }),
   )
-  return images.slice(0, 3)
+  return candidates
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6)
+    .map((candidate) => candidate.image)
 }
 
 export async function handleWebSearch(

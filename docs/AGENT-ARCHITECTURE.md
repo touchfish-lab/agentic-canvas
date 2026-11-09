@@ -96,7 +96,8 @@ AgentHarness ── guardToolCall（结构化场景路由门禁）
 - `product-mindmap`：根节点 + 分支 + 参数卡；
 - `product-poster`：主图 + 价格 + 卖点 + 参数；
 - `comparison-table`：2–7 列、1–12 行横评；
-- `timeline`：2–6 个事件、时间轴卡片 + 右侧亮点。
+- `timeline`：2–6 个事件、时间轴卡片 + 右侧亮点；
+- `editorial-poster`：全幅照片/深色氛围海报，大字标题、要点、数据和落款。
 
 布局引擎输出坐标，模型只填语义内容。
 
@@ -197,7 +198,8 @@ Web search：
 - 服务端调用 DeepSeek 原生 `web_search_20250305`；
 - 来源 URL 去重、结果截断；
 - 外部内容显式标记为不可信数据；
-- 图片提取：`imageMaxUrl` 优先于 `og:image`；
+- 图片提取：正文 `<img>` / `imageMaxUrl` / `og:image` 多图排序；
+- 远程图片通过同源 `/api/image` 代理加载，避免新闻站防盗链；
 - SSRF：
   - 协议白名单；
   - 用户名/密码 URL 拒绝；
@@ -219,7 +221,8 @@ Web search：
 
 - 旧画布没有 scene 元数据，无法自动转场景/重排；
 - `reflow_scene` 会删除旧子元素，用户手工连到子元素上的 connector 会级联清理；
-- `/api/web-search` 只挂 Vite dev/preview，生产部署需另接 server middleware；
+- `/api/web-search` 与 `/api/image` 只挂 Vite dev/preview，生产部署需另接 server middleware；
+- 产品海报必须有真实图片；没有图片时改用 editorial-poster 或先搜索；
 - 没有图片代理/裁剪/画布资产化；
 - 几何避让只保证两端 bbox 不重叠；重叠时允许穿过；
 - 多人协同只有事务归因基础，M3 未实现；

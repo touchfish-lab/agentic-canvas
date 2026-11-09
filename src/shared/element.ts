@@ -59,7 +59,7 @@ export interface ShapeElementStyle extends BaseElementStyle {
 
 /** 图片元素样式: 图片按容器裁剪/完整显示。 */
 export interface ImageElementStyle extends BaseElementStyle {
-  readonly fit?: 'cover' | 'contain'
+  readonly fit?: 'cover' | 'contain' | 'cover-top' | 'cover-bottom'
   readonly borderRadius?: number
 }
 

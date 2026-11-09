@@ -75,6 +75,13 @@ function plan(
   }
   const parsed = validateSceneSpec(call.input.spec ?? scene.spec)
   if (!parsed.ok) return invalid(call, parsed.issue.path, parsed.issue.message)
+  if (parsed.spec.template === 'product-poster' && parsed.spec.image === undefined) {
+    return invalid(
+      call,
+      '/spec/image',
+      '产品海报需要真实产品图;请改用 editorial-poster 或先补充图片',
+    )
+  }
   const layout = layoutScene(parsed.spec)
   const children = attachSceneId(layout.elements, scene.id)
   const sceneElement = buildSceneElement(parsed.spec, scene.id, children)

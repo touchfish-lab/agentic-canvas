@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
 import { handleProviderProxy, type ProviderProxyOptions } from './src/server/provider-proxy'
 import { handleWebSearch, type WebSearchOptions } from './src/server/web-search'
+import { handleImageProxy } from './src/server/image-proxy'
 
 // 路径别名与 tsconfig.json 的 paths 保持一致
 const aliases = {
@@ -72,7 +73,13 @@ async function providerProxyMiddleware(
 ): Promise<void> {
   const stripped = request.url ?? ''
   const isWebSearch = stripped.startsWith('/web-search')
-  if (!isWebSearch && !stripped.startsWith('/openai/') && !stripped.startsWith('/anthropic/')) {
+  const isImageProxy = stripped.startsWith('/image?')
+  if (
+    !isWebSearch &&
+    !isImageProxy &&
+    !stripped.startsWith('/openai/') &&
+    !stripped.startsWith('/anthropic/')
+  ) {
     response.statusCode = 404
     response.end('not found')
     return
@@ -81,6 +88,20 @@ async function providerProxyMiddleware(
   try {
     const url = new URL(`/api${stripped}`, `http://${request.headers.host ?? 'localhost'}`)
     const body = await readRequestBody(request)
+    if (isImageProxy) {
+      const source = url.searchParams.get('url')
+      if (source === null || source === '') {
+        response.statusCode = 400
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ error: '缺少 url' }))
+        return
+      }
+      const imageResponse = await handleImageProxy(source)
+      response.statusCode = imageResponse.status
+      imageResponse.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await imageResponse.arrayBuffer()))
+      return
+    }
     if (isWebSearch) {
       if (body !== undefined && body.byteLength > 64 * 1024) {
         response.statusCode = 413

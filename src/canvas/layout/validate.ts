@@ -6,6 +6,7 @@ import type {
   ComparisonTableSpec,
   ProductMindmapSpec,
   SceneLayout,
+  EditorialPosterSpec,
   SceneSpec,
   TimelineSpec,
 } from './types'
@@ -165,6 +166,105 @@ function validateTimeline(raw: Record<string, unknown>): SceneSpecValidation {
   return { ok: true, spec }
 }
 
+/** editorial-poster:全幅编辑海报,标题/导语/照片/要点/数据/落款。 */
+function validateEditorialPoster(raw: Record<string, unknown>): SceneSpecValidation {
+  const title = nonEmpty(raw.title, '/title', '标题', 80)
+  if (isIssue(title)) return { ok: false, issue: title }
+  const optionalText = (
+    key: string,
+    label: string,
+    max: number,
+  ): string | undefined | SceneValidationIssue => {
+    const value = raw[key]
+    if (value === undefined || value === '') return undefined
+    return nonEmpty(value, `/${key}`, label, max)
+  }
+  const kicker = optionalText('kicker', '眉题', 60)
+  if (isIssue(kicker)) return { ok: false, issue: kicker }
+  const subtitle = optionalText('subtitle', '副标题', 120)
+  if (isIssue(subtitle)) return { ok: false, issue: subtitle }
+  const badge = optionalText('badge', '徽标', 40)
+  if (isIssue(badge)) return { ok: false, issue: badge }
+  const intro = optionalText('intro', '简介', 280)
+  if (isIssue(intro)) return { ok: false, issue: intro }
+  const footer = optionalText('footer', '落款/来源', 120)
+  if (isIssue(footer)) return { ok: false, issue: footer }
+
+  let image: { url: string; alt?: string } | undefined
+  if (raw.image !== undefined) {
+    if (typeof raw.image !== 'object' || raw.image === null || Array.isArray(raw.image)) {
+      return { ok: false, issue: { path: '/image', message: 'image 必须是对象' } }
+    }
+    const rawImage = raw.image as Record<string, unknown>
+    if (typeof rawImage.url !== 'string' || !/^(https?:\/\/|data:image\/)/.test(rawImage.url)) {
+      return {
+        ok: false,
+        issue: { path: '/image/url', message: 'image.url 必须是 http(s) 或 data:image URL' },
+      }
+    }
+    const alt =
+      rawImage.alt === undefined ? undefined : nonEmpty(rawImage.alt, '/image/alt', '图片说明', 120)
+    if (isIssue(alt)) return { ok: false, issue: alt }
+    image = {
+      url: rawImage.url,
+      ...(alt === undefined ? {} : { alt }),
+    }
+  }
+
+  let highlights: string[] | undefined
+  if (raw.highlights !== undefined) {
+    if (!Array.isArray(raw.highlights) || raw.highlights.length > 4) {
+      return { ok: false, issue: { path: '/highlights', message: 'highlights 最多 4 项' } }
+    }
+    highlights = []
+    for (let index = 0; index < raw.highlights.length; index += 1) {
+      const item = nonEmpty(raw.highlights[index], `/highlights/${index}`, '要点', 120)
+      if (isIssue(item)) return { ok: false, issue: item }
+      highlights.push(item)
+    }
+  }
+
+  let stats: { label: string; value: string }[] | undefined
+  if (raw.stats !== undefined) {
+    if (!Array.isArray(raw.stats) || raw.stats.length > 4) {
+      return { ok: false, issue: { path: '/stats', message: 'stats 最多 4 项' } }
+    }
+    stats = []
+    for (let index = 0; index < raw.stats.length; index += 1) {
+      const item = raw.stats[index]
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+        return { ok: false, issue: { path: `/stats/${index}`, message: '数据项必须是对象' } }
+      }
+      const record = item as Record<string, unknown>
+      const label = nonEmpty(record.label, `/stats/${index}/label`, '数据名', 24)
+      if (isIssue(label)) return { ok: false, issue: label }
+      const value = nonEmpty(record.value, `/stats/${index}/value`, '数据值', 50)
+      if (isIssue(value)) return { ok: false, issue: value }
+      if (/^(待确认|待核实|待补充|未知|暂无|需确认|n\/a|—|-)$/i.test(value.trim())) {
+        return {
+          ok: false,
+          issue: { path: `/stats/${index}/value`, message: '数据值不能是占位符' },
+        }
+      }
+      stats.push({ label, value })
+    }
+  }
+
+  const spec: EditorialPosterSpec = {
+    template: 'editorial-poster',
+    title,
+    ...(kicker === undefined ? {} : { kicker }),
+    ...(subtitle === undefined ? {} : { subtitle }),
+    ...(badge === undefined ? {} : { badge }),
+    ...(intro === undefined ? {} : { intro }),
+    ...(image === undefined ? {} : { image }),
+    ...(highlights === undefined ? {} : { highlights }),
+    ...(stats === undefined ? {} : { stats }),
+    ...(footer === undefined ? {} : { footer }),
+  }
+  return { ok: true, spec }
+}
+
 /** comparison-table:列数/行数/每行单元格数与内容一次校验。 */
 function validateComparisonTable(raw: Record<string, unknown>): SceneSpecValidation {
   const title = nonEmpty(raw.title, '/title', '标题', 80)
@@ -232,14 +332,15 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
     raw.template !== 'product-mindmap' &&
     raw.template !== 'product-poster' &&
     raw.template !== 'comparison-table' &&
-    raw.template !== 'timeline'
+    raw.template !== 'timeline' &&
+    raw.template !== 'editorial-poster'
   ) {
     return {
       ok: false,
       issue: {
         path: '/template',
         message:
-          "template 只支持 'product-mindmap' / 'product-poster' / 'comparison-table' / 'timeline'",
+          "template 只支持 'product-mindmap' / 'product-poster' / 'comparison-table' / 'timeline' / 'editorial-poster'",
       },
     }
   }
@@ -249,6 +350,9 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
   }
   if (template === 'timeline') {
     return validateTimeline(raw)
+  }
+  if (template === 'editorial-poster') {
+    return validateEditorialPoster(raw)
   }
   const title = nonEmpty(raw.title, '/title', '标题', 80)
   if (isIssue(title)) return { ok: false, issue: title }

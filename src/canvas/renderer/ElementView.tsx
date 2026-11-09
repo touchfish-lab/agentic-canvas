@@ -23,6 +23,7 @@ import type {
   TextElementStyle,
 } from '../../shared/element'
 import { computeBoundingBox, computeConnectorPathPoints } from '../../shared/geometry'
+import { displayImageSrc } from './imageSrc'
 import {
   CONNECTOR_DEFAULT_STROKE,
   FOCUS_PADDING,
@@ -90,7 +91,11 @@ function ElementLabel({
           fontWeight,
           color,
           opacity,
-          textShadow: '0 0 5px rgba(255, 255, 255, 0.95)',
+          // 浅色文字配深色投影;旧版统一用白色 glow 会在深色海报上糊成一片
+          textShadow:
+            /^#(?:fff|ffffff)$/i.test(color) || /^rgba\(255,\s*255,\s*255/i.test(color)
+              ? '0 2px 14px rgba(0, 0, 0, 0.72)'
+              : '0 0 5px rgba(255, 255, 255, 0.95)',
           lineHeight: 1.35,
           overflow: 'hidden',
           overflowWrap: 'break-word',
@@ -317,12 +322,20 @@ function ImageElementView({ element }: { element: ImageElement }) {
   return (
     <image
       data-role="image-element"
-      href={element.src}
+      href={displayImageSrc(element.src)}
       x={x}
       y={y}
       width={width}
       height={height}
-      preserveAspectRatio={element.style.fit === 'contain' ? 'xMidYMid meet' : 'xMidYMid slice'}
+      preserveAspectRatio={
+        element.style.fit === 'contain'
+          ? 'xMidYMid meet'
+          : element.style.fit === 'cover-top'
+            ? 'xMidYMin slice'
+            : element.style.fit === 'cover-bottom'
+              ? 'xMidYMax slice'
+              : 'xMidYMid slice'
+      }
       style={{ pointerEvents: 'none' }}
     />
   )

@@ -26,7 +26,8 @@ export const createSceneTool: ToolDefinition = {
   name: 'create_scene',
   description:
     '用固定版式创建结构化场景。product-mindmap 适合结构说明;product-poster 适合产品海报/主图/价格/卖点;' +
-    'comparison-table 适合多产品横评/参数对比;timeline 适合历史、赛事、人物或产品历程。' +
+    'comparison-table 适合多产品横评/参数对比;timeline 适合历史、赛事、人物或产品历程;' +
+    'editorial-poster 适合赛事/新闻/人物/大片氛围海报(全幅照片+大字标题)。' +
     '不要自己计算坐标,也不要传 position/size;只提供标题、根节点、分支、参数、价格、图片和结论。' +
     '适合人群/参数必须来自用户提供或可靠上下文,不确定的数值不要编造。' +
     '创建前先看 elementIndex;已有内容请用 update_elements,不要重复创建同一场景。',
@@ -35,11 +36,32 @@ export const createSceneTool: ToolDefinition = {
     properties: {
       template: {
         type: 'string',
-        enum: ['product-mindmap', 'product-poster', 'comparison-table', 'timeline'],
+        enum: [
+          'product-mindmap',
+          'product-poster',
+          'comparison-table',
+          'timeline',
+          'editorial-poster',
+        ],
         description:
-          '场景模板:结构说明 product-mindmap;有图/价格 product-poster;多产品对比 comparison-table;时间线 timeline',
+          '场景模板:结构说明 product-mindmap;产品图/价格 product-poster;对比 comparison-table;时间线 timeline;全幅照片海报 editorial-poster',
       },
       title: { type: 'string', description: '标题,不超过 80 字' },
+      kicker: { type: 'string', description: 'editorial-poster 的眉题/赛事名,可选' },
+      stats: {
+        type: 'array',
+        description: 'editorial-poster 的 0-4 条底部数据,可选',
+        items: {
+          type: 'object',
+          properties: {
+            label: { type: 'string' },
+            value: { type: 'string' },
+          },
+          required: ['label', 'value'],
+          additionalProperties: false,
+        },
+      },
+      footer: { type: 'string', description: 'editorial-poster 的落款/图源,可选' },
       subtitle: { type: 'string', description: '副标题,可选' },
       intro: { type: 'string', description: '一句简介,可选,不超过 240 字' },
       root: { type: 'string', description: '结构树根节点,如「羽毛球拍」' },
@@ -72,7 +94,8 @@ export const createSceneTool: ToolDefinition = {
       price: { type: 'string', description: 'product-poster 的价格文案,可选;没有来源不要编造' },
       image: {
         type: 'object',
-        description: 'product-poster 的真实产品图 URL,可选;必须是 http(s) 或 data:image URL',
+        description:
+          'product-poster/editorial-poster 的真实图片 URL;web_search 的 images[].url 优先',
         properties: {
           url: { type: 'string', description: '图片 URL' },
           alt: { type: 'string', description: '图片说明,可选' },
@@ -98,7 +121,7 @@ export const createSceneTool: ToolDefinition = {
       timelineLabel: { type: 'string', description: 'timeline 左侧标题,默认“时间轴”' },
       highlights: {
         type: 'array',
-        description: 'timeline 的 0-4 条亮点,可选',
+        description: 'timeline/editorial-poster 的 0-4 条亮点,可选',
         items: { type: 'string' },
       },
       columns: {
@@ -174,6 +197,13 @@ function buildScene(
       readonly elements: readonly import('../../shared/element').CanvasElement[]
     }
   | ToolExecutionFailure {
+  if (spec.template === 'product-poster' && spec.image === undefined) {
+    return invalid(
+      call,
+      '/image',
+      '产品海报需要真实产品图;请先 web_search 取图,或新闻/赛事/人物海报改用 editorial-poster',
+    )
+  }
   const layout = layoutScene(spec)
   const validation = validateSceneLayout(layout)
   if (!validation.ok) {

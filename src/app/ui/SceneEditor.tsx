@@ -137,11 +137,18 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
                 onChange={(subtitle) => update({ subtitle })}
               />
             ) : null}
-            {'badge' in spec ? (
+            {spec.template === 'timeline' || spec.template === 'editorial-poster' ? (
               <TextField
                 label="徽标"
                 value={spec.badge ?? ''}
                 onChange={(badge) => update({ badge })}
+              />
+            ) : null}
+            {spec.template === 'editorial-poster' ? (
+              <TextField
+                label="眉题"
+                value={spec.kicker ?? ''}
+                onChange={(kicker) => update({ kicker })}
               />
             ) : null}
             {'timelineLabel' in spec ? (
@@ -158,21 +165,21 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
                 onChange={(intro) => update({ intro })}
               />
             ) : null}
-            {'root' in spec ? (
+            {spec.template === 'product-mindmap' || spec.template === 'product-poster' ? (
               <TextField
                 label="根节点"
                 value={spec.root ?? ''}
                 onChange={(root) => update({ root })}
               />
             ) : null}
-            {'price' in spec ? (
+            {spec.template === 'product-poster' ? (
               <TextField
                 label="价格"
                 value={spec.price ?? ''}
                 onChange={(price) => update({ price })}
               />
             ) : null}
-            {'image' in spec ? (
+            {spec.template === 'product-poster' || spec.template === 'editorial-poster' ? (
               <TextField
                 label="主图 URL"
                 value={spec.image?.url ?? ''}
@@ -218,6 +225,9 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
           ) : null}
           {spec.template === 'product-mindmap' || spec.template === 'product-poster' ? (
             <BranchFields spec={spec} onChange={setSpec} />
+          ) : null}
+          {spec.template === 'editorial-poster' ? (
+            <EditorialFields spec={spec} onChange={setSpec} />
           ) : null}
 
           {error !== null ? <div className="scene-editor-error">{error}</div> : null}
@@ -409,6 +419,93 @@ function ComparisonFields({
       >
         + 添加行
       </button>
+    </section>
+  )
+}
+
+function EditorialFields({
+  spec,
+  onChange,
+}: {
+  readonly spec: Extract<SceneSpec, { template: 'editorial-poster' }>
+  readonly onChange: (spec: SceneSpec) => void
+}) {
+  return (
+    <section className="scene-editor-section">
+      <div className="scene-editor-section-head">
+        <strong>海报要点</strong>
+        <button
+          type="button"
+          onClick={() => onChange({ ...spec, highlights: [...(spec.highlights ?? []), ''] })}
+        >
+          + 添加要点
+        </button>
+      </div>
+      <div className="scene-editor-list">
+        {(spec.highlights ?? []).map((highlight, index) => (
+          <div className="scene-editor-list-row" key={`poster-highlight-${index}`}>
+            <input
+              className={inputClass}
+              value={highlight}
+              onChange={(event) => {
+                const highlights = [...(spec.highlights ?? [])]
+                highlights[index] = event.target.value
+                onChange({ ...spec, highlights })
+              }}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...spec,
+                  highlights: (spec.highlights ?? []).filter((_, i) => i !== index),
+                })
+              }
+            >
+              删除
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="scene-editor-section-head">
+        <strong>数据</strong>
+        <button
+          type="button"
+          onClick={() =>
+            onChange({ ...spec, stats: [...(spec.stats ?? []), { label: '', value: '' }] })
+          }
+        >
+          + 添加数据
+        </button>
+      </div>
+      <div className="scene-editor-list">
+        {(spec.stats ?? []).map((item, index) => (
+          <div className="scene-editor-list-row" key={`poster-stat-${index}`}>
+            <input
+              className={inputClass}
+              value={item.label}
+              placeholder="数据名"
+              onChange={(event) => {
+                const stats = (spec.stats ?? []).map((current, statIndex) =>
+                  statIndex === index ? { ...current, label: event.target.value } : current,
+                )
+                onChange({ ...spec, stats })
+              }}
+            />
+            <input
+              className={inputClass}
+              value={item.value}
+              placeholder="数据值"
+              onChange={(event) => {
+                const stats = (spec.stats ?? []).map((current, statIndex) =>
+                  statIndex === index ? { ...current, value: event.target.value } : current,
+                )
+                onChange({ ...spec, stats })
+              }}
+            />
+          </div>
+        ))}
+      </div>
     </section>
   )
 }

@@ -23,8 +23,16 @@
 - [x] 4.2 安全区、间距、dryRun、事务/撤销
 - [x] 4.3 单测：不重叠、行对齐、非法 ID
 
-## 5. 文档/验证
+## 5. 全幅编辑海报
 
-- [x] 5.1 `docs/AGENT-ARCHITECTURE.md`
-- [x] 5.2 lint / typecheck / test / format / build
-- [x] 5.3 openspec validate
+- [x] 5.1 editorial-poster 类型/校验/布局
+- [x] 5.2 全幅照片 + 遮罩 + 大字标题 + 要点/数据/落款
+- [x] 5.3 web_search 正文图片多图提取与排序
+- [x] 5.4 无照片时深色氛围底，不出现占位卡
+- [x] 5.5 远程图片同源代理 / SSRF / 大小限制
+
+## 6. 文档/验证
+
+- [x] 6.1 `docs/AGENT-ARCHITECTURE.md`
+- [x] 6.2 lint / typecheck / test / format / build
+- [x] 6.3 openspec validate

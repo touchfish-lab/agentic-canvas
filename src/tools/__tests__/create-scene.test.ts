@@ -137,6 +137,59 @@ describe('create_scene × 真实 CanvasStore', () => {
     expect(elements.some((element) => element.type === 'connector')).toBe(false)
   })
 
+  it('product-poster 没有真实主图时拒绝, 不生成等待占位卡', async () => {
+    const { registry, ctx } = setup()
+    const withoutImage = {
+      ...input,
+      template: 'product-poster',
+    }
+    const result = await registry.execute(call(withoutImage), ctx)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.path).toBe('/image')
+      expect(result.message).toContain('editorial-poster')
+    }
+  })
+
+  it('editorial-poster 使用真实照片全幅布局, 不生成占位卡', async () => {
+    const { registry, store, ctx } = setup()
+    const poster = {
+      template: 'editorial-poster',
+      kicker: 'S16 全球总决赛 · 半决赛',
+      title: '打破宿命',
+      subtitle: 'BLG 3:1 T1 · 队史首次晋级世界赛决赛',
+      badge: 'BLG 3 : 1 T1',
+      image: { url: 'https://cdn.example.com/blg-team.jpg', alt: 'BLG 赛后合影' },
+      highlights: ['终结 13 年魔咒', '一穿三淘汰 LCK 三支队伍'],
+      stats: [
+        { label: '赛果', value: 'BLG 3:1 T1' },
+        { label: '赛事', value: 'S16 半决赛' },
+      ],
+      footer: '图源：赛事官方返图',
+    }
+    const result = await registry.execute(call(poster), ctx)
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
+    const elements = Object.values(store.getDocument().elements)
+    const image = elements.find((element) => element.type === 'image')
+    expect(image).toMatchObject({
+      src: 'https://cdn.example.com/blg-team.jpg',
+      position: { x: 40, y: 40 },
+      size: { width: 1120, height: 720 },
+    })
+    const texts = elements
+      .filter((element) => element.type === 'text')
+      .map((element) => (element as { text: string }).text)
+    expect(texts).toContain('打破宿命')
+    expect(texts.some((text) => text.includes('等待') || text.includes('产品主图'))).toBe(false)
+    expect(
+      elements.some(
+        (element) =>
+          element.type === 'shape' && (element as { text?: string }).text === 'BLG 3 : 1 T1',
+      ),
+    ).toBe(true)
+  })
+
   it('comparison-table 不需要 root/branches/specs, 一条事务写入表格', async () => {
     const { registry, store, ctx } = setup()
     const table = {

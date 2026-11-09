@@ -11,6 +11,8 @@
 
 ## 目标
 
+- 新增 `editorial-poster`：全幅照片/深色氛围海报，替代“产品主图占位卡”；
+
 - 结构化请求在 harness 层被门禁拦截并强制走 `create_scene`；
 - 场景 spec 可在 UI 中编辑，保存与重排一条事务；
 - 新增只读 `search_elements`；

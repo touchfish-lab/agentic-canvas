@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest'
+import type { EditorialPosterSpec } from '../types'
+import { layoutEditorialPoster } from '../editorialPoster'
+import { validateSceneLayout, validateSceneSpec } from '../validate'
+
+const spec: EditorialPosterSpec = {
+  template: 'editorial-poster',
+  kicker: 'S16 全球总决赛 · 半决赛',
+  title: '打破宿命',
+  subtitle: 'BLG 3:1 T1 · 队史首次晋级世界赛决赛',
+  badge: 'BLG 3 : 1 T1',
+  intro: '13 年、13 场 BO5，LPL 对 T1 从未赢过。今晚，这个数字停在了 13。',
+  image: {
+    url: 'https://cdn.example.com/team-photo.jpg',
+    alt: 'BLG 赛后合影',
+  },
+  highlights: ['终结 13 年魔咒', '一穿三淘汰 LCK 三支队伍', 'Knight 赛前放话，四局兑现'],
+  stats: [
+    { label: '赛果', value: 'BLG 3:1 T1' },
+    { label: '赛事', value: 'S16 半决赛' },
+    { label: '收获', value: '晋级决赛' },
+    { label: '下个对手', value: 'Gen.G' },
+  ],
+  footer: '图源：赛事官方返图 · 仅作演示',
+}
+
+describe('editorial-poster 布局', () => {
+  it('照片全幅铺满, 标题/数据/落款压在图上, 不出现占位卡', () => {
+    const layout = layoutEditorialPoster(spec)
+    expect(layout.width).toBe(1200)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+    const image = layout.elements.find((element) => element.type === 'image')
+    expect(image).toMatchObject({
+      position: { x: 40, y: 40 },
+      size: { width: 1120, height: 720 },
+      src: spec.image?.url,
+    })
+    const texts = layout.elements
+      .filter((element) => element.type === 'text')
+      .map((element) => (element as { text: string }).text)
+    expect(texts).toContain('打破宿命')
+    expect(texts.some((text) => text.includes('等待') || text.includes('产品主图'))).toBe(false)
+    expect(
+      layout.elements.some(
+        (element) =>
+          element.type === 'shape' && (element as { text: string }).text === 'BLG 3 : 1 T1',
+      ),
+    ).toBe(true)
+  })
+
+  it('没有照片时使用深色氛围底, 不画等待占位', () => {
+    const noImage = { ...spec }
+    delete (noImage as { image?: unknown }).image
+    const layout = layoutEditorialPoster(noImage)
+    expect(layout.elements.some((element) => element.type === 'image')).toBe(false)
+    expect(
+      layout.elements.some(
+        (element) => element.type === 'text' && (element as { text: string }).text.includes('等待'),
+      ),
+    ).toBe(false)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+  })
+
+  it('schema 校验 editorial-poster 和图片 URL', () => {
+    expect(validateSceneSpec(spec).ok).toBe(true)
+    expect(validateSceneSpec({ ...spec, title: '' }).ok).toBe(false)
+    expect(validateSceneSpec({ ...spec, image: { url: 'javascript:alert(1)' } }).ok).toBe(false)
+  })
+})

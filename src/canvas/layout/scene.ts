@@ -6,6 +6,7 @@ import { layoutComparisonTable } from './comparisonTable'
 import { layoutProductMindmap } from './productMindmap'
 import { layoutProductPoster } from './productPoster'
 import { layoutTimeline } from './timeline'
+import { layoutEditorialPoster } from './editorialPoster'
 import type { SceneLayout, SceneSpec } from './types'
 
 export function layoutScene(spec: SceneSpec): SceneLayout {
@@ -16,6 +17,8 @@ export function layoutScene(spec: SceneSpec): SceneLayout {
       return layoutComparisonTable(spec)
     case 'timeline':
       return layoutTimeline(spec)
+    case 'editorial-poster':
+      return layoutEditorialPoster(spec)
     case 'product-mindmap':
       return layoutProductMindmap(spec)
   }

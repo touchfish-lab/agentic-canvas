@@ -137,8 +137,16 @@ export function checkStructureInvariants(elements: Readonly<Record<string, Canva
         throw new StoreInvariantError(`图片元素 "${id}" 数据无效: "src" 必须是非空字符串`)
       }
       const fit = (element as { style?: { fit?: unknown } }).style?.fit
-      if (fit !== undefined && fit !== 'cover' && fit !== 'contain') {
-        throw new StoreInvariantError(`图片元素 "${id}" 数据无效: style.fit 必须是 cover/contain`)
+      if (
+        fit !== undefined &&
+        fit !== 'cover' &&
+        fit !== 'contain' &&
+        fit !== 'cover-top' &&
+        fit !== 'cover-bottom'
+      ) {
+        throw new StoreInvariantError(
+          `图片元素 "${id}" 数据无效: style.fit 必须是 cover/contain/cover-top/cover-bottom`,
+        )
       }
     } else if (element.type === 'connector') {
       if (element.text !== undefined && typeof element.text !== 'string') {

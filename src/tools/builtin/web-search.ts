@@ -146,7 +146,7 @@ function formatSearch(result: WebSearchResponse): string {
   }
   if (result.images.length > 0) {
     parts.push(
-      `Product images found (only use if they match the requested product):\n${result.images
+      `Images found in source pages (photos or product images; only use if they match the requested subject):\n${result.images
         .map((image) => `- ${image.url} (source: ${image.sourceUrl})`)
         .join('\n')}`,
     )

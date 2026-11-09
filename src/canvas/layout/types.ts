@@ -1,6 +1,7 @@
 /** 结构化场景描述:模型只负责内容,不负责坐标。 */
 
-export type SceneTemplate = 'product-mindmap' | 'product-poster' | 'comparison-table' | 'timeline'
+export type SceneTemplate =
+  'product-mindmap' | 'product-poster' | 'comparison-table' | 'timeline' | 'editorial-poster'
 
 export interface SceneBranch {
   readonly label: string
@@ -74,7 +75,21 @@ export interface TimelineSpec {
   readonly note?: string
 }
 
-export type SceneSpec = ProductMindmapSpec | ProductPosterSpec | ComparisonTableSpec | TimelineSpec
+export interface EditorialPosterSpec {
+  readonly template: 'editorial-poster'
+  readonly title: string
+  readonly kicker?: string
+  readonly subtitle?: string
+  readonly intro?: string
+  readonly badge?: string
+  readonly image?: ProductImageSpec
+  readonly highlights?: readonly string[]
+  readonly stats?: readonly SceneSpecItem[]
+  readonly footer?: string
+}
+
+export type SceneSpec =
+  ProductMindmapSpec | ProductPosterSpec | ComparisonTableSpec | TimelineSpec | EditorialPosterSpec
 
 export interface SceneLayout {
   readonly elements: readonly import('../../shared/element').CanvasElement[]

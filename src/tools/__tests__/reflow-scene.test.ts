@@ -200,6 +200,34 @@ describe('reflow_scene', () => {
     expect(store.getDocument()).toBe(before)
   })
 
+  it('editorial-poster reflow 会把图片更新为 cover-top', async () => {
+    const { registry, store, ctx } = setup()
+    const spec = {
+      template: 'editorial-poster',
+      title: '打破宿命',
+      kicker: 'S16 半决赛',
+      image: { url: 'https://cdn.example.com/team.jpg', alt: '赛后返图' },
+      highlights: ['终结 13 年魔咒'],
+      stats: [{ label: '赛果', value: 'BLG 3:1 T1' }],
+    }
+    const created = await registry.execute(call('create_scene', spec, 'create-poster'), ctx)
+    if (!created.ok) throw new Error(created.message)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+    const reflowed = await registry.execute(
+      call('reflow_scene', { sceneId: scene.id }, 'reflow-poster'),
+      ctx,
+    )
+    expect(reflowed.ok).toBe(true)
+    if (!reflowed.ok) throw new Error(reflowed.message)
+    const image = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'image',
+    )
+    expect(image).toMatchObject({ style: { fit: 'cover-top' } })
+  })
+
   it('删除 scene 级联删除子元素, 悬挂 sceneId 被不变量拒绝', async () => {
     const { registry, store, ctx } = setup()
     const created = await registry.execute(call('create_scene', sceneInput), ctx)
