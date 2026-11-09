@@ -9,11 +9,11 @@ const fixture = {
       content: [
         {
           type: 'web_search_result',
-          url: 'https://example.com/a',
+          url: 'https://93.184.216.34/a',
           title: '来源 A',
           page_age: '2026-01-01',
         },
-        { type: 'web_search_result', url: 'https://example.com/b', title: '来源 B' },
+        { type: 'web_search_result', url: 'https://93.184.216.34/b', title: '来源 B' },
       ],
     },
   ],
@@ -54,13 +54,13 @@ describe('web-search server proxy', () => {
     }
     expect(body.answer).toContain('搜索摘要')
     expect(body.sources).toEqual([
-      { url: 'https://example.com/a', title: '来源 A', publishedAt: '2026-01-01' },
-      { url: 'https://example.com/b', title: '来源 B' },
+      { url: 'https://93.184.216.34/a', title: '来源 A', publishedAt: '2026-01-01' },
+      { url: 'https://93.184.216.34/b', title: '来源 B' },
     ])
     expect(body.truncated).toBe(false)
     expect(body.images[0]).toMatchObject({
       url: 'https://cdn.example.com/racket.webp',
-      sourceUrl: 'https://example.com/a',
+      sourceUrl: 'https://93.184.216.34/a',
     })
     const tools = upstreamBody?.tools as Array<Record<string, unknown>>
     expect(tools[0]).toMatchObject({ type: 'web_search_20250305', name: 'web_search' })
@@ -73,10 +73,27 @@ describe('web-search server proxy', () => {
     const empty = await handleWebSearch(request({ queries: [] }), { apiKey: 'k' })
     expect(empty.status).toBe(400)
 
+    const long = await handleWebSearch(request({ queries: ['x'.repeat(201)] }), { apiKey: 'k' })
+    expect(long.status).toBe(400)
+
     const fetchImpl = vi.fn(
       async () => new Response('nope', { status: 502 }),
     ) as unknown as typeof fetch
     const failed = await handleWebSearch(request({ queries: ['x'] }), { apiKey: 'k', fetchImpl })
     expect(failed.status).toBe(502)
+  })
+})
+
+describe('web-search SSRF guard', () => {
+  it('拒绝 IPv6 loopback、云元数据、私网和本地域名', async () => {
+    const { isSafeHttpUrl } = await import('../web-search.js')
+    expect(isSafeHttpUrl('http://[::1]/')).toBe(false)
+    expect(isSafeHttpUrl('http://169.254.169.254/latest/meta-data')).toBe(false)
+    expect(isSafeHttpUrl('http://127.0.0.1/')).toBe(false)
+    expect(isSafeHttpUrl('http://10.0.0.1/')).toBe(false)
+    expect(isSafeHttpUrl('http://192.168.1.1/')).toBe(false)
+    expect(isSafeHttpUrl('http://localhost/')).toBe(false)
+    expect(isSafeHttpUrl('http://localtest.me/')).toBe(false)
+    expect(isSafeHttpUrl('https://93.184.216.34/')).toBe(true)
   })
 })

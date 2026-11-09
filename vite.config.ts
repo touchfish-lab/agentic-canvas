@@ -82,6 +82,12 @@ async function providerProxyMiddleware(
     const url = new URL(`/api${stripped}`, `http://${request.headers.host ?? 'localhost'}`)
     const body = await readRequestBody(request)
     if (isWebSearch) {
+      if (body !== undefined && body.byteLength > 64 * 1024) {
+        response.statusCode = 413
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ error: '搜索请求体过大' }))
+        return
+      }
       const webResponse = await handleWebSearch(
         new Request(url, {
           method: request.method ?? 'POST',

@@ -2,6 +2,7 @@
 
 import type { CanvasElement, ShapeElement, TextElement } from '../../shared/element'
 import type { ComparisonTableSpec, SceneLayout } from './types'
+import { createId } from '../../shared/id'
 
 const WIDTH = 1200
 const HEIGHT = 800
@@ -11,7 +12,7 @@ const HEADER_HEIGHT = 44
 const TABLE_WIDTH = WIDTH - MARGIN * 2
 
 function id(prefix: string): string {
-  return `scene-${prefix}-${crypto.randomUUID()}`
+  return createId(`scene-${prefix}`)
 }
 
 function text(

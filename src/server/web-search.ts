@@ -3,6 +3,9 @@
  * 原生 web_search_20250305 工具。浏览器只发 query,key 只留在 server env。
  */
 
+import { isIP } from 'node:net'
+import { lookup } from 'node:dns/promises'
+
 export interface WebSearchOptions {
   readonly apiKey?: string
   readonly baseURL?: string
@@ -53,6 +56,7 @@ function parseQueries(input: unknown): string[] | string {
   }
   const queries = raw.map((query) => (typeof query === 'string' ? query.trim() : ''))
   if (queries.some((query) => query === '')) return 'query 必须是非空字符串'
+  if (queries.some((query) => query.length > 200)) return '单个 query 不能超过 200 字符'
   return [...new Set(queries)]
 }
 
@@ -146,26 +150,123 @@ async function runSearch(
   return mapSearchResponse(await response.json(), query)
 }
 
-function isSafeHttpUrl(value: string): boolean {
+function isPrivateAddress(address: string): boolean {
+  if (isIP(address) === 4) {
+    const parts = address.split('.').map((part) => Number(part))
+    const [a, b] = parts
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    )
+  }
+  if (isIP(address) === 6) {
+    const normalized = address.toLowerCase()
+    return (
+      normalized === '::1' ||
+      normalized === '::' ||
+      normalized.startsWith('fc') ||
+      normalized.startsWith('fd') ||
+      normalized.startsWith('fe8') ||
+      normalized.startsWith('fe9') ||
+      normalized.startsWith('fea') ||
+      normalized.startsWith('feb') ||
+      normalized.startsWith('::ffff:127.') ||
+      normalized.startsWith('::ffff:10.') ||
+      normalized.startsWith('::ffff:192.168.')
+    )
+  }
+  return true
+}
+
+/** 同步字面量校验;域名解析校验见 assertSafeRemoteUrl。 */
+export function isSafeHttpUrl(value: string): boolean {
   try {
     const url = new URL(value)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
-    const host = url.hostname.toLowerCase()
+    if (url.username !== '' || url.password !== '') return false
+    let host = url.hostname.toLowerCase()
+    if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1)
     if (
       host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
       host.endsWith('.local') ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+      host === 'localtest.me' ||
+      host.endsWith('.localtest.me') ||
+      host.endsWith('.nip.io')
     ) {
       return false
     }
+    if (isIP(host) !== 0) return !isPrivateAddress(host)
     return true
   } catch {
     return false
   }
+}
+
+async function assertSafeRemoteUrl(value: string): Promise<boolean> {
+  if (!isSafeHttpUrl(value)) return false
+  const host = new URL(value).hostname.replace(/^\[|\]$/g, '')
+  if (isIP(host) !== 0) return true
+  try {
+    const addresses = await lookup(host, { all: true })
+    return addresses.length > 0 && addresses.every((entry) => !isPrivateAddress(entry.address))
+  } catch {
+    return false
+  }
+}
+
+const MAX_HTML_BYTES = 512 * 1024
+
+async function readLimitedText(response: Response, limit: number): Promise<string> {
+  const reader = response.body?.getReader()
+  if (reader === undefined) return ''
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > limit) throw new Error('页面超过大小限制')
+      chunks.push(value)
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks))
+}
+
+async function fetchSafeHtml(
+  sourceUrl: string,
+  fetchImpl: typeof fetch,
+): Promise<string | undefined> {
+  let current = sourceUrl
+  for (let hop = 0; hop < 3; hop += 1) {
+    if (!(await assertSafeRemoteUrl(current))) return undefined
+    const response = await fetchImpl(current, {
+      headers: { 'user-agent': 'AgenticCanvas/0.1 (product image extraction)' },
+      signal: AbortSignal.timeout(8_000),
+      redirect: 'manual',
+    })
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location')
+      if (location === null) return undefined
+      current = new URL(location, current).toString()
+      continue
+    }
+    if (!response.ok) return undefined
+    const contentType = response.headers.get('content-type') ?? ''
+    if (!contentType.includes('text/html')) return undefined
+    const length = Number(response.headers.get('content-length') ?? '0')
+    if (Number.isFinite(length) && length > MAX_HTML_BYTES) return undefined
+    return readLimitedText(response, MAX_HTML_BYTES)
+  }
+  return undefined
 }
 
 function extractImageUrl(html: string, baseUrl: string): string | undefined {
@@ -208,17 +309,10 @@ async function extractImages(
   const seen = new Set<string>()
   await Promise.all(
     sources.slice(0, 3).map(async (source) => {
-      if (!isSafeHttpUrl(source.url)) return
       try {
-        const response = await fetchImpl(source.url, {
-          headers: { 'user-agent': 'AgenticCanvas/0.1 (product image extraction)' },
-          signal: AbortSignal.timeout(8_000),
-          redirect: 'follow',
-        })
-        if (!response.ok) return
-        const contentType = response.headers.get('content-type') ?? ''
-        if (!contentType.includes('text/html')) return
-        const imageUrl = extractImageUrl(await response.text(), source.url)
+        const html = await fetchSafeHtml(source.url, fetchImpl)
+        if (html === undefined) return
+        const imageUrl = extractImageUrl(html, source.url)
         if (imageUrl === undefined || seen.has(imageUrl)) return
         seen.add(imageUrl)
         images.push({

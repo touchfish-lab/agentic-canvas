@@ -8,6 +8,7 @@ import type {
 } from '../../shared/element'
 import { computeConnectorEndpoints } from '../../shared/geometry'
 import type { ProductMindmapSpec, SceneLayout } from './types'
+import { createId } from '../../shared/id'
 
 const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
@@ -23,7 +24,7 @@ const PALETTE = [
 ] as const
 
 function id(prefix: string): string {
-  return `scene-${prefix}-${crypto.randomUUID()}`
+  return createId(`scene-${prefix}`)
 }
 
 function text(

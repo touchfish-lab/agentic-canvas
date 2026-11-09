@@ -25,7 +25,7 @@ export function readImageFile(file: File): Promise<AgentImage> {
       return
     }
     if (file.size > MAX_IMAGE_BYTES) {
-      reject(new Error('单张图片不能超过 2MB'))
+      reject(new Error('单张图片不能超过 1.5MB'))
       return
     }
     const reader = new FileReader()

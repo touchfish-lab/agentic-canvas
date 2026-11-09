@@ -15,6 +15,7 @@ import type {
 import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
 import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import { createHlc } from '../../shared/transaction'
+import { createId } from '../../shared/id'
 import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
@@ -141,6 +142,29 @@ function boxesOverlap(a: CanvasElement, b: CanvasElement): boolean {
   )
 }
 
+/** 场景子元素 ID 统一交给 tempIds 分配,避免 layout 内部 ID 与工具 ID 体系分裂。 */
+function allocateSceneIds(
+  elements: readonly CanvasElement[],
+  ctx: ToolExecutionContext,
+): { readonly elements: CanvasElement[]; readonly sceneId: string } {
+  const idMap = new Map<string, string>()
+  for (const element of elements) idMap.set(element.id, ctx.tempIds.allocateRealId())
+  const sceneId = ctx.tempIds.allocateRealId()
+  const remapped = elements.map((element) => {
+    const id = idMap.get(element.id) ?? ctx.tempIds.allocateRealId()
+    if (element.type === 'connector') {
+      return {
+        ...element,
+        id,
+        fromId: idMap.get(element.fromId) ?? element.fromId,
+        toId: idMap.get(element.toId) ?? element.toId,
+      }
+    }
+    return { ...element, id }
+  })
+  return { elements: remapped, sceneId }
+}
+
 function buildScene(
   call: ToolCall,
   spec: SceneSpec,
@@ -181,7 +205,7 @@ function transactionFor(
     element,
   }))
   return {
-    id: crypto.randomUUID(),
+    id: createId('txn'),
     origin: 'agent',
     actorId: ctx.actorId,
     episode: ctx.episode,
@@ -198,9 +222,9 @@ export const createSceneHandler: BuiltinToolHandler = {
     const scene = buildScene(call, parsed.spec, ctx.store.getDocument().elements)
     if ('ok' in scene) return scene
 
-    const sceneId = `scene-${crypto.randomUUID()}`
-    const children = attachSceneId(scene.elements, sceneId)
-    const sceneElement = buildSceneElement(parsed.spec, sceneId, children)
+    const allocated = allocateSceneIds(scene.elements, ctx)
+    const children = attachSceneId(allocated.elements, allocated.sceneId)
+    const sceneElement = buildSceneElement(parsed.spec, allocated.sceneId, children)
     const transaction = transactionFor([...children, sceneElement], ctx)
     ctx.store.apply(transaction)
 
@@ -222,9 +246,9 @@ export const createSceneHandler: BuiltinToolHandler = {
     const scene = buildScene(call, parsed.spec, ctx.store.getDocument().elements)
     if ('ok' in scene) return { kind: 'error', error: scene }
 
-    const sceneId = `scene-${crypto.randomUUID()}`
-    const children = attachSceneId(scene.elements, sceneId)
-    const sceneElement = buildSceneElement(parsed.spec, sceneId, children)
+    const allocated = allocateSceneIds(scene.elements, ctx)
+    const children = attachSceneId(allocated.elements, allocated.sceneId)
+    const sceneElement = buildSceneElement(parsed.spec, allocated.sceneId, children)
     return {
       kind: 'plan',
       plan: {

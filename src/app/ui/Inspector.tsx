@@ -94,17 +94,12 @@ export function Inspector({
             <div className="inspector-scenes">
               {scenes.map((scene) => (
                 <div key={scene.id} className="inspector-scene">
-                  <button
-                    type="button"
-                    className="inspector-scene-main"
-                    onClick={() => onSelect(scene.id)}
-                    title={scene.id}
-                  >
+                  <div className="inspector-scene-main" title={scene.id}>
                     <strong>{scene.type === 'scene' ? scene.title : scene.id}</strong>
                     <span>
                       {scene.type === 'scene' ? scene.template : 'scene'} · {scene.id.slice(0, 6)}
                     </span>
-                  </button>
+                  </div>
                   {onReflowScene !== undefined && (
                     <button
                       type="button"

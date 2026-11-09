@@ -91,11 +91,14 @@ export function checkStructureInvariants(elements: Readonly<Record<string, Canva
       )
     }
 
-    if (
-      (element as { sceneId?: unknown }).sceneId !== undefined &&
-      typeof (element as { sceneId?: unknown }).sceneId !== 'string'
-    ) {
+    const sceneId = (element as { sceneId?: unknown }).sceneId
+    if (sceneId !== undefined && typeof sceneId !== 'string') {
       throw new StoreInvariantError(`画布元素 "${id}" 数据无效: "sceneId" 若存在必须是字符串`)
+    }
+    if (typeof sceneId === 'string' && !elements[sceneId]) {
+      throw new StoreInvariantError(
+        `结构不变量破坏: 元素 "${id}" 的 sceneId "${sceneId}" 不存在 (场景悬挂引用)`,
+      )
     }
 
     // 审查整改 5.8: style 必须是对象。渲染层 (ElementView.tsx:34/:76/:168) 直接解引用

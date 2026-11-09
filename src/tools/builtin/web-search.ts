@@ -74,7 +74,17 @@ export async function searchWeb(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ queries }),
   })
-  const payload = (await response.json()) as unknown
+  const raw = await response.text()
+  let payload: unknown
+  try {
+    payload = JSON.parse(raw)
+  } catch {
+    throw new Error(
+      response.ok
+        ? '联网搜索返回格式错误'
+        : `联网搜索服务不可用(HTTP ${response.status});该端点只挂载在 Vite dev/preview`,
+    )
+  }
   if (!response.ok) {
     const message =
       typeof payload === 'object' && payload !== null && 'error' in payload
@@ -143,7 +153,8 @@ function formatSearch(result: WebSearchResponse): string {
   }
   if (result.truncated) parts.push('(Showing the first sources. Refine the query for more.)')
   parts.push('Cite the relevant URLs above as markdown links.')
-  return parts.join('\n\n')
+  const text = parts.join('\n\n')
+  return text.length > 12_000 ? `${text.slice(0, 12_000)}\n…[truncated]` : text
 }
 
 export const webSearchHandler: BuiltinToolHandler = {

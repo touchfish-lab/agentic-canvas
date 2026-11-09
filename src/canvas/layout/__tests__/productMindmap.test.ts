@@ -82,6 +82,65 @@ describe('product-mindmap 布局', () => {
     expect(validateSceneSpec({ ...spec, specs: [] }).ok).toBe(false)
   })
 
+  it('布局校验拒绝重复 ID、越界、悬挂/自连 connector、部分重叠', () => {
+    const base = layoutProductMindmap(spec)
+    const duplicate = {
+      ...base,
+      elements: [...base.elements, { ...base.elements[0]! }],
+    }
+    expect(validateSceneLayout(duplicate).ok).toBe(false)
+
+    const outside = {
+      ...base,
+      elements: [
+        ...base.elements,
+        {
+          id: 'outside',
+          type: 'text' as const,
+          position: { x: -10, y: 0 },
+          size: { width: 20, height: 20 },
+          text: '越界',
+          style: {},
+        },
+      ],
+    }
+    expect(validateSceneLayout(outside).ok).toBe(false)
+
+    const connector = base.elements.find((element) => element.type === 'connector')
+    expect(connector).toBeDefined()
+    if (connector?.type === 'connector') {
+      const dangling = {
+        ...base,
+        elements: base.elements.map((element) =>
+          element.id === connector.id ? { ...element, toId: 'missing' } : element,
+        ),
+      }
+      expect(validateSceneLayout(dangling).ok).toBe(false)
+      const self = {
+        ...base,
+        elements: base.elements.map((element) =>
+          element.id === connector.id ? { ...element, toId: connector.fromId } : element,
+        ),
+      }
+      expect(validateSceneLayout(self).ok).toBe(false)
+    }
+
+    const shapes = base.elements.filter((element) => element.type === 'shape')
+    const first = shapes[0]
+    const second = shapes[1]
+    if (first !== undefined && second !== undefined) {
+      const overlapped = {
+        ...base,
+        elements: base.elements.map((element) =>
+          element.id === second.id
+            ? { ...element, position: { x: first.position.x, y: first.position.y } }
+            : element,
+        ),
+      }
+      expect(validateSceneLayout(overlapped).ok).toBe(false)
+    }
+  })
+
   it('参数卡内容引用不合法的 schema 会被拒绝', () => {
     expect(validateSceneSpec({ ...spec, specs: [{ label: '', value: 'x' }] }).ok).toBe(false)
     expect(validateSceneSpec({ ...spec, branches: [{ label: 'x' }] }).ok).toBe(false)

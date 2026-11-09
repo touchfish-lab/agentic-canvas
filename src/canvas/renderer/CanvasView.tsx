@@ -20,7 +20,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { AnchorPosition, CanvasElement, Point, Size } from '../../shared/element'
-import { computeAnchorPoint, computeBoundingBox } from '../../shared/geometry'
+import { computeAnchorPoint, computeBoundingBox, resolveConnectorSide } from '../../shared/geometry'
 import type { CanvasStore } from '../../shared/store'
 import { CANVAS_BACKGROUND } from './theme'
 import { useCanvasSnapshot } from './useCanvasSnapshot'
@@ -129,7 +129,8 @@ export function CanvasView({
 
   const nodeAtPoint = (point: Point, ignoreId: string): CanvasElement | undefined => {
     const candidates = Object.values(snapshot.document.elements).filter(
-      (element) => element.type !== 'connector' && element.id !== ignoreId,
+      (element) =>
+        element.type !== 'connector' && element.type !== 'scene' && element.id !== ignoreId,
     )
     // 后绘制的节点覆盖前面的;倒序命中
     for (let index = candidates.length - 1; index >= 0; index -= 1) {
@@ -169,7 +170,13 @@ export function CanvasView({
   }
 
   const beginDrag = (event: ReactPointerEvent<SVGGElement>, element: CanvasElement) => {
-    if (element.type === 'connector' || (!onElementMove && !onElementResize)) return
+    if (
+      element.type === 'connector' ||
+      element.type === 'scene' ||
+      (!onElementMove && !onElementResize)
+    ) {
+      return
+    }
     event.stopPropagation()
     event.preventDefault()
     onElementSelect?.(element.id)
@@ -218,7 +225,7 @@ export function CanvasView({
       setConnect({
         ...connect,
         current: point,
-        ...(target === undefined ? {} : { targetId: target.id }),
+        targetId: target?.id,
       })
       return
     }
@@ -275,11 +282,22 @@ export function CanvasView({
       const point = toCanvasPoint(event, event.currentTarget)
       const target = nodeAtPoint(point, connect.fromId)
       if (target !== undefined) {
+        const source = snapshot.document.elements[connect.fromId]
+        const sourceCenter =
+          source === undefined
+            ? undefined
+            : {
+                x: source.position.x + source.size.width / 2,
+                y: source.position.y + source.size.height / 2,
+              }
         onConnect?.({
           fromId: connect.fromId,
           toId: target.id,
           fromAnchor: connect.fromAnchor,
-          toAnchor: oppositeSide(connect.fromAnchor),
+          toAnchor:
+            sourceCenter === undefined
+              ? oppositeSide(connect.fromAnchor)
+              : resolveConnectorSide(target, 'auto', sourceCenter),
         })
       }
       setConnect(null)
@@ -321,6 +339,29 @@ export function CanvasView({
     }
     setDrag(null)
   }
+
+  useEffect(() => {
+    if (connect === null) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setConnect(null)
+    }
+    const onWindowPointerUp = (event: PointerEvent) => {
+      // SVG 内的 pointerup 已有完整目标命中逻辑;这里只兜底 capture 失败/点在画布外
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-component="canvas-view"]') !== null
+      ) {
+        return
+      }
+      setConnect(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('pointerup', onWindowPointerUp)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerup', onWindowPointerUp)
+    }
+  }, [connect])
 
   useEffect(() => {
     if (onDeleteSelected === undefined) return
@@ -514,7 +555,8 @@ export function CanvasView({
         <g data-layer="selection">
           {[...selectedSet].map((id) => {
             const element = elementMap[id]
-            if (element === undefined || element.type === 'connector') return null
+            if (element === undefined || element.type === 'connector' || element.type === 'scene')
+              return null
             const { x, y } = element.position
             const { width: w, height: h } = element.size
             return (

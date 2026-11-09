@@ -10,6 +10,7 @@ import type {
 import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
 import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import { createHlc } from '../../shared/transaction'
+import { createId } from '../../shared/id'
 import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasElement, SceneElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
@@ -118,7 +119,7 @@ function transactionFor(
     },
   }
   return {
-    id: crypto.randomUUID(),
+    id: createId('txn'),
     origin: 'agent',
     actorId: ctx.actorId,
     episode: ctx.episode,

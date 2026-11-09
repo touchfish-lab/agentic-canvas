@@ -87,6 +87,32 @@ describe('buildCanvasContext', () => {
     expect(context.omitted).toBeGreaterThan(0)
   })
 
+  it('scene 元素在 elementIndex 中暴露持久化 spec', () => {
+    const store = createCanvasStore()
+    const scene = {
+      id: 'scene-ctx',
+      type: 'scene' as const,
+      template: 'timeline',
+      title: '时间线',
+      spec: { template: 'timeline', title: '时间线' },
+      position: { x: 0, y: 0 },
+      size: { width: 100, height: 100 },
+      style: {},
+    }
+    store.applyTransaction({
+      id: 'tx-scene',
+      origin: 'user',
+      actorId: 'user-local',
+      episode: 'ep-scene',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [{ kind: 'create', element: scene }],
+    })
+    const context = buildCanvasContext(store)
+    const indexed = context.elementIndex.find((element) => element.id === scene.id)
+    expect(indexed).toMatchObject({ type: 'scene', kind: 'timeline', text: '时间线' })
+    expect(indexed?.spec).toEqual(scene.spec)
+  })
+
   it('没有选中元素时以画布中心为参考,附近元素按距离排序', () => {
     const store = createCanvasStore()
     const a = buildTextElement({ x: 0, y: 0 }, 'A')

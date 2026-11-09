@@ -311,3 +311,82 @@ describe('connector 正交折线(画布连接)', () => {
     }
   })
 })
+
+describe('connector 近邻不穿越(评审 B1)', () => {
+  it('间距小于 CONNECTOR_GAP 时路径仍落在两 bbox 的走廊内', () => {
+    const a = {
+      id: 'a-near',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 182.4, y: 42.6 },
+      size: { width: 143.5, height: 117.8 },
+      text: '',
+      style: {},
+    }
+    const b = {
+      id: 'b-near',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 328.8, y: 20.1 },
+      size: { width: 177.7, height: 133.8 },
+      text: '',
+      style: {},
+    }
+    const points = computeConnectorPathPoints(a, b)
+    const inside = (point: { x: number; y: number }, box: typeof a) =>
+      point.x > box.position.x + 0.01 &&
+      point.x < box.position.x + box.size.width - 0.01 &&
+      point.y > box.position.y + 0.01 &&
+      point.y < box.position.y + box.size.height - 0.01
+    for (let index = 1; index < points.length; index += 1) {
+      const start = points[index - 1]!
+      const end = points[index]!
+      for (let step = 0; step <= 20; step += 1) {
+        const ratio = step / 20
+        const sample = {
+          x: start.x + (end.x - start.x) * ratio,
+          y: start.y + (end.y - start.y) * ratio,
+        }
+        expect(inside(sample, a)).toBe(false)
+        expect(inside(sample, b)).toBe(false)
+      }
+    }
+  })
+})
+
+describe('connector mixed 方向避让(评审 B1)', () => {
+  it('水平出口接垂直入口时不会横穿目标 bbox', () => {
+    const a = {
+      id: 'mixed-a',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 0, y: 100 },
+      size: { width: 100, height: 50 },
+      text: '',
+      style: {},
+    }
+    const b = {
+      id: 'mixed-b',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 300, y: 0 },
+      size: { width: 100, height: 200 },
+      text: '',
+      style: {},
+    }
+    const points = computeConnectorPathPoints(a, b)
+    for (let index = 1; index < points.length; index += 1) {
+      const start = points[index - 1]!
+      const end = points[index]!
+      for (let step = 0; step <= 20; step += 1) {
+        const ratio = step / 20
+        const point = {
+          x: start.x + (end.x - start.x) * ratio,
+          y: start.y + (end.y - start.y) * ratio,
+        }
+        const insideB = point.x > 300.01 && point.x < 399.99 && point.y > 0.01 && point.y < 199.99
+        expect(insideB).toBe(false)
+      }
+    }
+  })
+})

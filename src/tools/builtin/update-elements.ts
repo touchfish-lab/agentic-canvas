@@ -1,6 +1,7 @@
 /** 内置工具 update_elements:按真实元素 ID 修改已有元素,避免重复创建。 */
 
 import { createHlc } from '../../shared/transaction'
+import { createId } from '../../shared/id'
 import type { CanvasElement, ShapeKind } from '../../shared/element'
 import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import type {
@@ -15,6 +16,7 @@ import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
 import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
 import { isPlainObject } from './create-elements'
+import { validateSceneSpec } from '../../canvas/layout/validate'
 
 const SHAPE_KINDS: readonly ShapeKind[] = [
   'rectangle',
@@ -182,7 +184,14 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
       if (!isPlainObject(raw.spec)) {
         return invalid(call, { path: `${base}/spec`, message: 'spec 必须是对象' })
       }
-      patch.spec = raw.spec
+      const checked = validateSceneSpec(raw.spec)
+      if (!checked.ok) {
+        return invalid(call, {
+          path: `${base}/spec${checked.issue.path}`,
+          message: checked.issue.message,
+        })
+      }
+      patch.spec = checked.spec
     }
     if (raw.title !== undefined) {
       if (element.type !== 'scene') {
@@ -241,7 +250,7 @@ function success(
   drafts: readonly UpdateDraft[],
 ): ToolExecutionResult {
   const transaction: AttributedTransaction = {
-    id: crypto.randomUUID(),
+    id: createId('txn'),
     origin: 'agent',
     actorId: ctx.actorId,
     episode: ctx.episode,

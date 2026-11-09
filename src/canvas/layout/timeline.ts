@@ -3,12 +3,13 @@
 import type { CanvasElement, ShapeElement, TextElement } from '../../shared/element'
 import type { SceneLayout, TimelineSpec } from './types'
 import { estimateBlockHeight } from './measure'
+import { createId } from '../../shared/id'
 
 const WIDTH = 1200
 const HEIGHT = 800
 
 function id(prefix: string): string {
-  return `scene-${prefix}-${crypto.randomUUID()}`
+  return createId(`scene-${prefix}`)
 }
 
 function text(

@@ -18,6 +18,7 @@ import type {
   TextElement,
 } from '../../shared/element'
 import { computeConnectorEndpoints } from '../../shared/geometry'
+import { createId } from '../../shared/id'
 import {
   type AttributedTransaction,
   type HlcTimestamp,
@@ -51,7 +52,7 @@ export class LocalHlcClock {
 export const localUserHlcClock = new LocalHlcClock()
 
 function generateId(): string {
-  return crypto.randomUUID()
+  return createId('id')
 }
 
 /** 构造文本元素(默认字号与颜色由渲染层主题承担) */

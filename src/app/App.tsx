@@ -838,7 +838,22 @@ export function App() {
                         const from = elements[fromId]
                         const to = elements[toId]
                         if (from === undefined || to === undefined) return
-                        if (from.type === 'connector' || to.type === 'connector') return
+                        if (fromId === toId) return
+                        if (
+                          from.type === 'connector' ||
+                          from.type === 'scene' ||
+                          to.type === 'connector' ||
+                          to.type === 'scene'
+                        ) {
+                          return
+                        }
+                        const duplicate = Object.values(elements).some(
+                          (element) =>
+                            element.type === 'connector' &&
+                            element.fromId === fromId &&
+                            element.toId === toId,
+                        )
+                        if (duplicate) return
                         commitCreate([buildConnectorElement(from, to, fromAnchor, toAnchor)])
                       }}
                       onElementDoubleClick={(id) => {

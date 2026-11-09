@@ -174,6 +174,69 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     })
   })
 
+  it('连接目标按几何推断 toAnchor, 离开目标清除高亮', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(
+      createTx([shape('a', 'rectangle', 100, 100), shape('b', 'rectangle', 100, 300)]),
+    )
+    store.setSelection(['a'])
+    const onConnect = vi.fn()
+    const { container } = render(<CanvasView store={store} onConnect={onConnect} />)
+    const svg = container.querySelector('svg') as SVGSVGElement
+    const port = container.querySelector(
+      '[data-role="connection-port"][data-anchor="right"]',
+    ) as SVGCircleElement
+
+    fireEvent.pointerDown(port, { clientX: 240, clientY: 140, pointerId: 1 })
+    fireEvent.pointerMove(svg, { clientX: 170, clientY: 340, pointerId: 1 })
+    expect(container.querySelector('[data-role="connection-preview"] rect')).not.toBeNull()
+    fireEvent.pointerUp(svg, { clientX: 170, clientY: 340, pointerId: 1 })
+    expect(onConnect).toHaveBeenCalledWith(expect.objectContaining({ toAnchor: 'top' }))
+
+    fireEvent.pointerDown(port, { clientX: 240, clientY: 140, pointerId: 2 })
+    fireEvent.pointerMove(svg, { clientX: 170, clientY: 340, pointerId: 2 })
+    expect(container.querySelector('[data-role="connection-preview"] rect')).not.toBeNull()
+    fireEvent.pointerMove(svg, { clientX: 900, clientY: 700, pointerId: 2 })
+    expect(container.querySelector('[data-role="connection-preview"] rect')).toBeNull()
+    fireEvent.pointerUp(svg, { clientX: 900, clientY: 700, pointerId: 2 })
+    expect(onConnect).toHaveBeenCalledTimes(1)
+  })
+
+  it('拖到隐藏 scene 元素或按 Escape 不会创建连接', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(
+      createTx([
+        shape('a', 'rectangle', 100, 100),
+        {
+          id: 'scene-hidden',
+          type: 'scene',
+          template: 'timeline',
+          title: '隐藏场景',
+          spec: { template: 'timeline', title: '隐藏场景' },
+          position: { x: 400, y: 100 },
+          size: { width: 200, height: 120 },
+          style: {},
+        },
+      ]),
+    )
+    store.setSelection(['a'])
+    const onConnect = vi.fn()
+    const { container } = render(<CanvasView store={store} onConnect={onConnect} />)
+    const svg = container.querySelector('svg') as SVGSVGElement
+    const port = container.querySelector(
+      '[data-role="connection-port"][data-anchor="right"]',
+    ) as SVGCircleElement
+
+    fireEvent.pointerDown(port, { clientX: 240, clientY: 140, pointerId: 3 })
+    fireEvent.pointerUp(svg, { clientX: 450, clientY: 140, pointerId: 3 })
+    expect(onConnect).not.toHaveBeenCalled()
+
+    fireEvent.pointerDown(port, { clientX: 240, clientY: 140, pointerId: 4 })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.pointerUp(svg, { clientX: 450, clientY: 20, pointerId: 4 })
+    expect(onConnect).not.toHaveBeenCalled()
+  })
+
   it('连接拖到空白处不创建, 自连不创建', () => {
     const store = createCanvasStore()
     store.applyTransaction(

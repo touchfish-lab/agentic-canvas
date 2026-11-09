@@ -35,7 +35,12 @@ function setup(): {
       actorId: 'agent-scene',
       episode: 'ep-scene',
       store: port,
-      tempIds: createTempIdScope(() => 'ignored'),
+      tempIds: createTempIdScope(
+        (() => {
+          let n = 0
+          return () => `id-${++n}`
+        })(),
+      ),
     },
   }
 }
@@ -133,6 +138,70 @@ describe('reflow_scene', () => {
       .map((element) => (element as { text: string }).text)
     expect(texts).toContain('林李大战 · 新版')
     expect(texts).toContain('2018')
+  })
+
+  it('update_elements 写入非法 scene.spec 时拒绝且 store 不变', async () => {
+    const { registry, store, ctx } = setup()
+    const created = await registry.execute(call('create_scene', sceneInput), ctx)
+    expect(created.ok).toBe(true)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+    const before = store.getDocument()
+    const result = await registry.execute(
+      call(
+        'update_elements',
+        {
+          updates: [{ elementId: scene.id, spec: { template: 'timeline', title: '', events: [] } }],
+        },
+        'bad-scene-spec',
+      ),
+      ctx,
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe('invalid_params')
+    expect(store.getDocument()).toBe(before)
+  })
+
+  it('删除 scene 级联删除子元素, 悬挂 sceneId 被不变量拒绝', async () => {
+    const { registry, store, ctx } = setup()
+    const created = await registry.execute(call('create_scene', sceneInput), ctx)
+    expect(created.ok).toBe(true)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+    const children = Object.values(store.getDocument().elements).filter(
+      (element) => element.sceneId === scene.id,
+    )
+    expect(children.length).toBeGreaterThan(0)
+
+    store.applyTransaction({
+      id: 'delete-scene',
+      origin: 'user',
+      actorId: 'user-local',
+      episode: 'ep-delete-scene',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [{ kind: 'delete', elementId: scene.id }],
+    })
+    expect(store.getDocument().elements[scene.id]).toBeUndefined()
+    for (const child of children) {
+      expect(store.getDocument().elements[child.id]).toBeUndefined()
+    }
+
+    const orphan = {
+      ...children[0]!,
+      id: 'orphan-child',
+      sceneId: 'missing-scene',
+    }
+    expect(() =>
+      store.reset({
+        ...store.getDocument(),
+        elements: { [orphan.id]: orphan },
+      }),
+    ).toThrow(/场景悬挂引用/)
   })
 
   it('不存在的 sceneId 返回 invalid_params, store 不变', async () => {

@@ -25,6 +25,7 @@ import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
 import { createHlc } from '../../shared/transaction'
+import { createId } from '../../shared/id'
 import type { ShapeKind } from '../../shared/element'
 
 /** 元素种类(m1 spec: text | shape | connector)。 */
@@ -482,7 +483,7 @@ export const createElementsHandler: BuiltinToolHandler = {
 
     // 单条归因事务:整批元素一个撤销单元(spec),store 侧不变量为最终防线
     const transaction: AttributedTransaction = {
-      id: crypto.randomUUID(),
+      id: createId('txn'),
       origin: 'agent',
       actorId: ctx.actorId,
       episode: ctx.episode,

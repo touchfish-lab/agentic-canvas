@@ -3,6 +3,7 @@
  * 模板用于让新用户一眼看到画布能做什么,不依赖 Agent/真实模型。
  */
 
+import { createId } from '../shared/id'
 import type {
   CanvasElement,
   ConnectorElement,
@@ -32,7 +33,7 @@ const INK = '#1d232b'
 
 function textElement(x: number, y: number, width: number, text: string): TextElement {
   return {
-    id: `el-${crypto.randomUUID()}`,
+    id: `el-${createId('id')}`,
     type: 'text',
     position: { x, y },
     size: { width, height: 40 },
@@ -50,7 +51,7 @@ function shapeElement(
   shapeKind: ShapeKind = 'rectangle',
 ): ShapeElement {
   return {
-    id: `el-${crypto.randomUUID()}`,
+    id: `el-${createId('id')}`,
     type: 'shape',
     shapeKind,
     position: { x, y },
@@ -67,7 +68,7 @@ function shapeElement(
 
 function connectorElement(fromId: string, toId: string): ConnectorElement {
   return {
-    id: `el-${crypto.randomUUID()}`,
+    id: `el-${createId('id')}`,
     type: 'connector',
     fromId,
     toId,

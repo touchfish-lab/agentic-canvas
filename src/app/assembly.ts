@@ -12,6 +12,7 @@
 
 import { CanvasStoreError } from '../canvas/errors'
 import { createContextSnapshot } from '../agent/context/snapshot'
+import { createId } from '../shared/id'
 import type { AgentPanelDeps } from '../agent/panel'
 import { createMockRuntimeProvider } from '../agent/runtime'
 import { createBuiltinToolRegistry } from '../tools/builtin'
@@ -177,7 +178,7 @@ export function createAppAssembly(
     if (existing !== undefined) {
       return existing
     }
-    const scope = createTempIdScope(() => crypto.randomUUID())
+    const scope = createTempIdScope(() => createId('el'))
     tempIdScopes.set(episode, scope)
     if (tempIdScopes.size > MAX_TEMP_ID_SCOPES) {
       const oldestEpisode = tempIdScopes.keys().next().value

@@ -45,7 +45,7 @@ function toContextElement(element: CanvasElement): ContextElement {
     type: element.type,
     ...(element.type === 'shape' ? { kind: element.shapeKind } : {}),
     ...(element.type === 'image' ? { kind: 'image' } : {}),
-    ...(element.type === 'scene' ? { kind: element.template } : {}),
+    ...(element.type === 'scene' ? { kind: element.template, spec: element.spec } : {}),
     ...(element.type === 'connector' ? { from: element.fromId, to: element.toId } : {}),
     text:
       element.type === 'text' || element.type === 'shape'
