@@ -137,7 +137,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     }
     // 不能在 effect 同步 setState;首帧后再尝试接管
     const initialTimer = window.setTimeout(refreshLock, 0)
-    const timer = window.setInterval(refreshLock, 2_000)
+    const timer = window.setInterval(refreshLock, 1_000)
     return () => {
       window.clearTimeout(initialTimer)
       window.clearInterval(timer)

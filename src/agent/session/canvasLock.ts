@@ -8,7 +8,7 @@
 import { createId } from '../../shared/id'
 
 export const CANVAS_AGENT_LOCK_PREFIX = 'ac::canvas::agent-lock::v1::'
-export const CANVAS_AGENT_LOCK_TTL_MS = 20_000
+export const CANVAS_AGENT_LOCK_TTL_MS = 8_000
 
 interface LockPayload {
   readonly owner: string
