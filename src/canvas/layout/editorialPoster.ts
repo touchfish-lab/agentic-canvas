@@ -277,9 +277,11 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     )
   })
 
-  if (spec.footer !== undefined) {
+  const footer =
+    spec.footer ?? (spec.image === undefined ? '暂无授权现场图 · 可上传官方图后重排' : undefined)
+  if (footer !== undefined) {
     elements.push(
-      text(64, 730, 1072, 20, spec.footer, {
+      text(64, 730, 1072, 20, footer, {
         fontSize: 11,
         color: muted,
         textAlign: 'left',

@@ -82,9 +82,6 @@ function plan(
       '产品海报需要真实产品图;请改用 editorial-poster 或先补充图片',
     )
   }
-  if (parsed.spec.template === 'editorial-poster' && parsed.spec.image === undefined) {
-    return invalid(call, '/spec/image', '照片海报需要真实主图;请先补充 image.url')
-  }
   const layout = layoutScene(parsed.spec)
   const children = attachSceneId(layout.elements, scene.id)
   const sceneElement = buildSceneElement(parsed.spec, scene.id, children)

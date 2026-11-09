@@ -26,7 +26,9 @@ template=timeline(events/highlights/badge)；结构说明用 product-mindmap。
 highlights/stats/footer),必须优先使用 web_search.images 的真实照片做全幅主图,不能画“等待图片”占位卡。
 搜索不是只查事实:除赛事/产品本身外,同时查“官方赛后返图/合照/现场图/场馆背景/夺冠庆祝”和
 “视觉参考/海报风格/色彩氛围”等 query;最多 4 个 query 可组合事实+照片+环境+风格。
-先用 web_search 获取 images,只有确认匹配主题后才传 image.url;没有图片时不要硬生成照片海报。
+先用 web_search 获取 images,只有确认匹配主题后才传 image.url。没有可验证照片时不要编造/盗用,
+但仍然生成 editorial-poster 的纯排版草稿:不传 image,footer 标注“暂无授权现场图”,并告诉用户
+上传官方现场图后可以 reflow 成照片版;不要因为缺图直接放弃出图。
 title 只写短标题(如“打破宿命/破咒者”),比分/赛事名放 badge/kicker/subtitle,不要把长句全塞进 title。
 海报先调用 research_brief 生成 brief 与四类搜索 query,再 web_search;最后把 artDirection(配色/字体/图片处理)
 一起传给 create_scene。电竞赛事/队伍海报优先 research_brief(style=bold,sports 粗黑字体);电影/史诗感用

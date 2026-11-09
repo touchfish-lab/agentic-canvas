@@ -17,3 +17,7 @@
 
 - **WHEN** 海报照片来自新闻站,浏览器直接请求被拒
 - **THEN** 画布通过 /api/image 同源代理加载并显示照片
+
+#### Scenario: 没有可验证照片
+- **WHEN** web_search 没有返回匹配现场图
+- **THEN** create_scene 仍生成无图排版草稿，footer 标注“暂无授权现场图”，不伪造照片

@@ -190,8 +190,8 @@ describe('create_scene × 真实 CanvasStore', () => {
     ).toBe(true)
   })
 
-  it('editorial-poster 没有真实照片时拒绝, 不生成无图氛围卡', async () => {
-    const { registry, ctx } = setup()
+  it('editorial-poster 没有真实照片时仍生成排版草稿并标注无图', async () => {
+    const { registry, store, ctx } = setup()
     const result = await registry.execute(
       call({
         template: 'editorial-poster',
@@ -201,11 +201,21 @@ describe('create_scene × 真实 CanvasStore', () => {
       }),
       ctx,
     )
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.path).toBe('/image')
-      expect(result.message).toContain('web_search')
-    }
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
+    const elements = Object.values(store.getDocument().elements)
+    expect(elements.some((element) => element.type === 'image')).toBe(false)
+    expect(
+      elements.some(
+        (element) =>
+          element.type === 'text' && (element as { text: string }).text.includes('暂无授权现场图'),
+      ),
+    ).toBe(true)
+    expect(
+      elements.some(
+        (element) => element.type === 'text' && (element as { text: string }).text.includes('等待'),
+      ),
+    ).toBe(false)
   })
 
   it('comparison-table 不需要 root/branches/specs, 一条事务写入表格', async () => {

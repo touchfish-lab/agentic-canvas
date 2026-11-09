@@ -221,13 +221,6 @@ function buildScene(
       '产品海报需要真实产品图;请先 web_search 取图,或新闻/赛事/人物海报改用 editorial-poster',
     )
   }
-  if (spec.template === 'editorial-poster' && spec.image === undefined) {
-    return invalid(
-      call,
-      '/image',
-      '照片海报需要真实主图;请先 web_search 搜索官方返图/现场照片,把 images[].url 传入 image.url',
-    )
-  }
   const layout = layoutScene(spec)
   const validation = validateSceneLayout(layout)
   if (!validation.ok) {
