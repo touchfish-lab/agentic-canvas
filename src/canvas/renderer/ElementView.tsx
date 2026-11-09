@@ -58,6 +58,12 @@ function ElementLabel({
   align = 'center',
   fontWeight,
   fontFamily,
+  fontStyle,
+  letterSpacing,
+  textTransform,
+  textStroke,
+  textStrokeWidth,
+  textShadow,
   opacity,
 }: {
   readonly text: string
@@ -70,6 +76,12 @@ function ElementLabel({
   readonly align?: 'left' | 'center' | 'right'
   readonly fontWeight?: string | number
   readonly fontFamily?: string
+  readonly fontStyle?: 'normal' | 'italic'
+  readonly letterSpacing?: number
+  readonly textTransform?: 'none' | 'uppercase'
+  readonly textStroke?: string
+  readonly textStrokeWidth?: number
+  readonly textShadow?: 'auto' | 'none' | 'poster'
   readonly opacity?: number
 }) {
   return (
@@ -88,14 +100,24 @@ function ElementLabel({
           textAlign: align,
           fontSize: fitFontSize(text, width, height, fontSize),
           fontFamily: fontFamily ?? 'sans-serif',
+          fontStyle,
           fontWeight,
+          letterSpacing: letterSpacing === undefined ? undefined : `${letterSpacing}px`,
+          textTransform,
+          ...(textStroke === undefined
+            ? {}
+            : { WebkitTextStroke: `${textStrokeWidth ?? 0.5}px ${textStroke}` }),
           color,
           opacity,
-          // 浅色文字配深色投影;旧版统一用白色 glow 会在深色海报上糊成一片
+          // 海报标题用更硬的描边/深投影;普通文本仍按颜色自动选择阴影
           textShadow:
-            /^#(?:fff|ffffff)$/i.test(color) || /^rgba\(255,\s*255,\s*255/i.test(color)
-              ? '0 2px 14px rgba(0, 0, 0, 0.72)'
-              : '0 0 5px rgba(255, 255, 255, 0.95)',
+            textShadow === 'none'
+              ? 'none'
+              : textShadow === 'poster'
+                ? '0 3px 0 rgba(0, 0, 0, 0.28), 0 14px 32px rgba(0, 0, 0, 0.62)'
+                : /^#(?:fff|ffffff)$/i.test(color) || /^rgba\(255,\s*255,\s*255/i.test(color)
+                  ? '0 2px 14px rgba(0, 0, 0, 0.72)'
+                  : '0 0 5px rgba(255, 255, 255, 0.95)',
           lineHeight: 1.35,
           overflow: 'hidden',
           overflowWrap: 'break-word',
@@ -137,6 +159,12 @@ function TextElementView({ element }: { element: TextElement }) {
       align={style.textAlign ?? 'left'}
       fontWeight={style.fontWeight}
       fontFamily={style.fontFamily}
+      fontStyle={style.fontStyle}
+      letterSpacing={style.letterSpacing}
+      textTransform={style.textTransform}
+      textStroke={style.textStroke}
+      textStrokeWidth={style.textStrokeWidth}
+      textShadow={style.textShadow}
       opacity={style.opacity}
     />
   )

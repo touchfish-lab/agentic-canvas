@@ -220,7 +220,7 @@ Web search：
 
 ## 9. 视觉研究与 Art Direction
 
-`research_brief` 会先生成 `queries.facts / photos / environment / direction` 和 `artDirection`；`editorial-poster` 使用 artDirection 的 accent/background/text/muted/overlay/typography/imageTreatment 驱动布局与图片调色。
+`research_brief` 会先生成 `queries.facts / photos / environment / direction` 和 `artDirection`；`editorial-poster` 使用 artDirection 的 accent/background/text/muted/overlay/typography/imageTreatment 驱动布局与图片调色。typography 内置 display/sports/condensed/cinematic/serif/tech 六套展示字体模板（字体栈、字重、字距、描边、阴影）；当前不打包字体文件，依赖系统字体回退。
 
 海报类任务不能只查事实。推荐把搜索拆成四类 query：
 

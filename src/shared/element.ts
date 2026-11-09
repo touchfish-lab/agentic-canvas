@@ -40,6 +40,12 @@ export interface TextElementStyle extends BaseElementStyle {
   readonly fontSize?: number
   readonly fontFamily?: string
   readonly fontWeight?: string | number
+  readonly fontStyle?: 'normal' | 'italic'
+  readonly letterSpacing?: number
+  readonly textTransform?: 'none' | 'uppercase'
+  readonly textStroke?: string
+  readonly textStrokeWidth?: number
+  readonly textShadow?: 'auto' | 'none' | 'poster'
   readonly color?: string
   readonly textAlign?: 'left' | 'center' | 'right'
 }

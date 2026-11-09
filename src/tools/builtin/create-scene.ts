@@ -71,7 +71,10 @@ export const createSceneTool: ToolDefinition = {
           text: { type: 'string', description: '主文字色,hex/rgba' },
           muted: { type: 'string', description: '次要文字色,hex/rgba' },
           overlay: { type: 'string', description: '照片遮罩色,rgba' },
-          typography: { type: 'string', enum: ['display', 'serif', 'condensed'] },
+          typography: {
+            type: 'string',
+            enum: ['display', 'serif', 'condensed', 'sports', 'cinematic', 'tech'],
+          },
           imageTreatment: { type: 'string', enum: ['none', 'noir', 'sepia', 'cinematic'] },
         },
         additionalProperties: false,

@@ -75,7 +75,8 @@ export interface TimelineSpec {
   readonly note?: string
 }
 
-export type EditorialTypography = 'display' | 'serif' | 'condensed'
+export type EditorialTypography =
+  'display' | 'serif' | 'condensed' | 'sports' | 'cinematic' | 'tech'
 export type EditorialImageTreatment = 'none' | 'noir' | 'sepia' | 'cinematic'
 
 export interface EditorialArtDirection {

@@ -3,13 +3,11 @@
 import type { CanvasElement, ImageElement, ShapeElement, TextElement } from '../../shared/element'
 import type { EditorialPosterSpec, SceneLayout } from './types'
 import { estimateBlockHeight } from './measure'
+import { typePreset } from './typography'
 import { createId } from '../../shared/id'
 
 const WIDTH = 1200
 const HEIGHT = 800
-const DISPLAY_FONT = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
-const SERIF_FONT = '"Songti SC", "Noto Serif SC", Georgia, serif'
-const CONDENSED_FONT = '"Arial Narrow", "Roboto Condensed", sans-serif'
 
 function id(prefix: string): string {
   return createId(`scene-${prefix}`)
@@ -109,12 +107,7 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
   const textColor = art.text ?? '#ffffff'
   const muted = art.muted ?? '#94a3b8'
   const overlay = art.overlay ?? 'rgba(2, 8, 23, 0.44)'
-  const fontFamily =
-    art.typography === 'serif'
-      ? SERIF_FONT
-      : art.typography === 'condensed'
-        ? CONDENSED_FONT
-        : DISPLAY_FONT
+  const type = typePreset(art.typography)
 
   if (spec.image !== undefined) {
     elements.push(image(40, 40, WIDTH - 80, HEIGHT - 80, spec.image, art.imageTreatment))
@@ -189,9 +182,15 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
   elements.push(
     text(92, 84, 760, titleHeight, spec.title, {
       fontSize: 72,
-      fontWeight: 800,
+      fontWeight: type.fontWeight,
       color: textColor,
-      fontFamily,
+      fontFamily: type.fontFamily,
+      fontStyle: type.fontStyle,
+      letterSpacing: type.letterSpacing,
+      textTransform: type.textTransform,
+      ...(type.textStroke === undefined ? {} : { textStroke: type.textStroke }),
+      ...(type.textStrokeWidth === undefined ? {} : { textStrokeWidth: type.textStrokeWidth }),
+      textShadow: type.textShadow,
       textAlign: 'left',
     }),
   )
@@ -203,7 +202,7 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
       text(92, cursor, 720, height, spec.subtitle, {
         fontSize: 18,
         color: textColor,
-        fontFamily,
+        fontFamily: type.fontFamily,
         textAlign: 'left',
       }),
     )

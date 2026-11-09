@@ -479,12 +479,18 @@ function VisualDirectionFields({
             className={inputClass}
             value={art.typography ?? 'display'}
             onChange={(event) =>
-              patch({ typography: event.target.value as 'display' | 'serif' | 'condensed' })
+              patch({
+                typography: event.target.value as
+                  'display' | 'serif' | 'condensed' | 'sports' | 'cinematic' | 'tech',
+              })
             }
           >
             <option value="display">Display / 黑体</option>
+            <option value="sports">Sports / 粗黑窄体</option>
             <option value="condensed">Condensed / 窄体</option>
+            <option value="cinematic">Cinematic / 电影衬线</option>
             <option value="serif">Serif / 宋体</option>
+            <option value="tech">Tech / 电竞斜体</option>
           </select>
         </label>
         <label className="scene-editor-field">
