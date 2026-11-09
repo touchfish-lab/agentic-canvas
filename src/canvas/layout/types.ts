@@ -78,6 +78,8 @@ export interface TimelineSpec {
 export type EditorialTypography =
   'display' | 'serif' | 'condensed' | 'sports' | 'cinematic' | 'tech'
 export type EditorialImageTreatment = 'none' | 'noir' | 'sepia' | 'cinematic'
+export type EditorialComposition = 'left' | 'center' | 'right'
+export type EditorialTitleFill = 'solid' | 'gold' | 'silver'
 
 export interface EditorialArtDirection {
   readonly accent?: string
@@ -87,6 +89,8 @@ export interface EditorialArtDirection {
   readonly overlay?: string
   readonly typography?: EditorialTypography
   readonly imageTreatment?: EditorialImageTreatment
+  readonly composition?: EditorialComposition
+  readonly titleFill?: EditorialTitleFill
 }
 
 export interface EditorialPosterSpec {

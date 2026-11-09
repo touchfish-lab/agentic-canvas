@@ -23,7 +23,7 @@ const PRESETS: Record<EditorialTypography, TypePreset> = {
     textShadow: 'poster',
   },
   serif: {
-    fontFamily: '"Cinzel", "Songti SC", "Noto Serif SC", Georgia, serif',
+    fontFamily: '"Noto Serif SC", Cinzel, "Songti SC", Georgia, serif',
     fontWeight: 700,
     fontStyle: 'normal',
     letterSpacing: 1,
@@ -31,7 +31,7 @@ const PRESETS: Record<EditorialTypography, TypePreset> = {
     textShadow: 'poster',
   },
   cinematic: {
-    fontFamily: '"Cinzel", "Songti SC", "Noto Serif SC", Georgia, serif',
+    fontFamily: '"Noto Serif SC", Cinzel, "Songti SC", Georgia, serif',
     fontWeight: 800,
     fontStyle: 'normal',
     letterSpacing: 2,
@@ -39,7 +39,7 @@ const PRESETS: Record<EditorialTypography, TypePreset> = {
     textShadow: 'poster',
   },
   condensed: {
-    fontFamily: '"Oswald", "Bebas Neue", "DIN Condensed", "Noto Sans SC", sans-serif',
+    fontFamily: '"ZCOOL QingKe HuangYou", Oswald, "Bebas Neue", "Noto Sans SC", sans-serif',
     fontWeight: 900,
     fontStyle: 'normal',
     letterSpacing: -0.5,
@@ -49,7 +49,7 @@ const PRESETS: Record<EditorialTypography, TypePreset> = {
     textShadow: 'poster',
   },
   sports: {
-    fontFamily: '"Bebas Neue", "Oswald", "Noto Sans SC", "Arial Black", sans-serif',
+    fontFamily: '"Noto Sans SC", "Bebas Neue", Oswald, "ZCOOL QingKe HuangYou", sans-serif',
     fontWeight: 900,
     fontStyle: 'normal',
     letterSpacing: -2,
@@ -59,7 +59,7 @@ const PRESETS: Record<EditorialTypography, TypePreset> = {
     textShadow: 'poster',
   },
   tech: {
-    fontFamily: '"Oswald", "Bebas Neue", "Noto Sans SC", "Arial Narrow", sans-serif',
+    fontFamily: '"ZCOOL QingKe HuangYou", Oswald, "Bebas Neue", "Noto Sans SC", sans-serif',
     fontWeight: 800,
     fontStyle: 'italic',
     letterSpacing: 0,

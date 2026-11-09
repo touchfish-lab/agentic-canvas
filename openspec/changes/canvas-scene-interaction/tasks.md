@@ -39,8 +39,14 @@
 - [x] 6.2 editorial-poster artDirection 类型/校验/布局
 - [x] 6.3 SceneEditor 可视化调整配色/字体/图片调色
 
-## 7. 文档/验证
+## 7. 构图与标题质感
 
-- [x] 7.1 `docs/AGENT-ARCHITECTURE.md`
-- [x] 7.2 lint / typecheck / test / format / build
-- [x] 7.3 openspec validate
+- [x] 7.1 left/center/right 构图
+- [x] 7.2 solid/gold/silver 标题填充
+- [x] 7.3 中文字体 ZCOOL/Noto Serif SC 打包与六套 typography 校验
+
+## 8. 文档/验证
+
+- [x] 8.1 `docs/AGENT-ARCHITECTURE.md`
+- [x] 8.2 lint / typecheck / test / format / build
+- [x] 8.3 openspec validate

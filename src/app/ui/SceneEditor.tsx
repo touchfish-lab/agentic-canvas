@@ -494,6 +494,34 @@ function VisualDirectionFields({
           </select>
         </label>
         <label className="scene-editor-field">
+          <span>构图</span>
+          <select
+            className={inputClass}
+            value={art.composition ?? 'left'}
+            onChange={(event) =>
+              patch({ composition: event.target.value as 'left' | 'center' | 'right' })
+            }
+          >
+            <option value="left">左对齐</option>
+            <option value="center">居中</option>
+            <option value="right">右对齐</option>
+          </select>
+        </label>
+        <label className="scene-editor-field">
+          <span>标题质感</span>
+          <select
+            className={inputClass}
+            value={art.titleFill ?? 'solid'}
+            onChange={(event) =>
+              patch({ titleFill: event.target.value as 'solid' | 'gold' | 'silver' })
+            }
+          >
+            <option value="solid">纯色</option>
+            <option value="gold">金色渐变</option>
+            <option value="silver">银色渐变</option>
+          </select>
+        </label>
+        <label className="scene-editor-field">
           <span>照片调色</span>
           <select
             className={inputClass}

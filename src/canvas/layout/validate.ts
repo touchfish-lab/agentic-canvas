@@ -284,13 +284,16 @@ function validateEditorialPoster(raw: Record<string, unknown>): SceneSpecValidat
       typography !== undefined &&
       typography !== 'display' &&
       typography !== 'serif' &&
-      typography !== 'condensed'
+      typography !== 'condensed' &&
+      typography !== 'sports' &&
+      typography !== 'cinematic' &&
+      typography !== 'tech'
     ) {
       return {
         ok: false,
         issue: {
           path: '/artDirection/typography',
-          message: 'typography 必须是 display/serif/condensed',
+          message: 'typography 必须是 display/serif/condensed/sports/cinematic/tech',
         },
       }
     }
@@ -310,6 +313,33 @@ function validateEditorialPoster(raw: Record<string, unknown>): SceneSpecValidat
         },
       }
     }
+    const composition = rawArt.composition
+    if (
+      composition !== undefined &&
+      composition !== 'left' &&
+      composition !== 'center' &&
+      composition !== 'right'
+    ) {
+      return {
+        ok: false,
+        issue: {
+          path: '/artDirection/composition',
+          message: 'composition 必须是 left/center/right',
+        },
+      }
+    }
+    const titleFill = rawArt.titleFill
+    if (
+      titleFill !== undefined &&
+      titleFill !== 'solid' &&
+      titleFill !== 'gold' &&
+      titleFill !== 'silver'
+    ) {
+      return {
+        ok: false,
+        issue: { path: '/artDirection/titleFill', message: 'titleFill 必须是 solid/gold/silver' },
+      }
+    }
     artDirection = {
       ...(accent === undefined ? {} : { accent }),
       ...(background === undefined ? {} : { background }),
@@ -318,6 +348,8 @@ function validateEditorialPoster(raw: Record<string, unknown>): SceneSpecValidat
       ...(overlay === undefined ? {} : { overlay }),
       ...(typography === undefined ? {} : { typography }),
       ...(imageTreatment === undefined ? {} : { imageTreatment }),
+      ...(composition === undefined ? {} : { composition }),
+      ...(titleFill === undefined ? {} : { titleFill }),
     }
   }
 

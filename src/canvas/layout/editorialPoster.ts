@@ -108,6 +108,10 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
   const muted = art.muted ?? '#94a3b8'
   const overlay = art.overlay ?? 'rgba(2, 8, 23, 0.44)'
   const type = typePreset(art.typography)
+  const align = art.composition ?? 'left'
+  const contentX = align === 'right' ? 360 : 92
+  const contentW = align === 'center' ? 1016 : 760
+  const textFill = art.titleFill === 'solid' ? undefined : art.titleFill
 
   if (spec.image !== undefined) {
     elements.push(image(40, 40, WIDTH - 80, HEIGHT - 80, spec.image, art.imageTreatment))
@@ -157,88 +161,96 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     )
   }
 
-  // 左侧强调条
+  // 强调条:左对齐用竖条,居中用短横线
   elements.push(
-    shape(64, 88, 9, 64, {
-      fill: accent,
-      stroke: accent,
-      strokeWidth: 0,
-      borderRadius: 5,
-    }),
+    align === 'center'
+      ? shape(92, 88, 120, 4, {
+          fill: accent,
+          stroke: accent,
+          strokeWidth: 0,
+          borderRadius: 2,
+        })
+      : shape(align === 'right' ? 64 : 64, 88, 9, 64, {
+          fill: accent,
+          stroke: accent,
+          strokeWidth: 0,
+          borderRadius: 5,
+        }),
   )
 
   if (spec.kicker !== undefined) {
     elements.push(
-      text(92, 54, 760, 24, spec.kicker, {
+      text(contentX, 54, contentW, 24, spec.kicker, {
         fontSize: 13,
         fontWeight: 700,
         color: accent,
-        textAlign: 'left',
+        textAlign: align,
       }),
     )
   }
 
-  const titleHeight = blockHeight(spec.title, 760, 72, 100, 240)
+  const titleFont = align === 'center' ? 88 : 72
+  const titleY = align === 'center' ? 106 : 84
+  const titleHeight = blockHeight(spec.title, contentW, titleFont, 100, 260)
+  const titleStroke = textFill === undefined ? type.textStroke : 'rgba(255, 249, 220, 0.5)'
+  const titleStrokeWidth = textFill === undefined ? type.textStrokeWidth : 1
   elements.push(
-    text(92, 84, 760, titleHeight, spec.title, {
-      fontSize: 72,
+    text(contentX, titleY, contentW, titleHeight, spec.title, {
+      fontSize: titleFont,
       fontWeight: type.fontWeight,
       color: textColor,
       fontFamily: type.fontFamily,
       fontStyle: type.fontStyle,
       letterSpacing: type.letterSpacing,
       textTransform: type.textTransform,
-      ...(type.textStroke === undefined ? {} : { textStroke: type.textStroke }),
-      ...(type.textStrokeWidth === undefined ? {} : { textStrokeWidth: type.textStrokeWidth }),
+      ...(titleStroke === undefined ? {} : { textStroke: titleStroke }),
+      ...(titleStrokeWidth === undefined ? {} : { textStrokeWidth: titleStrokeWidth }),
       textShadow: type.textShadow,
-      textAlign: 'left',
+      ...(textFill === undefined ? {} : { textFill }),
+      textAlign: align,
     }),
   )
-  let cursor = 84 + titleHeight + 4
+  let cursor = titleY + titleHeight + 4
 
   if (spec.subtitle !== undefined) {
-    const height = blockHeight(spec.subtitle, 720, 18, 28, 52)
+    const height = blockHeight(spec.subtitle, contentW, 18, 28, 52)
     elements.push(
-      text(92, cursor, 720, height, spec.subtitle, {
+      text(contentX, cursor, contentW, height, spec.subtitle, {
         fontSize: 18,
         color: textColor,
         fontFamily: type.fontFamily,
-        textAlign: 'left',
+        textAlign: align,
       }),
     )
     cursor += height + 8
   }
 
   if (spec.badge !== undefined) {
+    const badgeWidth = Math.min(320, Math.max(120, spec.badge.length * 20 + 40))
+    const badgeX =
+      align === 'center' ? 92 + (1016 - badgeWidth) / 2 : align === 'right' ? 1120 - badgeWidth : 92
     elements.push(
-      labeledShape(
-        92,
-        cursor,
-        Math.min(320, Math.max(120, spec.badge.length * 20 + 40)),
-        40,
-        spec.badge,
-        {
-          fill: 'rgba(13, 148, 136, 0.78)',
-          stroke: '#5eead4',
-          strokeWidth: 1.4,
-          borderRadius: 20,
-          fontSize: 15,
-          fontWeight: 700,
-          color: textColor,
-          textAlign: 'center',
-        },
-      ),
+      labeledShape(badgeX, cursor, badgeWidth, 40, spec.badge, {
+        fill: 'rgba(13, 148, 136, 0.78)',
+        stroke: '#5eead4',
+        strokeWidth: 1.4,
+        borderRadius: 20,
+        fontSize: 15,
+        fontWeight: 700,
+        color: textColor,
+        textAlign: 'center',
+      }),
     )
-    cursor += 50
+    cursor += 44
   }
 
   if (spec.intro !== undefined) {
-    const height = blockHeight(spec.intro, 650, 14, 42, 84)
+    const height = blockHeight(spec.intro, contentW, 14, 42, 84)
     elements.push(
-      text(92, cursor, 650, height, spec.intro, {
+      text(contentX, cursor, contentW, height, spec.intro, {
         fontSize: 14,
         color: textColor,
-        textAlign: 'left',
+        textAlign: align,
       }),
     )
     cursor += height + 8
@@ -257,20 +269,30 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
   })
 
   // 右下数据区:不使用参数卡,保持杂志海报的留白
+  if ((spec.stats ?? []).length > 0) {
+    elements.push(
+      shape(760, 540, 358, 1, {
+        fill: accent,
+        stroke: accent,
+        strokeWidth: 0,
+        borderRadius: 0,
+      }),
+    )
+  }
   ;(spec.stats ?? []).forEach((item, index) => {
     const column = index % 2
     const row = Math.floor(index / 2)
     const x = 760 + column * 196
     const y = 548 + row * 74
     elements.push(
-      text(x, y, 184, 34, item.value, {
-        fontSize: 26,
+      text(x, y, 184, 40, item.value, {
+        fontSize: 30,
         fontWeight: 800,
         color: textColor,
         textAlign: 'left',
       }),
-      text(x, y + 36, 184, 20, item.label, {
-        fontSize: 11,
+      text(x, y + 42, 184, 20, item.label, {
+        fontSize: 12,
         color: muted,
         textAlign: 'left',
       }),

@@ -87,6 +87,22 @@ describe('editorial-poster 布局', () => {
     expect(validateSceneLayout(layout)).toEqual({ ok: true })
   })
 
+  it('center/right 构图与标题质感可切换且布局合法', () => {
+    for (const composition of ['center', 'right'] as const) {
+      const layout = layoutEditorialPoster({
+        ...spec,
+        artDirection: { composition, titleFill: 'silver', typography: 'sports' },
+      })
+      expect(validateSceneLayout(layout)).toEqual({ ok: true })
+      const title = layout.elements.find(
+        (element) => element.type === 'text' && (element as { text: string }).text === '打破宿命',
+      ) as { style?: { textAlign?: string; textFill?: string; fontSize?: number } } | undefined
+      expect(title?.style?.textAlign).toBe(composition)
+      expect(title?.style?.textFill).toBe('silver')
+      if (composition === 'center') expect(title?.style?.fontSize).toBe(88)
+    }
+  })
+
   it('没有照片时使用深色氛围底, 不画等待占位', () => {
     const noImage = { ...spec }
     delete (noImage as { image?: unknown }).image
@@ -102,6 +118,16 @@ describe('editorial-poster 布局', () => {
 
   it('schema 校验 editorial-poster 和图片 URL', () => {
     expect(validateSceneSpec(spec).ok).toBe(true)
+    for (const typography of [
+      'display',
+      'serif',
+      'condensed',
+      'sports',
+      'cinematic',
+      'tech',
+    ] as const) {
+      expect(validateSceneSpec({ ...spec, artDirection: { typography } }).ok).toBe(true)
+    }
     expect(validateSceneSpec({ ...spec, title: '' }).ok).toBe(false)
     expect(validateSceneSpec({ ...spec, image: { url: 'javascript:alert(1)' } }).ok).toBe(false)
   })

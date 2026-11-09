@@ -46,6 +46,7 @@ export interface TextElementStyle extends BaseElementStyle {
   readonly textStroke?: string
   readonly textStrokeWidth?: number
   readonly textShadow?: 'auto' | 'none' | 'poster'
+  readonly textFill?: 'solid' | 'gold' | 'silver'
   readonly color?: string
   readonly textAlign?: 'left' | 'center' | 'right'
 }

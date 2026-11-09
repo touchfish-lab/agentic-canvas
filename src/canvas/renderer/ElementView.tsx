@@ -64,6 +64,7 @@ function ElementLabel({
   textStroke,
   textStrokeWidth,
   textShadow,
+  textFill,
   opacity,
 }: {
   readonly text: string
@@ -82,6 +83,7 @@ function ElementLabel({
   readonly textStroke?: string
   readonly textStrokeWidth?: number
   readonly textShadow?: 'auto' | 'none' | 'poster'
+  readonly textFill?: 'solid' | 'gold' | 'silver'
   readonly opacity?: number
 }) {
   return (
@@ -109,6 +111,19 @@ function ElementLabel({
             : { WebkitTextStroke: `${textStrokeWidth ?? 0.5}px ${textStroke}` }),
           color,
           opacity,
+          ...(textFill === 'gold'
+            ? {
+                backgroundImage: 'linear-gradient(180deg, #fffbe6 0%, #ffd166 48%, #d49212 100%)',
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+              }
+            : textFill === 'silver'
+              ? {
+                  backgroundImage: 'linear-gradient(180deg, #ffffff 0%, #d7dde7 52%, #7b8797 100%)',
+                  WebkitBackgroundClip: 'text',
+                  WebkitTextFillColor: 'transparent',
+                }
+              : {}),
           // 海报标题用更硬的描边/深投影;普通文本仍按颜色自动选择阴影
           textShadow:
             textShadow === 'none'
@@ -165,6 +180,7 @@ function TextElementView({ element }: { element: TextElement }) {
       textStroke={style.textStroke}
       textStrokeWidth={style.textStrokeWidth}
       textShadow={style.textShadow}
+      textFill={style.textFill}
       opacity={style.opacity}
     />
   )

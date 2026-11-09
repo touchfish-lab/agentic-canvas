@@ -76,6 +76,8 @@ export const createSceneTool: ToolDefinition = {
             enum: ['display', 'serif', 'condensed', 'sports', 'cinematic', 'tech'],
           },
           imageTreatment: { type: 'string', enum: ['none', 'noir', 'sepia', 'cinematic'] },
+          composition: { type: 'string', enum: ['left', 'center', 'right'] },
+          titleFill: { type: 'string', enum: ['solid', 'gold', 'silver'] },
         },
         additionalProperties: false,
       },
