@@ -48,3 +48,8 @@
 - [x] 7.6 `Sidebar` 设置按钮解除 `disabled`；`useAmbientPalette` 支持 `enabled` 开关
 - [x] 7.7 `AgentPanel` composer 的原生 `select` 改用 `ModeSelect`
 - [x] 7.8 浏览器实测：工作台深色、落地页浅色、三处下拉、设置抽屉、设置内切模型三处同步
+- [x] 7.9 设置抽屉补齐（B 侧 review 三条 BLOCKER）：
+  - 新增 `src/app/__tests__/settings-drawer.test.tsx` 四条用例：打开/遮罩关闭/Esc 关闭、无真实 provider 时降级提示与页脚短标签、环境光效持久化、清空二次确认
+  - 新增 `src/app/ambientPreference.ts`：环境光效偏好持久化（`ac::app::ambient::v1`，损坏值回落默认、存储不可用静默失败）
+  - `SettingsDrawer` 新增 `runtimeLabel` / `runtimeModel` 原始 props，页脚短标签不再二次拼接模型名
+  - 四处次级文字色（`.settings-label` / `.settings-note` / `.settings-empty` / `.settings-foot`）提到 `#8b93a3`，满足对比度 MUST
