@@ -226,7 +226,8 @@ Web search：
 - `recoverInterruptedTurns` 把 open turn 写成显式 `turn.status='interrupted'`；
 - `initialLastInput` 从最近一条 user 事件恢复，刷新后错误气泡仍可重试；
 - tool result output 最多 4000 字符进入后续 provider history，图片 URL/来源不丢。
-- 画布 composer 的外部指令进入队列，Agent busy 时不会丢弃。
+- 画布 composer 的外部指令进入队列，Agent busy 时不会丢弃；队列按 canvasId 持久化。
+- 同一画布使用 localStorage lease 做单标签页 Agent 写入锁；其他标签页显示只读，租约 TTL 20s、2s 心跳/接管检查。
 - 仍缺：DSH 的 step ID、turn/end 细粒度 reason、跨标签页互斥、tool pre/post waterfall。
 
 ## 10. 视觉研究与 Art Direction

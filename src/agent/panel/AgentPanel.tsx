@@ -105,8 +105,19 @@ export function AgentPanel({
   onModeChange,
 }: AgentPanelProps) {
   const isFeed = variant === 'feed'
-  const { entries, records, episodes, busy, send, retry, stop, canRetry, notice, diagnostics } =
-    useAgentHarness(deps, canvasId)
+  const {
+    entries,
+    records,
+    episodes,
+    busy,
+    send,
+    retry,
+    stop,
+    canRetry,
+    notice,
+    diagnostics,
+    locked,
+  } = useAgentHarness(deps, canvasId)
   const [input, setInput] = useState('')
   const [images, setImages] = useState<readonly AgentImage[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
@@ -179,16 +190,16 @@ export function AgentPanel({
   // 首页命令行提交后把 prompt 带入 dock:仅在挂载后自动执行一次
   const initialConsumed = useRef(false)
   useEffect(() => {
-    if (initialPrompt === undefined || initialConsumed.current) return
+    if (initialPrompt === undefined || initialConsumed.current || locked) return
     initialConsumed.current = true
     setThreadOpen(true)
     void send(initialPrompt, initialImages)
     onPromptConsumed?.()
-  }, [initialPrompt, initialImages, send, onPromptConsumed])
+  }, [initialPrompt, initialImages, locked, send, onPromptConsumed])
 
   // 编辑器底部 composer 的指令:面板已在 feed 中挂载,直接复用同一套对话状态
   useEffect(() => {
-    if (!externalPrompt || busy) return
+    if (!externalPrompt || busy || locked) return
     // 放到下一拍,避免在 effect 同步 setState 触发级联渲染
     const timer = window.setTimeout(() => {
       setThreadOpen(true)
@@ -196,7 +207,7 @@ export function AgentPanel({
       onExternalPromptConsumed?.()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [externalPrompt, busy, send, onExternalPromptConsumed])
+  }, [externalPrompt, busy, locked, send, onExternalPromptConsumed])
 
   const isEmpty = entries.length === 0 && records.length === 0
 
@@ -325,13 +336,13 @@ export function AgentPanel({
                 : `${modeLabel} · 实时模型`}
             </span>
           </div>
-          <span className="composer-badge">M1</span>
+          <span className="composer-badge">M2</span>
           {modeOptions !== undefined && modeOptions.length > 1 && (
             <select
               className="composer-mode"
               aria-label="Agent 模式"
               value={activeMode ?? modeOptions[0]?.value}
-              disabled={busy}
+              disabled={busy || locked}
               title={busy === true ? '本轮结束后可切换模式' : '切换 Mock / 真实 provider'}
               onChange={(event) => onModeChange?.(event.target.value)}
             >
@@ -418,7 +429,7 @@ export function AgentPanel({
               }
             }}
             placeholder="描述你想创建的画布内容，或粘贴图片…"
-            disabled={busy}
+            disabled={busy || locked}
           />
           <div className="composer-actions">
             <button
@@ -426,7 +437,7 @@ export function AgentPanel({
               className="composer-btn"
               aria-label="添加图片"
               title="添加图片"
-              disabled={busy || images.length >= MAX_IMAGES}
+              disabled={busy || locked || images.length >= MAX_IMAGES}
               onClick={() => fileInputRef.current?.click()}
             >
               <PaperclipIcon size={16} />
@@ -454,7 +465,7 @@ export function AgentPanel({
                 type="submit"
                 className="send-btn"
                 aria-label="发送"
-                disabled={input.trim() === '' && images.length === 0}
+                disabled={locked || (input.trim() === '' && images.length === 0)}
               >
                 <SendIcon size={15} />
               </button>
@@ -462,7 +473,9 @@ export function AgentPanel({
           </div>
         </div>
         <div className="composer-hint">
-          {notice === null ? (
+          {locked ? (
+            <span className="composer-notice">另一个标签页正在使用当前画布，当前页为只读</span>
+          ) : notice === null ? (
             <span>Enter 发送 · Shift + Enter 换行</span>
           ) : (
             <span className="composer-notice" role="status">

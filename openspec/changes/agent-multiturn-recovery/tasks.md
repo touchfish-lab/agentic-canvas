@@ -12,7 +12,13 @@
 - [x] 2.2 画布 composer 外部 prompt 队列 + 按 canvas 持久化
 - [x] 2.3 补单测：durable tool-call、orphan 收尾、retry restore
 
-## 3. 验证
+## 3. 跨标签页锁
 
-- [x] 3.1 lint / typecheck / test / format / build
-- [x] 3.2 openspec validate
+- [x] 3.1 localStorage lease + TTL + 心跳
+- [x] 3.2 等待页轮询接管 / 只读 UI / send/retry 守卫
+- [x] 3.3 锁单元测试
+
+## 4. 验证
+
+- [x] 4.1 lint / typecheck / test / format / build
+- [x] 4.2 openspec validate

@@ -13,3 +13,11 @@
 
 - **WHEN** Agent 正在执行时用户从画布 composer 连续提交两条指令
 - **THEN** 两条指令排队，当前轮结束后按顺序执行，不丢失
+
+### Requirement: 单画布 Agent 写入锁
+
+同一 canvas 必须（MUST）同一时刻只有一个标签页持有 Agent 写入租约;其他标签页必须（MUST）显示只读状态并拒绝 send/retry。租约必须（MUST）有 TTL 与心跳，标签页卸载时释放。
+
+#### Scenario: 双标签页
+- **WHEN** 标签页 A 正在使用画布，标签页 B 打开同一画布
+- **THEN** B 不执行工具或写 store，A 关闭后 B 可在租约检查时接管

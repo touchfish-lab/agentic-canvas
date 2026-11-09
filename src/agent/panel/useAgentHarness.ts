@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AgentHarness } from '../harness'
 import { AgentSession } from '../session/session'
+import { CanvasAgentLock } from '../session/canvasLock'
 import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
@@ -44,6 +45,8 @@ export interface UseAgentHarnessResult {
   /** 本轮被用户停止等需要提示一次的状态;下一次发送/重试时清除 */
   readonly notice: string | null
   readonly diagnostics: SessionDiagnostics
+  /** 另一个标签页持有当前画布的 Agent 写入锁 */
+  readonly locked: boolean
 }
 
 export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAgentHarnessResult {
@@ -52,6 +55,8 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     restored.recoverInterruptedTurns()
     return restored
   })
+  const [lock] = useState(() => new CanvasAgentLock(canvasId ?? 'default'))
+  const [locked, setLocked] = useState(() => !lock.tryAcquire())
   const [initialView] = useState(() => deriveSessionView(session.events()))
   const [diagnostics, setDiagnostics] = useState(() => deriveSessionDiagnostics(session.events()))
   useEffect(
@@ -115,6 +120,25 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
       }, 0)
     }
   }, [session])
+
+  useEffect(() => {
+    const refreshLock = () => {
+      if (lock.snapshot().owned) {
+        if (!lock.renew()) setLocked(true)
+        return
+      }
+      if (lock.tryAcquire()) setLocked(false)
+      else setLocked(true)
+    }
+    // 不能在 effect 同步 setState;首帧后再尝试接管
+    const initialTimer = window.setTimeout(refreshLock, 0)
+    const timer = window.setInterval(refreshLock, 2_000)
+    return () => {
+      window.clearTimeout(initialTimer)
+      window.clearInterval(timer)
+      lock.release()
+    }
+  }, [lock])
 
   const finalizeStream = useCallback(() => {
     const id = streamIdRef.current
@@ -283,17 +307,27 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     ): Promise<void> => {
       const harness = harnessRef.current
       if (harness === null || busyRef.current) return
+      if (!lock.snapshot().owned) {
+        setLocked(true)
+        setNotice('另一个标签页正在使用当前画布,本轮输入未发送')
+        return
+      }
       const text = raw.trim()
       if (text === '' && images.length === 0) return
       setNotice(null)
       await consume(harness.send(text, { images }))
     },
-    [consume],
+    [consume, lock],
   )
 
   const retry = useCallback(async (): Promise<void> => {
     const harness = harnessRef.current
     if (harness === null || busyRef.current) return
+    if (!lock.snapshot().owned) {
+      setLocked(true)
+      setNotice('另一个标签页正在使用当前画布,无法重试')
+      return
+    }
     const stream = harness.retry()
     if (stream === null) {
       setCanRetry(false)
@@ -301,11 +335,23 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     }
     setNotice(null)
     await consume(stream)
-  }, [consume])
+  }, [consume, lock])
 
   const stop = useCallback(() => {
     harnessRef.current?.stop()
   }, [])
 
-  return { entries, records, episodes, busy, send, retry, stop, canRetry, notice, diagnostics }
+  return {
+    entries,
+    records,
+    episodes,
+    busy,
+    send,
+    retry,
+    stop,
+    canRetry,
+    notice,
+    diagnostics,
+    locked,
+  }
 }
