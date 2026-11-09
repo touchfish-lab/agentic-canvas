@@ -47,7 +47,11 @@ export interface UseAgentHarnessResult {
 }
 
 export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAgentHarnessResult {
-  const [session] = useState(() => new AgentSession(canvasId ?? 'default'))
+  const [session] = useState(() => {
+    const restored = new AgentSession(canvasId ?? 'default')
+    restored.recoverInterruptedTurns()
+    return restored
+  })
   const [initialView] = useState(() => deriveSessionView(session.events()))
   const [diagnostics, setDiagnostics] = useState(() => deriveSessionDiagnostics(session.events()))
   useEffect(

@@ -74,7 +74,7 @@ export type AgentSessionEvent =
     })
   | (BaseEvent & {
       readonly kind: 'turn'
-      readonly status: 'finished' | 'failed' | 'aborted'
+      readonly status: 'finished' | 'failed' | 'aborted' | 'interrupted'
     })
 
 /** append 时由 session 生成 id/at。 */
@@ -154,5 +154,5 @@ export type AgentSessionEventInput =
   | {
       readonly kind: 'turn'
       readonly turnId: string
-      readonly status: 'finished' | 'failed' | 'aborted'
+      readonly status: 'finished' | 'failed' | 'aborted' | 'interrupted'
     }

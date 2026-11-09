@@ -174,6 +174,55 @@ describe('AgentSession', () => {
     expect(history[2]).toMatchObject({ role: 'tool', toolCallId: 'c1' })
   })
 
+  it('recoverInterruptedTurns 把 open turn 持久化为 interrupted', () => {
+    const session = new AgentSession('canvas-interrupted', storage)
+    const recorder = new SessionRecorder(session)
+    recorder.onEvent({ kind: 'turn-started', turnId: 't1', input: '执行中刷新' })
+    recorder.onEvent({
+      kind: 'tool-started',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'create_elements', input: {} },
+    })
+    session.flush()
+
+    const restored = new AgentSession('canvas-interrupted', storage)
+    restored.recoverInterruptedTurns()
+    const turn = restored.events().find((event) => event.kind === 'turn')
+    expect(turn).toMatchObject({ kind: 'turn', turnId: 't1', status: 'interrupted' })
+    // 再次载入不应重复追加
+    const again = new AgentSession('canvas-interrupted', storage)
+    again.recoverInterruptedTurns()
+    expect(again.events().filter((event) => event.kind === 'turn')).toHaveLength(1)
+  })
+
+  it('tool output 进入下一轮 provider history, 不只保留 summary', () => {
+    const session = new AgentSession('canvas-output', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '搜图' })
+    session.append({
+      kind: 'tool-call',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'web_search', input: {} },
+    })
+    session.append({
+      kind: 'tool-result',
+      turnId: 't1',
+      call: { callId: 'c1', toolName: 'web_search', input: {} },
+      result: {
+        ok: true,
+        toolName: 'web_search',
+        callId: 'c1',
+        affectedIds: [],
+        summary: '找到 1 张图',
+        output: { images: [{ url: 'https://cdn.example.com/a.jpg' }] },
+      },
+    })
+    const history = buildSessionHistory(session.events())
+    const tool = history.find((message) => message.role === 'tool')
+    expect(tool?.content).toContain('cdn.example.com/a.jpg')
+  })
+
   it('只保留最近 20 份 context 全文, 避免 localStorage 被 system prompt 撑爆', () => {
     const session = new AgentSession('canvas-context-cap', storage)
     for (let index = 0; index < 25; index += 1) {

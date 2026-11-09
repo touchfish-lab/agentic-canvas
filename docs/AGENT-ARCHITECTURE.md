@@ -223,7 +223,9 @@ Web search：
 - AgentSession 是 append-only event log；user / assistant / tool-call / tool-result / turn / compaction 分事件保存。
 - 关键事件即时 flush：用户消息、assistant 完成、tool-call、tool-result、error、compaction、turn 结束；文本 delta 不逐块写。
 - 刷新发生在 tool-call 之后时，恢复视图把 running 记录标成 interrupted；provider history 用合成 tool result 补齐配对。
-- `initialLastInput` 从最近一条 user 事件恢复，刷新后错误气泡仍可重试。
+- `recoverInterruptedTurns` 把 open turn 写成显式 `turn.status='interrupted'`；
+- `initialLastInput` 从最近一条 user 事件恢复，刷新后错误气泡仍可重试；
+- tool result output 最多 4000 字符进入后续 provider history，图片 URL/来源不丢。
 - 画布 composer 的外部指令进入队列，Agent busy 时不会丢弃。
 - 仍缺：DSH 的 step ID、turn/end 细粒度 reason、跨标签页互斥、tool pre/post waterfall。
 

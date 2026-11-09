@@ -9,6 +9,12 @@ import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import { AgentPanel } from '../agent/panel'
 import { describeMode } from './modeLabel'
+import {
+  clearCanvasPromptQueue,
+  loadCanvasPromptQueue,
+  saveCanvasPromptQueue,
+  type CanvasPrompt,
+} from './canvasPromptQueue'
 import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo } from './useCanvasUndo'
@@ -241,13 +247,9 @@ export function App() {
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const [initialImages, setInitialImages] = useState<readonly AgentImage[]>([])
   const [conversationKey, setConversationKey] = useState(0)
-  const [canvasPrompts, setCanvasPrompts] = useState<
-    readonly {
-      readonly id: number
-      readonly text: string
-      readonly images?: readonly AgentImage[]
-    }[]
-  >([])
+  const [canvasPrompts, setCanvasPrompts] = useState<readonly CanvasPrompt[]>(() =>
+    loadCanvasPromptQueue(activeSession?.id ?? 'default'),
+  )
   const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
@@ -275,6 +277,11 @@ export function App() {
   useEffect(() => {
     saveCanvasSessions(sessionState)
   }, [sessionState])
+
+  // 画布 composer 队列随画布持久化;AgentPanel 只消费队首
+  useEffect(() => {
+    saveCanvasPromptQueue(activeSession?.id ?? 'default', canvasPrompts)
+  }, [activeSession?.id, canvasPrompts])
 
   // 从会话列表恢复时,把 store 对齐到当前画布快照
   const hydratedSessions = useRef(false)
@@ -404,6 +411,7 @@ export function App() {
     }, 0)
     const remaining = sessions.filter((session) => session.id !== closing.id)
     setConfirmCloseCanvasOpen(false)
+    clearCanvasPromptQueue(closing.id)
     setCanvasPrompts([])
     handleEditorCancel()
     setConversationKey((key) => key + 1)
@@ -421,6 +429,7 @@ export function App() {
     if (next === undefined) return
     activeIdRef.current = next.id
     setSessionState({ sessions: remaining, activeId: next.id })
+    setCanvasPrompts(loadCanvasPromptQueue(next.id))
     store.reset(next.document)
     setStarted(true)
     setView('canvas')
@@ -429,6 +438,8 @@ export function App() {
   const doNewCanvas = () => {
     const session = createCanvasSession(`未命名画布 ${sessions.length + 1}`)
     const currentDocument = store.getDocument()
+    saveCanvasPromptQueue(activeId, canvasPrompts)
+    clearCanvasPromptQueue(session.id)
     activeIdRef.current = session.id
     setSessionState((prev) => ({
       sessions: [
@@ -471,7 +482,8 @@ export function App() {
     const target = sessions.find((session) => session.id === id)
     if (!target) return
     setConversationKey((key) => key + 1)
-    setCanvasPrompts([])
+    saveCanvasPromptQueue(activeId, canvasPrompts)
+    setCanvasPrompts(loadCanvasPromptQueue(id))
     // 切换画布时内联编辑器必须收起:它挂在旧文档的元素上,提交会命中「未找到目标元素」
     handleEditorCancel()
     const currentDocument = store.getDocument()

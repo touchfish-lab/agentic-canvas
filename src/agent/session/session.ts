@@ -109,6 +109,37 @@ export class AgentSession {
     this.surfaceIds = surface
   }
 
+  /**
+   * 载入后把没有 turn 收尾的 open turn 写成 interrupted。
+   * 只在单标签页恢复语义下调用;多标签页互斥仍待补。
+   */
+  recoverInterruptedTurns(): void {
+    const closed = new Set(
+      this.items.filter((event) => event.kind === 'turn').map((event) => event.turnId),
+    )
+    const open = new Set<string>()
+    for (const event of this.items) {
+      if (event.kind === 'turn' || closed.has(event.turnId)) continue
+      if (
+        event.kind === 'user' ||
+        event.kind === 'assistant' ||
+        event.kind === 'tool-call' ||
+        event.kind === 'tool-result' ||
+        event.kind === 'error' ||
+        event.kind === 'episode' ||
+        event.kind === 'context' ||
+        event.kind === 'request'
+      ) {
+        open.add(event.turnId)
+      }
+    }
+    if (open.size === 0) return
+    for (const turnId of open) {
+      this.append({ kind: 'turn', turnId, status: 'interrupted' })
+    }
+    this.flush()
+  }
+
   /** 一轮结束后批量写一次,避免每个 delta 同步写 localStorage。 */
   flush(): void {
     if (!this.dirty) return

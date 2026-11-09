@@ -19,3 +19,9 @@
 ## DSH 对照
 
 DSH 的 `user/message` 独立事件、append-only session、turn/end reason 是本次对齐依据；step ID、tool pre/post hooks、output schema、跨标签页锁仍不在本次范围。
+
+## 后续补强
+
+- `recoverInterruptedTurns` 在载入时把 open turn 写成显式 `turn.status='interrupted'`；
+- prompt 队列按 canvasId 写入 localStorage，刷新后恢复；
+- `buildSessionHistory` 保留 tool result output（最多 4000 字符），避免下一轮丢图片 URL/来源。
