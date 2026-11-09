@@ -105,5 +105,13 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
     }
   }
 
+  // 刷新/崩溃可能留下没有 turn 收尾的 tool-call;恢复时统一标成中断,
+  // 否则 UI 会永远显示「执行中」,下一轮用户也无法判断状态。
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index]!
+    if (record.status !== 'running') continue
+    records[index] = closeRunningRecords([record], '上次会话在工具返回结果前中断,未产生结果')[0]!
+  }
+
   return { entries, records, episodes }
 }

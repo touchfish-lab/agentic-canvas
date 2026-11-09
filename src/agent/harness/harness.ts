@@ -91,6 +91,7 @@ export class AgentHarness {
     this.plugins = deps.plugins ?? []
     this.history = deps.history
     this.context = deps.context
+    this.lastInput = deps.initialLastInput ?? null
     this.stepPlanner = deps.stepPlanner ?? planStep
     const abortHost = this.runtime as unknown as {
       setAbortSignal?: (signal: AbortSignal | undefined) => void

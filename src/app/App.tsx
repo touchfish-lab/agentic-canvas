@@ -241,11 +241,13 @@ export function App() {
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const [initialImages, setInitialImages] = useState<readonly AgentImage[]>([])
   const [conversationKey, setConversationKey] = useState(0)
-  const [canvasPrompt, setCanvasPrompt] = useState<{
-    id: number
-    text: string
-    images?: readonly AgentImage[]
-  } | null>(null)
+  const [canvasPrompts, setCanvasPrompts] = useState<
+    readonly {
+      readonly id: number
+      readonly text: string
+      readonly images?: readonly AgentImage[]
+    }[]
+  >([])
   const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
@@ -402,7 +404,7 @@ export function App() {
     }, 0)
     const remaining = sessions.filter((session) => session.id !== closing.id)
     setConfirmCloseCanvasOpen(false)
-    setCanvasPrompt(null)
+    setCanvasPrompts([])
     handleEditorCancel()
     setConversationKey((key) => key + 1)
     if (remaining.length === 0) {
@@ -442,7 +444,7 @@ export function App() {
     store.reset(session.document)
     setConversationKey((key) => key + 1)
     setInitialPrompt(undefined)
-    setCanvasPrompt(null)
+    setCanvasPrompts([])
     handleEditorCancel()
     setConfirmNewCanvasOpen(false)
     setView('feed')
@@ -469,7 +471,7 @@ export function App() {
     const target = sessions.find((session) => session.id === id)
     if (!target) return
     setConversationKey((key) => key + 1)
-    setCanvasPrompt(null)
+    setCanvasPrompts([])
     // 切换画布时内联编辑器必须收起:它挂在旧文档的元素上,提交会命中「未找到目标元素」
     handleEditorCancel()
     const currentDocument = store.getDocument()
@@ -520,7 +522,10 @@ export function App() {
 
   /** 编辑器底部指令交给已挂载的 feed AgentPanel 消费,避免双会话 */
   const handleCanvasPrompt = (text: string, images: readonly AgentImage[] = []) => {
-    setCanvasPrompt({ id: Date.now(), text, ...(images.length === 0 ? {} : { images }) })
+    setCanvasPrompts((prev) => [
+      ...prev,
+      { id: Date.now(), text, ...(images.length === 0 ? {} : { images }) },
+    ])
     setView('feed')
   }
 
@@ -782,8 +787,8 @@ export function App() {
                   setInitialPrompt(undefined)
                   setInitialImages([])
                 }}
-                externalPrompt={canvasPrompt}
-                onExternalPromptConsumed={() => setCanvasPrompt(null)}
+                externalPrompt={canvasPrompts[0] ?? null}
+                onExternalPromptConsumed={() => setCanvasPrompts([])}
                 modeLabel={describeMode(runtimeLabel, runtimeModel)}
                 modeOptions={modeOptions}
                 activeMode={agentMode}

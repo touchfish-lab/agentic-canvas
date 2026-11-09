@@ -116,6 +116,26 @@ describe('AgentHarness', () => {
     expect(events.at(-1)?.kind).toBe('turn-finished')
   })
 
+  it('initialLastInput 让刷新后的 retry 仍然可用且不重复用户消息', async () => {
+    const runtime = createRuntime([{ kind: 'say', text: '重试成功' }])
+    const executeTool = vi.fn(async (toolCall: ToolCall) => success(toolCall))
+    const harness = new AgentHarness({
+      runtime,
+      executeTool,
+      initialLastInput: { text: '画一张海报' },
+    })
+    expect(harness.canRetry()).toBe(true)
+    const stream = harness.retry()
+    expect(stream).not.toBeNull()
+    const events = await collect(stream!)
+    expect(events[0]).toMatchObject({
+      kind: 'turn-started',
+      input: '画一张海报',
+      retry: true,
+    })
+    expect(events.at(-1)?.kind).toBe('turn-finished')
+  })
+
   it('构造时把 StepPlanner 注入支持它的 Runtime', () => {
     const setStepPlanner = vi.fn()
     const customPlanner = vi.fn()

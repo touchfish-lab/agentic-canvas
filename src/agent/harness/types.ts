@@ -71,6 +71,11 @@ export interface AgentHarnessDeps {
   readonly runtime: AgentRuntime
   /** 工具执行桥接:与现有 AgentPanelDeps 同形,由组装层注入。 */
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
+  /** 刷新/重挂载后恢复上一轮输入,让错误气泡的重试仍然可用。 */
+  readonly initialLastInput?: {
+    readonly text: string
+    readonly images?: readonly AgentImage[]
+  }
   /** 本轮开始前的 session 历史;真实 provider 用于多轮上下文。 */
   readonly history?: () => readonly AgentHistoryMessage[]
   /** 本轮画布上下文;真实 provider 作为 system 注入。 */

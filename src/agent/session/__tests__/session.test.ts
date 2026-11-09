@@ -72,6 +72,23 @@ describe('AgentSession', () => {
     expect(storage.getItem(agentSessionStorageKey('canvas-legacy'))).not.toBeNull()
   })
 
+  it('工具调用在 turn 结束前就落盘, 刷新后可作为中断记录恢复', () => {
+    const session = new AgentSession('canvas-durable', storage)
+    const recorder = new SessionRecorder(session)
+    recorder.onEvent({ kind: 'turn-started', turnId: 't1', input: '查图' })
+    recorder.onEvent({
+      kind: 'tool-started',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'web_search', input: { queries: ['x'] } },
+    })
+    // 不发送 turn-finished, 模拟刷新/崩溃
+
+    const restored = new AgentSession('canvas-durable', storage)
+    expect(restored.events().map((event) => event.kind)).toEqual(['user', 'tool-call'])
+    expect(deriveSessionView(restored.events()).records[0]?.status).toBe('failure')
+  })
+
   it('损坏的 session 数据回退为空, 不崩溃', () => {
     storage.setItem(agentSessionStorageKey('broken'), '{bad')
     expect(new AgentSession('broken', storage).events()).toEqual([])

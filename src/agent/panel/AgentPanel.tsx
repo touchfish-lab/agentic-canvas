@@ -188,7 +188,7 @@ export function AgentPanel({
 
   // 编辑器底部 composer 的指令:面板已在 feed 中挂载,直接复用同一套对话状态
   useEffect(() => {
-    if (!externalPrompt) return
+    if (!externalPrompt || busy) return
     // 放到下一拍,避免在 effect 同步 setState 触发级联渲染
     const timer = window.setTimeout(() => {
       setThreadOpen(true)
@@ -196,7 +196,7 @@ export function AgentPanel({
       onExternalPromptConsumed?.()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [externalPrompt, send, onExternalPromptConsumed])
+  }, [externalPrompt, busy, send, onExternalPromptConsumed])
 
   const isEmpty = entries.length === 0 && records.length === 0
 

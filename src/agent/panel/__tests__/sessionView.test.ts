@@ -45,6 +45,14 @@ describe('deriveSessionView', () => {
     expect(record.result.message).toContain('已取消')
   })
 
+  it('刷新后没有 turn 收尾的 tool-call 也会被标成中断', () => {
+    const view = deriveSessionView([toolCallEvent('call-1')])
+    const record = view.records[0]
+    expect(record?.status).toBe('failure')
+    if (record?.result === undefined || record.result.ok) throw new Error('expected failure result')
+    expect(record.result.message).toContain('上次会话')
+  })
+
   it('已经拿到结果的调用不被 turn 事件改写', () => {
     const result: AgentSessionEvent = {
       kind: 'tool-result',

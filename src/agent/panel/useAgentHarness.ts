@@ -76,9 +76,18 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
   const cleanupTimerRef = useRef<number | null>(null)
 
   if (harnessRef.current === null) {
+    const lastUser = [...session.events()].reverse().find((event) => event.kind === 'user')
     harnessRef.current = new AgentHarness({
       runtime: deps.runtime,
       executeTool: deps.executeTool,
+      ...(lastUser === undefined
+        ? {}
+        : {
+            initialLastInput: {
+              text: lastUser.text,
+              ...(lastUser.images === undefined ? {} : { images: lastUser.images }),
+            },
+          }),
       ...(deps.guardToolCall === undefined ? {} : { guardToolCall: deps.guardToolCall }),
       history: () => buildSessionHistory(session.surfaceEvents()),
       ...(deps.context === undefined ? {} : { context: deps.context }),

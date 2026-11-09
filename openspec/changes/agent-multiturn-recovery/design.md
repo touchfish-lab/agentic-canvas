@@ -1,0 +1,21 @@
+# 设计
+
+## Durable checkpoints
+
+`SessionRecorder` 在 user/turn 开始、assistant 完成、tool-call、tool-result、error、compaction、turn 结束时调用 `AgentSession.flush()`。文本 delta 不逐块写，避免 localStorage 抖动。
+
+## Interrupted turn
+
+`deriveSessionView` 在重建视图结束时，把仍为 `running` 的 tool-call 标成 failure（“上次会话在工具返回结果前中断”）。provider history 由 `pairToolResults` 补齐合成 tool result，避免下一轮 400 invalid pairing。
+
+## Retry restore
+
+`AgentHarnessDeps.initialLastInput` 由 `useAgentHarness` 从最近一条 user 事件恢复；`retry()` 重新发送并带 `retry: true`，SessionRecorder 不重复写 user。
+
+## Queue
+
+`App` 以数组保存画布 composer 的外部 prompt；`AgentPanel` 只在非 busy 时消费队首，避免 busy 时 send 被丢弃。
+
+## DSH 对照
+
+DSH 的 `user/message` 独立事件、append-only session、turn/end reason 是本次对齐依据；step ID、tool pre/post hooks、output schema、跨标签页锁仍不在本次范围。

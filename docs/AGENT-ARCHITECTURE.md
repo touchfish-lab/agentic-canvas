@@ -218,7 +218,16 @@ Web search：
 - 会话持久化，刷新恢复；
 - 当前用于识别，不自动转成画布 ImageElement。
 
-## 9. 视觉研究与 Art Direction
+## 9. 多轮会话与恢复（DSH 对齐）
+
+- AgentSession 是 append-only event log；user / assistant / tool-call / tool-result / turn / compaction 分事件保存。
+- 关键事件即时 flush：用户消息、assistant 完成、tool-call、tool-result、error、compaction、turn 结束；文本 delta 不逐块写。
+- 刷新发生在 tool-call 之后时，恢复视图把 running 记录标成 interrupted；provider history 用合成 tool result 补齐配对。
+- `initialLastInput` 从最近一条 user 事件恢复，刷新后错误气泡仍可重试。
+- 画布 composer 的外部指令进入队列，Agent busy 时不会丢弃。
+- 仍缺：DSH 的 step ID、turn/end 细粒度 reason、跨标签页互斥、tool pre/post waterfall。
+
+## 10. 视觉研究与 Art Direction
 
 `research_brief` 会先生成 `queries.facts / photos / environment / direction` 和 `artDirection`；`editorial-poster` 使用 artDirection 的 accent/background/text/muted/overlay/typography/imageTreatment 驱动布局与图片调色。typography 内置 display/sports/condensed/cinematic/serif/tech 六套展示字体模板（字体栈、字重、字距、描边、阴影）；当前不打包字体文件，依赖系统字体回退。
 
@@ -233,7 +242,7 @@ Web search：
 
 `editorial-poster` 要求真实主图；没有照片时 `create_scene`/`reflow_scene` 会拒绝，避免生成“无图氛围卡”。标题使用 72px、PingFang/Noto 字体栈、深色投影；标题较长时由布局动态给 2 行空间。
 
-## 10. 已知边界
+## 11. 已知边界
 
 - 旧画布没有 scene 元数据，无法自动转场景/重排；
 - `reflow_scene` 会删除旧子元素，用户手工连到子元素上的 connector 会级联清理；
