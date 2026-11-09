@@ -98,6 +98,32 @@ describe('arrange_elements', () => {
     expect(new Set(ys).size).toBe(1)
   })
 
+  it('元素尺寸超过可用区域时拒绝而不是溢出画布', async () => {
+    const { registry, store, ctx } = setup()
+    const huge = { ...shape('huge', 0, 0), size: { width: 1200, height: 800 } }
+    store.applyTransaction({
+      id: 'tx-huge',
+      origin: 'user',
+      actorId: 'user',
+      episode: 'ep-arrange',
+      hlc: { physical: Date.now(), counter: 2 },
+      operations: [
+        { kind: 'create', element: huge },
+        { kind: 'create', element: shape('other', 0, 0) },
+      ],
+    })
+    const result = await registry.execute(
+      {
+        callId: 'arrange-huge',
+        toolName: 'arrange_elements',
+        input: { elementIds: ['huge', 'other'], layout: 'row' },
+      },
+      ctx,
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.message).toContain('放不下')
+  })
+
   it('connector/scene 或缺失 ID 被拒绝', async () => {
     const { registry, ctx } = setup()
     const result = await registry.execute(

@@ -25,7 +25,11 @@ export interface AgentPanelDeps {
    */
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
   /** 工具执行前的策略门禁;只拒绝结构化请求回退成散元素,不改变普通工具语义。 */
-  readonly guardToolCall?: (call: ToolCall, input: string) => ToolGuardResult
+  readonly guardToolCall?: (
+    call: ToolCall,
+    input: string,
+    createdElementsBefore: number,
+  ) => ToolGuardResult
   /** 元素引用定位:ids 为被点击引用指向的元素 ID。 */
   readonly onHighlight: (ids: readonly string[]) => void
   /** 当前画布上下文(每次 turn 取一次);找不到时返回 undefined。 */

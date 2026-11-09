@@ -20,7 +20,8 @@ import type { SceneSpec } from '../../canvas/layout/types'
 export const reflowSceneTool: ToolDefinition = {
   name: 'reflow_scene',
   description:
-    '按场景元素里持久化的 SceneSpec 重新布局整个场景。用于换字体/换模板/内容更新后重新排版;' +
+    '按场景元素里持久化的 SceneSpec 重新布局整个场景,也可通过可选 spec 原子更新内容;' +
+    '用于改标题/事件/行列/分支后重新排版;' +
     '只接受已存在的 sceneId(上下文 elementIndex 中 type=scene 的元素),不会触碰不属于该场景的元素。',
   inputSchema: {
     type: 'object',

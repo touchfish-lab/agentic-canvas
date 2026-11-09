@@ -116,6 +116,12 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
   const cellHeight = Math.max(...targets.map((element) => element.size.height))
   const availableWidth = SAFE.right - SAFE.left
   const availableHeight = SAFE.bottom - SAFE.top
+  if (
+    cellWidth * columns + 4 * Math.max(0, columns - 1) > availableWidth ||
+    cellHeight * rowCount + 4 * Math.max(0, rowCount - 1) > availableHeight
+  ) {
+    return invalid(call, '元素尺寸过大,当前画布放不下;请先缩小元素或减少数量', '/elementIds')
+  }
   const effectiveGapX =
     columns === 1
       ? 0

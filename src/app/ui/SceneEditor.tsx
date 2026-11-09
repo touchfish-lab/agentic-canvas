@@ -158,6 +158,37 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
                 onChange={(intro) => update({ intro })}
               />
             ) : null}
+            {'root' in spec ? (
+              <TextField
+                label="根节点"
+                value={spec.root ?? ''}
+                onChange={(root) => update({ root })}
+              />
+            ) : null}
+            {'price' in spec ? (
+              <TextField
+                label="价格"
+                value={spec.price ?? ''}
+                onChange={(price) => update({ price })}
+              />
+            ) : null}
+            {'image' in spec ? (
+              <TextField
+                label="主图 URL"
+                value={spec.image?.url ?? ''}
+                onChange={(url) =>
+                  update({
+                    image:
+                      url.trim() === ''
+                        ? undefined
+                        : {
+                            ...(spec.image?.alt === undefined ? {} : { alt: spec.image.alt }),
+                            url,
+                          },
+                  })
+                }
+              />
+            ) : null}
             {'suitableFor' in spec ? (
               <TextField
                 label="适合人群"

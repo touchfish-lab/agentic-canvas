@@ -106,7 +106,7 @@ describe('AgentHarness', () => {
     const harness = new AgentHarness({ runtime, executeTool, guardToolCall })
 
     const events = await collect(harness.send('做一个时间线'))
-    expect(guardToolCall).toHaveBeenCalledWith(call, '做一个时间线')
+    expect(guardToolCall).toHaveBeenCalledWith(call, '做一个时间线', 0)
     expect(executeTool).not.toHaveBeenCalled()
     const finished = events.find((event) => event.kind === 'tool-finished')
     expect(finished).toMatchObject({

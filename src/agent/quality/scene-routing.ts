@@ -53,18 +53,22 @@ function elementCount(call: ToolCall): number {
  * 只在「用户本轮明确要求结构化场景」且「一次创建 >= 8 个元素」时拒绝;
  * 小范围补充仍允许走 create_elements。
  */
-export function guardSceneRouting(call: ToolCall, input: string): ToolGuardResult {
+export function guardSceneRouting(
+  call: ToolCall,
+  input: string,
+  createdBefore = 0,
+): ToolGuardResult {
   if (call.toolName !== 'create_elements') return { ok: true }
   const intent = sceneIntent(input)
   if (intent === undefined) return { ok: true }
   const count = elementCount(call)
-  if (count < STRUCTURED_ELEMENT_THRESHOLD) return { ok: true }
+  if (createdBefore + count < STRUCTURED_ELEMENT_THRESHOLD) return { ok: true }
   return {
     ok: false,
     code: 'invalid_params',
     message:
-      `检测到「${intent.label}」结构化请求,但 create_elements 一次要创建 ${count} 个散元素;` +
-      `已拦截以避免布局不可控。请改用 create_scene,template=${intent.template},` +
-      '只提供标题/事件/行列/图片等语义内容,不要手写坐标。',
+      `检测到「${intent.label}」结构化请求,但 create_elements 本轮累计要创建 ` +
+      `${createdBefore + count} 个散元素;已拦截以避免布局不可控。` +
+      `请改用 create_scene,template=${intent.template},只提供标题/事件/行列/图片等语义内容,不要手写坐标。`,
   }
 }

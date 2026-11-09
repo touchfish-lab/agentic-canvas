@@ -81,6 +81,8 @@ export class AgentHarness {
   private activeTurn: { id: string; controller: AbortController } | null = null
   private lastInput: { readonly text: string; readonly images?: readonly AgentImage[] } | null =
     null
+  /** 本轮 create_elements 已尝试创建的散元素数(含被门禁拒绝的调用)。 */
+  private createdElementsInTurn = 0
 
   constructor(deps: AgentHarnessDeps) {
     this.runtime = deps.runtime
@@ -113,7 +115,12 @@ export class AgentHarness {
   }
 
   private guardResult(call: ToolCall, input: string): ToolExecutionResult | null {
-    const guard = this.guardToolCall?.(call, input)
+    const rawElements = call.input.elements
+    const count =
+      call.toolName === 'create_elements' && Array.isArray(rawElements) ? rawElements.length : 0
+    const createdBefore = this.createdElementsInTurn
+    this.createdElementsInTurn += count
+    const guard = this.guardToolCall?.(call, input, createdBefore)
     if (guard === undefined || guard.ok) return null
     return {
       ok: false,
@@ -181,6 +188,7 @@ export class AgentHarness {
 
     const turnId = createTurnId()
     const controller = new AbortController()
+    this.createdElementsInTurn = 0
     this.activeTurn = { id: turnId, controller }
     this.lastInput = { text: input, ...(images.length === 0 ? {} : { images }) }
     this.abortable?.setAbortSignal(controller.signal)

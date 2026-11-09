@@ -76,7 +76,11 @@ export interface AgentHarnessDeps {
   /** 本轮画布上下文;真实 provider 作为 system 注入。 */
   readonly context?: () => ContextSnapshot | undefined
   /** 工具执行前的策略门禁;返回拒绝时不会调用 executeTool,模型会看到可重试错误。 */
-  readonly guardToolCall?: (call: ToolCall, input: string) => ToolGuardResult
+  readonly guardToolCall?: (
+    call: ToolCall,
+    input: string,
+    createdElementsBefore: number,
+  ) => ToolGuardResult
   /** 可替换的 step planner;默认使用内置 planStep。 */
   readonly stepPlanner?: StepPlanner
   /** M2 扩展点:telemetry、context、memory recorder 等以插件观察事件。 */
