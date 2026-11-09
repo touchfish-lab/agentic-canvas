@@ -2921,3 +2921,229 @@ summary:focus-visible {
   background: #fff0ee;
   border-color: #e7bcb8;
 }
+
+/* 场景内容编辑器 */
+.scene-editor-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(15 23 42 / 42%);
+  backdrop-filter: blur(3px);
+}
+
+.scene-editor {
+  display: flex;
+  width: min(820px, 100%);
+  max-height: min(760px, 92vh);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 24px 80px rgb(15 23 42 / 24%);
+}
+
+.scene-editor-header,
+.scene-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.scene-editor-footer {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+
+.scene-editor-header h2 {
+  margin: 2px 0 0;
+  color: var(--text);
+  font-size: 18px;
+}
+
+.scene-editor-kicker {
+  color: var(--dim);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.scene-editor-close {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.scene-editor-body {
+  overflow: auto;
+  padding: 18px 20px;
+}
+
+.scene-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.scene-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.scene-editor-field:has(textarea) {
+  grid-column: 1 / -1;
+}
+
+.scene-editor-input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.scene-editor-input:focus {
+  border-color: #94a3b8;
+  background: var(--surface);
+}
+
+.scene-editor-section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.scene-editor-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.scene-editor-section-head button,
+.scene-editor-list-row button,
+.scene-editor-event button {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.scene-editor-events {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.scene-editor-event {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.scene-editor-event-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.scene-editor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.scene-editor-list-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scene-editor-list-row .scene-editor-input {
+  flex: 1;
+}
+
+.scene-editor-table-wrap {
+  overflow-x: auto;
+}
+
+.scene-editor-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.scene-editor-table th,
+.scene-editor-table td {
+  min-width: 110px;
+  padding: 3px;
+  border: 1px solid var(--line);
+}
+
+.scene-editor-table th {
+  background: var(--surface-3);
+}
+
+.scene-editor-error {
+  margin-top: 14px;
+  padding: 9px 11px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 11.5px;
+}
+
+.scene-editor-hint {
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.scene-editor-footer button {
+  padding: 8px 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 11.5px;
+}
+
+.scene-editor-save {
+  border-color: #0f766e !important;
+  background: #0f766e;
+  color: #fff;
+}
+
+.scene-editor-save:disabled {
+  opacity: 0.55;
+}
+
+.inspector-scene-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}

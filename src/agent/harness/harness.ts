@@ -66,6 +66,7 @@ function abortedToolResult(call: ToolCall): ToolExecutionResult {
 export class AgentHarness {
   private readonly runtime: AgentHarnessDeps['runtime']
   private readonly executeTool: AgentHarnessDeps['executeTool']
+  private readonly guardToolCall: AgentHarnessDeps['guardToolCall']
   private readonly plugins: readonly HarnessPlugin[]
   private readonly history?: () => readonly AgentHistoryMessage[]
   private readonly context?: () => ContextSnapshot | undefined
@@ -84,6 +85,7 @@ export class AgentHarness {
   constructor(deps: AgentHarnessDeps) {
     this.runtime = deps.runtime
     this.executeTool = deps.executeTool
+    this.guardToolCall = deps.guardToolCall
     this.plugins = deps.plugins ?? []
     this.history = deps.history
     this.context = deps.context
@@ -108,6 +110,18 @@ export class AgentHarness {
       setStepPlanner?: (planner: StepPlanner) => void
     }
     plannerHost.setStepPlanner?.(this.stepPlanner)
+  }
+
+  private guardResult(call: ToolCall, input: string): ToolExecutionResult | null {
+    const guard = this.guardToolCall?.(call, input)
+    if (guard === undefined || guard.ok) return null
+    return {
+      ok: false,
+      toolName: call.toolName,
+      callId: call.callId,
+      code: guard.code,
+      message: guard.message,
+    }
   }
 
   private emit(event: HarnessEvent): HarnessEvent {
@@ -258,10 +272,15 @@ export class AgentHarness {
               yield this.emit({ kind: 'turn-aborted', turnId })
               return
             }
-            try {
-              result = await this.executeTool(event.call, event.episode)
-            } catch (error) {
-              result = normalizeToolFailure(event.call, error)
+            const guarded = this.guardResult(event.call, input)
+            if (guarded !== null) {
+              result = guarded
+            } else {
+              try {
+                result = await this.executeTool(event.call, event.episode)
+              } catch (error) {
+                result = normalizeToolFailure(event.call, error)
+              }
             }
 
             yield this.emit({ kind: 'tool-finished', turnId, call: event.call, result })
@@ -465,10 +484,15 @@ export class AgentHarness {
                 yield this.emit({ kind: 'turn-aborted', turnId })
                 return
               }
-              try {
-                result = await this.executeTool(event.call, event.episode)
-              } catch (error) {
-                result = normalizeToolFailure(event.call, error)
+              const guarded = this.guardResult(event.call, input)
+              if (guarded !== null) {
+                result = guarded
+              } else {
+                try {
+                  result = await this.executeTool(event.call, event.episode)
+                } catch (error) {
+                  result = normalizeToolFailure(event.call, error)
+                }
               }
               yield this.emit({ kind: 'tool-finished', turnId, call: event.call, result })
               const nextContext = this.context?.()

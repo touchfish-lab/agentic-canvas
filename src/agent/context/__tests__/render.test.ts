@@ -32,5 +32,7 @@ describe('renderCanvasContext', () => {
     expect(rendered).toContain('图片')
     expect(rendered).toContain('timeline')
     expect(rendered).toContain('reflow_scene')
+    expect(rendered).toContain('search_elements')
+    expect(rendered).toContain('arrange_elements')
   })
 })

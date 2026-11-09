@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest'
+import type { ToolCall } from '../../../shared/tool-protocol'
+import { STRUCTURED_ELEMENT_THRESHOLD, guardSceneRouting } from '../scene-routing'
+
+function call(elements: number, toolName = 'create_elements'): ToolCall {
+  return {
+    callId: 'call-1',
+    toolName,
+    input: { elements: Array.from({ length: elements }, (_, index) => ({ id: `e${index}` })) },
+  }
+}
+
+describe('guardSceneRouting', () => {
+  it('结构化时间线请求 + 批量散元素 -> 拒绝并指向 timeline', () => {
+    const result = guardSceneRouting(call(8), '做一个林李大战时间线')
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.message).toContain('create_scene')
+    expect(result.message).toContain('timeline')
+    expect(result.message).toContain('8 个散元素')
+  })
+
+  it('横评/海报/结构图路由到对应模板', () => {
+    const cases = [
+      ['做 7 款球拍横评', 'comparison-table'],
+      ['给这双鞋做产品海报，带价格和卖点', 'product-poster'],
+      ['画一个三层架构图', 'product-mindmap'],
+    ] as const
+    for (const [prompt, template] of cases) {
+      const result = guardSceneRouting(call(8), prompt)
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.message).toContain(template)
+    }
+  })
+
+  it('小范围补充/非结构化请求/非 create_elements 不拦截', () => {
+    expect(guardSceneRouting(call(STRUCTURED_ELEMENT_THRESHOLD - 1), '时间线里补一个节点').ok).toBe(
+      true,
+    )
+    expect(guardSceneRouting(call(20), '把画布上的元素整体向右移动').ok).toBe(true)
+    expect(guardSceneRouting(call(20, 'update_elements'), '时间线').ok).toBe(true)
+  })
+})

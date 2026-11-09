@@ -92,6 +92,30 @@ describe('AgentHarness', () => {
     expect(events.at(-1)?.kind).toBe('turn-finished')
   })
 
+  it('guardToolCall 拒绝时直接返回失败结果,不调用 executeTool', async () => {
+    const runtime = createRuntime([
+      { kind: 'call', call },
+      { kind: 'say', text: '收到,改用 create_scene' },
+    ])
+    const executeTool = vi.fn(async (toolCall: ToolCall) => success(toolCall))
+    const guardToolCall = vi.fn(() => ({
+      ok: false as const,
+      code: 'invalid_params' as const,
+      message: '结构化请求请用 create_scene',
+    }))
+    const harness = new AgentHarness({ runtime, executeTool, guardToolCall })
+
+    const events = await collect(harness.send('做一个时间线'))
+    expect(guardToolCall).toHaveBeenCalledWith(call, '做一个时间线')
+    expect(executeTool).not.toHaveBeenCalled()
+    const finished = events.find((event) => event.kind === 'tool-finished')
+    expect(finished).toMatchObject({
+      kind: 'tool-finished',
+      result: { ok: false, message: '结构化请求请用 create_scene' },
+    })
+    expect(events.at(-1)?.kind).toBe('turn-finished')
+  })
+
   it('构造时把 StepPlanner 注入支持它的 Runtime', () => {
     const setStepPlanner = vi.fn()
     const customPlanner = vi.fn()

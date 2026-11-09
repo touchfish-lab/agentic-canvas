@@ -140,6 +140,41 @@ describe('reflow_scene', () => {
     expect(texts).toContain('2018')
   })
 
+  it('reflow_scene 可直接带 spec 原子更新并重排', async () => {
+    const { registry, store, ctx } = setup()
+    const created = await registry.execute(call('create_scene', sceneInput), ctx)
+    expect(created.ok).toBe(true)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+    const nextSpec = {
+      ...sceneInput,
+      title: '林李大战 · 编辑版',
+      events: [
+        ...sceneInput.events,
+        { year: '2016', detail: '里约半决赛。' },
+        { year: '2018', detail: '全英第 40 次交手。' },
+      ],
+    }
+    const result = await registry.execute(
+      call('reflow_scene', { sceneId: scene.id, spec: nextSpec }, 'atomic-reflow'),
+      ctx,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
+    expect(result.transaction?.operations.filter((op) => op.kind === 'update')).toHaveLength(1)
+    const after = store.getDocument().elements[scene.id]
+    if (after?.type !== 'scene') throw new Error('scene gone')
+    expect(after.title).toBe('林李大战 · 编辑版')
+    expect(after.spec).toMatchObject({ title: '林李大战 · 编辑版' })
+    expect(
+      Object.values(store.getDocument().elements)
+        .filter((element) => element.sceneId === scene.id && element.type === 'text')
+        .some((element) => (element as { text: string }).text.includes('2018')),
+    ).toBe(true)
+  })
+
   it('update_elements 写入非法 scene.spec 时拒绝且 store 不变', async () => {
     const { registry, store, ctx } = setup()
     const created = await registry.execute(call('create_scene', sceneInput), ctx)

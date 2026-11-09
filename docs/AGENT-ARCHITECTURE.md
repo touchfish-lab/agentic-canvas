@@ -1,0 +1,241 @@
+# Agent 协作画布 · 架构与实现说明
+
+> 对应课题：[PROJECT_BRIEF.md](./PROJECT_BRIEF.md)  
+> 更新：2026-11-09  
+> 范围：M0–M2 + 场景化/联网/图片/场景路由/检索/整理
+
+## 1. 总览
+
+```text
+用户
+  │ 自然语言 / 图片
+  ▼
+AgentPanel
+  │ HarnessEvent（text / tool-call / tool-result / request / context）
+  ▼
+AgentHarness ── guardToolCall（结构化场景路由门禁）
+  │
+  ├─ AgentRuntime（Mock / OpenAI-compatible / Anthropic）
+  │     └─ provider adapter（流式文本、tool-call、图片 content block）
+  │
+  └─ ToolRegistry
+        ├─ create_elements / update_elements / delete_elements
+        ├─ create_scene / reflow_scene
+        ├─ search_elements
+        ├─ arrange_elements
+        └─ web_search（只读，服务端代理）
+              │
+              ▼
+        CanvasStore（唯一写路径：归因事务）
+              │
+              ├─ 元素字典 + 结构不变量
+              ├─ 事务历史 / HLC / LWW
+              └─ CanvasView（SVG + foreignObject）
+```
+
+设计原则：
+
+- 画布核心自研，不依赖 tldraw / Excalidraw / react-flow / konva；
+- 所有写入经过 `CanvasStore.applyTransaction`，Agent 与用户共用同一事务语义；
+- Agent 只能看到上下文和工具结果，不能直接改 React 状态；
+- 工具协议 provider 无关，Runtime 负责供应商翻译；
+- 真实 provider 与 Mock 可切换。
+
+## 2. 数据模型
+
+元素类型：
+
+- `text`
+- `shape`（rectangle/circle/diamond/triangle/hexagon/star）
+- `image`
+- `connector`（显式 `fromAnchor` / `toAnchor`）
+- `scene`（隐藏元数据元素，持久化模板与 SceneSpec）
+
+场景子元素带 `sceneId`。`scene` 元素本身不渲染，但参与：
+
+- 事务；
+- 撤销/重做；
+- localStorage 持久化；
+- Agent 上下文；
+- reflow。
+
+`checkStructureInvariants` 校验：
+
+- 尺寸/样式/引用完整性；
+- connector 端点存在且不能指向 connector；
+- `sceneId` 指向的 scene 必须存在；
+- scene 的 template/spec/title 形态。
+
+删除 scene 时级联删除子元素与相关 connector，避免孤儿子元素。
+
+## 3. 事务与撤销
+
+一次用户指令 = 一个 episode；一次工具执行 = 一条归因事务：
+
+```ts
+{
+  id, origin, actorId, episode, hlc,
+  operations: [
+    { kind: 'create', element },
+    { kind: 'update', elementId, patch },
+    { kind: 'delete', elementId },
+  ]
+}
+```
+
+- store 原子应用，任一操作失败整批回滚；
+- connector 级联删除；
+- 撤销按事务逆向 patch，粒度 episode；
+- 用户后续编辑不会因为撤销 Agent 事务而丢失；
+- `reverts` 标记撤销事务，history 不把它当成新编辑。
+
+## 4. 场景系统
+
+### 4.1 模板
+
+- `product-mindmap`：根节点 + 分支 + 参数卡；
+- `product-poster`：主图 + 价格 + 卖点 + 参数；
+- `comparison-table`：2–7 列、1–12 行横评；
+- `timeline`：2–6 个事件、时间轴卡片 + 右侧亮点。
+
+布局引擎输出坐标，模型只填语义内容。
+
+### 4.2 持久化与重排
+
+```text
+scene 元素（template + spec）
+  ├─ 子元素 text/shape/image/connector（sceneId）
+  └─ reflow_scene(sceneId, spec?)
+        ├─ 校验 spec
+        ├─ 重新布局
+        ├─ 删除旧子元素
+        ├─ 创建新子元素
+        └─ 更新 scene 元数据（一条事务）
+```
+
+`reflow_scene` 可同时接收新的完整 `spec`，UI 的“保存并重排”就是一条事务。
+
+### 4.3 场景路由门禁
+
+模型仍可能在结构化请求下用 `create_elements` 拼散元素。harness 在工具执行前调用 `guardSceneRouting`：
+
+- 用户本轮明确要求时间线/横评/海报/结构图；
+- 且 `create_elements` 一次创建 ≥ 8 个元素；
+- 拒绝执行并返回可重试错误，要求改用 `create_scene` 对应模板。
+
+小范围补充（<8）不拦截，避免影响普通编辑。
+
+## 5. 上下文策略
+
+`buildCanvasContext` 输出：
+
+- `summary`：元素计数与几何 bounds；
+- `selected`：选中元素完整内容（不裁剪）；
+- `nearby`：以画布中心/选中元素为参考的邻近元素；
+- `elementIndex`：全量/裁剪后的元素目录；
+- `history`：事务历史摘要；
+- `omitted`：被裁剪的元素数量；
+- `estimatedChars`：与真正发送文本对齐的字符预算。
+
+裁剪顺序：
+
+1. 历史；
+2. 元素目录尾部；
+3. 附近元素。
+
+选中元素永远保留。
+
+`search_elements` 用于大画布的关键词检索，避免模型凭记忆猜 ID；支持文本、scene 标题/spec、图片 alt、connector 标签。
+
+## 6. 工具协议
+
+工具定义包含：
+
+- `name` / `description`；
+- JSON Schema 入参；
+- execute / dryRun；
+- 统一 `ToolExecutionResult`：
+  - `ok`
+  - `affectedIds`
+  - `transaction?`（只读工具可省略）
+  - `output?`
+  - `summary?`
+  - 失败时 `code` / `message` / `path`。
+
+| 工具 | 写画布 | 用途 |
+|---|---|---|
+| `create_elements` | 是 | 非模板自由绘制/少量补充 |
+| `update_elements` | 是 | 改文本/位置/尺寸/样式/scene spec |
+| `delete_elements` | 是 | 删除，级联 connector/scene 子元素 |
+| `create_scene` | 是 | 结构化模板 |
+| `reflow_scene` | 是 | 按 spec 重排场景，可原子更新 spec |
+| `search_elements` | 否 | 关键词检索元素 |
+| `arrange_elements` | 是 | 网格/行/列整理选中元素 |
+| `web_search` | 否 | 联网搜索资料/图片 |
+
+安全与校验：
+
+- 工具入参 schema + 业务校验；
+- 坐标/尺寸/重复 ID/文本/占位参数；
+- 结构化场景布局边界/重叠/连线引用校验；
+- store 结构不变量是最后一道防线。
+
+## 7. Agent Runtime
+
+- `AgentRuntime` 接口：`converse` / `resume` / `tools` / `beginTurn` / `endTurn`；
+- Mock：脚本化，测试/无网演示；
+- OpenAI-compatible：DeepSeek 等；
+- Anthropic：原生 messages/tool use；
+- 图片通过 provider 对应 content block 发送；
+- 真实 key 只在服务端代理，不进入浏览器构建产物。
+
+## 8. 联网与图片安全
+
+Web search：
+
+- 浏览器只请求同源 `/api/web-search`；
+- 服务端调用 DeepSeek 原生 `web_search_20250305`；
+- 来源 URL 去重、结果截断；
+- 外部内容显式标记为不可信数据；
+- 图片提取：`imageMaxUrl` 优先于 `og:image`；
+- SSRF：
+  - 协议白名单；
+  - 用户名/密码 URL 拒绝；
+  - IPv4/IPv6 私网、loopback、link-local、云元数据；
+  - DNS 解析后校验全部地址；
+  - 手动重定向逐跳校验；
+  - HTML 512KB 上限；
+- 搜索 query ≤ 200 字符，请求体 ≤ 64KB。
+
+图片输入：
+
+- 支持选择/粘贴/拖拽；
+- MIME 白名单；
+- 单图 1.5MB、最多 4 张；
+- 会话持久化，刷新恢复；
+- 当前用于识别，不自动转成画布 ImageElement。
+
+## 9. 已知边界
+
+- 旧画布没有 scene 元数据，无法自动转场景/重排；
+- `reflow_scene` 会删除旧子元素，用户手工连到子元素上的 connector 会级联清理；
+- `/api/web-search` 只挂 Vite dev/preview，生产部署需另接 server middleware；
+- 没有图片代理/裁剪/画布资产化；
+- 几何避让只保证两端 bbox 不重叠；重叠时允许穿过；
+- 多人协同只有事务归因基础，M3 未实现；
+- 没有演示视频。
+
+## 10. 验证
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run format:check
+npm run build
+openspec validate canvas-layout
+openspec validate agent-web-and-images
+openspec validate canvas-connections
+```
+
+当前测试：53+ 文件 / 400+ 测试通过。

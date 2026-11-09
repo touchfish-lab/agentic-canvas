@@ -37,6 +37,9 @@ import {
 } from './canvasSessions'
 import { TemplatePreview } from './ui/TemplatePreview'
 import { Inspector } from './ui/Inspector'
+import { SceneEditor } from './ui/SceneEditor'
+import type { SceneElement } from '../shared/element'
+import type { SceneSpec } from '../canvas/layout/types'
 import { CanvasComposer } from './ui/CanvasComposer'
 import {
   CloseIcon,
@@ -482,6 +485,25 @@ export function App() {
     store.reset(target.document)
     setStarted(true)
     setView('canvas')
+  }
+
+  const [editingSceneId, setEditingSceneId] = useState<string | null>(null)
+  const editingSceneElement =
+    editingSceneId === null ? undefined : snapshot.document.elements[editingSceneId]
+  const editingScene =
+    editingSceneElement?.type === 'scene' ? (editingSceneElement as SceneElement) : undefined
+
+  /** 场景内容编辑:spec + 重排在同一条工具事务里完成。 */
+  const handleSaveScene = async (sceneId: string, spec: SceneSpec) => {
+    const result = await panelDeps.executeTool(
+      {
+        callId: `scene-edit-${Date.now()}`,
+        toolName: 'reflow_scene',
+        input: { sceneId, spec },
+      },
+      `scene-edit-${Date.now()}`,
+    )
+    if (!result.ok) throw new Error(result.message)
   }
 
   /** 场景重排:直接复用 Agent 工具桥接,保证仍走 registry + 一条事务。 */
@@ -939,6 +961,7 @@ export function App() {
                 elements={elements}
                 highlightedIds={snapshot.highlightedIds}
                 onReflowScene={handleReflowScene}
+                onEditScene={setEditingSceneId}
                 onSelect={(id) => {
                   store.setSelection([id])
                   store.setHighlight([id])
@@ -948,6 +971,13 @@ export function App() {
             </div>
           )}
         </section>
+      )}
+      {editingScene !== undefined && (
+        <SceneEditor
+          scene={editingScene}
+          onClose={() => setEditingSceneId(null)}
+          onSave={(spec) => handleSaveScene(editingScene.id, spec)}
+        />
       )}
     </div>
   )

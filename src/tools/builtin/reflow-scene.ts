@@ -15,6 +15,7 @@ import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasElement, SceneElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import { validateSceneSpec } from '../../canvas/layout/validate'
+import type { SceneSpec } from '../../canvas/layout/types'
 
 export const reflowSceneTool: ToolDefinition = {
   name: 'reflow_scene',
@@ -25,6 +26,7 @@ export const reflowSceneTool: ToolDefinition = {
     type: 'object',
     properties: {
       sceneId: { type: 'string', description: '要重排的 scene 元素 ID' },
+      spec: { type: 'object', description: '可选的完整 SceneSpec;传入时先更新再重排' },
     },
     required: ['sceneId'],
     additionalProperties: false,
@@ -60,6 +62,7 @@ function plan(
 ):
   | {
       readonly scene: SceneElement
+      readonly spec: SceneSpec
       readonly oldChildren: readonly CanvasElement[]
       readonly children: readonly CanvasElement[]
       readonly sceneElement: SceneElement
@@ -69,7 +72,7 @@ function plan(
   if (scene === undefined || scene.type !== 'scene') {
     return invalid(call, '/sceneId', `sceneId '${sceneId}' 不存在或不是场景元素`)
   }
-  const parsed = validateSceneSpec(scene.spec)
+  const parsed = validateSceneSpec(call.input.spec ?? scene.spec)
   if (!parsed.ok) return invalid(call, parsed.issue.path, parsed.issue.message)
   const layout = layoutScene(parsed.spec)
   const children = attachSceneId(layout.elements, scene.id)
@@ -91,12 +94,13 @@ function plan(
       }
     }
   }
-  return { scene, oldChildren, children, sceneElement }
+  return { scene, spec: parsed.spec, oldChildren, children, sceneElement }
 }
 
 function transactionFor(
   ctx: ToolExecutionContext,
   result: {
+    readonly spec: SceneSpec
     readonly oldChildren: readonly CanvasElement[]
     readonly children: readonly CanvasElement[]
     readonly sceneElement: SceneElement
@@ -112,8 +116,8 @@ function transactionFor(
     elementId: result.sceneElement.id,
     patch: {
       template: result.sceneElement.template,
-      spec: result.sceneElement.spec,
-      title: result.sceneElement.title,
+      spec: result.spec as unknown as Readonly<Record<string, unknown>>,
+      title: result.spec.title,
       position: result.sceneElement.position,
       size: result.sceneElement.size,
     },

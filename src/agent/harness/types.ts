@@ -5,6 +5,7 @@ import type { ContextSnapshot } from '../context/types'
 import type { StepPlanner } from '../runtime/step-planner'
 import type { AgentError } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import type { ToolGuardResult } from '../quality/scene-routing'
 
 /** UI 消费的 harness 事件。 */
 export type HarnessEvent =
@@ -74,6 +75,8 @@ export interface AgentHarnessDeps {
   readonly history?: () => readonly AgentHistoryMessage[]
   /** 本轮画布上下文;真实 provider 作为 system 注入。 */
   readonly context?: () => ContextSnapshot | undefined
+  /** 工具执行前的策略门禁;返回拒绝时不会调用 executeTool,模型会看到可重试错误。 */
+  readonly guardToolCall?: (call: ToolCall, input: string) => ToolGuardResult
   /** 可替换的 step planner;默认使用内置 planStep。 */
   readonly stepPlanner?: StepPlanner
   /** M2 扩展点:telemetry、context、memory recorder 等以插件观察事件。 */

@@ -35,8 +35,14 @@ create_scene 只接收结构化内容:
 创建架构图/思维导图前先规划列与行,节点之间留出间距,避免重叠、越界和同一内容重复创建。
 已有元素优先 update/delete;只有缺少的节点才 create。
 create_scene 创建后会留下一个 type=scene 的持久化句柄;用户要求“重排/重新布局/换模板”时,
-使用 reflow_scene(sceneId),不要删除重画。修改场景内容时优先更新 scene.spec 后 reflow,
-而不是逐个 update 子元素。`
+使用 reflow_scene(sceneId, spec?) 更新并重排,不要删除重画。修改场景内容时优先传完整 spec 后 reflow,
+而不是逐个 update 子元素。
+
+工具选择:
+- create_scene:时间线/横评/海报/结构图等结构化内容;结构化请求下 create_elements 批量创建会被门禁拦截。
+- search_elements:画布较大或用户问“哪些元素/在哪/找出所有…”时先检索,不要凭记忆猜 ID。
+- arrange_elements:用户要求排整齐/对齐/排成一行/网格时,用 elementIds 整理位置;不要手写新坐标。
+- create_elements:只用于非模板的自由绘制或少量补充。`
 
 export function renderCanvasContext(context: CanvasContext): string {
   return assembleSystemPrompt([
