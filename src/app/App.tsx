@@ -650,7 +650,11 @@ export function App() {
       )}
 
       {!started ? (
-        <LandingHero onSubmit={startWorkspace} onStartBlank={() => startWorkspace()} />
+        <LandingHero
+          modeLabel={describeMode(runtimeLabel, runtimeModel)}
+          onSubmit={startWorkspace}
+          onStartBlank={() => startWorkspace()}
+        />
       ) : (
         <section className="workspace">
           <header className="topbar">

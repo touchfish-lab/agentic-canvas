@@ -19,9 +19,10 @@ const SUGGESTIONS = ['生成示例流程图', '画一个三层架构图', '把�
 export interface LandingHeroProps {
   readonly onSubmit: (prompt: string, images?: readonly AgentImage[]) => void
   readonly onStartBlank: () => void
+  readonly modeLabel?: string
 }
 
-export function LandingHero({ onSubmit, onStartBlank }: LandingHeroProps) {
+export function LandingHero({ onSubmit, onStartBlank, modeLabel = 'Mock 模式' }: LandingHeroProps) {
   const [value, setValue] = useState('')
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [images, setImages] = useState<readonly AgentImage[]>([])
@@ -200,7 +201,7 @@ export function LandingHero({ onSubmit, onStartBlank }: LandingHeroProps) {
                   </button>
                 </div>
                 <div className="landing-submit">
-                  <span className="landing-model">Mock · M1</span>
+                  <span className="landing-model">{modeLabel}</span>
                   <button
                     type="submit"
                     className="landing-send"
@@ -252,7 +253,7 @@ export function LandingHero({ onSubmit, onStartBlank }: LandingHeroProps) {
             从空白画布开始
             <ChevronIcon size={13} />
           </button>
-          <span>无需 API Key · 画布数据保存在本地</span>
+          <span>支持 Mock / 真实模型 · 画布数据保存在本地</span>
         </div>
       </div>
     </main>
