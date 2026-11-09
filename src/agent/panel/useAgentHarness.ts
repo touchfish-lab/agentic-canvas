@@ -50,13 +50,14 @@ export interface UseAgentHarnessResult {
 }
 
 export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAgentHarnessResult {
-  const [session] = useState(() => {
-    const restored = new AgentSession(canvasId ?? 'default')
-    restored.recoverInterruptedTurns()
-    return restored
-  })
   const [lock] = useState(() => new CanvasAgentLock(canvasId ?? 'default'))
   const [locked, setLocked] = useState(() => !lock.tryAcquire())
+  const [session] = useState(() => {
+    const restored = new AgentSession(canvasId ?? 'default')
+    // 没拿到写入锁的标签页不能改 session;等接管后再恢复 interrupted
+    if (lock.snapshot().owned) restored.recoverInterruptedTurns()
+    return restored
+  })
   const [initialView] = useState(() => deriveSessionView(session.events()))
   const [diagnostics, setDiagnostics] = useState(() => deriveSessionDiagnostics(session.events()))
   useEffect(
@@ -127,8 +128,12 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
         if (!lock.renew()) setLocked(true)
         return
       }
-      if (lock.tryAcquire()) setLocked(false)
-      else setLocked(true)
+      if (lock.tryAcquire()) {
+        session.recoverInterruptedTurns()
+        setLocked(false)
+      } else {
+        setLocked(true)
+      }
     }
     // 不能在 effect 同步 setState;首帧后再尝试接管
     const initialTimer = window.setTimeout(refreshLock, 0)
@@ -138,7 +143,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
       window.clearInterval(timer)
       lock.release()
     }
-  }, [lock])
+  }, [lock, session])
 
   const finalizeStream = useCallback(() => {
     const id = streamIdRef.current
