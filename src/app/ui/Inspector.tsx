@@ -68,7 +68,7 @@ export function Inspector({
           <strong>画布</strong>
           <span>结构与元素</span>
         </div>
-        <span className="inspector-badge">M1</span>
+        <span className="inspector-badge">M2</span>
       </header>
 
       <div className="inspector-scroll">

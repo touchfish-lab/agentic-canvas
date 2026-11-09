@@ -87,7 +87,7 @@ export function LandingHero({ onSubmit, onStartBlank, modeLabel = 'Mock 模式' 
       <div className="landing-content">
         <div className="landing-kicker">
           <span className="landing-kicker-dot" />
-          AGENTIC CANVAS · M1
+          AGENTIC CANVAS · 智能协作
         </div>
         <h1>
           把想法，
