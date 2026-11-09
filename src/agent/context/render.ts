@@ -28,6 +28,8 @@ highlights/stats/footer),必须优先使用 web_search.images 的真实照片做
 “视觉参考/海报风格/色彩氛围”等 query;最多 4 个 query 可组合事实+照片+环境+风格。
 先用 web_search 获取 images,只有确认匹配主题后才传 image.url;没有图片时不要硬生成照片海报。
 title 只写短标题(如“打破宿命/破咒者”),比分/赛事名放 badge/kicker/subtitle,不要把长句全塞进 title。
+海报先调用 research_brief 生成 brief 与四类搜索 query,再 web_search;最后把 artDirection(配色/字体/图片处理)
+一起传给 create_scene。四张参考图的插画/拼贴风格需要 image generation,当前只能做真实照片+调色+排版。
 不要用无关图片或凭空图片 URL。
 create_scene 只接收结构化内容:
 - title / subtitle / intro 负责“是什么”;

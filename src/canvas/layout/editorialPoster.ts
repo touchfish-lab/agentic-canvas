@@ -8,6 +8,8 @@ import { createId } from '../../shared/id'
 const WIDTH = 1200
 const HEIGHT = 800
 const DISPLAY_FONT = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
+const SERIF_FONT = '"Songti SC", "Noto Serif SC", Georgia, serif'
+const CONDENSED_FONT = '"Arial Narrow", "Roboto Condensed", sans-serif'
 
 function id(prefix: string): string {
   return createId(`scene-${prefix}`)
@@ -67,6 +69,7 @@ function image(
   width: number,
   height: number,
   source: EditorialPosterSpec['image'],
+  treatment: NonNullable<EditorialPosterSpec['artDirection']>['imageTreatment'],
 ): ImageElement {
   return {
     id: id('image'),
@@ -75,7 +78,13 @@ function image(
     size: { width, height },
     src: source?.url ?? '',
     ...(source?.alt === undefined ? {} : { alt: source.alt }),
-    style: { fit: 'cover-top', borderRadius: 0 },
+    style: {
+      fit: 'cover-top',
+      borderRadius: 0,
+      ...(treatment === undefined || treatment === 'none'
+        ? {}
+        : { filter: treatment === 'noir' ? 'grayscale' : treatment }),
+    },
   }
 }
 
@@ -94,12 +103,24 @@ function blockHeight(
 
 export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
   const elements: CanvasElement[] = []
+  const art = spec.artDirection ?? {}
+  const accent = art.accent ?? '#2dd4bf'
+  const background = art.background ?? '#071426'
+  const textColor = art.text ?? '#ffffff'
+  const muted = art.muted ?? '#94a3b8'
+  const overlay = art.overlay ?? 'rgba(2, 8, 23, 0.44)'
+  const fontFamily =
+    art.typography === 'serif'
+      ? SERIF_FONT
+      : art.typography === 'condensed'
+        ? CONDENSED_FONT
+        : DISPLAY_FONT
 
   if (spec.image !== undefined) {
-    elements.push(image(40, 40, WIDTH - 80, HEIGHT - 80, spec.image))
+    elements.push(image(40, 40, WIDTH - 80, HEIGHT - 80, spec.image, art.imageTreatment))
     elements.push(
       shape(40, 40, WIDTH - 80, HEIGHT - 80, {
-        fill: 'rgba(2, 8, 23, 0.44)',
+        fill: overlay,
         stroke: 'rgba(2, 8, 23, 0)',
         strokeWidth: 0,
         borderRadius: 0,
@@ -109,7 +130,7 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     // 没有照片时用深色氛围底,绝不画“等待图片”的占位卡
     elements.push(
       shape(40, 40, WIDTH - 80, HEIGHT - 80, {
-        fill: '#071426',
+        fill: background,
         stroke: '#071426',
         strokeWidth: 0,
         borderRadius: 0,
@@ -146,8 +167,8 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
   // 左侧强调条
   elements.push(
     shape(64, 88, 9, 64, {
-      fill: '#2dd4bf',
-      stroke: '#2dd4bf',
+      fill: accent,
+      stroke: accent,
       strokeWidth: 0,
       borderRadius: 5,
     }),
@@ -158,7 +179,7 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
       text(92, 54, 760, 24, spec.kicker, {
         fontSize: 13,
         fontWeight: 700,
-        color: '#99f6e4',
+        color: accent,
         textAlign: 'left',
       }),
     )
@@ -169,8 +190,8 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     text(92, 84, 760, titleHeight, spec.title, {
       fontSize: 72,
       fontWeight: 800,
-      color: '#ffffff',
-      fontFamily: DISPLAY_FONT,
+      color: textColor,
+      fontFamily,
       textAlign: 'left',
     }),
   )
@@ -181,8 +202,8 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     elements.push(
       text(92, cursor, 720, height, spec.subtitle, {
         fontSize: 18,
-        color: '#e2e8f0',
-        fontFamily: DISPLAY_FONT,
+        color: textColor,
+        fontFamily,
         textAlign: 'left',
       }),
     )
@@ -204,7 +225,7 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
           borderRadius: 20,
           fontSize: 15,
           fontWeight: 700,
-          color: '#ffffff',
+          color: textColor,
           textAlign: 'center',
         },
       ),
@@ -217,7 +238,7 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     elements.push(
       text(92, cursor, 650, height, spec.intro, {
         fontSize: 14,
-        color: '#e2e8f0',
+        color: textColor,
         textAlign: 'left',
       }),
     )
@@ -230,7 +251,7 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
       text(92, highlightTop + index * 30, 620, 26, `▸  ${highlight}`, {
         fontSize: 14,
         fontWeight: 600,
-        color: '#f8fafc',
+        color: textColor,
         textAlign: 'left',
       }),
     )
@@ -246,12 +267,12 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
       text(x, y, 184, 34, item.value, {
         fontSize: 26,
         fontWeight: 800,
-        color: '#ffffff',
+        color: textColor,
         textAlign: 'left',
       }),
       text(x, y + 36, 184, 20, item.label, {
         fontSize: 11,
-        color: '#94a3b8',
+        color: muted,
         textAlign: 'left',
       }),
     )
@@ -261,7 +282,7 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     elements.push(
       text(64, 730, 1072, 20, spec.footer, {
         fontSize: 11,
-        color: '#94a3b8',
+        color: muted,
         textAlign: 'left',
       }),
     )

@@ -60,6 +60,8 @@ export interface ShapeElementStyle extends BaseElementStyle {
 /** 图片元素样式: 图片按容器裁剪/完整显示。 */
 export interface ImageElementStyle extends BaseElementStyle {
   readonly fit?: 'cover' | 'contain' | 'cover-top' | 'cover-bottom'
+  /** 海报图片调色;渲染为 CSS filter */
+  readonly filter?: 'none' | 'grayscale' | 'sepia' | 'cinematic'
   readonly borderRadius?: number
 }
 

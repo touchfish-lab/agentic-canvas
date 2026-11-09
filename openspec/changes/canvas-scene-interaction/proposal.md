@@ -12,6 +12,7 @@
 ## 目标
 
 - 新增 `editorial-poster`：全幅照片/深色氛围海报，替代“产品主图占位卡”；
+- 新增 `research_brief` 与 artDirection：内容/照片/环境/风格四类 query + 配色/字体/调色；
 
 - 结构化请求在 harness 层被门禁拦截并强制走 `create_scene`；
 - 场景 spec 可在 UI 中编辑，保存与重排一条事务；

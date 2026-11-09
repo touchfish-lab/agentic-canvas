@@ -75,9 +75,24 @@ export interface TimelineSpec {
   readonly note?: string
 }
 
+export type EditorialTypography = 'display' | 'serif' | 'condensed'
+export type EditorialImageTreatment = 'none' | 'noir' | 'sepia' | 'cinematic'
+
+export interface EditorialArtDirection {
+  readonly accent?: string
+  readonly background?: string
+  readonly text?: string
+  readonly muted?: string
+  readonly overlay?: string
+  readonly typography?: EditorialTypography
+  readonly imageTreatment?: EditorialImageTreatment
+}
+
 export interface EditorialPosterSpec {
   readonly template: 'editorial-poster'
   readonly title: string
+  /** 视觉研究方向:颜色/字体/图片处理;由 research_brief 或模型给出 */
+  readonly artDirection?: EditorialArtDirection
   readonly kicker?: string
   readonly subtitle?: string
   readonly intro?: string

@@ -6,6 +6,7 @@ import type {
   ComparisonTableSpec,
   ProductMindmapSpec,
   SceneLayout,
+  EditorialArtDirection,
   EditorialPosterSpec,
   SceneSpec,
   TimelineSpec,
@@ -250,9 +251,80 @@ function validateEditorialPoster(raw: Record<string, unknown>): SceneSpecValidat
     }
   }
 
+  let artDirection: EditorialArtDirection | undefined
+  if (raw.artDirection !== undefined) {
+    if (
+      typeof raw.artDirection !== 'object' ||
+      raw.artDirection === null ||
+      Array.isArray(raw.artDirection)
+    ) {
+      return { ok: false, issue: { path: '/artDirection', message: 'artDirection 必须是对象' } }
+    }
+    const rawArt = raw.artDirection as Record<string, unknown>
+    const color = (key: string): string | undefined | SceneValidationIssue => {
+      const value = rawArt[key]
+      if (value === undefined) return undefined
+      if (typeof value !== 'string' || !/^(#[0-9a-f]{3,8}|rgba?\([^)]*\))$/i.test(value.trim())) {
+        return { path: `/artDirection/${key}`, message: `${key} 必须是 hex 或 rgba 颜色` }
+      }
+      return value.trim()
+    }
+    const accent = color('accent')
+    if (isIssue(accent)) return { ok: false, issue: accent }
+    const background = color('background')
+    if (isIssue(background)) return { ok: false, issue: background }
+    const text = color('text')
+    if (isIssue(text)) return { ok: false, issue: text }
+    const muted = color('muted')
+    if (isIssue(muted)) return { ok: false, issue: muted }
+    const overlay = color('overlay')
+    if (isIssue(overlay)) return { ok: false, issue: overlay }
+    const typography = rawArt.typography
+    if (
+      typography !== undefined &&
+      typography !== 'display' &&
+      typography !== 'serif' &&
+      typography !== 'condensed'
+    ) {
+      return {
+        ok: false,
+        issue: {
+          path: '/artDirection/typography',
+          message: 'typography 必须是 display/serif/condensed',
+        },
+      }
+    }
+    const imageTreatment = rawArt.imageTreatment
+    if (
+      imageTreatment !== undefined &&
+      imageTreatment !== 'none' &&
+      imageTreatment !== 'noir' &&
+      imageTreatment !== 'sepia' &&
+      imageTreatment !== 'cinematic'
+    ) {
+      return {
+        ok: false,
+        issue: {
+          path: '/artDirection/imageTreatment',
+          message: 'imageTreatment 必须是 none/noir/sepia/cinematic',
+        },
+      }
+    }
+    artDirection = {
+      ...(accent === undefined ? {} : { accent }),
+      ...(background === undefined ? {} : { background }),
+      ...(text === undefined ? {} : { text }),
+      ...(muted === undefined ? {} : { muted }),
+      ...(overlay === undefined ? {} : { overlay }),
+      ...(typography === undefined ? {} : { typography }),
+      ...(imageTreatment === undefined ? {} : { imageTreatment }),
+    }
+  }
+
   const spec: EditorialPosterSpec = {
     template: 'editorial-poster',
     title,
+    ...(artDirection === undefined ? {} : { artDirection }),
     ...(kicker === undefined ? {} : { kicker }),
     ...(subtitle === undefined ? {} : { subtitle }),
     ...(badge === undefined ? {} : { badge }),

@@ -336,7 +336,16 @@ function ImageElementView({ element }: { element: ImageElement }) {
               ? 'xMidYMax slice'
               : 'xMidYMid slice'
       }
-      style={{ pointerEvents: 'none' }}
+      style={{
+        pointerEvents: 'none',
+        ...(element.style.filter === 'grayscale'
+          ? { filter: 'grayscale(1) contrast(1.08)' }
+          : element.style.filter === 'sepia'
+            ? { filter: 'sepia(0.32) saturate(1.15)' }
+            : element.style.filter === 'cinematic'
+              ? { filter: 'saturate(0.82) contrast(1.12)' }
+              : {}),
+      }}
     />
   )
 }

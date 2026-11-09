@@ -55,6 +55,38 @@ describe('editorial-poster 布局', () => {
     ).toBe(true)
   })
 
+  it('artDirection 驱动配色/字体/照片调色', () => {
+    const styled: EditorialPosterSpec = {
+      ...spec,
+      artDirection: {
+        accent: '#d4af37',
+        background: '#080808',
+        text: '#f8fafc',
+        muted: '#a1a1aa',
+        overlay: 'rgba(0, 0, 0, 0.5)',
+        typography: 'serif',
+        imageTreatment: 'noir',
+      },
+    }
+    const layout = layoutEditorialPoster(styled)
+    const image = layout.elements.find((element) => element.type === 'image')
+    expect(image).toMatchObject({ style: { filter: 'grayscale' } })
+    const title = layout.elements.find(
+      (element) => element.type === 'text' && (element as { text: string }).text === '打破宿命',
+    )
+    expect((title as { style?: { fontFamily?: string } } | undefined)?.style?.fontFamily).toContain(
+      'Songti',
+    )
+    expect(
+      layout.elements.some(
+        (element) =>
+          element.type === 'shape' &&
+          (element as { style?: { fill?: string } }).style?.fill === '#d4af37',
+      ),
+    ).toBe(true)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+  })
+
   it('没有照片时使用深色氛围底, 不画等待占位', () => {
     const noImage = { ...spec }
     delete (noImage as { image?: unknown }).image

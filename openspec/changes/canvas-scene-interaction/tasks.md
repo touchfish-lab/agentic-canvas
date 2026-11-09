@@ -33,8 +33,14 @@
 - [x] 5.6 照片海报必须有真实主图, 无图拒绝
 - [x] 5.7 标题 72px 字体栈/动态两行 + 深色投影
 
-## 6. 文档/验证
+## 6. Art Direction / Research Brief
 
-- [x] 6.1 `docs/AGENT-ARCHITECTURE.md`
-- [x] 6.2 lint / typecheck / test / format / build
-- [x] 6.3 openspec validate
+- [x] 6.1 research_brief 四类 query + mood/artDirection
+- [x] 6.2 editorial-poster artDirection 类型/校验/布局
+- [x] 6.3 SceneEditor 可视化调整配色/字体/图片调色
+
+## 7. 文档/验证
+
+- [x] 7.1 `docs/AGENT-ARCHITECTURE.md`
+- [x] 7.2 lint / typecheck / test / format / build
+- [x] 7.3 openspec validate

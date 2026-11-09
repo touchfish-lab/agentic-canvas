@@ -227,7 +227,10 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
             <BranchFields spec={spec} onChange={setSpec} />
           ) : null}
           {spec.template === 'editorial-poster' ? (
-            <EditorialFields spec={spec} onChange={setSpec} />
+            <>
+              <VisualDirectionFields spec={spec} onChange={setSpec} />
+              <EditorialFields spec={spec} onChange={setSpec} />
+            </>
           ) : null}
 
           {error !== null ? <div className="scene-editor-error">{error}</div> : null}
@@ -419,6 +422,89 @@ function ComparisonFields({
       >
         + 添加行
       </button>
+    </section>
+  )
+}
+
+function VisualDirectionFields({
+  spec,
+  onChange,
+}: {
+  readonly spec: Extract<SceneSpec, { template: 'editorial-poster' }>
+  readonly onChange: (spec: SceneSpec) => void
+}) {
+  const art = spec.artDirection ?? {}
+  const patch = (value: NonNullable<typeof spec.artDirection>) => {
+    const next: Record<string, string> = { ...art, ...value } as Record<string, string>
+    for (const key of Object.keys(next)) {
+      if (typeof next[key] === 'string' && next[key].trim() === '') delete next[key]
+    }
+    onChange({
+      ...spec,
+      ...(Object.keys(next).length === 0
+        ? { artDirection: undefined }
+        : { artDirection: next as NonNullable<typeof spec.artDirection> }),
+    })
+  }
+  return (
+    <section className="scene-editor-section">
+      <div className="scene-editor-section-head">
+        <strong>视觉方向</strong>
+      </div>
+      <div className="scene-editor-grid">
+        <TextField
+          label="强调色"
+          value={art.accent ?? ''}
+          onChange={(accent) => patch({ accent })}
+        />
+        <TextField
+          label="背景色"
+          value={art.background ?? ''}
+          onChange={(background) => patch({ background })}
+        />
+        <TextField label="主文字色" value={art.text ?? ''} onChange={(text) => patch({ text })} />
+        <TextField
+          label="辅助文字色"
+          value={art.muted ?? ''}
+          onChange={(muted) => patch({ muted })}
+        />
+        <TextField
+          label="照片遮罩"
+          value={art.overlay ?? ''}
+          onChange={(overlay) => patch({ overlay })}
+        />
+        <label className="scene-editor-field">
+          <span>字体</span>
+          <select
+            className={inputClass}
+            value={art.typography ?? 'display'}
+            onChange={(event) =>
+              patch({ typography: event.target.value as 'display' | 'serif' | 'condensed' })
+            }
+          >
+            <option value="display">Display / 黑体</option>
+            <option value="condensed">Condensed / 窄体</option>
+            <option value="serif">Serif / 宋体</option>
+          </select>
+        </label>
+        <label className="scene-editor-field">
+          <span>照片调色</span>
+          <select
+            className={inputClass}
+            value={art.imageTreatment ?? 'none'}
+            onChange={(event) =>
+              patch({
+                imageTreatment: event.target.value as 'none' | 'noir' | 'sepia' | 'cinematic',
+              })
+            }
+          >
+            <option value="none">原始</option>
+            <option value="cinematic">电影感</option>
+            <option value="noir">黑白 noir</option>
+            <option value="sepia">暖金 sepia</option>
+          </select>
+        </label>
+      </div>
     </section>
   )
 }
