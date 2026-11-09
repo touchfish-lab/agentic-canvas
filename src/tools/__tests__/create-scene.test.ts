@@ -190,6 +190,24 @@ describe('create_scene × 真实 CanvasStore', () => {
     ).toBe(true)
   })
 
+  it('editorial-poster 没有真实照片时拒绝, 不生成无图氛围卡', async () => {
+    const { registry, ctx } = setup()
+    const result = await registry.execute(
+      call({
+        template: 'editorial-poster',
+        title: '破咒者',
+        kicker: 'S16 半决赛',
+        highlights: ['终结 13 年魔咒'],
+      }),
+      ctx,
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.path).toBe('/image')
+      expect(result.message).toContain('web_search')
+    }
+  })
+
   it('comparison-table 不需要 root/branches/specs, 一条事务写入表格', async () => {
     const { registry, store, ctx } = setup()
     const table = {

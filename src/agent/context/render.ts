@@ -24,7 +24,10 @@ template=comparison-table(columns/rows/note),不要用 create_elements 拼表格
 template=timeline(events/highlights/badge)；结构说明用 product-mindmap。
 赛事/新闻/人物/大片氛围海报用 template=editorial-poster(kicker/title/subtitle/badge/image/
 highlights/stats/footer),必须优先使用 web_search.images 的真实照片做全幅主图,不能画“等待图片”占位卡。
-先用 web_search 查“赛后返图/合照/现场图”等 query 获取 images,只有确认匹配主题后才传 image.url。
+搜索不是只查事实:除赛事/产品本身外,同时查“官方赛后返图/合照/现场图/场馆背景/夺冠庆祝”和
+“视觉参考/海报风格/色彩氛围”等 query;最多 4 个 query 可组合事实+照片+环境+风格。
+先用 web_search 获取 images,只有确认匹配主题后才传 image.url;没有图片时不要硬生成照片海报。
+title 只写短标题(如“打破宿命/破咒者”),比分/赛事名放 badge/kicker/subtitle,不要把长句全塞进 title。
 不要用无关图片或凭空图片 URL。
 create_scene 只接收结构化内容:
 - title / subtitle / intro 负责“是什么”;

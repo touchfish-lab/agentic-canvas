@@ -7,6 +7,7 @@ import { createId } from '../../shared/id'
 
 const WIDTH = 1200
 const HEIGHT = 800
+const DISPLAY_FONT = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
 
 function id(prefix: string): string {
   return createId(`scene-${prefix}`)
@@ -163,12 +164,13 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     )
   }
 
-  const titleHeight = blockHeight(spec.title, 760, 68, 82, 190)
+  const titleHeight = blockHeight(spec.title, 760, 72, 100, 240)
   elements.push(
     text(92, 84, 760, titleHeight, spec.title, {
-      fontSize: 68,
+      fontSize: 72,
       fontWeight: 800,
       color: '#ffffff',
+      fontFamily: DISPLAY_FONT,
       textAlign: 'left',
     }),
   )
@@ -180,6 +182,7 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
       text(92, cursor, 720, height, spec.subtitle, {
         fontSize: 18,
         color: '#e2e8f0',
+        fontFamily: DISPLAY_FONT,
         textAlign: 'left',
       }),
     )

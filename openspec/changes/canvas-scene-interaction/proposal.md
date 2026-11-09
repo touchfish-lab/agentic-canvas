@@ -18,6 +18,9 @@
 - 新增只读 `search_elements`；
 - 新增 `arrange_elements`（grid/row/column）。
 
+- 搜索不只查事实，覆盖照片/现场/环境/风格 query；
+- 照片海报没有主图时拒绝，避免无图氛围卡。
+
 ## 非目标
 
 - 不做语义向量检索；

@@ -39,6 +39,13 @@ describe('editorial-poster 布局', () => {
       .filter((element) => element.type === 'text')
       .map((element) => (element as { text: string }).text)
     expect(texts).toContain('打破宿命')
+    const title = layout.elements.find(
+      (element) => element.type === 'text' && (element as { text: string }).text === '打破宿命',
+    )
+    expect(title).toMatchObject({ style: { fontSize: 72, fontWeight: 800 } })
+    expect((title as { style?: { fontFamily?: string } } | undefined)?.style?.fontFamily).toContain(
+      'PingFang',
+    )
     expect(texts.some((text) => text.includes('等待') || text.includes('产品主图'))).toBe(false)
     expect(
       layout.elements.some(

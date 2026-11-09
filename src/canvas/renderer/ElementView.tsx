@@ -42,7 +42,7 @@ function fitFontSize(text: string, width: number, height: number, base: number):
   const usableHeight = Math.max(1, height - 12)
   const charsPerLine = Math.max(1, Math.floor(usableWidth / (base * 0.72)))
   const lineCount = Math.ceil(text.length / charsPerLine)
-  const maxLines = Math.max(1, Math.floor(usableHeight / (base * 1.35)))
+  const maxLines = Math.max(1, Math.ceil(usableHeight / (base * 1.35)))
   if (lineCount <= maxLines) return base
   return Math.max(9, Math.floor((base * maxLines) / lineCount))
 }
