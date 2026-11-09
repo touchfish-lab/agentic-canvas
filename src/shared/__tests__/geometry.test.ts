@@ -390,3 +390,58 @@ describe('connector mixed 方向避让(评审 B1)', () => {
     }
   })
 })
+
+describe('connector 近邻/重叠回归(评审 B1 指定用例)', () => {
+  it('gap≈30 时不额外绕路', () => {
+    const a = {
+      id: 'a-gap30',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 0, y: 0 },
+      size: { width: 100, height: 50 },
+      text: '',
+      style: {},
+    }
+    const b = {
+      id: 'b-gap30',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 130, y: 0 },
+      size: { width: 100, height: 50 },
+      text: '',
+      style: {},
+    }
+    const points = computeConnectorPathPoints(a, b)
+    expect(points.length).toBeLessThanOrEqual(5)
+    expect(points.every((point) => point.x >= 100 && point.x <= 130)).toBe(true)
+    expect(points.every((point) => point.y >= 20 && point.y <= 30)).toBe(true)
+  })
+
+  it('两端 bbox 重叠时不抛错, 保持正交(规格已知边界)', () => {
+    const a = {
+      id: 'a-overlap',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 100, y: 100 },
+      size: { width: 150, height: 100 },
+      text: '',
+      style: {},
+    }
+    const b = {
+      id: 'b-overlap',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 200, y: 150 },
+      size: { width: 150, height: 100 },
+      text: '',
+      style: {},
+    }
+    const points = computeConnectorPathPoints(a, b)
+    expect(points.length).toBeGreaterThanOrEqual(2)
+    for (let index = 1; index < points.length; index += 1) {
+      const start = points[index - 1]!
+      const end = points[index]!
+      expect(start.x === end.x || start.y === end.y).toBe(true)
+    }
+  })
+})
