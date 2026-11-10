@@ -234,7 +234,7 @@ Web search：
 
 ## 10. 视觉研究与 Art Direction
 
-`research_brief` 会先生成 `queries.facts / photos / environment / direction` 和 `artDirection`；`editorial-poster` 使用 artDirection 的 accent/background/text/muted/overlay/typography/imageTreatment 驱动布局与图片调色。typography 内置 display/sports/condensed/cinematic/serif/tech 六套展示字体模板；已打包 Noto Sans SC / ZCOOL QingKe HuangYou / Noto Serif SC / Bebas Neue / Oswald / Cinzel，不依赖系统字体。artDirection 还支持 left/center/right 构图与 solid/gold/silver 标题填充。
+`research_brief` 会先生成 `queries.facts / photos / environment / direction` 和 `artDirection`；`editorial-poster` 使用 artDirection 的 accent/background/text/muted/overlay/typography/imageTreatment 驱动布局与图片调色。typography 内置 display/sports/condensed/cinematic/serif/tech 六套展示字体模板；已打包 Noto Sans SC / ZCOOL QingKe HuangYou / Noto Serif SC / Bebas Neue / Oswald / Cinzel，不依赖系统字体。artDirection 还支持 left/center/right/split 构图与 solid/gold/silver 标题填充;split 为左文右图。
 
 海报类任务不能只查事实。推荐把搜索拆成四类 query：
 

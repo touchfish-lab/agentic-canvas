@@ -499,12 +499,15 @@ function VisualDirectionFields({
             className={inputClass}
             value={art.composition ?? 'left'}
             onChange={(event) =>
-              patch({ composition: event.target.value as 'left' | 'center' | 'right' })
+              patch({
+                composition: event.target.value as 'left' | 'center' | 'right' | 'split',
+              })
             }
           >
             <option value="left">左对齐</option>
             <option value="center">居中</option>
             <option value="right">右对齐</option>
+            <option value="split">左文右图</option>
           </select>
         </label>
         <label className="scene-editor-field">

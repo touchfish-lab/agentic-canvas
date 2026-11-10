@@ -87,6 +87,24 @@ describe('editorial-poster 布局', () => {
     expect(validateSceneLayout(layout)).toEqual({ ok: true })
   })
 
+  it('split 左文右图构图: 图片在右栏, 文案左对齐且布局合法', () => {
+    const layout = layoutEditorialPoster({
+      ...spec,
+      artDirection: { composition: 'split', typography: 'sports' },
+    })
+    expect(validateSceneSpec({ ...spec, artDirection: { composition: 'split' } }).ok).toBe(true)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+    const image = layout.elements.find((element) => element.type === 'image') as
+      { position: { x: number }; size: { width: number } } | undefined
+    expect(image?.position.x).toBe(600)
+    expect(image?.size.width).toBe(560)
+    const title = layout.elements.find(
+      (element) => element.type === 'text' && (element as { text: string }).text === '打破宿命',
+    ) as { style?: { textAlign?: string; fontSize?: number } } | undefined
+    expect(title?.style?.textAlign).toBe('left')
+    expect(title?.style?.fontSize).toBe(64)
+  })
+
   it('center/right 构图与标题质感可切换且布局合法', () => {
     for (const composition of ['center', 'right'] as const) {
       const layout = layoutEditorialPoster({

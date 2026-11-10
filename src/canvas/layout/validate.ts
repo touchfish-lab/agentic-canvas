@@ -318,13 +318,14 @@ function validateEditorialPoster(raw: Record<string, unknown>): SceneSpecValidat
       composition !== undefined &&
       composition !== 'left' &&
       composition !== 'center' &&
-      composition !== 'right'
+      composition !== 'right' &&
+      composition !== 'split'
     ) {
       return {
         ok: false,
         issue: {
           path: '/artDirection/composition',
-          message: 'composition 必须是 left/center/right',
+          message: 'composition 必须是 left/center/right/split',
         },
       }
     }
