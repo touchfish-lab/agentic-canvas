@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   clearCanvasPromptQueue,
+  consumeFirstCanvasPrompt,
   loadCanvasPromptQueue,
   saveCanvasPromptQueue,
 } from '../canvasPromptQueue'
@@ -62,5 +63,13 @@ describe('canvas prompt queue', () => {
     )
     expect(loadCanvasPromptQueue('many', storage)).toHaveLength(8)
     expect(loadCanvasPromptQueue('many', storage)[0]?.text).toBe('2')
+  })
+
+  it('消费队首时保留其余队列', () => {
+    const prompts = [
+      { id: 1, text: '第一条' },
+      { id: 2, text: '第二条' },
+    ]
+    expect(consumeFirstCanvasPrompt(prompts)).toEqual([{ id: 2, text: '第二条' }])
   })
 })

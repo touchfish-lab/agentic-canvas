@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AgentHarness } from '../harness'
 import { AgentSession } from '../session/session'
-import { CanvasAgentLock } from '../session/canvasLock'
+import { CanvasAgentLock, getTabOwner } from '../session/canvasLock'
 import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
@@ -50,12 +50,23 @@ export interface UseAgentHarnessResult {
 }
 
 export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAgentHarnessResult {
-  const [lock] = useState(() => new CanvasAgentLock(canvasId ?? 'default'))
-  const [locked, setLocked] = useState(() => !lock.tryAcquire())
+  // owner 存在 sessionStorage:StrictMode 两次初始化/刷新后仍是同一标签页身份,
+  // 因此同步 tryAcquire 不会把自己锁死。
+  const [lockState] = useState(() => {
+    const lock = new CanvasAgentLock(
+      canvasId ?? 'default',
+      window.localStorage,
+      Date.now,
+      undefined,
+      getTabOwner(),
+    )
+    return { lock, owned: lock.tryAcquire() }
+  })
+  const lock = lockState.lock
+  const [locked, setLocked] = useState(!lockState.owned)
   const [session] = useState(() => {
     const restored = new AgentSession(canvasId ?? 'default')
-    // 没拿到写入锁的标签页不能改 session;等接管后再恢复 interrupted
-    if (lock.snapshot().owned) restored.recoverInterruptedTurns()
+    if (lockState.owned) restored.recoverInterruptedTurns()
     return restored
   })
   const [initialView] = useState(() => deriveSessionView(session.events()))
@@ -89,7 +100,21 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     const lastUser = [...session.events()].reverse().find((event) => event.kind === 'user')
     harnessRef.current = new AgentHarness({
       runtime: deps.runtime,
-      executeTool: deps.executeTool,
+      executeTool: (call, episode) => {
+        // 后台标签页 timer 被节流时 lease 可能已过期;每次工具写入前再验一次。
+        // StrictMode cleanup 也会短暂释放 lease,所以无其他 owner 时先尝试重取。
+        if (!lock.snapshot().owned && !lock.tryAcquire()) {
+          return Promise.resolve({
+            ok: false,
+            toolName: call.toolName,
+            callId: call.callId,
+            code: 'execution_failed',
+            message: '当前标签页已失去画布写入租约,工具未执行',
+          })
+        }
+        setLocked(false)
+        return deps.executeTool(call, episode)
+      },
       ...(lastUser === undefined
         ? {}
         : {
@@ -314,11 +339,12 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     ): Promise<void> => {
       const harness = harnessRef.current
       if (harness === null || busyRef.current) return
-      if (!lock.snapshot().owned) {
+      if (!lock.snapshot().owned && !lock.tryAcquire()) {
         setLocked(true)
         setNotice('另一个标签页正在使用当前画布,本轮输入未发送')
         return
       }
+      setLocked(false)
       const text = raw.trim()
       if (text === '' && images.length === 0) return
       setNotice(null)
@@ -330,11 +356,12 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
   const retry = useCallback(async (): Promise<void> => {
     const harness = harnessRef.current
     if (harness === null || busyRef.current) return
-    if (!lock.snapshot().owned) {
+    if (!lock.snapshot().owned && !lock.tryAcquire()) {
       setLocked(true)
       setNotice('另一个标签页正在使用当前画布,无法重试')
       return
     }
+    setLocked(false)
     const stream = harness.retry()
     if (stream === null) {
       setCanRetry(false)

@@ -68,3 +68,9 @@ export function clearCanvasPromptQueue(
     // ignore
   }
 }
+
+export function consumeFirstCanvasPrompt(
+  prompts: readonly CanvasPrompt[],
+): readonly CanvasPrompt[] {
+  return prompts.slice(1)
+}

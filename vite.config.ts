@@ -73,7 +73,7 @@ async function providerProxyMiddleware(
 ): Promise<void> {
   const stripped = request.url ?? ''
   const isWebSearch = stripped.startsWith('/web-search')
-  const isImageProxy = stripped.startsWith('/image?')
+  const isImageProxy = stripped === '/image' || stripped.startsWith('/image?')
   if (
     !isWebSearch &&
     !isImageProxy &&

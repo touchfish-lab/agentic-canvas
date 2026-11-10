@@ -227,7 +227,7 @@ Web search：
 - `initialLastInput` 从最近一条 user 事件恢复，刷新后错误气泡仍可重试；
 - tool result output 最多 4000 字符进入后续 provider history，图片 URL/来源不丢。
 - 画布 composer 的外部指令进入队列，Agent busy 时不会丢弃；队列按 canvasId 持久化。
-- 同一画布使用 localStorage lease 做单标签页 Agent 写入锁；其他标签页显示只读，租约 TTL 8s、1s 心跳/接管检查。
+- 同一画布使用 localStorage lease 做单标签页 Agent 写入锁；其他标签页显示只读，租约 TTL 8s、1s 心跳/接管检查；每次工具写 store 前再验 lease，后台节流时不会双写。
 - 已补：turn 内 step 序号进入 request/tool 事件，tool-finished 带 durationMs，执行日志显示 Step/耗时。
 - 仍缺：独立 step-start/step-end 事件、turn/end 更细 reason、tool pre/post waterfall。
 
@@ -252,7 +252,7 @@ Web search：
 - `reflow_scene` 会删除旧子元素，用户手工连到子元素上的 connector 会级联清理；
 - `/api/web-search` 与 `/api/image` 只挂 Vite dev/preview，生产部署需另接 server middleware；
 - 产品海报必须有真实图片；没有图片时改用 editorial-poster 或先搜索；
-- 图片代理已支持，但未做裁剪/画布资产化；
+- 图片代理已支持位图白名单/流式上限/nosniff，但未做裁剪/画布资产化；
 - 几何避让只保证两端 bbox 不重叠；重叠时允许穿过；
 - 多人协同只有事务归因基础，M3 未实现；
 - 没有演示视频；

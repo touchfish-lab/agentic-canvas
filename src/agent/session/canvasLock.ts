@@ -9,6 +9,20 @@ import { createId } from '../../shared/id'
 
 export const CANVAS_AGENT_LOCK_PREFIX = 'ac::canvas::agent-lock::v1::'
 export const CANVAS_AGENT_LOCK_TTL_MS = 8_000
+const TAB_OWNER_KEY = 'ac::canvas::agent-tab-owner::v1'
+
+/** 同一标签页刷新后保持同一 owner,避免旧 lease 把自己锁住。 */
+export function getTabOwner(storage: Storage = window.sessionStorage): string {
+  try {
+    const existing = storage.getItem(TAB_OWNER_KEY)
+    if (existing !== null && existing !== '') return existing
+    const owner = createId('tab')
+    storage.setItem(TAB_OWNER_KEY, owner)
+    return owner
+  } catch {
+    return createId('tab')
+  }
+}
 
 interface LockPayload {
   readonly owner: string
@@ -39,7 +53,7 @@ function parsePayload(raw: string | null): LockPayload | null {
 }
 
 export class CanvasAgentLock {
-  readonly owner = createId('tab')
+  readonly owner: string
   private readonly key: string
   private readonly storage: Storage
   private readonly now: () => number
@@ -50,7 +64,9 @@ export class CanvasAgentLock {
     storage: Storage = window.localStorage,
     now: () => number = Date.now,
     ttlMs = CANVAS_AGENT_LOCK_TTL_MS,
+    owner = createId('tab'),
   ) {
+    this.owner = owner
     this.key = lockKey(canvasId)
     this.storage = storage
     this.now = now

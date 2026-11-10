@@ -11,6 +11,7 @@ import { AgentPanel } from '../agent/panel'
 import { describeMode } from './modeLabel'
 import {
   clearCanvasPromptQueue,
+  consumeFirstCanvasPrompt,
   loadCanvasPromptQueue,
   saveCanvasPromptQueue,
   type CanvasPrompt,
@@ -800,7 +801,7 @@ export function App() {
                   setInitialImages([])
                 }}
                 externalPrompt={canvasPrompts[0] ?? null}
-                onExternalPromptConsumed={() => setCanvasPrompts([])}
+                onExternalPromptConsumed={() => setCanvasPrompts(consumeFirstCanvasPrompt)}
                 modeLabel={describeMode(runtimeLabel, runtimeModel)}
                 modeOptions={modeOptions}
                 activeMode={agentMode}
