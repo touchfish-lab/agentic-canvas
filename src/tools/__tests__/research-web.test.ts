@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createBuiltinToolRegistry } from '../builtin'
+import { clearWebSearchCache } from '../builtin/web-search'
 import type { ToolExecutionContext } from '../registry'
 import { createTempIdScope } from '../temp-id'
 
@@ -22,6 +23,7 @@ const ctx: ToolExecutionContext = {
   tempIds: createTempIdScope(() => 'id'),
 }
 
+beforeEach(() => clearWebSearchCache())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('research_web', () => {
@@ -85,6 +87,28 @@ describe('research_web', () => {
       output.images.filter((image) => image.url === 'https://cdn.example.com/same.jpg'),
     ).toHaveLength(1)
     expect(result.summary).toContain('官方 1 张')
+  })
+
+  it('重复研究同一组 query 复用 5 分钟缓存', async () => {
+    clearWebSearchCache()
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { queries: string[] }
+      return new Response(
+        JSON.stringify({
+          answer: body.queries[0],
+          sources: [],
+          images: [],
+          truncated: false,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const registry = createBuiltinToolRegistry()
+    const call = { callId: 'r-cache', toolName: 'research_web', input: { topic: '缓存主题' } }
+    await registry.execute(call, ctx)
+    await registry.execute({ ...call, callId: 'r-cache-2' }, ctx)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
   })
 
   it('四组全部失败才返回 execution_failed', async () => {

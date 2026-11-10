@@ -29,6 +29,7 @@
 - [x] 5.1 research_web 四组检索 + 分组输出
 - [x] 5.2 图片 sourceType/尺寸元数据
 - [x] 5.3 session 按 user/turn 边界截断
+- [x] 5.4 搜索 5 分钟缓存, 重复研究不重复请求
 
 ## 6. 验证
 

@@ -37,6 +37,20 @@ export interface WebSearchResponse {
 }
 
 const MAX_QUERIES = 4
+const SEARCH_CACHE_TTL_MS = 5 * 60_000
+const SEARCH_CACHE_LIMIT = 32
+
+interface SearchCacheEntry {
+  readonly expiresAt: number
+  readonly value: WebSearchResponse
+}
+
+const searchCache = new Map<string, SearchCacheEntry>()
+
+/** 测试/手动刷新用;生产路径按 5 分钟 TTL 复用同一组 query。 */
+export function clearWebSearchCache(): void {
+  searchCache.clear()
+}
 
 export const webSearchTool: ToolDefinition = {
   name: 'web_search',
@@ -75,6 +89,9 @@ export async function searchWeb(
   queries: readonly string[],
   fetchImpl: typeof fetch = fetch,
 ): Promise<WebSearchResponse> {
+  const cacheKey = JSON.stringify(queries)
+  const cached = searchCache.get(cacheKey)
+  if (cached !== undefined && cached.expiresAt > Date.now()) return cached.value
   const response = await fetchImpl('/api/web-search', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -138,12 +155,18 @@ export async function searchWeb(
       })
     }
   }
-  return {
+  const value: WebSearchResponse = {
     answer: record.answer,
     sources,
     images,
     truncated: record.truncated === true,
   }
+  if (searchCache.size >= SEARCH_CACHE_LIMIT) {
+    const oldest = searchCache.keys().next().value
+    if (oldest !== undefined) searchCache.delete(oldest)
+  }
+  searchCache.set(cacheKey, { expiresAt: Date.now() + SEARCH_CACHE_TTL_MS, value })
+  return value
 }
 
 function formatSearch(result: WebSearchResponse): string {

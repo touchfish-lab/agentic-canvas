@@ -110,7 +110,7 @@ export const researchWebHandler: BuiltinToolHandler = {
     await Promise.all(
       entries.map(async ([key, queries]) => {
         try {
-          const result = await searchWeb(queries.slice(0, 2))
+          const result = await searchWeb(queries.slice(0, 1))
           groups[key] = {
             answer: result.answer,
             sources: result.sources,
