@@ -47,12 +47,7 @@ describe('editorial-poster 布局', () => {
       'PingFang',
     )
     expect(texts.some((text) => text.includes('等待') || text.includes('产品主图'))).toBe(false)
-    expect(
-      layout.elements.some(
-        (element) =>
-          element.type === 'shape' && (element as { text: string }).text === 'BLG 3 : 1 T1',
-      ),
-    ).toBe(true)
+    expect(texts).toContain('BLG 3 : 1 T1')
   })
 
   it('artDirection 驱动配色/字体/照片调色', () => {

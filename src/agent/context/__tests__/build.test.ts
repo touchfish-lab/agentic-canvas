@@ -78,10 +78,10 @@ describe('buildCanvasContext', () => {
     store.applyTransaction(buildUserCreateTransaction(elements, 'ep-big'))
     store.setSelection([selected.id])
 
-    const context = buildCanvasContext(store, { maxChars: 3400 })
+    const context = buildCanvasContext(store, { maxChars: 3500 })
 
     expect(context.selected.map((element) => element.id)).toEqual([selected.id])
-    expect(context.estimatedChars).toBeLessThanOrEqual(3400)
+    expect(context.estimatedChars).toBeLessThanOrEqual(3500)
     expect(context.nearby.length).toBeLessThan(12)
     expect(context.history.length).toBeLessThanOrEqual(1)
     expect(context.omitted).toBeGreaterThan(0)

@@ -50,17 +50,6 @@ function shape(
   }
 }
 
-function labeledShape(
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  content: string,
-  style: ShapeElement['style'],
-): ShapeElement {
-  return { ...shape(x, y, width, height, style), text: content }
-}
-
 function image(
   x: number,
   y: number,
@@ -158,41 +147,70 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
       }
     }
   } else {
-    // 没有照片时用深色氛围底,绝不画“等待图片”的占位卡
+    // 无图不是“占位卡”:用细网格/同心描边环/角标组一张可读的图形海报
     elements.push(
       shape(40, 40, WIDTH - 80, HEIGHT - 80, {
         fill: background,
-        stroke: '#071426',
+        stroke: background,
         strokeWidth: 0,
         borderRadius: 0,
       }),
-      shape(
-        700,
-        40,
-        460,
-        460,
-        {
-          fill: 'rgba(13, 148, 136, 0.24)',
-          stroke: 'rgba(13, 148, 136, 0)',
-          strokeWidth: 0,
-          borderRadius: 360,
-        },
-        'circle',
-      ),
-      shape(
-        40,
-        480,
-        520,
-        280,
-        {
-          fill: 'rgba(37, 99, 235, 0.22)',
-          stroke: 'rgba(37, 99, 235, 0)',
-          strokeWidth: 0,
-          borderRadius: 350,
-        },
-        'circle',
-      ),
     )
+    // 右侧垂直标尺,与同心环保持不重叠
+    for (const x of [700, 724, 748]) {
+      elements.push(
+        shape(x, 64, 1, 672, {
+          fill: 'rgba(94, 234, 212, 0.22)',
+          stroke: 'rgba(94, 234, 212, 0)',
+          strokeWidth: 0,
+          borderRadius: 0,
+        }),
+      )
+    }
+    // 同心描边环:彼此完全包含,store 的图形重叠校验允许
+    for (const [x, y, size, opacity] of [
+      [790, 70, 360, 0.24],
+      [850, 130, 240, 0.32],
+      [910, 190, 120, 0.42],
+    ] as const) {
+      elements.push(
+        shape(
+          x,
+          y,
+          size,
+          size,
+          {
+            fill: 'rgba(0, 0, 0, 0)',
+            stroke: `rgba(94, 234, 212, ${opacity})`,
+            strokeWidth: 1.2,
+            borderRadius: 0,
+          },
+          'circle',
+        ),
+      )
+    }
+    // 四角标记:拆成不重叠的横/竖短线
+    for (const [x, y, hx, vy] of [
+      [48, 48, 1, 1],
+      [WIDTH - 48, 48, -1, 1],
+      [48, HEIGHT - 48, 1, -1],
+      [WIDTH - 48, HEIGHT - 48, -1, -1],
+    ] as const) {
+      elements.push(
+        shape(hx > 0 ? x : x - 30, y, 30, 2, {
+          fill: 'rgba(94, 234, 212, 0.58)',
+          stroke: 'rgba(94, 234, 212, 0)',
+          strokeWidth: 0,
+          borderRadius: 0,
+        }),
+        shape(hx > 0 ? x : x - 2, vy > 0 ? y + 2 : y - 30, 2, 28, {
+          fill: 'rgba(94, 234, 212, 0.58)',
+          stroke: 'rgba(94, 234, 212, 0)',
+          strokeWidth: 0,
+          borderRadius: 0,
+        }),
+      )
+    }
   }
 
   // 强调条:左对齐用竖条,居中用短横线
@@ -285,15 +303,19 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
             ? 1120 - badgeWidth
             : 92
     elements.push(
-      labeledShape(badgeX, cursor, badgeWidth, 34, spec.badge, {
+      shape(badgeX, cursor, badgeWidth, 34, {
         fill: 'rgba(2, 8, 23, 0.42)',
         stroke: accent,
         strokeWidth: 1.2,
         borderRadius: 2,
+      }),
+      text(badgeX, cursor, badgeWidth, 34, spec.badge, {
         fontSize: 13,
         fontWeight: 700,
+        fontFamily: type.fontFamily,
         color: textColor,
         textAlign: 'center',
+        textShadow: 'auto',
       }),
     )
     cursor += 40

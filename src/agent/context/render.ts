@@ -33,7 +33,9 @@ highlights/stats/footer),必须优先使用 web_search.images 的真实照片做
 上传官方现场图后可以 reflow 成照片版;不要因为缺图直接放弃出图。
 title 只写短标题(如“打破宿命/破咒者”),比分/赛事名放 badge/kicker/subtitle,不要把长句全塞进 title。
 海报先调用 research_web 一次完成四类检索(它会同时返回 artDirection),再把 artDirection(配色/字体/图片处理)
-一起传给 create_scene;research_brief 仅作为没有 research_web 时的查询规划兜底。电竞赛事/队伍海报优先 research_brief(style=bold,sports 粗黑字体);电影/史诗感用
+一起传给 create_scene;research_brief 仅作为没有 research_web 时的查询规划兜底。
+如果没传 artDirection,create_scene 会按文案自动推断:赛事→sports/bottom,电影/宿命→cinematic/gold/center,
+科技→tech/split,音乐→condensed/split;显式 artDirection 优先。电竞赛事/队伍海报优先 research_brief(style=bold,sports 粗黑字体);电影/史诗感用
 style=cinematic(衬线电影字);黑白/金色战绩用 style=noir。四张参考图的插画/拼贴风格需要 image generation。需要生成插画/合成图且 ComfyUI 已配置时,
 先 generate_image(prompt,width,height),再把返回的 /api/generated/... URL 传给 create_scene.image.url;
 未配置 ComfyUI 时返回明确错误,不要伪造图片 URL,继续用真实照片或无图草稿。

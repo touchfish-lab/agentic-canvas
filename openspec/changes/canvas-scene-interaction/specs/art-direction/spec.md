@@ -26,3 +26,15 @@ artDirection 必须（MUST）支持 left/center/right/split/bottom 五种构图�
 #### Scenario: 居中金色标题
 - **WHEN** artDirection={composition:'center'|'split', titleFill:'gold', typography:'sports'}
 - **THEN** 标题居中、88px、金色渐变，保存并重排成功
+
+### Requirement: 文案驱动的默认风格
+
+未显式提供 artDirection 时，create_scene/reflow_scene 必须（MUST）按标题/副标题/要点推断视觉风格；显式字段必须（MUST）覆盖推断值。
+
+#### Scenario: 赛事文案
+- **WHEN** 标题含 PGL Major/决赛/战队
+- **THEN** 推断 sports + bottom
+
+#### Scenario: 电影文案
+- **WHEN** 标题含 命运/宿命/破咒
+- **THEN** 推断 cinematic + center + gold

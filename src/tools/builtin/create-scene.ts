@@ -21,6 +21,7 @@ import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import { validateSceneLayout, validateSceneSpec } from '../../canvas/layout/validate'
 import type { SceneSpec } from '../../canvas/layout/types'
+import { mergeInferredArtDirection } from '../../canvas/layout/inferStyle'
 
 export const createSceneTool: ToolDefinition = {
   name: 'create_scene',
@@ -223,7 +224,11 @@ function buildScene(
       '产品海报需要真实产品图;请先 web_search 取图,或新闻/赛事/人物海报改用 editorial-poster',
     )
   }
-  const layout = layoutScene(spec)
+  const effectiveSpec =
+    spec.template === 'editorial-poster'
+      ? { ...spec, artDirection: mergeInferredArtDirection(spec) }
+      : spec
+  const layout = layoutScene(effectiveSpec)
   const validation = validateSceneLayout(layout)
   if (!validation.ok) {
     return invalid(call, validation.issue.path, validation.issue.message)
@@ -273,7 +278,11 @@ export const createSceneHandler: BuiltinToolHandler = {
 
     const allocated = allocateSceneIds(scene.elements, ctx)
     const children = attachSceneId(allocated.elements, allocated.sceneId)
-    const sceneElement = buildSceneElement(parsed.spec, allocated.sceneId, children)
+    const effectiveSpec =
+      parsed.spec.template === 'editorial-poster'
+        ? { ...parsed.spec, artDirection: mergeInferredArtDirection(parsed.spec) }
+        : parsed.spec
+    const sceneElement = buildSceneElement(effectiveSpec, allocated.sceneId, children)
     const transaction = transactionFor([...children, sceneElement], ctx)
     ctx.store.apply(transaction)
 
@@ -297,7 +306,11 @@ export const createSceneHandler: BuiltinToolHandler = {
 
     const allocated = allocateSceneIds(scene.elements, ctx)
     const children = attachSceneId(allocated.elements, allocated.sceneId)
-    const sceneElement = buildSceneElement(parsed.spec, allocated.sceneId, children)
+    const effectiveSpec =
+      parsed.spec.template === 'editorial-poster'
+        ? { ...parsed.spec, artDirection: mergeInferredArtDirection(parsed.spec) }
+        : parsed.spec
+    const sceneElement = buildSceneElement(effectiveSpec, allocated.sceneId, children)
     return {
       kind: 'plan',
       plan: {

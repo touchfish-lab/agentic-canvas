@@ -16,6 +16,7 @@ import type { CanvasElement, SceneElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import { validateSceneSpec } from '../../canvas/layout/validate'
 import type { SceneSpec } from '../../canvas/layout/types'
+import { mergeInferredArtDirection } from '../../canvas/layout/inferStyle'
 
 export const reflowSceneTool: ToolDefinition = {
   name: 'reflow_scene',
@@ -82,9 +83,13 @@ function plan(
       '产品海报需要真实产品图;请改用 editorial-poster 或先补充图片',
     )
   }
-  const layout = layoutScene(parsed.spec)
+  const effectiveSpec =
+    parsed.spec.template === 'editorial-poster'
+      ? { ...parsed.spec, artDirection: mergeInferredArtDirection(parsed.spec) }
+      : parsed.spec
+  const layout = layoutScene(effectiveSpec)
   const children = attachSceneId(layout.elements, scene.id)
-  const sceneElement = buildSceneElement(parsed.spec, scene.id, children)
+  const sceneElement = buildSceneElement(effectiveSpec, scene.id, children)
   const oldChildren = Object.values(document).filter(
     (element) => element.sceneId === sceneId && element.type !== 'scene',
   )
@@ -102,7 +107,7 @@ function plan(
       }
     }
   }
-  return { scene, spec: parsed.spec, oldChildren, children, sceneElement }
+  return { scene, spec: effectiveSpec, oldChildren, children, sceneElement }
 }
 
 function transactionFor(

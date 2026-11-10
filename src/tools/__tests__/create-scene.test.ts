@@ -182,12 +182,7 @@ describe('create_scene × 真实 CanvasStore', () => {
       .map((element) => (element as { text: string }).text)
     expect(texts).toContain('打破宿命')
     expect(texts.some((text) => text.includes('等待') || text.includes('产品主图'))).toBe(false)
-    expect(
-      elements.some(
-        (element) =>
-          element.type === 'shape' && (element as { text?: string }).text === 'BLG 3 : 1 T1',
-      ),
-    ).toBe(true)
+    expect(texts).toContain('BLG 3 : 1 T1')
   })
 
   it('editorial-poster 没有真实照片时仍生成排版草稿并标注无图', async () => {

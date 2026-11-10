@@ -45,6 +45,8 @@
 - [x] 7.2 solid/gold/silver 标题填充
 - [x] 7.3 中文字体 ZCOOL/Noto Serif SC 打包与六套 typography 校验
 - [x] 7.4 style 枚举在 store 写入边界校验
+- [x] 7.5 无图背景改为网格/描边环/角标
+- [x] 7.6 文案自动推断 sports/cinematic/tech/music/documentary
 
 ## 8. 文档/验证
 
