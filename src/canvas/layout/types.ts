@@ -78,7 +78,7 @@ export interface TimelineSpec {
 export type EditorialTypography =
   'display' | 'serif' | 'condensed' | 'sports' | 'cinematic' | 'tech'
 export type EditorialImageTreatment = 'none' | 'noir' | 'sepia' | 'cinematic'
-export type EditorialComposition = 'left' | 'center' | 'right' | 'split'
+export type EditorialComposition = 'left' | 'center' | 'right' | 'split' | 'bottom'
 export type EditorialTitleFill = 'solid' | 'gold' | 'silver'
 
 export interface EditorialArtDirection {

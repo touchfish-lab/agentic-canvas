@@ -105,6 +105,24 @@ describe('editorial-poster 布局', () => {
     expect(title?.style?.fontSize).toBe(64)
   })
 
+  it('bottom 底部标题构图: 标题下移, 数据在右上且布局合法', () => {
+    const layout = layoutEditorialPoster({
+      ...spec,
+      artDirection: { composition: 'bottom', typography: 'cinematic' },
+    })
+    expect(validateSceneSpec({ ...spec, artDirection: { composition: 'bottom' } }).ok).toBe(true)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+    const title = layout.elements.find(
+      (element) => element.type === 'text' && (element as { text: string }).text === '打破宿命',
+    ) as { position: { y: number }; style?: { textAlign?: string } } | undefined
+    expect(title?.position.y).toBe(470)
+    expect(title?.style?.textAlign).toBe('left')
+    const stat = layout.elements.find(
+      (element) => element.type === 'text' && (element as { text: string }).text === 'BLG 3:1 T1',
+    ) as { position: { x: number; y: number } } | undefined
+    expect(stat?.position.x).toBe(820)
+  })
+
   it('center/right 构图与标题质感可切换且布局合法', () => {
     for (const composition of ['center', 'right'] as const) {
       const layout = layoutEditorialPoster({

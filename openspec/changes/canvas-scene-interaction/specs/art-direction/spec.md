@@ -21,7 +21,7 @@ editorial-poster 必须（MUST）接受 artDirection，并用其驱动背景、�
 
 ### Requirement: 构图与标题质感
 
-artDirection 必须（MUST）支持 left/center/right/split 四种构图与 solid/gold/silver 三种标题填充；SFC 校验必须接受全部六套 typography 值。
+artDirection 必须（MUST）支持 left/center/right/split/bottom 五种构图与 solid/gold/silver 三种标题填充；SFC 校验必须接受全部六套 typography 值。
 
 #### Scenario: 居中金色标题
 - **WHEN** artDirection={composition:'center'|'split', titleFill:'gold', typography:'sports'}

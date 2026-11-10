@@ -110,11 +110,12 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
   const type = typePreset(art.typography)
   const align = art.composition ?? 'left'
   const split = align === 'split'
-  const textAlign = split ? 'left' : align
-  const contentX = split ? 64 : align === 'right' ? 360 : 92
-  const contentW = split ? 500 : align === 'center' ? 1016 : 760
-  const statsBaseX = split ? 64 : 760
-  const statsWidth = split ? 220 : 184
+  const bottom = align === 'bottom'
+  const textAlign = split || bottom ? 'left' : align
+  const contentX = split ? 64 : bottom ? 92 : align === 'right' ? 360 : 92
+  const contentW = split ? 500 : bottom ? 700 : align === 'center' ? 1016 : 760
+  const statsBaseX = split ? 64 : bottom ? 820 : 760
+  const statsWidth = split ? 220 : bottom ? 150 : 184
   const textFill = art.titleFill === 'solid' ? undefined : art.titleFill
 
   if (spec.image !== undefined) {
@@ -145,6 +146,16 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
           borderRadius: 0,
         }),
       )
+      if (bottom) {
+        elements.push(
+          shape(40, 330, WIDTH - 80, 430, {
+            fill: 'rgba(2, 8, 23, 0.58)',
+            stroke: 'rgba(2, 8, 23, 0)',
+            strokeWidth: 0,
+            borderRadius: 0,
+          }),
+        )
+      }
     }
   } else {
     // 没有照片时用深色氛围底,绝不画“等待图片”的占位卡
@@ -200,12 +211,19 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
             strokeWidth: 0,
             borderRadius: 2,
           })
-        : shape(64, 88, 9, 64, {
-            fill: accent,
-            stroke: accent,
-            strokeWidth: 0,
-            borderRadius: 5,
-          }),
+        : bottom
+          ? shape(92, 448, 96, 4, {
+              fill: accent,
+              stroke: accent,
+              strokeWidth: 0,
+              borderRadius: 2,
+            })
+          : shape(64, 88, 9, 64, {
+              fill: accent,
+              stroke: accent,
+              strokeWidth: 0,
+              borderRadius: 5,
+            }),
   )
 
   if (spec.kicker !== undefined) {
@@ -219,9 +237,9 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     )
   }
 
-  const titleFont = split ? 64 : align === 'center' ? 88 : 72
-  const titleY = split ? 84 : align === 'center' ? 106 : 84
-  const titleHeight = blockHeight(spec.title, contentW, titleFont, 100, 260)
+  const titleFont = split ? 64 : bottom ? 68 : align === 'center' ? 88 : 72
+  const titleY = split ? 84 : bottom ? 470 : align === 'center' ? 106 : 84
+  const titleHeight = blockHeight(spec.title, contentW, titleFont, 100, bottom ? 200 : 260)
   const titleStroke = textFill === undefined ? type.textStroke : 'rgba(255, 249, 220, 0.5)'
   const titleStrokeWidth = textFill === undefined ? type.textStrokeWidth : 1
   elements.push(
@@ -259,11 +277,13 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     const badgeWidth = Math.min(320, Math.max(120, spec.badge.length * 20 + 40))
     const badgeX = split
       ? 64
-      : align === 'center'
-        ? 92 + (1016 - badgeWidth) / 2
-        : align === 'right'
-          ? 1120 - badgeWidth
-          : 92
+      : bottom
+        ? 92
+        : align === 'center'
+          ? 92 + (1016 - badgeWidth) / 2
+          : align === 'right'
+            ? 1120 - badgeWidth
+            : 92
     elements.push(
       labeledShape(badgeX, cursor, badgeWidth, 34, spec.badge, {
         fill: 'rgba(2, 8, 23, 0.42)',
@@ -291,43 +311,56 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     cursor += height + 8
   }
 
-  const highlightTop = Math.max(cursor + 10, split ? 500 : 548)
+  const highlightTop = bottom ? 246 : Math.max(cursor + 10, split ? 500 : 548)
   ;(spec.highlights ?? []).forEach((highlight, index) => {
     elements.push(
-      text(split ? 64 : 92, highlightTop + index * 30, split ? 500 : 620, 26, `▸  ${highlight}`, {
-        fontSize: 14,
-        fontWeight: 600,
-        color: textColor,
-        textAlign: 'left',
-      }),
+      text(
+        split ? 64 : 92,
+        highlightTop + index * 30,
+        split ? 500 : bottom ? 700 : 620,
+        26,
+        `▸  ${highlight}`,
+        {
+          fontSize: 14,
+          fontWeight: 600,
+          color: textColor,
+          textAlign: 'left',
+        },
+      ),
     )
   })
 
   // 右下数据区:不使用参数卡,保持杂志海报的留白
   if ((spec.stats ?? []).length > 0) {
     elements.push(
-      shape(split ? 64 : 760, split ? 600 : 540, split ? 500 : 358, 1, {
-        fill: accent,
-        stroke: accent,
-        strokeWidth: 0,
-        borderRadius: 0,
-      }),
+      shape(
+        bottom ? 820 : split ? 64 : 760,
+        bottom ? 338 : split ? 600 : 540,
+        bottom ? 300 : split ? 500 : 358,
+        1,
+        {
+          fill: accent,
+          stroke: accent,
+          strokeWidth: 0,
+          borderRadius: 0,
+        },
+      ),
     )
   }
   ;(spec.stats ?? []).forEach((item, index) => {
     const column = index % 2
     const row = Math.floor(index / 2)
-    const x = statsBaseX + column * (split ? 236 : 196)
-    const y = split ? 612 + row * 54 : 548 + row * 74
+    const x = statsBaseX + column * (bottom ? 164 : split ? 236 : 196)
+    const y = bottom ? 352 + row * 70 : split ? 612 + row * 54 : 548 + row * 74
     elements.push(
-      text(x, y, statsWidth, split ? 30 : 40, item.value, {
-        fontSize: split ? 24 : 30,
+      text(x, y, statsWidth, bottom ? 34 : split ? 30 : 40, item.value, {
+        fontSize: bottom ? 26 : split ? 24 : 30,
         fontWeight: 800,
         color: textColor,
         textAlign: 'left',
       }),
-      text(x, y + (split ? 30 : 42), statsWidth, 18, item.label, {
-        fontSize: split ? 10 : 12,
+      text(x, y + (bottom ? 36 : split ? 30 : 42), statsWidth, 18, item.label, {
+        fontSize: bottom ? 11 : split ? 10 : 12,
         color: muted,
         textAlign: 'left',
       }),
@@ -338,7 +371,7 @@ export function layoutEditorialPoster(spec: EditorialPosterSpec): SceneLayout {
     spec.footer ?? (spec.image === undefined ? '暂无授权现场图 · 可上传官方图后重排' : undefined)
   if (footer !== undefined) {
     elements.push(
-      text(64, 730, split ? 500 : 1072, 20, footer, {
+      text(64, 730, split ? 500 : bottom ? 700 : 1072, 20, footer, {
         fontSize: 11,
         color: muted,
         textAlign: 'left',

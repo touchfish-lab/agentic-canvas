@@ -41,7 +41,7 @@
 
 ## 7. 构图与标题质感
 
-- [x] 7.1 left/center/right/split 构图
+- [x] 7.1 left/center/right/split/bottom 构图
 - [x] 7.2 solid/gold/silver 标题填充
 - [x] 7.3 中文字体 ZCOOL/Noto Serif SC 打包与六套 typography 校验
 
