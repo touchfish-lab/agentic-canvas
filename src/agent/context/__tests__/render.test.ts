@@ -33,6 +33,8 @@ describe('renderCanvasContext', () => {
     expect(rendered).toContain('timeline')
     expect(rendered).toContain('reflow_scene')
     expect(rendered).toContain('search_elements')
+    expect(rendered).toContain('research_web')
+    expect(rendered).toContain('sourceType')
     expect(rendered).toContain('arrange_elements')
   })
 })

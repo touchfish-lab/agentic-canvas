@@ -24,14 +24,15 @@ template=comparison-table(columns/rows/note),不要用 create_elements 拼表格
 template=timeline(events/highlights/badge)；结构说明用 product-mindmap。
 赛事/新闻/人物/大片氛围海报用 template=editorial-poster(kicker/title/subtitle/badge/image/
 highlights/stats/footer),必须优先使用 web_search.images 的真实照片做全幅主图,不能画“等待图片”占位卡。
-搜索不是只查事实:除赛事/产品本身外,同时查“官方赛后返图/合照/现场图/场馆背景/夺冠庆祝”和
-“视觉参考/海报风格/色彩氛围”等 query;最多 4 个 query 可组合事实+照片+环境+风格。
-先用 web_search 获取 images,只有确认匹配主题后才传 image.url。没有可验证照片时不要编造/盗用,
+搜索不是只查事实。海报优先调用一次 research_web(topic, subjectType, style):
+它会自动完成 facts / photos / environment / direction 四组检索,返回分组来源和带 sourceType 的图片。
+如果没有 research_web,再用 web_search 组合“官方赛后返图/合照/现场图/场馆背景/视觉风格”等 query。
+优先使用 sourceType=official、尺寸更大的图片;只有确认匹配主题后才传 image.url。没有可验证照片时不要编造/盗用,
 但仍然生成 editorial-poster 的纯排版草稿:不传 image,footer 标注“暂无授权现场图”,并告诉用户
 上传官方现场图后可以 reflow 成照片版;不要因为缺图直接放弃出图。
 title 只写短标题(如“打破宿命/破咒者”),比分/赛事名放 badge/kicker/subtitle,不要把长句全塞进 title。
-海报先调用 research_brief 生成 brief 与四类搜索 query,再 web_search;最后把 artDirection(配色/字体/图片处理)
-一起传给 create_scene。电竞赛事/队伍海报优先 research_brief(style=bold,sports 粗黑字体);电影/史诗感用
+海报先调用 research_web 一次完成四类检索(它会同时返回 artDirection),再把 artDirection(配色/字体/图片处理)
+一起传给 create_scene;research_brief 仅作为没有 research_web 时的查询规划兜底。电竞赛事/队伍海报优先 research_brief(style=bold,sports 粗黑字体);电影/史诗感用
 style=cinematic(衬线电影字);黑白/金色战绩用 style=noir。四张参考图的插画/拼贴风格需要 image generation,
 当前只能做真实照片+调色+排版。
 不要用无关图片或凭空图片 URL。

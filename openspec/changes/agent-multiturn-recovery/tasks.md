@@ -24,7 +24,13 @@
 - [x] 4.2 tool-finished 记录 durationMs, ExecutionLog 展示
 - [x] 4.3 单测 step=1 / duration>=0
 
-## 5. 验证
+## 5. 检索优化
 
-- [x] 5.1 lint / typecheck / test / format / build
-- [x] 5.2 openspec validate
+- [x] 5.1 research_web 四组检索 + 分组输出
+- [x] 5.2 图片 sourceType/尺寸元数据
+- [x] 5.3 session 按 user/turn 边界截断
+
+## 6. 验证
+
+- [x] 6.1 lint / typecheck / test / format / build
+- [x] 6.2 openspec validate

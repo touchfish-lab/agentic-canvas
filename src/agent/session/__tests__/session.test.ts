@@ -174,6 +174,17 @@ describe('AgentSession', () => {
     expect(history[2]).toMatchObject({ role: 'tool', toolCallId: 'c1' })
   })
 
+  it('超过 1000 条时从 user 事件/新 turn 边界截断', () => {
+    const session = new AgentSession('canvas-trim', storage)
+    for (let index = 0; index < 500; index += 1) {
+      session.append({ kind: 'user', turnId: `t${index}`, text: `u${index}` })
+      session.append({ kind: 'turn', turnId: `t${index}`, status: 'finished' })
+    }
+    session.append({ kind: 'user', turnId: 'tail', text: 'tail' })
+    expect(session.events().length).toBeLessThanOrEqual(1000)
+    expect(session.events()[0]?.kind).toBe('user')
+  })
+
   it('recoverInterruptedTurns 把 open turn 持久化为 interrupted', () => {
     const session = new AgentSession('canvas-interrupted', storage)
     const recorder = new SessionRecorder(session)

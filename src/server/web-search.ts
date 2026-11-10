@@ -25,6 +25,10 @@ export interface WebImage {
   readonly url: string
   readonly sourceUrl: string
   readonly alt?: string
+  readonly sourceTitle?: string
+  readonly sourceType?: 'official' | 'news' | 'unknown'
+  readonly width?: number
+  readonly height?: number
 }
 
 export interface WebSearchResult {
@@ -318,6 +322,19 @@ function extractImageUrls(html: string, baseUrl: string): string[] {
   return result.slice(0, 6)
 }
 
+function imageDimensions(url: string): { width?: number; height?: number } {
+  const match = /[_-]w[_-](\d{2,5})[_-]h[_-](\d{2,5})/i.exec(url)
+  if (match?.[1] === undefined || match[2] === undefined) return {}
+  return { width: Number(match[1]), height: Number(match[2]) }
+}
+
+function sourceTypeFor(url: string, title: string | undefined): 'official' | 'news' | 'unknown' {
+  const haystack = `${url} ${title ?? ''}`
+  if (/lolesports|lpl\.qq|riotgames|官方|赛事官方|战队官博/i.test(haystack)) return 'official'
+  if (/sina|hupu|qq\.com|163\.com|sohu|ifeng|weibo/i.test(haystack)) return 'news'
+  return 'unknown'
+}
+
 function imagePriority(url: string): number {
   let score = 0
   if (/news-editor|article|upload|photo|content|media/i.test(url)) score += 40
@@ -350,6 +367,9 @@ async function extractImages(
               url: imageUrl,
               sourceUrl: source.url,
               ...(source.title === undefined ? {} : { alt: source.title }),
+              ...(source.title === undefined ? {} : { sourceTitle: source.title }),
+              sourceType: sourceTypeFor(source.url, source.title),
+              ...imageDimensions(imageUrl),
             },
             score: imagePriority(imageUrl) + sourceBonus,
           })

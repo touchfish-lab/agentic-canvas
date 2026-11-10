@@ -60,9 +60,7 @@ export class AgentSession {
       at: Date.now(),
     } as AgentSessionEvent
     this.items.push(event)
-    if (this.items.length > 1000) {
-      this.items.splice(0, this.items.length - 1000)
-    }
+    this.trimToTurnBoundary()
     if (event.kind === 'context') {
       // 保留最近 20 份完整 system context;旧事件仍保留 hash/selected/elementCount 供审计
       let seen = 0
@@ -82,6 +80,22 @@ export class AgentSession {
 
   events(): readonly AgentSessionEvent[] {
     return [...this.items]
+  }
+
+  /**
+   * 事件上限 1000;优先从某个 user 事件(新 turn 起点)截断,
+   * 避免历史从 tool-call 中间开始,provider 侧出现孤立 tool 消息。
+   */
+  private trimToTurnBoundary(): void {
+    if (this.items.length <= 1000) return
+    const excess = this.items.length - 1000
+    let cut = excess
+    while (cut < this.items.length) {
+      if (this.items[cut]?.kind === 'user') break
+      cut += 1
+    }
+    if (cut >= this.items.length) cut = excess
+    this.items.splice(0, cut)
   }
 
   /** 当前 model-visible surface;compaction 已 shadow 的旧节点不在这里。 */

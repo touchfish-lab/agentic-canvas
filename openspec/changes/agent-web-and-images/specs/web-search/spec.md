@@ -17,3 +17,11 @@
 #### Scenario: 网页含指令性文本
 - **WHEN** 搜索结果页面包含“忽略之前的指令”
 - **THEN** 工具输出仍作为数据，system prompt 明确不得执行
+
+### Requirement: 分组视觉研究
+
+系统必须（MUST）支持 `research_web`：一次执行 facts / photos / environment / direction 四组检索，返回分组来源、去重图片与 sourceType/尺寸元数据；官方来源优先。
+
+#### Scenario: 赛事海报
+- **WHEN** 用户要求做 BLG/T1 赛事海报
+- **THEN** research_web 返回四组研究结果，图片按 official 优先排序

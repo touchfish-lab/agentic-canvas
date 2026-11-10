@@ -23,6 +23,10 @@ export interface WebImage {
   readonly url: string
   readonly sourceUrl: string
   readonly alt?: string
+  readonly sourceTitle?: string
+  readonly sourceType?: 'official' | 'news' | 'unknown'
+  readonly width?: number
+  readonly height?: number
 }
 
 export interface WebSearchResponse {
@@ -123,6 +127,14 @@ export async function searchWeb(
         url: item.url,
         sourceUrl: item.sourceUrl,
         ...(typeof item.alt === 'string' ? { alt: item.alt } : {}),
+        ...(typeof item.sourceTitle === 'string' ? { sourceTitle: item.sourceTitle } : {}),
+        ...(item.sourceType === 'official' ||
+        item.sourceType === 'news' ||
+        item.sourceType === 'unknown'
+          ? { sourceType: item.sourceType }
+          : {}),
+        ...(typeof item.width === 'number' ? { width: item.width } : {}),
+        ...(typeof item.height === 'number' ? { height: item.height } : {}),
       })
     }
   }
@@ -149,7 +161,10 @@ function formatSearch(result: WebSearchResponse): string {
   if (result.images.length > 0) {
     parts.push(
       `Images found in source pages (photos or product images; only use if they match the requested subject):\n${result.images
-        .map((image) => `- ${image.url} (source: ${image.sourceUrl})`)
+        .map(
+          (image) =>
+            `- ${image.url} (source: ${image.sourceUrl}; ${image.sourceType ?? 'unknown'}; ${image.width ?? '?'}x${image.height ?? '?'})`,
+        )
         .join('\n')}`,
     )
   }

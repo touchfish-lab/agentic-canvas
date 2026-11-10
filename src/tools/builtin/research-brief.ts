@@ -10,8 +10,8 @@ import type {
 import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
 import type { EditorialArtDirection } from '../../canvas/layout/types'
 
-type SubjectType = 'team' | 'product' | 'person' | 'event'
-type VisualStyle = 'cinematic' | 'noir' | 'documentary' | 'bold'
+export type SubjectType = 'team' | 'product' | 'person' | 'event'
+export type VisualStyle = 'cinematic' | 'noir' | 'documentary' | 'bold'
 
 export interface VisualBrief {
   readonly topic: string
@@ -113,7 +113,11 @@ function invalid(call: ToolCall, message: string): ToolExecutionFailure {
   }
 }
 
-function buildBrief(topic: string, subjectType: SubjectType, style: VisualStyle): VisualBrief {
+export function buildVisualBrief(
+  topic: string,
+  subjectType: SubjectType,
+  style: VisualStyle,
+): VisualBrief {
   const preset = STYLE_PRESETS[style]
   const { mood, query, ...artDirection } = preset
   const photoSubject =
@@ -160,7 +164,7 @@ export const researchBriefHandler: BuiltinToolHandler = {
       call.input.style === 'bold'
         ? call.input.style
         : 'cinematic'
-    const brief = buildBrief(topic, subjectType, style)
+    const brief = buildVisualBrief(topic, subjectType, style)
     return {
       ok: true,
       toolName: researchBriefTool.name,
@@ -169,7 +173,7 @@ export const researchBriefHandler: BuiltinToolHandler = {
       output: brief,
       summary:
         `研究简报已生成:${brief.mood.join(' / ')}。` +
-        `下一步先用 web_search 搜索 facts/photos/environment/direction 四组 query;` +
+        `下一步优先用 research_web 自动完成四组检索(或按 queries 调 web_search);` +
         `拿到 images 后,用 create_scene(template=editorial-poster, artDirection=${JSON.stringify(brief.artDirection)})。` +
         '没有照片就不要生成照片海报。',
     }

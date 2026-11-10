@@ -172,7 +172,8 @@ scene 元素（template + spec）
 | `reflow_scene` | 是 | 按 spec 重排场景，可原子更新 spec |
 | `search_elements` | 否 | 关键词检索元素 |
 | `arrange_elements` | 是 | 网格/行/列整理选中元素 |
-| `research_brief` | 否 | 事实/照片/环境/风格四类 query + artDirection |
+| `research_brief` | 否 | 四类 query + artDirection 规划 |
+| `research_web` | 否 | 一次执行 facts/photos/environment/direction 四组检索, 返回分组来源/图片 |
 | `web_search` | 否 | 联网搜索资料/图片 |
 
 安全与校验：
@@ -199,7 +200,7 @@ Web search：
 - 服务端调用 DeepSeek 原生 `web_search_20250305`；
 - 来源 URL 去重、结果截断；
 - 外部内容显式标记为不可信数据；
-- 图片提取：正文 `<img>` / `imageMaxUrl` / `og:image` 多图排序；
+- 图片提取：正文 `<img>` / `imageMaxUrl` / `og:image` 多图排序，并带 sourceType/尺寸元数据；
 - 远程图片通过同源 `/api/image` 代理加载，避免新闻站防盗链；
 - SSRF：
   - 协议白名单；
