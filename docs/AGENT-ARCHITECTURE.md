@@ -173,7 +173,8 @@ scene 元素（template + spec）
 | `search_elements` | 否 | 关键词检索元素 |
 | `arrange_elements` | 是 | 网格/行/列整理选中元素 |
 | `research_brief` | 否 | 四类 query + artDirection 规划 |
-| `research_web` | 否 | 一次执行 facts/photos/environment/direction 四组检索, 返回分组来源/图片 |
+| `research_web` | 否 | 一次 HTTP 请求执行四组检索, 返回分组来源/图片 |
+| `analyze_reference` | 否 | 本地像素启发式: 真实尺寸/亮度/主色 → artDirection |
 | `web_search` | 否 | 联网搜索资料/图片 |
 
 安全与校验：

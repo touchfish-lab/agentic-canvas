@@ -25,3 +25,11 @@
 #### Scenario: 赛事海报
 - **WHEN** 用户要求做 BLG/T1 赛事海报
 - **THEN** research_web 返回四组研究结果，图片按 official 优先排序
+
+### Requirement: 本地参考图启发式
+
+系统必须（MUST）提供 `analyze_reference`：读取参考图真实尺寸、亮度、饱和度和主色，输出可解释的 artDirection；必须明确标注 heuristic，不得冒充语义视觉模型。
+
+#### Scenario: 竖版暗色参考图
+- **WHEN** 参考图为 2:3 暗色照片
+- **THEN** 建议 composition=bottom，并返回 palette / brightness / rationale

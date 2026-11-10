@@ -35,6 +35,7 @@ describe('renderCanvasContext', () => {
     expect(rendered).toContain('search_elements')
     expect(rendered).toContain('research_web')
     expect(rendered).toContain('sourceType')
+    expect(rendered).toContain('analyze_reference')
     expect(rendered).toContain('arrange_elements')
   })
 })

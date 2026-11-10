@@ -20,3 +20,6 @@
 - [x] 3.2 (B) provider 图片 content 测试
 - [x] 3.3 (B) 面板图片附件/会话恢复测试
 - [x] 3.4 (B) lint / format / typecheck / test / build
+
+- [x] 参考图启发式: 尺寸/亮度/主色 → artDirection
+- [x] analyze_reference 工具与 prompt 接线

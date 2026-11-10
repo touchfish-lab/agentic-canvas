@@ -17,6 +17,7 @@ import { searchElementsHandler, searchElementsTool } from './search-elements'
 import { arrangeElementsHandler, arrangeElementsTool } from './arrange-elements'
 import { researchBriefHandler, researchBriefTool } from './research-brief'
 import { researchWebHandler, researchWebTool } from './research-web'
+import { analyzeReferenceHandler, analyzeReferenceTool } from './analyze-reference'
 
 /** 向已有注册表注册全部内置工具。 */
 export function registerBuiltinTools(registry: BuiltinToolRegistry): void {
@@ -29,6 +30,7 @@ export function registerBuiltinTools(registry: BuiltinToolRegistry): void {
   registry.register(arrangeElementsTool, arrangeElementsHandler)
   registry.register(researchBriefTool, researchBriefHandler)
   registry.register(researchWebTool, researchWebHandler)
+  registry.register(analyzeReferenceTool, analyzeReferenceHandler)
   registry.register(deleteElementsTool, deleteElementsHandler)
 }
 
