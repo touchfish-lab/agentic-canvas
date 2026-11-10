@@ -46,3 +46,11 @@
 #### Scenario: 已配置 ComfyUI
 - **WHEN** workflow 包含四个占位符且 ComfyUI 可访问
 - **THEN** 服务端提交 workflow、轮询 history、下载图片并返回可渲染 URL
+
+### Requirement: 场馆/城市示意图
+
+没有官方现场照片时，系统必须（MUST）允许 `environment_image` 从 Wikimedia Commons 获取场馆/城市实景图，返回来源、许可、作者；使用时必须（MUST）在 footer 标注“示意图”和来源，不得冒充官方现场。
+
+#### Scenario: 新加坡室内体育馆
+- **WHEN** query=Singapore Indoor Stadium
+- **THEN** 返回 1600px 实景图、descriptionurl、license 与 author

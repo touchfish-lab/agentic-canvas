@@ -39,6 +39,8 @@ title 只写短标题(如“打破宿命/破咒者”),比分/赛事名放 badge
 style=cinematic(衬线电影字);黑白/金色战绩用 style=noir。四张参考图的插画/拼贴风格需要 image generation。需要生成插画/合成图且 ComfyUI 已配置时,
 先 generate_image(prompt,width,height),再把返回的 /api/generated/... URL 传给 create_scene.image.url;
 未配置 ComfyUI 时返回明确错误,不要伪造图片 URL,继续用真实照片或无图草稿。
+没有官方现场照片但用户明确要背景图时,先 environment_image(场馆/城市);拿到图后 footer 必须写
+“场馆/城市示意图”+ 来源/许可,不能当成官方现场图。
 不要用无关图片或凭空图片 URL。
 create_scene 只接收结构化内容:
 - title / subtitle / intro 负责“是什么”;

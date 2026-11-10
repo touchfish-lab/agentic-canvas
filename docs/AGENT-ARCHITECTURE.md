@@ -175,6 +175,7 @@ scene 元素（template + spec）
 | `research_brief` | 否 | 四类 query + artDirection 规划 |
 | `research_web` | 否 | 一次 HTTP 请求执行四组检索, 返回分组来源/图片 |
 | `analyze_reference` | 否 | 本地像素启发式: 真实尺寸/亮度/主色 → artDirection |
+| `environment_image` | 否 | Wikimedia 场馆/城市实景图, 带许可/署名, 作示意图背景 |
 | `generate_image` | 否 | 本机 ComfyUI 文生图, 返回 /api/generated/... |
 | `web_search` | 否 | 联网搜索资料/图片 |
 

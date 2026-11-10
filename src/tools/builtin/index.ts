@@ -19,6 +19,7 @@ import { researchBriefHandler, researchBriefTool } from './research-brief'
 import { researchWebHandler, researchWebTool } from './research-web'
 import { analyzeReferenceHandler, analyzeReferenceTool } from './analyze-reference'
 import { generateImageHandler, generateImageTool } from './generate-image'
+import { environmentImageHandler, environmentImageTool } from './environment-image'
 
 /** 向已有注册表注册全部内置工具。 */
 export function registerBuiltinTools(registry: BuiltinToolRegistry): void {
@@ -33,6 +34,7 @@ export function registerBuiltinTools(registry: BuiltinToolRegistry): void {
   registry.register(researchWebTool, researchWebHandler)
   registry.register(analyzeReferenceTool, analyzeReferenceHandler)
   registry.register(generateImageTool, generateImageHandler)
+  registry.register(environmentImageTool, environmentImageHandler)
   registry.register(deleteElementsTool, deleteElementsHandler)
 }
 

@@ -27,3 +27,5 @@
 - [x] ComfyUI provider: /prompt + /history + /view
 - [x] 生成图落盘 /api/generated 与 generate_image 工具
 - [x] 未配置 provider 的明确降级
+
+- [x] environment_image: Wikimedia 场馆/城市图 + 许可/署名

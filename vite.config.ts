@@ -7,6 +7,7 @@ import { handleWebSearch, type WebSearchOptions } from './src/server/web-search'
 import { handleImageProxy } from './src/server/image-proxy'
 import { handleImageGeneration, type ImageGenerationConfig } from './src/server/image-generation'
 import { openGeneratedAsset } from './src/server/generated-assets'
+import { handleEnvironmentImage } from './src/server/environment-image'
 
 // 路径别名与 tsconfig.json 的 paths 保持一致
 const aliases = {
@@ -88,11 +89,13 @@ async function providerProxyMiddleware(
   const isWebSearch = stripped.startsWith('/web-search')
   const isImageProxy = stripped === '/image' || stripped.startsWith('/image?')
   const isImageGeneration = stripped === '/image-gen'
+  const isEnvironmentImage = stripped === '/environment-image'
   const isGeneratedAsset = stripped.startsWith('/generated/')
   if (
     !isWebSearch &&
     !isImageProxy &&
     !isImageGeneration &&
+    !isEnvironmentImage &&
     !isGeneratedAsset &&
     !stripped.startsWith('/openai/') &&
     !stripped.startsWith('/anthropic/')
@@ -116,6 +119,19 @@ async function providerProxyMiddleware(
       response.setHeader('content-type', asset.contentType)
       response.setHeader('cache-control', 'public, max-age=3600')
       asset.stream.pipe(response)
+      return
+    }
+    if (isEnvironmentImage) {
+      const environment = await handleEnvironmentImage(
+        new Request(url, {
+          method: request.method ?? 'POST',
+          headers: toHeaders(request),
+          body: body === undefined ? undefined : new Blob([body]),
+        }),
+      )
+      response.statusCode = environment.status
+      environment.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await environment.arrayBuffer()))
       return
     }
     if (isImageGeneration) {
