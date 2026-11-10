@@ -33,3 +33,16 @@
 #### Scenario: 竖版暗色参考图
 - **WHEN** 参考图为 2:3 暗色照片
 - **THEN** 建议 composition=bottom，并返回 palette / brightness / rationale
+
+
+### Requirement: ComfyUI 图像生成
+
+系统必须（MUST）提供可选的 `generate_image`：通过本机 ComfyUI 生成图片，落盘后返回同源 `/api/generated/...` URL；未配置 provider 时必须（MUST）明确失败，不得伪造图片 URL。
+
+#### Scenario: 未配置 ComfyUI
+- **WHEN** 用户要求生成插画但 `COMFYUI_BASE_URL` 为空
+- **THEN** generate_image 返回明确错误，画布不写入伪造图
+
+#### Scenario: 已配置 ComfyUI
+- **WHEN** workflow 包含四个占位符且 ComfyUI 可访问
+- **THEN** 服务端提交 workflow、轮询 history、下载图片并返回可渲染 URL

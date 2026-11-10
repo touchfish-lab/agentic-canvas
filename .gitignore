@@ -9,7 +9,8 @@ coverage/
 .env.*
 !.env.example
 
-# 中间结果目录
+# 生成图/中间结果
+.data/
 scratch/
 
 # 编辑器与系统文件

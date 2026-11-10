@@ -5,6 +5,8 @@ import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ViteDevSer
 import { handleProviderProxy, type ProviderProxyOptions } from './src/server/provider-proxy'
 import { handleWebSearch, type WebSearchOptions } from './src/server/web-search'
 import { handleImageProxy } from './src/server/image-proxy'
+import { handleImageGeneration, type ImageGenerationConfig } from './src/server/image-generation'
+import { openGeneratedAsset } from './src/server/generated-assets'
 
 // 路径别名与 tsconfig.json 的 paths 保持一致
 const aliases = {
@@ -66,6 +68,17 @@ function webSearchOptions(env: Readonly<Record<string, string>>): WebSearchOptio
   }
 }
 
+function imageGenerationOptions(env: Readonly<Record<string, string>>): ImageGenerationConfig {
+  return {
+    ...(env.COMFYUI_BASE_URL === undefined || env.COMFYUI_BASE_URL === ''
+      ? {}
+      : { baseURL: env.COMFYUI_BASE_URL }),
+    ...(env.COMFYUI_WORKFLOW_PATH === undefined || env.COMFYUI_WORKFLOW_PATH === ''
+      ? {}
+      : { workflowPath: env.COMFYUI_WORKFLOW_PATH }),
+  }
+}
+
 async function providerProxyMiddleware(
   request: IncomingMessage,
   response: ServerResponse,
@@ -74,9 +87,13 @@ async function providerProxyMiddleware(
   const stripped = request.url ?? ''
   const isWebSearch = stripped.startsWith('/web-search')
   const isImageProxy = stripped === '/image' || stripped.startsWith('/image?')
+  const isImageGeneration = stripped === '/image-gen'
+  const isGeneratedAsset = stripped.startsWith('/generated/')
   if (
     !isWebSearch &&
     !isImageProxy &&
+    !isImageGeneration &&
+    !isGeneratedAsset &&
     !stripped.startsWith('/openai/') &&
     !stripped.startsWith('/anthropic/')
   ) {
@@ -88,6 +105,33 @@ async function providerProxyMiddleware(
   try {
     const url = new URL(`/api${stripped}`, `http://${request.headers.host ?? 'localhost'}`)
     const body = await readRequestBody(request)
+    if (isGeneratedAsset) {
+      const asset = await openGeneratedAsset(stripped.slice('/generated/'.length))
+      if (asset === null) {
+        response.statusCode = 404
+        response.end('not found')
+        return
+      }
+      response.statusCode = 200
+      response.setHeader('content-type', asset.contentType)
+      response.setHeader('cache-control', 'public, max-age=3600')
+      asset.stream.pipe(response)
+      return
+    }
+    if (isImageGeneration) {
+      const generated = await handleImageGeneration(
+        new Request(url, {
+          method: request.method ?? 'POST',
+          headers: toHeaders(request),
+          body: body === undefined ? undefined : new Blob([body]),
+        }),
+        imageGenerationOptions(env),
+      )
+      response.statusCode = generated.status
+      generated.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await generated.arrayBuffer()))
+      return
+    }
     if (isImageProxy) {
       const source = url.searchParams.get('url')
       if (source === null || source === '') {

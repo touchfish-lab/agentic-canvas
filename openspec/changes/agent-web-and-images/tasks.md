@@ -23,3 +23,7 @@
 
 - [x] 参考图启发式: 尺寸/亮度/主色 → artDirection
 - [x] analyze_reference 工具与 prompt 接线
+
+- [x] ComfyUI provider: /prompt + /history + /view
+- [x] 生成图落盘 /api/generated 与 generate_image 工具
+- [x] 未配置 provider 的明确降级

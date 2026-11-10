@@ -175,6 +175,7 @@ scene 元素（template + spec）
 | `research_brief` | 否 | 四类 query + artDirection 规划 |
 | `research_web` | 否 | 一次 HTTP 请求执行四组检索, 返回分组来源/图片 |
 | `analyze_reference` | 否 | 本地像素启发式: 真实尺寸/亮度/主色 → artDirection |
+| `generate_image` | 否 | 本机 ComfyUI 文生图, 返回 /api/generated/... |
 | `web_search` | 否 | 联网搜索资料/图片 |
 
 安全与校验：
@@ -274,3 +275,12 @@ openspec validate canvas-connections
 ```
 
 当前测试：53+ 文件 / 400+ 测试通过。
+
+
+## 本地 ComfyUI 图像生成
+
+- `generate_image` → `POST /api/image-gen` → ComfyUI `/prompt` → `/history` 轮询 → `/view` 下载。
+- workflow 为 ComfyUI API 格式 JSON，支持 `{{PROMPT}}` / `{{NEGATIVE_PROMPT}}` / `{{WIDTH}}` / `{{HEIGHT}}` 占位符。
+- 生成图落盘到 `GENERATED_ASSET_DIR`（默认 `.data/generated`），返回 `/api/generated/...`，不把大图塞进 localStorage。
+- 未配置 `COMFYUI_BASE_URL` / `COMFYUI_WORKFLOW_PATH` 时返回 503，不伪造图片。
+- 当前 `/api/image-gen`、`/api/generated` 只挂在 Vite dev/preview；生产 server 中间件仍需补齐。

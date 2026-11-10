@@ -197,10 +197,16 @@ function validateEditorialPoster(raw: Record<string, unknown>): SceneSpecValidat
       return { ok: false, issue: { path: '/image', message: 'image 必须是对象' } }
     }
     const rawImage = raw.image as Record<string, unknown>
-    if (typeof rawImage.url !== 'string' || !/^(https?:\/\/|data:image\/)/.test(rawImage.url)) {
+    if (
+      typeof rawImage.url !== 'string' ||
+      !/^(https?:\/\/|data:image\/|\/api\/generated\/)/.test(rawImage.url)
+    ) {
       return {
         ok: false,
-        issue: { path: '/image/url', message: 'image.url 必须是 http(s) 或 data:image URL' },
+        issue: {
+          path: '/image/url',
+          message: 'image.url 必须是 http(s)、data:image 或 /api/generated/ URL',
+        },
       }
     }
     const alt =
@@ -545,10 +551,16 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
       return { ok: false, issue: { path: '/image', message: 'image 必须是对象' } }
     }
     const rawImage = raw.image as Record<string, unknown>
-    if (typeof rawImage.url !== 'string' || !/^(https?:\/\/|data:image\/)/.test(rawImage.url)) {
+    if (
+      typeof rawImage.url !== 'string' ||
+      !/^(https?:\/\/|data:image\/|\/api\/generated\/)/.test(rawImage.url)
+    ) {
       return {
         ok: false,
-        issue: { path: '/image/url', message: 'image.url 必须是 http(s) 或 data:image URL' },
+        issue: {
+          path: '/image/url',
+          message: 'image.url 必须是 http(s)、data:image 或 /api/generated/ URL',
+        },
       }
     }
     const alt =
