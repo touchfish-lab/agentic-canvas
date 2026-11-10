@@ -29,11 +29,18 @@ export interface WebImage {
   readonly height?: number
 }
 
+export interface WebSearchGroup {
+  readonly query: string
+  readonly answer: string
+  readonly sources: readonly WebSource[]
+}
+
 export interface WebSearchResponse {
   readonly answer: string
   readonly sources: readonly WebSource[]
   readonly images: readonly WebImage[]
   readonly truncated: boolean
+  readonly groups?: readonly WebSearchGroup[]
 }
 
 const MAX_QUERIES = 4

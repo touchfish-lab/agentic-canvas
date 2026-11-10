@@ -27,7 +27,7 @@ beforeEach(() => clearWebSearchCache())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('research_web', () => {
-  it('四组查询分别检索, 合并官方图片并去重', async () => {
+  it('一次请求检索四组, 合并官方图片并去重', async () => {
     const calls: string[][] = []
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body)) as { queries: string[] }
@@ -73,7 +73,7 @@ describe('research_web', () => {
     )
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(calls).toHaveLength(4)
+    expect(calls).toHaveLength(1)
     const output = result.output as {
       groups: Record<string, unknown>
       images: { url: string; sourceType: string }[]
@@ -108,10 +108,10 @@ describe('research_web', () => {
     const call = { callId: 'r-cache', toolName: 'research_web', input: { topic: '缓存主题' } }
     await registry.execute(call, ctx)
     await registry.execute({ ...call, callId: 'r-cache-2' }, ctx)
-    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('四组全部失败才返回 execution_failed', async () => {
+  it('检索失败返回 execution_failed', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response(JSON.stringify({ error: 'down' }), { status: 502 })),

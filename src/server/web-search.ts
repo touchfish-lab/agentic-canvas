@@ -38,6 +38,12 @@ export interface WebSearchResult {
   readonly truncated: boolean
 }
 
+export interface WebSearchGroup {
+  readonly query: string
+  readonly answer: string
+  readonly sources: readonly WebSource[]
+}
+
 const DEFAULT_BASE_URL = 'https://api.deepseek.com/anthropic/v1'
 const DEFAULT_MODEL = 'deepseek-chat'
 const MAX_QUERIES = 4
@@ -433,6 +439,11 @@ export async function handleWebSearch(
       sources: sources.slice(0, MAX_RESULTS),
       images,
       truncated: sources.length > MAX_RESULTS || results.some((result) => result.truncated),
+      groups: results.map((result, index) => ({
+        query: parsed[index]!,
+        answer: result.answer,
+        sources: result.sources,
+      })),
     })
   } catch (error) {
     return json(502, {

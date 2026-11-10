@@ -20,7 +20,7 @@
 
 ### Requirement: 分组视觉研究
 
-系统必须（MUST）支持 `research_web`：一次执行 facts / photos / environment / direction 四组检索，返回分组来源、去重图片与 sourceType/尺寸元数据；官方来源优先。
+系统必须（MUST）支持 `research_web`：一次执行 facts / photos / environment / direction 四组检索，一次 HTTP 请求返回分组来源、去重图片与 sourceType/尺寸元数据；官方来源优先。
 
 #### Scenario: 赛事海报
 - **WHEN** 用户要求做 BLG/T1 赛事海报

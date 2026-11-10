@@ -107,27 +107,25 @@ export const researchWebHandler: BuiltinToolHandler = {
     }
     const warnings: string[] = []
     const entries = Object.entries(brief.queries) as [GroupKey, readonly string[]][]
-    await Promise.all(
-      entries.map(async ([key, queries]) => {
-        try {
-          const result = await searchWeb(queries.slice(0, 1))
-          groups[key] = {
-            answer: result.answer,
-            sources: result.sources,
-            images: result.images,
-          }
-        } catch (error) {
-          warnings.push(`${key}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }),
-    )
-    if (warnings.length === entries.length) {
+    // 一次 HTTP 请求携带四组查询;服务端并行执行并返回 groups,避免客户端 4 次往返
+    try {
+      const result = await searchWeb(entries.map(([, queries]) => queries[0]!))
+      for (const [index, [key]] of entries.entries()) {
+        const group = result.groups?.[index]
+        groups[key] =
+          group === undefined
+            ? { answer: result.answer, sources: result.sources, images: [] }
+            : { answer: group.answer, sources: group.sources, images: [] }
+      }
+      groups.photos = { ...groups.photos, images: result.images }
+    } catch (error) {
+      warnings.push(error instanceof Error ? error.message : String(error))
       return {
         ok: false,
         toolName: researchWebTool.name,
         callId: call.callId,
         code: 'execution_failed',
-        message: `四组研究检索均失败:${warnings.join('; ')}`,
+        message: `研究检索失败:${warnings.join('; ')}`,
       }
     }
     const images = mergeImages(Object.values(groups))
