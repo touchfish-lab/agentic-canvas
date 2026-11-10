@@ -132,7 +132,11 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     this.overflowDropUsed = false
     this.forceCompaction = false
     if (input.history !== undefined) this.messages = [...input.history]
-    this.messages.push({ role: 'user', content: input.message })
+    this.messages.push({
+      role: 'user',
+      content: input.message,
+      ...(input.images === undefined ? {} : { images: input.images }),
+    })
     this.turnStartIndex = this.messages.length - 1
     this.preparedStep = undefined
     return episode
@@ -382,7 +386,11 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     if (input.history !== undefined) {
       this.messages = [...input.history]
     }
-    this.messages.push({ role: 'user', content: input.message })
+    this.messages.push({
+      role: 'user',
+      content: input.message,
+      ...(input.images === undefined ? {} : { images: input.images }),
+    })
     this.turnStartIndex = this.messages.length - 1
     yield { kind: 'episode-started', episode }
 

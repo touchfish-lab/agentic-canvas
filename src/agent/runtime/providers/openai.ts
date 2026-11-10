@@ -27,7 +27,21 @@ interface OpenAIAccumulator {
 
 function toOpenAIMessages(messages: readonly ProviderMessage[], system?: string) {
   const converted = messages.map((message) => {
-    if (message.role === 'user') return { role: 'user', content: message.content }
+    if (message.role === 'user') {
+      if (message.images === undefined || message.images.length === 0) {
+        return { role: 'user', content: message.content }
+      }
+      return {
+        role: 'user',
+        content: [
+          ...(message.content === '' ? [] : [{ type: 'text', text: message.content }]),
+          ...message.images.map((image) => ({
+            type: 'image_url',
+            image_url: { url: `data:${image.mediaType};base64,${image.data}` },
+          })),
+        ],
+      }
+    }
     if (message.role === 'tool') {
       return {
         role: 'tool',

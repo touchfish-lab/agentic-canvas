@@ -14,8 +14,10 @@
  *   画布 store 均无感知(规格「Mock 模式装配」)。
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useAgentHarness } from './useAgentHarness'
+import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
+import type { AgentImage } from '../../shared/agent-runtime'
 
 function formatTokenCount(value: number): string {
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
@@ -63,6 +65,7 @@ export interface AgentPanelProps {
   readonly deps: AgentPanelDeps
   /** 从首页命令行带入的首条指令:挂载后自动执行一次 */
   readonly initialPrompt?: string
+  readonly initialImages?: readonly AgentImage[]
   /** dock:底部浮层;feed:对话流中的内联 Agent 区域 */
   readonly variant?: 'dock' | 'feed'
   /** feed 模式下插在消息与执行记录之间的画布结果卡片 */
@@ -70,7 +73,11 @@ export interface AgentPanelProps {
   /** 首条 prompt 已被消费:避免切换视图/重挂载时重复执行 */
   readonly onPromptConsumed?: () => void
   /** 从编辑器底部 composer 提交的指令:由面板消费一次 */
-  readonly externalPrompt?: { readonly id: number; readonly text: string } | null
+  readonly externalPrompt?: {
+    readonly id: number
+    readonly text: string
+    readonly images?: readonly AgentImage[]
+  } | null
   readonly onExternalPromptConsumed?: () => void
   /** per-canvas 对话命名空间;缺省为 M1 的 default 键 */
   readonly canvasId?: string
@@ -85,6 +92,7 @@ export interface AgentPanelProps {
 export function AgentPanel({
   deps,
   initialPrompt,
+  initialImages = [],
   variant = 'dock',
   canvasSlot,
   onPromptConsumed,
@@ -100,6 +108,9 @@ export function AgentPanel({
   const { entries, records, episodes, busy, send, retry, stop, canRetry, notice, diagnostics } =
     useAgentHarness(deps, canvasId)
   const [input, setInput] = useState('')
+  const [images, setImages] = useState<readonly AgentImage[]>([])
+  const [imageError, setImageError] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
   const endRef = useRef<HTMLDivElement>(null)
@@ -110,12 +121,59 @@ export function AgentPanel({
     endRef.current?.scrollIntoView?.({ block: 'end' })
   }, [entries, records, busy, threadOpen, isFeed])
 
+  const addImages = useCallback(
+    async (files: readonly File[]) => {
+      if (files.length === 0) return
+      setImageError(null)
+      const remaining = MAX_IMAGES - images.length
+      if (remaining <= 0) {
+        setImageError(`最多添加 ${MAX_IMAGES} 张图片`)
+        return
+      }
+      try {
+        const next = await Promise.all(files.slice(0, remaining).map(readImageFile))
+        const currentChars = images.reduce((sum, image) => sum + image.data.length, 0)
+        const nextChars = next.reduce((sum, image) => sum + image.data.length, 0)
+        if (currentChars + nextChars > MAX_TOTAL_IMAGE_CHARS) {
+          setImageError('图片总大小过大,请减少图片数量或压缩后再试')
+          return
+        }
+        setImages((current) => [...current, ...next].slice(0, MAX_IMAGES))
+      } catch (error) {
+        setImageError(error instanceof Error ? error.message : String(error))
+      }
+    },
+    [images],
+  )
+
+  // 画布/任意位置粘贴图片都交给当前 Agent 输入框;不覆盖纯文本粘贴
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      // 画布底部 composer 有自己的附件栏,不要重复收进隐藏的 feed 面板
+      if (
+        event.target instanceof Element &&
+        event.target.closest('.canvas-agent-composer') !== null
+      ) {
+        return
+      }
+      const files = imageFilesFromTransfer(event.clipboardData)
+      if (files.length === 0) return
+      event.preventDefault()
+      void addImages(files)
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }, [addImages])
+
   const handleSubmit = () => {
     const text = input.trim()
-    if (text === '') return
+    if (text === '' && images.length === 0) return
+    const attached = images
     setInput('')
+    setImages([])
+    setImageError(null)
     setThreadOpen(true)
-    void send(text)
+    void send(text, attached)
   }
 
   // 首页命令行提交后把 prompt 带入 dock:仅在挂载后自动执行一次
@@ -124,9 +182,9 @@ export function AgentPanel({
     if (initialPrompt === undefined || initialConsumed.current) return
     initialConsumed.current = true
     setThreadOpen(true)
-    void send(initialPrompt)
+    void send(initialPrompt, initialImages)
     onPromptConsumed?.()
-  }, [initialPrompt, send, onPromptConsumed])
+  }, [initialPrompt, initialImages, send, onPromptConsumed])
 
   // 编辑器底部 composer 的指令:面板已在 feed 中挂载,直接复用同一套对话状态
   useEffect(() => {
@@ -134,7 +192,7 @@ export function AgentPanel({
     // 放到下一拍,避免在 effect 同步 setState 触发级联渲染
     const timer = window.setTimeout(() => {
       setThreadOpen(true)
-      void send(externalPrompt.text)
+      void send(externalPrompt.text, externalPrompt.images ?? [])
       onExternalPromptConsumed?.()
     }, 0)
     return () => window.clearTimeout(timer)
@@ -154,7 +212,19 @@ export function AgentPanel({
                     <li key={entry.id} className="message-row user">
                       <div className="message-body">
                         <div className="message-meta">你</div>
-                        <div className="user-bubble">{entry.text}</div>
+                        {entry.images !== undefined && entry.images.length > 0 && (
+                          <div className="user-images">
+                            {entry.images.map((image, index) => (
+                              <img
+                                key={`${entry.id}-image-${index}`}
+                                src={`data:${image.mediaType};base64,${image.data}`}
+                                alt={image.name ?? `附图 ${index + 1}`}
+                                className="user-image"
+                              />
+                            ))}
+                          </div>
+                        )}
+                        {entry.text !== '' && <div className="user-bubble">{entry.text}</div>}
                       </div>
                     </li>
                   )
@@ -233,6 +303,15 @@ export function AgentPanel({
           event.preventDefault()
           handleSubmit()
         }}
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+        }}
+        onDrop={(event) => {
+          const files = imageFilesFromTransfer(event.dataTransfer)
+          if (files.length === 0) return
+          event.preventDefault()
+          void addImages(files)
+        }}
       >
         <div className="composer-head">
           <div className="agent-orb">
@@ -299,6 +378,32 @@ export function AgentPanel({
         )}
 
         <div className="composer-shell">
+          {images.length > 0 && (
+            <div className="composer-image-rail" aria-label="待发送图片">
+              {images.map((image, index) => (
+                <div className="composer-image-item" key={`${image.name ?? 'image'}-${index}`}>
+                  <img
+                    src={`data:${image.mediaType};base64,${image.data}`}
+                    alt={image.name ?? `附图 ${index + 1}`}
+                    className="composer-image"
+                  />
+                  <button
+                    type="button"
+                    className="composer-image-remove"
+                    aria-label={`移除图片 ${index + 1}`}
+                    onClick={() => setImages((current) => current.filter((_, i) => i !== index))}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {imageError !== null && (
+            <div className="composer-image-error" role="alert">
+              {imageError}
+            </div>
+          )}
           <textarea
             aria-label="指令输入"
             data-agent-input
@@ -312,19 +417,33 @@ export function AgentPanel({
                 handleSubmit()
               }
             }}
-            placeholder="描述你想创建的画布内容…"
+            placeholder="描述你想创建的画布内容，或粘贴图片…"
             disabled={busy}
           />
           <div className="composer-actions">
             <button
               type="button"
               className="composer-btn"
-              aria-label="添加附件"
-              title="添加附件（M2）"
-              disabled
+              aria-label="添加图片"
+              title="添加图片"
+              disabled={busy || images.length >= MAX_IMAGES}
+              onClick={() => fileInputRef.current?.click()}
             >
               <PaperclipIcon size={16} />
             </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              multiple
+              data-testid="agent-image-input"
+              style={{ display: 'none' }}
+              onChange={(event) => {
+                const files = [...(event.target.files ?? [])]
+                event.target.value = ''
+                void addImages(files)
+              }}
+            />
             <span className="composer-spacer" />
             {busy ? (
               <button type="button" className="send-btn stop-btn" aria-label="停止" onClick={stop}>
@@ -335,7 +454,7 @@ export function AgentPanel({
                 type="submit"
                 className="send-btn"
                 aria-label="发送"
-                disabled={input.trim() === ''}
+                disabled={input.trim() === '' && images.length === 0}
               >
                 <SendIcon size={15} />
               </button>

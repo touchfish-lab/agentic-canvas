@@ -44,8 +44,15 @@ function toContextElement(element: CanvasElement): ContextElement {
     id: element.id,
     type: element.type,
     ...(element.type === 'shape' ? { kind: element.shapeKind } : {}),
+    ...(element.type === 'image' ? { kind: 'image' } : {}),
+    ...(element.type === 'scene' ? { kind: element.template, spec: element.spec } : {}),
     ...(element.type === 'connector' ? { from: element.fromId, to: element.toId } : {}),
-    text: element.type === 'connector' ? '' : element.text,
+    text:
+      element.type === 'text' || element.type === 'shape'
+        ? element.text
+        : element.type === 'scene'
+          ? element.title
+          : '',
     position: element.position,
     size: element.size,
   }
@@ -82,8 +89,9 @@ function buildSummary(elements: readonly CanvasElement[]): CanvasSummary {
   let connector = 0
 
   for (const element of elements) {
+    if (element.type === 'scene') continue
     if (element.type === 'text') text += 1
-    else if (element.type === 'shape') shape += 1
+    else if (element.type === 'shape' || element.type === 'image') shape += 1
     else {
       // connector 的 position/size 只是包围盒投影,不参与画布范围
       connector += 1

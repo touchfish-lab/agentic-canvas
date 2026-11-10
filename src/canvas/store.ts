@@ -200,7 +200,11 @@ export class CanvasStoreImpl implements CanvasStore {
         }
         if (
           !rawElem.type ||
-          (rawElem.type !== 'text' && rawElem.type !== 'shape' && rawElem.type !== 'connector')
+          (rawElem.type !== 'text' &&
+            rawElem.type !== 'shape' &&
+            rawElem.type !== 'image' &&
+            rawElem.type !== 'scene' &&
+            rawElem.type !== 'connector')
         ) {
           throw new StoreOperationError(`创建操作失败: 元素 type "${String(rawElem.type)}" 非法`)
         }
@@ -216,6 +220,21 @@ export class CanvasStoreImpl implements CanvasStore {
         }
         if (rawElem.type === 'shape' && typeof rawElem.text !== 'string') {
           throw new StoreOperationError(`创建图形元素失败: "text" 字段必填且必须为字符串`)
+        }
+        if (rawElem.type === 'image' && (typeof rawElem.src !== 'string' || rawElem.src === '')) {
+          throw new StoreOperationError(`创建图片元素失败: "src" 字段必填且必须是非空字符串`)
+        }
+        if (rawElem.type === 'scene') {
+          const scene = rawElem as { template?: unknown; spec?: unknown; title?: unknown }
+          if (typeof scene.template !== 'string' || scene.template === '') {
+            throw new StoreOperationError('创建场景元素失败: "template" 必须是非空字符串')
+          }
+          if (!scene.spec || typeof scene.spec !== 'object' || Array.isArray(scene.spec)) {
+            throw new StoreOperationError('创建场景元素失败: "spec" 必须是对象')
+          }
+          if (typeof scene.title !== 'string') {
+            throw new StoreOperationError('创建场景元素失败: "title" 必须是字符串')
+          }
         }
         if (rawElem.type === 'connector') {
           if (!rawElem.fromId || typeof rawElem.fromId !== 'string') {
@@ -276,14 +295,29 @@ export class CanvasStoreImpl implements CanvasStore {
           throw new StoreOperationError(`删除操作失败: 未找到待删除元素 "${op.elementId}"`)
         }
 
+        const removed = draft[op.elementId]
         delete draft[op.elementId]
         removedInTx.add(op.elementId)
         affected.add(op.elementId)
+        const removedIds = new Set<string>([op.elementId])
 
-        // 级联删除引用该元素的 connector (2.4, D8)
+        // 删除 scene 时级联删除其子元素;子元素上的 connector 随后统一清理
+        if (removed.type === 'scene') {
+          for (const [key, element] of Object.entries(draft)) {
+            const sceneId = (element as { sceneId?: string }).sceneId
+            if (sceneId === op.elementId) {
+              delete draft[key]
+              removedInTx.add(key)
+              affected.add(key)
+              removedIds.add(key)
+            }
+          }
+        }
+
+        // 级联删除引用被删元素(含 scene 子元素)的 connector (2.4, D8)
         for (const [key, elem] of Object.entries(draft)) {
           if (isConnectorElement(elem)) {
-            if (elem.fromId === op.elementId || elem.toId === op.elementId) {
+            if (removedIds.has(elem.fromId) || removedIds.has(elem.toId)) {
               delete draft[key]
               removedInTx.add(key)
               affected.add(key)

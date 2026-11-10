@@ -7,6 +7,7 @@ import {
   computeAnchorPoint,
   computeBoundingBox,
   computeConnectorEndpoints,
+  computeConnectorPathPoints,
   computeElementBoundingBox,
   distanceBetweenPoints,
   findNearestElement,
@@ -265,5 +266,182 @@ describe('锚点与 connector 端点计算 (任务 6.2)', () => {
     const endpoints = computeConnectorEndpoints(left, right, 'top', 'center')
     expect(endpoints.from).toEqual({ x: 50, y: 0 })
     expect(endpoints.to).toEqual({ x: 350, y: 30 })
+  })
+})
+
+describe('connector 正交折线(画布连接)', () => {
+  const from = {
+    id: 'a',
+    type: 'shape' as const,
+    shapeKind: 'rectangle' as const,
+    position: { x: 100, y: 100 },
+    size: { width: 100, height: 60 },
+    text: '',
+    style: {},
+  }
+  const to = {
+    id: 'b',
+    type: 'shape' as const,
+    shapeKind: 'rectangle' as const,
+    position: { x: 400, y: 100 },
+    size: { width: 100, height: 60 },
+    text: '',
+    style: {},
+  }
+
+  it('左右连接使用水平/垂直折线, 端点在锚点上', () => {
+    const points = computeConnectorPathPoints(from, to, 'right', 'left')
+    expect(points[0]).toEqual({ x: 200, y: 130 })
+    expect(points.at(-1)).toEqual({ x: 400, y: 130 })
+    for (let index = 1; index < points.length; index += 1) {
+      const prev = points[index - 1]!
+      const current = points[index]!
+      expect(prev.x === current.x || prev.y === current.y).toBe(true)
+    }
+  })
+
+  it('auto 锚点会按相对位置选择出口并保持正交', () => {
+    const points = computeConnectorPathPoints(from, to)
+    expect(points[0]?.x).toBeGreaterThanOrEqual(200)
+    expect(points.at(-1)?.x).toBeLessThanOrEqual(400)
+    for (let index = 1; index < points.length; index += 1) {
+      const prev = points[index - 1]!
+      const current = points[index]!
+      expect(prev.x === current.x || prev.y === current.y).toBe(true)
+    }
+  })
+})
+
+describe('connector 近邻不穿越(评审 B1)', () => {
+  it('间距小于 CONNECTOR_GAP 时路径仍落在两 bbox 的走廊内', () => {
+    const a = {
+      id: 'a-near',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 182.4, y: 42.6 },
+      size: { width: 143.5, height: 117.8 },
+      text: '',
+      style: {},
+    }
+    const b = {
+      id: 'b-near',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 328.8, y: 20.1 },
+      size: { width: 177.7, height: 133.8 },
+      text: '',
+      style: {},
+    }
+    const points = computeConnectorPathPoints(a, b)
+    const inside = (point: { x: number; y: number }, box: typeof a) =>
+      point.x > box.position.x + 0.01 &&
+      point.x < box.position.x + box.size.width - 0.01 &&
+      point.y > box.position.y + 0.01 &&
+      point.y < box.position.y + box.size.height - 0.01
+    for (let index = 1; index < points.length; index += 1) {
+      const start = points[index - 1]!
+      const end = points[index]!
+      for (let step = 0; step <= 20; step += 1) {
+        const ratio = step / 20
+        const sample = {
+          x: start.x + (end.x - start.x) * ratio,
+          y: start.y + (end.y - start.y) * ratio,
+        }
+        expect(inside(sample, a)).toBe(false)
+        expect(inside(sample, b)).toBe(false)
+      }
+    }
+  })
+})
+
+describe('connector mixed 方向避让(评审 B1)', () => {
+  it('水平出口接垂直入口时不会横穿目标 bbox', () => {
+    const a = {
+      id: 'mixed-a',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 0, y: 100 },
+      size: { width: 100, height: 50 },
+      text: '',
+      style: {},
+    }
+    const b = {
+      id: 'mixed-b',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 300, y: 0 },
+      size: { width: 100, height: 200 },
+      text: '',
+      style: {},
+    }
+    const points = computeConnectorPathPoints(a, b)
+    for (let index = 1; index < points.length; index += 1) {
+      const start = points[index - 1]!
+      const end = points[index]!
+      for (let step = 0; step <= 20; step += 1) {
+        const ratio = step / 20
+        const point = {
+          x: start.x + (end.x - start.x) * ratio,
+          y: start.y + (end.y - start.y) * ratio,
+        }
+        const insideB = point.x > 300.01 && point.x < 399.99 && point.y > 0.01 && point.y < 199.99
+        expect(insideB).toBe(false)
+      }
+    }
+  })
+})
+
+describe('connector 近邻/重叠回归(评审 B1 指定用例)', () => {
+  it('gap≈30 时不额外绕路', () => {
+    const a = {
+      id: 'a-gap30',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 0, y: 0 },
+      size: { width: 100, height: 50 },
+      text: '',
+      style: {},
+    }
+    const b = {
+      id: 'b-gap30',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 130, y: 0 },
+      size: { width: 100, height: 50 },
+      text: '',
+      style: {},
+    }
+    const points = computeConnectorPathPoints(a, b)
+    expect(points.length).toBeLessThanOrEqual(5)
+    expect(points.every((point) => point.x >= 100 && point.x <= 130)).toBe(true)
+    expect(points.every((point) => point.y >= 20 && point.y <= 30)).toBe(true)
+  })
+
+  it('两端 bbox 重叠时不抛错, 保持正交(规格已知边界)', () => {
+    const a = {
+      id: 'a-overlap',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 100, y: 100 },
+      size: { width: 150, height: 100 },
+      text: '',
+      style: {},
+    }
+    const b = {
+      id: 'b-overlap',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 200, y: 150 },
+      size: { width: 150, height: 100 },
+      text: '',
+      style: {},
+    }
+    const points = computeConnectorPathPoints(a, b)
+    expect(points.length).toBeGreaterThanOrEqual(2)
+    for (let index = 1; index < points.length; index += 1) {
+      const start = points[index - 1]!
+      const end = points[index]!
+      expect(start.x === end.x || start.y === end.y).toBe(true)
+    }
   })
 })

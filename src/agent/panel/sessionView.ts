@@ -38,7 +38,12 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
   for (const event of events) {
     switch (event.kind) {
       case 'user':
-        entries.push({ kind: 'user', id: event.id, text: event.text })
+        entries.push({
+          kind: 'user',
+          id: event.id,
+          text: event.text,
+          ...(event.images === undefined ? {} : { images: event.images }),
+        })
         break
       case 'assistant':
         entries.push({ kind: 'agent-text', id: event.id, text: event.text, done: true })

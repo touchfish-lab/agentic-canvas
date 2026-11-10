@@ -93,6 +93,16 @@ export type AgentEvent =
 // 对话发起与 Runtime 主接口(任务 4.1)
 // ---------------------------------------------------------------------------
 
+/** 允许的图片 MIME 类型(与 provider 的 image content block 对齐)。 */
+export type AgentImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+
+/** 一张用户输入的图片;data 是 base64(不含 data: 前缀)。 */
+export interface AgentImage {
+  readonly mediaType: AgentImageMediaType
+  readonly data: string
+  readonly name?: string
+}
+
 /** provider 无关的历史工具调用(用于把 AgentSession 回放给真实模型)。 */
 export interface AgentHistoryToolCall {
   readonly callId: string
@@ -102,7 +112,7 @@ export interface AgentHistoryToolCall {
 
 /** provider 无关的历史消息。 */
 export type AgentHistoryMessage =
-  | { readonly role: 'user'; readonly content: string }
+  | { readonly role: 'user'; readonly content: string; readonly images?: readonly AgentImage[] }
   | {
       readonly role: 'assistant'
       readonly content: string
@@ -119,6 +129,8 @@ export type AgentHistoryMessage =
 export interface ConversationInput {
   /** 用户消息文本 */
   readonly message: string
+  /** 随本轮消息发送的图片;当前模型支持 image content block。 */
+  readonly images?: readonly AgentImage[]
   /** 本轮开始前的会话历史;真实 provider 用于恢复多轮上下文。 */
   readonly history?: readonly AgentHistoryMessage[]
   /** 已渲染的画布上下文;由组装层生成,provider 作为 system 注入。 */

@@ -11,6 +11,7 @@ import type { AttributedTransaction, CanvasOperation } from '../shared/transacti
 import { LOCAL_USER_ACTOR_ID, localUserHlcClock } from '../canvas/interactions/userTransactions'
 import { emitCanvasObservation } from '../canvas/events'
 import type { CanvasStore } from '../shared/store'
+import { createId } from '../shared/id'
 
 const MAX_HISTORY = 50
 
@@ -159,7 +160,7 @@ export function useCanvasUndo(store: CanvasStore, canvasId?: string): CanvasUndo
       const operations = mode === 'undo' ? frame.inverse : frame.forward
       if (operations.length === 0) return
       const transaction: AttributedTransaction = {
-        id: `${mode}-${crypto.randomUUID()}`,
+        id: createId(mode),
         origin: 'user',
         actorId: LOCAL_USER_ACTOR_ID,
         episode: `${mode}:${frame.episode}`,

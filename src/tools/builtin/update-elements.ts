@@ -1,6 +1,7 @@
 /** 内置工具 update_elements:按真实元素 ID 修改已有元素,避免重复创建。 */
 
 import { createHlc } from '../../shared/transaction'
+import { createId } from '../../shared/id'
 import type { CanvasElement, ShapeKind } from '../../shared/element'
 import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import type {
@@ -15,6 +16,7 @@ import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
 import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
 import { isPlainObject } from './create-elements'
+import { validateSceneSpec } from '../../canvas/layout/validate'
 
 const SHAPE_KINDS: readonly ShapeKind[] = [
   'rectangle',
@@ -35,7 +37,8 @@ export const updateElementsTool: ToolDefinition = {
   description:
     '修改画布上已经存在的元素,必须使用元素的真实 elementId。' +
     '移动、改尺寸、改文本、改样式、改图形种类都使用本工具;不要为了修改而重复 create_elements。' +
-    '支持批量修改,所有修改构成一条事务。',
+    '支持批量修改,所有修改构成一条事务。' +
+    'scene 元素可以改 spec/title,改完后用 reflow_scene 按新 spec 重排;不要逐个改场景子元素。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -73,6 +76,14 @@ export const updateElementsTool: ToolDefinition = {
             style: {
               type: 'object',
               description: '样式 patch;会与已有 style 合并',
+            },
+            spec: {
+              type: 'object',
+              description: '仅 scene:更新场景 SceneSpec;随后调用 reflow_scene 重排',
+            },
+            title: {
+              type: 'string',
+              description: '仅 scene:更新场景标题',
             },
           },
           required: ['elementId'],
@@ -166,6 +177,30 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
       if (issue !== undefined) return invalid(call, issue)
       patch.text = raw.text
     }
+    if (raw.spec !== undefined) {
+      if (element.type !== 'scene') {
+        return invalid(call, { path: `${base}/spec`, message: '只有 scene 元素可以更新 spec' })
+      }
+      if (!isPlainObject(raw.spec)) {
+        return invalid(call, { path: `${base}/spec`, message: 'spec 必须是对象' })
+      }
+      const checked = validateSceneSpec(raw.spec)
+      if (!checked.ok) {
+        return invalid(call, {
+          path: `${base}/spec${checked.issue.path}`,
+          message: checked.issue.message,
+        })
+      }
+      patch.spec = checked.spec
+    }
+    if (raw.title !== undefined) {
+      if (element.type !== 'scene') {
+        return invalid(call, { path: `${base}/title`, message: '只有 scene 元素可以更新 title' })
+      }
+      const issue = requireNonBlankText(raw.title, `${base}/title`, '场景标题')
+      if (issue !== undefined) return invalid(call, issue)
+      patch.title = raw.title
+    }
     if (raw.shapeKind !== undefined) {
       if (element.type !== 'shape') {
         return invalid(call, {
@@ -215,7 +250,7 @@ function success(
   drafts: readonly UpdateDraft[],
 ): ToolExecutionResult {
   const transaction: AttributedTransaction = {
-    id: crypto.randomUUID(),
+    id: createId('txn'),
     origin: 'agent',
     actorId: ctx.actorId,
     episode: ctx.episode,

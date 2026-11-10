@@ -25,6 +25,7 @@ import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
 import { createHlc } from '../../shared/transaction'
+import { createId } from '../../shared/id'
 import type { ShapeKind } from '../../shared/element'
 
 /** 元素种类(m1 spec: text | shape | connector)。 */
@@ -68,6 +69,8 @@ export const createElementsTool: ToolDefinition = {
     '非连线元素。图形元素用 shapeKind 指定矩形/圆/菱形/三角形/六边形/星形(缺省 rectangle);style 可选,' +
     '缺省为空对象。全部元素构成一条事务写入,任一元素校验失败则整批拒绝。' +
     '创建前先检查上下文的 elementIndex;已有元素请用 update_elements,不要重复创建。' +
+    '结构化产品介绍、横评表格、时间线/历史、产品海报不要用本工具,改用 create_scene;' +
+    '本工具只适合非模板的临时元素或小范围补充。' +
     '逻辑画布 1200×800,请把元素放在 (40,40)–(1160,760) 内,并预留节点间距。',
   inputSchema: {
     type: 'object',
@@ -480,7 +483,7 @@ export const createElementsHandler: BuiltinToolHandler = {
 
     // 单条归因事务:整批元素一个撤销单元(spec),store 侧不变量为最终防线
     const transaction: AttributedTransaction = {
-      id: crypto.randomUUID(),
+      id: createId('txn'),
       origin: 'agent',
       actorId: ctx.actorId,
       episode: ctx.episode,

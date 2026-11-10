@@ -19,7 +19,8 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
-import type { CanvasElement, Point, Size } from '../../shared/element'
+import type { AnchorPosition, CanvasElement, Point, Size } from '../../shared/element'
+import { computeAnchorPoint, computeBoundingBox, resolveConnectorSide } from '../../shared/geometry'
 import type { CanvasStore } from '../../shared/store'
 import { CANVAS_BACKGROUND } from './theme'
 import { useCanvasSnapshot } from './useCanvasSnapshot'
@@ -27,6 +28,15 @@ import { ElementView } from './ElementView'
 
 const CANVAS_DEFAULT_WIDTH = 1600
 const CANVAS_DEFAULT_HEIGHT = 1000
+
+export interface CanvasConnection {
+  readonly fromId: string
+  readonly toId: string
+  readonly fromAnchor: Exclude<AnchorPosition, 'auto' | 'center'>
+  readonly toAnchor: Exclude<AnchorPosition, 'auto' | 'center'>
+}
+
+export type ConnectSide = CanvasConnection['fromAnchor']
 
 export interface CanvasViewProps {
   /** 画布 store 实例 */
@@ -47,6 +57,8 @@ export interface CanvasViewProps {
   readonly onElementDoubleClick?: (id: string) => void
   /** Delete/Backspace 删除当前选择 */
   readonly onDeleteSelected?: (ids: readonly string[]) => void
+  /** 从已有元素拖出连接后创建 connector */
+  readonly onConnect?: (connection: CanvasConnection) => void
   /** 叠加层(行内文本编辑器等), 渲染在画布容器内、SVG 之上 */
   readonly children?: ReactNode
 }
@@ -61,6 +73,7 @@ export function CanvasView({
   onElementResize,
   onElementDoubleClick,
   onDeleteSelected,
+  onConnect,
   children,
 }: CanvasViewProps) {
   const svgRef = useRef<SVGSVGElement>(null)
@@ -73,6 +86,13 @@ export function CanvasView({
     readonly start: Point
     readonly original: CanvasElement
     readonly preview: { readonly position: Point; readonly size: Size }
+  } | null>(null)
+  const [connect, setConnect] = useState<{
+    readonly fromId: string
+    readonly fromAnchor: ConnectSide
+    readonly start: Point
+    readonly current: Point
+    readonly targetId?: string
   } | null>(null)
 
   const toCanvasPoint = (
@@ -88,8 +108,75 @@ export function CanvasView({
     }
   }
 
+  const sidePoint = (element: CanvasElement, side: ConnectSide): Point =>
+    computeAnchorPoint(element, side, {
+      x: element.position.x + element.size.width / 2,
+      y: element.position.y + element.size.height / 2,
+    })
+
+  const oppositeSide = (side: ConnectSide): ConnectSide => {
+    switch (side) {
+      case 'top':
+        return 'bottom'
+      case 'bottom':
+        return 'top'
+      case 'left':
+        return 'right'
+      case 'right':
+        return 'left'
+    }
+  }
+
+  const nodeAtPoint = (point: Point, ignoreId: string): CanvasElement | undefined => {
+    const candidates = Object.values(snapshot.document.elements).filter(
+      (element) =>
+        element.type !== 'connector' && element.type !== 'scene' && element.id !== ignoreId,
+    )
+    // 后绘制的节点覆盖前面的;倒序命中
+    for (let index = candidates.length - 1; index >= 0; index -= 1) {
+      const element = candidates[index]
+      if (element === undefined) continue
+      const box = computeBoundingBox(element.position, element.size)
+      if (
+        point.x >= box.x &&
+        point.x <= box.x + box.width &&
+        point.y >= box.y &&
+        point.y <= box.y + box.height
+      ) {
+        return element
+      }
+    }
+    return undefined
+  }
+
+  const beginConnect = (
+    event: ReactPointerEvent<SVGCircleElement>,
+    element: CanvasElement,
+    side: ConnectSide,
+  ) => {
+    if (onConnect === undefined) return
+    event.stopPropagation()
+    event.preventDefault()
+    onElementSelect?.(element.id)
+    const svg = event.currentTarget.ownerSVGElement
+    svg?.setPointerCapture?.(event.pointerId)
+    const start = sidePoint(element, side)
+    setConnect({
+      fromId: element.id,
+      fromAnchor: side,
+      start,
+      current: start,
+    })
+  }
+
   const beginDrag = (event: ReactPointerEvent<SVGGElement>, element: CanvasElement) => {
-    if (element.type === 'connector' || (!onElementMove && !onElementResize)) return
+    if (
+      element.type === 'connector' ||
+      element.type === 'scene' ||
+      (!onElementMove && !onElementResize)
+    ) {
+      return
+    }
     event.stopPropagation()
     event.preventDefault()
     onElementSelect?.(element.id)
@@ -132,6 +219,16 @@ export function CanvasView({
   })
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (connect !== null) {
+      const point = toCanvasPoint(event, event.currentTarget)
+      const target = nodeAtPoint(point, connect.fromId)
+      setConnect({
+        ...connect,
+        current: point,
+        targetId: target?.id,
+      })
+      return
+    }
     if (drag === null) return
     const point = toCanvasPoint(event, event.currentTarget)
     const dx = point.x - drag.start.x
@@ -180,6 +277,43 @@ export function CanvasView({
     })
   }
 
+  const handlePointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (connect !== null) {
+      const point = toCanvasPoint(event, event.currentTarget)
+      const target = nodeAtPoint(point, connect.fromId)
+      if (target !== undefined) {
+        const source = snapshot.document.elements[connect.fromId]
+        const sourceCenter =
+          source === undefined
+            ? undefined
+            : {
+                x: source.position.x + source.size.width / 2,
+                y: source.position.y + source.size.height / 2,
+              }
+        onConnect?.({
+          fromId: connect.fromId,
+          toId: target.id,
+          fromAnchor: connect.fromAnchor,
+          toAnchor:
+            sourceCenter === undefined
+              ? oppositeSide(connect.fromAnchor)
+              : resolveConnectorSide(target, 'auto', sourceCenter),
+        })
+      }
+      setConnect(null)
+      return
+    }
+    finishDrag()
+  }
+
+  const handlePointerCancel = () => {
+    if (connect !== null) {
+      setConnect(null)
+      return
+    }
+    finishDrag()
+  }
+
   const finishDrag = () => {
     if (drag === null) return
     const changed =
@@ -207,6 +341,29 @@ export function CanvasView({
   }
 
   useEffect(() => {
+    if (connect === null) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setConnect(null)
+    }
+    const onWindowPointerUp = (event: PointerEvent) => {
+      // SVG 内的 pointerup 已有完整目标命中逻辑;这里只兜底 capture 失败/点在画布外
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-component="canvas-view"]') !== null
+      ) {
+        return
+      }
+      setConnect(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('pointerup', onWindowPointerUp)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerup', onWindowPointerUp)
+    }
+  }, [connect])
+
+  useEffect(() => {
     if (onDeleteSelected === undefined) return
     // 即使焦点不在画布容器,也支持 Delete 删除当前选择;输入框焦点时不拦截
     const onWindowKeyDown = (event: KeyboardEvent) => {
@@ -231,7 +388,9 @@ export function CanvasView({
   }
   const elements = Object.values(displayMap)
   const connectors = elements.filter((element) => element.type === 'connector')
-  const nodes = elements.filter((element) => element.type !== 'connector')
+  const nodes = elements.filter(
+    (element) => element.type !== 'connector' && element.type !== 'scene',
+  )
   const elementMap = displayMap
   const highlightedSet = new Set(snapshot.highlightedIds)
   const focusedId = snapshot.focusedId
@@ -284,8 +443,8 @@ export function CanvasView({
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         onPointerMove={handlePointerMove}
-        onPointerUp={finishDrag}
-        onPointerCancel={finishDrag}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         style={{ display: 'block' }}
       >
         <defs>
@@ -356,10 +515,48 @@ export function CanvasView({
             />
           ))}
         </g>
+        {connect !== null &&
+          (() => {
+            const source = elementMap[connect.fromId]
+            if (source === undefined) return null
+            const target = connect.targetId === undefined ? undefined : elementMap[connect.targetId]
+            const end =
+              target === undefined
+                ? connect.current
+                : sidePoint(target, oppositeSide(connect.fromAnchor))
+            return (
+              <g data-role="connection-preview" pointerEvents="none">
+                <line
+                  x1={connect.start.x}
+                  y1={connect.start.y}
+                  x2={end.x}
+                  y2={end.y}
+                  stroke="#2563eb"
+                  strokeWidth={1.5}
+                  strokeDasharray="5 4"
+                />
+                {target !== undefined && (
+                  <rect
+                    x={target.position.x - 4}
+                    y={target.position.y - 4}
+                    width={target.size.width + 8}
+                    height={target.size.height + 8}
+                    rx={8}
+                    fill="none"
+                    stroke="#2563eb"
+                    strokeWidth={1.5}
+                    strokeDasharray="4 3"
+                  />
+                )}
+                <circle cx={connect.start.x} cy={connect.start.y} r={3} fill="#2563eb" />
+              </g>
+            )
+          })()}
         <g data-layer="selection">
           {[...selectedSet].map((id) => {
             const element = elementMap[id]
-            if (element === undefined || element.type === 'connector') return null
+            if (element === undefined || element.type === 'connector' || element.type === 'scene')
+              return null
             const { x, y } = element.position
             const { width: w, height: h } = element.size
             return (
@@ -399,6 +596,26 @@ export function CanvasView({
                       onClick={(event) => event.stopPropagation()}
                     />
                   ))}
+                {onConnect !== undefined &&
+                  (['top', 'right', 'bottom', 'left'] as const).map((side) => {
+                    const point = sidePoint(element, side)
+                    return (
+                      <circle
+                        key={side}
+                        data-role="connection-port"
+                        data-anchor={side}
+                        cx={point.x}
+                        cy={point.y}
+                        r={5}
+                        fill="#ffffff"
+                        stroke="#2563eb"
+                        strokeWidth={1.5}
+                        style={{ cursor: 'crosshair' }}
+                        onPointerDown={(event) => beginConnect(event, element, side)}
+                        onClick={(event) => event.stopPropagation()}
+                      />
+                    )
+                  })}
               </g>
             )
           })}

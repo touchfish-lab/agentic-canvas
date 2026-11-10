@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest'
+import type { TimelineSpec } from '../types'
+import { layoutTimeline } from '../timeline'
+import { validateSceneLayout, validateSceneSpec } from '../validate'
+
+const spec: TimelineSpec = {
+  template: 'timeline',
+  title: '林李大战',
+  subtitle: '林丹 × 李宗伟 · 羽毛球史上最伟大的对决',
+  badge: '28 : 12',
+  timelineLabel: '对决时间轴',
+  intro: '2004—2018，横跨 14 年、3 个奥运周期、40 场交锋，两人把羽毛球男单推到了前所未有的高度。',
+  events: [
+    { year: '2004', detail: '汤姆斯杯亚洲区预选赛，两人首度交手，14 年的对决自此开始。' },
+    { year: '2008', title: '北京奥运会决赛', detail: '林丹主场夺冠，四年后在伦敦完成卫冕。' },
+    { year: '2012', title: '伦敦决赛', detail: '林丹 2-1 逆转，成为奥运男单卫冕第一人。' },
+    {
+      year: '2016',
+      title: '里约半决赛',
+      detail: '李宗伟 2-1 首次在大赛战胜林丹，赛后两人交换球衣。',
+    },
+    { year: '2018', detail: '全英第 40 次交手，林丹 21-16、21-17 收官。' },
+  ],
+  highlights: [
+    '林丹 · 2008 北京、2012 伦敦两届奥运男单冠军',
+    '李宗伟 · 长期世界排名第一，四度世锦赛决赛',
+    '2012 伦敦决赛 · 先失一局后连扳两局',
+    '2018 全英绝唱 · 第 40 次交手',
+  ],
+  specs: [
+    { label: '总交手', value: '40 次' },
+    { label: '战绩', value: '林丹 28 胜 / 李宗伟 12 胜' },
+    { label: '时间跨度', value: '2004—2018，共 14 年' },
+    { label: '首度交手', value: '2004 汤姆斯杯亚洲区预选赛' },
+  ],
+  suitableFor: '羽毛球历史 · 经典赛事回顾',
+  conclusion: '2012 伦敦决赛成为奥运羽毛球男单最经典的画面之一。',
+  note: '资料来自公开赛事记录，具体数据以官方为准。',
+}
+
+describe('timeline 布局', () => {
+  it('生成时间轴卡片 + 右侧亮点/参数, 通过边界/重叠校验', () => {
+    const layout = layoutTimeline(spec)
+    expect(layout.width).toBe(1200)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+    const texts = layout.elements
+      .filter((element) => element.type === 'text')
+      .map((element) => (element as { text: string }).text)
+    expect(texts).toContain('对决时间轴')
+    expect(texts).toContain('林李大战')
+    expect(texts).toContain('2018')
+    expect(texts).toContain('总交手')
+  })
+
+  it('6 个长事件仍保持在左侧卡片内', () => {
+    const dense: TimelineSpec = {
+      ...spec,
+      events: Array.from({ length: 6 }, (_, index) => ({
+        year: `${2004 + index * 2}`,
+        title: `第 ${index + 1} 次经典对决`,
+        detail: '这是一段较长的赛事说明，用来验证事件高度、时间轴和卡片边界。'.repeat(2),
+      })),
+    }
+    const layout = layoutTimeline(dense)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+  })
+
+  it('timeline 校验事件数与占位参数', () => {
+    expect(validateSceneSpec(spec).ok).toBe(true)
+    expect(validateSceneSpec({ ...spec, events: [] }).ok).toBe(false)
+    expect(
+      validateSceneSpec({ ...spec, events: Array.from({ length: 7 }, () => spec.events[0]!) }).ok,
+    ).toBe(false)
+    expect(validateSceneSpec({ ...spec, specs: [{ label: '价格', value: '待确认' }] }).ok).toBe(
+      false,
+    )
+  })
+})
