@@ -51,7 +51,7 @@ B 列此前为空。成员 B(`mengh04`)按与 A 列相同的口径补签:逐项�
 | 决策 | B 侧核对依据 |
 |---|---|
 | D8 | `src/agent/context/build.ts:49` 把 connector 序列化为 `{ from: element.fromId, to: element.toId }`,端点坐标不进入模型上下文;`:74-75` 按 id 查两端元素算 anchor 中心,元素移动后上下文自动跟随,不会出现持久化坐标漂移 |
-| D9 | `src/app/assembly.ts:148-149` 的 `storePortFor` 是 B 侧唯一写入口,`apply(transaction)` 以整条事务为单位提交;`src/agent/` 下没有任何直写画布的调用点(`grep -rn "applyTransaction\|addElement\|updateElement\|removeElement" src/agent` 无命中),Runtime 与 panel 只经 `ToolStorePort` 写入(端口形状 `src/shared/tool-protocol.ts` 冻结) |
+| D9 | `src/app/assembly.ts:148-149` 的 `storePortFor` 是 B 侧唯一写入口,`apply(transaction)` 以整条事务为单位提交;B 侧生产代码没有绕开它的直写调用点——`grep -rn "applyTransaction\|addElement\|updateElement\|removeElement" src/agent --include='*.ts' --include='*.tsx' \| grep -v __tests__` 输出为 0 行(原始命中只出现在 `src/agent/context/__tests__/` 的测试夹具里),Runtime 与 panel 只经 `ToolStorePort` 写入(端口形状 `src/shared/tool-protocol.ts` 冻结) |
 | D10 | `src/shared/tool-protocol.ts:187-188` 的 `ToolExecutionContext.tempIds` 由组装层按 episode 注入(`src/app/assembly.ts:176`、`:198`);B 侧不分配真实 ID,只把 `tmp-` 引用交给执行层解析(`src/tools/temp-id.ts:29` 的 `createTempIdScope`、`:54` 的 `resolve`) |
 | D11 | 工具定义 `src/shared/tool-protocol.ts:39-45` 不含任何供应商字段;B 的 adapter 各自翻译——`src/agent/runtime/providers/openai.ts:74-77` 转 `type: 'function'`,`src/agent/runtime/providers/anthropic.ts:69-73` 转 `input_schema`。换 provider 只换 adapter,工具定义零改动 |
 | D12 | B 的记录结构自持命名空间:`src/agent/session/storage.ts:5` 的 `ac::agent::session::v1::` + `:8-9` 的 `agentSessionStorageKey` 按 canvasId 分键;不反向依赖 A 的 `NamespaceStorageService` 内部结构,也不复用 A 的键名 |
