@@ -40,7 +40,8 @@
 
 - [ ] 6.1 三人收敛会(2 小时):逐项过 design.md 的 11 项接口决策(D8~D18)与三份接口文件;定案模型供应商、调试/演示两档模型与 key 管理人(成员 B);确认 localStorage 或 IndexedDB;确认仓库单包形态(D5)与模型调用位置(D7)
   - **A 列已补签**(2026-11-06):成员 A 按「代码形状是否与决策一致」逐项确认 D8~D18,核对依据见 `docs/M0-CONVERGENCE.md` 的「A 列确认记录」;D17/D18 仅确认接口口径,实现排 M3。
-  - **B 列仍为空,本项不勾选**。`docs/M0-M1-REVIEW-FINDINGS.md` 1.5 将「A 与 B 两列全部留空」定为 CRITICAL,明确要求两列补齐后 6.1 才能勾选。待 B 补签后由三人共同勾选。
+  - **B 列已补签**(2026-11-12,issue #63):成员 B(`mengh04`)从 Runtime / context / session / panel 的消费侧逐项核对 D8~D18,核对依据(含 `file:line`)见 `docs/M0-CONVERGENCE.md` 的「B 列确认记录」;D17/D18 与 A 列同口径标「👍 接口」,不代签实现完成。
+  - **本项仍不勾选**:A / B 两列已齐,但第二部分议题 1~3(模型两档与 key 管理人 / localStorage / 锚点模式)尚未定案回写 `design.md` 与 `TEAM_PLAN.md`(见 `docs/M0-CONVERGENCE.md` 「会后动作清单」最后一条)。三项回写后由三人共同勾选。
 - [x] 6.2 接口文件与 headless store 骨架经 PR 合入 main,CI 首次完整把关
   - 已由 PR #2(脚手架/CI/工具协议)、PR #4(数据模型/事务流/headless store)、PR #10(Runtime 接口)合入 main,CI 门禁自 PR #2 起生效。
 - [x] 6.3 确认 M1(最小垂直切片)的变更范围,提出下一个 change 的 proposal

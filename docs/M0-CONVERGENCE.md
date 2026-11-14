@@ -11,17 +11,17 @@
 
 | # | 决策 | 一句话内容 | 相关线 | 落形位置 | A | B | C |
 |---|------|-----------|--------|----------|---|---|---|
-| D8 | 数据模型与连线 | 三类元素;connector 以元素 ID 引用,端点随移动重算 | A,C,B | `src/shared/element.ts`(PR #4) | 👍 | | 👍 |
-| D9 | store 事务写入 | 只有 batch/事务形态;整体成败;origin/actorId/episode 必填 | A,B,C | `src/shared/transaction.ts` 校验 + `src/canvas/store.ts`(PR #4);端口见 `src/shared/tool-protocol.ts` | 👍 | | 👍 |
-| D10 | ID 生成与引用 | 真实 ID 执行层分配;模型用 tempId 引用 | C,B | `src/tools/temp-id.ts`(PR #2) | 👍 | | 👍 |
-| D11 | 工具协议 provider 无关 | 中立 schema;翻译归 Runtime | C,B | `src/shared/tool-protocol.ts`(PR #10 上移) | 👍 | | 👍 |
-| D12 | 执行记录持久化 | A 提供分命名空间存储;B/C 持有各自记录结构 | A,B,C | `src/shared/persistence.ts`(PR #4) | 👍 | | 👍 |
-| D13 | affectedIds 反查 | 执行结果携带 affectedIds;store 提供 highlight/focus | C,A,B | `src/shared/tool-protocol.ts` + `src/canvas/store.ts`(PR #4/#10/#12) | 👍 | | 👍 |
-| D14 | 事务流格式 | 操作数组 + origin + actorId + episode + HLC;排序按 (HLC, actorId) | 全员 | `src/shared/transaction.ts`(PR #4,含标准 Kulkarni HLC) | 👍 | | 👍 |
-| D15 | 冲突策略 | 元素级 LWW + 事务原子应用;不用 CRDT | A,C | `src/shared/transaction.ts` `compareTransactionOrder` | 👍 | | 👍 |
-| D16 | 撤销语义 | 逆向 patch;粒度 episode;撤销即广播事务 | C,A,B | `src/shared/transaction.ts` `reverts?` + `src/app/useCanvasUndo.ts`(M2 已实现) | 👍 | | 👍 |
-| D17 | 服务器职责 | 纯中继 + 房间 + 在线列表;校验只在发起端 | A,C | — (接口冻结,实现排 M3) | 👍 接口 | | 👍 |
-| D18 | 降级开关 | 协同故障切单机;P0 独立于协同组件 | A,B | — (接口冻结,实现排 M3) | 👍 接口 | | 👍 |
+| D8 | 数据模型与连线 | 三类元素;connector 以元素 ID 引用,端点随移动重算 | A,C,B | `src/shared/element.ts`(PR #4) | 👍 | 👍 | 👍 |
+| D9 | store 事务写入 | 只有 batch/事务形态;整体成败;origin/actorId/episode 必填 | A,B,C | `src/shared/transaction.ts` 校验 + `src/canvas/store.ts`(PR #4);端口见 `src/shared/tool-protocol.ts` | 👍 | 👍 | 👍 |
+| D10 | ID 生成与引用 | 真实 ID 执行层分配;模型用 tempId 引用 | C,B | `src/tools/temp-id.ts`(PR #2) | 👍 | 👍 | 👍 |
+| D11 | 工具协议 provider 无关 | 中立 schema;翻译归 Runtime | C,B | `src/shared/tool-protocol.ts`(PR #10 上移) | 👍 | 👍 | 👍 |
+| D12 | 执行记录持久化 | A 提供分命名空间存储;B/C 持有各自记录结构 | A,B,C | `src/shared/persistence.ts`(PR #4) | 👍 | 👍 | 👍 |
+| D13 | affectedIds 反查 | 执行结果携带 affectedIds;store 提供 highlight/focus | C,A,B | `src/shared/tool-protocol.ts` + `src/canvas/store.ts`(PR #4/#10/#12) | 👍 | 👍 | 👍 |
+| D14 | 事务流格式 | 操作数组 + origin + actorId + episode + HLC;排序按 (HLC, actorId) | 全员 | `src/shared/transaction.ts`(PR #4,含标准 Kulkarni HLC) | 👍 | 👍 | 👍 |
+| D15 | 冲突策略 | 元素级 LWW + 事务原子应用;不用 CRDT | A,C | `src/shared/transaction.ts` `compareTransactionOrder` | 👍 | 👍 | 👍 |
+| D16 | 撤销语义 | 逆向 patch;粒度 episode;撤销即广播事务 | C,A,B | `src/shared/transaction.ts` `reverts?` + `src/app/useCanvasUndo.ts`(M2 已实现) | 👍 | 👍 | 👍 |
+| D17 | 服务器职责 | 纯中继 + 房间 + 在线列表;校验只在发起端 | A,C | — (接口冻结,实现排 M3) | 👍 接口 | 👍 接口 | 👍 |
+| D18 | 降级开关 | 协同故障切单机;P0 独立于协同组件 | A,B | — (接口冻结,实现排 M3) | 👍 接口 | 👍 接口 | 👍 |
 
 另需会上正式确认(已在 proposal.md 定案、走个流程):**D5 仓库单包形态**(前后端共用 package.json + `tsconfig.server.json`,已落地)、**D7 模型调用经 server 中转**(key 只在 server 端环境变量)。
 
@@ -43,6 +43,29 @@ A 列此前为空。成员 A 按「逐项核对代码形状是否与决策一致
 | D17/D18 | 接口形态冻结于 shared,协同通道实现排 M3;A 线确认**接口口径**无异议,实现待建 |
 
 D17/D18 标注为「👍 接口」而非「👍」:这两项是协同范围的**接口决策**,实现尚未开始(A 线 M3 范围)。A 线确认的是接口方向,不代签实现完成。
+
+### B 列确认记录(2026-11-12 补签)
+
+B 列此前为空。成员 B(`mengh04`)按与 A 列相同的口径补签:逐项核对**代码形状是否与决策一致**,并且只从 B 线(Runtime / context / session / panel)的**消费侧**取证——即「这条接口在 B 线这边是怎么被消费的、有没有被绕开」。以下 `file:line` 均为 2026-11-12 在 main `bb076e7` 上实测。
+
+| 决策 | B 侧核对依据 |
+|---|---|
+| D8 | `src/agent/context/build.ts:49` 把 connector 序列化为 `{ from: element.fromId, to: element.toId }`,端点坐标不进入模型上下文;`:74-75` 按 id 查两端元素算 anchor 中心,元素移动后上下文自动跟随,不会出现持久化坐标漂移 |
+| D9 | `src/app/assembly.ts:148-149` 的 `storePortFor` 是 B 侧唯一写入口,`apply(transaction)` 以整条事务为单位提交;B 侧生产代码没有绕开它的直写调用点——`grep -rn "applyTransaction\|addElement\|updateElement\|removeElement" src/agent --include='*.ts' --include='*.tsx' \| grep -v __tests__` 输出为 0 行(原始命中只出现在 `src/agent/context/__tests__/` 的测试夹具里),Runtime 与 panel 只经 `ToolStorePort` 写入(端口形状 `src/shared/tool-protocol.ts` 冻结) |
+| D10 | `src/shared/tool-protocol.ts:187-188` 的 `ToolExecutionContext.tempIds` 由组装层按 episode 注入(`src/app/assembly.ts:176`、`:198`);B 侧不分配真实 ID,只把 `tmp-` 引用交给执行层解析(`src/tools/temp-id.ts:29` 的 `createTempIdScope`、`:54` 的 `resolve`) |
+| D11 | 工具定义 `src/shared/tool-protocol.ts:39-45` 不含任何供应商字段;B 的 adapter 各自翻译——`src/agent/runtime/providers/openai.ts:74-77` 转 `type: 'function'`,`src/agent/runtime/providers/anthropic.ts:69-73` 转 `input_schema`。换 provider 只换 adapter,工具定义零改动 |
+| D12 | B 的记录结构自持命名空间:`src/agent/session/storage.ts:5` 的 `ac::agent::session::v1::` + `:8-9` 的 `agentSessionStorageKey` 按 canvasId 分键;不反向依赖 A 的 `NamespaceStorageService` 内部结构,也不复用 A 的键名 |
+| D13 | 执行结果 `affectedIds`(`src/shared/tool-protocol.ts:114`)由面板消费:`src/agent/panel/ExecutionLog.tsx:101-103` 渲染 chip,点击走 `onHighlight`(`src/agent/panel/types.ts:10`),再由组装层接到 store 的 `setHighlight`/`setFocus`(`src/shared/store.ts:97`、`:102`) |
+| D14 | episode 由 B 在指令发起时生成:`src/agent/harness/harness.ts:349` 调 `runtime.beginTurn`(签名见 `src/agent/runtime/step-runtime.ts:30`),ID 用 `crypto.randomUUID`(`src/agent/session/session.ts:13-14`);事务 HLC 与排序在 shared 侧(`src/shared/transaction.ts:65`、`:131`),B 侧不自行编号、不自行排序 |
+| D15 | B 侧没有本地合并或冲突消解逻辑:仓库内无 CRDT 依赖(`grep -rn "yjs\|crdt" src package.json` 无命中),Runtime 按单端事务顺序处理,冲突策略完全落在 A 的 store,与决策一致 |
+| D16 | 撤销/重做事务带 `reverts` 时,不再作为「用户编辑」事实注入上下文:`src/agent/context/build.ts:128`、`:140`(说明见 `:139` 的注释) |
+| D17/D18 | `src/agent/runtime/`、`src/agent/harness/` 无 WebSocket / socket 依赖(`grep -rn "WebSocket\|socket" src/agent` 无命中),Agent 链路在单机模式下可完整运行,降级开关不改变 B 线行为;接口口径无异议,协同实现排 M3 |
+
+口径说明:
+
+1. B 列确认的是「决策形状已被 B 线按同一语义消费」,**不代签实现完成**——D17/D18 与 A 列一致标「👍 接口」;
+2. B 列**不**替代 C 列,也不涉及第二部分议题 1~3(模型两档与 key 管理人 / localStorage / 锚点模式)的定案,那三项按 6.1 与「会后动作清单」另行回写;
+3. 本轮只补记录,未改动任何代码;若后续有人改动上表涉及的接口,B、A 两列需重新核对。
 
 ---
 
