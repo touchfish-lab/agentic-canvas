@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
 import { handleProviderProxy, type ProviderProxyOptions } from './src/server/provider-proxy'
 import { handleWebSearch, type WebSearchOptions } from './src/server/web-search'
+import { createCollabRelayServer } from './src/server/collab-relay'
 
 // 路径别名与 tsconfig.json 的 paths 保持一致
 const aliases = {
@@ -133,17 +134,24 @@ async function providerProxyMiddleware(
 }
 
 function providerProxyPlugin(env: Readonly<Record<string, string>>): Plugin {
+  const relay = createCollabRelayServer()
   return {
     name: 'provider-proxy',
     configureServer(server: ViteDevServer) {
       server.middlewares.use('/api', (request, response) =>
         providerProxyMiddleware(request, response, env),
       )
+      server.httpServer?.on('upgrade', (request, socket, head) => {
+        relay.handleUpgrade(request, socket, head)
+      })
     },
     configurePreviewServer(server: PreviewServer) {
       server.middlewares.use('/api', (request, response) =>
         providerProxyMiddleware(request, response, env),
       )
+      server.httpServer?.on('upgrade', (request, socket, head) => {
+        relay.handleUpgrade(request, socket, head)
+      })
     },
   }
 }

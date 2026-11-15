@@ -3,7 +3,8 @@
  *
  * 只承载「用户可见且当前实现真的支持」的设置项,不摆空开关:
  * - 模型:Mock / 已配置的真实 provider,切换即生效并持久化;
- * - 外观:环境光效开关(关掉后停止 9 秒漂移,固定首套配色);
+ * - 外观:环境光效开关 + 归因着色开关;
+ * - 协同:多人实时协同开关(D18 单机/协同降级切换);
  * - 数据:清空本机全部画布与对话记录(带二次确认)。
  *
  * 密钥永远不在浏览器侧出现,因此这里不提供 key 输入框 —— 只显示读取到的状态。
@@ -28,6 +29,11 @@ export interface SettingsDrawerProps {
   readonly runtimeModel?: string
   readonly ambientEnabled: boolean
   readonly onAmbientToggle: (enabled: boolean) => void
+  readonly attributionEnabled?: boolean
+  readonly onAttributionToggle?: (enabled: boolean) => void
+  readonly collabEnabled?: boolean
+  readonly onCollabToggle?: (enabled: boolean) => void
+  readonly collabStatusText?: string
   readonly onClearAllCanvas: () => void
   readonly canvasCount: number
 }
@@ -43,6 +49,11 @@ export function SettingsDrawer({
   runtimeModel,
   ambientEnabled,
   onAmbientToggle,
+  attributionEnabled = false,
+  onAttributionToggle,
+  collabEnabled = false,
+  onCollabToggle,
+  collabStatusText,
   onClearAllCanvas,
   canvasCount,
 }: SettingsDrawerProps) {
@@ -129,7 +140,7 @@ export function SettingsDrawer({
           </section>
 
           <section className="settings-section">
-            <div className="settings-label">外观</div>
+            <div className="settings-label">外观与画布</div>
             <label className="settings-toggle">
               <span className="settings-toggle-text">
                 <strong>环境光效</strong>
@@ -142,7 +153,43 @@ export function SettingsDrawer({
                 onChange={(event) => onAmbientToggle(event.target.checked)}
               />
             </label>
+            {onAttributionToggle !== undefined && (
+              <label className="settings-toggle" style={{ marginTop: 8 }}>
+                <span className="settings-toggle-text">
+                  <strong>元素归因着色</strong>
+                  <span>在画布元素上区分显示本地用户、AI Agent 与远程协作者</span>
+                </span>
+                <input
+                  type="checkbox"
+                  className="settings-switch"
+                  data-testid="settings-attribution-switch"
+                  checked={attributionEnabled}
+                  onChange={(event) => onAttributionToggle(event.target.checked)}
+                />
+              </label>
+            )}
           </section>
+
+          {onCollabToggle !== undefined && (
+            <section className="settings-section">
+              <div className="settings-label">协同通道</div>
+              <label className="settings-toggle">
+                <span className="settings-toggle-text">
+                  <strong>多人实时协同</strong>
+                  <span>
+                    {collabStatusText ?? '开启后通过轻量 WebSocket 房间同步事务，异常自动降级单机'}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  className="settings-switch"
+                  data-testid="settings-collab-switch"
+                  checked={collabEnabled}
+                  onChange={(event) => onCollabToggle(event.target.checked)}
+                />
+              </label>
+            </section>
+          )}
 
           <section className="settings-section">
             <div className="settings-label">数据</div>
