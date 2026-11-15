@@ -170,7 +170,7 @@ flowchart LR
 M0 同时定案的事项:
 
 - 技术选型:React + Vite + TypeScript + Zustand + 原生 SVG 渲染 + localStorage;模型 SDK 用 OpenAI 兼容接口或 Anthropic SDK。
-- 供应商与 key:定模型供应商、调试/演示两档模型;指定 B 为 key 管理人,key 用环境变量持有,绝不进仓库。
+- 供应商与 key:模型访问经 server 中转(D7),provider 由 `VITE_AGENT_PROVIDER`(`mock` / `openai-compatible` / `anthropic`)切换,key 放 server 端 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`(可用 `*_BASE_URL` 指向兼容网关);调试与演示同组变量换值,不引入 `MODEL_DEBUG_*` / `MODEL_DEMO_*` 两套前缀(2026-11-15 定案,见 issue #67)。指定 B 为 key 管理人,key 只写本机 `.env`,绝不进仓库。
 - 三份接口约定文件:A 主笔画布数据模型与 store API;C 主笔工具协议 schema;B 主笔 Runtime 接口。
 - M0 流程(适配在职时间):技术负责人 C 先出草案 → 三人异步评论 → 一次 2 小时收敛会定稿,接口文件带修订流程演进。
 

@@ -1,7 +1,7 @@
 # M0 收敛会材料(任务 6.1 准备)
 
 > 起草:成员 C(技术负责人) · 按 TEAM_PLAN M0 流程「C 出草案 → 三人异步评论 → 2 小时收敛会定稿」
-> 用法:会前各成员对第一部分每项决策标注 👍(同意)或写评论;会上只讨论有异议的项与第二部分待定案项。
+> 用法:会前各成员对第一部分每项决策标注 👍(同意)或写评论;会上只讨论有异议的项与第二部分议题。第二部分已于 2026-11-15 按 [issue #67](https://github.com/touchfish-lab/agentic-canvas/issues/67) 回写,剩余待 A / C 各一句确认。
 
 ---
 
@@ -69,25 +69,36 @@ B 列此前为空。成员 B(`mengh04`)按与 A 列相同的口径补签:逐项�
 
 ---
 
-## 第二部分 · 待定案项(C 草案,会上定稿)
+## 第二部分 · 议题 1~3 定案记录(C 草案 + 2026-11-15 回写)
 
-### 议题 1 · 模型供应商与调试/演示两档模型
+### 议题 1 · 模型供应商与调用档位(2026-11-15 定案回写,issue #67)
 
-**决策格式**(会上填空):
+**定案:按已合入代码定口径,不再引入 `MODEL_DEBUG_*` / `MODEL_DEMO_*` 两档前缀。**
 
-- 调试档:________(供应商 / 模型名)
-- 演示档:________(供应商 / 模型名)
-- key 管理人:成员 B(确认)
-- 环境变量约定(建议,server 端):`MODEL_BASE_URL` / `MODEL_API_KEY` / `MODEL_NAME`,两档用前缀区分(如 `MODEL_DEBUG_*` / `MODEL_DEMO_*`)
+理由:
 
-**C 草案建议**:
+- 收敛会后落地的是「一套 env 键 + 运行时切 provider」:前端 `src/app/App.tsx:78-79` 读 `VITE_AGENT_PROVIDER`(`mock` / `openai-compatible` / `anthropic`)与 `VITE_AGENT_MODEL`;服务端 `vite.config.ts:39-56` 用 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` 装配 provider 代理(`src/server/provider-proxy.ts:42` 缺 key 直接 401),key 只在 server 端,与 D7 一致
+- 全仓库 `MODEL_DEBUG` / `MODEL_DEMO` 只出现在本文档,代码与 `.env.example` 都没有这两个前缀,也没有「调试档 / 演示档」的切换概念;照草案补一套配置层属于新功能,不在 M0 范围
+- 草案想要的「两档」由同一组键的两套取值承载:调试 / 开发用便宜的兼容端点模型,演示前改 `VITE_AGENT_PROVIDER` + `VITE_AGENT_MODEL` + 对应 key,不改代码也不改文档结构
 
-- 两档都走 **OpenAI 兼容端点**(D4 允许 OpenAI 兼容 + Anthropic SDK 双实现;调试档若选国内可达的兼容服务,网络与费用都稳,演示前再用演示档跑通)
-- 调试档标准:便宜、快、function calling 稳定(国内兼容端点的 flash/turbo 级)
-- 演示档标准:指令跟随与多步工具编排强(旗舰级),演示视频用它
-- B 会上报告手头可用的 key 与额度,据实填空;Anthropic 直连如不可达,演示档在国内兼容端点的旗舰模型里选
+**环境变量口径(以 `.env.example` 与已合入代码为准)**:
 
-### 议题 2 · localStorage vs IndexedDB(D6 待确认)
+| 变量 | 侧 | 用途 | 仓库内状态 |
+|------|----|------|-----------|
+| `VITE_AGENT_PROVIDER` | 浏览器 | `mock`(默认) / `openai-compatible` / `anthropic` | `.env.example` 默认 `mock` |
+| `VITE_AGENT_MODEL` | 浏览器 | 模型名;留空由 provider 解析默认 | 空 |
+| `VITE_AGENT_BASE_URL` | 浏览器 | 同源代理路径,默认 `/api/openai`;浏览器不带 key | 注释示例 |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | 仅 server | 上游鉴权;缺失时 `/api/*` 返回 401 | 空 |
+| `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` | 仅 server | 自建或兼容网关覆盖 | 注释示例 |
+| `WEB_SEARCH_BASE_URL` / `WEB_SEARCH_MODEL` | 仅 server | 联网检索端点覆盖(默认复用 `OPENAI_API_KEY`) | 注释示例 |
+
+**key 管理人**:成员 B(D7 单一负责人)。key 只写本机 `.env`(`.gitignore:8-10` 已忽略 `.env` 与 `.env.*`,只放行 `.env.example`),不进仓库、不进 PR。
+
+**额度报告(2026-11-15)**:核对时本机没有 `.env`,上述变量全部未导出(`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` 均 unset),因此「调试档 / 演示档各用哪个供应商 + 模型名」没有按实填的依据。评测与演示前由 B 在本机填 `.env`,再在此补一行「供应商 / 模型名 / 额度」,不需要改代码。
+
+**原 C 草案(历史留档)**:两档都走 OpenAI 兼容端点(D4 允许 OpenAI 兼容 + Anthropic SDK 双实现);调试档看便宜、快、function calling 稳定(国内兼容端点的 flash/turbo 级),演示档看指令跟随与多步工具编排(旗舰级);key 管理人=成员 B。未采用的只是「两档前缀」这一形式,内容上的两条建议已由同一组键换值满足。
+
+### 议题 2 · 存储:localStorage(D6,2026-11-15 回写)
 
 **C 草案建议:localStorage**。理由:
 
@@ -95,6 +106,8 @@ B 列此前为空。成员 B(`mengh04`)按与 A 列相同的口径补签:逐项�
 - 同步 API:store 集成零时序问题;IndexedDB 异步加载会牵连 store 初始化与「刷新后恢复」链路
 - D6 已定义两者接口等价,后续真要切不影响其他线
 - 反对条件:若 A 在实现中发现单键超限或性能问题,再评估 IndexedDB(会上给 A 一票否决权)
+
+**回写(2026-11-15,issue #67)**:B 侧按代码现状确认 D6 主方案 **localStorage**,IndexedDB 保留备选。依据:`src/shared/persistence.ts:147-161` 的 `LocalStorageNamespaceAdapter` 是唯一落地的命名空间存储实现(无 `localStorage` 时降级为内存后端),store 快照与执行记录都经它读写,仓库内没有 IndexedDB 实现。待 A 在 issue #67 回一句确认后,与议题 1、3 一并勾选 `tasks.md` 6.1。
 
 ### 议题 3 · connector 端点重算的锚点模式(design Open Questions)
 
@@ -123,6 +136,13 @@ interface ConnectorElement extends BaseElement {
 | a 中心连线 | 端点=两元素中心 | 零几何代码 | 线穿过元素,观感差 |
 | b 边界交点(建议) | 中心连线与包围盒求交,交点为端点 | 观感正确;纯几何无新字段 | 需 bbox 求交(几十行) |
 
+**回写(2026-11-15,issue #67)**:两个确认点已在实现里落定,写法与代码一致:
+
+1. `'auto'` = 方案 b 的边界交点:`src/shared/geometry.ts:165-191` 的 `computeAnchorPoint` 以两端中心连线与元素几何边界(矩形 / 圆形 / 菱形,`boundaryShapeOfShapeKind` 见 `:90`)求交;`computeConnectorEndpoints`(`:206-218`)两端都按同一条中心连线计算,默认锚点即 `'auto'`
+2. `'center'` = 元素包围盒中心(`src/shared/geometry.ts:174-175`),线会穿过元素体;与 `'auto'`(端点贴边界)的区别写在 `:155-161` 的类型注释里
+
+待 C 在 issue #67 回一句确认后勾选 6.1。
+
 ### 议题 4 · 流程杂项
 
 1. **分支保护(任务 1.5)**:已定案,不配置。核实结论:组织 `touchfish-lab` 为 GitHub Free 计划,该计划对私有仓库不提供分支保护功能,条目从 `m0-foundation` 任务清单移除;所有者决定组织套餐、仓库可见性与仓库归属均维持现状。决策记录与后续触发条件见 [issue #15](https://github.com/touchfish-lab/agentic-canvas/issues/15)。由此合并门禁中的「至少一人 approve」由评审纪律与 PR 记录承载,CI 状态检查也不阻断合并,合并前需人工确认。
@@ -149,4 +169,7 @@ interface ConnectorElement extends BaseElement {
 - [ ] A:任务 5.x headless store 骨架 PR
 - [ ] 三人:M1 change proposal(6.3)
 - [x] owner:分支保护(1.5)——决定不配置,组织套餐、仓库可见性与归属维持现状,记录见 [issue #15](https://github.com/touchfish-lab/agentic-canvas/issues/15)
-- [ ] 议题 1~3 定案回写 design.md 与 TEAM_PLAN
+- [x] 议题 1 定案回写 design.md 与 TEAM_PLAN(2026-11-15,issue #67):承认代码现状,口径为 `VITE_AGENT_PROVIDER` + 服务端 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`,不使用 `MODEL_DEBUG_*` / `MODEL_DEMO_*`
+- [ ] 议题 2 回写已就绪(2026-11-15),待 A(@SummerOneTwo)一句确认
+- [ ] 议题 3 回写已就绪(2026-11-15),待 C(@szzhangkkk)一句确认
+- [ ] 议题 1~3 齐备后,三人在 `openspec/changes/m0-foundation/tasks.md` 勾选 6.1
