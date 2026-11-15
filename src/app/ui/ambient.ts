@@ -3,6 +3,8 @@
  *
  * 通过直接改目标元素的 CSS 变量来实现,不进入 React state,
  * 避免每 9 秒让整棵 App 树重新渲染。
+ *
+ * `enabled` 为 false 时保持首套配色且不再漂移(设置抽屉里的「环境光效」开关)。
  */
 
 import { useEffect, type RefObject } from 'react'
@@ -81,13 +83,22 @@ function applyPalette(element: HTMLElement, palette: AmbientPalette): void {
 }
 
 /** 每 9 秒随机切到另一组同色系配色,只改 CSS 变量,不触发 React 重渲染。 */
-export function useAmbientPalette(target: RefObject<HTMLElement | null>): void {
+export function useAmbientPalette(target: RefObject<HTMLElement | null>, enabled = true): void {
   useEffect(() => {
     const element = target.current
     if (!element) return
 
     let index = 0
     applyPalette(element, PALETTES[index]!)
+
+    // 关闭漂移时只保留首套配色,省掉定时器
+    if (!enabled) {
+      return () => {
+        for (const [cssVar] of VARS) element.style.removeProperty(cssVar)
+        element.style.removeProperty('--accent-gradient')
+        element.style.removeProperty('--heading-gradient')
+      }
+    }
 
     const timer = window.setInterval(() => {
       if (PALETTES.length < 2) return
@@ -107,5 +118,5 @@ export function useAmbientPalette(target: RefObject<HTMLElement | null>): void {
       element.style.removeProperty('--accent-gradient')
       element.style.removeProperty('--heading-gradient')
     }
-  }, [target])
+  }, [target, enabled])
 }

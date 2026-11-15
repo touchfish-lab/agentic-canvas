@@ -1,14 +1,14 @@
 // src/app —— 组装层:页面布局、Store 与持久化装配。
 // M1:首页命令行 → 画布工作区(左栏 + 中央画布 + 底部 Agent dock)。
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useCallback, useMemo, useRef, useState, type RefObject } from 'react'
 import { createCanvasStore } from '../canvas/store'
 import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/persistence'
 import { CanvasView } from '../canvas/renderer/CanvasView'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
-import { AgentPanel } from '../agent/panel'
-import { describeMode } from './modeLabel'
+import { AgentPanel, ModeSelect } from '../agent/panel'
+import { describeMode, describeModeShort } from './modeLabel'
 import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo } from './useCanvasUndo'
@@ -27,7 +27,9 @@ import type { CanvasElement, Point, ShapeKind } from '../shared/element'
 import type { AgentImage } from '../shared/agent-runtime'
 import { Sidebar } from './ui/Sidebar'
 import { useAmbientPalette } from './ui/ambient'
+import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
 import { LandingHero } from './ui/LandingHero'
+import { SettingsDrawer } from './ui/SettingsDrawer'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
 import {
   createCanvasSession,
@@ -200,6 +202,12 @@ export function App() {
     ],
     [runtime],
   )
+  /** 落地页 / 画布 / 对话流三处共用同一个写入路径,保证持久化键与状态同步(issue #56) */
+  const handleModeChange = useCallback((next: string) => {
+    const mode: AgentMode = next === 'real' ? 'real' : 'mock'
+    setModePreference({ mode })
+    saveAgentMode(mode)
+  }, [])
   // 会话列表只读一次;损坏提示与文档恢复提示合并展示,两者都是「本地数据坏了」这一类信息
   const [sessionsLoad] = useState(loadCanvasSessions)
   const [sessionState, setSessionState] = useState<CanvasSessionState>(() => {
@@ -246,9 +254,13 @@ export function App() {
   const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
+  /** 设置抽屉(issue #57):右侧滑出,不打断当前画布 */
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  /** 环境光效开关:关闭后 useAmbientPalette 不再漂移;偏好持久化到 localStorage */
+  const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
   const stageRef = useRef<HTMLDivElement>(null)
   const appRef = useRef<HTMLDivElement>(null)
-  useAmbientPalette(appRef)
+  useAmbientPalette(appRef, ambientEnabled)
   const canvasScale = useCanvasScale(
     stageRef,
     CANVAS_WIDTH,
@@ -545,6 +557,8 @@ export function App() {
           active: session.id === activeId,
         }))}
         onSwitchCanvas={switchCanvas}
+        onOpenSettings={() => setSettingsOpen(true)}
+        settingsOpen={settingsOpen}
       />
 
       {confirmNewCanvasOpen && (
@@ -628,7 +642,14 @@ export function App() {
       )}
 
       {!started ? (
-        <LandingHero onSubmit={startWorkspace} onStartBlank={() => startWorkspace()} />
+        <LandingHero
+          onSubmit={startWorkspace}
+          onStartBlank={() => startWorkspace()}
+          modeLabel={describeModeShort(runtimeLabel, runtimeModel)}
+          modeOptions={modeOptions}
+          activeMode={agentMode}
+          onModeChange={handleModeChange}
+        />
       ) : (
         <section className="workspace">
           <header className="topbar">
@@ -694,10 +715,22 @@ export function App() {
                 关闭画布
               </button>
               <span className="count-pill">元素 {elementCount}</span>
-              <span className="mode-pill">
-                <span className="mode-dot" />
-                {runtimeLabel}
-              </span>
+              {/*
+                画布视图用顶栏胶囊切换;对话流里由 AgentPanel 自己的选择器负责。
+                两处同时渲染会让同名 combobox 在同一 DOM 里出现两次,故按视图二选一。
+              */}
+              {view === 'canvas' && (
+                <span className="mode-pill-wrap">
+                  <span className="mode-dot" aria-hidden="true" />
+                  <ModeSelect
+                    className="mode-pill"
+                    options={modeOptions}
+                    value={agentMode}
+                    onChange={handleModeChange}
+                    fallbackLabel={runtimeLabel}
+                  />
+                </span>
+              )}
               <div className="icon-group">
                 <button
                   type="button"
@@ -734,7 +767,15 @@ export function App() {
             </div>
           </header>
 
-          <div className={`feed-shell${view === 'feed' ? '' : ' view-hidden'}`}>
+          {/*
+            feed 视图切走后仍保持挂载(会话状态与滚动位置不丢),因此用 `hidden` 而不是只靠
+            `.view-hidden` 的 CSS:隐藏视图里的模式选择器不应出现在可访问性树里,
+            否则同一个 `Agent 模式` 选择器会在 DOM 中出现两次。
+          */}
+          <div
+            className={`feed-shell${view === 'feed' ? '' : ' view-hidden'}`}
+            hidden={view !== 'feed'}
+          >
             <div className="feed-main">
               <header className="feed-heading">
                 <div>
@@ -761,11 +802,7 @@ export function App() {
                 modeLabel={describeMode(runtimeLabel, runtimeModel)}
                 modeOptions={modeOptions}
                 activeMode={agentMode}
-                onModeChange={(next) => {
-                  const mode: AgentMode = next === 'real' ? 'real' : 'mock'
-                  setModePreference({ mode })
-                  saveAgentMode(mode)
-                }}
+                onModeChange={handleModeChange}
                 canvasSlot={
                   view === 'feed' ? (
                     <div className="result-card">
@@ -949,6 +986,27 @@ export function App() {
           )}
         </section>
       )}
+
+      <SettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        modeOptions={modeOptions}
+        activeMode={agentMode}
+        onModeChange={handleModeChange}
+        modeLabel={describeMode(runtimeLabel, runtimeModel)}
+        runtimeLabel={runtimeLabel}
+        runtimeModel={runtimeModel}
+        ambientEnabled={ambientEnabled}
+        onAmbientToggle={(enabled) => {
+          setAmbientEnabled(enabled)
+          saveAmbientEnabled(enabled)
+        }}
+        onClearAllCanvas={() => {
+          setSettingsOpen(false)
+          setConfirmClearAllOpen(true)
+        }}
+        canvasCount={sessions.length}
+      />
     </div>
   )
 }
