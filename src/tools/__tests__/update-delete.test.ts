@@ -55,7 +55,7 @@ describe('update_elements / delete_elements', () => {
     )
     expect(updated.ok).toBe(true)
     const element = ctx.store.getDocument().elements[id]
-    expect(element?.text).toBe('新文本')
+    expect((element as { text?: string } | undefined)?.text).toBe('新文本')
     expect(element?.position).toEqual({ x: 50, y: 60 })
     expect(ctx.store.getDocument().elements[id]?.id).toBe(id)
     expect(ctx.store.getDocument().elements[id]).toBeDefined()

@@ -1,0 +1,506 @@
+/** SceneSpec 与布局结果校验:内容失败/布局失败都在写入 store 前拒绝。 */
+
+import type { CanvasElement } from '../../shared/element'
+import { computeBoundingBox } from '../../shared/geometry'
+import type {
+  ComparisonTableSpec,
+  ProductMindmapSpec,
+  SceneLayout,
+  SceneSpec,
+  TimelineSpec,
+} from './types'
+
+export interface SceneValidationIssue {
+  readonly path: string
+  readonly message: string
+}
+
+export type SceneSpecValidation =
+  | { readonly ok: true; readonly spec: SceneSpec }
+  | { readonly ok: false; readonly issue: SceneValidationIssue }
+
+export type SceneLayoutValidation =
+  { readonly ok: true } | { readonly ok: false; readonly issue: SceneValidationIssue }
+
+function nonEmpty(
+  value: unknown,
+  path: string,
+  label: string,
+  max = 120,
+): SceneValidationIssue | string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    return { path, message: `${label}不能为空` }
+  }
+  if (value.length > max) {
+    return { path, message: `${label}不能超过 ${max} 个字符` }
+  }
+  return value.trim()
+}
+
+function isIssue(value: unknown): value is SceneValidationIssue {
+  return typeof value === 'object' && value !== null && 'message' in value
+}
+
+/** timeline:事件数、年份、详情、亮点与参数一次校验。 */
+function validateTimeline(raw: Record<string, unknown>): SceneSpecValidation {
+  const title = nonEmpty(raw.title, '/title', '标题', 80)
+  if (isIssue(title)) return { ok: false, issue: title }
+  const subtitle =
+    raw.subtitle === undefined || raw.subtitle === ''
+      ? undefined
+      : nonEmpty(raw.subtitle, '/subtitle', '副标题', 100)
+  if (isIssue(subtitle)) return { ok: false, issue: subtitle }
+  const badge =
+    raw.badge === undefined || raw.badge === ''
+      ? undefined
+      : nonEmpty(raw.badge, '/badge', '徽标', 32)
+  if (isIssue(badge)) return { ok: false, issue: badge }
+  const timelineLabel =
+    raw.timelineLabel === undefined || raw.timelineLabel === ''
+      ? undefined
+      : nonEmpty(raw.timelineLabel, '/timelineLabel', '时间轴标题', 30)
+  if (isIssue(timelineLabel)) return { ok: false, issue: timelineLabel }
+  const intro =
+    raw.intro === undefined || raw.intro === ''
+      ? undefined
+      : nonEmpty(raw.intro, '/intro', '简介', 240)
+  if (isIssue(intro)) return { ok: false, issue: intro }
+  const suitableFor =
+    raw.suitableFor === undefined || raw.suitableFor === ''
+      ? undefined
+      : nonEmpty(raw.suitableFor, '/suitableFor', '适合人群', 100)
+  if (isIssue(suitableFor)) return { ok: false, issue: suitableFor }
+  const conclusion =
+    raw.conclusion === undefined || raw.conclusion === ''
+      ? undefined
+      : nonEmpty(raw.conclusion, '/conclusion', '结论', 120)
+  if (isIssue(conclusion)) return { ok: false, issue: conclusion }
+  const note =
+    raw.note === undefined || raw.note === '' ? undefined : nonEmpty(raw.note, '/note', '备注', 160)
+  if (isIssue(note)) return { ok: false, issue: note }
+
+  const events = raw.events
+  if (!Array.isArray(events) || events.length < 2 || events.length > 6) {
+    return { ok: false, issue: { path: '/events', message: 'events 必须是 2 到 6 项数组' } }
+  }
+  const parsedEvents: TimelineSpec['events'][number][] = []
+  for (let index = 0; index < events.length; index += 1) {
+    const item = events[index]
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      return { ok: false, issue: { path: `/events/${index}`, message: '事件必须是对象' } }
+    }
+    const event = item as Record<string, unknown>
+    const year = nonEmpty(event.year, `/events/${index}/year`, '年份', 12)
+    if (isIssue(year)) return { ok: false, issue: year }
+    const detail = nonEmpty(event.detail, `/events/${index}/detail`, '事件详情', 180)
+    if (isIssue(detail)) return { ok: false, issue: detail }
+    const eventTitle =
+      event.title === undefined || event.title === ''
+        ? undefined
+        : nonEmpty(event.title, `/events/${index}/title`, '事件标题', 40)
+    if (isIssue(eventTitle)) return { ok: false, issue: eventTitle }
+    parsedEvents.push({
+      year,
+      detail,
+      ...(eventTitle === undefined ? {} : { title: eventTitle }),
+    })
+  }
+
+  let highlights: string[] | undefined
+  if (raw.highlights !== undefined) {
+    if (!Array.isArray(raw.highlights) || raw.highlights.length > 4) {
+      return { ok: false, issue: { path: '/highlights', message: 'highlights 最多 4 项' } }
+    }
+    highlights = []
+    for (let index = 0; index < raw.highlights.length; index += 1) {
+      const item = nonEmpty(raw.highlights[index], `/highlights/${index}`, '亮点', 100)
+      if (isIssue(item)) return { ok: false, issue: item }
+      highlights.push(item)
+    }
+  }
+
+  let specs: { label: string; value: string }[] | undefined
+  if (raw.specs !== undefined) {
+    if (!Array.isArray(raw.specs) || raw.specs.length > 4) {
+      return { ok: false, issue: { path: '/specs', message: 'specs 最多 4 项' } }
+    }
+    specs = []
+    for (let index = 0; index < raw.specs.length; index += 1) {
+      const item = raw.specs[index]
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+        return { ok: false, issue: { path: `/specs/${index}`, message: '参数项必须是对象' } }
+      }
+      const record = item as Record<string, unknown>
+      const label = nonEmpty(record.label, `/specs/${index}/label`, '参数名', 30)
+      if (isIssue(label)) return { ok: false, issue: label }
+      const value = nonEmpty(record.value, `/specs/${index}/value`, '参数值', 60)
+      if (isIssue(value)) return { ok: false, issue: value }
+      if (/^(待确认|待核实|待补充|未知|暂无|需确认|n\/a|—|-)$/i.test(value)) {
+        return {
+          ok: false,
+          issue: {
+            path: `/specs/${index}/value`,
+            message: '参数值不能是待确认/未知等占位符,请先获取资料',
+          },
+        }
+      }
+      specs.push({ label, value })
+    }
+  }
+
+  const spec: TimelineSpec = {
+    template: 'timeline',
+    title,
+    ...(subtitle === undefined ? {} : { subtitle }),
+    ...(badge === undefined ? {} : { badge }),
+    ...(timelineLabel === undefined ? {} : { timelineLabel }),
+    ...(intro === undefined ? {} : { intro }),
+    events: parsedEvents,
+    ...(highlights === undefined ? {} : { highlights }),
+    ...(specs === undefined ? {} : { specs }),
+    ...(suitableFor === undefined ? {} : { suitableFor }),
+    ...(conclusion === undefined ? {} : { conclusion }),
+    ...(note === undefined ? {} : { note }),
+  }
+  return { ok: true, spec }
+}
+
+/** comparison-table:列数/行数/每行单元格数与内容一次校验。 */
+function validateComparisonTable(raw: Record<string, unknown>): SceneSpecValidation {
+  const title = nonEmpty(raw.title, '/title', '标题', 80)
+  if (isIssue(title)) return { ok: false, issue: title }
+  const subtitle =
+    raw.subtitle === undefined || raw.subtitle === ''
+      ? undefined
+      : nonEmpty(raw.subtitle, '/subtitle', '副标题', 100)
+  if (isIssue(subtitle)) return { ok: false, issue: subtitle }
+  const note =
+    raw.note === undefined || raw.note === '' ? undefined : nonEmpty(raw.note, '/note', '备注', 160)
+  if (isIssue(note)) return { ok: false, issue: note }
+  const columns = raw.columns
+  if (!Array.isArray(columns) || columns.length < 2 || columns.length > 7) {
+    return { ok: false, issue: { path: '/columns', message: 'columns 必须是 2 到 7 项数组' } }
+  }
+  const parsedColumns: string[] = []
+  for (let index = 0; index < columns.length; index += 1) {
+    const label = nonEmpty(columns[index], `/columns/${index}`, '列名', 24)
+    if (isIssue(label)) return { ok: false, issue: label }
+    parsedColumns.push(label)
+  }
+  const rows = raw.rows
+  if (!Array.isArray(rows) || rows.length < 1 || rows.length > 12) {
+    return { ok: false, issue: { path: '/rows', message: 'rows 必须是 1 到 12 项数组' } }
+  }
+  const parsedRows: string[][] = []
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows[rowIndex]
+    if (!Array.isArray(row) || row.length !== parsedColumns.length) {
+      return {
+        ok: false,
+        issue: {
+          path: `/rows/${rowIndex}`,
+          message: `第 ${rowIndex + 1} 行单元格数必须等于 columns 数 ${parsedColumns.length}`,
+        },
+      }
+    }
+    const parsedCells: string[] = []
+    for (let cellIndex = 0; cellIndex < row.length; cellIndex += 1) {
+      const cell = nonEmpty(row[cellIndex], `/rows/${rowIndex}/${cellIndex}`, '单元格', 120)
+      if (isIssue(cell)) return { ok: false, issue: cell }
+      parsedCells.push(cell)
+    }
+    parsedRows.push(parsedCells)
+  }
+  const spec: ComparisonTableSpec = {
+    template: 'comparison-table',
+    title,
+    ...(subtitle === undefined ? {} : { subtitle }),
+    columns: parsedColumns,
+    rows: parsedRows,
+    ...(note === undefined ? {} : { note }),
+  }
+  return { ok: true, spec }
+}
+
+/** 只接受当前支持的模板;未知模板明确拒绝,不做静默降级。 */
+export function validateSceneSpec(input: unknown): SceneSpecValidation {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    return { ok: false, issue: { path: '/', message: 'scene 必须是对象' } }
+  }
+  const raw = input as Record<string, unknown>
+  if (
+    raw.template !== 'product-mindmap' &&
+    raw.template !== 'product-poster' &&
+    raw.template !== 'comparison-table' &&
+    raw.template !== 'timeline'
+  ) {
+    return {
+      ok: false,
+      issue: {
+        path: '/template',
+        message:
+          "template 只支持 'product-mindmap' / 'product-poster' / 'comparison-table' / 'timeline'",
+      },
+    }
+  }
+  const template = raw.template
+  if (template === 'comparison-table') {
+    return validateComparisonTable(raw)
+  }
+  if (template === 'timeline') {
+    return validateTimeline(raw)
+  }
+  const title = nonEmpty(raw.title, '/title', '标题', 80)
+  if (isIssue(title)) return { ok: false, issue: title }
+  const root = nonEmpty(raw.root, '/root', '根节点', 40)
+  if (isIssue(root)) return { ok: false, issue: root }
+  const subtitle =
+    raw.subtitle === undefined || raw.subtitle === ''
+      ? undefined
+      : nonEmpty(raw.subtitle, '/subtitle', '副标题', 100)
+  if (isIssue(subtitle)) return { ok: false, issue: subtitle }
+  const timelineLabel =
+    raw.timelineLabel === undefined || raw.timelineLabel === ''
+      ? undefined
+      : nonEmpty(raw.timelineLabel, '/timelineLabel', '时间轴标题', 30)
+  if (isIssue(timelineLabel)) return { ok: false, issue: timelineLabel }
+  const intro =
+    raw.intro === undefined || raw.intro === ''
+      ? undefined
+      : nonEmpty(raw.intro, '/intro', '简介', 240)
+  if (isIssue(intro)) return { ok: false, issue: intro }
+  const suitableFor =
+    raw.suitableFor === undefined || raw.suitableFor === ''
+      ? undefined
+      : nonEmpty(raw.suitableFor, '/suitableFor', '适合人群', 100)
+  if (isIssue(suitableFor)) return { ok: false, issue: suitableFor }
+  const conclusion =
+    raw.conclusion === undefined || raw.conclusion === ''
+      ? undefined
+      : nonEmpty(raw.conclusion, '/conclusion', '结论', 100)
+  if (isIssue(conclusion)) return { ok: false, issue: conclusion }
+
+  const branches = raw.branches
+  const maxBranches = template === 'product-poster' ? 4 : 8
+  if (!Array.isArray(branches) || branches.length < 2 || branches.length > maxBranches) {
+    return {
+      ok: false,
+      issue: { path: '/branches', message: `branches 必须是 2 到 ${maxBranches} 项数组` },
+    }
+  }
+  const parsedBranches: ProductMindmapSpec['branches'][number][] = []
+  const labels = new Set<string>()
+  for (let index = 0; index < branches.length; index += 1) {
+    const item = branches[index]
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      return { ok: false, issue: { path: `/branches/${index}`, message: '分支必须是对象' } }
+    }
+    const branch = item as Record<string, unknown>
+    const label = nonEmpty(branch.label, `/branches/${index}/label`, '分支名称', 40)
+    if (isIssue(label)) return { ok: false, issue: label }
+    if (labels.has(label)) {
+      return {
+        ok: false,
+        issue: { path: `/branches/${index}/label`, message: `分支名称 '${label}' 重复` },
+      }
+    }
+    labels.add(label)
+    let detail: string | undefined
+    if (branch.detail !== undefined && branch.detail !== '') {
+      const parsed = nonEmpty(branch.detail, `/branches/${index}/detail`, '分支说明', 120)
+      if (isIssue(parsed)) return { ok: false, issue: parsed }
+      detail = parsed
+    }
+    parsedBranches.push({ label, ...(detail === undefined ? {} : { detail }) })
+  }
+
+  const specs = raw.specs
+  const maxSpecs = template === 'product-poster' ? 4 : 8
+  if (!Array.isArray(specs) || specs.length < 1 || specs.length > maxSpecs) {
+    return {
+      ok: false,
+      issue: { path: '/specs', message: `specs 必须是 1 到 ${maxSpecs} 项数组` },
+    }
+  }
+
+  let price: string | undefined
+  if (template === 'product-poster' && raw.price !== undefined && raw.price !== '') {
+    const parsed = nonEmpty(raw.price, '/price', '价格', 40)
+    if (isIssue(parsed)) return { ok: false, issue: parsed }
+    price = parsed
+  }
+  let image: { url: string; alt?: string } | undefined
+  if (template === 'product-poster' && raw.image !== undefined) {
+    if (typeof raw.image !== 'object' || raw.image === null || Array.isArray(raw.image)) {
+      return { ok: false, issue: { path: '/image', message: 'image 必须是对象' } }
+    }
+    const rawImage = raw.image as Record<string, unknown>
+    if (typeof rawImage.url !== 'string' || !/^(https?:\/\/|data:image\/)/.test(rawImage.url)) {
+      return {
+        ok: false,
+        issue: { path: '/image/url', message: 'image.url 必须是 http(s) 或 data:image URL' },
+      }
+    }
+    const alt =
+      rawImage.alt === undefined ? undefined : nonEmpty(rawImage.alt, '/image/alt', '图片说明', 120)
+    if (isIssue(alt)) return { ok: false, issue: alt }
+    image = { url: rawImage.url, ...(alt === undefined ? {} : { alt }) }
+  }
+  const parsedSpecs: ProductMindmapSpec['specs'][number][] = []
+  for (let index = 0; index < specs.length; index += 1) {
+    const item = specs[index]
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      return { ok: false, issue: { path: `/specs/${index}`, message: '参数项必须是对象' } }
+    }
+    const spec = item as Record<string, unknown>
+    const label = nonEmpty(spec.label, `/specs/${index}/label`, '参数名', 30)
+    if (isIssue(label)) return { ok: false, issue: label }
+    const value = nonEmpty(spec.value, `/specs/${index}/value`, '参数值', 60)
+    if (isIssue(value)) return { ok: false, issue: value }
+    // 不能把整张参数卡写成“待确认”:没有可靠来源时应该先要资料/联网,而不是生成占位图
+    if (/^(待确认|待核实|待补充|未知|暂无|需确认|n\/a|—|-)$/i.test(value.trim())) {
+      return {
+        ok: false,
+        issue: {
+          path: `/specs/${index}/value`,
+          message:
+            '参数值不能是“待确认/未知”等占位符:请先获取产品资料(链接/搜索)或只保留已确认的参数,不要生成整屏待确认',
+        },
+      }
+    }
+    parsedSpecs.push({ label, value })
+  }
+
+  const common = {
+    title,
+    root,
+    ...(subtitle === undefined ? {} : { subtitle }),
+    ...(intro === undefined ? {} : { intro }),
+    ...(suitableFor === undefined ? {} : { suitableFor }),
+    ...(conclusion === undefined ? {} : { conclusion }),
+    branches: parsedBranches,
+    specs: parsedSpecs,
+  }
+  if (template === 'product-poster') {
+    return {
+      ok: true,
+      spec: {
+        template: 'product-poster',
+        ...common,
+        ...(price === undefined ? {} : { price }),
+        ...(image === undefined ? {} : { image }),
+      },
+    }
+  }
+  return { ok: true, spec: { template: 'product-mindmap', ...common } }
+}
+
+function shapesOverlap(a: CanvasElement, b: CanvasElement): boolean {
+  const boxA = computeBoundingBox(a.position, a.size)
+  const boxB = computeBoundingBox(b.position, b.size)
+  return (
+    boxA.x < boxB.x + boxB.width - 0.01 &&
+    boxA.x + boxA.width > boxB.x + 0.01 &&
+    boxA.y < boxB.y + boxB.height - 0.01 &&
+    boxA.y + boxA.height > boxB.y + 0.01
+  )
+}
+
+/** 数据安全网:边界、ID 唯一、连线引用、实体节点不重叠。 */
+export function validateSceneLayout(layout: SceneLayout): SceneLayoutValidation {
+  const ids = new Set<string>()
+  const byId = new Map<string, CanvasElement>()
+  for (const element of layout.elements) {
+    if (ids.has(element.id)) {
+      return { ok: false, issue: { path: '/elements', message: `元素 ID '${element.id}' 重复` } }
+    }
+    ids.add(element.id)
+    byId.set(element.id, element)
+    const { x, y } = element.position
+    const { width, height } = element.size
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      width < 0 ||
+      height < 0
+    ) {
+      return {
+        ok: false,
+        issue: { path: `/elements/${element.id}`, message: '元素几何必须是有限非负数' },
+      }
+    }
+    if (x < 24 || y < 24 || x + width > layout.width - 24 || y + height > layout.height - 24) {
+      return {
+        ok: false,
+        issue: {
+          path: `/elements/${element.id}`,
+          message: `元素 '${element.id}' 超出画布安全边距`,
+        },
+      }
+    }
+  }
+
+  for (const element of layout.elements) {
+    if (element.type !== 'connector') continue
+    if (!byId.has(element.fromId) || !byId.has(element.toId)) {
+      return {
+        ok: false,
+        issue: { path: `/elements/${element.id}`, message: 'connector 引用的端点不存在' },
+      }
+    }
+    if (element.fromId === element.toId) {
+      return {
+        ok: false,
+        issue: { path: `/elements/${element.id}`, message: 'connector 不允许自连' },
+      }
+    }
+  }
+
+  const shapes = layout.elements.filter((element) => element.type === 'shape')
+  for (let index = 0; index < shapes.length; index += 1) {
+    for (let other = index + 1; other < shapes.length; other += 1) {
+      const a = shapes[index]!
+      const b = shapes[other]!
+      // 允许完全包含的装饰性面板(例如参数卡内部的结论胶囊),仍拒绝部分重叠
+      const boxA = computeBoundingBox(a.position, a.size)
+      const boxB = computeBoundingBox(b.position, b.size)
+      const aContainsB =
+        boxA.x <= boxB.x &&
+        boxA.y <= boxB.y &&
+        boxA.x + boxA.width >= boxB.x + boxB.width &&
+        boxA.y + boxA.height >= boxB.y + boxB.height
+      const bContainsA =
+        boxB.x <= boxA.x &&
+        boxB.y <= boxA.y &&
+        boxB.x + boxB.width >= boxA.x + boxA.width &&
+        boxB.y + boxB.height >= boxA.y + boxA.height
+      if (!aContainsB && !bContainsA && shapesOverlap(a, b)) {
+        return {
+          ok: false,
+          issue: {
+            path: `/elements/${shapes[index]!.id}`,
+            message: `图形 '${shapes[index]!.id}' 与 '${shapes[other]!.id}' 重叠`,
+          },
+        }
+      }
+    }
+  }
+
+  const texts = layout.elements.filter((element) => element.type === 'text')
+  for (let index = 0; index < texts.length; index += 1) {
+    for (let other = index + 1; other < texts.length; other += 1) {
+      if (shapesOverlap(texts[index]!, texts[other]!)) {
+        return {
+          ok: false,
+          issue: {
+            path: `/elements/${texts[index]!.id}`,
+            message: `文本 '${texts[index]!.id}' 与 '${texts[other]!.id}' 的排版框重叠`,
+          },
+        }
+      }
+    }
+  }
+  return { ok: true }
+}

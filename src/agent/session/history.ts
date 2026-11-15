@@ -39,7 +39,11 @@ export function buildSessionHistory(
     switch (event.kind) {
       case 'user':
         flushAssistant()
-        messages.push({ role: 'user', content: event.text })
+        messages.push({
+          role: 'user',
+          content: event.text,
+          ...(event.images === undefined ? {} : { images: event.images }),
+        })
         break
       case 'assistant':
         assistantText += event.text

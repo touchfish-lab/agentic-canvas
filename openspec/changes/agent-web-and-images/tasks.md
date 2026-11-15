@@ -1,0 +1,22 @@
+# Agent Web & Images:任务清单
+
+## 1. 联网
+
+- [x] 1.1 (B) 服务端 /api/web-search + DeepSeek 原生搜索
+- [x] 1.2 (B) web_search 工具、query 上限、来源归一化
+- [x] 1.3 (B) external untrusted 标记 + prompt/citation 指引
+- [x] 1.4 (B) 只读工具 output/可选事务协议
+
+## 2. 图片输入
+
+- [x] 2.1 (B) AgentImage 类型与 provider image block
+- [x] 2.2 (B) composer 选择/粘贴/预览/移除/限制
+- [x] 2.3 (B) 会话持久化与刷新恢复
+- [x] 2.4 (B) 用户消息缩略图展示
+
+## 3. 验收
+
+- [x] 3.1 (B) web-search server/tool 测试
+- [x] 3.2 (B) provider 图片 content 测试
+- [x] 3.3 (B) 面板图片附件/会话恢复测试
+- [x] 3.4 (B) lint / format / typecheck / test / build

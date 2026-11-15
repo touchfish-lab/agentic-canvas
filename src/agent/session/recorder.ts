@@ -25,7 +25,12 @@ export class SessionRecorder implements HarnessPlugin {
       case 'turn-started':
         // 重试沿用上一轮输入:再写一条 user 会让界面与 provider 历史都出现重复用户消息
         if (event.retry !== true) {
-          this.session.append({ kind: 'user', turnId: event.turnId, text: event.input })
+          this.session.append({
+            kind: 'user',
+            turnId: event.turnId,
+            text: event.input,
+            ...(event.images === undefined ? {} : { images: event.images }),
+          })
         }
         break
       case 'episode-started':

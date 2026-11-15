@@ -22,4 +22,15 @@ describe('renderCanvasContext', () => {
     expect(rendered).toContain('"summary"')
     expect(rendered).not.toContain('"schemaVersion"')
   })
+
+  it('产品结构/参数场景引导 create_scene, 不要求模型写坐标', () => {
+    const rendered = renderCanvasContext(buildCanvasContext(createCanvasStore()))
+    expect(rendered).toContain('create_scene')
+    expect(rendered).toContain('不要为这类场景计算 position/size')
+    expect(rendered).toContain('适合人群')
+    expect(rendered).toContain('web_search')
+    expect(rendered).toContain('图片')
+    expect(rendered).toContain('timeline')
+    expect(rendered).toContain('reflow_scene')
+  })
 })

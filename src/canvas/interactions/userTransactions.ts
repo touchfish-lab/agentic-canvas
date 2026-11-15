@@ -9,12 +9,16 @@
  */
 
 import type {
+  AnchorPosition,
   CanvasElement,
+  ConnectorElement,
   Point,
   ShapeElement,
   ShapeKind,
   TextElement,
 } from '../../shared/element'
+import { computeConnectorEndpoints } from '../../shared/geometry'
+import { createId } from '../../shared/id'
 import {
   type AttributedTransaction,
   type HlcTimestamp,
@@ -48,7 +52,7 @@ export class LocalHlcClock {
 export const localUserHlcClock = new LocalHlcClock()
 
 function generateId(): string {
-  return crypto.randomUUID()
+  return createId('id')
 }
 
 /** 构造文本元素(默认字号与颜色由渲染层主题承担) */
@@ -73,6 +77,34 @@ export function buildShapeElement(position: Point, shapeKind: ShapeKind, text = 
     size: { ...DEFAULT_SHAPE_SIZE },
     text,
     style: {},
+  }
+}
+
+/** 构造一条用户连接已有元素的 connector;锚点显式保存,端点随元素移动。 */
+export function buildConnectorElement(
+  from: CanvasElement,
+  to: CanvasElement,
+  fromAnchor: AnchorPosition,
+  toAnchor: AnchorPosition,
+  text = '',
+): ConnectorElement {
+  const endpoints = computeConnectorEndpoints(from, to, fromAnchor, toAnchor)
+  const x = Math.min(endpoints.from.x, endpoints.to.x)
+  const y = Math.min(endpoints.from.y, endpoints.to.y)
+  return {
+    id: `el-${generateId()}`,
+    type: 'connector',
+    fromId: from.id,
+    toId: to.id,
+    fromAnchor,
+    toAnchor,
+    position: { x, y },
+    size: {
+      width: Math.abs(endpoints.to.x - endpoints.from.x),
+      height: Math.abs(endpoints.to.y - endpoints.from.y),
+    },
+    text,
+    style: { arrowEnd: true },
   }
 }
 

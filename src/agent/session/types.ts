@@ -1,5 +1,6 @@
 /** per-canvas agent session: append-only typed event log。 */
 
+import type { AgentImage } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 
 interface BaseEvent {
@@ -9,7 +10,11 @@ interface BaseEvent {
 }
 
 export type AgentSessionEvent =
-  | (BaseEvent & { readonly kind: 'user'; readonly text: string })
+  | (BaseEvent & {
+      readonly kind: 'user'
+      readonly text: string
+      readonly images?: readonly AgentImage[]
+    })
   | (BaseEvent & { readonly kind: 'assistant'; readonly text: string })
   | (BaseEvent & {
       readonly kind: 'tool-call'
@@ -74,7 +79,12 @@ export type AgentSessionEvent =
 
 /** append 时由 session 生成 id/at。 */
 export type AgentSessionEventInput =
-  | { readonly kind: 'user'; readonly turnId: string; readonly text: string }
+  | {
+      readonly kind: 'user'
+      readonly turnId: string
+      readonly text: string
+      readonly images?: readonly AgentImage[]
+    }
   | { readonly kind: 'assistant'; readonly turnId: string; readonly text: string }
   | {
       readonly kind: 'tool-call'

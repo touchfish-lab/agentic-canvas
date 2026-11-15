@@ -91,6 +91,16 @@ export function checkStructureInvariants(elements: Readonly<Record<string, Canva
       )
     }
 
+    const sceneId = (element as { sceneId?: unknown }).sceneId
+    if (sceneId !== undefined && typeof sceneId !== 'string') {
+      throw new StoreInvariantError(`画布元素 "${id}" 数据无效: "sceneId" 若存在必须是字符串`)
+    }
+    if (typeof sceneId === 'string' && !elements[sceneId]) {
+      throw new StoreInvariantError(
+        `结构不变量破坏: 元素 "${id}" 的 sceneId "${sceneId}" 不存在 (场景悬挂引用)`,
+      )
+    }
+
     // 审查整改 5.8: style 必须是对象。渲染层 (ElementView.tsx:34/:76/:168) 直接解引用
     // element.style 读取 textAlign/stroke/fill 等, 整个对象缺失或非对象会在渲染期抛 TypeError,
     // 表现为整块画布白屏。对 style 内部字段的取值校验属于工具 schema 的职责, 此处只堵结构缺失。
@@ -101,15 +111,39 @@ export function checkStructureInvariants(elements: Readonly<Record<string, Canva
       )
     }
 
-    if (element.type !== 'connector') {
+    if (element.type === 'text' || element.type === 'shape') {
       const text = (element as { text?: unknown }).text
       if (typeof text !== 'string') {
         throw new StoreInvariantError(
           `画布元素 "${id}" 数据无效: ${element.type} 元素的 "text" 必须为字符串`,
         )
       }
-    } else if (element.text !== undefined && typeof element.text !== 'string') {
-      throw new StoreInvariantError(`连线元素 "${id}" 数据无效: 可选 "text" 若存在必须为字符串`)
+    } else if (element.type === 'scene') {
+      const template = (element as { template?: unknown }).template
+      const spec = (element as { spec?: unknown }).spec
+      const sceneTitle = (element as { title?: unknown }).title
+      if (typeof template !== 'string' || template === '') {
+        throw new StoreInvariantError(`场景元素 "${id}" 数据无效: "template" 必须是非空字符串`)
+      }
+      if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+        throw new StoreInvariantError(`场景元素 "${id}" 数据无效: "spec" 必须是对象`)
+      }
+      if (typeof sceneTitle !== 'string') {
+        throw new StoreInvariantError(`场景元素 "${id}" 数据无效: "title" 必须是字符串`)
+      }
+    } else if (element.type === 'image') {
+      const src = (element as { src?: unknown }).src
+      if (typeof src !== 'string' || src.trim() === '') {
+        throw new StoreInvariantError(`图片元素 "${id}" 数据无效: "src" 必须是非空字符串`)
+      }
+      const fit = (element as { style?: { fit?: unknown } }).style?.fit
+      if (fit !== undefined && fit !== 'cover' && fit !== 'contain') {
+        throw new StoreInvariantError(`图片元素 "${id}" 数据无效: style.fit 必须是 cover/contain`)
+      }
+    } else if (element.type === 'connector') {
+      if (element.text !== undefined && typeof element.text !== 'string') {
+        throw new StoreInvariantError(`连线元素 "${id}" 数据无效: 可选 "text" 若存在必须为字符串`)
+      }
     }
 
     if (element.type === 'shape') {

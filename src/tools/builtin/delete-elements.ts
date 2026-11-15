@@ -1,6 +1,7 @@
 /** 内置工具 delete_elements:按真实元素 ID 删除元素,store 会级联删除相关连线。 */
 
 import { createHlc } from '../../shared/transaction'
+import { createId } from '../../shared/id'
 import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import type {
   DryRunResult,
@@ -87,7 +88,7 @@ export const deleteElementsHandler: BuiltinToolHandler = {
       elementId,
     }))
     const transaction: AttributedTransaction = {
-      id: crypto.randomUUID(),
+      id: createId('txn'),
       origin: 'agent',
       actorId: ctx.actorId,
       episode: ctx.episode,

@@ -6,6 +6,8 @@ export interface ContextElement {
   readonly id: string
   readonly type: CanvasElement['type']
   readonly kind?: string
+  /** scene 元素持久化的 SceneSpec;其他元素不输出 */
+  readonly spec?: Readonly<Record<string, unknown>>
   /** connector 的两个端点:缺了它模型只能看到一条 position/size 都是投影盒的线 */
   readonly from?: string
   readonly to?: string

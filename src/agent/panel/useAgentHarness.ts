@@ -34,7 +34,10 @@ export interface UseAgentHarnessResult {
   readonly records: readonly ExecutionRecordEntry[]
   readonly episodes: readonly string[]
   readonly busy: boolean
-  readonly send: (text: string) => Promise<void>
+  readonly send: (
+    text: string,
+    images?: readonly import('../../shared/agent-runtime').AgentImage[],
+  ) => Promise<void>
   readonly retry: () => Promise<void>
   readonly stop: () => void
   readonly canRetry: boolean
@@ -118,7 +121,12 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
           if (event.retry === true) break
           setEntries((prev) => [
             ...prev,
-            { kind: 'user', id: nextViewId('user'), text: event.input },
+            {
+              kind: 'user',
+              id: nextViewId('user'),
+              text: event.input,
+              ...(event.images === undefined ? {} : { images: event.images }),
+            },
           ])
           break
         case 'episode-started':
@@ -255,13 +263,16 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
   )
 
   const send = useCallback(
-    async (raw: string): Promise<void> => {
+    async (
+      raw: string,
+      images: readonly import('../../shared/agent-runtime').AgentImage[] = [],
+    ): Promise<void> => {
       const harness = harnessRef.current
       if (harness === null || busyRef.current) return
       const text = raw.trim()
-      if (text === '') return
+      if (text === '' && images.length === 0) return
       setNotice(null)
-      await consume(harness.send(text))
+      await consume(harness.send(text, { images }))
     },
     [consume],
   )

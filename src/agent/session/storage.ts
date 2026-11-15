@@ -38,6 +38,18 @@ function isEvent(value: unknown): value is AgentSessionEvent {
   }
   switch (value.kind) {
     case 'user':
+      return (
+        typeof value.text === 'string' &&
+        (value.images === undefined ||
+          (Array.isArray(value.images) &&
+            value.images.every(
+              (image) =>
+                isRecord(image) &&
+                typeof image.mediaType === 'string' &&
+                typeof image.data === 'string' &&
+                image.data.length > 0,
+            )))
+      )
     case 'assistant':
       return typeof value.text === 'string'
     case 'tool-call':

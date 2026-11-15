@@ -999,6 +999,67 @@ summary:focus-visible {
   background: rgba(255, 255, 255, 0.5);
 }
 
+.composer-image-rail {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px 2px;
+  overflow-x: auto;
+}
+
+.composer-image-item {
+  position: relative;
+  flex: 0 0 56px;
+  width: 56px;
+  height: 56px;
+}
+
+.composer-image {
+  width: 56px;
+  height: 56px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.composer-image-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #1d232b;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.composer-image-error {
+  padding: 6px 11px 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.user-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-bottom: 6px;
+}
+
+.user-image {
+  width: 132px;
+  max-height: 132px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.8);
+}
+
 .composer-input {
   display: block;
   width: 100%;
@@ -1778,6 +1839,50 @@ summary:focus-visible {
     inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
+.landing-image-rail {
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px 0;
+  overflow-x: auto;
+}
+
+.landing-image-item {
+  position: relative;
+  flex: 0 0 58px;
+  width: 58px;
+  height: 58px;
+}
+
+.landing-image {
+  width: 58px;
+  height: 58px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.landing-image-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #1d232b;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.landing-image-error {
+  padding: 8px 14px 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
 .landing-prompt-body {
   display: flex;
   align-items: flex-start;
@@ -2248,6 +2353,60 @@ summary:focus-visible {
   box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.08);
 }
 
+.inspector-scenes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inspector-scene {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.inspector-scene-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  text-align: left;
+}
+
+.inspector-scene-main strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-scene-main span {
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-scene-reflow {
+  flex: 0 0 auto;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.inspector-scene-reflow:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
 .inspector-elements {
   display: grid;
   gap: 2px;
@@ -2652,8 +2811,9 @@ summary:focus-visible {
   left: 24px;
   z-index: 4;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
   width: min(640px, calc(100% - 48px));
   margin: 0 auto;
   padding: 8px 9px 8px 12px;
@@ -2663,6 +2823,69 @@ summary:focus-visible {
   backdrop-filter: blur(18px) saturate(140%);
   color: var(--accent);
   box-shadow: 0 12px 32px rgba(24, 32, 44, 0.09);
+}
+
+.canvas-composer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.canvas-composer-images {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0 8px;
+  overflow-x: auto;
+}
+
+.canvas-composer-image-item {
+  position: relative;
+  flex: 0 0 52px;
+  width: 52px;
+  height: 52px;
+}
+
+.canvas-composer-image {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+}
+
+.canvas-composer-image-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #1d232b;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.canvas-composer-error {
+  padding: 0 0 6px;
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.canvas-composer-attach {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.canvas-composer-attach:hover {
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 .canvas-agent-input {

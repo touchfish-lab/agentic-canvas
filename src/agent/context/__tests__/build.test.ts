@@ -78,13 +78,39 @@ describe('buildCanvasContext', () => {
     store.applyTransaction(buildUserCreateTransaction(elements, 'ep-big'))
     store.setSelection([selected.id])
 
-    const context = buildCanvasContext(store, { maxChars: 1600 })
+    const context = buildCanvasContext(store, { maxChars: 2400 })
 
     expect(context.selected.map((element) => element.id)).toEqual([selected.id])
-    expect(context.estimatedChars).toBeLessThanOrEqual(1600)
+    expect(context.estimatedChars).toBeLessThanOrEqual(2400)
     expect(context.nearby.length).toBeLessThan(12)
     expect(context.history.length).toBeLessThanOrEqual(1)
     expect(context.omitted).toBeGreaterThan(0)
+  })
+
+  it('scene 元素在 elementIndex 中暴露持久化 spec', () => {
+    const store = createCanvasStore()
+    const scene = {
+      id: 'scene-ctx',
+      type: 'scene' as const,
+      template: 'timeline',
+      title: '时间线',
+      spec: { template: 'timeline', title: '时间线' },
+      position: { x: 0, y: 0 },
+      size: { width: 100, height: 100 },
+      style: {},
+    }
+    store.applyTransaction({
+      id: 'tx-scene',
+      origin: 'user',
+      actorId: 'user-local',
+      episode: 'ep-scene',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [{ kind: 'create', element: scene }],
+    })
+    const context = buildCanvasContext(store)
+    const indexed = context.elementIndex.find((element) => element.id === scene.id)
+    expect(indexed).toMatchObject({ type: 'scene', kind: 'timeline', text: '时间线' })
+    expect(indexed?.spec).toEqual(scene.spec)
   })
 
   it('没有选中元素时以画布中心为参考,附近元素按距离排序', () => {
@@ -249,7 +275,9 @@ describe('buildCanvasContext: 撤销后的历史一致性', () => {
         'ep-update',
       ),
     )
-    expect(store.getDocument().elements[text.id]?.text).toBe('更新后')
+    expect((store.getDocument().elements[text.id] as { text?: string } | undefined)?.text).toBe(
+      '更新后',
+    )
 
     store.reset(beforeUpdate, { keepTransactions: true })
     const history = buildCanvasContext(store).history
