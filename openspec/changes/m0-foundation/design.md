@@ -83,6 +83,6 @@
 
 ## Open Questions
 
-- 模型供应商与调试/演示两档模型的具体选择,待 M0 收敛会确认(key 管理人:成员 B)。
-- localStorage 与 IndexedDB 的最终选择,待收敛会按成员熟悉度确认(两者接口已在 D6 定义,切换不影响其他线)。
-- connector 端点重算的几何细节(锚点模式),待数据模型评审时确认,不影响接口形状。
+- 模型供应商与调用档位:**已定案(2026-11-15,issue #67)**——按已合入代码走「一套 env 键 + 运行时切 provider」(`VITE_AGENT_PROVIDER` / `VITE_AGENT_MODEL` + 服务端 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`),不引入 `MODEL_DEBUG_*` / `MODEL_DEMO_*` 前缀;变量口径与理由见 `docs/M0-CONVERGENCE.md` 议题 1。key 管理人:成员 B。
+- 存储:**已按代码回写(2026-11-15)**——localStorage 为 D6 主方案(`src/shared/persistence.ts:147-161`),IndexedDB 保留备选;待成员 A 在 issue #67 一句确认。
+- connector 锚点:**已按代码回写(2026-11-15)**——`AnchorPosition` 含 `'auto'`,`'auto'` = 中心连线与元素边界求交、`'center'` = 元素中心(`src/shared/geometry.ts:165-191`);待成员 C 在 issue #67 一句确认。
