@@ -48,6 +48,7 @@
 - [x] 7.5 无图背景改为网格/描边环/角标
 - [x] 7.6 文案自动推断 sports/cinematic/tech/music/documentary
 
+
 ## 8. 文档/验证
 
 - [x] 8.1 `docs/AGENT-ARCHITECTURE.md`
