@@ -47,13 +47,11 @@
 - [x] 7.4 style 枚举在 store 写入边界校验
 - [x] 7.5 无图背景改为网格/描边环/角标
 - [x] 7.6 文案自动推断 sports/cinematic/tech/music/documentary
-
+- [x] 7.7 场景子元素删除保护 / 空场景启动自愈
+- [x] 7.8 reflow 继承原 artDirection
 
 ## 8. 文档/验证
 
 - [x] 8.1 `docs/AGENT-ARCHITECTURE.md`
 - [x] 8.2 lint / typecheck / test / format / build
 - [x] 8.3 openspec validate
-
-- [x] 7.7 场景子元素删除保护 / 空场景启动自愈
-- [x] 7.8 reflow 继承原 artDirection
