@@ -37,6 +37,17 @@ import type {
 import { StoreAttributionError, StoreOperationError } from './errors'
 import { checkStructureInvariants } from './invariants'
 
+const BASE_PATCH_KEYS = ['id', 'type', 'position', 'size', 'style', 'sceneId'] as const
+
+/** 审查整改 5.4: update 操作按元素类型限制允许写入的顶层补丁字段, 防止未知属性或跨类型属性注入 */
+const ALLOWED_PATCH_KEYS: Readonly<Record<CanvasElement['type'], ReadonlySet<string>>> = {
+  text: new Set([...BASE_PATCH_KEYS, 'text']),
+  shape: new Set([...BASE_PATCH_KEYS, 'shapeKind', 'text']),
+  image: new Set([...BASE_PATCH_KEYS, 'src', 'alt']),
+  connector: new Set([...BASE_PATCH_KEYS, 'fromId', 'toId', 'fromAnchor', 'toAnchor', 'text']),
+  scene: new Set([...BASE_PATCH_KEYS, 'template', 'spec', 'title']),
+}
+
 /** Store 内部状态 */
 interface InternalStoreState {
   document: CanvasDocument
@@ -259,7 +270,7 @@ export class CanvasStoreImpl implements CanvasStore {
           throw new StoreOperationError(`更新操作失败: 未找到目标元素 "${op.elementId}"`)
         }
         const patch = op.patch as Partial<CanvasElement>
-        if (!patch || typeof patch !== 'object') {
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
           throw new StoreOperationError('更新操作失败: patch 必须是非空对象')
         }
         if (patch.id !== undefined && patch.id !== op.elementId) {
@@ -271,6 +282,14 @@ export class CanvasStoreImpl implements CanvasStore {
           throw new StoreOperationError(
             `更新操作失败: 禁止修改元素类型 ("${existing.type}" -> "${patch.type}")`,
           )
+        }
+        const allowedKeys = ALLOWED_PATCH_KEYS[existing.type]
+        for (const key of Object.keys(patch)) {
+          if (!allowedKeys.has(key)) {
+            throw new StoreOperationError(
+              `更新操作失败: 元素 "${op.elementId}" (${existing.type}) 不允许补丁字段 "${key}"`,
+            )
+          }
         }
 
         // 浅合并并更新草稿

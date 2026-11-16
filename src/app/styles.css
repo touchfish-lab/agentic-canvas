@@ -4252,3 +4252,404 @@ summary:focus-visible {
 .app-shell.is-workspace .message-row {
   color: #d8dbe4;
 }
+
+/* --------------------------------------------------------------------------
+   M2 画布视口控制条、归因图例、检查器角标与顶栏导出/协同弹层
+   -------------------------------------------------------------------------- */
+
+.canvas-stage.is-pan-ready {
+  cursor: grab;
+}
+
+.canvas-stage.is-panning {
+  cursor: grabbing;
+}
+
+.zoom-pill.viewport-bar {
+  gap: 2px;
+  padding: 3px 5px;
+  border-radius: 9px;
+}
+
+.viewport-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.viewport-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--text);
+}
+
+.app-shell.is-workspace .viewport-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f1f5f9;
+}
+
+.viewport-btn.active {
+  background: rgba(15, 118, 110, 0.12);
+  color: #0f766e;
+}
+
+.app-shell.is-workspace .viewport-btn.active {
+  background: rgba(124, 158, 255, 0.18);
+  color: #dbe4ff;
+}
+
+.viewport-scale-readout {
+  min-width: 44px;
+}
+
+.viewport-text-btn {
+  padding: 0 8px;
+  font-size: 10.5px;
+}
+
+.viewport-divider {
+  width: 1px;
+  height: 13px;
+  margin: 0 2px;
+  background: rgba(148, 163, 184, 0.28);
+}
+
+/* 右上角元素归因图例与聚光筛选 */
+.attribution-legend {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 9px;
+  background: rgba(20, 23, 30, 0.84);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(14px);
+  z-index: 3;
+}
+
+.attribution-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 23px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #b5bccb;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.attribution-chip:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f1f5f9;
+}
+
+.attribution-chip.active {
+  border-color: rgba(124, 158, 255, 0.42);
+  background: rgba(124, 158, 255, 0.16);
+  color: #ffffff;
+}
+
+.attribution-chip strong {
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.attribution-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+/* 检查器元素行归因胶囊 */
+.inspector-attr-tag {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.inspector-attr-tag.kind-user {
+  background: rgba(20, 184, 166, 0.16);
+  color: #2dd4bf;
+  border: 1px solid rgba(20, 184, 166, 0.3);
+}
+
+.inspector-attr-tag.kind-agent {
+  background: rgba(139, 92, 246, 0.18);
+  color: #c4b5fd;
+  border: 1px solid rgba(139, 92, 246, 0.34);
+}
+
+.inspector-attr-tag.kind-remote {
+  background: rgba(14, 165, 233, 0.18);
+  color: #7dd3fc;
+  border: 1px solid rgba(14, 165, 233, 0.34);
+}
+
+/* 顶栏弹层(导出 & 协同) */
+.topbar-popover-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.topbar-text-btn.active {
+  border-color: rgba(124, 158, 255, 0.42);
+  color: #eef2ff;
+}
+
+.topbar-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 320;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 248px;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(28, 32, 41, 0.99), rgba(18, 20, 25, 0.99));
+  box-shadow:
+    0 22px 52px -12px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(24px) saturate(160%);
+  animation: mode-menu-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.popover-action-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease;
+}
+
+.popover-action-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.popover-action-item strong {
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 580;
+}
+
+.popover-action-item span {
+  color: #7c8599;
+  font-size: 10px;
+}
+
+/* 协同状态指示点与面板 */
+.collab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #64748b;
+}
+
+.collab-dot.state-connected {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.65);
+}
+
+.collab-dot.state-connecting {
+  background: #38bdf8;
+}
+
+.collab-dot.state-degraded {
+  background: #f59e0b;
+}
+
+.collab-popover {
+  min-width: 288px;
+  padding: 12px;
+  gap: 10px;
+}
+
+.collab-popover-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.collab-popover-head strong {
+  display: block;
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.collab-popover-head span {
+  display: block;
+  margin-top: 3px;
+  color: #8b93a3;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.collab-mode-switch {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.collab-mode-switch.is-on {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+
+.collab-degraded-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.11);
+  color: #fcd34d;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.collab-degraded-banner button {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid rgba(252, 211, 77, 0.35);
+  border-radius: 5px;
+  background: rgba(252, 211, 77, 0.12);
+  color: #fef3c7;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.collab-room-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.collab-room-label {
+  color: #94a3b8;
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.collab-copy-btn {
+  padding: 3px 8px;
+  border: 1px solid rgba(124, 158, 255, 0.3);
+  border-radius: 6px;
+  background: rgba(124, 158, 255, 0.14);
+  color: #dbe4ff;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.collab-copy-btn:hover {
+  background: rgba(124, 158, 255, 0.24);
+}
+
+.collab-peer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 140px;
+  overflow-y: auto;
+  padding-top: 2px;
+}
+
+.collab-peer-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 10.5px;
+}
+
+.collab-peer-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+.collab-peer-name {
+  color: #e2e8f0;
+  font-weight: 500;
+}
+
+.collab-peer-id {
+  margin-left: auto;
+  color: #64748b;
+  font-size: 9.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.peer-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+}
+
+.peer-avatar-stack .peer-avatar + .peer-avatar {
+  margin-left: -7px;
+}

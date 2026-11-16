@@ -1,15 +1,16 @@
 /**
- * 三类元素的 SVG 渲染组件(任务 6.1, M1-F)
+ * 画布元素的 SVG 渲染组件(任务 6.1, M1-F, M2 交互与归因增强)
  *
  * 规范依据: openspec/changes/m1-vertical-slice/specs/canvas-rendering/spec.md
+ *          openspec/changes/a-canvas-polish-and-collab/specs/canvas-attribution/spec.md
  * 职责归属: 成员 A (画布引擎与协同通道)
  *
  * 约定:
  * 1. 渲染层只读数据, 组件均为无状态纯展示
  * 2. 每个元素渲染为一个 <g data-element-id="...">, 瞬态状态以
  *    data-highlighted / data-focused 属性呈现, 供样式与测试定位
- * 3. connector 端点实时按两端元素几何重算(auto 锚点走 shared geometry),
- *    connector 自身的 position/size 投影不参与端点计算
+ * 3. connector 端点实时按两端元素几何单次重算(消除重复路径计算, 审查整改 5.7),
+ *    箭头使用显式描边色 marker(消除 Safari context-stroke 兼容性问题, 审查整改 5.6)
  */
 
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
@@ -23,6 +24,16 @@ import type {
   TextElementStyle,
 } from '../../shared/element'
 import { computeBoundingBox, computeConnectorPathPoints } from '../../shared/geometry'
+import {
+  ATTRIBUTION_PALETTE,
+  type ElementAttribution,
+  formatAttributionBadge,
+} from '../attribution'
+import {
+  connectorBoundingBoxFromPoints,
+  polylineMidpoint,
+  roundedPolylinePath,
+} from './connectorPath'
 import {
   CONNECTOR_DEFAULT_STROKE,
   FOCUS_PADDING,
@@ -137,7 +148,7 @@ function TextElementView({ element }: { element: TextElement }) {
   )
 }
 
-/** 图形元素: 按 shapeKind 渲染矩形/椭圆/菱形/三角形, 标签居中 */
+/** 图形元素: 按 shapeKind 渲染矩形/椭圆/菱形/三角形/六边形/星形, 标签居中 */
 function ShapeElementView({ element }: { element: ShapeElement }) {
   const { x, y } = element.position
   const { width, height } = element.size
@@ -252,65 +263,6 @@ function ShapeElementView({ element }: { element: ShapeElement }) {
   )
 }
 
-/** 连线元素: 端点按两端元素实时几何计算, 支持箭头与标签 */
-function roundedPolylinePath(points: readonly { x: number; y: number }[]): string {
-  const first = points[0]
-  if (first === undefined) return ''
-  if (points.length === 1) return `M ${first.x} ${first.y}`
-  const round = (from: Point, to: Point, distance: number): Point => {
-    const length = Math.hypot(to.x - from.x, to.y - from.y)
-    if (length === 0) return from
-    const ratio = distance / length
-    return { x: from.x + (to.x - from.x) * ratio, y: from.y + (to.y - from.y) * ratio }
-  }
-  let path = `M ${first.x} ${first.y}`
-  for (let index = 1; index < points.length - 1; index += 1) {
-    const previous = points[index - 1]
-    const current = points[index]
-    const next = points[index + 1]
-    if (previous === undefined || current === undefined || next === undefined) continue
-    const radius = Math.min(
-      10,
-      Math.hypot(current.x - previous.x, current.y - previous.y) / 2,
-      Math.hypot(next.x - current.x, next.y - current.y) / 2,
-    )
-    if (radius < 0.5) {
-      path += ` L ${current.x} ${current.y}`
-      continue
-    }
-    const before = round(current, previous, radius)
-    const after = round(current, next, radius)
-    path += ` L ${before.x} ${before.y} Q ${current.x} ${current.y} ${after.x} ${after.y}`
-  }
-  const last = points.at(-1)
-  if (last !== undefined) path += ` L ${last.x} ${last.y}`
-  return path
-}
-
-function polylineMidpoint(points: readonly { x: number; y: number }[]): Point {
-  const segments: { from: Point; to: Point; length: number }[] = []
-  for (let index = 1; index < points.length; index += 1) {
-    const from = points[index - 1]
-    const to = points[index]
-    if (from === undefined || to === undefined) continue
-    segments.push({ from, to, length: Math.hypot(to.x - from.x, to.y - from.y) })
-  }
-  const total = segments.reduce((sum, segment) => sum + segment.length, 0)
-  if (total === 0) return points[0] ?? { x: 0, y: 0 }
-  let remaining = total / 2
-  for (const segment of segments) {
-    if (remaining <= segment.length) {
-      const ratio = segment.length === 0 ? 0 : remaining / segment.length
-      return {
-        x: segment.from.x + (segment.to.x - segment.from.x) * ratio,
-        y: segment.from.y + (segment.to.y - segment.from.y) * ratio,
-      }
-    }
-    remaining -= segment.length
-  }
-  return points.at(-1) ?? { x: 0, y: 0 }
-}
-
 function ImageElementView({ element }: { element: ImageElement }) {
   const { x, y } = element.position
   const { width, height } = element.size
@@ -330,77 +282,195 @@ function ImageElementView({ element }: { element: ImageElement }) {
 
 function ConnectorElementView({
   element,
-  fromElement,
-  toElement,
+  points,
 }: {
-  element: ConnectorElement
-  fromElement: CanvasElement
-  toElement: CanvasElement
+  readonly element: ConnectorElement
+  readonly points: readonly Point[]
 }) {
-  const points = computeConnectorPathPoints(
-    fromElement,
-    toElement,
-    element.fromAnchor ?? 'auto',
-    element.toAnchor ?? 'auto',
-  )
   const style = element.style
   const stroke = style.stroke ?? CONNECTOR_DEFAULT_STROKE
   const strokeWidth = style.strokeWidth ?? 2
+  const d = roundedPolylinePath(points)
   const mid = polylineMidpoint(points)
+  // 审查整改 5.6: 为每条连线生成独立描边色 marker, 不依赖 Safari 兼容性存疑的 context-stroke
+  const startMarkerId = `connector-arrow-start-${element.id}`
+  const endMarkerId = `connector-arrow-end-${element.id}`
+  const hasLabel = element.text !== undefined && element.text !== ''
+  const labelWidth = hasLabel ? Math.min(220, Math.max(36, element.text!.length * 11 + 16)) : 0
 
   return (
     <g>
+      {(style.arrowStart || style.arrowEnd) && (
+        <defs>
+          {style.arrowStart && (
+            <marker
+              id={startMarkerId}
+              viewBox="0 0 10 10"
+              refX="1"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto"
+            >
+              <path d="M 10 0 L 0 5 L 10 10 z" fill={stroke} />
+            </marker>
+          )}
+          {style.arrowEnd && (
+            <marker
+              id={endMarkerId}
+              viewBox="0 0 10 10"
+              refX="9"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto"
+            >
+              <path d="M 0 0 L 10 5 L 0 10 z" fill={stroke} />
+            </marker>
+          )}
+        </defs>
+      )}
+      {/* 14px 透明热区路径, 解决细连线难点击与难双击编辑标签的问题 */}
+      <path
+        data-role="connector-hit"
+        d={d}
+        fill="none"
+        stroke="transparent"
+        strokeWidth={14}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        style={{ cursor: 'pointer' }}
+      />
       <path
         data-role="connector-line"
-        d={roundedPolylinePath(points)}
+        d={d}
         fill="none"
         stroke={stroke}
         strokeWidth={strokeWidth}
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeDasharray={style.strokeStyle === 'dashed' ? '8 6' : undefined}
-        markerStart={style.arrowStart ? 'url(#connector-arrow-start)' : undefined}
-        markerEnd={style.arrowEnd ? 'url(#connector-arrow-end)' : undefined}
+        markerStart={style.arrowStart ? `url(#${startMarkerId})` : undefined}
+        markerEnd={style.arrowEnd ? `url(#${endMarkerId})` : undefined}
+        style={{ pointerEvents: 'none' }}
       />
-      {element.text !== undefined && element.text !== '' && (
-        <text
-          x={mid.x}
-          y={mid.y - 8}
-          textAnchor="middle"
-          fontSize={12}
-          fontFamily="sans-serif"
-          fill="#334155"
-          stroke="#ffffff"
-          strokeWidth={3}
-          paintOrder="stroke"
-        >
-          {element.text}
-        </text>
+      {hasLabel && (
+        <g data-role="connector-label-group" style={{ cursor: 'pointer' }}>
+          <rect
+            data-role="connector-label-bg"
+            x={mid.x - labelWidth / 2}
+            y={mid.y - 20}
+            width={labelWidth}
+            height={20}
+            rx={6}
+            fill="rgba(255, 255, 255, 0.94)"
+            stroke="#cbd5e1"
+            strokeWidth={1}
+          />
+          <text
+            data-role="connector-label"
+            x={mid.x}
+            y={mid.y - 6}
+            textAnchor="middle"
+            fontSize={12}
+            fontFamily="sans-serif"
+            fontWeight={500}
+            fill="#1e293b"
+          >
+            {element.text}
+          </text>
+        </g>
       )}
     </g>
   )
 }
 
+function AttributionBadgeView({
+  attribution,
+  isConnector,
+  anchor,
+  bbox,
+}: {
+  readonly attribution: ElementAttribution
+  readonly isConnector: boolean
+  readonly anchor: Point
+  readonly bbox: {
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+  }
+}) {
+  const palette = ATTRIBUTION_PALETTE[attribution.kind]
+  const label = formatAttributionBadge(attribution)
+  const badgeWidth = Math.max(24, label.length * 7 + 12)
+  const badgeHeight = 16
+  const badgeX = isConnector ? anchor.x - badgeWidth / 2 : bbox.x + bbox.width - badgeWidth + 4
+  const badgeY = isConnector ? anchor.y + 4 : bbox.y - 9
+
+  return (
+    <g data-role="attribution-badge" data-attribution={attribution.kind} pointerEvents="none">
+      {!isConnector && (
+        <rect
+          x={bbox.x - 1.5}
+          y={bbox.y - 1.5}
+          width={bbox.width + 3}
+          height={bbox.height + 3}
+          rx={9}
+          fill="none"
+          stroke={palette.accent}
+          strokeWidth={1.5}
+          strokeOpacity={0.62}
+        />
+      )}
+      <rect
+        x={badgeX}
+        y={badgeY}
+        width={badgeWidth}
+        height={badgeHeight}
+        rx={8}
+        fill={palette.badgeBg}
+        stroke="#ffffff"
+        strokeWidth={1.2}
+      />
+      <text
+        x={badgeX + badgeWidth / 2}
+        y={badgeY + 11.5}
+        textAnchor="middle"
+        fontSize={9.5}
+        fontFamily="sans-serif"
+        fontWeight={700}
+        fill={palette.badgeText}
+      >
+        {label}
+      </text>
+    </g>
+  )
+}
+
 /**
- * 单个元素的渲染入口(含高亮/聚焦瞬态视觉)
- *
- * 高亮/聚焦以元素包围盒外的描边环呈现;connector 的包围盒
- * 按实时端点计算而非持久化投影, 保证环贴合实际连线。
+ * 单个元素的渲染入口(含高亮/聚焦瞬态视觉与可选归因角标)
  */
 export function ElementView({
   element,
   elements,
   highlighted,
   focused,
+  attribution,
+  dimmed = false,
   onPointerDown,
 }: {
-  element: CanvasElement
-  elements: Readonly<Record<string, CanvasElement>>
-  highlighted: boolean
-  focused: boolean
-  onPointerDown?: (event: ReactPointerEvent<SVGGElement>) => void
+  readonly element: CanvasElement
+  readonly elements: Readonly<Record<string, CanvasElement>>
+  readonly highlighted: boolean
+  readonly focused: boolean
+  readonly attribution?: ElementAttribution
+  readonly dimmed?: boolean
+  readonly onPointerDown?: (event: ReactPointerEvent<SVGGElement>) => void
 }) {
   let content: ReactNode = null
+  let connectorPoints: readonly Point[] | null = null
+
   if (element.type === 'text') {
     content = <TextElementView element={element} />
   } else if (element.type === 'shape') {
@@ -414,26 +484,43 @@ export function ElementView({
     const toElement = elements[element.toId]
     // 结构不变量保证两端存在;渲染层遇到缺口时跳过该连线, 不崩溃
     if (fromElement && toElement) {
-      content = (
-        <ConnectorElementView element={element} fromElement={fromElement} toElement={toElement} />
+      // 审查整改 5.7: 单次计算折线路径点列并复用于视图与包围盒
+      connectorPoints = computeConnectorPathPoints(
+        fromElement,
+        toElement,
+        element.fromAnchor ?? 'auto',
+        element.toAnchor ?? 'auto',
       )
+      content = <ConnectorElementView element={element} points={connectorPoints} />
     }
   }
 
   const overlayBBox =
-    element.type === 'connector' && content !== null
-      ? connectorRuntimeBoundingBox(element, elements)
+    element.type === 'connector' && connectorPoints !== null
+      ? connectorBoundingBoxFromPoints(connectorPoints)
       : computeBoundingBox(element.position, element.size)
+
+  const connectorMid = connectorPoints !== null ? polylineMidpoint(connectorPoints) : overlayBBox
 
   return (
     <g
       data-element-id={element.id}
       data-type={element.type}
+      data-attribution={attribution?.kind}
       onPointerDown={onPointerDown}
       data-highlighted={highlighted ? 'true' : undefined}
       data-focused={focused ? 'true' : undefined}
+      style={dimmed ? { opacity: 0.25, transition: 'opacity 140ms ease' } : undefined}
     >
       {content}
+      {attribution !== undefined && content !== null && (
+        <AttributionBadgeView
+          attribution={attribution}
+          isConnector={element.type === 'connector'}
+          anchor={{ x: connectorMid.x, y: connectorMid.y }}
+          bbox={overlayBBox}
+        />
+      )}
       {highlighted && (
         <rect
           data-role="highlight-ring"
@@ -462,30 +549,4 @@ export function ElementView({
       )}
     </g>
   )
-}
-
-/** 按实时端点计算 connector 的运行时包围盒 */
-function connectorRuntimeBoundingBox(
-  element: ConnectorElement,
-  elements: Readonly<Record<string, CanvasElement>>,
-) {
-  const fromElement = elements[element.fromId]
-  const toElement = elements[element.toId]
-  const points = computeConnectorPathPoints(
-    fromElement,
-    toElement,
-    element.fromAnchor ?? 'auto',
-    element.toAnchor ?? 'auto',
-  )
-  const minX = Math.min(...points.map((point) => point.x))
-  const minY = Math.min(...points.map((point) => point.y))
-  const maxX = Math.max(...points.map((point) => point.x))
-  const maxY = Math.max(...points.map((point) => point.y))
-  // 水平/垂直直线的包围盒按最小 1px 撑开, 保证高亮环可见
-  return {
-    x: minX,
-    y: minY,
-    width: Math.max(maxX - minX, 1),
-    height: Math.max(maxY - minY, 1),
-  }
 }

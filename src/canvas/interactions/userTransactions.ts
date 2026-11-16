@@ -24,9 +24,10 @@ import {
   type HlcTimestamp,
   createHlc,
   nextHlcLocal,
+  nextHlcRemote,
 } from '../../shared/transaction'
 
-/** 单机模式下的本地用户 actorId(协同接入后换为会话用户 ID) */
+/** 单机模式下的本地用户 actorId(协同接入后可传入会话用户 ID) */
 export const LOCAL_USER_ACTOR_ID = 'user-local'
 
 /** 用户默认文本元素尺寸 */
@@ -37,13 +38,22 @@ export const DEFAULT_SHAPE_SIZE = { width: 140, height: 80 }
 
 /**
  * 本地 HLC 时钟: 同一毫秒内的多次事务以 counter 递增,
- * 保证用户连续创建的事务在 LWW 全序下严格递增
+ * 收到远端事务时按 nextHlcRemote 推进, 保证全序因果单调递增
  */
 export class LocalHlcClock {
   private last: HlcTimestamp = createHlc(0, 0)
 
-  next(): HlcTimestamp {
-    this.last = nextHlcLocal(this.last)
+  next(nowMs?: number): HlcTimestamp {
+    this.last = nextHlcLocal(this.last, nowMs)
+    return this.last
+  }
+
+  receive(remote: HlcTimestamp, nowMs?: number): HlcTimestamp {
+    this.last = nextHlcRemote(this.last, remote, nowMs)
+    return this.last
+  }
+
+  current(): HlcTimestamp {
     return this.last
   }
 }
@@ -117,11 +127,12 @@ export function buildConnectorElement(
 export function buildUserCreateTransaction(
   elements: readonly CanvasElement[],
   episode: string = `ep-user-${generateId()}`,
+  actorId: string = LOCAL_USER_ACTOR_ID,
 ): AttributedTransaction {
   return {
     id: `txn-${generateId()}`,
     origin: 'user',
-    actorId: LOCAL_USER_ACTOR_ID,
+    actorId,
     episode,
     hlc: localUserHlcClock.next(),
     operations: elements.map((element) => ({ kind: 'create' as const, element })),
@@ -135,11 +146,12 @@ export function buildUserUpdateTransaction(
     readonly patch: Record<string, unknown>
   }[],
   episode: string = `ep-user-${generateId()}`,
+  actorId: string = LOCAL_USER_ACTOR_ID,
 ): AttributedTransaction {
   return {
     id: `txn-${generateId()}`,
     origin: 'user',
-    actorId: LOCAL_USER_ACTOR_ID,
+    actorId,
     episode,
     hlc: localUserHlcClock.next(),
     operations: updates.map((update) => ({
@@ -154,11 +166,12 @@ export function buildUserUpdateTransaction(
 export function buildUserDeleteTransaction(
   elementIds: readonly string[],
   episode: string = `ep-user-${generateId()}`,
+  actorId: string = LOCAL_USER_ACTOR_ID,
 ): AttributedTransaction {
   return {
     id: `txn-${generateId()}`,
     origin: 'user',
-    actorId: LOCAL_USER_ACTOR_ID,
+    actorId,
     episode,
     hlc: localUserHlcClock.next(),
     operations: elementIds.map((elementId) => ({ kind: 'delete' as const, elementId })),
