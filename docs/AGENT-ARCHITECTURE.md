@@ -285,3 +285,10 @@ openspec validate canvas-connections
 - 生成图落盘到 `GENERATED_ASSET_DIR`（默认 `.data/generated`），返回 `/api/generated/...`，不把大图塞进 localStorage。
 - 未配置 `COMFYUI_BASE_URL` / `COMFYUI_WORKFLOW_PATH` 时返回 503，不伪造图片。
 - 当前 `/api/image-gen`、`/api/generated` 只挂在 Vite dev/preview；生产 server 中间件仍需补齐。
+
+
+## 场景完整性保护
+
+- `delete_elements` 拒绝直接删除带 `sceneId` 的场景子元素，避免只剩一个 scene 句柄。
+- 启动恢复时发现 scene 子元素为 0，会按持久化 spec 自动重建；原 scene id / artDirection 保留。
+- `reflow_scene` 未显式传 artDirection 时继承原场景配色，不因重新推断把浅色改深。

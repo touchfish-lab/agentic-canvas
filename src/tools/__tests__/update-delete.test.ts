@@ -68,6 +68,44 @@ describe('update_elements / delete_elements', () => {
     expect(ctx.store.getDocument().elements[id]).toBeUndefined()
   })
 
+  it('场景子元素不能通过 delete_elements 直接删除', async () => {
+    const { registry, ctx } = setup()
+    const created = await registry.execute(
+      {
+        callId: 'create-scene',
+        toolName: 'create_scene',
+        input: {
+          template: 'timeline',
+          title: '场景保护',
+          events: [
+            { year: '2025', detail: '开始' },
+            { year: '2026', detail: '测试' },
+          ],
+        },
+      },
+      ctx,
+    )
+    expect(created.ok).toBe(true)
+    const scene = Object.values(ctx.store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    const child = Object.values(ctx.store.getDocument().elements).find(
+      (element) => element.sceneId !== undefined,
+    )
+    if (scene === undefined || child === undefined) throw new Error('missing scene child')
+    const deleted = await registry.execute(
+      {
+        callId: 'delete-child',
+        toolName: 'delete_elements',
+        input: { elementIds: [child.id] },
+      },
+      ctx,
+    )
+    expect(deleted.ok).toBe(false)
+    if (!deleted.ok) expect(deleted.message).toContain('reflow_scene')
+    expect(ctx.store.getDocument().elements[child.id]).toBeDefined()
+  })
+
   it('dryRun 删除节点时把级联连线一并列入计划', async () => {
     const { registry, ctx } = setup()
     const created = await registry.execute(

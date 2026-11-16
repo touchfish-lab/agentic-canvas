@@ -91,6 +91,53 @@ describe('reflow_scene', () => {
     ).toBe(newChildren.length)
   })
 
+  it('reflow 未显式传 artDirection 时继承原场景配色', async () => {
+    const { registry, store, ctx } = setup()
+    const created = await registry.execute(
+      call(
+        'create_scene',
+        {
+          template: 'editorial-poster',
+          title: '浅色海报',
+          kicker: 'LIGHT THEME',
+          artDirection: {
+            background: '#f8fafc',
+            text: '#0f172a',
+            accent: '#0f766e',
+            muted: '#64748b',
+          },
+        },
+        'create-light',
+      ),
+      ctx,
+    )
+    expect(created.ok).toBe(true)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+
+    const reflowed = await registry.execute(
+      call(
+        'reflow_scene',
+        {
+          sceneId: scene.id,
+          spec: { template: 'editorial-poster', title: '浅色海报', kicker: 'LIGHT THEME' },
+        },
+        'reflow-light',
+      ),
+      ctx,
+    )
+    expect(reflowed.ok).toBe(true)
+    const after = store.getDocument().elements[scene.id]
+    expect(after?.type).toBe('scene')
+    if (after?.type === 'scene') {
+      expect(
+        (after.spec as { artDirection?: { background?: string } }).artDirection?.background,
+      ).toBe('#f8fafc')
+    }
+  })
+
   it('先更新 scene.spec, 再 reflow 会改写场景内容', async () => {
     const { registry, store, ctx } = setup()
     const created = await registry.execute(call('create_scene', sceneInput), ctx)

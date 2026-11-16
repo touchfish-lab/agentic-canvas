@@ -15,7 +15,7 @@ import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasElement, SceneElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import { validateSceneSpec } from '../../canvas/layout/validate'
-import type { SceneSpec } from '../../canvas/layout/types'
+import type { EditorialPosterSpec, SceneSpec } from '../../canvas/layout/types'
 import { mergeInferredArtDirection } from '../../canvas/layout/inferStyle'
 
 export const reflowSceneTool: ToolDefinition = {
@@ -83,9 +83,19 @@ function plan(
       '产品海报需要真实产品图;请改用 editorial-poster 或先补充图片',
     )
   }
+  const inheritedArtDirection =
+    parsed.spec.template === 'editorial-poster' && parsed.spec.artDirection === undefined
+      ? (scene.spec as unknown as EditorialPosterSpec).artDirection
+      : undefined
   const effectiveSpec =
     parsed.spec.template === 'editorial-poster'
-      ? { ...parsed.spec, artDirection: mergeInferredArtDirection(parsed.spec) }
+      ? {
+          ...parsed.spec,
+          artDirection: mergeInferredArtDirection({
+            ...parsed.spec,
+            ...(inheritedArtDirection === undefined ? {} : { artDirection: inheritedArtDirection }),
+          }),
+        }
       : parsed.spec
   const layout = layoutScene(effectiveSpec)
   const children = attachSceneId(layout.elements, scene.id)

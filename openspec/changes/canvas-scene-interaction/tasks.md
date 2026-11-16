@@ -53,3 +53,6 @@
 - [x] 8.1 `docs/AGENT-ARCHITECTURE.md`
 - [x] 8.2 lint / typecheck / test / format / build
 - [x] 8.3 openspec validate
+
+- [x] 7.7 场景子元素删除保护 / 空场景启动自愈
+- [x] 7.8 reflow 继承原 artDirection

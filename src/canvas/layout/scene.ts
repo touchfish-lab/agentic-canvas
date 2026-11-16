@@ -1,6 +1,6 @@
 /** 场景持久化:把模板 spec、场景元数据元素和子元素放进同一条事务。 */
 
-import type { CanvasElement, SceneElement } from '../../shared/element'
+import type { CanvasDocument, CanvasElement, SceneElement } from '../../shared/element'
 import { computeBoundingBox } from '../../shared/geometry'
 import { layoutComparisonTable } from './comparisonTable'
 import { layoutProductMindmap } from './productMindmap'
@@ -8,6 +8,7 @@ import { layoutProductPoster } from './productPoster'
 import { layoutTimeline } from './timeline'
 import { layoutEditorialPoster } from './editorialPoster'
 import type { SceneLayout, SceneSpec } from './types'
+import { validateSceneSpec } from './validate'
 
 export function layoutScene(spec: SceneSpec): SceneLayout {
   switch (spec.template) {
@@ -72,4 +73,37 @@ export function buildSceneElement(
 /** 场景 spec 反序列化前的轻量检查;完整校验由 validateSceneSpec 负责。 */
 export function sceneSpecOf(element: SceneElement): unknown {
   return element.spec
+}
+
+/**
+ * 恢复保护:场景句柄存在但子元素为 0 时,按持久化 spec 重建。
+ * 这类文档通常来自旧版 delete_elements 误删场景子元素;恢复后保持原 id 与 spec。
+ */
+export function repairEmptyScenes(document: CanvasDocument): {
+  readonly document: CanvasDocument
+  readonly repaired: number
+} {
+  const counts = new Map<string, number>()
+  for (const element of Object.values(document.elements)) {
+    const sceneId = (element as { sceneId?: unknown }).sceneId
+    if (typeof sceneId === 'string') counts.set(sceneId, (counts.get(sceneId) ?? 0) + 1)
+  }
+  const elements: Record<string, CanvasElement> = { ...document.elements }
+  let repaired = 0
+  for (const element of Object.values(document.elements)) {
+    if (element.type !== 'scene') continue
+    if ((counts.get(element.id) ?? 0) > 0) continue
+    const parsed = validateSceneSpec(element.spec)
+    if (!parsed.ok) continue
+    const layout = layoutScene(parsed.spec)
+    const children = attachSceneId(layout.elements, element.id)
+    elements[element.id] = buildSceneElement(parsed.spec, element.id, children)
+    for (const child of children) elements[child.id] = child
+    repaired += 1
+  }
+  if (repaired === 0) return { document, repaired }
+  return {
+    document: { ...document, elements, updatedAt: Date.now() },
+    repaired,
+  }
 }

@@ -13,6 +13,7 @@ import {
 } from 'react'
 import { createCanvasStore } from '../canvas/store'
 import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/persistence'
+import { repairEmptyScenes } from '../canvas/layout/scene'
 import { CanvasView, type ElementMoveItem } from '../canvas/renderer/CanvasView'
 import { polylineMidpoint } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
@@ -178,10 +179,16 @@ function createAppShell(): AppShell {
   const storage = new LocalStorageNamespaceAdapter()
   const store = createCanvasStore()
   const { warning } = restoreCanvasFromStorage(store, storage)
+  // 旧版误删场景子元素后只剩句柄:启动时按 spec 自愈,避免空白画布
+  const repaired = repairEmptyScenes(store.getDocument())
+  if (repaired.repaired > 0) store.reset(repaired.document)
   return {
     store,
     storage,
-    restoreWarning: warning,
+    restoreWarning:
+      repaired.repaired > 0
+        ? `${repaired.repaired} 个场景的子元素缺失, 已按保存的 spec 自动恢复`
+        : warning,
     runtime: configuredRuntime(),
     sharedRoomParam: readRoomFromQuery(),
   }
