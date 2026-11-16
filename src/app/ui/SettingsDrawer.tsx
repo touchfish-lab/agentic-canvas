@@ -29,6 +29,8 @@ export interface SettingsDrawerProps {
   readonly runtimeModel?: string
   readonly ambientEnabled: boolean
   readonly onAmbientToggle: (enabled: boolean) => void
+  readonly workspaceDark: boolean
+  readonly onWorkspaceDarkToggle: (dark: boolean) => void
   readonly attributionEnabled?: boolean
   readonly onAttributionToggle?: (enabled: boolean) => void
   readonly collabEnabled?: boolean
@@ -49,6 +51,8 @@ export function SettingsDrawer({
   runtimeModel,
   ambientEnabled,
   onAmbientToggle,
+  workspaceDark,
+  onWorkspaceDarkToggle,
   attributionEnabled = false,
   onAttributionToggle,
   collabEnabled = false,
@@ -141,7 +145,7 @@ export function SettingsDrawer({
 
           <section className="settings-section">
             <div className="settings-label">外观与画布</div>
-            <label className="settings-toggle">
+            <label className="settings-toggle" style={{ marginTop: 8 }}>
               <span className="settings-toggle-text">
                 <strong>环境光效</strong>
                 <span>强调色随时间缓慢漂移，关闭后保持固定</span>
@@ -151,6 +155,19 @@ export function SettingsDrawer({
                 className="settings-switch"
                 checked={ambientEnabled}
                 onChange={(event) => onAmbientToggle(event.target.checked)}
+              />
+            </label>
+            <label className="settings-toggle" style={{ marginTop: 8 }}>
+              <span className="settings-toggle-text">
+                <strong>深色工作台</strong>
+                <span>默认关闭，保留浅色画布；开启后使用深色艺术家外壳</span>
+              </span>
+              <input
+                type="checkbox"
+                className="settings-switch"
+                data-testid="settings-theme-switch"
+                checked={workspaceDark}
+                onChange={(event) => onWorkspaceDarkToggle(event.target.checked)}
               />
             </label>
             {onAttributionToggle !== undefined && (

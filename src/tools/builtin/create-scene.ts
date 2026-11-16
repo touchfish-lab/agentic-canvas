@@ -115,7 +115,7 @@ export const createSceneTool: ToolDefinition = {
       image: {
         type: 'object',
         description:
-          'product-poster/editorial-poster 的真实图片 URL;web_search 的 images[].url 优先',
+          'product-poster/editorial-poster/timeline 的图片 URL;web_search 的 images[].url 优先',
         properties: {
           url: { type: 'string', description: '图片 URL' },
           alt: { type: 'string', description: '图片说明,可选' },

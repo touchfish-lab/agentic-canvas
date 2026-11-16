@@ -150,9 +150,33 @@ function validateTimeline(raw: Record<string, unknown>): SceneSpecValidation {
     }
   }
 
+  let image: { url: string; alt?: string } | undefined
+  if (raw.image !== undefined) {
+    if (typeof raw.image !== 'object' || raw.image === null || Array.isArray(raw.image)) {
+      return { ok: false, issue: { path: '/image', message: 'image 必须是对象' } }
+    }
+    const rawImage = raw.image as Record<string, unknown>
+    if (
+      typeof rawImage.url !== 'string' ||
+      !/^(https?:\/\/|data:image\/|\/api\/generated\/)/.test(rawImage.url)
+    ) {
+      return {
+        ok: false,
+        issue: {
+          path: '/image/url',
+          message: 'image.url 必须是 http(s)、data:image 或 /api/generated/ URL',
+        },
+      }
+    }
+    const alt =
+      rawImage.alt === undefined ? undefined : nonEmpty(rawImage.alt, '/image/alt', '图片说明', 120)
+    if (isIssue(alt)) return { ok: false, issue: alt }
+    image = { url: rawImage.url, ...(alt === undefined ? {} : { alt }) }
+  }
   const spec: TimelineSpec = {
     template: 'timeline',
     title,
+    ...(image === undefined ? {} : { image }),
     ...(subtitle === undefined ? {} : { subtitle }),
     ...(badge === undefined ? {} : { badge }),
     ...(timelineLabel === undefined ? {} : { timelineLabel }),

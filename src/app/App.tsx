@@ -62,6 +62,7 @@ import type { AgentImage } from '../shared/agent-runtime'
 import { Sidebar } from './ui/Sidebar'
 import { useAmbientPalette } from './ui/ambient'
 import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
+import { loadWorkspaceTheme, saveWorkspaceTheme } from './workspaceTheme'
 import { LandingHero } from './ui/LandingHero'
 import { SettingsDrawer } from './ui/SettingsDrawer'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
@@ -338,6 +339,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   /** 环境光效开关:关闭后 useAmbientPalette 不再漂移;偏好持久化到 localStorage */
   const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
+  const [workspaceTheme, setWorkspaceTheme] = useState(loadWorkspaceTheme)
 
   // 归因着色与图例筛选状态 (A3 / P1)
   const [attributionEnabled, setAttributionEnabled] = useState(loadAttributionEnabled)
@@ -889,7 +891,10 @@ export function App() {
           : (collabStatus.lastError ?? '协同连接未就绪，已自动降级单机编辑')
 
   return (
-    <div ref={appRef} className={`app-shell ${started ? 'is-workspace' : 'is-landing'}`}>
+    <div
+      ref={appRef}
+      className={`app-shell ${started ? 'is-workspace' : 'is-landing'}${workspaceTheme === 'dark' ? ' is-dark-workspace' : ''}`}
+    >
       <Sidebar
         onCreateText={handleCreateText}
         onCreateShape={handleCreateShape}
@@ -1635,6 +1640,12 @@ export function App() {
         runtimeLabel={runtimeLabel}
         runtimeModel={runtimeModel}
         ambientEnabled={ambientEnabled}
+        workspaceDark={workspaceTheme === 'dark'}
+        onWorkspaceDarkToggle={(dark) => {
+          const next = dark ? 'dark' : 'light'
+          setWorkspaceTheme(next)
+          saveWorkspaceTheme(next)
+        }}
         onAmbientToggle={(enabled) => {
           setAmbientEnabled(enabled)
           saveAmbientEnabled(enabled)

@@ -2972,10 +2972,10 @@ summary:focus-visible {
    --------------------------------------------------------------------------
    设计取向:这不是代码编辑器,是创作工具。深色外壳把注意力让给画布,
    外壳本身用渐变、微光、玻璃质感承担"华丽";画布内保持浅色纸张,保证作品可读。
-   全部规则挂在 .app-shell.is-workspace 下,落地页(浅色极光)不受影响。
+   全部规则挂在 .app-shell.is-workspace.is-dark-workspace 下,落地页(浅色极光)不受影响。
    ========================================================================== */
 
-.app-shell.is-workspace {
+.app-shell.is-workspace.is-dark-workspace {
   --shell-bg: #0a0b0f;
   --shell-panel: #121419;
   --shell-panel-2: #171a21;
@@ -2995,7 +2995,7 @@ summary:focus-visible {
 }
 
 /* 工作区底噪:极弱的双色径向光晕,给纯黑底一点空气感 */
-.app-shell.is-workspace::before {
+.app-shell.is-workspace.is-dark-workspace::before {
   content: '';
   position: fixed;
   inset: 0;
@@ -3010,7 +3010,7 @@ summary:focus-visible {
    侧边栏:深色玻璃 + 细分割线
    -------------------------------------------------------------------------- */
 
-.app-shell.is-workspace .sidebar {
+.app-shell.is-workspace.is-dark-workspace .sidebar {
   position: relative;
   border-right: 1px solid var(--shell-line);
   background: linear-gradient(180deg, rgba(23, 26, 33, 0.92), rgba(12, 14, 18, 0.96));
@@ -3020,7 +3020,7 @@ summary:focus-visible {
   z-index: 2;
 }
 
-.app-shell.is-workspace .brand-mark {
+.app-shell.is-workspace.is-dark-workspace .brand-mark {
   background: linear-gradient(140deg, #7c9eff 0%, #c9a2ff 55%, #5eead4 100%);
   color: #0a0b0f;
   box-shadow:
@@ -3028,17 +3028,17 @@ summary:focus-visible {
     0 6px 20px rgba(var(--shell-glow), 0.28);
 }
 
-.app-shell.is-workspace .brand-text strong {
+.app-shell.is-workspace.is-dark-workspace .brand-text strong {
   color: var(--shell-text);
   letter-spacing: -0.01em;
 }
 
-.app-shell.is-workspace .brand-text span {
+.app-shell.is-workspace.is-dark-workspace .brand-text span {
   color: var(--shell-dim);
 }
 
 /* 新建画布:主行动按钮,用渐变描边强调 */
-.app-shell.is-workspace .new-canvas-btn {
+.app-shell.is-workspace.is-dark-workspace .new-canvas-btn {
   border: 1px solid rgba(var(--shell-glow), 0.28);
   background: linear-gradient(
     135deg,
@@ -3052,7 +3052,7 @@ summary:focus-visible {
     transform 180ms ease;
 }
 
-.app-shell.is-workspace .new-canvas-btn:hover {
+.app-shell.is-workspace.is-dark-workspace .new-canvas-btn:hover {
   border-color: rgba(var(--shell-glow), 0.5);
   background: linear-gradient(
     135deg,
@@ -3061,11 +3061,11 @@ summary:focus-visible {
   );
 }
 
-.app-shell.is-workspace .new-canvas-btn:active {
+.app-shell.is-workspace.is-dark-workspace .new-canvas-btn:active {
   transform: scale(0.985);
 }
 
-.app-shell.is-workspace .nav-item {
+.app-shell.is-workspace.is-dark-workspace .nav-item {
   color: var(--shell-muted);
   border-radius: 9px;
   transition:
@@ -3073,12 +3073,12 @@ summary:focus-visible {
     color 160ms ease;
 }
 
-.app-shell.is-workspace .nav-item:hover {
+.app-shell.is-workspace.is-dark-workspace .nav-item:hover {
   background: rgba(255, 255, 255, 0.045);
   color: var(--shell-text);
 }
 
-.app-shell.is-workspace .nav-item.active {
+.app-shell.is-workspace.is-dark-workspace .nav-item.active {
   background: linear-gradient(
     135deg,
     rgba(var(--shell-glow), 0.18),
@@ -3088,19 +3088,19 @@ summary:focus-visible {
   box-shadow: inset 0 0 0 1px rgba(var(--shell-glow), 0.22);
 }
 
-.app-shell.is-workspace .nav-new {
+.app-shell.is-workspace.is-dark-workspace .nav-new {
   background: rgba(var(--shell-glow), 0.18);
   color: #a8bdff;
 }
 
-.app-shell.is-workspace .sidebar-label {
+.app-shell.is-workspace.is-dark-workspace .sidebar-label {
   color: var(--shell-dim);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   font-size: 9px;
 }
 
-.app-shell.is-workspace .side-tool {
+.app-shell.is-workspace.is-dark-workspace .side-tool {
   border: 1px solid var(--shell-line);
   background: rgba(255, 255, 255, 0.028);
   color: var(--shell-muted);
@@ -3111,62 +3111,62 @@ summary:focus-visible {
     transform 160ms ease;
 }
 
-.app-shell.is-workspace .side-tool:hover {
+.app-shell.is-workspace.is-dark-workspace .side-tool:hover {
   border-color: rgba(var(--shell-glow), 0.34);
   background: rgba(var(--shell-glow), 0.1);
   color: #dbe4ff;
   transform: translateY(-1px);
 }
 
-.app-shell.is-workspace .recent-item:hover:not(.active) {
+.app-shell.is-workspace.is-dark-workspace .recent-item:hover:not(.active) {
   background: rgba(255, 255, 255, 0.05);
 }
 
-.app-shell.is-workspace .recent-name {
+.app-shell.is-workspace.is-dark-workspace .recent-name {
   color: var(--shell-text);
 }
 
-.app-shell.is-workspace .recent-meta,
-.app-shell.is-workspace .recent-icon {
+.app-shell.is-workspace.is-dark-workspace .recent-meta,
+.app-shell.is-workspace.is-dark-workspace .recent-icon {
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .clear-all-btn {
+.app-shell.is-workspace.is-dark-workspace .clear-all-btn {
   border: 1px solid rgba(255, 120, 120, 0.18);
   background: rgba(255, 90, 90, 0.06);
   color: #e08b86;
 }
 
-.app-shell.is-workspace .clear-all-btn:hover {
+.app-shell.is-workspace.is-dark-workspace .clear-all-btn:hover {
   border-color: rgba(255, 120, 120, 0.32);
   background: rgba(255, 90, 90, 0.12);
 }
 
-.app-shell.is-workspace .user-chip {
+.app-shell.is-workspace.is-dark-workspace .user-chip {
   border-top: 1px solid var(--shell-line);
 }
 
-.app-shell.is-workspace .user-meta strong {
+.app-shell.is-workspace.is-dark-workspace .user-meta strong {
   color: var(--shell-text);
 }
 
-.app-shell.is-workspace .user-meta span {
+.app-shell.is-workspace.is-dark-workspace .user-meta span {
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .avatar {
+.app-shell.is-workspace.is-dark-workspace .avatar {
   background: linear-gradient(140deg, #7c9eff, #c9a2ff);
   color: #0a0b0f;
 }
 
-.app-shell.is-workspace .user-settings {
+.app-shell.is-workspace.is-dark-workspace .user-settings {
   color: var(--shell-muted);
   transition:
     color 160ms ease,
     background 160ms ease;
 }
 
-.app-shell.is-workspace .user-settings:hover:not(:disabled) {
+.app-shell.is-workspace.is-dark-workspace .user-settings:hover:not(:disabled) {
   color: var(--shell-text);
   background: rgba(255, 255, 255, 0.06);
 }
@@ -3175,7 +3175,7 @@ summary:focus-visible {
    顶栏:深色磨砂
    -------------------------------------------------------------------------- */
 
-.app-shell.is-workspace .topbar {
+.app-shell.is-workspace.is-dark-workspace .topbar {
   position: relative;
   border-bottom: 1px solid var(--shell-line);
   background: rgba(10, 11, 15, 0.72);
@@ -3184,34 +3184,34 @@ summary:focus-visible {
   z-index: 3;
 }
 
-.app-shell.is-workspace .breadcrumb {
+.app-shell.is-workspace.is-dark-workspace .breadcrumb {
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .breadcrumb-current {
+.app-shell.is-workspace.is-dark-workspace .breadcrumb-current {
   color: var(--shell-muted);
 }
 
-.app-shell.is-workspace .doc-title-row h1 {
+.app-shell.is-workspace.is-dark-workspace .doc-title-row h1 {
   color: var(--shell-text);
 }
 
-.app-shell.is-workspace .autosave {
+.app-shell.is-workspace.is-dark-workspace .autosave {
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .autosave-dot {
+.app-shell.is-workspace.is-dark-workspace .autosave-dot {
   background: var(--shell-accent-3);
   box-shadow: 0 0 8px rgba(94, 234, 212, 0.5);
 }
 
-.app-shell.is-workspace .count-pill {
+.app-shell.is-workspace.is-dark-workspace .count-pill {
   border: 1px solid var(--shell-line);
   background: rgba(255, 255, 255, 0.04);
   color: var(--shell-muted);
 }
 
-.app-shell.is-workspace .topbar-text-btn {
+.app-shell.is-workspace.is-dark-workspace .topbar-text-btn {
   border: 1px solid var(--shell-line);
   background: rgba(255, 255, 255, 0.035);
   color: var(--shell-muted);
@@ -3221,31 +3221,31 @@ summary:focus-visible {
     color 160ms ease;
 }
 
-.app-shell.is-workspace .topbar-text-btn:hover:not(:disabled) {
+.app-shell.is-workspace.is-dark-workspace .topbar-text-btn:hover:not(:disabled) {
   border-color: rgba(var(--shell-glow), 0.3);
   background: rgba(var(--shell-glow), 0.1);
   color: #dbe4ff;
 }
 
-.app-shell.is-workspace .topbar-text-btn:disabled {
+.app-shell.is-workspace.is-dark-workspace .topbar-text-btn:disabled {
   opacity: 0.38;
 }
 
-.app-shell.is-workspace .icon-group {
+.app-shell.is-workspace.is-dark-workspace .icon-group {
   border: 1px solid var(--shell-line);
   background: rgba(255, 255, 255, 0.035);
 }
 
-.app-shell.is-workspace .icon-btn {
+.app-shell.is-workspace.is-dark-workspace .icon-btn {
   color: var(--shell-muted);
 }
 
-.app-shell.is-workspace .icon-btn:hover:not(:disabled) {
+.app-shell.is-workspace.is-dark-workspace .icon-btn:hover:not(:disabled) {
   background: rgba(var(--shell-glow), 0.12);
   color: #dbe4ff;
 }
 
-.app-shell.is-workspace .icon-btn:disabled {
+.app-shell.is-workspace.is-dark-workspace .icon-btn:disabled {
   opacity: 0.3;
 }
 
@@ -3253,7 +3253,7 @@ summary:focus-visible {
    模式选择器:完全重做,替代原生 select 外观
    -------------------------------------------------------------------------- */
 
-.app-shell.is-workspace .mode-pill-wrap {
+.app-shell.is-workspace.is-dark-workspace .mode-pill-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -3273,7 +3273,7 @@ summary:focus-visible {
     background 180ms ease;
 }
 
-.app-shell.is-workspace .mode-pill-wrap:hover {
+.app-shell.is-workspace.is-dark-workspace .mode-pill-wrap:hover {
   border-color: rgba(var(--shell-glow), 0.42);
   background: linear-gradient(
     135deg,
@@ -3282,7 +3282,7 @@ summary:focus-visible {
   );
 }
 
-.app-shell.is-workspace .mode-dot {
+.app-shell.is-workspace.is-dark-workspace .mode-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -3307,12 +3307,12 @@ summary:focus-visible {
    画布舞台:深色画框,画布本身仍是浅色纸张
    -------------------------------------------------------------------------- */
 
-.app-shell.is-workspace .canvas-stage {
+.app-shell.is-workspace.is-dark-workspace .canvas-stage {
   background:
     radial-gradient(600px 400px at 50% 0%, rgba(var(--shell-glow), 0.045), transparent 70%), #0c0e12;
 }
 
-.app-shell.is-workspace .canvas-frame {
+.app-shell.is-workspace.is-dark-workspace .canvas-frame {
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: var(--canvas);
   box-shadow:
@@ -3321,14 +3321,14 @@ summary:focus-visible {
     0 0 120px -40px rgba(var(--shell-glow), 0.35);
 }
 
-.app-shell.is-workspace .zoom-pill {
+.app-shell.is-workspace.is-dark-workspace .zoom-pill {
   border: 1px solid var(--shell-line);
   background: rgba(20, 23, 30, 0.9);
   color: var(--shell-muted);
   backdrop-filter: blur(10px);
 }
 
-.app-shell.is-workspace .canvas-agent-composer {
+.app-shell.is-workspace.is-dark-workspace .canvas-agent-composer {
   border: 1px solid var(--shell-line-strong);
   background: rgba(22, 25, 32, 0.92);
   box-shadow:
@@ -3337,20 +3337,20 @@ summary:focus-visible {
   backdrop-filter: blur(20px);
 }
 
-.app-shell.is-workspace .canvas-agent-composer:focus-within {
+.app-shell.is-workspace.is-dark-workspace .canvas-agent-composer:focus-within {
   border-color: rgba(var(--shell-glow), 0.45);
   box-shadow:
     0 16px 40px -12px rgba(0, 0, 0, 0.7),
     0 0 0 3px rgba(var(--shell-glow), 0.12);
 }
 
-.app-shell.is-workspace .canvas-agent-input {
+.app-shell.is-workspace.is-dark-workspace .canvas-agent-input {
   color: var(--shell-text);
 }
-.app-shell.is-workspace .canvas-agent-input::placeholder {
+.app-shell.is-workspace.is-dark-workspace .canvas-agent-input::placeholder {
   color: var(--shell-dim);
 }
-.app-shell.is-workspace .canvas-agent-composer > svg {
+.app-shell.is-workspace.is-dark-workspace .canvas-agent-composer > svg {
   color: var(--shell-accent-2);
 }
 
@@ -3358,33 +3358,33 @@ summary:focus-visible {
    右侧检查器
    -------------------------------------------------------------------------- */
 
-.app-shell.is-workspace .inspector {
+.app-shell.is-workspace.is-dark-workspace .inspector {
   border-left: 1px solid var(--shell-line);
   background: linear-gradient(180deg, rgba(20, 23, 30, 0.94), rgba(13, 15, 19, 0.97));
   color: var(--shell-muted);
 }
 
-.app-shell.is-workspace .inspector strong {
+.app-shell.is-workspace.is-dark-workspace .inspector strong {
   color: var(--shell-text);
 }
-.app-shell.is-workspace .inspector header,
-.app-shell.is-workspace .inspector-section {
+.app-shell.is-workspace.is-dark-workspace .inspector header,
+.app-shell.is-workspace.is-dark-workspace .inspector-section {
   border-color: var(--shell-line);
 }
 
-.app-shell.is-workspace .inspector-stat {
+.app-shell.is-workspace.is-dark-workspace .inspector-stat {
   border: 1px solid var(--shell-line);
   background: rgba(255, 255, 255, 0.03);
 }
 
-.app-shell.is-workspace .inspector-stat strong {
+.app-shell.is-workspace.is-dark-workspace .inspector-stat strong {
   color: var(--shell-text);
 }
-.app-shell.is-workspace .inspector-stat span {
+.app-shell.is-workspace.is-dark-workspace .inspector-stat span {
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .inspector-element {
+.app-shell.is-workspace.is-dark-workspace .inspector-element {
   border: 1px solid transparent;
   color: var(--shell-muted);
   transition:
@@ -3392,12 +3392,12 @@ summary:focus-visible {
     border-color 150ms ease;
 }
 
-.app-shell.is-workspace .inspector-element:hover {
+.app-shell.is-workspace.is-dark-workspace .inspector-element:hover {
   border-color: var(--shell-line);
   background: rgba(255, 255, 255, 0.045);
 }
 
-.app-shell.is-workspace .inspector-element strong {
+.app-shell.is-workspace.is-dark-workspace .inspector-element strong {
   color: var(--shell-text);
 }
 
@@ -3405,40 +3405,40 @@ summary:focus-visible {
    Agent 对话面板:深色消息流
    -------------------------------------------------------------------------- */
 
-.app-shell.is-workspace .feed-main {
+.app-shell.is-workspace.is-dark-workspace .feed-main {
   background: transparent;
 }
 
-.app-shell.is-workspace .feed-heading h2 {
+.app-shell.is-workspace.is-dark-workspace .feed-heading h2 {
   color: var(--shell-text);
 }
 
-.app-shell.is-workspace .feed-heading p {
+.app-shell.is-workspace.is-dark-workspace .feed-heading p {
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .feed-heading > span {
+.app-shell.is-workspace.is-dark-workspace .feed-heading > span {
   color: var(--shell-muted);
 }
 
-.app-shell.is-workspace .message-meta {
+.app-shell.is-workspace.is-dark-workspace .message-meta {
   color: var(--shell-dim);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   font-size: 9px;
 }
 
-.app-shell.is-workspace .agent-avatar {
+.app-shell.is-workspace.is-dark-workspace .agent-avatar {
   background: linear-gradient(140deg, rgba(var(--shell-glow), 0.9), rgba(var(--shell-glow-2), 0.7));
   color: #0a0b0f;
 }
 
-.app-shell.is-workspace .typing-row {
+.app-shell.is-workspace.is-dark-workspace .typing-row {
   color: var(--shell-dim);
 }
 
 /* 输入区:整个 composer 做成一块深色玻璃卡 */
-.app-shell.is-workspace .agent-composer {
+.app-shell.is-workspace.is-dark-workspace .agent-composer {
   border: 1px solid var(--shell-line-strong);
   background: linear-gradient(180deg, rgba(23, 26, 33, 0.96), rgba(16, 18, 23, 0.98));
   box-shadow:
@@ -3446,29 +3446,29 @@ summary:focus-visible {
     inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
-.app-shell.is-workspace .composer-orb,
-.app-shell.is-workspace .agent-orb {
+.app-shell.is-workspace.is-dark-workspace .composer-orb,
+.app-shell.is-workspace.is-dark-workspace .agent-orb {
   background: linear-gradient(140deg, rgba(var(--shell-glow), 0.9), rgba(var(--shell-glow-2), 0.7));
   color: #0a0b0f;
   box-shadow: 0 0 20px rgba(var(--shell-glow), 0.28);
 }
 
-.app-shell.is-workspace .composer-title strong {
+.app-shell.is-workspace.is-dark-workspace .composer-title strong {
   color: var(--shell-text);
 }
 
-.app-shell.is-workspace .composer-title span {
+.app-shell.is-workspace.is-dark-workspace .composer-title span {
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .composer-badge {
+.app-shell.is-workspace.is-dark-workspace .composer-badge {
   border: 1px solid var(--shell-line);
   background: rgba(255, 255, 255, 0.05);
   color: var(--shell-muted);
 }
 
 /* composer 里的模式选择器:与顶栏胶囊同一套深浅皮肤,只是更紧凑 */
-.app-shell.is-workspace .composer-mode.mode-select {
+.app-shell.is-workspace.is-dark-workspace .composer-mode.mode-select {
   padding: 3px 8px;
   border: 1px solid rgba(var(--shell-glow), 0.24);
   border-radius: 7px;
@@ -3476,44 +3476,44 @@ summary:focus-visible {
   color: #c7d4ff;
 }
 
-.app-shell.is-workspace .composer-mode .mode-trigger {
+.app-shell.is-workspace.is-dark-workspace .composer-mode .mode-trigger {
   font-size: 10px;
   max-width: 200px;
 }
 
-.app-shell.is-workspace .composer-mode .mode-menu {
+.app-shell.is-workspace.is-dark-workspace .composer-mode .mode-menu {
   top: auto;
   bottom: calc(100% + 8px);
 }
 
-.app-shell.is-workspace .composer-shell {
+.app-shell.is-workspace.is-dark-workspace .composer-shell {
   border: 1px solid var(--shell-line);
   background: rgba(10, 11, 15, 0.6);
 }
 
-.app-shell.is-workspace .composer-shell:focus-within {
+.app-shell.is-workspace.is-dark-workspace .composer-shell:focus-within {
   border-color: rgba(var(--shell-glow), 0.4);
   box-shadow: 0 0 0 3px rgba(var(--shell-glow), 0.1);
 }
 
-.app-shell.is-workspace .composer-input {
+.app-shell.is-workspace.is-dark-workspace .composer-input {
   color: var(--shell-text);
 }
 
-.app-shell.is-workspace .composer-input::placeholder {
+.app-shell.is-workspace.is-dark-workspace .composer-input::placeholder {
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .composer-btn {
+.app-shell.is-workspace.is-dark-workspace .composer-btn {
   color: var(--shell-muted);
 }
 
-.app-shell.is-workspace .composer-btn:hover:not(:disabled) {
+.app-shell.is-workspace.is-dark-workspace .composer-btn:hover:not(:disabled) {
   background: rgba(var(--shell-glow), 0.12);
   color: #dbe4ff;
 }
 
-.app-shell.is-workspace .send-btn {
+.app-shell.is-workspace.is-dark-workspace .send-btn {
   background: linear-gradient(135deg, var(--shell-accent), var(--shell-accent-2));
   color: #0a0b0f;
   box-shadow: 0 6px 18px rgba(var(--shell-glow), 0.3);
@@ -3522,28 +3522,28 @@ summary:focus-visible {
     transform 160ms ease;
 }
 
-.app-shell.is-workspace .send-btn:hover:not(:disabled) {
+.app-shell.is-workspace.is-dark-workspace .send-btn:hover:not(:disabled) {
   filter: brightness(1.1);
   transform: translateY(-1px);
 }
 
-.app-shell.is-workspace .send-btn:disabled {
+.app-shell.is-workspace.is-dark-workspace .send-btn:disabled {
   opacity: 0.35;
   box-shadow: none;
 }
 
-.app-shell.is-workspace .stop-btn {
+.app-shell.is-workspace.is-dark-workspace .stop-btn {
   background: rgba(255, 100, 100, 0.18);
   color: #ff9b9b;
   box-shadow: none;
 }
 
-.app-shell.is-workspace .composer-hint {
+.app-shell.is-workspace.is-dark-workspace .composer-hint {
   color: var(--shell-dim);
 }
 
 /* 空状态建议卡片 */
-.app-shell.is-workspace .dock-suggestion {
+.app-shell.is-workspace.is-dark-workspace .dock-suggestion {
   border: 1px solid var(--shell-line);
   background: rgba(255, 255, 255, 0.03);
   color: var(--shell-muted);
@@ -3553,7 +3553,7 @@ summary:focus-visible {
     color 160ms ease;
 }
 
-.app-shell.is-workspace .dock-suggestion:hover {
+.app-shell.is-workspace.is-dark-workspace .dock-suggestion:hover {
   border-color: rgba(var(--shell-glow), 0.32);
   background: rgba(var(--shell-glow), 0.09);
   color: #dbe4ff;
@@ -3563,84 +3563,84 @@ summary:focus-visible {
    执行记录时间线
    -------------------------------------------------------------------------- */
 
-.app-shell.is-workspace .execution-log {
+.app-shell.is-workspace.is-dark-workspace .execution-log {
   border-top: 1px solid var(--shell-line);
 }
 
-.app-shell.is-workspace .execution-log h3 {
+.app-shell.is-workspace.is-dark-workspace .execution-log h3 {
   color: var(--shell-muted);
 }
 
-.app-shell.is-workspace .execution-log article {
+.app-shell.is-workspace.is-dark-workspace .execution-log article {
   border: 1px solid var(--shell-line);
   background: rgba(255, 255, 255, 0.025);
 }
 
-.app-shell.is-workspace .execution-log article:hover {
+.app-shell.is-workspace.is-dark-workspace .execution-log article:hover {
   border-color: var(--shell-line-strong);
 }
 
-.app-shell.is-workspace .execution-log .exec-tool {
+.app-shell.is-workspace.is-dark-workspace .execution-log .exec-tool {
   color: #a8bdff;
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
 
-.app-shell.is-workspace .chip,
-.app-shell.is-workspace .affected-chip {
+.app-shell.is-workspace.is-dark-workspace .chip,
+.app-shell.is-workspace.is-dark-workspace .affected-chip {
   border: 1px solid var(--shell-line);
   background: rgba(255, 255, 255, 0.045);
   color: var(--shell-muted);
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
 
-.app-shell.is-workspace .chip:hover,
-.app-shell.is-workspace .affected-chip:hover {
+.app-shell.is-workspace.is-dark-workspace .chip:hover,
+.app-shell.is-workspace.is-dark-workspace .affected-chip:hover {
   border-color: rgba(var(--shell-glow), 0.34);
   background: rgba(var(--shell-glow), 0.1);
   color: #dbe4ff;
 }
 
-.app-shell.is-workspace .result-card {
+.app-shell.is-workspace.is-dark-workspace .result-card {
   border: 1px solid var(--shell-line);
   background: linear-gradient(180deg, rgba(23, 26, 33, 0.9), rgba(16, 18, 23, 0.95));
 }
 
-.app-shell.is-workspace .result-header strong {
+.app-shell.is-workspace.is-dark-workspace .result-header strong {
   color: var(--shell-text);
 }
 
-.app-shell.is-workspace .result-kicker {
+.app-shell.is-workspace.is-dark-workspace .result-kicker {
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .result-open {
+.app-shell.is-workspace.is-dark-workspace .result-open {
   border: 1px solid rgba(var(--shell-glow), 0.26);
   background: rgba(var(--shell-glow), 0.1);
   color: #c7d4ff;
 }
 
-.app-shell.is-workspace .result-open:hover {
+.app-shell.is-workspace.is-dark-workspace .result-open:hover {
   background: rgba(var(--shell-glow), 0.18);
 }
 
-.app-shell.is-workspace .result-footer {
+.app-shell.is-workspace.is-dark-workspace .result-footer {
   border-top: 1px solid var(--shell-line);
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .result-dot {
+.app-shell.is-workspace.is-dark-workspace .result-dot {
   background: var(--shell-accent-3);
   box-shadow: 0 0 6px rgba(94, 234, 212, 0.6);
 }
 
 /* 错误提示 */
-.app-shell.is-workspace .error-bubble {
+.app-shell.is-workspace.is-dark-workspace .error-bubble {
   border: 1px solid rgba(255, 120, 120, 0.24);
   background: rgba(255, 80, 80, 0.08);
   color: #ffb3b3;
 }
 
-.app-shell.is-workspace .restore-warning {
+.app-shell.is-workspace.is-dark-workspace .restore-warning {
   border: 1px solid rgba(255, 180, 80, 0.28);
   background: rgba(255, 170, 60, 0.1);
   color: #ffd08a;
@@ -3967,13 +3967,13 @@ summary:focus-visible {
 }
 
 /* 侧栏设置按钮的激活态 */
-.app-shell.is-workspace .user-settings.active {
+.app-shell.is-workspace.is-dark-workspace .user-settings.active {
   background: rgba(124, 158, 255, 0.14);
   color: #dbe4ff;
 }
 
 /* 自定义下拉:触发器 + 弹层(替代原生 select 的不可定制列表) */
-.app-shell.is-workspace .mode-select {
+.app-shell.is-workspace.is-dark-workspace .mode-select {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -3995,7 +3995,7 @@ summary:focus-visible {
   white-space: nowrap;
 }
 
-.app-shell.is-workspace .mode-trigger {
+.app-shell.is-workspace.is-dark-workspace .mode-trigger {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -4010,18 +4010,18 @@ summary:focus-visible {
   cursor: pointer;
 }
 
-.app-shell.is-workspace .mode-trigger:disabled {
+.app-shell.is-workspace.is-dark-workspace .mode-trigger:disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }
 
-.app-shell.is-workspace .mode-trigger-label {
+.app-shell.is-workspace.is-dark-workspace .mode-trigger-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.app-shell.is-workspace .mode-trigger-chevron {
+.app-shell.is-workspace.is-dark-workspace .mode-trigger-chevron {
   width: 0;
   height: 0;
   flex: 0 0 auto;
@@ -4032,11 +4032,11 @@ summary:focus-visible {
   transition: transform 180ms ease;
 }
 
-.app-shell.is-workspace .mode-select[data-open] .mode-trigger-chevron {
+.app-shell.is-workspace.is-dark-workspace .mode-select[data-open] .mode-trigger-chevron {
   transform: rotate(180deg);
 }
 
-.app-shell.is-workspace .mode-trigger:focus-visible {
+.app-shell.is-workspace.is-dark-workspace .mode-trigger:focus-visible {
   outline: 2px solid rgba(var(--shell-glow), 0.65);
   outline-offset: 3px;
   border-radius: 5px;
@@ -4186,70 +4186,70 @@ summary:focus-visible {
 }
 
 /* 最近画布:深色下的选中态与悬浮态(原浅色规则会把文字刷白) */
-.app-shell.is-workspace .recent-item {
+.app-shell.is-workspace.is-dark-workspace .recent-item {
   color: var(--shell-muted);
 }
 
-.app-shell.is-workspace .recent-item.active {
+.app-shell.is-workspace.is-dark-workspace .recent-item.active {
   background: rgba(255, 255, 255, 0.06);
   color: var(--shell-text);
   box-shadow: inset 0 0 0 1px var(--shell-line);
 }
 
-.app-shell.is-workspace .recent-item.muted {
+.app-shell.is-workspace.is-dark-workspace .recent-item.muted {
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .recent-icon {
+.app-shell.is-workspace.is-dark-workspace .recent-icon {
   color: var(--shell-dim);
 }
 
-.app-shell.is-workspace .recent-meta {
+.app-shell.is-workspace.is-dark-workspace .recent-meta {
   color: var(--shell-dim);
 }
 
 /* 插入元素按钮在深色下的悬停 */
-.app-shell.is-workspace .side-tool span:last-child {
+.app-shell.is-workspace.is-dark-workspace .side-tool span:last-child {
   color: inherit;
 }
 
 /* 对话流容器:必须覆盖 .feed-shell 的浅色渐变,否则深色文字规则会叠在浅底上 */
-.app-shell.is-workspace .feed-shell {
+.app-shell.is-workspace.is-dark-workspace .feed-shell {
   background:
     radial-gradient(680px 460px at 50% -12%, rgba(var(--shell-glow), 0.05), transparent 66%),
     radial-gradient(520px 420px at 90% 10%, rgba(var(--shell-glow-2), 0.04), transparent 68%),
     transparent;
 }
 
-.app-shell.is-workspace .agent-feed .agent-composer {
+.app-shell.is-workspace.is-dark-workspace .agent-feed .agent-composer {
   background: linear-gradient(180deg, rgba(23, 26, 33, 0.96), rgba(16, 18, 23, 0.98));
 }
 
-.app-shell.is-workspace .agent-feed .feed-thread {
+.app-shell.is-workspace.is-dark-workspace .agent-feed .feed-thread {
   scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 
-.app-shell.is-workspace .agent-feed .feed-thread::-webkit-scrollbar-thumb {
+.app-shell.is-workspace.is-dark-workspace .agent-feed .feed-thread::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.16);
 }
 
 /* 消息气泡:深色下的实际承载元素 */
 /* Agent 气泡:浅底卡片改深色玻璃 */
-.app-shell.is-workspace .agent-text {
+.app-shell.is-workspace.is-dark-workspace .agent-text {
   border: 1px solid var(--shell-line);
   background: rgba(255, 255, 255, 0.045);
   color: #d8dbe4;
 }
 
 /* 用户气泡:渐变底 + 深色字,保证对比度 */
-.app-shell.is-workspace .user-bubble {
+.app-shell.is-workspace.is-dark-workspace .user-bubble {
   background: linear-gradient(135deg, var(--shell-accent), var(--shell-accent-2));
   color: #0a0b0f;
   font-weight: 500;
   box-shadow: 0 5px 18px rgba(var(--shell-glow), 0.24);
 }
 
-.app-shell.is-workspace .message-row {
+.app-shell.is-workspace.is-dark-workspace .message-row {
   color: #d8dbe4;
 }
 
@@ -4296,7 +4296,7 @@ summary:focus-visible {
   color: var(--text);
 }
 
-.app-shell.is-workspace .viewport-btn:hover {
+.app-shell.is-workspace.is-dark-workspace .viewport-btn:hover {
   background: rgba(255, 255, 255, 0.08);
   color: #f1f5f9;
 }
@@ -4306,7 +4306,7 @@ summary:focus-visible {
   color: #0f766e;
 }
 
-.app-shell.is-workspace .viewport-btn.active {
+.app-shell.is-workspace.is-dark-workspace .viewport-btn.active {
   background: rgba(124, 158, 255, 0.18);
   color: #dbe4ff;
 }

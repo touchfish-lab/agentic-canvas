@@ -63,6 +63,8 @@ export interface TimelineEvent {
 export interface TimelineSpec {
   readonly template: 'timeline'
   readonly title: string
+  /** 可选背景图;浅色遮罩保证时间线可读 */
+  readonly image?: { readonly url: string; readonly alt?: string }
   readonly subtitle?: string
   readonly badge?: string
   readonly timelineLabel?: string

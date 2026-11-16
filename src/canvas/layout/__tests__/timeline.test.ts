@@ -52,6 +52,28 @@ describe('timeline 布局', () => {
     expect(texts).toContain('总交手')
   })
 
+  it('可选背景图铺满并加浅色遮罩, 时间线仍可读', () => {
+    const withImage: TimelineSpec = {
+      ...spec,
+      image: { url: 'https://cdn.example.com/team.jpg', alt: '队伍合影' },
+    }
+    const layout = layoutTimeline(withImage)
+    expect(validateSceneSpec(withImage).ok).toBe(true)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+    const image = layout.elements.find((element) => element.type === 'image')
+    expect(image).toMatchObject({
+      src: 'https://cdn.example.com/team.jpg',
+      style: { fit: 'cover' },
+    })
+    expect(
+      layout.elements.some(
+        (element) =>
+          element.type === 'shape' &&
+          (element as { style?: { fill?: string } }).style?.fill === 'rgba(248, 250, 252, 0.84)',
+      ),
+    ).toBe(true)
+  })
+
   it('6 个长事件仍保持在左侧卡片内', () => {
     const dense: TimelineSpec = {
       ...spec,

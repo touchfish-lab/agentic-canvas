@@ -292,3 +292,10 @@ openspec validate canvas-connections
 - `delete_elements` 拒绝直接删除带 `sceneId` 的场景子元素，避免只剩一个 scene 句柄。
 - 启动恢复时发现 scene 子元素为 0，会按持久化 spec 自动重建；原 scene id / artDirection 保留。
 - `reflow_scene` 未显式传 artDirection 时继承原场景配色，不因重新推断把浅色改深。
+
+
+## 工作区主题
+
+- 默认浅色;深色 V2 外壳需要 `workspace-theme=dark` 或设置里的「深色工作台」开关。
+- 深色规则全部挂在 `.app-shell.is-workspace.is-dark-workspace`，不会污染浅色画布。
+- `timeline` 支持可选 `image` 背景图，铺满后加浅色遮罩；无图时保持原浅色卡片版。

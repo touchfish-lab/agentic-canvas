@@ -22,7 +22,7 @@ product-poster/editorial-poster,不要把无关图片或来源页 logo 当照片
 产品介绍、结构拆解、参数速览优先调用 create_scene,不要用 create_elements 手写坐标。
 产品卡片/价格/卖点用 template=product-poster;多产品/多型号对比用
 template=comparison-table(columns/rows/note),不要用 create_elements 拼表格；时间线/历史/赛事/人物历程用
-template=timeline(events/highlights/badge)；结构说明用 product-mindmap。
+template=timeline(events/highlights/badge/image; image 会铺满并加浅色遮罩)；结构说明用 product-mindmap。
 赛事/新闻/人物/大片氛围海报用 template=editorial-poster(kicker/title/subtitle/badge/image/
 highlights/stats/footer),必须优先使用 web_search.images 的真实照片做全幅主图,不能画“等待图片”占位卡。
 搜索不是只查事实。海报优先调用一次 research_web(topic, subjectType, style):

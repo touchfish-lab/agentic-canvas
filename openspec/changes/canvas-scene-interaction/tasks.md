@@ -55,3 +55,6 @@
 - [x] 8.1 `docs/AGENT-ARCHITECTURE.md`
 - [x] 8.2 lint / typecheck / test / format / build
 - [x] 8.3 openspec validate
+
+- [x] 7.9 浅色工作区默认 / 深色主题可选
+- [x] 7.10 timeline 可选背景图 + 浅色遮罩
