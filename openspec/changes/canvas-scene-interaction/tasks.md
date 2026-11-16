@@ -49,12 +49,11 @@
 - [x] 7.6 文案自动推断 sports/cinematic/tech/music/documentary
 - [x] 7.7 场景子元素删除保护 / 空场景启动自愈
 - [x] 7.8 reflow 继承原 artDirection
+- [x] 7.9 浅色工作区默认 / 深色主题可选
+- [x] 7.10 timeline 可选背景图 + 浅色遮罩
 
 ## 8. 文档/验证
 
 - [x] 8.1 `docs/AGENT-ARCHITECTURE.md`
 - [x] 8.2 lint / typecheck / test / format / build
 - [x] 8.3 openspec validate
-
-- [x] 7.9 浅色工作区默认 / 深色主题可选
-- [x] 7.10 timeline 可选背景图 + 浅色遮罩
