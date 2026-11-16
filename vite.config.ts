@@ -9,6 +9,7 @@ import { handleImageProxy } from './src/server/image-proxy'
 import { handleImageGeneration, type ImageGenerationConfig } from './src/server/image-generation'
 import { openGeneratedAsset } from './src/server/generated-assets'
 import { handleEnvironmentImage } from './src/server/environment-image'
+import { handleVision, type VisionOptions } from './src/server/vision'
 
 // 路径别名与 tsconfig.json 的 paths 保持一致
 const aliases = {
@@ -70,6 +71,26 @@ function webSearchOptions(env: Readonly<Record<string, string>>): WebSearchOptio
   }
 }
 
+function visionOptions(env: Readonly<Record<string, string>>): VisionOptions {
+  return {
+    ...(env.VISION_API_KEY === undefined || env.VISION_API_KEY === ''
+      ? env.OPENAI_API_KEY === undefined || env.OPENAI_API_KEY === ''
+        ? {}
+        : { apiKey: env.OPENAI_API_KEY }
+      : { apiKey: env.VISION_API_KEY }),
+    ...(env.VISION_BASE_URL === undefined || env.VISION_BASE_URL === ''
+      ? env.OPENAI_BASE_URL === undefined || env.OPENAI_BASE_URL === ''
+        ? {}
+        : { baseURL: env.OPENAI_BASE_URL }
+      : { baseURL: env.VISION_BASE_URL }),
+    ...(env.VISION_MODEL !== undefined && env.VISION_MODEL !== ''
+      ? { model: env.VISION_MODEL }
+      : env.VITE_AGENT_MODEL !== undefined && env.VITE_AGENT_MODEL !== ''
+        ? { model: env.VITE_AGENT_MODEL }
+        : {}),
+  }
+}
+
 function imageGenerationOptions(env: Readonly<Record<string, string>>): ImageGenerationConfig {
   return {
     ...(env.COMFYUI_BASE_URL === undefined || env.COMFYUI_BASE_URL === ''
@@ -91,12 +112,14 @@ async function providerProxyMiddleware(
   const isImageProxy = stripped === '/image' || stripped.startsWith('/image?')
   const isImageGeneration = stripped === '/image-gen'
   const isEnvironmentImage = stripped === '/environment-image'
+  const isVision = stripped === '/vision'
   const isGeneratedAsset = stripped.startsWith('/generated/')
   if (
     !isWebSearch &&
     !isImageProxy &&
     !isImageGeneration &&
     !isEnvironmentImage &&
+    !isVision &&
     !isGeneratedAsset &&
     !stripped.startsWith('/openai/') &&
     !stripped.startsWith('/anthropic/')
@@ -120,6 +143,20 @@ async function providerProxyMiddleware(
       response.setHeader('content-type', asset.contentType)
       response.setHeader('cache-control', 'public, max-age=3600')
       asset.stream.pipe(response)
+      return
+    }
+    if (isVision) {
+      const vision = await handleVision(
+        new Request(url, {
+          method: request.method ?? 'POST',
+          headers: toHeaders(request),
+          body: body === undefined ? undefined : new Blob([body]),
+        }),
+        visionOptions(env),
+      )
+      response.statusCode = vision.status
+      vision.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await vision.arrayBuffer()))
       return
     }
     if (isEnvironmentImage) {

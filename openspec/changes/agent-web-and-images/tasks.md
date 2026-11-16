@@ -29,3 +29,6 @@
 - [x] 未配置 provider 的明确降级
 
 - [x] environment_image: Wikimedia 场馆/城市图 + 许可/署名
+
+- [x] 可插拔 VisionProvider 链: remote-vlm → local-heuristic
+- [x] /api/vision OpenAI-compatible VLM adapter + provider/attempts

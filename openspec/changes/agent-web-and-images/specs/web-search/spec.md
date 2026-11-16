@@ -54,3 +54,12 @@
 #### Scenario: 新加坡室内体育馆
 - **WHEN** query=Singapore Indoor Stadium
 - **THEN** 返回 1600px 实景图、descriptionurl、license 与 author
+
+
+### Requirement: 可插拔视觉 provider
+
+`analyze_reference` 必须（MUST）通过 provider 链执行，至少支持 remote-vlm 与 local-heuristic；远程失败必须（MUST）降级并在结果中暴露 provider/attempts，不得把像素 heuristic 冒充 VLM。
+
+#### Scenario: 未配置 VLM
+- **WHEN** VISION_MODEL 未配置
+- **THEN** remote-vlm 失败，local-heuristic 返回 artDirection，attempts 记录 remote 错误

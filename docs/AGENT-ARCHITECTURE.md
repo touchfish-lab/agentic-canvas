@@ -299,3 +299,13 @@ openspec validate canvas-connections
 - 默认浅色;深色 V2 外壳需要 `workspace-theme=dark` 或设置里的「深色工作台」开关。
 - 深色规则全部挂在 `.app-shell.is-workspace.is-dark-workspace`，不会污染浅色画布。
 - `timeline` 支持可选 `image` 背景图，铺满后加浅色遮罩；无图时保持原浅色卡片版。
+
+
+## 视觉 provider 插件
+
+- `analyze_reference` 不再绑死本地 heuristic，而是 `VisionProvider` 链。
+- 默认顺序：`remote-vlm`（OpenAI-compatible chat + image_url）→ `local-heuristic`（Canvas 像素统计）。
+- 远程配置：`VISION_API_KEY` / `VISION_BASE_URL` / `VISION_MODEL`；未配置时 remote 返回 503，自动降级。
+- 结果显式返回 `provider` 与 `attempts`，禁止把 heuristic 冒充 VLM。
+- 接本地 Qwen2.5-VL / InternVL 只需新增一个 provider adapter。
+- `/api/vision` 当前挂 Vite dev/preview；生产 server 中间件待补。
