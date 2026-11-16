@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AgentHarness } from '../harness'
 import { AgentSession } from '../session/session'
 import { CanvasAgentLock, getTabOwner } from '../session/canvasLock'
+import { describeAgentImages } from '../../canvas/visual/attachments'
 import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
@@ -49,7 +50,11 @@ export interface UseAgentHarnessResult {
   readonly locked: boolean
 }
 
-export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAgentHarnessResult {
+export function useAgentHarness(
+  deps: AgentPanelDeps,
+  canvasId?: string,
+  imageMode: 'native' | 'local' = 'native',
+): UseAgentHarnessResult {
   // owner 存在 sessionStorage:StrictMode 两次初始化/刷新后仍是同一标签页身份,
   // 因此同步 tryAcquire 不会把自己锁死。
   const [lockState] = useState(() => {
@@ -94,6 +99,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
   const busyRef = useRef(false)
   const streamIdRef = useRef<string | null>(null)
   const harnessRef = useRef<AgentHarness | null>(null)
+  const preparingRef = useRef(false)
   const cleanupTimerRef = useRef<number | null>(null)
 
   if (harnessRef.current === null) {
@@ -347,10 +353,23 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
       setLocked(false)
       const text = raw.trim()
       if (text === '' && images.length === 0) return
-      setNotice(null)
-      await consume(harness.send(text, { images }))
+      if (preparingRef.current) return
+      preparingRef.current = true
+      try {
+        let outboundText = text
+        if (imageMode === 'local' && images.length > 0) {
+          // 文本模型读图:本地转成 image_context;图片仍保留给 UI/session,
+          // provider adapter 根据 imageSupport=false 不发送 image block。
+          const context = await describeAgentImages(images)
+          outboundText = [text, context].filter((part) => part !== '').join('\n\n')
+        }
+        setNotice(null)
+        await consume(harness.send(outboundText, { images }))
+      } finally {
+        preparingRef.current = false
+      }
     },
-    [consume, lock],
+    [consume, imageMode, lock],
   )
 
   const retry = useCallback(async (): Promise<void> => {

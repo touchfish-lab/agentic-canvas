@@ -17,6 +17,8 @@ export interface OpenAICompatibleOptions {
   readonly headers?: Readonly<Record<string, string>>
   readonly fetchImpl?: ProviderTransport
   readonly maxTokens?: number
+  /** false:文本模型不发送 image_url content block */
+  readonly imageSupport?: boolean
 }
 
 interface OpenAIAccumulator {
@@ -25,10 +27,14 @@ interface OpenAIAccumulator {
   arguments: string
 }
 
-function toOpenAIMessages(messages: readonly ProviderMessage[], system?: string) {
+function toOpenAIMessages(
+  messages: readonly ProviderMessage[],
+  system?: string,
+  imageSupport = true,
+) {
   const converted = messages.map((message) => {
     if (message.role === 'user') {
-      if (message.images === undefined || message.images.length === 0) {
+      if (message.images === undefined || message.images.length === 0 || !imageSupport) {
         return { role: 'user', content: message.content }
       }
       return {
@@ -88,12 +94,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   private readonly headers: Readonly<Record<string, string>>
   private readonly fetchImpl: ProviderTransport
   private readonly maxTokens?: number
+  private readonly imageSupport: boolean
 
   constructor(options: OpenAICompatibleOptions = {}) {
     this.baseURL = (options.baseURL ?? 'https://api.openai.com/v1').replace(/\/$/, '')
     this.headers = options.headers ?? {}
     this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init))
     this.maxTokens = options.maxTokens
+    this.imageSupport = options.imageSupport ?? true
   }
 
   async *stream(request: ProviderStreamRequest): AsyncIterable<ProviderStreamEvent> {
@@ -107,7 +115,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       body: JSON.stringify({
         model: request.model,
         stream: true,
-        messages: toOpenAIMessages(request.messages, request.system),
+        messages: toOpenAIMessages(request.messages, request.system, this.imageSupport),
         ...(request.tools.length === 0 ? {} : { tools: toOpenAITools(request.tools) }),
         ...(this.maxTokens === undefined ? {} : { max_tokens: this.maxTokens }),
       }),

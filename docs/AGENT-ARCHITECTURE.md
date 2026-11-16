@@ -309,3 +309,11 @@ openspec validate canvas-connections
 - 结果显式返回 `provider` 与 `attempts`，禁止把 heuristic 冒充 VLM。
 - 接本地 Qwen2.5-VL / InternVL 只需新增一个 provider adapter。
 - `/api/vision` 当前挂 Vite dev/preview；生产 server 中间件待补。
+
+
+## 本地附件读图(文本模型)
+
+- `VITE_AGENT_IMAGE_MODE=local` 时，附件先在浏览器本地读取尺寸/亮度/主色/构图建议，生成 `[local_image_context]`。
+- 图片仍保留在用户消息/session 中；OpenAI/Anthropic adapter 通过 `imageSupport=false` 不发送 image block。
+- 不是 VLM：不识别人物/品牌/文字语义；读取超时 300ms 后降级为可读错误，不阻塞发送。
+- `native` 模式保持原有 image content block 行为。

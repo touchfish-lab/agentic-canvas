@@ -82,6 +82,8 @@ export interface AgentPanelProps {
   readonly onExternalPromptConsumed?: () => void
   /** per-canvas 对话命名空间;缺省为 M1 的 default 键 */
   readonly canvasId?: string
+  /** native:发送 image block;local:本地转成 image_context 文本,不发送图片 */
+  readonly imageMode?: 'native' | 'local'
   /** Mock / OpenAI / Anthropic 等运行模式标签 */
   readonly modeLabel?: string
   /** 可切换的运行模式;只有一项时不渲染选择器(避免 Mock-only 环境出现空交互) */
@@ -100,6 +102,7 @@ export function AgentPanel({
   externalPrompt,
   onExternalPromptConsumed,
   canvasId = DEFAULT_CANVAS_ID,
+  imageMode = 'native',
   modeLabel = 'Mock 模式',
   modeOptions,
   activeMode,
@@ -118,7 +121,7 @@ export function AgentPanel({
     notice,
     diagnostics,
     locked,
-  } = useAgentHarness(deps, canvasId)
+  } = useAgentHarness(deps, canvasId, imageMode)
   const [input, setInput] = useState('')
   const [images, setImages] = useState<readonly AgentImage[]>([])
   const [imageError, setImageError] = useState<string | null>(null)

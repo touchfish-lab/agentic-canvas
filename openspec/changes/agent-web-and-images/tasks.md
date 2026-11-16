@@ -32,3 +32,6 @@
 
 - [x] 可插拔 VisionProvider 链: remote-vlm → local-heuristic
 - [x] /api/vision OpenAI-compatible VLM adapter + provider/attempts
+
+- [x] VITE_AGENT_IMAGE_MODE=local 本地附件图片桥
+- [x] provider imageSupport=false 时保留 UI 图片但不发送 image block

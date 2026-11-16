@@ -153,7 +153,10 @@ function configuredRuntime(): {
   if (providerId === 'openai-compatible') {
     const baseURL = configuredBaseURL ?? '/api/openai'
     return {
-      runtimeProvider: createOpenAICompatibleProvider({ baseURL }),
+      runtimeProvider: createOpenAICompatibleProvider({
+        baseURL,
+        imageSupport: import.meta.env.VITE_AGENT_IMAGE_MODE !== 'local',
+      }),
       runtimeLabel: 'OpenAI',
       ...(model === undefined ? {} : { model }),
       baseURL,
@@ -164,7 +167,10 @@ function configuredRuntime(): {
   if (providerId === 'anthropic') {
     const baseURL = configuredBaseURL ?? '/api/anthropic'
     return {
-      runtimeProvider: createAnthropicProvider({ baseURL }),
+      runtimeProvider: createAnthropicProvider({
+        baseURL,
+        imageSupport: import.meta.env.VITE_AGENT_IMAGE_MODE !== 'local',
+      }),
       runtimeLabel: 'Anthropic',
       ...(model === undefined ? {} : { model }),
       baseURL,
@@ -340,6 +346,7 @@ export function App() {
   /** 环境光效开关:关闭后 useAmbientPalette 不再漂移;偏好持久化到 localStorage */
   const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
   const [workspaceTheme, setWorkspaceTheme] = useState(loadWorkspaceTheme)
+  const imageMode = import.meta.env.VITE_AGENT_IMAGE_MODE === 'local' ? 'local' : 'native'
 
   // 归因着色与图例筛选状态 (A3 / P1)
   const [attributionEnabled, setAttributionEnabled] = useState(loadAttributionEnabled)
@@ -1276,6 +1283,7 @@ export function App() {
               <AgentPanel
                 key={`${conversationKey}-${agentMode}`}
                 canvasId={activeSession?.id}
+                imageMode={imageMode}
                 deps={panelDeps}
                 initialPrompt={initialPrompt}
                 initialImages={initialImages}
