@@ -146,7 +146,7 @@ interface ConnectorElement extends BaseElement {
 1. `'auto'` = 方案 b 的边界交点:`src/shared/geometry.ts:165-191` 的 `computeAnchorPoint` 以两端中心连线与元素几何边界(矩形 / 圆形 / 菱形,`boundaryShapeOfShapeKind` 见 `:90`)求交;`computeConnectorEndpoints`(`:206-218`)两端都按同一条中心连线计算,默认锚点即 `'auto'`
 2. `'center'` = 元素包围盒中心(`src/shared/geometry.ts:174-175`),线会穿过元素体;与 `'auto'`(端点贴边界)的区别写在 `:155-161` 的类型注释里
 
-待 C 在 issue #67 回一句确认后勾选 6.1。
+**C 侧确认(2026-11-16,issue #67)**:确认 `AnchorPosition` 保留 `'auto'`,语义为「两端中心连线与元素几何边界(矩形 / 圆形 / 菱形)求交,端点贴边不穿入图形」,默认锚点即 `'auto'`;`'center'` 为包围盒中心(线穿过元素体),区别以 `src/shared/geometry.ts:155-161` 的注释为准。与上述回写及实现一致。议题 1(B)、议题 2(A)、议题 3(C)三侧确认齐备,6.1 已按三人共同勾选。
 
 ### 议题 4 · 流程杂项
 
