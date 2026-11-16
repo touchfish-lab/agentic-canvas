@@ -107,7 +107,12 @@ B 列此前为空。成员 B(`mengh04`)按与 A 列相同的口径补签:逐项�
 - D6 已定义两者接口等价,后续真要切不影响其他线
 - 反对条件:若 A 在实现中发现单键超限或性能问题,再评估 IndexedDB(会上给 A 一票否决权)
 
-**回写(2026-11-15,issue #67)**:B 侧按代码现状确认 D6 主方案 **localStorage**,IndexedDB 保留备选。依据:`src/shared/persistence.ts:147-161` 的 `LocalStorageNamespaceAdapter` 是唯一落地的命名空间存储实现(无 `localStorage` 时降级为内存后端),store 快照与执行记录都经它读写,仓库内没有 IndexedDB 实现。待 A 在 issue #67 回一句确认后,与议题 1、3 一并勾选 `tasks.md` 6.1。
+**回写(2026-11-15,issue #67)**:D6 主方案定案 **localStorage**,IndexedDB 保留为后续备选。
+
+- **B 侧依据**:`src/shared/persistence.ts:147-161` 的 `LocalStorageNamespaceAdapter` 是唯一落地的命名空间存储实现(无 `localStorage` 时降级为内存后端),store 快照与执行记录都经它读写,仓库内没有 IndexedDB 实现。
+- **A 侧确认(2026-11-15,issue #67)**:确认采用 localStorage 作为 D6 主存储方案。当前画布文档(`ac::canvas::agentic_canvas_doc`)与多画布会话(`ac::canvas::sessions::v1`)均已在该适配器上稳定落地,并带有损坏兜底与单层文本存储的测试覆盖(PR #23、#34)。IndexedDB 保留为后续备选,**若后续单键接近 5MB 上限或出现同步写性能问题,再评估切换**——这是议题 2 给 A 的一票否决权的保留项。
+
+议题 2 至此定案。
 
 ### 议题 3 · connector 端点重算的锚点模式(design Open Questions)
 
@@ -170,6 +175,6 @@ interface ConnectorElement extends BaseElement {
 - [ ] 三人:M1 change proposal(6.3)
 - [x] owner:分支保护(1.5)——决定不配置,组织套餐、仓库可见性与归属维持现状,记录见 [issue #15](https://github.com/touchfish-lab/agentic-canvas/issues/15)
 - [x] 议题 1 定案回写 design.md 与 TEAM_PLAN(2026-11-15,issue #67):承认代码现状,口径为 `VITE_AGENT_PROVIDER` + 服务端 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`,不使用 `MODEL_DEBUG_*` / `MODEL_DEMO_*`
-- [ ] 议题 2 回写已就绪(2026-11-15),待 A(@SummerOneTwo)一句确认
+- [x] 议题 2 定案回写(2026-11-15,issue #67):A 侧确认采用 **localStorage**(`src/shared/persistence.ts` 的 `LocalStorageNamespaceAdapter`),IndexedDB 保留为后续备选
 - [ ] 议题 3 回写已就绪(2026-11-15),待 C(@szzhangkkk)一句确认
 - [ ] 议题 1~3 齐备后,三人在 `openspec/changes/m0-foundation/tasks.md` 勾选 6.1
