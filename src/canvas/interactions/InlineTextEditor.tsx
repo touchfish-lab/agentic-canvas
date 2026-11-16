@@ -21,7 +21,9 @@ export interface InlineTextEditorProps {
   readonly fontSize?: number
   readonly fontWeight?: string | number
   readonly color?: string
-  /** 提交非空文本 */
+  /** 是否允许提交空字符串(用于清空图形或连线已有标签;新建文本时默认不允许) */
+  readonly allowEmpty?: boolean
+  /** 提交文本 */
   readonly onCommit: (text: string) => void
   /** 取消编辑 */
   readonly onCancel: () => void
@@ -36,6 +38,7 @@ export function InlineTextEditor({
   fontSize = 14,
   fontWeight,
   color = '#1e293b',
+  allowEmpty = false,
   onCommit,
   onCancel,
 }: InlineTextEditorProps) {
@@ -51,8 +54,12 @@ export function InlineTextEditor({
       return
     }
     finished.current = true
-    const trimmed = commitText?.trim()
-    if (trimmed) {
+    if (commitText === null) {
+      onCancel()
+      return
+    }
+    const trimmed = commitText.trim()
+    if (trimmed || allowEmpty) {
       onCommit(trimmed)
     } else {
       onCancel()

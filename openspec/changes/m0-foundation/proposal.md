@@ -20,6 +20,7 @@
 - `project-scaffold`:仓库脚手架、代码规范与 CI 门禁。覆盖目录结构约定、lint/test 规则、PR 必须通过 CI 才能合并的流程要求。
 - `canvas-data-model`:画布数据模型与序列化。覆盖三类元素(文本、图形、连线)的字段结构、connector 的元素 ID 引用表示、`CanvasDocument` 与 `schemaVersion` 的序列化格式。
 - `canvas-store`:画布 store 与归因事务流。覆盖事务写入 API(batch 形态、`origin`/`actorId`/`episode` 必填)、唯一写入路径约束、结构不变量检查、撤销语义(逆向 patch、按 episode 分组、撤销即广播事务)、元素级 last-write-wins 冲突策略、快照读取与事件订阅、highlight/focus 瞬态状态、分键持久化与命名空间存储服务。
+  - 归档说明:该 capability 的 8 条 requirement 正文已随 PR #32(`a8a3f1a`)与 PR #35(`14819db`)并入 `openspec/specs/canvas-store/spec.md`(主规格库那一版是逐条核对后的超集,例如「事务是唯一写入路径」多一条「用户写入被归因」Scenario)。因此本 change 不保留 `specs/canvas-store/spec.md` 增量,否则归档时 ADDED 会撞同名 requirement 而被拒绝。见 issue #65。
 - `tool-calling-protocol`:工具调用协议与执行。覆盖 provider 无关的工具描述 schema(名称、入参 JSON Schema、结果与错误结构)、Tool Registry 注册与 dry-run、执行层真实 ID 分配与临时引用映射、入参校验规则(非法坐标、空文本、重复 ID、悬挂引用)、diff 与操作日志从归因事务流产出。
 - `agent-runtime`:Agent Runtime 接口。覆盖统一 Runtime 接口(发起对话、接收事件流)、Mock Agent 与真实供应商实现的可替换性、provider 原生 function calling 的使用约束、纯文本回复流式与工具调用回合非流式的行为约定。
 

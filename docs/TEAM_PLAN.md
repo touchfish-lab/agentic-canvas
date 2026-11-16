@@ -48,7 +48,7 @@ flowchart LR
 |---|---|---|---|
 | A | 画布引擎与协同通道 | `SummerOneTwo` | 已确认:仓库 admin,A 线交付均出自该账号(#4、#18、#19、#23、#43、#49、#51、#53、#54) |
 | B | Agent Runtime 与检索 | `mengh04` | 已确认:`openspec/changes/archive/2026-11-06-m1-corrupt-data-warning/tasks.md:31` 记有「B 侧(mengh04)」;B 线交付 #10、#47 |
-| C | 工具协议、安全机制与规则引擎 | `szzhangkkk` | **推定,待确认**:组织 `touchfish-lab` 只有上述三个账号(`gh api orgs/touchfish-lab/members`),前两行已定,故按排除法推定;仍需本人在 issue #59 回一句确认 |
+| C | 工具协议、安全机制与规则引擎 | `szzhangkkk` | 已确认:本人在 PR #55(2026-11-10 03:16Z)与 PR #61(同日 03:16Z)两次公开自述「作为 C」,并给出 shared 改动的 C 侧同意(原文见下)|
 
 #### 为什么仓库元数据反推不出这个对应
 
@@ -61,6 +61,17 @@ flowchart LR
 | issue 指派 | #26(C 线)指派 `mengh04`,#27 / #28(B 线)指派 `szzhangkkk` | 指派记录的是「当时谁在做」,不是账号归属 |
 
 三层元数据都只能作为线索,不能作为账号归属的证据;需要确认时直接在 issue 里点名对应账号。
+
+#### 对应关系的确认来源(issue #59)
+
+上表初始版本对 C 行标注「推定,待确认」——按排除法推出,但没有本人表态。2026-11-10 已由 C 本人两次公开确认:
+
+- **PR #55 评论(2026-11-10T03:16:47Z,`szzhangkkk`)**:「作为 C,我明确同意本 PR 的 shared 改动:`element.ts`、`geometry.ts`、`id.ts`、`tool-protocol.ts`、`agent-runtime.ts`」;
+- **PR #61 评论(2026-11-10T03:16:38Z,`szzhangkkk`)**:「A 侧关于 shared 的确认:我这边作为 **C** 同意 …… 并在 #55 留了同意」。
+
+两条都在 GitHub 上留痕、可直接查证,故 C 行改为「已确认」。
+
+**这两条确认覆盖什么、不覆盖什么**:它们覆盖的是「C 线 = `szzhangkkk`」这个身份,以及 `src/shared/` 那批加性改动的 C 侧同意;它们**不**等同于 `m2-agent-harness` 6.4(`reverts?` 归属与并发语义)与 7.6(`keepTransactions` 去留)这两条 `(A/C)` 验收项的签字——那两条要的是对具体语义的意见,仍在 issue #59 里等 C 回一句。
 
 #### 三条使用约定
 
@@ -159,7 +170,7 @@ flowchart LR
 M0 同时定案的事项:
 
 - 技术选型:React + Vite + TypeScript + Zustand + 原生 SVG 渲染 + localStorage;模型 SDK 用 OpenAI 兼容接口或 Anthropic SDK。
-- 供应商与 key:定模型供应商、调试/演示两档模型;指定 B 为 key 管理人,key 用环境变量持有,绝不进仓库。
+- 供应商与 key:模型访问经 server 中转(D7),provider 由 `VITE_AGENT_PROVIDER`(`mock` / `openai-compatible` / `anthropic`)切换,key 放 server 端 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`(可用 `*_BASE_URL` 指向兼容网关);调试与演示同组变量换值,不引入 `MODEL_DEBUG_*` / `MODEL_DEMO_*` 两套前缀(2026-11-15 定案,见 issue #67)。指定 B 为 key 管理人,key 只写本机 `.env`,绝不进仓库。
 - 三份接口约定文件:A 主笔画布数据模型与 store API;C 主笔工具协议 schema;B 主笔 Runtime 接口。
 - M0 流程(适配在职时间):技术负责人 C 先出草案 → 三人异步评论 → 一次 2 小时收敛会定稿,接口文件带修订流程演进。
 

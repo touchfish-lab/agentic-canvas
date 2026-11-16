@@ -967,4 +967,48 @@ describe('审查整改 5.2: 元素级字段完整性不变量', () => {
     store.reset(doc)
     expect(store.getSnapshot().transactions).toEqual([])
   })
+
+  it('update 操作拒绝未知字段或跨元素类型字段注入, 并保持事务原子回滚 (审查项 5.4)', () => {
+    const store = createCanvasStore()
+    store.applyTransaction(baseTx(validText))
+    const beforeDoc = store.getDocument()
+
+    // 1. 注入完全未知字段
+    expect(() =>
+      store.applyTransaction({
+        id: 'tx-unknown-patch',
+        origin: 'user',
+        actorId: 'user-1',
+        episode: 'ep-unknown',
+        hlc: createHlc(),
+        operations: [
+          {
+            kind: 'update',
+            elementId: 'text-1',
+            patch: { injectedKey: 'evil' },
+          },
+        ],
+      }),
+    ).toThrow(StoreOperationError)
+
+    // 2. 向 text 元素注入 connector 专属字段 fromId
+    expect(() =>
+      store.applyTransaction({
+        id: 'tx-cross-type-patch',
+        origin: 'user',
+        actorId: 'user-1',
+        episode: 'ep-cross',
+        hlc: createHlc(),
+        operations: [
+          {
+            kind: 'update',
+            elementId: 'text-1',
+            patch: { fromId: 'other' },
+          },
+        ],
+      }),
+    ).toThrow(StoreOperationError)
+
+    expect(store.getDocument()).toBe(beforeDoc)
+  })
 })

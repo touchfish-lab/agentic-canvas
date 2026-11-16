@@ -23,6 +23,7 @@ M0 的接口契约(工具协议、数据模型、事务流、store 骨架)已基
 
 - `tool-calling-protocol`:新增(ADDED)requirements——内置工具 `create_elements` 的行为契约(tempId 映射、批量创建、校验拒绝规则)与首工具端到端链路要求。
 - `canvas-store`:新增(ADDED)requirement——画布刷新恢复(保存、刷新后恢复、损坏数据以空画布兜底并提示),M1 范围为画布文档单键,执行记录键仅预留命名空间。
+  - 归档说明:该 requirement 正文已随 PR #32(`a8a3f1a`)并入 `openspec/specs/canvas-store/spec.md`(去掉了「选型以收敛会议题 2 定案为准」这类临时括号,内容等价)。因此本 change 不保留 `specs/canvas-store/spec.md` 增量,否则归档时 ADDED 会撞同名 requirement 而被拒绝。见 issue #65。
 
 ## Impact
 

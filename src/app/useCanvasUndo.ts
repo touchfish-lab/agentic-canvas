@@ -102,7 +102,11 @@ function mergeFrame(previous: UndoFrame, next: UndoFrame): UndoFrame {
   }
 }
 
-export function useCanvasUndo(store: CanvasStore, canvasId?: string): CanvasUndoControls {
+export function useCanvasUndo(
+  store: CanvasStore,
+  canvasId?: string,
+  actorId: string = LOCAL_USER_ACTOR_ID,
+): CanvasUndoControls {
   const undoStack = useRef<UndoFrame[]>([])
   const redoStack = useRef<UndoFrame[]>([])
   const lastDocument = useRef(store.getDocument())
@@ -162,7 +166,7 @@ export function useCanvasUndo(store: CanvasStore, canvasId?: string): CanvasUndo
       const transaction: AttributedTransaction = {
         id: createId(mode),
         origin: 'user',
-        actorId: LOCAL_USER_ACTOR_ID,
+        actorId,
         episode: `${mode}:${frame.episode}`,
         hlc: localUserHlcClock.next(),
         operations,
@@ -180,7 +184,7 @@ export function useCanvasUndo(store: CanvasStore, canvasId?: string): CanvasUndo
       lastDocument.current = store.getDocument()
       if (mode === 'undo') frame.undoTransactionId = transaction.id
     },
-    [store],
+    [actorId, store],
   )
 
   const undo = useCallback(() => {

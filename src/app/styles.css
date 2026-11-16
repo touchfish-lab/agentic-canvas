@@ -519,7 +519,7 @@ summary:focus-visible {
 }
 
 .count-pill,
-.mode-pill {
+.mode-pill-wrap {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -533,10 +533,50 @@ summary:focus-visible {
   white-space: nowrap;
 }
 
-.mode-pill {
+.mode-pill-wrap {
   color: var(--accent);
   border-color: #cfe3dc;
   background: var(--accent-soft);
+}
+
+/* 可交互的模式胶囊(issue #56):<select> 去掉原生外观,保持与只读胶囊同一视觉 */
+.mode-pill {
+  appearance: none;
+  padding: 0 14px 0 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right 5px center,
+    right 1px center;
+  background-size:
+    4px 4px,
+    4px 4px;
+  background-repeat: no-repeat;
+}
+
+.mode-pill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mode-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.mode-pill[data-mode-static] {
+  padding: 0;
+  background-image: none;
+  cursor: default;
 }
 
 .icon-group {
@@ -1955,9 +1995,14 @@ summary:focus-visible {
 }
 
 .landing-model {
-  color: #94a3b8;
+  color: #64748b;
   font-size: 9px;
   white-space: nowrap;
+  line-height: 1.2;
+}
+
+.landing-model[data-mode-static] {
+  cursor: default;
 }
 
 .landing-send {
@@ -2920,6 +2965,1693 @@ summary:focus-visible {
 .clear-all-btn:hover {
   background: #fff0ee;
   border-color: #e7bcb8;
+}
+
+/* ==========================================================================
+   V2 · 深色艺术家工作台(issue #57)
+   --------------------------------------------------------------------------
+   设计取向:这不是代码编辑器,是创作工具。深色外壳把注意力让给画布,
+   外壳本身用渐变、微光、玻璃质感承担"华丽";画布内保持浅色纸张,保证作品可读。
+   全部规则挂在 .app-shell.is-workspace 下,落地页(浅色极光)不受影响。
+   ========================================================================== */
+
+.app-shell.is-workspace {
+  --shell-bg: #0a0b0f;
+  --shell-panel: #121419;
+  --shell-panel-2: #171a21;
+  --shell-elevated: #1c2029;
+  --shell-line: rgba(255, 255, 255, 0.07);
+  --shell-line-strong: rgba(255, 255, 255, 0.13);
+  --shell-text: #eceef2;
+  --shell-muted: #8b93a3;
+  --shell-dim: #5a6172;
+  --shell-accent: #7c9eff;
+  --shell-accent-2: #c9a2ff;
+  --shell-accent-3: #5eead4;
+  --shell-glow: 124, 158, 255;
+  --shell-glow-2: 201, 162, 255;
+
+  background: var(--shell-bg);
+}
+
+/* 工作区底噪:极弱的双色径向光晕,给纯黑底一点空气感 */
+.app-shell.is-workspace::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(760px 520px at 14% -6%, rgba(var(--shell-glow), 0.09), transparent 60%),
+    radial-gradient(620px 460px at 96% 4%, rgba(var(--shell-glow-2), 0.07), transparent 62%);
+  z-index: 0;
+}
+
+/* --------------------------------------------------------------------------
+   侧边栏:深色玻璃 + 细分割线
+   -------------------------------------------------------------------------- */
+
+.app-shell.is-workspace .sidebar {
+  position: relative;
+  border-right: 1px solid var(--shell-line);
+  background: linear-gradient(180deg, rgba(23, 26, 33, 0.92), rgba(12, 14, 18, 0.96));
+  backdrop-filter: blur(40px) saturate(150%);
+  -webkit-backdrop-filter: blur(40px) saturate(150%);
+  box-shadow: none;
+  z-index: 2;
+}
+
+.app-shell.is-workspace .brand-mark {
+  background: linear-gradient(140deg, #7c9eff 0%, #c9a2ff 55%, #5eead4 100%);
+  color: #0a0b0f;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 6px 20px rgba(var(--shell-glow), 0.28);
+}
+
+.app-shell.is-workspace .brand-text strong {
+  color: var(--shell-text);
+  letter-spacing: -0.01em;
+}
+
+.app-shell.is-workspace .brand-text span {
+  color: var(--shell-dim);
+}
+
+/* 新建画布:主行动按钮,用渐变描边强调 */
+.app-shell.is-workspace .new-canvas-btn {
+  border: 1px solid rgba(var(--shell-glow), 0.28);
+  background: linear-gradient(
+    135deg,
+    rgba(var(--shell-glow), 0.16),
+    rgba(var(--shell-glow-2), 0.1)
+  );
+  color: #dbe4ff;
+  transition:
+    background 180ms ease,
+    border-color 180ms ease,
+    transform 180ms ease;
+}
+
+.app-shell.is-workspace .new-canvas-btn:hover {
+  border-color: rgba(var(--shell-glow), 0.5);
+  background: linear-gradient(
+    135deg,
+    rgba(var(--shell-glow), 0.26),
+    rgba(var(--shell-glow-2), 0.16)
+  );
+}
+
+.app-shell.is-workspace .new-canvas-btn:active {
+  transform: scale(0.985);
+}
+
+.app-shell.is-workspace .nav-item {
+  color: var(--shell-muted);
+  border-radius: 9px;
+  transition:
+    background 160ms ease,
+    color 160ms ease;
+}
+
+.app-shell.is-workspace .nav-item:hover {
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--shell-text);
+}
+
+.app-shell.is-workspace .nav-item.active {
+  background: linear-gradient(
+    135deg,
+    rgba(var(--shell-glow), 0.18),
+    rgba(var(--shell-glow-2), 0.1)
+  );
+  color: #e8eeff;
+  box-shadow: inset 0 0 0 1px rgba(var(--shell-glow), 0.22);
+}
+
+.app-shell.is-workspace .nav-new {
+  background: rgba(var(--shell-glow), 0.18);
+  color: #a8bdff;
+}
+
+.app-shell.is-workspace .sidebar-label {
+  color: var(--shell-dim);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 9px;
+}
+
+.app-shell.is-workspace .side-tool {
+  border: 1px solid var(--shell-line);
+  background: rgba(255, 255, 255, 0.028);
+  color: var(--shell-muted);
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    transform 160ms ease;
+}
+
+.app-shell.is-workspace .side-tool:hover {
+  border-color: rgba(var(--shell-glow), 0.34);
+  background: rgba(var(--shell-glow), 0.1);
+  color: #dbe4ff;
+  transform: translateY(-1px);
+}
+
+.app-shell.is-workspace .recent-item:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.app-shell.is-workspace .recent-name {
+  color: var(--shell-text);
+}
+
+.app-shell.is-workspace .recent-meta,
+.app-shell.is-workspace .recent-icon {
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .clear-all-btn {
+  border: 1px solid rgba(255, 120, 120, 0.18);
+  background: rgba(255, 90, 90, 0.06);
+  color: #e08b86;
+}
+
+.app-shell.is-workspace .clear-all-btn:hover {
+  border-color: rgba(255, 120, 120, 0.32);
+  background: rgba(255, 90, 90, 0.12);
+}
+
+.app-shell.is-workspace .user-chip {
+  border-top: 1px solid var(--shell-line);
+}
+
+.app-shell.is-workspace .user-meta strong {
+  color: var(--shell-text);
+}
+
+.app-shell.is-workspace .user-meta span {
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .avatar {
+  background: linear-gradient(140deg, #7c9eff, #c9a2ff);
+  color: #0a0b0f;
+}
+
+.app-shell.is-workspace .user-settings {
+  color: var(--shell-muted);
+  transition:
+    color 160ms ease,
+    background 160ms ease;
+}
+
+.app-shell.is-workspace .user-settings:hover:not(:disabled) {
+  color: var(--shell-text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* --------------------------------------------------------------------------
+   顶栏:深色磨砂
+   -------------------------------------------------------------------------- */
+
+.app-shell.is-workspace .topbar {
+  position: relative;
+  border-bottom: 1px solid var(--shell-line);
+  background: rgba(10, 11, 15, 0.72);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  z-index: 3;
+}
+
+.app-shell.is-workspace .breadcrumb {
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .breadcrumb-current {
+  color: var(--shell-muted);
+}
+
+.app-shell.is-workspace .doc-title-row h1 {
+  color: var(--shell-text);
+}
+
+.app-shell.is-workspace .autosave {
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .autosave-dot {
+  background: var(--shell-accent-3);
+  box-shadow: 0 0 8px rgba(94, 234, 212, 0.5);
+}
+
+.app-shell.is-workspace .count-pill {
+  border: 1px solid var(--shell-line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--shell-muted);
+}
+
+.app-shell.is-workspace .topbar-text-btn {
+  border: 1px solid var(--shell-line);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--shell-muted);
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+
+.app-shell.is-workspace .topbar-text-btn:hover:not(:disabled) {
+  border-color: rgba(var(--shell-glow), 0.3);
+  background: rgba(var(--shell-glow), 0.1);
+  color: #dbe4ff;
+}
+
+.app-shell.is-workspace .topbar-text-btn:disabled {
+  opacity: 0.38;
+}
+
+.app-shell.is-workspace .icon-group {
+  border: 1px solid var(--shell-line);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.app-shell.is-workspace .icon-btn {
+  color: var(--shell-muted);
+}
+
+.app-shell.is-workspace .icon-btn:hover:not(:disabled) {
+  background: rgba(var(--shell-glow), 0.12);
+  color: #dbe4ff;
+}
+
+.app-shell.is-workspace .icon-btn:disabled {
+  opacity: 0.3;
+}
+
+/* --------------------------------------------------------------------------
+   模式选择器:完全重做,替代原生 select 外观
+   -------------------------------------------------------------------------- */
+
+.app-shell.is-workspace .mode-pill-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid rgba(var(--shell-glow), 0.24);
+  border-radius: 9px;
+  background: linear-gradient(
+    135deg,
+    rgba(var(--shell-glow), 0.12),
+    rgba(var(--shell-glow-2), 0.07)
+  );
+  color: #c7d4ff;
+  transition:
+    border-color 180ms ease,
+    background 180ms ease;
+}
+
+.app-shell.is-workspace .mode-pill-wrap:hover {
+  border-color: rgba(var(--shell-glow), 0.42);
+  background: linear-gradient(
+    135deg,
+    rgba(var(--shell-glow), 0.2),
+    rgba(var(--shell-glow-2), 0.12)
+  );
+}
+
+.app-shell.is-workspace .mode-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--shell-accent-3);
+  box-shadow: 0 0 8px rgba(94, 234, 212, 0.65);
+  animation: shell-pulse 2.8s ease-in-out infinite;
+}
+
+@keyframes shell-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 8px rgba(94, 234, 212, 0.65);
+  }
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 3px rgba(94, 234, 212, 0.3);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   画布舞台:深色画框,画布本身仍是浅色纸张
+   -------------------------------------------------------------------------- */
+
+.app-shell.is-workspace .canvas-stage {
+  background:
+    radial-gradient(600px 400px at 50% 0%, rgba(var(--shell-glow), 0.045), transparent 70%), #0c0e12;
+}
+
+.app-shell.is-workspace .canvas-frame {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--canvas);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.4),
+    0 32px 80px -12px rgba(0, 0, 0, 0.75),
+    0 0 120px -40px rgba(var(--shell-glow), 0.35);
+}
+
+.app-shell.is-workspace .zoom-pill {
+  border: 1px solid var(--shell-line);
+  background: rgba(20, 23, 30, 0.9);
+  color: var(--shell-muted);
+  backdrop-filter: blur(10px);
+}
+
+.app-shell.is-workspace .canvas-agent-composer {
+  border: 1px solid var(--shell-line-strong);
+  background: rgba(22, 25, 32, 0.92);
+  box-shadow:
+    0 16px 40px -12px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(20px);
+}
+
+.app-shell.is-workspace .canvas-agent-composer:focus-within {
+  border-color: rgba(var(--shell-glow), 0.45);
+  box-shadow:
+    0 16px 40px -12px rgba(0, 0, 0, 0.7),
+    0 0 0 3px rgba(var(--shell-glow), 0.12);
+}
+
+.app-shell.is-workspace .canvas-agent-input {
+  color: var(--shell-text);
+}
+.app-shell.is-workspace .canvas-agent-input::placeholder {
+  color: var(--shell-dim);
+}
+.app-shell.is-workspace .canvas-agent-composer > svg {
+  color: var(--shell-accent-2);
+}
+
+/* --------------------------------------------------------------------------
+   右侧检查器
+   -------------------------------------------------------------------------- */
+
+.app-shell.is-workspace .inspector {
+  border-left: 1px solid var(--shell-line);
+  background: linear-gradient(180deg, rgba(20, 23, 30, 0.94), rgba(13, 15, 19, 0.97));
+  color: var(--shell-muted);
+}
+
+.app-shell.is-workspace .inspector strong {
+  color: var(--shell-text);
+}
+.app-shell.is-workspace .inspector header,
+.app-shell.is-workspace .inspector-section {
+  border-color: var(--shell-line);
+}
+
+.app-shell.is-workspace .inspector-stat {
+  border: 1px solid var(--shell-line);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.app-shell.is-workspace .inspector-stat strong {
+  color: var(--shell-text);
+}
+.app-shell.is-workspace .inspector-stat span {
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .inspector-element {
+  border: 1px solid transparent;
+  color: var(--shell-muted);
+  transition:
+    background 150ms ease,
+    border-color 150ms ease;
+}
+
+.app-shell.is-workspace .inspector-element:hover {
+  border-color: var(--shell-line);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.app-shell.is-workspace .inspector-element strong {
+  color: var(--shell-text);
+}
+
+/* --------------------------------------------------------------------------
+   Agent 对话面板:深色消息流
+   -------------------------------------------------------------------------- */
+
+.app-shell.is-workspace .feed-main {
+  background: transparent;
+}
+
+.app-shell.is-workspace .feed-heading h2 {
+  color: var(--shell-text);
+}
+
+.app-shell.is-workspace .feed-heading p {
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .feed-heading > span {
+  color: var(--shell-muted);
+}
+
+.app-shell.is-workspace .message-meta {
+  color: var(--shell-dim);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 9px;
+}
+
+.app-shell.is-workspace .agent-avatar {
+  background: linear-gradient(140deg, rgba(var(--shell-glow), 0.9), rgba(var(--shell-glow-2), 0.7));
+  color: #0a0b0f;
+}
+
+.app-shell.is-workspace .typing-row {
+  color: var(--shell-dim);
+}
+
+/* 输入区:整个 composer 做成一块深色玻璃卡 */
+.app-shell.is-workspace .agent-composer {
+  border: 1px solid var(--shell-line-strong);
+  background: linear-gradient(180deg, rgba(23, 26, 33, 0.96), rgba(16, 18, 23, 0.98));
+  box-shadow:
+    0 20px 50px -18px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.app-shell.is-workspace .composer-orb,
+.app-shell.is-workspace .agent-orb {
+  background: linear-gradient(140deg, rgba(var(--shell-glow), 0.9), rgba(var(--shell-glow-2), 0.7));
+  color: #0a0b0f;
+  box-shadow: 0 0 20px rgba(var(--shell-glow), 0.28);
+}
+
+.app-shell.is-workspace .composer-title strong {
+  color: var(--shell-text);
+}
+
+.app-shell.is-workspace .composer-title span {
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .composer-badge {
+  border: 1px solid var(--shell-line);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--shell-muted);
+}
+
+/* composer 里的模式选择器:与顶栏胶囊同一套深浅皮肤,只是更紧凑 */
+.app-shell.is-workspace .composer-mode.mode-select {
+  padding: 3px 8px;
+  border: 1px solid rgba(var(--shell-glow), 0.24);
+  border-radius: 7px;
+  background: rgba(var(--shell-glow), 0.1);
+  color: #c7d4ff;
+}
+
+.app-shell.is-workspace .composer-mode .mode-trigger {
+  font-size: 10px;
+  max-width: 200px;
+}
+
+.app-shell.is-workspace .composer-mode .mode-menu {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+.app-shell.is-workspace .composer-shell {
+  border: 1px solid var(--shell-line);
+  background: rgba(10, 11, 15, 0.6);
+}
+
+.app-shell.is-workspace .composer-shell:focus-within {
+  border-color: rgba(var(--shell-glow), 0.4);
+  box-shadow: 0 0 0 3px rgba(var(--shell-glow), 0.1);
+}
+
+.app-shell.is-workspace .composer-input {
+  color: var(--shell-text);
+}
+
+.app-shell.is-workspace .composer-input::placeholder {
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .composer-btn {
+  color: var(--shell-muted);
+}
+
+.app-shell.is-workspace .composer-btn:hover:not(:disabled) {
+  background: rgba(var(--shell-glow), 0.12);
+  color: #dbe4ff;
+}
+
+.app-shell.is-workspace .send-btn {
+  background: linear-gradient(135deg, var(--shell-accent), var(--shell-accent-2));
+  color: #0a0b0f;
+  box-shadow: 0 6px 18px rgba(var(--shell-glow), 0.3);
+  transition:
+    filter 160ms ease,
+    transform 160ms ease;
+}
+
+.app-shell.is-workspace .send-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+.app-shell.is-workspace .send-btn:disabled {
+  opacity: 0.35;
+  box-shadow: none;
+}
+
+.app-shell.is-workspace .stop-btn {
+  background: rgba(255, 100, 100, 0.18);
+  color: #ff9b9b;
+  box-shadow: none;
+}
+
+.app-shell.is-workspace .composer-hint {
+  color: var(--shell-dim);
+}
+
+/* 空状态建议卡片 */
+.app-shell.is-workspace .dock-suggestion {
+  border: 1px solid var(--shell-line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--shell-muted);
+  transition:
+    border-color 160ms ease,
+    background 160ms ease,
+    color 160ms ease;
+}
+
+.app-shell.is-workspace .dock-suggestion:hover {
+  border-color: rgba(var(--shell-glow), 0.32);
+  background: rgba(var(--shell-glow), 0.09);
+  color: #dbe4ff;
+}
+
+/* --------------------------------------------------------------------------
+   执行记录时间线
+   -------------------------------------------------------------------------- */
+
+.app-shell.is-workspace .execution-log {
+  border-top: 1px solid var(--shell-line);
+}
+
+.app-shell.is-workspace .execution-log h3 {
+  color: var(--shell-muted);
+}
+
+.app-shell.is-workspace .execution-log article {
+  border: 1px solid var(--shell-line);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.app-shell.is-workspace .execution-log article:hover {
+  border-color: var(--shell-line-strong);
+}
+
+.app-shell.is-workspace .execution-log .exec-tool {
+  color: #a8bdff;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.app-shell.is-workspace .chip,
+.app-shell.is-workspace .affected-chip {
+  border: 1px solid var(--shell-line);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--shell-muted);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.app-shell.is-workspace .chip:hover,
+.app-shell.is-workspace .affected-chip:hover {
+  border-color: rgba(var(--shell-glow), 0.34);
+  background: rgba(var(--shell-glow), 0.1);
+  color: #dbe4ff;
+}
+
+.app-shell.is-workspace .result-card {
+  border: 1px solid var(--shell-line);
+  background: linear-gradient(180deg, rgba(23, 26, 33, 0.9), rgba(16, 18, 23, 0.95));
+}
+
+.app-shell.is-workspace .result-header strong {
+  color: var(--shell-text);
+}
+
+.app-shell.is-workspace .result-kicker {
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .result-open {
+  border: 1px solid rgba(var(--shell-glow), 0.26);
+  background: rgba(var(--shell-glow), 0.1);
+  color: #c7d4ff;
+}
+
+.app-shell.is-workspace .result-open:hover {
+  background: rgba(var(--shell-glow), 0.18);
+}
+
+.app-shell.is-workspace .result-footer {
+  border-top: 1px solid var(--shell-line);
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .result-dot {
+  background: var(--shell-accent-3);
+  box-shadow: 0 0 6px rgba(94, 234, 212, 0.6);
+}
+
+/* 错误提示 */
+.app-shell.is-workspace .error-bubble {
+  border: 1px solid rgba(255, 120, 120, 0.24);
+  background: rgba(255, 80, 80, 0.08);
+  color: #ffb3b3;
+}
+
+.app-shell.is-workspace .restore-warning {
+  border: 1px solid rgba(255, 180, 80, 0.28);
+  background: rgba(255, 170, 60, 0.1);
+  color: #ffd08a;
+}
+
+/* --------------------------------------------------------------------------
+   设置抽屉(issue #57)
+   -------------------------------------------------------------------------- */
+
+.settings-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  background: rgba(4, 5, 8, 0.55);
+  backdrop-filter: blur(3px);
+  animation: settings-fade 200ms ease;
+}
+
+@keyframes settings-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.settings-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 211;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, 100vw);
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  background: linear-gradient(180deg, #14171d 0%, #0d0f13 100%);
+  color: var(--shell-text, #eceef2);
+  box-shadow: -30px 0 80px -20px rgba(0, 0, 0, 0.8);
+  outline: none;
+  animation: settings-slide 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes settings-slide {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 20px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.settings-head strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.settings-head span {
+  display: block;
+  margin-top: 3px;
+  color: #6b7383;
+  font-size: 11px;
+}
+
+.settings-close {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: #8b93a3;
+  transition:
+    background 150ms ease,
+    color 150ms ease;
+}
+
+.settings-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #eceef2;
+}
+
+.settings-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 20px 20px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.settings-section {
+  padding: 18px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.settings-section:last-child {
+  border-bottom: 0;
+}
+
+.settings-label {
+  margin-bottom: 10px;
+  color: #8b93a3;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.settings-hint {
+  margin: 0 0 12px;
+  color: #8b93a3;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.settings-hint strong {
+  color: #dbe4ff;
+  font-weight: 600;
+}
+
+.settings-note {
+  margin: 10px 0 0;
+  color: #8b93a3;
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.settings-empty {
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed rgba(255, 255, 255, 0.1);
+  border-radius: 9px;
+  color: #8b93a3;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.settings-empty code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #a8bdff;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 10.5px;
+}
+
+/* 模式卡片列表 */
+.settings-mode-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-mode {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  color: #8b93a3;
+  text-align: left;
+  transition:
+    border-color 160ms ease,
+    background 160ms ease;
+}
+
+.settings-mode:hover {
+  border-color: rgba(124, 158, 255, 0.3);
+  background: rgba(124, 158, 255, 0.07);
+}
+
+.settings-mode.active {
+  border-color: rgba(124, 158, 255, 0.45);
+  background: linear-gradient(135deg, rgba(124, 158, 255, 0.16), rgba(201, 162, 255, 0.09));
+}
+
+.settings-mode-orb {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  background: linear-gradient(140deg, rgba(124, 158, 255, 0.9), rgba(201, 162, 255, 0.7));
+  color: #0a0b0f;
+}
+
+.settings-mode-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-mode-text strong {
+  display: block;
+  color: #d8dbe4;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.settings-mode-text span {
+  display: block;
+  margin-top: 2px;
+  color: #5a6172;
+  font-size: 10.5px;
+}
+
+.settings-mode-check {
+  color: #7c9eff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* 开关 */
+.settings-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  cursor: pointer;
+}
+
+.settings-toggle-text strong {
+  display: block;
+  color: #d8dbe4;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.settings-toggle-text span {
+  display: block;
+  margin-top: 2px;
+  color: #5a6172;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.settings-switch {
+  appearance: none;
+  position: relative;
+  width: 38px;
+  height: 21px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  cursor: pointer;
+  transition:
+    background 180ms ease,
+    border-color 180ms ease;
+}
+
+.settings-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #8b93a3;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 180ms ease;
+}
+
+.settings-switch:checked {
+  border-color: rgba(124, 158, 255, 0.5);
+  background: linear-gradient(135deg, rgba(124, 158, 255, 0.85), rgba(201, 162, 255, 0.7));
+}
+
+.settings-switch:checked::after {
+  transform: translateX(17px);
+  background: #0a0b0f;
+}
+
+.settings-switch:focus-visible {
+  outline: 2px solid rgba(124, 158, 255, 0.6);
+  outline-offset: 2px;
+}
+
+/* 危险操作 */
+.settings-danger {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 120, 120, 0.22);
+  border-radius: 9px;
+  background: rgba(255, 90, 90, 0.07);
+  color: #e08b86;
+  font-size: 12px;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease;
+}
+
+.settings-danger:hover {
+  border-color: rgba(255, 120, 120, 0.4);
+  background: rgba(255, 90, 90, 0.14);
+}
+
+.settings-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 20px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  color: #8b93a3;
+  font-size: 10px;
+}
+
+/* 侧栏设置按钮的激活态 */
+.app-shell.is-workspace .user-settings.active {
+  background: rgba(124, 158, 255, 0.14);
+  color: #dbe4ff;
+}
+
+/* 自定义下拉:触发器 + 弹层(替代原生 select 的不可定制列表) */
+.app-shell.is-workspace .mode-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 语义层:视觉隐藏但仍可聚焦与读屏(不用 display:none,否则脱离无障碍树) */
+.mode-native {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.app-shell.is-workspace .mode-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 260px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+}
+
+.app-shell.is-workspace .mode-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.app-shell.is-workspace .mode-trigger-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-shell.is-workspace .mode-trigger-chevron {
+  width: 0;
+  height: 0;
+  flex: 0 0 auto;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid currentColor;
+  opacity: 0.65;
+  transition: transform 180ms ease;
+}
+
+.app-shell.is-workspace .mode-select[data-open] .mode-trigger-chevron {
+  transform: rotate(180deg);
+}
+
+.app-shell.is-workspace .mode-trigger:focus-visible {
+  outline: 2px solid rgba(var(--shell-glow), 0.65);
+  outline-offset: 3px;
+  border-radius: 5px;
+}
+
+/* 弹层:深色玻璃卡 + 逐项悬浮 */
+.mode-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max-content;
+  min-width: 230px;
+  max-width: 320px;
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 11px;
+  background: linear-gradient(180deg, rgba(28, 32, 41, 0.99), rgba(18, 20, 25, 0.99));
+  box-shadow:
+    0 20px 48px -12px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(24px) saturate(160%);
+  animation: mode-menu-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 落地页是浅色底:同一组件换浅色皮肤 */
+.app-shell.is-landing .mode-menu {
+  border-color: rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow:
+    0 20px 48px -14px rgba(15, 23, 42, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+@keyframes mode-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.mode-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
+  color: #8b93a3;
+  text-align: left;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease;
+}
+
+.app-shell.is-landing .mode-item {
+  color: #475569;
+}
+
+.mode-item:hover {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+.app-shell.is-landing .mode-item:hover {
+  background: rgba(15, 23, 42, 0.045);
+  border-color: rgba(15, 23, 42, 0.06);
+}
+
+.mode-item.selected {
+  background: linear-gradient(135deg, rgba(124, 158, 255, 0.16), rgba(201, 162, 255, 0.09));
+  border-color: rgba(124, 158, 255, 0.32);
+}
+
+.app-shell.is-landing .mode-item.selected {
+  background: linear-gradient(135deg, rgba(15, 118, 110, 0.1), rgba(2, 132, 199, 0.07));
+  border-color: rgba(15, 118, 110, 0.24);
+}
+
+.mode-item-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.mode-item-text strong {
+  display: block;
+  color: #d8dbe4;
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.app-shell.is-landing .mode-item-text strong {
+  color: #1d232b;
+}
+
+.mode-item-text span {
+  display: block;
+  margin-top: 2px;
+  color: #5a6172;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.app-shell.is-landing .mode-item-text span {
+  color: #94a3b8;
+}
+
+.mode-item-check {
+  color: #7c9eff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.app-shell.is-landing .mode-item-check {
+  color: #0f766e;
+}
+
+/* 落地页触发器的浅色皮肤 */
+.app-shell.is-landing .mode-select {
+  color: #64748b;
+}
+
+.app-shell.is-landing .landing-model .mode-trigger {
+  color: #64748b;
+  font-size: 9px;
+}
+
+.app-shell.is-landing .landing-model .mode-trigger:hover {
+  color: #0f766e;
+}
+
+.app-shell.is-landing .landing-model .mode-trigger:focus-visible {
+  outline: 2px solid rgba(15, 118, 110, 0.45);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 最近画布:深色下的选中态与悬浮态(原浅色规则会把文字刷白) */
+.app-shell.is-workspace .recent-item {
+  color: var(--shell-muted);
+}
+
+.app-shell.is-workspace .recent-item.active {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--shell-text);
+  box-shadow: inset 0 0 0 1px var(--shell-line);
+}
+
+.app-shell.is-workspace .recent-item.muted {
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .recent-icon {
+  color: var(--shell-dim);
+}
+
+.app-shell.is-workspace .recent-meta {
+  color: var(--shell-dim);
+}
+
+/* 插入元素按钮在深色下的悬停 */
+.app-shell.is-workspace .side-tool span:last-child {
+  color: inherit;
+}
+
+/* 对话流容器:必须覆盖 .feed-shell 的浅色渐变,否则深色文字规则会叠在浅底上 */
+.app-shell.is-workspace .feed-shell {
+  background:
+    radial-gradient(680px 460px at 50% -12%, rgba(var(--shell-glow), 0.05), transparent 66%),
+    radial-gradient(520px 420px at 90% 10%, rgba(var(--shell-glow-2), 0.04), transparent 68%),
+    transparent;
+}
+
+.app-shell.is-workspace .agent-feed .agent-composer {
+  background: linear-gradient(180deg, rgba(23, 26, 33, 0.96), rgba(16, 18, 23, 0.98));
+}
+
+.app-shell.is-workspace .agent-feed .feed-thread {
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.app-shell.is-workspace .agent-feed .feed-thread::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* 消息气泡:深色下的实际承载元素 */
+/* Agent 气泡:浅底卡片改深色玻璃 */
+.app-shell.is-workspace .agent-text {
+  border: 1px solid var(--shell-line);
+  background: rgba(255, 255, 255, 0.045);
+  color: #d8dbe4;
+}
+
+/* 用户气泡:渐变底 + 深色字,保证对比度 */
+.app-shell.is-workspace .user-bubble {
+  background: linear-gradient(135deg, var(--shell-accent), var(--shell-accent-2));
+  color: #0a0b0f;
+  font-weight: 500;
+  box-shadow: 0 5px 18px rgba(var(--shell-glow), 0.24);
+}
+
+.app-shell.is-workspace .message-row {
+  color: #d8dbe4;
+}
+
+/* --------------------------------------------------------------------------
+   M2 画布视口控制条、归因图例、检查器角标与顶栏导出/协同弹层
+   -------------------------------------------------------------------------- */
+
+.canvas-stage.is-pan-ready {
+  cursor: grab;
+}
+
+.canvas-stage.is-panning {
+  cursor: grabbing;
+}
+
+.zoom-pill.viewport-bar {
+  gap: 2px;
+  padding: 3px 5px;
+  border-radius: 9px;
+}
+
+.viewport-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.viewport-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--text);
+}
+
+.app-shell.is-workspace .viewport-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f1f5f9;
+}
+
+.viewport-btn.active {
+  background: rgba(15, 118, 110, 0.12);
+  color: #0f766e;
+}
+
+.app-shell.is-workspace .viewport-btn.active {
+  background: rgba(124, 158, 255, 0.18);
+  color: #dbe4ff;
+}
+
+.viewport-scale-readout {
+  min-width: 44px;
+}
+
+.viewport-text-btn {
+  padding: 0 8px;
+  font-size: 10.5px;
+}
+
+.viewport-divider {
+  width: 1px;
+  height: 13px;
+  margin: 0 2px;
+  background: rgba(148, 163, 184, 0.28);
+}
+
+/* 右上角元素归因图例与聚光筛选 */
+.attribution-legend {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 9px;
+  background: rgba(20, 23, 30, 0.84);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(14px);
+  z-index: 3;
+}
+
+.attribution-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 23px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #b5bccb;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.attribution-chip:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f1f5f9;
+}
+
+.attribution-chip.active {
+  border-color: rgba(124, 158, 255, 0.42);
+  background: rgba(124, 158, 255, 0.16);
+  color: #ffffff;
+}
+
+.attribution-chip strong {
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.attribution-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+/* 检查器元素行归因胶囊 */
+.inspector-attr-tag {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.inspector-attr-tag.kind-user {
+  background: rgba(20, 184, 166, 0.16);
+  color: #2dd4bf;
+  border: 1px solid rgba(20, 184, 166, 0.3);
+}
+
+.inspector-attr-tag.kind-agent {
+  background: rgba(139, 92, 246, 0.18);
+  color: #c4b5fd;
+  border: 1px solid rgba(139, 92, 246, 0.34);
+}
+
+.inspector-attr-tag.kind-remote {
+  background: rgba(14, 165, 233, 0.18);
+  color: #7dd3fc;
+  border: 1px solid rgba(14, 165, 233, 0.34);
+}
+
+/* 顶栏弹层(导出 & 协同) */
+.topbar-popover-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.topbar-text-btn.active {
+  border-color: rgba(124, 158, 255, 0.42);
+  color: #eef2ff;
+}
+
+.topbar-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 320;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 248px;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(28, 32, 41, 0.99), rgba(18, 20, 25, 0.99));
+  box-shadow:
+    0 22px 52px -12px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(24px) saturate(160%);
+  animation: mode-menu-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.popover-action-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease;
+}
+
+.popover-action-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.popover-action-item strong {
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 580;
+}
+
+.popover-action-item span {
+  color: #7c8599;
+  font-size: 10px;
+}
+
+/* 协同状态指示点与面板 */
+.collab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #64748b;
+}
+
+.collab-dot.state-connected {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.65);
+}
+
+.collab-dot.state-connecting {
+  background: #38bdf8;
+}
+
+.collab-dot.state-degraded {
+  background: #f59e0b;
+}
+
+.collab-popover {
+  min-width: 288px;
+  padding: 12px;
+  gap: 10px;
+}
+
+.collab-popover-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.collab-popover-head strong {
+  display: block;
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.collab-popover-head span {
+  display: block;
+  margin-top: 3px;
+  color: #8b93a3;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.collab-mode-switch {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.collab-mode-switch.is-on {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+
+.collab-degraded-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.11);
+  color: #fcd34d;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.collab-degraded-banner button {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid rgba(252, 211, 77, 0.35);
+  border-radius: 5px;
+  background: rgba(252, 211, 77, 0.12);
+  color: #fef3c7;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.collab-room-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.collab-room-label {
+  color: #94a3b8;
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.collab-copy-btn {
+  padding: 3px 8px;
+  border: 1px solid rgba(124, 158, 255, 0.3);
+  border-radius: 6px;
+  background: rgba(124, 158, 255, 0.14);
+  color: #dbe4ff;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.collab-copy-btn:hover {
+  background: rgba(124, 158, 255, 0.24);
+}
+
+.collab-peer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 140px;
+  overflow-y: auto;
+  padding-top: 2px;
+}
+
+.collab-peer-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 10.5px;
+}
+
+.collab-peer-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+.collab-peer-name {
+  color: #e2e8f0;
+  font-weight: 500;
+}
+
+.collab-peer-id {
+  margin-left: auto;
+  color: #64748b;
+  font-size: 9.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.peer-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+}
+
+.peer-avatar-stack .peer-avatar + .peer-avatar {
+  margin-left: -7px;
 }
 
 /* 场景内容编辑器 */
