@@ -72,6 +72,23 @@ describe('AgentSession', () => {
     expect(storage.getItem(agentSessionStorageKey('canvas-legacy'))).not.toBeNull()
   })
 
+  it('工具调用在 turn 结束前就落盘, 刷新后可作为中断记录恢复', () => {
+    const session = new AgentSession('canvas-durable', storage)
+    const recorder = new SessionRecorder(session)
+    recorder.onEvent({ kind: 'turn-started', turnId: 't1', input: '查图' })
+    recorder.onEvent({
+      kind: 'tool-started',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'web_search', input: { queries: ['x'] } },
+    })
+    // 不发送 turn-finished, 模拟刷新/崩溃
+
+    const restored = new AgentSession('canvas-durable', storage)
+    expect(restored.events().map((event) => event.kind)).toEqual(['user', 'tool-call'])
+    expect(deriveSessionView(restored.events()).records[0]?.status).toBe('failure')
+  })
+
   it('损坏的 session 数据回退为空, 不崩溃', () => {
     storage.setItem(agentSessionStorageKey('broken'), '{bad')
     expect(new AgentSession('broken', storage).events()).toEqual([])
@@ -155,6 +172,66 @@ describe('AgentSession', () => {
       toolCalls: [{ callId: 'c1', toolName: 'create_elements' }],
     })
     expect(history[2]).toMatchObject({ role: 'tool', toolCallId: 'c1' })
+  })
+
+  it('超过 1000 条时从 user 事件/新 turn 边界截断', () => {
+    const session = new AgentSession('canvas-trim', storage)
+    for (let index = 0; index < 500; index += 1) {
+      session.append({ kind: 'user', turnId: `t${index}`, text: `u${index}` })
+      session.append({ kind: 'turn', turnId: `t${index}`, status: 'finished' })
+    }
+    session.append({ kind: 'user', turnId: 'tail', text: 'tail' })
+    expect(session.events().length).toBeLessThanOrEqual(1000)
+    expect(session.events()[0]?.kind).toBe('user')
+  })
+
+  it('recoverInterruptedTurns 把 open turn 持久化为 interrupted', () => {
+    const session = new AgentSession('canvas-interrupted', storage)
+    const recorder = new SessionRecorder(session)
+    recorder.onEvent({ kind: 'turn-started', turnId: 't1', input: '执行中刷新' })
+    recorder.onEvent({
+      kind: 'tool-started',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'create_elements', input: {} },
+    })
+    session.flush()
+
+    const restored = new AgentSession('canvas-interrupted', storage)
+    restored.recoverInterruptedTurns()
+    const turn = restored.events().find((event) => event.kind === 'turn')
+    expect(turn).toMatchObject({ kind: 'turn', turnId: 't1', status: 'interrupted' })
+    // 再次载入不应重复追加
+    const again = new AgentSession('canvas-interrupted', storage)
+    again.recoverInterruptedTurns()
+    expect(again.events().filter((event) => event.kind === 'turn')).toHaveLength(1)
+  })
+
+  it('tool output 进入下一轮 provider history, 不只保留 summary', () => {
+    const session = new AgentSession('canvas-output', storage)
+    session.append({ kind: 'user', turnId: 't1', text: '搜图' })
+    session.append({
+      kind: 'tool-call',
+      turnId: 't1',
+      episode: 'ep-1',
+      call: { callId: 'c1', toolName: 'web_search', input: {} },
+    })
+    session.append({
+      kind: 'tool-result',
+      turnId: 't1',
+      call: { callId: 'c1', toolName: 'web_search', input: {} },
+      result: {
+        ok: true,
+        toolName: 'web_search',
+        callId: 'c1',
+        affectedIds: [],
+        summary: '找到 1 张图',
+        output: { images: [{ url: 'https://cdn.example.com/a.jpg' }] },
+      },
+    })
+    const history = buildSessionHistory(session.events())
+    const tool = history.find((message) => message.role === 'tool')
+    expect(tool?.content).toContain('cdn.example.com/a.jpg')
   })
 
   it('只保留最近 20 份 context 全文, 避免 localStorage 被 system prompt 撑爆', () => {

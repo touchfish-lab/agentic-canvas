@@ -118,6 +118,45 @@ export function checkStructureInvariants(elements: Readonly<Record<string, Canva
           `画布元素 "${id}" 数据无效: ${element.type} 元素的 "text" 必须为字符串`,
         )
       }
+      if (element.type === 'text') {
+        const textStyle = (
+          element as {
+            style?: {
+              textFill?: unknown
+              textShadow?: unknown
+              fontStyle?: unknown
+              textTransform?: unknown
+              letterSpacing?: unknown
+              textStroke?: unknown
+              textStrokeWidth?: unknown
+            }
+          }
+        ).style
+        const enums: readonly [string, unknown, readonly string[]][] = [
+          ['textFill', textStyle?.textFill, ['solid', 'gold', 'silver']],
+          ['textShadow', textStyle?.textShadow, ['auto', 'none', 'poster']],
+          ['fontStyle', textStyle?.fontStyle, ['normal', 'italic']],
+          ['textTransform', textStyle?.textTransform, ['none', 'uppercase']],
+        ]
+        for (const [key, value, allowed] of enums) {
+          if (value !== undefined && !allowed.includes(String(value))) {
+            throw new StoreInvariantError(
+              `文本元素 "${id}" 数据无效: style.${key} 必须是 ${allowed.join('/')}`,
+            )
+          }
+        }
+        for (const [key, value] of [
+          ['letterSpacing', textStyle?.letterSpacing],
+          ['textStrokeWidth', textStyle?.textStrokeWidth],
+        ] as const) {
+          if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value))) {
+            throw new StoreInvariantError(`文本元素 "${id}" 数据无效: style.${key} 必须是有限数字`)
+          }
+        }
+        if (textStyle?.textStroke !== undefined && typeof textStyle.textStroke !== 'string') {
+          throw new StoreInvariantError(`文本元素 "${id}" 数据无效: style.textStroke 必须是字符串`)
+        }
+      }
     } else if (element.type === 'scene') {
       const template = (element as { template?: unknown }).template
       const spec = (element as { spec?: unknown }).spec
@@ -137,8 +176,28 @@ export function checkStructureInvariants(elements: Readonly<Record<string, Canva
         throw new StoreInvariantError(`图片元素 "${id}" 数据无效: "src" 必须是非空字符串`)
       }
       const fit = (element as { style?: { fit?: unknown } }).style?.fit
-      if (fit !== undefined && fit !== 'cover' && fit !== 'contain') {
-        throw new StoreInvariantError(`图片元素 "${id}" 数据无效: style.fit 必须是 cover/contain`)
+      if (
+        fit !== undefined &&
+        fit !== 'cover' &&
+        fit !== 'contain' &&
+        fit !== 'cover-top' &&
+        fit !== 'cover-bottom'
+      ) {
+        throw new StoreInvariantError(
+          `图片元素 "${id}" 数据无效: style.fit 必须是 cover/contain/cover-top/cover-bottom`,
+        )
+      }
+      const filter = (element as { style?: { filter?: unknown } }).style?.filter
+      if (
+        filter !== undefined &&
+        filter !== 'none' &&
+        filter !== 'grayscale' &&
+        filter !== 'sepia' &&
+        filter !== 'cinematic'
+      ) {
+        throw new StoreInvariantError(
+          `图片元素 "${id}" 数据无效: style.filter 必须是 none/grayscale/sepia/cinematic`,
+        )
       }
     } else if (element.type === 'connector') {
       if (element.text !== undefined && typeof element.text !== 'string') {

@@ -100,7 +100,7 @@ export function LandingHero({
       <div className="landing-content">
         <div className="landing-kicker">
           <span className="landing-kicker-dot" />
-          AGENTIC CANVAS · M1
+          AGENTIC CANVAS · 智能协作
         </div>
         <h1>
           把想法，
@@ -272,7 +272,7 @@ export function LandingHero({
             从空白画布开始
             <ChevronIcon size={13} />
           </button>
-          <span>无需 API Key · 画布数据保存在本地</span>
+          <span>支持 Mock / 真实模型 · 画布数据保存在本地</span>
         </div>
       </div>
     </main>

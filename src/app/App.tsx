@@ -13,6 +13,7 @@ import {
 } from 'react'
 import { createCanvasStore } from '../canvas/store'
 import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/persistence'
+import { repairEmptyScenes } from '../canvas/layout/scene'
 import { CanvasView, type ElementMoveItem } from '../canvas/renderer/CanvasView'
 import { polylineMidpoint } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
@@ -33,6 +34,13 @@ import {
 import { exportCanvasAsJson, exportCanvasAsSvg } from '../canvas/export'
 import { AgentPanel, ModeSelect } from '../agent/panel'
 import { describeMode, describeModeShort } from './modeLabel'
+import {
+  clearCanvasPromptQueue,
+  consumeFirstCanvasPrompt,
+  loadCanvasPromptQueue,
+  saveCanvasPromptQueue,
+  type CanvasPrompt,
+} from './canvasPromptQueue'
 import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo } from './useCanvasUndo'
@@ -54,6 +62,7 @@ import type { AgentImage } from '../shared/agent-runtime'
 import { Sidebar } from './ui/Sidebar'
 import { useAmbientPalette } from './ui/ambient'
 import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
+import { loadWorkspaceTheme, saveWorkspaceTheme } from './workspaceTheme'
 import { LandingHero } from './ui/LandingHero'
 import { SettingsDrawer } from './ui/SettingsDrawer'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
@@ -65,6 +74,9 @@ import {
 } from './canvasSessions'
 import { TemplatePreview } from './ui/TemplatePreview'
 import { Inspector } from './ui/Inspector'
+import { SceneEditor } from './ui/SceneEditor'
+import type { SceneElement } from '../shared/element'
+import type { SceneSpec } from '../canvas/layout/types'
 import { CanvasComposer } from './ui/CanvasComposer'
 import {
   CloseIcon,
@@ -141,7 +153,10 @@ function configuredRuntime(): {
   if (providerId === 'openai-compatible') {
     const baseURL = configuredBaseURL ?? '/api/openai'
     return {
-      runtimeProvider: createOpenAICompatibleProvider({ baseURL }),
+      runtimeProvider: createOpenAICompatibleProvider({
+        baseURL,
+        imageSupport: import.meta.env.VITE_AGENT_IMAGE_MODE !== 'local',
+      }),
       runtimeLabel: 'OpenAI',
       ...(model === undefined ? {} : { model }),
       baseURL,
@@ -152,7 +167,10 @@ function configuredRuntime(): {
   if (providerId === 'anthropic') {
     const baseURL = configuredBaseURL ?? '/api/anthropic'
     return {
-      runtimeProvider: createAnthropicProvider({ baseURL }),
+      runtimeProvider: createAnthropicProvider({
+        baseURL,
+        imageSupport: import.meta.env.VITE_AGENT_IMAGE_MODE !== 'local',
+      }),
       runtimeLabel: 'Anthropic',
       ...(model === undefined ? {} : { model }),
       baseURL,
@@ -168,10 +186,16 @@ function createAppShell(): AppShell {
   const storage = new LocalStorageNamespaceAdapter()
   const store = createCanvasStore()
   const { warning } = restoreCanvasFromStorage(store, storage)
+  // 旧版误删场景子元素后只剩句柄:启动时按 spec 自愈,避免空白画布
+  const repaired = repairEmptyScenes(store.getDocument())
+  if (repaired.repaired > 0) store.reset(repaired.document)
   return {
     store,
     storage,
-    restoreWarning: warning,
+    restoreWarning:
+      repaired.repaired > 0
+        ? `${repaired.repaired} 个场景的子元素缺失, 已按保存的 spec 自动恢复`
+        : warning,
     runtime: configuredRuntime(),
     sharedRoomParam: readRoomFromQuery(),
   }
@@ -311,11 +335,9 @@ export function App() {
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const [initialImages, setInitialImages] = useState<readonly AgentImage[]>([])
   const [conversationKey, setConversationKey] = useState(0)
-  const [canvasPrompt, setCanvasPrompt] = useState<{
-    id: number
-    text: string
-    images?: readonly AgentImage[]
-  } | null>(null)
+  const [canvasPrompts, setCanvasPrompts] = useState<readonly CanvasPrompt[]>(() =>
+    loadCanvasPromptQueue(activeSession?.id ?? 'default'),
+  )
   const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
@@ -323,6 +345,8 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   /** 环境光效开关:关闭后 useAmbientPalette 不再漂移;偏好持久化到 localStorage */
   const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
+  const [workspaceTheme, setWorkspaceTheme] = useState(loadWorkspaceTheme)
+  const imageMode = import.meta.env.VITE_AGENT_IMAGE_MODE === 'local' ? 'local' : 'native'
 
   // 归因着色与图例筛选状态 (A3 / P1)
   const [attributionEnabled, setAttributionEnabled] = useState(loadAttributionEnabled)
@@ -476,6 +500,11 @@ export function App() {
   useEffect(() => {
     saveCanvasSessions(sessionState)
   }, [sessionState])
+
+  // 画布 composer 队列随画布持久化;AgentPanel 只消费队首
+  useEffect(() => {
+    saveCanvasPromptQueue(activeSession?.id ?? 'default', canvasPrompts)
+  }, [activeSession?.id, canvasPrompts])
 
   // 从会话列表恢复时,把 store 对齐到当前画布快照
   const hydratedSessions = useRef(false)
@@ -695,7 +724,8 @@ export function App() {
     }, 0)
     const remaining = sessions.filter((session) => session.id !== closing.id)
     setConfirmCloseCanvasOpen(false)
-    setCanvasPrompt(null)
+    clearCanvasPromptQueue(closing.id)
+    setCanvasPrompts([])
     handleEditorCancel()
     setConversationKey((key) => key + 1)
     if (remaining.length === 0) {
@@ -712,6 +742,7 @@ export function App() {
     if (next === undefined) return
     activeIdRef.current = next.id
     setSessionState({ sessions: remaining, activeId: next.id })
+    setCanvasPrompts(loadCanvasPromptQueue(next.id))
     store.reset(next.document)
     setStarted(true)
     setView('canvas')
@@ -720,6 +751,8 @@ export function App() {
   const doNewCanvas = () => {
     const session = createCanvasSession(`未命名画布 ${sessions.length + 1}`)
     const currentDocument = store.getDocument()
+    saveCanvasPromptQueue(activeId, canvasPrompts)
+    clearCanvasPromptQueue(session.id)
     activeIdRef.current = session.id
     setSessionState((prev) => ({
       sessions: [
@@ -735,7 +768,7 @@ export function App() {
     store.reset(session.document)
     setConversationKey((key) => key + 1)
     setInitialPrompt(undefined)
-    setCanvasPrompt(null)
+    setCanvasPrompts([])
     handleEditorCancel()
     setConfirmNewCanvasOpen(false)
     setView('feed')
@@ -762,7 +795,8 @@ export function App() {
     const target = sessions.find((session) => session.id === id)
     if (!target) return
     setConversationKey((key) => key + 1)
-    setCanvasPrompt(null)
+    saveCanvasPromptQueue(activeId, canvasPrompts)
+    setCanvasPrompts(loadCanvasPromptQueue(id))
     // 切换画布时内联编辑器必须收起:它挂在旧文档的元素上,提交会命中「未找到目标元素」
     handleEditorCancel()
     const currentDocument = store.getDocument()
@@ -780,6 +814,25 @@ export function App() {
     setView('canvas')
   }
 
+  const [editingSceneId, setEditingSceneId] = useState<string | null>(null)
+  const editingSceneElement =
+    editingSceneId === null ? undefined : snapshot.document.elements[editingSceneId]
+  const editingScene =
+    editingSceneElement?.type === 'scene' ? (editingSceneElement as SceneElement) : undefined
+
+  /** 场景内容编辑:spec + 重排在同一条工具事务里完成。 */
+  const handleSaveScene = async (sceneId: string, spec: SceneSpec) => {
+    const result = await panelDeps.executeTool(
+      {
+        callId: `scene-edit-${Date.now()}`,
+        toolName: 'reflow_scene',
+        input: { sceneId, spec },
+      },
+      `scene-edit-${Date.now()}`,
+    )
+    if (!result.ok) throw new Error(result.message)
+  }
+
   /** 场景重排:直接复用 Agent 工具桥接,保证仍走 registry + 一条事务。 */
   const handleReflowScene = (sceneId: string) => {
     void panelDeps.executeTool(
@@ -794,7 +847,10 @@ export function App() {
 
   /** 编辑器底部指令交给已挂载的 feed AgentPanel 消费,避免双会话 */
   const handleCanvasPrompt = (text: string, images: readonly AgentImage[] = []) => {
-    setCanvasPrompt({ id: Date.now(), text, ...(images.length === 0 ? {} : { images }) })
+    setCanvasPrompts((prev) => [
+      ...prev,
+      { id: Date.now(), text, ...(images.length === 0 ? {} : { images }) },
+    ])
     setView('feed')
   }
 
@@ -842,7 +898,10 @@ export function App() {
           : (collabStatus.lastError ?? '协同连接未就绪，已自动降级单机编辑')
 
   return (
-    <div ref={appRef} className={`app-shell ${started ? 'is-workspace' : 'is-landing'}`}>
+    <div
+      ref={appRef}
+      className={`app-shell ${started ? 'is-workspace' : 'is-landing'}${workspaceTheme === 'dark' ? ' is-dark-workspace' : ''}`}
+    >
       <Sidebar
         onCreateText={handleCreateText}
         onCreateShape={handleCreateShape}
@@ -1224,6 +1283,7 @@ export function App() {
               <AgentPanel
                 key={`${conversationKey}-${agentMode}`}
                 canvasId={activeSession?.id}
+                imageMode={imageMode}
                 deps={panelDeps}
                 initialPrompt={initialPrompt}
                 initialImages={initialImages}
@@ -1232,8 +1292,8 @@ export function App() {
                   setInitialPrompt(undefined)
                   setInitialImages([])
                 }}
-                externalPrompt={canvasPrompt}
-                onExternalPromptConsumed={() => setCanvasPrompt(null)}
+                externalPrompt={canvasPrompts[0] ?? null}
+                onExternalPromptConsumed={() => setCanvasPrompts(consumeFirstCanvasPrompt)}
                 modeLabel={describeMode(runtimeLabel, runtimeModel)}
                 modeOptions={modeOptions}
                 activeMode={agentMode}
@@ -1559,6 +1619,7 @@ export function App() {
                 selectedIds={snapshot.selectedIds}
                 attributions={attributionEnabled ? attributionSummary.byElementId : undefined}
                 onReflowScene={handleReflowScene}
+                onEditScene={setEditingSceneId}
                 onSelect={(id) => {
                   store.setSelection([id])
                   store.setHighlight([id])
@@ -1568,6 +1629,13 @@ export function App() {
             </div>
           )}
         </section>
+      )}
+      {editingScene !== undefined && (
+        <SceneEditor
+          scene={editingScene}
+          onClose={() => setEditingSceneId(null)}
+          onSave={(spec) => handleSaveScene(editingScene.id, spec)}
+        />
       )}
 
       <SettingsDrawer
@@ -1580,6 +1648,12 @@ export function App() {
         runtimeLabel={runtimeLabel}
         runtimeModel={runtimeModel}
         ambientEnabled={ambientEnabled}
+        workspaceDark={workspaceTheme === 'dark'}
+        onWorkspaceDarkToggle={(dark) => {
+          const next = dark ? 'dark' : 'light'
+          setWorkspaceTheme(next)
+          saveWorkspaceTheme(next)
+        }}
         onAmbientToggle={(enabled) => {
           setAmbientEnabled(enabled)
           saveAmbientEnabled(enabled)

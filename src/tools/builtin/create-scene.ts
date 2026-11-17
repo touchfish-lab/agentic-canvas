@@ -21,12 +21,14 @@ import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import { validateSceneLayout, validateSceneSpec } from '../../canvas/layout/validate'
 import type { SceneSpec } from '../../canvas/layout/types'
+import { mergeInferredArtDirection } from '../../canvas/layout/inferStyle'
 
 export const createSceneTool: ToolDefinition = {
   name: 'create_scene',
   description:
     '用固定版式创建结构化场景。product-mindmap 适合结构说明;product-poster 适合产品海报/主图/价格/卖点;' +
-    'comparison-table 适合多产品横评/参数对比;timeline 适合历史、赛事、人物或产品历程。' +
+    'comparison-table 适合多产品横评/参数对比;timeline 适合历史、赛事、人物或产品历程;' +
+    'editorial-poster 适合赛事/新闻/人物/大片氛围海报(全幅照片+大字标题)。' +
     '不要自己计算坐标,也不要传 position/size;只提供标题、根节点、分支、参数、价格、图片和结论。' +
     '适合人群/参数必须来自用户提供或可靠上下文,不确定的数值不要编造。' +
     '创建前先看 elementIndex;已有内容请用 update_elements,不要重复创建同一场景。',
@@ -35,11 +37,51 @@ export const createSceneTool: ToolDefinition = {
     properties: {
       template: {
         type: 'string',
-        enum: ['product-mindmap', 'product-poster', 'comparison-table', 'timeline'],
+        enum: [
+          'product-mindmap',
+          'product-poster',
+          'comparison-table',
+          'timeline',
+          'editorial-poster',
+        ],
         description:
-          '场景模板:结构说明 product-mindmap;有图/价格 product-poster;多产品对比 comparison-table;时间线 timeline',
+          '场景模板:结构说明 product-mindmap;产品图/价格 product-poster;对比 comparison-table;时间线 timeline;全幅照片海报 editorial-poster',
       },
       title: { type: 'string', description: '标题,不超过 80 字' },
+      kicker: { type: 'string', description: 'editorial-poster 的眉题/赛事名,可选' },
+      stats: {
+        type: 'array',
+        description: 'editorial-poster 的 0-4 条底部数据,可选',
+        items: {
+          type: 'object',
+          properties: {
+            label: { type: 'string' },
+            value: { type: 'string' },
+          },
+          required: ['label', 'value'],
+          additionalProperties: false,
+        },
+      },
+      footer: { type: 'string', description: 'editorial-poster 的落款/图源,可选' },
+      artDirection: {
+        type: 'object',
+        description: 'editorial-poster 的视觉方向(由 research_brief 生成或模型给出)',
+        properties: {
+          accent: { type: 'string', description: '强调色,hex/rgba' },
+          background: { type: 'string', description: '背景色,hex/rgba' },
+          text: { type: 'string', description: '主文字色,hex/rgba' },
+          muted: { type: 'string', description: '次要文字色,hex/rgba' },
+          overlay: { type: 'string', description: '照片遮罩色,rgba' },
+          typography: {
+            type: 'string',
+            enum: ['display', 'serif', 'condensed', 'sports', 'cinematic', 'tech'],
+          },
+          imageTreatment: { type: 'string', enum: ['none', 'noir', 'sepia', 'cinematic'] },
+          composition: { type: 'string', enum: ['left', 'center', 'right'] },
+          titleFill: { type: 'string', enum: ['solid', 'gold', 'silver'] },
+        },
+        additionalProperties: false,
+      },
       subtitle: { type: 'string', description: '副标题,可选' },
       intro: { type: 'string', description: '一句简介,可选,不超过 240 字' },
       root: { type: 'string', description: '结构树根节点,如「羽毛球拍」' },
@@ -72,7 +114,8 @@ export const createSceneTool: ToolDefinition = {
       price: { type: 'string', description: 'product-poster 的价格文案,可选;没有来源不要编造' },
       image: {
         type: 'object',
-        description: 'product-poster 的真实产品图 URL,可选;必须是 http(s) 或 data:image URL',
+        description:
+          'product-poster/editorial-poster/timeline 的图片 URL;web_search 的 images[].url 优先',
         properties: {
           url: { type: 'string', description: '图片 URL' },
           alt: { type: 'string', description: '图片说明,可选' },
@@ -98,7 +141,7 @@ export const createSceneTool: ToolDefinition = {
       timelineLabel: { type: 'string', description: 'timeline 左侧标题,默认“时间轴”' },
       highlights: {
         type: 'array',
-        description: 'timeline 的 0-4 条亮点,可选',
+        description: 'timeline/editorial-poster 的 0-4 条亮点,可选',
         items: { type: 'string' },
       },
       columns: {
@@ -174,7 +217,18 @@ function buildScene(
       readonly elements: readonly import('../../shared/element').CanvasElement[]
     }
   | ToolExecutionFailure {
-  const layout = layoutScene(spec)
+  if (spec.template === 'product-poster' && spec.image === undefined) {
+    return invalid(
+      call,
+      '/image',
+      '产品海报需要真实产品图;请先 web_search 取图,或新闻/赛事/人物海报改用 editorial-poster',
+    )
+  }
+  const effectiveSpec =
+    spec.template === 'editorial-poster'
+      ? { ...spec, artDirection: mergeInferredArtDirection(spec) }
+      : spec
+  const layout = layoutScene(effectiveSpec)
   const validation = validateSceneLayout(layout)
   if (!validation.ok) {
     return invalid(call, validation.issue.path, validation.issue.message)
@@ -224,7 +278,11 @@ export const createSceneHandler: BuiltinToolHandler = {
 
     const allocated = allocateSceneIds(scene.elements, ctx)
     const children = attachSceneId(allocated.elements, allocated.sceneId)
-    const sceneElement = buildSceneElement(parsed.spec, allocated.sceneId, children)
+    const effectiveSpec =
+      parsed.spec.template === 'editorial-poster'
+        ? { ...parsed.spec, artDirection: mergeInferredArtDirection(parsed.spec) }
+        : parsed.spec
+    const sceneElement = buildSceneElement(effectiveSpec, allocated.sceneId, children)
     const transaction = transactionFor([...children, sceneElement], ctx)
     ctx.store.apply(transaction)
 
@@ -248,7 +306,11 @@ export const createSceneHandler: BuiltinToolHandler = {
 
     const allocated = allocateSceneIds(scene.elements, ctx)
     const children = attachSceneId(allocated.elements, allocated.sceneId)
-    const sceneElement = buildSceneElement(parsed.spec, allocated.sceneId, children)
+    const effectiveSpec =
+      parsed.spec.template === 'editorial-poster'
+        ? { ...parsed.spec, artDirection: mergeInferredArtDirection(parsed.spec) }
+        : parsed.spec
+    const sceneElement = buildSceneElement(effectiveSpec, allocated.sceneId, children)
     return {
       kind: 'plan',
       plan: {

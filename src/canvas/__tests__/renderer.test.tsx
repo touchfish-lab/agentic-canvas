@@ -474,7 +474,7 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     )
     const { container } = render(<CanvasView store={store} />)
     const image = container.querySelector('[data-element-id="img-1"] image')
-    expect(image?.getAttribute('href')).toBe('https://example.com/a.webp')
+    expect(image?.getAttribute('href')).toBe('/api/image?url=https%3A%2F%2Fexample.com%2Fa.webp')
     expect(image?.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet')
   })
 })

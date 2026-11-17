@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest'
+import { createCanvasStore } from '../../canvas/store'
+import { createBuiltinToolRegistry } from '../builtin'
+import type { ToolExecutionContext, ToolStorePort } from '../registry'
+import { createTempIdScope } from '../temp-id'
+import type { CanvasElement } from '../../shared/element'
+
+function shape(id: string, x: number, y: number): CanvasElement {
+  return {
+    id,
+    type: 'shape',
+    shapeKind: 'rectangle',
+    position: { x, y },
+    size: { width: 100, height: 60 },
+    text: id,
+    style: {},
+  }
+}
+
+function setup(): {
+  registry: ReturnType<typeof createBuiltinToolRegistry>
+  store: ReturnType<typeof createCanvasStore>
+  ctx: ToolExecutionContext
+} {
+  const store = createCanvasStore()
+  const elements = [
+    shape('a', 20, 20),
+    shape('b', 400, 20),
+    shape('c', 20, 300),
+    shape('d', 400, 300),
+  ]
+  store.applyTransaction({
+    id: 'tx-arrange',
+    origin: 'user',
+    actorId: 'user',
+    episode: 'ep-arrange',
+    hlc: { physical: Date.now(), counter: 1 },
+    operations: elements.map((element) => ({ kind: 'create', element })),
+  })
+  const port: ToolStorePort = {
+    apply: (transaction) => store.applyTransaction(transaction),
+    getDocument: () => store.getDocument(),
+  }
+  return {
+    registry: createBuiltinToolRegistry(),
+    store,
+    ctx: {
+      actorId: 'agent-arrange',
+      episode: 'ep-arrange',
+      store: port,
+      tempIds: createTempIdScope(() => `id-${Math.random()}`),
+    },
+  }
+}
+
+const call = (layout: string, extra: Record<string, unknown> = {}) => ({
+  callId: 'arrange-1',
+  toolName: 'arrange_elements',
+  input: { elementIds: ['a', 'b', 'c', 'd'], layout, ...extra },
+})
+
+describe('arrange_elements', () => {
+  it('2x2 grid 产生不重叠位置且一条事务', async () => {
+    const { registry, store, ctx } = setup()
+    const result = await registry.execute(call('grid', { columns: 2, gap: 24 }), ctx)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.transaction?.operations).toHaveLength(4)
+    const elements = Object.values(store.getDocument().elements)
+    for (const element of elements) {
+      expect(element.position.x).toBeGreaterThanOrEqual(64)
+      expect(element.position.y).toBeGreaterThanOrEqual(96)
+    }
+    for (let i = 0; i < elements.length; i += 1) {
+      for (let j = i + 1; j < elements.length; j += 1) {
+        const a = elements[i]!
+        const b = elements[j]!
+        const overlap =
+          a.position.x < b.position.x + b.size.width &&
+          a.position.x + a.size.width > b.position.x &&
+          a.position.y < b.position.y + b.size.height &&
+          a.position.y + a.size.height > b.position.y
+        expect(overlap).toBe(false)
+      }
+    }
+  })
+
+  it('row 排列保持 y 对齐; dryRun 不写 store', async () => {
+    const { registry, store, ctx } = setup()
+    const before = store.getDocument()
+    const dry = await registry.dryRun(call('row'), ctx)
+    expect(dry.kind).toBe('plan')
+    if (dry.kind === 'plan') expect(dry.plan.updates).toHaveLength(4)
+    expect(store.getDocument()).toBe(before)
+    const result = await registry.execute(call('row'), ctx)
+    expect(result.ok).toBe(true)
+    const ys = Object.values(store.getDocument().elements).map((element) => element.position.y)
+    expect(new Set(ys).size).toBe(1)
+  })
+
+  it('元素尺寸超过可用区域时拒绝而不是溢出画布', async () => {
+    const { registry, store, ctx } = setup()
+    const huge = { ...shape('huge', 0, 0), size: { width: 1200, height: 800 } }
+    store.applyTransaction({
+      id: 'tx-huge',
+      origin: 'user',
+      actorId: 'user',
+      episode: 'ep-arrange',
+      hlc: { physical: Date.now(), counter: 2 },
+      operations: [
+        { kind: 'create', element: huge },
+        { kind: 'create', element: shape('other', 0, 0) },
+      ],
+    })
+    const result = await registry.execute(
+      {
+        callId: 'arrange-huge',
+        toolName: 'arrange_elements',
+        input: { elementIds: ['huge', 'other'], layout: 'row' },
+      },
+      ctx,
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.message).toContain('放不下')
+  })
+
+  it('connector/scene 或缺失 ID 被拒绝', async () => {
+    const { registry, ctx } = setup()
+    const result = await registry.execute(
+      { ...call('grid'), input: { elementIds: ['a', 'missing'], layout: 'grid' } },
+      ctx,
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.code).toBe('invalid_params')
+    const badLayout = await registry.execute(call('diagonal'), ctx)
+    expect(badLayout.ok).toBe(false)
+  })
+})

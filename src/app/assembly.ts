@@ -13,6 +13,7 @@
 import { CanvasStoreError } from '../canvas/errors'
 import { createContextSnapshot } from '../agent/context/snapshot'
 import { createId } from '../shared/id'
+import { guardSceneRouting } from '../agent/quality/scene-routing'
 import type { AgentPanelDeps } from '../agent/panel'
 import { createMockRuntimeProvider } from '../agent/runtime'
 import { createBuiltinToolRegistry } from '../tools/builtin'
@@ -213,5 +214,7 @@ export function createAppAssembly(
       : Math.min(16_000, Math.max(1_000, Math.floor(contextWindow * 0.125)))
   const context = () => createContextSnapshot(store, { maxChars: contextMaxChars })
 
-  return { panelDeps: { runtime, executeTool, onHighlight, context } }
+  return {
+    panelDeps: { runtime, executeTool, onHighlight, context, guardToolCall: guardSceneRouting },
+  }
 }

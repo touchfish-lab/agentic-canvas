@@ -5,6 +5,11 @@ import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ViteDevSer
 import { handleProviderProxy, type ProviderProxyOptions } from './src/server/provider-proxy'
 import { handleWebSearch, type WebSearchOptions } from './src/server/web-search'
 import { createCollabRelayServer } from './src/server/collab-relay'
+import { handleImageProxy } from './src/server/image-proxy'
+import { handleImageGeneration, type ImageGenerationConfig } from './src/server/image-generation'
+import { openGeneratedAsset } from './src/server/generated-assets'
+import { handleEnvironmentImage } from './src/server/environment-image'
+import { handleVision, type VisionOptions } from './src/server/vision'
 
 // 路径别名与 tsconfig.json 的 paths 保持一致
 const aliases = {
@@ -66,6 +71,37 @@ function webSearchOptions(env: Readonly<Record<string, string>>): WebSearchOptio
   }
 }
 
+function visionOptions(env: Readonly<Record<string, string>>): VisionOptions {
+  return {
+    ...(env.VISION_API_KEY === undefined || env.VISION_API_KEY === ''
+      ? env.OPENAI_API_KEY === undefined || env.OPENAI_API_KEY === ''
+        ? {}
+        : { apiKey: env.OPENAI_API_KEY }
+      : { apiKey: env.VISION_API_KEY }),
+    ...(env.VISION_BASE_URL === undefined || env.VISION_BASE_URL === ''
+      ? env.OPENAI_BASE_URL === undefined || env.OPENAI_BASE_URL === ''
+        ? {}
+        : { baseURL: env.OPENAI_BASE_URL }
+      : { baseURL: env.VISION_BASE_URL }),
+    ...(env.VISION_MODEL !== undefined && env.VISION_MODEL !== ''
+      ? { model: env.VISION_MODEL }
+      : env.VITE_AGENT_MODEL !== undefined && env.VITE_AGENT_MODEL !== ''
+        ? { model: env.VITE_AGENT_MODEL }
+        : {}),
+  }
+}
+
+function imageGenerationOptions(env: Readonly<Record<string, string>>): ImageGenerationConfig {
+  return {
+    ...(env.COMFYUI_BASE_URL === undefined || env.COMFYUI_BASE_URL === ''
+      ? {}
+      : { baseURL: env.COMFYUI_BASE_URL }),
+    ...(env.COMFYUI_WORKFLOW_PATH === undefined || env.COMFYUI_WORKFLOW_PATH === ''
+      ? {}
+      : { workflowPath: env.COMFYUI_WORKFLOW_PATH }),
+  }
+}
+
 async function providerProxyMiddleware(
   request: IncomingMessage,
   response: ServerResponse,
@@ -73,7 +109,21 @@ async function providerProxyMiddleware(
 ): Promise<void> {
   const stripped = request.url ?? ''
   const isWebSearch = stripped.startsWith('/web-search')
-  if (!isWebSearch && !stripped.startsWith('/openai/') && !stripped.startsWith('/anthropic/')) {
+  const isImageProxy = stripped === '/image' || stripped.startsWith('/image?')
+  const isImageGeneration = stripped === '/image-gen'
+  const isEnvironmentImage = stripped === '/environment-image'
+  const isVision = stripped === '/vision'
+  const isGeneratedAsset = stripped.startsWith('/generated/')
+  if (
+    !isWebSearch &&
+    !isImageProxy &&
+    !isImageGeneration &&
+    !isEnvironmentImage &&
+    !isVision &&
+    !isGeneratedAsset &&
+    !stripped.startsWith('/openai/') &&
+    !stripped.startsWith('/anthropic/')
+  ) {
     response.statusCode = 404
     response.end('not found')
     return
@@ -82,6 +132,74 @@ async function providerProxyMiddleware(
   try {
     const url = new URL(`/api${stripped}`, `http://${request.headers.host ?? 'localhost'}`)
     const body = await readRequestBody(request)
+    if (isGeneratedAsset) {
+      const asset = await openGeneratedAsset(stripped.slice('/generated/'.length))
+      if (asset === null) {
+        response.statusCode = 404
+        response.end('not found')
+        return
+      }
+      response.statusCode = 200
+      response.setHeader('content-type', asset.contentType)
+      response.setHeader('cache-control', 'public, max-age=3600')
+      asset.stream.pipe(response)
+      return
+    }
+    if (isVision) {
+      const vision = await handleVision(
+        new Request(url, {
+          method: request.method ?? 'POST',
+          headers: toHeaders(request),
+          body: body === undefined ? undefined : new Blob([body]),
+        }),
+        visionOptions(env),
+      )
+      response.statusCode = vision.status
+      vision.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await vision.arrayBuffer()))
+      return
+    }
+    if (isEnvironmentImage) {
+      const environment = await handleEnvironmentImage(
+        new Request(url, {
+          method: request.method ?? 'POST',
+          headers: toHeaders(request),
+          body: body === undefined ? undefined : new Blob([body]),
+        }),
+      )
+      response.statusCode = environment.status
+      environment.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await environment.arrayBuffer()))
+      return
+    }
+    if (isImageGeneration) {
+      const generated = await handleImageGeneration(
+        new Request(url, {
+          method: request.method ?? 'POST',
+          headers: toHeaders(request),
+          body: body === undefined ? undefined : new Blob([body]),
+        }),
+        imageGenerationOptions(env),
+      )
+      response.statusCode = generated.status
+      generated.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await generated.arrayBuffer()))
+      return
+    }
+    if (isImageProxy) {
+      const source = url.searchParams.get('url')
+      if (source === null || source === '') {
+        response.statusCode = 400
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ error: '缺少 url' }))
+        return
+      }
+      const imageResponse = await handleImageProxy(source)
+      response.statusCode = imageResponse.status
+      imageResponse.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await imageResponse.arrayBuffer()))
+      return
+    }
     if (isWebSearch) {
       if (body !== undefined && body.byteLength > 64 * 1024) {
         response.statusCode = 413

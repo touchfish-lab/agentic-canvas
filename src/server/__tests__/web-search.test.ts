@@ -66,6 +66,49 @@ describe('web-search server proxy', () => {
     expect(tools[0]).toMatchObject({ type: 'web_search_20250305', name: 'web_search' })
   })
 
+  it('从正文 img 提取多张照片并过滤 logo/头像', async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.endsWith('/messages')) {
+        return new Response(
+          JSON.stringify({
+            content: [
+              {
+                type: 'web_search_tool_result',
+                content: [
+                  {
+                    type: 'web_search_result',
+                    url: 'https://93.184.216.34/news',
+                    title: '赛后返图',
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response(
+        `<html><body>
+          <img src="/static/logo.png">
+          <img data-src="https://cdn.example.com/team-photo-1.jpg">
+          <img src="https://cdn.example.com/team-photo-2.webp">
+        </body></html>`,
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      )
+    }) as unknown as typeof fetch
+    const response = await handleWebSearch(request({ queries: ['BLG T1 合照'] }), {
+      apiKey: 'test-key',
+      fetchImpl,
+      baseURL: 'https://search.test/anthropic/v1',
+      model: 'deepseek-chat',
+    })
+    const body = (await response.json()) as { images: Array<{ url: string }> }
+    expect(body.images.map((image) => image.url)).toEqual([
+      'https://cdn.example.com/team-photo-1.jpg',
+      'https://cdn.example.com/team-photo-2.webp',
+    ])
+  })
+
   it('没有 key、空 query、上游错误都有明确错误', async () => {
     const noKey = await handleWebSearch(request({ queries: ['x'] }), {})
     expect(noKey.status).toBe(401)

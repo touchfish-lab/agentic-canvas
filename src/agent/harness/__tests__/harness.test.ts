@@ -86,9 +86,58 @@ describe('AgentHarness', () => {
     const events = await collect(harness.send('创建'))
 
     expect(events.some((event) => event.kind === 'episode-started')).toBe(true)
+    const toolFinished = events.find((event) => event.kind === 'tool-finished')
+    expect(toolFinished).toMatchObject({ kind: 'tool-finished', step: 1 })
+    if (toolFinished?.kind === 'tool-finished') {
+      expect(toolFinished.durationMs).toBeGreaterThanOrEqual(0)
+    }
     expect(events.some((event) => event.kind === 'tool-started')).toBe(true)
     expect(events.some((event) => event.kind === 'tool-finished')).toBe(true)
     expect(events.some((event) => event.kind === 'request')).toBe(true)
+    expect(events.at(-1)?.kind).toBe('turn-finished')
+  })
+
+  it('guardToolCall 拒绝时直接返回失败结果,不调用 executeTool', async () => {
+    const runtime = createRuntime([
+      { kind: 'call', call },
+      { kind: 'say', text: '收到,改用 create_scene' },
+    ])
+    const executeTool = vi.fn(async (toolCall: ToolCall) => success(toolCall))
+    const guardToolCall = vi.fn(() => ({
+      ok: false as const,
+      code: 'invalid_params' as const,
+      message: '结构化请求请用 create_scene',
+    }))
+    const harness = new AgentHarness({ runtime, executeTool, guardToolCall })
+
+    const events = await collect(harness.send('做一个时间线'))
+    expect(guardToolCall).toHaveBeenCalledWith(call, '做一个时间线', 0)
+    expect(executeTool).not.toHaveBeenCalled()
+    const finished = events.find((event) => event.kind === 'tool-finished')
+    expect(finished).toMatchObject({
+      kind: 'tool-finished',
+      result: { ok: false, message: '结构化请求请用 create_scene' },
+    })
+    expect(events.at(-1)?.kind).toBe('turn-finished')
+  })
+
+  it('initialLastInput 让刷新后的 retry 仍然可用且不重复用户消息', async () => {
+    const runtime = createRuntime([{ kind: 'say', text: '重试成功' }])
+    const executeTool = vi.fn(async (toolCall: ToolCall) => success(toolCall))
+    const harness = new AgentHarness({
+      runtime,
+      executeTool,
+      initialLastInput: { text: '画一张海报' },
+    })
+    expect(harness.canRetry()).toBe(true)
+    const stream = harness.retry()
+    expect(stream).not.toBeNull()
+    const events = await collect(stream!)
+    expect(events[0]).toMatchObject({
+      kind: 'turn-started',
+      input: '画一张海报',
+      retry: true,
+    })
     expect(events.at(-1)?.kind).toBe('turn-finished')
   })
 

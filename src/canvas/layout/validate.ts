@@ -6,6 +6,8 @@ import type {
   ComparisonTableSpec,
   ProductMindmapSpec,
   SceneLayout,
+  EditorialArtDirection,
+  EditorialPosterSpec,
   SceneSpec,
   TimelineSpec,
 } from './types'
@@ -148,9 +150,33 @@ function validateTimeline(raw: Record<string, unknown>): SceneSpecValidation {
     }
   }
 
+  let image: { url: string; alt?: string } | undefined
+  if (raw.image !== undefined) {
+    if (typeof raw.image !== 'object' || raw.image === null || Array.isArray(raw.image)) {
+      return { ok: false, issue: { path: '/image', message: 'image 必须是对象' } }
+    }
+    const rawImage = raw.image as Record<string, unknown>
+    if (
+      typeof rawImage.url !== 'string' ||
+      !/^(https?:\/\/|data:image\/|\/api\/generated\/)/.test(rawImage.url)
+    ) {
+      return {
+        ok: false,
+        issue: {
+          path: '/image/url',
+          message: 'image.url 必须是 http(s)、data:image 或 /api/generated/ URL',
+        },
+      }
+    }
+    const alt =
+      rawImage.alt === undefined ? undefined : nonEmpty(rawImage.alt, '/image/alt', '图片说明', 120)
+    if (isIssue(alt)) return { ok: false, issue: alt }
+    image = { url: rawImage.url, ...(alt === undefined ? {} : { alt }) }
+  }
   const spec: TimelineSpec = {
     template: 'timeline',
     title,
+    ...(image === undefined ? {} : { image }),
     ...(subtitle === undefined ? {} : { subtitle }),
     ...(badge === undefined ? {} : { badge }),
     ...(timelineLabel === undefined ? {} : { timelineLabel }),
@@ -161,6 +187,216 @@ function validateTimeline(raw: Record<string, unknown>): SceneSpecValidation {
     ...(suitableFor === undefined ? {} : { suitableFor }),
     ...(conclusion === undefined ? {} : { conclusion }),
     ...(note === undefined ? {} : { note }),
+  }
+  return { ok: true, spec }
+}
+
+/** editorial-poster:全幅编辑海报,标题/导语/照片/要点/数据/落款。 */
+function validateEditorialPoster(raw: Record<string, unknown>): SceneSpecValidation {
+  const title = nonEmpty(raw.title, '/title', '标题', 80)
+  if (isIssue(title)) return { ok: false, issue: title }
+  const optionalText = (
+    key: string,
+    label: string,
+    max: number,
+  ): string | undefined | SceneValidationIssue => {
+    const value = raw[key]
+    if (value === undefined || value === '') return undefined
+    return nonEmpty(value, `/${key}`, label, max)
+  }
+  const kicker = optionalText('kicker', '眉题', 60)
+  if (isIssue(kicker)) return { ok: false, issue: kicker }
+  const subtitle = optionalText('subtitle', '副标题', 120)
+  if (isIssue(subtitle)) return { ok: false, issue: subtitle }
+  const badge = optionalText('badge', '徽标', 40)
+  if (isIssue(badge)) return { ok: false, issue: badge }
+  const intro = optionalText('intro', '简介', 280)
+  if (isIssue(intro)) return { ok: false, issue: intro }
+  const footer = optionalText('footer', '落款/来源', 120)
+  if (isIssue(footer)) return { ok: false, issue: footer }
+
+  let image: { url: string; alt?: string } | undefined
+  if (raw.image !== undefined) {
+    if (typeof raw.image !== 'object' || raw.image === null || Array.isArray(raw.image)) {
+      return { ok: false, issue: { path: '/image', message: 'image 必须是对象' } }
+    }
+    const rawImage = raw.image as Record<string, unknown>
+    if (
+      typeof rawImage.url !== 'string' ||
+      !/^(https?:\/\/|data:image\/|\/api\/generated\/)/.test(rawImage.url)
+    ) {
+      return {
+        ok: false,
+        issue: {
+          path: '/image/url',
+          message: 'image.url 必须是 http(s)、data:image 或 /api/generated/ URL',
+        },
+      }
+    }
+    const alt =
+      rawImage.alt === undefined ? undefined : nonEmpty(rawImage.alt, '/image/alt', '图片说明', 120)
+    if (isIssue(alt)) return { ok: false, issue: alt }
+    image = {
+      url: rawImage.url,
+      ...(alt === undefined ? {} : { alt }),
+    }
+  }
+
+  let highlights: string[] | undefined
+  if (raw.highlights !== undefined) {
+    if (!Array.isArray(raw.highlights) || raw.highlights.length > 4) {
+      return { ok: false, issue: { path: '/highlights', message: 'highlights 最多 4 项' } }
+    }
+    highlights = []
+    for (let index = 0; index < raw.highlights.length; index += 1) {
+      const item = nonEmpty(raw.highlights[index], `/highlights/${index}`, '要点', 120)
+      if (isIssue(item)) return { ok: false, issue: item }
+      highlights.push(item)
+    }
+  }
+
+  let stats: { label: string; value: string }[] | undefined
+  if (raw.stats !== undefined) {
+    if (!Array.isArray(raw.stats) || raw.stats.length > 4) {
+      return { ok: false, issue: { path: '/stats', message: 'stats 最多 4 项' } }
+    }
+    stats = []
+    for (let index = 0; index < raw.stats.length; index += 1) {
+      const item = raw.stats[index]
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+        return { ok: false, issue: { path: `/stats/${index}`, message: '数据项必须是对象' } }
+      }
+      const record = item as Record<string, unknown>
+      const label = nonEmpty(record.label, `/stats/${index}/label`, '数据名', 24)
+      if (isIssue(label)) return { ok: false, issue: label }
+      const value = nonEmpty(record.value, `/stats/${index}/value`, '数据值', 50)
+      if (isIssue(value)) return { ok: false, issue: value }
+      if (/^(待确认|待核实|待补充|未知|暂无|需确认|n\/a|—|-)$/i.test(value.trim())) {
+        return {
+          ok: false,
+          issue: { path: `/stats/${index}/value`, message: '数据值不能是占位符' },
+        }
+      }
+      stats.push({ label, value })
+    }
+  }
+
+  let artDirection: EditorialArtDirection | undefined
+  if (raw.artDirection !== undefined) {
+    if (
+      typeof raw.artDirection !== 'object' ||
+      raw.artDirection === null ||
+      Array.isArray(raw.artDirection)
+    ) {
+      return { ok: false, issue: { path: '/artDirection', message: 'artDirection 必须是对象' } }
+    }
+    const rawArt = raw.artDirection as Record<string, unknown>
+    const color = (key: string): string | undefined | SceneValidationIssue => {
+      const value = rawArt[key]
+      if (value === undefined) return undefined
+      if (typeof value !== 'string' || !/^(#[0-9a-f]{3,8}|rgba?\([^)]*\))$/i.test(value.trim())) {
+        return { path: `/artDirection/${key}`, message: `${key} 必须是 hex 或 rgba 颜色` }
+      }
+      return value.trim()
+    }
+    const accent = color('accent')
+    if (isIssue(accent)) return { ok: false, issue: accent }
+    const background = color('background')
+    if (isIssue(background)) return { ok: false, issue: background }
+    const text = color('text')
+    if (isIssue(text)) return { ok: false, issue: text }
+    const muted = color('muted')
+    if (isIssue(muted)) return { ok: false, issue: muted }
+    const overlay = color('overlay')
+    if (isIssue(overlay)) return { ok: false, issue: overlay }
+    const typography = rawArt.typography
+    if (
+      typography !== undefined &&
+      typography !== 'display' &&
+      typography !== 'serif' &&
+      typography !== 'condensed' &&
+      typography !== 'sports' &&
+      typography !== 'cinematic' &&
+      typography !== 'tech'
+    ) {
+      return {
+        ok: false,
+        issue: {
+          path: '/artDirection/typography',
+          message: 'typography 必须是 display/serif/condensed/sports/cinematic/tech',
+        },
+      }
+    }
+    const imageTreatment = rawArt.imageTreatment
+    if (
+      imageTreatment !== undefined &&
+      imageTreatment !== 'none' &&
+      imageTreatment !== 'noir' &&
+      imageTreatment !== 'sepia' &&
+      imageTreatment !== 'cinematic'
+    ) {
+      return {
+        ok: false,
+        issue: {
+          path: '/artDirection/imageTreatment',
+          message: 'imageTreatment 必须是 none/noir/sepia/cinematic',
+        },
+      }
+    }
+    const composition = rawArt.composition
+    if (
+      composition !== undefined &&
+      composition !== 'left' &&
+      composition !== 'center' &&
+      composition !== 'right' &&
+      composition !== 'split' &&
+      composition !== 'bottom'
+    ) {
+      return {
+        ok: false,
+        issue: {
+          path: '/artDirection/composition',
+          message: 'composition 必须是 left/center/right/split/bottom',
+        },
+      }
+    }
+    const titleFill = rawArt.titleFill
+    if (
+      titleFill !== undefined &&
+      titleFill !== 'solid' &&
+      titleFill !== 'gold' &&
+      titleFill !== 'silver'
+    ) {
+      return {
+        ok: false,
+        issue: { path: '/artDirection/titleFill', message: 'titleFill 必须是 solid/gold/silver' },
+      }
+    }
+    artDirection = {
+      ...(accent === undefined ? {} : { accent }),
+      ...(background === undefined ? {} : { background }),
+      ...(text === undefined ? {} : { text }),
+      ...(muted === undefined ? {} : { muted }),
+      ...(overlay === undefined ? {} : { overlay }),
+      ...(typography === undefined ? {} : { typography }),
+      ...(imageTreatment === undefined ? {} : { imageTreatment }),
+      ...(composition === undefined ? {} : { composition }),
+      ...(titleFill === undefined ? {} : { titleFill }),
+    }
+  }
+
+  const spec: EditorialPosterSpec = {
+    template: 'editorial-poster',
+    title,
+    ...(artDirection === undefined ? {} : { artDirection }),
+    ...(kicker === undefined ? {} : { kicker }),
+    ...(subtitle === undefined ? {} : { subtitle }),
+    ...(badge === undefined ? {} : { badge }),
+    ...(intro === undefined ? {} : { intro }),
+    ...(image === undefined ? {} : { image }),
+    ...(highlights === undefined ? {} : { highlights }),
+    ...(stats === undefined ? {} : { stats }),
+    ...(footer === undefined ? {} : { footer }),
   }
   return { ok: true, spec }
 }
@@ -232,14 +468,15 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
     raw.template !== 'product-mindmap' &&
     raw.template !== 'product-poster' &&
     raw.template !== 'comparison-table' &&
-    raw.template !== 'timeline'
+    raw.template !== 'timeline' &&
+    raw.template !== 'editorial-poster'
   ) {
     return {
       ok: false,
       issue: {
         path: '/template',
         message:
-          "template 只支持 'product-mindmap' / 'product-poster' / 'comparison-table' / 'timeline'",
+          "template 只支持 'product-mindmap' / 'product-poster' / 'comparison-table' / 'timeline' / 'editorial-poster'",
       },
     }
   }
@@ -249,6 +486,9 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
   }
   if (template === 'timeline') {
     return validateTimeline(raw)
+  }
+  if (template === 'editorial-poster') {
+    return validateEditorialPoster(raw)
   }
   const title = nonEmpty(raw.title, '/title', '标题', 80)
   if (isIssue(title)) return { ok: false, issue: title }
@@ -335,10 +575,16 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
       return { ok: false, issue: { path: '/image', message: 'image 必须是对象' } }
     }
     const rawImage = raw.image as Record<string, unknown>
-    if (typeof rawImage.url !== 'string' || !/^(https?:\/\/|data:image\/)/.test(rawImage.url)) {
+    if (
+      typeof rawImage.url !== 'string' ||
+      !/^(https?:\/\/|data:image\/|\/api\/generated\/)/.test(rawImage.url)
+    ) {
       return {
         ok: false,
-        issue: { path: '/image/url', message: 'image.url 必须是 http(s) 或 data:image URL' },
+        issue: {
+          path: '/image/url',
+          message: 'image.url 必须是 http(s)、data:image 或 /api/generated/ URL',
+        },
       }
     }
     const alt =

@@ -8,6 +8,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AgentHarness } from '../harness'
 import { AgentSession } from '../session/session'
+import { CanvasAgentLock, getTabOwner } from '../session/canvasLock'
+import { describeAgentImages } from '../../canvas/visual/attachments'
 import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
@@ -44,10 +46,34 @@ export interface UseAgentHarnessResult {
   /** 本轮被用户停止等需要提示一次的状态;下一次发送/重试时清除 */
   readonly notice: string | null
   readonly diagnostics: SessionDiagnostics
+  /** 另一个标签页持有当前画布的 Agent 写入锁 */
+  readonly locked: boolean
 }
 
-export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAgentHarnessResult {
-  const [session] = useState(() => new AgentSession(canvasId ?? 'default'))
+export function useAgentHarness(
+  deps: AgentPanelDeps,
+  canvasId?: string,
+  imageMode: 'native' | 'local' = 'native',
+): UseAgentHarnessResult {
+  // owner 存在 sessionStorage:StrictMode 两次初始化/刷新后仍是同一标签页身份,
+  // 因此同步 tryAcquire 不会把自己锁死。
+  const [lockState] = useState(() => {
+    const lock = new CanvasAgentLock(
+      canvasId ?? 'default',
+      window.localStorage,
+      Date.now,
+      undefined,
+      getTabOwner(),
+    )
+    return { lock, owned: lock.tryAcquire() }
+  })
+  const lock = lockState.lock
+  const [locked, setLocked] = useState(!lockState.owned)
+  const [session] = useState(() => {
+    const restored = new AgentSession(canvasId ?? 'default')
+    if (lockState.owned) restored.recoverInterruptedTurns()
+    return restored
+  })
   const [initialView] = useState(() => deriveSessionView(session.events()))
   const [diagnostics, setDiagnostics] = useState(() => deriveSessionDiagnostics(session.events()))
   useEffect(
@@ -73,12 +99,37 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
   const busyRef = useRef(false)
   const streamIdRef = useRef<string | null>(null)
   const harnessRef = useRef<AgentHarness | null>(null)
+  const preparingRef = useRef(false)
   const cleanupTimerRef = useRef<number | null>(null)
 
   if (harnessRef.current === null) {
+    const lastUser = [...session.events()].reverse().find((event) => event.kind === 'user')
     harnessRef.current = new AgentHarness({
       runtime: deps.runtime,
-      executeTool: deps.executeTool,
+      executeTool: (call, episode) => {
+        // 后台标签页 timer 被节流时 lease 可能已过期;每次工具写入前再验一次。
+        // StrictMode cleanup 也会短暂释放 lease,所以无其他 owner 时先尝试重取。
+        if (!lock.snapshot().owned && !lock.tryAcquire()) {
+          return Promise.resolve({
+            ok: false,
+            toolName: call.toolName,
+            callId: call.callId,
+            code: 'execution_failed',
+            message: '当前标签页已失去画布写入租约,工具未执行',
+          })
+        }
+        setLocked(false)
+        return deps.executeTool(call, episode)
+      },
+      ...(lastUser === undefined
+        ? {}
+        : {
+            initialLastInput: {
+              text: lastUser.text,
+              ...(lastUser.images === undefined ? {} : { images: lastUser.images }),
+            },
+          }),
+      ...(deps.guardToolCall === undefined ? {} : { guardToolCall: deps.guardToolCall }),
       history: () => buildSessionHistory(session.surfaceEvents()),
       ...(deps.context === undefined ? {} : { context: deps.context }),
       plugins: [new SessionRecorder(session)],
@@ -101,6 +152,29 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
       }, 0)
     }
   }, [session])
+
+  useEffect(() => {
+    const refreshLock = () => {
+      if (lock.snapshot().owned) {
+        if (!lock.renew()) setLocked(true)
+        return
+      }
+      if (lock.tryAcquire()) {
+        session.recoverInterruptedTurns()
+        setLocked(false)
+      } else {
+        setLocked(true)
+      }
+    }
+    // 不能在 effect 同步 setState;首帧后再尝试接管
+    const initialTimer = window.setTimeout(refreshLock, 0)
+    const timer = window.setInterval(refreshLock, 1_000)
+    return () => {
+      window.clearTimeout(initialTimer)
+      window.clearInterval(timer)
+      lock.release()
+    }
+  }, [lock, session])
 
   const finalizeStream = useCallback(() => {
     const id = streamIdRef.current
@@ -164,6 +238,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
               episode: event.episode,
               inputSummary: summarizeInput(event.call.input),
               status: 'running',
+              ...(event.step === undefined ? {} : { step: event.step }),
             },
           ])
           break
@@ -175,6 +250,7 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
                     ...record,
                     status: event.result.ok ? 'success' : 'failure',
                     result: event.result,
+                    ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
                   }
                 : record,
             ),
@@ -269,17 +345,42 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     ): Promise<void> => {
       const harness = harnessRef.current
       if (harness === null || busyRef.current) return
+      if (!lock.snapshot().owned && !lock.tryAcquire()) {
+        setLocked(true)
+        setNotice('另一个标签页正在使用当前画布,本轮输入未发送')
+        return
+      }
+      setLocked(false)
       const text = raw.trim()
       if (text === '' && images.length === 0) return
-      setNotice(null)
-      await consume(harness.send(text, { images }))
+      if (preparingRef.current) return
+      preparingRef.current = true
+      try {
+        let outboundText = text
+        if (imageMode === 'local' && images.length > 0) {
+          // 文本模型读图:本地转成 image_context;图片仍保留给 UI/session,
+          // provider adapter 根据 imageSupport=false 不发送 image block。
+          const context = await describeAgentImages(images)
+          outboundText = [text, context].filter((part) => part !== '').join('\n\n')
+        }
+        setNotice(null)
+        await consume(harness.send(outboundText, { images }))
+      } finally {
+        preparingRef.current = false
+      }
     },
-    [consume],
+    [consume, imageMode, lock],
   )
 
   const retry = useCallback(async (): Promise<void> => {
     const harness = harnessRef.current
     if (harness === null || busyRef.current) return
+    if (!lock.snapshot().owned && !lock.tryAcquire()) {
+      setLocked(true)
+      setNotice('另一个标签页正在使用当前画布,无法重试')
+      return
+    }
+    setLocked(false)
     const stream = harness.retry()
     if (stream === null) {
       setCanRetry(false)
@@ -287,11 +388,23 @@ export function useAgentHarness(deps: AgentPanelDeps, canvasId?: string): UseAge
     }
     setNotice(null)
     await consume(stream)
-  }, [consume])
+  }, [consume, lock])
 
   const stop = useCallback(() => {
     harnessRef.current?.stop()
   }, [])
 
-  return { entries, records, episodes, busy, send, retry, stop, canRetry, notice, diagnostics }
+  return {
+    entries,
+    records,
+    episodes,
+    busy,
+    send,
+    retry,
+    stop,
+    canRetry,
+    notice,
+    diagnostics,
+    locked,
+  }
 }

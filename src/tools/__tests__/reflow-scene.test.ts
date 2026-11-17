@@ -91,6 +91,53 @@ describe('reflow_scene', () => {
     ).toBe(newChildren.length)
   })
 
+  it('reflow 未显式传 artDirection 时继承原场景配色', async () => {
+    const { registry, store, ctx } = setup()
+    const created = await registry.execute(
+      call(
+        'create_scene',
+        {
+          template: 'editorial-poster',
+          title: '浅色海报',
+          kicker: 'LIGHT THEME',
+          artDirection: {
+            background: '#f8fafc',
+            text: '#0f172a',
+            accent: '#0f766e',
+            muted: '#64748b',
+          },
+        },
+        'create-light',
+      ),
+      ctx,
+    )
+    expect(created.ok).toBe(true)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+
+    const reflowed = await registry.execute(
+      call(
+        'reflow_scene',
+        {
+          sceneId: scene.id,
+          spec: { template: 'editorial-poster', title: '浅色海报', kicker: 'LIGHT THEME' },
+        },
+        'reflow-light',
+      ),
+      ctx,
+    )
+    expect(reflowed.ok).toBe(true)
+    const after = store.getDocument().elements[scene.id]
+    expect(after?.type).toBe('scene')
+    if (after?.type === 'scene') {
+      expect(
+        (after.spec as { artDirection?: { background?: string } }).artDirection?.background,
+      ).toBe('#f8fafc')
+    }
+  })
+
   it('先更新 scene.spec, 再 reflow 会改写场景内容', async () => {
     const { registry, store, ctx } = setup()
     const created = await registry.execute(call('create_scene', sceneInput), ctx)
@@ -140,6 +187,41 @@ describe('reflow_scene', () => {
     expect(texts).toContain('2018')
   })
 
+  it('reflow_scene 可直接带 spec 原子更新并重排', async () => {
+    const { registry, store, ctx } = setup()
+    const created = await registry.execute(call('create_scene', sceneInput), ctx)
+    expect(created.ok).toBe(true)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+    const nextSpec = {
+      ...sceneInput,
+      title: '林李大战 · 编辑版',
+      events: [
+        ...sceneInput.events,
+        { year: '2016', detail: '里约半决赛。' },
+        { year: '2018', detail: '全英第 40 次交手。' },
+      ],
+    }
+    const result = await registry.execute(
+      call('reflow_scene', { sceneId: scene.id, spec: nextSpec }, 'atomic-reflow'),
+      ctx,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
+    expect(result.transaction?.operations.filter((op) => op.kind === 'update')).toHaveLength(1)
+    const after = store.getDocument().elements[scene.id]
+    if (after?.type !== 'scene') throw new Error('scene gone')
+    expect(after.title).toBe('林李大战 · 编辑版')
+    expect(after.spec).toMatchObject({ title: '林李大战 · 编辑版' })
+    expect(
+      Object.values(store.getDocument().elements)
+        .filter((element) => element.sceneId === scene.id && element.type === 'text')
+        .some((element) => (element as { text: string }).text.includes('2018')),
+    ).toBe(true)
+  })
+
   it('update_elements 写入非法 scene.spec 时拒绝且 store 不变', async () => {
     const { registry, store, ctx } = setup()
     const created = await registry.execute(call('create_scene', sceneInput), ctx)
@@ -163,6 +245,34 @@ describe('reflow_scene', () => {
     if (result.ok) return
     expect(result.code).toBe('invalid_params')
     expect(store.getDocument()).toBe(before)
+  })
+
+  it('editorial-poster reflow 会把图片更新为 cover-top', async () => {
+    const { registry, store, ctx } = setup()
+    const spec = {
+      template: 'editorial-poster',
+      title: '打破宿命',
+      kicker: 'S16 半决赛',
+      image: { url: 'https://cdn.example.com/team.jpg', alt: '赛后返图' },
+      highlights: ['终结 13 年魔咒'],
+      stats: [{ label: '赛果', value: 'BLG 3:1 T1' }],
+    }
+    const created = await registry.execute(call('create_scene', spec, 'create-poster'), ctx)
+    if (!created.ok) throw new Error(created.message)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+    const reflowed = await registry.execute(
+      call('reflow_scene', { sceneId: scene.id }, 'reflow-poster'),
+      ctx,
+    )
+    expect(reflowed.ok).toBe(true)
+    if (!reflowed.ok) throw new Error(reflowed.message)
+    const image = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'image',
+    )
+    expect(image).toMatchObject({ style: { fit: 'cover-top' } })
   })
 
   it('删除 scene 级联删除子元素, 悬挂 sceneId 被不变量拒绝', async () => {
