@@ -63,6 +63,8 @@ describe('设置抽屉(issue #57)', () => {
         runtimeLabel="Mock"
         ambientEnabled
         onAmbientToggle={() => {}}
+        workspaceDark={false}
+        onWorkspaceDarkToggle={() => {}}
         onClearAllCanvas={() => {}}
         canvasCount={1}
       />,
