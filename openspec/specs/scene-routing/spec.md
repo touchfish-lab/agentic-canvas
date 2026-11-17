@@ -1,7 +1,8 @@
 # scene-routing Specification
 
 ## Purpose
-TBD - created by archiving change canvas-scene-interaction. Update Purpose after archive.
+
+定义结构化请求的路由门禁:用户明确要求时间线、横评、产品海报或结构图等结构化产出、且 create_elements 一次创建 ≥ 8 个元素时,必须拒绝执行并返回可重试错误,引导改用 create_scene 对应模板;小范围补充则放行。保证结构化场景走模板产出而非散装元素。
 
 ## Requirements
 

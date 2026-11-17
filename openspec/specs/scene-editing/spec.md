@@ -1,7 +1,8 @@
 # scene-editing Specification
 
 ## Purpose
-TBD - created by archiving change canvas-scene-interaction. Update Purpose after archive.
+
+定义场景内容编辑契约:用户可在场景检查器中编辑已持久化的 SceneSpec,保存时先校验、再以一条事务更新 scene 元数据并重排子元素,sceneId 保持不变。保证编辑原子可撤销、刷新后内容仍在。
 
 ## Requirements
 

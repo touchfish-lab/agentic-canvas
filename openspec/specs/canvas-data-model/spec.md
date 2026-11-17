@@ -1,7 +1,8 @@
 # canvas-data-model Specification
 
 ## Purpose
-TBD - created by archiving change m0-foundation. Update Purpose after archive.
+
+定义画布文档的数据模型契约:文本、图形、连线三类元素统一建模,connector 以元素 ID(而非坐标)引用两端,CanvasDocument 可 JSON 序列化并通过 schemaVersion 支持版本兼容迁移。保证画布数据可持久化、刷新可恢复、可跨版本演进。
 
 ## Requirements
 

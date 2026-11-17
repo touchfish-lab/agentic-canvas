@@ -1,7 +1,8 @@
 # canvas-tools Specification
 
 ## Purpose
-TBD - created by archiving change m2-p0-tools. Update Purpose after archive.
+
+定义画布批量修改工具的契约:支持批量更新已有元素、批量删除并级联清理连线引用;dry-run 模式校验参数但不写画布。所有操作经 Tool Registry 统一执行,以事务落盘、可追溯可撤销。
 
 ## Requirements
 

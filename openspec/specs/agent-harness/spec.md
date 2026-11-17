@@ -1,7 +1,8 @@
 # agent-harness Specification
 
 ## Purpose
-TBD - created by archiving change m2-agent-harness. Update Purpose after archive.
+
+定义 Agent turn 循环的编排契约:Harness 拥有完整 turn 循环,取消可贯通到 provider 并支持重试,校验流完整性与工具参数,运行模式(真实/Mock)可切换且模式标识反映真实模型。Harness 可脱离 UI 独立测试。
 
 ## Requirements
 

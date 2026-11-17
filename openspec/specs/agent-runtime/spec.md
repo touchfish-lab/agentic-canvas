@@ -1,7 +1,8 @@
 # agent-runtime Specification
 
 ## Purpose
-TBD - created by archiving change m0-foundation. Update Purpose after archive.
+
+定义模型接入层的契约:统一 Runtime 接口隔离具体 provider,支持可替换实现——真实 provider 走原生 function calling 并覆盖流式与非流式行为,Mock Agent 离线可用。使上层 Harness 与工具体系不绑定任何模型供应商。
 
 ## Requirements
 
