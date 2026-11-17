@@ -175,6 +175,14 @@ export class CanvasCollabClient {
         this.lww.hydrateFromTransactions(snapshot.transactions)
         return
       }
+      if (event.type === 'transient_changed') {
+        for (const tx of snapshot.transactions) {
+          if (!this.lww.hasSeenTransaction(tx.id)) {
+            this.lww.recordTransaction(tx)
+          }
+        }
+        return
+      }
       if (event.type === 'transaction_applied' && event.transaction !== undefined) {
         this.lww.recordTransaction(event.transaction)
         if (!this.applyingRemote) {
@@ -442,6 +450,13 @@ export class CanvasCollabClient {
           : []
         const incomingDoc = message.document as CanvasDocument | undefined
 
+        const remoteKnownIds = new Set<string>()
+        for (const tx of incomingTxs) {
+          if (tx && typeof tx.id === 'string') {
+            remoteKnownIds.add(tx.id)
+          }
+        }
+
         this.applyingRemote = true
         try {
           const localSnap = this.store.getSnapshot()
@@ -468,6 +483,16 @@ export class CanvasCollabClient {
           }
         } finally {
           this.applyingRemote = false
+        }
+
+        // 将离线或单机阶段产生的本端独有增量事务补推至同房间成员，达成双向同步收敛
+        if (this.mode === 'collab' && this.state === 'connected') {
+          const localTransactions = this.store.getSnapshot().transactions
+          for (const tx of localTransactions) {
+            if (!remoteKnownIds.has(tx.id)) {
+              this.broadcastTransaction(tx)
+            }
+          }
         }
         return
       }
