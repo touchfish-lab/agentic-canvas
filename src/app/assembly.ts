@@ -14,6 +14,7 @@ import { CanvasStoreError } from '../canvas/errors'
 import { createContextSnapshot } from '../agent/context/snapshot'
 import { createId } from '../shared/id'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
+import type { SearchMode } from '../agent/search'
 import type { AgentPanelDeps } from '../agent/panel'
 import { createMockRuntimeProvider } from '../agent/runtime'
 import { createBuiltinToolRegistry } from '../tools/builtin'
@@ -119,6 +120,17 @@ export interface AppAssemblyOptions {
   /** 默认 Mock;真实 provider 由外层注入,避免把 key 或 provider 细节带进面板。 */
   readonly runtimeProvider?: AgentRuntimeProvider
   readonly runtimeConfig?: RuntimeConfig
+  readonly defaultSearchMode?: SearchMode
+  readonly getLocalActorIds?: () => string | ReadonlySet<string> | undefined
+  readonly getPeerNames?: () => Readonly<Record<string, string>> | undefined
+}
+
+function resolveDefaultSearchMode(explicit?: SearchMode): SearchMode {
+  if (explicit !== undefined) return explicit
+  const raw = (import.meta as { env?: Record<string, string | undefined> }).env
+    ?.VITE_AGENT_SEARCH_MODE
+  if (raw === 'semantic' || raw === 'hybrid' || raw === 'keyword') return raw
+  return 'keyword'
 }
 
 export function createAppAssembly(
@@ -127,7 +139,12 @@ export function createAppAssembly(
 ): {
   readonly panelDeps: AgentPanelDeps
 } {
-  const registry = createBuiltinToolRegistry()
+  const registry = createBuiltinToolRegistry({
+    defaultSearchMode: resolveDefaultSearchMode(options.defaultSearchMode),
+    getStoreSnapshot: () => store.getSnapshot(),
+    getLocalActorIds: options.getLocalActorIds,
+    getPeerNames: options.getPeerNames,
+  })
   const runtimeProvider = options.runtimeProvider ?? createMockRuntimeProvider()
   const runtime = runtimeProvider.createRuntime({
     config: options.runtimeConfig ?? {},
@@ -212,7 +229,12 @@ export function createAppAssembly(
     contextWindow === undefined
       ? 12_000
       : Math.min(16_000, Math.max(1_000, Math.floor(contextWindow * 0.125)))
-  const context = () => createContextSnapshot(store, { maxChars: contextMaxChars })
+  const context = () =>
+    createContextSnapshot(store, {
+      maxChars: contextMaxChars,
+      localActorIds: options.getLocalActorIds?.(),
+      peerNames: options.getPeerNames?.(),
+    })
 
   return {
     panelDeps: { runtime, executeTool, onHighlight, context, guardToolCall: guardSceneRouting },

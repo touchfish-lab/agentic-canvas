@@ -5,10 +5,12 @@
  * 不读 DOM、不调用模型。选中元素永远保留,token 预算先裁历史再裁附近。
  */
 
+import { resolveActiveTransactions } from '../../canvas/attribution'
 import type { CanvasElement } from '../../shared/element'
 import type { CanvasStore, CanvasStoreSnapshot } from '../../shared/store'
 import { renderCanvasContext, toPromptPayload } from './render'
 import type { CanvasContext, CanvasSummary, ContextElement, HistorySummary } from './types'
+import { classifyTransactionRole, resolveActorLabel } from './version-summary'
 
 export interface BuildContextOptions {
   readonly selectedIds?: readonly string[]
@@ -16,6 +18,10 @@ export interface BuildContextOptions {
   readonly historyLimit?: number
   /** 渲染后 system 文本的字符预算(含身份说明);默认 14000,选中元素不计入裁剪。 */
   readonly maxChars?: number
+  /** 本地用户 actorId 集合(含协同会话 actorId),用于区分本地用户与远程协作者 */
+  readonly localActorIds?: string | ReadonlySet<string>
+  /** 协作者 actorId → 显示名称映射 */
+  readonly peerNames?: Readonly<Record<string, string>>
 }
 
 const DEFAULT_NEARBY_LIMIT = 8
@@ -114,17 +120,49 @@ function buildSummary(elements: readonly CanvasElement[]): CanvasSummary {
   }
 }
 
+function labelFromRecord(
+  record: Readonly<Record<string, unknown>> | undefined,
+  fallbackId: string,
+): string {
+  if (record === undefined) return fallbackId
+  if (typeof record.text === 'string' && record.text.trim() !== '')
+    return record.text.trim().slice(0, 24)
+  if (typeof record.title === 'string' && record.title.trim() !== '')
+    return record.title.trim().slice(0, 24)
+  if (typeof record.alt === 'string' && record.alt.trim() !== '')
+    return record.alt.trim().slice(0, 24)
+  return fallbackId
+}
+
 function buildHistory(
   transactions: CanvasStoreSnapshot['transactions'],
   liveElements: ReadonlyMap<string, CanvasElement>,
   limit: number,
+  options: Pick<BuildContextOptions, 'localActorIds' | 'peerNames'> = {},
 ): HistorySummary[] {
   const grouped = new Map<string, HistorySummary>()
+  const activeTransactions = resolveActiveTransactions(transactions)
+  const knownLabels = new Map<string, string>()
 
   // 同一元素同一字段只保留最后一笔仍成立的 update。
   // 连续拖动/连续改文字时,中间态不再作为独立历史注入;也避免“撤销后又被另一笔事务改成同值”复活旧 episode。
   const latestUpdate = new Map<string, number>()
-  transactions.forEach((transaction, index) => {
+  activeTransactions.forEach((transaction, index) => {
+    for (const op of transaction.operations) {
+      if (op.kind === 'create') {
+        const record = op.element as Record<string, unknown>
+        if (typeof record.id === 'string') {
+          knownLabels.set(record.id, labelFromRecord(record, record.id))
+        }
+      } else if (op.kind === 'update') {
+        const patch = op.patch as Record<string, unknown>
+        if (typeof patch.text === 'string' && patch.text.trim() !== '') {
+          knownLabels.set(op.elementId, patch.text.trim().slice(0, 24))
+        } else if (typeof patch.title === 'string' && patch.title.trim() !== '') {
+          knownLabels.set(op.elementId, patch.title.trim().slice(0, 24))
+        }
+      }
+    }
     if (transaction.origin !== 'user' || transaction.reverts !== undefined) return
     for (const operation of transaction.operations) {
       if (operation.kind !== 'update') continue
@@ -134,12 +172,13 @@ function buildHistory(
     }
   })
 
-  transactions.forEach((transaction, transactionIndex) => {
+  activeTransactions.forEach((transaction, transactionIndex) => {
     // Agent 工具变更已经由 session tool history 表达,这里只保留用户手动变更,避免重复注入。
     // 撤销/重做事务带有 reverts,是新产生的状态迁移,不应再作为“用户编辑”事实注入。
     if (transaction.origin !== 'user' || transaction.reverts !== undefined) return
 
     const ids: string[] = []
+    const actions: string[] = []
     for (const operation of transaction.operations) {
       const id =
         operation.kind === 'create'
@@ -148,7 +187,10 @@ function buildHistory(
       if (id === '') continue
       if (operation.kind === 'delete') {
         // 删除后被撤销则不能再报“已删除”
-        if (!liveElements.has(id)) ids.push(id)
+        if (!liveElements.has(id)) {
+          ids.push(id)
+          actions.push(`删除「${knownLabels.get(id) ?? id}」`)
+        }
         continue
       }
       const element = liveElements.get(id)
@@ -163,25 +205,41 @@ function buildHistory(
             JSON.stringify(element[key as keyof CanvasElement]) === JSON.stringify(value),
         )
         if (!stillCurrent) continue
+        actions.push(
+          `修改「${labelFromRecord(element as unknown as Record<string, unknown>, id)}」`,
+        )
+      } else {
+        actions.push(
+          `新建「${labelFromRecord(element as unknown as Record<string, unknown>, id)}」`,
+        )
       }
       ids.push(id)
     }
     if (ids.length === 0) return
 
+    const role = classifyTransactionRole(transaction, options.localActorIds)
+    const actorRole = role === 'remote-user' ? 'remote-user' : 'local-user'
+    const actorLabel = resolveActorLabel(actorRole, transaction.actorId, options.peerNames)
+
     const existing = grouped.get(transaction.episode)
     if (existing) {
+      const mergedActions = [...new Set([...(existing.actions ?? []), ...actions])].slice(0, 4)
       grouped.set(transaction.episode, {
         ...existing,
         operationCount: existing.operationCount + ids.length,
         elementIds: [...new Set([...existing.elementIds, ...ids])],
+        actions: mergedActions,
       })
     } else {
       grouped.set(transaction.episode, {
         episode: transaction.episode,
         origin: transaction.origin,
         actorId: transaction.actorId,
+        actorRole,
+        actorLabel,
         operationCount: ids.length,
         elementIds: [...new Set(ids)],
+        actions: [...new Set(actions)].slice(0, 4),
       })
     }
   })
@@ -230,7 +288,10 @@ export function buildCanvasContext(
     .map(({ element }) => toContextElement(element))
 
   const historyLimit = options.historyLimit ?? DEFAULT_HISTORY_LIMIT
-  let history = buildHistory(snapshot.transactions, byId, historyLimit)
+  let history = buildHistory(snapshot.transactions, byId, historyLimit, {
+    localActorIds: options.localActorIds,
+    peerNames: options.peerNames,
+  })
   const summary = buildSummary(elements)
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS
 

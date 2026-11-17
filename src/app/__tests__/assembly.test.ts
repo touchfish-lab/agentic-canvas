@@ -143,4 +143,47 @@ describe('createAppAssembly(#27)', () => {
     expect(store.getSnapshot().highlightedIds).toEqual(['elem-1'])
     expect(store.getSnapshot().focusedId).toBe('elem-1')
   })
+
+  it('summarize_canvas_history 读取真实 store 事务历史并区分协作者', async () => {
+    const store = createCanvasStore()
+    store.applyTransaction({
+      id: 'tx-collab-1',
+      origin: 'user',
+      actorId: 'peer-bob',
+      episode: 'ep-collab-bob',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [
+        {
+          kind: 'create',
+          element: {
+            id: 'bob-node',
+            type: 'text',
+            position: { x: 40, y: 40 },
+            size: { width: 160, height: 48 },
+            text: 'Bob 新增节点',
+            style: {},
+          },
+        },
+      ],
+    })
+
+    const { panelDeps } = createAppAssembly(store, {
+      getPeerNames: () => ({ 'peer-bob': 'Bob' }),
+    })
+
+    const result = await panelDeps.executeTool(
+      {
+        callId: 'sum-assembly',
+        toolName: 'summarize_canvas_history',
+        input: { focus: 'who-changed-what' },
+      },
+      'ep-summary-check',
+    )
+
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.summary).toContain('Bob')
+      expect(result.affectedIds).toContain('bob-node')
+    }
+  })
 })
