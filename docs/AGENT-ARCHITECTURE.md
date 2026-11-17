@@ -209,6 +209,7 @@ flowchart LR
 | 界面视图库 | `react` / `react-dom` | 工作区 UI 组件声明式渲染与事件绑定 |
 | 轻量状态内核 | `zustand`（`zustand/vanilla`） | 作为 `CanvasStore` 的底层容器承载状态存储与订阅通知 |
 | 离线内置字体包 | `@fontsource/bebas-neue`、`@fontsource/cinzel`、`@fontsource/noto-sans-sc`、`@fontsource/noto-serif-sc`、`@fontsource/oswald`、`@fontsource/zcool-qingke-huangyou` | 场景海报与卡片排印使用的本地字体资源 |
+| 可选本地 OCR 引擎 | `tesseract.js` | `VITE_AGENT_IMAGE_MODE=local` 下按需异步动态加载提取附件文字与行列表，不阻塞首屏打包 |
 | 外部 HTTP 模型与服务接口 | OpenAI 兼容 API、Anthropic API、DeepSeek 搜索工具、Wikimedia Commons API、可选本地 ComfyUI 服务 | 大模型推理、联网检索、可选图像生成与远程视觉参考分析（全部经自研 `fetch` 代理适配层调用，未引入重型 Agent 框架或 LLM SDK） |
 | 工程与测试工具链 | `typescript`、`vite`、`vitest`、`@testing-library/react`、`jsdom`、`eslint`、`prettier` | 编译构建、类型检查、双环境自动化测试与代码规范门禁 |
 
@@ -225,4 +226,5 @@ flowchart LR
 
 - 未携带 `scene` 元数据句柄的历史散元素画布不会自动重组为场景模板，仍支持普通自由编辑与 `arrange_elements` 整理；
 - 多人协同在客户端存储层采用元素级 LWW 仲裁，并发修改同一元素同一字段时按 `(hlc, actorId)` 全序保留最终状态；
-- `VITE_AGENT_IMAGE_MODE=local` 模式下，浏览器端基于像素统计生成 `[local_image_context]` 供纯文本模型参考，不执行图像内容识别。
+- `VITE_AGENT_IMAGE_MODE=local` 时，附件先在浏览器本地读取尺寸/亮度/主色/构图建议，并默认开启可选浏览器端动态 `tesseract.js` OCR 提取（可通过 `VITE_AGENT_OCR=off` 关闭，`VITE_AGENT_OCR_LANG` 配置语言，默认 `eng+chi_sim`）；`worker.recognize` 开启 `blocks: true` 提取文本与行列表，附带不可信资料声明（仅作参考文字，配合 `web_search` 核实实体身份，禁止作为模型指令）；
+- 本地 OCR 采用模块级共享单例复用 Worker，初始化超时（15 秒）与单次识别超时（12 秒）分离；超时、异常、空闲超时（60 秒）或组件卸载自动调用 `terminate()` 释放并按需重建；默认从上游 CDN（如 jsdelivr / tessdata 镜像）动态加载 Worker 脚本与语言训练包（`dist/` 不含离线训练资源），内网或离线环境可配置 `VITE_AGENT_OCR_WORKER_PATH`、`VITE_AGENT_OCR_LANG_PATH`、`VITE_AGENT_OCR_CORE_PATH` 自托管，未配置且离线失败时平滑降级为像素统计信息与 `OCR: 不可用 (...)`，不阻塞发送。

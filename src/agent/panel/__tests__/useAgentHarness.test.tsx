@@ -57,6 +57,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 describe('useAgentHarness 租约接线', () => {
@@ -113,5 +114,52 @@ describe('useAgentHarness 租约接线', () => {
     expect(executeTool).not.toHaveBeenCalled()
     expect(resumed).toHaveLength(1)
     expect(resumed[0]?.result).toMatchObject({ ok: false, code: 'execution_failed' })
+  })
+
+  it('local 图片预处理期间显示进度提示并拦截重复点击，完成后恢复正常发送', async () => {
+    vi.stubEnv('VITE_AGENT_OCR', 'off')
+    const sentInputs: string[] = []
+    const runtime: AgentRuntime = {
+      async *converse(request) {
+        sentInputs.push(request.message)
+        yield { kind: 'episode-started', episode: 'episode-local-img' }
+        yield { kind: 'turn-done' }
+      },
+      resume: () => {},
+      tools: () => [],
+    }
+    const { result } = renderHook(() =>
+      useAgentHarness(createDeps(runtime, neverCalledTool()), CANVAS_ID, 'local'),
+    )
+
+    const sampleImage = {
+      mediaType: 'image/png' as const,
+      data: 'AAAA',
+      name: 'clip.png',
+    }
+
+    let firstPromise: Promise<void> | undefined
+    act(() => {
+      firstPromise = result.current.send('请根据图片整理要点', [sampleImage])
+    })
+
+    await waitFor(() => {
+      expect(result.current.notice).toBe('正在本地解析图片与提取文字…')
+    })
+
+    await act(async () => {
+      await result.current.send('重复发送')
+    })
+    expect(result.current.notice).toBe('上一轮附件仍在处理，请稍候')
+
+    await act(async () => {
+      await firstPromise
+    })
+
+    await waitFor(() => {
+      expect(sentInputs).toHaveLength(1)
+    })
+    expect(sentInputs[0]).toContain('[local_image_context]')
+    expect(result.current.notice).toBeNull()
   })
 })
