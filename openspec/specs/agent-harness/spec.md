@@ -1,0 +1,95 @@
+# agent-harness Specification
+
+## Purpose
+
+定义 Agent turn 循环的编排契约:Harness 拥有完整 turn 循环,取消可贯通到 provider 并支持重试,校验流完整性与工具参数,运行模式(真实/Mock)可切换且模式标识反映真实模型。Harness 可脱离 UI 独立测试。
+
+## Requirements
+
+### Requirement: Harness 拥有完整 turn 循环
+
+`AgentHarness` 必须（MUST）拥有一次用户指令的完整生命周期：创建 turn、消费 Runtime 事件、执行 tool-call、resume、结束或失败；UI 不得（MUST NOT）自行消费 Runtime 的工具循环。
+
+#### Scenario: 文本 turn
+- **WHEN** Runtime 只返回文本事件
+- **THEN** harness 依次发出 turn-started、text-delta、turn-finished，UI 不执行任何工具
+
+#### Scenario: 工具 turn
+- **WHEN** Runtime 发出 tool-call
+- **THEN** harness 调用注入的 executeTool，将结果 resume 给 Runtime，并继续消费直到 turn-done
+
+### Requirement: 取消与重试
+
+Harness 必须（MUST）支持取消进行中的 turn，并把取消与失败区分；重试必须（MUST）创建新 turn，不得复用未完成的工具状态。
+
+#### Scenario: 用户停止
+- **WHEN** 用户在工具执行前调用 stop
+- **THEN** harness 发出 turn-aborted，未完成的 tool-call 不再执行
+
+#### Scenario: 失败后重试
+- **WHEN** 一个 turn 因 provider 错误失败，用户重试
+- **THEN** 新 turn 保留用户消息，旧 turn 的未完成 assistant/tool 记录被标记为丢弃
+
+### Requirement: 取消贯通到 provider
+
+取消必须（MUST）沿 harness → runtime → provider 传递 AbortSignal，真正中断上游请求，而不是只停止本地消费；被取消的 turn 必须以 `aborted` 错误码结束且不可自动重试。
+
+#### Scenario: 停止时上游仍在生成
+- **WHEN** 用户在一轮请求进行中调用 stop
+- **THEN** provider 请求被 abort，harness 发出 turn-aborted，runtime 返回 `{ code: 'aborted', retryable: false }`，不记录为失败
+
+### Requirement: 流完整性与工具参数校验
+
+Provider 适配层必须（MUST）区分「流正常结束」与「流被截断」：缺少完成标记（OpenAI 的 `[DONE]`/`finish_reason`、Anthropic 的 `message_stop`）时不得（MUST NOT）把已收到的部分内容当作成功轮；工具参数不是合法 JSON 对象时必须（MUST）报错，不得（MUST NOT）用空参数执行工具。
+
+#### Scenario: 流在中途断开
+- **WHEN** 上游连接在完成标记前关闭
+- **THEN** 适配层抛出可重试错误，UI 显示失败而不是「完成」
+
+#### Scenario: 工具参数损坏
+- **WHEN** provider 返回的 tool-call arguments 无法解析为 JSON 对象
+- **THEN** 适配层抛出 `ProviderRequestError`，该工具不被执行，画布不产生半成品变更
+
+### Requirement: Harness 可独立测试
+
+Harness 必须（MUST）在不依赖 React DOM 的情况下被驱动和断言其事件序列。
+
+#### Scenario: 并发发送被拒绝
+- **WHEN** 一个 turn 尚未结束时有第二次 send
+- **THEN** 第二次调用立即抛出「不能并发」错误，不覆盖进行中的 turn
+
+#### Scenario: 纯 TypeScript 测试
+- **WHEN** 测试注入 Mock Runtime 与 executeTool stub
+- **THEN** 可以断言事件顺序、工具调用参数和 resume 次数
+
+### Requirement: 模式标识反映真实模型
+
+面板必须（MUST）显示当前 provider 与模型：Mock 显示“Mock 模式”，真实 provider 显示 `<provider> · <model>`，未配置模型时显示“默认模型”；标识不得（MUST NOT）暴露 baseURL、key 或任何凭据。
+
+#### Scenario: 配置真实 provider
+- **WHEN** `VITE_AGENT_PROVIDER=openai-compatible`、`VITE_AGENT_MODEL=gpt-4o-mini`
+- **THEN** 面板模式标识为 `OpenAI · gpt-4o-mini`
+
+#### Scenario: 未配置模型
+- **WHEN** 只配置了 provider
+- **THEN** 标识为 `OpenAI · 默认模型`，而不是空白或 undefined
+
+### Requirement: 运行模式可切换
+
+面板必须（MUST）在配置了真实 provider 时提供 Mock / 真实 provider 的选择；切换只替换 runtime，不得（MUST NOT）清空 store、会话记录或本地文档。turn 运行中必须（MUST）禁用切换；选择必须（MUST）持久化，读到无法识别的值或存储不可用时回落 Mock 并给出一次可见提示。
+
+#### Scenario: 切换到真实 provider
+- **WHEN** 用户在面板选择真实 provider
+- **THEN** 模式标识变为 `<provider> · <model>`，选择写入本地键 `ac::agent::mode::v1`，既有消息仍在
+
+#### Scenario: 本轮正在运行
+- **WHEN** turn 尚未结束
+- **THEN** 模式选择器禁用，并提示本轮结束后可切换
+
+#### Scenario: 存档损坏
+- **WHEN** `ac::agent::mode::v1` 的值不是 `mock`/`real`
+- **THEN** 以 Mock 启动并显示「本地模式设置无法识别,已回到 Mock 模式」
+
+#### Scenario: 选了 real 但环境没配置 provider
+- **WHEN** 本地存的是 `real` 而 `VITE_AGENT_PROVIDER` 未配置
+- **THEN** 实际使用 Mock，模式标识为 `Mock 模式`
