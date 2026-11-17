@@ -20,16 +20,20 @@ import { researchWebHandler, researchWebTool } from './research-web'
 import { analyzeReferenceHandler, analyzeReferenceTool } from './analyze-reference'
 import { generateImageHandler, generateImageTool } from './generate-image'
 import { environmentImageHandler, environmentImageTool } from './environment-image'
+import { connectElementsHandler, connectElementsTool } from './connect-elements'
+import { inspectCanvasHandler, inspectCanvasTool } from './inspect-canvas'
 
 /** 向已有注册表注册全部内置工具。 */
 export function registerBuiltinTools(registry: BuiltinToolRegistry): void {
   registry.register(createElementsTool, createElementsHandler)
   registry.register(createSceneTool, createSceneHandler)
   registry.register(updateElementsTool, updateElementsHandler)
+  registry.register(connectElementsTool, connectElementsHandler)
   registry.register(webSearchTool, webSearchHandler)
   registry.register(reflowSceneTool, reflowSceneHandler)
   registry.register(searchElementsTool, searchElementsHandler)
   registry.register(arrangeElementsTool, arrangeElementsHandler)
+  registry.register(inspectCanvasTool, inspectCanvasHandler)
   registry.register(researchBriefTool, researchBriefHandler)
   registry.register(researchWebTool, researchWebHandler)
   registry.register(analyzeReferenceTool, analyzeReferenceHandler)
