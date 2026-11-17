@@ -18,12 +18,18 @@ describe('local image context', () => {
         },
         artDirection: { composition: 'bottom', titleFill: 'gold' },
         rationale: ['aspect=0.75 → bottom'],
+        ocr: {
+          text: 'PGL MAJOR SINGAPORE 2026',
+          lines: ['PGL MAJOR SINGAPORE 2026', 'BLG 3:1 T1'],
+          confidence: 91,
+        },
       },
     ])
     expect(text).toContain('1200x1600')
     expect(text).toContain('#d4af37')
     expect(text).toContain('"composition":"bottom"')
     expect(text).toContain('不是视觉模型')
+    expect(text).toContain('OCR 文字: PGL MAJOR')
   })
 
   it('读取失败仍返回可读占位,不阻塞发送', () => {
