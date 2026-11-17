@@ -19,8 +19,8 @@
 ## 3. 验收
 
 - [x] 3.1 (C) `update_elements` / `delete_elements` 执行、dryRun、级联删除测试
-- [ ] 3.2 (A/C) 与 `m2-agent-harness` 6.4 对照确认
+- [x] 3.2 (A/C) 与 `m2-agent-harness` 6.4 对照确认
   - **A 侧已对照确认(2026-11-06)**：`design.md` 冻结的 `ToolRegistryFacade.list/execute/dryRun`、`ToolExecutionContext`(`actorId`/`episode`/`store`/`tempIds`)、`ToolStorePort.apply/getDocument` 与 `m2-agent-harness` 6.4 的接口约定一致。
   - 实现侧核对:`update-elements.ts` / `delete-elements.ts` 只通过 `ctx.store.apply` / `ctx.store.getDocument` 读写,未直接触碰 `CanvasStore`,与冻结契约相符。
-  - **C 侧待确认**：本条为 `(A/C)` 共同项,C 确认后勾选。
+  - **C 侧已确认(2026-11-16,issue #59,@szzhangkkk)**：6.4 签字中明确 `reverts?` 归属事务层、「不影响 `m2-p0-tools` 已冻结的三处接口」,即本条对照确认;C 侧无保留意见。
 - [x] 3.3 (C) 撤销/重做回归与输入框焦点守卫
