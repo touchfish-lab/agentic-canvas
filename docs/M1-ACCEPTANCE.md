@@ -49,7 +49,7 @@ npm run format:check
 | 线 | 验收内容 | 状态 |
 |---|---|---|
 | A | 画布/store/渲染/用户创建/持久化 | **通过**(2026-11-06 在 main `cf0b705` 复核,见第 4.1 节) |
-| B | Runtime/Mock/面板/执行记录/引用定位 | 待 B 自检 + C 复核 |
+| B | Runtime/Mock/面板/执行记录/引用定位 | **自动化复核通过**(2026-11-18 在 `d5daadd` 基线复核,见第 4.2 节;待 C 确认) |
 | C | Registry/create_elements/校验/tempId | 待 C 确认 |
 
 > 说明：B 已在集成分支完成自动化与手工复核；A/C 的最终勾选在 PR #31 review 中完成，避免代签。
@@ -68,6 +68,19 @@ npm run format:check
 | 会话键缺 `style`(#33 路径) | 不白屏，显示「已跳过 1 个无法恢复的画布」 |
 
 结论：画布创建、渲染、持久化与刷新恢复均通过；A 线验收完成。
+
+### 4.2 B 线复核记录(2026-11-18)
+
+环境：基线 `main` @ `d5daadd`（含 PR #84 分支 `feat/b-semantic-search-and-collab-summary` 复核），运行完整 CI 门禁与自动化测试套件：
+
+| 项 | 证据与结果 |
+| --- | --- |
+| Mock Runtime 脚本化回放与 tool-call/resume 链路 | `src/agent/runtime/__tests__/mock.test.ts` 全部通过 |
+| 对话面板消息流、执行记录按 episode 分组、停止与失败重试 | `src/agent/panel/__tests__/AgentPanel.test.tsx`（14 用例）全部通过 |
+| 组装层接线与引用定位高亮/聚焦 | `src/app/__tests__/assembly.test.ts` 全部通过 |
+| Mock → tool-call → registry → 真实 CanvasStore → 面板记录端到端 | `src/app/__tests__/m1-e2e.test.tsx` 全部通过 |
+
+结论：M1 阶段 B 线 Runtime、面板与首工具端到端自动化链路全部通过。
 
 ## 5. M2 proposal
 

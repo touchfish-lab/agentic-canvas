@@ -29,13 +29,16 @@ export interface CanvasSummary {
   } | null
 }
 
-/** 用户手动画布变更摘要;Agent 变更走 session tool history。 */
+/** 用户手动画布变更摘要(区分本地用户与远程协作者);Agent 变更走 session tool history。 */
 export interface HistorySummary {
   readonly episode: string
   readonly origin: 'user' | 'agent'
   readonly actorId: string
+  readonly actorRole?: 'local-user' | 'remote-user'
+  readonly actorLabel?: string
   readonly operationCount: number
   readonly elementIds: readonly string[]
+  readonly actions?: readonly string[]
 }
 
 export interface CanvasContext {
