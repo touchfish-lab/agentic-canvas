@@ -16,7 +16,7 @@ export interface BuildContextOptions {
   readonly selectedIds?: readonly string[]
   readonly nearbyLimit?: number
   readonly historyLimit?: number
-  /** 渲染后 system 文本的字符预算(含身份说明);默认 14000,选中元素不计入裁剪。 */
+  /** 渲染后 system 文本的字符预算(含身份说明);默认 14500,选中元素不计入裁剪。 */
   readonly maxChars?: number
   /** 本地用户 actorId 集合(含协同会话 actorId),用于区分本地用户与远程协作者 */
   readonly localActorIds?: string | ReadonlySet<string>
@@ -26,7 +26,7 @@ export interface BuildContextOptions {
 
 const DEFAULT_NEARBY_LIMIT = 8
 const DEFAULT_HISTORY_LIMIT = 5
-const DEFAULT_MAX_CHARS = 14_000
+const DEFAULT_MAX_CHARS = 14_500
 
 /**
  * 身份说明与 prompt 包裹的固定开销:预算必须按「真正发给 provider 的文本」计量,
