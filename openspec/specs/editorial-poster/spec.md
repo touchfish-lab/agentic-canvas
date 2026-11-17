@@ -1,7 +1,8 @@
 # editorial-poster Specification
 
 ## Purpose
-TBD - created by archiving change canvas-scene-interaction. Update Purpose after archive.
+
+定义 editorial-poster 海报模板契约:真实照片全幅铺底,深色遮罩上叠加眉题、超大标题、副标题与要点等版式;无照片时用深色氛围底,不显示占位卡。远程照片经同源 /api/image 代理加载(校验 URL、DNS 私网、重定向与图片大小)以规避防盗链/CORS;无授权图时生成无图草稿并如实标注。
 
 ## Requirements
 

@@ -1,7 +1,8 @@
 # element-retrieval Specification
 
 ## Purpose
-TBD - created by archiving change canvas-scene-interaction. Update Purpose after archive.
+
+定义元素检索契约:只读工具 search_elements 按关键词匹配元素文本与 scene spec,返回真实元素 ID 与摘要,不产生任何事务。供 Agent 与用户在修改前定位目标元素。
 
 ## Requirements
 

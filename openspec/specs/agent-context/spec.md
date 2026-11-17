@@ -1,7 +1,8 @@
 # agent-context Specification
 
 ## Purpose
-TBD - created by archiving change m2-agent-harness. Update Purpose after archive.
+
+定义发送给模型的上下文构建契约:按画布当前状态构建结构化上下文(元素与连线可辨识),对持久化历史做摘要与压缩且不丢失信息,真实 provider 与 Mock 的上下文保持一致,token 预算按真实请求计量而非估算。
 
 ## Requirements
 

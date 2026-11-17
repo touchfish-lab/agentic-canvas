@@ -1,7 +1,8 @@
 # canvas-undo Specification
 
 ## Purpose
-TBD - created by archiving change m2-p0-tools. Update Purpose after archive.
+
+定义画布撤销的契约:撤销以事务为粒度生成逆向操作,作为 origin 'user' 的归因事务提交,保留原始事务并通过 reverts 关联;同一 episode 的多条事务合并为一次 undo,redo 按正向恢复整组。保证 Agent 一轮多工具操作可整体回退。
 
 ## Requirements
 

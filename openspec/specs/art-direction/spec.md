@@ -1,7 +1,8 @@
 # art-direction Specification
 
 ## Purpose
-TBD - created by archiving change canvas-scene-interaction. Update Purpose after archive.
+
+定义海报视觉方向的契约:research_brief 把海报任务拆成事实/照片/环境/风格四类 query,产出可持久化的 artDirection(配色/字体/图片调色)并随 SceneSpec 持久化;驱动 create_scene 的背景、强调色、构图与标题质感。提供至少 6 套 display 字体模板、5 种构图与 3 种标题填充;未显式提供 artDirection 时按文案推断默认风格。
 
 ## Requirements
 

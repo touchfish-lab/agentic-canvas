@@ -1,7 +1,8 @@
 # project-scaffold Specification
 
 ## Purpose
-TBD - created by archiving change m0-foundation. Update Purpose after archive.
+
+定义仓库工程基建契约:标准目录结构(前端与 server 分层)、ESLint/Prettier 代码规范、CI 合并门禁(lint、format、typecheck、test、build)与功能性 PR 必带测试的提交要求。这是所有后续 change 进入 main 的统一工程前提。
 
 ## Requirements
 

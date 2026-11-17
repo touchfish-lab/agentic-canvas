@@ -1,7 +1,8 @@
 # element-arrangement Specification
 
 ## Purpose
-TBD - created by archiving change canvas-scene-interaction. Update Purpose after archive.
+
+定义元素自动整理契约:arrange_elements 工具支持 grid/row/column 排布,只修改元素位置,结果落在安全区且互不重叠,并作为一条可撤销事务提交。
 
 ## Requirements
 

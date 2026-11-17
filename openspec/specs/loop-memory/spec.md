@@ -1,7 +1,8 @@
 # loop-memory Specification
 
 ## Purpose
-TBD - created by archiving change m2-agent-harness. Update Purpose after archive.
+
+定义 per-canvas 会话记忆契约:每个画布的记忆相互隔离,Agent 行为记录为可压缩的记忆条目,provider-visible 历史在压缩后保持自洽,记忆随会话持久化。保证刷新后 Agent 上下文不丢失。
 
 ## Requirements
 
