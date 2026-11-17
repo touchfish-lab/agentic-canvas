@@ -1,7 +1,7 @@
 # scene-layout Specification
 
 ## Purpose
-TBD - created by archiving change canvas-layout. Update Purpose after archive.
+结构化场景内容的模板与确定性布局。本规格约束 SceneSpec 的语义字段(不要求模型提供坐标)、写入前的边界 / ID / 引用 / 重叠校验、单事务写入、scene 持久化与 reflow,以及 mindmap / product-poster / comparison-table / timeline 四类模板的排布约定;不定义渲染层细节与用户手势。
 
 ## Requirements
 

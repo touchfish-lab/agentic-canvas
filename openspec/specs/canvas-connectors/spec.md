@@ -1,7 +1,7 @@
 # canvas-connectors Specification
 
 ## Purpose
-TBD - created by archiving change canvas-connections. Update Purpose after archive.
+画布连接线的创建、锚点与路由。本规格约束从已有元素连接点创建 connector(禁止自连 / 连到 connector)、锚点持久化与端点跟随、圆角正交折线路由与箭头渲染;不定义协同广播与冲突收敛(属 canvas-collaboration)。
 
 ## Requirements
 

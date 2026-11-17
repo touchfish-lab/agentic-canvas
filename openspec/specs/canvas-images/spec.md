@@ -1,7 +1,7 @@
 # canvas-images Specification
 
 ## Purpose
-TBD - created by archiving change canvas-layout. Update Purpose after archive.
+图片元素的表示与海报中的图片使用。本规格约束 `ImageElement` 的最小字段(非空 `src`、位置/尺寸、`fit`)与 SVG 渲染方式,以及 `product-poster` 在有图/无图时的主视觉与占位行为;不定义图片抓取、缓存与跨域代理(属服务端 image-proxy / image-generation 能力)。
 
 ## Requirements
 
