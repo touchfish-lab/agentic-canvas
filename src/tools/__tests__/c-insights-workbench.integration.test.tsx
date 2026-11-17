@@ -115,8 +115,10 @@ describe('组 4 主动发现画布体检与 AI 修复工作台闭环', () => {
     const dock = screen.getByTestId('right-workbench')
     await waitFor(
       () => {
-        expect(dock.textContent).toContain('arrange_elements')
-        expect(dock.textContent).toContain('已通过 C 的 registry 创建 6 个元素')
+        expect(dock.querySelector('.user-bubble')?.textContent).toContain('arrange_elements')
+        expect(dock.querySelectorAll('.inline-exec').length).toBeGreaterThan(0)
+        expect(dock.querySelector('.agent-text')?.textContent?.trim().length).toBeGreaterThan(0)
+        expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(6)
       },
       { timeout: 6000 },
     )
