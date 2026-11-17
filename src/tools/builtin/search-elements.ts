@@ -1,4 +1,4 @@
-/** search_elements:按关键词检索画布元素,大画布下先定位再让模型读细节。 */
+/** search_elements:可插拔画布元素检索(支持关键词、语义向量与混合模式),只读不修改画布。 */
 
 import type {
   DryRunResult,
@@ -8,30 +8,39 @@ import type {
   ToolExecutionResult,
 } from '../protocol'
 import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
-import type { CanvasElement } from '../../shared/element'
+import {
+  createHybridElementSearcher,
+  type CanvasElementSearcher,
+  type ElementSearchMatch,
+  type SearchMode,
+} from '../../agent/search'
+
+export type { ElementSearchMatch }
 
 const MAX_LIMIT = 20
+const VALID_MODES: readonly SearchMode[] = ['keyword', 'semantic', 'hybrid']
 
-export interface ElementSearchMatch {
-  readonly id: string
-  readonly type: CanvasElement['type']
-  readonly kind?: string
-  readonly text: string
-  readonly snippet: string
-  readonly score: number
+export interface SearchElementsHandlerOptions {
+  readonly searcher?: CanvasElementSearcher
+  readonly defaultMode?: SearchMode
 }
 
 export const searchElementsTool: ToolDefinition = {
   name: 'search_elements',
   description:
-    '按关键词检索当前画布元素,返回元素 ID、类型、文本和 spec 摘要。' +
+    '按关键词或语义相似度检索当前画布元素,返回元素 ID、类型、文本和 spec 摘要。' +
     '画布较大或用户问“哪些元素/在哪/找出所有…”时先用本工具定位,再用 update/delete 的 ID。' +
-    '只读,不修改画布。',
+    '支持 mode="keyword"|"semantic"|"hybrid",未配置向量服务时自动回退关键词检索。只读,不修改画布。',
   inputSchema: {
     type: 'object',
     properties: {
-      query: { type: 'string', description: '关键词,支持空格分隔多个词' },
+      query: { type: 'string', description: '检索关键词或自然语言查询' },
       limit: { type: 'number', description: `最多返回数量,1-${MAX_LIMIT}` },
+      mode: {
+        type: 'string',
+        enum: ['keyword', 'semantic', 'hybrid'],
+        description: '检索模式:keyword(精确关键词) / semantic(语义向量) / hybrid(混合)',
+      },
     },
     required: ['query'],
     additionalProperties: false,
@@ -49,105 +58,112 @@ function invalid(call: ToolCall, message: string, path = '/query'): ToolExecutio
   }
 }
 
-function elementText(element: CanvasElement): { text: string; snippet: string; kind?: string } {
-  switch (element.type) {
-    case 'text':
-    case 'shape':
-      return { text: element.text, snippet: element.text.slice(0, 160), kind: element.type }
-    case 'connector':
-      return { text: element.text ?? '', snippet: 'connector', kind: 'connector' }
-    case 'image':
-      return { text: element.alt ?? '图片', snippet: element.src.slice(0, 120), kind: 'image' }
-    case 'scene': {
-      const spec = JSON.stringify(element.spec)
-      return {
-        text: element.title,
-        snippet: `${element.template} · ${spec.slice(0, 160)}`,
-        kind: element.template,
-      }
-    }
+function parseMode(raw: unknown): SearchMode | undefined | 'invalid' {
+  if (raw === undefined) return undefined
+  if (typeof raw === 'string' && (VALID_MODES as readonly string[]).includes(raw)) {
+    return raw as SearchMode
   }
+  return 'invalid'
 }
 
-function matchElement(
-  element: CanvasElement,
-  tokens: readonly string[],
-): ElementSearchMatch | undefined {
-  const { text, snippet, kind } = elementText(element)
-  const haystack = [text, snippet, kind ?? '', element.id].join(' ').toLowerCase()
-  if (!tokens.every((token) => haystack.includes(token))) return undefined
-  let score = tokens.reduce((sum, token) => sum + (haystack.split(token).length - 1), 0)
-  if (tokens.some((token) => text.toLowerCase().includes(token))) score += 3
-  if (kind !== undefined && tokens.some((token) => kind.toLowerCase().includes(token))) score += 2
+export function createSearchElementsHandler(
+  options: SearchElementsHandlerOptions = {},
+): BuiltinToolHandler {
+  const searcher = options.searcher ?? createHybridElementSearcher()
+
   return {
-    id: element.id,
-    type: element.type,
-    ...(kind === undefined ? {} : { kind }),
-    text: text.slice(0, 120),
-    snippet,
-    score,
-  }
-}
+    async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
+      const query = typeof call.input.query === 'string' ? call.input.query.trim() : ''
+      if (query === '') return invalid(call, 'query 必须是非空字符串')
+      if (query.length > 80) return invalid(call, 'query 不能超过 80 字符')
 
-export const searchElementsHandler: BuiltinToolHandler = {
-  async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
-    const query = typeof call.input.query === 'string' ? call.input.query.trim() : ''
-    if (query === '') return invalid(call, 'query 必须是非空字符串')
-    if (query.length > 80) return invalid(call, 'query 不能超过 80 字符')
-    const rawLimit = call.input.limit
-    const limit = rawLimit === undefined ? 8 : typeof rawLimit === 'number' ? rawLimit : NaN
-    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-      return invalid(call, `limit 必须是 1-${MAX_LIMIT} 的整数`, '/limit')
-    }
-    const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
-    const matches: ElementSearchMatch[] = []
-    for (const element of Object.values(ctx.store.getDocument().elements)) {
-      const match = matchElement(element, tokens)
-      if (match !== undefined) matches.push(match)
-    }
-    matches.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
-    const results = matches.slice(0, limit)
-    if (results.length === 0) {
+      const rawLimit = call.input.limit
+      const limit = rawLimit === undefined ? 8 : typeof rawLimit === 'number' ? rawLimit : NaN
+      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+        return invalid(call, `limit 必须是 1-${MAX_LIMIT} 的整数`, '/limit')
+      }
+
+      const parsedMode = parseMode(call.input.mode)
+      if (parsedMode === 'invalid') {
+        return invalid(call, 'mode 必须是 keyword / semantic / hybrid 之一', '/mode')
+      }
+      const mode = parsedMode ?? options.defaultMode
+
+      const elements = Object.values(ctx.store.getDocument().elements)
+      const response = await searcher.search(elements, {
+        query,
+        limit,
+        ...(mode === undefined ? {} : { mode }),
+      })
+
+      const output = {
+        query: response.query,
+        mode: response.mode,
+        effectiveProvider: response.effectiveProvider,
+        ...(response.degradedReason === undefined
+          ? {}
+          : { degradedReason: response.degradedReason }),
+        matches: response.matches,
+        total: response.total,
+      }
+
+      if (response.matches.length === 0) {
+        return {
+          ok: true,
+          toolName: searchElementsTool.name,
+          callId: call.callId,
+          affectedIds: [],
+          output,
+          summary: `未找到匹配“${query}”的元素。`,
+        }
+      }
+
+      const modeNote =
+        response.degradedReason === undefined
+          ? `[${response.effectiveProvider}]`
+          : `[已回退 ${response.effectiveProvider}: ${response.degradedReason}]`
+      const summary = [
+        `找到 ${response.total} 个匹配“${query}”的元素 ${modeNote},返回前 ${response.matches.length} 个:`,
+        ...response.matches.map(
+          (match) =>
+            `- ${match.id} (${match.type}${match.kind === undefined ? '' : `/${match.kind}`}): ${match.text || match.snippet}`,
+        ),
+      ].join('\n')
+
       return {
         ok: true,
         toolName: searchElementsTool.name,
         callId: call.callId,
-        affectedIds: [],
-        output: { query, matches: [] },
-        summary: `未找到匹配“${query}”的元素。`,
+        affectedIds: response.matches.map((match) => match.id),
+        output,
+        summary,
       }
-    }
-    const summary = [
-      `找到 ${matches.length} 个匹配“${query}”的元素,返回前 ${results.length} 个:`,
-      ...results.map(
-        (match) =>
-          `- ${match.id} (${match.type}${match.kind === undefined ? '' : `/${match.kind}`}): ${match.text || match.snippet}`,
-      ),
-    ].join('\n')
-    return {
-      ok: true,
-      toolName: searchElementsTool.name,
-      callId: call.callId,
-      affectedIds: results.map((match) => match.id),
-      output: { query, matches: results, total: matches.length },
-      summary,
-    }
-  },
+    },
 
-  async dryRun(call: ToolCall): Promise<DryRunResult> {
-    const query = typeof call.input.query === 'string' ? call.input.query.trim() : ''
-    if (query === '') {
-      return { kind: 'error', error: invalid(call, 'query 必须是非空字符串') }
-    }
-    return {
-      kind: 'plan',
-      plan: {
-        toolName: searchElementsTool.name,
-        callId: call.callId,
-        creates: [],
-        updates: [],
-        deletes: [],
-      },
-    }
-  },
+    async dryRun(call: ToolCall): Promise<DryRunResult> {
+      const query = typeof call.input.query === 'string' ? call.input.query.trim() : ''
+      if (query === '') {
+        return { kind: 'error', error: invalid(call, 'query 必须是非空字符串') }
+      }
+      const parsedMode = parseMode(call.input.mode)
+      if (parsedMode === 'invalid') {
+        return {
+          kind: 'error',
+          error: invalid(call, 'mode 必须是 keyword / semantic / hybrid 之一', '/mode'),
+        }
+      }
+      return {
+        kind: 'plan',
+        plan: {
+          toolName: searchElementsTool.name,
+          callId: call.callId,
+          creates: [],
+          updates: [],
+          deletes: [],
+        },
+      }
+    },
+  }
 }
+
+export const searchElementsHandler: BuiltinToolHandler = createSearchElementsHandler()

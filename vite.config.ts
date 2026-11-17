@@ -10,6 +10,7 @@ import { handleImageGeneration, type ImageGenerationConfig } from './src/server/
 import { openGeneratedAsset } from './src/server/generated-assets'
 import { handleEnvironmentImage } from './src/server/environment-image'
 import { handleVision, type VisionOptions } from './src/server/vision'
+import { handleEmbeddings, type EmbeddingsProxyOptions } from './src/server/embeddings'
 
 // 路径别名与 tsconfig.json 的 paths 保持一致
 const aliases = {
@@ -102,6 +103,24 @@ function imageGenerationOptions(env: Readonly<Record<string, string>>): ImageGen
   }
 }
 
+function embeddingsOptions(env: Readonly<Record<string, string>>): EmbeddingsProxyOptions {
+  const apiKey =
+    env.EMBEDDING_API_KEY !== undefined && env.EMBEDDING_API_KEY !== ''
+      ? env.EMBEDDING_API_KEY
+      : env.OPENAI_API_KEY
+  const baseURL =
+    env.EMBEDDING_BASE_URL !== undefined && env.EMBEDDING_BASE_URL !== ''
+      ? env.EMBEDDING_BASE_URL
+      : env.OPENAI_BASE_URL
+  return {
+    ...(apiKey === undefined || apiKey === '' ? {} : { apiKey }),
+    ...(baseURL === undefined || baseURL === '' ? {} : { baseURL }),
+    ...(env.EMBEDDING_MODEL === undefined || env.EMBEDDING_MODEL === ''
+      ? {}
+      : { model: env.EMBEDDING_MODEL }),
+  }
+}
+
 async function providerProxyMiddleware(
   request: IncomingMessage,
   response: ServerResponse,
@@ -109,6 +128,7 @@ async function providerProxyMiddleware(
 ): Promise<void> {
   const stripped = request.url ?? ''
   const isWebSearch = stripped.startsWith('/web-search')
+  const isEmbeddings = stripped === '/embeddings'
   const isImageProxy = stripped === '/image' || stripped.startsWith('/image?')
   const isImageGeneration = stripped === '/image-gen'
   const isEnvironmentImage = stripped === '/environment-image'
@@ -116,6 +136,7 @@ async function providerProxyMiddleware(
   const isGeneratedAsset = stripped.startsWith('/generated/')
   if (
     !isWebSearch &&
+    !isEmbeddings &&
     !isImageProxy &&
     !isImageGeneration &&
     !isEnvironmentImage &&
@@ -132,6 +153,26 @@ async function providerProxyMiddleware(
   try {
     const url = new URL(`/api${stripped}`, `http://${request.headers.host ?? 'localhost'}`)
     const body = await readRequestBody(request)
+    if (isEmbeddings) {
+      if (body !== undefined && body.byteLength > 512 * 1024) {
+        response.statusCode = 413
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ error: '向量请求体过大' }))
+        return
+      }
+      const embResponse = await handleEmbeddings(
+        new Request(url, {
+          method: request.method ?? 'POST',
+          headers: toHeaders(request),
+          body: body === undefined ? undefined : new Blob([body]),
+        }),
+        embeddingsOptions(env),
+      )
+      response.statusCode = embResponse.status
+      embResponse.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await embResponse.arrayBuffer()))
+      return
+    }
     if (isGeneratedAsset) {
       const asset = await openGeneratedAsset(stripped.slice('/generated/'.length))
       if (asset === null) {
