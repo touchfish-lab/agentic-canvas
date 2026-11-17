@@ -11,7 +11,7 @@ import {
   suggestReferenceDirection,
   type ReferenceAnalysis,
 } from './reference'
-import { createOcrProvider, type OcrProvider, type OcrResult } from './ocr'
+import { getSharedOcrProvider, type OcrProvider, type OcrResult } from './ocr'
 
 export interface AttachmentImageContext {
   readonly index: number
@@ -130,7 +130,7 @@ async function readOne(
     let ocrError: string | undefined
     if (ocr !== null) {
       try {
-        ocrResult = await withTimeout(ocr.recognize(image), 12_000)
+        ocrResult = await ocr.recognize(image)
       } catch (error) {
         ocrError = error instanceof Error ? error.message : String(error)
       }
@@ -153,9 +153,12 @@ async function readOne(
   }
 }
 
-export async function describeAgentImages(images: readonly AgentImage[]): Promise<string> {
+export async function describeAgentImages(
+  images: readonly AgentImage[],
+  ocrProvider?: OcrProvider | null,
+): Promise<string> {
   if (images.length === 0) return ''
-  const ocr = createOcrProvider()
+  const ocr = ocrProvider === undefined ? getSharedOcrProvider() : ocrProvider
   const contexts = await Promise.all(images.map((image, index) => readOne(image, index, ocr)))
   return formatImageContext(contexts)
 }

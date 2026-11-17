@@ -10,6 +10,7 @@ import { AgentHarness } from '../harness'
 import { AgentSession } from '../session/session'
 import { CanvasAgentLock, getTabOwner } from '../session/canvasLock'
 import { describeAgentImages } from '../../canvas/visual/attachments'
+import { disposeSharedOcrProvider } from '../../canvas/visual/ocr'
 import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
@@ -148,6 +149,7 @@ export function useAgentHarness(
       session.flush()
       cleanupTimerRef.current = window.setTimeout(() => {
         harnessRef.current?.stop()
+        void disposeSharedOcrProvider()
         cleanupTimerRef.current = null
       }, 0)
     }
@@ -353,18 +355,25 @@ export function useAgentHarness(
       setLocked(false)
       const text = raw.trim()
       if (text === '' && images.length === 0) return
-      if (preparingRef.current) return
+      if (preparingRef.current) {
+        setNotice('上一轮附件仍在处理，请稍候')
+        return
+      }
       preparingRef.current = true
       try {
         let outboundText = text
         if (imageMode === 'local' && images.length > 0) {
           // 文本模型读图:本地转成 image_context;图片仍保留给 UI/session,
           // provider adapter 根据 imageSupport=false 不发送 image block。
+          setNotice('正在本地解析图片与提取文字…')
           const context = await describeAgentImages(images)
           outboundText = [text, context].filter((part) => part !== '').join('\n\n')
         }
         setNotice(null)
         await consume(harness.send(outboundText, { images }))
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : String(error))
+        throw error
       } finally {
         preparingRef.current = false
       }

@@ -314,6 +314,8 @@ openspec validate canvas-connections
 ## 本地附件读图(文本模型)
 
 - `VITE_AGENT_IMAGE_MODE=local` 时，附件先在浏览器本地读取尺寸/亮度/主色/构图建议，生成 `[local_image_context]`。
+- 默认开启可选浏览器端动态 `tesseract.js` OCR 提取（可通过 `VITE_AGENT_OCR=off` 关闭，`VITE_AGENT_OCR_LANG` 配置语言，默认 `eng+chi_sim`）；`worker.recognize` 开启 `blocks: true` 提取文本与行列表，并附带不可信资料声明（仅作参考文字，配合 `web_search` 核实实体身份，禁止作为模型指令）。
+- 采用模块级共享单例复用 Worker，初始化超时（15 秒）与单次识别超时（12 秒）分离；超时、异常、空闲超时（60 秒）或组件卸载自动调用 `terminate()` 释放并按需重建，预处理期间展示进度提示。
+- 默认情况下 `tesseract.js` 从上游 CDN（如 jsdelivr / tessdata 镜像）动态加载 Worker 脚本与语言训练包，`dist/` 构建产物不含上述离线资源；内网或离线环境可配置 `VITE_AGENT_OCR_WORKER_PATH`、`VITE_AGENT_OCR_LANG_PATH`、`VITE_AGENT_OCR_CORE_PATH` 指向自托管静态资源，未配置且离线拉取失败时平滑降级为像素统计信息与 `OCR: 不可用 (...)`，不阻塞发送。
 - 图片仍保留在用户消息/session 中；OpenAI/Anthropic adapter 通过 `imageSupport=false` 不发送 image block。
-- 不是 VLM：不识别人物/品牌/文字语义；读取超时 300ms 后降级为可读错误，不阻塞发送。
 - `native` 模式保持原有 image content block 行为。
