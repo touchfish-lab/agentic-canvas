@@ -12,6 +12,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { URL, fileURLToPath } from 'node:url'
 import { COLLAB_WS_PATH, createCollabRelayServer, type CollabRelayServer } from './collab-relay.js'
+import { handleEmbeddings, type EmbeddingsProxyOptions } from './embeddings.js'
 import { handleEnvironmentImage } from './environment-image.js'
 import { openGeneratedAsset } from './generated-assets.js'
 import { handleImageGeneration, type ImageGenerationConfig } from './image-generation.js'
@@ -22,6 +23,7 @@ import { handleWebSearch, type WebSearchOptions } from './web-search.js'
 
 export * from './ws-codec.js'
 export * from './collab-relay.js'
+export * from './embeddings.js'
 export * from './provider-proxy.js'
 export * from './web-search.js'
 export * from './image-proxy.js'
@@ -223,6 +225,15 @@ export function createAgenticServer(
     ...(visionModel ? { model: visionModel } : {}),
   }
 
+  const embeddingKey = nonEmpty(env.EMBEDDING_API_KEY) ?? nonEmpty(env.OPENAI_API_KEY)
+  const embeddingBase = nonEmpty(env.EMBEDDING_BASE_URL) ?? nonEmpty(env.OPENAI_BASE_URL)
+  const embeddingModel = nonEmpty(env.EMBEDDING_MODEL)
+  const embeddingsOpts: EmbeddingsProxyOptions = {
+    ...(embeddingKey ? { apiKey: embeddingKey } : {}),
+    ...(embeddingBase ? { baseURL: embeddingBase } : {}),
+    ...(embeddingModel ? { model: embeddingModel } : {}),
+  }
+
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     try {
       const rawUrl = request.url ?? '/'
@@ -299,6 +310,17 @@ export function createAgenticServer(
         const body = await readOptionalBody(request)
         const visionRes = await handleVision(toWebRequest(request, url, body), visionOpts)
         await writeWebResponse(visionRes, response)
+        return
+      }
+
+      if (url.pathname === '/api/embeddings') {
+        const body = await readOptionalBody(request)
+        if (body !== undefined && body.byteLength > 512 * 1024) {
+          sendJson(response, 413, { error: '向量请求体过大' })
+          return
+        }
+        const embRes = await handleEmbeddings(toWebRequest(request, url, body), embeddingsOpts)
+        await writeWebResponse(embRes, response)
         return
       }
 

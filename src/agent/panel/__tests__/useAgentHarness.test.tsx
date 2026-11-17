@@ -162,4 +162,72 @@ describe('useAgentHarness 租约接线', () => {
     expect(sentInputs[0]).toContain('[local_image_context]')
     expect(result.current.notice).toBeNull()
   })
+
+  it('previewMode 开启时对 summarize_canvas_history 与 inspect_canvas 跳过 dryRun 确认直接执行', async () => {
+    const resumed: { callId: string; result: ToolExecutionResult }[] = []
+    const runtime: AgentRuntime = {
+      async *converse() {
+        yield { kind: 'episode-started', episode: 'episode-ro' }
+        yield {
+          kind: 'tool-call',
+          call: {
+            callId: 'ro-1',
+            toolName: 'summarize_canvas_history',
+            input: { focus: 'who-changed-what' },
+          },
+          episode: 'episode-ro',
+        }
+        yield {
+          kind: 'tool-call',
+          call: {
+            callId: 'ro-2',
+            toolName: 'inspect_canvas',
+            input: {},
+          },
+          episode: 'episode-ro',
+        }
+        yield { kind: 'turn-done' }
+      },
+      resume: (callId, result) => {
+        resumed.push({ callId, result })
+      },
+      tools: () => [],
+    }
+
+    const dryRunTool = vi.fn(async () => {
+      throw new Error('只读工具不应触发 dryRunTool')
+    })
+    const executeTool = vi.fn(async (call: ToolCall): Promise<ToolExecutionResult> => ({
+      ok: true,
+      toolName: call.toolName,
+      callId: call.callId,
+      affectedIds: [],
+      summary: `${call.toolName} 已执行`,
+    }))
+
+    const deps: AgentPanelDeps = {
+      runtime,
+      executeTool,
+      dryRunTool,
+      onHighlight: () => {},
+    }
+
+    const { result } = renderHook(() =>
+      useAgentHarness(deps, CANVAS_ID, { previewMode: true, imageMode: 'native' }),
+    )
+
+    await act(async () => {
+      await result.current.send('总结改动并体检画布')
+    })
+
+    expect(dryRunTool).not.toHaveBeenCalled()
+    expect(result.current.pendingApproval).toBeNull()
+    expect(executeTool).toHaveBeenCalledTimes(2)
+    expect(resumed).toHaveLength(2)
+    expect(resumed[0]?.result).toMatchObject({
+      ok: true,
+      summary: 'summarize_canvas_history 已执行',
+    })
+    expect(resumed[1]?.result).toMatchObject({ ok: true, summary: 'inspect_canvas 已执行' })
+  })
 })

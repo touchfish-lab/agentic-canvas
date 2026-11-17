@@ -255,18 +255,62 @@ function createAppShell(): AppShell {
   }
 }
 
+interface CollabIdentityProviders {
+  readonly getLocalActorIds: () => ReadonlySet<string>
+  readonly getPeerNames: () => Readonly<Record<string, string>>
+  readonly setPeerNames: (next: Readonly<Record<string, string>>) => void
+}
+
+function createCollabIdentityStore(
+  localActorIds: ReadonlySet<string>,
+  initialPeerNames: Readonly<Record<string, string>>,
+): CollabIdentityProviders {
+  let currentPeerNames = initialPeerNames
+  return {
+    getLocalActorIds: () => localActorIds,
+    getPeerNames: () => currentPeerNames,
+    setPeerNames: (next) => {
+      currentPeerNames = next
+    },
+  }
+}
+
+function buildPeerNameDirectory(
+  peers: readonly { readonly actorId: string; readonly name: string }[],
+  selfActorId: string,
+  localUserName: string,
+): Readonly<Record<string, string>> {
+  const map: Record<string, string> = {}
+  for (const peer of peers) {
+    map[peer.actorId] = peer.name
+  }
+  const trimmedSelf = localUserName.trim()
+  if (trimmedSelf !== '') {
+    map[selfActorId] = trimmedSelf
+    map[LOCAL_USER_ACTOR_ID] = trimmedSelf
+  }
+  return map
+}
+
 function createPanelDepsFor(
   store: CanvasStore,
   mode: AgentMode,
   runtime: ReturnType<typeof configuredRuntime>,
   effectiveModel: string | undefined,
   thinkingEffort: ThinkingEffort,
+  collabIdentity?: CollabIdentityProviders,
 ): ReturnType<typeof createPanelAssembly>['panelDeps'] {
   const useReal = resolveAgentMode(mode, runtime.runtimeProvider !== undefined) === 'real'
   return createPanelAssembly(store, {
     ...(useReal && runtime.runtimeProvider !== undefined
       ? { runtimeProvider: runtime.runtimeProvider }
       : {}),
+    ...(collabIdentity === undefined
+      ? {}
+      : {
+          getLocalActorIds: collabIdentity.getLocalActorIds,
+          getPeerNames: collabIdentity.getPeerNames,
+        }),
     runtimeConfig: {
       ...(useReal && effectiveModel !== undefined ? { model: effectiveModel } : {}),
       ...(useReal && runtime.baseURL !== undefined ? { baseURL: runtime.baseURL } : {}),
@@ -344,11 +388,6 @@ export function App() {
   const effectiveModel =
     workbenchPrefs.customModel !== '' ? workbenchPrefs.customModel : runtime.model
   const agentMode = resolveAgentMode(modePreference.mode, runtime.runtimeProvider !== undefined)
-  const basePanelDeps = useMemo(
-    () =>
-      createPanelDepsFor(store, agentMode, runtime, effectiveModel, workbenchPrefs.thinkingEffort),
-    [store, agentMode, runtime, effectiveModel, workbenchPrefs.thinkingEffort],
-  )
   const runtimeLabel = agentMode === 'real' ? runtime.runtimeLabel : 'Mock'
   const runtimeModel = agentMode === 'real' ? effectiveModel : undefined
   const modeOptions = useMemo(
@@ -421,6 +460,31 @@ export function App() {
     self: selfPeer,
     peers: collabMode === 'collab' ? [selfPeer] : [],
   }))
+
+  const [collabIdentity] = useState(() =>
+    createCollabIdentityStore(
+      new Set([LOCAL_USER_ACTOR_ID, selfPeer.actorId]),
+      buildPeerNameDirectory(collabStatus.peers, selfPeer.actorId, workbenchPrefs.userName),
+    ),
+  )
+  useEffect(() => {
+    collabIdentity.setPeerNames(
+      buildPeerNameDirectory(collabStatus.peers, selfPeer.actorId, workbenchPrefs.userName),
+    )
+  }, [collabIdentity, collabStatus.peers, selfPeer.actorId, workbenchPrefs.userName])
+
+  const basePanelDeps = useMemo(
+    () =>
+      createPanelDepsFor(
+        store,
+        agentMode,
+        runtime,
+        effectiveModel,
+        workbenchPrefs.thinkingEffort,
+        collabIdentity,
+      ),
+    [store, agentMode, runtime, effectiveModel, workbenchPrefs.thinkingEffort, collabIdentity],
+  )
 
   useEffect(() => {
     const client = new CanvasCollabClient({

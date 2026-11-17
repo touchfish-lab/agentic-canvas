@@ -24,6 +24,8 @@ const INPUT_SUMMARY_LIMIT = 120
 const READ_ONLY_TOOLS = new Set([
   'web_search',
   'search_elements',
+  'summarize_canvas_history',
+  'inspect_canvas',
   'research_web',
   'research_brief',
   'analyze_reference',

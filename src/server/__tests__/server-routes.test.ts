@@ -1,6 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
-import { request as httpRequest, type IncomingMessage } from 'node:http'
+import {
+  createServer as createHttpServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+} from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import type { Duplex } from 'node:stream'
@@ -111,6 +116,7 @@ function sendRawHttpGet(
 
 describe('createAgenticServer 全量路由与静态资源托管', () => {
   const servers: Array<ReturnType<typeof createAgenticServer>> = []
+  const upstreamServers: Server[] = []
   const tempDirs: string[] = []
   const previousAssetDir = process.env.GENERATED_ASSET_DIR
 
@@ -119,6 +125,10 @@ describe('createAgenticServer 全量路由与静态资源托管', () => {
       const instance = servers.pop()!
       instance.relay.closeAll()
       await new Promise<void>((done) => instance.server.close(() => done()))
+    }
+    while (upstreamServers.length > 0) {
+      const upstream = upstreamServers.pop()!
+      await new Promise<void>((done) => upstream.close(() => done()))
     }
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop()!
@@ -182,6 +192,13 @@ describe('createAgenticServer 全量路由与静态资源托管', () => {
       body: JSON.stringify({ imageUrl: 'https://example.com/demo.png' }),
     })
     expect(visionUnconfigured.status).toBe(503)
+
+    const embeddingsUnconfigured = await fetch(`${base}/api/embeddings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: ['画布节点'] }),
+    })
+    expect(embeddingsUnconfigured.status).toBe(503)
 
     const envImgMethodCheck = await fetch(`${base}/api/environment-image`, { method: 'GET' })
     expect(envImgMethodCheck.status).toBe(405)
@@ -272,5 +289,82 @@ describe('createAgenticServer 全量路由与静态资源托管', () => {
 
     wsA.close()
     wsB.close()
+  })
+
+  it('/api/embeddings 校验请求体与 512KB 上限，并支持 EMBEDDING_* 及 OPENAI_* 回退转发', async () => {
+    let lastAuthHeader = ''
+    let lastRequestedModel = ''
+    const upstream = createHttpServer((req, res) => {
+      if (req.url === '/v1/embeddings' && req.method === 'POST') {
+        lastAuthHeader = String(req.headers.authorization ?? '')
+        const chunks: Buffer[] = []
+        req.on('data', (c: Buffer) => chunks.push(c))
+        req.on('end', () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+            input: string[]
+            model: string
+          }
+          lastRequestedModel = parsed.model
+          res.statusCode = 200
+          res.setHeader('content-type', 'application/json')
+          res.end(
+            JSON.stringify({
+              model: parsed.model,
+              data: parsed.input.map((_, idx) => ({
+                index: idx,
+                embedding: [0.25, 0.75, idx + 0.1],
+              })),
+            }),
+          )
+        })
+        return
+      }
+      res.statusCode = 404
+      res.end()
+    })
+    upstreamServers.push(upstream)
+    await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', () => done()))
+    const upstreamPort = (upstream.address() as AddressInfo).port
+
+    const { port } = await startServer({
+      OPENAI_API_KEY: 'sk-fallback-openai',
+      OPENAI_BASE_URL: `http://127.0.0.1:${upstreamPort}/v1`,
+      EMBEDDING_MODEL: 'custom-embed-v1',
+    })
+    const base = `http://127.0.0.1:${port}`
+
+    // 参数缺失返回 400
+    const badReq = await fetch(`${base}/api/embeddings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: [] }),
+    })
+    expect(badReq.status).toBe(400)
+
+    // 超过 512KB 请求体返回 413
+    const hugeBody = JSON.stringify({ input: ['x'.repeat(530 * 1024)] })
+    const tooLarge = await fetch(`${base}/api/embeddings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: hugeBody,
+    })
+    expect(tooLarge.status).toBe(413)
+
+    // 正常转发并回退使用 OPENAI_API_KEY / OPENAI_BASE_URL
+    const okRes = await fetch(`${base}/api/embeddings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: ['网关鉴权', '缓存同步'] }),
+    })
+    expect(okRes.status).toBe(200)
+    expect(lastAuthHeader).toBe('Bearer sk-fallback-openai')
+    expect(lastRequestedModel).toBe('custom-embed-v1')
+    const payload = (await okRes.json()) as {
+      model: string
+      embeddings: number[][]
+    }
+    expect(payload.model).toBe('custom-embed-v1')
+    expect(payload.embeddings).toHaveLength(2)
+    expect(payload.embeddings[0]).toEqual([0.25, 0.75, 0.1])
   })
 })

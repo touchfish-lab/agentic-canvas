@@ -22,7 +22,7 @@ flowchart TB
     Harness --> Runtime
     Runtime -- "/api/openai/* | /api/anthropic/*" --> Server
     Harness --> Registry
-    Registry -- "/api/web-search | /api/image* | /api/vision | /api/environment-image" --> Server
+    Registry -- "/api/embeddings | /api/web-search | /api/image* | /api/vision | /api/environment-image" --> Server
     Registry -- "applyTransaction" --> Store
     Store --> Renderer
     Store <--> Collab
@@ -152,11 +152,14 @@ sequenceDiagram
 | --- | --- | --- |
 | `create_elements` | 是 | 非模板自由元素创建与小范围补充，支持调用内 `tempId` 引用映射 |
 | `update_elements` | 是 | 批量更新元素文本、坐标、尺寸、样式或场景 `spec` |
+| `connect_elements` | 是 | 在既有图形或文本节点之间批量建立连线（拒绝自连、重复连线及连向 `connector`/`scene`） |
 | `delete_elements` | 是 | 批量删除元素并级联清理关联连线；禁止破坏场景内部完整结构 |
 | `arrange_elements` | 是 | 对指定元素执行行、列或网格自动对齐整理 |
 | `create_scene` | 是 | 根据语义模板创建完整结构化场景及持久化 `scene` 句柄 |
 | `reflow_scene` | 是 | 基于更新后的 `spec` 单事务重排并替换场景子元素 |
-| `search_elements` | 否 | 按关键词检索文本、场景标题、连线标签与图片说明 |
+| `search_elements` | 否 | 按关键词、向量语义或混合策略检索文本、场景标题、连线标签与图片说明 |
+| `inspect_canvas` | 否 | 离线规则体检（检测孤立节点、重复文案、层级流向混乱、重叠遮挡与空白图形并给出修复建议） |
+| `summarize_canvas_history` | 否 | 重演有效归因事务流（自动扣除已撤回轮次），输出「谁改了什么」与项目汇报提纲 |
 | `web_search` / `research_web` / `research_brief` | 否 | 同源服务端联网检索与四分组视觉研究规划 |
 | `analyze_reference` / `environment_image` / `generate_image` | 否 | 参考图风格分析（VLM 链与本地像素启发）、场馆实景检索与 ComfyUI 图像生成 |
 
@@ -188,7 +191,8 @@ flowchart LR
 - **WebSocket 协同中继**：同端口处理 `/ws/collab` 升级握手；非协同升级路径直接放行，不干扰 Vite HMR。
 - **全量 API 代理路由**：
   - `GET /api/health`：健康状态与活跃协同房间数查询；
-  - `/api/openai/*`、` /api/anthropic/*`：上游大模型接口流式透传代理；
+  - `/api/openai/*`、`/api/anthropic/*`：上游大模型接口流式透传代理；
+  - `POST /api/embeddings`：语义向量生成代理（512KB 请求体上限保护，未配置密钥返回 503 供前端降级）；
   - `POST /api/web-search`：联网搜索代理（64KB 请求体上限保护）；
   - `GET /api/image`：同源防盗链位图代理；
   - `POST /api/image-gen` 与 `GET /api/generated/*`：ComfyUI 生图与本地磁盘资产读取；
