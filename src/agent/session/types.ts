@@ -21,11 +21,14 @@ export type AgentSessionEvent =
       readonly kind: 'tool-call'
       readonly call: ToolCall
       readonly episode: string
+      readonly step?: number
     })
   | (BaseEvent & {
       readonly kind: 'tool-result'
       readonly call: ToolCall
       readonly result: ToolExecutionResult
+      readonly step?: number
+      readonly durationMs?: number
     })
   | (BaseEvent & {
       readonly kind: 'error'
@@ -56,6 +59,7 @@ export type AgentSessionEvent =
       readonly estimatedTokens: number
       readonly contextWindow: number
       readonly outputTokens: number
+      readonly step?: number
     })
   | (BaseEvent & {
       readonly kind: 'compaction-start'
@@ -75,7 +79,7 @@ export type AgentSessionEvent =
     })
   | (BaseEvent & {
       readonly kind: 'turn'
-      readonly status: 'finished' | 'failed' | 'aborted'
+      readonly status: 'finished' | 'failed' | 'aborted' | 'interrupted'
     })
 
 /** append 时由 session 生成 id/at。 */
@@ -93,12 +97,15 @@ export type AgentSessionEventInput =
       readonly turnId: string
       readonly call: ToolCall
       readonly episode: string
+      readonly step?: number
     }
   | {
       readonly kind: 'tool-result'
       readonly turnId: string
       readonly call: ToolCall
       readonly result: ToolExecutionResult
+      readonly step?: number
+      readonly durationMs?: number
     }
   | {
       readonly kind: 'error'
@@ -133,6 +140,7 @@ export type AgentSessionEventInput =
       readonly estimatedTokens: number
       readonly contextWindow: number
       readonly outputTokens: number
+      readonly step?: number
     }
   | {
       readonly kind: 'compaction-start'
@@ -156,5 +164,5 @@ export type AgentSessionEventInput =
   | {
       readonly kind: 'turn'
       readonly turnId: string
-      readonly status: 'finished' | 'failed' | 'aborted'
+      readonly status: 'finished' | 'failed' | 'aborted' | 'interrupted'
     }

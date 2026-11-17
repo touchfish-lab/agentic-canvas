@@ -15,16 +15,20 @@ import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasElement, SceneElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import { validateSceneSpec } from '../../canvas/layout/validate'
+import type { EditorialPosterSpec, SceneSpec } from '../../canvas/layout/types'
+import { mergeInferredArtDirection } from '../../canvas/layout/inferStyle'
 
 export const reflowSceneTool: ToolDefinition = {
   name: 'reflow_scene',
   description:
-    '按场景元素里持久化的 SceneSpec 重新布局整个场景。用于换字体/换模板/内容更新后重新排版;' +
+    '按场景元素里持久化的 SceneSpec 重新布局整个场景,也可通过可选 spec 原子更新内容;' +
+    '用于改标题/事件/行列/分支后重新排版;' +
     '只接受已存在的 sceneId(上下文 elementIndex 中 type=scene 的元素),不会触碰不属于该场景的元素。',
   inputSchema: {
     type: 'object',
     properties: {
       sceneId: { type: 'string', description: '要重排的 scene 元素 ID' },
+      spec: { type: 'object', description: '可选的完整 SceneSpec;传入时先更新再重排' },
     },
     required: ['sceneId'],
     additionalProperties: false,
@@ -60,6 +64,7 @@ function plan(
 ):
   | {
       readonly scene: SceneElement
+      readonly spec: SceneSpec
       readonly oldChildren: readonly CanvasElement[]
       readonly children: readonly CanvasElement[]
       readonly sceneElement: SceneElement
@@ -69,11 +74,32 @@ function plan(
   if (scene === undefined || scene.type !== 'scene') {
     return invalid(call, '/sceneId', `sceneId '${sceneId}' 不存在或不是场景元素`)
   }
-  const parsed = validateSceneSpec(scene.spec)
+  const parsed = validateSceneSpec(call.input.spec ?? scene.spec)
   if (!parsed.ok) return invalid(call, parsed.issue.path, parsed.issue.message)
-  const layout = layoutScene(parsed.spec)
+  if (parsed.spec.template === 'product-poster' && parsed.spec.image === undefined) {
+    return invalid(
+      call,
+      '/spec/image',
+      '产品海报需要真实产品图;请改用 editorial-poster 或先补充图片',
+    )
+  }
+  const inheritedArtDirection =
+    parsed.spec.template === 'editorial-poster' && parsed.spec.artDirection === undefined
+      ? (scene.spec as unknown as EditorialPosterSpec).artDirection
+      : undefined
+  const effectiveSpec =
+    parsed.spec.template === 'editorial-poster'
+      ? {
+          ...parsed.spec,
+          artDirection: mergeInferredArtDirection({
+            ...parsed.spec,
+            ...(inheritedArtDirection === undefined ? {} : { artDirection: inheritedArtDirection }),
+          }),
+        }
+      : parsed.spec
+  const layout = layoutScene(effectiveSpec)
   const children = attachSceneId(layout.elements, scene.id)
-  const sceneElement = buildSceneElement(parsed.spec, scene.id, children)
+  const sceneElement = buildSceneElement(effectiveSpec, scene.id, children)
   const oldChildren = Object.values(document).filter(
     (element) => element.sceneId === sceneId && element.type !== 'scene',
   )
@@ -91,12 +117,13 @@ function plan(
       }
     }
   }
-  return { scene, oldChildren, children, sceneElement }
+  return { scene, spec: effectiveSpec, oldChildren, children, sceneElement }
 }
 
 function transactionFor(
   ctx: ToolExecutionContext,
   result: {
+    readonly spec: SceneSpec
     readonly oldChildren: readonly CanvasElement[]
     readonly children: readonly CanvasElement[]
     readonly sceneElement: SceneElement
@@ -112,8 +139,8 @@ function transactionFor(
     elementId: result.sceneElement.id,
     patch: {
       template: result.sceneElement.template,
-      spec: result.sceneElement.spec,
-      title: result.sceneElement.title,
+      spec: result.spec as unknown as Readonly<Record<string, unknown>>,
+      title: result.spec.title,
       position: result.sceneElement.position,
       size: result.sceneElement.size,
     },

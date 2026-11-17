@@ -1,6 +1,6 @@
 /** timeline:左侧时间轴卡片 + 右侧标题/亮点/参数,避免时间线被硬塞进产品海报。 */
 
-import type { CanvasElement, ShapeElement, TextElement } from '../../shared/element'
+import type { CanvasElement, ImageElement, ShapeElement, TextElement } from '../../shared/element'
 import type { SceneLayout, TimelineSpec } from './types'
 import { estimateBlockHeight } from './measure'
 import { createId } from '../../shared/id'
@@ -50,6 +50,24 @@ function shape(
   }
 }
 
+function image(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  source: NonNullable<TimelineSpec['image']>,
+): ImageElement {
+  return {
+    id: id('image'),
+    type: 'image',
+    position: { x, y },
+    size: { width, height },
+    src: source.url,
+    ...(source.alt === undefined ? {} : { alt: source.alt }),
+    style: { fit: 'cover', borderRadius: 0 },
+  }
+}
+
 function blockHeight(
   textValue: string,
   width: number,
@@ -65,6 +83,18 @@ function blockHeight(
 
 export function layoutTimeline(spec: TimelineSpec): SceneLayout {
   const elements: CanvasElement[] = []
+  if (spec.image !== undefined) {
+    // 背景图 + 浅色遮罩,不改变时间线卡片的可读性
+    elements.push(image(40, 40, WIDTH - 80, HEIGHT - 80, spec.image))
+    elements.push(
+      shape(40, 40, WIDTH - 80, HEIGHT - 80, '', {
+        fill: 'rgba(248, 250, 252, 0.84)',
+        stroke: 'rgba(248, 250, 252, 0)',
+        strokeWidth: 0,
+        borderRadius: 0,
+      }),
+    )
+  }
 
   // 左侧时间轴卡片
   const cardX = 48

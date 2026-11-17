@@ -37,6 +37,7 @@ export interface InspectorProps {
   readonly onSelect: (id: string) => void
   readonly modeLabel?: string
   readonly onReflowScene?: (id: string) => void
+  readonly onEditScene?: (id: string) => void
   readonly onUpdateElements?: (updates: readonly ElementPatchUpdate[]) => void
   readonly onDeleteElements?: (ids: readonly string[]) => void
   readonly onDuplicateElements?: (ids: readonly string[]) => void
@@ -119,6 +120,7 @@ export function Inspector({
   onSelect,
   modeLabel = 'Mock',
   onReflowScene,
+  onEditScene,
   onUpdateElements,
   onDeleteElements,
   onDuplicateElements,
@@ -613,16 +615,28 @@ export function Inspector({
                       {scene.type === 'scene' ? scene.template : 'scene'} · {scene.id.slice(0, 6)}
                     </span>
                   </div>
-                  {onReflowScene !== undefined && (
-                    <button
-                      type="button"
-                      className="inspector-scene-reflow"
-                      onClick={() => onReflowScene(scene.id)}
-                      title="按持久化 SceneSpec 重新布局"
-                    >
-                      重排
-                    </button>
-                  )}
+                  <div className="inspector-scene-actions">
+                    {onEditScene !== undefined && (
+                      <button
+                        type="button"
+                        className="inspector-scene-reflow"
+                        onClick={() => onEditScene(scene.id)}
+                        title="编辑场景内容"
+                      >
+                        编辑
+                      </button>
+                    )}
+                    {onReflowScene !== undefined && (
+                      <button
+                        type="button"
+                        className="inspector-scene-reflow"
+                        onClick={() => onReflowScene(scene.id)}
+                        title="按持久化 SceneSpec 重新布局"
+                      >
+                        重排
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

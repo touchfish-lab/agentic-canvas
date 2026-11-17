@@ -103,6 +103,7 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
           turnId: event.turnId,
           inputSummary: JSON.stringify(event.call.input).slice(0, 120),
           status: 'running',
+          ...(event.step === undefined ? {} : { step: event.step }),
         })
         break
       case 'tool-result': {
@@ -112,6 +113,8 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
             ...records[index]!,
             status: event.result.ok ? 'success' : 'failure',
             result: event.result,
+            ...(event.step === undefined ? {} : { step: event.step }),
+            ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
           }
         }
         break
@@ -136,7 +139,9 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
         const message =
           event.status === 'aborted'
             ? '本轮已取消,该工具调用没有产生结果'
-            : '本轮在工具返回结果前结束'
+            : event.status === 'interrupted'
+              ? '上次会话在工具返回结果前中断,未产生结果'
+              : '本轮在工具返回结果前结束'
         for (let index = 0; index < records.length; index += 1) {
           const record = records[index]!
           if (record.status !== 'running') continue
@@ -146,6 +151,14 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
         break
       }
     }
+  }
+
+  // 刷新/崩溃可能留下没有 turn 收尾的 tool-call;恢复时统一标成中断,
+  // 否则 UI 会永远显示「执行中」,下一轮用户也无法判断状态。
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index]!
+    if (record.status !== 'running') continue
+    records[index] = closeRunningRecords([record], '上次会话在工具返回结果前中断,未产生结果')[0]!
   }
 
   return { entries, records, episodes, episodePrompts, episodeModels }

@@ -110,7 +110,10 @@ export function RecordCard({
   return (
     <div className="exec-card" data-call-id={record.callId}>
       <div className="exec-card-top">
-        <span className="exec-tool">{record.toolName}</span>
+        <span className="exec-tool">
+          {record.toolName}
+          {record.step !== undefined && <em className="exec-step">Step {record.step}</em>}
+        </span>
         <span className={`exec-status ${record.status}`}>
           {record.status === 'running' ? (
             <>
@@ -129,6 +132,9 @@ export function RecordCard({
             </>
           )}
         </span>
+        {record.durationMs !== undefined && (
+          <span className="exec-duration">{record.durationMs} ms</span>
+        )}
       </div>
 
       {success !== null && (

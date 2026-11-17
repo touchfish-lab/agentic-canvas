@@ -13,6 +13,13 @@ import { deleteElementsHandler, deleteElementsTool } from './delete-elements'
 import { updateElementsHandler, updateElementsTool } from './update-elements'
 import { webSearchHandler, webSearchTool } from './web-search'
 import { reflowSceneHandler, reflowSceneTool } from './reflow-scene'
+import { searchElementsHandler, searchElementsTool } from './search-elements'
+import { arrangeElementsHandler, arrangeElementsTool } from './arrange-elements'
+import { researchBriefHandler, researchBriefTool } from './research-brief'
+import { researchWebHandler, researchWebTool } from './research-web'
+import { analyzeReferenceHandler, analyzeReferenceTool } from './analyze-reference'
+import { generateImageHandler, generateImageTool } from './generate-image'
+import { environmentImageHandler, environmentImageTool } from './environment-image'
 
 /** 向已有注册表注册全部内置工具。 */
 export function registerBuiltinTools(registry: BuiltinToolRegistry): void {
@@ -21,6 +28,13 @@ export function registerBuiltinTools(registry: BuiltinToolRegistry): void {
   registry.register(updateElementsTool, updateElementsHandler)
   registry.register(webSearchTool, webSearchHandler)
   registry.register(reflowSceneTool, reflowSceneHandler)
+  registry.register(searchElementsTool, searchElementsHandler)
+  registry.register(arrangeElementsTool, arrangeElementsHandler)
+  registry.register(researchBriefTool, researchBriefHandler)
+  registry.register(researchWebTool, researchWebHandler)
+  registry.register(analyzeReferenceTool, analyzeReferenceHandler)
+  registry.register(generateImageTool, generateImageHandler)
+  registry.register(environmentImageTool, environmentImageHandler)
   registry.register(deleteElementsTool, deleteElementsHandler)
 }
 

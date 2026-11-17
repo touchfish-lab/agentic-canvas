@@ -40,6 +40,8 @@ export class SessionRecorder implements HarnessPlugin {
             text: event.input,
             ...(event.images === undefined ? {} : { images: event.images }),
           })
+          // durable user message:刷新后仍能看到本轮用户意图
+          this.session.flush()
         }
         break
       case 'episode-started':
@@ -64,6 +66,7 @@ export class SessionRecorder implements HarnessPlugin {
         break
       case 'text-done':
         this.flushText(event.turnId)
+        this.session.flush()
         break
       case 'context-snapshot':
         this.session.append({
@@ -88,6 +91,7 @@ export class SessionRecorder implements HarnessPlugin {
           estimatedTokens: event.estimatedTokens,
           contextWindow: event.contextWindow,
           outputTokens: event.outputTokens,
+          ...(event.step === undefined ? {} : { step: event.step }),
         })
         break
       case 'compaction': {
@@ -119,6 +123,7 @@ export class SessionRecorder implements HarnessPlugin {
           turnId: event.turnId,
           compactionId,
         })
+        this.session.flush()
         break
       }
       case 'tool-started':
@@ -129,7 +134,10 @@ export class SessionRecorder implements HarnessPlugin {
           turnId: event.turnId,
           call: event.call,
           episode: event.episode,
+          ...(event.step === undefined ? {} : { step: event.step }),
         })
+        // 工具调用落盘后再执行,刷新时才能识别为 interrupted 并补配对
+        this.session.flush()
         break
       case 'tool-finished':
         this.session.append({
@@ -137,7 +145,10 @@ export class SessionRecorder implements HarnessPlugin {
           turnId: event.turnId,
           call: event.call,
           result: event.result,
+          ...(event.step === undefined ? {} : { step: event.step }),
+          ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
         })
+        this.session.flush()
         break
       case 'error':
         this.session.append({
@@ -146,6 +157,7 @@ export class SessionRecorder implements HarnessPlugin {
           message: event.error.message,
           retryable: event.error.retryable,
         })
+        this.session.flush()
         break
       case 'turn-finished':
         this.flushThinking(event.turnId)

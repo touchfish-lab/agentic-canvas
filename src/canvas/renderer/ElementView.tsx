@@ -24,6 +24,7 @@ import type {
   TextElementStyle,
 } from '../../shared/element'
 import { computeBoundingBox, computeConnectorPathPoints } from '../../shared/geometry'
+import { displayImageSrc } from './imageSrc'
 import {
   ATTRIBUTION_PALETTE,
   type ElementAttribution,
@@ -52,7 +53,7 @@ function fitFontSize(text: string, width: number, height: number, base: number):
   const usableHeight = Math.max(1, height - 12)
   const charsPerLine = Math.max(1, Math.floor(usableWidth / (base * 0.72)))
   const lineCount = Math.ceil(text.length / charsPerLine)
-  const maxLines = Math.max(1, Math.floor(usableHeight / (base * 1.35)))
+  const maxLines = Math.max(1, Math.ceil(usableHeight / (base * 1.35)))
   if (lineCount <= maxLines) return base
   return Math.max(9, Math.floor((base * maxLines) / lineCount))
 }
@@ -68,6 +69,13 @@ function ElementLabel({
   align = 'center',
   fontWeight,
   fontFamily,
+  fontStyle,
+  letterSpacing,
+  textTransform,
+  textStroke,
+  textStrokeWidth,
+  textShadow,
+  textFill,
   opacity,
 }: {
   readonly text: string
@@ -80,6 +88,13 @@ function ElementLabel({
   readonly align?: 'left' | 'center' | 'right'
   readonly fontWeight?: string | number
   readonly fontFamily?: string
+  readonly fontStyle?: 'normal' | 'italic'
+  readonly letterSpacing?: number
+  readonly textTransform?: 'none' | 'uppercase'
+  readonly textStroke?: string
+  readonly textStrokeWidth?: number
+  readonly textShadow?: 'auto' | 'none' | 'poster'
+  readonly textFill?: 'solid' | 'gold' | 'silver'
   readonly opacity?: number
 }) {
   return (
@@ -98,10 +113,37 @@ function ElementLabel({
           textAlign: align,
           fontSize: fitFontSize(text, width, height, fontSize),
           fontFamily: fontFamily ?? 'sans-serif',
+          fontStyle,
           fontWeight,
+          letterSpacing: letterSpacing === undefined ? undefined : `${letterSpacing}px`,
+          textTransform,
+          ...(textStroke === undefined
+            ? {}
+            : { WebkitTextStroke: `${textStrokeWidth ?? 0.5}px ${textStroke}` }),
           color,
           opacity,
-          textShadow: '0 0 5px rgba(255, 255, 255, 0.95)',
+          ...(textFill === 'gold'
+            ? {
+                backgroundImage: 'linear-gradient(180deg, #fffbe6 0%, #ffd166 48%, #d49212 100%)',
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+              }
+            : textFill === 'silver'
+              ? {
+                  backgroundImage: 'linear-gradient(180deg, #ffffff 0%, #d7dde7 52%, #7b8797 100%)',
+                  WebkitBackgroundClip: 'text',
+                  WebkitTextFillColor: 'transparent',
+                }
+              : {}),
+          // 海报标题用更硬的描边/深投影;普通文本仍按颜色自动选择阴影
+          textShadow:
+            textShadow === 'none'
+              ? 'none'
+              : textShadow === 'poster'
+                ? '0 3px 0 rgba(0, 0, 0, 0.28), 0 14px 32px rgba(0, 0, 0, 0.62)'
+                : /^#(?:fff|ffffff)$/i.test(color) || /^rgba\(255,\s*255,\s*255/i.test(color)
+                  ? '0 2px 14px rgba(0, 0, 0, 0.72)'
+                  : '0 0 5px rgba(255, 255, 255, 0.95)',
           lineHeight: 1.35,
           overflow: 'hidden',
           overflowWrap: 'break-word',
@@ -143,6 +185,13 @@ function TextElementView({ element }: { element: TextElement }) {
       align={style.textAlign ?? 'left'}
       fontWeight={style.fontWeight}
       fontFamily={style.fontFamily}
+      fontStyle={style.fontStyle}
+      letterSpacing={style.letterSpacing}
+      textTransform={style.textTransform}
+      textStroke={style.textStroke}
+      textStrokeWidth={style.textStrokeWidth}
+      textShadow={style.textShadow}
+      textFill={style.textFill}
       opacity={style.opacity}
     />
   )
@@ -269,13 +318,30 @@ function ImageElementView({ element }: { element: ImageElement }) {
   return (
     <image
       data-role="image-element"
-      href={element.src}
+      href={displayImageSrc(element.src)}
       x={x}
       y={y}
       width={width}
       height={height}
-      preserveAspectRatio={element.style.fit === 'contain' ? 'xMidYMid meet' : 'xMidYMid slice'}
-      style={{ pointerEvents: 'none' }}
+      preserveAspectRatio={
+        element.style.fit === 'contain'
+          ? 'xMidYMid meet'
+          : element.style.fit === 'cover-top'
+            ? 'xMidYMin slice'
+            : element.style.fit === 'cover-bottom'
+              ? 'xMidYMax slice'
+              : 'xMidYMid slice'
+      }
+      style={{
+        pointerEvents: 'none',
+        ...(element.style.filter === 'grayscale'
+          ? { filter: 'grayscale(1) contrast(1.08)' }
+          : element.style.filter === 'sepia'
+            ? { filter: 'sepia(0.32) saturate(1.15)' }
+            : element.style.filter === 'cinematic'
+              ? { filter: 'saturate(0.82) contrast(1.12)' }
+              : {}),
+      }}
     />
   )
 }

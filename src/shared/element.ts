@@ -40,6 +40,13 @@ export interface TextElementStyle extends BaseElementStyle {
   readonly fontSize?: number
   readonly fontFamily?: string
   readonly fontWeight?: string | number
+  readonly fontStyle?: 'normal' | 'italic'
+  readonly letterSpacing?: number
+  readonly textTransform?: 'none' | 'uppercase'
+  readonly textStroke?: string
+  readonly textStrokeWidth?: number
+  readonly textShadow?: 'auto' | 'none' | 'poster'
+  readonly textFill?: 'solid' | 'gold' | 'silver'
   readonly color?: string
   readonly textAlign?: 'left' | 'center' | 'right'
 }
@@ -59,7 +66,9 @@ export interface ShapeElementStyle extends BaseElementStyle {
 
 /** 图片元素样式: 图片按容器裁剪/完整显示。 */
 export interface ImageElementStyle extends BaseElementStyle {
-  readonly fit?: 'cover' | 'contain'
+  readonly fit?: 'cover' | 'contain' | 'cover-top' | 'cover-bottom'
+  /** 海报图片调色;渲染为 CSS filter */
+  readonly filter?: 'none' | 'grayscale' | 'sepia' | 'cinematic'
   readonly borderRadius?: number
 }
 

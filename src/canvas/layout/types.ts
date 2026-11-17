@@ -1,6 +1,7 @@
 /** 结构化场景描述:模型只负责内容,不负责坐标。 */
 
-export type SceneTemplate = 'product-mindmap' | 'product-poster' | 'comparison-table' | 'timeline'
+export type SceneTemplate =
+  'product-mindmap' | 'product-poster' | 'comparison-table' | 'timeline' | 'editorial-poster'
 
 export interface SceneBranch {
   readonly label: string
@@ -62,6 +63,8 @@ export interface TimelineEvent {
 export interface TimelineSpec {
   readonly template: 'timeline'
   readonly title: string
+  /** 可选背景图;浅色遮罩保证时间线可读 */
+  readonly image?: { readonly url: string; readonly alt?: string }
   readonly subtitle?: string
   readonly badge?: string
   readonly timelineLabel?: string
@@ -74,7 +77,41 @@ export interface TimelineSpec {
   readonly note?: string
 }
 
-export type SceneSpec = ProductMindmapSpec | ProductPosterSpec | ComparisonTableSpec | TimelineSpec
+export type EditorialTypography =
+  'display' | 'serif' | 'condensed' | 'sports' | 'cinematic' | 'tech'
+export type EditorialImageTreatment = 'none' | 'noir' | 'sepia' | 'cinematic'
+export type EditorialComposition = 'left' | 'center' | 'right' | 'split' | 'bottom'
+export type EditorialTitleFill = 'solid' | 'gold' | 'silver'
+
+export interface EditorialArtDirection {
+  readonly accent?: string
+  readonly background?: string
+  readonly text?: string
+  readonly muted?: string
+  readonly overlay?: string
+  readonly typography?: EditorialTypography
+  readonly imageTreatment?: EditorialImageTreatment
+  readonly composition?: EditorialComposition
+  readonly titleFill?: EditorialTitleFill
+}
+
+export interface EditorialPosterSpec {
+  readonly template: 'editorial-poster'
+  readonly title: string
+  /** 视觉研究方向:颜色/字体/图片处理;由 research_brief 或模型给出 */
+  readonly artDirection?: EditorialArtDirection
+  readonly kicker?: string
+  readonly subtitle?: string
+  readonly intro?: string
+  readonly badge?: string
+  readonly image?: ProductImageSpec
+  readonly highlights?: readonly string[]
+  readonly stats?: readonly SceneSpecItem[]
+  readonly footer?: string
+}
+
+export type SceneSpec =
+  ProductMindmapSpec | ProductPosterSpec | ComparisonTableSpec | TimelineSpec | EditorialPosterSpec
 
 export interface SceneLayout {
   readonly elements: readonly import('../../shared/element').CanvasElement[]

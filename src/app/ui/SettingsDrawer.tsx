@@ -23,6 +23,8 @@ export interface SettingsDrawerProps {
   readonly runtimeModel?: string
   readonly ambientEnabled: boolean
   readonly onAmbientToggle: (enabled: boolean) => void
+  readonly workspaceDark?: boolean
+  readonly onWorkspaceDarkToggle?: (dark: boolean) => void
   readonly attributionEnabled?: boolean
   readonly onAttributionToggle?: (enabled: boolean) => void
   readonly collabEnabled?: boolean
@@ -71,6 +73,8 @@ export function SettingsDrawer({
   collabStatusText,
   theme = 'dark',
   onThemeChange,
+  workspaceDark = theme === 'dark',
+  onWorkspaceDarkToggle,
   thinkingEffort = 'off',
   onThinkingEffortChange,
   customModel = '',
@@ -212,7 +216,10 @@ export function SettingsDrawer({
                   aria-checked={theme === 'dark'}
                   data-testid="settings-theme-dark"
                   className={`settings-theme-btn${theme === 'dark' ? ' active' : ''}`}
-                  onClick={() => onThemeChange('dark')}
+                  onClick={() => {
+                    onThemeChange('dark')
+                    onWorkspaceDarkToggle?.(true)
+                  }}
                 >
                   <MoonIcon size={14} />
                   <span>深空暗色</span>
@@ -223,7 +230,10 @@ export function SettingsDrawer({
                   aria-checked={theme === 'light'}
                   data-testid="settings-theme-light"
                   className={`settings-theme-btn${theme === 'light' ? ' active' : ''}`}
-                  onClick={() => onThemeChange('light')}
+                  onClick={() => {
+                    onThemeChange('light')
+                    onWorkspaceDarkToggle?.(false)
+                  }}
                 >
                   <SunIcon size={14} />
                   <span>晨雾浅色</span>
@@ -242,6 +252,23 @@ export function SettingsDrawer({
                 className="settings-switch"
                 checked={ambientEnabled}
                 onChange={(event) => onAmbientToggle(event.target.checked)}
+              />
+            </label>
+            <label className="settings-toggle" style={{ marginTop: 8 }}>
+              <span className="settings-toggle-text">
+                <strong>深色工作台</strong>
+                <span>默认关闭，保留浅色画布；开启后使用深色艺术家外壳</span>
+              </span>
+              <input
+                type="checkbox"
+                className="settings-switch"
+                data-testid="settings-theme-switch"
+                checked={workspaceDark}
+                onChange={(event) => {
+                  const dark = event.target.checked
+                  onWorkspaceDarkToggle?.(dark)
+                  onThemeChange?.(dark ? 'dark' : 'light')
+                }}
               />
             </label>
             {onAttributionToggle !== undefined && (

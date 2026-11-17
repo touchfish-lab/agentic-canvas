@@ -24,9 +24,11 @@ export interface AnthropicOptions {
   readonly headers?: Readonly<Record<string, string>>
   readonly fetchImpl?: ProviderTransport
   readonly maxTokens?: number
+  /** false:文本模型不发送 image content block */
+  readonly imageSupport?: boolean
 }
 
-function toAnthropicMessages(messages: readonly ProviderMessage[]) {
+function toAnthropicMessages(messages: readonly ProviderMessage[], imageSupport = true) {
   const result: Array<{ role: 'user' | 'assistant'; content: unknown[] }> = []
   for (const message of messages) {
     if (message.role === 'tool') {
@@ -59,7 +61,7 @@ function toAnthropicMessages(messages: readonly ProviderMessage[]) {
       role: 'user',
       content: [
         ...(message.content === '' ? [] : [{ type: 'text', text: message.content }]),
-        ...(message.images ?? []).map((image) => ({
+        ...(imageSupport ? (message.images ?? []) : []).map((image) => ({
           type: 'image',
           source: {
             type: 'base64',
@@ -87,6 +89,7 @@ export class AnthropicAdapter implements ProviderAdapter {
   private readonly headers: Readonly<Record<string, string>>
   private readonly fetchImpl: ProviderTransport
   private readonly maxTokens: number
+  private readonly imageSupport: boolean
 
   constructor(options: AnthropicOptions = {}) {
     this.baseURL = (options.baseURL ?? 'https://api.anthropic.com/v1').replace(/\/$/, '')
@@ -96,6 +99,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     }
     this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init))
     this.maxTokens = options.maxTokens ?? 2048
+    this.imageSupport = options.imageSupport ?? true
   }
 
   async *stream(request: ProviderStreamRequest): AsyncIterable<ProviderStreamEvent> {
@@ -121,7 +125,7 @@ export class AnthropicAdapter implements ProviderAdapter {
         ...(request.system === undefined || request.system === ''
           ? {}
           : { system: request.system }),
-        messages: toAnthropicMessages(request.messages),
+        messages: toAnthropicMessages(request.messages, this.imageSupport),
         ...(request.tools.length === 0 ? {} : { tools: toAnthropicTools(request.tools) }),
         ...(thinkingEnabled ? { thinking: { type: 'enabled', budget_tokens: budgetTokens } } : {}),
       }),

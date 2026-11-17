@@ -5,6 +5,7 @@ import type { ContextSnapshot } from '../context/types'
 import type { StepPlanner } from '../runtime/step-planner'
 import type { AgentError } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import type { ToolGuardResult } from '../quality/scene-routing'
 
 /** UI 消费的 harness 事件。 */
 export type HarnessEvent =
@@ -26,12 +27,15 @@ export type HarnessEvent =
       readonly turnId: string
       readonly call: ToolCall
       readonly episode: string
+      readonly step?: number
     }
   | {
       readonly kind: 'tool-finished'
       readonly turnId: string
       readonly call: ToolCall
       readonly result: ToolExecutionResult
+      readonly step?: number
+      readonly durationMs?: number
     }
   | { readonly kind: 'error'; readonly turnId: string; readonly error: AgentError }
   | { readonly kind: 'turn-finished'; readonly turnId: string }
@@ -52,6 +56,7 @@ export type HarnessEvent =
       readonly estimatedTokens: number
       readonly contextWindow: number
       readonly outputTokens: number
+      readonly step?: number
     }
   | {
       readonly kind: 'compaction'
@@ -72,10 +77,21 @@ export interface AgentHarnessDeps {
   readonly runtime: AgentRuntime
   /** 工具执行桥接:与现有 AgentPanelDeps 同形,由组装层注入。 */
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
+  /** 刷新/重挂载后恢复上一轮输入,让错误气泡的重试仍然可用。 */
+  readonly initialLastInput?: {
+    readonly text: string
+    readonly images?: readonly AgentImage[]
+  }
   /** 本轮开始前的 session 历史;真实 provider 用于多轮上下文。 */
   readonly history?: () => readonly AgentHistoryMessage[]
   /** 本轮画布上下文;真实 provider 作为 system 注入。 */
   readonly context?: () => ContextSnapshot | undefined
+  /** 工具执行前的策略门禁;返回拒绝时不会调用 executeTool,模型会看到可重试错误。 */
+  readonly guardToolCall?: (
+    call: ToolCall,
+    input: string,
+    createdElementsBefore: number,
+  ) => ToolGuardResult
   /** 可替换的 step planner;默认使用内置 planStep。 */
   readonly stepPlanner?: StepPlanner
   /** M2 扩展点:telemetry、context、memory recorder 等以插件观察事件。 */

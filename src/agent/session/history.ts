@@ -1,10 +1,23 @@
 /** AgentSession events → provider-neutral history;真实模型多轮恢复的桥。 */
 
 import type { AgentHistoryMessage, AgentHistoryToolCall } from '../../shared/agent-runtime'
+import type { ToolExecutionResult } from '../../shared/tool-protocol'
 import type { AgentSessionEvent } from './types'
 
 const CHECKPOINT_PREAMBLE =
   'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.'
+
+function toolResultContent(result: ToolExecutionResult): string {
+  const base = result.ok ? (result.summary ?? '已完成') : `${result.code}: ${result.message}`
+  if (!result.ok || result.output === undefined) return base
+  try {
+    const serialized = JSON.stringify(result.output)
+    if (serialized === undefined) return base
+    return `${base}\noutput: ${serialized.length > 4000 ? `${serialized.slice(0, 4000)}…` : serialized}`
+  } catch {
+    return base
+  }
+}
 
 export function buildSessionHistory(
   events: readonly AgentSessionEvent[],
@@ -64,9 +77,7 @@ export function buildSessionHistory(
         messages.push({
           role: 'tool',
           toolCallId: event.call.callId,
-          content: event.result.ok
-            ? (event.result.summary ?? '已完成')
-            : `${event.result.code}: ${event.result.message}`,
+          content: toolResultContent(event.result),
           ...(event.result.ok ? {} : { isError: true }),
         })
         break

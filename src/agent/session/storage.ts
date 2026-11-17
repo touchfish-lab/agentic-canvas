@@ -79,7 +79,12 @@ function isEvent(value: unknown): value is AgentSessionEvent {
         Array.isArray(value.shadowedEventIds)
       )
     case 'turn':
-      return value.status === 'finished' || value.status === 'failed' || value.status === 'aborted'
+      return (
+        value.status === 'finished' ||
+        value.status === 'failed' ||
+        value.status === 'aborted' ||
+        value.status === 'interrupted'
+      )
     default:
       return false
   }

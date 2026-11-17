@@ -1,0 +1,52 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import type { SceneElement } from '../../../shared/element'
+import { SceneEditor } from '../SceneEditor'
+
+const scene: SceneElement = {
+  id: 'scene-1',
+  type: 'scene',
+  template: 'timeline',
+  title: '林李大战',
+  spec: {
+    template: 'timeline',
+    title: '林李大战',
+    timelineLabel: '对决时间轴',
+    events: [
+      { year: '2004', detail: '首次交手' },
+      { year: '2008', detail: '北京决赛' },
+    ],
+    highlights: ['两届奥运冠军'],
+  },
+  position: { x: 0, y: 0 },
+  size: { width: 100, height: 100 },
+  style: {},
+}
+
+describe('SceneEditor', () => {
+  it('编辑标题/事件后保存完整 spec', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const onClose = vi.fn()
+    render(<SceneEditor scene={scene} onSave={onSave} onClose={onClose} />)
+    fireEvent.change(screen.getAllByLabelText('标题')[0]!, { target: { value: '林李大战 · 新版' } })
+    fireEvent.change(screen.getAllByLabelText('详情')[0]!, {
+      target: { value: '2008 北京奥运决赛' },
+    })
+    fireEvent.click(screen.getAllByText('保存并重排')[0]!)
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ title: '林李大战 · 新版', events: expect.any(Array) }),
+      ),
+    )
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('空标题显示校验错误且不保存', async () => {
+    const onSave = vi.fn()
+    render(<SceneEditor scene={scene} onSave={onSave} onClose={() => undefined} />)
+    fireEvent.change(screen.getAllByLabelText('标题')[0]!, { target: { value: '' } })
+    fireEvent.click(screen.getAllByText('保存并重排')[0]!)
+    await waitFor(() => expect(screen.getByText(/title/)).toBeTruthy())
+    expect(onSave).not.toHaveBeenCalled()
+  })
+})

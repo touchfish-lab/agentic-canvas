@@ -70,10 +70,11 @@
 - [x] 6.1 (B) Mock harness E2E：文本 + tool-call + resume + 事件断言
 - [x] 6.2 (B) 真实 provider 手工/受控验证：自然语言 → 工具调用 → 画布更新（DeepSeek 经 `/api/openai` 代理跑通，记录见 `verification.md`）
 - [x] 6.3 (B) 取消、失败重试、刷新恢复、画布切换四条路径手工验证（四条路径的 jsdom 证据见 `verification.md`；取消与重试的两处缺口由 issue #46 修复）
-- [ ] 6.4 (A/C) 评审 harness 接口与 shared 改动；确认与 `m2-p0-tools` 的接口一致
+- [x] 6.4 (A/C) 评审 harness 接口与 shared 改动；确认与 `m2-p0-tools` 的接口一致
   - **A 侧已确认(2026-11-06)**：`src/shared/` 的四处加性改动（`AgentEvent` 的 `request`/`compaction`、`ConversationInput` 的 `history`/`context`/`contextHash`、`AgentRuntime.updateContext?`、`AgentErrorCode`/`RuntimeConfig` 预算字段）与后续 `transaction.ts` 的 `reverts?`，逐项确认向后兼容，详见 `design.md`「Shared 公共契约变更」一节。另含 `shared/element.ts` 的 `ShapeKind` 扩展（`hexagon`/`star`，见 `design.md:54`）。
   - **A 侧已确认**：`ToolRegistryFacade` / `ToolExecutionContext` / `ToolStorePort` 与 `m2-p0-tools` 冻结的契约一致。
-  - **C 侧待确认**：`reverts?` 的归属与并发语义按三人同意规则仍需 C 确认。
+  - **B 侧已同意(2026-11-06,PR #51 review)**：核过代码并同意 `reverts?` 保留。
+  - **C 侧已签字(2026-11-16,issue #59,@szzhangkkk)**：`reverts?` 保留——它是 `transaction.ts` 的加性可选字段，向后兼容；撤销/重做按事务前后差异生成逆向 patch 并作为 `origin: 'user'` 事务提交，经 `reverts` 关联目标事务，context 构建时跳过这些事务（`src/agent/context/build.ts:128`、`:140`），不当作「用户编辑」事实注入；归属上仍属事务层，不影响 `m2-p0-tools` 已冻结的三处接口。C 侧无保留意见。
 
 ## 7. 自审整改(issue #38,随 PR #37 合入)
 
@@ -82,10 +83,10 @@
 - [x] 7.3 (B) 压缩摘要取裁剪前原文;兜底裁剪不丢历史;LLM summary 后移切点时补确定性摘要
 - [x] 7.4 (B) 会话历史 tool 配对、payload 逐 kind 校验、写失败保留 dirty、迁移落盘后再删旧键
 - [x] 7.5 (A) 空画布覆盖层不吃指针事件、撤销保留 transactions、拖拽钳制与陈旧提交保护、IME 组合态与光标置尾
-- [ ] 7.6 (A/C) `src/shared/store.ts` 的 `reset` 可选参数需三人同意后合入
+- [x] 7.6 (A/C) `src/shared/store.ts` 的 `reset` 可选参数需三人同意后合入
   - **已合入 main**（随 #37，`3035850`）。A 侧确认该改动为加性、可选参数，向后兼容；生产代码中 `keepTransactions` 已无调用方（撤销改为事务级逆向事务），当前仅保留为「外部快照恢复」的兼容入口。
   - **测试覆盖已补**：PR #49 新增事务级撤销路径的 history 用例；原有的 `reset` 路径用例改为标注「快照回滚（keepTransactions）」以明确其兼容性质。
-  - **C 侧待确认**：是否保留该参数（保留则作为兼容语义文档，删除则连同对应用例一并移除）。
+  - **C 侧已签字(2026-11-16,issue #59,@szzhangkkk)**：`keepTransactions` 保留，作为「外部快照恢复」的兼容入口；生产代码零调用方，仅测试用它模拟快照回滚语义，删除要连带改 7 处用例、收益不成正比；保留为文档化的兼容参数，不新增调用。C 侧无保留意见。
 - [x] 7.7 (B) 工具执行前复查取消、装配层画布代际守卫(切换/重置后拒绝旧 turn 的写入)、切画布收起内联编辑器、scale 下限与模型名空串处理
 - [x] 7.8 (B) 上下文预算与真实 prompt 对齐(pretty JSON + 身份开销)、目录不再重复选中元素、`omitted` 上报、connector 携带端点且不污染 bounds/距离
 - [x] 7.9 (B) 刷新后 running 记录按 turn 事件收尾、执行记录 affectedIds 兜底、dryRun 删除计入级联连线、runtime 按 identity 清理取消信号

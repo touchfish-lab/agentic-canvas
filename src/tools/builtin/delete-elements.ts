@@ -74,6 +74,12 @@ function validate(
         message: `元素 '${id}' 不存在:请使用当前画布上下文中的真实 ID`,
       })
     }
+    if (element.sceneId !== undefined) {
+      return invalid(call, {
+        path: `/elementIds/${index}`,
+        message: `元素 '${id}' 是场景子元素;请用 reflow_scene 重排,不能直接删除`,
+      })
+    }
     types.push(element.type)
   }
   return { elementIds: [...seen], types }
