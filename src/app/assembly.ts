@@ -198,6 +198,15 @@ export function createAppAssembly(
       tempIds: tempIdsFor(episode),
     })
 
+  /** 试算路径:在 Dry-Run 确认模式下产出计划变更清单而不写 store。 */
+  const dryRunTool: AgentPanelDeps['dryRunTool'] = (call, episode) =>
+    registry.dryRun(call, {
+      actorId: AGENT_ACTOR_ID,
+      episode,
+      store: storePortFor(episode),
+      tempIds: tempIdsFor(episode),
+    })
+
   // 引用定位 → 画布 highlight/focus 瞬态(D13:不入持久化,渲染层消费)
   const onHighlight: AgentPanelDeps['onHighlight'] = (ids) => {
     store.setHighlight(ids)
@@ -213,5 +222,5 @@ export function createAppAssembly(
       : Math.min(16_000, Math.max(1_000, Math.floor(contextWindow * 0.125)))
   const context = () => createContextSnapshot(store, { maxChars: contextMaxChars })
 
-  return { panelDeps: { runtime, executeTool, onHighlight, context } }
+  return { panelDeps: { runtime, executeTool, dryRunTool, onHighlight, context } }
 }

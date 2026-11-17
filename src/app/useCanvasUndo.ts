@@ -1,14 +1,16 @@
 /**
- * 画布撤销/重做:以事务为粒度生成逆向/重放事务,而不是 reset 文档。
+ * 画布撤销/重做与按轮次定向回退:以事务为粒度生成逆向与重放事务,完整保留增量历史。
  *
  * 规格依据:canvas-store「撤销语义」要求撤销本身作为一条广播事务提交。
- * 这里用事务前后文档差异生成逆向 patch;同一 episode 的多条事务合并为一次撤销。
+ * 这里用事务前后文档差异生成逆向 patch;同一 episode 的多条事务合并为一次撤销,
+ * 并支持针对指定 episode 定向生成逆向事务回退。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CanvasDocument, CanvasElement } from '../shared/element'
 import type { AttributedTransaction, CanvasOperation } from '../shared/transaction'
 import { LOCAL_USER_ACTOR_ID, localUserHlcClock } from '../canvas/interactions/userTransactions'
+import { resolveActiveTransactions } from '../canvas/attribution'
 import { emitCanvasObservation } from '../canvas/events'
 import type { CanvasStore } from '../shared/store'
 import { createId } from '../shared/id'
@@ -25,11 +27,18 @@ interface UndoFrame {
   undoTransactionId?: string
 }
 
+export interface EpisodeRevertResult {
+  readonly ok: boolean
+  readonly message?: string
+}
+
 export interface CanvasUndoControls {
   readonly undo: () => void
   readonly redo: () => void
   readonly canUndo: boolean
   readonly canRedo: boolean
+  readonly revertEpisode: (episode: string) => EpisodeRevertResult
+  readonly revertedEpisodes: ReadonlySet<string>
 }
 
 function sameElement(left: CanvasElement | undefined, right: CanvasElement | undefined): boolean {
@@ -102,6 +111,163 @@ function mergeFrame(previous: UndoFrame, next: UndoFrame): UndoFrame {
   }
 }
 
+/** 推导事务流中已被有效撤销的正向 episode 集合 */
+function computeRevertedEpisodes(
+  transactions: readonly AttributedTransaction[],
+): ReadonlySet<string> {
+  const active = resolveActiveTransactions(transactions)
+  const activeTxIds = new Set(active.map((tx) => tx.id))
+  const totalByEp = new Map<string, number>()
+  const activeByEp = new Map<string, number>()
+
+  for (const tx of transactions) {
+    if (tx.reverts !== undefined && tx.reverts.length > 0) continue
+    totalByEp.set(tx.episode, (totalByEp.get(tx.episode) ?? 0) + 1)
+    if (activeTxIds.has(tx.id)) {
+      activeByEp.set(tx.episode, (activeByEp.get(tx.episode) ?? 0) + 1)
+    }
+  }
+
+  const reverted = new Set<string>()
+  for (const [ep, total] of totalByEp.entries()) {
+    if (total > 0 && (activeByEp.get(ep) ?? 0) === 0) {
+      reverted.add(ep)
+    }
+  }
+  return reverted
+}
+
+/**
+ * 通过事务流重演构造指定 episode 的安全逆向操作列表。
+ * 不仅覆盖本地历史队列操作,也覆盖刷新后从会话恢复的历史事务。
+ */
+function buildEpisodeRevertPlan(
+  transactions: readonly AttributedTransaction[],
+  liveDocument: CanvasDocument,
+  targetEpisode: string,
+): {
+  readonly targetTxIds: readonly string[]
+  readonly operations: readonly CanvasOperation[]
+} | null {
+  const active = resolveActiveTransactions(transactions)
+  const targetTxs = active.filter((tx) => tx.episode === targetEpisode)
+  if (targetTxs.length === 0) return null
+  const targetTxSet = new Set(targetTxs.map((tx) => tx.id))
+
+  const sim: Record<string, CanvasElement> = {}
+  const preEpisode = new Map<string, CanvasElement | undefined>()
+
+  const capturePre = (id: string) => {
+    if (!preEpisode.has(id)) {
+      preEpisode.set(id, sim[id])
+    }
+  }
+
+  for (const tx of transactions) {
+    const isTarget = targetTxSet.has(tx.id)
+    for (const op of tx.operations) {
+      if (op.kind === 'create') {
+        const element = op.element as CanvasElement
+        if (typeof element?.id !== 'string') continue
+        if (isTarget) capturePre(element.id)
+        sim[element.id] = element
+      } else if (op.kind === 'update') {
+        if (isTarget) capturePre(op.elementId)
+        const existing = sim[op.elementId]
+        if (existing !== undefined) {
+          sim[op.elementId] = {
+            ...existing,
+            ...(op.patch as Partial<CanvasElement>),
+          } as CanvasElement
+        }
+      } else if (op.kind === 'delete') {
+        const removed = sim[op.elementId]
+        if (isTarget) capturePre(op.elementId)
+        delete sim[op.elementId]
+        if (removed?.type === 'scene') {
+          for (const [key, elem] of Object.entries(sim)) {
+            if (elem.sceneId === op.elementId) {
+              if (isTarget) capturePre(key)
+              delete sim[key]
+            }
+          }
+        }
+        for (const [key, elem] of Object.entries(sim)) {
+          if (
+            elem.type === 'connector' &&
+            (elem.fromId === op.elementId || elem.toId === op.elementId)
+          ) {
+            if (isTarget) capturePre(key)
+            delete sim[key]
+          }
+        }
+      }
+    }
+  }
+
+  const createNodes: CanvasOperation[] = []
+  const createConnectors: CanvasOperation[] = []
+  const updates: CanvasOperation[] = []
+  const deleteIds = new Set<string>()
+  const restoredIds = new Set<string>()
+
+  for (const [id, pre] of preEpisode.entries()) {
+    const live = liveDocument.elements[id]
+    if (pre === undefined) {
+      if (live !== undefined) {
+        deleteIds.add(id)
+      }
+    } else if (live === undefined) {
+      if (pre.type === 'connector') {
+        createConnectors.push({ kind: 'create', element: pre })
+      } else {
+        createNodes.push({ kind: 'create', element: pre })
+        restoredIds.add(id)
+      }
+    } else if (!sameElement(pre, live)) {
+      updates.push({ kind: 'update', elementId: id, patch: pre })
+    }
+  }
+
+  // 清理依赖待删节点的连线,保障结构不变量
+  for (const elem of Object.values(liveDocument.elements)) {
+    if (elem.type === 'connector' && (deleteIds.has(elem.fromId) || deleteIds.has(elem.toId))) {
+      deleteIds.add(elem.id)
+    }
+  }
+
+  const validCreateConnectors = createConnectors.filter((op) => {
+    if (op.kind !== 'create' || op.element.type !== 'connector') return false
+    const conn = op.element as import('../shared/element').ConnectorElement
+    const fromOk =
+      (liveDocument.elements[conn.fromId] !== undefined && !deleteIds.has(conn.fromId)) ||
+      restoredIds.has(conn.fromId)
+    const toOk =
+      (liveDocument.elements[conn.toId] !== undefined && !deleteIds.has(conn.toId)) ||
+      restoredIds.has(conn.toId)
+    return fromOk && toOk
+  })
+
+  const deleteConnectors: CanvasOperation[] = []
+  const deleteNodes: CanvasOperation[] = []
+  for (const id of deleteIds) {
+    const live = liveDocument.elements[id]
+    if (live === undefined) continue
+    if (live.type === 'connector') deleteConnectors.push({ kind: 'delete', elementId: id })
+    else deleteNodes.push({ kind: 'delete', elementId: id })
+  }
+
+  const operations = [
+    ...createNodes,
+    ...validCreateConnectors,
+    ...updates,
+    ...deleteConnectors,
+    ...deleteNodes,
+  ]
+  if (operations.length === 0) return null
+  return { targetTxIds: targetTxs.map((tx) => tx.id), operations }
+}
+
 export function useCanvasUndo(
   store: CanvasStore,
   canvasId?: string,
@@ -114,6 +280,12 @@ export function useCanvasUndo(
   const [version, setVersion] = useState(0)
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
+
+  const transactions = useSyncExternalStore(
+    useCallback((onStoreChange) => store.subscribe(() => onStoreChange()), [store]),
+    () => store.getSnapshot().transactions,
+  )
+  const revertedEpisodes = useMemo(() => computeRevertedEpisodes(transactions), [transactions])
 
   const syncFlags = useCallback(() => {
     setCanUndo(undoStack.current.length > 0)
@@ -131,7 +303,7 @@ export function useCanvasUndo(
           lastDocument.current = snapshot.document
           return
         }
-        // 撤销/重做事务自身不进入撤销栈,避免 undo of undo
+        // 撤销/重做事务自身不进入撤销历史,避免连续反转
         if (event.transaction.reverts !== undefined) {
           lastDocument.current = snapshot.document
           return
@@ -229,6 +401,48 @@ export function useCanvasUndo(
     syncFlags()
   }, [applyFrame, canvasId, syncFlags])
 
+  const revertEpisode = useCallback(
+    (targetEpisode: string): EpisodeRevertResult => {
+      const snap = store.getSnapshot()
+      const plan = buildEpisodeRevertPlan(snap.transactions, snap.document, targetEpisode)
+      if (plan === null) {
+        return { ok: false, message: '该轮次操作已撤回或不存在有效变更' }
+      }
+      const transaction: AttributedTransaction = {
+        id: createId('undo'),
+        origin: 'user',
+        actorId,
+        episode: `undo:${targetEpisode}`,
+        hlc: localUserHlcClock.next(),
+        operations: plan.operations,
+        reverts: plan.targetTxIds,
+      }
+      applying.current = true
+      try {
+        store.applyTransaction(transaction)
+      } catch (error) {
+        return {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        }
+      } finally {
+        applying.current = false
+      }
+      lastDocument.current = store.getDocument()
+      undoStack.current = undoStack.current.filter((frame) => frame.episode !== targetEpisode)
+      if (canvasId !== undefined) {
+        emitCanvasObservation({
+          type: 'undo',
+          canvasId,
+          text: `用户撤回了轮次 ${targetEpisode} 的画布改写;请以当前画布上下文为准。`,
+        })
+      }
+      syncFlags()
+      return { ok: true }
+    },
+    [actorId, canvasId, store, syncFlags],
+  )
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return
@@ -243,5 +457,5 @@ export function useCanvasUndo(
   }, [redo, undo])
 
   void version
-  return { undo, redo, canUndo, canRedo }
+  return { undo, redo, canUndo, canRedo, revertEpisode, revertedEpisodes }
 }

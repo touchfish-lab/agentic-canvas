@@ -91,6 +91,20 @@ class MockRuntimeImpl implements ScriptedRuntime {
     return this.deps.registry.list()
   }
 
+  /**
+   * 离线演示模式下的可选思考摘要：仅当思考强度开启时向 Harness 产出思考轨迹，
+   * 不影响 ScriptedRuntime.converse 的标准 AgentEvent 输出。
+   */
+  getThinkingPrelude(input: string): string | undefined {
+    const effort = this.deps.config.options?.thinkingEffort
+    if (effort !== 'low' && effort !== 'medium' && effort !== 'high') {
+      return undefined
+    }
+    const label = effort === 'low' ? '轻量' : effort === 'medium' ? '标准' : '深度'
+    const summary = input.trim() === '' ? '默认演示指令' : input.trim().slice(0, 48)
+    return `【思考档位：${label}】分析指令「${summary}」→ 规划节点坐标与连接顺序，再经 ToolRegistry 原子写入画布。`
+  }
+
   resume(callId: string, result: ToolExecutionResult): void {
     // 挂起中的流优先:callId 与等待点配对,直接放行
     for (const session of this.sessions) {

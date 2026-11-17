@@ -1,0 +1,206 @@
+/**
+ * 前端工作台端到端集成测试：
+ * 1) 右侧三标签页切换、同屏驱动 Mock Agent 并按轮次一键撤回;
+ * 2) 多画布切换与重新挂载后保留归因与操作日志记录;
+ * 3) 可编辑 Inspector 提交人工事务、多选批量排布与 Ctrl+C/Ctrl+V 复制粘贴;
+ * 4) 明暗主题切换、思考强度持久保存与 Ctrl+K 命令面板定位画布元素。
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { App } from '../App'
+import { WORKBENCH_PREFS_KEY } from '../modelConfigPreference'
+
+async function enterBlankWorkspace() {
+  const rendered = render(<App />)
+  const blankBtn = await screen.findByRole('button', { name: /从空白画布开始/ })
+  fireEvent.click(blankBtn)
+  await screen.findByTestId('right-workbench')
+  return rendered
+}
+
+describe('前端工作台全面改造集成测试', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'mock')
+    vi.stubEnv('VITE_AGENT_MODEL', '')
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllEnvs()
+  })
+
+  it('在右侧 AI 协作标签页同屏驱动 Mock Agent 创建元素，并在操作日志按轮次一键撤回', async () => {
+    const { container } = await enterBlankWorkspace()
+
+    // 切换右侧三标签页
+    const tabInspector = screen.getByTestId('right-tab-inspector')
+    const tabAgent = screen.getByTestId('right-tab-agent')
+    const tabAudit = screen.getByTestId('right-tab-audit')
+
+    expect(tabInspector.getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(tabAgent)
+    expect(tabAgent.getAttribute('aria-selected')).toBe('true')
+
+    // 画布舞台保持常驻可见
+    expect(container.querySelector('[data-role="canvas-background"]')).not.toBeNull()
+
+    // 在右侧 AI 协作面板发起 Mock 对话
+    const dock = screen.getByTestId('right-workbench')
+    const input = within(dock).getByLabelText('指令输入')
+    fireEvent.change(input, { target: { value: '请绘制三步工作流' } })
+    fireEvent.click(within(dock).getByRole('button', { name: '发送' }))
+
+    await waitFor(
+      () => {
+        expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
+      },
+      { timeout: 6000 },
+    )
+
+    // 切到操作日志标签页，校验 AI 记录与一键撤回
+    fireEvent.click(tabAudit)
+    const timeline = await screen.findByTestId('audit-timeline')
+    expect(within(timeline).getByTestId('audit-filter-agent').textContent).toMatch(/AI\s*[1-9]/)
+
+    const revertBtn = timeline.querySelector<HTMLButtonElement>('[data-testid^="audit-revert-"]')
+    expect(revertBtn).not.toBeNull()
+    fireEvent.click(revertBtn!)
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBe(0)
+    })
+    expect(within(timeline).getByText('已撤回')).toBeTruthy()
+  })
+
+  it('切换多画布并重新挂载后保留元素归因与操作日志记录', async () => {
+    const firstRender = await enterBlankWorkspace()
+
+    // 在首个画布使用流程图模板创建人工元素
+    fireEvent.click(screen.getByTestId('template-flow'))
+    await waitFor(() => {
+      expect(firstRender.container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
+    })
+
+    // 新建第二个画布（有元素时经由确认弹窗完成创建）并切换回首个画布
+    const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
+    fireEvent.click(within(sidebar).getByRole('button', { name: /新建画布/ }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
+    await waitFor(() => {
+      expect(firstRender.container.querySelectorAll('[data-element-id]').length).toBe(0)
+    })
+
+    const sidebarOnLanding = screen.getByRole('complementary', { name: '工作区导航' })
+    const firstCanvasBtn = within(sidebarOnLanding).getByRole('button', {
+      name: /未命名画布.*\d+\s*项/,
+    })
+    fireEvent.click(firstCanvasBtn)
+    await waitFor(() => {
+      expect(firstRender.container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
+    })
+
+    // 卸载并重新挂载 App，验证本地持久化水合
+    firstRender.unmount()
+    const secondRender = render(<App />)
+    await screen.findByTestId('right-workbench')
+    expect(secondRender.container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
+
+    // 验证操作日志中仍保留人工创建记录与属性检查器中的归因徽标
+    fireEvent.click(screen.getByTestId('right-tab-audit'))
+    const timeline = await screen.findByTestId('audit-timeline')
+    expect(within(timeline).getByTestId('audit-filter-user').textContent).toMatch(/人工\s*[1-9]/)
+  })
+
+  it('通过可编辑检查器修改属性、多选批量统一左边缘坐标并支持 Ctrl+C/Ctrl+V 粘贴元素', async () => {
+    const { container } = await enterBlankWorkspace()
+
+    fireEvent.click(screen.getByTestId('template-flow'))
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)
+    })
+
+    // 寻找两个图形节点
+    const shapeNodes = Array.from(
+      container.querySelectorAll<SVGGElement>('[data-element-id][data-type="shape"]'),
+    )
+    expect(shapeNodes.length).toBeGreaterThanOrEqual(2)
+    const nodeA = shapeNodes[0]!
+    const nodeB = shapeNodes[1]!
+
+    // 单选第一个节点并通过检查器修改文案与配色
+    fireEvent.click(nodeA)
+    const textInput = await screen.findByTestId('inspector-text-input')
+    fireEvent.change(textInput, { target: { value: '核心网关' } })
+    fireEvent.click(screen.getByTestId('inspector-color-ocean'))
+    expect(container.textContent).toContain('核心网关')
+
+    // 复制并粘贴选中节点
+    const beforeCopyCount = container.querySelectorAll('[data-element-id]').length
+    fireEvent.keyDown(window, { key: 'c', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'v', ctrlKey: true })
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBe(beforeCopyCount + 1)
+    })
+
+    // Shift+点击多选两个图形节点并执行左边缘排布
+    fireEvent.click(nodeA)
+    fireEvent.click(nodeB, { shiftKey: true })
+    await screen.findByTestId('inspector-multi-align')
+    fireEvent.click(screen.getByTestId('align-left'))
+
+    await waitFor(() => {
+      const rectA = nodeA.querySelector(':scope > g rect')?.getAttribute('x')
+      const rectB = nodeB.querySelector(':scope > g rect')?.getAttribute('x')
+      expect(rectA).not.toBeNull()
+      expect(rectA).toBe(rectB)
+    })
+
+    // 验证检查器编辑在操作日志中记为人工修改
+    fireEvent.click(screen.getByTestId('right-tab-audit'))
+    const timeline = await screen.findByTestId('audit-timeline')
+    expect(within(timeline).getByTestId('audit-filter-user').textContent).toMatch(/人工\s*[1-9]/)
+  })
+
+  it('明暗主题与思考强度选项持久化存储，并支持 Ctrl+K 命令面板检索聚焦元素', async () => {
+    const { container } = await enterBlankWorkspace()
+    fireEvent.click(screen.getByTestId('template-flow'))
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
+    })
+
+    // 切换工作台主题（默认 dark 切换为 light）并验证持久化
+    const shell = container.querySelector('.app-shell')
+    expect(shell?.getAttribute('data-theme')).toBe('dark')
+    fireEvent.click(screen.getByTestId('theme-toggle-btn'))
+    expect(shell?.getAttribute('data-theme')).toBe('light')
+
+    // 切换到右侧 AI 协作面板设置思考强度
+    fireEvent.click(screen.getByTestId('right-tab-agent'))
+    const dock = screen.getByTestId('right-workbench')
+    fireEvent.click(within(dock).getByTestId('thinking-effort-high'))
+
+    const savedPrefs = JSON.parse(window.localStorage.getItem(WORKBENCH_PREFS_KEY) ?? '{}') as {
+      theme?: string
+      thinkingEffort?: string
+    }
+    expect(savedPrefs.theme).toBe('light')
+    expect(savedPrefs.thinkingEffort).toBe('high')
+
+    // 使用 Ctrl+K 打开命令面板搜索并定位第一个图形元素
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const palette = await screen.findByTestId('command-palette')
+    const searchInput = within(palette).getByLabelText('搜索命令或画布元素')
+    fireEvent.change(searchInput, { target: { value: '定位：' } })
+
+    const firstElementItem = palette.querySelector<HTMLButtonElement>('.command-item')
+    expect(firstElementItem).not.toBeNull()
+    fireEvent.click(firstElementItem!)
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('command-palette')).toBeNull()
+    })
+    expect(screen.getByTestId('selection-toolbar')).toBeTruthy()
+  })
+})

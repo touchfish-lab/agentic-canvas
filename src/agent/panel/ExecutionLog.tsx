@@ -2,9 +2,10 @@
  * 执行记录视图(M1 任务 4.2~4.3):按 episode 分组展示工具调用。
  *
  * 每条记录含工具名、入参摘要(JSON 截断)与执行结果:
- * - 成功:影响摘要(summary,缺省为影响元素数)与 affectedIds 引用 chip;
+ * - 成功:影响摘要(summary,缺省为影响元素数)与 affectedIds 引用 chip(支持传入可读名称映射);
  * - 失败:结构化错误码、自纠提示与出错的入参位置(JSON Pointer);
- * - 引用 chip 可点击 → 触发注入的 onHighlight(由组装层接画布 highlight/focus 瞬态)。
+ * - 引用 chip 可点击 → 触发注入的 onHighlight(由组装层接画布 highlight/focus 瞬态);
+ * - 支持显示「已撤回」状态与「撤回此轮」按钮。
  */
 
 import type { AgentPanelDeps, ExecutionRecordEntry } from './types'
@@ -14,12 +15,18 @@ export function ExecutionLog({
   records,
   episodes,
   onHighlight,
+  elementLabels,
+  revertedEpisodes,
+  onRevertEpisode,
 }: {
   /** 全部执行记录(时间序) */
-  records: readonly ExecutionRecordEntry[]
+  readonly records: readonly ExecutionRecordEntry[]
   /** episode 顺序表(分组标题顺序依据) */
-  episodes: readonly string[]
-  onHighlight: AgentPanelDeps['onHighlight']
+  readonly episodes: readonly string[]
+  readonly onHighlight: AgentPanelDeps['onHighlight']
+  readonly elementLabels?: Readonly<Record<string, string>>
+  readonly revertedEpisodes?: ReadonlySet<string>
+  readonly onRevertEpisode?: (episode: string) => void
 }) {
   if (records.length === 0) return null
 
@@ -44,24 +51,55 @@ export function ExecutionLog({
         </h3>
       </div>
 
-      {groups.map((episode, index) => (
-        <article key={episode} className="exec-group" data-episode={episode}>
-          <header className="exec-group-header">指令 {index + 1}</header>
-          {[...(grouped.get(episode) ?? [])].map((record) => (
-            <RecordCard key={record.callId} record={record} onHighlight={onHighlight} />
-          ))}
-        </article>
-      ))}
+      {groups.map((episode, index) => {
+        const epRecords = grouped.get(episode) ?? []
+        const isReverted = revertedEpisodes?.has(episode) ?? false
+        const hasSuccessfulMutation = epRecords.some(
+          (item) =>
+            item.status === 'success' &&
+            item.result?.ok === true &&
+            item.result.transaction !== undefined,
+        )
+        return (
+          <article key={episode} className="exec-group" data-episode={episode}>
+            <header className="exec-group-header">
+              <span>指令 {index + 1}</span>
+              <span className="exec-group-actions">
+                {isReverted && <span className="exec-reverted-badge">已撤回</span>}
+                {!isReverted && hasSuccessfulMutation && onRevertEpisode !== undefined && (
+                  <button
+                    type="button"
+                    className="exec-revert-btn"
+                    onClick={() => onRevertEpisode(episode)}
+                  >
+                    撤回此轮
+                  </button>
+                )}
+              </span>
+            </header>
+            {epRecords.map((record) => (
+              <RecordCard
+                key={record.callId}
+                record={record}
+                onHighlight={onHighlight}
+                elementLabels={elementLabels}
+              />
+            ))}
+          </article>
+        )
+      })}
     </section>
   )
 }
 
-function RecordCard({
+export function RecordCard({
   record,
   onHighlight,
+  elementLabels,
 }: {
-  record: ExecutionRecordEntry
-  onHighlight: AgentPanelDeps['onHighlight']
+  readonly record: ExecutionRecordEntry
+  readonly onHighlight: AgentPanelDeps['onHighlight']
+  readonly elementLabels?: Readonly<Record<string, string>>
 }) {
   const success = record.status === 'success' && record.result?.ok === true ? record.result : null
   const failure =
@@ -109,7 +147,7 @@ function RecordCard({
               onClick={() => onHighlight([id])}
               title={id}
             >
-              {id}
+              {elementLabels?.[id] ?? id}
             </button>
           ))}
         </div>

@@ -50,8 +50,11 @@ function isEvent(value: unknown): value is AgentSessionEvent {
                 image.data.length > 0,
             )))
       )
+    case 'thinking':
     case 'assistant':
       return typeof value.text === 'string'
+    case 'canvas':
+      return (value.action === 'undo' || value.action === 'redo') && typeof value.text === 'string'
     case 'tool-call':
       return isToolCall(value.call) && typeof value.episode === 'string'
     case 'tool-result':

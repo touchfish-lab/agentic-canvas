@@ -12,6 +12,8 @@ export interface StepPreparation {
 }
 
 export type StepStreamEvent =
+  | { readonly kind: 'thinking-delta'; readonly text: string }
+  | { readonly kind: 'thinking-done' }
   | { readonly kind: 'text-delta'; readonly text: string }
   | { readonly kind: 'text-done' }
   | { readonly kind: 'tool-call'; readonly call: ToolCall; readonly episode: string }

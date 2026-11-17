@@ -32,6 +32,7 @@ export function serializeCanvasSvg(svgElement: SVGSVGElement): string {
   const transientSelectors = [
     '[data-layer="selection"]',
     '[data-layer="guides"]',
+    '[data-layer="dry-run-preview"]',
     '[data-role="connection-preview"]',
     '[data-role="highlight-ring"]',
     '[data-role="focus-ring"]',
@@ -83,4 +84,63 @@ export function exportCanvasAsJson(document: CanvasDocument, title?: string): st
   const filename = `${sanitizeExportFilename(title ?? document.title)}.json`
   triggerTextFileDownload(content, filename, 'application/json;charset=utf-8')
   return content
+}
+
+/**
+ * 导出高清 PNG 位图(默认 2 倍倍率)。
+ * 在无真实 Canvas 2D/Image 解码能力测试环境下安全返回净化后的 SVG 字符串。
+ */
+export async function exportCanvasAsPng(
+  svgElement: SVGSVGElement,
+  title?: string,
+  scale: number = 2,
+): Promise<string> {
+  const svgMarkup = serializeCanvasSvg(svgElement)
+  const filename = `${sanitizeExportFilename(title)}.png`
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return svgMarkup
+  }
+
+  const widthAttr = Number(svgElement.getAttribute('width')) || 1200
+  const heightAttr = Number(svgElement.getAttribute('height')) || 800
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(widthAttr * scale))
+  canvas.height = Math.max(1, Math.round(heightAttr * scale))
+  const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null
+  if (ctx === null) {
+    return svgMarkup
+  }
+
+  const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' })
+  const url = typeof URL.createObjectURL === 'function' ? URL.createObjectURL(svgBlob) : ''
+  if (url === '') return svgMarkup
+
+  return await new Promise<string>((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      try {
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        const pngUrl = canvas.toDataURL('image/png')
+        const anchor = document.createElement('a')
+        anchor.href = pngUrl
+        anchor.download = filename
+        anchor.style.display = 'none'
+        document.body.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+        resolve(pngUrl)
+      } catch {
+        resolve(svgMarkup)
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    }
+    img.onerror = () => {
+      URL.revokeObjectURL(url)
+      resolve(svgMarkup)
+    }
+    img.src = url
+  })
 }

@@ -1,30 +1,21 @@
 /**
- * Agent 对话面板(M1 任务 4.1~4.3,规格 agent-panel)。
- *
- * M2 形态:消息/执行记录从 per-canvas AgentSession 派生,loop 由 AgentHarness 驱动。
- * 组件本身不再持有 Runtime 循环,也不再单独持久化 thread 快照。
+ * Agent 对话面板(M1 任务 4.1~4.3,规格 agent-panel,工作台协作舱升级)。
  *
  * 职责与边界:
- * - 输入框 + 消息流:一条用户消息即一条用户指令,发起一轮 converse;
- *   Agent 文本按 text-delta 追加渲染、text-done 定型;
- * - 工具执行循环:收到 tool-call 事件 → 调用注入的 executeTool →
- *   runtime.resume 回传结果 → 继续消费流直到 turn-done(执行是调用方职责);
- * - 执行记录与引用定位(ExecutionLog)、错误展示均在本组件内装配;
- * - 本组件只依赖 shared 接口与注入回调(AgentPanelDeps),对 Runtime 实现、
- *   画布 store 均无感知(规格「Mock 模式装配」)。
+ * - 支持三种视图形态: dock(底部浮层) / feed(宽屏对话流) / sidebar(工作台右侧同屏协作舱);
+ * - 支持外部注入单一 UseAgentHarnessResult 控制器,实现右侧协作舱与对话流共享同一会话源;
+ * - 渲染流式思考过程折叠块(agent-thinking)、Dry-Run 预览确认卡片、按轮次内嵌工具步骤、
+ *   思考强度四档调节、自定义模型覆盖、Token 环形指示器与引用定位高亮。
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { useAgentHarness } from './useAgentHarness'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useAgentHarness, type UseAgentHarnessResult } from './useAgentHarness'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import type { AgentImage } from '../../shared/agent-runtime'
-
-function formatTokenCount(value: number): string {
-  return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
-}
-import { ExecutionLog } from './ExecutionLog'
+import type { ThinkingEffort } from '../runtime/providers/types'
+import { ExecutionLog, RecordCard } from './ExecutionLog'
 import { ModeSelect } from './ModeSelect'
-import type { AgentPanelDeps } from './types'
+import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
 import {
   AlertIcon,
   BotIcon,
@@ -35,8 +26,11 @@ import {
   SparklesIcon,
   StopIcon,
 } from './icons'
-
 import { DEFAULT_CANVAS_ID } from './storage'
+
+function formatTokenCount(value: number): string {
+  return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
+}
 
 interface Suggestion {
   readonly title: string
@@ -62,13 +56,30 @@ const SUGGESTIONS: readonly Suggestion[] = [
   },
 ]
 
+const THINKING_EFFORTS: readonly { readonly value: ThinkingEffort; readonly label: string }[] = [
+  { value: 'off', label: '关闭' },
+  { value: 'low', label: '轻量' },
+  { value: 'medium', label: '标准' },
+  { value: 'high', label: '深度' },
+]
+
+const MODEL_PRESETS = [
+  'gpt-4o-mini',
+  'gpt-4.1',
+  'deepseek-chat',
+  'deepseek-reasoner',
+  'claude-sonnet-4-20250514',
+]
+
 export interface AgentPanelProps {
   readonly deps: AgentPanelDeps
+  /** 可选外部控制器:传入时复用外层单一 useAgentHarness 会话状态 */
+  readonly controller?: UseAgentHarnessResult
   /** 从首页命令行带入的首条指令:挂载后自动执行一次 */
   readonly initialPrompt?: string
   readonly initialImages?: readonly AgentImage[]
-  /** dock:底部浮层;feed:对话流中的内联 Agent 区域 */
-  readonly variant?: 'dock' | 'feed'
+  /** dock:底部浮层;feed:对话流中的内联 Agent 区域;sidebar:工作台右侧同屏协作舱 */
+  readonly variant?: 'dock' | 'feed' | 'sidebar'
   /** feed 模式下插在消息与执行记录之间的画布结果卡片 */
   readonly canvasSlot?: ReactNode
   /** 首条 prompt 已被消费:避免切换视图/重挂载时重复执行 */
@@ -88,10 +99,172 @@ export interface AgentPanelProps {
   readonly modeOptions?: readonly { readonly value: string; readonly label: string }[]
   readonly activeMode?: string
   readonly onModeChange?: (value: string) => void
+  /** 是否渲染模式选择器;画布工作区中顶栏已挂载唯一选择器时设为 false */
+  readonly showModeSelect?: boolean
+  /** 思考强度档位与回调 */
+  readonly thinkingEffort?: ThinkingEffort
+  readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
+  /** 自定义模型覆盖名称与回调 */
+  readonly customModel?: string
+  readonly onCustomModelChange?: (model: string) => void
+  /** 是否开启执行前 Dry-Run 预览确认 */
+  readonly previewMode?: boolean
+  readonly onPreviewModeChange?: (enabled: boolean) => void
+  /** 画布当前选中元素数,用于在输入框显示关联上下文徽标 */
+  readonly selectedCount?: number
+  /** 画布元素可读标签映射,供引用胶囊显示可读标题 */
+  readonly elementLabels?: Readonly<Record<string, string>>
+  /** 已被撤销的 episode 集合与定向撤回回调 */
+  readonly revertedEpisodes?: ReadonlySet<string>
+  readonly onRevertEpisode?: (episode: string) => void
 }
 
-export function AgentPanel({
+function TokenRing({ used, limit }: { readonly used: number; readonly limit: number }) {
+  const ratio = limit > 0 ? Math.min(1, Math.max(0, used / limit)) : 0
+  const radius = 6
+  const circumference = 2 * Math.PI * radius
+  const dashOffset = circumference * (1 - ratio)
+  const tone = ratio > 0.85 ? '#ef4444' : ratio > 0.6 ? '#f59e0b' : 'currentColor'
+  return (
+    <span
+      className="token-ring-wrap"
+      title={`上下文已用 ${used} / ${limit} tokens (${Math.round(ratio * 100)}%)`}
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <circle
+          cx="8"
+          cy="8"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity="0.2"
+          strokeWidth="2"
+        />
+        <circle
+          cx="8"
+          cy="8"
+          r={radius}
+          fill="none"
+          stroke={tone}
+          strokeWidth="2"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          strokeLinecap="round"
+          transform="rotate(-90 8 8)"
+        />
+      </svg>
+      <span>
+        {formatTokenCount(used)} / {formatTokenCount(limit)}
+      </span>
+    </span>
+  )
+}
+
+function renderEntryNode(
+  entry: ChatEntry,
+  retry: () => Promise<void>,
+  canRetry: boolean,
+): ReactNode {
+  if (entry.kind === 'user') {
+    return (
+      <li key={entry.id} className="message-row user">
+        <div className="message-body">
+          <div className="message-meta">你</div>
+          {entry.images !== undefined && entry.images.length > 0 && (
+            <div className="user-images">
+              {entry.images.map((image, index) => (
+                <img
+                  key={`${entry.id}-image-${index}`}
+                  src={`data:${image.mediaType};base64,${image.data}`}
+                  alt={image.name ?? `附图 ${index + 1}`}
+                  className="user-image"
+                />
+              ))}
+            </div>
+          )}
+          {entry.text !== '' && <div className="user-bubble">{entry.text}</div>}
+        </div>
+      </li>
+    )
+  }
+
+  if (entry.kind === 'agent-thinking') {
+    return (
+      <li key={entry.id} className="message-row agent thinking-row">
+        <div className="agent-avatar thinking-avatar">
+          <SparklesIcon size={12} />
+        </div>
+        <div className="message-body">
+          <details className="thinking-block" open={!entry.done} data-testid="thinking-block">
+            <summary className="thinking-summary">
+              <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
+              <span>{entry.done ? `思考推理过程 (${entry.text.length} 字)` : '正在深度思考…'}</span>
+            </summary>
+            <div className="thinking-body">{entry.text}</div>
+          </details>
+        </div>
+      </li>
+    )
+  }
+
+  if (entry.kind === 'agent-text') {
+    return (
+      <li key={entry.id} className="message-row agent">
+        <div className="agent-avatar">
+          <BotIcon size={13} />
+        </div>
+        <div className="message-body">
+          <div className="message-meta">Agent</div>
+          <div className="agent-text">
+            {entry.text}
+            {!entry.done && <span className="streaming-cursor" aria-hidden="true" />}
+          </div>
+        </div>
+      </li>
+    )
+  }
+
+  return (
+    <li key={entry.id} className="message-row agent">
+      <div className="agent-avatar">
+        <AlertIcon size={13} />
+      </div>
+      <div className="message-body">
+        <div className="message-meta">Agent</div>
+        <div className="error-bubble" role="alert">
+          <AlertIcon size={13} />
+          <span>{entry.message}</span>
+          {entry.retryable && canRetry && (
+            <>
+              <span className="error-retry">(可重试)</span>
+              <button type="button" className="error-retry-btn" onClick={() => void retry()}>
+                重试
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </li>
+  )
+}
+
+function AgentPanelControlled(props: AgentPanelProps) {
+  const harness = useAgentHarness(props.deps, props.canvasId ?? DEFAULT_CANVAS_ID, {
+    previewMode: props.previewMode === true,
+  })
+  return <AgentPanelView {...props} harness={harness} />
+}
+
+export function AgentPanel(props: AgentPanelProps) {
+  if (props.controller !== undefined) {
+    return <AgentPanelView {...props} harness={props.controller} />
+  }
+  return <AgentPanelControlled {...props} />
+}
+
+function AgentPanelView({
   deps,
+  harness,
   initialPrompt,
   initialImages = [],
   variant = 'dock',
@@ -99,28 +272,67 @@ export function AgentPanel({
   onPromptConsumed,
   externalPrompt,
   onExternalPromptConsumed,
-  canvasId = DEFAULT_CANVAS_ID,
   modeLabel = 'Mock 模式',
   modeOptions,
   activeMode,
   onModeChange,
-}: AgentPanelProps) {
+  showModeSelect = true,
+  thinkingEffort = 'off',
+  onThinkingEffortChange,
+  customModel = '',
+  onCustomModelChange,
+  previewMode = false,
+  onPreviewModeChange,
+  selectedCount = 0,
+  elementLabels,
+  revertedEpisodes,
+  onRevertEpisode,
+}: AgentPanelProps & { readonly harness: UseAgentHarnessResult }) {
   const isFeed = variant === 'feed'
-  const { entries, records, episodes, busy, send, retry, stop, canRetry, notice, diagnostics } =
-    useAgentHarness(deps, canvasId)
+  const isSidebar = variant === 'sidebar'
+  const {
+    entries,
+    records,
+    episodes,
+    busy,
+    send,
+    retry,
+    stop,
+    canRetry,
+    notice,
+    diagnostics,
+    pendingApproval,
+    approvePendingTool,
+    rejectPendingTool,
+  } = harness
+
   const [input, setInput] = useState('')
   const [images, setImages] = useState<readonly AgentImage[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
+  const [rejectReason, setRejectReason] = useState('')
+  const [modelPopoverOpen, setModelPopoverOpen] = useState(false)
+  const [draftCustomModel, setDraftCustomModel] = useState(customModel)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const modelWrapRef = useRef<HTMLDivElement>(null)
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
   const endRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!modelPopoverOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (modelWrapRef.current?.contains(event.target as Node) === true) return
+      setModelPopoverOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [modelPopoverOpen])
 
   // 新消息/执行记录/运行状态变化时滚到底部(jsdom 未实现 scrollIntoView 时安全跳过)
   useEffect(() => {
     if (!threadOpen || isFeed) return
     endRef.current?.scrollIntoView?.({ block: 'end' })
-  }, [entries, records, busy, threadOpen, isFeed])
+  }, [entries, records, busy, pendingApproval, threadOpen, isFeed])
 
   const addImages = useCallback(
     async (files: readonly File[]) => {
@@ -149,8 +361,8 @@ export function AgentPanel({
 
   // 画布/任意位置粘贴图片都交给当前 Agent 输入框;不覆盖纯文本粘贴
   useEffect(() => {
+    if (isSidebar) return
     const onPaste = (event: ClipboardEvent) => {
-      // 画布底部 composer 有自己的附件栏,不要重复收进隐藏的 feed 面板
       if (
         event.target instanceof Element &&
         event.target.closest('.canvas-agent-composer') !== null
@@ -164,7 +376,7 @@ export function AgentPanel({
     }
     document.addEventListener('paste', onPaste)
     return () => document.removeEventListener('paste', onPaste)
-  }, [addImages])
+  }, [addImages, isSidebar])
 
   const handleSubmit = () => {
     const text = input.trim()
@@ -190,7 +402,6 @@ export function AgentPanel({
   // 编辑器底部 composer 的指令:面板已在 feed 中挂载,直接复用同一套对话状态
   useEffect(() => {
     if (!externalPrompt) return
-    // 放到下一拍,避免在 effect 同步 setState 触发级联渲染
     const timer = window.setTimeout(() => {
       setThreadOpen(true)
       void send(externalPrompt.text, externalPrompt.images ?? [])
@@ -199,86 +410,153 @@ export function AgentPanel({
     return () => window.clearTimeout(timer)
   }, [externalPrompt, send, onExternalPromptConsumed])
 
+  // sidebar 模式下将消息与工具执行按 turn 交错编排,模拟 Cursor/Claude Code 流式步骤卡
+  const sidebarTurns = useMemo(() => {
+    if (!isSidebar) return []
+    interface TurnBucket {
+      readonly key: string
+      readonly entries: ChatEntry[]
+      readonly records: ExecutionRecordEntry[]
+      readonly episodes: string[]
+    }
+    const buckets: TurnBucket[] = []
+    const byTurn = new Map<string, TurnBucket>()
+    const ensureBucket = (key: string): TurnBucket => {
+      const existing = byTurn.get(key)
+      if (existing !== undefined) return existing
+      const created: TurnBucket = { key, entries: [], records: [], episodes: [] }
+      byTurn.set(key, created)
+      buckets.push(created)
+      return created
+    }
+
+    for (const entry of entries) {
+      const bucket = ensureBucket(entry.turnId ?? '__orphan__')
+      bucket.entries.push(entry)
+    }
+    for (const record of records) {
+      const key = record.turnId ?? `__ep__${record.episode}`
+      const bucket = ensureBucket(key)
+      bucket.records.push(record)
+      if (!bucket.episodes.includes(record.episode)) bucket.episodes.push(record.episode)
+    }
+    return buckets
+  }, [entries, records, isSidebar])
+
   const isEmpty = entries.length === 0 && records.length === 0
+  const isMock = modeLabel.toLowerCase().includes('mock')
 
   return (
-    <section className={isFeed ? 'agent-feed' : 'agent-dock'} aria-label="Agent 面板">
-      {!isEmpty && (isFeed || threadOpen) && (
-        <div className={isFeed ? 'feed-thread' : 'agent-thread'}>
-          <div className={isFeed ? 'feed-thread-inner' : 'agent-thread-scroll'}>
-            <ol className="message-list" aria-label="消息流">
-              {entries.map((entry) => {
-                if (entry.kind === 'user') {
-                  return (
-                    <li key={entry.id} className="message-row user">
-                      <div className="message-body">
-                        <div className="message-meta">你</div>
-                        {entry.images !== undefined && entry.images.length > 0 && (
-                          <div className="user-images">
-                            {entry.images.map((image, index) => (
-                              <img
-                                key={`${entry.id}-image-${index}`}
-                                src={`data:${image.mediaType};base64,${image.data}`}
-                                alt={image.name ?? `附图 ${index + 1}`}
-                                className="user-image"
-                              />
-                            ))}
-                          </div>
-                        )}
-                        {entry.text !== '' && <div className="user-bubble">{entry.text}</div>}
-                      </div>
-                    </li>
+    <section
+      className={isFeed ? 'agent-feed' : isSidebar ? 'agent-sidebar-panel' : 'agent-dock'}
+      aria-label="Agent 面板"
+    >
+      {isEmpty && isSidebar && (
+        <div className="sidebar-agent-empty">
+          <div className="sidebar-agent-empty-orb">
+            <SparklesIcon size={20} />
+          </div>
+          <strong>同屏 AI 画布助手</strong>
+          <p>在这里直接描述你想生成的图形、流程或整理要求，中央画布会实时响应每一步工具写入。</p>
+          <div className="sidebar-agent-chips">
+            {SUGGESTIONS.map((suggestion) => {
+              const SuggestionIcon = suggestion.icon
+              return (
+                <button
+                  key={suggestion.title}
+                  type="button"
+                  className="dock-suggestion"
+                  onClick={() => void send(suggestion.prompt)}
+                >
+                  <SuggestionIcon size={13} />
+                  {suggestion.title}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {!isEmpty && (isFeed || isSidebar || threadOpen) && (
+        <div className={isFeed ? 'feed-thread' : isSidebar ? 'sidebar-thread' : 'agent-thread'}>
+          <div
+            className={
+              isFeed
+                ? 'feed-thread-inner'
+                : isSidebar
+                  ? 'sidebar-thread-inner'
+                  : 'agent-thread-scroll'
+            }
+          >
+            {isSidebar ? (
+              <div className="sidebar-turn-stream" aria-label="消息流">
+                {sidebarTurns.map((turn) => {
+                  const userAndThinking = turn.entries.filter(
+                    (entry) => entry.kind === 'user' || entry.kind === 'agent-thinking',
                   )
-                }
-                if (entry.kind === 'agent-text') {
+                  const replyAndErrors = turn.entries.filter(
+                    (entry) => entry.kind === 'agent-text' || entry.kind === 'error',
+                  )
+                  const mutatedEp = turn.records.find(
+                    (rec) =>
+                      rec.status === 'success' &&
+                      rec.result?.ok === true &&
+                      rec.result.transaction !== undefined,
+                  )?.episode
+                  const isTurnReverted =
+                    mutatedEp !== undefined && (revertedEpisodes?.has(mutatedEp) ?? false)
+
                   return (
-                    <li key={entry.id} className="message-row agent">
-                      <div className="agent-avatar">
-                        <BotIcon size={13} />
-                      </div>
-                      <div className="message-body">
-                        <div className="message-meta">Agent</div>
-                        <div className="agent-text">
-                          {entry.text}
-                          {!entry.done && <span className="streaming-cursor" aria-hidden="true" />}
+                    <div key={turn.key} className="sidebar-turn-group">
+                      {userAndThinking.length > 0 && (
+                        <ol className="message-list">
+                          {userAndThinking.map((entry) => renderEntryNode(entry, retry, canRetry))}
+                        </ol>
+                      )}
+                      {turn.records.length > 0 && (
+                        <div className="sidebar-turn-tools" aria-label="执行记录">
+                          {turn.episodes.map((ep) => {
+                            const epRecords = turn.records.filter((r) => r.episode === ep)
+                            return (
+                              <div key={ep} className="exec-group inline-exec" data-episode={ep}>
+                                {epRecords.map((record) => (
+                                  <RecordCard
+                                    key={record.callId}
+                                    record={record}
+                                    onHighlight={deps.onHighlight}
+                                    elementLabels={elementLabels}
+                                  />
+                                ))}
+                              </div>
+                            )
+                          })}
                         </div>
-                      </div>
-                    </li>
-                  )
-                }
-                return (
-                  <li key={entry.id} className="message-row agent">
-                    <div className="agent-avatar">
-                      <AlertIcon size={13} />
-                    </div>
-                    <div className="message-body">
-                      <div className="message-meta">Agent</div>
-                      <div className="error-bubble" role="alert">
-                        <AlertIcon size={13} />
-                        <span>{entry.message}</span>
-                        {entry.retryable && canRetry && (
-                          <>
-                            <span className="error-retry">(可重试)</span>
+                      )}
+                      {replyAndErrors.length > 0 && (
+                        <ol className="message-list">
+                          {replyAndErrors.map((entry) => renderEntryNode(entry, retry, canRetry))}
+                        </ol>
+                      )}
+                      {mutatedEp !== undefined && onRevertEpisode !== undefined && (
+                        <div className="sidebar-turn-footer">
+                          {isTurnReverted ? (
+                            <span className="exec-reverted-badge">本轮改动已撤回</span>
+                          ) : (
                             <button
                               type="button"
-                              className="error-retry-btn"
-                              onClick={() => void retry()}
+                              className="exec-revert-btn"
+                              onClick={() => onRevertEpisode(mutatedEp)}
                             >
-                              重试
+                              撤回本轮 AI 改动
                             </button>
-                          </>
-                        )}
-                      </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  </li>
-                )
-              })}
-              {busy && (
-                <li className="message-row agent">
-                  <div className="agent-avatar">
-                    <BotIcon size={13} />
-                  </div>
-                  <div className="typing-row">
+                  )
+                })}
+                {busy && (
+                  <div className="typing-row sidebar-typing">
                     <span className="typing-dots" aria-hidden="true">
                       <span />
                       <span />
@@ -286,14 +564,105 @@ export function AgentPanel({
                     </span>
                     Agent 正在执行…
                   </div>
-                </li>
-              )}
-            </ol>
+                )}
+              </div>
+            ) : (
+              <>
+                <ol className="message-list" aria-label="消息流">
+                  {entries.map((entry) => renderEntryNode(entry, retry, canRetry))}
+                  {busy && (
+                    <li className="message-row agent">
+                      <div className="agent-avatar">
+                        <BotIcon size={13} />
+                      </div>
+                      <div className="typing-row">
+                        <span className="typing-dots" aria-hidden="true">
+                          <span />
+                          <span />
+                          <span />
+                        </span>
+                        Agent 正在执行…
+                      </div>
+                    </li>
+                  )}
+                </ol>
 
-            {isFeed && canvasSlot}
+                {isFeed && canvasSlot}
 
-            <ExecutionLog records={records} episodes={episodes} onHighlight={deps.onHighlight} />
+                <ExecutionLog
+                  records={records}
+                  episodes={episodes}
+                  onHighlight={deps.onHighlight}
+                  elementLabels={elementLabels}
+                  revertedEpisodes={revertedEpisodes}
+                  onRevertEpisode={onRevertEpisode}
+                />
+              </>
+            )}
             <div ref={endRef} />
+          </div>
+        </div>
+      )}
+
+      {pendingApproval !== null && (
+        <div
+          className="dryrun-approval-card"
+          data-testid="dryrun-approval-card"
+          role="region"
+          aria-label="执行前预览确认"
+        >
+          <div className="dryrun-approval-head">
+            <strong>待确认画布变更：{pendingApproval.call.toolName}</strong>
+            <span>预览已叠加在画布上</span>
+          </div>
+          <div className="dryrun-approval-stats">
+            {pendingApproval.plan.creates.length > 0 && (
+              <span className="dryrun-badge kind-create">
+                新增 {pendingApproval.plan.creates.length}
+              </span>
+            )}
+            {pendingApproval.plan.updates.length > 0 && (
+              <span className="dryrun-badge kind-update">
+                修改 {pendingApproval.plan.updates.length}
+              </span>
+            )}
+            {pendingApproval.plan.deletes.length > 0 && (
+              <span className="dryrun-badge kind-delete">
+                删除 {pendingApproval.plan.deletes.length}
+              </span>
+            )}
+          </div>
+          <input
+            type="text"
+            className="dryrun-reject-input"
+            placeholder="如需拒绝，可输入调整说明（可选）…"
+            value={rejectReason}
+            onChange={(event) => setRejectReason(event.target.value)}
+          />
+          <div className="dryrun-approval-actions">
+            <button
+              type="button"
+              className="dryrun-btn reject"
+              data-testid="dryrun-reject-btn"
+              onClick={() => {
+                const reason = rejectReason
+                setRejectReason('')
+                rejectPendingTool(reason)
+              }}
+            >
+              拒绝并调整
+            </button>
+            <button
+              type="button"
+              className="dryrun-btn approve"
+              data-testid="dryrun-approve-btn"
+              onClick={() => {
+                setRejectReason('')
+                approvePendingTool()
+              }}
+            >
+              确认应用到画布
+            </button>
           </div>
         </div>
       )}
@@ -314,43 +683,40 @@ export function AgentPanel({
           void addImages(files)
         }}
       >
-        <div className="composer-head">
-          <div className="agent-orb">
-            <SparklesIcon size={16} />
+        {!isSidebar && (
+          <div className="composer-head">
+            <div className="agent-orb">
+              <SparklesIcon size={16} />
+            </div>
+            <div className="composer-title">
+              <strong>Agent</strong>
+              <span>{isMock ? 'Mock · 离线演示模式' : `${modeLabel} · 实时模型`}</span>
+            </div>
+            {showModeSelect && modeOptions !== undefined && modeOptions.length > 1 && (
+              <ModeSelect
+                className="composer-mode"
+                options={modeOptions}
+                value={activeMode ?? modeOptions[0]?.value ?? ''}
+                onChange={(next) => onModeChange?.(next)}
+                busy={busy}
+                fallbackLabel={modeLabel}
+              />
+            )}
+            {!isEmpty && !isFeed && (
+              <button
+                type="button"
+                className="dock-toggle"
+                aria-label={threadOpen ? '收起对话' : '展开对话'}
+                title={threadOpen ? '收起对话' : '展开对话'}
+                onClick={() => setThreadOpen((open) => !open)}
+              >
+                <ChevronIcon size={14} className={threadOpen ? 'rotated' : ''} />
+              </button>
+            )}
           </div>
-          <div className="composer-title">
-            <strong>Agent</strong>
-            <span>
-              {modeLabel.toLowerCase().includes('mock')
-                ? 'Mock · 离线演示模式'
-                : `${modeLabel} · 实时模型`}
-            </span>
-          </div>
-          <span className="composer-badge">M1</span>
-          {modeOptions !== undefined && modeOptions.length > 1 && (
-            <ModeSelect
-              className="composer-mode"
-              options={modeOptions}
-              value={activeMode ?? modeOptions[0]?.value ?? ''}
-              onChange={(next) => onModeChange?.(next)}
-              busy={busy}
-              fallbackLabel={modeLabel}
-            />
-          )}
-          {!isEmpty && !isFeed && (
-            <button
-              type="button"
-              className="dock-toggle"
-              aria-label={threadOpen ? '收起对话' : '展开对话'}
-              title={threadOpen ? '收起对话' : '展开对话'}
-              onClick={() => setThreadOpen((open) => !open)}
-            >
-              <ChevronIcon size={14} className={threadOpen ? 'rotated' : ''} />
-            </button>
-          )}
-        </div>
+        )}
 
-        {isEmpty && !isFeed && (
+        {isEmpty && !isFeed && !isSidebar && (
           <div className="dock-suggestions">
             {SUGGESTIONS.map((suggestion) => {
               const SuggestionIcon = suggestion.icon
@@ -369,6 +735,119 @@ export function AgentPanel({
                 </button>
               )
             })}
+          </div>
+        )}
+
+        {(onThinkingEffortChange !== undefined ||
+          onCustomModelChange !== undefined ||
+          onPreviewModeChange !== undefined ||
+          selectedCount > 0) && (
+          <div className="composer-controls-bar">
+            {selectedCount > 0 && (
+              <span className="composer-selection-pill" title="当前选中元素将自动优先注入上下文">
+                已关联 {selectedCount} 个选中元素
+              </span>
+            )}
+            {onThinkingEffortChange !== undefined && (
+              <div className="thinking-effort-group" role="group" aria-label="思考强度">
+                <span className="thinking-effort-label">思考</span>
+                {THINKING_EFFORTS.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={thinkingEffort === item.value}
+                    data-testid={`thinking-effort-${item.value}`}
+                    className={`thinking-effort-btn${thinkingEffort === item.value ? ' active' : ''}`}
+                    onClick={() => onThinkingEffortChange(item.value)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {onPreviewModeChange !== undefined && (
+              <button
+                type="button"
+                className={`composer-pill-toggle${previewMode ? ' active' : ''}`}
+                aria-pressed={previewMode}
+                data-testid="preview-mode-toggle"
+                title="开启后 Agent 修改画布前会先展示半透明预览并等待确认"
+                onClick={() => onPreviewModeChange(!previewMode)}
+              >
+                {previewMode ? '确认后应用' : '自动应用'}
+              </button>
+            )}
+            {onCustomModelChange !== undefined && (
+              <div className="model-override-wrap" ref={modelWrapRef}>
+                <button
+                  type="button"
+                  className={`composer-pill-toggle${customModel !== '' ? ' active' : ''}`}
+                  data-testid="model-config-trigger"
+                  disabled={busy}
+                  onClick={() => {
+                    setModelPopoverOpen((prev) => {
+                      const next = !prev
+                      if (next) setDraftCustomModel(customModel)
+                      return next
+                    })
+                  }}
+                >
+                  {customModel !== '' ? `模型: ${customModel}` : '模型参数'}
+                </button>
+                {modelPopoverOpen && (
+                  <div className="model-override-popover" data-testid="model-config-popover">
+                    <div className="model-override-title">自定义模型标识</div>
+                    <input
+                      type="text"
+                      className="model-override-input"
+                      aria-label="自定义模型名称"
+                      placeholder="留空则沿用环境变量默认模型"
+                      value={draftCustomModel}
+                      onChange={(event) => setDraftCustomModel(event.target.value)}
+                    />
+                    <div className="model-preset-chips">
+                      {MODEL_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className="model-preset-chip"
+                          onClick={() => {
+                            setDraftCustomModel(preset)
+                            onCustomModelChange(preset)
+                            setModelPopoverOpen(false)
+                          }}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="model-override-actions">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraftCustomModel('')
+                          onCustomModelChange('')
+                          setModelPopoverOpen(false)
+                        }}
+                      >
+                        恢复默认
+                      </button>
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => {
+                          onCustomModelChange(draftCustomModel.trim())
+                          setModelPopoverOpen(false)
+                        }}
+                      >
+                        应用模型
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -403,7 +882,7 @@ export function AgentPanel({
             aria-label="指令输入"
             data-agent-input
             className="composer-input"
-            rows={1}
+            rows={isSidebar ? 2 : 1}
             value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
@@ -412,7 +891,11 @@ export function AgentPanel({
                 handleSubmit()
               }
             }}
-            placeholder="描述你想创建的画布内容，或粘贴图片…"
+            placeholder={
+              isSidebar
+                ? '描述你想创建或调整的内容，画布会实时同步更新…'
+                : '描述你想创建的画布内容，或粘贴图片…'
+            }
             disabled={busy}
           />
           <div className="composer-actions">
@@ -464,12 +947,17 @@ export function AgentPanel({
               {notice}
             </span>
           )}
-          <span>
-            {modeLabel}
-            {diagnostics.request === undefined
-              ? ''
-              : ` · ${formatTokenCount(diagnostics.request.estimatedTokens)} / ${formatTokenCount(diagnostics.request.contextWindow)}`}
-            {diagnostics.compactionCount === 0 ? '' : ` · 已压缩 ${diagnostics.compactionCount} 次`}
+          <span className="composer-diagnostics-readout">
+            <span>{modeLabel}</span>
+            {diagnostics.request !== undefined && (
+              <TokenRing
+                used={diagnostics.request.estimatedTokens}
+                limit={diagnostics.request.contextWindow}
+              />
+            )}
+            {diagnostics.compactionCount > 0 && (
+              <span>· 已压缩 {diagnostics.compactionCount} 次</span>
+            )}
           </span>
         </div>
       </form>

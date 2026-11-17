@@ -17,6 +17,8 @@ export type HarnessEvent =
       readonly images?: readonly AgentImage[]
     }
   | { readonly kind: 'episode-started'; readonly turnId: string; readonly episode: string }
+  | { readonly kind: 'thinking-delta'; readonly turnId: string; readonly text: string }
+  | { readonly kind: 'thinking-done'; readonly turnId: string }
   | { readonly kind: 'text-delta'; readonly turnId: string; readonly text: string }
   | { readonly kind: 'text-done'; readonly turnId: string }
   | {

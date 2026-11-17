@@ -110,6 +110,9 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         messages: toOpenAIMessages(request.messages, request.system),
         ...(request.tools.length === 0 ? {} : { tools: toOpenAITools(request.tools) }),
         ...(this.maxTokens === undefined ? {} : { max_tokens: this.maxTokens }),
+        ...(request.thinkingEffort !== undefined && request.thinkingEffort !== 'off'
+          ? { reasoning_effort: request.thinkingEffort }
+          : {}),
       }),
       signal: request.signal,
     })
@@ -145,6 +148,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       const delta = choice.delta as
         | {
             content?: string
+            reasoning_content?: string
+            reasoning?: string
             tool_calls?: Array<{
               index?: number
               id?: string
@@ -152,6 +157,15 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             }>
           }
         | undefined
+      const reasoningText =
+        typeof delta?.reasoning_content === 'string'
+          ? delta.reasoning_content
+          : typeof delta?.reasoning === 'string'
+            ? delta.reasoning
+            : undefined
+      if (reasoningText !== undefined && reasoningText !== '') {
+        yield { kind: 'thinking-delta', text: reasoningText }
+      }
       if (delta?.content !== undefined && delta.content !== '') {
         yield { kind: 'text-delta', text: delta.content }
       }

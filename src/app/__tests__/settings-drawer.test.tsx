@@ -9,14 +9,17 @@
  * 4) 清空入口先出二次确认,取消不删。
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App } from '../App'
 
 import { AMBIENT_ENABLED_KEY as AMBIENT_KEY } from '../ambientPreference'
 const SESSIONS_KEY = 'ac::canvas::sessions::v1'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 beforeEach(() => {
   window.localStorage.clear()
 })
@@ -47,6 +50,8 @@ describe('设置抽屉(issue #57)', () => {
   })
 
   it('无真实 provider 时抽屉不渲染模式选项,而是给出配置提示', async () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'mock')
+    vi.stubEnv('VITE_AGENT_MODEL', '')
     render(<App />)
     openSettings()
     await screen.findByRole('dialog', { name: '设置' })

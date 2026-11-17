@@ -429,6 +429,22 @@ export class CanvasStoreImpl implements CanvasStore {
     })
   }
 
+  /**
+   * 从持久化会话水合历史归因事务流(不触发文档修改,仅用于恢复归因与操作日志)。
+   */
+  replaceTransactions(transactions: readonly AttributedTransaction[]): void {
+    const valid = transactions
+      .filter((tx) => validateTransactionAttribution(tx).ok)
+      .map((tx) => deepFreeze(JSON.parse(JSON.stringify(tx)) as AttributedTransaction))
+    this.zustandStore.setState({ transactions: valid })
+    const snapshot = this.getSnapshot()
+    this.emitEvent(snapshot, {
+      type: 'transient_changed',
+      snapshot,
+      timestamp: Date.now(),
+    })
+  }
+
   private emitEvent(snapshot: CanvasStoreSnapshot, event: CanvasStoreEvent): void {
     for (const listener of this.listeners) {
       try {
@@ -443,4 +459,14 @@ export class CanvasStoreImpl implements CanvasStore {
 /** 工厂函数: 创建画布 Store 实例 */
 export function createCanvasStore(initialDocument?: CanvasDocument): CanvasStore {
   return new CanvasStoreImpl(initialDocument)
+}
+
+/** 为画布 Store 水合持久化事务流(供会话切换与刷新恢复使用) */
+export function hydrateStoreTransactions(
+  store: CanvasStore,
+  transactions: readonly AttributedTransaction[],
+): void {
+  if (store instanceof CanvasStoreImpl) {
+    store.replaceTransactions(transactions)
+  }
 }

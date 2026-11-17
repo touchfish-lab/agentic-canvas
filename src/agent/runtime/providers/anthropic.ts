@@ -10,7 +10,14 @@ import type {
   ProviderStreamEvent,
   ProviderStreamRequest,
   ProviderTransport,
+  ThinkingEffort,
 } from './types'
+
+const THINKING_BUDGET_TOKENS: Record<Exclude<ThinkingEffort, 'off'>, number> = {
+  low: 2048,
+  medium: 8192,
+  high: 16384,
+}
 
 export interface AnthropicOptions {
   readonly baseURL?: string
@@ -92,6 +99,14 @@ export class AnthropicAdapter implements ProviderAdapter {
   }
 
   async *stream(request: ProviderStreamRequest): AsyncIterable<ProviderStreamEvent> {
+    const thinkingEnabled = request.thinkingEffort !== undefined && request.thinkingEffort !== 'off'
+    const budgetTokens = thinkingEnabled
+      ? THINKING_BUDGET_TOKENS[request.thinkingEffort as Exclude<ThinkingEffort, 'off'>]
+      : 0
+    const effectiveMaxTokens = thinkingEnabled
+      ? Math.max(this.maxTokens, budgetTokens + 2048)
+      : this.maxTokens
+
     const response = await this.fetchImpl(`${this.baseURL}/messages`, {
       method: 'POST',
       headers: {
@@ -101,13 +116,14 @@ export class AnthropicAdapter implements ProviderAdapter {
       },
       body: JSON.stringify({
         model: request.model,
-        max_tokens: this.maxTokens,
+        max_tokens: effectiveMaxTokens,
         stream: true,
         ...(request.system === undefined || request.system === ''
           ? {}
           : { system: request.system }),
         messages: toAnthropicMessages(request.messages),
         ...(request.tools.length === 0 ? {} : { tools: toAnthropicTools(request.tools) }),
+        ...(thinkingEnabled ? { thinking: { type: 'enabled', budget_tokens: budgetTokens } } : {}),
       }),
       signal: request.signal,
     })
@@ -132,13 +148,20 @@ export class AnthropicAdapter implements ProviderAdapter {
       }
       const type = payload.type
       if (type === 'content_block_delta') {
-        const delta = payload.delta as { type?: string; text?: string } | undefined
+        const delta = payload.delta as
+          { type?: string; text?: string; thinking?: string; partial_json?: string } | undefined
         if (delta?.type === 'text_delta' && delta.text !== undefined) {
           yield { kind: 'text-delta', text: delta.text }
+        } else if (
+          delta?.type === 'thinking_delta' &&
+          typeof delta.thinking === 'string' &&
+          delta.thinking !== ''
+        ) {
+          yield { kind: 'thinking-delta', text: delta.thinking }
         }
         const index = typeof payload.index === 'number' ? payload.index : 0
         const acc = toolUses.get(index)
-        const jsonDelta = (delta as { partial_json?: string } | undefined)?.partial_json
+        const jsonDelta = delta?.partial_json
         if (acc !== undefined && jsonDelta !== undefined) acc.json += jsonDelta
       } else if (type === 'content_block_start') {
         const index = typeof payload.index === 'number' ? payload.index : 0

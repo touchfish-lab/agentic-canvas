@@ -7,15 +7,20 @@ export type ProviderToolCall = AgentHistoryToolCall
 
 export type ProviderMessage = AgentHistoryMessage
 
+/** 模型思考强度档位(由前端调节并透传至各供应商协议) */
+export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high'
+
 export interface ProviderStreamRequest {
   readonly model: string
   readonly messages: readonly ProviderMessage[]
   readonly tools: readonly ToolDefinition[]
   readonly system?: string
   readonly signal?: AbortSignal
+  readonly thinkingEffort?: ThinkingEffort
 }
 
 export type ProviderStreamEvent =
+  | { readonly kind: 'thinking-delta'; readonly text: string }
   | { readonly kind: 'text-delta'; readonly text: string }
   | { readonly kind: 'tool-call'; readonly call: ToolCall }
   | { readonly kind: 'done' }

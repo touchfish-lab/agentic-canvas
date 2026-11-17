@@ -100,7 +100,7 @@ export function LandingHero({
       <div className="landing-content">
         <div className="landing-kicker">
           <span className="landing-kicker-dot" />
-          AGENTIC CANVAS · M1
+          AGENTIC CANVAS · STUDIO
         </div>
         <h1>
           把想法，
