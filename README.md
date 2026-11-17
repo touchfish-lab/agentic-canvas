@@ -6,7 +6,7 @@
 
 - **自研核心画布引擎**：画布数据模型、归因事务存储（Zustand headless store）、结构不变量校验、原生 SVG 渲染、正交折线连线路由、几何计算与协同中继协议全部自主编写，不依赖 `tldraw`、`Excalidraw`、`react-flow`、`konva` 等第三方白板或图形库。
 - **结构化归因事务流**：用户本地操作、Agent 工具调用与远端协作者更新均封装为包含 `origin`、`actorId`、`episode` 与混合逻辑时钟 `hlc` 的 `AttributedTransaction`，支持整批原子提交、按轮次（`episode`）逆向撤销以及元素归因视觉着色。
-- **可替换 Agent Runtime 与工具协议**：抽象统一的 `AgentRuntime` 与 provider 无关工具 schema，支持 Mock Agent、OpenAI 兼容接口（如 DeepSeek）与 Anthropic 原生接口无缝切换；提供 `create_elements`、`update_elements`、`delete_elements`、`arrange_elements`、`create_scene`、`reflow_scene`、`search_elements`、`web_search`、`research_web`、`research_brief`、`analyze_reference`、`environment_image` 与 `generate_image` 等工具。
+- **可替换 Agent Runtime 与工具协议**：抽象统一的 `AgentRuntime` 与 provider 无关工具 schema，支持 Mock Agent、OpenAI 兼容接口（如 DeepSeek）与 Anthropic 原生接口无缝切换；提供 `create_elements`、`update_elements`、`connect_elements`、`delete_elements`、`arrange_elements`、`create_scene`、`reflow_scene`、`search_elements`、`inspect_canvas`、`summarize_canvas_history`、`web_search`、`research_web`、`research_brief`、`analyze_reference`、`environment_image` 与 `generate_image` 等工具。
 - **轻量多人协同与降级保护**：内置基于 HTTP Upgrade 与自定义 WebSocket 帧编解码（`src/server/ws-codec.ts`）的房间中继服务 `/ws/collab`，采用 `(hlc, actorId)` 全序裁决的元素级 Last-Write-Wins（LWW）策略；断网或切换单机模式后自动降级，本地编辑与 Agent 调用持续可用。
 
 ## 环境要求
@@ -90,34 +90,34 @@ npm run build:server
 node build/server/server/index.js
 ```
 
-独立服务端同端口提供前端静态页面托管、全部 `/api/*` 代理接口（`/api/health`、`/api/openai/*`、`/api/anthropic/*`、`/api/web-search`、`/api/image`、`/api/image-gen`、`/api/generated/*`、`/api/environment-image`、`/api/vision`）以及 `/ws/collab` 协同中继。
+独立服务端同端口提供前端静态页面托管、全部 `/api/*` 代理接口（`/api/health`、`/api/openai/*`、`/api/anthropic/*`、`/api/embeddings`、`/api/web-search`、`/api/image`、`/api/image-gen`、`/api/generated/*`、`/api/environment-image`、`/api/vision`）以及 `/ws/collab` 协同中继。
 
 ## 环境变量说明
 
 所有环境变量模板见 [.env.example](.env.example)。`VITE_*` 变量会参与前端编译，严禁在 `VITE_*` 中存放任何密钥。
 
-| 变量名                                                         | 作用域 | 默认值                         | 说明                                                                     |
-| -------------------------------------------------------------- | ------ | ------------------------------ | ------------------------------------------------------------------------ |
-| `VITE_AGENT_PROVIDER`                                          | 客户端 | `mock`                         | 默认运行模式：`mock` \| `openai-compatible` \| `anthropic`               |
-| `VITE_AGENT_MODEL`                                             | 客户端 | 空                             | 默认模型名称，例如 `deepseek-chat`、`gpt-4o`、`claude-3-7-sonnet-latest` |
-| `VITE_AGENT_BASE_URL`                                          | 客户端 | `/api/openai`                  | 客户端同源代理前缀                                                       |
-| `VITE_AGENT_CONTEXT_WINDOW`                                    | 客户端 | 按模型解析                     | 可选上下文窗口字符/token 预算覆盖                                        |
-| `VITE_AGENT_OUTPUT_TOKENS`                                     | 客户端 | 按模型解析                     | 可选单轮输出预算覆盖                                                     |
-| `VITE_AGENT_IMAGE_MODE`                                        | 客户端 | `local`                        | 附件图片传输策略：`local`（本地像素摘要）\| `native`（原生图片块）       |
-| `VITE_AGENT_SEARCH_MODE`                                       | 客户端 | `keyword`                      | 元素检索模式：`keyword`（关键词）\| `semantic`（向量检索）               |
-| `VITE_COLLAB_WS_URL`                                           | 客户端 | 同源 `/ws/collab`              | 自定义协同 WebSocket 中继完整地址，未设置时自动沿用当前页面主机          |
-| `OPENAI_API_KEY`                                               | 服务端 | 空                             | OpenAI 兼容上游密钥                                                      |
-| `OPENAI_BASE_URL`                                              | 服务端 | `https://api.openai.com/v1`    | OpenAI 兼容上游地址                                                      |
-| `ANTHROPIC_API_KEY`                                            | 服务端 | 空                             | Anthropic 上游密钥                                                       |
-| `ANTHROPIC_BASE_URL`                                           | 服务端 | `https://api.anthropic.com/v1` | Anthropic 上游地址                                                       |
-| `WEB_SEARCH_BASE_URL`                                          | 服务端 | 同上                           | 联网搜索上游网关地址（默认复用 `OPENAI_API_KEY`）                        |
-| `WEB_SEARCH_MODEL`                                             | 服务端 | `deepseek-chat`                | 联网搜索模型名                                                           |
-| `COMFYUI_BASE_URL`                                             | 服务端 | 空                             | 本机 ComfyUI 服务地址（如 `http://127.0.0.1:8188`）                      |
-| `COMFYUI_WORKFLOW_PATH`                                        | 服务端 | 空                             | API 格式 ComfyUI workflow JSON 路径（含占位符）                          |
-| `GENERATED_ASSET_DIR`                                          | 服务端 | `.data/generated`              | 生成图片磁盘缓存目录                                                     |
-| `VISION_API_KEY` / `VISION_BASE_URL` / `VISION_MODEL`          | 服务端 | 空                             | 可选远程 VLM 视觉参考分析配置                                            |
-| `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL` | 服务端 | 空                             | 可选向量语义检索配置                                                     |
-| `HOST` / `PORT` / `STATIC_DIR`                                 | 服务端 | `0.0.0.0` / `8787` / `dist`    | 独立 Node 服务端监听地址、端口与前端构建产物目录                         |
+| 变量名                                                         | 作用域 | 默认值                         | 说明                                                                                                      |
+| -------------------------------------------------------------- | ------ | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `VITE_AGENT_PROVIDER`                                          | 客户端 | `mock`                         | 默认运行模式：`mock` \| `openai-compatible` \| `anthropic`                                                |
+| `VITE_AGENT_MODEL`                                             | 客户端 | 空                             | 默认模型名称，例如 `deepseek-chat`、`gpt-4o`、`claude-3-7-sonnet-latest`                                  |
+| `VITE_AGENT_BASE_URL`                                          | 客户端 | `/api/openai`                  | 客户端同源代理前缀                                                                                        |
+| `VITE_AGENT_CONTEXT_WINDOW`                                    | 客户端 | 按模型解析                     | 可选上下文窗口字符/token 预算覆盖                                                                         |
+| `VITE_AGENT_OUTPUT_TOKENS`                                     | 客户端 | 按模型解析                     | 可选单轮输出预算覆盖                                                                                      |
+| `VITE_AGENT_IMAGE_MODE`                                        | 客户端 | `local`                        | 附件图片传输策略：`local`（本地像素摘要）\| `native`（原生图片块）                                        |
+| `VITE_AGENT_SEARCH_MODE`                                       | 客户端 | `keyword`                      | 元素检索模式：`keyword`（关键词）\| `semantic`（向量检索）\| `hybrid`（混合检索，异常自动降级本地关键词） |
+| `VITE_COLLAB_WS_URL`                                           | 客户端 | 同源 `/ws/collab`              | 自定义协同 WebSocket 中继完整地址，未设置时自动沿用当前页面主机                                           |
+| `OPENAI_API_KEY`                                               | 服务端 | 空                             | OpenAI 兼容上游密钥                                                                                       |
+| `OPENAI_BASE_URL`                                              | 服务端 | `https://api.openai.com/v1`    | OpenAI 兼容上游地址                                                                                       |
+| `ANTHROPIC_API_KEY`                                            | 服务端 | 空                             | Anthropic 上游密钥                                                                                        |
+| `ANTHROPIC_BASE_URL`                                           | 服务端 | `https://api.anthropic.com/v1` | Anthropic 上游地址                                                                                        |
+| `WEB_SEARCH_BASE_URL`                                          | 服务端 | 同上                           | 联网搜索上游网关地址（默认复用 `OPENAI_API_KEY`）                                                         |
+| `WEB_SEARCH_MODEL`                                             | 服务端 | `deepseek-chat`                | 联网搜索模型名                                                                                            |
+| `COMFYUI_BASE_URL`                                             | 服务端 | 空                             | 本机 ComfyUI 服务地址（如 `http://127.0.0.1:8188`）                                                       |
+| `COMFYUI_WORKFLOW_PATH`                                        | 服务端 | 空                             | API 格式 ComfyUI workflow JSON 路径（含占位符）                                                           |
+| `GENERATED_ASSET_DIR`                                          | 服务端 | `.data/generated`              | 生成图片磁盘缓存目录                                                                                      |
+| `VISION_API_KEY` / `VISION_BASE_URL` / `VISION_MODEL`          | 服务端 | 空                             | 可选远程 VLM 视觉参考分析配置                                                                             |
+| `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL` | 服务端 | 空                             | 可选向量语义检索配置                                                                                      |
+| `HOST` / `PORT` / `STATIC_DIR`                                 | 服务端 | `0.0.0.0` / `8787` / `dist`    | 独立 Node 服务端监听地址、端口与前端构建产物目录                                                          |
 
 ## 目录结构
 

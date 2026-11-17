@@ -9,7 +9,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
+import { createCanvasSession, saveCanvasSessions } from '../canvasSessions'
 import { WORKBENCH_PREFS_KEY } from '../modelConfigPreference'
+import { createEmptyCanvasDocument } from '../../shared/element'
 
 async function enterBlankWorkspace() {
   const rendered = render(<App />)
@@ -22,12 +24,14 @@ async function enterBlankWorkspace() {
 describe('前端工作台全面改造集成测试', () => {
   beforeEach(() => {
     window.localStorage.clear()
+    window.sessionStorage.clear()
     vi.stubEnv('VITE_AGENT_PROVIDER', 'mock')
     vi.stubEnv('VITE_AGENT_MODEL', '')
   })
 
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
     vi.unstubAllEnvs()
   })
 
@@ -216,5 +220,170 @@ describe('前端工作台全面改造集成测试', () => {
       expect(screen.queryByTestId('command-palette')).toBeNull()
     })
     expect(screen.getByTestId('selection-toolbar')).toBeTruthy()
+  })
+
+  it('工作台向 Agent 组装层注入协同 selfPeer 身份与用户名，准确区分本机与远端协作者事务', async () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
+    vi.stubEnv('VITE_AGENT_MODEL', 'deepseek-chat')
+    window.localStorage.setItem('ac::agent::mode::v1', 'real')
+    window.localStorage.setItem(
+      WORKBENCH_PREFS_KEY,
+      JSON.stringify({
+        theme: 'dark',
+        thinkingEffort: 'off',
+        previewMode: false,
+        customModel: '',
+        userName: 'Alice',
+      }),
+    )
+    window.sessionStorage.setItem(
+      'ac::collab::peer::v1',
+      JSON.stringify({ actorId: 'peer-self-alice', name: '成员 A', color: '#38bdf8' }),
+    )
+
+    const seededSession = createCanvasSession(
+      '协同联调画布',
+      {
+        ...createEmptyCanvasDocument(),
+        elements: {
+          'el-alice': {
+            id: 'el-alice',
+            type: 'text',
+            position: { x: 80, y: 80 },
+            size: { width: 160, height: 48 },
+            text: '本机方案节点',
+            style: {},
+          },
+          'el-bob': {
+            id: 'el-bob',
+            type: 'text',
+            position: { x: 320, y: 80 },
+            size: { width: 160, height: 48 },
+            text: '远端评审节点',
+            style: {},
+          },
+        },
+      },
+      [
+        {
+          id: 'tx-self',
+          origin: 'user',
+          actorId: 'peer-self-alice',
+          episode: 'ep-alice',
+          hlc: { physical: 1_700_000_000_000, counter: 1 },
+          operations: [
+            {
+              kind: 'create',
+              element: {
+                id: 'el-alice',
+                type: 'text',
+                position: { x: 80, y: 80 },
+                size: { width: 160, height: 48 },
+                text: '本机方案节点',
+                style: {},
+              },
+            },
+          ],
+        },
+        {
+          id: 'tx-remote',
+          origin: 'user',
+          actorId: 'peer-remote-bob',
+          episode: 'ep-bob',
+          hlc: { physical: 1_700_000_001_000, counter: 1 },
+          operations: [
+            {
+              kind: 'create',
+              element: {
+                id: 'el-bob',
+                type: 'text',
+                position: { x: 320, y: 80 },
+                size: { width: 160, height: 48 },
+                text: '远端评审节点',
+                style: {},
+              },
+            },
+          ],
+        },
+      ],
+    )
+    saveCanvasSessions({ sessions: [seededSession], activeId: seededSession.id })
+
+    const capturedBodies: Array<{ messages?: Array<{ role: string; content?: unknown }> }> = []
+    let round = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      round += 1
+      const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: Array<{ role: string; content?: unknown }>
+      }
+      capturedBodies.push(parsedBody)
+
+      const sseChunks =
+        round === 1
+          ? [
+              `data: ${JSON.stringify({
+                choices: [
+                  {
+                    delta: {
+                      tool_calls: [
+                        {
+                          index: 0,
+                          id: 'call-sum-collab',
+                          type: 'function',
+                          function: {
+                            name: 'summarize_canvas_history',
+                            arguments: '{"focus":"who-changed-what"}',
+                          },
+                        },
+                      ],
+                    },
+                    finish_reason: 'tool_calls',
+                  },
+                ],
+              })}\n\n`,
+              'data: [DONE]\n\n',
+            ]
+          : [
+              `data: ${JSON.stringify({
+                choices: [{ delta: { content: '已完成协同历史核对。' }, finish_reason: 'stop' }],
+              })}\n\n`,
+              'data: [DONE]\n\n',
+            ]
+
+      const encoder = new TextEncoder()
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of sseChunks) controller.enqueue(encoder.encode(chunk))
+          controller.close()
+        },
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+
+    render(<App />)
+    await screen.findByTestId('right-workbench')
+    fireEvent.click(screen.getByTestId('right-tab-agent'))
+
+    const dock = screen.getByTestId('right-workbench')
+    const input = within(dock).getByLabelText('指令输入')
+    fireEvent.change(input, { target: { value: '请汇总当前画布改动归因' } })
+    fireEvent.click(within(dock).getByRole('button', { name: '发送' }))
+
+    await within(dock).findByText('已完成协同历史核对。')
+
+    expect(capturedBodies.length).toBe(2)
+    // 第一轮系统上下文中 peer-self-alice 应识别为 local-user，peer-remote-bob 识别为 remote-user
+    const firstTurnText = JSON.stringify(capturedBodies[0]?.messages ?? [])
+    expect(firstTurnText).toContain('local-user')
+    expect(firstTurnText).toContain('remote-user')
+
+    // 第二轮回传给模型的 summarize_canvas_history 工具结果应包含本机昵称 Alice 且区分远端协作者
+    const toolMsg = (capturedBodies[1]?.messages ?? []).find((m) => m.role === 'tool')
+    const toolContent = String(toolMsg?.content ?? '')
+    expect(toolContent).toContain('Alice')
+    expect(toolContent).toContain('peer-remote-bob')
   })
 })
