@@ -6,6 +6,7 @@ import {
   LocalHlcClock,
   type WebSocketLike,
   createCanvasStore,
+  resolveCollabWsUrl,
 } from '../index'
 
 /** 内存模拟中继总线, 用于在单元测试中确定性连接多个 CanvasCollabClient */
@@ -413,6 +414,31 @@ describe('CanvasCollabClient 实时同步与单机降级兜底', () => {
     expect(client.getStatus().state).toBe('standalone')
     expect(client.getStatus().lastError).toBeUndefined()
 
+    client.dispose()
+  })
+
+  it('按显式 wsUrl、VITE_COLLAB_WS_URL、默认回退的优先级解析协同服务地址', () => {
+    expect(resolveCollabWsUrl('  ws://192.168.1.10:8787/ws/collab  ', 'ws://ignored/ws')).toBe(
+      'ws://192.168.1.10:8787/ws/collab',
+    )
+    expect(resolveCollabWsUrl(undefined, '  wss://relay.example.com/ws/collab  ')).toBe(
+      'wss://relay.example.com/ws/collab',
+    )
+    expect(resolveCollabWsUrl(undefined, '   ')).toBe('ws://localhost:5173/ws/collab')
+
+    let capturedUrl = ''
+    const store = createCanvasStore()
+    const client = new CanvasCollabClient({
+      store,
+      roomId: 'room-custom-url',
+      mode: 'collab',
+      wsUrl: 'ws://192.168.1.25:8787/ws/collab',
+      webSocketFactory: (url) => {
+        capturedUrl = url
+        return new MockSocket(new InMemoryWsHub())
+      },
+    })
+    expect(capturedUrl).toBe('ws://192.168.1.25:8787/ws/collab')
     client.dispose()
   })
 })

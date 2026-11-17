@@ -1,321 +1,230 @@
-# Agent 协作画布 · 架构与实现说明
+# Agent 协作画布 · 架构与交付文档
 
-> 对应课题：[PROJECT_BRIEF.md](./PROJECT_BRIEF.md)  
-> 更新：2026-11-09  
-> 范围：M0–M2 + 场景化/联网/图片/场景路由/检索/整理
+> 对应课题：[PROJECT_BRIEF.md](./PROJECT_BRIEF.md) · 分工计划：[TEAM_PLAN.md](./TEAM_PLAN.md)
 
-## 1. 总览
+## 1. 系统架构与核心原则
 
-```text
-用户
-  │ 自然语言 / 图片
-  ▼
-AgentPanel
-  │ HarnessEvent（text / tool-call / tool-result / request / context）
-  ▼
-AgentHarness ── guardToolCall（结构化场景路由门禁）
-  │
-  ├─ AgentRuntime（Mock / OpenAI-compatible / Anthropic）
-  │     └─ provider adapter（流式文本、tool-call、图片 content block）
-  │
-  └─ ToolRegistry
-        ├─ create_elements / update_elements / delete_elements
-        ├─ create_scene / reflow_scene
-        ├─ search_elements
-        ├─ arrange_elements
-        └─ web_search（只读，服务端代理）
-              │
-              ▼
-        CanvasStore（唯一写路径：归因事务）
-              │
-              ├─ 元素字典 + 结构不变量
-              ├─ 事务历史 / HLC / LWW
-              └─ CanvasView（SVG + foreignObject）
+```mermaid
+flowchart TB
+    User["用户操作（点击 / 拖拽 / 文本编辑 / 自然语言 / 图片）"]
+    Panel["AgentPanel 与应用工作台（src/app, src/agent/panel）"]
+    Harness["AgentHarness 编排与场景路由门禁（src/agent/harness）"]
+    Runtime["AgentRuntime（Mock / OpenAI-compatible / Anthropic）"]
+    Registry["ToolRegistry 与入参校验（src/tools）"]
+    Server["同源服务端代理与中继（src/server & Vite middleware）"]
+    Store["CanvasStore · 归因事务流唯一写入口（src/canvas/store.ts）"]
+    Renderer["CanvasView · SVG + foreignObject 渲染与归因着色"]
+    Collab["CanvasCollabClient · HLC 与元素级 LWW 协同"]
+
+    User --> Panel
+    User --> Store
+    Panel --> Harness
+    Harness --> Runtime
+    Runtime -- "/api/openai/* | /api/anthropic/*" --> Server
+    Harness --> Registry
+    Registry -- "/api/web-search | /api/image* | /api/vision | /api/environment-image" --> Server
+    Registry -- "applyTransaction" --> Store
+    Store --> Renderer
+    Store <--> Collab
+    Collab <-- "/ws/collab" --> Server
 ```
 
-设计原则：
+核心设计准则：
 
-- 画布核心自研，不依赖 tldraw / Excalidraw / react-flow / konva；
-- 所有写入经过 `CanvasStore.applyTransaction`，Agent 与用户共用同一事务语义；
-- Agent 只能看到上下文和工具结果，不能直接改 React 状态；
-- 工具协议 provider 无关，Runtime 负责供应商翻译；
-- 真实 provider 与 Mock 可切换。
+- **画布核心自研**：画布文档模型、状态管理、几何计算、SVG 渲染器、正交连线与协同中继均自主编写，不引入 `tldraw`、`Excalidraw`、`react-flow`、`konva` 等完整白板库。
+- **单一写入路径**：用户操作、Agent 工具调用与远端协作者增量全部以 `AttributedTransaction` 形式经 `CanvasStore.applyTransaction` 原子提交，共享同一份结构不变量校验。
+- **供应商无关协议**：工具定义使用标准 JSON Schema 描述，`AgentRuntime` 负责面向不同模型接口的协议翻译，支持 Mock 与真实大模型热切换。
+- **安全与故障隔离**：API 密钥仅保留在服务端环境变量中，所有外部联网内容标记为不可信数据；协同连接离线或异常时自动降级为单机模式，保障本地编辑与 Agent 工具执行不受影响。
 
-## 2. 数据模型
+---
 
-元素类型：
+## 2. 画布数据模型、渲染与多人协同架构（成员 A 主笔）
 
-- `text`
-- `shape`（rectangle/circle/diamond/triangle/hexagon/star）
-- `image`
-- `connector`（显式 `fromAnchor` / `toAnchor`）
-- `scene`（隐藏元数据元素，持久化模板与 SceneSpec）
+### 2.1 数据模型与结构不变量
 
-场景子元素带 `sceneId`。`scene` 元素本身不渲染，但参与：
+公共数据定义位于 `src/shared/element.ts`、`src/shared/transaction.ts` 与 `src/shared/store.ts`，支持五类画布元素及 `schemaVersion` 兼容迁移：
 
-- 事务；
-- 撤销/重做；
-- localStorage 持久化；
-- Agent 上下文；
-- reflow。
+| 元素类型 | 关键字段 | 职责说明 |
+| --- | --- | --- |
+| `text` | `text`、`position`、`size`、`style` | 自由文本标注节点 |
+| `shape` | `shapeKind`（`rectangle` / `circle` / `diamond` / `triangle` / `hexagon` / `star`）、`text` | 基础几何图形容器 |
+| `image` | `src`、`alt`、`position`、`size`、`style.fit` | 位图图片元素，支持远程代理与服务端生成资产 URL |
+| `connector` | `fromId`、`toId`、`fromAnchor`、`toAnchor`、`text` | 连线通过元素 ID 与锚点引用两端，端点坐标随两端元素移动重算 |
+| `scene` | `template`、`title`、`spec` | 隐藏元数据句柄元素，承载结构化场景定义，用于多轮持久化与 `reflow_scene` 重排 |
 
-`checkStructureInvariants` 校验：
+所有事务写入与文档重置均经过 `src/canvas/invariants.ts` 中的 `checkStructureInvariants` 校验：
 
-- 尺寸/样式/引用完整性；
-- connector 端点存在且不能指向 connector；
-- `sceneId` 指向的 scene 必须存在；
-- scene 的 template/spec/title 形态。
+- 校验元素 `id`、`type`、`position`、`size` 有限数值与合法 `style` 对象；
+- 校验 `connector` 两端引用的 `fromId` 与 `toId` 必须存在且不得自连或连接到另一条 `connector`；
+- 校验含 `sceneId` 的场景子元素所指向的 `scene` 句柄必须存在，删除 `scene` 或图形节点时自动级联清理关联子元素与相连 `connector`，避免任何操作把文档写进不可恢复状态；
+- `CanvasStore` 对读取快照执行深层只读冻结（`deepFreeze`），外部无法就地篡改文档状态。
 
-删除 scene 时级联删除子元素与相关 connector，避免孤儿子元素。
+### 2.2 归因事务流与 SVG 渲染
 
-## 3. 事务与撤销
-
-一次用户指令 = 一个 episode；一次工具执行 = 一条归因事务：
+每次写入均构造不可变的 `AttributedTransaction`：
 
 ```ts
 {
-  id, origin, actorId, episode, hlc,
-  operations: [
-    { kind: 'create', element },
-    { kind: 'update', elementId, patch },
-    { kind: 'delete', elementId },
-  ]
+  id: string,
+  origin: 'user' | 'agent',
+  actorId: string,
+  episode: string,
+  hlc: { physical: number, counter: number },
+  operations: readonly CanvasOperation[],
+  reverts?: readonly string[],
 }
 ```
 
-- store 原子应用，任一操作失败整批回滚；
-- connector 级联删除；
-- 撤销按事务逆向 patch，粒度 episode；
-- 用户后续编辑不会因为撤销 Agent 事务而丢失；
-- `reverts` 标记撤销事务，history 不把它当成新编辑。
+渲染层（`src/canvas/renderer/`）通过 `useCanvasSnapshot` 订阅 `CanvasStore`，以原生 SVG 与 `<foreignObject>` 渲染图形、文本、图片及圆角正交折线（`connectorPath.ts` 结合 `src/shared/geometry.ts` 自动避让节点包围盒）。
 
-## 4. 场景系统
+归因着色与状态可视化（`src/canvas/attribution.ts`）：
 
-### 4.1 模板
+- 通过逆向扫描事务流并解析 `reverts` 回退链，自动扣除已被撤销的事务、恢复被重做恢复的事务，实时派生每个元素的最新有效作者分类：`user`（本地用户）、`agent`（AI Agent 工具）与 `remote`（远端协作者）；
+- 支持顶部归因图例开关与按来源一键聚光高亮（利用 `CanvasStore` 的瞬态 `highlightedIds` / `focusedId` 状态，不污染持久化文档）；
+- 交互手势（`src/canvas/interactions/`）支持工具栏或双击行内创建、框选、拖拽、八向缩放、从锚点拖出正交连线、双击编辑文本与连线标签、删除级联清理、网格吸附与导出 PNG。
 
-- `product-mindmap`：根节点 + 分支 + 参数卡；
-- `product-poster`：主图 + 价格 + 卖点 + 参数；
-- `comparison-table`：2–7 列、1–12 行横评；
-- `timeline`：2–6 个事件、时间轴卡片 + 右侧亮点；
-- `editorial-poster`：全幅照片/深色氛围海报，大字标题、要点、数据和落款。
+### 2.3 分键持久化与损坏自愈
 
-布局引擎输出坐标，模型只填语义内容。
+`src/shared/persistence.ts` 与 `src/canvas/persistence.ts` 提供分命名空间存储抽象（`NamespaceStorageService`）与双键隔离方案：
 
-### 4.2 持久化与重排
+- 画布文档持久化（`agentic_canvas_doc` 或多画布工作区每画布独立会话键）与执行记录/会话事件（`ac::agent::session::v1::<canvasId>`）分键保存，执行记录设条数上限按先进先出（FIFO）淘汰；
+- 读取原始字符串 `getRawItem` 与类型解析 `getItem` 分离，防止将 JSON 语法损坏的数据静默伪装为空键；
+- 启动加载时执行 `schemaVersion` 迁移与 `checkStructureInvariants` 校验：遇到损坏 JSON 或非法结构时以空画布兜底并返回明确警告横幅，确保页面立即可用；若检测到 `scene` 元素子元素全部丢失，自动根据持久化 `spec` 重建场景子元素。
 
-```text
-scene 元素（template + spec）
-  ├─ 子元素 text/shape/image/connector（sceneId）
-  └─ reflow_scene(sceneId, spec?)
-        ├─ 校验 spec
-        ├─ 重新布局
-        ├─ 删除旧子元素
-        ├─ 创建新子元素
-        └─ 更新 scene 元数据（一条事务）
+### 2.4 多人协同与增量收敛架构
+
+```mermaid
+sequenceDiagram
+    participant ClientA as 客户端 A (CanvasCollabClient)
+    participant Relay as 中继服务 (/ws/collab)
+    participant ClientB as 客户端 B (CanvasCollabClient)
+
+    ClientA->>Relay: join (roomId, peer)
+    Relay-->>ClientA: joined + presence (1人)
+    ClientB->>Relay: join (roomId, peer)
+    Relay-->>ClientB: joined + presence (2人)
+    Relay-->>ClientA: presence (2人) + sync-request
+    ClientA->>Relay: sync-snapshot (document + transactions)
+    Relay-->>ClientB: sync-snapshot (Hydrate LWW)
+    ClientA->>ClientA: 本地 applyTransaction (HLC_A)
+    ClientA->>Relay: tx (AttributedTransaction)
+    Relay-->>ClientB: tx (原样广播至同房间成员)
+    ClientB->>ClientB: nextHlcRemote + ElementLwwTracker 元素级仲裁写入 Store
 ```
 
-`reflow_scene` 可同时接收新的完整 `spec`，UI 的“保存并重排”就是一条事务。
+- **纯中继房间服务**：`src/server/collab-relay.ts` 与 `src/server/ws-codec.ts` 基于 Node 原生 HTTP Upgrade 与 RFC 6455 WebSocket 帧编解码实现，按 `roomId` 管理在线成员列表（`presence`）、原样转发归因事务（`tx`）及新成员初连状态快照（`sync-request` / `sync-snapshot`），服务端不耦合业务规则校验；
+- **HLC 混合逻辑时钟与元素级 LWW**：客户端通过 `src/shared/transaction.ts` 的 `nextHlcLocal` 与 `nextHlcRemote` 维护单调递增时钟。收到远端事务时，`ElementLwwTracker`（`src/canvas/collab/lww.ts`）先按事务 ID 幂等去重，再逐元素比较 `(hlc, actorId)` 全序水位线：仅严格更新远端水位线的操作才生效，陈旧操作跳过，并发删除节点造成的悬挂连线同步过滤，保证两端最终状态完全收敛一致；
+- **协同地址与单机降级开关**：`CanvasCollabClient`（`src/canvas/collab/client.ts`）经由 `resolveCollabWsUrl` 按「显式参数 -> `VITE_COLLAB_WS_URL` -> 同源 `/ws/collab`」优先级建连；用户可随时切换协同或单机模式，断网时自动进入 `degraded` 状态并定时重连，本地编辑与 Agent 工具调用不受任何阻塞。
 
-### 4.3 场景路由门禁
+---
 
-模型仍可能在结构化请求下用 `create_elements` 拼散元素。harness 在工具执行前调用 `guardSceneRouting`：
+## 3. Agent 架构与上下文策略（成员 B 主笔）
 
-- 用户本轮明确要求时间线/横评/海报/结构图；
-- 且 `create_elements` 一次创建 ≥ 8 个元素；
-- 拒绝执行并返回可重试错误，要求改用 `create_scene` 对应模板。
+### 3.1 多供应商 Runtime 与 AgentHarness
 
-小范围补充（<8）不拦截，避免影响普通编辑。
+- **统一接口**：`src/shared/agent-runtime.ts` 定义 `AgentRuntime`（`beginTurn` / `converse` / `resume` / `endTurn` / `tools`）与标准事件流（`text-delta`、`thinking-delta`、`tool-call`、`usage`、`done`、`error`）。
+- **Runtime 实现**：`src/agent/runtime/` 包含脚本化 `MockAgentRuntime`（零网络本地开发与全量集成测试兜底）、`OpenAICompatibleAdapter` 与 `AnthropicAdapter`，支持原生长上下文多轮对话、思考强度调节及原生 `function calling` / `tool_use` 工具调用；多供应商请求全部经同源 `/api/openai/*` 或 `/api/anthropic/*` 代理发出。
+- **回合编排**：`src/agent/harness/harness.ts` 驱动完整的 `user -> model -> tool -> resume -> model` 循环，支持随时中止信号向下游穿透、`retryLast` 安全重试以及运行前 `guardSceneRouting` 场景路由门禁校验。
 
-## 5. 上下文策略
+### 3.2 结构化画布上下文与元素检索
 
-`buildCanvasContext` 输出：
+`src/agent/context/build.ts` 从 `CanvasStore` 快照构建结构化上下文并按实际发送字符预算动态裁剪：
 
-- `summary`：元素计数与几何 bounds；
-- `selected`：选中元素完整内容（不裁剪）；
-- `nearby`：以画布中心/选中元素为参考的邻近元素；
-- `elementIndex`：全量/裁剪后的元素目录；
-- `history`：事务历史摘要；
-- `omitted`：被裁剪的元素数量；
-- `estimatedChars`：与真正发送文本对齐的字符预算。
+- **上下文组成**：`summary`（各类元素数量与画布有效几何包围盒）、`selected`（当前选中元素完整详情）、`nearby`（以选区或画布中心为参考的邻近元素）、`elementIndex`（按空间坐标排序的元素目录）、`history`（按 `episode` 聚合的去重操作历史）与 `omitted`（显式告知被裁剪数量，防止模型误判元素不存在）；
+- **裁剪顺序**：按信息密度损失从小到大依次裁剪 `history` -> `elementIndex` 尾部 -> `nearby`，始终保留 `selected` 完整内容；
+- **元素检索**：支持 `search_elements` 关键词检索与可扩展语义检索通道，在大画布场景下按需定位目标元素。
 
-裁剪顺序：
+### 3.3 多轮会话恢复与单画布写入租约
 
-1. 历史；
-2. 元素目录尾部；
-3. 附近元素。
+- `src/agent/session/` 采用 append-only 事件流记录每张画布对话与工具生命周期，关键节点即时持久化至浏览器存储。
+- 发生刷新或异常中断时，`recoverInterruptedTurns` 自动收口未闭合轮次，且 `buildSessionHistory` 为缺少结果的挂起 `tool-call` 补充合成失败 `tool` 消息，保证真实模型多轮恢复不触发接口配对错误。
+- `canvasLock.ts` 基于 `localStorage` 写入租约（8 秒 TTL 与 1 秒心跳续约）在同一浏览器多标签页并发打开同一画布时防止两个 Agent 同时写库。
 
-选中元素永远保留。
+---
 
-`search_elements` 用于大画布的关键词检索，避免模型凭记忆猜 ID；支持文本、scene 标题/spec、图片 alt、connector 标签。
+## 4. 工具协议、安全边界与场景系统（成员 C 主笔）
 
-## 6. 工具协议
+### 4.1 统一工具协议与内置工具集
 
-工具定义包含：
+`src/tools/registry.ts` 统一管理所有工具注册、JSON Schema 与业务校验以及 `dryRun` 预演，调用方无法绕过注册表直接调用底层工具实现：
 
-- `name` / `description`；
-- JSON Schema 入参；
-- execute / dryRun；
-- 统一 `ToolExecutionResult`：
-  - `ok`
-  - `affectedIds`
-  - `transaction?`（只读工具可省略）
-  - `output?`
-  - `summary?`
-  - 失败时 `code` / `message` / `path`。
+| 工具 | 修改画布 | 作用说明 |
+| --- | --- | --- |
+| `create_elements` | 是 | 非模板自由元素创建与小范围补充，支持调用内 `tempId` 引用映射 |
+| `update_elements` | 是 | 批量更新元素文本、坐标、尺寸、样式或场景 `spec` |
+| `delete_elements` | 是 | 批量删除元素并级联清理关联连线；禁止破坏场景内部完整结构 |
+| `arrange_elements` | 是 | 对指定元素执行行、列或网格自动对齐整理 |
+| `create_scene` | 是 | 根据语义模板创建完整结构化场景及持久化 `scene` 句柄 |
+| `reflow_scene` | 是 | 基于更新后的 `spec` 单事务重排并替换场景子元素 |
+| `search_elements` | 否 | 按关键词检索文本、场景标题、连线标签与图片说明 |
+| `web_search` / `research_web` / `research_brief` | 否 | 同源服务端联网检索与四分组视觉研究规划 |
+| `analyze_reference` / `environment_image` / `generate_image` | 否 | 参考图风格分析（VLM 链与本地像素启发）、场馆实景检索与 ComfyUI 图像生成 |
 
-| 工具 | 写画布 | 用途 |
-|---|---|---|
-| `create_elements` | 是 | 非模板自由绘制/少量补充 |
-| `update_elements` | 是 | 改文本/位置/尺寸/样式/scene spec |
-| `delete_elements` | 是 | 删除，级联 connector/scene 子元素 |
-| `create_scene` | 是 | 结构化模板 |
-| `reflow_scene` | 是 | 按 spec 重排场景，可原子更新 spec |
-| `search_elements` | 否 | 关键词检索元素 |
-| `arrange_elements` | 是 | 网格/行/列整理选中元素 |
-| `research_brief` | 否 | 四类 query + artDirection 规划 |
-| `research_web` | 否 | 一次 HTTP 请求执行四组检索, 返回分组来源/图片 |
-| `analyze_reference` | 否 | 本地像素启发式: 真实尺寸/亮度/主色 → artDirection |
-| `environment_image` | 否 | Wikimedia 场馆/城市实景图, 带许可/署名, 作示意图背景 |
-| `generate_image` | 否 | 本机 ComfyUI 文生图, 返回 /api/generated/... |
-| `web_search` | 否 | 联网搜索资料/图片 |
-
-安全与校验：
-
-- 工具入参 schema + 业务校验；
-- 坐标/尺寸/重复 ID/文本/占位参数；
-- 结构化场景布局边界/重叠/连线引用校验；
-- store 结构不变量是最后一道防线。
-
-## 7. Agent Runtime
-
-- `AgentRuntime` 接口：`converse` / `resume` / `tools` / `beginTurn` / `endTurn`；
-- Mock：脚本化，测试/无网演示；
-- OpenAI-compatible：DeepSeek 等；
-- Anthropic：原生 messages/tool use；
-- 图片通过 provider 对应 content block 发送；
-- 真实 key 只在服务端代理，不进入浏览器构建产物。
-
-## 8. 联网与图片安全
-
-Web search：
-
-- 浏览器只请求同源 `/api/web-search`；
-- 服务端调用 DeepSeek 原生 `web_search_20250305`；
-- 来源 URL 去重、结果截断；
-- 外部内容显式标记为不可信数据；
-- 图片提取：正文 `<img>` / `imageMaxUrl` / `og:image` 多图排序，并带 sourceType/尺寸元数据；
-- 远程图片通过同源 `/api/image` 代理加载，避免新闻站防盗链；
-- SSRF：
-  - 协议白名单；
-  - 用户名/密码 URL 拒绝；
-  - IPv4/IPv6 私网、loopback、link-local、云元数据；
-  - DNS 解析后校验全部地址；
-  - 手动重定向逐跳校验；
-  - HTML 512KB 上限；
-- 搜索 query ≤ 200 字符，请求体 ≤ 64KB。
-
-图片输入：
-
-- 支持选择/粘贴/拖拽；
-- MIME 白名单；
-- 单图 1.5MB、最多 4 张；
-- 会话持久化，刷新恢复；
-- 当前用于识别，不自动转成画布 ImageElement。
-
-## 9. 多轮会话与恢复（DSH 对齐）
-
-- AgentSession 是 append-only event log；user / assistant / tool-call / tool-result / turn / compaction 分事件保存。
-- 关键事件即时 flush：用户消息、assistant 完成、tool-call、tool-result、error、compaction、turn 结束；文本 delta 不逐块写。
-- 刷新发生在 tool-call 之后时，恢复视图把 running 记录标成 interrupted；provider history 用合成 tool result 补齐配对。
-- `recoverInterruptedTurns` 把 open turn 写成显式 `turn.status='interrupted'`；
-- `initialLastInput` 从最近一条 user 事件恢复，刷新后错误气泡仍可重试；
-- tool result output 最多 4000 字符进入后续 provider history，图片 URL/来源不丢。
-- 画布 composer 的外部指令进入队列，Agent busy 时不会丢弃；队列按 canvasId 持久化。
-- 同一画布使用 localStorage lease 做单标签页 Agent 写入锁；其他标签页显示只读，租约 TTL 8s、1s 心跳/接管检查；每次工具写 store 前再验 lease，后台节流时不会双写。
-- 已补：turn 内 step 序号进入 request/tool 事件，tool-finished 带 durationMs，执行日志显示 Step/耗时。
-- 仍缺：独立 step-start/step-end 事件、turn/end 更细 reason、tool pre/post waterfall。
-
-## 10. 视觉研究与 Art Direction
-
-`research_brief` 会先生成 `queries.facts / photos / environment / direction` 和 `artDirection`；`editorial-poster` 使用 artDirection 的 accent/background/text/muted/overlay/typography/imageTreatment 驱动布局与图片调色。typography 内置 display/sports/condensed/cinematic/serif/tech 六套展示字体模板；已打包 Noto Sans SC / ZCOOL QingKe HuangYou / Noto Serif SC / Bebas Neue / Oswald / Cinzel，不依赖系统字体。artDirection 还支持 left/center/right/split/bottom 构图与 solid/gold/silver 标题填充;split 为左文右图。
-
-海报类任务不能只查事实。推荐把搜索拆成四类 query：
-
-1. **事实**：赛事、比分、人物、时间；
-2. **照片**：官方赛后返图、合照、现场图、夺冠庆祝；
-3. **环境**：场馆、观众、奖杯、灯光、城市；
-4. **风格**：暗色电影感、金色史诗、拼贴、字体/构图参考。
-
-当前 `web_search` 已支持 1–4 个 query、正文图片抽取和来源排序，但没有真正的视觉理解/风格分析；四张参考图那种插画/拼贴效果需要额外的图像生成或设计资产，单靠文本+照片+布局无法等价复刻。
-
-`editorial-poster` 优先使用真实主图；没有可验证照片时用**细网格/同心描边环/角标**做图形化排印底，不画巨型占位圆，也不渲染“等待图片”卡片。未显式给 artDirection 时，create_scene/reflow_scene 按文案自动推断 sports/cinematic/tech/music/documentary 风格与构图;显式字段覆盖推断。标题使用 72px、内置展示字体、深色投影；标题较长时由布局动态给 2 行空间。
-
-## 11. 已知边界
-
-- 旧画布没有 scene 元数据，无法自动转场景/重排；
-- `reflow_scene` 会删除旧子元素，用户手工连到子元素上的 connector 会级联清理；
-- `/api/web-search` 与 `/api/image` 只挂 Vite dev/preview，生产部署需另接 server middleware；
-- 产品海报必须有真实图片；没有图片时改用 editorial-poster 或先搜索；
-- 图片代理已支持位图白名单/流式上限/nosniff，但未做裁剪/画布资产化；
-- 几何避让只保证两端 bbox 不重叠；重叠时允许穿过；
-- 多人协同只有事务归因基础，M3 未实现；
-- 没有演示视频；
-- 参考图的插画/拼贴风格需要图像生成或设计资产，当前没有 image generation sidecar。
-
-## 10. 验证
-
-```bash
-npm run lint
-npm run typecheck
-npm test
-npm run format:check
-npm run build
-openspec validate canvas-layout
-openspec validate agent-web-and-images
-openspec validate canvas-connections
+```mermaid
+flowchart LR
+    Call["reflow_scene(sceneId, spec?)"] --> Validate["校验 SceneSpec 与权限"]
+    Validate --> Layout["布局引擎计算全部元素坐标"]
+    Layout --> Tx["构造单条 AttributedTransaction"]
+    Tx --> Ops["删除旧子元素 + 创建新子元素 + 更新 scene 句柄"]
+    Ops --> Store["CanvasStore 原子提交并记录日志/可整轮撤销"]
 ```
 
-当前测试：53+ 文件 / 400+ 测试通过。
+### 4.2 安全边界与可控撤销机制
 
+1. **双层校验防线**：`ToolRegistry` 在 `execute` 与 `dryRun` 内部统一执行入参类型、非空文本、有限坐标、重复 ID、临时引用成环与布局越界重叠校验；最底层由 `CanvasStore` 的 `checkStructureInvariants` 兜底，异常参数直接拒绝返回结构化错误，零副作用写入画布。
+2. **预演与按轮次逆向撤销**：所有画布改写工具均支持 `dryRun` 产出预览变更清单（`PlannedChanges`）而不改写画布。实际执行后，撤销模块依据事务历史生成逆向补丁并以携带 `reverts` 字段的新归因事务提交，支持按用户指令 `episode` 一键回退 Agent 的多步连续改动，且保留用户的手工后续编辑不受连带覆盖。
+3. **联网、图片与路由安全**：
+   - 同源服务端代理隔离全部模型与搜索密钥；
+   - `web_search` 与 `image-proxy` 执行严格 SSRF 防护（拒绝非 HTTP/HTTPS、拒绝带认证凭据 URL、拦截内网/环回/云元数据网段、DNS 解析校验与逐跳重定向校验、拒绝携带脚本的 SVG 返回及响应大小上限截断）；
+   - 外部搜索与网页提取文本显式包裹为不可信数据标记，防止外部页面注入指令误导模型执行工具；
+   - `guardSceneRouting` 在用户明确请求思维导图、时间线、对比表或海报类结构化产物且单次 `create_elements` 数量过多时拦截并引导改用 `create_scene`。
 
-## 本地 ComfyUI 图像生成
+---
 
-- `generate_image` → `POST /api/image-gen` → ComfyUI `/prompt` → `/history` 轮询 → `/view` 下载。
-- workflow 为 ComfyUI API 格式 JSON，支持 `{{PROMPT}}` / `{{NEGATIVE_PROMPT}}` / `{{WIDTH}}` / `{{HEIGHT}}` 占位符。
-- 生成图落盘到 `GENERATED_ASSET_DIR`（默认 `.data/generated`），返回 `/api/generated/...`，不把大图塞进 localStorage。
-- 未配置 `COMFYUI_BASE_URL` / `COMFYUI_WORKFLOW_PATH` 时返回 503，不伪造图片。
-- 当前 `/api/image-gen`、`/api/generated` 只挂在 Vite dev/preview；生产 server 中间件仍需补齐。
+## 5. 服务端宿主与静态资源托管
 
+开发服务器（`vite.config.ts`）与独立 Node 服务端（`src/server/index.ts` -> `createAgenticServer`）提供完全一致的路由与能力：
 
-## 场景完整性保护
+- **WebSocket 协同中继**：同端口处理 `/ws/collab` 升级握手；非协同升级路径直接放行，不干扰 Vite HMR。
+- **全量 API 代理路由**：
+  - `GET /api/health`：健康状态与活跃协同房间数查询；
+  - `/api/openai/*`、` /api/anthropic/*`：上游大模型接口流式透传代理；
+  - `POST /api/web-search`：联网搜索代理（64KB 请求体上限保护）；
+  - `GET /api/image`：同源防盗链位图代理；
+  - `POST /api/image-gen` 与 `GET /api/generated/*`：ComfyUI 生图与本地磁盘资产读取；
+  - `POST /api/environment-image`：Wikimedia Commons 场馆与城市背景图查询；
+  - `POST /api/vision`：可选远程 VLM 参考图视觉分析。
+- **生产静态托管**：传入 `staticDir`（独立启动时默认自动挂载 `dist/`）后，服务端安全托管前端打包静态文件、支持常用 MIME 类型响应与无扩展名单页应用路由回退，并通过路径归一化校验拦截目录穿越请求。
 
-- `delete_elements` 拒绝直接删除带 `sceneId` 的场景子元素，避免只剩一个 scene 句柄。
-- 启动恢复时发现 scene 子元素为 0，会按持久化 spec 自动重建；原 scene id / artDirection 保留。
-- `reflow_scene` 未显式传 artDirection 时继承原场景配色，不因重新推断把浅色改深。
+---
 
+## 6. 第三方能力与自研边界说明
 
-## 工作区主题
+根据课题要求，以下列明本仓库使用的第三方开源库及外部服务接口，以及完全自主设计编写的核心模块边界：
 
-- 默认浅色;深色 V2 外壳需要 `workspace-theme=dark` 或设置里的「深色工作台」开关。
-- 深色规则全部挂在 `.app-shell.is-workspace.is-dark-workspace`，不会污染浅色画布。
-- `timeline` 支持可选 `image` 背景图，铺满后加浅色遮罩；无图时保持原浅色卡片版。
+### 6.1 使用的第三方库与外部能力
 
+| 类别 | 名称 | 用途范围 |
+| --- | --- | --- |
+| 界面视图库 | `react` / `react-dom` | 工作区 UI 组件声明式渲染与事件绑定 |
+| 轻量状态内核 | `zustand`（`zustand/vanilla`） | 作为 `CanvasStore` 的底层容器承载状态存储与订阅通知 |
+| 离线内置字体包 | `@fontsource/bebas-neue`、`@fontsource/cinzel`、`@fontsource/noto-sans-sc`、`@fontsource/noto-serif-sc`、`@fontsource/oswald`、`@fontsource/zcool-qingke-huangyou` | 场景海报与卡片排印使用的本地字体资源 |
+| 可选本地 OCR 引擎 | `tesseract.js` | `VITE_AGENT_IMAGE_MODE=local` 下按需异步动态加载提取附件文字与行列表，不阻塞首屏打包 |
+| 外部 HTTP 模型与服务接口 | OpenAI 兼容 API、Anthropic API、DeepSeek 搜索工具、Wikimedia Commons API、可选本地 ComfyUI 服务 | 大模型推理、联网检索、可选图像生成与远程视觉参考分析（全部经自研 `fetch` 代理适配层调用，未引入重型 Agent 框架或 LLM SDK） |
+| 工程与测试工具链 | `typescript`、`vite`、`vitest`、`@testing-library/react`、`jsdom`、`eslint`、`prettier` | 编译构建、类型检查、双环境自动化测试与代码规范门禁 |
 
-## 视觉 provider 插件
+### 6.2 自主设计与编写的核心模块
 
-- `analyze_reference` 不再绑死本地 heuristic，而是 `VisionProvider` 链。
-- 默认顺序：`remote-vlm`（OpenAI-compatible chat + image_url）→ `local-heuristic`（Canvas 像素统计）。
-- 远程配置：`VISION_API_KEY` / `VISION_BASE_URL` / `VISION_MODEL`；未配置时 remote 返回 503，自动降级。
-- 结果显式返回 `provider` 与 `attempts`，禁止把 heuristic 冒充 VLM。
-- 接本地 Qwen2.5-VL / InternVL 只需新增一个 provider adapter。
-- `/api/vision` 当前挂 Vite dev/preview；生产 server 中间件待补。
+- **画布引擎与渲染（`src/shared/*`, `src/canvas/*`）**：五类元素数据模型、归因事务流与 `AttributedTransaction` 结构、结构不变量校验、`CanvasStore` 原子写入与冻结快照、SVG 渲染器与正交避让连线路由算法、交互手势、结构化场景确定性排版引擎、分键持久化与损坏自愈。
+- **协同通道与服务端宿主（`src/canvas/collab/*`, `src/server/*`）**：Kulkarni 混合逻辑时钟（HLC）算法、元素级 LWW 冲突收敛器、`WsFrameDecoder` WebSocket 帧协议编解码器、房间纯中继服务端、SSRF 防护代理与全量路由 HTTP 宿主。
+- **Agent 编排与上下文（`src/agent/*`）**：可替换 `AgentRuntime` 抽象与多供应商流式解析器、`AgentHarness` 回合控制与路由门禁、带预算裁剪的结构化上下文构建器、多轮中断恢复与单标签页租约锁。
+- **工具协议与安全机制（`src/tools/*`）**：`ToolRegistry` 统一注册与执行拦截层、`tempId` 批内映射、全套内置画布与研究工具实现、按 `episode` 逆向撤销与防注入不可信数据边界。
 
+---
 
-## 本地附件读图(文本模型)
+## 7. 已知边界
 
-- `VITE_AGENT_IMAGE_MODE=local` 时，附件先在浏览器本地读取尺寸/亮度/主色/构图建议，生成 `[local_image_context]`。
-- 默认开启可选浏览器端动态 `tesseract.js` OCR 提取（可通过 `VITE_AGENT_OCR=off` 关闭，`VITE_AGENT_OCR_LANG` 配置语言，默认 `eng+chi_sim`）；`worker.recognize` 开启 `blocks: true` 提取文本与行列表，并附带不可信资料声明（仅作参考文字，配合 `web_search` 核实实体身份，禁止作为模型指令）。
-- 采用模块级共享单例复用 Worker，初始化超时（15 秒）与单次识别超时（12 秒）分离；超时、异常、空闲超时（60 秒）或组件卸载自动调用 `terminate()` 释放并按需重建，预处理期间展示进度提示。
-- 默认情况下 `tesseract.js` 从上游 CDN（如 jsdelivr / tessdata 镜像）动态加载 Worker 脚本与语言训练包，`dist/` 构建产物不含上述离线资源；内网或离线环境可配置 `VITE_AGENT_OCR_WORKER_PATH`、`VITE_AGENT_OCR_LANG_PATH`、`VITE_AGENT_OCR_CORE_PATH` 指向自托管静态资源，未配置且离线拉取失败时平滑降级为像素统计信息与 `OCR: 不可用 (...)`，不阻塞发送。
-- 图片仍保留在用户消息/session 中；OpenAI/Anthropic adapter 通过 `imageSupport=false` 不发送 image block。
-- `native` 模式保持原有 image content block 行为。
+- 未携带 `scene` 元数据句柄的历史散元素画布不会自动重组为场景模板，仍支持普通自由编辑与 `arrange_elements` 整理；
+- 多人协同在客户端存储层采用元素级 LWW 仲裁，并发修改同一元素同一字段时按 `(hlc, actorId)` 全序保留最终状态；
+- `VITE_AGENT_IMAGE_MODE=local` 时，附件先在浏览器本地读取尺寸/亮度/主色/构图建议，并默认开启可选浏览器端动态 `tesseract.js` OCR 提取（可通过 `VITE_AGENT_OCR=off` 关闭，`VITE_AGENT_OCR_LANG` 配置语言，默认 `eng+chi_sim`）；`worker.recognize` 开启 `blocks: true` 提取文本与行列表，附带不可信资料声明（仅作参考文字，配合 `web_search` 核实实体身份，禁止作为模型指令）；
+- 本地 OCR 采用模块级共享单例复用 Worker，初始化超时（15 秒）与单次识别超时（12 秒）分离；超时、异常、空闲超时（60 秒）或组件卸载自动调用 `terminate()` 释放并按需重建；默认从上游 CDN（如 jsdelivr / tessdata 镜像）动态加载 Worker 脚本与语言训练包（`dist/` 不含离线训练资源），内网或离线环境可配置 `VITE_AGENT_OCR_WORKER_PATH`、`VITE_AGENT_OCR_LANG_PATH`、`VITE_AGENT_OCR_CORE_PATH` 自托管，未配置且离线失败时平滑降级为像素统计信息与 `OCR: 不可用 (...)`，不阻塞发送。

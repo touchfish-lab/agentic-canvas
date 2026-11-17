@@ -9,7 +9,10 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:lan": "vite --host",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "build:server": "tsc -p tsconfig.server.build.json",
+    "start": "npm run build && npm run build:server && node build/server/server/index.js",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
     "lint": "eslint .",
