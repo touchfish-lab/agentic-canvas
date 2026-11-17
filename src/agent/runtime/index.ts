@@ -1,6 +1,12 @@
-// Agent Runtime 实现(M1-B:接口契约在 src/shared/agent-runtime.ts,实现按 provider 分文件)。
-// 已落地:mock;待落地(M2):openai-compatible、anthropic。
+// Agent Runtime 实现:统一接口位于 src/shared/agent-runtime.ts,具体实现按 provider 划分独立模块。
 
-export { createMockRuntimeProvider } from './mock'
+export {
+  createMockRuntimeProvider,
+  type MockDynamicStep,
+  type MockRuntimeProviderOptions,
+  type MockTurnPlanContext,
+  type MockTurnPlanner,
+} from './mock'
+export { createSmartMockPlanner, type SmartMockPlannerDeps } from './mock-planner'
 
 export * from './providers'
