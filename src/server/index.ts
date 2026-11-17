@@ -1,28 +1,75 @@
 /**
- * Node 服务端宿主入口 (D5 单包形态, D7/D17 同进程承载协同中继与模型代理)
+ * Node 服务端宿主入口 (D5 单包形态, D7/D17 同进程承载协同中继、模型代理与静态产物托管)
  *
  * 职责划分:
- * - 协同中继 `/ws/collab` 与宿主进程生命周期: 成员 A
- * - 模型代理 `/api/openai/*`、`/api/anthropic/*` 与联网检索 `/api/web-search`: 成员 B
+ * - 协同中继 `/ws/collab`、静态产物托管与宿主进程生命周期: 成员 A
+ * - 模型代理 `/api/openai/*`、`/api/anthropic/*`、联网检索与视觉生成接口: 成员 B / C
  */
 
+import { createReadStream, existsSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { URL, fileURLToPath } from 'node:url'
 import { COLLAB_WS_PATH, createCollabRelayServer, type CollabRelayServer } from './collab-relay.js'
+import { handleEnvironmentImage } from './environment-image.js'
+import { openGeneratedAsset } from './generated-assets.js'
+import { handleImageGeneration, type ImageGenerationConfig } from './image-generation.js'
+import { handleImageProxy } from './image-proxy.js'
 import { handleProviderProxy, type ProviderProxyOptions } from './provider-proxy.js'
+import { handleVision, type VisionOptions } from './vision.js'
 import { handleWebSearch, type WebSearchOptions } from './web-search.js'
 
 export * from './ws-codec.js'
 export * from './collab-relay.js'
 export * from './provider-proxy.js'
 export * from './web-search.js'
+export * from './image-proxy.js'
+export * from './image-generation.js'
+export * from './generated-assets.js'
+export * from './environment-image.js'
+export * from './vision.js'
+
+export interface AgenticServerOptions {
+  readonly staticDir?: string
+}
 
 export interface AgenticServerInstance {
   readonly server: Server
   readonly relay: CollabRelayServer
 }
 
-async function readBody(request: IncomingMessage): Promise<ArrayBuffer | undefined> {
+const STATIC_MIME_TYPES: Readonly<Record<string, string>> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+  return value !== undefined && value !== '' ? value : undefined
+}
+
+function sendJson(response: ServerResponse, statusCode: number, body: unknown): void {
+  response.statusCode = statusCode
+  response.setHeader('content-type', 'application/json')
+  response.end(JSON.stringify(body))
+}
+
+async function readOptionalBody(request: IncomingMessage): Promise<ArrayBuffer | undefined> {
+  const method = (request.method ?? 'GET').toUpperCase()
+  if (method === 'GET' || method === 'HEAD') return undefined
   const chunks: Buffer[] = []
   for await (const chunk of request) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
@@ -44,92 +91,279 @@ function toWebHeaders(request: IncomingMessage): Headers {
   return headers
 }
 
-/** 创建包含 `/ws/collab` 协同中继与 `/api/*` 代理的 HTTP Server 实例 */
+function toWebRequest(request: IncomingMessage, url: URL, body?: ArrayBuffer): Request {
+  const method = (request.method ?? 'GET').toUpperCase()
+  const init: RequestInit = {
+    method,
+    headers: toWebHeaders(request),
+    ...(body !== undefined && method !== 'GET' && method !== 'HEAD'
+      ? { body: new Blob([body]) }
+      : {}),
+  }
+  return new Request(url, init)
+}
+
+async function writeWebResponse(
+  webRes: Response,
+  response: ServerResponse,
+  streamBody: boolean = false,
+): Promise<void> {
+  response.statusCode = webRes.status
+  webRes.headers.forEach((val, key) => response.setHeader(key, val))
+  if (webRes.body === null) {
+    response.end()
+    return
+  }
+  if (streamBody) {
+    const reader = webRes.body.getReader()
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      response.write(value)
+    }
+    response.end()
+    return
+  }
+  response.end(Buffer.from(await webRes.arrayBuffer()))
+}
+
+type StaticLookupResult =
+  | { readonly kind: 'file'; readonly filePath: string; readonly contentType: string }
+  | { readonly kind: 'forbidden' }
+  | { readonly kind: 'invalid' }
+  | { readonly kind: 'not-found' }
+
+function mimeTypeFor(filePath: string): string {
+  const ext = extname(filePath).toLowerCase()
+  return STATIC_MIME_TYPES[ext] ?? 'application/octet-stream'
+}
+
+async function resolveStaticFile(rootDir: string, rawPath: string): Promise<StaticLookupResult> {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(rawPath)
+  } catch {
+    return { kind: 'invalid' }
+  }
+  if (decoded.includes('\0')) return { kind: 'forbidden' }
+  const segments = decoded.split(/[\\/]/)
+  if (segments.includes('..')) return { kind: 'forbidden' }
+
+  const trimmed = decoded.replace(/^\/+/, '')
+  const candidate = decoded.endsWith('/')
+    ? join(rootDir, trimmed, 'index.html')
+    : resolve(rootDir, trimmed)
+  const rel = relative(rootDir, candidate)
+  if (rel.startsWith('..') || isAbsolute(rel)) return { kind: 'forbidden' }
+
+  if (existsSync(candidate)) {
+    const info = await stat(candidate)
+    if (info.isFile()) {
+      return { kind: 'file', filePath: candidate, contentType: mimeTypeFor(candidate) }
+    }
+    if (info.isDirectory()) {
+      const nestedIndex = join(candidate, 'index.html')
+      if (existsSync(nestedIndex)) {
+        const nestedInfo = await stat(nestedIndex)
+        if (nestedInfo.isFile()) {
+          return { kind: 'file', filePath: nestedIndex, contentType: mimeTypeFor(nestedIndex) }
+        }
+      }
+    }
+  }
+
+  // 无扩展名的单页路由统一回退到 index.html
+  if (extname(decoded) === '') {
+    const fallback = join(rootDir, 'index.html')
+    if (existsSync(fallback)) {
+      const fallbackInfo = await stat(fallback)
+      if (fallbackInfo.isFile()) {
+        return { kind: 'file', filePath: fallback, contentType: 'text/html; charset=utf-8' }
+      }
+    }
+  }
+  return { kind: 'not-found' }
+}
+
+/** 创建包含 `/ws/collab` 协同中继、全部 `/api/*` 代理与可选静态资源托管的 HTTP Server */
 export function createAgenticServer(
   env: Readonly<Record<string, string | undefined>> = process.env,
+  options?: AgenticServerOptions,
 ): AgenticServerInstance {
   const relay = createCollabRelayServer()
+  const staticRoot =
+    options?.staticDir !== undefined && options.staticDir !== ''
+      ? resolve(options.staticDir)
+      : undefined
 
   const proxyOpts: ProviderProxyOptions = {
-    ...(env.OPENAI_API_KEY ? { openaiKey: env.OPENAI_API_KEY } : {}),
-    ...(env.ANTHROPIC_API_KEY ? { anthropicKey: env.ANTHROPIC_API_KEY } : {}),
-    ...(env.OPENAI_BASE_URL ? { openaiBaseURL: env.OPENAI_BASE_URL } : {}),
-    ...(env.ANTHROPIC_BASE_URL ? { anthropicBaseURL: env.ANTHROPIC_BASE_URL } : {}),
+    ...(nonEmpty(env.OPENAI_API_KEY) ? { openaiKey: env.OPENAI_API_KEY } : {}),
+    ...(nonEmpty(env.ANTHROPIC_API_KEY) ? { anthropicKey: env.ANTHROPIC_API_KEY } : {}),
+    ...(nonEmpty(env.OPENAI_BASE_URL) ? { openaiBaseURL: env.OPENAI_BASE_URL } : {}),
+    ...(nonEmpty(env.ANTHROPIC_BASE_URL) ? { anthropicBaseURL: env.ANTHROPIC_BASE_URL } : {}),
   }
 
   const searchOpts: WebSearchOptions = {
-    ...(env.OPENAI_API_KEY ? { apiKey: env.OPENAI_API_KEY } : {}),
-    ...(env.WEB_SEARCH_BASE_URL ? { baseURL: env.WEB_SEARCH_BASE_URL } : {}),
-    ...(env.WEB_SEARCH_MODEL ? { model: env.WEB_SEARCH_MODEL } : {}),
+    ...(nonEmpty(env.OPENAI_API_KEY) ? { apiKey: env.OPENAI_API_KEY } : {}),
+    ...(nonEmpty(env.WEB_SEARCH_BASE_URL) ? { baseURL: env.WEB_SEARCH_BASE_URL } : {}),
+    ...(nonEmpty(env.WEB_SEARCH_MODEL) ? { model: env.WEB_SEARCH_MODEL } : {}),
+  }
+
+  const imageGenOpts: ImageGenerationConfig = {
+    ...(nonEmpty(env.COMFYUI_BASE_URL) ? { baseURL: env.COMFYUI_BASE_URL } : {}),
+    ...(nonEmpty(env.COMFYUI_WORKFLOW_PATH) ? { workflowPath: env.COMFYUI_WORKFLOW_PATH } : {}),
+  }
+
+  const visionKey = nonEmpty(env.VISION_API_KEY) ?? nonEmpty(env.OPENAI_API_KEY)
+  const visionBase = nonEmpty(env.VISION_BASE_URL) ?? nonEmpty(env.OPENAI_BASE_URL)
+  const visionModel = nonEmpty(env.VISION_MODEL) ?? nonEmpty(env.VITE_AGENT_MODEL)
+  const visionOpts: VisionOptions = {
+    ...(visionKey ? { apiKey: visionKey } : {}),
+    ...(visionBase ? { baseURL: visionBase } : {}),
+    ...(visionModel ? { model: visionModel } : {}),
   }
 
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
-    const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
+    try {
+      const rawUrl = request.url ?? '/'
+      const rawPath = rawUrl.split('?')[0] ?? '/'
+      const url = new URL(rawUrl, `http://${request.headers.host ?? 'localhost'}`)
+      const method = (request.method ?? 'GET').toUpperCase()
 
-    if (url.pathname === '/api/health') {
-      response.statusCode = 200
-      response.setHeader('content-type', 'application/json')
-      response.end(
-        JSON.stringify({
+      if (url.pathname === '/api/health') {
+        sendJson(response, 200, {
           ok: true,
           wsPath: COLLAB_WS_PATH,
           activeRooms: relay.getRoomCount(),
-        }),
-      )
-      return
-    }
-
-    if (url.pathname === '/api/web-search') {
-      const body = await readBody(request)
-      if (body !== undefined && body.byteLength > 64 * 1024) {
-        response.statusCode = 413
-        response.setHeader('content-type', 'application/json')
-        response.end(JSON.stringify({ error: '搜索请求体过大' }))
+        })
         return
       }
-      const webRes = await handleWebSearch(
-        new Request(url, {
-          method: request.method ?? 'POST',
-          headers: toWebHeaders(request),
-          body: body === undefined ? undefined : new Blob([body]),
-        }),
-        searchOpts,
-      )
-      response.statusCode = webRes.status
-      webRes.headers.forEach((val, key) => response.setHeader(key, val))
-      response.end(Buffer.from(await webRes.arrayBuffer()))
-      return
-    }
 
-    if (url.pathname.startsWith('/api/openai/') || url.pathname.startsWith('/api/anthropic/')) {
-      const body = await readBody(request)
-      const proxyRes = await handleProviderProxy(
-        new Request(url, {
-          method: request.method ?? 'POST',
-          headers: toWebHeaders(request),
-          body: body === undefined ? undefined : new Blob([body]),
-        }),
-        proxyOpts,
-      )
-      response.statusCode = proxyRes.status
-      proxyRes.headers.forEach((val, key) => response.setHeader(key, val))
-      if (proxyRes.body === null) {
-        response.end()
+      if (url.pathname === '/api/image') {
+        const source = url.searchParams.get('url')
+        if (source === null || source === '') {
+          sendJson(response, 400, { error: '缺少 url' })
+          return
+        }
+        await writeWebResponse(await handleImageProxy(source), response)
         return
       }
-      const reader = proxyRes.body.getReader()
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        response.write(value)
-      }
-      response.end()
-      return
-    }
 
-    response.statusCode = 404
-    response.setHeader('content-type', 'application/json')
-    response.end(JSON.stringify({ error: 'not found' }))
+      if (url.pathname.startsWith('/api/generated/')) {
+        let fileName: string
+        try {
+          fileName = decodeURIComponent(url.pathname.slice('/api/generated/'.length))
+        } catch {
+          sendJson(response, 400, { error: '非法资产路径' })
+          return
+        }
+        const asset = await openGeneratedAsset(fileName)
+        if (asset === null) {
+          sendJson(response, 404, { error: 'not found' })
+          return
+        }
+        response.statusCode = 200
+        response.setHeader('content-type', asset.contentType)
+        response.setHeader('cache-control', 'public, max-age=3600')
+        response.setHeader('x-content-type-options', 'nosniff')
+        if (method === 'HEAD') {
+          response.end()
+          return
+        }
+        asset.stream.on('error', () => {
+          if (!response.headersSent) {
+            sendJson(response, 500, { error: '读取生成资产失败' })
+          } else {
+            response.destroy()
+          }
+        })
+        asset.stream.pipe(response)
+        return
+      }
+
+      if (url.pathname === '/api/image-gen') {
+        const body = await readOptionalBody(request)
+        const genRes = await handleImageGeneration(toWebRequest(request, url, body), imageGenOpts)
+        await writeWebResponse(genRes, response)
+        return
+      }
+
+      if (url.pathname === '/api/environment-image') {
+        const body = await readOptionalBody(request)
+        const envRes = await handleEnvironmentImage(toWebRequest(request, url, body))
+        await writeWebResponse(envRes, response)
+        return
+      }
+
+      if (url.pathname === '/api/vision') {
+        const body = await readOptionalBody(request)
+        const visionRes = await handleVision(toWebRequest(request, url, body), visionOpts)
+        await writeWebResponse(visionRes, response)
+        return
+      }
+
+      if (url.pathname === '/api/web-search') {
+        const body = await readOptionalBody(request)
+        if (body !== undefined && body.byteLength > 64 * 1024) {
+          sendJson(response, 413, { error: '搜索请求体过大' })
+          return
+        }
+        const webRes = await handleWebSearch(toWebRequest(request, url, body), searchOpts)
+        await writeWebResponse(webRes, response)
+        return
+      }
+
+      if (url.pathname.startsWith('/api/openai/') || url.pathname.startsWith('/api/anthropic/')) {
+        const body = await readOptionalBody(request)
+        const proxyRes = await handleProviderProxy(toWebRequest(request, url, body), proxyOpts)
+        await writeWebResponse(proxyRes, response, true)
+        return
+      }
+
+      if (!url.pathname.startsWith('/api/') && staticRoot !== undefined) {
+        if (method !== 'GET' && method !== 'HEAD') {
+          sendJson(response, 405, { error: 'method not allowed' })
+          return
+        }
+        const lookup = await resolveStaticFile(staticRoot, rawPath)
+        if (lookup.kind === 'forbidden') {
+          sendJson(response, 403, { error: 'forbidden' })
+          return
+        }
+        if (lookup.kind === 'invalid') {
+          sendJson(response, 400, { error: 'invalid request path' })
+          return
+        }
+        if (lookup.kind === 'file') {
+          response.statusCode = 200
+          response.setHeader('content-type', lookup.contentType)
+          if (method === 'HEAD') {
+            response.end()
+            return
+          }
+          const stream = createReadStream(lookup.filePath)
+          stream.on('error', () => {
+            if (!response.headersSent) {
+              sendJson(response, 500, { error: '读取静态资源失败' })
+            } else {
+              response.destroy()
+            }
+          })
+          stream.pipe(response)
+          return
+        }
+      }
+
+      sendJson(response, 404, { error: 'not found' })
+    } catch (error) {
+      if (!response.headersSent) {
+        sendJson(response, 502, {
+          error: error instanceof Error ? error.message : String(error),
+        })
+      } else {
+        response.destroy()
+      }
+    }
   })
 
   server.on('upgrade', (request, socket, head) => {
@@ -144,12 +378,29 @@ export function createAgenticServer(
 
 // 直接通过 node 运行本模块时启动独立监听进程
 const isMainModule =
-  process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]
+  process.argv[1] !== undefined &&
+  resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1])
 
 if (isMainModule) {
+  const envFile = resolve(process.cwd(), '.env')
+  if (existsSync(envFile) && typeof process.loadEnvFile === 'function') {
+    process.loadEnvFile(envFile)
+  }
   const port = Number(process.env.PORT ?? 8787)
-  const { server } = createAgenticServer(process.env)
-  server.listen(port, () => {
-    process.stdout.write(`agentic-canvas server listening on http://localhost:${port}\n`)
+  const host = process.env.HOST ?? '0.0.0.0'
+  const defaultDistDir = resolve(process.cwd(), 'dist')
+  const staticDirEnv = nonEmpty(process.env.STATIC_DIR?.trim())
+  const staticDir =
+    staticDirEnv !== undefined
+      ? resolve(process.cwd(), staticDirEnv)
+      : existsSync(join(defaultDistDir, 'index.html'))
+        ? defaultDistDir
+        : undefined
+  const { server } = createAgenticServer(
+    process.env,
+    staticDir === undefined ? undefined : { staticDir },
+  )
+  server.listen(port, host, () => {
+    process.stdout.write(`agentic-canvas server listening on http://${host}:${port}\n`)
   })
 }
