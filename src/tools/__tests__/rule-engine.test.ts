@@ -110,7 +110,7 @@ describe('inspectCanvasDocument 纯规则引擎', () => {
     expect(overlapping?.recommendedTool).toBe('arrange_elements')
 
     const hierarchy = report.findings.find((item) => item.kind === 'hierarchy-disorder')
-    expect(hierarchy?.elementIds).toEqual(expect.arrayContaining(['s2', 's3']))
+    expect(hierarchy?.elementIds).toEqual(expect.arrayContaining(['s2', 's3', 'c2', 'c3']))
     expect(hierarchy?.recommendedTool).toBe('arrange_elements')
 
     const duplicate = report.findings.find((item) => item.kind === 'duplicate-content')
@@ -147,6 +147,37 @@ describe('inspectCanvasDocument 纯规则引擎', () => {
     const cardB = makeShape('card-b', '项目乙', 300, 120, 'scene-poster')
 
     const doc = makeDoc([posterScene, bgImage, headline, badge, cardA, cardB])
+    const report = inspectCanvasDocument(doc)
+
+    expect(report.findings).toEqual([])
+    expect(report.score).toBe(100)
+  })
+
+  it('隔离 comparison-table 多列重复状态单元格，避免 duplicate-content 与 scene 连线误报', () => {
+    const tableScene: SceneElement = {
+      id: 'scene-table',
+      type: 'scene',
+      template: 'comparison-table',
+      title: '机型参数对比',
+      spec: { template: 'comparison-table', title: '机型参数对比' },
+      position: { x: 40, y: 40 },
+      size: { width: 960, height: 520 },
+      style: {},
+    }
+    const cellA = makeShape('cell-a', '支持', 120, 200, 'scene-table')
+    const cellB = makeShape('cell-b', '支持', 420, 200, 'scene-table')
+    const headerA = makeText('header-a', '标准配置', 120, 120, 'scene-table')
+    const headerB = makeText('header-b', '标准配置', 420, 120, 'scene-table')
+    const sceneLinkA: ConnectorElement = {
+      ...makeConnector('sc-link-1', 'cell-a', 'cell-b'),
+      sceneId: 'scene-table',
+    }
+    const sceneLinkB: ConnectorElement = {
+      ...makeConnector('sc-link-2', 'cell-b', 'cell-a'),
+      sceneId: 'scene-table',
+    }
+
+    const doc = makeDoc([tableScene, cellA, cellB, headerA, headerB, sceneLinkA, sceneLinkB])
     const report = inspectCanvasDocument(doc)
 
     expect(report.findings).toEqual([])

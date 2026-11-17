@@ -8,3 +8,10 @@ export {
   type CanvasRuleSeverity,
   type InspectCanvasOptions,
 } from './rule-engine'
+
+export {
+  analyzeCanvasHealth,
+  type CanvasHealthIssue,
+  type CanvasHealthIssueKind,
+  type CanvasHealthReport,
+} from './diagnostics'
