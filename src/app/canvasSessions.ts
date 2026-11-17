@@ -7,11 +7,15 @@ import {
   type CanvasDocument,
   type CanvasElement,
 } from '../shared/element'
+import { type AttributedTransaction, validateTransactionAttribution } from '../shared/transaction'
+
+export const MAX_SESSION_TRANSACTIONS = 200
 
 export interface CanvasSession {
   readonly id: string
   readonly title: string
   readonly document: CanvasDocument
+  readonly transactions?: readonly AttributedTransaction[]
   readonly updatedAt: number
 }
 
@@ -39,8 +43,22 @@ function createId(): string {
 export function createCanvasSession(
   title: string,
   document: CanvasDocument = createEmptyCanvasDocument(),
+  transactions: readonly AttributedTransaction[] = [],
 ): CanvasSession {
-  return { id: createId(), title, document, updatedAt: Date.now() }
+  return {
+    id: createId(),
+    title,
+    document,
+    transactions: transactions.slice(-MAX_SESSION_TRANSACTIONS),
+    updatedAt: Date.now(),
+  }
+}
+
+function sanitizeTransactions(value: unknown): readonly AttributedTransaction[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((item): item is AttributedTransaction => validateTransactionAttribution(item).ok)
+    .slice(-MAX_SESSION_TRANSACTIONS)
 }
 
 /**
@@ -94,7 +112,12 @@ export function loadCanvasSessions(): CanvasSessionsLoadResult {
       typeof session.title === 'string' &&
       typeof session.updatedAt === 'number',
   )
-  const sessions = candidates.filter((session) => isRecoverableDocument(session.document))
+  const sessions = candidates
+    .filter((session) => isRecoverableDocument(session.document))
+    .map((session) => ({
+      ...session,
+      transactions: sanitizeTransactions((session as { transactions?: unknown }).transactions),
+    }))
   const dropped = parsed.sessions.length - sessions.length
 
   if (sessions.length === 0) {
@@ -122,7 +145,14 @@ export function loadCanvasSessions(): CanvasSessionsLoadResult {
 
 export function saveCanvasSessions(state: CanvasSessionState): void {
   try {
-    window.localStorage.setItem(CANVAS_SESSIONS_STORAGE_KEY, JSON.stringify(state))
+    const trimmed: CanvasSessionState = {
+      ...state,
+      sessions: state.sessions.map((session) => ({
+        ...session,
+        transactions: (session.transactions ?? []).slice(-MAX_SESSION_TRANSACTIONS),
+      })),
+    }
+    window.localStorage.setItem(CANVAS_SESSIONS_STORAGE_KEY, JSON.stringify(trimmed))
   } catch {
     // 本地存储失败不影响当前会话
   }

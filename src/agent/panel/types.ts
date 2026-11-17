@@ -13,7 +13,12 @@
 
 import type { AgentImage, AgentRuntime } from '../../shared/agent-runtime'
 import type { ContextSnapshot } from '../context/types'
-import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import type {
+  DryRunResult,
+  PlannedChanges,
+  ToolCall,
+  ToolExecutionResult,
+} from '../../shared/tool-protocol'
 import type { ToolGuardResult } from '../quality/scene-routing'
 
 /** 对话面板的装配依赖(组装层注入,面板自身零实现知识)。 */
@@ -24,6 +29,8 @@ export interface AgentPanelDeps {
    * (D14:episode 由 Runtime 生成,执行层只引用不生成)。
    */
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
+  /** 可选 dry-run 试算回调:开启执行前预览模式时用于生成计划改动。 */
+  readonly dryRunTool?: (call: ToolCall, episode: string) => Promise<DryRunResult>
   /** 工具执行前的策略门禁;只拒绝结构化请求回退成散元素,不改变普通工具语义。 */
   readonly guardToolCall?: (
     call: ToolCall,
@@ -36,17 +43,33 @@ export interface AgentPanelDeps {
   readonly context?: () => ContextSnapshot | undefined
 }
 
-/** 消息流条目(视图模型):用户指令 / Agent 流式文本 / Runtime 错误。 */
+/** 待用户确认的 Dry-Run 工具预览状态 */
+export interface PendingToolApproval {
+  readonly call: ToolCall
+  readonly episode: string
+  readonly plan: PlannedChanges
+}
+
+/** 消息流条目(视图模型):用户指令 / Agent 思考过程 / Agent 流式文本 / Runtime 错误。 */
 export type ChatEntry =
   | {
       readonly kind: 'user'
       readonly id: string
+      readonly turnId?: string
       readonly text: string
       readonly images?: readonly AgentImage[]
     }
   | {
+      readonly kind: 'agent-thinking'
+      readonly id: string
+      readonly turnId?: string
+      readonly text: string
+      readonly done: boolean
+    }
+  | {
       readonly kind: 'agent-text'
       readonly id: string
+      readonly turnId?: string
       readonly text: string
       /** text-done 是否已定型(未定型时渲染流式光标) */
       readonly done: boolean
@@ -54,6 +77,7 @@ export type ChatEntry =
   | {
       readonly kind: 'error'
       readonly id: string
+      readonly turnId?: string
       readonly message: string
       readonly retryable: boolean
     }
@@ -63,6 +87,7 @@ export interface ExecutionRecordEntry {
   readonly callId: string
   readonly toolName: string
   readonly episode: string
+  readonly turnId?: string
   /** 入参摘要(JSON 截断展示) */
   readonly inputSummary: string
   readonly status: 'running' | 'success' | 'failure'

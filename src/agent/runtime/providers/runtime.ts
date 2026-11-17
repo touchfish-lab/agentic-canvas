@@ -15,7 +15,14 @@ import type { StepPreparation, StepStreamEvent, SteppableRuntime } from '../step
 import { ProviderRequestError } from './errors'
 import { AnthropicAdapter, type AnthropicOptions } from './anthropic'
 import { OpenAICompatibleAdapter, type OpenAICompatibleOptions } from './openai'
-import type { ProviderAdapter, ProviderMessage, ProviderToolCall } from './types'
+import type { ProviderAdapter, ProviderMessage, ProviderToolCall, ThinkingEffort } from './types'
+
+export function parseThinkingEffort(value: unknown): ThinkingEffort | undefined {
+  if (value === 'off' || value === 'low' || value === 'medium' || value === 'high') {
+    return value
+  }
+  return undefined
+}
 
 function createEpisodeId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -44,6 +51,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private readonly buffered = new Map<string, ToolExecutionResult>()
   private readonly budget
   private readonly enableLlmSummary: boolean
+  private readonly thinkingEffort: ThinkingEffort | undefined
   private planner: StepPlanner = planStep
   private generatedSummary: string | undefined
   private overflowSummaryAttempted = false
@@ -64,13 +72,17 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     adapter: ProviderAdapter,
     model: string,
     registry: RuntimeDeps['registry'],
-    budgetOptions: TokenBudgetOptions & { readonly enableLlmSummary?: boolean } = {},
+    budgetOptions: TokenBudgetOptions & {
+      readonly enableLlmSummary?: boolean
+      readonly thinkingEffort?: ThinkingEffort
+    } = {},
   ) {
     this.adapter = adapter
     this.model = model
     this.registry = registry
     this.budget = resolveTokenBudget(model, budgetOptions)
     this.enableLlmSummary = budgetOptions.enableLlmSummary ?? false
+    this.thinkingEffort = budgetOptions.thinkingEffort
   }
 
   /** 当前 step 的 messages/system/tool 预算视图;压缩只影响请求,不删除内部完整历史。 */
@@ -176,6 +188,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
 
       const textChunks: string[] = []
       const calls: ToolCall[] = []
+      let thinkingOpen = false
       try {
         for await (const event of this.adapter.stream({
           model: prepared.request.model,
@@ -183,13 +196,29 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           tools: prepared.request.tools,
           ...(prepared.request.system === undefined ? {} : { system: prepared.request.system }),
           ...(this.signal === undefined ? {} : { signal: this.signal }),
+          ...(this.thinkingEffort === undefined ? {} : { thinkingEffort: this.thinkingEffort }),
         })) {
-          if (event.kind === 'text-delta') {
+          if (event.kind === 'thinking-delta') {
+            thinkingOpen = true
+            yield { kind: 'thinking-delta', text: event.text }
+          } else if (event.kind === 'text-delta') {
+            if (thinkingOpen) {
+              thinkingOpen = false
+              yield { kind: 'thinking-done' }
+            }
             textChunks.push(event.text)
             yield { kind: 'text-delta', text: event.text }
           } else if (event.kind === 'tool-call') {
+            if (thinkingOpen) {
+              thinkingOpen = false
+              yield { kind: 'thinking-done' }
+            }
             calls.push(event.call)
           }
+        }
+        if (thinkingOpen) {
+          thinkingOpen = false
+          yield { kind: 'thinking-done' }
         }
       } catch (error) {
         if (isAbortError(error)) {
@@ -464,6 +493,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
             tools: request.request.tools,
             ...(request.request.system === undefined ? {} : { system: request.request.system }),
             ...(this.signal === undefined ? {} : { signal: this.signal }),
+            ...(this.thinkingEffort === undefined ? {} : { thinkingEffort: this.thinkingEffort }),
           })) {
             if (event.kind === 'text-delta') {
               textChunks.push(event.text)
@@ -572,6 +602,7 @@ export function createOpenAICompatibleProvider(
     id: 'openai-compatible',
     createRuntime: (deps) => {
       const model = deps.config.model ?? 'gpt-4o-mini'
+      const thinkingEffort = parseThinkingEffort(deps.config.options?.thinkingEffort)
       return new ProviderRuntime(
         new OpenAICompatibleAdapter({
           ...options,
@@ -586,6 +617,7 @@ export function createOpenAICompatibleProvider(
           ...(deps.config.outputTokens === undefined
             ? {}
             : { outputTokens: deps.config.outputTokens }),
+          ...(thinkingEffort === undefined ? {} : { thinkingEffort }),
           enableLlmSummary: true,
         },
       )
@@ -598,6 +630,7 @@ export function createAnthropicProvider(options: AnthropicOptions = {}): AgentRu
     id: 'anthropic',
     createRuntime: (deps) => {
       const model = deps.config.model ?? 'claude-sonnet-4-20250514'
+      const thinkingEffort = parseThinkingEffort(deps.config.options?.thinkingEffort)
       return new ProviderRuntime(
         new AnthropicAdapter({
           ...options,
@@ -612,6 +645,7 @@ export function createAnthropicProvider(options: AnthropicOptions = {}): AgentRu
           ...(deps.config.outputTokens === undefined
             ? {}
             : { outputTokens: deps.config.outputTokens }),
+          ...(thinkingEffort === undefined ? {} : { thinkingEffort }),
           enableLlmSummary: true,
         },
       )

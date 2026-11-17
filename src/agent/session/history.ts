@@ -81,6 +81,7 @@ export function buildSessionHistory(
           ...(event.result.ok ? {} : { isError: true }),
         })
         break
+      case 'thinking':
       case 'compaction':
       case 'compaction-start':
       case 'compaction-end':

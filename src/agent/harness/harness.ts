@@ -252,9 +252,18 @@ export class AgentHarness {
         }
 
         switch (event.kind) {
-          case 'episode-started':
+          case 'episode-started': {
             yield this.emit({ kind: 'episode-started', turnId, episode: event.episode })
+            const preludeHost = this.runtime as unknown as {
+              getThinkingPrelude?: (text: string) => string | undefined
+            }
+            const thinkingText = preludeHost.getThinkingPrelude?.(input)
+            if (thinkingText !== undefined && thinkingText !== '') {
+              yield this.emit({ kind: 'thinking-delta', turnId, text: thinkingText })
+              yield this.emit({ kind: 'thinking-done', turnId })
+            }
             break
+          }
 
           case 'text-delta':
             yield this.emit({ kind: 'text-delta', turnId, text: event.text })
@@ -460,6 +469,12 @@ export class AgentHarness {
             return
           }
           switch (event.kind) {
+            case 'thinking-delta':
+              yield this.emit({ kind: 'thinking-delta', turnId, text: event.text })
+              break
+            case 'thinking-done':
+              yield this.emit({ kind: 'thinking-done', turnId })
+              break
             case 'text-delta':
               yield this.emit({ kind: 'text-delta', turnId, text: event.text })
               break

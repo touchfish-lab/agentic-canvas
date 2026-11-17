@@ -23,7 +23,8 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
-import type { AnchorPosition, CanvasElement, Point, Size } from '../../shared/element'
+import type { AnchorPosition, CanvasElement, Point, ShapeKind, Size } from '../../shared/element'
+import type { PlannedChanges } from '../../shared/tool-protocol'
 import {
   computeAnchorPoint,
   computeBoundingBox,
@@ -96,6 +97,12 @@ export interface CanvasViewProps {
   readonly attributionFilter?: AttributionKind | null
   /** 视口平移等外部手势激活时禁用画布内部指针捕获 */
   readonly interactionDisabled?: boolean
+  /** 当前画布激活的快捷工具模式 */
+  readonly activeCreateTool?: 'select' | 'pan' | 'text' | ShapeKind
+  /** 处于创建工具模式时点击空白画布坐标的回调 */
+  readonly onCreateAtPoint?: (point: Point) => void
+  /** Dry-Run 预览计划变更(在用户确认前以半透明叠加层展示) */
+  readonly plannedPreview?: PlannedChanges | null
   /** 暴露内部 SVG 节点引用供导出能力读取 */
   readonly svgRefCallback?: (svg: SVGSVGElement | null) => void
   /** 叠加层(行内文本编辑器等), 渲染在画布容器内、SVG 之上 */
@@ -227,6 +234,9 @@ export function CanvasView({
   attributions,
   attributionFilter = null,
   interactionDisabled = false,
+  activeCreateTool = 'select',
+  onCreateAtPoint,
+  plannedPreview = null,
   svgRefCallback,
   children,
 }: CanvasViewProps) {
@@ -458,8 +468,11 @@ export function CanvasView({
     })
   }
 
+  const isCreateMode =
+    activeCreateTool !== 'select' && activeCreateTool !== 'pan' && onCreateAtPoint !== undefined
+
   const handleSvgPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (interactionDisabled || event.button !== 0) return
+    if (interactionDisabled || isCreateMode || event.button !== 0) return
     const target = event.target as Element
     const isBackground =
       target === event.currentTarget || target.getAttribute('data-role') === 'canvas-background'
@@ -909,6 +922,21 @@ export function CanvasView({
 
   const handleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
     if (interactionDisabled) return
+    if (isCreateMode) {
+      const target = event.target as Element
+      const isBackground =
+        target === event.currentTarget || target.getAttribute('data-role') === 'canvas-background'
+      if (isBackground) {
+        const rect = svgRef.current?.getBoundingClientRect()
+        const scaleX = rect && rect.width > 0 ? width / rect.width : 1
+        const scaleY = rect && rect.height > 0 ? height / rect.height : 1
+        onCreateAtPoint?.({
+          x: Math.round((event.clientX - (rect?.left ?? 0)) * scaleX),
+          y: Math.round((event.clientY - (rect?.top ?? 0)) * scaleY),
+        })
+        return
+      }
+    }
     if (!onElementSelect && !onSelectionChange) return
     const target = event.target as Element
     const group = target.closest('[data-element-id]')
@@ -1300,6 +1328,71 @@ export function CanvasView({
             />
           )}
         </g>
+        {plannedPreview !== null && (
+          <g data-layer="dry-run-preview" pointerEvents="none">
+            {plannedPreview.creates.map((item) => {
+              const pos = (item.data?.position as Point | undefined) ?? { x: 80, y: 80 }
+              const sz = (item.data?.size as Size | undefined) ?? { width: 140, height: 68 }
+              const label = typeof item.data?.text === 'string' ? item.data.text : item.type
+              return (
+                <g key={`dry-create-${item.id}`}>
+                  <rect
+                    x={pos.x}
+                    y={pos.y}
+                    width={sz.width}
+                    height={sz.height}
+                    rx={8}
+                    fill="rgba(16, 185, 129, 0.14)"
+                    stroke="#10b981"
+                    strokeWidth={2}
+                    strokeDasharray="6 4"
+                  />
+                  <text x={pos.x + 8} y={pos.y + 18} fontSize={11} fontWeight={600} fill="#047857">
+                    + {label}
+                  </text>
+                </g>
+              )
+            })}
+            {plannedPreview.updates.map((item) => {
+              const existing = elementMap[item.id]
+              const pos = (item.data?.position as Point | undefined) ?? existing?.position
+              const sz = (item.data?.size as Size | undefined) ?? existing?.size
+              if (!pos || !sz) return null
+              return (
+                <rect
+                  key={`dry-update-${item.id}`}
+                  x={pos.x - 3}
+                  y={pos.y - 3}
+                  width={sz.width + 6}
+                  height={sz.height + 6}
+                  rx={8}
+                  fill="rgba(245, 158, 11, 0.12)"
+                  stroke="#f59e0b"
+                  strokeWidth={2}
+                  strokeDasharray="5 3"
+                />
+              )
+            })}
+            {plannedPreview.deletes.map((item) => {
+              const existing = elementMap[item.id]
+              if (!existing || existing.type === 'connector') return null
+              return (
+                <rect
+                  key={`dry-delete-${item.id}`}
+                  x={existing.position.x - 3}
+                  y={existing.position.y - 3}
+                  width={existing.size.width + 6}
+                  height={existing.size.height + 6}
+                  rx={8}
+                  fill="rgba(239, 68, 68, 0.14)"
+                  stroke="#ef4444"
+                  strokeWidth={2}
+                  strokeDasharray="4 3"
+                />
+              )
+            })}
+          </g>
+        )}
       </svg>
       {children}
     </div>

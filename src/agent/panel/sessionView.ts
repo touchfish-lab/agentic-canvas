@@ -8,6 +8,8 @@ export interface AgentSessionView {
   readonly entries: readonly ChatEntry[]
   readonly records: readonly ExecutionRecordEntry[]
   readonly episodes: readonly string[]
+  readonly episodePrompts: Readonly<Record<string, string>>
+  readonly episodeModels: Readonly<Record<string, string>>
 }
 
 /** 把仍是 running 的记录收尾:刷新后 sessionView 与实时流共用同一收尾语义。 */
@@ -32,39 +34,73 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
   const entries: ChatEntry[] = []
   const records: ExecutionRecordEntry[] = []
   const episodes: string[] = []
+  const episodePrompts: Record<string, string> = {}
+  const episodeModels: Record<string, string> = {}
+  const promptByTurn = new Map<string, string>()
+  const modelByTurn = new Map<string, string>()
+  const episodeByTurn = new Map<string, string>()
   // tool-call 本身不记 turnId 之外的信息,turn 事件收尾时需要靠它反查
   const turnOfCall = new Map<string, string>()
 
   for (const event of events) {
     switch (event.kind) {
       case 'user':
+        promptByTurn.set(event.turnId, event.text)
         entries.push({
           kind: 'user',
           id: event.id,
+          turnId: event.turnId,
           text: event.text,
           ...(event.images === undefined ? {} : { images: event.images }),
         })
         break
+      case 'thinking':
+        entries.push({
+          kind: 'agent-thinking',
+          id: event.id,
+          turnId: event.turnId,
+          text: event.text,
+          done: true,
+        })
+        break
       case 'assistant':
-        entries.push({ kind: 'agent-text', id: event.id, text: event.text, done: true })
+        entries.push({
+          kind: 'agent-text',
+          id: event.id,
+          turnId: event.turnId,
+          text: event.text,
+          done: true,
+        })
         break
       case 'error':
         entries.push({
           kind: 'error',
           id: event.id,
+          turnId: event.turnId,
           message: event.message,
           retryable: event.retryable,
         })
         break
-      case 'episode':
+      case 'episode': {
         if (!episodes.includes(event.episode)) episodes.push(event.episode)
+        episodeByTurn.set(event.turnId, event.episode)
+        const prompt = promptByTurn.get(event.turnId)
+        if (prompt !== undefined && prompt !== '') {
+          episodePrompts[event.episode] = prompt
+        }
+        const model = modelByTurn.get(event.turnId)
+        if (model !== undefined) {
+          episodeModels[event.episode] = model
+        }
         break
+      }
       case 'tool-call':
         turnOfCall.set(event.call.callId, event.turnId)
         records.push({
           callId: event.call.callId,
           toolName: event.call.toolName,
           episode: event.episode,
+          turnId: event.turnId,
           inputSummary: JSON.stringify(event.call.input).slice(0, 120),
           status: 'running',
           ...(event.step === undefined ? {} : { step: event.step }),
@@ -83,11 +119,18 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
         }
         break
       }
+      case 'request': {
+        modelByTurn.set(event.turnId, event.model)
+        const ep = episodeByTurn.get(event.turnId)
+        if (ep !== undefined) {
+          episodeModels[ep] = event.model
+        }
+        break
+      }
       case 'canvas':
       case 'compaction':
       case 'compaction-start':
       case 'compaction-end':
-      case 'request':
       case 'context':
         // context/compaction 不直接生成 UI 条目;保留用于 replay/compaction
         break
@@ -118,5 +161,5 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
     records[index] = closeRunningRecords([record], '上次会话在工具返回结果前中断,未产生结果')[0]!
   }
 
-  return { entries, records, episodes }
+  return { entries, records, episodes, episodePrompts, episodeModels }
 }

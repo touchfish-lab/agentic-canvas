@@ -1,0 +1,69 @@
+/**
+ * 工作台可持久化选项配置：思考强度、自定义模型覆盖、执行前预览开关、亮暗主题与用户昵称。
+ */
+
+import type { ThinkingEffort } from '../agent/runtime'
+
+export type WorkbenchTheme = 'dark' | 'light'
+
+export interface WorkbenchPreferences {
+  readonly thinkingEffort: ThinkingEffort
+  readonly customModel: string
+  readonly dryRunPreview: boolean
+  readonly theme: WorkbenchTheme
+  readonly userName: string
+}
+
+export const WORKBENCH_PREFS_KEY = 'ac::workbench::prefs::v1'
+
+export const DEFAULT_WORKBENCH_PREFERENCES: WorkbenchPreferences = {
+  thinkingEffort: 'off',
+  customModel: '',
+  dryRunPreview: false,
+  theme: 'dark',
+  userName: '本地创作者',
+}
+
+function isThinkingEffort(value: unknown): value is ThinkingEffort {
+  return value === 'off' || value === 'low' || value === 'medium' || value === 'high'
+}
+
+export function loadWorkbenchPreferences(): WorkbenchPreferences {
+  try {
+    const raw = window.localStorage?.getItem(WORKBENCH_PREFS_KEY)
+    if (!raw) return DEFAULT_WORKBENCH_PREFERENCES
+    const parsed = JSON.parse(raw) as Partial<WorkbenchPreferences> | null
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_WORKBENCH_PREFERENCES
+    return {
+      thinkingEffort: isThinkingEffort(parsed.thinkingEffort)
+        ? parsed.thinkingEffort
+        : DEFAULT_WORKBENCH_PREFERENCES.thinkingEffort,
+      customModel:
+        typeof parsed.customModel === 'string'
+          ? parsed.customModel.trim()
+          : DEFAULT_WORKBENCH_PREFERENCES.customModel,
+      dryRunPreview:
+        typeof parsed.dryRunPreview === 'boolean'
+          ? parsed.dryRunPreview
+          : DEFAULT_WORKBENCH_PREFERENCES.dryRunPreview,
+      theme:
+        parsed.theme === 'light' || parsed.theme === 'dark'
+          ? parsed.theme
+          : DEFAULT_WORKBENCH_PREFERENCES.theme,
+      userName:
+        typeof parsed.userName === 'string' && parsed.userName.trim() !== ''
+          ? parsed.userName.trim().slice(0, 32)
+          : DEFAULT_WORKBENCH_PREFERENCES.userName,
+    }
+  } catch {
+    return DEFAULT_WORKBENCH_PREFERENCES
+  }
+}
+
+export function saveWorkbenchPreferences(prefs: WorkbenchPreferences): void {
+  try {
+    window.localStorage?.setItem(WORKBENCH_PREFS_KEY, JSON.stringify(prefs))
+  } catch {
+    // 忽略浏览器存储异常
+  }
+}

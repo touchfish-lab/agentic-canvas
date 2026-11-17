@@ -7,9 +7,18 @@ export class SessionRecorder implements HarnessPlugin {
   readonly name = 'session-recorder'
   private readonly session: AgentSession
   private readonly textByTurn = new Map<string, string>()
+  private readonly thinkingByTurn = new Map<string, string>()
 
   constructor(session: AgentSession) {
     this.session = session
+  }
+
+  private flushThinking(turnId: string): void {
+    const text = this.thinkingByTurn.get(turnId) ?? ''
+    if (text !== '') {
+      this.session.append({ kind: 'thinking', turnId, text })
+    }
+    this.thinkingByTurn.delete(turnId)
   }
 
   private flushText(turnId: string): void {
@@ -42,7 +51,17 @@ export class SessionRecorder implements HarnessPlugin {
           episode: event.episode,
         })
         break
+      case 'thinking-delta':
+        this.thinkingByTurn.set(
+          event.turnId,
+          (this.thinkingByTurn.get(event.turnId) ?? '') + event.text,
+        )
+        break
+      case 'thinking-done':
+        this.flushThinking(event.turnId)
+        break
       case 'text-delta':
+        this.flushThinking(event.turnId)
         this.textByTurn.set(event.turnId, (this.textByTurn.get(event.turnId) ?? '') + event.text)
         break
       case 'text-done':
@@ -108,6 +127,7 @@ export class SessionRecorder implements HarnessPlugin {
         break
       }
       case 'tool-started':
+        this.flushThinking(event.turnId)
         this.flushText(event.turnId)
         this.session.append({
           kind: 'tool-call',
@@ -140,11 +160,13 @@ export class SessionRecorder implements HarnessPlugin {
         this.session.flush()
         break
       case 'turn-finished':
+        this.flushThinking(event.turnId)
         this.flushText(event.turnId)
         this.session.append({ kind: 'turn', turnId: event.turnId, status: 'finished' })
         this.session.flush()
         break
       case 'turn-failed':
+        this.flushThinking(event.turnId)
         this.flushText(event.turnId)
         this.session.append({
           kind: 'error',
@@ -156,6 +178,7 @@ export class SessionRecorder implements HarnessPlugin {
         this.session.flush()
         break
       case 'turn-aborted':
+        this.flushThinking(event.turnId)
         this.flushText(event.turnId)
         this.session.append({ kind: 'turn', turnId: event.turnId, status: 'aborted' })
         this.session.flush()

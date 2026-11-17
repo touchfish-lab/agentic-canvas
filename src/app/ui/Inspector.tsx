@@ -1,17 +1,35 @@
 /**
- * 右侧画布检查器:让工作区在画布之外还有一层结构与归因信息。
- * 只读展示 + 点击元素触发 store 的 highlight/focus,不直接改画布。
+ * 右侧画布检查器:双向可编辑属性面板、多选批量排布、图层搜索与归因标记。
  */
 
+import { useState } from 'react'
 import {
   ATTRIBUTION_PALETTE,
   type ElementAttribution,
   formatAttributionBadge,
 } from '../../canvas/attribution'
-import type { CanvasElement } from '../../shared/element'
-import { CircleIcon, ConnectorIcon, DiamondIcon, SquareIcon, TextIcon, TriangleIcon } from './icons'
+import { CANVAS_COLOR_PRESETS } from '../../canvas/renderer/theme'
+import type { AnchorPosition, CanvasElement, ShapeKind } from '../../shared/element'
+import {
+  CircleIcon,
+  ConnectorIcon,
+  CopyIcon,
+  DiamondIcon,
+  HexagonIcon,
+  HistoryIcon,
+  SquareIcon,
+  StarIcon,
+  TextIcon,
+  TrashIcon,
+  TriangleIcon,
+} from './icons'
+import {
+  computeMultiAlignUpdates,
+  type ElementPatchUpdate,
+  type MultiAlignMode,
+} from './layoutHelpers'
 
-interface InspectorProps {
+export interface InspectorProps {
   readonly elements: readonly CanvasElement[]
   readonly highlightedIds: readonly string[]
   readonly selectedIds?: readonly string[]
@@ -20,7 +38,40 @@ interface InspectorProps {
   readonly modeLabel?: string
   readonly onReflowScene?: (id: string) => void
   readonly onEditScene?: (id: string) => void
+  readonly onUpdateElements?: (updates: readonly ElementPatchUpdate[]) => void
+  readonly onDeleteElements?: (ids: readonly string[]) => void
+  readonly onDuplicateElements?: (ids: readonly string[]) => void
+  readonly onViewElementAudit?: (id: string) => void
+  readonly canvasWidth?: number
+  readonly canvasHeight?: number
 }
+
+const SHAPE_OPTIONS: readonly { readonly kind: ShapeKind; readonly label: string }[] = [
+  { kind: 'rectangle', label: '矩形' },
+  { kind: 'circle', label: '椭圆' },
+  { kind: 'diamond', label: '菱形' },
+  { kind: 'triangle', label: '三角形' },
+  { kind: 'hexagon', label: '六边形' },
+  { kind: 'star', label: '星形' },
+]
+
+const FONT_SIZES = [12, 14, 16, 20, 24] as const
+const ANCHOR_OPTIONS: readonly { readonly value: AnchorPosition; readonly label: string }[] = [
+  { value: 'auto', label: '自动' },
+  { value: 'top', label: '上方' },
+  { value: 'right', label: '右侧' },
+  { value: 'bottom', label: '下方' },
+  { value: 'left', label: '左侧' },
+]
+
+const MULTI_ALIGN_BUTTONS: readonly { readonly mode: MultiAlignMode; readonly label: string }[] = [
+  { mode: 'left', label: '左边缘' },
+  { mode: 'center-x', label: '水平居中' },
+  { mode: 'right', label: '右边缘' },
+  { mode: 'top', label: '顶边缘' },
+  { mode: 'center-y', label: '垂直居中' },
+  { mode: 'bottom', label: '底边缘' },
+]
 
 function elementLabel(element: CanvasElement): string {
   if (element.type === 'connector') {
@@ -44,6 +95,10 @@ function elementIcon(element: CanvasElement) {
       return DiamondIcon
     case 'triangle':
       return TriangleIcon
+    case 'hexagon':
+      return HexagonIcon
+    case 'star':
+      return StarIcon
     default:
       return SquareIcon
   }
@@ -54,7 +109,7 @@ function elementKindLabel(element: CanvasElement): string {
   if (element.type === 'image') return '图片'
   if (element.type === 'scene') return element.title
   if (element.type === 'connector') return '连线'
-  return element.shapeKind
+  return SHAPE_OPTIONS.find((item) => item.kind === element.shapeKind)?.label ?? element.shapeKind
 }
 
 export function Inspector({
@@ -66,21 +121,62 @@ export function Inspector({
   modeLabel = 'Mock',
   onReflowScene,
   onEditScene,
+  onUpdateElements,
+  onDeleteElements,
+  onDuplicateElements,
+  onViewElementAudit,
+  canvasWidth = 1200,
+  canvasHeight = 800,
 }: InspectorProps) {
+  const [layerQuery, setLayerQuery] = useState('')
   const scenes = elements.filter((element) => element.type === 'scene')
   const visibleElements = elements.filter((element) => element.type !== 'scene')
   const nodes = visibleElements.filter((element) => element.type !== 'connector')
   const connectors = visibleElements.filter((element) => element.type === 'connector')
   const activeSet = new Set([...highlightedIds, ...selectedIds])
+  const selectedElements = visibleElements.filter((el) => selectedIds.includes(el.id))
+  const singleSelected = selectedElements.length === 1 ? selectedElements[0] : undefined
+  const selectedNodes = selectedElements.filter((el) => el.type !== 'connector')
+
+  const filteredLayers = visibleElements.filter((element) => {
+    const query = layerQuery.trim().toLowerCase()
+    if (query === '') return true
+    return (
+      elementLabel(element).toLowerCase().includes(query) ||
+      elementKindLabel(element).toLowerCase().includes(query) ||
+      element.id.toLowerCase().includes(query)
+    )
+  })
+
+  const patchSingle = (element: CanvasElement, patch: Record<string, unknown>) => {
+    onUpdateElements?.([{ elementId: element.id, patch }])
+  }
+
+  const patchSingleStyle = (element: CanvasElement, stylePatch: Record<string, unknown>) => {
+    onUpdateElements?.([
+      {
+        elementId: element.id,
+        patch: { style: { ...element.style, ...stylePatch } },
+      },
+    ])
+  }
+
+  const applyMultiAlign = (mode: MultiAlignMode) => {
+    if (!onUpdateElements) return
+    const updates = computeMultiAlignUpdates(selectedNodes, mode, canvasWidth, canvasHeight)
+    if (updates.length > 0) onUpdateElements(updates)
+  }
 
   return (
     <aside className="inspector" aria-label="画布检查器">
       <header className="inspector-header">
         <div>
-          <strong>画布</strong>
-          <span>结构与归因</span>
+          <strong>属性与结构</strong>
+          <span>结构编辑与归因</span>
         </div>
-        <span className="inspector-badge">M2</span>
+        <span className="inspector-badge">
+          {selectedElements.length > 0 ? `已选 ${selectedElements.length}` : '画布'}
+        </span>
       </header>
 
       <div className="inspector-scroll">
@@ -101,6 +197,411 @@ export function Inspector({
             {modeLabel} · 自动保存
           </div>
         </section>
+
+        {/* 单选元素属性编辑器 */}
+        {singleSelected !== undefined && onUpdateElements !== undefined && (
+          <section className="inspector-section inspector-editor" data-testid="inspector-editor">
+            <div className="inspector-label-row">
+              <div className="inspector-label">选中属性</div>
+              <div className="inspector-quick-ops">
+                {onViewElementAudit !== undefined && (
+                  <button
+                    type="button"
+                    className="inspector-mini-btn"
+                    title="查看该元素的操作日志轨迹"
+                    onClick={() => onViewElementAudit(singleSelected.id)}
+                  >
+                    <HistoryIcon size={12} />
+                  </button>
+                )}
+                {onDuplicateElements !== undefined && singleSelected.type !== 'connector' && (
+                  <button
+                    type="button"
+                    className="inspector-mini-btn"
+                    title="克隆元素 (Ctrl/Cmd+D)"
+                    onClick={() => onDuplicateElements([singleSelected.id])}
+                  >
+                    <CopyIcon size={12} />
+                  </button>
+                )}
+                {onDeleteElements !== undefined && (
+                  <button
+                    type="button"
+                    className="inspector-mini-btn danger"
+                    title="删除元素 (Delete)"
+                    onClick={() => onDeleteElements([singleSelected.id])}
+                  >
+                    <TrashIcon size={12} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {(singleSelected.type === 'text' || singleSelected.type === 'shape') && (
+              <div className="inspector-field">
+                <label className="inspector-field-label" htmlFor="insp-text">
+                  文本内容
+                </label>
+                <input
+                  id="insp-text"
+                  aria-label="元素文本"
+                  data-testid="inspector-text-input"
+                  className="inspector-input"
+                  value={singleSelected.text}
+                  onChange={(event) => patchSingle(singleSelected, { text: event.target.value })}
+                />
+              </div>
+            )}
+
+            {singleSelected.type === 'connector' && (
+              <>
+                <div className="inspector-field">
+                  <label className="inspector-field-label" htmlFor="insp-conn-text">
+                    连线标签
+                  </label>
+                  <input
+                    id="insp-conn-text"
+                    aria-label="连线标签"
+                    className="inspector-input"
+                    value={singleSelected.text ?? ''}
+                    placeholder="添加说明文字…"
+                    onChange={(event) => patchSingle(singleSelected, { text: event.target.value })}
+                  />
+                </div>
+                <div className="inspector-field-grid">
+                  <div className="inspector-field">
+                    <span className="inspector-field-label">线型</span>
+                    <div className="inspector-seg">
+                      <button
+                        type="button"
+                        className={singleSelected.style.strokeStyle !== 'dashed' ? 'active' : ''}
+                        onClick={() => patchSingleStyle(singleSelected, { strokeStyle: 'solid' })}
+                      >
+                        连续线
+                      </button>
+                      <button
+                        type="button"
+                        className={singleSelected.style.strokeStyle === 'dashed' ? 'active' : ''}
+                        onClick={() => patchSingleStyle(singleSelected, { strokeStyle: 'dashed' })}
+                      >
+                        间隔线
+                      </button>
+                    </div>
+                  </div>
+                  <div className="inspector-field">
+                    <span className="inspector-field-label">箭头</span>
+                    <div className="inspector-seg">
+                      <button
+                        type="button"
+                        className={singleSelected.style.arrowStart ? 'active' : ''}
+                        onClick={() =>
+                          patchSingleStyle(singleSelected, {
+                            arrowStart: !singleSelected.style.arrowStart,
+                          })
+                        }
+                      >
+                        起点
+                      </button>
+                      <button
+                        type="button"
+                        className={singleSelected.style.arrowEnd !== false ? 'active' : ''}
+                        onClick={() =>
+                          patchSingleStyle(singleSelected, {
+                            arrowEnd: !(singleSelected.style.arrowEnd !== false),
+                          })
+                        }
+                      >
+                        终点
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div className="inspector-field-grid">
+                  <label className="inspector-field">
+                    <span className="inspector-field-label">起点锚点</span>
+                    <select
+                      className="inspector-select"
+                      value={singleSelected.fromAnchor ?? 'auto'}
+                      onChange={(event) =>
+                        patchSingle(singleSelected, {
+                          fromAnchor: event.target.value as AnchorPosition,
+                        })
+                      }
+                    >
+                      {ANCHOR_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="inspector-field">
+                    <span className="inspector-field-label">终点锚点</span>
+                    <select
+                      className="inspector-select"
+                      value={singleSelected.toAnchor ?? 'auto'}
+                      onChange={(event) =>
+                        patchSingle(singleSelected, {
+                          toAnchor: event.target.value as AnchorPosition,
+                        })
+                      }
+                    >
+                      {ANCHOR_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </>
+            )}
+
+            {singleSelected.type !== 'connector' && (
+              <>
+                <div className="inspector-geometry-grid">
+                  <label className="inspector-num-field">
+                    <span>X</span>
+                    <input
+                      type="number"
+                      aria-label="X 坐标"
+                      value={Math.round(singleSelected.position.x)}
+                      onChange={(event) => {
+                        const val = Number(event.target.value)
+                        if (!Number.isFinite(val)) return
+                        patchSingle(singleSelected, {
+                          position: {
+                            x: Math.min(Math.max(0, val), canvasWidth - singleSelected.size.width),
+                            y: singleSelected.position.y,
+                          },
+                        })
+                      }}
+                    />
+                  </label>
+                  <label className="inspector-num-field">
+                    <span>Y</span>
+                    <input
+                      type="number"
+                      aria-label="Y 坐标"
+                      value={Math.round(singleSelected.position.y)}
+                      onChange={(event) => {
+                        const val = Number(event.target.value)
+                        if (!Number.isFinite(val)) return
+                        patchSingle(singleSelected, {
+                          position: {
+                            x: singleSelected.position.x,
+                            y: Math.min(
+                              Math.max(0, val),
+                              canvasHeight - singleSelected.size.height,
+                            ),
+                          },
+                        })
+                      }}
+                    />
+                  </label>
+                  <label className="inspector-num-field">
+                    <span>W</span>
+                    <input
+                      type="number"
+                      aria-label="宽度"
+                      min={24}
+                      value={Math.round(singleSelected.size.width)}
+                      onChange={(event) => {
+                        const val = Number(event.target.value)
+                        if (!Number.isFinite(val)) return
+                        patchSingle(singleSelected, {
+                          size: {
+                            width: Math.min(
+                              Math.max(24, val),
+                              canvasWidth - singleSelected.position.x,
+                            ),
+                            height: singleSelected.size.height,
+                          },
+                        })
+                      }}
+                    />
+                  </label>
+                  <label className="inspector-num-field">
+                    <span>H</span>
+                    <input
+                      type="number"
+                      aria-label="高度"
+                      min={24}
+                      value={Math.round(singleSelected.size.height)}
+                      onChange={(event) => {
+                        const val = Number(event.target.value)
+                        if (!Number.isFinite(val)) return
+                        patchSingle(singleSelected, {
+                          size: {
+                            width: singleSelected.size.width,
+                            height: Math.min(
+                              Math.max(24, val),
+                              canvasHeight - singleSelected.position.y,
+                            ),
+                          },
+                        })
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {singleSelected.type === 'shape' && (
+                  <div className="inspector-field">
+                    <span className="inspector-field-label">图形形状</span>
+                    <div className="inspector-shape-grid">
+                      {SHAPE_OPTIONS.map((item) => (
+                        <button
+                          key={item.kind}
+                          type="button"
+                          className={`inspector-shape-btn${singleSelected.shapeKind === item.kind ? ' active' : ''}`}
+                          onClick={() => patchSingle(singleSelected, { shapeKind: item.kind })}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {singleSelected.type === 'shape' && (
+                  <div className="inspector-field">
+                    <span className="inspector-field-label">语义配色预设</span>
+                    <div className="inspector-swatch-row">
+                      {CANVAS_COLOR_PRESETS.map((preset) => {
+                        const active =
+                          singleSelected.style.fill === preset.fill &&
+                          singleSelected.style.stroke === preset.stroke
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className={`inspector-swatch-btn${active ? ' active' : ''}`}
+                            data-testid={`inspector-color-${preset.id}`}
+                            title={preset.label}
+                            aria-label={`配色 ${preset.label}`}
+                            style={{ background: preset.fill, borderColor: preset.stroke }}
+                            onClick={() =>
+                              patchSingleStyle(singleSelected, {
+                                fill: preset.fill,
+                                stroke: preset.stroke,
+                                color: preset.color,
+                              })
+                            }
+                          />
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {(singleSelected.type === 'text' || singleSelected.type === 'shape') && (
+                  <div className="inspector-field">
+                    <span className="inspector-field-label">字号与排布</span>
+                    <div className="inspector-seg-row">
+                      <div className="inspector-seg">
+                        {FONT_SIZES.map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            className={(singleSelected.style.fontSize ?? 14) === sz ? 'active' : ''}
+                            onClick={() => patchSingleStyle(singleSelected, { fontSize: sz })}
+                          >
+                            {sz}
+                          </button>
+                        ))}
+                      </div>
+                      {singleSelected.type === 'text' && (
+                        <div className="inspector-seg">
+                          {(
+                            [
+                              ['left', '居左'],
+                              ['center', '居中'],
+                              ['right', '居右'],
+                            ] as const
+                          ).map(([align, label]) => (
+                            <button
+                              key={align}
+                              type="button"
+                              className={
+                                (singleSelected.style.textAlign ?? 'left') === align ? 'active' : ''
+                              }
+                              onClick={() => patchSingleStyle(singleSelected, { textAlign: align })}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        )}
+
+        {/* 多选批量排布工具 */}
+        {selectedNodes.length >= 2 && onUpdateElements !== undefined && (
+          <section className="inspector-section" data-testid="inspector-multi-align">
+            <div className="inspector-label-row">
+              <div className="inspector-label">多选排布</div>
+              <span className="inspector-count">{selectedNodes.length} 个节点</span>
+            </div>
+            <div className="inspector-align-grid">
+              {MULTI_ALIGN_BUTTONS.map((btn) => (
+                <button
+                  key={btn.mode}
+                  type="button"
+                  data-testid={`align-${btn.mode}`}
+                  className="inspector-align-btn"
+                  onClick={() => applyMultiAlign(btn.mode)}
+                >
+                  {btn.label}
+                </button>
+              ))}
+              {selectedNodes.length >= 3 && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="align-dist-x"
+                    className="inspector-align-btn"
+                    onClick={() => applyMultiAlign('dist-x')}
+                  >
+                    水平均分
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="align-dist-y"
+                    className="inspector-align-btn"
+                    onClick={() => applyMultiAlign('dist-y')}
+                  >
+                    垂直均分
+                  </button>
+                </>
+              )}
+            </div>
+            {onDeleteElements !== undefined && (
+              <div className="inspector-multi-actions">
+                {onDuplicateElements !== undefined && (
+                  <button
+                    type="button"
+                    className="inspector-multi-btn"
+                    onClick={() => onDuplicateElements(selectedIds)}
+                  >
+                    复制选中项
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="inspector-multi-btn danger"
+                  onClick={() => onDeleteElements(selectedIds)}
+                >
+                  删除选中 ({selectedIds.length})
+                </button>
+              </div>
+            )}
+          </section>
+        )}
 
         {scenes.length > 0 && (
           <section className="inspector-section">
@@ -144,18 +645,30 @@ export function Inspector({
 
         <section className="inspector-section">
           <div className="inspector-label-row">
-            <div className="inspector-label">元素</div>
+            <div className="inspector-label">图层元素</div>
             <span className="inspector-count">
               {selectedIds.length > 1
                 ? `已选 ${selectedIds.length} / ${visibleElements.length}`
                 : visibleElements.length}
             </span>
           </div>
+          {visibleElements.length > 3 && (
+            <input
+              type="search"
+              className="inspector-layer-search"
+              aria-label="搜索图层元素"
+              placeholder="过滤节点或连线…"
+              value={layerQuery}
+              onChange={(event) => setLayerQuery(event.target.value)}
+            />
+          )}
           {visibleElements.length === 0 ? (
-            <p className="inspector-empty">画布还是空的。从模板开始，或让下方 Agent 生成。</p>
+            <p className="inspector-empty">
+              画布还是空的。从下方工具岛或模板开始，也可以在右侧「AI 协作」直接生成。
+            </p>
           ) : (
             <div className="inspector-elements">
-              {visibleElements.map((element) => {
+              {filteredLayers.map((element) => {
                 const ElementIcon = elementIcon(element)
                 const attr = attributions?.[element.id]
                 const palette = attr !== undefined ? ATTRIBUTION_PALETTE[attr.kind] : undefined
@@ -190,14 +703,6 @@ export function Inspector({
               })}
             </div>
           )}
-        </section>
-
-        <section className="inspector-section inspector-tip">
-          <div className="inspector-label">提示</div>
-          <p>
-            空白处拖拽可框选多元素，Shift+点击可多选，双击连线可编辑标签；开启「归因」可按颜色区分我、AI
-            与远程协作者。
-          </p>
         </section>
       </div>
     </aside>

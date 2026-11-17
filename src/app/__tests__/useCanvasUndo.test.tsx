@@ -6,7 +6,7 @@ import { describe, expect, it, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, renderHook } from '@testing-library/react'
 import { useCanvasUndo } from '../useCanvasUndo'
 import { onCanvasObservation, type CanvasObservation } from '../../canvas/events'
-import { createCanvasStore } from '../../canvas/store'
+import { createCanvasStore, hydrateStoreTransactions } from '../../canvas/store'
 import type { CanvasElement } from '../../shared/element'
 import {
   buildShapeElement,
@@ -217,5 +217,126 @@ describe('useCanvasUndo(M2)', () => {
     act(() => store.reset())
     expect(view.result.current.canUndo).toBe(false)
     expect(view.result.current.canRedo).toBe(false)
+  })
+
+  it('200 条历史窗口截断后, 撤回仅修改轮次保留既有元素并回退已知前值', () => {
+    const originStore = createCanvasStore()
+    const card = buildShapeElement({ x: 40, y: 60 }, 'rectangle', '核心模块')
+
+    act(() => {
+      originStore.applyTransaction(buildUserCreateTransaction([card], 'ep-init'))
+      for (let i = 1; i <= 210; i += 1) {
+        originStore.applyTransaction(
+          buildUserUpdateTransaction(
+            [{ elementId: card.id, patch: { position: { x: 40 + i, y: 60 } } }],
+            `ep-drag-${i}`,
+          ),
+        )
+      }
+      originStore.applyTransaction(
+        buildUserUpdateTransaction(
+          [{ elementId: card.id, patch: { position: { x: 999, y: 300 } } }],
+          'ep-edit-pos',
+        ),
+      )
+    })
+
+    const hydratedStore = createCanvasStore()
+    act(() => {
+      hydratedStore.reset(originStore.getDocument())
+      hydrateStoreTransactions(hydratedStore, originStore.getSnapshot().transactions.slice(-200))
+    })
+
+    const view = renderHook(() => useCanvasUndo(hydratedStore))
+    const preview = view.result.current.previewEpisodeRevert('ep-edit-pos')
+    expect(preview.canRevert).toBe(true)
+    expect(preview.deleteCount).toBe(0)
+    expect(preview.updateCount).toBe(1)
+
+    let res: { ok: boolean; message?: string } = { ok: false }
+    act(() => {
+      res = view.result.current.revertEpisode('ep-edit-pos')
+    })
+
+    expect(res.ok).toBe(true)
+    const afterElement = hydratedStore.getDocument().elements[card.id]
+    expect(afterElement).toBeDefined()
+    expect(afterElement?.position).toEqual({ x: 250, y: 60 })
+  })
+
+  it('窗口截断且被修改字段无已知早期基准时, 不误删元素并返回不可回退说明', () => {
+    const originStore = createCanvasStore()
+    const card = buildShapeElement({ x: 40, y: 60 }, 'rectangle', '初始标题')
+
+    act(() => {
+      originStore.applyTransaction(buildUserCreateTransaction([card], 'ep-init'))
+      for (let i = 1; i <= 210; i += 1) {
+        originStore.applyTransaction(
+          buildUserUpdateTransaction(
+            [{ elementId: card.id, patch: { position: { x: 40 + i, y: 60 } } }],
+            `ep-drag-${i}`,
+          ),
+        )
+      }
+      originStore.applyTransaction(
+        buildUserUpdateTransaction(
+          [{ elementId: card.id, patch: { text: '新改写标题' } }],
+          'ep-edit-text',
+        ),
+      )
+    })
+
+    const hydratedStore = createCanvasStore()
+    act(() => {
+      hydratedStore.reset(originStore.getDocument())
+      hydrateStoreTransactions(hydratedStore, originStore.getSnapshot().transactions.slice(-200))
+    })
+
+    const view = renderHook(() => useCanvasUndo(hydratedStore))
+    const preview = view.result.current.previewEpisodeRevert('ep-edit-text')
+    expect(preview.canRevert).toBe(false)
+    expect(preview.message).toContain('超出历史保留窗口')
+
+    let res: { ok: boolean; message?: string } = { ok: true }
+    act(() => {
+      res = view.result.current.revertEpisode('ep-edit-text')
+    })
+
+    expect(res.ok).toBe(false)
+    expect(hydratedStore.getDocument().elements[card.id]).toBeDefined()
+  })
+
+  it('撤回为既有连线新增可选字段的轮次后彻底移除新增属性', () => {
+    const store = createCanvasStore()
+    const left = buildShapeElement({ x: 40, y: 60 }, 'rectangle', '起点')
+    const right = buildShapeElement({ x: 300, y: 60 }, 'rectangle', '终点')
+    const conn: CanvasElement = {
+      id: 'conn-opt',
+      type: 'connector',
+      position: { x: 0, y: 0 },
+      size: { width: 0, height: 0 },
+      style: {},
+      fromId: left.id,
+      toId: right.id,
+    }
+    act(() => {
+      store.applyTransaction(buildUserCreateTransaction([left, right, conn], 'ep-setup'))
+      store.applyTransaction(
+        buildUserUpdateTransaction(
+          [{ elementId: conn.id, patch: { text: '新增标签' } }],
+          'ep-label',
+        ),
+      )
+    })
+    expect((store.getDocument().elements[conn.id] as { text?: string }).text).toBe('新增标签')
+
+    const view = renderHook(() => useCanvasUndo(store))
+    act(() => {
+      view.result.current.revertEpisode('ep-label')
+    })
+
+    const revertedConn = store.getDocument().elements[conn.id]
+    expect(revertedConn).toBeDefined()
+    expect(Object.prototype.hasOwnProperty.call(revertedConn, 'text')).toBe(false)
   })
 })

@@ -5,3 +5,8 @@ export * from './types'
 export { AgentPanel } from './AgentPanel'
 export { ExecutionLog } from './ExecutionLog'
 export { ModeSelect, type ModeOption, type ModeSelectProps } from './ModeSelect'
+export {
+  useAgentHarness,
+  type UseAgentHarnessOptions,
+  type UseAgentHarnessResult,
+} from './useAgentHarness'

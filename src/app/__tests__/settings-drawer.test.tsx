@@ -9,7 +9,7 @@
  * 4) 清空入口先出二次确认,取消不删。
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App } from '../App'
 import { SettingsDrawer } from '../ui/SettingsDrawer'
@@ -17,7 +17,10 @@ import { SettingsDrawer } from '../ui/SettingsDrawer'
 import { AMBIENT_ENABLED_KEY as AMBIENT_KEY } from '../ambientPreference'
 const SESSIONS_KEY = 'ac::canvas::sessions::v1'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 beforeEach(() => {
   window.localStorage.clear()
 })

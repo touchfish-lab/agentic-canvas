@@ -15,6 +15,7 @@ export type AgentSessionEvent =
       readonly text: string
       readonly images?: readonly AgentImage[]
     })
+  | (BaseEvent & { readonly kind: 'thinking'; readonly text: string })
   | (BaseEvent & { readonly kind: 'assistant'; readonly text: string })
   | (BaseEvent & {
       readonly kind: 'tool-call'
@@ -89,6 +90,7 @@ export type AgentSessionEventInput =
       readonly text: string
       readonly images?: readonly AgentImage[]
     }
+  | { readonly kind: 'thinking'; readonly turnId: string; readonly text: string }
   | { readonly kind: 'assistant'; readonly turnId: string; readonly text: string }
   | {
       readonly kind: 'tool-call'

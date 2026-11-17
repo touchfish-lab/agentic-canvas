@@ -212,3 +212,98 @@ export function ConnectorIcon(props: AppIconProps) {
     </Icon>
   )
 }
+
+export function SunIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </Icon>
+  )
+}
+
+export function MoonIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
+    </Icon>
+  )
+}
+
+export function SearchIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M21 21l-4.35-4.35" />
+    </Icon>
+  )
+}
+
+export function CopyIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+    </Icon>
+  )
+}
+
+export function TrashIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3 6h18M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2M6 6l1 14a2 2 0 002 2h6a2 2 0 002-2l1-14" />
+    </Icon>
+  )
+}
+
+export function ActivityIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M22 12h-4l-3 7-6-14-3 7H2" />
+    </Icon>
+  )
+}
+
+export function SlidersIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
+    </Icon>
+  )
+}
+
+export function SidebarToggleIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+    </Icon>
+  )
+}
+
+export function HandIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M18 11V6a2 2 0 00-4 0v4M14 10V4a2 2 0 00-4 0v6M10 10.5V6a2 2 0 00-4 0v8" />
+      <path d="M18 8a2 2 0 114 0v6a8 8 0 01-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 012.83-2.82L7 15" />
+    </Icon>
+  )
+}
+
+export function MapIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6z" />
+      <path d="M9 3v15M15 6v15" />
+    </Icon>
+  )
+}
+
+export function CheckCircleIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8.5 12.5l2.5 2.5 4.5-5" />
+    </Icon>
+  )
+}

@@ -2,7 +2,7 @@
  * AgentPanel 与 headless AgentHarness 之间的视图适配层。
  *
  * harness 只产出领域事件;这里把它们翻译成面板的 ChatEntry / ExecutionRecordEntry,
- * 并负责 busy 状态、流式条目和 running 记录的收尾。AgentPanel 不再自己 for-await Runtime。
+ * 并负责 busy 状态、流式条目(含思考增量)、Dry-Run 确认挂起和 running 记录的收尾。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -15,10 +15,20 @@ import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
 import { deriveSessionDiagnostics, type SessionDiagnostics } from '../session/diagnostics'
 import { onCanvasObservation } from '../../canvas/events'
+import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { HarnessEvent } from '../harness/types'
-import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
+import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry, PendingToolApproval } from './types'
 
 const INPUT_SUMMARY_LIMIT = 120
+const READ_ONLY_TOOLS = new Set([
+  'web_search',
+  'search_elements',
+  'research_web',
+  'research_brief',
+  'analyze_reference',
+  'environment_image',
+  'generate_image',
+])
 
 function summarizeInput(input: Readonly<Record<string, unknown>>): string {
   const json = JSON.stringify(input) ?? '{}'
@@ -31,10 +41,17 @@ function nextViewId(prefix: string): string {
   return `view-${prefix}-${viewSeq}`
 }
 
+export interface UseAgentHarnessOptions {
+  readonly previewMode?: boolean
+  readonly imageMode?: 'native' | 'local'
+}
+
 export interface UseAgentHarnessResult {
   readonly entries: readonly ChatEntry[]
   readonly records: readonly ExecutionRecordEntry[]
   readonly episodes: readonly string[]
+  readonly episodePrompts: Readonly<Record<string, string>>
+  readonly episodeModels: Readonly<Record<string, string>>
   readonly busy: boolean
   readonly send: (
     text: string,
@@ -46,6 +63,10 @@ export interface UseAgentHarnessResult {
   /** 本轮被用户停止等需要提示一次的状态;下一次发送/重试时清除 */
   readonly notice: string | null
   readonly diagnostics: SessionDiagnostics
+  /** Dry-Run 预览模式下待用户确认的工具调用 */
+  readonly pendingApproval: PendingToolApproval | null
+  readonly approvePendingTool: () => void
+  readonly rejectPendingTool: (reason?: string) => void
   /** 另一个标签页持有当前画布的 Agent 写入锁 */
   readonly locked: boolean
 }
@@ -53,10 +74,22 @@ export interface UseAgentHarnessResult {
 export function useAgentHarness(
   deps: AgentPanelDeps,
   canvasId?: string,
-  imageMode: 'native' | 'local' = 'native',
+  optionsOrImageMode: 'native' | 'local' | UseAgentHarnessOptions = {},
 ): UseAgentHarnessResult {
+  const previewMode =
+    typeof optionsOrImageMode === 'object' && optionsOrImageMode.previewMode === true
+  const imageMode: 'native' | 'local' =
+    typeof optionsOrImageMode === 'string'
+      ? optionsOrImageMode
+      : (optionsOrImageMode.imageMode ?? 'native')
+
+  const previewModeRef = useRef(previewMode)
+  useEffect(() => {
+    previewModeRef.current = previewMode
+  }, [previewMode])
+
   // owner 存在 sessionStorage:StrictMode 两次初始化/刷新后仍是同一标签页身份,
-  // 因此同步 tryAcquire 不会把自己锁死。
+  // 因此同步 tryAcquire 不会锁定当前标签页。
   const [lockState] = useState(() => {
     const lock = new CanvasAgentLock(
       canvasId ?? 'default',
@@ -93,34 +126,89 @@ export function useAgentHarness(
   const [entries, setEntries] = useState<readonly ChatEntry[]>(initialView.entries)
   const [records, setRecords] = useState<readonly ExecutionRecordEntry[]>(initialView.records)
   const [episodes, setEpisodes] = useState<readonly string[]>(initialView.episodes)
+  const [episodePrompts, setEpisodePrompts] = useState<Readonly<Record<string, string>>>(
+    initialView.episodePrompts,
+  )
+  const [episodeModels, setEpisodeModels] = useState<Readonly<Record<string, string>>>(
+    initialView.episodeModels,
+  )
   const [busy, setBusy] = useState(false)
   const [canRetry, setCanRetry] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [pendingApproval, setPendingApproval] = useState<PendingToolApproval | null>(null)
+
   const busyRef = useRef(false)
   const streamIdRef = useRef<string | null>(null)
+  const thinkingIdRef = useRef<string | null>(null)
   const harnessRef = useRef<AgentHarness | null>(null)
+  const depsRef = useRef(deps)
   const preparingRef = useRef(false)
   const cleanupTimerRef = useRef<number | null>(null)
+  const promptByTurnRef = useRef(new Map<string, string>())
+  const modelByTurnRef = useRef(new Map<string, string>())
+  const episodeByTurnRef = useRef(new Map<string, string>())
+  const approvalResolverRef = useRef<
+    ((decision: { approved: boolean; reason?: string }) => void) | null
+  >(null)
 
-  if (harnessRef.current === null) {
-    const lastUser = [...session.events()].reverse().find((event) => event.kind === 'user')
-    harnessRef.current = new AgentHarness({
-      runtime: deps.runtime,
-      executeTool: (call, episode) => {
-        // 后台标签页 timer 被节流时 lease 可能已过期;每次工具写入前再验一次。
-        // StrictMode cleanup 也会短暂释放 lease,所以无其他 owner 时先尝试重取。
-        if (!lock.snapshot().owned && !lock.tryAcquire()) {
-          return Promise.resolve({
-            ok: false,
-            toolName: call.toolName,
-            callId: call.callId,
-            code: 'execution_failed',
-            message: '当前标签页已失去画布写入租约,工具未执行',
-          })
+  const buildHarnessInstance = useCallback(() => {
+    const executeWithOptionalPreview = async (
+      call: ToolCall,
+      episode: string,
+    ): Promise<ToolExecutionResult> => {
+      // 后台标签页 timer 被节流时 lease 可能已过期;每次工具写入前再验一次。
+      // StrictMode cleanup 也会短暂释放 lease,所以无其他 owner 时先尝试重取。
+      if (!lock.snapshot().owned && !lock.tryAcquire()) {
+        return {
+          ok: false,
+          toolName: call.toolName,
+          callId: call.callId,
+          code: 'execution_failed',
+          message: '当前标签页已失去画布写入租约,工具未执行',
         }
-        setLocked(false)
-        return deps.executeTool(call, episode)
-      },
+      }
+      setLocked(false)
+      const currentDeps = depsRef.current
+      if (
+        previewModeRef.current &&
+        currentDeps.dryRunTool !== undefined &&
+        !READ_ONLY_TOOLS.has(call.toolName)
+      ) {
+        const dry = await currentDeps.dryRunTool(call, episode)
+        if (dry.kind === 'error') {
+          return dry.error
+        }
+        const totalPlanned =
+          dry.plan.creates.length + dry.plan.updates.length + dry.plan.deletes.length
+        if (totalPlanned > 0) {
+          const decision = await new Promise<{ approved: boolean; reason?: string }>((resolve) => {
+            approvalResolverRef.current = resolve
+            setPendingApproval({ call, episode, plan: dry.plan })
+          })
+          approvalResolverRef.current = null
+          setPendingApproval(null)
+          if (!decision.approved) {
+            return {
+              ok: false,
+              toolName: call.toolName,
+              callId: call.callId,
+              code: 'execution_failed',
+              message:
+                decision.reason && decision.reason.trim() !== ''
+                  ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
+                  : '用户拒绝执行该画布改动，请重新规划方案',
+            }
+          }
+        }
+      }
+      return currentDeps.executeTool(call, episode)
+    }
+
+    const lastUser = [...session.events()].reverse().find((event) => event.kind === 'user')
+    const currentDeps = depsRef.current
+    return new AgentHarness({
+      runtime: currentDeps.runtime,
+      executeTool: executeWithOptionalPreview,
       ...(lastUser === undefined
         ? {}
         : {
@@ -129,16 +217,23 @@ export function useAgentHarness(
               ...(lastUser.images === undefined ? {} : { images: lastUser.images }),
             },
           }),
-      ...(deps.guardToolCall === undefined ? {} : { guardToolCall: deps.guardToolCall }),
+      ...(currentDeps.guardToolCall === undefined
+        ? {}
+        : { guardToolCall: currentDeps.guardToolCall }),
       history: () => buildSessionHistory(session.surfaceEvents()),
-      ...(deps.context === undefined ? {} : { context: deps.context }),
+      ...(currentDeps.context === undefined ? {} : { context: currentDeps.context }),
       plugins: [new SessionRecorder(session)],
     })
-  }
+  }, [lock, session])
+
+  useEffect(() => {
+    depsRef.current = deps
+    if (!busyRef.current) {
+      harnessRef.current = buildHarnessInstance()
+    }
+  }, [deps, buildHarnessInstance])
 
   // 组件卸载/切换画布时停止旧 turn,避免不可见会话继续写 memory。
-  // 延迟一拍再 stop:React StrictMode 会 setup → cleanup → setup,
-  // 若在 cleanup 同步 stop,开发模式下会把 initialPrompt 的 turn 直接取消。
   useEffect(() => {
     if (cleanupTimerRef.current !== null) {
       window.clearTimeout(cleanupTimerRef.current)
@@ -147,11 +242,25 @@ export function useAgentHarness(
     return () => {
       session.flush()
       cleanupTimerRef.current = window.setTimeout(() => {
+        approvalResolverRef.current?.({ approved: false, reason: '已停止当前会话' })
+        approvalResolverRef.current = null
+        setPendingApproval(null)
         harnessRef.current?.stop()
         cleanupTimerRef.current = null
       }, 0)
     }
   }, [session])
+
+  const finalizeThinking = useCallback(() => {
+    const id = thinkingIdRef.current
+    if (id === null) return
+    thinkingIdRef.current = null
+    setEntries((prev) =>
+      prev.map((entry) =>
+        entry.kind === 'agent-thinking' && entry.id === id ? { ...entry, done: true } : entry,
+      ),
+    )
+  }, [])
 
   useEffect(() => {
     const refreshLock = () => {
@@ -191,6 +300,9 @@ export function useAgentHarness(
     (event: HarnessEvent): void => {
       switch (event.kind) {
         case 'turn-started':
+          if (event.input.trim() !== '') {
+            promptByTurnRef.current.set(event.turnId, event.input.trim())
+          }
           // 重试沿用上一轮输入:视图里已有这条用户消息,不再追加(与 SessionRecorder 一致)
           if (event.retry === true) break
           setEntries((prev) => [
@@ -198,21 +310,61 @@ export function useAgentHarness(
             {
               kind: 'user',
               id: nextViewId('user'),
+              turnId: event.turnId,
               text: event.input,
               ...(event.images === undefined ? {} : { images: event.images }),
             },
           ])
           break
-        case 'episode-started':
+        case 'episode-started': {
+          episodeByTurnRef.current.set(event.turnId, event.episode)
           setEpisodes((prev) => (prev.includes(event.episode) ? prev : [...prev, event.episode]))
+          const prompt = promptByTurnRef.current.get(event.turnId)
+          if (prompt !== undefined) {
+            setEpisodePrompts((prev) => ({ ...prev, [event.episode]: prompt }))
+          }
+          const model = modelByTurnRef.current.get(event.turnId)
+          if (model !== undefined) {
+            setEpisodeModels((prev) => ({ ...prev, [event.episode]: model }))
+          }
+          break
+        }
+        case 'thinking-delta':
+          if (thinkingIdRef.current === null) {
+            const id = nextViewId('thinking')
+            thinkingIdRef.current = id
+            setEntries((prev) => [
+              ...prev,
+              {
+                kind: 'agent-thinking',
+                id,
+                turnId: event.turnId,
+                text: event.text,
+                done: false,
+              },
+            ])
+          } else {
+            const id = thinkingIdRef.current
+            setEntries((prev) =>
+              prev.map((entry) =>
+                entry.kind === 'agent-thinking' && entry.id === id
+                  ? { ...entry, text: entry.text + event.text }
+                  : entry,
+              ),
+            )
+          }
+          break
+        case 'thinking-done':
+          finalizeThinking()
           break
         case 'text-delta':
+          finalizeThinking()
           if (streamIdRef.current === null) {
             const id = nextViewId('agent')
             streamIdRef.current = id
             setEntries((prev) => [
               ...prev,
-              { kind: 'agent-text', id, text: event.text, done: false },
+              { kind: 'agent-text', id, turnId: event.turnId, text: event.text, done: false },
             ])
           } else {
             const id = streamIdRef.current
@@ -229,6 +381,7 @@ export function useAgentHarness(
           finalizeStream()
           break
         case 'tool-started':
+          finalizeThinking()
           finalizeStream()
           setRecords((prev) => [
             ...prev,
@@ -236,6 +389,7 @@ export function useAgentHarness(
               callId: event.call.callId,
               toolName: event.call.toolName,
               episode: event.episode,
+              turnId: event.turnId,
               inputSummary: summarizeInput(event.call.input),
               status: 'running',
               ...(event.step === undefined ? {} : { step: event.step }),
@@ -262,6 +416,7 @@ export function useAgentHarness(
             {
               kind: 'error',
               id: nextViewId('error'),
+              turnId: event.turnId,
               message: event.error.message,
               retryable: event.error.retryable,
             },
@@ -273,6 +428,7 @@ export function useAgentHarness(
             {
               kind: 'error',
               id: nextViewId('error'),
+              turnId: event.turnId,
               message: event.message,
               retryable: true,
             },
@@ -281,10 +437,14 @@ export function useAgentHarness(
           break
         case 'turn-aborted':
           setRecords((prev) => closeRunningRecords(prev, '用户已停止,该工具调用的结果未完成'))
-          // 若停止发生在工具结果已回传之后,没有 running 记录可关,靠这里给出可见反馈
           setNotice('本轮已停止,可以重新输入或点重试')
           break
-        case 'request':
+        case 'request': {
+          modelByTurnRef.current.set(event.turnId, event.model)
+          const ep = episodeByTurnRef.current.get(event.turnId)
+          if (ep !== undefined) {
+            setEpisodeModels((prev) => ({ ...prev, [ep]: event.model }))
+          }
           setDiagnostics((prev) => ({
             ...prev,
             request: {
@@ -295,6 +455,7 @@ export function useAgentHarness(
             },
           }))
           break
+        }
         case 'compaction':
           setDiagnostics((prev) => ({
             ...prev,
@@ -307,7 +468,7 @@ export function useAgentHarness(
           break
       }
     },
-    [finalizeStream],
+    [finalizeStream, finalizeThinking],
   )
 
   const consume = useCallback(
@@ -329,13 +490,16 @@ export function useAgentHarness(
           },
         ])
       } finally {
+        finalizeThinking()
         finalizeStream()
+        approvalResolverRef.current = null
+        setPendingApproval(null)
         busyRef.current = false
         setBusy(false)
         setCanRetry(harnessRef.current?.canRetry() ?? false)
       }
     },
-    [applyEvent, finalizeStream],
+    [applyEvent, finalizeStream, finalizeThinking],
   )
 
   const send = useCallback(
@@ -343,8 +507,8 @@ export function useAgentHarness(
       raw: string,
       images: readonly import('../../shared/agent-runtime').AgentImage[] = [],
     ): Promise<void> => {
-      const harness = harnessRef.current
-      if (harness === null || busyRef.current) return
+      if (busyRef.current) return
+      const harness = harnessRef.current ?? (harnessRef.current = buildHarnessInstance())
       if (!lock.snapshot().owned && !lock.tryAcquire()) {
         setLocked(true)
         setNotice('另一个标签页正在使用当前画布,本轮输入未发送')
@@ -369,7 +533,7 @@ export function useAgentHarness(
         preparingRef.current = false
       }
     },
-    [consume, imageMode, lock],
+    [buildHarnessInstance, consume, imageMode, lock],
   )
 
   const retry = useCallback(async (): Promise<void> => {
@@ -391,13 +555,29 @@ export function useAgentHarness(
   }, [consume, lock])
 
   const stop = useCallback(() => {
+    approvalResolverRef.current?.({ approved: false, reason: '用户已停止本轮执行' })
+    approvalResolverRef.current = null
+    setPendingApproval(null)
     harnessRef.current?.stop()
+  }, [])
+
+  const approvePendingTool = useCallback(() => {
+    approvalResolverRef.current?.({ approved: true })
+  }, [])
+
+  const rejectPendingTool = useCallback((reason?: string) => {
+    approvalResolverRef.current?.({
+      approved: false,
+      ...(reason === undefined ? {} : { reason }),
+    })
   }, [])
 
   return {
     entries,
     records,
     episodes,
+    episodePrompts,
+    episodeModels,
     busy,
     send,
     retry,
@@ -405,6 +585,9 @@ export function useAgentHarness(
     canRetry,
     notice,
     diagnostics,
+    pendingApproval,
+    approvePendingTool,
+    rejectPendingTool,
     locked,
   }
 }
