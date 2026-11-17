@@ -2,9 +2,9 @@
  * 画布结构健康体检纯规则引擎（成员 C · 组 4 主动发现画布问题并提出建议）。
  *
  * 仅依赖 CanvasDocument 与 shared/geometry，单机离线运行：
- * - isolated-node：自由图形节点未接入任何连线（隔离 scene 内部受控卡片）；
- * - duplicate-content：同类型可见节点存在完全一致的非空文本内容；
- * - hierarchy-disorder：有向连线存在双向直接互连环路，或主轴流向明确的图谱出现逆向折返连线；
+ * - isolated-node：自由图形节点未接入任何自由连线（隔离 scene 内部受控卡片）；
+ * - duplicate-content：同类型自由可见节点存在完全一致的非空文本内容（隔离表格等模板单元格）；
+ * - hierarchy-disorder：自由有向连线存在双向直接互连环路，或主轴流向明确的图谱出现逆向折返连线；
  * - overlapping-elements：自由可见节点包围盒交集面积超过较小节点面积 30%（隔离同一 scene 内部设计层叠）；
  * - unnamed-shape：未填写说明文案的空白自由图形节点。
  */
@@ -118,10 +118,10 @@ function detectIsolatedNodes(
 }
 
 function detectDuplicateContent(
-  visibleNodes: readonly CanvasElement[],
+  freeNodes: readonly CanvasElement[],
 ): CanvasRuleFinding | undefined {
   const buckets = new Map<string, CanvasElement[]>()
-  for (const node of visibleNodes) {
+  for (const node of freeNodes) {
     if (node.type !== 'shape' && node.type !== 'text') continue
     const normalized = node.text.trim()
     if (normalized === '') continue
@@ -142,7 +142,7 @@ function detectDuplicateContent(
     kind: 'duplicate-content',
     severity: 'info',
     title: `发现 ${duplicates.length} 组重复文案节点`,
-    detail: `相同类型的节点包含重复文本 ${labels}，可能造成读者语义混淆或存在误建副本。`,
+    detail: `相同类型的自由节点包含重复文本 ${labels}，可能造成读者语义混淆或存在误建副本。`,
     elementIds: duplicates.flat().map((item) => item.id),
     recommendedTool: 'update_elements',
     suggestion: `请调用 update_elements 为重复节点 ${labels} 补充具体区分名称，或用 delete_elements 清理重复副本。`,
@@ -151,23 +151,31 @@ function detectDuplicateContent(
 
 function detectHierarchyDisorder(
   elements: Readonly<Record<string, CanvasElement>>,
-  connectors: readonly ConnectorElement[],
+  freeConnectors: readonly ConnectorElement[],
 ): CanvasRuleFinding | undefined {
-  if (connectors.length < 2) return undefined
+  if (freeConnectors.length < 2) return undefined
 
   const directedPairs = new Map<string, ConnectorElement>()
   const disorderedConnectorIds = new Set<string>()
   const reasons: string[] = []
 
   // 1. 双向直接互连环路检测（A -> B 同时存在 B -> A）
-  for (const connector of connectors) {
+  for (const connector of freeConnectors) {
+    const fromEl = elements[connector.fromId]
+    const toEl = elements[connector.toId]
+    if (
+      fromEl === undefined ||
+      toEl === undefined ||
+      fromEl.sceneId !== undefined ||
+      toEl.sceneId !== undefined
+    ) {
+      continue
+    }
     const reverse = directedPairs.get(`${connector.toId}=>${connector.fromId}`)
     if (reverse !== undefined) {
       disorderedConnectorIds.add(connector.id)
       disorderedConnectorIds.add(reverse.id)
-      const fromEl = elements[connector.fromId]
-      const toEl = elements[connector.toId]
-      if (fromEl !== undefined && toEl !== undefined && reasons.length < 2) {
+      if (reasons.length < 2) {
         reasons.push(`${elementLabel(fromEl)} 与 ${elementLabel(toEl)} 存在双向互连环路`)
       }
     } else {
@@ -184,10 +192,17 @@ function detectHierarchyDisorder(
     readonly to: CanvasElement
   }
   const vectors: FlowVector[] = []
-  for (const connector of connectors) {
+  for (const connector of freeConnectors) {
     const from = elements[connector.fromId]
     const to = elements[connector.toId]
-    if (from === undefined || to === undefined) continue
+    if (
+      from === undefined ||
+      to === undefined ||
+      from.sceneId !== undefined ||
+      to.sceneId !== undefined
+    ) {
+      continue
+    }
     const cFrom = boundingBoxCenter(computeBoundingBox(from.position, from.size))
     const cTo = boundingBoxCenter(computeBoundingBox(to.position, to.size))
     vectors.push({ connector, dx: cTo.x - cFrom.x, dy: cTo.y - cFrom.y, from, to })
@@ -233,7 +248,7 @@ function detectHierarchyDisorder(
   if (disorderedConnectorIds.size === 0) return undefined
 
   const relatedNodeIds = new Set<string>()
-  for (const connector of connectors) {
+  for (const connector of freeConnectors) {
     if (!disorderedConnectorIds.has(connector.id)) continue
     relatedNodeIds.add(connector.fromId)
     relatedNodeIds.add(connector.toId)
@@ -245,7 +260,7 @@ function detectHierarchyDisorder(
     severity: 'warning',
     title: `发现 ${disorderedConnectorIds.size} 条连线存在层级或流向混乱`,
     detail: reasons.join('；'),
-    elementIds: [...relatedNodeIds],
+    elementIds: [...relatedNodeIds, ...disorderedConnectorIds],
     recommendedTool: 'arrange_elements',
     suggestion:
       '建议调用 arrange_elements 按 row/column/grid 重新梳理上下游坐标，保持层级流向一致。',
@@ -320,16 +335,17 @@ export function inspectCanvasDocument(
   const visibleNodes = allElements.filter(
     (element) => element.type !== 'connector' && element.type !== 'scene',
   )
-  // 排除隶属 scene 的受控模板子元素，防止对海报叠加背景与表格卡片误报重叠或孤立
+  // 排除隶属 scene 的受控模板子元素与连线，防止对海报叠加背景与表格单元格误报
   const freeNodes = visibleNodes.filter((element) => element.sceneId === undefined)
   const connectors = allElements.filter(
     (element): element is ConnectorElement => element.type === 'connector',
   )
+  const freeConnectors = connectors.filter((connector) => connector.sceneId === undefined)
   const scenes = allElements.filter((element) => element.type === 'scene')
 
   const findings: CanvasRuleFinding[] = []
   if (activeCategories.has('isolated-node')) {
-    const finding = detectIsolatedNodes(freeNodes, connectors)
+    const finding = detectIsolatedNodes(freeNodes, freeConnectors)
     if (finding !== undefined) findings.push(finding)
   }
   if (activeCategories.has('overlapping-elements')) {
@@ -337,11 +353,11 @@ export function inspectCanvasDocument(
     if (finding !== undefined) findings.push(finding)
   }
   if (activeCategories.has('hierarchy-disorder')) {
-    const finding = detectHierarchyDisorder(document.elements, connectors)
+    const finding = detectHierarchyDisorder(document.elements, freeConnectors)
     if (finding !== undefined) findings.push(finding)
   }
   if (activeCategories.has('duplicate-content')) {
-    const finding = detectDuplicateContent(visibleNodes)
+    const finding = detectDuplicateContent(freeNodes)
     if (finding !== undefined) findings.push(finding)
   }
   if (activeCategories.has('unnamed-shape')) {

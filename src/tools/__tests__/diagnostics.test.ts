@@ -12,6 +12,7 @@ import {
   type ShapeElement,
 } from '../../shared/element'
 import { analyzeCanvasHealth } from '../insights/diagnostics'
+import { inspectCanvasDocument } from '../insights/rule-engine'
 
 function makeShape(
   id: string,
@@ -140,5 +141,26 @@ describe('analyzeCanvasHealth', () => {
 
     const report = analyzeCanvasHealth(doc)
     expect(report).toEqual({ issues: [], score: 100 })
+  })
+
+  it('检出双向互连环路与主轴逆序连线并返回与 inspectCanvasDocument 一致的问题集合', () => {
+    const doc: CanvasDocument = {
+      ...createEmptyCanvasDocument(),
+      elements: {
+        s1: makeShape('s1', '步骤甲', 100, 140),
+        s2: makeShape('s2', '步骤乙', 340, 140),
+        s3: makeShape('s3', '步骤丙', 580, 140),
+        c1: makeConnector('c1', 's1', 's2'),
+        c2: makeConnector('c2', 's2', 's3'),
+        c3: makeConnector('c3', 's3', 's2'),
+      },
+    }
+
+    const health = analyzeCanvasHealth(doc)
+    const inspected = inspectCanvasDocument(doc)
+
+    expect(health.issues.map((item) => item.kind)).toEqual(['hierarchy-disorder'])
+    expect(health.score).toBe(inspected.score)
+    expect(health.issues[0]?.elementIds).toEqual(expect.arrayContaining(['s2', 's3', 'c2', 'c3']))
   })
 })

@@ -109,14 +109,23 @@ sequenceDiagram
 
 ## 5. 离线纯规则画布健康检测引擎
 
-[src/tools/insights/rule-engine.ts](../src/tools/insights/rule-engine.ts) 提供零外部依赖的纯函数 `inspectCanvasDocument`，复用 [src/shared/geometry.ts](../src/shared/geometry.ts) 的包围盒与中心点计算实现五类静态诊断：
+[src/tools/insights/rule-engine.ts](../src/tools/insights/rule-engine.ts) 提供零外部依赖的纯函数 `inspectCanvasDocument`，复用 [src/shared/geometry.ts](../src/shared/geometry.ts) 的包围盒与中心点计算实现五类静态诊断，并由 [src/tools/insights/diagnostics.ts](../src/tools/insights/diagnostics.ts) 的 `analyzeCanvasHealth` 直接复用同一规则结果供给工作台顶栏弹层：
+
+```mermaid
+flowchart LR
+    Doc["CanvasDocument"] --> Engine["inspectCanvasDocument (单源规则引擎)"]
+    Engine -->|"sceneId === undefined"| Rules["五类规则检测 (隔离受控场景子元素与连线)"]
+    Rules --> Tool["inspect_canvas (只读工具)"]
+    Rules --> Adapter["analyzeCanvasHealth (工作台顶栏体检适配)"]
+    Adapter --> UI["定位高亮 / 一键交由 AI 修复"]
+```
 
 | 规则类别（`kind`） | 判定条件与误报隔离机制 | 推荐修复工具 |
 | --- | --- | --- |
-| `isolated-node` | 自由图形节点（`sceneId === undefined`）未接入任何连线（画布无连线时需自由图形不少于 3 个） | `connect_elements` |
+| `isolated-node` | 自由图形节点（`sceneId === undefined`）未接入任何自由连线（无自由连线时需自由图形不少于 3 个） | `connect_elements` |
 | `overlapping-elements` | 自由可见节点两两包围盒交集面积超过较小节点面积 30%，排除同 `sceneId` 模板内部层叠 | `arrange_elements` |
-| `hierarchy-disorder` | 检测有向连线双向直接互连环路，以及主轴流向明确时与主流方向相反的逆向折返连线 | `arrange_elements` |
-| `duplicate-content` | 同类型非空可见元素出现完全一致的文本内容 | `update_elements` |
+| `hierarchy-disorder` | 检测自由有向连线双向直接互连环路，以及主轴流向明确时与主流方向相反的逆向折返连线（返回节点与连线 ID） | `arrange_elements` |
+| `duplicate-content` | 同类型非空自由可见元素出现完全一致的文本内容，排除表格与时间线模板内部同值单元格 | `update_elements` |
 | `unnamed-shape` | 自由图形节点文本为空白字符串 | `update_elements` |
 
-诊断结果汇总为 `score`（0 至 100 分）、元素计数统计与按规则输出的 `findings` 数组（每条包含 `elementIds`、`recommendedTool` 与可执行修复建议），并经由只读工具 `inspect_canvas` 暴露给 Agent 主动发起画布整理。
+诊断结果汇总为 `score`（0 至 100 分）、元素计数统计与按规则输出的 `findings` 数组（每条包含 `elementIds`、`recommendedTool` 与可执行修复建议），同步经由只读工具 `inspect_canvas` 与工作台顶栏 `analyzeCanvasHealth` 驱动问题高亮定位与 AI 修复协同。
