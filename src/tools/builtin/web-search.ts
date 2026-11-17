@@ -92,6 +92,24 @@ function invalid(call: ToolCall, message: string): ToolExecutionFailure {
   }
 }
 
+/** 把服务端/单测给的来源数组收窄成 WebSource[]（顶层 sources 与 groups[*].sources 共用）。 */
+function parseSources(raw: unknown): WebSource[] {
+  if (!Array.isArray(raw)) return []
+  const sources: WebSource[] = []
+  for (const source of raw) {
+    if (typeof source !== 'object' || source === null) continue
+    const item = source as Record<string, unknown>
+    if (typeof item.url !== 'string') continue
+    sources.push({
+      url: item.url,
+      ...(typeof item.title === 'string' ? { title: item.title } : {}),
+      ...(typeof item.snippet === 'string' ? { snippet: item.snippet } : {}),
+      ...(typeof item.publishedAt === 'string' ? { publishedAt: item.publishedAt } : {}),
+    })
+  }
+  return sources
+}
+
 export async function searchWeb(
   queries: readonly string[],
   fetchImpl: typeof fetch = fetch,
@@ -129,18 +147,7 @@ export async function searchWeb(
   if (typeof record.answer !== 'string' || !Array.isArray(record.sources)) {
     throw new Error('联网搜索返回格式错误')
   }
-  const sources: WebSource[] = []
-  for (const source of record.sources) {
-    if (typeof source !== 'object' || source === null) continue
-    const item = source as Record<string, unknown>
-    if (typeof item.url !== 'string') continue
-    sources.push({
-      url: item.url,
-      ...(typeof item.title === 'string' ? { title: item.title } : {}),
-      ...(typeof item.snippet === 'string' ? { snippet: item.snippet } : {}),
-      ...(typeof item.publishedAt === 'string' ? { publishedAt: item.publishedAt } : {}),
-    })
-  }
+  const sources = parseSources(record.sources)
   const images: WebImage[] = []
   if (Array.isArray(record.images)) {
     for (const image of record.images) {
@@ -162,11 +169,25 @@ export async function searchWeb(
       })
     }
   }
+  const groups: WebSearchGroup[] = []
+  if (Array.isArray(record.groups)) {
+    for (const group of record.groups) {
+      if (typeof group !== 'object' || group === null) continue
+      const item = group as Record<string, unknown>
+      if (typeof item.query !== 'string' || typeof item.answer !== 'string') continue
+      groups.push({
+        query: item.query,
+        answer: item.answer,
+        sources: parseSources(item.sources),
+      })
+    }
+  }
   const value: WebSearchResponse = {
     answer: record.answer,
     sources,
     images,
     truncated: record.truncated === true,
+    ...(groups.length === 0 ? {} : { groups }),
   }
   if (searchCache.size >= SEARCH_CACHE_LIMIT) {
     const oldest = searchCache.keys().next().value

@@ -5,6 +5,7 @@
 - [x] 1.1 (B) 服务端 /api/web-search + DeepSeek 原生搜索
 - [x] 1.2 (B) web_search 工具、query 上限、来源归一化
 - [x] 1.3 (B) external untrusted 标记 + prompt/citation 指引
+- [x] 1.5 research_web 复用 untrusted 标记（description + output notice + 逐组前缀），并按 query 匹配分组
 - [x] 1.4 (B) 只读工具 output/可选事务协议
 
 ## 2. 图片输入

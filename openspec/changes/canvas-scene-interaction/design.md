@@ -45,3 +45,9 @@
 ## 全幅编辑海报
 
 `editorial-poster` 不做产品卡片：图片以 cover 铺满主视觉区，叠加深色遮罩，标题使用 68px 大字；无图片时使用深色渐变/圆环氛围底，不渲染任何“等待图片”文本。web_search 正文 `<img>` 提取多张照片，按来源标题/尺寸/正文特征排序后返回 up to 6 张。
+
+## 字体与依赖
+
+海报展示字体通过 6 个 `@fontsource/*` 包引入（zcool-qingke-huangyou / noto-sans-sc / noto-serif-sc / bebas-neue / oswald / cinzel），只保留实际用到的字重与 `chinese-simplified` / `latin` 子集，构建后 CSS 约 79 kB（gzip 14.5 kB）。
+
+字体属于展示层依赖：不改 `src/shared/` 契约，也不作为布局测量的确定性输入；缺字体时回退到系统 sans-serif，版式与元素几何不受影响。
