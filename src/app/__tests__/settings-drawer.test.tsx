@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App } from '../App'
+import { SettingsDrawer } from '../ui/SettingsDrawer'
 
 import { AMBIENT_ENABLED_KEY as AMBIENT_KEY } from '../ambientPreference'
 const SESSIONS_KEY = 'ac::canvas::sessions::v1'
@@ -46,10 +47,26 @@ describe('设置抽屉(issue #57)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '设置' })).toBeNull())
   })
 
-  it('无真实 provider 时抽屉不渲染模式选项,而是给出配置提示', async () => {
-    render(<App />)
-    openSettings()
-    await screen.findByRole('dialog', { name: '设置' })
+  it('无真实 provider 时抽屉不渲染模式选项,而是给出配置提示', () => {
+    // 直接喂只有一个选项的 modeOptions,不渲染 App。
+    // 原因:App 的 modeOptions 由 import.meta.env.VITE_AGENT_PROVIDER 推导,
+    // 本地配了 .env 的开发者跑这条用例会得到两个选项,与用例意图相反。
+    // 这条 spec 要保护的是「只剩一种模式时不出现空交互」,应该与运行环境无关。
+    render(
+      <SettingsDrawer
+        open
+        onClose={() => {}}
+        modeOptions={[{ value: 'mock', label: 'Mock(离线演示)' }]}
+        activeMode="mock"
+        onModeChange={() => {}}
+        modeLabel="Mock(离线演示)"
+        runtimeLabel="Mock"
+        ambientEnabled
+        onAmbientToggle={() => {}}
+        onClearAllCanvas={() => {}}
+        canvasCount={1}
+      />,
+    )
 
     // 只有一种模式时降级为提示文案(spec: 只有一种模式时不可切换)
     expect(document.querySelectorAll('.settings-mode')).toHaveLength(0)
