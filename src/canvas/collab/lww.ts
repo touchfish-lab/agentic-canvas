@@ -30,11 +30,50 @@ export interface LwwApplyOutcome {
   readonly skippedElementIds: readonly string[]
 }
 
+/** 在元素草稿字典中执行删除并同步清理关联子元素与连线 */
+function cascadeDeleteInDraft(draft: Record<string, CanvasElement>, rootId: string): string[] {
+  const target = draft[rootId]
+  if (target === undefined) return []
+  delete draft[rootId]
+
+  const removedIds = new Set<string>([rootId])
+  if (target.type === 'scene') {
+    for (const [key, elem] of Object.entries(draft)) {
+      if ((elem as { sceneId?: string }).sceneId === rootId) {
+        delete draft[key]
+        removedIds.add(key)
+      }
+    }
+  }
+
+  for (const [key, elem] of Object.entries(draft)) {
+    if (isConnectorElement(elem) && (removedIds.has(elem.fromId) || removedIds.has(elem.toId))) {
+      delete draft[key]
+      removedIds.add(key)
+    }
+  }
+
+  return Array.from(removedIds)
+}
+
+function mergePatchToElement(
+  existing: CanvasElement,
+  patch: Record<string, unknown>,
+): CanvasElement {
+  const next = { ...existing, ...patch } as unknown as Record<string, unknown>
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) {
+      delete next[key]
+    }
+  }
+  return next as unknown as CanvasElement
+}
+
 export class ElementLwwTracker {
   private readonly watermarks = new Map<string, ElementWatermark>()
   private readonly seenTransactionIds = new Set<string>()
 
-  /** 从已有事务列表初始化水位线(切换画布或本地恢复后对齐) */
+  /** 从已有事务列表初始化水位线(切换画布或本地恢复后同步记录) */
   hydrateFromTransactions(transactions: readonly AttributedTransaction[]): void {
     this.watermarks.clear()
     this.seenTransactionIds.clear()
@@ -51,6 +90,14 @@ export class ElementLwwTracker {
     return this.watermarks.get(elementId)
   }
 
+  private bumpWatermark(elementId: string, candidate: ElementWatermark): void {
+    if (!elementId) return
+    const existing = this.watermarks.get(elementId)
+    if (existing === undefined || compareTransactionOrder(candidate, existing) >= 0) {
+      this.watermarks.set(elementId, candidate)
+    }
+  }
+
   /** 记录一条已生效本地/远端事务的元素水位线 */
   recordTransaction(tx: AttributedTransaction): void {
     this.seenTransactionIds.add(tx.id)
@@ -63,10 +110,7 @@ export class ElementLwwTracker {
             : ''
           : op.elementId
       if (!targetId) continue
-      const existing = this.watermarks.get(targetId)
-      if (existing === undefined || compareTransactionOrder(candidate, existing) >= 0) {
-        this.watermarks.set(targetId, candidate)
-      }
+      this.bumpWatermark(targetId, candidate)
     }
   }
 
@@ -75,7 +119,7 @@ export class ElementLwwTracker {
    * 1. 校验归因结构合法性
    * 2. 推进本地 HLC 时钟 (`nextHlcRemote`)
    * 3. 幂等去重 + 按元素级 `(hlc, actorId)` 全序过滤陈旧操作
-   * 4. 清理因并发节点删除而失去端点的悬挂连线操作, 保护结构不变量
+   * 4. 基于元素草稿字典模拟级联删除, 清理因并发删除而失去端点的悬挂连线操作, 保护结构不变量
    */
   applyRemoteTransaction(
     store: CanvasStore,
@@ -102,9 +146,10 @@ export class ElementLwwTracker {
 
     const incomingOrder: ElementWatermark = { hlc: remoteTx.hlc, actorId: remoteTx.actorId }
     const currentElements = store.getDocument().elements
-    const simulatedIds = new Set<string>(Object.keys(currentElements))
+    const draft: Record<string, CanvasElement> = { ...currentElements }
     const candidateOps: CanvasOperation[] = []
     const skippedElementIds: string[] = []
+    const cascadeDeletedIds = new Set<string>()
 
     for (const op of remoteTx.operations) {
       if (op.kind === 'create') {
@@ -116,16 +161,16 @@ export class ElementLwwTracker {
           skippedElementIds.push(id)
           continue
         }
-        if (currentElements[id] !== undefined) {
+        if (draft[id] !== undefined) {
           // 同 ID 元素已存在且远端水位更新: 转为全字段覆盖 update
           const { id: _sameId, type: _sameType, ...patch } = raw as Record<string, unknown>
           void _sameId
           void _sameType
+          draft[id] = mergePatchToElement(draft[id], patch)
           candidateOps.push({ kind: 'update', elementId: id, patch })
-          simulatedIds.add(id)
         } else {
+          draft[id] = raw as CanvasElement
           candidateOps.push(op)
-          simulatedIds.add(id)
         }
       } else if (op.kind === 'update') {
         const id = op.elementId
@@ -135,10 +180,17 @@ export class ElementLwwTracker {
           continue
         }
         // 目标元素若已被本地更新的删除操作移除, 跳过该陈旧修改
-        if (!simulatedIds.has(id)) {
+        const existing = draft[id]
+        if (existing === undefined) {
           skippedElementIds.push(id)
           continue
         }
+        const patch = op.patch as Record<string, unknown>
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+          skippedElementIds.push(id)
+          continue
+        }
+        draft[id] = mergePatchToElement(existing, patch)
         candidateOps.push(op)
       } else if (op.kind === 'delete') {
         const id = op.elementId
@@ -147,24 +199,64 @@ export class ElementLwwTracker {
           skippedElementIds.push(id)
           continue
         }
-        if (!simulatedIds.has(id)) {
+        if (draft[id] === undefined) {
           continue
         }
+        for (const removedId of cascadeDeleteInDraft(draft, id)) {
+          cascadeDeletedIds.add(removedId)
+        }
         candidateOps.push(op)
-        simulatedIds.delete(id)
       }
     }
 
-    // 过滤因并发删除导致端点缺失的远端新建/更新连线, 保证提交给 Store 的操作满足结构不变量
-    const safeOps = candidateOps.filter((op) => {
+    // 过滤因并发删除导致端点缺失的远端新建/更新连线, 保护同批合法操作顺利写入 Store
+    const safeOps: CanvasOperation[] = []
+    const rejectedCreatedIds = new Set<string>()
+    for (const op of candidateOps) {
       if (op.kind === 'create') {
         const elem = op.element as CanvasElement
-        if (isConnectorElement(elem)) {
-          return simulatedIds.has(elem.fromId) && simulatedIds.has(elem.toId)
+        if (
+          isConnectorElement(elem) &&
+          (draft[elem.fromId] === undefined || draft[elem.toId] === undefined)
+        ) {
+          skippedElementIds.push(elem.id)
+          rejectedCreatedIds.add(elem.id)
+          if (draft[elem.id] !== undefined) {
+            delete draft[elem.id]
+          }
+          continue
         }
+        safeOps.push(op)
+      } else if (op.kind === 'update') {
+        if (rejectedCreatedIds.has(op.elementId)) {
+          continue
+        }
+        const latest = draft[op.elementId]
+        if (
+          latest !== undefined &&
+          isConnectorElement(latest) &&
+          (draft[latest.fromId] === undefined || draft[latest.toId] === undefined)
+        ) {
+          skippedElementIds.push(op.elementId)
+          if (currentElements[op.elementId] !== undefined) {
+            // 已存在连线的新端点已被并发删除: 在本端等价执行清理以收敛双端终态
+            for (const removedId of cascadeDeleteInDraft(draft, op.elementId)) {
+              cascadeDeletedIds.add(removedId)
+            }
+            safeOps.push({ kind: 'delete', elementId: op.elementId })
+          } else if (draft[op.elementId] !== undefined) {
+            delete draft[op.elementId]
+          }
+          continue
+        }
+        safeOps.push(op)
+      } else {
+        if (rejectedCreatedIds.has(op.elementId)) {
+          continue
+        }
+        safeOps.push(op)
       }
-      return true
-    })
+    }
 
     this.seenTransactionIds.add(remoteTx.id)
 
@@ -179,6 +271,9 @@ export class ElementLwwTracker {
           : { ...remoteTx, operations: safeOps }
       store.applyTransaction(effectiveTx)
       this.recordTransaction(effectiveTx)
+      for (const removedId of cascadeDeletedIds) {
+        this.bumpWatermark(removedId, incomingOrder)
+      }
       return { applied: true, skippedElementIds }
     } catch {
       // 远端异常负载不破坏本地画布 (安全边界要求)
