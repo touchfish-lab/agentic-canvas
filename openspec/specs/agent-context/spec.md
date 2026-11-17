@@ -1,0 +1,66 @@
+# agent-context Specification
+
+## Purpose
+TBD - created by archiving change m2-agent-harness. Update Purpose after archive.
+
+## Requirements
+
+### Requirement: 画布上下文构建
+
+ContextBuilder 必须（MUST）从当前 CanvasStore 快照构建 CanvasSummary、SelectedElements、NearbyElements；不得（MUST NOT）把未裁剪的完整文档直接注入 prompt。
+
+#### Scenario: 选中元素优先
+- **WHEN** 用户选中一个元素并发起指令
+- **THEN** 上下文包含该元素的完整字段，并优先于附近元素和摘要
+
+#### Scenario: 大画布裁剪
+- **WHEN** 画布元素超过上下文预算
+- **THEN** 摘要保留数量/类型/区域信息，附近元素按距离截断，选中元素不丢失
+
+### Requirement: 历史摘要
+
+ContextBuilder 必须（MUST）把归因事务按 episode 压缩成 HistorySummary，包含谁改了什么、影响了哪些元素，供后续 turn 使用。
+
+#### Scenario: 多轮修改
+- **WHEN** 用户连续两轮修改同一组元素
+- **THEN** 第二轮上下文包含第一轮的简短变更摘要，而不是完整事务数组
+
+### Requirement: 压缩不丢历史
+
+压缩必须（MUST）覆盖全部历史：压缩后的请求内容与旧消息集合必须完整拼回原始消息集合，不得（MUST NOT）因让位当前 turn 而静默丢弃中间段落；摘要必须（MUST）读取裁剪工具结果之前的原文。
+
+#### Scenario: 严格预算只容得下当前 turn
+- **WHEN** 预算只够保留当前 turn
+- **THEN** 被挤出的历史仍以摘要形式进入请求（`oldMessages` 与 `messages` 合并等于原始消息集合）
+
+#### Scenario: 旧工具结果很大
+- **WHEN** 历史中含有超长工具结果且触发压缩
+- **THEN** 发送给 provider 的工具结果被裁剪，但摘要基于裁剪前原文生成，摘要中不出现 `[tool result pruned` 占位符
+
+### Requirement: 真实 provider 上下文一致
+
+Mock 与真实 provider 必须（MUST）使用同一个 ContextBuilder 输出结构；provider 适配层不得（MUST NOT）自行拼接画布 JSON。
+
+#### Scenario: 切换 provider
+- **WHEN** 组装层从 Mock 切换到 OpenAI 兼容 provider
+- **THEN** harness 收到的系统/用户上下文结构不变
+
+### Requirement: 预算按真实请求计量
+
+EstimatedChars 必须（MUST）等于渲染后 system 文本的字符数（含身份说明与 pretty JSON），不得（MUST NOT）用紧凑 JSON 估算；预算不足逐出的元素必须（MUST）以 `omitted` 字段告知模型，目录不得（MUST NOT）重复收录已由 selected 给出的元素。
+
+#### Scenario: 元素较多的画布
+- **WHEN** 画布有 30 个元素且未配置 contextWindow
+- **THEN** elementIndex 完整包含全部元素，omitted 为 0，且 estimatedChars 与 `renderCanvasContext` 输出长度一致
+
+#### Scenario: 预算不足
+- **WHEN** maxChars 小于全部元素所需
+- **THEN** 裁剪顺序为历史 → 元素目录尾部 → 附近元素，选中元素保留，omitted 大于 0
+
+### Requirement: 连线在上下文中可辨识
+
+connector 进入上下文时必须（MUST）携带 `from`/`to` 端点；画布范围与附近元素距离必须（MUST）忽略 connector 的包围盒投影，改用两端元素中心的中点。
+
+#### Scenario: 只有一条连线的画布
+- **WHEN** 画布上两个节点由一条 connector 相连
+- **THEN** 上下文里该 connector 含 from/to，summary.bounds 只按节点计算，nearby 按线段中点排序

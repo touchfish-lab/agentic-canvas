@@ -1,0 +1,52 @@
+# tool-calling-protocol Specification
+
+## Purpose
+定义 provider 无关的工具调用协议:工具以中立 schema(名称、描述、入参 JSON Schema、结果与错误结构)注册进 Tool Registry,Runtime 负责翻译为各模型供应商的调用格式,Agent 侧工具调用经 registry.execute 统一执行。该协议是画布工具、搜索工具等一切 Agent 能力接入的统一入口。
+
+## Requirements
+
+### Requirement: provider 无关的工具描述
+每个 Agent 可调用工具必须(MUST)以 provider 无关的中立 schema 描述:工具名、自然语言描述、入参 JSON Schema、执行结果结构与错误结构。工具描述必须(MUST)与任何模型供应商的调用格式解耦,翻译为 OpenAI tools 或 Anthropic tool_use 的职责属于各 Runtime 实现。
+
+#### Scenario: 切换模型供应商
+- **WHEN** Runtime 从 OpenAI 兼容实现切换到 Anthropic 实现
+- **THEN** Tool Registry 中的全部工具定义零改动,由新 Runtime 完成调用格式翻译
+
+### Requirement: Tool Registry 注册接入
+所有工具必须(MUST)通过 Tool Registry 注册接入,对话组件禁止硬编码任何工具逻辑。新增工具必须(MUST)仅需实现工具与注册即可被 Agent 调用。
+
+#### Scenario: 新增工具
+- **WHEN** 开发者实现一个新工具并向 Tool Registry 注册
+- **THEN** 该工具无需修改对话组件即可被 Agent 发现并调用
+
+### Requirement: 执行层 ID 分配与临时引用
+真实元素 `id` 必须(MUST)由工具执行层在执行时分配;模型入参允许携带调用内临时引用(如 `tempId`),执行层必须(MUST)在执行时将其映射为真实 ID。禁止模型直接提供最终元素 ID。
+
+#### Scenario: 创建并连线
+- **WHEN** 模型在一次指令中先用临时引用创建元素,再在 `connect_elements` 中引用这些临时 ID
+- **THEN** 执行层为创建的元素分配真实 ID,连线正确指向映射后的真实元素
+
+### Requirement: 入参校验
+工具执行前必须(MUST)校验入参:非法坐标、空文本、重复 ID、悬挂引用、破坏画布结构的调用必须被拒绝并返回结构化错误信息。校验必须(MUST)在 `registry.execute` 内部执行,任何调用方都经过它。校验失败的错误必须(MUST)以 tool result 形式回传给模型,支持模型自纠。
+
+#### Scenario: 空文本创建被拒绝
+- **WHEN** 模型调用 `create_elements` 且入参包含空文本元素
+- **THEN** 校验拒绝该调用,返回指明原因的结构化错误,画布状态不变,模型收到可据以修正的 tool result
+
+#### Scenario: 未知工具名
+- **WHEN** 模型调用一个未注册的工具名
+- **THEN** 执行层以 tool result 错误回传,该错误同时写入执行历史
+
+### Requirement: dry-run 计划产出
+Tool Registry 必须(MUST)支持 dry-run 模式:产出该调用将产生的计划改动(计划创建、修改、删除的元素清单)而不实际应用,供执行前确认与预览交互使用。
+
+#### Scenario: 确认前预览
+- **WHEN** 用户开启「先确认再执行」模式并发起一次改写指令
+- **THEN** 系统以 dry-run 产出计划改动清单展示给用户,画布状态在用户确认前保持不变
+
+### Requirement: 执行产出归因事务与 affectedIds
+工具校验通过后,执行结果必须(MUST)作为归因事务写入 store(`origin: 'agent'`),由事务流同时产出 diff 与操作日志。执行结果必须(MUST)携带 `affectedIds`,供对话面板引用定位使用。
+
+#### Scenario: 工具执行后链路完整
+- **WHEN** 一次工具调用校验通过并执行
+- **THEN** 画布状态更新,操作日志与 diff 从事务流产出,执行结果携带 `affectedIds` 供面板引用,失败路径下画布保持可用并给出错误提示
