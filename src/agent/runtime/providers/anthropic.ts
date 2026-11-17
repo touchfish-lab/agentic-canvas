@@ -28,7 +28,38 @@ export interface AnthropicOptions {
   readonly imageSupport?: boolean
 }
 
-function toAnthropicMessages(messages: readonly ProviderMessage[], imageSupport = true) {
+type AnthropicThinkingBlock =
+  | { readonly type: 'thinking'; thinking: string; signature: string }
+  | { readonly type: 'redacted_thinking'; readonly data: string }
+
+/** 判定模型是否支持 Anthropic extended thinking(排除已确认不支持的旧系列) */
+export function supportsAnthropicThinking(model: string): boolean {
+  const normalized = model.trim().toLowerCase()
+  if (normalized === '') return false
+  if (
+    normalized.startsWith('claude-2') ||
+    normalized.startsWith('claude-instant') ||
+    normalized.startsWith('claude-3-opus') ||
+    normalized.startsWith('claude-3-sonnet') ||
+    normalized.startsWith('claude-3-haiku') ||
+    normalized.startsWith('claude-3-5-') ||
+    normalized.startsWith('claude-3.5-')
+  ) {
+    return false
+  }
+  return true
+}
+
+function isUnsupportedThinkingError(status: number, bodyText: string): boolean {
+  return status === 400 && /thinking|budget_tokens|unknown|invalid_request/i.test(bodyText)
+}
+
+function toAnthropicMessages(
+  messages: readonly ProviderMessage[],
+  imageSupport: boolean,
+  thinkingEnabled: boolean,
+  thinkingBlocksByToolCallId: ReadonlyMap<string, readonly AnthropicThinkingBlock[]>,
+) {
   const result: Array<{ role: 'user' | 'assistant'; content: unknown[] }> = []
   for (const message of messages) {
     if (message.role === 'tool') {
@@ -45,6 +76,15 @@ function toAnthropicMessages(messages: readonly ProviderMessage[], imageSupport 
     }
     if (message.role === 'assistant') {
       const content: unknown[] = []
+      // 多步工具调用开启 thinking 时,Anthropic 要求 assistant 消息首部附带带签名的 thinking block
+      if (thinkingEnabled && message.toolCalls !== undefined) {
+        const cachedBlocks = message.toolCalls
+          .map((call) => thinkingBlocksByToolCallId.get(call.callId))
+          .find((blocks) => blocks !== undefined && blocks.length > 0)
+        if (cachedBlocks !== undefined) {
+          content.push(...cachedBlocks)
+        }
+      }
       if (message.content !== '') content.push({ type: 'text', text: message.content })
       for (const call of message.toolCalls ?? []) {
         content.push({
@@ -90,6 +130,7 @@ export class AnthropicAdapter implements ProviderAdapter {
   private readonly fetchImpl: ProviderTransport
   private readonly maxTokens: number
   private readonly imageSupport: boolean
+  private readonly thinkingBlocksByToolCallId = new Map<string, readonly AnthropicThinkingBlock[]>()
 
   constructor(options: AnthropicOptions = {}) {
     this.baseURL = (options.baseURL ?? 'https://api.anthropic.com/v1').replace(/\/$/, '')
@@ -102,16 +143,16 @@ export class AnthropicAdapter implements ProviderAdapter {
     this.imageSupport = options.imageSupport ?? true
   }
 
-  async *stream(request: ProviderStreamRequest): AsyncIterable<ProviderStreamEvent> {
-    const thinkingEnabled = request.thinkingEffort !== undefined && request.thinkingEffort !== 'off'
-    const budgetTokens = thinkingEnabled
-      ? THINKING_BUDGET_TOKENS[request.thinkingEffort as Exclude<ThinkingEffort, 'off'>]
-      : 0
+  private async sendMessagesRequest(
+    request: ProviderStreamRequest,
+    thinkingEnabled: boolean,
+    budgetTokens: number,
+  ): Promise<Response> {
     const effectiveMaxTokens = thinkingEnabled
       ? Math.max(this.maxTokens, budgetTokens + 2048)
       : this.maxTokens
 
-    const response = await this.fetchImpl(`${this.baseURL}/messages`, {
+    return this.fetchImpl(`${this.baseURL}/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -125,24 +166,59 @@ export class AnthropicAdapter implements ProviderAdapter {
         ...(request.system === undefined || request.system === ''
           ? {}
           : { system: request.system }),
-        messages: toAnthropicMessages(request.messages, this.imageSupport),
+        messages: toAnthropicMessages(
+          request.messages,
+          this.imageSupport,
+          thinkingEnabled,
+          this.thinkingBlocksByToolCallId,
+        ),
         ...(request.tools.length === 0 ? {} : { tools: toAnthropicTools(request.tools) }),
         ...(thinkingEnabled ? { thinking: { type: 'enabled', budget_tokens: budgetTokens } } : {}),
       }),
       signal: request.signal,
     })
+  }
 
+  async *stream(request: ProviderStreamRequest): AsyncIterable<ProviderStreamEvent> {
+    const thinkingRequested =
+      request.thinkingEffort !== undefined &&
+      request.thinkingEffort !== 'off' &&
+      supportsAnthropicThinking(request.model)
+    const budgetTokens = thinkingRequested
+      ? THINKING_BUDGET_TOKENS[request.thinkingEffort as Exclude<ThinkingEffort, 'off'>]
+      : 0
+
+    let response = await this.sendMessagesRequest(request, thinkingRequested, budgetTokens)
     if (!response.ok) {
-      const body = await response.text().catch(() => '')
-      throw new ProviderRequestError(
-        `Anthropic 请求失败: HTTP ${response.status}`,
-        response.status,
-        body,
-      )
+      const errorBody = await response.text().catch(() => '')
+      if (thinkingRequested && isUnsupportedThinkingError(response.status, errorBody)) {
+        response = await this.sendMessagesRequest(request, false, 0)
+        if (!response.ok) {
+          const retryBody = await response.text().catch(() => '')
+          throw new ProviderRequestError(
+            `Anthropic 请求失败: HTTP ${response.status}`,
+            response.status,
+            retryBody,
+          )
+        }
+      } else {
+        throw new ProviderRequestError(
+          `Anthropic 请求失败: HTTP ${response.status}`,
+          response.status,
+          errorBody,
+        )
+      }
     }
 
     const toolUses = new Map<number, { id?: string; name?: string; json: string }>()
+    const activeThinking = new Map<
+      number,
+      { type: 'thinking'; thinking: string; signature: string }
+    >()
+    const completedThinkingBlocks: AnthropicThinkingBlock[] = []
+    const emittedToolCallIds: string[] = []
     let sawMessageStop = false
+
     for await (const data of readSseData(response)) {
       let payload: Record<string, unknown>
       try {
@@ -151,9 +227,17 @@ export class AnthropicAdapter implements ProviderAdapter {
         continue
       }
       const type = payload.type
+      const index = typeof payload.index === 'number' ? payload.index : 0
       if (type === 'content_block_delta') {
         const delta = payload.delta as
-          { type?: string; text?: string; thinking?: string; partial_json?: string } | undefined
+          | {
+              type?: string
+              text?: string
+              thinking?: string
+              signature?: string
+              partial_json?: string
+            }
+          | undefined
         if (delta?.type === 'text_delta' && delta.text !== undefined) {
           yield { kind: 'text-delta', text: delta.text }
         } else if (
@@ -161,31 +245,62 @@ export class AnthropicAdapter implements ProviderAdapter {
           typeof delta.thinking === 'string' &&
           delta.thinking !== ''
         ) {
+          const active = activeThinking.get(index)
+          if (active !== undefined) active.thinking += delta.thinking
           yield { kind: 'thinking-delta', text: delta.thinking }
+        } else if (
+          delta?.type === 'signature_delta' &&
+          typeof delta.signature === 'string' &&
+          delta.signature !== ''
+        ) {
+          const active = activeThinking.get(index)
+          if (active !== undefined) active.signature += delta.signature
         }
-        const index = typeof payload.index === 'number' ? payload.index : 0
         const acc = toolUses.get(index)
         const jsonDelta = delta?.partial_json
         if (acc !== undefined && jsonDelta !== undefined) acc.json += jsonDelta
       } else if (type === 'content_block_start') {
-        const index = typeof payload.index === 'number' ? payload.index : 0
         const block = payload.content_block as
-          { type?: string; id?: string; name?: string; input?: unknown } | undefined
+          | {
+              type?: string
+              id?: string
+              name?: string
+              thinking?: string
+              signature?: string
+              data?: string
+            }
+          | undefined
         if (block?.type === 'tool_use') {
           toolUses.set(index, {
             ...(block.id === undefined ? {} : { id: block.id }),
             ...(block.name === undefined ? {} : { name: block.name }),
             json: '',
           })
+        } else if (block?.type === 'thinking') {
+          activeThinking.set(index, {
+            type: 'thinking',
+            thinking: typeof block.thinking === 'string' ? block.thinking : '',
+            signature: typeof block.signature === 'string' ? block.signature : '',
+          })
+        } else if (block?.type === 'redacted_thinking' && typeof block.data === 'string') {
+          completedThinkingBlocks.push({ type: 'redacted_thinking', data: block.data })
         }
       } else if (type === 'content_block_stop') {
-        const index = typeof payload.index === 'number' ? payload.index : 0
+        const thinkingBlock = activeThinking.get(index)
+        if (thinkingBlock !== undefined) {
+          if (thinkingBlock.thinking !== '' || thinkingBlock.signature !== '') {
+            completedThinkingBlocks.push(thinkingBlock)
+          }
+          activeThinking.delete(index)
+        }
         const call = toolUses.get(index)
         if (call?.name !== undefined) {
+          const callId = call.id ?? `anthropic-call-${index}`
+          emittedToolCallIds.push(callId)
           yield {
             kind: 'tool-call',
             call: {
-              callId: call.id ?? `anthropic-call-${index}`,
+              callId,
               toolName: call.name,
               input: parseToolArguments(call.json, 'Anthropic'),
             },
@@ -207,6 +322,13 @@ export class AnthropicAdapter implements ProviderAdapter {
     // 没有 message_stop 说明流被截断:未收完的 tool_use 不能当成完整调用
     if (!sawMessageStop) {
       throw new ProviderRequestError('Anthropic 流在 message_stop 之前中断', 502, '')
+    }
+
+    if (completedThinkingBlocks.length > 0 && emittedToolCallIds.length > 0) {
+      const snapshot = [...completedThinkingBlocks]
+      for (const callId of emittedToolCallIds) {
+        this.thinkingBlocksByToolCallId.set(callId, snapshot)
+      }
     }
 
     yield { kind: 'done' }

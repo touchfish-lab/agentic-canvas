@@ -20,7 +20,15 @@ import type { HarnessEvent } from '../harness/types'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry, PendingToolApproval } from './types'
 
 const INPUT_SUMMARY_LIMIT = 120
-const READ_ONLY_TOOLS = new Set(['web_search'])
+const READ_ONLY_TOOLS = new Set([
+  'web_search',
+  'search_elements',
+  'research_web',
+  'research_brief',
+  'analyze_reference',
+  'environment_image',
+  'generate_image',
+])
 
 function summarizeInput(input: Readonly<Record<string, unknown>>): string {
   const json = JSON.stringify(input) ?? '{}'

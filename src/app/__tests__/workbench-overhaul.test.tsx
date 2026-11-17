@@ -59,19 +59,33 @@ describe('前端工作台全面改造集成测试', () => {
       { timeout: 6000 },
     )
 
-    // 切到操作日志标签页，校验 AI 记录与一键撤回
+    // 切到操作日志标签页，校验 AI 记录与带二次确认的一键撤回
     fireEvent.click(tabAudit)
     const timeline = await screen.findByTestId('audit-timeline')
     expect(within(timeline).getByTestId('audit-filter-agent').textContent).toMatch(/AI\s*[1-9]/)
 
-    const revertBtn = timeline.querySelector<HTMLButtonElement>('[data-testid^="audit-revert-"]')
-    expect(revertBtn).not.toBeNull()
-    fireEvent.click(revertBtn!)
+    const revertButtons = timeline.querySelectorAll<HTMLButtonElement>(
+      '[data-testid^="audit-revert-"]',
+    )
+    expect(revertButtons.length).toBe(1)
+    fireEvent.click(revertButtons[0]!)
+
+    // 先验证二次确认弹窗出现且取消时不改动元素
+    const confirmDialog = await screen.findByTestId('confirm-revert-episode-dialog')
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: '取消' }))
+    expect(screen.queryByTestId('confirm-revert-episode-dialog')).toBeNull()
+    expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
+
+    // 再次点击并确认撤回
+    fireEvent.click(revertButtons[0]!)
+    const confirmBtn = await screen.findByTestId('confirm-revert-episode-btn')
+    fireEvent.click(confirmBtn)
 
     await waitFor(() => {
       expect(container.querySelectorAll('[data-element-id]').length).toBe(0)
     })
     expect(within(timeline).getByText('已撤回')).toBeTruthy()
+    expect(await screen.findByTestId('workbench-toast')).toBeTruthy()
   })
 
   it('切换多画布并重新挂载后保留元素归因与操作日志记录', async () => {

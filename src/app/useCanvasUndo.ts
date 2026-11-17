@@ -32,11 +32,21 @@ export interface EpisodeRevertResult {
   readonly message?: string
 }
 
+export interface EpisodeRevertPreview {
+  readonly canRevert: boolean
+  readonly affectedCount: number
+  readonly createCount: number
+  readonly updateCount: number
+  readonly deleteCount: number
+  readonly message?: string
+}
+
 export interface CanvasUndoControls {
   readonly undo: () => void
   readonly redo: () => void
   readonly canUndo: boolean
   readonly canRedo: boolean
+  readonly previewEpisodeRevert: (episode: string) => EpisodeRevertPreview
   readonly revertEpisode: (episode: string) => EpisodeRevertResult
   readonly revertedEpisodes: ReadonlySet<string>
 }
@@ -44,6 +54,34 @@ export interface CanvasUndoControls {
 function sameElement(left: CanvasElement | undefined, right: CanvasElement | undefined): boolean {
   if (left === undefined || right === undefined) return left === right
   return JSON.stringify(left) === JSON.stringify(right)
+}
+
+function sameValue(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+/** 构造完整元素还原补丁:将当前对象上新增且目标快照中不存在的可选字段显式设为 undefined 以便移除 */
+function buildRestorePatch(target: CanvasElement, current: CanvasElement): Partial<CanvasElement> {
+  const patch: Record<string, unknown> = { ...target }
+  for (const key of Object.keys(current)) {
+    if (!(key in target)) {
+      patch[key] = undefined
+    }
+  }
+  return patch as Partial<CanvasElement>
+}
+
+function applyPatchToElement(
+  existing: CanvasElement,
+  patch: Record<string, unknown>,
+): CanvasElement {
+  const merged = { ...existing, ...patch } as unknown as Record<string, unknown>
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) {
+      delete merged[key]
+    }
+  }
+  return merged as unknown as CanvasElement
 }
 
 function inverseOperations(before: CanvasDocument, after: CanvasDocument): CanvasOperation[] {
@@ -61,7 +99,11 @@ function inverseOperations(before: CanvasDocument, after: CanvasDocument): Canva
     } else if (beforeElement !== undefined && afterElement === undefined) {
       creates.push({ kind: 'create', element: beforeElement })
     } else if (beforeElement !== undefined && afterElement !== undefined) {
-      updates.push({ kind: 'update', elementId: id, patch: beforeElement })
+      updates.push({
+        kind: 'update',
+        elementId: id,
+        patch: buildRestorePatch(beforeElement, afterElement),
+      })
     }
   }
 
@@ -137,30 +179,57 @@ function computeRevertedEpisodes(
   return reverted
 }
 
+interface PartialBaselineEntry {
+  readonly fields: Map<string, unknown>
+  readonly missingFields: Set<string>
+  hadDeleteWithoutBaseline: boolean
+}
+
+interface EpisodeRevertPlan {
+  readonly targetTxIds: readonly string[]
+  readonly operations: readonly CanvasOperation[]
+  readonly preview: EpisodeRevertPreview
+}
+
+const EMPTY_PREVIEW: EpisodeRevertPreview = {
+  canRevert: false,
+  affectedCount: 0,
+  createCount: 0,
+  updateCount: 0,
+  deleteCount: 0,
+  message: '该轮次操作已撤回或不存在有效变更',
+}
+
 /**
  * 通过事务流重演构造指定 episode 的安全逆向操作列表。
- * 不仅覆盖本地历史队列操作,也覆盖刷新后从会话恢复的历史事务。
+ * 区分「本轮在窗口内新建」与「创生事务已超出 200 条历史窗口的既有元素」,
+ * 避免对截断窗口外的既有元素误执行删除。
  */
 function buildEpisodeRevertPlan(
   transactions: readonly AttributedTransaction[],
   liveDocument: CanvasDocument,
   targetEpisode: string,
-): {
-  readonly targetTxIds: readonly string[]
-  readonly operations: readonly CanvasOperation[]
-} | null {
+): EpisodeRevertPlan {
   const active = resolveActiveTransactions(transactions)
   const targetTxs = active.filter((tx) => tx.episode === targetEpisode)
-  if (targetTxs.length === 0) return null
+  if (targetTxs.length === 0) {
+    return { targetTxIds: [], operations: [], preview: EMPTY_PREVIEW }
+  }
   const targetTxSet = new Set(targetTxs.map((tx) => tx.id))
 
   const sim: Record<string, CanvasElement> = {}
-  const preEpisode = new Map<string, CanvasElement | undefined>()
+  const knownFields = new Map<string, Record<string, unknown>>()
+  const seenPreTargetTouch = new Set<string>()
+  const fullPre = new Map<string, CanvasElement | undefined>()
+  const partialPre = new Map<string, PartialBaselineEntry>()
 
-  const capturePre = (id: string) => {
-    if (!preEpisode.has(id)) {
-      preEpisode.set(id, sim[id])
+  const getOrInitPartial = (id: string): PartialBaselineEntry => {
+    let entry = partialPre.get(id)
+    if (entry === undefined) {
+      entry = { fields: new Map(), missingFields: new Set(), hadDeleteWithoutBaseline: false }
+      partialPre.set(id, entry)
     }
+    return entry
   }
 
   for (const tx of transactions) {
@@ -169,25 +238,77 @@ function buildEpisodeRevertPlan(
       if (op.kind === 'create') {
         const element = op.element as CanvasElement
         if (typeof element?.id !== 'string') continue
-        if (isTarget) capturePre(element.id)
+        if (isTarget) {
+          if (!fullPre.has(element.id) && !partialPre.has(element.id)) {
+            const baseline = sim[element.id]
+            if (baseline !== undefined) {
+              fullPre.set(element.id, baseline)
+            } else if (!seenPreTargetTouch.has(element.id)) {
+              // 仅在本轮首次新建且历史中从未出现过的元素允许按新建撤回(删除)
+              fullPre.set(element.id, undefined)
+            } else {
+              getOrInitPartial(element.id).hadDeleteWithoutBaseline = true
+            }
+          }
+        } else {
+          seenPreTargetTouch.add(element.id)
+          knownFields.delete(element.id)
+        }
         sim[element.id] = element
       } else if (op.kind === 'update') {
-        if (isTarget) capturePre(op.elementId)
+        const patch = op.patch as Record<string, unknown>
+        if (isTarget && !fullPre.has(op.elementId)) {
+          const baseline = sim[op.elementId]
+          if (baseline !== undefined && !partialPre.has(op.elementId)) {
+            fullPre.set(op.elementId, baseline)
+          } else {
+            const entry = getOrInitPartial(op.elementId)
+            const priorFields = knownFields.get(op.elementId)
+            for (const field of Object.keys(patch)) {
+              if (entry.fields.has(field) || entry.missingFields.has(field)) continue
+              if (
+                priorFields !== undefined &&
+                Object.prototype.hasOwnProperty.call(priorFields, field)
+              ) {
+                entry.fields.set(field, priorFields[field])
+              } else {
+                entry.missingFields.add(field)
+              }
+            }
+          }
+        } else if (!isTarget) {
+          seenPreTargetTouch.add(op.elementId)
+          if (sim[op.elementId] === undefined) {
+            const nextKnown = { ...(knownFields.get(op.elementId) ?? {}) }
+            for (const [key, value] of Object.entries(patch)) {
+              nextKnown[key] = value
+            }
+            knownFields.set(op.elementId, nextKnown)
+          }
+        }
         const existing = sim[op.elementId]
         if (existing !== undefined) {
-          sim[op.elementId] = {
-            ...existing,
-            ...(op.patch as Partial<CanvasElement>),
-          } as CanvasElement
+          sim[op.elementId] = applyPatchToElement(existing, patch)
         }
       } else if (op.kind === 'delete') {
         const removed = sim[op.elementId]
-        if (isTarget) capturePre(op.elementId)
+        if (isTarget && !fullPre.has(op.elementId)) {
+          if (removed !== undefined && !partialPre.has(op.elementId)) {
+            fullPre.set(op.elementId, removed)
+          } else {
+            getOrInitPartial(op.elementId).hadDeleteWithoutBaseline = true
+          }
+        } else if (!isTarget) {
+          seenPreTargetTouch.add(op.elementId)
+          knownFields.delete(op.elementId)
+        }
         delete sim[op.elementId]
         if (removed?.type === 'scene') {
           for (const [key, elem] of Object.entries(sim)) {
             if (elem.sceneId === op.elementId) {
-              if (isTarget) capturePre(key)
+              if (isTarget && !fullPre.has(key) && !partialPre.has(key)) {
+                fullPre.set(key, elem)
+              }
               delete sim[key]
             }
           }
@@ -197,7 +318,9 @@ function buildEpisodeRevertPlan(
             elem.type === 'connector' &&
             (elem.fromId === op.elementId || elem.toId === op.elementId)
           ) {
-            if (isTarget) capturePre(key)
+            if (isTarget && !fullPre.has(key) && !partialPre.has(key)) {
+              fullPre.set(key, elem)
+            }
             delete sim[key]
           }
         }
@@ -210,8 +333,9 @@ function buildEpisodeRevertPlan(
   const updates: CanvasOperation[] = []
   const deleteIds = new Set<string>()
   const restoredIds = new Set<string>()
+  let missingBaselineCount = 0
 
-  for (const [id, pre] of preEpisode.entries()) {
+  for (const [id, pre] of fullPre.entries()) {
     const live = liveDocument.elements[id]
     if (pre === undefined) {
       if (live !== undefined) {
@@ -225,7 +349,29 @@ function buildEpisodeRevertPlan(
         restoredIds.add(id)
       }
     } else if (!sameElement(pre, live)) {
-      updates.push({ kind: 'update', elementId: id, patch: pre })
+      updates.push({ kind: 'update', elementId: id, patch: buildRestorePatch(pre, live) })
+    }
+  }
+
+  for (const [id, info] of partialPre.entries()) {
+    if (info.hadDeleteWithoutBaseline) {
+      missingBaselineCount += 1
+    }
+    if (info.missingFields.size > 0) {
+      missingBaselineCount += info.missingFields.size
+    }
+    const live = liveDocument.elements[id]
+    if (live !== undefined && info.fields.size > 0) {
+      const partialPatch: Record<string, unknown> = {}
+      for (const [field, previousValue] of info.fields.entries()) {
+        const currentValue = (live as unknown as Record<string, unknown>)[field]
+        if (!sameValue(previousValue, currentValue)) {
+          partialPatch[field] = previousValue
+        }
+      }
+      if (Object.keys(partialPatch).length > 0) {
+        updates.push({ kind: 'update', elementId: id, patch: partialPatch })
+      }
     }
   }
 
@@ -264,8 +410,37 @@ function buildEpisodeRevertPlan(
     ...deleteConnectors,
     ...deleteNodes,
   ]
-  if (operations.length === 0) return null
-  return { targetTxIds: targetTxs.map((tx) => tx.id), operations }
+  const createCount = createNodes.length + validCreateConnectors.length
+  const updateCount = updates.length
+  const deleteCount = deleteConnectors.length + deleteNodes.length
+
+  if (operations.length === 0) {
+    return {
+      targetTxIds: [],
+      operations: [],
+      preview: {
+        ...EMPTY_PREVIEW,
+        ...(missingBaselineCount > 0
+          ? { message: '该轮次依赖的早期基准事务已超出历史保留窗口，无法回退' }
+          : {}),
+      },
+    }
+  }
+
+  const message =
+    missingBaselineCount > 0 ? '部分字段基准已超出历史保留窗口，已回退可追溯的变更' : undefined
+  return {
+    targetTxIds: targetTxs.map((tx) => tx.id),
+    operations,
+    preview: {
+      canRevert: true,
+      affectedCount: createCount + updateCount + deleteCount,
+      createCount,
+      updateCount,
+      deleteCount,
+      ...(message === undefined ? {} : { message }),
+    },
+  }
 }
 
 export function useCanvasUndo(
@@ -401,12 +576,23 @@ export function useCanvasUndo(
     syncFlags()
   }, [applyFrame, canvasId, syncFlags])
 
+  const previewEpisodeRevert = useCallback(
+    (targetEpisode: string): EpisodeRevertPreview => {
+      const snap = store.getSnapshot()
+      return buildEpisodeRevertPlan(snap.transactions, snap.document, targetEpisode).preview
+    },
+    [store],
+  )
+
   const revertEpisode = useCallback(
     (targetEpisode: string): EpisodeRevertResult => {
       const snap = store.getSnapshot()
       const plan = buildEpisodeRevertPlan(snap.transactions, snap.document, targetEpisode)
-      if (plan === null) {
-        return { ok: false, message: '该轮次操作已撤回或不存在有效变更' }
+      if (!plan.preview.canRevert || plan.operations.length === 0) {
+        return {
+          ok: false,
+          message: plan.preview.message ?? '该轮次操作已撤回或不存在有效变更',
+        }
       }
       const transaction: AttributedTransaction = {
         id: createId('undo'),
@@ -438,7 +624,9 @@ export function useCanvasUndo(
         })
       }
       syncFlags()
-      return { ok: true }
+      return plan.preview.message === undefined
+        ? { ok: true }
+        : { ok: true, message: plan.preview.message }
     },
     [actorId, canvasId, store, syncFlags],
   )
@@ -457,5 +645,5 @@ export function useCanvasUndo(
   }, [redo, undo])
 
   void version
-  return { undo, redo, canUndo, canRedo, revertEpisode, revertedEpisodes }
+  return { undo, redo, canUndo, canRedo, previewEpisodeRevert, revertEpisode, revertedEpisodes }
 }

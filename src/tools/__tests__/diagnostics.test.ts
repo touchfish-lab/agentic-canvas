@@ -7,6 +7,8 @@ import {
   createEmptyCanvasDocument,
   type CanvasDocument,
   type ConnectorElement,
+  type ImageElement,
+  type SceneElement,
   type ShapeElement,
 } from '../../shared/element'
 import { analyzeCanvasHealth } from '../insights/diagnostics'
@@ -95,5 +97,48 @@ describe('analyzeCanvasHealth', () => {
 
     const empty = report.issues.find((item) => item.kind === 'empty-shape')
     expect(empty?.elementIds).toEqual(['s4'])
+  })
+
+  it('带 sceneId 的海报/时间线场景内部重叠背景图与卡片不触发误报', () => {
+    const sceneId = 'scene-poster-1'
+    const scene: SceneElement = {
+      id: sceneId,
+      type: 'scene',
+      template: 'editorial-poster',
+      title: '发布会海报',
+      position: { x: 40, y: 40 },
+      size: { width: 1000, height: 680 },
+      style: {},
+      spec: { title: '发布会海报' },
+    }
+    const backdrop: ImageElement = {
+      id: 'poster-bg',
+      type: 'image',
+      sceneId,
+      src: 'https://example.com/bg.jpg',
+      position: { x: 40, y: 40 },
+      size: { width: 1000, height: 680 },
+      style: { fit: 'cover' },
+    }
+    const cardA: ShapeElement = {
+      ...makeShape('card-a', '卡片 A', 80, 120, 260, 140),
+      sceneId,
+    }
+    const cardB: ShapeElement = {
+      ...makeShape('card-b', '卡片 B', 380, 120, 260, 140),
+      sceneId,
+    }
+    const doc: CanvasDocument = {
+      ...createEmptyCanvasDocument(),
+      elements: {
+        [scene.id]: scene,
+        [backdrop.id]: backdrop,
+        [cardA.id]: cardA,
+        [cardB.id]: cardB,
+      },
+    }
+
+    const report = analyzeCanvasHealth(doc)
+    expect(report).toEqual({ issues: [], score: 100 })
   })
 })

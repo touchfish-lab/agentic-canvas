@@ -71,6 +71,22 @@ export function AuditTimeline({
     })
   }, [filterElementId, keyword, sourceFilter, summary.entries])
 
+  // 同一 episode 包含多条事务时仅在首张可见卡片显示唯一撤回按钮
+  const primaryRevertEntryIds = useMemo(() => {
+    const firstByEpisode = new Map<string, string>()
+    for (const entry of filteredEntries) {
+      const eligible =
+        entry.actorKind === 'agent' &&
+        !entry.isRevertAction &&
+        !entry.reverted &&
+        !summary.revertedEpisodes.has(entry.episode)
+      if (eligible && !firstByEpisode.has(entry.episode)) {
+        firstByEpisode.set(entry.episode, entry.id)
+      }
+    }
+    return new Set(firstByEpisode.values())
+  }, [filteredEntries, summary.revertedEpisodes])
+
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => {
       const next = new Set(prev)
@@ -152,11 +168,7 @@ export function AuditTimeline({
         ) : (
           filteredEntries.map((entry) => {
             const expanded = expandedIds.has(entry.id)
-            const canRevertEpisode =
-              entry.actorKind === 'agent' &&
-              !entry.isRevertAction &&
-              !entry.reverted &&
-              !summary.revertedEpisodes.has(entry.episode)
+            const canRevertEpisode = primaryRevertEntryIds.has(entry.id)
 
             return (
               <article

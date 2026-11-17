@@ -292,11 +292,17 @@ export class CanvasStoreImpl implements CanvasStore {
           }
         }
 
-        // 浅合并并更新草稿
-        draft[op.elementId] = {
+        // 浅合并并更新草稿;补丁显式传 undefined 时移除对应可选字段以便撤销清除新增属性
+        const nextElement = {
           ...existing,
           ...patch,
-        } as CanvasElement
+        } as unknown as Record<string, unknown>
+        for (const [key, value] of Object.entries(patch)) {
+          if (value === undefined) {
+            delete nextElement[key]
+          }
+        }
+        draft[op.elementId] = nextElement as unknown as CanvasElement
 
         affected.add(op.elementId)
         break

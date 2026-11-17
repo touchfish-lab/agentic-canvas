@@ -59,7 +59,7 @@ import {
 } from './canvasPromptQueue'
 import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
 import { createAppAssembly as createPanelAssembly } from './assembly'
-import { useCanvasUndo } from './useCanvasUndo'
+import { useCanvasUndo, type EpisodeRevertPreview } from './useCanvasUndo'
 import {
   LOCAL_USER_ACTOR_ID,
   buildConnectorElement,
@@ -812,11 +812,8 @@ function WorkspaceShell({
   const snapshot = useCanvasSnapshot(store)
   const activeActorId =
     collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
-  const { undo, redo, canUndo, canRedo, revertEpisode, revertedEpisodes } = useCanvasUndo(
-    store,
-    activeSession?.id,
-    activeActorId,
-  )
+  const { undo, redo, canUndo, canRedo, previewEpisodeRevert, revertEpisode, revertedEpisodes } =
+    useCanvasUndo(store, activeSession?.id, activeActorId)
 
   const [rightTab, setRightTab] = useState<RightTab>('inspector')
   const [rightWidth, setRightWidth] = useState(356)
@@ -828,6 +825,11 @@ function WorkspaceShell({
   const [titleDraft, setTitleDraft] = useState('')
   const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
   const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
+  const [pendingRevert, setPendingRevert] = useState<
+    | (EpisodeRevertPreview & { readonly episode: string; readonly canvasId: string | undefined })
+    | null
+  >(null)
+  const [workbenchToast, setWorkbenchToast] = useState<string | null>(null)
   const [attributionFilter, setAttributionFilter] = useState<AttributionKind | null>(null)
   const [manualScale, setManualScale] = useState<number | null>(null)
   const [panOffset, setPanOffset] = useState<Point>({ x: 0, y: 0 })
@@ -1322,6 +1324,39 @@ function WorkspaceShell({
     exportCanvasAsJson(store.getDocument(), activeSession?.title)
   }
 
+  useEffect(() => {
+    if (workbenchToast === null) return
+    const timer = window.setTimeout(() => setWorkbenchToast(null), 4500)
+    return () => window.clearTimeout(timer)
+  }, [workbenchToast])
+
+  const activePendingRevert =
+    pendingRevert !== null && pendingRevert.canvasId === activeSession?.id ? pendingRevert : null
+
+  const handleRequestRevertEpisode = useCallback(
+    (episode: string) => {
+      const preview = previewEpisodeRevert(episode)
+      if (!preview.canRevert) {
+        setWorkbenchToast(preview.message ?? '该轮次操作已撤回或不存在有效变更')
+        return
+      }
+      setPendingRevert({ ...preview, episode, canvasId: activeSession?.id })
+    },
+    [activeSession?.id, previewEpisodeRevert],
+  )
+
+  const handleConfirmRevertEpisode = useCallback(() => {
+    if (activePendingRevert === null) return
+    const target = activePendingRevert
+    setPendingRevert(null)
+    const result = revertEpisode(target.episode)
+    if (!result.ok) {
+      setWorkbenchToast(result.message ?? '撤回失败')
+      return
+    }
+    setWorkbenchToast(result.message ?? `已撤回本轮改写（影响 ${target.affectedCount} 个元素）`)
+  }, [activePendingRevert, revertEpisode])
+
   const handleCopyShareLink = () => {
     const url = new URL(window.location.href)
     url.searchParams.set('room', effectiveRoomId)
@@ -1708,6 +1743,60 @@ function WorkspaceShell({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {activePendingRevert !== null && (
+        <div className="confirm-backdrop" role="presentation">
+          <div
+            className="confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-revert-episode-title"
+            data-testid="confirm-revert-episode-dialog"
+          >
+            <h2 id="confirm-revert-episode-title">确认撤回本轮操作？</h2>
+            <p>
+              本次撤回将影响 {activePendingRevert.affectedCount} 个元素（恢复已删除{' '}
+              {activePendingRevert.createCount} 个、还原修改 {activePendingRevert.updateCount}{' '}
+              个、移除新建 {activePendingRevert.deleteCount} 个）
+              {activePendingRevert.deleteCount > 0 ? '，其中包含元素移除操作' : ''}。
+            </p>
+            {activePendingRevert.message !== undefined && (
+              <p className="confirm-revert-note">{activePendingRevert.message}</p>
+            )}
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="confirm-cancel"
+                onClick={() => setPendingRevert(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="confirm-danger"
+                data-testid="confirm-revert-episode-btn"
+                onClick={handleConfirmRevertEpisode}
+              >
+                确认撤回
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {workbenchToast !== null && (
+        <div className="workbench-toast" role="status" data-testid="workbench-toast">
+          <span>{workbenchToast}</span>
+          <button
+            type="button"
+            className="workbench-toast-close"
+            aria-label="关闭提示"
+            onClick={() => setWorkbenchToast(null)}
+          >
+            ×
+          </button>
         </div>
       )}
 
@@ -2132,7 +2221,7 @@ function WorkspaceShell({
               selectedCount={snapshot.selectedIds.length}
               elementLabels={elementLabels}
               revertedEpisodes={revertedEpisodes}
-              onRevertEpisode={(ep) => void revertEpisode(ep)}
+              onRevertEpisode={handleRequestRevertEpisode}
               canvasSlot={
                 view === 'feed' ? (
                   <div className="result-card">
@@ -2591,7 +2680,7 @@ function WorkspaceShell({
                       selectedCount={snapshot.selectedIds.length}
                       elementLabels={elementLabels}
                       revertedEpisodes={revertedEpisodes}
-                      onRevertEpisode={(ep) => void revertEpisode(ep)}
+                      onRevertEpisode={handleRequestRevertEpisode}
                     />
                   )}
 
@@ -2604,7 +2693,7 @@ function WorkspaceShell({
                       }
                       onClearElementFilter={() => setAuditElementFilter(null)}
                       onFocusElements={(ids) => focusElements(ids)}
-                      onRevertEpisode={(ep) => void revertEpisode(ep)}
+                      onRevertEpisode={handleRequestRevertEpisode}
                     />
                   )}
                 </div>

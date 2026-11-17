@@ -8,7 +8,7 @@
  * - empty-shape: 未填写文本的空白图形节点。
  */
 
-import type { CanvasDocument, CanvasElement } from '../../shared/element'
+import type { CanvasDocument, CanvasElement, ConnectorElement } from '../../shared/element'
 import { type BoundingBox, boundingBoxesOverlap, computeBoundingBox } from '../../shared/geometry'
 
 function boxIntersectionArea(a: BoundingBox, b: BoundingBox): number {
@@ -45,10 +45,15 @@ function displayName(element: CanvasElement): string {
 
 export function analyzeCanvasHealth(document: CanvasDocument): CanvasHealthReport {
   const allElements = Object.values(document.elements)
+  // 仅检测顶层自由节点,避免海报/时间线等 scene 内部卡片与背景图触发误报
   const nodes = allElements.filter(
-    (element) => element.type !== 'connector' && element.type !== 'scene',
+    (element) =>
+      element.type !== 'connector' && element.type !== 'scene' && element.sceneId === undefined,
   )
-  const connectors = allElements.filter((element) => element.type === 'connector')
+  const connectors = allElements.filter(
+    (element): element is ConnectorElement =>
+      element.type === 'connector' && element.sceneId === undefined,
+  )
   const issues: CanvasHealthIssue[] = []
 
   // 1. 孤立图形节点检测(图形数 >= 3 且存在连线或足够多节点时)

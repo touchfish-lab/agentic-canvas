@@ -27,11 +27,47 @@ interface OpenAIAccumulator {
   arguments: string
 }
 
+/** 判定模型是否已知不支持 OpenAI `reasoning_effort` 参数 */
+export function supportsOpenAIReasoningEffort(model: string): boolean {
+  const normalized = model.trim().toLowerCase()
+  if (normalized === '') return false
+  if (
+    normalized.startsWith('gpt-4o') ||
+    normalized.startsWith('gpt-4-turbo') ||
+    normalized.startsWith('gpt-3.5') ||
+    normalized === 'gpt-4' ||
+    normalized === 'deepseek-chat' ||
+    normalized.startsWith('qwen-plus') ||
+    normalized.startsWith('qwen-max') ||
+    normalized.startsWith('qwen-turbo')
+  ) {
+    return false
+  }
+  return true
+}
+
+function isDeepSeekReasoner(model: string): boolean {
+  const normalized = model.trim().toLowerCase()
+  return normalized.includes('reasoner') || normalized.includes('deepseek-r1')
+}
+
+function isUnsupportedReasoningError(status: number, bodyText: string): boolean {
+  return (
+    status === 400 &&
+    /reasoning_effort|unrecognized|unknown parameter|extra_forbidden|invalid_request/i.test(
+      bodyText,
+    )
+  )
+}
+
 function toOpenAIMessages(
   messages: readonly ProviderMessage[],
-  system?: string,
-  imageSupport = true,
+  system: string | undefined,
+  imageSupport: boolean,
+  model: string,
+  reasoningByToolCallId: ReadonlyMap<string, string>,
 ) {
+  const attachReasoning = isDeepSeekReasoner(model)
   const converted = messages.map((message) => {
     if (message.role === 'user') {
       if (message.images === undefined || message.images.length === 0 || !imageSupport) {
@@ -55,9 +91,15 @@ function toOpenAIMessages(
         content: message.content,
       }
     }
+    const cachedReasoning = attachReasoning
+      ? message.toolCalls
+          ?.map((call) => reasoningByToolCallId.get(call.callId))
+          .find((value) => value !== undefined && value !== '')
+      : undefined
     return {
       role: 'assistant',
       content: message.content === '' ? null : message.content,
+      ...(cachedReasoning === undefined ? {} : { reasoning_content: cachedReasoning }),
       ...(message.toolCalls === undefined
         ? {}
         : {
@@ -95,6 +137,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   private readonly fetchImpl: ProviderTransport
   private readonly maxTokens?: number
   private readonly imageSupport: boolean
+  private readonly reasoningByToolCallId = new Map<string, string>()
 
   constructor(options: OpenAICompatibleOptions = {}) {
     this.baseURL = (options.baseURL ?? 'https://api.openai.com/v1').replace(/\/$/, '')
@@ -104,8 +147,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     this.imageSupport = options.imageSupport ?? true
   }
 
-  async *stream(request: ProviderStreamRequest): AsyncIterable<ProviderStreamEvent> {
-    const response = await this.fetchImpl(`${this.baseURL}/chat/completions`, {
+  private async sendCompletionRequest(
+    request: ProviderStreamRequest,
+    includeReasoningEffort: boolean,
+  ): Promise<Response> {
+    return this.fetchImpl(`${this.baseURL}/chat/completions`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -115,28 +161,54 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       body: JSON.stringify({
         model: request.model,
         stream: true,
-        messages: toOpenAIMessages(request.messages, request.system, this.imageSupport),
+        messages: toOpenAIMessages(
+          request.messages,
+          request.system,
+          this.imageSupport,
+          request.model,
+          this.reasoningByToolCallId,
+        ),
         ...(request.tools.length === 0 ? {} : { tools: toOpenAITools(request.tools) }),
         ...(this.maxTokens === undefined ? {} : { max_tokens: this.maxTokens }),
-        ...(request.thinkingEffort !== undefined && request.thinkingEffort !== 'off'
-          ? { reasoning_effort: request.thinkingEffort }
-          : {}),
+        ...(includeReasoningEffort ? { reasoning_effort: request.thinkingEffort } : {}),
       }),
       signal: request.signal,
     })
+  }
 
+  async *stream(request: ProviderStreamRequest): AsyncIterable<ProviderStreamEvent> {
+    const canSendReasoning =
+      request.thinkingEffort !== undefined &&
+      request.thinkingEffort !== 'off' &&
+      supportsOpenAIReasoningEffort(request.model)
+
+    let response = await this.sendCompletionRequest(request, canSendReasoning)
     if (!response.ok) {
-      const body = await response.text().catch(() => '')
-      throw new ProviderRequestError(
-        `OpenAI-compatible 请求失败: HTTP ${response.status}`,
-        response.status,
-        body,
-      )
+      const errorBody = await response.text().catch(() => '')
+      // 对明确拒绝 reasoning_effort 的兼容网关自动去掉该参数重试一次
+      if (canSendReasoning && isUnsupportedReasoningError(response.status, errorBody)) {
+        response = await this.sendCompletionRequest(request, false)
+        if (!response.ok) {
+          const retryBody = await response.text().catch(() => '')
+          throw new ProviderRequestError(
+            `OpenAI-compatible 请求失败: HTTP ${response.status}`,
+            response.status,
+            retryBody,
+          )
+        }
+      } else {
+        throw new ProviderRequestError(
+          `OpenAI-compatible 请求失败: HTTP ${response.status}`,
+          response.status,
+          errorBody,
+        )
+      }
     }
 
     const calls = new Map<number, OpenAIAccumulator>()
     let sawDone = false
     let sawFinishReason = false
+    let accumulatedReasoning = ''
     for await (const data of readSseData(response)) {
       if (data === '[DONE]') {
         sawDone = true
@@ -172,6 +244,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             ? delta.reasoning
             : undefined
       if (reasoningText !== undefined && reasoningText !== '') {
+        accumulatedReasoning += reasoningText
         yield { kind: 'thinking-delta', text: reasoningText }
       }
       if (delta?.content !== undefined && delta.content !== '') {
@@ -196,10 +269,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
 
     for (const [index, call] of [...calls.entries()].sort(([a], [b]) => a - b)) {
       if (call.name === undefined) continue
+      const callId = call.id ?? `openai-call-${index}`
+      if (accumulatedReasoning !== '') {
+        this.reasoningByToolCallId.set(callId, accumulatedReasoning)
+      }
       yield {
         kind: 'tool-call',
         call: {
-          callId: call.id ?? `openai-call-${index}`,
+          callId,
           toolName: call.name,
           input: parseToolArguments(call.arguments, 'OpenAI-compatible'),
         },
