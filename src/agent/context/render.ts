@@ -64,6 +64,8 @@ create_scene 创建后会留下一个 type=scene 的持久化句柄;用户要求
 - search_elements:画布较大或用户问“哪些元素/在哪/找出所有…”时先检索,支持 keyword/semantic/hybrid 模式,不要凭记忆猜 ID。
 - summarize_canvas_history:用户问“谁改了什么”、协作者变更、版本总结或汇报文案时调用(history.actorRole 区分 local-user 与 remote-user)。
 - arrange_elements:用户要求排整齐/对齐/排成一行/网格时,用 elementIds 整理位置;不要手写新坐标。
+- connect_elements:连接画布已有可见元素时使用 fromId/toId。
+- inspect_canvas:需要主动体检画布孤立/重叠/重复/流向问题时调用(只读)。
 - create_elements:只用于非模板的自由绘制或少量补充。`
 
 export function renderCanvasContext(context: CanvasContext): string {

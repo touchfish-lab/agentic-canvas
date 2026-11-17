@@ -114,7 +114,20 @@ export function saveCollabModePreference(mode: CollabMode): void {
   }
 }
 
-function defaultWsUrl(): string {
+/**
+ * 按优先级解析协同 WebSocket 连接地址:
+ * 显式参数 `wsUrl` -> 环境变量 `VITE_COLLAB_WS_URL` -> 同源 `/ws/collab` 自动推导
+ */
+export function resolveCollabWsUrl(
+  explicitWsUrl?: string,
+  envWsUrl: string | undefined = import.meta.env.VITE_COLLAB_WS_URL,
+): string {
+  if (explicitWsUrl !== undefined && explicitWsUrl.trim() !== '') {
+    return explicitWsUrl.trim()
+  }
+  if (typeof envWsUrl === 'string' && envWsUrl.trim() !== '') {
+    return envWsUrl.trim()
+  }
   if (typeof window === 'undefined' || !window.location?.host) {
     return 'ws://localhost:5173/ws/collab'
   }
@@ -150,7 +163,7 @@ export class CanvasCollabClient {
     this.state = this.mode === 'collab' ? 'connecting' : 'standalone'
     this.selfPeer = options.peer ?? loadOrCreateSessionPeer()
     this.clock = options.clock ?? localUserHlcClock
-    this.wsUrl = options.wsUrl ?? defaultWsUrl()
+    this.wsUrl = resolveCollabWsUrl(options.wsUrl)
     this.wsFactory =
       options.webSocketFactory ?? ((url: string) => new WebSocket(url) as unknown as WebSocketLike)
     this.reconnectDelayMs = options.reconnectDelayMs ?? 2500

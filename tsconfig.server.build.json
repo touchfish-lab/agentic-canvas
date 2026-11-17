@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.server.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "build/server",
+    "rootDir": "src"
+  },
+  "exclude": ["src/shared/__tests__", "src/server/__tests__"]
+}

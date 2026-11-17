@@ -49,8 +49,8 @@ npm run format:check
 | 线 | 验收内容 | 状态 |
 |---|---|---|
 | A | 画布/store/渲染/用户创建/持久化 | **通过**(2026-11-06 在 main `cf0b705` 复核,见第 4.1 节) |
-| B | Runtime/Mock/面板/执行记录/引用定位 | **自动化复核通过**(2026-11-18 在 `d5daadd` 基线复核,见第 4.2 节;待 C 确认) |
-| C | Registry/create_elements/校验/tempId | 待 C 确认 |
+| B | Runtime/Mock/面板/执行记录/引用定位 | **自动化复核通过**(2026-11-18 在 `d5daadd` 基线复核,见第 4.3 节) |
+| C | Registry/create_elements/校验/tempId | **通过**(2026-11-18 在 main `d5daadd` 复核,见第 4.2 节) |
 
 > 说明：B 已在集成分支完成自动化与手工复核；A/C 的最终勾选在 PR #31 review 中完成，避免代签。
 
@@ -69,7 +69,17 @@ npm run format:check
 
 结论：画布创建、渲染、持久化与刷新恢复均通过；A 线验收完成。
 
-### 4.2 B 线复核记录(2026-11-18)
+### 4.2 C 线复核记录(2026-11-18)
+
+环境：`main` @ `d5daadd`（`szzhangkkk` × C 线复核，关联 Issue #88）。
+
+- **注册表与唯一执行入口**：核查 `src/tools/registry.ts`、`src/tools/builtin/index.ts`，`createBuiltinToolRegistry` 仅暴露统一执行与试算入口，`execute` / `dryRun` 内置 `ajv` 结构校验（`invalid_params` + JSON Pointer）及重名拒绝、`unknown_tool` 处理。
+- **`create_elements` 与 `tempId` 映射**：核查 `src/tools/builtin/create-elements.ts`，批量元素统一校验文本非空、有限坐标、正值尺寸、同批 `tmp-` 引用与禁指向连线；执行阶段由执行层分配真实 ID 并生成单条 `origin: 'agent'` 归因事务，`dryRun` 共享校验且不修改画布。
+- **端到端与单测验证**：运行 `src/app/__tests__/m1-e2e.test.tsx`（Mock 脚本驱动 tool-call → `ToolRegistry.execute` → 真实 `CanvasStore` → `transaction_applied` 订阅事件 → 面板执行记录「已创建 6 个元素」断言）以及 `src/tools/__tests__/registry.test.ts`、`create-elements.test.ts`、`create-elements-canvas-store.test.ts`、`validate.test.ts`、`temp-id.test.ts` 全部通过。
+
+结论：ToolRegistry、校验链路、`create_elements` 与端到端工具执行全部通过；C 线验收完成。
+
+### 4.3 B 线复核记录(2026-11-18)
 
 环境：基线 `main` @ `d5daadd`（含 PR #84 分支 `feat/b-semantic-search-and-collab-summary` 复核），运行完整 CI 门禁与自动化测试套件：
 
@@ -102,9 +112,10 @@ openspec/changes/m2-agent-harness/
 
 ## 7. 结论
 
-M1 的**技术验收条件已具备**。截至 2026-11-06：
+M1 的**技术验收条件已具备**。截至 2026-11-18：
 
 - M1 代码已由 PR #31(+ #34 回归修复)合入 `main`(`cf0b705`)；
-- A 线验收已完成(见 4.1)；
-- 7.2 已勾选(PR #40)；
-- 剩余：7.1 由 C 勾选、7.3 三线对照。两者完成后即可归档 `m1-vertical-slice`。
+- A 线验收已完成(见 4.1)，7.2 已勾选(PR #40)；
+- C 线验收已完成(见 4.2)，7.1 已勾选(Issue #88)；
+- B 线自动化复核记录已补齐(见 4.3)；
+- 剩余：7.3 三线对照验收签字后即可归档 `m1-vertical-slice`。

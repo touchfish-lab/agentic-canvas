@@ -22,6 +22,8 @@ import { researchWebHandler, researchWebTool } from './research-web'
 import { analyzeReferenceHandler, analyzeReferenceTool } from './analyze-reference'
 import { generateImageHandler, generateImageTool } from './generate-image'
 import { environmentImageHandler, environmentImageTool } from './environment-image'
+import { connectElementsHandler, connectElementsTool } from './connect-elements'
+import { inspectCanvasHandler, inspectCanvasTool } from './inspect-canvas'
 import {
   createSummarizeCanvasHistoryHandler,
   summarizeCanvasHistoryTool,
@@ -43,6 +45,7 @@ export function registerBuiltinTools(
   registry.register(createElementsTool, createElementsHandler)
   registry.register(createSceneTool, createSceneHandler)
   registry.register(updateElementsTool, updateElementsHandler)
+  registry.register(connectElementsTool, connectElementsHandler)
   registry.register(webSearchTool, webSearchHandler)
   registry.register(reflowSceneTool, reflowSceneHandler)
   registry.register(
@@ -61,6 +64,7 @@ export function registerBuiltinTools(
     }),
   )
   registry.register(arrangeElementsTool, arrangeElementsHandler)
+  registry.register(inspectCanvasTool, inspectCanvasHandler)
   registry.register(researchBriefTool, researchBriefHandler)
   registry.register(researchWebTool, researchWebHandler)
   registry.register(analyzeReferenceTool, analyzeReferenceHandler)
