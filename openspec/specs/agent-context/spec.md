@@ -65,3 +65,10 @@ connector 进入上下文时必须（MUST）携带 `from`/`to` 端点；画布�
 #### Scenario: 只有一条连线的画布
 - **WHEN** 画布上两个节点由一条 connector 相连
 - **THEN** 上下文里该 connector 含 from/to，summary.bounds 只按节点计算，nearby 按线段中点排序
+
+### Requirement: 长会话压缩摘要置顶保留元素 ID
+当 `planCompaction` 对超预算历史执行确定性摘要生成与尾部截断时，如果待压缩消息正文或工具调用参数中出现过 `el-*` 格式的画布元素 ID，摘要必须在（MUST）首行置顶保留去重后的历史元素 ID 清单（上限 24 个），确保即使因长度超限截断后续对话详情，关键画布元素标识依然留存于上下文中。
+
+#### Scenario: 严格预算截断后元素 ID 仍留存摘要顶部
+- **WHEN** 旧消息中包含多个 `el-*` 画布元素 ID 且后续附带大量长文本导致 `truncateSummary` 触发多次截断
+- **THEN** 生成的 `plan.summary` 首行以 `历史涉及元素:` 开头并保留前序出现的核心元素 ID，不因尾部裁剪而全部丢失
