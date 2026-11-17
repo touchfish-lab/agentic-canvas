@@ -5,6 +5,8 @@ import { estimateTokens, type TokenBudget } from './tokens'
 
 const DEFAULT_KEEP_RECENT_MESSAGES = 6
 const TOOL_RESULT_TRUNCATE_AT = 800
+const MAX_SUMMARY_ELEMENT_IDS = 24
+const ELEMENT_ID_CAPTURE = /(?:^|[^A-Za-z0-9_-])(el-[A-Za-z0-9_-]+)/g
 
 /** DSH 风格:把摘要请求作为最后一条 user message,复用前面的对话 prefix。 */
 export const COMPACTION_INSTRUCTION = `You are a compaction engine for this Agentic Canvas conversation. Condense the conversation ABOVE into a structured checkpoint that lets another model resume with no loss of essential context.
@@ -77,8 +79,34 @@ function truncateSummary(summary: string, maxTokens: number): string {
   return next
 }
 
+function extractElementIds(messages: readonly AgentHistoryMessage[]): string[] {
+  const seen = new Set<string>()
+  for (const message of messages) {
+    const chunks = [message.content]
+    if (message.role === 'assistant' && message.toolCalls !== undefined) {
+      chunks.push(JSON.stringify(message.toolCalls))
+    }
+    for (const chunk of chunks) {
+      ELEMENT_ID_CAPTURE.lastIndex = 0
+      for (const match of chunk.matchAll(ELEMENT_ID_CAPTURE)) {
+        const id = match[1]
+        if (id === undefined || id === '') continue
+        seen.add(id)
+        if (seen.size >= MAX_SUMMARY_ELEMENT_IDS) {
+          return [...seen]
+        }
+      }
+    }
+  }
+  return [...seen]
+}
+
 function summarizeMessages(messages: readonly AgentHistoryMessage[], maxTokens: number): string {
   const lines: string[] = []
+  const elementIds = extractElementIds(messages)
+  if (elementIds.length > 0) {
+    lines.push(`历史涉及元素: ${elementIds.join(', ')}`)
+  }
   for (const message of messages) {
     if (message.role === 'user') {
       lines.push(`用户: ${message.content.slice(0, 300)}`)

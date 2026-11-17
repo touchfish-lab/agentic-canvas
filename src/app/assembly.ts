@@ -16,105 +16,24 @@ import { createId } from '../shared/id'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
 import type { SearchMode } from '../agent/search'
 import type { AgentPanelDeps } from '../agent/panel'
-import { createMockRuntimeProvider } from '../agent/runtime'
+import { createMockRuntimeProvider, createSmartMockPlanner } from '../agent/runtime'
 import { createBuiltinToolRegistry } from '../tools/builtin'
 import { ToolExecutionAbort, type ToolStorePort } from '../tools/registry'
 import { createTempIdScope, type TempIdMapper } from '../tools/temp-id'
 import type { CanvasStore } from '../shared/store'
-import type {
-  AgentRuntimeProvider,
-  MockScript,
-  RuntimeConfig,
-  ScriptedRuntime,
-} from '../shared/agent-runtime'
+import type { AgentRuntimeProvider, RuntimeConfig } from '../shared/agent-runtime'
 
-/** Agent 在事务归因中的固定 actorId(M1 只有内置 Mock 一个 Agent 身份)。 */
+/** Agent 在事务归因中的固定 actorId。 */
 const AGENT_ACTOR_ID = 'agent-main'
 
 /** episode 级 tempId 作用域上限:防止长时间会话无限增长(面板同一时刻只跑一轮)。 */
 const MAX_TEMP_ID_SCOPES = 100
 
 /**
- * 演示脚本:Mock 模式下 dev 面板的脚本化回复(离线、可重复)。
- * 一次 create_elements 批量创建文本、图形和连线,直接打穿
- * 「tool-call → registry.execute → CanvasStore → 画布渲染 → 面板记录」整条链路。
- */
-const DEMO_SCRIPT: MockScript = [
-  {
-    kind: 'say',
-    text: '你好,我是 Mock Agent。这次会通过真实工具链路创建一条三步流程,请看画布与「工具执行」记录。',
-  },
-  {
-    kind: 'call',
-    call: {
-      callId: 'demo-call-1',
-      toolName: 'create_elements',
-      input: {
-        elements: [
-          {
-            kind: 'text',
-            tempId: 'tmp-title',
-            position: { x: 400, y: 70 },
-            size: { width: 400, height: 40 },
-            text: 'Mock 示例流程',
-            style: { color: '#1d232b', fontSize: 18, textAlign: 'center' },
-          },
-          {
-            kind: 'shape',
-            shapeKind: 'rectangle',
-            tempId: 'tmp-step-1',
-            position: { x: 160, y: 200 },
-            size: { width: 200, height: 84 },
-            text: '用户指令',
-            style: { fill: '#e8f2ef', stroke: '#b7cfc7', color: '#24312e' },
-          },
-          {
-            kind: 'shape',
-            shapeKind: 'rectangle',
-            tempId: 'tmp-step-2',
-            position: { x: 500, y: 200 },
-            size: { width: 200, height: 84 },
-            text: 'Agent 推理',
-            style: { fill: '#e8f2ef', stroke: '#b7cfc7', color: '#24312e' },
-          },
-          {
-            kind: 'shape',
-            shapeKind: 'rectangle',
-            tempId: 'tmp-step-3',
-            position: { x: 840, y: 200 },
-            size: { width: 200, height: 84 },
-            text: '画布更新',
-            style: { fill: '#e8f2ef', stroke: '#b7cfc7', color: '#24312e' },
-          },
-          {
-            kind: 'connector',
-            tempId: 'tmp-link-1',
-            fromTempId: 'tmp-step-1',
-            toTempId: 'tmp-step-2',
-            style: { stroke: '#9aa6a3' },
-          },
-          {
-            kind: 'connector',
-            tempId: 'tmp-link-2',
-            fromTempId: 'tmp-step-2',
-            toTempId: 'tmp-step-3',
-            style: { stroke: '#9aa6a3' },
-          },
-        ],
-      },
-    },
-  },
-  {
-    kind: 'say',
-    text: '已通过 C 的 registry 创建 6 个元素;执行记录里的元素 chip 可点击定位到画布。',
-  },
-]
-
-/**
- * 组装 M1 Mock 模式的面板依赖。
+ * 组装应用运行期所需的对话面板依赖。
  *
- * @param store 画布 store(必须与 App 的 CanvasView 使用同一实例)。
- *              引用定位与工具写入都落在这个 store 上,否则画布看不到任何变化。
+ * @param store 画布 store(必须与 App 的 CanvasView 使用同一实例),
+ *              引用定位与工具写入均作用在该 store 上。
  */
 export interface AppAssemblyOptions {
   /** 默认 Mock;真实 provider 由外层注入,避免把 key 或 provider 细节带进面板。 */
@@ -145,14 +64,15 @@ export function createAppAssembly(
     getLocalActorIds: options.getLocalActorIds,
     getPeerNames: options.getPeerNames,
   })
-  const runtimeProvider = options.runtimeProvider ?? createMockRuntimeProvider()
+  const runtimeProvider =
+    options.runtimeProvider ??
+    createMockRuntimeProvider({
+      planTurn: createSmartMockPlanner({ getSnapshot: () => store.getSnapshot() }),
+    })
   const runtime = runtimeProvider.createRuntime({
     config: options.runtimeConfig ?? {},
     registry,
   })
-  if (runtimeProvider.id === 'mock') {
-    ;(runtime as ScriptedRuntime).load(DEMO_SCRIPT)
-  }
 
   /**
    * A 的 CanvasStore → C 的 ToolStorePort。

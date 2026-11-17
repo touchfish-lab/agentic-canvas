@@ -17,6 +17,7 @@
  */
 
 import type {
+  AgentError,
   AgentEvent,
   AgentRuntimeProvider,
   ConversationInput,
@@ -24,7 +25,27 @@ import type {
   RuntimeDeps,
   ScriptedRuntime,
 } from '../../shared/agent-runtime'
-import type { ToolDefinition, ToolExecutionResult } from '../../shared/tool-protocol'
+import type { ToolCall, ToolDefinition, ToolExecutionResult } from '../../shared/tool-protocol'
+
+/** 动态规划器每轮可产出的非工具步骤（文本输出或错误事件） */
+export type MockDynamicStep =
+  | { readonly kind: 'say'; readonly text: string }
+  | { readonly kind: 'fail'; readonly error: AgentError }
+
+/** 传递给动态规划器的单轮上下文：输入、全局 episode 与阻塞等待真实回传的 callTool */
+export interface MockTurnPlanContext {
+  readonly input: ConversationInput
+  readonly episode: string
+  readonly callTool: (call: ToolCall) => Promise<ToolExecutionResult>
+}
+
+export type MockTurnPlanner = (
+  ctx: MockTurnPlanContext,
+) => AsyncGenerator<MockDynamicStep, void, void>
+
+export interface MockRuntimeProviderOptions {
+  readonly planTurn?: MockTurnPlanner
+}
 
 /** say 步骤的 text-delta 分片粒度(字符数,按 code point 计数):只影响流式观感,不影响拼接结果 */
 const TEXT_DELTA_CHUNK_SIZE = 8
@@ -74,17 +95,21 @@ interface ConversationSession {
 
 class MockRuntimeImpl implements ScriptedRuntime {
   private readonly deps: RuntimeDeps
+  private readonly planTurn?: MockTurnPlanner
   private script: MockScript = []
+  private hasExplicitScript = false
   /** 活跃会话集合:resume 在其中按 callId 配对,流结束(含提前中断)即注销 */
   private readonly sessions = new Set<ConversationSession>()
 
-  constructor(deps: RuntimeDeps) {
+  constructor(deps: RuntimeDeps, options: MockRuntimeProviderOptions = {}) {
     this.deps = deps
+    this.planTurn = options.planTurn
   }
 
   /** 装载脚本(拷贝快照:再次 load 不影响已开始的回放)。 */
   load(script: MockScript): void {
     this.script = [...script]
+    this.hasExplicitScript = true
   }
 
   tools(): readonly ToolDefinition[] {
@@ -130,7 +155,6 @@ class MockRuntimeImpl implements ScriptedRuntime {
   }
 
   async *converse(input: ConversationInput): AsyncIterable<AgentEvent> {
-    void input // Mock 不消费消息内容:回复完全由脚本决定,签名保留以对齐真实 Runtime
     const session: ConversationSession = {
       script: this.script,
       pending: null,
@@ -142,26 +166,10 @@ class MockRuntimeImpl implements ScriptedRuntime {
       const episode = createEpisodeId()
       yield { kind: 'episode-started', episode }
 
-      for (const step of session.script) {
-        if (step.kind === 'say') {
-          // 按 code point 分片:不能按 UTF-16 code unit 切,否则 emoji 等增补平面字符
-          // 的 surrogate pair 会被拆进相邻两个分片(I3)
-          const codePoints = Array.from(step.text)
-          for (let start = 0; start < codePoints.length; start += TEXT_DELTA_CHUNK_SIZE) {
-            yield {
-              kind: 'text-delta',
-              text: codePoints.slice(start, start + TEXT_DELTA_CHUNK_SIZE).join(''),
-            }
-          }
-          yield { kind: 'text-done' }
-        } else if (step.kind === 'call') {
-          // callId 在事件产出前登记:调用方收到 tool-call 即可 resume(拉取驱动时序)
-          session.awaitingCallIds.add(step.call.callId)
-          yield { kind: 'tool-call', call: step.call, episode }
-          await this.waitForResume(session, step.call.callId)
-        } else {
-          yield { kind: 'error', error: step.error }
-        }
+      if (!this.hasExplicitScript && this.planTurn !== undefined) {
+        yield* this.converseDynamic(session, episode, input, this.planTurn)
+      } else {
+        yield* this.converseStatic(session, episode)
       }
       yield { kind: 'turn-done' }
     } finally {
@@ -170,23 +178,151 @@ class MockRuntimeImpl implements ScriptedRuntime {
     }
   }
 
-  /** 等待调用方 resume:先查本流缓冲(回传先于等待点到达),否则挂起直到配对的 resume。 */
-  private async waitForResume(session: ConversationSession, callId: string): Promise<void> {
-    if (session.resumeBuffer.has(callId)) {
-      session.resumeBuffer.delete(callId)
-      return
+  private async *streamSay(text: string): AsyncIterable<AgentEvent> {
+    // 按 code point 分片:不能按 UTF-16 code unit 切,否则 emoji 等增补平面字符
+    // 的 surrogate pair 会被拆进相邻两个分片(I3)
+    const codePoints = Array.from(text)
+    for (let start = 0; start < codePoints.length; start += TEXT_DELTA_CHUNK_SIZE) {
+      yield {
+        kind: 'text-delta',
+        text: codePoints.slice(start, start + TEXT_DELTA_CHUNK_SIZE).join(''),
+      }
     }
-    // 结果内容不影响 Mock 回放(真实 provider 才把结果交给模型自纠),此处只消费「已回传」事实
-    await new Promise<ToolExecutionResult>((resolve) => {
+    yield { kind: 'text-done' }
+  }
+
+  private async *converseStatic(
+    session: ConversationSession,
+    episode: string,
+  ): AsyncIterable<AgentEvent> {
+    for (const step of session.script) {
+      if (step.kind === 'say') {
+        yield* this.streamSay(step.text)
+      } else if (step.kind === 'call') {
+        // callId 在事件产出前登记:调用方收到 tool-call 即可 resume(拉取驱动时序)
+        session.awaitingCallIds.add(step.call.callId)
+        yield { kind: 'tool-call', call: step.call, episode }
+        await this.waitForResume(session, step.call.callId)
+      } else {
+        yield { kind: 'error', error: step.error }
+      }
+    }
+  }
+
+  private async *converseDynamic(
+    session: ConversationSession,
+    episode: string,
+    input: ConversationInput,
+    planTurn: MockTurnPlanner,
+  ): AsyncIterable<AgentEvent> {
+    interface PendingToolRequest {
+      readonly call: ToolCall
+      readonly resolve: (result: ToolExecutionResult) => void
+      readonly reject: (reason: Error) => void
+    }
+    let nextToolRequest: ((req: PendingToolRequest) => void) | null = null
+    const queuedToolRequests: PendingToolRequest[] = []
+    let closed = false
+
+    const nextToolSignal = (): Promise<PendingToolRequest> => {
+      const queued = queuedToolRequests.shift()
+      if (queued !== undefined) return Promise.resolve(queued)
+      return new Promise<PendingToolRequest>((resolve) => {
+        nextToolRequest = resolve
+      })
+    }
+
+    const callTool = (call: ToolCall): Promise<ToolExecutionResult> => {
+      if (closed) {
+        return Promise.reject(new Error('对话流已结束'))
+      }
+      // 必须在发出 tool-call 事件前登记 awaitingCallIds（拉取驱动兼容）
+      session.awaitingCallIds.add(call.callId)
+      return new Promise<ToolExecutionResult>((resolve, reject) => {
+        const req: PendingToolRequest = { call, resolve, reject }
+        if (nextToolRequest !== null) {
+          const notify = nextToolRequest
+          nextToolRequest = null
+          notify(req)
+        } else {
+          queuedToolRequests.push(req)
+        }
+      })
+    }
+
+    const iterator = planTurn({ input, episode, callTool })
+    let pendingStep: Promise<IteratorResult<MockDynamicStep, void>> | null = null
+    let pendingToolPromise: Promise<PendingToolRequest> = nextToolSignal()
+    let activeToolReject: ((reason: Error) => void) | null = null
+
+    try {
+      while (true) {
+        if (pendingStep === null) {
+          pendingStep = iterator.next()
+        }
+        const winner = await Promise.race([
+          pendingStep.then((result) => ({ kind: 'step' as const, result })),
+          pendingToolPromise.then((req) => ({ kind: 'tool' as const, req })),
+        ])
+
+        if (winner.kind === 'tool') {
+          const { req } = winner
+          // 先挂载下一次工具请求监听再放行当前工具结果，防止连续两次 callTool 时遗漏信号
+          pendingToolPromise = nextToolSignal()
+          activeToolReject = req.reject
+          yield { kind: 'tool-call', call: req.call, episode }
+          const result = await this.waitForResume(session, req.call.callId)
+          activeToolReject = null
+          req.resolve(result)
+          continue
+        }
+
+        pendingStep = null
+        if (winner.result.done) {
+          break
+        }
+        const step = winner.result.value
+        if (step.kind === 'say') {
+          yield* this.streamSay(step.text)
+        } else {
+          yield { kind: 'error', error: step.error }
+        }
+      }
+    } finally {
+      closed = true
+      if (activeToolReject !== null) {
+        activeToolReject(new Error('对话流已提前终止'))
+        activeToolReject = null
+      }
+      while (queuedToolRequests.length > 0) {
+        queuedToolRequests.shift()?.reject(new Error('对话流已提前终止'))
+      }
+      void iterator.return?.(undefined).catch(() => undefined)
+    }
+  }
+
+  /** 等待调用方 resume:先查本流缓冲(回传先于等待点到达),否则挂起直到配对的 resume。 */
+  private async waitForResume(
+    session: ConversationSession,
+    callId: string,
+  ): Promise<ToolExecutionResult> {
+    const buffered = session.resumeBuffer.get(callId)
+    if (buffered !== undefined) {
+      session.resumeBuffer.delete(callId)
+      return buffered
+    }
+    return new Promise<ToolExecutionResult>((resolve) => {
       session.pending = { callId, resolve }
     })
   }
 }
 
 /** Mock provider:id 'mock',组装层注入后面板对实现无感知(规格:可替换实现)。 */
-export function createMockRuntimeProvider(): AgentRuntimeProvider {
+export function createMockRuntimeProvider(
+  options: MockRuntimeProviderOptions = {},
+): AgentRuntimeProvider {
   return {
     id: 'mock',
-    createRuntime: (deps) => new MockRuntimeImpl(deps),
+    createRuntime: (deps) => new MockRuntimeImpl(deps, options),
   }
 }

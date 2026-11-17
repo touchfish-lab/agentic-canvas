@@ -139,4 +139,48 @@ describe('planCompaction', () => {
     expect(plan.oldMessages.length + plan.messages.length).toBe(messages.length)
     expect(plan.messages.at(-1)).toEqual({ role: 'user', content: '当前 turn' })
   })
+
+  it('长历史压缩截断时置顶保留出现过的画布元素 ID', () => {
+    const messages: AgentHistoryMessage[] = [
+      {
+        role: 'user',
+        content: '请帮我检查 `el-step-1` 和 `el-step-2` 的连接关系',
+      },
+      {
+        role: 'assistant',
+        content: '正在修改元素',
+        toolCalls: [
+          {
+            callId: 'call-id-keep',
+            toolName: 'update_elements',
+            input: { updates: [{ id: 'el-step-3', text: '最终阶段' }] },
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call-id-keep',
+        content: `已更新元素 el-step-3。${'冗余详细描述'.repeat(120)}`,
+      },
+      {
+        role: 'user',
+        content: '最新轮次：确认结果',
+      },
+    ]
+
+    const plan = planCompaction(messages, {
+      budget: resolveTokenBudget('test', { contextWindow: 180, outputTokens: 40 }),
+      system: 'system',
+      toolsTokens: 0,
+      preserveFrom: messages.length - 1,
+      force: true,
+      summaryMaxTokens: 80,
+    })
+
+    expect(plan.summary).toBeDefined()
+    expect(plan.summary?.startsWith('历史涉及元素:')).toBe(true)
+    expect(plan.summary).toContain('el-step-1')
+    expect(plan.summary).toContain('el-step-2')
+    expect(plan.summary).toContain('el-step-3')
+  })
 })
