@@ -20,6 +20,9 @@ type SceneTemplateChoice = 'product-mindmap' | 'editorial-poster' | 'comparison-
 
 const MAX_SAFE_ROW_WIDTH = 960
 
+const RULE_ENGINE_SUGGESTION_RE =
+  /(?:建议调用|请调用|请结合业务前后关系调用)\s*(?:arrange_elements|connect_elements|update_elements)/
+
 function formatElementRef(element: CanvasElement): string {
   const rawLabel =
     'text' in element && typeof element.text === 'string' && element.text.trim() !== ''
@@ -216,19 +219,24 @@ function summarizeHistoryFocus(
   return 'all'
 }
 
-function computeMissingConnections(snapshot: CanvasStoreSnapshot): {
+function computeMissingConnections(
+  snapshot: CanvasStoreSnapshot,
+  preferSelection = true,
+): {
   readonly candidates: readonly CanvasElement[]
   readonly pairs: Array<{ readonly fromId: string; readonly toId: string }>
 } {
   const elements = snapshot.document.elements
-  const selectedTargets = snapshot.selectedIds
-    .map((id) => elements[id])
-    .filter(
-      (element): element is CanvasElement =>
-        element !== undefined &&
-        (element.type === 'text' || element.type === 'shape' || element.type === 'image') &&
-        element.sceneId === undefined,
-    )
+  const selectedTargets = preferSelection
+    ? snapshot.selectedIds
+        .map((id) => elements[id])
+        .filter(
+          (element): element is CanvasElement =>
+            element !== undefined &&
+            (element.type === 'text' || element.type === 'shape' || element.type === 'image') &&
+            element.sceneId === undefined,
+        )
+    : []
 
   const pool =
     selectedTargets.length >= 2
@@ -306,15 +314,25 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       return
     }
 
-    // 2. 结构体检与可选一键修复
-    if (/体检|诊断|健康|孤立|重叠|遮挡|重复文案|重复文本|空白图形/.test(message)) {
+    // 2. 结构体检与可选一键修复（兼容单源规则引擎五类建议提示词，不劫持普通连线/排布选区指令）
+    const isRuleSuggestion = RULE_ENGINE_SUGGESTION_RE.test(message)
+    if (
+      isRuleSuggestion ||
+      /体检|诊断|健康|孤立|重叠|遮挡|层级混乱|流向混乱|双向.*环路|重复文案|重复文本|重复节点|空白图形/.test(
+        message,
+      )
+    ) {
       const inspectResult = await ctx.callTool(nextCall('inspect_canvas', {}))
       if (!inspectResult.ok) {
         yield { kind: 'say', text: `画布体检失败：${inspectResult.message}` }
         return
       }
 
-      const wantsAutoFix = /修复|解决|补充连线|补线|拉开间距|重新规划|补充清晰|补齐/.test(message)
+      const wantsAutoFix =
+        isRuleSuggestion ||
+        /修复|解决|补充连线|补线|拉开间距|重新规划|重新梳理|重新计算|补充清晰|补充明确|具体区分名称|清理重复|补齐/.test(
+          message,
+        )
       if (!wantsAutoFix) {
         const refText = listElementCodeRefs(inspectResult.affectedIds)
         yield {
@@ -333,13 +351,24 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       const fixedIds: string[] = []
 
       if (findingKinds.has('isolated-node')) {
-        const { pairs } = computeMissingConnections(deps.getSnapshot())
-        if (pairs.length > 0) {
+        // 全图扫描会按 x 排序给每一对相邻自由图形补线;若直接全用,会把两个本来
+        // 各自连通的集群在交界处桥接起来。这里只保留至少一端是规则引擎判定为
+        // 孤立的图形,确保「孤立节点联通」不会改动既有拓扑。
+        const isolatedIds = new Set(
+          (report?.findings ?? [])
+            .filter((finding) => finding.kind === 'isolated-node')
+            .flatMap((finding) => finding.elementIds),
+        )
+        const { pairs } = computeMissingConnections(deps.getSnapshot(), false)
+        const isolatedPairs = pairs.filter(
+          (pair) => isolatedIds.has(pair.fromId) || isolatedIds.has(pair.toId),
+        )
+        if (isolatedPairs.length > 0) {
           const connectRes = await ctx.callTool(
-            nextCall('connect_elements', { connections: pairs }),
+            nextCall('connect_elements', { connections: isolatedPairs }),
           )
           if (connectRes.ok) {
-            fixNotes.push(`已补充 ${pairs.length} 条流程连线`)
+            fixNotes.push(`已补充 ${isolatedPairs.length} 条流程连线`)
             fixedIds.push(...connectRes.affectedIds)
           }
         }
@@ -379,6 +408,58 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
           if (updateRes.ok) {
             fixNotes.push(`已为 ${emptyShapes.length} 个空白图形补充名称`)
             fixedIds.push(...updateRes.affectedIds)
+          }
+        }
+      }
+
+      if (findingKinds.has('duplicate-content')) {
+        const freeItems = visibleFreeNodes(deps.getSnapshot())
+        const occupiedByType = new Map<string, Set<string>>()
+        const textBuckets = new Map<string, CanvasElement[]>()
+        for (const item of freeItems) {
+          if (item.type !== 'shape' && item.type !== 'text') continue
+          const normalized = item.text.trim()
+          if (normalized === '') continue
+          let occupied = occupiedByType.get(item.type)
+          if (occupied === undefined) {
+            occupied = new Set<string>()
+            occupiedByType.set(item.type, occupied)
+          }
+          occupied.add(normalized)
+          const bucketKey = `${item.type}:${normalized}`
+          const bucket = textBuckets.get(bucketKey)
+          if (bucket === undefined) textBuckets.set(bucketKey, [item])
+          else bucket.push(item)
+        }
+        const renameUpdates: Array<{ readonly elementId: string; readonly text: string }> = []
+        for (const group of textBuckets.values()) {
+          const first = group[0]
+          if (group.length < 2 || first === undefined) continue
+          if (first.type !== 'shape' && first.type !== 'text') continue
+          const baseText = first.text.trim()
+          const occupied = occupiedByType.get(first.type) ?? new Set<string>()
+          let branchIndex = 2
+          for (let idx = 1; idx < group.length; idx += 1) {
+            const target = group[idx]
+            if (target === undefined) continue
+            let nextText = `${baseText}（分支 ${branchIndex}）`
+            while (occupied.has(nextText)) {
+              branchIndex += 1
+              nextText = `${baseText}（分支 ${branchIndex}）`
+            }
+            occupied.add(nextText)
+            branchIndex += 1
+            renameUpdates.push({
+              elementId: target.id,
+              text: nextText,
+            })
+          }
+        }
+        if (renameUpdates.length > 0) {
+          const dupRes = await ctx.callTool(nextCall('update_elements', { updates: renameUpdates }))
+          if (dupRes.ok) {
+            fixNotes.push(`已为 ${renameUpdates.length} 个重复文案节点补充区分名称`)
+            fixedIds.push(...dupRes.affectedIds)
           }
         }
       }

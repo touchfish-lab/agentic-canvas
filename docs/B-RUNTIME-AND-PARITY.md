@@ -33,7 +33,7 @@ flowchart LR
 | 意图类别     | 典型用户指令                               | 调用链路与实时保护策略                                                                                 |
 | ------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
 | 版本归因汇报 | `总结谁改了什么`、`生成版本汇报`           | 调用 `summarize_canvas_history`（按关键词区分 `who-changed-what` / `report-copy` / `version-summary`） |
-| 结构体检修复 | `体检画布`、`体检并修复孤立与重叠`         | 调用 `inspect_canvas`，按检测报告自动接续 `connect_elements` / `arrange_elements` / `update_elements`  |
+| 结构体检修复 | `体检画布`、`建议调用 arrange_elements ... 保持层级流向一致` 等五类规则提示 | 按固定建议句式精准对接 `rule-engine.ts` 五类 `finding.suggestion`（不劫持显式选区连线/排布指令），调用 `inspect_canvas` 并按检测报告原位接续 `connect_elements` / `arrange_elements` / `update_elements`（`connect_elements` 只连孤立自由图形端点、不桥接既有集群；重复文案防撞名顺延编号） |
 | 画布选区问答 | `当前画布有什么`、`解释选中元素`           | 只读读取 `snapshot.selection` 与 `snapshot.document`，列出带反引号的元素 ID 与语义描述                 |
 | 节点串联     | `连接选中节点`、`补充连线`                 | 优先读取选中节点或顶层自由图形，按横纵坐标顺序过滤已存在连线后调用 `connect_elements`                  |
 | 版面排布     | `横向整理`、`网格排列`、`纵向对齐`         | 依据目标个数与总宽度选择 `row` / `column` / `grid`，调用 `arrange_elements` 原子更新位置               |

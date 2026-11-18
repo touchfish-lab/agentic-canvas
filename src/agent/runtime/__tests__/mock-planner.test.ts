@@ -233,6 +233,295 @@ describe('离线智能动态规划 Mock Runtime', () => {
     expect(connectors.length).toBeGreaterThanOrEqual(2)
   })
 
+  it('响应单源规则引擎 hierarchy-disorder 与 duplicate-content 修复提示词并原位重排去重、联通选区外孤立图形', async () => {
+    const { store, harness } = makeHarnessSetup()
+    store.applyTransaction({
+      id: 'tx-rule-hints',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'ep-rule-hints',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [
+        {
+          kind: 'create',
+          element: {
+            id: 'el-dup-1',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 460, y: 120 },
+            size: { width: 160, height: 80 },
+            text: '网关服务',
+            style: {},
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'el-dup-2',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 140, y: 120 },
+            size: { width: 160, height: 80 },
+            text: '网关服务',
+            style: {},
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'el-isolated-3',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 780, y: 120 },
+            size: { width: 160, height: 80 },
+            text: '网关服务（分支 2）',
+            style: {},
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'el-conn-rev',
+            type: 'connector',
+            fromId: 'el-dup-1',
+            toId: 'el-dup-2',
+            position: { x: 0, y: 0 },
+            size: { width: 1, height: 1 },
+            style: { arrowEnd: true },
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'el-conn-loop',
+            type: 'connector',
+            fromId: 'el-dup-2',
+            toId: 'el-dup-1',
+            position: { x: 0, y: 0 },
+            size: { width: 1, height: 1 },
+            style: { arrowEnd: true },
+          },
+        },
+      ],
+    })
+
+    // 模拟顶栏「交由 AI 修复」先行将选区锁定为环路问题子集
+    store.setSelection(['el-dup-1', 'el-dup-2'])
+
+    const ruleTurn = await runTurn(
+      harness,
+      '建议调用 arrange_elements 按 row/column/grid 重新梳理上下游坐标，保持层级流向一致。',
+    )
+    expect(ruleTurn.tools).toContain('inspect_canvas')
+    expect(ruleTurn.tools).toContain('connect_elements')
+    expect(ruleTurn.tools).toContain('arrange_elements')
+    expect(ruleTurn.tools).toContain('update_elements')
+    expect(ruleTurn.text).toContain('已完成体检并执行自动修复')
+
+    // 已存在同名副本「网关服务（分支 2）」时自动顺延为「分支 3」，避免再次撞名
+    const updatedDup2 = store.getDocument().elements['el-dup-2']
+    expect(updatedDup2?.type === 'shape' ? updatedDup2.text : '').toBe('网关服务（分支 3）')
+
+    // 选区外孤立图形 el-isolated-3 同样被联通
+    const edges = Object.values(store.getDocument().elements)
+      .filter((element) => element.type === 'connector')
+      .map(
+        (element) =>
+          `${(element as { fromId: string }).fromId}->${(element as { toId: string }).toId}`,
+      )
+    expect(edges).toContain('el-dup-1->el-isolated-3')
+    expect(edges).toHaveLength(3)
+  })
+
+  it('全图孤立节点修复在子集预选下只连接孤立图形, 不桥接两个已连通集群', async () => {
+    const { store, harness } = makeHarnessSetup()
+    store.applyTransaction({
+      id: 'tx-isolated-full',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'ep-isolated-full',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [
+        {
+          kind: 'create',
+          element: {
+            id: 'cluster-a',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 100, y: 120 },
+            size: { width: 150, height: 80 },
+            text: '集群一 A',
+            style: {},
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'cluster-b',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 320, y: 120 },
+            size: { width: 150, height: 80 },
+            text: '集群一 B',
+            style: {},
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'link-ab',
+            type: 'connector',
+            fromId: 'cluster-a',
+            toId: 'cluster-b',
+            position: { x: 0, y: 0 },
+            size: { width: 1, height: 1 },
+            style: { arrowEnd: true },
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'cluster-c',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 600, y: 120 },
+            size: { width: 150, height: 80 },
+            text: '集群二 C',
+            style: {},
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'cluster-d',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 820, y: 120 },
+            size: { width: 150, height: 80 },
+            text: '集群二 D',
+            style: {},
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'link-cd',
+            type: 'connector',
+            fromId: 'cluster-c',
+            toId: 'cluster-d',
+            position: { x: 0, y: 0 },
+            size: { width: 1, height: 1 },
+            style: { arrowEnd: true },
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'isolated-e',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 1100, y: 120 },
+            size: { width: 150, height: 80 },
+            text: '孤立节点 E',
+            style: {},
+          },
+        },
+      ],
+    })
+
+    // 预设选区锁定在集群一的两个已连通节点，验证 preferSelection = false 仍联通选区外孤立图形
+    store.setSelection(['cluster-a', 'cluster-b'])
+
+    const turn = await runTurn(
+      harness,
+      '请结合业务前后关系调用 connect_elements 为 「孤立节点 E」 补充连线，或确认是否需清理冗余节点。',
+    )
+    expect(turn.tools).toContain('connect_elements')
+
+    const edges = Object.values(store.getDocument().elements)
+      .filter((element) => element.type === 'connector')
+      .map(
+        (element) =>
+          `${(element as { fromId: string }).fromId}->${(element as { toId: string }).toId}`,
+      )
+    // 孤立节点被接入相邻图形
+    expect(edges).toContain('cluster-d->isolated-e')
+    // 两个本来各自连通的集群之间不应被桥接
+    expect(edges).not.toContain('cluster-b->cluster-c')
+    expect(edges).toHaveLength(3)
+  })
+
+  it('带选区的显式连线与排布指令（即使含工具名或补充连线措辞）不被体检分支劫持', async () => {
+    const { store, harness } = makeHarnessSetup()
+    store.applyTransaction({
+      id: 'tx-explicit-selection',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'ep-explicit-selection',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [
+        {
+          kind: 'create',
+          element: {
+            id: 'r1',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 100, y: 120 },
+            size: { width: 150, height: 80 },
+            text: '步骤一',
+            style: {},
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'r2',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 340, y: 120 },
+            size: { width: 150, height: 80 },
+            text: '步骤二',
+            style: {},
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'r3',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 640, y: 120 },
+            size: { width: 150, height: 80 },
+            text: '未选中步骤三',
+            style: {},
+          },
+        },
+      ],
+    })
+
+    store.setSelection(['r1', 'r2'])
+    const r3Before = store.getDocument().elements['r3']?.position
+
+    const arrangeTurn = await runTurn(harness, '用 arrange_elements 纵向排布选中节点')
+    expect(arrangeTurn.tools).toEqual(['arrange_elements'])
+    expect(arrangeTurn.text).toContain('column')
+    expect(store.getDocument().elements['r3']?.position).toEqual(r3Before)
+    expect(
+      Object.values(store.getDocument().elements).filter((item) => item.type === 'connector'),
+    ).toHaveLength(0)
+
+    store.setSelection(['r1', 'r2'])
+    const connectTurn = await runTurn(harness, '帮我用 connect_elements 连接选中节点')
+    expect(connectTurn.tools).toEqual(['connect_elements'])
+    const edges = Object.values(store.getDocument().elements)
+      .filter((element) => element.type === 'connector')
+      .map(
+        (element) =>
+          `${(element as { fromId: string }).fromId}->${(element as { toId: string }).toId}`,
+      )
+    expect(edges).toEqual(['r1->r2'])
+  })
+
   it('搜索元素、补充连线、整理排布与选区问答全部基于真实画布状态响应', async () => {
     const { store, harness } = makeHarnessSetup()
     await runTurn(harness, '生成示例流程图')
