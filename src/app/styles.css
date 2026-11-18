@@ -438,6 +438,7 @@ summary:focus-visible {
 }
 
 .topbar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -447,7 +448,7 @@ summary:focus-visible {
   border-bottom: 1px solid var(--line);
   background: rgba(248, 249, 251, 0.86);
   backdrop-filter: blur(12px);
-  z-index: 3;
+  z-index: 40;
 }
 
 .doc-meta {
@@ -3181,7 +3182,7 @@ summary:focus-visible {
   background: rgba(10, 11, 15, 0.72);
   backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
-  z-index: 3;
+  z-index: 40;
 }
 
 .app-shell.is-workspace.is-dark-workspace .breadcrumb {

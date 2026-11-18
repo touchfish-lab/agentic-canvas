@@ -5,6 +5,27 @@
  */
 
 import type { CanvasDocument } from '../shared/element'
+import type { AttributedTransaction } from '../shared/transaction'
+
+export interface CanvasReproBundle {
+  readonly kind: 'agentic-canvas-repro'
+  readonly version: 1
+  readonly exportedAt: string
+  readonly title: string
+  readonly document: CanvasDocument
+  readonly transactions: readonly AttributedTransaction[]
+  readonly selectedIds: readonly string[]
+  readonly sessionEvents?: readonly unknown[]
+}
+
+export interface CreateReproBundleInput {
+  readonly title?: string
+  readonly document: CanvasDocument
+  readonly transactions: readonly AttributedTransaction[]
+  readonly selectedIds: readonly string[]
+  readonly sessionEvents?: readonly unknown[]
+  readonly exportedAt?: string
+}
 
 /** 生成安全的文件名基名 */
 export function sanitizeExportFilename(
@@ -44,7 +65,24 @@ export function serializeCanvasSvg(svgElement: SVGSVGElement): string {
     }
   }
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n${clone.outerHTML}`
+  // 独立 XML / Image 解码环境下,<foreignObject> 内部 HTML 根节点必须显式声明 XHTML 命名空间,否则文本在真机导出 SVG/PNG 中不可见
+  for (const foreignObject of Array.from(clone.querySelectorAll('foreignObject'))) {
+    for (const child of Array.from(foreignObject.children)) {
+      if (!child.getAttribute('xmlns')) {
+        child.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml')
+      }
+    }
+  }
+
+  const serialized =
+    typeof XMLSerializer !== 'undefined'
+      ? new XMLSerializer().serializeToString(clone)
+      : clone.outerHTML
+  const withXhtml = serialized.replace(
+    /<foreignObject\b([^>]*)>\s*<div(?![^>]*\bxmlns=)/g,
+    '<foreignObject$1><div xmlns="http://www.w3.org/1999/xhtml"',
+  )
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${withXhtml}`
 }
 
 /** 将 CanvasDocument 序列化为格式化 JSON 文本 */
@@ -86,6 +124,57 @@ export function exportCanvasAsJson(document: CanvasDocument, title?: string): st
   return content
 }
 
+/** 构造并序列化脱敏故障复现包,供自动化 E2E 与 AI 评测回归集直接加载复现 */
+export function serializeCanvasReproBundle(input: CreateReproBundleInput): string {
+  const bundle: CanvasReproBundle = {
+    kind: 'agentic-canvas-repro',
+    version: 1,
+    exportedAt: input.exportedAt ?? new Date().toISOString(),
+    title: (input.title ?? input.document.title ?? '未命名画布').trim() || '未命名画布',
+    document: input.document,
+    transactions: input.transactions,
+    selectedIds: input.selectedIds,
+    ...(input.sessionEvents !== undefined ? { sessionEvents: input.sessionEvents } : {}),
+  }
+  return `${JSON.stringify(bundle, null, 2)}\n`
+}
+
+/** 解析并校验故障复现包结构合法性 */
+export function parseCanvasReproBundle(raw: string): CanvasReproBundle {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    throw new Error(
+      `故障复现包 JSON 解析失败: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('故障复现包顶层必须为 JSON 对象')
+  }
+  const obj = parsed as Record<string, unknown>
+  if (obj.kind !== 'agentic-canvas-repro' || obj.version !== 1) {
+    throw new Error('不支持的故障复现包格式或版本（期望 agentic-canvas-repro v1）')
+  }
+  if (typeof obj.document !== 'object' || obj.document === null || Array.isArray(obj.document)) {
+    throw new Error('故障复现包缺少有效的 document 字段')
+  }
+  if (!Array.isArray(obj.transactions)) {
+    throw new Error('故障复现包缺少有效的 transactions 数组')
+  }
+  if (!Array.isArray(obj.selectedIds)) {
+    throw new Error('故障复现包缺少有效的 selectedIds 数组')
+  }
+  return obj as unknown as CanvasReproBundle
+}
+
+export function exportCanvasReproBundle(input: CreateReproBundleInput, title?: string): string {
+  const content = serializeCanvasReproBundle({ ...input, title: title ?? input.title })
+  const filename = `${sanitizeExportFilename(title ?? input.title ?? input.document.title, 'repro')}.repro.json`
+  triggerTextFileDownload(content, filename, 'application/json;charset=utf-8')
+  return content
+}
+
 /**
  * 导出高清 PNG 位图(默认 2 倍倍率)。
  * 在无真实 Canvas 2D/Image 解码能力测试环境下安全返回净化后的 SVG 字符串。
@@ -111,9 +200,9 @@ export async function exportCanvasAsPng(
     return svgMarkup
   }
 
-  const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' })
-  const url = typeof URL.createObjectURL === 'function' ? URL.createObjectURL(svgBlob) : ''
-  if (url === '') return svgMarkup
+  // Chromium 中通过 blob: URL 加载含 <foreignObject> 的 SVG 会污染 <canvas> 触发 SecurityError,
+  // 改用 UTF-8 编码的同源内联 data:image/svg+xml URL 确保 canvas.toDataURL('image/png') 正常导出
+  const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`
 
   return await new Promise<string>((resolve) => {
     const img = new Image()
@@ -133,14 +222,11 @@ export async function exportCanvasAsPng(
         resolve(pngUrl)
       } catch {
         resolve(svgMarkup)
-      } finally {
-        URL.revokeObjectURL(url)
       }
     }
     img.onerror = () => {
-      URL.revokeObjectURL(url)
       resolve(svgMarkup)
     }
-    img.src = url
+    img.src = dataUrl
   })
 }

@@ -241,7 +241,7 @@ export function CanvasView({
   children,
 }: CanvasViewProps) {
   const svgRef = useRef<SVGSVGElement | null>(null)
-  const lastMarqueeEndTimeRef = useRef(0)
+  const suppressNextBlankClickRef = useRef(false)
   const snapshot = useCanvasSnapshot(store)
   type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se'
 
@@ -479,6 +479,7 @@ export function CanvasView({
     if (!isBackground) return
 
     const startPoint = toCanvasPoint(event, event.currentTarget)
+    suppressNextBlankClickRef.current = false
     event.currentTarget.setPointerCapture?.(event.pointerId)
     setMarquee({
       start: startPoint,
@@ -680,12 +681,19 @@ export function CanvasView({
         ? Array.from(new Set([...snapshot.selectedIds, ...hitIds]))
         : hitIds
       applySelection(nextSelection)
-      lastMarqueeEndTimeRef.current = Date.now()
+      suppressNextBlankClickRef.current = true
     }
     setMarquee(null)
   }
 
   const handlePointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      }
+    } catch {
+      // 忽略未捕获指针释放异常
+    }
     if (marquee !== null) {
       finishMarquee(toCanvasPoint(event, event.currentTarget))
       return
@@ -713,6 +721,7 @@ export function CanvasView({
               : resolveConnectorSide(target, 'auto', sourceCenter),
         })
       }
+      suppressNextBlankClickRef.current = true
       setConnect(null)
       return
     }
@@ -734,6 +743,8 @@ export function CanvasView({
   const finishDrag = () => {
     setAlignmentGuides([])
     if (drag === null) return
+    // 真实浏览器中 setPointerCapture 会把抬手后的合成 click 重定向到 <svg>，抑制空白分支误清空刚选中的节点
+    suppressNextBlankClickRef.current = true
 
     if (drag.mode === 'move' && drag.groupPeers !== undefined) {
       const moves: ElementMoveItem[] = []
@@ -941,11 +952,12 @@ export function CanvasView({
     const target = event.target as Element
     const group = target.closest('[data-element-id]')
 
-    // 紧接框选抬手后的浏览器合成空白 click 不应清空刚刚框选出的元素
-    if (group === null && Date.now() - lastMarqueeEndTimeRef.current < 80) {
-      lastMarqueeEndTimeRef.current = 0
+    // 紧接拖拽/框选抬手后的浏览器合成空白 click 不应清空刚刚选中的元素
+    if (group === null && suppressNextBlankClickRef.current) {
+      suppressNextBlankClickRef.current = false
       return
     }
+    suppressNextBlankClickRef.current = false
 
     const clickedId = group?.getAttribute('data-element-id') ?? null
     if (clickedId !== null && event.shiftKey) {
@@ -968,22 +980,26 @@ export function CanvasView({
 
   const handleDoubleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
     if (interactionDisabled) return
-    const target = event.target as Element
-    const group = target.closest('[data-element-id]')
-    if (group !== null) {
-      const id = group.getAttribute('data-element-id')
-      if (id !== null) onElementDoubleClick?.(id)
-      return
-    }
-    if (!onCanvasDoubleClick) return
     const rect = svgRef.current?.getBoundingClientRect()
     // jsdom 等无布局环境下 getBoundingClientRect 为零尺寸, 按 1:1 换算
     const scaleX = rect && rect.width > 0 ? width / rect.width : 1
     const scaleY = rect && rect.height > 0 ? height / rect.height : 1
-    onCanvasDoubleClick({
+    const point: Point = {
       x: (event.clientX - (rect?.left ?? 0)) * scaleX,
       y: (event.clientY - (rect?.top ?? 0)) * scaleY,
-    })
+    }
+    const target = event.target as Element
+    const group = target.closest('[data-element-id]')
+    // 真实浏览器中指针捕获可能将第二次点击后的合成 dblclick 重定向到 <svg> (event.currentTarget)，此时回退用几何坐标命中节点
+    const hitId =
+      group?.getAttribute('data-element-id') ??
+      (target === event.currentTarget ? (nodeAtPoint(point, '')?.id ?? null) : null)
+    if (hitId !== null) {
+      onElementDoubleClick?.(hitId)
+      return
+    }
+    if (!onCanvasDoubleClick) return
+    onCanvasDoubleClick(point)
   }
 
   const marqueeRect =

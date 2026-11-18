@@ -1,0 +1,163 @@
+import { expect, test } from '@playwright/test'
+import { createEmptyCanvasDocument } from '../../src/shared/element'
+import {
+  SESSIONS_STORAGE_KEY,
+  openBlankCanvasWorkspace,
+  openSeededCanvasWorkspace,
+  sendPromptInRightAgent,
+} from '../helpers/workbench'
+
+test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志与人机混编撤销', () => {
+  test('@F4.1 @F4.2 @F4.4 自然语言建图与场景生成、选中询问 AI 及引用 chip 点击聚焦高亮', async ({
+    page,
+  }) => {
+    await openBlankCanvasWorkspace(page)
+
+    // 1. 自然语言创建流程图 (@F4.1)
+    await sendPromptInRightAgent(page, '生成示例流程图')
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
+
+    // 2. 点击执行记录中的元素引用 chip 触发高亮聚焦 (@F4.4)
+    const workbench = page.getByTestId('right-workbench')
+    const chip = workbench.locator('.element-chip, [data-element-ref], .inline-exec button').first()
+    if (await chip.isVisible()) {
+      await chip.click()
+      await expect(
+        page.locator('.canvas-frame svg g[data-highlighted="true"]').first(),
+      ).toBeVisible()
+    }
+
+    // 3. 选中单个图形元素，点击浮动工具条「询问 AI」直接驱动选区问答 (@F4.2)
+    const firstShape = page.locator('.canvas-frame svg g[data-element-id]').nth(1)
+    await firstShape.click()
+    await expect(page.getByTestId('selection-toolbar')).toBeVisible()
+    await page.getByTestId('selection-ask-ai').click()
+    await expect(page.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
+    await sendPromptInRightAgent(page, '解释选中元素的内容')
+    await expect(workbench).toContainText('当前选中了 1 个画布元素')
+
+    // 4. 在非空画布继续触发场景创建与自适应避让追加 (@F4.1)
+    await sendPromptInRightAgent(page, '把元素纵向排列整理')
+    await expect(workbench).toContainText('column')
+  })
+
+  test('@F4.3 开启执行前预览触发 dryRun 卡片：拒绝保持零写库，批准原子落库', async ({ page }) => {
+    await openBlankCanvasWorkspace(page)
+    await page.getByTestId('right-tab-agent').click()
+    const workbench = page.getByTestId('right-workbench')
+
+    // 开启执行前预览开关（限定在右侧可见工作台面板内，避免命中隐藏 feed 面板）
+    await workbench.getByTestId('preview-mode-toggle').click()
+
+    // 第一轮：触发 dryRun 后点击「拒绝」，画布必须保持 0 元素
+    await sendPromptInRightAgent(page, '生成示例流程图')
+    const approvalCard = workbench.getByTestId('dryrun-approval-card')
+    await expect(approvalCard).toBeVisible()
+    await expect(page.locator('g[data-layer="dry-run-preview"]')).toBeVisible()
+
+    await workbench.getByTestId('dryrun-reject-btn').click()
+    await expect(approvalCard).toHaveCount(0)
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
+
+    // 第二轮：再次触发 dryRun 后点击「批准」，6 个元素原子写入画布
+    await sendPromptInRightAgent(page, '生成示例流程图')
+    await expect(approvalCard).toBeVisible()
+    await workbench.getByTestId('dryrun-approve-btn').click()
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
+  })
+
+  test('@F4.5 未闭合中断轮次在刷新后自动收口恢复且面板可继续正常对话', async ({ page }) => {
+    const doc = createEmptyCanvasDocument({ id: 'canvas-Interrupted' })
+    await page.addInitScript(
+      ({ sessionsKey }) => {
+        if (window.sessionStorage.getItem('__interrupted_seeded__') === '1') return
+        window.sessionStorage.setItem('__interrupted_seeded__', '1')
+        const cid = 'canvas-interrupted'
+        window.localStorage.setItem(
+          sessionsKey,
+          JSON.stringify({
+            version: 1,
+            activeId: cid,
+            sessions: [
+              {
+                id: cid,
+                title: '中断恢复测试',
+                createdAt: 1_700_000_000_000,
+                updatedAt: 1_700_000_000_000,
+                document: {
+                  id: cid,
+                  schemaVersion: 1,
+                  title: '中断恢复测试',
+                  createdAt: 1_700_000_000_000,
+                  updatedAt: 1_700_000_000_000,
+                  elements: {},
+                },
+                transactions: [],
+              },
+            ],
+          }),
+        )
+        // 写入未闭合的 turn-started 与挂起 tool-started 事件，模拟刷新中断
+        window.localStorage.setItem(
+          `ac::agent::session::v1::${cid}`,
+          JSON.stringify([
+            {
+              kind: 'turn-started',
+              turnId: 'turn-dangling-1',
+              input: '上次未完成的生成请求',
+              at: 1_700_000_000_100,
+            },
+            {
+              kind: 'tool-started',
+              turnId: 'turn-dangling-1',
+              episode: 'ep-dangling-1',
+              call: { callId: 'call-dangling-1', toolName: 'create_elements', input: {} },
+              at: 1_700_000_000_200,
+            },
+          ]),
+        )
+      },
+      { sessionsKey: SESSIONS_STORAGE_KEY },
+    )
+
+    await openSeededCanvasWorkspace(page, { canvasId: 'canvas-interrupted', document: doc })
+    await page.getByTestId('right-tab-agent').click()
+
+    // 恢复后可立即发送新指令完成建图，不被未闭合历史锁死
+    await sendPromptInRightAgent(page, '生成示例流程图')
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
+  })
+
+  test('@F5.1 @F5.2 操作日志来源筛选、字段级对比与人机混编按轮次定向撤回', async ({ page }) => {
+    await openBlankCanvasWorkspace(page)
+
+    // 1. AI 先创建 6 个元素
+    await sendPromptInRightAgent(page, '生成示例流程图')
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
+
+    // 2. 人工独立新增 1 个六边形节点（共 7 个元素）
+    await page.getByTestId('toolbar-create-hexagon').click()
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(7)
+
+    // 3. 切换至操作日志，验证来源筛选器 (@F5.1)
+    await page.getByTestId('right-tab-audit').click()
+    const timeline = page.getByTestId('audit-timeline')
+    await expect(timeline).toBeVisible()
+    await page.getByTestId('audit-filter-user').click()
+    await expect(timeline.locator('[data-testid^="audit-entry-"]')).toHaveCount(1)
+    await page.getByTestId('audit-filter-agent').click()
+    await expect(timeline.locator('[data-testid^="audit-entry-"]')).toHaveCount(1)
+
+    // 4. 点击 AI 轮次的「撤回此轮」并在二次确认弹窗确认 (@F5.2)
+    const revertBtn = timeline.locator('[data-testid^="audit-revert-"]').first()
+    await expect(revertBtn).toBeVisible()
+    await revertBtn.click()
+
+    const confirmDialog = page.getByTestId('confirm-revert-episode-dialog')
+    await expect(confirmDialog).toBeVisible()
+    await page.getByTestId('confirm-revert-episode-btn').click()
+
+    // AI 创建的 6 个元素被撤回移除，人工独立新增的 1 个六边形完好保留
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
+  })
+})

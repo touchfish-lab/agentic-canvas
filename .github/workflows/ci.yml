@@ -36,8 +36,17 @@ jobs:
       - name: 类型检查(前端 + server)
         run: npm run typecheck
 
-      - name: 单元测试(vitest)
+      - name: 单元测试与混沌属性测试(vitest)
         run: npm test
 
-      - name: 构建
-        run: npm run build
+      - name: 构建前端与独立服务端宿主
+        run: npm run build && npm run build:server
+
+      - name: 校验 100% 功能追踪矩阵映射
+        run: npm run test:matrix
+
+      - name: 安装 Playwright Chromium 浏览器
+        run: npx playwright install --with-deps chromium
+
+      - name: 真机全功能端到端测试(Playwright)
+        run: npx playwright test

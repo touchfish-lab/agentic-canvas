@@ -35,7 +35,12 @@ import {
   loadOrCreateSessionPeer,
   saveCollabModePreference,
 } from '../canvas/collab'
-import { exportCanvasAsJson, exportCanvasAsPng, exportCanvasAsSvg } from '../canvas/export'
+import {
+  exportCanvasAsJson,
+  exportCanvasAsPng,
+  exportCanvasAsSvg,
+  exportCanvasReproBundle,
+} from '../canvas/export'
 import {
   AgentPanel,
   ModeSelect,
@@ -1388,6 +1393,40 @@ function WorkspaceShell({
     exportCanvasAsJson(store.getDocument(), activeSession?.title)
   }
 
+  const handleExportRepro = () => {
+    setExportMenuOpen(false)
+    const currentSnap = store.getSnapshot()
+    let sessionEvents: readonly unknown[] | undefined
+    try {
+      const rawSession = window.localStorage.getItem(`ac::agent::session::v1::${activeId}`)
+      if (rawSession !== null) {
+        const parsed: unknown = JSON.parse(rawSession)
+        if (Array.isArray(parsed)) {
+          sessionEvents = parsed
+        } else if (
+          typeof parsed === 'object' &&
+          parsed !== null &&
+          Array.isArray((parsed as { events?: unknown }).events)
+        ) {
+          sessionEvents = (parsed as { events: readonly unknown[] }).events
+        }
+      }
+    } catch {
+      // 忽略损坏的本地会话缓存,仅导出画布快照与归因事务
+    }
+    exportCanvasReproBundle(
+      {
+        title: activeSession?.title,
+        document: currentSnap.document,
+        transactions: currentSnap.transactions,
+        selectedIds: currentSnap.selectedIds,
+        ...(sessionEvents !== undefined ? { sessionEvents } : {}),
+      },
+      activeSession?.title,
+    )
+    setWorkbenchToast('已导出故障复现包（可放入回归目录自动复测）')
+  }
+
   useEffect(() => {
     if (workbenchToast === null) return
     const timer = window.setTimeout(() => setWorkbenchToast(null), 4500)
@@ -1424,7 +1463,9 @@ function WorkspaceShell({
   const handleCopyShareLink = () => {
     const url = new URL(window.location.href)
     url.searchParams.set('room', effectiveRoomId)
-    void navigator.clipboard?.writeText?.(url.toString())
+    void Promise.resolve(navigator.clipboard?.writeText?.(url.toString())).catch(() => {
+      // 无剪贴板写入权限环境（如非 HTTPS 或无头浏览器）静默降级
+    })
     setCopiedShareLink(true)
     window.setTimeout(() => setCopiedShareLink(false), 1800)
   }
@@ -1690,6 +1731,12 @@ function WorkspaceShell({
         label: '导出 SVG 矢量图',
         hint: '导出',
         run: handleExportSvg,
+      },
+      {
+        id: 'cmd-export-repro',
+        label: '导出故障复现快照包 (.repro.json)',
+        hint: '回归诊断',
+        run: handleExportRepro,
       },
       {
         id: 'cmd-new-canvas',
@@ -2107,6 +2154,15 @@ function WorkspaceShell({
                   >
                     <strong>导出 JSON 数据</strong>
                     <span>完整 CanvasDocument 结构化文档快照</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="popover-action-item"
+                    data-testid="export-repro-btn"
+                    onClick={handleExportRepro}
+                  >
+                    <strong>导出故障复现包</strong>
+                    <span>含文档、归因事务与会话轨迹，可直接投入回归集</span>
                   </button>
                 </div>
               )}

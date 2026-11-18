@@ -468,8 +468,8 @@
 .canvas-minimap {
   position: absolute;
   right: 18px;
-  bottom: 18px;
-  z-index: 4;
+  bottom: 132px;
+  z-index: 6;
   padding: 6px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 10px;
@@ -502,8 +502,8 @@
 .minimap-collapsed-btn {
   position: absolute;
   right: 18px;
-  bottom: 18px;
-  z-index: 4;
+  bottom: 132px;
+  z-index: 6;
   display: inline-flex;
   align-items: center;
   gap: 5px;

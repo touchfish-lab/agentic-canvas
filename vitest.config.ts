@@ -6,6 +6,13 @@ import { defineConfig } from 'vitest/config'
 // 以扩展名划分归属:同名目录下两类测试互不串环境。
 export default defineConfig({
   test: {
+    coverage: {
+      provider: 'v8',
+      reportsDirectory: './coverage',
+      reporter: ['text-summary', 'json-summary', 'json'],
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/__tests__/**', 'src/**/*.test.{ts,tsx}', 'src/test/**', 'src/**/index.ts'],
+    },
     projects: [
       {
         test: {

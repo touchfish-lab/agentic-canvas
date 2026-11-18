@@ -1,0 +1,92 @@
+{
+  "kind": "agentic-canvas-repro",
+  "version": 1,
+  "exportedAt": "2026-11-18T07:40:00.000Z",
+  "title": "混合归因连线回归基线",
+  "document": {
+    "id": "canvas-repro-baseline",
+    "schemaVersion": 1,
+    "title": "混合归因连线回归基线",
+    "createdAt": 1700000000000,
+    "updatedAt": 1700000001000,
+    "elements": {
+      "el-repro-1": {
+        "id": "el-repro-1",
+        "type": "shape",
+        "shapeKind": "rectangle",
+        "position": { "x": 120, "y": 140 },
+        "size": { "width": 180, "height": 80 },
+        "text": "网关鉴权入口",
+        "style": { "fill": "#e8f2ef", "stroke": "#b7cfc7", "color": "#24312e" }
+      },
+      "el-repro-2": {
+        "id": "el-repro-2",
+        "type": "shape",
+        "shapeKind": "diamond",
+        "position": { "x": 420, "y": 140 },
+        "size": { "width": 180, "height": 80 },
+        "text": "风控策略判定",
+        "style": { "fill": "#fef3c7", "stroke": "#f59e0b", "color": "#78350f" }
+      },
+      "el-repro-conn": {
+        "id": "el-repro-conn",
+        "type": "connector",
+        "fromId": "el-repro-1",
+        "toId": "el-repro-2",
+        "position": { "x": 0, "y": 0 },
+        "size": { "width": 1, "height": 1 },
+        "text": "通过",
+        "style": { "stroke": "#475569", "arrowEnd": true }
+      }
+    }
+  },
+  "transactions": [
+    {
+      "id": "tx-repro-seed-1",
+      "origin": "agent",
+      "actorId": "agent-main",
+      "episode": "ep-repro-1",
+      "hlc": { "physical": 1700000000500, "counter": 1 },
+      "operations": [
+        {
+          "kind": "create",
+          "element": {
+            "id": "el-repro-1",
+            "type": "shape",
+            "shapeKind": "rectangle",
+            "position": { "x": 120, "y": 140 },
+            "size": { "width": 180, "height": 80 },
+            "text": "网关鉴权入口",
+            "style": { "fill": "#e8f2ef", "stroke": "#b7cfc7", "color": "#24312e" }
+          }
+        },
+        {
+          "kind": "create",
+          "element": {
+            "id": "el-repro-2",
+            "type": "shape",
+            "shapeKind": "diamond",
+            "position": { "x": 420, "y": 140 },
+            "size": { "width": 180, "height": 80 },
+            "text": "风控策略判定",
+            "style": { "fill": "#fef3c7", "stroke": "#f59e0b", "color": "#78350f" }
+          }
+        },
+        {
+          "kind": "create",
+          "element": {
+            "id": "el-repro-conn",
+            "type": "connector",
+            "fromId": "el-repro-1",
+            "toId": "el-repro-2",
+            "position": { "x": 0, "y": 0 },
+            "size": { "width": 1, "height": 1 },
+            "text": "通过",
+            "style": { "stroke": "#475569", "arrowEnd": true }
+          }
+        }
+      ]
+    }
+  ],
+  "selectedIds": ["el-repro-1"]
+}

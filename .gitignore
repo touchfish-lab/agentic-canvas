@@ -3,6 +3,8 @@ node_modules/
 dist/
 build/
 coverage/
+playwright-report/
+test-results/
 
 # 环境变量(API key 绝不进仓库)
 .env

@@ -1,0 +1,83 @@
+import { expect, type Page } from '@playwright/test'
+import type { CanvasDocument } from '../../src/shared/element'
+import type { AttributedTransaction } from '../../src/shared/transaction'
+
+export const SESSIONS_STORAGE_KEY = 'ac::canvas::sessions::v1'
+export const DOC_STORAGE_KEY = 'agentic_canvas_doc'
+
+/** 1x1 合法透明 PNG Buffer，用于真实文件上传控件验证 */
+export const TINY_PNG_BUFFER = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+)
+
+/** 打开应用并进入空白画布工作台（确保处于单机 Mock 确定性初始状态） */
+export async function openBlankCanvasWorkspace(page: Page): Promise<void> {
+  await page.goto('/')
+  const startBlankBtn = page.getByRole('button', { name: '新建空白画布' })
+  if (await startBlankBtn.isVisible()) {
+    await startBlankBtn.click()
+  }
+  await expect(page.getByTestId('right-workbench')).toBeVisible()
+}
+
+/** 在进入页面前向 localStorage 预置指定画布文档与可选事务流，随后直接打开画布视图 */
+export async function openSeededCanvasWorkspace(
+  page: Page,
+  seed: {
+    readonly canvasId?: string
+    readonly title?: string
+    readonly document: CanvasDocument
+    readonly transactions?: readonly AttributedTransaction[]
+  },
+): Promise<void> {
+  const canvasId = seed.canvasId ?? seed.document.id ?? 'canvas-e2e-seed'
+  const title = seed.title ?? seed.document.title ?? 'E2E 预置画布'
+  const sessionPayload = {
+    version: 1,
+    activeId: canvasId,
+    sessions: [
+      {
+        id: canvasId,
+        title,
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_500,
+        document: seed.document,
+        transactions: seed.transactions ?? [],
+      },
+    ],
+  }
+
+  await page.addInitScript(
+    ({ sessionsKey, docKey, sessionData, docData }) => {
+      // 仅在首次初始化（未设置标记）时写入种子，避免测试中途 page.reload() 覆盖测试产生的新改动
+      if (window.sessionStorage.getItem('__e2e_seeded__') === '1') return
+      window.sessionStorage.setItem('__e2e_seeded__', '1')
+      window.localStorage.setItem(sessionsKey, JSON.stringify(sessionData))
+      window.localStorage.setItem(docKey, JSON.stringify(docData))
+    },
+    {
+      sessionsKey: SESSIONS_STORAGE_KEY,
+      docKey: DOC_STORAGE_KEY,
+      sessionData: sessionPayload,
+      docData: seed.document,
+    },
+  )
+
+  await page.goto('/')
+  const startBlankBtn = page.getByRole('button', { name: '新建空白画布' })
+  if (await startBlankBtn.isVisible()) {
+    await startBlankBtn.click()
+  }
+  await expect(page.getByTestId('right-workbench')).toBeVisible()
+}
+
+/** 切换至右侧 AI 协作面板并发送一条自然语言指令 */
+export async function sendPromptInRightAgent(page: Page, prompt: string): Promise<void> {
+  await page.getByTestId('right-tab-agent').click()
+  const workbench = page.getByTestId('right-workbench')
+  const input = workbench.locator('[data-agent-input]')
+  await expect(input).toBeVisible()
+  await input.fill(prompt)
+  await input.press('Enter')
+}

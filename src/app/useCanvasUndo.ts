@@ -185,7 +185,7 @@ interface PartialBaselineEntry {
   hadDeleteWithoutBaseline: boolean
 }
 
-interface EpisodeRevertPlan {
+export interface EpisodeRevertPlan {
   readonly targetTxIds: readonly string[]
   readonly operations: readonly CanvasOperation[]
   readonly preview: EpisodeRevertPreview
@@ -205,7 +205,7 @@ const EMPTY_PREVIEW: EpisodeRevertPreview = {
  * 区分「本轮在窗口内新建」与「创生事务已超出 200 条历史窗口的既有元素」,
  * 避免对截断窗口外的既有元素误执行删除。
  */
-function buildEpisodeRevertPlan(
+export function buildEpisodeRevertPlan(
   transactions: readonly AttributedTransaction[],
   liveDocument: CanvasDocument,
   targetEpisode: string,
