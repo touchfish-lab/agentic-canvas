@@ -154,6 +154,10 @@ agentic-canvas/
 ## 相关文档
 
 - 架构与模块说明：[docs/AGENT-ARCHITECTURE.md](docs/AGENT-ARCHITECTURE.md)
+- 工具协议、安全机制与离线规则引擎：[docs/TOOLS-AND-SAFETY.md](docs/TOOLS-AND-SAFETY.md)
+- Agent Runtime 动态规划与供应商可替换性验证：[docs/B-RUNTIME-AND-PARITY.md](docs/B-RUNTIME-AND-PARITY.md)
+- 语义检索与多人协同历史汇报说明：[docs/B-SEARCH-AND-COLLAB-SUMMARY.md](docs/B-SEARCH-AND-COLLAB-SUMMARY.md)
+- M4 阶段验收与演示彩排指南：[docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)
 - 课题任务基准：[docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md)
 - 团队分工与协作流程：[docs/TEAM_PLAN.md](docs/TEAM_PLAN.md)
 - 协作工作指引：[AGENTS.md](AGENTS.md)

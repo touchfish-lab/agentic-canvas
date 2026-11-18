@@ -86,4 +86,4 @@ Node 版本要求见 `package.json` 的 `engines`。
 
 ## 四、当前状态
 
-M0(脚手架、CI、接口冻结)进行中,逐项勾选状态以 `openspec/changes/m0-foundation/tasks.md` 为准(仓库脚手架、CI 门禁与工具协议接口已合入 main)。M0 之后开始代码实现,目录约定见 TEAM_PLAN 第六节。
+M0 ~ M4 各里程碑（仓库脚手架与公共接口冻结、最小垂直切片、多供应商 Agent Runtime 与上下文压缩、结构化场景与离线规则体检、轻量多人协同与独立 Node 服务端同源托管）均已全部完成并合入 `main`，对应 OpenSpec 规格均已归档至 `openspec/specs/`。验收核查与彩排流程见 [docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)。
