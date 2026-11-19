@@ -306,14 +306,21 @@
 .floating-toolbar {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+  max-width: calc(100vw - 48px);
   padding: 5px 7px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 13px;
-  background: rgba(18, 21, 28, 0.9);
+  background: rgba(24, 27, 34, 0.92);
   color: #cbd5e1;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.36);
   backdrop-filter: blur(18px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.floating-toolbar::-webkit-scrollbar {
+  display: none;
 }
 
 .ftool-btn {
@@ -468,14 +475,14 @@
 .canvas-minimap {
   position: absolute;
   right: 18px;
-  bottom: 132px;
+  bottom: 72px;
   z-index: 6;
   padding: 6px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 10px;
-  background: rgba(18, 21, 28, 0.88);
+  background: rgba(24, 27, 34, 0.9);
   color: #94a3b8;
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.32);
   backdrop-filter: blur(12px);
 }
 
@@ -502,7 +509,7 @@
 .minimap-collapsed-btn {
   position: absolute;
   right: 18px;
-  bottom: 132px;
+  bottom: 72px;
   z-index: 6;
   display: inline-flex;
   align-items: center;
@@ -511,7 +518,7 @@
   padding: 0 10px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 8px;
-  background: rgba(18, 21, 28, 0.88);
+  background: rgba(24, 27, 34, 0.9);
   color: #cbd5e1;
   font-size: 11.5px;
 }
@@ -1586,7 +1593,12 @@
   color: #ffffff;
 }
 
-.settings-theme-row,
+.settings-theme-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
 .settings-effort-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1770,4 +1782,573 @@
   margin-top: 6px;
   font-size: 12px;
   color: #f59e0b;
+}
+
+/* ==========================================================================
+   PR-A 产品化体验升级：三态统一主题、柔和深空炭灰、+ 上下文菜单与 @ / 浮层
+   ========================================================================== */
+
+/* 1. 柔和深空炭灰工作台 + 低眩光柔和画纸（消除纯黑配刺眼白板对比） */
+.app-shell.is-workspace.is-dark-workspace {
+  background: #16181d;
+}
+
+.app-shell.is-workspace.is-dark-workspace .sidebar {
+  background: #1b1e25;
+  border-right-color: rgba(255, 255, 255, 0.08);
+}
+
+.app-shell.is-workspace.is-dark-workspace .topbar {
+  background: rgba(24, 27, 34, 0.88);
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.app-shell.is-workspace.is-dark-workspace .canvas-stage {
+  background: radial-gradient(circle at 50% 40%, #1c2028 0%, #14171d 100%);
+}
+
+.app-shell.is-workspace.is-dark-workspace .canvas-frame {
+  background: #f3f4f6;
+  box-shadow:
+    0 24px 56px rgba(0, 0, 0, 0.42),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.app-shell.is-workspace.is-dark-workspace .right-workbench,
+.app-shell.is-workspace.is-dark-workspace .inspector {
+  background: #1b1e25;
+  border-left-color: rgba(255, 255, 255, 0.08);
+}
+
+/* 2. 落地页深色统一主题（与工作台无缝衔接，零闪烁切换） */
+.app-shell.is-landing[data-theme='dark'] {
+  background: #16181d;
+  color: #e2e8f0;
+}
+
+.app-shell.is-landing[data-theme='dark'] .sidebar {
+  background: #1b1e25;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+
+.app-shell.is-landing[data-theme='dark'] .brand-text strong,
+.app-shell.is-landing[data-theme='dark'] .user-meta strong {
+  color: #f1f5f9;
+}
+
+.app-shell.is-landing[data-theme='dark'] .brand-text span,
+.app-shell.is-landing[data-theme='dark'] .sidebar-label,
+.app-shell.is-landing[data-theme='dark'] .recent-meta,
+.app-shell.is-landing[data-theme='dark'] .user-meta span {
+  color: #94a3b8;
+}
+
+.app-shell.is-landing[data-theme='dark'] .new-canvas-btn,
+.app-shell.is-landing[data-theme='dark'] .nav-item,
+.app-shell.is-landing[data-theme='dark'] .recent-item {
+  color: #cbd5e1;
+}
+
+.app-shell.is-landing[data-theme='dark'] .new-canvas-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.app-shell.is-landing[data-theme='dark'] .new-canvas-btn:hover,
+.app-shell.is-landing[data-theme='dark'] .nav-item:hover,
+.app-shell.is-landing[data-theme='dark'] .recent-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.app-shell.is-landing[data-theme='dark'] .nav-item.active,
+.app-shell.is-landing[data-theme='dark'] .recent-item.active {
+  background: rgba(124, 158, 255, 0.14);
+  color: #f8fafc;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing {
+  background:
+    radial-gradient(circle at 50% 24%, rgba(99, 102, 241, 0.12), transparent 58%),
+    radial-gradient(circle at 80% 70%, rgba(20, 184, 166, 0.08), transparent 50%), #16181d;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-aurora {
+  opacity: 0.22;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-grid {
+  opacity: 0.14;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-kicker {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #cbd5e1;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing h1 {
+  color: #f8fafc;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-subtitle,
+.app-shell.is-landing[data-theme='dark'] .landing-foot,
+.app-shell.is-landing[data-theme='dark'] .landing-tool-hint {
+  color: #94a3b8;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-prompt {
+  background: #20242d;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.42);
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-attach {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #cbd5e1;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-input {
+  color: #f8fafc;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-input::placeholder {
+  color: #64748b;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-chip,
+.app-shell.is-landing[data-theme='dark'] .landing-blank,
+.app-shell.is-landing[data-theme='dark'] .landing-model-setup-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-chip:hover,
+.app-shell.is-landing[data-theme='dark'] .landing-blank:hover,
+.app-shell.is-landing[data-theme='dark'] .landing-model-setup-btn:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+/* 3. 设置抽屉浅色模式清晰适配 */
+.app-shell[data-theme='light'] .settings-theme-btn,
+.app-shell[data-theme='light'] .settings-effort-card {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.025);
+  color: #334155;
+}
+
+.app-shell[data-theme='light'] .settings-theme-btn.active,
+.app-shell[data-theme='light'] .settings-effort-card.active {
+  border-color: rgba(59, 130, 246, 0.55);
+  background: rgba(59, 130, 246, 0.1);
+  color: #1d4ed8;
+}
+
+/* 4. 顶栏与右侧协作舱瘦身控件 */
+.autosave-sep {
+  margin: 0 4px;
+  opacity: 0.45;
+}
+
+.autosave-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.mode-setup-pill {
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  transition:
+    background 140ms ease,
+    border-color 140ms ease;
+}
+
+.mode-setup-pill:hover {
+  border-color: rgba(124, 158, 255, 0.5);
+}
+
+.right-collapse-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.right-collapse-inline-btn:hover {
+  opacity: 1;
+  background: rgba(148, 163, 184, 0.15);
+}
+
+.canvas-more-popover {
+  min-width: 220px;
+}
+
+.popover-action-item.is-danger strong {
+  color: #ef4444;
+}
+
+/* 5. 落地页提示与配置胶囊 */
+.landing-tool-hint {
+  font-size: 12px;
+  color: #64748b;
+  user-select: none;
+}
+
+.landing-model-setup-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.04);
+  color: #334155;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.landing-model-setup-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.landing-model-setup-btn .landing-model {
+  color: inherit;
+  font-size: inherit;
+}
+
+/* 6. 统一 + Add Context 按钮、胶囊条与 @ / 弹出浮层 */
+.ctx-chips-rail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 6px;
+}
+
+.ctx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(148, 163, 184, 0.12);
+  color: inherit;
+}
+
+.ctx-chip.is-skill {
+  border-color: rgba(139, 92, 246, 0.35);
+  background: rgba(139, 92, 246, 0.14);
+  color: #8b5cf6;
+}
+
+.ctx-chip.is-mention {
+  border-color: rgba(14, 165, 233, 0.35);
+  background: rgba(14, 165, 233, 0.13);
+  color: #0284c7;
+  cursor: default;
+}
+
+.app-shell[data-theme='dark'] .ctx-chip.is-skill {
+  color: #c4b5fd;
+}
+
+.app-shell[data-theme='dark'] .ctx-chip.is-mention {
+  color: #7dd3fc;
+}
+
+.ctx-chip.is-selection {
+  border-color: rgba(16, 185, 129, 0.3);
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+}
+
+.app-shell[data-theme='dark'] .ctx-chip.is-selection {
+  color: #6ee7b7;
+}
+
+.ctx-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  margin-right: -2px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.ctx-chip-remove:hover {
+  opacity: 1;
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.ctx-add-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ctx-plus-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    transform 140ms ease;
+}
+
+.ctx-plus-btn:hover:not(:disabled),
+.ctx-plus-btn.active {
+  background: rgba(124, 158, 255, 0.14);
+  border-color: rgba(124, 158, 255, 0.45);
+}
+
+.ctx-plus-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ctx-popover {
+  position: absolute;
+  left: 0;
+  z-index: 90;
+  width: 248px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.98);
+  color: #0f172a;
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.18);
+  backdrop-filter: blur(18px);
+}
+
+.ctx-popover.placement-up {
+  bottom: calc(100% + 8px);
+}
+
+.ctx-popover.placement-down {
+  top: calc(100% + 8px);
+}
+
+.ctx-popover.ctx-picker {
+  width: 300px;
+}
+
+.app-shell[data-theme='dark'] .ctx-popover {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(30, 34, 43, 0.98);
+  color: #f1f5f9;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.52);
+}
+
+.ctx-popover-header {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #64748b;
+}
+
+.ctx-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ctx-menu-item:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.1);
+}
+
+.ctx-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ctx-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.app-shell[data-theme='dark'] .ctx-menu-icon {
+  color: #94a3b8;
+}
+
+.ctx-menu-label {
+  flex: 1;
+  font-weight: 500;
+}
+
+.ctx-menu-meta {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.ctx-picker-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.ctx-picker-search {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.08);
+  color: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.ctx-picker-search:focus {
+  border-color: rgba(59, 130, 246, 0.55);
+}
+
+.ctx-picker-list {
+  max-height: 230px;
+  overflow-y: auto;
+  padding-top: 4px;
+}
+
+.ctx-picker-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ctx-picker-option:hover,
+.ctx-picker-option.selected {
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.ctx-option-badge {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  margin-top: 1px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.18);
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #475569;
+}
+
+.app-shell[data-theme='dark'] .ctx-option-badge {
+  color: #cbd5e1;
+}
+
+.ctx-option-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.ctx-option-main strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-option-main span {
+  font-size: 11px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-option-check {
+  color: #3b82f6;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ctx-picker-empty {
+  padding: 16px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: #64748b;
+}
+
+/* 7. 1024px 窄屏下底部创作工具岛紧凑自适应，彻底杜绝星形按钮裁切 */
+@media (max-width: 1240px) {
+  .floating-toolbar {
+    padding: 4px 5px;
+    gap: 1px;
+  }
+
+  .floating-toolbar .ftool-btn.with-label {
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 1080px) {
+  .floating-toolbar .ftool-label {
+    display: none;
+  }
+
+  .floating-toolbar .ftool-btn.with-label {
+    padding: 0 8px;
+  }
 }

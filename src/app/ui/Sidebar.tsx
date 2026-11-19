@@ -5,7 +5,6 @@
  */
 
 import {
-  ActivityIcon,
   FolderIcon,
   GridIcon,
   HistoryIcon,
@@ -57,10 +56,9 @@ export function Sidebar({
   onClearAllCanvas,
   onShowCanvas,
   onShowHistory,
-  onShowAudit,
   onOpenCommandPalette,
   activeView,
-  rightTab = 'inspector',
+  rightTab = 'agent',
   workspaceStarted,
   canvases,
   onSwitchCanvas,
@@ -123,7 +121,7 @@ export function Sidebar({
       <nav className="sidebar-nav" aria-label="主导航">
         <button
           type="button"
-          className={`nav-item${activeView === 'canvas' && rightTab !== 'audit' ? ' active' : ''}`}
+          className={`nav-item${activeView === 'canvas' && rightTab !== 'agent' ? ' active' : ''}`}
           aria-current={activeView === 'canvas' ? 'page' : undefined}
           title="画布工作区"
           onClick={onShowCanvas}
@@ -141,22 +139,11 @@ export function Sidebar({
           <SparklesIcon size={16} />
           {!collapsed && (
             <>
-              <span>Agent</span>
+              <span>AI 协作</span>
               <span className="nav-new">AI</span>
             </>
           )}
         </button>
-        {onShowAudit !== undefined && workspaceStarted && (
-          <button
-            type="button"
-            className={`nav-item${activeView === 'canvas' && rightTab === 'audit' ? ' active' : ''}`}
-            title="人机协同操作日志"
-            onClick={onShowAudit}
-          >
-            <ActivityIcon size={16} />
-            {!collapsed && <span>操作日志</span>}
-          </button>
-        )}
         <button
           type="button"
           className="nav-item"
@@ -176,6 +163,7 @@ export function Sidebar({
               <button
                 key={canvas.id}
                 type="button"
+                data-canvas-id={canvas.id}
                 className={`recent-item${canvas.active ? ' active' : ''}`}
                 aria-current={canvas.active ? 'page' : undefined}
                 onClick={() => onSwitchCanvas(canvas.id)}

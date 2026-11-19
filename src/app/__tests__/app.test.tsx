@@ -127,19 +127,20 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelector('[data-testid="restore-warning"]')).toBeNull()
   })
 
-  it('画布底部 composer 支持粘贴图片并显示缩略图', async () => {
+  it('工作台右侧 AI 协作输入框支持粘贴图片并显示缩略图', async () => {
     render(<App />)
     enterWorkspace()
     const file = new File([new Uint8Array([1, 2, 3])], 'canvas-pasted.png', {
       type: 'image/png',
     })
-    fireEvent.paste(screen.getByLabelText('画布指令输入'), {
+    const dock = screen.getByTestId('right-workbench')
+    fireEvent.paste(within(dock).getByLabelText('指令输入'), {
       clipboardData: {
         items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
         files: [file],
       },
     })
-    expect(await screen.findByAltText('canvas-pasted.png')).toBeInTheDocument()
+    expect(await within(dock).findByAltText('canvas-pasted.png')).toBeInTheDocument()
   })
 
   it('从连接点拖到已有图形创建连线', () => {
@@ -230,7 +231,8 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     fireEvent.click(getByTestId('toolbar-create-text'))
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
 
-    fireEvent.click(screen.getByRole('button', { name: '关闭画布' }))
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    fireEvent.click(screen.getByTestId('close-canvas-menu-item'))
     const dialog = await screen.findByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: '关闭画布' }))
 
@@ -327,17 +329,18 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(false)
   })
 
-  it('编辑器底部 Agent 输入口提交后进入对话流', async () => {
+  it('工作台右侧 AI 协作输入口提交后直接在画布同屏执行', async () => {
     render(<App />)
     enterWorkspace()
 
-    fireEvent.change(screen.getByLabelText('画布指令输入'), {
+    const dock = screen.getByTestId('right-workbench')
+    fireEvent.change(within(dock).getByLabelText('指令输入'), {
       target: { value: '帮我调整当前画布' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '发送指令' }))
+    fireEvent.click(within(dock).getByRole('button', { name: '发送' }))
 
-    expect(await screen.findByText('帮我调整当前画布')).toBeTruthy()
-    expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(false)
+    expect(await within(dock).findByText('帮我调整当前画布')).toBeTruthy()
+    expect(document.querySelector('[data-component="canvas-view"]')).not.toBeNull()
   })
 
   it('存储数据损坏时空画布兜底并显示提示 (issue #33: 首页也要可见, 不应静默丢失)', () => {
@@ -483,12 +486,13 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
 
     fireEvent.click(document.querySelector('.view-toggle') as HTMLElement)
-    expect(await screen.findByRole('button', { name: '返回对话' })).toBeTruthy()
+    expect(screen.getByTestId('right-workbench')).toBeTruthy()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
     expect(screen.getByText('元素 6')).toBeTruthy()
 
-    // 返回对话流:Agent 消息与结果卡片仍在, 不因切换视图丢状态
-    fireEvent.click(document.querySelector('.view-toggle') as HTMLElement)
+    // 通过顶栏更多菜单切回专注对话流:Agent 消息与结果卡片仍在, 不因切换视图丢状态
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    fireEvent.click(screen.getByRole('button', { name: /专注对话视图/ }))
     expect(await screen.findByText('已创建 6 个元素')).toBeTruthy()
     expect(screen.getByText('画一个三层架构图')).toBeTruthy()
     expect(screen.getByText('Today')).toBeTruthy()

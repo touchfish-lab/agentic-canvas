@@ -40,7 +40,9 @@ import {
   exportCanvasAsPng,
   exportCanvasAsSvg,
   exportCanvasReproBundle,
+  parseCanvasReproBundle,
 } from '../canvas/export'
+import { checkStructureInvariants } from '../canvas/invariants'
 import {
   AgentPanel,
   ModeSelect,
@@ -78,12 +80,25 @@ import { computeConnectorPathPoints } from '../shared/geometry'
 import { createId } from '../shared/id'
 import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
-import type { CanvasElement, ConnectorElement, Point, ShapeKind } from '../shared/element'
+import type {
+  CanvasDocument,
+  CanvasElement,
+  ConnectorElement,
+  Point,
+  ShapeKind,
+} from '../shared/element'
+import type { AttributedTransaction } from '../shared/transaction'
 import type { AgentImage } from '../shared/agent-runtime'
+import type { MentionedElementRef } from '../agent/skills/catalog'
 import { Sidebar } from './ui/Sidebar'
 import { useAmbientPalette } from './ui/ambient'
 import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
-import { saveWorkspaceTheme } from './workspaceTheme'
+import {
+  readSystemPrefersDark,
+  resolveEffectiveTheme,
+  saveWorkspaceTheme,
+  type ResolvedTheme,
+} from './workspaceTheme'
 import { LandingHero } from './ui/LandingHero'
 import { SettingsDrawer } from './ui/SettingsDrawer'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
@@ -99,7 +114,6 @@ import { Inspector } from './ui/Inspector'
 import { SceneEditor } from './ui/SceneEditor'
 import type { SceneElement } from '../shared/element'
 import type { SceneSpec } from '../canvas/layout/types'
-import { CanvasComposer } from './ui/CanvasComposer'
 import { AuditTimeline } from './ui/AuditTimeline'
 import { FloatingToolbar, type CanvasToolMode } from './ui/FloatingToolbar'
 import { SelectionToolbar } from './ui/SelectionToolbar'
@@ -119,6 +133,8 @@ import {
   DownloadIcon,
   GridIcon,
   MoonIcon,
+  MoreHorizontalIcon,
+  PanelRightIcon,
   RedoIcon,
   SearchIcon,
   ShareIcon,
@@ -130,7 +146,7 @@ import {
 
 const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
-const DOCK_SPACE = 250
+const DOCK_SPACE = 150
 const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
 const MIN_VIEWPORT_SCALE = 0.25
 const MAX_VIEWPORT_SCALE = 2.5
@@ -304,6 +320,7 @@ function createPanelDepsFor(
   effectiveModel: string | undefined,
   thinkingEffort: ThinkingEffort,
   collabIdentity?: CollabIdentityProviders,
+  getMentionedIds?: () => readonly string[],
 ): ReturnType<typeof createPanelAssembly>['panelDeps'] {
   const useReal = resolveAgentMode(mode, runtime.runtimeProvider !== undefined) === 'real'
   return createPanelAssembly(store, {
@@ -316,6 +333,7 @@ function createPanelDepsFor(
           getLocalActorIds: collabIdentity.getLocalActorIds,
           getPeerNames: collabIdentity.getPeerNames,
         }),
+    ...(getMentionedIds === undefined ? {} : { getMentionedIds }),
     runtimeConfig: {
       ...(useReal && effectiveModel !== undefined ? { model: effectiveModel } : {}),
       ...(useReal && runtime.baseURL !== undefined ? { baseURL: runtime.baseURL } : {}),
@@ -378,6 +396,40 @@ export function App() {
   const [modePreference, setModePreference] = useState(loadAgentMode)
   const [workbenchPrefs, setWorkbenchPrefs] =
     useState<WorkbenchPreferences>(loadWorkbenchPreferences)
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(readSystemPrefersDark)
+
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)')
+    if (!mq) return
+    const handleChange = (event: MediaQueryListEvent) => {
+      setSystemPrefersDark(event.matches)
+    }
+    mq.addEventListener?.('change', handleChange)
+    return () => {
+      mq.removeEventListener?.('change', handleChange)
+    }
+  }, [])
+
+  const effectiveTheme: ResolvedTheme = resolveEffectiveTheme(
+    workbenchPrefs.theme,
+    systemPrefersDark,
+  )
+
+  const [mentionHolder] = useState(() => {
+    let ids: readonly string[] = []
+    return {
+      get: () => ids,
+      set: (next: readonly string[]) => {
+        ids = next
+      },
+    }
+  })
+  const handleMentionedIdsChange = useCallback(
+    (ids: readonly string[]) => {
+      mentionHolder.set(ids)
+    },
+    [mentionHolder],
+  )
 
   const updateWorkbenchPrefs = useCallback((patch: Partial<WorkbenchPreferences>) => {
     if (patch.theme !== undefined) {
@@ -487,8 +539,17 @@ export function App() {
         effectiveModel,
         workbenchPrefs.thinkingEffort,
         collabIdentity,
+        mentionHolder.get,
       ),
-    [store, agentMode, runtime, effectiveModel, workbenchPrefs.thinkingEffort, collabIdentity],
+    [
+      store,
+      agentMode,
+      runtime,
+      effectiveModel,
+      workbenchPrefs.thinkingEffort,
+      collabIdentity,
+      mentionHolder,
+    ],
   )
 
   useEffect(() => {
@@ -594,6 +655,58 @@ export function App() {
     setStarted(true)
   }
 
+  const handleImportCanvasFile = useCallback(
+    async (file: File) => {
+      try {
+        const raw = await file.text()
+        let nextDoc: CanvasDocument
+        let nextTransactions: readonly AttributedTransaction[] = []
+        let nextSelectedIds: readonly string[] = []
+        let nextTitle = file.name.replace(/\.(repro\.)?json$/i, '') || '导入画布'
+
+        try {
+          const bundle = parseCanvasReproBundle(raw)
+          checkStructureInvariants(bundle.document.elements)
+          nextDoc = bundle.document
+          nextTransactions = bundle.transactions
+          nextSelectedIds = bundle.selectedIds
+          nextTitle = bundle.title || nextTitle
+        } catch {
+          const parsed = JSON.parse(raw) as CanvasDocument
+          if (!parsed || typeof parsed !== 'object' || !parsed.elements) {
+            throw new Error('不支持的画布 JSON 格式')
+          }
+          checkStructureInvariants(parsed.elements)
+          nextDoc = parsed
+          nextTitle = parsed.title || nextTitle
+        }
+
+        const session = createCanvasSession(nextTitle, nextDoc)
+        const hydratedSession = {
+          ...session,
+          transactions: nextTransactions.slice(-MAX_SESSION_TRANSACTIONS),
+        }
+        activeIdRef.current = hydratedSession.id
+        setSessionState((prev) => ({
+          sessions: [...prev.sessions, hydratedSession],
+          activeId: hydratedSession.id,
+        }))
+        store.reset(nextDoc)
+        if (nextTransactions.length > 0) {
+          hydrateStoreTransactions(store, nextTransactions)
+        }
+        if (nextSelectedIds.length > 0) {
+          store.setSelection(nextSelectedIds)
+        }
+        setStarted(true)
+        setView('canvas')
+      } catch (error) {
+        window.alert(`导入画布失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+    },
+    [store],
+  )
+
   const doClearAllCanvas = () => {
     for (const key of Object.keys(window.localStorage)) {
       if (key.startsWith('ac::')) window.localStorage.removeItem(key)
@@ -604,8 +717,9 @@ export function App() {
   return (
     <div
       ref={appRef}
-      className={`app-shell ${started ? 'is-workspace' : 'is-landing'}${started && sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${workbenchPrefs.theme === 'dark' ? ' is-dark-workspace' : ''}`}
-      data-theme={started ? workbenchPrefs.theme : 'light'}
+      className={`app-shell ${started ? 'is-workspace' : 'is-landing'}${started && sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${effectiveTheme === 'dark' ? ' is-dark-workspace is-dark-theme' : ''}`}
+      data-theme={effectiveTheme}
+      data-theme-pref={workbenchPrefs.theme}
     >
       {!started ? (
         <>
@@ -660,6 +774,8 @@ export function App() {
           <LandingHero
             onSubmit={startWorkspace}
             onStartBlank={() => startWorkspace()}
+            onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
+            onOpenSettings={() => setSettingsOpen(true)}
             modeLabel={describeModeShort(runtimeLabel, runtimeModel)}
             modeOptions={modeOptions}
             activeMode={agentMode}
@@ -705,6 +821,7 @@ export function App() {
             attributionEnabled={attributionEnabled}
             setAttributionEnabled={setAttributionEnabled}
             workbenchPrefs={workbenchPrefs}
+            effectiveTheme={effectiveTheme}
             updateWorkbenchPrefs={updateWorkbenchPrefs}
             collabClientRef={collabClientRef}
             collabStatus={collabStatus}
@@ -714,6 +831,8 @@ export function App() {
             sidebarCollapsed={sidebarCollapsed}
             onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
             onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
+            onMentionedIdsChange={handleMentionedIdsChange}
+            onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
           />
         </ActiveHarnessProvider>
       )}
@@ -750,8 +869,6 @@ export function App() {
         }
         theme={workbenchPrefs.theme}
         onThemeChange={(theme) => updateWorkbenchPrefs({ theme })}
-        workspaceDark={workbenchPrefs.theme === 'dark'}
-        onWorkspaceDarkToggle={(dark) => updateWorkbenchPrefs({ theme: dark ? 'dark' : 'light' })}
         thinkingEffort={workbenchPrefs.thinkingEffort}
         onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
         customModel={workbenchPrefs.customModel}
@@ -824,6 +941,7 @@ interface WorkspaceShellProps {
   readonly attributionEnabled: boolean
   readonly setAttributionEnabled: React.Dispatch<React.SetStateAction<boolean>>
   readonly workbenchPrefs: WorkbenchPreferences
+  readonly effectiveTheme: ResolvedTheme
   readonly updateWorkbenchPrefs: (patch: Partial<WorkbenchPreferences>) => void
   readonly collabClientRef: { current: CanvasCollabClient | null }
   readonly collabStatus: CollabStatus
@@ -833,6 +951,8 @@ interface WorkspaceShellProps {
   readonly sidebarCollapsed: boolean
   readonly onToggleSidebarCollapse: () => void
   readonly onOpenClearAllConfirm: () => void
+  readonly onMentionedIdsChange: (ids: readonly string[]) => void
+  readonly onImportCanvasFile: (file: File) => void
 }
 
 function WorkspaceShell({
@@ -866,6 +986,7 @@ function WorkspaceShell({
   attributionEnabled,
   setAttributionEnabled,
   workbenchPrefs,
+  effectiveTheme,
   updateWorkbenchPrefs,
   collabClientRef,
   collabStatus,
@@ -875,6 +996,8 @@ function WorkspaceShell({
   sidebarCollapsed,
   onToggleSidebarCollapse,
   onOpenClearAllConfirm,
+  onMentionedIdsChange,
+  onImportCanvasFile,
 }: WorkspaceShellProps) {
   const harness = useContext(HarnessContext)!
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
@@ -884,8 +1007,10 @@ function WorkspaceShell({
   const { undo, redo, canUndo, canRedo, previewEpisodeRevert, revertEpisode, revertedEpisodes } =
     useCanvasUndo(store, activeSession?.id, activeActorId)
 
-  const [rightTab, setRightTab] = useState<RightTab>('inspector')
+  const [rightTab, setRightTab] = useState<RightTab>('agent')
+  const [rightCollapsed, setRightCollapsed] = useState(false)
   const [rightWidth, setRightWidth] = useState(356)
+  const [canvasMoreOpen, setCanvasMoreOpen] = useState(false)
   const [auditElementFilter, setAuditElementFilter] = useState<string | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
   const [healthOpen, setHealthOpen] = useState(false)
@@ -938,6 +1063,18 @@ function WorkspaceShell({
     }
     return map
   }, [snapshot.document.elements])
+
+  const mentionableElements = useMemo<readonly MentionedElementRef[]>(
+    () =>
+      Object.values(snapshot.document.elements)
+        .filter((el) => el.type !== 'connector')
+        .map((el) => ({
+          id: el.id,
+          label: elementReadableLabel(el),
+          type: el.type,
+        })),
+    [snapshot.document.elements],
+  )
 
   const attributionSummary = useMemo(
     () =>
@@ -1030,17 +1167,18 @@ function WorkspaceShell({
 
   // 点击外部收起顶栏弹层
   useEffect(() => {
-    if (!exportMenuOpen && !collabMenuOpen && !healthOpen) return
+    if (!exportMenuOpen && !collabMenuOpen && !healthOpen && !canvasMoreOpen) return
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target
       if (target instanceof Element && target.closest('.topbar-popover-wrap')) return
       setExportMenuOpen(false)
       setCollabMenuOpen(false)
       setHealthOpen(false)
+      setCanvasMoreOpen(false)
     }
     window.addEventListener('pointerdown', onPointerDown)
     return () => window.removeEventListener('pointerdown', onPointerDown)
-  }, [exportMenuOpen, collabMenuOpen, healthOpen])
+  }, [exportMenuOpen, collabMenuOpen, healthOpen, canvasMoreOpen])
 
   // Space 按住平移视口支持
   useEffect(() => {
@@ -1622,16 +1760,9 @@ function WorkspaceShell({
     )
   }
 
-  const handleCanvasPrompt = (text: string, images: readonly AgentImage[] = []) => {
-    setCanvasPrompts((prev) => [
-      ...prev,
-      { id: Date.now(), text, ...(images.length === 0 ? {} : { images }) },
-    ])
-    setView('feed')
-  }
-
   const handleSendInRightAgent = (prompt: string) => {
     setView('canvas')
+    setRightCollapsed(false)
     setRightTab('agent')
     void harness.send(prompt)
   }
@@ -1683,6 +1814,7 @@ function WorkspaceShell({
         hint: '检查器',
         run: () => {
           setView('canvas')
+          setRightCollapsed(false)
           setRightTab('inspector')
         },
       },
@@ -1692,6 +1824,7 @@ function WorkspaceShell({
         hint: 'Agent',
         run: () => {
           setView('canvas')
+          setRightCollapsed(false)
           setRightTab('agent')
         },
       },
@@ -1701,15 +1834,15 @@ function WorkspaceShell({
         hint: `${auditSummary.counts.total} 条`,
         run: () => {
           setView('canvas')
+          setRightCollapsed(false)
           setRightTab('audit')
         },
       },
       {
         id: 'cmd-theme-toggle',
-        label: workbenchPrefs.theme === 'dark' ? '切换至晨雾浅色主题' : '切换至深空暗色主题',
+        label: effectiveTheme === 'dark' ? '切换至浅色主题' : '切换至深色主题',
         hint: '主题外观',
-        run: () =>
-          updateWorkbenchPrefs({ theme: workbenchPrefs.theme === 'dark' ? 'light' : 'dark' }),
+        run: () => updateWorkbenchPrefs({ theme: effectiveTheme === 'dark' ? 'light' : 'dark' }),
       },
       {
         id: 'cmd-health',
@@ -1746,7 +1879,7 @@ function WorkspaceShell({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [auditSummary.counts.total, healthReport.issues.length, workbenchPrefs.theme],
+    [auditSummary.counts.total, healthReport.issues.length, effectiveTheme],
   )
 
   return (
@@ -1754,6 +1887,7 @@ function WorkspaceShell({
       <Sidebar
         onFocusAgent={() => {
           if (view === 'canvas') {
+            setRightCollapsed(false)
             setRightTab('agent')
             window.setTimeout(() => {
               document
@@ -1959,6 +2093,10 @@ function WorkspaceShell({
               <span className="autosave">
                 <span className="autosave-dot" />
                 已自动保存
+                <span className="autosave-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span className="autosave-count">元素 {elementCount}</span>
               </span>
             </div>
           </div>
@@ -1984,45 +2122,41 @@ function WorkspaceShell({
                 {sessionsWarning}
               </span>
             )}
-            <button
-              type="button"
-              className="topbar-text-btn view-toggle"
-              onClick={() => setView(view === 'feed' ? 'canvas' : 'feed')}
-            >
-              {view === 'feed' ? (
-                <>
-                  <GridIcon size={16} />
-                  打开画布
-                </>
-              ) : (
-                <>
-                  <SparklesIcon size={16} />
-                  返回对话
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              className="topbar-text-btn close-canvas-btn"
-              onClick={() => setConfirmCloseCanvasOpen(true)}
-            >
-              <CloseIcon size={15} />
-              关闭画布
-            </button>
-            <span className="count-pill">元素 {elementCount}</span>
-
-            {view === 'canvas' && (
-              <span className="mode-pill-wrap">
-                <span className="mode-dot" aria-hidden="true" />
-                <ModeSelect
-                  className="mode-pill"
-                  options={modeOptions}
-                  value={agentMode}
-                  onChange={onModeChange}
-                  fallbackLabel={runtimeLabel}
-                />
-              </span>
+            {view === 'feed' && (
+              <button
+                type="button"
+                className="topbar-text-btn view-toggle"
+                onClick={() => setView('canvas')}
+              >
+                <GridIcon size={16} />
+                打开画布
+              </button>
             )}
+
+            {view === 'canvas' &&
+              (modeOptions.length > 1 ? (
+                <span className="mode-pill-wrap">
+                  <span className="mode-dot" aria-hidden="true" />
+                  <ModeSelect
+                    className="mode-pill"
+                    options={modeOptions}
+                    value={agentMode}
+                    onChange={onModeChange}
+                    fallbackLabel={runtimeLabel}
+                  />
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="mode-pill-wrap mode-setup-pill"
+                  data-testid="topbar-model-setup-btn"
+                  title="当前为离线 Mock 模式，点击打开模型设置"
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  <span className="mode-dot" aria-hidden="true" />
+                  <span className="mode-pill">{runtimeLabel}</span>
+                </button>
+              ))}
 
             <div className="icon-group">
               <button
@@ -2057,6 +2191,7 @@ function WorkspaceShell({
                 onClick={() => {
                   setExportMenuOpen(false)
                   setCollabMenuOpen(false)
+                  setCanvasMoreOpen(false)
                   setHealthOpen((prev) => !prev)
                 }}
               >
@@ -2120,6 +2255,7 @@ function WorkspaceShell({
                   if (view !== 'canvas') setView('canvas')
                   setCollabMenuOpen(false)
                   setHealthOpen(false)
+                  setCanvasMoreOpen(false)
                   setExportMenuOpen((prev) => !prev)
                 }}
               >
@@ -2177,6 +2313,7 @@ function WorkspaceShell({
                 onClick={() => {
                   setExportMenuOpen(false)
                   setHealthOpen(false)
+                  setCanvasMoreOpen(false)
                   setCollabMenuOpen((prev) => !prev)
                 }}
               >
@@ -2252,15 +2389,15 @@ function WorkspaceShell({
               type="button"
               className="icon-btn topbar-theme-btn"
               data-testid="theme-toggle-btn"
-              title={workbenchPrefs.theme === 'dark' ? '切换晨雾浅色主题' : '切换深空暗色主题'}
+              title={effectiveTheme === 'dark' ? '切换浅色主题' : '切换深色主题'}
               aria-label="切换外观主题"
               onClick={() =>
                 updateWorkbenchPrefs({
-                  theme: workbenchPrefs.theme === 'dark' ? 'light' : 'dark',
+                  theme: effectiveTheme === 'dark' ? 'light' : 'dark',
                 })
               }
             >
-              {workbenchPrefs.theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
+              {effectiveTheme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
             </button>
 
             <button
@@ -2273,6 +2410,71 @@ function WorkspaceShell({
             >
               <SearchIcon size={16} />
             </button>
+
+            {view === 'canvas' && (
+              <button
+                type="button"
+                className={`icon-btn${!rightCollapsed ? ' active' : ''}`}
+                data-testid="toggle-right-workbench-btn"
+                title={rightCollapsed ? '展开右侧协作面板' : '收起右侧协作面板'}
+                aria-label={rightCollapsed ? '展开右侧协作面板' : '收起右侧协作面板'}
+                aria-pressed={!rightCollapsed}
+                onClick={() => setRightCollapsed((prev) => !prev)}
+              >
+                <PanelRightIcon size={16} />
+              </button>
+            )}
+
+            <div className="topbar-popover-wrap">
+              <button
+                type="button"
+                className={`icon-btn${canvasMoreOpen ? ' active' : ''}`}
+                data-testid="canvas-more-btn"
+                title="更多画布操作"
+                aria-label="更多画布操作"
+                aria-expanded={canvasMoreOpen}
+                onClick={() => {
+                  setHealthOpen(false)
+                  setExportMenuOpen(false)
+                  setCollabMenuOpen(false)
+                  setCanvasMoreOpen((prev) => !prev)
+                }}
+              >
+                <MoreHorizontalIcon size={16} />
+              </button>
+              {canvasMoreOpen && (
+                <div
+                  className="topbar-popover canvas-more-popover"
+                  data-testid="canvas-more-popover"
+                >
+                  {view === 'canvas' && (
+                    <button
+                      type="button"
+                      className="popover-action-item"
+                      onClick={() => {
+                        setCanvasMoreOpen(false)
+                        setView('feed')
+                      }}
+                    >
+                      <strong>专注对话视图</strong>
+                      <span>切至全屏对话流查看完整执行记录</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="popover-action-item is-danger"
+                    data-testid="close-canvas-menu-item"
+                    onClick={() => {
+                      setCanvasMoreOpen(false)
+                      setConfirmCloseCanvasOpen(true)
+                    }}
+                  >
+                    <strong>关闭画布</strong>
+                    <span>删除当前画布会话并返回首页</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             {collabStatus.mode === 'collab' && collabStatus.peers.length > 0 ? (
               <div
@@ -2339,6 +2541,9 @@ function WorkspaceShell({
               previewMode={workbenchPrefs.dryRunPreview}
               onPreviewModeChange={(dryRunPreview) => updateWorkbenchPrefs({ dryRunPreview })}
               selectedCount={snapshot.selectedIds.length}
+              canvasElements={mentionableElements}
+              onMentionedIdsChange={onMentionedIdsChange}
+              onImportCanvasFile={onImportCanvasFile}
               elementLabels={elementLabels}
               revertedEpisodes={revertedEpisodes}
               onRevertEpisode={handleRequestRevertEpisode}
@@ -2630,6 +2835,7 @@ function WorkspaceShell({
                   onDeleteSelected={() => handleDeleteSelected(snapshot.selectedIds)}
                   onViewHistory={(id) => {
                     setAuditElementFilter(id)
+                    setRightCollapsed(false)
                     setRightTab('audit')
                   }}
                   onAskAi={handleSendInRightAgent}
@@ -2695,130 +2901,147 @@ function WorkspaceShell({
                   onCreateText={handleCreateText}
                   onCreateShape={handleCreateShape}
                 />
-                <CanvasComposer onSubmit={handleCanvasPrompt} />
               </div>
             </div>
 
-            {/* 右侧可调宽三标签智能协作舱 */}
-            <div
-              className="right-workbench"
-              style={{ width: rightWidth, flexBasis: rightWidth }}
-              data-testid="right-workbench"
-            >
+            {/* 右侧可调宽、可一键收起的三标签智能协作舱 */}
+            {!rightCollapsed && (
               <div
-                className="right-resize-handle"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="调整右侧面板宽度"
-                onPointerDown={beginRightResize}
-              />
-              <div className="right-workbench-inner">
-                <div className="right-tabs" role="tablist" aria-label="右侧工作台标签">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={rightTab === 'inspector'}
-                    data-testid="right-tab-inspector"
-                    className={`right-tab-btn${rightTab === 'inspector' ? ' active' : ''}`}
-                    onClick={() => setRightTab('inspector')}
-                  >
-                    <SlidersIcon size={13} />
-                    <span>属性与结构</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={rightTab === 'agent'}
-                    data-testid="right-tab-agent"
-                    className={`right-tab-btn${rightTab === 'agent' ? ' active' : ''}`}
-                    onClick={() => setRightTab('agent')}
-                  >
-                    <SparklesIcon size={13} />
-                    <span>AI 协作</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={rightTab === 'audit'}
-                    data-testid="right-tab-audit"
-                    className={`right-tab-btn${rightTab === 'audit' ? ' active' : ''}`}
-                    onClick={() => setRightTab('audit')}
-                  >
-                    <ActivityIcon size={13} />
-                    <span>操作日志</span>
-                    {auditSummary.counts.total > 0 && (
-                      <span className="right-tab-count">{auditSummary.counts.total}</span>
+                className="right-workbench"
+                style={{ width: rightWidth, flexBasis: rightWidth }}
+                data-testid="right-workbench"
+              >
+                <div
+                  className="right-resize-handle"
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="调整右侧面板宽度"
+                  onPointerDown={beginRightResize}
+                />
+                <div className="right-workbench-inner">
+                  <div className="right-tabs" role="tablist" aria-label="右侧工作台标签">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={rightTab === 'agent'}
+                      data-testid="right-tab-agent"
+                      className={`right-tab-btn${rightTab === 'agent' ? ' active' : ''}`}
+                      onClick={() => setRightTab('agent')}
+                    >
+                      <SparklesIcon size={13} />
+                      <span>AI 协作</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={rightTab === 'inspector'}
+                      data-testid="right-tab-inspector"
+                      className={`right-tab-btn${rightTab === 'inspector' ? ' active' : ''}`}
+                      onClick={() => setRightTab('inspector')}
+                    >
+                      <SlidersIcon size={13} />
+                      <span>属性与结构</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={rightTab === 'audit'}
+                      data-testid="right-tab-audit"
+                      className={`right-tab-btn${rightTab === 'audit' ? ' active' : ''}`}
+                      onClick={() => setRightTab('audit')}
+                    >
+                      <ActivityIcon size={13} />
+                      <span>操作日志</span>
+                      {auditSummary.counts.total > 0 && (
+                        <span className="right-tab-count">{auditSummary.counts.total}</span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="right-collapse-inline-btn"
+                      aria-label="收起右侧面板"
+                      title="收起右侧面板以最大化画布"
+                      onClick={() => setRightCollapsed(true)}
+                    >
+                      <CloseIcon size={13} />
+                    </button>
+                  </div>
+
+                  <div className="right-tab-body">
+                    {rightTab === 'inspector' && (
+                      <Inspector
+                        modeLabel={runtimeLabel}
+                        elements={elements}
+                        highlightedIds={snapshot.highlightedIds}
+                        selectedIds={snapshot.selectedIds}
+                        attributions={
+                          attributionEnabled ? attributionSummary.byElementId : undefined
+                        }
+                        onReflowScene={handleReflowScene}
+                        onEditScene={setEditingSceneId}
+                        onSelect={(id) => focusElements([id])}
+                        onUpdateElements={commitBatchUpdates}
+                        onDeleteElements={handleDeleteSelected}
+                        onDuplicateElements={cloneElementsBatch}
+                        onViewElementAudit={(id) => {
+                          setAuditElementFilter(id)
+                          setRightTab('audit')
+                        }}
+                        canvasWidth={CANVAS_WIDTH}
+                        canvasHeight={CANVAS_HEIGHT}
+                      />
                     )}
-                  </button>
-                </div>
 
-                <div className="right-tab-body">
-                  {rightTab === 'inspector' && (
-                    <Inspector
-                      modeLabel={runtimeLabel}
-                      elements={elements}
-                      highlightedIds={snapshot.highlightedIds}
-                      selectedIds={snapshot.selectedIds}
-                      attributions={attributionEnabled ? attributionSummary.byElementId : undefined}
-                      onReflowScene={handleReflowScene}
-                      onEditScene={setEditingSceneId}
-                      onSelect={(id) => focusElements([id])}
-                      onUpdateElements={commitBatchUpdates}
-                      onDeleteElements={handleDeleteSelected}
-                      onDuplicateElements={cloneElementsBatch}
-                      onViewElementAudit={(id) => {
-                        setAuditElementFilter(id)
-                        setRightTab('audit')
-                      }}
-                      canvasWidth={CANVAS_WIDTH}
-                      canvasHeight={CANVAS_HEIGHT}
-                    />
-                  )}
+                    {rightTab === 'agent' && (
+                      <AgentPanel
+                        canvasId={activeSession?.id}
+                        imageMode={imageMode}
+                        deps={panelDepsWithFocus}
+                        controller={harness}
+                        variant="sidebar"
+                        showModeSelect={false}
+                        modeLabel={describeMode(runtimeLabel, runtimeModel)}
+                        modeOptions={modeOptions}
+                        activeMode={agentMode}
+                        onModeChange={onModeChange}
+                        thinkingEffort={workbenchPrefs.thinkingEffort}
+                        onThinkingEffortChange={(thinkingEffort) =>
+                          updateWorkbenchPrefs({ thinkingEffort })
+                        }
+                        customModel={workbenchPrefs.customModel}
+                        onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
+                        previewMode={workbenchPrefs.dryRunPreview}
+                        onPreviewModeChange={(dryRunPreview) =>
+                          updateWorkbenchPrefs({ dryRunPreview })
+                        }
+                        selectedCount={snapshot.selectedIds.length}
+                        canvasElements={mentionableElements}
+                        onMentionedIdsChange={onMentionedIdsChange}
+                        onImportCanvasFile={onImportCanvasFile}
+                        elementLabels={elementLabels}
+                        revertedEpisodes={revertedEpisodes}
+                        onRevertEpisode={handleRequestRevertEpisode}
+                      />
+                    )}
 
-                  {rightTab === 'agent' && (
-                    <AgentPanel
-                      canvasId={activeSession?.id}
-                      imageMode={imageMode}
-                      deps={panelDepsWithFocus}
-                      controller={harness}
-                      variant="sidebar"
-                      showModeSelect={false}
-                      modeLabel={describeMode(runtimeLabel, runtimeModel)}
-                      modeOptions={modeOptions}
-                      activeMode={agentMode}
-                      onModeChange={onModeChange}
-                      thinkingEffort={workbenchPrefs.thinkingEffort}
-                      onThinkingEffortChange={(thinkingEffort) =>
-                        updateWorkbenchPrefs({ thinkingEffort })
-                      }
-                      customModel={workbenchPrefs.customModel}
-                      onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
-                      previewMode={workbenchPrefs.dryRunPreview}
-                      onPreviewModeChange={(dryRunPreview) =>
-                        updateWorkbenchPrefs({ dryRunPreview })
-                      }
-                      selectedCount={snapshot.selectedIds.length}
-                      elementLabels={elementLabels}
-                      revertedEpisodes={revertedEpisodes}
-                      onRevertEpisode={handleRequestRevertEpisode}
-                    />
-                  )}
-
-                  {rightTab === 'audit' && (
-                    <AuditTimeline
-                      summary={auditSummary}
-                      filterElementId={auditElementFilter}
-                      filterElementTitle={
-                        auditElementFilter !== null ? elementLabels[auditElementFilter] : undefined
-                      }
-                      onClearElementFilter={() => setAuditElementFilter(null)}
-                      onFocusElements={(ids) => focusElements(ids)}
-                      onRevertEpisode={handleRequestRevertEpisode}
-                    />
-                  )}
+                    {rightTab === 'audit' && (
+                      <AuditTimeline
+                        summary={auditSummary}
+                        filterElementId={auditElementFilter}
+                        filterElementTitle={
+                          auditElementFilter !== null
+                            ? elementLabels[auditElementFilter]
+                            : undefined
+                        }
+                        onClearElementFilter={() => setAuditElementFilter(null)}
+                        onFocusElements={(ids) => focusElements(ids)}
+                        onRevertEpisode={handleRequestRevertEpisode}
+                      />
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </section>

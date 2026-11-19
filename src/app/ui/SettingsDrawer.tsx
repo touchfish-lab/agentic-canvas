@@ -10,7 +10,7 @@ import type { ModeOption } from '../../agent/panel'
 import type { ThinkingEffort } from '../../agent/runtime'
 import type { WorkbenchTheme } from '../modelConfigPreference'
 import { describeModeShort } from '../modeLabel'
-import { CloseIcon, MoonIcon, SparklesIcon, SunIcon } from './icons'
+import { CloseIcon, MonitorIcon, MoonIcon, SparklesIcon, SunIcon } from './icons'
 
 export interface SettingsDrawerProps {
   readonly open: boolean
@@ -71,10 +71,8 @@ export function SettingsDrawer({
   collabEnabled = false,
   onCollabToggle,
   collabStatusText,
-  theme = 'dark',
+  theme = 'system',
   onThemeChange,
-  workspaceDark = theme === 'dark',
-  onWorkspaceDarkToggle,
   thinkingEffort = 'off',
   onThinkingEffortChange,
   customModel = '',
@@ -209,34 +207,39 @@ export function SettingsDrawer({
             <div className="settings-label">外观与画布</div>
 
             {onThemeChange !== undefined && (
-              <div className="settings-theme-row" role="radiogroup" aria-label="工作台外观主题">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={theme === 'dark'}
-                  data-testid="settings-theme-dark"
-                  className={`settings-theme-btn${theme === 'dark' ? ' active' : ''}`}
-                  onClick={() => {
-                    onThemeChange('dark')
-                    onWorkspaceDarkToggle?.(true)
-                  }}
-                >
-                  <MoonIcon size={14} />
-                  <span>深空暗色</span>
-                </button>
+              <div className="settings-theme-row" role="radiogroup" aria-label="外观主题">
                 <button
                   type="button"
                   role="radio"
                   aria-checked={theme === 'light'}
                   data-testid="settings-theme-light"
                   className={`settings-theme-btn${theme === 'light' ? ' active' : ''}`}
-                  onClick={() => {
-                    onThemeChange('light')
-                    onWorkspaceDarkToggle?.(false)
-                  }}
+                  onClick={() => onThemeChange('light')}
                 >
                   <SunIcon size={14} />
-                  <span>晨雾浅色</span>
+                  <span>浅色</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === 'dark'}
+                  data-testid="settings-theme-dark"
+                  className={`settings-theme-btn${theme === 'dark' ? ' active' : ''}`}
+                  onClick={() => onThemeChange('dark')}
+                >
+                  <MoonIcon size={14} />
+                  <span>深色</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === 'system'}
+                  data-testid="settings-theme-system"
+                  className={`settings-theme-btn${theme === 'system' ? ' active' : ''}`}
+                  onClick={() => onThemeChange('system')}
+                >
+                  <MonitorIcon size={14} />
+                  <span>跟随系统</span>
                 </button>
               </div>
             )}
@@ -252,23 +255,6 @@ export function SettingsDrawer({
                 className="settings-switch"
                 checked={ambientEnabled}
                 onChange={(event) => onAmbientToggle(event.target.checked)}
-              />
-            </label>
-            <label className="settings-toggle" style={{ marginTop: 8 }}>
-              <span className="settings-toggle-text">
-                <strong>深色工作台</strong>
-                <span>默认关闭，保留浅色画布；开启后使用深色艺术家外壳</span>
-              </span>
-              <input
-                type="checkbox"
-                className="settings-switch"
-                data-testid="settings-theme-switch"
-                checked={workspaceDark}
-                onChange={(event) => {
-                  const dark = event.target.checked
-                  onWorkspaceDarkToggle?.(dark)
-                  onThemeChange?.(dark ? 'dark' : 'light')
-                }}
               />
             </label>
             {onAttributionToggle !== undefined && (

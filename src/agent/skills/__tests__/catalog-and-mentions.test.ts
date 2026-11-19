@@ -1,0 +1,112 @@
+/**
+ * 画布技能目录、内联触发器识别与 ContextBuilder `@` 提及注入单元测试。
+ */
+
+import { describe, expect, it } from 'vitest'
+import { createCanvasStore } from '../../../canvas/store'
+import {
+  buildShapeElement,
+  buildTextElement,
+  buildUserCreateTransaction,
+} from '../../../canvas/interactions/userTransactions'
+import { buildCanvasContext } from '../../context/build'
+import { renderCanvasContext, toPromptPayload } from '../../context/render'
+import { detectInlineTrigger, stripInlineTrigger } from '../../panel/contextTrigger'
+import {
+  CANVAS_SKILLS,
+  composePromptWithContext,
+  filterCanvasSkills,
+  findCanvasSkill,
+} from '../catalog'
+
+describe('Canvas Skills 目录与内联触发器', () => {
+  it('提供 5 项结构化技能，支持按命令/名称/描述检索', () => {
+    expect(CANVAS_SKILLS).toHaveLength(5)
+    expect(findCanvasSkill('audit-and-fix')?.command).toBe('audit')
+    expect(findCanvasSkill('missing')).toBeUndefined()
+
+    expect(filterCanvasSkills('audit').map((s) => s.id)).toEqual(['audit-and-fix'])
+    expect(filterCanvasSkills('排布').map((s) => s.id)).toEqual(['tidy-layout'])
+    expect(filterCanvasSkills('')).toHaveLength(5)
+  })
+
+  it('composePromptWithContext 正确组合技能、@ 提及元素与自然语言', () => {
+    const skill = findCanvasSkill('audit-and-fix')!
+    const mention = { id: 'el-gw', label: '网关节点', type: 'shape' }
+
+    expect(composePromptWithContext({ text: '', skill })).toBe(skill.defaultPrompt)
+    expect(composePromptWithContext({ text: '只检查左侧分支', skill })).toBe(
+      `${skill.promptPrefix}只检查左侧分支`,
+    )
+    expect(
+      composePromptWithContext({
+        text: '把字体改大',
+        mentionedElements: [mention],
+      }),
+    ).toBe('针对元素 「网关节点」(el-gw)：把字体改大')
+    expect(
+      composePromptWithContext({
+        text: '',
+        mentionedElements: [mention],
+      }),
+    ).toBe('针对元素 「网关节点」(el-gw)：请解释这些选中/提及元素的内容与结构')
+  })
+
+  it('detectInlineTrigger 与 stripInlineTrigger 识别并清理 / 与 @ 触发词', () => {
+    expect(detectInlineTrigger('/aud', false)).toEqual({
+      kind: 'skills',
+      query: 'aud',
+      startIndex: 0,
+    })
+    expect(detectInlineTrigger('/audit 额外参数', true)).toBeNull()
+    expect(detectInlineTrigger('请修改 @网关', false)).toBeNull()
+
+    const mentionMatch = detectInlineTrigger('请修改 @网关', true)
+    expect(mentionMatch).toEqual({
+      kind: 'mentions',
+      query: '网关',
+      startIndex: 4,
+    })
+    expect(stripInlineTrigger('请修改 @网关', mentionMatch)).toBe('请修改')
+    expect(stripInlineTrigger('/flow', detectInlineTrigger('/flow', true))).toBe('')
+  })
+})
+
+describe('ContextBuilder @ 提及优先级与渲染', () => {
+  it('低预算裁剪时 @ 提及元素完整保留在 mentioned 中且不重复出现在 elementIndex', () => {
+    const store = createCanvasStore()
+    const target = buildShapeElement({ x: 900, y: 600 }, 'rectangle', '核心支付网关')
+    const others = Array.from({ length: 14 }, (_, idx) =>
+      buildTextElement({ x: idx * 70, y: 120 }, `普通节点 ${idx}`),
+    )
+    store.applyTransaction(buildUserCreateTransaction([target, ...others], 'ep-mention'))
+
+    const context = buildCanvasContext(store, {
+      mentionedIds: [target.id, 'non-existent-id'],
+      maxChars: 4300,
+    })
+
+    expect(context.mentioned?.map((item) => item.id)).toEqual([target.id])
+    expect(context.elementIndex.map((item) => item.id)).not.toContain(target.id)
+
+    const payload = toPromptPayload(context)
+    expect(payload.mentioned?.map((item) => item.id)).toEqual([target.id])
+
+    const rendered = renderCanvasContext(context)
+    expect(rendered).toContain('核心支付网关')
+    expect(rendered).toContain('通过 @ 明确点名的目标元素')
+    expect(context.estimatedChars).toBe(rendered.length)
+  })
+
+  it('无 @ 提及时 payload 与 system prompt 不注入多余 mentioned 字段与指令', () => {
+    const store = createCanvasStore()
+    const node = buildTextElement({ x: 100, y: 100 }, '单节点')
+    store.applyTransaction(buildUserCreateTransaction([node], 'ep-plain'))
+
+    const context = buildCanvasContext(store)
+    const payload = toPromptPayload(context)
+
+    expect('mentioned' in payload).toBe(false)
+    expect(renderCanvasContext(context)).not.toContain('通过 @ 明确点名的目标元素')
+  })
+})

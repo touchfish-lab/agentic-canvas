@@ -1,0 +1,196 @@
+/**
+ * PR-A 集成测试：
+ * 1) 落地页与工作台三态主题（浅色 / 深色 / 跟随系统）统一、零闪烁与设置抽屉单入口；
+ * 2) 统一 `+`（Add Context）菜单、`/` 画布技能选择器与工作台 `@` 提及画布元素闭环；
+ * 3) 工作台减噪布局：默认聚焦右侧 AI 协作舱、移除底部重复输入框、右侧面板可一键折叠、JSON 导入画布。
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { App } from '../App'
+import { createEmptyCanvasDocument } from '../../shared/element'
+
+type MatchMediaListener = (event: MediaQueryListEvent) => void
+
+function mockPrefersColorScheme(initialDark: boolean) {
+  let matches = initialDark
+  const listeners = new Set<MatchMediaListener>()
+
+  const mql = {
+    get matches() {
+      return matches
+    },
+    media: '(prefers-color-scheme: dark)',
+    onchange: null,
+    addEventListener: (_event: string, listener: MatchMediaListener) => {
+      listeners.add(listener)
+    },
+    removeEventListener: (_event: string, listener: MatchMediaListener) => {
+      listeners.delete(listener)
+    },
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => true,
+  } as unknown as MediaQueryList
+
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: vi.fn().mockReturnValue(mql),
+  })
+
+  return {
+    setDark(nextDark: boolean) {
+      matches = nextDark
+      const event = { matches: nextDark, media: mql.media } as MediaQueryListEvent
+      for (const listener of listeners) {
+        listener(event)
+      }
+    },
+  }
+}
+
+describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    window.sessionStorage.clear()
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'mock')
+    vi.stubEnv('VITE_AGENT_MODEL', '')
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  })
+
+  it('落地页与工作台共享同一套三态主题（默认跟随系统），设置抽屉仅保留唯一三段主题选择器', async () => {
+    const scheme = mockPrefersColorScheme(true)
+    const { container } = render(<App />)
+
+    // 系统偏好深色时，落地页即呈深色主题（进入工作台无突兀明暗跳变）
+    const shell = container.querySelector('.app-shell')
+    expect(shell?.getAttribute('data-theme')).toBe('dark')
+
+    // 系统切换为浅色时实时跟随
+    scheme.setDark(false)
+    await waitFor(() => {
+      expect(shell?.getAttribute('data-theme')).toBe('light')
+    })
+
+    // 打开设置抽屉，应只有唯一三段主题选择器，不再存在重复的深色工作台勾选开关
+    fireEvent.click(screen.getByTestId('landing-open-settings'))
+    expect(screen.getByTestId('settings-theme-light')).toBeTruthy()
+    expect(screen.getByTestId('settings-theme-dark')).toBeTruthy()
+    expect(screen.getByTestId('settings-theme-system')).toBeTruthy()
+    expect(screen.queryByText('深色工作台')).toBeNull()
+
+    // 手动选定深色后，进入工作台仍保持深色
+    fireEvent.click(screen.getByTestId('settings-theme-dark'))
+    expect(shell?.getAttribute('data-theme')).toBe('dark')
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭设置' }))
+    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
+
+    const workspaceShell = container.querySelector('.app-shell')
+    expect(workspaceShell?.getAttribute('data-theme')).toBe('dark')
+  })
+
+  it('落地页统一使用 + 添加上下文菜单，不展示无效的 @ 提及，并支持 / 选择画布技能', () => {
+    mockPrefersColorScheme(false)
+    render(<App />)
+
+    // 不再存在旧版无实际能力的占位按钮组
+    expect(screen.queryByRole('button', { name: '@ 提及' })).toBeNull()
+
+    fireEvent.click(screen.getByTestId('composer-add-context-btn'))
+    const menu = screen.getByTestId('context-menu')
+    expect(within(menu).getByTestId('ctx-action-image')).toBeTruthy()
+    expect(within(menu).getByTestId('ctx-action-skills')).toBeTruthy()
+    expect(within(menu).getByTestId('ctx-action-import')).toBeTruthy()
+    expect(within(menu).queryByTestId('ctx-action-mentions')).toBeNull()
+
+    // 通过菜单进入技能选择并挂载胶囊
+    fireEvent.click(within(menu).getByTestId('ctx-action-skills'))
+    const skillsPicker = screen.getByTestId('skills-picker')
+    fireEvent.click(within(skillsPicker).getByTestId('skill-option-structured-scene'))
+    expect(screen.getByTestId('active-skill-chip').textContent).toContain('结构化场景生成')
+
+    // 可一键移除技能胶囊
+    fireEvent.click(screen.getByRole('button', { name: '移除技能 结构化场景生成' }))
+    expect(screen.queryByTestId('active-skill-chip')).toBeNull()
+  })
+
+  it('工作台移除重复底部输入框，支持折叠右侧协作舱、@ 提及高亮与 JSON 导入画布', async () => {
+    mockPrefersColorScheme(false)
+    const { container } = render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
+
+    // 移除冗余底部画布输入框，右侧默认聚焦 AI 协作标签页
+    expect(container.querySelector('.canvas-agent-composer')).toBeNull()
+    expect(screen.getByTestId('right-tab-agent').getAttribute('aria-selected')).toBe('true')
+
+    // 一键折叠与重新展开右侧面板
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    expect(screen.queryByTestId('right-workbench')).toBeNull()
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    const dock = await screen.findByTestId('right-workbench')
+
+    // 先生成流程图元素以便测试 @ 提及
+    fireEvent.click(screen.getByTestId('template-flow'))
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)
+    })
+
+    // 在右侧协作输入框键入 @ 唤起画布元素选择器，悬停高亮并选中挂载胶囊
+    const input = within(dock).getByLabelText('指令输入')
+    fireEvent.change(input, { target: { value: '请优化 @' } })
+
+    const picker = await within(dock).findByTestId('mention-picker')
+    const firstOption = picker.querySelector<HTMLButtonElement>('[data-testid^="mention-option-"]')
+    expect(firstOption).not.toBeNull()
+    const targetId = firstOption!.getAttribute('data-testid')!.replace('mention-option-', '')
+
+    // 悬停应联动高亮画布对应节点
+    fireEvent.mouseEnter(firstOption!)
+    expect(
+      container.querySelector(`[data-element-id="${targetId}"]`)?.getAttribute('data-highlighted'),
+    ).toBe('true')
+
+    // 点击选中后生成可移除提及胶囊，并清理输入末尾的 @ 触发符
+    fireEvent.click(firstOption!)
+    expect(within(dock).getByTestId(`mention-chip-${targetId}`)).toBeTruthy()
+    expect((input as HTMLTextAreaElement).value).toBe('请优化')
+
+    // 导入合法 JSON 画布文件应直接载入画布并弹出提示
+    const importedDoc = {
+      ...createEmptyCanvasDocument(),
+      title: '导入架构图',
+      elements: {
+        'el-import-1': {
+          id: 'el-import-1',
+          type: 'text',
+          position: { x: 120, y: 120 },
+          size: { width: 180, height: 48 },
+          text: '已导入的节点',
+          style: {},
+        },
+      },
+    }
+    const jsonFile = new File([JSON.stringify(importedDoc)], 'imported.json', {
+      type: 'application/json',
+    })
+    Object.defineProperty(jsonFile, 'text', {
+      value: () => Promise.resolve(JSON.stringify(importedDoc)),
+    })
+
+    const importInput = within(dock).getByTestId('agent-import-input')
+    fireEvent.change(importInput, { target: { files: [jsonFile] } })
+
+    await waitFor(() => {
+      expect(container.textContent).toContain('已导入的节点')
+    })
+    expect(screen.getByRole('heading', { name: '导入架构图' })).toBeTruthy()
+    expect(screen.getByText('元素 1')).toBeTruthy()
+  })
+})

@@ -14,6 +14,8 @@ import { classifyTransactionRole, resolveActorLabel } from './version-summary'
 
 export interface BuildContextOptions {
   readonly selectedIds?: readonly string[]
+  /** 用户通过输入框 @ 提及明确指定的元素 ID，将作为最高优先级目标置顶注入且不裁剪 */
+  readonly mentionedIds?: readonly string[]
   readonly nearbyLimit?: number
   readonly historyLimit?: number
   /** 渲染后 system 文本的字符预算(含身份说明);默认 14500,选中元素不计入裁剪。 */
@@ -44,6 +46,22 @@ const EMPTY_CONTEXT: CanvasContext = {
 const PROMPT_OVERHEAD_CHARS =
   renderCanvasContext(EMPTY_CONTEXT).length -
   JSON.stringify(toPromptPayload(EMPTY_CONTEXT), null, 2).length
+
+const EMPTY_MENTIONED_CONTEXT: CanvasContext = {
+  ...EMPTY_CONTEXT,
+  mentioned: [
+    {
+      id: 'm',
+      type: 'text',
+      text: '',
+      position: { x: 0, y: 0 },
+      size: { width: 0, height: 0 },
+    },
+  ],
+}
+const PROMPT_OVERHEAD_WITH_MENTIONS_CHARS =
+  renderCanvasContext(EMPTY_MENTIONED_CONTEXT).length -
+  JSON.stringify(toPromptPayload(EMPTY_MENTIONED_CONTEXT), null, 2).length
 
 function toContextElement(element: CanvasElement): ContextElement {
   return {
@@ -246,9 +264,10 @@ function buildHistory(
   return [...grouped.values()].slice(-limit)
 }
 
-function estimateChars(value: unknown): number {
+function estimateChars(value: unknown, hasMentions: boolean): number {
   // 与 renderCanvasContext 一致地按 pretty JSON 计量:预算要能对上真实请求
-  return PROMPT_OVERHEAD_CHARS + JSON.stringify(value, null, 2).length
+  const overhead = hasMentions ? PROMPT_OVERHEAD_WITH_MENTIONS_CHARS : PROMPT_OVERHEAD_CHARS
+  return overhead + JSON.stringify(value, null, 2).length
 }
 export function buildCanvasContext(
   store: CanvasStore,
@@ -258,17 +277,20 @@ export function buildCanvasContext(
   const elements = Object.values(snapshot.document.elements)
   const byId = new Map(elements.map((element) => [element.id, element]))
   const selectedIds = new Set(options.selectedIds ?? snapshot.selectedIds)
+  const mentionedIds = new Set(options.mentionedIds ?? [])
+  const pinnedIds = new Set<string>([...selectedIds, ...mentionedIds])
   const selected = elements.filter((element) => selectedIds.has(element.id)).map(toContextElement)
+  const mentioned = elements.filter((element) => mentionedIds.has(element.id)).map(toContextElement)
 
-  const selectedCenters = elements
-    .filter((element) => selectedIds.has(element.id))
+  const pinnedCenters = elements
+    .filter((element) => pinnedIds.has(element.id))
     .map((element) => anchorCenter(element, byId))
   const allCenters = elements.map((element) => anchorCenter(element, byId))
   const reference =
-    selectedCenters.length > 0
+    pinnedCenters.length > 0
       ? {
-          x: selectedCenters.reduce((sum, center) => sum + center.x, 0) / selectedCenters.length,
-          y: selectedCenters.reduce((sum, center) => sum + center.y, 0) / selectedCenters.length,
+          x: pinnedCenters.reduce((sum, center) => sum + center.x, 0) / pinnedCenters.length,
+          y: pinnedCenters.reduce((sum, center) => sum + center.y, 0) / pinnedCenters.length,
         }
       : {
           x: allCenters.reduce((sum, center) => sum + center.x, 0) / Math.max(allCenters.length, 1),
@@ -277,7 +299,7 @@ export function buildCanvasContext(
 
   const nearbyLimit = options.nearbyLimit ?? DEFAULT_NEARBY_LIMIT
   const nearby = elements
-    .filter((element) => !selectedIds.has(element.id))
+    .filter((element) => !pinnedIds.has(element.id))
     .map((element) => ({ element, center: anchorCenter(element, byId) }))
     .sort(
       (a, b) =>
@@ -295,9 +317,9 @@ export function buildCanvasContext(
   const summary = buildSummary(elements)
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS
 
-  // 元素目录按 y/x 排列;选中元素已由 selected 完整给出,不再在目录里重复占预算
+  // 元素目录按 y/x 排列;选中与 @ 提及元素已完整给出,不再在目录里重复占预算
   const sortedForIndex = [...elements]
-    .filter((element) => !selectedIds.has(element.id))
+    .filter((element) => !pinnedIds.has(element.id))
     .sort((left, right) => {
       if (left.position.y !== right.position.y) return left.position.y - right.position.y
       return left.position.x - right.position.x
@@ -307,13 +329,24 @@ export function buildCanvasContext(
   const visibleCount = (): number => {
     const ids = new Set<string>()
     for (const element of selected) ids.add(element.id)
+    for (const element of mentioned) ids.add(element.id)
     for (const element of nearby) ids.add(element.id)
     for (const element of elementIndex) ids.add(element.id)
     return ids.size
   }
 
-  const estimate = (): number =>
-    estimateChars({ summary, selected, nearby, elementIndex, history, omitted: 0 })
+  const payloadOf = (omittedCount: number) => ({
+    summary,
+    selected,
+    ...(mentioned.length > 0 ? { mentioned } : {}),
+    nearby,
+    elementIndex,
+    history,
+    omitted: omittedCount,
+  })
+
+  const hasMentions = mentioned.length > 0
+  const estimate = (): number => estimateChars(payloadOf(0), hasMentions)
   let estimatedChars = estimate()
   // 裁剪顺序(从代价最低到最高):历史 → 元素目录尾部 → 附近元素
   while (estimatedChars > maxChars && history.length > 0) {
@@ -331,7 +364,16 @@ export function buildCanvasContext(
 
   // 预算仍不够时,显式告知模型「目录不完整」,避免它以为没列出的元素就不存在
   const omitted = elements.length - visibleCount()
-  estimatedChars = estimateChars({ summary, selected, nearby, elementIndex, history, omitted })
+  estimatedChars = estimateChars(payloadOf(omitted), hasMentions)
 
-  return { summary, selected, nearby, elementIndex, history, omitted, estimatedChars }
+  return {
+    summary,
+    selected,
+    ...(mentioned.length > 0 ? { mentioned } : {}),
+    nearby,
+    elementIndex,
+    history,
+    omitted,
+    estimatedChars,
+  }
 }
