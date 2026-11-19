@@ -3017,6 +3017,7 @@ function WorkspaceShell({
                         selectedCount={snapshot.selectedIds.length}
                         canvasElements={mentionableElements}
                         onMentionedIdsChange={onMentionedIdsChange}
+                        onHoverHighlight={basePanelDeps.onHighlight}
                         onImportCanvasFile={onImportCanvasFile}
                         elementLabels={elementLabels}
                         revertedEpisodes={revertedEpisodes}

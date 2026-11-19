@@ -125,6 +125,8 @@ export interface AgentPanelProps {
   readonly canvasElements?: readonly MentionedElementRef[]
   /** 同步当前回合通过 `@` 显式提及的元素 ID，供 ContextBuilder 置顶注入 */
   readonly onMentionedIdsChange?: (ids: readonly string[]) => void
+  /** `@` 浮层悬停时纯高亮回调（不强制平移视口，避免鼠标扫过时画布跳动） */
+  readonly onHoverHighlight?: (ids: readonly string[]) => void
   /** 从 `+` 菜单导入画布 JSON 或故障复现包 */
   readonly onImportCanvasFile?: (file: File) => void
   /** 画布元素可读标签映射,供引用胶囊显示可读标题 */
@@ -302,6 +304,7 @@ function AgentPanelView({
   selectedCount = 0,
   canvasElements,
   onMentionedIdsChange,
+  onHoverHighlight,
   onImportCanvasFile,
   elementLabels,
   revertedEpisodes,
@@ -438,9 +441,10 @@ function AgentPanelView({
 
   const handleHoverMention = useCallback(
     (id: string | null) => {
-      deps.onHighlight(id === null ? [] : [id])
+      const highlight = onHoverHighlight ?? deps.onHighlight
+      highlight(id === null ? [] : [id])
     },
-    [deps],
+    [deps, onHoverHighlight],
   )
 
   const handleSubmit = () => {
