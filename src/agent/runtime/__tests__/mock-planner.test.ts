@@ -511,6 +511,12 @@ describe('离线智能动态规划 Mock Runtime', () => {
     ).toHaveLength(0)
 
     store.setSelection(['r1', 'r2'])
+    const gridTurn = await runTurn(harness, '把选中的这两个元素按网格矩阵整理排布')
+    expect(gridTurn.tools).toEqual(['arrange_elements'])
+    expect(gridTurn.text).toContain('grid')
+    expect(store.getDocument().elements['r3']?.position).toEqual(r3Before)
+
+    store.setSelection(['r1', 'r2'])
     const connectTurn = await runTurn(harness, '帮我用 connect_elements 连接选中节点')
     expect(connectTurn.tools).toEqual(['connect_elements'])
     const edges = Object.values(store.getDocument().elements)
@@ -520,6 +526,72 @@ describe('离线智能动态规划 Mock Runtime', () => {
           `${(element as { fromId: string }).fromId}->${(element as { toId: string }).toId}`,
       )
     expect(edges).toEqual(['r1->r2'])
+  })
+
+  it('含布局或连线词汇的只读提问优先走问答分支且画布保持零修改', async () => {
+    const { store, harness } = makeHarnessSetup()
+    store.applyTransaction({
+      id: 'tx-readonly-inquiry',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'ep-readonly-inquiry',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [
+        {
+          kind: 'create',
+          element: {
+            id: 'q1',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 100, y: 120 },
+            size: { width: 150, height: 80 },
+            text: '接入节点',
+            style: {},
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'q2',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 320, y: 180 },
+            size: { width: 150, height: 80 },
+            text: '处理节点',
+            style: {},
+          },
+        },
+        {
+          kind: 'create',
+          element: {
+            id: 'q3',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 560, y: 140 },
+            size: { width: 150, height: 80 },
+            text: '输出节点',
+            style: {},
+          },
+        },
+      ],
+    })
+
+    store.setSelection(['q1', 'q2', 'q3'])
+    const beforeSnapshot = JSON.stringify(store.getDocument().elements)
+
+    const inquiryPrompts = [
+      '请解释选中的这三个元素为什么没有对齐',
+      '介绍下当前画布的对齐情况',
+      '解释一下这几个元素该怎么排列',
+      '选中的节点是否已经连接？',
+    ]
+
+    for (const prompt of inquiryPrompts) {
+      const turn = await runTurn(harness, prompt)
+      expect(turn.tools).toEqual([])
+      expect(turn.text).toContain('q1')
+      expect(JSON.stringify(store.getDocument().elements)).toBe(beforeSnapshot)
+    }
   })
 
   it('搜索元素、补充连线、整理排布与选区问答全部基于真实画布状态响应', async () => {

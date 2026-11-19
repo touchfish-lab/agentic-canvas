@@ -8,7 +8,15 @@ import { globalIgnores } from 'eslint/config'
 
 // lint 以零错误为通过标准(project-scaffold 规格):CI 中 eslint 非零即失败
 export default tseslint.config([
-  globalIgnores(['dist', 'build', 'coverage', 'playwright-report', 'test-results', 'node_modules']),
+  globalIgnores([
+    'dist',
+    'build',
+    'coverage',
+    'playwright-report',
+    'test-results',
+    'evals/reports',
+    'node_modules',
+  ]),
   {
     files: ['**/*.{js,ts,tsx}'],
     extends: [js.configs.recommended, tseslint.configs.recommended],

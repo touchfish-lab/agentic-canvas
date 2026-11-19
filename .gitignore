@@ -5,6 +5,7 @@ build/
 coverage/
 playwright-report/
 test-results/
+evals/reports/
 
 # 环境变量(API key 绝不进仓库)
 .env

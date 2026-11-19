@@ -486,8 +486,27 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       return
     }
 
-    // 3. 画布现状与选区问答（纯读快照）
-    if (/当前画布|画布有什么|有哪些元素|几个元素|解释|介绍|选中.*(内容|元素)/.test(message)) {
+    const hasExplicitToolIntent =
+      sceneTemplate !== undefined ||
+      /连接|连线|串联|整理|排布|排列|对齐|网格|横向|纵向|搜索|查找|定位|找一下/.test(message)
+
+    const hasPoliteActionPrefix =
+      /^(?:嗨.*麻烦|请|麻烦|能|可以|能否|能不能)?(?:帮我)?(?:画|生成|创建|绘制|制作|新建|把|将|连接|连线|串联|整理|排布|排列|用\s*(?:arrange_elements|connect_elements))/.test(
+        message,
+      )
+
+    const isExplicitReadOnlyInquiry =
+      !/搜索|查找|定位|找一下/.test(message) &&
+      (/解释|介绍|说明一下|讲一下|为什么|为何|画布有什么|有哪些元素|几个元素|什么元素/.test(
+        message,
+      ) ||
+        (!hasPoliteActionPrefix && /(?:怎么|如何|是否|有没有|吗[？?]?$|[？?]$)/.test(message)))
+
+    // 3. 画布现状与选区问答（显式只读提问优先，避免误触发写工具改写画布）
+    if (
+      isExplicitReadOnlyInquiry ||
+      (!hasExplicitToolIntent && /当前画布|选中.*(内容|元素)/.test(message))
+    ) {
       const snapshot = deps.getSnapshot()
       const elements = snapshot.document.elements
       const selected = snapshot.selectedIds

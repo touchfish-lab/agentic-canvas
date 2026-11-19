@@ -1,8 +1,8 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": ["node"]
+    "types": ["node", "vite/client"]
   },
-  "include": ["playwright.config.ts", "e2e/**/*.ts", "scripts/**/*.ts"],
+  "include": ["playwright.config.ts", "e2e/**/*.ts", "evals/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["node_modules", "dist", "build"]
 }

@@ -23,7 +23,10 @@
     "test:coverage": "vitest run --coverage.enabled=true",
     "test:gaps": "tsx scripts/audit-test-gaps.ts --mutate",
     "test:matrix": "tsx scripts/verify-feature-matrix.ts",
-    "test:e2e": "npm run build && npm run build:server && playwright test"
+    "test:e2e": "npm run build && npm run build:server && playwright test",
+    "eval:mock": "tsx evals/cli.ts --provider mock",
+    "eval": "tsx evals/cli.ts",
+    "eval:perturb": "tsx evals/cli.ts --provider mock --perturb"
   },
   "dependencies": {
     "@fontsource/bebas-neue": "^5.3.0",
