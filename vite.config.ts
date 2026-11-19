@@ -2,15 +2,21 @@ import { URL, fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
-import { handleProviderProxy, type ProviderProxyOptions } from './src/server/provider-proxy'
-import { handleWebSearch, type WebSearchOptions } from './src/server/web-search'
+import { handleProviderProxy } from './src/server/provider-proxy'
+import {
+  createProviderConfigStore,
+  handleProviderSettings,
+  handleProviderTest,
+  type ProviderConfigStore,
+} from './src/server/provider-config'
+import { handleWebSearch } from './src/server/web-search'
 import { createCollabRelayServer } from './src/server/collab-relay'
 import { handleImageProxy } from './src/server/image-proxy'
 import { handleImageGeneration, type ImageGenerationConfig } from './src/server/image-generation'
 import { openGeneratedAsset } from './src/server/generated-assets'
 import { handleEnvironmentImage } from './src/server/environment-image'
-import { handleVision, type VisionOptions } from './src/server/vision'
-import { handleEmbeddings, type EmbeddingsProxyOptions } from './src/server/embeddings'
+import { handleVision } from './src/server/vision'
+import { handleEmbeddings } from './src/server/embeddings'
 
 // 路径别名与 tsconfig.json 的 paths 保持一致
 const aliases = {
@@ -41,57 +47,6 @@ function toHeaders(request: IncomingMessage): Headers {
   return headers
 }
 
-function proxyOptions(env: Readonly<Record<string, string>>): ProviderProxyOptions {
-  return {
-    ...(env.OPENAI_API_KEY === undefined || env.OPENAI_API_KEY === ''
-      ? {}
-      : { openaiKey: env.OPENAI_API_KEY }),
-    ...(env.ANTHROPIC_API_KEY === undefined || env.ANTHROPIC_API_KEY === ''
-      ? {}
-      : { anthropicKey: env.ANTHROPIC_API_KEY }),
-    ...(env.OPENAI_BASE_URL === undefined || env.OPENAI_BASE_URL === ''
-      ? {}
-      : { openaiBaseURL: env.OPENAI_BASE_URL }),
-    ...(env.ANTHROPIC_BASE_URL === undefined || env.ANTHROPIC_BASE_URL === ''
-      ? {}
-      : { anthropicBaseURL: env.ANTHROPIC_BASE_URL }),
-  }
-}
-
-function webSearchOptions(env: Readonly<Record<string, string>>): WebSearchOptions {
-  return {
-    ...(env.OPENAI_API_KEY === undefined || env.OPENAI_API_KEY === ''
-      ? {}
-      : { apiKey: env.OPENAI_API_KEY }),
-    ...(env.WEB_SEARCH_BASE_URL === undefined || env.WEB_SEARCH_BASE_URL === ''
-      ? {}
-      : { baseURL: env.WEB_SEARCH_BASE_URL }),
-    ...(env.WEB_SEARCH_MODEL === undefined || env.WEB_SEARCH_MODEL === ''
-      ? {}
-      : { model: env.WEB_SEARCH_MODEL }),
-  }
-}
-
-function visionOptions(env: Readonly<Record<string, string>>): VisionOptions {
-  return {
-    ...(env.VISION_API_KEY === undefined || env.VISION_API_KEY === ''
-      ? env.OPENAI_API_KEY === undefined || env.OPENAI_API_KEY === ''
-        ? {}
-        : { apiKey: env.OPENAI_API_KEY }
-      : { apiKey: env.VISION_API_KEY }),
-    ...(env.VISION_BASE_URL === undefined || env.VISION_BASE_URL === ''
-      ? env.OPENAI_BASE_URL === undefined || env.OPENAI_BASE_URL === ''
-        ? {}
-        : { baseURL: env.OPENAI_BASE_URL }
-      : { baseURL: env.VISION_BASE_URL }),
-    ...(env.VISION_MODEL !== undefined && env.VISION_MODEL !== ''
-      ? { model: env.VISION_MODEL }
-      : env.VITE_AGENT_MODEL !== undefined && env.VITE_AGENT_MODEL !== ''
-        ? { model: env.VITE_AGENT_MODEL }
-        : {}),
-  }
-}
-
 function imageGenerationOptions(env: Readonly<Record<string, string>>): ImageGenerationConfig {
   return {
     ...(env.COMFYUI_BASE_URL === undefined || env.COMFYUI_BASE_URL === ''
@@ -103,30 +58,16 @@ function imageGenerationOptions(env: Readonly<Record<string, string>>): ImageGen
   }
 }
 
-function embeddingsOptions(env: Readonly<Record<string, string>>): EmbeddingsProxyOptions {
-  const apiKey =
-    env.EMBEDDING_API_KEY !== undefined && env.EMBEDDING_API_KEY !== ''
-      ? env.EMBEDDING_API_KEY
-      : env.OPENAI_API_KEY
-  const baseURL =
-    env.EMBEDDING_BASE_URL !== undefined && env.EMBEDDING_BASE_URL !== ''
-      ? env.EMBEDDING_BASE_URL
-      : env.OPENAI_BASE_URL
-  return {
-    ...(apiKey === undefined || apiKey === '' ? {} : { apiKey }),
-    ...(baseURL === undefined || baseURL === '' ? {} : { baseURL }),
-    ...(env.EMBEDDING_MODEL === undefined || env.EMBEDDING_MODEL === ''
-      ? {}
-      : { model: env.EMBEDDING_MODEL }),
-  }
-}
-
 async function providerProxyMiddleware(
   request: IncomingMessage,
   response: ServerResponse,
   env: Readonly<Record<string, string>>,
+  providerConfig: ProviderConfigStore,
 ): Promise<void> {
   const stripped = request.url ?? ''
+  const pathOnly = stripped.split('?')[0] ?? ''
+  const isProviderSettings = pathOnly === '/settings/providers'
+  const isProviderTest = pathOnly === '/settings/providers/test'
   const isWebSearch = stripped.startsWith('/web-search')
   const isEmbeddings = stripped === '/embeddings'
   const isImageProxy = stripped === '/image' || stripped.startsWith('/image?')
@@ -135,6 +76,8 @@ async function providerProxyMiddleware(
   const isVision = stripped === '/vision'
   const isGeneratedAsset = stripped.startsWith('/generated/')
   if (
+    !isProviderSettings &&
+    !isProviderTest &&
     !isWebSearch &&
     !isEmbeddings &&
     !isImageProxy &&
@@ -152,7 +95,50 @@ async function providerProxyMiddleware(
 
   try {
     const url = new URL(`/api${stripped}`, `http://${request.headers.host ?? 'localhost'}`)
-    const body = await readRequestBody(request)
+    const method = (request.method ?? 'GET').toUpperCase()
+    const body = method === 'GET' || method === 'HEAD' ? undefined : await readRequestBody(request)
+    if (isProviderSettings) {
+      if (body !== undefined && body.byteLength > 32 * 1024) {
+        response.statusCode = 413
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ error: '配置请求体过大' }))
+        return
+      }
+      const settingsResponse = await handleProviderSettings(
+        new Request(url, {
+          method,
+          headers: toHeaders(request),
+          ...(body === undefined ? {} : { body: new Blob([body]) }),
+        }),
+        providerConfig,
+        { remoteAddress: request.socket?.remoteAddress },
+      )
+      response.statusCode = settingsResponse.status
+      settingsResponse.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await settingsResponse.arrayBuffer()))
+      return
+    }
+    if (isProviderTest) {
+      if (body !== undefined && body.byteLength > 32 * 1024) {
+        response.statusCode = 413
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ error: '测试请求体过大' }))
+        return
+      }
+      const testResponse = await handleProviderTest(
+        new Request(url, {
+          method,
+          headers: toHeaders(request),
+          ...(body === undefined ? {} : { body: new Blob([body]) }),
+        }),
+        providerConfig,
+        { remoteAddress: request.socket?.remoteAddress },
+      )
+      response.statusCode = testResponse.status
+      testResponse.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await testResponse.arrayBuffer()))
+      return
+    }
     if (isEmbeddings) {
       if (body !== undefined && body.byteLength > 512 * 1024) {
         response.statusCode = 413
@@ -166,7 +152,7 @@ async function providerProxyMiddleware(
           headers: toHeaders(request),
           body: body === undefined ? undefined : new Blob([body]),
         }),
-        embeddingsOptions(env),
+        providerConfig.getEmbeddingsOptions(),
       )
       response.statusCode = embResponse.status
       embResponse.headers.forEach((value, key) => response.setHeader(key, value))
@@ -193,7 +179,7 @@ async function providerProxyMiddleware(
           headers: toHeaders(request),
           body: body === undefined ? undefined : new Blob([body]),
         }),
-        visionOptions(env),
+        providerConfig.getVisionOptions(),
       )
       response.statusCode = vision.status
       vision.headers.forEach((value, key) => response.setHeader(key, value))
@@ -254,7 +240,7 @@ async function providerProxyMiddleware(
           headers: toHeaders(request),
           body: body === undefined ? undefined : new Blob([body]),
         }),
-        webSearchOptions(env),
+        providerConfig.getWebSearchOptions(),
       )
       response.statusCode = webResponse.status
       webResponse.headers.forEach((value, key) => response.setHeader(key, value))
@@ -266,7 +252,7 @@ async function providerProxyMiddleware(
       headers: toHeaders(request),
       body: body === undefined ? undefined : new Blob([body]),
     })
-    const proxyResponse = await handleProviderProxy(webRequest, proxyOptions(env))
+    const proxyResponse = await handleProviderProxy(webRequest, providerConfig.getProxyOptions())
     response.statusCode = proxyResponse.status
     proxyResponse.headers.forEach((value, key) => response.setHeader(key, value))
 
@@ -294,11 +280,12 @@ async function providerProxyMiddleware(
 
 function providerProxyPlugin(env: Readonly<Record<string, string>>): Plugin {
   const relay = createCollabRelayServer()
+  const providerConfig = createProviderConfigStore(env)
   return {
     name: 'provider-proxy',
     configureServer(server: ViteDevServer) {
       server.middlewares.use('/api', (request, response) =>
-        providerProxyMiddleware(request, response, env),
+        providerProxyMiddleware(request, response, env, providerConfig),
       )
       server.httpServer?.on('upgrade', (request, socket, head) => {
         relay.handleUpgrade(request, socket, head)
@@ -306,7 +293,7 @@ function providerProxyPlugin(env: Readonly<Record<string, string>>): Plugin {
     },
     configurePreviewServer(server: PreviewServer) {
       server.middlewares.use('/api', (request, response) =>
-        providerProxyMiddleware(request, response, env),
+        providerProxyMiddleware(request, response, env, providerConfig),
       )
       server.httpServer?.on('upgrade', (request, socket, head) => {
         relay.handleUpgrade(request, socket, head)

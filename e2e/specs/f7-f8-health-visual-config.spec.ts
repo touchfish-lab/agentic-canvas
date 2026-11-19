@@ -133,4 +133,73 @@ test.describe('F7 & F8 主动健康体检自愈、视觉图片附件、模型切
     await sendPromptInRightAgent(page, '总结一下当前谁改了什么并生成汇报文案')
     await expect(page.getByTestId('right-workbench')).toContainText('Agent')
   })
+
+  test('@F8.2 应用内设置配置供应商与 API Key：热生效、脱敏回显、零本地明文与一键清除回退', async ({
+    page,
+    request,
+  }) => {
+    const secretKey = 'sk-e2e-deepseek-never-in-browser-4321'
+
+    // 仅拦截外部网络探测路由返回稳定响应，配置保存与脱敏查询全程命中真实 Node 服务端
+    await page.route('**/api/settings/providers/test', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          status: 200,
+          latencyMs: 96,
+          model: 'deepseek-reasoner',
+          message: '连接成功 · deepseek-reasoner（96ms）',
+        }),
+      })
+    })
+
+    try {
+      await page.goto('/')
+      await page.getByTestId('landing-open-settings').click()
+      await expect(page.getByTestId('provider-config-card')).toBeVisible()
+
+      await page.getByTestId('provider-preset-deepseek').click()
+      await page.getByTestId('provider-quick-model-deepseek-reasoner').click()
+      await page.getByTestId('provider-api-key-input').fill(secretKey)
+
+      // 1. 测试连接展示耗时与成功状态
+      await page.getByTestId('provider-test-btn').click()
+      await expect(page.getByTestId('provider-test-result')).toContainText('连接成功')
+
+      // 2. 保存并启用：真实服务端落盘 + 前端免刷新热切换到 DeepSeek
+      await page.getByTestId('provider-save-btn').click()
+      await expect(page.getByTestId('provider-save-status')).toContainText('已保存并热生效')
+      await expect(page.getByTestId('provider-config-source')).toContainText('sk-e***4321')
+      await expect(page.getByTestId('provider-api-key-input')).toHaveValue('')
+
+      // 3. 核查 GET /api/settings/providers 与浏览器存储绝不含明文 API Key
+      const apiRes = await request.get('/api/settings/providers')
+      expect(apiRes.status()).toBe(200)
+      const apiRaw = await apiRes.text()
+      expect(apiRaw).not.toContain(secretKey)
+      expect(apiRaw).toContain('sk-e***4321')
+
+      const browserSecrets = await page.evaluate(
+        (key) =>
+          Object.values(window.localStorage).some((v) => v.includes(key)) ||
+          Object.values(window.sessionStorage).some((v) => v.includes(key)),
+        secretKey,
+      )
+      expect(browserSecrets).toBe(false)
+
+      // 4. 刷新浏览器后首屏自动水合服务端已保存的 DeepSeek 配置（免重新填密钥）
+      await page.reload()
+      await expect(page.getByRole('combobox', { name: 'Agent 模式' })).toHaveValue('real')
+      await page.getByRole('button', { name: '设置' }).click()
+      await expect(page.getByTestId('provider-config-source')).toContainText('sk-e***4321')
+
+      // 5. 清除本地密钥后平滑回退
+      await page.getByTestId('provider-reset-btn').click()
+      await expect(page.getByTestId('provider-save-status')).toContainText('已清除本地密钥')
+    } finally {
+      await request.delete('/api/settings/providers')
+    }
+  })
 })

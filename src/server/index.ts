@@ -12,18 +12,24 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { URL, fileURLToPath } from 'node:url'
 import { COLLAB_WS_PATH, createCollabRelayServer, type CollabRelayServer } from './collab-relay.js'
-import { handleEmbeddings, type EmbeddingsProxyOptions } from './embeddings.js'
+import { handleEmbeddings } from './embeddings.js'
 import { handleEnvironmentImage } from './environment-image.js'
 import { openGeneratedAsset } from './generated-assets.js'
 import { handleImageGeneration, type ImageGenerationConfig } from './image-generation.js'
 import { handleImageProxy } from './image-proxy.js'
-import { handleProviderProxy, type ProviderProxyOptions } from './provider-proxy.js'
-import { handleVision, type VisionOptions } from './vision.js'
-import { handleWebSearch, type WebSearchOptions } from './web-search.js'
+import {
+  createProviderConfigStore,
+  handleProviderSettings,
+  handleProviderTest,
+} from './provider-config.js'
+import { handleProviderProxy } from './provider-proxy.js'
+import { handleVision } from './vision.js'
+import { handleWebSearch } from './web-search.js'
 
 export * from './ws-codec.js'
 export * from './collab-relay.js'
 export * from './embeddings.js'
+export * from './provider-config.js'
 export * from './provider-proxy.js'
 export * from './web-search.js'
 export * from './image-proxy.js'
@@ -34,6 +40,10 @@ export * from './vision.js'
 
 export interface AgenticServerOptions {
   readonly staticDir?: string
+  /** 可选自定义供应商配置文件路径（测试隔离用） */
+  readonly providerConfigPath?: string
+  /** 可选上游连通性测试 fetch 实现（测试注入用） */
+  readonly providerFetchImpl?: typeof fetch
 }
 
 export interface AgenticServerInstance {
@@ -198,40 +208,16 @@ export function createAgenticServer(
       ? resolve(options.staticDir)
       : undefined
 
-  const proxyOpts: ProviderProxyOptions = {
-    ...(nonEmpty(env.OPENAI_API_KEY) ? { openaiKey: env.OPENAI_API_KEY } : {}),
-    ...(nonEmpty(env.ANTHROPIC_API_KEY) ? { anthropicKey: env.ANTHROPIC_API_KEY } : {}),
-    ...(nonEmpty(env.OPENAI_BASE_URL) ? { openaiBaseURL: env.OPENAI_BASE_URL } : {}),
-    ...(nonEmpty(env.ANTHROPIC_BASE_URL) ? { anthropicBaseURL: env.ANTHROPIC_BASE_URL } : {}),
-  }
-
-  const searchOpts: WebSearchOptions = {
-    ...(nonEmpty(env.OPENAI_API_KEY) ? { apiKey: env.OPENAI_API_KEY } : {}),
-    ...(nonEmpty(env.WEB_SEARCH_BASE_URL) ? { baseURL: env.WEB_SEARCH_BASE_URL } : {}),
-    ...(nonEmpty(env.WEB_SEARCH_MODEL) ? { model: env.WEB_SEARCH_MODEL } : {}),
-  }
+  const providerConfig = createProviderConfigStore(env, {
+    ...(options?.providerConfigPath !== undefined
+      ? { configPath: options.providerConfigPath }
+      : {}),
+    ...(options?.providerFetchImpl !== undefined ? { fetchImpl: options.providerFetchImpl } : {}),
+  })
 
   const imageGenOpts: ImageGenerationConfig = {
     ...(nonEmpty(env.COMFYUI_BASE_URL) ? { baseURL: env.COMFYUI_BASE_URL } : {}),
     ...(nonEmpty(env.COMFYUI_WORKFLOW_PATH) ? { workflowPath: env.COMFYUI_WORKFLOW_PATH } : {}),
-  }
-
-  const visionKey = nonEmpty(env.VISION_API_KEY) ?? nonEmpty(env.OPENAI_API_KEY)
-  const visionBase = nonEmpty(env.VISION_BASE_URL) ?? nonEmpty(env.OPENAI_BASE_URL)
-  const visionModel = nonEmpty(env.VISION_MODEL) ?? nonEmpty(env.VITE_AGENT_MODEL)
-  const visionOpts: VisionOptions = {
-    ...(visionKey ? { apiKey: visionKey } : {}),
-    ...(visionBase ? { baseURL: visionBase } : {}),
-    ...(visionModel ? { model: visionModel } : {}),
-  }
-
-  const embeddingKey = nonEmpty(env.EMBEDDING_API_KEY) ?? nonEmpty(env.OPENAI_API_KEY)
-  const embeddingBase = nonEmpty(env.EMBEDDING_BASE_URL) ?? nonEmpty(env.OPENAI_BASE_URL)
-  const embeddingModel = nonEmpty(env.EMBEDDING_MODEL)
-  const embeddingsOpts: EmbeddingsProxyOptions = {
-    ...(embeddingKey ? { apiKey: embeddingKey } : {}),
-    ...(embeddingBase ? { baseURL: embeddingBase } : {}),
-    ...(embeddingModel ? { model: embeddingModel } : {}),
   }
 
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
@@ -306,9 +292,40 @@ export function createAgenticServer(
         return
       }
 
+      if (url.pathname === '/api/settings/providers') {
+        const body = await readOptionalBody(request)
+        if (body !== undefined && body.byteLength > 32 * 1024) {
+          sendJson(response, 413, { error: '配置请求体过大' })
+          return
+        }
+        const settingsRes = await handleProviderSettings(
+          toWebRequest(request, url, body),
+          providerConfig,
+          { remoteAddress: request.socket?.remoteAddress },
+        )
+        await writeWebResponse(settingsRes, response)
+        return
+      }
+
+      if (url.pathname === '/api/settings/providers/test') {
+        const body = await readOptionalBody(request)
+        if (body !== undefined && body.byteLength > 32 * 1024) {
+          sendJson(response, 413, { error: '测试请求体过大' })
+          return
+        }
+        const testRes = await handleProviderTest(toWebRequest(request, url, body), providerConfig, {
+          remoteAddress: request.socket?.remoteAddress,
+        })
+        await writeWebResponse(testRes, response)
+        return
+      }
+
       if (url.pathname === '/api/vision') {
         const body = await readOptionalBody(request)
-        const visionRes = await handleVision(toWebRequest(request, url, body), visionOpts)
+        const visionRes = await handleVision(
+          toWebRequest(request, url, body),
+          providerConfig.getVisionOptions(),
+        )
         await writeWebResponse(visionRes, response)
         return
       }
@@ -319,7 +336,10 @@ export function createAgenticServer(
           sendJson(response, 413, { error: '向量请求体过大' })
           return
         }
-        const embRes = await handleEmbeddings(toWebRequest(request, url, body), embeddingsOpts)
+        const embRes = await handleEmbeddings(
+          toWebRequest(request, url, body),
+          providerConfig.getEmbeddingsOptions(),
+        )
         await writeWebResponse(embRes, response)
         return
       }
@@ -330,14 +350,20 @@ export function createAgenticServer(
           sendJson(response, 413, { error: '搜索请求体过大' })
           return
         }
-        const webRes = await handleWebSearch(toWebRequest(request, url, body), searchOpts)
+        const webRes = await handleWebSearch(
+          toWebRequest(request, url, body),
+          providerConfig.getWebSearchOptions(),
+        )
         await writeWebResponse(webRes, response)
         return
       }
 
       if (url.pathname.startsWith('/api/openai/') || url.pathname.startsWith('/api/anthropic/')) {
         const body = await readOptionalBody(request)
-        const proxyRes = await handleProviderProxy(toWebRequest(request, url, body), proxyOpts)
+        const proxyRes = await handleProviderProxy(
+          toWebRequest(request, url, body),
+          providerConfig.getProxyOptions(),
+        )
         await writeWebResponse(proxyRes, response, true)
         return
       }

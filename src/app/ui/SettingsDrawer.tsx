@@ -9,8 +9,10 @@ import { useEffect, useRef } from 'react'
 import type { ModeOption } from '../../agent/panel'
 import type { ThinkingEffort } from '../../agent/runtime'
 import type { WorkbenchTheme } from '../modelConfigPreference'
+import type { ProviderSettingsView } from '../providerSettings'
 import { describeModeShort } from '../modeLabel'
 import { CloseIcon, MonitorIcon, MoonIcon, SparklesIcon, SunIcon } from './icons'
+import { ProviderSettingsSection } from './ProviderSettingsSection'
 
 export interface SettingsDrawerProps {
   readonly open: boolean
@@ -21,6 +23,9 @@ export interface SettingsDrawerProps {
   readonly modeLabel: string
   readonly runtimeLabel: string
   readonly runtimeModel?: string
+  readonly providerSettings?: ProviderSettingsView | null
+  readonly providerSettingsLoading?: boolean
+  readonly onProviderSettingsSaved?: (next: ProviderSettingsView) => void
   readonly ambientEnabled: boolean
   readonly onAmbientToggle: (enabled: boolean) => void
   readonly workspaceDark?: boolean
@@ -64,6 +69,9 @@ export function SettingsDrawer({
   modeLabel,
   runtimeLabel,
   runtimeModel,
+  providerSettings = null,
+  providerSettingsLoading = false,
+  onProviderSettingsSaved,
   ambientEnabled,
   onAmbientToggle,
   attributionEnabled = false,
@@ -158,9 +166,17 @@ export function SettingsDrawer({
               </div>
             ) : (
               <p className="settings-empty">
-                未检测到真实 provider。在项目根目录配置 <code>.env</code> 的
-                <code>VITE_AGENT_PROVIDER</code> 与 <code>VITE_AGENT_MODEL</code> 后重启开发服务器。
+                未检测到真实 provider。可在下方直接选择供应商并填写 API
+                Key，保存后即刻生效，无需编辑 <code>.env</code> 或重启服务。
               </p>
+            )}
+
+            {onProviderSettingsSaved !== undefined && (
+              <ProviderSettingsSection
+                settings={providerSettings}
+                loading={providerSettingsLoading}
+                onSaved={onProviderSettingsSaved}
+              />
             )}
 
             {onCustomModelChange !== undefined && (
