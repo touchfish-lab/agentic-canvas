@@ -2676,3 +2676,151 @@
 .app-shell[data-theme='dark'] .provider-feedback.is-error {
   color: #fca5a5;
 }
+
+/* 设置抽屉完整明暗双主题适配（消除浅色模式下深底深字对比度问题） */
+.app-shell[data-theme='light'] .settings-drawer {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border-left-color: #e2e8f0;
+  color: #0f172a;
+  box-shadow: -20px 0 60px -16px rgba(15, 23, 42, 0.16);
+}
+
+.app-shell[data-theme='light'] .settings-head,
+.app-shell[data-theme='light'] .settings-section,
+.app-shell[data-theme='light'] .settings-foot {
+  border-color: #e2e8f0;
+}
+
+.app-shell[data-theme='light'] .settings-head strong,
+.app-shell[data-theme='light'] .settings-hint strong,
+.app-shell[data-theme='light'] .settings-mode-text strong,
+.app-shell[data-theme='light'] .settings-toggle-text strong,
+.app-shell[data-theme='light'] .settings-effort-card strong,
+.app-shell[data-theme='light'] .provider-config-head strong {
+  color: #0f172a;
+}
+
+.app-shell[data-theme='light'] .settings-head span,
+.app-shell[data-theme='light'] .settings-label,
+.app-shell[data-theme='light'] .settings-hint,
+.app-shell[data-theme='light'] .settings-note,
+.app-shell[data-theme='light'] .settings-field-label,
+.app-shell[data-theme='light'] .settings-mode-text span,
+.app-shell[data-theme='light'] .settings-toggle-text span,
+.app-shell[data-theme='light'] .settings-effort-card span,
+.app-shell[data-theme='light'] .settings-foot {
+  color: #475569;
+}
+
+.app-shell[data-theme='light'] .settings-close {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+}
+
+.app-shell[data-theme='light'] .settings-close:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.app-shell[data-theme='light'] .settings-empty {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+}
+
+.app-shell[data-theme='light'] .settings-empty code {
+  background: #e2e8f0;
+  color: #0f766e;
+}
+
+.app-shell[data-theme='light'] .settings-mode,
+.app-shell[data-theme='light'] .settings-effort-card {
+  border-color: #e2e8f0;
+  background: #ffffff;
+  color: #334155;
+}
+
+.app-shell[data-theme='light'] .settings-mode.active,
+.app-shell[data-theme='light'] .settings-effort-card.active {
+  border-color: rgba(15, 118, 110, 0.45);
+  background: rgba(15, 118, 110, 0.08);
+}
+
+.app-shell[data-theme='light'] .settings-text-input {
+  border-color: #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.app-shell[data-theme='light'] .settings-text-input::placeholder {
+  color: #94a3b8;
+}
+
+.app-shell[data-theme='light'] .settings-switch {
+  border-color: #cbd5e1;
+  background: #e2e8f0;
+}
+
+.app-shell[data-theme='light'] .settings-switch::after {
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+}
+
+.app-shell[data-theme='light'] .settings-switch:checked {
+  border-color: #0f766e;
+  background: linear-gradient(135deg, #0f766e, #0284c7);
+}
+
+.app-shell[data-theme='light'] .settings-switch:checked::after {
+  background: #ffffff;
+}
+
+.app-shell[data-theme='light'] .settings-danger {
+  border-color: rgba(220, 38, 38, 0.25);
+  background: rgba(239, 68, 68, 0.06);
+  color: #dc2626;
+}
+
+.app-shell[data-theme='light'] .provider-config-card {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #0f172a;
+}
+
+.app-shell[data-theme='light'] .provider-preset-chip,
+.app-shell[data-theme='light'] .provider-key-toggle,
+.app-shell[data-theme='light'] .provider-btn-secondary {
+  border-color: #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+}
+
+.app-shell[data-theme='light'] .provider-preset-chip:hover:not(:disabled),
+.app-shell[data-theme='light'] .provider-key-toggle:hover,
+.app-shell[data-theme='light'] .provider-btn-secondary:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.app-shell[data-theme='dark'] .settings-drawer {
+  background: linear-gradient(180deg, #181b22 0%, #13161c 100%);
+  color: #e5e7eb;
+}
+
+.app-shell[data-theme='dark'] .provider-config-card {
+  color: #e5e7eb;
+}
+
+.app-shell[data-theme='dark'] .provider-preset-chip,
+.app-shell[data-theme='dark'] .provider-key-toggle,
+.app-shell[data-theme='dark'] .provider-btn-secondary {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e2e8f0;
+}
+
+.app-shell[data-theme='dark'] .provider-quick-chip {
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+}
