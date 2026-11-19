@@ -119,6 +119,16 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     this.contextHash = hash
   }
 
+  /** 将用户运行中发送的实时纠偏指令追加到当前轮消息流，下一步 prepareStep 生效。 */
+  injectSteer(text: string): void {
+    const trimmed = text.trim()
+    if (!this.active || trimmed === '') return
+    this.messages.push({
+      role: 'user',
+      content: `[用户实时纠偏] ${trimmed}`,
+    })
+  }
+
   /** Harness 注入取消信号;abort 会直接中断上游 fetch。 */
   setAbortSignal(signal: AbortSignal | undefined): void {
     this.signal = signal

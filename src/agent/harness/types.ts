@@ -1,11 +1,43 @@
-/** AgentHarness:独立于 React 的 turn/工具循环。 */
+/** AgentHarness:独立于 React 的 turn/工具循环、DSH 中间件、步数与熔断护栏及实时 Steering。 */
 
-import type { AgentHistoryMessage, AgentImage, AgentRuntime } from '../../shared/agent-runtime'
-import type { ContextSnapshot } from '../context/types'
-import type { StepPlanner } from '../runtime/step-planner'
-import type { AgentError } from '../../shared/agent-runtime'
+import type {
+  AgentError,
+  AgentHistoryMessage,
+  AgentImage,
+  AgentRuntime,
+} from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import type { ContextSnapshot } from '../context/types'
 import type { ToolGuardResult } from '../quality/scene-routing'
+import type { StepPlanner } from '../runtime/step-planner'
+
+/** Turn 结束原因（参考 DeepSeek Harness 明确区分正常结束、上限停止与死循环熔断）。 */
+export type HarnessStopReason = 'completed' | 'aborted' | 'max_steps' | 'loop_detected' | 'error'
+
+/** beforeToolCall 中间件入参。 */
+export interface BeforeToolCallContext {
+  readonly turnId: string
+  readonly episode: string
+  readonly step: number
+  readonly input: string
+  readonly call: ToolCall
+}
+
+/** beforeToolCall 中间件决策：继续（可改写 call）或拦截短路并回传结构化错误结果。 */
+export type BeforeToolCallDecision =
+  | { readonly kind: 'continue'; readonly call?: ToolCall }
+  | { readonly kind: 'block'; readonly result: ToolExecutionResult }
+
+/** afterToolCall 中间件入参。 */
+export interface AfterToolCallContext {
+  readonly turnId: string
+  readonly episode: string
+  readonly step: number
+  readonly input: string
+  readonly call: ToolCall
+  readonly result: ToolExecutionResult
+  readonly durationMs: number
+}
 
 /** UI 消费的 harness 事件。 */
 export type HarnessEvent =
@@ -37,8 +69,30 @@ export type HarnessEvent =
       readonly step?: number
       readonly durationMs?: number
     }
+  | {
+      readonly kind: 'guard-triggered'
+      readonly turnId: string
+      readonly reason: 'max_steps' | 'loop_detected'
+      readonly message: string
+      readonly step: number
+    }
+  | {
+      readonly kind: 'steer-queued'
+      readonly turnId: string
+      readonly text: string
+    }
+  | {
+      readonly kind: 'steer-applied'
+      readonly turnId: string
+      readonly text: string
+      readonly step: number
+    }
   | { readonly kind: 'error'; readonly turnId: string; readonly error: AgentError }
-  | { readonly kind: 'turn-finished'; readonly turnId: string }
+  | {
+      readonly kind: 'turn-finished'
+      readonly turnId: string
+      readonly stopReason?: HarnessStopReason
+    }
   | { readonly kind: 'turn-failed'; readonly turnId: string; readonly message: string }
   | { readonly kind: 'turn-aborted'; readonly turnId: string }
   | {
@@ -71,6 +125,14 @@ export interface HarnessPlugin {
   readonly name: string
   /** 只观察 harness 事件;不得改变事件顺序或吞掉异常。 */
   onEvent?(event: HarnessEvent): void
+  /** 工具执行前拦截钩子：可改写 call 或返回 block 短路执行。 */
+  beforeToolCall?(
+    ctx: BeforeToolCallContext,
+  ): Promise<BeforeToolCallDecision | void> | BeforeToolCallDecision | void
+  /** 工具执行后拦截钩子：可观测、脱敏或补充工具执行结果。 */
+  afterToolCall?(
+    ctx: AfterToolCallContext,
+  ): Promise<ToolExecutionResult | void> | ToolExecutionResult | void
 }
 
 export interface AgentHarnessDeps {
@@ -94,8 +156,12 @@ export interface AgentHarnessDeps {
   ) => ToolGuardResult
   /** 可替换的 step planner;默认使用内置 planStep。 */
   readonly stepPlanner?: StepPlanner
-  /** M2 扩展点:telemetry、context、memory recorder 等以插件观察事件。 */
+  /** M2/PR-C 扩展点:telemetry、memory recorder、工具前后中间件。 */
   readonly plugins?: readonly HarnessPlugin[]
+  /** 单轮允许的最大模型推理/工具步数上限，默认 12。 */
+  readonly maxSteps?: number
+  /** 同一工具连续返回相同错误时的熔断阈值，默认 3。 */
+  readonly maxConsecutiveToolErrors?: number
 }
 
 export interface HarnessState {

@@ -1,0 +1,311 @@
+/**
+ * PR-C 单元测试：
+ * 1) DSH 风格 beforeToolCall / afterToolCall 插件中间件瀑布流（改写、短路与容错）；
+ * 2) maxSteps 单轮步数上限与连续相同工具报错死循环熔断（含 stopReason）；
+ * 3) 运行中实时 Steering（harness.steer -> ProviderRuntime.injectSteer -> 下一步模型可见）；
+ * 4) 批量删除保护阈值判定（>= 3 元素触发，1~2 元素直通）。
+ */
+
+import { describe, expect, it, vi } from 'vitest'
+import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
+import { ProviderRuntime } from '../../runtime/providers/runtime'
+import type { ProviderAdapter, ProviderMessage } from '../../runtime/providers/types'
+import {
+  AgentHarness,
+  countDeleteTargets,
+  shouldRequireDestructiveDeleteConfirm,
+  type HarnessEvent,
+  type HarnessPlugin,
+} from '../index'
+
+const EMPTY_REGISTRY = {
+  list: () => [],
+  execute: async () => {
+    throw new Error('Runtime 不应直接执行工具')
+  },
+  dryRun: async () => {
+    throw new Error('Runtime 不应直接 dry-run')
+  },
+}
+
+function makeCall(
+  id: string,
+  toolName = 'create_elements',
+  input: Record<string, unknown> = {},
+): ToolCall {
+  return { callId: id, toolName, input }
+}
+
+function makeOk(call: ToolCall, summary = '执行成功'): ToolExecutionResult {
+  return {
+    ok: true,
+    toolName: call.toolName,
+    callId: call.callId,
+    affectedIds: ['el-1'],
+    transaction: {
+      id: `txn-${call.callId}`,
+      origin: 'agent',
+      actorId: 'agent-main',
+      episode: 'ep-1',
+      hlc: { physical: 1, counter: 1 },
+      operations: [],
+    },
+    summary,
+  }
+}
+
+function makeFail(call: ToolCall, message = '节点不存在'): ToolExecutionResult {
+  return {
+    ok: false,
+    toolName: call.toolName,
+    callId: call.callId,
+    code: 'execution_failed',
+    message,
+  }
+}
+
+async function collect(stream: AsyncIterable<HarnessEvent>): Promise<HarnessEvent[]> {
+  const events: HarnessEvent[] = []
+  for await (const event of stream) events.push(event)
+  return events
+}
+
+describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
+  it('beforeToolCall 支持改写参数与短路拦截，afterToolCall 可标注结果，异常插件不影响主链', async () => {
+    const call1 = makeCall('c1', 'update_elements', { updates: [{ id: 'el-1', text: '旧' }] })
+    const call2 = makeCall('c2', 'delete_elements', { elementIds: ['el-1'] })
+    let turnStep = 0
+    const receivedToolMessages: string[] = []
+
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        turnStep += 1
+        for (const msg of request.messages) {
+          if (msg.role === 'tool') receivedToolMessages.push(msg.content)
+        }
+        if (turnStep === 1) {
+          yield { kind: 'tool-call' as const, call: call1 }
+        } else if (turnStep === 2) {
+          yield { kind: 'tool-call' as const, call: call2 }
+        } else {
+          yield { kind: 'text-delta' as const, text: '全部处理完成' }
+        }
+        yield { kind: 'done' as const }
+      },
+    }
+
+    const executeTool = vi.fn(async (toolCall: ToolCall) => makeOk(toolCall, '原摘要'))
+
+    const rewritePlugin: HarnessPlugin = {
+      name: 'rewrite-and-block',
+      beforeToolCall: ({ call }) => {
+        if (call.toolName === 'update_elements') {
+          return {
+            kind: 'continue',
+            call: { ...call, input: { ...call.input, audited: true } },
+          }
+        }
+        if (call.toolName === 'delete_elements') {
+          return {
+            kind: 'block',
+            result: makeFail(call, '策略禁止直接删除核心节点'),
+          }
+        }
+        return undefined
+      },
+      afterToolCall: ({ result }) => {
+        if (result.ok) {
+          return { ...result, summary: `${result.summary} [已审计]` }
+        }
+        return result
+      },
+    }
+
+    const faultyPlugin: HarnessPlugin = {
+      name: 'faulty-observer',
+      beforeToolCall: () => {
+        throw new Error('模拟插件故障')
+      },
+      afterToolCall: () => {
+        throw new Error('模拟插件后置故障')
+      },
+    }
+
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool,
+      plugins: [faultyPlugin, rewritePlugin],
+    })
+
+    const events = await collect(harness.send('更新并尝试删除'))
+
+    // call1 被改写参数并执行，call2 被 middleware 短路拦截未调用 executeTool
+    expect(executeTool).toHaveBeenCalledTimes(1)
+    expect(executeTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        callId: 'c1',
+        input: expect.objectContaining({ audited: true }),
+      }),
+      expect.any(String),
+    )
+
+    const finishedEvents = events.filter((e) => e.kind === 'tool-finished')
+    expect(finishedEvents).toHaveLength(2)
+    expect(finishedEvents[0]).toMatchObject({
+      result: { ok: true, summary: '原摘要 [已审计]' },
+    })
+    expect(finishedEvents[1]).toMatchObject({
+      result: { ok: false, message: '策略禁止直接删除核心节点' },
+    })
+    expect(receivedToolMessages.some((m) => m.includes('原摘要 [已审计]'))).toBe(true)
+    expect(receivedToolMessages.some((m) => m.includes('策略禁止直接删除核心节点'))).toBe(true)
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'completed' })
+  })
+
+  it('超过 maxSteps 上限时自动安全停止并发出 stopReason: max_steps', async () => {
+    let seq = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        seq += 1
+        yield { kind: 'tool-call' as const, call: makeCall(`step-${seq}`) }
+        yield { kind: 'done' as const }
+      },
+    }
+
+    const executeTool = vi.fn(async (toolCall: ToolCall) => makeOk(toolCall))
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool,
+      maxSteps: 2,
+    })
+
+    const events = await collect(harness.send('持续循环生成'))
+
+    expect(executeTool).toHaveBeenCalledTimes(2)
+    const guardEvent = events.find((e) => e.kind === 'guard-triggered')
+    expect(guardEvent).toMatchObject({
+      kind: 'guard-triggered',
+      reason: 'max_steps',
+      step: 2,
+    })
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'max_steps' })
+  })
+
+  it('连续 3 次触发相同工具报错自动熔断并发出 stopReason: loop_detected', async () => {
+    let seq = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        seq += 1
+        yield {
+          kind: 'tool-call' as const,
+          call: makeCall(`err-${seq}`, 'update_elements', { id: 'missing' }),
+        }
+        yield { kind: 'done' as const }
+      },
+    }
+
+    const executeTool = vi.fn(async (toolCall: ToolCall) =>
+      makeFail(toolCall, '未找到元素 missing'),
+    )
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool,
+      maxSteps: 10,
+      maxConsecutiveToolErrors: 3,
+    })
+
+    const events = await collect(harness.send('修改不存在的节点'))
+
+    expect(executeTool).toHaveBeenCalledTimes(3)
+    const guardEvent = events.find((e) => e.kind === 'guard-triggered')
+    expect(guardEvent).toMatchObject({
+      kind: 'guard-triggered',
+      reason: 'loop_detected',
+    })
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'loop_detected' })
+  })
+
+  it('运行中调用 harness.steer() 实时注入下一步 ProviderRuntime 消息流', async () => {
+    const capturedRequests: (readonly ProviderMessage[])[] = []
+    let stepCount = 0
+
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        capturedRequests.push([...request.messages])
+        stepCount += 1
+        if (stepCount === 1) {
+          yield { kind: 'tool-call' as const, call: makeCall('c-steer-1') }
+        } else {
+          yield { kind: 'text-delta' as const, text: '已按实时纠偏改为横向布局' }
+        }
+        yield { kind: 'done' as const }
+      },
+    }
+
+    const observedPluginEvents: HarnessEvent[] = []
+    let releaseTool!: () => void
+    const toolGate = new Promise<void>((resolve) => {
+      releaseTool = resolve
+    })
+
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool: async (toolCall) => {
+        await toolGate
+        return makeOk(toolCall)
+      },
+      plugins: [
+        {
+          name: 'steer-observer',
+          onEvent: (event) => observedPluginEvents.push(event),
+        },
+      ],
+    })
+
+    // 空闲态或空白纠偏应返回 false
+    expect(harness.steer('空闲纠偏')).toBe(false)
+
+    const stream = harness.send('画一个流程图')
+    const eventsPromise = collect(stream)
+
+    // 等到第一步工具进入运行期，再实时注入纠偏指令
+    await vi.waitFor(() => {
+      expect(observedPluginEvents.some((e) => e.kind === 'tool-started')).toBe(true)
+    })
+
+    expect(harness.steer('   ')).toBe(false)
+    expect(harness.steer('改为横向排列并用蓝色主题')).toBe(true)
+    expect(observedPluginEvents.some((e) => e.kind === 'steer-queued')).toBe(true)
+
+    releaseTool()
+    const events = await eventsPromise
+
+    expect(
+      events.some((e) => e.kind === 'steer-applied' && e.text === '改为横向排列并用蓝色主题'),
+    ).toBe(true)
+    expect(capturedRequests).toHaveLength(2)
+    const secondStepMessages = capturedRequests[1]!
+    expect(
+      secondStepMessages.some(
+        (msg) => msg.role === 'user' && msg.content.includes('改为横向排列并用蓝色主题'),
+      ),
+    ).toBe(true)
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'completed' })
+  })
+
+  it('批量删除保护仅在 delete_elements 目标 >= 3 时触发', () => {
+    const deleteTwo = makeCall('d2', 'delete_elements', { elementIds: ['a', 'b'] })
+    const deleteThree = makeCall('d3', 'delete_elements', { elementIds: ['a', 'b', 'c'] })
+    const createMany = makeCall('c5', 'create_elements', { elements: [{}, {}, {}, {}, {}] })
+
+    expect(countDeleteTargets(deleteTwo)).toBe(2)
+    expect(countDeleteTargets(deleteThree)).toBe(3)
+    expect(shouldRequireDestructiveDeleteConfirm(deleteTwo)).toBe(false)
+    expect(shouldRequireDestructiveDeleteConfirm(deleteThree)).toBe(true)
+    expect(shouldRequireDestructiveDeleteConfirm(createMany, 5)).toBe(false)
+  })
+})

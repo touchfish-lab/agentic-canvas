@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AgentHarness } from '../harness'
+import { AgentHarness, countDeleteTargets, shouldRequireDestructiveDeleteConfirm } from '../harness'
 import { AgentSession } from '../session/session'
 import { CanvasAgentLock, getTabOwner } from '../session/canvasLock'
 import { describeAgentImages } from '../../canvas/visual/attachments'
@@ -16,8 +16,8 @@ import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
 import { deriveSessionDiagnostics, type SessionDiagnostics } from '../session/diagnostics'
 import { onCanvasObservation } from '../../canvas/events'
-import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
-import type { HarnessEvent } from '../harness/types'
+import type { PlannedChanges, ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import type { HarnessEvent, HarnessStopReason } from '../harness/types'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry, PendingToolApproval } from './types'
 
 const INPUT_SUMMARY_LIMIT = 120
@@ -60,6 +60,12 @@ export interface UseAgentHarnessResult {
     text: string,
     images?: readonly import('../../shared/agent-runtime').AgentImage[],
   ) => Promise<void>
+  /** 运行中实时插话纠偏：将补充指令排队注入当前轮次的下一步推理 */
+  readonly steer: (text: string) => boolean
+  /** 当前等待在下一步生效的实时纠偏队列 */
+  readonly pendingSteers: readonly string[]
+  /** 最近一次 turn 的结束原因（completed / aborted / max_steps / loop_detected / error） */
+  readonly lastStopReason: HarnessStopReason | null
   readonly retry: () => Promise<void>
   readonly stop: () => void
   readonly canRetry: boolean
@@ -139,6 +145,8 @@ export function useAgentHarness(
   const [canRetry, setCanRetry] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [pendingApproval, setPendingApproval] = useState<PendingToolApproval | null>(null)
+  const [pendingSteers, setPendingSteers] = useState<readonly string[]>([])
+  const [lastStopReason, setLastStopReason] = useState<HarnessStopReason | null>(null)
 
   const busyRef = useRef(false)
   const streamIdRef = useRef<string | null>(null)
@@ -172,34 +180,84 @@ export function useAgentHarness(
       }
       setLocked(false)
       const currentDeps = depsRef.current
-      if (
+      const needsGlobalPreview =
         previewModeRef.current &&
         currentDeps.dryRunTool !== undefined &&
         !READ_ONLY_TOOLS.has(call.toolName)
-      ) {
-        const dry = await currentDeps.dryRunTool(call, episode)
-        if (dry.kind === 'error') {
-          return dry.error
+      const isDestructiveDelete = shouldRequireDestructiveDeleteConfirm(call)
+
+      if (needsGlobalPreview || isDestructiveDelete) {
+        let plan: PlannedChanges | null = null
+        if (currentDeps.dryRunTool !== undefined) {
+          const dry = await currentDeps.dryRunTool(call, episode)
+          if (dry.kind === 'error') {
+            return dry.error
+          }
+          plan = dry.plan
+        } else if (isDestructiveDelete) {
+          const ids = Array.isArray(call.input.elementIds)
+            ? call.input.elementIds.filter((id): id is string => typeof id === 'string')
+            : []
+          plan = {
+            toolName: call.toolName,
+            callId: call.callId,
+            creates: [],
+            updates: [],
+            deletes: ids.map((id) => ({
+              id,
+              type: 'shape' as const,
+              shapeKind: 'rectangle' as const,
+              position: { x: 0, y: 0 },
+              size: { width: 0, height: 0 },
+              text: id,
+              style: {},
+            })),
+          }
         }
-        const totalPlanned =
-          dry.plan.creates.length + dry.plan.updates.length + dry.plan.deletes.length
-        if (totalPlanned > 0) {
-          const decision = await new Promise<{ approved: boolean; reason?: string }>((resolve) => {
-            approvalResolverRef.current = resolve
-            setPendingApproval({ call, episode, plan: dry.plan })
-          })
-          approvalResolverRef.current = null
-          setPendingApproval(null)
-          if (!decision.approved) {
-            return {
-              ok: false,
-              toolName: call.toolName,
-              callId: call.callId,
-              code: 'execution_failed',
-              message:
-                decision.reason && decision.reason.trim() !== ''
-                  ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
-                  : '用户拒绝执行该画布改动，请重新规划方案',
+
+        if (plan !== null) {
+          const totalPlanned = plan.creates.length + plan.updates.length + plan.deletes.length
+          const destructiveConfirmed = shouldRequireDestructiveDeleteConfirm(
+            call,
+            plan.deletes.length,
+          )
+          const shouldPause =
+            (needsGlobalPreview && totalPlanned > 0) ||
+            (!needsGlobalPreview && destructiveConfirmed)
+
+          if (shouldPause) {
+            const deleteCount = Math.max(plan.deletes.length, countDeleteTargets(call))
+            const approvalReason: PendingToolApproval['reason'] =
+              !needsGlobalPreview && destructiveConfirmed ? 'destructive-delete' : 'preview'
+            const reasonLabel =
+              approvalReason === 'destructive-delete'
+                ? `批量删除保护：即将删除 ${deleteCount} 个画布元素`
+                : undefined
+            const decision = await new Promise<{ approved: boolean; reason?: string }>(
+              (resolve) => {
+                approvalResolverRef.current = resolve
+                setPendingApproval({
+                  call,
+                  episode,
+                  plan,
+                  reason: approvalReason,
+                  ...(reasonLabel === undefined ? {} : { reasonLabel }),
+                })
+              },
+            )
+            approvalResolverRef.current = null
+            setPendingApproval(null)
+            if (!decision.approved) {
+              return {
+                ok: false,
+                toolName: call.toolName,
+                callId: call.callId,
+                code: 'execution_failed',
+                message:
+                  decision.reason && decision.reason.trim() !== ''
+                    ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
+                    : '用户拒绝执行该画布改动，请重新规划方案',
+              }
             }
           }
         }
@@ -225,7 +283,11 @@ export function useAgentHarness(
         : { guardToolCall: currentDeps.guardToolCall }),
       history: () => buildSessionHistory(session.surfaceEvents()),
       ...(currentDeps.context === undefined ? {} : { context: currentDeps.context }),
-      plugins: [new SessionRecorder(session)],
+      ...(currentDeps.maxSteps === undefined ? {} : { maxSteps: currentDeps.maxSteps }),
+      ...(currentDeps.maxConsecutiveToolErrors === undefined
+        ? {}
+        : { maxConsecutiveToolErrors: currentDeps.maxConsecutiveToolErrors }),
+      plugins: [new SessionRecorder(session), ...(currentDeps.plugins ?? [])],
     })
   }, [lock, session])
 
@@ -438,10 +500,31 @@ export function useAgentHarness(
             },
           ])
           setRecords((prev) => closeRunningRecords(prev, '本轮失败,该工具调用没有产生结果'))
+          setLastStopReason('error')
+          setPendingSteers([])
           break
         case 'turn-aborted':
           setRecords((prev) => closeRunningRecords(prev, '用户已停止,该工具调用的结果未完成'))
           setNotice('本轮已停止,可以重新输入或点重试')
+          setLastStopReason('aborted')
+          setPendingSteers([])
+          break
+        case 'guard-triggered':
+          setNotice(event.message)
+          break
+        case 'steer-queued':
+          break
+        case 'steer-applied':
+          setPendingSteers((prev) => prev.slice(1))
+          setEntries((prev) => [
+            ...prev,
+            {
+              kind: 'user',
+              id: nextViewId('steer'),
+              turnId: event.turnId,
+              text: `[实时纠偏] ${event.text}`,
+            },
+          ])
           break
         case 'request': {
           modelByTurnRef.current.set(event.turnId, event.model)
@@ -468,7 +551,10 @@ export function useAgentHarness(
           }))
           break
         case 'context-snapshot':
+          break
         case 'turn-finished':
+          setLastStopReason(event.stopReason ?? 'completed')
+          setPendingSteers([])
           break
       }
     },
@@ -498,6 +584,7 @@ export function useAgentHarness(
         finalizeStream()
         approvalResolverRef.current = null
         setPendingApproval(null)
+        setPendingSteers([])
         busyRef.current = false
         setBusy(false)
         setCanRetry(harnessRef.current?.canRetry() ?? false)
@@ -565,10 +652,22 @@ export function useAgentHarness(
     await consume(stream)
   }, [consume, lock])
 
+  const steer = useCallback((raw: string): boolean => {
+    const trimmed = raw.trim()
+    if (trimmed === '' || !busyRef.current) return false
+    const accepted = harnessRef.current?.steer(trimmed) ?? false
+    if (accepted) {
+      setPendingSteers((prev) => [...prev, trimmed])
+      setNotice('已加入实时纠偏队列，将在下一步推理前生效')
+    }
+    return accepted
+  }, [])
+
   const stop = useCallback(() => {
     approvalResolverRef.current?.({ approved: false, reason: '用户已停止本轮执行' })
     approvalResolverRef.current = null
     setPendingApproval(null)
+    setPendingSteers([])
     harnessRef.current?.stop()
   }, [])
 
@@ -591,6 +690,9 @@ export function useAgentHarness(
     episodeModels,
     busy,
     send,
+    steer,
+    pendingSteers,
+    lastStopReason,
     retry,
     stop,
     canRetry,

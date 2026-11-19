@@ -33,5 +33,7 @@ export interface SteppableRuntime {
   prepareStep(planner: StepPlanner): Promise<StepPreparation>
   streamStep(): AsyncIterable<StepStreamEvent>
   resume(callId: string, result: ToolExecutionResult): void
+  /** 可选实时纠偏注入：在下一步 prepareStep 前将用户中途补充说明追加到推理消息流。 */
+  injectSteer?(text: string): void
   endTurn(): void
 }

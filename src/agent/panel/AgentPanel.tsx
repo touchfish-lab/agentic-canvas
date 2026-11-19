@@ -318,6 +318,8 @@ function AgentPanelView({
     episodes,
     busy,
     send,
+    steer,
+    pendingSteers,
     retry,
     stop,
     canRetry,
@@ -448,6 +450,15 @@ function AgentPanelView({
   )
 
   const handleSubmit = () => {
+    if (busy) {
+      const steerText = input.trim()
+      if (steerText === '') return
+      if (steer(steerText)) {
+        setInput('')
+        setPopupMode('closed')
+      }
+      return
+    }
     const composed = composePromptWithContext({
       text: input,
       skill: activeSkill,
@@ -687,14 +698,23 @@ function AgentPanelView({
 
       {pendingApproval !== null && (
         <div
-          className="dryrun-approval-card"
+          className={`dryrun-approval-card${pendingApproval.reason === 'destructive-delete' ? ' is-destructive' : ''}`}
           data-testid="dryrun-approval-card"
+          data-approval-reason={pendingApproval.reason ?? 'preview'}
           role="region"
-          aria-label="执行前预览确认"
+          aria-label={
+            pendingApproval.reason === 'destructive-delete' ? '批量删除保护确认' : '执行前预览确认'
+          }
         >
           <div className="dryrun-approval-head">
-            <strong>待确认画布变更：{pendingApproval.call.toolName}</strong>
-            <span>预览已叠加在画布上</span>
+            <strong>
+              {pendingApproval.reasonLabel ?? `待确认画布变更：${pendingApproval.call.toolName}`}
+            </strong>
+            <span>
+              {pendingApproval.reason === 'destructive-delete'
+                ? '涉及 3 个及以上元素，已自动拦截待确认'
+                : '预览已叠加在画布上'}
+            </span>
           </div>
           <div className="dryrun-approval-stats">
             {pendingApproval.plan.creates.length > 0 && (
@@ -963,6 +983,19 @@ function AgentPanelView({
               {imageError}
             </div>
           )}
+          {pendingSteers.length > 0 && (
+            <div
+              className="composer-steer-rail"
+              data-testid="pending-steers-rail"
+              aria-label="待生效纠偏"
+            >
+              {pendingSteers.map((item, idx) => (
+                <span key={`${item}-${idx}`} className="composer-steer-chip">
+                  待生效纠偏：{item}
+                </span>
+              ))}
+            </div>
+          )}
           <textarea
             ref={composerInputRef}
             aria-label="指令输入"
@@ -984,12 +1017,14 @@ function AgentPanelView({
               }
             }}
             placeholder={
-              activeSkill?.placeholder ??
-              (isSidebar
-                ? '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
-                : '描述你想创建的画布内容，键入 / 选用技能或粘贴图片…')
+              busy
+                ? 'Agent 运行中：输入补充要求可实时纠偏（Enter 发送纠偏）…'
+                : (activeSkill?.placeholder ??
+                  (isSidebar
+                    ? '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
+                    : '描述你想创建的画布内容，键入 / 选用技能或粘贴图片…'))
             }
-            disabled={busy || locked}
+            disabled={locked}
           />
           <div className="composer-actions">
             <AddContextControl
@@ -1050,9 +1085,27 @@ function AgentPanelView({
             />
             <span className="composer-spacer" />
             {busy ? (
-              <button type="button" className="send-btn stop-btn" aria-label="停止" onClick={stop}>
-                <StopIcon size={15} />
-              </button>
+              <div className="composer-busy-actions">
+                {input.trim() !== '' && (
+                  <button
+                    type="submit"
+                    className="composer-steer-btn"
+                    data-testid="steer-send-btn"
+                    aria-label="发送纠偏"
+                    title="在下一步推理前注入实时纠偏，不强行中断当前轮"
+                  >
+                    发送纠偏
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="send-btn stop-btn"
+                  aria-label="停止"
+                  onClick={stop}
+                >
+                  <StopIcon size={15} />
+                </button>
+              </div>
             ) : (
               <button
                 type="submit"
