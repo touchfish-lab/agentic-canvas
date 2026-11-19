@@ -180,6 +180,11 @@ export async function gradeTrial(input: {
           allowedSet.add(id)
         }
       }
+      if (turn.mentionedIds !== undefined && exp.allowedMutatedIds === undefined) {
+        for (const id of turn.mentionedIds) {
+          allowedSet.add(id)
+        }
+      }
     }
     collateralElementIds = detectCollateralElementIds(initialDocument, finalDocument, allowedSet)
     if (collateralElementIds.length > 0) {

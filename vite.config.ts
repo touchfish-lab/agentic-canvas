@@ -111,7 +111,7 @@ async function providerProxyMiddleware(
           ...(body === undefined ? {} : { body: new Blob([body]) }),
         }),
         providerConfig,
-        { remoteAddress: request.socket?.remoteAddress },
+        { remoteAddress: request.socket?.remoteAddress, headers: request.headers },
       )
       response.statusCode = settingsResponse.status
       settingsResponse.headers.forEach((value, key) => response.setHeader(key, value))
@@ -132,7 +132,7 @@ async function providerProxyMiddleware(
           ...(body === undefined ? {} : { body: new Blob([body]) }),
         }),
         providerConfig,
-        { remoteAddress: request.socket?.remoteAddress },
+        { remoteAddress: request.socket?.remoteAddress, headers: request.headers },
       )
       response.statusCode = testResponse.status
       testResponse.headers.forEach((value, key) => response.setHeader(key, value))
@@ -268,13 +268,17 @@ async function providerProxyMiddleware(
     }
     response.end()
   } catch (error) {
-    response.statusCode = 502
-    response.setHeader('content-type', 'application/json')
-    response.end(
-      JSON.stringify({
-        error: error instanceof Error ? error.message : String(error),
-      }),
-    )
+    if (!response.headersSent) {
+      response.statusCode = 502
+      response.setHeader('content-type', 'application/json')
+      response.end(
+        JSON.stringify({
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    } else {
+      response.destroy()
+    }
   }
 }
 

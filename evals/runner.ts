@@ -10,6 +10,11 @@ import { AgentHarness } from '../src/agent/harness'
 import { createAnthropicProvider, createOpenAICompatibleProvider } from '../src/agent/runtime'
 import { AgentSession, SessionRecorder } from '../src/agent/session'
 import { buildSessionHistory } from '../src/agent/session/history'
+import {
+  composePromptWithContext,
+  findCanvasSkill,
+  type MentionedElementRef,
+} from '../src/agent/skills/catalog'
 import { createAppAssembly } from '../src/app/assembly'
 import { createCanvasStore, hydrateStoreTransactions } from '../src/canvas'
 import type {
@@ -109,12 +114,14 @@ export async function runSingleTrial(
       : {}),
   }
 
+  let activeMentionedIds: readonly string[] = []
   const localActorId = caseSpec.setup.localActorId ?? 'eval-local-user'
   const { panelDeps } = createAppAssembly(store, {
     ...(config.runtimeProvider !== undefined ? { runtimeProvider: config.runtimeProvider } : {}),
     runtimeConfig,
     getLocalActorIds: () => localActorId,
     getPeerNames: () => caseSpec.setup.peerNames,
+    getMentionedIds: () => activeMentionedIds,
   })
 
   const harness = new AgentHarness({
@@ -123,16 +130,50 @@ export async function runSingleTrial(
     guardToolCall: panelDeps.guardToolCall,
     context: panelDeps.context,
     history: () => [...prefillHistory, ...buildSessionHistory(session.surfaceEvents())],
-    plugins: [recorder, tracer],
+    ...(caseSpec.setup.maxStepsOverride !== undefined
+      ? { maxSteps: caseSpec.setup.maxStepsOverride }
+      : {}),
+    plugins: [recorder, tracer, ...(caseSpec.setup.harnessPlugins ?? [])],
   })
 
   for (const turn of caseSpec.turns) {
     if (turn.updateSelectionBeforeTurn !== undefined) {
       store.setSelection(turn.updateSelectionBeforeTurn)
     }
-    tracer.beginExpectedTurn(turn.prompt)
-    for await (const _event of harness.send(turn.prompt)) {
-      void _event
+    activeMentionedIds = turn.mentionedIds ?? []
+    const currentElements = store.getDocument().elements
+    const mentionedRefs: MentionedElementRef[] = activeMentionedIds
+      .map((id) => currentElements[id])
+      .filter((el): el is NonNullable<typeof el> => el !== undefined)
+      .map((el) => ({
+        id: el.id,
+        type: el.type,
+        label:
+          el.type === 'scene'
+            ? el.title
+            : el.type === 'image'
+              ? el.alt || '图片'
+              : 'text' in el && typeof el.text === 'string' && el.text.trim() !== ''
+                ? el.text.trim()
+                : el.type,
+      }))
+    const skill = findCanvasSkill(turn.skillId)
+    const effectivePrompt =
+      skill !== undefined || mentionedRefs.length > 0
+        ? composePromptWithContext({
+            text: turn.prompt,
+            skill: skill ?? null,
+            mentionedElements: mentionedRefs,
+          })
+        : turn.prompt
+
+    tracer.beginExpectedTurn(effectivePrompt)
+    try {
+      for await (const _event of harness.send(effectivePrompt)) {
+        void _event
+      }
+    } finally {
+      activeMentionedIds = []
     }
     tracer.finalizeCurrentTurn()
   }

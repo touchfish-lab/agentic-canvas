@@ -160,4 +160,41 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     // AI 创建的 6 个元素被撤回移除，人工独立新增的 1 个六边形完好保留
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
   })
+
+  test('@F4.7 非预览模式下批量删除 >= 3 元素自动弹出批量删除保护，拒绝零删库、批准原子清空', async ({
+    page,
+  }) => {
+    await openBlankCanvasWorkspace(page)
+    const workbench = page.getByTestId('right-workbench')
+
+    // 确认默认处于「自动应用」（非全局预览）模式
+    await expect(workbench.getByTestId('preview-mode-toggle')).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+
+    // 先生成 6 元素流程图
+    await sendPromptInRightAgent(page, '生成示例流程图')
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
+
+    // 发起批量清空指令：虽未开启预览模式，但删除 >= 3 个元素仍必须强制弹出批量删除保护卡片
+    await sendPromptInRightAgent(page, '请清空全部元素')
+    const card = workbench.getByTestId('dryrun-approval-card')
+    await expect(card).toBeVisible()
+    await expect(card).toHaveAttribute('data-approval-reason', 'destructive-delete')
+    await expect(card).toContainText('批量删除保护')
+    await expect(workbench.getByLabel('指令输入')).toBeDisabled()
+
+    // 点击「拒绝并调整」后画布 6 元素零删库
+    await workbench.getByTestId('dryrun-reject-btn').click()
+    await expect(card).toHaveCount(0)
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
+
+    // 再次发起清空并点击「确认应用到画布」，所有元素原子清空
+    await sendPromptInRightAgent(page, '请清空全部元素')
+    await expect(card).toBeVisible()
+    await workbench.getByTestId('dryrun-approve-btn').click()
+    await expect(card).toHaveCount(0)
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
+  })
 })

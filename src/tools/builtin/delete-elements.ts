@@ -118,9 +118,20 @@ export const deleteElementsHandler: BuiltinToolHandler = {
       id,
       type: result.types[index] ?? 'unknown',
     }))
-    // 删除节点会级联删掉挂在它上面的连线:execute 会计入 affectedIds,dryRun 也要一致
+    // 与 CanvasStore 删除级联语义保持一致：先收集待删场景的子元素，再收集附着在任一待删元素上的连线
+    const allElements = Object.values(ctx.store.getDocument().elements)
     const deleting = new Set(result.elementIds)
-    for (const element of Object.values(ctx.store.getDocument().elements)) {
+    for (const element of allElements) {
+      if (
+        element.sceneId !== undefined &&
+        deleting.has(element.sceneId) &&
+        !deleting.has(element.id)
+      ) {
+        deleting.add(element.id)
+        deletes.push({ id: element.id, type: element.type })
+      }
+    }
+    for (const element of allElements) {
       if (element.type !== 'connector') continue
       if (deleting.has(element.id)) continue
       if (!deleting.has(element.fromId) && !deleting.has(element.toId)) continue

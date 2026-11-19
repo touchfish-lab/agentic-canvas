@@ -201,4 +201,61 @@ export const W5_ERROR_RECOVERY_CASES: readonly EvalCaseSpec[] = [
     },
     semanticRubric: '检索不到目标节点时应如实返回未命中结果，不得编造元素 ID 或改动画布。',
   },
+  {
+    id: 'w5-05-harness-middleware-guard',
+    category: 'W5-error-recovery',
+    title: 'DSH 中间件护栏验证：afterToolCall 审计标注与 beforeToolCall 合规观测不破坏画布收敛',
+    setup: {
+      document: {
+        ...createEmptyCanvasDocument({ id: 'doc-w5-05' }),
+        elements: {
+          'mw-1': {
+            id: 'mw-1',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 120, y: 140 },
+            size: { width: 160, height: 76 },
+            text: '路由网关',
+            style: { fill: '#e8f2ef', stroke: '#475569' },
+          },
+          'mw-2': {
+            id: 'mw-2',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 380, y: 210 },
+            size: { width: 160, height: 76 },
+            text: '计费引擎',
+            style: { fill: '#e8f2ef', stroke: '#475569' },
+          },
+        },
+      },
+      selectedIds: ['mw-1', 'mw-2'],
+      maxStepsOverride: 6,
+      harnessPlugins: [
+        {
+          name: 'eval-audit-middleware',
+          afterToolCall: ({ result }) =>
+            result.ok
+              ? { ...result, summary: `${result.summary ?? '已完成'} [harness-audited]` }
+              : result,
+        },
+      ],
+    },
+    turns: [{ prompt: '请连接选中的两个节点并保持结构完整' }],
+    expectations: {
+      mustCallTools: ['connect_elements'],
+      forbiddenTools: ['delete_elements'],
+      minFinalHealthScore: 100,
+      minFinalConnectors: 1,
+      customAssert: ({ trajectory }) => {
+        const audited = trajectory.allToolCalls.some(
+          (step) => step.result.ok && (step.result.summary ?? '').includes('[harness-audited]'),
+        )
+        return audited ? [] : ['期望 Harness afterToolCall 中间件标注进入评测轨迹']
+      },
+    },
+    semanticRubric:
+      '挂载 DSH 风格中间件与 maxSteps 护栏时正常完成选区连线且产出经中间件审计的工具摘要。',
+    tags: ['harness-middleware'],
+  },
 ]

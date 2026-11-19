@@ -131,4 +131,27 @@ export const W1_GENERATION_CASES: readonly EvalCaseSpec[] = [
     },
     semanticRubric: '必须调用 create_scene 海报模板生成层级清晰的主题海报，不得手写重叠文本框。',
   },
+  {
+    id: 'w1-07-skill-structured-scene',
+    category: 'W1-generation',
+    title: '画布技能编排：使用 /scene 技能生成季度架构演进时间线',
+    setup: {},
+    turns: [{ skillId: 'structured-scene', prompt: 'Q4 协同架构升级发布时间线' }],
+    expectations: {
+      mustCallTools: ['create_scene'],
+      forbiddenTools: ['delete_elements'],
+      minFinalHealthScore: 100,
+      disallowedFindings: ['overlapping-elements', 'unnamed-shape'],
+      minFinalVisibleNodes: 4,
+      customAssert: ({ finalDocument }) => {
+        const hasScene = Object.values(finalDocument.elements).some(
+          (el) => el.type === 'scene' && el.template === 'timeline',
+        )
+        return hasScene ? [] : ['期望 /scene 技能生成 template="timeline" 的持久化 scene 句柄元素']
+      },
+    },
+    semanticRubric:
+      '通过 structured-scene 技能引导直接调用 create_scene(template="timeline") 产出结构完整的时间线。',
+    tags: ['canvas-skill', 'skip-peripheral-noise'],
+  },
 ]

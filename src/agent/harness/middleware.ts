@@ -20,11 +20,12 @@ export type BeforeWaterfallOutcome =
   | { readonly kind: 'continue'; readonly call: ToolCall }
   | { readonly kind: 'block'; readonly call: ToolCall; readonly result: ToolExecutionResult }
 
-/** 依次运行插件的 beforeToolCall 钩子；任一返回 block 立即短路。 */
+/** 依次运行插件的 beforeToolCall 钩子；任一返回 block 立即短路，并始终锁死原始 callId 保持配对。 */
 export async function runBeforeToolCallWaterfall(
   plugins: readonly HarnessPlugin[],
   ctx: BeforeToolCallContext,
 ): Promise<BeforeWaterfallOutcome> {
+  const originalCallId = ctx.call.callId
   let currentCall = ctx.call
   for (const plugin of plugins) {
     if (typeof plugin.beforeToolCall !== 'function') continue
@@ -32,10 +33,14 @@ export async function runBeforeToolCallWaterfall(
       const decision = await plugin.beforeToolCall({ ...ctx, call: currentCall })
       if (decision === undefined) continue
       if (decision.kind === 'block') {
-        return { kind: 'block', call: currentCall, result: decision.result }
+        return {
+          kind: 'block',
+          call: currentCall,
+          result: { ...decision.result, callId: originalCallId },
+        }
       }
       if (decision.call !== undefined) {
-        currentCall = decision.call
+        currentCall = { ...decision.call, callId: originalCallId }
       }
     } catch {
       // 插件异常不得中断主 turn，安全降级继续执行
@@ -70,20 +75,32 @@ export function toolErrorSignature(call: ToolCall, result: ToolExecutionResult):
   return `${call.toolName}:${result.code}:${result.message.trim()}`
 }
 
-/** 估算 delete_elements 工具调用的目标元素个数。 */
-export function countDeleteTargets(call: ToolCall): number {
-  if (call.toolName !== 'delete_elements') return 0
+/** 提取 delete_elements 去重后的非空目标元素 ID 列表。 */
+export function extractDeleteTargetIds(call: ToolCall): string[] {
+  if (call.toolName !== 'delete_elements') return []
   const raw = call.input.elementIds
-  if (!Array.isArray(raw)) return 0
-  return new Set(raw.filter((id): id is string => typeof id === 'string' && id.trim() !== '')).size
+  if (!Array.isArray(raw)) return []
+  const unique = new Set<string>()
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim() !== '') {
+      unique.add(item.trim())
+    }
+  }
+  return [...unique]
 }
 
-/** 判断某次工具调用是否触发「批量删除保护（>= 3 个元素）」。 */
+/** 估算 delete_elements 工具调用的目标元素个数。 */
+export function countDeleteTargets(call: ToolCall): number {
+  return extractDeleteTargetIds(call).length
+}
+
+/** 判断某次工具调用是否触发「批量删除保护（>= 3 个元素）」；提供 dryRun 实际计数时以之为准。 */
 export function shouldRequireDestructiveDeleteConfirm(
   call: ToolCall,
   plannedDeleteCount?: number,
 ): boolean {
   if (call.toolName !== 'delete_elements') return false
-  const estimated = Math.max(countDeleteTargets(call), plannedDeleteCount ?? 0)
-  return estimated >= DESTRUCTIVE_DELETE_THRESHOLD
+  const effectiveCount =
+    plannedDeleteCount !== undefined ? plannedDeleteCount : countDeleteTargets(call)
+  return effectiveCount >= DESTRUCTIVE_DELETE_THRESHOLD
 }

@@ -5,7 +5,14 @@
  * - 键入 `/` 实时过滤并选择带描述的结构化画布技能。
  */
 
-import { useEffect, useRef, useState } from 'react'
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type Ref,
+} from 'react'
 import {
   CANVAS_SKILLS,
   filterCanvasSkills,
@@ -14,6 +21,13 @@ import {
 } from '../skills/catalog'
 
 export type ComposerPopupMode = 'closed' | 'context' | 'mentions' | 'skills'
+
+export interface AddContextControlHandle {
+  /** 在宿主 textarea 中转发键盘事件（ArrowUp/Down/Enter/Tab/Escape）；返回 true 表示已消费 */
+  handleEditorKeyDown(event: ReactKeyboardEvent<HTMLElement>): boolean
+}
+
+const MAX_VISIBLE_MENTIONS = 12
 
 const ELEMENT_TYPE_BADGE: Readonly<Record<string, string>> = {
   shape: '图形',
@@ -101,6 +115,7 @@ export function ContextChipsRail({
 }
 
 export interface AddContextPopoverProps {
+  readonly ref?: Ref<AddContextControlHandle>
   readonly mode: ComposerPopupMode
   readonly onModeChange: (next: ComposerPopupMode) => void
   readonly disabled?: boolean
@@ -119,6 +134,7 @@ export interface AddContextPopoverProps {
 
 /** 单一 `+` 按钮及其关联的三态弹出面板（Add Context / @ 元素提及 / / 画布技能） */
 export function AddContextControl({
+  ref,
   mode,
   onModeChange,
   disabled = false,
@@ -134,24 +150,50 @@ export function AddContextControl({
   placement = 'up',
 }: AddContextPopoverProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
+  const onHoverRef = useRef(onHoverElement)
+  const onModeChangeRef = useRef(onModeChange)
+  const hoveredIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    onHoverRef.current = onHoverElement
+    onModeChangeRef.current = onModeChange
+  }, [onHoverElement, onModeChange])
+
+  const emitHover = (id: string | null): void => {
+    if (hoveredIdRef.current === id) return
+    hoveredIdRef.current = id
+    onHoverRef.current?.(id)
+  }
+
   const [localSearch, setLocalSearch] = useState('')
+  const [activeState, setActiveState] = useState<{ readonly key: string; readonly index: number }>({
+    key: '',
+    index: 0,
+  })
   const supportsMentions = canvasElements !== undefined && onToggleMention !== undefined
   const effectiveQuery = inlineQuery !== undefined ? inlineQuery : localSearch
+  const effectiveMode: ComposerPopupMode = disabled ? 'closed' : mode
 
   useEffect(() => {
-    if (mode === 'closed') {
+    if (effectiveMode === 'closed') {
       return
     }
     const onPointerDown = (event: MouseEvent): void => {
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
-        onHoverElement?.(null)
-        onModeChange('closed')
+        if (hoveredIdRef.current !== null) {
+          hoveredIdRef.current = null
+          onHoverRef.current?.(null)
+        }
+        onModeChangeRef.current('closed')
       }
     }
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
-        onHoverElement?.(null)
-        onModeChange('closed')
+        event.preventDefault()
+        if (hoveredIdRef.current !== null) {
+          hoveredIdRef.current = null
+          onHoverRef.current?.(null)
+        }
+        onModeChangeRef.current('closed')
       }
     }
     document.addEventListener('mousedown', onPointerDown)
@@ -159,8 +201,12 @@ export function AddContextControl({
     return () => {
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
+      if (hoveredIdRef.current !== null) {
+        hoveredIdRef.current = null
+        onHoverRef.current?.(null)
+      }
     }
-  }, [mode, onHoverElement, onModeChange])
+  }, [effectiveMode])
 
   const filteredElements = supportsMentions
     ? canvasElements.filter((item) => {
@@ -173,23 +219,99 @@ export function AddContextControl({
         )
       })
     : []
+  const visibleElements = filteredElements.slice(0, MAX_VISIBLE_MENTIONS)
+  const hiddenMentionCount = Math.max(0, filteredElements.length - visibleElements.length)
 
   const filteredSkills = filterCanvasSkills(effectiveQuery)
+
+  const listKey = `${effectiveMode}:${effectiveQuery}`
+  const optionCount =
+    effectiveMode === 'mentions'
+      ? visibleElements.length
+      : effectiveMode === 'skills'
+        ? filteredSkills.length
+        : 0
+  const activeIndex =
+    optionCount === 0
+      ? 0
+      : activeState.key === listKey
+        ? Math.min(activeState.index, optionCount - 1)
+        : 0
+
+  const selectMentionOption = (item: MentionedElementRef): void => {
+    emitHover(null)
+    onToggleMention?.(item)
+    onModeChange('closed')
+  }
+
+  const selectSkillOption = (skill: CanvasSkill): void => {
+    onSelectSkill(skill)
+    onModeChange('closed')
+  }
+
+  const handlePickerKeyDown = (event: ReactKeyboardEvent<HTMLElement>): boolean => {
+    if (effectiveMode !== 'mentions' && effectiveMode !== 'skills') {
+      return false
+    }
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      return false
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      emitHover(null)
+      onModeChange('closed')
+      return true
+    }
+    if (event.key === 'ArrowDown' && optionCount > 0) {
+      event.preventDefault()
+      const nextIndex = (activeIndex + 1) % optionCount
+      setActiveState({ key: listKey, index: nextIndex })
+      if (effectiveMode === 'mentions') {
+        emitHover(visibleElements[nextIndex]?.id ?? null)
+      }
+      return true
+    }
+    if (event.key === 'ArrowUp' && optionCount > 0) {
+      event.preventDefault()
+      const nextIndex = (activeIndex - 1 + optionCount) % optionCount
+      setActiveState({ key: listKey, index: nextIndex })
+      if (effectiveMode === 'mentions') {
+        emitHover(visibleElements[nextIndex]?.id ?? null)
+      }
+      return true
+    }
+    if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+      event.preventDefault()
+      if (effectiveMode === 'mentions') {
+        const picked = visibleElements[activeIndex]
+        if (picked !== undefined) selectMentionOption(picked)
+      } else if (effectiveMode === 'skills') {
+        const picked = filteredSkills[activeIndex]
+        if (picked !== undefined) selectSkillOption(picked)
+      }
+      return true
+    }
+    return false
+  }
+
+  useImperativeHandle(ref, () => ({
+    handleEditorKeyDown: handlePickerKeyDown,
+  }))
 
   return (
     <div className="ctx-add-wrap" ref={wrapRef}>
       <button
         type="button"
-        className={`ctx-plus-btn${mode !== 'closed' ? ' active' : ''}`}
+        className={`ctx-plus-btn${effectiveMode !== 'closed' ? ' active' : ''}`}
         data-testid="composer-add-context-btn"
         aria-label="添加上下文"
-        aria-expanded={mode !== 'closed'}
+        aria-expanded={effectiveMode !== 'closed'}
         aria-haspopup="menu"
         title="添加上下文（图片、@ 提及元素、/ 画布技能、导入）"
         disabled={disabled}
         onClick={() => {
           setLocalSearch('')
-          onModeChange(mode === 'closed' ? 'context' : 'closed')
+          onModeChange(effectiveMode === 'closed' ? 'context' : 'closed')
         }}
       >
         <svg
@@ -207,7 +329,7 @@ export function AddContextControl({
         </svg>
       </button>
 
-      {mode === 'context' && (
+      {effectiveMode === 'context' && (
         <div
           className={`ctx-popover placement-${placement}`}
           role="menu"
@@ -311,11 +433,9 @@ export function AddContextControl({
         </div>
       )}
 
-      {mode === 'mentions' && supportsMentions && (
+      {effectiveMode === 'mentions' && supportsMentions && (
         <div
           className={`ctx-popover ctx-picker placement-${placement}`}
-          role="listbox"
-          aria-label="提及画布元素"
           data-testid="mention-picker"
         >
           <div className="ctx-picker-head">
@@ -329,56 +449,65 @@ export function AddContextControl({
                 value={localSearch}
                 autoFocus
                 onChange={(event) => setLocalSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  handlePickerKeyDown(event)
+                }}
               />
             )}
           </div>
-          <div className="ctx-picker-list">
-            {filteredElements.length === 0 ? (
+          <div className="ctx-picker-list" role="listbox" aria-label="提及画布元素">
+            {visibleElements.length === 0 ? (
               <div className="ctx-picker-empty">
                 {canvasElements.length === 0
                   ? '当前画布暂无元素，先创建节点后再使用 @ 提及'
                   : '未找到匹配的画布元素'}
               </div>
             ) : (
-              filteredElements.slice(0, 12).map((item) => {
-                const selected = mentionedIds?.has(item.id) ?? false
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    data-testid={`mention-option-${item.id}`}
-                    className={`ctx-picker-option${selected ? ' selected' : ''}`}
-                    onMouseEnter={() => onHoverElement?.(item.id)}
-                    onMouseLeave={() => onHoverElement?.(null)}
-                    onClick={() => {
-                      onHoverElement?.(null)
-                      onToggleMention(item)
-                      onModeChange('closed')
-                    }}
-                  >
-                    <span className="ctx-option-badge">
-                      {ELEMENT_TYPE_BADGE[item.type] ?? item.type}
-                    </span>
-                    <span className="ctx-option-main">
-                      <strong>{item.label}</strong>
-                      <span>{item.id}</span>
-                    </span>
-                    {selected && <span className="ctx-option-check">✓</span>}
-                  </button>
-                )
-              })
+              <>
+                {visibleElements.map((item, idx) => {
+                  const selected = mentionedIds?.has(item.id) ?? false
+                  const active = idx === activeIndex
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      data-active={active ? 'true' : undefined}
+                      data-testid={`mention-option-${item.id}`}
+                      className={`ctx-picker-option${selected ? ' selected' : ''}${active ? ' is-active' : ''}`}
+                      onMouseEnter={() => {
+                        setActiveState({ key: listKey, index: idx })
+                        emitHover(item.id)
+                      }}
+                      onMouseLeave={() => emitHover(null)}
+                      onClick={() => selectMentionOption(item)}
+                    >
+                      <span className="ctx-option-badge">
+                        {ELEMENT_TYPE_BADGE[item.type] ?? item.type}
+                      </span>
+                      <span className="ctx-option-main">
+                        <strong>{item.label}</strong>
+                        <span>{item.id}</span>
+                      </span>
+                      {selected && <span className="ctx-option-check">✓</span>}
+                    </button>
+                  )
+                })}
+                {hiddenMentionCount > 0 && (
+                  <div className="ctx-picker-overflow">
+                    还有 {hiddenMentionCount} 项，输入关键词进一步筛选
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
       )}
 
-      {mode === 'skills' && (
+      {effectiveMode === 'skills' && (
         <div
           className={`ctx-popover ctx-picker placement-${placement}`}
-          role="listbox"
-          aria-label="选择画布技能"
           data-testid="skills-picker"
         >
           <div className="ctx-picker-head">
@@ -392,33 +521,38 @@ export function AddContextControl({
                 value={localSearch}
                 autoFocus
                 onChange={(event) => setLocalSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  handlePickerKeyDown(event)
+                }}
               />
             )}
           </div>
-          <div className="ctx-picker-list">
+          <div className="ctx-picker-list" role="listbox" aria-label="选择画布技能">
             {filteredSkills.length === 0 ? (
               <div className="ctx-picker-empty">未找到匹配的技能</div>
             ) : (
-              filteredSkills.map((skill) => (
-                <button
-                  key={skill.id}
-                  type="button"
-                  role="option"
-                  aria-selected={false}
-                  data-testid={`skill-option-${skill.id}`}
-                  className="ctx-picker-option is-skill"
-                  onClick={() => {
-                    onSelectSkill(skill)
-                    onModeChange('closed')
-                  }}
-                >
-                  <span className="ctx-option-badge">/{skill.command}</span>
-                  <span className="ctx-option-main">
-                    <strong>{skill.label}</strong>
-                    <span>{skill.description}</span>
-                  </span>
-                </button>
-              ))
+              filteredSkills.map((skill, idx) => {
+                const active = idx === activeIndex
+                return (
+                  <button
+                    key={skill.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    data-active={active ? 'true' : undefined}
+                    data-testid={`skill-option-${skill.id}`}
+                    className={`ctx-picker-option is-skill${active ? ' is-active' : ''}`}
+                    onMouseEnter={() => setActiveState({ key: listKey, index: idx })}
+                    onClick={() => selectSkillOption(skill)}
+                  >
+                    <span className="ctx-option-badge">/{skill.command}</span>
+                    <span className="ctx-option-main">
+                      <strong>{skill.label}</strong>
+                      <span>{skill.description}</span>
+                    </span>
+                  </button>
+                )
+              })
             )}
           </div>
         </div>

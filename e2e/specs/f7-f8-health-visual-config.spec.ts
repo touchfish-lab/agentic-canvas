@@ -134,7 +134,7 @@ test.describe('F7 & F8 主动健康体检自愈、视觉图片附件、模型切
     await expect(page.getByTestId('right-workbench')).toContainText('Agent')
   })
 
-  test('@F8.2 应用内设置配置供应商与 API Key：热生效、脱敏回显、零本地明文与一键清除回退', async ({
+  test('@F8.5 应用内设置配置供应商与 API Key：热生效、跨源密钥隔离、脱敏回显、零本地明文与一键清除回退', async ({
     page,
     request,
   }) => {
@@ -194,6 +194,11 @@ test.describe('F7 & F8 主动健康体检自愈、视觉图片附件、模型切
       await expect(page.getByRole('combobox', { name: 'Agent 模式' })).toHaveValue('real')
       await page.getByRole('button', { name: '设置' }).click()
       await expect(page.getByTestId('provider-config-source')).toContainText('sk-e***4321')
+
+      // 4.5 切换至 OpenAI 且留空 API Key 时，前端与服务端均拦截，绝不跨供应商复用 DeepSeek 密钥
+      await page.getByTestId('provider-preset-openai').click()
+      await page.getByTestId('provider-save-btn').click()
+      await expect(page.getByTestId('provider-save-status')).toContainText('请填写新的 API Key')
 
       // 5. 清除本地密钥后平滑回退
       await page.getByTestId('provider-reset-btn').click()

@@ -117,16 +117,16 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     }
   })
 
-  test('@F2.5 三态主题一致、统一 + / @ / / 上下文输入、右侧协作舱折叠与 1024px 工具栏防裁切', async ({
+  test('@F2.7 @F4.6 三态主题一致、统一 + / @ / / 上下文输入、键盘导航、右侧协作舱折叠与 1024px 工具栏防裁切', async ({
     page,
   }) => {
-    // 1. 系统深色偏好下，落地页与工作台直接保持同一深色主题，无明暗闪烁
+    // 1. 系统深色偏好下，落地页与工作台直接保持同一深色主题，无明暗闪烁 (@F2.7)
     await page.emulateMedia({ colorScheme: 'dark' })
     await page.goto('/')
     const appShell = page.locator('.app-shell')
     await expect(appShell).toHaveAttribute('data-theme', 'dark')
 
-    // 2. 落地页统一 + 菜单不含空白画布无效的 @ 提及，并可选择画布技能
+    // 2. 落地页统一 + 菜单不含空白画布无效的 @ 提及，并可选择画布技能 (@F4.6)
     await page.getByTestId('composer-add-context-btn').click()
     const landingMenu = page.getByTestId('context-menu')
     await expect(landingMenu).toBeVisible()
@@ -135,9 +135,10 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await page.getByTestId('skill-option-structured-scene').click()
     await expect(page.getByTestId('active-skill-chip')).toBeVisible()
 
-    // 3. 进入空白画布工作台：延续同一深色主题，无底部重复输入框，默认打开右侧 AI 协作并支持一键折叠
+    // 3. 进入空白画布工作台：延续同一深色主题，无底部重复输入框，默认打开右侧 AI 协作并支持一键折叠 (@F2.7)
     await page.getByRole('button', { name: /从空白画布开始/ }).click()
     await expect(appShell).toHaveAttribute('data-theme', 'dark')
+    await expect(page.locator('.canvas-frame svg [data-role="canvas-background"]')).toBeVisible()
     await expect(page.locator('.canvas-agent-composer')).toHaveCount(0)
     await expect(page.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
 
@@ -147,21 +148,30 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     const workbench = page.getByTestId('right-workbench')
     await expect(workbench).toBeVisible()
 
-    // 4. 创建节点并在右侧输入框键入 @ 唤起提及浮层，悬停高亮并选中挂载胶囊
+    // 4. 创建节点并在右侧输入框测试中文紧邻 @ 触发、Escape 关闭与键盘 Enter 选中挂载胶囊 (@F4.6)
     await page.getByTestId('template-flow').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]').first()).toBeVisible()
 
     const composerInput = workbench.getByLabel('指令输入')
-    await composerInput.fill('请调整 @')
+    await composerInput.fill('请调整@')
     const mentionPicker = workbench.getByTestId('mention-picker')
+    await expect(mentionPicker).toBeVisible()
+
+    // 按 Escape 关闭浮层后不再强行弹回
+    await composerInput.press('Escape')
+    await expect(mentionPicker).toHaveCount(0)
+
+    // 重新触发后悬停高亮并按 Enter 选中挂载胶囊而不误提交原文
+    await composerInput.fill('请优化 @')
     await expect(mentionPicker).toBeVisible()
     const firstOption = mentionPicker.locator('[data-testid^="mention-option-"]').first()
     await firstOption.hover()
     await expect(page.locator('.canvas-frame svg g[data-highlighted="true"]').first()).toBeVisible()
-    await firstOption.click()
+    await composerInput.press('Enter')
     await expect(workbench.locator('[data-testid^="mention-chip-"]').first()).toBeVisible()
+    await expect(composerInput).toHaveValue('请优化')
 
-    // 5. 1024×768 窄视口下底部创作工具栏星形按钮完整可见无裁切
+    // 5. 1024×768 窄视口下底部创作工具栏星形按钮完整可见无裁切 (@F2.7)
     await page.setViewportSize({ width: 1024, height: 768 })
     const starBtn = page.getByTestId('toolbar-create-star')
     await expect(starBtn).toBeVisible()

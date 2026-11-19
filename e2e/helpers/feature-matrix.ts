@@ -1,5 +1,5 @@
 /**
- * 全量产品功能追踪矩阵注册表（F1 ~ F8 共 32 个用户可见核心功能点）。
+ * 全量产品功能追踪矩阵注册表（F1 ~ F8 共 36 个用户可见核心功能点）。
  *
  * 每个功能点必须至少被 e2e/specs/ 下的一条真实浏览器 Playwright 用例显式标注（如 `@F1.1`），
  * 由 scripts/verify-feature-matrix.ts 强制核验 100% 绑定覆盖。
@@ -39,6 +39,11 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   { id: 'F2.4', domain: 'F2 视口与工作台', title: '全局命令面板唤醒、关键词过滤与指令执行' },
   { id: 'F2.5', domain: 'F2 视口与工作台', title: '深浅双主题切换、归因图例开关与按来源聚光过滤' },
   { id: 'F2.6', domain: 'F2 视口与工作台', title: '开屏模板建图、多画布新建与会话间无损切换' },
+  {
+    id: 'F2.7',
+    domain: 'F2 视口与工作台',
+    title: '三态主题全站统一、右侧协作舱一键折叠与 1024px 窄屏工具栏防裁切',
+  },
 
   // F3 · 持久化、真机导出与容错自愈（4 项）
   { id: 'F3.1', domain: 'F3 持久化与导出', title: '刷新浏览器后画布元素与 Agent 会话历史完整恢复' },
@@ -79,6 +84,16 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     id: 'F4.5',
     domain: 'F4 Agent 协作交互',
     title: '未闭合中断轮次在刷新后自动收口恢复并保持面板可继续对话',
+  },
+  {
+    id: 'F4.6',
+    domain: 'F4 Agent 协作交互',
+    title: '统一 + 上下文菜单、/ 画布技能、中文 @ 提及键盘选择与悬停高亮胶囊',
+  },
+  {
+    id: 'F4.7',
+    domain: 'F4 Agent 协作交互',
+    title: '非预览模式下批量删除 >= 3 元素自动触发批量删除保护（拒绝零删库 / 批准原子清理）',
   },
 
   // F5 · 审计时间轴与人机混编定向撤销（2 项）
@@ -135,4 +150,9 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title: '历史版本总结与谁改了什么归因汇报问答链路',
   },
   { id: 'F8.4', domain: 'F8 视觉附件与模型配置', title: '画布元素关键词搜索定位与结果引用高亮' },
+  {
+    id: 'F8.5',
+    domain: 'F8 视觉附件与模型配置',
+    title: '应用内供应商与 API Key 配置热生效、跨源密钥隔离、脱敏回显与刷新水合',
+  },
 ] as const

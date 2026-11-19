@@ -108,10 +108,22 @@ export class AgentHarness {
     this.context = deps.context
     this.lastInput = deps.initialLastInput ?? null
     this.stepPlanner = deps.stepPlanner ?? planStep
-    this.maxSteps = Math.max(1, deps.maxSteps ?? DEFAULT_MAX_STEPS)
+    this.maxSteps = Math.max(
+      1,
+      Math.floor(
+        typeof deps.maxSteps === 'number' && Number.isFinite(deps.maxSteps)
+          ? deps.maxSteps
+          : DEFAULT_MAX_STEPS,
+      ),
+    )
     this.maxConsecutiveToolErrors = Math.max(
       1,
-      deps.maxConsecutiveToolErrors ?? DEFAULT_MAX_CONSECUTIVE_TOOL_ERRORS,
+      Math.floor(
+        typeof deps.maxConsecutiveToolErrors === 'number' &&
+          Number.isFinite(deps.maxConsecutiveToolErrors)
+          ? deps.maxConsecutiveToolErrors
+          : DEFAULT_MAX_CONSECUTIVE_TOOL_ERRORS,
+      ),
     )
     const abortHost = this.runtime as unknown as {
       setAbortSignal?: (signal: AbortSignal | undefined) => void
@@ -208,6 +220,16 @@ export class AgentHarness {
     }
   }
 
+  private supportsSteering(): boolean {
+    if (isSteppableRuntime(this.runtime)) {
+      return (
+        typeof this.runtime.injectSteer === 'function' ||
+        typeof this.runtime.updateContext === 'function'
+      )
+    }
+    return typeof this.runtime.updateContext === 'function'
+  }
+
   private drainPendingSteers(
     turnId: string,
     step: number,
@@ -217,20 +239,33 @@ export class AgentHarness {
     if (this.steerQueue.length === 0) return []
     const batch = this.steerQueue.splice(0)
     const appliedEvents: HarnessEvent[] = []
-    for (const text of batch) {
-      if (steppableRuntime?.injectSteer !== undefined) {
+    if (steppableRuntime?.injectSteer !== undefined) {
+      for (const text of batch) {
         steppableRuntime.injectSteer(text)
-      } else if (this.runtime.updateContext !== undefined) {
-        const baseText = latestContext?.text ?? ''
-        const combined =
-          baseText === ''
-            ? `<live_user_steering>\n${text}\n</live_user_steering>`
-            : `${baseText}\n<live_user_steering>\n${text}\n</live_user_steering>`
-        this.runtime.updateContext(combined, latestContext?.hash)
+        appliedEvents.push(this.emit({ kind: 'steer-applied', turnId, text, step }))
       }
-      appliedEvents.push(this.emit({ kind: 'steer-applied', turnId, text, step }))
+      return appliedEvents
+    }
+    if (this.runtime.updateContext !== undefined) {
+      // 将同一步积累的多条纠偏合并为单个块，避免后者覆写前者
+      const baseText = latestContext?.text ?? ''
+      const block = `<live_user_steering>\n${batch.join('\n')}\n</live_user_steering>`
+      const combined = baseText === '' ? block : `${baseText}\n${block}`
+      this.runtime.updateContext(combined, latestContext?.hash)
+      for (const text of batch) {
+        appliedEvents.push(this.emit({ kind: 'steer-applied', turnId, text, step }))
+      }
     }
     return appliedEvents
+  }
+
+  private flushDroppedSteers(
+    turnId: string,
+    reason: 'max_steps' | 'loop_detected' | 'error' | 'aborted' | 'turn_ended',
+  ): HarnessEvent | null {
+    if (this.steerQueue.length === 0) return null
+    const texts = this.steerQueue.splice(0)
+    return this.emit({ kind: 'steer-dropped', turnId, texts, reason })
   }
 
   private emit(event: HarnessEvent): HarnessEvent {
@@ -253,10 +288,11 @@ export class AgentHarness {
 
   /**
    * 在当前活跃 turn 运行期间追加实时纠偏指令（Steering）。
-   * 空闲或空字符串返回 false；入队成功立即广播 steer-queued 并在下一步推理前注入。
+   * 空闲、已中止、空字符串或当前 Runtime 不支持实时注入时返回 false；入队成功立即广播 steer-queued 并在下一步推理前注入。
    */
   steer(raw: string): boolean {
-    if (this.activeTurn === null) return false
+    if (this.activeTurn === null || this.activeTurn.controller.signal.aborted) return false
+    if (!this.supportsSteering()) return false
     const text = raw.trim()
     if (text === '') return false
     this.steerQueue.push(text)
@@ -353,7 +389,9 @@ export class AgentHarness {
         return
       }
       this.currentStep = 1
-      let toolSteps = 0
+      let requestSteps = 0
+      let toolCallsCount = 0
+      let converseHadError = false
       let consecutiveErrorSig: string | null = null
       let consecutiveErrorCount = 0
 
@@ -365,6 +403,8 @@ export class AgentHarness {
         ...(turnContext === undefined ? {} : { contextHash: turnContext.hash }),
       })) {
         if (controller.signal.aborted) {
+          const dropped = this.flushDroppedSteers(turnId, 'aborted')
+          if (dropped !== null) yield dropped
           yield this.emit({ kind: 'turn-aborted', turnId })
           return
         }
@@ -392,8 +432,27 @@ export class AgentHarness {
             break
 
           case 'tool-call': {
-            toolSteps += 1
-            this.currentStep = toolSteps
+            toolCallsCount += 1
+            const effectiveStep = requestSteps > 0 ? requestSteps : toolCallsCount
+            this.currentStep = effectiveStep
+
+            // 在第 (maxSteps + 1) 步工具真正执行前拦截，避免第 maxSteps 步的最终回复被误杀
+            if (effectiveStep > this.maxSteps) {
+              const reasonMsg = `已达到单轮最大步数上限（${this.maxSteps} 步），已安全停止以避免无限循环`
+              yield this.emit({
+                kind: 'guard-triggered',
+                turnId,
+                reason: 'max_steps',
+                message: reasonMsg,
+                step: this.maxSteps,
+              })
+              const dropped = this.flushDroppedSteers(turnId, 'max_steps')
+              if (dropped !== null) yield dropped
+              controller.abort()
+              yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'max_steps' })
+              return
+            }
+
             yield this.emit({
               kind: 'tool-started',
               turnId,
@@ -413,6 +472,8 @@ export class AgentHarness {
                 step: this.currentStep,
                 durationMs: 0,
               })
+              const dropped = this.flushDroppedSteers(turnId, 'aborted')
+              if (dropped !== null) yield dropped
               yield this.emit({ kind: 'turn-aborted', turnId })
               return
             }
@@ -434,6 +495,13 @@ export class AgentHarness {
               durationMs,
             })
 
+            if (controller.signal.aborted) {
+              const dropped = this.flushDroppedSteers(turnId, 'aborted')
+              if (dropped !== null) yield dropped
+              yield this.emit({ kind: 'turn-aborted', turnId })
+              return
+            }
+
             const errorSig = toolErrorSignature(effectiveCall, result)
             if (errorSig === null) {
               consecutiveErrorSig = null
@@ -445,7 +513,24 @@ export class AgentHarness {
               consecutiveErrorCount = 1
             }
 
-            // DSH 风格:工具执行后、下一 step 前刷新 context/system 并排空实时纠偏
+            if (consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
+              const errMessage = result.ok ? '' : result.message
+              const reasonMsg = `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
+              yield this.emit({
+                kind: 'guard-triggered',
+                turnId,
+                reason: 'loop_detected',
+                message: reasonMsg,
+                step: this.currentStep,
+              })
+              const dropped = this.flushDroppedSteers(turnId, 'loop_detected')
+              if (dropped !== null) yield dropped
+              controller.abort()
+              yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
+              return
+            }
+
+            // DSH 风格:工具执行后且确认未熔断/未中止，再刷新 context 并排空实时纠偏后 resume
             const nextContext = this.context?.()
             if (nextContext !== undefined) {
               yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })
@@ -460,49 +545,18 @@ export class AgentHarness {
               yield steerEvent
             }
 
-            if (controller.signal.aborted) {
-              yield this.emit({ kind: 'turn-aborted', turnId })
-              return
-            }
-
-            if (consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
-              const errMessage = result.ok ? '' : result.message
-              const reasonMsg = `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
-              yield this.emit({
-                kind: 'guard-triggered',
-                turnId,
-                reason: 'loop_detected',
-                message: reasonMsg,
-                step: this.currentStep,
-              })
-              controller.abort()
-              yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
-              return
-            }
-
-            if (toolSteps >= this.maxSteps) {
-              const reasonMsg = `已达到单轮最大步数上限（${this.maxSteps} 步），已安全停止以避免无限循环`
-              yield this.emit({
-                kind: 'guard-triggered',
-                turnId,
-                reason: 'max_steps',
-                message: reasonMsg,
-                step: this.currentStep,
-              })
-              controller.abort()
-              yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'max_steps' })
-              return
-            }
-
             this.runtime.resume(event.call.callId, result)
             break
           }
 
           case 'error':
+            converseHadError = true
             yield this.emit({ kind: 'error', turnId, error: event.error })
             break
 
           case 'request':
+            requestSteps += 1
+            this.currentStep = requestSteps
             yield this.emit({
               kind: 'request',
               turnId,
@@ -528,17 +582,32 @@ export class AgentHarness {
             })
             break
 
-          case 'turn-done':
-            yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'completed' })
+          case 'turn-done': {
+            const dropped = this.flushDroppedSteers(
+              turnId,
+              converseHadError ? 'error' : 'turn_ended',
+            )
+            if (dropped !== null) yield dropped
+            yield this.emit({
+              kind: 'turn-finished',
+              turnId,
+              stopReason: converseHadError ? 'error' : 'completed',
+            })
             return
+          }
         }
       }
 
       // Runtime 流没有显式 turn-done 时的兜底
+      const dropped = this.flushDroppedSteers(
+        turnId,
+        controller.signal.aborted ? 'aborted' : converseHadError ? 'error' : 'turn_ended',
+      )
+      if (dropped !== null) yield dropped
       yield this.emit(
         controller.signal.aborted
           ? { kind: 'turn-aborted', turnId }
-          : { kind: 'turn-finished', turnId, stopReason: 'completed' },
+          : { kind: 'turn-finished', turnId, stopReason: converseHadError ? 'error' : 'completed' },
       )
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -638,8 +707,12 @@ export class AgentHarness {
         }
 
         let hasTools = false
+        let stepHadError = false
+        let loopDetectedMessage: string | null = null
         for await (const event of runtime.streamStep()) {
           if (controller.signal.aborted) {
+            const dropped = this.flushDroppedSteers(turnId, 'aborted')
+            if (dropped !== null) yield dropped
             yield this.emit({ kind: 'turn-aborted', turnId })
             return
           }
@@ -657,6 +730,7 @@ export class AgentHarness {
               yield this.emit({ kind: 'text-done', turnId })
               break
             case 'error':
+              stepHadError = true
               yield this.emit({ kind: 'error', turnId, error: event.error })
               break
             case 'compaction':
@@ -687,6 +761,34 @@ export class AgentHarness {
               break
             case 'tool-call': {
               hasTools = true
+              // 同 step 并行多个 tool-call 中途已触发死循环熔断：跳过剩余工具执行但补齐 tool_result 配对
+              if (loopDetectedMessage !== null) {
+                const skippedResult: ToolExecutionResult = {
+                  ok: false,
+                  toolName: event.call.toolName,
+                  callId: event.call.callId,
+                  code: 'execution_failed',
+                  message: '当前轮已触发连续错误熔断，跳过同批次后续工具调用',
+                }
+                yield this.emit({
+                  kind: 'tool-started',
+                  turnId,
+                  call: event.call,
+                  episode: event.episode,
+                  step,
+                })
+                yield this.emit({
+                  kind: 'tool-finished',
+                  turnId,
+                  call: event.call,
+                  result: skippedResult,
+                  step,
+                  durationMs: 0,
+                })
+                runtime.resume(event.call.callId, skippedResult)
+                break
+              }
+
               yield this.emit({
                 kind: 'tool-started',
                 turnId,
@@ -703,6 +805,8 @@ export class AgentHarness {
                   step,
                   durationMs: 0,
                 })
+                const dropped = this.flushDroppedSteers(turnId, 'aborted')
+                if (dropped !== null) yield dropped
                 yield this.emit({ kind: 'turn-aborted', turnId })
                 return
               }
@@ -723,6 +827,13 @@ export class AgentHarness {
                 step,
                 durationMs,
               })
+
+              if (controller.signal.aborted) {
+                const dropped = this.flushDroppedSteers(turnId, 'aborted')
+                if (dropped !== null) yield dropped
+                yield this.emit({ kind: 'turn-aborted', turnId })
+                return
+              }
 
               const errorSig = toolErrorSignature(effectiveCall, result)
               if (errorSig === null) {
@@ -745,16 +856,7 @@ export class AgentHarness {
 
               if (consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
                 const errMessage = result.ok ? '' : result.message
-                const reasonMsg = `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
-                yield this.emit({
-                  kind: 'guard-triggered',
-                  turnId,
-                  reason: 'loop_detected',
-                  message: reasonMsg,
-                  step,
-                })
-                yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
-                return
+                loopDetectedMessage = `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
               }
               break
             }
@@ -763,7 +865,28 @@ export class AgentHarness {
           }
         }
         if (controller.signal.aborted) {
+          const dropped = this.flushDroppedSteers(turnId, 'aborted')
+          if (dropped !== null) yield dropped
           yield this.emit({ kind: 'turn-aborted', turnId })
+          return
+        }
+        if (loopDetectedMessage !== null) {
+          yield this.emit({
+            kind: 'guard-triggered',
+            turnId,
+            reason: 'loop_detected',
+            message: loopDetectedMessage,
+            step,
+          })
+          const dropped = this.flushDroppedSteers(turnId, 'loop_detected')
+          if (dropped !== null) yield dropped
+          yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
+          return
+        }
+        if (stepHadError) {
+          const dropped = this.flushDroppedSteers(turnId, 'error')
+          if (dropped !== null) yield dropped
+          yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'error' })
           return
         }
         if (!hasTools) {
@@ -771,6 +894,11 @@ export class AgentHarness {
           if (this.steerQueue.length > 0 && step < this.maxSteps) {
             continue
           }
+          const dropped = this.flushDroppedSteers(
+            turnId,
+            step >= this.maxSteps ? 'max_steps' : 'turn_ended',
+          )
+          if (dropped !== null) yield dropped
           yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'completed' })
           return
         }
@@ -783,6 +911,8 @@ export class AgentHarness {
             message: reasonMsg,
             step,
           })
+          const dropped = this.flushDroppedSteers(turnId, 'max_steps')
+          if (dropped !== null) yield dropped
           yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'max_steps' })
           return
         }

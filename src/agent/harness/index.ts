@@ -4,6 +4,7 @@ export {
   DEFAULT_MAX_STEPS,
   DESTRUCTIVE_DELETE_THRESHOLD,
   countDeleteTargets,
+  extractDeleteTargetIds,
   runAfterToolCallWaterfall,
   runBeforeToolCallWaterfall,
   shouldRequireDestructiveDeleteConfirm,

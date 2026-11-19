@@ -15,8 +15,13 @@ import type { AgentImage } from '../../shared/agent-runtime'
 import type { ThinkingEffort } from '../runtime/providers/types'
 import { ExecutionLog, RecordCard } from './ExecutionLog'
 import { ModeSelect } from './ModeSelect'
-import { AddContextControl, ContextChipsRail, type ComposerPopupMode } from './ContextComposerBar'
-import { detectInlineTrigger, stripInlineTrigger } from './contextTrigger'
+import {
+  AddContextControl,
+  ContextChipsRail,
+  type AddContextControlHandle,
+  type ComposerPopupMode,
+} from './ContextComposerBar'
+import { detectInlineTrigger, inlineTriggerKey, stripInlineTrigger } from './contextTrigger'
 import {
   composePromptWithContext,
   type CanvasSkill,
@@ -334,15 +339,31 @@ function AgentPanelView({
   const [images, setImages] = useState<readonly AgentImage[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
   const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
+  const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
   const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
-  const [mentionedElements, setMentionedElements] = useState<readonly MentionedElementRef[]>([])
+  const [mentionedElementIds, setMentionedElementIds] = useState<readonly string[]>([])
   const [rejectReason, setRejectReason] = useState('')
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false)
   const [draftCustomModel, setDraftCustomModel] = useState(customModel)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const composerInputRef = useRef<HTMLTextAreaElement>(null)
+  const contextControlRef = useRef<AddContextControlHandle>(null)
   const modelWrapRef = useRef<HTMLDivElement>(null)
+  const [mentionTurnTracker] = useState(() => {
+    let lastIds: readonly string[] = []
+    let token = 0
+    return {
+      begin(ids?: readonly string[]) {
+        token += 1
+        if (ids !== undefined) lastIds = ids
+        return { token, ids: lastIds }
+      },
+      isCurrent(candidate: number) {
+        return token === candidate
+      },
+    }
+  })
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
   const endRef = useRef<HTMLDivElement>(null)
@@ -388,9 +409,9 @@ function AgentPanelView({
     [images],
   )
 
-  // 画布/任意位置粘贴图片都交给当前 Agent 输入框;不覆盖纯文本粘贴
+  // 画布/任意位置粘贴图片都交给当前 Agent 输入框;不覆盖纯文本粘贴，运行中/只读时不接收
   useEffect(() => {
-    if (isSidebar) return
+    if (isSidebar || busy || locked) return
     const onPaste = (event: ClipboardEvent) => {
       if (event.target instanceof Element && event.target.closest('.composer-shell') !== null) {
         return
@@ -402,12 +423,45 @@ function AgentPanelView({
     }
     document.addEventListener('paste', onPaste)
     return () => document.removeEventListener('paste', onPaste)
-  }, [addImages, isSidebar])
+  }, [addImages, busy, isSidebar, locked])
 
   const supportsMentions = canvasElements !== undefined
-  const inlineTrigger = detectInlineTrigger(input, supportsMentions)
-  const effectivePopupMode: ComposerPopupMode =
-    inlineTrigger !== null ? inlineTrigger.kind : popupMode
+  const composerBlocked = busy || locked || pendingApproval !== null
+  const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, supportsMentions)
+  const triggerKey = inlineTriggerKey(inlineTrigger)
+  const inlineActive = inlineTrigger !== null && dismissedTriggerKey !== triggerKey
+  const effectivePopupMode: ComposerPopupMode = composerBlocked
+    ? 'closed'
+    : popupMode !== 'closed'
+      ? popupMode
+      : inlineActive
+        ? inlineTrigger.kind
+        : 'closed'
+
+  const handlePopupModeChange = useCallback(
+    (next: ComposerPopupMode) => {
+      if (next === 'closed' && triggerKey !== null) {
+        setDismissedTriggerKey(triggerKey)
+      } else if (next !== 'closed') {
+        setDismissedTriggerKey(null)
+      }
+      setPopupMode(next)
+    },
+    [triggerKey],
+  )
+
+  // 从实时 canvasElements 派生提及胶囊：节点删除自动清理、节点改名自动同步
+  const mentionedElements = useMemo<readonly MentionedElementRef[]>(() => {
+    if (mentionedElementIds.length === 0 || canvasElements === undefined) return []
+    const byId = new Map(canvasElements.map((item) => [item.id, item]))
+    const live: MentionedElementRef[] = []
+    for (const id of mentionedElementIds) {
+      const found = byId.get(id)
+      if (found !== undefined) live.push(found)
+    }
+    return live
+  }, [canvasElements, mentionedElementIds])
+
   const mentionedIdSet = useMemo(
     () => new Set(mentionedElements.map((item) => item.id)),
     [mentionedElements],
@@ -415,30 +469,36 @@ function AgentPanelView({
 
   const handleToggleMention = useCallback(
     (element: MentionedElementRef) => {
-      setMentionedElements((current) =>
-        current.some((item) => item.id === element.id)
-          ? current.filter((item) => item.id !== element.id)
-          : [...current, element],
-      )
-      if (inlineTrigger !== null) {
+      setMentionedElementIds((current) => {
+        // 内联键入 `@` 选中已挂载元素时保持幂等不误删；通过 `+` 菜单切换则支持增删切换
+        if (inlineActive && popupMode === 'closed') {
+          return current.includes(element.id) ? current : [...current, element.id]
+        }
+        return current.includes(element.id)
+          ? current.filter((id) => id !== element.id)
+          : [...current, element.id]
+      })
+      if (inlineActive && inlineTrigger !== null) {
         setInput((current) => stripInlineTrigger(current, inlineTrigger))
       }
+      setDismissedTriggerKey(null)
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineTrigger],
+    [inlineActive, inlineTrigger, popupMode],
   )
 
   const handleSelectSkill = useCallback(
     (skill: CanvasSkill) => {
       setActiveSkill(skill)
-      if (inlineTrigger !== null) {
+      if (inlineActive && inlineTrigger !== null) {
         setInput((current) => stripInlineTrigger(current, inlineTrigger))
       }
+      setDismissedTriggerKey(null)
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineTrigger],
+    [inlineActive, inlineTrigger],
   )
 
   const handleHoverMention = useCallback(
@@ -449,7 +509,22 @@ function AgentPanelView({
     [deps, onHoverHighlight],
   )
 
+  const handleRetryWithMentions = useCallback(async () => {
+    const { token, ids: prevMentions } = mentionTurnTracker.begin()
+    if (prevMentions.length > 0) {
+      onMentionedIdsChange?.(prevMentions)
+    }
+    try {
+      await retry()
+    } finally {
+      if (mentionTurnTracker.isCurrent(token)) {
+        onMentionedIdsChange?.([])
+      }
+    }
+  }, [mentionTurnTracker, onMentionedIdsChange, retry])
+
   const handleSubmit = () => {
+    if (pendingApproval !== null) return
     if (busy) {
       const steerText = input.trim()
       if (steerText === '') return
@@ -467,16 +542,20 @@ function AgentPanelView({
     if (composed === '' && images.length === 0) return
     const attached = images
     const activeMentionIds = mentionedElements.map((item) => item.id)
+    const { token } = mentionTurnTracker.begin(activeMentionIds)
     onMentionedIdsChange?.(activeMentionIds)
     setInput('')
     setImages([])
     setActiveSkill(null)
-    setMentionedElements([])
+    setMentionedElementIds([])
+    setDismissedTriggerKey(null)
     setPopupMode('closed')
     setImageError(null)
     setThreadOpen(true)
     void send(composed, attached).finally(() => {
-      onMentionedIdsChange?.([])
+      if (mentionTurnTracker.isCurrent(token)) {
+        onMentionedIdsChange?.([])
+      }
     })
   }
 
@@ -558,6 +637,7 @@ function AgentPanelView({
                   key={suggestion.title}
                   type="button"
                   className="dock-suggestion"
+                  disabled={busy || locked}
                   onClick={() => void send(suggestion.prompt)}
                 >
                   <SuggestionIcon size={13} />
@@ -602,7 +682,9 @@ function AgentPanelView({
                     <div key={turn.key} className="sidebar-turn-group">
                       {userAndThinking.length > 0 && (
                         <ol className="message-list">
-                          {userAndThinking.map((entry) => renderEntryNode(entry, retry, canRetry))}
+                          {userAndThinking.map((entry) =>
+                            renderEntryNode(entry, handleRetryWithMentions, canRetry),
+                          )}
                         </ol>
                       )}
                       {turn.records.length > 0 && (
@@ -626,7 +708,9 @@ function AgentPanelView({
                       )}
                       {replyAndErrors.length > 0 && (
                         <ol className="message-list">
-                          {replyAndErrors.map((entry) => renderEntryNode(entry, retry, canRetry))}
+                          {replyAndErrors.map((entry) =>
+                            renderEntryNode(entry, handleRetryWithMentions, canRetry),
+                          )}
                         </ol>
                       )}
                       {mutatedEp !== undefined && onRevertEpisode !== undefined && (
@@ -661,7 +745,9 @@ function AgentPanelView({
             ) : (
               <>
                 <ol className="message-list" aria-label="消息流">
-                  {entries.map((entry) => renderEntryNode(entry, retry, canRetry))}
+                  {entries.map((entry) =>
+                    renderEntryNode(entry, handleRetryWithMentions, canRetry),
+                  )}
                   {busy && (
                     <li className="message-row agent">
                       <div className="agent-avatar">
@@ -778,6 +864,7 @@ function AgentPanelView({
           if (event.dataTransfer.types.includes('Files')) event.preventDefault()
         }}
         onDrop={(event) => {
+          if (busy || locked) return
           const files = imageFilesFromTransfer(event.dataTransfer)
           if (files.length === 0) return
           event.preventDefault()
@@ -826,6 +913,7 @@ function AgentPanelView({
                   key={suggestion.title}
                   type="button"
                   className="dock-suggestion"
+                  disabled={busy || locked}
                   onClick={() => {
                     setThreadOpen(true)
                     void send(suggestion.prompt)
@@ -952,7 +1040,7 @@ function AgentPanelView({
             onRemoveSkill={() => setActiveSkill(null)}
             mentionedElements={mentionedElements}
             onRemoveMention={(id) =>
-              setMentionedElements((current) => current.filter((item) => item.id !== id))
+              setMentionedElementIds((current) => current.filter((itemId) => itemId !== id))
             }
             onHoverElement={handleHoverMention}
             selectedCount={selectedCount}
@@ -1003,34 +1091,45 @@ function AgentPanelView({
             className="composer-input"
             rows={isSidebar ? 2 : 1}
             value={input}
-            onChange={(event) => setInput(event.target.value)}
+            onChange={(event) => {
+              setDismissedTriggerKey(null)
+              setInput(event.target.value)
+            }}
             onPaste={(event) => {
+              if (busy || locked) return
               const files = imageFilesFromTransfer(event.clipboardData)
               if (files.length === 0) return
               event.preventDefault()
               void addImages(files)
             }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
+              if (contextControlRef.current?.handleEditorKeyDown(event) === true) {
+                return
+              }
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
                 handleSubmit()
               }
             }}
             placeholder={
-              busy
-                ? 'Agent 运行中：输入补充要求可实时纠偏（Enter 发送纠偏）…'
-                : (activeSkill?.placeholder ??
-                  (isSidebar
-                    ? '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
-                    : '描述你想创建的画布内容，键入 / 选用技能或粘贴图片…'))
+              pendingApproval !== null
+                ? '请先在上方确认卡片中批准或拒绝待执行改动…'
+                : busy
+                  ? 'Agent 运行中：输入补充要求可实时纠偏（Enter 发送纠偏）…'
+                  : (activeSkill?.placeholder ??
+                    (isSidebar
+                      ? '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
+                      : '描述你想创建的画布内容，键入 / 选用技能或粘贴图片…'))
             }
-            disabled={locked}
+            disabled={locked || pendingApproval !== null}
           />
           <div className="composer-actions">
             <AddContextControl
+              ref={contextControlRef}
               mode={effectivePopupMode}
-              onModeChange={setPopupMode}
-              disabled={busy || locked}
+              onModeChange={handlePopupModeChange}
+              disabled={composerBlocked}
               canUploadImages={images.length < MAX_IMAGES}
               onPickImages={() => fileInputRef.current?.click()}
               {...(canvasElements !== undefined
@@ -1045,7 +1144,9 @@ function AgentPanelView({
               {...(onImportCanvasFile !== undefined
                 ? { onImportCanvasFile: () => importInputRef.current?.click() }
                 : {})}
-              {...(inlineTrigger !== null ? { inlineQuery: inlineTrigger.query } : {})}
+              {...(inlineActive && inlineTrigger !== null && popupMode === 'closed'
+                ? { inlineQuery: inlineTrigger.query }
+                : {})}
               placement="up"
             />
             <button
@@ -1086,7 +1187,7 @@ function AgentPanelView({
             <span className="composer-spacer" />
             {busy ? (
               <div className="composer-busy-actions">
-                {input.trim() !== '' && (
+                {pendingApproval === null && input.trim() !== '' && (
                   <button
                     type="submit"
                     className="composer-steer-btn"

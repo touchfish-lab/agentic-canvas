@@ -17,6 +17,9 @@ import { AnthropicAdapter, type AnthropicOptions } from './anthropic'
 import { OpenAICompatibleAdapter, type OpenAICompatibleOptions } from './openai'
 import type { ProviderAdapter, ProviderMessage, ProviderToolCall, ThinkingEffort } from './types'
 
+/** 实时 Steering 纠偏消息的统一前缀（Provider 消息、Session 记录与面板展示共用） */
+export const LIVE_STEER_PREFIX = '[实时纠偏]'
+
 export function parseThinkingEffort(value: unknown): ThinkingEffort | undefined {
   if (value === 'off' || value === 'low' || value === 'medium' || value === 'high') {
     return value
@@ -123,9 +126,19 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   injectSteer(text: string): void {
     const trimmed = text.trim()
     if (!this.active || trimmed === '') return
+    const formatted = `${LIVE_STEER_PREFIX} ${trimmed}`
+    // 连续多条实时纠偏合并为单条 user 消息，避免严格交替协议（如 deepseek-reasoner / Anthropic）报 400
+    const last = this.messages.at(-1)
+    if (last?.role === 'user') {
+      this.messages[this.messages.length - 1] = {
+        ...last,
+        content: last.content === '' ? formatted : `${last.content}\n${formatted}`,
+      }
+      return
+    }
     this.messages.push({
       role: 'user',
-      content: `[用户实时纠偏] ${trimmed}`,
+      content: formatted,
     })
   }
 

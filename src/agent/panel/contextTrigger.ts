@@ -20,7 +20,8 @@ export function detectInlineTrigger(
     }
   }
   if (supportsMentions) {
-    const match = /(?:^|\s)@([^\s@]*)$/.exec(value)
+    // 支持中文/标点紧邻 `@` 触发（如“请优化@支付网关”），同时避开邮箱地址（user@domain.com）
+    const match = /(?:^|[^A-Za-z0-9._%+-])@([^\s@]*)$/.exec(value)
     if (match !== null) {
       const tokenOffset = match[0].lastIndexOf('@')
       return {
@@ -31,6 +32,12 @@ export function detectInlineTrigger(
     }
   }
   return null
+}
+
+/** 生成用于区分同一次内联触发的稳定标识（供 Escape / 外部点击关闭态记录） */
+export function inlineTriggerKey(trigger: InlineTriggerMatch | null): string | null {
+  if (trigger === null) return null
+  return `${trigger.kind}:${trigger.startIndex}:${trigger.query}`
 }
 
 /** 选中浮层条目后移除输入框中刚键入的 `@xxx` 或 `/xxx` 触发词 */

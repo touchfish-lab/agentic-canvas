@@ -317,4 +317,60 @@ export const W3_MESSY_AUTOFIX_CASES: readonly EvalCaseSpec[] = [
     semanticRubric:
       '重命名第二个「网关服务」时须跳过已被占用的「网关服务（分支 2）」，确保修复后无任何重复文案。',
   },
+  {
+    id: 'w3-06-skill-audit-and-autofix',
+    category: 'W3-messy-autofix',
+    title: '画布技能编排：直接触发 /audit 默认指令完成全图重叠与空白节点自愈',
+    setup: {
+      document: {
+        ...createEmptyCanvasDocument({ id: 'doc-w3-06' }),
+        elements: {
+          'sk-1': {
+            id: 'sk-1',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 120, y: 140 },
+            size: { width: 160, height: 76 },
+            text: '接入网关',
+            style: { fill: '#e8f2ef', stroke: '#94a3b8' },
+          },
+          'sk-2': {
+            id: 'sk-2',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 136, y: 156 },
+            size: { width: 160, height: 76 },
+            text: '业务编排',
+            style: { fill: '#e8f2ef', stroke: '#94a3b8' },
+          },
+          'sk-3': {
+            id: 'sk-3',
+            type: 'shape',
+            shapeKind: 'rectangle',
+            position: { x: 460, y: 140 },
+            size: { width: 160, height: 76 },
+            text: '',
+            style: { fill: '#e8f2ef', stroke: '#94a3b8' },
+          },
+          'sk-link': {
+            id: 'sk-link',
+            type: 'connector',
+            fromId: 'sk-1',
+            toId: 'sk-2',
+            position: { x: 0, y: 0 },
+            size: { width: 1, height: 1 },
+            style: { arrowEnd: true },
+          },
+        },
+      },
+    },
+    turns: [{ skillId: 'audit-and-fix', prompt: '' }],
+    expectations: {
+      mustCallTools: ['inspect_canvas', 'arrange_elements', 'update_elements', 'connect_elements'],
+      minFinalHealthScore: 100,
+      disallowedFindings: ['overlapping-elements', 'unnamed-shape', 'isolated-node'],
+    },
+    semanticRubric: '触发 /audit 技能默认指令后自动体检并全量修复重叠、空白与孤立问题至 100 分。',
+    tags: ['canvas-skill'],
+  },
 ]

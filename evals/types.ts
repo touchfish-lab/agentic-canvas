@@ -6,6 +6,7 @@
  */
 
 import type { ContextSnapshot } from '../src/agent/context/types'
+import type { HarnessPlugin } from '../src/agent/harness/types'
 import type { CanvasDocument } from '../src/shared/element'
 import type { ToolCall, ToolExecutionResult } from '../src/shared/tool-protocol'
 import type { AttributedTransaction } from '../src/shared/transaction'
@@ -101,6 +102,10 @@ export interface EvalExpectations {
 export interface EvalTurnInput {
   readonly prompt: string
   readonly updateSelectionBeforeTurn?: readonly string[]
+  /** 可选通过 `@` 显式提及的画布元素 ID 列表（由 runner 注入 `<canvas_context>` 并组合提示词） */
+  readonly mentionedIds?: readonly string[]
+  /** 可选挂载的 `/` 画布技能 ID（对应 `CANVAS_SKILLS` 目录） */
+  readonly skillId?: string
 }
 
 export interface EvalCaseSetup {
@@ -110,6 +115,10 @@ export interface EvalCaseSetup {
   readonly localActorId?: string
   readonly peerNames?: Readonly<Record<string, string>>
   readonly contextWindowOverride?: number
+  /** 可选覆盖 AgentHarness 单轮最大步数上限 */
+  readonly maxStepsOverride?: number
+  /** 可选挂载 DSH 风格 Harness 插件中间件（验证 beforeToolCall / afterToolCall） */
+  readonly harnessPlugins?: readonly HarnessPlugin[]
   /** 安全压力测试：在某类请求前植入垫片历史消息，验证上下文压缩后记忆保真 */
   readonly prefillConversationPairs?: ReadonlyArray<{
     readonly user: string

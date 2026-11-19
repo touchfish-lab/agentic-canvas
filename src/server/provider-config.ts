@@ -7,6 +7,8 @@
  * - 独立 Node 服务端与 Vite 开发/预览代理共享同一 Store，保存即热生效，无需重启进程。
  */
 
+import { randomBytes } from 'node:crypto'
+import { lookup as dnsLookup } from 'node:dns/promises'
 import {
   chmodSync,
   existsSync,
@@ -16,6 +18,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { isIP } from 'node:net'
 import { dirname, resolve } from 'node:path'
 import type { EmbeddingsProxyOptions } from './embeddings.js'
 import type { ProviderProxyOptions } from './provider-proxy.js'
@@ -197,12 +200,25 @@ export interface ProviderConfigStoreOptions {
   readonly configPath?: string
   readonly fetchImpl?: typeof fetch
   readonly testTimeoutMs?: number
+  /** 为 true 时忽略本地磁盘已有 `.data/provider-config.json`（用于单测/无头评测隔离） */
+  readonly ignoreStoredProviderConfig?: boolean
+  /** 可选 DNS 解析注入（用于 SSRF 单测确定性校验） */
+  readonly lookupImpl?: (hostname: string) => Promise<readonly string[]>
 }
 
 export interface ProviderRequestContext {
   readonly remoteAddress?: string | undefined
-  /** 仅用于单测直调处理器场景显式绕过 socket 地址校验 */
+  readonly headers?: Headers | Readonly<Record<string, string | string[] | undefined>> | undefined
+  /** 仅用于单测直调处理器场景显式绕过 socket/header 校验 */
   readonly allowWriteOverride?: boolean
+}
+
+/** 用户参数校验错误（由 HTTP 处理器映射为 400，与 500 服务端 I/O 错误区分） */
+export class ProviderConfigValidationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ProviderConfigValidationError'
+  }
 }
 
 export interface ProviderConfigStore {
@@ -257,28 +273,197 @@ export function isProviderProtocol(value: unknown): value is ProviderProtocol {
 export function maskApiKey(key: string): string {
   const trimmed = key.trim()
   if (trimmed === '') return ''
+  if (trimmed.length <= 4) {
+    return '****'
+  }
   if (trimmed.length <= 8) {
     return `***${trimmed.slice(-2)}`
   }
   return `${trimmed.slice(0, 4)}***${trimmed.slice(-4)}`
 }
 
-/** 校验并规范化 Base URL（只允许 http/https，移除末尾斜杠） */
+const BLOCKED_METADATA_HOSTS = new Set([
+  'metadata.google.internal',
+  'metadata.goog',
+  'metadata.azure.internal',
+  'metadata',
+  'instance-data',
+])
+
+/** 判定单个 IPv4/IPv6 地址是否属于云元数据、链路本地或未指定地址（SSRF 防护） */
+export function isBlockedSsrfIp(rawAddress: string): boolean {
+  const normalized =
+    rawAddress
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '')
+      .split('%')[0] ?? ''
+  if (normalized === '') return true
+  if (normalized === '::' || normalized === '0:0:0:0:0:0:0:0') return true
+  if (normalized === 'fd00:ec2::254') return true
+  if (/^fe[89ab][0-9a-f]:/.test(normalized) || normalized.startsWith('fe80:')) return true
+
+  // 兼容 IPv4-mapped IPv6（如 ::ffff:169.254.169.254）
+  const ipv4 = normalized.startsWith('::ffff:') ? normalized.slice('::ffff:'.length) : normalized
+  if (isIP(ipv4) === 4) {
+    const parts = ipv4.split('.').map((segment) => Number(segment))
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return true
+    }
+    const [a, b, c, d] = parts as [number, number, number, number]
+    // 0.0.0.0/8 未指定网段
+    if (a === 0) return true
+    // 169.254.0.0/16 云元数据与链路本地网段
+    if (a === 169 && b === 254) return true
+    // 阿里云元数据 100.100.100.200
+    if (a === 100 && b === 100 && c === 100 && d === 200) return true
+  }
+  return false
+}
+
+/** 校验并规范化 Base URL（只允许 http/https，禁止凭据/查询串/锚点及元数据 SSRF 地址） */
 export function normalizeBaseURL(raw: string): string {
   const trimmed = raw.trim()
   if (trimmed === '') {
-    throw new Error('Base URL 不能为空')
+    throw new ProviderConfigValidationError('Base URL 不能为空')
   }
   let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
-    throw new Error('Base URL 格式不正确，请填写完整的 http(s):// 地址')
+    throw new ProviderConfigValidationError('Base URL 格式不正确，请填写完整的 http(s):// 地址')
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('Base URL 仅支持 http:// 或 https:// 协议')
+    throw new ProviderConfigValidationError('Base URL 仅支持 http:// 或 https:// 协议')
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new ProviderConfigValidationError('Base URL 不允许包含用户名或密码凭据')
+  }
+  if (parsed.search !== '' || parsed.hash !== '') {
+    throw new ProviderConfigValidationError('Base URL 不允许包含查询参数或锚点')
+  }
+  const hostname = parsed.hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+  if (
+    hostname === '' ||
+    BLOCKED_METADATA_HOSTS.has(hostname) ||
+    (isIP(hostname) !== 0 && isBlockedSsrfIp(hostname))
+  ) {
+    throw new ProviderConfigValidationError(
+      '出于安全限制，不允许使用云元数据或保留地址作为 Base URL',
+    )
   }
   return trimmed.replace(/\/+$/, '')
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1'
+}
+
+function readHeaderValue(
+  headers: ProviderRequestContext['headers'],
+  name: string,
+): string | undefined {
+  if (!headers) return undefined
+  if (headers instanceof Headers) {
+    const val = headers.get(name)
+    return val === null ? undefined : val
+  }
+  const target = name.toLowerCase()
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== target) continue
+    if (typeof value === 'string') return value
+    if (Array.isArray(value)) return value.join(',')
+  }
+  return undefined
+}
+
+function isOriginAllowedForLoopback(origin: string, hostHeader: string | undefined): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(origin)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  if (!isLoopbackHostname(parsed.hostname)) return false
+  if (hostHeader !== undefined && hostHeader.trim() !== '') {
+    let hostUrl: URL
+    try {
+      hostUrl = new URL(`http://${hostHeader.trim()}`)
+    } catch {
+      return false
+    }
+    if (!isLoopbackHostname(hostUrl.hostname)) return false
+    const originPort = parsed.port || (parsed.protocol === 'https:' ? '443' : '80')
+    const targetPort = hostUrl.port || '80'
+    if (originPort !== targetPort) return false
+  }
+  return true
+}
+
+function safeOriginOf(url: string): string | null {
+  try {
+    return new URL(url).origin
+  } catch {
+    return null
+  }
+}
+
+function canReuseExistingKey(
+  current: EffectiveProviderConfig,
+  presetId: ProviderPresetId,
+  protocol: ProviderProtocol,
+  baseURL: string,
+): boolean {
+  if (current.apiKey === '') return false
+  if (presetId !== current.activePreset || protocol !== current.protocol) return false
+  const currentOrigin = safeOriginOf(current.baseURL)
+  const targetOrigin = safeOriginOf(baseURL)
+  return currentOrigin !== null && currentOrigin === targetOrigin
+}
+
+function scrubSecretFromText(text: string, secret: string): string {
+  const trimmed = secret.trim()
+  if (trimmed === '' || trimmed.length < 4) return text
+  return text.split(trimmed).join('[REDACTED]')
+}
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  if (response.body === null) {
+    return (await response.text().catch(() => '')).slice(0, maxBytes)
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let received = 0
+  try {
+    while (received < maxBytes) {
+      const { done, value } = await reader.read()
+      if (done || value === undefined) break
+      const remain = maxBytes - received
+      if (value.byteLength > remain) {
+        chunks.push(value.subarray(0, remain))
+        received += remain
+        break
+      }
+      chunks.push(value)
+      received += value.byteLength
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
+  const merged = Buffer.concat(chunks)
+  return merged.toString('utf8')
+}
+
+function isReasoningMaxCompletionModel(model: string): boolean {
+  return /^(o[134]|gpt-5)/i.test(model.trim())
 }
 
 /** 判断请求来源是否属于本机回环地址 */
@@ -330,7 +515,10 @@ function readStoredConfigFile(configPath: string): StoredProviderConfig | null {
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
       reuseForSearch: parsed.reuseForSearch !== false,
       reuseForVision: parsed.reuseForVision !== false,
-      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+      updatedAt:
+        typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
+          ? parsed.updatedAt
+          : Date.now(),
     }
   } catch {
     return null
@@ -340,17 +528,26 @@ function readStoredConfigFile(configPath: string): StoredProviderConfig | null {
 function writeStoredConfigFile(configPath: string, config: StoredProviderConfig): void {
   const dir = dirname(configPath)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const tmpPath = `${configPath}.${process.pid}.${Date.now()}.tmp`
-  writeFileSync(tmpPath, `${JSON.stringify(config, null, 2)}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  })
+  const tmpPath = `${configPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
   try {
-    chmodSync(tmpPath, 0o600)
-  } catch {
-    // Windows 等不支持 POSIX 权限位时忽略
+    writeFileSync(tmpPath, `${JSON.stringify(config, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    })
+    try {
+      chmodSync(tmpPath, 0o600)
+    } catch {
+      // Windows 等不支持 POSIX 权限位时忽略
+    }
+    renameSync(tmpPath, configPath)
+  } catch (error) {
+    try {
+      rmSync(tmpPath, { force: true })
+    } catch {
+      // 清理临时文件失败时忽略，抛出原始写入异常
+    }
+    throw error
   }
-  renameSync(tmpPath, configPath)
 }
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -412,21 +609,46 @@ export function createProviderConfigStore(
   env: Readonly<Record<string, string | undefined>> = process.env,
   options: ProviderConfigStoreOptions = {},
 ): ProviderConfigStore {
+  const rawEnvPath = nonEmpty(env.AGENTIC_PROVIDER_CONFIG_PATH)
   const configPath =
     options.configPath ??
-    nonEmpty(env.AGENTIC_PROVIDER_CONFIG_PATH) ??
+    (rawEnvPath !== undefined ? resolve(process.cwd(), rawEnvPath) : undefined) ??
     resolve(process.cwd(), DEFAULT_CONFIG_REL_PATH)
   const fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init))
+  const shouldCheckDns = options.lookupImpl !== undefined || options.fetchImpl === undefined
+  const lookupAddresses =
+    options.lookupImpl ??
+    (async (hostname: string) => {
+      const records = await dnsLookup(hostname, { all: true })
+      return records.map((entry) => entry.address)
+    })
   const testTimeoutMs = options.testTimeoutMs ?? DEFAULT_TEST_TIMEOUT_MS
   const allowRemoteWrite = env.ALLOW_REMOTE_PROVIDER_CONFIG === '1'
 
-  let stored: StoredProviderConfig | null = readStoredConfigFile(configPath)
+  let stored: StoredProviderConfig | null =
+    options.ignoreStoredProviderConfig === true ? null : readStoredConfigFile(configPath)
 
   const resolveFromEnv = (): EffectiveProviderConfig => {
     const envProvider = nonEmpty(env.VITE_AGENT_PROVIDER)
     const openaiKey = nonEmpty(env.OPENAI_API_KEY)
     const anthropicKey = nonEmpty(env.ANTHROPIC_API_KEY)
     const envModel = nonEmpty(env.VITE_AGENT_MODEL)
+
+    if (envProvider === 'mock') {
+      const fallbackPreset = findProviderPreset('deepseek')!
+      return {
+        source: 'none',
+        configured: false,
+        activePreset: fallbackPreset.id,
+        providerLabel: fallbackPreset.shortLabel,
+        protocol: fallbackPreset.protocol,
+        baseURL: fallbackPreset.defaultBaseURL,
+        model: fallbackPreset.defaultModel,
+        apiKey: '',
+        reuseForSearch: true,
+        reuseForVision: true,
+      }
+    }
 
     if (envProvider === 'anthropic' || (envProvider === undefined && !openaiKey && anthropicKey)) {
       const baseURL = (nonEmpty(env.ANTHROPIC_BASE_URL) ?? 'https://api.anthropic.com/v1').replace(
@@ -524,10 +746,10 @@ export function createProviderConfigStore(
   })
 
   const resetToEnv = (): ProviderSettingsPublicView => {
-    stored = null
     if (existsSync(configPath)) {
       rmSync(configPath, { force: true })
     }
+    stored = null
     return toPublicView(resolveEffective())
   }
 
@@ -537,14 +759,17 @@ export function createProviderConfigStore(
     }
 
     const current = resolveEffective()
-    const presetId: ProviderPresetId = isProviderPresetId(payload.activePreset)
-      ? payload.activePreset
-      : current.activePreset
+    if (payload.activePreset !== undefined && !isProviderPresetId(payload.activePreset)) {
+      throw new ProviderConfigValidationError(`不支持的供应商预设：${payload.activePreset}`)
+    }
+    if (payload.protocol !== undefined && !isProviderProtocol(payload.protocol)) {
+      throw new ProviderConfigValidationError(`不支持的接口协议：${payload.protocol}`)
+    }
+
+    const presetId: ProviderPresetId = payload.activePreset ?? current.activePreset
     const preset = findProviderPreset(presetId) ?? PROVIDER_PRESETS[0]!
 
-    const protocol: ProviderProtocol = isProviderProtocol(payload.protocol)
-      ? payload.protocol
-      : preset.protocol
+    const protocol: ProviderProtocol = payload.protocol ?? preset.protocol
 
     const rawBaseURL =
       typeof payload.baseURL === 'string' && payload.baseURL.trim() !== ''
@@ -561,7 +786,7 @@ export function createProviderConfigStore(
           ? preset.defaultModel
           : current.model
     if (rawModel === '') {
-      throw new Error('模型名称不能为空')
+      throw new ProviderConfigValidationError('模型名称不能为空')
     }
 
     let nextApiKey: string
@@ -569,9 +794,15 @@ export function createProviderConfigStore(
       nextApiKey = ''
     } else if (typeof payload.apiKey === 'string' && payload.apiKey.trim() !== '') {
       nextApiKey = payload.apiKey.trim()
-    } else {
-      // 未提交新 Key 时保留当前已保存的密钥（不强制要求每次改模型重填 Key）
+    } else if (canReuseExistingKey(current, presetId, protocol, baseURL)) {
+      // 仅当预设、协议与 Base URL origin 均未变化时才复用已有密钥，绝不跨供应商外泄
       nextApiKey = stored?.apiKey ?? current.apiKey
+    } else if (!preset.requiresApiKey) {
+      nextApiKey = ''
+    } else {
+      throw new ProviderConfigValidationError(
+        '切换供应商或修改 Base URL 后，请重新填写该供应商的 API Key',
+      )
     }
 
     const nextConfig: StoredProviderConfig = {
@@ -599,51 +830,91 @@ export function createProviderConfigStore(
 
   const testConnection = async (payload: ProviderTestPayload = {}): Promise<ProviderTestResult> => {
     const current = resolveEffective()
-    const presetId: ProviderPresetId = isProviderPresetId(payload.activePreset)
-      ? payload.activePreset
-      : current.activePreset
+    if (payload.activePreset !== undefined && !isProviderPresetId(payload.activePreset)) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        model: payload.model?.trim() || current.model,
+        message: `不支持的供应商预设：${payload.activePreset}`,
+      }
+    }
+    if (payload.protocol !== undefined && !isProviderProtocol(payload.protocol)) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        model: payload.model?.trim() || current.model,
+        message: `不支持的接口协议：${payload.protocol}`,
+      }
+    }
+
+    const presetId: ProviderPresetId = payload.activePreset ?? current.activePreset
     const preset = findProviderPreset(presetId) ?? PROVIDER_PRESETS[0]!
-    const protocol: ProviderProtocol = isProviderProtocol(payload.protocol)
-      ? payload.protocol
-      : preset.protocol
+    const protocol: ProviderProtocol = payload.protocol ?? preset.protocol
+
+    const model =
+      typeof payload.model === 'string' && payload.model.trim() !== ''
+        ? payload.model.trim()
+        : presetId !== current.activePreset
+          ? preset.defaultModel
+          : current.model || preset.defaultModel
 
     let baseURL: string
     try {
       const candidateURL =
         typeof payload.baseURL === 'string' && payload.baseURL.trim() !== ''
           ? payload.baseURL
-          : current.baseURL
+          : presetId !== current.activePreset
+            ? preset.defaultBaseURL
+            : current.baseURL
       baseURL = normalizeBaseURL(candidateURL)
     } catch (error) {
       return {
         ok: false,
         latencyMs: 0,
-        model: payload.model?.trim() || current.model,
+        model,
         message: error instanceof Error ? error.message : 'Base URL 格式不正确',
       }
     }
 
-    const model =
-      typeof payload.model === 'string' && payload.model.trim() !== ''
-        ? payload.model.trim()
-        : current.model || preset.defaultModel
-
     const rawDraftKey = typeof payload.apiKey === 'string' ? payload.apiKey.trim() : ''
-    const resolvedKey =
-      rawDraftKey !== ''
-        ? rawDraftKey
-        : current.apiKey !== ''
-          ? current.apiKey
-          : !preset.requiresApiKey
-            ? 'ollama'
-            : ''
+    let resolvedKey = ''
+    if (rawDraftKey !== '') {
+      resolvedKey = rawDraftKey
+    } else if (canReuseExistingKey(current, presetId, protocol, baseURL)) {
+      resolvedKey = current.apiKey
+    } else if (!preset.requiresApiKey) {
+      resolvedKey = 'ollama'
+    }
 
     if (resolvedKey === '') {
+      const switchedTarget =
+        current.apiKey !== '' && !canReuseExistingKey(current, presetId, protocol, baseURL)
       return {
         ok: false,
         latencyMs: 0,
         model,
-        message: '请先填写 API Key 再进行连通性检测',
+        message: switchedTarget
+          ? '切换供应商或修改 Base URL 后，请填写新的 API Key 再进行连通性检测'
+          : '请先填写 API Key 再进行连通性检测',
+      }
+    }
+
+    if (shouldCheckDns) {
+      const hostname = new URL(baseURL).hostname.replace(/^\[|\]$/g, '')
+      if (isIP(hostname) === 0 && !isLoopbackHostname(hostname)) {
+        try {
+          const addresses = await lookupAddresses(hostname)
+          if (addresses.some((addr) => isBlockedSsrfIp(addr))) {
+            return {
+              ok: false,
+              latencyMs: 0,
+              model,
+              message: '出于安全限制，目标域名解析到了受禁的云元数据或保留地址，已阻断请求',
+            }
+          }
+        } catch {
+          // DNS 无法解析交由后续 fetch 报错给出网络提示
+        }
       }
     }
 
@@ -673,7 +944,9 @@ export function createProviderConfigStore(
             })
           : JSON.stringify({
               model,
-              max_tokens: 1,
+              ...(isReasoningMaxCompletionModel(model)
+                ? { max_completion_tokens: 16 }
+                : { max_tokens: 1 }),
               stream: false,
               messages: [{ role: 'user', content: 'ping' }],
             })
@@ -682,6 +955,7 @@ export function createProviderConfigStore(
         method: 'POST',
         headers,
         body,
+        redirect: 'error',
         signal: controller.signal,
       })
       const latencyMs = Math.max(1, Date.now() - startedAt)
@@ -696,8 +970,11 @@ export function createProviderConfigStore(
         }
       }
 
-      const text = await upstream.text().catch(() => '')
-      const detail = extractUpstreamErrorMessage(text)
+      const text = await readBoundedText(upstream, 16 * 1024).catch(() => '')
+      const detail = scrubSecretFromText(extractUpstreamErrorMessage(text), resolvedKey).slice(
+        0,
+        200,
+      )
       return {
         ok: false,
         status: upstream.status,
@@ -715,11 +992,12 @@ export function createProviderConfigStore(
           message: `请求超时（>${Math.round(testTimeoutMs / 1000)}s），请检查 Base URL 或网络代理`,
         }
       }
+      const rawErrMsg = error instanceof Error ? error.message : String(error)
       return {
         ok: false,
         latencyMs,
         model,
-        message: `无法连接到 ${baseURL}：${error instanceof Error ? error.message : String(error)}`,
+        message: `无法连接到 ${baseURL}：${scrubSecretFromText(rawErrMsg, resolvedKey).slice(0, 200)}`,
       }
     } finally {
       clearTimeout(timer)
@@ -748,6 +1026,14 @@ export function createProviderConfigStore(
         anthropicKey = effectiveKey
         anthropicBaseURL = effective.baseURL
       }
+    } else if (
+      effective.source === 'env' &&
+      effective.configured &&
+      effective.protocol === 'openai-compatible' &&
+      openaiKey === undefined
+    ) {
+      // .env 指向本机 Ollama（免 Key 预设）时补充占位 Bearer 令牌以便代理透传
+      openaiKey = 'ollama'
     }
 
     return {
@@ -760,35 +1046,72 @@ export function createProviderConfigStore(
 
   const getWebSearchOptions = (): WebSearchOptions => {
     const effective = resolveEffective()
-    const envKey = nonEmpty(env.OPENAI_API_KEY)
-    const apiKey =
-      effective.source === 'file' && effective.reuseForSearch && effective.apiKey !== ''
-        ? effective.apiKey
-        : envKey
-    const baseURL = nonEmpty(env.WEB_SEARCH_BASE_URL)
-    const model = nonEmpty(env.WEB_SEARCH_MODEL)
+    const envSearchKey = nonEmpty(env.WEB_SEARCH_API_KEY)
+    const envSearchBase = nonEmpty(env.WEB_SEARCH_BASE_URL)
+    const envSearchModel = nonEmpty(env.WEB_SEARCH_MODEL)
+
+    // 显式配置了专用 WEB_SEARCH_* 环境变量时原子生效，避免跨源混用密钥
+    if (envSearchKey !== undefined || envSearchBase !== undefined) {
+      const apiKey = envSearchKey ?? nonEmpty(env.OPENAI_API_KEY)
+      return {
+        ...(apiKey ? { apiKey } : {}),
+        ...(envSearchBase ? { baseURL: envSearchBase } : {}),
+        ...(envSearchModel ? { model: envSearchModel } : {}),
+      }
+    }
+
+    if (effective.source === 'file' && effective.reuseForSearch && effective.apiKey !== '') {
+      // web-search 默认走 DeepSeek Anthropic 兼容端点：只允许 DeepSeek 走默认端点，
+      // Anthropic 需配对自身 baseURL/model；严禁将 OpenAI / OpenRouter / 自定义密钥发往 DeepSeek
+      if (effective.activePreset === 'deepseek') {
+        return {
+          apiKey: effective.apiKey,
+          ...(envSearchModel ? { model: envSearchModel } : {}),
+        }
+      }
+      if (effective.activePreset === 'anthropic') {
+        return {
+          apiKey: effective.apiKey,
+          baseURL: effective.baseURL,
+          model: envSearchModel ?? effective.model,
+        }
+      }
+    }
+
+    const envOpenAIKey = nonEmpty(env.OPENAI_API_KEY)
     return {
-      ...(apiKey ? { apiKey } : {}),
-      ...(baseURL ? { baseURL } : {}),
-      ...(model ? { model } : {}),
+      ...(envOpenAIKey ? { apiKey: envOpenAIKey } : {}),
+      ...(envSearchModel ? { model: envSearchModel } : {}),
     }
   }
 
   const getVisionOptions = (): VisionOptions => {
     const effective = resolveEffective()
+    const envVisionKey = nonEmpty(env.VISION_API_KEY)
+    const envVisionBase = nonEmpty(env.VISION_BASE_URL)
+    const envVisionModel = nonEmpty(env.VISION_MODEL)
+
+    // 专用 VISION_* 环境变量原子生效，防止 env 密钥误发往文件配置的新 Base URL
+    if (envVisionKey !== undefined || envVisionBase !== undefined) {
+      const apiKey = envVisionKey ?? nonEmpty(env.OPENAI_API_KEY)
+      const baseURL = envVisionBase ?? nonEmpty(env.OPENAI_BASE_URL)
+      const model = envVisionModel ?? nonEmpty(env.VITE_AGENT_MODEL)
+      return {
+        ...(apiKey ? { apiKey } : {}),
+        ...(baseURL ? { baseURL } : {}),
+        ...(model ? { model } : {}),
+      }
+    }
+
     const canReuse =
       effective.source === 'file' &&
       effective.reuseForVision &&
       effective.protocol === 'openai-compatible' &&
       effective.configured
-
-    const envVisionKey = nonEmpty(env.VISION_API_KEY)
-    const envVisionBase = nonEmpty(env.VISION_BASE_URL)
-    const envVisionModel = nonEmpty(env.VISION_MODEL)
     const fallbackKey = effective.apiKey || 'ollama'
 
-    const apiKey = envVisionKey ?? (canReuse ? fallbackKey : nonEmpty(env.OPENAI_API_KEY))
-    const baseURL = envVisionBase ?? (canReuse ? effective.baseURL : nonEmpty(env.OPENAI_BASE_URL))
+    const apiKey = canReuse ? fallbackKey : nonEmpty(env.OPENAI_API_KEY)
+    const baseURL = canReuse ? effective.baseURL : nonEmpty(env.OPENAI_BASE_URL)
     const model = envVisionModel ?? (canReuse ? effective.model : nonEmpty(env.VITE_AGENT_MODEL))
 
     return {
@@ -800,18 +1123,28 @@ export function createProviderConfigStore(
 
   const getEmbeddingsOptions = (): EmbeddingsProxyOptions => {
     const effective = resolveEffective()
+    const envEmbKey = nonEmpty(env.EMBEDDING_API_KEY)
+    const envEmbBase = nonEmpty(env.EMBEDDING_BASE_URL)
+    const envEmbModel = nonEmpty(env.EMBEDDING_MODEL)
+
+    if (envEmbKey !== undefined || envEmbBase !== undefined) {
+      const apiKey = envEmbKey ?? nonEmpty(env.OPENAI_API_KEY)
+      const baseURL = envEmbBase ?? nonEmpty(env.OPENAI_BASE_URL)
+      return {
+        ...(apiKey ? { apiKey } : {}),
+        ...(baseURL ? { baseURL } : {}),
+        ...(envEmbModel ? { model: envEmbModel } : {}),
+      }
+    }
+
     const canReuse =
       effective.source === 'file' &&
       effective.protocol === 'openai-compatible' &&
       effective.configured
-
-    const envEmbKey = nonEmpty(env.EMBEDDING_API_KEY)
-    const envEmbBase = nonEmpty(env.EMBEDDING_BASE_URL)
-    const envEmbModel = nonEmpty(env.EMBEDDING_MODEL)
     const fallbackKey = effective.apiKey || 'ollama'
 
-    const apiKey = envEmbKey ?? (canReuse ? fallbackKey : nonEmpty(env.OPENAI_API_KEY))
-    const baseURL = envEmbBase ?? (canReuse ? effective.baseURL : nonEmpty(env.OPENAI_BASE_URL))
+    const apiKey = canReuse ? fallbackKey : nonEmpty(env.OPENAI_API_KEY)
+    const baseURL = canReuse ? effective.baseURL : nonEmpty(env.OPENAI_BASE_URL)
 
     return {
       ...(apiKey ? { apiKey } : {}),
@@ -822,7 +1155,39 @@ export function createProviderConfigStore(
 
   const isWriteAllowed = (context?: ProviderRequestContext): boolean => {
     if (allowRemoteWrite || context?.allowWriteOverride === true) return true
-    return isLoopbackAddress(context?.remoteAddress)
+    if (!isLoopbackAddress(context?.remoteAddress)) return false
+    const headers = context?.headers
+    if (!headers) return true
+
+    // 拒绝经反向代理转发的写请求（即使本机 nginx 的 socket 为 127.0.0.1）
+    if (
+      nonEmpty(readHeaderValue(headers, 'x-forwarded-for')) !== undefined ||
+      nonEmpty(readHeaderValue(headers, 'forwarded')) !== undefined
+    ) {
+      return false
+    }
+
+    // 校验 Host 防止 DNS Rebinding
+    const host = nonEmpty(readHeaderValue(headers, 'host'))
+    if (host !== undefined) {
+      try {
+        const hostUrl = new URL(`http://${host}`)
+        if (!isLoopbackHostname(hostUrl.hostname)) return false
+      } catch {
+        return false
+      }
+    }
+
+    // 校验浏览器同源头防止跨站 CSRF
+    const origin = nonEmpty(readHeaderValue(headers, 'origin'))
+    if (origin !== undefined && !isOriginAllowedForLoopback(origin, host)) {
+      return false
+    }
+    const secFetchSite = nonEmpty(readHeaderValue(headers, 'sec-fetch-site'))?.toLowerCase()
+    if (secFetchSite !== undefined && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+      return false
+    }
+    return true
   }
 
   return {
@@ -838,6 +1203,12 @@ export function createProviderConfigStore(
   }
 }
 
+function isJsonContentType(request: Request): boolean {
+  const raw = request.headers.get('content-type')
+  if (raw === null) return false
+  return /^application\/json(?:\s*;|$)/i.test(raw.trim())
+}
+
 /** 处理 GET / PUT / DELETE `/api/settings/providers` */
 export async function handleProviderSettings(
   request: Request,
@@ -850,14 +1221,26 @@ export async function handleProviderSettings(
   }
 
   if (method === 'PUT' || method === 'DELETE') {
-    if (!store.isWriteAllowed(context)) {
+    const effectiveContext: ProviderRequestContext = {
+      ...context,
+      headers: context?.headers ?? request.headers,
+    }
+    if (!store.isWriteAllowed(effectiveContext)) {
       return jsonResponse(403, {
-        error: '出于安全限制，仅允许在本机（localhost / 127.0.0.1）修改模型供应商与 API Key 配置',
+        error: '出于安全限制，仅允许在本机同源环境修改模型供应商与 API Key 配置',
       })
     }
 
     if (method === 'DELETE') {
-      return jsonResponse(200, store.resetToEnv())
+      try {
+        return jsonResponse(200, store.resetToEnv())
+      } catch {
+        return jsonResponse(500, { error: '服务端清除配置文件失败，请检查文件权限' })
+      }
+    }
+
+    if (!isJsonContentType(request)) {
+      return jsonResponse(415, { error: '请求头 Content-Type 必须为 application/json' })
     }
 
     let body: ProviderSettingsUpdatePayload
@@ -875,9 +1258,10 @@ export async function handleProviderSettings(
       const next = store.update(body)
       return jsonResponse(200, next)
     } catch (error) {
-      return jsonResponse(400, {
-        error: error instanceof Error ? error.message : '保存供应商配置失败',
-      })
+      if (error instanceof ProviderConfigValidationError) {
+        return jsonResponse(400, { error: error.message })
+      }
+      return jsonResponse(500, { error: '服务端写入配置文件失败，请检查磁盘与目录权限' })
     }
   }
 
@@ -893,15 +1277,22 @@ export async function handleProviderTest(
   if (request.method.toUpperCase() !== 'POST') {
     return jsonResponse(405, { error: 'method not allowed' })
   }
-  if (!store.isWriteAllowed(context)) {
+  const effectiveContext: ProviderRequestContext = {
+    ...context,
+    headers: context?.headers ?? request.headers,
+  }
+  if (!store.isWriteAllowed(effectiveContext)) {
     return jsonResponse(403, {
-      error: '出于安全限制，仅允许在本机（localhost / 127.0.0.1）发起供应商连通性测试',
+      error: '出于安全限制，仅允许在本机同源环境发起供应商连通性测试',
     })
   }
 
   let body: ProviderTestPayload = {}
   const rawText = await request.text().catch(() => '')
   if (rawText.trim() !== '') {
+    if (!isJsonContentType(request)) {
+      return jsonResponse(415, { error: '请求头 Content-Type 必须为 application/json' })
+    }
     try {
       const parsed = JSON.parse(rawText) as unknown
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {

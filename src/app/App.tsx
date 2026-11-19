@@ -85,12 +85,13 @@ import { computeConnectorPathPoints } from '../shared/geometry'
 import { createId } from '../shared/id'
 import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
-import type {
-  CanvasDocument,
-  CanvasElement,
-  ConnectorElement,
-  Point,
-  ShapeKind,
+import {
+  createEmptyCanvasDocument,
+  type CanvasDocument,
+  type CanvasElement,
+  type ConnectorElement,
+  type Point,
+  type ShapeKind,
 } from '../shared/element'
 import type { AttributedTransaction } from '../shared/transaction'
 import type { AgentImage } from '../shared/agent-runtime'
@@ -396,6 +397,95 @@ function elementReadableLabel(element: CanvasElement): string {
   return text === '' ? element.type : text
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** 校验并规范化导入的画布 JSON 或故障复现包（保证 schemaVersion 与结构不变量完备） */
+function normalizeImportedCanvasPayload(
+  raw: string,
+  fallbackTitle: string,
+): {
+  readonly document: CanvasDocument
+  readonly transactions: readonly AttributedTransaction[]
+  readonly selectedIds: readonly string[]
+  readonly title: string
+} {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error('JSON 解析失败，请检查文件内容')
+  }
+  if (!isPlainRecord(parsed)) {
+    throw new Error('不支持的画布 JSON 格式')
+  }
+
+  const normalizeDoc = (
+    candidate: Record<string, unknown>,
+    titleFallback: string,
+  ): CanvasDocument => {
+    if (!isPlainRecord(candidate.elements)) {
+      throw new Error('画布数据缺少合法的 elements 对象')
+    }
+    const elements = candidate.elements as Record<string, CanvasElement>
+    checkStructureInvariants(elements)
+    const base = createEmptyCanvasDocument({
+      ...(typeof candidate.id === 'string' && candidate.id.trim() !== ''
+        ? { id: candidate.id.trim() }
+        : {}),
+      title:
+        typeof candidate.title === 'string' && candidate.title.trim() !== ''
+          ? candidate.title.trim()
+          : titleFallback,
+    })
+    return {
+      ...base,
+      schemaVersion:
+        typeof candidate.schemaVersion === 'number' && Number.isFinite(candidate.schemaVersion)
+          ? candidate.schemaVersion
+          : base.schemaVersion,
+      createdAt:
+        typeof candidate.createdAt === 'number' && Number.isFinite(candidate.createdAt)
+          ? candidate.createdAt
+          : base.createdAt,
+      updatedAt:
+        typeof candidate.updatedAt === 'number' && Number.isFinite(candidate.updatedAt)
+          ? candidate.updatedAt
+          : Date.now(),
+      elements,
+    }
+  }
+
+  if (parsed.kind === 'agentic-canvas-repro') {
+    const bundle = parseCanvasReproBundle(raw)
+    const title = bundle.title.trim() || fallbackTitle
+    const document = normalizeDoc(bundle.document as unknown as Record<string, unknown>, title)
+    const selectedIds = bundle.selectedIds.filter(
+      (id): id is string =>
+        typeof id === 'string' && Object.prototype.hasOwnProperty.call(document.elements, id),
+    )
+    return {
+      document,
+      transactions: bundle.transactions,
+      selectedIds,
+      title,
+    }
+  }
+
+  const title =
+    typeof parsed.title === 'string' && parsed.title.trim() !== ''
+      ? parsed.title.trim()
+      : fallbackTitle
+  const document = normalizeDoc(parsed, title)
+  return {
+    document,
+    transactions: [],
+    selectedIds: [],
+    title,
+  }
+}
+
 export interface AppProps {
   /** 首屏自动同步服务端 `/api/settings/providers` 配置；单测环境默认关闭以避免干扰无服务端 fetch 桩 */
   readonly autoSyncProviderSettings?: boolean
@@ -425,6 +515,11 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     systemPrefersDark,
   )
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = effectiveTheme
+    document.documentElement.style.colorScheme = effectiveTheme
+  }, [effectiveTheme])
+
   const [mentionHolder] = useState(() => {
     let ids: readonly string[] = []
     return {
@@ -445,8 +540,10 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     if (patch.theme !== undefined) {
       saveWorkspaceTheme(patch.theme)
     }
+    const normalizedPatch: Partial<WorkbenchPreferences> =
+      patch.customModel !== undefined ? { ...patch, customModel: patch.customModel.trim() } : patch
     setWorkbenchPrefs((prev) => {
-      const next = { ...prev, ...patch }
+      const next = { ...prev, ...normalizedPatch }
       saveWorkbenchPreferences(next)
       return next
     })
@@ -458,19 +555,33 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     null,
   )
   const [providerSettingsLoading, setProviderSettingsLoading] = useState(autoSyncProviderSettings)
-  const [providerRevision, setProviderRevision] = useState(0)
+  const settingsReqSeqRef = useRef(0)
+  const [appToast, setAppToast] = useState<{
+    readonly kind: 'ok' | 'error'
+    readonly text: string
+  } | null>(null)
+
+  useEffect(() => {
+    if (appToast === null) return
+    const timer = window.setTimeout(() => setAppToast(null), 3200)
+    return () => window.clearTimeout(timer)
+  }, [appToast])
 
   useEffect(() => {
     if (!autoSyncProviderSettings) return
     let cancelled = false
+    const reqSeq = settingsReqSeqRef.current + 1
+    settingsReqSeqRef.current = reqSeq
     void fetchProviderSettings()
       .then((next) => {
-        if (!cancelled && next !== null) {
+        if (!cancelled && settingsReqSeqRef.current === reqSeq && next !== null) {
           setServerProviderSettings(next)
         }
       })
       .finally(() => {
-        if (!cancelled) setProviderSettingsLoading(false)
+        if (!cancelled && settingsReqSeqRef.current === reqSeq) {
+          setProviderSettingsLoading(false)
+        }
       })
     return () => {
       cancelled = true
@@ -511,9 +622,18 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
 
   const handleProviderSettingsSaved = useCallback(
     (next: ProviderSettingsView) => {
+      // 递增请求序号使所有在途 GET 响应自动作废，避免旧快照覆盖最新保存结果
+      settingsReqSeqRef.current += 1
+      setProviderSettingsLoading(false)
+      const prev = serverProviderSettings
       setServerProviderSettings(next)
-      setProviderRevision((rev) => rev + 1)
-      if (workbenchPrefs.customModel !== '') {
+      const providerOrModelChanged =
+        prev === null ||
+        prev.activePreset !== next.activePreset ||
+        prev.protocol !== next.protocol ||
+        prev.model !== next.model ||
+        !next.configured
+      if (providerOrModelChanged && workbenchPrefs.customModel !== '') {
         updateWorkbenchPrefs({ customModel: '' })
       }
       if (next.configured) {
@@ -522,7 +642,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         handleModeChange('mock')
       }
     },
-    [handleModeChange, updateWorkbenchPrefs, workbenchPrefs.customModel],
+    [handleModeChange, serverProviderSettings, updateWorkbenchPrefs, workbenchPrefs.customModel],
   )
 
   const [sessionsLoad] = useState(loadCanvasSessions)
@@ -567,9 +687,12 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   useEffect(() => {
     if (!settingsOpen) return
     let cancelled = false
+    const reqSeq = settingsReqSeqRef.current + 1
+    settingsReqSeqRef.current = reqSeq
     void fetchProviderSettings().then((next) => {
-      if (!cancelled && next !== null) {
+      if (!cancelled && settingsReqSeqRef.current === reqSeq && next !== null) {
         setServerProviderSettings(next)
+        setProviderSettingsLoading(false)
       }
     })
     return () => {
@@ -732,38 +855,23 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     async (file: File) => {
       try {
         const raw = await file.text()
-        let nextDoc: CanvasDocument
-        let nextTransactions: readonly AttributedTransaction[] = []
-        let nextSelectedIds: readonly string[] = []
-        let nextTitle = file.name.replace(/\.(repro\.)?json$/i, '') || '导入画布'
+        const fallbackTitle = file.name.replace(/\.(repro\.)?json$/i, '') || '导入画布'
+        const {
+          document: nextDoc,
+          transactions: nextTransactions,
+          selectedIds: nextSelectedIds,
+          title: nextTitle,
+        } = normalizeImportedCanvasPayload(raw, fallbackTitle)
 
-        try {
-          const bundle = parseCanvasReproBundle(raw)
-          checkStructureInvariants(bundle.document.elements)
-          nextDoc = bundle.document
-          nextTransactions = bundle.transactions
-          nextSelectedIds = bundle.selectedIds
-          nextTitle = bundle.title || nextTitle
-        } catch {
-          const parsed = JSON.parse(raw) as CanvasDocument
-          if (!parsed || typeof parsed !== 'object' || !parsed.elements) {
-            throw new Error('不支持的画布 JSON 格式')
-          }
-          checkStructureInvariants(parsed.elements)
-          nextDoc = parsed
-          nextTitle = parsed.title || nextTitle
-        }
+        const prevId = activeIdRef.current
+        saveCanvasPromptQueue(prevId, canvasPrompts)
 
         const session = createCanvasSession(nextTitle, nextDoc)
         const hydratedSession = {
           ...session,
           transactions: nextTransactions.slice(-MAX_SESSION_TRANSACTIONS),
         }
-        activeIdRef.current = hydratedSession.id
-        setSessionState((prev) => ({
-          sessions: [...prev.sessions, hydratedSession],
-          activeId: hydratedSession.id,
-        }))
+        // 先 reset store，确认不抛错后再更新会话指针与队列，防止异常导致状态撕裂
         store.reset(nextDoc)
         if (nextTransactions.length > 0) {
           hydrateStoreTransactions(store, nextTransactions)
@@ -771,13 +879,31 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         if (nextSelectedIds.length > 0) {
           store.setSelection(nextSelectedIds)
         }
+        mentionHolder.set([])
+        setInitialPrompt(undefined)
+        setInitialImages([])
+        setCanvasPrompts([])
+        clearCanvasPromptQueue(hydratedSession.id)
+        activeIdRef.current = hydratedSession.id
+        setSessionState((prev) => ({
+          sessions: [...prev.sessions, hydratedSession],
+          activeId: hydratedSession.id,
+        }))
+        setConversationKey((key) => key + 1)
         setStarted(true)
         setView('canvas')
+        setAppToast({
+          kind: 'ok',
+          text: `已导入画布「${nextTitle}」（${Object.keys(nextDoc.elements).length} 个元素）`,
+        })
       } catch (error) {
-        window.alert(`导入画布失败：${error instanceof Error ? error.message : String(error)}`)
+        setAppToast({
+          kind: 'error',
+          text: `导入画布失败：${error instanceof Error ? error.message : String(error)}`,
+        })
       }
     },
-    [store],
+    [canvasPrompts, mentionHolder, store],
   )
 
   const doClearAllCanvas = () => {
@@ -806,6 +932,10 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             }}
             onNewCanvas={() => {
               const session = createCanvasSession(`未命名画布 ${sessions.length + 1}`)
+              saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
+              clearCanvasPromptQueue(session.id)
+              setCanvasPrompts([])
+              mentionHolder.set([])
               activeIdRef.current = session.id
               setSessionState((prev) => ({
                 sessions: [...prev.sessions, session],
@@ -833,6 +963,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onSwitchCanvas={(id) => {
               const target = sessions.find((s) => s.id === id)
               if (!target) return
+              saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
+              setCanvasPrompts(loadCanvasPromptQueue(id))
+              mentionHolder.set([])
               activeIdRef.current = id
               setSessionState((prev) => ({ ...prev, activeId: id }))
               store.reset(target.document)
@@ -857,7 +990,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         </>
       ) : (
         <ActiveHarnessProvider
-          key={`${activeSession?.id ?? 'default'}-${conversationKey}-${agentMode}-${providerRevision}`}
+          key={`${activeSession?.id ?? 'default'}-${conversationKey}-${agentMode}`}
           deps={basePanelDeps}
           canvasId={activeSession?.id}
           previewMode={workbenchPrefs.dryRunPreview}
@@ -956,6 +1089,16 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         onClearAllCanvas={() => setConfirmClearAllOpen(true)}
         canvasCount={sessions.length}
       />
+
+      {appToast !== null && (
+        <div
+          className={`workbench-toast app-global-toast${appToast.kind === 'error' ? ' is-error' : ''}`}
+          role={appToast.kind === 'error' ? 'alert' : 'status'}
+          data-testid="app-global-toast"
+        >
+          {appToast.text}
+        </div>
+      )}
 
       {confirmClearAllOpen && (
         <div className="confirm-backdrop" role="presentation">
@@ -1241,19 +1384,29 @@ function WorkspaceShell({
     [basePanelDeps, centerViewportOnElements],
   )
 
-  // 点击外部收起顶栏弹层
+  // 点击外部或按 Escape 收起顶栏弹层
   useEffect(() => {
     if (!exportMenuOpen && !collabMenuOpen && !healthOpen && !canvasMoreOpen) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target
-      if (target instanceof Element && target.closest('.topbar-popover-wrap')) return
+    const closeAll = () => {
       setExportMenuOpen(false)
       setCollabMenuOpen(false)
       setHealthOpen(false)
       setCanvasMoreOpen(false)
     }
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Element && target.closest('.topbar-popover-wrap')) return
+      closeAll()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeAll()
+    }
     window.addEventListener('pointerdown', onPointerDown)
-    return () => window.removeEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
   }, [exportMenuOpen, collabMenuOpen, healthOpen, canvasMoreOpen])
 
   // Space 按住平移视口支持
@@ -1698,6 +1851,7 @@ function WorkspaceShell({
     setConfirmCloseCanvasOpen(false)
     clearCanvasPromptQueue(closing.id)
     setCanvasPrompts([])
+    onMentionedIdsChange([])
     resetEditorState()
     setAuditElementFilter(null)
     setConversationKey((key) => key + 1)
@@ -1748,6 +1902,7 @@ function WorkspaceShell({
     setConversationKey((key) => key + 1)
     setInitialPrompt(undefined)
     setCanvasPrompts([])
+    onMentionedIdsChange([])
     resetEditorState()
     setAuditElementFilter(null)
     setConfirmNewCanvasOpen(false)
@@ -1770,6 +1925,7 @@ function WorkspaceShell({
     setConversationKey((key) => key + 1)
     saveCanvasPromptQueue(activeId, canvasPrompts)
     setCanvasPrompts(loadCanvasPromptQueue(id))
+    onMentionedIdsChange([])
     resetEditorState()
     setAuditElementFilter(null)
     const currentSnap = store.getSnapshot()
@@ -1955,7 +2111,13 @@ function WorkspaceShell({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [auditSummary.counts.total, healthReport.issues.length, effectiveTheme],
+    [
+      auditSummary.counts.total,
+      healthReport.issues.length,
+      effectiveTheme,
+      activeSession?.title,
+      elementCount,
+    ],
   )
 
   return (
@@ -1997,6 +2159,7 @@ function WorkspaceShell({
         onOpenCommandPalette={() => setCommandOpen(true)}
         activeView={view}
         rightTab={rightTab}
+        rightCollapsed={rightCollapsed}
         workspaceStarted={true}
         canvases={sessions.map((session) => ({
           id: session.id,
@@ -2508,6 +2671,7 @@ function WorkspaceShell({
                 data-testid="canvas-more-btn"
                 title="更多画布操作"
                 aria-label="更多画布操作"
+                aria-haspopup="menu"
                 aria-expanded={canvasMoreOpen}
                 onClick={() => {
                   setHealthOpen(false)
@@ -2521,11 +2685,14 @@ function WorkspaceShell({
               {canvasMoreOpen && (
                 <div
                   className="topbar-popover canvas-more-popover"
+                  role="menu"
+                  aria-label="更多画布操作"
                   data-testid="canvas-more-popover"
                 >
                   {view === 'canvas' && (
                     <button
                       type="button"
+                      role="menuitem"
                       className="popover-action-item"
                       onClick={() => {
                         setCanvasMoreOpen(false)
@@ -2538,6 +2705,7 @@ function WorkspaceShell({
                   )}
                   <button
                     type="button"
+                    role="menuitem"
                     className="popover-action-item is-danger"
                     data-testid="close-canvas-menu-item"
                     onClick={() => {

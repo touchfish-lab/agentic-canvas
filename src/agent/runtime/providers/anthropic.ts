@@ -97,20 +97,25 @@ function toAnthropicMessages(
       result.push({ role: 'assistant', content })
       continue
     }
-    result.push({
-      role: 'user',
-      content: [
-        ...(message.content === '' ? [] : [{ type: 'text', text: message.content }]),
-        ...(imageSupport ? (message.images ?? []) : []).map((image) => ({
-          type: 'image',
-          source: {
-            type: 'base64',
-            media_type: image.mediaType,
-            data: image.data,
-          },
-        })),
-      ],
-    })
+    const userBlocks: unknown[] = [
+      ...(message.content === '' ? [] : [{ type: 'text', text: message.content }]),
+      ...(imageSupport ? (message.images ?? []) : []).map((image) => ({
+        type: 'image',
+        source: {
+          type: 'base64',
+          media_type: image.mediaType,
+          data: image.data,
+        },
+      })),
+    ]
+    if (userBlocks.length === 0) continue
+    // Anthropic 协议严格要求 user / assistant 角色交替：tool_result 后紧接实时 Steering 时合并进同一条 user 消息
+    const last = result.at(-1)
+    if (last?.role === 'user') {
+      last.content.push(...userBlocks)
+    } else {
+      result.push({ role: 'user', content: userBlocks })
+    }
   }
   return result
 }
