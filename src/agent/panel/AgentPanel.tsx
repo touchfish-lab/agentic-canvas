@@ -15,8 +15,13 @@ import type { AgentImage } from '../../shared/agent-runtime'
 import type { ThinkingEffort } from '../runtime/providers/types'
 import { ExecutionLog, RecordCard } from './ExecutionLog'
 import { ModeSelect } from './ModeSelect'
-import { AddContextControl, ContextChipsRail, type ComposerPopupMode } from './ContextComposerBar'
-import { detectInlineTrigger, stripInlineTrigger } from './contextTrigger'
+import {
+  AddContextControl,
+  ContextChipsRail,
+  type AddContextControlHandle,
+  type ComposerPopupMode,
+} from './ContextComposerBar'
+import { detectInlineTrigger, inlineTriggerKey, stripInlineTrigger } from './contextTrigger'
 import {
   composePromptWithContext,
   type CanvasSkill,
@@ -332,6 +337,7 @@ function AgentPanelView({
   const [images, setImages] = useState<readonly AgentImage[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
   const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
+  const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
   const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
   const [mentionedElements, setMentionedElements] = useState<readonly MentionedElementRef[]>([])
   const [rejectReason, setRejectReason] = useState('')
@@ -340,6 +346,7 @@ function AgentPanelView({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const composerInputRef = useRef<HTMLTextAreaElement>(null)
+  const contextControlRef = useRef<AddContextControlHandle>(null)
   const modelWrapRef = useRef<HTMLDivElement>(null)
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
@@ -403,9 +410,30 @@ function AgentPanelView({
   }, [addImages, isSidebar])
 
   const supportsMentions = canvasElements !== undefined
-  const inlineTrigger = detectInlineTrigger(input, supportsMentions)
+  const inlineTrigger = busy || locked ? null : detectInlineTrigger(input, supportsMentions)
+  const triggerKey = inlineTriggerKey(inlineTrigger)
+  const inlineActive = inlineTrigger !== null && dismissedTriggerKey !== triggerKey
   const effectivePopupMode: ComposerPopupMode =
-    inlineTrigger !== null ? inlineTrigger.kind : popupMode
+    busy || locked
+      ? 'closed'
+      : popupMode !== 'closed'
+        ? popupMode
+        : inlineActive
+          ? inlineTrigger.kind
+          : 'closed'
+
+  const handlePopupModeChange = useCallback(
+    (next: ComposerPopupMode) => {
+      if (next === 'closed' && triggerKey !== null) {
+        setDismissedTriggerKey(triggerKey)
+      } else if (next !== 'closed') {
+        setDismissedTriggerKey(null)
+      }
+      setPopupMode(next)
+    },
+    [triggerKey],
+  )
+
   const mentionedIdSet = useMemo(
     () => new Set(mentionedElements.map((item) => item.id)),
     [mentionedElements],
@@ -413,30 +441,35 @@ function AgentPanelView({
 
   const handleToggleMention = useCallback(
     (element: MentionedElementRef) => {
-      setMentionedElements((current) =>
-        current.some((item) => item.id === element.id)
+      setMentionedElements((current) => {
+        if (inlineActive && popupMode === 'closed') {
+          return current.some((item) => item.id === element.id) ? current : [...current, element]
+        }
+        return current.some((item) => item.id === element.id)
           ? current.filter((item) => item.id !== element.id)
-          : [...current, element],
-      )
-      if (inlineTrigger !== null) {
+          : [...current, element]
+      })
+      if (inlineActive && inlineTrigger !== null) {
         setInput((current) => stripInlineTrigger(current, inlineTrigger))
       }
+      setDismissedTriggerKey(null)
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineTrigger],
+    [inlineActive, inlineTrigger, popupMode],
   )
 
   const handleSelectSkill = useCallback(
     (skill: CanvasSkill) => {
       setActiveSkill(skill)
-      if (inlineTrigger !== null) {
+      if (inlineActive && inlineTrigger !== null) {
         setInput((current) => stripInlineTrigger(current, inlineTrigger))
       }
+      setDismissedTriggerKey(null)
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineTrigger],
+    [inlineActive, inlineTrigger],
   )
 
   const handleHoverMention = useCallback(
@@ -970,7 +1003,10 @@ function AgentPanelView({
             className="composer-input"
             rows={isSidebar ? 2 : 1}
             value={input}
-            onChange={(event) => setInput(event.target.value)}
+            onChange={(event) => {
+              setDismissedTriggerKey(null)
+              setInput(event.target.value)
+            }}
             onPaste={(event) => {
               const files = imageFilesFromTransfer(event.clipboardData)
               if (files.length === 0) return
@@ -978,6 +1014,10 @@ function AgentPanelView({
               void addImages(files)
             }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
+              if (contextControlRef.current?.handleEditorKeyDown(event) === true) {
+                return
+              }
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
                 handleSubmit()
@@ -993,8 +1033,9 @@ function AgentPanelView({
           />
           <div className="composer-actions">
             <AddContextControl
+              ref={contextControlRef}
               mode={effectivePopupMode}
-              onModeChange={setPopupMode}
+              onModeChange={handlePopupModeChange}
               disabled={busy || locked}
               canUploadImages={images.length < MAX_IMAGES}
               onPickImages={() => fileInputRef.current?.click()}
@@ -1006,11 +1047,14 @@ function AgentPanelView({
                     onHoverElement: handleHoverMention,
                   }
                 : {})}
+              activeSkillId={activeSkill?.id ?? null}
               onSelectSkill={handleSelectSkill}
               {...(onImportCanvasFile !== undefined
                 ? { onImportCanvasFile: () => importInputRef.current?.click() }
                 : {})}
-              {...(inlineTrigger !== null ? { inlineQuery: inlineTrigger.query } : {})}
+              {...(inlineActive && inlineTrigger !== null && popupMode === 'closed'
+                ? { inlineQuery: inlineTrigger.query }
+                : {})}
               placement="up"
             />
             <button

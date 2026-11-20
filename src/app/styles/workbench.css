@@ -243,12 +243,6 @@
   color: #0f766e;
 }
 
-.app-shell.is-workspace[data-theme='light'] .canvas-agent-composer {
-  background: rgba(255, 255, 255, 0.94);
-  border-color: #cbd5e1;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
-}
-
 .app-shell.is-workspace[data-theme='light'] .right-workbench,
 .app-shell.is-workspace[data-theme='light'] .inspector {
   background: #ffffff;
@@ -318,15 +312,6 @@
 
 .stage-bottom-stack > * {
   pointer-events: auto;
-}
-
-.stage-bottom-stack .canvas-agent-composer {
-  position: relative;
-  right: auto;
-  bottom: auto;
-  left: auto;
-  width: 100%;
-  margin: 0;
 }
 
 .floating-toolbar {
@@ -2304,8 +2289,18 @@
 }
 
 .ctx-picker-option:hover,
-.ctx-picker-option.selected {
+.ctx-picker-option.selected,
+.ctx-picker-option.is-active {
   background: rgba(59, 130, 246, 0.12);
+}
+
+.ctx-picker-overflow {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  text-align: center;
+  color: #64748b;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  margin-top: 4px;
 }
 
 .ctx-option-badge {
