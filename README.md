@@ -1,180 +1,214 @@
-# agentic-canvas
+# Agentic Canvas
 
-支持 AI Agent 协作的智能画布应用。用户可在画布上进行元素创作与编辑，通过自然语言向 Agent 询问画布内容、驱动工具改写画布、按操作日志或指令轮次一键撤销，并与同房间协作者同步画布事务。
+> **从零自研的 AI 原生智能协作画布** —— 融合原生 SVG 归因画布引擎、统一 `+` / `@` / `/` 上下文输入、应用内热生效多模型接入、可控 Agent Harness（中间件 / 实时 Steering / 批量删除保护）、离线规则体检与轻量多人实时协同。
 
-## 核心能力与自研范围
+- **零第三方白板库**：画布模型、归因事务流、几何算法、原生 SVG 渲染、正交避让连线、WebSocket 帧编解码与 HLC/LWW 协同全部自主编写（不依赖 `tldraw`、`Excalidraw`、`react-flow`、`konva`）。
+- **开箱即用 + 30 秒直连真实模型**：内置零密钥 `MockAgentRuntime` 本地即跑；同时支持在右上角**设置抽屉**直接填入 DeepSeek / OpenAI / Anthropic / OpenRouter / Ollama 等任意供应商密钥，一键测通并热生效，无需手改 `.env` 或重启服务。
+- **过程可见、异常安全、精准可撤**：支持执行前 `dryRun` 预览、运行中实时插话纠偏（Steering）、批量删除自动保护（`>= 3` 元素含级联统计自动弹确认卡）、按指令轮次（`episode`）逆向撤回且不误伤人工后续编辑。
 
-- **自研核心画布引擎**：画布数据模型、归因事务存储（Zustand headless store）、结构不变量校验、原生 SVG 渲染、正交折线连线路由、几何计算与协同中继协议全部自主编写，不依赖 `tldraw`、`Excalidraw`、`react-flow`、`konva` 等第三方白板或图形库。
-- **结构化归因事务流**：用户本地操作、Agent 工具调用与远端协作者更新均封装为包含 `origin`、`actorId`、`episode` 与混合逻辑时钟 `hlc` 的 `AttributedTransaction`，支持整批原子提交、按轮次（`episode`）逆向撤销以及元素归因视觉着色。
-- **可替换 Agent Runtime 与工具协议**：抽象统一的 `AgentRuntime` 与 provider 无关工具 schema，支持 Mock Agent、OpenAI 兼容接口（如 DeepSeek）与 Anthropic 原生接口无缝切换；提供 `create_elements`、`update_elements`、`connect_elements`、`delete_elements`、`arrange_elements`、`create_scene`、`reflow_scene`、`search_elements`、`inspect_canvas`、`summarize_canvas_history`、`web_search`、`research_web`、`research_brief`、`analyze_reference`、`environment_image` 与 `generate_image` 等工具。
-- **应用内供应商配置与热切换**：设置抽屉内可直接填写并切换 OpenAI 兼容 / Anthropic 供应商与 API Key，保存后服务端热生效、无需重启；配置落盘为 `.data/provider-config.json`（0600，已 gitignore），GET 只返回脱敏状态，写操作仅允许本机 loopback。
-- **三层质量底座与 CI 门禁**：36 项 Playwright 功能矩阵 E2E、36 题无头 AI 工作流评测（含 108 题扰动压测）、属性混沌测试与定向变异探针；`eval:mock` / `test:matrix` / Playwright E2E 均已纳入 CI，详见 [docs/QA-AND-EVAL-FRAMEWORK.md](docs/QA-AND-EVAL-FRAMEWORK.md)。
-- **轻量多人协同与降级保护**：内置基于 HTTP Upgrade 与自定义 WebSocket 帧编解码（`src/server/ws-codec.ts`）的房间中继服务 `/ws/collab`，采用 `(hlc, actorId)` 全序裁决的元素级 Last-Write-Wins（LWW）策略；断网或切换单机模式后自动降级，本地编辑与 Agent 调用持续可用。
+---
 
-## 环境要求
+## 核心特性一览
 
-- **Node.js**：`^22.12.0 || ^24.0.0 || >=26.0.0`（见 `package.json` 的 `engines` 字段）
+| 维度                                | 核心能力                                                                                                                                                                                                                                                          |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **工作台与视觉体验**                | 浅色 / 深色 / 跟随系统**三态全站统一主题**（落地页与画布无明暗闪烁）；右侧可折叠三标签协作舱（默认聚焦「AI 协作」）；底部轻量创作工具岛；`⌘K` 全局命令面板；多画布会话管理与导出 PNG / SVG / JSON / `.repro.json`                                                 |
+| **统一 `+` / `@` / `/` 上下文输入** | 一个 `+` 菜单聚合参考图上传、`@ 提及画布元素`、`/` 结构化画布技能与画布文件导入；输入框直接键入 `@` 实时检索节点、悬停联动高亮画布、支持 `↑`/`↓`/`Enter`/`Tab`/`Escape` 键盘闭环，被提及节点以完整结构无裁剪注入 `<canvas_context>`                               |
+| **应用内供应商与密钥配置**          | 内置 DeepSeek / OpenAI / Anthropic / OpenRouter / Ollama / 自定义预设；支持**测试连接**、**保存并启用**、**清除本地密钥**；密钥仅由服务端以 `0600` 权限落盘 `.data/provider-config.json`、浏览器 `localStorage` 零明文留存、跨预设切换自动隔离密钥                |
+| **可控 Agent Harness**              | 洋葱圈中间件管道（`beforeModel` / `beforeTool` / `afterTool` / `onError` / `onComplete`）、步数与死循环熔断、**运行中实时 Steering 插话纠偏**、非预览模式下**批量删除自动保护**（`dryRun` 含级联子元素/连线 `>= 3` 强制确认）与场景路由守卫                       |
+| **结构化场景与离线体检**            | 确定性排版引擎一键生成与重排思维导图、时间线、对比表、产品海报与编辑海报（`create_scene` / `reflow_scene`）；零依赖纯规则引擎 `inspect_canvas` 主动检出孤立节点、重叠遮挡、层级环路、重复文案与空白图形，并一键交由 AI 修复                                       |
+| **归因事务与多人协同**              | 用户 / AI / 远端协作者所有操作统一封装为 `AttributedTransaction`（含 `origin`、`actorId`、`episode`、`hlc`），支持三方归因着色、按轮次精准撤回、「谁改了什么」版本汇报；自研 `/ws/collab` 房间中继 + `(HLC, actorId)` 元素级 LWW 强最终一致收敛，断网自动降级单机 |
+| **全链路质量与 AI 评测**            | 三层测试防线（Vitest 单元集成 + `fast-check` 混沌属性测试 + **36/36** 真机 Playwright 功能矩阵）+ **36 题 Golden / 108 题抗饱和扰动**无头 AI 评测 + **8 项定向变异探针**                                                                                          |
+
+---
+
+## 30 秒快速上手
+
+### 环境要求
+
+- **Node.js**：`^22.12.0 || ^24.0.0 || >=26.0.0`（见 [package.json](package.json) 的 `engines`）
 - **npm**：随 Node.js 自带
-- **OpenSpec CLI**（规格验证，可选全局安装）：`npm install -g @fission-ai/openspec@1.14.0`
-
-安装依赖：
+- **OpenSpec CLI**（参与规格驱动开发时可选）：`npm install -g @fission-ai/openspec@1.14.0`
 
 ```bash
 npm install
 ```
 
-## 启动方式
-
-### 1. 本地 Mock 模式（零外部密钥，默认开发模式）
-
-适合本地开发、自动化调试与无网络演示：
+### 方式一：零密钥本地体验（默认开发模式）
 
 ```bash
 npm run dev
 ```
 
-启动后访问终端输出的地址（默认为 `http://localhost:5173`）。默认配置 `VITE_AGENT_PROVIDER=mock`，无需任何外部 API 密钥即可体验完整画布创作、Mock Agent 对话、工具调用与撤销。
+启动后访问 `http://localhost:5173`。默认使用内置 `MockAgentRuntime`，无需任何 API 密钥即可体验画布创作、模板与场景生成、`+` / `@` / `/` 上下文输入、离线体检、执行前预览、批量删除保护、按轮次撤销与双标签页协同。
 
-### 2. 真实大模型接入模式
+### 方式二：应用内 30 秒接入真实大模型（推荐）
 
-1. 复制环境模板文件到本机 `.env`（`.env` 已被 `.gitignore` 排除，严禁将密钥提交至仓库）：
+启动 `npm run dev` 或 `npm start` 后，**无需编辑 `.env` 文件，也无需重启服务**：
 
-```bash
-cp .env.example .env
-```
+1. 点击工作台右上角头像 / 设置入口打开 **「设置抽屉」**，切换到 **「模型与供应商」**；
+2. 选择预设（**DeepSeek** / **OpenAI** / **Anthropic** / **OpenRouter** / **Ollama 本地** / **自定义**），填入 API Key（本地 Ollama 可留空）与目标模型；
+3. 点击 **「测试连接」** 实时查看上游延迟与诊断结果；
+4. 点击 **「保存并启用」** —— 配置立即由服务端以 `0600` 权限原子写入 `.data/provider-config.json`（已被 `.gitignore` 忽略），代理路由与当前工作台热切换为真实模型生效。
 
-2. 编辑 `.env`，填写服务端持有的 API 密钥及前端切换变量（所有上游模型密钥仅保留在服务端代理中读取，不注入浏览器打包产物）。以 OpenAI 兼容网关为例：
+> **安全边界**：明文 API Key 永远不写入浏览器 `localStorage`、不进入前端产物；`GET /api/settings/providers` 仅返回脱敏掩码；`PUT` 写接口默认仅允许本机回环地址并具备防 CSRF / 跨源密钥隔离 / 云元数据 SSRF 拦截。
 
-```env
-VITE_AGENT_PROVIDER=openai-compatible
-VITE_AGENT_MODEL=deepseek-chat
-OPENAI_API_KEY=sk-your-key-here
-OPENAI_BASE_URL=https://api.deepseek.com/v1
-```
+### 方式三：独立生产宿主与多人协同联机
 
-若使用 Anthropic 兼容接口，可改为设置 `VITE_AGENT_PROVIDER=anthropic`、`ANTHROPIC_API_KEY` 与 `ANTHROPIC_BASE_URL`。同时支持在界面顶部设置抽屉中直接切换运行模式。
-
-3. 启动开发服务器：
-
-```bash
-npm run dev
-```
-
-### 3. 多人协同模式（双标签页与局域网联机）
-
-开发服务器（`npm run dev`）与独立 Node 服务端（`npm start`）均同端口挂载了 `/ws/collab` WebSocket 协同中继。
-
-- **本机双标签页演示**：
-  1. 运行 `npm run dev`，打开浏览器访问 `http://localhost:5173`；
-  2. 点击画布右上角协同按钮切换为「开启协同」，点击复制链接；
-  3. 在同一浏览器新建标签页或隐私窗口打开该带 `?room=...` 参数的链接，两端自动加入同一房间、共享在线成员列表并实时同步画布编辑与 AI 创作（两标签页通过 `sessionStorage` 分配独立 `actorId`）。
-- **局域网跨设备联机**：
-  1. 在宿主机运行局域网监听脚本，将 Vite 服务暴露到局域网网卡：
-     ```bash
-     npm run dev:lan
-     ```
-  2. 其他设备通过浏览器访问宿主机局域网地址（例如 `http://192.168.x.x:5173/?room=<roomId>`）。
-  3. 若前端部署与独立协同服务端分离运行，可在 `.env` 中设置 `VITE_COLLAB_WS_URL=ws://<宿主机IP>:8787/ws/collab` 指定中继地址。
-
-### 4. 独立 Node 生产服务端模式
-
-一键构建前端资源、编译独立 Node 服务端代码并启动同源生产宿主（默认监听 `0.0.0.0:8787`，自动读取工作目录 `.env` 并托管 `dist/` 静态文件）：
+一键构建前端静态资源（`dist/`）、编译独立 Node 服务端（`build/server/`）并启动同源生产宿主（默认监听 `0.0.0.0:8787`）：
 
 ```bash
 npm start
 ```
 
-或者分步执行：
+独立服务端同端口托管前端页面、全套 `/api/*` 代理路由与 `/ws/collab` 协同中继。如需提前通过环境变量预设上游密钥（适用于 CI、无头评测或远端容器部署），可先复制环境模板：
 
 ```bash
-npm run build
-npm run build:server
-node build/server/server/index.js
+cp .env.example .env
+# 填入 OPENAI_API_KEY / OPENAI_BASE_URL（或 ANTHROPIC_API_KEY）与 VITE_AGENT_PROVIDER 后运行 npm start
 ```
 
-独立服务端同端口提供前端静态页面托管、全部 `/api/*` 代理接口（`/api/health`、`/api/openai/*`、`/api/anthropic/*`、`/api/embeddings`、`/api/web-search`、`/api/image`、`/api/image-gen`、`/api/generated/*`、`/api/environment-image`、`/api/vision`）以及 `/ws/collab` 协同中继。
+#### 多人协同演示
+
+- **本机双标签页**：访问 `http://localhost:5173`（或 `http://127.0.0.1:8787`）→ 点击画布顶栏「协同」切换开启并复制房间链接 → 在新标签页或无痕窗口打开带 `?room=...` 的链接即可实时联动（两标签页自动通过 `sessionStorage` 分配独立 `actorId`）。
+- **局域网跨设备**：运行 `npm run dev:lan` 或 `npm start`，其他设备打开 `http://<宿主机IP>:<端口>/?room=<roomId>` 即可加入同一房间；前后端分离部署时可通过 `VITE_COLLAB_WS_URL` 指定中继地址。
+
+---
+
+## 系统架构
+
+```mermaid
+flowchart TB
+    User["用户交互（三态主题工作台 / + @ / 上下文输入 / 手势创作）"]
+    Panel["AgentPanel & ContextComposerBar (src/agent/panel, src/app)"]
+    Harness["AgentHarness（洋葱圈中间件 / 熔断 / 实时 Steering / 路由门禁）"]
+    Runtime["AgentRuntime（Mock / OpenAI-compatible / Anthropic）"]
+    Registry["ToolRegistry（双阶段 Schema + 语义校验 / dryRun / tempId）"]
+    Server["同源 Node 服务端 & Vite 中间件（/api/* 代理 / 供应商热配置 / /ws/collab）"]
+    Store["CanvasStore（归因事务流唯一写入口 / 结构不变量 / 冻结快照）"]
+    Renderer["CanvasView（原生 SVG + 正交避让连线 + 归因着色）"]
+    Collab["CanvasCollabClient（Kulkarni HLC + 元素级 LWW 收敛）"]
+
+    User --> Panel
+    User --> Store
+    Panel --> Harness
+    Harness --> Runtime
+    Runtime -- "/api/openai/* | /api/anthropic/*" --> Server
+    Panel -- "GET/PUT /api/settings/providers & /test" --> Server
+    Harness --> Registry
+    Registry -- "/api/embeddings | /api/web-search | /api/image* | /api/vision" --> Server
+    Registry -- "AttributedTransaction" --> Store
+    Store --> Renderer
+    Store <--> Collab
+    Collab <-- "/ws/collab" --> Server
+```
+
+### 关键设计亮点
+
+1. **单一写入路径与归因事务流**：所有人工编辑、Agent 工具改写、远端协作者增量与逆向撤销均封装为不可变 `AttributedTransaction`，经 `CanvasStore.applyTransaction` 原子校验 `checkStructureInvariants` 后落库；任一操作非法整批回滚，零脏状态。
+2. **上下文预算与精确注入**：`src/agent/context/build.ts` 按预算组装 `summary` / `selected` / `mentioned`（`@` 提及节点）/ `nearby` / `elementIndex` / `history` / `omitted`；压缩裁剪按信息损失从小到大逐级执行，始终完整保留当前选区与 `@` 提及元素。
+3. **可控安全护栏**：
+   - **运行中 Steering**：Agent 执行期间无需强行中止，输入纠偏指令即可排队注入下一推理步（Anthropic 协议自动合并相邻 `tool_result` 与 Steering `user` 消息防止 400）；
+   - **批量删除保护**：即使关闭全局预览模式，当 `delete_elements` 经 `dryRun` 预估实际删除元素（含场景子元素与级联连线）达到 `>= 3` 个时，自动弹出确认卡片；
+   - **不可信输入隔离与 SSRF 防护**：网页检索与本地 OCR 文本显式标记为不可信资料；图片代理、联网搜索与供应商配置探测均拦截私网/环回/云元数据地址及带凭据 URL。
+
+---
+
+## 质量保障与无头 AI 评测体系
+
+项目内置三层自动化测试防线与无头 AI 工作流评测套件（详见 [docs/QA-AND-EVAL-FRAMEWORK.md](docs/QA-AND-EVAL-FRAMEWORK.md)）：
+
+| 层次                        | 覆盖内容                                                                                                                                                                               | 执行命令                                                      |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| **L1 · 单元/集成 + 覆盖率** | Vitest（`node` + `jsdom` 双环境）+ V8 内核分支覆盖率                                                                                                                                   | `npm test` / `npm run test:coverage`                          |
+| **L2 · 混沌属性测试**       | `fast-check` 随机混编创建/修改/连线/按轮次撤回不变量验证 & 多副本乱序协同 LWW 收敛验证（含反例种子固化）                                                                               | 随 `npm test` 自动执行                                        |
+| **L3 · 真机 Chromium E2E**  | 连接真实独立生产宿主运行 F1 ~ F8 共 **36/36（100%）** 功能追踪矩阵 + Repro 回归回放                                                                                                    | `npm run test:matrix` / `npm run test:e2e`                    |
+| **无头 AI 工作流评测**      | 纯 Node 组装真实 Store + ToolRegistry + Harness，四层评分器（G1 执行自纠 / G2 规则健康分 / G3 轨迹与零误伤 / G4 可选 Rubric），覆盖 W1~W6 **36 道 Golden** 与 **108 道抗饱和扰动压测** | `npm run eval:mock` / `npm run eval:perturb` / `npm run eval` |
+| **定向变异探针审计**        | 对 8 项核心安全与算法守卫（`M1`~`M8`）实施定向变异，验证断言 **8/8（100%）击杀**                                                                                                       | `npm run test:gaps`                                           |
+
+---
 
 ## 环境变量说明
 
-所有环境变量模板见 [.env.example](.env.example)。`VITE_*` 变量会参与前端编译，严禁在 `VITE_*` 中存放任何密钥。
+完整模板见 [.env.example](.env.example)。`VITE_*` 变量会进入前端编译产物，**严禁在 `VITE_*` 中存放任何 API 密钥**。
 
-| 变量名                                                         | 作用域 | 默认值                         | 说明                                                                                                      |
-| -------------------------------------------------------------- | ------ | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `VITE_AGENT_PROVIDER`                                          | 客户端 | `mock`                         | 默认运行模式：`mock` \| `openai-compatible` \| `anthropic`                                                |
-| `VITE_AGENT_MODEL`                                             | 客户端 | 空                             | 默认模型名称，例如 `deepseek-chat`、`gpt-4o`、`claude-3-7-sonnet-latest`                                  |
-| `VITE_AGENT_BASE_URL`                                          | 客户端 | `/api/openai`                  | 客户端同源代理前缀                                                                                        |
-| `VITE_AGENT_CONTEXT_WINDOW`                                    | 客户端 | 按模型解析                     | 可选上下文窗口字符/token 预算覆盖                                                                         |
-| `VITE_AGENT_OUTPUT_TOKENS`                                     | 客户端 | 按模型解析                     | 可选单轮输出预算覆盖                                                                                      |
-| `VITE_AGENT_IMAGE_MODE`                                        | 客户端 | `local`                        | 附件图片传输策略：`local`（本地像素摘要）\| `native`（原生图片块）                                        |
-| `VITE_AGENT_SEARCH_MODE`                                       | 客户端 | `keyword`                      | 元素检索模式：`keyword`（关键词）\| `semantic`（向量检索）\| `hybrid`（混合检索，异常自动降级本地关键词） |
-| `VITE_AGENT_OCR`                                               | 客户端 | 启用                           | 附件本地 OCR：默认启用，设为 `off` 关闭（关闭后不加载 tesseract.js WASM）                                 |
-| `VITE_AGENT_OCR_LANG`                                          | 客户端 | `eng+chi_sim`                  | OCR 识别语言包                                                                                            |
-| `VITE_AGENT_OCR_WORKER_PATH` / `_LANG_PATH` / `_CORE_PATH`     | 客户端 | 空                             | 离线或自托管 tesseract 资源路径（CDN 不可达时使用）                                                       |
-| `VITE_COLLAB_WS_URL`                                           | 客户端 | 同源 `/ws/collab`              | 自定义协同 WebSocket 中继完整地址，未设置时自动沿用当前页面主机                                           |
-| `OPENAI_API_KEY`                                               | 服务端 | 空                             | OpenAI 兼容上游密钥                                                                                       |
-| `OPENAI_BASE_URL`                                              | 服务端 | `https://api.openai.com/v1`    | OpenAI 兼容上游地址                                                                                       |
-| `ANTHROPIC_API_KEY`                                            | 服务端 | 空                             | Anthropic 上游密钥                                                                                        |
-| `ANTHROPIC_BASE_URL`                                           | 服务端 | `https://api.anthropic.com/v1` | Anthropic 上游地址                                                                                        |
-| `WEB_SEARCH_BASE_URL`                                          | 服务端 | 同上                           | 联网搜索上游网关地址（默认复用 `OPENAI_API_KEY`）                                                         |
-| `WEB_SEARCH_MODEL`                                             | 服务端 | `deepseek-chat`                | 联网搜索模型名                                                                                            |
-| `COMFYUI_BASE_URL`                                             | 服务端 | 空                             | 本机 ComfyUI 服务地址（如 `http://127.0.0.1:8188`）                                                       |
-| `COMFYUI_WORKFLOW_PATH`                                        | 服务端 | 空                             | API 格式 ComfyUI workflow JSON 路径（含占位符）                                                           |
-| `GENERATED_ASSET_DIR`                                          | 服务端 | `.data/generated`              | 生成图片磁盘缓存目录                                                                                      |
-| `VISION_API_KEY` / `VISION_BASE_URL` / `VISION_MODEL`          | 服务端 | 空                             | 可选远程 VLM 视觉参考分析配置                                                                             |
-| `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL` | 服务端 | 空                             | 可选向量语义检索配置                                                                                      |
-| `HOST` / `PORT` / `STATIC_DIR`                                 | 服务端 | `0.0.0.0` / `8787` / `dist`    | 独立 Node 服务端监听地址、端口与前端构建产物目录                                                          |
+> **优先级说明**：通过应用内设置抽屉保存的 `.data/provider-config.json` 配置会在服务端实时覆盖同名环境变量，并立即热生效；未在应用内配置时回退读取 `.env` 环境变量。
+
+| 变量名                                                               | 作用域 | 默认值                              | 说明                                                                                                       |
+| -------------------------------------------------------------------- | ------ | ----------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `VITE_AGENT_PROVIDER`                                                | 客户端 | `mock`                              | 默认运行模式：`mock` \| `openai-compatible` \| `anthropic`                                                 |
+| `VITE_AGENT_MODEL`                                                   | 客户端 | 空                                  | 默认模型名称（如 `deepseek-chat`、`gpt-4o`、`claude-sonnet-4-20250514`）                                   |
+| `VITE_AGENT_BASE_URL`                                                | 客户端 | `/api/openai`                       | 客户端同源代理前缀                                                                                         |
+| `VITE_AGENT_CONTEXT_WINDOW` / `VITE_AGENT_OUTPUT_TOKENS`             | 客户端 | 按模型解析                          | 可选上下文窗口与单轮输出 token 预算覆盖                                                                    |
+| `VITE_AGENT_IMAGE_MODE`                                              | 客户端 | `local`                             | 附件图片策略：`local`（本地像素摘要与可选 OCR）\| `native`（原生图片块）                                   |
+| `VITE_AGENT_OCR` / `VITE_AGENT_OCR_LANG`                             | 客户端 | 启用 / `eng+chi_sim`                | 浏览器端 `tesseract.js` 本地 OCR（**默认启用**，设为 `off` 关闭；语言包与自托管资源路径见 `.env.example`） |
+| `VITE_AGENT_SEARCH_MODE`                                             | 客户端 | `keyword`                           | 元素检索模式：`keyword` \| `semantic` \| `hybrid`（异常自动降级 `keyword`）                                |
+| `VITE_COLLAB_WS_URL`                                                 | 客户端 | 同源 `/ws/collab`                   | 自定义协同 WebSocket 中继完整地址                                                                          |
+| `OPENAI_API_KEY` / `OPENAI_BASE_URL`                                 | 服务端 | 空 / `https://api.openai.com/v1`    | OpenAI 兼容上游密钥与地址（DeepSeek、OpenRouter、Ollama 等）                                               |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL`                           | 服务端 | 空 / `https://api.anthropic.com/v1` | Anthropic 上游密钥与地址                                                                                   |
+| `ALLOW_REMOTE_PROVIDER_CONFIG`                                       | 服务端 | `0`（关闭）                         | 设为 `1` 时允许非回环远端地址调用 `PUT /api/settings/providers`（仅限受控内网）                            |
+| `WEB_SEARCH_BASE_URL` / `WEB_SEARCH_MODEL`                           | 服务端 | 复用上游 / `deepseek-chat`          | 联网搜索代理上游地址与模型                                                                                 |
+| `COMFYUI_BASE_URL` / `COMFYUI_WORKFLOW_PATH` / `GENERATED_ASSET_DIR` | 服务端 | 空 / 空 / `.data/generated`         | 可选本机 ComfyUI 生图服务、API workflow JSON 与资产缓存目录                                                |
+| `VISION_API_KEY` / `VISION_BASE_URL` / `VISION_MODEL`                | 服务端 | 空                                  | 可选远程 VLM 视觉参考分析配置                                                                              |
+| `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL`       | 服务端 | 空                                  | 可选向量语义检索配置                                                                                       |
+| `HOST` / `PORT` / `STATIC_DIR`                                       | 服务端 | `0.0.0.0` / `8787` / `dist`         | 独立 Node 服务端监听地址、端口与静态构建产物目录                                                           |
+
+---
 
 ## 目录结构
 
 ```text
 agentic-canvas/
-├─ docs/                 # 课题文档、分工章程、接口定案与架构说明
-├─ openspec/             # OpenSpec 规格库与变更档案
-├─ e2e/                  # Playwright 真机 E2E 与 36 项功能矩阵映射
-├─ evals/                # 无头 AI 工作流评测（题集、评分器、扰动引擎）
-├─ scripts/              # 质量门禁辅助脚本（功能矩阵校验、变异探针等）
+├─ docs/                      # 架构、安全、QA/评测、验收演示与协作文档
+├─ openspec/                  # OpenSpec 主规格库（specs/）与归档记录（changes/archive/）
+├─ e2e/                       # Playwright 真机 E2E 规格、36 项功能追踪矩阵与 Repro 回归包
+├─ evals/                     # 无头 AI 工作流评测框架、36 题 Golden、扰动引擎与四层评分器
+├─ scripts/                   # 功能矩阵校验与定向变异探针审计脚本
 ├─ src/
-│  ├─ shared/            # 三线共管公共类型、HLC、几何库、工具与 Runtime 接口定义
-│  ├─ canvas/            # [A线] Headless Store、结构不变量、持久化、归因引擎、SVG 渲染、交互、布局与协同客户端
-│  ├─ agent/             # [B线] Agent Runtime 适配、AgentHarness 编排、上下文构建、会话恢复与对话面板
-│  ├─ tools/             # [C线] Tool Registry、入参校验、内置画布/场景/搜索工具与规则引擎
-│  ├─ server/            # [A/B/C] 独立 Node HTTP 宿主、/ws/collab 协同中继与各类同源 /api/* 代理
-│  └─ app/               # 应用组装层、工作区布局、多画布管理、历史撤销与样式
-├─ package.json
-├─ tsconfig.json         # 前端与测试 TypeScript 配置
-├─ tsconfig.server.json  # 服务端 TypeScript 类型检查配置
-├─ tsconfig.server.build.json # 独立 Node 服务端输出编译配置
-└─ vite.config.ts        # 开发/预览服务器配置（含 /api/* 与 /ws/collab 中间件）
+│  ├─ shared/                 # 公共数据模型、HLC、几何库、工具协议与 AgentRuntime 冻结接口
+│  ├─ canvas/                 # Headless Store、结构不变量、归因引擎、SVG 渲染、手势交互、场景排版与 LWW 协同客户端
+│  ├─ agent/                  # 多供应商 Runtime、DSH 风格 Harness/中间件、上下文构建、技能目录、会话恢复与对话面板
+│  ├─ tools/                  # ToolRegistry 唯一执行入口、Schema/语义校验、内置画布/场景/搜索工具与离线规则体检引擎
+│  ├─ server/                 # 独立 Node 宿主、应用内供应商配置热管理、/api/* 安全代理与 /ws/collab 房间中继
+│  └─ app/                    # 应用组装层、三态主题工作台、设置抽屉、多画布管理与按轮次撤销
+├─ .env.example               # 环境变量配置模板
+├─ AGENTS.md                  # 团队与 AI Agent 协作工作指引
+├─ playwright.config.ts       # Playwright 真机 E2E 配置
+├─ vite.config.ts             # 开发/预览服务（与独立服务端同源挂载全部 /api/* 与 /ws/collab）
+└─ package.json
 ```
 
-## 开发与校验命令
+---
 
-| 命令                                             | 用途                                                                  |
-| ------------------------------------------------ | --------------------------------------------------------------------- |
-| `npm run lint`                                   | ESLint 静态检查（零错误通过）                                         |
-| `npm run format:check`                           | Prettier 格式校验（`npm run format` 自动格式化）                      |
-| `npm run typecheck`                              | 前端（`tsconfig.json`）与服务端（`tsconfig.server.json`）全量类型检查 |
-| `npm test`                                       | Vitest 单次全量自动化测试（node 与 jsdom 双环境）                     |
-| `npm run build`                                  | 前端类型检查与生产构建（输出到 `dist/`）                              |
-| `npm run build:server`                           | 编译独立 Node 服务端（输出到 `build/server/`）                        |
-| `npx @fission-ai/openspec@1.14.0 validate --all` | OpenSpec 全量规格与变更校验                                           |
-| `npm run test:coverage`                          | Vitest 单次运行并输出核心纯逻辑层的 V8 分支覆盖率                     |
-| `npm run test:matrix`                            | 校验 E2E 用例与 36 项功能矩阵 100% 映射                               |
-| `npm run eval:mock`                              | 无头 AI 工作流基线评测（36 题，零外部密钥）                           |
-| `npm run eval:perturb`                           | 抗饱和扰动压测（36 → 108 题）                                         |
-| `npm run test:e2e`                               | 构建生产宿主并运行全套 Playwright Chromium E2E                        |
-| `npm run test:gaps`                              | 未覆盖分支与定向变异探针击杀报告                                      |
+## 常用开发与校验命令
 
 CI 门禁实际执行顺序：`lint` → `format:check` → `typecheck` → `test` → `eval:mock` → `build` + `build:server` → `test:matrix` → Playwright E2E（见 [.github/workflows/ci.yml](.github/workflows/ci.yml)）。本地提交 PR 前至少跑完 `lint` / `format:check` / `typecheck` / `test` / `build`。
 
-## 相关文档
+| 命令                                                      | 用途                                                                                             |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `npm run dev` / `npm run dev:lan`                         | 启动本地 / 局域网开发服务器（含 `/api/*` 与 `/ws/collab` 中间件）                                |
+| `npm start`                                               | 构建前后端并启动独立 Node 生产宿主（默认 `0.0.0.0:8787`）                                        |
+| `npm run lint`                                            | ESLint 静态检查（零错误通过）                                                                    |
+| `npm run format:check`                                    | Prettier 格式检查（`npm run format` 自动格式化）                                                 |
+| `npm run typecheck`                                       | 前端（`tsconfig.json`）、服务端（`tsconfig.server.json`）与 QA（`tsconfig.qa.json`）全量类型检查 |
+| `npm test`                                                | Vitest 单次全量测试（含 `fast-check` 混沌属性测试）                                              |
+| `npm run test:coverage`                                   | 采集核心模块 V8 分支覆盖率                                                                       |
+| `npm run test:matrix`                                     | 校验真机 E2E 36/36 功能追踪矩阵 100% 绑定                                                        |
+| `npm run test:e2e`                                        | 构建生产宿主并运行完整 Playwright 真机 Chromium E2E                                              |
+| `npm run test:gaps`                                       | 运行覆盖率缺口分析与 8 项定向变异探针击杀审计                                                    |
+| `npm run eval:mock` / `npm run eval:perturb`              | 运行 36 题离线无头 AI 评测 / 108 题抗饱和扰动压测                                                |
+| `npm run build` / `npm run build:server`                  | 分别构建前端静态资源（`dist/`）与独立 Node 服务端（`build/server/`）                             |
+| `npx @fission-ai/openspec@1.14.0 validate --all --strict` | OpenSpec 全量规格与变更严格校验                                                                  |
 
-- 架构与模块说明：[docs/AGENT-ARCHITECTURE.md](docs/AGENT-ARCHITECTURE.md)
-- 工具协议、安全机制与离线规则引擎：[docs/TOOLS-AND-SAFETY.md](docs/TOOLS-AND-SAFETY.md)
-- Agent Runtime 动态规划与供应商可替换性验证：[docs/B-RUNTIME-AND-PARITY.md](docs/B-RUNTIME-AND-PARITY.md)
-- 语义检索与多人协同历史汇报说明：[docs/B-SEARCH-AND-COLLAB-SUMMARY.md](docs/B-SEARCH-AND-COLLAB-SUMMARY.md)
-- M4 阶段验收与演示彩排指南：[docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)
-- 全功能测试、无头 AI 评测与自迭代质量框架：[docs/QA-AND-EVAL-FRAMEWORK.md](docs/QA-AND-EVAL-FRAMEWORK.md)
-- 课题任务基准：[docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md)
-- 团队分工与协作流程：[docs/TEAM_PLAN.md](docs/TEAM_PLAN.md)
-- 协作工作指引：[AGENTS.md](AGENTS.md)
+---
+
+## 文档导航
+
+- **架构与核心设计**：[docs/AGENT-ARCHITECTURE.md](docs/AGENT-ARCHITECTURE.md)
+- **工具协议、安全护栏与离线规则引擎**：[docs/TOOLS-AND-SAFETY.md](docs/TOOLS-AND-SAFETY.md)
+- **全功能测试与无头 AI 评测质量框架**：[docs/QA-AND-EVAL-FRAMEWORK.md](docs/QA-AND-EVAL-FRAMEWORK.md)
+- **多供应商 Runtime 动态规划与一致性验证**：[docs/B-RUNTIME-AND-PARITY.md](docs/B-RUNTIME-AND-PARITY.md)
+- **语义检索与多人协同历史总结**：[docs/B-SEARCH-AND-COLLAB-SUMMARY.md](docs/B-SEARCH-AND-COLLAB-SUMMARY.md)
+- **验收标准核查与三幕演示彩排指南**：[docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)
+- **课题任务基准与团队分工**：[docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md) · [docs/TEAM_PLAN.md](docs/TEAM_PLAN.md)
+- **AI 与团队协作工作指引**：[AGENTS.md](AGENTS.md)
