@@ -11,6 +11,12 @@ on:
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
+  # 手动触发兜底通道(修复 issue #128):
+  # 2026-11-20 起平台侧 pull_request 事件(opened/synchronize/reopened/edited)对本仓库均不触发 CI,
+  # 仅 push 到 main 正常。合并本 PR 后可用 `gh workflow run CI --ref <分支>` 对任意分支补跑全量门禁,
+  # run 记录(head_branch=目标分支)作为该 PR 的 CI 通过证据,同时在 run 页可追溯。
+  # workflow_dispatch 触发器必须定义在默认分支上才可调用,故以独立小 PR 合入。
+  workflow_dispatch:
 
 jobs:
   lint-and-test:
