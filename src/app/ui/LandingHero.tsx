@@ -9,9 +9,14 @@ import { ModeSelect, type ModeOption } from '../../agent/panel'
 import {
   AddContextControl,
   ContextChipsRail,
+  type AddContextControlHandle,
   type ComposerPopupMode,
 } from '../../agent/panel/ContextComposerBar'
-import { detectInlineTrigger, stripInlineTrigger } from '../../agent/panel/contextTrigger'
+import {
+  detectInlineTrigger,
+  inlineTriggerKey,
+  stripInlineTrigger,
+} from '../../agent/panel/contextTrigger'
 import { composePromptWithContext, type CanvasSkill } from '../../agent/skills/catalog'
 import type { AgentImage } from '../../shared/agent-runtime'
 import {
@@ -49,16 +54,32 @@ export function LandingHero({
 }: LandingHeroProps) {
   const [value, setValue] = useState('')
   const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
+  const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
   const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
   const [images, setImages] = useState<readonly AgentImage[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const importRef = useRef<HTMLInputElement>(null)
+  const contextControlRef = useRef<AddContextControlHandle>(null)
 
   const inlineTrigger = detectInlineTrigger(value, false)
+  const triggerKey = inlineTriggerKey(inlineTrigger)
+  const inlineActive = inlineTrigger !== null && dismissedTriggerKey !== triggerKey
   const effectivePopupMode: ComposerPopupMode =
-    inlineTrigger !== null ? inlineTrigger.kind : popupMode
+    popupMode !== 'closed' ? popupMode : inlineActive ? inlineTrigger.kind : 'closed'
+
+  const handlePopupModeChange = useCallback(
+    (next: ComposerPopupMode) => {
+      if (next === 'closed' && triggerKey !== null) {
+        setDismissedTriggerKey(triggerKey)
+      } else if (next !== 'closed') {
+        setDismissedTriggerKey(null)
+      }
+      setPopupMode(next)
+    },
+    [triggerKey],
+  )
 
   const addImages = useCallback(
     async (files: readonly File[]) => {
@@ -195,8 +216,15 @@ export function LandingHero({
                   className="landing-input"
                   value={value}
                   rows={2}
-                  onChange={(event) => setValue(event.target.value)}
+                  onChange={(event) => {
+                    setDismissedTriggerKey(null)
+                    setValue(event.target.value)
+                  }}
                   onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                    if (contextControlRef.current?.handleEditorKeyDown(event) === true) {
+                      return
+                    }
                     if (event.key === 'Enter' && !event.shiftKey) {
                       event.preventDefault()
                       submit(value)
@@ -213,15 +241,19 @@ export function LandingHero({
               <div className="landing-prompt-bottom">
                 <div className="landing-tools">
                   <AddContextControl
+                    ref={contextControlRef}
                     mode={effectivePopupMode}
-                    onModeChange={setPopupMode}
+                    onModeChange={handlePopupModeChange}
                     canUploadImages={images.length < MAX_IMAGES}
                     onPickImages={() => fileRef.current?.click()}
+                    activeSkillId={activeSkill?.id ?? null}
                     onSelectSkill={handleSelectSkill}
                     {...(onImportCanvasFile !== undefined
                       ? { onImportCanvasFile: () => importRef.current?.click() }
                       : {})}
-                    {...(inlineTrigger !== null ? { inlineQuery: inlineTrigger.query } : {})}
+                    {...(inlineActive && inlineTrigger !== null && popupMode === 'closed'
+                      ? { inlineQuery: inlineTrigger.query }
+                      : {})}
                     placement="up"
                   />
                   <span className="landing-tool-hint">键入 / 选技能 · 支持粘贴参考图</span>

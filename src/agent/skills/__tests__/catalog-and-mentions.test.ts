@@ -58,8 +58,29 @@ describe('Canvas Skills 目录与内联触发器', () => {
       query: 'aud',
       startIndex: 0,
     })
+    expect(detectInlineTrigger('/', false)).toEqual({
+      kind: 'skills',
+      query: '',
+      startIndex: 0,
+    })
+    expect(detectInlineTrigger('/体检', false)).toEqual({
+      kind: 'skills',
+      query: '体检',
+      startIndex: 0,
+    })
+    // 路径、正则与带空格参数不误触发技能浮层
+    expect(detectInlineTrigger('/tmp/x', true)).toBeNull()
+    expect(detectInlineTrigger('/^a/', true)).toBeNull()
+    expect(detectInlineTrigger('/123', true)).toBeNull()
     expect(detectInlineTrigger('/audit 额外参数', true)).toBeNull()
     expect(detectInlineTrigger('请修改 @网关', false)).toBeNull()
+    // 邮箱地址不误触发 @ 提及，中文紧邻 @ 正常触发
+    expect(detectInlineTrigger('联系 user@example.com', true)).toBeNull()
+    expect(detectInlineTrigger('请修改@网关', true)).toEqual({
+      kind: 'mentions',
+      query: '网关',
+      startIndex: 3,
+    })
 
     const mentionMatch = detectInlineTrigger('请修改 @网关', true)
     expect(mentionMatch).toEqual({

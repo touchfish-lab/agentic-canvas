@@ -193,4 +193,65 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
     expect(screen.getByRole('heading', { name: '导入架构图' })).toBeTruthy()
     expect(screen.getByText('元素 1')).toBeTruthy()
   })
+
+  it('浮层键盘路径：/scene 回车挂载技能不误发原文，@ 浮层支持 ↑/↓/Enter 与 Escape/外部点击关闭，且 ARIA 层级正确', async () => {
+    mockPrefersColorScheme(false)
+    const { container } = render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
+    fireEvent.click(screen.getByTestId('template-flow'))
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)
+    })
+
+    const dock = await screen.findByTestId('right-workbench')
+    const input = within(dock).getByLabelText('指令输入') as HTMLTextAreaElement
+
+    // 1. 键入 /scene 弹出技能列表后按 Enter：应挂载胶囊并清空触发词，绝不把字面 "/scene" 当 prompt 发出
+    fireEvent.change(input, { target: { value: '/scene' } })
+    const skillsPicker = await within(dock).findByTestId('skills-picker')
+    const skillListbox = within(skillsPicker).getByRole('listbox')
+    expect(within(skillListbox).getAllByRole('option').length).toBeGreaterThanOrEqual(1)
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(within(dock).queryByTestId('skills-picker')).toBeNull()
+    expect(within(dock).getByTestId('active-skill-chip').textContent).toContain('结构化场景生成')
+    expect(input.value).toBe('')
+    expect(dock.textContent).not.toContain('/scene')
+
+    // 再次打开技能列表，已挂载的技能应正确标记 aria-selected="true"
+    fireEvent.change(input, { target: { value: '/scene' } })
+    const reopenedSkills = await within(dock).findByTestId('skills-picker')
+    expect(
+      within(reopenedSkills)
+        .getByTestId('skill-option-structured-scene')
+        .getAttribute('aria-selected'),
+    ).toBe('true')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(within(dock).queryByTestId('skills-picker')).toBeNull()
+
+    // 2. 键入 @ 唤起提及浮层，文档级 Escape 与外部点击均可关闭而不复活
+    fireEvent.change(input, { target: { value: '请优化 @' } })
+    expect(await within(dock).findByTestId('mention-picker')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(within(dock).queryByTestId('mention-picker')).toBeNull()
+    expect(input.value).toBe('请优化 @')
+
+    // 编辑文字重新触发，外部点击关闭
+    fireEvent.change(input, { target: { value: '请优化@' } })
+    expect(await within(dock).findByTestId('mention-picker')).toBeTruthy()
+    fireEvent.mouseDown(document.body)
+    expect(within(dock).queryByTestId('mention-picker')).toBeNull()
+
+    // 3. 重新触发后用 ArrowDown + Enter 选中提及胶囊，不把原始 "@..." 发给 Agent
+    fireEvent.change(input, { target: { value: '请优化 @' } })
+    const mentionPicker = await within(dock).findByTestId('mention-picker')
+    const mentionListbox = within(mentionPicker).getByRole('listbox')
+    expect(within(mentionListbox).getAllByRole('option').length).toBeGreaterThanOrEqual(2)
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(within(dock).queryByTestId('mention-picker')).toBeNull()
+    expect(within(dock).queryAllByTestId(/^mention-chip-/).length).toBe(1)
+    expect(input.value).toBe('请优化')
+  })
 })
