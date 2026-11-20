@@ -1140,6 +1140,7 @@ function AgentPanelView({
                     onHoverElement: handleHoverMention,
                   }
                 : {})}
+              activeSkillId={activeSkill?.id ?? null}
               onSelectSkill={handleSelectSkill}
               {...(onImportCanvasFile !== undefined
                 ? { onImportCanvasFile: () => importInputRef.current?.click() }

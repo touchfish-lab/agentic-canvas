@@ -125,6 +125,7 @@ export interface AddContextPopoverProps {
   readonly mentionedIds?: ReadonlySet<string>
   readonly onToggleMention?: (element: MentionedElementRef) => void
   readonly onHoverElement?: (id: string | null) => void
+  readonly activeSkillId?: string | null
   readonly onSelectSkill: (skill: CanvasSkill) => void
   readonly onImportCanvasFile?: () => void
   /** 外部由键盘键入 `@query` 或 `/query` 驱动的搜索词 */
@@ -144,6 +145,7 @@ export function AddContextControl({
   mentionedIds,
   onToggleMention,
   onHoverElement,
+  activeSkillId = null,
   onSelectSkill,
   onImportCanvasFile,
   inlineQuery,
@@ -532,16 +534,17 @@ export function AddContextControl({
               <div className="ctx-picker-empty">未找到匹配的技能</div>
             ) : (
               filteredSkills.map((skill, idx) => {
+                const selected = activeSkillId === skill.id
                 const active = idx === activeIndex
                 return (
                   <button
                     key={skill.id}
                     type="button"
                     role="option"
-                    aria-selected={active}
+                    aria-selected={selected}
                     data-active={active ? 'true' : undefined}
                     data-testid={`skill-option-${skill.id}`}
-                    className={`ctx-picker-option is-skill${active ? ' is-active' : ''}`}
+                    className={`ctx-picker-option is-skill${selected ? ' selected' : ''}${active ? ' is-active' : ''}`}
                     onMouseEnter={() => setActiveState({ key: listKey, index: idx })}
                     onClick={() => selectSkillOption(skill)}
                   >
@@ -550,6 +553,7 @@ export function AddContextControl({
                       <strong>{skill.label}</strong>
                       <span>{skill.description}</span>
                     </span>
+                    {selected && <span className="ctx-option-check">✓</span>}
                   </button>
                 )
               })

@@ -246,6 +246,7 @@ export function LandingHero({
                     onModeChange={handlePopupModeChange}
                     canUploadImages={images.length < MAX_IMAGES}
                     onPickImages={() => fileRef.current?.click()}
+                    activeSkillId={activeSkill?.id ?? null}
                     onSelectSkill={handleSelectSkill}
                     {...(onImportCanvasFile !== undefined
                       ? { onImportCanvasFile: () => importRef.current?.click() }

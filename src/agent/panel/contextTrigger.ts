@@ -13,11 +13,10 @@ export function detectInlineTrigger(
   value: string,
   supportsMentions: boolean,
 ): InlineTriggerMatch | null {
-  if (value.startsWith('/')) {
-    const rest = value.slice(1)
-    if (!/\s/.test(rest)) {
-      return { kind: 'skills', query: rest, startIndex: 0 }
-    }
+  // 仅在行首键入 `/` 或 `/字母或中文前缀` 时触发技能面板，避免误接管 `/tmp/x`、`/^a/` 等路径或正则
+  const skillMatch = /^\/([A-Za-z\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5-]*)?$/.exec(value)
+  if (skillMatch !== null) {
+    return { kind: 'skills', query: skillMatch[1] ?? '', startIndex: 0 }
   }
   if (supportsMentions) {
     // 支持中文/标点紧邻 `@` 触发（如“请优化@支付网关”），同时避开邮箱地址（user@domain.com）
