@@ -78,12 +78,18 @@ issue 必须具体到验收细节,不接受「优化一下 XX」「完善相关�
 | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `npm run lint`         | ESLint 检查,零错误为通过标准                                                                                |
 | `npm run format:check` | Prettier 格式检查(`npm run format` 直接改写,`openspec/`、`docs/`、`.claude/` 已在 `.prettierignore` 中排除) |
-| `npm run typecheck`    | 前端与 server 两侧类型检查                                                                                  |
+| `npm run typecheck`    | 前端、server 与 QA 脚本三侧类型检查                                                                         |
 | `npm test`             | vitest 单次运行(`npm run test:watch` 为监听模式)                                                            |
+| `npm run eval:mock`    | 无头 AI 工作流基线评测(36 题,零外部密钥)                                                                    |
 | `npm run build`        | 类型检查 + 生产构建                                                                                         |
+| `npm run build:server` | 独立 Node 服务端编译                                                                                        |
+| `npm run test:matrix`  | E2E 与 36 项功能矩阵 100% 映射校验                                                                          |
+| `npx playwright test`  | 真机 Chromium E2E(首次先 `npx playwright install --with-deps chromium`)                                     |
+
+CI 还会执行 `eval:mock`、`build:server`、`test:matrix` 与 Playwright E2E(完整顺序见 `.github/workflows/ci.yml`)。若平台 `pull_request` 事件异常导致 PR 没有 CI 记录,可用 `gh workflow run CI --ref <分支>` 手动补跑,run 的 `head_branch` 即目标分支。
 
 Node 版本要求见 `package.json` 的 `engines`。
 
 ## 四、当前状态
 
-M0 ~ M4 各里程碑（仓库脚手架与公共接口冻结、最小垂直切片、多供应商 Agent Runtime 与上下文压缩、结构化场景与离线规则体检、轻量多人协同与独立 Node 服务端同源托管）均已全部完成并合入 `main`，对应 OpenSpec 规格均已归档至 `openspec/specs/`。验收核查与彩排流程见 [docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)。
+M0 ~ M4 各里程碑（仓库脚手架与公共接口冻结、最小垂直切片、多供应商 Agent Runtime 与上下文压缩、结构化场景与离线规则体检、轻量多人协同与独立 Node 服务端同源托管）均已全部完成并合入 `main`，对应 OpenSpec 规格均已归档至 `openspec/specs/`。验收核查与彩排流程见 [docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)。质量底座（36 项 E2E 功能矩阵、36 题无头评测与 108 题扰动压测、变异探针）见 [docs/QA-AND-EVAL-FRAMEWORK.md](docs/QA-AND-EVAL-FRAMEWORK.md)。
