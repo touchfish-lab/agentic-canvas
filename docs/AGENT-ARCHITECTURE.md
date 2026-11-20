@@ -34,7 +34,7 @@ flowchart TB
 - **画布核心自研**：画布文档模型、状态管理、几何计算、SVG 渲染器、正交连线与协同中继均自主编写，不引入 `tldraw`、`Excalidraw`、`react-flow`、`konva` 等完整白板库。
 - **单一写入路径**：用户操作、Agent 工具调用与远端协作者增量全部以 `AttributedTransaction` 形式经 `CanvasStore.applyTransaction` 原子提交，共享同一份结构不变量校验。
 - **供应商无关协议**：工具定义使用标准 JSON Schema 描述，`AgentRuntime` 负责面向不同模型接口的协议翻译，支持 Mock 与真实大模型热切换。
-- **安全与故障隔离**：API 密钥仅保留在服务端环境变量中，所有外部联网内容标记为不可信数据；协同连接离线或异常时自动降级为单机模式，保障本地编辑与 Agent 工具执行不受影响。
+- **安全与故障隔离**：API 密钥仅保留在服务端环境变量或服务端 `0600` 权限落盘的 `.data/provider-config.json` 中（绝不写入浏览器 `localStorage`），所有外部联网与 OCR 内容标记为不可信数据；协同连接离线或异常时自动降级为单机模式，保障本地编辑与 Agent 工具执行不受影响。
 
 ---
 
@@ -124,14 +124,15 @@ sequenceDiagram
 
 - **统一接口**：`src/shared/agent-runtime.ts` 定义 `AgentRuntime`（`beginTurn` / `converse` / `resume` / `endTurn` / `tools`）与标准事件流（`text-delta`、`thinking-delta`、`tool-call`、`usage`、`done`、`error`）。
 - **Runtime 实现**：`src/agent/runtime/` 包含脚本化 `MockAgentRuntime`（零网络本地开发与全量集成测试兜底）、`OpenAICompatibleAdapter` 与 `AnthropicAdapter`，支持原生长上下文多轮对话、思考强度调节及原生 `function calling` / `tool_use` 工具调用；多供应商请求全部经同源 `/api/openai/*` 或 `/api/anthropic/*` 代理发出。
-- **回合编排**：`src/agent/harness/harness.ts` 驱动完整的 `user -> model -> tool -> resume -> model` 循环，支持随时中止信号向下游穿透、`retryLast` 安全重试以及运行前 `guardSceneRouting` 场景路由门禁校验。
+- **回合编排与 DSH 风格中间件**：`src/agent/harness/harness.ts` 与 `src/agent/harness/middleware.ts` 驱动完整的 `user -> model -> tool -> resume -> model` 循环，支持洋葱圈中间件钩子（`beforeModel` / `beforeTool` / `afterTool` / `onError` / `onComplete`）、最大步数与连续重复调用死循环熔断（含并行工具中途熔断时的 `resume` 配对补齐）、运行中实时插话纠偏 `harness.steer()`（Anthropic 协议下自动合并相邻 `tool_result` 与 Steering `user` 文本块避免 HTTP 400）、随时中止信号穿透、`retryLast` 安全重试以及运行前 `guardSceneRouting` 场景路由门禁校验。
+- **统一上下文输入与画布技能**：`src/agent/panel/ContextComposerBar.tsx`、`contextTrigger.ts` 与 `src/agent/skills/catalog.ts` 提供统一的 `+` 上下文菜单、真实 `@` 画布元素提及（支持中文紧邻触发、悬停画布高亮、完整键盘导航与节点删除自动清理）以及 `/` 结构化画布技能目录；工作台采用浅色 / 深色 / 跟随系统三态全站统一主题，默认展示可折叠右侧「AI 协作」单一主入口。
 
 ### 3.2 结构化画布上下文与元素检索
 
 `src/agent/context/build.ts` 从 `CanvasStore` 快照构建结构化上下文并按实际发送字符预算动态裁剪：
 
-- **上下文组成**：`summary`（各类元素数量与画布有效几何包围盒）、`selected`（当前选中元素完整详情）、`nearby`（以选区或画布中心为参考的邻近元素）、`elementIndex`（按空间坐标排序的元素目录）、`history`（按 `episode` 聚合的去重操作历史）与 `omitted`（显式告知被裁剪数量，防止模型误判元素不存在）；
-- **裁剪顺序**：按信息密度损失从小到大依次裁剪 `history` -> `elementIndex` 尾部 -> `nearby`，始终保留 `selected` 完整内容；
+- **上下文组成**：`summary`（各类元素数量与画布有效几何包围盒）、`selected`（当前选中元素完整详情）、`mentioned`（用户通过 `@` 显式提及的画布元素完整详情）、`nearby`（以选区或画布中心为参考的邻近元素）、`elementIndex`（按空间坐标排序的元素目录）、`history`（按 `episode` 聚合的去重操作历史）与 `omitted`（显式告知被裁剪数量，防止模型误判元素不存在）；
+- **裁剪顺序**：按信息密度损失从小到大依次裁剪 `history` -> `elementIndex` 尾部 -> `nearby`，始终保留 `selected` 与 `mentioned` 完整内容；
 - **元素检索**：支持 `search_elements` 关键词检索与可扩展语义检索通道，在大画布场景下按需定位目标元素。
 
 ### 3.3 多轮会话恢复与单画布写入租约
@@ -189,9 +190,10 @@ flowchart LR
 开发服务器（`vite.config.ts`）与独立 Node 服务端（`src/server/index.ts` -> `createAgenticServer`）提供完全一致的路由与能力：
 
 - **WebSocket 协同中继**：同端口处理 `/ws/collab` 升级握手；非协同升级路径直接放行，不干扰 Vite HMR。
-- **全量 API 代理路由**：
+- **全量 API 代理与配置路由**：
   - `GET /api/health`：健康状态与活跃协同房间数查询；
-  - `/api/openai/*`、`/api/anthropic/*`：上游大模型接口流式透传代理；
+  - `GET /api/settings/providers`、`PUT /api/settings/providers` 与 `POST /api/settings/providers/test`（`src/server/provider-config.ts`）：应用内供应商配置脱敏查询、本机回环保护的 `0600` 原子落盘热更新（防 CSRF / 跨预设密钥隔离 / 云元数据 SSRF 拦截）与上游连通性延迟探测；
+  - `/api/openai/*`、`/api/anthropic/*`：上游大模型接口流式透传代理（支持热切换配置无需重启）；
   - `POST /api/embeddings`：语义向量生成代理（512KB 请求体上限保护，未配置密钥返回 503 供前端降级）；
   - `POST /api/web-search`：联网搜索代理（64KB 请求体上限保护）；
   - `GET /api/image`：同源防盗链位图代理；
@@ -215,7 +217,7 @@ flowchart LR
 | 离线内置字体包 | `@fontsource/bebas-neue`、`@fontsource/cinzel`、`@fontsource/noto-sans-sc`、`@fontsource/noto-serif-sc`、`@fontsource/oswald`、`@fontsource/zcool-qingke-huangyou` | 场景海报与卡片排印使用的本地字体资源 |
 | 可选本地 OCR 引擎 | `tesseract.js` | `VITE_AGENT_IMAGE_MODE=local` 下按需异步动态加载提取附件文字与行列表，不阻塞首屏打包 |
 | 外部 HTTP 模型与服务接口 | OpenAI 兼容 API、Anthropic API、DeepSeek 搜索工具、Wikimedia Commons API、可选本地 ComfyUI 服务 | 大模型推理、联网检索、可选图像生成与远程视觉参考分析（全部经自研 `fetch` 代理适配层调用，未引入重型 Agent 框架或 LLM SDK） |
-| 工程与测试工具链 | `typescript`、`vite`、`vitest`、`@testing-library/react`、`jsdom`、`eslint`、`prettier` | 编译构建、类型检查、双环境自动化测试与代码规范门禁 |
+| 工程与测试工具链 | `typescript`、`vite`、`vitest`、`@testing-library/react`、`jsdom`、`@playwright/test`、`fast-check`、`tsx`、`eslint`、`prettier` | 编译构建、类型检查、单元/属性混沌/真机 E2E 测试、无头 AI 评测与代码规范门禁 |
 
 ### 6.2 自主设计与编写的核心模块
 
