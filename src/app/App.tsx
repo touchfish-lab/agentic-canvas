@@ -65,6 +65,11 @@ import {
   type CanvasPrompt,
 } from './canvasPromptQueue'
 import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
+import {
+  buildRuntimeFromServerSettings,
+  fetchProviderSettings,
+  type ProviderSettingsView,
+} from './providerSettings'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo, type EpisodeRevertPreview } from './useCanvasUndo'
 import {
@@ -391,7 +396,12 @@ function elementReadableLabel(element: CanvasElement): string {
   return text === '' ? element.type : text
 }
 
-export function App() {
+export interface AppProps {
+  /** 首屏自动同步服务端 `/api/settings/providers` 配置；单测环境默认关闭以避免干扰无服务端 fetch 桩 */
+  readonly autoSyncProviderSettings?: boolean
+}
+
+export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test' }: AppProps = {}) {
   const [{ store, storage, restoreWarning, runtime, sharedRoomParam }] = useState(createAppShell)
   const [modePreference, setModePreference] = useState(loadAgentMode)
   const [workbenchPrefs, setWorkbenchPrefs] =
@@ -442,19 +452,55 @@ export function App() {
     })
   }, [])
 
+  const imageMode: 'native' | 'local' =
+    import.meta.env.VITE_AGENT_IMAGE_MODE === 'local' ? 'local' : 'native'
+  const [serverProviderSettings, setServerProviderSettings] = useState<ProviderSettingsView | null>(
+    null,
+  )
+  const [providerSettingsLoading, setProviderSettingsLoading] = useState(autoSyncProviderSettings)
+  const [providerRevision, setProviderRevision] = useState(0)
+
+  useEffect(() => {
+    if (!autoSyncProviderSettings) return
+    let cancelled = false
+    void fetchProviderSettings()
+      .then((next) => {
+        if (!cancelled && next !== null) {
+          setServerProviderSettings(next)
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setProviderSettingsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [autoSyncProviderSettings])
+
+  const activeRuntime = useMemo(
+    () =>
+      serverProviderSettings !== null
+        ? buildRuntimeFromServerSettings(serverProviderSettings, runtime, imageMode !== 'local')
+        : runtime,
+    [serverProviderSettings, runtime, imageMode],
+  )
+
   const effectiveModel =
-    workbenchPrefs.customModel !== '' ? workbenchPrefs.customModel : runtime.model
-  const agentMode = resolveAgentMode(modePreference.mode, runtime.runtimeProvider !== undefined)
-  const runtimeLabel = agentMode === 'real' ? runtime.runtimeLabel : 'Mock'
+    workbenchPrefs.customModel !== '' ? workbenchPrefs.customModel : activeRuntime.model
+  const agentMode = resolveAgentMode(
+    modePreference.mode,
+    activeRuntime.runtimeProvider !== undefined,
+  )
+  const runtimeLabel = agentMode === 'real' ? activeRuntime.runtimeLabel : 'Mock'
   const runtimeModel = agentMode === 'real' ? effectiveModel : undefined
   const modeOptions = useMemo(
     () => [
       { value: 'mock', label: 'Mock(离线演示)' },
-      ...(runtime.runtimeProvider === undefined
+      ...(activeRuntime.runtimeProvider === undefined
         ? []
-        : [{ value: 'real', label: describeMode(runtime.runtimeLabel, effectiveModel) }]),
+        : [{ value: 'real', label: describeMode(activeRuntime.runtimeLabel, effectiveModel) }]),
     ],
-    [runtime, effectiveModel],
+    [activeRuntime, effectiveModel],
   )
 
   const handleModeChange = useCallback((next: string) => {
@@ -462,6 +508,22 @@ export function App() {
     setModePreference({ mode })
     saveAgentMode(mode)
   }, [])
+
+  const handleProviderSettingsSaved = useCallback(
+    (next: ProviderSettingsView) => {
+      setServerProviderSettings(next)
+      setProviderRevision((rev) => rev + 1)
+      if (workbenchPrefs.customModel !== '') {
+        updateWorkbenchPrefs({ customModel: '' })
+      }
+      if (next.configured) {
+        handleModeChange('real')
+      } else {
+        handleModeChange('mock')
+      }
+    },
+    [handleModeChange, updateWorkbenchPrefs, workbenchPrefs.customModel],
+  )
 
   const [sessionsLoad] = useState(loadCanvasSessions)
   const [sessionState, setSessionState] = useState<CanvasSessionState>(() => {
@@ -499,10 +561,21 @@ export function App() {
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
-  const imageMode: 'native' | 'local' =
-    import.meta.env.VITE_AGENT_IMAGE_MODE === 'local' ? 'local' : 'native'
   // 归因着色与图例筛选状态 (A3 / P1)
   const [attributionEnabled, setAttributionEnabled] = useState(loadAttributionEnabled)
+
+  useEffect(() => {
+    if (!settingsOpen) return
+    let cancelled = false
+    void fetchProviderSettings().then((next) => {
+      if (!cancelled && next !== null) {
+        setServerProviderSettings(next)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [settingsOpen])
 
   const [selfPeer] = useState(loadOrCreateSessionPeer)
   const effectiveRoomId = sharedRoomParam ?? activeSession?.id ?? 'default-room'
@@ -535,7 +608,7 @@ export function App() {
       createPanelDepsFor(
         store,
         agentMode,
-        runtime,
+        activeRuntime,
         effectiveModel,
         workbenchPrefs.thinkingEffort,
         collabIdentity,
@@ -544,7 +617,7 @@ export function App() {
     [
       store,
       agentMode,
-      runtime,
+      activeRuntime,
       effectiveModel,
       workbenchPrefs.thinkingEffort,
       collabIdentity,
@@ -784,7 +857,7 @@ export function App() {
         </>
       ) : (
         <ActiveHarnessProvider
-          key={`${activeSession?.id ?? 'default'}-${conversationKey}-${agentMode}`}
+          key={`${activeSession?.id ?? 'default'}-${conversationKey}-${agentMode}-${providerRevision}`}
           deps={basePanelDeps}
           canvasId={activeSession?.id}
           previewMode={workbenchPrefs.dryRunPreview}
@@ -846,6 +919,9 @@ export function App() {
         modeLabel={describeMode(runtimeLabel, runtimeModel)}
         runtimeLabel={runtimeLabel}
         runtimeModel={runtimeModel}
+        providerSettings={serverProviderSettings}
+        providerSettingsLoading={providerSettingsLoading}
+        onProviderSettingsSaved={handleProviderSettingsSaved}
         ambientEnabled={ambientEnabled}
         onAmbientToggle={(enabled) => {
           setAmbientEnabled(enabled)

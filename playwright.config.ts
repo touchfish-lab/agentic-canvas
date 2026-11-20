@@ -37,6 +37,7 @@ export default defineConfig({
       HOST: '127.0.0.1',
       PORT: String(PORT),
       STATIC_DIR: 'dist',
+      AGENTIC_PROVIDER_CONFIG_PATH: '.data/e2e-provider-config.json',
     },
   },
 })
