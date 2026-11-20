@@ -1,0 +1,47 @@
+# review-hardening-and-qa-eval Specification
+
+## Purpose
+沉淀对抗性自审加固后的质量保障能力基线：以 36 项 100% 追踪的功能矩阵 E2E、36 题无头 AI 评测（含 108 题扰动压测）与 8 项定向变异探针构成三层质量底座，约束统一上下文输入键盘导航、安全画布导入、批量删除保护等关键交互与守卫行为，防止回归。
+
+## Requirements
+
+### Requirement: 统一上下文输入键盘导航、关闭控制与安全画布导入
+系统 SHALL 保证 `@` 提及与 `/` 画布技能浮层支持完整的键盘选择与关闭控制，且画布 JSON 导入具备严格结构校验与无阻塞状态反馈。
+
+#### Scenario: 中文紧邻触发与浮层键盘选择及关闭
+- **WHEN** 用户在工作台输入框中输入 `"请优化@网关"` 且未输入前置空格
+- **THEN** 系统自动识别 `@` 触发词并展示匹配的画布节点列表
+- **AND** 用户可通过 `ArrowDown` / `ArrowUp` 切换候选项、按 `Enter` 或 `Tab` 选中挂载胶囊而不误提交原文，按 `Escape` 或点击外部区域可立即关闭浮层。
+
+#### Scenario: 提及元素删除自动清理与安全画布导入
+- **WHEN** 已挂载 `@` 提及胶囊的元素在画布上被删除，或用户导入不含 `schemaVersion` 的合法画布 JSON / 含结构不变量错误的复现包
+- **THEN** 失效提及胶囊自动从输入条清理；合法画布 JSON 自动补全标准版本字段以保证刷新持久化；非法 JSON 或结构错误通过非阻塞 toast 精准提示而不污染当前会话。
+
+### Requirement: 供应商配置接口防 CSRF、防跨源密钥泄漏与防 SSRF 护栏
+服务端 `/api/settings/providers` 及 `/api/settings/providers/test` SHALL 强制防跨站写保护、禁止跨供应商静默复用密钥并阻断云元数据 SSRF。
+
+#### Scenario: 跨源简单请求与跨预设切换密钥隔离
+- **WHEN** 浏览器发出非 `application/json` 或携带 `x-forwarded-for` / 跨源 `Origin` 的写/测试请求，或用户在已保存 DeepSeek Key 后切换至 OpenAI/自定义源且留空 Key 提交保存或测试
+- **THEN** 服务端拒绝跨源/代理转发请求返回 `403` 或 `415`，且跨预设或修改 `Base URL` origin 时绝不复用旧供应商 API Key。
+
+#### Scenario: 云元数据 SSRF 拦截与配置热生效零页面卸载
+- **WHEN** 用户提交指向云元数据地址（如 `http://169.254.169.254/...`）或携带 URL 凭据的 `Base URL`，或保存有效配置触发热生效
+- **THEN** 服务端拒绝该地址并返回可读校验错误；有效配置保存后在空闲时平滑刷新 Harness，不卸载工作台组件树。
+
+### Requirement: Harness 协议兼容、级联删除无绕过保护与并发熔断配对
+`AgentHarness` 与 `AnthropicAdapter` SHALL 在实时 Steering、级联批量删除与并行工具熔断场景下保持协议合法性与状态一致性。
+
+#### Scenario: Anthropic 协议下工具返回后注入实时 Steering
+- **WHEN** 使用 Anthropic 协议在工具结果返回后注入一条或多条实时 Steering 指令
+- **THEN** 序列化后的 `messages` 严格保持 `user` / `assistant` 角色交替，将相邻 `tool_result` 与 Steering 文本块合并至同一条 `user` 消息，不触发上游 HTTP 400。
+
+#### Scenario: 级联删除达到阈值触发自动确认保护与并行熔断配对
+- **WHEN** Agent 发起 `delete_elements` 删除 1 个场景（含多个子元素）或 1 个连接 3 条以上连线的枢纽节点，或同 step 并行多个工具调用中途触发 `loop_detected`
+- **THEN** 前端先执行含场景子元素与连线级联统计的 `dryRunTool`，当实际删除元素数 `>= 3` 时强制弹出「批量删除保护」确认卡片；并行熔断时为剩余未执行工具补齐 `resume` 配对后再结束本轮。
+
+### Requirement: E2E 功能追踪矩阵（36 项）、无头评测（36 题）与变异探针（8 个）闭环
+项目测试与评测基建 SHALL 全量覆盖 PR-A / PR-B / PR-C 新增能力并验证核心安全守卫可被测试断言击杀。
+
+#### Scenario: 全量矩阵核验、无头评测与变异探针通过
+- **WHEN** 运行 `npm run test:matrix`、`npm run test:e2e`、`npm run eval:mock`、`npm run eval:perturb` 与 `npx tsx scripts/audit-test-gaps.ts --mutate`
+- **THEN** 功能矩阵覆盖达到 36/36（100%）、Chromium E2E 全部通过、36 题 Golden 与扰动评测全绿且零误伤率 100%、8 个变异探针 100% 击杀。
