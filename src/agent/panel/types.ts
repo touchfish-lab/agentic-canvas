@@ -20,6 +20,7 @@ import type {
   ToolExecutionResult,
 } from '../../shared/tool-protocol'
 import type { ToolGuardResult } from '../quality/scene-routing'
+import type { HarnessPlugin } from '../harness/types'
 
 /** 对话面板的装配依赖(组装层注入,面板自身零实现知识)。 */
 export interface AgentPanelDeps {
@@ -41,13 +42,21 @@ export interface AgentPanelDeps {
   readonly onHighlight: (ids: readonly string[]) => void
   /** 当前画布上下文(每次 turn 取一次);找不到时返回 undefined。 */
   readonly context?: () => ContextSnapshot | undefined
+  /** 可选附加 Harness 插件（含 beforeToolCall / afterToolCall 中间件）。 */
+  readonly plugins?: readonly HarnessPlugin[]
+  /** 可选单轮最大步数上限覆盖。 */
+  readonly maxSteps?: number
+  /** 可选连续相同工具报错熔断阈值覆盖。 */
+  readonly maxConsecutiveToolErrors?: number
 }
 
-/** 待用户确认的 Dry-Run 工具预览状态 */
+/** 待用户确认的 Dry-Run / 批量删除保护工具预览状态 */
 export interface PendingToolApproval {
   readonly call: ToolCall
   readonly episode: string
   readonly plan: PlannedChanges
+  readonly reason?: 'preview' | 'destructive-delete'
+  readonly reasonLabel?: string
 }
 
 /** 消息流条目(视图模型):用户指令 / Agent 思考过程 / Agent 流式文本 / Runtime 错误。 */

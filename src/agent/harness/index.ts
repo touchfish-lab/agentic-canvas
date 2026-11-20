@@ -1,2 +1,21 @@
 export { AgentHarness } from './harness'
-export type { AgentHarnessDeps, HarnessEvent, HarnessState } from './types'
+export {
+  DEFAULT_MAX_CONSECUTIVE_TOOL_ERRORS,
+  DEFAULT_MAX_STEPS,
+  DESTRUCTIVE_DELETE_THRESHOLD,
+  countDeleteTargets,
+  runAfterToolCallWaterfall,
+  runBeforeToolCallWaterfall,
+  shouldRequireDestructiveDeleteConfirm,
+  toolErrorSignature,
+} from './middleware'
+export type {
+  AfterToolCallContext,
+  AgentHarnessDeps,
+  BeforeToolCallContext,
+  BeforeToolCallDecision,
+  HarnessEvent,
+  HarnessPlugin,
+  HarnessState,
+  HarnessStopReason,
+} from './types'

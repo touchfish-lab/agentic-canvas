@@ -183,6 +183,17 @@ export class SessionRecorder implements HarnessPlugin {
         this.session.append({ kind: 'turn', turnId: event.turnId, status: 'aborted' })
         this.session.flush()
         break
+      case 'steer-applied':
+        this.session.append({
+          kind: 'user',
+          turnId: event.turnId,
+          text: `[实时纠偏] ${event.text}`,
+        })
+        this.session.flush()
+        break
+      case 'steer-queued':
+      case 'guard-triggered':
+        break
     }
   }
 }
