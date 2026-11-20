@@ -6,7 +6,12 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AgentHarness, countDeleteTargets, shouldRequireDestructiveDeleteConfirm } from '../harness'
+import {
+  AgentHarness,
+  extractDeleteTargetIds,
+  shouldRequireDestructiveDeleteConfirm,
+} from '../harness'
+import { LIVE_STEER_PREFIX } from '../runtime/providers/runtime'
 import { AgentSession } from '../session/session'
 import { CanvasAgentLock, getTabOwner } from '../session/canvasLock'
 import { describeAgentImages } from '../../canvas/visual/attachments'
@@ -149,6 +154,8 @@ export function useAgentHarness(
   const [lastStopReason, setLastStopReason] = useState<HarnessStopReason | null>(null)
 
   const busyRef = useRef(false)
+  const stopRequestedRef = useRef(false)
+  const depsDirtyRef = useRef(false)
   const streamIdRef = useRef<string | null>(null)
   const thinkingIdRef = useRef<string | null>(null)
   const harnessRef = useRef<AgentHarness | null>(null)
@@ -184,20 +191,30 @@ export function useAgentHarness(
         previewModeRef.current &&
         currentDeps.dryRunTool !== undefined &&
         !READ_ONLY_TOOLS.has(call.toolName)
-      const isDestructiveDelete = shouldRequireDestructiveDeleteConfirm(call)
+      // delete_elements 始终优先经 dryRunTool 计算级联删除总数（含场景子元素与关联连线），杜绝单场景/单枢纽绕过保护
+      const isDeleteCall = call.toolName === 'delete_elements'
+      const rawDeleteTriggered = shouldRequireDestructiveDeleteConfirm(call)
 
-      if (needsGlobalPreview || isDestructiveDelete) {
+      if (needsGlobalPreview || isDeleteCall) {
         let plan: PlannedChanges | null = null
         if (currentDeps.dryRunTool !== undefined) {
           const dry = await currentDeps.dryRunTool(call, episode)
+          // await 期间用户可能已点击停止：绝不继续弹出孤立确认卡片导致 busy 永久挂死
+          if (stopRequestedRef.current) {
+            return {
+              ok: false,
+              toolName: call.toolName,
+              callId: call.callId,
+              code: 'execution_failed',
+              message: '已取消本轮生成,工具未执行',
+            }
+          }
           if (dry.kind === 'error') {
             return dry.error
           }
           plan = dry.plan
-        } else if (isDestructiveDelete) {
-          const ids = Array.isArray(call.input.elementIds)
-            ? call.input.elementIds.filter((id): id is string => typeof id === 'string')
-            : []
+        } else if (rawDeleteTriggered) {
+          const ids = extractDeleteTargetIds(call)
           plan = {
             toolName: call.toolName,
             callId: call.callId,
@@ -205,12 +222,7 @@ export function useAgentHarness(
             updates: [],
             deletes: ids.map((id) => ({
               id,
-              type: 'shape' as const,
-              shapeKind: 'rectangle' as const,
-              position: { x: 0, y: 0 },
-              size: { width: 0, height: 0 },
-              text: id,
-              style: {},
+              type: 'unknown',
             })),
           }
         }
@@ -226,7 +238,7 @@ export function useAgentHarness(
             (!needsGlobalPreview && destructiveConfirmed)
 
           if (shouldPause) {
-            const deleteCount = Math.max(plan.deletes.length, countDeleteTargets(call))
+            const deleteCount = plan.deletes.length
             const approvalReason: PendingToolApproval['reason'] =
               !needsGlobalPreview && destructiveConfirmed ? 'destructive-delete' : 'preview'
             const reasonLabel =
@@ -265,7 +277,12 @@ export function useAgentHarness(
       return currentDeps.executeTool(call, episode)
     }
 
-    const lastUser = [...session.events()].reverse().find((event) => event.kind === 'user')
+    const lastUser = [...session.events()]
+      .reverse()
+      .find(
+        (event): event is Extract<typeof event, { readonly kind: 'user' }> =>
+          event.kind === 'user' && event.isSteer !== true,
+      )
     const currentDeps = depsRef.current
     return new AgentHarness({
       runtime: currentDeps.runtime,
@@ -294,7 +311,10 @@ export function useAgentHarness(
   useEffect(() => {
     depsRef.current = deps
     if (!busyRef.current) {
+      depsDirtyRef.current = false
       harnessRef.current = buildHarnessInstance()
+    } else {
+      depsDirtyRef.current = true
     }
   }, [deps, buildHarnessInstance])
 
@@ -468,6 +488,8 @@ export function useAgentHarness(
               record.callId === event.call.callId
                 ? {
                     ...record,
+                    toolName: event.call.toolName,
+                    inputSummary: summarizeInput(event.call.input),
                     status: event.result.ok ? 'success' : 'failure',
                     result: event.result,
                     ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
@@ -515,16 +537,27 @@ export function useAgentHarness(
         case 'steer-queued':
           break
         case 'steer-applied':
-          setPendingSteers((prev) => prev.slice(1))
+          setPendingSteers((prev) => {
+            const idx = prev.indexOf(event.text)
+            if (idx < 0) return prev
+            return [...prev.slice(0, idx), ...prev.slice(idx + 1)]
+          })
+          setNotice((prev) => (prev === '已加入实时纠偏队列，将在下一步推理前生效' ? null : prev))
           setEntries((prev) => [
             ...prev,
             {
               kind: 'user',
               id: nextViewId('steer'),
               turnId: event.turnId,
-              text: `[实时纠偏] ${event.text}`,
+              text: `${LIVE_STEER_PREFIX} ${event.text}`,
             },
           ])
+          break
+        case 'steer-dropped':
+          setPendingSteers([])
+          if (event.texts.length > 0 && event.reason !== 'aborted') {
+            setNotice('本轮已结束，尚未生效的实时纠偏指令已跳过，请直接发起新一轮对话')
+          }
           break
         case 'request': {
           modelByTurnRef.current.set(event.turnId, event.model)
@@ -563,6 +596,7 @@ export function useAgentHarness(
 
   const consume = useCallback(
     async (stream: AsyncIterable<HarnessEvent>): Promise<void> => {
+      stopRequestedRef.current = false
       busyRef.current = true
       setBusy(true)
       try {
@@ -585,12 +619,17 @@ export function useAgentHarness(
         approvalResolverRef.current = null
         setPendingApproval(null)
         setPendingSteers([])
+        stopRequestedRef.current = false
         busyRef.current = false
         setBusy(false)
+        if (depsDirtyRef.current) {
+          depsDirtyRef.current = false
+          harnessRef.current = buildHarnessInstance()
+        }
         setCanRetry(harnessRef.current?.canRetry() ?? false)
       }
     },
-    [applyEvent, finalizeStream, finalizeThinking],
+    [applyEvent, buildHarnessInstance, finalizeStream, finalizeThinking],
   )
 
   const send = useCallback(
@@ -659,11 +698,14 @@ export function useAgentHarness(
     if (accepted) {
       setPendingSteers((prev) => [...prev, trimmed])
       setNotice('已加入实时纠偏队列，将在下一步推理前生效')
+    } else {
+      setNotice('当前运行模式暂不支持运行中实时纠偏，可等待本轮结束或点击停止')
     }
     return accepted
   }, [])
 
   const stop = useCallback(() => {
+    stopRequestedRef.current = true
     approvalResolverRef.current?.({ approved: false, reason: '用户已停止本轮执行' })
     approvalResolverRef.current = null
     setPendingApproval(null)

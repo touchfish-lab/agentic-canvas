@@ -42,6 +42,8 @@ export interface AgenticServerOptions {
   readonly staticDir?: string
   /** 可选自定义供应商配置文件路径（测试隔离用） */
   readonly providerConfigPath?: string
+  /** 为 true 时忽略磁盘已有 `.data/provider-config.json`（测试/评测隔离用） */
+  readonly ignoreStoredProviderConfig?: boolean
   /** 可选上游连通性测试 fetch 实现（测试注入用） */
   readonly providerFetchImpl?: typeof fetch
 }
@@ -212,6 +214,7 @@ export function createAgenticServer(
     ...(options?.providerConfigPath !== undefined
       ? { configPath: options.providerConfigPath }
       : {}),
+    ...(options?.ignoreStoredProviderConfig === true ? { ignoreStoredProviderConfig: true } : {}),
     ...(options?.providerFetchImpl !== undefined ? { fetchImpl: options.providerFetchImpl } : {}),
   })
 
@@ -301,7 +304,7 @@ export function createAgenticServer(
         const settingsRes = await handleProviderSettings(
           toWebRequest(request, url, body),
           providerConfig,
-          { remoteAddress: request.socket?.remoteAddress },
+          { remoteAddress: request.socket?.remoteAddress, headers: request.headers },
         )
         await writeWebResponse(settingsRes, response)
         return
@@ -315,6 +318,7 @@ export function createAgenticServer(
         }
         const testRes = await handleProviderTest(toWebRequest(request, url, body), providerConfig, {
           remoteAddress: request.socket?.remoteAddress,
+          headers: request.headers,
         })
         await writeWebResponse(testRes, response)
         return

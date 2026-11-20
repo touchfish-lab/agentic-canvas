@@ -266,9 +266,7 @@ export function buildRuntimeFromServerSettings(
   imageSupport: boolean,
 ): RuntimeDescriptor {
   if (!settings.configured) {
-    return settings.source === 'none' && envFallback.runtimeProvider === undefined
-      ? { runtimeLabel: 'Mock' }
-      : envFallback
+    return { runtimeLabel: 'Mock' }
   }
 
   const baseURL = settings.protocol === 'anthropic' ? '/api/anthropic' : '/api/openai'

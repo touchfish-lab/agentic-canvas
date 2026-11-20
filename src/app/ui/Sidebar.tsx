@@ -32,6 +32,8 @@ export interface SidebarProps {
   readonly onOpenCommandPalette?: () => void
   readonly activeView: 'feed' | 'canvas' | null
   readonly rightTab?: 'inspector' | 'agent' | 'audit'
+  /** 右侧协作面板是否已折叠，用于准确同步主导航高亮态 */
+  readonly rightCollapsed?: boolean
   /** 首页只保留入口, 画布列表进入工作区后高亮扩展 */
   readonly workspaceStarted: boolean
   readonly canvases: readonly {
@@ -59,6 +61,7 @@ export function Sidebar({
   onOpenCommandPalette,
   activeView,
   rightTab = 'agent',
+  rightCollapsed = false,
   workspaceStarted,
   canvases,
   onSwitchCanvas,
@@ -121,8 +124,10 @@ export function Sidebar({
       <nav className="sidebar-nav" aria-label="主导航">
         <button
           type="button"
-          className={`nav-item${activeView === 'canvas' && rightTab !== 'agent' ? ' active' : ''}`}
-          aria-current={activeView === 'canvas' ? 'page' : undefined}
+          className={`nav-item${activeView === 'canvas' && (rightCollapsed || rightTab !== 'agent') ? ' active' : ''}`}
+          aria-current={
+            activeView === 'canvas' && (rightCollapsed || rightTab !== 'agent') ? 'page' : undefined
+          }
           title="画布工作区"
           onClick={onShowCanvas}
         >
@@ -131,8 +136,13 @@ export function Sidebar({
         </button>
         <button
           type="button"
-          className={`nav-item${activeView === 'feed' || (activeView === 'canvas' && rightTab === 'agent') ? ' active' : ''}`}
-          aria-current={activeView === 'feed' ? 'page' : undefined}
+          className={`nav-item${activeView === 'feed' || (activeView === 'canvas' && !rightCollapsed && rightTab === 'agent') ? ' active' : ''}`}
+          aria-current={
+            activeView === 'feed' ||
+            (activeView === 'canvas' && !rightCollapsed && rightTab === 'agent')
+              ? 'page'
+              : undefined
+          }
           title="AI 协作"
           onClick={onFocusAgent}
         >

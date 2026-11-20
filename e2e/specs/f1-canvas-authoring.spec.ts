@@ -142,7 +142,8 @@ test.describe('F1 画布手工建图与真实几何交互', () => {
 
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(4)
 
-    // 2. 空白拖拽框选全部三个节点并使用检查器多选顶部对齐与横向等距分布 (@F1.4)
+    // 2. 先清除单选浮条再空白拖拽框选全部三个节点，使用检查器多选顶部对齐与横向等距分布 (@F1.4)
+    await page.keyboard.press('Escape')
     const svgBox = await page.locator('.canvas-frame svg').first().boundingBox()
     expect(svgBox).not.toBeNull()
     await page.mouse.move(svgBox!.x + 30, svgBox!.y + 30)

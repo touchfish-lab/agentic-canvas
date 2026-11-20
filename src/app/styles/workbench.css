@@ -2890,3 +2890,199 @@
 .app-shell[data-theme='dark'] .dryrun-approval-card.is-destructive .dryrun-approval-head strong {
   color: #f87171;
 }
+
+/* ==========================================================================
+   PR-D 自审加固：深浅主题对比度、防浮层裁切、键盘激活态与窄屏自适应
+   ========================================================================== */
+
+/* 1. 深色工作台文字与图标继承对比度 + 真正的低眩光柔灰画纸 */
+.app-shell.is-workspace.is-dark-workspace {
+  --canvas: #f3f4f6;
+}
+
+.app-shell.is-workspace.is-dark-workspace [data-role='canvas-background'] {
+  fill: #f3f4f6;
+}
+
+.app-shell.is-workspace.is-dark-workspace .right-workbench,
+.app-shell.is-workspace.is-dark-workspace .inspector,
+.app-shell.is-workspace.is-dark-workspace .agent-sidebar-panel,
+.app-shell.is-workspace.is-dark-workspace .agent-composer {
+  color: #e2e8f0;
+}
+
+.app-shell[data-theme='dark'] .ctx-plus-btn {
+  color: #cbd5e1;
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.app-shell[data-theme='dark'] .right-collapse-inline-btn {
+  color: #cbd5e1;
+  opacity: 0.78;
+}
+
+.app-shell[data-theme='dark'] .sidebar-agent-empty strong,
+.app-shell[data-theme='dark'] .dryrun-approval-head,
+.app-shell[data-theme='dark'] .dryrun-approval-head strong {
+  color: #f1f5f9;
+}
+
+/* 2. 深色落地页残留亮块与 ModeSelect 弹窗适配 */
+.app-shell.is-landing[data-theme='dark'] .sidebar {
+  box-shadow: none;
+}
+
+.app-shell.is-landing[data-theme='dark'] .sidebar-footer {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+.app-shell.is-landing[data-theme='dark'] .brand-mark {
+  background: linear-gradient(135deg, #6366f1, #3b82f6);
+  color: #ffffff;
+}
+
+.app-shell.is-landing[data-theme='dark'] .nav-new {
+  background: rgba(124, 158, 255, 0.18);
+  color: #93c5fd;
+}
+
+.app-shell.is-landing[data-theme='dark'] .clear-all-btn {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.24);
+  color: #fca5a5;
+}
+
+.app-shell.is-landing[data-theme='dark'] .clear-all-btn:hover {
+  background: rgba(239, 68, 68, 0.2);
+}
+
+.app-shell.is-landing[data-theme='dark'] .mode-trigger {
+  color: #cbd5e1;
+}
+
+.app-shell.is-landing[data-theme='dark'] .mode-menu {
+  background: #1e222b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f1f5f9;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+}
+
+.app-shell.is-landing[data-theme='dark'] .mode-item {
+  color: #e2e8f0;
+}
+
+.app-shell.is-landing[data-theme='dark'] .mode-item:hover,
+.app-shell.is-landing[data-theme='dark'] .mode-item.active {
+  background: rgba(124, 158, 255, 0.16);
+  color: #ffffff;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-kicker {
+  padding: 5px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-prompt {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-attach,
+.app-shell.is-landing[data-theme='dark'] .landing-chip,
+.app-shell.is-landing[data-theme='dark'] .landing-blank {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-blank {
+  padding: 5px 12px;
+  border-radius: 999px;
+}
+
+/* 3. 浅色菜单危险项颜色与悬停反馈，以及深色上下文浮层 WCAG AA 对比度 */
+.app-shell.is-workspace[data-theme='light'] .popover-action-item.is-danger strong,
+.app-shell[data-theme='light'] .popover-action-item.is-danger strong {
+  color: #dc2626;
+}
+
+.app-shell[data-theme='light'] .popover-action-item:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.app-shell[data-theme='dark'] .ctx-popover-header,
+.app-shell[data-theme='dark'] .ctx-menu-meta,
+.app-shell[data-theme='dark'] .ctx-picker-head,
+.app-shell[data-theme='dark'] .ctx-option-main span,
+.app-shell[data-theme='dark'] .ctx-picker-empty,
+.app-shell[data-theme='dark'] .ctx-picker-overflow {
+  color: #94a3b8;
+}
+
+/* 4. 防浮层裁切与窄屏/移动端布局自适应 */
+.ctx-popover.ctx-picker {
+  width: min(268px, calc(100vw - 40px));
+}
+
+.agent-sidebar-panel .composer-controls-bar {
+  position: relative;
+}
+
+.agent-sidebar-panel .model-override-wrap {
+  position: static;
+}
+
+.agent-sidebar-panel .model-override-popover {
+  left: 0;
+  right: 0;
+  width: auto;
+  bottom: calc(100% + 6px);
+}
+
+.floating-toolbar {
+  max-width: 100%;
+}
+
+@media (max-width: 1200px) {
+  .floating-toolbar .ftool-label {
+    display: none;
+  }
+
+  .floating-toolbar .ftool-btn.with-label {
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 900px) {
+  .right-workbench {
+    max-width: min(356px, 85vw);
+  }
+}
+
+@media (max-width: 560px) {
+  .app-shell.is-workspace.has-collapsed-sidebar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .landing-tool-hint {
+    display: none;
+  }
+}
+
+/* 5. 全局非阻塞 Toast（导入成功/失败通用） */
+.app-global-toast {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 220;
+}
+
+.app-global-toast.is-error {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.app-shell[data-theme='dark'] .app-global-toast.is-error {
+  background: rgba(127, 29, 29, 0.94);
+  color: #fecaca;
+}

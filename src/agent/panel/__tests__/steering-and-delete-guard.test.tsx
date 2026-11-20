@@ -197,4 +197,65 @@ describe('PR-C AgentPanel 实时 Steering 与批量删除自动保护', () => {
       expect(executeTool).toHaveBeenCalledTimes(2)
     })
   })
+
+  it('级联删除保护：即使只传入 1 个场景 ID，若 dryRun 级联删除 >= 3 项仍强制弹出批量删除保护', async () => {
+    const deleteSceneCall: ToolCall = {
+      callId: 'call-del-scene',
+      toolName: 'delete_elements',
+      input: { elementIds: ['scene-1'] },
+    }
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        if (request.messages.at(-1)?.role === 'tool') {
+          yield { kind: 'text-delta' as const, text: '已取消场景删除' }
+        } else {
+          yield { kind: 'tool-call' as const, call: deleteSceneCall }
+        }
+        yield { kind: 'done' as const }
+      },
+    }
+    const executeTool = vi.fn(async (call: ToolCall) => makeOk(call))
+    const dryRunTool = vi.fn(async (call: ToolCall) => ({
+      kind: 'plan' as const,
+      plan: {
+        toolName: call.toolName,
+        callId: call.callId,
+        creates: [],
+        updates: [],
+        deletes: [
+          { id: 'scene-1', type: 'scene' },
+          { id: 'child-1', type: 'shape' },
+          { id: 'child-2', type: 'shape' },
+          { id: 'child-3', type: 'text' },
+        ],
+      },
+    }))
+
+    render(
+      <AgentPanel
+        canvasId="cascade-delete-guard-test"
+        previewMode={false}
+        deps={{
+          runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+          executeTool,
+          dryRunTool,
+          onHighlight: () => undefined,
+        }}
+      />,
+    )
+
+    const input = screen.getByRole('textbox', { name: '指令输入' })
+    fireEvent.change(input, { target: { value: '删除这个场景' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    const card = await screen.findByTestId('dryrun-approval-card')
+    expect(card.getAttribute('data-approval-reason')).toBe('destructive-delete')
+    expect(card.textContent).toContain('批量删除保护：即将删除 4 个画布元素')
+    expect(dryRunTool).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByTestId('dryrun-reject-btn'))
+    expect(await screen.findByText('已取消场景删除')).toBeTruthy()
+    expect(executeTool).not.toHaveBeenCalled()
+  })
 })

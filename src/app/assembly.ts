@@ -69,7 +69,12 @@ export function createAppAssembly(
   const runtimeProvider =
     options.runtimeProvider ??
     createMockRuntimeProvider({
-      planTurn: createSmartMockPlanner({ getSnapshot: () => store.getSnapshot() }),
+      planTurn: createSmartMockPlanner({
+        getSnapshot: () => store.getSnapshot(),
+        ...(options.getMentionedIds !== undefined
+          ? { getMentionedIds: options.getMentionedIds }
+          : {}),
+      }),
     })
   const runtime = runtimeProvider.createRuntime({
     config: options.runtimeConfig ?? {},

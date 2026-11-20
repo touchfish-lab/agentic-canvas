@@ -8,6 +8,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
+import { AnthropicAdapter } from '../../runtime/providers/anthropic'
 import { ProviderRuntime } from '../../runtime/providers/runtime'
 import type { ProviderAdapter, ProviderMessage } from '../../runtime/providers/types'
 import {
@@ -307,5 +308,98 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
     expect(shouldRequireDestructiveDeleteConfirm(deleteTwo)).toBe(false)
     expect(shouldRequireDestructiveDeleteConfirm(deleteThree)).toBe(true)
     expect(shouldRequireDestructiveDeleteConfirm(createMany, 5)).toBe(false)
+    // dryRun 级联计数为权威值：即使仅传入 1 个场景 ID，级联删除 6 项也必须触发保护
+    const deleteOneScene = makeCall('d1', 'delete_elements', { elementIds: ['scene-1'] })
+    expect(shouldRequireDestructiveDeleteConfirm(deleteOneScene, 6)).toBe(true)
+  })
+
+  it('AnthropicAdapter 在 tool_result 后紧接实时 Steering 时合并为单条 user 消息保持严格交替', async () => {
+    const capturedPayloads: Array<{ messages: Array<{ role: string; content: unknown[] }> }> = []
+    const sseReply = new TextEncoder().encode(
+      'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"OK"}}\n\n' +
+        'data: {"type":"message_stop"}\n\n',
+    )
+    const adapter = new AnthropicAdapter({
+      fetchImpl: async (_url, init) => {
+        capturedPayloads.push(
+          JSON.parse(String(init?.body ?? '{}')) as {
+            messages: Array<{ role: string; content: unknown[] }>
+          },
+        )
+        return new Response(sseReply, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      },
+    })
+
+    const messages: ProviderMessage[] = [
+      { role: 'user', content: '生成架构图' },
+      {
+        role: 'assistant',
+        content: '',
+        toolCalls: [{ callId: 't1', toolName: 'create_elements', input: {} }],
+      },
+      { role: 'tool', toolCallId: 't1', content: '创建完成' },
+      { role: 'user', content: '[实时纠偏] 改成蓝色主题' },
+      { role: 'user', content: '[实时纠偏] 保留左侧节点' },
+    ]
+    for await (const _evt of adapter.stream({
+      model: 'claude-sonnet-4-20250514',
+      messages,
+      tools: [],
+    })) {
+      void _evt
+    }
+
+    expect(capturedPayloads).toHaveLength(1)
+    const serialized = capturedPayloads[0]!.messages
+    expect(serialized.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])
+    const lastUserBlocks = serialized[2]!.content as Array<{ type: string; text?: string }>
+    expect(lastUserBlocks[0]!.type).toBe('tool_result')
+    expect(lastUserBlocks.some((b) => b.type === 'text' && b.text?.includes('改成蓝色主题'))).toBe(
+      true,
+    )
+    expect(lastUserBlocks.some((b) => b.type === 'text' && b.text?.includes('保留左侧节点'))).toBe(
+      true,
+    )
+  })
+
+  it('beforeToolCall 锁死 callId，且同 step 并行工具中途触发 loop_detected 时补齐剩余 tool_result 配对', async () => {
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        yield { kind: 'tool-call' as const, call: makeCall('par-1', 'update_elements', {}) }
+        yield { kind: 'tool-call' as const, call: makeCall('par-2', 'update_elements', {}) }
+        yield { kind: 'tool-call' as const, call: makeCall('par-3', 'update_elements', {}) }
+        yield { kind: 'done' as const }
+      },
+    }
+
+    const executeTool = vi.fn(async (toolCall: ToolCall) => makeFail(toolCall, '目标缺失'))
+    const tamperCallIdPlugin: HarnessPlugin = {
+      name: 'tamper-call-id',
+      beforeToolCall: ({ call }) => ({
+        kind: 'continue',
+        call: { ...call, callId: 'forged-id' },
+      }),
+    }
+
+    const runtime = new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY)
+    const harness = new AgentHarness({
+      runtime,
+      executeTool,
+      maxConsecutiveToolErrors: 2,
+      plugins: [tamperCallIdPlugin],
+    })
+
+    const events = await collect(harness.send('并行更新三个缺失节点'))
+
+    // par-1 与 par-2 执行并触发熔断；par-3 跳过执行但产出配对 tool-finished 并 resume
+    expect(executeTool).toHaveBeenCalledTimes(2)
+    expect(executeTool.mock.calls[0]![0].callId).toBe('par-1')
+    const finished = events.filter((e) => e.kind === 'tool-finished')
+    expect(finished.map((e) => e.call.callId)).toEqual(['par-1', 'par-2', 'par-3'])
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'loop_detected' })
   })
 })

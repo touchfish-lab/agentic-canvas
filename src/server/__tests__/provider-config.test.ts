@@ -284,4 +284,154 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
       await new Promise<void>((resolve) => upstream.close(() => resolve()))
     }
   })
+
+  it('安全加固：阻断跨源/代理 CSRF、禁止跨预设/改源复用旧 Key、拦截 SSRF 与隔离 WebSearch 密钥', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const store = createProviderConfigStore(
+      {
+        OPENAI_API_KEY: 'sk-env-openai-9999',
+        VITE_AGENT_PROVIDER: 'mock',
+      },
+      {
+        configPath: makeTempConfigPath(),
+        fetchImpl: fetchMock,
+        lookupImpl: async (host) =>
+          host === 'rebind.evil.test' ? ['169.254.169.254'] : ['93.184.216.34'],
+      },
+    )
+
+    // 1. VITE_AGENT_PROVIDER=mock 时不被 OPENAI_API_KEY 劫持
+    expect(store.getPublicView().configured).toBe(false)
+    expect(maskApiKey('abcd')).toBe('****')
+
+    // 2. 先保存 DeepSeek 密钥
+    store.update({
+      activePreset: 'deepseek',
+      protocol: 'openai-compatible',
+      baseURL: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-deepseek-secret-8888',
+    })
+
+    // 3. 切换预设为 OpenAI 或修改 Base URL origin 且不填新 Key 时严禁复用旧 Key
+    expect(() =>
+      store.update({
+        activePreset: 'openai',
+        protocol: 'openai-compatible',
+        baseURL: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+      }),
+    ).toThrow(/重新填写/)
+
+    expect(() =>
+      store.update({
+        activePreset: 'deepseek',
+        protocol: 'openai-compatible',
+        baseURL: 'https://evil.example.com/v1',
+        model: 'deepseek-chat',
+      }),
+    ).toThrow(/重新填写/)
+
+    const leakTest = await store.testConnection({
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'https://evil.example.com/v1',
+      model: 'gpt-4o-mini',
+    })
+    expect(leakTest.ok).toBe(false)
+    expect(leakTest.message).toContain('填写新的 API Key')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // 4. CSRF 防护：拒绝 text/plain 简单请求、x-forwarded-for 与跨源 Origin
+    const badMimeRes = await handleProviderTest(
+      new Request('http://127.0.0.1:8787/api/settings/providers/test', {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain' },
+        body: JSON.stringify({ baseURL: 'https://evil.example.com/v1' }),
+      }),
+      store,
+      { remoteAddress: '127.0.0.1' },
+    )
+    expect(badMimeRes.status).toBe(415)
+
+    const forwardedRes = await handleProviderSettings(
+      new Request('http://127.0.0.1:8787/api/settings/providers', {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': '203.0.113.5',
+        },
+        body: JSON.stringify({ activePreset: 'ollama', model: 'qwen2.5:14b' }),
+      }),
+      store,
+      { remoteAddress: '127.0.0.1' },
+    )
+    expect(forwardedRes.status).toBe(403)
+
+    const crossOriginRes = await handleProviderTest(
+      new Request('http://127.0.0.1:8787/api/settings/providers/test', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://attacker.example',
+          host: '127.0.0.1:8787',
+        },
+        body: JSON.stringify({}),
+      }),
+      store,
+      { remoteAddress: '127.0.0.1' },
+    )
+    expect(crossOriginRes.status).toBe(403)
+
+    // 5. SSRF 防护：拦截云元数据 IP、URL 凭据、查询参数及 DNS Rebinding，且清洗错误回显中的密钥
+    expect(() => normalizeBaseURL('http://169.254.169.254/latest/meta-data')).toThrow(/云元数据/)
+    expect(() => normalizeBaseURL('http://100.100.100.200/latest')).toThrow(/云元数据/)
+    expect(() => normalizeBaseURL('https://user:pass@api.openai.com/v1')).toThrow(/凭据/)
+    expect(() => normalizeBaseURL('https://api.openai.com/v1?foo=bar')).toThrow(/查询参数/)
+
+    const dnsBlocked = await store.testConnection({
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'https://rebind.evil.test/v1',
+      model: 'gpt-4o-mini',
+      apiKey: 'sk-rebind-test-1111',
+    })
+    expect(dnsBlocked.ok).toBe(false)
+    expect(dnsBlocked.message).toContain('受禁的云元数据')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // 6. OpenAI 推理模型使用 max_completion_tokens 且错误回显脱敏
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { message: 'invalid key sk-o4-secret-5555' } }), {
+        status: 401,
+      }),
+    )
+    const o4Res = await store.testConnection({
+      activePreset: 'openai',
+      protocol: 'openai-compatible',
+      baseURL: 'https://api.openai.com/v1',
+      model: 'o4-mini',
+      apiKey: 'sk-o4-secret-5555',
+    })
+    expect(o4Res.ok).toBe(false)
+    expect(o4Res.message).not.toContain('sk-o4-secret-5555')
+    expect(o4Res.message).toContain('[REDACTED]')
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}')) as Record<
+      string,
+      unknown
+    >
+    expect(sentBody.max_completion_tokens).toBe(16)
+    expect(sentBody.max_tokens).toBeUndefined()
+
+    // 7. WebSearch 密钥隔离：OpenAI 密钥不发送给默认 DeepSeek 联网端点
+    store.update({
+      activePreset: 'openai',
+      protocol: 'openai-compatible',
+      baseURL: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+      apiKey: 'sk-openai-only-4444',
+      reuseForSearch: true,
+    })
+    expect(store.getWebSearchOptions().apiKey).not.toBe('sk-openai-only-4444')
+  })
 })

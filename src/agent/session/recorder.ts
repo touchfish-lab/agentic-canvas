@@ -1,6 +1,7 @@
 /** 把 Harness 事件记录成 per-canvas AgentSession 事件;UI 不再单独存 thread。 */
 
 import type { HarnessEvent, HarnessPlugin } from '../harness/types'
+import { LIVE_STEER_PREFIX } from '../runtime/providers/runtime'
 import type { AgentSession } from './session'
 
 export class SessionRecorder implements HarnessPlugin {
@@ -187,11 +188,13 @@ export class SessionRecorder implements HarnessPlugin {
         this.session.append({
           kind: 'user',
           turnId: event.turnId,
-          text: `[实时纠偏] ${event.text}`,
+          text: `${LIVE_STEER_PREFIX} ${event.text}`,
+          isSteer: true,
         })
         this.session.flush()
         break
       case 'steer-queued':
+      case 'steer-dropped':
       case 'guard-triggered':
         break
     }

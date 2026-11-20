@@ -87,6 +87,12 @@ export type HarnessEvent =
       readonly text: string
       readonly step: number
     }
+  | {
+      readonly kind: 'steer-dropped'
+      readonly turnId: string
+      readonly texts: readonly string[]
+      readonly reason: 'max_steps' | 'loop_detected' | 'error' | 'aborted' | 'turn_ended'
+    }
   | { readonly kind: 'error'; readonly turnId: string; readonly error: AgentError }
   | {
       readonly kind: 'turn-finished'

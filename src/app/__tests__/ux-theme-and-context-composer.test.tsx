@@ -192,6 +192,56 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
     })
     expect(screen.getByRole('heading', { name: '导入架构图' })).toBeTruthy()
     expect(screen.getByText('元素 1')).toBeTruthy()
+    expect(screen.getByTestId('app-global-toast').textContent).toContain('已导入画布「导入架构图」')
+  })
+
+  it('支持中文紧邻 @ 触发、Escape 关闭内联浮层、Enter 选胶囊不误发，且非法 JSON 通过非阻塞 Toast 报错', async () => {
+    mockPrefersColorScheme(false)
+    const { container } = render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
+    fireEvent.click(screen.getByTestId('template-flow'))
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)
+    })
+
+    const dock = await screen.findByTestId('right-workbench')
+    const input = within(dock).getByLabelText('指令输入') as HTMLTextAreaElement
+
+    // 1. 中文紧邻 @ 触发（无前置空格）
+    fireEvent.change(input, { target: { value: '请优化@' } })
+    expect(await within(dock).findByTestId('mention-picker')).toBeTruthy()
+
+    // 2. 按 Escape 真正关闭内联浮层（不被 inlineTrigger 强制弹回）
+    fireEvent.keyDown(input, { key: 'Escape' })
+    await waitFor(() => {
+      expect(within(dock).queryByTestId('mention-picker')).toBeNull()
+    })
+
+    // 3. 重新触发并用键盘 ArrowDown + Enter 选中，绝不误将原始 "@..." 提交发送
+    fireEvent.change(input, { target: { value: '请优化@流程' } })
+    fireEvent.change(input, { target: { value: '请优化@' } })
+    expect(await within(dock).findByTestId('mention-picker')).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(within(dock).queryByTestId('mention-picker')).toBeNull()
+    expect(within(dock).queryAllByTestId(/^mention-chip-/).length).toBe(1)
+    expect(input.value).toBe('请优化')
+
+    // 4. 非法数组 elements JSON 通过非阻塞 toast 报错而不破坏现有画布
+    const badFile = new File([JSON.stringify({ elements: [] })], 'bad.json', {
+      type: 'application/json',
+    })
+    Object.defineProperty(badFile, 'text', {
+      value: () => Promise.resolve(JSON.stringify({ elements: [] })),
+    })
+    fireEvent.change(within(dock).getByTestId('agent-import-input'), {
+      target: { files: [badFile] },
+    })
+
+    const errToast = await screen.findByTestId('app-global-toast')
+    expect(errToast.textContent).toContain('导入画布失败')
+    expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)
   })
 
   it('浮层键盘路径：/scene 回车挂载技能不误发原文，@ 浮层支持 ↑/↓/Enter 与 Escape/外部点击关闭，且 ARIA 层级正确', async () => {

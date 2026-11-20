@@ -111,6 +111,8 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
         if (index >= 0) {
           records[index] = {
             ...records[index]!,
+            toolName: event.call.toolName,
+            inputSummary: JSON.stringify(event.call.input).slice(0, 120),
             status: event.result.ok ? 'success' : 'failure',
             result: event.result,
             ...(event.step === undefined ? {} : { step: event.step }),

@@ -14,6 +14,8 @@ import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mo
 
 export interface SmartMockPlannerDeps {
   readonly getSnapshot: () => CanvasStoreSnapshot
+  /** 当前回合用户通过 @ 显式提及的元素 ID 列表 */
+  readonly getMentionedIds?: () => readonly string[] | undefined
 }
 
 type SceneTemplateChoice = 'product-mindmap' | 'editorial-poster' | 'comparison-table' | 'timeline'
@@ -222,13 +224,16 @@ function summarizeHistoryFocus(
 function computeMissingConnections(
   snapshot: CanvasStoreSnapshot,
   preferSelection = true,
+  preferredIds?: readonly string[],
 ): {
   readonly candidates: readonly CanvasElement[]
   readonly pairs: Array<{ readonly fromId: string; readonly toId: string }>
 } {
   const elements = snapshot.document.elements
+  const candidateIds =
+    preferredIds !== undefined && preferredIds.length > 0 ? preferredIds : snapshot.selectedIds
   const selectedTargets = preferSelection
-    ? snapshot.selectedIds
+    ? candidateIds
         .map((id) => elements[id])
         .filter(
           (element): element is CanvasElement =>
@@ -486,29 +491,54 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       return
     }
 
+    const mentionedIds = (deps.getMentionedIds?.() ?? []).filter(
+      (id) => typeof id === 'string' && id.trim() !== '',
+    )
+
+    const isExplicitDeleteIntent =
+      /^(?:(?:嗨[^，,。]*[，,]?)?(?:请|帮我|麻烦)?\s*)?(?:针对元素[^：:]+[：:]\s*)?(?:请|帮我|麻烦)?\s*(?:批量)?(?:删除|移除|清除|清空)/.test(
+        message,
+      )
+
     const hasExplicitToolIntent =
       sceneTemplate !== undefined ||
+      isExplicitDeleteIntent ||
       /连接|连线|串联|整理|排布|排列|对齐|网格|横向|纵向|搜索|查找|定位|找一下/.test(message)
 
     const hasPoliteActionPrefix =
-      /^(?:嗨.*麻烦|请|麻烦|能|可以|能否|能不能)?(?:帮我)?(?:画|生成|创建|绘制|制作|新建|把|将|连接|连线|串联|整理|排布|排列|用\s*(?:arrange_elements|connect_elements))/.test(
+      /^(?:嗨.*麻烦|请|麻烦|能|可以|能否|能不能)?(?:帮我)?(?:针对元素[^：:]+[：:])?\s*(?:画|生成|创建|绘制|制作|新建|把|将|连接|连线|串联|整理|排布|排列|批量)?(?:删除|移除|清除|清空|用\s*(?:arrange_elements|connect_elements))?/.test(
+        message,
+      ) &&
+      /^(?:嗨.*麻烦|请|麻烦|能|可以|能否|能不能)?(?:帮我)?(?:针对元素[^：:]+[：:])?\s*(?:画|生成|创建|绘制|制作|新建|把|将|连接|连线|串联|整理|排布|排列|批量删除|删除|移除|清除|清空|用\s*(?:arrange_elements|connect_elements))/.test(
         message,
       )
 
     const isExplicitReadOnlyInquiry =
       !/搜索|查找|定位|找一下/.test(message) &&
+      !isExplicitDeleteIntent &&
       (/解释|介绍|说明一下|讲一下|为什么|为何|画布有什么|有哪些元素|几个元素|什么元素/.test(
         message,
       ) ||
         (!hasPoliteActionPrefix && /(?:怎么|如何|是否|有没有|吗[？?]?$|[？?]$)/.test(message)))
 
-    // 3. 画布现状与选区问答（显式只读提问优先，避免误触发写工具改写画布）
+    // 3. 画布现状与选区/@ 提及问答（显式只读提问优先，避免误触发写工具改写画布）
     if (
       isExplicitReadOnlyInquiry ||
-      (!hasExplicitToolIntent && /当前画布|选中.*(内容|元素)/.test(message))
+      (!hasExplicitToolIntent && /当前画布|选中.*(内容|元素)|针对元素/.test(message))
     ) {
       const snapshot = deps.getSnapshot()
       const elements = snapshot.document.elements
+      const mentioned = mentionedIds
+        .map((id) => elements[id])
+        .filter((item): item is CanvasElement => item !== undefined)
+      if (mentioned.length > 0) {
+        const lines = mentioned.map((item) => `- ${formatElementRef(item)}（类型：${item.type}）`)
+        yield {
+          kind: 'say',
+          text: `针对提及的 ${mentioned.length} 个画布元素：\n${lines.join('\n')}`,
+        }
+        return
+      }
       const selected = snapshot.selectedIds
         .map((id) => elements[id])
         .filter((item): item is CanvasElement => item !== undefined)
@@ -538,9 +568,44 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       return
     }
 
-    // 4. 节点连线意图
+    // 3.5 显式删除指令（支持 @ 提及、选区或显式清空画布，触发真实 delete_elements 工具与批量删除保护）
+    if (isExplicitDeleteIntent) {
+      const snapshot = deps.getSnapshot()
+      const elements = snapshot.document.elements
+      const explicitPool =
+        mentionedIds.length > 0
+          ? mentionedIds
+          : snapshot.selectedIds.length > 0
+            ? snapshot.selectedIds
+            : /清空|全部|所有/.test(message)
+              ? Object.values(elements)
+                  .filter((el) => el.sceneId === undefined && el.type !== 'connector')
+                  .map((el) => el.id)
+              : []
+      const deleteIds = explicitPool.filter((id) => {
+        const el = elements[id]
+        return el !== undefined && el.sceneId === undefined
+      })
+      if (deleteIds.length === 0) {
+        yield {
+          kind: 'say',
+          text: '请先选中、@ 提及待删除元素，或明确说明「清空全部元素」。',
+        }
+        return
+      }
+      const result = await ctx.callTool(nextCall('delete_elements', { elementIds: deleteIds }))
+      yield {
+        kind: 'say',
+        text: result.ok
+          ? `${result.summary ?? `已删除 ${deleteIds.length} 个元素`}。移除元素：${listElementCodeRefs(result.affectedIds)}`
+          : `删除未执行：${result.message}`,
+      }
+      return
+    }
+
+    // 4. 节点连线意图（优先作用于 @ 提及目标，其次当前选区）
     if (/连接|连线|串联/.test(message)) {
-      const { pairs } = computeMissingConnections(deps.getSnapshot())
+      const { pairs } = computeMissingConnections(deps.getSnapshot(), true, mentionedIds)
       if (pairs.length === 0) {
         yield {
           kind: 'say',
@@ -558,10 +623,11 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       return
     }
 
-    // 5. 版面整理意图
+    // 5. 版面整理意图（优先作用于 @ 提及目标，其次当前选区）
     if (/整理|排布|排列|对齐|网格|横向|纵向/.test(message)) {
       const snapshot = deps.getSnapshot()
-      const selected = snapshot.selectedIds
+      const focusIds = mentionedIds.length > 0 ? mentionedIds : snapshot.selectedIds
+      const selected = focusIds
         .map((id) => snapshot.document.elements[id])
         .filter(
           (item): item is CanvasElement =>

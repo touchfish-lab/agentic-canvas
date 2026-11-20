@@ -3,7 +3,7 @@
  */
 
 import type { ThinkingEffort } from '../agent/runtime'
-import { isWorkspaceTheme, type WorkspaceTheme } from './workspaceTheme'
+import { isWorkspaceTheme, loadWorkspaceTheme, type WorkspaceTheme } from './workspaceTheme'
 
 export type WorkbenchTheme = WorkspaceTheme
 
@@ -30,11 +30,16 @@ function isThinkingEffort(value: unknown): value is ThinkingEffort {
 }
 
 export function loadWorkbenchPreferences(): WorkbenchPreferences {
+  const legacyTheme = loadWorkspaceTheme()
+  const fallback: WorkbenchPreferences = {
+    ...DEFAULT_WORKBENCH_PREFERENCES,
+    theme: legacyTheme,
+  }
   try {
     const raw = window.localStorage?.getItem(WORKBENCH_PREFS_KEY)
-    if (!raw) return DEFAULT_WORKBENCH_PREFERENCES
+    if (!raw) return fallback
     const parsed = JSON.parse(raw) as Partial<WorkbenchPreferences> | null
-    if (!parsed || typeof parsed !== 'object') return DEFAULT_WORKBENCH_PREFERENCES
+    if (!parsed || typeof parsed !== 'object') return fallback
     return {
       thinkingEffort: isThinkingEffort(parsed.thinkingEffort)
         ? parsed.thinkingEffort
@@ -47,14 +52,14 @@ export function loadWorkbenchPreferences(): WorkbenchPreferences {
         typeof parsed.dryRunPreview === 'boolean'
           ? parsed.dryRunPreview
           : DEFAULT_WORKBENCH_PREFERENCES.dryRunPreview,
-      theme: isWorkspaceTheme(parsed.theme) ? parsed.theme : DEFAULT_WORKBENCH_PREFERENCES.theme,
+      theme: isWorkspaceTheme(parsed.theme) ? parsed.theme : legacyTheme,
       userName:
         typeof parsed.userName === 'string' && parsed.userName.trim() !== ''
           ? parsed.userName.trim().slice(0, 32)
           : DEFAULT_WORKBENCH_PREFERENCES.userName,
     }
   } catch {
-    return DEFAULT_WORKBENCH_PREFERENCES
+    return fallback
   }
 }
 

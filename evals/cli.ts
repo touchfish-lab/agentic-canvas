@@ -230,7 +230,9 @@ async function startEphemeralProxy(): Promise<{
   readonly origin: string
   readonly close: () => Promise<void>
 }> {
-  const { server, relay } = createAgenticServer(process.env)
+  const { server, relay } = createAgenticServer(process.env, {
+    ignoreStoredProviderConfig: true,
+  })
   await new Promise<void>((resolveReady) => {
     server.listen(0, '127.0.0.1', () => resolveReady())
   })

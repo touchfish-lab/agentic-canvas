@@ -152,4 +152,47 @@ describe('update_elements / delete_elements', () => {
     // dry-run 不能真的改动画布
     expect(ctx.store.getDocument().elements[fromId]).toBeDefined()
   })
+
+  it('delete_elements dryRun 级联计入 scene 子元素与连线，杜绝绕过批量删除保护', async () => {
+    const { registry, ctx } = setup()
+    const created = await registry.execute(
+      {
+        callId: 'create-scene-for-dryrun',
+        toolName: 'create_scene',
+        input: {
+          template: 'timeline',
+          title: '待删场景',
+          events: [
+            { year: 'M1', title: '一阶段', detail: '方案' },
+            { year: 'M2', title: '二阶段', detail: '开发' },
+          ],
+        },
+      },
+      ctx,
+    )
+    expect(created.ok).toBe(true)
+    if (!created.ok) throw new Error(created.message)
+
+    const sceneEl = Object.values(ctx.store.getDocument().elements).find(
+      (el) => el.type === 'scene',
+    )
+    expect(sceneEl).toBeDefined()
+    const totalSceneElements = Object.values(ctx.store.getDocument().elements).filter(
+      (el) => el.id === sceneEl!.id || el.sceneId === sceneEl!.id,
+    ).length
+    expect(totalSceneElements).toBeGreaterThanOrEqual(3)
+
+    const dry = await registry.dryRun(
+      {
+        callId: 'dry-delete-scene',
+        toolName: 'delete_elements',
+        input: { elementIds: [sceneEl!.id] },
+      },
+      ctx,
+    )
+    expect(dry.kind).toBe('plan')
+    if (dry.kind !== 'plan') throw new Error('expected plan')
+    expect(dry.plan.deletes.length).toBeGreaterThanOrEqual(totalSceneElements)
+    expect(ctx.store.getDocument().elements[sceneEl!.id]).toBeDefined()
+  })
 })

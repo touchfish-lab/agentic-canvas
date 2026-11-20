@@ -43,6 +43,9 @@ const CORE_MODULE_PREFIXES = [
   'src/tools/insights/rule-engine.ts',
   'src/agent/context/pruner.ts',
   'src/agent/runtime/mock-planner.ts',
+  'src/agent/harness/middleware.ts',
+  'src/agent/skills/catalog.ts',
+  'src/server/provider-config.ts',
 ] as const
 
 const MUTATION_PROBES: readonly MutationProbe[] = [
@@ -91,6 +94,35 @@ const MUTATION_PROBES: readonly MutationProbe[] = [
     target: 'element.sceneId === undefined',
     replacement: 'true',
     testFiles: ['src/tools/__tests__/rule-engine.test.ts'],
+  },
+  {
+    id: 'M6-provider-loopback-guard',
+    description: '供应商配置中心本机回环写权限守卫（防远端篡改密钥）',
+    file: 'src/server/provider-config.ts',
+    target: 'if (!isLoopbackAddress(context?.remoteAddress)) return false',
+    replacement: 'if (false && !isLoopbackAddress(context?.remoteAddress)) return false',
+    testFiles: ['src/server/__tests__/provider-config.test.ts'],
+  },
+  {
+    id: 'M7-destructive-delete-threshold',
+    description: '批量删除 >= 3 元素自动保护确认阈值守卫',
+    file: 'src/agent/harness/middleware.ts',
+    target: 'return effectiveCount >= DESTRUCTIVE_DELETE_THRESHOLD',
+    replacement: 'return false',
+    testFiles: [
+      'src/agent/harness/__tests__/middleware-steering-guards.test.ts',
+      'src/agent/panel/__tests__/steering-and-delete-guard.test.tsx',
+    ],
+  },
+  {
+    id: 'M8-harness-loop-circuit-breaker',
+    description: 'AgentHarness 连续相同工具错误死循环熔断器',
+    file: 'src/agent/harness/harness.ts',
+    target:
+      "if (consecutiveErrorCount >= this.maxConsecutiveToolErrors) {\n                const errMessage = result.ok ? '' : result.message\n                loopDetectedMessage =",
+    replacement:
+      "if (false && consecutiveErrorCount >= this.maxConsecutiveToolErrors) {\n                const errMessage = result.ok ? '' : result.message\n                loopDetectedMessage =",
+    testFiles: ['src/agent/harness/__tests__/middleware-steering-guards.test.ts'],
   },
 ]
 

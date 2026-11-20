@@ -492,7 +492,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
 
     // 通过顶栏更多菜单切回专注对话流:Agent 消息与结果卡片仍在, 不因切换视图丢状态
     fireEvent.click(screen.getByTestId('canvas-more-btn'))
-    fireEvent.click(screen.getByRole('button', { name: /专注对话视图/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /专注对话视图/ }))
     expect(await screen.findByText('已创建 6 个元素')).toBeTruthy()
     expect(screen.getByText('画一个三层架构图')).toBeTruthy()
     expect(screen.getByText('Today')).toBeTruthy()

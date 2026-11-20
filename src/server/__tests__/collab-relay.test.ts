@@ -159,7 +159,7 @@ describe('collab-relay 与 createAgenticServer 集成测试', () => {
     port: number
     instance: ReturnType<typeof createAgenticServer>
   }> {
-    const instance = createAgenticServer({})
+    const instance = createAgenticServer({}, { ignoreStoredProviderConfig: true })
     activeServers.push(instance)
     await new Promise<void>((resolve) => instance.server.listen(0, '127.0.0.1', () => resolve()))
     const address = instance.server.address() as AddressInfo
@@ -258,7 +258,7 @@ describe('collab-relay 与 createAgenticServer 集成测试', () => {
   })
 
   it('非 /ws/collab 升级请求不会被协同中继拦截', () => {
-    const { relay } = createAgenticServer({})
+    const { relay } = createAgenticServer({}, { ignoreStoredProviderConfig: true })
     let wrote = false
     const fakeSocket = {
       write() {

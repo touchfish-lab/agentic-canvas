@@ -37,6 +37,14 @@ function findPreset(presets: readonly ProviderPreset[], id: ProviderPresetId): P
   return presets.find((item) => item.id === id) ?? presets[0]!
 }
 
+function safeOriginOf(url: string): string | null {
+  try {
+    return new URL(url.trim()).origin
+  } catch {
+    return null
+  }
+}
+
 export function ProviderSettingsSection({
   settings,
   loading = false,
@@ -75,6 +83,14 @@ export function ProviderSettingsSection({
 
   const selectedPreset = findPreset(presets, activePreset)
   const busy = testing || saving || resetting
+  // 首次向服务端水合配置完成前禁用表单交互，避免基于默认 DeepSeek 占位快照覆写
+  const controlsDisabled = busy || (loading && settings === null)
+  const canReuseSavedKey =
+    settings?.hasApiKey === true &&
+    activePreset === settings.activePreset &&
+    protocol === settings.protocol &&
+    safeOriginOf(baseURL) !== null &&
+    safeOriginOf(baseURL) === safeOriginOf(settings.baseURL)
 
   const handleSelectPreset = (preset: ProviderPreset) => {
     updateDraft({
@@ -113,8 +129,14 @@ export function ProviderSettingsSection({
   }
 
   const handleSave = async () => {
-    if (selectedPreset.requiresApiKey && apiKeyDraft.trim() === '' && !settings?.hasApiKey) {
-      setStatusMessage({ kind: 'error', text: '请填写 API Key 后再保存启用' })
+    if (selectedPreset.requiresApiKey && apiKeyDraft.trim() === '' && !canReuseSavedKey) {
+      setStatusMessage({
+        kind: 'error',
+        text:
+          settings?.hasApiKey === true
+            ? '切换供应商或修改 Base URL 后，请填写新的 API Key 再保存启用'
+            : '请填写 API Key 后再保存启用',
+      })
       return
     }
     setSaving(true)
@@ -207,7 +229,7 @@ export function ProviderSettingsSection({
             aria-checked={activePreset === preset.id}
             data-testid={`provider-preset-${preset.id}`}
             className={`provider-preset-chip${activePreset === preset.id ? ' active' : ''}`}
-            disabled={busy}
+            disabled={controlsDisabled}
             onClick={() => handleSelectPreset(preset)}
           >
             {preset.label}
@@ -227,7 +249,7 @@ export function ProviderSettingsSection({
           data-testid="provider-base-url-input"
           placeholder={selectedPreset.defaultBaseURL}
           value={baseURL}
-          disabled={busy}
+          disabled={controlsDisabled}
           onChange={(event) => {
             updateDraft({ baseURL: event.target.value })
             setTestResult(null)
@@ -238,7 +260,7 @@ export function ProviderSettingsSection({
       <div className="settings-field-block">
         <label className="settings-field-label" htmlFor="provider-api-key">
           API Key
-          {settings?.hasApiKey && (
+          {canReuseSavedKey && settings !== null && (
             <span className="provider-key-saved-tag">
               已保存 {settings.apiKeyMasked}（留空保持不变）
             </span>
@@ -253,12 +275,12 @@ export function ProviderSettingsSection({
             autoComplete="off"
             spellCheck={false}
             placeholder={
-              settings?.hasApiKey
+              canReuseSavedKey && settings !== null
                 ? `已安全保存（${settings.apiKeyMasked}），输入新 Key 将覆盖`
                 : selectedPreset.placeholderKey
             }
             value={apiKeyDraft}
-            disabled={busy}
+            disabled={controlsDisabled}
             onChange={(event) => {
               setApiKeyDraft(event.target.value)
               setTestResult(null)
@@ -269,6 +291,7 @@ export function ProviderSettingsSection({
             className="provider-key-toggle"
             data-testid="provider-key-toggle-btn"
             aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
+            disabled={controlsDisabled}
             onClick={() => setShowKey((prev) => !prev)}
           >
             {showKey ? '隐藏' : '显示'}
@@ -287,7 +310,7 @@ export function ProviderSettingsSection({
           data-testid="provider-model-input"
           placeholder={selectedPreset.defaultModel}
           value={model}
-          disabled={busy}
+          disabled={controlsDisabled}
           onChange={(event) => {
             updateDraft({ model: event.target.value })
             setTestResult(null)
@@ -301,7 +324,7 @@ export function ProviderSettingsSection({
                 type="button"
                 data-testid={`provider-quick-model-${quickModel}`}
                 className={`provider-quick-chip${model.trim() === quickModel ? ' active' : ''}`}
-                disabled={busy}
+                disabled={controlsDisabled}
                 onClick={() => {
                   updateDraft({ model: quickModel })
                   setTestResult(null)
@@ -321,7 +344,7 @@ export function ProviderSettingsSection({
             className="provider-reuse-check"
             data-testid="provider-reuse-search"
             checked={reuseForSearch}
-            disabled={busy}
+            disabled={controlsDisabled}
             onChange={(event) => updateDraft({ reuseForSearch: event.target.checked })}
           />
           <span>联网检索复用密钥</span>
@@ -332,7 +355,7 @@ export function ProviderSettingsSection({
             className="provider-reuse-check"
             data-testid="provider-reuse-vision"
             checked={reuseForVision}
-            disabled={busy}
+            disabled={controlsDisabled}
             onChange={(event) => updateDraft({ reuseForVision: event.target.checked })}
           />
           <span>视觉识图复用配置</span>
@@ -344,7 +367,7 @@ export function ProviderSettingsSection({
           type="button"
           className="provider-btn-secondary"
           data-testid="provider-test-btn"
-          disabled={busy || baseURL.trim() === '' || model.trim() === ''}
+          disabled={controlsDisabled || baseURL.trim() === '' || model.trim() === ''}
           onClick={() => void handleTest()}
         >
           {testing ? '测试中…' : '测试连接'}
@@ -353,7 +376,7 @@ export function ProviderSettingsSection({
           type="button"
           className="provider-btn-primary"
           data-testid="provider-save-btn"
-          disabled={busy || baseURL.trim() === '' || model.trim() === ''}
+          disabled={controlsDisabled || baseURL.trim() === '' || model.trim() === ''}
           onClick={() => void handleSave()}
         >
           {saving ? '保存中…' : '保存并启用'}
@@ -363,7 +386,7 @@ export function ProviderSettingsSection({
             type="button"
             className="provider-btn-ghost-danger"
             data-testid="provider-reset-btn"
-            disabled={busy}
+            disabled={controlsDisabled}
             onClick={() => void handleReset()}
           >
             {resetting ? '清除中…' : '清除密钥'}

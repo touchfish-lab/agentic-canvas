@@ -145,7 +145,10 @@ describe('createAgenticServer 全量路由与静态资源托管', () => {
     env: Record<string, string | undefined> = {},
     staticDir?: string,
   ): Promise<{ port: number; instance: ReturnType<typeof createAgenticServer> }> {
-    const instance = createAgenticServer(env, staticDir ? { staticDir } : undefined)
+    const instance = createAgenticServer(env, {
+      ignoreStoredProviderConfig: true,
+      ...(staticDir ? { staticDir } : {}),
+    })
     servers.push(instance)
     await new Promise<void>((done) => instance.server.listen(0, '127.0.0.1', () => done()))
     const addr = instance.server.address() as AddressInfo

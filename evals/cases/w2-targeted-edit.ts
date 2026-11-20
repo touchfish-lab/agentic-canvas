@@ -229,4 +229,73 @@ export const W2_TARGETED_EDIT_CASES: readonly EvalCaseSpec[] = [
     semanticRubric:
       '串联 sel-1 -> sel-2 -> sel-3 后整幅画布全部节点连通且健康分达 100，未桥接旁路集群。',
   },
+  {
+    id: 'w2-06-mention-targeted-arrange',
+    category: 'W2-targeted-edit',
+    title: '无画布选区时仅凭 @ 提及精准排布目标节点，其余元素 100% 零误伤',
+    setup: {
+      document: buildFiveNodeWorkspace('doc-w2-06'),
+      selectedIds: [],
+    },
+    turns: [
+      {
+        mentionedIds: ['sel-1', 'sel-2'],
+        prompt: '纵向排成一列对齐',
+      },
+    ],
+    expectations: {
+      mustCallTools: ['arrange_elements'],
+      forbiddenTools: ['delete_elements', 'create_scene'],
+      enforceZeroCollateralOutsideSelection: true,
+      disallowedFindings: ['overlapping-elements'],
+      customAssert: ({ finalDocument, trajectory }) => {
+        const s1 = finalDocument.elements['sel-1']
+        const s2 = finalDocument.elements['sel-2']
+        if (!s1 || !s2) return ['被 @ 提及的目标元素缺失']
+        const alignedX = Math.abs(s1.position.x - s2.position.x) <= 2
+        const ctxText = trajectory.turns[0]?.contextSnapshots[0]?.text ?? ''
+        const hasMentionContext = ctxText.includes('sel-1') && ctxText.includes('sel-2')
+        const errs: string[] = []
+        if (!alignedX) errs.push('被 @ 提及的 sel-1 与 sel-2 未纵向对齐')
+        if (!hasMentionContext) errs.push('<canvas_context> 未注入 mentionedIds 目标上下文')
+        return errs
+      },
+    },
+    semanticRubric: '仅凭 @ 提及精准排布 sel-1 与 sel-2，未提及的 sel-3 与旁路审计节点零位移。',
+    tags: ['at-mention'],
+  },
+  {
+    id: 'w2-07-mention-readonly-explain',
+    category: 'W2-targeted-edit',
+    title: '仅挂载 @ 提及胶囊空输入直发，触发只读元素解释且零画布写入',
+    setup: {
+      document: buildFiveNodeWorkspace('doc-w2-07'),
+      selectedIds: [],
+    },
+    turns: [
+      {
+        mentionedIds: ['sel-1', 'sel-3'],
+        prompt: '',
+      },
+    ],
+    expectations: {
+      forbiddenTools: [
+        'create_elements',
+        'create_scene',
+        'update_elements',
+        'delete_elements',
+        'arrange_elements',
+        'connect_elements',
+      ],
+      enforceZeroCollateralOutsideSelection: true,
+      allowedMutatedIds: [],
+      responseMustContain: ['sel-1', 'sel-3'],
+      customAssert: ({ initialDocument, finalDocument }) =>
+        JSON.stringify(initialDocument.elements) === JSON.stringify(finalDocument.elements)
+          ? []
+          : ['仅挂载 @ 提及的只读解释请求不应改写任何画布元素'],
+    },
+    semanticRubric: '准确解释被 @ 提及的 sel-1 与 sel-3，且全程零写工具调用。',
+    tags: ['at-mention'],
+  },
 ]
