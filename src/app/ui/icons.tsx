@@ -307,3 +307,48 @@ export function CheckCircleIcon(props: AppIconProps) {
     </Icon>
   )
 }
+
+export function MonitorIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
+    </Icon>
+  )
+}
+
+export function PanelRightIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+    </Icon>
+  )
+}
+
+export function MoreHorizontalIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="6" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="18" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    </Icon>
+  )
+}
+
+export function UploadIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 15V3M7 8l5-5 5 5M4 21h16" />
+    </Icon>
+  )
+}
+
+export function AtSignIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M16 8v5a3 3 0 006 0v-1a10 10 0 10-3.92 7.94" />
+    </Icon>
+  )
+}

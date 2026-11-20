@@ -71,8 +71,18 @@ create_scene 创建后会留下一个 type=scene 的持久化句柄;用户要求
 - create_elements:只用于非模板的自由绘制或少量补充。`
 
 export function renderCanvasContext(context: CanvasContext): string {
+  const hasMentions = context.mentioned !== undefined && context.mentioned.length > 0
   return assembleSystemPrompt([
     { name: 'identity', order: 10, text: IDENTITY_SECTION },
+    ...(hasMentions
+      ? [
+          {
+            name: 'mentioned-targets',
+            order: 15,
+            text: '上下文中的 mentioned 字段代表用户通过 @ 明确点名的目标元素，请优先针对这些元素作答或修改，避免误伤其余节点。',
+          },
+        ]
+      : []),
     {
       name: 'canvas-context',
       order: 20,
@@ -86,6 +96,9 @@ export function toPromptPayload(context: CanvasContext): Omit<CanvasContext, 'es
   return {
     summary: context.summary,
     selected: context.selected,
+    ...(context.mentioned !== undefined && context.mentioned.length > 0
+      ? { mentioned: context.mentioned }
+      : {}),
     nearby: context.nearby,
     elementIndex: context.elementIndex,
     history: context.history,

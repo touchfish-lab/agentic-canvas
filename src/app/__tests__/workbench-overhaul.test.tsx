@@ -38,11 +38,14 @@ describe('前端工作台全面改造集成测试', () => {
   it('在右侧 AI 协作标签页同屏驱动 Mock Agent 创建元素，并在操作日志按轮次一键撤回', async () => {
     const { container } = await enterBlankWorkspace()
 
-    // 切换右侧三标签页
+    // 右侧默认聚焦 AI 协作标签页，并支持在三标签页间自由切换
     const tabInspector = screen.getByTestId('right-tab-inspector')
     const tabAgent = screen.getByTestId('right-tab-agent')
     const tabAudit = screen.getByTestId('right-tab-audit')
 
+    expect(tabAgent.getAttribute('aria-selected')).toBe('true')
+    expect(tabInspector.getAttribute('aria-selected')).toBe('false')
+    fireEvent.click(tabInspector)
     expect(tabInspector.getAttribute('aria-selected')).toBe('true')
     fireEvent.click(tabAgent)
     expect(tabAgent.getAttribute('aria-selected')).toBe('true')
@@ -147,7 +150,8 @@ describe('前端工作台全面改造集成测试', () => {
     const nodeA = shapeNodes[0]!
     const nodeB = shapeNodes[1]!
 
-    // 单选第一个节点并通过检查器修改文案与配色
+    // 单选第一个节点并切换到检查器修改文案与配色
+    fireEvent.click(screen.getByTestId('right-tab-inspector'))
     fireEvent.click(nodeA)
     const textInput = await screen.findByTestId('inspector-text-input')
     fireEvent.change(textInput, { target: { value: '核心网关' } })
@@ -188,11 +192,11 @@ describe('前端工作台全面改造集成测试', () => {
       expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
     })
 
-    // 切换工作台主题（默认 dark 切换为 light）并验证持久化
+    // 切换工作台主题（默认跟随系统，在 jsdom 下解析为 light，点击切换为 dark）并验证持久化
     const shell = container.querySelector('.app-shell')
-    expect(shell?.getAttribute('data-theme')).toBe('dark')
-    fireEvent.click(screen.getByTestId('theme-toggle-btn'))
     expect(shell?.getAttribute('data-theme')).toBe('light')
+    fireEvent.click(screen.getByTestId('theme-toggle-btn'))
+    expect(shell?.getAttribute('data-theme')).toBe('dark')
 
     // 切换到右侧 AI 协作面板设置思考强度
     fireEvent.click(screen.getByTestId('right-tab-agent'))
@@ -203,7 +207,7 @@ describe('前端工作台全面改造集成测试', () => {
       theme?: string
       thinkingEffort?: string
     }
-    expect(savedPrefs.theme).toBe('light')
+    expect(savedPrefs.theme).toBe('dark')
     expect(savedPrefs.thinkingEffort).toBe('high')
 
     // 使用 Ctrl+K 打开命令面板搜索并定位第一个图形元素

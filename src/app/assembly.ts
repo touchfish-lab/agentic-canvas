@@ -42,6 +42,8 @@ export interface AppAssemblyOptions {
   readonly defaultSearchMode?: SearchMode
   readonly getLocalActorIds?: () => string | ReadonlySet<string> | undefined
   readonly getPeerNames?: () => Readonly<Record<string, string>> | undefined
+  /** 当前回合用户通过 @ 显式提及的画布元素 ID 列表 */
+  readonly getMentionedIds?: () => readonly string[] | undefined
 }
 
 function resolveDefaultSearchMode(explicit?: SearchMode): SearchMode {
@@ -163,6 +165,7 @@ export function createAppAssembly(
       maxChars: contextMaxChars,
       localActorIds: options.getLocalActorIds?.(),
       peerNames: options.getPeerNames?.(),
+      mentionedIds: options.getMentionedIds?.(),
     })
 
   return {

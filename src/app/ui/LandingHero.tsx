@@ -1,11 +1,23 @@
 /**
- * 首页命令行:参考 Codex 的居中 prompt 结构 + 即梦的暗色渐变光效。
- * 提交后由 App 切到画布工作区,并把 prompt 交给 AgentPanel 自动执行。
+ * 首页命令行:参考 Codex / Antigravity 的居中 prompt 结构与统一 `+` 上下文入口。
+ * 主题与画布工作台共用同一套 Theme Token，消除进入工作台时的明暗闪烁。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronIcon } from '../../agent/panel/icons'
 import { ModeSelect, type ModeOption } from '../../agent/panel'
+import {
+  AddContextControl,
+  ContextChipsRail,
+  type AddContextControlHandle,
+  type ComposerPopupMode,
+} from '../../agent/panel/ContextComposerBar'
+import {
+  detectInlineTrigger,
+  inlineTriggerKey,
+  stripInlineTrigger,
+} from '../../agent/panel/contextTrigger'
+import { composePromptWithContext, type CanvasSkill } from '../../agent/skills/catalog'
 import type { AgentImage } from '../../shared/agent-runtime'
 import {
   MAX_IMAGES,
@@ -13,13 +25,15 @@ import {
   imageFilesFromTransfer,
   readImageFile,
 } from '../../agent/panel/images'
-import { PlusIcon, SendIcon, SparklesIcon } from './icons'
+import { PlusIcon, SendIcon } from './icons'
 
-const SUGGESTIONS = ['生成示例流程图', '画一个三层架构图', '把画布整理成三层']
+const SUGGESTIONS = ['生成示例流程图', '画一条产品发布时间线', '制作技术方案对比表']
 
 export interface LandingHeroProps {
   readonly onSubmit: (prompt: string, images?: readonly AgentImage[]) => void
   readonly onStartBlank: () => void
+  readonly onImportCanvasFile?: (file: File) => void
+  readonly onOpenSettings?: () => void
   /** 当前模式的短标签;只在没有可切换项时作为纯文本展示 */
   readonly modeLabel?: string
   /** 可切换的运行模式;缺省或只有一项时不渲染选择器 */
@@ -31,17 +45,41 @@ export interface LandingHeroProps {
 export function LandingHero({
   onSubmit,
   onStartBlank,
+  onImportCanvasFile,
+  onOpenSettings,
   modeLabel = 'Mock',
   modeOptions,
   activeMode,
   onModeChange,
 }: LandingHeroProps) {
   const [value, setValue] = useState('')
-  const [skillsOpen, setSkillsOpen] = useState(false)
+  const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
+  const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
+  const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
   const [images, setImages] = useState<readonly AgentImage[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const importRef = useRef<HTMLInputElement>(null)
+  const contextControlRef = useRef<AddContextControlHandle>(null)
+
+  const inlineTrigger = detectInlineTrigger(value, false)
+  const triggerKey = inlineTriggerKey(inlineTrigger)
+  const inlineActive = inlineTrigger !== null && dismissedTriggerKey !== triggerKey
+  const effectivePopupMode: ComposerPopupMode =
+    popupMode !== 'closed' ? popupMode : inlineActive ? inlineTrigger.kind : 'closed'
+
+  const handlePopupModeChange = useCallback(
+    (next: ComposerPopupMode) => {
+      if (next === 'closed' && triggerKey !== null) {
+        setDismissedTriggerKey(triggerKey)
+      } else if (next !== 'closed') {
+        setDismissedTriggerKey(null)
+      }
+      setPopupMode(next)
+    },
+    [triggerKey],
+  )
 
   const addImages = useCallback(
     async (files: readonly File[]) => {
@@ -76,19 +114,28 @@ export function LandingHero({
     return () => document.removeEventListener('paste', onPaste)
   }, [addImages])
 
-  const submit = (text: string): void => {
-    const prompt = text.trim()
-    if (prompt === '' && images.length === 0) return
+  const submit = (rawText: string, overrideSkill: CanvasSkill | null = activeSkill): void => {
+    const composed = composePromptWithContext({ text: rawText, skill: overrideSkill })
+    if (composed === '' && images.length === 0) return
     const attached = images
     setImages([])
+    setActiveSkill(null)
+    setPopupMode('closed')
     setImageError(null)
-    onSubmit(prompt, attached)
+    onSubmit(composed, attached)
   }
 
-  const insertMention = (): void => {
-    setValue((current) => `${current}@`)
+  const handleSelectSkill = (skill: CanvasSkill): void => {
+    setActiveSkill(skill)
+    if (inlineTrigger !== null) {
+      setValue(stripInlineTrigger(value, inlineTrigger))
+    }
+    setPopupMode('closed')
     inputRef.current?.focus()
   }
+
+  const hasRealProvider = (modeOptions?.length ?? 0) > 1
+  const canSend = value.trim() !== '' || images.length > 0 || activeSkill !== null
 
   return (
     <main className="landing">
@@ -119,6 +166,13 @@ export function LandingHero({
             submit(value)
           }}
         >
+          <ContextChipsRail
+            activeSkill={activeSkill}
+            onRemoveSkill={() => setActiveSkill(null)}
+            mentionedElements={[]}
+            onRemoveMention={() => {}}
+          />
+
           {images.length > 0 && (
             <div className="landing-image-rail" aria-label="待发送图片">
               {images.map((image, index) => (
@@ -147,7 +201,7 @@ export function LandingHero({
               className="landing-attach"
               onClick={onStartBlank}
               aria-label="新建空白画布"
-              title="新建空白画布"
+              title="直接进入空白画布工作台"
             >
               <PlusIcon size={17} />
               <span>空白</span>
@@ -162,40 +216,48 @@ export function LandingHero({
                   className="landing-input"
                   value={value}
                   rows={2}
-                  onChange={(event) => setValue(event.target.value)}
+                  onChange={(event) => {
+                    setDismissedTriggerKey(null)
+                    setValue(event.target.value)
+                  }}
                   onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                    if (contextControlRef.current?.handleEditorKeyDown(event) === true) {
+                      return
+                    }
                     if (event.key === 'Enter' && !event.shiftKey) {
                       event.preventDefault()
                       submit(value)
                     }
                   }}
-                  placeholder="描述你想创建的画布，例如：画一个三层架构图…"
+                  placeholder={
+                    activeSkill?.placeholder ??
+                    '描述你想创建的画布，或键入 / 选用画布技能（支持粘贴参考图）…'
+                  }
                   autoComplete="off"
                 />
               </div>
 
               <div className="landing-prompt-bottom">
                 <div className="landing-tools">
-                  <span className="landing-tool active">
-                    <SparklesIcon size={13} />
-                    AI Agent
-                  </span>
-                  <button
-                    type="button"
-                    className="landing-tool"
-                    aria-expanded={skillsOpen}
-                    onClick={() => setSkillsOpen((open) => !open)}
-                  >
-                    <SparklesIcon size={13} />
-                    Skills
-                  </button>
-                  <button
-                    type="button"
-                    className="landing-tool"
-                    onClick={() => fileRef.current?.click()}
-                  >
-                    图片
-                  </button>
+                  <AddContextControl
+                    ref={contextControlRef}
+                    mode={effectivePopupMode}
+                    onModeChange={handlePopupModeChange}
+                    canUploadImages={images.length < MAX_IMAGES}
+                    onPickImages={() => fileRef.current?.click()}
+                    activeSkillId={activeSkill?.id ?? null}
+                    onSelectSkill={handleSelectSkill}
+                    {...(onImportCanvasFile !== undefined
+                      ? { onImportCanvasFile: () => importRef.current?.click() }
+                      : {})}
+                    {...(inlineActive && inlineTrigger !== null && popupMode === 'closed'
+                      ? { inlineQuery: inlineTrigger.query }
+                      : {})}
+                    placement="up"
+                  />
+                  <span className="landing-tool-hint">键入 / 选技能 · 支持粘贴参考图</span>
+
                   <input
                     ref={fileRef}
                     type="file"
@@ -209,23 +271,56 @@ export function LandingHero({
                       void addImages(files)
                     }}
                   />
-                  <button type="button" className="landing-tool" onClick={insertMention}>
-                    @ 提及
-                  </button>
+                  <input
+                    ref={importRef}
+                    type="file"
+                    accept=".json,.repro.json,application/json"
+                    data-testid="landing-import-input"
+                    style={{ display: 'none' }}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      event.target.value = ''
+                      if (file) onImportCanvasFile?.(file)
+                    }}
+                  />
                 </div>
                 <div className="landing-submit">
-                  <ModeSelect
-                    className="landing-model"
-                    options={modeOptions ?? []}
-                    value={activeMode ?? modeOptions?.[0]?.value ?? 'mock'}
-                    onChange={(next) => onModeChange?.(next)}
-                    fallbackLabel={modeLabel}
-                  />
+                  {hasRealProvider ? (
+                    <ModeSelect
+                      className="landing-model"
+                      options={modeOptions ?? []}
+                      value={activeMode ?? modeOptions?.[0]?.value ?? 'mock'}
+                      onChange={(next) => onModeChange?.(next)}
+                      fallbackLabel={modeLabel}
+                    />
+                  ) : onOpenSettings !== undefined ? (
+                    <button
+                      type="button"
+                      className="landing-model-setup-btn"
+                      data-testid="landing-open-settings"
+                      onClick={onOpenSettings}
+                      title="当前为离线 Mock 模式，点击查看模型配置"
+                    >
+                      <span className="landing-model">{modeLabel}</span>
+                      <span className="landing-model-sep" aria-hidden="true">
+                        ·
+                      </span>
+                      <span>配置模型</span>
+                    </button>
+                  ) : (
+                    <ModeSelect
+                      className="landing-model"
+                      options={modeOptions ?? []}
+                      value={activeMode ?? 'mock'}
+                      onChange={(next) => onModeChange?.(next)}
+                      fallbackLabel={modeLabel}
+                    />
+                  )}
                   <button
                     type="submit"
                     className="landing-send"
                     aria-label="发送"
-                    disabled={value.trim() === '' && images.length === 0}
+                    disabled={!canSend}
                   >
                     <SendIcon size={16} />
                   </button>
@@ -233,25 +328,6 @@ export function LandingHero({
               </div>
             </div>
           </div>
-
-          {skillsOpen && (
-            <div className="landing-skills-menu" role="menu" aria-label="技能快捷入口">
-              {SUGGESTIONS.map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  className="landing-skill"
-                  role="menuitem"
-                  onClick={() => {
-                    setSkillsOpen(false)
-                    submit(suggestion)
-                  }}
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
-          )}
         </form>
 
         <div className="landing-suggestions">
@@ -260,7 +336,7 @@ export function LandingHero({
               key={suggestion}
               type="button"
               className="landing-chip"
-              onClick={() => submit(suggestion)}
+              onClick={() => submit(suggestion, null)}
             >
               {suggestion}
             </button>

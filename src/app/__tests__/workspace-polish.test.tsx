@@ -55,6 +55,7 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
     fireEvent.keyDown(editor, { key: 'Enter' })
 
     expect(document.querySelector('[data-role="connector-label"]')?.textContent).toBe('审批通过')
+    fireEvent.click(screen.getByTestId('right-tab-inspector'))
     expect(document.querySelector('.inspector')?.textContent).toContain('连线 · 审批通过')
   })
 

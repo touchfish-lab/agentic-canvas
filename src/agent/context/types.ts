@@ -44,6 +44,8 @@ export interface HistorySummary {
 export interface CanvasContext {
   readonly summary: CanvasSummary
   readonly selected: readonly ContextElement[]
+  /** 用户通过 @ 显式点名提及的元素（与 selected 同级保留，不受预算裁剪） */
+  readonly mentioned?: readonly ContextElement[]
   readonly nearby: readonly ContextElement[]
   /** 大画布元素目录:让模型能按真实 ID 修改,而不是重复创建 */
   readonly elementIndex: readonly ContextElement[]
