@@ -1,5 +1,5 @@
 /**
- * 校验 e2e/specs/ 下的真实浏览器测试用例是否 100% 绑定覆盖 FEATURE_MATRIX 中的全部 32 个功能点。
+ * 校验 e2e/specs/ 下的真实浏览器测试用例是否 100% 绑定覆盖 FEATURE_MATRIX 中的全部 36 个功能点。
  */
 
 import { readdirSync, readFileSync } from 'node:fs'

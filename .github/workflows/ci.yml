@@ -45,7 +45,7 @@ jobs:
       - name: 单元测试与混沌属性测试(vitest)
         run: npm test
 
-      - name: 无头 AI 工作流基线评测(30 题)
+      - name: 无头 AI 工作流基线评测(36 题)
         run: npm run eval:mock
 
       - name: 构建前端与独立服务端宿主
