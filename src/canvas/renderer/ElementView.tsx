@@ -36,11 +36,12 @@ import {
   roundedPolylinePath,
 } from './connectorPath'
 import {
-  CONNECTOR_DEFAULT_STROKE,
+  DEFAULT_CANVAS_VISUAL_THEME,
   FOCUS_PADDING,
   FOCUS_STROKE,
   HIGHLIGHT_PADDING,
   HIGHLIGHT_STROKE,
+  type CanvasVisualTheme,
 } from './theme'
 
 /**
@@ -157,21 +158,14 @@ function ElementLabel({
   )
 }
 
-/** 图形默认配色:模型未指定 style 时也保持有层次的视觉效果。 */
-const SHAPE_THEME: Record<
-  ShapeElement['shapeKind'],
-  { readonly fill: string; readonly stroke: string }
-> = {
-  rectangle: { fill: '#eef6ff', stroke: '#9dbfe8' },
-  circle: { fill: '#f0fdf4', stroke: '#8ac59d' },
-  diamond: { fill: '#fff7ed', stroke: '#e4b27b' },
-  triangle: { fill: '#fdf2f8', stroke: '#d8a0c0' },
-  hexagon: { fill: '#f5f3ff', stroke: '#b8a5e3' },
-  star: { fill: '#fffbea', stroke: '#dfbf70' },
-}
-
 /** 文本元素: foreignObject 承载自动换行的 HTML 文本容器 */
-function TextElementView({ element }: { element: TextElement }) {
+function TextElementView({
+  element,
+  canvasTheme,
+}: {
+  readonly element: TextElement
+  readonly canvasTheme: CanvasVisualTheme
+}) {
   const style = element.style as TextElementStyle
   return (
     <ElementLabel
@@ -181,7 +175,7 @@ function TextElementView({ element }: { element: TextElement }) {
       width={element.size.width}
       height={element.size.height}
       fontSize={style.fontSize ?? 14}
-      color={style.color ?? '#1e293b'}
+      color={style.color ?? canvasTheme.textColor}
       align={style.textAlign ?? 'left'}
       fontWeight={style.fontWeight}
       fontFamily={style.fontFamily}
@@ -198,16 +192,25 @@ function TextElementView({ element }: { element: TextElement }) {
 }
 
 /** 图形元素: 按 shapeKind 渲染矩形/椭圆/菱形/三角形/六边形/星形, 标签居中 */
-function ShapeElementView({ element }: { element: ShapeElement }) {
+function ShapeElementView({
+  element,
+  canvasTheme,
+}: {
+  readonly element: ShapeElement
+  readonly canvasTheme: CanvasVisualTheme
+}) {
   const { x, y } = element.position
   const { width, height } = element.size
   const cx = x + width / 2
   const cy = y + height / 2
   const style = element.style
-  const theme = SHAPE_THEME[element.shapeKind]
-  const stroke = style.stroke ?? theme.stroke
+  const kindTheme = canvasTheme.shapeKindColors[element.shapeKind]
+  const stroke = style.stroke ?? kindTheme.stroke ?? canvasTheme.shapeDefaultStroke
   const strokeWidth = style.strokeWidth ?? 1.5
-  const fill = style.fill ?? theme.fill
+  const fill =
+    style.fill ??
+    (canvasTheme.wireframe ? 'transparent' : (kindTheme.fill ?? canvasTheme.shapeDefaultFill))
+  const textColor = style.color ?? kindTheme.color ?? canvasTheme.textColor
 
   let shapeNode: ReactNode
   switch (element.shapeKind) {
@@ -218,7 +221,7 @@ function ShapeElementView({ element }: { element: ShapeElement }) {
           y={y}
           width={width}
           height={height}
-          rx={style.borderRadius ?? 8}
+          rx={style.borderRadius ?? canvasTheme.shapeBorderRadius ?? 8}
           fill={fill}
           stroke={stroke}
           strokeWidth={strokeWidth}
@@ -293,9 +296,14 @@ function ShapeElementView({ element }: { element: ShapeElement }) {
     }
   }
 
+  const shapeShadowStyle =
+    canvasTheme.shapeShadow === 'none'
+      ? undefined
+      : { filter: canvasTheme.shapeShadow ?? 'drop-shadow(0 6px 12px rgba(31, 45, 61, 0.09))' }
+
   return (
     <g>
-      <g style={{ filter: 'drop-shadow(0 6px 12px rgba(31, 45, 61, 0.09))' }}>{shapeNode}</g>
+      <g style={shapeShadowStyle}>{shapeNode}</g>
       {element.text !== '' && (
         <ElementLabel
           text={element.text}
@@ -304,7 +312,7 @@ function ShapeElementView({ element }: { element: ShapeElement }) {
           width={width - 8}
           height={height - 8}
           fontSize={style.fontSize ?? 14}
-          color={style.color ?? '#1e293b'}
+          color={textColor}
           align="center"
         />
       )}
@@ -349,12 +357,14 @@ function ImageElementView({ element }: { element: ImageElement }) {
 function ConnectorElementView({
   element,
   points,
+  canvasTheme,
 }: {
   readonly element: ConnectorElement
   readonly points: readonly Point[]
+  readonly canvasTheme: CanvasVisualTheme
 }) {
   const style = element.style
-  const stroke = style.stroke ?? CONNECTOR_DEFAULT_STROKE
+  const stroke = style.stroke ?? canvasTheme.connectorStroke
   const strokeWidth = style.strokeWidth ?? 2
   const d = roundedPolylinePath(points)
   const mid = polylineMidpoint(points)
@@ -429,8 +439,8 @@ function ConnectorElementView({
             width={labelWidth}
             height={20}
             rx={6}
-            fill="rgba(255, 255, 255, 0.94)"
-            stroke="#cbd5e1"
+            fill={canvasTheme.connectorLabelBg}
+            stroke={canvasTheme.connectorLabelBorder}
             strokeWidth={1}
           />
           <text
@@ -441,7 +451,7 @@ function ConnectorElementView({
             fontSize={12}
             fontFamily="sans-serif"
             fontWeight={500}
-            fill="#1e293b"
+            fill={canvasTheme.connectorLabelText}
           >
             {element.text}
           </text>
@@ -524,6 +534,7 @@ export function ElementView({
   focused,
   attribution,
   dimmed = false,
+  canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
   onPointerDown,
 }: {
   readonly element: CanvasElement
@@ -532,15 +543,16 @@ export function ElementView({
   readonly focused: boolean
   readonly attribution?: ElementAttribution
   readonly dimmed?: boolean
+  readonly canvasTheme?: CanvasVisualTheme
   readonly onPointerDown?: (event: ReactPointerEvent<SVGGElement>) => void
 }) {
   let content: ReactNode = null
   let connectorPoints: readonly Point[] | null = null
 
   if (element.type === 'text') {
-    content = <TextElementView element={element} />
+    content = <TextElementView element={element} canvasTheme={canvasTheme} />
   } else if (element.type === 'shape') {
-    content = <ShapeElementView element={element} />
+    content = <ShapeElementView element={element} canvasTheme={canvasTheme} />
   } else if (element.type === 'image') {
     content = <ImageElementView element={element} />
   } else if (element.type === 'scene') {
@@ -557,7 +569,13 @@ export function ElementView({
         element.fromAnchor ?? 'auto',
         element.toAnchor ?? 'auto',
       )
-      content = <ConnectorElementView element={element} points={connectorPoints} />
+      content = (
+        <ConnectorElementView
+          element={element}
+          points={connectorPoints}
+          canvasTheme={canvasTheme}
+        />
+      )
     }
   }
 
@@ -596,7 +614,7 @@ export function ElementView({
           height={overlayBBox.height + HIGHLIGHT_PADDING * 2}
           rx={6}
           fill="none"
-          stroke={HIGHLIGHT_STROKE}
+          stroke={canvasTheme.highlightStroke ?? HIGHLIGHT_STROKE}
           strokeWidth={2}
         />
       )}
@@ -609,7 +627,7 @@ export function ElementView({
           height={overlayBBox.height + FOCUS_PADDING * 2}
           rx={4}
           fill="none"
-          stroke={FOCUS_STROKE}
+          stroke={canvasTheme.focusStroke ?? FOCUS_STROKE}
           strokeWidth={2.5}
         />
       )}

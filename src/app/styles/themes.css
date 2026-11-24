@@ -1,0 +1,1038 @@
+/* ==========================================================================
+   8 套耐看主题引擎 · 独立炫彩展示页 · 专注无界模式 · 就地 AI 微调气泡
+   作用域限定在 `.app-shell[data-preset]`，彻底移除工作台与常规落地页的极光漂移。
+   ========================================================================== */
+
+.app-shell[data-preset] {
+  color: var(--ac-text);
+  font-family: var(--ac-font-body);
+}
+
+/* --------------------------------------------------------------------------
+   1. 常规工作台与落地页去噪：纯色静态外壳，零彩色光斑与饱和毛玻璃
+   -------------------------------------------------------------------------- */
+
+.app-shell[data-preset]:not(.is-showcase) {
+  background: var(--ac-bg);
+}
+
+.app-shell[data-preset]:not(.is-showcase) .sidebar {
+  background: var(--ac-panel);
+  border-right: 1px solid var(--ac-line);
+  color: var(--ac-text);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+.app-shell[data-preset]:not(.is-showcase) .brand-mark {
+  background: var(--ac-accent);
+  color: var(--ac-accent-text);
+  box-shadow: none;
+}
+
+.app-shell[data-preset]:not(.is-showcase) .brand-text span,
+.app-shell[data-preset]:not(.is-showcase) .sidebar-label,
+.app-shell[data-preset]:not(.is-showcase) .user-meta span,
+.app-shell[data-preset]:not(.is-showcase) .recent-meta {
+  color: var(--ac-muted);
+}
+
+.app-shell[data-preset]:not(.is-showcase) .new-canvas-btn {
+  background: var(--ac-accent-soft);
+  border: 1px solid var(--ac-line-strong);
+  color: var(--ac-text);
+}
+
+.app-shell[data-preset]:not(.is-showcase) .new-canvas-btn:hover {
+  border-color: var(--ac-accent);
+}
+
+.app-shell[data-preset]:not(.is-showcase) .sidebar-search-btn {
+  background: var(--ac-panel-2);
+  border-color: var(--ac-line);
+  color: var(--ac-muted);
+}
+
+.app-shell[data-preset]:not(.is-showcase) .sidebar-search-btn:hover {
+  border-color: var(--ac-accent);
+  background: var(--ac-panel-2);
+  color: var(--ac-text);
+}
+
+.app-shell[data-preset]:not(.is-showcase) .nav-item {
+  color: var(--ac-muted);
+}
+
+.app-shell[data-preset]:not(.is-showcase) .nav-item:hover,
+.app-shell[data-preset]:not(.is-showcase) .recent-item:hover {
+  background: var(--ac-panel-2);
+  color: var(--ac-text);
+}
+
+.app-shell[data-preset]:not(.is-showcase) .nav-item.active {
+  background: var(--ac-accent-soft);
+  color: var(--ac-text);
+  box-shadow: inset 0 0 0 1px var(--ac-line-strong);
+}
+
+.app-shell[data-preset]:not(.is-showcase) .nav-new {
+  background: var(--ac-accent);
+  color: var(--ac-accent-text);
+}
+
+.app-shell[data-preset]:not(.is-showcase) .recent-item.active {
+  background: var(--ac-panel-2);
+  color: var(--ac-text);
+  box-shadow: inset 0 0 0 1px var(--ac-line-strong);
+}
+
+/* --------------------------------------------------------------------------
+   2. 常规落地页（去极光、去渐变字、简洁入口）
+   -------------------------------------------------------------------------- */
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing {
+  background: var(--ac-bg);
+  color: var(--ac-text);
+}
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-aurora,
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-grid {
+  display: none;
+}
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-kicker {
+  color: var(--ac-muted);
+  border: 1px solid var(--ac-line);
+  border-radius: 999px;
+  padding: 4px 12px;
+  background: var(--ac-panel);
+}
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-kicker-dot {
+  background: var(--ac-accent);
+  box-shadow: none;
+}
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing h1 {
+  color: var(--ac-text);
+  font-family: var(--ac-font-display);
+}
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .gradient-text {
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+  color: var(--ac-accent);
+  animation: none;
+}
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-subtitle {
+  color: var(--ac-muted);
+}
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-prompt {
+  background: var(--ac-panel);
+  border: 1px solid var(--ac-line-strong);
+  border-radius: var(--ac-radius);
+  box-shadow: var(--ac-shadow);
+  backdrop-filter: none;
+  color: var(--ac-text);
+}
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-input {
+  color: var(--ac-text);
+}
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-input::placeholder {
+  color: var(--ac-dim);
+}
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-attach,
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-chip,
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-blank,
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-model-setup-btn {
+  background: var(--ac-panel-2);
+  border: 1px solid var(--ac-line);
+  color: var(--ac-text);
+}
+
+.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-send:not(:disabled) {
+  background: var(--ac-accent);
+  color: var(--ac-accent-text);
+}
+
+.landing-top-actions {
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.landing-preset-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-panel);
+  color: var(--ac-muted);
+  font-size: 11.5px;
+}
+
+.landing-showcase-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ac-line-strong);
+  background: var(--ac-panel);
+  color: var(--ac-text);
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.landing-showcase-btn:hover {
+  border-color: var(--ac-accent);
+  background: var(--ac-accent-soft);
+}
+
+/* --------------------------------------------------------------------------
+   3. 工作台统一 Token 覆盖
+   -------------------------------------------------------------------------- */
+
+.app-shell.is-workspace[data-preset] .topbar {
+  background: var(--ac-panel);
+  border-bottom: 1px solid var(--ac-line);
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .breadcrumb,
+.app-shell.is-workspace[data-preset] .autosave {
+  color: var(--ac-muted);
+}
+
+.app-shell.is-workspace[data-preset] .doc-title-row h1,
+.app-shell.is-workspace[data-preset] .breadcrumb-current {
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .topbar-text-btn,
+.app-shell.is-workspace[data-preset] .icon-group,
+.app-shell.is-workspace[data-preset] .count-pill,
+.app-shell.is-workspace[data-preset] .mode-pill-wrap {
+  background: var(--ac-panel-2);
+  border-color: var(--ac-line);
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .topbar-text-btn:hover:not(:disabled),
+.app-shell.is-workspace[data-preset] .icon-btn:hover:not(:disabled) {
+  background: var(--ac-accent-soft);
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .topbar-text-btn.active,
+.app-shell.is-workspace[data-preset] .icon-btn.active {
+  background: var(--ac-accent-soft);
+  border-color: var(--ac-accent);
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .canvas-stage {
+  background: var(--ac-bg);
+}
+
+.app-shell.is-workspace[data-preset] .canvas-frame {
+  border-color: var(--ac-canvas-border);
+  box-shadow: var(--ac-shadow);
+}
+
+.app-shell.is-workspace[data-preset] [data-role='canvas-background'] {
+  fill: var(--ac-canvas-bg);
+}
+
+.app-shell.is-workspace[data-preset] .zoom-pill,
+.app-shell.is-workspace[data-preset] .attribution-legend,
+.app-shell.is-workspace[data-preset] .floating-toolbar,
+.app-shell.is-workspace[data-preset] .selection-toolbar,
+.app-shell.is-workspace[data-preset] .canvas-minimap,
+.app-shell.is-workspace[data-preset] .minimap-collapsed-btn,
+.app-shell.is-workspace[data-preset] .topbar-popover,
+.app-shell.is-workspace[data-preset] .mode-menu,
+.app-shell.is-workspace[data-preset] .command-dialog,
+.app-shell.is-workspace[data-preset] .confirm-dialog {
+  background: var(--ac-elevated);
+  border-color: var(--ac-line-strong);
+  color: var(--ac-text);
+  box-shadow: var(--ac-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.app-shell.is-workspace[data-preset] .attribution-chip {
+  color: var(--ac-muted);
+  border-color: var(--ac-line);
+}
+
+.app-shell.is-workspace[data-preset] .attribution-chip.active,
+.app-shell.is-workspace[data-preset] .ftool-btn.active,
+.app-shell.is-workspace[data-preset] .viewport-btn.active {
+  background: var(--ac-accent-soft);
+  color: var(--ac-text);
+  box-shadow: inset 0 0 0 1px var(--ac-accent);
+}
+
+.app-shell.is-workspace[data-preset] .ftool-btn:hover,
+.app-shell.is-workspace[data-preset] .viewport-btn:hover,
+.app-shell.is-workspace[data-preset] .selbar-btn:hover,
+.app-shell.is-workspace[data-preset] .selbar-icon-btn:hover {
+  background: var(--ac-accent-soft);
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .selbar-ai-btn {
+  background: var(--ac-accent);
+  color: var(--ac-accent-text);
+}
+
+.app-shell.is-workspace[data-preset] .right-workbench {
+  background: var(--ac-panel);
+  border-left-color: var(--ac-line);
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .right-tabs {
+  border-bottom-color: var(--ac-line);
+}
+
+.app-shell.is-workspace[data-preset] .right-tab-btn {
+  color: var(--ac-muted);
+}
+
+.app-shell.is-workspace[data-preset] .right-tab-btn.active {
+  background: var(--ac-accent-soft);
+  color: var(--ac-text);
+  box-shadow: inset 0 0 0 1px var(--ac-line-strong);
+}
+
+.app-shell.is-workspace[data-preset] .right-workbench strong,
+.app-shell.is-workspace[data-preset] .inspector strong,
+.app-shell.is-workspace[data-preset] .agent-text {
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .inspector-input,
+.app-shell.is-workspace[data-preset] .inspector-select,
+.app-shell.is-workspace[data-preset] .inspector-layer-search,
+.app-shell.is-workspace[data-preset] .inspector-num-field,
+.app-shell.is-workspace[data-preset] .audit-search-input,
+.app-shell.is-workspace[data-preset] .composer-shell,
+.app-shell.is-workspace[data-preset] .audit-card {
+  background: var(--ac-panel-2);
+  border-color: var(--ac-line);
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .inspector-num-field input,
+.app-shell.is-workspace[data-preset] .composer-input {
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .canvas-empty {
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .canvas-empty p {
+  color: var(--ac-muted);
+}
+
+.app-shell.is-workspace[data-preset] .template-card {
+  background: var(--ac-panel);
+  border-color: var(--ac-line);
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .template-card:hover {
+  border-color: var(--ac-accent);
+}
+
+.app-shell.is-workspace[data-preset] .template-card span:last-child {
+  color: var(--ac-muted);
+}
+
+.app-shell[data-preset] .settings-drawer {
+  background: var(--ac-panel);
+  border-left: 1px solid var(--ac-line);
+  color: var(--ac-text);
+}
+
+.app-shell[data-preset] .settings-head,
+.app-shell[data-preset] .settings-section,
+.app-shell[data-preset] .settings-foot {
+  border-color: var(--ac-line);
+}
+
+.app-shell[data-preset] .settings-hint,
+.app-shell[data-preset] .settings-note,
+.app-shell[data-preset] .settings-label,
+.app-shell[data-preset] .settings-head span {
+  color: var(--ac-muted);
+}
+
+.app-shell[data-preset] .settings-theme-btn,
+.app-shell[data-preset] .settings-effort-card,
+.app-shell[data-preset] .settings-text-input {
+  background: var(--ac-panel-2);
+  border-color: var(--ac-line);
+  color: var(--ac-text);
+}
+
+.app-shell[data-preset] .settings-theme-btn.active,
+.app-shell[data-preset] .settings-effort-card.active {
+  background: var(--ac-accent-soft);
+  border-color: var(--ac-accent);
+  color: var(--ac-text);
+}
+
+/* --------------------------------------------------------------------------
+   4. 主题选择器网格（8 套双色色卡）与顶栏弹出层
+   -------------------------------------------------------------------------- */
+
+.theme-picker-popover {
+  width: min(352px, calc(100vw - 24px));
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.theme-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.theme-picker-head strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.theme-mode-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-panel-2);
+}
+
+.theme-mode-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+.theme-mode-mini-btn.active {
+  background: var(--ac-accent);
+  color: var(--ac-accent-text);
+  font-weight: 600;
+}
+
+.theme-preset-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.theme-preset-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ac-muted);
+  margin-bottom: 5px;
+}
+
+.theme-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.theme-preset-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-panel-2);
+  color: var(--ac-text);
+  text-align: left;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.theme-preset-card:hover {
+  border-color: var(--ac-line-strong);
+}
+
+.theme-preset-card.active {
+  border-color: var(--ac-accent);
+  background: var(--ac-accent-soft);
+}
+
+.theme-preset-swatches {
+  flex: 0 0 auto;
+}
+
+.theme-swatch-bg {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(128, 128, 128, 0.32);
+}
+
+.theme-swatch-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.theme-preset-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.theme-preset-meta strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme-preset-meta span {
+  font-size: 10.5px;
+  color: var(--ac-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme-showcase-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-panel-2);
+  color: var(--ac-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.theme-showcase-link:hover {
+  border-color: var(--ac-accent);
+  background: var(--ac-accent-soft);
+}
+
+.settings-preset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.settings-showcase-btn {
+  font-size: 11.5px;
+  color: var(--ac-accent);
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   5. 专注无界模式（Zen Mode）
+   -------------------------------------------------------------------------- */
+
+.app-shell.is-workspace.is-zen-mode {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.app-shell.is-workspace.is-zen-mode .sidebar,
+.app-shell.is-workspace.is-zen-mode .topbar,
+.app-shell.is-workspace.is-zen-mode .right-workbench,
+.app-shell.is-workspace.is-zen-mode .right-resize-handle {
+  display: none;
+}
+
+.app-shell.is-workspace.is-zen-mode .workspace-body .canvas-stage {
+  padding-top: 56px;
+  padding-bottom: 76px;
+}
+
+.app-shell.is-workspace.is-zen-mode .zoom-pill.viewport-bar {
+  top: auto;
+  bottom: 18px;
+  left: 18px;
+}
+
+.zen-hud {
+  position: absolute;
+  top: 14px;
+  left: 18px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ac-line-strong);
+  background: var(--ac-elevated);
+  color: var(--ac-text);
+  box-shadow: var(--ac-shadow);
+  font-size: 12px;
+}
+
+.zen-hud-title {
+  font-weight: 600;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zen-hud-count {
+  color: var(--ac-muted);
+  font-size: 11.5px;
+}
+
+.zen-hud-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-panel-2);
+  color: var(--ac-text);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.zen-hud-btn:hover {
+  border-color: var(--ac-accent);
+  background: var(--ac-accent-soft);
+}
+
+.zen-hud-btn.is-primary {
+  background: var(--ac-accent);
+  border-color: var(--ac-accent);
+  color: var(--ac-accent-text);
+}
+
+/* --------------------------------------------------------------------------
+   6. 选中节点就地 AI 微调气泡
+   -------------------------------------------------------------------------- */
+
+.selection-toolbar-wrap {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.selection-toolbar-wrap .selection-toolbar {
+  position: static;
+  transform: none;
+}
+
+.selbar-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ac-line, rgba(148, 163, 184, 0.25));
+  background: var(--ac-panel-2, rgba(255, 255, 255, 0.08));
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.selbar-inline-btn.active {
+  border-color: var(--ac-accent, #2563eb);
+  background: var(--ac-accent-soft, rgba(37, 99, 235, 0.14));
+}
+
+.selbar-inline-ai-panel {
+  width: min(380px, calc(100vw - 32px));
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--ac-line-strong, rgba(148, 163, 184, 0.35));
+  background: var(--ac-elevated, #ffffff);
+  color: var(--ac-text, #111827);
+  box-shadow: var(--ac-shadow, 0 12px 30px rgba(0, 0, 0, 0.14));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.selbar-inline-ai-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.selbar-inline-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ac-line, rgba(148, 163, 184, 0.28));
+  background: var(--ac-panel-2, #f1f5f9);
+  color: inherit;
+  font-size: 11.5px;
+}
+
+.selbar-inline-chip:hover {
+  border-color: var(--ac-accent, #2563eb);
+  background: var(--ac-accent-soft, rgba(37, 99, 235, 0.12));
+}
+
+.selbar-inline-ai-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.selbar-inline-ai-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ac-line, rgba(148, 163, 184, 0.3));
+  background: var(--ac-panel-2, #f8fafc);
+  color: inherit;
+  font-size: 12px;
+}
+
+.selbar-inline-ai-submit {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--ac-accent, #2563eb);
+  color: var(--ac-accent-text, #ffffff);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.selbar-inline-ai-submit:disabled {
+  opacity: 0.45;
+}
+
+/* --------------------------------------------------------------------------
+   7. 独立炫彩产品展示页（Showcase）
+   -------------------------------------------------------------------------- */
+
+.app-shell.is-showcase {
+  display: block;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.app-shell.is-showcase[data-theme='dark'] {
+  background: #0a0b0f;
+  color: #eceef2;
+}
+
+.showcase-page {
+  position: relative;
+  min-height: 100vh;
+  padding: 20px 28px 44px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 32px;
+}
+
+.showcase-nav {
+  position: relative;
+  z-index: 2;
+  width: min(1040px, 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.showcase-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.showcase-brand strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.showcase-brand span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--ac-muted, #64748b);
+}
+
+.showcase-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.showcase-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.7);
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 500;
+  backdrop-filter: blur(16px);
+}
+
+.app-shell.is-showcase[data-theme='dark'] .showcase-nav-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f1f5f9;
+}
+
+.showcase-nav-btn.is-primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.showcase-hero {
+  position: relative;
+  z-index: 2;
+  width: min(760px, 100%);
+  text-align: center;
+  padding-top: 12px;
+}
+
+.showcase-hero h1 {
+  margin: 16px 0 0;
+  font-size: clamp(36px, 5vw, 56px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.08;
+}
+
+.app-shell.is-showcase[data-theme='dark'] .showcase-hero h1 {
+  color: #f8fafc;
+}
+
+.showcase-cta-row {
+  margin-top: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.showcase-cta-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--accent-gradient, linear-gradient(135deg, #0f766e, #0284c7));
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: 0 10px 26px rgba(15, 118, 110, 0.25);
+}
+
+.showcase-cta-secondary {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(255, 255, 255, 0.72);
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 500;
+  backdrop-filter: blur(14px);
+}
+
+.app-shell.is-showcase[data-theme='dark'] .showcase-cta-secondary {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+}
+
+.showcase-features {
+  position: relative;
+  z-index: 2;
+  width: min(1040px, 100%);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .showcase-features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .showcase-features {
+    grid-template-columns: 1fr;
+  }
+}
+
+.showcase-feature-card {
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(18px);
+}
+
+.app-shell.is-showcase[data-theme='dark'] .showcase-feature-card {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.showcase-feature-badge {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--accent);
+}
+
+.showcase-feature-card h3 {
+  margin: 8px 0 6px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.showcase-feature-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ac-muted, #64748b);
+}
+
+.showcase-presets {
+  position: relative;
+  z-index: 2;
+  width: min(1040px, 100%);
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(255, 255, 255, 0.66);
+  backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.app-shell.is-showcase[data-theme='dark'] .showcase-presets {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.showcase-presets-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.showcase-preset-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.showcase-preset-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.85);
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.app-shell.is-showcase[data-theme='dark'] .showcase-preset-pill {
+  background: rgba(17, 20, 27, 0.85);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+}
+
+.showcase-preset-pill.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.showcase-preset-swatch {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid;
+}
+
+.showcase-preset-swatch span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+/* 顶栏新增紧凑按钮自适应（1024px 视口防挤压） */
+@media (max-width: 1120px) {
+  .topbar-zen-label {
+    display: none;
+  }
+}

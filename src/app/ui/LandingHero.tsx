@@ -25,7 +25,7 @@ import {
   imageFilesFromTransfer,
   readImageFile,
 } from '../../agent/panel/images'
-import { PlusIcon, SendIcon } from './icons'
+import { PlusIcon, SendIcon, SparklesIcon } from './icons'
 
 const SUGGESTIONS = ['生成示例流程图', '画一条产品发布时间线', '制作技术方案对比表']
 
@@ -34,6 +34,8 @@ export interface LandingHeroProps {
   readonly onStartBlank: () => void
   readonly onImportCanvasFile?: (file: File) => void
   readonly onOpenSettings?: () => void
+  readonly onOpenShowcase?: () => void
+  readonly activePresetLabel?: string
   /** 当前模式的短标签;只在没有可切换项时作为纯文本展示 */
   readonly modeLabel?: string
   /** 可切换的运行模式;缺省或只有一项时不渲染选择器 */
@@ -47,6 +49,8 @@ export function LandingHero({
   onStartBlank,
   onImportCanvasFile,
   onOpenSettings,
+  onOpenShowcase,
+  activePresetLabel,
   modeLabel = 'Mock',
   modeOptions,
   activeMode,
@@ -143,6 +147,27 @@ export function LandingHero({
       <div className="landing-aurora aurora-b" aria-hidden="true" />
       <div className="landing-aurora aurora-c" aria-hidden="true" />
       <div className="landing-grid" aria-hidden="true" />
+
+      {(onOpenShowcase !== undefined || activePresetLabel !== undefined) && (
+        <div className="landing-top-actions">
+          {activePresetLabel !== undefined && (
+            <span className="landing-preset-badge" title="当前工作台外观主题">
+              {activePresetLabel}
+            </span>
+          )}
+          {onOpenShowcase !== undefined && (
+            <button
+              type="button"
+              className="landing-showcase-btn"
+              data-testid="open-showcase-btn"
+              onClick={onOpenShowcase}
+            >
+              <SparklesIcon size={13} />
+              <span>炫彩展示页</span>
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="landing-content">
         <div className="landing-kicker">

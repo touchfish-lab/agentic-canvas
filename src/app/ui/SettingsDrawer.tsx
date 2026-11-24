@@ -10,9 +10,11 @@ import type { ModeOption } from '../../agent/panel'
 import type { ThinkingEffort } from '../../agent/runtime'
 import type { WorkbenchTheme } from '../modelConfigPreference'
 import type { ProviderSettingsView } from '../providerSettings'
+import type { ThemePresetId } from '../themePresets'
 import { describeModeShort } from '../modeLabel'
 import { CloseIcon, MonitorIcon, MoonIcon, SparklesIcon, SunIcon } from './icons'
 import { ProviderSettingsSection } from './ProviderSettingsSection'
+import { ThemePresetGrid } from './ThemePickerPopover'
 
 export interface SettingsDrawerProps {
   readonly open: boolean
@@ -37,6 +39,9 @@ export interface SettingsDrawerProps {
   readonly collabStatusText?: string
   readonly theme?: WorkbenchTheme
   readonly onThemeChange?: (theme: WorkbenchTheme) => void
+  readonly activePresetId?: ThemePresetId
+  readonly onSelectPreset?: (id: ThemePresetId) => void
+  readonly onOpenShowcase?: () => void
   readonly thinkingEffort?: ThinkingEffort
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
   readonly customModel?: string
@@ -81,6 +86,9 @@ export function SettingsDrawer({
   collabStatusText,
   theme = 'system',
   onThemeChange,
+  activePresetId,
+  onSelectPreset,
+  onOpenShowcase,
   thinkingEffort = 'off',
   onThinkingEffortChange,
   customModel = '',
@@ -260,11 +268,33 @@ export function SettingsDrawer({
               </div>
             )}
 
+            {onSelectPreset !== undefined && activePresetId !== undefined && (
+              <div className="settings-field-block" style={{ marginTop: 12 }}>
+                <div className="settings-preset-head">
+                  <span className="settings-field-label">主题风格预设（8 套耐看主题）</span>
+                  {onOpenShowcase !== undefined && (
+                    <button
+                      type="button"
+                      className="settings-showcase-btn"
+                      data-testid="settings-open-showcase-btn"
+                      onClick={() => {
+                        onClose()
+                        onOpenShowcase()
+                      }}
+                    >
+                      炫彩展示页 →
+                    </button>
+                  )}
+                </div>
+                <ThemePresetGrid activePresetId={activePresetId} onSelectPreset={onSelectPreset} />
+              </div>
+            )}
+
             {/* 保持为抽屉内第一个 input.settings-switch,兼容既有用例 */}
             <label className="settings-toggle" style={{ marginTop: 10 }}>
               <span className="settings-toggle-text">
                 <strong>环境光效</strong>
-                <span>强调色随时间缓慢漂移，关闭后保持固定</span>
+                <span>作用于炫彩展示页的极光流光漂移，关闭后保持静止</span>
               </span>
               <input
                 type="checkbox"
