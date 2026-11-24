@@ -5,6 +5,8 @@
  * 说明: M1 阶段以内联样式渲染;样式主题化在 M2 交互打磨时统一处理
  */
 
+import type { ShapeKind } from '../../shared/element'
+
 /** 画布背景色 */
 export const CANVAS_BACKGROUND = '#ffffff'
 
@@ -22,6 +24,60 @@ export const HIGHLIGHT_PADDING = 8
 
 /** 聚焦内环与元素包围盒的留白间距 */
 export const FOCUS_PADDING = 4
+
+/** 画布底纹样式 */
+export type CanvasGridPattern = 'dots' | 'grid' | 'cross' | 'lines' | 'none'
+
+/** 画布视觉主题配置（直接提供具体色值，保障 SVG/PNG 导出所见即所得） */
+export interface CanvasVisualTheme {
+  readonly background: string
+  readonly borderColor: string
+  readonly pattern: CanvasGridPattern
+  readonly patternColor: string
+  readonly patternStrongColor?: string
+  readonly textColor: string
+  readonly connectorStroke: string
+  readonly connectorLabelBg: string
+  readonly connectorLabelBorder: string
+  readonly connectorLabelText: string
+  readonly shapeDefaultFill: string
+  readonly shapeDefaultStroke: string
+  readonly shapeKindColors: Readonly<
+    Record<ShapeKind, { readonly fill: string; readonly stroke: string; readonly color?: string }>
+  >
+  readonly wireframe?: boolean
+  readonly shapeBorderRadius?: number
+  readonly shapeShadow?: string
+  readonly highlightStroke?: string
+  readonly focusStroke?: string
+}
+
+/** 默认画布视觉主题（与既有 SVG 渲染基线保持一致） */
+export const DEFAULT_CANVAS_VISUAL_THEME: CanvasVisualTheme = {
+  background: CANVAS_BACKGROUND,
+  borderColor: '#e2e8f0',
+  pattern: 'dots',
+  patternColor: '#cbd5e1',
+  textColor: '#1e293b',
+  connectorStroke: CONNECTOR_DEFAULT_STROKE,
+  connectorLabelBg: 'rgba(255, 255, 255, 0.94)',
+  connectorLabelBorder: '#cbd5e1',
+  connectorLabelText: '#1e293b',
+  shapeDefaultFill: '#eef6ff',
+  shapeDefaultStroke: '#9dbfe8',
+  shapeKindColors: {
+    rectangle: { fill: '#eef6ff', stroke: '#9dbfe8', color: '#1e293b' },
+    circle: { fill: '#f0fdf4', stroke: '#8ac59d', color: '#1e293b' },
+    diamond: { fill: '#fff7ed', stroke: '#e4b27b', color: '#1e293b' },
+    triangle: { fill: '#fdf2f8', stroke: '#d8a0c0', color: '#1e293b' },
+    hexagon: { fill: '#f5f3ff', stroke: '#b8a5e3', color: '#1e293b' },
+    star: { fill: '#fffbea', stroke: '#dfbf70', color: '#1e293b' },
+  },
+  shapeBorderRadius: 8,
+  shapeShadow: 'drop-shadow(0 6px 12px rgba(31, 45, 61, 0.09))',
+  highlightStroke: HIGHLIGHT_STROKE,
+  focusStroke: FOCUS_STROKE,
+}
 
 /** 画布精选语义色卡(检查器、悬浮工具条与模板共用) */
 export interface CanvasColorPreset {

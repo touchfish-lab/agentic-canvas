@@ -352,3 +352,31 @@ export function AtSignIcon(props: AppIconProps) {
     </Icon>
   )
 }
+
+export function PaletteIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="13.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="17.5" cy="10.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="8.5" cy="7.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="6.5" cy="12.5" r="1" fill="currentColor" stroke="none" />
+      <path d="M12 2a10 10 0 000 20 1.8 1.8 0 001.8-1.8c0-.46-.18-.89-.48-1.22-.3-.32-.48-.76-.48-1.22a1.8 1.8 0 011.8-1.8H16a6 6 0 006-6c0-4.96-4.48-8-10-8z" />
+    </Icon>
+  )
+}
+
+export function MaximizeIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+    </Icon>
+  )
+}
+
+export function MinimizeIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
+    </Icon>
+  )
+}

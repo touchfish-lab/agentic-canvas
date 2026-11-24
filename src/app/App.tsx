@@ -97,7 +97,6 @@ import type { AttributedTransaction } from '../shared/transaction'
 import type { AgentImage } from '../shared/agent-runtime'
 import type { MentionedElementRef } from '../agent/skills/catalog'
 import { Sidebar } from './ui/Sidebar'
-import { useAmbientPalette } from './ui/ambient'
 import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
 import {
   readSystemPrefersDark,
@@ -105,8 +104,20 @@ import {
   saveWorkspaceTheme,
   type ResolvedTheme,
 } from './workspaceTheme'
+import {
+  THEME_PRESETS,
+  applyThemePresetCssVars,
+  getThemePreset,
+  resolveActiveThemePreset,
+  type DarkThemePresetId,
+  type LightThemePresetId,
+  type ThemePreset,
+  type ThemePresetId,
+} from './themePresets'
 import { LandingHero } from './ui/LandingHero'
 import { SettingsDrawer } from './ui/SettingsDrawer'
+import { ThemePickerPopover } from './ui/ThemePickerPopover'
+import { ShowcaseView } from './ui/ShowcaseView'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
 import {
   MAX_SESSION_TRANSACTIONS,
@@ -138,8 +149,11 @@ import {
   CloseIcon,
   DownloadIcon,
   GridIcon,
+  MaximizeIcon,
+  MinimizeIcon,
   MoonIcon,
   MoreHorizontalIcon,
+  PaletteIcon,
   PanelRightIcon,
   RedoIcon,
   SearchIcon,
@@ -210,6 +224,11 @@ function readRoomFromQuery(): string | null {
   if (typeof window === 'undefined' || !window.location?.search) return null
   const raw = new URLSearchParams(window.location.search).get('room')?.trim() ?? ''
   return raw.length > 0 ? raw.slice(0, 128) : null
+}
+
+function readShowcaseFromQuery(): boolean {
+  if (typeof window === 'undefined' || !window.location?.search) return false
+  return new URLSearchParams(window.location.search).get('view')?.trim() === 'showcase'
 }
 
 function positiveNumber(value: string | undefined): number | undefined {
@@ -514,11 +533,11 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     workbenchPrefs.theme,
     systemPrefersDark,
   )
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = effectiveTheme
-    document.documentElement.style.colorScheme = effectiveTheme
-  }, [effectiveTheme])
+  const activePreset = resolveActiveThemePreset(
+    effectiveTheme,
+    workbenchPrefs.lightPreset,
+    workbenchPrefs.darkPreset,
+  )
 
   const [mentionHolder] = useState(() => {
     let ids: readonly string[] = []
@@ -548,6 +567,24 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       return next
     })
   }, [])
+
+  const handleSelectPreset = useCallback(
+    (presetId: ThemePresetId) => {
+      const preset = getThemePreset(presetId)
+      updateWorkbenchPrefs(
+        preset.polarity === 'dark'
+          ? {
+              darkPreset: preset.id as DarkThemePresetId,
+              ...(effectiveTheme !== 'dark' ? { theme: 'dark' } : {}),
+            }
+          : {
+              lightPreset: preset.id as LightThemePresetId,
+              ...(effectiveTheme !== 'light' ? { theme: 'light' } : {}),
+            },
+      )
+    },
+    [effectiveTheme, updateWorkbenchPrefs],
+  )
 
   const imageMode: 'native' | 'local' =
     import.meta.env.VITE_AGENT_IMAGE_MODE === 'local' ? 'local' : 'native'
@@ -680,9 +717,38 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [rightCollapsed, setRightCollapsed] = useState(false)
+  const [zenMode, setZenMode] = useState(false)
+  const zenRestoreRef = useRef<{
+    readonly sidebarCollapsed: boolean
+    readonly rightCollapsed: boolean
+  } | null>(null)
+  const [showcaseOpen, setShowcaseOpen] = useState(readShowcaseFromQuery)
   const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
   // 归因着色与图例筛选状态 (A3 / P1)
   const [attributionEnabled, setAttributionEnabled] = useState(loadAttributionEnabled)
+
+  const handleToggleZenMode = useCallback(
+    (force?: boolean) => {
+      const next = force ?? !zenMode
+      if (next === zenMode) return
+      if (next) {
+        zenRestoreRef.current = { sidebarCollapsed, rightCollapsed }
+        setSidebarCollapsed(true)
+        setRightCollapsed(true)
+        setZenMode(true)
+      } else {
+        const restored = zenRestoreRef.current
+        zenRestoreRef.current = null
+        if (restored !== null) {
+          setSidebarCollapsed(restored.sidebarCollapsed)
+          setRightCollapsed(restored.rightCollapsed)
+        }
+        setZenMode(false)
+      }
+    },
+    [rightCollapsed, sidebarCollapsed, zenMode],
+  )
 
   useEffect(() => {
     if (!settingsOpen) return
@@ -784,7 +850,16 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   }, [])
 
   const appRef = useRef<HTMLDivElement>(null)
-  useAmbientPalette(appRef, ambientEnabled)
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = effectiveTheme
+    document.documentElement.dataset.preset = activePreset.id
+    document.documentElement.style.colorScheme = effectiveTheme
+    applyThemePresetCssVars(document.documentElement, activePreset)
+    if (appRef.current !== null) {
+      applyThemePresetCssVars(appRef.current, activePreset)
+    }
+  }, [activePreset, effectiveTheme])
 
   useEffect(() => attachPersistenceSaver(store, storage), [store, storage])
   useEffect(() => {
@@ -906,6 +981,32 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     [canvasPrompts, mentionHolder, store],
   )
 
+  const handleEnterFromShowcase = (presetId?: ThemePresetId) => {
+    if (presetId !== undefined) {
+      handleSelectPreset(presetId)
+    }
+    setShowcaseOpen(false)
+    setStarted(true)
+    setView('canvas')
+  }
+
+  const handleStartDemoFromShowcase = (template: TemplateId) => {
+    setShowcaseOpen(false)
+    setStarted(true)
+    setView('canvas')
+    if (Object.keys(store.getDocument().elements).length === 0) {
+      const actorId =
+        collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
+      store.applyTransaction(
+        buildUserCreateTransaction(
+          createTemplateElements(template, activePreset.canvas),
+          undefined,
+          actorId,
+        ),
+      )
+    }
+  }
+
   const doClearAllCanvas = () => {
     for (const key of Object.keys(window.localStorage)) {
       if (key.startsWith('ac::')) window.localStorage.removeItem(key)
@@ -916,11 +1017,28 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   return (
     <div
       ref={appRef}
-      className={`app-shell ${started ? 'is-workspace' : 'is-landing'}${started && sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${effectiveTheme === 'dark' ? ' is-dark-workspace is-dark-theme' : ''}`}
+      className={`app-shell ${showcaseOpen ? 'is-showcase' : started ? 'is-workspace' : 'is-landing'}${!showcaseOpen && started && sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${!showcaseOpen && started && view === 'canvas' && zenMode ? ' is-zen-mode' : ''}${effectiveTheme === 'dark' ? ' is-dark-workspace is-dark-theme' : ''}`}
       data-theme={effectiveTheme}
+      data-preset={activePreset.id}
       data-theme-pref={workbenchPrefs.theme}
     >
-      {!started ? (
+      {showcaseOpen ? (
+        <ShowcaseView
+          activePreset={activePreset}
+          ambientEnabled={ambientEnabled}
+          hasCanvasElements={Object.keys(activeSession?.document.elements ?? {}).length > 0}
+          onEnterWorkspace={handleEnterFromShowcase}
+          onStartDemo={handleStartDemoFromShowcase}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onExitShowcase={() => {
+            setShowcaseOpen(false)
+            if (!started) {
+              setStarted(true)
+              setView('canvas')
+            }
+          }}
+        />
+      ) : !started ? (
         <>
           <Sidebar
             onFocusAgent={() => {
@@ -982,6 +1100,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onStartBlank={() => startWorkspace()}
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
             onOpenSettings={() => setSettingsOpen(true)}
+            onOpenShowcase={() => setShowcaseOpen(true)}
+            activePresetLabel={`${activePreset.code} ${activePreset.name}`}
             modeLabel={describeModeShort(runtimeLabel, runtimeModel)}
             modeOptions={modeOptions}
             activeMode={agentMode}
@@ -1028,6 +1148,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             setAttributionEnabled={setAttributionEnabled}
             workbenchPrefs={workbenchPrefs}
             effectiveTheme={effectiveTheme}
+            activePreset={activePreset}
+            onSelectPreset={handleSelectPreset}
             updateWorkbenchPrefs={updateWorkbenchPrefs}
             collabClientRef={collabClientRef}
             collabStatus={collabStatus}
@@ -1036,6 +1158,11 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onCollabModeChange={handleCollabModeChange}
             sidebarCollapsed={sidebarCollapsed}
             onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
+            rightCollapsed={rightCollapsed}
+            setRightCollapsed={setRightCollapsed}
+            zenMode={zenMode}
+            onToggleZenMode={handleToggleZenMode}
+            onOpenShowcase={() => setShowcaseOpen(true)}
             onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
             onMentionedIdsChange={handleMentionedIdsChange}
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
@@ -1078,6 +1205,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         }
         theme={workbenchPrefs.theme}
         onThemeChange={(theme) => updateWorkbenchPrefs({ theme })}
+        activePresetId={activePreset.id}
+        onSelectPreset={handleSelectPreset}
+        onOpenShowcase={() => setShowcaseOpen(true)}
         thinkingEffort={workbenchPrefs.thinkingEffort}
         onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
         customModel={workbenchPrefs.customModel}
@@ -1161,6 +1291,8 @@ interface WorkspaceShellProps {
   readonly setAttributionEnabled: React.Dispatch<React.SetStateAction<boolean>>
   readonly workbenchPrefs: WorkbenchPreferences
   readonly effectiveTheme: ResolvedTheme
+  readonly activePreset: ThemePreset
+  readonly onSelectPreset: (id: ThemePresetId) => void
   readonly updateWorkbenchPrefs: (patch: Partial<WorkbenchPreferences>) => void
   readonly collabClientRef: { current: CanvasCollabClient | null }
   readonly collabStatus: CollabStatus
@@ -1169,6 +1301,11 @@ interface WorkspaceShellProps {
   readonly onCollabModeChange: (mode: CollabMode) => void
   readonly sidebarCollapsed: boolean
   readonly onToggleSidebarCollapse: () => void
+  readonly rightCollapsed: boolean
+  readonly setRightCollapsed: React.Dispatch<React.SetStateAction<boolean>>
+  readonly zenMode: boolean
+  readonly onToggleZenMode: (force?: boolean) => void
+  readonly onOpenShowcase: () => void
   readonly onOpenClearAllConfirm: () => void
   readonly onMentionedIdsChange: (ids: readonly string[]) => void
   readonly onImportCanvasFile: (file: File) => void
@@ -1206,6 +1343,8 @@ function WorkspaceShell({
   setAttributionEnabled,
   workbenchPrefs,
   effectiveTheme,
+  activePreset,
+  onSelectPreset,
   updateWorkbenchPrefs,
   collabClientRef,
   collabStatus,
@@ -1214,6 +1353,11 @@ function WorkspaceShell({
   onCollabModeChange,
   sidebarCollapsed,
   onToggleSidebarCollapse,
+  rightCollapsed,
+  setRightCollapsed,
+  zenMode,
+  onToggleZenMode,
+  onOpenShowcase,
   onOpenClearAllConfirm,
   onMentionedIdsChange,
   onImportCanvasFile,
@@ -1227,9 +1371,9 @@ function WorkspaceShell({
     useCanvasUndo(store, activeSession?.id, activeActorId)
 
   const [rightTab, setRightTab] = useState<RightTab>('agent')
-  const [rightCollapsed, setRightCollapsed] = useState(false)
   const [rightWidth, setRightWidth] = useState(356)
   const [canvasMoreOpen, setCanvasMoreOpen] = useState(false)
+  const [themePickerOpen, setThemePickerOpen] = useState(false)
   const [auditElementFilter, setAuditElementFilter] = useState<string | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
   const [healthOpen, setHealthOpen] = useState(false)
@@ -1386,12 +1530,15 @@ function WorkspaceShell({
 
   // 点击外部或按 Escape 收起顶栏弹层
   useEffect(() => {
-    if (!exportMenuOpen && !collabMenuOpen && !healthOpen && !canvasMoreOpen) return
+    if (!exportMenuOpen && !collabMenuOpen && !healthOpen && !canvasMoreOpen && !themePickerOpen) {
+      return
+    }
     const closeAll = () => {
       setExportMenuOpen(false)
       setCollabMenuOpen(false)
       setHealthOpen(false)
       setCanvasMoreOpen(false)
+      setThemePickerOpen(false)
     }
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target
@@ -1407,7 +1554,7 @@ function WorkspaceShell({
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [exportMenuOpen, collabMenuOpen, healthOpen, canvasMoreOpen])
+  }, [exportMenuOpen, collabMenuOpen, healthOpen, canvasMoreOpen, themePickerOpen])
 
   // Space 按住平移视口支持
   useEffect(() => {
@@ -1538,7 +1685,7 @@ function WorkspaceShell({
     [commitCreate, store],
   )
 
-  // 全局快捷键: Cmd+K 命令面板 + 复制/粘贴/克隆
+  // 全局快捷键: Cmd+K 命令面板 + Ctrl/Cmd+Shift+F 专注模式 + 复制/粘贴/克隆
   useEffect(() => {
     const isEditable = (target: EventTarget | null) =>
       target instanceof Element &&
@@ -1553,6 +1700,11 @@ function WorkspaceShell({
       }
       if (view !== 'canvas' || isEditable(event.target)) return
       const key = event.key.toLowerCase()
+      if (mod && event.shiftKey && key === 'f') {
+        event.preventDefault()
+        onToggleZenMode()
+        return
+      }
       if (mod && key === 'c') {
         const docElements = store.getDocument().elements
         const selected = store.getSnapshot().selectedIds
@@ -1618,7 +1770,7 @@ function WorkspaceShell({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [cloneElementsBatch, commitCreate, store, view])
+  }, [cloneElementsBatch, commitCreate, onToggleZenMode, store, view])
 
   const nextToolbarPoint = (): Point => {
     const step = (elementCount % 6) * 48
@@ -1648,7 +1800,7 @@ function WorkspaceShell({
   }
 
   const handleUseTemplate = (template: TemplateId) => {
-    commitCreate(createTemplateElements(template))
+    commitCreate(createTemplateElements(template, activePreset.canvas))
   }
 
   const resetEditorState = () => {
@@ -1993,6 +2145,7 @@ function WorkspaceShell({
   }
 
   const handleSendInRightAgent = (prompt: string) => {
+    if (zenMode) onToggleZenMode(false)
     setView('canvas')
     setRightCollapsed(false)
     setRightTab('agent')
@@ -2020,6 +2173,26 @@ function WorkspaceShell({
 
   const selectedElements = visibleElements.filter((el) => snapshot.selectedIds.includes(el.id))
 
+  const handleInlineAskAi = (prompt: string) => {
+    const labels = selectedElements
+      .map((el) => elementLabels[el.id] ?? el.id)
+      .slice(0, 4)
+      .join('、')
+    const enrichedPrompt =
+      selectedElements.length > 0
+        ? `针对当前选中的 ${selectedElements.length} 个元素（${labels}）：${prompt}`
+        : prompt
+    if (zenMode) {
+      void harness.send(enrichedPrompt)
+      setWorkbenchToast('已向 AI 发送就地微调指令，可随时退出专注查看过程')
+      return
+    }
+    setView('canvas')
+    setRightCollapsed(false)
+    setRightTab('agent')
+    void harness.send(enrichedPrompt)
+  }
+
   const collabButtonLabel =
     collabStatus.mode === 'standalone'
       ? '协同'
@@ -2045,6 +2218,7 @@ function WorkspaceShell({
         label: '切换右侧面板：属性与结构',
         hint: '检查器',
         run: () => {
+          if (zenMode) onToggleZenMode(false)
           setView('canvas')
           setRightCollapsed(false)
           setRightTab('inspector')
@@ -2055,6 +2229,7 @@ function WorkspaceShell({
         label: '切换右侧面板：AI 同屏协作',
         hint: 'Agent',
         run: () => {
+          if (zenMode) onToggleZenMode(false)
           setView('canvas')
           setRightCollapsed(false)
           setRightTab('agent')
@@ -2065,6 +2240,7 @@ function WorkspaceShell({
         label: '切换右侧面板：人机操作日志',
         hint: `${auditSummary.counts.total} 条`,
         run: () => {
+          if (zenMode) onToggleZenMode(false)
           setView('canvas')
           setRightCollapsed(false)
           setRightTab('audit')
@@ -2081,6 +2257,7 @@ function WorkspaceShell({
         label: '查看画布结构健康体检',
         hint: `${healthReport.issues.length} 项建议`,
         run: () => {
+          if (zenMode) onToggleZenMode(false)
           setView('canvas')
           setHealthOpen(true)
         },
@@ -2109,6 +2286,27 @@ function WorkspaceShell({
         hint: '会话',
         run: handleNewCanvas,
       },
+      {
+        id: 'cmd-zen-mode',
+        label: zenMode ? '退出专注无界模式' : '进入专注无界模式',
+        hint: 'Ctrl+Shift+F',
+        run: () => {
+          setView('canvas')
+          onToggleZenMode()
+        },
+      },
+      {
+        id: 'cmd-open-showcase',
+        label: '打开炫彩产品展示页',
+        hint: 'Showcase',
+        run: onOpenShowcase,
+      },
+      ...THEME_PRESETS.map((preset) => ({
+        id: `cmd-preset-${preset.id}`,
+        label: `切换主题：${preset.code} ${preset.name}`,
+        hint: preset.polarity === 'dark' ? '深色主题' : '浅色主题',
+        run: () => onSelectPreset(preset.id),
+      })),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -2117,6 +2315,10 @@ function WorkspaceShell({
       effectiveTheme,
       activeSession?.title,
       elementCount,
+      zenMode,
+      onToggleZenMode,
+      onOpenShowcase,
+      onSelectPreset,
     ],
   )
 
@@ -2430,6 +2632,7 @@ function WorkspaceShell({
                 onClick={() => {
                   setExportMenuOpen(false)
                   setCollabMenuOpen(false)
+                  setThemePickerOpen(false)
                   setCanvasMoreOpen(false)
                   setHealthOpen((prev) => !prev)
                 }}
@@ -2494,6 +2697,7 @@ function WorkspaceShell({
                   if (view !== 'canvas') setView('canvas')
                   setCollabMenuOpen(false)
                   setHealthOpen(false)
+                  setThemePickerOpen(false)
                   setCanvasMoreOpen(false)
                   setExportMenuOpen((prev) => !prev)
                 }}
@@ -2552,6 +2756,7 @@ function WorkspaceShell({
                 onClick={() => {
                   setExportMenuOpen(false)
                   setHealthOpen(false)
+                  setThemePickerOpen(false)
                   setCanvasMoreOpen(false)
                   setCollabMenuOpen((prev) => !prev)
                 }}
@@ -2639,6 +2844,57 @@ function WorkspaceShell({
               {effectiveTheme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
             </button>
 
+            <div className="topbar-popover-wrap">
+              <button
+                type="button"
+                className={`icon-btn${themePickerOpen ? ' active' : ''}`}
+                data-testid="theme-preset-btn"
+                title={`切换工作台主题 · 当前：${activePreset.code} ${activePreset.name}`}
+                aria-label="切换主题预设"
+                aria-haspopup="dialog"
+                aria-expanded={themePickerOpen}
+                onClick={() => {
+                  setHealthOpen(false)
+                  setExportMenuOpen(false)
+                  setCollabMenuOpen(false)
+                  setCanvasMoreOpen(false)
+                  setThemePickerOpen((prev) => !prev)
+                }}
+              >
+                <PaletteIcon size={16} />
+              </button>
+              {themePickerOpen && (
+                <ThemePickerPopover
+                  themeMode={workbenchPrefs.theme}
+                  onThemeModeChange={(theme) => updateWorkbenchPrefs({ theme })}
+                  activePresetId={activePreset.id}
+                  onSelectPreset={(id) => {
+                    onSelectPreset(id)
+                    setThemePickerOpen(false)
+                  }}
+                  onOpenShowcase={() => {
+                    setThemePickerOpen(false)
+                    onOpenShowcase()
+                  }}
+                />
+              )}
+            </div>
+
+            {view === 'canvas' && (
+              <button
+                type="button"
+                className={`topbar-text-btn${zenMode ? ' active' : ''}`}
+                data-testid="zen-mode-toggle-btn"
+                title="专注无界模式 (Ctrl/Cmd+Shift+F)"
+                aria-label="切换专注无界模式"
+                aria-pressed={zenMode}
+                onClick={() => onToggleZenMode()}
+              >
+                <MaximizeIcon size={15} />
+                <span className="topbar-zen-label">专注</span>
+              </button>
+            )}
+
             <button
               type="button"
               className="icon-btn"
@@ -2677,6 +2933,7 @@ function WorkspaceShell({
                   setHealthOpen(false)
                   setExportMenuOpen(false)
                   setCollabMenuOpen(false)
+                  setThemePickerOpen(false)
                   setCanvasMoreOpen((prev) => !prev)
                 }}
               >
@@ -2703,6 +2960,19 @@ function WorkspaceShell({
                       <span>切至全屏对话流查看完整执行记录</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="popover-action-item"
+                    data-testid="open-showcase-menu-item"
+                    onClick={() => {
+                      setCanvasMoreOpen(false)
+                      onOpenShowcase()
+                    }}
+                  >
+                    <strong>打开炫彩展示页</strong>
+                    <span>全屏浏览原版极光展示页与能力导览</span>
+                  </button>
                   <button
                     type="button"
                     role="menuitem"
@@ -2810,7 +3080,12 @@ function WorkspaceShell({
                     </header>
                     <div className="result-canvas">
                       <div className="result-canvas-view">
-                        <CanvasView store={store} width={CANVAS_WIDTH} height={CANVAS_HEIGHT} />
+                        <CanvasView
+                          store={store}
+                          width={CANVAS_WIDTH}
+                          height={CANVAS_HEIGHT}
+                          canvasTheme={activePreset.canvas}
+                        />
                       </div>
                     </div>
                     <footer className="result-footer">
@@ -2854,6 +3129,7 @@ function WorkspaceShell({
                     store={store}
                     width={CANVAS_WIDTH}
                     height={CANVAS_HEIGHT}
+                    canvasTheme={activePreset.canvas}
                     svgRefCallback={(node) => {
                       canvasSvgRef.current = node
                     }}
@@ -3070,6 +3346,35 @@ function WorkspaceShell({
                 </button>
               </div>
 
+              {/* 专注无界模式轻量悬浮 HUD */}
+              {zenMode && view === 'canvas' && (
+                <div className="zen-hud" data-testid="zen-hud">
+                  <span className="zen-hud-title">{activeSession?.title ?? '未命名画布'}</span>
+                  <span className="zen-hud-count">{elementCount} 元素</span>
+                  <button
+                    type="button"
+                    className="zen-hud-btn"
+                    data-testid="zen-open-agent-btn"
+                    onClick={() => {
+                      onToggleZenMode(false)
+                      setRightCollapsed(false)
+                      setRightTab('agent')
+                    }}
+                  >
+                    展开 AI
+                  </button>
+                  <button
+                    type="button"
+                    className="zen-hud-btn is-primary"
+                    data-testid="exit-zen-mode-btn"
+                    onClick={() => onToggleZenMode(false)}
+                  >
+                    <MinimizeIcon size={13} />
+                    退出专注
+                  </button>
+                </div>
+              )}
+
               {/* 选中元素浮动操作条 */}
               {!editorPoint && (
                 <SelectionToolbar
@@ -3078,11 +3383,13 @@ function WorkspaceShell({
                   onDuplicateSelected={() => cloneElementsBatch(snapshot.selectedIds)}
                   onDeleteSelected={() => handleDeleteSelected(snapshot.selectedIds)}
                   onViewHistory={(id) => {
+                    if (zenMode) onToggleZenMode(false)
                     setAuditElementFilter(id)
                     setRightCollapsed(false)
                     setRightTab('audit')
                   }}
                   onAskAi={handleSendInRightAgent}
+                  onInlineAskAi={handleInlineAskAi}
                 />
               )}
 

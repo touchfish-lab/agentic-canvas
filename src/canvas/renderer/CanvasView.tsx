@@ -35,7 +35,7 @@ import type { CanvasStore } from '../../shared/store'
 import type { AttributionKind, ElementAttribution } from '../attribution'
 import { connectorBoundingBoxFromPoints, roundedPolylinePath } from './connectorPath'
 import { ElementView } from './ElementView'
-import { CANVAS_BACKGROUND } from './theme'
+import { DEFAULT_CANVAS_VISUAL_THEME, type CanvasVisualTheme } from './theme'
 import { useCanvasSnapshot } from './useCanvasSnapshot'
 
 const CANVAS_DEFAULT_WIDTH = 1600
@@ -103,6 +103,8 @@ export interface CanvasViewProps {
   readonly onCreateAtPoint?: (point: Point) => void
   /** Dry-Run 预览计划变更(在用户确认前以半透明叠加层展示) */
   readonly plannedPreview?: PlannedChanges | null
+  /** 画布视觉主题配置（缺省时使用默认亮色主题） */
+  readonly canvasTheme?: CanvasVisualTheme
   /** 暴露内部 SVG 节点引用供导出能力读取 */
   readonly svgRefCallback?: (svg: SVGSVGElement | null) => void
   /** 叠加层(行内文本编辑器等), 渲染在画布容器内、SVG 之上 */
@@ -237,6 +239,7 @@ export function CanvasView({
   activeCreateTool = 'select',
   onCreateAtPoint,
   plannedPreview = null,
+  canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
   svgRefCallback,
   children,
 }: CanvasViewProps) {
@@ -1022,8 +1025,8 @@ export function CanvasView({
         width,
         height,
         overflow: 'auto',
-        background: CANVAS_BACKGROUND,
-        border: '1px solid #e2e8f0',
+        background: canvasTheme.background,
+        border: `1px solid ${canvasTheme.borderColor}`,
         borderRadius: 8,
       }}
     >
@@ -1041,10 +1044,49 @@ export function CanvasView({
         style={{ display: 'block', userSelect: 'none' }}
       >
         <defs>
-          {/* 工作台视觉:极浅的点阵网格,让空白画布保持可读的空间感 */}
-          <pattern id="canvas-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-            <circle cx="1" cy="1" r="1.15" fill="#cbd5e1" opacity="0.72" />
-          </pattern>
+          {canvasTheme.pattern === 'dots' && (
+            <pattern id="canvas-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+              <circle cx="1" cy="1" r="1.15" fill={canvasTheme.patternColor} opacity="0.72" />
+            </pattern>
+          )}
+          {canvasTheme.pattern === 'grid' && (
+            <pattern id="canvas-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+              <path
+                d="M 24 0 L 0 0 0 24"
+                fill="none"
+                stroke={canvasTheme.patternColor}
+                strokeWidth="1"
+              />
+            </pattern>
+          )}
+          {canvasTheme.pattern === 'cross' && (
+            <pattern id="canvas-dot-grid" width="96" height="96" patternUnits="userSpaceOnUse">
+              <path
+                d="M 24 0 V 96 M 48 0 V 96 M 72 0 V 96 M 0 24 H 96 M 0 48 H 96 M 0 72 H 96"
+                fill="none"
+                stroke={canvasTheme.patternColor}
+                strokeWidth="0.75"
+              />
+              <path
+                d="M 96 0 L 0 0 0 96"
+                fill="none"
+                stroke={canvasTheme.patternStrongColor ?? canvasTheme.patternColor}
+                strokeWidth="1"
+              />
+            </pattern>
+          )}
+          {canvasTheme.pattern === 'lines' && (
+            <pattern id="canvas-dot-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+              <line
+                x1="0"
+                y1="28"
+                x2="28"
+                y2="28"
+                stroke={canvasTheme.patternColor}
+                strokeWidth="1"
+              />
+            </pattern>
+          )}
         </defs>
         <rect
           data-role="canvas-background"
@@ -1052,16 +1094,18 @@ export function CanvasView({
           y={0}
           width={width}
           height={height}
-          fill={CANVAS_BACKGROUND}
+          fill={canvasTheme.background}
         />
-        <rect
-          x={0}
-          y={0}
-          width={width}
-          height={height}
-          fill="url(#canvas-dot-grid)"
-          pointerEvents="none"
-        />
+        {canvasTheme.pattern !== 'none' && (
+          <rect
+            x={0}
+            y={0}
+            width={width}
+            height={height}
+            fill="url(#canvas-dot-grid)"
+            pointerEvents="none"
+          />
+        )}
         <g data-layer="connectors">
           {connectors.map((element) => {
             const elemAttr = showAttribution ? attributions?.[element.id] : undefined
@@ -1076,6 +1120,7 @@ export function CanvasView({
                 focused={focusedId === element.id}
                 attribution={elemAttr}
                 dimmed={dimmed}
+                canvasTheme={canvasTheme}
                 onPointerDown={(event) => beginDrag(event, element)}
               />
             )
@@ -1101,6 +1146,7 @@ export function CanvasView({
                   focused={focusedId === element.id}
                   attribution={elemAttr}
                   dimmed={dimmed}
+                  canvasTheme={canvasTheme}
                   onPointerDown={(event) => beginDrag(event, element)}
                 />
               </g>

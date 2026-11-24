@@ -3,6 +3,14 @@
  */
 
 import type { ThinkingEffort } from '../agent/runtime'
+import {
+  DEFAULT_DARK_PRESET,
+  DEFAULT_LIGHT_PRESET,
+  isDarkThemePresetId,
+  isLightThemePresetId,
+  type DarkThemePresetId,
+  type LightThemePresetId,
+} from './themePresets'
 import { isWorkspaceTheme, loadWorkspaceTheme, type WorkspaceTheme } from './workspaceTheme'
 
 export type WorkbenchTheme = WorkspaceTheme
@@ -12,6 +20,8 @@ export interface WorkbenchPreferences {
   readonly customModel: string
   readonly dryRunPreview: boolean
   readonly theme: WorkbenchTheme
+  readonly lightPreset: LightThemePresetId
+  readonly darkPreset: DarkThemePresetId
   readonly userName: string
 }
 
@@ -22,6 +32,8 @@ export const DEFAULT_WORKBENCH_PREFERENCES: WorkbenchPreferences = {
   customModel: '',
   dryRunPreview: false,
   theme: 'system',
+  lightPreset: DEFAULT_LIGHT_PRESET,
+  darkPreset: DEFAULT_DARK_PRESET,
   userName: '本地创作者',
 }
 
@@ -53,6 +65,12 @@ export function loadWorkbenchPreferences(): WorkbenchPreferences {
           ? parsed.dryRunPreview
           : DEFAULT_WORKBENCH_PREFERENCES.dryRunPreview,
       theme: isWorkspaceTheme(parsed.theme) ? parsed.theme : legacyTheme,
+      lightPreset: isLightThemePresetId(parsed.lightPreset)
+        ? parsed.lightPreset
+        : DEFAULT_WORKBENCH_PREFERENCES.lightPreset,
+      darkPreset: isDarkThemePresetId(parsed.darkPreset)
+        ? parsed.darkPreset
+        : DEFAULT_WORKBENCH_PREFERENCES.darkPreset,
       userName:
         typeof parsed.userName === 'string' && parsed.userName.trim() !== ''
           ? parsed.userName.trim().slice(0, 32)
