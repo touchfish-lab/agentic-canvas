@@ -15,6 +15,11 @@ import {
 } from '../harness'
 import { LIVE_STEER_PREFIX } from '../runtime/providers/runtime'
 import { AgentSession } from '../session/session'
+import {
+  clearRemoteAgentEvents,
+  fetchRemoteAgentEvents,
+  syncRemoteAgentEvents,
+} from '../session/remote'
 import { CanvasAgentLock, getTabOwner } from '../session/canvasLock'
 import { describeAgentImages } from '../../canvas/visual/attachments'
 import { disposeSharedOcrProvider } from '../../canvas/visual/ocr'
@@ -140,6 +145,42 @@ export function useAgentHarness(
   const [episodeModels, setEpisodeModels] = useState<Readonly<Record<string, string>>>(
     initialView.episodeModels,
   )
+
+  useEffect(() => {
+    if (import.meta.env.MODE === 'test') return
+    const targetCanvasId = canvasId ?? 'default'
+    session.setPersistenceHooks({
+      onFlush: (id, events) => {
+        void syncRemoteAgentEvents(id, events)
+      },
+      onClear: (id) => {
+        void clearRemoteAgentEvents(id)
+      },
+    })
+
+    let cancelled = false
+    if (session.events().length > 0) {
+      void syncRemoteAgentEvents(targetCanvasId, session.events())
+    } else {
+      void fetchRemoteAgentEvents(targetCanvasId).then((remoteEvents) => {
+        if (cancelled || remoteEvents === null || remoteEvents.length === 0) return
+        if (!session.hydrateRemoteEvents(remoteEvents)) return
+        if (lock.snapshot().owned) session.recoverInterruptedTurns()
+        const restoredView = deriveSessionView(session.events())
+        setEntries(restoredView.entries)
+        setRecords(restoredView.records)
+        setEpisodes(restoredView.episodes)
+        setEpisodePrompts(restoredView.episodePrompts)
+        setEpisodeModels(restoredView.episodeModels)
+        setDiagnostics(deriveSessionDiagnostics(session.events()))
+      })
+    }
+
+    return () => {
+      cancelled = true
+      session.setPersistenceHooks(undefined)
+    }
+  }, [canvasId, lock, session])
   const [busy, setBusy] = useState(false)
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null)
   const [lastCompletedTurn, setLastCompletedTurn] = useState<CompletedTurnInfo | null>(null)

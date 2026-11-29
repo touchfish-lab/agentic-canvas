@@ -10,6 +10,6 @@
 - [x] 3.2 在 `src/server/index.ts`、`vite.config.ts`、`.env.example` 与 `playwright.config.ts` 挂载持久化路由与环境隔离
 
 ## 4. 前端同步与 LLM 缓存接入
-- [ ] 4.1 实现 `src/app/remotePersistence.ts` 并接入 `App.tsx` 与 `AgentSession`，附同步与离线降级测试
+- [x] 4.1 实现 `src/app/remotePersistence.ts` 并接入 `App.tsx` 与 `AgentSession`，附同步与离线降级测试
 - [ ] 4.2 将 `LlmCacheRepository` 接入 `provider-proxy.ts`（`ENABLE_LLM_CACHE` + `X-Agentic-Cache`）并补充测试与文档
 - [ ] 4.3 运行全量校验（`lint` / `format:check` / `typecheck` / `test` / `eval:mock` / `build` / `test:matrix` / `test:e2e`）

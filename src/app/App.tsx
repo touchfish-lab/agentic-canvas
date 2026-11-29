@@ -111,6 +111,12 @@ import {
   fetchProviderSettings,
   type ProviderSettingsView,
 } from './providerSettings'
+import {
+  fetchRemoteSessionsState,
+  isSubstantiveCanvasSession,
+  reconcileSessionsOnStartup,
+  syncRemoteSessionsState,
+} from './remotePersistence'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo, type EpisodeRevertPreview } from './useCanvasUndo'
 import {
@@ -1144,6 +1150,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   const sessionsWarning = sessionsLoad.warning
   const { sessions, activeId } = sessionState
   const activeIdRef = useRef(activeId)
+  const sessionStateRef = useRef(sessionState)
+  const remoteSyncReadyRef = useRef(false)
+  const skipNextRemoteSyncRef = useRef(false)
   const activeSession = sessions.find((session) => session.id === activeId) ?? sessions[0]
 
   // 工作台始终停在画布视图;全屏对话视图只能从「更多画布操作」主动进入
@@ -1373,10 +1382,56 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   useEffect(() => {
     activeIdRef.current = activeId
   }, [activeId])
+  useEffect(() => {
+    sessionStateRef.current = sessionState
+  }, [sessionState])
+
+  useEffect(() => {
+    if (!autoSyncProviderSettings) return
+    let cancelled = false
+    void fetchRemoteSessionsState().then((remoteState) => {
+      if (cancelled) return
+      remoteSyncReadyRef.current = true
+      const action = reconcileSessionsOnStartup(sessionsLoad, remoteState)
+      if (action.kind === 'merge-remote') {
+        skipNextRemoteSyncRef.current = true
+        setSessionState((prev) => {
+          const existingIds = new Set(prev.sessions.map((s) => s.id))
+          const appended = action.sessionsToAppend.filter((s) => !existingIds.has(s.id))
+          if (appended.length === 0) return prev
+          return {
+            ...prev,
+            sessions: [...prev.sessions, ...appended],
+          }
+        })
+      } else if (action.kind === 'push-local') {
+        void syncRemoteSessionsState(sessionStateRef.current)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [autoSyncProviderSettings, sessionsLoad])
 
   useEffect(() => {
     saveTracker.run('sessions', sessionState, () => saveCanvasSessions(sessionState))
   }, [saveTracker, sessionState])
+
+  useEffect(() => {
+    if (!autoSyncProviderSettings || !remoteSyncReadyRef.current) return
+    if (skipNextRemoteSyncRef.current) {
+      skipNextRemoteSyncRef.current = false
+      return
+    }
+    const hasSubstantive = sessionState.sessions.some(isSubstantiveCanvasSession)
+    if (!hasSubstantive && sessionState.sessions.length <= 1) return
+    const timer = window.setTimeout(() => {
+      void syncRemoteSessionsState(sessionState)
+    }, 300)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [autoSyncProviderSettings, sessionState])
 
   useEffect(() => {
     const canvasId = activeSession?.id ?? 'default'
@@ -1570,6 +1625,14 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   const doClearAllCanvas = () => {
     for (const key of Object.keys(window.localStorage)) {
       if (key.startsWith('ac::')) window.localStorage.removeItem(key)
+    }
+    if (autoSyncProviderSettings) {
+      void syncRemoteSessionsState({ sessions: [], activeId: '' })
+        .catch(() => false)
+        .finally(() => {
+          window.location.reload()
+        })
+      return
     }
     window.location.reload()
   }
