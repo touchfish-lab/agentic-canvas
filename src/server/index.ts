@@ -17,6 +17,8 @@ import { handleEnvironmentImage } from './environment-image.js'
 import { openGeneratedAsset } from './generated-assets.js'
 import { handleImageGeneration, type ImageGenerationConfig } from './image-generation.js'
 import { handleImageProxy } from './image-proxy.js'
+import { PersistenceService } from './db/persistence-service.js'
+import { handlePersistenceApi } from './persistence-api.js'
 import {
   createProviderConfigStore,
   handleProviderSettings,
@@ -28,6 +30,10 @@ import { handleWebSearch } from './web-search.js'
 
 export * from './ws-codec.js'
 export * from './collab-relay.js'
+export * from './db/database.js'
+export * from './db/repositories.js'
+export * from './db/persistence-service.js'
+export * from './persistence-api.js'
 export * from './embeddings.js'
 export * from './provider-config.js'
 export * from './provider-proxy.js'
@@ -46,11 +52,16 @@ export interface AgenticServerOptions {
   readonly ignoreStoredProviderConfig?: boolean
   /** 可选上游连通性测试 fetch 实现（测试注入用） */
   readonly providerFetchImpl?: typeof fetch
+  /** 可选 SQLite 数据库文件路径（测试隔离可传 `:memory:`） */
+  readonly dbPath?: string
+  /** 可选注入持久化服务实例 */
+  readonly persistenceService?: PersistenceService
 }
 
 export interface AgenticServerInstance {
   readonly server: Server
   readonly relay: CollabRelayServer
+  readonly persistence: PersistenceService
 }
 
 const STATIC_MIME_TYPES: Readonly<Record<string, string>> = {
@@ -218,6 +229,20 @@ export function createAgenticServer(
     ...(options?.providerFetchImpl !== undefined ? { fetchImpl: options.providerFetchImpl } : {}),
   })
 
+  const ownsPersistence = options?.persistenceService === undefined
+  const defaultTestDbPath =
+    options?.dbPath === undefined &&
+    nonEmpty(env.AGENTIC_DB_PATH) === undefined &&
+    process.env.VITEST === 'true'
+      ? ':memory:'
+      : options?.dbPath
+  const persistence =
+    options?.persistenceService ??
+    new PersistenceService({
+      env,
+      ...(defaultTestDbPath !== undefined ? { dbPath: defaultTestDbPath } : {}),
+    })
+
   const imageGenOpts: ImageGenerationConfig = {
     ...(nonEmpty(env.COMFYUI_BASE_URL) ? { baseURL: env.COMFYUI_BASE_URL } : {}),
     ...(nonEmpty(env.COMFYUI_WORKFLOW_PATH) ? { workflowPath: env.COMFYUI_WORKFLOW_PATH } : {}),
@@ -235,7 +260,19 @@ export function createAgenticServer(
           ok: true,
           wsPath: COLLAB_WS_PATH,
           activeRooms: relay.getRoomCount(),
+          db: persistence.getHealth(),
         })
+        return
+      }
+
+      if (url.pathname === '/api/db' || url.pathname.startsWith('/api/db/')) {
+        const body = await readOptionalBody(request)
+        if (body !== undefined && body.byteLength > 10 * 1024 * 1024) {
+          sendJson(response, 413, { error: '数据库请求体过大' })
+          return
+        }
+        const dbRes = await handlePersistenceApi(toWebRequest(request, url, body), persistence)
+        await writeWebResponse(dbRes, response)
         return
       }
 
@@ -425,7 +462,13 @@ export function createAgenticServer(
     }
   })
 
-  return { server, relay }
+  if (ownsPersistence) {
+    server.on('close', () => {
+      persistence.close()
+    })
+  }
+
+  return { server, relay, persistence }
 }
 
 // 直接通过 node 运行本模块时启动独立监听进程

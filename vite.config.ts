@@ -17,6 +17,8 @@ import { openGeneratedAsset } from './src/server/generated-assets'
 import { handleEnvironmentImage } from './src/server/environment-image'
 import { handleVision } from './src/server/vision'
 import { handleEmbeddings } from './src/server/embeddings'
+import { PersistenceService } from './src/server/db/persistence-service'
+import { handlePersistenceApi } from './src/server/persistence-api'
 
 // 路径别名与 tsconfig.json 的 paths 保持一致
 const aliases = {
@@ -63,9 +65,11 @@ async function providerProxyMiddleware(
   response: ServerResponse,
   env: Readonly<Record<string, string>>,
   providerConfig: ProviderConfigStore,
+  persistence: PersistenceService,
 ): Promise<void> {
   const stripped = request.url ?? ''
   const pathOnly = stripped.split('?')[0] ?? ''
+  const isDbRoute = pathOnly === '/db' || pathOnly.startsWith('/db/')
   const isProviderSettings = pathOnly === '/settings/providers'
   const isProviderTest = pathOnly === '/settings/providers/test'
   const isWebSearch = stripped.startsWith('/web-search')
@@ -76,6 +80,7 @@ async function providerProxyMiddleware(
   const isVision = stripped === '/vision'
   const isGeneratedAsset = stripped.startsWith('/generated/')
   if (
+    !isDbRoute &&
     !isProviderSettings &&
     !isProviderTest &&
     !isWebSearch &&
@@ -97,6 +102,26 @@ async function providerProxyMiddleware(
     const url = new URL(`/api${stripped}`, `http://${request.headers.host ?? 'localhost'}`)
     const method = (request.method ?? 'GET').toUpperCase()
     const body = method === 'GET' || method === 'HEAD' ? undefined : await readRequestBody(request)
+    if (isDbRoute) {
+      if (body !== undefined && body.byteLength > 10 * 1024 * 1024) {
+        response.statusCode = 413
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ error: '数据库请求体过大' }))
+        return
+      }
+      const dbResponse = await handlePersistenceApi(
+        new Request(url, {
+          method,
+          headers: toHeaders(request),
+          ...(body === undefined ? {} : { body: new Blob([body]) }),
+        }),
+        persistence,
+      )
+      response.statusCode = dbResponse.status
+      dbResponse.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await dbResponse.arrayBuffer()))
+      return
+    }
     if (isProviderSettings) {
       if (body !== undefined && body.byteLength > 32 * 1024) {
         response.statusCode = 413
@@ -285,22 +310,29 @@ async function providerProxyMiddleware(
 function providerProxyPlugin(env: Readonly<Record<string, string>>): Plugin {
   const relay = createCollabRelayServer()
   const providerConfig = createProviderConfigStore(env)
+  const persistence = new PersistenceService({ env })
   return {
     name: 'provider-proxy',
     configureServer(server: ViteDevServer) {
       server.middlewares.use('/api', (request, response) =>
-        providerProxyMiddleware(request, response, env, providerConfig),
+        providerProxyMiddleware(request, response, env, providerConfig, persistence),
       )
       server.httpServer?.on('upgrade', (request, socket, head) => {
         relay.handleUpgrade(request, socket, head)
       })
+      server.httpServer?.on('close', () => {
+        persistence.close()
+      })
     },
     configurePreviewServer(server: PreviewServer) {
       server.middlewares.use('/api', (request, response) =>
-        providerProxyMiddleware(request, response, env, providerConfig),
+        providerProxyMiddleware(request, response, env, providerConfig, persistence),
       )
       server.httpServer?.on('upgrade', (request, socket, head) => {
         relay.handleUpgrade(request, socket, head)
+      })
+      server.httpServer?.on('close', () => {
+        persistence.close()
       })
     },
   }

@@ -38,6 +38,7 @@ export default defineConfig({
       PORT: String(PORT),
       STATIC_DIR: 'dist',
       AGENTIC_PROVIDER_CONFIG_PATH: '.data/e2e-provider-config.json',
+      AGENTIC_DB_PATH: '.data/e2e-agentic-canvas.db',
     },
   },
 })
