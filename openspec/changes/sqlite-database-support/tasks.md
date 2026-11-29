@@ -1,0 +1,15 @@
+## 1. OpenSpec 变更与架构设计
+- [x] 1.1 创建 `sqlite-database-support` 提案、设计与规格文档
+
+## 2. SQLite 基础设施与 OOP Repository 层
+- [ ] 2.1 实现 `SqliteDatabaseManager` 连接管理、Schema v1 DDL 与幂等迁移，附单元测试
+- [ ] 2.2 实现 `BaseRepository` 及 `CanvasSessionRepository`、`TransactionRepository`、`AgentEventRepository`、`LlmCacheRepository`，附单元测试
+
+## 3. 领域服务与 HTTP 持久化接口
+- [ ] 3.1 实现 `PersistenceService`（含结构不变量校验）与 `handlePersistenceApi`，附边界集成测试
+- [ ] 3.2 在 `src/server/index.ts`、`vite.config.ts`、`.env.example` 与 `playwright.config.ts` 挂载持久化路由与环境隔离
+
+## 4. 前端同步与 LLM 缓存接入
+- [ ] 4.1 实现 `src/app/remotePersistence.ts` 并接入 `App.tsx` 与 `AgentSession`，附同步与离线降级测试
+- [ ] 4.2 将 `LlmCacheRepository` 接入 `provider-proxy.ts`（`ENABLE_LLM_CACHE` + `X-Agentic-Cache`）并补充测试与文档
+- [ ] 4.3 运行全量校验（`lint` / `format:check` / `typecheck` / `test` / `eval:mock` / `build` / `test:matrix` / `test:e2e`）
