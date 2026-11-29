@@ -2,7 +2,7 @@
 - [x] 1.1 创建 `sqlite-database-support` 提案、设计与规格文档
 
 ## 2. SQLite 基础设施与 OOP Repository 层
-- [ ] 2.1 实现 `SqliteDatabaseManager` 连接管理、Schema v1 DDL 与幂等迁移，附单元测试
+- [x] 2.1 实现 `SqliteDatabaseManager` 连接管理、Schema v1 DDL 与幂等迁移，附单元测试
 - [ ] 2.2 实现 `BaseRepository` 及 `CanvasSessionRepository`、`TransactionRepository`、`AgentEventRepository`、`LlmCacheRepository`，附单元测试
 
 ## 3. 领域服务与 HTTP 持久化接口
