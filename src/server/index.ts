@@ -401,10 +401,11 @@ export function createAgenticServer(
 
       if (url.pathname.startsWith('/api/openai/') || url.pathname.startsWith('/api/anthropic/')) {
         const body = await readOptionalBody(request)
-        const proxyRes = await handleProviderProxy(
-          toWebRequest(request, url, body),
-          providerConfig.getProxyOptions(),
-        )
+        const proxyRes = await handleProviderProxy(toWebRequest(request, url, body), {
+          ...providerConfig.getProxyOptions(),
+          llmCache: persistence.getLlmCacheRepository(),
+          cacheEnabled: env.ENABLE_LLM_CACHE === '1',
+        })
         await writeWebResponse(proxyRes, response, true)
         return
       }

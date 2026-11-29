@@ -11,5 +11,6 @@
 
 ## 4. 前端同步与 LLM 缓存接入
 - [x] 4.1 实现 `src/app/remotePersistence.ts` 并接入 `App.tsx` 与 `AgentSession`，附同步与离线降级测试
-- [ ] 4.2 将 `LlmCacheRepository` 接入 `provider-proxy.ts`（`ENABLE_LLM_CACHE` + `X-Agentic-Cache`）并补充测试与文档
-- [ ] 4.3 运行全量校验（`lint` / `format:check` / `typecheck` / `test` / `eval:mock` / `build` / `test:matrix` / `test:e2e`）
+- [x] 4.2 将 `LlmCacheRepository` 接入 `provider-proxy.ts`（`ENABLE_LLM_CACHE` + `X-Agentic-Cache`）并补充测试与文档
+- [x] 4.3 运行全量静态检查、单测、无头评测、构建、矩阵覆盖与 OpenSpec 严格校验
+- [ ] 4.4 安装 Playwright Chromium 浏览器并运行真机端到端回归（`npx playwright install chromium && npm run test:e2e`）

@@ -152,6 +152,8 @@ flowchart TB
 | `VISION_API_KEY` / `VISION_BASE_URL` / `VISION_MODEL`                | 服务端 | 空                                  | 可选远程 VLM 视觉参考分析配置                                                                              |
 | `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL`       | 服务端 | 空                                  | 可选向量语义检索配置                                                                                       |
 | `HOST` / `PORT` / `STATIC_DIR`                                       | 服务端 | `0.0.0.0` / `8787` / `dist`         | 独立 Node 服务端监听地址、端口与静态构建产物目录                                                           |
+| `AGENTIC_DB_PATH`                                                    | 服务端 | `.data/agentic-canvas.db`           | SQLite 持久化数据库文件路径（测试隔离支持 `:memory:`）                                                     |
+| `ENABLE_LLM_CACHE`                                                   | 服务端 | 关闭                                | 设为 `1` 时启用基于 SQLite 的大模型代理响应缓存，并返回 `X-Agentic-Cache` 响应头                           |
 
 ---
 

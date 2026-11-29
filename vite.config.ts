@@ -277,7 +277,11 @@ async function providerProxyMiddleware(
       headers: toHeaders(request),
       body: body === undefined ? undefined : new Blob([body]),
     })
-    const proxyResponse = await handleProviderProxy(webRequest, providerConfig.getProxyOptions())
+    const proxyResponse = await handleProviderProxy(webRequest, {
+      ...providerConfig.getProxyOptions(),
+      llmCache: persistence.getLlmCacheRepository(),
+      cacheEnabled: env.ENABLE_LLM_CACHE === '1',
+    })
     response.statusCode = proxyResponse.status
     proxyResponse.headers.forEach((value, key) => response.setHeader(key, value))
 

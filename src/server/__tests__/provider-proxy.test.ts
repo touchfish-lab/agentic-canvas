@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { SqliteDatabaseManager } from '../db/database.js'
+import { LlmCacheRepository } from '../db/repositories.js'
 import { handleProviderProxy, type ProviderFetch } from '../provider-proxy.js'
 
 function fakeFetch(calls: Array<{ url: string; init: RequestInit }>): ProviderFetch {
@@ -55,5 +57,54 @@ describe('provider proxy', () => {
       {},
     )
     expect(response.status).toBe(401)
+  })
+
+  it('开启 cacheEnabled 时将成功响应写入 SQLite 并在重复请求时返回 X-Agentic-Cache: HIT', async () => {
+    const dbManager = new SqliteDatabaseManager({ dbPath: ':memory:' })
+    const llmCache = new LlmCacheRepository(dbManager)
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const payload = JSON.stringify({ model: 'deepseek/deepseek-flash', stream: true })
+
+    try {
+      const first = await handleProviderProxy(
+        new Request('http://localhost/api/openai/chat/completions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: payload,
+        }),
+        {
+          openaiKey: 'server-openai-key',
+          fetchImpl: fakeFetch(calls),
+          llmCache,
+          cacheEnabled: true,
+        },
+      )
+      expect(first.status).toBe(200)
+      expect(first.headers.get('x-agentic-cache')).toBe('MISS')
+      expect(await first.text()).toBe('data: ok\n\n')
+      expect(calls).toHaveLength(1)
+
+      const second = await handleProviderProxy(
+        new Request('http://localhost/api/openai/chat/completions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: payload,
+        }),
+        {
+          openaiKey: 'server-openai-key',
+          fetchImpl: fakeFetch(calls),
+          llmCache,
+          cacheEnabled: true,
+        },
+      )
+      expect(second.status).toBe(200)
+      expect(second.headers.get('x-agentic-cache')).toBe('HIT')
+      expect(await second.text()).toBe('data: ok\n\n')
+      // 未再次触发上游 fetch，命中次数为 1
+      expect(calls).toHaveLength(1)
+      expect(llmCache.getStats()).toEqual({ entryCount: 1, totalHits: 1 })
+    } finally {
+      dbManager.close()
+    }
   })
 })
