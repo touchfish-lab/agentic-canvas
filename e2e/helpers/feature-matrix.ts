@@ -1,5 +1,5 @@
 /**
- * 全量产品功能追踪矩阵注册表（F1 ~ F8 共 36 个用户可见核心功能点）。
+ * 全量产品功能追踪矩阵注册表（F1 ~ F8 共 40 个用户可见核心功能点）。
  *
  * 每个功能点必须至少被 e2e/specs/ 下的一条真实浏览器 Playwright 用例显式标注（如 `@F1.1`），
  * 由 scripts/verify-feature-matrix.ts 强制核验 100% 绑定覆盖。
@@ -28,7 +28,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   },
   { id: 'F1.6', domain: 'F1 画布手工创作', title: '删除图形节点时自动级联清理关联连线' },
 
-  // F2 · 视口、工作台与多画布管理（6 项）
+  // F2 · 视口、工作台与多画布管理（10 项）
   { id: 'F2.1', domain: 'F2 视口与工作台', title: '视口放大、缩小、重置、自适应缩放与抓手平移' },
   { id: 'F2.2', domain: 'F2 视口与工作台', title: '小地图折叠展开切换与视口状态呈现' },
   {
@@ -43,6 +43,21 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     id: 'F2.7',
     domain: 'F2 视口与工作台',
     title: '三态主题全站统一、右侧协作舱一键折叠与 1024px 窄屏工具栏防裁切',
+  },
+  {
+    id: 'F2.8',
+    domain: 'F2 视口与工作台',
+    title: '8 套声明式主题预设切换、极性记忆、画布底色与 SVG 导出联动及刷新持久化',
+  },
+  {
+    id: 'F2.9',
+    domain: 'F2 视口与工作台',
+    title: '独立炫彩展示页（Showcase）URL 与菜单入口进出、选主题直达且往返不丢画布',
+  },
+  {
+    id: 'F2.10',
+    domain: 'F2 视口与工作台',
+    title: '专注无界模式（Zen Mode）按钮与 Ctrl+Shift+F 切换、HUD 交互及退出无损恢复布局',
   },
 
   // F3 · 持久化、真机导出与容错自愈（4 项）
@@ -59,7 +74,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title: '同浏览器多标签页打开同一画布时的写入租约互斥保护',
   },
 
-  // F4 · Agent 对话、预览门禁与恢复（5 项）
+  // F4 · Agent 对话、预览门禁与恢复（8 项）
   {
     id: 'F4.1',
     domain: 'F4 Agent 协作交互',
@@ -94,6 +109,11 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     id: 'F4.7',
     domain: 'F4 Agent 协作交互',
     title: '非预览模式下批量删除 >= 3 元素自动触发批量删除保护（拒绝零删库 / 批准原子清理）',
+  },
+  {
+    id: 'F4.8',
+    domain: 'F4 Agent 协作交互',
+    title: '选中节点浮动工具条展开就地 AI 微调气泡提交局部指令并完成响应',
   },
 
   // F5 · 审计时间轴与人机混编定向撤销（2 项）
@@ -133,7 +153,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title: '体检卡片支持定位高亮问题节点及一键交由 AI 原位修复提分',
   },
 
-  // F8 · 视觉附件与模型配置切换（2 项 -> 合计 30? Wait: 6+6+4+5+2+3+2+2 = 30, let's check!)
+  // F8 · 视觉附件与模型配置切换（5 项）
   {
     id: 'F8.1',
     domain: 'F8 视觉附件与模型配置',

@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
+import { getThemePreset } from '../../src/app/themePresets'
 import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../helpers/workbench'
 
 test.describe('F2 视口控制、工作台交互与多画布会话管理', () => {
@@ -179,5 +181,141 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     expect(starBox).not.toBeNull()
     expect(starBox!.x).toBeGreaterThanOrEqual(0)
     expect(starBox!.x + starBox!.width).toBeLessThanOrEqual(1024)
+  })
+
+  test('@F2.8 8 套声明式主题预设切换、极性记忆、画布底色与 SVG 导出联动及刷新持久化', async ({
+    page,
+  }) => {
+    const warmPaper = getThemePreset('warm-paper')
+    const blueprint = getThemePreset('cyanotype-blueprint')
+
+    // 1. 浅色系统偏好默认解析为 2A（swiss-daylight）
+    await page.emulateMedia({ colorScheme: 'light' })
+    await openBlankCanvasWorkspace(page)
+
+    const appShell = page.locator('.app-shell')
+    const bgRect = page.locator('.canvas-frame svg [data-role="canvas-background"]')
+    await expect(appShell).toHaveAttribute('data-theme', 'light')
+    await expect(appShell).toHaveAttribute('data-preset', 'swiss-daylight')
+
+    // 2. 在设置抽屉切换至浅色预设 warm-paper（1A）并校验画布底色联动
+    const sidebar = page.getByRole('complementary', { name: '工作区导航' })
+    await sidebar.getByRole('button', { name: '设置' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await dialog.getByTestId('theme-preset-warm-paper').click()
+
+    await expect(appShell).toHaveAttribute('data-theme', 'light')
+    await expect(appShell).toHaveAttribute('data-preset', 'warm-paper')
+    await expect(bgRect).toHaveAttribute('fill', warmPaper.canvas.background)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+
+    // 3. 通过顶栏色板弹窗切换至深色预设 cyanotype-blueprint（5B）
+    await page.getByTestId('theme-preset-btn').click()
+    const popover = page.getByTestId('theme-picker-popover')
+    await expect(popover).toBeVisible()
+    await popover.getByTestId('theme-preset-cyanotype-blueprint').click()
+    await expect(popover).toHaveCount(0)
+
+    await expect(appShell).toHaveAttribute('data-theme', 'dark')
+    await expect(appShell).toHaveAttribute('data-preset', 'cyanotype-blueprint')
+    await expect(bgRect).toHaveAttribute('fill', blueprint.canvas.background)
+
+    // 4. 校验亮暗快捷切换分别恢复各自记忆的预设
+    await page.getByTestId('theme-toggle-btn').click()
+    await expect(appShell).toHaveAttribute('data-preset', 'warm-paper')
+    await page.getByTestId('theme-toggle-btn').click()
+    await expect(appShell).toHaveAttribute('data-preset', 'cyanotype-blueprint')
+
+    // 5. 创建一个图形并导出 SVG，验证导出文件保真包含当前蓝图画布背景色
+    await page.getByTestId('toolbar-create-rectangle').click()
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
+    await page.getByTestId('export-menu-btn').click()
+    const [svgDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('export-svg-btn').click(),
+    ])
+    const svgPath = await svgDownload.path()
+    expect(svgPath).not.toBeNull()
+    const svgContent = readFileSync(svgPath!, 'utf8')
+    expect(svgContent).toContain(blueprint.canvas.background)
+
+    // 6. 刷新页面后预设与画布底色完整持久化恢复
+    await page.reload()
+    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(appShell).toHaveAttribute('data-theme', 'dark')
+    await expect(appShell).toHaveAttribute('data-preset', 'cyanotype-blueprint')
+    await expect(bgRect).toHaveAttribute('fill', blueprint.canvas.background)
+  })
+
+  test('@F2.9 独立炫彩展示页（Showcase）URL 与菜单入口进出、选主题直达且往返不丢画布', async ({
+    page,
+  }) => {
+    // 1. 直接通过 ?view=showcase 打开独立炫彩展示页
+    await page.goto('/?view=showcase')
+    const showcase = page.getByTestId('showcase-page')
+    await expect(showcase).toBeVisible()
+    await expect(showcase.locator('.landing-aurora')).toHaveCount(3)
+    await expect(showcase.locator('.gradient-text')).toBeVisible()
+
+    // 2. 在展示页点击 obsidian-focus 主题预览卡直达工作台并应用主题
+    await page.getByTestId('showcase-preset-obsidian-focus').click()
+    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    const appShell = page.locator('.app-shell')
+    await expect(appShell).toHaveAttribute('data-preset', 'obsidian-focus')
+    await expect(appShell).toHaveAttribute('data-theme', 'dark')
+
+    // 3. 在工作台创建模板画布，通过顶栏更多菜单重新进入展示页再返回，元素数量完好保留
+    await page.getByTestId('template-flow').click()
+    const elements = page.locator('.canvas-frame svg g[data-element-id]')
+    await expect(elements.first()).toBeVisible()
+    const countBeforeShowcase = await elements.count()
+    expect(countBeforeShowcase).toBeGreaterThan(1)
+
+    await page.getByTestId('canvas-more-btn').click()
+    await page.getByTestId('open-showcase-menu-item').click()
+    await expect(page.getByTestId('showcase-page')).toBeVisible()
+
+    await page.getByTestId('showcase-enter-workspace').click()
+    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(elements).toHaveCount(countBeforeShowcase)
+  })
+
+  test('@F2.10 专注无界模式（Zen Mode）按钮与 Ctrl+Shift+F 切换、HUD 交互及退出无损恢复布局', async ({
+    page,
+  }) => {
+    await openBlankCanvasWorkspace(page)
+    const appShell = page.locator('.app-shell')
+
+    // 1. 右侧面板展开态下点击顶栏「专注」进入专注模式，再点击 HUD 退出精准恢复展开态
+    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await page.getByTestId('zen-mode-toggle-btn').click()
+    await expect(appShell).toHaveClass(/is-zen-mode/)
+    await expect(page.getByTestId('zen-hud')).toBeVisible()
+
+    await page.getByTestId('exit-zen-mode-btn').click()
+    await expect(appShell).not.toHaveClass(/is-zen-mode/)
+    await expect(page.getByTestId('zen-hud')).toHaveCount(0)
+    await expect(page.getByTestId('right-workbench')).toBeVisible()
+
+    // 2. 先折叠右侧协作舱，通过 Ctrl+Shift+F 进出专注模式，退出后维持折叠态
+    await page.getByTestId('toggle-right-workbench-btn').click()
+    await expect(page.getByTestId('right-workbench')).toHaveCount(0)
+
+    await page.keyboard.press('Control+Shift+F')
+    await expect(appShell).toHaveClass(/is-zen-mode/)
+    await expect(page.getByTestId('zen-hud')).toBeVisible()
+
+    await page.keyboard.press('Control+Shift+F')
+    await expect(appShell).not.toHaveClass(/is-zen-mode/)
+    await expect(page.getByTestId('right-workbench')).toHaveCount(0)
+
+    // 3. 在专注模式内点击 HUD「AI 协作」直接退出专注并强制展开右侧协作舱
+    await page.getByTestId('zen-mode-toggle-btn').click()
+    await expect(appShell).toHaveClass(/is-zen-mode/)
+    await page.getByTestId('zen-open-agent-btn').click()
+    await expect(appShell).not.toHaveClass(/is-zen-mode/)
+    await expect(page.getByTestId('right-workbench')).toBeVisible()
   })
 })

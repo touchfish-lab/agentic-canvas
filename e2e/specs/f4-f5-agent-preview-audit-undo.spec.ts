@@ -197,4 +197,32 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     await expect(card).toHaveCount(0)
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
   })
+
+  test('@F4.8 选中节点浮动工具条展开就地 AI 微调气泡提交局部指令并完成响应', async ({ page }) => {
+    await openBlankCanvasWorkspace(page)
+
+    // 1. 通过模板生成流程图并选中其中一个图形节点
+    await page.getByTestId('template-flow').click()
+    const shapes = page.locator('.canvas-frame svg g[data-element-id][data-type="shape"]')
+    await expect(shapes.first()).toBeVisible()
+    await shapes.first().click()
+
+    // 2. 在选中节点浮动工具条中展开「就地微调」气泡面板
+    const toolbar = page.getByTestId('selection-toolbar')
+    await expect(toolbar).toBeVisible()
+    await toolbar.getByTestId('selection-inline-ai-toggle').click()
+
+    const inlinePanel = page.getByTestId('selection-inline-ai-panel')
+    await expect(inlinePanel).toBeVisible()
+
+    // 3. 输入局部指令并提交：气泡收起，指令送达右侧 AI 协作流并给出选区一致响应
+    const inlineInput = inlinePanel.getByTestId('selection-inline-ai-input')
+    await inlineInput.fill('解释选中元素的内容')
+    await inlinePanel.getByTestId('selection-inline-ai-submit').click()
+
+    await expect(inlinePanel).toHaveCount(0)
+    const workbench = page.getByTestId('right-workbench')
+    await expect(workbench).toContainText('解释选中元素的内容')
+    await expect(workbench).toContainText('当前选中了 1 个画布元素')
+  })
 })
