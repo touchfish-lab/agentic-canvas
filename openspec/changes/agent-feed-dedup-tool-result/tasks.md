@@ -35,4 +35,4 @@
 
 ## 6. 全量校验
 
-- [ ] 6.1 统一门禁 `gates.sh --e2e-full --port 4204`（lint、format:check、typecheck、test、build、build:server、eval:mock、test:matrix、openspec、全量 Playwright E2E）全部 PASS
+- [x] 6.1 统一门禁 `gates.sh --e2e-full --port 4204`（lint、format:check、typecheck、test、build、build:server、eval:mock、test:matrix、openspec、全量 Playwright E2E）全部 PASS
