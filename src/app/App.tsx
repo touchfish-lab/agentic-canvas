@@ -723,7 +723,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   const runtimeModel = agentMode === 'real' ? effectiveModel : undefined
   const modeOptions = useMemo(
     () => [
-      { value: 'mock', label: 'Mock(离线演示)' },
+      { value: 'mock', label: 'Mock（离线演示）' },
       ...(activeRuntime.runtimeProvider === undefined
         ? []
         : [{ value: 'real', label: describeMode(activeRuntime.runtimeLabel, effectiveModel) }]),
@@ -3406,6 +3406,7 @@ function WorkspaceShell({
                         align={editorAlign}
                         fontSize={editorFontSize}
                         allowEmpty={editorAllowEmpty}
+                        canvasTheme={activePreset.canvas}
                         {...(editorSize === undefined
                           ? {}
                           : { width: editorSize.width, height: editorSize.height })}

@@ -59,10 +59,10 @@ describe('设置抽屉(issue #57)', () => {
       <SettingsDrawer
         open
         onClose={() => {}}
-        modeOptions={[{ value: 'mock', label: 'Mock(离线演示)' }]}
+        modeOptions={[{ value: 'mock', label: 'Mock（离线演示）' }]}
         activeMode="mock"
         onModeChange={() => {}}
-        modeLabel="Mock(离线演示)"
+        modeLabel="Mock（离线演示）"
         runtimeLabel="Mock"
         ambientEnabled
         onAmbientToggle={() => {}}
