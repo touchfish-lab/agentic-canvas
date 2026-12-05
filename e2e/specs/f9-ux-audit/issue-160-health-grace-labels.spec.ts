@@ -6,20 +6,53 @@ import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/
 const MANUAL_ELEMENTS = '.canvas-frame svg g[data-element-id^="el-id-"]'
 const ALL_ELEMENTS = '.canvas-frame svg g[data-element-id]'
 
-/** 拖动某个画布元素，并校验它在屏幕上确实移动了 */
+/**
+ * 拖动某个画布元素，并校验它在屏幕上确实移动了。
+ * 元素不能被拖出画板，而新建元素落在视口中心并逐个向下级联（#145），向下 / 向右的空间常常不足：
+ * 位移按画板内的剩余空间收缩；该方向几乎没有空间时改为反向拖动。目的是完成一次真实的移动，
+ * 方向与距离本身不影响被测的体检宽限逻辑。
+ */
 async function dragBy(page: Page, target: Locator, dx: number, dy: number): Promise<void> {
   const before = await target.boundingBox()
+  const frame = await page.locator('.canvas-frame').boundingBox()
   expect(before).not.toBeNull()
+  expect(frame).not.toBeNull()
+  // 元素边缘到画板边缘的可用空间：向右 / 向下为正方向，向左 / 向上为反方向
+  const aheadOrBehind = (delta: number, ahead: number, behind: number) => {
+    const room = delta >= 0 ? ahead : behind
+    const opposite = delta >= 0 ? -behind : ahead
+    return room - 24 >= 40
+      ? { step: delta, room: room - 24 }
+      : { step: opposite, room: Math.abs(opposite) - 24 }
+  }
+  const fit = (step: number, room: number) => Math.sign(step) * Math.min(Math.abs(step), room)
+  const axisX = aheadOrBehind(
+    dx,
+    frame!.x + frame!.width - (before!.x + before!.width),
+    before!.x - frame!.x,
+  )
+  const axisY = aheadOrBehind(
+    dy,
+    frame!.y + frame!.height - (before!.y + before!.height),
+    before!.y - frame!.y,
+  )
+  const stepX = fit(axisX.step, axisX.room)
+  const stepY = fit(axisY.step, axisY.room)
   await page.mouse.move(before!.x + before!.width / 2, before!.y + before!.height / 2)
   await page.mouse.down()
-  await page.mouse.move(before!.x + before!.width / 2 + dx, before!.y + before!.height / 2 + dy, {
-    steps: 8,
-  })
+  await page.mouse.move(
+    before!.x + before!.width / 2 + stepX,
+    before!.y + before!.height / 2 + stepY,
+    {
+      steps: 8,
+    },
+  )
   await page.mouse.up()
   const after = await target.boundingBox()
   expect(after).not.toBeNull()
-  expect(after!.x).toBeGreaterThan(before!.x + dx / 2)
-  expect(after!.y).toBeGreaterThan(before!.y + dy / 2)
+  // 实际位移与计划同向，且不小于计划位移的一半
+  expect((after!.x - before!.x) * Math.sign(stepX)).toBeGreaterThan(Math.abs(stepX) / 2)
+  expect((after!.y - before!.y) * Math.sign(stepY)).toBeGreaterThan(Math.abs(stepY) / 2)
 }
 
 /** 双击元素进入行内编辑并提交文字 */
@@ -96,12 +129,13 @@ test.describe('F9 体验巡查修复回归 · issue #160 体检创作宽限与�
     await expect(popover).toContainText('2 项建议')
 
     // 建议用「方位 + 类型」指代问题矩形，全文不出现元素 ID
+    // （新建元素落在视口中心，方位随落点而定，这里只断言「…的矩形」这一命名形式）
     const emptyCard = popover.locator('[data-issue-kind="empty-shape"]')
     const isolatedCard = popover.locator('[data-issue-kind="isolated-node"]')
     await expect(emptyCard).toContainText('1 个图形尚未填写标题说明')
-    await expect(emptyCard).toContainText('左上角的矩形')
+    await expect(emptyCard).toContainText(/的矩形/)
     await expect(isolatedCard).toContainText('发现 1 个孤立图形节点')
-    await expect(isolatedCard).toContainText('左上角的矩形')
+    await expect(isolatedCard).toContainText(/的矩形/)
     expect(await popover.innerText()).not.toContain('el-id-')
 
     // 「定位高亮」被突出显示：加粗、不小于 12px、带描边、文字对比度不低于 4.5
