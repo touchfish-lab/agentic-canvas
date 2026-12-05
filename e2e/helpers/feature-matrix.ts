@@ -182,4 +182,5 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F9 体验巡查修复回归',
     title: '视图任意平移缩放后工具条新建元素落在可视区域中心，连续新建不重叠，选中元素旁就近落位',
   },
+  { id: 'F9.8', domain: 'F9 体验巡查修复回归', title: '界面不再露出主题编号、元素 ID 与开发文案' },
 ] as const
