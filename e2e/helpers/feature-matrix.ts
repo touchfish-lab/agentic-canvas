@@ -177,18 +177,17 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   },
 
   // F9 · 2026-12 产品体验巡查修复回归（issue #143 ~ #165，每个修复点绑定一条真机用例）
-  {
-    id: 'F9.15',
-    domain: 'F9 体验巡查修复回归',
-    title:
-      '快捷键帮助面板列出全部快捷键，按键提示按平台显示（Windows 与 Linux 为 Ctrl / Shift / Alt），Ctrl+S 不再弹出浏览器保存对话框',
-  },
   { id: 'F9.1', domain: 'F9 体验巡查修复回归', title: '深色主题关键文字可读且浅色预设无回归' },
   { id: 'F9.2', domain: 'F9 体验巡查修复回归', title: '确认弹窗隔离键盘鼠标且 Esc 可关闭' },
   {
     id: 'F9.3',
     domain: 'F9 体验巡查修复回归',
     title: '视图任意平移缩放后工具条新建元素落在可视区域中心，连续新建不重叠，选中元素旁就近落位',
+  },
+  {
+    id: 'F9.4',
+    domain: 'F9 体验巡查修复回归',
+    title: 'AI 新生成的内容自动进入视野，「适应」一屏看全画板与全部元素',
   },
   { id: 'F9.8', domain: 'F9 体验巡查修复回归', title: '界面不再露出主题编号、元素 ID 与开发文案' },
   {
@@ -202,6 +201,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F9 体验巡查修复回归',
     title:
       '左侧导航「画布 / AI 协作 / 执行历史」各有唯一落点，高亮随所在界面与所操作面板变化，全屏对话页统一名为「AI 协作」',
+  },
+  {
+    id: 'F9.15',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '快捷键帮助面板列出全部快捷键，按键提示按平台显示（Windows 与 Linux 为 Ctrl / Shift / Alt），Ctrl+S 不再弹出浏览器保存对话框',
   },
   {
     id: 'F9.16',
