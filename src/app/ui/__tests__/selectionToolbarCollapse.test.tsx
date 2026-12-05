@@ -9,7 +9,10 @@
  * 5) 已到最高等级仍放不下：停在最高等级，不再变化；
  * 6) 舞台变宽后恢复内联并收起「更多」，变窄时继续收纳；
  * 7) Esc 只收起弹层且不冒泡、焦点回到入口；方向键在弹层内移动焦点；点击外部收起；
- * 8) 程序化聚焦一律 preventScroll，弹层内容超高时只滚动弹层自身、不牵动祖先容器。
+ * 8) 程序化聚焦一律 preventScroll，弹层内容超高时只滚动弹层自身、不牵动祖先容器；
+ * 9) 挤不进舞台顶行缩放条与归因开关之间时整体下移（不靠收纳动作腾位置），放得下时留在顶行；
+ * 10) 舞台变宽 / 变窄、顶行控件挂载 / 卸载时重新适配，其它舞台子节点变化不触发。
+ * 顶行控件与工具条的布局值（offset*）同样用「舞台宽度 + 控件盒子表」模拟，数值取自真机实测。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -30,10 +33,19 @@ const ITEM_WIDTH: Record<string, number> = {
 }
 const GAP = 6
 const PADDING_AND_BORDER = 20
+/** 工具条容器左右各留 12px 的最大宽度约束（见 themes.css） */
+const STAGE_SIDE_MARGIN_TOTAL = 24
+/** 工具条容器在舞台里的默认位置（距舞台顶部） */
+const DEFAULT_WRAP_TOP = 18
 
 /** 舞台留给工具条的可用宽度；每个用例按需设置 */
 let availableWidth = 1000
 let resizeCallback: (() => void) | null = null
+/** 舞台顶行控件的布局盒子：testid → [左, 上, 宽, 高]；每个用例按需设置 */
+let topRowBoxes: Record<string, readonly [number, number, number, number]> = {}
+
+const originalOffsetParent = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent')!
+  .get! as (this: HTMLElement) => HTMLElement | null
 
 function itemWidth(className: string): number {
   const key = className.split(/\s+/).find((name) => name in ITEM_WIDTH)
@@ -59,6 +71,84 @@ function stubToolbarMetrics() {
     if (!isToolbar(this)) return 0
     return Math.max(Math.min(availableWidth, naturalWidthOf(this)), naturalWidthOf(this))
   })
+}
+
+/**
+ * 模拟舞台布局：顶行控件按 topRowBoxes 取值；工具条按舞台宽度居中，
+ * 容器默认距舞台顶部 18px，下移量即它的上外边距。不设舞台宽度时工具条宽度为 0（等同无布局）。
+ */
+function stubStageLayout() {
+  const boxOf = (element: HTMLElement): readonly [number, number, number, number] | null => {
+    const testId = element.getAttribute('data-testid')
+    return testId === null ? null : (topRowBoxes[testId] ?? null)
+  }
+  const stageWidthOf = (element: HTMLElement): number =>
+    Number(element.closest('[data-testid="stage"]')?.getAttribute('data-stage-width') ?? 0)
+  const toolbarWidthOf = (element: HTMLElement): number => {
+    const toolbar = element.classList.contains('selection-toolbar') ? element : toolbarElement()
+    const stageWidth = stageWidthOf(element)
+    return stageWidth > 0
+      ? Math.min(naturalWidthOf(toolbar), Math.max(stageWidth - STAGE_SIDE_MARGIN_TOTAL, 0))
+      : 0
+  }
+  vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return boxOf(this) !== null
+      ? (this.closest('[data-testid="stage"]') as HTMLElement)
+      : originalOffsetParent.call(this)
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const box = boxOf(this)
+    if (box !== null) return box[0]
+    if (this.classList.contains('selection-toolbar-wrap') && stageWidthOf(this) > 0) {
+      return (stageWidthOf(this) - toolbarWidthOf(this)) / 2
+    }
+    return 0
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const box = boxOf(this)
+    if (box !== null) return box[1]
+    if (this.classList.contains('selection-toolbar-wrap')) {
+      return DEFAULT_WRAP_TOP + (Number.parseFloat(this.style.marginTop) || 0)
+    }
+    return 0
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const box = boxOf(this)
+    if (box !== null) return box[2]
+    return this.matches('.selection-toolbar, .selection-toolbar-wrap') ? toolbarWidthOf(this) : 0
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const box = boxOf(this)
+    if (box !== null) return box[3]
+    return this.classList.contains('selection-toolbar') ? 38 : 0
+  })
+}
+
+/** 已创建的 MutationObserver 实例，用于在舞台子节点变化后手动触发回调 */
+const mutationObservers: MockMutationObserver[] = []
+
+class MockMutationObserver {
+  readonly observe = vi.fn()
+  readonly disconnect = vi.fn()
+  readonly takeRecords = vi.fn(() => [])
+
+  constructor(private readonly callback: MutationCallback) {
+    mutationObservers.push(this)
+  }
+
+  fire() {
+    this.callback([], this as unknown as MutationObserver)
+  }
 }
 
 class MockResizeObserver {
@@ -102,13 +192,25 @@ function makeProps(overrides: Partial<SelectionToolbarProps> = {}): SelectionToo
   }
 }
 
-/** 把工具条放进一个充当画布舞台的容器里渲染 */
-function renderToolbar(props: SelectionToolbarProps = makeProps()) {
-  const rendered = render(
-    <div data-testid="stage">
+/** 充当画布舞台的容器：按需带上舞台宽度与顶行控件（缩放条 / 归因开关） */
+function stageTree(
+  props: SelectionToolbarProps,
+  stageWidth: number,
+  obstacleIds: readonly string[],
+) {
+  return (
+    <div data-testid="stage" data-stage-width={String(stageWidth)}>
       <SelectionToolbar {...props} />
-    </div>,
+      {obstacleIds.map((testId) => (
+        <div key={testId} data-testid={testId} />
+      ))}
+    </div>
   )
+}
+
+/** 把工具条放进一个充当画布舞台的容器里渲染；传了舞台宽度时按 topRowBoxes 一并渲染顶行控件 */
+function renderToolbar(props: SelectionToolbarProps = makeProps(), stageWidth = 0) {
+  const rendered = render(stageTree(props, stageWidth, Object.keys(topRowBoxes)))
   return { ...rendered, stage: rendered.getByTestId('stage') }
 }
 
@@ -120,17 +222,31 @@ function collapseLevel(): string {
   return toolbarElement().getAttribute('data-collapse-level') ?? ''
 }
 
+/** 工具条容器：下移量写在它的上外边距上 */
+function wrapElement(): HTMLElement {
+  return screen.getByTestId('selection-toolbar').parentElement as HTMLElement
+}
+
 function fireResize() {
   expect(resizeCallback).not.toBeNull()
   act(() => resizeCallback!())
 }
 
+/** 触发监听画布舞台子节点变化的 MutationObserver（对应顶行控件挂载 / 卸载） */
+function fireStageMutation() {
+  for (const observer of mutationObservers) act(() => observer.fire())
+}
+
 beforeEach(() => {
   availableWidth = 1000
   resizeCallback = null
+  topRowBoxes = {}
   observers.length = 0
+  mutationObservers.length = 0
   stubToolbarMetrics()
+  stubStageLayout()
   vi.stubGlobal('ResizeObserver', MockResizeObserver)
+  vi.stubGlobal('MutationObserver', MockMutationObserver)
 })
 
 afterEach(() => {
@@ -441,5 +557,108 @@ describe('SelectionToolbar 宽度不足时按优先级收纳', () => {
     fireEvent.pointerDown(document.body)
     expect(screen.queryByTestId('selection-more-popover')).toBeNull()
     expect(screen.getByTestId('selection-more-toggle')).toHaveAttribute('aria-expanded', 'false')
+  })
+})
+
+describe('SelectionToolbar 让开舞台顶行控件', () => {
+  /** 左上角缩放条：左 22、上 18、宽 200、高 32（右缘 222，真机实测） */
+  const zoomBar = [22, 18, 200, 32] as const
+  /** 右上角归因开关：右缘距舞台右缘 22、宽 118、上 18、下缘 51 */
+  const legend = (stageWidth: number) => [stageWidth - 22 - 118, 18, 118, 33] as const
+  const setStageWidth = (stage: HTMLElement, width: number): void => {
+    stage.setAttribute('data-stage-width', String(width))
+  }
+
+  it('挤不进缩放条与归因开关之间时下移到整行控件下方 10px，不靠收纳动作腾位置', () => {
+    // 1440×900 + 右侧面板展开：舞台 836
+    topRowBoxes = { 'viewport-bar': zoomBar, 'attribution-legend': legend(836) }
+    renderToolbar(makeProps(), 836)
+    const toolbar = toolbarElement()
+    // 前提：工具条左缘与缩放条右缘（222）的间距不足 10px
+    expect((836 - toolbar.offsetWidth) / 2).toBeLessThan(222 + 10)
+
+    // 归因开关下缘 51 + 间距 10 − 默认位置 18
+    expect(wrapElement().style.marginTop).toBe('43px')
+    expect(collapseLevel()).toBe('0')
+    expect(toolbar.querySelectorAll('.selbar-swatch')).toHaveLength(6)
+    expect(screen.queryByTestId('selection-more-toggle')).toBeNull()
+  })
+
+  it('放得下时留在顶行：1440×900 与 1366×768 右侧面板收起', () => {
+    for (const stageWidth of [1192, 1118]) {
+      topRowBoxes = { 'viewport-bar': zoomBar, 'attribution-legend': legend(stageWidth) }
+      const { unmount } = renderToolbar(makeProps(), stageWidth)
+      const width = toolbarElement().offsetWidth
+      // 前提：工具条在缩放条与归因开关之间，且两侧各留 10px 以上
+      expect((stageWidth - width) / 2).toBeGreaterThanOrEqual(222 + 10)
+      expect((stageWidth + width) / 2).toBeLessThanOrEqual(stageWidth - 140 - 10)
+      expect(wrapElement().style.marginTop).toBe('')
+      unmount()
+    }
+  })
+
+  it('舞台变宽后回到顶行，再变窄时重新下移', () => {
+    topRowBoxes = { 'viewport-bar': zoomBar, 'attribution-legend': legend(836) }
+    const { stage } = renderToolbar(makeProps(), 836)
+    expect(wrapElement().style.marginTop).toBe('43px')
+
+    // 右侧面板收起：舞台变宽
+    setStageWidth(stage, 1192)
+    topRowBoxes = { 'viewport-bar': zoomBar, 'attribution-legend': legend(1192) }
+    fireResize()
+    expect(wrapElement().style.marginTop).toBe('')
+
+    // 右侧面板再次展开
+    setStageWidth(stage, 836)
+    topRowBoxes = { 'viewport-bar': zoomBar, 'attribution-legend': legend(836) }
+    fireResize()
+    expect(wrapElement().style.marginTop).toBe('43px')
+  })
+
+  it('顶行控件挂载 / 卸载时重新适配，其它舞台子节点变化不触发', () => {
+    // 舞台 500、只有右上角的归因开关（左缘 360）：收掉色板后居中的工具条右缘仍压到它
+    topRowBoxes = { 'attribution-legend': legend(500) }
+    availableWidth = 400
+    const props = makeProps()
+    const { rerender } = render(stageTree(props, 500, ['attribution-legend']))
+    expect(collapseLevel()).toBe('1')
+    // 前提：工具条右缘与归因开关左缘（360）的间距不足 10px
+    expect((500 + toolbarElement().offsetWidth) / 2).toBeGreaterThan(360 - 10)
+    expect(wrapElement().style.marginTop).toBe('43px')
+    fireEvent.click(screen.getByTestId('selection-more-toggle'))
+    expect(screen.getByTestId('selection-more-popover')).toBeInTheDocument()
+
+    // 顶行控件没变：不重新适配，「更多」弹层保持打开
+    fireStageMutation()
+    expect(screen.getByTestId('selection-more-popover')).toBeInTheDocument()
+    expect(wrapElement().style.marginTop).toBe('43px')
+
+    // 关闭归因开关：图例从舞台卸载 → 重新适配，回到顶行
+    rerender(stageTree(props, 500, []))
+    fireStageMutation()
+    expect(screen.queryByTestId('attribution-legend')).toBeNull()
+    expect(screen.queryByTestId('selection-more-popover')).toBeNull()
+    expect(wrapElement().style.marginTop).toBe('')
+
+    // 重新打开：图例挂回 → 再次下移
+    rerender(stageTree(props, 500, ['attribution-legend']))
+    fireStageMutation()
+    expect(wrapElement().style.marginTop).toBe('43px')
+  })
+
+  it('监听舞台顶行控件的尺寸与挂载情况，卸载时断开', () => {
+    topRowBoxes = { 'viewport-bar': zoomBar, 'attribution-legend': legend(1192) }
+    const { stage, unmount } = renderToolbar(makeProps(), 1192)
+    expect(observers[0]!.observe).toHaveBeenCalledWith(screen.getByTestId('viewport-bar'))
+    expect(observers[0]!.observe).toHaveBeenCalledWith(screen.getByTestId('attribution-legend'))
+    const stageObserver = mutationObservers.find((observer) =>
+      observer.observe.mock.calls.some(([target]) => target === stage),
+    )
+    expect(stageObserver).toBeDefined()
+    expect(stageObserver!.observe).toHaveBeenCalledWith(stage, { childList: true })
+
+    unmount()
+    expect(observers[0]!.disconnect).toHaveBeenCalled()
+    expect(stageObserver!.disconnect).toHaveBeenCalled()
   })
 })

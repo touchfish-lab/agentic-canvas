@@ -2,6 +2,7 @@
  * 选中元素上下文浮动工具条:快速换色、多选排布、复制、删除、溯源日志与快捷 AI 指令。
  * 宽度不足时不压缩文字,而是按优先级把动作收进「更多」弹层(见 selectionToolbarLayout.ts):
  * 先收色板,再收排布 / 复制 / 操作日志,最后才收「就地微调」;计数、删除与「交由 AI 优化」始终内联。
+ * 工具条按整个画布舞台居中;与舞台顶行的缩放条 / 归因开关挤不到同一行时整体下移到它们下方。
  */
 
 import {
@@ -27,7 +28,9 @@ import {
 import {
   MAX_SELECTION_COLLAPSE_LEVEL,
   SELECTION_COLLAPSE,
+  STAGE_TOP_ROW_SELECTOR,
   measureToolbarOverflowPx,
+  measureTopRowOffset,
   resolveToolbarVisibility,
 } from './selectionToolbarLayout'
 
@@ -79,6 +82,8 @@ function SelectionToolbarContent({
   const [collapseLevel, setCollapseLevel] = useState<number>(SELECTION_COLLAPSE.none)
   // 每次重新适配自增,让收纳等级已经是 0 时也能再实测一轮
   const [fitNonce, setFitNonce] = useState(0)
+  // 为避开舞台顶行控件(缩放条 / 归因开关)而下移的距离;0 表示留在默认位置
+  const [topRowOffset, setTopRowOffset] = useState(0)
   const wrapRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const moreToggleRef = useRef<HTMLButtonElement>(null)
@@ -133,25 +138,60 @@ function SelectionToolbarContent({
     })
   }, [])
 
-  // 每次渲染后实测一次:内容仍放不下就再收一级(布局副作用里同步重渲染,不会闪现中间状态)
+  // 每次渲染后做两步实测(布局副作用里同步重渲染,不会闪现中间状态):
+  // 1) 内容仍放不下就再收一级;2) 收纳定下来后看能否留在舞台顶行两块控件之间,放不下就整体下移
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current
-    if (toolbar === null) return
-    if (collapseLevel >= MAX_SELECTION_COLLAPSE_LEVEL) return
-    if (measureToolbarOverflowPx(toolbar) <= 0) return
-    setCollapseLevel((level) => Math.min(level + 1, MAX_SELECTION_COLLAPSE_LEVEL))
-  }, [collapseLevel, fitNonce])
+    const wrap = wrapRef.current
+    if (toolbar === null || wrap === null) return
+    if (collapseLevel < MAX_SELECTION_COLLAPSE_LEVEL && measureToolbarOverflowPx(toolbar) > 0) {
+      setCollapseLevel((level) => Math.min(level + 1, MAX_SELECTION_COLLAPSE_LEVEL))
+      return
+    }
+    const nextOffset = measureTopRowOffset(wrap, toolbar, topRowOffset)
+    if (nextOffset !== topRowOffset) setTopRowOffset(nextOffset)
+  }, [collapseLevel, fitNonce, topRowOffset])
 
-  // 画布舞台变宽 / 变窄(窗口缩放、右侧面板展开收起或拖拽)或工具条自身尺寸变化时重新适配
+  // 画布舞台变宽 / 变窄(窗口缩放、右侧面板展开收起或拖拽)、工具条自身尺寸变化、
+  // 或舞台顶行控件(缩放读数、归因开关)尺寸变化时重新适配
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return
     const toolbar = toolbarRef.current
     const stage = wrapRef.current?.parentElement ?? null
-    if (toolbar === null) return
-    const observer = new ResizeObserver(() => refit())
-    if (stage !== null) observer.observe(stage)
+    if (toolbar === null || stage === null) return
+    let active = true
+    const observer = new ResizeObserver(() => {
+      if (active) refit()
+    })
+    observer.observe(stage)
     observer.observe(toolbar)
-    return () => observer.disconnect()
+    const observeTopRow = () => {
+      const elements = Array.from(stage.querySelectorAll<HTMLElement>(STAGE_TOP_ROW_SELECTOR))
+      for (const element of elements) observer.observe(element)
+      return elements
+    }
+    let tracked = observeTopRow()
+    // 顶行控件会随场景挂载 / 卸载(如关闭归因开关后图例消失、进入专注模式出现浮岛):
+    // 有变化时补上监听并重新适配,其它舞台子节点变化不触发
+    const mutationObserver =
+      typeof MutationObserver === 'undefined'
+        ? null
+        : new MutationObserver(() => {
+            if (!active) return
+            const current = Array.from(stage.querySelectorAll<HTMLElement>(STAGE_TOP_ROW_SELECTOR))
+            const unchanged =
+              current.length === tracked.length &&
+              current.every((element, index) => element === tracked[index])
+            if (unchanged) return
+            tracked = observeTopRow()
+            refit()
+          })
+    mutationObserver?.observe(stage, { childList: true })
+    return () => {
+      active = false
+      observer.disconnect()
+      mutationObserver?.disconnect()
+    }
   }, [refit])
 
   // 点击工具条与弹层之外的位置时收起「更多」
@@ -299,7 +339,13 @@ function SelectionToolbarContent({
   }
 
   return (
-    <div className="selection-toolbar-wrap" ref={wrapRef} onKeyDown={handleWrapKeyDown}>
+    <div
+      className="selection-toolbar-wrap"
+      ref={wrapRef}
+      // 与舞台顶行的缩放条 / 归因开关放不到同一行时整体下移
+      style={topRowOffset > 0 ? { marginTop: topRowOffset } : undefined}
+      onKeyDown={handleWrapKeyDown}
+    >
       <div
         className="selection-toolbar"
         data-testid="selection-toolbar"
