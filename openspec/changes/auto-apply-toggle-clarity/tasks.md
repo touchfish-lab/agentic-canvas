@@ -29,4 +29,4 @@
 
 ## 5. 全量校验
 
-- [ ] 5.1 `gates.sh --e2e-full`（lint、format:check、typecheck、test、build、build:server、eval:mock、test:matrix、openspec、全量 E2E）全部 PASS
+- [x] 5.1 `gates.sh --e2e-full`（lint、format:check、typecheck、test、build、build:server、eval:mock、test:matrix、openspec、全量 E2E）全部 PASS
