@@ -183,4 +183,10 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title: '视图任意平移缩放后工具条新建元素落在可视区域中心，连续新建不重叠，选中元素旁就近落位',
   },
   { id: 'F9.8', domain: 'F9 体验巡查修复回归', title: '界面不再露出主题编号、元素 ID 与开发文案' },
+  {
+    id: 'F9.16',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      'AI 输入区的应用方式开关高亮当前生效模式（自动应用 / 改动前先预览），悬停提示说明点击后的结果，8 套主题预设下均可区分',
+  },
 ] as const

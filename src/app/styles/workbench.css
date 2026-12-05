@@ -1050,6 +1050,42 @@
   color: #047857;
 }
 
+/* 画布改动应用方式开关：两选项模式开关，生效中的模式以实底高亮。
+   逐预设取值见 themes.css（--ac-* 主题 token）；不借用 .composer-pill-toggle，
+   以免改变「模型参数」等其它输入框控件的外观。 */
+.composer-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--shell-line, var(--line));
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.composer-mode-option {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--shell-muted, var(--muted));
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.composer-mode-option:hover:not(.active) {
+  color: var(--shell-text, var(--text));
+}
+
+/* 兜底配色（未命中主题预设时）：正文色实底 + 外壳底色文字，深浅两种外壳下都保持高对比 */
+.composer-mode-option.active {
+  background: var(--shell-text, var(--text));
+  color: var(--shell-bg, var(--bg, #ffffff));
+  font-weight: 600;
+}
+
 .model-override-wrap {
   position: relative;
 }

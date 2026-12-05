@@ -345,6 +345,26 @@
   color: var(--ac-text);
 }
 
+/* 画布改动应用方式开关：轨道与未激活项取面板次级底色与弱化文字，
+   激活项取强调色实底 + 强调色上的文字色；8 套预设下激活 / 未激活均可区分 */
+.app-shell.is-workspace[data-preset] .composer-mode-switch {
+  border-color: var(--ac-line);
+  background: var(--ac-panel-2);
+}
+
+.app-shell.is-workspace[data-preset] .composer-mode-option {
+  color: var(--ac-muted);
+}
+
+.app-shell.is-workspace[data-preset] .composer-mode-option:hover:not(.active) {
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .composer-mode-option.active {
+  background: var(--ac-accent);
+  color: var(--ac-accent-text);
+}
+
 .app-shell.is-workspace[data-preset] .canvas-empty {
   color: var(--ac-text);
 }
