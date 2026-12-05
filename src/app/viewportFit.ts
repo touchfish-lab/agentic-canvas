@@ -80,8 +80,9 @@ function boxCenter(box: BoundingBox): Point {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
 }
 
+/** 取整到整像素; 「+ 0」把 Math.round(-0.4) 得到的 -0 归一成 0, 避免出现 -0px */
 function roundPoint(point: Point): Point {
-  return { x: Math.round(point.x), y: Math.round(point.y) }
+  return { x: Math.round(point.x) + 0, y: Math.round(point.y) + 0 }
 }
 
 /** 多个包围盒的并集; 没有有效包围盒时返回 null */

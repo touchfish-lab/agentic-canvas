@@ -1,0 +1,356 @@
+/**
+ * 生成内容视野跟随与「适应」按内容缩放在工作台层面的回归(#146):
+ * - Agent 一轮结束且新增元素不在视野内时视图才移动; 新增元素本来可见时不动
+ * - 生成过程中正在输入 / 按住指针时, 跟随延迟到操作结束
+ * - 手工新建、拖动元素不触发视图跳变
+ * - 「适应」: 元素超出画板时按内容缩放并随舞台尺寸重算; 画布为空或元素都在画板内时与原先一致
+ *
+ * jsdom 没有布局, 这里给舞台与画板装上与 1440×900 窗口实测一致的布局(1440×900 下的真机回归见
+ * e2e/specs/f9-ux-audit/issue-146-content-fit-and-follow.spec.ts):
+ *   舞台 836×836 位于 (248, 64), 上内边距 62、下内边距 84 → 安全区 y 126..816
+ *   画板未变换时 (0,0) 位于 (67, 131), 变换原点为画板顶部中点
+ *   按画板适配的缩放 = min((836 - 72) / 1200, (836 - 150) / 800) = 0.636666…
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { App } from '../App'
+import { fitViewportToContent, type StageLayout } from '../viewportFit'
+
+const STAGE = { x: 248, y: 64, width: 836, height: 836 }
+
+/** 与 installStageLayout 装出来的布局等价的纯数据, 用来按需推导期望值 */
+const LAYOUT: StageLayout = {
+  stageRect: STAGE,
+  paddingTop: 62,
+  paddingBottom: 84,
+  canvasOrigin: { x: 67, y: 131 },
+  transformOrigin: { x: 599, y: -1 },
+}
+
+const ARTBOARD_SCALE = 764 / 1200
+
+/** 右侧协作舱输入框空闲时的占位文案; Agent 运行中与等待确认时都会换成别的提示 */
+const IDLE_PLACEHOLDER = '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
+
+beforeEach(() => {
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+function rectOf(box: { x: number; y: number; width: number; height: number }): DOMRect {
+  return {
+    ...box,
+    top: box.y,
+    left: box.x,
+    right: box.x + box.width,
+    bottom: box.y + box.height,
+    toJSON: () => ({}),
+  } as DOMRect
+}
+
+/** 给舞台与画板装上布局(jsdom 本身没有布局), 并触发一次重算 */
+function installStageLayout(): void {
+  const stage = document.querySelector<HTMLElement>('.canvas-stage')!
+  const frame = stage.querySelector<HTMLElement>('.canvas-frame')!
+  stage.getBoundingClientRect = () => rectOf(STAGE)
+  frame.getBoundingClientRect = () => rectOf({ x: 284, y: 130, width: 764, height: 509.3 })
+  // 画板在舞台内水平居中: 舞台内容宽 776, 画板 1200 → 左溢出 212, 加 30 内边距
+  Object.defineProperty(frame, 'offsetLeft', { configurable: true, get: () => -182 })
+  Object.defineProperty(frame, 'offsetTop', { configurable: true, get: () => 66 })
+  Object.defineProperty(frame, 'offsetParent', { configurable: true, get: () => stage })
+  Object.defineProperty(frame, 'clientLeft', { configurable: true, get: () => 1 })
+  Object.defineProperty(frame, 'clientTop', { configurable: true, get: () => 1 })
+  const real = window.getComputedStyle
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+    const style = real(element)
+    if (element !== stage && element !== frame) return style
+    return {
+      ...style,
+      paddingTop: '62px',
+      paddingBottom: '84px',
+      transformOrigin: '600px 0px',
+    } as unknown as CSSStyleDeclaration
+  })
+  fireEvent(window, new Event('resize'))
+}
+
+function frameElement(): HTMLElement {
+  return document.querySelector<HTMLElement>('.canvas-frame')!
+}
+
+/** 画板内联样式里的视图状态: translate(x, y) scale(s) */
+function readView(): { x: number; y: number; scale: number } {
+  const match = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\((([\d.]+))\)/.exec(
+    frameElement().style.transform,
+  )
+  expect(match, `画板 transform: ${frameElement().style.transform}`).not.toBeNull()
+  return { x: Number(match![1]), y: Number(match![2]), scale: Number(match![4]) }
+}
+
+function elementGroups(): Element[] {
+  return Array.from(document.querySelectorAll('.canvas-frame svg g[data-element-id]'))
+}
+
+function rightWorkbench(): HTMLElement {
+  return screen.getByTestId('right-workbench')
+}
+
+async function openWorkspace(): Promise<void> {
+  render(<App />)
+  fireEvent.click(screen.getByRole('button', { name: '从空白画布开始' }))
+  installStageLayout()
+  // 按画板适配的缩放已生效: 默认视图, 平移归零
+  await waitFor(() => expect(readView().scale).toBeCloseTo(ARTBOARD_SCALE, 10))
+  expect(readView()).toMatchObject({ x: 0, y: 0 })
+}
+
+function composerInput(): HTMLTextAreaElement {
+  return within(rightWorkbench()).getByLabelText('指令输入') as HTMLTextAreaElement
+}
+
+function sendPrompt(prompt: string): void {
+  const input = composerInput()
+  fireEvent.change(input, { target: { value: prompt } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+}
+
+/**
+ * 等 Agent 这一轮结束并落定。Mock 一轮没有定时器, 在 act 内的微任务里就会跑完, 所以不能先等
+ * 「运行中」再等「空闲」(往往根本观察不到运行中); 改为等输入框回到空闲(运行中与等待确认时占位
+ * 文案都会变), 再多等一拍让回合结束后的收尾(含视图跟随)落地。
+ */
+async function waitForTurnEnd(): Promise<void> {
+  await waitFor(() => expect(composerInput().placeholder).toBe(IDLE_PLACEHOLDER))
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  })
+  expect(within(rightWorkbench()).queryByRole('button', { name: '停止' })).toBeNull()
+}
+
+/** 发送一条指令并等这一轮结束 */
+async function generateOnce(expectedCount: number): Promise<void> {
+  sendPrompt('生成示例流程图')
+  await waitFor(() => expect(elementGroups()).toHaveLength(expectedCount))
+  await waitForTurnEnd()
+}
+
+/** 等待并断言视图进入指定状态(跟随通过 220ms 过渡生效, 状态本身在下一次提交里就位) */
+async function expectView(expected: { x: number; y: number; scale: number }): Promise<void> {
+  await waitFor(() => {
+    const view = readView()
+    expect(view.x).toBe(expected.x)
+    expect(view.y).toBe(expected.y)
+    expect(view.scale).toBeCloseTo(expected.scale, 10)
+  })
+}
+
+describe('视图跟随(#146)', () => {
+  it('连续 4 轮生成: 前两轮新增元素本来可见、视图不动; 之后追加到视野下方才跟随', async () => {
+    await openWorkspace()
+
+    // 第 1 轮 y 70..284、第 2 轮 y 380..594: 都在默认视图的安全区内
+    await generateOnce(6)
+    await generateOnce(12)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+
+    // 第 3 轮被放到画板之下 y 896..1110: 屏幕上底边 = 130.64 + 1110 × 0.636667 ≈ 837.3,
+    // 超出「安全区底边 816 − 留边 32」→ 向上平移 53px, 缩放不变
+    await generateOnce(18)
+    await expectView({ x: 0, y: -53, scale: ARTBOARD_SCALE })
+
+    // 第 4 轮 y 1206..1420: 在当前视图下底边 ≈ 981.7 → 继续向上平移
+    await generateOnce(24)
+    await expectView({ x: 0, y: -251, scale: ARTBOARD_SCALE })
+  })
+
+  it('一轮结束没有新增元素时视图不动', async () => {
+    await openWorkspace()
+    await generateOnce(6)
+
+    // 先把视图平移到别处: 只读总结类的一轮不产生新元素, 视图不应被拉动
+    fireEvent.wheel(document.querySelector('.canvas-stage')!, { deltaY: 160 })
+    await expectView({ x: 0, y: -80, scale: ARTBOARD_SCALE })
+
+    sendPrompt('总结一下当前谁改了什么')
+    await waitForTurnEnd()
+
+    expect(elementGroups()).toHaveLength(6)
+    await expectView({ x: 0, y: -80, scale: ARTBOARD_SCALE })
+  })
+
+  it('手工新建与拖动元素不触发视图跳变', async () => {
+    await openWorkspace()
+    const stage = document.querySelector<HTMLElement>('.canvas-stage')!
+
+    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    expect(elementGroups()).toHaveLength(1)
+    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+
+    // 拖动这个矩形: 元素位置改变, 视图不动
+    const group = elementGroups()[0]!
+    const svg = document.querySelector('.canvas-stage')!.querySelector('svg')!
+    const readX = () => Number(group.querySelector('rect')!.getAttribute('x'))
+    const beforeX = readX()
+    const rect = group.querySelector('rect')!
+    fireEvent.pointerDown(rect, { clientX: 300, clientY: 300, pointerId: 1, button: 0 })
+    fireEvent.pointerMove(svg, { clientX: 340, clientY: 320, pointerId: 1 })
+    fireEvent.pointerUp(svg, { clientX: 340, clientY: 320, pointerId: 1 })
+    await waitFor(() => expect(readX()).toBe(beforeX + 40))
+    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+
+    // 舞台上按住指针(拖拽 / 平移)本身也不改变视图
+    fireEvent.pointerDown(stage, { clientX: 500, clientY: 500, pointerId: 2, button: 0 })
+    fireEvent.pointerUp(window, { clientX: 500, clientY: 500, pointerId: 2 })
+    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+  })
+
+  /**
+   * Mock 一轮在微任务内结束, 无法在它运行期间插入操作。开启「改动前先预览」后工具调用停在确认卡片上,
+   * 得到一个确定的「Agent 正在生成」的时间窗; 前两次生成的内容本来可见, 第三次追加到画板之下需要跟随。
+   */
+  async function armPendingGeneration(): Promise<void> {
+    await openWorkspace()
+    await generateOnce(6)
+    await generateOnce(12)
+    fireEvent.click(within(rightWorkbench()).getByTestId('preview-mode-toggle'))
+    sendPrompt('生成示例流程图')
+    await within(rightWorkbench()).findByTestId('dryrun-approval-card')
+    expect(elementGroups()).toHaveLength(12)
+  }
+
+  async function approveAndSettle(): Promise<void> {
+    fireEvent.click(within(rightWorkbench()).getByTestId('dryrun-approve-btn'))
+    await waitFor(() => expect(elementGroups()).toHaveLength(18))
+    await waitForTurnEnd()
+    // 留出视图跟随本该发生的时间(过渡 220ms)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    })
+  }
+
+  it('生成过程中正在输入时, 跟随延迟到输入结束', async () => {
+    await armPendingGeneration()
+
+    // 双击画布空白处进入就地编辑, 输入了一半
+    fireEvent.dblClick(document.querySelector('[data-role="canvas-background"]')!, {
+      clientX: 300,
+      clientY: 260,
+    })
+    const editor = screen.getByTestId('inline-text-editor')
+    editor.focus()
+    fireEvent.change(editor, { target: { value: '还没写完的文字' } })
+
+    await approveAndSettle()
+    // 这一轮已经结束、新增元素在视野之外, 但用户还在输入: 视图不动
+    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+
+    // 焦点仍在编辑框里时保持不动; 清空草稿(输入结束)后才跟随
+    expect(document.activeElement).toBe(editor)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350))
+    })
+    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+
+    fireEvent.change(editor, { target: { value: '' } })
+    await expectView({ x: 0, y: -53, scale: ARTBOARD_SCALE })
+  })
+
+  it('生成过程中按住指针时, 跟随延迟到松开', async () => {
+    await armPendingGeneration()
+    const stage = document.querySelector<HTMLElement>('.canvas-stage')!
+
+    // 用户在画布上按住了指针(拖拽元素 / 平移画布 / 框选)
+    fireEvent.pointerDown(stage, { clientX: 500, clientY: 400, pointerId: 5, button: 0 })
+
+    await approveAndSettle()
+    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+
+    fireEvent.pointerUp(window, { clientX: 500, clientY: 400, pointerId: 5 })
+    await expectView({ x: 0, y: -53, scale: ARTBOARD_SCALE })
+  })
+})
+
+describe('「适应」按内容缩放(#146)', () => {
+  it('画布为空时与原先一致: 放大并平移后点「适应」, 回到按画板适配、平移归零', async () => {
+    await openWorkspace()
+
+    fireEvent.click(screen.getByTestId('zoom-in-btn'))
+    fireEvent.click(screen.getByTestId('zoom-in-btn'))
+    fireEvent.wheel(document.querySelector('.canvas-stage')!, { deltaY: 160 })
+    // 每次点「+」放大 10% 并取整到 5%: 64% → 75% → 85%
+    await waitFor(() => expect(readView().scale).toBe(0.85))
+    expect(readView().y).toBeLessThan(0)
+
+    fireEvent.click(screen.getByTestId('zoom-fit-btn'))
+    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+    expect(screen.getByTestId('zoom-reset-btn').textContent).toBe(
+      `${Math.round(ARTBOARD_SCALE * 100)}%`,
+    )
+    expect(screen.getByTestId('zoom-fit-btn').className).toContain('active')
+  })
+
+  it('元素都在画板内时不放大视图, 仍按画板适配', async () => {
+    await openWorkspace()
+    await generateOnce(6)
+    await generateOnce(12)
+
+    fireEvent.click(screen.getByTestId('zoom-fit-btn'))
+    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+  })
+
+  it('元素超出画板时按「画板 ∪ 内容」缩放并居中, 舞台尺寸变化后重新适配', async () => {
+    await openWorkspace()
+    for (let round = 1; round <= 4; round += 1) await generateOnce(round * 6)
+
+    // 全部元素的包围盒: x 160..1040, y 70..1420(第 3、4 组在画板之下)
+    const contentBox = { x: 160, y: 70, width: 880, height: 1350 }
+    const expected = fitViewportToContent({
+      layout: LAYOUT,
+      contentBox,
+      canvasSize: { width: 1200, height: 800 },
+      minScale: 0.25,
+      maxScale: 2.5,
+    })!
+    expect(expected.exceedsArtboard).toBe(true)
+    // 受高度约束: 安全区高 690, 扣除两侧留边 32 后要装下 1420 高
+    expect(expected.scale).toBeCloseTo((690 - 64) / 1420, 10)
+    expect(expected.pan).toEqual({ x: 0, y: 28 })
+
+    fireEvent.click(screen.getByTestId('zoom-fit-btn'))
+    await expectView({ x: expected.pan.x, y: expected.pan.y, scale: expected.scale })
+    expect(screen.getByTestId('zoom-fit-btn').className).toContain('active')
+
+    // 窗口变矮(浏览器窗口缩小等): 内容适配态下随之重新适配
+    const stage = document.querySelector<HTMLElement>('.canvas-stage')!
+    const shorter = { ...STAGE, height: 700 }
+    stage.getBoundingClientRect = () => rectOf(shorter)
+    const resized = fitViewportToContent({
+      layout: { ...LAYOUT, stageRect: shorter },
+      contentBox,
+      canvasSize: { width: 1200, height: 800 },
+      minScale: 0.25,
+      maxScale: 2.5,
+    })!
+    expect(resized.scale).toBeLessThan(expected.scale)
+    await act(async () => {
+      fireEvent(window, new Event('resize'))
+    })
+    await expectView({ x: resized.pan.x, y: resized.pan.y, scale: resized.scale })
+
+    // 用户主动缩放后退出内容适配态: 从当前视图出发, 不会跳回按画板适配
+    fireEvent.click(screen.getByTestId('zoom-in-btn'))
+    await waitFor(() =>
+      expect(readView().scale).toBeCloseTo(Math.round((resized.scale + 0.1) * 20) / 20, 10),
+    )
+    expect(screen.getByTestId('zoom-fit-btn').className).not.toContain('active')
+    expect(readView().y).toBe(resized.pan.y)
+  })
+})
