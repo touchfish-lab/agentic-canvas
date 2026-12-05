@@ -15,6 +15,7 @@ import type { AgentImage } from '../../shared/agent-runtime'
 import type { ThinkingEffort } from '../runtime/providers/types'
 import { ExecutionLog, RecordCard } from './ExecutionLog'
 import { ModeSelect } from './ModeSelect'
+import { replyDisplayTexts } from './toolResultEcho'
 import {
   AddContextControl,
   ContextChipsRail,
@@ -217,10 +218,16 @@ function TokenRing({ used, limit }: { readonly used: number; readonly limit: num
   )
 }
 
+/**
+ * 渲染消息流里的一条条目。
+ * replyTexts 是每条 Agent 回复应当显示的文本(issue #163:与工具结果原文重复的部分已剔除);
+ * 去重后无内容可显示的回复返回 null,不渲染空气泡。
+ */
 function renderEntryNode(
   entry: ChatEntry,
   retry: () => Promise<void>,
   canRetry: boolean,
+  replyTexts?: ReadonlyMap<string, string>,
 ): ReactNode {
   if (entry.kind === 'user') {
     return (
@@ -265,6 +272,9 @@ function renderEntryNode(
   }
 
   if (entry.kind === 'agent-text') {
+    const text = replyTexts?.get(entry.id) ?? entry.text
+    // 整条回复都是工具结果原文的重复:执行记录卡片里已有,不再渲染
+    if (text === '') return null
     return (
       <li key={entry.id} className="message-row agent">
         <div className="agent-avatar">
@@ -273,7 +283,7 @@ function renderEntryNode(
         <div className="message-body">
           <div className="message-meta">Agent</div>
           <div className="agent-text">
-            {entry.text}
+            {text}
             {!entry.done && <span className="streaming-cursor" aria-hidden="true" />}
           </div>
         </div>
@@ -649,6 +659,15 @@ function AgentPanelView({
     return buckets
   }, [entries, records, isSidebar])
 
+  // Agent 回复里与本轮工具结果原文重复的部分不再渲染(issue #163)。
+  // 右侧协作舱与全屏对话视图复用同一会话源,两处按同一份对照表取舍,行为一致。
+  const replyTexts = useMemo(() => replyDisplayTexts(entries, records), [entries, records])
+  // 去重后无内容可显示的回复不渲染(dock / feed 形态的消息流)
+  const visibleEntries = useMemo(
+    () => entries.filter((entry) => entry.kind !== 'agent-text' || replyTexts.get(entry.id) !== ''),
+    [entries, replyTexts],
+  )
+
   const isEmpty = entries.length === 0 && records.length === 0
   const isMock = modeLabel.toLowerCase().includes('mock')
 
@@ -704,6 +723,10 @@ function AgentPanelView({
                   const replyAndErrors = turn.entries.filter(
                     (entry) => entry.kind === 'agent-text' || entry.kind === 'error',
                   )
+                  // 去重后无内容可显示的回复不占位:整条都是工具结果原文时不留空的消息列表
+                  const visibleReplies = replyAndErrors.filter(
+                    (entry) => entry.kind !== 'agent-text' || replyTexts.get(entry.id) !== '',
+                  )
                   const mutatedEp = turn.records.find(
                     (rec) =>
                       rec.status === 'success' &&
@@ -718,7 +741,7 @@ function AgentPanelView({
                       {userAndThinking.length > 0 && (
                         <ol className="message-list">
                           {userAndThinking.map((entry) =>
-                            renderEntryNode(entry, handleRetryWithMentions, canRetry),
+                            renderEntryNode(entry, handleRetryWithMentions, canRetry, replyTexts),
                           )}
                         </ol>
                       )}
@@ -741,10 +764,10 @@ function AgentPanelView({
                           })}
                         </div>
                       )}
-                      {replyAndErrors.length > 0 && (
+                      {visibleReplies.length > 0 && (
                         <ol className="message-list">
-                          {replyAndErrors.map((entry) =>
-                            renderEntryNode(entry, handleRetryWithMentions, canRetry),
+                          {visibleReplies.map((entry) =>
+                            renderEntryNode(entry, handleRetryWithMentions, canRetry, replyTexts),
                           )}
                         </ol>
                       )}
@@ -779,26 +802,28 @@ function AgentPanelView({
               </div>
             ) : (
               <>
-                <ol className="message-list" aria-label="消息流">
-                  {entries.map((entry) =>
-                    renderEntryNode(entry, handleRetryWithMentions, canRetry),
-                  )}
-                  {busy && (
-                    <li className="message-row agent">
-                      <div className="agent-avatar">
-                        <BotIcon size={13} />
-                      </div>
-                      <div className="typing-row">
-                        <span className="typing-dots" aria-hidden="true">
-                          <span />
-                          <span />
-                          <span />
-                        </span>
-                        Agent 正在执行…
-                      </div>
-                    </li>
-                  )}
-                </ol>
+                {(visibleEntries.length > 0 || busy) && (
+                  <ol className="message-list" aria-label="消息流">
+                    {visibleEntries.map((entry) =>
+                      renderEntryNode(entry, handleRetryWithMentions, canRetry, replyTexts),
+                    )}
+                    {busy && (
+                      <li className="message-row agent">
+                        <div className="agent-avatar">
+                          <BotIcon size={13} />
+                        </div>
+                        <div className="typing-row">
+                          <span className="typing-dots" aria-hidden="true">
+                            <span />
+                            <span />
+                            <span />
+                          </span>
+                          Agent 正在执行…
+                        </div>
+                      </li>
+                    )}
+                  </ol>
+                )}
 
                 {isFeed && canvasSlot}
 

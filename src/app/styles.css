@@ -1442,11 +1442,18 @@ summary:focus-visible {
   }
 }
 
+/* 完整结果原文:默认折叠在「查看结果」后(issue #163);展开后保留换行,超长时在内部滚动 */
 .exec-summary {
+  max-height: 180px;
   margin: 6px 0 0;
+  padding: 2px 0 2px 8px;
+  overflow: auto;
+  border-left: 2px solid var(--line-strong);
   color: #5f6875;
-  font-size: 10px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .exec-refs {
@@ -1493,22 +1500,27 @@ summary:focus-visible {
   margin-top: 1px;
 }
 
+/* 折叠入口:「查看结果」(完整结果原文)与「入参」同一套样式,字号不小于 12px */
+.exec-result,
 .exec-params {
   margin-top: 7px;
 }
 
+.exec-result summary,
 .exec-params summary {
-  color: var(--dim);
+  color: var(--muted);
   cursor: pointer;
-  font-size: 9px;
+  font-size: 12px;
   list-style: none;
   user-select: none;
 }
 
+.exec-result summary::-webkit-details-marker,
 .exec-params summary::-webkit-details-marker {
   display: none;
 }
 
+.exec-result summary::before,
 .exec-params summary::before {
   content: '+';
   display: inline-block;
@@ -1516,6 +1528,7 @@ summary:focus-visible {
   color: var(--dim);
 }
 
+.exec-result[open] summary::before,
 .exec-params[open] summary::before {
   content: '−';
 }
