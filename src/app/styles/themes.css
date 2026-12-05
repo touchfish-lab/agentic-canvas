@@ -9,6 +9,40 @@
 }
 
 /* --------------------------------------------------------------------------
+   0. 深色作用域：遗留基础变量对齐当前预设
+   --------------------------------------------------------------------------
+   styles.css 的 :root 只按浅色定义了一套基础色变量（--text / --ink / --muted / --dim /
+   --surface* / --line* / --bg 等），仍在消费这些变量的组件在深色预设下会原样拿到浅色取值，
+   例如确认弹窗标题（深字压深底）、执行记录元素标签（白底白字）。
+   这里在深色作用域把它们映射到当前预设的语义变量：4 套深色预设各自保留自己的配色；
+   浅色预设不命中该作用域，继续沿用 :root 的浅色取值，观感不变。
+   每个映射都带回退值：首帧预设变量尚未写入时保持与原先一致的浅色取值，不引入新的闪烁。
+   -------------------------------------------------------------------------- */
+.app-shell[data-theme='dark'] {
+  --bg: var(--ac-bg, #f3f4f6);
+  --bg-2: var(--ac-panel-2, #e9ebef);
+  --sidebar: var(--ac-panel, #f8f9fb);
+  --surface: var(--ac-elevated, #ffffff);
+  --surface-2: var(--ac-panel-2, #f7f8fa);
+  --surface-3: var(--ac-elevated, #eef0f3);
+  --line: var(--ac-line, #e3e6ea);
+  --line-strong: var(--ac-line-strong, #d2d7de);
+  --text: var(--ac-text, #1d232b);
+  --ink: var(--ac-text, #1d232b);
+  --muted: var(--ac-muted, #66707d);
+  /* 弱化文字同样取次要文字色：预设的 --ac-dim 在深色底上不足 4.5:1，直接沿用会让原本可读的文字变差 */
+  --dim: var(--ac-muted, #98a1ad);
+  --canvas: var(--ac-canvas-bg, #ffffff);
+  /* 状态色成对改写为「深色底上可读的浅色文字 + 半透明底」 */
+  --success: #6ee7b7;
+  --success-soft: rgba(52, 211, 153, 0.16);
+  --danger: #fca5a5;
+  --danger-soft: rgba(248, 113, 113, 0.16);
+  --warning: #fcd34d;
+  --warning-soft: rgba(251, 191, 36, 0.16);
+}
+
+/* --------------------------------------------------------------------------
    1. 常规工作台与落地页去噪：纯色静态外壳，零彩色光斑与饱和毛玻璃
    -------------------------------------------------------------------------- */
 
@@ -1062,4 +1096,81 @@
   .topbar-zen-label {
     display: none;
   }
+}
+
+/* --------------------------------------------------------------------------
+   8. 深色作用域遗留组件对比度对齐
+   --------------------------------------------------------------------------
+   以下组件在 styles.css / workbench.css 里写死了浅色取值，或把文字压在无法参与对比度合成的
+   渐变底上。这里统一改为消费当前预设的语义变量，只作用于深色作用域，浅色预设不受影响。
+   预设变量均带回退值：首帧预设变量尚未写入时保持与原先一致的外观。
+   -------------------------------------------------------------------------- */
+
+/* 头像：原深色工作区用蓝紫渐变底压深色文字，渐变底无法参与对比度合成；
+   起始页头像则在 --ink 变浅后出现白字压浅底。
+   改用与品牌标、导航角标相同的「强调色实底 + 强调色文字」配对，4 套深色预设各有其色 */
+.app-shell[data-theme='dark'][data-preset] .avatar {
+  background: var(--ac-accent, var(--ink));
+  color: var(--ac-accent-text, #fff);
+}
+
+/* 起始页确认弹窗：原先固定为白色半透明底，基础变量对齐后会出现浅字压白底，改为与工作区弹窗同一套预设浮层 */
+.app-shell.is-landing[data-theme='dark'] .confirm-dialog {
+  background: var(--ac-elevated, rgba(255, 255, 255, 0.94));
+  border-color: var(--ac-line-strong, rgba(255, 255, 255, 0.72));
+  color: var(--ac-text, var(--text));
+  box-shadow: var(--ac-shadow, 0 24px 70px rgba(15, 23, 42, 0.18));
+}
+
+/* 起始页模型模式下拉：选项标题原先写死深色文字，选中项与勾号压在渐变底上；
+   改为预设实底 + 强调色描边与勾号 */
+.app-shell.is-landing[data-theme='dark'] .mode-menu {
+  background: var(--ac-elevated, #1e222b);
+  border-color: var(--ac-line-strong, rgba(255, 255, 255, 0.12));
+  color: var(--ac-text, #f1f5f9);
+}
+
+.app-shell.is-landing[data-theme='dark'] .mode-item {
+  color: var(--ac-text, #e2e8f0);
+}
+
+.app-shell.is-landing[data-theme='dark'] .mode-item:hover,
+.app-shell.is-landing[data-theme='dark'] .mode-item.selected {
+  background: var(--ac-accent-soft, rgba(124, 158, 255, 0.16));
+  border-color: var(--ac-accent, rgba(124, 158, 255, 0.32));
+  color: var(--ac-text, #ffffff);
+}
+
+.app-shell.is-landing[data-theme='dark'] .mode-item-text strong {
+  color: var(--ac-text, #f1f5f9);
+}
+
+.app-shell.is-landing[data-theme='dark'] .mode-item-text span {
+  color: var(--ac-muted, #94a3b8);
+}
+
+.app-shell.is-landing[data-theme='dark'] .mode-item-check {
+  color: var(--ac-accent, #7c9eff);
+}
+
+/* 执行记录：工具名、影响摘要与入参摘要原先写死浅色底上的深灰文字，卡片底色随预设变深后不可读 */
+.app-shell[data-theme='dark'] .exec-tool {
+  color: var(--ac-text, #39434f);
+}
+
+.app-shell[data-theme='dark'] .exec-summary,
+.app-shell[data-theme='dark'] .exec-params pre {
+  color: var(--ac-muted, #5f6875);
+}
+
+/* 执行记录元素标签：描边与悬停底原先写死浅色薄荷绿；
+   强调色文字压在同色浅底上在部分预设不足 4.5:1，深色下改为主文字色，悬停换实底 */
+.app-shell[data-theme='dark'] .exec-ref {
+  border-color: var(--ac-line-strong, #cfe0da);
+  color: var(--ac-text, var(--accent));
+}
+
+.app-shell[data-theme='dark'] .exec-ref:hover {
+  border-color: var(--ac-accent, #b3d3c8);
+  background: var(--ac-elevated, #e0efea);
 }
