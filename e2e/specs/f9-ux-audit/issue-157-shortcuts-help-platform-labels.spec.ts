@@ -481,7 +481,9 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     )
 
     // 同一会话内切到对话视图再回到画布视图，提示不会重新出现
-    await page.locator('.sidebar-nav button[title="专注对话与执行历史"]').click()
+    // #155 之后左侧「AI 协作」不再切换到全屏对话页，全屏对话页从「更多画布操作」菜单进入
+    await page.getByTestId('canvas-more-btn').click()
+    await page.getByRole('menuitem', { name: /^AI 协作/ }).click()
     await expect(page.getByTestId('right-workbench')).toHaveCount(0)
     await page.locator('.sidebar-nav button[title="画布工作区"]').click()
     await expect(page.getByTestId('right-workbench')).toBeVisible()
