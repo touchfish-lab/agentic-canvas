@@ -175,4 +175,6 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F8 视觉附件与模型配置',
     title: '应用内供应商与 API Key 配置热生效、跨源密钥隔离、脱敏回显与刷新水合',
   },
+
+  // F9 · 2026-12 产品体验巡查修复回归（issue #143 ~ #165，每个修复点绑定一条真机用例）
 ] as const
