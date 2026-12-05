@@ -31,5 +31,5 @@
 
 ## 6. 全量校验
 
-- [ ] 6.1 门禁脚本 `gates.sh --e2e-full --port 4205` 全部 PASS（lint / format:check / typecheck / test / build / build:server / eval:mock / test:matrix / openspec / 全量 E2E）
-- [ ] 6.2 `npm run test:matrix` 覆盖度 100%，`openspec validate --all --strict` 通过
+- [x] 6.1 门禁脚本 `gates.sh --e2e-full --port 4205` 全部 PASS（lint / format:check / typecheck / test / build / build:server / eval:mock / test:matrix / openspec / 全量 E2E）：PASS=10 FAIL=0，vitest 896 条、Playwright 74 条
+- [x] 6.2 `npm run test:matrix` 覆盖度 100%（48/48），`openspec validate --all --strict` 通过（44 项）
