@@ -177,6 +177,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   },
 
   // F9 · 2026-12 产品体验巡查修复回归（issue #143 ~ #165，每个修复点绑定一条真机用例）
+  { id: 'F9.1', domain: 'F9 体验巡查修复回归', title: '深色主题关键文字可读且浅色预设无回归' },
   {
     id: 'F9.3',
     domain: 'F9 体验巡查修复回归',
