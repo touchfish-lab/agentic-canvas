@@ -43,7 +43,10 @@ import {
   exportCanvasAsSvg,
   exportCanvasReproBundle,
   parseCanvasReproBundle,
+  type ExportOutcome,
+  type SerializeCanvasSvgOptions,
 } from '../canvas/export'
+import { loadExportIncludeBadge, saveExportIncludeBadge } from './exportPreference'
 import { checkStructureInvariants } from '../canvas/invariants'
 import {
   AgentPanel,
@@ -196,6 +199,12 @@ const MIN_RIGHT_WIDTH = 300
 const MAX_RIGHT_WIDTH = 520
 
 type RightTab = 'inspector' | 'agent' | 'audit'
+
+/** 全局非阻塞轻提示: 成功与失败两态, 导入 / 导出等跨面板操作的结果统一走这里 */
+interface AppToast {
+  readonly kind: 'ok' | 'error'
+  readonly text: string
+}
 
 interface AppShell {
   readonly store: CanvasStore
@@ -682,10 +691,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   )
   const [providerSettingsLoading, setProviderSettingsLoading] = useState(autoSyncProviderSettings)
   const settingsReqSeqRef = useRef(0)
-  const [appToast, setAppToast] = useState<{
-    readonly kind: 'ok' | 'error'
-    readonly text: string
-  } | null>(null)
+  const [appToast, setAppToast] = useState<AppToast | null>(null)
 
   useEffect(() => {
     if (appToast === null) return
@@ -1258,6 +1264,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
             onMentionedIdsChange={handleMentionedIdsChange}
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
+            onNotify={setAppToast}
           />
         </ActiveHarnessProvider>
       )}
@@ -1390,6 +1397,8 @@ interface WorkspaceShellProps {
   readonly onOpenClearAllConfirm: () => void
   readonly onMentionedIdsChange: (ids: readonly string[]) => void
   readonly onImportCanvasFile: (file: File) => void
+  /** 向 App 层的全局两态轻提示上报操作结果(导出成功 / 失败) */
+  readonly onNotify: (toast: AppToast) => void
 }
 
 function WorkspaceShell({
@@ -1442,6 +1451,7 @@ function WorkspaceShell({
   onOpenClearAllConfirm,
   onMentionedIdsChange,
   onImportCanvasFile,
+  onNotify,
 }: WorkspaceShellProps) {
   const harness = useContext(HarnessContext)!
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
@@ -1500,6 +1510,8 @@ function WorkspaceShell({
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   // 导出菜单底部「开发者」分组：默认收起，故障复现包等开发用入口收在这里
   const [exportDeveloperOpen, setExportDeveloperOpen] = useState(false)
+  // 导出是否保留归因角标（issue #161）：独立的本地偏好，默认关闭，不与缩放条「归因」显示联动
+  const [exportIncludeBadge, setExportIncludeBadge] = useState(loadExportIncludeBadge)
   const [collabMenuOpen, setCollabMenuOpen] = useState(false)
   const [copiedShareLink, setCopiedShareLink] = useState(false)
 
@@ -2081,23 +2093,56 @@ function WorkspaceShell({
     panStartRef.current = null
   }
 
-  const handleExportSvg = () => {
-    setExportMenuOpen(false)
-    if (canvasSvgRef.current !== null) {
-      exportCanvasAsSvg(canvasSvgRef.current, activeSession?.title)
+  /** 把导出结果转成全局轻提示：成功报文件名，失败报原因（失败时可在原因后附一句替代方案） */
+  const notifyExportOutcome = (label: string, outcome: ExportOutcome, advice?: string) => {
+    if (outcome.ok) {
+      onNotify({ kind: 'ok', text: `已导出 ${outcome.filename}` })
+      return
     }
+    onNotify({
+      kind: 'error',
+      text: `导出 ${label} 失败：${outcome.reason}${advice === undefined ? '' : `，${advice}`}`,
+    })
   }
 
-  const handleExportPng = () => {
+  // 画布 SVG 只在画布视图挂载：不在画布视图时经命令面板触发的导出拿不到画布内容，
+  // 明确回报失败而不是静默无反馈
+  const exportCanvasMissingToast = (label: string): AppToast => ({
+    kind: 'error',
+    text: `导出 ${label} 失败：画布尚未显示，请先切回画布视图`,
+  })
+
+  const exportBadgeOptions: SerializeCanvasSvgOptions = {
+    includeAttributionBadges: exportIncludeBadge,
+  }
+
+  const handleExportSvg = () => {
     setExportMenuOpen(false)
-    if (canvasSvgRef.current !== null) {
-      void exportCanvasAsPng(canvasSvgRef.current, activeSession?.title, 2)
+    const svgElement = canvasSvgRef.current
+    if (svgElement === null) {
+      onNotify(exportCanvasMissingToast('SVG'))
+      return
     }
+    notifyExportOutcome(
+      'SVG',
+      exportCanvasAsSvg(svgElement, activeSession?.title, exportBadgeOptions),
+    )
+  }
+
+  const handleExportPng = async () => {
+    setExportMenuOpen(false)
+    const svgElement = canvasSvgRef.current
+    if (svgElement === null) {
+      onNotify(exportCanvasMissingToast('PNG'))
+      return
+    }
+    const outcome = await exportCanvasAsPng(svgElement, activeSession?.title, exportBadgeOptions)
+    notifyExportOutcome('PNG', outcome, '可改用「导出 SVG 矢量图」')
   }
 
   const handleExportJson = () => {
     setExportMenuOpen(false)
-    exportCanvasAsJson(store.getDocument(), activeSession?.title)
+    notifyExportOutcome('JSON', exportCanvasAsJson(store.getDocument(), activeSession?.title))
   }
 
   const handleExportRepro = () => {
@@ -2121,17 +2166,19 @@ function WorkspaceShell({
     } catch {
       // 忽略损坏的本地会话缓存,仅导出画布快照与归因事务
     }
-    exportCanvasReproBundle(
-      {
-        title: activeSession?.title,
-        document: currentSnap.document,
-        transactions: currentSnap.transactions,
-        selectedIds: currentSnap.selectedIds,
-        ...(sessionEvents !== undefined ? { sessionEvents } : {}),
-      },
-      activeSession?.title,
+    notifyExportOutcome(
+      '故障复现包',
+      exportCanvasReproBundle(
+        {
+          title: activeSession?.title,
+          document: currentSnap.document,
+          transactions: currentSnap.transactions,
+          selectedIds: currentSnap.selectedIds,
+          ...(sessionEvents !== undefined ? { sessionEvents } : {}),
+        },
+        activeSession?.title,
+      ),
     )
-    setWorkbenchToast('已导出故障复现包（可放入回归目录自动复测）')
   }
 
   useEffect(() => {
@@ -2454,7 +2501,10 @@ function WorkspaceShell({
         id: 'cmd-export-png',
         label: '导出高清 PNG 位图 (2x)',
         hint: '导出',
-        run: handleExportPng,
+        // PNG 生成是异步的，命令面板只负责触发，结果由全局轻提示回报
+        run: () => {
+          void handleExportPng()
+        },
       },
       {
         id: 'cmd-export-svg',
@@ -2905,8 +2955,37 @@ function WorkspaceShell({
                     onClick={handleExportJson}
                   >
                     <strong>导出 JSON 数据</strong>
-                    <span>完整 CanvasDocument 结构化文档快照</span>
+                    <span>保存画布全部内容，可用于备份或再次导入</span>
                   </button>
+                  {/* 「包含归因角标」开关：导出内容默认不带角标；位于常规导出项之后、「开发者」分组之前，
+                      不使用 popover-action-item，因此不计入常规导出项 */}
+                  <div className="export-option-block" data-testid="export-attribution-option">
+                    <label className="export-option">
+                      <span className="export-option-text">
+                        <strong>包含归因角标</strong>
+                        <span>导出 SVG 与 PNG 时保留元素上的「我 / AI」标记</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        className="settings-switch"
+                        data-testid="export-attribution-switch"
+                        checked={exportIncludeBadge}
+                        aria-checked={exportIncludeBadge}
+                        onChange={(event) => {
+                          const next = event.target.checked
+                          setExportIncludeBadge(next)
+                          saveExportIncludeBadge(next)
+                        }}
+                      />
+                    </label>
+                    {/* 角标只在画布显示归因时才渲染：画布未显示时开关打开也带不出角标，如实提示 */}
+                    {exportIncludeBadge && !attributionEnabled && (
+                      <p className="export-option-hint" data-testid="export-attribution-hint">
+                        画布当前未显示归因角标，导出结果也不会包含；可在缩放条点「归因」打开
+                      </p>
+                    )}
+                  </div>
                   {/* 「开发者」分组默认收起：故障复现包面向开发回归，不与常规导出项混排 */}
                   <div className="export-developer-group" data-testid="export-developer-group">
                     <button

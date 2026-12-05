@@ -4387,6 +4387,53 @@ summary:focus-visible {
   color: var(--ac-muted, #94a3b8);
 }
 
+/* 导出菜单的「包含归因角标」开关：位于常规导出项之后、「开发者」分组之前。
+   本行为新增界面，字号统一不小于 12px，配色取主题令牌；开关样式复用 .settings-switch。 */
+.export-option-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ac-line, rgba(255, 255, 255, 0.08));
+}
+
+.export-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 1px 10px;
+  cursor: pointer;
+}
+
+.export-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.export-option-text strong {
+  color: var(--ac-text, #e2e8f0);
+  font-size: 12px;
+  font-weight: 580;
+  line-height: 1.5;
+}
+
+.export-option-text > span {
+  color: var(--ac-muted, #94a3b8);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.export-option-hint {
+  margin: 0;
+  padding: 0 10px;
+  color: var(--ac-muted, #94a3b8);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 /* 协同状态指示点与面板 */
 .collab-dot {
   width: 6px;
