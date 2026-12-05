@@ -165,16 +165,34 @@ function SelectionToolbarContent({
     return () => window.removeEventListener('pointerdown', onPointerDown)
   }, [moreOpen])
 
+  // 焦点只落在工具条内的控件上,这些控件本来就在屏幕内,所以一律不滚动祖先容器
+  // (画布舞台是可被程序滚动的裁切容器,跟随焦点的默认滚动会把整条工具条顶出可见区)
+  const focusWithoutScroll = (element: HTMLElement | null | undefined) => {
+    element?.focus({ preventScroll: true })
+  }
+
+  // 焦点落到菜单项上后,只让弹层自身滚动到该项
+  const revealMenuItem = (item: HTMLButtonElement, menu: HTMLElement) => {
+    const itemRect = item.getBoundingClientRect()
+    const menuRect = menu.getBoundingClientRect()
+    if (itemRect.top < menuRect.top) menu.scrollTop -= menuRect.top - itemRect.top
+    else if (itemRect.bottom > menuRect.bottom) menu.scrollTop += itemRect.bottom - menuRect.bottom
+  }
+
   const focusMoreItem = (index: number) => {
-    const items = wrapRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
-    if (items === undefined || items === null || items.length === 0) return
-    items[(index + items.length) % items.length]?.focus()
+    const wrap = wrapRef.current
+    const items = wrap?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    const menu = wrap?.querySelector<HTMLElement>('[data-testid="selection-more-popover"]')
+    if (items === undefined || items === null || items.length === 0 || menu === null) return
+    const item = items[(index + items.length) % items.length]
+    focusWithoutScroll(item)
+    if (item !== undefined && menu !== undefined) revealMenuItem(item, menu)
   }
 
   const runOverflowAction = (run: () => void) => {
     setMoreOpen(false)
     // 菜单项随弹层一起卸载,把焦点还给「更多」入口
-    moreToggleRef.current?.focus()
+    focusWithoutScroll(moreToggleRef.current)
     run()
   }
 
@@ -183,14 +201,13 @@ function SelectionToolbarContent({
     if (!moreOpen || event.key !== 'Escape') return
     event.stopPropagation()
     setMoreOpen(false)
-    moreToggleRef.current?.focus()
+    focusWithoutScroll(moreToggleRef.current)
   }
 
   // 方向键 / Home / End 在菜单内移动焦点;不冒泡,避免画布把方向键当成移动选中元素
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const items = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-    )
+    const menu = event.currentTarget
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
     if (items.length === 0) return
     const currentIndex = items.findIndex((item) => item === document.activeElement)
     let nextIndex: number | null = null
@@ -204,7 +221,9 @@ function SelectionToolbarContent({
     if (nextIndex === null) return
     event.preventDefault()
     event.stopPropagation()
-    items[nextIndex]?.focus()
+    const nextItem = items[nextIndex]
+    focusWithoutScroll(nextItem)
+    if (nextItem !== undefined) revealMenuItem(nextItem, menu)
   }
 
   const handleMoreToggleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {

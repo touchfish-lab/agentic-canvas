@@ -7,6 +7,9 @@
  * - 宽度不足时按优先级收进「更多」（先色板 → 再排布 / 复制 / 操作日志 → 最后就地微调），
  *   收纳后的动作仍能从「更多」里点到；舞台变宽后恢复内联
  * - 8 套主题预设下工具条与「更多」弹层的子元素包围盒互不重叠，弹层文字对比度不低于 4.5:1
+ *
+ * 几何断言一律使用「舞台内容坐标」：画布舞台内容有溢出，自动化点击触发的 scrollIntoView
+ * 可能让它带上滚动偏移，而这里要验证的是元素相对舞台的布局，与滚动状态无关。
  */
 
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -44,6 +47,7 @@ interface ToolbarChild {
 
 interface ToolbarLayout {
   readonly collapseLevel: string
+  /** 画布舞台滚动口（舞台内容坐标，左上角为原点） */
   readonly stage: Box
   readonly toolbar: Box
   readonly toolbarOverflow: number
@@ -113,13 +117,39 @@ async function waitForStableBox(locator: Locator): Promise<Box> {
   throw new Error('元素包围盒在 5 秒内未稳定')
 }
 
-/** 读取选中工具条及其全部直接子元素的实测布局 */
-function readToolbarLayout(page: Page): Promise<ToolbarLayout> {
-  return page.evaluate(() => {
+/**
+ * 把舞台内元素的包围盒换算到「舞台内容坐标」（以舞台滚动口左上角为原点）。
+ * 画布舞台是 overflow: hidden 且内容有溢出的容器，自动化点击触发的 scrollIntoView 可能让它带上滚动偏移；
+ * 布局断言只关心元素相对舞台的位置，所以一律用内容坐标，不受滚动状态影响。
+ */
+function toStageContentBoxes(page: Page, selector: string | null) {
+  return page.evaluate((innerSelector) => {
+    const stage = document.querySelector<HTMLElement>('.canvas-stage')
+    if (stage === null) throw new Error('未找到画布舞台')
+    const stageRect = stage.getBoundingClientRect()
+    const originX = stageRect.left - stage.scrollLeft
+    const originY = stageRect.top - stage.scrollTop
     const toBox = (element: Element) => {
       const rect = element.getBoundingClientRect()
-      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+      return {
+        x: rect.left - originX,
+        y: rect.top - originY,
+        width: rect.width,
+        height: rect.height,
+      }
     }
+    return {
+      // 舞台滚动口（内边距盒）在内容坐标下即原点处的矩形
+      scrollport: { x: 0, y: 0, width: stage.clientWidth, height: stage.clientHeight },
+      boxes:
+        innerSelector === null ? [] : Array.from(document.querySelectorAll(innerSelector), toBox),
+    }
+  }, selector)
+}
+
+/** 读取选中工具条及其全部直接子元素的实测布局（舞台内容坐标） */
+function readToolbarLayout(page: Page): Promise<ToolbarLayout> {
+  return page.evaluate(() => {
     // 文字行数按各文字片段矩形去重后的顶边数量统计，行高取其中最大者
     const textLines = (element: Element) => {
       const tops = new Set<number>()
@@ -139,6 +169,18 @@ function readToolbarLayout(page: Page): Promise<ToolbarLayout> {
     const toolbar = document.querySelector<HTMLElement>('.selection-toolbar')
     const stage = document.querySelector<HTMLElement>('.canvas-stage')
     if (toolbar === null || stage === null) throw new Error('未找到选中工具条或画布舞台')
+    const stageRect = stage.getBoundingClientRect()
+    const originX = stageRect.left - stage.scrollLeft
+    const originY = stageRect.top - stage.scrollTop
+    const toBox = (element: Element) => {
+      const rect = element.getBoundingClientRect()
+      return {
+        x: rect.left - originX,
+        y: rect.top - originY,
+        width: rect.width,
+        height: rect.height,
+      }
+    }
     const children = Array.from(toolbar.children).map((child) => {
       const element = child as HTMLElement
       const style = getComputedStyle(element)
@@ -157,7 +199,7 @@ function readToolbarLayout(page: Page): Promise<ToolbarLayout> {
     })
     return {
       collapseLevel: toolbar.getAttribute('data-collapse-level') ?? '',
-      stage: toBox(stage),
+      stage: { x: 0, y: 0, width: stage.clientWidth, height: stage.clientHeight },
       toolbar: toBox(toolbar),
       toolbarOverflow: toolbar.scrollWidth - toolbar.clientWidth,
       children,
@@ -292,6 +334,8 @@ async function dragRightPanelToWidest(page: Page): Promise<void> {
 }
 
 async function openMoreMenu(page: Page): Promise<Locator> {
+  // 先等工具条自身的进场动画结束再点入口，避免自动化点击落在动画中间
+  await waitForStableBox(page.getByTestId('selection-toolbar'))
   await page.getByTestId('selection-more-toggle').click()
   const popover = page.getByTestId('selection-more-popover')
   await expect(popover).toBeVisible()
@@ -453,6 +497,26 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
     await expect(page.getByTestId('selection-more-popover')).toHaveCount(0)
     await expect(page.getByTestId('right-tab-audit')).toHaveAttribute('aria-selected', 'true')
 
+    // 键盘路径：在入口与菜单项之间移动焦点、Esc 收起，都不滚动画布舞台，焦点回到入口
+    const readStageScrollTop = () =>
+      page.locator('.canvas-stage').evaluate((element) => element.scrollTop)
+    const focusedTestId = () =>
+      page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? '')
+    await page.getByTestId('selection-more-toggle').focus()
+    const scrollTopBeforeKeyboard = await readStageScrollTop()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('selection-more-popover')).toBeVisible()
+    await page.keyboard.press('ArrowDown')
+    expect(await focusedTestId()).toBe('selection-more-item-color-ocean')
+    await page.keyboard.press('End')
+    expect(await focusedTestId()).toBe('selection-more-item-history')
+    await page.keyboard.press('Home')
+    expect(await focusedTestId()).toBe('selection-more-item-color-ocean')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('selection-more-popover')).toHaveCount(0)
+    await expect(page.getByTestId('selection-more-toggle')).toBeFocused()
+    expect(await readStageScrollTop(), '键盘操作不应滚动画布舞台').toBe(scrollTopBeforeKeyboard)
+
     // 再缩到 700 宽（舞台约 280px）：最后才把「就地微调」收进「更多」，气泡照常可用
     await page.setViewportSize({ width: 700, height: 700 })
     await waitForStableBox(toolbar)
@@ -543,28 +607,27 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
       expectSingleRowToolbar(layout, { collapseLevel: '2', count: '已选 12', label })
 
       const popover = await openMoreMenu(page)
-      const popoverBox = await popover.boundingBox()
-      const stage = await page.locator('.canvas-stage').boundingBox()
-      expect(popoverBox).not.toBeNull()
-      expect(stage).not.toBeNull()
+      // 弹层与菜单项同样换算到舞台内容坐标，和上面的工具条布局处于同一坐标系
+      const { scrollport, boxes } = await toStageContentBoxes(
+        page,
+        '[data-testid="selection-more-popover"], [data-testid="selection-more-popover"] > [role="menuitem"]',
+      )
+      const popoverBox = boxes[0]!
+      const itemBoxes = boxes.slice(1)
       // 弹层右缘与工具条右缘对齐，整体在工具条下方且落在舞台内
+      expect(popoverBox.width, `${label}：弹层宽度`).toBeGreaterThan(0)
       expect(
-        Math.abs(popoverBox!.x + popoverBox!.width - (layout.toolbar.x + layout.toolbar.width)),
+        Math.abs(popoverBox.x + popoverBox.width - (layout.toolbar.x + layout.toolbar.width)),
         `${label}：弹层与工具条右缘对齐`,
       ).toBeLessThanOrEqual(1)
-      expect(popoverBox!.y, `${label}：弹层在工具条下方`).toBeGreaterThanOrEqual(
+      expect(popoverBox.y, `${label}：弹层在工具条下方`).toBeGreaterThanOrEqual(
         layout.toolbar.y + layout.toolbar.height,
       )
-      expectFullyInside(popoverBox!, stage!, 0.5, `${label}：弹层`)
+      expectFullyInside(popoverBox, scrollport, 0.5, `${label}：弹层`)
 
       const items = popover.locator('[role="menuitem"]')
       await expect(items).toHaveCount(10)
-      const itemBoxes = await items.evaluateAll((nodes) =>
-        nodes.map((item) => {
-          const rect = item.getBoundingClientRect()
-          return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
-        }),
-      )
+      expect(itemBoxes).toHaveLength(10)
       for (let i = 0; i < itemBoxes.length; i += 1) {
         expectFullyInside(itemBoxes[i]!, popoverBox!, 0.5, `${label}：第 ${i + 1} 个菜单项`)
         for (let j = i + 1; j < itemBoxes.length; j += 1) {

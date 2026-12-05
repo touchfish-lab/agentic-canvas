@@ -20,12 +20,13 @@
 - [x] 3.3 `src/app/ui/SelectionToolbar.tsx`：用 `ResizeObserver` 监听画布舞台与工具条自身，尺寸变化时同帧从头重新适配并收起「更多」
 - [x] 3.4 `src/app/ui/SelectionToolbar.tsx`：「更多」入口与弹层，收纳的动作保持原行为；`Esc` 收起、方向键 / `Home` / `End` 移动焦点、点击外部收起，均不触发画布快捷键
 - [x] 3.5 `src/app/styles/themes.css`：弹层与入口高亮的样式，取主题令牌并带回退值，新增文字 12px
+- [x] 3.6 `src/app/ui/SelectionToolbar.tsx`：程序化聚焦一律 `preventScroll`，菜单项超出弹层可视区时只滚动弹层自身，不滚动画布舞台
 
 ## 4. 测试
 
 - [x] 4.1 node 单测 `src/app/ui/__tests__/selectionToolbarLayout.test.ts`（等级映射、逐级收纳顺序、边界取值）
-- [x] 4.2 jsdom 组件级单测 `src/app/ui/__tests__/selectionToolbarCollapse.test.tsx`（空间充足 / 先收色板 / 再收次级动作 / 最窄时收就地微调 / 最高等级仍放不下 / 变宽后恢复并收起「更多」/ 监听目标 / 键盘与外部点击）
-- [x] 4.3 真机 E2E `e2e/specs/f9-ux-audit/issue-147-selection-toolbar-layout.spec.ts`（标签 `@F9.5`）：两种窗口 × 面板两种状态的单选与多选、逐级收纳与「更多」里的动作、8 套预设下的工具条与弹层
+- [x] 4.2 jsdom 组件级单测 `src/app/ui/__tests__/selectionToolbarCollapse.test.tsx`（空间充足 / 先收色板 / 再收次级动作 / 最窄时收就地微调 / 最高等级仍放不下 / 变宽后恢复并收起「更多」/ 监听目标 / 键盘与外部点击 / 聚焦不滚动祖先容器）
+- [x] 4.3 真机 E2E `e2e/specs/f9-ux-audit/issue-147-selection-toolbar-layout.spec.ts`（标签 `@F9.5`）：两种窗口 × 面板两种状态的单选与多选、逐级收纳与「更多」里的动作（含纯键盘路径）、8 套预设下的工具条与弹层；几何断言使用舞台内容坐标
 - [x] 4.4 在 `e2e/helpers/feature-matrix.ts` 的 F9 区块登记 `F9.5`
 
 ## 5. 全量校验

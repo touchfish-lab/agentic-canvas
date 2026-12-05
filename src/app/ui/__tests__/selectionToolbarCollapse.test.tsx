@@ -8,7 +8,8 @@
  * 4) 最窄时「就地微调」也进入「更多」，气泡照常可用；
  * 5) 已到最高等级仍放不下：停在最高等级，不再变化；
  * 6) 舞台变宽后恢复内联并收起「更多」，变窄时继续收纳；
- * 7) Esc 只收起弹层且不冒泡、焦点回到入口；方向键在弹层内移动焦点；点击外部收起。
+ * 7) Esc 只收起弹层且不冒泡、焦点回到入口；方向键在弹层内移动焦点；点击外部收起；
+ * 8) 程序化聚焦一律 preventScroll，弹层内容超高时只滚动弹层自身、不牵动祖先容器。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -346,6 +347,7 @@ describe('SelectionToolbar 宽度不足时按优先级收纳', () => {
       </div>,
     )
     const toggle = screen.getByTestId('selection-more-toggle')
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
     fireEvent.click(toggle)
     const popover = screen.getByTestId('selection-more-popover')
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
@@ -354,6 +356,8 @@ describe('SelectionToolbar 宽度不足时按优先级收纳', () => {
     expect(screen.queryByTestId('selection-more-popover')).toBeNull()
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).toHaveFocus()
+    // 入口本来就在屏幕内：归还焦点时不带动祖先容器滚动
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
     expect(onKeyDown).not.toHaveBeenCalled()
   })
 
@@ -385,6 +389,44 @@ describe('SelectionToolbar 宽度不足时按优先级收纳', () => {
     expect(item('violet')).toHaveFocus()
     expect(onKeyDown).not.toHaveBeenCalled()
     expect(screen.getByTestId('selection-more-popover')).toBeInTheDocument()
+  })
+
+  it('移动焦点时不滚动祖先容器：程序化聚焦一律 preventScroll，弹层内容超高时只滚动弹层自身', () => {
+    availableWidth = 426
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+    renderToolbar()
+    fireEvent.click(screen.getByTestId('selection-more-toggle'))
+    const popover = screen.getByTestId('selection-more-popover')
+    const item = (color: string) =>
+      within(popover).getByTestId(`selection-more-item-color-${color}`)
+    const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect
+    // 弹层可视区 100–200；第二项底部超出 20px，末项顶部在可视区上方 40px
+    Object.defineProperty(popover, 'scrollTop', { value: 100, writable: true, configurable: true })
+    vi.spyOn(popover, 'getBoundingClientRect').mockReturnValue(rect(100, 200))
+    vi.spyOn(item('ocean'), 'getBoundingClientRect').mockReturnValue(rect(120, 150))
+    vi.spyOn(item('teal'), 'getBoundingClientRect').mockReturnValue(rect(190, 220))
+    vi.spyOn(item('violet'), 'getBoundingClientRect').mockReturnValue(rect(60, 90))
+
+    fireEvent.keyDown(screen.getByTestId('selection-more-toggle'), { key: 'ArrowDown' })
+    expect(item('ocean')).toHaveFocus()
+    // 完全可见时弹层不滚动
+    expect(popover.scrollTop).toBe(100)
+
+    fireEvent.keyDown(item('ocean'), { key: 'ArrowDown' })
+    expect(item('teal')).toHaveFocus()
+    // 底部超出 20px：只让弹层自身下滚 20px
+    expect(popover.scrollTop).toBe(120)
+
+    fireEvent.keyDown(item('teal'), { key: 'End' })
+    expect(item('violet')).toHaveFocus()
+    // 顶部在可视区上方 40px：只让弹层自身上滚 40px
+    expect(popover.scrollTop).toBe(80)
+
+    // 每次程序化聚焦都带 preventScroll，不牵动画布舞台等祖先容器
+    expect(focusSpy.mock.calls.length).toBeGreaterThanOrEqual(3)
+    for (const call of focusSpy.mock.calls) {
+      expect(call[0]).toEqual({ preventScroll: true })
+    }
   })
 
   it('点击工具条与弹层之外的位置收起「更多」，点弹层内部不收起', () => {

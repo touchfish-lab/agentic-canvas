@@ -27,7 +27,7 @@
 2. **按优先级收纳**（`src/app/ui/SelectionToolbar.tsx`，新增 `src/app/ui/selectionToolbarLayout.ts`）
    - 每次渲染后实测工具条内容是否溢出，溢出就升一级收纳，共三级：先收快速换色色板，再收排布 / 复制 / 操作日志，最后才收「就地微调」；「已选 N」计数、删除与「交由 AI 优化」始终留在工具条上。
    - 画布舞台或工具条自身尺寸变化（窗口缩放、右侧面板展开 / 收起 / 拖拽）时经 `ResizeObserver` 从头重新适配，舞台变宽后恢复内联。
-   - 新增「更多」入口（`selection-more-toggle`）与弹层（`selection-more-popover`）：收纳进去的动作保持原有行为；弹层支持 `Esc` 收起、方向键 / `Home` / `End` 移动焦点、点击外部收起。
+   - 新增「更多」入口（`selection-more-toggle`）与弹层（`selection-more-popover`）：收纳进去的动作保持原有行为；弹层支持 `Esc` 收起、方向键 / `Home` / `End` 移动焦点、点击外部收起，焦点移动不滚动画布舞台。
 3. **测试**
    - 收纳决策的纯逻辑单测与组件级 jsdom 用例。
    - `@F9.5` 真机 E2E：`e2e/specs/f9-ux-audit/issue-147-selection-toolbar-layout.spec.ts`，并在功能追踪矩阵登记 `F9.5`。
