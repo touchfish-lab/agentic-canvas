@@ -208,6 +208,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title: '四种导出均弹出含文件名的成败提示，导出内容默认不带归因角标并可用开关保留',
   },
   {
+    id: 'F9.21',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '执行记录卡片默认折叠完整结果，Agent 回复不再重复同一段工具结果原文，右侧协作舱与全屏对话视图一致',
+  },
+  {
     id: 'F9.22',
     domain: 'F9 体验巡查修复回归',
     title:
