@@ -31,4 +31,4 @@
 
 - [x] 5.1 单测（App 级）：固定 Windows / macOS 平台信号后断言界面不出现 / 出现 ⌘、四处写法一致、三个入口可用、`Ctrl+S` 被 `preventDefault` 并出现提示、首次提示的出现与不再出现
 - [x] 5.2 真机 E2E：新增 `e2e/specs/f9-ux-audit/issue-157-shortcuts-help-platform-labels.spec.ts`（标签 `@F9.15`），并在 `e2e/helpers/feature-matrix.ts` 的 F9 区块登记 `F9.15`
-- [ ] 5.3 通过统一门禁（`lint`、`format:check`、`typecheck`、`test`、`build`、`build:server`、`eval:mock`、`test:matrix`、`openspec validate --all --strict`、全量 E2E），确认 `src/shared/` 零改动并提交
+- [x] 5.3 通过统一门禁（`lint`、`format:check`、`typecheck`、`test`、`build`、`build:server`、`eval:mock`、`test:matrix`、`openspec validate --all --strict`、全量 E2E），确认 `src/shared/` 零改动并提交
