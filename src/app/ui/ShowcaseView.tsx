@@ -2,6 +2,7 @@
  * 独立炫彩产品展示页（Showcase）：
  * 完整承接原版三层动态极光、网格与彩虹渐变标题，并由「环境光效」开关控制流光漂移。
  * 进出展示页不会破坏既有画布与会话数据，同时支持直接带选定主题进入工作台。
+ * 页面文案只写用户能理解的说明：内部术语（时序、并发协议、服务端点等）不在这里出现。
  */
 
 import { useRef } from 'react'
@@ -21,29 +22,48 @@ export interface ShowcaseViewProps {
 }
 
 const HIGHLIGHTS: readonly {
+  /** 稳定标识，同时用作卡片 data-testid 后缀 */
+  readonly id: string
   readonly badge: string
   readonly title: string
-  readonly desc: string
+  /** 一句面向用户的说明：能做什么 */
+  readonly summary: string
+  /** 一句话技术点：用可理解的话解释是怎么做到的 */
+  readonly techNote: string
 }[] = [
   {
+    id: 'canvas-engine',
     badge: '01 · 画布引擎',
-    title: '自研结构化归因事务',
-    desc: '用户手绘、Agent 调用与远端协同均带 HLC 时序与轮次标签，支持整批原子提交与按轮次无损撤回。',
+    title: '每一笔改动都可追溯、可撤回',
+    summary:
+      '无论是你亲手绘制、AI 生成，还是同伴远程修改，画布都会完整记录每一次改动，随时可以按轮次整批撤回。',
+    techNote:
+      '技术点：改动以事务为单位整批写入，要么全部生效、要么全部不生效，撤回时不会波及其他轮次。',
   },
   {
+    id: 'agent-collab',
     badge: '02 · 智能协作',
-    title: '多模型 Harness 与就地微调',
-    desc: '支持应用内热切换模型、实时 Steering 介入、批量删除安全护栏，以及节点旁就地微调气泡。',
+    title: 'AI 直接在画布上作图，随时可以介入',
+    summary:
+      '用一句话描述需求，AI 会画出流程图、时间线或对比表；执行过程中你可以随时补充要求、调整方向，也可以选中节点就地微调。',
+    techNote: '技术点：支持在应用内切换多家模型，运行中可实时插入新指令，批量删除前会先请你确认。',
   },
   {
+    id: 'visual-themes',
     badge: '03 · 视觉克制',
-    title: '8 套耐看主题 + 专注无界',
-    desc: '默认提供 2A 亮灰工业与 2B 深墨石墨，覆盖纸感、排版、蓝图与便利贴预设，一键隐藏边栏沉浸作图。',
+    title: '8 套主题与专注模式',
+    summary:
+      '纸感、排版、蓝图、便利贴等 8 套明暗主题一键切换，画布配色随之统一；需要沉浸时，一键隐去所有边栏。',
+    techNote: '技术点：浅色与深色各记住一套首选主题，导出的图片与画布上的配色保持一致。',
   },
   {
+    id: 'realtime-collab',
     badge: '04 · 实时协同',
-    title: '同源房间中继与离线体检',
-    desc: '内置 /ws/collab LWW 并发收敛协议与断网单机兜底，并配备画布孤立/重叠结构健康体检。',
+    title: '多人实时协作，断网也能接着画',
+    summary:
+      '把房间链接发给同伴就能一起编辑同一张画布；断网时自动转为单机继续创作，恢复联网后改动自动合并。',
+    techNote:
+      '技术点：多人改动同一处时按时间先后自动收敛，并内置画布结构体检，提示孤立项与重叠遮挡。',
   },
 ]
 
@@ -73,7 +93,9 @@ export function ShowcaseView({
           </span>
           <div>
             <strong>Agentic Canvas</strong>
-            <span>炫彩产品展示页 · {ambientEnabled ? '环境光效流光中' : '静态极光模式'}</span>
+            <span data-testid="showcase-brand-caption">
+              产品展示页 · {ambientEnabled ? '背景光效缓慢流动' : '背景光效静止'}
+            </span>
           </div>
         </div>
         <div className="showcase-nav-actions">
@@ -100,16 +122,16 @@ export function ShowcaseView({
       <section className="showcase-hero">
         <div className="landing-kicker">
           <span className="landing-kicker-dot" />
-          AGENTIC CANVAS · SHOWCASE
+          AGENTIC CANVAS · 产品展示
         </div>
         <h1>
           把想法，
           <span className="gradient-text">画成一张图</span>
         </h1>
         <p className="landing-subtitle">
-          炫彩极光展示页独立承载品牌氛围与能力巡礼；日常工作台则回归 8 套去噪耐看主题，
+          这里可以概览 Agentic Canvas 能帮你做的事，并挑选喜欢的工作台主题。
           <br />
-          让画布内容本身成为真正主角。
+          进入工作台后，界面会安静下来，让画布上的内容成为主角。
         </p>
 
         <div className="showcase-cta-row">
@@ -135,10 +157,15 @@ export function ShowcaseView({
 
       <section className="showcase-features" aria-label="核心能力">
         {HIGHLIGHTS.map((item) => (
-          <article key={item.badge} className="showcase-feature-card">
+          <article
+            key={item.id}
+            className="showcase-feature-card"
+            data-testid={`showcase-feature-${item.id}`}
+          >
             <span className="showcase-feature-badge">{item.badge}</span>
             <h3>{item.title}</h3>
-            <p>{item.desc}</p>
+            <p>{item.summary}</p>
+            <p className="showcase-feature-tech">{item.techNote}</p>
           </article>
         ))}
       </section>
@@ -146,9 +173,8 @@ export function ShowcaseView({
       <section className="showcase-presets" aria-label="一键选择工作台主题">
         <div className="showcase-presets-head">
           <strong>点击任意工作台主题，直接进入体验</strong>
-          <span>
-            当前：{activePreset.code} {activePreset.name}
-          </span>
+          {/* 主题只展示名称：编号是设计文档里的内部代号，不对用户展示 */}
+          <span data-testid="showcase-current-preset">当前：{activePreset.name}</span>
         </div>
         <div className="showcase-preset-strip">
           {THEME_PRESETS.map((preset) => {
@@ -168,9 +194,7 @@ export function ShowcaseView({
                 >
                   <span style={{ background: preset.swatchAccent }} />
                 </span>
-                <span>
-                  {preset.code} {preset.name}
-                </span>
+                <span>{preset.name}</span>
               </button>
             )
           })}

@@ -44,9 +44,8 @@ function PresetCard({
         </span>
       </span>
       <span className="theme-preset-meta">
-        <strong>
-          {preset.code} {preset.name}
-        </strong>
+        {/* 只展示主题名称：code 是设计文档里的内部编号（保留给规格与测试），不对用户展示 */}
+        <strong>{preset.name}</strong>
         <span>{isDefault ? `${preset.enName} · 默认` : preset.enName}</span>
       </span>
     </button>

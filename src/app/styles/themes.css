@@ -958,6 +958,13 @@
   color: var(--ac-muted, #64748b);
 }
 
+/* 卡片第二段「技术点」：与说明段同字号，仅以间距和弱化字重区分 */
+.showcase-feature-card .showcase-feature-tech {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .showcase-presets {
   position: relative;
   z-index: 2;
