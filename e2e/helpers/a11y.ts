@@ -18,7 +18,10 @@ export interface ContrastSample {
   readonly bg: string
   /** WCAG 对比度，取值 1 ~ 21 */
   readonly ratio: number
-  /** 祖先链上是否存在背景图（渐变等）；为 true 时 ratio 仅供参考 */
+  /**
+   * 祖先链上是否存在未被不透明底色盖住的背景图（渐变等）；
+   * 为 true 时文字下方的外观无法由纯色合成得到，ratio 仅供参考
+   */
   readonly hasBackgroundImage: boolean
 }
 
@@ -92,15 +95,29 @@ function measureInPage(el: Element, mode: 'html' | 'canvas'): ContrastSample {
 
   // 自根向下的祖先链底色（最底层在前）
   const layers: Tuple[] = []
-  let hasBackgroundImage = false
+  // 祖先链上的背景图（渐变等）如果在更靠近文字的一侧已被不透明底色盖住，就不影响文字下方的外观，
+  // 测得的比值依然可信；只有直到文字本身都还没被盖住时才标记 hasBackgroundImage
+  let pendingImage = false
+  let coverAlpha = 0
   const chain: Element[] = []
   for (let node: Element | null = el; node; node = node.parentElement) chain.unshift(node)
   for (const node of chain) {
     const style = getComputedStyle(node)
-    if (style.backgroundImage && style.backgroundImage !== 'none') hasBackgroundImage = true
+    // 同一节点内背景色画在背景图之下：先累积背景色的遮挡，再登记本节点的背景图
     const color = parseColor(style.backgroundColor)
-    if (color && color[3] > 0) layers.push(color)
+    if (color && color[3] > 0) {
+      layers.push(color)
+      if (pendingImage) {
+        coverAlpha = color[3] + coverAlpha * (1 - color[3])
+        if (coverAlpha >= 0.999) pendingImage = false
+      }
+    }
+    if (style.backgroundImage && style.backgroundImage !== 'none') {
+      pendingImage = true
+      coverAlpha = 0
+    }
   }
+  const hasBackgroundImage = pendingImage
 
   if (mode === 'canvas') {
     // 画布背景矩形垫在所有节点之下
