@@ -177,6 +177,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   },
 
   // F9 · 2026-12 产品体验巡查修复回归（issue #143 ~ #165，每个修复点绑定一条真机用例）
+  {
+    id: 'F9.15',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '快捷键帮助面板列出全部快捷键，按键提示按平台显示（Windows 与 Linux 为 Ctrl / Shift / Alt），Ctrl+S 不再弹出浏览器保存对话框',
+  },
   { id: 'F9.1', domain: 'F9 体验巡查修复回归', title: '深色主题关键文字可读且浅色预设无回归' },
   { id: 'F9.2', domain: 'F9 体验巡查修复回归', title: '确认弹窗隔离键盘鼠标且 Esc 可关闭' },
   {

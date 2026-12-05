@@ -2940,7 +2940,7 @@ summary:focus-visible {
 
 .shortcuts-table thead th {
   padding: 3px 0 4px;
-  color: var(--ac-dim, var(--ac-muted, var(--muted)));
+  color: var(--ac-muted, var(--muted));
   font-size: 12px;
   font-weight: 500;
 }
@@ -2973,7 +2973,7 @@ summary:focus-visible {
 
 .shortcut-key-sep {
   margin: 0 4px;
-  color: var(--ac-dim, var(--ac-muted, var(--muted)));
+  color: var(--ac-muted, var(--muted));
   font-size: 12px;
 }
 
