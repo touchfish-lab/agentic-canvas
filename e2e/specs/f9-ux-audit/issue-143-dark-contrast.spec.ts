@@ -173,7 +173,8 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
       await expect(menu).toBeVisible()
       await expect(menu.locator('.mode-item')).toHaveCount(2)
       await expect(menu.locator('.mode-item-text strong')).toHaveText([
-        'Mock(离线演示)',
+        // 模式名的括号写法由 #164 统一为全角
+        'Mock（离线演示）',
         'DeepSeek · deepseek-chat',
       ])
       // 移开鼠标，避免触发器的悬停配色参与度量

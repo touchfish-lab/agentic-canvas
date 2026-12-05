@@ -155,6 +155,8 @@ async function expectSwitchTextContrast(
   ownSurface: Locator,
   label: string,
 ): Promise<ContrastSample> {
+  // 点击切换或切主题后选项有 140ms 颜色过渡：先等动画收尾，否则高负载下会读到半透明的中间值
+  await settleStyles(option)
   const sample = await measureTextContrast(option)
   if (sample.hasBackgroundImage) {
     expect(
