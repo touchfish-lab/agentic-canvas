@@ -81,7 +81,7 @@ async function sendBriefSkill(page: Page): Promise<void> {
 /** 切到全屏专注对话视图 */
 async function openFeedView(page: Page): Promise<Locator> {
   await page.getByTestId('canvas-more-btn').click()
-  await page.getByRole('menuitem', { name: /专注对话视图/ }).click()
+  await page.getByRole('menuitem', { name: /^AI 协作/ }).click()
   const feed = page.locator('.agent-feed')
   await expect(feed).toBeVisible()
   return feed

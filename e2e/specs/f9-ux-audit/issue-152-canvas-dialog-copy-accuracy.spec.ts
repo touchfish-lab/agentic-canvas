@@ -72,7 +72,7 @@ async function createCanvasFromWorkspace(page: Page, confirmDialog: boolean): Pr
   } else {
     await expect(newCanvasDialog(page)).toHaveCount(0)
   }
-  await page.getByRole('button', { name: '新建空白画布' }).click()
+  await page.getByRole('button', { name: '从空白画布开始' }).click()
   await expect(page.getByTestId('right-workbench')).toBeVisible()
 }
 
