@@ -19,4 +19,4 @@
 
 ## 4. 全量校验
 
-- [ ] 4.1 通过统一门禁脚本（`lint`、`format:check`、`typecheck`、`test`、`build`、`build:server`、`eval:mock`、`test:matrix`、`openspec validate --all --strict`、全量真机 E2E）：`gates.sh <worktree> --e2e-full --port 4206`
+- [x] 4.1 通过统一门禁脚本（`lint`、`format:check`、`typecheck`、`test`、`build`、`build:server`、`eval:mock`、`test:matrix`、`openspec validate --all --strict`、全量真机 E2E）：`gates.sh <worktree> --e2e-full --port 4206`
