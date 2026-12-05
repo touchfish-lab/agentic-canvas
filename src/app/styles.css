@@ -2748,7 +2748,8 @@ summary:focus-visible {
 .confirm-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 120;
+  /* 高于设置抽屉(211)与全局提示(220):确认框是模态层,必须压在触发它的浮层之上 */
+  z-index: 230;
   display: grid;
   place-items: center;
   padding: 24px;

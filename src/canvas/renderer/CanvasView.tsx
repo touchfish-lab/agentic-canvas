@@ -33,6 +33,7 @@ import {
 } from '../../shared/geometry'
 import type { CanvasStore } from '../../shared/store'
 import type { AttributionKind, ElementAttribution } from '../attribution'
+import { hasOpenModal } from '../interactions/modalGuard'
 import { connectorBoundingBoxFromPoints, roundedPolylinePath } from './connectorPath'
 import { ElementView } from './ElementView'
 import { DEFAULT_CANVAS_VISUAL_THEME, type CanvasVisualTheme } from './theme'
@@ -820,7 +821,9 @@ export function CanvasView({
 
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
-      if (isEditableFocusTarget(event.target)) return
+      // 页面存在打开的模态弹窗时不处理画布快捷键(只看页面状态,不依赖焦点位置);
+      // 焦点在输入控件或弹窗内时沿用既有规则跳过
+      if (hasOpenModal() || isEditableFocusTarget(event.target)) return
 
       // Delete / Backspace 删除选中元素
       if (event.key === 'Delete' || event.key === 'Backspace') {

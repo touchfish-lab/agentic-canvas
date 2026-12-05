@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { CanvasDocument, CanvasElement } from '../shared/element'
 import type { AttributedTransaction, CanvasOperation } from '../shared/transaction'
 import { LOCAL_USER_ACTOR_ID, localUserHlcClock } from '../canvas/interactions/userTransactions'
+import { hasOpenModal } from '../canvas/interactions/modalGuard'
 import { resolveActiveTransactions } from '../canvas/attribution'
 import { emitCanvasObservation } from '../canvas/events'
 import type { CanvasStore } from '../shared/store'
@@ -634,6 +635,8 @@ export function useCanvasUndo(
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return
+      // 页面存在打开的模态弹窗时不处理撤销 / 重做快捷键(只看页面状态,不依赖焦点位置)
+      if (hasOpenModal()) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, [contenteditable="true"]')) return
       event.preventDefault()

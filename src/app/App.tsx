@@ -23,6 +23,7 @@ import { CanvasView, type ElementMoveItem } from '../canvas/renderer/CanvasView'
 import { polylineMidpoint } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
+import { hasOpenModal } from '../canvas/interactions/modalGuard'
 import {
   ATTRIBUTION_PALETTE,
   type AttributionKind,
@@ -149,6 +150,7 @@ import { FloatingToolbar, type CanvasToolMode } from './ui/FloatingToolbar'
 import { SelectionToolbar } from './ui/SelectionToolbar'
 import { Minimap } from './ui/Minimap'
 import { CommandPalette } from './ui/CommandPalette'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 import {
   loadWorkbenchPreferences,
   saveWorkbenchPreferences,
@@ -796,6 +798,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     loadCanvasPromptQueue(activeSession?.id ?? 'default'),
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // 稳定的关闭回调:设置抽屉的焦点与 Esc 副作用以它为依赖,引用一旦变化就会在 App 重渲染时
+  // 把焦点抢回抽屉面板,导致压在抽屉上的确认弹窗关闭后焦点无法归还给触发按钮
+  const closeSettings = useCallback(() => setSettingsOpen(false), [])
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
@@ -1253,7 +1258,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
 
       <SettingsDrawer
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        onClose={closeSettings}
         modeOptions={modeOptions}
         activeMode={agentMode}
         onModeChange={handleModeChange}
@@ -1312,29 +1317,18 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       )}
 
       {confirmClearAllOpen && (
-        <div className="confirm-backdrop" role="presentation">
-          <div
-            className="confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-clear-all-title"
-          >
-            <h2 id="confirm-clear-all-title">清空所有画布？</h2>
-            <p>所有画布、对话记录和 Agent 历史都会从本机删除，这个操作不能撤销。</p>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="confirm-cancel"
-                onClick={() => setConfirmClearAllOpen(false)}
-              >
-                取消
-              </button>
-              <button type="button" className="confirm-danger" onClick={doClearAllCanvas}>
-                清空所有画布
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          titleId="confirm-clear-all-title"
+          title="清空所有画布？"
+          testId="confirm-dialog-clear-all"
+          confirmLabel="清空所有画布"
+          confirmTestId="confirm-dialog-clear-all-confirm"
+          cancelTestId="confirm-dialog-clear-all-cancel"
+          onConfirm={doClearAllCanvas}
+          onCancel={() => setConfirmClearAllOpen(false)}
+        >
+          <p>所有画布、对话记录和 Agent 历史都会从本机删除，这个操作不能撤销。</p>
+        </ConfirmDialog>
       )}
     </div>
   )
@@ -1512,6 +1506,9 @@ function WorkspaceShell({
   const [editorAllowEmpty, setEditorAllowEmpty] = useState(false)
 
   const stageRef = useRef<HTMLDivElement>(null)
+  // 确认弹窗关闭后的焦点归还目标:菜单项随菜单卸载,焦点回到菜单入口而非已消失的菜单项
+  const canvasMoreBtnRef = useRef<HTMLButtonElement>(null)
+  const commandPaletteBtnRef = useRef<HTMLButtonElement>(null)
   const canvasSvgRef = useRef<SVGSVGElement | null>(null)
   const panStartRef = useRef<{ clientX: number; clientY: number; origin: Point } | null>(null)
   const clipboardRef = useRef<{
@@ -1675,6 +1672,8 @@ function WorkspaceShell({
       Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
 
     const onKeyDown = (event: KeyboardEvent) => {
+      // 页面存在打开的模态弹窗时不处理画布快捷键(只看页面状态,不依赖焦点位置)
+      if (hasOpenModal()) return
       if (event.code === 'Space' && !isEditable(event.target)) {
         setSpacePressed(true)
       }
@@ -1829,13 +1828,16 @@ function WorkspaceShell({
 
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey
-      if (mod && event.key.toLowerCase() === 'k') {
+      const key = event.key.toLowerCase()
+      // 页面存在打开的模态弹窗时不处理画布 / 全局快捷键(只看页面状态,不依赖焦点位置)。
+      // 唯一例外:命令面板自身就是模态弹窗,再次按 Ctrl/Cmd+K 仍用于关闭它。
+      if (hasOpenModal() && !(commandOpen && mod && key === 'k')) return
+      if (mod && key === 'k') {
         event.preventDefault()
         setCommandOpen((prev) => !prev)
         return
       }
       if (view !== 'canvas' || isEditable(event.target)) return
-      const key = event.key.toLowerCase()
       if (mod && event.shiftKey && key === 'f') {
         event.preventDefault()
         onToggleZenMode()
@@ -1906,7 +1908,7 @@ function WorkspaceShell({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [cloneElementsBatch, commitDraftCreate, onToggleZenMode, store, view])
+  }, [cloneElementsBatch, commandOpen, commitDraftCreate, onToggleZenMode, store, view])
 
   /** 新建成功后置为选中态, 与在画布上点击选中元素的呈现一致(选中框 / 控制点 / 检查器立即出现) */
   const selectCreatedElement = (elementId: string) => {
@@ -2560,97 +2562,62 @@ function WorkspaceShell({
       />
 
       {confirmNewCanvasOpen && (
-        <div className="confirm-backdrop" role="presentation">
-          <div
-            className="confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-new-canvas-title"
-          >
-            <h2 id="confirm-new-canvas-title">新建画布？</h2>
-            <p>当前画布和对话记录会被清空，这个操作不能撤销。</p>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="confirm-cancel"
-                onClick={() => setConfirmNewCanvasOpen(false)}
-              >
-                取消
-              </button>
-              <button type="button" className="confirm-danger" onClick={doNewCanvas}>
-                新建画布
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          titleId="confirm-new-canvas-title"
+          title="新建画布？"
+          testId="confirm-dialog-new-canvas"
+          confirmLabel="新建画布"
+          confirmTestId="confirm-dialog-new-canvas-confirm"
+          cancelTestId="confirm-dialog-new-canvas-cancel"
+          onConfirm={doNewCanvas}
+          onCancel={() => setConfirmNewCanvasOpen(false)}
+          // 经命令面板打开时面板随即关闭,取消后把焦点还给命令面板的入口按钮
+          returnFocusTo={() => commandPaletteBtnRef.current}
+        >
+          <p>当前画布和对话记录会被清空，这个操作不能撤销。</p>
+        </ConfirmDialog>
       )}
 
       {confirmCloseCanvasOpen && (
-        <div className="confirm-backdrop" role="presentation">
-          <div
-            className="confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-close-canvas-title"
-          >
-            <h2 id="confirm-close-canvas-title">关闭当前画布？</h2>
-            <p>
-              「{activeSession?.title ?? '未命名画布'}」的画布和对话记录会删除，这个操作不能撤销。
-            </p>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="confirm-cancel"
-                onClick={() => setConfirmCloseCanvasOpen(false)}
-              >
-                取消
-              </button>
-              <button type="button" className="confirm-danger" onClick={doCloseCanvas}>
-                关闭画布
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          titleId="confirm-close-canvas-title"
+          title="关闭当前画布？"
+          testId="confirm-dialog-close-canvas"
+          confirmLabel="关闭画布"
+          confirmTestId="confirm-dialog-close-canvas-confirm"
+          cancelTestId="confirm-dialog-close-canvas-cancel"
+          onConfirm={doCloseCanvas}
+          onCancel={() => setConfirmCloseCanvasOpen(false)}
+          // 菜单项随菜单一起卸载,取消后把焦点还给菜单入口「更多画布操作」按钮
+          returnFocusTo={() => canvasMoreBtnRef.current}
+        >
+          <p>
+            「{activeSession?.title ?? '未命名画布'}」的画布和对话记录会删除，这个操作不能撤销。
+          </p>
+        </ConfirmDialog>
       )}
 
       {activePendingRevert !== null && (
-        <div className="confirm-backdrop" role="presentation">
-          <div
-            className="confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-revert-episode-title"
-            data-testid="confirm-revert-episode-dialog"
-          >
-            <h2 id="confirm-revert-episode-title">确认撤回本轮操作？</h2>
-            <p>
-              本次撤回将影响 {activePendingRevert.affectedCount} 个元素（恢复已删除{' '}
-              {activePendingRevert.createCount} 个、还原修改 {activePendingRevert.updateCount}{' '}
-              个、移除新建 {activePendingRevert.deleteCount} 个）
-              {activePendingRevert.deleteCount > 0 ? '，其中包含元素移除操作' : ''}。
-            </p>
-            {activePendingRevert.message !== undefined && (
-              <p className="confirm-revert-note">{activePendingRevert.message}</p>
-            )}
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="confirm-cancel"
-                onClick={() => setPendingRevert(null)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="confirm-danger"
-                data-testid="confirm-revert-episode-btn"
-                onClick={handleConfirmRevertEpisode}
-              >
-                确认撤回
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          titleId="confirm-revert-episode-title"
+          title="确认撤回本轮操作？"
+          testId="confirm-revert-episode-dialog"
+          confirmLabel="确认撤回"
+          confirmTestId="confirm-revert-episode-btn"
+          cancelTestId="confirm-revert-episode-cancel"
+          onConfirm={handleConfirmRevertEpisode}
+          onCancel={() => setPendingRevert(null)}
+        >
+          <p>
+            本次撤回将影响 {activePendingRevert.affectedCount} 个元素（恢复已删除{' '}
+            {activePendingRevert.createCount} 个、还原修改 {activePendingRevert.updateCount}{' '}
+            个、移除新建 {activePendingRevert.deleteCount} 个）
+            {activePendingRevert.deleteCount > 0 ? '，其中包含元素移除操作' : ''}。
+          </p>
+          {activePendingRevert.message !== undefined && (
+            <p className="confirm-revert-note">{activePendingRevert.message}</p>
+          )}
+        </ConfirmDialog>
       )}
 
       {workbenchToast !== null && (
@@ -3108,6 +3075,7 @@ function WorkspaceShell({
             )}
 
             <button
+              ref={commandPaletteBtnRef}
               type="button"
               className="icon-btn"
               data-testid="command-palette-btn"
@@ -3134,6 +3102,7 @@ function WorkspaceShell({
 
             <div className="topbar-popover-wrap">
               <button
+                ref={canvasMoreBtnRef}
                 type="button"
                 className={`icon-btn${canvasMoreOpen ? ' active' : ''}`}
                 data-testid="canvas-more-btn"
