@@ -219,4 +219,10 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title:
       '模式名统一全角括号「Mock（离线演示）」，就地编辑框底色与文字色跟随画布主题并保持可读对比度',
   },
+  {
+    id: 'F9.13',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '左侧导航「画布 / AI 协作 / 执行历史」各有唯一落点，高亮随所在界面与所操作面板变化，全屏对话页统一名为「AI 协作」',
+  },
 ] as const
