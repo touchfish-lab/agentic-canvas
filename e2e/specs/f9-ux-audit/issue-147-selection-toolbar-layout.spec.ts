@@ -1,0 +1,594 @@
+/**
+ * F9.5 · issue #147 回归：选中工具条在右侧面板展开时文字单行完整显示。
+ *
+ * - 1440×900 与 1366×768 × 右侧面板展开 / 收起：单选一个图形与多选 12 个元素时，计数、就地微调、
+ *   交由 AI 优化等文字都单行完整显示（scrollWidth <= clientWidth、不超过单行行高），
+ *   工具条整体在画布舞台内水平居中并留出两侧留白，子元素包围盒互不重叠
+ * - 宽度不足时按优先级收进「更多」（先色板 → 再排布 / 复制 / 操作日志 → 最后就地微调），
+ *   收纳后的动作仍能从「更多」里点到；舞台变宽后恢复内联
+ * - 8 套主题预设下工具条与「更多」弹层的子元素包围盒互不重叠，弹层文字对比度不低于 4.5:1
+ */
+
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { THEME_PRESETS } from '../../../src/app/themePresets'
+import { createEmptyCanvasDocument } from '../../../src/shared/element'
+import {
+  expectMinVisibleFontSize,
+  expectTextContrastAtLeast,
+  switchThemePreset,
+} from '../../helpers/a11y'
+import { openBlankCanvasWorkspace, openSeededCanvasWorkspace } from '../../helpers/workbench'
+
+interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+interface ToolbarChild {
+  readonly className: string
+  readonly text: string
+  readonly box: Box
+  readonly scrollWidth: number
+  readonly clientWidth: number
+  readonly scrollHeight: number
+  readonly clientHeight: number
+  /** 文字行数 */
+  readonly lineCount: number
+  /** 单行行高（px） */
+  readonly textLineHeight: number
+  readonly whiteSpace: string
+  readonly flexShrink: string
+}
+
+interface ToolbarLayout {
+  readonly collapseLevel: string
+  readonly stage: Box
+  readonly toolbar: Box
+  readonly toolbarOverflow: number
+  readonly children: readonly ToolbarChild[]
+}
+
+/** 问题复现窗口：1366×768 与 1440×900 */
+const COMMON_VIEWPORTS = [
+  { width: 1366, height: 768 },
+  { width: 1440, height: 900 },
+] as const
+
+/** 工具条与画布舞台两侧的留白（.selection-toolbar-wrap 的 max-width: calc(100% - 24px)） */
+const STAGE_SIDE_MARGIN = 12
+/** 单行工具条（含内边距与边框）高 38px */
+const SINGLE_ROW_TOOLBAR_MAX_HEIGHT = 40
+/** 带文字按钮的固定高度 26px */
+const TOOLBAR_BUTTON_MAX_HEIGHT = 27
+
+const NODE_IDS = Array.from({ length: 12 }, (_, index) => `node-${index}`)
+
+/** 预置 12 个图形节点：既覆盖单选（带色板）也覆盖多选（带排布按钮、计数「已选 12」） */
+function seedTwelveShapes() {
+  const elements = Object.fromEntries(
+    NODE_IDS.map((id, index) => [
+      id,
+      {
+        id,
+        type: 'shape' as const,
+        shapeKind: 'rectangle' as const,
+        position: { x: 200 + (index % 4) * 240, y: 160 + Math.floor(index / 4) * 150 },
+        size: { width: 180, height: 64 },
+        text: `节点 ${index + 1}`,
+        style: {},
+      },
+    ]),
+  )
+  return { ...createEmptyCanvasDocument({ id: 'canvas-issue-147' }), elements }
+}
+
+function sameBox(left: Box | null, right: Box | null): boolean {
+  if (left === null || right === null) return left === right
+  return (
+    Math.abs(left.x - right.x) < 0.5 &&
+    Math.abs(left.y - right.y) < 0.5 &&
+    Math.abs(left.width - right.width) < 0.5 &&
+    Math.abs(left.height - right.height) < 0.5
+  )
+}
+
+/** 等待进场动画与舞台尺寸变化完全停止：包围盒连续 0.3 秒不变 */
+async function waitForStableBox(locator: Locator): Promise<Box> {
+  let previous: Box | null = null
+  let stableCount = 0
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const current = await locator.boundingBox()
+    expect(current).not.toBeNull()
+    if (sameBox(current, previous)) {
+      stableCount += 1
+      if (stableCount >= 6) return current!
+    } else {
+      stableCount = 0
+    }
+    previous = current
+    await locator.page().waitForTimeout(50)
+  }
+  throw new Error('元素包围盒在 5 秒内未稳定')
+}
+
+/** 读取选中工具条及其全部直接子元素的实测布局 */
+function readToolbarLayout(page: Page): Promise<ToolbarLayout> {
+  return page.evaluate(() => {
+    const toBox = (element: Element) => {
+      const rect = element.getBoundingClientRect()
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    }
+    // 文字行数按各文字片段矩形去重后的顶边数量统计，行高取其中最大者
+    const textLines = (element: Element) => {
+      const tops = new Set<number>()
+      let lineHeight = 0
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if ((node.textContent ?? '').trim() === '') continue
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        for (const rect of range.getClientRects()) {
+          tops.add(Math.round(rect.top))
+          lineHeight = Math.max(lineHeight, rect.height)
+        }
+      }
+      return { lineCount: tops.size, textLineHeight: lineHeight }
+    }
+    const toolbar = document.querySelector<HTMLElement>('.selection-toolbar')
+    const stage = document.querySelector<HTMLElement>('.canvas-stage')
+    if (toolbar === null || stage === null) throw new Error('未找到选中工具条或画布舞台')
+    const children = Array.from(toolbar.children).map((child) => {
+      const element = child as HTMLElement
+      const style = getComputedStyle(element)
+      return {
+        className: element.className,
+        text: (element.textContent ?? '').replace(/\s+/g, ' ').trim(),
+        box: toBox(element),
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+        ...textLines(element),
+        whiteSpace: style.whiteSpace,
+        flexShrink: style.flexShrink,
+      }
+    })
+    return {
+      collapseLevel: toolbar.getAttribute('data-collapse-level') ?? '',
+      stage: toBox(stage),
+      toolbar: toBox(toolbar),
+      toolbarOverflow: toolbar.scrollWidth - toolbar.clientWidth,
+      children,
+    }
+  })
+}
+
+function childByClass(layout: ToolbarLayout, className: string): ToolbarChild {
+  const child = layout.children.find((item) => item.className.split(/\s+/).includes(className))
+  if (child === undefined) throw new Error(`工具条里没有 .${className}`)
+  return child
+}
+
+function childByText(layout: ToolbarLayout, text: string): ToolbarChild | undefined {
+  return layout.children.find((item) => item.text === text)
+}
+
+function expectFullyInside(inner: Box, outer: Box, tolerance: number, label: string): void {
+  expect(inner.x, `${label}：左缘`).toBeGreaterThanOrEqual(outer.x - tolerance)
+  expect(inner.y, `${label}：上缘`).toBeGreaterThanOrEqual(outer.y - tolerance)
+  expect(inner.x + inner.width, `${label}：右缘`).toBeLessThanOrEqual(
+    outer.x + outer.width + tolerance,
+  )
+  expect(inner.y + inner.height, `${label}：下缘`).toBeLessThanOrEqual(
+    outer.y + outer.height + tolerance,
+  )
+}
+
+function expectDisjoint(left: Box, right: Box, label: string): void {
+  const separated =
+    left.x + left.width <= right.x + 0.5 ||
+    right.x + right.width <= left.x + 0.5 ||
+    left.y + left.height <= right.y + 0.5 ||
+    right.y + right.height <= left.y + 0.5
+  expect(separated, `${label}：两处包围盒不应重叠`).toBe(true)
+}
+
+/** 断言工具条是一行：不换行、不收缩、不溢出，整体居中落在舞台内，子元素互不重叠 */
+function expectSingleRowToolbar(
+  layout: ToolbarLayout,
+  expected: { readonly collapseLevel: string; readonly count: string; readonly label: string },
+): void {
+  const { label } = expected
+  expect(layout.collapseLevel, `${label}：收纳等级`).toBe(expected.collapseLevel)
+  expect(layout.toolbarOverflow, `${label}：工具条内容溢出量`).toBeLessThanOrEqual(0)
+  expect(layout.toolbar.height, `${label}：工具条高度`).toBeLessThanOrEqual(
+    SINGLE_ROW_TOOLBAR_MAX_HEIGHT,
+  )
+
+  // 修复前容器只拿得到舞台一半的宽度；现在按整个舞台居中，两侧各留 12px
+  expectFullyInside(layout.toolbar, layout.stage, 0.5, `${label}：工具条`)
+  expect(layout.toolbar.x - layout.stage.x, `${label}：工具条距舞台左缘`).toBeGreaterThanOrEqual(
+    STAGE_SIDE_MARGIN - 0.5,
+  )
+  expect(
+    layout.stage.x + layout.stage.width - (layout.toolbar.x + layout.toolbar.width),
+    `${label}：工具条距舞台右缘`,
+  ).toBeGreaterThanOrEqual(STAGE_SIDE_MARGIN - 0.5)
+  const stageCenterX = layout.stage.x + layout.stage.width / 2
+  const toolbarCenterX = layout.toolbar.x + layout.toolbar.width / 2
+  expect(
+    Math.abs(toolbarCenterX - stageCenterX),
+    `${label}：工具条水平居中偏差`,
+  ).toBeLessThanOrEqual(1)
+
+  for (const child of layout.children) {
+    const childLabel = `${label} .${child.className || child.text}`
+    expect(child.whiteSpace, `${childLabel}：white-space`).toBe('nowrap')
+    expect(child.flexShrink, `${childLabel}：flex-shrink`).toBe('0')
+    expect(child.scrollWidth, `${childLabel}：scrollWidth`).toBeLessThanOrEqual(child.clientWidth)
+    if (child.text !== '') {
+      expect(child.lineCount, `${childLabel}：文字行数`).toBe(1)
+      expect(child.scrollHeight, `${childLabel}：scrollHeight`).toBeLessThanOrEqual(
+        child.clientHeight,
+      )
+    }
+    expectFullyInside(child.box, layout.toolbar, 0.5, childLabel)
+  }
+  for (let i = 0; i < layout.children.length; i += 1) {
+    for (let j = i + 1; j < layout.children.length; j += 1) {
+      expectDisjoint(
+        layout.children[i]!.box,
+        layout.children[j]!.box,
+        `${label}：第 ${i + 1} 与第 ${j + 1} 个子元素`,
+      )
+    }
+  }
+
+  // 巡查点名的三处文字：计数不超过单行行高，按钮不超过固定高度
+  const count = childByClass(layout, 'selbar-count')
+  expect(count.text, `${label}：计数文案`).toBe(expected.count)
+  expect(count.box.height, `${label}：计数高度`).toBeLessThanOrEqual(count.textLineHeight + 1)
+  const askAi = childByClass(layout, 'selbar-ai-btn')
+  expect(askAi.text, `${label}：交由 AI 优化文案`).toBe('交由 AI 优化')
+  expect(askAi.box.height, `${label}：交由 AI 优化高度`).toBeLessThanOrEqual(
+    TOOLBAR_BUTTON_MAX_HEIGHT,
+  )
+  if (expected.collapseLevel !== '3') {
+    const inlineAi = childByClass(layout, 'selbar-inline-btn')
+    expect(inlineAi.text, `${label}：就地微调文案`).toBe('就地微调')
+    expect(inlineAi.box.height, `${label}：就地微调高度`).toBeLessThanOrEqual(
+      TOOLBAR_BUTTON_MAX_HEIGHT,
+    )
+  }
+}
+
+async function setRightPanel(page: Page, expanded: boolean): Promise<void> {
+  const toggle = page.getByTestId('toggle-right-workbench-btn')
+  const isExpanded = (await toggle.getAttribute('aria-pressed')) === 'true'
+  if (isExpanded !== expanded) await toggle.click()
+  const workbench = page.getByTestId('right-workbench')
+  if (expanded) await expect(workbench).toBeVisible()
+  else await expect(workbench).toHaveCount(0)
+  await waitForStableBox(page.getByTestId('selection-toolbar'))
+}
+
+async function readStageWidth(page: Page): Promise<number> {
+  return page.locator('.canvas-stage').evaluate((element) => element.getBoundingClientRect().width)
+}
+
+/** 把右侧面板拖到最宽，让画布舞台窄到工具条必须收纳 */
+async function dragRightPanelToWidest(page: Page): Promise<void> {
+  const handle = page.locator('.right-resize-handle')
+  const box = await handle.boundingBox()
+  expect(box).not.toBeNull()
+  const startY = box!.y + box!.height / 2
+  await page.mouse.move(box!.x + box!.width / 2, startY)
+  await page.mouse.down()
+  await page.mouse.move(box!.x - 600, startY, { steps: 10 })
+  await page.mouse.up()
+  await waitForStableBox(page.getByTestId('selection-toolbar'))
+}
+
+async function openMoreMenu(page: Page): Promise<Locator> {
+  await page.getByTestId('selection-more-toggle').click()
+  const popover = page.getByTestId('selection-more-popover')
+  await expect(popover).toBeVisible()
+  await waitForStableBox(popover)
+  return popover
+}
+
+async function readMoreItemIds(popover: Locator): Promise<string[]> {
+  return popover
+    .locator('[role="menuitem"]')
+    .evaluateAll((items) => items.map((item) => item.getAttribute('data-testid') ?? ''))
+}
+
+test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局', () => {
+  for (const viewport of COMMON_VIEWPORTS) {
+    test(`@F9.5 ${viewport.width}×${viewport.height} 下右侧面板展开 / 收起时，单选与多选的工具条文字都单行完整显示`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport)
+      await openSeededCanvasWorkspace(page, { document: seedTwelveShapes() })
+      const toolbar = page.getByTestId('selection-toolbar')
+      await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(12)
+
+      // 单选工具条的自然宽度：修复前容器只拿得到舞台一半，放不下这个宽度才出现折行
+      await page.locator(`.canvas-frame svg g[data-element-id="${NODE_IDS[0]}"]`).click()
+      await expect(page.locator('.selbar-count')).toHaveText('已选 1')
+      await waitForStableBox(toolbar)
+      const naturalWidth = (await readToolbarLayout(page)).toolbar.width
+      expect(naturalWidth).toBeGreaterThan(400)
+
+      for (const expanded of [true, false]) {
+        await setRightPanel(page, expanded)
+        const panelState = `${viewport.width}×${viewport.height} 右侧面板${expanded ? '展开' : '收起'}`
+        const stageWidth = await readStageWidth(page)
+        if (expanded) {
+          // 复现巡查现场：面板展开后舞台约 762 / 836px，一半宽度放不下工具条
+          expect(stageWidth, `${panelState}：画布舞台宽度`).toBeLessThan(viewport.width * 0.65)
+          expect(stageWidth / 2, `${panelState}：旧布局可用宽度不足以放下工具条`).toBeLessThan(
+            naturalWidth,
+          )
+        } else {
+          expect(stageWidth, `${panelState}：画布舞台宽度`).toBeGreaterThan(viewport.width * 0.75)
+        }
+
+        // 选中一个图形元素（上一轮多选仍在时，点击组内元素属于整组拖拽手势、不会收窄选区，先清空）
+        await page.keyboard.press('Escape')
+        await expect(toolbar).toHaveCount(0)
+        await page.locator(`.canvas-frame svg g[data-element-id="${NODE_IDS[0]}"]`).click()
+        await expect(page.locator('.selbar-count')).toHaveText('已选 1')
+        await waitForStableBox(toolbar)
+        const single = await readToolbarLayout(page)
+        expectSingleRowToolbar(single, {
+          collapseLevel: '0',
+          count: '已选 1',
+          label: `${panelState} 单选`,
+        })
+        // 常见宽度下不过度收纳：色板与其余全部动作都留在工具条上，且宽度没有被压缩
+        expect(childByClass(single, 'selbar-swatches').box.width).toBeGreaterThan(100)
+        await expect(toolbar.locator('.selbar-swatch')).toHaveCount(6)
+        expect(childByClass(single, 'selbar-count').box.width).toBeGreaterThan(35)
+        expect(childByClass(single, 'selbar-inline-btn').box.width).toBeGreaterThan(55)
+        expect(childByClass(single, 'selbar-ai-btn').box.width).toBeGreaterThan(90)
+
+        // 多选 12 个元素：计数「已选 12」与排布按钮同样不折行
+        await page.keyboard.press('Control+a')
+        await expect(page.locator('.selbar-count')).toHaveText('已选 12')
+        await waitForStableBox(toolbar)
+        const multi = await readToolbarLayout(page)
+        expectSingleRowToolbar(multi, {
+          collapseLevel: '0',
+          count: '已选 12',
+          label: `${panelState} 多选`,
+        })
+        for (const label of ['水平居中', '垂直居中']) {
+          const alignButton = childByText(multi, label)
+          expect(alignButton, `${panelState} 多选：${label}按钮`).toBeDefined()
+          expect(alignButton!.box.height, `${panelState} 多选：${label}高度`).toBeLessThanOrEqual(
+            TOOLBAR_BUTTON_MAX_HEIGHT,
+          )
+        }
+      }
+    })
+  }
+
+  test('@F9.5 宽度不足时按优先级收进「更多」，收纳后的动作仍可点到，舞台变宽后恢复内联', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1024, height: 700 })
+    await openBlankCanvasWorkspace(page)
+    const toolbar = page.getByTestId('selection-toolbar')
+    const elements = page.locator('.canvas-frame svg g[data-element-id]')
+
+    // 新建一个矩形并保持选中
+    await page.getByTestId('toolbar-create-rectangle').click()
+    await expect(elements).toHaveCount(1)
+    await expect(page.locator('.selbar-count')).toHaveText('已选 1')
+    await waitForStableBox(toolbar)
+
+    // 1024 宽 + 面板展开（舞台约 450px）：先收色板，其余动作仍在工具条上
+    let layout = await readToolbarLayout(page)
+    expectSingleRowToolbar(layout, { collapseLevel: '1', count: '已选 1', label: '1024 宽 单选' })
+    expect(toolbar.locator('.selbar-swatches')).toHaveCount(0)
+    expect(toolbar.getByTestId('selection-inline-ai-toggle')).toBeVisible()
+    expect(toolbar.getByTestId('selection-ask-ai')).toBeVisible()
+    expect(toolbar.getByRole('button', { name: '删除选中元素' })).toBeVisible()
+    expect(toolbar.getByRole('button', { name: '复制选中元素' })).toBeVisible()
+
+    // 收进「更多」的色板仍能点到：选琥珀橙后节点填充色随之变化
+    const shapeRect = elements.first().locator('rect').first()
+    const fillBefore = await shapeRect.getAttribute('fill')
+    let popover = await openMoreMenu(page)
+    expect(await readMoreItemIds(popover)).toEqual([
+      'selection-more-item-color-ocean',
+      'selection-more-item-color-teal',
+      'selection-more-item-color-emerald',
+      'selection-more-item-color-amber',
+      'selection-more-item-color-rose',
+      'selection-more-item-color-violet',
+    ])
+    await popover.getByTestId('selection-more-item-color-amber').click()
+    await expect(page.getByTestId('selection-more-popover')).toHaveCount(0)
+    await expect(shapeRect).toHaveAttribute('fill', '#fffbeb')
+    expect(fillBefore).not.toBe('#fffbeb')
+
+    // 收起右侧面板 → 舞台变宽：全部动作回到工具条，「更多」入口消失
+    await setRightPanel(page, false)
+    layout = await readToolbarLayout(page)
+    expectSingleRowToolbar(layout, { collapseLevel: '0', count: '已选 1', label: '面板收起后' })
+    await expect(toolbar.locator('.selbar-swatch')).toHaveCount(6)
+    await expect(page.getByTestId('selection-more-toggle')).toHaveCount(0)
+
+    // 面板展开并把窗口缩到 800 宽（舞台约 380px）：排布 / 复制 / 操作日志也进「更多」
+    await setRightPanel(page, true)
+    await page.setViewportSize({ width: 800, height: 700 })
+    await waitForStableBox(toolbar)
+    expect(await readStageWidth(page)).toBeLessThan(450)
+    layout = await readToolbarLayout(page)
+    expectSingleRowToolbar(layout, { collapseLevel: '2', count: '已选 1', label: '800 宽 单选' })
+    expect(toolbar.getByRole('button', { name: '复制选中元素' })).toHaveCount(0)
+    expect(toolbar.getByTestId('selection-inline-ai-toggle')).toBeVisible()
+
+    popover = await openMoreMenu(page)
+    expect(await readMoreItemIds(popover)).toEqual([
+      'selection-more-item-color-ocean',
+      'selection-more-item-color-teal',
+      'selection-more-item-color-emerald',
+      'selection-more-item-color-amber',
+      'selection-more-item-color-rose',
+      'selection-more-item-color-violet',
+      'selection-more-item-duplicate',
+      'selection-more-item-history',
+    ])
+    await popover.getByTestId('selection-more-item-duplicate').click()
+    await expect(page.getByTestId('selection-more-popover')).toHaveCount(0)
+    await expect(elements).toHaveCount(2)
+
+    popover = await openMoreMenu(page)
+    await popover.getByTestId('selection-more-item-history').click()
+    await expect(page.getByTestId('selection-more-popover')).toHaveCount(0)
+    await expect(page.getByTestId('right-tab-audit')).toHaveAttribute('aria-selected', 'true')
+
+    // 再缩到 700 宽（舞台约 280px）：最后才把「就地微调」收进「更多」，气泡照常可用
+    await page.setViewportSize({ width: 700, height: 700 })
+    await waitForStableBox(toolbar)
+    layout = await readToolbarLayout(page)
+    expectSingleRowToolbar(layout, { collapseLevel: '3', count: '已选 1', label: '700 宽 单选' })
+    await expect(toolbar.getByTestId('selection-inline-ai-toggle')).toHaveCount(0)
+    await expect(toolbar.getByTestId('selection-ask-ai')).toBeVisible()
+
+    popover = await openMoreMenu(page)
+    const itemIds = await readMoreItemIds(popover)
+    expect(itemIds).toHaveLength(9)
+    expect(itemIds).toContain('selection-more-item-duplicate')
+    expect(itemIds.at(-1)).toBe('selection-inline-ai-toggle')
+    const inlinePanel = page.getByTestId('selection-inline-ai-panel')
+    await popover.getByTestId('selection-inline-ai-toggle').click()
+    await expect(page.getByTestId('selection-more-popover')).toHaveCount(0)
+    await expect(inlinePanel).toBeVisible()
+    await inlinePanel.getByTestId('selection-inline-ai-input').fill('把这块文字改短一些')
+    await inlinePanel.getByTestId('selection-inline-ai-submit').click()
+    await expect(inlinePanel).toHaveCount(0)
+    await expect(page.getByTestId('right-workbench')).toContainText('把这块文字改短一些')
+
+    // 窗口放宽后面板展开也不再收纳：全部动作恢复内联
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await waitForStableBox(toolbar)
+    layout = await readToolbarLayout(page)
+    expectSingleRowToolbar(layout, { collapseLevel: '0', count: '已选 1', label: '放宽到 1440 后' })
+    await expect(toolbar.getByTestId('selection-inline-ai-toggle')).toBeVisible()
+    await expect(toolbar.locator('.selbar-swatch')).toHaveCount(6)
+  })
+
+  test('@F9.5 8 套主题预设下工具条完整内联且子元素包围盒互不重叠', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await openSeededCanvasWorkspace(page, { document: seedTwelveShapes() })
+    const toolbar = page.getByTestId('selection-toolbar')
+    const appShell = page.locator('.app-shell')
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(12)
+
+    // 多选 12 个：工具条最宽（计数 + 色板 + 排布按钮 + 图标 + 就地微调 + 交由 AI 优化）
+    await page.locator(`.canvas-frame svg g[data-element-id="${NODE_IDS[0]}"]`).click()
+    await page.keyboard.press('Control+a')
+    await expect(page.locator('.selbar-count')).toHaveText('已选 12')
+    await waitForStableBox(toolbar)
+
+    expect(THEME_PRESETS).toHaveLength(8)
+    for (const preset of THEME_PRESETS) {
+      await switchThemePreset(page, preset.id)
+      await expect(appShell).toHaveAttribute('data-theme', preset.polarity)
+      await waitForStableBox(toolbar)
+
+      const layout = await readToolbarLayout(page)
+      expectSingleRowToolbar(layout, {
+        collapseLevel: '0',
+        count: '已选 12',
+        label: `${preset.name}（${preset.id}）多选`,
+      })
+    }
+  })
+
+  test('@F9.5 8 套主题预设下「更多」弹层紧贴工具条且互不重叠，文字对比度不低于 4.5:1', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1200, height: 800 })
+    await openSeededCanvasWorkspace(page, { document: seedTwelveShapes() })
+    const toolbar = page.getByTestId('selection-toolbar')
+    const appShell = page.locator('.app-shell')
+
+    await page.locator(`.canvas-frame svg g[data-element-id="${NODE_IDS[0]}"]`).click()
+    await expect(page.locator('.selbar-count')).toHaveText('已选 1')
+    await waitForStableBox(toolbar)
+    // 面板拖到最宽后舞台约 432px：多选 12 个时收纳到第二级，弹层里同时有色板、排布、复制与操作日志
+    const wideStageWidth = await readStageWidth(page)
+    await dragRightPanelToWidest(page)
+    const narrowStageWidth = await readStageWidth(page)
+    expect(narrowStageWidth).toBeLessThan(wideStageWidth - 100)
+    await page.keyboard.press('Control+a')
+    await expect(page.locator('.selbar-count')).toHaveText('已选 12')
+    await waitForStableBox(toolbar)
+
+    expect(THEME_PRESETS).toHaveLength(8)
+    for (const preset of THEME_PRESETS) {
+      await switchThemePreset(page, preset.id)
+      await expect(appShell).toHaveAttribute('data-theme', preset.polarity)
+      await waitForStableBox(toolbar)
+
+      const layout = await readToolbarLayout(page)
+      const label = `${preset.name}（${preset.id}）`
+      expectSingleRowToolbar(layout, { collapseLevel: '2', count: '已选 12', label })
+
+      const popover = await openMoreMenu(page)
+      const popoverBox = await popover.boundingBox()
+      const stage = await page.locator('.canvas-stage').boundingBox()
+      expect(popoverBox).not.toBeNull()
+      expect(stage).not.toBeNull()
+      // 弹层右缘与工具条右缘对齐，整体在工具条下方且落在舞台内
+      expect(
+        Math.abs(popoverBox!.x + popoverBox!.width - (layout.toolbar.x + layout.toolbar.width)),
+        `${label}：弹层与工具条右缘对齐`,
+      ).toBeLessThanOrEqual(1)
+      expect(popoverBox!.y, `${label}：弹层在工具条下方`).toBeGreaterThanOrEqual(
+        layout.toolbar.y + layout.toolbar.height,
+      )
+      expectFullyInside(popoverBox!, stage!, 0.5, `${label}：弹层`)
+
+      const items = popover.locator('[role="menuitem"]')
+      await expect(items).toHaveCount(10)
+      const itemBoxes = await items.evaluateAll((nodes) =>
+        nodes.map((item) => {
+          const rect = item.getBoundingClientRect()
+          return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+        }),
+      )
+      for (let i = 0; i < itemBoxes.length; i += 1) {
+        expectFullyInside(itemBoxes[i]!, popoverBox!, 0.5, `${label}：第 ${i + 1} 个菜单项`)
+        for (let j = i + 1; j < itemBoxes.length; j += 1) {
+          expectDisjoint(
+            itemBoxes[i]!,
+            itemBoxes[j]!,
+            `${label}：第 ${i + 1} 与第 ${j + 1} 个菜单项`,
+          )
+        }
+      }
+
+      // 新增界面文字不小于 12px，且在每套预设下都清晰可读
+      await expectMinVisibleFontSize(page, '[data-testid="selection-more-popover"]', 12)
+      for (let index = 0; index < 10; index += 1) {
+        await expectTextContrastAtLeast(items.nth(index), 4.5, {
+          label: `${label}「更多」第 ${index + 1} 项`,
+        })
+      }
+
+      // Esc 只收起弹层：选中保持、工具条不变
+      await page.keyboard.press('Escape')
+      await expect(popover).toHaveCount(0)
+      await expect(page.locator('.selbar-count')).toHaveText('已选 12')
+      expect((await readToolbarLayout(page)).collapseLevel).toBe('2')
+    }
+  })
+})

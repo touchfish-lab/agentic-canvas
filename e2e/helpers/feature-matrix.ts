@@ -237,4 +237,10 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title:
       '模式名统一全角括号「Mock（离线演示）」，就地编辑框底色与文字色跟随画布主题并保持可读对比度',
   },
+  {
+    id: 'F9.5',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '选中工具条在任意面板状态与窗口宽度下文字单行完整显示，空间不足时按色板、次级动作、就地微调的顺序收进「更多」且仍可点到',
+  },
 ] as const
