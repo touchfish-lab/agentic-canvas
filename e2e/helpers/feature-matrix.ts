@@ -192,6 +192,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
       '新建画布确认弹窗如实说明当前画布会保留，关闭画布的说明与实际去向一致（有其它画布时点名将切到的画布，最后一张才返回首页）',
   },
   {
+    id: 'F9.13',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '左侧导航「画布 / AI 协作 / 执行历史」各有唯一落点，高亮随所在界面与所操作面板变化，全屏对话页统一名为「AI 协作」',
+  },
+  {
     id: 'F9.16',
     domain: 'F9 体验巡查修复回归',
     title:
@@ -207,6 +213,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F9 体验巡查修复回归',
     title: '四种导出均弹出含文件名的成败提示，导出内容默认不带归因角标并可用开关保留',
   },
+  { id: 'F9.20', domain: 'F9 体验巡查修复回归', title: '起始页只有一个空白画布入口且不带「+」' },
   {
     id: 'F9.21',
     domain: 'F9 体验巡查修复回归',
@@ -218,11 +225,5 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F9 体验巡查修复回归',
     title:
       '模式名统一全角括号「Mock（离线演示）」，就地编辑框底色与文字色跟随画布主题并保持可读对比度',
-  },
-  {
-    id: 'F9.13',
-    domain: 'F9 体验巡查修复回归',
-    title:
-      '左侧导航「画布 / AI 协作 / 执行历史」各有唯一落点，高亮随所在界面与所操作面板变化，全屏对话页统一名为「AI 协作」',
   },
 ] as const
