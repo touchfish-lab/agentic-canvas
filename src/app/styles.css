@@ -2575,9 +2575,52 @@ summary:focus-visible {
 }
 
 .feed-heading > span {
+  /* 右侧依次是元素计数与「回到画布」入口,计数贴着按钮排列 */
+  margin-left: auto;
   color: var(--dim);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 全屏对话视图标题行的「回到画布」入口(issue #155):字号不小于 12px,配色跟随主题变量 */
+.feed-back-btn {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex: none;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    border-color 150ms ease,
+    background 150ms ease,
+    color 150ms ease;
+}
+
+.feed-back-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 套用主题预设时沿用顶栏文字按钮的配色,保证各主题下文字可读 */
+.app-shell.is-workspace[data-preset] .feed-back-btn {
+  border-color: var(--ac-line-strong);
+  background: var(--ac-panel-2);
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .feed-back-btn:hover {
+  border-color: var(--ac-accent);
+  background: var(--ac-accent-soft);
+  color: var(--ac-text);
 }
 
 .agent-feed {

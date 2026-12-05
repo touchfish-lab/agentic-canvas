@@ -330,14 +330,16 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
   })
 
-  it('执行历史入口从编辑器回到对话流', () => {
+  it('执行历史入口打开右侧操作日志标签 (issue #155)', () => {
     render(<App />)
     enterWorkspace()
 
     fireEvent.click(screen.getByRole('button', { name: '执行历史' }))
 
-    expect(screen.getByText('Today')).toBeTruthy()
-    expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(false)
+    // 不再进入全屏对话视图:停在画布同屏视图并直接切到「操作日志」标签
+    expect(screen.getByTestId('audit-timeline')).toBeTruthy()
+    expect(screen.getByTestId('right-tab-audit').getAttribute('aria-selected')).toBe('true')
+    expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(true)
   })
 
   it('工作台右侧 AI 协作输入口提交后直接在画布同屏执行', async () => {
@@ -501,12 +503,13 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
     expect(screen.getByText('元素 6')).toBeTruthy()
 
-    // 通过顶栏更多菜单切回专注对话流:Agent 消息与结果卡片仍在, 不因切换视图丢状态
+    // 通过顶栏更多菜单切回全屏对话视图(入口与页面标题统一叫「AI 协作」, issue #155):
+    // Agent 消息与结果卡片仍在, 不因切换视图丢状态
     fireEvent.click(screen.getByTestId('canvas-more-btn'))
-    fireEvent.click(screen.getByRole('menuitem', { name: /专注对话视图/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^AI 协作/ }))
     expect(await screen.findByText('已创建 6 个元素')).toBeTruthy()
     expect(screen.getByText('画一个三层架构图')).toBeTruthy()
-    expect(screen.getByText('Today')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'AI 协作' })).toBeTruthy()
   })
 
   it('StrictMode 下首轮 prompt 不会被 cleanup 误取消', async () => {

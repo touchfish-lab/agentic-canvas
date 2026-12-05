@@ -114,6 +114,7 @@ import type { AttributedTransaction } from '../shared/transaction'
 import type { AgentImage } from '../shared/agent-runtime'
 import type { MentionedElementRef } from '../agent/skills/catalog'
 import { Sidebar } from './ui/Sidebar'
+import { AI_COLLAB_LABEL, type NavSurface, type RightTab } from './ui/navSemantics'
 import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
 import {
   readSystemPrefersDark,
@@ -197,8 +198,6 @@ const MIN_VIEWPORT_SCALE = 0.25
 const MAX_VIEWPORT_SCALE = 2.5
 const MIN_RIGHT_WIDTH = 300
 const MAX_RIGHT_WIDTH = 520
-
-type RightTab = 'inspector' | 'agent' | 'audit'
 
 /** 全局非阻塞轻提示: 成功与失败两态, 导入 / 导出等跨面板操作的结果统一走这里 */
 interface AppToast {
@@ -816,6 +815,20 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
+  // 右侧面板当前标签与「最近操作面」归属 App(issue #155):首页主导航也要能把用户直接送到执行历史
+  // (右侧「操作日志」标签),且二者与视图、折叠态共同决定左侧主导航高亮
+  const [rightTab, setRightTab] = useState<RightTab>('agent')
+  const [navSurface, setNavSurface] = useState<NavSurface>('canvas')
+  /** 切到右侧某个标签:被切到的面板就是用户当前操作的面,主导航高亮随之同步 */
+  const openRightTab = useCallback((tab: RightTab) => {
+    setNavSurface('panel')
+    setRightTab(tab)
+  }, [])
+  /** 离开工作区回到首页时复位右侧面板与导航高亮(此前这两项是 WorkspaceShell 的局部状态,随卸载丢失) */
+  const resetWorkbenchPanels = useCallback(() => {
+    setRightTab('agent')
+    setNavSurface('canvas')
+  }, [])
   const [zenMode, setZenMode] = useState(false)
   const zenRestoreRef = useRef<{
     readonly sidebarCollapsed: boolean
@@ -1163,10 +1176,14 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onShowCanvas={() => {
               setStarted(true)
               setView('canvas')
+              setNavSurface('canvas')
             }}
             onShowHistory={() => {
+              // 首页点「执行历史」同样直接落到右侧「操作日志」标签页,不再进入全屏对话视图
               setStarted(true)
-              setView('feed')
+              setView('canvas')
+              setRightCollapsed(false)
+              openRightTab('audit')
             }}
             activeView={null}
             workspaceStarted={false}
@@ -1258,6 +1275,11 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
             rightCollapsed={rightCollapsed}
             setRightCollapsed={setRightCollapsed}
+            rightTab={rightTab}
+            openRightTab={openRightTab}
+            navSurface={navSurface}
+            setNavSurface={setNavSurface}
+            onLeaveWorkspace={resetWorkbenchPanels}
             zenMode={zenMode}
             onToggleZenMode={handleToggleZenMode}
             onOpenShowcase={() => setShowcaseOpen(true)}
@@ -1391,6 +1413,14 @@ interface WorkspaceShellProps {
   readonly onToggleSidebarCollapse: () => void
   readonly rightCollapsed: boolean
   readonly setRightCollapsed: React.Dispatch<React.SetStateAction<boolean>>
+  /** 右侧面板当前标签与「切到标签」动作(切到的面板即当前操作面,主导航高亮同步) */
+  readonly rightTab: RightTab
+  readonly openRightTab: (tab: RightTab) => void
+  /** 用户最近一次操作所在的面(画布 / 右侧面板),画布与右侧面板同屏时决定主导航高亮 */
+  readonly navSurface: NavSurface
+  readonly setNavSurface: (surface: NavSurface) => void
+  /** 离开工作区回到首页时调用,复位提升到 App 的右侧面板状态 */
+  readonly onLeaveWorkspace: () => void
   readonly zenMode: boolean
   readonly onToggleZenMode: (force?: boolean) => void
   readonly onOpenShowcase: () => void
@@ -1445,6 +1475,11 @@ function WorkspaceShell({
   onToggleSidebarCollapse,
   rightCollapsed,
   setRightCollapsed,
+  rightTab,
+  openRightTab,
+  navSurface,
+  setNavSurface,
+  onLeaveWorkspace,
   zenMode,
   onToggleZenMode,
   onOpenShowcase,
@@ -1485,7 +1520,6 @@ function WorkspaceShell({
     })
   }, [draftLedger, store])
 
-  const [rightTab, setRightTab] = useState<RightTab>('agent')
   const [rightWidth, setRightWidth] = useState(356)
   const [canvasMoreOpen, setCanvasMoreOpen] = useState(false)
   const [themePickerOpen, setThemePickerOpen] = useState(false)
@@ -1642,6 +1676,25 @@ function WorkspaceShell({
     },
     [centerViewportOnElements, store],
   )
+
+  /**
+   * 用户在画布或右侧面板内按下指针 / 获得焦点时,把该面记为「最近操作面」,
+   * 左侧主导航高亮据此如实反映当前所操作的面(issue #155)。
+   */
+  const markNavSurface = useCallback(
+    (surface: NavSurface) => {
+      // 模态弹窗打开期间界面被隔离,落在弹窗背后的操作不改变导航高亮
+      if (hasOpenModal()) return
+      setNavSurface(surface)
+    },
+    [setNavSurface],
+  )
+
+  /** 回到画布:离开全屏对话视图或经顶栏浮层定位元素后,画布成为当前操作的面 */
+  const backToCanvas = useCallback(() => {
+    setView('canvas')
+    setNavSurface('canvas')
+  }, [setNavSurface, setView])
 
   const panelDepsWithFocus = useMemo<AgentPanelDeps>(
     () => ({
@@ -2250,6 +2303,7 @@ function WorkspaceShell({
       setInitialPrompt(undefined)
       setStarted(false)
       setView('feed')
+      onLeaveWorkspace()
       return
     }
     const next = remaining[0]
@@ -2295,6 +2349,7 @@ function WorkspaceShell({
     setConfirmNewCanvasOpen(false)
     setView('feed')
     setStarted(false)
+    onLeaveWorkspace()
   }
 
   const handleNewCanvas = () => {
@@ -2383,7 +2438,7 @@ function WorkspaceShell({
     if (zenMode) onToggleZenMode(false)
     setView('canvas')
     setRightCollapsed(false)
-    setRightTab('agent')
+    openRightTab('agent')
     void harness.send(prompt)
   }
 
@@ -2424,7 +2479,7 @@ function WorkspaceShell({
     }
     setView('canvas')
     setRightCollapsed(false)
-    setRightTab('agent')
+    openRightTab('agent')
     void harness.send(enrichedPrompt)
   }
 
@@ -2456,7 +2511,7 @@ function WorkspaceShell({
           if (zenMode) onToggleZenMode(false)
           setView('canvas')
           setRightCollapsed(false)
-          setRightTab('inspector')
+          openRightTab('inspector')
         },
       },
       {
@@ -2467,7 +2522,7 @@ function WorkspaceShell({
           if (zenMode) onToggleZenMode(false)
           setView('canvas')
           setRightCollapsed(false)
-          setRightTab('agent')
+          openRightTab('agent')
         },
       },
       {
@@ -2478,7 +2533,7 @@ function WorkspaceShell({
           if (zenMode) onToggleZenMode(false)
           setView('canvas')
           setRightCollapsed(false)
-          setRightTab('audit')
+          openRightTab('audit')
         },
       },
       {
@@ -2493,7 +2548,7 @@ function WorkspaceShell({
         hint: `${healthReport.issues.length} 项建议`,
         run: () => {
           if (zenMode) onToggleZenMode(false)
-          setView('canvas')
+          backToCanvas()
           setHealthOpen(true)
         },
       },
@@ -2567,7 +2622,7 @@ function WorkspaceShell({
         onFocusAgent={() => {
           if (view === 'canvas') {
             setRightCollapsed(false)
-            setRightTab('agent')
+            openRightTab('agent')
             window.setTimeout(() => {
               document
                 .querySelector<HTMLInputElement | HTMLTextAreaElement>(
@@ -2586,21 +2641,20 @@ function WorkspaceShell({
         }}
         onNewCanvas={handleNewCanvas}
         onClearAllCanvas={onOpenClearAllConfirm}
-        onShowCanvas={() => setView('canvas')}
+        onShowCanvas={backToCanvas}
         onShowHistory={() => {
-          setView('feed')
-          window.setTimeout(() => {
-            document.querySelector('.execution-log')?.scrollIntoView?.({ block: 'start' })
-          }, 0)
-        }}
-        onShowAudit={() => {
-          setView('canvas')
-          setRightTab('audit')
+          // 「执行历史」的唯一落点是右侧「操作日志」标签页:回到画布同屏视图、展开面板并切到该标签,
+          // 操作日志列表随即可见,无需再滚动或切换标签
+          if (zenMode) onToggleZenMode(false)
+          backToCanvas()
+          setRightCollapsed(false)
+          openRightTab('audit')
         }}
         onOpenCommandPalette={() => setCommandOpen(true)}
         activeView={view}
         rightTab={rightTab}
         rightCollapsed={rightCollapsed}
+        navSurface={navSurface}
         workspaceStarted={true}
         canvases={sessions.map((session) => ({
           id: session.id,
@@ -2705,7 +2759,7 @@ function WorkspaceShell({
         elementLabels={elementLabels}
         commands={commandPaletteCommands}
         onFocusElement={(id) => {
-          setView('canvas')
+          backToCanvas()
           focusElements([id])
         }}
       />
@@ -2777,11 +2831,7 @@ function WorkspaceShell({
               </span>
             )}
             {view === 'feed' && (
-              <button
-                type="button"
-                className="topbar-text-btn view-toggle"
-                onClick={() => setView('canvas')}
-              >
+              <button type="button" className="topbar-text-btn view-toggle" onClick={backToCanvas}>
                 <GridIcon size={16} />
                 打开画布
               </button>
@@ -2881,7 +2931,7 @@ function WorkspaceShell({
                               data-testid="health-issue-locate-btn"
                               title="在画布上选中并高亮涉及的元素"
                               onClick={() => {
-                                setView('canvas')
+                                backToCanvas()
                                 focusElements(issue.elementIds)
                               }}
                             >
@@ -2915,7 +2965,7 @@ function WorkspaceShell({
                 className={`topbar-text-btn${exportMenuOpen ? ' active' : ''}`}
                 data-testid="export-menu-btn"
                 onClick={() => {
-                  if (view !== 'canvas') setView('canvas')
+                  if (view !== 'canvas') backToCanvas()
                   setCollabMenuOpen(false)
                   setHealthOpen(false)
                   setThemePickerOpen(false)
@@ -3187,7 +3237,11 @@ function WorkspaceShell({
                 title={rightCollapsed ? '展开右侧协作面板' : '收起右侧协作面板'}
                 aria-label={rightCollapsed ? '展开右侧协作面板' : '收起右侧协作面板'}
                 aria-pressed={!rightCollapsed}
-                onClick={() => setRightCollapsed((prev) => !prev)}
+                onClick={() => {
+                  // 展开右侧面板即进入该面板所在的面,主导航高亮随之切到该标签对应的导航项
+                  if (rightCollapsed) setNavSurface('panel')
+                  setRightCollapsed((prev) => !prev)
+                }}
               >
                 <PanelRightIcon size={16} />
               </button>
@@ -3225,13 +3279,14 @@ function WorkspaceShell({
                       type="button"
                       role="menuitem"
                       className="popover-action-item"
+                      data-testid="open-feed-view-menu-item"
                       onClick={() => {
                         setCanvasMoreOpen(false)
                         setView('feed')
                       }}
                     >
-                      <strong>专注对话视图</strong>
-                      <span>切至全屏对话流查看完整执行记录</span>
+                      <strong>{AI_COLLAB_LABEL}</strong>
+                      <span>切至全屏对话视图，完整查看对话内容与工具执行过程</span>
                     </button>
                   )}
                   <button
@@ -3298,12 +3353,23 @@ function WorkspaceShell({
           <div className="feed-main">
             <header className="feed-heading">
               <div>
-                <h2>Today</h2>
+                {/* 页面标题与左侧导航、右侧标签、顶栏入口菜单共用同一名称(issue #155) */}
+                <h2>{AI_COLLAB_LABEL}</h2>
                 <p>
-                  {activeSession?.title ?? '未命名画布'} · {runtimeLabel}
+                  全屏对话视图 · {activeSession?.title ?? '未命名画布'} · {runtimeLabel}
                 </p>
               </div>
               <span>{elements.length} 个元素</span>
+              <button
+                type="button"
+                className="feed-back-btn"
+                data-testid="feed-back-to-canvas"
+                title="回到画布工作区"
+                onClick={backToCanvas}
+              >
+                <GridIcon size={15} />
+                回到画布
+              </button>
             </header>
             <AgentPanel
               canvasId={activeSession?.id}
@@ -3345,11 +3411,7 @@ function WorkspaceShell({
                         <span className="result-kicker">Canvas result</span>
                         <strong>{elementCount} 个元素</strong>
                       </div>
-                      <button
-                        type="button"
-                        className="result-open"
-                        onClick={() => setView('canvas')}
-                      >
+                      <button type="button" className="result-open" onClick={backToCanvas}>
                         打开画布
                         <span aria-hidden="true">→</span>
                       </button>
@@ -3385,6 +3447,9 @@ function WorkspaceShell({
             <div
               className={`canvas-stage${spacePressed || activeCreateTool === 'pan' ? ' is-pan-ready' : ''}${isPanning ? ' is-panning' : ''}`}
               ref={stageRef}
+              // 在画布舞台内(画布节点、行内编辑器、浮动工具条、小地图)按下指针或获得焦点 = 在画布上操作
+              onPointerDownCapture={() => markNavSurface('canvas')}
+              onFocusCapture={() => markNavSurface('canvas')}
               onWheel={handleStageWheel}
               onPointerDown={handleStagePointerDown}
               onPointerMove={handleStagePointerMove}
@@ -3636,7 +3701,7 @@ function WorkspaceShell({
                     onClick={() => {
                       onToggleZenMode(false)
                       setRightCollapsed(false)
-                      setRightTab('agent')
+                      openRightTab('agent')
                     }}
                   >
                     展开 AI
@@ -3664,7 +3729,7 @@ function WorkspaceShell({
                     if (zenMode) onToggleZenMode(false)
                     setAuditElementFilter(id)
                     setRightCollapsed(false)
-                    setRightTab('audit')
+                    openRightTab('audit')
                   }}
                   onAskAi={handleSendInRightAgent}
                   onInlineAskAi={handleInlineAskAi}
@@ -3739,6 +3804,9 @@ function WorkspaceShell({
                 className="right-workbench"
                 style={{ width: rightWidth, flexBasis: rightWidth }}
                 data-testid="right-workbench"
+                // 在右侧面板内(标签栏与标签内容)按下指针或获得焦点 = 在该面板内操作
+                onPointerDownCapture={() => markNavSurface('panel')}
+                onFocusCapture={() => markNavSurface('panel')}
               >
                 <div
                   className="right-resize-handle"
@@ -3755,10 +3823,10 @@ function WorkspaceShell({
                       aria-selected={rightTab === 'agent'}
                       data-testid="right-tab-agent"
                       className={`right-tab-btn${rightTab === 'agent' ? ' active' : ''}`}
-                      onClick={() => setRightTab('agent')}
+                      onClick={() => openRightTab('agent')}
                     >
                       <SparklesIcon size={13} />
-                      <span>AI 协作</span>
+                      <span>{AI_COLLAB_LABEL}</span>
                     </button>
                     <button
                       type="button"
@@ -3766,7 +3834,7 @@ function WorkspaceShell({
                       aria-selected={rightTab === 'inspector'}
                       data-testid="right-tab-inspector"
                       className={`right-tab-btn${rightTab === 'inspector' ? ' active' : ''}`}
-                      onClick={() => setRightTab('inspector')}
+                      onClick={() => openRightTab('inspector')}
                     >
                       <SlidersIcon size={13} />
                       <span>属性与结构</span>
@@ -3777,7 +3845,7 @@ function WorkspaceShell({
                       aria-selected={rightTab === 'audit'}
                       data-testid="right-tab-audit"
                       className={`right-tab-btn${rightTab === 'audit' ? ' active' : ''}`}
-                      onClick={() => setRightTab('audit')}
+                      onClick={() => openRightTab('audit')}
                     >
                       <ActivityIcon size={13} />
                       <span>操作日志</span>
@@ -3815,7 +3883,7 @@ function WorkspaceShell({
                         onDuplicateElements={cloneElementsBatch}
                         onViewElementAudit={(id) => {
                           setAuditElementFilter(id)
-                          setRightTab('audit')
+                          openRightTab('audit')
                         }}
                         canvasWidth={CANVAS_WIDTH}
                         canvasHeight={CANVAS_HEIGHT}
