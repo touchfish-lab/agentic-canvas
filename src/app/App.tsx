@@ -16,6 +16,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react'
 import { createCanvasStore, deriveAuditTrail, hydrateStoreTransactions } from '../canvas'
+import { describeElements } from '../canvas/elementDisplayName'
 import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/persistence'
 import { repairEmptyScenes } from '../canvas/layout/scene'
 import { CanvasView, type ElementMoveItem } from '../canvas/renderer/CanvasView'
@@ -493,17 +494,6 @@ function measureSpawnViewport(
     pan,
     scale,
   })
-}
-
-function elementReadableLabel(element: CanvasElement): string {
-  if (element.type === 'connector') {
-    const label = element.text?.trim() ?? ''
-    return label ? `连线「${label}」` : '连线'
-  }
-  if (element.type === 'image') return element.alt?.trim() || '图片'
-  if (element.type === 'scene') return element.title
-  const text = element.text.trim()
-  return text === '' ? element.type : text
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -1191,7 +1181,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenShowcase={() => setShowcaseOpen(true)}
-            activePresetLabel={`${activePreset.code} ${activePreset.name}`}
+            activePresetLabel={activePreset.name}
             modeLabel={describeModeShort(runtimeLabel, runtimeModel)}
             modeOptions={modeOptions}
             activeMode={agentMode}
@@ -1483,6 +1473,8 @@ function WorkspaceShell({
   const [spacePressed, setSpacePressed] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
+  // 导出菜单底部「开发者」分组：默认收起，故障复现包等开发用入口收在这里
+  const [exportDeveloperOpen, setExportDeveloperOpen] = useState(false)
   const [collabMenuOpen, setCollabMenuOpen] = useState(false)
   const [copiedShareLink, setCopiedShareLink] = useState(false)
 
@@ -1509,13 +1501,13 @@ function WorkspaceShell({
   const visibleElements = elements.filter((el) => el.type !== 'scene')
   const elementCount = elements.length
 
+  // 元素的用户可读名称（元素 ID → 名称）：类型 + 名称，同名或无标题时以画布方位与序号区分。
+  // 图层列表、@ 提及选择器、命令面板与操作日志统一用它指代元素，界面不再出现元素 ID。
   const elementLabels = useMemo(() => {
-    const map: Record<string, string> = {}
-    for (const el of Object.values(snapshot.document.elements)) {
-      map[el.id] = elementReadableLabel(el)
-    }
-    return map
-  }, [snapshot.document.elements])
+    const ids = Object.keys(snapshot.document.elements)
+    const names = describeElements(snapshot.document, ids)
+    return Object.fromEntries(ids.map((id, index) => [id, names[index]!]))
+  }, [snapshot.document])
 
   const mentionableElements = useMemo<readonly MentionedElementRef[]>(
     () =>
@@ -1523,10 +1515,10 @@ function WorkspaceShell({
         .filter((el) => el.type !== 'connector')
         .map((el) => ({
           id: el.id,
-          label: elementReadableLabel(el),
+          label: elementLabels[el.id]!,
           type: el.type,
         })),
-    [snapshot.document.elements],
+    [snapshot.document.elements, elementLabels],
   )
 
   const attributionSummary = useMemo(
@@ -2415,8 +2407,9 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-export-repro',
-        label: '导出故障复现快照包 (.repro.json)',
-        hint: '回归诊断',
+        label: '导出故障复现包 (.repro.json)',
+        // 故障复现包是给开发回归用的能力，在命令面板里以「开发者」标识与常规命令区分
+        hint: '开发者',
         run: handleExportRepro,
       },
       {
@@ -2442,7 +2435,7 @@ function WorkspaceShell({
       },
       ...THEME_PRESETS.map((preset) => ({
         id: `cmd-preset-${preset.id}`,
-        label: `切换主题：${preset.code} ${preset.name}`,
+        label: `切换主题：${preset.name}`,
         hint: preset.polarity === 'dark' ? '深色主题' : '浅色主题',
         run: () => onSelectPreset(preset.id),
       })),
@@ -2629,6 +2622,7 @@ function WorkspaceShell({
         open={commandOpen}
         onClose={() => setCommandOpen(false)}
         elements={elements}
+        elementLabels={elementLabels}
         commands={commandPaletteCommands}
         onFocusElement={(id) => {
           setView('canvas')
@@ -2838,6 +2832,8 @@ function WorkspaceShell({
                   setHealthOpen(false)
                   setThemePickerOpen(false)
                   setCanvasMoreOpen(false)
+                  // 每次打开导出菜单都回到默认视图：「开发者」分组保持收起
+                  setExportDeveloperOpen(false)
                   setExportMenuOpen((prev) => !prev)
                 }}
               >
@@ -2873,15 +2869,35 @@ function WorkspaceShell({
                     <strong>导出 JSON 数据</strong>
                     <span>完整 CanvasDocument 结构化文档快照</span>
                   </button>
-                  <button
-                    type="button"
-                    className="popover-action-item"
-                    data-testid="export-repro-btn"
-                    onClick={handleExportRepro}
-                  >
-                    <strong>导出故障复现包</strong>
-                    <span>含文档、归因事务与会话轨迹，可直接投入回归集</span>
-                  </button>
+                  {/* 「开发者」分组默认收起：故障复现包面向开发回归，不与常规导出项混排 */}
+                  <div className="export-developer-group" data-testid="export-developer-group">
+                    <button
+                      type="button"
+                      className="export-developer-toggle"
+                      data-testid="export-developer-toggle"
+                      aria-expanded={exportDeveloperOpen}
+                      aria-controls="export-developer-items"
+                      onClick={() => setExportDeveloperOpen((prev) => !prev)}
+                    >
+                      <span>开发者</span>
+                      <span className="export-developer-hint">
+                        {exportDeveloperOpen ? '收起' : '展开'}
+                      </span>
+                    </button>
+                    {exportDeveloperOpen && (
+                      <div className="export-developer-items" id="export-developer-items">
+                        <button
+                          type="button"
+                          className="popover-action-item"
+                          data-testid="export-repro-btn"
+                          onClick={handleExportRepro}
+                        >
+                          <strong>导出故障复现包</strong>
+                          <span>含文档、归因事务与会话轨迹，可直接投入回归集</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -2988,7 +3004,7 @@ function WorkspaceShell({
                 type="button"
                 className={`icon-btn${themePickerOpen ? ' active' : ''}`}
                 data-testid="theme-preset-btn"
-                title={`切换工作台主题 · 当前：${activePreset.code} ${activePreset.name}`}
+                title={`切换工作台主题 · 当前：${activePreset.name}`}
                 aria-label="切换主题预设"
                 aria-haspopup="dialog"
                 aria-expanded={themePickerOpen}
@@ -3663,6 +3679,7 @@ function WorkspaceShell({
                       <Inspector
                         modeLabel={runtimeLabel}
                         elements={elements}
+                        elementLabels={elementLabels}
                         highlightedIds={snapshot.highlightedIds}
                         selectedIds={snapshot.selectedIds}
                         attributions={

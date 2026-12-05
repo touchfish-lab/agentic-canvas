@@ -4331,6 +4331,61 @@ summary:focus-visible {
   font-size: 10px;
 }
 
+/* 导出菜单底部的「开发者」分组：默认收起，开发用入口不与常规导出项混排。
+   本组为新增界面，字号统一不小于 12px，配色取主题令牌。 */
+.export-developer-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ac-line, rgba(255, 255, 255, 0.08));
+}
+
+.export-developer-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ac-muted, #94a3b8);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease;
+}
+
+.export-developer-toggle:hover,
+.export-developer-toggle[aria-expanded='true'] {
+  background: var(--ac-accent-soft, rgba(255, 255, 255, 0.06));
+  border-color: var(--ac-line, rgba(255, 255, 255, 0.08));
+  color: var(--ac-text, #e2e8f0);
+}
+
+.export-developer-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ac-muted, #94a3b8);
+}
+
+.export-developer-items .popover-action-item strong,
+.export-developer-items .popover-action-item span {
+  font-size: 12px;
+}
+
+/* 说明文字改用主题次要文字色：常规项的 #7c8599 在浅色底下只有约 3.7:1，达不到正文 4.5:1 */
+.export-developer-items .popover-action-item span {
+  color: var(--ac-muted, #94a3b8);
+}
+
 /* 协同状态指示点与面板 */
 .collab-dot {
   width: 6px;

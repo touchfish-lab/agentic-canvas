@@ -1,9 +1,11 @@
 /**
  * 全局命令面板 (Ctrl/Cmd+K):模糊搜索画布元素与常用工作台动作。
+ * 元素条目只用用户可读名称（类型 + 名称）指代元素，不展示元素 ID。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasElement } from '../../shared/element'
+import { elementTitle, elementTypeName } from '../../canvas/elementDisplayName'
 import { SearchIcon } from './icons'
 
 export interface CommandItem {
@@ -18,23 +20,25 @@ export interface CommandPaletteProps {
   readonly open: boolean
   readonly onClose: () => void
   readonly elements: readonly CanvasElement[]
+  /** 元素的用户可读名称（元素 ID → 名称），由 describeElements 生成；缺省时条目只显示类型与名称 */
+  readonly elementLabels?: Readonly<Record<string, string>>
   readonly commands: readonly Omit<CommandItem, 'group'>[]
   readonly onFocusElement: (id: string) => void
 }
 
-function labelOf(element: CanvasElement): string {
-  if ('text' in element && typeof element.text === 'string' && element.text.trim() !== '') {
-    return element.text.trim()
-  }
-  if (element.type === 'image') return element.alt?.trim() || '图片元素'
-  if (element.type === 'scene') return element.title
-  return element.id
+/** 元素条目的名称：优先取传入的可读名称（同名 / 无名元素带方位与序号），否则取类型与名称 */
+function elementCommandLabel(
+  element: CanvasElement,
+  labels?: Readonly<Record<string, string>>,
+): string {
+  return labels?.[element.id] ?? (elementTitle(element) || elementTypeName(element))
 }
 
 export function CommandPalette({
   open,
   onClose,
   elements,
+  elementLabels,
   commands,
   onFocusElement,
 }: CommandPaletteProps) {
@@ -43,6 +47,7 @@ export function CommandPalette({
     <CommandPaletteDialog
       onClose={onClose}
       elements={elements}
+      elementLabels={elementLabels}
       commands={commands}
       onFocusElement={onFocusElement}
     />
@@ -52,6 +57,7 @@ export function CommandPalette({
 function CommandPaletteDialog({
   onClose,
   elements,
+  elementLabels,
   commands,
   onFocusElement,
 }: Omit<CommandPaletteProps, 'open'>) {
@@ -75,8 +81,10 @@ function CommandPaletteDialog({
         .map((el) => ({
           id: `el-${el.id}`,
           group: '元素' as const,
-          label: `定位：${labelOf(el)}`,
-          hint: el.type,
+          // 无标题元素不再退回元素 ID，而是「方位的类型」或带序号的可读名称
+          label: `定位：${elementCommandLabel(el, elementLabels)}`,
+          // 类型提示用中文名（矩形 / 文本 / 图片…），不露出内部类型标识
+          hint: elementTypeName(el),
           run: () => onFocusElement(el.id),
         })),
     ]
@@ -88,7 +96,7 @@ function CommandPaletteDialog({
           item.label.toLowerCase().includes(q) || (item.hint?.toLowerCase().includes(q) ?? false),
       )
       .slice(0, 16)
-  }, [commands, elements, onFocusElement, query])
+  }, [commands, elements, elementLabels, onFocusElement, query])
 
   return (
     <div

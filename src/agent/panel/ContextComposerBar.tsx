@@ -214,9 +214,9 @@ export function AddContextControl({
     ? canvasElements.filter((item) => {
         const q = effectiveQuery.trim().toLowerCase()
         if (q === '') return true
+        // 只按可读名称与类型筛选：元素 ID 不再展示，也不再作为筛选依据
         return (
           item.label.toLowerCase().includes(q) ||
-          item.id.toLowerCase().includes(q) ||
           (ELEMENT_TYPE_BADGE[item.type] ?? item.type).toLowerCase().includes(q)
         )
       })
@@ -447,7 +447,7 @@ export function AddContextControl({
                 type="text"
                 className="ctx-picker-search"
                 aria-label="筛选画布元素"
-                placeholder="搜索节点名称或 ID…"
+                placeholder="搜索画布元素名称…"
                 value={localSearch}
                 autoFocus
                 onChange={(event) => setLocalSearch(event.target.value)}
@@ -488,9 +488,9 @@ export function AddContextControl({
                       <span className="ctx-option-badge">
                         {ELEMENT_TYPE_BADGE[item.type] ?? item.type}
                       </span>
+                      {/* 选项只显示用户可读名称（类型 + 名称，同名 / 无名元素带方位与序号），不显示元素 ID */}
                       <span className="ctx-option-main">
                         <strong>{item.label}</strong>
-                        <span>{item.id}</span>
                       </span>
                       {selected && <span className="ctx-option-check">✓</span>}
                     </button>

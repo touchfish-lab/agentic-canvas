@@ -90,7 +90,9 @@ test.describe('F3 持久化恢复、损坏自愈、真机文件导出与多标�
     expect(Object.keys(parsedDoc.elements)).toHaveLength(6)
 
     // 4. 导出故障复现包 (.repro.json) 并通过解析器结构校验
+    //    （入口收在导出菜单底部默认收起的「开发者」分组里，需先展开）
     await page.getByTestId('export-menu-btn').click()
+    await page.getByTestId('export-developer-toggle').click()
     const [reproDownload] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('export-repro-btn').click(),

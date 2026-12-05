@@ -1,5 +1,7 @@
 /**
  * 右侧画布检查器:双向可编辑属性面板、多选批量排布、图层搜索与归因标记。
+ * 图层列表与场景行只展示用户可读名称（类型 + 名称），不展示元素 ID；
+ * 同名或无标题的元素由 describeElements 用画布方位与序号区分。
  */
 
 import { useState } from 'react'
@@ -8,6 +10,7 @@ import {
   type ElementAttribution,
   formatAttributionBadge,
 } from '../../canvas/attribution'
+import { elementTitle, elementTypeName } from '../../canvas/elementDisplayName'
 import { CANVAS_COLOR_PRESETS } from '../../canvas/renderer/theme'
 import type { AnchorPosition, CanvasElement, ShapeKind } from '../../shared/element'
 import {
@@ -44,6 +47,11 @@ export interface InspectorProps {
   readonly onViewElementAudit?: (id: string) => void
   readonly canvasWidth?: number
   readonly canvasHeight?: number
+  /**
+   * 元素的用户可读名称（元素 ID → 名称），由 describeElements 生成：
+   * 「类型 + 名称」，同名或无标题时带方位与序号。缺省时图层副标题只显示类型名。
+   */
+  readonly elementLabels?: Readonly<Record<string, string>>
 }
 
 const SHAPE_OPTIONS: readonly { readonly kind: ShapeKind; readonly label: string }[] = [
@@ -73,15 +81,9 @@ const MULTI_ALIGN_BUTTONS: readonly { readonly mode: MultiAlignMode; readonly la
   { mode: 'bottom', label: '底边缘' },
 ]
 
-function elementLabel(element: CanvasElement): string {
-  if (element.type === 'connector') {
-    const label = element.text?.trim() ?? ''
-    return label ? `连线 · ${label}` : '连线'
-  }
-  if (element.type === 'image') return element.alt?.trim() || '图片'
-  if (element.type === 'scene') return element.title
-  const text = element.text.trim()
-  return text === '' ? (element.type === 'text' ? '文本' : '图形') : text
+/** 图层行的主标题：元素自带的名称，没有名称时退回类型名（矩形 / 文本 / 图片…） */
+function elementDisplayName(element: CanvasElement): string {
+  return elementTitle(element) || elementTypeName(element)
 }
 
 function elementIcon(element: CanvasElement) {
@@ -104,14 +106,6 @@ function elementIcon(element: CanvasElement) {
   }
 }
 
-function elementKindLabel(element: CanvasElement): string {
-  if (element.type === 'text') return '文本'
-  if (element.type === 'image') return '图片'
-  if (element.type === 'scene') return element.title
-  if (element.type === 'connector') return '连线'
-  return SHAPE_OPTIONS.find((item) => item.kind === element.shapeKind)?.label ?? element.shapeKind
-}
-
 export function Inspector({
   elements,
   highlightedIds,
@@ -127,6 +121,7 @@ export function Inspector({
   onViewElementAudit,
   canvasWidth = 1200,
   canvasHeight = 800,
+  elementLabels,
 }: InspectorProps) {
   const [layerQuery, setLayerQuery] = useState('')
   const scenes = elements.filter((element) => element.type === 'scene')
@@ -138,13 +133,16 @@ export function Inspector({
   const singleSelected = selectedElements.length === 1 ? selectedElements[0] : undefined
   const selectedNodes = selectedElements.filter((el) => el.type !== 'connector')
 
+  /** 图层副标题：用户可读名称（带方位或序号区分同名 / 无标题元素），没有名称表时退回类型名 */
+  const layerSubtitle = (element: CanvasElement): string =>
+    elementLabels?.[element.id] ?? elementTypeName(element)
+
   const filteredLayers = visibleElements.filter((element) => {
     const query = layerQuery.trim().toLowerCase()
     if (query === '') return true
     return (
-      elementLabel(element).toLowerCase().includes(query) ||
-      elementKindLabel(element).toLowerCase().includes(query) ||
-      element.id.toLowerCase().includes(query)
+      elementDisplayName(element).toLowerCase().includes(query) ||
+      layerSubtitle(element).toLowerCase().includes(query)
     )
   })
 
@@ -607,38 +605,40 @@ export function Inspector({
           <section className="inspector-section">
             <div className="inspector-label">场景</div>
             <div className="inspector-scenes">
-              {scenes.map((scene) => (
-                <div key={scene.id} className="inspector-scene">
-                  <div className="inspector-scene-main" title={scene.id}>
-                    <strong>{scene.type === 'scene' ? scene.title : scene.id}</strong>
-                    <span>
-                      {scene.type === 'scene' ? scene.template : 'scene'} · {scene.id.slice(0, 6)}
-                    </span>
+              {scenes.map((scene) => {
+                // 场景副标题同样只用可读名称，不再拼接模板代号与元素 ID
+                const sceneLabel = layerSubtitle(scene)
+                return (
+                  <div key={scene.id} className="inspector-scene">
+                    <div className="inspector-scene-main" title={sceneLabel}>
+                      <strong>{scene.title}</strong>
+                      <span>{sceneLabel}</span>
+                    </div>
+                    <div className="inspector-scene-actions">
+                      {onEditScene !== undefined && (
+                        <button
+                          type="button"
+                          className="inspector-scene-reflow"
+                          onClick={() => onEditScene(scene.id)}
+                          title="编辑场景内容"
+                        >
+                          编辑
+                        </button>
+                      )}
+                      {onReflowScene !== undefined && (
+                        <button
+                          type="button"
+                          className="inspector-scene-reflow"
+                          onClick={() => onReflowScene(scene.id)}
+                          title="按结构化场景内容重新布局"
+                        >
+                          重排
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="inspector-scene-actions">
-                    {onEditScene !== undefined && (
-                      <button
-                        type="button"
-                        className="inspector-scene-reflow"
-                        onClick={() => onEditScene(scene.id)}
-                        title="编辑场景内容"
-                      >
-                        编辑
-                      </button>
-                    )}
-                    {onReflowScene !== undefined && (
-                      <button
-                        type="button"
-                        className="inspector-scene-reflow"
-                        onClick={() => onReflowScene(scene.id)}
-                        title="按持久化 SceneSpec 重新布局"
-                      >
-                        重排
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </section>
         )}
@@ -672,22 +672,23 @@ export function Inspector({
                 const ElementIcon = elementIcon(element)
                 const attr = attributions?.[element.id]
                 const palette = attr !== undefined ? ATTRIBUTION_PALETTE[attr.kind] : undefined
+                // 主标题为类型 + 名称，副标题为可区分的用户可读名称；悬停提示同文，不再露出元素 ID
+                const subtitle = layerSubtitle(element)
                 return (
                   <button
                     key={element.id}
                     type="button"
                     className={`inspector-element${activeSet.has(element.id) ? ' active' : ''}`}
+                    data-testid={`inspector-layer-${element.id}`}
                     onClick={() => onSelect(element.id)}
-                    title={element.id}
+                    title={subtitle}
                   >
                     <span className={`inspector-element-icon type-${element.type}`}>
                       <ElementIcon size={13} />
                     </span>
                     <span className="inspector-element-text">
-                      <strong>{elementLabel(element)}</strong>
-                      <span>
-                        {elementKindLabel(element)} · {element.id.slice(0, 6)}
-                      </span>
+                      <strong>{elementDisplayName(element)}</strong>
+                      <span>{subtitle}</span>
                     </span>
                     {attr !== undefined && palette !== undefined && (
                       <span
