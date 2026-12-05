@@ -202,4 +202,10 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title:
       '模式名统一全角括号「Mock（离线演示）」，就地编辑框底色与文字色跟随画布主题并保持可读对比度',
   },
+  {
+    id: 'F9.10',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '新建画布确认弹窗如实说明当前画布会保留，关闭画布的说明与实际去向一致（有其它画布时点名将切到的画布，最后一张才返回首页）',
+  },
 ] as const
