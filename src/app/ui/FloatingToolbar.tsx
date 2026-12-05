@@ -15,6 +15,8 @@ import {
   TriangleIcon,
 } from './icons'
 
+import { formatShortcut, withShortcutHint } from '../shortcutLabel'
+
 export type CanvasToolMode = 'select' | 'pan' | 'text' | ShapeKind
 
 export interface FloatingToolbarProps {
@@ -50,7 +52,7 @@ export function FloatingToolbar({
       <button
         type="button"
         className={`ftool-btn${activeTool === 'select' ? ' active' : ''}`}
-        title="选择模式 (V)"
+        title={withShortcutHint('选择模式', ['v'])}
         aria-label="选择模式"
         aria-pressed={activeTool === 'select'}
         onClick={() => onToolChange('select')}
@@ -60,7 +62,7 @@ export function FloatingToolbar({
       <button
         type="button"
         className={`ftool-btn${activeTool === 'pan' ? ' active' : ''}`}
-        title="抓手平移视口 (H / 按住 Space 拖拽)"
+        title={`抓手平移视口 (${formatShortcut(['h'])} / 按住 ${formatShortcut(['space'])} 拖拽)`}
         aria-label="平移模式"
         aria-pressed={activeTool === 'pan'}
         onClick={() => onToolChange(activeTool === 'pan' ? 'select' : 'pan')}

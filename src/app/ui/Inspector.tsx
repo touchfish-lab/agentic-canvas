@@ -26,6 +26,8 @@ import {
   TrashIcon,
   TriangleIcon,
 } from './icons'
+
+import { withShortcutHint } from '../shortcutLabel'
 import {
   computeMultiAlignUpdates,
   type ElementPatchUpdate,
@@ -216,7 +218,7 @@ export function Inspector({
                   <button
                     type="button"
                     className="inspector-mini-btn"
-                    title="克隆元素 (Ctrl/Cmd+D)"
+                    title={withShortcutHint('克隆元素', ['mod', 'd'])}
                     onClick={() => onDuplicateElements([singleSelected.id])}
                   >
                     <CopyIcon size={12} />

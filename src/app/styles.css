@@ -2987,6 +2987,59 @@ summary:focus-visible {
   }
 }
 
+/*
+ * 首次进入工作台的一次性快捷键提示(issue #157):沿用轻提示的外观,放在画布舞台左下角、
+ * 悬浮工具岛上方的空区。容器本身不拦截鼠标,只有两个按钮可点,提示的文字区域不会挡住画布操作。
+ */
+.shortcuts-hint-toast {
+  position: absolute;
+  left: 16px;
+  bottom: 104px;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--ac-line-strong, var(--line));
+  border-radius: 10px;
+  background: var(--ac-elevated, var(--surface));
+  color: var(--ac-text, var(--text));
+  font-size: 14px;
+  box-shadow: var(--ac-shadow, 0 12px 28px rgba(15, 23, 42, 0.28));
+  pointer-events: none;
+}
+
+.shortcuts-hint-open,
+.shortcuts-hint-close {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.shortcuts-hint-open {
+  padding: 4px 10px;
+  border: 1px solid var(--ac-accent, #2563eb);
+  border-radius: 7px;
+  background: var(--ac-accent, #2563eb);
+  color: var(--ac-accent-text, #fff);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.shortcuts-hint-open:focus-visible {
+  outline: 2px solid var(--ac-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.shortcuts-hint-close {
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ac-muted, var(--muted));
+  font-size: 15px;
+  line-height: 1;
+}
+
 /* M2: Agent 停止/重试 */
 .stop-btn {
   background: #1d232b;

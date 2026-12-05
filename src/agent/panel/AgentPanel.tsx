@@ -23,6 +23,8 @@ import {
   type ComposerPopupMode,
 } from './ContextComposerBar'
 import { detectInlineTrigger, inlineTriggerKey, stripInlineTrigger } from './contextTrigger'
+// 快捷键文案按平台格式化(issue #157):该模块是无依赖的纯函数,不把 src/app 的其它内容带进本层
+import { formatShortcut } from '../../app/shortcutLabel'
 import {
   composePromptWithContext,
   type CanvasSkill,
@@ -1308,7 +1310,9 @@ function AgentPanelView({
           {locked ? (
             <span className="composer-notice">另一个标签页正在使用当前画布，当前页为只读</span>
           ) : notice === null ? (
-            <span>Enter 发送 · Shift + Enter 换行</span>
+            <span>
+              {formatShortcut(['enter'])} 发送 · {formatShortcut(['shift', 'enter'])} 换行
+            </span>
           ) : (
             <span className="composer-notice" role="status">
               {notice}

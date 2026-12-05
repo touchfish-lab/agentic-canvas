@@ -22,13 +22,13 @@
 
 ## 4. 工作台接入
 
-- [ ] 4.1 `App.tsx`：顶栏「?」入口、命令面板「查看快捷键」、按键 `?` 打开帮助面板
-- [ ] 4.2 `App.tsx`：拦截 `Ctrl/Cmd+S` 并显示「画布已自动保存」轻提示，文案集中在便于 #159 改写的位置
-- [ ] 4.3 `App.tsx`：首次进入工作台的一次性帮助提示（可关闭、可直达帮助面板、记忆在本地偏好）
-- [ ] 4.4 替换 `Sidebar.tsx`、`App.tsx`、`SelectionToolbar.tsx`、`Inspector.tsx`、`FloatingToolbar.tsx`、`AgentPanel.tsx` 中写死的快捷键文案
+- [x] 4.1 `App.tsx`：顶栏「?」入口、命令面板「查看快捷键」、按键 `?` 打开帮助面板
+- [x] 4.2 `App.tsx`：拦截 `Ctrl/Cmd+S` 并显示「画布已自动保存」轻提示，文案集中在便于 #159 改写的位置
+- [x] 4.3 `App.tsx`：首次进入工作台的一次性帮助提示（可关闭、可直达帮助面板、记忆在本地偏好）
+- [x] 4.4 替换 `Sidebar.tsx`、`App.tsx`、`SelectionToolbar.tsx`、`Inspector.tsx`、`FloatingToolbar.tsx`、`CommandPalette.tsx`、`AgentPanel.tsx` 中写死的快捷键文案
 
 ## 5. 测试与全量校验
 
-- [ ] 5.1 单测（App 级）：固定 Windows / macOS 平台信号后断言界面不出现 / 出现 ⌘、四处写法一致、三个入口可用、`Ctrl+S` 被 `preventDefault` 并出现提示、首次提示的出现与不再出现
+- [x] 5.1 单测（App 级）：固定 Windows / macOS 平台信号后断言界面不出现 / 出现 ⌘、四处写法一致、三个入口可用、`Ctrl+S` 被 `preventDefault` 并出现提示、首次提示的出现与不再出现
 - [ ] 5.2 真机 E2E：新增 `e2e/specs/f9-ux-audit/issue-157-shortcuts-help-platform-labels.spec.ts`（标签 `@F9.15`），并在 `e2e/helpers/feature-matrix.ts` 的 F9 区块登记 `F9.15`
 - [ ] 5.3 通过统一门禁（`lint`、`format:check`、`typecheck`、`test`、`build`、`build:server`、`eval:mock`、`test:matrix`、`openspec validate --all --strict`、全量 E2E），确认 `src/shared/` 零改动并提交

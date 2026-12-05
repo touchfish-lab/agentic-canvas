@@ -116,6 +116,8 @@ import type { MentionedElementRef } from '../agent/skills/catalog'
 import { Sidebar } from './ui/Sidebar'
 import { AI_COLLAB_LABEL, type NavSurface, type RightTab } from './ui/navSemantics'
 import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
+import { formatShortcut, withShortcutHint } from './shortcutLabel'
+import { loadShortcutsHintSeen, saveShortcutsHintSeen } from './shortcutsHintPreference'
 import {
   readSystemPrefersDark,
   resolveEffectiveTheme,
@@ -161,6 +163,7 @@ import { SelectionToolbar } from './ui/SelectionToolbar'
 import { Minimap } from './ui/Minimap'
 import { CommandPalette } from './ui/CommandPalette'
 import { ConfirmDialog } from './ui/ConfirmDialog'
+import { ShortcutsHelp } from './ui/ShortcutsHelp'
 import {
   loadWorkbenchPreferences,
   saveWorkbenchPreferences,
@@ -174,6 +177,7 @@ import {
   CloseIcon,
   DownloadIcon,
   GridIcon,
+  HelpIcon,
   MaximizeIcon,
   MinimizeIcon,
   MoonIcon,
@@ -194,6 +198,13 @@ const CANVAS_HEIGHT = 800
 const CANVAS_SIZE: Size = { width: CANVAS_WIDTH, height: CANVAS_HEIGHT }
 const DOCK_SPACE = 150
 const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
+/**
+ * Ctrl/Cmd+S 的轻提示文案(issue #157):画布每次改动后都已自动保存。
+ * 保存失败时的真实状态由 #159 接管,届时只需改这里的文案。
+ */
+const AUTOSAVE_TOAST_TEXT = '画布已自动保存'
+/** 首次进入工作台的快捷键提示自动消失的时长(毫秒) */
+const SHORTCUTS_HINT_DURATION_MS = 10_000
 const MIN_VIEWPORT_SCALE = 0.25
 const MAX_VIEWPORT_SCALE = 2.5
 const MIN_RIGHT_WIDTH = 300
@@ -1548,6 +1559,9 @@ function WorkspaceShell({
   const [exportIncludeBadge, setExportIncludeBadge] = useState(loadExportIncludeBadge)
   const [collabMenuOpen, setCollabMenuOpen] = useState(false)
   const [copiedShareLink, setCopiedShareLink] = useState(false)
+  const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false)
+  // 指向帮助入口的一次性提示:本地偏好里没有「已看过」记录时才出现(issue #157)
+  const [shortcutsHintVisible, setShortcutsHintVisible] = useState(() => !loadShortcutsHintSeen())
 
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
   const [editorTargetId, setEditorTargetId] = useState<string | null>(null)
@@ -1561,6 +1575,8 @@ function WorkspaceShell({
   // 确认弹窗关闭后的焦点归还目标:菜单项随菜单卸载,焦点回到菜单入口而非已消失的菜单项
   const canvasMoreBtnRef = useRef<HTMLButtonElement>(null)
   const commandPaletteBtnRef = useRef<HTMLButtonElement>(null)
+  // 快捷键帮助面板关闭后的焦点归还目标:经命令面板或按 `?` 打开时,原焦点元素已不在文档中
+  const shortcutsHelpBtnRef = useRef<HTMLButtonElement>(null)
   const canvasSvgRef = useRef<SVGSVGElement | null>(null)
   const panStartRef = useRef<{ clientX: number; clientY: number; origin: Point } | null>(null)
   const clipboardRef = useRef<{
@@ -1735,6 +1751,30 @@ function WorkspaceShell({
     }
   }, [exportMenuOpen, collabMenuOpen, healthOpen, canvasMoreOpen, themePickerOpen])
 
+  /** 收起首次提示并记入本地偏好:之后不再出现 */
+  const dismissShortcutsHint = useCallback(() => {
+    setShortcutsHintVisible(false)
+    saveShortcutsHintSeen()
+  }, [])
+
+  /** 打开快捷键帮助面板:先收起顶栏浮层;用户已经找到帮助入口,首次提示随之收起 */
+  const openShortcutsHelp = useCallback(() => {
+    setExportMenuOpen(false)
+    setCollabMenuOpen(false)
+    setHealthOpen(false)
+    setThemePickerOpen(false)
+    setCanvasMoreOpen(false)
+    dismissShortcutsHint()
+    setShortcutsHelpOpen(true)
+  }, [dismissShortcutsHint])
+
+  // 首次提示只在画布视图里出现;出现后到时自动消失,并同样记为已看过
+  useEffect(() => {
+    if (!shortcutsHintVisible || view !== 'canvas') return
+    const timer = window.setTimeout(dismissShortcutsHint, SHORTCUTS_HINT_DURATION_MS)
+    return () => window.clearTimeout(timer)
+  }, [dismissShortcutsHint, shortcutsHintVisible, view])
+
   // Space 按住平移视口支持
   useEffect(() => {
     if (view !== 'canvas') return
@@ -1900,12 +1940,25 @@ function WorkspaceShell({
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey
       const key = event.key.toLowerCase()
+      // 保存(issue #157):画布每次改动后都已自动保存,这里只拦下浏览器默认的「保存网页」对话框并提示一句。
+      // 放在模态弹窗与输入焦点判定之前:无论焦点在哪、是否有弹窗打开,都不该弹出浏览器对话框。
+      if (mod && key === 's') {
+        event.preventDefault()
+        setWorkbenchToast(AUTOSAVE_TOAST_TEXT)
+        return
+      }
       // 页面存在打开的模态弹窗时不处理画布 / 全局快捷键(只看页面状态,不依赖焦点位置)。
       // 唯一例外:命令面板自身就是模态弹窗,再次按 Ctrl/Cmd+K 仍用于关闭它。
       if (hasOpenModal() && !(commandOpen && mod && key === 'k')) return
       if (mod && key === 'k') {
         event.preventDefault()
         setCommandOpen((prev) => !prev)
+        return
+      }
+      // 查看快捷键(issue #157):焦点在输入框内时不处理,此时输入 ? 是正常打字
+      if (event.key === '?' && !isEditable(event.target)) {
+        event.preventDefault()
+        openShortcutsHelp()
         return
       }
       if (view !== 'canvas' || isEditable(event.target)) return
@@ -1979,7 +2032,15 @@ function WorkspaceShell({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [cloneElementsBatch, commandOpen, commitDraftCreate, onToggleZenMode, store, view])
+  }, [
+    cloneElementsBatch,
+    commandOpen,
+    commitDraftCreate,
+    onToggleZenMode,
+    openShortcutsHelp,
+    store,
+    view,
+  ])
 
   /** 新建成功后置为选中态, 与在画布上点击选中元素的呈现一致(选中框 / 控制点 / 检查器立即出现) */
   const selectCreatedElement = (elementId: string) => {
@@ -2583,11 +2644,17 @@ function WorkspaceShell({
       {
         id: 'cmd-zen-mode',
         label: zenMode ? '退出专注无界模式' : '进入专注无界模式',
-        hint: 'Ctrl+Shift+F',
+        hint: formatShortcut(['mod', 'shift', 'f']),
         run: () => {
           setView('canvas')
           onToggleZenMode()
         },
+      },
+      {
+        id: 'cmd-shortcuts-help',
+        label: '查看快捷键',
+        hint: formatShortcut(['?']),
+        run: openShortcutsHelp,
       },
       {
         id: 'cmd-open-showcase',
@@ -2613,6 +2680,7 @@ function WorkspaceShell({
       onToggleZenMode,
       onOpenShowcase,
       onSelectPreset,
+      openShortcutsHelp,
     ],
   )
 
@@ -2736,6 +2804,15 @@ function WorkspaceShell({
             <p className="confirm-revert-note">{activePendingRevert.message}</p>
           )}
         </ConfirmDialog>
+      )}
+
+      {shortcutsHelpOpen && (
+        <ShortcutsHelp
+          titleId="shortcuts-help-title"
+          onClose={() => setShortcutsHelpOpen(false)}
+          // 经命令面板或按 ? 打开时原焦点元素已卸载:关闭后把焦点还给顶栏的帮助入口按钮
+          returnFocusTo={() => shortcutsHelpBtnRef.current}
+        />
       )}
 
       {workbenchToast !== null && (
@@ -2867,7 +2944,7 @@ function WorkspaceShell({
                 type="button"
                 className="icon-btn"
                 disabled={!canUndo}
-                title="撤销 (Ctrl/Cmd+Z)"
+                title={withShortcutHint('撤销', ['mod', 'z'])}
                 aria-label="撤销"
                 onClick={undo}
               >
@@ -2877,7 +2954,7 @@ function WorkspaceShell({
                 type="button"
                 className="icon-btn"
                 disabled={!canRedo}
-                title="重做 (Ctrl/Cmd+Shift+Z)"
+                title={withShortcutHint('重做', ['mod', 'shift', 'z'])}
                 aria-label="重做"
                 onClick={redo}
               >
@@ -3207,7 +3284,7 @@ function WorkspaceShell({
                 type="button"
                 className={`topbar-text-btn${zenMode ? ' active' : ''}`}
                 data-testid="zen-mode-toggle-btn"
-                title="专注无界模式 (Ctrl/Cmd+Shift+F)"
+                title={withShortcutHint('专注无界模式', ['mod', 'shift', 'f'])}
                 aria-label="切换专注无界模式"
                 aria-pressed={zenMode}
                 onClick={() => onToggleZenMode()}
@@ -3222,7 +3299,7 @@ function WorkspaceShell({
               type="button"
               className="icon-btn"
               data-testid="command-palette-btn"
-              title="全局命令面板 (Ctrl/Cmd+K)"
+              title={withShortcutHint('全局命令面板', ['mod', 'k'])}
               aria-label="全局命令面板"
               onClick={() => setCommandOpen(true)}
             >
@@ -3320,6 +3397,20 @@ function WorkspaceShell({
                 </div>
               )}
             </div>
+
+            {/* 快捷键帮助入口(issue #157) */}
+            <button
+              ref={shortcutsHelpBtnRef}
+              type="button"
+              className="icon-btn"
+              data-testid="shortcuts-help-btn"
+              title={withShortcutHint('查看键盘快捷键', ['?'])}
+              aria-label="查看键盘快捷键"
+              aria-haspopup="dialog"
+              onClick={openShortcutsHelp}
+            >
+              <HelpIcon size={16} />
+            </button>
 
             {collabStatus.mode === 'collab' && collabStatus.peers.length > 0 ? (
               <div
@@ -3636,7 +3727,7 @@ function WorkspaceShell({
                   className="viewport-btn"
                   data-testid="zoom-out-btn"
                   aria-label="缩小画布"
-                  title="缩小 (Ctrl/Cmd + 滚轮)"
+                  title={withShortcutHint('缩小', ['mod', 'wheel'])}
                   onClick={() => adjustZoom(-0.1)}
                 >
                   −
@@ -3656,7 +3747,7 @@ function WorkspaceShell({
                   className="viewport-btn"
                   data-testid="zoom-in-btn"
                   aria-label="放大画布"
-                  title="放大 (Ctrl/Cmd + 滚轮)"
+                  title={withShortcutHint('放大', ['mod', 'wheel'])}
                   onClick={() => adjustZoom(0.1)}
                 >
                   +
@@ -3785,6 +3876,38 @@ function WorkspaceShell({
                       </button>
                     )
                   })}
+                </div>
+              )}
+
+              {/* 首次进入工作台的一次性提示(issue #157):指向顶栏「?」快捷键帮助入口 */}
+              {shortcutsHintVisible && view === 'canvas' && (
+                <div
+                  className="shortcuts-hint-toast"
+                  role="status"
+                  data-testid="shortcuts-hint-toast"
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
+                  <span>
+                    按 <kbd className="shortcut-key">{formatShortcut(['?'])}</kbd>
+                    或点击右上角「?」查看全部快捷键
+                  </span>
+                  <button
+                    type="button"
+                    className="shortcuts-hint-open"
+                    data-testid="shortcuts-hint-open"
+                    onClick={openShortcutsHelp}
+                  >
+                    查看快捷键
+                  </button>
+                  <button
+                    type="button"
+                    className="shortcuts-hint-close"
+                    aria-label="关闭快捷键提示"
+                    data-testid="shortcuts-hint-close"
+                    onClick={dismissShortcutsHint}
+                  >
+                    ×
+                  </button>
                 </div>
               )}
 

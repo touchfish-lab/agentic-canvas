@@ -6,6 +6,8 @@ import { useState, type FormEvent } from 'react'
 import { CANVAS_COLOR_PRESETS } from '../../canvas/renderer/theme'
 import type { CanvasElement } from '../../shared/element'
 import { CopyIcon, HistoryIcon, SparklesIcon, TrashIcon } from './icons'
+
+import { withShortcutHint } from '../shortcutLabel'
 import { computeMultiAlignUpdates, type ElementPatchUpdate } from './layoutHelpers'
 
 export interface SelectionToolbarProps {
@@ -133,7 +135,7 @@ function SelectionToolbarContent({
           <button
             type="button"
             className="selbar-icon-btn"
-            title="复制选中元素 (Ctrl/Cmd+D)"
+            title={withShortcutHint('复制选中元素', ['mod', 'd'])}
             aria-label="复制选中元素"
             onClick={onDuplicateSelected}
           >

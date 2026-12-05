@@ -23,6 +23,8 @@ import {
   type WorkbenchView,
 } from './navSemantics'
 
+import { formatShortcut, withShortcutHint } from '../shortcutLabel'
+
 export interface SidebarProps {
   /** 聚焦 Agent 输入框或打开右侧 AI 协作舱 */
   readonly onFocusAgent: () => void
@@ -131,11 +133,11 @@ export function Sidebar({
           type="button"
           className="sidebar-search-btn"
           onClick={onOpenCommandPalette}
-          title="全局命令与元素搜索 (Ctrl/Cmd+K)"
+          title={withShortcutHint('全局命令与元素搜索', ['mod', 'k'])}
         >
           <SearchIcon size={13} />
           <span>搜索元素或命令…</span>
-          <kbd>⌘K</kbd>
+          <kbd>{formatShortcut(['mod', 'k'])}</kbd>
         </button>
       )}
 
