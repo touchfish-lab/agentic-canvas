@@ -57,6 +57,7 @@ import {
   type ThinkingEffort,
 } from '../agent/runtime'
 import { analyzeCanvasHealth } from '../tools/insights/diagnostics'
+import { DraftElementLedger } from './draftElementLedger'
 import { describeMode, describeModeShort } from './modeLabel'
 import {
   clearCanvasPromptQueue,
@@ -1450,6 +1451,30 @@ function WorkspaceShell({
   const { undo, redo, canUndo, canRedo, previewEpisodeRevert, revertEpisode, revertedEpisodes } =
     useCanvasUndo(store, activeSession?.id, activeActorId)
 
+  // 尚未定稿的元素：用户刚手工新建、还没来得及输入文字，暂不参与体检判定（只存在于内存中）
+  const draftLedger = useMemo(() => new DraftElementLedger(), [])
+  const [draftElementIds, setDraftElementIds] = useState<readonly string[]>([])
+
+  // 事务应用后同步台账；切换或重置画布时清空，之后所有元素都按原规则判定
+  useEffect(() => {
+    let lastKey: string | null = null
+    return store.subscribe((snap, event) => {
+      if (event.type === 'reset') {
+        draftLedger.clear()
+      } else if (event.type === 'transaction_applied' && event.transaction !== undefined) {
+        draftLedger.applyTransaction(event.transaction, snap.document)
+      } else {
+        return
+      }
+      const nextIds = draftLedger.getDraftIds(snap.document)
+      const key = nextIds.join('\u0000')
+      if (key !== lastKey) {
+        lastKey = key
+        setDraftElementIds(nextIds)
+      }
+    })
+  }, [draftLedger, store])
+
   const [rightTab, setRightTab] = useState<RightTab>('agent')
   const [rightWidth, setRightWidth] = useState(356)
   const [canvasMoreOpen, setCanvasMoreOpen] = useState(false)
@@ -1561,7 +1586,11 @@ function WorkspaceShell({
     ],
   )
 
-  const healthReport = useMemo(() => analyzeCanvasHealth(snapshot.document), [snapshot.document])
+  // 体检只对「已成形」的内容下结论：尚未定稿的手工新建元素暂不参与判定
+  const healthReport = useMemo(
+    () => analyzeCanvasHealth(snapshot.document, { draftElementIds }),
+    [snapshot.document, draftElementIds],
+  )
 
   const centerViewportOnElements = useCallback(
     (ids: readonly string[]) => {
@@ -1679,6 +1708,26 @@ function WorkspaceShell({
     [activeActorId, store],
   )
 
+  /**
+   * 手工新建节点（工具条、画布落点、剪贴板粘贴与克隆）：先登记「尚未定稿」再提交创建事务，
+   * 让刚落笔的元素立即获得体检宽限；事务提交失败时撤销登记。
+   */
+  const commitDraftCreate = useCallback(
+    (items: readonly CanvasElement[]) => {
+      const draftIds = items
+        .filter((item) => item.type !== 'connector' && item.type !== 'scene')
+        .map((item) => item.id)
+      draftLedger.register(draftIds)
+      try {
+        commitCreate(items)
+      } catch (error) {
+        draftLedger.unregister(draftIds)
+        throw error
+      }
+    },
+    [commitCreate, draftLedger],
+  )
+
   const commitBatchUpdates = useCallback(
     (updates: readonly ElementPatchUpdate[]) => {
       if (updates.length === 0) return
@@ -1764,12 +1813,12 @@ function WorkspaceShell({
         }
       }
 
-      commitCreate(clones)
+      commitDraftCreate(clones)
       store.setSelection(newNodeIds)
       store.setHighlight(newNodeIds)
       store.setFocus(newNodeIds[0] ?? null)
     },
-    [commitCreate, store],
+    [commitDraftCreate, store],
   )
 
   // 全局快捷键: Cmd+K 命令面板 + Ctrl/Cmd+Shift+F 专注模式 + 复制/粘贴/克隆
@@ -1840,7 +1889,7 @@ function WorkspaceShell({
             })
           }
         }
-        commitCreate(created)
+        commitDraftCreate(created)
         store.setSelection(newIds)
         store.setHighlight(newIds)
         store.setFocus(newIds[0] ?? null)
@@ -1857,7 +1906,7 @@ function WorkspaceShell({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [cloneElementsBatch, commitCreate, onToggleZenMode, store, view])
+  }, [cloneElementsBatch, commitDraftCreate, onToggleZenMode, store, view])
 
   /** 新建成功后置为选中态, 与在画布上点击选中元素的呈现一致(选中框 / 控制点 / 检查器立即出现) */
   const selectCreatedElement = (elementId: string) => {
@@ -1881,7 +1930,7 @@ function WorkspaceShell({
       anchor: resolveSpawnAnchor(store.getSnapshot().selectedIds, docElements),
     })
     const element = build(spawn.position)
-    commitCreate([element])
+    commitDraftCreate([element])
     selectCreatedElement(element.id)
     if (spawn.panDelta.x !== 0 || spawn.panDelta.y !== 0) {
       setPanOffset((prev) => ({
@@ -1898,7 +1947,7 @@ function WorkspaceShell({
     point: Point,
   ) => {
     const element = build(clampSpawnOrigin(point, size, CANVAS_SIZE))
-    commitCreate([element])
+    commitDraftCreate([element])
     selectCreatedElement(element.id)
   }
 
@@ -2787,12 +2836,19 @@ function WorkspaceShell({
                   ) : (
                     <div className="health-issue-list">
                       {healthReport.issues.map((issue) => (
-                        <div key={issue.id} className={`health-issue-item sev-${issue.severity}`}>
+                        <div
+                          key={issue.id}
+                          className={`health-issue-item sev-${issue.severity}`}
+                          data-issue-kind={issue.kind}
+                        >
                           <strong>{issue.title}</strong>
                           <p>{issue.description}</p>
                           <div className="health-issue-actions">
                             <button
                               type="button"
+                              className="health-locate-btn"
+                              data-testid="health-issue-locate-btn"
+                              title="在画布上选中并高亮涉及的元素"
                               onClick={() => {
                                 setView('canvas')
                                 focusElements(issue.elementIds)
@@ -2803,6 +2859,7 @@ function WorkspaceShell({
                             <button
                               type="button"
                               className="primary"
+                              data-testid="health-issue-fix-btn"
                               onClick={() => {
                                 setHealthOpen(false)
                                 store.setSelection(issue.elementIds)

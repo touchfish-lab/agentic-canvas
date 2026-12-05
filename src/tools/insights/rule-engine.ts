@@ -1,12 +1,16 @@
 /**
  * 画布结构健康体检纯规则引擎（成员 C · 组 4 主动发现画布问题并提出建议）。
  *
- * 仅依赖 CanvasDocument 与 shared/geometry，单机离线运行：
+ * 仅依赖 CanvasDocument、shared/geometry 与 elementDisplayName 的纯函数，单机离线运行：
  * - isolated-node：自由图形节点未接入任何自由连线（隔离 scene 内部受控卡片）；
  * - duplicate-content：同类型自由可见节点存在完全一致的非空文本内容（隔离表格等模板单元格）；
  * - hierarchy-disorder：自由有向连线存在双向直接互连环路，或主轴流向明确的图谱出现逆向折返连线；
  * - overlapping-elements：自由可见节点包围盒交集面积超过较小节点面积 30%（隔离同一 scene 内部设计层叠）；
  * - unnamed-shape：未填写说明文案的空白自由图形节点。
+ *
+ * 建议文案里提到的元素一律用 elementDisplayName 的可定位名称指代（类型 + 名称，或方位 + 类型），
+ * 不出现元素 ID；调用方可通过 InspectCanvasOptions.draftElementIds 声明「尚未定稿」的元素
+ * （用户刚手工新建、还没来得及输入文字），这些元素暂不参与任何规则，避免刚落笔就被判定有问题。
  */
 
 import type { CanvasDocument, CanvasElement, ConnectorElement } from '../../shared/element'
@@ -16,6 +20,7 @@ import {
   boundingBoxesOverlap,
   computeBoundingBox,
 } from '../../shared/geometry'
+import { describeElements, formatElementNameList } from '../../canvas/elementDisplayName'
 
 export type CanvasRuleCategory =
   | 'isolated-node'
@@ -64,15 +69,30 @@ export interface CanvasInspectionReport {
 export interface InspectCanvasOptions {
   readonly categories?: readonly CanvasRuleCategory[]
   readonly overlapRatioThreshold?: number
+  /**
+   * 尚未定稿的元素 ID：用户刚手工新建、还没来得及输入文字的元素。
+   * 这些元素视同尚未参与构图，不参与任何规则的检出，也不计入评分扣分。
+   */
+  readonly draftElementIds?: readonly string[]
 }
 
 const DEFAULT_OVERLAP_RATIO_THRESHOLD = 0.3
 
-function elementLabel(element: CanvasElement): string {
-  if ('text' in element && typeof element.text === 'string' && element.text.trim() !== '') {
-    return `「${element.text.trim().slice(0, 18)}」`
-  }
-  return element.id.slice(0, 10)
+/** 建议文案里最多点名的元素个数，超出部分折叠为「等 N 个元素」 */
+const NAMED_ELEMENT_LIMIT = 3
+
+/**
+ * 用可定位的名称指代一批元素（有名称用「类型「名称」」，无名称用「方位的类型」）。
+ * 无名元素的方位要对照整张画布才能算出，这里只给前 limit 个取名以控制大开销，
+ * 其余元素折叠为「等 N 个元素」。
+ */
+function nameElements(
+  document: CanvasDocument,
+  ids: readonly string[],
+  limit: number = NAMED_ELEMENT_LIMIT,
+): string {
+  const shown = formatElementNameList(describeElements(document, ids.slice(0, limit)), limit)
+  return ids.length > limit ? `${shown} 等 ${ids.length} 个元素` : shown
 }
 
 function intersectionArea(left: BoundingBox, right: BoundingBox): number {
@@ -89,6 +109,7 @@ function intersectionArea(left: BoundingBox, right: BoundingBox): number {
 }
 
 function detectIsolatedNodes(
+  document: CanvasDocument,
   freeNodes: readonly CanvasElement[],
   connectors: readonly ConnectorElement[],
 ): CanvasRuleFinding | undefined {
@@ -104,20 +125,24 @@ function detectIsolatedNodes(
   // 若整个画布尚未创建任何连线，至少存在 3 个自由图形节点再提示缺少关联
   if (connectors.length === 0 && freeShapes.length < 3) return undefined
 
-  const labels = isolated.slice(0, 3).map(elementLabel).join('、')
+  const names = nameElements(
+    document,
+    isolated.map((item) => item.id),
+  )
   return {
     id: 'rule-isolated-node',
     kind: 'isolated-node',
     severity: 'warning',
     title: `发现 ${isolated.length} 个孤立图形节点`,
-    detail: `节点 ${labels} 尚未与其余节点建立连线，流程结构可能存在断点。`,
+    detail: `${names} 尚未与其余节点建立连线，流程结构可能存在断点。`,
     elementIds: isolated.map((item) => item.id),
     recommendedTool: 'connect_elements',
-    suggestion: `请结合业务前后关系调用 connect_elements 为 ${labels} 补充连线，或确认是否需清理冗余节点。`,
+    suggestion: `请结合业务前后关系调用 connect_elements 为 ${names} 补充连线，或确认是否需清理冗余节点。`,
   }
 }
 
 function detectDuplicateContent(
+  document: CanvasDocument,
   freeNodes: readonly CanvasElement[],
 ): CanvasRuleFinding | undefined {
   const buckets = new Map<string, CanvasElement[]>()
@@ -133,27 +158,28 @@ function detectDuplicateContent(
   const duplicates = [...buckets.values()].filter((group) => group.length >= 2)
   if (duplicates.length === 0) return undefined
 
-  const labels = duplicates
-    .slice(0, 2)
-    .map((group) => elementLabel(group[0]!))
-    .join('、')
+  const names = nameElements(
+    document,
+    duplicates.slice(0, 2).map((group) => group[0]!.id),
+  )
   return {
     id: 'rule-duplicate-content',
     kind: 'duplicate-content',
     severity: 'info',
     title: `发现 ${duplicates.length} 组重复文案节点`,
-    detail: `相同类型的自由节点包含重复文本 ${labels}，可能造成读者语义混淆或存在误建副本。`,
+    detail: `相同类型的自由节点包含重复文本 ${names}，可能造成读者语义混淆或存在误建副本。`,
     elementIds: duplicates.flat().map((item) => item.id),
     recommendedTool: 'update_elements',
-    suggestion: `请调用 update_elements 为重复节点 ${labels} 补充具体区分名称，或用 delete_elements 清理重复副本。`,
+    suggestion: `请调用 update_elements 为重复节点 ${names} 补充具体区分名称，或用 delete_elements 清理重复副本。`,
   }
 }
 
 function detectHierarchyDisorder(
-  elements: Readonly<Record<string, CanvasElement>>,
+  document: CanvasDocument,
   freeConnectors: readonly ConnectorElement[],
 ): CanvasRuleFinding | undefined {
   if (freeConnectors.length < 2) return undefined
+  const elements = document.elements
 
   const directedPairs = new Map<string, ConnectorElement>()
   const disorderedConnectorIds = new Set<string>()
@@ -176,7 +202,8 @@ function detectHierarchyDisorder(
       disorderedConnectorIds.add(connector.id)
       disorderedConnectorIds.add(reverse.id)
       if (reasons.length < 2) {
-        reasons.push(`${elementLabel(fromEl)} 与 ${elementLabel(toEl)} 存在双向互连环路`)
+        const [fromName, toName] = describeElements(document, [fromEl.id, toEl.id])
+        reasons.push(`${fromName} 与 ${toName} 存在双向互连环路`)
       }
     } else {
       directedPairs.set(`${connector.fromId}=>${connector.toId}`, connector)
@@ -224,7 +251,8 @@ function detectHierarchyDisorder(
         if (vector.dx * majoritySign < -24) {
           disorderedConnectorIds.add(vector.connector.id)
           if (reasons.length < 2) {
-            reasons.push(`${elementLabel(vector.from)} → ${elementLabel(vector.to)} 流向与主轴相反`)
+            const [fromName, toName] = describeElements(document, [vector.from.id, vector.to.id])
+            reasons.push(`${fromName} → ${toName} 流向与主轴相反`)
           }
         }
       }
@@ -238,7 +266,8 @@ function detectHierarchyDisorder(
         if (vector.dy * majoritySign < -24) {
           disorderedConnectorIds.add(vector.connector.id)
           if (reasons.length < 2) {
-            reasons.push(`${elementLabel(vector.from)} → ${elementLabel(vector.to)} 纵向层级逆序`)
+            const [fromName, toName] = describeElements(document, [vector.from.id, vector.to.id])
+            reasons.push(`${fromName} → ${toName} 纵向层级逆序`)
           }
         }
       }
@@ -268,11 +297,12 @@ function detectHierarchyDisorder(
 }
 
 function detectOverlappingElements(
+  document: CanvasDocument,
   freeNodes: readonly CanvasElement[],
   ratioThreshold: number,
 ): CanvasRuleFinding | undefined {
   const overlapIds = new Set<string>()
-  const pairs: string[] = []
+  const reportedPairs: Array<readonly [string, string]> = []
   for (let i = 0; i < freeNodes.length; i += 1) {
     for (let j = i + 1; j < freeNodes.length; j += 1) {
       const left = freeNodes[i]!
@@ -285,13 +315,20 @@ function detectOverlappingElements(
       if (inter / minArea > ratioThreshold) {
         overlapIds.add(left.id)
         overlapIds.add(right.id)
-        if (pairs.length < 2) {
-          pairs.push(`${elementLabel(left)} 与 ${elementLabel(right)}`)
-        }
+        if (reportedPairs.length < 2) reportedPairs.push([left.id, right.id])
       }
     }
   }
   if (overlapIds.size === 0) return undefined
+
+  // 点名的几组重叠元素放在一起取名：同方位的无名元素按序号区分，组与组之间不会重名
+  const namedIds = [...new Set(reportedPairs.flat())]
+  const nameById = new Map(
+    describeElements(document, namedIds).map((name, index) => [namedIds[index]!, name]),
+  )
+  const pairs = reportedPairs.map(
+    ([leftId, rightId]) => `${nameById.get(leftId)} 与 ${nameById.get(rightId)}`,
+  )
 
   return {
     id: 'rule-overlapping-elements',
@@ -305,19 +342,26 @@ function detectOverlappingElements(
   }
 }
 
-function detectUnnamedShapes(freeNodes: readonly CanvasElement[]): CanvasRuleFinding | undefined {
+function detectUnnamedShapes(
+  document: CanvasDocument,
+  freeNodes: readonly CanvasElement[],
+): CanvasRuleFinding | undefined {
   const emptyShapes = freeNodes.filter((node) => node.type === 'shape' && node.text.trim() === '')
   if (emptyShapes.length === 0) return undefined
 
+  const names = nameElements(
+    document,
+    emptyShapes.map((item) => item.id),
+  )
   return {
     id: 'rule-unnamed-shape',
     kind: 'unnamed-shape',
     severity: 'info',
     title: `${emptyShapes.length} 个图形尚未填写标题说明`,
-    detail: '空白图形节点缺少文字标签，对话上下文与语义检索均无法识别其含义。',
+    detail: `${names} 为空白图形，尚未填写文字，对话上下文与语义检索均无法识别其含义。`,
     elementIds: emptyShapes.map((item) => item.id),
     recommendedTool: 'update_elements',
-    suggestion: '建议调用 update_elements 为空白图形补充明确的业务说明文本。',
+    suggestion: `建议调用 update_elements 为 ${names} 补充明确的业务说明文本。`,
   }
 }
 
@@ -330,6 +374,7 @@ export function inspectCanvasDocument(
     options.categories ?? ALL_CANVAS_RULE_CATEGORIES,
   )
   const overlapThreshold = options.overlapRatioThreshold ?? DEFAULT_OVERLAP_RATIO_THRESHOLD
+  const draftIds = options.draftElementIds ?? []
 
   const allElements = Object.values(document.elements)
   const visibleNodes = allElements.filter(
@@ -343,25 +388,36 @@ export function inspectCanvasDocument(
   const freeConnectors = connectors.filter((connector) => connector.sceneId === undefined)
   const scenes = allElements.filter((element) => element.type === 'scene')
 
+  // 尚未定稿的元素视同尚未参与构图：自身与两端连着它的连线都不参与规则检出
+  let settledNodes = freeNodes
+  let settledConnectors = freeConnectors
+  if (draftIds.length > 0) {
+    const draftSet = new Set(draftIds)
+    settledNodes = freeNodes.filter((node) => !draftSet.has(node.id))
+    settledConnectors = freeConnectors.filter(
+      (connector) => !draftSet.has(connector.fromId) && !draftSet.has(connector.toId),
+    )
+  }
+
   const findings: CanvasRuleFinding[] = []
   if (activeCategories.has('isolated-node')) {
-    const finding = detectIsolatedNodes(freeNodes, freeConnectors)
+    const finding = detectIsolatedNodes(document, settledNodes, settledConnectors)
     if (finding !== undefined) findings.push(finding)
   }
   if (activeCategories.has('overlapping-elements')) {
-    const finding = detectOverlappingElements(freeNodes, overlapThreshold)
+    const finding = detectOverlappingElements(document, settledNodes, overlapThreshold)
     if (finding !== undefined) findings.push(finding)
   }
   if (activeCategories.has('hierarchy-disorder')) {
-    const finding = detectHierarchyDisorder(document.elements, freeConnectors)
+    const finding = detectHierarchyDisorder(document, settledConnectors)
     if (finding !== undefined) findings.push(finding)
   }
   if (activeCategories.has('duplicate-content')) {
-    const finding = detectDuplicateContent(freeNodes)
+    const finding = detectDuplicateContent(document, settledNodes)
     if (finding !== undefined) findings.push(finding)
   }
   if (activeCategories.has('unnamed-shape')) {
-    const finding = detectUnnamedShapes(freeNodes)
+    const finding = detectUnnamedShapes(document, settledNodes)
     if (finding !== undefined) findings.push(finding)
   }
 

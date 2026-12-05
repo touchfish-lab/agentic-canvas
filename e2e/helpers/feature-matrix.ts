@@ -190,6 +190,11 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
       'AI 输入区的应用方式开关高亮当前生效模式（自动应用 / 改动前先预览），悬停提示说明点击后的结果，8 套主题预设下均可区分',
   },
   {
+    id: 'F9.18',
+    domain: 'F9 体验巡查修复回归',
+    title: '体检对刚新建的空白图形不扣分，定稿后按原规则判定，建议以可定位名称指代问题元素',
+  },
+  {
     id: 'F9.22',
     domain: 'F9 体验巡查修复回归',
     title:
