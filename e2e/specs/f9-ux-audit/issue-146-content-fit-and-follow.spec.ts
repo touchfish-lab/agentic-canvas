@@ -5,6 +5,7 @@
  * - 点击「适应」后全部元素（含位于画板范围之外的）完整进入视野；画布为空或元素都在画板内时行为不变
  * - 用户手动新建、拖动元素时不触发视图跳变
  * - Agent 生成过程中正在输入 / 拖拽时，视图跟随延迟到操作结束
+ * - 画板范围之外的元素可双击就地编辑；点击执行记录里的元素引用能把它定位到可视区域中央（不再受固定平移夹取限制）
  */
 
 import { expect, test, type Page } from '@playwright/test'
@@ -309,7 +310,8 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
   test('@F9.4 点击「适应」后全部元素（含画板范围之外的）完整进入视野', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
     await waitForCanvasSettled(page)
-    for (let round = 1; round <= 4; round += 1) await generateOnce(page, round * 6)
+    let newest: string[] = []
+    for (let round = 1; round <= 4; round += 1) newest = await generateOnce(page, round * 6)
     const before = await readViewport(page)
 
     // 先把视图放大移开，确认「适应」确实把内容找回来
@@ -332,6 +334,26 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
       (await readBox(page, '.canvas-frame'))!,
       (await readBox(page, '.canvas-stage'))!,
     )
+
+    // 画板外的节点不只是看得见: 双击能就地进入编辑, 编辑框出现在该节点上(画板之外)
+    const outsideNode = page.locator(`${NODE_GROUPS}[data-element-id="${newest[1]}"]`)
+    const nodeBox = await outsideNode.boundingBox()
+    const frameBox = await readBox(page, '.canvas-frame')
+    expect(nodeBox).not.toBeNull()
+    expect(nodeBox!.y).toBeGreaterThanOrEqual(frameBox!.y + frameBox!.height)
+    await outsideNode.dblclick()
+    const editor = page.getByTestId('inline-text-editor')
+    await expect(editor).toBeVisible()
+    const editorBox = await editor.boundingBox()
+    expect(editorBox).not.toBeNull()
+    expect(
+      Math.abs(editorBox!.x + editorBox!.width / 2 - (nodeBox!.x + nodeBox!.width / 2)),
+    ).toBeLessThanOrEqual(3)
+    expect(
+      Math.abs(editorBox!.y + editorBox!.height / 2 - (nodeBox!.y + nodeBox!.height / 2)),
+    ).toBeLessThanOrEqual(3)
+    await editor.press('Escape')
+    await expect(editor).toHaveCount(0)
   })
 
   test('@F9.4 画布为空或元素都在画板内时，「适应」的行为与原先一致', async ({ page }) => {
@@ -479,5 +501,44 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     expect(landed).not.toBeNull()
     expect(Math.abs(landed!.x - (during!.x + viewport.panX))).toBeLessThanOrEqual(1.5)
     expect(Math.abs(landed!.y - (during!.y + viewport.panY))).toBeLessThanOrEqual(1.5)
+  })
+
+  test('@F9.4 点击执行记录里的元素引用，能定位到画板范围之外的元素', async ({ page }) => {
+    await openBlankCanvasWorkspace(page)
+    await waitForCanvasSettled(page)
+    let newest: string[] = []
+    // 第 3 组起每组顺延 310：第 6 组的步骤框在画板之下约 y 1956..2040
+    for (let round = 1; round <= 6; round += 1) newest = await generateOnce(page, round * 6)
+    const targetId = newest[newest.length - 1]!
+    const scaleBefore = (await readViewport(page)).scale
+
+    await rightWorkbench(page).locator(`button.exec-ref[title="${targetId}"]`).click()
+    await expect(page.locator(`${NODE_GROUPS}[data-element-id="${targetId}"]`)).toHaveAttribute(
+      'data-highlighted',
+      'true',
+    )
+    await waitForCanvasSettled(page)
+
+    // 把它居中需要的纵向平移超过了原先写死的 ±500 夹取
+    const viewport = await readViewport(page)
+    expect(Math.abs(viewport.panY)).toBeGreaterThan(500)
+    expect(viewport.scale).toBeCloseTo(scaleBefore, 5)
+
+    // 节点中心落在安全区（可视区域再扣除小地图占位）的中央
+    const [nodeBox, visibleArea, minimap] = await Promise.all([
+      page.locator(`${NODE_GROUPS}[data-element-id="${targetId}"]`).boundingBox(),
+      readVisibleArea(page),
+      readBox(page, '.canvas-minimap'),
+    ])
+    expect(nodeBox).not.toBeNull()
+    const safeCenter = {
+      x: visibleArea.x + visibleArea.width / 2,
+      y:
+        (visibleArea.y + (minimap === null ? visibleArea.y + visibleArea.height : minimap.y - 8)) /
+        2,
+    }
+    expect(Math.abs(nodeBox!.x + nodeBox!.width / 2 - safeCenter.x)).toBeLessThanOrEqual(2)
+    expect(Math.abs(nodeBox!.y + nodeBox!.height / 2 - safeCenter.y)).toBeLessThanOrEqual(2)
+    expectFullyInside(nodeBox!, visibleArea)
   })
 })

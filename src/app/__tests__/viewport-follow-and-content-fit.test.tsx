@@ -15,7 +15,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
-import { fitViewportToContent, type StageLayout } from '../viewportFit'
+import {
+  centerViewportOnBox,
+  fitViewportToContent,
+  type StageLayout,
+  type ViewportCenterRequest,
+} from '../viewportFit'
+
+type StageBox = NonNullable<ViewportCenterRequest['target']>
 
 const STAGE = { x: 248, y: 64, width: 836, height: 836 }
 
@@ -352,5 +359,69 @@ describe('「适应」按内容缩放(#146)', () => {
     )
     expect(screen.getByTestId('zoom-fit-btn').className).not.toContain('active')
     expect(readView().y).toBe(resized.pan.y)
+  })
+})
+
+describe('画板外的内容可达(#146)', () => {
+  /** 左上角 y 等于指定画板坐标的最靠左的节点: 返回它的元素 ID 与画板坐标下的包围盒(SVG 属性即画板坐标) */
+  function nodeAtCanvasY(y: number): { id: string; box: StageBox } {
+    const bodies = elementGroups()
+      .map((group) => ({ group, body: group.querySelector('rect, foreignObject') }))
+      .filter(
+        (item): item is { group: Element; body: Element } =>
+          item.body !== null && Number(item.body.getAttribute('y')) === y,
+      )
+      .sort(
+        (left, right) => Number(left.body.getAttribute('x')) - Number(right.body.getAttribute('x')),
+      )
+    expect(bodies.length, `应当存在 y=${y} 的节点`).toBeGreaterThan(0)
+    const { group, body } = bodies[0]!
+    return {
+      id: group.getAttribute('data-element-id')!,
+      box: {
+        x: Number(body.getAttribute('x')),
+        y,
+        width: Number(body.getAttribute('width')),
+        height: Number(body.getAttribute('height')),
+      },
+    }
+  }
+
+  it('滚轮平移范围随内容放大: 能滚到画板下方很远的元素, 到头时内容不会整块移丢', async () => {
+    await openWorkspace()
+    // 第 3 组起每组顺延 310: 第 6 组的步骤框在 y 1956..2040
+    for (let round = 1; round <= 6; round += 1) await generateOnce(round * 6)
+    const followed = readView()
+
+    fireEvent.wheel(document.querySelector('.canvas-stage')!, { deltaY: 1600 })
+    // 原先写死的下限是 -600; 现在可以继续向下滚到内容底部附近
+    await waitFor(() => expect(readView().y).toBeLessThan(-1200))
+    const scrolled = readView()
+    expect(scrolled.x).toBe(followed.x)
+    expect(scrolled.scale).toBeCloseTo(ARTBOARD_SCALE, 10)
+    // 到头时内容底部仍留在安全区顶边之下至少 80px
+    const contentBottomOnPage = 130.64 + 2040 * ARTBOARD_SCALE
+    expect(contentBottomOnPage + scrolled.y).toBeGreaterThanOrEqual(126 + 80 - 0.5)
+  })
+
+  it('点击执行记录里的元素引用: 画板外的元素被定位到可视区域中央并高亮', async () => {
+    await openWorkspace()
+    for (let round = 1; round <= 6; round += 1) await generateOnce(round * 6)
+
+    // 第 6 组的第一个步骤框远在画板之下
+    const target = nodeAtCanvasY(1956)
+    const before = readView()
+    const expected = centerViewportOnBox({
+      source: { ...LAYOUT, pan: { x: before.x, y: before.y }, scale: before.scale },
+      target: target.box,
+    })!
+    // 把它居中需要的纵向平移超过了原先 ±500 的夹取
+    expect(Math.abs(expected.y)).toBeGreaterThan(500)
+
+    fireEvent.click(within(rightWorkbench()).getByTitle(target.id))
+    await expectView({ x: expected.x, y: expected.y, scale: before.scale })
+    expect(
+      document.querySelector(`g[data-element-id="${target.id}"]`)!.getAttribute('data-highlighted'),
+    ).toBe('true')
   })
 })
