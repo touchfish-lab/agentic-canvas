@@ -3827,12 +3827,15 @@ function WorkspaceShell({
             <div
               className={`canvas-stage${spacePressed || activeCreateTool === 'pan' ? ' is-pan-ready' : ''}${isPanning ? ' is-panning' : ''}`}
               ref={stageRef}
-              // 在画布舞台内(画布节点、行内编辑器、浮动工具条、小地图)按下指针或获得焦点 = 在画布上操作
-              onPointerDownCapture={() => markNavSurface('canvas')}
+              // 在画布舞台内(画布节点、行内编辑器、浮动工具条、小地图)按下指针或获得焦点 = 在画布上操作;
+              // 捕获阶段同时记录「按住指针」(Agent 生成期间的视图跟随延迟到松开)
               onFocusCapture={() => markNavSurface('canvas')}
               onWheel={handleStageWheel}
               onPointerDown={handleStagePointerDown}
-              onPointerDownCapture={() => markStagePointerActive(true)}
+              onPointerDownCapture={() => {
+                markNavSurface('canvas')
+                markStagePointerActive(true)
+              }}
               onPointerMove={handleStagePointerMove}
               onPointerUp={handleStagePointerUp}
               onPointerCancel={handleStagePointerUp}
