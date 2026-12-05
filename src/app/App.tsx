@@ -73,6 +73,8 @@ import {
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo, type EpisodeRevertPreview } from './useCanvasUndo'
 import {
+  DEFAULT_SHAPE_SIZE,
+  DEFAULT_TEXT_SIZE,
   LOCAL_USER_ACTOR_ID,
   buildConnectorElement,
   buildShapeElement,
@@ -81,6 +83,14 @@ import {
   buildUserDeleteTransaction,
   buildUserUpdateTransaction,
 } from '../canvas/interactions/userTransactions'
+import {
+  buildSpawnViewport,
+  clampSpawnOrigin,
+  collectSpawnObstacles,
+  resolveElementSpawn,
+  resolveSpawnAnchor,
+  type SpawnViewport,
+} from './elementSpawn'
 import { computeConnectorPathPoints } from '../shared/geometry'
 import { createId } from '../shared/id'
 import { LocalStorageNamespaceAdapter } from '../shared/persistence'
@@ -92,6 +102,7 @@ import {
   type ConnectorElement,
   type Point,
   type ShapeKind,
+  type Size,
 } from '../shared/element'
 import type { AttributedTransaction } from '../shared/transaction'
 import type { AgentImage } from '../shared/agent-runtime'
@@ -166,6 +177,7 @@ import {
 
 const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
+const CANVAS_SIZE: Size = { width: CANVAS_WIDTH, height: CANVAS_HEIGHT }
 const DOCK_SPACE = 150
 const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
 const MIN_VIEWPORT_SCALE = 0.25
@@ -403,6 +415,84 @@ function useCanvasScale(
   }, [stageRef, width, height, enabled])
 
   return scale
+}
+
+/** 自下而上累加 offsetLeft / offsetTop, 得到元素相对祖先的未变换布局位置; 链路不通时返回 null */
+function layoutOffsetWithin(element: HTMLElement, ancestor: HTMLElement): Point | null {
+  let x = 0
+  let y = 0
+  let node: HTMLElement | null = element
+  while (node !== null && node !== ancestor) {
+    x += node.offsetLeft
+    y += node.offsetTop
+    node = node.offsetParent instanceof HTMLElement ? node.offsetParent : null
+  }
+  return node === ancestor ? { x, y } : null
+}
+
+/**
+ * 解析计算样式里的 transform-origin(兼容 px 与百分比写法), 换算为相对画板 (0,0) 的偏移。
+ * 画板外框有边框, 百分比基准取外框尺寸, 再扣掉边框得到画板坐标系下的原点。
+ */
+function resolveCanvasTransformOrigin(frame: HTMLElement, canvasInset: Point): Point | null {
+  const [xToken, yToken] = window.getComputedStyle(frame).transformOrigin.split(/\s+/)
+  if (xToken === undefined || yToken === undefined) return null
+  const resolveAxis = (token: string, basis: number): number | null => {
+    const value = Number.parseFloat(token)
+    if (!Number.isFinite(value)) return null
+    return token.endsWith('%') ? (value / 100) * basis : value
+  }
+  const x = resolveAxis(xToken, frame.offsetWidth)
+  const y = resolveAxis(yToken, frame.offsetHeight)
+  if (x === null || y === null) return null
+  return { x: x - canvasInset.x, y: y - canvasInset.y }
+}
+
+/**
+ * 读取舞台与画板的实时布局, 构造工具条新建取点所需的视口投影; 无布局(或尚未挂载)时返回 null。
+ *
+ * 画板的平移缩放带过渡动画, 这里刻意不读画板的实时变换矩形, 而是取未变换的布局位置
+ * (offsetLeft / offsetTop 不受 transform 影响)再代入当前 panOffset / 缩放,
+ * 这样动画进行期间点击工具条, 落点也按动画结束后的视图计算。
+ */
+function measureSpawnViewport(
+  stage: HTMLElement | null,
+  pan: Point,
+  scale: number,
+): SpawnViewport | null {
+  if (stage === null) return null
+  const frame = stage.querySelector<HTMLElement>('.canvas-frame')
+  if (frame === null) return null
+  const stageRect = stage.getBoundingClientRect()
+  if (stageRect.width <= 0 || stageRect.height <= 0) return null
+  const layout = layoutOffsetWithin(frame, stage)
+  if (layout === null) return null
+
+  const stageStyle = window.getComputedStyle(stage)
+  const canvasInset = { x: frame.clientLeft, y: frame.clientTop }
+  const transformOrigin = resolveCanvasTransformOrigin(frame, canvasInset) ?? {
+    // 样式里画板以顶部中点为变换原点; 读不到计算样式时按同一规则兜底
+    x: CANVAS_WIDTH / 2,
+    y: 0,
+  }
+  return buildSpawnViewport({
+    stageRect: {
+      x: stageRect.left,
+      y: stageRect.top,
+      width: stageRect.width,
+      height: stageRect.height,
+    },
+    // 舞台上下内边距即顶部视口工具条与底部工具岛预留的占位, 新元素不落入其中
+    paddingTop: Number.parseFloat(stageStyle.paddingTop),
+    paddingBottom: Number.parseFloat(stageStyle.paddingBottom),
+    canvasOrigin: {
+      x: stageRect.left + stage.clientLeft + layout.x + canvasInset.x,
+      y: stageRect.top + stage.clientTop + layout.y + canvasInset.y,
+    },
+    transformOrigin,
+    pan,
+    scale,
+  })
 }
 
 function elementReadableLabel(element: CanvasElement): string {
@@ -1625,7 +1715,12 @@ function WorkspaceShell({
   const handleDeleteSelected = useCallback(
     (ids: readonly string[]) => {
       if (ids.length === 0) return
-      store.applyTransaction(buildUserDeleteTransaction(ids, undefined, activeActorId))
+      // 新建后立即撤销再按 Delete 时, 选中项可能已不在画板上: 只删除仍存在的元素, 并清掉失效选中
+      const docElements = store.getDocument().elements
+      const liveIds = ids.filter((id) => docElements[id] !== undefined)
+      if (liveIds.length > 0) {
+        store.applyTransaction(buildUserDeleteTransaction(liveIds, undefined, activeActorId))
+      }
       store.setSelection([])
       store.clearTransientStates()
     },
@@ -1772,29 +1867,73 @@ function WorkspaceShell({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [cloneElementsBatch, commitCreate, onToggleZenMode, store, view])
 
-  const nextToolbarPoint = (): Point => {
-    const step = (elementCount % 6) * 48
-    return { x: 80 + step, y: 80 + step }
+  /** 新建成功后置为选中态, 与在画布上点击选中元素的呈现一致(选中框 / 控制点 / 检查器立即出现) */
+  const selectCreatedElement = (elementId: string) => {
+    store.setSelection([elementId])
+    store.setHighlight([elementId])
+    store.setFocus(elementId)
+  }
+
+  /**
+   * 工具条新建: 以视口可视区域中心为基准取点(有选中元素时贴其下方或右侧),
+   * 与既有元素级联错开并夹取在画板内; 新元素因此不在视野内时平移视图使其居中可见。
+   */
+  const spawnElementFromViewport = (build: (position: Point) => CanvasElement, size: Size) => {
+    setView('canvas')
+    const docElements = Object.values(store.getDocument().elements)
+    const spawn = resolveElementSpawn({
+      viewport: measureSpawnViewport(stageRef.current, panOffset, effectiveScale),
+      canvasSize: CANVAS_SIZE,
+      size,
+      obstacles: collectSpawnObstacles(docElements),
+      anchor: resolveSpawnAnchor(store.getSnapshot().selectedIds, docElements),
+    })
+    const element = build(spawn.position)
+    commitCreate([element])
+    selectCreatedElement(element.id)
+    if (spawn.panDelta.x !== 0 || spawn.panDelta.y !== 0) {
+      setPanOffset((prev) => ({
+        x: Math.round(prev.x + spawn.panDelta.x),
+        y: Math.round(prev.y + spawn.panDelta.y),
+      }))
+    }
+  }
+
+  /** 点击 / 双击处创建: 落点夹取在画板内, 不移动视图(点击处天然在视野内) */
+  const spawnElementAtPoint = (
+    build: (position: Point) => CanvasElement,
+    size: Size,
+    point: Point,
+  ) => {
+    const element = build(clampSpawnOrigin(point, size, CANVAS_SIZE))
+    commitCreate([element])
+    selectCreatedElement(element.id)
   }
 
   const handleCreateText = () => {
-    setView('canvas')
-    commitCreate([buildTextElement(nextToolbarPoint(), '文本')])
+    spawnElementFromViewport((position) => buildTextElement(position, '文本'), DEFAULT_TEXT_SIZE)
     setActiveCreateTool('select')
   }
 
   const handleCreateShape = (kind: ShapeKind) => {
-    setView('canvas')
-    commitCreate([buildShapeElement(nextToolbarPoint(), kind)])
+    spawnElementFromViewport((position) => buildShapeElement(position, kind), DEFAULT_SHAPE_SIZE)
     setActiveCreateTool('select')
   }
 
   const handleCreateAtPoint = (point: Point) => {
     if (activeCreateTool === 'text') {
-      commitCreate([buildTextElement(point, '文本')])
+      spawnElementAtPoint(
+        (position) => buildTextElement(position, '文本'),
+        DEFAULT_TEXT_SIZE,
+        point,
+      )
       setActiveCreateTool('select')
     } else if (activeCreateTool !== 'select' && activeCreateTool !== 'pan') {
-      commitCreate([buildShapeElement(point, activeCreateTool)])
+      spawnElementAtPoint(
+        (position) => buildShapeElement(position, activeCreateTool),
+        DEFAULT_SHAPE_SIZE,
+        point,
+      )
       setActiveCreateTool('select')
     }
   }
@@ -1822,7 +1961,7 @@ function WorkspaceShell({
       return
     }
     if (point) {
-      commitCreate([buildTextElement(point, text)])
+      spawnElementAtPoint((position) => buildTextElement(position, text), DEFAULT_TEXT_SIZE, point)
     }
   }
 
@@ -3147,7 +3286,8 @@ function WorkspaceShell({
                       setEditorAlign('left')
                       setEditorFontSize(14)
                       setEditorAllowEmpty(false)
-                      setEditorPoint(point)
+                      // 贴近画板边缘时夹取到画板内, 行内编辑器与最终文本框位置一致
+                      setEditorPoint(clampSpawnOrigin(point, DEFAULT_TEXT_SIZE, CANVAS_SIZE))
                     }}
                     onSelectionChange={(ids) => {
                       store.setSelection(ids)

@@ -177,4 +177,9 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   },
 
   // F9 · 2026-12 产品体验巡查修复回归（issue #143 ~ #165，每个修复点绑定一条真机用例）
+  {
+    id: 'F9.3',
+    domain: 'F9 体验巡查修复回归',
+    title: '视图任意平移缩放后工具条新建元素落在可视区域中心，连续新建不重叠，选中元素旁就近落位',
+  },
 ] as const
