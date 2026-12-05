@@ -1,0 +1,403 @@
+/**
+ * 选中工具条（issue #147）组件级测试：宽度不足时按优先级收纳，而不是压缩文字。
+ * jsdom 没有布局，这里用「舞台可用宽度 + 各子项宽度表」模拟工具条的 clientWidth / scrollWidth
+ * （宽度取自 1440×900 下工具条未被压缩时的真机实测值）。
+ * 1) 空间充足：全部内联，不出现「更多」；
+ * 2) 先收色板：色板进入「更多」，其余动作仍在工具条，弹层里可换色；
+ * 3) 再收次级动作：排布 / 复制 / 操作日志进入「更多」且仍可点到；
+ * 4) 最窄时「就地微调」也进入「更多」，气泡照常可用；
+ * 5) 已到最高等级仍放不下：停在最高等级，不再变化；
+ * 6) 舞台变宽后恢复内联并收起「更多」，变窄时继续收纳；
+ * 7) Esc 只收起弹层且不冒泡、焦点回到入口；方向键在弹层内移动焦点；点击外部收起。
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { CanvasElement } from '../../../shared/element'
+import { SelectionToolbar, type SelectionToolbarProps } from '../SelectionToolbar'
+import { MAX_SELECTION_COLLAPSE_LEVEL, measureToolbarOverflowPx } from '../selectionToolbarLayout'
+
+/** 各子项的模拟宽度（px） */
+const ITEM_WIDTH: Record<string, number> = {
+  'selbar-count': 41,
+  'selbar-divider': 1,
+  'selbar-swatches': 116,
+  'selbar-btn': 60,
+  'selbar-icon-btn': 28,
+  'selbar-inline-btn': 64,
+  'selbar-ai-btn': 101,
+}
+const GAP = 6
+const PADDING_AND_BORDER = 20
+
+/** 舞台留给工具条的可用宽度；每个用例按需设置 */
+let availableWidth = 1000
+let resizeCallback: (() => void) | null = null
+
+function itemWidth(className: string): number {
+  const key = className.split(/\s+/).find((name) => name in ITEM_WIDTH)
+  return key === undefined ? 0 : ITEM_WIDTH[key]!
+}
+
+/** 按当前 DOM 里的子项累加出工具条的自然宽度 */
+function naturalWidthOf(toolbar: Element): number {
+  const children = Array.from(toolbar.children)
+  const sum = children.reduce((acc, child) => acc + itemWidth(child.className), 0)
+  return sum + GAP * Math.max(children.length - 1, 0) + PADDING_AND_BORDER
+}
+
+function isToolbar(element: Element): boolean {
+  return element.getAttribute('data-testid') === 'selection-toolbar'
+}
+
+function stubToolbarMetrics() {
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+    return isToolbar(this) ? Math.min(availableWidth, naturalWidthOf(this)) : 0
+  })
+  vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+    if (!isToolbar(this)) return 0
+    return Math.max(Math.min(availableWidth, naturalWidthOf(this)), naturalWidthOf(this))
+  })
+}
+
+class MockResizeObserver {
+  readonly observe = vi.fn()
+  readonly disconnect = vi.fn()
+  readonly unobserve = vi.fn()
+
+  constructor(callback: ResizeObserverCallback) {
+    resizeCallback = () => callback([], this as unknown as ResizeObserver)
+    observers.push(this)
+  }
+}
+
+/** 已创建的 ResizeObserver 实例，用于断言监听目标 */
+const observers: MockResizeObserver[] = []
+
+function makeShape(id: string, x: number): CanvasElement {
+  return {
+    id,
+    type: 'shape',
+    shapeKind: 'rectangle',
+    position: { x, y: 120 },
+    size: { width: 180, height: 64 },
+    text: id,
+    style: { fill: '#ffffff', stroke: '#111111', color: '#111111' },
+  }
+}
+
+const shapeA = makeShape('shape-a', 140)
+const shapeB = makeShape('shape-b', 520)
+
+function makeProps(overrides: Partial<SelectionToolbarProps> = {}): SelectionToolbarProps {
+  return {
+    selectedElements: [shapeA],
+    onUpdateElements: vi.fn(),
+    onDuplicateSelected: vi.fn(),
+    onDeleteSelected: vi.fn(),
+    onViewHistory: vi.fn(),
+    onAskAi: vi.fn(),
+    ...overrides,
+  }
+}
+
+/** 把工具条放进一个充当画布舞台的容器里渲染 */
+function renderToolbar(props: SelectionToolbarProps = makeProps()) {
+  const rendered = render(
+    <div data-testid="stage">
+      <SelectionToolbar {...props} />
+    </div>,
+  )
+  return { ...rendered, stage: rendered.getByTestId('stage') }
+}
+
+function toolbarElement(): HTMLElement {
+  return screen.getByTestId('selection-toolbar')
+}
+
+function collapseLevel(): string {
+  return toolbarElement().getAttribute('data-collapse-level') ?? ''
+}
+
+function fireResize() {
+  expect(resizeCallback).not.toBeNull()
+  act(() => resizeCallback!())
+}
+
+beforeEach(() => {
+  availableWidth = 1000
+  resizeCallback = null
+  observers.length = 0
+  stubToolbarMetrics()
+  vi.stubGlobal('ResizeObserver', MockResizeObserver)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('measureToolbarOverflowPx', () => {
+  it('溢出量取 scrollWidth 与 clientWidth 之差', () => {
+    renderToolbar()
+    const toolbar = toolbarElement()
+    Object.defineProperty(toolbar, 'scrollWidth', { value: 505, configurable: true })
+    Object.defineProperty(toolbar, 'clientWidth', { value: 483, configurable: true })
+    expect(measureToolbarOverflowPx(toolbar)).toBe(22)
+    Object.defineProperty(toolbar, 'scrollWidth', { value: 420, configurable: true })
+    expect(measureToolbarOverflowPx(toolbar)).toBeLessThanOrEqual(0)
+  })
+})
+
+describe('SelectionToolbar 宽度不足时按优先级收纳', () => {
+  it('空间充足：全部动作内联，不出现「更多」', () => {
+    availableWidth = 812
+    renderToolbar()
+    const toolbar = toolbarElement()
+
+    expect(collapseLevel()).toBe('0')
+    expect(within(toolbar).getByTestId('selection-inline-ai-toggle')).toBeInTheDocument()
+    expect(within(toolbar).getByTestId('selection-ask-ai')).toBeInTheDocument()
+    expect(toolbar.querySelectorAll('.selbar-swatch')).toHaveLength(6)
+    expect(within(toolbar).getByRole('button', { name: '复制选中元素' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '查看元素操作日志' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '删除选中元素' })).toBeInTheDocument()
+    expect(screen.queryByTestId('selection-more-toggle')).toBeNull()
+    expect(screen.queryByTestId('selection-more-popover')).toBeNull()
+  })
+
+  it('先收色板：色板进入「更多」，排布 / 复制 / 操作日志 / 就地微调仍内联且可换色', () => {
+    // 1024 宽 + 右侧面板展开时的舞台可用宽度：放得下 388px，放不下 483px
+    availableWidth = 426
+    const props = makeProps()
+    renderToolbar(props)
+    const toolbar = toolbarElement()
+
+    expect(collapseLevel()).toBe('1')
+    expect(toolbar.querySelectorAll('.selbar-swatches, .selbar-swatch')).toHaveLength(0)
+    expect(toolbar.querySelector('.selbar-count')?.textContent).toBe('已选 1')
+    expect(within(toolbar).getByRole('button', { name: '复制选中元素' })).toBeInTheDocument()
+    expect(within(toolbar).getByTestId('selection-inline-ai-toggle')).toBeInTheDocument()
+    expect(within(toolbar).getByTestId('selection-ask-ai')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('selection-more-toggle'))
+    const popover = screen.getByTestId('selection-more-popover')
+    expect(popover.querySelectorAll('[role="menuitem"]')).toHaveLength(6)
+    expect(within(popover).getByTestId('selection-more-item-color-ocean')).toHaveTextContent(
+      '填充 海洋蓝',
+    )
+
+    fireEvent.click(within(popover).getByTestId('selection-more-item-color-ocean'))
+    expect(props.onUpdateElements).toHaveBeenCalledTimes(1)
+    expect(props.onUpdateElements).toHaveBeenCalledWith([
+      {
+        elementId: 'shape-a',
+        patch: { style: { fill: '#eef6ff', stroke: '#7fb0e3', color: '#1e3a5f' } },
+      },
+    ])
+    // 点完动作后弹层收起，焦点回到「更多」入口
+    expect(screen.queryByTestId('selection-more-popover')).toBeNull()
+    expect(screen.getByTestId('selection-more-toggle')).toHaveFocus()
+  })
+
+  it('再收次级动作：排布 / 复制 / 操作日志进入「更多」，计数 / 删除 / 就地微调 / 交由 AI 优化仍内联', () => {
+    // 800 宽 + 右侧面板展开：放得下 320px
+    availableWidth = 350
+    const props = makeProps({ selectedElements: [shapeA, shapeB] })
+    renderToolbar(props)
+    const toolbar = toolbarElement()
+
+    expect(collapseLevel()).toBe('2')
+    expect(toolbar.querySelector('.selbar-count')?.textContent).toBe('已选 2')
+    expect(within(toolbar).queryByRole('button', { name: '水平居中排布' })).toBeNull()
+    expect(within(toolbar).queryByRole('button', { name: '复制选中元素' })).toBeNull()
+    expect(within(toolbar).queryByRole('button', { name: '查看元素操作日志' })).toBeNull()
+    expect(within(toolbar).getByRole('button', { name: '删除选中元素' })).toBeInTheDocument()
+    expect(within(toolbar).getByTestId('selection-inline-ai-toggle')).toBeInTheDocument()
+    expect(within(toolbar).getByTestId('selection-ask-ai')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('selection-more-toggle'))
+    const popover = screen.getByTestId('selection-more-popover')
+    expect(
+      Array.from(popover.querySelectorAll('[role="menuitem"]')).map((item) =>
+        item.getAttribute('data-testid'),
+      ),
+    ).toEqual([
+      'selection-more-item-color-ocean',
+      'selection-more-item-color-teal',
+      'selection-more-item-color-emerald',
+      'selection-more-item-color-amber',
+      'selection-more-item-color-rose',
+      'selection-more-item-color-violet',
+      'selection-more-item-align-center-x',
+      'selection-more-item-align-center-y',
+      'selection-more-item-duplicate',
+      'selection-more-item-history',
+    ])
+
+    // 收纳后的动作仍能点到：复制、排布、操作日志各自触发原回调
+    fireEvent.click(within(popover).getByTestId('selection-more-item-duplicate'))
+    expect(props.onDuplicateSelected).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('selection-more-popover')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('selection-more-toggle'))
+    fireEvent.click(
+      within(screen.getByTestId('selection-more-popover')).getByTestId(
+        'selection-more-item-align-center-x',
+      ),
+    )
+    expect(props.onUpdateElements).toHaveBeenCalledTimes(1)
+    const updates = vi.mocked(props.onUpdateElements).mock.calls[0]![0]
+    expect(updates.map((update) => update.elementId).sort()).toEqual(['shape-a', 'shape-b'])
+
+    fireEvent.click(screen.getByTestId('selection-more-toggle'))
+    fireEvent.click(
+      within(screen.getByTestId('selection-more-popover')).getByTestId(
+        'selection-more-item-history',
+      ),
+    )
+    expect(props.onViewHistory).toHaveBeenCalledWith('shape-a')
+  })
+
+  it('最窄时「就地微调」也进入「更多」：沿用原 testid，气泡照常可提交', () => {
+    // 700 宽 + 右侧面板展开：放得下 243px
+    availableWidth = 256
+    const props = makeProps({ onInlineAskAi: vi.fn() })
+    renderToolbar(props)
+    const toolbar = toolbarElement()
+
+    expect(collapseLevel()).toBe('3')
+    expect(within(toolbar).queryByTestId('selection-inline-ai-toggle')).toBeNull()
+    expect(within(toolbar).queryByRole('button', { name: '复制选中元素' })).toBeNull()
+    expect(within(toolbar).getByTestId('selection-ask-ai')).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '删除选中元素' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('selection-more-toggle'))
+    const popover = screen.getByTestId('selection-more-popover')
+    const inlineToggle = within(popover).getByTestId('selection-inline-ai-toggle')
+    expect(inlineToggle).toHaveTextContent('就地微调')
+    expect(popover.querySelectorAll('[role="menuitem"]')).toHaveLength(9)
+
+    fireEvent.click(inlineToggle)
+    expect(screen.queryByTestId('selection-more-popover')).toBeNull()
+    const panel = screen.getByTestId('selection-inline-ai-panel')
+    fireEvent.change(within(panel).getByTestId('selection-inline-ai-input'), {
+      target: { value: '把文字改短一些' },
+    })
+    fireEvent.click(within(panel).getByTestId('selection-inline-ai-submit'))
+    expect(props.onInlineAskAi).toHaveBeenCalledWith('把文字改短一些')
+    expect(screen.queryByTestId('selection-inline-ai-panel')).toBeNull()
+  })
+
+  it('最高等级仍放不下：停在最高等级，计数 / 删除 / 交由 AI 优化 / 更多保持内联', () => {
+    availableWidth = 150
+    renderToolbar()
+    const toolbar = toolbarElement()
+
+    expect(collapseLevel()).toBe(String(MAX_SELECTION_COLLAPSE_LEVEL))
+    expect(toolbar.querySelectorAll(':scope > *')).toHaveLength(5)
+    expect(within(toolbar).getByTestId('selection-ask-ai')).toBeInTheDocument()
+    expect(within(toolbar).getByTestId('selection-more-toggle')).toBeInTheDocument()
+    // 变得更窄也不再触发新的渲染层级变化
+    availableWidth = 100
+    fireResize()
+    expect(collapseLevel()).toBe(String(MAX_SELECTION_COLLAPSE_LEVEL))
+  })
+
+  it('同时监听画布舞台与工具条自身的尺寸', () => {
+    availableWidth = 426
+    const { stage } = renderToolbar()
+    expect(observers).toHaveLength(1)
+    expect(observers[0]!.observe).toHaveBeenCalledWith(stage)
+    expect(observers[0]!.observe).toHaveBeenCalledWith(toolbarElement())
+  })
+
+  it('舞台变宽后恢复内联并收起「更多」，再变窄时继续按优先级收纳', () => {
+    availableWidth = 350
+    renderToolbar()
+    expect(collapseLevel()).toBe('2')
+    fireEvent.click(screen.getByTestId('selection-more-toggle'))
+    expect(screen.getByTestId('selection-more-popover')).toBeInTheDocument()
+
+    // 右侧面板收起：舞台变宽，全部动作回到工具条
+    availableWidth = 812
+    fireResize()
+    expect(collapseLevel()).toBe('0')
+    expect(screen.queryByTestId('selection-more-toggle')).toBeNull()
+    expect(screen.queryByTestId('selection-more-popover')).toBeNull()
+    expect(toolbarElement().querySelectorAll('.selbar-swatch')).toHaveLength(6)
+
+    // 再变窄：回到只收色板的一级
+    availableWidth = 400
+    fireResize()
+    expect(collapseLevel()).toBe('1')
+    expect(toolbarElement().querySelectorAll('.selbar-swatch')).toHaveLength(0)
+    expect(within(toolbarElement()).getByTestId('selection-inline-ai-toggle')).toBeInTheDocument()
+    expect(screen.getByTestId('selection-more-toggle')).toBeInTheDocument()
+  })
+
+  it('Esc 只收起「更多」且不冒泡到画布，焦点回到入口', () => {
+    availableWidth = 426
+    const onKeyDown = vi.fn()
+    render(
+      <div onKeyDown={onKeyDown}>
+        <SelectionToolbar {...makeProps()} />
+      </div>,
+    )
+    const toggle = screen.getByTestId('selection-more-toggle')
+    fireEvent.click(toggle)
+    const popover = screen.getByTestId('selection-more-popover')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.keyDown(popover, { key: 'Escape' })
+    expect(screen.queryByTestId('selection-more-popover')).toBeNull()
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveFocus()
+    expect(onKeyDown).not.toHaveBeenCalled()
+  })
+
+  it('方向键 / Home / End 在「更多」内移动焦点且不冒泡到画布', () => {
+    availableWidth = 426
+    const onKeyDown = vi.fn()
+    render(
+      <div onKeyDown={onKeyDown}>
+        <SelectionToolbar {...makeProps()} />
+      </div>,
+    )
+    const toggle = screen.getByTestId('selection-more-toggle')
+    fireEvent.click(toggle)
+    const popover = screen.getByTestId('selection-more-popover')
+    const item = (color: string) =>
+      within(popover).getByTestId(`selection-more-item-color-${color}`)
+
+    // 入口上按向下键进入第一项
+    fireEvent.keyDown(toggle, { key: 'ArrowDown' })
+    expect(item('ocean')).toHaveFocus()
+    fireEvent.keyDown(item('ocean'), { key: 'ArrowDown' })
+    expect(item('teal')).toHaveFocus()
+    fireEvent.keyDown(item('teal'), { key: 'End' })
+    expect(item('violet')).toHaveFocus()
+    fireEvent.keyDown(item('violet'), { key: 'Home' })
+    expect(item('ocean')).toHaveFocus()
+    // 首尾循环
+    fireEvent.keyDown(item('ocean'), { key: 'ArrowUp' })
+    expect(item('violet')).toHaveFocus()
+    expect(onKeyDown).not.toHaveBeenCalled()
+    expect(screen.getByTestId('selection-more-popover')).toBeInTheDocument()
+  })
+
+  it('点击工具条与弹层之外的位置收起「更多」，点弹层内部不收起', () => {
+    availableWidth = 426
+    renderToolbar()
+    fireEvent.click(screen.getByTestId('selection-more-toggle'))
+    const popover = screen.getByTestId('selection-more-popover')
+
+    fireEvent.pointerDown(within(popover).getByTestId('selection-more-item-color-ocean'))
+    expect(screen.getByTestId('selection-more-popover')).toBeInTheDocument()
+
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByTestId('selection-more-popover')).toBeNull()
+    expect(screen.getByTestId('selection-more-toggle')).toHaveAttribute('aria-expanded', 'false')
+  })
+})

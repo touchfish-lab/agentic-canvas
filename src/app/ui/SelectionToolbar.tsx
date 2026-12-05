@@ -1,14 +1,35 @@
 /**
  * 选中元素上下文浮动工具条:快速换色、多选排布、复制、删除、溯源日志与快捷 AI 指令。
+ * 宽度不足时不压缩文字,而是按优先级把动作收进「更多」弹层(见 selectionToolbarLayout.ts):
+ * 先收色板,再收排布 / 复制 / 操作日志,最后才收「就地微调」;计数、删除与「交由 AI 优化」始终内联。
  */
 
-import { useState, type FormEvent } from 'react'
-import { CANVAS_COLOR_PRESETS } from '../../canvas/renderer/theme'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { flushSync } from 'react-dom'
+import { CANVAS_COLOR_PRESETS, type CanvasColorPreset } from '../../canvas/renderer/theme'
 import type { CanvasElement } from '../../shared/element'
-import { CopyIcon, HistoryIcon, SparklesIcon, TrashIcon } from './icons'
-
+import { CopyIcon, HistoryIcon, MoreHorizontalIcon, SparklesIcon, TrashIcon } from './icons'
 import { withShortcutHint } from '../shortcutLabel'
-import { computeMultiAlignUpdates, type ElementPatchUpdate } from './layoutHelpers'
+import {
+  computeMultiAlignUpdates,
+  type ElementPatchUpdate,
+  type MultiAlignMode,
+} from './layoutHelpers'
+import {
+  MAX_SELECTION_COLLAPSE_LEVEL,
+  SELECTION_COLLAPSE,
+  measureToolbarOverflowPx,
+  resolveToolbarVisibility,
+} from './selectionToolbarLayout'
 
 export interface SelectionToolbarProps {
   readonly selectedElements: readonly CanvasElement[]
@@ -27,6 +48,22 @@ const INLINE_QUICK_ACTIONS: readonly { readonly label: string; readonly prompt: 
   { label: '统一排版风格', prompt: '请统一优化所选元素的尺寸、间距与配色层次。' },
 ]
 
+/** 工具条与「更多」弹层共用的色板（前 6 个预设色） */
+const SWATCH_PRESETS = CANVAS_COLOR_PRESETS.slice(0, 6)
+
+const INLINE_AI_TOGGLE_TITLE = '在选中节点旁直接下达局部 AI 微调指令'
+const MORE_MENU_LABEL = '更多选中元素操作'
+
+/** 「更多」弹层里的一个动作 */
+interface OverflowMenuItem {
+  readonly id: string
+  readonly label: string
+  readonly testId: string
+  readonly title?: string
+  readonly icon?: ReactNode
+  readonly run: () => void
+}
+
 function SelectionToolbarContent({
   selectedElements,
   onUpdateElements,
@@ -38,12 +75,20 @@ function SelectionToolbarContent({
 }: SelectionToolbarProps) {
   const [inlineOpen, setInlineOpen] = useState(false)
   const [inlinePrompt, setInlinePrompt] = useState('')
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [collapseLevel, setCollapseLevel] = useState<number>(SELECTION_COLLAPSE.none)
+  // 每次重新适配自增,让收纳等级已经是 0 时也能再实测一轮
+  const [fitNonce, setFitNonce] = useState(0)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  const moreToggleRef = useRef<HTMLButtonElement>(null)
   const shapeSelection = selectedElements.filter((el) => el.type === 'shape')
   const nodeSelection = selectedElements.filter(
     (el) => el.type !== 'connector' && el.type !== 'scene',
   )
   const firstId = selectedElements[0]!.id
   const submitInline = onInlineAskAi ?? onAskAi
+  const visibility = resolveToolbarVisibility(collapseLevel)
 
   const triggerInlinePrompt = (prompt: string) => {
     const trimmed = prompt.trim()
@@ -58,21 +103,199 @@ function SelectionToolbarContent({
     triggerInlinePrompt(inlinePrompt)
   }
 
+  const applyColorPreset = (preset: CanvasColorPreset) => {
+    onUpdateElements(
+      shapeSelection.map((el) => ({
+        elementId: el.id,
+        patch: {
+          style: {
+            ...el.style,
+            fill: preset.fill,
+            stroke: preset.stroke,
+            color: preset.color,
+          },
+        },
+      })),
+    )
+  }
+
+  const alignSelection = (mode: MultiAlignMode) => {
+    const updates = computeMultiAlignUpdates(nodeSelection, mode)
+    if (updates.length > 0) onUpdateElements(updates)
+  }
+
+  // 从全部内联开始重新适配。在 ResizeObserver 回调里同步完成,中间状态不会画到屏幕上
+  const refit = useCallback(() => {
+    flushSync(() => {
+      setCollapseLevel(SELECTION_COLLAPSE.none)
+      setMoreOpen(false)
+      setFitNonce((nonce) => nonce + 1)
+    })
+  }, [])
+
+  // 每次渲染后实测一次:内容仍放不下就再收一级(布局副作用里同步重渲染,不会闪现中间状态)
+  useLayoutEffect(() => {
+    const toolbar = toolbarRef.current
+    if (toolbar === null) return
+    if (collapseLevel >= MAX_SELECTION_COLLAPSE_LEVEL) return
+    if (measureToolbarOverflowPx(toolbar) <= 0) return
+    setCollapseLevel((level) => Math.min(level + 1, MAX_SELECTION_COLLAPSE_LEVEL))
+  }, [collapseLevel, fitNonce])
+
+  // 画布舞台变宽 / 变窄(窗口缩放、右侧面板展开收起或拖拽)或工具条自身尺寸变化时重新适配
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return
+    const toolbar = toolbarRef.current
+    const stage = wrapRef.current?.parentElement ?? null
+    if (toolbar === null) return
+    const observer = new ResizeObserver(() => refit())
+    if (stage !== null) observer.observe(stage)
+    observer.observe(toolbar)
+    return () => observer.disconnect()
+  }, [refit])
+
+  // 点击工具条与弹层之外的位置时收起「更多」
+  useEffect(() => {
+    if (!moreOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.selection-toolbar-wrap')) return
+      setMoreOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => window.removeEventListener('pointerdown', onPointerDown)
+  }, [moreOpen])
+
+  const focusMoreItem = (index: number) => {
+    const items = wrapRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    if (items === undefined || items === null || items.length === 0) return
+    items[(index + items.length) % items.length]?.focus()
+  }
+
+  const runOverflowAction = (run: () => void) => {
+    setMoreOpen(false)
+    // 菜单项随弹层一起卸载,把焦点还给「更多」入口
+    moreToggleRef.current?.focus()
+    run()
+  }
+
+  // Esc 只收起「更多」并焦点回到入口;不冒泡,避免画布把 Esc 当成清空选中
+  const handleWrapKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!moreOpen || event.key !== 'Escape') return
+    event.stopPropagation()
+    setMoreOpen(false)
+    moreToggleRef.current?.focus()
+  }
+
+  // 方向键 / Home / End 在菜单内移动焦点;不冒泡,避免画布把方向键当成移动选中元素
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    )
+    if (items.length === 0) return
+    const currentIndex = items.findIndex((item) => item === document.activeElement)
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowDown')
+      nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length
+    else if (event.key === 'ArrowUp')
+      nextIndex =
+        currentIndex < 0 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = items.length - 1
+    if (nextIndex === null) return
+    event.preventDefault()
+    event.stopPropagation()
+    items[nextIndex]?.focus()
+  }
+
+  const handleMoreToggleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (!moreOpen || event.key !== 'ArrowDown') return
+    event.preventDefault()
+    event.stopPropagation()
+    focusMoreItem(0)
+  }
+
+  const moreItems: OverflowMenuItem[] = []
+  if (!visibility.swatchesInline && shapeSelection.length > 0) {
+    for (const preset of SWATCH_PRESETS) {
+      moreItems.push({
+        id: `color-${preset.id}`,
+        label: `填充 ${preset.label}`,
+        testId: `selection-more-item-color-${preset.id}`,
+        icon: (
+          <span
+            className="selbar-more-swatch"
+            style={{ background: preset.fill, borderColor: preset.stroke }}
+          />
+        ),
+        run: () => applyColorPreset(preset),
+      })
+    }
+  }
+  if (!visibility.secondaryInline) {
+    if (nodeSelection.length >= 2) {
+      moreItems.push(
+        {
+          id: 'align-center-x',
+          label: '水平居中排布',
+          testId: 'selection-more-item-align-center-x',
+          run: () => alignSelection('center-x'),
+        },
+        {
+          id: 'align-center-y',
+          label: '垂直居中排布',
+          testId: 'selection-more-item-align-center-y',
+          run: () => alignSelection('center-y'),
+        },
+      )
+    }
+    if (nodeSelection.length > 0) {
+      moreItems.push({
+        id: 'duplicate',
+        label: '复制选中元素',
+        title: '复制选中元素 (Ctrl/Cmd+D)',
+        testId: 'selection-more-item-duplicate',
+        icon: <CopyIcon size={14} />,
+        run: onDuplicateSelected,
+      })
+    }
+    moreItems.push({
+      id: 'history',
+      label: '查看元素操作日志',
+      title: '在操作日志中追溯修改历史',
+      testId: 'selection-more-item-history',
+      icon: <HistoryIcon size={14} />,
+      run: () => onViewHistory(firstId),
+    })
+  }
+  if (!visibility.inlineAiInline) {
+    moreItems.push({
+      id: 'inline-ai',
+      label: '就地微调',
+      // 收进弹层后沿用原有 testid 与悬停提示,既有定位方式继续有效
+      testId: 'selection-inline-ai-toggle',
+      title: INLINE_AI_TOGGLE_TITLE,
+      icon: <SparklesIcon size={14} />,
+      run: () => setInlineOpen(true),
+    })
+  }
+
   return (
-    <div className="selection-toolbar-wrap">
+    <div className="selection-toolbar-wrap" ref={wrapRef} onKeyDown={handleWrapKeyDown}>
       <div
         className="selection-toolbar"
         data-testid="selection-toolbar"
+        data-collapse-level={collapseLevel}
         role="toolbar"
         aria-label="选中元素快捷操作"
+        ref={toolbarRef}
       >
         <span className="selbar-count">已选 {selectedElements.length}</span>
 
-        {shapeSelection.length > 0 && (
+        {visibility.swatchesInline && shapeSelection.length > 0 && (
           <>
             <span className="selbar-divider" aria-hidden="true" />
             <div className="selbar-swatches" aria-label="快速换色">
-              {CANVAS_COLOR_PRESETS.slice(0, 6).map((preset) => (
+              {SWATCH_PRESETS.map((preset) => (
                 <button
                   key={preset.id}
                   type="button"
@@ -80,38 +303,21 @@ function SelectionToolbarContent({
                   title={preset.label}
                   aria-label={`填充 ${preset.label}`}
                   style={{ background: preset.fill, borderColor: preset.stroke }}
-                  onClick={() =>
-                    onUpdateElements(
-                      shapeSelection.map((el) => ({
-                        elementId: el.id,
-                        patch: {
-                          style: {
-                            ...el.style,
-                            fill: preset.fill,
-                            stroke: preset.stroke,
-                            color: preset.color,
-                          },
-                        },
-                      })),
-                    )
-                  }
+                  onClick={() => applyColorPreset(preset)}
                 />
               ))}
             </div>
           </>
         )}
 
-        {nodeSelection.length >= 2 && (
+        {visibility.secondaryInline && nodeSelection.length >= 2 && (
           <>
             <span className="selbar-divider" aria-hidden="true" />
             <button
               type="button"
               className="selbar-btn"
               title="水平居中排布"
-              onClick={() => {
-                const updates = computeMultiAlignUpdates(nodeSelection, 'center-x')
-                if (updates.length > 0) onUpdateElements(updates)
-              }}
+              onClick={() => alignSelection('center-x')}
             >
               水平居中
             </button>
@@ -119,10 +325,7 @@ function SelectionToolbarContent({
               type="button"
               className="selbar-btn"
               title="垂直居中排布"
-              onClick={() => {
-                const updates = computeMultiAlignUpdates(nodeSelection, 'center-y')
-                if (updates.length > 0) onUpdateElements(updates)
-              }}
+              onClick={() => alignSelection('center-y')}
             >
               垂直居中
             </button>
@@ -131,7 +334,7 @@ function SelectionToolbarContent({
 
         <span className="selbar-divider" aria-hidden="true" />
 
-        {nodeSelection.length > 0 && (
+        {visibility.secondaryInline && nodeSelection.length > 0 && (
           <button
             type="button"
             className="selbar-icon-btn"
@@ -142,15 +345,17 @@ function SelectionToolbarContent({
             <CopyIcon size={14} />
           </button>
         )}
-        <button
-          type="button"
-          className="selbar-icon-btn"
-          title="在操作日志中追溯修改历史"
-          aria-label="查看元素操作日志"
-          onClick={() => onViewHistory(firstId)}
-        >
-          <HistoryIcon size={14} />
-        </button>
+        {visibility.secondaryInline && (
+          <button
+            type="button"
+            className="selbar-icon-btn"
+            title="在操作日志中追溯修改历史"
+            aria-label="查看元素操作日志"
+            onClick={() => onViewHistory(firstId)}
+          >
+            <HistoryIcon size={14} />
+          </button>
+        )}
         <button
           type="button"
           className="selbar-icon-btn danger"
@@ -161,18 +366,21 @@ function SelectionToolbarContent({
           <TrashIcon size={14} />
         </button>
 
-        <span className="selbar-divider" aria-hidden="true" />
-
-        <button
-          type="button"
-          className={`selbar-inline-btn${inlineOpen ? ' active' : ''}`}
-          data-testid="selection-inline-ai-toggle"
-          aria-expanded={inlineOpen}
-          title="在选中节点旁直接下达局部 AI 微调指令"
-          onClick={() => setInlineOpen((prev) => !prev)}
-        >
-          就地微调
-        </button>
+        {visibility.inlineAiInline && (
+          <>
+            <span className="selbar-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className={`selbar-inline-btn${inlineOpen ? ' active' : ''}`}
+              data-testid="selection-inline-ai-toggle"
+              aria-expanded={inlineOpen}
+              title={INLINE_AI_TOGGLE_TITLE}
+              onClick={() => setInlineOpen((prev) => !prev)}
+            >
+              就地微调
+            </button>
+          </>
+        )}
 
         <button
           type="button"
@@ -189,7 +397,51 @@ function SelectionToolbarContent({
           <SparklesIcon size={13} />
           交由 AI 优化
         </button>
+
+        {visibility.moreVisible && (
+          <button
+            type="button"
+            className="selbar-icon-btn selbar-more-btn"
+            data-testid="selection-more-toggle"
+            title={MORE_MENU_LABEL}
+            aria-label={MORE_MENU_LABEL}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            ref={moreToggleRef}
+            onClick={() => setMoreOpen((prev) => !prev)}
+            onKeyDown={handleMoreToggleKeyDown}
+          >
+            <MoreHorizontalIcon size={14} />
+          </button>
+        )}
       </div>
+
+      {visibility.moreVisible && moreOpen && (
+        <div
+          className="selbar-more-popover"
+          data-testid="selection-more-popover"
+          role="menu"
+          aria-label={MORE_MENU_LABEL}
+          onKeyDown={handleMenuKeyDown}
+        >
+          {moreItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              className="selbar-more-item"
+              data-testid={item.testId}
+              title={item.title}
+              onClick={() => runOverflowAction(item.run)}
+            >
+              <span className="selbar-more-item-icon" aria-hidden="true">
+                {item.icon}
+              </span>
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {inlineOpen && (
         <div
