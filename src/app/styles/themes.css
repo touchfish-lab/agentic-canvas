@@ -182,7 +182,6 @@
   color: var(--ac-dim);
 }
 
-.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-attach,
 .app-shell.is-landing[data-preset]:not(.is-showcase) .landing-chip,
 .app-shell.is-landing[data-preset]:not(.is-showcase) .landing-blank,
 .app-shell.is-landing[data-preset]:not(.is-showcase) .landing-model-setup-btn {

@@ -1969,12 +1969,6 @@
   box-shadow: 0 22px 54px rgba(0, 0, 0, 0.42);
 }
 
-.app-shell.is-landing[data-theme='dark'] .landing-attach {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.1);
-  color: #cbd5e1;
-}
-
 .app-shell.is-landing[data-theme='dark'] .landing-input {
   color: #f8fafc;
 }
@@ -3039,7 +3033,6 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.app-shell.is-landing[data-theme='dark'] .landing-attach,
 .app-shell.is-landing[data-theme='dark'] .landing-chip,
 .app-shell.is-landing[data-theme='dark'] .landing-blank {
   border: 1px solid rgba(255, 255, 255, 0.12);

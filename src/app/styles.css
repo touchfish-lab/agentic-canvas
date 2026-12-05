@@ -1903,33 +1903,6 @@ summary:focus-visible {
   gap: 13px;
 }
 
-.landing-attach {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: 62px;
-  height: 68px;
-  flex: 0 0 auto;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.055);
-  color: var(--muted);
-  transition:
-    background 150ms ease,
-    color 150ms ease;
-}
-
-.landing-attach:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.landing-attach span {
-  font-size: 8.5px;
-  letter-spacing: 0.04em;
-}
-
 .landing-prompt-editor {
   min-width: 0;
   flex: 1;

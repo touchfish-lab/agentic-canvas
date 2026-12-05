@@ -25,7 +25,7 @@ import {
   imageFilesFromTransfer,
   readImageFile,
 } from '../../agent/panel/images'
-import { PlusIcon, SendIcon, SparklesIcon } from './icons'
+import { SendIcon, SparklesIcon } from './icons'
 
 const SUGGESTIONS = ['生成示例流程图', '画一条产品发布时间线', '制作技术方案对比表']
 
@@ -221,17 +221,6 @@ export function LandingHero({
           )}
           {imageError !== null && <div className="landing-image-error">{imageError}</div>}
           <div className="landing-prompt-body">
-            <button
-              type="button"
-              className="landing-attach"
-              onClick={onStartBlank}
-              aria-label="新建空白画布"
-              title="直接进入空白画布工作台"
-            >
-              <PlusIcon size={17} />
-              <span>空白</span>
-            </button>
-
             <div className="landing-prompt-editor">
               <div className="landing-prompt-main">
                 <textarea
@@ -369,6 +358,7 @@ export function LandingHero({
         </div>
 
         <div className="landing-foot">
+          {/* 「从空白画布开始」是空白画布的唯一入口：不再在输入框内放带「+」的磁贴，输入框里的「+」只表示「添加上下文」 */}
           <button type="button" className="landing-blank" onClick={onStartBlank}>
             从空白画布开始
             <ChevronIcon size={13} />
