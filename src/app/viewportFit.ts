@@ -293,7 +293,10 @@ function insetBox(box: BoundingBox, margin: number): BoundingBox {
   }
 }
 
-export interface ViewportRevealRequest extends ViewportScaleLimits {
+/** 视图跟随只会缩小、不会放大, 所以只需要缩放下限 */
+export interface ViewportRevealRequest {
+  /** 缩放下限(MIN_VIEWPORT_SCALE) */
+  readonly minScale: number
   /** 舞台实时布局与当前平移缩放; 无法测量布局时为 null */
   readonly source: SpawnViewportSource | null
   /** 要带进视野的目标包围盒(画板坐标) */

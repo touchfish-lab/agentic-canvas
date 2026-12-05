@@ -97,7 +97,7 @@ import {
   resolveSpawnAnchor,
   type SpawnViewport,
 } from './elementSpawn'
-import { computeConnectorPathPoints } from '../shared/geometry'
+import { computeConnectorPathPoints, type BoundingBox } from '../shared/geometry'
 import { createId } from '../shared/id'
 import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
@@ -112,6 +112,19 @@ import {
 } from '../shared/element'
 import type { AttributedTransaction } from '../shared/transaction'
 import type { AgentImage } from '../shared/agent-runtime'
+import {
+  centerViewportOnBox,
+  collectContentBox,
+  fitArtboardScale,
+  fitViewportToContent,
+  resolveViewportReveal,
+  resolveWheelPanLimits,
+  unionBoxes,
+  WHEEL_PAN_FLOOR,
+  type ContentFitResult,
+  type StageLayout,
+  type PanLimits,
+} from './viewportFit'
 import type { MentionedElementRef } from '../agent/skills/catalog'
 import { Sidebar } from './ui/Sidebar'
 import { AI_COLLAB_LABEL, type NavSurface, type RightTab } from './ui/navSemantics'
@@ -196,7 +209,6 @@ import {
 const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
 const CANVAS_SIZE: Size = { width: CANVAS_WIDTH, height: CANVAS_HEIGHT }
-const DOCK_SPACE = 150
 const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
 /**
  * Ctrl/Cmd+S 的轻提示文案(issue #157):画布每次改动后都已自动保存。
@@ -429,9 +441,7 @@ function useCanvasScale(
     const update = () => {
       const rect = element.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
-      const availableWidth = rect.width - 72
-      const availableHeight = rect.height - DOCK_SPACE
-      setScale(Math.max(0.1, Math.min(availableWidth / width, availableHeight / height, 1)))
+      setScale(fitArtboardScale(rect, { width, height }))
     }
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
@@ -444,6 +454,36 @@ function useCanvasScale(
   }, [stageRef, width, height, enabled])
 
   return scale
+}
+
+/**
+ * 「适应」进入内容适配态(有元素超出画板)后, 随舞台尺寸变化重新计算缩放与平移并经 applyFit 写回视图,
+ * 与原先按画板自适应跟随舞台尺寸的行为一致(窗口缩放、右侧舱折叠等)。
+ * 适配目标只在点击「适应」时确定, 之后元素增删不会自行改变视图。
+ */
+function useContentFit(
+  stageRef: RefObject<HTMLDivElement | null>,
+  contentBox: BoundingBox | null,
+  enabled: boolean,
+  applyFit: (fit: ContentFitResult) => void,
+): void {
+  useEffect(() => {
+    if (!enabled || contentBox === null) return
+    const element = stageRef.current
+    if (element === null) return
+    const update = () => {
+      const fit = measureContentFit(element, contentBox)
+      if (fit !== null) applyFit(fit)
+    }
+    update()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(element)
+    window.addEventListener('resize', update)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [stageRef, contentBox, enabled, applyFit])
 }
 
 /** 自下而上累加 offsetLeft / offsetTop, 得到元素相对祖先的未变换布局位置; 链路不通时返回 null */
@@ -478,17 +518,13 @@ function resolveCanvasTransformOrigin(frame: HTMLElement, canvasInset: Point): P
 }
 
 /**
- * 读取舞台与画板的实时布局, 构造工具条新建取点所需的视口投影; 无布局(或尚未挂载)时返回 null。
+ * 读取舞台与画板的实时布局(未变换的画板位置、舞台内边距、变换原点); 无布局(或尚未挂载)时返回 null。
  *
  * 画板的平移缩放带过渡动画, 这里刻意不读画板的实时变换矩形, 而是取未变换的布局位置
- * (offsetLeft / offsetTop 不受 transform 影响)再代入当前 panOffset / 缩放,
+ * (offsetLeft / offsetTop 不受 transform 影响), 调用方再代入当前 panOffset / 缩放,
  * 这样动画进行期间点击工具条, 落点也按动画结束后的视图计算。
  */
-function measureSpawnViewport(
-  stage: HTMLElement | null,
-  pan: Point,
-  scale: number,
-): SpawnViewport | null {
+function measureStageLayout(stage: HTMLElement | null): StageLayout | null {
   if (stage === null) return null
   const frame = stage.querySelector<HTMLElement>('.canvas-frame')
   if (frame === null) return null
@@ -504,14 +540,14 @@ function measureSpawnViewport(
     x: CANVAS_WIDTH / 2,
     y: 0,
   }
-  return buildSpawnViewport({
+  return {
     stageRect: {
       x: stageRect.left,
       y: stageRect.top,
       width: stageRect.width,
       height: stageRect.height,
     },
-    // 舞台上下内边距即顶部视口工具条与底部工具岛预留的占位, 新元素不落入其中
+    // 舞台上下内边距即顶部视口工具条与底部工具岛预留的占位, 内容不落入其中
     paddingTop: Number.parseFloat(stageStyle.paddingTop),
     paddingBottom: Number.parseFloat(stageStyle.paddingBottom),
     canvasOrigin: {
@@ -519,9 +555,82 @@ function measureSpawnViewport(
       y: stageRect.top + stage.clientTop + layout.y + canvasInset.y,
     },
     transformOrigin,
-    pan,
-    scale,
+  }
+}
+
+/** 在舞台布局上代入当前平移缩放, 得到画板坐标 ↔ 页面坐标的视口投影 */
+function measureSpawnViewport(
+  stage: HTMLElement | null,
+  pan: Point,
+  scale: number,
+): SpawnViewport | null {
+  const layout = measureStageLayout(stage)
+  return layout === null ? null : buildSpawnViewport({ ...layout, pan, scale })
+}
+
+/** 舞台内压在画布上方的悬浮遮挡物(小地图)矩形 */
+function collectStageOccluders(stage: HTMLElement): BoundingBox[] {
+  return Array.from(stage.querySelectorAll<HTMLElement>('.canvas-minimap')).map((node) => {
+    const rect = node.getBoundingClientRect()
+    return { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
   })
+}
+
+/** 读取舞台实时布局, 计算让全部元素完整进入视野的「适应」视图; 无布局时返回 null */
+function measureContentFit(
+  stage: HTMLElement,
+  contentBox: BoundingBox | null,
+): ContentFitResult | null {
+  const layout = measureStageLayout(stage)
+  if (layout === null) return null
+  return fitViewportToContent({
+    layout,
+    contentBox,
+    canvasSize: CANVAS_SIZE,
+    occluders: collectStageOccluders(stage),
+    minScale: MIN_VIEWPORT_SCALE,
+    maxScale: MAX_VIEWPORT_SCALE,
+  })
+}
+
+/**
+ * 滚轮平移允许的范围: 保底 ±800 / ±600, 内容超出画板时按内容范围放大。
+ * 结果只取决于缩放与布局(与当前平移无关); 无法测量布局时返回保底范围。
+ */
+function measureWheelPanLimits(
+  stage: HTMLElement | null,
+  scale: number,
+  region: BoundingBox,
+): PanLimits {
+  const layout = measureStageLayout(stage)
+  const limits =
+    layout === null
+      ? null
+      : resolveWheelPanLimits({ source: { ...layout, pan: { x: 0, y: 0 }, scale }, region })
+  return (
+    limits ?? {
+      x: { min: -WHEEL_PAN_FLOOR.x, max: WHEEL_PAN_FLOOR.x },
+      y: { min: -WHEEL_PAN_FLOOR.y, max: WHEEL_PAN_FLOOR.y },
+    }
+  )
+}
+
+/**
+ * 用户此刻是否正在输入: 焦点落在可编辑控件里, 且其中有尚未提交的内容。
+ * 只看焦点不够 —— 发送指令后焦点仍留在输入框, 这时不应把视图跟随判成「正在输入」。
+ */
+function isEditableDraftActive(): boolean {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement)) return false
+  const isTextField =
+    active instanceof HTMLTextAreaElement ||
+    (active instanceof HTMLInputElement &&
+      !['button', 'checkbox', 'color', 'file', 'radio', 'range', 'submit'].includes(active.type))
+  if (!active.isContentEditable && !isTextField) return false
+  const draft = active.isContentEditable
+    ? (active.textContent ?? '')
+    : (active as HTMLInputElement | HTMLTextAreaElement).value
+  return draft.trim() !== ''
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -1550,6 +1659,9 @@ function WorkspaceShell({
   const [attributionFilter, setAttributionFilter] = useState<AttributionKind | null>(null)
   const [manualScale, setManualScale] = useState<number | null>(null)
   const [panOffset, setPanOffset] = useState<Point>({ x: 0, y: 0 })
+  // 「适应」的内容适配目标: 非 null 表示视图正处于「连同画板外内容一起适配」的状态,
+  // 舞台尺寸变化时随之重算; 用户主动缩放 / 平移后置回 null
+  const [fitContentBox, setFitContentBox] = useState<BoundingBox | null>(null)
   const [spacePressed, setSpacePressed] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
@@ -1590,6 +1702,160 @@ function WorkspaceShell({
   const elements = Object.values(snapshot.document.elements)
   const visibleElements = elements.filter((el) => el.type !== 'scene')
   const elementCount = elements.length
+
+  // 全部元素的包围盒(画板坐标): 「适应」与滚轮平移范围的依据
+  const contentBox = useMemo(
+    () => collectContentBox(Object.values(snapshot.document.elements)),
+    [snapshot.document],
+  )
+  // 允许到达的内容区域: 画板与全部元素的并集(画板坐标)
+  const viewportRegion = useMemo<BoundingBox>(() => {
+    const box = contentBox
+    const x = Math.min(0, box?.x ?? 0)
+    const y = Math.min(0, box?.y ?? 0)
+    return {
+      x,
+      y,
+      width: Math.max(CANVAS_WIDTH, (box?.x ?? 0) + (box?.width ?? 0)) - x,
+      height: Math.max(CANVAS_HEIGHT, (box?.y ?? 0) + (box?.height ?? 0)) - y,
+    }
+  }, [contentBox])
+  // 内容适配态下舞台尺寸变化(窗口缩放、右侧舱折叠)时重新适配, 与原先按画板自适应一致
+  const applyContentFit = useCallback((fit: ContentFitResult) => {
+    setManualScale(fit.scale)
+    setPanOffset(fit.pan)
+  }, [])
+  useContentFit(stageRef, fitContentBox, view === 'canvas', applyContentFit)
+
+  /** 用户主动缩放 / 平移视图后退出内容适配态(缩放与平移已是当前值, 视图不会跳动) */
+  const leaveContentFit = useCallback(() => {
+    setFitContentBox(null)
+  }, [])
+
+  // —— 视图跟随: Agent 一轮执行结束且产生新增元素时, 若有新增元素不在视野内, 平滑移动视图使其进入视野 ——
+  const [stagePointerActive, setStagePointerActive] = useState(false)
+  const [pendingRevealIds, setPendingRevealIds] = useState<readonly string[] | null>(null)
+  const stagePointerActiveRef = useRef(false)
+  const agentTurnElementIdsRef = useRef<ReadonlySet<string> | null>(null)
+  const revealElementsRef = useRef<(ids: readonly string[]) => boolean>(() => false)
+  const followNewElementsRef = useRef<(ids: readonly string[]) => void>(() => {})
+
+  /**
+   * 让指定元素完整进入视野; 已完整可见或无法测量布局时不做任何事并返回 false。
+   * 画板的 transform 过渡让移动呈平滑滚动; 只调整缩放与平移, 不触碰选中、高亮与「尚未定稿」台账。
+   */
+  const revealElements = (ids: readonly string[]): boolean => {
+    const stage = stageRef.current
+    const layout = measureStageLayout(stage)
+    if (stage === null || layout === null) return false
+    const docElements = store.getDocument().elements
+    // 连线跟随两端节点、不单独计入; 场景容器不渲染
+    const target = unionBoxes(
+      ids
+        .map((id) => docElements[id])
+        .filter(
+          (el): el is CanvasElement =>
+            el !== undefined && el.type !== 'connector' && el.type !== 'scene',
+        )
+        .map((el) => ({
+          x: el.position.x,
+          y: el.position.y,
+          width: el.size.width,
+          height: el.size.height,
+        })),
+    )
+    if (target === null) return false
+    const next = resolveViewportReveal({
+      source: { ...layout, pan: panOffset, scale: effectiveScale },
+      target,
+      occluders: collectStageOccluders(stage),
+      minScale: MIN_VIEWPORT_SCALE,
+    })
+    if (next === null) return false
+    leaveContentFit()
+    if (next.scale !== effectiveScale) setManualScale(next.scale)
+    setPanOffset(next.pan)
+    return true
+  }
+
+  const followNewElements = (ids: readonly string[]) => {
+    setPendingRevealIds(null)
+    // 用户正按住指针(拖拽元素 / 平移画布 / 框选)或正在输入: 延迟到操作结束再跟随, 不打断当前操作
+    if (stagePointerActiveRef.current || isEditableDraftActive()) {
+      setPendingRevealIds(ids)
+      return
+    }
+    revealElements(ids)
+  }
+
+  // 提交后把最新闭包交给各 effect 使用
+  useEffect(() => {
+    revealElementsRef.current = revealElements
+    followNewElementsRef.current = followNewElements
+  })
+
+  /** 舞台上按下指针(拖拽元素、平移画布、框选、拖控制点)期间记为「正在操作」 */
+  const markStagePointerActive = (active: boolean) => {
+    if (stagePointerActiveRef.current === active) return
+    stagePointerActiveRef.current = active
+    setStagePointerActive(active)
+  }
+  useEffect(() => {
+    const release = () => {
+      stagePointerActiveRef.current = false
+      setStagePointerActive(false)
+    }
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+    window.addEventListener('blur', release)
+    return () => {
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', release)
+      window.removeEventListener('blur', release)
+    }
+  }, [])
+
+  // 回合开始时记下当时的元素, 回合结束时据此找出本轮新增的元素
+  const agentBusy = harness.busy
+  useEffect(() => {
+    if (agentBusy) {
+      if (agentTurnElementIdsRef.current === null) {
+        agentTurnElementIdsRef.current = new Set(Object.keys(store.getDocument().elements))
+      }
+      return
+    }
+    const startIds = agentTurnElementIdsRef.current
+    agentTurnElementIdsRef.current = null
+    if (startIds === null) return
+    followNewElementsRef.current(
+      Object.keys(store.getDocument().elements).filter((id) => !startIds.has(id)),
+    )
+  }, [agentBusy, store])
+
+  // 延迟的跟随: 指针松开、输入结束(草稿提交 / 清空 / 焦点离开)后立即执行
+  useEffect(() => {
+    if (pendingRevealIds === null || stagePointerActive) return
+    const apply = () => {
+      if (stagePointerActiveRef.current || isEditableDraftActive()) return
+      setPendingRevealIds(null)
+      revealElementsRef.current(pendingRevealIds)
+    }
+    if (!isEditableDraftActive()) {
+      apply()
+      return
+    }
+    // React 受控输入被程序清空时不派发 input 事件(如按 Enter 提交), 所以同时轮询草稿状态
+    document.addEventListener('input', apply, true)
+    document.addEventListener('change', apply, true)
+    document.addEventListener('focusout', apply, true)
+    const timer = window.setInterval(apply, 250)
+    return () => {
+      document.removeEventListener('input', apply, true)
+      document.removeEventListener('change', apply, true)
+      document.removeEventListener('focusout', apply, true)
+      window.clearInterval(timer)
+    }
+  }, [pendingRevealIds, stagePointerActive])
 
   // 元素的用户可读名称（元素 ID → 名称）：类型 + 名称，同名或无标题时以画布方位与序号区分。
   // 图层列表、@ 提及选择器、命令面板与操作日志统一用它指代元素，界面不再出现元素 ID。
@@ -1660,27 +1926,34 @@ function WorkspaceShell({
   const centerViewportOnElements = useCallback(
     (ids: readonly string[]) => {
       if (ids.length === 0) return
-      const stageRect = stageRef.current?.getBoundingClientRect()
-      if (!stageRect || stageRect.width <= 0 || stageRect.height <= 0) return
+      const stage = stageRef.current
+      if (stage === null) return
       const docElements = store.getDocument().elements
-      const boxes = ids
-        .map((id) => docElements[id])
-        .filter((el): el is CanvasElement => el !== undefined && el.type !== 'scene')
-      if (boxes.length === 0) return
-      const minX = Math.min(...boxes.map((b) => b.position.x))
-      const minY = Math.min(...boxes.map((b) => b.position.y))
-      const maxX = Math.max(...boxes.map((b) => b.position.x + b.size.width))
-      const maxY = Math.max(...boxes.map((b) => b.position.y + b.size.height))
-      const targetCenterX = (minX + maxX) / 2
-      const targetCenterY = (minY + maxY) / 2
-      const offsetX = (CANVAS_WIDTH / 2 - targetCenterX) * effectiveScale
-      const offsetY = (CANVAS_HEIGHT / 2 - targetCenterY) * effectiveScale
-      setPanOffset({
-        x: Math.max(-700, Math.min(700, Math.round(offsetX))),
-        y: Math.max(-500, Math.min(500, Math.round(offsetY))),
+      const target = unionBoxes(
+        ids
+          .map((id) => docElements[id])
+          .filter((el): el is CanvasElement => el !== undefined && el.type !== 'scene')
+          .map((el) => ({
+            x: el.position.x,
+            y: el.position.y,
+            width: el.size.width,
+            height: el.size.height,
+          })),
+      )
+      if (target === null) return
+      const layout = measureStageLayout(stage)
+      if (layout === null) return
+      // 居中所需的平移量只取决于目标与缩放(与当前平移无关), 这里按平移为 0 的基准计算
+      const pan = centerViewportOnBox({
+        source: { ...layout, pan: { x: 0, y: 0 }, scale: effectiveScale },
+        target,
+        occluders: collectStageOccluders(stage),
       })
+      if (pan === null) return
+      leaveContentFit()
+      setPanOffset(pan)
     },
-    [effectiveScale, store],
+    [effectiveScale, leaveContentFit, store],
   )
 
   const focusElements = useCallback(
@@ -2067,6 +2340,7 @@ function WorkspaceShell({
     commitDraftCreate([element])
     selectCreatedElement(element.id)
     if (spawn.panDelta.x !== 0 || spawn.panDelta.y !== 0) {
+      leaveContentFit()
       setPanOffset((prev) => ({
         x: Math.round(prev.x + spawn.panDelta.x),
         y: Math.round(prev.y + spawn.panDelta.y),
@@ -2145,17 +2419,27 @@ function WorkspaceShell({
       MAX_VIEWPORT_SCALE,
       Math.max(MIN_VIEWPORT_SCALE, Math.round((effectiveScale + delta) * 20) / 20),
     )
+    leaveContentFit()
     setManualScale(next)
   }
 
   const handleResetHundred = () => {
+    leaveContentFit()
     setManualScale(1)
     setPanOffset({ x: 0, y: 0 })
   }
 
+  /**
+   * 「适应」= 看到全部内容: 没有元素或元素都在画板内时与原先一致(按画板适配、平移归零, 不放大视图);
+   * 有元素超出画板时按「画板 ∪ 内容」缩放并居中, 同时进入内容适配态, 舞台尺寸变化时重新适配。
+   */
   const handleFitViewport = () => {
-    setManualScale(null)
-    setPanOffset({ x: 0, y: 0 })
+    const stage = stageRef.current
+    const fit = stage === null ? null : measureContentFit(stage, contentBox)
+    const fitsContent = fit !== null && fit.exceedsArtboard
+    setFitContentBox(fitsContent ? contentBox : null)
+    setManualScale(fitsContent ? fit.scale : null)
+    setPanOffset(fitsContent ? fit.pan : { x: 0, y: 0 })
   }
 
   const handleStageWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
@@ -2166,14 +2450,18 @@ function WorkspaceShell({
         MAX_VIEWPORT_SCALE,
         Math.max(MIN_VIEWPORT_SCALE, Number((effectiveScale + step).toFixed(2))),
       )
+      leaveContentFit()
       setManualScale(next)
       return
     }
     if (event.deltaX !== 0 || event.deltaY !== 0) {
+      // 平移范围: 保底 ±800 / ±600, 内容超出画板时按内容范围放大, 保证滚轮能到达全部内容
+      const limits = measureWheelPanLimits(stageRef.current, effectiveScale, viewportRegion)
       setPanOffset((prev) => ({
-        x: Math.max(-800, Math.min(800, prev.x - event.deltaX * 0.5)),
-        y: Math.max(-600, Math.min(600, prev.y - event.deltaY * 0.5)),
+        x: Math.max(limits.x.min, Math.min(limits.x.max, prev.x - event.deltaX * 0.5)),
+        y: Math.max(limits.y.min, Math.min(limits.y.max, prev.y - event.deltaY * 0.5)),
       }))
+      leaveContentFit()
     }
   }
 
@@ -2183,6 +2471,7 @@ function WorkspaceShell({
     if (!panGesture) return
     event.preventDefault()
     event.currentTarget.setPointerCapture?.(event.pointerId)
+    leaveContentFit()
     setIsPanning(true)
     panStartRef.current = {
       clientX: event.clientX,
@@ -3543,6 +3832,7 @@ function WorkspaceShell({
               onFocusCapture={() => markNavSurface('canvas')}
               onWheel={handleStageWheel}
               onPointerDown={handleStagePointerDown}
+              onPointerDownCapture={() => markStagePointerActive(true)}
               onPointerMove={handleStagePointerMove}
               onPointerUp={handleStagePointerUp}
               onPointerCancel={handleStagePointerUp}
@@ -3755,9 +4045,9 @@ function WorkspaceShell({
                 <span className="viewport-divider" aria-hidden="true" />
                 <button
                   type="button"
-                  className={`viewport-btn viewport-text-btn${manualScale === null && panOffset.x === 0 && panOffset.y === 0 ? ' active' : ''}`}
+                  className={`viewport-btn viewport-text-btn${fitContentBox !== null || (manualScale === null && panOffset.x === 0 && panOffset.y === 0) ? ' active' : ''}`}
                   data-testid="zoom-fit-btn"
-                  title="自适应舞台尺寸并居中"
+                  title="缩放至完整显示画布与全部元素并居中"
                   onClick={handleFitViewport}
                 >
                   适应
@@ -3836,6 +4126,7 @@ function WorkspaceShell({
                   panOffset={panOffset}
                   scale={effectiveScale}
                   onPanToCanvasPoint={(pt) => {
+                    leaveContentFit()
                     setPanOffset({
                       x: Math.round((CANVAS_WIDTH / 2 - pt.x) * effectiveScale),
                       y: Math.round((CANVAS_HEIGHT / 2 - pt.y) * effectiveScale),

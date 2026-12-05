@@ -668,7 +668,8 @@ summary:focus-visible {
   position: relative;
   flex: 0 0 auto;
   margin-top: 4px;
-  overflow: hidden;
+  /* Agent 追加生成的元素可以落在画板之外: 画板不裁剪溢出内容, 否则这些元素既看不见也选不中 */
+  overflow: visible;
   border: 1px solid rgba(255, 255, 255, 0.9);
   border-radius: var(--radius-lg);
   background: var(--canvas);
@@ -686,6 +687,17 @@ summary:focus-visible {
   border: 0 !important;
   border-radius: var(--radius-lg) !important;
   background: var(--canvas) !important;
+  /* 画板外的内容照常渲染与交互(SVG 根节点默认 overflow: hidden, 会裁掉 viewBox 之外的内容) */
+  overflow: visible !important;
+}
+
+.canvas-frame [data-component='canvas-view'] > svg {
+  overflow: visible;
+}
+
+/* 只把画布底色与底纹裁成圆角: 元素可以越出画板, 画板本身的圆角外观保持不变 */
+.canvas-frame [data-component='canvas-view'] > svg > rect {
+  clip-path: inset(0 round calc(var(--radius-lg) - 1px));
 }
 
 .canvas-empty {
