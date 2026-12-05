@@ -141,6 +141,12 @@ import {
   type CanvasSessionState,
 } from './canvasSessions'
 import { TemplatePreview } from './ui/TemplatePreview'
+import {
+  NEW_CANVAS_CONFIRM_DESTINATION,
+  NEW_CANVAS_CONFIRM_SUMMARY,
+  describeCloseCanvasDestination,
+  describeCloseCanvasMenuAction,
+} from './canvasDialogCopy'
 import { Inspector } from './ui/Inspector'
 import { SceneEditor } from './ui/SceneEditor'
 import type { SceneElement } from '../shared/element'
@@ -2574,7 +2580,11 @@ function WorkspaceShell({
           // 经命令面板打开时面板随即关闭,取消后把焦点还给命令面板的入口按钮
           returnFocusTo={() => commandPaletteBtnRef.current}
         >
-          <p>当前画布和对话记录会被清空，这个操作不能撤销。</p>
+          {/* 新建画布不会删除任何内容(issue #152):说明只写真正会发生的事 */}
+          <p data-testid="confirm-dialog-new-canvas-summary">{NEW_CANVAS_CONFIRM_SUMMARY}</p>
+          <p data-testid="confirm-dialog-new-canvas-destination">
+            {NEW_CANVAS_CONFIRM_DESTINATION}
+          </p>
         </ConfirmDialog>
       )}
 
@@ -2593,6 +2603,10 @@ function WorkspaceShell({
         >
           <p>
             「{activeSession?.title ?? '未命名画布'}」的画布和对话记录会删除，这个操作不能撤销。
+          </p>
+          {/* 关闭后的去向与 doCloseCanvas 的实际行为一致(issue #152):有其它画布时点名将切到哪一张 */}
+          <p data-testid="confirm-dialog-close-canvas-destination">
+            {describeCloseCanvasDestination(sessions, activeSession?.id ?? '')}
           </p>
         </ConfirmDialog>
       )}
@@ -3165,7 +3179,9 @@ function WorkspaceShell({
                     }}
                   >
                     <strong>关闭画布</strong>
-                    <span>删除当前画布会话并返回首页</span>
+                    <span data-testid="close-canvas-menu-item-description">
+                      {describeCloseCanvasMenuAction(sessions, activeSession?.id ?? '')}
+                    </span>
                   </button>
                 </div>
               )}
