@@ -4,6 +4,8 @@
  * - 1440×900 与 1366×768 × 右侧面板展开 / 收起：单选一个图形与多选 12 个元素时，计数、就地微调、
  *   交由 AI 优化等文字都单行完整显示（scrollWidth <= clientWidth、不超过单行行高），
  *   工具条整体在画布舞台内水平居中并留出两侧留白，子元素包围盒互不重叠
+ * - 工具条按整个舞台居中后变宽，不得盖住舞台顶行的缩放条（左）与归因开关（右）：
+ *   两块控件之间放不下时整体下移到顶行下方（留 8–12px），放得下时留在顶行；8 套主题预设下同样不重叠
  * - 宽度不足时按优先级收进「更多」（先色板 → 再排布 / 复制 / 操作日志 → 最后就地微调），
  *   收纳后的动作仍能从「更多」里点到；舞台变宽后恢复内联
  * - 8 套主题预设下工具条与「更多」弹层的子元素包围盒互不重叠，弹层文字对比度不低于 4.5:1
@@ -45,12 +47,19 @@ interface ToolbarChild {
   readonly flexShrink: string
 }
 
+interface TopRowControl {
+  readonly testId: string
+  readonly box: Box
+}
+
 interface ToolbarLayout {
   readonly collapseLevel: string
   /** 画布舞台滚动口（舞台内容坐标，左上角为原点） */
   readonly stage: Box
   readonly toolbar: Box
   readonly toolbarOverflow: number
+  /** 实际占位的舞台顶行控件 */
+  readonly topRow: readonly TopRowControl[]
   readonly children: readonly ToolbarChild[]
 }
 
@@ -60,8 +69,19 @@ const COMMON_VIEWPORTS = [
   { width: 1440, height: 900 },
 ] as const
 
+/**
+ * 画布舞台顶行上与工具条默认位置同高的既有控件：左上角缩放条、右上角归因开关、专注模式的浮岛。
+ * 这里独立枚举而不复用实现里的选择器，实现漏掉任何一块都会被下面的断言发现。
+ */
+const TOP_ROW_CONTROL_TEST_IDS = ['viewport-bar', 'attribution-legend', 'zen-hud'] as const
+
 /** 工具条与画布舞台两侧的留白（.selection-toolbar-wrap 的 max-width: calc(100% - 24px)） */
 const STAGE_SIDE_MARGIN = 12
+/** 工具条放不进顶行两块控件之间时，下移到整行控件下方并留出的间距范围 */
+const TOP_ROW_GAP_MIN = 8
+const TOP_ROW_GAP_MAX = 12
+/** 舞台顶行的范围：上缘在舞台顶部这么多像素以内的控件算顶行（专注模式下缩放条在底部，不算） */
+const STAGE_TOP_ROW_MAX_Y = 100
 /** 单行工具条（含内边距与边框）高 38px */
 const SINGLE_ROW_TOOLBAR_MAX_HEIGHT = 40
 /** 带文字按钮的固定高度 26px */
@@ -149,7 +169,7 @@ function toStageContentBoxes(page: Page, selector: string | null) {
 
 /** 读取选中工具条及其全部直接子元素的实测布局（舞台内容坐标） */
 function readToolbarLayout(page: Page): Promise<ToolbarLayout> {
-  return page.evaluate(() => {
+  return page.evaluate((topRowTestIds) => {
     // 文字行数按各文字片段矩形去重后的顶边数量统计，行高取其中最大者
     const textLines = (element: Element) => {
       const tops = new Set<number>()
@@ -202,9 +222,64 @@ function readToolbarLayout(page: Page): Promise<ToolbarLayout> {
       stage: { x: 0, y: 0, width: stage.clientWidth, height: stage.clientHeight },
       toolbar: toBox(toolbar),
       toolbarOverflow: toolbar.scrollWidth - toolbar.clientWidth,
+      // 舞台顶行控件：只取当前实际占位的（归因开关关闭、非专注模式时对应控件不渲染）
+      topRow: topRowTestIds.flatMap((testId) => {
+        const control = stage.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+        if (control === null) return []
+        const box = toBox(control)
+        return box.width > 0 && box.height > 0 ? [{ testId, box }] : []
+      }),
       children,
     }
-  })
+  }, TOP_ROW_CONTROL_TEST_IDS)
+}
+
+/**
+ * 舞台顶行控件：上缘在舞台顶部这一带之内的控件（专注模式下缩放条移到舞台底部，不算顶行）。
+ * 返回整行的范围 [上缘, 下缘]，没有控件时为 null。
+ */
+function stageTopRowBand(
+  layout: ToolbarLayout,
+): { readonly top: number; readonly bottom: number } | null {
+  const inRow = layout.topRow.filter((control) => control.box.y < STAGE_TOP_ROW_MAX_Y)
+  if (inRow.length === 0) return null
+  return {
+    top: Math.min(...inRow.map((control) => control.box.y)),
+    bottom: Math.max(...inRow.map((control) => control.box.y + control.box.height)),
+  }
+}
+
+/** 两个包围盒的间距：互不相交时为横向或纵向留白中较大者，相交时为负值 */
+function gapBetween(left: Box, right: Box): number {
+  const horizontalGap = Math.max(right.x - (left.x + left.width), left.x - (right.x + right.width))
+  const verticalGap = Math.max(right.y - (left.y + left.height), left.y - (right.y + right.height))
+  return Math.max(horizontalGap, verticalGap)
+}
+
+/**
+ * 断言工具条相对舞台顶行的位置：放不进顶行两块控件之间时在整行控件下方 8–12px，
+ * 放得下时留在顶行（与顶行控件处在同一高度带）。
+ */
+function expectToolbarPlacement(
+  layout: ToolbarLayout,
+  expected: '顶行下方' | '顶行',
+  label: string,
+): void {
+  const band = stageTopRowBand(layout)
+  expect(band, `${label}：舞台顶行控件`).not.toBeNull()
+  if (expected === '顶行下方') {
+    const droppedLabel = `${label}：下移后的工具条上缘（顶行 ${band!.top.toFixed(1)}–${band!.bottom.toFixed(1)}px）`
+    expect(layout.toolbar.y, droppedLabel).toBeGreaterThanOrEqual(
+      band!.bottom + TOP_ROW_GAP_MIN - 0.5,
+    )
+    expect(layout.toolbar.y, droppedLabel).toBeLessThanOrEqual(band!.bottom + TOP_ROW_GAP_MAX + 0.5)
+    return
+  }
+  expect(layout.toolbar.y, `${label}：留在顶行的工具条上缘`).toBeLessThan(band!.bottom - 1)
+  expect(
+    layout.toolbar.y + layout.toolbar.height,
+    `${label}：留在顶行的工具条下缘`,
+  ).toBeGreaterThan(band!.top + 1)
 }
 
 function childByClass(layout: ToolbarLayout, className: string): ToolbarChild {
@@ -237,7 +312,7 @@ function expectDisjoint(left: Box, right: Box, label: string): void {
   expect(separated, `${label}：两处包围盒不应重叠`).toBe(true)
 }
 
-/** 断言工具条是一行：不换行、不收缩、不溢出，整体居中落在舞台内，子元素互不重叠 */
+/** 断言工具条是一行：不换行、不收缩、不溢出，整体居中落在舞台内，子元素互不重叠，且不盖住舞台顶行控件 */
 function expectSingleRowToolbar(
   layout: ToolbarLayout,
   expected: { readonly collapseLevel: string; readonly count: string; readonly label: string },
@@ -264,6 +339,18 @@ function expectSingleRowToolbar(
     Math.abs(toolbarCenterX - stageCenterX),
     `${label}：工具条水平居中偏差`,
   ).toBeLessThanOrEqual(1)
+
+  // 工具条按整个舞台居中后变宽：与顶行的缩放条 / 归因开关两两不相交（留白不小于 8px），控件都在舞台内
+  const topRowIds = layout.topRow.map((control) => control.testId)
+  expect(topRowIds, `${label}：舞台顶行控件`).toContain('viewport-bar')
+  for (const control of layout.topRow) {
+    const controlLabel = `${label} 顶行控件 ${control.testId}`
+    expectFullyInside(control.box, layout.stage, 0.5, controlLabel)
+    expect(
+      gapBetween(layout.toolbar, control.box),
+      `${controlLabel}：与工具条的留白`,
+    ).toBeGreaterThanOrEqual(TOP_ROW_GAP_MIN - 0.5)
+  }
 
   for (const child of layout.children) {
     const childLabel = `${label} .${child.className || child.text}`
@@ -392,6 +479,12 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
           count: '已选 1',
           label: `${panelState} 单选`,
         })
+        // 缩放条与归因开关都在：面板展开时舞台放不下 → 下移到顶行下方；收起后放得下 → 留在顶行
+        expect(
+          single.topRow.map((control) => control.testId),
+          `${panelState} 单选：舞台顶行控件`,
+        ).toEqual(expect.arrayContaining(['viewport-bar', 'attribution-legend']))
+        expectToolbarPlacement(single, expanded ? '顶行下方' : '顶行', `${panelState} 单选`)
         // 常见宽度下不过度收纳：色板与其余全部动作都留在工具条上，且宽度没有被压缩
         expect(childByClass(single, 'selbar-swatches').box.width).toBeGreaterThan(100)
         await expect(toolbar.locator('.selbar-swatch')).toHaveCount(6)
@@ -409,6 +502,11 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
           count: '已选 12',
           label: `${panelState} 多选`,
         })
+        expect(
+          multi.topRow.map((control) => control.testId),
+          `${panelState} 多选：舞台顶行控件`,
+        ).toEqual(expect.arrayContaining(['viewport-bar', 'attribution-legend']))
+        expectToolbarPlacement(multi, expanded ? '顶行下方' : '顶行', `${panelState} 多选`)
         for (const label of ['水平居中', '垂直居中']) {
           const alignButton = childByText(multi, label)
           expect(alignButton, `${panelState} 多选：${label}按钮`).toBeDefined()
@@ -573,6 +671,8 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
         count: '已选 12',
         label: `${preset.name}（${preset.id}）多选`,
       })
+      // 1366×768 + 面板展开：多选工具条最宽，任何预设下都放不进顶行两块控件之间 → 下移
+      expectToolbarPlacement(layout, '顶行下方', `${preset.name}（${preset.id}）多选`)
     }
   })
 
@@ -624,6 +724,10 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
         layout.toolbar.y + layout.toolbar.height,
       )
       expectFullyInside(popoverBox, scrollport, 0.5, `${label}：弹层`)
+      // 下移后的工具条连同弹层都落在顶行控件下方，不盖住缩放条 / 归因开关
+      for (const control of layout.topRow) {
+        expectDisjoint(popoverBox, control.box, `${label}：弹层与顶行控件 ${control.testId}`)
+      }
 
       const items = popover.locator('[role="menuitem"]')
       await expect(items).toHaveCount(10)
@@ -653,5 +757,83 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
       await expect(page.locator('.selbar-count')).toHaveText('已选 12')
       expect((await readToolbarLayout(page)).collapseLevel).toBe('2')
     }
+  })
+
+  test('@F9.5 专注模式下让开左上角浮岛，舞台底部的缩放条不算顶行', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await openSeededCanvasWorkspace(page, { document: seedTwelveShapes() })
+    const toolbar = page.getByTestId('selection-toolbar')
+    const topRowIds = (layout: ToolbarLayout) => layout.topRow.map((control) => control.testId)
+    const hud = page.getByTestId('zen-hud')
+
+    await page.locator(`.canvas-frame svg g[data-element-id="${NODE_IDS[0]}"]`).click()
+    await page.keyboard.press('Control+a')
+    await expect(page.locator('.selbar-count')).toHaveText('已选 12')
+    await waitForStableBox(toolbar)
+
+    // 进入专注模式：左上角出现浮岛，缩放条移到舞台底部
+    await page.getByTestId('zen-mode-toggle-btn').click()
+    await expect(page.locator('.app-shell')).toHaveClass(/is-zen-mode/)
+    await waitForStableBox(hud)
+    await waitForStableBox(toolbar)
+
+    // 1366 宽：工具条放得下 → 留在顶行（与浮岛同一高度带），底部的缩放条在它下方
+    let layout = await readToolbarLayout(page)
+    expect(topRowIds(layout)).toEqual(expect.arrayContaining(['zen-hud', 'viewport-bar']))
+    expectSingleRowToolbar(layout, {
+      collapseLevel: '0',
+      count: '已选 12',
+      label: '专注 1366 多选',
+    })
+    expectToolbarPlacement(layout, '顶行', '专注 1366 多选')
+    const bottomZoomBar = layout.topRow.find((control) => control.testId === 'viewport-bar')!.box
+    expect(bottomZoomBar.y, '专注模式下缩放条在舞台底部').toBeGreaterThan(layout.stage.height / 2)
+    expect(
+      Math.abs(layout.toolbar.x + layout.toolbar.width / 2 - layout.stage.width / 2),
+      '专注 1366 多选：工具条仍按整个舞台居中',
+    ).toBeLessThanOrEqual(1)
+
+    // 缩到 1024 宽：工具条压到浮岛 → 下移到浮岛与归因开关下方；底部的缩放条不参与
+    await page.setViewportSize({ width: 1024, height: 700 })
+    await waitForStableBox(hud)
+    await waitForStableBox(toolbar)
+    layout = await readToolbarLayout(page)
+    expectSingleRowToolbar(layout, {
+      collapseLevel: '0',
+      count: '已选 12',
+      label: '专注 1024 多选',
+    })
+    expectToolbarPlacement(layout, '顶行下方', '专注 1024 多选')
+    const hudBox = layout.topRow.find((control) => control.testId === 'zen-hud')!.box
+    expect(layout.toolbar.y, '专注 1024 多选：下移到浮岛下方').toBeGreaterThanOrEqual(
+      hudBox.y + hudBox.height + TOP_ROW_GAP_MIN - 0.5,
+    )
+    expect(
+      Math.abs(layout.toolbar.x + layout.toolbar.width / 2 - layout.stage.width / 2),
+      '专注 1024 多选：下移后仍按整个舞台居中',
+    ).toBeLessThanOrEqual(1)
+
+    // 放回 1366 宽：重新适配，回到顶行
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await waitForStableBox(hud)
+    await waitForStableBox(toolbar)
+    expectToolbarPlacement(await readToolbarLayout(page), '顶行', '专注 1366 多选（缩放窗口后）')
+
+    // 退出专注模式：浮岛消失、缩放条回到左上角；面板处于展开状态（舞台约 762px）→ 下移
+    await page.getByTestId('exit-zen-mode-btn').click()
+    await expect(page.locator('.app-shell')).not.toHaveClass(/is-zen-mode/)
+    await expect(hud).toHaveCount(0)
+    await expect(page.locator('.selbar-count')).toHaveText('已选 12')
+    await waitForStableBox(toolbar)
+    layout = await readToolbarLayout(page)
+    expect(topRowIds(layout)).toEqual(
+      expect.arrayContaining(['viewport-bar', 'attribution-legend']),
+    )
+    expectSingleRowToolbar(layout, {
+      collapseLevel: '0',
+      count: '已选 12',
+      label: '退出专注模式 1366 多选',
+    })
+    expectToolbarPlacement(layout, '顶行下方', '退出专注模式 1366 多选')
   })
 })
