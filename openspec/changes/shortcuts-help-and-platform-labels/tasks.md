@@ -15,9 +15,10 @@
 
 ## 3. 快捷键帮助面板
 
-- [ ] 3.1 新增 `src/app/ui/ShortcutsHelp.tsx`：按「画布 / 全局 / 对话输入」分组列出逐条核实过的快捷键，复用 `modalGuard`（登记模态层、`inert` 隔离、`Tab` 循环、`Esc` 关闭、焦点归还）
-- [ ] 3.2 新增面板样式（正文 14px、最小 12px）与顶栏「?」图标
-- [ ] 3.3 单测：`ShortcutsHelp` 组件级（清单与分组、焦点循环、`Esc` / `?` 关闭、焦点归还、`inert` 标记）
+- [x] 3.1 新增 `src/app/shortcutCatalog.ts`：按「画布 / 全局 / 对话输入」分组的快捷键清单，逐条到源码核实
+- [x] 3.2 新增 `src/app/ui/ShortcutsHelp.tsx`：复用 `modalGuard`（登记模态层、`inert` 隔离、`Tab` 循环、`Esc` 关闭、焦点归还）
+- [x] 3.3 新增面板样式（正文 14px、最小 12px）与顶栏「?」图标
+- [x] 3.4 单测：`ShortcutsHelp` 组件级（清单与分组、平台化按键、焦点循环、`Esc` / `?` 关闭、焦点归还、`inert` 标记）
 
 ## 4. 工作台接入
 

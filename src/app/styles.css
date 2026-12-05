@@ -2835,6 +2835,158 @@ summary:focus-visible {
   color: #fff;
 }
 
+/*
+ * 快捷键帮助面板(issue #157):与确认弹窗同为模态层,沿用其层级与遮罩语汇。
+ * 配色全部取主题变量:主题预设经 --ac-* 下发,未下发时回落到基础变量。
+ * 正文字号 14px,最小 12px。
+ */
+.shortcuts-backdrop {
+  position: fixed;
+  inset: 0;
+  /* 与确认弹窗同级:高于设置抽屉(211)与全局提示(220),低于顶栏浮层(300 / 320)与命令面板(400) */
+  z-index: 230;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(8px);
+}
+
+.shortcuts-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(880px, 100%);
+  max-height: calc(100vh - 48px);
+  padding: 20px 22px 18px;
+  border: 1px solid var(--ac-line-strong, var(--line));
+  border-radius: 16px;
+  background: var(--ac-elevated, var(--surface));
+  color: var(--ac-text, var(--text));
+  box-shadow: var(--ac-shadow, 0 24px 70px rgba(15, 23, 42, 0.18));
+}
+
+/* 焦点落在面板容器上时给出可见的焦点环(打开面板后的初始焦点位置) */
+.shortcuts-dialog:focus-visible,
+.shortcuts-close:focus-visible {
+  outline: 2px solid var(--ac-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.shortcuts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.shortcuts-head h2 {
+  margin: 0;
+  color: var(--ac-text, var(--text));
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.shortcuts-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ac-line, var(--line));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ac-muted, var(--muted));
+  cursor: pointer;
+}
+
+.shortcuts-close:hover {
+  background: var(--ac-accent-soft, var(--surface-3));
+  color: var(--ac-text, var(--text));
+}
+
+.shortcuts-platform-note {
+  margin: 4px 0 14px;
+  color: var(--ac-muted, var(--muted));
+  font-size: 12px;
+}
+
+.shortcuts-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 18px 24px;
+  overflow-y: auto;
+}
+
+.shortcuts-group h3 {
+  margin: 0 0 6px;
+  color: var(--ac-muted, var(--muted));
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.shortcuts-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.shortcuts-table th,
+.shortcuts-table td {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--ac-line, var(--line));
+  text-align: left;
+  vertical-align: middle;
+}
+
+.shortcuts-table thead th {
+  padding: 3px 0 4px;
+  color: var(--ac-dim, var(--ac-muted, var(--muted)));
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* 操作列:行标题,不加粗,与说明文字同等可读 */
+.shortcuts-table tbody th {
+  color: var(--ac-muted, var(--muted));
+  font-weight: 400;
+  padding-right: 10px;
+}
+
+.shortcuts-table tbody td {
+  color: var(--ac-text, var(--text));
+  white-space: nowrap;
+}
+
+.shortcut-key {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--ac-line-strong, var(--line));
+  border-radius: 6px;
+  background: var(--ac-accent-soft, var(--surface-3));
+  color: var(--ac-text, var(--text));
+  font-family: var(--ac-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.shortcut-key-sep {
+  margin: 0 4px;
+  color: var(--ac-dim, var(--ac-muted, var(--muted)));
+  font-size: 12px;
+}
+
+@media (max-width: 720px) {
+  .shortcuts-backdrop {
+    padding: 12px;
+  }
+
+  .shortcuts-dialog {
+    max-height: calc(100vh - 24px);
+  }
+}
+
 /* M2: Agent 停止/重试 */
 .stop-btn {
   background: #1d232b;

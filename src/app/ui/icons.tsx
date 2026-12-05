@@ -380,3 +380,13 @@ export function MinimizeIcon(props: AppIconProps) {
     </Icon>
   )
 }
+
+export function HelpIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.2 9.2a2.9 2.9 0 015.6 1c0 1.9-2.8 2.5-2.8 4" />
+      <path d="M12 17.2h.01" />
+    </Icon>
+  )
+}
