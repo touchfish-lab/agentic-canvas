@@ -1272,13 +1272,45 @@ summary:focus-visible {
   border-radius: 3px 11px 11px 11px;
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.55;
 }
 
 .error-bubble svg {
   flex: 0 0 auto;
   margin-top: 1px;
+}
+
+/* issue #165:错误气泡承载「发生了什么 / 建议动作 / 服务端原文」与操作按钮 */
+.error-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.error-headline {
+  font-weight: 600;
+}
+
+.error-detail {
+  opacity: 0.85;
+}
+
+.error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.error-copy-status {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .error-bubble .error-retry {
@@ -3057,16 +3089,17 @@ summary:focus-visible {
   background: #1d232b;
 }
 
+.error-action-btn,
 .error-retry-btn {
-  margin-left: 6px;
-  padding: 1px 6px;
+  padding: 2px 8px;
   border: 1px solid rgba(15, 118, 110, 0.25);
   border-radius: 5px;
   color: var(--accent);
-  font-size: 9px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
+.error-action-btn:hover,
 .error-retry-btn:hover {
   background: var(--accent-soft);
 }
@@ -3737,6 +3770,13 @@ summary:focus-visible {
   border: 1px solid rgba(255, 120, 120, 0.24);
   background: rgba(255, 80, 80, 0.08);
   color: #ffb3b3;
+}
+
+/* 深色工作区里强调色压在深底上对比度不足,气泡内的操作按钮改用气泡文字色(issue #165) */
+.app-shell.is-workspace.is-dark-workspace .error-action-btn,
+.app-shell.is-workspace.is-dark-workspace .error-retry-btn {
+  color: inherit;
+  border-color: currentColor;
 }
 
 .app-shell.is-workspace.is-dark-workspace .restore-warning {

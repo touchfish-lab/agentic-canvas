@@ -980,9 +980,19 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     loadCanvasPromptQueue(activeSession?.id ?? 'default'),
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // 设置抽屉打开后要定位到的区域(issue #165):从错误气泡「打开设置」进来时定位到供应商配置,关闭后清空
+  const [settingsLocate, setSettingsLocate] = useState<'provider' | null>(null)
   // 稳定的关闭回调:设置抽屉的焦点与 Esc 副作用以它为依赖,引用一旦变化就会在 App 重渲染时
   // 把焦点抢回抽屉面板,导致压在抽屉上的确认弹窗关闭后焦点无法归还给触发按钮
-  const closeSettings = useCallback(() => setSettingsOpen(false), [])
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false)
+    setSettingsLocate(null)
+  }, [])
+  /** 错误气泡「打开设置」(issue #165):打开设置抽屉并直接定位到供应商配置 */
+  const openProviderSettings = useCallback(() => {
+    setSettingsLocate('provider')
+    setSettingsOpen(true)
+  }, [])
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
@@ -1535,6 +1545,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             saveStatus={saveStatus}
             onRetrySave={retrySave}
             onSavePromptQueue={savePromptQueue}
+            onOpenProviderSettings={openProviderSettings}
           />
         </ActiveHarnessProvider>
       )}
@@ -1542,6 +1553,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       <SettingsDrawer
         open={settingsOpen}
         onClose={closeSettings}
+        locate={settingsLocate ?? undefined}
         modeOptions={modeOptions}
         activeMode={agentMode}
         onModeChange={handleModeChange}
@@ -1687,6 +1699,8 @@ interface WorkspaceShellProps {
   readonly onRetrySave: () => SaveStatus
   /** 切换或新建画布前把当前画布的待发送队列落盘, 结果并入保存状态 */
   readonly onSavePromptQueue: (canvasId: string, prompts: readonly CanvasPrompt[]) => void
+  /** 错误气泡「打开设置」:打开设置抽屉并定位到供应商配置(issue #165) */
+  readonly onOpenProviderSettings?: () => void
 }
 
 function WorkspaceShell({
@@ -1750,6 +1764,7 @@ function WorkspaceShell({
   saveStatus,
   onRetrySave,
   onSavePromptQueue,
+  onOpenProviderSettings,
 }: WorkspaceShellProps) {
   const harness = useContext(HarnessContext)!
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
@@ -4010,6 +4025,7 @@ function WorkspaceShell({
               canvasElements={mentionableElements}
               onMentionedIdsChange={onMentionedIdsChange}
               onImportCanvasFile={onImportCanvasFile}
+              onOpenProviderSettings={onOpenProviderSettings}
               elementLabels={elementLabels}
               revertedEpisodes={revertedEpisodes}
               onRevertEpisode={handleRequestRevertEpisode}
@@ -4565,6 +4581,7 @@ function WorkspaceShell({
                         onMentionedIdsChange={onMentionedIdsChange}
                         onHoverHighlight={basePanelDeps.onHighlight}
                         onImportCanvasFile={onImportCanvasFile}
+                        onOpenProviderSettings={onOpenProviderSettings}
                         elementLabels={elementLabels}
                         revertedEpisodes={revertedEpisodes}
                         onRevertEpisode={handleRequestRevertEpisode}

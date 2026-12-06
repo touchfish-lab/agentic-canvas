@@ -52,6 +52,11 @@ export interface SettingsDrawerProps {
   readonly onUserNameChange?: (name: string) => void
   readonly onClearAllCanvas: () => void
   readonly canvasCount: number
+  /**
+   * 打开后要定位到的区域(issue #165):`provider` 表示滚动到供应商配置并把键盘焦点移到 API Key 输入框。
+   * 缺省时只把焦点放到抽屉面板本身。
+   */
+  readonly locate?: 'provider'
 }
 
 const EFFORT_OPTIONS: readonly {
@@ -99,6 +104,7 @@ export function SettingsDrawer({
   onUserNameChange,
   onClearAllCanvas,
   canvasCount,
+  locate,
 }: SettingsDrawerProps) {
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -109,8 +115,17 @@ export function SettingsDrawer({
     }
     window.addEventListener('keydown', onKeyDown)
     panelRef.current?.focus()
+    if (locate === 'provider') {
+      // 从错误气泡「打开设置」进来:滚动到供应商配置卡片,并把键盘焦点直接放到 API Key 输入框
+      const scope: ParentNode = panelRef.current ?? document
+      const card = scope.querySelector<HTMLElement>('[data-testid="provider-config-card"]')
+      if (card !== null && typeof card.scrollIntoView === 'function') {
+        card.scrollIntoView({ block: 'start' })
+      }
+      scope.querySelector<HTMLElement>('[data-testid="provider-api-key-input"]')?.focus()
+    }
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onClose])
+  }, [open, onClose, locate])
 
   if (!open) return null
 

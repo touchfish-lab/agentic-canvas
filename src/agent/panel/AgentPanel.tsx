@@ -30,6 +30,11 @@ import {
 } from '../skills/catalog'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry } from './types'
 import {
+  formatProviderFailureReport,
+  isProviderSettingsFailure,
+  parseProviderFailureMessage,
+} from '../runtime/providerErrors'
+import {
   AlertIcon,
   BotIcon,
   ChevronIcon,
@@ -180,6 +185,11 @@ export interface AgentPanelProps {
   /** 已被撤销的 episode 集合与定向撤回回调 */
   readonly revertedEpisodes?: ReadonlySet<string>
   readonly onRevertEpisode?: (episode: string) => void
+  /**
+   * 401 / 403 这类要改配置才能解决的失败:错误气泡「打开设置」按钮的回调。
+   * 由组装层打开设置抽屉并定位到供应商配置;面板不依赖设置界面的实现。
+   */
+  readonly onOpenProviderSettings?: () => void
 }
 
 function TokenRing({ used, limit }: { readonly used: number; readonly limit: number }) {
@@ -223,6 +233,130 @@ function TokenRing({ used, limit }: { readonly used: number; readonly limit: num
   )
 }
 
+/** 「复制错误详情」的结果提示 */
+type CopyState = 'idle' | 'copied' | 'failed'
+
+/**
+ * 写入剪贴板:优先用异步剪贴板接口;非安全上下文(如局域网 IP 访问)或权限被拒时,
+ * 退回到临时输入框方案,并把焦点还给原来的元素。
+ */
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard !== undefined) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // 权限被拒或文档失焦:继续尝试下面的兼容方案
+    }
+  }
+  const previousFocus = document.activeElement
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.top = '0'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  try {
+    textarea.select()
+    return typeof document.execCommand === 'function' && document.execCommand('copy')
+  } finally {
+    textarea.remove()
+    if (previousFocus instanceof HTMLElement) previousFocus.focus()
+  }
+}
+
+interface ErrorEntryProps {
+  readonly entry: Extract<ChatEntry, { kind: 'error' }>
+  readonly retry: () => Promise<void>
+  readonly canRetry: boolean
+  readonly onOpenProviderSettings?: () => void
+}
+
+/**
+ * 消息流里的错误条目(issue #165)。
+ * 供应商请求失败时 message 是 Runtime 编排好的固定格式,这里还原成「发生了什么 / 建议动作 / 服务端原文与状态码」,
+ * 并提供「打开设置」(仅 401 / 403)、「复制错误详情」;其它 Runtime 错误仍按原文展示。
+ * 「重试」按钮的出现条件与行为保持不变。
+ */
+function ErrorEntry({ entry, retry, canRetry, onOpenProviderSettings }: ErrorEntryProps) {
+  const [copyState, setCopyState] = useState<CopyState>('idle')
+  const failure = parseProviderFailureMessage(entry.message)
+
+  const handleCopy = async (): Promise<void> => {
+    if (failure === null) return
+    const copied = await copyTextToClipboard(formatProviderFailureReport(failure))
+    setCopyState(copied ? 'copied' : 'failed')
+  }
+
+  const showSettings =
+    failure !== null &&
+    isProviderSettingsFailure(failure.kind) &&
+    onOpenProviderSettings !== undefined
+  const showRetry = entry.retryable && canRetry
+
+  return (
+    <>
+      <div className="error-bubble" role="alert" data-testid="agent-error-bubble">
+        <AlertIcon size={13} />
+        <div className="error-content">
+          {failure === null ? (
+            <span>{entry.message}</span>
+          ) : (
+            <>
+              <span className="error-headline">{failure.headline}</span>
+              <span className="error-suggestion">建议：{failure.suggestion}</span>
+              <span className="error-detail">{failure.detailLine}</span>
+            </>
+          )}
+          {(showSettings || failure !== null || showRetry) && (
+            <div className="error-actions">
+              {showSettings && (
+                <button
+                  type="button"
+                  className="error-action-btn"
+                  data-testid="error-open-settings"
+                  onClick={onOpenProviderSettings}
+                >
+                  打开设置
+                </button>
+              )}
+              {failure !== null && (
+                <button
+                  type="button"
+                  className="error-action-btn"
+                  data-testid="error-copy-details"
+                  onClick={() => void handleCopy()}
+                >
+                  复制错误详情
+                </button>
+              )}
+              {showRetry && (
+                <>
+                  <span className="error-retry">(可重试)</span>
+                  <button
+                    type="button"
+                    className="error-retry-btn"
+                    data-testid="error-retry"
+                    onClick={() => void retry()}
+                  >
+                    重试
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+      {copyState !== 'idle' && (
+        <span className="error-copy-status" role="status">
+          {copyState === 'copied' ? '错误详情已复制' : '复制失败，请手动选择上方文字复制'}
+        </span>
+      )}
+    </>
+  )
+}
+
 /**
  * 渲染消息流里的一条条目。
  * replyTexts 是每条 Agent 回复应当显示的文本(issue #163:与工具结果原文重复的部分已剔除);
@@ -233,6 +367,7 @@ function renderEntryNode(
   retry: () => Promise<void>,
   canRetry: boolean,
   replyTexts?: ReadonlyMap<string, string>,
+  onOpenProviderSettings?: () => void,
 ): ReactNode {
   if (entry.kind === 'user') {
     return (
@@ -303,18 +438,12 @@ function renderEntryNode(
       </div>
       <div className="message-body">
         <div className="message-meta">Agent</div>
-        <div className="error-bubble" role="alert">
-          <AlertIcon size={13} />
-          <span>{entry.message}</span>
-          {entry.retryable && canRetry && (
-            <>
-              <span className="error-retry">(可重试)</span>
-              <button type="button" className="error-retry-btn" onClick={() => void retry()}>
-                重试
-              </button>
-            </>
-          )}
-        </div>
+        <ErrorEntry
+          entry={entry}
+          retry={retry}
+          canRetry={canRetry}
+          onOpenProviderSettings={onOpenProviderSettings}
+        />
       </div>
     </li>
   )
@@ -365,6 +494,7 @@ function AgentPanelView({
   elementLabels,
   revertedEpisodes,
   onRevertEpisode,
+  onOpenProviderSettings,
 }: AgentPanelProps & { readonly harness: UseAgentHarnessResult }) {
   const isFeed = variant === 'feed'
   const isSidebar = variant === 'sidebar'
@@ -747,7 +877,13 @@ function AgentPanelView({
                       {userAndThinking.length > 0 && (
                         <ol className="message-list">
                           {userAndThinking.map((entry) =>
-                            renderEntryNode(entry, handleRetryWithMentions, canRetry, replyTexts),
+                            renderEntryNode(
+                              entry,
+                              handleRetryWithMentions,
+                              canRetry,
+                              replyTexts,
+                              onOpenProviderSettings,
+                            ),
                           )}
                         </ol>
                       )}
@@ -773,7 +909,13 @@ function AgentPanelView({
                       {visibleReplies.length > 0 && (
                         <ol className="message-list">
                           {visibleReplies.map((entry) =>
-                            renderEntryNode(entry, handleRetryWithMentions, canRetry, replyTexts),
+                            renderEntryNode(
+                              entry,
+                              handleRetryWithMentions,
+                              canRetry,
+                              replyTexts,
+                              onOpenProviderSettings,
+                            ),
                           )}
                         </ol>
                       )}
@@ -811,7 +953,13 @@ function AgentPanelView({
                 {(visibleEntries.length > 0 || busy) && (
                   <ol className="message-list" aria-label="消息流">
                     {visibleEntries.map((entry) =>
-                      renderEntryNode(entry, handleRetryWithMentions, canRetry, replyTexts),
+                      renderEntryNode(
+                        entry,
+                        handleRetryWithMentions,
+                        canRetry,
+                        replyTexts,
+                        onOpenProviderSettings,
+                      ),
                     )}
                     {busy && (
                       <li className="message-row agent">
