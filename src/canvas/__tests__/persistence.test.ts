@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { createCanvasStore } from '../store'
-import { attachPersistenceSaver, restoreCanvasFromStorage } from '../persistence'
-import { MemoryStorageAdapter } from '../../shared/persistence'
+import {
+  attachPersistenceSaver,
+  createAppCanvasStorage,
+  restoreCanvasFromStorage,
+  saveDocumentWithResult,
+  type StorageWriteResult,
+} from '../persistence'
+import {
+  LocalStorageNamespaceAdapter,
+  MemoryStorageAdapter,
+  type NamespaceStorageService,
+  type StorageLike,
+} from '../../shared/persistence'
 import { type AttributedTransaction, createHlc } from '../../shared/transaction'
 import {
   createEmptyCanvasDocument,
@@ -198,5 +209,169 @@ describe('画布刷新恢复链路 (任务 5.3, M1-G)', () => {
     expect(storage.getRawItem('canvas', 'agentic_canvas_doc')).toContain('el-1')
 
     detach()
+  })
+})
+
+/** 可控的浏览器 Storage 替身: 各方法按需抛出指定异常, 其余行为与正常存储一致 */
+class ControllableStorage implements StorageLike {
+  private readonly map = new Map<string, string>()
+  setItemError: (() => unknown) | null = null
+  getItemError: (() => unknown) | null = null
+  writes = 0
+
+  get length(): number {
+    return this.map.size
+  }
+
+  getItem(key: string): string | null {
+    if (this.getItemError !== null) throw this.getItemError()
+    return this.map.get(key) ?? null
+  }
+
+  setItem(key: string, value: string): void {
+    if (this.setItemError !== null) throw this.setItemError()
+    this.writes += 1
+    this.map.set(key, value)
+  }
+
+  removeItem(key: string): void {
+    this.map.delete(key)
+  }
+
+  key(index: number): string | null {
+    return Array.from(this.map.keys())[index] ?? null
+  }
+}
+
+const quotaError = () => new DOMException('QuotaExceededError', 'QuotaExceededError')
+const securityError = () => new DOMException('Access is denied for this document.', 'SecurityError')
+
+describe('本地写入如实上报成败(issue #159)', () => {
+  it('写入成功时返回成功, 自动保存把结果交给 onWrite', () => {
+    const backend = new ControllableStorage()
+    const { storage, unavailableReason } = createAppCanvasStorage(backend)
+    expect(unavailableReason).toBeNull()
+
+    const results: StorageWriteResult[] = []
+    const store = createCanvasStore()
+    const detach = attachPersistenceSaver(store, storage, undefined, (result) =>
+      results.push(result),
+    )
+    store.applyTransaction(buildCreateTransaction(shape('el-1'), 0))
+    detach()
+
+    expect(results).toEqual([{ ok: true }])
+    expect(storage.getRawItem('canvas', 'agentic_canvas_doc')).toContain('el-1')
+  })
+
+  it('setItem 抛出 QuotaExceededError: 返回失败与原因, 不抛异常', () => {
+    const backend = new ControllableStorage()
+    const { storage } = createAppCanvasStorage(backend)
+    backend.setItemError = quotaError
+
+    const results: StorageWriteResult[] = []
+    const store = createCanvasStore()
+    const detach = attachPersistenceSaver(store, storage, undefined, (result) =>
+      results.push(result),
+    )
+    expect(() => store.applyTransaction(buildCreateTransaction(shape('el-1'), 0))).not.toThrow()
+    detach()
+
+    expect(results).toEqual([{ ok: false, kind: 'failed', reason: '浏览器本地存储空间已满' }])
+    // 界面里的事务本身不受影响
+    expect(Object.keys(store.getDocument().elements)).toEqual(['el-1'])
+  })
+
+  it('浏览器把配额错误推迟到下一次访问才抛: 回读时取回异常, 同样判为失败', () => {
+    const backend = new ControllableStorage()
+    const { storage } = createAppCanvasStorage(backend)
+    // setItem 当场不报错, 但没有真正写进去, 直到下一次读取才抛出配额错误
+    backend.setItemError = () => {
+      backend.getItemError = quotaError
+    }
+
+    expect(saveDocumentWithResult(storage, createEmptyCanvasDocument())).toEqual({
+      ok: false,
+      kind: 'failed',
+      reason: '浏览器本地存储空间已满',
+    })
+  })
+
+  it('既不抛错也没有写进去: 回读对不上, 判为失败', () => {
+    const backend = new ControllableStorage()
+    const { storage } = createAppCanvasStorage(backend)
+    // setItem 静默丢弃
+    backend.setItemError = () => undefined
+
+    const result = saveDocumentWithResult(storage, createEmptyCanvasDocument())
+
+    expect(result).toEqual({ ok: false, kind: 'failed', reason: '浏览器没有完成这次本地写入' })
+  })
+
+  it('访问本地存储被浏览器拒绝: 按整体不可用上报, 之后不再提示可以重试', () => {
+    const backend = new ControllableStorage()
+    const { storage } = createAppCanvasStorage(backend)
+    backend.setItemError = securityError
+
+    expect(saveDocumentWithResult(storage, createEmptyCanvasDocument())).toEqual({
+      ok: false,
+      kind: 'unavailable',
+      reason: '浏览器禁用了本地存储',
+    })
+  })
+
+  it('环境里没有 localStorage: 退到内存后端并上报不可用, 应用其余部分照常读写', () => {
+    const { storage, unavailableReason } = createAppCanvasStorage()
+
+    expect(unavailableReason).toBe('浏览器禁用了本地存储')
+    expect(storage.getRawItem('canvas', 'agentic_canvas_doc')).toBeNull()
+    expect(saveDocumentWithResult(storage, createEmptyCanvasDocument())).toEqual({
+      ok: false,
+      kind: 'unavailable',
+      reason: '浏览器禁用了本地存储',
+    })
+  })
+
+  it('内容已经原样在存储里时不重复写, 并按成功上报', () => {
+    const backend = new ControllableStorage()
+    const { storage } = createAppCanvasStorage(backend)
+    const document = createEmptyCanvasDocument()
+
+    expect(saveDocumentWithResult(storage, document)).toEqual({ ok: true })
+    const writesAfterFirstSave = backend.writes
+    expect(saveDocumentWithResult(storage, document)).toEqual({ ok: true })
+
+    expect(backend.writes).toBe(writesAfterFirstSave)
+  })
+
+  it('未经装配的存储服务写入抛错: 同样带回失败, 不向外抛', () => {
+    const throwing: NamespaceStorageService = {
+      getRawItem: () => null,
+      setRawItem: () => {
+        throw quotaError()
+      },
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+      clearNamespace: () => undefined,
+    }
+
+    expect(saveDocumentWithResult(throwing, createEmptyCanvasDocument())).toEqual({
+      ok: false,
+      kind: 'failed',
+      reason: '浏览器本地存储空间已满',
+    })
+  })
+
+  it('未经装配的适配器吞掉写入异常: 靠回读核对判为失败', () => {
+    const backend = new ControllableStorage()
+    backend.setItemError = quotaError
+    const storage = new LocalStorageNamespaceAdapter(backend)
+
+    expect(saveDocumentWithResult(storage, createEmptyCanvasDocument())).toEqual({
+      ok: false,
+      kind: 'failed',
+      reason: '浏览器没有完成这次本地写入',
+    })
   })
 })

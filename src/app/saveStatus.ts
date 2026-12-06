@@ -89,8 +89,17 @@ export class SaveStatusTracker {
     }
   }
 
-  /** 供 useSyncExternalStore 读取当前状态 */
-  getSnapshot = (): SaveStatus => this.status
+  /**
+   * 读取当前状态。
+   * 快照按需重新汇合: 写入进行期间(尚未上报结果)读到的是「保存中」,
+   * 内容不变时保持同一个引用。写入是同步的, 这一段只对同一段调用内的读取者可见,
+   * 订阅者只在上报之后被通知, 不会为它多重渲染一次。
+   */
+  getSnapshot = (): SaveStatus => {
+    const next = this.aggregate()
+    if (!sameStatus(this.status, next)) this.status = next
+    return this.status
+  }
 
   /** 订阅状态跃迁(变坏 / 恢复), 用来弹一次性的全局轻提示 */
   onTransition = (listener: TransitionListener): (() => void) => {
@@ -139,16 +148,16 @@ export class SaveStatusTracker {
   }
 
   private refresh(): SaveStatusTransition {
-    const next = this.aggregate()
-    const transition: SaveStatusTransition = !isBroken(this.status)
+    const previous = this.status
+    const next = this.getSnapshot()
+    const transition: SaveStatusTransition = !isBroken(previous)
       ? isBroken(next)
         ? 'broken'
         : 'none'
       : next.kind === 'saved'
         ? 'recovered'
         : 'none'
-    if (!sameStatus(this.status, next)) {
-      this.status = next
+    if (previous !== next) {
       for (const listener of this.statusListeners) listener()
     }
     if (transition !== 'none') {
