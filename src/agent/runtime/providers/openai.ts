@@ -2,7 +2,7 @@
 
 import type { ToolDefinition } from '../../../shared/tool-protocol'
 import { parseToolArguments } from './arguments'
-import { ProviderRequestError } from './errors'
+import { providerHttpFailure, providerStreamInterrupted } from '../providerErrors'
 import { readSseData } from './sse'
 import type {
   ProviderAdapter,
@@ -190,18 +190,10 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         response = await this.sendCompletionRequest(request, false)
         if (!response.ok) {
           const retryBody = await response.text().catch(() => '')
-          throw new ProviderRequestError(
-            `OpenAI-compatible 请求失败: HTTP ${response.status}`,
-            response.status,
-            retryBody,
-          )
+          throw providerHttpFailure(response.status, retryBody, response.statusText)
         }
       } else {
-        throw new ProviderRequestError(
-          `OpenAI-compatible 请求失败: HTTP ${response.status}`,
-          response.status,
-          errorBody,
-        )
+        throw providerHttpFailure(response.status, errorBody, response.statusText)
       }
     }
 
@@ -264,7 +256,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
 
     // 既没有 [DONE] 也没有 finish_reason:流被截断,累积的 tool-call 可能只有半截参数
     if (!sawDone && !sawFinishReason) {
-      throw new ProviderRequestError('OpenAI-compatible 流在完成前中断', 502, '')
+      throw providerStreamInterrupted('OpenAI-compatible 流在完成前中断')
     }
 
     for (const [index, call] of [...calls.entries()].sort(([a], [b]) => a - b)) {

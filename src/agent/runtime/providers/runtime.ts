@@ -11,6 +11,7 @@ import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protoco
 import { COMPACTION_INSTRUCTION, type CompactionPlan } from '../../context/compaction'
 import { resolveTokenBudget, type TokenBudgetOptions } from '../../context/tokens'
 import { planStep, type StepPlanner } from '../step-planner'
+import { describeProviderError } from '../providerErrors'
 import type { StepPreparation, StepStreamEvent, SteppableRuntime } from '../step-runtime'
 import { ProviderRequestError } from './errors'
 import { AnthropicAdapter, type AnthropicOptions } from './anthropic'
@@ -310,7 +311,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           kind: 'error',
           error: {
             code: 'provider_error',
-            message: error instanceof Error ? error.message : String(error),
+            message: describeProviderError(error),
             retryable: true,
           },
         }
@@ -606,7 +607,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           ? { code: 'aborted', message: '已取消本轮生成', retryable: false }
           : {
               code: 'provider_error',
-              message: error instanceof Error ? error.message : String(error),
+              message: describeProviderError(error),
               retryable: true,
             },
       }

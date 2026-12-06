@@ -3,6 +3,7 @@
 import type { ToolDefinition } from '../../../shared/tool-protocol'
 import { parseToolArguments } from './arguments'
 import { ProviderRequestError } from './errors'
+import { providerHttpFailure, providerStreamInterrupted } from '../providerErrors'
 import { readSseData } from './sse'
 import type {
   ProviderAdapter,
@@ -200,18 +201,10 @@ export class AnthropicAdapter implements ProviderAdapter {
         response = await this.sendMessagesRequest(request, false, 0)
         if (!response.ok) {
           const retryBody = await response.text().catch(() => '')
-          throw new ProviderRequestError(
-            `Anthropic 请求失败: HTTP ${response.status}`,
-            response.status,
-            retryBody,
-          )
+          throw providerHttpFailure(response.status, retryBody, response.statusText)
         }
       } else {
-        throw new ProviderRequestError(
-          `Anthropic 请求失败: HTTP ${response.status}`,
-          response.status,
-          errorBody,
-        )
+        throw providerHttpFailure(response.status, errorBody, response.statusText)
       }
     }
 
@@ -326,7 +319,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     }
     // 没有 message_stop 说明流被截断:未收完的 tool_use 不能当成完整调用
     if (!sawMessageStop) {
-      throw new ProviderRequestError('Anthropic 流在 message_stop 之前中断', 502, '')
+      throw providerStreamInterrupted('Anthropic 流在 message_stop 之前中断')
     }
 
     if (completedThinkingBlocks.length > 0 && emittedToolCallIds.length > 0) {
