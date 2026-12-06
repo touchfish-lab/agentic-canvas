@@ -313,7 +313,7 @@ test.describe('F9 体验巡查修复回归 · issue #158 应用方式开关', ()
 
     // 2. 进入全屏专注对话视图：开关的文案、aria-pressed、激活类与悬停提示逐项相同
     await page.getByTestId('canvas-more-btn').click()
-    await page.getByRole('menuitem', { name: /专注对话视图/ }).click()
+    await page.getByRole('menuitem', { name: /^AI 协作/ }).click()
     await expect(feed.group).toBeVisible()
     await expectApplyMode(feedRoot, 'auto')
     expect(await readSwitchState(feed.group)).toEqual(sidebarAuto)

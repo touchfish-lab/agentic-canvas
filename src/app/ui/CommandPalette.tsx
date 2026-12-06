@@ -1,5 +1,6 @@
 /**
  * 全局命令面板 (Ctrl/Cmd+K):模糊搜索画布元素与常用工作台动作。
+ * 界面上的快捷键文案(含各命令的按键提示)一律经 `shortcutLabel` 按平台格式化。
  * 元素条目只用用户可读名称（类型 + 名称）指代元素，不展示元素 ID。
  */
 
@@ -7,6 +8,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasElement } from '../../shared/element'
 import { elementTitle, elementTypeName } from '../../canvas/elementDisplayName'
 import { SearchIcon } from './icons'
+
+import { formatShortcut } from '../shortcutLabel'
 
 export interface CommandItem {
   readonly id: string
@@ -131,7 +134,7 @@ function CommandPaletteDialog({
               }
             }}
           />
-          <kbd className="command-kbd">Esc</kbd>
+          <kbd className="command-kbd">{formatShortcut(['esc'])}</kbd>
         </div>
         <div className="command-list">
           {items.length === 0 ? (

@@ -2,13 +2,16 @@
  * 执行记录视图(M1 任务 4.2~4.3):按 episode 分组展示工具调用。
  *
  * 每条记录含工具名、入参摘要(JSON 截断)与执行结果:
- * - 成功:影响摘要(summary,缺省为影响元素数)与 affectedIds 引用 chip(支持传入可读名称映射);
- * - 失败:结构化错误码、自纠提示与出错的入参位置(JSON Pointer);
+ * - 成功:卡片默认只显示工具名、状态、耗时与 affectedIds 引用 chip(支持传入可读名称映射),
+ *   完整结果原文折叠在「查看结果」后(issue #163:同一段结果不再在 Agent 回复里重复出现,
+ *   卡片仍是可追溯的那一处);
+ * - 失败:结构化错误码、自纠提示与出错的入参位置(JSON Pointer),错误始终直接可见;
  * - 引用 chip 可点击 → 触发注入的 onHighlight(由组装层接画布 highlight/focus 瞬态);
  * - 支持显示「已撤回」状态与「撤回此轮」按钮。
  */
 
 import type { AgentPanelDeps, ExecutionRecordEntry } from './types'
+import { toolResultText } from './toolResultEcho'
 import { AlertIcon, CheckIcon, LoaderIcon } from './icons'
 
 export function ExecutionLog({
@@ -137,11 +140,6 @@ export function RecordCard({
         )}
       </div>
 
-      {success !== null && (
-        <div className="exec-summary">
-          <span>{success.summary ?? `影响 ${success.affectedIds?.length ?? 0} 个元素`}</span>
-        </div>
-      )}
       {success !== null && (success.affectedIds?.length ?? 0) > 0 && (
         <div className="exec-refs" aria-label="受影响元素">
           {(success.affectedIds ?? []).map((id) => (
@@ -167,6 +165,17 @@ export function RecordCard({
             {failure.path !== undefined && `(${failure.path})`}
           </span>
         </p>
+      )}
+
+      {success !== null && (
+        // 完整结果原文默认折叠:用原生 details / summary,折叠入口排在引用 chip 之后,
+        // 不改变既有用例对「.inline-exec 内第一颗按钮是元素引用」的定位
+        <details className="exec-result" data-testid="exec-result">
+          <summary data-testid="exec-result-toggle">查看结果</summary>
+          <div className="exec-summary" data-testid="exec-result-body">
+            {toolResultText(record) ?? `影响 ${success.affectedIds?.length ?? 0} 个元素`}
+          </div>
+        </details>
       )}
 
       <details className="exec-params">

@@ -43,7 +43,10 @@ import {
   exportCanvasAsSvg,
   exportCanvasReproBundle,
   parseCanvasReproBundle,
+  type ExportOutcome,
+  type SerializeCanvasSvgOptions,
 } from '../canvas/export'
+import { loadExportIncludeBadge, saveExportIncludeBadge } from './exportPreference'
 import { checkStructureInvariants } from '../canvas/invariants'
 import {
   AgentPanel,
@@ -94,7 +97,7 @@ import {
   resolveSpawnAnchor,
   type SpawnViewport,
 } from './elementSpawn'
-import { computeConnectorPathPoints } from '../shared/geometry'
+import { computeConnectorPathPoints, type BoundingBox } from '../shared/geometry'
 import { createId } from '../shared/id'
 import { LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
@@ -109,9 +112,25 @@ import {
 } from '../shared/element'
 import type { AttributedTransaction } from '../shared/transaction'
 import type { AgentImage } from '../shared/agent-runtime'
+import {
+  centerViewportOnBox,
+  collectContentBox,
+  fitArtboardScale,
+  fitViewportToContent,
+  resolveViewportReveal,
+  resolveWheelPanLimits,
+  unionBoxes,
+  WHEEL_PAN_FLOOR,
+  type ContentFitResult,
+  type StageLayout,
+  type PanLimits,
+} from './viewportFit'
 import type { MentionedElementRef } from '../agent/skills/catalog'
 import { Sidebar } from './ui/Sidebar'
+import { AI_COLLAB_LABEL, type NavSurface, type RightTab } from './ui/navSemantics'
 import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
+import { formatShortcut, withShortcutHint } from './shortcutLabel'
+import { loadShortcutsHintSeen, saveShortcutsHintSeen } from './shortcutsHintPreference'
 import {
   readSystemPrefersDark,
   resolveEffectiveTheme,
@@ -141,6 +160,12 @@ import {
   type CanvasSessionState,
 } from './canvasSessions'
 import { TemplatePreview } from './ui/TemplatePreview'
+import {
+  NEW_CANVAS_CONFIRM_DESTINATION,
+  NEW_CANVAS_CONFIRM_SUMMARY,
+  describeCloseCanvasDestination,
+  describeCloseCanvasMenuAction,
+} from './canvasDialogCopy'
 import { Inspector } from './ui/Inspector'
 import { SceneEditor } from './ui/SceneEditor'
 import type { SceneElement } from '../shared/element'
@@ -151,6 +176,7 @@ import { SelectionToolbar } from './ui/SelectionToolbar'
 import { Minimap } from './ui/Minimap'
 import { CommandPalette } from './ui/CommandPalette'
 import { ConfirmDialog } from './ui/ConfirmDialog'
+import { ShortcutsHelp } from './ui/ShortcutsHelp'
 import {
   loadWorkbenchPreferences,
   saveWorkbenchPreferences,
@@ -164,6 +190,7 @@ import {
   CloseIcon,
   DownloadIcon,
   GridIcon,
+  HelpIcon,
   MaximizeIcon,
   MinimizeIcon,
   MoonIcon,
@@ -182,14 +209,29 @@ import {
 const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
 const CANVAS_SIZE: Size = { width: CANVAS_WIDTH, height: CANVAS_HEIGHT }
-const DOCK_SPACE = 150
 const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
+/**
+ * Ctrl/Cmd+S 的轻提示文案(issue #157):画布每次改动后都已自动保存。
+ * 保存失败时的真实状态由 #159 接管,届时只需改这里的文案。
+ */
+const AUTOSAVE_TOAST_TEXT = '画布已自动保存'
+/** 首次进入工作台的快捷键提示自动消失的时长(毫秒) */
+const SHORTCUTS_HINT_DURATION_MS = 10_000
 const MIN_VIEWPORT_SCALE = 0.25
 const MAX_VIEWPORT_SCALE = 2.5
 const MIN_RIGHT_WIDTH = 300
 const MAX_RIGHT_WIDTH = 520
 
-type RightTab = 'inspector' | 'agent' | 'audit'
+/** 对话输入框下方的发送 / 换行提示: 按平台格式化后传给 Agent 面板(面板层不引用 app 层, issue #157) */
+function describeComposerShortcuts(): string {
+  return `${formatShortcut(['enter'])} 发送 · ${formatShortcut(['shift', 'enter'])} 换行`
+}
+
+/** 全局非阻塞轻提示: 成功与失败两态, 导入 / 导出等跨面板操作的结果统一走这里 */
+interface AppToast {
+  readonly kind: 'ok' | 'error'
+  readonly text: string
+}
 
 interface AppShell {
   readonly store: CanvasStore
@@ -404,9 +446,7 @@ function useCanvasScale(
     const update = () => {
       const rect = element.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
-      const availableWidth = rect.width - 72
-      const availableHeight = rect.height - DOCK_SPACE
-      setScale(Math.max(0.1, Math.min(availableWidth / width, availableHeight / height, 1)))
+      setScale(fitArtboardScale(rect, { width, height }))
     }
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
@@ -419,6 +459,36 @@ function useCanvasScale(
   }, [stageRef, width, height, enabled])
 
   return scale
+}
+
+/**
+ * 「适应」进入内容适配态(有元素超出画板)后, 随舞台尺寸变化重新计算缩放与平移并经 applyFit 写回视图,
+ * 与原先按画板自适应跟随舞台尺寸的行为一致(窗口缩放、右侧舱折叠等)。
+ * 适配目标只在点击「适应」时确定, 之后元素增删不会自行改变视图。
+ */
+function useContentFit(
+  stageRef: RefObject<HTMLDivElement | null>,
+  contentBox: BoundingBox | null,
+  enabled: boolean,
+  applyFit: (fit: ContentFitResult) => void,
+): void {
+  useEffect(() => {
+    if (!enabled || contentBox === null) return
+    const element = stageRef.current
+    if (element === null) return
+    const update = () => {
+      const fit = measureContentFit(element, contentBox)
+      if (fit !== null) applyFit(fit)
+    }
+    update()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(element)
+    window.addEventListener('resize', update)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [stageRef, contentBox, enabled, applyFit])
 }
 
 /** 自下而上累加 offsetLeft / offsetTop, 得到元素相对祖先的未变换布局位置; 链路不通时返回 null */
@@ -453,17 +523,13 @@ function resolveCanvasTransformOrigin(frame: HTMLElement, canvasInset: Point): P
 }
 
 /**
- * 读取舞台与画板的实时布局, 构造工具条新建取点所需的视口投影; 无布局(或尚未挂载)时返回 null。
+ * 读取舞台与画板的实时布局(未变换的画板位置、舞台内边距、变换原点); 无布局(或尚未挂载)时返回 null。
  *
  * 画板的平移缩放带过渡动画, 这里刻意不读画板的实时变换矩形, 而是取未变换的布局位置
- * (offsetLeft / offsetTop 不受 transform 影响)再代入当前 panOffset / 缩放,
+ * (offsetLeft / offsetTop 不受 transform 影响), 调用方再代入当前 panOffset / 缩放,
  * 这样动画进行期间点击工具条, 落点也按动画结束后的视图计算。
  */
-function measureSpawnViewport(
-  stage: HTMLElement | null,
-  pan: Point,
-  scale: number,
-): SpawnViewport | null {
+function measureStageLayout(stage: HTMLElement | null): StageLayout | null {
   if (stage === null) return null
   const frame = stage.querySelector<HTMLElement>('.canvas-frame')
   if (frame === null) return null
@@ -479,14 +545,14 @@ function measureSpawnViewport(
     x: CANVAS_WIDTH / 2,
     y: 0,
   }
-  return buildSpawnViewport({
+  return {
     stageRect: {
       x: stageRect.left,
       y: stageRect.top,
       width: stageRect.width,
       height: stageRect.height,
     },
-    // 舞台上下内边距即顶部视口工具条与底部工具岛预留的占位, 新元素不落入其中
+    // 舞台上下内边距即顶部视口工具条与底部工具岛预留的占位, 内容不落入其中
     paddingTop: Number.parseFloat(stageStyle.paddingTop),
     paddingBottom: Number.parseFloat(stageStyle.paddingBottom),
     canvasOrigin: {
@@ -494,9 +560,82 @@ function measureSpawnViewport(
       y: stageRect.top + stage.clientTop + layout.y + canvasInset.y,
     },
     transformOrigin,
-    pan,
-    scale,
+  }
+}
+
+/** 在舞台布局上代入当前平移缩放, 得到画板坐标 ↔ 页面坐标的视口投影 */
+function measureSpawnViewport(
+  stage: HTMLElement | null,
+  pan: Point,
+  scale: number,
+): SpawnViewport | null {
+  const layout = measureStageLayout(stage)
+  return layout === null ? null : buildSpawnViewport({ ...layout, pan, scale })
+}
+
+/** 舞台内压在画布上方的悬浮遮挡物(小地图)矩形 */
+function collectStageOccluders(stage: HTMLElement): BoundingBox[] {
+  return Array.from(stage.querySelectorAll<HTMLElement>('.canvas-minimap')).map((node) => {
+    const rect = node.getBoundingClientRect()
+    return { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
   })
+}
+
+/** 读取舞台实时布局, 计算让全部元素完整进入视野的「适应」视图; 无布局时返回 null */
+function measureContentFit(
+  stage: HTMLElement,
+  contentBox: BoundingBox | null,
+): ContentFitResult | null {
+  const layout = measureStageLayout(stage)
+  if (layout === null) return null
+  return fitViewportToContent({
+    layout,
+    contentBox,
+    canvasSize: CANVAS_SIZE,
+    occluders: collectStageOccluders(stage),
+    minScale: MIN_VIEWPORT_SCALE,
+    maxScale: MAX_VIEWPORT_SCALE,
+  })
+}
+
+/**
+ * 滚轮平移允许的范围: 保底 ±800 / ±600, 内容超出画板时按内容范围放大。
+ * 结果只取决于缩放与布局(与当前平移无关); 无法测量布局时返回保底范围。
+ */
+function measureWheelPanLimits(
+  stage: HTMLElement | null,
+  scale: number,
+  region: BoundingBox,
+): PanLimits {
+  const layout = measureStageLayout(stage)
+  const limits =
+    layout === null
+      ? null
+      : resolveWheelPanLimits({ source: { ...layout, pan: { x: 0, y: 0 }, scale }, region })
+  return (
+    limits ?? {
+      x: { min: -WHEEL_PAN_FLOOR.x, max: WHEEL_PAN_FLOOR.x },
+      y: { min: -WHEEL_PAN_FLOOR.y, max: WHEEL_PAN_FLOOR.y },
+    }
+  )
+}
+
+/**
+ * 用户此刻是否正在输入: 焦点落在可编辑控件里, 且其中有尚未提交的内容。
+ * 只看焦点不够 —— 发送指令后焦点仍留在输入框, 这时不应把视图跟随判成「正在输入」。
+ */
+function isEditableDraftActive(): boolean {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement)) return false
+  const isTextField =
+    active instanceof HTMLTextAreaElement ||
+    (active instanceof HTMLInputElement &&
+      !['button', 'checkbox', 'color', 'file', 'radio', 'range', 'submit'].includes(active.type))
+  if (!active.isContentEditable && !isTextField) return false
+  const draft = active.isContentEditable
+    ? (active.textContent ?? '')
+    : (active as HTMLInputElement | HTMLTextAreaElement).value
+  return draft.trim() !== ''
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -676,10 +815,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   )
   const [providerSettingsLoading, setProviderSettingsLoading] = useState(autoSyncProviderSettings)
   const settingsReqSeqRef = useRef(0)
-  const [appToast, setAppToast] = useState<{
-    readonly kind: 'ok' | 'error'
-    readonly text: string
-  } | null>(null)
+  const [appToast, setAppToast] = useState<AppToast | null>(null)
 
   useEffect(() => {
     if (appToast === null) return
@@ -804,6 +940,20 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
+  // 右侧面板当前标签与「最近操作面」归属 App(issue #155):首页主导航也要能把用户直接送到执行历史
+  // (右侧「操作日志」标签),且二者与视图、折叠态共同决定左侧主导航高亮
+  const [rightTab, setRightTab] = useState<RightTab>('agent')
+  const [navSurface, setNavSurface] = useState<NavSurface>('canvas')
+  /** 切到右侧某个标签:被切到的面板就是用户当前操作的面,主导航高亮随之同步 */
+  const openRightTab = useCallback((tab: RightTab) => {
+    setNavSurface('panel')
+    setRightTab(tab)
+  }, [])
+  /** 离开工作区回到首页时复位右侧面板与导航高亮(此前这两项是 WorkspaceShell 的局部状态,随卸载丢失) */
+  const resetWorkbenchPanels = useCallback(() => {
+    setRightTab('agent')
+    setNavSurface('canvas')
+  }, [])
   const [zenMode, setZenMode] = useState(false)
   const zenRestoreRef = useRef<{
     readonly sidebarCollapsed: boolean
@@ -1151,10 +1301,14 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onShowCanvas={() => {
               setStarted(true)
               setView('canvas')
+              setNavSurface('canvas')
             }}
             onShowHistory={() => {
+              // 首页点「执行历史」同样直接落到右侧「操作日志」标签页,不再进入全屏对话视图
               setStarted(true)
-              setView('feed')
+              setView('canvas')
+              setRightCollapsed(false)
+              openRightTab('audit')
             }}
             activeView={null}
             workspaceStarted={false}
@@ -1246,12 +1400,18 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
             rightCollapsed={rightCollapsed}
             setRightCollapsed={setRightCollapsed}
+            rightTab={rightTab}
+            openRightTab={openRightTab}
+            navSurface={navSurface}
+            setNavSurface={setNavSurface}
+            onLeaveWorkspace={resetWorkbenchPanels}
             zenMode={zenMode}
             onToggleZenMode={handleToggleZenMode}
             onOpenShowcase={() => setShowcaseOpen(true)}
             onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
             onMentionedIdsChange={handleMentionedIdsChange}
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
+            onNotify={setAppToast}
           />
         </ActiveHarnessProvider>
       )}
@@ -1378,12 +1538,22 @@ interface WorkspaceShellProps {
   readonly onToggleSidebarCollapse: () => void
   readonly rightCollapsed: boolean
   readonly setRightCollapsed: React.Dispatch<React.SetStateAction<boolean>>
+  /** 右侧面板当前标签与「切到标签」动作(切到的面板即当前操作面,主导航高亮同步) */
+  readonly rightTab: RightTab
+  readonly openRightTab: (tab: RightTab) => void
+  /** 用户最近一次操作所在的面(画布 / 右侧面板),画布与右侧面板同屏时决定主导航高亮 */
+  readonly navSurface: NavSurface
+  readonly setNavSurface: (surface: NavSurface) => void
+  /** 离开工作区回到首页时调用,复位提升到 App 的右侧面板状态 */
+  readonly onLeaveWorkspace: () => void
   readonly zenMode: boolean
   readonly onToggleZenMode: (force?: boolean) => void
   readonly onOpenShowcase: () => void
   readonly onOpenClearAllConfirm: () => void
   readonly onMentionedIdsChange: (ids: readonly string[]) => void
   readonly onImportCanvasFile: (file: File) => void
+  /** 向 App 层的全局两态轻提示上报操作结果(导出成功 / 失败) */
+  readonly onNotify: (toast: AppToast) => void
 }
 
 function WorkspaceShell({
@@ -1430,12 +1600,18 @@ function WorkspaceShell({
   onToggleSidebarCollapse,
   rightCollapsed,
   setRightCollapsed,
+  rightTab,
+  openRightTab,
+  navSurface,
+  setNavSurface,
+  onLeaveWorkspace,
   zenMode,
   onToggleZenMode,
   onOpenShowcase,
   onOpenClearAllConfirm,
   onMentionedIdsChange,
   onImportCanvasFile,
+  onNotify,
 }: WorkspaceShellProps) {
   const harness = useContext(HarnessContext)!
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
@@ -1469,7 +1645,6 @@ function WorkspaceShell({
     })
   }, [draftLedger, store])
 
-  const [rightTab, setRightTab] = useState<RightTab>('agent')
   const [rightWidth, setRightWidth] = useState(356)
   const [canvasMoreOpen, setCanvasMoreOpen] = useState(false)
   const [themePickerOpen, setThemePickerOpen] = useState(false)
@@ -1489,13 +1664,21 @@ function WorkspaceShell({
   const [attributionFilter, setAttributionFilter] = useState<AttributionKind | null>(null)
   const [manualScale, setManualScale] = useState<number | null>(null)
   const [panOffset, setPanOffset] = useState<Point>({ x: 0, y: 0 })
+  // 「适应」的内容适配目标: 非 null 表示视图正处于「连同画板外内容一起适配」的状态,
+  // 舞台尺寸变化时随之重算; 用户主动缩放 / 平移后置回 null
+  const [fitContentBox, setFitContentBox] = useState<BoundingBox | null>(null)
   const [spacePressed, setSpacePressed] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   // 导出菜单底部「开发者」分组：默认收起，故障复现包等开发用入口收在这里
   const [exportDeveloperOpen, setExportDeveloperOpen] = useState(false)
+  // 导出是否保留归因角标（issue #161）：独立的本地偏好，默认关闭，不与缩放条「归因」显示联动
+  const [exportIncludeBadge, setExportIncludeBadge] = useState(loadExportIncludeBadge)
   const [collabMenuOpen, setCollabMenuOpen] = useState(false)
   const [copiedShareLink, setCopiedShareLink] = useState(false)
+  const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false)
+  // 指向帮助入口的一次性提示:本地偏好里没有「已看过」记录时才出现(issue #157)
+  const [shortcutsHintVisible, setShortcutsHintVisible] = useState(() => !loadShortcutsHintSeen())
 
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
   const [editorTargetId, setEditorTargetId] = useState<string | null>(null)
@@ -1509,6 +1692,8 @@ function WorkspaceShell({
   // 确认弹窗关闭后的焦点归还目标:菜单项随菜单卸载,焦点回到菜单入口而非已消失的菜单项
   const canvasMoreBtnRef = useRef<HTMLButtonElement>(null)
   const commandPaletteBtnRef = useRef<HTMLButtonElement>(null)
+  // 快捷键帮助面板关闭后的焦点归还目标:经命令面板或按 `?` 打开时,原焦点元素已不在文档中
+  const shortcutsHelpBtnRef = useRef<HTMLButtonElement>(null)
   const canvasSvgRef = useRef<SVGSVGElement | null>(null)
   const panStartRef = useRef<{ clientX: number; clientY: number; origin: Point } | null>(null)
   const clipboardRef = useRef<{
@@ -1522,6 +1707,160 @@ function WorkspaceShell({
   const elements = Object.values(snapshot.document.elements)
   const visibleElements = elements.filter((el) => el.type !== 'scene')
   const elementCount = elements.length
+
+  // 全部元素的包围盒(画板坐标): 「适应」与滚轮平移范围的依据
+  const contentBox = useMemo(
+    () => collectContentBox(Object.values(snapshot.document.elements)),
+    [snapshot.document],
+  )
+  // 允许到达的内容区域: 画板与全部元素的并集(画板坐标)
+  const viewportRegion = useMemo<BoundingBox>(() => {
+    const box = contentBox
+    const x = Math.min(0, box?.x ?? 0)
+    const y = Math.min(0, box?.y ?? 0)
+    return {
+      x,
+      y,
+      width: Math.max(CANVAS_WIDTH, (box?.x ?? 0) + (box?.width ?? 0)) - x,
+      height: Math.max(CANVAS_HEIGHT, (box?.y ?? 0) + (box?.height ?? 0)) - y,
+    }
+  }, [contentBox])
+  // 内容适配态下舞台尺寸变化(窗口缩放、右侧舱折叠)时重新适配, 与原先按画板自适应一致
+  const applyContentFit = useCallback((fit: ContentFitResult) => {
+    setManualScale(fit.scale)
+    setPanOffset(fit.pan)
+  }, [])
+  useContentFit(stageRef, fitContentBox, view === 'canvas', applyContentFit)
+
+  /** 用户主动缩放 / 平移视图后退出内容适配态(缩放与平移已是当前值, 视图不会跳动) */
+  const leaveContentFit = useCallback(() => {
+    setFitContentBox(null)
+  }, [])
+
+  // —— 视图跟随: Agent 一轮执行结束且产生新增元素时, 若有新增元素不在视野内, 平滑移动视图使其进入视野 ——
+  const [stagePointerActive, setStagePointerActive] = useState(false)
+  const [pendingRevealIds, setPendingRevealIds] = useState<readonly string[] | null>(null)
+  const stagePointerActiveRef = useRef(false)
+  const agentTurnElementIdsRef = useRef<ReadonlySet<string> | null>(null)
+  const revealElementsRef = useRef<(ids: readonly string[]) => boolean>(() => false)
+  const followNewElementsRef = useRef<(ids: readonly string[]) => void>(() => {})
+
+  /**
+   * 让指定元素完整进入视野; 已完整可见或无法测量布局时不做任何事并返回 false。
+   * 画板的 transform 过渡让移动呈平滑滚动; 只调整缩放与平移, 不触碰选中、高亮与「尚未定稿」台账。
+   */
+  const revealElements = (ids: readonly string[]): boolean => {
+    const stage = stageRef.current
+    const layout = measureStageLayout(stage)
+    if (stage === null || layout === null) return false
+    const docElements = store.getDocument().elements
+    // 连线跟随两端节点、不单独计入; 场景容器不渲染
+    const target = unionBoxes(
+      ids
+        .map((id) => docElements[id])
+        .filter(
+          (el): el is CanvasElement =>
+            el !== undefined && el.type !== 'connector' && el.type !== 'scene',
+        )
+        .map((el) => ({
+          x: el.position.x,
+          y: el.position.y,
+          width: el.size.width,
+          height: el.size.height,
+        })),
+    )
+    if (target === null) return false
+    const next = resolveViewportReveal({
+      source: { ...layout, pan: panOffset, scale: effectiveScale },
+      target,
+      occluders: collectStageOccluders(stage),
+      minScale: MIN_VIEWPORT_SCALE,
+    })
+    if (next === null) return false
+    leaveContentFit()
+    if (next.scale !== effectiveScale) setManualScale(next.scale)
+    setPanOffset(next.pan)
+    return true
+  }
+
+  const followNewElements = (ids: readonly string[]) => {
+    setPendingRevealIds(null)
+    // 用户正按住指针(拖拽元素 / 平移画布 / 框选)或正在输入: 延迟到操作结束再跟随, 不打断当前操作
+    if (stagePointerActiveRef.current || isEditableDraftActive()) {
+      setPendingRevealIds(ids)
+      return
+    }
+    revealElements(ids)
+  }
+
+  // 提交后把最新闭包交给各 effect 使用
+  useEffect(() => {
+    revealElementsRef.current = revealElements
+    followNewElementsRef.current = followNewElements
+  })
+
+  /** 舞台上按下指针(拖拽元素、平移画布、框选、拖控制点)期间记为「正在操作」 */
+  const markStagePointerActive = (active: boolean) => {
+    if (stagePointerActiveRef.current === active) return
+    stagePointerActiveRef.current = active
+    setStagePointerActive(active)
+  }
+  useEffect(() => {
+    const release = () => {
+      stagePointerActiveRef.current = false
+      setStagePointerActive(false)
+    }
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+    window.addEventListener('blur', release)
+    return () => {
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', release)
+      window.removeEventListener('blur', release)
+    }
+  }, [])
+
+  // 回合开始时记下当时的元素, 回合结束时据此找出本轮新增的元素
+  const agentBusy = harness.busy
+  useEffect(() => {
+    if (agentBusy) {
+      if (agentTurnElementIdsRef.current === null) {
+        agentTurnElementIdsRef.current = new Set(Object.keys(store.getDocument().elements))
+      }
+      return
+    }
+    const startIds = agentTurnElementIdsRef.current
+    agentTurnElementIdsRef.current = null
+    if (startIds === null) return
+    followNewElementsRef.current(
+      Object.keys(store.getDocument().elements).filter((id) => !startIds.has(id)),
+    )
+  }, [agentBusy, store])
+
+  // 延迟的跟随: 指针松开、输入结束(草稿提交 / 清空 / 焦点离开)后立即执行
+  useEffect(() => {
+    if (pendingRevealIds === null || stagePointerActive) return
+    const apply = () => {
+      if (stagePointerActiveRef.current || isEditableDraftActive()) return
+      setPendingRevealIds(null)
+      revealElementsRef.current(pendingRevealIds)
+    }
+    if (!isEditableDraftActive()) {
+      apply()
+      return
+    }
+    // React 受控输入被程序清空时不派发 input 事件(如按 Enter 提交), 所以同时轮询草稿状态
+    document.addEventListener('input', apply, true)
+    document.addEventListener('change', apply, true)
+    document.addEventListener('focusout', apply, true)
+    const timer = window.setInterval(apply, 250)
+    return () => {
+      document.removeEventListener('input', apply, true)
+      document.removeEventListener('change', apply, true)
+      document.removeEventListener('focusout', apply, true)
+      window.clearInterval(timer)
+    }
+  }, [pendingRevealIds, stagePointerActive])
 
   // 元素的用户可读名称（元素 ID → 名称）：类型 + 名称，同名或无标题时以画布方位与序号区分。
   // 图层列表、@ 提及选择器、命令面板与操作日志统一用它指代元素，界面不再出现元素 ID。
@@ -1592,27 +1931,34 @@ function WorkspaceShell({
   const centerViewportOnElements = useCallback(
     (ids: readonly string[]) => {
       if (ids.length === 0) return
-      const stageRect = stageRef.current?.getBoundingClientRect()
-      if (!stageRect || stageRect.width <= 0 || stageRect.height <= 0) return
+      const stage = stageRef.current
+      if (stage === null) return
       const docElements = store.getDocument().elements
-      const boxes = ids
-        .map((id) => docElements[id])
-        .filter((el): el is CanvasElement => el !== undefined && el.type !== 'scene')
-      if (boxes.length === 0) return
-      const minX = Math.min(...boxes.map((b) => b.position.x))
-      const minY = Math.min(...boxes.map((b) => b.position.y))
-      const maxX = Math.max(...boxes.map((b) => b.position.x + b.size.width))
-      const maxY = Math.max(...boxes.map((b) => b.position.y + b.size.height))
-      const targetCenterX = (minX + maxX) / 2
-      const targetCenterY = (minY + maxY) / 2
-      const offsetX = (CANVAS_WIDTH / 2 - targetCenterX) * effectiveScale
-      const offsetY = (CANVAS_HEIGHT / 2 - targetCenterY) * effectiveScale
-      setPanOffset({
-        x: Math.max(-700, Math.min(700, Math.round(offsetX))),
-        y: Math.max(-500, Math.min(500, Math.round(offsetY))),
+      const target = unionBoxes(
+        ids
+          .map((id) => docElements[id])
+          .filter((el): el is CanvasElement => el !== undefined && el.type !== 'scene')
+          .map((el) => ({
+            x: el.position.x,
+            y: el.position.y,
+            width: el.size.width,
+            height: el.size.height,
+          })),
+      )
+      if (target === null) return
+      const layout = measureStageLayout(stage)
+      if (layout === null) return
+      // 居中所需的平移量只取决于目标与缩放(与当前平移无关), 这里按平移为 0 的基准计算
+      const pan = centerViewportOnBox({
+        source: { ...layout, pan: { x: 0, y: 0 }, scale: effectiveScale },
+        target,
+        occluders: collectStageOccluders(stage),
       })
+      if (pan === null) return
+      leaveContentFit()
+      setPanOffset(pan)
     },
-    [effectiveScale, store],
+    [effectiveScale, leaveContentFit, store],
   )
 
   const focusElements = useCallback(
@@ -1624,6 +1970,25 @@ function WorkspaceShell({
     },
     [centerViewportOnElements, store],
   )
+
+  /**
+   * 用户在画布或右侧面板内按下指针 / 获得焦点时,把该面记为「最近操作面」,
+   * 左侧主导航高亮据此如实反映当前所操作的面(issue #155)。
+   */
+  const markNavSurface = useCallback(
+    (surface: NavSurface) => {
+      // 模态弹窗打开期间界面被隔离,落在弹窗背后的操作不改变导航高亮
+      if (hasOpenModal()) return
+      setNavSurface(surface)
+    },
+    [setNavSurface],
+  )
+
+  /** 回到画布:离开全屏对话视图或经顶栏浮层定位元素后,画布成为当前操作的面 */
+  const backToCanvas = useCallback(() => {
+    setView('canvas')
+    setNavSurface('canvas')
+  }, [setNavSurface, setView])
 
   const panelDepsWithFocus = useMemo<AgentPanelDeps>(
     () => ({
@@ -1663,6 +2028,30 @@ function WorkspaceShell({
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [exportMenuOpen, collabMenuOpen, healthOpen, canvasMoreOpen, themePickerOpen])
+
+  /** 收起首次提示并记入本地偏好:之后不再出现 */
+  const dismissShortcutsHint = useCallback(() => {
+    setShortcutsHintVisible(false)
+    saveShortcutsHintSeen()
+  }, [])
+
+  /** 打开快捷键帮助面板:先收起顶栏浮层;用户已经找到帮助入口,首次提示随之收起 */
+  const openShortcutsHelp = useCallback(() => {
+    setExportMenuOpen(false)
+    setCollabMenuOpen(false)
+    setHealthOpen(false)
+    setThemePickerOpen(false)
+    setCanvasMoreOpen(false)
+    dismissShortcutsHint()
+    setShortcutsHelpOpen(true)
+  }, [dismissShortcutsHint])
+
+  // 首次提示只在画布视图里出现;出现后到时自动消失,并同样记为已看过
+  useEffect(() => {
+    if (!shortcutsHintVisible || view !== 'canvas') return
+    const timer = window.setTimeout(dismissShortcutsHint, SHORTCUTS_HINT_DURATION_MS)
+    return () => window.clearTimeout(timer)
+  }, [dismissShortcutsHint, shortcutsHintVisible, view])
 
   // Space 按住平移视口支持
   useEffect(() => {
@@ -1829,12 +2218,25 @@ function WorkspaceShell({
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey
       const key = event.key.toLowerCase()
+      // 保存(issue #157):画布每次改动后都已自动保存,这里只拦下浏览器默认的「保存网页」对话框并提示一句。
+      // 放在模态弹窗与输入焦点判定之前:无论焦点在哪、是否有弹窗打开,都不该弹出浏览器对话框。
+      if (mod && key === 's') {
+        event.preventDefault()
+        setWorkbenchToast(AUTOSAVE_TOAST_TEXT)
+        return
+      }
       // 页面存在打开的模态弹窗时不处理画布 / 全局快捷键(只看页面状态,不依赖焦点位置)。
       // 唯一例外:命令面板自身就是模态弹窗,再次按 Ctrl/Cmd+K 仍用于关闭它。
       if (hasOpenModal() && !(commandOpen && mod && key === 'k')) return
       if (mod && key === 'k') {
         event.preventDefault()
         setCommandOpen((prev) => !prev)
+        return
+      }
+      // 查看快捷键(issue #157):焦点在输入框内时不处理,此时输入 ? 是正常打字
+      if (event.key === '?' && !isEditable(event.target)) {
+        event.preventDefault()
+        openShortcutsHelp()
         return
       }
       if (view !== 'canvas' || isEditable(event.target)) return
@@ -1908,7 +2310,15 @@ function WorkspaceShell({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [cloneElementsBatch, commandOpen, commitDraftCreate, onToggleZenMode, store, view])
+  }, [
+    cloneElementsBatch,
+    commandOpen,
+    commitDraftCreate,
+    onToggleZenMode,
+    openShortcutsHelp,
+    store,
+    view,
+  ])
 
   /** 新建成功后置为选中态, 与在画布上点击选中元素的呈现一致(选中框 / 控制点 / 检查器立即出现) */
   const selectCreatedElement = (elementId: string) => {
@@ -1935,6 +2345,7 @@ function WorkspaceShell({
     commitDraftCreate([element])
     selectCreatedElement(element.id)
     if (spawn.panDelta.x !== 0 || spawn.panDelta.y !== 0) {
+      leaveContentFit()
       setPanOffset((prev) => ({
         x: Math.round(prev.x + spawn.panDelta.x),
         y: Math.round(prev.y + spawn.panDelta.y),
@@ -2013,17 +2424,27 @@ function WorkspaceShell({
       MAX_VIEWPORT_SCALE,
       Math.max(MIN_VIEWPORT_SCALE, Math.round((effectiveScale + delta) * 20) / 20),
     )
+    leaveContentFit()
     setManualScale(next)
   }
 
   const handleResetHundred = () => {
+    leaveContentFit()
     setManualScale(1)
     setPanOffset({ x: 0, y: 0 })
   }
 
+  /**
+   * 「适应」= 看到全部内容: 没有元素或元素都在画板内时与原先一致(按画板适配、平移归零, 不放大视图);
+   * 有元素超出画板时按「画板 ∪ 内容」缩放并居中, 同时进入内容适配态, 舞台尺寸变化时重新适配。
+   */
   const handleFitViewport = () => {
-    setManualScale(null)
-    setPanOffset({ x: 0, y: 0 })
+    const stage = stageRef.current
+    const fit = stage === null ? null : measureContentFit(stage, contentBox)
+    const fitsContent = fit !== null && fit.exceedsArtboard
+    setFitContentBox(fitsContent ? contentBox : null)
+    setManualScale(fitsContent ? fit.scale : null)
+    setPanOffset(fitsContent ? fit.pan : { x: 0, y: 0 })
   }
 
   const handleStageWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
@@ -2034,14 +2455,18 @@ function WorkspaceShell({
         MAX_VIEWPORT_SCALE,
         Math.max(MIN_VIEWPORT_SCALE, Number((effectiveScale + step).toFixed(2))),
       )
+      leaveContentFit()
       setManualScale(next)
       return
     }
     if (event.deltaX !== 0 || event.deltaY !== 0) {
+      // 平移范围: 保底 ±800 / ±600, 内容超出画板时按内容范围放大, 保证滚轮能到达全部内容
+      const limits = measureWheelPanLimits(stageRef.current, effectiveScale, viewportRegion)
       setPanOffset((prev) => ({
-        x: Math.max(-800, Math.min(800, prev.x - event.deltaX * 0.5)),
-        y: Math.max(-600, Math.min(600, prev.y - event.deltaY * 0.5)),
+        x: Math.max(limits.x.min, Math.min(limits.x.max, prev.x - event.deltaX * 0.5)),
+        y: Math.max(limits.y.min, Math.min(limits.y.max, prev.y - event.deltaY * 0.5)),
       }))
+      leaveContentFit()
     }
   }
 
@@ -2051,6 +2476,7 @@ function WorkspaceShell({
     if (!panGesture) return
     event.preventDefault()
     event.currentTarget.setPointerCapture?.(event.pointerId)
+    leaveContentFit()
     setIsPanning(true)
     panStartRef.current = {
       clientX: event.clientX,
@@ -2075,23 +2501,56 @@ function WorkspaceShell({
     panStartRef.current = null
   }
 
-  const handleExportSvg = () => {
-    setExportMenuOpen(false)
-    if (canvasSvgRef.current !== null) {
-      exportCanvasAsSvg(canvasSvgRef.current, activeSession?.title)
+  /** 把导出结果转成全局轻提示：成功报文件名，失败报原因（失败时可在原因后附一句替代方案） */
+  const notifyExportOutcome = (label: string, outcome: ExportOutcome, advice?: string) => {
+    if (outcome.ok) {
+      onNotify({ kind: 'ok', text: `已导出 ${outcome.filename}` })
+      return
     }
+    onNotify({
+      kind: 'error',
+      text: `导出 ${label} 失败：${outcome.reason}${advice === undefined ? '' : `，${advice}`}`,
+    })
   }
 
-  const handleExportPng = () => {
+  // 画布 SVG 只在画布视图挂载：不在画布视图时经命令面板触发的导出拿不到画布内容，
+  // 明确回报失败而不是静默无反馈
+  const exportCanvasMissingToast = (label: string): AppToast => ({
+    kind: 'error',
+    text: `导出 ${label} 失败：画布尚未显示，请先切回画布视图`,
+  })
+
+  const exportBadgeOptions: SerializeCanvasSvgOptions = {
+    includeAttributionBadges: exportIncludeBadge,
+  }
+
+  const handleExportSvg = () => {
     setExportMenuOpen(false)
-    if (canvasSvgRef.current !== null) {
-      void exportCanvasAsPng(canvasSvgRef.current, activeSession?.title, 2)
+    const svgElement = canvasSvgRef.current
+    if (svgElement === null) {
+      onNotify(exportCanvasMissingToast('SVG'))
+      return
     }
+    notifyExportOutcome(
+      'SVG',
+      exportCanvasAsSvg(svgElement, activeSession?.title, exportBadgeOptions),
+    )
+  }
+
+  const handleExportPng = async () => {
+    setExportMenuOpen(false)
+    const svgElement = canvasSvgRef.current
+    if (svgElement === null) {
+      onNotify(exportCanvasMissingToast('PNG'))
+      return
+    }
+    const outcome = await exportCanvasAsPng(svgElement, activeSession?.title, exportBadgeOptions)
+    notifyExportOutcome('PNG', outcome, '可改用「导出 SVG 矢量图」')
   }
 
   const handleExportJson = () => {
     setExportMenuOpen(false)
-    exportCanvasAsJson(store.getDocument(), activeSession?.title)
+    notifyExportOutcome('JSON', exportCanvasAsJson(store.getDocument(), activeSession?.title))
   }
 
   const handleExportRepro = () => {
@@ -2115,17 +2574,19 @@ function WorkspaceShell({
     } catch {
       // 忽略损坏的本地会话缓存,仅导出画布快照与归因事务
     }
-    exportCanvasReproBundle(
-      {
-        title: activeSession?.title,
-        document: currentSnap.document,
-        transactions: currentSnap.transactions,
-        selectedIds: currentSnap.selectedIds,
-        ...(sessionEvents !== undefined ? { sessionEvents } : {}),
-      },
-      activeSession?.title,
+    notifyExportOutcome(
+      '故障复现包',
+      exportCanvasReproBundle(
+        {
+          title: activeSession?.title,
+          document: currentSnap.document,
+          transactions: currentSnap.transactions,
+          selectedIds: currentSnap.selectedIds,
+          ...(sessionEvents !== undefined ? { sessionEvents } : {}),
+        },
+        activeSession?.title,
+      ),
     )
-    setWorkbenchToast('已导出故障复现包（可放入回归目录自动复测）')
   }
 
   useEffect(() => {
@@ -2197,6 +2658,7 @@ function WorkspaceShell({
       setInitialPrompt(undefined)
       setStarted(false)
       setView('feed')
+      onLeaveWorkspace()
       return
     }
     const next = remaining[0]
@@ -2242,6 +2704,7 @@ function WorkspaceShell({
     setConfirmNewCanvasOpen(false)
     setView('feed')
     setStarted(false)
+    onLeaveWorkspace()
   }
 
   const handleNewCanvas = () => {
@@ -2330,7 +2793,7 @@ function WorkspaceShell({
     if (zenMode) onToggleZenMode(false)
     setView('canvas')
     setRightCollapsed(false)
-    setRightTab('agent')
+    openRightTab('agent')
     void harness.send(prompt)
   }
 
@@ -2371,7 +2834,7 @@ function WorkspaceShell({
     }
     setView('canvas')
     setRightCollapsed(false)
-    setRightTab('agent')
+    openRightTab('agent')
     void harness.send(enrichedPrompt)
   }
 
@@ -2403,7 +2866,7 @@ function WorkspaceShell({
           if (zenMode) onToggleZenMode(false)
           setView('canvas')
           setRightCollapsed(false)
-          setRightTab('inspector')
+          openRightTab('inspector')
         },
       },
       {
@@ -2414,7 +2877,7 @@ function WorkspaceShell({
           if (zenMode) onToggleZenMode(false)
           setView('canvas')
           setRightCollapsed(false)
-          setRightTab('agent')
+          openRightTab('agent')
         },
       },
       {
@@ -2425,7 +2888,7 @@ function WorkspaceShell({
           if (zenMode) onToggleZenMode(false)
           setView('canvas')
           setRightCollapsed(false)
-          setRightTab('audit')
+          openRightTab('audit')
         },
       },
       {
@@ -2440,7 +2903,7 @@ function WorkspaceShell({
         hint: `${healthReport.issues.length} 项建议`,
         run: () => {
           if (zenMode) onToggleZenMode(false)
-          setView('canvas')
+          backToCanvas()
           setHealthOpen(true)
         },
       },
@@ -2448,7 +2911,10 @@ function WorkspaceShell({
         id: 'cmd-export-png',
         label: '导出高清 PNG 位图 (2x)',
         hint: '导出',
-        run: handleExportPng,
+        // PNG 生成是异步的，命令面板只负责触发，结果由全局轻提示回报
+        run: () => {
+          void handleExportPng()
+        },
       },
       {
         id: 'cmd-export-svg',
@@ -2472,11 +2938,17 @@ function WorkspaceShell({
       {
         id: 'cmd-zen-mode',
         label: zenMode ? '退出专注无界模式' : '进入专注无界模式',
-        hint: 'Ctrl+Shift+F',
+        hint: formatShortcut(['mod', 'shift', 'f']),
         run: () => {
           setView('canvas')
           onToggleZenMode()
         },
+      },
+      {
+        id: 'cmd-shortcuts-help',
+        label: '查看快捷键',
+        hint: formatShortcut(['?']),
+        run: openShortcutsHelp,
       },
       {
         id: 'cmd-open-showcase',
@@ -2502,6 +2974,7 @@ function WorkspaceShell({
       onToggleZenMode,
       onOpenShowcase,
       onSelectPreset,
+      openShortcutsHelp,
     ],
   )
 
@@ -2511,7 +2984,7 @@ function WorkspaceShell({
         onFocusAgent={() => {
           if (view === 'canvas') {
             setRightCollapsed(false)
-            setRightTab('agent')
+            openRightTab('agent')
             window.setTimeout(() => {
               document
                 .querySelector<HTMLInputElement | HTMLTextAreaElement>(
@@ -2530,21 +3003,20 @@ function WorkspaceShell({
         }}
         onNewCanvas={handleNewCanvas}
         onClearAllCanvas={onOpenClearAllConfirm}
-        onShowCanvas={() => setView('canvas')}
+        onShowCanvas={backToCanvas}
         onShowHistory={() => {
-          setView('feed')
-          window.setTimeout(() => {
-            document.querySelector('.execution-log')?.scrollIntoView?.({ block: 'start' })
-          }, 0)
-        }}
-        onShowAudit={() => {
-          setView('canvas')
-          setRightTab('audit')
+          // 「执行历史」的唯一落点是右侧「操作日志」标签页:回到画布同屏视图、展开面板并切到该标签,
+          // 操作日志列表随即可见,无需再滚动或切换标签
+          if (zenMode) onToggleZenMode(false)
+          backToCanvas()
+          setRightCollapsed(false)
+          openRightTab('audit')
         }}
         onOpenCommandPalette={() => setCommandOpen(true)}
         activeView={view}
         rightTab={rightTab}
         rightCollapsed={rightCollapsed}
+        navSurface={navSurface}
         workspaceStarted={true}
         canvases={sessions.map((session) => ({
           id: session.id,
@@ -2574,7 +3046,11 @@ function WorkspaceShell({
           // 经命令面板打开时面板随即关闭,取消后把焦点还给命令面板的入口按钮
           returnFocusTo={() => commandPaletteBtnRef.current}
         >
-          <p>当前画布和对话记录会被清空，这个操作不能撤销。</p>
+          {/* 新建画布不会删除任何内容(issue #152):说明只写真正会发生的事 */}
+          <p data-testid="confirm-dialog-new-canvas-summary">{NEW_CANVAS_CONFIRM_SUMMARY}</p>
+          <p data-testid="confirm-dialog-new-canvas-destination">
+            {NEW_CANVAS_CONFIRM_DESTINATION}
+          </p>
         </ConfirmDialog>
       )}
 
@@ -2593,6 +3069,10 @@ function WorkspaceShell({
         >
           <p>
             「{activeSession?.title ?? '未命名画布'}」的画布和对话记录会删除，这个操作不能撤销。
+          </p>
+          {/* 关闭后的去向与 doCloseCanvas 的实际行为一致(issue #152):有其它画布时点名将切到哪一张 */}
+          <p data-testid="confirm-dialog-close-canvas-destination">
+            {describeCloseCanvasDestination(sessions, activeSession?.id ?? '')}
           </p>
         </ConfirmDialog>
       )}
@@ -2620,6 +3100,15 @@ function WorkspaceShell({
         </ConfirmDialog>
       )}
 
+      {shortcutsHelpOpen && (
+        <ShortcutsHelp
+          titleId="shortcuts-help-title"
+          onClose={() => setShortcutsHelpOpen(false)}
+          // 经命令面板或按 ? 打开时原焦点元素已卸载:关闭后把焦点还给顶栏的帮助入口按钮
+          returnFocusTo={() => shortcutsHelpBtnRef.current}
+        />
+      )}
+
       {workbenchToast !== null && (
         <div className="workbench-toast" role="status" data-testid="workbench-toast">
           <span>{workbenchToast}</span>
@@ -2641,7 +3130,7 @@ function WorkspaceShell({
         elementLabels={elementLabels}
         commands={commandPaletteCommands}
         onFocusElement={(id) => {
-          setView('canvas')
+          backToCanvas()
           focusElements([id])
         }}
       />
@@ -2713,11 +3202,7 @@ function WorkspaceShell({
               </span>
             )}
             {view === 'feed' && (
-              <button
-                type="button"
-                className="topbar-text-btn view-toggle"
-                onClick={() => setView('canvas')}
-              >
+              <button type="button" className="topbar-text-btn view-toggle" onClick={backToCanvas}>
                 <GridIcon size={16} />
                 打开画布
               </button>
@@ -2753,7 +3238,7 @@ function WorkspaceShell({
                 type="button"
                 className="icon-btn"
                 disabled={!canUndo}
-                title="撤销 (Ctrl/Cmd+Z)"
+                title={withShortcutHint('撤销', ['mod', 'z'])}
                 aria-label="撤销"
                 onClick={undo}
               >
@@ -2763,7 +3248,7 @@ function WorkspaceShell({
                 type="button"
                 className="icon-btn"
                 disabled={!canRedo}
-                title="重做 (Ctrl/Cmd+Shift+Z)"
+                title={withShortcutHint('重做', ['mod', 'shift', 'z'])}
                 aria-label="重做"
                 onClick={redo}
               >
@@ -2817,7 +3302,7 @@ function WorkspaceShell({
                               data-testid="health-issue-locate-btn"
                               title="在画布上选中并高亮涉及的元素"
                               onClick={() => {
-                                setView('canvas')
+                                backToCanvas()
                                 focusElements(issue.elementIds)
                               }}
                             >
@@ -2851,7 +3336,7 @@ function WorkspaceShell({
                 className={`topbar-text-btn${exportMenuOpen ? ' active' : ''}`}
                 data-testid="export-menu-btn"
                 onClick={() => {
-                  if (view !== 'canvas') setView('canvas')
+                  if (view !== 'canvas') backToCanvas()
                   setCollabMenuOpen(false)
                   setHealthOpen(false)
                   setThemePickerOpen(false)
@@ -2891,8 +3376,37 @@ function WorkspaceShell({
                     onClick={handleExportJson}
                   >
                     <strong>导出 JSON 数据</strong>
-                    <span>完整 CanvasDocument 结构化文档快照</span>
+                    <span>保存画布全部内容，可用于备份或再次导入</span>
                   </button>
+                  {/* 「包含归因角标」开关：导出内容默认不带角标；位于常规导出项之后、「开发者」分组之前，
+                      不使用 popover-action-item，因此不计入常规导出项 */}
+                  <div className="export-option-block" data-testid="export-attribution-option">
+                    <label className="export-option">
+                      <span className="export-option-text">
+                        <strong>包含归因角标</strong>
+                        <span>导出 SVG 与 PNG 时保留元素上的「我 / AI」标记</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        className="settings-switch"
+                        data-testid="export-attribution-switch"
+                        checked={exportIncludeBadge}
+                        aria-checked={exportIncludeBadge}
+                        onChange={(event) => {
+                          const next = event.target.checked
+                          setExportIncludeBadge(next)
+                          saveExportIncludeBadge(next)
+                        }}
+                      />
+                    </label>
+                    {/* 角标只在画布显示归因时才渲染：画布未显示时开关打开也带不出角标，如实提示 */}
+                    {exportIncludeBadge && !attributionEnabled && (
+                      <p className="export-option-hint" data-testid="export-attribution-hint">
+                        画布当前未显示归因角标，导出结果也不会包含；可在缩放条点「归因」打开
+                      </p>
+                    )}
+                  </div>
                   {/* 「开发者」分组默认收起：故障复现包面向开发回归，不与常规导出项混排 */}
                   <div className="export-developer-group" data-testid="export-developer-group">
                     <button
@@ -3064,7 +3578,7 @@ function WorkspaceShell({
                 type="button"
                 className={`topbar-text-btn${zenMode ? ' active' : ''}`}
                 data-testid="zen-mode-toggle-btn"
-                title="专注无界模式 (Ctrl/Cmd+Shift+F)"
+                title={withShortcutHint('专注无界模式', ['mod', 'shift', 'f'])}
                 aria-label="切换专注无界模式"
                 aria-pressed={zenMode}
                 onClick={() => onToggleZenMode()}
@@ -3079,7 +3593,7 @@ function WorkspaceShell({
               type="button"
               className="icon-btn"
               data-testid="command-palette-btn"
-              title="全局命令面板 (Ctrl/Cmd+K)"
+              title={withShortcutHint('全局命令面板', ['mod', 'k'])}
               aria-label="全局命令面板"
               onClick={() => setCommandOpen(true)}
             >
@@ -3094,7 +3608,11 @@ function WorkspaceShell({
                 title={rightCollapsed ? '展开右侧协作面板' : '收起右侧协作面板'}
                 aria-label={rightCollapsed ? '展开右侧协作面板' : '收起右侧协作面板'}
                 aria-pressed={!rightCollapsed}
-                onClick={() => setRightCollapsed((prev) => !prev)}
+                onClick={() => {
+                  // 展开右侧面板即进入该面板所在的面,主导航高亮随之切到该标签对应的导航项
+                  if (rightCollapsed) setNavSurface('panel')
+                  setRightCollapsed((prev) => !prev)
+                }}
               >
                 <PanelRightIcon size={16} />
               </button>
@@ -3132,13 +3650,14 @@ function WorkspaceShell({
                       type="button"
                       role="menuitem"
                       className="popover-action-item"
+                      data-testid="open-feed-view-menu-item"
                       onClick={() => {
                         setCanvasMoreOpen(false)
                         setView('feed')
                       }}
                     >
-                      <strong>专注对话视图</strong>
-                      <span>切至全屏对话流查看完整执行记录</span>
+                      <strong>{AI_COLLAB_LABEL}</strong>
+                      <span>切至全屏对话视图，完整查看对话内容与工具执行过程</span>
                     </button>
                   )}
                   <button
@@ -3165,11 +3684,27 @@ function WorkspaceShell({
                     }}
                   >
                     <strong>关闭画布</strong>
-                    <span>删除当前画布会话并返回首页</span>
+                    <span data-testid="close-canvas-menu-item-description">
+                      {describeCloseCanvasMenuAction(sessions, activeSession?.id ?? '')}
+                    </span>
                   </button>
                 </div>
               )}
             </div>
+
+            {/* 快捷键帮助入口(issue #157) */}
+            <button
+              ref={shortcutsHelpBtnRef}
+              type="button"
+              className="icon-btn"
+              data-testid="shortcuts-help-btn"
+              title={withShortcutHint('查看键盘快捷键', ['?'])}
+              aria-label="查看键盘快捷键"
+              aria-haspopup="dialog"
+              onClick={openShortcutsHelp}
+            >
+              <HelpIcon size={16} />
+            </button>
 
             {collabStatus.mode === 'collab' && collabStatus.peers.length > 0 ? (
               <div
@@ -3203,14 +3738,26 @@ function WorkspaceShell({
           <div className="feed-main">
             <header className="feed-heading">
               <div>
-                <h2>Today</h2>
+                {/* 页面标题与左侧导航、右侧标签、顶栏入口菜单共用同一名称(issue #155) */}
+                <h2>{AI_COLLAB_LABEL}</h2>
                 <p>
-                  {activeSession?.title ?? '未命名画布'} · {runtimeLabel}
+                  全屏对话视图 · {activeSession?.title ?? '未命名画布'} · {runtimeLabel}
                 </p>
               </div>
               <span>{elements.length} 个元素</span>
+              <button
+                type="button"
+                className="feed-back-btn"
+                data-testid="feed-back-to-canvas"
+                title="回到画布工作区"
+                onClick={backToCanvas}
+              >
+                <GridIcon size={15} />
+                回到画布
+              </button>
             </header>
             <AgentPanel
+              composerShortcutHint={describeComposerShortcuts()}
               canvasId={activeSession?.id}
               imageMode={imageMode}
               deps={panelDepsWithFocus}
@@ -3250,11 +3797,7 @@ function WorkspaceShell({
                         <span className="result-kicker">Canvas result</span>
                         <strong>{elementCount} 个元素</strong>
                       </div>
-                      <button
-                        type="button"
-                        className="result-open"
-                        onClick={() => setView('canvas')}
-                      >
+                      <button type="button" className="result-open" onClick={backToCanvas}>
                         打开画布
                         <span aria-hidden="true">→</span>
                       </button>
@@ -3290,8 +3833,15 @@ function WorkspaceShell({
             <div
               className={`canvas-stage${spacePressed || activeCreateTool === 'pan' ? ' is-pan-ready' : ''}${isPanning ? ' is-panning' : ''}`}
               ref={stageRef}
+              // 在画布舞台内(画布节点、行内编辑器、浮动工具条、小地图)按下指针或获得焦点 = 在画布上操作;
+              // 捕获阶段同时记录「按住指针」(Agent 生成期间的视图跟随延迟到松开)
+              onFocusCapture={() => markNavSurface('canvas')}
               onWheel={handleStageWheel}
               onPointerDown={handleStagePointerDown}
+              onPointerDownCapture={() => {
+                markNavSurface('canvas')
+                markStagePointerActive(true)
+              }}
               onPointerMove={handleStagePointerMove}
               onPointerUp={handleStagePointerUp}
               onPointerCancel={handleStagePointerUp}
@@ -3476,7 +4026,7 @@ function WorkspaceShell({
                   className="viewport-btn"
                   data-testid="zoom-out-btn"
                   aria-label="缩小画布"
-                  title="缩小 (Ctrl/Cmd + 滚轮)"
+                  title={withShortcutHint('缩小', ['mod', 'wheel'])}
                   onClick={() => adjustZoom(-0.1)}
                 >
                   −
@@ -3496,7 +4046,7 @@ function WorkspaceShell({
                   className="viewport-btn"
                   data-testid="zoom-in-btn"
                   aria-label="放大画布"
-                  title="放大 (Ctrl/Cmd + 滚轮)"
+                  title={withShortcutHint('放大', ['mod', 'wheel'])}
                   onClick={() => adjustZoom(0.1)}
                 >
                   +
@@ -3504,9 +4054,9 @@ function WorkspaceShell({
                 <span className="viewport-divider" aria-hidden="true" />
                 <button
                   type="button"
-                  className={`viewport-btn viewport-text-btn${manualScale === null && panOffset.x === 0 && panOffset.y === 0 ? ' active' : ''}`}
+                  className={`viewport-btn viewport-text-btn${fitContentBox !== null || (manualScale === null && panOffset.x === 0 && panOffset.y === 0) ? ' active' : ''}`}
                   data-testid="zoom-fit-btn"
-                  title="自适应舞台尺寸并居中"
+                  title="缩放至完整显示画布与全部元素并居中"
                   onClick={handleFitViewport}
                 >
                   适应
@@ -3541,7 +4091,7 @@ function WorkspaceShell({
                     onClick={() => {
                       onToggleZenMode(false)
                       setRightCollapsed(false)
-                      setRightTab('agent')
+                      openRightTab('agent')
                     }}
                   >
                     展开 AI
@@ -3569,7 +4119,7 @@ function WorkspaceShell({
                     if (zenMode) onToggleZenMode(false)
                     setAuditElementFilter(id)
                     setRightCollapsed(false)
-                    setRightTab('audit')
+                    openRightTab('audit')
                   }}
                   onAskAi={handleSendInRightAgent}
                   onInlineAskAi={handleInlineAskAi}
@@ -3585,6 +4135,7 @@ function WorkspaceShell({
                   panOffset={panOffset}
                   scale={effectiveScale}
                   onPanToCanvasPoint={(pt) => {
+                    leaveContentFit()
                     setPanOffset({
                       x: Math.round((CANVAS_WIDTH / 2 - pt.x) * effectiveScale),
                       y: Math.round((CANVAS_HEIGHT / 2 - pt.y) * effectiveScale),
@@ -3628,6 +4179,38 @@ function WorkspaceShell({
                 </div>
               )}
 
+              {/* 首次进入工作台的一次性提示(issue #157):指向顶栏「?」快捷键帮助入口 */}
+              {shortcutsHintVisible && view === 'canvas' && (
+                <div
+                  className="shortcuts-hint-toast"
+                  role="status"
+                  data-testid="shortcuts-hint-toast"
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
+                  <span>
+                    按 <kbd className="shortcut-key">{formatShortcut(['?'])}</kbd>
+                    或点击右上角「?」查看全部快捷键
+                  </span>
+                  <button
+                    type="button"
+                    className="shortcuts-hint-open"
+                    data-testid="shortcuts-hint-open"
+                    onClick={openShortcutsHelp}
+                  >
+                    查看快捷键
+                  </button>
+                  <button
+                    type="button"
+                    className="shortcuts-hint-close"
+                    aria-label="关闭快捷键提示"
+                    data-testid="shortcuts-hint-close"
+                    onClick={dismissShortcutsHint}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
               <div className="stage-bottom-stack">
                 <FloatingToolbar
                   activeTool={activeCreateTool}
@@ -3644,6 +4227,9 @@ function WorkspaceShell({
                 className="right-workbench"
                 style={{ width: rightWidth, flexBasis: rightWidth }}
                 data-testid="right-workbench"
+                // 在右侧面板内(标签栏与标签内容)按下指针或获得焦点 = 在该面板内操作
+                onPointerDownCapture={() => markNavSurface('panel')}
+                onFocusCapture={() => markNavSurface('panel')}
               >
                 <div
                   className="right-resize-handle"
@@ -3660,10 +4246,10 @@ function WorkspaceShell({
                       aria-selected={rightTab === 'agent'}
                       data-testid="right-tab-agent"
                       className={`right-tab-btn${rightTab === 'agent' ? ' active' : ''}`}
-                      onClick={() => setRightTab('agent')}
+                      onClick={() => openRightTab('agent')}
                     >
                       <SparklesIcon size={13} />
-                      <span>AI 协作</span>
+                      <span>{AI_COLLAB_LABEL}</span>
                     </button>
                     <button
                       type="button"
@@ -3671,7 +4257,7 @@ function WorkspaceShell({
                       aria-selected={rightTab === 'inspector'}
                       data-testid="right-tab-inspector"
                       className={`right-tab-btn${rightTab === 'inspector' ? ' active' : ''}`}
-                      onClick={() => setRightTab('inspector')}
+                      onClick={() => openRightTab('inspector')}
                     >
                       <SlidersIcon size={13} />
                       <span>属性与结构</span>
@@ -3682,7 +4268,7 @@ function WorkspaceShell({
                       aria-selected={rightTab === 'audit'}
                       data-testid="right-tab-audit"
                       className={`right-tab-btn${rightTab === 'audit' ? ' active' : ''}`}
-                      onClick={() => setRightTab('audit')}
+                      onClick={() => openRightTab('audit')}
                     >
                       <ActivityIcon size={13} />
                       <span>操作日志</span>
@@ -3720,7 +4306,7 @@ function WorkspaceShell({
                         onDuplicateElements={cloneElementsBatch}
                         onViewElementAudit={(id) => {
                           setAuditElementFilter(id)
-                          setRightTab('audit')
+                          openRightTab('audit')
                         }}
                         canvasWidth={CANVAS_WIDTH}
                         canvasHeight={CANVAS_HEIGHT}
@@ -3729,6 +4315,7 @@ function WorkspaceShell({
 
                     {rightTab === 'agent' && (
                       <AgentPanel
+                        composerShortcutHint={describeComposerShortcuts()}
                         canvasId={activeSession?.id}
                         imageMode={imageMode}
                         deps={panelDepsWithFocus}

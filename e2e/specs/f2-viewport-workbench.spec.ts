@@ -103,8 +103,8 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await expect(confirmDialogBtn).toBeVisible()
     await confirmDialogBtn.click()
 
-    // 进入新空白画布并只创建 1 个星形节点
-    const startBlankBtn = page.getByRole('button', { name: '新建空白画布' })
+    // 进入新空白画布并只创建 1 个星形节点（若停在起始页，则经唯一的「从空白画布开始」入口进入）
+    const startBlankBtn = page.getByRole('button', { name: '从空白画布开始' })
     if (await startBlankBtn.isVisible()) {
       await startBlankBtn.click()
     }

@@ -64,7 +64,14 @@ function documentBounds(document: CanvasDocument): BoundingBox | undefined {
 
 /** 元素中心落在画布九宫格的哪个方位：左上角 / 上方 / 右上角 / 左侧 / 中间 / 右侧 / 左下角 / 下方 / 右下角 */
 export function elementPositionLabel(element: CanvasElement, document: CanvasDocument): string {
-  const bounds = documentBounds(document)
+  return positionLabelWithin(element, documentBounds(document))
+}
+
+/**
+ * 按已算好的画布范围取方位。批量取名时复用同一个范围：
+ * `documentBounds` 要遍历整张画布，逐个元素重算会让一批无名元素的取名成为平方级开销。
+ */
+function positionLabelWithin(element: CanvasElement, bounds: BoundingBox | undefined): string {
   if (!bounds) return '中间'
   const center = boundingBoxCenter(computeElementBoundingBox(element))
   const column =
@@ -97,13 +104,13 @@ export function describeElements(
 ): string[] {
   const maxLength = options.maxLength ?? 20
   const entries = ids.map((id) => ({ id, element: document.elements[id] }))
+  // 画布范围只算一次，批内所有无名元素共用
+  const bounds = documentBounds(document)
   const names: string[] = entries.map(({ element }) => {
     if (!element) return '已删除的元素'
     const type = elementTypeName(element)
     const title = elementTitle(element, maxLength)
-    return title === ''
-      ? `${elementPositionLabel(element, document)}的${type}`
-      : `${type}「${title}」`
+    return title === '' ? `${positionLabelWithin(element, bounds)}的${type}` : `${type}「${title}」`
   })
 
   // 同名（或同方位的无名元素）在批内重复时，依次追加方位、序号区分
@@ -121,7 +128,7 @@ export function describeElements(
     const element = entries[index]!.element
     if (!element || baseCounts.get(base) === 1) return base
 
-    const position = elementPositionLabel(element, document)
+    const position = positionLabelWithin(element, bounds)
     const named = elementTitle(element, maxLength) !== ''
     if (named) {
       const keyed = `${base}（${position}`

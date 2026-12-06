@@ -11,10 +11,13 @@ export const TINY_PNG_BUFFER = Buffer.from(
   'base64',
 )
 
-/** 打开应用并进入空白画布工作台（确保处于单机 Mock 确定性初始状态） */
+/**
+ * 打开应用并进入空白画布工作台（确保处于单机 Mock 确定性初始状态）。
+ * 起始页的空白画布入口只有输入框下方的「从空白画布开始」胶囊（issue #162 去重后输入框内不再有「+」磁贴）。
+ */
 export async function openBlankCanvasWorkspace(page: Page): Promise<void> {
   await page.goto('/')
-  const startBlankBtn = page.getByRole('button', { name: '新建空白画布' })
+  const startBlankBtn = page.getByRole('button', { name: '从空白画布开始' })
   if (await startBlankBtn.isVisible()) {
     await startBlankBtn.click()
   }
@@ -65,7 +68,7 @@ export async function openSeededCanvasWorkspace(
   )
 
   await page.goto('/')
-  const startBlankBtn = page.getByRole('button', { name: '新建空白画布' })
+  const startBlankBtn = page.getByRole('button', { name: '从空白画布开始' })
   if (await startBlankBtn.isVisible()) {
     await startBlankBtn.click()
   }

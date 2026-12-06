@@ -40,11 +40,66 @@ export function sanitizeExportFilename(
   return cleaned || fallback
 }
 
+/** 序列化画布 SVG 时的可选设置 */
+export interface SerializeCanvasSvgOptions {
+  /**
+   * 是否保留元素上的归因角标(「我 / AI」标记及其归因描边)。
+   * 默认不保留: 导出内容用于文档插入与汇报演示, 角标属于画布上的协作查看态。
+   */
+  readonly includeAttributionBadges?: boolean
+}
+
+/** 导出 PNG 位图时的可选设置 */
+export interface PngExportOptions extends SerializeCanvasSvgOptions {
+  /** 位图倍率, 默认 2 倍 */
+  readonly scale?: number
+}
+
+/**
+ * 导出结果: 成功时带实际下载的文件名与内容, 失败时带面向用户的原因。
+ * 四种导出统一返回该结构, 由界面据此弹出成功或失败提示, 失败不再被吞掉。
+ */
+export type ExportOutcome =
+  | { readonly ok: true; readonly filename: string; readonly content: string }
+  | { readonly ok: false; readonly filename: string; readonly reason: string }
+
+/** 环境缺少文件下载能力时导出函数给出的原因 */
+const DOWNLOAD_UNSUPPORTED_REASON = '当前环境不支持文件下载'
+const DEFAULT_PNG_SCALE = 2
+
+/** 把任意异常转成简短文字, 用于失败原因 */
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * 执行一次导出并把结果收敛为 ExportOutcome:
+ * 产出函数返回内容字符串表示成功, 返回 false 表示当前环境无法下载, 抛错则转成带原因的失败结果。
+ */
+function runExport(
+  filename: string,
+  produce: () => string | false,
+  unsupportedReason: string = DOWNLOAD_UNSUPPORTED_REASON,
+): ExportOutcome {
+  try {
+    const content = produce()
+    return content === false
+      ? { ok: false, filename, reason: unsupportedReason }
+      : { ok: true, filename, content }
+  } catch (error) {
+    return { ok: false, filename, reason: describeError(error) }
+  }
+}
+
 /**
  * 将画布 SVG 元素克隆并净化为独立可渲染的 SVG 字符串:
- * 移除选中框、缩放手柄、连接锚点、对齐参考线等瞬态交互叠加层, 仅保留背景与真实画布元素。
+ * 移除选中框、缩放手柄、连接锚点、对齐参考线等瞬态交互叠加层, 仅保留背景与真实画布元素;
+ * 归因角标默认同样移除, 仅在显式要求保留时留下。
  */
-export function serializeCanvasSvg(svgElement: SVGSVGElement): string {
+export function serializeCanvasSvg(
+  svgElement: SVGSVGElement,
+  options: SerializeCanvasSvgOptions = {},
+): string {
   const clone = svgElement.cloneNode(true) as SVGSVGElement
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
@@ -59,6 +114,10 @@ export function serializeCanvasSvg(svgElement: SVGSVGElement): string {
     '[data-role="focus-ring"]',
     '[data-role="connector-hit"]',
   ]
+  // 归因角标整组移除: 组内同时含「我 / AI」小标签与元素外圈的归因描边
+  if (options.includeAttributionBadges !== true) {
+    transientSelectors.push('[data-role="attribution-badge"]')
+  }
   for (const selector of transientSelectors) {
     for (const node of Array.from(clone.querySelectorAll(selector))) {
       node.remove()
@@ -90,10 +149,17 @@ export function serializeCanvasDocumentJson(document: CanvasDocument): string {
   return `${JSON.stringify(document, null, 2)}\n`
 }
 
-/** 触发浏览器文件下载(测试环境缺少 createObjectURL 时安全静默返回文本负载) */
-export function triggerTextFileDownload(content: string, filename: string, mimeType: string): void {
+/**
+ * 触发浏览器文件下载。
+ * 返回是否已把文件交给浏览器下载: 缺少 createObjectURL 的环境无法下载, 返回 false 让调用方据此回报失败。
+ */
+export function triggerTextFileDownload(
+  content: string,
+  filename: string,
+  mimeType: string,
+): boolean {
   if (typeof window === 'undefined' || typeof URL.createObjectURL !== 'function') {
-    return
+    return false
   }
   const blob = new Blob([content], { type: mimeType })
   const objectUrl = URL.createObjectURL(blob)
@@ -105,23 +171,36 @@ export function triggerTextFileDownload(content: string, filename: string, mimeT
     document.body.appendChild(anchor)
     anchor.click()
     anchor.remove()
+    return true
   } finally {
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
   }
 }
 
-export function exportCanvasAsSvg(svgElement: SVGSVGElement, title?: string): string {
-  const content = serializeCanvasSvg(svgElement)
+/** 导出独立 SVG 矢量文件; 默认不含归因角标 */
+export function exportCanvasAsSvg(
+  svgElement: SVGSVGElement,
+  title?: string,
+  options: SerializeCanvasSvgOptions = {},
+): ExportOutcome {
   const filename = `${sanitizeExportFilename(title)}.svg`
-  triggerTextFileDownload(content, filename, 'image/svg+xml;charset=utf-8')
-  return content
+  return runExport(filename, () => {
+    const content = serializeCanvasSvg(svgElement, options)
+    return triggerTextFileDownload(content, filename, 'image/svg+xml;charset=utf-8')
+      ? content
+      : false
+  })
 }
 
-export function exportCanvasAsJson(document: CanvasDocument, title?: string): string {
-  const content = serializeCanvasDocumentJson(document)
+/** 导出完整画布文档的 JSON 快照 */
+export function exportCanvasAsJson(document: CanvasDocument, title?: string): ExportOutcome {
   const filename = `${sanitizeExportFilename(title ?? document.title)}.json`
-  triggerTextFileDownload(content, filename, 'application/json;charset=utf-8')
-  return content
+  return runExport(filename, () => {
+    const content = serializeCanvasDocumentJson(document)
+    return triggerTextFileDownload(content, filename, 'application/json;charset=utf-8')
+      ? content
+      : false
+  })
 }
 
 /** 构造并序列化脱敏故障复现包,供自动化 E2E 与 AI 评测回归集直接加载复现 */
@@ -168,28 +247,44 @@ export function parseCanvasReproBundle(raw: string): CanvasReproBundle {
   return obj as unknown as CanvasReproBundle
 }
 
-export function exportCanvasReproBundle(input: CreateReproBundleInput, title?: string): string {
-  const content = serializeCanvasReproBundle({ ...input, title: title ?? input.title })
+export function exportCanvasReproBundle(
+  input: CreateReproBundleInput,
+  title?: string,
+): ExportOutcome {
   const filename = `${sanitizeExportFilename(title ?? input.title ?? input.document.title, 'repro')}.repro.json`
-  triggerTextFileDownload(content, filename, 'application/json;charset=utf-8')
-  return content
+  return runExport(filename, () => {
+    const content = serializeCanvasReproBundle({ ...input, title: title ?? input.title })
+    return triggerTextFileDownload(content, filename, 'application/json;charset=utf-8')
+      ? content
+      : false
+  })
 }
 
 /**
  * 导出高清 PNG 位图(默认 2 倍倍率)。
- * 在无真实 Canvas 2D/Image 解码能力测试环境下安全返回净化后的 SVG 字符串。
+ * 成功时返回 PNG 数据地址; 任何一步失败(环境不支持生成图像、无法创建图像画布、
+ * 画布图像解码失败、绘制或编码抛错)都返回带原因的失败结果, 不再静默回落为不下载。
+ * 默认不含归因角标, 与 SVG 导出共用同一份序列化逻辑。
  */
 export async function exportCanvasAsPng(
   svgElement: SVGSVGElement,
   title?: string,
-  scale: number = 2,
-): Promise<string> {
-  const svgMarkup = serializeCanvasSvg(svgElement)
+  options: PngExportOptions = {},
+): Promise<ExportOutcome> {
   const filename = `${sanitizeExportFilename(title)}.png`
+  const fail = (reason: string): ExportOutcome => ({ ok: false, filename, reason })
   if (typeof window === 'undefined' || typeof Image === 'undefined') {
-    return svgMarkup
+    return fail('当前环境不支持生成图像')
   }
 
+  let svgMarkup: string
+  try {
+    svgMarkup = serializeCanvasSvg(svgElement, options)
+  } catch (error) {
+    return fail(describeError(error))
+  }
+
+  const scale = options.scale ?? DEFAULT_PNG_SCALE
   const widthAttr = Number(svgElement.getAttribute('width')) || 1200
   const heightAttr = Number(svgElement.getAttribute('height')) || 800
   const canvas = document.createElement('canvas')
@@ -197,14 +292,14 @@ export async function exportCanvasAsPng(
   canvas.height = Math.max(1, Math.round(heightAttr * scale))
   const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null
   if (ctx === null) {
-    return svgMarkup
+    return fail('浏览器无法创建图像画布')
   }
 
   // Chromium 中通过 blob: URL 加载含 <foreignObject> 的 SVG 会污染 <canvas> 触发 SecurityError,
   // 改用 UTF-8 编码的同源内联 data:image/svg+xml URL 确保 canvas.toDataURL('image/png') 正常导出
   const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`
 
-  return await new Promise<string>((resolve) => {
+  return await new Promise<ExportOutcome>((resolve) => {
     const img = new Image()
     img.onload = () => {
       try {
@@ -219,13 +314,13 @@ export async function exportCanvasAsPng(
         document.body.appendChild(anchor)
         anchor.click()
         anchor.remove()
-        resolve(pngUrl)
-      } catch {
-        resolve(svgMarkup)
+        resolve({ ok: true, filename, content: pngUrl })
+      } catch (error) {
+        resolve(fail(`生成图像时出错：${describeError(error)}`))
       }
     }
     img.onerror = () => {
-      resolve(svgMarkup)
+      resolve(fail('浏览器无法解码画布图像'))
     }
     img.src = dataUrl
   })

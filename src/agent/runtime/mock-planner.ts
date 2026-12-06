@@ -58,11 +58,33 @@ function extractTopicLabel(rawMessage: string, fallback: string): string {
   return cleaned.slice(0, 18)
 }
 
-function computeNextVerticalBaseY(snapshot: CanvasStoreSnapshot): number {
+/** 空白画布上第一组内容的起始 y */
+const FIRST_ROW_BASE_Y = 70
+
+/** 追加的一组内容与既有内容(或画板下边缘)之间的间距 */
+const APPEND_GAP = 96
+
+/** 追加的一组内容的总高度: 标题 40 + 标题与步骤框间距 90 + 步骤框 84, 与 buildFlowElementsPayload 的版式一致 */
+const APPEND_GROUP_HEIGHT = 214
+
+/**
+ * 追加内容的起始 y: 既有内容底部再留一段间距。
+ *
+ * 边界策略(issue #146): Agent 创建的内容允许超出画板, 不像用户拖拽那样夹取在画板内。
+ * 画板放不下时若强行夹取, 新内容只能压在既有内容上; 超出画板的内容改由工作台保证可见
+ * (画板不裁剪溢出内容、一轮生成结束后视图跟随、「适应」按内容缩放)。
+ *
+ * 唯一的边界规则是「不骑跨」: 一组内容要么完整留在画板内, 要么完整落在画板下方。
+ * 按常规间距它恰好横跨画板下边缘(标题在画板内、步骤框在画板外)时, 整组下移到画板之下。
+ */
+export function computeNextVerticalBaseY(
+  snapshot: CanvasStoreSnapshot,
+  canvasHeight = 800,
+): number {
   const nodes = Object.values(snapshot.document.elements).filter(
     (element) => element.type !== 'connector' && element.type !== 'scene',
   )
-  if (nodes.length === 0) return 70
+  if (nodes.length === 0) return FIRST_ROW_BASE_Y
   let maxBottom = 0
   for (const node of nodes) {
     const box = computeBoundingBox(node.position, node.size)
@@ -70,7 +92,9 @@ function computeNextVerticalBaseY(snapshot: CanvasStoreSnapshot): number {
       maxBottom = box.y + box.height
     }
   }
-  return Math.max(70, Math.round(maxBottom + 96))
+  const baseY = Math.max(FIRST_ROW_BASE_Y, Math.round(maxBottom + APPEND_GAP))
+  const straddlesArtboardBottom = baseY < canvasHeight && baseY + APPEND_GROUP_HEIGHT > canvasHeight
+  return straddlesArtboardBottom ? canvasHeight + APPEND_GAP : baseY
 }
 
 function buildFlowElementsPayload(

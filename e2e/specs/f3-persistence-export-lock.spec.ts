@@ -118,7 +118,7 @@ test.describe('F3 持久化恢复、损坏自愈、真机文件导出与多标�
 
     const page2 = await context.newPage()
     await page2.goto('/')
-    const startBtn = page2.getByRole('button', { name: '新建空白画布' })
+    const startBtn = page2.getByRole('button', { name: '从空白画布开始' })
     if (await startBtn.isVisible()) await startBtn.click()
 
     await page2.evaluate((cid) => {
@@ -134,7 +134,7 @@ test.describe('F3 持久化恢复、损坏自愈、真机文件导出与多标�
     }, activeCanvasId)
 
     await page2.reload()
-    const startBtnAfter = page2.getByRole('button', { name: '新建空白画布' })
+    const startBtnAfter = page2.getByRole('button', { name: '从空白画布开始' })
     if (await startBtnAfter.isVisible()) await startBtnAfter.click()
     await page2.getByTestId('right-tab-agent').click()
 

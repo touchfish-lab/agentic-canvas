@@ -14,6 +14,16 @@ import {
   SidebarToggleIcon,
   SparklesIcon,
 } from './icons'
+import {
+  NAV_LABELS,
+  resolveActiveNav,
+  type NavId,
+  type NavSurface,
+  type RightTab,
+  type WorkbenchView,
+} from './navSemantics'
+
+import { formatShortcut, withShortcutHint } from '../shortcutLabel'
 
 export interface SidebarProps {
   /** 聚焦 Agent 输入框或打开右侧 AI 协作舱 */
@@ -24,16 +34,17 @@ export interface SidebarProps {
   readonly onClearAllCanvas: () => void
   /** 切到完整画布编辑器 */
   readonly onShowCanvas: () => void
-  /** 回到专注对话流并定位执行记录 */
+  /** 打开执行历史:工作台内即右侧「操作日志」标签页 */
   readonly onShowHistory: () => void
-  /** 直接打开工作台右侧操作日志标签页 */
-  readonly onShowAudit?: () => void
   /** 打开全局命令面板 (Ctrl/Cmd+K) */
   readonly onOpenCommandPalette?: () => void
-  readonly activeView: 'feed' | 'canvas' | null
-  readonly rightTab?: 'inspector' | 'agent' | 'audit'
+  /** 当前视图;首页尚未进入工作区时为 null,此时不高亮任何导航项 */
+  readonly activeView: WorkbenchView | null
+  readonly rightTab?: RightTab
   /** 右侧协作面板是否已折叠，用于准确同步主导航高亮态 */
   readonly rightCollapsed?: boolean
+  /** 用户最近一次操作所在的面(画布 / 右侧面板),画布与右侧面板同屏时据此决定高亮哪一项 */
+  readonly navSurface?: NavSurface
   /** 首页只保留入口, 画布列表进入工作区后高亮扩展 */
   readonly workspaceStarted: boolean
   readonly canvases: readonly {
@@ -62,6 +73,7 @@ export function Sidebar({
   activeView,
   rightTab = 'agent',
   rightCollapsed = false,
+  navSurface = 'canvas',
   workspaceStarted,
   canvases,
   onSwitchCanvas,
@@ -73,6 +85,14 @@ export function Sidebar({
   onToggleCollapse,
 }: SidebarProps) {
   const avatarInitial = userName.trim().slice(0, 1).toUpperCase() || 'U'
+
+  // 高亮完全由视图状态推导(见 navSemantics),点哪个导航项、在哪里操作,高亮就如实跟到哪里
+  const activeNav =
+    activeView === null
+      ? null
+      : resolveActiveNav({ view: activeView, rightTab, rightCollapsed, surface: navSurface })
+  const navItemClass = (id: NavId) => `nav-item${activeNav === id ? ' active' : ''}`
+  const navCurrent = (id: NavId) => (activeNav === id ? 'page' : undefined)
 
   return (
     <aside
@@ -113,55 +133,52 @@ export function Sidebar({
           type="button"
           className="sidebar-search-btn"
           onClick={onOpenCommandPalette}
-          title="全局命令与元素搜索 (Ctrl/Cmd+K)"
+          title={withShortcutHint('全局命令与元素搜索', ['mod', 'k'])}
         >
           <SearchIcon size={13} />
           <span>搜索元素或命令…</span>
-          <kbd>⌘K</kbd>
+          <kbd>{formatShortcut(['mod', 'k'])}</kbd>
         </button>
       )}
 
       <nav className="sidebar-nav" aria-label="主导航">
         <button
           type="button"
-          className={`nav-item${activeView === 'canvas' && (rightCollapsed || rightTab !== 'agent') ? ' active' : ''}`}
-          aria-current={
-            activeView === 'canvas' && (rightCollapsed || rightTab !== 'agent') ? 'page' : undefined
-          }
+          className={navItemClass('canvas')}
+          aria-current={navCurrent('canvas')}
+          data-testid="nav-canvas"
           title="画布工作区"
           onClick={onShowCanvas}
         >
           <GridIcon size={16} />
-          {!collapsed && <span>画布</span>}
+          {!collapsed && <span>{NAV_LABELS.canvas}</span>}
         </button>
         <button
           type="button"
-          className={`nav-item${activeView === 'feed' || (activeView === 'canvas' && !rightCollapsed && rightTab === 'agent') ? ' active' : ''}`}
-          aria-current={
-            activeView === 'feed' ||
-            (activeView === 'canvas' && !rightCollapsed && rightTab === 'agent')
-              ? 'page'
-              : undefined
-          }
-          title="AI 协作"
+          className={navItemClass('agent')}
+          aria-current={navCurrent('agent')}
+          data-testid="nav-agent"
+          title={NAV_LABELS.agent}
           onClick={onFocusAgent}
         >
           <SparklesIcon size={16} />
           {!collapsed && (
             <>
-              <span>AI 协作</span>
+              <span>{NAV_LABELS.agent}</span>
               <span className="nav-new">AI</span>
             </>
           )}
         </button>
         <button
           type="button"
-          className="nav-item"
-          title="专注对话与执行历史"
+          className={navItemClass('history')}
+          aria-current={navCurrent('history')}
+          data-testid="nav-history"
+          title="执行历史：打开右侧操作日志"
           onClick={onShowHistory}
         >
           <HistoryIcon size={16} />
-          {!collapsed && <span>执行历史</span>}
+          {!collapsed && <span>{NAV_LABELS.history}</span>}
         </button>
       </nav>
 

@@ -182,7 +182,6 @@
   color: var(--ac-dim);
 }
 
-.app-shell.is-landing[data-preset]:not(.is-showcase) .landing-attach,
 .app-shell.is-landing[data-preset]:not(.is-showcase) .landing-chip,
 .app-shell.is-landing[data-preset]:not(.is-showcase) .landing-blank,
 .app-shell.is-landing[data-preset]:not(.is-showcase) .landing-model-setup-btn {
@@ -711,8 +710,13 @@
 .selection-toolbar-wrap {
   position: absolute;
   top: 18px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  /* 可用宽度取整个画布舞台(两侧各留 12px)再水平居中,而不是只有舞台的一半;
+     工具条确实放不下时由 SelectionToolbar 按优先级收纳 */
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 0 auto;
   z-index: 6;
   display: flex;
   flex-direction: column;
@@ -737,6 +741,8 @@
   color: inherit;
   font-size: 11.5px;
   font-weight: 500;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .selbar-inline-btn.active {
@@ -808,6 +814,73 @@
 
 .selbar-inline-ai-submit:disabled {
   opacity: 0.45;
+}
+
+/* --------------------------------------------------------------------------
+   6b. 选中工具条「更多」弹层
+   工具条宽度不足时按优先级收纳进来的动作(色板 / 排布 / 复制 / 操作日志 / 就地微调)都在这里。
+   作为 wrap 的第二个纵向子项贴在工具条下方并右对齐,不占工具条自身宽度;
+   配色取主题令牌并带回退值,与就地微调气泡保持一致;新增文字统一 12px。
+   -------------------------------------------------------------------------- */
+
+.selbar-more-btn.active {
+  background: var(--ac-accent-soft, rgba(37, 99, 235, 0.14));
+  box-shadow: inset 0 0 0 1px var(--ac-accent, #2563eb);
+}
+
+.selbar-more-popover {
+  align-self: flex-end;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 184px;
+  max-width: 100%;
+  max-height: min(440px, calc(100vh - 220px));
+  padding: 6px;
+  overflow-y: auto;
+  border-radius: 12px;
+  border: 1px solid var(--ac-line-strong, rgba(148, 163, 184, 0.35));
+  background: var(--ac-elevated, #ffffff);
+  color: var(--ac-text, #111827);
+  box-shadow: var(--ac-shadow, 0 12px 30px rgba(0, 0, 0, 0.14));
+  animation: mode-menu-in 140ms ease;
+}
+
+.selbar-more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: inherit;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.selbar-more-item:hover,
+.selbar-more-item:focus-visible {
+  background: var(--ac-accent-soft, rgba(37, 99, 235, 0.12));
+  border-color: var(--ac-accent, #2563eb);
+}
+
+.selbar-more-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.selbar-more-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid;
 }
 
 /* --------------------------------------------------------------------------

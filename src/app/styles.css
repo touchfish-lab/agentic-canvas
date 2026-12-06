@@ -668,7 +668,8 @@ summary:focus-visible {
   position: relative;
   flex: 0 0 auto;
   margin-top: 4px;
-  overflow: hidden;
+  /* Agent 追加生成的元素可以落在画板之外: 画板不裁剪溢出内容, 否则这些元素既看不见也选不中 */
+  overflow: visible;
   border: 1px solid rgba(255, 255, 255, 0.9);
   border-radius: var(--radius-lg);
   background: var(--canvas);
@@ -686,6 +687,17 @@ summary:focus-visible {
   border: 0 !important;
   border-radius: var(--radius-lg) !important;
   background: var(--canvas) !important;
+  /* 画板外的内容照常渲染与交互(SVG 根节点默认 overflow: hidden, 会裁掉 viewBox 之外的内容) */
+  overflow: visible !important;
+}
+
+.canvas-frame [data-component='canvas-view'] > svg {
+  overflow: visible;
+}
+
+/* 只把画布底色与底纹裁成圆角: 元素可以越出画板, 画板本身的圆角外观保持不变 */
+.canvas-frame [data-component='canvas-view'] > svg > rect {
+  clip-path: inset(0 round calc(var(--radius-lg) - 1px));
 }
 
 .canvas-empty {
@@ -1442,11 +1454,18 @@ summary:focus-visible {
   }
 }
 
+/* 完整结果原文:默认折叠在「查看结果」后(issue #163);展开后保留换行,超长时在内部滚动 */
 .exec-summary {
+  max-height: 180px;
   margin: 6px 0 0;
+  padding: 2px 0 2px 8px;
+  overflow: auto;
+  border-left: 2px solid var(--line-strong);
   color: #5f6875;
-  font-size: 10px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .exec-refs {
@@ -1493,22 +1512,27 @@ summary:focus-visible {
   margin-top: 1px;
 }
 
+/* 折叠入口:「查看结果」(完整结果原文)与「入参」同一套样式,字号不小于 12px */
+.exec-result,
 .exec-params {
   margin-top: 7px;
 }
 
+.exec-result summary,
 .exec-params summary {
-  color: var(--dim);
+  color: var(--muted);
   cursor: pointer;
-  font-size: 9px;
+  font-size: 12px;
   list-style: none;
   user-select: none;
 }
 
+.exec-result summary::-webkit-details-marker,
 .exec-params summary::-webkit-details-marker {
   display: none;
 }
 
+.exec-result summary::before,
 .exec-params summary::before {
   content: '+';
   display: inline-block;
@@ -1516,6 +1540,7 @@ summary:focus-visible {
   color: var(--dim);
 }
 
+.exec-result[open] summary::before,
 .exec-params[open] summary::before {
   content: '−';
 }
@@ -1888,33 +1913,6 @@ summary:focus-visible {
   display: flex;
   align-items: flex-start;
   gap: 13px;
-}
-
-.landing-attach {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: 62px;
-  height: 68px;
-  flex: 0 0 auto;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.055);
-  color: var(--muted);
-  transition:
-    background 150ms ease,
-    color 150ms ease;
-}
-
-.landing-attach:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.landing-attach span {
-  font-size: 8.5px;
-  letter-spacing: 0.04em;
 }
 
 .landing-prompt-editor {
@@ -2562,9 +2560,52 @@ summary:focus-visible {
 }
 
 .feed-heading > span {
+  /* 右侧依次是元素计数与「回到画布」入口,计数贴着按钮排列 */
+  margin-left: auto;
   color: var(--dim);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 全屏对话视图标题行的「回到画布」入口(issue #155):字号不小于 12px,配色跟随主题变量 */
+.feed-back-btn {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex: none;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    border-color 150ms ease,
+    background 150ms ease,
+    color 150ms ease;
+}
+
+.feed-back-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 套用主题预设时沿用顶栏文字按钮的配色,保证各主题下文字可读 */
+.app-shell.is-workspace[data-preset] .feed-back-btn {
+  border-color: var(--ac-line-strong);
+  background: var(--ac-panel-2);
+  color: var(--ac-text);
+}
+
+.app-shell.is-workspace[data-preset] .feed-back-btn:hover {
+  border-color: var(--ac-accent);
+  background: var(--ac-accent-soft);
+  color: var(--ac-text);
 }
 
 .agent-feed {
@@ -2804,6 +2845,211 @@ summary:focus-visible {
   border: 1px solid transparent;
   background: var(--accent-gradient);
   color: #fff;
+}
+
+/*
+ * 快捷键帮助面板(issue #157):与确认弹窗同为模态层,沿用其层级与遮罩语汇。
+ * 配色全部取主题变量:主题预设经 --ac-* 下发,未下发时回落到基础变量。
+ * 正文字号 14px,最小 12px。
+ */
+.shortcuts-backdrop {
+  position: fixed;
+  inset: 0;
+  /* 与确认弹窗同级:高于设置抽屉(211)与全局提示(220),低于顶栏浮层(300 / 320)与命令面板(400) */
+  z-index: 230;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(8px);
+}
+
+.shortcuts-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(880px, 100%);
+  max-height: calc(100vh - 48px);
+  padding: 20px 22px 18px;
+  border: 1px solid var(--ac-line-strong, var(--line));
+  border-radius: 16px;
+  background: var(--ac-elevated, var(--surface));
+  color: var(--ac-text, var(--text));
+  box-shadow: var(--ac-shadow, 0 24px 70px rgba(15, 23, 42, 0.18));
+}
+
+/* 焦点落在面板容器上时给出可见的焦点环(打开面板后的初始焦点位置) */
+.shortcuts-dialog:focus-visible,
+.shortcuts-close:focus-visible {
+  outline: 2px solid var(--ac-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.shortcuts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.shortcuts-head h2 {
+  margin: 0;
+  color: var(--ac-text, var(--text));
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.shortcuts-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ac-line, var(--line));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ac-muted, var(--muted));
+  cursor: pointer;
+}
+
+.shortcuts-close:hover {
+  background: var(--ac-accent-soft, var(--surface-3));
+  color: var(--ac-text, var(--text));
+}
+
+.shortcuts-platform-note {
+  margin: 4px 0 14px;
+  color: var(--ac-muted, var(--muted));
+  font-size: 12px;
+}
+
+.shortcuts-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 18px 24px;
+  overflow-y: auto;
+}
+
+.shortcuts-group h3 {
+  margin: 0 0 6px;
+  color: var(--ac-muted, var(--muted));
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.shortcuts-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.shortcuts-table th,
+.shortcuts-table td {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--ac-line, var(--line));
+  text-align: left;
+  vertical-align: middle;
+}
+
+.shortcuts-table thead th {
+  padding: 3px 0 4px;
+  color: var(--ac-muted, var(--muted));
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* 操作列:行标题,不加粗,与说明文字同等可读 */
+.shortcuts-table tbody th {
+  color: var(--ac-muted, var(--muted));
+  font-weight: 400;
+  padding-right: 10px;
+}
+
+.shortcuts-table tbody td {
+  color: var(--ac-text, var(--text));
+  white-space: nowrap;
+}
+
+.shortcut-key {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--ac-line-strong, var(--line));
+  border-radius: 6px;
+  background: var(--ac-accent-soft, var(--surface-3));
+  color: var(--ac-text, var(--text));
+  font-family: var(--ac-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.shortcut-key-sep {
+  margin: 0 4px;
+  color: var(--ac-muted, var(--muted));
+  font-size: 12px;
+}
+
+@media (max-width: 720px) {
+  .shortcuts-backdrop {
+    padding: 12px;
+  }
+
+  .shortcuts-dialog {
+    max-height: calc(100vh - 24px);
+  }
+}
+
+/*
+ * 首次进入工作台的一次性快捷键提示(issue #157):沿用轻提示的外观,放在画布舞台左下角、
+ * 悬浮工具岛上方的空区。容器本身不拦截鼠标,只有两个按钮可点,提示的文字区域不会挡住画布操作。
+ */
+.shortcuts-hint-toast {
+  position: absolute;
+  left: 16px;
+  bottom: 104px;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--ac-line-strong, var(--line));
+  border-radius: 10px;
+  background: var(--ac-elevated, var(--surface));
+  color: var(--ac-text, var(--text));
+  font-size: 14px;
+  box-shadow: var(--ac-shadow, 0 12px 28px rgba(15, 23, 42, 0.28));
+  pointer-events: none;
+}
+
+.shortcuts-hint-open,
+.shortcuts-hint-close {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.shortcuts-hint-open {
+  padding: 4px 10px;
+  border: 1px solid var(--ac-accent, #2563eb);
+  border-radius: 7px;
+  background: var(--ac-accent, #2563eb);
+  color: var(--ac-accent-text, #fff);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.shortcuts-hint-open:focus-visible {
+  outline: 2px solid var(--ac-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.shortcuts-hint-close {
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ac-muted, var(--muted));
+  font-size: 15px;
+  line-height: 1;
 }
 
 /* M2: Agent 停止/重试 */
@@ -4385,6 +4631,53 @@ summary:focus-visible {
 /* 说明文字改用主题次要文字色：常规项的 #7c8599 在浅色底下只有约 3.7:1，达不到正文 4.5:1 */
 .export-developer-items .popover-action-item span {
   color: var(--ac-muted, #94a3b8);
+}
+
+/* 导出菜单的「包含归因角标」开关：位于常规导出项之后、「开发者」分组之前。
+   本行为新增界面，字号统一不小于 12px，配色取主题令牌；开关样式复用 .settings-switch。 */
+.export-option-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ac-line, rgba(255, 255, 255, 0.08));
+}
+
+.export-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 1px 10px;
+  cursor: pointer;
+}
+
+.export-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.export-option-text strong {
+  color: var(--ac-text, #e2e8f0);
+  font-size: 12px;
+  font-weight: 580;
+  line-height: 1.5;
+}
+
+.export-option-text > span {
+  color: var(--ac-muted, #94a3b8);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.export-option-hint {
+  margin: 0;
+  padding: 0 10px;
+  color: var(--ac-muted, #94a3b8);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 /* 协同状态指示点与面板 */
