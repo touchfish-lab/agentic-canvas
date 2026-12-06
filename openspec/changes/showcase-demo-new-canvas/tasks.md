@@ -24,4 +24,4 @@
 ## 4. 校验
 
 - [x] 4.1 `openspec validate showcase-demo-new-canvas --strict` 与 `openspec validate --all --strict` 通过
-- [ ] 4.2 统一门禁脚本（lint / format:check / typecheck / test / build / build:server / eval:mock / test:matrix / openspec / 全量 E2E）全部通过
+- [x] 4.2 统一门禁脚本（lint / format:check / typecheck / test / build / build:server / eval:mock / test:matrix / openspec / 全量 E2E）全部通过
