@@ -183,6 +183,17 @@ describe('ProviderRuntime 错误事件', () => {
 
   type ErrorEvent = { kind: string; error?: { code: string; message: string; retryable: boolean } }
 
+  /** 取出事件流里的 error 事件载荷,没有则让用例直接失败 */
+  function errorOf(events: readonly ErrorEvent[]): {
+    code: string
+    message: string
+    retryable: boolean
+  } {
+    const error = events.find((event) => event.kind === 'error')?.error
+    if (error === undefined) throw new Error('预期事件流里出现 error 事件')
+    return error
+  }
+
   it.each([
     ['step 模式', false],
     ['整轮模式', true],
@@ -201,11 +212,11 @@ describe('ProviderRuntime 错误事件', () => {
       for await (const event of runtime.streamStep()) events.push(event)
     }
 
-    const errorEvent = events.find((event) => event.kind === 'error')
-    expect(errorEvent?.error).toMatchObject({ code: 'provider_error', retryable: true })
-    expect(errorEvent?.error.message).toContain('无法连接到大模型服务')
-    expect(errorEvent?.error.message).toContain('建议：检查网络连接后点「重试」')
-    expect(errorEvent?.error.message).toContain('连接失败：Failed to fetch')
+    const error = errorOf(events)
+    expect(error).toMatchObject({ code: 'provider_error', retryable: true })
+    expect(error.message).toContain('无法连接到大模型服务')
+    expect(error.message).toContain('建议：检查网络连接后点「重试」')
+    expect(error.message).toContain('连接失败：Failed to fetch')
   })
 
   it('HTTP 失败的 message 透传给错误事件,不再包成「请求失败: HTTP 401」', async () => {
@@ -217,12 +228,10 @@ describe('ProviderRuntime 错误事件', () => {
     const events: ErrorEvent[] = []
     for await (const event of runtime.converse({ message: '你好' })) events.push(event)
 
-    const errorEvent = events.find((event) => event.kind === 'error')
-    expect(errorEvent?.error.code).toBe('provider_error')
-    expect(errorEvent?.error.retryable).toBe(true)
-    expect(errorEvent?.error.message).toContain(
-      'API Key 未配置或无效，请到设置 → 连接大模型供应商填写',
-    )
-    expect(errorEvent?.error.message).toContain('服务端返回（HTTP 401）：OPENAI_API_KEY 未配置')
+    const error = errorOf(events)
+    expect(error.code).toBe('provider_error')
+    expect(error.retryable).toBe(true)
+    expect(error.message).toContain('API Key 未配置或无效，请到设置 → 连接大模型供应商填写')
+    expect(error.message).toContain('服务端返回（HTTP 401）：OPENAI_API_KEY 未配置')
   })
 })
