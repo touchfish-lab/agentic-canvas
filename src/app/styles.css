@@ -3089,19 +3089,23 @@ summary:focus-visible {
   background: #1d232b;
 }
 
+/*
+ * 错误气泡内的操作按钮(重试 / 打开设置 / 复制错误详情)共用一套外观(issue #165)。
+ * 取气泡自己的文字色而不是主题强调色:强调色随 8 套预设变化,压在浅红底上有的不到 4.5:1。
+ */
 .error-action-btn,
 .error-retry-btn {
   padding: 2px 8px;
-  border: 1px solid rgba(15, 118, 110, 0.25);
+  border: 1px solid currentColor;
   border-radius: 5px;
-  color: var(--accent);
+  color: inherit;
   font-size: 12px;
   white-space: nowrap;
 }
 
 .error-action-btn:hover,
 .error-retry-btn:hover {
-  background: var(--accent-soft);
+  background: rgba(127, 127, 127, 0.14);
 }
 
 .clear-all-btn {
@@ -3770,13 +3774,6 @@ summary:focus-visible {
   border: 1px solid rgba(255, 120, 120, 0.24);
   background: rgba(255, 80, 80, 0.08);
   color: #ffb3b3;
-}
-
-/* 深色工作区里强调色压在深底上对比度不足,气泡内的操作按钮改用气泡文字色(issue #165) */
-.app-shell.is-workspace.is-dark-workspace .error-action-btn,
-.app-shell.is-workspace.is-dark-workspace .error-retry-btn {
-  color: inherit;
-  border-color: currentColor;
 }
 
 .app-shell.is-workspace.is-dark-workspace .restore-warning {

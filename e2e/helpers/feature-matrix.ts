@@ -261,4 +261,10 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title:
       '模式名统一全角括号「Mock（离线演示）」，就地编辑框底色与文字色跟随画布主题并保持可读对比度',
   },
+  {
+    id: 'F9.23',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '真实模型请求失败时，错误提示说明原因与建议动作并显示服务端原文；未配置或无效 API Key 时可一键打开设置并定位到供应商配置，错误详情可复制',
+  },
 ] as const

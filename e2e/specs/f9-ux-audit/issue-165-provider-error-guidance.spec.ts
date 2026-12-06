@@ -1,0 +1,353 @@
+/**
+ * issue #165 供应商请求失败的错误引导（@F9.23）：
+ * 1) 真实模型未配置 Key（同源代理返回 401 + 中文说明）：错误气泡说明原因与服务端原文，「打开设置」把设置抽屉定位到
+ *    供应商配置，「复制错误详情」包含状态码与原始错误文本，「重试」仍然发起下一轮请求；
+ * 2) 404 / 429 / 5xx / 网络断开各有可读文案与建议动作，且不提供设置入口；
+ * 3) 8 套主题预设下气泡文字与操作按钮对比度都不低于 4.5:1，气泡内可见文字不小于 12px。
+ *
+ * 全程不调用外部模型：供应商配置接口与模型代理接口都只在本次测试的页面内拦截，不写服务端配置。
+ */
+
+import { expect, test, type Page } from '@playwright/test'
+import { THEME_PRESETS } from '../../../src/app/themePresets'
+import {
+  expectMinVisibleFontSize,
+  expectTextContrastAtLeast,
+  switchThemePreset,
+} from '../../helpers/a11y'
+import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/workbench'
+
+const AUTH_HEADLINE = 'API Key 未配置或无效，请到设置 → 连接大模型供应商填写'
+const AUTH_SUGGESTION =
+  '建议：点「打开设置」，在「连接大模型供应商」里填写 API Key 并保存，然后重试'
+/** 同源代理在没有 API Key 时返回的响应体（src/server/provider-proxy.ts） */
+const SERVER_DETAIL = 'OPENAI_API_KEY 未配置'
+const DETAIL_LINE = `服务端返回（HTTP 401）：${SERVER_DETAIL}`
+
+type ProxyReply =
+  | { readonly kind: 'http'; readonly status: number; readonly body: string }
+  | { readonly kind: 'offline' }
+
+/** 仅在本页面内把「服务端供应商配置」替换为已配置的真实模型，使模式选择器出现真实模型候选 */
+async function stubProviderAsConfigured(page: Page): Promise<void> {
+  await page.route('**/api/settings/providers', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue()
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        configured: true,
+        source: 'file',
+        activePreset: 'openai',
+        providerLabel: 'OpenAI',
+        protocol: 'openai-compatible',
+        baseURL: '/api/openai',
+        model: 'gpt-4o-mini',
+        hasApiKey: true,
+        apiKeyMasked: 'sk-***',
+        reuseForSearch: false,
+        reuseForVision: false,
+        presets: [],
+      }),
+    })
+  })
+}
+
+/** 拦截模型代理接口：记录每次请求，按测试需要返回指定响应或直接断开连接 */
+async function interceptProviderProxy(page: Page): Promise<{
+  readonly calls: string[]
+  readonly replyWith: (reply: ProxyReply) => void
+}> {
+  let reply: ProxyReply = {
+    kind: 'http',
+    status: 401,
+    body: JSON.stringify({ error: SERVER_DETAIL }),
+  }
+  const calls: string[] = []
+  await page.route('**/api/openai/**', async (route) => {
+    const request = route.request()
+    calls.push(`${request.method()} ${new URL(request.url()).pathname}`)
+    if (reply.kind === 'offline') {
+      await route.abort('connectionfailed')
+      return
+    }
+    await route.fulfill({
+      status: reply.status,
+      contentType: 'application/json',
+      body: reply.body,
+    })
+  })
+  return { calls, replyWith: (next) => void (reply = next) }
+}
+
+/** 用页面内替身接管剪贴板，记录写入内容（系统剪贴板在并行执行时会被多个用例互相覆盖） */
+async function stubClipboard(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const writes: string[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          writes.push(text)
+          return Promise.resolve()
+        },
+      },
+    })
+    ;(window as unknown as { __e2eClipboardWrites: string[] }).__e2eClipboardWrites = writes
+  })
+}
+
+function readClipboardWrites(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () => (window as unknown as { __e2eClipboardWrites: string[] }).__e2eClipboardWrites,
+  )
+}
+
+/** 在工作区顶栏的模式选择器里切到真实模型 */
+async function switchToRealModel(page: Page): Promise<void> {
+  const trigger = page.locator('.mode-pill-wrap .mode-trigger')
+  await expect(trigger).toHaveCount(1)
+  await trigger.click()
+  await page
+    .getByRole('listbox', { name: 'Agent 模式' })
+    .getByRole('option', { name: /OpenAI/ })
+    .click()
+  await expect(trigger).toContainText('OpenAI · gpt-4o-mini')
+}
+
+test.describe('F9 体验巡查修复回归 · issue #165 供应商请求失败的错误引导', () => {
+  test('@F9.23 真实模型未配置 Key（401）：气泡说明原因与服务端原文，「打开设置」定位到供应商配置，「复制错误详情」含状态码与原文，「重试」可用', async ({
+    page,
+  }) => {
+    await stubProviderAsConfigured(page)
+    const proxy = await interceptProviderProxy(page)
+    await stubClipboard(page)
+    await openBlankCanvasWorkspace(page)
+    await switchToRealModel(page)
+
+    await sendPromptInRightAgent(page, '画一个两层流程图')
+
+    // 请求打到同源代理的 chat/completions，并被 401 拦下
+    await expect.poll(() => proxy.calls.length).toBe(1)
+    expect(proxy.calls).toEqual(['POST /api/openai/chat/completions'])
+
+    // 工作区同时挂着全屏对话视图（隐藏）与右侧协作舱，二者共用同一会话；这里只看右侧协作舱里可见的气泡
+    const workbench = page.getByTestId('right-workbench')
+    const bubbles = workbench.getByTestId('agent-error-bubble')
+    await expect(bubbles).toHaveCount(1)
+    const bubble = bubbles.first()
+    await expect(bubble.getByText(AUTH_HEADLINE)).toBeVisible()
+    await expect(bubble.getByText(AUTH_SUGGESTION)).toBeVisible()
+    // 服务端返回的中文说明原样可见，并带上状态码；不再只剩「请求失败: HTTP 401」
+    await expect(bubble.getByText(DETAIL_LINE)).toBeVisible()
+    expect(await bubble.textContent()).not.toContain('请求失败')
+    await expect(bubble.getByText('(可重试)')).toBeVisible()
+    await expect(bubble.getByRole('button', { name: '打开设置' })).toHaveCount(1)
+    await expect(bubble.getByRole('button', { name: '复制错误详情' })).toHaveCount(1)
+    await expect(bubble.getByRole('button', { name: '重试' })).toHaveCount(1)
+
+    // 浅色主题：新增文字与操作按钮对比度不低于 4.5:1，气泡内可见文字不小于 12px
+    await expectTextContrastAtLeast(bubble.locator('.error-headline'), 4.5, {
+      label: '错误气泡标题',
+    })
+    await expectTextContrastAtLeast(bubble.locator('.error-suggestion'), 4.5, {
+      label: '错误气泡建议动作',
+    })
+    await expectTextContrastAtLeast(bubble.locator('.error-detail'), 4.5, {
+      label: '错误气泡服务端原文',
+    })
+    await expectTextContrastAtLeast(bubble.getByRole('button', { name: '打开设置' }), 4.5, {
+      label: '「打开设置」按钮',
+    })
+    await expectTextContrastAtLeast(bubble.getByRole('button', { name: '复制错误详情' }), 4.5, {
+      label: '「复制错误详情」按钮',
+    })
+    const fontSizes = await expectMinVisibleFontSize(
+      page,
+      '[data-testid="right-workbench"] [data-testid="agent-error-bubble"]',
+      12,
+      '错误气泡',
+    )
+    expect(fontSizes.length).toBeGreaterThan(4)
+
+    // 复制错误详情：写入剪贴板的文本包含状态码与原始错误文本
+    await bubble.getByRole('button', { name: '复制错误详情' }).click()
+    await expect(workbench.getByText('错误详情已复制')).toBeVisible()
+    const copied = await readClipboardWrites(page)
+    expect(copied).toHaveLength(1)
+    expect(copied[0]).toContain(AUTH_HEADLINE)
+    expect(copied[0]).toContain('状态码：HTTP 401')
+    expect(copied[0]).toContain(`原始错误文本：${SERVER_DETAIL}`)
+
+    // 打开设置：抽屉出现，供应商配置卡片与 API Key 输入框都在抽屉可视区内，键盘焦点落在 API Key 输入框
+    await bubble.getByRole('button', { name: '打开设置' }).click()
+    const drawer = page.getByTestId('settings-drawer')
+    await expect(drawer).toBeVisible()
+    await expect(
+      drawer.getByTestId('provider-config-card').getByText('连接大模型供应商'),
+    ).toBeVisible()
+    const apiKeyInput = page.getByTestId('provider-api-key-input')
+    await expect(apiKeyInput).toBeFocused()
+
+    const [bodyBox, cardBox, inputBox] = await Promise.all([
+      page.locator('.settings-body').boundingBox(),
+      page.getByTestId('provider-config-card').boundingBox(),
+      apiKeyInput.boundingBox(),
+    ])
+    expect(bodyBox).not.toBeNull()
+    expect(cardBox).not.toBeNull()
+    expect(inputBox).not.toBeNull()
+    const inputTop = inputBox!.y
+    const inputBottom = inputBox!.y + inputBox!.height
+    expect(inputTop).toBeGreaterThanOrEqual(bodyBox!.y - 1)
+    expect(inputBottom).toBeLessThanOrEqual(bodyBox!.y + bodyBox!.height + 1)
+    expect(cardBox!.y).toBeLessThanOrEqual(inputTop)
+    expect(cardBox!.y).toBeGreaterThanOrEqual(bodyBox!.y - cardBox!.height)
+
+    // 关闭抽屉后点「重试」：行为不变，仍然用上一轮输入再发一次请求
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+    await bubble.getByRole('button', { name: '重试' }).click()
+    await expect.poll(() => proxy.calls.length).toBe(2)
+    await expect(bubbles).toHaveCount(2)
+    await expect(bubbles.last().getByText(DETAIL_LINE)).toBeVisible()
+    // 重试复用上一轮输入：用户消息不重复
+    await expect(workbench.getByText('画一个两层流程图', { exact: true })).toHaveCount(1)
+  })
+
+  test('@F9.23 模型不存在（404）、限流（429）、服务端故障（5xx）与网络断开各有可读文案与建议动作，不提供设置入口', async ({
+    page,
+  }) => {
+    await stubProviderAsConfigured(page)
+    const proxy = await interceptProviderProxy(page)
+    await openBlankCanvasWorkspace(page)
+    await switchToRealModel(page)
+    // 只看右侧协作舱里可见的气泡（全屏对话视图与协作舱共用同一会话，前者隐藏挂在文档里）
+    const bubbles = page.getByTestId('right-workbench').getByTestId('agent-error-bubble')
+
+    const cases: ReadonlyArray<{
+      readonly label: string
+      readonly reply: ProxyReply
+      readonly headline: string
+      readonly suggestion: string
+      readonly detail: RegExp
+    }> = [
+      {
+        label: '模型不存在',
+        reply: {
+          kind: 'http',
+          status: 404,
+          body: JSON.stringify({
+            error: { message: 'The model `gpt-4o-mini-x` does not exist', code: 'model_not_found' },
+          }),
+        },
+        headline: '模型不存在，或当前供应商不提供这个模型',
+        suggestion: '建议：到设置 → 连接大模型供应商检查默认模型名称是否填写正确',
+        detail: /^服务端返回（HTTP 404）：The model `gpt-4o-mini-x` does not exist$/,
+      },
+      {
+        label: '限流',
+        reply: {
+          kind: 'http',
+          status: 429,
+          body: JSON.stringify({ error: { message: 'Rate limit reached' } }),
+        },
+        headline: '请求过于频繁，或调用额度已用完',
+        suggestion: '建议：稍等片刻后点「重试」',
+        detail: /^服务端返回（HTTP 429）：Rate limit reached$/,
+      },
+      {
+        label: '服务端故障',
+        reply: {
+          kind: 'http',
+          status: 503,
+          body: JSON.stringify({ error: 'upstream unavailable' }),
+        },
+        headline: '大模型服务暂时不可用',
+        suggestion: '建议：稍后点「重试」；持续失败时查看供应商的服务状态',
+        detail: /^服务端返回（HTTP 503）：upstream unavailable$/,
+      },
+      {
+        label: '网络断开',
+        reply: { kind: 'offline' },
+        headline: '无法连接到大模型服务',
+        suggestion: '建议：检查网络连接后点「重试」',
+        detail: /^连接失败：.+/,
+      },
+    ]
+
+    let seen = 0
+    for (const [index, testCase] of cases.entries()) {
+      const where = `【${testCase.label}】`
+      proxy.replyWith(testCase.reply)
+      await sendPromptInRightAgent(page, `第 ${index + 1} 次请求`)
+      seen += 1
+
+      await expect(bubbles, where).toHaveCount(seen)
+      await expect.poll(() => proxy.calls.length, where).toBe(seen)
+      const bubble = bubbles.last()
+      await expect(bubble.getByText(testCase.headline), `${where}可读文案`).toBeVisible()
+      await expect(bubble.getByText(testCase.suggestion), `${where}建议动作`).toBeVisible()
+      await expect(bubble.getByText(testCase.detail), `${where}服务端原文`).toBeVisible()
+      // 只有 401 / 403 才提供设置入口；复制与重试对其余失败同样可用
+      await expect(bubble.getByRole('button', { name: '打开设置' }), where).toHaveCount(0)
+      await expect(bubble.getByRole('button', { name: '复制错误详情' }), where).toHaveCount(1)
+      await expect(bubble.getByRole('button', { name: '重试' }), where).toHaveCount(1)
+    }
+    expect(proxy.calls).toEqual([
+      'POST /api/openai/chat/completions',
+      'POST /api/openai/chat/completions',
+      'POST /api/openai/chat/completions',
+      'POST /api/openai/chat/completions',
+    ])
+  })
+
+  test('@F9.23 8 套主题预设下错误气泡的文字与操作按钮对比度都不低于 4.5:1，可见文字不小于 12px', async ({
+    page,
+  }) => {
+    await stubProviderAsConfigured(page)
+    await interceptProviderProxy(page)
+    await openBlankCanvasWorkspace(page)
+    await switchToRealModel(page)
+
+    await sendPromptInRightAgent(page, '画一个两层流程图')
+
+    const bubble = page.getByTestId('right-workbench').getByTestId('agent-error-bubble')
+    await expect(bubble).toHaveCount(1)
+    await expect(bubble.getByText(DETAIL_LINE)).toBeVisible()
+    const appShell = page.locator('.app-shell')
+    expect(THEME_PRESETS).toHaveLength(8)
+
+    for (const preset of THEME_PRESETS) {
+      const where = `${preset.name}（${preset.id}）`
+      await switchThemePreset(page, preset.id)
+      await expect(appShell).toHaveAttribute('data-theme', preset.polarity)
+
+      const headline = await expectTextContrastAtLeast(bubble.locator('.error-headline'), 4.5, {
+        label: `${where} 错误气泡标题`,
+      })
+      await expectTextContrastAtLeast(bubble.locator('.error-suggestion'), 4.5, {
+        label: `${where} 错误气泡建议动作`,
+      })
+      await expectTextContrastAtLeast(bubble.locator('.error-detail'), 4.5, {
+        label: `${where} 错误气泡服务端原文`,
+      })
+      for (const name of ['打开设置', '复制错误详情', '重试']) {
+        await expectTextContrastAtLeast(bubble.getByRole('button', { name }), 4.5, {
+          label: `${where}「${name}」按钮`,
+        })
+      }
+      expect(headline.ratio, `${where} 标题对比度`).toBeGreaterThan(4.5)
+    }
+
+    await expectMinVisibleFontSize(
+      page,
+      '[data-testid="right-workbench"] [data-testid="agent-error-bubble"]',
+      12,
+      '错误气泡',
+    )
+  })
+})
