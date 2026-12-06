@@ -36,5 +36,5 @@
 
 ## 6. 全量校验
 
-- [ ] 6.1 门禁脚本 `gates.sh --e2e-full --port 4206` 全部 PASS（lint / format:check / typecheck / test / build / build:server / eval:mock / test:matrix / openspec / 全量 E2E）
-- [ ] 6.2 `npm run test:matrix` 覆盖度 100%，`openspec validate --all --strict` 通过
+- [x] 6.1 门禁脚本 `gates.sh --e2e-full --port 4206` 全部 PASS（lint / format:check / typecheck / test / build / build:server / eval:mock / test:matrix / openspec / 全量 E2E）
+- [x] 6.2 `npm run test:matrix` 覆盖度 100%，`openspec validate --all --strict` 通过
