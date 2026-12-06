@@ -86,6 +86,8 @@ const STAGE_TOP_ROW_MAX_Y = 100
 const SINGLE_ROW_TOOLBAR_MAX_HEIGHT = 40
 /** 带文字按钮的固定高度 26px */
 const TOOLBAR_BUTTON_MAX_HEIGHT = 27
+/** 「已选 N」计数的单行上限: 元素盒在 Windows 与 Linux 上都是 15px, 折成两行至少 24px */
+const COUNT_SINGLE_LINE_MAX_HEIGHT = 20
 
 const NODE_IDS = Array.from({ length: 12 }, (_, index) => `node-${index}`)
 
@@ -375,10 +377,12 @@ function expectSingleRowToolbar(
     }
   }
 
-  // 巡查点名的三处文字：计数不超过单行行高，按钮不超过固定高度
+  // 巡查点名的三处文字：计数不超过单行高度，按钮不超过固定高度
   const count = childByClass(layout, 'selbar-count')
   expect(count.text, `${label}：计数文案`).toBe(expected.count)
-  expect(count.box.height, `${label}：计数高度`).toBeLessThanOrEqual(count.textLineHeight + 1)
+  // 计数的高度不能拿文字行高当上限: Linux 上 11.5px 字体的文字矩形约 12px、元素盒仍是 15px,
+  // Windows 上两者都是 15px。文字行数已在上面断言为 1, 这里只用固定的单行上限兜底(折成两行至少 24px)。
+  expect(count.box.height, `${label}：计数高度`).toBeLessThanOrEqual(COUNT_SINGLE_LINE_MAX_HEIGHT)
   const askAi = childByClass(layout, 'selbar-ai-btn')
   expect(askAi.text, `${label}：交由 AI 优化文案`).toBe('交由 AI 优化')
   expect(askAi.box.height, `${label}：交由 AI 优化高度`).toBeLessThanOrEqual(
