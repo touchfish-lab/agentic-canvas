@@ -336,6 +336,16 @@ export function MoreHorizontalIcon(props: AppIconProps) {
   )
 }
 
+/** 铅笔:顶栏画布标题旁的重命名入口(issue #154) */
+export function EditIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 20h4l10.5-10.5a2.12 2.12 0 00-3-3L5 17v3z" />
+      <path d="M13.5 8.5l3 3" />
+    </Icon>
+  )
+}
+
 export function UploadIcon(props: AppIconProps) {
   return (
     <Icon {...props}>

@@ -129,6 +129,53 @@
   font-weight: 600;
 }
 
+/* 顶栏画布标题的重命名入口（issue #154）：标题旁常驻编辑图标，悬停时在标题下方给出可见提示。
+   本区块为新增界面，字号不小于 12px，配色取主题令牌。 */
+.doc-title-edit {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.doc-title-edit-icon {
+  margin-left: 6px;
+  vertical-align: -2px;
+  opacity: 0.55;
+  transition: opacity 140ms ease;
+}
+
+.doc-title-row h1:hover .doc-title-edit-icon {
+  opacity: 1;
+}
+
+.doc-title-edit-hint {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 330;
+  padding: 5px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.18);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 120ms ease,
+    visibility 120ms ease;
+}
+
+.doc-title-edit:hover .doc-title-edit-hint {
+  opacity: 1;
+  visibility: visible;
+}
+
 /* --------------------------------------------------------------------------
    晨雾浅色主题 (Light Studio)
    -------------------------------------------------------------------------- */

@@ -174,9 +174,16 @@ import { clearShowcaseViewParam, readShowcaseFromQuery } from './showcaseQuery'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
 import {
   MAX_SESSION_TRANSACTIONS,
+  copyCanvasAgentSession,
   createCanvasSession,
+  duplicateCanvasSession,
   loadCanvasSessions,
+  nextUntitledCanvasTitle,
+  renameCanvasSession,
   saveCanvasSessions,
+  sortCanvasSessionsByRecency,
+  withDocumentTitle,
+  type CanvasSession,
   type CanvasSessionState,
 } from './canvasSessions'
 import { TemplatePreview } from './ui/TemplatePreview'
@@ -185,6 +192,7 @@ import {
   NEW_CANVAS_CONFIRM_SUMMARY,
   describeCloseCanvasDestination,
   describeCloseCanvasMenuAction,
+  describeDeleteCanvasDestination,
 } from './canvasDialogCopy'
 import { Inspector } from './ui/Inspector'
 import { SceneEditor } from './ui/SceneEditor'
@@ -209,6 +217,7 @@ import {
   ChevronDownIcon,
   CloseIcon,
   DownloadIcon,
+  EditIcon,
   GridIcon,
   HelpIcon,
   MaximizeIcon,
@@ -250,6 +259,21 @@ function describeComposerShortcuts(): string {
 interface AppToast {
   readonly kind: 'ok' | 'error'
   readonly text: string
+}
+
+/**
+ * 删除画布时一并清掉它的待发送指令与对话记录(issue #154 起首页列表也能删除画布)。
+ * 对话记录延后删除:让对话面板卸载时的落盘先完成,避免刚删掉又被写回来。
+ */
+function removeCanvasRecords(canvasId: string): void {
+  window.setTimeout(() => {
+    try {
+      window.localStorage.removeItem(`ac::agent::session::v1::${canvasId}`)
+    } catch {
+      // 忽略本地存储删除异常
+    }
+  }, 0)
+  clearCanvasPromptQueue(canvasId)
 }
 
 interface AppShell {
@@ -994,6 +1018,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     setSettingsOpen(true)
   }, [])
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
+  // 首页「最近画布」列表里待删除的画布(issue #154):非 null 时显示删除确认弹窗
+  const [deleteCanvasId, setDeleteCanvasId] = useState<string | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
   // 右侧面板当前标签与「最近操作面」归属 App(issue #155):首页主导航也要能把用户直接送到执行历史
@@ -1207,7 +1233,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
               session.id === currentId
                 ? {
                     ...session,
-                    document: snap.document,
+                    // 画布名称以会话标题为准:写回快照时一并盖到文档上,导出的 JSON 才是当前显示的名字
+                    document: withDocumentTitle(snap.document, current.title),
                     transactions: snap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
                     updatedAt: Date.now(),
                   }
@@ -1336,6 +1363,33 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
    * 原画布留在左侧「最近画布」里,内容不变(此前只在画布为空时写入,画布非空时点了没有任何反应)。
    * 模板以一条用户事务写入,可整批撤回;加载后按内容适配视图,并弹出轻提示说明已新建演示画布。
    */
+  // 「最近画布」列表按更新时间由新到旧展示;关闭 / 删除后的去向也按这个顺序取「剩余画布里的第一个」
+  const recentSessions = sortCanvasSessionsByRecency(sessions)
+  const deleteCanvasTarget =
+    deleteCanvasId === null ? undefined : sessions.find((session) => session.id === deleteCanvasId)
+
+  /** 首页列表菜单「重命名」:名称为空或与其它画布重名时提示原因并保留原名称 */
+  const renameCanvasFromList = (canvasId: string, title: string): boolean => {
+    const result = renameCanvasSession(sessions, canvasId, title)
+    if (!result.ok) {
+      setAppToast({ kind: 'error', text: result.message })
+      return false
+    }
+    if (result.sessions !== sessions) {
+      setSessionState((prev) => {
+        const next = renameCanvasSession(prev.sessions, canvasId, title)
+        return next.ok ? { ...prev, sessions: next.sessions } : prev
+      })
+    }
+    return true
+  }
+
+  /** 首页列表菜单里某张画布的「更多」按钮:删除确认弹窗关闭后把焦点还给它 */
+  const findCanvasMenuButton = (canvasId: string): HTMLElement | null =>
+    document.querySelector<HTMLElement>(
+      `.recent-item[data-canvas-id="${canvasId}"] [data-testid="recent-canvas-menu-button"]`,
+    )
+
   const handleStartDemoFromShowcase = (template: TemplateId) => {
     // 先把模板事务备好:这一步若失败,下面的画布与输入状态都还不会被改动
     const actorId = collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
@@ -1378,6 +1432,64 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     window.location.reload()
   }
 
+  /**
+   * 首页列表删除画布:删的不是当前画布时只把它移出列表,其它画布不受影响;
+   * 删的是当前画布时切到剩余画布里的第一个,一张不剩时新建一张空白画布。
+   */
+  const doDeleteCanvas = (canvasId: string) => {
+    const closing = sessions.find((session) => session.id === canvasId)
+    setDeleteCanvasId(null)
+    if (closing === undefined) return
+    removeCanvasRecords(closing.id)
+    if (closing.id !== activeId) {
+      setSessionState((prev) => ({
+        ...prev,
+        sessions: prev.sessions.filter((session) => session.id !== closing.id),
+      }))
+      return
+    }
+    const remaining = recentSessions.filter((session) => session.id !== closing.id)
+    const next = remaining[0] ?? createCanvasSession('未命名画布')
+    saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
+    activeIdRef.current = next.id
+    setSessionState((prev) => ({
+      sessions:
+        remaining.length === 0
+          ? [next]
+          : prev.sessions.filter((session) => session.id !== closing.id),
+      activeId: next.id,
+    }))
+    setCanvasPrompts(remaining.length === 0 ? [] : loadCanvasPromptQueue(next.id))
+    mentionHolder.set([])
+    store.reset(next.document)
+    hydrateStoreTransactions(store, next.transactions ?? [])
+  }
+
+  /** 首页列表里切到一张画布并进入工作区 */
+  const activateCanvas = (target: CanvasSession) => {
+    saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
+    setCanvasPrompts(loadCanvasPromptQueue(target.id))
+    mentionHolder.set([])
+    activeIdRef.current = target.id
+    setSessionState((prev) => ({ ...prev, activeId: target.id }))
+    store.reset(target.document)
+    hydrateStoreTransactions(store, target.transactions ?? [])
+    setStarted(true)
+    setView('canvas')
+  }
+
+  /** 首页列表菜单「复制」:复制画布、元素与对话记录,然后切到副本 */
+  const duplicateCanvasFromList = (canvasId: string) => {
+    const source = sessions.find((session) => session.id === canvasId)
+    if (source === undefined) return
+    const copy = duplicateCanvasSession(source, sessions)
+    // 只带走已落盘的对话记录;待发送的指令不带过去,副本一打开就替用户把指令发出去
+    copyCanvasAgentSession(source.id, copy.id)
+    setSessionState((prev) => ({ sessions: [...prev.sessions, copy], activeId: copy.id }))
+    activateCanvas(copy)
+    setAppToast({ kind: 'ok', text: `已复制为「${copy.title}」` })
+  }
+
   return (
     <div
       ref={appRef}
@@ -1413,8 +1525,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
               }, 0)
             }}
             onNewCanvas={() => {
-              const session = createCanvasSession(`未命名画布 ${sessions.length + 1}`)
-              savePromptQueue(activeIdRef.current, canvasPrompts)
+              // 新名称取列表里第一个没被占用的,删除 / 新建任意组合后都不会重名(issue #154)
+              const session = createCanvasSession(nextUntitledCanvasTitle(sessions))
+              saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
               clearCanvasPromptQueue(session.id)
               setCanvasPrompts([])
               mentionHolder.set([])
@@ -1440,11 +1553,12 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             }}
             activeView={null}
             workspaceStarted={false}
-            canvases={sessions.map((session) => ({
+            canvases={recentSessions.map((session) => ({
               id: session.id,
               title: session.title,
               active: session.id === activeId,
               elementCount: Object.keys(session.document.elements).length,
+              updatedAt: session.updatedAt,
             }))}
             onSwitchCanvas={(id) => {
               const target = sessions.find((s) => s.id === id)
@@ -1458,7 +1572,11 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
               hydrateStoreTransactions(store, target.transactions ?? [])
               setStarted(true)
               setView('canvas')
+              if (target) activateCanvas(target)
             }}
+            onRenameCanvas={renameCanvasFromList}
+            onDuplicateCanvas={duplicateCanvasFromList}
+            onDeleteCanvas={setDeleteCanvasId}
             onOpenSettings={() => setSettingsOpen(true)}
             settingsOpen={settingsOpen}
             userName={workbenchPrefs.userName}
@@ -1623,6 +1741,27 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
           onCancel={() => setConfirmClearAllOpen(false)}
         >
           <p>所有画布、对话记录和 Agent 历史都会从本机删除，这个操作不能撤销。</p>
+        </ConfirmDialog>
+      )}
+
+      {/* 首页列表菜单「删除」的确认弹窗(issue #154):与顶栏「关闭画布」同一个公共确认弹窗 */}
+      {deleteCanvasTarget !== undefined && (
+        <ConfirmDialog
+          titleId="confirm-delete-canvas-title"
+          title="删除画布？"
+          testId="confirm-dialog-delete-canvas"
+          confirmLabel="删除画布"
+          confirmTestId="confirm-dialog-delete-canvas-confirm"
+          cancelTestId="confirm-dialog-delete-canvas-cancel"
+          onConfirm={() => doDeleteCanvas(deleteCanvasTarget.id)}
+          onCancel={() => setDeleteCanvasId(null)}
+          // 菜单项随菜单一起卸载,关闭后把焦点还给这张画布自己的「更多」按钮
+          returnFocusTo={() => findCanvasMenuButton(deleteCanvasTarget.id)}
+        >
+          <p>「{deleteCanvasTarget.title}」的画布和对话记录会删除，这个操作不能撤销。</p>
+          <p data-testid="confirm-dialog-delete-canvas-destination">
+            {describeDeleteCanvasDestination(recentSessions, deleteCanvasTarget.id, activeId)}
+          </p>
         </ConfirmDialog>
       )}
     </div>
@@ -1809,6 +1948,8 @@ function WorkspaceShell({
   const [titleDraft, setTitleDraft] = useState('')
   const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
   const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
+  // 左侧列表菜单里待删除的画布(issue #154):非 null 时显示删除确认弹窗
+  const [deleteCanvasId, setDeleteCanvasId] = useState<string | null>(null)
   const [pendingRevert, setPendingRevert] = useState<
     | (EpisodeRevertPreview & { readonly episode: string; readonly canvasId: string | undefined })
     | null
@@ -1832,6 +1973,10 @@ function WorkspaceShell({
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false)
   // 指向帮助入口的一次性提示:本地偏好里没有「已看过」记录时才出现(issue #157)
   const [shortcutsHintVisible, setShortcutsHintVisible] = useState(() => !loadShortcutsHintSeen())
+  // 「最近画布」列表按更新时间由新到旧展示;关闭 / 删除后的去向也按这个顺序取「剩余画布里的第一个」
+  const recentSessions = sortCanvasSessionsByRecency(sessions)
+  const deleteCanvasTarget =
+    deleteCanvasId === null ? undefined : sessions.find((session) => session.id === deleteCanvasId)
 
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
   const [editorTargetId, setEditorTargetId] = useState<string | null>(null)
@@ -2748,7 +2893,14 @@ function WorkspaceShell({
 
   const handleExportJson = () => {
     setExportMenuOpen(false)
-    notifyExportOutcome('JSON', exportCanvasAsJson(store.getDocument(), activeSession?.title))
+    // 文档里的标题盖成当前显示的画布名称:导出的 JSON 内容与列表、顶栏显示一致(issue #154)
+    notifyExportOutcome(
+      'JSON',
+      exportCanvasAsJson(
+        withDocumentTitle(store.getDocument(), activeSession?.title ?? '未命名画布'),
+        activeSession?.title,
+      ),
+    )
   }
 
   /** 保存失败时的自救入口(issue #159): 把当前画布下载成可重新导入的文件, 不经过本地存储 */
@@ -2786,7 +2938,8 @@ function WorkspaceShell({
       exportCanvasReproBundle(
         {
           title: activeSession?.title,
-          document: currentSnap.document,
+          // 与 JSON 导出同一规则:文档里的标题与当前显示的画布名称一致
+          document: withDocumentTitle(currentSnap.document, activeSession?.title ?? '未命名画布'),
           transactions: currentSnap.transactions,
           selectedIds: currentSnap.selectedIds,
           ...(sessionEvents !== undefined ? { sessionEvents } : {}),
@@ -2839,25 +2992,32 @@ function WorkspaceShell({
     window.setTimeout(() => setCopiedShareLink(false), 1800)
   }
 
-  const doCloseCanvas = () => {
-    const closing = activeSession
+  /**
+   * 关闭 / 删除画布。顶栏「关闭画布」关的是当前画布;列表菜单「删除」可以删任意一张(issue #154):
+   * 删的不是当前画布时只把它移出列表,其它画布与当前视图都不变。
+   */
+  const doCloseCanvas = (canvasId?: string) => {
+    const closing =
+      canvasId === undefined ? activeSession : sessions.find((session) => session.id === canvasId)
     if (closing === undefined) return
-    window.setTimeout(() => {
-      try {
-        window.localStorage.removeItem(`ac::agent::session::v1::${closing.id}`)
-      } catch {
-        // 忽略本地存储删除异常
-      }
-    }, 0)
-    const remaining = sessions.filter((session) => session.id !== closing.id)
     setConfirmCloseCanvasOpen(false)
-    clearCanvasPromptQueue(closing.id)
+    removeCanvasRecords(closing.id)
+    if (closing.id !== activeId) {
+      setSessionState((prev) => ({
+        ...prev,
+        sessions: prev.sessions.filter((session) => session.id !== closing.id),
+      }))
+      return
+    }
+    const remaining = sessions.filter((session) => session.id !== closing.id)
+    // 关闭之后切到剩余画布里的第一个(列表里紧挨着的下一张),与菜单项、确认弹窗里点名的去向一致
+    const next = recentSessions.find((session) => session.id !== closing.id)
     setCanvasPrompts([])
     onMentionedIdsChange([])
     resetEditorState()
     setAuditElementFilter(null)
     setConversationKey((key) => key + 1)
-    if (remaining.length === 0) {
+    if (next === undefined) {
       const session = createCanvasSession('未命名画布')
       activeIdRef.current = session.id
       setSessionState({ sessions: [session], activeId: session.id })
@@ -2868,8 +3028,6 @@ function WorkspaceShell({
       onLeaveWorkspace()
       return
     }
-    const next = remaining[0]
-    if (next === undefined) return
     activeIdRef.current = next.id
     setSessionState({ sessions: remaining, activeId: next.id })
     setCanvasPrompts(loadCanvasPromptQueue(next.id))
@@ -2879,8 +3037,47 @@ function WorkspaceShell({
     setView('canvas')
   }
 
+  /** 列表菜单「删除」:确认弹窗里点击「删除画布」之后执行 */
+  const doDeleteCanvas = (canvasId: string) => {
+    setDeleteCanvasId(null)
+    doCloseCanvas(canvasId)
+  }
+
+  /** 列表菜单「复制」:复制画布、元素与对话记录,然后切到副本(issue #154) */
+  const duplicateCanvas = (canvasId: string) => {
+    const source = sessions.find((session) => session.id === canvasId)
+    if (source === undefined) return
+    const currentSnap = store.getSnapshot()
+    // 复制的是当前画布时以 store 里的最新内容为准
+    const origin =
+      source.id === activeId
+        ? {
+            ...source,
+            document: currentSnap.document,
+            transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+          }
+        : source
+    const copy = duplicateCanvasSession(origin, sessions)
+    // 只带走已落盘的对话记录;待发送的指令不带过去,副本一打开就替用户把指令发出去
+    copyCanvasAgentSession(origin.id, copy.id)
+    setConversationKey((key) => key + 1)
+    saveCanvasPromptQueue(activeId, canvasPrompts)
+    setCanvasPrompts([])
+    onMentionedIdsChange([])
+    resetEditorState()
+    setAuditElementFilter(null)
+    activeIdRef.current = copy.id
+    setSessionState((prev) => ({ sessions: [...prev.sessions, copy], activeId: copy.id }))
+    store.reset(copy.document)
+    hydrateStoreTransactions(store, copy.transactions ?? [])
+    setStarted(true)
+    setView('canvas')
+    onNotify({ kind: 'ok', text: `已复制为「${copy.title}」` })
+  }
+
   const doNewCanvas = () => {
-    const session = createCanvasSession(`未命名画布 ${sessions.length + 1}`)
+    // 新名称取列表里第一个没被占用的,删除 / 新建任意组合后都不会重名(issue #154)
+    const session = createCanvasSession(nextUntitledCanvasTitle(sessions))
     const currentSnap = store.getSnapshot()
     onSavePromptQueue(activeId, canvasPrompts)
     clearCanvasPromptQueue(session.id)
@@ -2891,7 +3088,7 @@ function WorkspaceShell({
           item.id === prev.activeId
             ? {
                 ...item,
-                document: currentSnap.document,
+                document: withDocumentTitle(currentSnap.document, item.title),
                 transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
                 updatedAt: Date.now(),
               }
@@ -2939,7 +3136,7 @@ function WorkspaceShell({
         item.id === prev.activeId
           ? {
               ...item,
-              document: currentSnap.document,
+              document: withDocumentTitle(currentSnap.document, item.title),
               transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
               updatedAt: Date.now(),
             }
@@ -2953,16 +3150,37 @@ function WorkspaceShell({
     setView('canvas')
   }
 
-  const commitRenameTitle = () => {
+  /** 重命名一张画布(顶栏标题或列表菜单):名称与另一张画布重复时提示原因并保留原名称 */
+  const renameCanvas = (canvasId: string, title: string): boolean => {
+    const result = renameCanvasSession(sessions, canvasId, title)
+    if (!result.ok) {
+      onNotify({ kind: 'error', text: result.message })
+      return false
+    }
+    if (result.sessions !== sessions) {
+      setSessionState((prev) => {
+        const next = renameCanvasSession(prev.sessions, canvasId, title)
+        return next.ok ? { ...prev, sessions: next.sessions } : prev
+      })
+    }
+    return true
+  }
+
+  /**
+   * 提交顶栏标题的重命名。名称为空或没有变化时直接结束、什么都不改;
+   * 名称与另一张画布重复时给出提示:`keepEditingOnRejection` 为真(按回车提交)时保留编辑状态,
+   * 用户可以直接改名;失焦提交则结束编辑并保留原名称。
+   */
+  const commitRenameTitle = (keepEditingOnRejection: boolean) => {
+    if (activeSession !== undefined) {
+      const nextTitle = titleDraft.trim()
+      const changed = nextTitle !== '' && nextTitle !== activeSession.title
+      if (!changed || renameCanvas(activeSession.id, nextTitle) || !keepEditingOnRejection) {
+        setEditingTitle(false)
+      }
+      return
+    }
     setEditingTitle(false)
-    const nextTitle = titleDraft.trim()
-    if (nextTitle === '' || !activeSession || nextTitle === activeSession.title) return
-    setSessionState((prev) => ({
-      ...prev,
-      sessions: prev.sessions.map((s) =>
-        s.id === activeSession.id ? { ...s, title: nextTitle } : s,
-      ),
-    }))
   }
 
   const [editingSceneId, setEditingSceneId] = useState<string | null>(null)
@@ -3226,13 +3444,17 @@ function WorkspaceShell({
         rightCollapsed={rightCollapsed}
         navSurface={navSurface}
         workspaceStarted={true}
-        canvases={sessions.map((session) => ({
+        canvases={recentSessions.map((session) => ({
           id: session.id,
           title: session.title,
           active: session.id === activeId,
           elementCount: Object.keys(session.document.elements).length,
+          updatedAt: session.updatedAt,
         }))}
         onSwitchCanvas={switchCanvas}
+        onRenameCanvas={renameCanvas}
+        onDuplicateCanvas={duplicateCanvas}
+        onDeleteCanvas={setDeleteCanvasId}
         onOpenSettings={() => setSettingsOpen(true)}
         settingsOpen={settingsOpen}
         userName={workbenchPrefs.userName}
@@ -3270,7 +3492,7 @@ function WorkspaceShell({
           confirmLabel="关闭画布"
           confirmTestId="confirm-dialog-close-canvas-confirm"
           cancelTestId="confirm-dialog-close-canvas-cancel"
-          onConfirm={doCloseCanvas}
+          onConfirm={() => doCloseCanvas()}
           onCancel={() => setConfirmCloseCanvasOpen(false)}
           // 菜单项随菜单一起卸载,取消后把焦点还给菜单入口「更多画布操作」按钮
           returnFocusTo={() => canvasMoreBtnRef.current}
@@ -3280,7 +3502,33 @@ function WorkspaceShell({
           </p>
           {/* 关闭后的去向与 doCloseCanvas 的实际行为一致(issue #152):有其它画布时点名将切到哪一张 */}
           <p data-testid="confirm-dialog-close-canvas-destination">
-            {describeCloseCanvasDestination(sessions, activeSession?.id ?? '')}
+            {describeCloseCanvasDestination(recentSessions, activeSession?.id ?? '')}
+          </p>
+        </ConfirmDialog>
+      )}
+
+      {/* 左侧列表菜单「删除」的确认弹窗(issue #154):与「关闭画布」同一个公共确认弹窗 */}
+      {deleteCanvasTarget !== undefined && (
+        <ConfirmDialog
+          titleId="confirm-delete-canvas-title"
+          title="删除画布？"
+          testId="confirm-dialog-delete-canvas"
+          confirmLabel="删除画布"
+          confirmTestId="confirm-dialog-delete-canvas-confirm"
+          cancelTestId="confirm-dialog-delete-canvas-cancel"
+          onConfirm={() => doDeleteCanvas(deleteCanvasTarget.id)}
+          onCancel={() => setDeleteCanvasId(null)}
+          // 菜单项随菜单一起卸载,关闭后把焦点还给这张画布自己的「更多」按钮
+          returnFocusTo={() =>
+            document.querySelector<HTMLElement>(
+              `.recent-item[data-canvas-id="${deleteCanvasTarget.id}"] [data-testid="recent-canvas-menu-button"]`,
+            )
+          }
+        >
+          <p>「{deleteCanvasTarget.title}」的画布和对话记录会删除，这个操作不能撤销。</p>
+          {/* 去向与 doCloseCanvas 的实际行为一致:删的不是当前画布时停留不动,删的是当前画布时点名将切到哪一张 */}
+          <p data-testid="confirm-dialog-delete-canvas-destination">
+            {describeDeleteCanvasDestination(recentSessions, deleteCanvasTarget.id, activeId)}
           </p>
         </ConfirmDialog>
       )}
@@ -3360,22 +3608,37 @@ function WorkspaceShell({
                   autoFocus
                   value={titleDraft}
                   onChange={(event) => setTitleDraft(event.target.value)}
-                  onBlur={commitRenameTitle}
+                  onBlur={() => commitRenameTitle(false)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter') commitRenameTitle()
+                    // 输入法组词过程中的回车是在选词,不是提交
+                    if (event.nativeEvent.isComposing) return
+                    if (event.key === 'Enter') commitRenameTitle(true)
                     if (event.key === 'Escape') setEditingTitle(false)
                   }}
                 />
               ) : (
-                <h1
-                  title="点击重命名画布"
-                  onClick={() => {
-                    setTitleDraft(activeSession?.title ?? '未命名画布')
-                    setEditingTitle(true)
-                  }}
-                >
-                  {activeSession?.title ?? '未命名画布'}
-                </h1>
+                <div className="doc-title-edit">
+                  <h1
+                    data-testid="canvas-title"
+                    aria-describedby="canvas-title-edit-hint"
+                    onClick={() => {
+                      setTitleDraft(activeSession?.title ?? '未命名画布')
+                      setEditingTitle(true)
+                    }}
+                  >
+                    {activeSession?.title ?? '未命名画布'}
+                    {/* 标题旁常驻的编辑图标:一眼看得出这里可以改名(issue #154) */}
+                    <EditIcon size={13} className="doc-title-edit-icon" />
+                  </h1>
+                  <span
+                    className="doc-title-edit-hint"
+                    role="tooltip"
+                    id="canvas-title-edit-hint"
+                    data-testid="canvas-title-edit-hint"
+                  >
+                    点击重命名画布
+                  </span>
+                </div>
               )}
               {/* 真实的保存状态(issue #159): 存不进去时说明原因, 并给出「重试」「导出备份」两个入口 */}
               <span
@@ -3924,7 +4187,7 @@ function WorkspaceShell({
                   >
                     <strong>关闭画布</strong>
                     <span data-testid="close-canvas-menu-item-description">
-                      {describeCloseCanvasMenuAction(sessions, activeSession?.id ?? '')}
+                      {describeCloseCanvasMenuAction(recentSessions, activeSession?.id ?? '')}
                     </span>
                   </button>
                 </div>

@@ -2,17 +2,29 @@
  * 左侧工作区导航:品牌、全局搜索入口、主导航、最近画布会话列表与协作者身份。
  *
  * 纯展示 + 回调,支持收起折叠以最大化中央画布空间。
+ * 「最近画布」列表按更新时间由新到旧排列,每项显示相对更新时间,悬停出现重命名 / 复制 / 删除菜单(issue #154)。
  */
 
 import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
+import {
+  CopyIcon,
+  EditIcon,
   FolderIcon,
   GridIcon,
   HistoryIcon,
+  MoreHorizontalIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
   SidebarToggleIcon,
   SparklesIcon,
+  TrashIcon,
 } from './icons'
 import {
   NAV_LABELS,
@@ -23,7 +35,14 @@ import {
   type WorkbenchView,
 } from './navSemantics'
 
+import { formatCanvasUpdatedClock, formatCanvasUpdatedTime } from '../canvasSessions'
 import { formatShortcut, withShortcutHint } from '../shortcutLabel'
+
+/** 相对时间每隔多久重新计算一次(「刚刚」过一分钟要变成「1 分钟前」) */
+const RELATIVE_TIME_TICK_MS = 30_000
+
+/** 列表项与菜单之间的间距 */
+const ITEM_MENU_GAP = 4
 
 export interface SidebarProps {
   /** 聚焦 Agent 输入框或打开右侧 AI 协作舱 */
@@ -47,13 +66,22 @@ export interface SidebarProps {
   readonly navSurface?: NavSurface
   /** 首页只保留入口, 画布列表进入工作区后高亮扩展 */
   readonly workspaceStarted: boolean
+  /** 画布列表,由调用方按更新时间由新到旧排好序 */
   readonly canvases: readonly {
     readonly id: string
     readonly title: string
     readonly active: boolean
     readonly elementCount?: number
+    /** 最近一次更新的时间戳;缺省时列表项不显示相对时间 */
+    readonly updatedAt?: number
   }[]
   readonly onSwitchCanvas: (id: string) => void
+  /** 列表菜单「重命名」:返回 false 表示名称未被接受(为空或与其它画布重名),由上层提示 */
+  readonly onRenameCanvas?: (id: string, title: string) => boolean
+  /** 列表菜单「复制」 */
+  readonly onDuplicateCanvas?: (id: string) => void
+  /** 列表菜单「删除」:由上层弹出确认弹窗 */
+  readonly onDeleteCanvas?: (id: string) => void
   /** 打开右侧设置抽屉(issue #57) */
   readonly onOpenSettings: () => void
   readonly settingsOpen?: boolean
@@ -77,6 +105,9 @@ export function Sidebar({
   workspaceStarted,
   canvases,
   onSwitchCanvas,
+  onRenameCanvas,
+  onDuplicateCanvas,
+  onDeleteCanvas,
   onOpenSettings,
   settingsOpen = false,
   userName = '本地创作者',
@@ -85,6 +116,141 @@ export function Sidebar({
   onToggleCollapse,
 }: SidebarProps) {
   const avatarInitial = userName.trim().slice(0, 1).toUpperCase() || 'U'
+
+  // 列表项菜单(同一时刻最多展开一个)与就地重命名,都只是侧栏自己的界面状态
+  const [menuCanvasId, setMenuCanvasId] = useState<string | null>(null)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  // 相对时间的参照点:定时前进,列表里的「3 分钟前」才会随时间推移更新
+  const [now, setNow] = useState(() => Date.now())
+  const sectionRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const activeItemRef = useRef<HTMLDivElement>(null)
+  const menuButtonRefs = useRef(new Map<string, HTMLButtonElement>())
+
+  const hasRelativeTime = canvases.some((canvas) => canvas.updatedAt !== undefined)
+  const activeCanvasId = canvases.find((canvas) => canvas.active)?.id
+  // 画布被删除或复制后,展开中的菜单与重命名框如果已没有对应画布,随之收起
+  const menuCanvas =
+    menuCanvasId === null ? undefined : canvases.find((canvas) => canvas.id === menuCanvasId)
+  const renaming =
+    renamingId !== null && canvases.some((canvas) => canvas.id === renamingId) ? renamingId : null
+  const hasItemActions =
+    onRenameCanvas !== undefined || onDuplicateCanvas !== undefined || onDeleteCanvas !== undefined
+  const openMenuCanvasId = menuCanvas?.id ?? null
+
+  useEffect(() => {
+    if (collapsed || !hasRelativeTime) return
+    const timer = window.setInterval(() => setNow(Date.now()), RELATIVE_TIME_TICK_MS)
+    return () => window.clearInterval(timer)
+  }, [collapsed, hasRelativeTime])
+
+  // 画布多了以后列表可滚动:当前画布换了、或列表重新排序后,把它滚回可见范围。
+  // 只滚动列表自身(scrollTop),不惊动侧栏与页面。
+  const listOrderKey = canvases.map((canvas) => canvas.id).join('\u0000')
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const item = activeItemRef.current
+    if (list === null || item === null || list.clientHeight === 0) return
+    const listRect = list.getBoundingClientRect()
+    const itemRect = item.getBoundingClientRect()
+    if (itemRect.top < listRect.top) list.scrollTop += itemRect.top - listRect.top
+    else if (itemRect.bottom > listRect.bottom) list.scrollTop += itemRect.bottom - listRect.bottom
+  }, [activeCanvasId, listOrderKey])
+
+  // 菜单挂在列表外、贴着对应的画布定位:列表自身滚动时不会把它裁掉;
+  // 下方放不下(列表末尾的画布)且上方放得下时改为向上展开
+  useLayoutEffect(() => {
+    const section = sectionRef.current
+    const menu = menuRef.current
+    const item =
+      openMenuCanvasId === null
+        ? null
+        : (section?.querySelector<HTMLElement>(
+            `.recent-item[data-canvas-id="${openMenuCanvasId}"]`,
+          ) ?? null)
+    if (section === null || menu === null || item === null) return
+    const itemRect = item.getBoundingClientRect()
+    const sectionTop = section.getBoundingClientRect().top
+    const menuHeight = menu.offsetHeight
+    const openUpward =
+      window.innerHeight - itemRect.bottom < menuHeight + ITEM_MENU_GAP + 8 &&
+      itemRect.top > menuHeight + ITEM_MENU_GAP
+    const offset = openUpward
+      ? itemRect.top - sectionTop - menuHeight - ITEM_MENU_GAP
+      : itemRect.bottom - sectionTop + ITEM_MENU_GAP
+    menu.style.top = `${offset}px`
+  }, [openMenuCanvasId])
+
+  // 点击菜单与「更多」按钮以外的位置、按 Esc、窗口尺寸变化或列表滚动时收起菜单
+  useEffect(() => {
+    if (openMenuCanvasId === null) return
+    const list = listRef.current
+    const closeMenu = () => setMenuCanvasId(null)
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Element && target.closest('.recent-item-menu, .recent-item-menu-btn')) {
+        return
+      }
+      closeMenu()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      // 收起后把焦点还给它自己的「更多」按钮,键盘用户不会丢失位置
+      if (event.key !== 'Escape') return
+      menuButtonRefs.current.get(openMenuCanvasId)?.focus()
+      closeMenu()
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', closeMenu)
+    list?.addEventListener('scroll', closeMenu)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', closeMenu)
+      list?.removeEventListener('scroll', closeMenu)
+    }
+  }, [openMenuCanvasId])
+
+  const toggleMenu = (canvasId: string) => {
+    setMenuCanvasId((current) => (current === canvasId ? null : canvasId))
+    setRenamingId(null)
+  }
+
+  const startRename = (canvas: { readonly id: string; readonly title: string }) => {
+    setMenuCanvasId(null)
+    setRenameDraft(canvas.title)
+    setRenamingId(canvas.id)
+  }
+
+  const commitRename = () => {
+    if (renaming === null) return
+    // 名称没被接受(为空或重名)时由上层提示原因,这里一律结束编辑并保留原名称
+    onRenameCanvas?.(renaming, renameDraft)
+    setRenamingId(null)
+  }
+
+  /** 菜单内的键盘操作:上下方向键在三项之间移动,Home / End 跳到首尾 */
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const menu = menuRef.current
+    if (menu === null) return
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    if (items.length === 0) return
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    const currentIndex = items.findIndex((item) => item === document.activeElement)
+    const nextIndex =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : step === 0
+            ? -1
+            : (Math.max(currentIndex, 0) + step + items.length) % items.length
+    if (nextIndex < 0) return
+    event.preventDefault()
+    items[nextIndex]?.focus()
+  }
 
   // 高亮完全由视图状态推导(见 navSemantics),点哪个导航项、在哪里操作,高亮就如实跟到哪里
   const activeNav =
@@ -183,32 +349,166 @@ export function Sidebar({
       </nav>
 
       {!collapsed && (
-        <div className="sidebar-section sidebar-recent">
+        <div className="sidebar-section sidebar-recent" ref={sectionRef}>
           <div className="sidebar-label">最近画布</div>
-          <div className="recent-list">
-            {canvases.map((canvas) => (
-              <button
-                key={canvas.id}
-                type="button"
-                data-canvas-id={canvas.id}
-                className={`recent-item${canvas.active ? ' active' : ''}`}
-                aria-current={canvas.active ? 'page' : undefined}
-                onClick={() => onSwitchCanvas(canvas.id)}
-              >
-                <span className="recent-icon">
-                  <FolderIcon size={14} />
-                </span>
-                <span className="recent-name">{canvas.title}</span>
-                <span className="recent-meta">
-                  {canvas.active
-                    ? '当前'
-                    : canvas.elementCount !== undefined
-                      ? `${canvas.elementCount} 项`
-                      : '切换'}
-                </span>
-              </button>
-            ))}
+          <div className="recent-list" ref={listRef}>
+            {canvases.map((canvas) => {
+              const meta = canvas.active
+                ? '当前'
+                : canvas.elementCount !== undefined
+                  ? `${canvas.elementCount} 项`
+                  : '切换'
+              const timeLabel =
+                canvas.updatedAt === undefined
+                  ? null
+                  : formatCanvasUpdatedTime(canvas.updatedAt, now)
+              return (
+                <div
+                  key={canvas.id}
+                  data-canvas-id={canvas.id}
+                  className={`recent-item${canvas.active ? ' active' : ''}`}
+                  data-testid="recent-canvas-item"
+                  onClick={() => onSwitchCanvas(canvas.id)}
+                >
+                  {renaming === canvas.id ? (
+                    <input
+                      type="text"
+                      className="recent-rename-input"
+                      aria-label="重命名画布"
+                      data-testid="recent-canvas-rename-input"
+                      value={renameDraft}
+                      autoFocus
+                      onClick={(event) => event.stopPropagation()}
+                      onFocus={(event) => event.target.select()}
+                      onChange={(event) => setRenameDraft(event.target.value)}
+                      onBlur={commitRename}
+                      onKeyDown={(event) => {
+                        // 输入法组词过程中的回车是在选词,不是提交
+                        if (event.nativeEvent.isComposing) return
+                        if (event.key === 'Enter') commitRename()
+                        if (event.key === 'Escape') setRenamingId(null)
+                      }}
+                    />
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="recent-item-main"
+                        data-testid="recent-canvas-switch"
+                        aria-label={[canvas.title, meta, timeLabel].filter(Boolean).join('，')}
+                        aria-current={canvas.active ? 'page' : undefined}
+                      >
+                        <span className="recent-icon">
+                          <FolderIcon size={14} />
+                        </span>
+                        <span className="recent-text">
+                          <span className="recent-name">{canvas.title}</span>
+                          <span className="recent-sub">
+                            <span className="recent-meta">{meta}</span>
+                            {timeLabel !== null && (
+                              <span
+                                className="recent-time"
+                                title={
+                                  canvas.updatedAt === undefined
+                                    ? undefined
+                                    : formatCanvasUpdatedClock(canvas.updatedAt)
+                                }
+                              >
+                                {timeLabel}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                      </button>
+                      {hasItemActions && (
+                        <button
+                          ref={(element) => {
+                            if (element === null) menuButtonRefs.current.delete(canvas.id)
+                            else menuButtonRefs.current.set(canvas.id, element)
+                          }}
+                          type="button"
+                          className="recent-item-menu-btn"
+                          aria-label={`「${canvas.title}」的更多操作`}
+                          aria-haspopup="menu"
+                          aria-expanded={menuCanvas?.id === canvas.id}
+                          title="重命名、复制或删除这张画布"
+                          data-testid="recent-canvas-menu-button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            toggleMenu(canvas.id)
+                          }}
+                        >
+                          <MoreHorizontalIcon size={16} />
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )
+            })}
           </div>
+          {menuCanvas !== undefined && hasItemActions && (
+            <div
+              ref={menuRef}
+              className="recent-item-menu"
+              role="menu"
+              aria-label={`「${menuCanvas.title}」的操作`}
+              data-testid="recent-canvas-menu"
+              onKeyDown={handleMenuKeyDown}
+              onBlur={(event) => {
+                // 焦点离开菜单(例如按 Tab 移到别处)时收起
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setMenuCanvasId(null)
+                }
+              }}
+            >
+              {onRenameCanvas !== undefined && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="recent-item-menu-action"
+                  data-testid="recent-canvas-rename"
+                  autoFocus
+                  onClick={() => startRename(menuCanvas)}
+                >
+                  <EditIcon size={15} />
+                  <span>重命名</span>
+                </button>
+              )}
+              {onDuplicateCanvas !== undefined && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="recent-item-menu-action"
+                  data-testid="recent-canvas-duplicate"
+                  autoFocus={onRenameCanvas === undefined}
+                  onClick={() => {
+                    setMenuCanvasId(null)
+                    onDuplicateCanvas(menuCanvas.id)
+                  }}
+                >
+                  <CopyIcon size={15} />
+                  <span>复制</span>
+                </button>
+              )}
+              {onDeleteCanvas !== undefined && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="recent-item-menu-action is-danger"
+                  data-testid="recent-canvas-delete"
+                  autoFocus={onRenameCanvas === undefined && onDuplicateCanvas === undefined}
+                  onClick={() => {
+                    setMenuCanvasId(null)
+                    onDeleteCanvas(menuCanvas.id)
+                  }}
+                >
+                  <TrashIcon size={15} />
+                  <span>删除</span>
+                </button>
+              )}
+            </div>
+          )}
           <button type="button" className="clear-all-btn" onClick={onClearAllCanvas}>
             清空所有画布
           </button>

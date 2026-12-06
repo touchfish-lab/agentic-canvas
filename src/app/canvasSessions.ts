@@ -1,5 +1,6 @@
 /** 本地多画布会话:M1 只做单机切换,不涉及协同或服务端。 */
 
+import { agentSessionStorageKey } from '../agent/session/storage'
 import { checkStructureInvariants } from '../canvas/invariants'
 import {
   type StorageWriteResult,
@@ -47,7 +48,8 @@ function createId(): string {
 
 export function createCanvasSession(
   title: string,
-  document: CanvasDocument = createEmptyCanvasDocument(),
+  // 文档内的标题与会话名称一致:导出的 JSON 里才是这张画布当前显示的名字(issue #154)
+  document: CanvasDocument = createEmptyCanvasDocument({ title }),
   transactions: readonly AttributedTransaction[] = [],
 ): CanvasSession {
   return {
@@ -164,4 +166,192 @@ export function saveCanvasSessions(
     })),
   }
   return writeLocalStorageEntry(storage, CANVAS_SESSIONS_STORAGE_KEY, JSON.stringify(trimmed))
+}
+
+// ==================== 画布列表管理(issue #154) ====================
+
+/** 自动命名的基准名称:第一张画布直接使用,之后依次附加序号 */
+export const UNTITLED_CANVAS_TITLE = '未命名画布'
+
+/** 副本名称的后缀:复制得到的画布命名为「原名 副本」 */
+export const COPY_TITLE_SUFFIX = '副本'
+
+/** 命名与排序只关心会话的标题与更新时间,调用方直接传完整的会话列表即可 */
+type TitledSession = Pick<CanvasSession, 'title'>
+
+function takenTitles(sessions: readonly TitledSession[]): ReadonlySet<string> {
+  return new Set(sessions.map((session) => session.title))
+}
+
+/** 从「base」「base 2」「base 3」…里取第一个没被占用的名称 */
+function firstAvailableTitle(base: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(base)) return base
+  for (let index = 2; ; index += 1) {
+    const candidate = `${base} ${index}`
+    if (!taken.has(candidate)) return candidate
+  }
+}
+
+/**
+ * 新建画布的名称:列表里第一个没被占用的「未命名画布」「未命名画布 2」「未命名画布 3」…。
+ *
+ * 此前按「会话数 + 1」编号,删掉一张再新建就会与现存画布重名(issue #154);
+ * 现在只看名称是否已被占用,任意删除 / 新建组合都不会出现同名画布。
+ */
+export function nextUntitledCanvasTitle(sessions: readonly TitledSession[]): string {
+  return firstAvailableTitle(UNTITLED_CANVAS_TITLE, takenTitles(sessions))
+}
+
+/**
+ * 复制画布的名称:「原名 副本」;已经有同名画布时依次为「原名 副本 2」「原名 副本 3」…
+ */
+export function nextCopyTitle(title: string, sessions: readonly TitledSession[]): string {
+  return firstAvailableTitle(`${title.trim()} ${COPY_TITLE_SUFFIX}`.trim(), takenTitles(sessions))
+}
+
+/**
+ * 「最近画布」列表的顺序:最近更新的排在最前,更新时间相同的保持原有先后(稳定排序)。
+ * 只读派生,不改变会话状态里的存储顺序。
+ */
+export function sortCanvasSessionsByRecency<T extends Pick<CanvasSession, 'updatedAt'>>(
+  sessions: readonly T[],
+): T[] {
+  return sessions.slice().sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+/** 把文档里的标题换成指定名称;名称已经一致时原样返回,不产生新的对象 */
+export function withDocumentTitle(document: CanvasDocument, title: string): CanvasDocument {
+  return document.title === title ? document : { ...document, title }
+}
+
+/** 重命名结果:成功时给出更新后的会话列表,失败时给出可以直接展示给用户的原因 */
+export type CanvasRenameResult =
+  | { readonly ok: true; readonly sessions: readonly CanvasSession[] }
+  | { readonly ok: false; readonly message: string }
+
+/**
+ * 重命名一张画布,并把新名称同时写进它文档里的 `title`。
+ *
+ * 此前重命名只改会话名称,文档里的 `title` 一直是旧名字,导出的 JSON 内容与列表、顶栏显示的对不上。
+ * 名称为空或与另一张画布重名时拒绝,保证列表里不出现同名画布。
+ */
+export function renameCanvasSession(
+  sessions: readonly CanvasSession[],
+  canvasId: string,
+  title: string,
+  updatedAt: number = Date.now(),
+): CanvasRenameResult {
+  const nextTitle = title.trim()
+  if (nextTitle === '') return { ok: false, message: '画布名称不能为空，请输入一个名称' }
+  const target = sessions.find((session) => session.id === canvasId)
+  if (target === undefined) return { ok: false, message: '没有找到要重命名的画布' }
+  // 同名画布只允许存在一张:列表里已有其它同名画布时一律拒绝,
+  // 即使改的正是它自己也算冲突(列表被外部写坏时同样能挡住,不放进第二个同名画布)
+  if (sessions.some((session) => session.id !== canvasId && session.title === nextTitle)) {
+    return { ok: false, message: `已有名为「${nextTitle}」的画布，请换一个名称` }
+  }
+  // 名称没变、也没有同名冲突:无需改动,原样返回同一个列表
+  if (target.title === nextTitle) return { ok: true, sessions }
+  return {
+    ok: true,
+    sessions: sessions.map((session) =>
+      session.id === canvasId
+        ? {
+            ...session,
+            title: nextTitle,
+            document: withDocumentTitle(session.document, nextTitle),
+            updatedAt,
+          }
+        : session,
+    ),
+  }
+}
+
+/** 文档是纯 JSON 数据,按持久化同样的方式深拷贝:副本与原画布不共享任何对象 */
+function cloneDocument(document: CanvasDocument): CanvasDocument {
+  return JSON.parse(JSON.stringify(document)) as CanvasDocument
+}
+
+/**
+ * 复制画布:文档(连同全部元素)与归因事务流深拷贝为一个新会话,名称为「原名 副本」。
+ * 元素标识原样保留,事务流里的元素引用才仍然成立(导入画布同理)。
+ */
+export function duplicateCanvasSession(
+  source: CanvasSession,
+  sessions: readonly TitledSession[],
+): CanvasSession {
+  const title = nextCopyTitle(source.title, sessions)
+  return createCanvasSession(
+    title,
+    // 文档标题与副本名称一致:导出的 JSON 里就是副本当前显示的名字(issue #154)
+    withDocumentTitle(cloneDocument(source.document), title),
+    // 归因事务流同样深拷贝,副本与原画布不共享任何对象
+    JSON.parse(JSON.stringify(source.transactions ?? [])) as AttributedTransaction[],
+  )
+}
+
+/** 复制对话记录只需要存储的读写两个方法,便于在存储不可用的环境里替换 */
+export type SessionRecordStorage = Pick<Storage, 'getItem' | 'setItem'>
+
+/**
+ * 把一张画布已落盘的对话记录原样复制给另一张画布(复制画布时调用)。
+ * 对话记录按画布标识分键存放;源画布没有记录、或存储不可用时不写入,返回是否写入了记录。
+ */
+export function copyCanvasAgentSession(
+  sourceId: string,
+  targetId: string,
+  storage: SessionRecordStorage = window.localStorage,
+): boolean {
+  try {
+    const raw = storage.getItem(agentSessionStorageKey(sourceId))
+    if (raw === null) return false
+    storage.setItem(agentSessionStorageKey(targetId), raw)
+    return true
+  } catch {
+    // 隐私模式、配额已满等:画布内容仍已复制,只是对话记录没带过去
+    return false
+  }
+}
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 3_600_000
+const DAY_MS = 86_400_000
+
+/** 本地日历日的序号:「昨天」「N 天前」按日历天计算,而不是满 24 小时 */
+function calendarDay(timestamp: number): number {
+  const date = new Date(timestamp)
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS
+}
+
+/**
+ * 画布更新时间的相对说法(本地时区):「刚刚」「3 分钟前」「2 小时前」「昨天」「3 天前」;
+ * 超过一周直接写日期(「12月5日」),跨年时带上年份。
+ */
+export function formatCanvasUpdatedTime(updatedAt: number, now: number = Date.now()): string {
+  const elapsed = now - updatedAt
+  // 时间戳无效或晚于当前时间(时钟回拨)时,按刚刚更新处理
+  if (!Number.isFinite(elapsed) || elapsed < MINUTE_MS) return '刚刚'
+  const days = calendarDay(now) - calendarDay(updatedAt)
+  // 超出日期可表示范围的时间戳无法换算成日历天,同样按刚刚更新处理
+  if (Number.isNaN(days)) return '刚刚'
+  // 先按日历天区分「昨天」「N 天前」:哪怕只隔几分钟,跨过午夜就是「昨天」
+  if (days >= 1) {
+    if (days === 1) return '昨天'
+    if (days < 7) return `${days} 天前`
+    const date = new Date(updatedAt)
+    const monthDay = `${date.getMonth() + 1}月${date.getDate()}日`
+    return date.getFullYear() === new Date(now).getFullYear()
+      ? monthDay
+      : `${date.getFullYear()}年${monthDay}`
+  }
+  // 仍在同一个日历日内:不足一小时按分钟,否则按小时
+  if (elapsed < HOUR_MS) return `${Math.floor(elapsed / MINUTE_MS)} 分钟前`
+  return `${Math.floor(elapsed / HOUR_MS)} 小时前`
+}
+
+/** 更新时间的完整写法(悬停时展示):2026/12/5 14:03 */
+export function formatCanvasUpdatedClock(updatedAt: number): string {
+  const date = new Date(updatedAt)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }

@@ -66,3 +66,21 @@ export function describeCloseCanvasDestination(
   if (next === null) return '关闭后将返回首页。'
   return `关闭后将切换到画布「${abbreviateTitle(next.title)}」。`
 }
+
+/**
+ * 左侧列表「删除画布？」确认弹窗里说明删除后去向的那一句(issue #154)。
+ *
+ * 删的不是当前画布:其它画布不受影响,仍停留在当前画布;
+ * 删的是当前画布:与关闭画布同一规则——切到剩余画布里的第一个,没有剩余画布时返回首页。
+ * 调用方传入按列表顺序(最近更新的在前)排好的画布,「第一个」即用户在列表里看到的第一张。
+ */
+export function describeDeleteCanvasDestination(
+  sessions: readonly CanvasBrief[],
+  deletingId: string,
+  activeId: string,
+): string {
+  if (deletingId !== activeId) return '其它画布不受影响，仍停留在当前画布。'
+  const next = findCanvasAfterClose(sessions, deletingId)
+  if (next === null) return '删除后将返回首页。'
+  return `删除后将切换到画布「${abbreviateTitle(next.title)}」。`
+}
