@@ -2,6 +2,11 @@
 
 import { checkStructureInvariants } from '../canvas/invariants'
 import {
+  type StorageWriteResult,
+  getLocalStorageOrNull,
+  writeLocalStorageEntry,
+} from '../canvas/persistence'
+import {
   createEmptyCanvasDocument,
   CURRENT_SCHEMA_VERSION,
   type CanvasDocument,
@@ -143,17 +148,20 @@ export function loadCanvasSessions(): CanvasSessionsLoadResult {
   }
 }
 
-export function saveCanvasSessions(state: CanvasSessionState): void {
-  try {
-    const trimmed: CanvasSessionState = {
-      ...state,
-      sessions: state.sessions.map((session) => ({
-        ...session,
-        transactions: (session.transactions ?? []).slice(-MAX_SESSION_TRANSACTIONS),
-      })),
-    }
-    window.localStorage.setItem(CANVAS_SESSIONS_STORAGE_KEY, JSON.stringify(trimmed))
-  } catch {
-    // 本地存储失败不影响当前会话
+/**
+ * 把会话列表写入本地存储, 并带回成败结果(issue #159): 失败不影响当前会话, 但会如实告诉调用方。
+ * @param storage 浏览器 Storage; 不传时用 window.localStorage, 访问不了按「本地存储不可用」上报
+ */
+export function saveCanvasSessions(
+  state: CanvasSessionState,
+  storage: Storage | null = getLocalStorageOrNull(),
+): StorageWriteResult {
+  const trimmed: CanvasSessionState = {
+    ...state,
+    sessions: state.sessions.map((session) => ({
+      ...session,
+      transactions: (session.transactions ?? []).slice(-MAX_SESSION_TRANSACTIONS),
+    })),
   }
+  return writeLocalStorageEntry(storage, CANVAS_SESSIONS_STORAGE_KEY, JSON.stringify(trimmed))
 }

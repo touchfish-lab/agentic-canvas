@@ -1,6 +1,11 @@
 /** 画布 composer 的待发送 prompt 队列:按 canvasId 持久化,刷新后不丢。 */
 
 import type { AgentImage } from '../shared/agent-runtime'
+import {
+  type StorageWriteResult,
+  getLocalStorageOrNull,
+  writeLocalStorageEntry,
+} from '../canvas/persistence'
 
 export interface CanvasPrompt {
   readonly id: number
@@ -33,9 +38,10 @@ function isPrompt(value: unknown): value is CanvasPrompt {
 
 export function loadCanvasPromptQueue(
   canvasId: string,
-  storage: Storage = window.localStorage,
+  storage: Storage | null = getLocalStorageOrNull(),
 ): readonly CanvasPrompt[] {
   try {
+    if (storage === null) return []
     const raw = storage.getItem(key(canvasId))
     if (raw === null) return []
     const parsed = JSON.parse(raw) as unknown
@@ -45,25 +51,30 @@ export function loadCanvasPromptQueue(
   }
 }
 
+/**
+ * 把待发送队列写入本地存储, 并带回成败结果(issue #159):
+ * 队列丢失不影响当前页面内的发送, 但会如实告诉调用方。
+ * @param storage 浏览器 Storage; 不传时用 window.localStorage, 访问不了按「本地存储不可用」上报
+ */
 export function saveCanvasPromptQueue(
   canvasId: string,
   prompts: readonly CanvasPrompt[],
-  storage: Storage = window.localStorage,
-): void {
-  try {
-    if (prompts.length === 0) storage.removeItem(key(canvasId))
-    else storage.setItem(key(canvasId), JSON.stringify(prompts.slice(-8)))
-  } catch {
-    // 配额/隐私模式:队列丢失不影响当前页面内的发送
-  }
+  storage: Storage | null = getLocalStorageOrNull(),
+): StorageWriteResult {
+  // 空队列不占键: 删除该画布的队列键, 同样带回成败
+  return writeLocalStorageEntry(
+    storage,
+    key(canvasId),
+    prompts.length === 0 ? null : JSON.stringify(prompts.slice(-8)),
+  )
 }
 
 export function clearCanvasPromptQueue(
   canvasId: string,
-  storage: Storage = window.localStorage,
+  storage: Storage | null = getLocalStorageOrNull(),
 ): void {
   try {
-    storage.removeItem(key(canvasId))
+    storage?.removeItem(key(canvasId))
   } catch {
     // ignore
   }

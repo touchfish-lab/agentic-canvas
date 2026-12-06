@@ -2064,6 +2064,78 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 4.1 真实的保存状态(issue #159)
+   保存正常时沿用上面 10px 的原样; 存不进去时整行放大到 12px 并换成警示色,
+   状态文字后跟「重试」「导出备份」两个入口。选择器多带一层, 用来盖过深色工作台与主题预设对 .autosave 的弱化色。 */
+.app-shell.is-workspace .doc-title-row .autosave.is-saving,
+.app-shell.is-workspace .doc-title-row .autosave.is-failed,
+.app-shell.is-workspace .doc-title-row .autosave.is-unavailable {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.app-shell.is-workspace .doc-title-row .autosave.is-failed,
+.app-shell.is-workspace .doc-title-row .autosave.is-unavailable {
+  color: var(--danger);
+}
+
+.app-shell.is-workspace .doc-title-row .autosave.is-failed .autosave-dot,
+.app-shell.is-workspace .doc-title-row .autosave.is-unavailable .autosave-dot {
+  background: var(--danger);
+  box-shadow: none;
+}
+
+.autosave-state {
+  white-space: nowrap;
+}
+
+.autosave-action {
+  height: 24px;
+  margin-left: 4px;
+  padding: 0 8px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: var(--surface);
+  color: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.autosave-action:hover {
+  background: var(--danger-soft);
+}
+
+.autosave-action:focus-visible {
+  outline: 2px solid var(--ac-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+/* 窄屏下常规的保存状态本来不显示; 存不进去时必须留在屏幕上, 否则用户无从得知。
+   只留状态文字与两个入口, 元素计数让位给宽度。 */
+@media (max-width: 560px) {
+  .autosave.is-failed,
+  .autosave.is-unavailable {
+    display: inline-flex;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .autosave.is-failed .autosave-sep,
+  .autosave.is-failed .autosave-count,
+  .autosave.is-unavailable .autosave-sep,
+  .autosave.is-unavailable .autosave-count {
+    display: none;
+  }
+
+  .autosave.is-failed .autosave-state,
+  .autosave.is-unavailable .autosave-state {
+    overflow: hidden;
+    max-width: 180px;
+    text-overflow: ellipsis;
+  }
+}
+
 .mode-setup-pill {
   cursor: pointer;
   border: 1px solid rgba(148, 163, 184, 0.22);

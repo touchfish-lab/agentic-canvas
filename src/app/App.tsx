@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -17,7 +18,12 @@ import {
 } from 'react'
 import { createCanvasStore, deriveAuditTrail, hydrateStoreTransactions } from '../canvas'
 import { describeElements } from '../canvas/elementDisplayName'
-import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/persistence'
+import {
+  attachPersistenceSaver,
+  createAppCanvasStorage,
+  restoreCanvasFromStorage,
+  saveDocumentWithResult,
+} from '../canvas/persistence'
 import { repairEmptyScenes } from '../canvas/layout/scene'
 import { CanvasView, type ElementMoveItem } from '../canvas/renderer/CanvasView'
 import { polylineMidpoint } from '../canvas/renderer/connectorPath'
@@ -64,6 +70,19 @@ import { analyzeCanvasHealth } from '../tools/insights/diagnostics'
 import { DraftElementLedger } from './draftElementLedger'
 import { describeMode, describeModeShort } from './modeLabel'
 import {
+  SAVE_RECOVERED_NOTICE,
+  SaveStatusTracker,
+  canExportBackup,
+  canRetrySave,
+  needsLeaveConfirmation,
+  saveBrokenNotice,
+  saveShortcutToast,
+  saveStatusText,
+  saveStatusTitle,
+  unavailableSaveStatus,
+  type SaveStatus,
+} from './saveStatus'
+import {
   clearCanvasPromptQueue,
   consumeFirstCanvasPrompt,
   loadCanvasPromptQueue,
@@ -99,7 +118,7 @@ import {
 } from './elementSpawn'
 import { computeConnectorPathPoints, type BoundingBox } from '../shared/geometry'
 import { createId } from '../shared/id'
-import { LocalStorageNamespaceAdapter } from '../shared/persistence'
+import { DEFAULT_DOCUMENT_STORAGE_KEY, LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
 import {
   createEmptyCanvasDocument,
@@ -211,11 +230,6 @@ const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
 const CANVAS_SIZE: Size = { width: CANVAS_WIDTH, height: CANVAS_HEIGHT }
 const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
-/**
- * Ctrl/Cmd+S 的轻提示文案(issue #157):画布每次改动后都已自动保存。
- * 保存失败时的真实状态由 #159 接管,届时只需改这里的文案。
- */
-const AUTOSAVE_TOAST_TEXT = '画布已自动保存'
 /** 展示页「加载系统架构图演示」新建的画布名称:画布列表里以此认出这张演示画布(issue #151) */
 const SHOWCASE_DEMO_CANVAS_TITLE = '系统架构图演示'
 /** 演示画布加载后等待舞台完成布局的最多帧数(约半秒),超过即放弃这次「适应」 */
@@ -241,6 +255,8 @@ interface AppToast {
 interface AppShell {
   readonly store: CanvasStore
   readonly storage: LocalStorageNamespaceAdapter
+  /** 打开页面时本地存储整体不可用的原因(隐私模式 / 站点数据被拦截); 可用时为 null(issue #159) */
+  readonly storageUnavailableReason: string | null
   readonly restoreWarning: string | undefined
   readonly runtime: ReturnType<typeof configuredRuntime>
   readonly sharedRoomParam: string | null
@@ -341,7 +357,8 @@ function configuredRuntime(): {
 }
 
 function createAppShell(): AppShell {
-  const storage = new LocalStorageNamespaceAdapter()
+  // localStorage 完全不可访问时这里会退到内存后端, 应用照常可用, 保存状态如实显示「当前不会保存」
+  const { storage, unavailableReason } = createAppCanvasStorage()
   const store = createCanvasStore()
   const { warning } = restoreCanvasFromStorage(store, storage)
   // 旧版误删场景子元素后只剩句柄:启动时按 spec 自愈,避免空白画布
@@ -350,6 +367,7 @@ function createAppShell(): AppShell {
   return {
     store,
     storage,
+    storageUnavailableReason: unavailableReason,
     restoreWarning:
       repaired.repaired > 0
         ? `${repaired.repaired} 个场景的子元素缺失, 已按保存的 spec 自动恢复`
@@ -733,7 +751,8 @@ export interface AppProps {
 }
 
 export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test' }: AppProps = {}) {
-  const [{ store, storage, restoreWarning, runtime, sharedRoomParam }] = useState(createAppShell)
+  const [{ store, storage, storageUnavailableReason, restoreWarning, runtime, sharedRoomParam }] =
+    useState(createAppShell)
   const [modePreference, setModePreference] = useState(loadAgentMode)
   const [workbenchPrefs, setWorkbenchPrefs] =
     useState<WorkbenchPreferences>(loadWorkbenchPreferences)
@@ -822,6 +841,26 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     const timer = window.setTimeout(() => setAppToast(null), 3200)
     return () => window.clearTimeout(timer)
   }, [appToast])
+
+  // 保存状态(issue #159): 画布文档、会话列表、待发送队列三处本地写入的结果都汇到这里,
+  // 顶栏照它显示真实的保存状态, 不再是一段写死的「已自动保存」
+  const [saveTracker] = useState(
+    () =>
+      new SaveStatusTracker(
+        storageUnavailableReason === null ? undefined : unavailableSaveStatus(),
+      ),
+  )
+  const saveStatus = useSyncExternalStore(saveTracker.subscribe, saveTracker.getSnapshot)
+
+  // 保存状态变坏或恢复时弹一次全局轻提示; 连续失败不重复打扰, 顶栏状态会一直在
+  useEffect(
+    () =>
+      saveTracker.onTransition((transition, status) => {
+        if (transition === 'broken') setAppToast(saveBrokenNotice(status))
+        else if (transition === 'recovered') setAppToast(SAVE_RECOVERED_NOTICE)
+      }),
+    [saveTracker],
+  )
 
   useEffect(() => {
     if (!autoSyncProviderSettings) return
@@ -1104,18 +1143,26 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     }
   }, [activePreset, effectiveTheme])
 
-  useEffect(() => attachPersistenceSaver(store, storage), [store, storage])
+  useEffect(
+    () =>
+      attachPersistenceSaver(store, storage, DEFAULT_DOCUMENT_STORAGE_KEY, (result) => {
+        // 写入结果已由自动保存算出, 这里只并入保存状态
+        saveTracker.report('document', result, store.getDocument())
+      }),
+    [saveTracker, store, storage],
+  )
   useEffect(() => {
     activeIdRef.current = activeId
   }, [activeId])
 
   useEffect(() => {
-    saveCanvasSessions(sessionState)
-  }, [sessionState])
+    saveTracker.run('sessions', sessionState, () => saveCanvasSessions(sessionState))
+  }, [saveTracker, sessionState])
 
   useEffect(() => {
-    saveCanvasPromptQueue(activeSession?.id ?? 'default', canvasPrompts)
-  }, [activeSession?.id, canvasPrompts])
+    const canvasId = activeSession?.id ?? 'default'
+    saveTracker.run('prompts', canvasPrompts, () => saveCanvasPromptQueue(canvasId, canvasPrompts))
+  }, [activeSession?.id, canvasPrompts, saveTracker])
 
   // 启动水合:同时恢复画布文档与历史归因事务流
   const hydratedSessions = useRef(false)
@@ -1162,6 +1209,41 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     [store],
   )
 
+  // 打开页面时的首轮写入(把刚读出来的内容原样再写一遍)到这里结束: 此后的写入才代表新的改动,
+  // 没写进去时才有数据处于风险中, 才需要离开确认
+  useEffect(() => saveTracker.arm(), [saveTracker])
+
+  // 保存失败期间刷新或关闭页面前确认(issue #159): 内存里还有没写入本机的改动
+  useEffect(() => {
+    if (!needsLeaveConfirmation(saveStatus)) return
+    const confirmLeave = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', confirmLeave)
+    return () => window.removeEventListener('beforeunload', confirmLeave)
+  }, [saveStatus])
+
+  /** 把最新的画布文档、会话列表与待发送队列重新写一遍(「重试」与 Ctrl+S 共用), 返回重试之后的保存状态 */
+  const retrySave = useCallback((): SaveStatus => {
+    const document = store.getDocument()
+    saveTracker.run('document', document, () => saveDocumentWithResult(storage, document))
+    saveTracker.run('sessions', sessionState, () => saveCanvasSessions(sessionState))
+    saveTracker.run('prompts', canvasPrompts, () => saveCanvasPromptQueue(activeId, canvasPrompts))
+    const next = saveTracker.getSnapshot()
+    // 用户主动重试后仍然失败: 把原因再提示一次, 让人知道重试确实执行过
+    if (next.kind === 'failed' || next.kind === 'unavailable') setAppToast(saveBrokenNotice(next))
+    return next
+  }, [activeId, canvasPrompts, saveTracker, sessionState, storage, store])
+
+  /** 切换或新建画布前把当前画布的待发送队列落盘: 切走之后这段队列就不在状态里了 */
+  const savePromptQueue = useCallback(
+    (canvasId: string, prompts: readonly CanvasPrompt[]) => {
+      saveTracker.run('prompts', prompts, () => saveCanvasPromptQueue(canvasId, prompts))
+    },
+    [saveTracker],
+  )
+
   const startWorkspace = (prompt?: string, images: readonly AgentImage[] = []) => {
     setInitialPrompt(prompt)
     setInitialImages(images)
@@ -1182,7 +1264,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         } = normalizeImportedCanvasPayload(raw, fallbackTitle)
 
         const prevId = activeIdRef.current
-        saveCanvasPromptQueue(prevId, canvasPrompts)
+        savePromptQueue(prevId, canvasPrompts)
 
         const session = createCanvasSession(nextTitle, nextDoc)
         const hydratedSession = {
@@ -1221,7 +1303,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         })
       }
     },
-    [canvasPrompts, mentionHolder, store],
+    [canvasPrompts, mentionHolder, savePromptQueue, store],
   )
 
   /** 离开展示页的统一出口:关闭展示页,并把只用于「打开时进入展示页」的 `view=showcase` 从地址栏去掉 */
@@ -1322,7 +1404,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             }}
             onNewCanvas={() => {
               const session = createCanvasSession(`未命名画布 ${sessions.length + 1}`)
-              saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
+              savePromptQueue(activeIdRef.current, canvasPrompts)
               clearCanvasPromptQueue(session.id)
               setCanvasPrompts([])
               mentionHolder.set([])
@@ -1357,7 +1439,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onSwitchCanvas={(id) => {
               const target = sessions.find((s) => s.id === id)
               if (!target) return
-              saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
+              savePromptQueue(activeIdRef.current, canvasPrompts)
               setCanvasPrompts(loadCanvasPromptQueue(id))
               mentionHolder.set([])
               activeIdRef.current = id
@@ -1450,6 +1532,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onNotify={setAppToast}
             viewportFitRequest={viewportFitRequest}
             onViewportFitHandled={handleViewportFitHandled}
+            saveStatus={saveStatus}
+            onRetrySave={retrySave}
+            onSavePromptQueue={savePromptQueue}
           />
         </ActiveHarnessProvider>
       )}
@@ -1596,6 +1681,12 @@ interface WorkspaceShellProps {
   readonly viewportFitRequest: number
   /** 工作台处理完(或放弃)一次「适应」请求后回报,App 层据此销掉这次请求 */
   readonly onViewportFitHandled: () => void
+  /** 真实的保存状态(issue #159): 顶栏照它显示, Ctrl+S 的提示也跟着它走 */
+  readonly saveStatus: SaveStatus
+  /** 把最新的画布、会话列表与待发送队列重新写一遍, 返回重试之后的保存状态 */
+  readonly onRetrySave: () => SaveStatus
+  /** 切换或新建画布前把当前画布的待发送队列落盘, 结果并入保存状态 */
+  readonly onSavePromptQueue: (canvasId: string, prompts: readonly CanvasPrompt[]) => void
 }
 
 function WorkspaceShell({
@@ -1656,6 +1747,9 @@ function WorkspaceShell({
   onNotify,
   viewportFitRequest,
   onViewportFitHandled,
+  saveStatus,
+  onRetrySave,
+  onSavePromptQueue,
 }: WorkspaceShellProps) {
   const harness = useContext(HarnessContext)!
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
@@ -2259,14 +2353,27 @@ function WorkspaceShell({
       target instanceof Element &&
       Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
 
+    /** 按真实的保存状态播报: 保存正常时是工作台轻提示, 存不进去时走全局失败提示 */
+    const announceSaveStatus = (status: SaveStatus) => {
+      const toast = saveShortcutToast(status)
+      if (toast.channel === 'workbench') setWorkbenchToast(toast.text)
+      else onNotify(toast.notice)
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey
       const key = event.key.toLowerCase()
-      // 保存(issue #157):画布每次改动后都已自动保存,这里只拦下浏览器默认的「保存网页」对话框并提示一句。
+      // 保存(issue #157):画布每次改动后都会自动保存,这里只拦下浏览器默认的「保存网页」对话框。
       // 放在模态弹窗与输入焦点判定之前:无论焦点在哪、是否有弹窗打开,都不该弹出浏览器对话框。
+      // 提示跟随真实保存状态(issue #159): 保存失败时先重试一次, 重试的结果经全局轻提示如实播报;
+      // 其余情况按当前状态提示, 不再一律说「已自动保存」。
       if (mod && key === 's') {
         event.preventDefault()
-        setWorkbenchToast(AUTOSAVE_TOAST_TEXT)
+        if (saveStatus.kind === 'failed') {
+          onRetrySave()
+          return
+        }
+        announceSaveStatus(saveStatus)
         return
       }
       // 页面存在打开的模态弹窗时不处理画布 / 全局快捷键(只看页面状态,不依赖焦点位置)。
@@ -2358,8 +2465,11 @@ function WorkspaceShell({
     cloneElementsBatch,
     commandOpen,
     commitDraftCreate,
+    onNotify,
+    onRetrySave,
     onToggleZenMode,
     openShortcutsHelp,
+    saveStatus,
     store,
     view,
   ])
@@ -2626,6 +2736,15 @@ function WorkspaceShell({
     notifyExportOutcome('JSON', exportCanvasAsJson(store.getDocument(), activeSession?.title))
   }
 
+  /** 保存失败时的自救入口(issue #159): 把当前画布下载成可重新导入的文件, 不经过本地存储 */
+  const handleExportBackup = () => {
+    notifyExportOutcome(
+      '备份',
+      exportCanvasAsJson(store.getDocument(), activeSession?.title),
+      '请先把画布另存为文件，再刷新或关闭页面',
+    )
+  }
+
   const handleExportRepro = () => {
     setExportMenuOpen(false)
     const currentSnap = store.getSnapshot()
@@ -2748,7 +2867,7 @@ function WorkspaceShell({
   const doNewCanvas = () => {
     const session = createCanvasSession(`未命名画布 ${sessions.length + 1}`)
     const currentSnap = store.getSnapshot()
-    saveCanvasPromptQueue(activeId, canvasPrompts)
+    onSavePromptQueue(activeId, canvasPrompts)
     clearCanvasPromptQueue(session.id)
     activeIdRef.current = session.id
     setSessionState((prev) => ({
@@ -2793,7 +2912,7 @@ function WorkspaceShell({
     const target = sessions.find((session) => session.id === id)
     if (!target) return
     setConversationKey((key) => key + 1)
-    saveCanvasPromptQueue(activeId, canvasPrompts)
+    onSavePromptQueue(activeId, canvasPrompts)
     setCanvasPrompts(loadCanvasPromptQueue(id))
     onMentionedIdsChange([])
     resetEditorState()
@@ -3243,13 +3362,44 @@ function WorkspaceShell({
                   {activeSession?.title ?? '未命名画布'}
                 </h1>
               )}
-              <span className="autosave">
+              {/* 真实的保存状态(issue #159): 存不进去时说明原因, 并给出「重试」「导出备份」两个入口 */}
+              <span
+                className={`autosave${saveStatus.kind === 'saved' ? '' : ` is-${saveStatus.kind}`}`}
+                data-testid="save-status"
+                data-save-state={saveStatus.kind}
+              >
                 <span className="autosave-dot" />
-                已自动保存
+                <span
+                  className="autosave-state"
+                  aria-live="polite"
+                  title={saveStatusTitle(saveStatus)}
+                >
+                  {saveStatusText(saveStatus)}
+                </span>
                 <span className="autosave-sep" aria-hidden="true">
                   ·
                 </span>
                 <span className="autosave-count">元素 {elementCount}</span>
+                {canRetrySave(saveStatus) && (
+                  <button
+                    type="button"
+                    className="autosave-action"
+                    data-testid="save-retry-btn"
+                    onClick={() => onRetrySave()}
+                  >
+                    重试
+                  </button>
+                )}
+                {canExportBackup(saveStatus) && (
+                  <button
+                    type="button"
+                    className="autosave-action"
+                    data-testid="save-export-backup-btn"
+                    onClick={handleExportBackup}
+                  >
+                    导出备份
+                  </button>
+                )}
               </span>
             </div>
           </div>
