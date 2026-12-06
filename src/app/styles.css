@@ -26,6 +26,15 @@
   --warning: #9a6b25;
   --warning-soft: #f7efdf;
   --canvas: #ffffff;
+/* 字号阶梯(issue #148): 界面可见文字不小于 12px, 正文不小于 14px。
+   所有样式表与组件都消费这组变量, 需要整体调整时只改这里。 */
+  --fs-micro: 12px;      /* 12px 下限: 徽标、角标、极短标签 */
+  --fs-caption: 12px;    /* 次要说明、提示、元信息 */
+  --fs-caption-lg: 13px; /* 稍大的次要文字 */
+  --fs-body: 14px;       /* 正文: 消息、说明段落、输入框 */
+  --fs-title: 16px;      /* 小标题 */
+  --fs-heading: 20px;    /* 区块标题 */
+  --fs-display: 28px;    /* 页面主标题 */
   --radius-lg: 18px;
   --radius-md: 13px;
   --radius-sm: 9px;
@@ -49,7 +58,7 @@ body {
   font-family:
     -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  font-size: 14px;
+  font-size: var(--fs-body);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -175,7 +184,7 @@ summary:focus-visible {
 
 .brand-text strong {
   display: block;
-  font-size: 13.5px;
+  font-size: var(--fs-caption-lg);
   font-weight: 650;
   letter-spacing: -0.02em;
 }
@@ -184,7 +193,7 @@ summary:focus-visible {
   display: block;
   margin-top: 1px;
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .new-canvas-btn {
@@ -198,7 +207,7 @@ summary:focus-visible {
   border-radius: 9px;
   background: var(--surface);
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   font-weight: 560;
   box-shadow: 0 1px 2px rgba(35, 43, 54, 0.03);
   transition:
@@ -227,7 +236,7 @@ summary:focus-visible {
   padding: 8px 10px;
   border-radius: 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   text-align: left;
   transition:
     background 150ms ease,
@@ -251,7 +260,7 @@ summary:focus-visible {
   border-radius: 4px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.04em;
 }
 
@@ -262,7 +271,7 @@ summary:focus-visible {
 .sidebar-label {
   padding: 0 10px;
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   font-weight: 560;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -282,7 +291,7 @@ summary:focus-visible {
   padding: 6px 10px;
   border-radius: 7px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--fs-caption);
   text-align: left;
   transition:
     background 150ms ease,
@@ -323,7 +332,7 @@ summary:focus-visible {
   border-radius: 7px;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-caption);
   text-align: left;
   cursor: pointer;
   transition: background 150ms ease;
@@ -359,7 +368,7 @@ summary:focus-visible {
 
 .recent-meta {
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 
 /* --------------------------------------------------------------------------
@@ -413,7 +422,7 @@ summary:focus-visible {
 }
 
 .recent-name {
-  font-size: 13px;
+  font-size: var(--fs-caption-lg);
   font-weight: 520;
   line-height: 1.35;
 }
@@ -427,7 +436,7 @@ summary:focus-visible {
 
 .recent-time {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 
 .recent-time::before {
@@ -484,7 +493,7 @@ summary:focus-visible {
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-caption-lg);
 }
 
 /* 操作菜单挂在列表外、与侧栏同宽，贴着对应画布展开（位置由组件写入 top） */
@@ -515,7 +524,7 @@ summary:focus-visible {
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-caption-lg);
   text-align: left;
   cursor: pointer;
   transition: background 130ms ease;
@@ -556,7 +565,7 @@ summary:focus-visible {
 
 .user-meta strong {
   display: block;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
@@ -564,7 +573,7 @@ summary:focus-visible {
   display: block;
   margin-top: 1px;
   color: var(--dim);
-  font-size: 9px;
+  font-size: var(--fs-caption);
 }
 
 .user-settings {
@@ -590,7 +599,7 @@ summary:focus-visible {
   border-radius: 50%;
   background: var(--ink);
   color: #fff;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
@@ -628,7 +637,7 @@ summary:focus-visible {
   align-items: center;
   gap: 5px;
   color: var(--dim);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.02em;
 }
 
@@ -650,7 +659,7 @@ summary:focus-visible {
   min-width: 0;
   overflow: hidden;
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--fs-title);
   font-weight: 620;
   letter-spacing: -0.01em;
   white-space: nowrap;
@@ -663,7 +672,7 @@ summary:focus-visible {
   gap: 5px;
   flex-shrink: 0;
   color: var(--dim);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
@@ -689,7 +698,7 @@ summary:focus-visible {
   border-radius: 7px;
   background: var(--warning-soft);
   color: var(--warning);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.4;
 }
 
@@ -704,7 +713,7 @@ summary:focus-visible {
   border-radius: 999px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
@@ -722,7 +731,7 @@ summary:focus-visible {
   background: transparent;
   color: inherit;
   font-family: inherit;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1;
   cursor: pointer;
   background-image:
@@ -794,7 +803,7 @@ summary:focus-visible {
   border-radius: 7px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-caption);
   transition:
     color 150ms ease,
     border-color 150ms ease;
@@ -897,7 +906,7 @@ summary:focus-visible {
 .canvas-empty-kicker {
   margin-bottom: 7px;
   color: var(--dim);
-  font-size: 9px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -905,7 +914,7 @@ summary:focus-visible {
 
 .canvas-empty strong {
   color: #5e6672;
-  font-size: 17px;
+  font-size: var(--fs-title);
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -913,7 +922,7 @@ summary:focus-visible {
 .canvas-empty p {
   margin: 7px 0 0;
   color: #8d96a2;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   line-height: 1.7;
 }
 
@@ -969,13 +978,13 @@ summary:focus-visible {
 
 .template-card strong {
   color: var(--text);
-  font-size: 11px;
+  font-size: var(--fs-caption);
   font-weight: 620;
 }
 
 .template-card > span:last-child {
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .zoom-pill {
@@ -990,7 +999,7 @@ summary:focus-visible {
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.78);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
   box-shadow: 0 2px 6px rgba(35, 43, 54, 0.04);
   backdrop-filter: blur(8px);
@@ -1088,7 +1097,7 @@ summary:focus-visible {
 
 .composer-title strong {
   display: block;
-  font-size: 11.5px;
+  font-size: var(--fs-caption);
   font-weight: 620;
   letter-spacing: -0.01em;
 }
@@ -1097,7 +1106,7 @@ summary:focus-visible {
   display: block;
   margin-top: 1px;
   color: var(--dim);
-  font-size: 9px;
+  font-size: var(--fs-caption);
 }
 
 .composer-mode {
@@ -1107,7 +1116,7 @@ summary:focus-visible {
   border-radius: 6px;
   background: #fff;
   color: var(--accent);
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .composer-mode:disabled {
@@ -1121,7 +1130,7 @@ summary:focus-visible {
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 8px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.06em;
 }
 
@@ -1162,7 +1171,7 @@ summary:focus-visible {
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   transition:
     border-color 150ms ease,
     background 150ms ease,
@@ -1220,14 +1229,14 @@ summary:focus-visible {
   border-radius: 50%;
   background: #1d232b;
   color: #fff;
-  font-size: 13px;
+  font-size: var(--fs-caption-lg);
   line-height: 1;
 }
 
 .composer-image-error {
   padding: 6px 11px 0;
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 
 .user-images {
@@ -1258,7 +1267,7 @@ summary:focus-visible {
   outline: 0;
   background: transparent;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--fs-caption-lg);
   line-height: 1.6;
 }
 
@@ -1329,7 +1338,7 @@ summary:focus-visible {
   justify-content: space-between;
   padding: 5px 3px 0;
   color: #a0a8b3;
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.01em;
 }
 
@@ -1390,7 +1399,7 @@ summary:focus-visible {
   gap: 6px;
   margin: 0 2px 4px;
   color: var(--dim);
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -1404,7 +1413,7 @@ summary:focus-visible {
   border-radius: 13px 13px 3px 13px;
   background: var(--accent-gradient);
   color: #fff;
-  font-size: 12px;
+  font-size: var(--fs-caption);
   line-height: 1.65;
   box-shadow: 0 5px 14px rgba(29, 35, 43, 0.12);
 }
@@ -1415,7 +1424,7 @@ summary:focus-visible {
   border-radius: 3px 13px 13px 13px;
   background: var(--surface-2);
   color: #39434f;
-  font-size: 12px;
+  font-size: var(--fs-caption);
   line-height: 1.75;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1446,7 +1455,7 @@ summary:focus-visible {
   border-radius: 3px 11px 11px 11px;
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   line-height: 1.55;
 }
 
@@ -1484,7 +1493,7 @@ summary:focus-visible {
   display: inline-block;
   margin-top: 4px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 
 .error-bubble .error-retry {
@@ -1498,7 +1507,7 @@ summary:focus-visible {
   align-items: center;
   gap: 8px;
   color: var(--dim);
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .typing-dots {
@@ -1556,7 +1565,7 @@ summary:focus-visible {
   gap: 6px;
   margin: 0;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -1567,7 +1576,7 @@ summary:focus-visible {
   border-radius: 4px;
   background: var(--surface-3);
   color: var(--dim);
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   letter-spacing: 0;
 }
 
@@ -1581,7 +1590,7 @@ summary:focus-visible {
   gap: 6px;
   margin-bottom: 5px;
   color: var(--dim);
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.04em;
 }
 
@@ -1615,7 +1624,7 @@ summary:focus-visible {
   min-width: 0;
   color: #39434f;
   font-family: 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1627,7 +1636,7 @@ summary:focus-visible {
   gap: 4px;
   padding: 2px 6px;
   border-radius: 999px;
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.02em;
 }
 
@@ -1668,7 +1677,7 @@ summary:focus-visible {
   overflow: auto;
   border-left: 2px solid var(--line-strong);
   color: #5f6875;
-  font-size: 12px;
+  font-size: var(--fs-caption);
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1689,7 +1698,7 @@ summary:focus-visible {
   background: var(--accent-soft);
   color: var(--accent);
   font-family: 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1709,7 +1718,7 @@ summary:focus-visible {
   gap: 6px;
   margin: 6px 0 0;
   color: var(--danger);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   line-height: 1.55;
 }
 
@@ -1728,7 +1737,7 @@ summary:focus-visible {
 .exec-params summary {
   color: var(--muted);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--fs-caption);
   list-style: none;
   user-select: none;
 }
@@ -1760,7 +1769,7 @@ summary:focus-visible {
   background: var(--surface-3);
   color: #5f6875;
   font-family: 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-all;
@@ -1871,7 +1880,7 @@ summary:focus-visible {
   }
 
   .doc-title-row h1 {
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
 
   .canvas-stage {
@@ -1999,7 +2008,7 @@ summary:focus-visible {
   align-items: center;
   gap: 8px;
   color: #64748b;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-weight: 650;
   letter-spacing: 0.2em;
   text-transform: uppercase;
@@ -2044,7 +2053,7 @@ summary:focus-visible {
 .landing-subtitle {
   margin: 18px 0 0;
   color: #64748b;
-  font-size: 13px;
+  font-size: var(--fs-caption-lg);
   line-height: 1.9;
 }
 
@@ -2053,7 +2062,7 @@ summary:focus-visible {
   max-width: 640px;
   margin: 10px auto 0;
   color: var(--ac-muted, #64748b);
-  font-size: 12.5px;
+  font-size: var(--fs-caption-lg);
   font-weight: 500;
   line-height: 1.7;
 }
@@ -2124,14 +2133,14 @@ summary:focus-visible {
   border-radius: 50%;
   background: #1d232b;
   color: #fff;
-  font-size: 13px;
+  font-size: var(--fs-caption-lg);
   line-height: 1;
 }
 
 .landing-image-error {
   padding: 8px 14px 0;
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 
 .landing-prompt-body {
@@ -2161,7 +2170,7 @@ summary:focus-visible {
   outline: 0;
   background: transparent;
   color: #0f172a;
-  font-size: 14.5px;
+  font-size: var(--fs-body);
   line-height: 1.65;
 }
 
@@ -2197,7 +2206,7 @@ summary:focus-visible {
   border: 0;
   background: transparent;
   color: #94a3b8;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -2220,7 +2229,7 @@ summary:focus-visible {
 
 .landing-model {
   color: #64748b;
-  font-size: 9px;
+  font-size: var(--fs-caption);
   white-space: nowrap;
   line-height: 1.2;
 }
@@ -2274,7 +2283,7 @@ summary:focus-visible {
   padding: 7px 9px;
   border-radius: 7px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   text-align: left;
 }
 
@@ -2297,7 +2306,7 @@ summary:focus-visible {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.42);
   color: #475569;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.045);
   transition:
     background 150ms ease,
@@ -2318,7 +2327,7 @@ summary:focus-visible {
   gap: 18px;
   margin-top: 20px;
   color: #94a3b8;
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .landing-blank {
@@ -2326,7 +2335,7 @@ summary:focus-visible {
   align-items: center;
   gap: 4px;
   color: #475569;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   transition: color 150ms ease;
 }
 
@@ -2376,7 +2385,7 @@ summary:focus-visible {
   }
 
   .landing h1 {
-    font-size: 38px;
+    font-size: var(--fs-display);
   }
 }
 
@@ -2386,7 +2395,7 @@ summary:focus-visible {
   }
 
   .landing h1 {
-    font-size: 30px;
+    font-size: var(--fs-display);
   }
 
   @keyframes gradient-pan {
@@ -2400,7 +2409,7 @@ summary:focus-visible {
   }
 
   .landing-subtitle {
-    font-size: 11.5px;
+    font-size: var(--fs-caption);
   }
 
   .landing-prompt {
@@ -2409,7 +2418,7 @@ summary:focus-visible {
   }
 
   .landing-input {
-    font-size: 13px;
+    font-size: var(--fs-caption-lg);
   }
 
   .landing-foot {
@@ -2461,7 +2470,7 @@ summary:focus-visible {
 .inspector-header strong {
   display: block;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   font-weight: 650;
 }
 
@@ -2469,7 +2478,7 @@ summary:focus-visible {
   display: block;
   margin-top: 2px;
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .inspector-badge {
@@ -2478,7 +2487,7 @@ summary:focus-visible {
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.06em;
 }
 
@@ -2509,7 +2518,7 @@ summary:focus-visible {
 .inspector-label,
 .inspector-label-row {
   color: var(--dim);
-  font-size: 9px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -2526,7 +2535,7 @@ summary:focus-visible {
   border-radius: 4px;
   background: var(--surface-3);
   color: var(--dim);
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   letter-spacing: 0;
 }
 
@@ -2547,7 +2556,7 @@ summary:focus-visible {
 .inspector-stat strong {
   display: block;
   color: var(--text);
-  font-size: 18px;
+  font-size: var(--fs-heading);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
@@ -2557,7 +2566,7 @@ summary:focus-visible {
   display: block;
   margin-top: 2px;
   color: var(--dim);
-  font-size: 9px;
+  font-size: var(--fs-caption);
 }
 
 .inspector-status {
@@ -2566,7 +2575,7 @@ summary:focus-visible {
   gap: 6px;
   margin-top: 8px;
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .inspector-status-dot {
@@ -2604,7 +2613,7 @@ summary:focus-visible {
 .inspector-scene-main strong {
   overflow: hidden;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2612,7 +2621,7 @@ summary:focus-visible {
 .inspector-scene-main span {
   overflow: hidden;
   color: var(--dim);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2623,7 +2632,7 @@ summary:focus-visible {
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .inspector-scene-reflow:hover {
@@ -2696,7 +2705,7 @@ summary:focus-visible {
   display: block;
   overflow: hidden;
   color: #4c5665;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   font-weight: 550;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2707,7 +2716,7 @@ summary:focus-visible {
   margin-top: 1px;
   overflow: hidden;
   color: var(--dim);
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2715,14 +2724,14 @@ summary:focus-visible {
 .inspector-empty {
   margin: 8px 0 0;
   color: var(--dim);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.65;
 }
 
 .inspector-tip p {
   margin: 7px 0 0;
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   line-height: 1.7;
 }
 
@@ -2773,7 +2782,7 @@ summary:focus-visible {
 .feed-heading h2 {
   margin: 0;
   color: var(--text);
-  font-size: 26px;
+  font-size: var(--fs-display);
   font-weight: 650;
   letter-spacing: -0.04em;
 }
@@ -2781,14 +2790,14 @@ summary:focus-visible {
 .feed-heading p {
   margin: 4px 0 0;
   color: var(--dim);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .feed-heading > span {
   /* 右侧依次是元素计数与「回到画布」入口,计数贴着按钮排列 */
   margin-left: auto;
   color: var(--dim);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2805,7 +2814,7 @@ summary:focus-visible {
   border-radius: 8px;
   background: var(--surface);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-caption-lg);
   font-weight: 600;
   white-space: nowrap;
   transition:
@@ -2905,7 +2914,7 @@ summary:focus-visible {
   display: block;
   margin-bottom: 3px;
   color: var(--dim);
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -2914,7 +2923,7 @@ summary:focus-visible {
 .result-header strong {
   display: block;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
@@ -2927,7 +2936,7 @@ summary:focus-visible {
   border-radius: 7px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   transition:
     border-color 150ms ease,
     color 150ms ease,
@@ -2971,7 +2980,7 @@ summary:focus-visible {
   padding: 9px 14px;
   border-top: 1px solid var(--line);
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .result-footer span {
@@ -3035,7 +3044,7 @@ summary:focus-visible {
 .confirm-dialog h2 {
   margin: 0;
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--fs-title);
   font-weight: 650;
   letter-spacing: -0.02em;
 }
@@ -3043,7 +3052,7 @@ summary:focus-visible {
 .confirm-dialog p {
   margin: 8px 0 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-caption);
   line-height: 1.7;
 }
 
@@ -3057,7 +3066,7 @@ summary:focus-visible {
 .confirm-actions button {
   padding: 7px 12px;
   border-radius: 8px;
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
 .confirm-cancel {
@@ -3119,7 +3128,7 @@ summary:focus-visible {
 .shortcuts-head h2 {
   margin: 0;
   color: var(--ac-text, var(--text));
-  font-size: 16px;
+  font-size: var(--fs-title);
   font-weight: 650;
   letter-spacing: -0.01em;
 }
@@ -3144,7 +3153,7 @@ summary:focus-visible {
 .shortcuts-platform-note {
   margin: 4px 0 14px;
   color: var(--ac-muted, var(--muted));
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 
 .shortcuts-groups {
@@ -3157,14 +3166,14 @@ summary:focus-visible {
 .shortcuts-group h3 {
   margin: 0 0 6px;
   color: var(--ac-muted, var(--muted));
-  font-size: 13px;
+  font-size: var(--fs-caption-lg);
   font-weight: 650;
 }
 
 .shortcuts-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: var(--fs-body);
 }
 
 .shortcuts-table th,
@@ -3178,7 +3187,7 @@ summary:focus-visible {
 .shortcuts-table thead th {
   padding: 3px 0 4px;
   color: var(--ac-muted, var(--muted));
-  font-size: 12px;
+  font-size: var(--fs-caption);
   font-weight: 500;
 }
 
@@ -3203,7 +3212,7 @@ summary:focus-visible {
   background: var(--ac-accent-soft, var(--surface-3));
   color: var(--ac-text, var(--text));
   font-family: var(--ac-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   line-height: 1.5;
   text-align: center;
 }
@@ -3211,7 +3220,7 @@ summary:focus-visible {
 .shortcut-key-sep {
   margin: 0 4px;
   color: var(--ac-muted, var(--muted));
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 
 @media (max-width: 720px) {
@@ -3242,7 +3251,7 @@ summary:focus-visible {
   border-radius: 10px;
   background: var(--ac-elevated, var(--surface));
   color: var(--ac-text, var(--text));
-  font-size: 14px;
+  font-size: var(--fs-body);
   box-shadow: var(--ac-shadow, 0 12px 28px rgba(15, 23, 42, 0.28));
   pointer-events: none;
 }
@@ -3259,7 +3268,7 @@ summary:focus-visible {
   border-radius: 7px;
   background: var(--ac-accent, #2563eb);
   color: var(--ac-accent-text, #fff);
-  font-size: 13px;
+  font-size: var(--fs-caption-lg);
   white-space: nowrap;
 }
 
@@ -3273,7 +3282,7 @@ summary:focus-visible {
   border: 0;
   background: transparent;
   color: var(--ac-muted, var(--muted));
-  font-size: 15px;
+  font-size: var(--fs-title);
   line-height: 1;
 }
 
@@ -3292,7 +3301,7 @@ summary:focus-visible {
   border: 1px solid currentColor;
   border-radius: 5px;
   color: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
@@ -3310,7 +3319,7 @@ summary:focus-visible {
   background: #fff8f7;
   color: #a34740;
   font: inherit;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   cursor: pointer;
   transition:
     background 120ms ease,
@@ -3452,7 +3461,7 @@ summary:focus-visible {
   color: var(--shell-dim);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  font-size: 9px;
+  font-size: var(--fs-caption);
 }
 
 .app-shell.is-workspace.is-dark-workspace .side-tool {
@@ -3754,7 +3763,7 @@ summary:focus-visible {
   color: var(--shell-dim);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  font-size: 9px;
+  font-size: var(--fs-caption);
 }
 
 .app-shell.is-workspace.is-dark-workspace .agent-avatar {
@@ -3806,7 +3815,7 @@ summary:focus-visible {
 }
 
 .app-shell.is-workspace.is-dark-workspace .composer-mode .mode-trigger {
-  font-size: 10px;
+  font-size: var(--fs-caption);
   max-width: 200px;
 }
 
@@ -4034,7 +4043,7 @@ summary:focus-visible {
 
 .settings-head strong {
   display: block;
-  font-size: 15px;
+  font-size: var(--fs-title);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -4043,7 +4052,7 @@ summary:focus-visible {
   display: block;
   margin-top: 3px;
   color: #6b7383;
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
 .settings-close {
@@ -4085,7 +4094,7 @@ summary:focus-visible {
 .settings-label {
   margin-bottom: 10px;
   color: #8b93a3;
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -4094,7 +4103,7 @@ summary:focus-visible {
 .settings-hint {
   margin: 0 0 12px;
   color: #8b93a3;
-  font-size: 12px;
+  font-size: var(--fs-caption);
   line-height: 1.6;
 }
 
@@ -4106,7 +4115,7 @@ summary:focus-visible {
 .settings-note {
   margin: 10px 0 0;
   color: #8b93a3;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.55;
 }
 
@@ -4116,7 +4125,7 @@ summary:focus-visible {
   border: 1px dashed rgba(255, 255, 255, 0.1);
   border-radius: 9px;
   color: #8b93a3;
-  font-size: 11.5px;
+  font-size: var(--fs-caption);
   line-height: 1.6;
 }
 
@@ -4126,7 +4135,7 @@ summary:focus-visible {
   background: rgba(255, 255, 255, 0.07);
   color: #a8bdff;
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 /* 模式卡片列表 */
@@ -4181,7 +4190,7 @@ summary:focus-visible {
 .settings-mode-text strong {
   display: block;
   color: #d8dbe4;
-  font-size: 12.5px;
+  font-size: var(--fs-caption-lg);
   font-weight: 550;
 }
 
@@ -4189,12 +4198,12 @@ summary:focus-visible {
   display: block;
   margin-top: 2px;
   color: #5a6172;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .settings-mode-check {
   color: #7c9eff;
-  font-size: 13px;
+  font-size: var(--fs-caption-lg);
   font-weight: 700;
 }
 
@@ -4210,7 +4219,7 @@ summary:focus-visible {
 .settings-toggle-text strong {
   display: block;
   color: #d8dbe4;
-  font-size: 12.5px;
+  font-size: var(--fs-caption-lg);
   font-weight: 550;
 }
 
@@ -4218,7 +4227,7 @@ summary:focus-visible {
   display: block;
   margin-top: 2px;
   color: #5a6172;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.5;
 }
 
@@ -4274,7 +4283,7 @@ summary:focus-visible {
   border-radius: 9px;
   background: rgba(255, 90, 90, 0.07);
   color: #e08b86;
-  font-size: 12px;
+  font-size: var(--fs-caption);
   transition:
     background 160ms ease,
     border-color 160ms ease;
@@ -4292,7 +4301,7 @@ summary:focus-visible {
   padding: 13px 20px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   color: #8b93a3;
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 /* 侧栏设置按钮的激活态 */
@@ -4333,7 +4342,7 @@ summary:focus-visible {
   border: 0;
   background: none;
   color: inherit;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   font-weight: 500;
   letter-spacing: 0.01em;
   cursor: pointer;
@@ -4463,7 +4472,7 @@ summary:focus-visible {
 .mode-item-text strong {
   display: block;
   color: #d8dbe4;
-  font-size: 11.5px;
+  font-size: var(--fs-caption);
   font-weight: 550;
   white-space: nowrap;
 }
@@ -4476,7 +4485,7 @@ summary:focus-visible {
   display: block;
   margin-top: 2px;
   color: #5a6172;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
@@ -4486,7 +4495,7 @@ summary:focus-visible {
 
 .mode-item-check {
   color: #7c9eff;
-  font-size: 12px;
+  font-size: var(--fs-caption);
   font-weight: 700;
 }
 
@@ -4501,7 +4510,7 @@ summary:focus-visible {
 
 .app-shell.is-landing .landing-model .mode-trigger {
   color: #64748b;
-  font-size: 9px;
+  font-size: var(--fs-caption);
 }
 
 .app-shell.is-landing .landing-model .mode-trigger:hover {
@@ -4621,7 +4630,7 @@ summary:focus-visible {
   border-radius: 6px;
   background: transparent;
   color: inherit;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   font-weight: 550;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -4656,14 +4665,14 @@ summary:focus-visible {
 
 .viewport-text-btn {
   padding: 0 8px;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 /* 缩放低于可读下限时出现的一键恢复(issue #153)：独占缩放条第二行，新增界面文字不小于 12px；
    文字沿用缩放条的主文字色保证对比度，用强调色浅底与字重提示这是一项待处理操作 */
 .viewport-btn.viewport-restore-btn {
   background: rgba(124, 158, 255, 0.18);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -4708,7 +4717,7 @@ summary:focus-visible {
   border-radius: 6px;
   background: transparent;
   color: #b5bccb;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition:
@@ -4729,7 +4738,7 @@ summary:focus-visible {
 }
 
 .attribution-chip strong {
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   font-weight: 650;
 }
 
@@ -4745,7 +4754,7 @@ summary:focus-visible {
   margin-left: auto;
   padding: 1.5px 6px;
   border-radius: 999px;
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   font-weight: 650;
   letter-spacing: 0.02em;
 }
@@ -4824,13 +4833,13 @@ summary:focus-visible {
 
 .popover-action-item strong {
   color: #e2e8f0;
-  font-size: 11.5px;
+  font-size: var(--fs-caption);
   font-weight: 580;
 }
 
 .popover-action-item span {
   color: #7c8599;
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 /* 导出菜单底部的「开发者」分组：默认收起，开发用入口不与常规导出项混排。
@@ -4855,7 +4864,7 @@ summary:focus-visible {
   border-radius: 8px;
   background: transparent;
   color: var(--ac-muted, #94a3b8);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -4873,14 +4882,14 @@ summary:focus-visible {
 }
 
 .export-developer-hint {
-  font-size: 12px;
+  font-size: var(--fs-caption);
   font-weight: 400;
   color: var(--ac-muted, #94a3b8);
 }
 
 .export-developer-items .popover-action-item strong,
 .export-developer-items .popover-action-item span {
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 
 /* 说明文字改用主题次要文字色：常规项的 #7c8599 在浅色底下只有约 3.7:1，达不到正文 4.5:1 */
@@ -4916,14 +4925,14 @@ summary:focus-visible {
 
 .export-option-text strong {
   color: var(--ac-text, #e2e8f0);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   font-weight: 580;
   line-height: 1.5;
 }
 
 .export-option-text > span {
   color: var(--ac-muted, #94a3b8);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   line-height: 1.5;
 }
 
@@ -4931,7 +4940,7 @@ summary:focus-visible {
   margin: 0;
   padding: 0 10px;
   color: var(--ac-muted, #94a3b8);
-  font-size: 12px;
+  font-size: var(--fs-caption);
   line-height: 1.5;
 }
 
@@ -4972,7 +4981,7 @@ summary:focus-visible {
 .collab-popover-head strong {
   display: block;
   color: #f1f5f9;
-  font-size: 12px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
@@ -4980,7 +4989,7 @@ summary:focus-visible {
   display: block;
   margin-top: 3px;
   color: #8b93a3;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.45;
 }
 
@@ -4992,7 +5001,7 @@ summary:focus-visible {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
   color: #cbd5e1;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   font-weight: 560;
   cursor: pointer;
   transition:
@@ -5017,7 +5026,7 @@ summary:focus-visible {
   border-radius: 8px;
   background: rgba(245, 158, 11, 0.11);
   color: #fcd34d;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.4;
 }
 
@@ -5028,7 +5037,7 @@ summary:focus-visible {
   border-radius: 5px;
   background: rgba(252, 211, 77, 0.12);
   color: #fef3c7;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 
@@ -5045,7 +5054,7 @@ summary:focus-visible {
 
 .collab-room-label {
   color: #94a3b8;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -5055,7 +5064,7 @@ summary:focus-visible {
   border-radius: 6px;
   background: rgba(124, 158, 255, 0.14);
   color: #dbe4ff;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 
@@ -5079,7 +5088,7 @@ summary:focus-visible {
   padding: 4px 6px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.025);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .collab-peer-dot {
@@ -5097,7 +5106,7 @@ summary:focus-visible {
 .collab-peer-id {
   margin-left: auto;
   color: #64748b;
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -5153,12 +5162,12 @@ summary:focus-visible {
 .scene-editor-header h2 {
   margin: 2px 0 0;
   color: var(--text);
-  font-size: 18px;
+  font-size: var(--fs-heading);
 }
 
 .scene-editor-kicker {
   color: var(--dim);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -5170,7 +5179,7 @@ summary:focus-visible {
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--muted);
-  font-size: 20px;
+  font-size: var(--fs-heading);
   line-height: 1;
 }
 
@@ -5190,7 +5199,7 @@ summary:focus-visible {
   flex-direction: column;
   gap: 5px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
 .scene-editor-field:has(textarea) {
@@ -5205,7 +5214,7 @@ summary:focus-visible {
   background: var(--surface-2);
   color: var(--text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption);
   outline: none;
 }
 
@@ -5227,7 +5236,7 @@ summary:focus-visible {
   gap: 8px;
   margin: 8px 0;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 
 .scene-editor-section-head button,
@@ -5237,7 +5246,7 @@ summary:focus-visible {
   border: 1px solid var(--line);
   border-radius: 6px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .scene-editor-events {
@@ -5259,7 +5268,7 @@ summary:focus-visible {
   justify-content: space-between;
   margin-bottom: 8px;
   color: var(--dim);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .scene-editor-list {
@@ -5305,19 +5314,19 @@ summary:focus-visible {
   border-radius: 8px;
   background: #fef2f2;
   color: #b91c1c;
-  font-size: 11.5px;
+  font-size: var(--fs-caption);
 }
 
 .scene-editor-hint {
   color: var(--dim);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .scene-editor-footer button {
   padding: 8px 13px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  font-size: 11.5px;
+  font-size: var(--fs-caption);
 }
 
 .scene-editor-save {
@@ -5340,7 +5349,7 @@ summary:focus-visible {
 .exec-duration {
   color: var(--dim);
   font-family: 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
-  font-size: 8.5px;
+  font-size: var(--fs-caption);
   font-style: normal;
   font-weight: 400;
 }
