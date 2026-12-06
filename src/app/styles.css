@@ -26,15 +26,15 @@
   --warning: #9a6b25;
   --warning-soft: #f7efdf;
   --canvas: #ffffff;
-/* 字号阶梯(issue #148): 界面可见文字不小于 12px, 正文不小于 14px。
+  /* 字号阶梯(issue #148): 界面可见文字不小于 12px, 正文不小于 14px。
    所有样式表与组件都消费这组变量, 需要整体调整时只改这里。 */
-  --fs-micro: 12px;      /* 12px 下限: 徽标、角标、极短标签 */
-  --fs-caption: 12px;    /* 次要说明、提示、元信息 */
+  --fs-micro: 12px; /* 12px 下限: 徽标、角标、极短标签 */
+  --fs-caption: 12px; /* 次要说明、提示、元信息 */
   --fs-caption-lg: 13px; /* 稍大的次要文字 */
-  --fs-body: 14px;       /* 正文: 消息、说明段落、输入框 */
-  --fs-title: 16px;      /* 小标题 */
-  --fs-heading: 20px;    /* 区块标题 */
-  --fs-display: 28px;    /* 页面主标题 */
+  --fs-body: 14px; /* 正文: 消息、说明段落、输入框 */
+  --fs-title: 16px; /* 小标题 */
+  --fs-heading: 20px; /* 区块标题 */
+  --fs-display: 28px; /* 页面主标题 */
   --radius-lg: 18px;
   --radius-md: 13px;
   --radius-sm: 9px;
@@ -5363,4 +5363,14 @@ summary:focus-visible {
 
 .exec-duration {
   flex: 0 0 auto;
+}
+
+/* --------------------------------------------------------------------------
+   画布就地编辑框的占位提示(issue #148)
+   浏览器默认的占位色在浅色 / 深色纸面上都不到 4.5:1; 编辑框按当前画布主题现算一个达标的
+   颜色, 经行内 CSS 变量传进来(伪元素不能写行内样式), 这里只负责消费。
+   -------------------------------------------------------------------------- */
+.inline-text-editor::placeholder {
+  color: var(--inline-editor-placeholder, rgb(117, 117, 117));
+  opacity: 1; /* Firefox 默认给 placeholder 加透明度, 会把对比度再拉低 */
 }

@@ -11,6 +11,7 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react'
 import type { Point } from '../../shared/element'
 import { DEFAULT_CANVAS_VISUAL_THEME, type CanvasVisualTheme } from '../renderer/theme'
+import { placeholderColorFor } from './placeholderColor'
 
 export interface InlineTextEditorProps {
   /** 编辑器出现的画布逻辑坐标 */
@@ -92,6 +93,8 @@ export function InlineTextEditor({
   // 编辑态底色跟随画布纸面, 文字默认取主题墨色; 调用方显式指定 color 时仍以调用方为准
   const editorBackground = canvasTheme.background
   const editorColor = color ?? canvasTheme.textColor
+  // 占位提示色(issue #148): 浏览器默认的灰色在浅色 / 深色纸面上都不到 4.5:1, 按主题现算一个达标的
+  const placeholderColor = placeholderColorFor(editorColor, editorBackground)
   const paddingTop =
     align === 'center' && height !== undefined
       ? Math.max(4, (resolvedHeight - fontSize * 1.35) / 2)
@@ -100,6 +103,7 @@ export function InlineTextEditor({
   return (
     <textarea
       data-testid="inline-text-editor"
+      className="inline-text-editor"
       autoFocus
       defaultValue={initialValue}
       placeholder="输入文本, Enter 确认"
@@ -132,6 +136,8 @@ export function InlineTextEditor({
         outline: 'none',
         backgroundColor: editorBackground,
         boxShadow: '0 6px 18px rgba(37, 99, 235, 0.22)',
+        // 供 `::placeholder` 消费(伪元素不能写行内样式)
+        ['--inline-editor-placeholder' as string]: placeholderColor,
       }}
     />
   )
