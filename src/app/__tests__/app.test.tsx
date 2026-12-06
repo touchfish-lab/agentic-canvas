@@ -278,7 +278,11 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
 
     expect(screen.getByText('画成一张图')).toBeTruthy()
     expect(document.querySelectorAll('.recent-item').length).toBeGreaterThanOrEqual(2)
-    fireEvent.click(document.querySelectorAll('.recent-item')[0] as HTMLElement)
+    // 列表按更新时间倒序,当前项不一定在首位:挑旧画布(非当前项)切回去
+    const oldCanvas = Array.from(document.querySelectorAll<HTMLElement>('.recent-item')).find(
+      (item) => !item.classList.contains('active'),
+    ) as HTMLElement
+    fireEvent.click(oldCanvas)
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
   })
 
@@ -296,8 +300,12 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     fireEvent.click(getByTestId('toolbar-create-rectangle'))
     expect(getByText('元素 1')).toBeTruthy()
 
-    const previous = document.querySelectorAll('.recent-item')[0] as HTMLElement
-    fireEvent.click(previous)
+    // 列表按更新时间倒序,当前画布不一定在首位:按是否为当前项挑选要切过去的画布
+    const otherCanvas = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('.recent-item')).find(
+        (item) => !item.classList.contains('active'),
+      ) as HTMLElement
+    fireEvent.click(otherCanvas())
 
     expect(getByText('元素 1')).toBeTruthy()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
@@ -305,7 +313,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(document.querySelector('.recent-item.active')?.textContent).toContain('未命名画布')
 
     // 再切回新画布:确认旧/新文档没有在 reset 事件中互相覆盖
-    fireEvent.click(document.querySelectorAll('.recent-item')[1] as HTMLElement)
+    fireEvent.click(otherCanvas())
     expect(getByText('元素 1')).toBeTruthy()
     expect(document.querySelector('[data-element-id][data-type="shape"]')).not.toBeNull()
   })
@@ -324,7 +332,11 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(getByTestId('inline-text-editor')).toBeTruthy()
 
     // 编辑器还开着时切回上一张画布:编辑器必须收起,否则提交会命中「未找到目标元素」
-    fireEvent.click(document.querySelectorAll('.recent-item')[0] as HTMLElement)
+    // 列表按更新时间倒序,当前项不一定在首位:挑旧画布(非当前项)切回去
+    const previousCanvas = Array.from(document.querySelectorAll<HTMLElement>('.recent-item')).find(
+      (item) => !item.classList.contains('active'),
+    ) as HTMLElement
+    fireEvent.click(previousCanvas)
 
     expect(screen.queryByTestId('inline-text-editor')).toBeNull()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
