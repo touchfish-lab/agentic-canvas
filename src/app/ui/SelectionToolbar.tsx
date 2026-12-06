@@ -320,7 +320,8 @@ function SelectionToolbarContent({
       moreItems.push({
         id: 'duplicate',
         label: '复制选中元素',
-        title: '复制选中元素 (Ctrl/Cmd+D)',
+        // 快捷键文案统一经 shortcutLabel 格式化(issue #157): macOS 下应显示 ⌘D 而不是 Ctrl/Cmd+D
+        title: withShortcutHint('复制选中元素', ['mod', 'd']),
         testId: 'selection-more-item-duplicate',
         icon: <CopyIcon size={14} />,
         run: onDuplicateSelected,
