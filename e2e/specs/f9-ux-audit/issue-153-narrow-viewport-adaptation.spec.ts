@@ -241,6 +241,46 @@ test.describe('F9 体验巡查修复回归 · issue #153 窄窗口适配', () =>
     await expect(collabPopover.getByTestId('collab-copy-link-btn')).toBeVisible()
   })
 
+  test('@F9.11 1279 与 1280 的阈值边界', async ({ page }) => {
+    // 1279：窄窗口。四个动作按钮收进菜单，右侧面板默认收起
+    await page.setViewportSize({ width: 1279, height: 900 })
+    await openBlankCanvasWorkspace(page)
+    for (const testId of [
+      'health-check-btn',
+      'export-menu-btn',
+      'collab-menu-btn',
+      'zen-mode-toggle-btn',
+    ]) {
+      await expect(page.getByTestId(testId), `1279：${testId} 应已收起`).toHaveCount(0)
+    }
+    await expect(page.getByTestId('right-workbench'), '1279：右侧面板应默认收起').toHaveCount(0)
+    await page.getByTestId('canvas-more-btn').click()
+    const narrowMenu = page.getByTestId('canvas-more-popover')
+    await expect(narrowMenu.getByTestId('canvas-more-health-item')).toBeVisible()
+    await expect(narrowMenu.getByTestId('canvas-more-export-item')).toBeVisible()
+    await expect(narrowMenu.getByTestId('canvas-more-collab-item')).toBeVisible()
+    await expect(narrowMenu.getByTestId('canvas-more-zen-item')).toBeVisible()
+    await page.keyboard.press('Escape')
+
+    // 1280：常规窗口。四个按钮直接显示，菜单不重复列出；右侧面板默认展开
+    await page.setViewportSize({ width: 1280, height: 900 })
+    for (const testId of [
+      'health-check-btn',
+      'export-menu-btn',
+      'collab-menu-btn',
+      'zen-mode-toggle-btn',
+    ]) {
+      await expect(page.getByTestId(testId), `1280：${testId} 应可见`).toBeVisible()
+    }
+    await expect(page.getByTestId('right-workbench'), '1280：右侧面板应默认展开').toBeVisible()
+    await page.getByTestId('canvas-more-btn').click()
+    const wideMenu = page.getByTestId('canvas-more-popover')
+    await expect(wideMenu.getByTestId('canvas-more-health-item')).toHaveCount(0)
+    await expect(wideMenu.getByTestId('canvas-more-export-item')).toHaveCount(0)
+    await expect(wideMenu.getByTestId('canvas-more-collab-item')).toHaveCount(0)
+    await expect(wideMenu.getByTestId('canvas-more-zen-item')).toHaveCount(0)
+  })
+
   test('@F9.11 面板状态：未选择时默认跟随窗口宽度，选择过之后不再被窗口尺寸改写', async ({
     page,
   }) => {
