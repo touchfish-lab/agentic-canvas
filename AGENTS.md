@@ -94,7 +94,7 @@ Node 版本要求见 `package.json` 的 `engines`。
 M0 ~ M4 核心里程碑及后续全部体验、安全与质量工程增强均已完成并合入 `main`，对应 OpenSpec 规格均已归档至 `openspec/specs/`：
 
 - **M0 ~ M4 基础与协同里程碑**：仓库脚手架、自研画布与归因事务引擎、多供应商 Runtime 与上下文压缩、结构化场景与离线规则体检、轻量多人协同与独立 Node 服务端同源托管；
-- **全功能测试与无头 AI 评测体系（`#112` / `#113` / `#126` / `#141`）**：40/40 真机 Playwright E2E 功能追踪矩阵、`fast-check` 混沌测试、36 题 Golden / 108 题抗饱和扰动无头评测与 8 项定向变异探针（详见 [docs/QA-AND-EVAL-FRAMEWORK.md](docs/QA-AND-EVAL-FRAMEWORK.md)）；
+- **全功能测试与无头 AI 评测体系（`#112` / `#113` / `#126` / `#141`）**：63/63 真机 Playwright E2E 功能追踪矩阵、`fast-check` 混沌测试、36 题 Golden / 108 题抗饱和扰动无头评测与 8 项定向变异探针（详见 [docs/QA-AND-EVAL-FRAMEWORK.md](docs/QA-AND-EVAL-FRAMEWORK.md)）；
 - **UX、主题系统、应用内配置与 Harness 加固（`#120` ~ `#139`）**：8 套声明式耐看主题系统（默认 2A/2B）与画布渲染联动、独立炫彩产品展示页（`?view=showcase`）、专注无界模式（`Ctrl/Cmd+Shift+F`）与节点就地 AI 微调气泡、可折叠右侧协作舱、统一 `+` / `@` / `/` 上下文输入闭环、应用内供应商热配置与安全护栏、DSH 风格中间件/步数死循环熔断/运行中实时 Steering/批量删除自动保护。
 
 验收核查与彩排流程见 [docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)。

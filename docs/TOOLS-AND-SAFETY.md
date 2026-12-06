@@ -126,7 +126,7 @@ sequenceDiagram
 
 ## 5. 离线纯规则画布健康检测引擎
 
-[src/tools/insights/rule-engine.ts](../src/tools/insights/rule-engine.ts) 提供零外部依赖的纯函数 `inspectCanvasDocument`，复用 [src/shared/geometry.ts](../src/shared/geometry.ts) 的包围盒与中心点计算实现五类静态诊断，并由 [src/tools/insights/diagnostics.ts](../src/tools/insights/diagnostics.ts) 的 `analyzeCanvasHealth` 直接复用同一规则结果供给工作台顶栏弹层：
+[src/tools/insights/rule-engine.ts](../src/tools/insights/rule-engine.ts) 提供不引第三方库的纯函数 `inspectCanvasDocument`：计算复用 [src/shared/geometry.ts](../src/shared/geometry.ts) 的包围盒与中心点，建议文案里的元素指代复用 [src/canvas/elementDisplayName.ts](../src/canvas/elementDisplayName.ts)（两者都是项目内模块，规则引擎本身仍不引任何第三方依赖），并由 [src/tools/insights/diagnostics.ts](../src/tools/insights/diagnostics.ts) 的 `analyzeCanvasHealth` 直接复用同一规则结果供给工作台顶栏弹层：
 
 ```mermaid
 flowchart LR

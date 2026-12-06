@@ -4378,7 +4378,8 @@ function WorkspaceShell({
                     key={peer.actorId}
                     className="avatar peer-avatar"
                     style={{ background: peer.color, borderColor: 'rgba(255,255,255,0.25)' }}
-                    title={`${peer.name} (${peer.actorId})`}
+                    // 悬停只显示协作者的名字: actorId 是内部会话标识, 不该出现在界面上(issue #150 的收尾)
+                    title={peer.name}
                   >
                     {peer.name.slice(-1)}
                   </div>

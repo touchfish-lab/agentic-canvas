@@ -696,7 +696,8 @@ export function Inspector({
                       <span
                         className={`inspector-attr-tag kind-${attr.kind}`}
                         data-testid={`inspector-attr-${element.id}`}
-                        title={`最后编辑来源: ${palette.fullLabel} (${attr.actorId})`}
+                        // 悬停只写来源类别: actorId 是内部会话标识, 不该出现在界面上(issue #150 的收尾)
+                        title={`最后编辑来源: ${palette.fullLabel}`}
                       >
                         {formatAttributionBadge(attr)}
                       </span>
