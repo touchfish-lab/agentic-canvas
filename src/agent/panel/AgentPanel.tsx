@@ -23,8 +23,6 @@ import {
   type ComposerPopupMode,
 } from './ContextComposerBar'
 import { detectInlineTrigger, inlineTriggerKey, stripInlineTrigger } from './contextTrigger'
-// 快捷键文案按平台格式化(issue #157):该模块是无依赖的纯函数,不把 src/app 的其它内容带进本层
-import { formatShortcut } from '../../app/shortcutLabel'
 import {
   composePromptWithContext,
   type CanvasSkill,
@@ -153,6 +151,11 @@ export interface AgentPanelProps {
   readonly onModeChange?: (value: string) => void
   /** 是否渲染模式选择器;画布工作区中顶栏已挂载唯一选择器时设为 false */
   readonly showModeSelect?: boolean
+  /**
+   * 输入框下方的发送 / 换行快捷键提示(issue #157)。按平台格式化属于展示关注点,
+   * 由 app 层用同一个格式化函数生成后传入;面板层不引用 app 层,未传时不渲染这一段。
+   */
+  readonly composerShortcutHint?: string
   /** 思考强度档位与回调 */
   readonly thinkingEffort?: ThinkingEffort
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
@@ -347,6 +350,7 @@ function AgentPanelView({
   activeMode,
   onModeChange,
   showModeSelect = true,
+  composerShortcutHint,
   thinkingEffort = 'off',
   onThinkingEffortChange,
   customModel = '',
@@ -1309,15 +1313,13 @@ function AgentPanelView({
         <div className="composer-hint">
           {locked ? (
             <span className="composer-notice">另一个标签页正在使用当前画布，当前页为只读</span>
-          ) : notice === null ? (
-            <span>
-              {formatShortcut(['enter'])} 发送 · {formatShortcut(['shift', 'enter'])} 换行
-            </span>
-          ) : (
+          ) : notice !== null ? (
             <span className="composer-notice" role="status">
               {notice}
             </span>
-          )}
+          ) : composerShortcutHint !== undefined ? (
+            <span data-testid="composer-shortcut-hint">{composerShortcutHint}</span>
+          ) : null}
           <span className="composer-diagnostics-readout">
             <span>{modeLabel}</span>
             {diagnostics.request !== undefined && (

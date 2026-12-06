@@ -126,6 +126,36 @@ describe('元素的用户可读名称（界面不再出现元素 ID）', () => {
     expect(describeElements(document, [])).toEqual([])
   })
 
+  it('批量取名共用一次算出的画布范围，结果与逐个取方位一致', () => {
+    // 6 行 × 12 列共 72 个元素铺满画布，绝大多数无名；review 指出逐个元素重算画布范围是平方级开销
+    const elements: CanvasElement[] = []
+    for (let row = 0; row < 6; row += 1) {
+      for (let column = 0; column < 12; column += 1) {
+        elements.push(
+          row === 2 && column === 5
+            ? makeText(`t-${row}-${column}`, column * 150, row * 150, `节点 ${row}-${column}`)
+            : makeShape(`s-${row}-${column}`, column * 150, row * 150),
+        )
+      }
+    }
+    const document = makeDocument(elements)
+    const names = describeElements(
+      document,
+      elements.map((element) => element.id),
+    )
+    expect(names).toHaveLength(elements.length)
+    elements.forEach((element, index) => {
+      const name = names[index]!
+      if (element.type === 'text') {
+        expect(name).toBe('文本「节点 2-5」')
+        return
+      }
+      // 无名元素以「方位的矩形」开头，同一方位的多个再追加序号
+      expect(name.startsWith(`${elementPositionLabel(element, document)}的矩形`)).toBe(true)
+      expect(name).toMatch(/^(?:[^（]+)（第 \d+ 个）$/)
+    })
+  })
+
   it('名称列表超过上限时折叠为「等 N 个元素」', () => {
     expect(formatElementNameList([])).toBe('')
     expect(formatElementNameList(['甲', '乙'])).toBe('甲、乙')

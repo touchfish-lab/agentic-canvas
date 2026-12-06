@@ -131,7 +131,13 @@ describe('快捷键文案按平台显示(issue #157)', () => {
       expect.arrayContaining(['Ctrl+K', 'Ctrl+Shift+F', 'Ctrl+Z', 'Ctrl+Shift+Z', 'Ctrl+S']),
     )
 
-    // 以上四处连同其余界面文案里都不出现 macOS 的键位符号
+    // 5. 对话输入框下方的发送 / 换行提示: 由 app 层按平台格式化后传给 Agent 面板(面板层不引用 app 层)
+    //    工作区里内联区与右侧舱各有一个面板实例, 每个实例的提示都必须是同一个写法
+    const hints = screen.getAllByTestId('composer-shortcut-hint')
+    expect(hints.length).toBeGreaterThan(0)
+    for (const hint of hints) expect(hint).toHaveTextContent('Enter 发送 · Shift+Enter 换行')
+
+    // 以上各处连同其余界面文案里都不出现 macOS 的键位符号
     expect(collectVisibleCopy()).not.toMatch(/[⌘⇧⌥⌃]/)
   })
 
@@ -151,6 +157,10 @@ describe('快捷键文案按平台显示(issue #157)', () => {
     )
     expect(screen.getByRole('button', { name: '撤销' }).getAttribute('title')).toBe('撤销 (⌘Z)')
     expect(screen.getByRole('button', { name: '重做' }).getAttribute('title')).toBe('重做 (⇧⌘Z)')
+    // 对话输入框下方的发送 / 换行提示同样按平台格式化(由 app 层生成后传给 Agent 面板)
+    const hints = screen.getAllByTestId('composer-shortcut-hint')
+    expect(hints.length).toBeGreaterThan(0)
+    for (const hint of hints) expect(hint).toHaveTextContent('Enter 发送 · ⇧Enter 换行')
 
     fireEvent.keyDown(document.body, { key: 'k', metaKey: true })
     const palette = await screen.findByTestId('command-palette')

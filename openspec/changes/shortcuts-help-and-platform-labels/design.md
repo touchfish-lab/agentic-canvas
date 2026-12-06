@@ -54,7 +54,7 @@
 | 全局 | 切换专注模式 | `Ctrl/Cmd+Shift+F` | `App.tsx` 全局快捷键 |
 | 全局 | 保存 | `Ctrl/Cmd+S` | 本次新增 |
 | 全局 | 查看快捷键 | `?` | 本次新增 |
-| 对话输入 | 发送 / 换行 | `Enter` / `Shift+Enter` | `AgentPanel.tsx` 输入框 |
+| 对话输入 | 发送 / 换行 | `Enter` / `Shift+Enter` | `App.tsx` 格式化后经 `composerShortcutHint` 传给 `AgentPanel.tsx` 输入框 |
 
 「对话输入」组的清单需 B 线确认：输入框内键入 `@` 提及元素、行首键入 `/` 选用技能，以及候选列表的 `↑` `↓` / `Enter` / `Tab` / `Esc` 在代码里均已实现（`contextTrigger.ts`、`ContextComposerBar.tsx`），但属于键入触发而非纯快捷键，本 change 只在报告中列出，不写进面板，避免与 B 线对「快捷键」的口径产生分歧。
 
@@ -73,7 +73,7 @@
 
 ## 6. 分层说明
 
-`src/agent/panel/AgentPanel.tsx` 只替换输入框下方的提示文案，为此引用 `src/app/shortcutLabel.ts`。该模块是无任何依赖的纯函数叶子模块，不形成循环依赖，也不把 `src/app` 的其它内容带进对话面板层。
+`src/agent/panel/AgentPanel.tsx` 只负责显示输入框下方的提示文案：文案由 `src/app/App.tsx` 用 `formatShortcut` 生成后，经可选属性 `composerShortcutHint` 传入，未传时不渲染这一段，面板里不留手写兜底。面板层不引用 `src/app/shortcutLabel.ts`——`src/agent` 的产品代码只依赖 shared 接口与注入回调，依赖方向保持 app → agent 单向（review 结论：不为一处纯文案开出 agent → app 的先例）。
 
 ## 7. 测试策略
 

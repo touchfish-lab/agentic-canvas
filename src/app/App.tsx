@@ -222,6 +222,11 @@ const MAX_VIEWPORT_SCALE = 2.5
 const MIN_RIGHT_WIDTH = 300
 const MAX_RIGHT_WIDTH = 520
 
+/** 对话输入框下方的发送 / 换行提示: 按平台格式化后传给 Agent 面板(面板层不引用 app 层, issue #157) */
+function describeComposerShortcuts(): string {
+  return `${formatShortcut(['enter'])} 发送 · ${formatShortcut(['shift', 'enter'])} 换行`
+}
+
 /** 全局非阻塞轻提示: 成功与失败两态, 导入 / 导出等跨面板操作的结果统一走这里 */
 interface AppToast {
   readonly kind: 'ok' | 'error'
@@ -3752,6 +3757,7 @@ function WorkspaceShell({
               </button>
             </header>
             <AgentPanel
+              composerShortcutHint={describeComposerShortcuts()}
               canvasId={activeSession?.id}
               imageMode={imageMode}
               deps={panelDepsWithFocus}
@@ -4309,6 +4315,7 @@ function WorkspaceShell({
 
                     {rightTab === 'agent' && (
                       <AgentPanel
+                        composerShortcutHint={describeComposerShortcuts()}
                         canvasId={activeSession?.id}
                         imageMode={imageMode}
                         deps={panelDepsWithFocus}

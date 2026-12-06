@@ -25,7 +25,7 @@
 - [x] 4.1 `App.tsx`：顶栏「?」入口、命令面板「查看快捷键」、按键 `?` 打开帮助面板
 - [x] 4.2 `App.tsx`：拦截 `Ctrl/Cmd+S` 并显示「画布已自动保存」轻提示，文案集中在便于 #159 改写的位置
 - [x] 4.3 `App.tsx`：首次进入工作台的一次性帮助提示（可关闭、可直达帮助面板、记忆在本地偏好）
-- [x] 4.4 替换 `Sidebar.tsx`、`App.tsx`、`SelectionToolbar.tsx`、`Inspector.tsx`、`FloatingToolbar.tsx`、`CommandPalette.tsx`、`AgentPanel.tsx` 中写死的快捷键文案
+- [x] 4.4 替换 `Sidebar.tsx`、`App.tsx`、`SelectionToolbar.tsx`、`Inspector.tsx`、`FloatingToolbar.tsx`、`CommandPalette.tsx`、`AgentPanel.tsx` 中写死的快捷键文案（`AgentPanel.tsx` 的输入框提示由 `App.tsx` 经 `composerShortcutHint` 传入，面板层不引用 app 层）
 
 ## 5. 测试与全量校验
 
