@@ -3088,9 +3088,10 @@ function WorkspaceShell({
           item.id === prev.activeId
             ? {
                 ...item,
+                // 只把当前画布的最新内容写回,不动它的更新时间:创建新画布不算改动上一张,
+                // 新画布才是最近更新的一张(issue #154)
                 document: withDocumentTitle(currentSnap.document, item.title),
                 transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
-                updatedAt: Date.now(),
               }
             : item,
         ),

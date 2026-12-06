@@ -164,7 +164,7 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
     const releaseId = await activeCanvasId(page)
 
     // 再建两张画布:列表按更新时间倒序,最后建的在最前
-    // (发布计划先建、原型草图其后并放了 1 个元素、会议纪要在最后)
+    // (发布计划先建并改名、原型草图其后放 1 个元素、会议纪要最后;改名后「未命名画布」被释放,新画布依次取到它)
     await createCanvasFromWorkspace(page, true)
     await page.getByTestId('toolbar-create-star').click()
     await expect(canvasElements(page)).toHaveCount(1)
@@ -173,31 +173,31 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
     await expect(canvasElements(page)).toHaveCount(0)
     const notesId = await activeCanvasId(page)
     expect(await readRecentCanvases(page)).toEqual([
-      { id: notesId, title: '未命名画布 3', active: true, meta: '当前' },
-      { id: prototypeId, title: '未命名画布 2', active: false, meta: '1 项' },
+      { id: notesId, title: '未命名画布 2', active: true, meta: '当前' },
+      { id: prototypeId, title: '未命名画布', active: false, meta: '1 项' },
       { id: releaseId, title: '发布计划', active: false, meta: '6 项' },
     ])
 
-    // 1. 关闭最新的一张:说明点名剩余画布里的第一个「未命名画布 2」,不写「返回首页」
+    // 1. 关闭最新的一张:说明点名剩余画布里的第一个「未命名画布」,不写「返回首页」
     let menuItem = await openCloseCanvasMenu(page)
-    await expect(closeCanvasDescription(page)).toHaveText('删除当前画布并切换到「未命名画布 2」')
+    await expect(closeCanvasDescription(page)).toHaveText('删除当前画布并切换到「未命名画布」')
     await expect(menuItem).not.toContainText('返回首页')
     await menuItem.click()
     await expect(closeCanvasDialog(page)).toBeVisible()
     await expect(closeCanvasDialog(page)).toContainText(
-      '「未命名画布 3」的画布和对话记录会删除，这个操作不能撤销。',
+      '「未命名画布 2」的画布和对话记录会删除，这个操作不能撤销。',
     )
-    await expect(closeCanvasDestination(page)).toHaveText('关闭后将切换到画布「未命名画布 2」。')
+    await expect(closeCanvasDestination(page)).toHaveText('关闭后将切换到画布「未命名画布」。')
     await page.getByTestId('confirm-dialog-close-canvas-confirm').click()
-    // 实际去向与文案一致:没有回首页,当前画布就是文案点名的「未命名画布 2」
+    // 实际去向与文案一致:没有回首页,当前画布就是文案点名的「未命名画布」
     await expect(closeCanvasDialog(page)).toHaveCount(0)
     await expect(page.getByTestId('right-workbench')).toBeVisible()
     await expect(page.getByText('画成一张图')).toHaveCount(0)
     await expect(page.locator('.recent-item.active')).toHaveAttribute('data-canvas-id', prototypeId)
-    await expect(canvasTitle(page)).toHaveText('未命名画布 2')
+    await expect(canvasTitle(page)).toHaveText('未命名画布')
     await expect(canvasElements(page)).toHaveCount(1)
 
-    // 2. 关闭「未命名画布 2」:点名的是剩下的「发布计划」,确认后切到它
+    // 2. 关闭「未命名画布」:点名的是剩下的「发布计划」,确认后切到它
     menuItem = await openCloseCanvasMenu(page)
     await expect(closeCanvasDescription(page)).toHaveText('删除当前画布并切换到「发布计划」')
     await menuItem.click()

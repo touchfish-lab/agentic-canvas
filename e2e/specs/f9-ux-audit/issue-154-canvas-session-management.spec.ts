@@ -112,6 +112,8 @@ test.describe('F9 体验巡查修复回归 · issue #154 最近画布列表可�
     await createBlankCanvas(page, true)
     const thirdId = await activeCanvasId(page)
     expect(new Set([releaseId, secondId, thirdId]).size).toBe(3)
+    // 最近建的一张排在最前（按更新时间倒序）
+    expect((await readRecent(page))[0]!.id).toBe(thirdId)
 
     // 删除「非当前画布」发布计划：确认弹窗写明其它画布不受影响，确认后仍停在当前画布
     await (await openItemMenu(page, releaseId)).getByTestId('recent-canvas-delete').click()

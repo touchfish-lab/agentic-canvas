@@ -111,12 +111,11 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await page.getByTestId('toolbar-create-star').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 
-    // 切回第一张画布，验证元素数量完好保留
-    const sidebarItems = page.locator('.sidebar-canvas-item, [data-canvas-id]')
-    if ((await sidebarItems.count()) >= 2) {
-      await sidebarItems.first().click()
-      await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(canvas1Count)
-    }
+    // 切回第一张画布，验证元素数量完好保留（列表按更新时间倒序，当前画布不一定在首位）
+    const otherCanvas = page.locator('.recent-item:not(.active)')
+    await expect(otherCanvas).toHaveCount(1)
+    await otherCanvas.first().click()
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(canvas1Count)
   })
 
   test('@F2.7 @F4.6 三态主题一致、统一 + / @ / / 上下文输入、键盘导航、右侧协作舱折叠与 1024px 工具栏防裁切', async ({
