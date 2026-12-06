@@ -545,8 +545,9 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
   it('Mock 指令经真实 registry 创建元素, 面板显示成功记录(#27)', async () => {
     render(<App />)
 
+    // 未命中规则的指令不再创建元素（issue #149），这里改用离线演示明确支持的示例流程
     fireEvent.change(screen.getByLabelText('指令输入'), {
-      target: { value: '创建演示元素' },
+      target: { value: '生成示例流程图' },
     })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 

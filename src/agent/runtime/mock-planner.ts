@@ -88,7 +88,8 @@ const PLACEHOLDER_FLOW_STEPS: readonly [string, string, string] = [
 ]
 
 /** 「流程」类措辞：离线演示会用一条三步示例流程演示建图过程（长词在前，判定「只剩措辞」时才能整段剥掉） */
-const FLOW_REQUEST_RE = /流程图|流程|流图|架构图|链路图|链路|拓扑图|拓扑|示意图|步骤图/
+const FLOW_REQUEST_RE =
+  /工作流图|工作流|流程图|流程|流图|架构图|链路图|链路|拓扑图|拓扑|示意图|步骤图/
 
 /** 只要离线演示自带示例的请求，如「生成示例流程图」「生成示例」 */
 const BUILTIN_EXAMPLE_RE = /^(?:mock\s*)?示例(?:流程图?|图)?$/
