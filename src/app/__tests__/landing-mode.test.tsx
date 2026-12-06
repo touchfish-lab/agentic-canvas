@@ -79,9 +79,9 @@ describe('落地页切换模式后立即生效', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
-    // Mock 脚本走本地 registry,不应接触网络
+    // Mock 规划器走本地工具链路,不应接触网络
     await waitFor(() => {
-      expect(screen.getByText(/Mock Agent/)).toBeTruthy()
+      expect(screen.getByText(/已创建离线示例流程/)).toBeTruthy()
     })
     expect(upstreamCalls).toEqual([])
   })

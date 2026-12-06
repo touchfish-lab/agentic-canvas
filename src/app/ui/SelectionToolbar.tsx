@@ -18,6 +18,7 @@ import {
 import { flushSync } from 'react-dom'
 import { CANVAS_COLOR_PRESETS, type CanvasColorPreset } from '../../canvas/renderer/theme'
 import type { CanvasElement } from '../../shared/element'
+import { INLINE_QUICK_ACTIONS } from '../../agent/skills/inlineQuickActions'
 import { CopyIcon, HistoryIcon, MoreHorizontalIcon, SparklesIcon, TrashIcon } from './icons'
 import { withShortcutHint } from '../shortcutLabel'
 import {
@@ -34,6 +35,12 @@ import {
   resolveToolbarVisibility,
 } from './selectionToolbarLayout'
 
+/** 当前模式下就地微调的补充说明（离线演示）：入口的悬停提示与面板里的一行说明 */
+export interface InlineAiHint {
+  readonly title: string
+  readonly note: string
+}
+
 export interface SelectionToolbarProps {
   readonly selectedElements: readonly CanvasElement[]
   readonly onUpdateElements: (updates: readonly ElementPatchUpdate[]) => void
@@ -43,13 +50,12 @@ export interface SelectionToolbarProps {
   readonly onAskAi: (prompt: string) => void
   /** 就地微调提交回调（未传时回退至 onAskAi） */
   readonly onInlineAskAi?: (prompt: string) => void
+  /**
+   * 离线演示下就地微调的提示；真实模型下不传。
+   * 说明只放在展开后的面板里，不占工具条自身宽度，收纳与下移的实测不受影响。
+   */
+  readonly inlineAiHint?: InlineAiHint
 }
-
-const INLINE_QUICK_ACTIONS: readonly { readonly label: string; readonly prompt: string }[] = [
-  { label: '精简文案', prompt: '请精简所选元素的文字表达，使其更凝练易读，保持原核心含义。' },
-  { label: '扩展关联节点', prompt: '请围绕所选元素补充 1 至 2 个关联节点并自动建立连线。' },
-  { label: '统一排版风格', prompt: '请统一优化所选元素的尺寸、间距与配色层次。' },
-]
 
 /** 工具条与「更多」弹层共用的色板（前 6 个预设色） */
 const SWATCH_PRESETS = CANVAS_COLOR_PRESETS.slice(0, 6)
@@ -75,6 +81,7 @@ function SelectionToolbarContent({
   onViewHistory,
   onAskAi,
   onInlineAskAi,
+  inlineAiHint,
 }: SelectionToolbarProps) {
   const [inlineOpen, setInlineOpen] = useState(false)
   const [inlinePrompt, setInlinePrompt] = useState('')
@@ -87,6 +94,8 @@ function SelectionToolbarContent({
   const wrapRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const moreToggleRef = useRef<HTMLButtonElement>(null)
+  // 离线演示下入口的悬停提示改为说明「只有固定效果」;提示文字只在悬停时出现,不占工具条宽度
+  const inlineAiTitle = inlineAiHint?.title ?? INLINE_AI_TOGGLE_TITLE
   const shapeSelection = selectedElements.filter((el) => el.type === 'shape')
   const nodeSelection = selectedElements.filter(
     (el) => el.type !== 'connector' && el.type !== 'scene',
@@ -332,7 +341,7 @@ function SelectionToolbarContent({
       label: '就地微调',
       // 收进弹层后沿用原有 testid 与悬停提示,既有定位方式继续有效
       testId: 'selection-inline-ai-toggle',
-      title: INLINE_AI_TOGGLE_TITLE,
+      title: inlineAiTitle,
       icon: <SparklesIcon size={14} />,
       run: () => setInlineOpen(true),
     })
@@ -439,7 +448,7 @@ function SelectionToolbarContent({
               className={`selbar-inline-btn${inlineOpen ? ' active' : ''}`}
               data-testid="selection-inline-ai-toggle"
               aria-expanded={inlineOpen}
-              title={INLINE_AI_TOGGLE_TITLE}
+              title={inlineAiTitle}
               onClick={() => setInlineOpen((prev) => !prev)}
             >
               就地微调
@@ -527,6 +536,12 @@ function SelectionToolbarContent({
               </button>
             ))}
           </div>
+          {/* 离线演示的说明：只出现在展开后的面板里，说明快捷项在当前模式下的实际效果 */}
+          {inlineAiHint !== undefined && (
+            <p className="selbar-inline-ai-note" data-testid="selection-inline-ai-mode-note">
+              {inlineAiHint.note}
+            </p>
+          )}
           <form className="selbar-inline-ai-form" onSubmit={handleInlineSubmit}>
             <input
               type="text"

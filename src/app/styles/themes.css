@@ -784,6 +784,14 @@
   background: var(--ac-accent-soft, rgba(37, 99, 235, 0.12));
 }
 
+/* 离线演示下就地微调面板里的说明：只放在展开后的面板里，不占工具条自身宽度 */
+.selbar-inline-ai-note {
+  margin: 0;
+  color: var(--ac-muted, #64748b);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .selbar-inline-ai-form {
   display: flex;
   align-items: center;

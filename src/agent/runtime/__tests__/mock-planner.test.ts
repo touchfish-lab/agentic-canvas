@@ -78,7 +78,7 @@ describe('离线智能动态规划 Mock Runtime', () => {
 
     const first = await runTurn(harness, '生成示例流程图')
     expect(first.tools).toEqual(['create_elements'])
-    expect(first.text).toContain('创建 6 个元素')
+    expect(first.text).toContain('已创建离线示例流程')
     const firstIds = Object.keys(store.getDocument().elements)
     expect(firstIds).toHaveLength(6)
 
@@ -164,8 +164,11 @@ describe('离线智能动态规划 Mock Runtime', () => {
     const summaryTurn = await runTurn(harness, '总结一下当前谁改了什么')
     expect(summaryTurn.tools).toEqual(['summarize_canvas_history'])
     expect(store.getSnapshot().transactions).toHaveLength(txCountBefore)
-    expect(summaryTurn.text).toContain('el-local-box')
-    expect(summaryTurn.text).toContain('el-remote-box')
+    // 回复用元素名称指代涉及的元素，不再输出元素 ID（issue #149）
+    expect(summaryTurn.text).toContain('矩形「需求输入口」')
+    expect(summaryTurn.text).toContain('矩形「审批网关」')
+    expect(summaryTurn.text).not.toContain('el-local-box')
+    expect(summaryTurn.text).not.toContain('el-remote-box')
     expect(summaryTurn.text).toContain('产品经理 Alice')
   })
 
@@ -589,7 +592,7 @@ describe('离线智能动态规划 Mock Runtime', () => {
     for (const prompt of inquiryPrompts) {
       const turn = await runTurn(harness, prompt)
       expect(turn.tools).toEqual([])
-      expect(turn.text).toContain('q1')
+      expect(turn.text).toContain('矩形「接入节点」')
       expect(JSON.stringify(store.getDocument().elements)).toBe(beforeSnapshot)
     }
   })
@@ -610,7 +613,8 @@ describe('离线智能动态规划 Mock Runtime', () => {
 
     const inspectSelection = await runTurn(harness, '解释选中元素的内容')
     expect(inspectSelection.tools).toEqual([])
-    expect(inspectSelection.text).toContain(firstShape!.id)
+    expect(inspectSelection.text).toContain('矩形「用户指令」')
+    expect(inspectSelection.text).not.toContain(firstShape!.id)
 
     const arrangeTurn = await runTurn(harness, '把元素纵向排列整理')
     expect(arrangeTurn.tools).toEqual(['arrange_elements'])

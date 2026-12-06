@@ -2041,6 +2041,24 @@ summary:focus-visible {
   line-height: 1.9;
 }
 
+/* 离线演示说明（issue #149）：放在副标题与输入框之间，用户动手前就能看到当前模式的限制 */
+.landing-mock-note {
+  max-width: 640px;
+  margin: 10px auto 0;
+  color: var(--ac-muted, #64748b);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.7;
+}
+
+.app-shell.is-landing[data-theme='dark'] .landing-mock-note {
+  color: #94a3b8;
+}
+
+.app-shell.is-landing[data-preset] .landing-mock-note {
+  color: var(--ac-muted);
+}
+
 .landing-prompt {
   position: relative;
   margin-top: 30px;

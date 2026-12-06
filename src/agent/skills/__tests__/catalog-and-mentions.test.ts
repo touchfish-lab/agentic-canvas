@@ -38,18 +38,37 @@ describe('Canvas Skills 目录与内联触发器', () => {
     expect(composePromptWithContext({ text: '只检查左侧分支', skill })).toBe(
       `${skill.promptPrefix}只检查左侧分支`,
     )
+    // @ 提及只写元素的可读名称，不回显元素 ID（issue #149）：这段文本会作为用户消息显示在对话里，
+    // 元素 ID 由 ContextBuilder 经 mentionedIds 结构化注入 <canvas_context>
     expect(
       composePromptWithContext({
         text: '把字体改大',
         mentionedElements: [mention],
       }),
-    ).toBe('针对元素 「网关节点」(el-gw)：把字体改大')
+    ).toBe('针对元素 网关节点：把字体改大')
     expect(
       composePromptWithContext({
         text: '',
         mentionedElements: [mention],
       }),
-    ).toBe('针对元素 「网关节点」(el-gw)：请解释这些选中/提及元素的内容与结构')
+    ).toBe('针对元素 网关节点：请解释这些选中/提及元素的内容与结构')
+  })
+
+  it('带 @ 提及的指令不含元素 ID，界面传入的名称也不再被二次加引号', () => {
+    const mentions = [
+      { id: 'el-id-order', label: '矩形「用户指令」', type: 'shape' },
+      { id: 'el-id-title', label: '文本「标题」', type: 'text' },
+    ]
+    const composed = composePromptWithContext({
+      text: '补充两个关联节点',
+      mentionedElements: mentions,
+    })
+
+    expect(composed).toBe('针对元素 矩形「用户指令」、文本「标题」：补充两个关联节点')
+    expect(composed).not.toContain('el-id-')
+    // 名称里已经带「」，不再嵌套一层
+    expect(composed).not.toContain('「矩形「')
+    expect(composed).not.toContain('」」')
   })
 
   it('detectInlineTrigger 与 stripInlineTrigger 识别并清理 / 与 @ 触发词', () => {

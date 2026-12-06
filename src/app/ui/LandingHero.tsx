@@ -25,6 +25,7 @@ import {
   imageFilesFromTransfer,
   readImageFile,
 } from '../../agent/panel/images'
+import { describeMockLimitation, type MockLimitationEntry } from '../modeLabel'
 import { SendIcon, SparklesIcon } from './icons'
 
 const SUGGESTIONS = ['生成示例流程图', '画一条产品发布时间线', '制作技术方案对比表']
@@ -140,6 +141,13 @@ export function LandingHero({
 
   const hasRealProvider = (modeOptions?.length ?? 0) > 1
   const canSend = value.trim() !== '' || images.length > 0 || activeSkill !== null
+  // 离线演示要在用户动手之前说明白：不连接大模型、支持范围，以及怎么切换到真实模型（issue #149）
+  const isMockMode = activeMode !== undefined ? activeMode === 'mock' : modeLabel.trim() === 'Mock'
+  const mockEntry: MockLimitationEntry = hasRealProvider
+    ? 'switch'
+    : onOpenSettings !== undefined
+      ? 'setup'
+      : 'none'
 
   return (
     <main className="landing">
@@ -183,6 +191,11 @@ export function LandingHero({
           <br />
           每一步改动都可追踪，随时可以撤回。
         </p>
+        {isMockMode && (
+          <p className="landing-mock-note" data-testid="landing-mock-note">
+            {describeMockLimitation(mockEntry)}
+          </p>
+        )}
 
         <form
           className="landing-prompt"

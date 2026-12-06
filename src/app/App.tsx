@@ -68,7 +68,7 @@ import {
 } from '../agent/runtime'
 import { analyzeCanvasHealth } from '../tools/insights/diagnostics'
 import { DraftElementLedger } from './draftElementLedger'
-import { describeMode, describeModeShort } from './modeLabel'
+import { MOCK_INLINE_AI_HINT, describeMode, describeModeShort } from './modeLabel'
 import {
   SAVE_RECOVERED_NOTICE,
   SaveStatusTracker,
@@ -4627,6 +4627,8 @@ function WorkspaceShell({
                   }}
                   onAskAi={handleSendInRightAgent}
                   onInlineAskAi={handleInlineAskAi}
+                  // 离线演示下就地微调只有固定效果：入口与面板里如实说明
+                  inlineAiHint={agentMode === 'mock' ? MOCK_INLINE_AI_HINT : undefined}
                 />
               )}
 

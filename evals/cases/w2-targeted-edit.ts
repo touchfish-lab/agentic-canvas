@@ -191,7 +191,8 @@ export const W2_TARGETED_EDIT_CASES: readonly EvalCaseSpec[] = [
       ],
       enforceZeroCollateralOutsideSelection: true,
       allowedMutatedIds: [],
-      responseMustContain: ['sel-1', 'sel-2'],
+      // 回复用元素名称指代所选元素，不再输出元素 ID（issue #149）
+      responseMustContain: ['矩形「网关接入」', '矩形「权限校验」'],
       customAssert: ({ initialDocument, finalDocument }) =>
         JSON.stringify(initialDocument.elements) === JSON.stringify(finalDocument.elements)
           ? []
@@ -289,7 +290,8 @@ export const W2_TARGETED_EDIT_CASES: readonly EvalCaseSpec[] = [
       ],
       enforceZeroCollateralOutsideSelection: true,
       allowedMutatedIds: [],
-      responseMustContain: ['sel-1', 'sel-3'],
+      // 回复用元素名称指代被提及的元素，不再输出元素 ID（issue #149）
+      responseMustContain: ['矩形「网关接入」', '矩形「核心调度」'],
       customAssert: ({ initialDocument, finalDocument }) =>
         JSON.stringify(initialDocument.elements) === JSON.stringify(finalDocument.elements)
           ? []

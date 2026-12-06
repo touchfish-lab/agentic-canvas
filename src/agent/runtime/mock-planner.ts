@@ -3,13 +3,19 @@
  *
  * 所有回复均通过真实 ToolCall → ToolRegistry → CanvasStore 链路读写状态，
  * 根据真实返回结果动态决定后续修复或文字说明，不修改任何共享接口协议。
+ *
+ * 默认模式下的首次体验必须诚实（issue #149）：离线演示能做什么就说什么，做不到就告诉用户
+ * 怎么切换到真实模型；回复一律用元素名称指代元素，不输出元素 ID 与内部术语。
  */
 
-import type { CanvasElement, ShapeElement } from '../../shared/element'
+import { describeElements, formatElementNameList } from '../../canvas/elementDisplayName'
+import { CANVAS_COLOR_PRESETS } from '../../canvas/renderer/theme'
+import type { CanvasDocument, CanvasElement, ShapeElement } from '../../shared/element'
 import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasStoreSnapshot } from '../../shared/store'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { CanvasInspectionReport } from '../../tools/insights/rule-engine'
+import { matchInlineQuickAction } from '../skills/inlineQuickActions'
 import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mock'
 
 export interface SmartMockPlannerDeps {
@@ -22,24 +28,32 @@ type SceneTemplateChoice = 'product-mindmap' | 'editorial-poster' | 'comparison-
 
 const MAX_SAFE_ROW_WIDTH = 960
 
+/** 离线演示支持的指令范围：未命中规则的回复与起始页说明共用这一份措辞 */
+export const MOCK_DEMO_SCOPE =
+  '示例流程、时间线、对比表、思维导图、海报，以及整理 / 体检 / 解释类指令'
+
+/** 切换到真实模型的入口：画布顶部的模式徽标，尚未配置模型时点它进入模型设置 */
+export const MOCK_SWITCH_HINT =
+  '点击画布顶部的「Mock」模式徽标即可切换到真实模型（还没有配置模型时，点它进入模型设置）'
+
+/** 「精简文案」在离线演示下的截短上限（字数）：只保留第一句，超过这个长度再加省略号 */
+const CONDENSE_MAX_LENGTH = 16
+
+/** 「统一排版风格」在离线演示下套用的配色：与选中工具条快速换色的第一个预设一致 */
+const UNIFY_COLOR_PRESET = CANVAS_COLOR_PRESETS[0]!
+
 const RULE_ENGINE_SUGGESTION_RE =
   /(?:建议调用|请调用|请结合业务前后关系调用)\s*(?:arrange_elements|connect_elements|update_elements)/
 
-function formatElementRef(element: CanvasElement): string {
-  const rawLabel =
-    'text' in element && typeof element.text === 'string' && element.text.trim() !== ''
-      ? element.text.trim().slice(0, 20)
-      : 'title' in element && typeof element.title === 'string' && element.title.trim() !== ''
-        ? element.title.trim().slice(0, 20)
-        : element.type
-  return `\`${element.id}\`（${rawLabel}）`
+/** 把一批元素 ID 换成用户可读名称并拼成一句话；超过 limit 个时折叠为「等 N 个元素」 */
+function elementNames(document: CanvasDocument, ids: readonly string[], limit = 6): string {
+  return formatElementNameList(describeElements(document, ids), limit)
 }
 
-function listElementCodeRefs(ids: readonly string[], limit = 6): string {
-  if (ids.length === 0) return ''
-  const shown = ids.slice(0, limit).map((id) => `\`${id}\``)
-  const suffix = ids.length > limit ? ` 等 ${ids.length} 个元素` : ''
-  return `${shown.join('、')}${suffix}`
+/** 元素 ID → 用户可读名称；整批一起命名，同名元素追加的方位与序号在整批内保持一致 */
+function nameMapOf(document: CanvasDocument, ids: readonly string[]): ReadonlyMap<string, string> {
+  const names = describeElements(document, ids)
+  return new Map(ids.map((id, index) => [id, names[index]!] as const))
 }
 
 function visibleFreeNodes(snapshot: CanvasStoreSnapshot): CanvasElement[] {
@@ -56,6 +70,151 @@ function extractTopicLabel(rawMessage: string, fallback: string): string {
     .trim()
   if (cleaned === '') return fallback
   return cleaned.slice(0, 18)
+}
+
+/** 离线演示自带的示例流程：标题与三个步骤都是固定的，用来演示「指令 → 推理 → 画布更新」 */
+const DEMO_FLOW_TITLE = 'Mock 示例流程'
+const DEMO_FLOW_STEPS: readonly [string, string, string] = ['用户指令', 'Agent 推理', '画布更新']
+
+/** 按主题生成的示例流程：步骤只是占位，标题取自输入主题 */
+const PLACEHOLDER_FLOW_STEPS: readonly [string, string, string] = [
+  '需求输入',
+  '处理执行',
+  '结果输出',
+]
+
+/** 「流程」类措辞：离线演示会用一条三步示例流程演示建图过程 */
+const FLOW_REQUEST_RE = /流程|流图|架构图|链路|拓扑图|拓扑|示意图|步骤图/
+
+/** 只要离线演示自带示例的请求，如「生成示例流程图」「生成示例」 */
+const BUILTIN_EXAMPLE_RE = /^(?:mock\s*)?示例(?:流程图?|图)?$/
+
+/** 分句符号：主题只取到第一个分句，后面的补充说明（如「包含支付和发货」）不进标题 */
+const CLAUSE_BREAK_RE = /[，,；;]/
+
+/** 指令开头的请求用语：请 / 帮我 / 继续（在下方）画（一个）… */
+const REQUEST_LEAD_RE =
+  /^(?:请|麻烦|帮我|能否|能不能|可以|试着|继续|接着|再|现在|然后|马上|立即)*\s*(?:在[^，,；;。]{0,8}?)?(?:帮我|给我|替我)?(?:画|绘制|生成|创建|制作|新建|做|设计|搭建|搭|来)(?:一个|一张|一条|一份|个|张|条|份|出)?/
+
+/**
+ * 从「画一个电商下单流程，包含支付和发货」这类指令里取出流程标题（「电商下单流程」）。
+ * 取不出有意义的主题（如只有「画个流程图」）时返回空串，由调用方回落到默认标题。
+ */
+function extractFlowTopic(message: string): string {
+  let focus = message.trim()
+  // 技能前缀（如「请绘制结构清晰的流程图：」）与 @ 提及前缀后面才是用户自己的话：
+  // 冒号后的部分仍在说流程时，以它为准
+  for (let guard = 0; guard < 4; guard += 1) {
+    const separator = /[：:]/.exec(focus)
+    if (separator === null) break
+    const tail = focus.slice(separator.index + separator[0].length).trim()
+    if (tail === '' || !FLOW_REQUEST_RE.test(tail)) break
+    focus = tail
+  }
+
+  // 只取到第一个带「流程」类措辞的分句为止，后面的补充说明不进标题
+  const clauses = focus.split(CLAUSE_BREAK_RE)
+  let topic = focus
+  for (let index = 0; index < clauses.length; index += 1) {
+    const prefix = clauses.slice(0, index + 1).join('，')
+    if (FLOW_REQUEST_RE.test(prefix)) {
+      topic = prefix
+      break
+    }
+  }
+
+  return cleanFlowTopic(topic)
+}
+
+/** 去掉请求用语、句末语气词与冒号后的内容；只剩「流程图」这类空泛措辞时视为没有主题 */
+function cleanFlowTopic(raw: string): string {
+  const topic = raw
+    .replace(REQUEST_LEAD_RE, '')
+    .split(/[：:]/)[0]!
+    .replace(/[？?！!。.\s]+$/, '')
+    .replace(/(吗|呢|吧|一下)+$/, '')
+    .trim()
+  if (
+    topic.replace(FLOW_REQUEST_RE, '').replace(/^(?:一个|一张|一条|一份|个|张|条|份)$/, '') === ''
+  ) {
+    return ''
+  }
+  return Array.from(topic).slice(0, 18).join('')
+}
+
+/** 「精简文案」在离线演示下的处理：只保留第一句，超过上限再加省略号；没有文字时返回空串 */
+function condenseText(text: string): string {
+  const trimmed = text.trim()
+  if (trimmed === '') return ''
+  const firstClause = trimmed.split(/[，,。；;！!？?\n]/)[0]!.trim()
+  const chars = Array.from(firstClause)
+  return chars.length > CONDENSE_MAX_LENGTH
+    ? `${chars.slice(0, CONDENSE_MAX_LENGTH).join('')}…`
+    : firstClause
+}
+
+/** 「统一排版风格」在离线演示下套用的统一字号 */
+const UNIFY_FONT_SIZE = 16
+
+/** 文本元素当前生效的字号：未指定时与渲染层一致按 14 计 */
+function effectiveFontSize(element: CanvasElement): number {
+  const fontSize = element.style.fontSize
+  return typeof fontSize === 'number' ? fontSize : 14
+}
+
+/** 就地微调快捷项生成的一条修改（update_elements 的入参） */
+interface QuickActionUpdate {
+  readonly elementId: string
+  readonly text?: string
+  readonly size?: { readonly width: number; readonly height: number }
+  readonly style?: Readonly<Record<string, unknown>>
+}
+
+/** 「精简文案」的可执行修改：只收录截短后确实变短的元素 */
+function condenseUpdates(targets: readonly CanvasElement[]): QuickActionUpdate[] {
+  const updates: QuickActionUpdate[] = []
+  for (const element of targets) {
+    if (element.type !== 'text' && element.type !== 'shape') continue
+    const condensed = condenseText(element.text)
+    if (condensed !== '' && condensed !== element.text) {
+      updates.push({ elementId: element.id, text: condensed })
+    }
+  }
+  return updates
+}
+
+/**
+ * 「统一排版风格」的可执行修改：图形统一为第一个所选图形的尺寸与同一套配色，文本统一字号。
+ * 已经符合规则的元素不收录，避免生成没有任何变化的修改。
+ */
+function unifyUpdates(targets: readonly CanvasElement[]): QuickActionUpdate[] {
+  const updates: QuickActionUpdate[] = []
+  const shapes = targets.filter((item): item is ShapeElement => item.type === 'shape')
+  const size = shapes[0]?.size
+  const palette = {
+    fill: UNIFY_COLOR_PRESET.fill,
+    stroke: UNIFY_COLOR_PRESET.stroke,
+    color: UNIFY_COLOR_PRESET.color,
+  }
+  for (const shape of shapes) {
+    const sameSize =
+      size !== undefined && shape.size.width === size.width && shape.size.height === size.height
+    const samePalette =
+      shape.style.fill === palette.fill &&
+      shape.style.stroke === palette.stroke &&
+      shape.style.color === palette.color
+    if (sameSize && samePalette) continue
+    updates.push({
+      elementId: shape.id,
+      ...(sameSize || size === undefined ? {} : { size }),
+      ...(samePalette ? {} : { style: palette }),
+    })
+  }
+  for (const element of targets) {
+    if (element.type !== 'text' || effectiveFontSize(element) === UNIFY_FONT_SIZE) continue
+    updates.push({ elementId: element.id, style: { fontSize: UNIFY_FONT_SIZE } })
+  }
+  return updates
 }
 
 /** 空白画布上第一组内容的起始 y */
@@ -321,9 +480,65 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
 
     const sceneTemplate = detectSceneTemplate(message)
 
+    /** 一批元素的用户可读名称，拼成一句话；回复里一律用它指代元素，不输出元素 ID */
+    const namesOf = (ids: readonly string[], limit = 6): string =>
+      elementNames(deps.getSnapshot().document, ids, limit)
+
+    // 0. 就地微调快捷项（选中工具条的三个快捷项）：离线演示下各有确定的效果，或如实说明做不到
+    const quickAction = matchInlineQuickAction(message)
+    if (quickAction !== undefined) {
+      const { document, selectedIds } = deps.getSnapshot()
+      const targets = selectedIds
+        .map((id) => document.elements[id])
+        .filter(
+          (item): item is CanvasElement =>
+            item !== undefined &&
+            item.type !== 'connector' &&
+            item.type !== 'scene' &&
+            item.sceneId === undefined,
+        )
+      if (targets.length === 0) {
+        yield { kind: 'say', text: '请先选中要微调的元素。' }
+        return
+      }
+      const targetIds = targets.map((item) => item.id)
+
+      if (quickAction.id === 'extend-related') {
+        yield {
+          kind: 'say',
+          text: `「${quickAction.label}」要先理解所选元素的内容才能想出相关的节点，离线演示做不到，画布没有改动。${MOCK_SWITCH_HINT}。`,
+        }
+        return
+      }
+
+      const updates =
+        quickAction.id === 'condense-text' ? condenseUpdates(targets) : unifyUpdates(targets)
+      if (updates.length === 0) {
+        yield {
+          kind: 'say',
+          text:
+            quickAction.id === 'condense-text'
+              ? `离线演示的「精简文案」只会截短文字（保留第一句、不超过 ${CONDENSE_MAX_LENGTH} 字）；${namesOf(targetIds)} 没有可以再删减的文字，画布没有改动。要改写措辞或进一步压缩表达，${MOCK_SWITCH_HINT}。`
+              : `离线演示的「统一排版风格」只会套用固定规则：图形统一为第一个所选图形的尺寸与「${UNIFY_COLOR_PRESET.label}」配色，文本统一为 ${UNIFY_FONT_SIZE} 号字；${namesOf(targetIds)} 已经符合这套规则，画布没有改动。要调整间距与配色层次，${MOCK_SWITCH_HINT}。`,
+        }
+        return
+      }
+
+      const result = await ctx.callTool(nextCall('update_elements', { updates }))
+      yield {
+        kind: 'say',
+        text: !result.ok
+          ? `修改未成功：${result.message}`
+          : quickAction.id === 'condense-text'
+            ? `已精简 ${updates.length} 个元素的文字：${namesOf(updates.map((item) => item.elementId))}。离线演示只做了截短（保留第一句、不超过 ${CONDENSE_MAX_LENGTH} 字），没有改写措辞；需要真正的文案润色，${MOCK_SWITCH_HINT}。`
+            : `已统一 ${updates.length} 个元素的排版风格：${namesOf(updates.map((item) => item.elementId))}。离线演示只套用了固定规则（图形统一为第一个所选图形的尺寸与「${UNIFY_COLOR_PRESET.label}」配色，文本统一为 ${UNIFY_FONT_SIZE} 号字），没有调整间距与层次；需要更细的排版设计，${MOCK_SWITCH_HINT}。`,
+      }
+      return
+    }
+
     // 1. 版本总结、多人归因与汇报文案（避免拦截「历史时间线」创作请求）
     const asksHistorySummary =
-      /总结|汇报|谁改|变更|归因|改动|进版|(?:版本|修改|编辑)历史/.test(message) &&
+      /总结|汇报|谁改|归因|变更|改动|进版|(?:版本|修改|编辑)历史/.test(message) &&
       sceneTemplate === undefined
     if (asksHistorySummary) {
       const result = await ctx.callTool(
@@ -333,7 +548,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         yield { kind: 'say', text: `历史总结调用未成功：${result.message}` }
         return
       }
-      const refText = listElementCodeRefs(result.affectedIds)
+      const refText = namesOf(result.affectedIds)
       yield {
         kind: 'say',
         text:
@@ -364,13 +579,13 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
           message,
         )
       if (!wantsAutoFix) {
-        const refText = listElementCodeRefs(inspectResult.affectedIds)
+        const refText = namesOf(inspectResult.affectedIds)
         yield {
           kind: 'say',
           text:
             refText === ''
               ? (inspectResult.summary ?? '画布结构状态良好。')
-              : `${inspectResult.summary ?? ''}\n\n可点击定位问题元素：${refText}`,
+              : `${inspectResult.summary ?? ''}\n\n可在执行记录中点击定位问题元素：${refText}`,
         }
         return
       }
@@ -511,7 +726,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         kind: 'say',
         text: `已完成体检并执行自动修复（${fixNotes.join('；')}）。${
           afterScore === undefined ? '' : `复检健康评分：${afterScore} 分。`
-        }\n\n受影响元素：${listElementCodeRefs(uniqueIds)}`,
+        }\n\n受影响元素：${namesOf(uniqueIds)}`,
       }
       return
     }
@@ -553,14 +768,21 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     ) {
       const snapshot = deps.getSnapshot()
       const elements = snapshot.document.elements
+      // 离线演示只能列出元素名称：用户要的是「解释」时如实说明做不到
+      const explanationNote = /解释|介绍|说明一下|讲一下|为什么|为何/.test(message)
+        ? `\n\n离线演示只能列出元素名称，无法解释或改写内容；${MOCK_SWITCH_HINT}。`
+        : ''
       const mentioned = mentionedIds
         .map((id) => elements[id])
         .filter((item): item is CanvasElement => item !== undefined)
       if (mentioned.length > 0) {
-        const lines = mentioned.map((item) => `- ${formatElementRef(item)}（类型：${item.type}）`)
+        const lines = describeElements(
+          snapshot.document,
+          mentioned.map((item) => item.id),
+        )
         yield {
           kind: 'say',
-          text: `针对提及的 ${mentioned.length} 个画布元素：\n${lines.join('\n')}`,
+          text: `针对提及的 ${mentioned.length} 个画布元素：\n${lines.map((line) => `- ${line}`).join('\n')}${explanationNote}`,
         }
         return
       }
@@ -568,10 +790,13 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         .map((id) => elements[id])
         .filter((item): item is CanvasElement => item !== undefined)
       if (selected.length > 0) {
-        const lines = selected.map((item) => `- ${formatElementRef(item)}（类型：${item.type}）`)
+        const lines = describeElements(
+          snapshot.document,
+          selected.map((item) => item.id),
+        )
         yield {
           kind: 'say',
-          text: `当前选中了 ${selected.length} 个画布元素：\n${lines.join('\n')}`,
+          text: `当前选中了 ${selected.length} 个画布元素：\n${lines.map((line) => `- ${line}`).join('\n')}${explanationNote}`,
         }
         return
       }
@@ -585,10 +810,13 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
       const visible = all.filter((item) => item.type !== 'connector' && item.type !== 'scene')
       const connectors = all.filter((item) => item.type === 'connector')
-      const preview = visible.slice(0, 6).map((item) => formatElementRef(item))
+      const preview = elementNames(
+        snapshot.document,
+        visible.slice(0, 6).map((item) => item.id),
+      )
       yield {
         kind: 'say',
-        text: `当前画布共有 ${visible.length} 个可见元素与 ${connectors.length} 条连线，包含：${preview.join('、')}。`,
+        text: `当前画布共有 ${visible.length} 个可见元素与 ${connectors.length} 条连线，包含：${preview}。`,
       }
       return
     }
@@ -618,11 +846,13 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         }
         return
       }
+      // 元素删除后无法再取名称：先记下，回复里用名称指代
+      const removedNames = elementNames(snapshot.document, deleteIds)
       const result = await ctx.callTool(nextCall('delete_elements', { elementIds: deleteIds }))
       yield {
         kind: 'say',
         text: result.ok
-          ? `${result.summary ?? `已删除 ${deleteIds.length} 个元素`}。移除元素：${listElementCodeRefs(result.affectedIds)}`
+          ? `${result.summary ?? `已删除 ${deleteIds.length} 个元素`}。移除元素：${removedNames}`
           : `删除未执行：${result.message}`,
       }
       return
@@ -639,10 +869,24 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         return
       }
       const result = await ctx.callTool(nextCall('connect_elements', { connections: pairs }))
+      // 连线没有自己的名称：用「起点 → 终点」说明，两端取元素名称
+      const document = deps.getSnapshot().document
+      const endpointNames = nameMapOf(
+        document,
+        pairs.flatMap((pair) => [pair.fromId, pair.toId]),
+      )
+      const endpointOf = (id: string): string => endpointNames.get(id) ?? '已删除的元素'
+      const connectionNames = pairs
+        .slice(0, 6)
+        .map((pair) => `${endpointOf(pair.fromId)} → ${endpointOf(pair.toId)}`)
+      const connectionText =
+        pairs.length > 6
+          ? `${connectionNames.join('、')} 等 ${pairs.length} 条连线`
+          : connectionNames.join('、')
       yield {
         kind: 'say',
         text: result.ok
-          ? `${result.summary ?? `已创建 ${pairs.length} 条连线`}。新增连线：${listElementCodeRefs(result.affectedIds)}`
+          ? `${result.summary ?? `已创建 ${pairs.length} 条连线`}。新增连线：${connectionText}`
           : `连线未创建成功：${result.message}`,
       }
       return
@@ -680,7 +924,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       yield {
         kind: 'say',
         text: result.ok
-          ? `${result.summary ?? '已完成元素整理'}。调整元素：${listElementCodeRefs(result.affectedIds)}`
+          ? `${result.summary ?? '已完成元素整理'}。调整元素：${namesOf(result.affectedIds)}`
           : `版面整理未成功：${result.message}`,
       }
       return
@@ -694,13 +938,14 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         yield { kind: 'say', text: `检索未完成：${result.message}` }
         return
       }
-      const refs = listElementCodeRefs(result.affectedIds)
+      // 检索结果原文按元素 ID 逐条列出，这里不照搬，改用元素名称
+      const refs = namesOf(result.affectedIds)
       yield {
         kind: 'say',
         text:
           refs === ''
-            ? (result.summary ?? '未检索到匹配元素。')
-            : `${result.summary}\n\n快速定位：${refs}`,
+            ? `没有找到与「${query}」匹配的元素。`
+            : `找到 ${result.affectedIds.length} 个匹配「${query}」的元素：${refs}。可在执行记录中点击名称定位到画布。`,
       }
       return
     }
@@ -713,7 +958,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       if (sceneResult.ok) {
         yield {
           kind: 'say',
-          text: `${sceneResult.summary ?? '已创建结构化场景'}。包含元素：${listElementCodeRefs(sceneResult.affectedIds)}`,
+          text: `${sceneResult.summary ?? '已创建结构化场景'}。包含元素：${namesOf(sceneResult.affectedIds)}`,
         }
         return
       }
@@ -735,53 +980,57 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       yield {
         kind: 'say',
         text: fallbackResult.ok
-          ? `检测到当前画布区域已被占用（${sceneResult.message}），已在下方安全区域 y=${baseY} 补充模块节点：${listElementCodeRefs(fallbackResult.affectedIds)}`
+          ? `画布中央区域已被既有元素占用，放不下完整场景；已在下方（y=${baseY}）补充一个三步模块：${namesOf(fallbackResult.affectedIds)}`
           : `场景创建未成功：${fallbackResult.message}`,
       }
       return
     }
 
-    // 8. 流程图 / 架构图 / 默认创建意图（保持空白画布首轮 6 元素行为并支持非空画布防重叠追加）
+    // 8. 流程类请求：离线演示的示例能力，标题取自输入主题；空白画布首轮仍是 6 元素流程，
+    //    非空画布按既有内容下方追加（追加落点见 computeNextVerticalBaseY）
+    const asksFlow = FLOW_REQUEST_RE.test(message) || /示例/.test(message)
     const snapshot = deps.getSnapshot()
-    const isBlank = Object.keys(snapshot.document.elements).length === 0
-    if (isBlank) {
+    if (!asksFlow) {
+      // 未命中任何规则：不再写入与输入无关的固定流程，如实说明离线演示的范围与切换入口
       yield {
         kind: 'say',
-        text: '你好,我是 Mock Agent。这次会通过真实工具链路创建一条三步流程,请看画布与「工具执行」记录。',
-      }
-      const result = await ctx.callTool(
-        nextCall(
-          'create_elements',
-          buildFlowElementsPayload(
-            'Mock 示例流程',
-            ['用户指令', 'Agent 推理', '画布更新'],
-            70,
-            true,
-          ),
-        ),
-      )
-      yield {
-        kind: 'say',
-        text: result.ok
-          ? '已通过 C 的 registry 创建 6 个元素;执行记录里的元素 chip 可点击定位到画布。'
-          : `创建未成功：${result.message}`,
+        text: `离线演示不支持这条指令，画布没有改动。当前是 Mock 模式，不连接大模型，只支持${MOCK_DEMO_SCOPE}；想按自己的描述生成或修改内容，${MOCK_SWITCH_HINT}。`,
       }
       return
     }
 
+    const topic = extractFlowTopic(message)
+    const wantsBuiltinExample = BUILTIN_EXAMPLE_RE.test(topic)
+    const isBlank = Object.keys(snapshot.document.elements).length === 0
     const baseY = computeNextVerticalBaseY(snapshot)
-    const topic = extractTopicLabel(message, '扩展流程')
-    const appendResult = await ctx.callTool(
-      nextCall(
-        'create_elements',
-        buildFlowElementsPayload(topic, ['需求输入', '处理执行', '结果输出'], baseY, false),
-      ),
+    const title = wantsBuiltinExample
+      ? isBlank
+        ? DEMO_FLOW_TITLE
+        : '示例流程'
+      : topic || '示例流程'
+    const steps = wantsBuiltinExample && isBlank ? DEMO_FLOW_STEPS : PLACEHOLDER_FLOW_STEPS
+    const result = await ctx.callTool(
+      nextCall('create_elements', buildFlowElementsPayload(title, steps, baseY, isBlank)),
     )
-    yield {
-      kind: 'say',
-      text: appendResult.ok
-        ? `已在现有元素下方安全区域（y=${baseY}）追加创建 ${appendResult.affectedIds.length} 个元素：${listElementCodeRefs(appendResult.affectedIds)}`
-        : `追加创建未成功：${appendResult.message}`,
+    if (!result.ok) {
+      yield { kind: 'say', text: `创建未成功：${result.message}` }
+      return
     }
+
+    const stepNames = describeElements(snapshot.document, result.affectedIds)
+      .filter((name) => name.startsWith('矩形'))
+      .join(' → ')
+    const placeholderNote = `离线演示不会理解指令里的具体内容，这三个步骤只是占位；需要真正的流程拆解，${MOCK_SWITCH_HINT}。`
+    let text: string
+    if (isBlank && wantsBuiltinExample) {
+      text = `已创建离线示例流程「${DEMO_FLOW_TITLE}」：${stepNames}。\n\n当前是离线演示，只支持${MOCK_DEMO_SCOPE}；想按自己的描述生成内容，${MOCK_SWITCH_HINT}。`
+    } else if (isBlank) {
+      text =
+        (topic === '' ? '已生成一条三步示例流程' : `已按主题「${topic}」生成一条三步示例流程`) +
+        `（${PLACEHOLDER_FLOW_STEPS.join(' → ')}）。${placeholderNote}`
+    } else {
+      text = `已在现有内容下方（y=${baseY}）追加示例流程「${title}」。${placeholderNote}`
+    }
+    yield { kind: 'say', text }
   }
 }

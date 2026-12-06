@@ -93,7 +93,9 @@ export function filterCanvasSkills(query: string): readonly CanvasSkill[] {
 
 /**
  * 将自然语言、已挂载的画布技能与 @ 提及元素组合为清晰的用户指令文本。
- * 同时保证提及元素 ID 也会由 ContextBuilder 通过 mentionedIds 结构化注入 <canvas_context>。
+ * 同时保证提及元素 ID 也会由 ContextBuilder 通过 mentionedIds 结构化注入 <canvas_context>，
+ * 所以这里只写元素的可读名称、不回显 ID：这段文本会作为用户消息显示在对话里。
+ * 名称直接使用调用方传入的 label（界面里已是「矩形「用户指令」」这样的形式），不再加引号，避免嵌套。
  */
 export function composePromptWithContext(input: {
   readonly text: string
@@ -101,11 +103,10 @@ export function composePromptWithContext(input: {
   readonly mentionedElements?: readonly MentionedElementRef[]
 }): string {
   const trimmed = input.text.trim()
-  const mentions = input.mentionedElements ?? []
-  const mentionHeader =
-    mentions.length > 0
-      ? `针对元素 ${mentions.map((item) => `「${item.label}」(${item.id})`).join('、')}：`
-      : ''
+  const mentionLabels = (input.mentionedElements ?? [])
+    .map((item) => item.label.trim())
+    .filter((label) => label !== '')
+  const mentionHeader = mentionLabels.length > 0 ? `针对元素 ${mentionLabels.join('、')}：` : ''
 
   if (input.skill) {
     if (trimmed === '') {
