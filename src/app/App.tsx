@@ -1264,6 +1264,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     activeIdRef.current = session.id
     setSessionState((prev) => ({ sessions: [...prev.sessions, session], activeId: session.id }))
     store.reset(session.document)
+    // 协同模式下先切到演示画布自己的房间再写入:事务是即时广播的,等渲染后再切房间就晚了,
+    // 模板会被发到原画布所在的房间。地址指定了共享房间时房间不随画布变化,这里等于不变。
+    collabClientRef.current?.setRoom(sharedRoomParam ?? session.id)
     store.applyTransaction(templateTransaction)
     setConversationKey((key) => key + 1)
     closeShowcase()

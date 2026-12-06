@@ -4,7 +4,8 @@
  * - 原画布留在左侧「最近画布」里且元素数不变,并出现一次轻提示说明已新建演示画布;
  * - 加载后视图按内容适配;
  * - 离开展示页的任一路径都去掉地址栏里的 `view=showcase`,其余参数与历史记录保持不变;
- * - 「继续编辑当前画布」与点击主题按钮不改变画布内容。
+ * - 「继续编辑当前画布」与点击主题按钮不改变画布内容;
+ * - 协同模式下模板只发往演示画布自己的房间,不会发到原画布所在的房间。
  *
  * 真机回归见 e2e/specs/f9-ux-audit/issue-151-showcase-demo-canvas.spec.ts。
  *
@@ -18,6 +19,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App } from '../App'
+import { saveCollabModePreference } from '../../canvas/collab/client'
 import {
   CANVAS_SESSIONS_STORAGE_KEY,
   type CanvasSession,
@@ -25,6 +27,7 @@ import {
 } from '../canvasSessions'
 import { createTemplateElements, type TemplateId } from '../templates'
 import type { CanvasVisualTheme } from '../../canvas/renderer/theme'
+import type { AttributedTransaction } from '../../shared/transaction'
 import { collectContentBox, fitViewportToContent, type StageLayout } from '../viewportFit'
 
 /** 模板向右平移的距离:平移后内容整体落在画板(宽 1200)之外 */
@@ -61,6 +64,42 @@ const LAYOUT: StageLayout = {
 }
 
 const ARTBOARD_SCALE = 764 / 1200
+
+/** 协同连接上客户端发出的消息帧(只取断言用得到的字段) */
+interface SentFrame {
+  readonly type: string
+  readonly roomId?: string
+  readonly transaction?: AttributedTransaction
+}
+
+/** 协同连接上客户端发出的全部消息帧,按发出顺序 */
+let sentFrames: SentFrame[] = []
+
+/** 假的协同连接:建连后立刻打开,并把客户端发出的每一帧记下来 */
+class FakeWebSocket {
+  static readonly OPEN = 1
+  readyState = 0
+  onopen: (() => void) | null = null
+  onmessage: ((event: { data: string }) => void) | null = null
+  onclose: (() => void) | null = null
+  onerror: (() => void) | null = null
+
+  constructor() {
+    // 客户端在构造之后才挂上 onopen,所以放到微任务里再「建连成功」
+    queueMicrotask(() => {
+      this.readyState = FakeWebSocket.OPEN
+      this.onopen?.()
+    })
+  }
+
+  send(data: string) {
+    sentFrames.push(JSON.parse(data) as SentFrame)
+  }
+
+  close() {
+    this.readyState = 3
+  }
+}
 
 /** 演示画布的名称:左侧「最近画布」与轻提示里用的都是它 */
 const DEMO_TITLE = '系统架构图演示'
@@ -210,6 +249,7 @@ describe('展示页「加载系统架构图演示」(issue #151)', () => {
     window.localStorage.clear()
     window.sessionStorage.clear()
     window.history.replaceState({}, '', '/')
+    sentFrames = []
     vi.stubEnv('VITE_AGENT_PROVIDER', 'mock')
     vi.stubEnv('VITE_AGENT_MODEL', '')
   })
@@ -351,5 +391,41 @@ describe('展示页「加载系统架构图演示」(issue #151)', () => {
     await nextFrames(3)
     expect(readView()).toEqual({ x: expected.pan.x, y: expected.pan.y, scale: expected.scale })
     expect(screen.getByTestId('zoom-fit-btn').className).toContain('active')
+  })
+
+  it('协同模式下加载演示:模板只发往演示画布自己的房间,不会发到原画布所在的房间', async () => {
+    saveCollabModePreference('collab')
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    await enterWorkspaceWithElements(2)
+    // 协同连接已建立,并已加入原画布的房间
+    await waitFor(() => expect(sentFrames.filter((frame) => frame.type === 'join')).toHaveLength(1))
+    const originalId = readSessions().activeId
+
+    await openShowcaseFromMenu()
+    fireEvent.click(screen.getByTestId('showcase-demo-arch'))
+    await screen.findByTestId('right-workbench')
+    const demoId = readSessions().activeId
+    expect(demoId).not.toBe(originalId)
+
+    // 加入房间的顺序:原画布的房间 → 演示画布的房间
+    expect(
+      sentFrames.filter((frame) => frame.type === 'join').map((frame) => frame.roomId),
+    ).toEqual([originalId, demoId])
+
+    // 模板事务只发往演示画布的房间
+    const txFrames = sentFrames.filter((frame) => frame.type === 'tx')
+    const templateSize = createTemplateElements('architecture').length
+    const templateFrames = txFrames.filter(
+      (frame) => (frame.transaction?.operations.length ?? 0) === templateSize,
+    )
+    expect(templateFrames).toHaveLength(1)
+    expect(templateFrames[0]?.roomId).toBe(demoId)
+
+    // 原画布所在的房间只收到过原画布上的两次改动(各 1 个操作)
+    expect(
+      txFrames
+        .filter((frame) => frame.roomId === originalId)
+        .map((frame) => frame.transaction?.operations.length),
+    ).toEqual([1, 1])
   })
 })
