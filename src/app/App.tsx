@@ -144,6 +144,14 @@ import {
   type StageLayout,
   type PanLimits,
 } from './viewportFit'
+import {
+  READABLE_SCALE_FLOOR,
+  READABLE_SCALE_PERCENT,
+  isBelowReadableScale,
+  resolveRightPanelCollapsed,
+  type RightPanelChoice,
+} from './viewportLayout'
+import { useNarrowViewport } from './useNarrowViewport'
 import type { MentionedElementRef } from '../agent/skills/catalog'
 import { Sidebar } from './ui/Sidebar'
 import { AI_COLLAB_LABEL, type NavSurface, type RightTab } from './ui/navSemantics'
@@ -488,7 +496,8 @@ function useCanvasScale(
     const update = () => {
       const rect = element.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
-      setScale(fitArtboardScale(rect, { width, height }))
+      // 自动适配有可读下限(issue #153): 舞台放不下完整画板时停在 50%, 余下部分靠平移查看, 不再继续缩小
+      setScale(fitArtboardScale(rect, { width, height }, READABLE_SCALE_FLOOR))
     }
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
@@ -1021,7 +1030,15 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   // 首页「最近画布」列表里待删除的画布(issue #154):非 null 时显示删除确认弹窗
   const [deleteCanvasId, setDeleteCanvasId] = useState<string | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [rightCollapsed, setRightCollapsed] = useState(false)
+  // 右侧面板是否收起(issue #153): 用户的选择优先; 尚未选择时由窗口宽度决定默认态(窄窗口默认收起, 给画布留出可读视野)。
+  // 记的是「选择」而不是当前折叠态, 所以调整窗口大小只影响默认态, 不会改写用户已经展开 / 收起的结果
+  const narrowViewport = useNarrowViewport()
+  const [rightPanelChoice, setRightPanelChoice] = useState<RightPanelChoice>(null)
+  const rightCollapsed = resolveRightPanelCollapsed(rightPanelChoice, narrowViewport)
+  /** 用户点面板开关 / 面板内收起, 或某个入口为了给用户看内容而展开面板, 都算用户对右侧面板做出的选择 */
+  const setRightCollapsed = useCallback((collapsed: boolean) => {
+    setRightPanelChoice(collapsed)
+  }, [])
   // 右侧面板当前标签与「最近操作面」归属 App(issue #155):首页主导航也要能把用户直接送到执行历史
   // (右侧「操作日志」标签),且二者与视图、折叠态共同决定左侧主导航高亮
   const [rightTab, setRightTab] = useState<RightTab>('agent')
@@ -1046,6 +1063,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   // 归因着色与图例筛选状态 (A3 / P1)
   const [attributionEnabled, setAttributionEnabled] = useState(loadAttributionEnabled)
 
+  // 专注模式临时把两侧面板都收起, 退出时把进入专注前的折叠态原样写回: 写回的是「用户选择」,
+  // 所以即使专注期间改了窗口宽度, 退出后也回到进入前的样子(issue #153 之后折叠态默认值会随窗口宽度变化)
   const handleToggleZenMode = useCallback(
     (force?: boolean) => {
       const next = force ?? !zenMode
@@ -1065,7 +1084,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         setZenMode(false)
       }
     },
-    [rightCollapsed, sidebarCollapsed, zenMode],
+    [rightCollapsed, setRightCollapsed, sidebarCollapsed, zenMode],
   )
 
   useEffect(() => {
@@ -1646,6 +1665,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
             rightCollapsed={rightCollapsed}
             setRightCollapsed={setRightCollapsed}
+            narrowViewport={narrowViewport}
             rightTab={rightTab}
             openRightTab={openRightTab}
             navSurface={navSurface}
@@ -1811,7 +1831,10 @@ interface WorkspaceShellProps {
   readonly sidebarCollapsed: boolean
   readonly onToggleSidebarCollapse: () => void
   readonly rightCollapsed: boolean
-  readonly setRightCollapsed: React.Dispatch<React.SetStateAction<boolean>>
+  /** 记下用户对右侧面板的选择(展开 / 收起); 此后调整窗口大小不再改写它 */
+  readonly setRightCollapsed: (collapsed: boolean) => void
+  /** 当前是否为窄窗口(视口宽度小于 1280, issue #153): 顶栏带文字的动作收进「更多画布操作」 */
+  readonly narrowViewport: boolean
   /** 右侧面板当前标签与「切到标签」动作(切到的面板即当前操作面,主导航高亮同步) */
   readonly rightTab: RightTab
   readonly openRightTab: (tab: RightTab) => void
@@ -1886,6 +1909,7 @@ function WorkspaceShell({
   onToggleSidebarCollapse,
   rightCollapsed,
   setRightCollapsed,
+  narrowViewport,
   rightTab,
   openRightTab,
   navSurface,
@@ -2749,6 +2773,29 @@ function WorkspaceShell({
   }
 
   /**
+   * 一键恢复可读缩放(issue #153): 用户主动缩放或按「适应」把视图缩到可读下限以下后,
+   * 清掉手动缩放与平移、退出内容适配态, 回到不低于 50% 的自动适配缩放。
+   */
+  const handleRestoreReadableZoom = () => {
+    leaveContentFit()
+    setManualScale(null)
+    setPanOffset({ x: 0, y: 0 })
+  }
+
+  /**
+   * 从「更多画布操作」打开被收起的顶栏浮层(窄窗口, issue #153): 菜单收起、其余浮层关闭,
+   * 再打开目标浮层; 浮层挂在「更多」按钮下方。
+   */
+  const openDetachedPopover = (open: () => void) => {
+    setCanvasMoreOpen(false)
+    setHealthOpen(false)
+    setExportMenuOpen(false)
+    setCollabMenuOpen(false)
+    setThemePickerOpen(false)
+    open()
+  }
+
+  /**
    * 「适应」= 看到全部内容: 没有元素或元素都在画板内时与原先一致(按画板适配、平移归零, 不放大视图);
    * 有元素超出画板时按「画板 ∪ 内容」缩放并居中, 同时进入内容适配态, 舞台尺寸变化时重新适配。
    */
@@ -3282,6 +3329,29 @@ function WorkspaceShell({
           ? '正在连接协同中继服务…'
           : (collabStatus.lastError ?? '协同连接未就绪，已自动降级单机编辑')
 
+  // 「更多画布操作」里协同条目右侧的即时状态(issue #153): 与顶栏协同按钮同一套状态用语
+  const collabMenuHint =
+    collabStatus.mode === 'standalone'
+      ? '未开启'
+      : collabStatus.state === 'connected'
+        ? `已连接 · ${collabStatus.peers.length} 人`
+        : collabStatus.state === 'connecting'
+          ? '连接中'
+          : '单机兜底'
+
+  // 窄窗口下体检 / 导出 / 协同浮层挂在「更多」按钮下方(issue #153): 浮层打开期间「更多」按钮保持高亮
+  const detachedPopoverOpen = narrowViewport && (healthOpen || exportMenuOpen || collabMenuOpen)
+
+  /** 经命令面板打开协同浮层: 窄窗口下顶栏没有协同按钮, 这是它的一条固定入口 */
+  const openCollabMenu = () => {
+    if (zenMode) onToggleZenMode(false)
+    setHealthOpen(false)
+    setExportMenuOpen(false)
+    setThemePickerOpen(false)
+    setCanvasMoreOpen(false)
+    setCollabMenuOpen(true)
+  }
+
   const commandPaletteCommands = useMemo(
     () => [
       {
@@ -3332,6 +3402,13 @@ function WorkspaceShell({
           backToCanvas()
           setHealthOpen(true)
         },
+      },
+      {
+        id: 'cmd-collab',
+        label: '打开协同与房间分享',
+        hint: '房间分享',
+        // 窄窗口下顶栏没有协同按钮(issue #153), 命令面板是任何宽度都可达的入口
+        run: openCollabMenu,
       },
       {
         id: 'cmd-export-png',
@@ -3403,6 +3480,208 @@ function WorkspaceShell({
       onSelectPreset,
       openShortcutsHelp,
     ],
+  )
+
+  // 体检 / 导出 / 协同三个浮层(issue #153): 宽窗口下挂在各自按钮的包裹层里; 窄窗口下按钮收进「更多画布操作」,
+  // 同一份浮层改挂到「更多」按钮的包裹层里, 出现在「更多」按钮正下方、右缘对齐
+  const healthPopover = healthOpen && (
+    <div className="topbar-popover health-popover" data-testid="health-popover">
+      <div className="health-popover-head">
+        <strong>画布健康体检 · {healthReport.score} 分</strong>
+        <span>{healthReport.issues.length} 项建议</span>
+      </div>
+      {healthReport.issues.length === 0 ? (
+        <div className="health-empty">结构清晰，未发现孤立、重叠或空白问题节点。</div>
+      ) : (
+        <div className="health-issue-list">
+          {healthReport.issues.map((issue) => (
+            <div
+              key={issue.id}
+              className={`health-issue-item sev-${issue.severity}`}
+              data-issue-kind={issue.kind}
+            >
+              <strong>{issue.title}</strong>
+              <p>{issue.description}</p>
+              <div className="health-issue-actions">
+                <button
+                  type="button"
+                  className="health-locate-btn"
+                  data-testid="health-issue-locate-btn"
+                  title="在画布上选中并高亮涉及的元素"
+                  onClick={() => {
+                    backToCanvas()
+                    focusElements(issue.elementIds)
+                  }}
+                >
+                  定位高亮
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  data-testid="health-issue-fix-btn"
+                  onClick={() => {
+                    setHealthOpen(false)
+                    store.setSelection(issue.elementIds)
+                    handleSendInRightAgent(issue.suggestedPrompt)
+                  }}
+                >
+                  交由 AI 修复
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+
+  const exportPopover = exportMenuOpen && (
+    <div className="topbar-popover export-popover" data-testid="export-popover">
+      <button
+        type="button"
+        className="popover-action-item"
+        data-testid="export-svg-btn"
+        onClick={handleExportSvg}
+      >
+        <strong>导出 SVG 矢量图</strong>
+        <span>纯净画布矢量文件，支持浏览器与设计工具打开</span>
+      </button>
+      <button
+        type="button"
+        className="popover-action-item"
+        data-testid="export-png-btn"
+        onClick={handleExportPng}
+      >
+        <strong>导出高清 PNG 位图 (2x)</strong>
+        <span>高分辨率位图截图，适合文档插入与汇报演示</span>
+      </button>
+      <button
+        type="button"
+        className="popover-action-item"
+        data-testid="export-json-btn"
+        onClick={handleExportJson}
+      >
+        <strong>导出 JSON 数据</strong>
+        <span>保存画布全部内容，可用于备份或再次导入</span>
+      </button>
+      {/* 「包含归因角标」开关：导出内容默认不带角标；位于常规导出项之后、「开发者」分组之前，
+                    不使用 popover-action-item，因此不计入常规导出项 */}
+      <div className="export-option-block" data-testid="export-attribution-option">
+        <label className="export-option">
+          <span className="export-option-text">
+            <strong>包含归因角标</strong>
+            <span>导出 SVG 与 PNG 时保留元素上的「我 / AI」标记</span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="settings-switch"
+            data-testid="export-attribution-switch"
+            checked={exportIncludeBadge}
+            aria-checked={exportIncludeBadge}
+            onChange={(event) => {
+              const next = event.target.checked
+              setExportIncludeBadge(next)
+              saveExportIncludeBadge(next)
+            }}
+          />
+        </label>
+        {/* 角标只在画布显示归因时才渲染：画布未显示时开关打开也带不出角标，如实提示 */}
+        {exportIncludeBadge && !attributionEnabled && (
+          <p className="export-option-hint" data-testid="export-attribution-hint">
+            画布当前未显示归因角标，导出结果也不会包含；可在缩放条点「归因」打开
+          </p>
+        )}
+      </div>
+      {/* 「开发者」分组默认收起：故障复现包面向开发回归，不与常规导出项混排 */}
+      <div className="export-developer-group" data-testid="export-developer-group">
+        <button
+          type="button"
+          className="export-developer-toggle"
+          data-testid="export-developer-toggle"
+          aria-expanded={exportDeveloperOpen}
+          aria-controls="export-developer-items"
+          onClick={() => setExportDeveloperOpen((prev) => !prev)}
+        >
+          <span>开发者</span>
+          <span className="export-developer-hint">{exportDeveloperOpen ? '收起' : '展开'}</span>
+        </button>
+        {exportDeveloperOpen && (
+          <div className="export-developer-items" id="export-developer-items">
+            <button
+              type="button"
+              className="popover-action-item"
+              data-testid="export-repro-btn"
+              onClick={handleExportRepro}
+            >
+              <strong>导出故障复现包</strong>
+              <span>含文档、归因事务与会话轨迹，可直接投入回归集</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
+  const collabPopover = collabMenuOpen && (
+    <div className="topbar-popover collab-popover" data-testid="collab-popover">
+      <div className="collab-popover-head">
+        <div>
+          <strong>实时协同通道</strong>
+          <span>{collabSummaryText}</span>
+        </div>
+        <button
+          type="button"
+          className={`collab-mode-switch${collabStatus.mode === 'collab' ? ' is-on' : ''}`}
+          data-testid="collab-toggle-btn"
+          onClick={() =>
+            onCollabModeChange(collabStatus.mode === 'collab' ? 'standalone' : 'collab')
+          }
+        >
+          {collabStatus.mode === 'collab' ? '已开启' : '单机'}
+        </button>
+      </div>
+
+      {collabStatus.state === 'degraded' && (
+        <div className="collab-degraded-banner" data-testid="collab-degraded-banner">
+          <span>{collabStatus.lastError ?? '连接异常，当前本地单机编辑不受影响'}</span>
+          <button type="button" onClick={() => collabClientRef.current?.reconnect()}>
+            重连
+          </button>
+        </div>
+      )}
+
+      <div className="collab-room-box">
+        <span className="collab-room-label">房间 ID：{effectiveRoomId.slice(0, 18)}</span>
+        <button
+          type="button"
+          className="collab-copy-btn"
+          data-testid="collab-copy-link-btn"
+          onClick={handleCopyShareLink}
+        >
+          {copiedShareLink ? '已复制链接' : '复制协同链接'}
+        </button>
+      </div>
+
+      {collabStatus.mode === 'collab' && (
+        <div className="collab-peer-list" data-testid="collab-peer-list">
+          {collabStatus.peers.map((peer) => (
+            <div key={peer.actorId} className="collab-peer-row">
+              <span
+                className="collab-peer-dot"
+                style={{ background: peer.color }}
+                aria-hidden="true"
+              />
+              <span className="collab-peer-name">
+                {peer.name}
+                {peer.actorId === selfPeer.actorId ? '（我）' : ''}
+              </span>
+              <span className="collab-peer-id">{peer.actorId}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   )
 
   return (
@@ -3759,271 +4038,79 @@ function WorkspaceShell({
               </button>
             </div>
 
-            {/* 画布结构健康体检 */}
-            <div className="topbar-popover-wrap">
-              <button
-                type="button"
-                className={`topbar-text-btn${healthOpen ? ' active' : ''}`}
-                data-testid="health-check-btn"
-                title="画布结构健康体检"
-                onClick={() => {
-                  setExportMenuOpen(false)
-                  setCollabMenuOpen(false)
-                  setThemePickerOpen(false)
-                  setCanvasMoreOpen(false)
-                  setHealthOpen((prev) => !prev)
-                }}
-              >
-                <CheckCircleIcon size={15} />
-                体检
-                {healthReport.issues.length > 0 && (
-                  <span className="health-badge">{healthReport.issues.length}</span>
-                )}
-              </button>
-              {healthOpen && (
-                <div className="topbar-popover health-popover" data-testid="health-popover">
-                  <div className="health-popover-head">
-                    <strong>画布健康体检 · {healthReport.score} 分</strong>
-                    <span>{healthReport.issues.length} 项建议</span>
-                  </div>
-                  {healthReport.issues.length === 0 ? (
-                    <div className="health-empty">结构清晰，未发现孤立、重叠或空白问题节点。</div>
-                  ) : (
-                    <div className="health-issue-list">
-                      {healthReport.issues.map((issue) => (
-                        <div
-                          key={issue.id}
-                          className={`health-issue-item sev-${issue.severity}`}
-                          data-issue-kind={issue.kind}
-                        >
-                          <strong>{issue.title}</strong>
-                          <p>{issue.description}</p>
-                          <div className="health-issue-actions">
-                            <button
-                              type="button"
-                              className="health-locate-btn"
-                              data-testid="health-issue-locate-btn"
-                              title="在画布上选中并高亮涉及的元素"
-                              onClick={() => {
-                                backToCanvas()
-                                focusElements(issue.elementIds)
-                              }}
-                            >
-                              定位高亮
-                            </button>
-                            <button
-                              type="button"
-                              className="primary"
-                              data-testid="health-issue-fix-btn"
-                              onClick={() => {
-                                setHealthOpen(false)
-                                store.setSelection(issue.elementIds)
-                                handleSendInRightAgent(issue.suggestedPrompt)
-                              }}
-                            >
-                              交由 AI 修复
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+            {/* 画布结构健康体检。窄窗口下按钮收进「更多画布操作」, 浮层改挂到「更多」按钮下方(issue #153) */}
+            {narrowViewport ? null : (
+              <div className="topbar-popover-wrap">
+                <button
+                  type="button"
+                  className={`topbar-text-btn${healthOpen ? ' active' : ''}`}
+                  data-testid="health-check-btn"
+                  title="画布结构健康体检"
+                  onClick={() => {
+                    setExportMenuOpen(false)
+                    setCollabMenuOpen(false)
+                    setThemePickerOpen(false)
+                    setCanvasMoreOpen(false)
+                    setHealthOpen((prev) => !prev)
+                  }}
+                >
+                  <CheckCircleIcon size={15} />
+                  体检
+                  {healthReport.issues.length > 0 && (
+                    <span className="health-badge">{healthReport.issues.length}</span>
                   )}
-                </div>
-              )}
-            </div>
+                </button>
+                {healthPopover}
+              </div>
+            )}
 
-            {/* 导出菜单 (SVG / PNG / JSON) */}
-            <div className="topbar-popover-wrap">
-              <button
-                type="button"
-                className={`topbar-text-btn${exportMenuOpen ? ' active' : ''}`}
-                data-testid="export-menu-btn"
-                onClick={() => {
-                  if (view !== 'canvas') backToCanvas()
-                  setCollabMenuOpen(false)
-                  setHealthOpen(false)
-                  setThemePickerOpen(false)
-                  setCanvasMoreOpen(false)
-                  // 每次打开导出菜单都回到默认视图：「开发者」分组保持收起
-                  setExportDeveloperOpen(false)
-                  setExportMenuOpen((prev) => !prev)
-                }}
-              >
-                <DownloadIcon size={16} />
-                导出
-              </button>
-              {exportMenuOpen && (
-                <div className="topbar-popover export-popover" data-testid="export-popover">
-                  <button
-                    type="button"
-                    className="popover-action-item"
-                    data-testid="export-svg-btn"
-                    onClick={handleExportSvg}
-                  >
-                    <strong>导出 SVG 矢量图</strong>
-                    <span>纯净画布矢量文件，支持浏览器与设计工具打开</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="popover-action-item"
-                    data-testid="export-png-btn"
-                    onClick={handleExportPng}
-                  >
-                    <strong>导出高清 PNG 位图 (2x)</strong>
-                    <span>高分辨率位图截图，适合文档插入与汇报演示</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="popover-action-item"
-                    data-testid="export-json-btn"
-                    onClick={handleExportJson}
-                  >
-                    <strong>导出 JSON 数据</strong>
-                    <span>保存画布全部内容，可用于备份或再次导入</span>
-                  </button>
-                  {/* 「包含归因角标」开关：导出内容默认不带角标；位于常规导出项之后、「开发者」分组之前，
-                      不使用 popover-action-item，因此不计入常规导出项 */}
-                  <div className="export-option-block" data-testid="export-attribution-option">
-                    <label className="export-option">
-                      <span className="export-option-text">
-                        <strong>包含归因角标</strong>
-                        <span>导出 SVG 与 PNG 时保留元素上的「我 / AI」标记</span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        className="settings-switch"
-                        data-testid="export-attribution-switch"
-                        checked={exportIncludeBadge}
-                        aria-checked={exportIncludeBadge}
-                        onChange={(event) => {
-                          const next = event.target.checked
-                          setExportIncludeBadge(next)
-                          saveExportIncludeBadge(next)
-                        }}
-                      />
-                    </label>
-                    {/* 角标只在画布显示归因时才渲染：画布未显示时开关打开也带不出角标，如实提示 */}
-                    {exportIncludeBadge && !attributionEnabled && (
-                      <p className="export-option-hint" data-testid="export-attribution-hint">
-                        画布当前未显示归因角标，导出结果也不会包含；可在缩放条点「归因」打开
-                      </p>
-                    )}
-                  </div>
-                  {/* 「开发者」分组默认收起：故障复现包面向开发回归，不与常规导出项混排 */}
-                  <div className="export-developer-group" data-testid="export-developer-group">
-                    <button
-                      type="button"
-                      className="export-developer-toggle"
-                      data-testid="export-developer-toggle"
-                      aria-expanded={exportDeveloperOpen}
-                      aria-controls="export-developer-items"
-                      onClick={() => setExportDeveloperOpen((prev) => !prev)}
-                    >
-                      <span>开发者</span>
-                      <span className="export-developer-hint">
-                        {exportDeveloperOpen ? '收起' : '展开'}
-                      </span>
-                    </button>
-                    {exportDeveloperOpen && (
-                      <div className="export-developer-items" id="export-developer-items">
-                        <button
-                          type="button"
-                          className="popover-action-item"
-                          data-testid="export-repro-btn"
-                          onClick={handleExportRepro}
-                        >
-                          <strong>导出故障复现包</strong>
-                          <span>含文档、归因事务与会话轨迹，可直接投入回归集</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            {/* 导出菜单 (SVG / PNG / JSON)。窄窗口下同体检: 按钮收进「更多画布操作」, 浮层挂在「更多」按钮下方 */}
+            {narrowViewport ? null : (
+              <div className="topbar-popover-wrap">
+                <button
+                  type="button"
+                  className={`topbar-text-btn${exportMenuOpen ? ' active' : ''}`}
+                  data-testid="export-menu-btn"
+                  onClick={() => {
+                    if (view !== 'canvas') backToCanvas()
+                    setCollabMenuOpen(false)
+                    setHealthOpen(false)
+                    setThemePickerOpen(false)
+                    setCanvasMoreOpen(false)
+                    // 每次打开导出菜单都回到默认视图：「开发者」分组保持收起
+                    setExportDeveloperOpen(false)
+                    setExportMenuOpen((prev) => !prev)
+                  }}
+                >
+                  <DownloadIcon size={16} />
+                  导出
+                </button>
+                {exportPopover}
+              </div>
+            )}
 
-            {/* 协同与房间分享菜单 */}
-            <div className="topbar-popover-wrap">
-              <button
-                type="button"
-                className={`topbar-text-btn collab-btn state-${collabStatus.state}${collabMenuOpen ? ' active' : ''}`}
-                data-testid="collab-menu-btn"
-                onClick={() => {
-                  setExportMenuOpen(false)
-                  setHealthOpen(false)
-                  setThemePickerOpen(false)
-                  setCanvasMoreOpen(false)
-                  setCollabMenuOpen((prev) => !prev)
-                }}
-              >
-                <span className={`collab-dot state-${collabStatus.state}`} aria-hidden="true" />
-                <ShareIcon size={15} />
-                {collabButtonLabel}
-              </button>
-              {collabMenuOpen && (
-                <div className="topbar-popover collab-popover" data-testid="collab-popover">
-                  <div className="collab-popover-head">
-                    <div>
-                      <strong>实时协同通道</strong>
-                      <span>{collabSummaryText}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className={`collab-mode-switch${collabStatus.mode === 'collab' ? ' is-on' : ''}`}
-                      data-testid="collab-toggle-btn"
-                      onClick={() =>
-                        onCollabModeChange(collabStatus.mode === 'collab' ? 'standalone' : 'collab')
-                      }
-                    >
-                      {collabStatus.mode === 'collab' ? '已开启' : '单机'}
-                    </button>
-                  </div>
-
-                  {collabStatus.state === 'degraded' && (
-                    <div className="collab-degraded-banner" data-testid="collab-degraded-banner">
-                      <span>{collabStatus.lastError ?? '连接异常，当前本地单机编辑不受影响'}</span>
-                      <button type="button" onClick={() => collabClientRef.current?.reconnect()}>
-                        重连
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="collab-room-box">
-                    <span className="collab-room-label">
-                      房间 ID：{effectiveRoomId.slice(0, 18)}
-                    </span>
-                    <button
-                      type="button"
-                      className="collab-copy-btn"
-                      data-testid="collab-copy-link-btn"
-                      onClick={handleCopyShareLink}
-                    >
-                      {copiedShareLink ? '已复制链接' : '复制协同链接'}
-                    </button>
-                  </div>
-
-                  {collabStatus.mode === 'collab' && (
-                    <div className="collab-peer-list" data-testid="collab-peer-list">
-                      {collabStatus.peers.map((peer) => (
-                        <div key={peer.actorId} className="collab-peer-row">
-                          <span
-                            className="collab-peer-dot"
-                            style={{ background: peer.color }}
-                            aria-hidden="true"
-                          />
-                          <span className="collab-peer-name">
-                            {peer.name}
-                            {peer.actorId === selfPeer.actorId ? '（我）' : ''}
-                          </span>
-                          <span className="collab-peer-id">{peer.actorId}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            {/* 协同与房间分享菜单。窄窗口下按钮同样收进「更多画布操作」, 命令面板也有一条固定入口(issue #153) */}
+            {narrowViewport ? null : (
+              <div className="topbar-popover-wrap">
+                <button
+                  type="button"
+                  className={`topbar-text-btn collab-btn state-${collabStatus.state}${collabMenuOpen ? ' active' : ''}`}
+                  data-testid="collab-menu-btn"
+                  onClick={() => {
+                    setExportMenuOpen(false)
+                    setHealthOpen(false)
+                    setThemePickerOpen(false)
+                    setCanvasMoreOpen(false)
+                    setCollabMenuOpen((prev) => !prev)
+                  }}
+                >
+                  <span className={`collab-dot state-${collabStatus.state}`} aria-hidden="true" />
+                  <ShareIcon size={15} />
+                  {collabButtonLabel}
+                </button>
+                {collabPopover}
+              </div>
+            )}
 
             <button
               type="button"
@@ -4076,7 +4163,8 @@ function WorkspaceShell({
               )}
             </div>
 
-            {view === 'canvas' && (
+            {/* 专注无界模式。窄窗口下按钮收进「更多画布操作」(issue #153) */}
+            {view === 'canvas' && !narrowViewport && (
               <button
                 type="button"
                 className={`topbar-text-btn${zenMode ? ' active' : ''}`}
@@ -4114,7 +4202,7 @@ function WorkspaceShell({
                 onClick={() => {
                   // 展开右侧面板即进入该面板所在的面,主导航高亮随之切到该标签对应的导航项
                   if (rightCollapsed) setNavSurface('panel')
-                  setRightCollapsed((prev) => !prev)
+                  setRightCollapsed(!rightCollapsed)
                 }}
               >
                 <PanelRightIcon size={16} />
@@ -4125,7 +4213,7 @@ function WorkspaceShell({
               <button
                 ref={canvasMoreBtnRef}
                 type="button"
-                className={`icon-btn${canvasMoreOpen ? ' active' : ''}`}
+                className={`icon-btn${canvasMoreOpen || detachedPopoverOpen ? ' active' : ''}`}
                 data-testid="canvas-more-btn"
                 title="更多画布操作"
                 aria-label="更多画布操作"
@@ -4143,11 +4231,76 @@ function WorkspaceShell({
               </button>
               {canvasMoreOpen && (
                 <div
-                  className="topbar-popover canvas-more-popover"
+                  className={`topbar-popover canvas-more-popover${narrowViewport ? ' has-collapsed-actions' : ''}`}
                   role="menu"
                   aria-label="更多画布操作"
                   data-testid="canvas-more-popover"
                 >
+                  {/* 窄窗口下顶栏放不下的四个动作(issue #153): 与顶栏按钮打开同一个浮层, 专注直接进入专注模式 */}
+                  {narrowViewport && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-more-action-item"
+                        data-testid="canvas-more-health-item"
+                        onClick={() => openDetachedPopover(() => setHealthOpen(true))}
+                      >
+                        <strong>体检</strong>
+                        <span className="canvas-more-action-hint">
+                          {healthReport.issues.length > 0
+                            ? `${healthReport.issues.length} 项建议`
+                            : '查看体检结果'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-more-action-item"
+                        data-testid="canvas-more-export-item"
+                        onClick={() =>
+                          openDetachedPopover(() => {
+                            if (view !== 'canvas') backToCanvas()
+                            // 与顶栏导出按钮一致：每次打开都回到默认视图，「开发者」分组保持收起
+                            setExportDeveloperOpen(false)
+                            setExportMenuOpen(true)
+                          })
+                        }
+                      >
+                        <strong>导出</strong>
+                        <span className="canvas-more-action-hint">SVG / PNG / JSON</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-more-action-item"
+                        data-testid="canvas-more-collab-item"
+                        onClick={() => openDetachedPopover(() => setCollabMenuOpen(true))}
+                      >
+                        <strong>协同</strong>
+                        <span className="canvas-more-action-hint">{collabMenuHint}</span>
+                      </button>
+                      {view === 'canvas' && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="canvas-more-action-item"
+                          data-testid="canvas-more-zen-item"
+                          onClick={() => {
+                            setCanvasMoreOpen(false)
+                            setView('canvas')
+                            onToggleZenMode()
+                          }}
+                        >
+                          <strong>专注</strong>
+                          <span className="canvas-more-action-hint">
+                            {formatShortcut(['mod', 'shift', 'f'])}
+                          </span>
+                        </button>
+                      )}
+                      <div className="canvas-more-divider" role="separator" />
+                    </>
+                  )}
                   {view === 'canvas' && (
                     <button
                       type="button"
@@ -4193,6 +4346,10 @@ function WorkspaceShell({
                   </button>
                 </div>
               )}
+              {/* 窄窗口下被收起的顶栏动作的浮层(issue #153): 挂在「更多」按钮下方 */}
+              {narrowViewport && healthPopover}
+              {narrowViewport && exportPopover}
+              {narrowViewport && collabPopover}
             </div>
 
             {/* 快捷键帮助入口(issue #157) */}
@@ -4523,64 +4680,79 @@ function WorkspaceShell({
                 </div>
               )}
 
-              {/* 左上角可交互视口缩放与归因工具条 */}
+              {/* 左上角可交互视口缩放与归因工具条。
+                  第一行是缩放 / 适应 / 归因; 缩放低于可读下限时, 第二行出现「恢复可读缩放」(issue #153):
+                  独占一行、不加宽缩放条——窄舞台下加宽会压到右上角的归因图例 */}
               <div className="zoom-pill viewport-bar" data-testid="viewport-bar">
-                <button
-                  type="button"
-                  className="viewport-btn"
-                  data-testid="zoom-out-btn"
-                  aria-label="缩小画布"
-                  title={withShortcutHint('缩小', ['mod', 'wheel'])}
-                  onClick={() => adjustZoom(-0.1)}
-                >
-                  −
-                </button>
-                <button
-                  type="button"
-                  className="viewport-btn viewport-scale-readout"
-                  data-testid="zoom-reset-btn"
-                  aria-label="重置为 100%"
-                  title="点击重置为 100% 原始比例"
-                  onClick={handleResetHundred}
-                >
-                  {Math.round(effectiveScale * 100)}%
-                </button>
-                <button
-                  type="button"
-                  className="viewport-btn"
-                  data-testid="zoom-in-btn"
-                  aria-label="放大画布"
-                  title={withShortcutHint('放大', ['mod', 'wheel'])}
-                  onClick={() => adjustZoom(0.1)}
-                >
-                  +
-                </button>
-                <span className="viewport-divider" aria-hidden="true" />
-                <button
-                  type="button"
-                  className={`viewport-btn viewport-text-btn${fitContentBox !== null || (manualScale === null && panOffset.x === 0 && panOffset.y === 0) ? ' active' : ''}`}
-                  data-testid="zoom-fit-btn"
-                  title="缩放至完整显示画布与全部元素并居中"
-                  onClick={handleFitViewport}
-                >
-                  适应
-                </button>
-                <span className="viewport-divider" aria-hidden="true" />
-                <button
-                  type="button"
-                  className={`viewport-btn viewport-text-btn${attributionEnabled ? ' active' : ''}`}
-                  data-testid="attribution-toggle-btn"
-                  aria-pressed={attributionEnabled}
-                  title="切换元素归因角标(区分我 / AI / 远程协作者)"
-                  onClick={() => {
-                    const next = !attributionEnabled
-                    setAttributionEnabled(next)
-                    saveAttributionEnabled(next)
-                    if (!next) setAttributionFilter(null)
-                  }}
-                >
-                  归因
-                </button>
+                <div className="viewport-bar-row">
+                  <button
+                    type="button"
+                    className="viewport-btn"
+                    data-testid="zoom-out-btn"
+                    aria-label="缩小画布"
+                    title={withShortcutHint('缩小', ['mod', 'wheel'])}
+                    onClick={() => adjustZoom(-0.1)}
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="viewport-btn viewport-scale-readout"
+                    data-testid="zoom-reset-btn"
+                    aria-label="重置为 100%"
+                    title="点击重置为 100% 原始比例"
+                    onClick={handleResetHundred}
+                  >
+                    {Math.round(effectiveScale * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    className="viewport-btn"
+                    data-testid="zoom-in-btn"
+                    aria-label="放大画布"
+                    title={withShortcutHint('放大', ['mod', 'wheel'])}
+                    onClick={() => adjustZoom(0.1)}
+                  >
+                    +
+                  </button>
+                  <span className="viewport-divider" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className={`viewport-btn viewport-text-btn${fitContentBox !== null || (manualScale === null && panOffset.x === 0 && panOffset.y === 0) ? ' active' : ''}`}
+                    data-testid="zoom-fit-btn"
+                    title="缩放至完整显示画布与全部元素并居中"
+                    onClick={handleFitViewport}
+                  >
+                    适应
+                  </button>
+                  <span className="viewport-divider" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className={`viewport-btn viewport-text-btn${attributionEnabled ? ' active' : ''}`}
+                    data-testid="attribution-toggle-btn"
+                    aria-pressed={attributionEnabled}
+                    title="切换元素归因角标(区分我 / AI / 远程协作者)"
+                    onClick={() => {
+                      const next = !attributionEnabled
+                      setAttributionEnabled(next)
+                      saveAttributionEnabled(next)
+                      if (!next) setAttributionFilter(null)
+                    }}
+                  >
+                    归因
+                  </button>
+                </div>
+                {isBelowReadableScale(effectiveScale) && (
+                  <button
+                    type="button"
+                    className="viewport-btn viewport-restore-btn"
+                    data-testid="zoom-restore-readable-btn"
+                    title={`画布当前缩放低于 ${READABLE_SCALE_PERCENT}%，文字可能看不清；点击恢复到可读的缩放比例`}
+                    onClick={handleRestoreReadableZoom}
+                  >
+                    恢复可读缩放
+                  </button>
+                )}
               </div>
 
               {/* 专注无界模式轻量悬浮 HUD */}

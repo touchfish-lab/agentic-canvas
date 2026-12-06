@@ -193,12 +193,19 @@ export function resolveSafeArea(
   }
 }
 
-/** 按画板适配的缩放: 与原 useCanvasScale 完全一致(左右合计留白 72, 底部预留 150, 最大 100%) */
-export function fitArtboardScale(stageRect: BoundingBox, canvasSize: Size): number {
+/** 按画板适配的缩放下限保底值，与原 useCanvasScale 实现一致 */
+const ARTBOARD_FIT_MIN_SCALE = 0.1
+
+/** 按画板适配的缩放: 左右合计留白 72, 底部预留 150, 最大 100%; 不低于 minScale（缺省保底 10%） */
+export function fitArtboardScale(
+  stageRect: BoundingBox,
+  canvasSize: Size,
+  minScale: number = ARTBOARD_FIT_MIN_SCALE,
+): number {
   const availableWidth = stageRect.width - ARTBOARD_FIT_HORIZONTAL_INSET
   const availableHeight = stageRect.height - ARTBOARD_FIT_BOTTOM_RESERVE
   return Math.max(
-    0.1,
+    minScale,
     Math.min(availableWidth / canvasSize.width, availableHeight / canvasSize.height, 1),
   )
 }

@@ -641,21 +641,27 @@ summary:focus-visible {
   align-items: center;
   gap: 10px;
   margin-top: 3px;
+  min-width: 0;
 }
 
+/* 标题过长时以省略号收起(issue #153)：右侧动作区不收缩，标题区可以被挤窄，但不得伸入动作区压到按钮上 */
 .doc-title-row h1 {
   margin: 0;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text);
   font-size: 15px;
   font-weight: 620;
   letter-spacing: -0.01em;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .autosave {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  flex-shrink: 0;
   color: var(--dim);
   font-size: 10px;
   white-space: nowrap;
@@ -1773,8 +1779,9 @@ summary:focus-visible {
     padding: 10px 18px;
   }
 
-  .topbar-text-btn,
-  .icon-group {
+  /* 体检 / 导出 / 协同 / 专注由界面按窗口宽度统一收进「更多画布操作」(issue #153)，不再在这里整组隐藏；
+     撤销 / 重做在 1024 宽下放得下，保留在顶栏。这里只继续收起全屏对话视图的「打开画布」 */
+  .topbar-text-btn.view-toggle {
     display: none;
   }
 
@@ -4591,6 +4598,16 @@ summary:focus-visible {
   gap: 2px;
   padding: 3px 5px;
   border-radius: 9px;
+  /* 纵向排列：第一行是缩放 / 适应 / 归因，缩放低于可读下限时第二行是「恢复可读缩放」(.viewport-restore-btn)。
+     整条的宽度取较宽的一行，恢复按钮独占一行且不宽于第一行，所以出现时缩放条只变高、不变宽 */
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.viewport-bar-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .viewport-btn {
@@ -4640,6 +4657,21 @@ summary:focus-visible {
 .viewport-text-btn {
   padding: 0 8px;
   font-size: 10.5px;
+}
+
+/* 缩放低于可读下限时出现的一键恢复(issue #153)：独占缩放条第二行，新增界面文字不小于 12px；
+   文字沿用缩放条的主文字色保证对比度，用强调色浅底与字重提示这是一项待处理操作 */
+.viewport-btn.viewport-restore-btn {
+  background: rgba(124, 158, 255, 0.18);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.app-shell.is-workspace[data-preset] .viewport-btn.viewport-restore-btn {
+  background: var(--ac-accent-soft);
+  color: var(--ac-text);
+  box-shadow: inset 0 0 0 1px var(--ac-accent);
 }
 
 .viewport-divider {

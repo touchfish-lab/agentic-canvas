@@ -2220,6 +2220,55 @@
   min-width: 220px;
 }
 
+/* 「更多画布操作」里收纳的顶栏动作(issue #153)：窄窗口下体检 / 导出 / 协同 / 专注收在这里。
+   单行条目——左侧动作名、右侧即时提示；新增界面文字统一不小于 12px，配色取主题令牌并带回退值 */
+.canvas-more-popover.has-collapsed-actions {
+  min-width: 260px;
+}
+
+.canvas-more-action-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ac-text, #e2e8f0);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease;
+}
+
+.canvas-more-action-item:hover,
+.canvas-more-action-item:focus-visible {
+  background: var(--ac-accent-soft, rgba(255, 255, 255, 0.06));
+  border-color: var(--ac-line-strong, rgba(255, 255, 255, 0.08));
+}
+
+.canvas-more-action-item strong {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.canvas-more-action-hint {
+  color: var(--ac-muted, #7c8599);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.canvas-more-divider {
+  height: 1px;
+  margin: 0 4px;
+  background: var(--ac-line, rgba(255, 255, 255, 0.08));
+}
+
 .popover-action-item.is-danger strong {
   color: #ef4444;
 }

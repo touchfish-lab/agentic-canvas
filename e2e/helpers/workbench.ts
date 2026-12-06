@@ -5,11 +5,26 @@ import type { AttributedTransaction } from '../../src/shared/transaction'
 export const SESSIONS_STORAGE_KEY = 'ac::canvas::sessions::v1'
 export const DOC_STORAGE_KEY = 'agentic_canvas_doc'
 
+/** 右侧面板默认展开的最小窗口宽度：小于它（如 1024 宽）右侧面板默认收起（issue #153） */
+const WIDE_WORKSPACE_MIN_WIDTH = 1280
+
 /** 1x1 合法透明 PNG Buffer，用于真实文件上传控件验证 */
 export const TINY_PNG_BUFFER = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QwDADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64',
 )
+
+/**
+ * 等待工作区进入并就绪：画布舞台可见；窗口宽度不小于 1280 时右侧面板默认展开，面板同时可见。
+ * 窄窗口下右侧面板默认收起（issue #153），需要面板的用例自行点击顶栏面板开关（toggle-right-workbench-btn）展开。
+ */
+async function expectWorkspaceReady(page: Page): Promise<void> {
+  await expect(page.locator('.canvas-stage')).toBeVisible()
+  const viewportWidth = await page.evaluate(() => window.innerWidth)
+  if (viewportWidth >= WIDE_WORKSPACE_MIN_WIDTH) {
+    await expect(page.getByTestId('right-workbench')).toBeVisible()
+  }
+}
 
 /**
  * 打开应用并进入空白画布工作台（确保处于单机 Mock 确定性初始状态）。
@@ -21,7 +36,7 @@ export async function openBlankCanvasWorkspace(page: Page): Promise<void> {
   if (await startBlankBtn.isVisible()) {
     await startBlankBtn.click()
   }
-  await expect(page.getByTestId('right-workbench')).toBeVisible()
+  await expectWorkspaceReady(page)
 }
 
 /** 在进入页面前向 localStorage 预置指定画布文档与可选事务流，随后直接打开画布视图 */
@@ -72,7 +87,7 @@ export async function openSeededCanvasWorkspace(
   if (await startBlankBtn.isVisible()) {
     await startBlankBtn.click()
   }
-  await expect(page.getByTestId('right-workbench')).toBeVisible()
+  await expectWorkspaceReady(page)
 }
 
 /** 切换至右侧 AI 协作面板并发送一条自然语言指令 */
