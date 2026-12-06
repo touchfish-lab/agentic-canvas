@@ -50,10 +50,14 @@ function elementNames(document: CanvasDocument, ids: readonly string[], limit = 
   return formatElementNameList(describeElements(document, ids), limit)
 }
 
-/** 元素 ID → 用户可读名称；整批一起命名，同名元素追加的方位与序号在整批内保持一致 */
+/**
+ * 元素 ID → 用户可读名称；整批一起命名，同名元素追加的方位与序号在整批内保持一致。
+ * 重复出现的 ID 只算一次（一条连线的终点可能是另一条的起点）。
+ */
 function nameMapOf(document: CanvasDocument, ids: readonly string[]): ReadonlyMap<string, string> {
-  const names = describeElements(document, ids)
-  return new Map(ids.map((id, index) => [id, names[index]!] as const))
+  const uniqueIds = [...new Set(ids)]
+  const names = describeElements(document, uniqueIds)
+  return new Map(uniqueIds.map((id, index) => [id, names[index]!] as const))
 }
 
 function visibleFreeNodes(snapshot: CanvasStoreSnapshot): CanvasElement[] {
@@ -83,8 +87,8 @@ const PLACEHOLDER_FLOW_STEPS: readonly [string, string, string] = [
   '结果输出',
 ]
 
-/** 「流程」类措辞：离线演示会用一条三步示例流程演示建图过程 */
-const FLOW_REQUEST_RE = /流程|流图|架构图|链路|拓扑图|拓扑|示意图|步骤图/
+/** 「流程」类措辞：离线演示会用一条三步示例流程演示建图过程（长词在前，判定「只剩措辞」时才能整段剥掉） */
+const FLOW_REQUEST_RE = /流程图|流程|流图|架构图|链路图|链路|拓扑图|拓扑|示意图|步骤图/
 
 /** 只要离线演示自带示例的请求，如「生成示例流程图」「生成示例」 */
 const BUILTIN_EXAMPLE_RE = /^(?:mock\s*)?示例(?:流程图?|图)?$/
@@ -579,13 +583,16 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
           message,
         )
       if (!wantsAutoFix) {
+        const report = inspectResult.output as CanvasInspectionReport | undefined
         const refText = namesOf(inspectResult.affectedIds)
+        // 体检结果原文按「[类别] …（建议工具：…；元素：ID）」逐条列出，回复里改用体检摘要与逐条的问题明细
+        const findingLines = (report?.findings ?? []).map((finding) => `- ${finding.detail}`)
         yield {
           kind: 'say',
           text:
-            refText === ''
-              ? (inspectResult.summary ?? '画布结构状态良好。')
-              : `${inspectResult.summary ?? ''}\n\n可在执行记录中点击定位问题元素：${refText}`,
+            refText === '' || report === undefined || findingLines.length === 0
+              ? (report?.summary ?? '画布结构状态良好。')
+              : `${report.summary}\n${findingLines.join('\n')}\n\n可在执行记录中点击定位问题元素：${refText}`,
         }
         return
       }
@@ -1017,7 +1024,8 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       return
     }
 
-    const stepNames = describeElements(snapshot.document, result.affectedIds)
+    // 新建的元素要等工具返回后才在快照里：取最新快照来命名三个步骤
+    const stepNames = describeElements(deps.getSnapshot().document, result.affectedIds)
       .filter((name) => name.startsWith('矩形'))
       .join(' → ')
     const placeholderNote = `离线演示不会理解指令里的具体内容，这三个步骤只是占位；需要真正的流程拆解，${MOCK_SWITCH_HINT}。`
