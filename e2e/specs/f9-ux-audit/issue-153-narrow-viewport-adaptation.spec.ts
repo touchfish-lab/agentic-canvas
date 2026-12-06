@@ -233,7 +233,8 @@ test.describe('F9 体验巡查修复回归 · issue #153 窄窗口适配', () =>
     const input = page.getByLabel('搜索命令或画布元素')
     await expect(input).toBeFocused()
     await input.fill('协同')
-    await page.getByRole('button', { name: /打开协同与房间分享/ }).click()
+    // issue #156 起命令项是 listbox 里的 option(不再是 button),按 role 定位
+    await page.getByRole('option', { name: /打开协同与房间分享/ }).click()
 
     const collabPopover = page.getByTestId('collab-popover')
     await expect(collabPopover).toBeVisible()
