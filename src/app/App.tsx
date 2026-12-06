@@ -151,6 +151,7 @@ import { LandingHero } from './ui/LandingHero'
 import { SettingsDrawer } from './ui/SettingsDrawer'
 import { ThemePickerPopover } from './ui/ThemePickerPopover'
 import { ShowcaseView } from './ui/ShowcaseView'
+import { clearShowcaseViewParam, readShowcaseFromQuery } from './showcaseQuery'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
 import {
   MAX_SESSION_TRANSACTIONS,
@@ -215,6 +216,10 @@ const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
  * 保存失败时的真实状态由 #159 接管,届时只需改这里的文案。
  */
 const AUTOSAVE_TOAST_TEXT = '画布已自动保存'
+/** 展示页「加载系统架构图演示」新建的画布名称:画布列表里以此认出这张演示画布(issue #151) */
+const SHOWCASE_DEMO_CANVAS_TITLE = '系统架构图演示'
+/** 演示画布加载后等待舞台完成布局的最多帧数(约半秒),超过即放弃这次「适应」 */
+const VIEWPORT_FIT_MAX_ATTEMPTS = 30
 /** 首次进入工作台的快捷键提示自动消失的时长(毫秒) */
 const SHORTCUTS_HINT_DURATION_MS = 10_000
 const MIN_VIEWPORT_SCALE = 0.25
@@ -282,11 +287,6 @@ function readRoomFromQuery(): string | null {
   if (typeof window === 'undefined' || !window.location?.search) return null
   const raw = new URLSearchParams(window.location.search).get('room')?.trim() ?? ''
   return raw.length > 0 ? raw.slice(0, 128) : null
-}
-
-function readShowcaseFromQuery(): boolean {
-  if (typeof window === 'undefined' || !window.location?.search) return false
-  return new URLSearchParams(window.location.search).get('view')?.trim() === 'showcase'
 }
 
 function positiveNumber(value: string | undefined): number | undefined {
@@ -929,6 +929,13 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   )
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const [initialImages, setInitialImages] = useState<readonly AgentImage[]>([])
+  /**
+   * 演示画布加载后的「适应」请求(序号,0 表示没有待处理的请求)。
+   * 展示页打开期间工作台没有挂载,拿不到舞台布局,所以先在这里记下请求,
+   * 等工作台挂载并完成布局后再按内容适配。
+   */
+  const [viewportFitRequest, setViewportFitRequest] = useState(0)
+  const handleViewportFitHandled = useCallback(() => setViewportFitRequest(0), [])
   const [conversationKey, setConversationKey] = useState(0)
   const [canvasPrompts, setCanvasPrompts] = useState<readonly CanvasPrompt[]>(() =>
     loadCanvasPromptQueue(activeSession?.id ?? 'default'),
@@ -1217,30 +1224,56 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     [canvasPrompts, mentionHolder, store],
   )
 
+  /** 离开展示页的统一出口:关闭展示页,并把只用于「打开时进入展示页」的 `view=showcase` 从地址栏去掉 */
+  const closeShowcase = () => {
+    setShowcaseOpen(false)
+    clearShowcaseViewParam()
+  }
+
   const handleEnterFromShowcase = (presetId?: ThemePresetId) => {
     if (presetId !== undefined) {
       handleSelectPreset(presetId)
     }
-    setShowcaseOpen(false)
+    closeShowcase()
     setStarted(true)
     setView('canvas')
   }
 
+  /**
+   * 展示页「加载系统架构图演示」:无论当前画布是否为空,都新建一张演示画布、写入模板并打开;
+   * 原画布留在左侧「最近画布」里,内容不变(此前只在画布为空时写入,画布非空时点了没有任何反应)。
+   * 模板以一条用户事务写入,可整批撤回;加载后按内容适配视图,并弹出轻提示说明已新建演示画布。
+   */
   const handleStartDemoFromShowcase = (template: TemplateId) => {
-    setShowcaseOpen(false)
+    // 先把模板事务备好:这一步若失败,下面的画布与输入状态都还不会被改动
+    const actorId = collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
+    const templateTransaction = buildUserCreateTransaction(
+      createTemplateElements(template, activePreset.canvas),
+      undefined,
+      actorId,
+    )
+    const session = createCanvasSession(SHOWCASE_DEMO_CANVAS_TITLE)
+    // 当前画布尚未发送的指令留在它自己名下,不带到演示画布
+    saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
+    clearCanvasPromptQueue(session.id)
+    setCanvasPrompts([])
+    mentionHolder.set([])
+    setInitialPrompt(undefined)
+    setInitialImages([])
+    // 先切换会话指针再写入:store 的订阅按当前会话指针把文档与事务流记回对应的画布
+    activeIdRef.current = session.id
+    setSessionState((prev) => ({ sessions: [...prev.sessions, session], activeId: session.id }))
+    store.reset(session.document)
+    store.applyTransaction(templateTransaction)
+    setConversationKey((key) => key + 1)
+    closeShowcase()
     setStarted(true)
     setView('canvas')
-    if (Object.keys(store.getDocument().elements).length === 0) {
-      const actorId =
-        collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
-      store.applyTransaction(
-        buildUserCreateTransaction(
-          createTemplateElements(template, activePreset.canvas),
-          undefined,
-          actorId,
-        ),
-      )
-    }
+    setViewportFitRequest((seq) => seq + 1)
+    setAppToast({
+      kind: 'ok',
+      text: `已新建演示画布「${SHOWCASE_DEMO_CANVAS_TITLE}」，原画布保持不变`,
+    })
   }
 
   const doClearAllCanvas = () => {
@@ -1267,7 +1300,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
           onStartDemo={handleStartDemoFromShowcase}
           onOpenSettings={() => setSettingsOpen(true)}
           onExitShowcase={() => {
-            setShowcaseOpen(false)
+            closeShowcase()
             if (!started) {
               setStarted(true)
               setView('canvas')
@@ -1412,6 +1445,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onMentionedIdsChange={handleMentionedIdsChange}
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
             onNotify={setAppToast}
+            viewportFitRequest={viewportFitRequest}
+            onViewportFitHandled={handleViewportFitHandled}
           />
         </ActiveHarnessProvider>
       )}
@@ -1554,6 +1589,10 @@ interface WorkspaceShellProps {
   readonly onImportCanvasFile: (file: File) => void
   /** 向 App 层的全局两态轻提示上报操作结果(导出成功 / 失败) */
   readonly onNotify: (toast: AppToast) => void
+  /** 演示画布加载后的「适应」请求(序号,0 表示没有待处理的请求) */
+  readonly viewportFitRequest: number
+  /** 工作台处理完(或放弃)一次「适应」请求后回报,App 层据此销掉这次请求 */
+  readonly onViewportFitHandled: () => void
 }
 
 function WorkspaceShell({
@@ -1612,6 +1651,8 @@ function WorkspaceShell({
   onMentionedIdsChange,
   onImportCanvasFile,
   onNotify,
+  viewportFitRequest,
+  onViewportFitHandled,
 }: WorkspaceShellProps) {
   const harness = useContext(HarnessContext)!
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
@@ -2446,6 +2487,35 @@ function WorkspaceShell({
     setManualScale(fitsContent ? fit.scale : null)
     setPanOffset(fitsContent ? fit.pan : { x: 0, y: 0 })
   }
+
+  // 提交后把最新的「适应」闭包交给下面的 effect 使用(它随内容变化,不宜作为 effect 的依赖)
+  const fitViewportRef = useRef(handleFitViewport)
+  useEffect(() => {
+    fitViewportRef.current = handleFitViewport
+  })
+
+  /**
+   * 演示画布加载后按内容适配一次(issue #151)。展示页打开期间工作台没有挂载,请求由 App 层记下、
+   * 工作台挂载后再执行;舞台布局尚未就绪时逐帧重试,超过上限就放弃,不让这次请求留到之后突然生效。
+   * 处理完(或放弃)即回报 App 层销掉请求,之后工作台重新挂载也不会再适配一次。
+   */
+  useEffect(() => {
+    if (viewportFitRequest === 0 || view !== 'canvas') return
+    let frame = 0
+    let attempts = 0
+    const run = () => {
+      attempts += 1
+      const laidOut = measureStageLayout(stageRef.current) !== null
+      if (!laidOut && attempts < VIEWPORT_FIT_MAX_ATTEMPTS) {
+        frame = window.requestAnimationFrame(run)
+        return
+      }
+      if (laidOut) fitViewportRef.current()
+      onViewportFitHandled()
+    }
+    frame = window.requestAnimationFrame(run)
+    return () => window.cancelAnimationFrame(frame)
+  }, [viewportFitRequest, view, onViewportFitHandled])
 
   const handleStageWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
     if (event.ctrlKey || event.metaKey) {
