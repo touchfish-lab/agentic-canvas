@@ -365,6 +365,7 @@ export function Sidebar({
               return (
                 <div
                   key={canvas.id}
+                  ref={canvas.active ? activeItemRef : undefined}
                   data-canvas-id={canvas.id}
                   className={`recent-item${canvas.active ? ' active' : ''}`}
                   data-testid="recent-canvas-item"
