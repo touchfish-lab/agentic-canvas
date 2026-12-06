@@ -89,17 +89,21 @@ describe('命令面板键盘操作(issue #156)', () => {
     expect(appShell).not.toHaveClass('is-zen-mode')
 
     let palette = await openPalette()
-    // 不带查询时显示前 14 项:12 条命令加前 2 套主题,默认高亮第一项
+    // 不带查询时显示前 14 项(12 条命令加前 2 套主题),默认高亮第一项
     let items = options(palette)
     expect(items).toHaveLength(14)
     expect(highlightedOption(palette)).toBe(items[0])
-    expect(items[9].querySelector('.command-item-label')?.textContent).toBe('进入专注无界模式')
+    // 按名称找目标项:列表里还有别的命令,不要依赖绝对下标(#154 起命令列表还会增加)
+    let target = items.findIndex(
+      (item) => item.querySelector('.command-item-label')?.textContent === '进入专注无界模式',
+    )
+    expect(target).toBeGreaterThan(0)
 
-    for (let step = 0; step < 9; step += 1) {
+    for (let step = 0; step < target; step += 1) {
       fireEvent.keyDown(searchInput(palette), { key: 'ArrowDown' })
     }
-    expect(highlightedOption(palette)).toBe(items[9])
-    expect(searchInput(palette)).toHaveAttribute('aria-activedescendant', items[9]!.id)
+    expect(highlightedOption(palette)).toBe(items[target])
+    expect(searchInput(palette)).toHaveAttribute('aria-activedescendant', items[target]!.id)
     // 右侧协作舱仍是打开的:仅移动高亮不会执行命令
     expect(appShell).not.toHaveClass('is-zen-mode')
 
@@ -110,11 +114,14 @@ describe('命令面板键盘操作(issue #156)', () => {
     // 专注模式下同一条命令变为「退出专注无界模式」
     palette = await openPalette()
     items = options(palette)
-    expect(items[9].querySelector('.command-item-label')?.textContent).toBe('退出专注无界模式')
-    for (let step = 0; step < 9; step += 1) {
+    target = items.findIndex(
+      (item) => item.querySelector('.command-item-label')?.textContent === '退出专注无界模式',
+    )
+    expect(target).toBeGreaterThan(0)
+    for (let step = 0; step < target; step += 1) {
       fireEvent.keyDown(searchInput(palette), { key: 'ArrowDown' })
     }
-    expect(highlightedOption(palette)).toBe(items[9])
+    expect(highlightedOption(palette)).toBe(items[target])
     fireEvent.keyDown(searchInput(palette), { key: 'Enter' })
     await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull())
     expect(appShell).not.toHaveClass('is-zen-mode')

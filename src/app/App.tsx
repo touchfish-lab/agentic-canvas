@@ -3433,12 +3433,6 @@ function WorkspaceShell({
         run: handleExportRepro,
       },
       {
-        id: 'cmd-new-canvas',
-        label: '新建画布',
-        hint: '会话',
-        run: handleNewCanvas,
-      },
-      {
         id: 'cmd-zen-mode',
         label: zenMode ? '退出专注无界模式' : '进入专注无界模式',
         // 按键记号由命令面板按平台格式化后显示在行尾,与帮助面板同一口径(issue #156)
@@ -3453,6 +3447,14 @@ function WorkspaceShell({
         label: '查看快捷键',
         shortcut: ['?'],
         run: openShortcutsHelp,
+      },
+      {
+        // 新增命令排在既有命令之后:命令面板不带查询时只显示前 14 项,
+        // 插在中间会改变既有命令的位置、把常用命令挤出默认列表(issue #154 的「新建画布」)
+        id: 'cmd-new-canvas',
+        label: '新建画布',
+        hint: '会话',
+        run: handleNewCanvas,
       },
       {
         id: 'cmd-open-showcase',
