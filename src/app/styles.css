@@ -1413,7 +1413,8 @@ summary:focus-visible {
   border-radius: 13px 13px 3px 13px;
   background: var(--accent-gradient);
   color: #fff;
-  font-size: var(--fs-caption);
+  /* 消息正文:按正文阶梯(≥ 14px),不随次要说明一起落在 12px(issue #148) */
+  font-size: var(--fs-body);
   line-height: 1.65;
   box-shadow: 0 5px 14px rgba(29, 35, 43, 0.12);
 }
@@ -1424,7 +1425,8 @@ summary:focus-visible {
   border-radius: 3px 13px 13px 13px;
   background: var(--surface-2);
   color: #39434f;
-  font-size: var(--fs-caption);
+  /* 消息正文:按正文阶梯(≥ 14px),不随次要说明一起落在 12px(issue #148) */
+  font-size: var(--fs-body);
   line-height: 1.75;
   white-space: pre-wrap;
   word-break: break-word;

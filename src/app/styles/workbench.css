@@ -1035,7 +1035,8 @@
   margin-top: 7px;
   padding-top: 7px;
   border-top: 1px solid rgba(167, 139, 250, 0.2);
-  font-size: var(--fs-caption);
+  /* 思考过程同样是正文段落:按正文阶梯(≥ 14px)(issue #148) */
+  font-size: var(--fs-body);
   line-height: 1.6;
   white-space: pre-wrap;
   color: var(--shell-muted, var(--muted));
