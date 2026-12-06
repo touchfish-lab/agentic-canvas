@@ -243,4 +243,10 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title:
       '模式名统一全角括号「Mock（离线演示）」，就地编辑框底色与文字色跟随画布主题并保持可读对比度',
   },
+  {
+    id: 'F9.14',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '命令面板支持方向键选择：默认高亮第一项、上下循环并滚动到可见，回车执行高亮项，悬停与键盘高亮同步，Esc 关闭并归还焦点，带快捷键的命令在行尾显示按键',
+  },
 ] as const
