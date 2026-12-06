@@ -18,11 +18,11 @@
 | 类别 | 功能点 | 核心代码位置 | 自动化测试覆盖 |
 | --- | --- | --- | --- |
 | 画布基础能力 | 文本/图形/连线/图片/场景五类元素、`CanvasDocument` 序列化、`localStorage` 多画布会话持久化与损坏数据安全恢复 | `src/shared/element.ts`、`src/canvas/store.ts`、`src/canvas/persistence.ts`、`src/app/canvasSessions.ts` | `store.test.ts`、`persistence.test.ts`、`invariants-style.test.ts` |
-| 画布交互与渲染 | SVG 渲染与选中瞬态、工具栏与双击新增、框选/拖拽/缩放、连线自动锚点与级联删除、PNG 导出、全局命令面板 | `src/canvas/renderer/CanvasView.tsx`、`src/canvas/interactions/`、`src/canvas/export.ts`、`src/app/ui/` | `renderer.test.tsx`、`interactions.test.tsx`、`canvas-polish.test.tsx` |
-| Agent 上下文与压缩 | 结构化摘要（`summary`、`selected`、`nearby`、`elementIndex`、`history`、`omitted`）、预算裁剪与不可信外部内容隔离 | `src/agent/context/build.ts`、`pruner.ts`、`render.ts`、`tokens.ts` | `build.test.ts`、`pruner.test.ts`、`render.test.ts`、`tokens.test.ts` |
-| 对话协同面板 | 右侧三标签工作台（「属性与结构」「AI 协作」「操作日志」）、思考强度开关、元素引用点击定位高亮、中断恢复与多标签页写入租约 | `src/app/App.tsx`、`src/agent/panel/AgentPanel.tsx`、`useAgentHarness.ts`、`src/agent/session/` | `AgentPanel.test.tsx`、`workbench-overhaul.test.tsx`、`m1-e2e.test.tsx`、`session.test.ts` |
+| 画布交互与渲染 | SVG 渲染与选中瞬态、8 套声明式主题与底纹联动、独立炫彩展示页（`?view=showcase`）、专注无界模式（`Ctrl/Cmd+Shift+F`）、工具栏与双击新增、框选/拖拽/缩放、连线自动锚点与级联删除、SVG/PNG 导出、全局命令面板 | `src/canvas/renderer/CanvasView.tsx`、`theme.ts`、`src/canvas/interactions/`、`src/canvas/export.ts`、`src/app/themePresets.ts`、`src/app/ui/` | `renderer.test.tsx`、`interactions.test.tsx`、`canvas-polish.test.tsx`、`theme-system-and-focus-ux.test.tsx`、`e2e/specs/f2-viewport-workbench.spec.ts` |
+| Agent 上下文与压缩 | 结构化摘要（`summary`、`selected`、`mentioned`、`nearby`、`elementIndex`、`history`、`omitted`）、预算裁剪与不可信外部内容隔离 | `src/agent/context/build.ts`、`pruner.ts`、`render.ts`、`tokens.ts` | `build.test.ts`、`pruner.test.ts`、`render.test.ts`、`tokens.test.ts` |
+| 对话协同面板 | 右侧可折叠三标签工作台（「属性与结构」「AI 协作」「操作日志」）、统一 `+`/`@`/`/` 上下文输入、节点就地 AI 微调气泡、应用内供应商热配置抽屉、思考强度开关、元素引用点击定位高亮、中断恢复与多标签页写入租约 | `src/app/App.tsx`、`src/app/ui/SelectionToolbar.tsx`、`SettingsDrawer.tsx`、`src/agent/panel/AgentPanel.tsx`、`useAgentHarness.ts`、`src/agent/session/` | `AgentPanel.test.tsx`、`workbench-overhaul.test.tsx`、`m1-e2e.test.tsx`、`session.test.ts`、`theme-system-and-focus-ux.test.tsx` |
 | 工具协议与改写 | `ToolRegistry` 唯一执行入口、`ajv` + 语义校验、`tempId` 映射、`create_elements` / `update_elements` / `delete_elements` / `connect_elements` / `arrange_elements` / `create_scene` / `reflow_scene` | `src/tools/registry.ts`、`validate.ts`、`temp-id.ts`、`src/tools/builtin/` | `registry.test.ts`、`validate.test.ts`、`create-elements.test.ts`、`update-delete.test.ts`、`connect-elements.test.ts`、`arrange-elements.test.ts` |
-| 安全与撤销机制 | 执行前 `dryRun` 预览、按 `episode` 定向逆向撤回与二次确认弹窗、字段级操作日志对比、SSRF/SVG/场景路由守卫 | `src/app/useCanvasUndo.ts`、`src/canvas/auditTrail.ts`、`src/agent/quality/scene-routing.ts`、`src/server/web-search.ts`、`image-proxy.ts` | `useCanvasUndo.test.tsx`、`auditTrail.test.ts`、`c-workflow-undo.integration.test.tsx`、`scene-routing.test.ts`、`web-search.test.ts`、`image-proxy.test.ts` |
+| 安全与撤销机制 | 执行前 `dryRun` 预览、非预览模式批量删除自动保护（`>= 3` 含级联）、运行中实时 Steering 与死循环熔断、按 `episode` 定向逆向撤回与二次确认弹窗、字段级操作日志对比、SSRF/SVG/场景路由守卫 | `src/app/useCanvasUndo.ts`、`src/canvas/auditTrail.ts`、`src/agent/harness/`、`src/agent/quality/scene-routing.ts`、`src/server/provider-config.ts`、`web-search.ts`、`image-proxy.ts` | `useCanvasUndo.test.tsx`、`auditTrail.test.ts`、`c-workflow-undo.integration.test.tsx`、`scene-routing.test.ts`、`web-search.test.ts`、`image-proxy.test.ts`、`e2e/specs/f4-f5-agent-preview-audit-undo.spec.ts` |
 
 ### 2.2 P1 高级挑战项清单
 
@@ -55,28 +55,30 @@ flowchart LR
 
 ### 录屏前环境检查
 
-1. 在 `.env` 中配置有效的 `VITE_AGENT_PROVIDER`（`openai-compatible` 或 `anthropic`）、`VITE_AGENT_MODEL` 与服务端对应密钥（`OPENAI_API_KEY` 或 `ANTHROPIC_API_KEY`），确认浏览器不暴露任何密钥；
-2. 本地执行校验命令确保代码基线健康，或以独立生产模式启动验证：
+1. **接入真实大模型（两种方式任选其一，推荐应用内热配置）**：
+   - **应用内配置（推荐演示亮点）**：启动后在右上角「设置抽屉 → 模型与供应商」选择预设（如 DeepSeek / OpenAI / Anthropic），填入 API Key，点击「测试连接」确认延迟与连通性，再点击「保存并启用」热生效（密钥仅服务端 `0600` 落盘，浏览器零明文）；
+   - **环境变量方式**：在 `.env` 中配置 `VITE_AGENT_PROVIDER`、`VITE_AGENT_MODEL` 与服务端密钥（`OPENAI_API_KEY` 或 `ANTHROPIC_API_KEY`）。
+2. 本地执行校验命令确保代码基线健康，以独立生产宿主启动验证（或运行 `npm run dev`）：
    ```bash
-   npm run build
-   npm run build:server
-   npm run dev
+   npm run test:matrix   # 确认 40/40 E2E 功能追踪矩阵 100% 绑定
+   npm start             # 构建前后端并启动 http://127.0.0.1:8787
    ```
 3. 清理测试残留画布数据（或开启无痕浏览器窗口），分别打开两个标签页准备协同演示。
 
-### 幕次一：空白画布一句话生成流程图与归因着色展示
+### 幕次一：Showcase 展示页开场、主题切换、一句话建图与就地 AI 微调
 
-1. **操作**：从空白工作区打开右侧「AI 协作」标签页，输入指令要求生成「用户登录与鉴权三层架构流程图」；
-2. **观察点**：模型流式输出规划思路后连续调用工具创建结构化节点与连线；画布元素左下角/边框呈现 AI Agent 紫色归因标识，双击或在画布旁手动新增一个人工标注框并连线，展示人工（青绿色）与 AI（紫色）同图区分；
-3. **加分镜头**：点击右侧执行记录中的任意元素名称 chip，验证画布视角聚焦与瞬态高亮反应。
+1. **开场与视觉呈现**：从 `/?view=showcase` 独立炫彩展示页开场，点击任意主题卡片（如 `swiss-daylight` 或 `cyanotype-blueprint`）平滑进入空白工作台，展示 8 套声明式主题切色与画布底纹实时联动；
+2. **一句话建图与归因着色**：在右侧「AI 协作」标签页使用 `+` / `/` 菜单或直接输入指令生成「用户登录与鉴权三层架构流程图」；模型流式输出规划并调用工具建图（期间可演示**运行中实时 Steering** 追加一条补充要求）；画布元素呈现 AI Agent 紫色归因标识，再手工新增一个人工标注框并连线，展示人工（青绿色）与 AI（紫色）同图区分；
+3. **专注无界与就地微调**：按 `Ctrl/Cmd+Shift+F` 进入**专注无界模式（Zen Mode）**，选中一个核心节点展开浮动工具条的**「就地 AI 微调」气泡**提交局部优化指令，再退出专注无损恢复右侧面板，点击执行记录中的元素引用 chip 或使用 `@节点名` 提及验证画布聚焦高亮。
 
-### 幕次二：杂乱画布自动整理与按指令轮次定向撤回
+### 幕次二：杂乱画布自动整理、批量删除保护与按指令轮次定向撤回
 
-1. **操作**：打开预先准备或现场拖乱位置的多节点画布，要求 Agent 「帮我把杂乱卡片自动排布整齐并检查画布结构问题」；开启「执行前预览」展示 `dryRun` 预览确认弹窗或直接观察「操作日志」；
-2. **观察点**：`arrange_elements` 自动梳理布局后，切换至「操作日志」展开本轮字段 diff（位置/文案变化）；手工微调其中一张卡片文字后再点击刚才 AI 排布轮次的「撤回此轮」，在二次确认弹窗确认元素统计后回退，核查 AI 轮次改动完整撤销且手工调整及后续元素状态完好保留。
+1. **自动整理与预览**：打开预先准备或现场拖乱位置的多节点画布，要求 Agent 「帮我把杂乱卡片自动排布整齐并检查画布结构问题」；开启「执行前预览」展示 `dryRun` 半透明叠加与审批卡片；
+2. **批量删除自动保护**：关闭预览模式切回自动应用，向 Agent 发送「清空全部元素」，演示系统在 `dryRun` 检测到实际删除元素 `>= 3`（含级联连线）时**自动拦截并弹出「批量删除保护」确认卡**，点击「拒绝并调整」验证画布零删库；
+3. **按轮次精准撤回**：切换至「操作日志」展开本轮字段 diff（位置/文案变化）；手工微调其中一张卡片文字后再点击 AI 排布轮次的「撤回此轮」，在二次确认弹窗确认受影响数量后回退，核查 AI 轮次改动完整撤销且手工调整及后续元素状态完好保留。
 
 ### 幕次三：双人实时协同、版本总结汇报与画布主动体检执行
 
-1. **操作**：在画布顶栏开启「协同模式」，复制带 `?room=...` 参数的链接并在第二个浏览器标签页打开；
-2. **双端联动**：标签页 A 修改标题或新增说明节点，标签页 B 移动连线端点，验证两端画布与在线人数毫秒级同步、协同连接图标保持正常，标签页 A 中标签页 B 的修改标为蓝色「协作者」徽标；
-3. **版本汇报与主动体检**：向 Agent 询问「总结本轮大家分别修改了什么并生成一段项目阶段汇报文案」，随后触发画布体检建议（或调用 `inspect_canvas`），确认体检发现孤立节点或重复文案卡片，点击建议卡片一键驱动 `connect_elements` / `update_elements` 修复问题，完成收官。
+1. **双端联机**：在画布顶栏开启「协同模式」，复制带 `?room=...` 参数的链接并在第二个浏览器标签页打开；
+2. **实时同步与三方归因**：标签页 A 修改标题或新增说明节点，标签页 B 移动连线端点，验证两端画布与在线人数毫秒级同步、协同连接状态正常，标签页 A 中标签页 B 的修改标为蓝色「协作者」徽标；
+3. **版本汇报与主动体检**：向 Agent 询问「总结本轮大家分别修改了什么并生成一段项目阶段汇报文案」，随后触发顶栏画布体检徽章（或调用 `inspect_canvas`），确认检出孤立节点、重叠或重复文案问题，点击建议卡片一键驱动 `connect_elements` / `update_elements` 原位修复，并演示 SVG/PNG 导出与当前主题色保真一致，完成收官。
