@@ -197,6 +197,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   },
   { id: 'F9.8', domain: 'F9 体验巡查修复回归', title: '界面不再露出主题编号、元素 ID 与开发文案' },
   {
+    id: 'F9.9',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '展示页「加载系统架构图演示」总是新建并打开演示画布，离开展示页后地址栏不再残留展示页参数',
+  },
+  {
     id: 'F9.10',
     domain: 'F9 体验巡查修复回归',
     title:
@@ -207,6 +213,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F9 体验巡查修复回归',
     title:
       '左侧导航「画布 / AI 协作 / 执行历史」各有唯一落点，高亮随所在界面与所操作面板变化，全屏对话页统一名为「AI 协作」',
+  },
+  {
+    id: 'F9.14',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '命令面板支持方向键选择：默认高亮第一项、上下循环并滚动到可见，回车执行高亮项，悬停与键盘高亮同步，Esc 关闭并归还焦点，带快捷键的命令在行尾显示按键',
   },
   {
     id: 'F9.15',
@@ -242,11 +254,5 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F9 体验巡查修复回归',
     title:
       '模式名统一全角括号「Mock（离线演示）」，就地编辑框底色与文字色跟随画布主题并保持可读对比度',
-  },
-  {
-    id: 'F9.14',
-    domain: 'F9 体验巡查修复回归',
-    title:
-      '命令面板支持方向键选择：默认高亮第一项、上下循环并滚动到可见，回车执行高亮项，悬停与键盘高亮同步，Esc 关闭并归还焦点，带快捷键的命令在行尾显示按键',
   },
 ] as const
