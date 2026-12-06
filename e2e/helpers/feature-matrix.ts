@@ -189,6 +189,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F9 体验巡查修复回归',
     title: 'AI 新生成的内容自动进入视野，「适应」一屏看全画板与全部元素',
   },
+  {
+    id: 'F9.5',
+    domain: 'F9 体验巡查修复回归',
+    title:
+      '选中工具条在任意面板状态与窗口宽度下文字单行完整显示，空间不足时按色板、次级动作、就地微调的顺序收进「更多」且仍可点到',
+  },
   { id: 'F9.8', domain: 'F9 体验巡查修复回归', title: '界面不再露出主题编号、元素 ID 与开发文案' },
   {
     id: 'F9.10',
@@ -236,11 +242,5 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F9 体验巡查修复回归',
     title:
       '模式名统一全角括号「Mock（离线演示）」，就地编辑框底色与文字色跟随画布主题并保持可读对比度',
-  },
-  {
-    id: 'F9.5',
-    domain: 'F9 体验巡查修复回归',
-    title:
-      '选中工具条在任意面板状态与窗口宽度下文字单行完整显示，空间不足时按色板、次级动作、就地微调的顺序收进「更多」且仍可点到',
   },
 ] as const
