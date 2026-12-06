@@ -527,6 +527,9 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
   }) => {
     await page.setViewportSize({ width: 1024, height: 700 })
     await openBlankCanvasWorkspace(page)
+    // 窄窗口下右侧面板默认收起（issue #153）：本用例要复现面板展开后的窄舞台，先显式展开一次
+    await page.getByTestId('toggle-right-workbench-btn').click()
+    await expect(page.getByTestId('right-workbench')).toBeVisible()
     const toolbar = page.getByTestId('selection-toolbar')
     const elements = page.locator('.canvas-frame svg g[data-element-id]')
 
@@ -685,6 +688,9 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
   }) => {
     await page.setViewportSize({ width: 1200, height: 800 })
     await openSeededCanvasWorkspace(page, { document: seedTwelveShapes() })
+    // 窄窗口下右侧面板默认收起（issue #153）：本用例要拖动面板调宽，先显式展开一次
+    await page.getByTestId('toggle-right-workbench-btn').click()
+    await expect(page.getByTestId('right-workbench')).toBeVisible()
     const toolbar = page.getByTestId('selection-toolbar')
     const appShell = page.locator('.app-shell')
 
