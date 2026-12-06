@@ -96,7 +96,16 @@
   color: var(--shell-text, var(--text));
 }
 
+/* 字号提到 12px 后副标题与快捷键徽标会挤压提示文字: 文字可省略、徽标不收缩(issue #148) */
+.sidebar-search-btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sidebar-search-btn kbd {
+  flex: 0 0 auto;
   margin-left: auto;
   padding: 1px 5px;
   border: 1px solid var(--shell-line, var(--line));

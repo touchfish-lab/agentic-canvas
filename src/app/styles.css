@@ -180,10 +180,15 @@ summary:focus-visible {
 
 .brand-text {
   min-width: 0;
+  /* 字号阶梯把品牌名与副标题各提了一档, 侧栏窄时靠省略号收尾, 不换行堆成两行(issue #148) */
+  overflow: hidden;
 }
 
 .brand-text strong {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--fs-caption-lg);
   font-weight: 650;
   letter-spacing: -0.02em;
@@ -192,6 +197,9 @@ summary:focus-visible {
 .brand-text span {
   display: block;
   margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--dim);
   font-size: var(--fs-caption);
 }
@@ -4626,7 +4634,8 @@ summary:focus-visible {
   align-items: center;
   justify-content: center;
   min-width: 24px;
-  height: 24px;
+  /* 字号阶梯把文字提到 12px 后固定 24px 高度装不下, 改为最小高度(issue #148) */
+  min-height: 24px;
   padding: 0 6px;
   border: 0;
   border-radius: 6px;
@@ -4666,7 +4675,9 @@ summary:focus-visible {
 }
 
 .viewport-text-btn {
-  padding: 0 8px;
+  /* 上下留 2px, 12px 文字在缩放到 250% 时也不会被按钮裁切(issue #148) */
+  padding: 2px 8px;
+  white-space: nowrap;
   font-size: var(--fs-caption);
 }
 
