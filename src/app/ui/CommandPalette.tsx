@@ -93,6 +93,33 @@ function searchableText(item: CommandItem, platform: KeyboardPlatform): string {
   return parts.join('\n').toLowerCase()
 }
 
+/**
+ * 把高亮项带进结果列表的可见范围。
+ * 只滚动结果列表自身,不去动页面上的其它滚动容器;高亮在首项 / 末项时直接贴到列表顶端 / 底端,
+ * 让两端的留白完整露出(按最小滚动只会滚到条目刚好露出,顶端的留白会被滚出去)。
+ */
+function revealItem(list: HTMLElement, item: HTMLElement, index: number, count: number): void {
+  if (index === 0) {
+    list.scrollTop = 0
+    return
+  }
+  if (index === count - 1) {
+    // 超出可滚动范围时浏览器会自动截到最大值
+    list.scrollTop = list.scrollHeight
+    return
+  }
+  const listRect = list.getBoundingClientRect()
+  const itemRect = item.getBoundingClientRect()
+  // 列表实际可见的区域:客户区顶端到底端(不含边框)
+  const visibleTop = listRect.top + list.clientTop
+  const visibleBottom = visibleTop + list.clientHeight
+  if (itemRect.top < visibleTop) {
+    list.scrollTop -= visibleTop - itemRect.top
+  } else if (itemRect.bottom > visibleBottom) {
+    list.scrollTop += itemRect.bottom - visibleBottom
+  }
+}
+
 /** 元素条目的名称：优先取传入的可读名称（同名 / 无名元素带方位与序号），否则取类型与名称 */
 function elementCommandLabel(
   element: CanvasElement,
@@ -137,6 +164,7 @@ function CommandPaletteDialog({
   const baseId = useId()
   const listId = `${baseId}-list`
   const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
   // 是否执行过命令:执行命令而关闭时不归还焦点,焦点去向由命令自己决定
   const ranCommandRef = useRef(false)
@@ -203,8 +231,12 @@ function CommandPaletteDialog({
   useLayoutEffect(() => {
     // 丢弃已不在结果里的条目节点
     itemRefs.current.length = items.length
-    // 高亮项变化或结果集变化后,把高亮项带进列表可见范围(已可见时不动;jsdom 未实现时安全跳过)
-    itemRefs.current[highlightedIndex]?.scrollIntoView?.({ block: 'nearest' })
+    // 高亮项变化或结果集变化后,把高亮项带进列表可见范围(已可见时不动)
+    const list = listRef.current
+    const item = itemRefs.current[highlightedIndex]
+    if (list !== null && item !== null && item !== undefined) {
+      revealItem(list, item, highlightedIndex, items.length)
+    }
   }, [highlightedIndex, items])
 
   /** 按方向循环移动高亮:越过末尾回到第一项,越过开头回到末项 */
@@ -291,6 +323,7 @@ function CommandPaletteDialog({
           role={items.length > 0 ? 'listbox' : undefined}
           id={items.length > 0 ? listId : undefined}
           aria-label={items.length > 0 ? '命令与元素' : undefined}
+          ref={listRef}
           data-testid="command-palette-list"
         >
           {items.length === 0 ? (

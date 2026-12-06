@@ -182,37 +182,81 @@ describe('CommandPalette · 高亮与方向键', () => {
     expect(enter.defaultPrevented).toBe(true)
   })
 
-  it('高亮项始终滚动到可见:打开时与每次移动后都对高亮项调用 scrollIntoView(nearest)', () => {
-    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
-    const scrollIntoView = vi.fn()
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+  it('高亮项始终滚动到可见:向下越过底端时列表跟着下滚,首项 / 末项贴到列表顶端 / 底端', () => {
+    const { commands } = makeCommands(14)
+    renderPalette({ commands })
+    const list = screen.getByTestId('command-palette-list')
+    const nodes = options()
+
+    // 模拟一个可视高度 100、每项高 30、上下各留白 6 的滚动列表:条目的屏幕位置随列表滚动而变化
+    const ROW = 30
+    const PAD = 6
+    const VIEW = 100
+    const maxScrollTop = 14 * ROW + PAD * 2 - VIEW
+    let scrollTop = 0
+    const rect = (top: number, height: number) =>
+      ({ top, bottom: top + height, height, width: 540 }) as DOMRect
+    Object.defineProperty(list, 'clientHeight', { configurable: true, get: () => VIEW })
+    Object.defineProperty(list, 'scrollHeight', {
       configurable: true,
-      value: scrollIntoView,
+      get: () => 14 * ROW + PAD * 2,
     })
-    try {
-      const { commands } = makeCommands(14)
-      renderPalette({ commands })
-      const nodes = options()
-      expect(nodes).toHaveLength(14)
-      expect(scrollIntoView.mock.instances.at(-1)).toBe(nodes[0])
+    Object.defineProperty(list, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = Math.max(0, Math.min(value, maxScrollTop))
+      },
+    })
+    vi.spyOn(list, 'getBoundingClientRect').mockImplementation(() => rect(0, VIEW))
+    nodes.forEach((node, index) => {
+      vi.spyOn(node, 'getBoundingClientRect').mockImplementation(() =>
+        rect(PAD + index * ROW - scrollTop, ROW),
+      )
+    })
 
-      fireEvent.keyDown(input(), { key: 'ArrowDown' })
-      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest' })
-      expect(scrollIntoView.mock.instances.at(-1)).toBe(nodes[1])
-
-      // 从第一项直接循环到末项:末项被带进可见范围
-      fireEvent.keyDown(input(), { key: 'ArrowUp' })
-      fireEvent.keyDown(input(), { key: 'ArrowUp' })
-      expect(selectedIndices()).toEqual([13])
-      expect(scrollIntoView.mock.instances.at(-1)).toBe(nodes[13])
-      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest' })
-    } finally {
-      if (original === undefined) {
-        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
-      } else {
-        Object.defineProperty(Element.prototype, 'scrollIntoView', original)
-      }
+    const press = (key: string, times = 1) => {
+      for (let step = 0; step < times; step += 1) fireEvent.keyDown(input(), { key })
     }
+    const expectHighlightedInView = (index: number) => {
+      expect(selectedIndices()).toEqual([index])
+      const { top, bottom } = rect(PAD + index * ROW - scrollTop, ROW)
+      expect(top).toBeGreaterThanOrEqual(0)
+      expect(bottom).toBeLessThanOrEqual(VIEW)
+    }
+
+    // 打开时首项高亮,列表在顶端
+    expect(scrollTop).toBe(0)
+
+    // 第 4 项(下标 3)的底边超出可视高度:列表下滚到它刚好完整露出
+    press('ArrowDown', 3)
+    expect(scrollTop).toBe(26)
+    expectHighlightedInView(3)
+
+    // 已可见的条目不再触发滚动;每次向下越过底端滚动一行
+    press('ArrowDown', 9)
+    expect(scrollTop).toBe(26 + 9 * ROW)
+    expectHighlightedInView(12)
+
+    // 末项:列表直接贴到底端
+    press('ArrowDown')
+    expect(scrollTop).toBe(maxScrollTop)
+    expectHighlightedInView(13)
+
+    // 越过末尾回到首项:列表回到顶端
+    press('ArrowDown')
+    expect(scrollTop).toBe(0)
+    expectHighlightedInView(0)
+
+    // 从首项向上循环到末项:贴到底端;再逐项向上,越过顶端时列表跟着上滚
+    press('ArrowUp')
+    expect(scrollTop).toBe(maxScrollTop)
+    press('ArrowUp', 2)
+    expect(scrollTop).toBe(maxScrollTop)
+    press('ArrowUp')
+    // 第 11 项(下标 10)的顶边在可视区域上方 26 像素:列表上滚到它刚好完整露出
+    expect(scrollTop).toBe(maxScrollTop - 26)
+    expectHighlightedInView(10)
   })
 })
 
