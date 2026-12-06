@@ -3,10 +3,14 @@
  *
  * 双击画布空白处后出现的输入框, 承接「双击并输入文本」创建路径:
  * Enter 或失焦提交非空文本, Escape 取消。就地编辑已有元素属 M2。
+ *
+ * 编辑态配色(issue #164):底色取画布纸面色、文字取主题默认墨色(来自 canvasTheme),
+ * 深色主题下不再突兀变成白底深字;未传主题时回落到默认浅色画布主题,与此前一致。
  */
 
 import { useEffect, useRef, type KeyboardEvent } from 'react'
 import type { Point } from '../../shared/element'
+import { DEFAULT_CANVAS_VISUAL_THEME, type CanvasVisualTheme } from '../renderer/theme'
 
 export interface InlineTextEditorProps {
   /** 编辑器出现的画布逻辑坐标 */
@@ -20,7 +24,10 @@ export interface InlineTextEditorProps {
   readonly align?: 'left' | 'center' | 'right'
   readonly fontSize?: number
   readonly fontWeight?: string | number
+  /** 编辑态文字色;缺省时取 `canvasTheme.textColor` */
   readonly color?: string
+  /** 画布视觉主题,决定编辑态底色与默认文字色;缺省为默认浅色画布主题 */
+  readonly canvasTheme?: CanvasVisualTheme
   /** 是否允许提交空字符串(用于清空图形或连线已有标签;新建文本时默认不允许) */
   readonly allowEmpty?: boolean
   /** 提交文本 */
@@ -37,7 +44,8 @@ export function InlineTextEditor({
   align = 'left',
   fontSize = 14,
   fontWeight,
-  color = '#1e293b',
+  color,
+  canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
   allowEmpty = false,
   onCommit,
   onCancel,
@@ -81,6 +89,9 @@ export function InlineTextEditor({
   }
 
   const resolvedHeight = height ?? 42
+  // 编辑态底色跟随画布纸面, 文字默认取主题墨色; 调用方显式指定 color 时仍以调用方为准
+  const editorBackground = canvasTheme.background
+  const editorColor = color ?? canvasTheme.textColor
   const paddingTop =
     align === 'center' && height !== undefined
       ? Math.max(4, (resolvedHeight - fontSize * 1.35) / 2)
@@ -113,13 +124,13 @@ export function InlineTextEditor({
         fontSize,
         fontFamily: 'inherit',
         fontWeight,
-        color,
+        color: editorColor,
         lineHeight: 1.35,
         textAlign: align,
         border: '2px solid #2563eb',
         borderRadius: 8,
         outline: 'none',
-        background: '#ffffff',
+        backgroundColor: editorBackground,
         boxShadow: '0 6px 18px rgba(37, 99, 235, 0.22)',
       }}
     />

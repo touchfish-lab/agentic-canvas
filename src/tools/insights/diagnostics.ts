@@ -10,6 +10,7 @@ import {
   inspectCanvasDocument,
   type CanvasRuleCategory,
   type CanvasRuleFinding,
+  type InspectCanvasOptions,
 } from './rule-engine'
 
 export type CanvasHealthIssueKind =
@@ -53,8 +54,16 @@ function toHealthIssue(finding: CanvasRuleFinding): CanvasHealthIssue {
   }
 }
 
-export function analyzeCanvasHealth(document: CanvasDocument): CanvasHealthReport {
-  const report = inspectCanvasDocument(document)
+/**
+ * 工作台体检入口：复用单源规则引擎。
+ * 调用方通过 options.draftElementIds 声明尚未定稿的元素，使刚手工新建的空白图形暂不参与判定；
+ * 没有任何有效问题时固定返回 100 分，顶栏据此不显示角标。
+ */
+export function analyzeCanvasHealth(
+  document: CanvasDocument,
+  options: InspectCanvasOptions = {},
+): CanvasHealthReport {
+  const report = inspectCanvasDocument(document, options)
   const issues = report.findings.map(toHealthIssue)
   return {
     issues,

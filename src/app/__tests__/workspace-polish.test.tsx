@@ -56,7 +56,8 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
 
     expect(document.querySelector('[data-role="connector-label"]')?.textContent).toBe('审批通过')
     fireEvent.click(screen.getByTestId('right-tab-inspector'))
-    expect(document.querySelector('.inspector')?.textContent).toContain('连线 · 审批通过')
+    // 图层行改为「类型 + 名称」的可读名称，不再显示元素 ID
+    expect(document.querySelector('.inspector')?.textContent).toContain('连线「审批通过」')
   })
 
   it('归因图例区分用户与 AI Agent 元素, 支持一键聚光筛选与显示切换', async () => {

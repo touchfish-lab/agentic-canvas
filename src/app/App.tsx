@@ -16,12 +16,14 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react'
 import { createCanvasStore, deriveAuditTrail, hydrateStoreTransactions } from '../canvas'
+import { describeElements } from '../canvas/elementDisplayName'
 import { attachPersistenceSaver, restoreCanvasFromStorage } from '../canvas/persistence'
 import { repairEmptyScenes } from '../canvas/layout/scene'
 import { CanvasView, type ElementMoveItem } from '../canvas/renderer/CanvasView'
 import { polylineMidpoint } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
+import { hasOpenModal } from '../canvas/interactions/modalGuard'
 import {
   ATTRIBUTION_PALETTE,
   type AttributionKind,
@@ -56,6 +58,7 @@ import {
   type ThinkingEffort,
 } from '../agent/runtime'
 import { analyzeCanvasHealth } from '../tools/insights/diagnostics'
+import { DraftElementLedger } from './draftElementLedger'
 import { describeMode, describeModeShort } from './modeLabel'
 import {
   clearCanvasPromptQueue,
@@ -73,6 +76,8 @@ import {
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo, type EpisodeRevertPreview } from './useCanvasUndo'
 import {
+  DEFAULT_SHAPE_SIZE,
+  DEFAULT_TEXT_SIZE,
   LOCAL_USER_ACTOR_ID,
   buildConnectorElement,
   buildShapeElement,
@@ -81,6 +86,14 @@ import {
   buildUserDeleteTransaction,
   buildUserUpdateTransaction,
 } from '../canvas/interactions/userTransactions'
+import {
+  buildSpawnViewport,
+  clampSpawnOrigin,
+  collectSpawnObstacles,
+  resolveElementSpawn,
+  resolveSpawnAnchor,
+  type SpawnViewport,
+} from './elementSpawn'
 import { computeConnectorPathPoints } from '../shared/geometry'
 import { createId } from '../shared/id'
 import { LocalStorageNamespaceAdapter } from '../shared/persistence'
@@ -92,6 +105,7 @@ import {
   type ConnectorElement,
   type Point,
   type ShapeKind,
+  type Size,
 } from '../shared/element'
 import type { AttributedTransaction } from '../shared/transaction'
 import type { AgentImage } from '../shared/agent-runtime'
@@ -136,6 +150,7 @@ import { FloatingToolbar, type CanvasToolMode } from './ui/FloatingToolbar'
 import { SelectionToolbar } from './ui/SelectionToolbar'
 import { Minimap } from './ui/Minimap'
 import { CommandPalette } from './ui/CommandPalette'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 import {
   loadWorkbenchPreferences,
   saveWorkbenchPreferences,
@@ -166,6 +181,7 @@ import {
 
 const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
+const CANVAS_SIZE: Size = { width: CANVAS_WIDTH, height: CANVAS_HEIGHT }
 const DOCK_SPACE = 150
 const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
 const MIN_VIEWPORT_SCALE = 0.25
@@ -405,15 +421,82 @@ function useCanvasScale(
   return scale
 }
 
-function elementReadableLabel(element: CanvasElement): string {
-  if (element.type === 'connector') {
-    const label = element.text?.trim() ?? ''
-    return label ? `连线「${label}」` : '连线'
+/** 自下而上累加 offsetLeft / offsetTop, 得到元素相对祖先的未变换布局位置; 链路不通时返回 null */
+function layoutOffsetWithin(element: HTMLElement, ancestor: HTMLElement): Point | null {
+  let x = 0
+  let y = 0
+  let node: HTMLElement | null = element
+  while (node !== null && node !== ancestor) {
+    x += node.offsetLeft
+    y += node.offsetTop
+    node = node.offsetParent instanceof HTMLElement ? node.offsetParent : null
   }
-  if (element.type === 'image') return element.alt?.trim() || '图片'
-  if (element.type === 'scene') return element.title
-  const text = element.text.trim()
-  return text === '' ? element.type : text
+  return node === ancestor ? { x, y } : null
+}
+
+/**
+ * 解析计算样式里的 transform-origin(兼容 px 与百分比写法), 换算为相对画板 (0,0) 的偏移。
+ * 画板外框有边框, 百分比基准取外框尺寸, 再扣掉边框得到画板坐标系下的原点。
+ */
+function resolveCanvasTransformOrigin(frame: HTMLElement, canvasInset: Point): Point | null {
+  const [xToken, yToken] = window.getComputedStyle(frame).transformOrigin.split(/\s+/)
+  if (xToken === undefined || yToken === undefined) return null
+  const resolveAxis = (token: string, basis: number): number | null => {
+    const value = Number.parseFloat(token)
+    if (!Number.isFinite(value)) return null
+    return token.endsWith('%') ? (value / 100) * basis : value
+  }
+  const x = resolveAxis(xToken, frame.offsetWidth)
+  const y = resolveAxis(yToken, frame.offsetHeight)
+  if (x === null || y === null) return null
+  return { x: x - canvasInset.x, y: y - canvasInset.y }
+}
+
+/**
+ * 读取舞台与画板的实时布局, 构造工具条新建取点所需的视口投影; 无布局(或尚未挂载)时返回 null。
+ *
+ * 画板的平移缩放带过渡动画, 这里刻意不读画板的实时变换矩形, 而是取未变换的布局位置
+ * (offsetLeft / offsetTop 不受 transform 影响)再代入当前 panOffset / 缩放,
+ * 这样动画进行期间点击工具条, 落点也按动画结束后的视图计算。
+ */
+function measureSpawnViewport(
+  stage: HTMLElement | null,
+  pan: Point,
+  scale: number,
+): SpawnViewport | null {
+  if (stage === null) return null
+  const frame = stage.querySelector<HTMLElement>('.canvas-frame')
+  if (frame === null) return null
+  const stageRect = stage.getBoundingClientRect()
+  if (stageRect.width <= 0 || stageRect.height <= 0) return null
+  const layout = layoutOffsetWithin(frame, stage)
+  if (layout === null) return null
+
+  const stageStyle = window.getComputedStyle(stage)
+  const canvasInset = { x: frame.clientLeft, y: frame.clientTop }
+  const transformOrigin = resolveCanvasTransformOrigin(frame, canvasInset) ?? {
+    // 样式里画板以顶部中点为变换原点; 读不到计算样式时按同一规则兜底
+    x: CANVAS_WIDTH / 2,
+    y: 0,
+  }
+  return buildSpawnViewport({
+    stageRect: {
+      x: stageRect.left,
+      y: stageRect.top,
+      width: stageRect.width,
+      height: stageRect.height,
+    },
+    // 舞台上下内边距即顶部视口工具条与底部工具岛预留的占位, 新元素不落入其中
+    paddingTop: Number.parseFloat(stageStyle.paddingTop),
+    paddingBottom: Number.parseFloat(stageStyle.paddingBottom),
+    canvasOrigin: {
+      x: stageRect.left + stage.clientLeft + layout.x + canvasInset.x,
+      y: stageRect.top + stage.clientTop + layout.y + canvasInset.y,
+    },
+    transformOrigin,
+    pan,
+    scale,
+  })
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -643,7 +726,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   const runtimeModel = agentMode === 'real' ? effectiveModel : undefined
   const modeOptions = useMemo(
     () => [
-      { value: 'mock', label: 'Mock(离线演示)' },
+      { value: 'mock', label: 'Mock（离线演示）' },
       ...(activeRuntime.runtimeProvider === undefined
         ? []
         : [{ value: 'real', label: describeMode(activeRuntime.runtimeLabel, effectiveModel) }]),
@@ -715,6 +798,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     loadCanvasPromptQueue(activeSession?.id ?? 'default'),
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // 稳定的关闭回调:设置抽屉的焦点与 Esc 副作用以它为依赖,引用一旦变化就会在 App 重渲染时
+  // 把焦点抢回抽屉面板,导致压在抽屉上的确认弹窗关闭后焦点无法归还给触发按钮
+  const closeSettings = useCallback(() => setSettingsOpen(false), [])
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
@@ -1101,7 +1187,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenShowcase={() => setShowcaseOpen(true)}
-            activePresetLabel={`${activePreset.code} ${activePreset.name}`}
+            activePresetLabel={activePreset.name}
             modeLabel={describeModeShort(runtimeLabel, runtimeModel)}
             modeOptions={modeOptions}
             activeMode={agentMode}
@@ -1172,7 +1258,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
 
       <SettingsDrawer
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        onClose={closeSettings}
         modeOptions={modeOptions}
         activeMode={agentMode}
         onModeChange={handleModeChange}
@@ -1231,29 +1317,18 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       )}
 
       {confirmClearAllOpen && (
-        <div className="confirm-backdrop" role="presentation">
-          <div
-            className="confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-clear-all-title"
-          >
-            <h2 id="confirm-clear-all-title">清空所有画布？</h2>
-            <p>所有画布、对话记录和 Agent 历史都会从本机删除，这个操作不能撤销。</p>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="confirm-cancel"
-                onClick={() => setConfirmClearAllOpen(false)}
-              >
-                取消
-              </button>
-              <button type="button" className="confirm-danger" onClick={doClearAllCanvas}>
-                清空所有画布
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          titleId="confirm-clear-all-title"
+          title="清空所有画布？"
+          testId="confirm-dialog-clear-all"
+          confirmLabel="清空所有画布"
+          confirmTestId="confirm-dialog-clear-all-confirm"
+          cancelTestId="confirm-dialog-clear-all-cancel"
+          onConfirm={doClearAllCanvas}
+          onCancel={() => setConfirmClearAllOpen(false)}
+        >
+          <p>所有画布、对话记录和 Agent 历史都会从本机删除，这个操作不能撤销。</p>
+        </ConfirmDialog>
       )}
     </div>
   )
@@ -1370,6 +1445,30 @@ function WorkspaceShell({
   const { undo, redo, canUndo, canRedo, previewEpisodeRevert, revertEpisode, revertedEpisodes } =
     useCanvasUndo(store, activeSession?.id, activeActorId)
 
+  // 尚未定稿的元素：用户刚手工新建、还没来得及输入文字，暂不参与体检判定（只存在于内存中）
+  const draftLedger = useMemo(() => new DraftElementLedger(), [])
+  const [draftElementIds, setDraftElementIds] = useState<readonly string[]>([])
+
+  // 事务应用后同步台账；切换或重置画布时清空，之后所有元素都按原规则判定
+  useEffect(() => {
+    let lastKey: string | null = null
+    return store.subscribe((snap, event) => {
+      if (event.type === 'reset') {
+        draftLedger.clear()
+      } else if (event.type === 'transaction_applied' && event.transaction !== undefined) {
+        draftLedger.applyTransaction(event.transaction, snap.document)
+      } else {
+        return
+      }
+      const nextIds = draftLedger.getDraftIds(snap.document)
+      const key = nextIds.join('\u0000')
+      if (key !== lastKey) {
+        lastKey = key
+        setDraftElementIds(nextIds)
+      }
+    })
+  }, [draftLedger, store])
+
   const [rightTab, setRightTab] = useState<RightTab>('agent')
   const [rightWidth, setRightWidth] = useState(356)
   const [canvasMoreOpen, setCanvasMoreOpen] = useState(false)
@@ -1393,6 +1492,8 @@ function WorkspaceShell({
   const [spacePressed, setSpacePressed] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
+  // 导出菜单底部「开发者」分组：默认收起，故障复现包等开发用入口收在这里
+  const [exportDeveloperOpen, setExportDeveloperOpen] = useState(false)
   const [collabMenuOpen, setCollabMenuOpen] = useState(false)
   const [copiedShareLink, setCopiedShareLink] = useState(false)
 
@@ -1405,6 +1506,9 @@ function WorkspaceShell({
   const [editorAllowEmpty, setEditorAllowEmpty] = useState(false)
 
   const stageRef = useRef<HTMLDivElement>(null)
+  // 确认弹窗关闭后的焦点归还目标:菜单项随菜单卸载,焦点回到菜单入口而非已消失的菜单项
+  const canvasMoreBtnRef = useRef<HTMLButtonElement>(null)
+  const commandPaletteBtnRef = useRef<HTMLButtonElement>(null)
   const canvasSvgRef = useRef<SVGSVGElement | null>(null)
   const panStartRef = useRef<{ clientX: number; clientY: number; origin: Point } | null>(null)
   const clipboardRef = useRef<{
@@ -1419,13 +1523,13 @@ function WorkspaceShell({
   const visibleElements = elements.filter((el) => el.type !== 'scene')
   const elementCount = elements.length
 
+  // 元素的用户可读名称（元素 ID → 名称）：类型 + 名称，同名或无标题时以画布方位与序号区分。
+  // 图层列表、@ 提及选择器、命令面板与操作日志统一用它指代元素，界面不再出现元素 ID。
   const elementLabels = useMemo(() => {
-    const map: Record<string, string> = {}
-    for (const el of Object.values(snapshot.document.elements)) {
-      map[el.id] = elementReadableLabel(el)
-    }
-    return map
-  }, [snapshot.document.elements])
+    const ids = Object.keys(snapshot.document.elements)
+    const names = describeElements(snapshot.document, ids)
+    return Object.fromEntries(ids.map((id, index) => [id, names[index]!]))
+  }, [snapshot.document])
 
   const mentionableElements = useMemo<readonly MentionedElementRef[]>(
     () =>
@@ -1433,10 +1537,10 @@ function WorkspaceShell({
         .filter((el) => el.type !== 'connector')
         .map((el) => ({
           id: el.id,
-          label: elementReadableLabel(el),
+          label: elementLabels[el.id]!,
           type: el.type,
         })),
-    [snapshot.document.elements],
+    [snapshot.document.elements, elementLabels],
   )
 
   const attributionSummary = useMemo(
@@ -1479,7 +1583,11 @@ function WorkspaceShell({
     ],
   )
 
-  const healthReport = useMemo(() => analyzeCanvasHealth(snapshot.document), [snapshot.document])
+  // 体检只对「已成形」的内容下结论：尚未定稿的手工新建元素暂不参与判定
+  const healthReport = useMemo(
+    () => analyzeCanvasHealth(snapshot.document, { draftElementIds }),
+    [snapshot.document, draftElementIds],
+  )
 
   const centerViewportOnElements = useCallback(
     (ids: readonly string[]) => {
@@ -1564,6 +1672,8 @@ function WorkspaceShell({
       Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
 
     const onKeyDown = (event: KeyboardEvent) => {
+      // 页面存在打开的模态弹窗时不处理画布快捷键(只看页面状态,不依赖焦点位置)
+      if (hasOpenModal()) return
       if (event.code === 'Space' && !isEditable(event.target)) {
         setSpacePressed(true)
       }
@@ -1597,6 +1707,26 @@ function WorkspaceShell({
     [activeActorId, store],
   )
 
+  /**
+   * 手工新建节点（工具条、画布落点、剪贴板粘贴与克隆）：先登记「尚未定稿」再提交创建事务，
+   * 让刚落笔的元素立即获得体检宽限；事务提交失败时撤销登记。
+   */
+  const commitDraftCreate = useCallback(
+    (items: readonly CanvasElement[]) => {
+      const draftIds = items
+        .filter((item) => item.type !== 'connector' && item.type !== 'scene')
+        .map((item) => item.id)
+      draftLedger.register(draftIds)
+      try {
+        commitCreate(items)
+      } catch (error) {
+        draftLedger.unregister(draftIds)
+        throw error
+      }
+    },
+    [commitCreate, draftLedger],
+  )
+
   const commitBatchUpdates = useCallback(
     (updates: readonly ElementPatchUpdate[]) => {
       if (updates.length === 0) return
@@ -1625,7 +1755,12 @@ function WorkspaceShell({
   const handleDeleteSelected = useCallback(
     (ids: readonly string[]) => {
       if (ids.length === 0) return
-      store.applyTransaction(buildUserDeleteTransaction(ids, undefined, activeActorId))
+      // 新建后立即撤销再按 Delete 时, 选中项可能已不在画板上: 只删除仍存在的元素, 并清掉失效选中
+      const docElements = store.getDocument().elements
+      const liveIds = ids.filter((id) => docElements[id] !== undefined)
+      if (liveIds.length > 0) {
+        store.applyTransaction(buildUserDeleteTransaction(liveIds, undefined, activeActorId))
+      }
       store.setSelection([])
       store.clearTransientStates()
     },
@@ -1677,12 +1812,12 @@ function WorkspaceShell({
         }
       }
 
-      commitCreate(clones)
+      commitDraftCreate(clones)
       store.setSelection(newNodeIds)
       store.setHighlight(newNodeIds)
       store.setFocus(newNodeIds[0] ?? null)
     },
-    [commitCreate, store],
+    [commitDraftCreate, store],
   )
 
   // 全局快捷键: Cmd+K 命令面板 + Ctrl/Cmd+Shift+F 专注模式 + 复制/粘贴/克隆
@@ -1693,13 +1828,16 @@ function WorkspaceShell({
 
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey
-      if (mod && event.key.toLowerCase() === 'k') {
+      const key = event.key.toLowerCase()
+      // 页面存在打开的模态弹窗时不处理画布 / 全局快捷键(只看页面状态,不依赖焦点位置)。
+      // 唯一例外:命令面板自身就是模态弹窗,再次按 Ctrl/Cmd+K 仍用于关闭它。
+      if (hasOpenModal() && !(commandOpen && mod && key === 'k')) return
+      if (mod && key === 'k') {
         event.preventDefault()
         setCommandOpen((prev) => !prev)
         return
       }
       if (view !== 'canvas' || isEditable(event.target)) return
-      const key = event.key.toLowerCase()
       if (mod && event.shiftKey && key === 'f') {
         event.preventDefault()
         onToggleZenMode()
@@ -1753,7 +1891,7 @@ function WorkspaceShell({
             })
           }
         }
-        commitCreate(created)
+        commitDraftCreate(created)
         store.setSelection(newIds)
         store.setHighlight(newIds)
         store.setFocus(newIds[0] ?? null)
@@ -1770,31 +1908,75 @@ function WorkspaceShell({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [cloneElementsBatch, commitCreate, onToggleZenMode, store, view])
+  }, [cloneElementsBatch, commandOpen, commitDraftCreate, onToggleZenMode, store, view])
 
-  const nextToolbarPoint = (): Point => {
-    const step = (elementCount % 6) * 48
-    return { x: 80 + step, y: 80 + step }
+  /** 新建成功后置为选中态, 与在画布上点击选中元素的呈现一致(选中框 / 控制点 / 检查器立即出现) */
+  const selectCreatedElement = (elementId: string) => {
+    store.setSelection([elementId])
+    store.setHighlight([elementId])
+    store.setFocus(elementId)
+  }
+
+  /**
+   * 工具条新建: 以视口可视区域中心为基准取点(有选中元素时贴其下方或右侧),
+   * 与既有元素级联错开并夹取在画板内; 新元素因此不在视野内时平移视图使其居中可见。
+   */
+  const spawnElementFromViewport = (build: (position: Point) => CanvasElement, size: Size) => {
+    setView('canvas')
+    const docElements = Object.values(store.getDocument().elements)
+    const spawn = resolveElementSpawn({
+      viewport: measureSpawnViewport(stageRef.current, panOffset, effectiveScale),
+      canvasSize: CANVAS_SIZE,
+      size,
+      obstacles: collectSpawnObstacles(docElements),
+      anchor: resolveSpawnAnchor(store.getSnapshot().selectedIds, docElements),
+    })
+    const element = build(spawn.position)
+    commitDraftCreate([element])
+    selectCreatedElement(element.id)
+    if (spawn.panDelta.x !== 0 || spawn.panDelta.y !== 0) {
+      setPanOffset((prev) => ({
+        x: Math.round(prev.x + spawn.panDelta.x),
+        y: Math.round(prev.y + spawn.panDelta.y),
+      }))
+    }
+  }
+
+  /** 点击 / 双击处创建: 落点夹取在画板内, 不移动视图(点击处天然在视野内) */
+  const spawnElementAtPoint = (
+    build: (position: Point) => CanvasElement,
+    size: Size,
+    point: Point,
+  ) => {
+    const element = build(clampSpawnOrigin(point, size, CANVAS_SIZE))
+    commitDraftCreate([element])
+    selectCreatedElement(element.id)
   }
 
   const handleCreateText = () => {
-    setView('canvas')
-    commitCreate([buildTextElement(nextToolbarPoint(), '文本')])
+    spawnElementFromViewport((position) => buildTextElement(position, '文本'), DEFAULT_TEXT_SIZE)
     setActiveCreateTool('select')
   }
 
   const handleCreateShape = (kind: ShapeKind) => {
-    setView('canvas')
-    commitCreate([buildShapeElement(nextToolbarPoint(), kind)])
+    spawnElementFromViewport((position) => buildShapeElement(position, kind), DEFAULT_SHAPE_SIZE)
     setActiveCreateTool('select')
   }
 
   const handleCreateAtPoint = (point: Point) => {
     if (activeCreateTool === 'text') {
-      commitCreate([buildTextElement(point, '文本')])
+      spawnElementAtPoint(
+        (position) => buildTextElement(position, '文本'),
+        DEFAULT_TEXT_SIZE,
+        point,
+      )
       setActiveCreateTool('select')
     } else if (activeCreateTool !== 'select' && activeCreateTool !== 'pan') {
-      commitCreate([buildShapeElement(point, activeCreateTool)])
+      spawnElementAtPoint(
+        (position) => buildShapeElement(position, activeCreateTool),
+        DEFAULT_SHAPE_SIZE,
+        point,
+      )
       setActiveCreateTool('select')
     }
   }
@@ -1822,7 +2004,7 @@ function WorkspaceShell({
       return
     }
     if (point) {
-      commitCreate([buildTextElement(point, text)])
+      spawnElementAtPoint((position) => buildTextElement(position, text), DEFAULT_TEXT_SIZE, point)
     }
   }
 
@@ -2276,8 +2458,9 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-export-repro',
-        label: '导出故障复现快照包 (.repro.json)',
-        hint: '回归诊断',
+        label: '导出故障复现包 (.repro.json)',
+        // 故障复现包是给开发回归用的能力，在命令面板里以「开发者」标识与常规命令区分
+        hint: '开发者',
         run: handleExportRepro,
       },
       {
@@ -2303,7 +2486,7 @@ function WorkspaceShell({
       },
       ...THEME_PRESETS.map((preset) => ({
         id: `cmd-preset-${preset.id}`,
-        label: `切换主题：${preset.code} ${preset.name}`,
+        label: `切换主题：${preset.name}`,
         hint: preset.polarity === 'dark' ? '深色主题' : '浅色主题',
         run: () => onSelectPreset(preset.id),
       })),
@@ -2379,97 +2562,62 @@ function WorkspaceShell({
       />
 
       {confirmNewCanvasOpen && (
-        <div className="confirm-backdrop" role="presentation">
-          <div
-            className="confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-new-canvas-title"
-          >
-            <h2 id="confirm-new-canvas-title">新建画布？</h2>
-            <p>当前画布和对话记录会被清空，这个操作不能撤销。</p>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="confirm-cancel"
-                onClick={() => setConfirmNewCanvasOpen(false)}
-              >
-                取消
-              </button>
-              <button type="button" className="confirm-danger" onClick={doNewCanvas}>
-                新建画布
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          titleId="confirm-new-canvas-title"
+          title="新建画布？"
+          testId="confirm-dialog-new-canvas"
+          confirmLabel="新建画布"
+          confirmTestId="confirm-dialog-new-canvas-confirm"
+          cancelTestId="confirm-dialog-new-canvas-cancel"
+          onConfirm={doNewCanvas}
+          onCancel={() => setConfirmNewCanvasOpen(false)}
+          // 经命令面板打开时面板随即关闭,取消后把焦点还给命令面板的入口按钮
+          returnFocusTo={() => commandPaletteBtnRef.current}
+        >
+          <p>当前画布和对话记录会被清空，这个操作不能撤销。</p>
+        </ConfirmDialog>
       )}
 
       {confirmCloseCanvasOpen && (
-        <div className="confirm-backdrop" role="presentation">
-          <div
-            className="confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-close-canvas-title"
-          >
-            <h2 id="confirm-close-canvas-title">关闭当前画布？</h2>
-            <p>
-              「{activeSession?.title ?? '未命名画布'}」的画布和对话记录会删除，这个操作不能撤销。
-            </p>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="confirm-cancel"
-                onClick={() => setConfirmCloseCanvasOpen(false)}
-              >
-                取消
-              </button>
-              <button type="button" className="confirm-danger" onClick={doCloseCanvas}>
-                关闭画布
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          titleId="confirm-close-canvas-title"
+          title="关闭当前画布？"
+          testId="confirm-dialog-close-canvas"
+          confirmLabel="关闭画布"
+          confirmTestId="confirm-dialog-close-canvas-confirm"
+          cancelTestId="confirm-dialog-close-canvas-cancel"
+          onConfirm={doCloseCanvas}
+          onCancel={() => setConfirmCloseCanvasOpen(false)}
+          // 菜单项随菜单一起卸载,取消后把焦点还给菜单入口「更多画布操作」按钮
+          returnFocusTo={() => canvasMoreBtnRef.current}
+        >
+          <p>
+            「{activeSession?.title ?? '未命名画布'}」的画布和对话记录会删除，这个操作不能撤销。
+          </p>
+        </ConfirmDialog>
       )}
 
       {activePendingRevert !== null && (
-        <div className="confirm-backdrop" role="presentation">
-          <div
-            className="confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-revert-episode-title"
-            data-testid="confirm-revert-episode-dialog"
-          >
-            <h2 id="confirm-revert-episode-title">确认撤回本轮操作？</h2>
-            <p>
-              本次撤回将影响 {activePendingRevert.affectedCount} 个元素（恢复已删除{' '}
-              {activePendingRevert.createCount} 个、还原修改 {activePendingRevert.updateCount}{' '}
-              个、移除新建 {activePendingRevert.deleteCount} 个）
-              {activePendingRevert.deleteCount > 0 ? '，其中包含元素移除操作' : ''}。
-            </p>
-            {activePendingRevert.message !== undefined && (
-              <p className="confirm-revert-note">{activePendingRevert.message}</p>
-            )}
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="confirm-cancel"
-                onClick={() => setPendingRevert(null)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="confirm-danger"
-                data-testid="confirm-revert-episode-btn"
-                onClick={handleConfirmRevertEpisode}
-              >
-                确认撤回
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          titleId="confirm-revert-episode-title"
+          title="确认撤回本轮操作？"
+          testId="confirm-revert-episode-dialog"
+          confirmLabel="确认撤回"
+          confirmTestId="confirm-revert-episode-btn"
+          cancelTestId="confirm-revert-episode-cancel"
+          onConfirm={handleConfirmRevertEpisode}
+          onCancel={() => setPendingRevert(null)}
+        >
+          <p>
+            本次撤回将影响 {activePendingRevert.affectedCount} 个元素（恢复已删除{' '}
+            {activePendingRevert.createCount} 个、还原修改 {activePendingRevert.updateCount}{' '}
+            个、移除新建 {activePendingRevert.deleteCount} 个）
+            {activePendingRevert.deleteCount > 0 ? '，其中包含元素移除操作' : ''}。
+          </p>
+          {activePendingRevert.message !== undefined && (
+            <p className="confirm-revert-note">{activePendingRevert.message}</p>
+          )}
+        </ConfirmDialog>
       )}
 
       {workbenchToast !== null && (
@@ -2490,6 +2638,7 @@ function WorkspaceShell({
         open={commandOpen}
         onClose={() => setCommandOpen(false)}
         elements={elements}
+        elementLabels={elementLabels}
         commands={commandPaletteCommands}
         onFocusElement={(id) => {
           setView('canvas')
@@ -2654,12 +2803,19 @@ function WorkspaceShell({
                   ) : (
                     <div className="health-issue-list">
                       {healthReport.issues.map((issue) => (
-                        <div key={issue.id} className={`health-issue-item sev-${issue.severity}`}>
+                        <div
+                          key={issue.id}
+                          className={`health-issue-item sev-${issue.severity}`}
+                          data-issue-kind={issue.kind}
+                        >
                           <strong>{issue.title}</strong>
                           <p>{issue.description}</p>
                           <div className="health-issue-actions">
                             <button
                               type="button"
+                              className="health-locate-btn"
+                              data-testid="health-issue-locate-btn"
+                              title="在画布上选中并高亮涉及的元素"
                               onClick={() => {
                                 setView('canvas')
                                 focusElements(issue.elementIds)
@@ -2670,6 +2826,7 @@ function WorkspaceShell({
                             <button
                               type="button"
                               className="primary"
+                              data-testid="health-issue-fix-btn"
                               onClick={() => {
                                 setHealthOpen(false)
                                 store.setSelection(issue.elementIds)
@@ -2699,6 +2856,8 @@ function WorkspaceShell({
                   setHealthOpen(false)
                   setThemePickerOpen(false)
                   setCanvasMoreOpen(false)
+                  // 每次打开导出菜单都回到默认视图：「开发者」分组保持收起
+                  setExportDeveloperOpen(false)
                   setExportMenuOpen((prev) => !prev)
                 }}
               >
@@ -2734,15 +2893,35 @@ function WorkspaceShell({
                     <strong>导出 JSON 数据</strong>
                     <span>完整 CanvasDocument 结构化文档快照</span>
                   </button>
-                  <button
-                    type="button"
-                    className="popover-action-item"
-                    data-testid="export-repro-btn"
-                    onClick={handleExportRepro}
-                  >
-                    <strong>导出故障复现包</strong>
-                    <span>含文档、归因事务与会话轨迹，可直接投入回归集</span>
-                  </button>
+                  {/* 「开发者」分组默认收起：故障复现包面向开发回归，不与常规导出项混排 */}
+                  <div className="export-developer-group" data-testid="export-developer-group">
+                    <button
+                      type="button"
+                      className="export-developer-toggle"
+                      data-testid="export-developer-toggle"
+                      aria-expanded={exportDeveloperOpen}
+                      aria-controls="export-developer-items"
+                      onClick={() => setExportDeveloperOpen((prev) => !prev)}
+                    >
+                      <span>开发者</span>
+                      <span className="export-developer-hint">
+                        {exportDeveloperOpen ? '收起' : '展开'}
+                      </span>
+                    </button>
+                    {exportDeveloperOpen && (
+                      <div className="export-developer-items" id="export-developer-items">
+                        <button
+                          type="button"
+                          className="popover-action-item"
+                          data-testid="export-repro-btn"
+                          onClick={handleExportRepro}
+                        >
+                          <strong>导出故障复现包</strong>
+                          <span>含文档、归因事务与会话轨迹，可直接投入回归集</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -2849,7 +3028,7 @@ function WorkspaceShell({
                 type="button"
                 className={`icon-btn${themePickerOpen ? ' active' : ''}`}
                 data-testid="theme-preset-btn"
-                title={`切换工作台主题 · 当前：${activePreset.code} ${activePreset.name}`}
+                title={`切换工作台主题 · 当前：${activePreset.name}`}
                 aria-label="切换主题预设"
                 aria-haspopup="dialog"
                 aria-expanded={themePickerOpen}
@@ -2896,6 +3075,7 @@ function WorkspaceShell({
             )}
 
             <button
+              ref={commandPaletteBtnRef}
               type="button"
               className="icon-btn"
               data-testid="command-palette-btn"
@@ -2922,6 +3102,7 @@ function WorkspaceShell({
 
             <div className="topbar-popover-wrap">
               <button
+                ref={canvasMoreBtnRef}
                 type="button"
                 className={`icon-btn${canvasMoreOpen ? ' active' : ''}`}
                 data-testid="canvas-more-btn"
@@ -3147,7 +3328,8 @@ function WorkspaceShell({
                       setEditorAlign('left')
                       setEditorFontSize(14)
                       setEditorAllowEmpty(false)
-                      setEditorPoint(point)
+                      // 贴近画板边缘时夹取到画板内, 行内编辑器与最终文本框位置一致
+                      setEditorPoint(clampSpawnOrigin(point, DEFAULT_TEXT_SIZE, CANVAS_SIZE))
                     }}
                     onSelectionChange={(ids) => {
                       store.setSelection(ids)
@@ -3250,6 +3432,7 @@ function WorkspaceShell({
                         align={editorAlign}
                         fontSize={editorFontSize}
                         allowEmpty={editorAllowEmpty}
+                        canvasTheme={activePreset.canvas}
                         {...(editorSize === undefined
                           ? {}
                           : { width: editorSize.width, height: editorSize.height })}
@@ -3523,6 +3706,7 @@ function WorkspaceShell({
                       <Inspector
                         modeLabel={runtimeLabel}
                         elements={elements}
+                        elementLabels={elementLabels}
                         highlightedIds={snapshot.highlightedIds}
                         selectedIds={snapshot.selectedIds}
                         attributions={

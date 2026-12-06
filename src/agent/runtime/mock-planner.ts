@@ -88,7 +88,8 @@ function buildFlowElementsPayload(
         position: { x: 400, y: baseY },
         size: { width: 400, height: 40 },
         text: title,
-        style: { color: '#1d232b', fontSize: 18, textAlign: 'center' },
+        // 标题不写死文字色：缺省时由渲染层回退到当前画布视觉主题的文字色，深浅预设下都可读
+        style: { fontSize: 18, textAlign: 'center' },
       },
       {
         kind: 'shape',

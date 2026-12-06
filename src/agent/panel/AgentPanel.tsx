@@ -83,6 +83,41 @@ const MODEL_PRESETS = [
   'claude-sonnet-4-20250514',
 ]
 
+interface ApplyModeOption {
+  /** 该选项对应的执行前预览开关取值（true 为改动前先预览） */
+  readonly preview: boolean
+  readonly label: string
+  /** 该模式生效时 Agent 改动画布的行为，用于悬停提示 */
+  readonly description: string
+  readonly testId: string
+}
+
+/**
+ * 画布改动应用方式的两个选项。
+ * 文案与行为说明只在这里定义一份，右侧协作舱与全屏专注对话视图共用，保证两处入口一致。
+ * `preview-mode-toggle` 是既有定位器，保持挂在「改动前先预览」这一项上。
+ */
+const APPLY_MODE_GROUP_LABEL = 'Agent 改动画布的应用方式'
+const APPLY_MODE_OPTIONS: readonly ApplyModeOption[] = [
+  {
+    preview: false,
+    label: '自动应用',
+    description: 'Agent 的改动直接写入画布',
+    testId: 'auto-apply-mode-toggle',
+  },
+  {
+    preview: true,
+    label: '改动前先预览',
+    description: 'Agent 修改画布前会先展示半透明预览并等待确认',
+    testId: 'preview-mode-toggle',
+  },
+]
+
+/** 悬停提示：已生效的选项说明当前模式，未生效的选项说明点击后会切换到哪种模式 */
+function applyModeTitle(option: ApplyModeOption, active: boolean): string {
+  return `${active ? '当前为' : '点击后切换为'}「${option.label}」：${option.description}`
+}
+
 export interface AgentPanelProps {
   readonly deps: AgentPanelDeps
   /** 可选外部控制器:传入时复用外层单一 useAgentHarness 会话状态 */
@@ -950,16 +985,34 @@ function AgentPanelView({
               </div>
             )}
             {onPreviewModeChange !== undefined && (
-              <button
-                type="button"
-                className={`composer-pill-toggle${previewMode ? ' active' : ''}`}
-                aria-pressed={previewMode}
-                data-testid="preview-mode-toggle"
-                title="开启后 Agent 修改画布前会先展示半透明预览并等待确认"
-                onClick={() => onPreviewModeChange(!previewMode)}
+              <div
+                className="composer-mode-switch"
+                role="group"
+                aria-label={APPLY_MODE_GROUP_LABEL}
+                data-testid="apply-mode-switch"
               >
-                {previewMode ? '确认后应用' : '自动应用'}
-              </button>
+                {APPLY_MODE_OPTIONS.map((option) => {
+                  // 生效中的模式带激活样式且 aria-pressed 为 true，另一项保持未激活
+                  const active = option.preview === previewMode
+                  return (
+                    <button
+                      key={option.testId}
+                      type="button"
+                      className={`composer-mode-option${active ? ' active' : ''}`}
+                      aria-pressed={active}
+                      data-testid={option.testId}
+                      title={applyModeTitle(option, active)}
+                      onClick={() => {
+                        // 点击已生效的选项不重复回传，避免无意义的偏好写入
+                        if (active) return
+                        onPreviewModeChange(option.preview)
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  )
+                })}
+              </div>
             )}
             {onCustomModelChange !== undefined && (
               <div className="model-override-wrap" ref={modelWrapRef}>

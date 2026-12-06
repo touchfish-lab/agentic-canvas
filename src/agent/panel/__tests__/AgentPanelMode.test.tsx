@@ -36,7 +36,7 @@ function deps(): AgentPanelDeps {
 }
 
 const options = [
-  { value: 'mock', label: 'Mock(离线演示)' },
+  { value: 'mock', label: 'Mock（离线演示）' },
   { value: 'real', label: 'OpenAI · gpt-4o-mini' },
 ]
 

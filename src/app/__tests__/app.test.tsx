@@ -156,9 +156,20 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4)', () => {
     expect(port).not.toBeNull()
     const svg = document.querySelector('[data-component="canvas-view"] svg') as SVGSVGElement
 
+    // 连线终点取第二个矩形的中心: 新建落点默认跟随视口(无布局时回退画板中心并级联错开),
+    // 不再是固定的左上角坐标, 因此按元素实际几何取点
+    const secondBody = document.querySelectorAll('[data-type="shape"]')[1]?.querySelector('rect')
+    expect(secondBody).not.toBeNull()
+    const dropX =
+      Number(secondBody!.getAttribute('x')) + Number(secondBody!.getAttribute('width')) / 2
+    const dropY =
+      Number(secondBody!.getAttribute('y')) + Number(secondBody!.getAttribute('height')) / 2
+    expect(dropX).toBeGreaterThan(0)
+    expect(dropY).toBeGreaterThan(0)
+
     fireEvent.pointerDown(port, { clientX: 220, clientY: 120, pointerId: 3 })
-    fireEvent.pointerMove(svg, { clientX: 198, clientY: 168, pointerId: 3 })
-    fireEvent.pointerUp(svg, { clientX: 198, clientY: 168, pointerId: 3 })
+    fireEvent.pointerMove(svg, { clientX: dropX, clientY: dropY, pointerId: 3 })
+    fireEvent.pointerUp(svg, { clientX: dropX, clientY: dropY, pointerId: 3 })
 
     expect(document.querySelectorAll('[data-type="connector"]')).toHaveLength(1)
   })
