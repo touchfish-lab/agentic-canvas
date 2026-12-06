@@ -211,7 +211,7 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     const palette = page.getByTestId('command-palette')
     await expect(palette).toBeVisible()
     await palette.locator('input').fill('专注')
-    await expect(palette.locator('.command-item-hint')).toHaveText('Ctrl+Shift+F')
+    await expect(palette.locator('.command-item-shortcut')).toHaveText('Ctrl+Shift+F')
     await page.keyboard.press('Escape')
     await expect(palette).toHaveCount(0)
 
@@ -391,7 +391,7 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     const palette = page.getByTestId('command-palette')
     await palette.locator('input').fill('快捷键')
     await expect(palette.locator('.command-item')).toHaveCount(1)
-    await expect(palette.locator('.command-item-hint')).toHaveText('?')
+    await expect(palette.locator('.command-item-shortcut')).toHaveText('?')
     await palette.locator('.command-item').click()
     await expect(palette).toHaveCount(0)
     await expect(helpDialog(page)).toBeVisible()
@@ -539,7 +539,7 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     await page.keyboard.press('Control+k')
     const palette = page.getByTestId('command-palette')
     await palette.locator('input').fill('专注')
-    await expect(palette.locator('.command-item-hint')).toHaveText('⇧⌘F')
+    await expect(palette.locator('.command-item-shortcut')).toHaveText('⇧⌘F')
     await page.keyboard.press('Escape')
     await expect(palette).toHaveCount(0)
 

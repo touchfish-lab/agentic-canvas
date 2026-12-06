@@ -1800,8 +1800,12 @@
   font-size: 13px;
 }
 
-.command-item:hover {
+/* 键盘高亮与鼠标悬停是同一个状态(issue #156):由 aria-selected 驱动,不再另写 :hover 底色,
+   以免列表滚动、条目移到静止的指针下面时同时出现两处高亮。
+   用主题强调色描边,保证高亮在 8 套主题预设下都与面板底色可区分(对比度不低于 3:1) */
+.command-item[aria-selected='true'] {
   background: rgba(124, 158, 255, 0.14);
+  box-shadow: inset 0 0 0 2px var(--ac-accent, #7c9eff);
 }
 
 .command-group-tag {
@@ -1812,10 +1816,39 @@
   font-size: 11px;
 }
 
+/* 高亮项内的归类说明随主题取色:写死的颜色在部分主题预设的底色上不足 3:1 */
+.command-item[aria-selected='true'] .command-group-tag {
+  color: var(--ac-accent, #a5b4fc);
+}
+
 .command-item-hint {
   margin-left: auto;
   font-size: 11.5px;
   color: #64748b;
+}
+
+.command-item[aria-selected='true'] .command-item-hint {
+  color: var(--ac-muted, #94a3b8);
+}
+
+/* 行尾的快捷键徽标(issue #156):与帮助面板的按键徽标同一种写法 */
+.command-item-shortcut {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--ac-line-strong, rgba(148, 163, 184, 0.25));
+  border-radius: 6px;
+  background: var(--ac-accent-soft, rgba(148, 163, 184, 0.08));
+  color: var(--ac-text, inherit);
+  font-family: var(--ac-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* 归类说明已经把徽标推到行尾时,徽标紧随其后 */
+.command-item-hint + .command-item-shortcut {
+  margin-left: 0;
 }
 
 .command-empty {

@@ -109,17 +109,18 @@ describe('快捷键文案按平台显示(issue #157)', () => {
     expect(titleOf('zoom-out-btn')).toBe('缩小 (Ctrl+滚轮)')
     expect(titleOf('shortcuts-help-btn')).toBe('查看键盘快捷键 (?)')
 
-    // 3. 命令面板:专注模式的提示与顶栏按钮的提示是同一个写法;「查看快捷键」条目存在
+    // 3. 命令面板:专注模式的快捷键徽标与顶栏按钮的提示是同一个写法;「查看快捷键」条目存在
+    //   (issue #156 起快捷键显示在行尾的徽标里,不再占用归类说明)
     fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true })
     const palette = await screen.findByTestId('command-palette')
     const searchInput = within(palette).getByLabelText('搜索命令或画布元素')
     fireEvent.change(searchInput, { target: { value: '专注' } })
     const zenItem = within(palette).getByText('进入专注无界模式').closest('.command-item')!
-    expect(zenItem.querySelector('.command-item-hint')?.textContent).toBe('Ctrl+Shift+F')
+    expect(zenItem.querySelector('.command-item-shortcut')?.textContent).toBe('Ctrl+Shift+F')
     // 「查看快捷键」条目本身也带按键提示
     fireEvent.change(searchInput, { target: { value: '快捷键' } })
     const helpItem = within(palette).getByText('查看快捷键').closest('.command-item')!
-    expect(helpItem.querySelector('.command-item-hint')?.textContent).toBe('?')
+    expect(helpItem.querySelector('.command-item-shortcut')?.textContent).toBe('?')
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull())
 
@@ -167,7 +168,7 @@ describe('快捷键文案按平台显示(issue #157)', () => {
     const searchInput = within(palette).getByLabelText('搜索命令或画布元素')
     fireEvent.change(searchInput, { target: { value: '专注' } })
     const zenItem = within(palette).getByText('进入专注无界模式').closest('.command-item')!
-    expect(zenItem.querySelector('.command-item-hint')?.textContent).toBe('⇧⌘F')
+    expect(zenItem.querySelector('.command-item-shortcut')?.textContent).toBe('⇧⌘F')
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull())
 
