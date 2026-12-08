@@ -54,7 +54,8 @@ Mock Agent 必须(MUST)在不依赖网络与真实模型 API 的前提下工作,
 - **THEN** Mock Agent 可按脚本精确回放该序列,供测试断言
 
 ### Requirement: 离线智能动态规划 Mock Runtime
-Mock Runtime 必须在（MUST）完整保留 `ScriptedRuntime.load(script)` 既有静态脚本回放行为的基础上，支持通过可选 `planTurn` 生成器在无网络环境下动态读取真实 `CanvasStore` 快照与实时 `ToolExecutionResult` 进行多步工具调用与流式文本回复；默认 `createAppAssembly` 接入 `createSmartMockPlanner` 后，空白画布首轮示例请求生成标准 6 元素流程，非空画布追加创建自动避开既有元素坐标包围盒。
+
+Mock Runtime 必须在（MUST）完整保留 `ScriptedRuntime.load(script)` 既有静态脚本回放行为的基础上，支持通过可选 `planTurn` 生成器在无网络环境下动态读取真实 `CanvasStore` 快照与实时 `ToolExecutionResult` 进行多步工具调用与流式文本回复；默认 `createAppAssembly` 接入 `createSmartMockPlanner` 后，命中流程类措辞的请求在空白画布首轮生成标准 6 元素流程、非空画布追加创建自动避开既有元素坐标包围盒；离线规划器所有回复必须（MUST）用元素可读名称（`src/canvas/elementDisplayName.ts`）指代元素，不得（MUST NOT）输出元素 ID 或「registry」「chip」等内部术语。
 
 #### Scenario: 显式静态脚本回放与动态规划切换
 - **WHEN** 调用方通过 `runtime.load(script)` 装载静态脚本或未装载脚本且注入 `planTurn`
@@ -62,7 +63,7 @@ Mock Runtime 必须在（MUST）完整保留 `ScriptedRuntime.load(script)` 既�
 
 #### Scenario: 非空画布防重叠追加与版本汇总
 - **WHEN** 在已有元素的画布上经默认 Mock Runtime 先发起创建流程指令，再发起“总结谁改了什么”或画布体检修复指令
-- **THEN** 新建流程坐标位于已有元素下缘安全间距之外，后续总结或修复指令调用真实 `summarize_canvas_history`、`inspect_canvas`、`connect_elements`、`arrange_elements` 等内置工具并在回复中返回真实元素 ID
+- **THEN** 新建流程坐标位于已有元素下缘安全间距之外，后续总结或修复指令调用真实 `summarize_canvas_history`、`inspect_canvas`、`connect_elements`、`arrange_elements` 等内置工具并在回复里用元素可读名称说明涉及的元素
 
 ### Requirement: 三供应商真实 HTTP SSE 可替换性验证
 在同一 `createAppAssembly` 与 `AgentPanel` 装配链路及真实 `CanvasStore`、`ToolRegistry` 上，`mock`、`openai-compatible` 与 `anthropic` 三种 `AgentRuntimeProvider` 必须（MUST）均可完成同一套“创建带连线节点 → 调用只读工具汇报历史变更”多轮对话流程，无需对面板组件做任何分支修改。
@@ -81,3 +82,124 @@ Mock Runtime 必须在（MUST）完整保留 `ScriptedRuntime.load(script)` 既�
 #### Scenario: 带选区的显式连线与排布指令不被体检分支劫持
 - **WHEN** 画布存在 3 个未连线的自由图形且用户仅选中其中 2 个，并发出带工具名的显式排布或连线指令（如“用 `arrange_elements` 纵向排布选中节点”或“帮我用 `connect_elements` 连接选中节点”）
 - **THEN** 规划器直接路由至选区排布或选区连线分支，不调用 `inspect_canvas`，也不排布或连接选区外的第 3 个图形
+
+### Requirement: Mock 规划器生成的文本元素不写死文字色
+
+离线智能规划器 `createSmartMockPlanner` 创建的文本元素不得（MUST NOT）写死文字颜色；元素未显式指定颜色时，渲染层必须（MUST）回退到当前画布视觉主题的文字色，使 Mock 生成的标题节点在深色与浅色画布上都可读。
+
+#### Scenario: Mock 标题节点在深浅画布上均可读
+
+- **WHEN** 分别在 4 套深色预设与 4 套浅色预设的空白画布上经 Mock 创建示例流程
+- **THEN** 标题文本元素的样式不含 `color`，其画布文字取当前预设的文字色，文字与底色按 WCAG 公式实测的对比度不低于 4.5:1；自带实色底的步骤图形保持原有显式配色
+
+#### Scenario: 非空画布追加创建的标题同样不写死颜色
+
+- **WHEN** 在已有元素的画布上经 Mock 追加创建流程
+- **THEN** 追加创建的标题文本元素样式同样不含 `color`
+
+### Requirement: Agent 创建内容的边界策略
+
+Agent 创建的内容允许（MAY）超出画板范围，不做与用户拖拽一致的夹取；超出画板的内容由工作台保证可见与可达（见 `canvas-rendering` 与 `canvas-interactions`）。离线 Mock 追加生成时必须（MUST）把新内容放在既有内容下方并保持间距、不得（MUST NOT）与既有元素重叠；一组内容不得（MUST NOT）骑跨画板下边缘——按常规间距恰好横跨时必须（MUST）整组下移到画板之下。该策略不得（MUST NOT）使 Mock 评测基线回归。
+
+#### Scenario: 画板将满时整组仍放得下
+
+- **WHEN** 既有内容的底边距画板下边缘还足够放下一组内容，Mock 在其后追加生成
+- **THEN** 新内容紧接在既有内容下方并保持间距，整组仍在画板范围内
+
+#### Scenario: 画板将满时一组内容会横跨边缘
+
+- **WHEN** 按常规间距新的一组会横跨画板下边缘（标题在画板内、步骤框在画板外），Mock 追加生成
+- **THEN** 这一组整体下移到画板之下，不骑跨边缘，也不压在既有内容上
+
+#### Scenario: 画板已满后继续向下追加
+
+- **WHEN** 既有内容已经到达或超出画板下边缘，Mock 继续追加生成
+- **THEN** 新内容继续追加在既有内容下方，不夹取回画板范围内；生成结束后视图跟随使其进入视野
+
+#### Scenario: Mock 评测基线不回归
+
+- **WHEN** 运行 `npm run eval:mock`
+- **THEN** 36 题全部通过，通过率与零误伤率均为 100%
+
+### Requirement: 默认 Mock 模式首次体验的诚实回复
+
+离线规划器（`createSmartMockPlanner`）在未命中任何已支持规则时，必须（MUST）如实说明离线演示支持的范围与如何切换到真实模型，不得（MUST NOT）写入与输入内容无关的固定流程；离线演示支持的范围（示例流程、时间线、对比表、思维导图、海报，以及整理 / 体检 / 解释类指令）与切换真实模型的入口必须以单一事实来源导出，供回复与起始页说明共用同一份措辞。明确指出「流程」类措辞的请求必须（MUST）继续生成三步示例流程，但流程标题必须（MUST）取自输入主题；离开主题的三个步骤必须（MUST）在回复中说明只是占位。全部回复文本必须（MUST NOT）出现 `el-id-` 字样、`registry`、`chip` 等内部说法；涉及元素时一律使用可读名称。
+
+#### Scenario: 未命中规则的指令说明范围并给出切换入口
+
+- **WHEN** 用户在默认 Mock 模式向空白或非空画布发送一条不命中任何已支持规则的指令
+- **THEN** Agent 回复说明当前是离线演示、不支持这条指令、支持的范围，并给出切换到真实模型的入口
+- **AND** 画布不新增与输入无关的元素，本轮没有任何工具执行记录
+
+#### Scenario: 流程类请求的标题取自输入主题
+
+- **WHEN** 用户在默认 Mock 模式发送「画一个电商下单流程，包含支付和发货」
+- **THEN** 生成的流程标题体现输入主题（如「电商下单流程」），回复用标题指代该流程并说明三个步骤只是占位
+- **AND** 回复不含元素 ID 与「registry」「chip」等内部说法
+
+#### Scenario: 在工作区发送未命中规则的指令不改动画布
+
+- **WHEN** 画布上已有元素时发送一条未命中任何已支持规则的指令
+- **THEN** 画布元素逐个字段保持原样，对话流可见文本不含 `el-id-`，也不含内部说法
+
+### Requirement: 离线演示下就地微调快捷项的确定效果
+
+在默认 Mock 模式下，选中节点的「就地微调」三个快捷项（精简文案 / 扩展关联节点 / 统一排版风格）必须（MUST）各自产生确定结果：能在离线演示内做到的（精简文案、统一排版风格）必须（MUST）让被选元素产生可见变化，并在回复里说明这一点只是离线演示的固定规则；做不到的（扩展关联节点）必须（MUST）在回复里明确说明需要真实模型且不改动画布。快捷项的 `label` 与 `prompt` 必须（MUST）由选中工具条与离线规划器共用同一份定义，避免两边措辞失配。
+
+#### Scenario: 精简文案截短节点文字
+
+- **WHEN** 用户选中一个文字较长的节点并点击「精简文案」
+- **THEN** 节点文字被截短（保留第一句），回复说明已精简的元素名称与「离线演示只做截短、没有改写措辞」
+
+#### Scenario: 统一排版风格让节点产生可见变化
+
+- **WHEN** 用户选中一个图形节点并点击「统一排版风格」
+- **THEN** 该节点换成统一配色，图形尺寸与位置不变，回复说明已统一的元素名称与离线演示套用的固定规则
+
+#### Scenario: 扩展关联节点如实说明需要真实模型
+
+- **WHEN** 用户选中元素并点击「扩展关联节点」
+- **THEN** 画布不新增元素，回复明确说明离线演示做不到并给出切换到真实模型的入口
+
+### Requirement: `@` 提及组合的用户指令不回显元素 ID
+
+`composePromptWithContext` 组合出的用户指令文本会作为用户消息显示在对话里，因此必须（MUST）只写被提及元素的可读名称，不得（MUST NOT）回显 `(el-id-…)`，也不得（MUST NOT）在名称外再套一层引号造成嵌套括号；被提及元素 ID 仍必须（MUST）由 ContextBuilder 通过 `mentionedIds` 结构化注入 `<canvas_context>`，去掉文本里的 ID 不减损模型可用信息。
+
+#### Scenario: 带 `@` 提及发送消息对话流不含元素 ID
+
+- **WHEN** 用户在画布工作台通过 `@` 提及一个元素并发送消息
+- **THEN** 用户消息气泡只写元素可读名称（如「矩形「用户指令」」），不含 `el-id-`，也不出现嵌套引号
+- **AND** Agent 回复用元素名称指代被提及的元素，整个对话流可见文本不含 `el-id-`
+
+### Requirement: 供应商请求失败必须保留状态码与服务端说明并编排为可读文案
+
+真实 provider 适配器在 HTTP 响应为非 2xx 时必须（MUST）在错误对象上保留状态码与完整响应体，并从响应体中解析出服务端说明（依次识别 `{ error: string }`、`{ error: { message } }`、`{ message }`、纯文本与 HTML 标题）；错误文案必须（MUST）由状态码映射为「发生了什么 / 建议做什么 / 服务端原文与状态码」三行固定格式，不得（MUST NOT）只报告状态码。请求没有送达服务端或回复中途断开时，Runtime 必须（MUST）分别给出「无法连接」与「连接中断」的可读文案并保留原始错误文本。错误事件的可重试标记与既有重试策略必须（MUST）保持不变；状态码映射、文案与解析必须（MUST）集中在 `src/agent/` 下的单一模块。
+
+#### Scenario: 同源代理返回 401 与中文说明
+
+- **WHEN** 服务端代理返回 HTTP 401 且响应体为 `{ "error": "OPENAI_API_KEY 未配置" }`
+- **THEN** OpenAI-compatible 与 Anthropic 适配器抛出的错误都保留状态码 401 与原始响应体
+- **AND** message 为「API Key 未配置或无效，请到设置 → 连接大模型供应商填写」、对应的建议动作、以及「服务端返回（HTTP 401）：OPENAI_API_KEY 未配置」三行
+
+#### Scenario: 模型不存在、限流与服务端故障按状态码归类
+
+- **WHEN** 服务端分别返回 404（模型不存在）、429（限流）与 5xx（服务端故障）
+- **THEN** 错误文案分别说明「模型不存在，或当前供应商不提供这个模型」并建议检查默认模型名称、「请求过于频繁，或调用额度已用完」并建议稍后重试、「大模型服务暂时不可用」并建议稍后重试
+- **AND** 每条文案的第三行都带有实际状态码与服务端说明原文
+
+#### Scenario: 请求没有送达服务端或回复中途断开
+
+- **WHEN** 请求在送达服务端之前失败（如 `Failed to fetch`），或流在结束标记之前中断
+- **THEN** Runtime 发出的错误事件 message 分别为「无法连接到大模型服务」与「连接中途断开，回复没有接收完整」的可读文案及建议动作
+- **AND** 原始错误文本保留在第三行，错误事件的 `retryable` 仍为 `true`
+
+#### Scenario: 不是供应商失败的错误保持原文
+
+- **WHEN** Runtime 捕获到的是带自有说明的 `ProviderRequestError`（如工具入参不是合法 JSON）或其它未知错误
+- **THEN** 错误事件的 message 保持原文，不被改写成连接失败或服务端失败
+
+#### Scenario: 可读文案可被还原为结构化信息
+
+- **WHEN** 对编排后的错误文案执行还原解析
+- **THEN** 得到失败类别、可读文案、建议动作、状态码（没有收到服务端响应时为空）与服务端说明原文
+- **AND** 对不符合该格式的文本（其它 Runtime 错误、Mock 失败脚本）返回空
