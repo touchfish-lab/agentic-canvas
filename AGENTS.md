@@ -81,7 +81,7 @@ issue 必须具体到验收细节,不接受「优化一下 XX」「完善相关�
 | `npm run typecheck`                                          | 前端、服务端与 QA（`tsconfig.qa.json`）全量类型检查                                                         |
 | `npm test`                                                   | vitest 单次运行（含 `fast-check` 混沌属性测试,`npm run test:watch` 为监听模式）                             |
 | `npm run build` / `npm run build:server`                     | 前端类型检查与生产构建 / 独立 Node 服务端编译                                                               |
-| `npm run eval:mock` / `npm run test:matrix`                  | 36 题离线无头 AI 评测门禁 / 40 项 E2E 功能追踪矩阵覆盖校验（均为 CI 必过项）                                |
+| `npm run eval:mock` / `npm run test:matrix`                  | 36 题离线无头 AI 评测门禁 / 63 项 E2E 功能追踪矩阵覆盖校验（均为 CI 必过项）                                |
 | `npm run test:e2e` / `npm run test:gaps`                     | 真机 Playwright Chromium E2E 全量回归 / 覆盖率与 8 项定向变异探针审计                                       |
 | `npx -y @fission-ai/openspec@1.14.0 validate --all --strict` | OpenSpec 全量规格与变更严格校验                                                                             |
 
