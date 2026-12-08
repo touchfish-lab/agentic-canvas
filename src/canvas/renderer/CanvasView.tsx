@@ -264,11 +264,19 @@ export function CanvasView({
 
   const [alignmentGuides, setAlignmentGuides] = useState<readonly AlignmentGuide[]>([])
 
-  const [marquee, setMarquee] = useState<{
+  interface MarqueeState {
     readonly start: Point
     readonly current: Point
     readonly additive: boolean
-  } | null>(null)
+  }
+
+  const [marquee, setMarquee] = useState<MarqueeState | null>(null)
+  /** 同步镜像框选态，避免高负载下同批次连续 pointerdown/pointermove/pointerup 读到旧闭包 */
+  const marqueeRef = useRef<MarqueeState | null>(null)
+  const updateMarquee = useCallback((next: MarqueeState | null) => {
+    marqueeRef.current = next
+    setMarquee(next)
+  }, [])
 
   const [connect, setConnect] = useState<{
     readonly fromId: string
@@ -485,7 +493,7 @@ export function CanvasView({
     const startPoint = toCanvasPoint(event, event.currentTarget)
     suppressNextBlankClickRef.current = false
     event.currentTarget.setPointerCapture?.(event.pointerId)
-    setMarquee({
+    updateMarquee({
       start: startPoint,
       current: startPoint,
       additive: event.shiftKey,
@@ -499,10 +507,11 @@ export function CanvasView({
   })
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (marquee !== null) {
+    const activeMarquee = marqueeRef.current
+    if (activeMarquee !== null) {
       const point = toCanvasPoint(event, event.currentTarget)
-      setMarquee({
-        ...marquee,
+      updateMarquee({
+        ...activeMarquee,
         current: point,
       })
       return
@@ -650,14 +659,18 @@ export function CanvasView({
   }
 
   const finishMarquee = (endPoint: Point) => {
-    if (marquee === null) return
-    const movedDistance = Math.hypot(endPoint.x - marquee.start.x, endPoint.y - marquee.start.y)
+    const activeMarquee = marqueeRef.current
+    if (activeMarquee === null) return
+    const movedDistance = Math.hypot(
+      endPoint.x - activeMarquee.start.x,
+      endPoint.y - activeMarquee.start.y,
+    )
     if (movedDistance >= MARQUEE_MIN_DRAG_PX) {
       const box = {
-        x: Math.min(marquee.start.x, endPoint.x),
-        y: Math.min(marquee.start.y, endPoint.y),
-        width: Math.abs(endPoint.x - marquee.start.x),
-        height: Math.abs(endPoint.y - marquee.start.y),
+        x: Math.min(activeMarquee.start.x, endPoint.x),
+        y: Math.min(activeMarquee.start.y, endPoint.y),
+        width: Math.abs(endPoint.x - activeMarquee.start.x),
+        height: Math.abs(endPoint.y - activeMarquee.start.y),
       }
       const docElements = snapshot.document.elements
       const hitIds: string[] = []
@@ -681,13 +694,13 @@ export function CanvasView({
         }
       }
 
-      const nextSelection = marquee.additive
+      const nextSelection = activeMarquee.additive
         ? Array.from(new Set([...snapshot.selectedIds, ...hitIds]))
         : hitIds
       applySelection(nextSelection)
       suppressNextBlankClickRef.current = true
     }
-    setMarquee(null)
+    updateMarquee(null)
   }
 
   const handlePointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -698,7 +711,7 @@ export function CanvasView({
     } catch {
       // 忽略未捕获指针释放异常
     }
-    if (marquee !== null) {
+    if (marqueeRef.current !== null) {
       finishMarquee(toCanvasPoint(event, event.currentTarget))
       return
     }
@@ -733,8 +746,8 @@ export function CanvasView({
   }
 
   const handlePointerCancel = () => {
-    if (marquee !== null) {
-      setMarquee(null)
+    if (marqueeRef.current !== null) {
+      updateMarquee(null)
       return
     }
     if (connect !== null) {
