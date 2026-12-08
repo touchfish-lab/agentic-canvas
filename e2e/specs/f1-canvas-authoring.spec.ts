@@ -144,11 +144,35 @@ test.describe('F1 画布手工建图与真实几何交互', () => {
 
     // 2. 先清除单选浮条再空白拖拽框选全部三个节点，使用检查器多选顶部对齐与横向等距分布 (@F1.4)
     await page.keyboard.press('Escape')
-    const svgBox = await page.locator('.canvas-frame svg').first().boundingBox()
+    await expect(rightPort).toBeHidden()
+    const nodeC = page.locator('.canvas-frame svg g[data-element-id="node-c"]')
+    const [svgBox, boxA, boxB, boxC] = await Promise.all([
+      page.locator('.canvas-frame svg').first().boundingBox(),
+      nodeA.boundingBox(),
+      nodeB.boundingBox(),
+      nodeC.boundingBox(),
+    ])
     expect(svgBox).not.toBeNull()
-    await page.mouse.move(svgBox!.x + 30, svgBox!.y + 30)
+    expect(boxA).not.toBeNull()
+    expect(boxB).not.toBeNull()
+    expect(boxC).not.toBeNull()
+
+    // 基于三节点真实包围盒计算框选起终点，并夹紧在 <svg> 可视边界内，避免终点越入右侧工作台
+    const startX = Math.max(svgBox!.x + 12, Math.min(boxA!.x, boxB!.x, boxC!.x) - 24)
+    const startY = Math.max(svgBox!.y + 12, Math.min(boxA!.y, boxB!.y, boxC!.y) - 24)
+    const endX = Math.min(
+      svgBox!.x + svgBox!.width - 12,
+      Math.max(boxA!.x + boxA!.width, boxB!.x + boxB!.width, boxC!.x + boxC!.width) + 24,
+    )
+    const endY = Math.min(
+      svgBox!.y + svgBox!.height - 12,
+      Math.max(boxA!.y + boxA!.height, boxB!.y + boxB!.height, boxC!.y + boxC!.height) + 24,
+    )
+
+    await page.mouse.move(startX, startY)
     await page.mouse.down()
-    await page.mouse.move(svgBox!.x + 860, svgBox!.y + 360, { steps: 10 })
+    await page.mouse.move(endX, endY, { steps: 10 })
+    await expect(page.locator('[data-role="marquee-box"]')).toBeVisible()
     await page.mouse.up()
 
     await page.getByTestId('right-tab-inspector').click()

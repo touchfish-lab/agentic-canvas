@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { CanvasElement, ConnectorElement, ShapeElement } from '../../shared/element'
 import { type AttributedTransaction, createHlc } from '../../shared/transaction'
 import { deriveElementAttributions } from '../attribution'
@@ -104,6 +104,52 @@ describe('CanvasView M2 交互打磨与视觉修复', () => {
     fireEvent.pointerUp(svg, { shiftKey: true, clientX: 650, clientY: 500, pointerId: 2 })
 
     expect(store.getSnapshot().selectedIds).toEqual(['s1', 's2', 's3'])
+  })
+
+  it('同批次连续派发 pointerdown/pointermove/pointerup 时不因 React 闭包滞后丢失框选', () => {
+    const store = seedStore([
+      makeShape('fast-1', 60, 60),
+      makeShape('fast-2', 200, 80),
+      makeShape('fast-3', 520, 400),
+    ])
+    const onSelectionChange = vi.fn((ids: readonly string[]) => store.setSelection(ids))
+    const { container } = render(
+      <CanvasView store={store} width={800} height={600} onSelectionChange={onSelectionChange} />,
+    )
+
+    const svg = container.querySelector('svg') as SVGSVGElement
+    const bg = container.querySelector('[data-role="canvas-background"]') as SVGRectElement
+
+    // 在同一个 act 批次内同步触发完整指针序列（模拟高负载下中间尚未重渲染）
+    act(() => {
+      bg.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          clientX: 40,
+          clientY: 40,
+          pointerId: 7,
+        }),
+      )
+      svg.dispatchEvent(
+        new PointerEvent('pointermove', {
+          bubbles: true,
+          clientX: 340,
+          clientY: 200,
+          pointerId: 7,
+        }),
+      )
+      svg.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          clientX: 340,
+          clientY: 200,
+          pointerId: 7,
+        }),
+      )
+    })
+
+    expect(store.getSnapshot().selectedIds).toEqual(['fast-1', 'fast-2'])
   })
 
   it('支持 Shift+Click 多选切换与多节点整组原子拖拽', () => {
