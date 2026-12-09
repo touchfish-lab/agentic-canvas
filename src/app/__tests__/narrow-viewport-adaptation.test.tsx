@@ -49,7 +49,7 @@ function restoreViewportWidth(): void {
 }
 
 function enterWorkspace(): void {
-  fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
+  expect(screen.getByTestId('workbench-shell')).toBeTruthy()
 }
 
 function toggleRightPanel(): HTMLElement {
@@ -73,65 +73,29 @@ afterEach(() => {
   restoreViewportWidth()
 })
 
-describe('窄窗口下右侧面板默认收起（issue #153）', () => {
-  it('1024 宽进入空白工作区默认收起，展开后仍停在「AI 协作」', () => {
+describe('「对话与审计」抽屉默认收起且不受窗口宽度改写（issue #153 / #191）', () => {
+  it('1024 宽与 1440 宽冷启动抽屉均默认收起，展开后停在「AI 协作」', () => {
     setViewportWidth(1024)
-    render(<App autoSyncProviderSettings={false} />)
+    const narrow = render(<App autoSyncProviderSettings={false} />)
     enterWorkspace()
 
-    // 默认收起：页面上没有右侧面板，开关的 aria-pressed 反映收起
     expect(rightWorkbench()).toBeNull()
     expect(toggleRightPanel()).toHaveAttribute('aria-pressed', 'false')
 
-    // 一键展开后进入该面板，标签仍停在「AI 协作」
     fireEvent.click(toggleRightPanel())
     expect(rightWorkbench()).not.toBeNull()
     expect(screen.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
-  })
+    narrow.unmount()
 
-  it('宽窗口（1440）默认展开，行为与原先一致', () => {
+    window.localStorage.clear()
     setViewportWidth(1440)
     render(<App autoSyncProviderSettings={false} />)
     enterWorkspace()
-
-    expect(rightWorkbench()).not.toBeNull()
-    expect(toggleRightPanel()).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
-  })
-
-  it('尚未做出选择时，默认态跟随窗口宽度：放宽自动展开，缩回自动收起', () => {
-    setViewportWidth(1024)
-    render(<App autoSyncProviderSettings={false} />)
-    enterWorkspace()
-    expect(rightWorkbench()).toBeNull()
-
-    resizeViewport(1440)
-    expect(rightWorkbench()).not.toBeNull()
-    expect(toggleRightPanel()).toHaveAttribute('aria-pressed', 'true')
-
-    resizeViewport(1024)
     expect(rightWorkbench()).toBeNull()
     expect(toggleRightPanel()).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('用户手动收起后，窗口尺寸变化不改写这个选择', () => {
-    setViewportWidth(1440)
-    render(<App autoSyncProviderSettings={false} />)
-    enterWorkspace()
-
-    // 宽窗口下用户手动收起
-    fireEvent.click(toggleRightPanel())
-    expect(rightWorkbench()).toBeNull()
-
-    // 缩窄再放宽都保持收起
-    resizeViewport(1024)
-    expect(rightWorkbench()).toBeNull()
-    resizeViewport(1920)
-    expect(rightWorkbench()).toBeNull()
-    expect(toggleRightPanel()).toHaveAttribute('aria-pressed', 'false')
-  })
-
-  it('窄窗口下手动展开后，放宽再缩窄都保持展开', () => {
+  it('窗口在窄/宽之间变化不改写用户已做出的展开 / 收起选择', () => {
     setViewportWidth(1024)
     render(<App autoSyncProviderSettings={false} />)
     enterWorkspace()
@@ -144,6 +108,12 @@ describe('窄窗口下右侧面板默认收起（issue #153）', () => {
     resizeViewport(1024)
     expect(rightWorkbench()).not.toBeNull()
     expect(toggleRightPanel()).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(toggleRightPanel())
+    expect(rightWorkbench()).toBeNull()
+    resizeViewport(1920)
+    expect(rightWorkbench()).toBeNull()
+    expect(toggleRightPanel()).toHaveAttribute('aria-pressed', 'false')
   })
 })
 
@@ -200,22 +170,23 @@ describe('窄窗口下顶栏动作收进「更多画布操作」（issue #153）
     expect(document.querySelector('.app-shell')?.classList.contains('is-zen-mode')).toBe(true)
   })
 
-  it('宽窗口下四个按钮直接在顶栏，菜单不重复列出它们', () => {
+  it('宽窗口下体检与协同在顶栏，导出/主题/专注常驻「更多画布操作」菜单', () => {
     setViewportWidth(1440)
     render(<App autoSyncProviderSettings={false} />)
     enterWorkspace()
 
     expect(screen.getByTestId('health-check-btn')).toBeTruthy()
-    expect(screen.getByTestId('export-menu-btn')).toBeTruthy()
     expect(screen.getByTestId('collab-menu-btn')).toBeTruthy()
-    expect(screen.getByTestId('zen-mode-toggle-btn')).toBeTruthy()
+    expect(screen.queryByTestId('export-menu-btn')).toBeNull()
+    expect(screen.queryByTestId('zen-mode-toggle-btn')).toBeNull()
 
     openMoreMenu()
     const menu = screen.getByTestId('canvas-more-popover')
     expect(within(menu).queryByTestId('canvas-more-health-item')).toBeNull()
-    expect(within(menu).queryByTestId('canvas-more-export-item')).toBeNull()
     expect(within(menu).queryByTestId('canvas-more-collab-item')).toBeNull()
-    expect(within(menu).queryByTestId('canvas-more-zen-item')).toBeNull()
+    expect(within(menu).getByTestId('canvas-more-export-item')).toBeTruthy()
+    expect(within(menu).getByTestId('canvas-more-theme-item')).toBeTruthy()
+    expect(within(menu).getByTestId('canvas-more-zen-item')).toBeTruthy()
   })
 })
 

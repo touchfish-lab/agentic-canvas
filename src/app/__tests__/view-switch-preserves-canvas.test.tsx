@@ -71,8 +71,15 @@ describe('切视图不丢 Agent 创建的画布内容', () => {
 
     const { container } = render(<App />)
 
-    fireEvent.change(screen.getByLabelText('指令输入'), { target: { value: '画一个标题' } })
-    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    // 从「更多画布操作」切入全屏对话视图
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    fireEvent.click(screen.getByTestId('open-feed-view-menu-item'))
+
+    const feedInput = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      '.feed-shell [data-agent-input]',
+    )!
+    fireEvent.change(feedInput, { target: { value: '画一个标题' } })
+    fireEvent.keyDown(feedInput, { key: 'Enter' })
 
     // Agent 落库后顶栏计数应先变成 1
     await waitFor(() => {

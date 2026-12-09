@@ -98,14 +98,19 @@ describe('从错误气泡打开设置(完整链路)', () => {
   async function triggerProvider401(): Promise<HTMLElement> {
     render(<App />)
 
-    // 落地页切到真实模型并发送指令:请求打到同源代理,被拦截为 401
+    // 顶栏切到真实模型，展开抽屉并发送指令:请求打到同源代理,被拦截为 401
     fireEvent.change(screen.getByRole('combobox', { name: 'Agent 模式' }), {
       target: { value: 'real' },
     })
-    fireEvent.change(screen.getByLabelText('指令输入'), { target: { value: '画一个三层架构图' } })
-    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    const drawer = screen.getByTestId('right-workbench')
+    const input = drawer.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      '[data-agent-input]',
+    )!
+    fireEvent.change(input, { target: { value: '画一个三层架构图' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
 
-    const bubble = await screen.findByTestId('agent-error-bubble')
+    const bubble = await within(drawer).findByTestId('agent-error-bubble')
     await within(bubble).findByText('服务端返回（HTTP 401）：OPENAI_API_KEY 未配置')
     expect(upstreamCalls.some((url) => url.includes('/api/openai/chat/completions'))).toBe(true)
     expect(screen.queryByRole('dialog', { name: '设置' })).toBeNull()

@@ -141,7 +141,7 @@ test.describe('F9.9 展示页演示画布与地址栏（issue #151）', () => {
 
     // 2. 加载演示：回到工作区，出现一次轻提示说明已新建演示画布
     await page.getByTestId('showcase-demo-arch').click()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
     await expect(showcase).toHaveCount(0)
     const toast = page.getByTestId('app-global-toast')
     await expect(toast).toHaveCount(1)
@@ -187,7 +187,7 @@ test.describe('F9.9 展示页演示画布与地址栏（issue #151）', () => {
 
     // 加载演示：新建并打开演示画布
     await page.getByTestId('showcase-demo-arch').click()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
     await expect(page.getByTestId('showcase-page')).toHaveCount(0)
     await expect(page.getByTestId('app-global-toast')).toHaveCount(1)
     await expect(page.locator(ALL_GROUPS)).toHaveCount(TEMPLATE_COUNT)
@@ -198,7 +198,7 @@ test.describe('F9.9 展示页演示画布与地址栏（issue #151）', () => {
 
     // 刷新：停留在工作区里的演示画布，不再回到展示页
     await page.reload()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
     await expect(page.getByTestId('showcase-page')).toHaveCount(0)
     await expect(page.locator(ALL_GROUPS)).toHaveCount(TEMPLATE_COUNT)
     expect(await readRecentList(page)).toEqual(expectedRecentList)
@@ -221,7 +221,7 @@ test.describe('F9.9 展示页演示画布与地址栏（issue #151）', () => {
       await expect(page.getByTestId('showcase-page')).toBeVisible()
 
       await page.getByTestId(exit.testId).click()
-      await expect(page.getByTestId('right-workbench')).toBeVisible()
+      await expect(page.locator('.canvas-stage')).toBeVisible()
       await expect(page.getByTestId('showcase-page')).toHaveCount(0)
 
       // 地址栏：展示页参数已去掉，其余参数与路径保持不变
@@ -235,7 +235,7 @@ test.describe('F9.9 展示页演示画布与地址栏（issue #151）', () => {
 
       // 刷新：停留在工作区，不再回到展示页
       await page.reload()
-      await expect(page.getByTestId('right-workbench')).toBeVisible()
+      await expect(page.locator('.canvas-stage')).toBeVisible()
       await expect(page.getByTestId('showcase-page')).toHaveCount(0)
       await expect(page.locator(ALL_GROUPS)).toHaveCount(originalCount)
       expect(new URL(page.url()).search).toBe('?trace=1')

@@ -87,15 +87,15 @@ function readBlobText(blob: Blob): Promise<string> {
   })
 }
 
-/** 挂载应用并进入空白工作区：首次进入要先过起始页，应用里已有画布时会直接恢复到工作区 */
+/** 挂载应用并确认工作台已就绪 */
 async function enterBlankWorkspace(): Promise<void> {
   render(<App autoSyncProviderSettings={false} />)
-  await waitFor(() => {
-    const startBlank = screen.queryByRole('button', { name: /从空白画布开始/ })
-    if (startBlank !== null) fireEvent.click(startBlank)
-    expect(screen.queryByTestId('export-menu-btn')).not.toBeNull()
-  })
-  await screen.findByTestId('right-workbench')
+  await screen.findByTestId('workbench-shell')
+}
+
+function openExportMenu(): void {
+  fireEvent.click(screen.getByTestId('canvas-more-btn'))
+  fireEvent.click(screen.getByTestId('canvas-more-export-item'))
 }
 
 function toastText(): string {
@@ -119,7 +119,7 @@ describe('四种导出统一给出成败反馈（issue #161）', () => {
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
 
     // 1. SVG：同步导出，提示立即出现，以普通状态播报
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     fireEvent.click(screen.getByTestId('export-svg-btn'))
     expect(toastText()).toBe('已导出 未命名画布.svg')
     expect(screen.getByTestId('app-global-toast').getAttribute('role')).toBe('status')
@@ -127,17 +127,17 @@ describe('四种导出统一给出成败反馈（issue #161）', () => {
     expect(env.textBlobs[0]?.type).toBe('image/svg+xml;charset=utf-8')
 
     // 2. PNG：异步生成，完成后才提示
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     fireEvent.click(screen.getByTestId('export-png-btn'))
     await waitFor(() => expect(toastText()).toBe('已导出 未命名画布.png'))
 
     // 3. JSON
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     fireEvent.click(screen.getByTestId('export-json-btn'))
     expect(toastText()).toBe('已导出 未命名画布.json')
 
     // 4. 故障复现包：入口在默认收起的「开发者」分组里
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     fireEvent.click(screen.getByTestId('export-developer-toggle'))
     fireEvent.click(screen.getByTestId('export-repro-btn'))
     expect(toastText()).toBe('已导出 未命名画布.repro.json')
@@ -155,7 +155,7 @@ describe('四种导出统一给出成败反馈（issue #161）', () => {
     const env = stubExportCapabilities('no-canvas')
     await enterBlankWorkspace()
 
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     fireEvent.click(screen.getByTestId('export-png-btn'))
     await waitFor(() => expect(toastText()).toBe(PNG_FAILURE_TEXT))
 
@@ -171,7 +171,7 @@ describe('四种导出统一给出成败反馈（issue #161）', () => {
     const env = stubExportCapabilities('decode-fails')
     await enterBlankWorkspace()
 
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     fireEvent.click(screen.getByTestId('export-png-btn'))
     await waitFor(() =>
       expect(toastText()).toBe('导出 PNG 失败：浏览器无法解码画布图像，可改用「导出 SVG 矢量图」'),
@@ -181,11 +181,10 @@ describe('四种导出统一给出成败反馈（issue #161）', () => {
 
   it('画布尚未显示时经命令面板导出，给出失败提示而不是没有反馈', async () => {
     const env = stubExportCapabilities('ok')
-    // 从起始页带指令进入：工作区停在对话视图，承载导出的画布尚未挂载
+    // 切入全屏对话视图：承载导出的画布尚未挂载
     render(<App autoSyncProviderSettings={false} />)
-    fireEvent.change(await screen.findByLabelText('指令输入'), { target: { value: '生成架构图' } })
-    fireEvent.click(screen.getByRole('button', { name: '发送' }))
-    // 等工作区进入对话视图（顶栏出现切回画布的按钮），此时承载导出的画布尚未挂载
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    fireEvent.click(screen.getByTestId('open-feed-view-menu-item'))
     await waitFor(() => expect(document.querySelector('.view-toggle')).not.toBeNull())
     expect(document.querySelector('.canvas-frame')).toBeNull()
 
@@ -211,7 +210,7 @@ describe('导出菜单的「包含归因角标」开关（issue #161）', () => 
     expect(document.querySelectorAll(`[${BADGE_MARK}]`)).toHaveLength(1)
 
     // 1. 首次打开：关闭，且没有写过偏好
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     const popover = screen.getByTestId('export-popover')
     const toggle = within(popover).getByTestId('export-attribution-switch') as HTMLInputElement
     expect(toggle.checked).toBe(false)
@@ -226,7 +225,7 @@ describe('导出菜单的「包含归因角标」开关（issue #161）', () => 
     expect(cleanSvg).toContain('data-element-id=')
 
     // 3. 打开开关：立即生效并写入本地偏好
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     fireEvent.click(screen.getByTestId('export-attribution-switch'))
     expect(screen.getByTestId('export-attribution-switch')).toBeChecked()
     expect(window.localStorage.getItem(EXPORT_INCLUDE_BADGE_KEY)).toBe('true')
@@ -240,7 +239,7 @@ describe('导出菜单的「包含归因角标」开关（issue #161）', () => 
     // 4. 重新打开应用：偏好保持为打开
     cleanup()
     await enterBlankWorkspace()
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     expect(screen.getByTestId('export-attribution-switch')).toBeChecked()
 
     // 5. 关回去：偏好写回关闭
@@ -255,13 +254,13 @@ describe('导出菜单的「包含归因角标」开关（issue #161）', () => 
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
 
     // 关闭状态
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     fireEvent.click(screen.getByTestId('export-png-btn'))
     await waitFor(() => expect(toastText()).toBe('已导出 未命名画布.png'))
     expect(decodeURIComponent(env.imageSources[0]!)).not.toContain(BADGE_MARK)
 
     // 打开开关后
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     fireEvent.click(screen.getByTestId('export-attribution-switch'))
     fireEvent.click(screen.getByTestId('export-png-btn'))
     await waitFor(() => expect(env.imageSources).toHaveLength(2))
@@ -278,7 +277,7 @@ describe('导出菜单的「包含归因角标」开关（issue #161）', () => 
     fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
     expect(document.querySelector(`[${BADGE_MARK}]`)).toBeNull()
 
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     // 开关关闭时没有提示
     expect(screen.queryByTestId('export-attribution-hint')).toBeNull()
     fireEvent.click(screen.getByTestId('export-attribution-switch'))
@@ -298,7 +297,7 @@ describe('导出菜单的「包含归因角标」开关（issue #161）', () => 
 
   it('开关位于三个常规导出项之后、「开发者」分组之前，不计入常规导出项；JSON 说明面向用户', async () => {
     await enterBlankWorkspace()
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     const popover = screen.getByTestId('export-popover')
 
     expect(Array.from(popover.children).map((child) => child.getAttribute('data-testid'))).toEqual([

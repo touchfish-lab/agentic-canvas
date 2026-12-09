@@ -15,8 +15,9 @@ import { createEmptyCanvasDocument } from '../../shared/element'
 
 async function enterBlankWorkspace() {
   const rendered = render(<App />)
-  const blankBtn = await screen.findByRole('button', { name: /从空白画布开始/ })
-  fireEvent.click(blankBtn)
+  if (screen.queryByTestId('right-workbench') === null) {
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+  }
   await screen.findByTestId('right-workbench')
   return rendered
 }
@@ -192,10 +193,14 @@ describe('前端工作台全面改造集成测试', () => {
       expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
     })
 
-    // 切换工作台主题（默认跟随系统，在 jsdom 下解析为 light，点击切换为 dark）并验证持久化
+    // 通过「更多 → 主题与外观」切换工作台主题（默认跟随系统，在 jsdom 下解析为 light，点击切换为 dark）并验证持久化
     const shell = container.querySelector('.app-shell')
     expect(shell?.getAttribute('data-theme')).toBe('light')
-    fireEvent.click(screen.getByTestId('theme-toggle-btn'))
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    fireEvent.click(screen.getByTestId('canvas-more-theme-item'))
+    fireEvent.click(
+      within(screen.getByTestId('theme-picker-popover')).getByRole('radio', { name: '深' }),
+    )
     expect(shell?.getAttribute('data-theme')).toBe('dark')
 
     // 切换到右侧 AI 协作面板设置思考强度
@@ -368,6 +373,7 @@ describe('前端工作台全面改造集成测试', () => {
     })
 
     render(<App />)
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     await screen.findByTestId('right-workbench')
     fireEvent.click(screen.getByTestId('right-tab-agent'))
 

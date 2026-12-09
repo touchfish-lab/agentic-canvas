@@ -56,7 +56,7 @@ function pressBlockedKeysOutsideDialog(): void {
 
 async function enterBlankWorkspace() {
   const rendered = render(<App />)
-  fireEvent.click(await screen.findByRole('button', { name: /从空白画布开始/ }))
+  fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
   await screen.findByTestId('right-workbench')
   return rendered
 }
@@ -270,7 +270,7 @@ describe('确认弹窗模态隔离(issue #144)', () => {
     expect(screen.getByTestId('right-workbench')).toBeTruthy()
   })
 
-  it('首页打开「清空所有画布？」时同样隔离,Esc 关闭后焦点归还', async () => {
+  it('工作台冷启动直接打开「清空所有画布？」时同样隔离,Esc 关闭后焦点归还', async () => {
     const { container } = render(<App />)
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
     const clearAllBtn = within(sidebar).getByRole('button', { name: '清空所有画布' })
@@ -295,7 +295,7 @@ describe('确认弹窗模态隔离(issue #144)', () => {
     await waitFor(() => expect(screen.queryByTestId('confirm-dialog-clear-all')).toBeNull())
 
     expectDialogClosed(container, 'confirm-dialog-clear-all', clearAllBtn)
-    expect(screen.getByText('画成一张图')).toBeTruthy()
+    expect(screen.getByTestId('workbench-shell')).toBeTruthy()
     expect(window.localStorage.getItem(CANVAS_SESSIONS_STORAGE_KEY)).not.toBeNull()
   })
 

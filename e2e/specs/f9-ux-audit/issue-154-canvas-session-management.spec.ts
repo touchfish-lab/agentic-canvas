@@ -14,7 +14,12 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CURRENT_SCHEMA_VERSION } from '../../../src/shared/element'
-import { SESSIONS_STORAGE_KEY, openBlankCanvasWorkspace } from '../../helpers/workbench'
+import {
+  SESSIONS_STORAGE_KEY,
+  ensureRightDrawerOpen,
+  openBlankCanvasWorkspace,
+  openExportMenu,
+} from '../../helpers/workbench'
 
 const AGENT_SESSION_PREFIX = 'ac::agent::session::v1::'
 
@@ -67,8 +72,7 @@ async function createBlankCanvas(page: Page, hasContent: boolean): Promise<void>
     await page.getByTestId('confirm-dialog-new-canvas-confirm').click()
     await expect(dialog).toHaveCount(0)
   }
-  await page.getByRole('button', { name: '从空白画布开始' }).click()
-  await expect(page.getByTestId('right-workbench')).toBeVisible()
+  await expect(page.locator('.canvas-stage')).toBeVisible()
 }
 
 /** 顶栏点击标题就地重命名当前画布 */
@@ -84,7 +88,7 @@ async function renameCurrentCanvas(page: Page, title: string): Promise<void> {
 /** 导出 JSON 并解析其内容（走真实下载） */
 async function exportJson(page: Page): Promise<Record<string, unknown>> {
   if (!(await page.getByTestId('export-popover').isVisible())) {
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
   }
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -143,15 +147,15 @@ test.describe('F9 体验巡查修复回归 · issue #154 最近画布列表可�
     await expect(canvasTitle(page)).toHaveText('未命名画布')
     await expect(canvasNodes(page)).toHaveCount(1)
 
-    // 删除唯一一张当前画布：文案写返回首页，确认后确实回到首页
+    // 删除唯一一张当前画布：文案写换上空白画布，确认后停留在工作台并打开空白画布
     await (await openItemMenu(page, secondId)).getByTestId('recent-canvas-delete').click()
     await expect(page.getByTestId('confirm-dialog-delete-canvas-destination')).toHaveText(
-      '删除后将返回首页。',
+      '删除后将打开一张新的空白画布。',
     )
     await page.getByTestId('confirm-dialog-delete-canvas-confirm').click()
     await expect(deleteDialog(page)).toHaveCount(0)
-    await expect(page.getByText('画成一张图')).toBeVisible()
-    await expect(page.getByTestId('right-workbench')).toHaveCount(0)
+    await expect(page.locator('.canvas-stage')).toBeVisible()
+    await expect(canvasNodes(page)).toHaveCount(0)
   })
 
   test('@F9.12 列表菜单可复制画布：得到「原名 副本」，元素与对话记录一并复制并切到副本，导出标题一致', async ({
@@ -258,7 +262,7 @@ test.describe('F9 体验巡查修复回归 · issue #154 最近画布列表可�
       return {
         id: `seed-${index}`,
         title,
-        updatedAt: base - index * 60_000,
+        updatedAt: base,
         transactions: [],
         document: {
           schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -305,6 +309,7 @@ test.describe('F9 体验巡查修复回归 · issue #154 最近画布列表可�
 
 /** 右侧 AI 协作面板发一条指令，等待画布上出现预期数量的元素 */
 async function sendPromptForCanvas(page: Page, prompt: string, expected: number): Promise<void> {
+  await ensureRightDrawerOpen(page)
   await page.getByTestId('right-tab-agent').click()
   const input = page.getByTestId('right-workbench').locator('[data-agent-input]')
   await expect(input).toBeVisible()

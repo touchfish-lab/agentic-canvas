@@ -4,7 +4,9 @@ import { parseCanvasReproBundle } from '../../src/canvas/export'
 import {
   DOC_STORAGE_KEY,
   SESSIONS_STORAGE_KEY,
+  ensureRightDrawerOpen,
   openBlankCanvasWorkspace,
+  openExportMenu,
   sendPromptInRightAgent,
 } from '../helpers/workbench'
 
@@ -34,7 +36,7 @@ test.describe('F3 持久化恢复、损坏自愈、真机文件导出与多标�
     )
 
     await page.goto('/')
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
 
     const hasRestoreAlert = await page.getByTestId('restore-warning').isVisible()
     const hasSessionsAlert = await page.getByTestId('sessions-warning').isVisible()
@@ -53,7 +55,7 @@ test.describe('F3 持久化恢复、损坏自愈、真机文件导出与多标�
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
 
     // 1. 导出 SVG 并验证 XHTML xmlns 与节点文案存在
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     const [svgDownload] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('export-svg-btn').click(),
@@ -65,7 +67,7 @@ test.describe('F3 持久化恢复、损坏自愈、真机文件导出与多标�
     expect(svgContent).toContain('Agent 推理')
 
     // 2. 导出高清 PNG 位图并校验真实 PNG 8 字节文件头签名 (\x89PNG\r\n\x1a\n)
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     const [pngDownload] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('export-png-btn').click(),
@@ -78,7 +80,7 @@ test.describe('F3 持久化恢复、损坏自愈、真机文件导出与多标�
     )
 
     // 3. 导出 JSON 文档快照
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     const [jsonDownload] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('export-json-btn').click(),
@@ -91,7 +93,7 @@ test.describe('F3 持久化恢复、损坏自愈、真机文件导出与多标�
 
     // 4. 导出故障复现包 (.repro.json) 并通过解析器结构校验
     //    （入口收在导出菜单底部默认收起的「开发者」分组里，需先展开）
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     await page.getByTestId('export-developer-toggle').click()
     const [reproDownload] = await Promise.all([
       page.waitForEvent('download'),
@@ -134,8 +136,8 @@ test.describe('F3 持久化恢复、损坏自愈、真机文件导出与多标�
     }, activeCanvasId)
 
     await page2.reload()
-    const startBtnAfter = page2.getByRole('button', { name: '从空白画布开始' })
-    if (await startBtnAfter.isVisible()) await startBtnAfter.click()
+    await expect(page2.locator('.canvas-stage')).toBeVisible()
+    await ensureRightDrawerOpen(page2)
     await page2.getByTestId('right-tab-agent').click()
 
     // 租约被其他标签页持有时，page2 输入框自动禁用或提示只读保护，防止双页并发写坏同一画布

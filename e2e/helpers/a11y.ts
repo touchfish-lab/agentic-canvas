@@ -304,9 +304,10 @@ export async function expectMinVisibleFontSize(
   return samples
 }
 
-/** 通过顶栏主题色板切换到指定预设，并等待 `.app-shell` 的 data-preset 同步 */
+/** 通过顶栏「更多 → 主题与外观」切换到指定预设，并等待 `.app-shell` 的 data-preset 同步 */
 export async function switchThemePreset(page: Page, presetId: ThemePresetId): Promise<void> {
-  await page.getByTestId('theme-preset-btn').click()
+  await page.getByTestId('canvas-more-btn').click()
+  await page.getByTestId('canvas-more-theme-item').click()
   const popover = page.getByTestId('theme-picker-popover')
   await expect(popover).toBeVisible()
   await popover.getByTestId(`theme-preset-${presetId}`).click()

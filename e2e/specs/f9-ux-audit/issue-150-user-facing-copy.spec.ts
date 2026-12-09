@@ -19,8 +19,11 @@ import {
 } from '../../../src/shared/element'
 import { expectMinVisibleFontSize, expectTextContrastAtLeast } from '../../helpers/a11y'
 import {
+  ensureRightDrawerOpen,
   openBlankCanvasWorkspace,
+  openExportMenu,
   openSeededCanvasWorkspace,
+  openThemePicker,
   sendPromptInRightAgent,
 } from '../../helpers/workbench'
 
@@ -93,21 +96,16 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     await page.emulateMedia({ colorScheme: 'light' })
     const defaultLight = getThemePreset('swiss-daylight')
 
-    // 1. 起始页右上角徽标只显示当前主题名
-    await page.goto('/')
-    const badge = page.locator('.landing-preset-badge')
-    await expect(badge).toHaveText(defaultLight.name)
-    expect(await badge.innerText()).not.toMatch(PRESET_CODE_PATTERN)
-
-    // 2. 顶栏主题按钮的悬停提示与主题选择器的 8 张卡片
+    // 1. 「更多 → 主题与外观」条目与主题选择器的 8 张卡片
     await openBlankCanvasWorkspace(page)
-    await expect(page.getByTestId('theme-preset-btn')).toHaveAttribute(
-      'title',
-      `切换工作台主题 · 当前：${defaultLight.name}`,
-    )
-    await page.getByTestId('theme-preset-btn').click()
+    await page.getByTestId('canvas-more-btn').click()
+    const themeItem = page.getByTestId('canvas-more-theme-item')
+    await expect(themeItem).toContainText(defaultLight.name)
+    expect(await themeItem.innerText()).not.toMatch(PRESET_CODE_PATTERN)
+    await page.keyboard.press('Escape')
+
+    await openThemePicker(page)
     const picker = page.getByTestId('theme-picker-popover')
-    await expect(picker).toBeVisible()
     await expect(picker.locator('.theme-preset-card')).toHaveCount(THEME_PRESETS.length)
     for (const preset of THEME_PRESETS) {
       const card = picker.getByTestId(`theme-preset-${preset.id}`)
@@ -182,6 +180,7 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     expect(ids.every((id) => id.startsWith('el-id-'))).toBe(true)
 
     // 2. 图层列表：三条副标题互不相同、形如「方位的类型」，且不含元素 ID
+    await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-inspector').click()
     const rows = page.locator('.inspector-element')
     await expect(rows).toHaveCount(3)
@@ -254,6 +253,7 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(5)
 
     // 1. 图层列表：无标题矩形按方位区分，同名矩形按方位追加区分
+    await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-inspector').click()
     await expect(page.locator('.inspector-element')).toHaveCount(5)
     expect(await layerSubtitles(page)).toEqual(expectedNames)
@@ -314,9 +314,8 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
 
     // 1. 默认展开的导出菜单只有 SVG / PNG / JSON 三项，不含复现包入口与相关文案
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     const popover = page.getByTestId('export-popover')
-    await expect(popover).toBeVisible()
     await expect(popover.locator('.popover-action-item')).toHaveCount(3)
     await expect(page.getByTestId('export-repro-btn')).toHaveCount(0)
     const defaultMenuText = (await popover.textContent()) ?? ''
@@ -366,8 +365,7 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
 
     // 4. 重新打开导出菜单：分组回到默认收起状态
     await expect(popover).toHaveCount(0)
-    await page.getByTestId('export-menu-btn').click()
-    await expect(popover).toBeVisible()
+    await openExportMenu(page)
     await expect(page.getByTestId('export-repro-btn')).toHaveCount(0)
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await page.keyboard.press('Escape')
@@ -444,6 +442,7 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     expect(await collectUserVisibleCopy(page)).not.toContain('el-id-')
 
     // 图层列表
+    await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-inspector').click()
     await expect(page.locator('.inspector-element')).toHaveCount(5)
     expect(await collectUserVisibleCopy(page)).not.toContain('el-id-')
@@ -472,8 +471,7 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     await expect(palette).toHaveCount(0)
 
     // 导出菜单（默认视图与展开「开发者」后）
-    await page.getByTestId('export-menu-btn').click()
-    await expect(page.getByTestId('export-popover')).toBeVisible()
+    await openExportMenu(page)
     expect(await collectUserVisibleCopy(page)).not.toContain('el-id-')
     await page.getByTestId('export-developer-toggle').click()
     await expect(page.getByTestId('export-repro-btn')).toBeVisible()

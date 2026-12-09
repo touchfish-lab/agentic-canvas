@@ -20,7 +20,11 @@ import {
   expectTextContrastAtLeast,
   switchThemePreset,
 } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/workbench'
+import {
+  openBlankCanvasWorkspace,
+  openExportMenu,
+  sendPromptInRightAgent,
+} from '../../helpers/workbench'
 
 /** 角标分组在导出内容里的标记 */
 const BADGE_MARK = 'data-role="attribution-badge"'
@@ -45,7 +49,7 @@ async function exportFromFileMenu(
   testId: string,
 ): Promise<{ filename: string; bytes: Buffer }> {
   if (!(await page.getByTestId('export-popover').isVisible())) {
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
   }
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -223,7 +227,7 @@ async function elementBadgeRegion(page: Page): Promise<{
 
 /** 打开导出菜单把「包含归因角标」开关设为目标状态，然后关闭菜单 */
 async function setIncludeBadge(page: Page, include: boolean): Promise<void> {
-  await page.getByTestId('export-menu-btn').click()
+  await openExportMenu(page)
   const toggle = page.getByTestId('export-attribution-switch')
   await expect(toggle).toBeVisible()
   if ((await toggle.isChecked()) !== include) {
@@ -286,7 +290,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     expect(Object.keys(JSON.parse(json.bytes.toString('utf8')).elements)).toHaveLength(6)
 
     // 4. 故障复现包：入口在导出菜单底部默认收起的「开发者」分组里
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     await page.getByTestId('export-developer-toggle').click()
     const [reproDownload] = await Promise.all([
       page.waitForEvent('download'),
@@ -330,7 +334,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     await page.getByTestId('export-png-btn').click()
     const toast = page.getByTestId('app-global-toast')
     await expect(toast).toBeVisible()
@@ -359,7 +363,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     await expect(canvasBadges(page)).toHaveCount(1)
 
     // 1. 首次打开：开关关闭，且没有写过偏好
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     const toggle = page.getByTestId('export-attribution-switch')
     await expect(toggle).toHaveAttribute('role', 'switch')
     await expect(toggle).not.toBeChecked()
@@ -441,8 +445,8 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     // 8. 刷新后偏好保持为打开；关回后写入关闭并立即生效
     await setIncludeBadge(page, true)
     await page.reload()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
-    await page.getByTestId('export-menu-btn').click()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
+    await openExportMenu(page)
     await expect(page.getByTestId('export-attribution-switch')).toBeChecked()
     await page.keyboard.press('Escape')
     await setIncludeBadge(page, false)
@@ -460,7 +464,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 
     // 1. 位置与结构：默认视图仍只有 3 个常规导出项，开关在 JSON 项之后、开发者分组之前
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     const popover = page.getByTestId('export-popover')
     await expect(popover.locator('.popover-action-item')).toHaveCount(3)
     await expect(page.getByTestId('export-repro-btn')).toHaveCount(0)
@@ -514,7 +518,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     await page.keyboard.press('Escape')
     await page.getByTestId('attribution-toggle-btn').click()
     await expect(canvasBadges(page)).toHaveCount(0)
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     await page.getByTestId('export-attribution-switch').click()
     const hint = page.getByTestId('export-attribution-hint')
     await expect(hint).toHaveText(
@@ -546,7 +550,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     // 4. 画布重新显示角标后提示消失，开关保持打开；关闭开关后不再出现提示
     await page.getByTestId('attribution-toggle-btn').click()
     await expect(canvasBadges(page)).toHaveCount(1)
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     await expect(page.getByTestId('export-attribution-switch')).toBeChecked()
     await expect(hint).toHaveCount(0)
     await page.getByTestId('export-attribution-switch').click()

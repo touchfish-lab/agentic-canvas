@@ -1,5 +1,5 @@
 /**
- * 窄窗口适配的纯函数回归(#153):窄窗口判定、右侧面板默认态、自动缩放的可读下限。
+ * 窄窗口适配的纯函数回归(#153):窄窗口判定、自动缩放的可读下限。
  */
 
 import { describe, expect, it } from 'vitest'
@@ -11,7 +11,6 @@ import {
   isNarrowViewportWidth,
   readNarrowViewport,
   resolveNarrowViewport,
-  resolveRightPanelCollapsed,
 } from '../viewportLayout'
 
 const CANVAS = { width: 1200, height: 800 }
@@ -46,18 +45,6 @@ describe('窄窗口判定', () => {
 
   it('没有 window / document 的环境读取结果为宽窗口', () => {
     expect(readNarrowViewport()).toBe(false)
-  })
-})
-
-describe('右侧面板默认态', () => {
-  it('用户尚未选择时跟随窗口宽度: 窄窗口收起, 宽窗口展开', () => {
-    expect(resolveRightPanelCollapsed(null, true)).toBe(true)
-    expect(resolveRightPanelCollapsed(null, false)).toBe(false)
-  })
-
-  it('用户选择过之后窗口宽度不再参与', () => {
-    expect(resolveRightPanelCollapsed(true, false)).toBe(true)
-    expect(resolveRightPanelCollapsed(false, true)).toBe(false)
   })
 })
 

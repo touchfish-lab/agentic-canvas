@@ -5,9 +5,6 @@ import type { AttributedTransaction } from '../../src/shared/transaction'
 export const SESSIONS_STORAGE_KEY = 'ac::canvas::sessions::v1'
 export const DOC_STORAGE_KEY = 'agentic_canvas_doc'
 
-/** 右侧面板默认展开的最小窗口宽度：小于它（如 1024 宽）右侧面板默认收起（issue #153） */
-const WIDE_WORKSPACE_MIN_WIDTH = 1280
-
 /** 1x1 合法透明 PNG Buffer，用于真实文件上传控件验证 */
 export const TINY_PNG_BUFFER = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QwDADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -15,27 +12,39 @@ export const TINY_PNG_BUFFER = Buffer.from(
 )
 
 /**
- * 等待工作区进入并就绪：画布舞台可见；窗口宽度不小于 1280 时右侧面板默认展开，面板同时可见。
- * 窄窗口下右侧面板默认收起（issue #153），需要面板的用例自行点击顶栏面板开关（toggle-right-workbench-btn）展开。
+ * 等待工作区进入并就绪：画布即主界面（issue #191）直接渲染画布舞台，
+ * 「对话与审计」抽屉默认收起，需要抽屉的用例调用 ensureRightDrawerOpen 展开。
  */
 async function expectWorkspaceReady(page: Page): Promise<void> {
   await expect(page.locator('.canvas-stage')).toBeVisible()
-  const viewportWidth = await page.evaluate(() => window.innerWidth)
-  if (viewportWidth >= WIDE_WORKSPACE_MIN_WIDTH) {
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+}
+
+/** 确保右侧「对话与审计」浮层抽屉处于展开状态 */
+export async function ensureRightDrawerOpen(page: Page): Promise<void> {
+  const drawer = page.getByTestId('right-workbench')
+  if (!(await drawer.isVisible())) {
+    await page.getByTestId('toggle-right-workbench-btn').click()
+    await expect(drawer).toBeVisible()
   }
 }
 
-/**
- * 打开应用并进入空白画布工作台（确保处于单机 Mock 确定性初始状态）。
- * 起始页的空白画布入口只有输入框下方的「从空白画布开始」胶囊（issue #162 去重后输入框内不再有「+」磁贴）。
- */
+/** 经顶栏「更多画布操作」打开导出弹层 */
+export async function openExportMenu(page: Page): Promise<void> {
+  await page.getByTestId('canvas-more-btn').click()
+  await page.getByTestId('canvas-more-export-item').click()
+  await expect(page.getByTestId('export-popover')).toBeVisible()
+}
+
+/** 经顶栏「更多画布操作」打开主题选择器弹层 */
+export async function openThemePicker(page: Page): Promise<void> {
+  await page.getByTestId('canvas-more-btn').click()
+  await page.getByTestId('canvas-more-theme-item').click()
+  await expect(page.getByTestId('theme-picker-popover')).toBeVisible()
+}
+
+/** 打开应用并进入空白画布工作台（确保处于单机 Mock 确定性初始状态）。 */
 export async function openBlankCanvasWorkspace(page: Page): Promise<void> {
   await page.goto('/')
-  const startBlankBtn = page.getByRole('button', { name: '从空白画布开始' })
-  if (await startBlankBtn.isVisible()) {
-    await startBlankBtn.click()
-  }
   await expectWorkspaceReady(page)
 }
 
@@ -83,15 +92,12 @@ export async function openSeededCanvasWorkspace(
   )
 
   await page.goto('/')
-  const startBlankBtn = page.getByRole('button', { name: '从空白画布开始' })
-  if (await startBlankBtn.isVisible()) {
-    await startBlankBtn.click()
-  }
   await expectWorkspaceReady(page)
 }
 
-/** 切换至右侧 AI 协作面板并发送一条自然语言指令 */
+/** 展开「对话与审计」抽屉、切换至「AI 协作」标签页并发送一条自然语言指令 */
 export async function sendPromptInRightAgent(page: Page, prompt: string): Promise<void> {
+  await ensureRightDrawerOpen(page)
   await page.getByTestId('right-tab-agent').click()
   const workbench = page.getByTestId('right-workbench')
   const input = workbench.locator('[data-agent-input]')

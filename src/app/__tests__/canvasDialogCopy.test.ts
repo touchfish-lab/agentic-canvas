@@ -61,9 +61,9 @@ describe('describeCloseCanvasMenuAction', () => {
     )
   })
 
-  it('只剩当前一张画布时才写「返回首页」', () => {
+  it('只剩当前一张画布时写「换上空白画布」', () => {
     const text = describeCloseCanvasMenuAction([RELEASE], RELEASE.id)
-    expect(text).toBe('删除当前画布并返回首页')
+    expect(text).toBe('删除当前画布并换上空白画布')
     expect(text).not.toContain('切换到')
   })
 })
@@ -80,8 +80,10 @@ describe('describeCloseCanvasDestination', () => {
     }
   })
 
-  it('只剩当前一张画布时写「关闭后将返回首页。」', () => {
-    expect(describeCloseCanvasDestination([RELEASE], RELEASE.id)).toBe('关闭后将返回首页。')
+  it('只剩当前一张画布时写「关闭后将打开一张新的空白画布。」', () => {
+    expect(describeCloseCanvasDestination([RELEASE], RELEASE.id)).toBe(
+      '关闭后将打开一张新的空白画布。',
+    )
     expect(describeCloseCanvasDestination([RELEASE], RELEASE.id)).not.toContain('切换到')
   })
 })
@@ -131,7 +133,7 @@ describe('新建画布确认弹窗正文', () => {
     expect(NEW_CANVAS_CONFIRM_SUMMARY).toBe(
       '将新建一个空白画布，当前画布保留在左侧列表，内容与对话记录都不会丢失。',
     )
-    expect(NEW_CANVAS_CONFIRM_DESTINATION).toBe('新建后会回到首页，可随时从左侧列表切回。')
+    expect(NEW_CANVAS_CONFIRM_DESTINATION).toBe('新建后直接打开新画布，可随时从左侧列表切回。')
   })
 
   it('不再出现与实际行为不符的「会被清空」「不能撤销」', () => {

@@ -41,7 +41,9 @@ function collectVisibleCopy(): string {
 
 async function enterBlankWorkspace() {
   const rendered = render(<App />)
-  fireEvent.click(await screen.findByRole('button', { name: /从空白画布开始/ }))
+  if (screen.queryByTestId('right-workbench') === null) {
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+  }
   await screen.findByTestId('right-workbench')
   return rendered
 }
@@ -97,10 +99,12 @@ describe('快捷键文案按平台显示(issue #157)', () => {
     expect(searchButton.querySelector('kbd')?.textContent).toBe('Ctrl+K')
     expect(searchButton.getAttribute('title')).toBe('全局命令与元素搜索 (Ctrl+K)')
 
-    // 2. 顶栏各按钮的悬停提示
+    // 2. 顶栏各按钮的悬停提示 & 「更多」里专注条目的快捷键提示
     const titleOf = (testId: string) => screen.getByTestId(testId).getAttribute('title')
     expect(titleOf('command-palette-btn')).toBe('全局命令面板 (Ctrl+K)')
-    expect(titleOf('zen-mode-toggle-btn')).toBe('专注无界模式 (Ctrl+Shift+F)')
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    expect(screen.getByTestId('canvas-more-zen-item').textContent).toContain('Ctrl+Shift+F')
+    fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.getByRole('button', { name: '撤销' }).getAttribute('title')).toBe('撤销 (Ctrl+Z)')
     expect(screen.getByRole('button', { name: '重做' }).getAttribute('title')).toBe(
       '重做 (Ctrl+Shift+Z)',
@@ -153,9 +157,9 @@ describe('快捷键文案按平台显示(issue #157)', () => {
     expect(screen.getByTestId('command-palette-btn').getAttribute('title')).toBe(
       '全局命令面板 (⌘K)',
     )
-    expect(screen.getByTestId('zen-mode-toggle-btn').getAttribute('title')).toBe(
-      '专注无界模式 (⇧⌘F)',
-    )
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    expect(screen.getByTestId('canvas-more-zen-item').textContent).toContain('⇧⌘F')
+    fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.getByRole('button', { name: '撤销' }).getAttribute('title')).toBe('撤销 (⌘Z)')
     expect(screen.getByRole('button', { name: '重做' }).getAttribute('title')).toBe('重做 (⇧⌘Z)')
     // 对话输入框下方的发送 / 换行提示同样按平台格式化(由 app 层生成后传给 Agent 面板)
@@ -332,11 +336,6 @@ describe('保存快捷键(issue #157)', () => {
 describe('首次进入工作台的一次性帮助提示(issue #157)', () => {
   it('首次进入工作台出现指向帮助入口的提示;关闭后写入本地偏好,再次进入不再出现', async () => {
     expect(window.localStorage.getItem(SHORTCUTS_HINT_SEEN_KEY)).toBeNull()
-    // 首页(尚未进入工作台)不出现
-    const landing = render(<App />)
-    await screen.findByText('画成一张图')
-    expect(screen.queryByTestId('shortcuts-hint-toast')).toBeNull()
-    landing.unmount()
 
     const first = await enterBlankWorkspace()
     const hint = screen.getByTestId('shortcuts-hint-toast')
@@ -373,8 +372,6 @@ describe('首次进入工作台的一次性帮助提示(issue #157)', () => {
     try {
       // 以下渲染都是同步提交的,不依赖等待型查询
       render(<App />)
-      fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
-      screen.getByTestId('right-workbench')
       expect(screen.getByTestId('shortcuts-hint-toast')).toBeTruthy()
       expect(window.localStorage.getItem(SHORTCUTS_HINT_SEEN_KEY)).toBeNull()
 
