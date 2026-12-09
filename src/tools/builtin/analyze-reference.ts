@@ -36,12 +36,19 @@ function invalid(call: ToolCall, message: string): ToolExecutionFailure {
   }
 }
 
+function validateImageUrl(call: ToolCall): string | ToolExecutionFailure {
+  const imageUrl = typeof call.input.imageUrl === 'string' ? call.input.imageUrl.trim() : ''
+  if (imageUrl === '') return invalid(call, 'imageUrl 必须是非空字符串')
+  if (!/^https?:\/\//i.test(imageUrl)) return invalid(call, 'imageUrl 必须是 http(s) URL')
+  return imageUrl
+}
+
 export const analyzeReferenceHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
     void ctx
-    const imageUrl = typeof call.input.imageUrl === 'string' ? call.input.imageUrl.trim() : ''
-    if (imageUrl === '') return invalid(call, 'imageUrl 必须是非空字符串')
-    if (!/^https?:\/\//i.test(imageUrl)) return invalid(call, 'imageUrl 必须是 http(s) URL')
+    const validated = validateImageUrl(call)
+    if (typeof validated !== 'string') return validated
+    const imageUrl = validated
     try {
       const result = await runVisionChain(createVisionProviders(), imageUrl)
       const fallback = result.attempts.length > 0
@@ -72,8 +79,8 @@ export const analyzeReferenceHandler: BuiltinToolHandler = {
   },
 
   async dryRun(call: ToolCall): Promise<DryRunResult> {
-    const imageUrl = typeof call.input.imageUrl === 'string' ? call.input.imageUrl.trim() : ''
-    if (imageUrl === '') return { kind: 'error', error: invalid(call, 'imageUrl 必须是非空字符串') }
+    const validated = validateImageUrl(call)
+    if (typeof validated !== 'string') return { kind: 'error', error: validated }
     return {
       kind: 'plan',
       plan: {

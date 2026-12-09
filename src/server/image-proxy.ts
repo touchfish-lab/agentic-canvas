@@ -88,7 +88,14 @@ export async function handleImageProxy(sourceUrl: string): Promise<Response> {
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location')
       if (location === null) break
-      current = new URL(location, current).toString()
+      try {
+        current = new URL(location, current).toString()
+      } catch {
+        return new Response(JSON.stringify({ error: '图片重定向地址无效' }), {
+          status: 502,
+          headers: { 'content-type': 'application/json', 'x-content-type-options': 'nosniff' },
+        })
+      }
       continue
     }
     if (!response.ok) {
