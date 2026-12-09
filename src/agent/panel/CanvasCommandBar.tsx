@@ -229,6 +229,7 @@ export function CanvasCommandBar({
   const composerInputRef = useRef<HTMLTextAreaElement>(null)
   const contextControlRef = useRef<AddContextControlHandle>(null)
   const modelWrapRef = useRef<HTMLDivElement>(null)
+  const pastedInLauncherRef = useRef(false)
 
   const [mentionTurnTracker] = useState(() => {
     let token = 0
@@ -434,6 +435,7 @@ export function CanvasCommandBar({
       const token = mentionTurnTracker.begin()
       onMentionedIdsChange?.(activeIds)
       setInput('')
+      pastedInLauncherRef.current = false
       setImages([])
       setActiveSkill(null)
       setManualMentionIds([])
@@ -464,8 +466,15 @@ export function CanvasCommandBar({
     }
     const trimmed = input.trim()
     let composed: string
-    if (isEmptyCanvas && activeSkill === null) {
-      composed = trimmed === '' ? '' : `${LAUNCHER_PASTE_PROMPT_PREFIX}${trimmed}`
+    // 仅当用户在破冰卡内粘贴文本或输入多行结构化文本时自动拼接转图前缀；
+    // 短单行普通指令原样发送，避免改写用户消息原文（issue #192 / #165）
+    const shouldPrependLauncherPaste =
+      isEmptyCanvas &&
+      activeSkill === null &&
+      trimmed !== '' &&
+      (pastedInLauncherRef.current || input.includes('\n'))
+    if (shouldPrependLauncherPaste) {
+      composed = `${LAUNCHER_PASTE_PROMPT_PREFIX}${trimmed}`
     } else {
       composed = composePromptWithContext({
         text: input,
@@ -720,12 +729,20 @@ export function CanvasCommandBar({
             onChange={(event) => {
               setDismissedTriggerKey(null)
               if (launcherHint !== null) setLauncherHint(null)
+              if (event.target.value.trim() === '') {
+                pastedInLauncherRef.current = false
+              }
               setInput(event.target.value)
             }}
             onPaste={(event) => {
               if (busy || locked) return
               const files = imageFilesFromTransfer(event.clipboardData)
-              if (files.length === 0) return
+              if (files.length === 0) {
+                if (isEmptyCanvas) {
+                  pastedInLauncherRef.current = true
+                }
+                return
+              }
               event.preventDefault()
               void addImages(files)
             }}

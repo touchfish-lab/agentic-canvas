@@ -523,6 +523,7 @@ export function AddContextControl({
                         setActiveState({ key: listKey, index: idx })
                         emitHover(item.id)
                       }}
+                      onMouseMove={() => emitHover(item.id)}
                       onMouseLeave={() => emitHover(null)}
                       onClick={() => selectMentionOption(item)}
                     >

@@ -227,8 +227,10 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
       const appShell = page.locator('.app-shell')
       await expect(appShell).toHaveAttribute('data-theme', preset.polarity)
 
-      // 1. 空白画布：模板卡片分类标签与两处头像首字
-      const templateLabels = page.locator('.canvas-empty .template-card strong')
+      // 1. 空白画布：破冰卡模板入口与两处头像首字
+      const templateLabels = page.locator(
+        '[data-testid="command-bar-launcher"] .command-bar-template-link',
+      )
       await expect(templateLabels).toHaveText(['流程图', '架构图', '思维导图'])
       for (const label of await templateLabels.all()) {
         await measure(

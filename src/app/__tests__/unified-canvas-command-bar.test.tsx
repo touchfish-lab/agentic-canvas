@@ -114,6 +114,7 @@ describe('统一画布指令栏（#192）', () => {
 
     const launcher = screen.getByTestId('command-bar-launcher')
     const input = within(launcher).getByLabelText('指令输入')
+    fireEvent.paste(input, { clipboardData: { files: [], items: [] } })
     fireEvent.change(input, {
       target: { value: '用户提交订单后校验库存，通过则扣款发货，否则提示缺货' },
     })

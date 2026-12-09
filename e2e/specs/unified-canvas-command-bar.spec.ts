@@ -38,9 +38,9 @@ test.describe('统一画布指令栏（#192）', () => {
     await expect(page.getByTestId('command-bar-launcher')).toBeVisible()
     await expect(page.locator('textarea[data-agent-input]')).toHaveCount(1)
 
-    // 3. 破冰卡粘贴框提交文本在 Mock 模式下完成一轮建图
+    // 3. 破冰卡粘贴框提交多行 PRD 文本在 Mock 模式下完成一轮建图
     const input = launcher.locator('textarea[data-agent-input]')
-    await input.fill('用户提交订单后校验库存，库存充足则扣款发货，不足则提示缺货')
+    await input.fill('1. 用户提交订单并校验库存\n2. 库存充足则扣款发货\n3. 库存不足则提示缺货')
     await input.press('Enter')
 
     await expect(page.locator('.canvas-frame svg g[data-element-id]').first()).toBeVisible()
