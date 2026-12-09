@@ -119,7 +119,13 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   {
     id: 'F4.8',
     domain: 'F4 Agent 协作交互',
-    title: '选中节点浮动工具条展开就地 AI 微调气泡提交局部指令并完成响应',
+    title: '选中节点后通过统一画布指令栏（自动选区 Chip + 快捷微调）提交局部指令并完成响应',
+  },
+  {
+    id: 'F4.9',
+    domain: 'F4 Agent 协作交互',
+    title:
+      '统一画布指令栏（#192）：空画布破冰卡 / 底部常驻切换、全应用唯一 Agent 输入框、选区跟随 Chip 与含漏洞订单流示例',
   },
 
   // F5 · 审计时间轴与人机混编定向撤销（2 项）

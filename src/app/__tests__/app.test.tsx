@@ -34,14 +34,14 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     expect(screen.queryByTestId('right-workbench')).toBeNull()
   })
 
-  it('侧栏 AI 协作入口展开抽屉并聚焦输入框', async () => {
+  it('侧栏 AI 协作入口展开抽屉并聚焦统一画布指令栏', async () => {
     render(<App />)
 
     fireEvent.click(document.querySelectorAll('.nav-item')[1] as HTMLElement)
 
-    const dock = screen.getByTestId('right-workbench')
+    expect(screen.getByTestId('right-workbench')).toBeTruthy()
     await waitFor(() => {
-      expect(within(dock).getByLabelText('指令输入')).toHaveFocus()
+      expect(screen.getByLabelText('指令输入')).toHaveFocus()
     })
   })
 
@@ -102,20 +102,20 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     expect(document.querySelector('[data-testid="restore-warning"]')).toBeNull()
   })
 
-  it('工作台右侧 AI 协作输入框支持粘贴图片并显示缩略图', async () => {
+  it('统一画布指令栏支持粘贴图片并显示缩略图', async () => {
     render(<App />)
     enterWorkspace()
     const file = new File([new Uint8Array([1, 2, 3])], 'canvas-pasted.png', {
       type: 'image/png',
     })
-    const dock = openDrawer()
-    fireEvent.paste(within(dock).getByLabelText('指令输入'), {
+    const commandBar = screen.getByTestId('command-bar-launcher')
+    fireEvent.paste(within(commandBar).getByLabelText('指令输入'), {
       clipboardData: {
         items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
         files: [file],
       },
     })
-    expect(await within(dock).findByAltText('canvas-pasted.png')).toBeInTheDocument()
+    expect(await within(commandBar).findByAltText('canvas-pasted.png')).toBeInTheDocument()
   })
 
   it('从连接点拖到已有图形创建连线', () => {
@@ -326,20 +326,21 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     // 不再进入全屏对话视图:停在画布同屏视图并直接切到「操作日志」标签
     expect(screen.getByTestId('audit-timeline')).toBeTruthy()
     expect(screen.getByTestId('right-tab-audit').getAttribute('aria-selected')).toBe('true')
-    expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(true)
+    expect(document.querySelector('.feed-shell')).toBeNull()
   })
 
-  it('工作台右侧 AI 协作输入口提交后直接在画布同屏执行', async () => {
+  it('统一画布指令栏提交后直接在画布同屏执行并同步到抽屉', async () => {
     render(<App />)
     enterWorkspace()
 
     const dock = openDrawer()
-    fireEvent.change(within(dock).getByLabelText('指令输入'), {
+    const commandBar = screen.getByTestId('command-bar-launcher')
+    fireEvent.change(within(commandBar).getByLabelText('指令输入'), {
       target: { value: '帮我调整当前画布' },
     })
-    fireEvent.click(within(dock).getByRole('button', { name: '发送' }))
+    fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
 
-    expect(await within(dock).findByText('帮我调整当前画布')).toBeTruthy()
+    expect(await within(dock).findByText(/帮我调整当前画布/)).toBeTruthy()
     expect(document.querySelector('[data-component="canvas-view"]')).not.toBeNull()
   })
 
@@ -499,8 +500,9 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     // Agent 消息与结果卡片仍在, 不因切换视图丢状态
     fireEvent.click(screen.getByTestId('canvas-more-btn'))
     fireEvent.click(screen.getByRole('menuitem', { name: /^AI 协作/ }))
-    expect(await within(feedShell).findByText('已创建 6 个元素')).toBeTruthy()
-    expect(within(feedShell).getByText('画一个三层架构图')).toBeTruthy()
+    const reopenedFeedShell = document.querySelector<HTMLElement>('.feed-shell')!
+    expect(await within(reopenedFeedShell).findByText('已创建 6 个元素')).toBeTruthy()
+    expect(within(reopenedFeedShell).getByText('画一个三层架构图')).toBeTruthy()
     expect(screen.getByRole('heading', { level: 2, name: 'AI 协作' })).toBeTruthy()
   })
 
@@ -512,10 +514,11 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     )
 
     const dock = openDrawer()
-    fireEvent.change(within(dock).getByLabelText('指令输入'), {
+    const commandBar = screen.getByTestId('command-bar-launcher')
+    fireEvent.change(within(commandBar).getByLabelText('指令输入'), {
       target: { value: '画一个三层架构图' },
     })
-    fireEvent.click(within(dock).getByRole('button', { name: '发送' }))
+    fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
 
     expect(await within(dock).findByText('已创建 6 个元素')).toBeTruthy()
     await waitFor(() => {
@@ -528,10 +531,11 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
 
     // 未命中规则的指令不再创建元素（issue #149），这里改用离线演示明确支持的示例流程
     const dock = openDrawer()
-    fireEvent.change(within(dock).getByLabelText('指令输入'), {
+    const commandBar = screen.getByTestId('command-bar-launcher')
+    fireEvent.change(within(commandBar).getByLabelText('指令输入'), {
       target: { value: '生成示例流程图' },
     })
-    fireEvent.click(within(dock).getByRole('button', { name: '发送' }))
+    fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
 
     // 面板执行记录出现成功摘要(说明 registry.execute 真实执行了 create_elements)
     expect(await within(dock).findByText('已创建 6 个元素')).toBeTruthy()

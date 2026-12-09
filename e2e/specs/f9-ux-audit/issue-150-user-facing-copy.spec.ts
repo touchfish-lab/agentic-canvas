@@ -217,12 +217,11 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     await expect(page.locator('.canvas-frame svg g[data-highlighted="true"]')).toHaveCount(1)
     await expect(page.getByTestId('inspector-editor')).toBeVisible()
 
-    // 5. @ 提及选择器：选项名称与图层副标题是同一套，不含元素 ID；选中后胶囊显示该名称
-    await page.getByTestId('right-tab-agent').click()
-    const workbench = page.getByTestId('right-workbench')
-    const composerInput = workbench.getByLabel('指令输入')
+    // 5. @ 提及选择器（统一画布指令栏）：选项名称与图层副标题是同一套，不含元素 ID；选中后胶囊显示该名称
+    const commandBar = page.getByTestId('command-bar-docked')
+    const composerInput = commandBar.getByLabel('指令输入')
     await composerInput.fill('请优化 @')
-    const mentionPicker = workbench.getByTestId('mention-picker')
+    const mentionPicker = commandBar.getByTestId('mention-picker')
     await expect(mentionPicker).toBeVisible()
     const mentionOptions = mentionPicker.locator('[data-testid^="mention-option-"]')
     await expect(mentionOptions).toHaveCount(3)
@@ -231,8 +230,10 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     const mentionCopy = await collectUserVisibleCopy(page)
     expect(mentionCopy).not.toContain('el-id-')
     await mentionOptions.first().click()
-    await expect(workbench.locator('[data-testid^="mention-chip-"]')).toHaveCount(1)
-    await expect(workbench.locator('[data-testid^="mention-chip-"]')).toContainText(optionNames[0]!)
+    await expect(commandBar.locator('[data-testid^="mention-chip-"]')).toHaveCount(1)
+    await expect(commandBar.locator('[data-testid^="mention-chip-"]')).toContainText(
+      optionNames[0]!,
+    )
   })
 
   test('@F9.8 无标题与同名元素按方位区分：预置画布上图层列表、@ 提及与命令面板共用同一套名称', async ({
@@ -279,12 +280,11 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     await page.keyboard.press('Escape')
     await expect(palette).toHaveCount(0)
 
-    // 3. 经 `+` 菜单打开 @ 提及选择器：搜索框不再提示可按 ID 检索，选项名称与图层副标题一致
-    await page.getByTestId('right-tab-agent').click()
-    const workbench = page.getByTestId('right-workbench')
-    await workbench.getByTestId('composer-add-context-btn').click()
-    await workbench.getByTestId('ctx-action-mentions').click()
-    const mentionPicker = workbench.getByTestId('mention-picker')
+    // 3. 经统一画布指令栏 `+` 菜单打开 @ 提及选择器：搜索框不再提示可按 ID 检索，选项名称与图层副标题一致
+    const commandBar = page.getByTestId('command-bar-docked')
+    await commandBar.getByTestId('composer-add-context-btn').click()
+    await commandBar.getByTestId('ctx-action-mentions').click()
+    const mentionPicker = commandBar.getByTestId('mention-picker')
     await expect(mentionPicker).toBeVisible()
     await expect(mentionPicker.getByLabel('筛选画布元素')).toHaveAttribute(
       'placeholder',
@@ -301,7 +301,7 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     const filtered = mentionPicker.locator('[data-testid^="mention-option-"]')
     await expect(filtered).toHaveCount(1)
     await filtered.click()
-    const chip = workbench.locator('[data-testid^="mention-chip-"]')
+    const chip = commandBar.locator('[data-testid^="mention-chip-"]')
     await expect(chip).toHaveCount(1)
     await expect(chip).toHaveText(/右上角的矩形/)
   })
@@ -452,14 +452,13 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     await expect(page.getByTestId('audit-timeline')).toBeVisible()
     expect(await collectUserVisibleCopy(page)).not.toContain('el-id-')
 
-    // @ 提及选择器
-    await page.getByTestId('right-tab-agent').click()
-    const workbench = page.getByTestId('right-workbench')
-    await workbench.getByLabel('指令输入').fill('请优化 @')
-    await expect(workbench.getByTestId('mention-picker')).toBeVisible()
+    // @ 提及选择器（统一画布指令栏）
+    const commandBar = page.getByTestId('command-bar-docked')
+    await commandBar.getByLabel('指令输入').fill('请优化 @')
+    await expect(commandBar.getByTestId('mention-picker')).toBeVisible()
     expect(await collectUserVisibleCopy(page)).not.toContain('el-id-')
     await page.keyboard.press('Escape')
-    await expect(workbench.getByTestId('mention-picker')).toHaveCount(0)
+    await expect(commandBar.getByTestId('mention-picker')).toHaveCount(0)
 
     // 命令面板（含元素条目）
     await page.keyboard.press('Control+K')

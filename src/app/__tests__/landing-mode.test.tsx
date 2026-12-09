@@ -57,10 +57,9 @@ describe('工作台切换模式后立即生效', () => {
     fireEvent.change(select, { target: { value: 'real' } })
     expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
 
-    // 展开抽屉并提交指令
+    // 展开抽屉并通过统一指令栏提交指令
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
-    const drawer = screen.getByTestId('right-workbench')
-    const input = drawer.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
       '[data-agent-input]',
     )!
     fireEvent.change(input, {
@@ -81,7 +80,7 @@ describe('工作台切换模式后立即生效', () => {
 
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     const drawer = screen.getByTestId('right-workbench')
-    const input = drawer.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
       '[data-agent-input]',
     )!
     fireEvent.change(input, {

@@ -140,8 +140,8 @@ test.describe('F3 持久化恢复、损坏自愈、真机文件导出与多标�
     await ensureRightDrawerOpen(page2)
     await page2.getByTestId('right-tab-agent').click()
 
-    // 租约被其他标签页持有时，page2 输入框自动禁用或提示只读保护，防止双页并发写坏同一画布
-    const input2 = page2.getByTestId('right-workbench').locator('[data-agent-input]')
+    // 租约被其他标签页持有时，page2 统一画布指令栏自动禁用，防止双页并发写坏同一画布
+    const input2 = page2.locator('textarea[data-agent-input]')
     await expect(input2).toBeDisabled()
   })
 })

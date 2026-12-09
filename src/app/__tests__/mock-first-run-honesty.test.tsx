@@ -13,9 +13,6 @@ import { MOCK_INLINE_AI_HINT, describeMockLimitation, type MockLimitationEntry }
 import { SelectionToolbar, type SelectionToolbarProps } from '../ui/SelectionToolbar'
 import { App } from '../App'
 
-/** 就地微调入口在真实模型下的悬停提示（本 issue 不改） */
-const REAL_INLINE_AI_TITLE = '在选中节点旁直接下达局部 AI 微调指令'
-
 const SHAPE: ShapeElement = {
   id: 'el-id-node',
   type: 'shape',
@@ -76,9 +73,9 @@ describe('离线演示说明文案', () => {
   })
 })
 
-describe('选中工具条的就地微调入口提示', () => {
+describe('选中工具条聚焦统一画布指令栏（#192 合并就地气泡）', () => {
   function renderToolbar(overrides: Partial<SelectionToolbarProps> = {}) {
-    const onInlineAskAi = vi.fn()
+    const onFocusCommandBar = vi.fn()
     render(
       <SelectionToolbar
         selectedElements={[SHAPE]}
@@ -86,69 +83,47 @@ describe('选中工具条的就地微调入口提示', () => {
         onDuplicateSelected={vi.fn()}
         onDeleteSelected={vi.fn()}
         onViewHistory={vi.fn()}
-        onAskAi={vi.fn()}
-        onInlineAskAi={onInlineAskAi}
+        onFocusCommandBar={onFocusCommandBar}
         {...overrides}
       />,
     )
-    return { onInlineAskAi }
+    return { onFocusCommandBar }
   }
 
-  it('Mock 模式：入口悬停提示说明只有固定效果，面板里有一行说明', () => {
-    renderToolbar({ inlineAiHint: MOCK_INLINE_AI_HINT })
+  it('不再渲染独立就地 AI 气泡，点击 AI 按钮聚焦统一指令栏', () => {
+    const { onFocusCommandBar } = renderToolbar()
 
-    const toggle = screen.getByTestId('selection-inline-ai-toggle')
-    expect(toggle).toHaveAttribute('title', MOCK_INLINE_AI_HINT.title)
-    // 入口文字不变：工具条的收纳与下移按它的实测宽度工作
-    expect(toggle.textContent).toBe('就地微调')
+    expect(screen.queryByTestId('selection-inline-ai-toggle')).toBeNull()
+    expect(screen.queryByTestId('selection-inline-ai-panel')).toBeNull()
 
-    fireEvent.click(toggle)
-    const panel = screen.getByTestId('selection-inline-ai-panel')
-    expect(within(panel).getByTestId('selection-inline-ai-mode-note').textContent).toBe(
-      MOCK_INLINE_AI_HINT.note,
-    )
-    expect(MOCK_INLINE_AI_HINT.note).toContain('离线演示')
-    expect(MOCK_INLINE_AI_HINT.note).toContain('「扩展关联节点」需要真实模型')
-    // 三个快捷项照常可用，提交的指令文本不变
-    const chips = within(panel)
-      .getAllByRole('button')
-      .map((button) => button.textContent)
-    expect(chips).toEqual(['精简文案', '扩展关联节点', '统一排版风格', '应用'])
-  })
-
-  it('真实模型：保持原有悬停提示，面板里没有离线演示说明', () => {
-    const { onInlineAskAi } = renderToolbar()
-
-    const toggle = screen.getByTestId('selection-inline-ai-toggle')
-    expect(toggle).toHaveAttribute('title', REAL_INLINE_AI_TITLE)
-    fireEvent.click(toggle)
-    const panel = screen.getByTestId('selection-inline-ai-panel')
-    expect(within(panel).queryByTestId('selection-inline-ai-mode-note')).toBeNull()
-
-    // 快捷项提交的指令与改动前一致
-    fireEvent.click(within(panel).getByRole('button', { name: '精简文案' }))
-    expect(onInlineAskAi).toHaveBeenCalledWith(
-      '请精简所选元素的文字表达，使其更凝练易读，保持原核心含义。',
-    )
+    fireEvent.click(screen.getByTestId('selection-ask-ai'))
+    expect(onFocusCommandBar).toHaveBeenCalledTimes(1)
   })
 })
 
 describe('离线演示下的工作区', () => {
-  it('未命中规则的指令：回复如实说明，画布不新增元素，对话里不出现元素 ID', async () => {
+  it('画布已有元素后未命中规则的指令：回复如实说明，画布不新增元素，对话里不出现元素 ID', async () => {
     const { container } = await enterBlankWorkspace()
     const workbench = screen.getByTestId('right-workbench')
 
-    const input = within(workbench).getByLabelText('指令输入')
+    fireEvent.click(screen.getByTestId('template-flow'))
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
+    })
+    const countBefore = container.querySelectorAll('[data-element-id]').length
+
+    const commandBar = screen.getByTestId('command-bar-docked')
+    const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '帮我把画布换成深色背景' } })
-    fireEvent.click(within(workbench).getByRole('button', { name: '发送' }))
+    fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
 
     await waitFor(() => expect(workbench.textContent).toContain('离线演示不支持这条指令'))
     expect(workbench.textContent).toContain('画布没有改动')
-    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
+    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(countBefore)
     expect(visibleConversationCopy(workbench)).not.toContain('el-id-')
   })
 
-  it('选中节点后：就地微调入口提示离线演示，快捷项让节点产生可见变化', async () => {
+  it('选中节点后：统一指令栏展示快捷微调胶囊，点击后让节点产生可见变化', async () => {
     const { container } = await enterBlankWorkspace()
 
     fireEvent.click(screen.getByTestId('template-flow'))
@@ -160,16 +135,11 @@ describe('离线演示下的工作区', () => {
     fireEvent.click(container.querySelector<SVGGElement>('[data-element-id][data-type="shape"]')!)
 
     const toolbar = await screen.findByTestId('selection-toolbar')
-    expect(within(toolbar).getByTestId('selection-inline-ai-toggle')).toHaveAttribute(
-      'title',
-      MOCK_INLINE_AI_HINT.title,
-    )
+    expect(within(toolbar).queryByTestId('selection-inline-ai-toggle')).toBeNull()
 
-    fireEvent.click(within(toolbar).getByTestId('selection-inline-ai-toggle'))
-    const panel = await screen.findByTestId('selection-inline-ai-panel')
-    expect(within(panel).getByTestId('selection-inline-ai-mode-note').textContent).toBe(
-      MOCK_INLINE_AI_HINT.note,
-    )
+    const quickActions = await screen.findByTestId('command-bar-quick-actions')
+    const unifyBtn = within(quickActions).getByTestId('quick-action-unify-style')
+    expect(unifyBtn).toHaveAttribute('title', MOCK_INLINE_AI_HINT.title)
 
     const selectedId = container
       .querySelector<SVGGElement>('[data-element-id][data-focused="true"]')!
@@ -179,14 +149,13 @@ describe('离线演示下的工作区', () => {
     )
     const fillBefore = shapeBefore?.getAttribute('fill') ?? shapeBefore?.style.fill ?? null
 
-    fireEvent.click(within(panel).getByRole('button', { name: '统一排版风格' }))
+    fireEvent.click(unifyBtn)
 
     const workbench = screen.getByTestId('right-workbench')
     await waitFor(() => expect(workbench.textContent).toContain('已统一 1 个元素的排版风格'), {
       timeout: 6000,
     })
     expect(workbench.textContent).toContain('离线演示只套用了固定规则')
-    // 画布上的节点换了配色：矩形填充色不再是主题默认值
     const shapeAfter = container.querySelector<SVGGElement>(
       `[data-element-id="${selectedId}"] rect`,
     )

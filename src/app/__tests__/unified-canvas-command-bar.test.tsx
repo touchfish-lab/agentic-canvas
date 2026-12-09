@@ -1,0 +1,247 @@
+/**
+ * 统一画布指令栏（issue #192）单元测试与集成测试：
+ * 1) createFlawedOrderFlowSample() 经 analyzeCanvasHealth 同时检出 isolated-node / overlapping-nodes / empty-shape；
+ * 2) 空画布显示破冰卡（command-bar-launcher），出现第 1 个元素后切换为底部常驻（command-bar-docked），清空后恢复；
+ * 3) 全应用任意视图与抽屉状态下仅存在 1 个 Agent 文本输入框（textarea[data-agent-input]）；
+ * 4) 框选 3 个元素自动生成 3 个选区 Chip，提交后发给 Harness 的上下文包含这 3 个元素引用；
+ * 5) 取消选择后自动选区 Chip 移除，手动 `@` 添加的 Chip 保留；
+ * 6) 破冰卡粘贴框提交自动拼接建图前缀并在 Mock 模式下完成一轮建图；
+ * 7) 破冰卡「打开示例」以 origin 'user' 写入示例并可通过体检检出全部 3 类瑕疵；
+ * 8) 选区工具条不再存在独立就地 AI 气泡，点击 AI 按钮聚焦统一指令栏。
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { LAUNCHER_PASTE_PROMPT_PREFIX } from '../../agent/panel'
+import { createEmptyCanvasDocument } from '../../shared/element'
+import { analyzeCanvasHealth } from '../../tools/insights/diagnostics'
+import { App } from '../App'
+import { WORKBENCH_PREFS_KEY } from '../modelConfigPreference'
+import { createFlawedOrderFlowSample } from '../templates'
+
+function agentTextareas(): NodeListOf<HTMLTextAreaElement> {
+  return document.querySelectorAll<HTMLTextAreaElement>('textarea[data-agent-input]')
+}
+
+beforeEach(() => {
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  window.history.replaceState({}, '', '/')
+  vi.stubEnv('VITE_AGENT_PROVIDER', 'mock')
+  vi.stubEnv('VITE_AGENT_MODEL', '')
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
+
+describe('createFlawedOrderFlowSample（#192 含逻辑漏洞的订单状态流示例）', () => {
+  it('写入画布文档后 analyzeCanvasHealth 同时包含 isolated-node、overlapping-nodes、empty-shape', () => {
+    const sampleElements = createFlawedOrderFlowSample()
+    const doc = createEmptyCanvasDocument({ id: 'order-sample', title: '订单状态流' })
+    const elementsMap = Object.fromEntries(sampleElements.map((el) => [el.id, el]))
+    const report = analyzeCanvasHealth({ ...doc, elements: elementsMap })
+    const kinds = new Set(report.issues.map((issue) => issue.kind))
+
+    expect(kinds.has('isolated-node')).toBe(true)
+    expect(kinds.has('overlapping-nodes')).toBe(true)
+    expect(kinds.has('empty-shape')).toBe(true)
+    // 包含主状态流节点
+    const texts = sampleElements.filter((el) => el.type === 'shape').map((el) => el.text)
+    expect(texts).toEqual(
+      expect.arrayContaining(['待支付', '已支付', '已发货', '已完成', '已取消']),
+    )
+  })
+})
+
+describe('统一画布指令栏（#192）', () => {
+  it('0 元素显示破冰卡，出现元素后切到底部常驻，清空后恢复；全应用恒仅有 1 个 Agent textarea', async () => {
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+
+    // 1. 0 元素：破冰卡形态 + 唯一 Agent textarea
+    const launcher = screen.getByTestId('command-bar-launcher')
+    expect(
+      within(launcher).getByPlaceholderText('粘贴一段 PRD / OpenSpec / 会议纪要，或输入主题…'),
+    ).toBeTruthy()
+    expect(within(launcher).getByTestId('launcher-pill-paste-to-diagram')).toHaveTextContent(
+      '粘贴文本转流程/架构图',
+    )
+    expect(within(launcher).getByTestId('launcher-pill-mindmap')).toHaveTextContent(
+      '一句话发散思维导图',
+    )
+    expect(within(launcher).getByTestId('launcher-pill-flawed-order')).toHaveTextContent(
+      '打开示例：含逻辑漏洞的订单状态流',
+    )
+    expect(within(launcher).getByTestId('template-flow')).toHaveTextContent('流程图')
+    expect(within(launcher).getByTestId('template-architecture')).toHaveTextContent('架构图')
+    expect(within(launcher).getByTestId('template-mindmap')).toHaveTextContent('思维导图')
+    expect(agentTextareas()).toHaveLength(1)
+
+    // 展开右侧「对话与审计」抽屉：抽屉只读，全应用仍只有 1 个 Agent textarea
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    const drawer = await screen.findByTestId('right-workbench')
+    expect(drawer.querySelectorAll('textarea[data-agent-input]')).toHaveLength(0)
+    expect(agentTextareas()).toHaveLength(1)
+
+    // 2. 添加第 1 个元素：切换为底部常驻形态
+    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    expect(screen.queryByTestId('command-bar-launcher')).toBeNull()
+    expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
+    expect(agentTextareas()).toHaveLength(1)
+
+    // 3. 删除该元素清空画布：恢复破冰卡形态
+    fireEvent.keyDown(document.body, { key: 'Delete' })
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
+    })
+    expect(screen.getByTestId('command-bar-launcher')).toBeTruthy()
+    expect(screen.queryByTestId('command-bar-docked')).toBeNull()
+    expect(agentTextareas()).toHaveLength(1)
+
+    // 4. 切到全屏对话视图：全应用仍只有 1 个 Agent textarea
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    fireEvent.click(screen.getByTestId('open-feed-view-menu-item'))
+    await screen.findByTestId('feed-back-to-canvas')
+    expect(agentTextareas()).toHaveLength(1)
+  })
+
+  it('破冰卡粘贴文本提交拼接指定前缀并在 Mock 模式下走完一轮建图', async () => {
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    const drawer = await screen.findByTestId('right-workbench')
+
+    const launcher = screen.getByTestId('command-bar-launcher')
+    const input = within(launcher).getByLabelText('指令输入')
+    fireEvent.change(input, {
+      target: { value: '用户提交订单后校验库存，通过则扣款发货，否则提示缺货' },
+    })
+    fireEvent.click(within(launcher).getByRole('button', { name: '发送' }))
+
+    await waitFor(
+      () => {
+        expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)
+      },
+      { timeout: 6000 },
+    )
+    expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
+    expect(drawer.textContent).toContain(LAUNCHER_PASTE_PROMPT_PREFIX)
+  })
+
+  it('点击「打开示例」以 user 事务写入订单状态流并切到底部形态', async () => {
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+
+    fireEvent.click(screen.getByTestId('launcher-pill-flawed-order'))
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(10)
+    })
+    expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
+    expect(container.textContent).toContain('待支付')
+    expect(container.textContent).toContain('售后退款审核')
+
+    // 展开操作日志确认写入来源为人工（origin: 'user'）
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    fireEvent.click(screen.getByTestId('right-tab-audit'))
+    const timeline = await screen.findByTestId('audit-timeline')
+    expect(within(timeline).getByTestId('audit-filter-user').textContent).toMatch(/人工\s*[1-9]/)
+  })
+
+  it('选中 3 个元素自动生成 3 个选区 Chip，提交后上下文包含全部 3 个元素引用；取消选择保留手动 @ Chip', async () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
+    vi.stubEnv('VITE_AGENT_MODEL', 'test-model')
+    window.localStorage.setItem('ac::agent::mode::v1', 'real')
+    window.localStorage.setItem(
+      WORKBENCH_PREFS_KEY,
+      JSON.stringify({
+        theme: 'light',
+        thinkingEffort: 'off',
+        dryRunPreview: false,
+        customModel: '',
+        userName: 'Tester',
+      }),
+    )
+
+    const capturedRequestBodies: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      capturedRequestBodies.push(String(init?.body ?? ''))
+      const body =
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '已收到 3 个元素上下文。' }, finish_reason: 'stop' }] })}\n\n` +
+        'data: [DONE]\n\n'
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByTestId('template-flow'))
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id][data-type="shape"]')).toHaveLength(3)
+    })
+
+    const shapes = Array.from(
+      container.querySelectorAll<SVGGElement>('[data-element-id][data-type="shape"]'),
+    )
+    const shapeIds = shapes.map((node) => node.getAttribute('data-element-id')!)
+    expect(shapeIds).toHaveLength(3)
+
+    // 先手动通过 `@` 添加文本标题节点为手动 Chip
+    const textNode = container.querySelector<SVGGElement>('[data-element-id][data-type="text"]')!
+    const textId = textNode.getAttribute('data-element-id')!
+
+    const commandBar = screen.getByTestId('command-bar-docked')
+    const input = within(commandBar).getByLabelText('指令输入')
+    fireEvent.change(input, { target: { value: '@' } })
+    const picker = await within(commandBar).findByTestId('mention-picker')
+    fireEvent.click(within(picker).getByTestId(`mention-option-${textId}`))
+    expect(within(commandBar).getByTestId(`mention-chip-${textId}`)).toBeTruthy()
+
+    // Shift 多选 3 个图形节点
+    fireEvent.click(shapes[0]!)
+    fireEvent.click(shapes[1]!, { shiftKey: true })
+    fireEvent.click(shapes[2]!, { shiftKey: true })
+
+    // 指令栏自动出现 3 个选区 Chip，且与手动 `@` Chip 共存
+    for (const id of shapeIds) {
+      expect(within(commandBar).getByTestId(`selection-chip-${id}`)).toBeTruthy()
+    }
+    expect(within(commandBar).getByTestId(`mention-chip-${textId}`)).toBeTruthy()
+
+    // 选区工具条不再存在独立就地 AI 气泡，点击 AI 按钮聚焦统一指令栏
+    const toolbar = screen.getByTestId('selection-toolbar')
+    expect(within(toolbar).queryByTestId('selection-inline-ai-toggle')).toBeNull()
+    expect(screen.queryByTestId('selection-inline-ai-panel')).toBeNull()
+    fireEvent.click(within(toolbar).getByTestId('selection-ask-ai'))
+    expect(input).toHaveFocus()
+
+    // 取消选择：3 个自动选区 Chip 立即移除，手动 `@` Chip 保留
+    fireEvent.click(container.querySelector('[data-role="canvas-background"]')!)
+    await waitFor(() => {
+      for (const id of shapeIds) {
+        expect(within(commandBar).queryByTestId(`selection-chip-${id}`)).toBeNull()
+      }
+    })
+    expect(within(commandBar).getByTestId(`mention-chip-${textId}`)).toBeTruthy()
+
+    // 重新选中 3 个图形节点并提交，拦截发往上游的请求验证上下文包含全部 3 个元素引用
+    fireEvent.click(shapes[0]!)
+    fireEvent.click(shapes[1]!, { shiftKey: true })
+    fireEvent.click(shapes[2]!, { shiftKey: true })
+    for (const id of shapeIds) {
+      expect(within(commandBar).getByTestId(`selection-chip-${id}`)).toBeTruthy()
+    }
+
+    fireEvent.change(input, { target: { value: '帮我统一这几个节点的措辞' } })
+    fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
+
+    await waitFor(() => {
+      expect(capturedRequestBodies.length).toBeGreaterThanOrEqual(1)
+    })
+    const payload = capturedRequestBodies[0]!
+    for (const id of shapeIds) {
+      expect(payload).toContain(id)
+    }
+    expect(payload).toContain(textId)
+  })
+})

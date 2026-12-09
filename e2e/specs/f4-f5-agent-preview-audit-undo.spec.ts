@@ -28,14 +28,14 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
       ).toBeVisible()
     }
 
-    // 3. 选中单个图形元素，点击浮动工具条「询问 AI」直接驱动选区问答 (@F4.2)
+    // 3. 选中单个图形元素，点击浮动工具条「问 AI」聚焦统一指令栏并驱动选区问答 (@F4.2)
     const firstShape = page.locator('.canvas-frame svg g[data-element-id]').nth(1)
     await firstShape.click()
     await expect(page.getByTestId('selection-toolbar')).toBeVisible()
     await page.getByTestId('selection-ask-ai').click()
-    await expect(page.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.locator('textarea[data-agent-input]')).toBeFocused()
     await sendPromptInRightAgent(page, '解释选中元素的内容')
-    await expect(workbench).toContainText('当前选中了 1 个画布元素')
+    await expect(workbench).toContainText(/针对提及的 1 个画布元素|当前选中了 1 个画布元素/)
 
     // 4. 在非空画布继续触发场景创建与自适应避让追加 (@F4.1)
     await sendPromptInRightAgent(page, '把元素纵向排列整理')
@@ -46,25 +46,24 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     await openBlankCanvasWorkspace(page)
     await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-agent').click()
-    const workbench = page.getByTestId('right-workbench')
 
-    // 开启执行前预览开关（限定在右侧可见工作台面板内，避免命中隐藏 feed 面板）
-    await workbench.getByTestId('preview-mode-toggle').click()
+    // 开启执行前预览开关（统一画布指令栏）
+    await page.getByTestId('preview-mode-toggle').click()
 
     // 第一轮：触发 dryRun 后点击「拒绝」，画布必须保持 0 元素
     await sendPromptInRightAgent(page, '生成示例流程图')
-    const approvalCard = workbench.getByTestId('dryrun-approval-card')
+    const approvalCard = page.getByTestId('dryrun-approval-card')
     await expect(approvalCard).toBeVisible()
     await expect(page.locator('g[data-layer="dry-run-preview"]')).toBeVisible()
 
-    await workbench.getByTestId('dryrun-reject-btn').click()
+    await page.getByTestId('dryrun-reject-btn').click()
     await expect(approvalCard).toHaveCount(0)
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
 
     // 第二轮：再次触发 dryRun 后点击「批准」，6 个元素原子写入画布
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(approvalCard).toBeVisible()
-    await workbench.getByTestId('dryrun-approve-btn').click()
+    await page.getByTestId('dryrun-approve-btn').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
   })
 
@@ -169,13 +168,9 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
   }) => {
     await openBlankCanvasWorkspace(page)
     await ensureRightDrawerOpen(page)
-    const workbench = page.getByTestId('right-workbench')
 
     // 确认默认处于「自动应用」（非全局预览）模式
-    await expect(workbench.getByTestId('preview-mode-toggle')).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    )
+    await expect(page.getByTestId('preview-mode-toggle')).toHaveAttribute('aria-pressed', 'false')
 
     // 先生成 6 元素流程图
     await sendPromptInRightAgent(page, '生成示例流程图')
@@ -183,50 +178,55 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
 
     // 发起批量清空指令：虽未开启预览模式，但删除 >= 3 个元素仍必须强制弹出批量删除保护卡片
     await sendPromptInRightAgent(page, '请清空全部元素')
-    const card = workbench.getByTestId('dryrun-approval-card')
+    const card = page.getByTestId('dryrun-approval-card')
     await expect(card).toBeVisible()
     await expect(card).toHaveAttribute('data-approval-reason', 'destructive-delete')
     await expect(card).toContainText('批量删除保护')
-    await expect(workbench.getByLabel('指令输入')).toBeDisabled()
+    await expect(page.locator('textarea[data-agent-input]')).toBeDisabled()
 
     // 点击「拒绝并调整」后画布 6 元素零删库
-    await workbench.getByTestId('dryrun-reject-btn').click()
+    await page.getByTestId('dryrun-reject-btn').click()
     await expect(card).toHaveCount(0)
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
 
     // 再次发起清空并点击「确认应用到画布」，所有元素原子清空
     await sendPromptInRightAgent(page, '请清空全部元素')
     await expect(card).toBeVisible()
-    await workbench.getByTestId('dryrun-approve-btn').click()
+    await page.getByTestId('dryrun-approve-btn').click()
     await expect(card).toHaveCount(0)
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
   })
 
-  test('@F4.8 选中节点浮动工具条展开就地 AI 微调气泡提交局部指令并完成响应', async ({ page }) => {
+  test('@F4.8 选中节点后通过统一画布指令栏（自动选区 Chip + 快捷微调）提交局部指令并完成响应', async ({
+    page,
+  }) => {
     await openBlankCanvasWorkspace(page)
 
     // 1. 通过模板生成流程图并选中其中一个图形节点
     await page.getByTestId('template-flow').click()
     const shapes = page.locator('.canvas-frame svg g[data-element-id][data-type="shape"]')
     await expect(shapes.first()).toBeVisible()
+    const shapeId = (await shapes.first().getAttribute('data-element-id'))!
     await shapes.first().click()
 
-    // 2. 在选中节点浮动工具条中展开「就地微调」气泡面板
+    // 2. 选中工具条不再渲染独立就地 AI 气泡，点击 AI 按钮聚焦统一画布指令栏
     const toolbar = page.getByTestId('selection-toolbar')
     await expect(toolbar).toBeVisible()
-    await toolbar.getByTestId('selection-inline-ai-toggle').click()
+    await expect(toolbar.getByTestId('selection-inline-ai-toggle')).toHaveCount(0)
+    await toolbar.getByTestId('selection-ask-ai').click()
 
-    const inlinePanel = page.getByTestId('selection-inline-ai-panel')
-    await expect(inlinePanel).toBeVisible()
+    const commandBar = page.getByTestId('command-bar-docked')
+    await expect(commandBar.getByTestId(`selection-chip-${shapeId}`)).toBeVisible()
+    await expect(commandBar.getByTestId('command-bar-quick-actions')).toBeVisible()
 
-    // 3. 输入局部指令并提交：气泡收起，指令送达右侧 AI 协作流并给出选区一致响应
-    const inlineInput = inlinePanel.getByTestId('selection-inline-ai-input')
-    await inlineInput.fill('解释选中元素的内容')
-    await inlinePanel.getByTestId('selection-inline-ai-submit').click()
+    // 3. 输入局部指令并提交：指令送达抽屉协作流并给出选区一致响应
+    await ensureRightDrawerOpen(page)
+    const input = commandBar.locator('textarea[data-agent-input]')
+    await input.fill('解释选中元素的内容')
+    await input.press('Enter')
 
-    await expect(inlinePanel).toHaveCount(0)
     const workbench = page.getByTestId('right-workbench')
     await expect(workbench).toContainText('解释选中元素的内容')
-    await expect(workbench).toContainText('当前选中了 1 个画布元素')
+    await expect(workbench).toContainText('针对提及的 1 个画布元素')
   })
 })

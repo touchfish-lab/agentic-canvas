@@ -206,7 +206,7 @@ async function expectNodesFullyVisible(
 /** 等待一轮 Agent 执行结束（停止按钮消失）并等画板过渡稳定 */
 async function waitForTurnSettled(page: Page): Promise<void> {
   await expect(
-    page.getByTestId('right-workbench').getByRole('button', { name: '停止' }),
+    page.locator('.canvas-command-bar').getByRole('button', { name: '停止' }),
   ).toHaveCount(0)
   // 视图跟随在本轮结束时才触发，稍等片刻再等过渡稳定，避免把跟随前的状态当成最终状态
   await page.waitForTimeout(200)
@@ -242,28 +242,25 @@ async function armPendingGeneration(
   const baselineViewport = await readViewport(page)
   expect(baselineViewport.panY).toBe(0)
   const before = new Set((await readElementKinds(page)).keys())
-  // 切的是右侧协作舱里的应用方式开关
-  await rightWorkbench(page).getByTestId('preview-mode-toggle').click()
-  await expect(rightWorkbench(page).getByTestId('preview-mode-toggle')).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  )
+  // 切的是统一画布指令栏里的应用方式开关
+  await page.getByTestId('preview-mode-toggle').click()
+  await expect(page.getByTestId('preview-mode-toggle')).toHaveAttribute('aria-pressed', 'true')
   await sendPromptInRightAgent(page, '生成示例流程图')
-  await expect(rightWorkbench(page).getByTestId('dryrun-approval-card')).toBeVisible()
+  await expect(page.getByTestId('dryrun-approval-card')).toBeVisible()
   // 回合停在确认卡片上，尚未产生新元素，视图保持基线不变
   await expect(page.locator(ALL_GROUPS)).toHaveCount(12)
   expect(await readViewport(page)).toEqual(baselineViewport)
   return { before, baselineViewport }
 }
 
-/** 右侧协作舱：确认卡片、输入框等在底部快速输入条里会再渲染一份，统一限定到这里 */
+/** 右侧「对话与审计」抽屉 */
 function rightWorkbench(page: Page) {
   return page.getByTestId('right-workbench')
 }
 
 /** 不改变焦点地批准待执行的改动（真实点击会把焦点移到按钮上），然后等这一轮结束 */
 async function approveWithoutMovingFocus(page: Page): Promise<void> {
-  await rightWorkbench(page)
+  await page
     .getByTestId('dryrun-approve-btn')
     .evaluate((button) => (button as HTMLButtonElement).click())
   await expect(page.locator(ALL_GROUPS)).toHaveCount(18)
@@ -370,13 +367,12 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     const readout = page.getByTestId('zoom-reset-btn')
     const initialReadout = await readout.textContent()
 
-    // 空画布：放大并平移后点「适应」，回到默认的按画板适配视图
+    // 空画布：放大并平移后点「适应」，回到默认的按画板适配视图（避开居中破冰卡在画布空白处滚动）
     await page.getByTestId('zoom-in-btn').click()
     await page.getByTestId('zoom-in-btn').click()
     const stage = await readBox(page, '.canvas-stage')
     expect(stage).not.toBeNull()
-    const center = centerOf(stage!)
-    await page.mouse.move(center.x, center.y)
+    await page.mouse.move(stage!.x + 120, stage!.y + 120)
     await page.mouse.wheel(240, 160)
     await waitForCanvasSettled(page)
     expect((await readViewport(page)).panY).toBeLessThan(0)

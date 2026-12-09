@@ -56,10 +56,10 @@ function lastReply(page: Page): Locator {
   return rightWorkbench(page).locator('.agent-text').last()
 }
 
-/** 等本轮结束：发送按钮换回来 */
+/** 等本轮结束：统一画布指令栏的发送按钮换回来 */
 async function waitTurnIdle(page: Page): Promise<void> {
   await expect(
-    rightWorkbench(page).getByRole('button', { name: '发送', exact: true }),
+    page.locator('.canvas-command-bar').getByRole('button', { name: '发送', exact: true }),
   ).toBeVisible()
 }
 
@@ -91,10 +91,14 @@ async function storedDocument(page: Page): Promise<CanvasDocument> {
 }
 
 test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的首次体验', () => {
-  test('@F9.7 首次体验：未命中规则的指令得到离线演示范围与切换入口的说明，画布不新增元素', async ({
+  test('@F9.7 首次体验：非空画布未命中规则的指令得到离线演示范围与切换入口的说明，画布不新增元素', async ({
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await page.getByTestId('toolbar-create-rectangle').click()
+    await expect(canvasElements(page)).toHaveCount(1)
+    // 取消选中以验证无选区上下文时的未命中规则回复
+    await page.locator('[data-role="canvas-background"]').click({ position: { x: 20, y: 20 } })
     await sendPromptInRightAgent(page, '帮我把画布换成深色背景')
     const workbench = rightWorkbench(page)
     await expect(workbench).toBeVisible()
@@ -108,7 +112,7 @@ test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的�
     await expect(reply).toContainText('真实模型')
 
     // 2. 画布没有新增与输入无关的元素，本轮也没有任何执行记录
-    await expect(canvasElements(page)).toHaveCount(0)
+    await expect(canvasElements(page)).toHaveCount(1)
     await expect(workbench.locator('.sidebar-turn-group').last().locator('.exec-card')).toHaveCount(
       0,
     )
@@ -210,42 +214,47 @@ test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的�
     await node.click()
     const toolbar = page.getByTestId('selection-toolbar')
     await expect(toolbar).toBeVisible()
+    await expect(toolbar.getByTestId('selection-inline-ai-toggle')).toHaveCount(0)
 
-    // 1. 入口提示说明当前是离线演示、只有固定效果；面板里的说明不小于 12px、对比度不低于 4.5:1
-    const toggle = toolbar.getByTestId('selection-inline-ai-toggle')
-    await expect(toggle).toHaveText('就地微调')
-    await expect(toggle).toHaveAttribute('title', /离线演示/)
-    await toggle.click()
-    const panel = page.getByTestId('selection-inline-ai-panel')
-    await expect(panel).toBeVisible()
-    const modeNote = panel.getByTestId('selection-inline-ai-mode-note')
-    await expect(modeNote).toContainText('离线演示')
-    await expect(modeNote).toContainText('「扩展关联节点」需要真实模型')
+    // 1. 选区快捷动作合并至统一画布指令栏，悬停提示说明当前是离线演示、只有固定效果
+    const quickActions = page.getByTestId('command-bar-quick-actions')
+    await expect(quickActions).toBeVisible()
+    await expect(quickActions.getByTestId('quick-action-condense-text')).toHaveAttribute(
+      'title',
+      /离线演示/,
+    )
     await expectMinVisibleFontSize(
       page,
-      '[data-testid="selection-inline-ai-mode-note"]',
+      '[data-testid="command-bar-quick-actions"] button',
       MIN_FONT_SIZE,
-      '就地微调面板的离线演示说明',
+      '指令栏选区快捷胶囊',
     )
-    await expectTextContrastAtLeast(modeNote, TEXT_MIN, { label: '就地微调面板的离线演示说明' })
+    await expectTextContrastAtLeast(
+      quickActions.getByTestId('quick-action-condense-text'),
+      TEXT_MIN,
+      {
+        label: '指令栏选区快捷胶囊',
+      },
+    )
+
+    // 展开抽屉以便断言回复文案
+    await ensureRightDrawerOpen(page)
 
     // 2. 精简文案：节点上的文字被截短为第一句
-    await panel.getByRole('button', { name: '精简文案' }).click()
+    await quickActions.getByTestId('quick-action-condense-text').click()
     await expect(nodeLabel).toHaveText('这是一段很长的节点文案')
     await waitTurnIdle(page)
     await expect(lastReply(page)).toContainText('已精简 1 个元素的文字')
     await expect(lastReply(page)).toContainText('没有改写措辞')
 
     // 3. 扩展关联节点：画布不新增元素，回复明确说明离线演示做不到
-    await toggle.click()
-    await panel.getByRole('button', { name: '扩展关联节点' }).click()
+    await quickActions.getByTestId('quick-action-extend-related').click()
     await waitTurnIdle(page)
     await expect(lastReply(page)).toContainText('离线演示做不到')
     await expect(canvasElements(page)).toHaveCount(1)
 
     // 4. 统一排版风格：节点换成同一套配色，尺寸保持不变
-    await toggle.click()
-    await panel.getByRole('button', { name: '统一排版风格' }).click()
+    await quickActions.getByTestId('quick-action-unify-style').click()
     await waitTurnIdle(page)
     await expect(lastReply(page)).toContainText('已统一 1 个元素的排版风格')
     await expect(nodeRect).toHaveAttribute('fill', '#eef6ff')
@@ -277,12 +286,13 @@ test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的�
 
     await page.getByTestId('right-tab-agent').click()
     const workbench = rightWorkbench(page)
-    const input = workbench.getByLabel('指令输入')
+    const commandBar = page.getByTestId('command-bar-docked')
+    const input = commandBar.getByLabel('指令输入')
     await input.fill('请解释 @')
-    const mentionPicker = workbench.getByTestId('mention-picker')
+    const mentionPicker = commandBar.getByTestId('mention-picker')
     await expect(mentionPicker).toBeVisible()
     await mentionPicker.locator('[data-testid^="mention-option-"]').first().click()
-    const chip = workbench.locator('[data-testid^="mention-chip-"]')
+    const chip = commandBar.locator('[data-testid^="mention-chip-"]')
     await expect(chip).toHaveCount(1)
     await input.press('Enter')
     await waitTurnIdle(page)

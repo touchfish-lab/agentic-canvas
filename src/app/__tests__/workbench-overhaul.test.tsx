@@ -54,11 +54,11 @@ describe('前端工作台全面改造集成测试', () => {
     // 画布舞台保持常驻可见
     expect(container.querySelector('[data-role="canvas-background"]')).not.toBeNull()
 
-    // 在右侧 AI 协作面板发起 Mock 对话
-    const dock = screen.getByTestId('right-workbench')
-    const input = within(dock).getByLabelText('指令输入')
+    // 在统一指令栏发起 Mock 对话
+    const commandBar = screen.getByTestId('command-bar-launcher')
+    const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '请绘制三步工作流' } })
-    fireEvent.click(within(dock).getByRole('button', { name: '发送' }))
+    fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
 
     await waitFor(
       () => {
@@ -203,10 +203,9 @@ describe('前端工作台全面改造集成测试', () => {
     )
     expect(shell?.getAttribute('data-theme')).toBe('dark')
 
-    // 切换到右侧 AI 协作面板设置思考强度
-    fireEvent.click(screen.getByTestId('right-tab-agent'))
-    const dock = screen.getByTestId('right-workbench')
-    fireEvent.click(within(dock).getByTestId('thinking-effort-high'))
+    // 在统一指令栏设置思考强度
+    const commandBar = screen.getByTestId('command-bar-docked')
+    fireEvent.click(within(commandBar).getByTestId('thinking-effort-high'))
 
     const savedPrefs = JSON.parse(window.localStorage.getItem(WORKBENCH_PREFS_KEY) ?? '{}') as {
       theme?: string
@@ -378,9 +377,10 @@ describe('前端工作台全面改造集成测试', () => {
     fireEvent.click(screen.getByTestId('right-tab-agent'))
 
     const dock = screen.getByTestId('right-workbench')
-    const input = within(dock).getByLabelText('指令输入')
+    const commandBar = screen.getByTestId('command-bar-docked')
+    const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '请汇总当前画布改动归因' } })
-    fireEvent.click(within(dock).getByRole('button', { name: '发送' }))
+    fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
 
     await within(dock).findByText('已完成协同历史核对。')
 

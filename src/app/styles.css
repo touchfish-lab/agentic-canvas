@@ -3250,8 +3250,8 @@ summary:focus-visible {
  */
 .shortcuts-hint-toast {
   position: absolute;
-  left: 16px;
-  bottom: 104px;
+  left: 72px;
+  bottom: 18px;
   z-index: 8;
   display: inline-flex;
   align-items: center;

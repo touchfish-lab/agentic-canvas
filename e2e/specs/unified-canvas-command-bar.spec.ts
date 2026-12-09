@@ -1,0 +1,119 @@
+/**
+ * 统一画布指令栏（issue #192）真机 E2E 冒烟与验收用例：
+ * 1) 空画布显示居中破冰卡（command-bar-launcher），添加元素后切换为底部常驻（command-bar-docked），清空后恢复；
+ *    全应用任意状态仅存在 1 个 Agent 文本输入框（textarea[data-agent-input] === 1）；
+ * 2) 破冰卡粘贴文本提交在 Mock 模式下完成一轮建图；
+ * 3) 点击「打开示例：含逻辑漏洞的订单状态流」写入订单状态流并切到底部形态；
+ * 4) 框选 3 个元素生成 3 个选区 Chip，提交后上下文携带这 3 个元素引用；取消选择后自动 Chip 移除、手动 @ Chip 保留；
+ * 5) 选区工具条不再有独立就地 AI 气泡，点击 AI 按钮聚焦统一指令栏。
+ */
+
+import { expect, test } from '@playwright/test'
+import { ensureRightDrawerOpen, openBlankCanvasWorkspace } from '../helpers/workbench'
+
+test.describe('统一画布指令栏（#192）', () => {
+  test('@F4.9 空画布破冰卡与底部常驻切换、全应用唯一 Agent 输入框与粘贴建图', async ({ page }) => {
+    await openBlankCanvasWorkspace(page)
+
+    // 1. 0 元素显示居中破冰卡，全应用仅 1 个 Agent textarea
+    const launcher = page.getByTestId('command-bar-launcher')
+    await expect(launcher).toBeVisible()
+    await expect(page.locator('textarea[data-agent-input]')).toHaveCount(1)
+
+    // 展开右侧「对话与审计」抽屉：抽屉只读无输入框，全应用仍只有 1 个 Agent textarea
+    await ensureRightDrawerOpen(page)
+    await expect(
+      page.getByTestId('right-workbench').locator('textarea[data-agent-input]'),
+    ).toHaveCount(0)
+    await expect(page.locator('textarea[data-agent-input]')).toHaveCount(1)
+
+    // 2. 添加 1 个元素 → 切换为底部常驻形态；删除后恢复破冰卡
+    await page.getByTestId('toolbar-create-rectangle').click()
+    await expect(page.getByTestId('command-bar-docked')).toBeVisible()
+    await expect(page.getByTestId('command-bar-launcher')).toHaveCount(0)
+    await expect(page.locator('textarea[data-agent-input]')).toHaveCount(1)
+
+    await page.keyboard.press('Delete')
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
+    await expect(page.getByTestId('command-bar-launcher')).toBeVisible()
+    await expect(page.locator('textarea[data-agent-input]')).toHaveCount(1)
+
+    // 3. 破冰卡粘贴框提交文本在 Mock 模式下完成一轮建图
+    const input = launcher.locator('textarea[data-agent-input]')
+    await input.fill('用户提交订单后校验库存，库存充足则扣款发货，不足则提示缺货')
+    await input.press('Enter')
+
+    await expect(page.locator('.canvas-frame svg g[data-element-id]').first()).toBeVisible()
+    await expect(page.getByTestId('command-bar-docked')).toBeVisible()
+    await expect(page.getByTestId('right-workbench')).toContainText('已创建')
+  })
+
+  test('@F4.3 框选 3 个元素生成 3 个选区 Chip，取消选择保留手动 @ Chip，无独立就地 AI 气泡', async ({
+    page,
+  }) => {
+    await openBlankCanvasWorkspace(page)
+
+    // 通过破冰卡「打开示例：含逻辑漏洞的订单状态流」载入示例画布
+    await page.getByTestId('launcher-pill-flawed-order').click()
+    const commandBar = page.getByTestId('command-bar-docked')
+    await expect(commandBar).toBeVisible()
+    await expect(page.locator('.canvas-frame svg')).toContainText('待支付')
+    await expect(page.locator('.canvas-frame svg')).toContainText('售后退款审核')
+
+    // 先手动通过 @ 添加 1 个元素 Chip
+    const shapes = page.locator('.canvas-frame svg g[data-element-id][data-type="shape"]')
+    const shapeIds: string[] = []
+    for (let i = 0; i < 4; i += 1) {
+      shapeIds.push((await shapes.nth(i).getAttribute('data-element-id'))!)
+    }
+    const [manualId, selId1, selId2, selId3] = shapeIds as [string, string, string, string]
+
+    const input = commandBar.locator('textarea[data-agent-input]')
+    await input.fill('@')
+    const picker = commandBar.getByTestId('mention-picker')
+    await expect(picker).toBeVisible()
+    await picker.getByTestId(`mention-option-${manualId}`).click()
+    await expect(commandBar.getByTestId(`mention-chip-${manualId}`)).toBeVisible()
+
+    // Shift 多选 3 个图形元素 → 指令栏出现 3 个选区 Chip，选区工具条无独立就地 AI 气泡
+    await shapes.nth(1).click()
+    await shapes.nth(2).click({ modifiers: ['Shift'] })
+    await shapes.nth(3).click({ modifiers: ['Shift'] })
+
+    await expect(commandBar.getByTestId(`selection-chip-${selId1}`)).toBeVisible()
+    await expect(commandBar.getByTestId(`selection-chip-${selId2}`)).toBeVisible()
+    await expect(commandBar.getByTestId(`selection-chip-${selId3}`)).toBeVisible()
+    await expect(commandBar.getByTestId('command-bar-quick-actions')).toBeVisible()
+
+    const toolbar = page.getByTestId('selection-toolbar')
+    await expect(toolbar).toBeVisible()
+    await expect(toolbar.getByTestId('selection-inline-ai-toggle')).toHaveCount(0)
+    await expect(page.getByTestId('selection-inline-ai-panel')).toHaveCount(0)
+
+    // 点击选区工具条 AI 按钮聚焦底部统一指令栏
+    await toolbar.getByTestId('selection-ask-ai').click()
+    await expect(input).toBeFocused()
+
+    // 取消选择：3 个自动选区 Chip 移除，手动 @ Chip 保留
+    await page.locator('[data-role="canvas-background"]').click({ position: { x: 20, y: 20 } })
+    await expect(commandBar.getByTestId(`selection-chip-${selId1}`)).toHaveCount(0)
+    await expect(commandBar.getByTestId(`selection-chip-${selId2}`)).toHaveCount(0)
+    await expect(commandBar.getByTestId(`selection-chip-${selId3}`)).toHaveCount(0)
+    await expect(commandBar.getByTestId(`mention-chip-${manualId}`)).toBeVisible()
+
+    // 重新选中 3 个元素并提交，确认发送的上下文包含这 3 个元素
+    await shapes.nth(1).click()
+    await shapes.nth(2).click({ modifiers: ['Shift'] })
+    await shapes.nth(3).click({ modifiers: ['Shift'] })
+    await expect(commandBar.getByTestId(`selection-chip-${selId1}`)).toBeVisible()
+    await expect(commandBar.getByTestId(`selection-chip-${selId2}`)).toBeVisible()
+    await expect(commandBar.getByTestId(`selection-chip-${selId3}`)).toBeVisible()
+
+    await ensureRightDrawerOpen(page)
+    await input.fill('解释这几个节点的关系')
+    await input.press('Enter')
+
+    const drawer = page.getByTestId('right-workbench')
+    await expect(drawer).toContainText('针对提及的 4 个画布元素')
+  })
+})

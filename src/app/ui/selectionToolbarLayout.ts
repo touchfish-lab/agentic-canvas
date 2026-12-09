@@ -2,8 +2,8 @@
  * 选中工具条的收纳与定位决策（纯逻辑，不依赖 React）。
  *
  * 宽度不足时工具条不压缩文字，而是按优先级把动作收进「更多」弹层：
- * 先收快速换色色板，再收排布 / 复制 / 操作日志等次级动作，最后才收「就地微调」入口；
- * 「已选 N」计数、删除与「交由 AI 优化」始终留在工具条上。
+ * 先收快速换色色板，再收排布 / 复制 / 操作日志等次级动作；
+ * 「已选 N」计数、删除与「问 AI（聚焦指令栏）」始终留在工具条上。
  *
  * 工具条按整个画布舞台居中后可能比舞台顶行两块控件之间的空隙宽，
  * 这时整体下移到顶行控件下方，而不是盖住它们。
@@ -14,19 +14,16 @@ export const SELECTION_COLLAPSE = {
   none: 0,
   swatches: 1,
   secondary: 2,
-  inlineAi: 3,
 } as const
 
 /** 最高收纳等级：到这一级仍放不下就保持单行，不再继续收纳 */
-export const MAX_SELECTION_COLLAPSE_LEVEL: number = SELECTION_COLLAPSE.inlineAi
+export const MAX_SELECTION_COLLAPSE_LEVEL: number = SELECTION_COLLAPSE.secondary
 
 export interface SelectionToolbarVisibility {
   /** 快速换色色板留在工具条上 */
   readonly swatchesInline: boolean
   /** 排布 / 复制 / 操作日志留在工具条上 */
   readonly secondaryInline: boolean
-  /** 「就地微调」入口留在工具条上 */
-  readonly inlineAiInline: boolean
   /** 出现「更多」入口 */
   readonly moreVisible: boolean
 }
@@ -42,7 +39,6 @@ export function resolveToolbarVisibility(collapseLevel: number): SelectionToolba
   return {
     swatchesInline: level < SELECTION_COLLAPSE.swatches,
     secondaryInline: level < SELECTION_COLLAPSE.secondary,
-    inlineAiInline: level < SELECTION_COLLAPSE.inlineAi,
     moreVisible: level > SELECTION_COLLAPSE.none,
   }
 }

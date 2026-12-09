@@ -334,10 +334,10 @@ describe('确认弹窗模态隔离(issue #144)', () => {
 
   it('「确认撤回本轮操作？」打开时隔离快捷键,Esc 关闭不执行撤回并把焦点还给「撤回此轮」按钮', async () => {
     const { container } = await enterBlankWorkspace()
-    const dock = screen.getByTestId('right-workbench')
-    const input = within(dock).getByLabelText('指令输入')
+    const commandBar = screen.getByTestId('command-bar-launcher')
+    const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '请绘制三步工作流' } })
-    fireEvent.click(within(dock).getByRole('button', { name: '发送' }))
+    fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
     await waitFor(
       () => expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0),
       { timeout: 6000 },

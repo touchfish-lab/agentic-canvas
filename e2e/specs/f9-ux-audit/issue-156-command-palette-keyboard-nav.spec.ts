@@ -341,8 +341,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
-    await ensureRightDrawerOpen(page)
-    const agentInput = page.getByTestId('right-workbench').locator('[data-agent-input]')
+    const agentInput = page.locator('textarea[data-agent-input]')
     const paletteButton = page.getByTestId('command-palette-btn')
     const sidebarSearch = page.locator('.sidebar-search-btn')
 

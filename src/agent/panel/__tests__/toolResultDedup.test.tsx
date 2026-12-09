@@ -12,6 +12,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentPanel } from '../AgentPanel'
+import { useAgentHarness, type UseAgentHarnessResult } from '../useAgentHarness'
 import type { AgentPanelDeps } from '../types'
 import { agentSessionStorageKey } from '../../session/storage'
 import { createMockRuntimeProvider } from '../../runtime'
@@ -97,24 +98,60 @@ async function renderPanel(script: MockScript, options: RenderOptions = {}) {
   const onHighlight = vi.fn()
   const deps: AgentPanelDeps = { runtime, executeTool, onHighlight }
   const canvasId = `dedup-canvas-${renderSeq}`
+  const variant = options.variant ?? 'dock'
+  let controllerRef: UseAgentHarnessResult | null = null
+  function SidebarHarnessHost() {
+    const harness = useAgentHarness(deps, canvasId, { previewMode: false, imageMode: 'native' })
+    controllerRef = harness
+    return (
+      <AgentPanel
+        deps={deps}
+        controller={harness}
+        canvasId={canvasId}
+        variant="sidebar"
+        elementLabels={{ 'el-1': '「需求梳理」', 'el-2': '「方案设计」' }}
+        {...(options.onRevertEpisode === undefined
+          ? {}
+          : { onRevertEpisode: options.onRevertEpisode })}
+      />
+    )
+  }
+
   const { container } = render(
-    <AgentPanel
-      deps={deps}
-      canvasId={canvasId}
-      variant={options.variant ?? 'dock'}
-      elementLabels={{ 'el-1': '「需求梳理」', 'el-2': '「方案设计」' }}
-      {...(options.onRevertEpisode === undefined
-        ? {}
-        : { onRevertEpisode: options.onRevertEpisode })}
-    />,
+    variant === 'sidebar' ? (
+      <SidebarHarnessHost />
+    ) : (
+      <AgentPanel
+        deps={deps}
+        canvasId={canvasId}
+        variant={variant}
+        elementLabels={{ 'el-1': '「需求梳理」', 'el-2': '「方案设计」' }}
+        {...(options.onRevertEpisode === undefined
+          ? {}
+          : { onRevertEpisode: options.onRevertEpisode })}
+      />
+    ),
   )
   const user = userEvent.setup()
   const send = async (message: string): Promise<void> => {
+    if (variant === 'sidebar') {
+      void controllerRef!.send(message)
+      return
+    }
     await user.type(screen.getByRole('textbox', { name: '指令输入' }), message)
     await user.click(screen.getByRole('button', { name: '发送' }))
   }
-  /** 等本轮结束：发送按钮换回来即 busy 结束 */
+  /** 等本轮结束：发送按钮换回来（或只读 sidebar 下 busy 归 false）即本轮结束 */
   const waitTurnDone = async (): Promise<void> => {
+    if (variant === 'sidebar') {
+      await waitFor(() => {
+        expect(controllerRef?.busy).toBe(false)
+        expect(
+          (controllerRef?.entries.length ?? 0) + (controllerRef?.records.length ?? 0),
+        ).toBeGreaterThan(0)
+      })
+      return
+    }
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '发送' })).toBeInTheDocument()
     })

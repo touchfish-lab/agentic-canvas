@@ -106,19 +106,19 @@ test.describe('F7 & F8 主动健康体检自愈、视觉图片附件、模型切
     await openBlankCanvasWorkspace(page)
     await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-agent').click()
-    const workbench = page.getByTestId('right-workbench')
 
-    // 1. 模型与思考强度档位配置弹层切换 (@F8.2)
-    await workbench.getByTestId('model-config-trigger').click()
-    await expect(workbench.getByTestId('model-config-popover')).toBeVisible()
-    const highEffortBtn = workbench.getByTestId('thinking-effort-high')
+    // 1. 模型与思考强度档位配置弹层切换 (@F8.2，位于统一画布指令栏)
+    const commandBar = page.getByTestId('command-bar-launcher')
+    await commandBar.getByTestId('model-config-trigger').click()
+    await expect(commandBar.getByTestId('model-config-popover')).toBeVisible()
+    const highEffortBtn = commandBar.getByTestId('thinking-effort-high')
     if (await highEffortBtn.isVisible()) {
       await highEffortBtn.click()
     }
-    await workbench.getByTestId('model-config-trigger').click()
+    await commandBar.getByTestId('model-config-trigger').click()
 
     // 2. 上传真实 PNG 图片附件并连同指令发送 (@F8.1)
-    const fileInput = page.getByTestId('right-workbench').getByTestId('agent-image-input')
+    const fileInput = commandBar.getByTestId('agent-image-input')
     await fileInput.setInputFiles({
       name: 'reference-card.png',
       mimeType: 'image/png',

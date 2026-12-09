@@ -53,7 +53,7 @@ function lastTurn(page: Page): Locator {
 /** 等本轮结束：发送按钮换回来 */
 async function waitTurnIdle(page: Page): Promise<void> {
   await expect(
-    rightWorkbench(page).getByRole('button', { name: '发送', exact: true }),
+    page.locator('.canvas-command-bar').getByRole('button', { name: '发送', exact: true }),
   ).toBeVisible()
 }
 
@@ -66,19 +66,19 @@ async function expectNoEchoedReply(scope: Locator, report: string): Promise<void
   }
 }
 
-/** 在右侧协作舱用 `/brief` 技能发送它的默认指令（选中技能后输入框为空，再按回车即发送） */
+/** 在统一画布指令栏用 `/brief` 技能发送它的默认指令（选中技能后输入框为空，再按回车即发送） */
 async function sendBriefSkill(page: Page): Promise<void> {
-  const workbench = rightWorkbench(page)
-  const input = workbench.getByLabel('指令输入')
+  const commandBar = page.locator('.canvas-command-bar')
+  const input = commandBar.getByLabel('指令输入')
   await input.fill('/brief')
-  const picker = workbench.getByTestId('skills-picker')
+  const picker = commandBar.getByTestId('skills-picker')
   await expect(picker).toBeVisible()
-  await expect(workbench.getByTestId('skill-option-collab-brief')).toBeVisible()
+  await expect(commandBar.getByTestId('skill-option-collab-brief')).toBeVisible()
   await input.press('Enter')
-  await expect(workbench.getByTestId('active-skill-chip')).toBeVisible()
+  await expect(commandBar.getByTestId('active-skill-chip')).toBeVisible()
   await expect(picker).toHaveCount(0)
   await input.press('Enter')
-  await expect(workbench.getByTestId('active-skill-chip')).toHaveCount(0)
+  await expect(commandBar.getByTestId('active-skill-chip')).toHaveCount(0)
   await waitTurnIdle(page)
 }
 

@@ -22,51 +22,38 @@ describe('resolveToolbarVisibility', () => {
     expect(resolveToolbarVisibility(SELECTION_COLLAPSE.none)).toEqual({
       swatchesInline: true,
       secondaryInline: true,
-      inlineAiInline: true,
       moreVisible: false,
     })
   })
 
-  it('等级 1：只收色板，次级动作与「就地微调」仍在工具条上，并出现「更多」', () => {
+  it('等级 1：只收色板，次级动作仍在工具条上，并出现「更多」', () => {
     expect(resolveToolbarVisibility(SELECTION_COLLAPSE.swatches)).toEqual({
       swatchesInline: false,
       secondaryInline: true,
-      inlineAiInline: true,
       moreVisible: true,
     })
   })
 
-  it('等级 2：再收排布 / 复制 / 操作日志，「就地微调」仍在工具条上', () => {
+  it('等级 2：再收排布 / 复制 / 操作日志，只余计数 / 删除 / 问 AI', () => {
     expect(resolveToolbarVisibility(SELECTION_COLLAPSE.secondary)).toEqual({
       swatchesInline: false,
       secondaryInline: false,
-      inlineAiInline: true,
       moreVisible: true,
     })
   })
 
-  it('等级 3：「就地微调」也收进「更多」，只余计数 / 删除 / 交由 AI 优化', () => {
-    expect(resolveToolbarVisibility(SELECTION_COLLAPSE.inlineAi)).toEqual({
-      swatchesInline: false,
-      secondaryInline: false,
-      inlineAiInline: false,
-      moreVisible: true,
-    })
-  })
-
-  it('收纳按色板 → 次级动作 → 就地微调的先后顺序逐级发生', () => {
-    const levels = [0, 1, 2, 3].map((level) => {
+  it('收纳按色板 → 次级动作的先后顺序逐级发生', () => {
+    const levels = [0, 1, 2].map((level) => {
       const visibility = resolveToolbarVisibility(level)
-      return [visibility.swatchesInline, visibility.secondaryInline, visibility.inlineAiInline]
+      return [visibility.swatchesInline, visibility.secondaryInline]
     })
     // 每升一级只多收一组，且顺序固定
     expect(levels).toEqual([
-      [true, true, true],
-      [false, true, true],
-      [false, false, true],
-      [false, false, false],
+      [true, true],
+      [false, true],
+      [false, false],
     ])
-    expect(MAX_SELECTION_COLLAPSE_LEVEL).toBe(SELECTION_COLLAPSE.inlineAi)
+    expect(MAX_SELECTION_COLLAPSE_LEVEL).toBe(SELECTION_COLLAPSE.secondary)
   })
 
   it('越界的等级按边界取值：负数等同全部内联，超过最高等级等同最高等级', () => {

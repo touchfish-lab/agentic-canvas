@@ -69,10 +69,10 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
   it('归因图例区分用户与 AI Agent 元素, 支持一键聚光筛选与显示切换', async () => {
     render(<App />)
 
-    // 先展开抽屉并通过 Mock Agent 创建 6 个元素 (origin: 'agent')
+    // 先展开抽屉并通过统一指令栏驱动 Mock Agent 创建 6 个元素 (origin: 'agent')
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     const drawer = screen.getByTestId('right-workbench')
-    const input = drawer.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
       '[data-agent-input]',
     )!
     fireEvent.change(input, {

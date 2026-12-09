@@ -56,9 +56,11 @@ import { loadExportIncludeBadge, saveExportIncludeBadge } from './exportPreferen
 import { checkStructureInvariants } from '../canvas/invariants'
 import {
   AgentPanel,
+  CanvasCommandBar,
   ModeSelect,
   useAgentHarness,
   type AgentPanelDeps,
+  type CanvasCommandBarHandle,
   type UseAgentHarnessResult,
 } from '../agent/panel'
 import {
@@ -178,7 +180,12 @@ import { SettingsDrawer } from './ui/SettingsDrawer'
 import { ThemePickerPopover } from './ui/ThemePickerPopover'
 import { ShowcaseView } from './ui/ShowcaseView'
 import { clearShowcaseViewParam, readShowcaseFromQuery } from './showcaseQuery'
-import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
+import {
+  TEMPLATES,
+  createFlawedOrderFlowSample,
+  createTemplateElements,
+  type TemplateId,
+} from './templates'
 import {
   MAX_SESSION_TRANSACTIONS,
   copyCanvasAgentSession,
@@ -192,7 +199,6 @@ import {
   withDocumentTitle,
   type CanvasSessionState,
 } from './canvasSessions'
-import { TemplatePreview } from './ui/TemplatePreview'
 import {
   NEW_CANVAS_CONFIRM_DESTINATION,
   NEW_CANVAS_CONFIRM_SUMMARY,
@@ -2497,6 +2503,16 @@ function WorkspaceShell({
     commitCreate(createTemplateElements(template, activePreset.canvas))
   }
 
+  /** 破冰卡「打开示例：含逻辑漏洞的订单状态流」：以 origin 'user' 事务写入并适配视口（issue #192） */
+  const handleOpenFlawedOrderSample = () => {
+    commitCreate(createFlawedOrderFlowSample(activePreset.canvas))
+    setManualScale(null)
+    setPanOffset({ x: 0, y: 0 })
+    window.requestAnimationFrame(() => {
+      fitViewportRef.current()
+    })
+  }
+
   const resetEditorState = () => {
     setEditorPoint(null)
     setEditorTargetId(null)
@@ -3046,26 +3062,18 @@ function WorkspaceShell({
   }
 
   const selectedElements = visibleElements.filter((el) => snapshot.selectedIds.includes(el.id))
+  const commandBarRef = useRef<CanvasCommandBarHandle>(null)
 
-  const handleInlineAskAi = (prompt: string) => {
-    const labels = selectedElements
-      .map((el) => elementLabels[el.id] ?? el.id)
-      .slice(0, 4)
-      .join('、')
-    const enrichedPrompt =
-      selectedElements.length > 0
-        ? `针对当前选中的 ${selectedElements.length} 个元素（${labels}）：${prompt}`
-        : prompt
-    if (zenMode) {
-      void harness.send(enrichedPrompt)
-      setWorkbenchToast('已向 AI 发送就地微调指令，可随时退出专注查看过程')
+  const focusCommandBar = useCallback(() => {
+    if (view !== 'canvas') {
+      setView('canvas')
+      window.setTimeout(() => {
+        commandBarRef.current?.focus()
+      }, 0)
       return
     }
-    setView('canvas')
-    setRightCollapsed(false)
-    openRightTab('agent')
-    void harness.send(enrichedPrompt)
-  }
+    commandBarRef.current?.focus()
+  }, [setView, view])
 
   const collabButtonLabel =
     collabStatus.mode === 'standalone'
@@ -3451,13 +3459,7 @@ function WorkspaceShell({
           if (view === 'canvas') {
             setRightCollapsed(false)
             openRightTab('agent')
-            window.setTimeout(() => {
-              document
-                .querySelector<HTMLInputElement | HTMLTextAreaElement>(
-                  '.right-workbench [data-agent-input]',
-                )
-                ?.focus()
-            }, 0)
+            commandBarRef.current?.focus()
             return
           }
           setView('feed')
@@ -4106,65 +4108,62 @@ function WorkspaceShell({
             </div>
           </header>
         }
-        // 宽屏专注对话流视图 (feed),与画布舞台互斥
+        // 宽屏专注对话流视图 (feed),仅在激活时挂载，保证全应用任意时刻仅存在 1 个 Agent 文本输入框（issue #192）
         secondaryView={
-          <div
-            className={`feed-shell${view === 'feed' ? '' : ' view-hidden'}`}
-            hidden={view !== 'feed'}
-          >
-            <div className="feed-main">
-              <header className="feed-heading">
-                <div>
-                  {/* 页面标题与左侧导航、右侧标签、顶栏入口菜单共用同一名称(issue #155) */}
-                  <h2>{AI_COLLAB_LABEL}</h2>
-                  <p>
-                    全屏对话视图 · {activeSession?.title ?? '未命名画布'} · {runtimeLabel}
-                  </p>
-                </div>
-                <span>{elements.length} 个元素</span>
-                <button
-                  type="button"
-                  className="feed-back-btn"
-                  data-testid="feed-back-to-canvas"
-                  title="回到画布工作区"
-                  onClick={backToCanvas}
-                >
-                  <GridIcon size={15} />
-                  回到画布
-                </button>
-              </header>
-              <AgentPanel
-                composerShortcutHint={describeComposerShortcuts()}
-                canvasId={activeSession?.id}
-                imageMode={imageMode}
-                deps={panelDepsWithFocus}
-                controller={harness}
-                variant="feed"
-                externalPrompt={canvasPrompts[0] ?? null}
-                onExternalPromptConsumed={() => setCanvasPrompts(consumeFirstCanvasPrompt)}
-                modeLabel={describeMode(runtimeLabel, runtimeModel)}
-                modeOptions={modeOptions}
-                activeMode={agentMode}
-                onModeChange={onModeChange}
-                showModeSelect={view === 'feed'}
-                thinkingEffort={workbenchPrefs.thinkingEffort}
-                onThinkingEffortChange={(thinkingEffort) =>
-                  updateWorkbenchPrefs({ thinkingEffort })
-                }
-                customModel={workbenchPrefs.customModel}
-                onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
-                previewMode={workbenchPrefs.dryRunPreview}
-                onPreviewModeChange={(dryRunPreview) => updateWorkbenchPrefs({ dryRunPreview })}
-                selectedCount={snapshot.selectedIds.length}
-                canvasElements={mentionableElements}
-                onMentionedIdsChange={onMentionedIdsChange}
-                onImportCanvasFile={onImportCanvasFile}
-                onOpenProviderSettings={onOpenProviderSettings}
-                elementLabels={elementLabels}
-                revertedEpisodes={revertedEpisodes}
-                onRevertEpisode={handleRequestRevertEpisode}
-                canvasSlot={
-                  view === 'feed' ? (
+          view === 'feed' ? (
+            <div className="feed-shell">
+              <div className="feed-main">
+                <header className="feed-heading">
+                  <div>
+                    {/* 页面标题与左侧导航、右侧标签、顶栏入口菜单共用同一名称(issue #155) */}
+                    <h2>{AI_COLLAB_LABEL}</h2>
+                    <p>
+                      全屏对话视图 · {activeSession?.title ?? '未命名画布'} · {runtimeLabel}
+                    </p>
+                  </div>
+                  <span>{elements.length} 个元素</span>
+                  <button
+                    type="button"
+                    className="feed-back-btn"
+                    data-testid="feed-back-to-canvas"
+                    title="回到画布工作区"
+                    onClick={backToCanvas}
+                  >
+                    <GridIcon size={15} />
+                    回到画布
+                  </button>
+                </header>
+                <AgentPanel
+                  composerShortcutHint={describeComposerShortcuts()}
+                  canvasId={activeSession?.id}
+                  imageMode={imageMode}
+                  deps={panelDepsWithFocus}
+                  controller={harness}
+                  variant="feed"
+                  externalPrompt={canvasPrompts[0] ?? null}
+                  onExternalPromptConsumed={() => setCanvasPrompts(consumeFirstCanvasPrompt)}
+                  modeLabel={describeMode(runtimeLabel, runtimeModel)}
+                  modeOptions={modeOptions}
+                  activeMode={agentMode}
+                  onModeChange={onModeChange}
+                  showModeSelect={true}
+                  thinkingEffort={workbenchPrefs.thinkingEffort}
+                  onThinkingEffortChange={(thinkingEffort) =>
+                    updateWorkbenchPrefs({ thinkingEffort })
+                  }
+                  customModel={workbenchPrefs.customModel}
+                  onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
+                  previewMode={workbenchPrefs.dryRunPreview}
+                  onPreviewModeChange={(dryRunPreview) => updateWorkbenchPrefs({ dryRunPreview })}
+                  selectedCount={snapshot.selectedIds.length}
+                  canvasElements={mentionableElements}
+                  onMentionedIdsChange={onMentionedIdsChange}
+                  onImportCanvasFile={onImportCanvasFile}
+                  onOpenProviderSettings={onOpenProviderSettings}
+                  elementLabels={elementLabels}
+                  revertedEpisodes={revertedEpisodes}
+                  onRevertEpisode={handleRequestRevertEpisode}
+                  canvasSlot={
                     <div className="result-card">
                       <header className="result-header">
                         <div>
@@ -4196,11 +4195,37 @@ function WorkspaceShell({
                         </span>
                       </footer>
                     </div>
-                  ) : undefined
-                }
-              />
+                  }
+                />
+              </div>
             </div>
-          </div>
+          ) : undefined
+        }
+        commandBar={
+          view === 'canvas' ? (
+            <CanvasCommandBar
+              ref={commandBarRef}
+              isEmptyCanvas={elementCount === 0}
+              harness={harness}
+              selectedIds={snapshot.selectedIds}
+              canvasElements={mentionableElements}
+              onMentionedIdsChange={onMentionedIdsChange}
+              onHoverHighlight={basePanelDeps.onHighlight}
+              onImportCanvasFile={onImportCanvasFile}
+              templates={TEMPLATES}
+              onUseTemplate={(templateId) => handleUseTemplate(templateId as TemplateId)}
+              onOpenFlawedOrderSample={handleOpenFlawedOrderSample}
+              modeLabel={describeMode(runtimeLabel, runtimeModel)}
+              composerShortcutHint={describeComposerShortcuts()}
+              thinkingEffort={workbenchPrefs.thinkingEffort}
+              onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
+              customModel={workbenchPrefs.customModel}
+              onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
+              previewMode={workbenchPrefs.dryRunPreview}
+              onPreviewModeChange={(dryRunPreview) => updateWorkbenchPrefs({ dryRunPreview })}
+              quickActionHint={agentMode === 'mock' ? MOCK_INLINE_AI_HINT.title : undefined}
+            />
+          ) : undefined
         }
         stage={
           view === 'canvas' ? (
@@ -4368,31 +4393,6 @@ function WorkspaceShell({
                 </div>
               </div>
 
-              {elementCount === 0 && (
-                <div className="canvas-empty">
-                  <span className="canvas-empty-kicker">空白画布</span>
-                  <strong>从一个想法开始</strong>
-                  <p>选择一个模板快速开始，或展开右上角「{DRAWER_LABEL}」让 AI 同屏生成结构图。</p>
-                  <div className="template-grid">
-                    {TEMPLATES.map((template) => (
-                      <button
-                        key={template.id}
-                        type="button"
-                        className="template-card"
-                        data-testid={`template-${template.id}`}
-                        onClick={() => handleUseTemplate(template.id)}
-                      >
-                        <span className="template-preview">
-                          <TemplatePreview template={template.id} />
-                        </span>
-                        <strong>{template.title}</strong>
-                        <span>{template.description}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {/* 左上角可交互视口缩放与归因工具条。
                   第一行是缩放 / 适应 / 归因; 缩放低于可读下限时, 第二行出现「恢复可读缩放」(issue #153):
                   独占一行、不加宽缩放条——窄舞台下加宽会压到右上角的归因图例 */}
@@ -4494,10 +4494,7 @@ function WorkspaceShell({
                     setRightCollapsed(false)
                     openRightTab('audit')
                   }}
-                  onAskAi={handleSendInRightAgent}
-                  onInlineAskAi={handleInlineAskAi}
-                  // 离线演示下就地微调只有固定效果：入口与面板里如实说明
-                  inlineAiHint={agentMode === 'mock' ? MOCK_INLINE_AI_HINT : undefined}
+                  onFocusCommandBar={focusCommandBar}
                 />
               )}
 
@@ -4658,6 +4655,7 @@ function WorkspaceShell({
                 onHoverHighlight={basePanelDeps.onHighlight}
                 onImportCanvasFile={onImportCanvasFile}
                 onOpenProviderSettings={onOpenProviderSettings}
+                onFocusCommandBar={focusCommandBar}
                 elementLabels={elementLabels}
                 revertedEpisodes={revertedEpisodes}
                 onRevertEpisode={handleRequestRevertEpisode}

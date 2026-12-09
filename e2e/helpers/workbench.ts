@@ -95,12 +95,11 @@ export async function openSeededCanvasWorkspace(
   await expectWorkspaceReady(page)
 }
 
-/** 展开「对话与审计」抽屉、切换至「AI 协作」标签页并发送一条自然语言指令 */
+/** 在画布统一指令栏发送一条自然语言指令，同时确保右侧「对话与审计」抽屉停在「AI 协作」标签便于核对回复 */
 export async function sendPromptInRightAgent(page: Page, prompt: string): Promise<void> {
   await ensureRightDrawerOpen(page)
   await page.getByTestId('right-tab-agent').click()
-  const workbench = page.getByTestId('right-workbench')
-  const input = workbench.locator('[data-agent-input]')
+  const input = page.locator('textarea[data-agent-input]')
   await expect(input).toBeVisible()
   await input.fill(prompt)
   await input.press('Enter')
