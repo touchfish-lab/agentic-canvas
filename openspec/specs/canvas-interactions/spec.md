@@ -237,3 +237,25 @@ Agent 一轮执行结束且本轮产生了新增元素时，若有新增元素�
 
 - **WHEN** 全部元素向下延伸超出画板，用户用滚轮持续向下平移
 - **THEN** 平移范围足以让最下方的元素进入视野；平移到尽头时画布仍有一部分留在视野内，不会被整块移丢
+
+### Requirement: 占位提示色计算须具备纯函数单元测试并锁定异常回退分支
+`src/canvas/interactions/placeholderColor.ts` 的 `parseColor`、`contrastRatio` 与 `placeholderColorFor` MUST 由独立 Vitest 单元测试文件 `src/canvas/interactions/__tests__/placeholderColor.test.ts` 覆盖，显式验证 8 套主题预设的可读性下限与全部回退分支。
+
+#### Scenario: 全部 8 套主题预设的占位提示色均满足 4.5:1 对比度
+- **WHEN** 单元测试遍历 `THEME_PRESETS` 中全部 8 套主题预设的 `(canvas.textColor, canvas.background)` 调用 `placeholderColorFor`
+- **THEN** 每个返回值均为合法的 `#rrggbb` 颜色字符串，且其与对应 `canvas.background` 的 `contrastRatio` 不低于 `4.5`
+
+#### Scenario: 颜色解析失败或墨色本身对比度不足时原样回退
+- **WHEN** `placeholderColorFor` 接收到无法解析的颜色字符串，或接收到与纸面对比度本身低于 `4.5:1` 的极低对比度墨色
+- **THEN** 函数不抛异常，并原样返回传入的 `textColor`
+
+### Requirement: 空白拖拽框选须对同步连续指针序列保持原子一致
+`CanvasView` 的空白拖拽框选（Marquee）处理 MUST 通过同步引用镜像框选状态，确保在 `pointerdown`、`pointermove` 与 `pointerup` 紧邻到达且尚未完成中间渲染批次时，仍能正确计算命中元素并提交选区，且 E2E `@F1.4` 框选用例 MUST 基于节点与画布真实包围盒在画布可视边界内完成拖拽。
+
+#### Scenario: 同一事件批次内连续派发 pointerdown/pointermove/pointerup 仍准确选中
+- **WHEN** 用户或自动化驱动在单次渲染批次内连续对画布背景触发 `pointerdown`、`pointermove` 与 `pointerup`（位移不小于 `MARQUEE_MIN_DRAG_PX`）
+- **THEN** `CanvasView` 准确计算框选包围盒并选中全部相交元素，不因闭包滞后丢弃框选
+
+#### Scenario: 真机 E2E `@F1.4` 在画布边界内动态框选三节点
+- **WHEN** `e2e/specs/f1-canvas-authoring.spec.ts` 执行 `@F1.4` 框选步骤
+- **THEN** 用例先确认选中锚点已收起，再按三节点真实包围盒且不超过 `<svg>` 边界的坐标完成拖拽，拖拽过程中 `[data-role="marquee-box"]` 可见，抬手后 `inspector-multi-align` 稳定可见
