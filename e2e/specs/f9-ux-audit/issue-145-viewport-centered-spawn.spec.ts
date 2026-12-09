@@ -296,16 +296,18 @@ test.describe('F9.3 新建元素落点跟随当前视口（issue #145）', () =>
     const seed = page.locator('.canvas-frame svg g[data-element-id="seed-bottom"]')
     await seed.click()
     await expect(page.locator('[data-role="selection-overlay"]')).toHaveCount(1)
-    const seedBox = await readSelectedElementBox(page)
 
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(elementLocator(page)).toHaveCount(2)
+    await waitForCanvasSettled(page)
     const created = await readSelectedElementBox(page)
+    const seedBoxAfter = await seed.boundingBox()
+    expect(seedBoxAfter).not.toBeNull()
 
     // 下方已到画板边缘：新矩形改放右侧，左边缘不小于选中矩形右边缘，且互不相交
-    expect(created.x).toBeGreaterThanOrEqual(seedBox.x + seedBox.width - 1)
-    expect(created.y).toBeCloseTo(seedBox.y, 0)
-    expectDisjoint(created, seedBox)
+    expect(created.x).toBeGreaterThanOrEqual(seedBoxAfter!.x + seedBoxAfter!.width - 1)
+    expect(created.y).toBeCloseTo(seedBoxAfter!.y, 0)
+    expectDisjoint(created, seedBoxAfter!)
 
     await page.keyboard.press('Delete')
     await expect(elementLocator(page)).toHaveCount(1)
@@ -352,9 +354,9 @@ test.describe('F9.3 新建元素落点跟随当前视口（issue #145）', () =>
     const svgBox = await svg.boundingBox()
     expect(svgBox).not.toBeNull()
     const created = await readSelectedElementBox(page)
-    // 文本元素的左上角就是双击位置（点击坐标取整到整像素，允许 1.5px 误差），并完整落在画板内
-    expect(Math.abs(created.x - (svgBox!.x + 60))).toBeLessThanOrEqual(1.5)
-    expect(Math.abs(created.y - (svgBox!.y + 300))).toBeLessThanOrEqual(1.5)
+    // 文本元素的左上角就是双击位置（画板缩放换算取整到整像素，允许 2px 误差），并完整落在画板内
+    expect(Math.abs(created.x - (svgBox!.x + 60))).toBeLessThanOrEqual(2)
+    expect(Math.abs(created.y - (svgBox!.y + 300))).toBeLessThanOrEqual(2)
     expectFullyInside(created, frameBefore!)
     expect(sameBox(await readBox(page, '.canvas-frame'), frameBefore)).toBe(true)
 

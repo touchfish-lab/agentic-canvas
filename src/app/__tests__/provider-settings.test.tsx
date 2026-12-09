@@ -116,8 +116,8 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
 
     render(<App />)
 
-    // 从落地页点击「Mock · 配置模型」直达设置抽屉
-    fireEvent.click(screen.getByTestId('landing-open-settings'))
+    // 从顶栏 Mock 模式胶囊直达设置抽屉
+    fireEvent.click(screen.getByTestId('topbar-model-setup-btn'))
     await screen.findByTestId('provider-config-card')
 
     // 选择 DeepSeek 预设与 deepseek-reasoner 快捷模型

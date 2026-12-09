@@ -61,7 +61,7 @@ function seedSessions(canvases: readonly SeededCanvas[], activeId: string): void
 
 async function renderWorkspace() {
   const rendered = render(<App />)
-  await screen.findByTestId('right-workbench')
+  await screen.findByTestId('workbench-shell')
   return rendered
 }
 
@@ -130,7 +130,7 @@ describe('「新建画布？」确认弹窗文案(issue #152)', () => {
       '将新建一个空白画布，当前画布保留在左侧列表，内容与对话记录都不会丢失。',
     )
     expect(screen.getByTestId('confirm-dialog-new-canvas-destination')).toHaveTextContent(
-      '新建后会回到首页，可随时从左侧列表切回。',
+      '新建后直接打开新画布，可随时从左侧列表切回。',
     )
     // 弹窗仍是 #144 约定的确认弹窗:标题与「取消」「新建画布」按钮文案不变
     expect(within(dialog).getByRole('heading', { level: 2 })).toHaveTextContent('新建画布？')
@@ -138,7 +138,7 @@ describe('「新建画布？」确认弹窗文案(issue #152)', () => {
     expect(within(dialog).getByRole('button', { name: '新建画布' })).toBeTruthy()
   })
 
-  it('确认新建后回到首页:原画布连同内容与对话记录保留在左侧列表,切回后元素完好', async () => {
+  it('确认新建后直接打开新画布:原画布连同内容与对话记录保留在左侧列表,切回后元素完好', async () => {
     // 预置一条当前画布的对话记录,用来核对「对话记录都不会丢失」与事实一致
     window.localStorage.setItem(agentSessionStorageKey(RELEASE.id), '[]')
     seedSessions([RELEASE], RELEASE.id)
@@ -149,9 +149,9 @@ describe('「新建画布？」确认弹窗文案(issue #152)', () => {
     const dialog = await screen.findByTestId('confirm-dialog-new-canvas')
     fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
 
-    await screen.findByText('画成一张图')
+    await waitFor(() => expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0))
     expect(screen.queryByTestId('confirm-dialog-new-canvas')).toBeNull()
-    expect(screen.queryByTestId('right-workbench')).toBeNull()
+    expect(screen.getByTestId('workbench-shell')).toBeTruthy()
 
     const canvases = sidebarCanvases()
     expect(canvases).toHaveLength(2)
@@ -164,8 +164,7 @@ describe('「新建画布？」确认弹窗文案(issue #152)', () => {
     expect(window.localStorage.getItem(agentSessionStorageKey(RELEASE.id))).toBe('[]')
 
     fireEvent.click(sidebarItem(RELEASE.id))
-    await screen.findByTestId('right-workbench')
-    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(3)
+    await waitFor(() => expect(container.querySelectorAll('[data-element-id]')).toHaveLength(3))
     expect(sidebarCanvases().find((canvas) => canvas.active)?.id).toBe(RELEASE.id)
   })
 })
@@ -179,25 +178,24 @@ describe('「关闭画布」菜单项说明与确认弹窗去向(issue #152)', (
     vi.unstubAllEnvs()
   })
 
-  it('只剩当前一张画布:说明写「返回首页」,确认后回到首页并删除该画布的对话记录', async () => {
+  it('只剩当前一张画布:说明写「换上空白画布」,确认后换上空白画布并删除原画布对话记录', async () => {
     window.localStorage.setItem(agentSessionStorageKey(RELEASE.id), '[]')
     seedSessions([RELEASE], RELEASE.id)
     const { container } = await renderWorkspace()
 
     const menuItem = openCloseCanvasMenu()
-    expect(closeCanvasMenuDescription()).toBe('删除当前画布并返回首页')
+    expect(closeCanvasMenuDescription()).toBe('删除当前画布并换上空白画布')
     expect(menuItem.textContent).not.toContain('切换到')
 
     fireEvent.click(menuItem)
     const dialog = await screen.findByTestId('confirm-dialog-close-canvas')
     expect(dialog.textContent).toContain('「发布计划」的画布和对话记录会删除，这个操作不能撤销。')
-    expect(closeDialogDestination()).toBe('关闭后将返回首页。')
+    expect(closeDialogDestination()).toBe('关闭后将打开一张新的空白画布。')
 
     fireEvent.click(within(dialog).getByRole('button', { name: '关闭画布' }))
 
-    await screen.findByText('画成一张图')
-    expect(screen.queryByTestId('right-workbench')).toBeNull()
-    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
+    await waitFor(() => expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0))
+    expect(screen.getByTestId('workbench-shell')).toBeTruthy()
     await waitFor(() =>
       expect(window.localStorage.getItem(agentSessionStorageKey(RELEASE.id))).toBeNull(),
     )
@@ -224,7 +222,7 @@ describe('「关闭画布」菜单项说明与确认弹窗去向(issue #152)', (
       expect(sidebarCanvases().map((canvas) => canvas.title)).toEqual(['原型草图']),
     )
     expect(screen.queryByText('画成一张图')).toBeNull()
-    expect(screen.getByTestId('right-workbench')).toBeTruthy()
+    expect(screen.getByTestId('workbench-shell')).toBeTruthy()
     await waitFor(() => expect(container.querySelectorAll('[data-element-id]')).toHaveLength(2))
     expect(sidebarCanvases()[0]).toMatchObject({ id: PROTOTYPE.id, active: true, meta: '当前' })
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('原型草图')
@@ -249,7 +247,7 @@ describe('「关闭画布」菜单项说明与确认弹窗去向(issue #152)', (
     await waitFor(() =>
       expect(sidebarCanvases().map((canvas) => canvas.title)).toEqual(['发布计划', '原型草图']),
     )
-    expect(screen.getByTestId('right-workbench')).toBeTruthy()
+    expect(screen.getByTestId('workbench-shell')).toBeTruthy()
     await waitFor(() => expect(container.querySelectorAll('[data-element-id]')).toHaveLength(3))
     expect(sidebarCanvases()[0]).toMatchObject({ id: RELEASE.id, active: true })
   })

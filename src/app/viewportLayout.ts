@@ -1,10 +1,11 @@
 /**
- * 工作区外壳的视口布局策略（issue #153）：窄窗口判定、右侧面板默认态、自动缩放的可读下限。
+ * 工作区外壳的视口布局策略（issue #153）：窄窗口判定、自动缩放的可读下限。
+ * 「对话与审计」抽屉自 issue #191 起以浮层覆盖画布、默认收起，不再按窗口宽度决定默认态。
  *
  * 这里只放常量与纯函数，不依赖 React，便于单测直接覆盖边界取值。
  */
 
-/** 窄窗口上限（含，CSS px）：视口宽度不超过它即为窄窗口，顶栏收起带文字的动作、右侧面板默认收起 */
+/** 窄窗口上限（含，CSS px）：视口宽度不超过它即为窄窗口，顶栏收起带文字的动作 */
 export const NARROW_VIEWPORT_MAX_WIDTH = 1279
 
 /** 自动适配缩放的可读下限（百分比）：低于它画板上的文字无法辨认 */
@@ -12,9 +13,6 @@ export const READABLE_SCALE_PERCENT = 50
 
 /** 自动适配缩放的可读下限（比例），与 READABLE_SCALE_PERCENT 同源 */
 export const READABLE_SCALE_FLOOR = READABLE_SCALE_PERCENT / 100
-
-/** 用户对右侧面板折叠态的选择：null 表示尚未选择，跟随窗口宽度决定的默认态 */
-export type RightPanelChoice = boolean | null
 
 /** 判定窄窗口时可用的布局信息 */
 export interface ViewportProbe {
@@ -46,14 +44,6 @@ export function readNarrowViewport(): boolean {
     viewportWidth: window.innerWidth,
     layoutWidth: root === null ? 0 : root.clientWidth,
   })
-}
-
-/** 右侧面板是否收起：用户的选择优先，尚未选择时由窗口宽度决定（窄窗口默认收起） */
-export function resolveRightPanelCollapsed(
-  choice: RightPanelChoice,
-  narrowViewport: boolean,
-): boolean {
-  return choice ?? narrowViewport
 }
 
 /**

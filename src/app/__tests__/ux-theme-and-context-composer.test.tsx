@@ -64,11 +64,11 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
     vi.unstubAllEnvs()
   })
 
-  it('落地页与工作台共享同一套三态主题（默认跟随系统），设置抽屉仅保留唯一三段主题选择器', async () => {
+  it('工作台使用三态主题（默认跟随系统），设置抽屉仅保留唯一三段主题选择器', async () => {
     const scheme = mockPrefersColorScheme(true)
     const { container } = render(<App />)
 
-    // 系统偏好深色时，落地页即呈深色主题（进入工作台无突兀明暗跳变）
+    // 系统偏好深色时，工作台即呈深色主题
     const shell = container.querySelector('.app-shell')
     expect(shell?.getAttribute('data-theme')).toBe('dark')
 
@@ -79,58 +79,59 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
     })
 
     // 打开设置抽屉，应只有唯一三段主题选择器，不再存在重复的深色工作台勾选开关
-    fireEvent.click(screen.getByTestId('landing-open-settings'))
+    const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
+    fireEvent.click(within(sidebar).getByRole('button', { name: '设置' }))
     expect(screen.getByTestId('settings-theme-light')).toBeTruthy()
     expect(screen.getByTestId('settings-theme-dark')).toBeTruthy()
     expect(screen.getByTestId('settings-theme-system')).toBeTruthy()
     expect(screen.queryByText('深色工作台')).toBeNull()
 
-    // 手动选定深色后，进入工作台仍保持深色
+    // 手动选定深色后，工作台保持深色
     fireEvent.click(screen.getByTestId('settings-theme-dark'))
     expect(shell?.getAttribute('data-theme')).toBe('dark')
 
     fireEvent.click(screen.getByRole('button', { name: '关闭设置' }))
-    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
-
     const workspaceShell = container.querySelector('.app-shell')
     expect(workspaceShell?.getAttribute('data-theme')).toBe('dark')
   })
 
-  it('落地页统一使用 + 添加上下文菜单，不展示无效的 @ 提及，并支持 / 选择画布技能', () => {
+  it('抽屉统一使用 + 添加上下文菜单，并支持 / 选择画布技能', () => {
     mockPrefersColorScheme(false)
     render(<App />)
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    const dock = screen.getByTestId('right-workbench')
 
     // 不再存在旧版无实际能力的占位按钮组
-    expect(screen.queryByRole('button', { name: '@ 提及' })).toBeNull()
+    expect(within(dock).queryByRole('button', { name: '@ 提及' })).toBeNull()
 
-    fireEvent.click(screen.getByTestId('composer-add-context-btn'))
-    const menu = screen.getByTestId('context-menu')
+    fireEvent.click(within(dock).getByTestId('composer-add-context-btn'))
+    const menu = within(dock).getByTestId('context-menu')
     expect(within(menu).getByTestId('ctx-action-image')).toBeTruthy()
     expect(within(menu).getByTestId('ctx-action-skills')).toBeTruthy()
     expect(within(menu).getByTestId('ctx-action-import')).toBeTruthy()
-    expect(within(menu).queryByTestId('ctx-action-mentions')).toBeNull()
 
     // 通过菜单进入技能选择并挂载胶囊
     fireEvent.click(within(menu).getByTestId('ctx-action-skills'))
-    const skillsPicker = screen.getByTestId('skills-picker')
+    const skillsPicker = within(dock).getByTestId('skills-picker')
     fireEvent.click(within(skillsPicker).getByTestId('skill-option-structured-scene'))
-    expect(screen.getByTestId('active-skill-chip').textContent).toContain('结构化场景生成')
+    expect(within(dock).getByTestId('active-skill-chip').textContent).toContain('结构化场景生成')
 
     // 可一键移除技能胶囊
-    fireEvent.click(screen.getByRole('button', { name: '移除技能 结构化场景生成' }))
-    expect(screen.queryByTestId('active-skill-chip')).toBeNull()
+    fireEvent.click(within(dock).getByRole('button', { name: '移除技能 结构化场景生成' }))
+    expect(within(dock).queryByTestId('active-skill-chip')).toBeNull()
   })
 
-  it('工作台移除重复底部输入框，支持折叠右侧协作舱、@ 提及高亮与 JSON 导入画布', async () => {
+  it('工作台抽屉默认收起，支持展开/收起、@ 提及高亮与 JSON 导入画布', async () => {
     mockPrefersColorScheme(false)
     const { container } = render(<App />)
-    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
 
-    // 移除冗余底部画布输入框，右侧默认聚焦 AI 协作标签页
+    // 默认收起抽屉，移除冗余底部画布输入框
     expect(container.querySelector('.canvas-agent-composer')).toBeNull()
-    expect(screen.getByTestId('right-tab-agent').getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByTestId('right-workbench')).toBeNull()
 
-    // 一键折叠与重新展开右侧面板
+    // 一键展开、收起再展开抽屉
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    expect(screen.getByTestId('right-tab-agent').getAttribute('aria-selected')).toBe('true')
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     expect(screen.queryByTestId('right-workbench')).toBeNull()
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
@@ -198,7 +199,7 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
   it('支持中文紧邻 @ 触发、Escape 关闭内联浮层、Enter 选胶囊不误发，且非法 JSON 通过非阻塞 Toast 报错', async () => {
     mockPrefersColorScheme(false)
     const { container } = render(<App />)
-    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     fireEvent.click(screen.getByTestId('template-flow'))
     await waitFor(() => {
       expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)
@@ -247,7 +248,7 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
   it('浮层键盘路径：/scene 回车挂载技能不误发原文，@ 浮层支持 ↑/↓/Enter 与 Escape/外部点击关闭，且 ARIA 层级正确', async () => {
     mockPrefersColorScheme(false)
     const { container } = render(<App />)
-    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     fireEvent.click(screen.getByTestId('template-flow'))
     await waitFor(() => {
       expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)

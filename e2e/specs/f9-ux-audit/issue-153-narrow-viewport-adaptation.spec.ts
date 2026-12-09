@@ -263,59 +263,48 @@ test.describe('F9 体验巡查修复回归 · issue #153 窄窗口适配', () =>
     await expect(narrowMenu.getByTestId('canvas-more-zen-item')).toBeVisible()
     await page.keyboard.press('Escape')
 
-    // 1280：常规窗口。四个按钮直接显示，菜单不重复列出；右侧面板默认展开
+    // 1280：常规窗口。体检与协同在顶栏，导出/主题/专注常驻「更多」；抽屉仍默认收起
     await page.setViewportSize({ width: 1280, height: 900 })
-    for (const testId of [
-      'health-check-btn',
-      'export-menu-btn',
-      'collab-menu-btn',
-      'zen-mode-toggle-btn',
-    ]) {
+    for (const testId of ['health-check-btn', 'collab-menu-btn']) {
       await expect(page.getByTestId(testId), `1280：${testId} 应可见`).toBeVisible()
     }
-    await expect(page.getByTestId('right-workbench'), '1280：右侧面板应默认展开').toBeVisible()
+    await expect(page.getByTestId('right-workbench'), '1280：浮层抽屉默认收起').toHaveCount(0)
     await page.getByTestId('canvas-more-btn').click()
     const wideMenu = page.getByTestId('canvas-more-popover')
     await expect(wideMenu.getByTestId('canvas-more-health-item')).toHaveCount(0)
-    await expect(wideMenu.getByTestId('canvas-more-export-item')).toHaveCount(0)
     await expect(wideMenu.getByTestId('canvas-more-collab-item')).toHaveCount(0)
-    await expect(wideMenu.getByTestId('canvas-more-zen-item')).toHaveCount(0)
+    await expect(wideMenu.getByTestId('canvas-more-export-item')).toBeVisible()
+    await expect(wideMenu.getByTestId('canvas-more-zen-item')).toBeVisible()
   })
 
-  test('@F9.11 面板状态：未选择时默认跟随窗口宽度，选择过之后不再被窗口尺寸改写', async ({
-    page,
-  }) => {
+  test('@F9.11 抽屉状态：默认收起，用户展开 / 收起后不被窗口尺寸改写', async ({ page }) => {
     const toggle = page.getByTestId('toggle-right-workbench-btn')
     const workbench = page.getByTestId('right-workbench')
 
-    // 在 1024 宽进入：未选择则默认收起
+    // 1024 与 1440 均默认收起
     await page.setViewportSize({ width: 1024, height: 768 })
     await openBlankCanvasWorkspace(page)
     await expect(workbench).toHaveCount(0)
-
-    // 未选择时把窗口放宽到 1440：默认态跟随 → 自动展开
     await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(workbench).toHaveCount(0)
+
+    // 用户手动展开后，放宽再缩窄都保持展开
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await toggle.click()
     await expect(workbench).toBeVisible()
     await expect(page.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
-
-    // 用户手动收起（明确选择）后，缩窄再放宽都保持收起
-    await toggle.click()
-    await expect(workbench).toHaveCount(0)
-    await page.setViewportSize({ width: 1024, height: 768 })
-    await expect(workbench).toHaveCount(0)
-    await page.setViewportSize({ width: 1920, height: 1080 })
-    await expect(workbench).toHaveCount(0)
-    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
-
-    // 窄窗口下用户手动展开后，放宽再缩窄都保持展开
-    await page.setViewportSize({ width: 1024, height: 768 })
-    await toggle.click()
-    await expect(workbench).toBeVisible()
     await page.setViewportSize({ width: 1920, height: 1080 })
     await expect(workbench).toBeVisible()
     await page.setViewportSize({ width: 1024, height: 768 })
     await expect(workbench).toBeVisible()
     await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+    // 用户手动收起后，放宽再缩窄都保持收起
+    await toggle.click()
+    await expect(workbench).toHaveCount(0)
+    await page.setViewportSize({ width: 1920, height: 1080 })
+    await expect(workbench).toHaveCount(0)
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
   })
 
   for (const viewport of WIDE_VIEWPORTS) {
@@ -323,27 +312,22 @@ test.describe('F9 体验巡查修复回归 · issue #153 窄窗口适配', () =>
       await page.setViewportSize({ width: viewport.width, height: viewport.height })
       await openBlankCanvasWorkspace(page)
 
-      // 常规宽度下四个动作按钮直接在顶栏可见
-      for (const testId of [
-        'health-check-btn',
-        'export-menu-btn',
-        'collab-menu-btn',
-        'zen-mode-toggle-btn',
-      ]) {
+      // 常规宽度下体检与协同直接在顶栏可见
+      for (const testId of ['health-check-btn', 'collab-menu-btn']) {
         await expect(page.getByTestId(testId), `${viewport.label}：${testId} 应可见`).toBeVisible()
       }
 
       // 几何干净：可见控件两两不相交、都在视口内、文字不截断；标题区与动作区不相交
       await expectTopbarGeometryClean(page, viewport.label)
 
-      // 「更多画布操作」菜单不重复列出这四个动作
+      // 「更多画布操作」菜单不重复列出体检与协同，常驻导出/主题/专注
       await page.getByTestId('canvas-more-btn').click()
       const menu = page.getByTestId('canvas-more-popover')
       await expect(menu).toBeVisible()
       await expect(menu.getByTestId('canvas-more-health-item')).toHaveCount(0)
-      await expect(menu.getByTestId('canvas-more-export-item')).toHaveCount(0)
       await expect(menu.getByTestId('canvas-more-collab-item')).toHaveCount(0)
-      await expect(menu.getByTestId('canvas-more-zen-item')).toHaveCount(0)
+      await expect(menu.getByTestId('canvas-more-export-item')).toBeVisible()
+      await expect(menu.getByTestId('canvas-more-zen-item')).toBeVisible()
     })
   }
 

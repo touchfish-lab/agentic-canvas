@@ -16,13 +16,10 @@ import {
   type CanvasDocument,
   type CanvasElement,
 } from '../../../src/shared/element'
-import {
-  collectVisibleTextFontSizes,
-  expectMinVisibleFontSize,
-  expectTextContrastAtLeast,
-} from '../../helpers/a11y'
+import { expectMinVisibleFontSize, expectTextContrastAtLeast } from '../../helpers/a11y'
 import {
   SESSIONS_STORAGE_KEY,
+  ensureRightDrawerOpen,
   openBlankCanvasWorkspace,
   openSeededCanvasWorkspace,
   sendPromptInRightAgent,
@@ -33,7 +30,7 @@ const TEXT_MIN = 4.5
 /** 新增界面文字的字号下限 */
 const MIN_FONT_SIZE = 12
 
-/** 离线演示支持的范围，回复与起始页说明都要点到 */
+/** 离线演示支持的范围，回复都要点到 */
 const SCOPE_PHRASES = [
   '示例流程',
   '时间线',
@@ -45,9 +42,6 @@ const SCOPE_PHRASES = [
 
 /** Mock 回复里不应再出现的内部说法 */
 const INTERNAL_TERMS_RE = /registry|chip|C 的|工具执行/
-
-/** 包围盒容差：亚像素舍入可能带来远小于 1px 的误差 */
-const EPSILON = 0.5
 
 function rightWorkbench(page: Page): Locator {
   return page.getByTestId('right-workbench')
@@ -67,15 +61,6 @@ async function waitTurnIdle(page: Page): Promise<void> {
   await expect(
     rightWorkbench(page).getByRole('button', { name: '发送', exact: true }),
   ).toBeVisible()
-}
-
-async function boxOf(
-  locator: Locator,
-  label: string,
-): Promise<NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>> {
-  const box = await locator.boundingBox()
-  expect(box, `${label} 应可见并具有包围盒`).not.toBeNull()
-  return box!
 }
 
 function makeRectangle(id: string, x: number, y: number, text = ''): CanvasElement {
@@ -105,114 +90,12 @@ async function storedDocument(page: Page): Promise<CanvasDocument> {
   }, SESSIONS_STORAGE_KEY)
 }
 
-/** 起始页离线演示说明的排布：位于副标题与输入框之间，空白画布入口仍在输入框下方并完整落在视口内 */
-async function expectLandingNoteLayout(page: Page, label: string): Promise<void> {
-  const landing = page.locator('main.landing')
-  const note = landing.getByTestId('landing-mock-note')
-  await expect(note).toBeVisible()
-  // 字体就绪后再量尺寸，避免仍在加载的回退字体让读数漂移
-  await page.evaluate(() => document.fonts.ready)
-
-  const [noteBox, subtitleBox, promptBox, entryBox] = await Promise.all([
-    boxOf(note, `${label} 离线演示说明`),
-    boxOf(landing.locator('.landing-subtitle'), `${label} 副标题`),
-    boxOf(landing.locator('.landing-prompt'), `${label} 输入框`),
-    boxOf(landing.getByRole('button', { name: '从空白画布开始' }), `${label} 空白画布入口`),
-  ])
-  expect(noteBox.y, `${label} 说明应在副标题下方`).toBeGreaterThanOrEqual(
-    subtitleBox.y + subtitleBox.height - EPSILON,
-  )
-  expect(noteBox.y + noteBox.height, `${label} 说明应在输入框上方`).toBeLessThanOrEqual(
-    promptBox.y + EPSILON,
-  )
-  expect(entryBox.y, `${label} 空白画布入口应在输入框下方`).toBeGreaterThanOrEqual(
-    promptBox.y + promptBox.height - EPSILON,
-  )
-
-  const viewport = page.viewportSize()
-  expect(viewport).not.toBeNull()
-  for (const [name, box] of [
-    ['离线演示说明', noteBox],
-    ['空白画布入口', entryBox],
-  ] as const) {
-    expect(box.y, `${label} ${name} 顶边应在视口内`).toBeGreaterThanOrEqual(0)
-    expect(box.x, `${label} ${name} 左边缘应在视口内`).toBeGreaterThanOrEqual(0)
-    expect(box.x + box.width, `${label} ${name} 右边缘应在视口内`).toBeLessThanOrEqual(
-      viewport!.width + EPSILON,
-    )
-    expect(box.y + box.height, `${label} ${name} 底边应在视口内`).toBeLessThanOrEqual(
-      viewport!.height + EPSILON,
-    )
-  }
-
-  const samples = await collectVisibleTextFontSizes(page, '[data-testid="landing-mock-note"]')
-  expect(samples.length, `${label} 说明应有可见文字`).toBeGreaterThan(0)
-  const smallest = Math.min(...samples.map((sample) => sample.fontSize))
-  test.info().annotations.push({
-    type: 'a11y',
-    description: `${label}：离线演示说明最小字号 ${smallest}px，共 ${samples.length} 处文字`,
-  })
-}
-
 test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的首次体验', () => {
-  test('@F9.7 起始页在 Mock 模式下有一行不小于 12px 的离线演示说明，且不挤掉空白画布入口', async ({
-    page,
-  }) => {
-    await page.emulateMedia({ colorScheme: 'light' })
-    await page.goto('/')
-    const landing = page.locator('main.landing')
-    await expect(landing).toBeVisible()
-
-    // 1. 说明行可见，讲清楚当前是离线演示、不连接大模型、支持范围与下一步
-    const note = landing.getByTestId('landing-mock-note')
-    await expect(note).toBeVisible()
-    const text = (await note.innerText()) ?? ''
-    for (const phrase of ['当前是离线演示', '不连接大模型', ...SCOPE_PHRASES, '「配置模型」']) {
-      expect(text, `起始页说明应包含「${phrase}」`).toContain(phrase)
-    }
-    // 说明里的「配置模型」是输入框右下角真实存在的入口
-    await expect(page.getByTestId('landing-open-settings')).toContainText('配置模型')
-
-    // 2. 字号不小于 12px、文字对比度不低于 4.5:1
-    await expectMinVisibleFontSize(
-      page,
-      '[data-testid="landing-mock-note"]',
-      MIN_FONT_SIZE,
-      '起始页离线演示说明',
-    )
-    await expectTextContrastAtLeast(note, TEXT_MIN, { label: '起始页离线演示说明' })
-
-    // 3. 1440×900 与 1366×768 下的排布
-    await expectLandingNoteLayout(page, '1440×900')
-    await page.setViewportSize({ width: 1366, height: 768 })
-    await expectLandingNoteLayout(page, '1366×768')
-
-    // 4. 深色外观下说明同样可读
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await page.emulateMedia({ colorScheme: 'dark' })
-    await page.reload()
-    await expect(page.locator('.app-shell')).toHaveAttribute('data-theme', 'dark')
-    await expect(note).toBeVisible()
-    await expectTextContrastAtLeast(note, TEXT_MIN, { label: '深色外观下起始页离线演示说明' })
-    await expectMinVisibleFontSize(
-      page,
-      '[data-testid="landing-mock-note"]',
-      MIN_FONT_SIZE,
-      '深色外观下起始页离线演示说明',
-    )
-  })
-
   test('@F9.7 首次体验：未命中规则的指令得到离线演示范围与切换入口的说明，画布不新增元素', async ({
     page,
   }) => {
-    // 全新用户从起始页输入一句话进入工作区
-    await page.goto('/')
-    const landing = page.locator('main.landing')
-    await landing.getByLabel('指令输入').fill('帮我把画布换成深色背景')
-    await landing.getByLabel('指令输入').press('Enter')
-
-    // 起始页提交后先落在全屏对话视图，点「回到画布」看同一轮对话与画布
-    await page.getByTestId('feed-back-to-canvas').click()
+    await openBlankCanvasWorkspace(page)
+    await sendPromptInRightAgent(page, '帮我把画布换成深色背景')
     const workbench = rightWorkbench(page)
     await expect(workbench).toBeVisible()
     await waitTurnIdle(page)
@@ -390,6 +273,7 @@ test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的�
       },
     }
     await openSeededCanvasWorkspace(page, { document })
+    await ensureRightDrawerOpen(page)
 
     await page.getByTestId('right-tab-agent').click()
     const workbench = rightWorkbench(page)

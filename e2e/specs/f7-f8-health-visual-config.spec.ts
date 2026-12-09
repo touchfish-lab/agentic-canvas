@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { createEmptyCanvasDocument } from '../../src/shared/element'
 import {
   TINY_PNG_BUFFER,
+  ensureRightDrawerOpen,
   openBlankCanvasWorkspace,
   openSeededCanvasWorkspace,
   sendPromptInRightAgent,
@@ -103,6 +104,7 @@ test.describe('F7 & F8 主动健康体检自愈、视觉图片附件、模型切
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-agent').click()
     const workbench = page.getByTestId('right-workbench')
 
@@ -157,7 +159,7 @@ test.describe('F7 & F8 主动健康体检自愈、视觉图片附件、模型切
 
     try {
       await page.goto('/')
-      await page.getByTestId('landing-open-settings').click()
+      await page.getByTestId('topbar-model-setup-btn').click()
       await expect(page.getByTestId('provider-config-card')).toBeVisible()
 
       await page.getByTestId('provider-preset-deepseek').click()

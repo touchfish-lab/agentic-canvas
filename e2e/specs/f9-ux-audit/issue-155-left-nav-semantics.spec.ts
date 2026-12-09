@@ -1,6 +1,10 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { expectTextContrastAtLeast } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace } from '../../helpers/workbench'
+import {
+  ensureRightDrawerOpen,
+  openBlankCanvasWorkspace,
+  openThemePicker,
+} from '../../helpers/workbench'
 
 /**
  * issue #155：左侧主导航「画布 / AI 协作 / 执行历史」各有唯一落点，高亮（aria-current）如实反映
@@ -63,9 +67,9 @@ test.describe('左侧导航语义（issue #155）', () => {
   test('@F9.13 全新状态下点「执行历史」：不进入全屏对话页，操作日志列表直接出现在视口内并高亮「执行历史」', async ({
     page,
   }) => {
-    // 全新状态：首页，三个导航项都不高亮
+    // 全新状态直接进入画布，默认高亮「画布」
     await page.goto('/')
-    expect(await highlightedNav(page)).toBeNull()
+    expect(await highlightedNav(page)).toBe('canvas')
 
     await nav(page, 'history').click()
 
@@ -178,7 +182,9 @@ test.describe('左侧导航语义（issue #155）', () => {
     expect(await highlightedNav(page)).toBe('agent')
 
     // 在画布空白处按下：高亮「画布」
-    await page.locator('.canvas-frame svg [data-role="canvas-background"]').click()
+    await page
+      .locator('.canvas-frame svg [data-role="canvas-background"]')
+      .click({ position: { x: 40, y: 40 } })
     expect(await highlightedNav(page)).toBe('canvas')
 
     // 收起右侧面板：画面上只有画布；重新展开：回到面板标签对应的导航项
@@ -194,6 +200,7 @@ test.describe('左侧导航语义（issue #155）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
 
     // 左侧导航与右侧标签
     await expect(nav(page, 'agent')).toContainText(AI_COLLAB_LABEL)
@@ -229,7 +236,12 @@ test.describe('左侧导航语义（issue #155）', () => {
     })
 
     // 切到深色主题：等按钮配色过渡结束后再测量，确认两种主题下入口文字都可读
-    await page.getByTestId('theme-toggle-btn').click()
+    await openThemePicker(page)
+    await page
+      .getByTestId('theme-picker-popover')
+      .getByRole('radio', { name: '深', exact: true })
+      .click()
+    await page.keyboard.press('Escape')
     await expect(page.locator('.app-shell')).toHaveAttribute('data-theme', 'dark')
     await backButton.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
     await page.waitForTimeout(250)

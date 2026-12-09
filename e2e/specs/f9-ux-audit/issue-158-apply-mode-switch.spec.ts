@@ -6,7 +6,11 @@ import {
   switchThemePreset,
   type ContrastSample,
 } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/workbench'
+import {
+  ensureRightDrawerOpen,
+  openBlankCanvasWorkspace,
+  sendPromptInRightAgent,
+} from '../../helpers/workbench'
 
 const PRESET_IDS = THEME_PRESETS.map((preset) => preset.id) as readonly ThemePresetId[]
 const APPLY_MODES = ['auto', 'preview'] as const
@@ -172,6 +176,7 @@ test.describe('F9 体验巡查修复回归 · issue #158 应用方式开关', ()
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     const workbench = page.getByTestId('right-workbench')
     const elements = page.locator('.canvas-frame svg g[data-element-id]')
     const approvalCard = workbench.getByTestId('dryrun-approval-card')
@@ -235,6 +240,7 @@ test.describe('F9 体验巡查修复回归 · issue #158 应用方式开关', ()
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     const workbench = page.getByTestId('right-workbench')
     const { group, autoApply, preview } = switchIn(workbench)
     const modelPill = workbench.getByTestId('model-config-trigger')
@@ -302,6 +308,7 @@ test.describe('F9 体验巡查修复回归 · issue #158 应用方式开关', ()
 
   test('@F9.16 右侧协作舱与全屏专注对话视图的应用方式开关显示一致并同步切换', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     const workbench = page.getByTestId('right-workbench')
     const sidebar = switchIn(workbench)
     const feedRoot = page.locator('.agent-feed')

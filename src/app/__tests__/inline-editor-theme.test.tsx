@@ -42,8 +42,7 @@ function mockPrefersColorScheme(prefersDark: boolean) {
 
 async function enterBlankWorkspace() {
   const rendered = render(<App autoSyncProviderSettings={false} />)
-  fireEvent.click(await screen.findByRole('button', { name: /从空白画布开始/ }))
-  await screen.findByTestId('right-workbench')
+  await screen.findByTestId('workbench-shell')
   return rendered
 }
 

@@ -76,7 +76,7 @@ describe('组 4 主动发现画布体检与 AI 修复工作台闭环', () => {
     )
 
     const { container } = render(<App />)
-    await screen.findByTestId('right-workbench')
+    expect(container.querySelector('.canvas-stage')).not.toBeNull()
 
     // 1. 顶栏体检按钮徽章展示全部 5 类结构建议
     const healthBtn = await screen.findByTestId('health-check-btn')

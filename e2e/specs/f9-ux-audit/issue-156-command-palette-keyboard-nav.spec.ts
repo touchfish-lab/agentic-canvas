@@ -15,7 +15,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { THEME_PRESETS } from '../../../src/app/themePresets'
 import { expectTextContrastAtLeast, switchThemePreset } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace } from '../../helpers/workbench'
+import { ensureRightDrawerOpen, openBlankCanvasWorkspace } from '../../helpers/workbench'
 
 const palette = (page: Page) => page.getByTestId('command-palette')
 const searchInput = (page: Page) => page.getByTestId('command-palette-input')
@@ -139,6 +139,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     const appShell = page.locator('.app-shell')
     await expect(appShell).not.toHaveClass(/is-zen-mode/)
 
@@ -220,6 +221,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     await waitForCanvasReveal(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(shapes(page)).toHaveCount(1)
@@ -271,6 +273,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     await openPalette(page)
     await expect(items(page)).toHaveCount(DEFAULT_ITEM_COUNT)
 
@@ -338,6 +341,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     const agentInput = page.getByTestId('right-workbench').locator('[data-agent-input]')
     const paletteButton = page.getByTestId('command-palette-btn')
     const sidebarSearch = page.locator('.sidebar-search-btn')
@@ -401,6 +405,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     await openPalette(page)
 
     // 每行的最后一个节点:带快捷键的两行以徽标收尾,其余行不是徽标
@@ -453,6 +458,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
       define('userAgentData', { platform: 'macOS' })
     })
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     await openPalette(page)
 
     await expect(items(page)).toHaveCount(DEFAULT_ITEM_COUNT)
@@ -481,6 +487,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     const minimum: Record<string, number> = {}
 
     for (const preset of THEME_PRESETS) {

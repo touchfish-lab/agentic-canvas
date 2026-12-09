@@ -19,7 +19,11 @@ import {
   switchThemePreset,
   type ContrastSample,
 } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/workbench'
+import {
+  ensureRightDrawerOpen,
+  openBlankCanvasWorkspace,
+  sendPromptInRightAgent,
+} from '../../helpers/workbench'
 
 const PRESET_IDS = THEME_PRESETS.map((preset) => preset.id) as readonly ThemePresetId[]
 
@@ -224,6 +228,7 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-agent').click()
 
     // 1. 空白画布上用 /brief 技能发一次：结果没有存活元素，Mock 回复与结果原文完全相同

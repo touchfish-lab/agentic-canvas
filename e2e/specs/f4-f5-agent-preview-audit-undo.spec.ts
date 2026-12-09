@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { createEmptyCanvasDocument } from '../../src/shared/element'
 import {
   SESSIONS_STORAGE_KEY,
+  ensureRightDrawerOpen,
   openBlankCanvasWorkspace,
   openSeededCanvasWorkspace,
   sendPromptInRightAgent,
@@ -43,6 +44,7 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
 
   test('@F4.3 开启执行前预览触发 dryRun 卡片：拒绝保持零写库，批准原子落库', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-agent').click()
     const workbench = page.getByTestId('right-workbench')
 
@@ -121,6 +123,7 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     )
 
     await openSeededCanvasWorkspace(page, { canvasId: 'canvas-interrupted', document: doc })
+    await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-agent').click()
 
     // 恢复后可立即发送新指令完成建图，不被未闭合历史锁死
@@ -165,6 +168,7 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     const workbench = page.getByTestId('right-workbench')
 
     // 确认默认处于「自动应用」（非全局预览）模式

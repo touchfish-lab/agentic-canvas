@@ -110,7 +110,7 @@ describe('工作台体检的创作宽限与可定位建议', () => {
       DEFAULT_DOCUMENT_STORAGE_KEY,
     )
     const { container } = render(<App />)
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
 
     const healthBtn = screen.getByTestId('health-check-btn')
     expect(badgeText()).toBeUndefined()
@@ -196,8 +196,7 @@ describe('工作台体检的创作宽限与可定位建议', () => {
 
   it('宽限只存在于当前页面：刷新后遗留的空白图形按原规则判定', async () => {
     const first = render(<App />)
-    fireEvent.click(screen.getByRole('button', { name: '从空白画布开始' }))
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
 
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
@@ -206,7 +205,7 @@ describe('工作台体检的创作宽限与可定位建议', () => {
     // 模拟刷新：画布从 localStorage 恢复，台账清空
     first.unmount()
     render(<App />)
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
 
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
     expect(badgeText()).toBe('1')
@@ -221,7 +220,7 @@ describe('工作台体检的创作宽限与可定位建议', () => {
       DEFAULT_DOCUMENT_STORAGE_KEY,
     )
     render(<App />)
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
 
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
     expect(badgeText()).toBeUndefined()

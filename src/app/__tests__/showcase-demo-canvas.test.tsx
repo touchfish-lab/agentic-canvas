@@ -137,8 +137,7 @@ function renderApp() {
 /** 进入空白画布工作区并新建指定数量的矩形 */
 async function enterWorkspaceWithElements(count: number): Promise<void> {
   renderApp()
-  fireEvent.click(await screen.findByRole('button', { name: '从空白画布开始' }))
-  await screen.findByTestId('right-workbench')
+  await screen.findByTestId('workbench-shell')
   for (let index = 0; index < count; index += 1) {
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
   }
@@ -272,7 +271,7 @@ describe('展示页「加载系统架构图演示」(issue #151)', () => {
     expect(screen.getByTestId('showcase-start-blank')).toHaveTextContent('继续编辑当前画布')
 
     fireEvent.click(screen.getByTestId('showcase-demo-arch'))
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
     expect(screen.queryByTestId('showcase-page')).toBeNull()
     expectDemoLoaded(before, 2)
 
@@ -296,7 +295,7 @@ describe('展示页「加载系统架构图演示」(issue #151)', () => {
 
     const historyLength = window.history.length
     fireEvent.click(screen.getByTestId('showcase-demo-arch'))
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
     expectDemoLoaded(before, 0)
 
     // 地址栏与实际页面一致:没有展示页参数,也没有新增历史记录
@@ -307,7 +306,7 @@ describe('展示页「加载系统架构图演示」(issue #151)', () => {
     // 按当前地址重新打开应用(等同刷新):进入的是工作区,不再回到展示页
     cleanup()
     renderApp()
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
     expect(screen.queryByTestId('showcase-page')).toBeNull()
     expect(recentItemOf(readSessions().activeId).textContent).toContain(DEMO_TITLE)
     expect(renderedElementCount()).toBe(createTemplateElements('architecture').length)
@@ -326,7 +325,7 @@ describe('展示页「加载系统架构图演示」(issue #151)', () => {
       await screen.findByTestId('showcase-page')
 
       fireEvent.click(screen.getByTestId(testId))
-      await screen.findByTestId('right-workbench')
+      await screen.findByTestId('workbench-shell')
       expect(screen.queryByTestId('showcase-page')).toBeNull()
       expect(window.location.search).not.toContain('view=showcase')
       expect(window.location.search).toBe('?trace=1')
@@ -337,7 +336,7 @@ describe('展示页「加载系统架构图演示」(issue #151)', () => {
       // 按当前地址重新打开应用(等同刷新):停留在工作区,不再回到展示页
       cleanup()
       renderApp()
-      await screen.findByTestId('right-workbench')
+      await screen.findByTestId('workbench-shell')
       expect(screen.queryByTestId('showcase-page')).toBeNull()
       await waitFor(() => expect(renderedElementCount()).toBe(2))
       expect(window.location.search).toBe('?trace=1')
@@ -350,13 +349,13 @@ describe('展示页「加载系统架构图演示」(issue #151)', () => {
 
     await openShowcaseFromMenu()
     fireEvent.click(screen.getByTestId('showcase-start-blank'))
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
     expect(renderedElementCount()).toBe(2)
     expect(readSessions()).toEqual(before)
 
     await openShowcaseFromMenu()
     fireEvent.click(screen.getByTestId('showcase-preset-obsidian-focus'))
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
     expect(document.querySelector('.app-shell')?.getAttribute('data-preset')).toBe('obsidian-focus')
     expect(renderedElementCount()).toBe(2)
     expect(readSessions()).toEqual(before)
@@ -369,8 +368,7 @@ describe('展示页「加载系统架构图演示」(issue #151)', () => {
   it('演示画布加载后视图按内容适配:内容超出画板时,与对同一内容点「适应」的结果一致', async () => {
     shiftTemplateOutsideArtboard = true
     renderApp()
-    fireEvent.click(await screen.findByTestId('open-showcase-btn'))
-    await screen.findByTestId('showcase-page')
+    await openShowcaseFromMenu()
 
     fireEvent.click(screen.getByTestId('showcase-demo-arch'))
     // 工作台已挂载:给舞台装上布局,下一帧执行的「适应」就能量到舞台
@@ -403,7 +401,7 @@ describe('展示页「加载系统架构图演示」(issue #151)', () => {
 
     await openShowcaseFromMenu()
     fireEvent.click(screen.getByTestId('showcase-demo-arch'))
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
     const demoId = readSessions().activeId
     expect(demoId).not.toBe(originalId)
 

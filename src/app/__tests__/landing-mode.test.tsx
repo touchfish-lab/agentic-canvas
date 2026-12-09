@@ -8,7 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
 import { AGENT_MODE_KEY } from '../modePreference'
 
@@ -48,20 +48,25 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('落地页切换模式后立即生效', () => {
-  it('在落地页选真实 provider 后提交, 首轮请求打到真实 provider', async () => {
+describe('工作台切换模式后立即生效', () => {
+  it('在顶栏选真实 provider 后提交, 首轮请求打到真实 provider', async () => {
     render(<App />)
 
-    // 落地页:选真实模式
+    // 顶栏:选真实模式
     const select = screen.getByRole('combobox', { name: 'Agent 模式' })
     fireEvent.change(select, { target: { value: 'real' } })
     expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
 
-    // 提交指令,进入工作区并触发首轮
-    fireEvent.change(screen.getByLabelText('指令输入'), {
+    // 展开抽屉并提交指令
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    const drawer = screen.getByTestId('right-workbench')
+    const input = drawer.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      '[data-agent-input]',
+    )!
+    fireEvent.change(input, {
       target: { value: '画一个三层架构图' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    fireEvent.keyDown(input, { key: 'Enter' })
 
     // 首轮必须已经用真实 provider:出现发往 /api/openai 的请求
     await waitFor(() => {
@@ -74,14 +79,19 @@ describe('落地页切换模式后立即生效', () => {
 
     expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBeNull()
 
-    fireEvent.change(screen.getByLabelText('指令输入'), {
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    const drawer = screen.getByTestId('right-workbench')
+    const input = drawer.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      '[data-agent-input]',
+    )!
+    fireEvent.change(input, {
       target: { value: '生成示例流程图' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    fireEvent.keyDown(input, { key: 'Enter' })
 
     // Mock 规划器走本地工具链路,不应接触网络
     await waitFor(() => {
-      expect(screen.getByText(/已创建离线示例流程/)).toBeTruthy()
+      expect(within(drawer).getByText(/已创建离线示例流程/)).toBeTruthy()
     })
     expect(upstreamCalls).toEqual([])
   })

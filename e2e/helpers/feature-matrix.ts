@@ -59,6 +59,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F2 视口与工作台',
     title: '专注无界模式（Zen Mode）按钮与 Ctrl+Shift+F 切换、HUD 交互及退出无损恢复布局',
   },
+  {
+    id: 'F2.11',
+    domain: 'F2 视口与工作台',
+    title:
+      '画布即主界面（#191）：无首页冷启动、最近画布恢复、浮层「对话与审计」抽屉不挤压画布且跨刷新记忆、侧栏导入画布与窄屏不溢出',
+  },
 
   // F3 · 持久化、真机导出与容错自愈（4 项）
   { id: 'F3.1', domain: 'F3 持久化与导出', title: '刷新浏览器后画布元素与 Agent 会话历史完整恢复' },
@@ -272,7 +278,6 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F9 体验巡查修复回归',
     title: '四种导出均弹出含文件名的成败提示，导出内容默认不带归因角标并可用开关保留',
   },
-  { id: 'F9.20', domain: 'F9 体验巡查修复回归', title: '起始页只有一个空白画布入口且不带「+」' },
   {
     id: 'F9.21',
     domain: 'F9 体验巡查修复回归',

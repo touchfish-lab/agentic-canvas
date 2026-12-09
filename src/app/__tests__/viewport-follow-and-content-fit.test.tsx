@@ -109,7 +109,8 @@ function rightWorkbench(): HTMLElement {
 
 async function openWorkspace(): Promise<void> {
   render(<App />)
-  fireEvent.click(screen.getByRole('button', { name: '从空白画布开始' }))
+  fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+  await screen.findByTestId('right-workbench')
   installStageLayout()
   // 按画板适配的缩放已生效: 默认视图, 平移归零
   await waitFor(() => expect(readView().scale).toBeCloseTo(ARTBOARD_SCALE, 10))

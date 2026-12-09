@@ -9,7 +9,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ShapeElement } from '../../shared/element'
-import { AGENT_MODE_KEY } from '../modePreference'
 import { MOCK_INLINE_AI_HINT, describeMockLimitation, type MockLimitationEntry } from '../modeLabel'
 import { SelectionToolbar, type SelectionToolbarProps } from '../ui/SelectionToolbar'
 import { App } from '../App'
@@ -27,25 +26,9 @@ const SHAPE: ShapeElement = {
   style: {},
 }
 
-/** 真实供应商用假的 SSE 上游替身，避免依赖网络 */
-function stubTextStream(text: string): void {
-  vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
-  vi.stubEnv('VITE_AGENT_MODEL', 'test-model')
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
-    const chunks = [
-      JSON.stringify({ choices: [{ delta: { content: text } }] }),
-      JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }),
-    ]
-    return new Response(chunks.map((chunk) => `data: ${chunk}\n\n`).join('') + 'data: [DONE]\n\n', {
-      status: 200,
-      headers: { 'content-type': 'text/event-stream' },
-    })
-  })
-}
-
 async function enterBlankWorkspace() {
   const rendered = render(<App autoSyncProviderSettings={false} />)
-  fireEvent.click(await screen.findByRole('button', { name: /从空白画布开始/ }))
+  fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
   await screen.findByTestId('right-workbench')
   return rendered
 }
@@ -90,50 +73,6 @@ describe('离线演示说明文案', () => {
     expect(text).toContain('示例流程、时间线、对比表、思维导图、海报，以及整理 / 体检 / 解释类指令')
     expect(text).toContain(nextStep)
     expect(text.endsWith('。')).toBe(true)
-  })
-})
-
-describe('起始页在 Mock 模式下说明离线演示及其限制', () => {
-  it('未配置真实模型：说明行可见并指向「配置模型」，字号不小于 12px', async () => {
-    render(<App autoSyncProviderSettings={false} />)
-
-    const note = await screen.findByTestId('landing-mock-note')
-    expect(note.textContent).toBe(describeMockLimitation('setup'))
-    expect(note.textContent).toContain('当前是离线演示')
-    expect(note.textContent).toContain('不连接大模型')
-    // 说明行里的「配置模型」对应输入框右下角真实存在的入口
-    expect(screen.getByTestId('landing-open-settings')).toBeTruthy()
-    // 说明行排在副标题之后、输入框之前：用户动手前就能看到
-    const prompt = document.querySelector('.landing-prompt')!
-    const subtitle = document.querySelector('.landing-subtitle')!
-    expect(subtitle.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-    expect(note.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-    // 空白画布入口仍在输入框下方，没有被挤掉
-    expect(screen.getByRole('button', { name: '从空白画布开始' })).toBeTruthy()
-  })
-
-  it('已配置真实模型但仍是 Mock：说明行指向模式菜单；切到真实模型后说明消失', async () => {
-    stubTextStream('好的，我来画。')
-    render(<App autoSyncProviderSettings={false} />)
-
-    const note = await screen.findByTestId('landing-mock-note')
-    expect(note.textContent).toBe(describeMockLimitation('switch'))
-
-    fireEvent.change(screen.getByRole('combobox', { name: 'Agent 模式' }), {
-      target: { value: 'real' },
-    })
-
-    await waitFor(() => expect(screen.queryByTestId('landing-mock-note')).toBeNull())
-    expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
-  })
-
-  it('已切到真实模型时不显示离线演示说明', async () => {
-    stubTextStream('好的，我来画。')
-    window.localStorage.setItem(AGENT_MODE_KEY, 'real')
-    render(<App autoSyncProviderSettings={false} />)
-
-    await screen.findByRole('combobox', { name: 'Agent 模式' })
-    expect(screen.queryByTestId('landing-mock-note')).toBeNull()
   })
 })
 

@@ -25,6 +25,8 @@ const OCCLUDER_GAP = 8
 
 /** 安全区为避让悬浮遮挡物最多让出的高度(CSS px): 再多就不值得让 */
 const MAX_OCCLUDER_RETREAT = 160
+/** 贴右侧的浮层(抽屉)让出空间后,安全区至少保留舞台宽度的这一比例;再窄就不让,避免目标被挤到不可读 */
+const MIN_SIDE_SAFE_RATIO = 0.4
 
 /** 滚轮平移到尽头时, 内容区域仍要留在视野内的最小尺寸(CSS px), 避免把画布整块移丢 */
 const PAN_KEEP_VISIBLE = 80
@@ -161,7 +163,8 @@ function panToPlace(
 
 /**
  * 安全区: 舞台扣除上下内边距(顶部视口工具条、底部工具岛占位)后的区域;
- * 若有贴底的悬浮遮挡物(如小地图)压在其下部, 再把下边缘抬到遮挡物上方。
+ * 若有贴底的悬浮遮挡物(如小地图)压在其下部, 再把下边缘抬到遮挡物上方;
+ * 若有贴右且纵向盖住整个安全区的浮层(「对话与审计」抽屉, issue #191), 把右边缘收到浮层左侧。
  * 遮挡物没有布局(尺寸为 0)、不与安全区相交或要让出过多时忽略。
  */
 export function resolveSafeArea(
@@ -174,13 +177,27 @@ export function resolveSafeArea(
   const paddingBottom = normalizePadding(source.paddingBottom)
   const top = source.stageRect.y + paddingTop
   let bottom = source.stageRect.y + source.stageRect.height - paddingBottom
+  const stageRight = boxRight(source.stageRect)
+  let right = stageRight
   for (const occluder of occluders) {
     if (!isValidBox(occluder) || occluder.width <= 0 || occluder.height <= 0) continue
     // 只处理与安全区相交、且压在其上的遮挡物
-    if (boxRight(occluder) <= source.stageRect.x || occluder.x >= boxRight(source.stageRect)) {
+    if (boxRight(occluder) <= source.stageRect.x || occluder.x >= stageRight) {
       continue
     }
     if (boxBottom(occluder) <= top || occluder.y >= bottom) continue
+    // 贴右侧、纵向盖住整个安全区的浮层(抽屉): 让出右侧, 但至少给画布留下舞台宽度的 40%
+    if (
+      boxRight(occluder) >= stageRight - 1 &&
+      occluder.y <= top &&
+      boxBottom(occluder) >= bottom
+    ) {
+      const nextRight = Math.min(right, occluder.x - OCCLUDER_GAP)
+      if (nextRight - source.stageRect.x >= source.stageRect.width * MIN_SIDE_SAFE_RATIO) {
+        right = nextRight
+      }
+      continue
+    }
     const retreat = bottom - (occluder.y - OCCLUDER_GAP)
     if (retreat <= 0 || retreat > MAX_OCCLUDER_RETREAT) continue
     bottom -= retreat
@@ -188,7 +205,7 @@ export function resolveSafeArea(
   return {
     x: source.stageRect.x,
     y: top,
-    width: source.stageRect.width,
+    width: Math.max(0, right - source.stageRect.x),
     height: Math.max(0, bottom - top),
   }
 }

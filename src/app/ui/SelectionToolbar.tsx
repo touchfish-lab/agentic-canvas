@@ -196,10 +196,33 @@ function SelectionToolbarContent({
             refit()
           })
     mutationObserver?.observe(stage, { childList: true })
+    // 浮层抽屉开合或拖拽调宽会更新 .workspace-body 的 --workbench-drawer-inset / data-drawer-open
+    const workspaceBody = stage.closest<HTMLElement>('.workspace-body')
+    let lastDrawerInset = workspaceBody?.style.getPropertyValue('--workbench-drawer-inset') ?? ''
+    let lastDrawerOpen = workspaceBody?.getAttribute('data-drawer-open') ?? ''
+    const drawerObserver =
+      typeof MutationObserver === 'undefined' || workspaceBody === null
+        ? null
+        : new MutationObserver(() => {
+            if (!active) return
+            const nextInset = workspaceBody.style.getPropertyValue('--workbench-drawer-inset')
+            const nextOpen = workspaceBody.getAttribute('data-drawer-open') ?? ''
+            if (nextInset === lastDrawerInset && nextOpen === lastDrawerOpen) return
+            lastDrawerInset = nextInset
+            lastDrawerOpen = nextOpen
+            refit()
+          })
+    if (drawerObserver !== null && workspaceBody !== null) {
+      drawerObserver.observe(workspaceBody, {
+        attributes: true,
+        attributeFilter: ['style', 'data-drawer-open'],
+      })
+    }
     return () => {
       active = false
       observer.disconnect()
       mutationObserver?.disconnect()
+      drawerObserver?.disconnect()
     }
   }, [refit])
 

@@ -31,7 +31,7 @@ function readOptionLabels(select: HTMLSelectElement): string[] {
 }
 
 describe('模式名括号一致性(issue #164)', () => {
-  it('落地页模式选择器的 Mock 选项显示为全角括号的「Mock（离线演示）」', () => {
+  it('工作台顶栏模式选择器的 Mock 选项显示为全角括号的「Mock（离线演示）」', () => {
     render(<App autoSyncProviderSettings={false} />)
 
     const select = screen.getByRole('combobox', { name: 'Agent 模式' }) as HTMLSelectElement
@@ -41,20 +41,8 @@ describe('模式名括号一致性(issue #164)', () => {
     expect(labels.some((label) => HALF_WIDTH_PARENS.test(label))).toBe(false)
   })
 
-  it('落地页可见的模式触发器同样显示全角括号模式名', () => {
+  it('工作台顶栏可见的模式触发器同样显示全角括号模式名, 切到真实模型后不再显示 Mock', async () => {
     render(<App autoSyncProviderSettings={false} />)
-
-    const landingSelect = document.querySelector('.mode-select.landing-model') as HTMLElement
-    expect(landingSelect.querySelector('.mode-trigger-label')?.textContent).toBe(MOCK_OPTION_LABEL)
-    expect(landingSelect.querySelector('.mode-trigger')?.getAttribute('aria-label')).toBe(
-      `当前模式:${MOCK_OPTION_LABEL}`,
-    )
-  })
-
-  it('进入工作区后顶栏模式胶囊沿用同一模式名, 切到真实模型后不再显示 Mock', async () => {
-    render(<App autoSyncProviderSettings={false} />)
-    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
-    screen.getByTestId('right-workbench')
 
     const pill = document.querySelector('.mode-select.mode-pill') as HTMLElement
     const labels = readOptionLabels(pill.querySelector('select') as HTMLSelectElement)
@@ -62,6 +50,9 @@ describe('模式名括号一致性(issue #164)', () => {
 
     const trigger = pill.querySelector('.mode-trigger-label') as HTMLElement
     expect(trigger.textContent).toBe(MOCK_OPTION_LABEL)
+    expect(pill.querySelector('.mode-trigger')?.getAttribute('aria-label')).toBe(
+      `当前模式:${MOCK_OPTION_LABEL}`,
+    )
 
     fireEvent.change(pill.querySelector('select') as HTMLSelectElement, {
       target: { value: 'real' },

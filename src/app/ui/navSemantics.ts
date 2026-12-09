@@ -31,6 +31,9 @@ export const NAV_LABELS = {
  */
 export const AI_COLLAB_LABEL: string = NAV_LABELS.agent
 
+/** 「对话与审计」抽屉(issue #191,原右侧三标签协作舱)的用户可见名称:顶栏开关、抽屉标题与提示文案共用 */
+export const DRAWER_LABEL = '对话与审计'
+
 export interface NavHighlightState {
   readonly view: WorkbenchView
   readonly rightTab: RightTab

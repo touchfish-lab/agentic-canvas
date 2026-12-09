@@ -37,10 +37,21 @@ function mockPrefersColorScheme(prefersDark: boolean) {
 
 async function enterBlankWorkspace() {
   const rendered = render(<App autoSyncProviderSettings={false} />)
-  const blankBtn = await screen.findByRole('button', { name: /从空白画布开始/ })
-  fireEvent.click(blankBtn)
+  if (screen.queryByTestId('right-workbench') === null) {
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+  }
   await screen.findByTestId('right-workbench')
   return rendered
+}
+
+function openThemePicker() {
+  fireEvent.click(screen.getByTestId('canvas-more-btn'))
+  fireEvent.click(screen.getByTestId('canvas-more-theme-item'))
+}
+
+function triggerZenFromMenu() {
+  fireEvent.click(screen.getByTestId('canvas-more-btn'))
+  fireEvent.click(screen.getByTestId('canvas-more-zen-item'))
 }
 
 describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', () => {
@@ -102,9 +113,9 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     const bgRect = first.container.querySelector('[data-role="canvas-background"]')
     expect(bgRect?.getAttribute('fill')).toBe(warmPaper.canvas.background)
 
-    // 关闭设置抽屉后通过顶栏预设弹窗切到深色预设 cyanotype-blueprint (5B)
+    // 关闭设置抽屉后通过「更多 → 主题与外观」切到深色预设 cyanotype-blueprint (5B)
     fireEvent.keyDown(window, { key: 'Escape' })
-    fireEvent.click(screen.getByTestId('theme-preset-btn'))
+    openThemePicker()
     const popover = await screen.findByTestId('theme-picker-popover')
     fireEvent.click(within(popover).getByTestId('theme-preset-cyanotype-blueprint'))
 
@@ -123,9 +134,14 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     expect(saved.darkPreset).toBe('cyanotype-blueprint')
 
     // 切回浅色时仍恢复记忆的 warm-paper，切回深色恢复 cyanotype-blueprint
-    fireEvent.click(screen.getByTestId('theme-toggle-btn'))
+    openThemePicker()
+    fireEvent.click(
+      within(screen.getByTestId('theme-picker-popover')).getByRole('radio', { name: '浅' }),
+    )
     expect(shell?.getAttribute('data-preset')).toBe('warm-paper')
-    fireEvent.click(screen.getByTestId('theme-toggle-btn'))
+    fireEvent.click(
+      within(screen.getByTestId('theme-picker-popover')).getByRole('radio', { name: '深' }),
+    )
     expect(shell?.getAttribute('data-preset')).toBe('cyanotype-blueprint')
 
     // 卸载重新挂载 App 验证本地持久化恢复
@@ -148,23 +164,23 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     expect(urlShowcase.querySelector('.gradient-text')).not.toBeNull()
     // 从 Showcase 直接进入工作台
     fireEvent.click(screen.getByTestId('showcase-enter-workspace'))
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
     urlRender.unmount()
 
-    // 2) 从常规落地页打开 Showcase，选定 obsidian-focus 主题进入画布
+    // 2) 从工作台「更多」菜单打开 Showcase，选定 obsidian-focus 主题进入画布
     window.localStorage.clear()
     window.history.replaceState({}, '', '/')
     const { container } = render(<App autoSyncProviderSettings={false} />)
     const appShell = container.querySelector('.app-shell')
-    // 常规落地页不应处于 showcase 状态
     expect(appShell?.classList.contains('is-showcase')).toBe(false)
 
-    fireEvent.click(await screen.findByTestId('open-showcase-btn'))
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    fireEvent.click(await screen.findByTestId('open-showcase-menu-item'))
     expect(await screen.findByTestId('showcase-page')).toBeTruthy()
     expect(appShell?.classList.contains('is-showcase')).toBe(true)
 
     fireEvent.click(screen.getByTestId('showcase-preset-obsidian-focus'))
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
     expect(appShell?.getAttribute('data-preset')).toBe('obsidian-focus')
     expect(appShell?.getAttribute('data-theme')).toBe('dark')
 
@@ -180,7 +196,7 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     expect(await screen.findByTestId('showcase-page')).toBeTruthy()
 
     fireEvent.click(screen.getByTestId('showcase-enter-workspace'))
-    await screen.findByTestId('right-workbench')
+    await screen.findByTestId('workbench-shell')
     expect(container.querySelectorAll('[data-element-id]').length).toBe(countBeforeShowcase)
   })
 
@@ -188,9 +204,9 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     const { container } = await enterBlankWorkspace()
     const appShell = container.querySelector('.app-shell')!
 
-    // 情形 A：进入专注前右侧面板处于展开态
+    // 情形 A：进入专注前右侧抽屉处于展开态
     expect(screen.getByTestId('right-workbench')).toBeTruthy()
-    fireEvent.click(screen.getByTestId('zen-mode-toggle-btn'))
+    triggerZenFromMenu()
 
     expect(appShell.classList.contains('is-zen-mode')).toBe(true)
     expect(screen.getByTestId('zen-hud')).toBeTruthy()
@@ -200,7 +216,7 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     expect(screen.queryByTestId('zen-hud')).toBeNull()
     expect(screen.getByTestId('right-workbench')).toBeTruthy()
 
-    // 情形 B：先收起右侧面板，再用 Ctrl+Shift+F 进出专注，退出后应维持收起态
+    // 情形 B：先收起右侧抽屉，再用 Ctrl+Shift+F 进出专注，退出后应维持收起态
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     expect(screen.queryByTestId('right-workbench')).toBeNull()
 
@@ -212,8 +228,8 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     expect(appShell.classList.contains('is-zen-mode')).toBe(false)
     expect(screen.queryByTestId('right-workbench')).toBeNull()
 
-    // 情形 C：在专注内点击 HUD「展开 AI」会退出专注并强制展开右侧面板
-    fireEvent.click(screen.getByTestId('zen-mode-toggle-btn'))
+    // 情形 C：在专注内点击 HUD「展开 AI」会退出专注并强制展开右侧抽屉
+    triggerZenFromMenu()
     expect(appShell.classList.contains('is-zen-mode')).toBe(true)
     fireEvent.click(screen.getByTestId('zen-open-agent-btn'))
     expect(appShell.classList.contains('is-zen-mode')).toBe(false)

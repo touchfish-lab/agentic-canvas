@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { getThemePreset } from '../../src/app/themePresets'
-import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../helpers/workbench'
+import {
+  ensureRightDrawerOpen,
+  openBlankCanvasWorkspace,
+  openExportMenu,
+  openThemePicker,
+  sendPromptInRightAgent,
+} from '../helpers/workbench'
 
 test.describe('F2 视口控制、工作台交互与多画布会话管理', () => {
   test('@F2.1 @F2.2 @F2.3 视口缩放复位、小地图折叠与右侧三标签检查器双向编辑', async ({ page }) => {
@@ -12,7 +18,8 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     const shape = page.locator('.canvas-frame svg g[data-element-id]').first()
     await shape.click()
 
-    // 1. 右侧三标签切换与检查器修改文本和预设颜色 (@F2.3)
+    // 1. 展开抽屉：三标签切换与检查器修改文本和预设颜色 (@F2.3)
+    await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-audit').click()
     await expect(page.getByTestId('audit-timeline')).toBeVisible()
     await page.getByTestId('right-tab-inspector').click()
@@ -60,7 +67,12 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     // 1. 亮暗主题切换 (@F2.5)
     const appShell = page.locator('.app-shell')
     const beforeTheme = await appShell.getAttribute('data-theme')
-    await page.getByTestId('theme-toggle-btn').click()
+    await openThemePicker(page)
+    await page
+      .getByTestId('theme-picker-popover')
+      .getByRole('radio', { name: beforeTheme === 'dark' ? '浅' : '深', exact: true })
+      .click()
+    await page.keyboard.press('Escape')
     const afterTheme = await appShell.getAttribute('data-theme')
     expect(afterTheme).not.toBe(beforeTheme)
 
@@ -121,33 +133,31 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
   test('@F2.7 @F4.6 三态主题一致、统一 + / @ / / 上下文输入、键盘导航、右侧协作舱折叠与 1024px 工具栏防裁切', async ({
     page,
   }) => {
-    // 1. 系统深色偏好下，落地页与工作台直接保持同一深色主题，无明暗闪烁 (@F2.7)
+    // 1. 系统深色偏好下，工作台直接保持深色主题，抽屉默认收起且无底部重复输入框 (@F2.7)
     await page.emulateMedia({ colorScheme: 'dark' })
     await page.goto('/')
     const appShell = page.locator('.app-shell')
     await expect(appShell).toHaveAttribute('data-theme', 'dark')
-
-    // 2. 落地页统一 + 菜单不含空白画布无效的 @ 提及，并可选择画布技能 (@F4.6)
-    await page.getByTestId('composer-add-context-btn').click()
-    const landingMenu = page.getByTestId('context-menu')
-    await expect(landingMenu).toBeVisible()
-    await expect(landingMenu.getByTestId('ctx-action-mentions')).toHaveCount(0)
-    await landingMenu.getByTestId('ctx-action-skills').click()
-    await page.getByTestId('skill-option-structured-scene').click()
-    await expect(page.getByTestId('active-skill-chip')).toBeVisible()
-
-    // 3. 进入空白画布工作台：延续同一深色主题，无底部重复输入框，默认打开右侧 AI 协作并支持一键折叠 (@F2.7)
-    await page.getByRole('button', { name: /从空白画布开始/ }).click()
-    await expect(appShell).toHaveAttribute('data-theme', 'dark')
     await expect(page.locator('.canvas-frame svg [data-role="canvas-background"]')).toBeVisible()
     await expect(page.locator('.canvas-agent-composer')).toHaveCount(0)
-    await expect(page.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('right-workbench')).toHaveCount(0)
 
+    // 2. 展开抽屉并测试一键折叠与重新展开 (@F2.7)
+    await page.getByTestId('toggle-right-workbench-btn').click()
+    await expect(page.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
     await page.getByTestId('toggle-right-workbench-btn').click()
     await expect(page.getByTestId('right-workbench')).toHaveCount(0)
     await page.getByTestId('toggle-right-workbench-btn').click()
     const workbench = page.getByTestId('right-workbench')
     await expect(workbench).toBeVisible()
+
+    // 3. 抽屉内统一 + 菜单可选择画布技能 (@F4.6)
+    await workbench.getByTestId('composer-add-context-btn').click()
+    const ctxMenu = workbench.getByTestId('context-menu')
+    await expect(ctxMenu).toBeVisible()
+    await ctxMenu.getByTestId('ctx-action-skills').click()
+    await workbench.getByTestId('skill-option-structured-scene').click()
+    await expect(workbench.getByTestId('active-skill-chip')).toBeVisible()
 
     // 4. 创建节点并在右侧输入框测试中文紧邻 @ 触发、Escape 关闭与键盘 Enter 选中挂载胶囊 (@F4.6)
     await page.getByTestId('template-flow').click()
@@ -210,10 +220,9 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
 
-    // 3. 通过顶栏色板弹窗切换至深色预设 cyanotype-blueprint（5B）
-    await page.getByTestId('theme-preset-btn').click()
+    // 3. 通过「更多 → 主题与外观」切换至深色预设 cyanotype-blueprint（5B）
+    await openThemePicker(page)
     const popover = page.getByTestId('theme-picker-popover')
-    await expect(popover).toBeVisible()
     await popover.getByTestId('theme-preset-cyanotype-blueprint').click()
     await expect(popover).toHaveCount(0)
 
@@ -222,15 +231,23 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await expect(bgRect).toHaveAttribute('fill', blueprint.canvas.background)
 
     // 4. 校验亮暗快捷切换分别恢复各自记忆的预设
-    await page.getByTestId('theme-toggle-btn').click()
+    await openThemePicker(page)
+    await page
+      .getByTestId('theme-picker-popover')
+      .getByRole('radio', { name: '浅', exact: true })
+      .click()
     await expect(appShell).toHaveAttribute('data-preset', 'warm-paper')
-    await page.getByTestId('theme-toggle-btn').click()
+    await page
+      .getByTestId('theme-picker-popover')
+      .getByRole('radio', { name: '深', exact: true })
+      .click()
     await expect(appShell).toHaveAttribute('data-preset', 'cyanotype-blueprint')
+    await page.keyboard.press('Escape')
 
     // 5. 创建一个图形并导出 SVG，验证导出文件保真包含当前蓝图画布背景色
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     const [svgDownload] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('export-svg-btn').click(),
@@ -242,7 +259,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
 
     // 6. 刷新页面后预设与画布底色完整持久化恢复
     await page.reload()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
     await expect(appShell).toHaveAttribute('data-theme', 'dark')
     await expect(appShell).toHaveAttribute('data-preset', 'cyanotype-blueprint')
     await expect(bgRect).toHaveAttribute('fill', blueprint.canvas.background)
@@ -260,7 +277,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
 
     // 2. 在展示页点击 obsidian-focus 主题预览卡直达工作台并应用主题
     await page.getByTestId('showcase-preset-obsidian-focus').click()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
     const appShell = page.locator('.app-shell')
     await expect(appShell).toHaveAttribute('data-preset', 'obsidian-focus')
     await expect(appShell).toHaveAttribute('data-theme', 'dark')
@@ -277,19 +294,20 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await expect(page.getByTestId('showcase-page')).toBeVisible()
 
     await page.getByTestId('showcase-enter-workspace').click()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
     await expect(elements).toHaveCount(countBeforeShowcase)
   })
 
-  test('@F2.10 专注无界模式（Zen Mode）按钮与 Ctrl+Shift+F 切换、HUD 交互及退出无损恢复布局', async ({
+  test('@F2.10 专注无界模式（Zen Mode）菜单与 Ctrl+Shift+F 切换、HUD 交互及退出无损恢复布局', async ({
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
     const appShell = page.locator('.app-shell')
 
-    // 1. 右侧面板展开态下点击顶栏「专注」进入专注模式，再点击 HUD 退出精准恢复展开态
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
-    await page.getByTestId('zen-mode-toggle-btn').click()
+    // 1. 抽屉展开态下经「更多 → 专注」进入专注模式，再点击 HUD 退出精准恢复展开态
+    await ensureRightDrawerOpen(page)
+    await page.getByTestId('canvas-more-btn').click()
+    await page.getByTestId('canvas-more-zen-item').click()
     await expect(appShell).toHaveClass(/is-zen-mode/)
     await expect(page.getByTestId('zen-hud')).toBeVisible()
 
@@ -298,7 +316,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await expect(page.getByTestId('zen-hud')).toHaveCount(0)
     await expect(page.getByTestId('right-workbench')).toBeVisible()
 
-    // 2. 先折叠右侧协作舱，通过 Ctrl+Shift+F 进出专注模式，退出后维持折叠态
+    // 2. 先收起抽屉，通过 Ctrl+Shift+F 进出专注模式，退出后维持收起态
     await page.getByTestId('toggle-right-workbench-btn').click()
     await expect(page.getByTestId('right-workbench')).toHaveCount(0)
 
@@ -310,8 +328,9 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await expect(appShell).not.toHaveClass(/is-zen-mode/)
     await expect(page.getByTestId('right-workbench')).toHaveCount(0)
 
-    // 3. 在专注模式内点击 HUD「AI 协作」直接退出专注并强制展开右侧协作舱
-    await page.getByTestId('zen-mode-toggle-btn').click()
+    // 3. 在专注模式内点击 HUD「展开 AI」直接退出专注并强制展开抽屉
+    await page.getByTestId('canvas-more-btn').click()
+    await page.getByTestId('canvas-more-zen-item').click()
     await expect(appShell).toHaveClass(/is-zen-mode/)
     await page.getByTestId('zen-open-agent-btn').click()
     await expect(appShell).not.toHaveClass(/is-zen-mode/)

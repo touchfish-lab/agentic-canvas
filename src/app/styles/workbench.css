@@ -27,7 +27,8 @@
   padding: 9px;
 }
 
-.sidebar.is-collapsed .sidebar-search-btn {
+.sidebar.is-collapsed .sidebar-search-btn,
+.sidebar.is-collapsed .sidebar-import-btn {
   justify-content: center;
   width: 36px;
   height: 36px;
@@ -35,12 +36,14 @@
 }
 
 .sidebar.is-collapsed .sidebar-search-btn span,
+.sidebar.is-collapsed .sidebar-import-btn span,
 .sidebar.is-collapsed .sidebar-search-btn kbd {
   display: none;
 }
 
 @media (max-width: 900px) {
-  .sidebar-search-btn {
+  .sidebar-search-btn,
+  .sidebar-import-btn {
     justify-content: center;
     width: 36px;
     height: 36px;
@@ -48,6 +51,7 @@
   }
 
   .sidebar-search-btn span,
+  .sidebar-import-btn span,
   .sidebar-search-btn kbd {
     display: none;
   }
@@ -71,7 +75,8 @@
   color: var(--shell-text, var(--text));
 }
 
-.sidebar-search-btn {
+.sidebar-search-btn,
+.sidebar-import-btn {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -90,7 +95,8 @@
     color 150ms ease;
 }
 
-.sidebar-search-btn:hover {
+.sidebar-search-btn:hover,
+.sidebar-import-btn:hover {
   border-color: rgba(124, 158, 255, 0.38);
   background: rgba(124, 158, 255, 0.08);
   color: var(--shell-text, var(--text));
@@ -215,7 +221,8 @@
   border-right-color: var(--shell-line);
 }
 
-.app-shell.is-workspace[data-theme='light'] .sidebar-search-btn {
+.app-shell.is-workspace[data-theme='light'] .sidebar-search-btn,
+.app-shell.is-workspace[data-theme='light'] .sidebar-import-btn {
   background: #f8fafc;
 }
 
@@ -706,6 +713,68 @@
   flex: 1;
   border-left: 0;
   display: flex !important;
+}
+
+/* --------------------------------------------------------------------------
+   画布即主界面(issue #191):「对话与审计」抽屉以浮层覆盖在画布舞台右侧,
+   展开 / 收起都不改变舞台与画布尺寸; 外壳为后续指令栏 / 改动回执 / 体检胶囊预留悬浮插槽
+   -------------------------------------------------------------------------- */
+
+.workspace-body {
+  position: relative;
+}
+
+.workspace-body > .workbench-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  max-width: calc(100% - 24px);
+  /* 低于顶栏(40):顶栏浮层始终压在抽屉之上 */
+  z-index: 35;
+  box-shadow: -18px 0 42px rgba(0, 0, 0, 0.24);
+}
+
+.workbench-slot {
+  position: absolute;
+  z-index: 30;
+}
+
+.workbench-slot-command-bar {
+  left: calc((100% - var(--workbench-drawer-inset, 0px)) / 2);
+  bottom: 20px;
+  transform: translateX(-50%);
+}
+
+/* 抽屉展开时底部工具岛、选中工具条及靠右悬浮控件让出抽屉宽度，避免被浮层抽屉遮挡，同时不改变画布 <svg> 尺寸 */
+.workspace-body .stage-bottom-stack {
+  left: calc((100% - var(--workbench-drawer-inset, 0px)) / 2);
+  width: min(680px, calc(100% - var(--workbench-drawer-inset, 0px) - 36px));
+}
+
+.workspace-body .selection-toolbar-wrap {
+  right: var(--workbench-drawer-inset, 0px);
+  max-width: calc(100% - var(--workbench-drawer-inset, 0px) - 24px);
+}
+
+.workspace-body .canvas-minimap,
+.workspace-body .minimap-collapsed-btn {
+  right: calc(18px + var(--workbench-drawer-inset, 0px));
+}
+
+.workspace-body .attribution-legend {
+  right: calc(22px + var(--workbench-drawer-inset, 0px));
+}
+
+.workbench-slot-change-receipt {
+  left: calc((100% - var(--workbench-drawer-inset, 0px)) / 2);
+  top: 72px;
+  transform: translateX(-50%);
+}
+
+.workbench-slot-health-capsule {
+  right: calc(20px + var(--workbench-drawer-inset, 0px));
+  bottom: 20px;
 }
 
 /* --------------------------------------------------------------------------

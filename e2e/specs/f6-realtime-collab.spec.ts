@@ -16,8 +16,8 @@ test.describe('F6 多人实时 WebSocket 协同、归因同步与断网离线重
       // 1. 双端通过带 ?room= 参数的链接直接进入同一协同房间 (@F6.1)
       await pageA.goto(`/?room=${roomId}`)
       await pageB.goto(`/?room=${roomId}`)
-      await expect(pageA.getByTestId('right-workbench')).toBeVisible()
-      await expect(pageB.getByTestId('right-workbench')).toBeVisible()
+      await expect(pageA.locator('.canvas-stage')).toBeVisible()
+      await expect(pageB.locator('.canvas-stage')).toBeVisible()
 
       await expect(pageA.getByTestId('collab-menu-btn')).toContainText('协同 · 2')
       await expect(pageB.getByTestId('collab-menu-btn')).toContainText('协同 · 2')

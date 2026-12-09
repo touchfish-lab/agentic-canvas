@@ -30,7 +30,7 @@ function restoreKeyboardPlatform(): void {
 
 async function enterBlankWorkspace() {
   const rendered = render(<App autoSyncProviderSettings={false} />)
-  fireEvent.click(await screen.findByRole('button', { name: /从空白画布开始/ }))
+  fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
   await screen.findByTestId('right-workbench')
   return rendered
 }

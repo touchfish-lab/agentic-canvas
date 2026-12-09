@@ -51,9 +51,16 @@ function mockPrefersColorScheme(prefersDark: boolean) {
 
 async function enterBlankWorkspace() {
   const rendered = render(<App autoSyncProviderSettings={false} />)
-  fireEvent.click(await screen.findByRole('button', { name: /从空白画布开始/ }))
+  if (screen.queryByTestId('right-workbench') === null) {
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+  }
   await screen.findByTestId('right-workbench')
   return rendered
+}
+
+function openExportMenu(): void {
+  fireEvent.click(screen.getByTestId('canvas-more-btn'))
+  fireEvent.click(screen.getByTestId('canvas-more-export-item'))
 }
 
 function openCommandPalette(query: string): HTMLElement {
@@ -151,20 +158,16 @@ describe('主题只显示名称，不出现内部编号', () => {
     }
   })
 
-  it('起始页徽标、顶栏按钮提示、设置抽屉与命令面板的主题项均不含编号', async () => {
-    // 1) 起始页右上角徽标只显示当前主题名
+  it('「更多 → 主题与外观」、设置抽屉与命令面板的主题项均不含编号', async () => {
     render(<App autoSyncProviderSettings={false} />)
     const defaultLight = getThemePreset('swiss-daylight')
-    await screen.findByRole('button', { name: /从空白画布开始/ })
-    const badge = document.querySelector('.landing-preset-badge')
-    expect(badge?.textContent).toBe(defaultLight.name)
-    expect(badge?.textContent).not.toMatch(PRESET_CODE_PATTERN)
-    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
-    await screen.findByTestId('right-workbench')
 
-    // 2) 顶栏主题按钮的悬停提示只带主题名
-    const presetBtn = screen.getByTestId('theme-preset-btn')
-    expect(presetBtn.getAttribute('title')).toBe(`切换工作台主题 · 当前：${defaultLight.name}`)
+    // 1) 「更多」菜单里的「主题与外观」副标题只带主题名
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    const themeItem = screen.getByTestId('canvas-more-theme-item')
+    expect(themeItem.textContent).toContain(defaultLight.name)
+    expect(themeItem.textContent).not.toMatch(PRESET_CODE_PATTERN)
+    fireEvent.keyDown(window, { key: 'Escape' })
 
     // 3) 设置抽屉里的主题预设网格不含编号
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
@@ -406,7 +409,7 @@ describe('图层列表、@ 提及与命令面板不显示元素 ID', () => {
 describe('故障复现包入口收进「开发者」分组', () => {
   it('导出菜单默认不含复现包入口，展开「开发者」后出现，重新打开菜单再度收起', async () => {
     await enterBlankWorkspace()
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     const popover = screen.getByTestId('export-popover')
     expect(within(popover).getByTestId('export-svg-btn')).toBeTruthy()
     expect(within(popover).getByTestId('export-png-btn')).toBeTruthy()
@@ -429,9 +432,9 @@ describe('故障复现包入口收进「开发者」分组', () => {
     expect(reproBtn.textContent).toContain('回归集')
 
     // 关闭后重新打开：分组回到默认收起状态
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByTestId('export-popover')).toBeNull()
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     const reopened = screen.getByTestId('export-popover')
     expect(within(reopened).queryByTestId('export-repro-btn')).toBeNull()
     expect(
@@ -450,13 +453,10 @@ describe('故障复现包入口收进「开发者」分组', () => {
 })
 
 describe('用户可见文案检索：界面各处不再出现元素 ID', () => {
-  it('走查起始页、图层列表、@ 提及、命令面板、导出菜单、设置抽屉与展示页，均检索不到 el-id-', async () => {
-    render(<App autoSyncProviderSettings={false} />)
-    await screen.findByRole('button', { name: /从空白画布开始/ })
+  it('走查工作台、图层列表、@ 提及、命令面板、导出菜单、设置抽屉与展示页，均检索不到 el-id-', async () => {
+    await enterBlankWorkspace()
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
 
-    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
-    await screen.findByTestId('right-workbench')
     const ids = createRectangles(3)
     expect(ids.every((id) => id.startsWith('el-id-'))).toBe(true)
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
@@ -488,7 +488,7 @@ describe('用户可见文案检索：界面各处不再出现元素 ID', () => {
     closeCommandPalette()
 
     // 导出菜单（默认视图与展开「开发者」后）
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
     fireEvent.click(screen.getByTestId('export-developer-toggle'))
     expect(screen.getByTestId('export-repro-btn')).toBeTruthy()

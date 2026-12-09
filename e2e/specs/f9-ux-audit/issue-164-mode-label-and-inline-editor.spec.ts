@@ -177,10 +177,10 @@ test.describe('F9 体验巡查修复回归 · issue #164 细节一致性', () =>
     expect(optionLabels.some((label) => /[()]/.test(label))).toBe(false)
 
     // 视觉层：触发器显示同一模式名，展开弹层后可见的选项文字一致
-    const landingSelect = page.locator('.mode-select.landing-model')
-    await expect(landingSelect.locator('.mode-trigger-label')).toHaveText('Mock（离线演示）')
-    await landingSelect.locator('.mode-trigger').click()
-    const menu = landingSelect.locator('.mode-menu')
+    const modeSelect = page.locator('.mode-select.mode-pill')
+    await expect(modeSelect.locator('.mode-trigger-label')).toHaveText('Mock（离线演示）')
+    await modeSelect.locator('.mode-trigger').click()
+    const menu = modeSelect.locator('.mode-menu')
     await expect(menu).toBeVisible()
     await expect(menu.locator('.mode-item-text strong')).toHaveText([
       'Mock（离线演示）',
