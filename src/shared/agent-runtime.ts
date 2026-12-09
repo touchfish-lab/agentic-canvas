@@ -61,7 +61,21 @@ export type AgentEvent =
   /** 一段流式文本输出结束 */
   | { readonly kind: 'text-done' }
   /**
-   * 模型发起工具调用(规格:工具调用回合非流式,参数收齐后才进入执行链路)。
+   * 工具调用参数流式增量(用于流式虚影等乐观 UI 预览;不改变「参数收齐后才进入执行链路」的语义)。
+   * - `delta` 为本次新增的 JSON 参数文本分片;
+   * - `partialJson` 为截至当前的累计参数 JSON 文本(尚未闭合);
+   * - `episode` 冗余携带,与后续配对的 `tool-call` 事件保持一致。
+   */
+  | {
+      readonly kind: 'tool-call-args-delta'
+      readonly callId: string
+      readonly toolName: string
+      readonly delta: string
+      readonly partialJson: string
+      readonly episode: string
+    }
+  /**
+   * 模型发起工具调用(规格:工具调用回合参数收齐后才进入执行链路)。
    * episode 冗余携带,便于调用方在不保存流状态的前提下构造执行上下文。
    */
   | { readonly kind: 'tool-call'; readonly call: ToolCall; readonly episode: string }
