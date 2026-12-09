@@ -247,10 +247,20 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         const acc = calls.get(index) ?? { arguments: '' }
         if (toolCall.id !== undefined) acc.id = toolCall.id
         if (toolCall.function?.name !== undefined) acc.name = toolCall.function.name
-        if (toolCall.function?.arguments !== undefined) {
-          acc.arguments += toolCall.function.arguments
+        const argDelta = toolCall.function?.arguments
+        if (argDelta !== undefined) {
+          acc.arguments += argDelta
         }
         calls.set(index, acc)
+        if (argDelta !== undefined && argDelta !== '' && acc.name !== undefined) {
+          yield {
+            kind: 'tool-call-args-delta',
+            callId: acc.id ?? `openai-call-${index}`,
+            toolName: acc.name,
+            delta: argDelta,
+            partialJson: acc.arguments,
+          }
+        }
       }
     }
 

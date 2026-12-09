@@ -256,7 +256,18 @@ export class AnthropicAdapter implements ProviderAdapter {
         }
         const acc = toolUses.get(index)
         const jsonDelta = delta?.partial_json
-        if (acc !== undefined && jsonDelta !== undefined) acc.json += jsonDelta
+        if (acc !== undefined && jsonDelta !== undefined && jsonDelta !== '') {
+          acc.json += jsonDelta
+          if (acc.name !== undefined) {
+            yield {
+              kind: 'tool-call-args-delta',
+              callId: acc.id ?? `anthropic-call-${index}`,
+              toolName: acc.name,
+              delta: jsonDelta,
+              partialJson: acc.json,
+            }
+          }
+        }
       } else if (type === 'content_block_start') {
         const block = payload.content_block as
           | {

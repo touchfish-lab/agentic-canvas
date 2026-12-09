@@ -419,4 +419,147 @@ describe('三供应商 AgentRuntimeProvider 可替换性一致性验证', () => 
     // 验证 Anthropic 多轮工具续接请求中真实附带了带签名的 thinking 内容块
     expect(parityServer.anthropicFollowUpThinkingPresent).toEqual([true, true])
   }, 30_000)
+
+  it('Anthropic provider 分段接收 input_json_delta 时按序发出 tool-call-args-delta 且与最终 tool-call 一致', async () => {
+    parityServer = await startParitySseServer()
+    const store = createCanvasStore()
+    const { panelDeps } = createAppAssembly(store, {
+      runtimeProvider: createAnthropicProvider({ baseURL: parityServer.baseURL }),
+      runtimeConfig: {
+        model: 'claude-sonnet-4-20250514',
+        outputTokens: 1024,
+        options: { thinkingEffort: 'medium' },
+      },
+    })
+    const runtime = panelDeps.runtime
+
+    const deltas: Array<{ callId: string; toolName: string; delta: string; partialJson: string }> =
+      []
+    let finalCallId = ''
+    let finalToolName = ''
+    let finalInput: Readonly<Record<string, unknown>> | undefined
+
+    for await (const event of runtime.converse({ message: '生成示例流程图' })) {
+      if (event.kind === 'tool-call-args-delta') {
+        deltas.push({
+          callId: event.callId,
+          toolName: event.toolName,
+          delta: event.delta,
+          partialJson: event.partialJson,
+        })
+      } else if (event.kind === 'tool-call') {
+        finalCallId = event.call.callId
+        finalToolName = event.call.toolName
+        finalInput = event.call.input
+        runtime.resume(event.call.callId, {
+          ok: true,
+          toolName: event.call.toolName,
+          callId: event.call.callId,
+          affectedIds: [],
+          summary: 'ok',
+        })
+      }
+    }
+
+    expect(deltas.length).toBe(2)
+    expect(deltas[0]?.callId).toBe(finalCallId)
+    expect(deltas[1]?.callId).toBe(finalCallId)
+    expect(deltas[0]?.toolName).toBe('create_elements')
+    expect(deltas[1]?.toolName).toBe(finalToolName)
+    expect(deltas[1]!.partialJson.length).toBeGreaterThan(deltas[0]!.partialJson.length)
+    expect(deltas.map((d) => d.delta).join('')).toBe(deltas[1]!.partialJson)
+    expect(JSON.parse(deltas[1]!.partialJson)).toEqual(finalInput)
+  })
+
+  it('OpenAI 兼容 provider 分段接收 function.arguments 时按序发出 tool-call-args-delta 且与最终 tool-call 一致', async () => {
+    parityServer = await startParitySseServer()
+    const store = createCanvasStore()
+    const { panelDeps } = createAppAssembly(store, {
+      runtimeProvider: createOpenAICompatibleProvider({ baseURL: parityServer.baseURL }),
+      runtimeConfig: { model: 'gpt-4o-mini', outputTokens: 1024 },
+    })
+    const runtime = panelDeps.runtime
+
+    const deltas: Array<{ callId: string; toolName: string; delta: string; partialJson: string }> =
+      []
+    let finalCallId = ''
+    let finalToolName = ''
+    let finalInput: Readonly<Record<string, unknown>> | undefined
+
+    for await (const event of runtime.converse({ message: '生成示例流程图' })) {
+      if (event.kind === 'tool-call-args-delta') {
+        deltas.push({
+          callId: event.callId,
+          toolName: event.toolName,
+          delta: event.delta,
+          partialJson: event.partialJson,
+        })
+      } else if (event.kind === 'tool-call') {
+        finalCallId = event.call.callId
+        finalToolName = event.call.toolName
+        finalInput = event.call.input
+        runtime.resume(event.call.callId, {
+          ok: true,
+          toolName: event.call.toolName,
+          callId: event.call.callId,
+          affectedIds: [],
+          summary: 'ok',
+        })
+      }
+    }
+
+    expect(deltas.length).toBe(2)
+    expect(deltas[0]?.callId).toBe(finalCallId)
+    expect(deltas[1]?.callId).toBe(finalCallId)
+    expect(deltas[0]?.toolName).toBe('create_elements')
+    expect(deltas[1]?.toolName).toBe(finalToolName)
+    expect(deltas[1]!.partialJson.length).toBeGreaterThan(deltas[0]!.partialJson.length)
+    expect(deltas.map((d) => d.delta).join('')).toBe(deltas[1]!.partialJson)
+    expect(JSON.parse(deltas[1]!.partialJson)).toEqual(finalInput)
+  })
+
+  it('AgentHarness 走 SteppableRuntime.streamStep 链路也能按序收到 tool-call-args-delta 再触发 tool-started', async () => {
+    parityServer = await startParitySseServer()
+    const { AgentHarness } = await import('../../harness')
+
+    for (const provider of [
+      createAnthropicProvider({ baseURL: parityServer.baseURL }),
+      createOpenAICompatibleProvider({ baseURL: parityServer.baseURL }),
+    ]) {
+      const store = createCanvasStore()
+      const { panelDeps } = createAppAssembly(store, {
+        runtimeProvider: provider,
+        runtimeConfig: {
+          model: provider.id === 'anthropic' ? 'claude-sonnet-4-20250514' : 'gpt-4o-mini',
+          outputTokens: 1024,
+        },
+      })
+      const harness = new AgentHarness({
+        runtime: panelDeps.runtime,
+        executeTool: panelDeps.executeTool,
+      })
+
+      const eventOrder: string[] = []
+      let deltaCount = 0
+      for await (const event of harness.send('生成示例流程图')) {
+        if (event.kind === 'tool-call-args-delta') {
+          deltaCount += 1
+          eventOrder.push(`delta:${event.toolName}`)
+        } else if (event.kind === 'tool-started') {
+          eventOrder.push(`started:${event.call.toolName}`)
+        } else if (event.kind === 'tool-finished') {
+          eventOrder.push(`finished:${event.call.toolName}`)
+        }
+      }
+
+      expect(deltaCount).toBe(2)
+      expect(eventOrder).toEqual([
+        'delta:create_elements',
+        'delta:create_elements',
+        'started:create_elements',
+        'finished:create_elements',
+      ])
+      expect(Object.keys(store.getDocument().elements)).toHaveLength(6)
+    }
+  })
 })

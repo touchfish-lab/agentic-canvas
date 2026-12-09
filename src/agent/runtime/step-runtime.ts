@@ -16,6 +16,14 @@ export type StepStreamEvent =
   | { readonly kind: 'thinking-done' }
   | { readonly kind: 'text-delta'; readonly text: string }
   | { readonly kind: 'text-done' }
+  | {
+      readonly kind: 'tool-call-args-delta'
+      readonly callId: string
+      readonly toolName: string
+      readonly delta: string
+      readonly partialJson: string
+      readonly episode: string
+    }
   | { readonly kind: 'tool-call'; readonly call: ToolCall; readonly episode: string }
   | { readonly kind: 'error'; readonly error: AgentError }
   | {

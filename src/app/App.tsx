@@ -4421,6 +4421,7 @@ function WorkspaceShell({
                             width={CANVAS_WIDTH}
                             height={CANVAS_HEIGHT}
                             canvasTheme={activePreset.canvas}
+                            streamingGhosts={harness.streamingGhosts}
                           />
                         </div>
                       </div>
@@ -4510,6 +4511,8 @@ function WorkspaceShell({
                     lod={canvasLod}
                     // 只有远景消费连续 scale 做字号补偿; 中/近景传常量避免无谓的 props 变化
                     viewportScale={canvasLod === 'far' ? effectiveScale : 1}
+                    streamingGhosts={harness.streamingGhosts}
+
                     showAttribution={attributionEnabled}
                     attributions={attributionSummary.byElementId}
                     attributionFilter={attributionFilter}

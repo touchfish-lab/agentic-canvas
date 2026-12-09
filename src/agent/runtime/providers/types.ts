@@ -22,6 +22,13 @@ export interface ProviderStreamRequest {
 export type ProviderStreamEvent =
   | { readonly kind: 'thinking-delta'; readonly text: string }
   | { readonly kind: 'text-delta'; readonly text: string }
+  | {
+      readonly kind: 'tool-call-args-delta'
+      readonly callId: string
+      readonly toolName: string
+      readonly delta: string
+      readonly partialJson: string
+    }
   | { readonly kind: 'tool-call'; readonly call: ToolCall }
   | { readonly kind: 'done' }
 

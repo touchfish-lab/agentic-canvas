@@ -10,6 +10,12 @@ export {
   shouldRequireDestructiveDeleteConfirm,
   toolErrorSignature,
 } from './middleware'
+export {
+  parseStreamingToolGhosts,
+  type StreamingGhostConnector,
+  type StreamingGhostElement,
+  type StreamingGhostNode,
+} from './streamingGhostParser'
 export type {
   AfterToolCallContext,
   AgentHarnessDeps,

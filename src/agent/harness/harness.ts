@@ -431,6 +431,18 @@ export class AgentHarness {
             yield this.emit({ kind: 'text-done', turnId })
             break
 
+          case 'tool-call-args-delta':
+            yield this.emit({
+              kind: 'tool-call-args-delta',
+              turnId,
+              callId: event.callId,
+              toolName: event.toolName,
+              delta: event.delta,
+              partialJson: event.partialJson,
+              episode: event.episode,
+            })
+            break
+
           case 'tool-call': {
             toolCallsCount += 1
             const effectiveStep = requestSteps > 0 ? requestSteps : toolCallsCount
@@ -728,6 +740,17 @@ export class AgentHarness {
               break
             case 'text-done':
               yield this.emit({ kind: 'text-done', turnId })
+              break
+            case 'tool-call-args-delta':
+              yield this.emit({
+                kind: 'tool-call-args-delta',
+                turnId,
+                callId: event.callId,
+                toolName: event.toolName,
+                delta: event.delta,
+                partialJson: event.partialJson,
+                episode: event.episode,
+              })
               break
             case 'error':
               stepHadError = true

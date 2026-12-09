@@ -43,8 +43,51 @@ export type MockTurnPlanner = (
   ctx: MockTurnPlanContext,
 ) => AsyncGenerator<MockDynamicStep, void, void>
 
+/** Mock 工具参数分段流式吐出配置（用于本地验证与自动化测试观测流式生长虚影） */
+export interface MockToolArgsStreamOptions {
+  /**
+   * 将工具调用参数切分为多段 JSON 文本；缺省使用 `splitCreateElementsIntoChunks`
+   * （对 create_elements 的 elements 数组按元素边界逐段切分）。
+   */
+  readonly splitCallArgs?: (call: ToolCall) => readonly string[]
+  /** 每发出一个参数分片后的可选异步延迟（毫秒，默认 0） */
+  readonly delayMs?: number
+  /** 每发出一个参数分片后的可选钩子（可用于测试逐帧同步断言） */
+  readonly onChunkEmitted?: (info: {
+    readonly call: ToolCall
+    readonly chunkIndex: number
+    readonly totalChunks: number
+    readonly delta: string
+    readonly partialJson: string
+  }) => void | Promise<void>
+}
+
 export interface MockRuntimeProviderOptions {
   readonly planTurn?: MockTurnPlanner
+  /** 启用后在发出完整 tool-call 之前分段发出 tool-call-args-delta */
+  readonly streamToolArgs?: MockToolArgsStreamOptions
+}
+
+/**
+ * 将 `create_elements` 的参数按 `elements` 数组逐个元素切分成等长段数：
+ * 第 1 段包含第 1 个完整元素，第 k 段追加第 k 个完整元素，最后一段闭合数组与外层对象。
+ * 其他工具返回单段完整 JSON（仅在调用方启用 streamToolArgs 时使用）。
+ */
+export function splitCreateElementsIntoChunks(call: ToolCall): readonly string[] {
+  if (call.toolName === 'create_elements') {
+    const rawElements = call.input.elements
+    if (Array.isArray(rawElements) && rawElements.length > 0) {
+      const total = rawElements.length
+      return rawElements.map((item, index) => {
+        const serialized = JSON.stringify(item)
+        const prefix = index === 0 ? '{"elements":[' : ','
+        const suffix = index === total - 1 ? ']}' : ''
+        return `${prefix}${serialized}${suffix}`
+      })
+    }
+  }
+  const serialized = JSON.stringify(call.input)
+  return serialized === undefined || serialized === '' ? [] : [serialized]
 }
 
 /** say 步骤的 text-delta 分片粒度(字符数,按 code point 计数):只影响流式观感,不影响拼接结果 */
@@ -96,6 +139,7 @@ interface ConversationSession {
 class MockRuntimeImpl implements ScriptedRuntime {
   private readonly deps: RuntimeDeps
   private readonly planTurn?: MockTurnPlanner
+  private readonly streamToolArgs?: MockToolArgsStreamOptions
   private script: MockScript = []
   private hasExplicitScript = false
   /** 活跃会话集合:resume 在其中按 callId 配对,流结束(含提前中断)即注销 */
@@ -104,6 +148,7 @@ class MockRuntimeImpl implements ScriptedRuntime {
   constructor(deps: RuntimeDeps, options: MockRuntimeProviderOptions = {}) {
     this.deps = deps
     this.planTurn = options.planTurn
+    this.streamToolArgs = options.streamToolArgs
   }
 
   /** 装载脚本(拷贝快照:再次 load 不影响已开始的回放)。 */
@@ -191,6 +236,40 @@ class MockRuntimeImpl implements ScriptedRuntime {
     yield { kind: 'text-done' }
   }
 
+  private async *streamToolArgsDeltas(call: ToolCall, episode: string): AsyncIterable<AgentEvent> {
+    if (this.streamToolArgs === undefined) return
+    const splitter = this.streamToolArgs.splitCallArgs ?? splitCreateElementsIntoChunks
+    const chunks = splitter(call)
+    if (chunks.length === 0) return
+    let partialJson = ''
+    for (let index = 0; index < chunks.length; index += 1) {
+      const delta = chunks[index]!
+      if (delta === '') continue
+      partialJson += delta
+      yield {
+        kind: 'tool-call-args-delta',
+        callId: call.callId,
+        toolName: call.toolName,
+        delta,
+        partialJson,
+        episode,
+      }
+      if (this.streamToolArgs.onChunkEmitted !== undefined) {
+        await this.streamToolArgs.onChunkEmitted({
+          call,
+          chunkIndex: index,
+          totalChunks: chunks.length,
+          delta,
+          partialJson,
+        })
+      }
+      const delayMs = this.streamToolArgs.delayMs ?? 0
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
+      }
+    }
+  }
+
   private async *converseStatic(
     session: ConversationSession,
     episode: string,
@@ -199,6 +278,7 @@ class MockRuntimeImpl implements ScriptedRuntime {
       if (step.kind === 'say') {
         yield* this.streamSay(step.text)
       } else if (step.kind === 'call') {
+        yield* this.streamToolArgsDeltas(step.call, episode)
         // callId 在事件产出前登记:调用方收到 tool-call 即可 resume(拉取驱动时序)
         session.awaitingCallIds.add(step.call.callId)
         yield { kind: 'tool-call', call: step.call, episode }
@@ -270,6 +350,7 @@ class MockRuntimeImpl implements ScriptedRuntime {
           // 先挂载下一次工具请求监听再放行当前工具结果，防止连续两次 callTool 时遗漏信号
           pendingToolPromise = nextToolSignal()
           activeToolReject = req.reject
+          yield* this.streamToolArgsDeltas(req.call, episode)
           yield { kind: 'tool-call', call: req.call, episode }
           const result = await this.waitForResume(session, req.call.callId)
           activeToolReject = null

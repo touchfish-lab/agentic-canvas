@@ -47,8 +47,15 @@ import {
   sceneFrameChildren,
   sceneFrameMoveElements,
 } from './sceneFrame'
+import type { StreamingGhostElement, StreamingGhostNode } from './streamingGhost'
 import { DEFAULT_CANVAS_VISUAL_THEME, HIGHLIGHT_PADDING, type CanvasVisualTheme } from './theme'
 import { useCanvasSnapshot } from './useCanvasSnapshot'
+
+export type {
+  StreamingGhostConnector,
+  StreamingGhostElement,
+  StreamingGhostNode,
+} from './streamingGhost'
 
 const CANVAS_DEFAULT_WIDTH = 1600
 const CANVAS_DEFAULT_HEIGHT = 1000
@@ -117,6 +124,8 @@ export interface CanvasViewProps {
   readonly onCreateAtPoint?: (point: Point) => void
   /** Dry-Run 预览计划变更(在用户确认前以半透明叠加层展示) */
   readonly plannedPreview?: PlannedChanges | null
+  /** 工具参数流式生成期间的乐观虚影列表（只读预览，不写入 store、不拦截交互） */
+  readonly streamingGhosts?: readonly StreamingGhostElement[]
   /** 画布视觉主题配置（缺省时使用默认亮色主题） */
   readonly canvasTheme?: CanvasVisualTheme
   /** 当前视口的离散语义缩放层级 */
@@ -257,6 +266,83 @@ function computeSmartSnap(
   }
 }
 
+/** 渲染单个流式生长节点虚影（40% 透明度虚线轮廓，绝不使用 data-element-id） */
+function renderStreamingGhostNode(
+  ghost: StreamingGhostNode,
+  stroke: string,
+  textColor: string,
+): ReactNode {
+  const { x, y } = ghost.position
+  const { width: w, height: h } = ghost.size
+  const cx = x + w / 2
+  const cy = y + h / 2
+  const commonProps = {
+    fill: 'none',
+    stroke,
+    strokeWidth: 1.75,
+    strokeDasharray: '6 4',
+  }
+
+  let outline: ReactNode
+  if (ghost.elementType === 'shape' && ghost.shapeKind === 'circle') {
+    outline = <ellipse cx={cx} cy={cy} rx={w / 2} ry={h / 2} {...commonProps} />
+  } else if (ghost.elementType === 'shape' && ghost.shapeKind === 'diamond') {
+    const points = `${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}`
+    outline = <polygon points={points} {...commonProps} />
+  } else if (ghost.elementType === 'shape' && ghost.shapeKind === 'triangle') {
+    const points = `${cx},${y} ${x + w},${y + h} ${x},${y + h}`
+    outline = <polygon points={points} {...commonProps} />
+  } else if (ghost.elementType === 'shape' && ghost.shapeKind === 'hexagon') {
+    const inset = w * 0.22
+    const points = [
+      `${x + inset},${y}`,
+      `${x + w - inset},${y}`,
+      `${x + w},${cy}`,
+      `${x + w - inset},${y + h}`,
+      `${x + inset},${y + h}`,
+      `${x},${cy}`,
+    ].join(' ')
+    outline = <polygon points={points} {...commonProps} />
+  } else {
+    outline = (
+      <rect
+        x={x}
+        y={y}
+        width={w}
+        height={h}
+        rx={ghost.elementType === 'text' ? 4 : 8}
+        {...commonProps}
+      />
+    )
+  }
+
+  const label = ghost.text?.trim()
+  return (
+    <g
+      key={ghost.key}
+      data-role="streaming-ghost"
+      data-ghost-kind={ghost.elementType}
+      data-ghost-key={ghost.key}
+      opacity={0.4}
+      pointerEvents="none"
+    >
+      {outline}
+      {label !== undefined && label !== '' && (
+        <text
+          x={cx}
+          y={cy + 4}
+          textAnchor="middle"
+          fontSize={12}
+          fill={textColor}
+          pointerEvents="none"
+        >
+          {label.length > 24 ? `${label.slice(0, 24)}…` : label}
+        </text>
+      )}
+    </g>
+  )
+}
+
 export function CanvasView({
   store,
   width = CANVAS_DEFAULT_WIDTH,
@@ -278,6 +364,7 @@ export function CanvasView({
   activeCreateTool = 'select',
   onCreateAtPoint,
   plannedPreview = null,
+  streamingGhosts = [],
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
   lod = 'near',
   viewportScale = 1,
@@ -1678,6 +1765,37 @@ export function CanvasView({
             />
           )}
         </g>
+        {streamingGhosts.length > 0 && (
+          <g data-layer="streaming-ghosts" pointerEvents="none">
+            {streamingGhosts.map((ghost) => {
+              const stroke = canvasTheme.focusStroke ?? '#2563eb'
+              const fill = canvasTheme.textColor
+              if (ghost.kind === 'connector') {
+                return (
+                  <g
+                    key={ghost.key}
+                    data-role="streaming-ghost"
+                    data-ghost-kind="connector"
+                    data-ghost-key={ghost.key}
+                    opacity={0.4}
+                    pointerEvents="none"
+                  >
+                    <line
+                      x1={ghost.fromPoint.x}
+                      y1={ghost.fromPoint.y}
+                      x2={ghost.toPoint.x}
+                      y2={ghost.toPoint.y}
+                      stroke={stroke}
+                      strokeWidth={1.75}
+                      strokeDasharray="6 4"
+                    />
+                  </g>
+                )
+              }
+              return renderStreamingGhostNode(ghost, stroke, fill)
+            })}
+          </g>
+        )}
         {plannedPreview !== null && (
           <g data-layer="dry-run-preview" pointerEvents="none">
             {plannedPreview.creates.map((item) => {
