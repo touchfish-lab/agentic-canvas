@@ -263,6 +263,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
   test('@F9.19 四种导出成功后都弹出「已导出 <文件名>」且与下载文件名一致', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await openBlankCanvasWorkspace(page)
+    await enableAttributionLens(page)
     await sendPromptInRightAgent(page, '生成示例流程图')
     const canvasNodes = page.locator('.canvas-frame svg g[data-element-id]')
     await expect(canvasNodes).toHaveCount(6)
