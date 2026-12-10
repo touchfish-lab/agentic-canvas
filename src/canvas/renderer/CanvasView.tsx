@@ -36,6 +36,8 @@ import type { AttributionKind, ElementAttribution } from '../attribution'
 import { hasOpenModal } from '../interactions/modalGuard'
 import { connectorBoundingBoxFromPoints, roundedPolylinePath } from './connectorPath'
 import { ElementView } from './ElementView'
+import { SceneFrameLayer } from './SceneFrameLayer'
+import { collectSceneFrames, isInsideFrame, sceneFrameChildren } from './sceneFrame'
 import { DEFAULT_CANVAS_VISUAL_THEME, type CanvasVisualTheme } from './theme'
 import { useCanvasSnapshot } from './useCanvasSnapshot'
 
@@ -108,6 +110,16 @@ export interface CanvasViewProps {
   readonly canvasTheme?: CanvasVisualTheme
   /** 暴露内部 SVG 节点引用供导出能力读取 */
   readonly svgRefCallback?: (svg: SVGSVGElement | null) => void
+  /** Frame「重排」按钮:复用 reflow_scene 能力 */
+  readonly onReflowScene?: (sceneId: string) => void
+  /** 归属节点拖出 Frame:位置 + 解绑由组装层放在同一条事务 */
+  readonly onSceneDetach?: (detach: {
+    readonly id: string
+    readonly position: Point
+    readonly sceneId: string
+  }) => void
+  /** Frame 标题栏整体平移:归属元素 + 场景句柄一次提交 */
+  readonly onSceneFrameMove?: (moves: readonly ElementMoveItem[]) => void
   /** 叠加层(行内文本编辑器等), 渲染在画布容器内、SVG 之上 */
   readonly children?: ReactNode
 }
@@ -242,6 +254,9 @@ export function CanvasView({
   plannedPreview = null,
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
   svgRefCallback,
+  onReflowScene,
+  onSceneDetach,
+  onSceneFrameMove,
   children,
 }: CanvasViewProps) {
   const svgRef = useRef<SVGSVGElement | null>(null)
@@ -260,6 +275,13 @@ export function CanvasView({
     readonly groupPeers?: Readonly<
       Record<string, { readonly original: CanvasElement; readonly position: Point }>
     >
+  } | null>(null)
+
+  const [frameDrag, setFrameDrag] = useState<{
+    readonly sceneId: string
+    readonly start: Point
+    readonly delta: Point
+    readonly children: Readonly<Record<string, { readonly position: Point; readonly size: Size }>>
   } | null>(null)
 
   const [alignmentGuides, setAlignmentGuides] = useState<readonly AlignmentGuide[]>([])
@@ -483,6 +505,49 @@ export function CanvasView({
   const isCreateMode =
     activeCreateTool !== 'select' && activeCreateTool !== 'pan' && onCreateAtPoint !== undefined
 
+  /** Frame 标题栏整体平移:独立手势,不污染既有 drag.preview 语义 */
+  const beginFrameDrag = (event: ReactPointerEvent<SVGGElement>, sceneId: string) => {
+    if (interactionDisabled || isCreateMode || onSceneFrameMove === undefined) return
+    event.stopPropagation()
+    event.preventDefault()
+    const svg = event.currentTarget.ownerSVGElement
+    svg?.setPointerCapture?.(event.pointerId)
+    const children: Record<string, { position: Point; size: Size }> = {}
+    for (const child of sceneFrameChildren(snapshot.document.elements, sceneId)) {
+      children[child.id] = { position: child.position, size: child.size }
+    }
+    const scene = snapshot.document.elements[sceneId]
+    if (scene !== undefined) children[scene.id] = { position: scene.position, size: scene.size }
+    setFrameDrag({ sceneId, start: toCanvasPoint(event, svg), delta: { x: 0, y: 0 }, children })
+  }
+
+  const finishFrameDrag = () => {
+    if (frameDrag === null || onSceneFrameMove === undefined) return
+    const { delta, children } = frameDrag
+    if (delta.x === 0 && delta.y === 0) {
+      setFrameDrag(null)
+      return
+    }
+    const moves: ElementMoveItem[] = []
+    for (const [id, entry] of Object.entries(children)) {
+      const current = snapshot.document.elements[id]
+      if (
+        current === undefined ||
+        current.position.x !== entry.position.x ||
+        current.position.y !== entry.position.y
+      ) {
+        continue
+      }
+      moves.push({
+        id,
+        position: { x: entry.position.x + delta.x, y: entry.position.y + delta.y },
+      })
+    }
+    suppressNextBlankClickRef.current = true
+    setFrameDrag(null)
+    if (moves.length > 0) onSceneFrameMove(moves)
+  }
+
   const handleSvgPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (interactionDisabled || isCreateMode || event.button !== 0) return
     const target = event.target as Element
@@ -524,6 +589,23 @@ export function CanvasView({
         ...connect,
         current: point,
         targetId: target?.id,
+      })
+      return
+    }
+
+    if (frameDrag !== null) {
+      const point = toCanvasPoint(event, event.currentTarget)
+      const entries = Object.values(frameDrag.children)
+      const minX = Math.min(...entries.map((item) => item.position.x))
+      const minY = Math.min(...entries.map((item) => item.position.y))
+      const maxX = Math.max(...entries.map((item) => item.position.x + item.size.width))
+      const maxY = Math.max(...entries.map((item) => item.position.y + item.size.height))
+      setFrameDrag({
+        ...frameDrag,
+        delta: {
+          x: Math.min(Math.max(-minX, point.x - frameDrag.start.x), Math.max(0, width - maxX)),
+          y: Math.min(Math.max(-minY, point.y - frameDrag.start.y), Math.max(0, height - maxY)),
+        },
       })
       return
     }
@@ -742,6 +824,7 @@ export function CanvasView({
       setConnect(null)
       return
     }
+    finishFrameDrag()
     finishDrag()
   }
 
@@ -754,6 +837,7 @@ export function CanvasView({
       setConnect(null)
       return
     }
+    setFrameDrag(null)
     finishDrag()
   }
 
@@ -801,7 +885,28 @@ export function CanvasView({
 
     if (changed && !stale) {
       if (drag.mode === 'move') {
-        onElementMove?.(drag.id, drag.preview.position)
+        const sceneId = drag.original.sceneId
+        const frame =
+          sceneId === undefined
+            ? undefined
+            : collectSceneFrames(snapshot.document.elements).find(
+                (item) => item.scene.id === sceneId,
+              )
+        const movedBox = {
+          ...drag.preview.position,
+          ...drag.preview.size,
+        }
+        // 判定必须用落库快照:displayMap 会随被拖节点一起扩张,永远判不出「拖出」
+        if (
+          onSceneDetach !== undefined &&
+          sceneId !== undefined &&
+          frame !== undefined &&
+          !isInsideFrame(frame.box, movedBox)
+        ) {
+          onSceneDetach({ id: drag.id, position: drag.preview.position, sceneId })
+        } else {
+          onElementMove?.(drag.id, drag.preview.position)
+        }
       } else {
         onElementResize?.(drag.id, drag.preview)
       }
@@ -931,6 +1036,20 @@ export function CanvasView({
       const current = displayMap[drag.id]
       if (current !== undefined) {
         displayMap[drag.id] = { ...current, ...drag.preview } as CanvasElement
+      }
+    }
+  }
+  if (frameDrag !== null) {
+    for (const [id, entry] of Object.entries(frameDrag.children)) {
+      const current = displayMap[id]
+      if (current !== undefined) {
+        displayMap[id] = {
+          ...current,
+          position: {
+            x: entry.position.x + frameDrag.delta.x,
+            y: entry.position.y + frameDrag.delta.y,
+          },
+        } as CanvasElement
       }
     }
   }
@@ -1122,6 +1241,12 @@ export function CanvasView({
             pointerEvents="none"
           />
         )}
+        <SceneFrameLayer
+          frames={collectSceneFrames(displayMap)}
+          canvasTheme={canvasTheme}
+          onReflowScene={onReflowScene}
+          onFrameTitlePointerDown={onSceneFrameMove === undefined ? undefined : beginFrameDrag}
+        />
         <g data-layer="connectors">
           {connectors.map((element) => {
             const elemAttr = showAttribution ? attributions?.[element.id] : undefined

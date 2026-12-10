@@ -296,7 +296,7 @@ export class ElementLwwTracker {
       if (entry !== undefined) {
         for (const [key, fieldRec] of entry.fields.entries()) {
           if (compareTransactionOrder(fieldRec.mark, baseSnap.mark) >= 0) {
-            if (fieldRec.value === undefined) {
+            if (fieldRec.value === undefined || (key === 'sceneId' && fieldRec.value === '')) {
               delete merged[key]
             } else {
               merged[key] = fieldRec.value
