@@ -21,6 +21,7 @@ import {
   switchThemePreset,
 } from '../../helpers/a11y'
 import {
+  enableAttributionLens,
   openBlankCanvasWorkspace,
   openExportMenu,
   sendPromptInRightAgent,
@@ -331,6 +332,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     })
 
     await openBlankCanvasWorkspace(page)
+    await enableAttributionLens(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 
@@ -357,6 +359,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
   }) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await openBlankCanvasWorkspace(page)
+    await enableAttributionLens(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
     // 前置：画布默认显示归因，元素右上角确实有「我」角标
@@ -460,6 +463,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
   }, testInfo) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await openBlankCanvasWorkspace(page)
+    await enableAttributionLens(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 
@@ -522,7 +526,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     await page.getByTestId('export-attribution-switch').click()
     const hint = page.getByTestId('export-attribution-hint')
     await expect(hint).toHaveText(
-      '画布当前未显示归因角标，导出结果也不会包含；可在缩放条点「归因」打开',
+      '画布当前未显示归因角标，导出结果也不会包含；可在顶栏点「归因透镜」打开',
     )
     const hintTextSizes = await expectMinVisibleFontSize(
       page,
@@ -562,6 +566,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await enableAttributionLens(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
     const canvasBackground = page.locator('.canvas-frame svg [data-role="canvas-background"]')

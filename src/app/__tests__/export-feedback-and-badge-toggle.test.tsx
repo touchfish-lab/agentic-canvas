@@ -93,6 +93,12 @@ async function enterBlankWorkspace(): Promise<void> {
   await screen.findByTestId('workbench-shell')
 }
 
+/** 显式开启归因透镜(issue #195 后默认关闭) */
+function enableAttributionLens(): void {
+  const toggle = screen.getByTestId('attribution-toggle-btn')
+  if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle)
+}
+
 function openExportMenu(): void {
   fireEvent.click(screen.getByTestId('canvas-more-btn'))
   fireEvent.click(screen.getByTestId('canvas-more-export-item'))
@@ -202,11 +208,12 @@ describe('四种导出统一给出成败反馈（issue #161）', () => {
 })
 
 describe('导出菜单的「包含归因角标」开关（issue #161）', () => {
-  it('默认关闭；关闭时导出不含角标，打开后含并写入本地偏好，重新打开应用后保持', async () => {
+  it('透镜显式开启时开关默认关闭；关闭时导出不含角标，打开后含并写入本地偏好，重新打开应用后保持', async () => {
     const env = stubExportCapabilities('ok')
     await enterBlankWorkspace()
+    enableAttributionLens()
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
-    // 前置：画布默认显示归因，元素右上角确实渲染了角标
+    // 前置：显式开启透镜后，元素右上角确实渲染了角标
     expect(document.querySelectorAll(`[${BADGE_MARK}]`)).toHaveLength(1)
 
     // 1. 首次打开：关闭，且没有写过偏好
@@ -251,6 +258,7 @@ describe('导出菜单的「包含归因角标」开关（issue #161）', () => 
   it('PNG 导出与 SVG 共用开关：关闭时画布图像不带角标，打开时带', async () => {
     const env = stubExportCapabilities('ok')
     await enterBlankWorkspace()
+    enableAttributionLens()
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
 
     // 关闭状态
@@ -273,7 +281,8 @@ describe('导出菜单的「包含归因角标」开关（issue #161）', () => 
   it('画布未显示归因角标时，开关打开后提示导出结果同样不含角标', async () => {
     await enterBlankWorkspace()
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
-    // 缩放条关闭「归因」：画布上不再渲染角标
+    // 顶栏关闭归因透镜：画布上不再渲染角标
+    enableAttributionLens()
     fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
     expect(document.querySelector(`[${BADGE_MARK}]`)).toBeNull()
 
@@ -282,7 +291,7 @@ describe('导出菜单的「包含归因角标」开关（issue #161）', () => 
     expect(screen.queryByTestId('export-attribution-hint')).toBeNull()
     fireEvent.click(screen.getByTestId('export-attribution-switch'))
     expect(screen.getByTestId('export-attribution-hint').textContent).toBe(
-      '画布当前未显示归因角标，导出结果也不会包含；可在缩放条点「归因」打开',
+      '画布当前未显示归因角标，导出结果也不会包含；可在顶栏点「归因透镜」打开',
     )
 
     // 画布重新显示角标后提示消失，开关保持打开

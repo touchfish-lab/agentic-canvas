@@ -1,0 +1,148 @@
+/**
+ * 归因透镜（issue #195）单元测试：
+ * 1) 清空 localStorage 冷启动默认关闭透镜，画布无角标 / 图例；
+ * 2) 显式开启后写入偏好，重新挂载 App 仍保持开启，关闭时清空聚光筛选；
+ * 3) 瞬态高亮纯派生层（轮次 affectedIds 并集、审计条目、协作者 actorId）。
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { App } from '../App'
+import {
+  affectedIdsForAuditEntry,
+  affectedIdsForEpisode,
+  elementIdsForActor,
+  transientHighlightColor,
+} from '../../canvas/attributionHighlight'
+import { ATTRIBUTION_PALETTE } from '../../canvas/attribution'
+import type { ExecutionRecordEntry } from '../../agent/panel/types'
+import type { AuditLogEntry } from '../../canvas/auditTrail'
+
+const LENS_KEY = 'ac::canvas::attribution::v1'
+
+function record(callId: string, episode: string, ids: readonly string[]): ExecutionRecordEntry {
+  return {
+    callId,
+    toolName: 'create_elements',
+    episode,
+    inputSummary: '{}',
+    status: 'success',
+    result: {
+      ok: true,
+      toolName: 'create_elements',
+      callId,
+      affectedIds: ids,
+    },
+  }
+}
+
+function auditEntry(ids: readonly string[]): AuditLogEntry {
+  return {
+    id: 'tx-1',
+    transactionIds: ['tx-1'],
+    episode: 'ep-1',
+    actorKind: 'remote',
+    actorId: 'peer-b',
+    actorDisplay: '协作者 B',
+    category: 'create',
+    summary: '创建元素',
+    timestamp: 1_700_000_000_000,
+    reverted: false,
+    isRevertAction: false,
+    operations: [],
+    affectedIds: ids,
+    elementLabels: {},
+  }
+}
+
+beforeEach(() => {
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  vi.stubEnv('VITE_AGENT_PROVIDER', 'mock')
+  vi.stubEnv('VITE_AGENT_MODEL', '')
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
+
+describe('归因透镜默认关闭与显式开启（#195）', () => {
+  it('清空存储冷启动无角标 / 图例，按钮文案为「归因透镜」', () => {
+    render(<App autoSyncProviderSettings={false} />)
+    const toggle = screen.getByTestId('attribution-toggle-btn')
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(toggle.textContent).toBe('归因透镜')
+    expect(screen.queryByTestId('attribution-legend')).toBeNull()
+    expect(document.querySelector('[data-role="attribution-badge"]')).toBeNull()
+    expect(document.querySelector('[data-layer="transient-highlight"]')).toBeNull()
+  })
+
+  it('显式开启后写入偏好，重新挂载仍开启且角标随之出现', () => {
+    const { unmount } = render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    expect(document.querySelector('[data-role="attribution-badge"]')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
+    expect(window.localStorage.getItem(LENS_KEY)).toBe('true')
+    expect(screen.getByTestId('attribution-legend')).toBeTruthy()
+    expect(document.querySelectorAll('[data-role="attribution-badge"]')).toHaveLength(1)
+
+    // 聚光筛选后关闭透镜，dimmed 样式不应残留
+    fireEvent.click(screen.getByTestId('attribution-filter-user'))
+    fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
+    expect(screen.queryByTestId('attribution-legend')).toBeNull()
+    expect(window.localStorage.getItem(LENS_KEY)).toBe('false')
+    unmount()
+
+    window.localStorage.setItem(LENS_KEY, 'true')
+    render(<App autoSyncProviderSettings={false} />)
+    expect(screen.getByTestId('attribution-toggle-btn').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('attribution-legend')).toBeTruthy()
+  })
+})
+
+describe('瞬态高亮纯派生层（#195）', () => {
+  it('轮次并集去重、忽略失败记录，审计条目与协作者集合精确匹配', () => {
+    const records: ExecutionRecordEntry[] = [
+      record('call-1', 'ep-1', ['a', 'b']),
+      record('call-2', 'ep-1', ['b', 'c']),
+      record('call-3', 'ep-2', ['z']),
+      { ...record('call-4', 'ep-1', ['ignored']), status: 'failure' },
+    ]
+    expect(affectedIdsForEpisode(records, 'ep-1')).toEqual(['a', 'b', 'c'])
+    expect(affectedIdsForEpisode(records, 'missing')).toEqual([])
+    expect(affectedIdsForAuditEntry(auditEntry(['x', 'x', 'y']))).toEqual(['x', 'y'])
+
+    const attributions = {
+      e1: {
+        kind: 'remote' as const,
+        origin: 'user' as const,
+        actorId: 'peer-b',
+        episode: 'ep',
+        transactionId: 'tx',
+        hlc: { physical: 1, counter: 0 },
+      },
+      e2: {
+        kind: 'remote' as const,
+        origin: 'user' as const,
+        actorId: 'peer-c',
+        episode: 'ep',
+        transactionId: 'tx',
+        hlc: { physical: 1, counter: 0 },
+      },
+      e3: {
+        kind: 'user' as const,
+        origin: 'user' as const,
+        actorId: 'user-local',
+        episode: 'ep',
+        transactionId: 'tx',
+        hlc: { physical: 1, counter: 0 },
+      },
+    }
+    expect(elementIdsForActor(attributions, ['peer-b', 'user-local'])).toEqual(['e1', 'e3'])
+    expect(elementIdsForActor(attributions, ['unknown'])).toEqual([])
+    expect(transientHighlightColor('agent')).toBe(ATTRIBUTION_PALETTE.agent.accent)
+  })
+})

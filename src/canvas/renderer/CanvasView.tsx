@@ -33,10 +33,11 @@ import {
 } from '../../shared/geometry'
 import type { CanvasStore } from '../../shared/store'
 import type { AttributionKind, ElementAttribution } from '../attribution'
+import { transientHighlightColor, type TransientHighlight } from '../attributionHighlight'
 import { hasOpenModal } from '../interactions/modalGuard'
 import { connectorBoundingBoxFromPoints, roundedPolylinePath } from './connectorPath'
 import { ElementView } from './ElementView'
-import { DEFAULT_CANVAS_VISUAL_THEME, type CanvasVisualTheme } from './theme'
+import { DEFAULT_CANVAS_VISUAL_THEME, HIGHLIGHT_PADDING, type CanvasVisualTheme } from './theme'
 import { useCanvasSnapshot } from './useCanvasSnapshot'
 
 const CANVAS_DEFAULT_WIDTH = 1600
@@ -96,6 +97,8 @@ export interface CanvasViewProps {
   readonly attributions?: Readonly<Record<string, ElementAttribution>>
   /** 按归因类别聚焦筛选(不匹配的元素半透明弱化) */
   readonly attributionFilter?: AttributionKind | null
+  /** 悬停轮次 / 协作者时的瞬态高亮叠加层(独立于透镜开关,不写 Store) */
+  readonly transientHighlight?: TransientHighlight | null
   /** 视口平移等外部手势激活时禁用画布内部指针捕获 */
   readonly interactionDisabled?: boolean
   /** 当前画布激活的快捷工具模式 */
@@ -236,6 +239,7 @@ export function CanvasView({
   showAttribution = false,
   attributions,
   attributionFilter = null,
+  transientHighlight = null,
   interactionDisabled = false,
   activeCreateTool = 'select',
   onCreateAtPoint,
@@ -949,6 +953,35 @@ export function CanvasView({
   const highlightedSet = new Set(snapshot.highlightedIds)
   const focusedId = snapshot.focusedId
   const selectedSet = new Set(snapshot.selectedIds)
+  // 瞬态高亮独立于归因透镜:有集合时高亮该集合并弱化其余元素,无集合时零额外节点
+  const transientIds = new Set(transientHighlight?.ids ?? [])
+  const transientActive = transientHighlight !== null && transientIds.size > 0
+  const transientRings = transientActive
+    ? [...transientIds]
+        .map((id) => elementMap[id])
+        .filter((element): element is CanvasElement => element !== undefined)
+        .map((element) => ({
+          id: element.id,
+          bbox: (() => {
+            if (element.type !== 'connector')
+              return computeBoundingBox(element.position, element.size)
+            const from = elementMap[element.fromId]
+            const to = elementMap[element.toId]
+            // 端点缺失时退回落库包围盒,与 ElementView 的渲染缺口处理保持一致
+            if (from === undefined || to === undefined) {
+              return computeBoundingBox(element.position, element.size)
+            }
+            return connectorBoundingBoxFromPoints(
+              computeConnectorPathPoints(
+                from,
+                to,
+                element.fromAnchor ?? 'auto',
+                element.toAnchor ?? 'auto',
+              ),
+            )
+          })(),
+        }))
+    : []
 
   const handleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
     if (interactionDisabled) return
@@ -1127,6 +1160,7 @@ export function CanvasView({
             const elemAttr = showAttribution ? attributions?.[element.id] : undefined
             const dimmed =
               showAttribution && attributionFilter !== null && elemAttr?.kind !== attributionFilter
+            const transientDimmed = transientActive && !transientIds.has(element.id)
             return (
               <ElementView
                 key={element.id}
@@ -1136,6 +1170,7 @@ export function CanvasView({
                 focused={focusedId === element.id}
                 attribution={elemAttr}
                 dimmed={dimmed}
+                transientDimmed={transientDimmed}
                 canvasTheme={canvasTheme}
                 onPointerDown={(event) => beginDrag(event, element)}
               />
@@ -1147,6 +1182,7 @@ export function CanvasView({
             const elemAttr = showAttribution ? attributions?.[element.id] : undefined
             const dimmed =
               showAttribution && attributionFilter !== null && elemAttr?.kind !== attributionFilter
+            const transientDimmed = transientActive && !transientIds.has(element.id)
             return (
               <g
                 key={element.id}
@@ -1162,6 +1198,7 @@ export function CanvasView({
                   focused={focusedId === element.id}
                   attribution={elemAttr}
                   dimmed={dimmed}
+                  transientDimmed={transientDimmed}
                   canvasTheme={canvasTheme}
                   onPointerDown={(event) => beginDrag(event, element)}
                 />
@@ -1237,6 +1274,27 @@ export function CanvasView({
             ),
           )}
         </g>
+        {/* 悬停轮次 / 协作者的瞬态归因高亮:只读叠加层,导出时被净化 */}
+        {transientActive && (
+          <g data-layer="transient-highlight" pointerEvents="none">
+            {transientRings.map((ring) => (
+              <rect
+                key={ring.id}
+                data-role="transient-highlight-ring"
+                data-transient-highlight-id={ring.id}
+                x={ring.bbox.x - HIGHLIGHT_PADDING}
+                y={ring.bbox.y - HIGHLIGHT_PADDING}
+                width={ring.bbox.width + HIGHLIGHT_PADDING * 2}
+                height={ring.bbox.height + HIGHLIGHT_PADDING * 2}
+                rx={6}
+                fill="none"
+                stroke={transientHighlightColor(transientHighlight.origin)}
+                strokeWidth={2.5}
+                strokeOpacity={0.9}
+              />
+            ))}
+          </g>
+        )}
         <g data-layer="selection">
           {hoveredNodeId !== null &&
             drag === null &&

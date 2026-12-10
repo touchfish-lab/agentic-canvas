@@ -4,6 +4,8 @@ import type { AttributedTransaction } from '../../src/shared/transaction'
 
 export const SESSIONS_STORAGE_KEY = 'ac::canvas::sessions::v1'
 export const DOC_STORAGE_KEY = 'agentic_canvas_doc'
+/** 归因透镜本地偏好键(#195 起默认关闭,旧用例经此键显式开启) */
+export const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
 
 /** 1x1 合法透明 PNG Buffer，用于真实文件上传控件验证 */
 export const TINY_PNG_BUFFER = Buffer.from(
@@ -93,6 +95,22 @@ export async function openSeededCanvasWorkspace(
 
   await page.goto('/')
   await expectWorkspaceReady(page)
+}
+
+/** 显式开启默认关闭的归因透镜（issue #195 后旧染色用例需要） */
+export async function enableAttributionLens(page: Page): Promise<void> {
+  const toggle = page.getByTestId('attribution-toggle-btn')
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') {
+    await toggle.click()
+  }
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+}
+
+/** 首次导航前预置归因透镜为开启，供依赖默认染色的旧 E2E 套件使用 */
+export async function seedAttributionLensEnabled(page: Page): Promise<void> {
+  await page.addInitScript((key) => {
+    window.localStorage.setItem(key, 'true')
+  }, ATTRIBUTION_PREF_KEY)
 }
 
 /** 展开「对话与审计」抽屉、切换至「AI 协作」标签页并发送一条自然语言指令 */

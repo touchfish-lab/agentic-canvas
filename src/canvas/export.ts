@@ -109,10 +109,12 @@ export function serializeCanvasSvg(
     '[data-layer="selection"]',
     '[data-layer="guides"]',
     '[data-layer="dry-run-preview"]',
+    '[data-layer="transient-highlight"]',
     '[data-role="connection-preview"]',
     '[data-role="highlight-ring"]',
     '[data-role="focus-ring"]',
     '[data-role="connector-hit"]',
+    '[data-role="transient-highlight-ring"]',
   ]
   // 归因角标整组移除: 组内同时含「我 / AI」小标签与元素外圈的归因描边
   if (options.includeAttributionBadges !== true) {
@@ -121,6 +123,14 @@ export function serializeCanvasSvg(
   for (const selector of transientSelectors) {
     for (const node of Array.from(clone.querySelectorAll(selector))) {
       node.remove()
+    }
+  }
+
+  // 瞬态高亮期间的非目标元素弱化是编辑态样式,导出时恢复不透明
+  for (const node of Array.from(clone.querySelectorAll('[data-transient-dimmed]'))) {
+    node.removeAttribute('data-transient-dimmed')
+    if (node instanceof Element && node.getAttribute('style')?.includes('opacity: 0.25')) {
+      node.removeAttribute('style')
     }
   }
 

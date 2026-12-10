@@ -14,6 +14,7 @@ import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFil
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { ThinkingEffort } from '../runtime/providers/types'
 import { ExecutionLog, RecordCard } from './ExecutionLog'
+import { affectedIdsForEpisode } from '../../canvas/attributionHighlight'
 import { ModeSelect } from './ModeSelect'
 import { replyDisplayTexts } from './toolResultEcho'
 import {
@@ -178,6 +179,8 @@ export interface AgentPanelProps {
   readonly onMentionedIdsChange?: (ids: readonly string[]) => void
   /** `@` 浮层悬停时纯高亮回调（不强制平移视口，避免鼠标扫过时画布跳动） */
   readonly onHoverHighlight?: (ids: readonly string[]) => void
+  /** 执行记录轮次分组头悬停 / 聚焦时的瞬态归因高亮上报 */
+  readonly onTransientHighlight?: (ids: readonly string[]) => void
   /** 从 `+` 菜单导入画布 JSON 或故障复现包 */
   readonly onImportCanvasFile?: (file: File) => void
   /** 画布元素可读标签映射,供引用胶囊显示可读标题 */
@@ -490,6 +493,7 @@ function AgentPanelView({
   canvasElements,
   onMentionedIdsChange,
   onHoverHighlight,
+  onTransientHighlight,
   onImportCanvasFile,
   elementLabels,
   revertedEpisodes,
@@ -892,7 +896,24 @@ function AgentPanelView({
                           {turn.episodes.map((ep) => {
                             const epRecords = turn.records.filter((r) => r.episode === ep)
                             return (
-                              <div key={ep} className="exec-group inline-exec" data-episode={ep}>
+                              <div
+                                key={ep}
+                                className="exec-group inline-exec"
+                                data-episode={ep}
+                                data-testid="inline-exec-episode-group"
+                                tabIndex={0}
+                                onMouseEnter={() =>
+                                  onTransientHighlight?.(affectedIdsForEpisode(records, ep))
+                                }
+                                onMouseLeave={() => onTransientHighlight?.([])}
+                                onFocus={() =>
+                                  onTransientHighlight?.(affectedIdsForEpisode(records, ep))
+                                }
+                                onBlur={(event) => {
+                                  if (event.currentTarget.contains(event.relatedTarget)) return
+                                  onTransientHighlight?.([])
+                                }}
+                              >
                                 {epRecords.map((record) => (
                                   <RecordCard
                                     key={record.callId}
@@ -988,6 +1009,7 @@ function AgentPanelView({
                   elementLabels={elementLabels}
                   revertedEpisodes={revertedEpisodes}
                   onRevertEpisode={onRevertEpisode}
+                  onTransientHighlight={onTransientHighlight}
                 />
               </>
             )}
