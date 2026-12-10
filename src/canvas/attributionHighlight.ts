@@ -6,7 +6,7 @@
  * - 悬停 / 键盘 focus 时由 UI 层调用，离开时清空集合。
  */
 
-import type { ExecutionRecordEntry } from '../agent/panel/types'
+import type { ToolExecutionResult } from '../shared/tool-protocol'
 import type { AuditLogEntry } from './auditTrail'
 import { ATTRIBUTION_PALETTE, type AttributionKind, type ElementAttribution } from './attribution'
 import { LOCAL_USER_ACTOR_ID } from './interactions/userTransactions'
@@ -31,9 +31,16 @@ function uniqueIds(ids: readonly (readonly string[])[]): string[] {
   return result
 }
 
+/** 面板执行记录的最小结构：只依赖 shared 工具协议，不反向依赖 agent/panel 视图类型 */
+export interface EpisodeRecordLike {
+  readonly episode: string
+  readonly status: 'running' | 'success' | 'failure'
+  readonly result?: ToolExecutionResult
+}
+
 /** 某一轮执行记录全部成功结果的受影响元素并集 */
 export function affectedIdsForEpisode(
-  records: readonly ExecutionRecordEntry[],
+  records: readonly EpisodeRecordLike[],
   episode: string,
 ): string[] {
   return uniqueIds(
@@ -52,7 +59,7 @@ export function affectedIdsForAuditEntry(entry: AuditLogEntry): string[] {
 }
 
 /** 某条执行记录的归因类别：优先用事务 origin / actorId，缺省回落 agent */
-export function attributionKindForRecord(record: ExecutionRecordEntry): AttributionKind {
+export function attributionKindForRecord(record: EpisodeRecordLike): AttributionKind {
   const tx =
     record.status === 'success' && record.result?.ok === true
       ? record.result.transaction
@@ -64,7 +71,7 @@ export function attributionKindForRecord(record: ExecutionRecordEntry): Attribut
 
 /** 某一轮的归因类别：取该轮首条带事务的成功记录 */
 export function attributionKindForEpisode(
-  records: readonly ExecutionRecordEntry[],
+  records: readonly EpisodeRecordLike[],
   episode: string,
 ): AttributionKind {
   const first = records.find(
