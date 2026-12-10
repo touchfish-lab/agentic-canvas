@@ -419,7 +419,22 @@ function ConnectorElementView({
   const startMarkerId = `connector-arrow-start-${element.id}`
   const endMarkerId = `connector-arrow-end-${element.id}`
   const hasLabel = lod !== 'far' && element.text !== undefined && element.text !== ''
-  const labelWidth = hasLabel ? Math.min(220, Math.max(36, element.text!.length * 11 + 16)) : 0
+  const labelText = element.text ?? ''
+  const labelWidth = labelText === '' ? 0 : Math.min(220, Math.max(36, labelText.length * 11 + 16))
+  // 远景导出近景化元数据:连线自身记录线宽与标签几何 / 主题色,标签组不渲染但仍可重建
+  const farConnectorMetadata =
+    lod === 'far'
+      ? {
+          'data-lod-near-stroke-width': String(style.strokeWidth ?? 2),
+          'data-lod-connector-label': labelText,
+          'data-lod-connector-mid-x': String(mid.x),
+          'data-lod-connector-mid-y': String(mid.y),
+          'data-lod-connector-label-width': String(labelWidth),
+          'data-lod-connector-label-bg': canvasTheme.connectorLabelBg,
+          'data-lod-connector-label-border': canvasTheme.connectorLabelBorder,
+          'data-lod-connector-label-text': canvasTheme.connectorLabelText,
+        }
+      : {}
 
   return (
     <g>
@@ -476,6 +491,7 @@ function ConnectorElementView({
         markerStart={style.arrowStart ? `url(#${startMarkerId})` : undefined}
         markerEnd={style.arrowEnd ? `url(#${endMarkerId})` : undefined}
         style={{ pointerEvents: 'none' }}
+        {...farConnectorMetadata}
       />
       {hasLabel && (
         <g data-role="connector-label-group" style={{ cursor: 'pointer' }}>

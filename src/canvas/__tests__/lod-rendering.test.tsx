@@ -95,6 +95,7 @@ describe('LOD 常量驱动纯函数（#200）', () => {
   it('三档文本分别为标题首行 / 标题+摘要 / 全文', () => {
     expect(lodDisplayText(FULL_TEXT, 'far')).toBe('架构总览')
     expect(lodDisplayText('单行节点文案', 'mid')).toBe('单行节点文案')
+    expect(lodDisplayText('版本 v2.5 发布\n下一步灰度。', 'mid')).toContain('版本 v2.5 发布')
     expect(lodDisplayText(FULL_TEXT, 'mid')).toContain('架构总览\n第一步梳理模块边界')
     expect(lodDisplayText(FULL_TEXT, 'near')).toBe(FULL_TEXT)
   })
@@ -157,5 +158,27 @@ describe('LOD 渲染与导出（#200）', () => {
     expect(content).not.toContain('data-lod-full-text')
     expect(content).not.toContain('data-lod-scale')
     expect(content).toContain('data-element-id="t1"')
+    // 远景导出必须还原近景连线:标签组、标签文本与线宽
+    expect(content).toContain('data-role="connector-label-group"')
+    expect(content).toContain('审批通过')
+    expect(content).toContain('stroke-width="3"')
+    expect(content).not.toContain('data-lod-near-stroke-width')
+    const nearSvg = (() => {
+      let captured: SVGSVGElement | null = null
+      const view = render(
+        <CanvasView
+          store={store}
+          lod="near"
+          viewportScale={1.2}
+          svgRefCallback={(node) => {
+            captured = node
+          }}
+        />,
+      )
+      const result = serializeCanvasSvg(captured!)
+      view.unmount()
+      return result
+    })()
+    expect(content).toBe(nearSvg)
   })
 })

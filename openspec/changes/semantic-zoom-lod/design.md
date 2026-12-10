@@ -17,11 +17,12 @@
 ## D3. 导出始终近景
 
 - `serializeCanvasSvg` 在 clone + 瞬态净化之后，遍历 `[data-lod-full-text]` 节点：把 `textContent` 回填为全文，把内联 `font-size` 恢复为 `data-lod-font-size`，并把 `foreignObject` 的 `width` / `height` / `x` / `y` 按 `data-lod-scale` 还原；远景隐藏的 connector 标签组不重建节点，只在导出字符串中补齐其 `<text>` 内容需求由近景渲染元数据承担（单测断言导出全文与未缩放时一致）。
-- 更稳妥的实现选择：**导出前把 `CanvasView` 的 LOD 强制为 near** 不可行（同步导出契约 + React flush 等待），因此采用「全文元数据回填」；PNG 与 SVG 共用 `serializeCanvasSvg`，保持同步契约与 `notifyExportOutcome` 行为。
+- 远景连线在 `connector-line` 上记录近景线宽、标签文本、中点与标签宽度、标签主题色；远景不渲染标签组（满足 DOM 断言），`serializeCanvasSvg` 按同一几何重建近景标签组并还原 `stroke-width`，随后清理全部 `data-lod-connector-*` 元数据。单测断言 far / near 导出逐字节一致。
+- **导出前把 `CanvasView` 的 LOD 强制为 near** 不可行（同步导出契约 + React flush 等待），因此采用「全文 + 连线元数据回填」；PNG 与 SVG 共用 `serializeCanvasSvg`，保持同步契约与 `notifyExportOutcome` 行为。
 - 面板与 E2E 的导出几何 / 逐字节断言（`export.test.tsx`、`@F9.19`）只读取 tag + 几何属性，不读 div 的 `fontSize`，新增元数据属性需加入导出清理列表，避免污染既有断言。
 
 ## D4. 性能与验收
 
-- LOD 是离散三档字符串，`ElementView` 用 `memo` 缩小重渲染面；连续缩放同档内不触发文字层重算；`.canvas-frame` 的 220ms transform 过渡与文字层级切换并存，远景字号补偿按当前 `effectiveScale` 一次计算，避免阈值附近抖动（可在 `lod.ts` 加滞回常量，但 v1 用离散 scale 传参已足够）。
+- LOD 是离散三档字符串，App 以 `useMemo` 稳定该字符串；同档连续缩放仍会随 `effectiveScale` 重渲染字号（远景补偿按当前 scale 连续变化），v1 未对 `ElementView` 做 memo 化；`.canvas-frame` 的 220ms transform 过渡与文字层级切换并存，远景字号补偿按当前 `effectiveScale` 一次计算，避免阈值附近抖动（可在 `lod.ts` 加滞回常量，但 v1 用离散 scale 传参已足够）。
 - 100 节点 0.25 ~ 2.5 连续缩放的手工录屏 / 帧率记录写入 PR（本机不跑 E2E）；`@F2.14` E2E 冒烟在真实 Chromium 里切换三档并断言文本层级、远景连线标签消失、远景导出全文。
 - 本地门禁同 AGENTS.md 第三节；功能追踪矩阵新增 1 项并同步文档计数（63→64，与 #195 / #199 的计数按各自 base 分支独立处理）。

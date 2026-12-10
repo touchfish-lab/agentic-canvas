@@ -13,7 +13,6 @@ import { openSeededCanvasWorkspace, openExportMenu } from '../helpers/workbench'
 
 const FULL_TITLE = '架构总览'
 const FULL_TEXT = `${FULL_TITLE}\n第一步梳理模块边界。第二步确认协同协议与归因事务流。`
-const LABEL = '[data-role="element-label"]'
 
 function seededDocument() {
   const doc = createEmptyCanvasDocument({ id: 'doc-lod-e2e', title: 'LOD 冒烟画布' })
@@ -78,7 +77,9 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
     for (let i = 0; i < 7; i += 1) {
       await page.getByTestId('zoom-out-btn').click()
     }
-    const farLabel = page.locator(`${LABEL}[data-lod-full-text="${FULL_TITLE}"]`)
+    await expect(readout).toHaveText('30%')
+    const targetLabel = page.locator('[data-element-id="t1"] [data-role="element-label"]')
+    const farLabel = targetLabel
     await expect(farLabel).toContainText('架构总览')
     await expect(farLabel).not.toContainText('第一步梳理模块边界')
     const farFont = await farLabel.evaluate((node) =>
@@ -86,11 +87,9 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
     )
     expect(farFont).toBeGreaterThan(14)
     await expect(page.locator('[data-role="connector-label-group"]')).toHaveCount(0)
-    expect(
-      await page
-        .locator('[data-element-id="c1"] [data-role="connector-line"]')
-        .getAttribute('stroke-width'),
-    ).toBe('1')
+    await expect(
+      page.locator('[data-element-id="c1"] [data-role="connector-line"]'),
+    ).toHaveAttribute('stroke-width', '1')
 
     // 远景导出:全文回填,不含任何 LOD 元数据
     await openExportMenu(page)
@@ -102,13 +101,16 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
     expect(path).not.toBeNull()
     const svg = readFileSync(path!, 'utf8')
     expect(svg).toContain(FULL_TEXT)
+    expect(svg).toContain('审批通过')
+    expect(svg).toContain('data-role="connector-label-group"')
     expect(svg).not.toContain('data-lod-full-text')
     expect(svg).not.toContain('data-lod-scale')
+    expect(svg).not.toContain('data-lod-near-stroke-width')
 
     // 回到 100%:近景全文与连线标签恢复
     await readout.click()
     await expect(readout).toHaveText('100%')
-    await expect(page.locator(LABEL).first()).toContainText('第一步梳理模块边界')
+    await expect(targetLabel).toContainText('第一步梳理模块边界')
     await expect(page.locator('[data-role="connector-label"]')).toHaveText('审批通过')
   })
 })

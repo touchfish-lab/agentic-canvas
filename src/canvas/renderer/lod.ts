@@ -37,7 +37,8 @@ export function lodSummary(text: string): string {
   const body = rest.replace(/\s+/g, ' ').trim()
   if (body === '') return ''
   const source = body
-  const sentence = source.split(/[。！？.!?]/, 1)[0] ?? source
+  // 句末标点是中文句号/叹号/问号,或后跟空白/结尾的英文标点;小数点、版本号、URL 不切
+  const sentence = source.split(/[。！？]|(?<=[.!?])(?=\s|$)/, 1)[0] ?? source
   const trimmed = sentence.trim()
   const chars = Array.from(trimmed)
   if (chars.length <= LOD_SUMMARY_MAX_CHARS) return trimmed
