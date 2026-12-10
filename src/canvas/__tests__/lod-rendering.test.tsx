@@ -94,6 +94,7 @@ describe('LOD 常量驱动纯函数（#200）', () => {
 
   it('三档文本分别为标题首行 / 标题+摘要 / 全文', () => {
     expect(lodDisplayText(FULL_TEXT, 'far')).toBe('架构总览')
+    expect(lodDisplayText('单行节点文案', 'mid')).toBe('单行节点文案')
     expect(lodDisplayText(FULL_TEXT, 'mid')).toContain('架构总览\n第一步梳理模块边界')
     expect(lodDisplayText(FULL_TEXT, 'near')).toBe(FULL_TEXT)
   })

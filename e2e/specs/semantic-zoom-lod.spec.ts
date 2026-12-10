@@ -11,7 +11,8 @@ import { createEmptyCanvasDocument } from '../../src/shared/element'
 import { createHlc } from '../../src/shared/transaction'
 import { openSeededCanvasWorkspace, openExportMenu } from '../helpers/workbench'
 
-const FULL_TEXT = '架构总览\n第一步梳理模块边界。第二步确认协同协议与归因事务流。'
+const FULL_TITLE = '架构总览'
+const FULL_TEXT = `${FULL_TITLE}\n第一步梳理模块边界。第二步确认协同协议与归因事务流。`
 const LABEL = '[data-role="element-label"]'
 
 function seededDocument() {
@@ -77,14 +78,12 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
     for (let i = 0; i < 7; i += 1) {
       await page.getByTestId('zoom-out-btn').click()
     }
-    await expect(page.locator(`${LABEL}[data-lod-full-text]`).first()).toContainText('架构总览')
-    await expect(page.locator(`${LABEL}[data-lod-full-text]`).first()).not.toContainText(
-      '第一步梳理模块边界',
+    const farLabel = page.locator(`${LABEL}[data-lod-full-text="${FULL_TITLE}"]`)
+    await expect(farLabel).toContainText('架构总览')
+    await expect(farLabel).not.toContainText('第一步梳理模块边界')
+    const farFont = await farLabel.evaluate((node) =>
+      Number.parseFloat((node as HTMLElement).style.fontSize),
     )
-    const farFont = await page
-      .locator(`${LABEL}[data-lod-full-text]`)
-      .first()
-      .evaluate((node) => Number.parseFloat((node as HTMLElement).style.fontSize))
     expect(farFont).toBeGreaterThan(14)
     await expect(page.locator('[data-role="connector-label-group"]')).toHaveCount(0)
     expect(

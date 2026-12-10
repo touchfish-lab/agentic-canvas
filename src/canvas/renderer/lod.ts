@@ -32,8 +32,11 @@ export function lodTitle(text: string): string {
 
 /** 取标题之后的首行 / 首句作为摘要，不做 AI 生成 */
 export function lodSummary(text: string): string {
+  // 标题之后仍有正文才生成摘要;单行文本不重复标题
   const rest = text.slice((text.split(/\r?\n/, 1)[0] ?? '').length).replace(/^\s*\r?\n?/, '')
-  const source = rest === '' ? lodTitle(text) : rest.replace(/\s+/g, ' ').trim()
+  const body = rest.replace(/\s+/g, ' ').trim()
+  if (body === '') return ''
+  const source = body
   const sentence = source.split(/[。！？.!?]/, 1)[0] ?? source
   const trimmed = sentence.trim()
   const chars = Array.from(trimmed)
