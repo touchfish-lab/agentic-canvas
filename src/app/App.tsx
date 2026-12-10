@@ -1056,6 +1056,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
   // 归因着色与图例筛选状态 (A3 / P1)
   const [attributionEnabled, setAttributionEnabled] = useState(loadAttributionEnabled)
+  // 聚光筛选态提升到 App 层,供顶栏与设置抽屉两条透镜开关共用清理
+  const [attributionFilter, setAttributionFilter] = useState<AttributionKind | null>(null)
 
   // 专注模式只是临时收起侧栏与抽屉，不改写本地持久化的抽屉偏好；退出时原样恢复进入前的折叠态
   const handleToggleZenMode = useCallback(
@@ -1454,6 +1456,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             setSettingsOpen={setSettingsOpen}
             attributionEnabled={attributionEnabled}
             setAttributionEnabled={setAttributionEnabled}
+            attributionFilter={attributionFilter}
+            setAttributionFilter={setAttributionFilter}
             workbenchPrefs={workbenchPrefs}
             effectiveTheme={effectiveTheme}
             activePreset={activePreset}
@@ -1512,6 +1516,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         onAttributionToggle={(enabled) => {
           setAttributionEnabled(enabled)
           saveAttributionEnabled(enabled)
+          if (!enabled) setAttributionFilter(null)
         }}
         collabEnabled={collabStatus.mode === 'collab'}
         onCollabToggle={(enabled) => handleCollabModeChange(enabled ? 'collab' : 'standalone')}
@@ -1594,6 +1599,9 @@ interface WorkspaceShellProps {
   readonly setSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>
   readonly attributionEnabled: boolean
   readonly setAttributionEnabled: React.Dispatch<React.SetStateAction<boolean>>
+  /** 关闭透镜时通知 App 层清空聚光筛选态 */
+  readonly attributionFilter: AttributionKind | null
+  readonly setAttributionFilter: React.Dispatch<React.SetStateAction<AttributionKind | null>>
   readonly workbenchPrefs: WorkbenchPreferences
   readonly effectiveTheme: ResolvedTheme
   readonly activePreset: ThemePreset
@@ -1664,6 +1672,8 @@ function WorkspaceShell({
   setSettingsOpen,
   attributionEnabled,
   setAttributionEnabled,
+  attributionFilter,
+  setAttributionFilter,
   workbenchPrefs,
   effectiveTheme,
   activePreset,
@@ -1749,7 +1759,6 @@ function WorkspaceShell({
     | null
   >(null)
   const [workbenchToast, setWorkbenchToast] = useState<string | null>(null)
-  const [attributionFilter, setAttributionFilter] = useState<AttributionKind | null>(null)
   const [manualScale, setManualScale] = useState<number | null>(null)
   const [panOffset, setPanOffset] = useState<Point>({ x: 0, y: 0 })
   // 「适应」的内容适配目标: 非 null 表示视图正处于「连同画板外内容一起适配」的状态,
@@ -2014,31 +2023,77 @@ function WorkspaceShell({
     ],
   )
 
-  /** 抽屉收起或切换标签时立即清除高亮,避免悬停来源消失后画布留下残留描边 */
-  const clearTransientHighlight = useCallback(() => setTransientHighlight(null), [])
+  // hover 与 focus 分居两个来源槽:焦点仍停留在卡片时鼠标离开不应清掉高亮
+  const transientSourcesRef = useRef<{
+    hover: TransientHighlight | null
+    focus: TransientHighlight | null
+  }>({ hover: null, focus: null })
+  const applyTransientSources = useCallback(() => {
+    const { hover, focus } = transientSourcesRef.current
+    const active = focus ?? hover
+    setTransientHighlight(active !== null && active.ids.length > 0 ? active : null)
+  }, [])
+  /** 抽屉 / 浮层 / 视图等悬停来源消失时统一清空两个来源槽 */
+  const clearTransientHighlight = useCallback(() => {
+    transientSourcesRef.current = { hover: null, focus: null }
+    setTransientHighlight(null)
+  }, [])
+  const setHoverHighlight = useCallback(
+    (highlight: TransientHighlight | null) => {
+      transientSourcesRef.current.hover =
+        highlight !== null && highlight.ids.length > 0 ? highlight : null
+      applyTransientSources()
+    },
+    [applyTransientSources],
+  )
+  const setFocusHighlight = useCallback(
+    (highlight: TransientHighlight | null) => {
+      transientSourcesRef.current.focus =
+        highlight !== null && highlight.ids.length > 0 ? highlight : null
+      applyTransientSources()
+    },
+    [applyTransientSources],
+  )
 
-  // 命令面板切标签 / 专注模式隐藏抽屉 / 切换视图时不会派发 mouseleave,由依赖变化统一清理
-  const transientSourceKey = `${rightCollapsed}|${rightTab}|${view}|${zenMode}`
+  // 命令面板切标签 / 专注模式隐藏抽屉 / 协同浮层关闭 / 切换视图时不会派发 mouseleave,由依赖变化统一清理
+  const transientSourceKey = `${rightCollapsed}|${rightTab}|${view}|${zenMode}|${collabMenuOpen}|${collabStatus.mode}|${collabStatus.peers.length}`
   const previousTransientSourceKey = useRef(transientSourceKey)
   useEffect(() => {
     if (previousTransientSourceKey.current === transientSourceKey) return
     previousTransientSourceKey.current = transientSourceKey
-    setTransientHighlight(null)
-  }, [transientSourceKey])
+    clearTransientHighlight()
+  }, [transientSourceKey, clearTransientHighlight])
 
-  /** 执行记录轮次 / 审计条目悬停:上报受影响元素集合,离开时清空(issue #195) */
-  const handleTransientHighlight = useCallback((highlight: TransientHighlight) => {
-    setTransientHighlight(highlight.ids.length === 0 ? null : highlight)
-  }, [])
+  /** 执行记录轮次悬停:按轮次归因类别上报受影响元素集合,离开时清空(issue #195) */
+  const handleTransientHighlight = useCallback(
+    (highlight: TransientHighlight) => setHoverHighlight(highlight),
+    [setHoverHighlight],
+  )
+  const handleTransientFocus = useCallback(
+    (highlight: TransientHighlight) => setFocusHighlight(highlight),
+    [setFocusHighlight],
+  )
+  const handleTransientBlur = useCallback(() => setFocusHighlight(null), [setFocusHighlight])
 
   /** 审计条目按自身 actorKind 决定瞬态高亮配色 */
-  const handleAuditTransientHighlight = useCallback((entry: AuditLogEntry) => {
-    setTransientHighlight(
-      entry.affectedIds.length === 0
-        ? null
-        : { ids: affectedIdsForAuditEntry(entry), origin: entry.actorKind },
-    )
-  }, [])
+  const handleAuditTransientHighlight = useCallback(
+    (entry: AuditLogEntry) =>
+      setHoverHighlight(
+        entry.affectedIds.length === 0
+          ? null
+          : { ids: affectedIdsForAuditEntry(entry), origin: entry.actorKind },
+      ),
+    [setHoverHighlight],
+  )
+  const handleAuditTransientFocus = useCallback(
+    (entry: AuditLogEntry) =>
+      setFocusHighlight(
+        entry.affectedIds.length === 0
+          ? null
+          : { ids: affectedIdsForAuditEntry(entry), origin: entry.actorKind },
+      ),
+    [setFocusHighlight],
+  )
 
   /** 协作者头像 / 列表行:按 actorId 从最后有效归因派生其最近修改的元素 */
   const handlePeerTransientHighlight = useCallback(
@@ -2046,9 +2101,9 @@ function WorkspaceShell({
       const isLocal = actorId === LOCAL_USER_ACTOR_ID || actorId === selfPeer.actorId
       const actorIds = isLocal ? [LOCAL_USER_ACTOR_ID, selfPeer.actorId] : [actorId]
       const ids = elementIdsForActor(attributionSummary.byElementId, actorIds)
-      setTransientHighlight(ids.length === 0 ? null : { ids, origin: isLocal ? 'user' : 'remote' })
+      setHoverHighlight(ids.length === 0 ? null : { ids, origin: isLocal ? 'user' : 'remote' })
     },
-    [attributionSummary.byElementId, selfPeer.actorId],
+    [attributionSummary.byElementId, selfPeer.actorId, setHoverHighlight],
   )
 
   // 体检只对「已成形」的内容下结论：尚未定稿的手工新建元素暂不参与判定
@@ -4724,6 +4779,8 @@ function WorkspaceShell({
                 onMentionedIdsChange={onMentionedIdsChange}
                 onHoverHighlight={basePanelDeps.onHighlight}
                 onTransientHighlight={handleTransientHighlight}
+                onTransientFocus={handleTransientFocus}
+                onTransientBlur={handleTransientBlur}
                 onImportCanvasFile={onImportCanvasFile}
                 onOpenProviderSettings={onOpenProviderSettings}
                 elementLabels={elementLabels}
@@ -4743,7 +4800,9 @@ function WorkspaceShell({
                 onFocusElements={(ids) => focusElements(ids)}
                 onRevertEpisode={handleRequestRevertEpisode}
                 onTransientHighlight={handleAuditTransientHighlight}
+                onTransientFocus={handleAuditTransientFocus}
                 onClearTransientHighlight={clearTransientHighlight}
+                onClearTransientFocus={handleTransientBlur}
               />
             )}
           </WorkbenchDrawer>

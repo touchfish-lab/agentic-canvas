@@ -24,6 +24,8 @@ export function ExecutionLog({
   revertedEpisodes,
   onRevertEpisode,
   onTransientHighlight,
+  onTransientFocus,
+  onTransientBlur,
 }: {
   /** 全部执行记录(时间序) */
   readonly records: readonly ExecutionRecordEntry[]
@@ -38,6 +40,12 @@ export function ExecutionLog({
     readonly ids: readonly string[]
     readonly origin: AttributionKind
   }) => void
+  /** 键盘 focus / blur 的独立来源上报 */
+  readonly onTransientFocus?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
+  readonly onTransientBlur?: () => void
 }) {
   if (records.length === 0) return null
 
@@ -85,11 +93,11 @@ export function ExecutionLog({
               onMouseLeave={() =>
                 onTransientHighlight?.({ ids: [], origin: episodeHighlight.origin })
               }
-              onFocus={() => onTransientHighlight?.(episodeHighlight)}
+              onFocus={() => onTransientFocus?.(episodeHighlight)}
               onBlur={(event) => {
                 // 焦点在同一分组内移动时不清除,避免闪烁
                 if (event.currentTarget.contains(event.relatedTarget)) return
-                onTransientHighlight?.({ ids: [], origin: episodeHighlight.origin })
+                onTransientBlur?.()
               }}
             >
               <span>指令 {index + 1}</span>

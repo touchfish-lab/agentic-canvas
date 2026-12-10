@@ -396,7 +396,7 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(canvasElements(page)).toHaveCount(6)
     await waitTurnIdle(page)
-    await canvasElements(page).locator('[data-type="shape"]').first().click()
+    await page.locator('.canvas-frame svg g[data-type="shape"]').first().click()
     const toolbar = page.getByTestId('selection-toolbar')
     await expect(toolbar).toBeVisible()
     const historyEntry = toolbar.getByRole('button', { name: '查看元素操作日志' })

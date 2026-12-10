@@ -185,6 +185,12 @@ export interface AgentPanelProps {
     readonly ids: readonly string[]
     readonly origin: AttributionKind
   }) => void
+  /** 键盘 focus / blur 的独立来源上报 */
+  readonly onTransientFocus?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
+  readonly onTransientBlur?: () => void
   /** 从 `+` 菜单导入画布 JSON 或故障复现包 */
   readonly onImportCanvasFile?: (file: File) => void
   /** 画布元素可读标签映射,供引用胶囊显示可读标题 */
@@ -498,6 +504,8 @@ function AgentPanelView({
   onMentionedIdsChange,
   onHoverHighlight,
   onTransientHighlight,
+  onTransientFocus,
+  onTransientBlur,
   onImportCanvasFile,
   elementLabels,
   revertedEpisodes,
@@ -812,6 +820,11 @@ function AgentPanelView({
     })
   const clearEpisodeHighlight = (episode: string) =>
     onTransientHighlight?.({ ids: [], origin: attributionKindForEpisode(records, episode) })
+  const reportEpisodeFocus = (episode: string) =>
+    onTransientFocus?.({
+      ids: affectedIdsForEpisode(records, episode),
+      origin: attributionKindForEpisode(records, episode),
+    })
 
   const replyTexts = useMemo(() => replyDisplayTexts(entries, records), [entries, records])
   // 去重后无内容可显示的回复不渲染(dock / feed 形态的消息流)
@@ -920,10 +933,10 @@ function AgentPanelView({
                                   tabIndex={0}
                                   onMouseEnter={() => reportEpisodeHighlight(ep)}
                                   onMouseLeave={() => clearEpisodeHighlight(ep)}
-                                  onFocus={() => reportEpisodeHighlight(ep)}
+                                  onFocus={() => reportEpisodeFocus(ep)}
                                   onBlur={(event) => {
                                     if (event.currentTarget.contains(event.relatedTarget)) return
-                                    clearEpisodeHighlight(ep)
+                                    onTransientBlur?.()
                                   }}
                                 >
                                   <span>指令 {turn.episodes.indexOf(ep) + 1}</span>
@@ -1024,6 +1037,8 @@ function AgentPanelView({
                   revertedEpisodes={revertedEpisodes}
                   onRevertEpisode={onRevertEpisode}
                   onTransientHighlight={onTransientHighlight}
+                  onTransientFocus={onTransientFocus}
+                  onTransientBlur={onTransientBlur}
                 />
               </>
             )}

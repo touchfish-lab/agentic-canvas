@@ -25,11 +25,11 @@
 
 - `ExecutionLog` 新增可选 `onTransientHighlight?: (ids: readonly string[]) => void`：分组头 `onMouseEnter` / `onMouseLeave` / `onFocus` / `onBlur` 分别传入该轮并集与空数组；`onBlur` 用 `relatedTarget` 是否仍在该分组内避免子元素间切换时闪烁。
 - `AuditTimeline` 新增同名可选回调：卡片 `onMouseEnter` / `onMouseLeave` / `onFocus` / `onBlur` 传入该条 `affectedIds`；卡片设 `tabIndex={0}` 以支持键盘 focus。
-- `AgentPanel` 透传 `onTransientHighlight` 到 `ExecutionLog`；`App.tsx` 的 `WorkspaceShell` 对抽屉执行记录与审计面板分别注入回调，协同浮层头像与 `collab-peer-list` 行注入按 `actorId` 派生集合的回调。
+- hover 与键盘 focus 使用两个独立来源槽（`focus` 优先于 `hover`），鼠标离开不清掉仍持有的焦点来源；`AgentPanel` 透传 `onTransientHighlight` / `onTransientFocus` / `onTransientBlur` 到 `ExecutionLog`；`App.tsx` 的 `WorkspaceShell` 对抽屉执行记录与审计面板分别注入回调，协同浮层头像与 `collab-peer-list` 行注入按 `actorId` 派生集合的回调。
 - 抽屉收起、标签切换、组件卸载时由回调的空集合与依赖 `rightCollapsed` / `rightTab` / `view` / `zenMode` 的清理 effect 清除高亮，保证「离开即清除」；不新增快捷键，`Alt` 语义保持不变。
 
 ## D5. 旧用例适配与验收
 
 - 依赖默认染色的单测（`export-feedback-and-badge-toggle.test.tsx`、`workspace-polish.test.tsx`）改为显式在测试前置打开透镜；E2E（`f9-ux-audit/issue-161-export-feedback-badge.spec.ts`、`issue-147-selection-toolbar-layout.spec.ts`、`f2-viewport-workbench.spec.ts`、`f6-realtime-collab.spec.ts`、`issue-160-health-grace-labels.spec.ts`）按新默认态显式开透镜或去掉旧默认断言。
-- 新增 `src/app/__tests__/attribution-lens.test.tsx`（默认关闭 / 显式开启刷新保持 / 纯派生高亮集合单测）与 `e2e/specs/attribution-lens.spec.ts`（默认无染色、悬停轮次高亮集合恰好等于 affectedIds、移开消失），登记 `@F2.12` 到 `e2e/helpers/feature-matrix.ts`；协同双窗口头像高亮沿用 PR CI 的 E2E 环境验证。
+- 新增 `src/app/__tests__/attribution-lens.test.tsx`（默认关闭 / 显式开启刷新保持 / 纯派生高亮集合单测）与 `e2e/specs/attribution-lens.spec.ts`（默认无染色、悬停轮次高亮集合恰好等于 affectedIds、移开消失），登记 `@F2.12` 到 `e2e/helpers/feature-matrix.ts`；`f6-realtime-collab.spec.ts` 双窗口用例补充悬停 B 协作者行精确高亮断言，`attribution-lens.spec.ts` 补充键盘 focus、审计条目与抽屉切换清理断言；导出净化在悬停态下的精确回滚由 `export.test.tsx` 单测覆盖。
 - 真机 E2E 与全量 CI 一律交由 PR 线上执行（本机不跑 E2E），本地仅跑 `openspec validate --all --strict`、lint / format / typecheck / unit test / build / eval:mock / test:matrix。

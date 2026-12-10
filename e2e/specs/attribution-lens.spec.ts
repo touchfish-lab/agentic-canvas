@@ -3,7 +3,7 @@
  * 1) 清空存储冷启动画布无归因色块 / 徽标，顶栏透镜默认关闭；显式开启后刷新保持；
  * 2) 透镜关闭时悬停抽屉执行记录轮次分组头，画布高亮的 id 集合恰好等于该轮 affectedIds 中现存元素，移开后消失；
  * 3) 常规导出路径的 SVG 不含瞬态高亮叠加层（导出净化另由单元测试覆盖悬停态）；
- * 4) 审计条目悬停与抽屉切换后的清理。
+ * 4) 键盘 focus 与抽屉切换后的清理、审计条目悬停。
  */
 
 import { readFileSync } from 'node:fs'
@@ -63,7 +63,20 @@ test.describe('归因透镜与瞬态高亮（#195）', () => {
     await page.mouse.move(0, 0)
     await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
 
-    // 4. 常规导出路径的 SVG 永远不含瞬态叠加层
+    // 4. 键盘 focus 轮次分组头触发高亮,鼠标离开不清掉仍持有的焦点来源
+    await episodeHeader.focus()
+    await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(
+      episodeIds.length,
+    )
+    await episodeHeader.hover()
+    await page.mouse.move(0, 0)
+    await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(
+      episodeIds.length,
+    )
+    await page.keyboard.press('Tab')
+    await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
+
+    // 5. 常规导出路径的 SVG 永远不含瞬态叠加层
     await openExportMenu(page)
     const [download] = await Promise.all([
       page.waitForEvent('download'),
@@ -76,7 +89,7 @@ test.describe('归因透镜与瞬态高亮（#195）', () => {
     expect(svg).not.toContain('data-role="transient-highlight-ring"')
     expect(svg).not.toContain('data-transient-dimmed')
 
-    // 5. 操作时间线条目悬停高亮，切回 AI 协作标签后残留高亮被清理
+    // 6. 操作时间线条目悬停高亮，切回 AI 协作标签后残留高亮被清理
     await page.getByTestId('right-tab-audit').click()
     await expect(page.getByTestId('audit-timeline')).toBeVisible()
     const auditCard = page.locator('[data-testid^="audit-entry-"]').first()
@@ -86,7 +99,7 @@ test.describe('归因透镜与瞬态高亮（#195）', () => {
     await page.getByTestId('right-tab-agent').click()
     await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
 
-    // 6. 显式开启透镜：角标与图例出现，刷新后透镜与归因事务记录仍保持
+    // 7. 显式开启透镜：角标与图例出现，刷新后透镜与归因事务记录仍保持
     await page.mouse.move(0, 0)
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-pressed', 'true')

@@ -954,7 +954,13 @@ export function CanvasView({
   const focusedId = snapshot.focusedId
   const selectedSet = new Set(snapshot.selectedIds)
   // 瞬态高亮独立于归因透镜:有集合时高亮该集合并弱化其余元素,无集合时零额外节点
-  const transientIds = new Set(transientHighlight?.ids ?? [])
+  const transientIds = new Set(
+    (transientHighlight?.ids ?? []).filter((id) => {
+      const element = elementMap[id]
+      // scene 句柄不渲染、连线端点缺失时不渲染,叠加层与可见元素保持一致
+      return element !== undefined && element.type !== 'scene'
+    }),
+  )
   const transientActive = transientHighlight !== null && transientIds.size > 0
   const transientRings = transientActive
     ? [...transientIds]

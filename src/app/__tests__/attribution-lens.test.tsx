@@ -104,6 +104,30 @@ describe('归因透镜默认关闭与显式开启（#195）', () => {
   })
 })
 
+describe('透镜关闭入口与筛选态清理（#195）', () => {
+  it('设置抽屉关闭透镜后重新开启,聚光筛选态不复活', () => {
+    render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
+    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.click(screen.getByTestId('attribution-filter-agent'))
+    expect(screen.getByTestId('attribution-filter-agent').getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(document.querySelector('button.user-settings')!)
+    fireEvent.click(screen.getByTestId('settings-attribution-switch'))
+    expect(screen.queryByTestId('attribution-legend')).toBeNull()
+    fireEvent.click(document.querySelector('.settings-scrim')!)
+    fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
+    expect(screen.getByTestId('attribution-filter-agent').getAttribute('aria-pressed')).toBe(
+      'false',
+    )
+    expect(
+      [...document.querySelectorAll('.canvas-frame svg g[data-element-id]')].some(
+        (node) => (node as HTMLElement).style.opacity === '0.25',
+      ),
+    ).toBe(false)
+  })
+})
+
 describe('瞬态高亮纯派生层（#195）', () => {
   it('轮次并集去重、忽略失败记录，审计条目与协作者集合精确匹配', () => {
     const records: ExecutionRecordEntry[] = [
