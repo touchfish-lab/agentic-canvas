@@ -20,7 +20,7 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
 
     // 2. 点击执行记录中的元素引用 chip 触发高亮聚焦 (@F4.4)
     const workbench = page.getByTestId('right-workbench')
-    const chip = workbench.locator('.element-chip, [data-element-ref], .inline-exec button').first()
+    const chip = workbench.locator('.exec-ref').first()
     if (await chip.isVisible()) {
       await chip.click()
       await expect(
