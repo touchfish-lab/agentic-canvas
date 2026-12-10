@@ -74,7 +74,7 @@ const COMMON_VIEWPORTS = [
 ] as const
 
 /**
- * 画布舞台顶行上与工具条默认位置同高的既有控件：左上角缩放条、右上角归因开关、专注模式的浮岛。
+ * 画布舞台顶行上与工具条默认位置同高的既有控件：左上角缩放条、右上角归因图例、专注模式的浮岛。
  * 这里独立枚举而不复用实现里的选择器，实现漏掉任何一块都会被下面的断言发现。
  */
 const TOP_ROW_CONTROL_TEST_IDS = ['viewport-bar', 'attribution-legend', 'zen-hud'] as const

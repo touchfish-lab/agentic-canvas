@@ -1760,7 +1760,7 @@ function WorkspaceShell({
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   // 导出菜单底部「开发者」分组：默认收起，故障复现包等开发用入口收在这里
   const [exportDeveloperOpen, setExportDeveloperOpen] = useState(false)
-  // 导出是否保留归因角标（issue #161）：独立的本地偏好，默认关闭，不与缩放条「归因」显示联动
+  // 导出是否保留归因角标（issue #161）：独立的本地偏好，默认关闭，不与顶栏「归因透镜」显示联动
   const [exportIncludeBadge, setExportIncludeBadge] = useState(loadExportIncludeBadge)
   const [collabMenuOpen, setCollabMenuOpen] = useState(false)
   const [copiedShareLink, setCopiedShareLink] = useState(false)
@@ -2016,6 +2016,15 @@ function WorkspaceShell({
 
   /** 抽屉收起或切换标签时立即清除高亮,避免悬停来源消失后画布留下残留描边 */
   const clearTransientHighlight = useCallback(() => setTransientHighlight(null), [])
+
+  // 命令面板切标签 / 专注模式隐藏抽屉 / 切换视图时不会派发 mouseleave,由依赖变化统一清理
+  const transientSourceKey = `${rightCollapsed}|${rightTab}|${view}|${zenMode}`
+  const previousTransientSourceKey = useRef(transientSourceKey)
+  useEffect(() => {
+    if (previousTransientSourceKey.current === transientSourceKey) return
+    previousTransientSourceKey.current = transientSourceKey
+    setTransientHighlight(null)
+  }, [transientSourceKey])
 
   /** 执行记录轮次 / 审计条目悬停:上报受影响元素集合,离开时清空(issue #195) */
   const handleTransientHighlight = useCallback((ids: readonly string[]) => {
@@ -4445,7 +4454,7 @@ function WorkspaceShell({
               )}
 
               {/* 左上角可交互视口缩放与归因工具条。
-                  第一行是缩放 / 适应 / 归因; 缩放低于可读下限时, 第二行出现「恢复可读缩放」(issue #153):
+                  第一行是缩放 / 适应 / 归因透镜; 缩放低于可读下限时, 第二行出现「恢复可读缩放」(issue #153):
                   独占一行、不加宽缩放条——窄舞台下加宽会压到右上角的归因图例 */}
               <div className="zoom-pill viewport-bar" data-testid="viewport-bar">
                 <div className="viewport-bar-row">

@@ -2,9 +2,10 @@
  * 归因透镜（issue #195）真机 E2E 冒烟：
  * 1) 清空存储冷启动画布无归因色块 / 徽标，顶栏透镜默认关闭；显式开启后刷新保持；
  * 2) 透镜关闭时悬停抽屉执行记录轮次分组头，画布高亮的 id 集合恰好等于该轮 affectedIds，移开后消失；
- * 3) 悬停态下的 SVG 导出不含瞬态高亮叠加层。
+ * 3) 常规导出路径的 SVG 不含瞬态高亮叠加层（导出净化另由单元测试覆盖悬停态）。
  */
 
+import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../helpers/workbench'
 
@@ -71,7 +72,6 @@ test.describe('归因透镜与瞬态高亮（#195）', () => {
     ])
     const path = await download.path()
     expect(path).not.toBeNull()
-    const { readFileSync } = await import('node:fs')
     const svg = readFileSync(path!, 'utf8')
     expect(svg).not.toContain('data-layer="transient-highlight"')
     expect(svg).not.toContain('data-role="transient-highlight-ring"')

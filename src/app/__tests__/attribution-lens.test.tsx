@@ -11,6 +11,7 @@ import { App } from '../App'
 import {
   affectedIdsForAuditEntry,
   affectedIdsForEpisode,
+  attributionKindForEpisode,
   elementIdsForActor,
   transientHighlightColor,
 } from '../../canvas/attributionHighlight'
@@ -112,6 +113,26 @@ describe('瞬态高亮纯派生层（#195）', () => {
       { ...record('call-4', 'ep-1', ['ignored']), status: 'failure' },
     ]
     expect(affectedIdsForEpisode(records, 'ep-1')).toEqual(['a', 'b', 'c'])
+    expect(attributionKindForEpisode(records, 'ep-1')).toBe('agent')
+    const userRecord = record('call-5', 'ep-3', ['u'])
+    expect(
+      attributionKindForEpisode(
+        [
+          {
+            ...userRecord,
+            result: {
+              ok: true,
+              toolName: 'create_elements',
+              callId: 'call-5',
+              affectedIds: ['u'],
+              transaction: { id: 'tx', origin: 'user', actorId: 'user-local' } as never,
+            },
+          },
+        ],
+        'ep-3',
+      ),
+    ).toBe('user')
+    expect(attributionKindForEpisode([], 'ep-3')).toBe('agent')
     expect(affectedIdsForEpisode(records, 'missing')).toEqual([])
     expect(affectedIdsForAuditEntry(auditEntry(['x', 'x', 'y']))).toEqual(['x', 'y'])
 
@@ -142,6 +163,7 @@ describe('瞬态高亮纯派生层（#195）', () => {
       },
     }
     expect(elementIdsForActor(attributions, ['peer-b', 'user-local'])).toEqual(['e1', 'e3'])
+    expect(elementIdsForActor(attributions, ['user-local', 'peer-self'])).toEqual(['e3'])
     expect(elementIdsForActor(attributions, ['unknown'])).toEqual([])
     expect(transientHighlightColor('agent')).toBe(ATTRIBUTION_PALETTE.agent.accent)
   })

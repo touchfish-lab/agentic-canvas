@@ -9,6 +9,7 @@
 import type { ExecutionRecordEntry } from '../agent/panel/types'
 import type { AuditLogEntry } from './auditTrail'
 import { ATTRIBUTION_PALETTE, type AttributionKind, type ElementAttribution } from './attribution'
+import { LOCAL_USER_ACTOR_ID } from './interactions/userTransactions'
 
 /** 画布渲染层承载的瞬态高亮叠加层数据 */
 export interface TransientHighlight {
@@ -48,6 +49,32 @@ export function affectedIdsForEpisode(
 /** 某条操作时间线记录的受影响元素集合 */
 export function affectedIdsForAuditEntry(entry: AuditLogEntry): string[] {
   return uniqueIds([entry.affectedIds])
+}
+
+/** 某条执行记录的归因类别：优先用事务 origin / actorId，缺省回落 agent */
+export function attributionKindForRecord(record: ExecutionRecordEntry): AttributionKind {
+  const tx =
+    record.status === 'success' && record.result?.ok === true
+      ? record.result.transaction
+      : undefined
+  if (tx === undefined) return 'agent'
+  if (tx.origin === 'agent') return 'agent'
+  return tx.actorId === LOCAL_USER_ACTOR_ID ? 'user' : 'remote'
+}
+
+/** 某一轮的归因类别：取该轮首条带事务的成功记录 */
+export function attributionKindForEpisode(
+  records: readonly ExecutionRecordEntry[],
+  episode: string,
+): AttributionKind {
+  const first = records.find(
+    (record) =>
+      record.episode === episode &&
+      record.status === 'success' &&
+      record.result?.ok === true &&
+      record.result.transaction !== undefined,
+  )
+  return first === undefined ? 'agent' : attributionKindForRecord(first)
 }
 
 /** 某位协作者作为最后有效写入者的元素集合（本地用户传本地 actorId 集合） */

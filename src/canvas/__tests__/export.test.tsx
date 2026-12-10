@@ -564,3 +564,28 @@ describe('四种导出统一返回成败结果（issue #161）', () => {
     expect(tainted.downloads).toEqual([])
   })
 })
+
+describe('瞬态高亮叠加层导出净化（issue #195）', () => {
+  it('悬停态下的瞬态外环与弱化样式被精确回滚，其它内联样式保留', () => {
+    const svg = svgNode('svg', { width: '1200', height: '800' })
+    const dimmed = svgNode('g', {
+      'data-element-id': 'a',
+      'data-transient-dimmed': 'true',
+      style: 'opacity: 0.25; transition: opacity 140ms ease;',
+    })
+    dimmed.appendChild(svgNode('rect', { x: '1', y: '2' }))
+    const styled = svgNode('g', { 'data-element-id': 'b', style: 'filter: grayscale(1)' })
+    styled.appendChild(svgNode('rect', { x: '3', y: '4' }))
+    const overlay = svgNode('g', { 'data-layer': 'transient-highlight' })
+    overlay.appendChild(svgNode('rect', { 'data-role': 'transient-highlight-ring' }))
+    svg.append(dimmed, styled, overlay)
+
+    const content = serializeCanvasSvg(svg)
+    expect(content).not.toContain('data-layer="transient-highlight"')
+    expect(content).not.toContain('data-role="transient-highlight-ring"')
+    expect(content).not.toContain('data-transient-dimmed')
+    expect(content).not.toContain('opacity: 0.25')
+    expect(content).toContain('filter: grayscale(1)')
+    expect(content.match(/data-element-id="[ab]"/g)).toHaveLength(2)
+  })
+})

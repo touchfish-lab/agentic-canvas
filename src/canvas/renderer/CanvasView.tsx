@@ -960,27 +960,29 @@ export function CanvasView({
     ? [...transientIds]
         .map((id) => elementMap[id])
         .filter((element): element is CanvasElement => element !== undefined)
-        .map((element) => ({
-          id: element.id,
-          bbox: (() => {
-            if (element.type !== 'connector')
-              return computeBoundingBox(element.position, element.size)
-            const from = elementMap[element.fromId]
-            const to = elementMap[element.toId]
-            // 端点缺失时退回落库包围盒,与 ElementView 的渲染缺口处理保持一致
-            if (from === undefined || to === undefined) {
-              return computeBoundingBox(element.position, element.size)
-            }
-            return connectorBoundingBoxFromPoints(
+        .map((element) => {
+          if (element.type !== 'connector')
+            return { id: element.id, bbox: computeBoundingBox(element.position, element.size) }
+          const from = elementMap[element.fromId]
+          const to = elementMap[element.toId]
+          // 两端缺失时 ElementView 不渲染连线,叠加层同样跳过,避免出现悬空高亮环
+          if (from === undefined || to === undefined) return null
+          return {
+            id: element.id,
+            bbox: connectorBoundingBoxFromPoints(
               computeConnectorPathPoints(
                 from,
                 to,
                 element.fromAnchor ?? 'auto',
                 element.toAnchor ?? 'auto',
               ),
-            )
-          })(),
-        }))
+            ),
+          }
+        })
+        .filter(
+          (ring): ring is { id: string; bbox: ReturnType<typeof computeBoundingBox> } =>
+            ring !== null,
+        )
     : []
 
   const handleClick = (event: ReactMouseEvent<SVGSVGElement>) => {

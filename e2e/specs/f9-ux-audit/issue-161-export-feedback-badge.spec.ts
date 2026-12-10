@@ -362,7 +362,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     await enableAttributionLens(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
-    // 前置：画布默认显示归因，元素右上角确实有「我」角标
+    // 前置：显式开启透镜后画布显示归因，元素右上角确实有「我」角标
     await expect(canvasBadges(page)).toHaveCount(1)
 
     // 1. 首次打开：开关关闭，且没有写过偏好
@@ -518,7 +518,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
       `${descriptionContrast.ratio.toFixed(2)}:1（前景 ${descriptionContrast.fg} / 背景 ${descriptionContrast.bg}）`,
     )
 
-    // 3. 缩放条关闭「归因」：画布上不再显示角标，此时打开开关会提示导出结果同样不含角标
+    // 3. 顶栏关闭「归因透镜」：画布上不再显示角标，此时打开开关会提示导出结果同样不含角标
     await page.keyboard.press('Escape')
     await page.getByTestId('attribution-toggle-btn').click()
     await expect(canvasBadges(page)).toHaveCount(0)

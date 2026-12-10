@@ -11,9 +11,9 @@
 - `CanvasViewProps.transientHighlight?: { readonly ids: readonly string[]; readonly origin: AttributionKind }` 为可选 prop；缺省 / `ids` 为空时渲染层零额外节点。
 - 高亮集合由 `WorkspaceShell` 的 `transientHighlight` state 与 `attributionSummary` / `auditSummary` 纯派生，不写 Store、不新增事务、不进持久化。来源分三类：
   - 执行记录轮次：`ExecutionRecordEntry` 中同一 `episode` 的成功记录 `result.affectedIds` 去重并集；
-  - 审计时间线：`AuditLogEntry.affectedIds`，与轮次高亮同构；
+  - 审计时间线：`AuditLogEntry.affectedIds`，与轮次高亮同构，渲染层统一与现存元素取交集；
   - 协作者：`attributionSummary.byElementId` 中 `kind === 'remote'` 且 `actorId === 目标 actorId` 的元素（本地头像映射为 `user`，使用本地 actorId 集合）。
-- `origin` 取该来源的归因类别（轮次 / 条目用 `entry.actorKind`，协作者头像用 `remote`；本地头像用 `user`），颜色沿用 `ATTRIBUTION_PALETTE[origin].accent`；没有对应归因信息时回落 `agent`，保证视觉一致。
+- `origin` 取该来源的归因类别（轮次按该轮事务 origin / actorId 派生，条目用 `entry.actorKind`，协作者头像用 `remote`；本地头像用 `user`），颜色沿用 `ATTRIBUTION_PALETTE[origin].accent`；没有对应归因信息时回落 `agent`，保证视觉一致。
 
 ## D3. 渲染层叠加层与导出隔离
 
@@ -26,7 +26,7 @@
 - `ExecutionLog` 新增可选 `onTransientHighlight?: (ids: readonly string[]) => void`：分组头 `onMouseEnter` / `onMouseLeave` / `onFocus` / `onBlur` 分别传入该轮并集与空数组；`onBlur` 用 `relatedTarget` 是否仍在该分组内避免子元素间切换时闪烁。
 - `AuditTimeline` 新增同名可选回调：卡片 `onMouseEnter` / `onMouseLeave` / `onFocus` / `onBlur` 传入该条 `affectedIds`；卡片设 `tabIndex={0}` 以支持键盘 focus。
 - `AgentPanel` 透传 `onTransientHighlight` 到 `ExecutionLog`；`App.tsx` 的 `WorkspaceShell` 对抽屉执行记录与审计面板分别注入回调，协同浮层头像与 `collab-peer-list` 行注入按 `actorId` 派生集合的回调。
-- 抽屉收起、标签切换、组件卸载时由回调的 `[]` 与 `useEffect` 清理清除高亮，保证「离开即清除」；不新增快捷键，`Alt` 语义保持不变。
+- 抽屉收起、标签切换、组件卸载时由回调的空集合与依赖 `rightCollapsed` / `rightTab` / `view` / `zenMode` 的清理 effect 清除高亮，保证「离开即清除」；不新增快捷键，`Alt` 语义保持不变。
 
 ## D5. 旧用例适配与验收
 
