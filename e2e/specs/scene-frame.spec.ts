@@ -56,10 +56,11 @@ function seededDocument() {
         intro: '预置场景',
         root: '根节点',
         branches: [
-          { title: '分支一', details: ['要点一'] },
-          { title: '分支二', details: ['要点二'] },
+          { label: '分支一', detail: '要点一' },
+          { label: '分支二', detail: '要点二' },
         ],
-        specs: [],
+        specs: [{ label: '参数', value: '值' }],
+        conclusion: '结论胶囊',
         suitableFor: '冒烟测试',
       },
       position: { x: 100, y: 100 },
@@ -117,16 +118,24 @@ test.describe('Scene Frame 容器与归属边界（#199）', () => {
     const detached = await positions(page)
     expect(detached.a).not.toBe(before.a)
 
-    // 3. 一键重排:解绑节点坐标不变,框内其余节点按引擎重排
+    // 3. 一键重排:引擎按合法 spec 重建归属元素,解绑节点坐标不变
     await page.getByTestId('scene-frame-reflow').click()
+    await expect
+      .poll(
+        async () =>
+          (await positions(page))['a'] === detached.a && (await page.locator(ALL).count()) > 2,
+      )
+      .toBe(true)
     await expect(page.getByTestId('workbench-toast')).toHaveCount(0)
-    await expect(page.locator(ALL)).toHaveCount(2)
     const afterReflow = await positions(page)
     expect(afterReflow.a).toBe(detached.a)
+    expect(Object.keys(afterReflow).length).toBeGreaterThan(2)
 
-    // 4. 普通撤销恢复解绑归属:Frame 再次包住 a
+    // 4. 普通撤销:先撤销重排事务,再撤销解绑事务,Frame 重新包住 a
     await page.locator('.canvas-stage').click({ position: { x: 5, y: 5 } })
     await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    await expect(page.locator(ALL)).toHaveCount(2)
     await expect(frame).toBeVisible()
     const restoredFrame = await frame.locator('[data-role="scene-frame-border"]').boundingBox()
     const restoredNode = await page
@@ -138,7 +147,7 @@ test.describe('Scene Frame 容器与归属边界（#199）', () => {
     expect(restoredNode!.x).toBeGreaterThanOrEqual(restoredFrame!.x)
     expect(restoredNode!.y).toBeGreaterThanOrEqual(restoredFrame!.y)
 
-    // 5. 标题栏整框平移,一次撤销整体回位;解绑期间平移不误伤自由图元
+    // 5. 标题栏整框平移,一次撤销整体回位;归属节点同步移动
     const beforeMove = await positions(page)
     const title = page.locator('[data-role="scene-frame-title"]')
     const titleBox = await title.boundingBox()

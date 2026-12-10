@@ -21,6 +21,7 @@ import {
 } from '../renderer/sceneFrame'
 import { serializeCanvasSvg } from '../export'
 import { createCanvasStore } from '../store'
+import { buildEpisodeRevertPlan } from '../../app/useCanvasUndo'
 import { ElementLwwTracker } from '../collab/lww'
 import { LocalHlcClock } from '../interactions/userTransactions'
 
@@ -138,6 +139,38 @@ describe('Scene Frame 渲染层（#199）', () => {
     expect(content).not.toContain('data-layer="scene-frames"')
     expect(content).not.toContain('scene-frame-reflow')
     expect(content.match(/data-element-id="[abfree]+"/g)?.length).toBeGreaterThan(0)
+  })
+})
+
+describe('Scene Frame 撤销重演（#199）', () => {
+  it('按 episode 定向撤回不把空串墓碑当作有效 sceneId', () => {
+    const store = createCanvasStore()
+    const seed: AttributedTransaction = {
+      id: 'tx-seed-undo',
+      origin: 'agent',
+      actorId: 'agent-test',
+      episode: 'ep-seed',
+      hlc: createHlc(1_000, 1),
+      operations: Object.values(seedElements()).map((element) => ({
+        kind: 'create' as const,
+        element,
+      })),
+    }
+    store.applyTransaction(seed)
+    store.applyTransaction(
+      buildUserUpdateTransaction(
+        [{ elementId: 'a', patch: { position: { x: 700, y: 400 }, sceneId: '' } }],
+        undefined,
+        'user-local',
+      ),
+    )
+    const snap = store.getSnapshot()
+    const plan = buildEpisodeRevertPlan(snap.transactions, snap.document, 'ep-seed')
+    expect(plan.preview.canRevert).toBe(true)
+    if (!plan.preview.canRevert) return
+    for (const op of plan.operations) {
+      if (op.kind === 'create') expect((op.element as { sceneId?: string }).sceneId).not.toBe('')
+    }
   })
 })
 
