@@ -186,5 +186,18 @@ describe('Scene Frame 解绑事务（#199）', () => {
     expect(outcome.applied).toBe(true)
     expect(remoteStore.getDocument().elements.a!.sceneId).toBeUndefined()
     expect(remoteStore.getDocument().elements.a!.position).toEqual({ x: 700, y: 400 })
+
+    // B 端落库的是 effectiveTx:必须仍带可序列化墓碑,新端回放 B 事务流时不会复活归属
+    const effectiveTx = remoteStore.getSnapshot().transactions.at(-1)!
+    const detachPatch = effectiveTx.operations.find(
+      (op) => op.kind === 'update' && op.elementId === 'a',
+    )
+    expect(detachPatch?.kind === 'update' && detachPatch.patch.sceneId).toBe('')
+    const replayStore = createCanvasStore()
+    replayStore.applyTransaction(
+      JSON.parse(JSON.stringify(before.transactions[0]!)) as AttributedTransaction,
+    )
+    replayStore.applyTransaction(JSON.parse(JSON.stringify(effectiveTx)) as AttributedTransaction)
+    expect(replayStore.getDocument().elements.a!.sceneId).toBeUndefined()
   })
 })

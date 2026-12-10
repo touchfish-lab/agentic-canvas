@@ -37,7 +37,7 @@ import { hasOpenModal } from '../interactions/modalGuard'
 import { connectorBoundingBoxFromPoints, roundedPolylinePath } from './connectorPath'
 import { ElementView } from './ElementView'
 import { SceneFrameLayer } from './SceneFrameLayer'
-import { collectSceneFrames, isInsideFrame, sceneFrameChildren } from './sceneFrame'
+import { collectSceneFrames, isInsideFrame, sceneFrameMoveElements } from './sceneFrame'
 import { DEFAULT_CANVAS_VISUAL_THEME, type CanvasVisualTheme } from './theme'
 import { useCanvasSnapshot } from './useCanvasSnapshot'
 
@@ -507,17 +507,19 @@ export function CanvasView({
 
   /** Frame 标题栏整体平移:独立手势,不污染既有 drag.preview 语义 */
   const beginFrameDrag = (event: ReactPointerEvent<SVGGElement>, sceneId: string) => {
-    if (interactionDisabled || isCreateMode || onSceneFrameMove === undefined) return
+    if (interactionDisabled || isCreateMode || event.button !== 0 || onSceneFrameMove === undefined)
+      return
     event.stopPropagation()
     event.preventDefault()
     const svg = event.currentTarget.ownerSVGElement
     svg?.setPointerCapture?.(event.pointerId)
     const children: Record<string, { position: Point; size: Size }> = {}
-    for (const child of sceneFrameChildren(snapshot.document.elements, sceneId)) {
+    for (const child of sceneFrameMoveElements(snapshot.document.elements, sceneId)) {
       children[child.id] = { position: child.position, size: child.size }
     }
     const scene = snapshot.document.elements[sceneId]
     if (scene !== undefined) children[scene.id] = { position: scene.position, size: scene.size }
+    suppressNextBlankClickRef.current = true
     setFrameDrag({ sceneId, start: toCanvasPoint(event, svg), delta: { x: 0, y: 0 }, children })
   }
 
@@ -525,6 +527,7 @@ export function CanvasView({
     if (frameDrag === null || onSceneFrameMove === undefined) return
     const { delta, children } = frameDrag
     if (delta.x === 0 && delta.y === 0) {
+      suppressNextBlankClickRef.current = true
       setFrameDrag(null)
       return
     }
@@ -595,11 +598,13 @@ export function CanvasView({
 
     if (frameDrag !== null) {
       const point = toCanvasPoint(event, event.currentTarget)
-      const entries = Object.values(frameDrag.children)
-      const minX = Math.min(...entries.map((item) => item.position.x))
-      const minY = Math.min(...entries.map((item) => item.position.y))
-      const maxX = Math.max(...entries.map((item) => item.position.x + item.size.width))
-      const maxY = Math.max(...entries.map((item) => item.position.y + item.size.height))
+      // 夹取只按真实归属节点计算:scene 句柄包围盒可能陈旧且天然覆盖整框
+      const entries = Object.entries(frameDrag.children).filter(([id]) => id !== frameDrag.sceneId)
+      const boxes = entries.map(([, item]) => item)
+      const minX = Math.min(...boxes.map((item) => item.position.x))
+      const minY = Math.min(...boxes.map((item) => item.position.y))
+      const maxX = Math.max(...boxes.map((item) => item.position.x + item.size.width))
+      const maxY = Math.max(...boxes.map((item) => item.position.y + item.size.height))
       setFrameDrag({
         ...frameDrag,
         delta: {

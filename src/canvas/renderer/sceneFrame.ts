@@ -40,6 +40,16 @@ export function sceneFrameChildren(
   )
 }
 
+/** 整框平移需要同步移动的归属元素:含 connector 的投影包围盒 */
+export function sceneFrameMoveElements(
+  elements: Readonly<Record<string, CanvasElement>>,
+  sceneId: string,
+): readonly CanvasElement[] {
+  return Object.values(elements).filter(
+    (element) => element.sceneId === sceneId && element.type !== 'scene',
+  )
+}
+
 /** 归属子元素的原始包围盒（不含 padding），与 buildSceneElement 同一口径 */
 export function sceneChildrenBox(
   elements: Readonly<Record<string, CanvasElement>>,

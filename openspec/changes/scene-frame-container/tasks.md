@@ -2,7 +2,7 @@
 
 ## 1. OpenSpec 工件与纯派生层
 
-- [x] 1.1 建立 `openspec/changes/scene-frame-container` 四件工件与 scene-layout / scene-editing / canvas-rendering 三份 delta spec，`openspec validate` 通过
+- [x] 1.1 建立 `openspec/changes/scene-frame-container` 四件工件与 scene-layout / scene-editing / canvas-rendering 四份 delta spec（含 workbench-ui 计数同步），`openspec validate` 通过
 - [x] 1.2 新增 `src/canvas/renderer/sceneFrame.ts`：包围盒、Frame 收集、边界判定、剩余子节点句柄几何纯函数
 
 ## 2. Frame 渲染与一键重排

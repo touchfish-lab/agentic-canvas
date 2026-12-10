@@ -72,7 +72,8 @@ function buildUpdatePatch(current: CanvasElement, desired: CanvasElement): Parti
   const patch: Record<string, unknown> = { ...desired }
   for (const key of Object.keys(current)) {
     if (!(key in desired)) {
-      patch[key] = undefined
+      // sceneId 用可序列化空串墓碑,避免 JSON 事务流丢掉 undefined 后归属复活
+      patch[key] = key === 'sceneId' ? '' : undefined
     }
   }
   return patch as Partial<CanvasElement>
