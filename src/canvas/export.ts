@@ -124,6 +124,26 @@ export function serializeCanvasSvg(
     }
   }
 
+  // 语义缩放(issue #200):导出恒定近景,按元数据回填全文与字号并还原 foreignObject 几何
+  for (const node of Array.from(clone.querySelectorAll('[data-lod-full-text]'))) {
+    const fullText = node.getAttribute('data-lod-full-text') ?? ''
+    node.textContent = fullText
+    const nearFontSize = node.getAttribute('data-lod-font-size')
+    if (nearFontSize !== null && node instanceof HTMLElement) {
+      node.style.fontSize = `${nearFontSize}px`
+    }
+    node.removeAttribute('data-lod-full-text')
+    node.removeAttribute('data-lod-font-size')
+  }
+  for (const node of Array.from(clone.querySelectorAll('foreignObject[data-lod-scale]'))) {
+    for (const key of ['x', 'y', 'width', 'height']) {
+      const near = node.getAttribute(`data-lod-near-${key}`)
+      if (near !== null) node.setAttribute(key, near)
+      node.removeAttribute(`data-lod-near-${key}`)
+    }
+    node.removeAttribute('data-lod-scale')
+  }
+
   // 独立 XML / Image 解码环境下,<foreignObject> 内部 HTML 根节点必须显式声明 XHTML 命名空间,否则文本在真机导出 SVG/PNG 中不可见
   for (const foreignObject of Array.from(clone.querySelectorAll('foreignObject'))) {
     for (const child of Array.from(foreignObject.children)) {

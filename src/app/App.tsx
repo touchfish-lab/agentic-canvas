@@ -26,6 +26,7 @@ import {
 } from '../canvas/persistence'
 import { repairEmptyScenes } from '../canvas/layout/scene'
 import { CanvasView, type ElementMoveItem } from '../canvas/renderer/CanvasView'
+import { resolveLod } from '../canvas/renderer/lod'
 import { polylineMidpoint } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
@@ -1788,6 +1789,8 @@ function WorkspaceShell({
 
   const autoFitScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, view === 'canvas')
   const effectiveScale = manualScale ?? autoFitScale
+  // 语义缩放(issue #200):离散三档字符串,同档连续缩放不触发文字层重算
+  const canvasLod = useMemo(() => resolveLod(effectiveScale), [effectiveScale])
 
   const elements = Object.values(snapshot.document.elements)
   const visibleElements = elements.filter((el) => el.type !== 'scene')
@@ -4242,6 +4245,8 @@ function WorkspaceShell({
                     activeCreateTool={activeCreateTool}
                     onCreateAtPoint={handleCreateAtPoint}
                     plannedPreview={harness.pendingApproval?.plan ?? null}
+                    lod={canvasLod}
+                    viewportScale={effectiveScale}
                     showAttribution={attributionEnabled}
                     attributions={attributionSummary.byElementId}
                     attributionFilter={attributionFilter}

@@ -26,6 +26,13 @@ import type {
 import { computeBoundingBox, computeConnectorPathPoints } from '../../shared/geometry'
 import { displayImageSrc } from './imageSrc'
 import {
+  lodDisplayText,
+  lodLabelFontSize,
+  lodLabelScale,
+  LOD_FAR_CONNECTOR_STROKE_WIDTH,
+  type CanvasLod,
+} from './lod'
+import {
   ATTRIBUTION_PALETTE,
   type ElementAttribution,
   formatAttributionBadge,
@@ -78,6 +85,8 @@ function ElementLabel({
   textShadow,
   textFill,
   opacity,
+  lod = 'near',
+  viewportScale = 1,
 }: {
   readonly text: string
   readonly x: number
@@ -97,11 +106,35 @@ function ElementLabel({
   readonly textShadow?: 'auto' | 'none' | 'poster'
   readonly textFill?: 'solid' | 'gold' | 'silver'
   readonly opacity?: number
+  readonly lod?: CanvasLod
+  readonly viewportScale?: number
 }) {
+  const display = lodDisplayText(text, lod)
+  const labelFontSize =
+    lod === 'far'
+      ? lodLabelFontSize(fontSize, viewportScale, lod)
+      : fitFontSize(display, width, height, fontSize)
+  const labelScale = lodLabelScale(fontSize, viewportScale, lod)
+  const labelWidth = Math.max(1, width * labelScale)
+  const labelHeight = Math.max(1, height * labelScale)
+  const labelX = x - (labelWidth - width) / 2
+  const labelY = y - (labelHeight - height) / 2
   return (
-    <foreignObject x={x} y={y} width={Math.max(1, width)} height={Math.max(1, height)}>
+    <foreignObject
+      x={labelX}
+      y={labelY}
+      width={labelWidth}
+      height={labelHeight}
+      data-lod-scale={lod === 'far' ? labelScale : undefined}
+      data-lod-near-x={lod === 'far' ? x : undefined}
+      data-lod-near-y={lod === 'far' ? y : undefined}
+      data-lod-near-width={lod === 'far' ? width : undefined}
+      data-lod-near-height={lod === 'far' ? height : undefined}
+    >
       <div
         data-role="element-label"
+        data-lod-full-text={lod === 'near' ? undefined : text}
+        data-lod-font-size={lod === 'near' ? undefined : fitFontSize(text, width, height, fontSize)}
         style={{
           width: '100%',
           height: '100%',
@@ -112,7 +145,7 @@ function ElementLabel({
           justifyContent:
             align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start',
           textAlign: align,
-          fontSize: fitFontSize(text, width, height, fontSize),
+          fontSize: labelFontSize,
           fontFamily: fontFamily ?? 'sans-serif',
           fontStyle,
           fontWeight,
@@ -152,7 +185,7 @@ function ElementLabel({
           whiteSpace: 'pre-wrap',
         }}
       >
-        {text}
+        {display}
       </div>
     </foreignObject>
   )
@@ -162,9 +195,13 @@ function ElementLabel({
 function TextElementView({
   element,
   canvasTheme,
+  lod,
+  viewportScale,
 }: {
   readonly element: TextElement
   readonly canvasTheme: CanvasVisualTheme
+  readonly lod: CanvasLod
+  readonly viewportScale: number
 }) {
   const style = element.style as TextElementStyle
   return (
@@ -187,6 +224,8 @@ function TextElementView({
       textShadow={style.textShadow}
       textFill={style.textFill}
       opacity={style.opacity}
+      lod={lod}
+      viewportScale={viewportScale}
     />
   )
 }
@@ -195,9 +234,13 @@ function TextElementView({
 function ShapeElementView({
   element,
   canvasTheme,
+  lod,
+  viewportScale,
 }: {
   readonly element: ShapeElement
   readonly canvasTheme: CanvasVisualTheme
+  readonly lod: CanvasLod
+  readonly viewportScale: number
 }) {
   const { x, y } = element.position
   const { width, height } = element.size
@@ -314,6 +357,8 @@ function ShapeElementView({
           fontSize={style.fontSize ?? 14}
           color={textColor}
           align="center"
+          lod={lod}
+          viewportScale={viewportScale}
         />
       )}
     </g>
@@ -358,20 +403,22 @@ function ConnectorElementView({
   element,
   points,
   canvasTheme,
+  lod,
 }: {
   readonly element: ConnectorElement
   readonly points: readonly Point[]
   readonly canvasTheme: CanvasVisualTheme
+  readonly lod: CanvasLod
 }) {
   const style = element.style
   const stroke = style.stroke ?? canvasTheme.connectorStroke
-  const strokeWidth = style.strokeWidth ?? 2
+  const strokeWidth = lod === 'far' ? LOD_FAR_CONNECTOR_STROKE_WIDTH : (style.strokeWidth ?? 2)
   const d = roundedPolylinePath(points)
   const mid = polylineMidpoint(points)
   // 审查整改 5.6: 为每条连线生成独立描边色 marker, 不依赖 Safari 兼容性存疑的 context-stroke
   const startMarkerId = `connector-arrow-start-${element.id}`
   const endMarkerId = `connector-arrow-end-${element.id}`
-  const hasLabel = element.text !== undefined && element.text !== ''
+  const hasLabel = lod !== 'far' && element.text !== undefined && element.text !== ''
   const labelWidth = hasLabel ? Math.min(220, Math.max(36, element.text!.length * 11 + 16)) : 0
 
   return (
@@ -445,6 +492,7 @@ function ConnectorElementView({
           />
           <text
             data-role="connector-label"
+            data-lod-full-text={element.text}
             x={mid.x}
             y={mid.y - 6}
             textAnchor="middle"
@@ -534,6 +582,8 @@ export function ElementView({
   focused,
   attribution,
   dimmed = false,
+  lod = 'near',
+  viewportScale = 1,
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
   onPointerDown,
 }: {
@@ -543,6 +593,8 @@ export function ElementView({
   readonly focused: boolean
   readonly attribution?: ElementAttribution
   readonly dimmed?: boolean
+  readonly lod?: CanvasLod
+  readonly viewportScale?: number
   readonly canvasTheme?: CanvasVisualTheme
   readonly onPointerDown?: (event: ReactPointerEvent<SVGGElement>) => void
 }) {
@@ -550,9 +602,23 @@ export function ElementView({
   let connectorPoints: readonly Point[] | null = null
 
   if (element.type === 'text') {
-    content = <TextElementView element={element} canvasTheme={canvasTheme} />
+    content = (
+      <TextElementView
+        element={element}
+        canvasTheme={canvasTheme}
+        lod={lod}
+        viewportScale={viewportScale}
+      />
+    )
   } else if (element.type === 'shape') {
-    content = <ShapeElementView element={element} canvasTheme={canvasTheme} />
+    content = (
+      <ShapeElementView
+        element={element}
+        canvasTheme={canvasTheme}
+        lod={lod}
+        viewportScale={viewportScale}
+      />
+    )
   } else if (element.type === 'image') {
     content = <ImageElementView element={element} />
   } else if (element.type === 'scene') {
@@ -574,6 +640,7 @@ export function ElementView({
           element={element}
           points={connectorPoints}
           canvasTheme={canvasTheme}
+          lod={lod}
         />
       )
     }
