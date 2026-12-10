@@ -44,7 +44,7 @@ test.describe('归因透镜与瞬态高亮（#195）', () => {
 
     // 2. 抽屉里执行记录轮次分组头：悬停时高亮该轮 affectedIds 中现存元素
     const drawer = page.getByTestId('right-workbench')
-    const episodeHeader = drawer.locator('[data-testid="inline-exec-episode-group"]').first()
+    const episodeHeader = drawer.getByTestId('exec-episode-header').first()
     await expect(episodeHeader).toBeVisible()
     const AI_ELEMENTS = '.canvas-frame svg g[data-element-id]:not([data-element-id^="el-id-"])'
     const episodeIds = await page
