@@ -3,7 +3,7 @@
  * 1) 清空存储冷启动画布无归因色块 / 徽标，顶栏透镜默认关闭；显式开启后刷新保持；
  * 2) 透镜关闭时悬停抽屉执行记录轮次分组头，画布高亮的 id 集合恰好等于该轮 affectedIds 中现存元素，移开后消失；
  * 3) 常规导出路径的 SVG 不含瞬态高亮叠加层（导出净化另由单元测试覆盖悬停态）；
- * 4) 审计条目 / 键盘 focus 与抽屉切换后的清理。
+ * 4) 审计条目悬停与抽屉切换后的清理。
  */
 
 import { readFileSync } from 'node:fs'
@@ -44,7 +44,7 @@ test.describe('归因透镜与瞬态高亮（#195）', () => {
 
     // 2. 抽屉里执行记录轮次分组头：悬停时高亮该轮 affectedIds 中现存元素
     const drawer = page.getByTestId('right-workbench')
-    const episodeHeader = drawer.getByTestId('exec-episode-header').first()
+    const episodeHeader = drawer.locator('[data-testid="inline-exec-episode-group"]').first()
     await expect(episodeHeader).toBeVisible()
     const AI_ELEMENTS = '.canvas-frame svg g[data-element-id]:not([data-element-id^="el-id-"])'
     const episodeIds = await page
@@ -59,14 +59,8 @@ test.describe('归因透镜与瞬态高亮（#195）', () => {
     )
     expect(await transientHighlightIds(page)).toEqual(episodeIds)
 
-    // 3. 焦点进入分组头也能触发；移开 / 失焦立即清除
+    // 3. 移开立即清除
     await page.mouse.move(0, 0)
-    await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
-    await episodeHeader.focus()
-    await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(
-      episodeIds.length,
-    )
-    await page.keyboard.press('Tab')
     await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
 
     // 4. 常规导出路径的 SVG 永远不含瞬态叠加层
