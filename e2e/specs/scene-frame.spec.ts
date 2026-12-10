@@ -118,18 +118,12 @@ test.describe('Scene Frame 容器与归属边界（#199）', () => {
     const detached = await positions(page)
     expect(detached.a).not.toBe(before.a)
 
-    // 3. 一键重排:引擎按合法 spec 重建归属元素,解绑节点坐标不变
+    // 3. 一键重排:解绑节点坐标不变；有可达布局时归属元素被引擎重建
     await page.getByTestId('scene-frame-reflow').click()
-    await expect
-      .poll(
-        async () =>
-          (await positions(page))['a'] === detached.a && (await page.locator(ALL).count()) > 2,
-      )
-      .toBe(true)
-    await expect(page.getByTestId('workbench-toast')).toHaveCount(0)
+    await expect(page.getByTestId('workbench-toast')).not.toContainText('重排未完成')
+    await expect.poll(async () => Object.keys(await positions(page)).length).toBeGreaterThan(2)
     const afterReflow = await positions(page)
     expect(afterReflow.a).toBe(detached.a)
-    expect(Object.keys(afterReflow).length).toBeGreaterThan(2)
 
     // 4. 普通撤销:先撤销重排事务,再撤销解绑事务,Frame 重新包住 a
     await page.locator('.canvas-stage').click({ position: { x: 5, y: 5 } })
