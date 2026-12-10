@@ -126,10 +126,12 @@ export function serializeCanvasSvg(
     }
   }
 
-  // 瞬态高亮期间的非目标元素弱化是编辑态样式,导出时恢复不透明
+  // 瞬态高亮期间的非目标元素弱化是编辑态样式,导出时精确回滚
+  // 仅当 style 恰好等于瞬态弱化的两条声明时才删除,避免抹掉归因筛选弱化或元素原有内联样式
+  const TRANSIENT_DIM_STYLE = 'opacity: 0.25; transition: opacity 140ms ease;'
   for (const node of Array.from(clone.querySelectorAll('[data-transient-dimmed]'))) {
     node.removeAttribute('data-transient-dimmed')
-    if (node instanceof Element && node.getAttribute('style')?.includes('opacity: 0.25')) {
+    if (node instanceof Element && node.getAttribute('style')?.trim() === TRANSIENT_DIM_STYLE) {
       node.removeAttribute('style')
     }
   }

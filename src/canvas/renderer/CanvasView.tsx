@@ -1162,7 +1162,7 @@ export function CanvasView({
             const elemAttr = showAttribution ? attributions?.[element.id] : undefined
             const dimmed =
               showAttribution && attributionFilter !== null && elemAttr?.kind !== attributionFilter
-            const transientDimmed = transientActive && !transientIds.has(element.id)
+            const transientDimmed = transientActive && !transientIds.has(element.id) && !dimmed
             return (
               <ElementView
                 key={element.id}
@@ -1184,7 +1184,7 @@ export function CanvasView({
             const elemAttr = showAttribution ? attributions?.[element.id] : undefined
             const dimmed =
               showAttribution && attributionFilter !== null && elemAttr?.kind !== attributionFilter
-            const transientDimmed = transientActive && !transientIds.has(element.id)
+            const transientDimmed = transientActive && !transientIds.has(element.id) && !dimmed
             return (
               <g
                 key={element.id}

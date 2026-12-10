@@ -10,7 +10,8 @@
  * - 支持显示「已撤回」状态与「撤回此轮」按钮。
  */
 
-import { affectedIdsForEpisode } from '../../canvas/attributionHighlight'
+import { affectedIdsForEpisode, attributionKindForEpisode } from '../../canvas/attributionHighlight'
+import type { AttributionKind } from '../../canvas/attribution'
 import type { AgentPanelDeps, ExecutionRecordEntry } from './types'
 import { toolResultText } from './toolResultEcho'
 import { AlertIcon, CheckIcon, LoaderIcon } from './icons'
@@ -32,8 +33,11 @@ export function ExecutionLog({
   readonly elementLabels?: Readonly<Record<string, string>>
   readonly revertedEpisodes?: ReadonlySet<string>
   readonly onRevertEpisode?: (episode: string) => void
-  /** 悬停 / 聚焦轮次分组头时的瞬态高亮上报(离开时传空数组) */
-  readonly onTransientHighlight?: (ids: readonly string[]) => void
+  /** 悬停 / 聚焦轮次分组头时的瞬态高亮上报(离开时传空集合) */
+  readonly onTransientHighlight?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
 }) {
   if (records.length === 0) return null
 
@@ -67,20 +71,25 @@ export function ExecutionLog({
             item.result?.ok === true &&
             item.result.transaction !== undefined,
         )
-        const episodeIds = affectedIdsForEpisode(records, episode)
+        const episodeHighlight = {
+          ids: affectedIdsForEpisode(records, episode),
+          origin: attributionKindForEpisode(records, episode),
+        }
         return (
           <article key={episode} className="exec-group" data-episode={episode}>
             <header
               className="exec-group-header"
               tabIndex={0}
               data-testid="exec-episode-header"
-              onMouseEnter={() => onTransientHighlight?.(episodeIds)}
-              onMouseLeave={() => onTransientHighlight?.([])}
-              onFocus={() => onTransientHighlight?.(episodeIds)}
+              onMouseEnter={() => onTransientHighlight?.(episodeHighlight)}
+              onMouseLeave={() =>
+                onTransientHighlight?.({ ids: [], origin: episodeHighlight.origin })
+              }
+              onFocus={() => onTransientHighlight?.(episodeHighlight)}
               onBlur={(event) => {
                 // 焦点在同一分组内移动时不清除,避免闪烁
                 if (event.currentTarget.contains(event.relatedTarget)) return
-                onTransientHighlight?.([])
+                onTransientHighlight?.({ ids: [], origin: episodeHighlight.origin })
               }}
             >
               <span>指令 {index + 1}</span>

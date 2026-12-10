@@ -14,7 +14,8 @@ import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFil
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { ThinkingEffort } from '../runtime/providers/types'
 import { ExecutionLog, RecordCard } from './ExecutionLog'
-import { affectedIdsForEpisode } from '../../canvas/attributionHighlight'
+import { affectedIdsForEpisode, attributionKindForEpisode } from '../../canvas/attributionHighlight'
+import type { AttributionKind } from '../../canvas/attribution'
 import { ModeSelect } from './ModeSelect'
 import { replyDisplayTexts } from './toolResultEcho'
 import {
@@ -180,7 +181,10 @@ export interface AgentPanelProps {
   /** `@` 浮层悬停时纯高亮回调（不强制平移视口，避免鼠标扫过时画布跳动） */
   readonly onHoverHighlight?: (ids: readonly string[]) => void
   /** 执行记录轮次分组头悬停 / 聚焦时的瞬态归因高亮上报 */
-  readonly onTransientHighlight?: (ids: readonly string[]) => void
+  readonly onTransientHighlight?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
   /** 从 `+` 菜单导入画布 JSON 或故障复现包 */
   readonly onImportCanvasFile?: (file: File) => void
   /** 画布元素可读标签映射,供引用胶囊显示可读标题 */
@@ -801,6 +805,14 @@ function AgentPanelView({
 
   // Agent 回复里与本轮工具结果原文重复的部分不再渲染(issue #163)。
   // 右侧协作舱与全屏对话视图复用同一会话源,两处按同一份对照表取舍,行为一致。
+  const reportEpisodeHighlight = (episode: string) =>
+    onTransientHighlight?.({
+      ids: affectedIdsForEpisode(records, episode),
+      origin: attributionKindForEpisode(records, episode),
+    })
+  const clearEpisodeHighlight = (episode: string) =>
+    onTransientHighlight?.({ ids: [], origin: attributionKindForEpisode(records, episode) })
+
   const replyTexts = useMemo(() => replyDisplayTexts(entries, records), [entries, records])
   // 去重后无内容可显示的回复不渲染(dock / feed 形态的消息流)
   const visibleEntries = useMemo(
@@ -901,19 +913,21 @@ function AgentPanelView({
                                 className="exec-group inline-exec"
                                 data-episode={ep}
                                 data-testid="inline-exec-episode-group"
-                                tabIndex={0}
-                                onMouseEnter={() =>
-                                  onTransientHighlight?.(affectedIdsForEpisode(records, ep))
-                                }
-                                onMouseLeave={() => onTransientHighlight?.([])}
-                                onFocus={() =>
-                                  onTransientHighlight?.(affectedIdsForEpisode(records, ep))
-                                }
-                                onBlur={(event) => {
-                                  if (event.currentTarget.contains(event.relatedTarget)) return
-                                  onTransientHighlight?.([])
-                                }}
                               >
+                                <header
+                                  className="exec-group-header"
+                                  data-testid="exec-episode-header"
+                                  tabIndex={0}
+                                  onMouseEnter={() => reportEpisodeHighlight(ep)}
+                                  onMouseLeave={() => clearEpisodeHighlight(ep)}
+                                  onFocus={() => reportEpisodeHighlight(ep)}
+                                  onBlur={(event) => {
+                                    if (event.currentTarget.contains(event.relatedTarget)) return
+                                    clearEpisodeHighlight(ep)
+                                  }}
+                                >
+                                  <span>指令 {turn.episodes.indexOf(ep) + 1}</span>
+                                </header>
                                 {epRecords.map((record) => (
                                   <RecordCard
                                     key={record.callId}

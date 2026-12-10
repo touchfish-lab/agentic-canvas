@@ -2027,8 +2027,8 @@ function WorkspaceShell({
   }, [transientSourceKey])
 
   /** 执行记录轮次 / 审计条目悬停:上报受影响元素集合,离开时清空(issue #195) */
-  const handleTransientHighlight = useCallback((ids: readonly string[]) => {
-    setTransientHighlight(ids.length === 0 ? null : { ids, origin: 'agent' })
+  const handleTransientHighlight = useCallback((highlight: TransientHighlight) => {
+    setTransientHighlight(highlight.ids.length === 0 ? null : highlight)
   }, [])
 
   /** 审计条目按自身 actorKind 决定瞬态高亮配色 */
@@ -2043,8 +2043,9 @@ function WorkspaceShell({
   /** 协作者头像 / 列表行:按 actorId 从最后有效归因派生其最近修改的元素 */
   const handlePeerTransientHighlight = useCallback(
     (actorId: string) => {
-      const ids = elementIdsForActor(attributionSummary.byElementId, [actorId])
       const isLocal = actorId === LOCAL_USER_ACTOR_ID || actorId === selfPeer.actorId
+      const actorIds = isLocal ? [LOCAL_USER_ACTOR_ID, selfPeer.actorId] : [actorId]
+      const ids = elementIdsForActor(attributionSummary.byElementId, actorIds)
       setTransientHighlight(ids.length === 0 ? null : { ids, origin: isLocal ? 'user' : 'remote' })
     },
     [attributionSummary.byElementId, selfPeer.actorId],
