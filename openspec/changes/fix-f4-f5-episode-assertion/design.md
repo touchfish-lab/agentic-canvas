@@ -34,7 +34,7 @@
 
 ### D3. 画布坐标结构化断言作为行为证据
 
-用 `page.locator('.canvas-frame svg g[data-element-id]')` 的 `evaluateAll` 读取受影响元素的 SVG `rect` / `getBBox()` 坐标（与既有 `drag-to-reference-and-context-halo.spec.ts` 的 `readShapePosition` 一致），断言 4 个自由图形元素 `x` 全部相同（容差 1）、`y` 两两不同且严格递增。这样即便结果文案未来调整，用例仍验证纵向排列确实发生。坐标从 DOM 属性读取，不写死绝对数值。
+用 `page.locator('.canvas-frame svg g[data-element-id]')` 的 `evaluateAll` 读取受影响元素首个带坐标的主体节点：文本为 `foreignObject`、矩形为 `rect`、菱形等为 `polygon`（首个 `points` 顶点）、椭圆为 `ellipse` 的 `cx/cy`；跳过带 `data-role` 的 LOD 命中层、高亮/聚焦环与归因徽章。断言 4 个坐标均为有限数、`x` 全部相同（容差 1）、`y` 两两不同且严格递增。首个 PR CI run 48816257453 中文本标题无 `rect` 导致读数为 `NaN`，按渲染层固有属性补齐。这样即便结果文案未来调整，用例仍验证纵向排列确实发生；坐标从 DOM 属性读取，不写死绝对数值。
 
 备选：只断言引用 Chip 数量 —— 不能证明版面整理生效，故作为附加断言而非唯一判据。
 
@@ -48,5 +48,5 @@
 
 - [只读轮次不产生摘要、目标轮次未完成时 `.last()` 命中上一轮 / 运行状态节点] → 用摘要文本 `filter` + `toHaveCount(1)` 与 `data-expanded` 两阶段状态等待，不用全局计数或索引盲点（run 48813214163 实证）。
 - [入参摘要被 120 字符截断，无 `"layout":"column"`] → 结果原文为必选精确断言，入参只作补充证据。
-- [4 个受影响元素中包含场景/连线导致坐标断言不稳] → 限定 `g[data-element-id][data-type="shape"]` 且以引用 Chip 的 `title` 作为元素 ID 集合读取坐标。
+- [4 个受影响元素含文本、图形混合且渲染主体各异] → 以引用 Chip 的 `title` 作为元素 ID 集合，按渲染层固有节点（`foreignObject` / `rect` / `ellipse` / `polygon`）读坐标并显式断言均为有限数；跳过带 `data-role` 的装饰层。
 - [主会话期间 main 前进] → 重做三方合并预演、按最终 @F 项数核对矩阵、重跑非真机门禁与新 head 的 CI/复核。

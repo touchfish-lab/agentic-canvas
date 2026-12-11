@@ -61,6 +61,8 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     ).toBe(true)
 
     // 画布坐标结构化验收：4 个受影响自由元素同 x 不同 y（纵向排列确实生效）
+    // 渲染层对文本用 foreignObject、图形用 rect / ellipse / polygon，统一由首个带坐标的
+    // 主体节点取值（LOD 命中层、高亮/聚焦环、归因徽章都带 data-role，跳过）。
     const affectedIds = await refs.evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute('title') ?? ''),
     )
@@ -70,16 +72,22 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
         nodes
           .filter((node) => ids.includes(node.getAttribute('data-element-id') ?? ''))
           .map((node) => {
-            // 只取元素主体的 rect：LOD 命中层、高亮/聚焦环与归因徽章都带 data-role
-            const rect = node.querySelector('rect:not([data-role])')
-            return {
-              x: rect !== null && rect.hasAttribute('x') ? Number(rect.getAttribute('x')) : NaN,
-              y: rect !== null && rect.hasAttribute('y') ? Number(rect.getAttribute('y')) : NaN,
+            const body = node.querySelector(
+              'foreignObject:not([data-role]), rect:not([data-role]), ellipse:not([data-role]), polygon:not([data-role])',
+            )
+            if (body?.tagName.toLowerCase() === 'polygon') {
+              const [first] = (body.getAttribute('points') ?? '').trim().split(/\s+/)
+              const [x, y] = (first ?? '').split(',')
+              return { x: Number(x), y: Number(y) }
             }
+            const x = body?.getAttribute('x') ?? body?.getAttribute('cx') ?? ''
+            const y = body?.getAttribute('y') ?? body?.getAttribute('cy') ?? ''
+            return { x: Number(x), y: Number(y) }
           }),
       affectedIds,
     )
     expect(positions).toHaveLength(4)
+    expect(positions.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true)
     expect(
       Math.max(...positions.map((p) => p.x)) - Math.min(...positions.map((p) => p.x)),
     ).toBeLessThanOrEqual(1)
