@@ -37,6 +37,7 @@ import { transientHighlightColor, type TransientHighlight } from '../attribution
 import { hasOpenModal } from '../interactions/modalGuard'
 import { connectorBoundingBoxFromPoints, roundedPolylinePath } from './connectorPath'
 import { ElementView } from './ElementView'
+import { type CanvasLod } from './lod'
 import { SceneFrameLayer } from './SceneFrameLayer'
 import {
   SCENE_FRAME_PADDING,
@@ -118,6 +119,10 @@ export interface CanvasViewProps {
   readonly plannedPreview?: PlannedChanges | null
   /** 画布视觉主题配置（缺省时使用默认亮色主题） */
   readonly canvasTheme?: CanvasVisualTheme
+  /** 当前视口的离散语义缩放层级 */
+  readonly lod?: CanvasLod
+  /** 当前视口缩放比例,用于远景字号补偿 */
+  readonly viewportScale?: number
   /** 暴露内部 SVG 节点引用供导出能力读取 */
   readonly svgRefCallback?: (svg: SVGSVGElement | null) => void
   /** Frame「重排」按钮:复用 reflow_scene 能力 */
@@ -274,6 +279,8 @@ export function CanvasView({
   onCreateAtPoint,
   plannedPreview = null,
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
+  lod = 'near',
+  viewportScale = 1,
   svgRefCallback,
   onReflowScene,
   onSceneDetach,
@@ -1374,6 +1381,8 @@ export function CanvasView({
                 attribution={elemAttr}
                 dimmed={dimmed}
                 transientDimmed={transientDimmed}
+                lod={lod}
+                viewportScale={viewportScale}
                 canvasTheme={canvasTheme}
                 onPointerDown={(event) => beginDrag(event, element)}
               />
@@ -1402,6 +1411,8 @@ export function CanvasView({
                   attribution={elemAttr}
                   dimmed={dimmed}
                   transientDimmed={transientDimmed}
+                  lod={lod}
+                  viewportScale={viewportScale}
                   canvasTheme={canvasTheme}
                   onPointerDown={(event) => beginDrag(event, element)}
                 />

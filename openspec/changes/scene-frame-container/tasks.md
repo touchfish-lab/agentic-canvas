@@ -20,5 +20,5 @@
 ## 4. 测试、矩阵与全量门禁
 
 - [x] 4.1 新增 `src/canvas/__tests__/scene-frame.test.tsx`（纯函数 / 渲染 / 解绑 / 撤销 / LWW / 导出 / 单事务）
-- [x] 4.2 新增 `e2e/specs/scene-frame.spec.ts`（`@F2.13`），登记功能追踪矩阵 65/65 并同步文档计数
+- [x] 4.2 新增 `e2e/specs/scene-frame.spec.ts`（`@F2.13`），登记功能追踪矩阵 66/66 并同步文档计数
 - [x] 4.3 本地全量门禁通过，全量 Playwright E2E 交由 PR CI 验证
