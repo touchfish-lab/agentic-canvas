@@ -36,11 +36,30 @@ Runtime 接口必须(MUST)至少有三个实现:Mock Agent、OpenAI 兼容实现
 - **THEN** 调用经由 provider 原生 tool calling 通道传递到 Tool Registry,参数结构由 provider 协议保证
 
 ### Requirement: 流式与非流式行为
-纯文本回复必须(MUST)流式输出到对话面板;包含工具调用的回合必须(MUST)以非流式方式处理(工具调用参数在 provider 协议中分片增量到达,统一采用非流式收齐后处理)。
+纯文本回复必须(MUST)流式输出到对话面板;包含工具调用的回合在执行层面必须(MUST)保持参数收齐后才进入执行链路的非流式门禁;在此前提下,Runtime 允许(MAY)在收齐完整参数并发出 `tool-call` 之前,通过 `AgentEvent` 的 `tool-call-args-delta` 事件增量上报工具参数文本分片(`callId`、`toolName`、`delta`、`partialJson`、`episode`),仅供上层乐观 UI 预览使用,不得(MUST NOT)据此提前执行工具或写入持久化状态。
+
+每次 `tool-call-args-delta` 上报必须(MUST)同时满足以下契约不变量:
+- 同一 `callId` 的全部 `tool-call-args-delta` 必须(MUST)早于配对的 `tool-call` 事件到达,且 `callId` 全程稳定一致;
+- `delta` 必须(MUST)为非空字符串,`partialJson` 必须(MUST)等于该 `callId` 截至当前(含本片)所有 `delta` 按序拼接的结果,且末片 `partialJson` 解析后的对象等于配对 `tool-call.call.input`;
+- `episode` 必须(MUST)与本轮 `episode-started.episode` 及配对 `tool-call.episode` 严格一致;
+- 若上游流式分片尚未携带稳定的调用标识或工具名,Runtime 必须(MUST)先缓冲参数分片待身份与工具名齐备后再补发,不得(MUST NOT)提前发出无稳定 `callId` 或空 `toolName` 的增量事件;
+- 收到 `tool-call-args-delta` 时消费方与 Harness 不得(MUST NOT)触发 `tool-started`、`ToolRegistryFacade.execute` 或任何对 `CanvasStore` / `AgentSession` 的写入。
 
 #### Scenario: 混合回复
 - **WHEN** 一轮回复先输出说明文本再发起工具调用
-- **THEN** 文本部分流式到达面板,工具调用部分在非流式收齐后进入执行链路
+- **THEN** 文本部分流式到达面板,工具调用部分在参数收齐后进入执行链路
+
+#### Scenario: 工具参数流式增量预览事件与执行门禁不变量
+- **WHEN** Runtime 在接收模型工具调用参数的过程中发出一个或多个 `tool-call-args-delta` 事件,随后在参数收齐后发出同 `callId` 的 `tool-call` 事件
+- **THEN** 所有增量事件满足 `callId` 稳定、`delta` 非空、`partialJson` 等于累计拼接、`episode` 与 `episode-started` / `tool-call` 一致;在 `tool-call` 到达之前不得触发 `tool-started`、`executeTool` 及任何 `CanvasStore`/`AgentSession` 写入,工具实际执行仅在完整 `tool-call` 到达后触发
+
+#### Scenario: 首片缺少调用标识或工具名时延迟补发
+- **WHEN** 上游兼容服务的首条工具参数分片未携带 `id` 或 `function.name`,后续分片才补齐身份与工具名
+- **THEN** Runtime 先缓冲已到达的参数分片而不提前发出无稳定 `callId` 或缺 `toolName` 的 `tool-call-args-delta`,待 `callId` 与 `toolName` 齐备后按不变量补发,保证后续 `delta` 拼接结果仍等于 `partialJson` 与最终 `tool-call.call.input`
+
+#### Scenario: 旧消费方兼容忽略增量事件
+- **WHEN** 仅处理既有 `AgentEvent` 分支的消费方(如旧 `switch` 逻辑)收到 `tool-call-args-delta` 事件
+- **THEN** 该消费方安全忽略该事件且不抛错、不改变既有执行结果
 
 ### Requirement: Mock Agent 离线可用
 Mock Agent 必须(MUST)在不依赖网络与真实模型 API 的前提下工作,支持脚本化驱动指定回复与工具调用序列,用于自动化测试、本地开发与无网络环境演示。
@@ -203,3 +222,18 @@ Agent 创建的内容允许（MAY）超出画板范围，不做与用户拖拽�
 - **WHEN** 对编排后的错误文案执行还原解析
 - **THEN** 得到失败类别、可读文案、建议动作、状态码（没有收到服务端响应时为空）与服务端说明原文
 - **AND** 对不符合该格式的文本（其它 Runtime 错误、Mock 失败脚本）返回空
+
+### Requirement: 供应商适配器与 Mock Runtime 的工具参数增量上报
+Anthropic 适配器、OpenAI 兼容适配器与 `ProviderRuntime` 必须（MUST）在流式接收模型工具调用参数分片时实时向上层发出 `tool-call-args-delta` 事件，携带稳定的 `callId`、`toolName`、本次新增分片 `delta`、截至当前的累计参数文本 `partialJson` 以及当前 `episode`；该事件仅用于乐观预览，完整 `tool-call` 仍必须在参数收齐后发出。Mock Runtime 必须（MUST）支持将工具调用参数按自定义分片分段发出 `tool-call-args-delta` 事件后再发出完整 `tool-call`，以支持离线本地验证与自动化测试。
+
+#### Scenario: Anthropic 适配器流式上报 input_json_delta
+- **WHEN** Anthropic Messages SSE 依次推送多个 `content_block_delta`（`delta.type === 'input_json_delta'`）后推送 `content_block_stop`
+- **THEN** 适配器对每个非空分片按序产出 `tool-call-args-delta`（`partialJson` 逐步累积），并在块结束时产出同 `callId` 的完整 `tool-call`
+
+#### Scenario: OpenAI 兼容适配器流式上报 function.arguments 增量
+- **WHEN** OpenAI Chat Completions SSE 依次推送多个携带 `delta.tool_calls[].function.arguments` 的分片后结束
+- **THEN** 适配器对每个非空参数分片按序产出 `tool-call-args-delta`（`partialJson` 逐步累积），并在流结束时产出同 `callId` 的完整 `tool-call`
+
+#### Scenario: Mock Runtime 分段吐出工具参数
+- **WHEN** 脚本化 Mock Runtime 为某次工具调用配置了多个参数分片并执行该轮对话
+- **THEN** Runtime 按序发出对应次数的 `tool-call-args-delta` 事件，随后发出包含完整解析入参的 `tool-call` 事件
