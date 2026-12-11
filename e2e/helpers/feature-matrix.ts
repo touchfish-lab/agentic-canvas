@@ -148,6 +148,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title:
       '统一画布指令栏（#192）：空画布破冰卡 / 底部常驻切换、全应用唯一 Agent 输入框、选区跟随 Chip 与含漏洞订单流示例',
   },
+  {
+    id: 'F4.10',
+    domain: 'F4 Agent 协作交互',
+    title:
+      '抽屉内执行记录瞬态化（#197）：多步运行中单行 exec-live-status 覆盖刷新、完成后按轮折叠为摘要、失败自动展开与折叠态撤回',
+  },
 
   // F5 · 审计时间轴与人机混编定向撤销（2 项）
   { id: 'F5.1', domain: 'F5 审计与定向撤销', title: '操作日志按来源筛选与字段级前后值对比展示' },

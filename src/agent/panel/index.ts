@@ -10,7 +10,15 @@ export {
   type CommandBarTemplateItem,
 } from './CanvasCommandBar'
 export { LAUNCHER_PASTE_PROMPT_PREFIX } from './commandBarPrompt'
-export { ExecutionLog } from './ExecutionLog'
+export { EpisodeExecutionGroup, ExecutionLog, LiveExecutionStatusRow } from './ExecutionLog'
+export {
+  deriveActiveTurnId,
+  deriveLiveExecutionStatus,
+  formatLiveExecutionStatus,
+  summarizeEpisodeRecords,
+  type EpisodeExecutionSummary,
+  type LiveExecutionStatus,
+} from './sessionView'
 export { ModeSelect, type ModeOption, type ModeSelectProps } from './ModeSelect'
 export {
   useAgentHarness,

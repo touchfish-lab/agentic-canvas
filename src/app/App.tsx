@@ -309,6 +309,7 @@ function ActiveHarnessProvider({
   previewMode,
   imageMode,
   mentionHolder,
+  onHarnessBusyChange,
   children,
 }: {
   readonly deps: AgentPanelDeps
@@ -316,9 +317,16 @@ function ActiveHarnessProvider({
   readonly previewMode: boolean
   readonly imageMode: 'native' | 'local'
   readonly mentionHolder: MentionHolder
+  /** 记录当前 harness 的 busy 快照，供展示页安全入口在 Provider 内外的所有调用点共用 */
+  readonly onHarnessBusyChange: (busy: boolean) => void
   readonly children: ReactNode
 }) {
   const rawHarness = useAgentHarness(deps, canvasId, { previewMode, imageMode })
+  // 把运行态同步给 App 层的展示页安全入口（busy 结束、Provider 卸载时一并归零）
+  useEffect(() => {
+    onHarnessBusyChange(rawHarness.busy)
+    return () => onHarnessBusyChange(false)
+  }, [onHarnessBusyChange, rawHarness.busy])
   const [retryTracker] = useState(() => {
     let lastIds: readonly string[] = []
     let token = 0
@@ -1118,6 +1126,25 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     readonly rightCollapsed: boolean
   } | null>(null)
   const [showcaseOpen, setShowcaseOpen] = useState(readShowcaseFromQuery)
+  /** 运行中禁止切换展示页，避免卸载 ActiveHarnessProvider 丢失进行中的轮次状态 */
+  const harnessBusyRef = useRef(false)
+  const notifyShowcaseBlocked = useCallback(() => {
+    setAppToast({
+      kind: 'error',
+      text: 'Agent 正在执行中，请等待本轮结束或先停止后再打开展示页',
+    })
+  }, [])
+  const setHarnessBusy = useCallback((busy: boolean) => {
+    harnessBusyRef.current = busy
+  }, [])
+  /** 展示页的唯一安全出口：WorkspaceShell 内所有入口与 SettingsDrawer 共用这一道 harness.busy 门控 */
+  const handleSafeOpenShowcase = useCallback(() => {
+    if (harnessBusyRef.current) {
+      notifyShowcaseBlocked()
+      return
+    }
+    setShowcaseOpen(true)
+  }, [notifyShowcaseBlocked])
   const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
   // 归因着色与图例筛选状态 (A3 / P1)
   const [attributionEnabled, setAttributionEnabled] = useState(loadAttributionEnabled)
@@ -1496,6 +1523,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
           previewMode={workbenchPrefs.dryRunPreview}
           imageMode={imageMode}
           mentionHolder={mentionHolder}
+          onHarnessBusyChange={setHarnessBusy}
         >
           <WorkspaceShell
             store={store}
@@ -1545,7 +1573,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             setNavSurface={setNavSurface}
             zenMode={zenMode}
             onToggleZenMode={handleToggleZenMode}
-            onOpenShowcase={() => setShowcaseOpen(true)}
+            onOpenShowcase={handleSafeOpenShowcase}
             onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
             onMentionedIdsChange={handleMentionedIdsChange}
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
@@ -1600,7 +1628,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         onThemeChange={(theme) => updateWorkbenchPrefs({ theme })}
         activePresetId={activePreset.id}
         onSelectPreset={handleSelectPreset}
-        onOpenShowcase={() => setShowcaseOpen(true)}
+        onOpenShowcase={handleSafeOpenShowcase}
         thinkingEffort={workbenchPrefs.thinkingEffort}
         onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
         customModel={workbenchPrefs.customModel}
@@ -1780,6 +1808,8 @@ function WorkspaceShell({
   const harness = useContext(HarnessContext)!
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
   const snapshot = useCanvasSnapshot(store)
+
+  const drawerAgentShowsLiveStatus = view === 'canvas' && !rightCollapsed && rightTab === 'agent'
   const activeActorId =
     collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
   const { undo, redo, canUndo, canRedo, previewEpisodeRevert, revertEpisode, revertedEpisodes } =
@@ -4433,6 +4463,7 @@ function WorkspaceShell({
               previewMode={workbenchPrefs.dryRunPreview}
               onPreviewModeChange={(dryRunPreview) => updateWorkbenchPrefs({ dryRunPreview })}
               quickActionHint={agentMode === 'mock' ? MOCK_INLINE_AI_HINT.title : undefined}
+              liveStatusMirroredInDrawer={drawerAgentShowsLiveStatus}
             />
           ) : undefined
         }

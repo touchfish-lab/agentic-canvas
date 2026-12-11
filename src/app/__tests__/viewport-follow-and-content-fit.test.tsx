@@ -423,6 +423,9 @@ describe('画板外的内容可达(#146)', () => {
     // 把它居中需要的纵向平移超过了原先 ±500 的夹取
     expect(Math.abs(expected.y)).toBeGreaterThan(500)
 
+    // 先展开第 6 轮折叠摘要，再点击该轮执行记录中的元素引用 Chip（#197）
+    const summaries = within(rightWorkbench()).getAllByTestId('exec-episode-summary')
+    fireEvent.click(summaries.at(-1)!)
     fireEvent.click(within(rightWorkbench()).getByTitle(target.id))
     await expectView({ x: expected.x, y: expected.y, scale: before.scale })
     expect(

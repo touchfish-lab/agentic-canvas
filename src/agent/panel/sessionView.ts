@@ -12,6 +12,177 @@ export interface AgentSessionView {
   readonly episodeModels: Readonly<Record<string, string>>
 }
 
+/** 单轮（episode）工具执行记录的折叠摘要数据（issue #197）。 */
+export interface EpisodeExecutionSummary {
+  /** 本轮工具调用总次数 (N) */
+  readonly toolCount: number
+  /** 本轮受影响的去重画布元素总数 (M) */
+  readonly affectedCount: number
+  /** 本轮受影响的去重画布元素 ID（按首次出现顺序） */
+  readonly affectedIds: readonly string[]
+  /** 本轮是否包含失败的工具调用 */
+  readonly hasFailure: boolean
+  /** 本轮是否包含产生画布事务的成功写操作（可撤回） */
+  readonly hasMutation: boolean
+  /** 本轮是否仍有运行中的工具调用 */
+  readonly hasRunning: boolean
+}
+
+/** 运行中瞬态单行状态的派生结果（issue #197）。 */
+export interface LiveExecutionStatus {
+  readonly toolName: string
+  /** 当前所处步骤序号（1-based） */
+  readonly step: number
+  readonly episode: string
+  readonly turnId?: string
+}
+
+/** 从单轮工具记录数组计算折叠摘要（纯函数，供摘要行渲染与单测共用）。 */
+export function summarizeEpisodeRecords(
+  records: readonly ExecutionRecordEntry[],
+): EpisodeExecutionSummary {
+  const affectedSet = new Set<string>()
+  let hasFailure = false
+  let hasMutation = false
+  let hasRunning = false
+
+  for (const record of records) {
+    if (record.status === 'running') {
+      hasRunning = true
+    } else if (record.status === 'failure' || (record.result !== undefined && !record.result.ok)) {
+      hasFailure = true
+    } else if (record.status === 'success' && record.result?.ok === true) {
+      if (record.result.transaction !== undefined) {
+        hasMutation = true
+      }
+      for (const id of record.result.affectedIds ?? []) {
+        affectedSet.add(id)
+      }
+    }
+  }
+
+  const affectedIds = Array.from(affectedSet)
+  return {
+    toolCount: records.length,
+    affectedCount: affectedIds.length,
+    affectedIds,
+    hasFailure,
+    hasMutation,
+    hasRunning,
+  }
+}
+
+/** 推导当前活跃轮次的 turnId：优先取最新消息的 turnId，缺省回退到运行中记录的 turnId。 */
+export function deriveActiveTurnId(
+  entries: readonly ChatEntry[],
+  records: readonly ExecutionRecordEntry[],
+  busy: boolean,
+): string | undefined {
+  if (!busy) return undefined
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const turnId = entries[i]?.turnId
+    if (turnId !== undefined) return turnId
+  }
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    const record = records[i]
+    if (record?.status === 'running' && record.turnId !== undefined) return record.turnId
+  }
+  return undefined
+}
+
+/**
+ * 推导运行中单行瞬态状态（issue #197）。
+ *
+ * 规则：
+ * 1. 优先取最后一条 `status === 'running'` 的记录；
+ * 2. 若 `busy === true` 且处于步骤切换间隙（刚完成第 k 步、第 k+1 步尚未发起），
+ *    仅在存在属于当前 `activeTurnId` 的记录时沿用其最后一条，避免单行状态在步骤间闪烁消失，
+ *    同时不会错误复用上一已完成轮次的记录；
+ * 3. 非运行态返回 `null`。
+ */
+export function deriveLiveExecutionStatus(
+  records: readonly ExecutionRecordEntry[],
+  options?: { readonly busy?: boolean; readonly activeTurnId?: string },
+): LiveExecutionStatus | null {
+  let target: ExecutionRecordEntry | undefined
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    const record = records[i]
+    if (record?.status === 'running') {
+      target = record
+      break
+    }
+  }
+
+  if (target === undefined && options?.busy === true) {
+    const activeTurnId = options.activeTurnId
+    if (activeTurnId !== undefined) {
+      for (let i = records.length - 1; i >= 0; i -= 1) {
+        const record = records[i]
+        // 间隙回退仅沿用当前活跃轮次中未失败的记录，避免把刚失败的步骤误报成「正在调用」
+        if (record?.turnId === activeTurnId && record.status !== 'failure') {
+          target = record
+          break
+        }
+      }
+    }
+  }
+
+  if (target === undefined) return null
+
+  // 优先使用 Harness 写入的 step；缺省按同 episode 内出现顺序兜底
+  let step = target.step
+  if (step === undefined || step < 1) {
+    let count = 0
+    for (const record of records) {
+      if (record.episode === target.episode) count += 1
+      if (record.callId === target.callId) break
+    }
+    step = Math.max(1, count)
+  }
+
+  return {
+    toolName: target.toolName,
+    step,
+    episode: target.episode,
+    ...(target.turnId === undefined ? {} : { turnId: target.turnId }),
+  }
+}
+
+export interface LiveExecutionFailureSummary {
+  readonly toolName: string
+  readonly code: string
+  readonly message: string
+  readonly path?: string
+}
+
+/** 从活跃轮次或 episode 的执行记录中提取最近一次失败调用的结构化错误，供运行中自纠阶段即时展示 */
+export function findLatestLiveFailure(
+  records: readonly ExecutionRecordEntry[],
+  filter: { readonly turnId?: string; readonly episode?: string },
+): LiveExecutionFailureSummary | null {
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    const record = records[i]
+    if (record === undefined) continue
+    const matchesTurn = filter.turnId !== undefined && record.turnId === filter.turnId
+    const matchesEpisode = filter.episode !== undefined && record.episode === filter.episode
+    if (!matchesTurn && !matchesEpisode) continue
+    if (record.status === 'failure' && record.result !== undefined && !record.result.ok) {
+      return {
+        toolName: record.toolName,
+        code: record.result.code,
+        message: record.result.message,
+        ...(record.result.path === undefined ? {} : { path: record.result.path }),
+      }
+    }
+  }
+  return null
+}
+
+/** 格式化运行中瞬态单行文案：「正在调用 {toolName}…（第 k 步）」。 */
+export function formatLiveExecutionStatus(status: LiveExecutionStatus): string {
+  return `正在调用 ${status.toolName}…（第 ${status.step} 步）`
+}
+
 /** 把仍是 running 的记录收尾:刷新后 sessionView 与实时流共用同一收尾语义。 */
 export function closeRunningRecords(
   records: readonly ExecutionRecordEntry[],
