@@ -192,16 +192,6 @@ Agent 回复或执行记录引用具体元素时(affectedIds),用户点击引用
 - **THEN** 悬停提示分别说明点击后切换为「改动前先预览」与「自动应用」
 - **AND** 悬停当前已生效的选项时，提示说明当前即为该模式
 
-### Requirement: 应用方式开关在右侧协作舱与全屏对话视图必须一致
-
-右侧协作舱（`AgentPanel` 的 `sidebar` 形态）与全屏专注对话视图（`feed` 形态）必须（MUST）用同一套文案、激活样式与 `aria-pressed` 语义渲染应用方式开关，并读写同一份 `dryRunPreview` 偏好；在任一入口切换后，另一处必须（MUST）同步反映新模式。
-
-#### Scenario: 两处入口显示一致并同步切换
-
-- **WHEN** 用户打开画布工作台并进入全屏专注对话视图，随后在任一入口切换应用方式
-- **THEN** 右侧协作舱与全屏对话视图中的开关文案、各选项的 `aria-pressed`、激活样式类与悬停提示逐一相同
-- **AND** 在全屏对话视图切换后返回画布视图，右侧协作舱的开关反映切换后的模式；在右侧协作舱切换后，全屏对话视图同步反映
-
 ### Requirement: 应用方式开关的激活与未激活状态在全部主题预设下必须可区分
 
 应用方式开关的激活 / 未激活样式必须（MUST）由主题 token 驱动，在全部 8 套主题预设（`swiss-daylight`、`warm-paper`、`editorial-ivory`、`muji-sketch`、`linear-graphite`、`warm-espresso`、`obsidian-focus`、`cyanotype-blueprint`）下，无论哪种模式生效，激活项与未激活项都必须（MUST）可区分：激活项文字与其底色的对比度不低于 3:1，激活项底色与未激活项底色的对比度不低于 3:1，未激活项文字对比度不低于 3:1。模式开关不得（MUST NOT）改变输入区内其它控件（思考强度、模型参数）的样式。
@@ -315,3 +305,25 @@ Agent 回复或执行记录引用具体元素时(affectedIds),用户点击引用
 
 - **WHEN** 页面刷新后恢复上一会话里的供应商失败错误
 - **THEN** 气泡仍然显示可读文案、服务端原文，以及「打开设置」与「复制错误详情」
+
+### Requirement: 统一画布指令栏作为全应用唯一 Agent 主输入
+画布工作台 MUST 通过独立组件 `CanvasCommandBar` 挂载到 `WorkbenchShell` 的 `commandBar` 插槽，作为全应用唯一的 Agent 文本输入入口；右侧「对话与审计」抽屉中的 `AgentPanel`（`variant="sidebar"`）MUST 去掉输入区并仅只读展示对话与执行历史，任意视图下 DOM 中 Agent 文本输入框（`textarea[data-agent-input]`）计数 MUST 恒为 `1`。
+
+#### Scenario: 空画布显示破冰卡，出现元素后切换到底部常驻，清空后恢复
+- **WHEN** 用户冷启动进入 0 个元素的画布，随后向画布添加 1 个元素，再删除该元素使画布重新为空
+- **THEN** 0 个元素时渲染居中破冰卡（`data-testid="command-bar-launcher"`），包含多行粘贴框、3 个破冰胶囊与模板入口；出现第 1 个元素后切换为底部常驻形态（`data-testid="command-bar-docked"`）；清空后恢复破冰卡形态，且整个过程全应用仅存在 1 个 Agent 文本输入框
+
+#### Scenario: 破冰卡粘贴文本提交在 Mock 模式下完成建图
+- **WHEN** 用户在空画布破冰卡的粘贴框中输入一段 PRD / 需求文本并提交
+- **THEN** 指令栏自动拼接「把以下内容转成结构图（流程 / 架构 / 导图择优），优先使用 create_scene 或 create_elements：」前缀并交由现有 Agent Harness 发送，Mock 模式下能完整走完一轮建图并将元素写入画布；`g[data-layer="nodes"]` 下出现可见图形节点，不能以连线层可能存在的空占位 `<g data-type="connector">` 判定建图成功
+
+### Requirement: 指令栏选区跟随 Chip 与手动提及分离
+画布有选中元素时，统一指令栏 MUST 自动为每个选中元素生成对应的选区 Chip，并在提交时将这些元素引用注入 Agent Harness 上下文；取消画布选择时 MUST 自动移除选区 Chip，同时保留用户通过 `@` 手动添加的引用 Chip。存在选区时，指令栏 MUST 展示 `INLINE_QUICK_ACTIONS` 快捷胶囊。
+
+#### Scenario: 框选 3 个元素生成 3 个选区 Chip 并在提交时注入上下文
+- **WHEN** 用户在画布上选中 3 个元素并在统一指令栏提交修改指令
+- **THEN** 指令栏展示 3 个对应的选区 Chip，提交后传递给 Agent Harness 的上下文包含这 3 个元素的引用
+
+#### Scenario: 取消选择仅移除自动选区 Chip，保留手动 `@` Chip
+- **WHEN** 用户通过 `@` 手动添加 1 个元素 Chip，再选中另外 2 个画布元素，最后点击空白处取消画布选择
+- **THEN** 选中期间 3 个元素 Chip 同时可见；取消选择后 2 个自动选区 Chip 立即移除，手动 `@` 添加的 Chip 保持不变
