@@ -5,7 +5,7 @@
 
 每次 `tool-call-args-delta` 上报必须(MUST)同时满足以下契约不变量:
 - 同一 `callId` 的全部 `tool-call-args-delta` 必须(MUST)早于配对的 `tool-call` 事件到达,且 `callId` 全程稳定一致;
-- `delta` 必须(MUST)为非空字符串,`partialJson` 必须(MUST)等于该 `callId` 此前所有 `delta` 按序拼接的结果,且末片 `partialJson` 解析后的对象等于配对 `tool-call.call.input`;
+- `delta` 必须(MUST)为非空字符串,`partialJson` 必须(MUST)等于该 `callId` 截至当前(含本片)所有 `delta` 按序拼接的结果,且末片 `partialJson` 解析后的对象等于配对 `tool-call.call.input`;
 - `episode` 必须(MUST)与本轮 `episode-started.episode` 及配对 `tool-call.episode` 严格一致;
 - 若上游流式分片尚未携带稳定的调用标识或工具名,Runtime 必须(MUST)先缓冲参数分片待身份与工具名齐备后再补发,不得(MUST NOT)提前发出无稳定 `callId` 或空 `toolName` 的增量事件;
 - 收到 `tool-call-args-delta` 时消费方与 Harness 不得(MUST NOT)触发 `tool-started`、`ToolRegistryFacade.execute` 或任何对 `CanvasStore` / `AgentSession` 的写入。

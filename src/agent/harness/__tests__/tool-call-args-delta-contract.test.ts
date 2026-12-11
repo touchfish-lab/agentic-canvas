@@ -1,18 +1,30 @@
 /**
  * `tool-call-args-delta` 共享契约测试（#206 / #201 前置）：
  * 1. 验证 `tool-call-args-delta` 到达期间不触发 `tool-started`、`executeTool`、
- *    `CanvasStore` 写入与 `AgentSession` 的工具记录写入；
+ *    `CanvasStore` 写入与 `AgentSession` 的工具记录写入；放行 `tool-call` 后经真实
+ *    `ToolRegistryFacade` 执行 `create_elements`，验证画布元素数确实增加；
  * 2. 验证 `callId` 稳定、`delta` 非空、`partialJson` 拼接等价与 `episode` 一致；
  * 3. 验证不含 `tool-call-args-delta` 分支的旧 `switch` 消费方安全忽略该事件不抛错。
  */
 
 import { describe, expect, it, vi } from 'vitest'
-import type { AgentEvent, AgentRuntime } from '../../../shared/agent-runtime'
-import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
+import type { AgentEvent, AgentRuntime, ToolRegistryFacade } from '../../../shared/agent-runtime'
+import type { ToolCall, ToolExecutionContext, ToolStorePort } from '../../../shared/tool-protocol'
 import { createCanvasStore } from '../../../canvas'
+import { createBuiltinToolRegistry } from '../../../tools/builtin'
+import { createTempIdScope } from '../../../tools/temp-id'
+import { createId } from '../../../shared/id'
 import { AgentSession, SessionRecorder } from '../../session'
 import { AgentHarness } from '../harness'
 import type { HarnessEvent } from '../types'
+
+/** 把真实 CanvasStore 适配为 ToolStorePort（与组装层使用的写入路径一致）。 */
+function createStorePort(store: ReturnType<typeof createCanvasStore>): ToolStorePort {
+  return {
+    apply: (tx) => store.applyTransaction(tx),
+    getDocument: () => store.getDocument(),
+  }
+}
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>()
@@ -40,16 +52,36 @@ function createMemoryStorage(): Storage {
 
 describe('tool-call-args-delta 共享事件契约', () => {
   it('在完整 tool-call 到达前不触发工具执行、不写 CanvasStore 且不写 AgentSession 工具记录', async () => {
+    const episode = 'ep-contract-1'
     const store = createCanvasStore()
+    const registry = createBuiltinToolRegistry()
+    const registryFacade: ToolRegistryFacade = {
+      list: () => registry.list(),
+      execute: (toolCall, ctx) => registry.execute(toolCall, ctx),
+      dryRun: (toolCall, ctx) => registry.dryRun(toolCall, ctx),
+    }
+    const toolContext: ToolExecutionContext = {
+      actorId: 'agent-main',
+      episode,
+      store: createStorePort(store),
+      tempIds: createTempIdScope(() => createId('elem')),
+    }
     const session = new AgentSession('canvas-contract-test', createMemoryStorage())
     const recorder = new SessionRecorder(session)
 
-    const episode = 'ep-contract-1'
     const call: ToolCall = {
       callId: 'call-contract-1',
       toolName: 'create_elements',
       input: {
-        elements: [{ kind: 'text', tempId: 'tmp-1', text: '契约校验', x: 100, y: 120 }],
+        elements: [
+          {
+            kind: 'text',
+            tempId: 'tmp-1',
+            position: { x: 100, y: 120 },
+            size: { width: 120, height: 40 },
+            text: '契约校验',
+          },
+        ],
       },
     }
     const serialized = JSON.stringify(call.input)
@@ -59,21 +91,10 @@ describe('tool-call-args-delta 共享事件契约', () => {
     const emittedDeltas: Extract<AgentEvent, { kind: 'tool-call-args-delta' }>[] = []
     const harnessEvents: HarnessEvent[] = []
 
-    const executeTool = vi.fn(async (toolCall: ToolCall): Promise<ToolExecutionResult> => ({
-      ok: true,
-      toolName: toolCall.toolName,
-      callId: toolCall.callId,
-      affectedIds: ['el-created-1'],
-      transaction: {
-        id: 'txn-contract-1',
-        origin: 'agent',
-        actorId: 'agent-main',
-        episode,
-        hlc: { physical: 1, counter: 1 },
-        operations: [],
-      },
-      summary: '已创建 1 个元素',
-    }))
+    const executeTool = vi.fn(async (toolCall: ToolCall, eventEpisode: string) => {
+      expect(eventEpisode).toBe(episode)
+      return registryFacade.execute(toolCall, toolContext)
+    })
 
     let releaseToolCall!: () => void
     const toolCallGate = new Promise<void>((resolve) => {
@@ -122,9 +143,10 @@ describe('tool-call-args-delta 共享事件契约', () => {
       }
     })()
 
-    // 等待全部 delta 发出且完整 tool-call 尚未到达
+    // 等待全部 delta 发出且完整 tool-call 尚未到达；真实写入路径尚未被调用
     await deltasDone
     await Promise.resolve()
+    const storeElementsBefore = Object.keys(store.getSnapshot().document.elements).length
     const snapshotDuringDeltas = store.getSnapshot()
     const sessionToolEventsDuringDeltas = session
       .events()
@@ -144,6 +166,7 @@ describe('tool-call-args-delta 共享事件契约', () => {
       toolStartedCount: 0,
     })
 
+    expect(storeElementsBefore).toBe(0)
     // 校验所有契约不变量
     expect(emittedDeltas).toHaveLength(2)
     expect(emittedDeltas.every((d) => d.delta.length > 0)).toBe(true)
@@ -157,6 +180,19 @@ describe('tool-call-args-delta 共享事件契约', () => {
     await consumePromise
 
     expect(executeTool).toHaveBeenCalledTimes(1)
+    expect(executeTool).toHaveBeenCalledWith(call, episode)
+    await expect(executeTool.mock.results[0]?.value).resolves.toMatchObject({ ok: true })
+    // 真实 ToolRegistryFacade → create_elements → CanvasStore 写入路径确实生效
+    const snapshotAfter = store.getSnapshot()
+    expect(Object.keys(snapshotAfter.document.elements).length).toBeGreaterThan(storeElementsBefore)
+    expect(Object.keys(snapshotAfter.document.elements)).toHaveLength(1)
+    expect(Object.values(snapshotAfter.document.elements)[0]).toMatchObject({
+      type: 'text',
+      text: '契约校验',
+    })
+    expect(snapshotAfter.transactions.length).toBeGreaterThan(
+      snapshotDuringDeltas.transactions.length,
+    )
     expect(harnessEvents.some((e) => e.kind === 'tool-started')).toBe(true)
     expect(harnessEvents.some((e) => e.kind === 'tool-finished')).toBe(true)
     expect(session.events().some((e) => e.kind === 'tool-call')).toBe(true)
