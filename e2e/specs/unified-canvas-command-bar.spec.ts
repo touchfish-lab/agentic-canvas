@@ -160,13 +160,11 @@ test.describe('统一画布指令栏（#192）', () => {
     const handleBox = await handle.boundingBox()
     expect(handleBox).not.toBeNull()
     const gripY = handleBox!.y + 100
-    const gripX = handleBox!.x + handleBox!.width / 2
-    await page.mouse.move(gripX, gripY)
+    await page.mouse.move(handleBox!.x + handleBox!.width / 2, gripY)
     await page.mouse.down()
-    // 分隔条会随抽屉左移，分多段跟随其新位置，直到宽度达到 520px 上限
-    for (let step = 0; step < 6; step += 1) {
-      await page.mouse.move(gripX - 60, gripY, { steps: 4 })
-    }
+    // 一次性拖过上限：分隔条会随抽屉左移，但 pointermove 监听挂在 window 上，
+    // 鼠标移出把手后仍能继续收到事件并夹到 520px 上限
+    await page.mouse.move(handleBox!.x - 600, gripY, { steps: 10 })
     await page.mouse.up()
     const drawerBox = await page.getByTestId('right-workbench').boundingBox()
     expect(drawerBox).not.toBeNull()

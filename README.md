@@ -79,7 +79,7 @@ cp .env.example .env
 
 ```mermaid
 flowchart TB
-    User["用户交互（8 套主题与专注工作台 / 节点就地微调 / + @ / 上下文输入）"]
+    User["用户交互（8 套主题与专注工作台 / 底部统一指令栏选区 Chip 与快捷微调胶囊 / + @ / 上下文输入）"]
     Panel["AgentPanel & ContextComposerBar (src/agent/panel, src/app)"]
     Harness["AgentHarness（洋葱圈中间件 / 熔断 / 实时 Steering / 路由门禁）"]
     Runtime["AgentRuntime（Mock / OpenAI-compatible / Anthropic）"]

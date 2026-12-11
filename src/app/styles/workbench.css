@@ -740,19 +740,34 @@
   z-index: 30;
 }
 
+/*
+ * 抽屉展开时可用区只有 `100% - inset`；居中的 left 与宽度、max-width 必须共用这一个尺度，
+ * 否则 280px 下界一旦超过可用区，translateX(-50%) 会把插槽推到抽屉底下（窄视口 660×700 / 抽屉 520px）。
+ * 宽屏仍沿用 280px 下界；可用区不足时下界降到「可用区 - 24px」，保证居中的插槽不越过抽屉左缘。
+ */
 .workbench-slot-command-bar {
-  left: calc((100% - var(--workbench-drawer-inset, 0px)) / 2);
+  --workbench-command-bar-area: calc(100% - var(--workbench-drawer-inset, 0px));
+  --workbench-command-bar-min: min(280px, calc(var(--workbench-command-bar-area) - 24px));
+  left: calc(var(--workbench-command-bar-area) / 2);
   bottom: 16px;
   transform: translateX(-50%);
-  width: clamp(280px, calc(100% - var(--workbench-drawer-inset, 0px) - 76px), 660px);
-  max-width: max(280px, calc(100% - var(--workbench-drawer-inset, 0px) - 24px));
+  width: clamp(
+    var(--workbench-command-bar-min),
+    calc(var(--workbench-command-bar-area) - 76px),
+    660px
+  );
+  max-width: max(var(--workbench-command-bar-min), calc(var(--workbench-command-bar-area) - 24px));
 }
 
 .workbench-slot-command-bar:has(.canvas-command-bar.is-launcher) {
   top: 50%;
   bottom: auto;
   transform: translate(-50%, -50%);
-  width: clamp(280px, calc(100% - var(--workbench-drawer-inset, 0px) - 76px), 640px);
+  width: clamp(
+    var(--workbench-command-bar-min),
+    calc(var(--workbench-command-bar-area) - 76px),
+    640px
+  );
 }
 
 /* 创作工具岛收敛至画布左侧竖排轨道，彻底避免与居中破冰卡及底部统一指令栏重叠（issue #192） */

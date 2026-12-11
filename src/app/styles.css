@@ -3247,16 +3247,20 @@ summary:focus-visible {
 /*
  * 首次进入工作台的一次性快捷键提示(issue #157):沿用轻提示的外观,放在画布舞台左下角、
  * 悬浮工具岛上方的空区。容器本身不拦截鼠标,只有两个按钮可点,提示的文字区域不会挡住画布操作。
+ * 提示是画布舞台内的绝对定位元素(position 父级为 .canvas-stage),抽屉浮层相对 .workspace-body
+ * 定位且 z-index 更高;抽屉展开时用 --workbench-drawer-inset 从右侧让出同样的宽度,避免按钮被遮挡。
  */
 .shortcuts-hint-toast {
   position: absolute;
-  left: 72px;
+  left: 16px;
   bottom: 18px;
   z-index: 32;
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  max-width: calc(100% - 32px);
+  right: var(--workbench-drawer-inset, 0px);
+  width: fit-content;
+  max-width: calc(100% - 88px - var(--workbench-drawer-inset, 0px));
   padding: 8px 8px 8px 14px;
   border: 1px solid var(--ac-line-strong, var(--line));
   border-radius: 10px;
