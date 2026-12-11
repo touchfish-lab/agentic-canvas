@@ -126,14 +126,16 @@ export function serializeCanvasSvg(
     }
   }
 
-  // 瞬态高亮期间的非目标元素弱化是编辑态样式,导出时精确回滚
-  // 仅当 style 恰好等于瞬态弱化的两条声明时才删除,避免抹掉归因筛选弱化或元素原有内联样式
-  const TRANSIENT_DIM_STYLE = 'opacity: 0.25; transition: opacity 140ms ease;'
+  // 瞬态高亮期间的非目标元素弱化是编辑态样式,导出时精确回滚。
+  // 不能比对 style 字符串:真实 Chromium 会省略默认的 ease,timing-function 的序列化结果因引擎而异;
+  // 按 CSSOM 只移除弱化用到的两个属性,元素原有的其它内联样式继续保留。
   for (const node of Array.from(clone.querySelectorAll('[data-transient-dimmed]'))) {
     node.removeAttribute('data-transient-dimmed')
-    if (node instanceof Element && node.getAttribute('style')?.trim() === TRANSIENT_DIM_STYLE) {
-      node.removeAttribute('style')
-    }
+    if (!(node instanceof Element)) continue
+    const { style } = node as Element & ElementCSSInlineStyle
+    style.removeProperty('opacity')
+    style.removeProperty('transition')
+    if (style.length === 0) node.removeAttribute('style')
   }
 
   // 独立 XML / Image 解码环境下,<foreignObject> 内部 HTML 根节点必须显式声明 XHTML 命名空间,否则文本在真机导出 SVG/PNG 中不可见

@@ -24,7 +24,8 @@ export interface AuditTimelineProps {
   /** 悬停 / 聚焦条目时的瞬态归因高亮上报 */
   readonly onTransientHighlight?: (entry: AuditLogEntry) => void
   readonly onTransientFocus?: (entry: AuditLogEntry) => void
-  readonly onClearTransientHighlight?: () => void
+  /** 鼠标离开只清 hover 槽，键盘 focus 槽由 onClearTransientFocus 单独清理 */
+  readonly onClearTransientHover?: () => void
   readonly onClearTransientFocus?: () => void
 }
 
@@ -52,7 +53,7 @@ export function AuditTimeline({
   onRevertEpisode,
   onTransientHighlight,
   onTransientFocus,
-  onClearTransientHighlight,
+  onClearTransientHover,
   onClearTransientFocus,
 }: AuditTimelineProps) {
   const [sourceFilter, setSourceFilter] = useState<AuditSourceFilter>('all')
@@ -186,7 +187,7 @@ export function AuditTimeline({
                 data-testid={`audit-entry-${entry.id}`}
                 tabIndex={0}
                 onMouseEnter={() => onTransientHighlight?.(entry)}
-                onMouseLeave={() => onClearTransientHighlight?.()}
+                onMouseLeave={() => onClearTransientHover?.()}
                 onFocus={() => onTransientFocus?.(entry)}
                 onBlur={(event) => {
                   // 焦点在同一张卡片内移动时不清除,避免闪烁

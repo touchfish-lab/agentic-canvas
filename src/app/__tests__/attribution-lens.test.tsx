@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App } from '../App'
 import {
   affectedIdsForAuditEntry,
@@ -190,5 +190,27 @@ describe('瞬态高亮纯派生层（#195）', () => {
     expect(elementIdsForActor(attributions, ['user-local', 'peer-self'])).toEqual(['e3'])
     expect(elementIdsForActor(attributions, ['unknown'])).toEqual([])
     expect(transientHighlightColor('agent')).toBe(ATTRIBUTION_PALETTE.agent.accent)
+  })
+})
+
+describe('审计卡片 hover / focus 双槽隔离（issue #195 B 线 review）', () => {
+  it('键盘 focus 的高亮不因鼠标离开被清除，失焦后才消失', async () => {
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    if (screen.queryByTestId('right-workbench') === null) {
+      fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    }
+    fireEvent.click(screen.getByTestId('right-tab-audit'))
+    const card = await screen.findByTestId(/^audit-entry-/)
+    const rings = () => container.querySelectorAll('[data-role="transient-highlight-ring"]')
+
+    fireEvent.focus(card)
+    await waitFor(() => expect(rings().length).toBeGreaterThan(0))
+    // 悬停后再移开只清 hover 槽:焦点仍停留在卡片上,高亮必须保持
+    fireEvent.mouseEnter(card)
+    fireEvent.mouseLeave(card)
+    expect(rings().length).toBeGreaterThan(0)
+    fireEvent.blur(card)
+    await waitFor(() => expect(rings()).toHaveLength(0))
   })
 })

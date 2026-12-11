@@ -18,14 +18,14 @@
 ## D3. 渲染层叠加层与导出隔离
 
 - `CanvasView` 在 `<g data-layer="transient-highlight" pointerEvents="none">` 内为每个存在的高亮 id 计算既有 `overlayBBox`（连线用折线包围盒，节点用 `computeBoundingBox`）并绘制 `data-role="transient-highlight-ring"` 的描边外环；非高亮元素用 `dimmed` 弱化到 `0.25`，与已有 `attributionFilter` 的弱化语义一致但互斥触发。
-- `src/canvas/export.ts` 的 `transientSelectors` 增补 `[data-layer="transient-highlight"]`；SVG / PNG 导出与悬停态完全解耦，复用既有 clone + 净化路径。
+- `src/canvas/export.ts` 的 `transientSelectors` 增补 `[data-layer="transient-highlight"]`；对 `[data-transient-dimmed]` 节点按 CSSOM 移除 `opacity` / `transition`（不依赖 `style` 字符串全等，兼容 Chromium 省略默认 `ease` 的序列化），`style` 为空时才删除属性，保留元素其它内联样式；SVG / PNG 导出与悬停态完全解耦，复用既有 clone + 净化路径。
 - 叠加层不接管指针事件，不修改选中框、hover 轮廓、控制点或 `data-highlighted` / `data-focused` 语义，避免破坏既有画布交互与 E2E 断言。
 
 ## D4. 交互接入与离开即清除
 
-- `ExecutionLog` 新增可选 `onTransientHighlight?: (ids: readonly string[]) => void`：分组头 `onMouseEnter` / `onMouseLeave` / `onFocus` / `onBlur` 分别传入该轮并集与空数组；`onBlur` 用 `relatedTarget` 是否仍在该分组内避免子元素间切换时闪烁。
-- `AuditTimeline` 新增同名可选回调：卡片 `onMouseEnter` / `onMouseLeave` / `onFocus` / `onBlur` 传入该条 `affectedIds`；卡片设 `tabIndex={0}` 以支持键盘 focus。
-- hover 与键盘 focus 使用两个独立来源槽（`focus` 优先于 `hover`），鼠标离开不清掉仍持有的焦点来源；`AgentPanel` 透传 `onTransientHighlight` / `onTransientFocus` / `onTransientBlur` 到 `ExecutionLog`；`App.tsx` 的 `WorkspaceShell` 对抽屉执行记录与审计面板分别注入回调，协同浮层头像与 `collab-peer-list` 行注入按 `actorId` 派生集合的回调。
+- `ExecutionLog` 新增可选 `onTransientHighlight` / `onTransientFocus` / `onTransientBlur`：分组头 `onMouseEnter` / `onFocus` 上报该轮 `{ ids, origin }`，`onMouseLeave` / `onBlur` 分别清空 hover / focus 槽；`onBlur` 用 `relatedTarget` 是否仍在该分组内避免子元素间切换时闪烁。
+- `AuditTimeline` 新增同名可选回调与分离的清理入口：卡片 `onMouseEnter` / `onFocus` 上报该条 `affectedIds`，`onMouseLeave` 只清 hover 槽（`onClearTransientHover`），`onBlur` 只清 focus 槽；卡片设 `tabIndex={0}` 以支持键盘 focus。
+- hover 与键盘 focus 使用两个独立来源槽（`focus` 优先于 `hover`），鼠标离开与失焦分别只清各自来源；`AgentPanel` 透传 `onTransientHighlight` / `onTransientFocus` / `onTransientBlur` 到 `ExecutionLog`；`App.tsx` 的 `WorkspaceShell` 对抽屉执行记录与审计面板分别注入回调，协同浮层头像与 `collab-peer-list` 行注入按 `actorId` 派生集合并分别读写 hover / focus 槽。
 - 抽屉收起、标签切换、组件卸载时由回调的空集合与依赖 `rightCollapsed` / `rightTab` / `view` / `zenMode` 的清理 effect 清除高亮，保证「离开即清除」；不新增快捷键，`Alt` 语义保持不变。
 
 ## D5. 旧用例适配与验收

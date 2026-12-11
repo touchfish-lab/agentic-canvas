@@ -2054,6 +2054,10 @@ function WorkspaceShell({
     },
     [applyTransientSources],
   )
+  /** 鼠标离开只清 hover 槽,键盘仍持有的 focus 高亮不被误清 */
+  const clearHoverHighlight = useCallback(() => setHoverHighlight(null), [setHoverHighlight])
+  /** 失焦只清 focus 槽,鼠标仍悬停的 hover 高亮继续生效 */
+  const clearFocusHighlight = useCallback(() => setFocusHighlight(null), [setFocusHighlight])
 
   // 命令面板切标签 / 专注模式隐藏抽屉 / 协同浮层关闭 / 切换视图时不会派发 mouseleave,由依赖变化统一清理
   const transientSourceKey = `${rightCollapsed}|${rightTab}|${view}|${zenMode}|${collabMenuOpen}|${collabStatus.mode}|${collabStatus.peers.length}`
@@ -2073,7 +2077,6 @@ function WorkspaceShell({
     (highlight: TransientHighlight) => setFocusHighlight(highlight),
     [setFocusHighlight],
   )
-  const handleTransientBlur = useCallback(() => setFocusHighlight(null), [setFocusHighlight])
 
   /** 审计条目按自身 actorKind 决定瞬态高亮配色 */
   const handleAuditTransientHighlight = useCallback(
@@ -2096,14 +2099,22 @@ function WorkspaceShell({
   )
 
   /** 协作者头像 / 列表行:按 actorId 从最后有效归因派生其最近修改的元素 */
-  const handlePeerTransientHighlight = useCallback(
-    (actorId: string) => {
+  const peerTransientHighlight = useCallback(
+    (actorId: string): TransientHighlight | null => {
       const isLocal = actorId === LOCAL_USER_ACTOR_ID || actorId === selfPeer.actorId
       const actorIds = isLocal ? [LOCAL_USER_ACTOR_ID, selfPeer.actorId] : [actorId]
       const ids = elementIdsForActor(attributionSummary.byElementId, actorIds)
-      setHoverHighlight(ids.length === 0 ? null : { ids, origin: isLocal ? 'user' : 'remote' })
+      return ids.length === 0 ? null : { ids, origin: isLocal ? 'user' : 'remote' }
     },
-    [attributionSummary.byElementId, selfPeer.actorId, setHoverHighlight],
+    [attributionSummary.byElementId, selfPeer.actorId],
+  )
+  const handlePeerTransientHighlight = useCallback(
+    (actorId: string) => setHoverHighlight(peerTransientHighlight(actorId)),
+    [peerTransientHighlight, setHoverHighlight],
+  )
+  const handlePeerTransientFocus = useCallback(
+    (actorId: string) => setFocusHighlight(peerTransientHighlight(actorId)),
+    [peerTransientHighlight, setFocusHighlight],
   )
 
   // 体检只对「已成形」的内容下结论：尚未定稿的手工新建元素暂不参与判定
@@ -3530,9 +3541,9 @@ function WorkspaceShell({
               className="collab-peer-row"
               data-testid="collab-peer-row"
               onMouseEnter={() => handlePeerTransientHighlight(peer.actorId)}
-              onMouseLeave={clearTransientHighlight}
-              onFocus={() => handlePeerTransientHighlight(peer.actorId)}
-              onBlur={clearTransientHighlight}
+              onMouseLeave={clearHoverHighlight}
+              onFocus={() => handlePeerTransientFocus(peer.actorId)}
+              onBlur={clearFocusHighlight}
               tabIndex={0}
             >
               <span
@@ -4205,9 +4216,9 @@ function WorkspaceShell({
                       title={peer.name}
                       tabIndex={0}
                       onMouseEnter={() => handlePeerTransientHighlight(peer.actorId)}
-                      onMouseLeave={clearTransientHighlight}
-                      onFocus={() => handlePeerTransientHighlight(peer.actorId)}
-                      onBlur={clearTransientHighlight}
+                      onMouseLeave={clearHoverHighlight}
+                      onFocus={() => handlePeerTransientFocus(peer.actorId)}
+                      onBlur={clearFocusHighlight}
                     >
                       {peer.name.slice(-1)}
                     </div>
@@ -4780,7 +4791,7 @@ function WorkspaceShell({
                 onHoverHighlight={basePanelDeps.onHighlight}
                 onTransientHighlight={handleTransientHighlight}
                 onTransientFocus={handleTransientFocus}
-                onTransientBlur={handleTransientBlur}
+                onTransientBlur={clearFocusHighlight}
                 onImportCanvasFile={onImportCanvasFile}
                 onOpenProviderSettings={onOpenProviderSettings}
                 elementLabels={elementLabels}
@@ -4801,8 +4812,8 @@ function WorkspaceShell({
                 onRevertEpisode={handleRequestRevertEpisode}
                 onTransientHighlight={handleAuditTransientHighlight}
                 onTransientFocus={handleAuditTransientFocus}
-                onClearTransientHighlight={clearTransientHighlight}
-                onClearTransientFocus={handleTransientBlur}
+                onClearTransientHover={clearHoverHighlight}
+                onClearTransientFocus={clearFocusHighlight}
               />
             )}
           </WorkbenchDrawer>

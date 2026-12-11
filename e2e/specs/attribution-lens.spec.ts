@@ -2,17 +2,13 @@
  * 归因透镜（issue #195）真机 E2E 冒烟：
  * 1) 清空存储冷启动画布无归因色块 / 徽标，顶栏透镜默认关闭；显式开启后刷新保持；
  * 2) 透镜关闭时悬停抽屉执行记录轮次分组头，画布高亮的 id 集合恰好等于该轮 affectedIds 中现存元素，移开后消失；
- * 3) 常规导出路径的 SVG 不含瞬态高亮叠加层（导出净化另由单元测试覆盖悬停态）；
- * 4) 键盘 focus 与抽屉切换后的清理、审计条目悬停。
+ * 3) 瞬态高亮存活期间导出 SVG：不含叠加层，也不残留 Chromium 序列化下的 opacity / transition；
+ * 4) 键盘 focus 与鼠标 hover 双槽隔离、失焦清理、审计条目悬停与抽屉切换后的清理。
  */
 
 import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
-import {
-  openBlankCanvasWorkspace,
-  openExportMenu,
-  sendPromptInRightAgent,
-} from '../helpers/workbench'
+import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../helpers/workbench'
 
 /** 画布上瞬态高亮外环标注的元素 id 集合（去重后排序） */
 async function transientHighlightIds(page: Page): Promise<string[]> {
@@ -76,11 +72,18 @@ test.describe('归因透镜与瞬态高亮（#195）', () => {
     await page.keyboard.press('Tab')
     await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
 
-    // 5. 常规导出路径的 SVG 永远不含瞬态叠加层
-    await openExportMenu(page)
+    // 5. 瞬态高亮存活期间导出（程序化 click 不移动焦点/鼠标，高亮不会提前清除）
+    await episodeHeader.focus()
+    await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(
+      episodeIds.length,
+    )
+    await expect(page.locator('[data-transient-dimmed="true"]').first()).toBeVisible()
+    await page.getByTestId('canvas-more-btn').dispatchEvent('click')
+    await page.getByTestId('canvas-more-export-item').dispatchEvent('click')
+    await expect(page.getByTestId('export-popover')).toBeVisible()
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByTestId('export-svg-btn').click(),
+      page.getByTestId('export-svg-btn').dispatchEvent('click'),
     ])
     const path = await download.path()
     expect(path).not.toBeNull()
@@ -88,12 +91,25 @@ test.describe('归因透镜与瞬态高亮（#195）', () => {
     expect(svg).not.toContain('data-layer="transient-highlight"')
     expect(svg).not.toContain('data-role="transient-highlight-ring"')
     expect(svg).not.toContain('data-transient-dimmed')
+    // 真实 Chromium 的 CSSOM 序列化可能省略 transition 的默认 ease,导出净化不能依赖字符串全等
+    expect(svg).not.toContain('opacity: 0.25')
+    expect(svg).not.toContain('transition: opacity')
+    await page.keyboard.press('Tab')
+    await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
 
     // 6. 操作时间线条目悬停高亮，切回 AI 协作标签后残留高亮被清理
     await page.getByTestId('right-tab-audit').click()
     await expect(page.getByTestId('audit-timeline')).toBeVisible()
     const auditCard = page.locator('[data-testid^="audit-entry-"]').first()
     await expect(auditCard).toBeVisible()
+    await auditCard.hover()
+    await expect(page.locator('[data-role="transient-highlight-ring"]').first()).toBeVisible()
+    // 键盘 focus 独立于 hover 槽：鼠标离开后焦点高亮保持，失焦后才清除
+    await auditCard.focus()
+    await page.mouse.move(0, 0)
+    await expect(page.locator('[data-role="transient-highlight-ring"]').first()).toBeVisible()
+    await auditCard.evaluate((node) => (node as HTMLElement).blur())
+    await expect(page.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
     await auditCard.hover()
     await expect(page.locator('[data-role="transient-highlight-ring"]').first()).toBeVisible()
     await page.getByTestId('right-tab-agent').click()

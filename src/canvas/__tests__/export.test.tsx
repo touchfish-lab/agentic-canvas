@@ -566,13 +566,15 @@ describe('四种导出统一返回成败结果（issue #161）', () => {
 })
 
 describe('瞬态高亮叠加层导出净化（issue #195）', () => {
-  it('悬停态下的瞬态外环与弱化样式被精确回滚，其它内联样式保留', () => {
+  it('按 CSSOM 回滚弱化属性，兼容 Chromium 省略默认 ease 的序列化，其它内联样式保留', () => {
     const svg = svgNode('svg', { width: '1200', height: '800' })
-    const dimmed = svgNode('g', {
-      'data-element-id': 'a',
-      'data-transient-dimmed': 'true',
-      style: 'opacity: 0.25; transition: opacity 140ms ease;',
-    })
+    const dimmed = svgNode('g', { 'data-element-id': 'a', 'data-transient-dimmed': 'true' })
+    // 模拟真实 Blink/Chromium:React 经 CSSOM 写入后 transition 省略默认的 ease
+    dimmed.style.opacity = '0.25'
+    dimmed.style.transition = 'opacity 140ms'
+    // 同一节点上的其它内联样式不属于瞬态弱化,导出时必须保留
+    dimmed.style.fill = 'red'
+    expect(dimmed.getAttribute('style')).not.toContain('ease')
     dimmed.appendChild(svgNode('rect', { x: '1', y: '2' }))
     const styled = svgNode('g', { 'data-element-id': 'b', style: 'filter: grayscale(1)' })
     styled.appendChild(svgNode('rect', { x: '3', y: '4' }))
@@ -585,6 +587,8 @@ describe('瞬态高亮叠加层导出净化（issue #195）', () => {
     expect(content).not.toContain('data-role="transient-highlight-ring"')
     expect(content).not.toContain('data-transient-dimmed')
     expect(content).not.toContain('opacity: 0.25')
+    expect(content).not.toContain('transition: opacity')
+    expect(content).toContain('fill: red')
     expect(content).toContain('filter: grayscale(1)')
     expect(content.match(/data-element-id="[ab]"/g)).toHaveLength(2)
   })

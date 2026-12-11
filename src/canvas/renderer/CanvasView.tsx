@@ -953,43 +953,45 @@ export function CanvasView({
   const highlightedSet = new Set(snapshot.highlightedIds)
   const focusedId = snapshot.focusedId
   const selectedSet = new Set(snapshot.selectedIds)
-  // 瞬态高亮独立于归因透镜:有集合时高亮该集合并弱化其余元素,无集合时零额外节点
-  const transientIds = new Set(
-    (transientHighlight?.ids ?? []).filter((id) => {
-      const element = elementMap[id]
-      // scene 句柄不渲染、连线端点缺失时不渲染,叠加层与可见元素保持一致
-      return element !== undefined && element.type !== 'scene'
-    }),
-  )
-  const transientActive = transientHighlight !== null && transientIds.size > 0
-  const transientRings = transientActive
-    ? [...transientIds]
-        .map((id) => elementMap[id])
-        .filter((element): element is CanvasElement => element !== undefined)
-        .map((element) => {
-          if (element.type !== 'connector')
-            return { id: element.id, bbox: computeBoundingBox(element.position, element.size) }
-          const from = elementMap[element.fromId]
-          const to = elementMap[element.toId]
-          // 两端缺失时 ElementView 不渲染连线,叠加层同样跳过,避免出现悬空高亮环
-          if (from === undefined || to === undefined) return null
-          return {
-            id: element.id,
-            bbox: connectorBoundingBoxFromPoints(
-              computeConnectorPathPoints(
-                from,
-                to,
-                element.fromAnchor ?? 'auto',
-                element.toAnchor ?? 'auto',
-              ),
-            ),
-          }
-        })
-        .filter(
-          (ring): ring is { id: string; bbox: ReturnType<typeof computeBoundingBox> } =>
-            ring !== null,
-        )
-    : []
+  // 瞬态高亮独立于归因透镜:先派生有效外环,再由有效集合决定是否弱化其余元素;
+  // 仅剩 scene / 端点缺失的连线时视为无高亮,避免渲染 0 个外环却把全画布弱化为 0.25。
+  const transientIds = new Set<string>()
+  const transientRings: {
+    readonly id: string
+    readonly bbox: ReturnType<typeof computeBoundingBox>
+  }[] = []
+  for (const id of transientHighlight?.ids ?? []) {
+    if (transientIds.has(id)) continue
+    const element = elementMap[id]
+    if (element === undefined || element.type === 'scene') continue
+    if (element.type === 'connector') {
+      const from = elementMap[element.fromId]
+      const to = elementMap[element.toId]
+      // 两端缺失时 ElementView 不渲染连线,叠加层同样跳过,避免出现悬空高亮环
+      if (from === undefined || to === undefined) continue
+      transientIds.add(element.id)
+      transientRings.push({
+        id: element.id,
+        bbox: connectorBoundingBoxFromPoints(
+          computeConnectorPathPoints(
+            from,
+            to,
+            element.fromAnchor ?? 'auto',
+            element.toAnchor ?? 'auto',
+          ),
+        ),
+      })
+      continue
+    }
+    transientIds.add(element.id)
+    transientRings.push({
+      id: element.id,
+      bbox: computeBoundingBox(element.position, element.size),
+    })
+  }
+  const transientActive = transientRings.length > 0
+  const transientRingColor =
+    transientHighlight === null ? null : transientHighlightColor(transientHighlight.origin)
 
   const handleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
     if (interactionDisabled) return
@@ -1283,7 +1285,7 @@ export function CanvasView({
           )}
         </g>
         {/* 悬停轮次 / 协作者的瞬态归因高亮:只读叠加层,导出时被净化 */}
-        {transientActive && (
+        {transientActive && transientRingColor !== null && (
           <g data-layer="transient-highlight" pointerEvents="none">
             {transientRings.map((ring) => (
               <rect
@@ -1296,7 +1298,7 @@ export function CanvasView({
                 height={ring.bbox.height + HIGHLIGHT_PADDING * 2}
                 rx={6}
                 fill="none"
-                stroke={transientHighlightColor(transientHighlight.origin)}
+                stroke={transientRingColor}
                 strokeWidth={2.5}
                 strokeOpacity={0.9}
               />

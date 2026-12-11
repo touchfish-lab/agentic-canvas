@@ -920,6 +920,11 @@ function AgentPanelView({
                         <div className="sidebar-turn-tools" aria-label="执行记录">
                           {turn.episodes.map((ep) => {
                             const epRecords = turn.records.filter((r) => r.episode === ep)
+                            // 编号按全局 episode 顺序,而非单 turn 内索引(每轮通常仅 1 个 episode);
+                            // 未登记的 episode 回落到本轮顺序,避免显示「指令 0」。
+                            const globalIndex = episodes.indexOf(ep)
+                            const episodeNumber =
+                              globalIndex >= 0 ? globalIndex + 1 : turn.episodes.indexOf(ep) + 1
                             return (
                               <div
                                 key={ep}
@@ -939,7 +944,7 @@ function AgentPanelView({
                                     onTransientBlur?.()
                                   }}
                                 >
-                                  <span>指令 {turn.episodes.indexOf(ep) + 1}</span>
+                                  <span>指令 {episodeNumber}</span>
                                 </header>
                                 {epRecords.map((record) => (
                                   <RecordCard

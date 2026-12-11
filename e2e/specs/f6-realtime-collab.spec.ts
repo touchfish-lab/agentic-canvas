@@ -65,6 +65,13 @@ test.describe('F6 多人实时 WebSocket 协同、归因同步与断网离线重
       await expect(pageB.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
       await pageA.mouse.move(0, 0)
       await expect(pageA.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
+      // 键盘 focus 独立于 hover 槽：悬停后移开只清 hover，focus 高亮保持到失焦
+      await bRow.focus()
+      await bRow.hover()
+      await pageA.mouse.move(0, 0)
+      await expect(pageA.locator('[data-role="transient-highlight-ring"]')).toHaveCount(1)
+      await bRow.evaluate((node) => (node as HTMLElement).blur())
+      await expect(pageA.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
       await pageA.getByTestId('collab-menu-btn').click()
 
       // 3. 端 B 切换单机离线（或网络隔离），两端各自新增独立节点后切回协同重连收敛 (@F6.3)
