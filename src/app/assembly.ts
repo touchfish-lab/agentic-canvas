@@ -17,7 +17,11 @@ import { createId } from '../shared/id'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
 import type { SearchMode } from '../agent/search'
 import type { AgentPanelDeps } from '../agent/panel'
-import { createMockRuntimeProvider, createSmartMockPlanner } from '../agent/runtime'
+import {
+  createMockRuntimeProvider,
+  createSmartMockPlanner,
+  type MockToolArgsStreamOptions,
+} from '../agent/runtime'
 import { createBuiltinToolRegistry } from '../tools/builtin'
 import { ToolExecutionAbort, type ToolStorePort } from '../tools/registry'
 import { createTempIdScope, type TempIdMapper } from '../tools/temp-id'
@@ -45,6 +49,8 @@ export interface AppAssemblyOptions {
   readonly getPeerNames?: () => Readonly<Record<string, string>> | undefined
   /** 当前回合用户通过 @ 显式提及的画布元素 ID 列表 */
   readonly getMentionedIds?: () => readonly string[] | undefined
+  /** Mock 演示模式下启用工具参数分段吐出以呈现流式生长虚影 */
+  readonly streamToolArgs?: MockToolArgsStreamOptions
 }
 
 function resolveDefaultSearchMode(explicit?: SearchMode): SearchMode {
@@ -76,6 +82,7 @@ export function createAppAssembly(
           ? { getMentionedIds: options.getMentionedIds }
           : {}),
       }),
+      ...(options.streamToolArgs === undefined ? {} : { streamToolArgs: options.streamToolArgs }),
     })
   const runtime = runtimeProvider.createRuntime({
     config: options.runtimeConfig ?? {},

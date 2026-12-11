@@ -232,6 +232,19 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
             }
             textChunks.push(event.text)
             yield { kind: 'text-delta', text: event.text }
+          } else if (event.kind === 'tool-call-args-delta') {
+            if (thinkingOpen) {
+              thinkingOpen = false
+              yield { kind: 'thinking-done' }
+            }
+            yield {
+              kind: 'tool-call-args-delta',
+              callId: event.callId,
+              toolName: event.toolName,
+              delta: event.delta,
+              partialJson: event.partialJson,
+              episode: this.turnEpisode,
+            }
           } else if (event.kind === 'tool-call') {
             if (thinkingOpen) {
               thinkingOpen = false
@@ -522,6 +535,15 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
             if (event.kind === 'text-delta') {
               textChunks.push(event.text)
               yield { kind: 'text-delta', text: event.text }
+            } else if (event.kind === 'tool-call-args-delta') {
+              yield {
+                kind: 'tool-call-args-delta',
+                callId: event.callId,
+                toolName: event.toolName,
+                delta: event.delta,
+                partialJson: event.partialJson,
+                episode,
+              }
             } else if (event.kind === 'tool-call') {
               calls.push(event.call)
             }

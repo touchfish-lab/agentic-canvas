@@ -10,6 +10,16 @@ export {
   shouldRequireDestructiveDeleteConfirm,
   toolErrorSignature,
 } from './middleware'
+export {
+  MAX_GHOST_TEXT_LENGTH,
+  MAX_STREAMING_GHOSTS,
+  createIncrementalStreamingGhostParser,
+  parseStreamingToolGhosts,
+  type IncrementalStreamingGhostParser,
+  type StreamingGhostConnector,
+  type StreamingGhostElement,
+  type StreamingGhostNode,
+} from './streamingGhostParser'
 export type {
   AfterToolCallContext,
   AgentHarnessDeps,

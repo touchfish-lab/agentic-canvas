@@ -419,4 +419,443 @@ describe('三供应商 AgentRuntimeProvider 可替换性一致性验证', () => 
     // 验证 Anthropic 多轮工具续接请求中真实附带了带签名的 thinking 内容块
     expect(parityServer.anthropicFollowUpThinkingPresent).toEqual([true, true])
   }, 30_000)
+
+  it('Anthropic provider 分段接收 input_json_delta 时按序发出 tool-call-args-delta 且与最终 tool-call 一致', async () => {
+    parityServer = await startParitySseServer()
+    const store = createCanvasStore()
+    const { panelDeps } = createAppAssembly(store, {
+      runtimeProvider: createAnthropicProvider({ baseURL: parityServer.baseURL }),
+      runtimeConfig: {
+        model: 'claude-sonnet-4-20250514',
+        outputTokens: 1024,
+        options: { thinkingEffort: 'medium' },
+      },
+    })
+    const runtime = panelDeps.runtime
+
+    const deltas: Array<{
+      callId: string
+      toolName: string
+      delta: string
+      partialJson: string
+      episode: string
+    }> = []
+    let episodeStarted = ''
+    let finalCallId = ''
+    let finalToolName = ''
+    let finalEpisode = ''
+    let finalInput: Readonly<Record<string, unknown>> | undefined
+
+    for await (const event of runtime.converse({ message: '生成示例流程图' })) {
+      if (event.kind === 'episode-started') {
+        episodeStarted = event.episode
+      } else if (event.kind === 'tool-call-args-delta') {
+        deltas.push({
+          callId: event.callId,
+          toolName: event.toolName,
+          delta: event.delta,
+          partialJson: event.partialJson,
+          episode: event.episode,
+        })
+      } else if (event.kind === 'tool-call') {
+        finalCallId = event.call.callId
+        finalToolName = event.call.toolName
+        finalEpisode = event.episode
+        finalInput = event.call.input
+        runtime.resume(event.call.callId, {
+          ok: true,
+          toolName: event.call.toolName,
+          callId: event.call.callId,
+          affectedIds: [],
+          summary: 'ok',
+        })
+      }
+    }
+
+    expect(deltas.length).toBe(2)
+    expect(episodeStarted).not.toBe('')
+    expect(finalEpisode).toBe(episodeStarted)
+    expect(deltas.every((d) => d.episode === episodeStarted)).toBe(true)
+    expect(deltas[0]?.callId).toBe(finalCallId)
+    expect(deltas[1]?.callId).toBe(finalCallId)
+    expect(deltas[0]?.toolName).toBe('create_elements')
+    expect(deltas[1]?.toolName).toBe(finalToolName)
+    expect(deltas[1]!.partialJson.length).toBeGreaterThan(deltas[0]!.partialJson.length)
+    expect(deltas.map((d) => d.delta).join('')).toBe(deltas[1]!.partialJson)
+    expect(JSON.parse(deltas[1]!.partialJson)).toEqual(finalInput)
+  })
+
+  it('OpenAI 兼容 provider 分段接收 function.arguments 时按序发出 tool-call-args-delta 且与最终 tool-call 一致', async () => {
+    parityServer = await startParitySseServer()
+    const store = createCanvasStore()
+    const { panelDeps } = createAppAssembly(store, {
+      runtimeProvider: createOpenAICompatibleProvider({ baseURL: parityServer.baseURL }),
+      runtimeConfig: { model: 'gpt-4o-mini', outputTokens: 1024 },
+    })
+    const runtime = panelDeps.runtime
+
+    const deltas: Array<{
+      callId: string
+      toolName: string
+      delta: string
+      partialJson: string
+      episode: string
+    }> = []
+    let episodeStarted = ''
+    let finalCallId = ''
+    let finalToolName = ''
+    let finalEpisode = ''
+    let finalInput: Readonly<Record<string, unknown>> | undefined
+
+    for await (const event of runtime.converse({ message: '生成示例流程图' })) {
+      if (event.kind === 'episode-started') {
+        episodeStarted = event.episode
+      } else if (event.kind === 'tool-call-args-delta') {
+        deltas.push({
+          callId: event.callId,
+          toolName: event.toolName,
+          delta: event.delta,
+          partialJson: event.partialJson,
+          episode: event.episode,
+        })
+      } else if (event.kind === 'tool-call') {
+        finalCallId = event.call.callId
+        finalToolName = event.call.toolName
+        finalEpisode = event.episode
+        finalInput = event.call.input
+        runtime.resume(event.call.callId, {
+          ok: true,
+          toolName: event.call.toolName,
+          callId: event.call.callId,
+          affectedIds: [],
+          summary: 'ok',
+        })
+      }
+    }
+
+    expect(deltas.length).toBe(2)
+    expect(episodeStarted).not.toBe('')
+    expect(finalEpisode).toBe(episodeStarted)
+    expect(deltas.every((d) => d.episode === episodeStarted)).toBe(true)
+    expect(deltas[0]?.callId).toBe(finalCallId)
+    expect(deltas[1]?.callId).toBe(finalCallId)
+    expect(deltas[0]?.toolName).toBe('create_elements')
+    expect(deltas[1]?.toolName).toBe(finalToolName)
+    expect(deltas[1]!.partialJson.length).toBeGreaterThan(deltas[0]!.partialJson.length)
+    expect(deltas.map((d) => d.delta).join('')).toBe(deltas[1]!.partialJson)
+    expect(JSON.parse(deltas[1]!.partialJson)).toEqual(finalInput)
+  })
+
+  it('OpenAI/Anthropic 适配器兼容首片缺 id/name、省略 index 并行调用与非 input_json_delta 干扰', async () => {
+    const { OpenAICompatibleAdapter } = await import('../providers/openai')
+    const { AnthropicAdapter } = await import('../providers/anthropic')
+
+    const makeSseResponse = (lines: readonly string[]): Response => {
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(lines.join('\n') + '\n'))
+          controller.close()
+        },
+      })
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    }
+
+    // 1. OpenAI: 首片缺 name 与 id、次片补齐 + 省略 index 的并行调用
+    const openaiAdapter = new OpenAICompatibleAdapter({
+      baseURL: 'https://mock.local',
+      fetchImpl: async () =>
+        makeSseResponse([
+          `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"elements":[' } }] } }] })}`,
+          '',
+          `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call-late-1', function: { name: 'create_elements', arguments: ']}' } }] } }] })}`,
+          '',
+          `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ id: 'call-noidx-a', function: { name: 'inspect_canvas', arguments: '{"a":1}' } }] } }] })}`,
+          '',
+          `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ id: 'call-noidx-b', function: { name: 'inspect_canvas', arguments: '{"b":2}' } }] }, finish_reason: 'tool_calls' }] })}`,
+          '',
+          'data: [DONE]',
+          '',
+        ]),
+    })
+
+    const openaiEvents = []
+    for await (const ev of openaiAdapter.stream({
+      model: 'gpt-4o-mini',
+      messages: [],
+      tools: [],
+    })) {
+      openaiEvents.push(ev)
+    }
+    const lateDeltas = openaiEvents.filter(
+      (e) => e.kind === 'tool-call-args-delta' && e.callId === 'call-late-1',
+    )
+    expect(lateDeltas).toHaveLength(1)
+    if (lateDeltas[0]?.kind === 'tool-call-args-delta') {
+      expect(lateDeltas[0].delta).toBe('{"elements":[]}')
+      expect(lateDeltas[0].partialJson).toBe('{"elements":[]}')
+    }
+    const openaiCalls = openaiEvents.filter((e) => e.kind === 'tool-call')
+    expect(openaiCalls.map((c) => (c.kind === 'tool-call' ? c.call.callId : ''))).toEqual([
+      'call-late-1',
+      'call-noidx-a',
+      'call-noidx-b',
+    ])
+
+    // 2. Anthropic: text_delta 携无关 partial_json 不污染，且同 index 复用无 id 时回退 callId 不碰撞
+    const anthropicAdapter = new AnthropicAdapter({
+      baseURL: 'https://mock.local',
+      fetchImpl: async () =>
+        makeSseResponse([
+          `data: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', name: 'inspect_canvas' } })}`,
+          '',
+          `data: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hi', partial_json: 'BAD' } })}`,
+          '',
+          `data: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"a":1}' } })}`,
+          '',
+          `data: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}`,
+          '',
+          `data: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', name: 'inspect_canvas' } })}`,
+          '',
+          `data: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"b":2}' } })}`,
+          '',
+          `data: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}`,
+          '',
+          `data: ${JSON.stringify({ type: 'message_stop' })}`,
+          '',
+        ]),
+    })
+    const anthropicEvents = []
+    for await (const ev of anthropicAdapter.stream({
+      model: 'claude-sonnet-4-20250514',
+      messages: [],
+      tools: [],
+    })) {
+      anthropicEvents.push(ev)
+    }
+    const anthropicCalls = anthropicEvents.filter((e) => e.kind === 'tool-call')
+    expect(anthropicCalls).toHaveLength(2)
+    if (anthropicCalls[0]?.kind === 'tool-call' && anthropicCalls[1]?.kind === 'tool-call') {
+      expect(anthropicCalls[0].call.callId).not.toBe(anthropicCalls[1].call.callId)
+      expect(anthropicCalls[0].call.input).toEqual({ a: 1 })
+      expect(anthropicCalls[1].call.input).toEqual({ b: 2 })
+    }
+  })
+
+  it('OpenAI 兼容 provider 首片带 index、后续仅 id+arguments 时不拆分同一次调用', async () => {
+    const { OpenAICompatibleAdapter } = await import('../providers/openai')
+
+    const makeSseResponse = (lines: readonly string[]): Response => {
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(lines.join('\n') + '\n'))
+          controller.close()
+        },
+      })
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    }
+    const sseLine = (delta: Record<string, unknown>, finishReason?: string): string =>
+      `data: ${JSON.stringify({
+        choices: [
+          {
+            delta,
+            ...(finishReason === undefined ? {} : { finish_reason: finishReason }),
+          },
+        ],
+      })}`
+
+    const finalInput = { mode: 'append', elements: [{ kind: 'text', text: '间歇 index' }] }
+    const fullArgs = JSON.stringify(finalInput)
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'https://mock.local',
+      fetchImpl: async () =>
+        makeSseResponse([
+          sseLine({
+            tool_calls: [{ index: 0, id: 'call-1', function: { name: 'create_elements' } }],
+          }),
+          '',
+          sseLine({
+            tool_calls: [{ id: 'call-1', function: { arguments: fullArgs.slice(0, 20) } }],
+          }),
+          '',
+          sseLine(
+            {
+              tool_calls: [{ id: 'call-1', function: { arguments: fullArgs.slice(20) } }],
+            },
+            'tool_calls',
+          ),
+          '',
+          'data: [DONE]',
+          '',
+        ]),
+    })
+
+    const deltas: Array<{
+      callId: string
+      toolName: string
+      delta: string
+      partialJson: string
+    }> = []
+    const calls: Array<{ callId: string; toolName: string; input: unknown }> = []
+    for await (const ev of adapter.stream({ model: 'gpt-4o-mini', messages: [], tools: [] })) {
+      if (ev.kind === 'tool-call-args-delta') {
+        deltas.push({
+          callId: ev.callId,
+          toolName: ev.toolName,
+          delta: ev.delta,
+          partialJson: ev.partialJson,
+        })
+      } else if (ev.kind === 'tool-call') {
+        calls.push({ callId: ev.call.callId, toolName: ev.call.toolName, input: ev.call.input })
+      }
+    }
+
+    expect(calls).toEqual([{ callId: 'call-1', toolName: 'create_elements', input: finalInput }])
+    expect(deltas).toHaveLength(2)
+    expect(deltas.every((d) => d.callId === 'call-1' && d.toolName === 'create_elements')).toBe(
+      true,
+    )
+    expect(deltas.map((d) => d.delta).join('')).toBe(fullArgs)
+    expect(deltas.at(-1)?.partialJson).toBe(fullArgs)
+    expect(JSON.stringify(calls[0]?.input)).toBe(fullArgs)
+  })
+
+  it('OpenAI 兼容 provider 两路并行调用复用 index:0 但 id 不同时各自独立分桶', async () => {
+    const { OpenAICompatibleAdapter } = await import('../providers/openai')
+
+    const makeSseResponse = (lines: readonly string[]): Response => {
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(lines.join('\n') + '\n'))
+          controller.close()
+        },
+      })
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    }
+    const sseLine = (delta: Record<string, unknown>, finishReason?: string): string =>
+      `data: ${JSON.stringify({
+        choices: [
+          {
+            delta,
+            ...(finishReason === undefined ? {} : { finish_reason: finishReason }),
+          },
+        ],
+      })}`
+
+    const inputA = { focus: 'who-changed-what' }
+    const inputB = { mode: 'append', elements: [] }
+    const argsA = JSON.stringify(inputA)
+    const argsB = JSON.stringify(inputB)
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'https://mock.local',
+      fetchImpl: async () =>
+        makeSseResponse([
+          sseLine({
+            tool_calls: [
+              { index: 0, id: 'call-a', function: { name: 'summarize_canvas_history' } },
+              { index: 0, id: 'call-b', function: { name: 'create_elements' } },
+            ],
+          }),
+          '',
+          sseLine(
+            {
+              tool_calls: [
+                { index: 0, id: 'call-a', function: { arguments: argsA.slice(0, 10) } },
+                { index: 0, id: 'call-b', function: { arguments: argsB.slice(0, 10) } },
+              ],
+            },
+            'tool_calls',
+          ),
+          '',
+          sseLine({
+            tool_calls: [
+              { id: 'call-a', function: { arguments: argsA.slice(10) } },
+              { id: 'call-b', function: { arguments: argsB.slice(10) } },
+            ],
+          }),
+          '',
+          'data: [DONE]',
+          '',
+        ]),
+    })
+
+    const deltas: Array<{ callId: string; delta: string; partialJson: string }> = []
+    const calls: Array<{ callId: string; toolName: string; input: unknown }> = []
+    for await (const ev of adapter.stream({ model: 'gpt-4o-mini', messages: [], tools: [] })) {
+      if (ev.kind === 'tool-call-args-delta') {
+        deltas.push({ callId: ev.callId, delta: ev.delta, partialJson: ev.partialJson })
+      } else if (ev.kind === 'tool-call') {
+        calls.push({ callId: ev.call.callId, toolName: ev.call.toolName, input: ev.call.input })
+      }
+    }
+
+    expect(calls).toEqual([
+      { callId: 'call-a', toolName: 'summarize_canvas_history', input: inputA },
+      { callId: 'call-b', toolName: 'create_elements', input: inputB },
+    ])
+    for (const [callId, expectedArgs, expectedInput] of [
+      ['call-a', argsA, inputA],
+      ['call-b', argsB, inputB],
+    ] as const) {
+      const own = deltas.filter((d) => d.callId === callId)
+      expect(own.length).toBeGreaterThan(0)
+      expect(own.map((d) => d.delta).join('')).toBe(expectedArgs)
+      expect(own.at(-1)?.partialJson).toBe(expectedArgs)
+      expect(JSON.stringify(expectedInput)).toBe(expectedArgs)
+    }
+  })
+
+  it('AgentHarness 走 SteppableRuntime.streamStep 链路也能按序收到 tool-call-args-delta 再触发 tool-started', async () => {
+    parityServer = await startParitySseServer()
+    const { AgentHarness } = await import('../../harness')
+
+    for (const provider of [
+      createAnthropicProvider({ baseURL: parityServer.baseURL }),
+      createOpenAICompatibleProvider({ baseURL: parityServer.baseURL }),
+    ]) {
+      const store = createCanvasStore()
+      const { panelDeps } = createAppAssembly(store, {
+        runtimeProvider: provider,
+        runtimeConfig: {
+          model: provider.id === 'anthropic' ? 'claude-sonnet-4-20250514' : 'gpt-4o-mini',
+          outputTokens: 1024,
+        },
+      })
+      const harness = new AgentHarness({
+        runtime: panelDeps.runtime,
+        executeTool: panelDeps.executeTool,
+      })
+
+      const eventOrder: string[] = []
+      const deltaEpisodes: string[] = []
+      let startedEpisode = ''
+      let deltaCount = 0
+      for await (const event of harness.send('生成示例流程图')) {
+        if (event.kind === 'episode-started') {
+          startedEpisode = event.episode
+        } else if (event.kind === 'tool-call-args-delta') {
+          deltaCount += 1
+          deltaEpisodes.push(event.episode)
+          eventOrder.push(`delta:${event.toolName}`)
+        } else if (event.kind === 'tool-started') {
+          eventOrder.push(`started:${event.call.toolName}`)
+        } else if (event.kind === 'tool-finished') {
+          eventOrder.push(`finished:${event.call.toolName}`)
+        }
+      }
+
+      expect(deltaCount).toBe(2)
+      expect(startedEpisode).not.toBe('')
+      expect(deltaEpisodes.every((ep) => ep === startedEpisode)).toBe(true)
+      expect(eventOrder).toEqual([
+        'delta:create_elements',
+        'delta:create_elements',
+        'started:create_elements',
+        'finished:create_elements',
+      ])
+      expect(Object.keys(store.getDocument().elements)).toHaveLength(6)
+    }
+  })
 })

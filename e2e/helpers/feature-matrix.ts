@@ -1,5 +1,5 @@
 /**
- * 全量产品功能追踪矩阵注册表（F1 ~ F8 共 40 个用户可见核心功能点）。
+ * 全量产品功能追踪矩阵注册表（F1 ~ F9 共 70 个用户可见核心功能点）。
  *
  * 每个功能点必须至少被 e2e/specs/ 下的一条真实浏览器 Playwright 用例显式标注（如 `@F1.1`），
  * 由 scripts/verify-feature-matrix.ts 强制核验 100% 绑定覆盖。
@@ -28,7 +28,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   },
   { id: 'F1.6', domain: 'F1 画布手工创作', title: '删除图形节点时自动级联清理关联连线' },
 
-  // F2 · 视口、工作台与多画布管理（10 项）
+  // F2 · 视口、工作台与多画布管理（14 项）
   { id: 'F2.1', domain: 'F2 视口与工作台', title: '视口放大、缩小、重置、自适应缩放与抓手平移' },
   { id: 'F2.2', domain: 'F2 视口与工作台', title: '小地图折叠展开切换与视口状态呈现' },
   {
@@ -101,7 +101,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title: '同浏览器多标签页打开同一画布时的写入租约互斥保护',
   },
 
-  // F4 · Agent 协作交互（11 项）
+  // F4 · Agent 协作交互（12 项）
   {
     id: 'F4.1',
     domain: 'F4 Agent 协作交互',
@@ -159,6 +159,11 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F4 Agent 协作交互',
     title:
       '拖拽元素引用与上下文光圈（#198）：单选/多选拖入指令栏生成去重 Chip 且零事务零协同广播、同源 nearby 虚线光圈随 Chip 显隐',
+  },
+  {
+    id: 'F4.12',
+    domain: 'F4 Agent 协作交互',
+    title: '流式生长虚影边生成边上屏、落库归零且导出自动剔除虚影层',
   },
 
   // F5 · 审计时间轴与人机混编定向撤销（2 项）
