@@ -23,6 +23,7 @@ import type { AgentImage } from '../../shared/agent-runtime'
 import type { ThinkingEffort } from '../runtime/providers/types'
 import {
   composePromptWithContext,
+  findCanvasSkill,
   type CanvasSkill,
   type MentionedElementRef,
 } from '../skills/catalog'
@@ -114,6 +115,8 @@ export interface CanvasCommandBarHandle {
   focus(): void
   /** 将画布拖入的元素 ID 去重追加为手动 `@` 引用 Chip（issue #198） */
   addMentionIds(ids: readonly string[]): void
+  /** 以指定画布技能与精确问题元素集合提交指令（issue #196） */
+  submitWithSkillAndMentions(skillId: string, elementIds: readonly string[]): void
 }
 
 /** 指令栏当前有效引用 Chip 集合变化快照，供画布计算同源上下文光圈（issue #198） */
@@ -244,26 +247,6 @@ export function CanvasCommandBar({
       pastedInLauncherRef.current = false
     }
   }, [isEmptyCanvas])
-
-  useImperativeHandle(ref, () => ({
-    focus: () => {
-      composerInputRef.current?.focus()
-    },
-    addMentionIds: (ids: readonly string[]) => {
-      if (ids.length === 0) return
-      setManualMentionIds((current) => {
-        const next = [...current]
-        let changed = false
-        for (const id of ids) {
-          if (!next.includes(id)) {
-            next.push(id)
-            changed = true
-          }
-        }
-        return changed ? next : current
-      })
-    },
-  }))
 
   useEffect(() => {
     if (!modelPopoverOpen) return
@@ -478,6 +461,51 @@ export function CanvasCommandBar({
       })
     },
     [mentionTurnTracker, onMentionedIdsChange, send],
+  )
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => {
+        composerInputRef.current?.focus()
+      },
+      addMentionIds: (ids: readonly string[]) => {
+        if (ids.length === 0) return
+        setManualMentionIds((current) => {
+          const next = [...current]
+          let changed = false
+          for (const id of ids) {
+            if (!next.includes(id)) {
+              next.push(id)
+              changed = true
+            }
+          }
+          return changed ? next : current
+        })
+      },
+      submitWithSkillAndMentions: (skillId: string, elementIds: readonly string[]) => {
+        if (composerBlocked) return
+        const skill = findCanvasSkill(skillId) ?? null
+        const refs: MentionedElementRef[] = []
+        const seen = new Set<string>()
+        for (const id of elementIds) {
+          if (seen.has(id)) continue
+          const found = elementById.get(id)
+          if (found !== undefined) {
+            seen.add(id)
+            refs.push(found)
+          }
+        }
+        const composed = composePromptWithContext({
+          text: '',
+          skill,
+          mentionedElements: refs,
+        })
+        if (composed === '') return
+        dispatchPrompt(composed, [], refs)
+      },
+    }),
+    [composerBlocked, dispatchPrompt, elementById],
   )
 
   const handleSubmit = () => {

@@ -67,18 +67,13 @@ test.describe('统一画布指令栏（#192）', () => {
     await expect(page.locator('.canvas-frame svg')).toContainText('待支付')
     await expect(page.locator('.canvas-frame svg')).toContainText('售后退款审核')
 
-    // 校验顶栏体检面板检出全部 3 类逻辑瑕疵（isolated-node / overlapping-nodes / empty-shape）
-    await page.getByTestId('health-check-btn').click()
-    const healthPopover = page.getByTestId('health-popover')
-    await expect(healthPopover).toBeVisible()
-    await expect(healthPopover.locator('[data-issue-kind="isolated-node"]').first()).toBeVisible()
-    await expect(
-      healthPopover.locator('[data-issue-kind="overlapping-nodes"]').first(),
-    ).toBeVisible()
-    await expect(healthPopover.locator('[data-issue-kind="empty-shape"]').first()).toBeVisible()
-    // 关闭体检弹层继续选区验证
-    await page.getByTestId('health-check-btn').click()
-    await expect(healthPopover).toHaveCount(0)
+    // 校验停手 2.5s 后右下角静默体检胶囊检出全部 3 类逻辑瑕疵（孤立 · 重叠 · 空白），且顶栏已无旧体检入口
+    await expect(page.getByTestId('health-check-btn')).toHaveCount(0)
+    const capsule = page.getByTestId('health-capsule')
+    await expect(capsule).toBeVisible({ timeout: 5_000 })
+    await expect(capsule).toContainText('孤立')
+    await expect(capsule).toContainText('重叠')
+    await expect(capsule).toContainText('空白')
 
     // 校验全部示例节点经视口适配后完整落在舞台可视区内（不只是首个图形左上角）
     const stageBox = await page.locator('.canvas-stage').boundingBox()

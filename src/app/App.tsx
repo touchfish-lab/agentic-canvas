@@ -84,6 +84,8 @@ import {
 } from '../agent/runtime'
 import { analyzeCanvasHealth } from '../tools/insights/diagnostics'
 import { DraftElementLedger } from './draftElementLedger'
+import { HealthCapsule } from './ui/HealthCapsule'
+import { useIdle } from './ui/useIdle'
 import { MOCK_INLINE_AI_HINT, describeMode } from './modeLabel'
 import {
   SAVE_RECOVERED_NOTICE,
@@ -239,7 +241,6 @@ import {
 } from './modelConfigPreference'
 import type { ElementPatchUpdate } from './ui/layoutHelpers'
 import {
-  CheckCircleIcon,
   EditIcon,
   GridIcon,
   HelpIcon,
@@ -1900,6 +1901,8 @@ function WorkspaceShell({
   // 尚未定稿的元素：用户刚手工新建、还没来得及输入文字，暂不参与体检判定（只存在于内存中）
   const draftLedger = useMemo(() => new DraftElementLedger(), [])
   const [draftElementIds, setDraftElementIds] = useState<readonly string[]>([])
+  const [docActivityVersion, setDocActivityVersion] = useState(0)
+  const [dismissedHealthSignature, setDismissedHealthSignature] = useState<string | null>(null)
 
   // 原地改动回执状态（issue #193）：每轮完成后展示，3s 描边淡出，下次画布操作或新轮次收起
   const [activeReceipt, setActiveReceipt] = useState<ChangeReceiptData | null>(null)
@@ -1953,8 +1956,11 @@ function WorkspaceShell({
         clearGlowTimer()
         clearReceiptTimer()
         setActiveReceipt(null)
+        setDismissedHealthSignature(null)
+        setDocActivityVersion((v) => v + 1)
       } else if (event.type === 'transaction_applied' && event.transaction !== undefined) {
         draftLedger.applyTransaction(event.transaction, snap.document)
+        setDocActivityVersion((v) => v + 1)
       } else {
         return
       }
@@ -1974,7 +1980,6 @@ function WorkspaceShell({
   const [themePickerOpen, setThemePickerOpen] = useState(false)
   const [auditElementFilter, setAuditElementFilter] = useState<string | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
-  const [healthOpen, setHealthOpen] = useState(false)
   const [activeCreateTool, setActiveCreateTool] = useState<CanvasToolMode>('select')
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
@@ -2497,6 +2502,26 @@ function WorkspaceShell({
     () => analyzeCanvasHealth(snapshot.document, { draftElementIds }),
     [snapshot.document, draftElementIds],
   )
+  const healthProblemIds = useMemo(
+    () => [...new Set(healthReport.issues.flatMap((issue) => issue.elementIds))].sort(),
+    [healthReport.issues],
+  )
+  const healthIssueSignature = healthProblemIds.join(',')
+  const healthCapsuleSuppressed =
+    view !== 'canvas' ||
+    healthReport.issues.length === 0 ||
+    harness.busy ||
+    harness.pendingApproval !== null ||
+    isPanning ||
+    stagePointerActive ||
+    editorPoint !== null ||
+    elementCount === 0 ||
+    (dismissedHealthSignature !== null && dismissedHealthSignature === healthIssueSignature)
+  const healthIdle = useIdle(2500, {
+    activitySignal: docActivityVersion,
+    paused: healthCapsuleSuppressed,
+    ignoreSelector: '[data-testid="health-capsule"]',
+  })
 
   const centerViewportOnElements = useCallback(
     (ids: readonly string[]) => {
@@ -2573,13 +2598,12 @@ function WorkspaceShell({
 
   // 点击外部或按 Escape 收起顶栏弹层
   useEffect(() => {
-    if (!exportMenuOpen && !collabMenuOpen && !healthOpen && !canvasMoreOpen && !themePickerOpen) {
+    if (!exportMenuOpen && !collabMenuOpen && !canvasMoreOpen && !themePickerOpen) {
       return
     }
     const closeAll = () => {
       setExportMenuOpen(false)
       setCollabMenuOpen(false)
-      setHealthOpen(false)
       setCanvasMoreOpen(false)
       setThemePickerOpen(false)
     }
@@ -2597,7 +2621,7 @@ function WorkspaceShell({
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [exportMenuOpen, collabMenuOpen, healthOpen, canvasMoreOpen, themePickerOpen])
+  }, [exportMenuOpen, collabMenuOpen, canvasMoreOpen, themePickerOpen])
 
   /** 收起首次提示并记入本地偏好:之后不再出现 */
   const dismissShortcutsHint = useCallback(() => {
@@ -2609,7 +2633,6 @@ function WorkspaceShell({
   const openShortcutsHelp = useCallback(() => {
     setExportMenuOpen(false)
     setCollabMenuOpen(false)
-    setHealthOpen(false)
     setThemePickerOpen(false)
     setCanvasMoreOpen(false)
     dismissShortcutsHint()
@@ -3065,7 +3088,6 @@ function WorkspaceShell({
    */
   const openDetachedPopover = (open: () => void) => {
     setCanvasMoreOpen(false)
-    setHealthOpen(false)
     setExportMenuOpen(false)
     setCollabMenuOpen(false)
     setThemePickerOpen(false)
@@ -3559,14 +3581,6 @@ function WorkspaceShell({
       })
   }
 
-  const handleSendInRightAgent = (prompt: string) => {
-    if (zenMode) onToggleZenMode(false)
-    setView('canvas')
-    setRightCollapsed(false)
-    openRightTab('agent')
-    void harness.send(prompt)
-  }
-
   const beginRightResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault()
     const startX = event.clientX
@@ -3668,15 +3682,14 @@ function WorkspaceShell({
           ? '连接中'
           : '单机兜底'
 
-  // 收在「更多」里的导出 / 主题浮层(issue #191), 以及窄窗口下的体检 / 协同浮层(issue #153)挂在「更多」按钮下方:
+  // 收在「更多」里的导出 / 主题浮层(issue #191), 以及窄窗口下的协同浮层(issue #153)挂在「更多」按钮下方:
   // 浮层打开期间「更多」按钮保持高亮
   const detachedPopoverOpen =
-    exportMenuOpen || themePickerOpen || (narrowViewport && (healthOpen || collabMenuOpen))
+    exportMenuOpen || themePickerOpen || (narrowViewport && collabMenuOpen)
 
   /** 经命令面板打开协同浮层: 窄窗口下顶栏没有协同按钮, 这是它的一条固定入口 */
   const openCollabMenu = () => {
     if (zenMode) onToggleZenMode(false)
-    setHealthOpen(false)
     setExportMenuOpen(false)
     setThemePickerOpen(false)
     setCanvasMoreOpen(false)
@@ -3723,16 +3736,6 @@ function WorkspaceShell({
         label: effectiveTheme === 'dark' ? '切换至浅色主题' : '切换至深色主题',
         hint: '主题外观',
         run: () => updateWorkbenchPrefs({ theme: effectiveTheme === 'dark' ? 'light' : 'dark' }),
-      },
-      {
-        id: 'cmd-health',
-        label: '查看画布结构健康体检',
-        hint: `${healthReport.issues.length} 项建议`,
-        run: () => {
-          if (zenMode) onToggleZenMode(false)
-          backToCanvas()
-          setHealthOpen(true)
-        },
       },
       {
         id: 'cmd-collab',
@@ -3803,7 +3806,6 @@ function WorkspaceShell({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       auditSummary.counts.total,
-      healthReport.issues.length,
       effectiveTheme,
       activeSession?.title,
       elementCount,
@@ -3813,59 +3815,6 @@ function WorkspaceShell({
       onSelectPreset,
       openShortcutsHelp,
     ],
-  )
-
-  // 体检 / 导出 / 协同三个浮层(issue #153): 宽窗口下挂在各自按钮的包裹层里; 窄窗口下按钮收进「更多画布操作」,
-  // 同一份浮层改挂到「更多」按钮的包裹层里, 出现在「更多」按钮正下方、右缘对齐
-  const healthPopover = healthOpen && (
-    <div className="topbar-popover health-popover" data-testid="health-popover">
-      <div className="health-popover-head">
-        <strong>画布健康体检 · {healthReport.score} 分</strong>
-        <span>{healthReport.issues.length} 项建议</span>
-      </div>
-      {healthReport.issues.length === 0 ? (
-        <div className="health-empty">结构清晰，未发现孤立、重叠或空白问题节点。</div>
-      ) : (
-        <div className="health-issue-list">
-          {healthReport.issues.map((issue) => (
-            <div
-              key={issue.id}
-              className={`health-issue-item sev-${issue.severity}`}
-              data-issue-kind={issue.kind}
-            >
-              <strong>{issue.title}</strong>
-              <p>{issue.description}</p>
-              <div className="health-issue-actions">
-                <button
-                  type="button"
-                  className="health-locate-btn"
-                  data-testid="health-issue-locate-btn"
-                  title="在画布上选中并高亮涉及的元素"
-                  onClick={() => {
-                    backToCanvas()
-                    focusElements(issue.elementIds)
-                  }}
-                >
-                  定位高亮
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  data-testid="health-issue-fix-btn"
-                  onClick={() => {
-                    setHealthOpen(false)
-                    store.setSelection(issue.elementIds)
-                    handleSendInRightAgent(issue.suggestedPrompt)
-                  }}
-                >
-                  交由 AI 修复
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
   )
 
   const exportPopover = exportMenuOpen && (
@@ -4210,6 +4159,25 @@ function WorkspaceShell({
       <WorkbenchShell
         drawerOpen={view === 'canvas' && !rightCollapsed}
         drawerWidth={rightWidth}
+        healthCapsule={
+          !healthCapsuleSuppressed && healthIdle ? (
+            <HealthCapsule
+              issues={healthReport.issues}
+              visible={!healthCapsuleSuppressed && healthIdle}
+              dismissedSignature={dismissedHealthSignature}
+              onHoverIssues={(ids) => basePanelDeps.onHighlight(ids)}
+              onFixIssues={(ids) => {
+                basePanelDeps.onHighlight([])
+                store.setSelection([])
+                commandBarRef.current?.submitWithSkillAndMentions('audit-and-fix', ids)
+              }}
+              onDismiss={(sig) => {
+                basePanelDeps.onHighlight([])
+                setDismissedHealthSignature(sig)
+              }}
+            />
+          ) : undefined
+        }
         changeReceipt={
           showReceipt && activeReceipt !== null && receiptProjection !== null ? (
             <ChangeReceipt
@@ -4389,32 +4357,6 @@ function WorkspaceShell({
                 </button>
               </div>
 
-              {/* 画布结构健康体检。窄窗口下按钮收进「更多画布操作」, 浮层改挂到「更多」按钮下方(issue #153) */}
-              {narrowViewport ? null : (
-                <div className="topbar-popover-wrap">
-                  <button
-                    type="button"
-                    className={`topbar-text-btn${healthOpen ? ' active' : ''}`}
-                    data-testid="health-check-btn"
-                    title="画布结构健康体检"
-                    onClick={() => {
-                      setExportMenuOpen(false)
-                      setCollabMenuOpen(false)
-                      setThemePickerOpen(false)
-                      setCanvasMoreOpen(false)
-                      setHealthOpen((prev) => !prev)
-                    }}
-                  >
-                    <CheckCircleIcon size={15} />
-                    体检
-                    {healthReport.issues.length > 0 && (
-                      <span className="health-badge">{healthReport.issues.length}</span>
-                    )}
-                  </button>
-                  {healthPopover}
-                </div>
-              )}
-
               {/* 归因透镜开关(issue #195):默认关闭,按需审阅时开启归因角标与图例 */}
               {view === 'canvas' && (
                 <button
@@ -4443,7 +4385,6 @@ function WorkspaceShell({
                     data-testid="collab-menu-btn"
                     onClick={() => {
                       setExportMenuOpen(false)
-                      setHealthOpen(false)
                       setThemePickerOpen(false)
                       setCanvasMoreOpen(false)
                       setCollabMenuOpen((prev) => !prev)
@@ -4500,7 +4441,6 @@ function WorkspaceShell({
                   aria-haspopup="menu"
                   aria-expanded={canvasMoreOpen}
                   onClick={() => {
-                    setHealthOpen(false)
                     setExportMenuOpen(false)
                     setCollabMenuOpen(false)
                     setThemePickerOpen(false)
@@ -4516,34 +4456,18 @@ function WorkspaceShell({
                     aria-label="更多画布操作"
                     data-testid="canvas-more-popover"
                   >
-                    {/* 窄窗口下顶栏放不下的体检与协同(issue #153): 与顶栏按钮打开同一个浮层 */}
+                    {/* 窄窗口下顶栏放不下的协同入口(issue #153): 与顶栏按钮打开同一个浮层 */}
                     {narrowViewport && (
-                      <>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="canvas-more-action-item"
-                          data-testid="canvas-more-health-item"
-                          onClick={() => openDetachedPopover(() => setHealthOpen(true))}
-                        >
-                          <strong>体检</strong>
-                          <span className="canvas-more-action-hint">
-                            {healthReport.issues.length > 0
-                              ? `${healthReport.issues.length} 项建议`
-                              : '查看体检结果'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="canvas-more-action-item"
-                          data-testid="canvas-more-collab-item"
-                          onClick={() => openDetachedPopover(() => setCollabMenuOpen(true))}
-                        >
-                          <strong>协同</strong>
-                          <span className="canvas-more-action-hint">{collabMenuHint}</span>
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-more-action-item"
+                        data-testid="canvas-more-collab-item"
+                        onClick={() => openDetachedPopover(() => setCollabMenuOpen(true))}
+                      >
+                        <strong>协同</strong>
+                        <span className="canvas-more-action-hint">{collabMenuHint}</span>
+                      </button>
                     )}
                     {/* 画布即主界面(issue #191): 导出、主题与专注在任何宽度下都收在「更多」里, 顶栏只留高频入口 */}
                     <button
@@ -4637,7 +4561,6 @@ function WorkspaceShell({
                   </div>
                 )}
                 {/* 收在「更多」里的动作的浮层: 挂在「更多」按钮下方 */}
-                {narrowViewport && healthPopover}
                 {exportPopover}
                 {narrowViewport && collabPopover}
                 {themePickerOpen && (

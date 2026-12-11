@@ -123,7 +123,7 @@ describe('窄窗口下顶栏动作收进「更多画布操作」（issue #153）
     render(<App autoSyncProviderSettings={false} />)
     enterWorkspace()
 
-    // 顶栏不再直接渲染这四个动作
+    // 顶栏不再直接渲染这些动作（体检入口已迁移至右下角静默胶囊 #196）
     expect(screen.queryByTestId('health-check-btn')).toBeNull()
     expect(screen.queryByTestId('export-menu-btn')).toBeNull()
     expect(screen.queryByTestId('collab-menu-btn')).toBeNull()
@@ -131,9 +131,8 @@ describe('窄窗口下顶栏动作收进「更多画布操作」（issue #153）
 
     openMoreMenu()
     const menu = screen.getByTestId('canvas-more-popover')
-    const moreWrap = screen.getByTestId('canvas-more-btn').parentElement as HTMLElement
+    expect(within(menu).queryByTestId('canvas-more-health-item')).toBeNull()
     for (const testId of [
-      'canvas-more-health-item',
       'canvas-more-export-item',
       'canvas-more-collab-item',
       'canvas-more-zen-item',
@@ -141,16 +140,7 @@ describe('窄窗口下顶栏动作收进「更多画布操作」（issue #153）
       expect(within(menu).getByTestId(testId)).toBeTruthy()
     }
 
-    // 体检：菜单收起、体检浮层出现
-    fireEvent.click(within(menu).getByTestId('canvas-more-health-item'))
-    expect(screen.queryByTestId('canvas-more-popover')).toBeNull()
-    const healthPopover = screen.getByTestId('health-popover')
-    expect(healthPopover.textContent).toContain('画布健康体检')
-    // 浮层挂在「更多」按钮的包裹层里（与按钮同一容器）
-    expect(moreWrap.contains(healthPopover)).toBe(true)
-
     // 导出：打开同一份导出浮层，包含 SVG / PNG / JSON 三项
-    openMoreMenu()
     fireEvent.click(screen.getByTestId('canvas-more-export-item'))
     const exportPopover = screen.getByTestId('export-popover')
     expect(within(exportPopover).getByTestId('export-svg-btn')).toBeTruthy()
@@ -170,12 +160,12 @@ describe('窄窗口下顶栏动作收进「更多画布操作」（issue #153）
     expect(document.querySelector('.app-shell')?.classList.contains('is-zen-mode')).toBe(true)
   })
 
-  it('宽窗口下体检与协同在顶栏，导出/主题/专注常驻「更多画布操作」菜单', () => {
+  it('宽窗口下协同在顶栏，导出/主题/专注常驻「更多画布操作」菜单，旧体检入口已下线', () => {
     setViewportWidth(1440)
     render(<App autoSyncProviderSettings={false} />)
     enterWorkspace()
 
-    expect(screen.getByTestId('health-check-btn')).toBeTruthy()
+    expect(screen.queryByTestId('health-check-btn')).toBeNull()
     expect(screen.getByTestId('collab-menu-btn')).toBeTruthy()
     expect(screen.queryByTestId('export-menu-btn')).toBeNull()
     expect(screen.queryByTestId('zen-mode-toggle-btn')).toBeNull()

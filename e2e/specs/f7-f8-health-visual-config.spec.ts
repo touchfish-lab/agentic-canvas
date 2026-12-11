@@ -74,23 +74,25 @@ test.describe('F7 & F8 主动健康体检自愈、视觉图片附件、模型切
 
     await openSeededCanvasWorkspace(page, { document: unhealthyDoc })
 
-    // 1. 顶栏体检徽章显示全部 5 项异常 (@F7.1)
-    const healthBtn = page.getByTestId('health-check-btn')
-    await expect(healthBtn.locator('.health-badge')).toHaveText('5')
-    await healthBtn.click()
+    // 1. 停手 2.5s 后右下角体检胶囊展示全部 5 类结构异常 (@F7.1)
+    await expect(page.getByTestId('health-check-btn')).toHaveCount(0)
+    const capsule = page.getByTestId('health-capsule')
+    await expect(capsule).toBeVisible({ timeout: 5_000 })
+    await expect(capsule).toContainText('检出 5 处问题')
+    await expect(capsule).toContainText('孤立 1 · 重叠 1 · 重复 1 · 层级 1 · 空白 1')
 
-    const popover = page.getByTestId('health-popover')
-    await expect(popover).toContainText('5 项建议')
+    // 2. hover 胶囊高亮全部涉事问题元素 (@F7.2)
+    await capsule.hover()
+    for (const id of ['s1', 's2', 's3', 's4']) {
+      await expect(
+        page.locator(`.canvas-frame svg g[data-element-id="${id}"][data-highlighted="true"]`),
+      ).toBeVisible()
+    }
 
-    // 2. 点击空白图形建议的「定位高亮」 (@F7.2)
-    const unnamedCard = popover.locator('.health-issue-item', { hasText: '尚未填写标题说明' })
-    await unnamedCard.getByRole('button', { name: '定位高亮' }).click()
-    await expect(
-      page.locator('.canvas-frame svg g[data-element-id="s4"][data-highlighted="true"]'),
-    ).toBeVisible()
-
-    // 3. 点击「交由 AI 修复」原位修复孤立、重叠、重名与空白节点 (@F7.2)
-    await unnamedCard.getByRole('button', { name: '交由 AI 修复' }).click()
+    // 3. 点击「交给 AI 修复」原位修复孤立、重叠、重名与空白节点并弹出改动回执 (@F7.2)
+    await page.getByTestId('health-capsule-fix').click()
+    await expect(page.getByTestId('change-receipt')).toBeVisible({ timeout: 8_000 })
+    await page.getByTestId('change-receipt-details').click()
     await expect(page.getByTestId('right-workbench')).toContainText('已完成体检并执行自动修复')
 
     // 修复后s4已填充文本、s3去重改名、选区外孤立图形已自动补齐连线
