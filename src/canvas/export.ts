@@ -109,6 +109,7 @@ export function serializeCanvasSvg(
     '[data-layer="selection"]',
     '[data-layer="guides"]',
     '[data-layer="dry-run-preview"]',
+    '[data-layer="context-halo"]',
     '[data-layer="transient-highlight"]',
     '[data-layer="scene-frames"]',
     '[data-layer="streaming-ghosts"]',
