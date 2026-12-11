@@ -37,6 +37,8 @@ import { detectInlineTrigger, inlineTriggerKey, stripInlineTrigger } from './con
 import { PaperclipIcon, SendIcon, SparklesIcon, StopIcon } from './icons'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import { LAUNCHER_PASTE_PROMPT_PREFIX } from './commandBarPrompt'
+import { LiveExecutionStatusRow } from './ExecutionLog'
+import { deriveActiveTurnId, deriveLiveExecutionStatus, findLatestLiveFailure } from './sessionView'
 import type { UseAgentHarnessResult } from './useAgentHarness'
 
 const LAUNCHER_PLACEHOLDER = '粘贴一段 PRD / OpenSpec / 会议纪要，或输入主题…'
@@ -179,6 +181,12 @@ export interface CanvasCommandBarProps {
   readonly onPreviewModeChange?: (enabled: boolean) => void
   /** 离线演示模式下选区快捷动作的补充说明（仅用于悬停 title，不额外占高） */
   readonly quickActionHint?: string
+  /**
+   * 抽屉内的 AI 对话面板当前是否已挂载显示（issue #197）。
+   * 抽屉关闭时由指令栏上方承载唯一 `data-testid="exec-live-status"`；
+   * 抽屉展开时指令栏上方仍镜像显示同一进度，但改用 `command-bar-live-status` 避免 DOM 重复。
+   */
+  readonly liveStatusMirroredInDrawer?: boolean
 }
 
 export function CanvasCommandBar({
@@ -203,9 +211,13 @@ export function CanvasCommandBar({
   previewMode = false,
   onPreviewModeChange,
   quickActionHint,
+  liveStatusMirroredInDrawer = false,
 }: CanvasCommandBarProps) {
   const {
+    entries,
+    records,
     busy,
+    activeTurnId: harnessActiveTurnId,
     send,
     steer,
     pendingSteers,
@@ -570,6 +582,25 @@ export function CanvasCommandBar({
     dispatchPrompt(composed, images, effectiveReferencedElements)
   }
 
+  const activeTurnId = useMemo(
+    () => (busy ? (harnessActiveTurnId ?? deriveActiveTurnId(entries, records, busy)) : undefined),
+    [entries, records, busy, harnessActiveTurnId],
+  )
+  const liveStatus = useMemo(
+    () => deriveLiveExecutionStatus(records, { busy, activeTurnId }),
+    [records, busy, activeTurnId],
+  )
+  const liveFailure = useMemo(
+    () =>
+      liveStatus === null
+        ? null
+        : findLatestLiveFailure(records, {
+            turnId: liveStatus.turnId,
+            episode: liveStatus.episode,
+          }),
+    [liveStatus, records],
+  )
+
   const showQuickActions =
     !isEmptyCanvas &&
     !busy &&
@@ -594,6 +625,16 @@ export function CanvasCommandBar({
       aria-label={isEmptyCanvas ? '画布破冰指令卡' : '统一画布指令栏'}
       onPointerDown={(event) => event.stopPropagation()}
     >
+      {liveStatus !== null && (
+        <LiveExecutionStatusRow
+          status={liveStatus}
+          latestFailure={liveFailure}
+          testId={liveStatusMirroredInDrawer ? 'command-bar-live-status' : 'exec-live-status'}
+          className="command-bar-live-status"
+          announceFailure={!liveStatusMirroredInDrawer}
+        />
+      )}
+
       {pendingApproval !== null && (
         <div
           className={`dryrun-approval-card command-bar-approval${pendingApproval.reason === 'destructive-delete' ? ' is-destructive' : ''}`}

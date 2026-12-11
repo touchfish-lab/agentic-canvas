@@ -3775,3 +3775,166 @@
   background: #0f766e;
   box-shadow: 0 6px 18px rgba(15, 118, 110, 0.25);
 }
+
+/* --------------------------------------------------------------------------
+   抽屉内执行记录瞬态化（issue #197）：运行中单行状态 + 完成后按轮折叠摘要
+   -------------------------------------------------------------------------- */
+
+.exec-live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid rgba(124, 158, 255, 0.34);
+  border-radius: 10px;
+  background: rgba(124, 158, 255, 0.12);
+  color: var(--ink, #e2e8f0);
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+}
+
+.exec-live-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-bar-live-status {
+  align-self: center;
+  margin-bottom: 6px;
+  background: rgba(18, 22, 32, 0.92);
+  color: #e2e8f0;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(14px);
+}
+
+.app-shell.is-workspace[data-theme='light'] .exec-live-status {
+  border-color: rgba(15, 118, 110, 0.28);
+  background: rgba(240, 253, 250, 0.96);
+  color: #0f172a;
+}
+
+.app-shell.is-workspace[data-theme='light'] .command-bar-live-status {
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+}
+
+.exec-episode-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.22));
+  border-radius: 9px;
+  background: var(--surface-2, rgba(30, 41, 59, 0.55));
+  color: var(--ink, #e2e8f0);
+  font-size: var(--fs-caption);
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.exec-episode-summary:hover {
+  border-color: rgba(124, 158, 255, 0.42);
+}
+
+.exec-episode-summary.has-failure {
+  border-color: rgba(239, 68, 68, 0.48);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.exec-episode-summary-toggle {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.exec-episode-summary-toggle:focus-visible {
+  outline: 2px solid var(--accent, #7c9eff);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.exec-episode-chevron {
+  flex: 0 0 auto;
+  color: var(--dim, #94a3b8);
+  transition: transform 150ms ease;
+}
+
+.exec-episode-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.exec-episode-index {
+  flex: 0 0 auto;
+  font-weight: 600;
+  color: var(--dim, #94a3b8);
+}
+
+.exec-episode-summary-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.exec-episode-fail-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+
+.app-shell.is-workspace[data-theme='light'] .exec-episode-fail-badge {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.exec-episode-summary-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.exec-episode-summary-sep {
+  color: var(--dim, #94a3b8);
+}
+
+.exec-episode-revert-btn {
+  padding: 2px 6px;
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+}
+
+.exec-episode-cards {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.app-shell.is-workspace[data-theme='light'] .exec-episode-summary {
+  border-color: #dbe2ec;
+  background: #f8fafc;
+  color: #1e293b;
+}
+
+.app-shell.is-workspace[data-theme='light'] .exec-episode-summary.has-failure {
+  border-color: rgba(220, 38, 38, 0.35);
+  background: #fef2f2;
+}

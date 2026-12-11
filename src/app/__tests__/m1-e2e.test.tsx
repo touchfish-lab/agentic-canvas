@@ -6,7 +6,7 @@
  * 断言订阅事件、画布元素与面板执行记录同时出现。
  */
 
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AgentPanel } from '../../agent/panel'
 import { createAppAssembly } from '../assembly'
@@ -29,8 +29,11 @@ describe('M1 首工具端到端链路(7.1)', () => {
     const { panelDeps } = createAppAssembly(store)
     render(<AgentPanel deps={panelDeps} initialPrompt="生成示例流程图" />)
 
-    // 面板执行记录出现,证明 registry.execute + create_elements 真实执行
+    // 面板执行记录默认折叠为摘要，展开后可见 create_elements 真实执行记录
     const executionLog = await screen.findByLabelText('执行记录')
+    const summary = await within(executionLog).findByTestId('exec-episode-summary')
+    expect(summary).toHaveTextContent('1 次工具调用 · 影响 6 个元素')
+    fireEvent.click(summary)
     expect(within(executionLog).getByText('create_elements')).toBeInTheDocument()
     expect(await screen.findByText('已创建 6 个元素')).toBeInTheDocument()
 

@@ -338,6 +338,9 @@ describe('三供应商 AgentRuntimeProvider 可替换性一致性验证', () => 
       expect(Object.keys(store.getDocument().elements)).toHaveLength(6)
     })
     const executionLog = await screen.findByLabelText('执行记录')
+    const firstSummary = await within(executionLog).findByTestId('exec-episode-summary')
+    expect(firstSummary).toHaveTextContent('1 次工具调用 · 影响 6 个元素')
+    await user.click(firstSummary)
     expect(within(executionLog).getByText('create_elements')).toBeInTheDocument()
 
     // 等待第 1 轮完全收敛（输入框恢复可编辑且「发送」按钮重新就绪）后再发起第 2 轮
@@ -350,6 +353,10 @@ describe('三供应商 AgentRuntimeProvider 可替换性一致性验证', () => 
     await user.type(textbox, '总结谁改了什么')
     await user.click(screen.getByRole('button', { name: '发送' }))
 
+    await waitFor(() => {
+      expect(within(executionLog).getAllByTestId('exec-episode-summary')).toHaveLength(2)
+    })
+    await user.click(within(executionLog).getAllByTestId('exec-episode-summary')[1]!)
     await waitFor(() => {
       expect(within(executionLog).getByText('summarize_canvas_history')).toBeInTheDocument()
     })

@@ -81,7 +81,9 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
       target: { value: '生成架构图' },
     })
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(await within(drawer).findByText('已创建 6 个元素')).toBeTruthy()
+    expect(await within(drawer).findByTestId('exec-episode-summary')).toHaveTextContent(
+      '1 次工具调用 · 影响 6 个元素',
+    )
 
     // 手动新增 1 个矩形 (origin: 'user')
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))

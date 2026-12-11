@@ -517,6 +517,11 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     const targetId = newest[newest.length - 1]!
     const scaleBefore = (await readViewport(page)).scale
 
+    // #197 执行记录按轮默认折叠：展开最后一轮摘要行后再点击受影响元素引用
+    const lastSummary = rightWorkbench(page).getByTestId('exec-episode-summary').last()
+    if ((await lastSummary.count()) > 0) {
+      await lastSummary.click()
+    }
     await rightWorkbench(page).locator(`button.exec-ref[title="${targetId}"]`).click()
     await expect(page.locator(`${NODE_GROUPS}[data-element-id="${targetId}"]`)).toHaveAttribute(
       'data-highlighted',

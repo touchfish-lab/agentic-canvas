@@ -18,15 +18,15 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
 
-    // 2. 点击执行记录中的元素引用 chip 触发高亮聚焦 (@F4.4)
+    // 2. 展开轮次折叠摘要后点击执行记录中的元素引用 chip 触发高亮聚焦 (@F4.4)
     const workbench = page.getByTestId('right-workbench')
-    const chip = workbench.locator('.exec-ref').first()
-    if (await chip.isVisible()) {
-      await chip.click()
-      await expect(
-        page.locator('.canvas-frame svg g[data-highlighted="true"]').first(),
-      ).toBeVisible()
-    }
+    const firstSummary = workbench.getByTestId('exec-episode-summary').first()
+    await expect(firstSummary).toBeVisible()
+    await firstSummary.click()
+    const chip = workbench.locator('.exec-card .exec-ref').first()
+    await expect(chip).toBeVisible()
+    await chip.click()
+    await expect(page.locator('.canvas-frame svg g[data-highlighted="true"]').first()).toBeVisible()
 
     // 3. 选中单个图形元素，点击浮动工具条「问 AI」聚焦统一指令栏并驱动选区问答 (@F4.2)
     const firstShape = page.locator('.canvas-frame svg g[data-type="shape"]').first()
@@ -39,6 +39,9 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
 
     // 4. 在非空画布继续触发场景创建与自适应避让追加 (@F4.1)
     await sendPromptInRightAgent(page, '把元素纵向排列整理')
+    const arrangeSummary = workbench.getByTestId('exec-episode-summary').last()
+    await expect(arrangeSummary).toBeVisible()
+    await arrangeSummary.click()
     await expect(workbench).toContainText('column')
   })
 
