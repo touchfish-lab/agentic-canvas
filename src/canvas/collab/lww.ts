@@ -72,7 +72,8 @@ function buildUpdatePatch(current: CanvasElement, desired: CanvasElement): Parti
   const patch: Record<string, unknown> = { ...desired }
   for (const key of Object.keys(current)) {
     if (!(key in desired)) {
-      patch[key] = undefined
+      // sceneId 用可序列化空串墓碑,避免 JSON 事务流丢掉 undefined 后归属复活
+      patch[key] = key === 'sceneId' ? '' : undefined
     }
   }
   return patch as Partial<CanvasElement>
@@ -296,7 +297,7 @@ export class ElementLwwTracker {
       if (entry !== undefined) {
         for (const [key, fieldRec] of entry.fields.entries()) {
           if (compareTransactionOrder(fieldRec.mark, baseSnap.mark) >= 0) {
-            if (fieldRec.value === undefined) {
+            if (fieldRec.value === undefined || (key === 'sceneId' && fieldRec.value === '')) {
               delete merged[key]
             } else {
               merged[key] = fieldRec.value
