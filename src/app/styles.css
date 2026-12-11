@@ -5392,3 +5392,12 @@ summary:focus-visible {
   color: var(--inline-editor-placeholder, rgb(117, 117, 117));
   opacity: 1; /* Firefox 默认给 placeholder 加透明度, 会把对比度再拉低 */
 }
+
+/* --------------------------------------------------------------------------
+   窄视口 + 抽屉展开(issue #192 复核):快捷键提示改挂在舞台顶端,
+   避免与底部/居中的统一指令栏插槽重叠;只影响抽屉展开到遮挡区不足的形态。
+   -------------------------------------------------------------------------- */
+.workspace-body[data-drawer-open='true'] .shortcuts-hint-toast {
+  top: 8px;
+  bottom: auto;
+}
