@@ -188,46 +188,43 @@ describe('AgentPanel 应用方式开关', () => {
     expect(screen.queryByTestId('preview-mode-toggle')).toBeNull()
   })
 
-  it.each(['sidebar', 'feed'] as const)(
-    '%s 形态与 dock 形态的文案、aria-pressed、激活样式类一致',
-    (variant) => {
-      const snapshot = (container: HTMLElement) =>
-        ['auto-apply-mode-toggle', 'preview-mode-toggle'].map((testId) => {
-          const option = within(container).getByTestId(testId)
-          return {
-            text: option.textContent,
-            pressed: option.getAttribute('aria-pressed'),
-            active: option.classList.contains('active'),
-            title: option.getAttribute('title'),
-          }
-        })
+  it('feed 形态与 dock 形态的文案、aria-pressed、激活样式类一致（sidebar 抽屉已转为只读）', () => {
+    const snapshot = (container: HTMLElement) =>
+      ['auto-apply-mode-toggle', 'preview-mode-toggle'].map((testId) => {
+        const option = within(container).getByTestId(testId)
+        return {
+          text: option.textContent,
+          pressed: option.getAttribute('aria-pressed'),
+          active: option.classList.contains('active'),
+          title: option.getAttribute('title'),
+        }
+      })
 
-      for (const previewMode of [false, true]) {
-        cleanup()
-        const dock = render(
-          <AgentPanel
-            canvasId={`apply-mode-dock-${previewMode}`}
-            variant="dock"
-            previewMode={previewMode}
-            onPreviewModeChange={vi.fn()}
-            deps={panelDeps()}
-          />,
-        )
-        const expected = snapshot(dock.container)
-        cleanup()
-        const other = render(
-          <AgentPanel
-            canvasId={`apply-mode-${variant}-${previewMode}`}
-            variant={variant}
-            previewMode={previewMode}
-            onPreviewModeChange={vi.fn()}
-            deps={panelDeps()}
-          />,
-        )
-        expect(snapshot(other.container)).toEqual(expected)
-      }
-    },
-  )
+    for (const previewMode of [false, true]) {
+      cleanup()
+      const dock = render(
+        <AgentPanel
+          canvasId={`apply-mode-dock-${previewMode}`}
+          variant="dock"
+          previewMode={previewMode}
+          onPreviewModeChange={vi.fn()}
+          deps={panelDeps()}
+        />,
+      )
+      const expected = snapshot(dock.container)
+      cleanup()
+      const feed = render(
+        <AgentPanel
+          canvasId={`apply-mode-feed-${previewMode}`}
+          variant="feed"
+          previewMode={previewMode}
+          onPreviewModeChange={vi.fn()}
+          deps={panelDeps()}
+        />,
+      )
+      expect(snapshot(feed.container)).toEqual(expected)
+    }
+  })
 
   it('开关只切换 dryRunPreview 偏好：切到预览后改动前出现预览确认卡，切回自动应用后直接写入', async () => {
     const createCall: ToolCall = {

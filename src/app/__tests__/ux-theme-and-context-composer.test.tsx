@@ -95,37 +95,38 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
     expect(workspaceShell?.getAttribute('data-theme')).toBe('dark')
   })
 
-  it('抽屉统一使用 + 添加上下文菜单，并支持 / 选择画布技能', () => {
+  it('统一指令栏使用 + 添加上下文菜单，并支持 / 选择画布技能', () => {
     mockPrefersColorScheme(false)
     render(<App />)
-    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
-    const dock = screen.getByTestId('right-workbench')
+    const commandBar = screen.getByTestId('command-bar-launcher')
 
     // 不再存在旧版无实际能力的占位按钮组
-    expect(within(dock).queryByRole('button', { name: '@ 提及' })).toBeNull()
+    expect(within(commandBar).queryByRole('button', { name: '@ 提及' })).toBeNull()
 
-    fireEvent.click(within(dock).getByTestId('composer-add-context-btn'))
-    const menu = within(dock).getByTestId('context-menu')
+    fireEvent.click(within(commandBar).getByTestId('composer-add-context-btn'))
+    const menu = within(commandBar).getByTestId('context-menu')
     expect(within(menu).getByTestId('ctx-action-image')).toBeTruthy()
     expect(within(menu).getByTestId('ctx-action-skills')).toBeTruthy()
     expect(within(menu).getByTestId('ctx-action-import')).toBeTruthy()
 
     // 通过菜单进入技能选择并挂载胶囊
     fireEvent.click(within(menu).getByTestId('ctx-action-skills'))
-    const skillsPicker = within(dock).getByTestId('skills-picker')
+    const skillsPicker = within(commandBar).getByTestId('skills-picker')
     fireEvent.click(within(skillsPicker).getByTestId('skill-option-structured-scene'))
-    expect(within(dock).getByTestId('active-skill-chip').textContent).toContain('结构化场景生成')
+    expect(within(commandBar).getByTestId('active-skill-chip').textContent).toContain(
+      '结构化场景生成',
+    )
 
     // 可一键移除技能胶囊
-    fireEvent.click(within(dock).getByRole('button', { name: '移除技能 结构化场景生成' }))
-    expect(within(dock).queryByTestId('active-skill-chip')).toBeNull()
+    fireEvent.click(within(commandBar).getByRole('button', { name: '移除技能 结构化场景生成' }))
+    expect(within(commandBar).queryByTestId('active-skill-chip')).toBeNull()
   })
 
-  it('工作台抽屉默认收起，支持展开/收起、@ 提及高亮与 JSON 导入画布', async () => {
+  it('工作台抽屉默认收起，支持展开/收起、统一指令栏 @ 提及高亮与 JSON 导入画布', async () => {
     mockPrefersColorScheme(false)
     const { container } = render(<App />)
 
-    // 默认收起抽屉，移除冗余底部画布输入框
+    // 默认收起抽屉，全应用仅有统一指令栏 1 个 Agent 输入框
     expect(container.querySelector('.canvas-agent-composer')).toBeNull()
     expect(screen.queryByTestId('right-workbench')).toBeNull()
 
@@ -135,7 +136,7 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     expect(screen.queryByTestId('right-workbench')).toBeNull()
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
-    const dock = await screen.findByTestId('right-workbench')
+    await screen.findByTestId('right-workbench')
 
     // 先生成流程图元素以便测试 @ 提及
     fireEvent.click(screen.getByTestId('template-flow'))
@@ -143,11 +144,12 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
       expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)
     })
 
-    // 在右侧协作输入框键入 @ 唤起画布元素选择器，悬停高亮并选中挂载胶囊
-    const input = within(dock).getByLabelText('指令输入')
+    // 在统一指令栏键入 @ 唤起画布元素选择器，悬停高亮并选中挂载胶囊
+    const commandBar = screen.getByTestId('command-bar-docked')
+    const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '请优化 @' } })
 
-    const picker = await within(dock).findByTestId('mention-picker')
+    const picker = await within(commandBar).findByTestId('mention-picker')
     const firstOption = picker.querySelector<HTMLButtonElement>('[data-testid^="mention-option-"]')
     expect(firstOption).not.toBeNull()
     const targetId = firstOption!.getAttribute('data-testid')!.replace('mention-option-', '')
@@ -160,7 +162,7 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
 
     // 点击选中后生成可移除提及胶囊，并清理输入末尾的 @ 触发符
     fireEvent.click(firstOption!)
-    expect(within(dock).getByTestId(`mention-chip-${targetId}`)).toBeTruthy()
+    expect(within(commandBar).getByTestId(`mention-chip-${targetId}`)).toBeTruthy()
     expect((input as HTMLTextAreaElement).value).toBe('请优化')
 
     // 导入合法 JSON 画布文件应直接载入画布并弹出提示
@@ -185,7 +187,7 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
       value: () => Promise.resolve(JSON.stringify(importedDoc)),
     })
 
-    const importInput = within(dock).getByTestId('agent-import-input')
+    const importInput = within(commandBar).getByTestId('agent-import-input')
     fireEvent.change(importInput, { target: { files: [jsonFile] } })
 
     await waitFor(() => {
@@ -199,34 +201,33 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
   it('支持中文紧邻 @ 触发、Escape 关闭内联浮层、Enter 选胶囊不误发，且非法 JSON 通过非阻塞 Toast 报错', async () => {
     mockPrefersColorScheme(false)
     const { container } = render(<App />)
-    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     fireEvent.click(screen.getByTestId('template-flow'))
     await waitFor(() => {
       expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)
     })
 
-    const dock = await screen.findByTestId('right-workbench')
-    const input = within(dock).getByLabelText('指令输入') as HTMLTextAreaElement
+    const commandBar = screen.getByTestId('command-bar-docked')
+    const input = within(commandBar).getByLabelText('指令输入') as HTMLTextAreaElement
 
     // 1. 中文紧邻 @ 触发（无前置空格）
     fireEvent.change(input, { target: { value: '请优化@' } })
-    expect(await within(dock).findByTestId('mention-picker')).toBeTruthy()
+    expect(await within(commandBar).findByTestId('mention-picker')).toBeTruthy()
 
     // 2. 按 Escape 真正关闭内联浮层（不被 inlineTrigger 强制弹回）
     fireEvent.keyDown(input, { key: 'Escape' })
     await waitFor(() => {
-      expect(within(dock).queryByTestId('mention-picker')).toBeNull()
+      expect(within(commandBar).queryByTestId('mention-picker')).toBeNull()
     })
 
     // 3. 重新触发并用键盘 ArrowDown + Enter 选中，绝不误将原始 "@..." 提交发送
     fireEvent.change(input, { target: { value: '请优化@流程' } })
     fireEvent.change(input, { target: { value: '请优化@' } })
-    expect(await within(dock).findByTestId('mention-picker')).toBeTruthy()
+    expect(await within(commandBar).findByTestId('mention-picker')).toBeTruthy()
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     fireEvent.keyDown(input, { key: 'Enter' })
 
-    expect(within(dock).queryByTestId('mention-picker')).toBeNull()
-    expect(within(dock).queryAllByTestId(/^mention-chip-/).length).toBe(1)
+    expect(within(commandBar).queryByTestId('mention-picker')).toBeNull()
+    expect(within(commandBar).queryAllByTestId(/^mention-chip-/).length).toBe(1)
     expect(input.value).toBe('请优化')
 
     // 4. 非法数组 elements JSON 通过非阻塞 toast 报错而不破坏现有画布
@@ -236,7 +237,7 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
     Object.defineProperty(badFile, 'text', {
       value: () => Promise.resolve(JSON.stringify({ elements: [] })),
     })
-    fireEvent.change(within(dock).getByTestId('agent-import-input'), {
+    fireEvent.change(within(commandBar).getByTestId('agent-import-input'), {
       target: { files: [badFile] },
     })
 
@@ -248,61 +249,62 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
   it('浮层键盘路径：/scene 回车挂载技能不误发原文，@ 浮层支持 ↑/↓/Enter 与 Escape/外部点击关闭，且 ARIA 层级正确', async () => {
     mockPrefersColorScheme(false)
     const { container } = render(<App />)
-    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     fireEvent.click(screen.getByTestId('template-flow'))
     await waitFor(() => {
       expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)
     })
 
-    const dock = await screen.findByTestId('right-workbench')
-    const input = within(dock).getByLabelText('指令输入') as HTMLTextAreaElement
+    const commandBar = screen.getByTestId('command-bar-docked')
+    const input = within(commandBar).getByLabelText('指令输入') as HTMLTextAreaElement
 
     // 1. 键入 /scene 弹出技能列表后按 Enter：应挂载胶囊并清空触发词，绝不把字面 "/scene" 当 prompt 发出
     fireEvent.change(input, { target: { value: '/scene' } })
-    const skillsPicker = await within(dock).findByTestId('skills-picker')
+    const skillsPicker = await within(commandBar).findByTestId('skills-picker')
     const skillListbox = within(skillsPicker).getByRole('listbox')
     expect(within(skillListbox).getAllByRole('option').length).toBeGreaterThanOrEqual(1)
 
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(within(dock).queryByTestId('skills-picker')).toBeNull()
-    expect(within(dock).getByTestId('active-skill-chip').textContent).toContain('结构化场景生成')
+    expect(within(commandBar).queryByTestId('skills-picker')).toBeNull()
+    expect(within(commandBar).getByTestId('active-skill-chip').textContent).toContain(
+      '结构化场景生成',
+    )
     expect(input.value).toBe('')
-    expect(dock.textContent).not.toContain('/scene')
+    expect(commandBar.textContent).not.toContain('/scene')
 
     // 再次打开技能列表，已挂载的技能应正确标记 aria-selected="true"
     fireEvent.change(input, { target: { value: '/scene' } })
-    const reopenedSkills = await within(dock).findByTestId('skills-picker')
+    const reopenedSkills = await within(commandBar).findByTestId('skills-picker')
     expect(
       within(reopenedSkills)
         .getByTestId('skill-option-structured-scene')
         .getAttribute('aria-selected'),
     ).toBe('true')
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(within(dock).queryByTestId('skills-picker')).toBeNull()
+    expect(within(commandBar).queryByTestId('skills-picker')).toBeNull()
 
     // 2. 键入 @ 唤起提及浮层，文档级 Escape 与外部点击均可关闭而不复活
     fireEvent.change(input, { target: { value: '请优化 @' } })
-    expect(await within(dock).findByTestId('mention-picker')).toBeTruthy()
+    expect(await within(commandBar).findByTestId('mention-picker')).toBeTruthy()
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(within(dock).queryByTestId('mention-picker')).toBeNull()
+    expect(within(commandBar).queryByTestId('mention-picker')).toBeNull()
     expect(input.value).toBe('请优化 @')
 
     // 编辑文字重新触发，外部点击关闭
     fireEvent.change(input, { target: { value: '请优化@' } })
-    expect(await within(dock).findByTestId('mention-picker')).toBeTruthy()
+    expect(await within(commandBar).findByTestId('mention-picker')).toBeTruthy()
     fireEvent.mouseDown(document.body)
-    expect(within(dock).queryByTestId('mention-picker')).toBeNull()
+    expect(within(commandBar).queryByTestId('mention-picker')).toBeNull()
 
     // 3. 重新触发后用 ArrowDown + Enter 选中提及胶囊，不把原始 "@..." 发给 Agent
     fireEvent.change(input, { target: { value: '请优化 @' } })
-    const mentionPicker = await within(dock).findByTestId('mention-picker')
+    const mentionPicker = await within(commandBar).findByTestId('mention-picker')
     const mentionListbox = within(mentionPicker).getByRole('listbox')
     expect(within(mentionListbox).getAllByRole('option').length).toBeGreaterThanOrEqual(2)
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     fireEvent.keyDown(input, { key: 'Enter' })
 
-    expect(within(dock).queryByTestId('mention-picker')).toBeNull()
-    expect(within(dock).queryAllByTestId(/^mention-chip-/).length).toBe(1)
+    expect(within(commandBar).queryByTestId('mention-picker')).toBeNull()
+    expect(within(commandBar).queryAllByTestId(/^mention-chip-/).length).toBe(1)
     expect(input.value).toBe('请优化')
   })
 })

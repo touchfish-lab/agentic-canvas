@@ -105,11 +105,11 @@ test.describe('左侧导航语义（issue #155）', () => {
     await expect(page.locator('.canvas-frame svg [data-role="canvas-background"]')).toBeVisible()
     await expect(page.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
 
-    // 2. AI 协作：落点是右侧「AI 协作」标签，输入框获得焦点，画布仍同屏
+    // 2. AI 协作：落点是右侧「AI 协作」标签，同时聚焦统一画布指令栏，画布仍同屏
     await nav(page, 'agent').click()
     expect(await highlightedNav(page)).toBe('agent')
     await expect(page.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByTestId('right-workbench').locator('[data-agent-input]')).toBeFocused()
+    await expect(page.locator('textarea[data-agent-input]')).toBeFocused()
     await expect(page.locator('.canvas-stage')).toBeVisible()
 
     // 3. 执行历史：先手工新建两个元素，让操作日志有真实记录
@@ -120,7 +120,7 @@ test.describe('左侧导航语义（issue #155）', () => {
     await nav(page, 'history').click()
     expect(await highlightedNav(page)).toBe('history')
     await expect(page.getByTestId('right-tab-audit')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator('.feed-shell')).toBeHidden()
+    await expect(page.locator('.feed-shell')).toHaveCount(0)
 
     // 操作日志列表直接出现在视口内：首条记录完整可见，条数与标签上的计数一致
     const timeline = page.getByTestId('audit-timeline')
@@ -147,9 +147,9 @@ test.describe('左侧导航语义（issue #155）', () => {
     await openBlankCanvasWorkspace(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     const shape = page.locator('.canvas-frame svg g[data-element-id]').first()
-    const agentInput = page.getByTestId('right-workbench').locator('[data-agent-input]')
+    const agentInput = page.locator('textarea[data-agent-input]')
 
-    // 在右侧「AI 协作」标签内输入：高亮「AI 协作」
+    // 点击左侧「AI 协作」打开抽屉并在统一指令栏输入：高亮「AI 协作」
     await nav(page, 'agent').click()
     await agentInput.fill('把画布整理一下')
     expect(await highlightedNav(page)).toBe('agent')

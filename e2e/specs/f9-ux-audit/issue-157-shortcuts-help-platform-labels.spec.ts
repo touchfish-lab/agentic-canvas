@@ -14,11 +14,7 @@
 
 import { expect, test, type Page } from '@playwright/test'
 import { expectMinVisibleFontSize, expectTextContrastAtLeast } from '../../helpers/a11y'
-import {
-  ensureRightDrawerOpen,
-  openBlankCanvasWorkspace,
-  openThemePicker,
-} from '../../helpers/workbench'
+import { openBlankCanvasWorkspace, openThemePicker } from '../../helpers/workbench'
 
 const DOC_STORAGE_KEY = 'ac::canvas::agentic_canvas_doc'
 const HINT_SEEN_KEY = 'ac::app::shortcuts-hint::v1'
@@ -324,8 +320,7 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     expect(await readSaveKeyProbe(page)).toHaveLength(3)
 
     // 焦点在输入框内时同样被拦截，且不会把字母输进输入框
-    await ensureRightDrawerOpen(page)
-    const input = page.getByTestId('right-workbench').locator('[data-agent-input]')
+    const input = page.locator('textarea[data-agent-input]')
     await input.click()
     await page.keyboard.press('Control+s')
     await expect(input).toHaveValue('')
@@ -413,8 +408,7 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     await expect.poll(() => focusedTestId(page)).toBe('shortcuts-help-btn')
 
     // 焦点在输入框内时按 ? 属于正常打字，不打开面板
-    await ensureRightDrawerOpen(page)
-    const input = page.getByTestId('right-workbench').locator('[data-agent-input]')
+    const input = page.locator('textarea[data-agent-input]')
     await input.click()
     await page.keyboard.type('??')
     await expect(input).toHaveValue('??')
@@ -435,15 +429,18 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     )
     expect(await page.evaluate((key) => window.localStorage.getItem(key), HINT_SEEN_KEY)).toBeNull()
 
-    // 提示不压住顶栏与底部工具岛，且位于画布舞台内
-    const [hintBox, topbarBox, toolbarBox, stageBox] = await Promise.all([
+    // 提示不压住顶栏、左上角视口缩放条与左侧工具岛，且位于画布舞台内
+    const [hintBox, topbarBox, viewportBarBox, toolbarBox, stageBox] = await Promise.all([
       hint.boundingBox(),
       page.locator('header.topbar').boundingBox(),
+      page.locator('.zoom-pill.viewport-bar').boundingBox(),
       page.locator('.floating-toolbar').boundingBox(),
       page.locator('.canvas-stage').boundingBox(),
     ])
     expect(hintBox).not.toBeNull()
+    expect(viewportBarBox).not.toBeNull()
     expect(overlaps(hintBox!, topbarBox!)).toBe(false)
+    expect(overlaps(hintBox!, viewportBarBox!)).toBe(false)
     expect(overlaps(hintBox!, toolbarBox!)).toBe(false)
     expect(hintBox!.x).toBeGreaterThanOrEqual(stageBox!.x)
     expect(hintBox!.y).toBeGreaterThanOrEqual(stageBox!.y)

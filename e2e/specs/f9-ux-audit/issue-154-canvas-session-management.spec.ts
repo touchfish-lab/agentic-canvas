@@ -307,11 +307,11 @@ test.describe('F9 体验巡查修复回归 · issue #154 最近画布列表可�
   })
 })
 
-/** 右侧 AI 协作面板发一条指令，等待画布上出现预期数量的元素 */
+/** 在统一画布指令栏发一条指令，等待画布上出现预期数量的元素 */
 async function sendPromptForCanvas(page: Page, prompt: string, expected: number): Promise<void> {
   await ensureRightDrawerOpen(page)
   await page.getByTestId('right-tab-agent').click()
-  const input = page.getByTestId('right-workbench').locator('[data-agent-input]')
+  const input = page.locator('textarea[data-agent-input]')
   await expect(input).toBeVisible()
   await input.fill(prompt)
   await input.press('Enter')

@@ -94,12 +94,11 @@ function expectDisjoint(left: Box, right: Box): void {
   expect(separated).toBe(true)
 }
 
-/** 用滚轮平移画布：delta 正值对应画布向负方向移动 */
+/** 用滚轮平移画布：delta 正值对应画布向负方向移动（避开空白画布居中破冰卡区域） */
 async function panCanvasWithWheel(page: Page, deltaX: number, deltaY: number): Promise<void> {
   const stage = await readBox(page, '.canvas-stage')
   expect(stage).not.toBeNull()
-  const center = centerOf(stage!)
-  await page.mouse.move(center.x, center.y)
+  await page.mouse.move(stage!.x + 120, stage!.y + 120)
   await page.mouse.wheel(deltaX, deltaY)
   await waitForCanvasSettled(page)
 }

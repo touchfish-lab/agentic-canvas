@@ -289,6 +289,8 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
     // 照常手工编辑，也能照常让 AI 改动画布：提示一直在
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(canvasNodes(page)).toHaveCount(1)
+    // 取消新矩形选中，避免选区 Chip 路由到针对单节点改写分支
+    await page.keyboard.press('Escape')
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(canvasNodes(page)).toHaveCount(7)
     await expect(status).toHaveAttribute('data-save-state', 'unavailable')

@@ -152,7 +152,7 @@ describe('命令面板键盘操作(issue #156)', () => {
 
   it('Esc 关闭面板后焦点回到打开前的元素', async () => {
     await enterBlankWorkspace()
-    const agentInput = within(screen.getByTestId('right-workbench')).getByLabelText('指令输入')
+    const agentInput = screen.getByLabelText('指令输入')
     agentInput.focus()
 
     const palette = await openPalette()

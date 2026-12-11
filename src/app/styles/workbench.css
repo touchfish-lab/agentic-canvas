@@ -740,16 +740,319 @@
   z-index: 30;
 }
 
+/*
+ * 抽屉并排展开时（未覆盖舞台）可用区为 `100% - inset`（>= 320px），指令栏在未被抽屉遮挡的舞台区居中并
+ * 维持 280px 下界；窄视口抽屉几乎覆盖舞台（`data-drawer-covers-stage='true'`）时，指令栏浮于抽屉之上
+ * （z-index: 36，仍低于顶栏 40）按整个工作区居中排版，避免宽算成负值后被压成竖排或挤入左侧导航。
+ */
 .workbench-slot-command-bar {
-  left: calc((100% - var(--workbench-drawer-inset, 0px)) / 2);
-  bottom: 20px;
+  --workbench-command-bar-area: calc(100% - var(--workbench-drawer-inset, 0px));
+  left: calc(var(--workbench-command-bar-area) / 2);
+  bottom: 16px;
   transform: translateX(-50%);
+  width: clamp(280px, calc(var(--workbench-command-bar-area) - 76px), 660px);
+  max-width: max(280px, calc(var(--workbench-command-bar-area) - 24px));
 }
 
-/* 抽屉展开时底部工具岛、选中工具条及靠右悬浮控件让出抽屉宽度，避免被浮层抽屉遮挡，同时不改变画布 <svg> 尺寸 */
+.workbench-slot-command-bar:has(.canvas-command-bar.is-launcher) {
+  top: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  width: clamp(280px, calc(var(--workbench-command-bar-area) - 76px), 640px);
+}
+
+.workspace-body[data-drawer-covers-stage='true'] .workbench-slot-command-bar {
+  z-index: 36;
+  left: 50%;
+  width: clamp(min(280px, calc(100% - 24px)), calc(100% - 32px), 660px);
+  max-width: calc(100% - 24px);
+}
+
+.workspace-body[data-drawer-covers-stage='true']
+  .workbench-slot-command-bar:has(.canvas-command-bar.is-launcher) {
+  width: clamp(min(280px, calc(100% - 24px)), calc(100% - 32px), 640px);
+}
+
+/* 创作工具岛收敛至画布左侧竖排轨道，彻底避免与居中破冰卡及底部统一指令栏重叠（issue #192） */
 .workspace-body .stage-bottom-stack {
-  left: calc((100% - var(--workbench-drawer-inset, 0px)) / 2);
-  width: min(680px, calc(100% - var(--workbench-drawer-inset, 0px) - 36px));
+  left: 16px;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+  width: auto;
+}
+
+.workspace-body .stage-bottom-stack .floating-toolbar {
+  flex-direction: column;
+  padding: 6px 5px;
+  gap: 3px;
+  max-height: calc(100vh - 180px);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.workspace-body .stage-bottom-stack .ftool-divider {
+  width: 20px;
+  height: 1px;
+  margin: 2px 0;
+}
+
+.workspace-body .stage-bottom-stack .ftool-label {
+  display: none;
+}
+
+.workspace-body .stage-bottom-stack .ftool-btn.with-label {
+  padding: 0 7px;
+}
+
+/* --------------------------------------------------------------------------
+   统一画布指令栏（issue #192）：空画布破冰卡 + 底部常驻 + 选区跟随 Chip 与快捷胶囊
+   -------------------------------------------------------------------------- */
+
+.canvas-command-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  color: var(--ac-text, var(--text));
+}
+
+.canvas-command-bar.is-launcher {
+  padding: 20px 22px 18px;
+  border: 1px solid var(--ac-line-strong, var(--line));
+  border-radius: 18px;
+  background: var(--ac-elevated, var(--surface));
+  box-shadow: 0 20px 54px rgba(15, 23, 42, 0.22);
+  backdrop-filter: blur(18px);
+}
+
+.canvas-command-bar.is-docked {
+  padding: 10px 12px 9px;
+  border: 1px solid var(--ac-line-strong, var(--line));
+  border-radius: 16px;
+  background: var(--ac-elevated, var(--surface));
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.2);
+  backdrop-filter: blur(18px);
+}
+
+.command-bar-launcher-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.command-bar-launcher-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--ac-accent, var(--accent));
+}
+
+.command-bar-launcher-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ac-text, var(--text));
+}
+
+.command-bar-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.command-bar-shell {
+  margin: 0;
+}
+
+.command-bar-input {
+  min-height: 36px;
+  max-height: 180px;
+  resize: none;
+}
+
+.command-bar-input.is-multiline {
+  min-height: 74px;
+}
+
+.command-bar-expand-btn {
+  width: auto;
+  padding: 0 8px;
+  font-size: var(--fs-caption);
+}
+
+.command-bar-expand-btn.active {
+  background: rgba(124, 158, 255, 0.16);
+  color: var(--ac-accent, var(--accent));
+}
+
+.command-bar-launcher-hint {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(124, 158, 255, 0.1);
+  color: var(--ac-text-soft, var(--text-muted));
+  font-size: var(--fs-caption);
+}
+
+.command-bar-launcher-extras {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.command-bar-launcher-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.command-bar-launcher-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--ac-line-strong, var(--line));
+  border-radius: 999px;
+  background: var(--ac-surface-soft, rgba(148, 163, 184, 0.08));
+  color: var(--ac-text, var(--text));
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.command-bar-launcher-pill:hover:not(:disabled) {
+  border-color: var(--ac-accent, var(--accent));
+  background: rgba(124, 158, 255, 0.12);
+}
+
+.command-bar-launcher-pill.is-highlight {
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.command-bar-launcher-pill.is-highlight:hover:not(:disabled) {
+  border-color: rgba(245, 158, 11, 0.7);
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.command-bar-template-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-caption);
+  color: var(--ac-text-soft, var(--text-muted));
+}
+
+.command-bar-template-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.command-bar-template-sep {
+  opacity: 0.55;
+}
+
+.command-bar-template-link {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ac-text, var(--text));
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.command-bar-template-link:hover:not(:disabled) {
+  background: rgba(124, 158, 255, 0.12);
+  color: var(--ac-accent, var(--accent));
+}
+
+.command-bar-quick-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.command-bar-quick-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.command-bar-quick-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--ac-line-strong, var(--line));
+  border-radius: 999px;
+  background: var(--ac-surface-soft, rgba(148, 163, 184, 0.1));
+  color: var(--ac-text, var(--text));
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.command-bar-quick-chip:hover {
+  border-color: var(--ac-accent, var(--accent));
+  background: rgba(124, 158, 255, 0.14);
+}
+
+.ctx-chip.is-selection-chip {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+  color: var(--ac-text, var(--text));
+}
+
+/* 批量选中大量元素（如 Ctrl+A）时，限制指令栏 Chip 区最大两行并内部滚动，避免向上撑开遮挡画布顶部控件 */
+.canvas-command-bar .ctx-chips-rail {
+  max-height: 68px;
+  overflow-y: auto;
+}
+
+.command-bar-controls {
+  padding: 0;
+  margin: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.command-bar-controls::-webkit-scrollbar {
+  display: none;
+}
+
+.command-bar-controls > * {
+  flex-shrink: 0;
+}
+
+.command-bar-footer {
+  padding: 0 2px;
+  margin: 0;
+}
+
+.command-bar-approval {
+  margin: 0;
 }
 
 .workspace-body .selection-toolbar-wrap {
