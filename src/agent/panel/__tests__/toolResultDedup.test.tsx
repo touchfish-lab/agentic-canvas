@@ -163,8 +163,16 @@ function countOccurrences(text: string, needle: string): number {
   return needle === '' ? 0 : text.split(needle).length - 1
 }
 
+/** 展开所有仍处于折叠态的轮次摘要，便于核对卡片级去重与「查看结果」折叠（issue #197） */
+function expandEpisodeSummaries(root: ParentNode = document): void {
+  root
+    .querySelectorAll<HTMLElement>('[data-testid="exec-episode-summary"][data-expanded="false"]')
+    .forEach((node) => fireEvent.click(node))
+}
+
 /** 界面上与「工具结果原文出现几次、Agent 回复显示什么、折叠状态」相关的稳定快照 */
 function snapshot(container: HTMLElement, resultText: string) {
+  expandEpisodeSummaries(container)
   return {
     occurrences: countOccurrences(container.textContent ?? '', resultText),
     replies: Array.from(container.querySelectorAll('.agent-text')).map((node) => node.textContent),
@@ -196,6 +204,7 @@ describe('工具结果原文在界面上只出现一次', () => {
 
     await send('生成一份周报')
     await waitTurnDone()
+    expandEpisodeSummaries()
 
     // 整个界面里这段结果原文只出现一次，消息流里没有重复的 Agent 回复
     expect(countOccurrences(document.body.textContent ?? '', REPORT)).toBe(1)
@@ -221,6 +230,7 @@ describe('工具结果原文在界面上只出现一次', () => {
 
     await send('生成示例流程图')
     await waitTurnDone()
+    expandEpisodeSummaries()
 
     expect(countOccurrences(document.body.textContent ?? '', SUMMARY)).toBe(1)
     expect(screen.getAllByText(SUMMARY)).toHaveLength(1)
@@ -241,6 +251,7 @@ describe('工具结果原文在界面上只出现一次', () => {
 
     await send('总结一下当前谁改了什么')
     await waitTurnDone()
+    expandEpisodeSummaries()
 
     expect(countOccurrences(document.body.textContent ?? '', REPORT)).toBe(1)
     const reply = document.querySelector('.agent-text')
@@ -257,6 +268,7 @@ describe('工具结果原文在界面上只出现一次', () => {
 
     await send('创建一个文本')
     await waitTurnDone()
+    expandEpisodeSummaries()
 
     expect(await screen.findByText('我来创建元素。')).toBeInTheDocument()
     expect(screen.getByText('创建完成。')).toBeInTheDocument()
@@ -274,6 +286,7 @@ describe('工具结果原文在界面上只出现一次', () => {
 
     await send('生成示例流程图')
     await waitTurnDone()
+    expandEpisodeSummaries()
 
     expect(countOccurrences(document.body.textContent ?? '', SUMMARY)).toBe(1)
     expect(document.querySelectorAll('.agent-text')).toHaveLength(0)
@@ -286,6 +299,7 @@ describe('执行记录卡片默认折叠完整结果', () => {
 
     await send('生成示例流程图')
     await waitTurnDone()
+    expandEpisodeSummaries()
 
     const record = screen.getByLabelText('执行记录')
     expect(within(record).getByText('create_elements')).toBeInTheDocument()
@@ -314,6 +328,7 @@ describe('执行记录卡片默认折叠完整结果', () => {
 
     await send('生成示例流程图')
     await waitTurnDone()
+    expandEpisodeSummaries()
 
     const toggle = screen.getByTestId('exec-result-toggle')
     fireEvent.click(toggle)
@@ -329,6 +344,7 @@ describe('执行记录卡片默认折叠完整结果', () => {
 
     await send('生成示例流程图')
     await waitTurnDone()
+    expandEpisodeSummaries()
 
     fireEvent.click(screen.getByRole('button', { name: '「方案设计」' }))
     expect(onHighlight).toHaveBeenCalledTimes(1)
@@ -342,6 +358,7 @@ describe('执行记录卡片默认折叠完整结果', () => {
 
     await send('生成示例流程图')
     await waitTurnDone()
+    expandEpisodeSummaries()
 
     expect(screen.getByTestId('exec-result-body')).toHaveTextContent('影响 6 个元素')
     expect(screen.getByTestId('exec-result')).not.toHaveAttribute('open')
@@ -372,17 +389,21 @@ describe('执行记录卡片默认折叠完整结果', () => {
 
     await send('生成示例流程图')
     expect(await screen.findByLabelText('执行记录')).toBeInTheDocument()
-    expect(screen.getByText('执行中')).toBeInTheDocument()
+    // 运行中只渲染单行瞬态状态，不出现「查看结果」（#197）
+    expect(screen.getByTestId('exec-live-status')).toHaveTextContent(
+      '正在调用 create_elements…（第 1 步）',
+    )
     expect(screen.queryByTestId('exec-result')).toBeNull()
 
     release(makeSuccess(SUMMARY))
     await waitTurnDone()
+    expandEpisodeSummaries()
     expect(screen.getByTestId('exec-result-body')).toHaveTextContent(SUMMARY)
   })
 })
 
 describe('撤回入口在折叠后仍然可见可用', () => {
-  it('右侧协作舱：「撤回本轮 AI 改动」在结果折叠与展开时都可见，点击回传该轮 episode', async () => {
+  it('右侧协作舱：「撤回此轮」在轮次折叠与展开时都可见，点击回传该轮 episode', async () => {
     const onRevertEpisode = vi.fn()
     const { send, waitTurnDone } = await renderPanel([{ kind: 'call', call: callA }], {
       variant: 'sidebar',
@@ -392,13 +413,15 @@ describe('撤回入口在折叠后仍然可见可用', () => {
     await send('生成示例流程图')
     await waitTurnDone()
 
-    const revert = () => screen.getByRole('button', { name: '撤回本轮 AI 改动' })
-    // 折叠态：入口可见
-    expect(screen.getByTestId('exec-result')).not.toHaveAttribute('open')
+    const revert = () => screen.getByRole('button', { name: '撤回此轮' })
+    // 轮次折叠态：撤回入口直接在摘要行可见
+    expect(screen.getByTestId('exec-episode-summary')).toHaveAttribute('data-expanded', 'false')
     expect(revert()).toBeInTheDocument()
-    expect(screen.getByTestId('exec-result')).not.toContainElement(revert())
 
-    // 展开态：入口仍在，且点击可用
+    // 展开轮次与卡片结果后：撤回入口仍在折叠区之外且点击可用
+    expandEpisodeSummaries()
+    expect(screen.getByTestId('exec-result')).not.toHaveAttribute('open')
+    expect(screen.getByTestId('exec-result')).not.toContainElement(revert())
     fireEvent.click(screen.getByTestId('exec-result-toggle'))
     expect(screen.getByTestId('exec-result')).toHaveAttribute('open')
     expect(revert()).toBeInTheDocument()
@@ -407,7 +430,7 @@ describe('撤回入口在折叠后仍然可见可用', () => {
     expect(onRevertEpisode).toHaveBeenCalledWith(expect.stringMatching(/^[0-9a-f-]{36}$/))
   })
 
-  it('dock / 全屏对话视图：「撤回此轮」在结果折叠与展开时都可见，点击回传该轮 episode', async () => {
+  it('dock / 全屏对话视图：「撤回此轮」在轮次折叠与展开时都可见，点击回传该轮 episode', async () => {
     const onRevertEpisode = vi.fn()
     const { send, waitTurnDone } = await renderPanel([{ kind: 'call', call: callA }], {
       variant: 'feed',
@@ -418,9 +441,11 @@ describe('撤回入口在折叠后仍然可见可用', () => {
     await waitTurnDone()
 
     const revert = () => screen.getByRole('button', { name: '撤回此轮' })
-    expect(screen.getByTestId('exec-result')).not.toHaveAttribute('open')
+    expect(screen.getByTestId('exec-episode-summary')).toHaveAttribute('data-expanded', 'false')
     expect(revert()).toBeInTheDocument()
 
+    expandEpisodeSummaries()
+    expect(screen.getByTestId('exec-result')).not.toHaveAttribute('open')
     fireEvent.click(screen.getByTestId('exec-result-toggle'))
     expect(screen.getByTestId('exec-result')).toHaveAttribute('open')
     expect(revert()).toBeInTheDocument()
@@ -511,6 +536,8 @@ describe('刷新恢复后去重与折叠仍然成立', () => {
     )
 
     expect(await screen.findByText('生成示例流程图')).toBeInTheDocument()
+    expect(screen.getByTestId('exec-episode-summary')).toHaveAttribute('data-expanded', 'false')
+    expandEpisodeSummaries(restored.container)
     expect(countOccurrences(restored.container.textContent ?? '', SUMMARY)).toBe(1)
     expect(restored.container.querySelectorAll('.agent-text')).toHaveLength(1)
     expect(restored.container.querySelector('.agent-text')).toHaveTextContent(
@@ -535,6 +562,8 @@ describe('抽屉轮次分组头编号（issue #195 B 线 review）', () => {
     await waitTurnDone()
 
     const headers = [...container.querySelectorAll('[data-testid="exec-episode-header"]')]
-    expect(headers.map((header) => header.textContent?.trim())).toEqual(['指令 1', '指令 2'])
+    expect(
+      headers.map((header) => header.querySelector('.exec-episode-index')?.textContent?.trim()),
+    ).toEqual(['指令 1', '指令 2'])
   })
 })

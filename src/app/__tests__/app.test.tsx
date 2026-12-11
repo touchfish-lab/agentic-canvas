@@ -488,7 +488,9 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     })
     fireEvent.click(within(feedShell).getByRole('button', { name: '发送' }))
 
-    expect(await within(feedShell).findByText('已创建 6 个元素')).toBeTruthy()
+    expect(await within(feedShell).findByTestId('exec-episode-summary')).toHaveTextContent(
+      '1 次工具调用 · 影响 6 个元素',
+    )
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
 
     fireEvent.click(document.querySelector('.view-toggle') as HTMLElement)
@@ -497,11 +499,13 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     expect(screen.getByText('元素 6')).toBeTruthy()
 
     // 通过顶栏更多菜单切回全屏对话视图(入口与页面标题统一叫「AI 协作」, issue #155):
-    // Agent 消息与结果卡片仍在, 不因切换视图丢状态
+    // Agent 消息与执行摘要仍在, 不因切换视图丢状态
     fireEvent.click(screen.getByTestId('canvas-more-btn'))
     fireEvent.click(screen.getByRole('menuitem', { name: /^AI 协作/ }))
     const reopenedFeedShell = document.querySelector<HTMLElement>('.feed-shell')!
-    expect(await within(reopenedFeedShell).findByText('已创建 6 个元素')).toBeTruthy()
+    expect(await within(reopenedFeedShell).findByTestId('exec-episode-summary')).toHaveTextContent(
+      '1 次工具调用 · 影响 6 个元素',
+    )
     expect(within(reopenedFeedShell).getByText('画一个三层架构图')).toBeTruthy()
     expect(screen.getByRole('heading', { level: 2, name: 'AI 协作' })).toBeTruthy()
   })
@@ -520,7 +524,9 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     })
     fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
 
-    expect(await within(dock).findByText('已创建 6 个元素')).toBeTruthy()
+    expect(await within(dock).findByTestId('exec-episode-summary')).toHaveTextContent(
+      '1 次工具调用 · 影响 6 个元素',
+    )
     await waitFor(() => {
       expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
     })
@@ -537,7 +543,10 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     })
     fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
 
-    // 面板执行记录出现成功摘要(说明 registry.execute 真实执行了 create_elements)
+    // 面板执行记录折叠为摘要，展开后可见成功记录(说明 registry.execute 真实执行了 create_elements)
+    const summary = await within(dock).findByTestId('exec-episode-summary')
+    expect(summary).toHaveTextContent('1 次工具调用 · 影响 6 个元素')
+    fireEvent.click(summary)
     expect(await within(dock).findByText('已创建 6 个元素')).toBeTruthy()
     expect(screen.queryByText(/unknown_tool/)).toBeNull()
 

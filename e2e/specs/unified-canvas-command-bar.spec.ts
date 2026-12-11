@@ -50,7 +50,9 @@ test.describe('统一画布指令栏（#192）', () => {
       page.locator('.canvas-frame svg g[data-layer="nodes"] g[data-element-id]').first(),
     ).toBeVisible()
     await expect(page.getByTestId('command-bar-docked')).toBeVisible()
-    await expect(page.getByTestId('right-workbench')).toContainText('已创建')
+    await expect(
+      page.getByTestId('right-workbench').getByTestId('exec-episode-summary').first(),
+    ).toContainText('1 次工具调用 · 影响 6 个元素')
   })
 
   test('@F4.9 框选 3 个元素生成 3 个选区 Chip，示例检出全部三类体检问题，取消选择保留手动 @ Chip，无独立就地 AI 气泡', async ({

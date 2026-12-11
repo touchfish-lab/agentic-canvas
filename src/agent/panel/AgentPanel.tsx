@@ -13,8 +13,8 @@ import { useAgentHarness, type UseAgentHarnessResult } from './useAgentHarness'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { ThinkingEffort } from '../runtime/providers/types'
-import { ExecutionLog, RecordCard } from './ExecutionLog'
-import { affectedIdsForEpisode, attributionKindForEpisode } from '../../canvas/attributionHighlight'
+import { EpisodeExecutionGroup, ExecutionLog, LiveExecutionStatusRow } from './ExecutionLog'
+import { deriveActiveTurnId, deriveLiveExecutionStatus, findLatestLiveFailure } from './sessionView'
 import type { AttributionKind } from '../../canvas/attribution'
 import { ModeSelect } from './ModeSelect'
 import { replyDisplayTexts } from './toolResultEcho'
@@ -522,6 +522,7 @@ function AgentPanelView({
     records,
     episodes,
     busy,
+    activeTurnId: harnessActiveTurnId,
     send,
     steer,
     pendingSteers,
@@ -816,25 +817,30 @@ function AgentPanelView({
 
   // Agent 回复里与本轮工具结果原文重复的部分不再渲染(issue #163)。
   // 右侧协作舱与全屏对话视图复用同一会话源,两处按同一份对照表取舍,行为一致。
-  const reportEpisodeHighlight = (episode: string) =>
-    onTransientHighlight?.({
-      ids: affectedIdsForEpisode(records, episode),
-      origin: attributionKindForEpisode(records, episode),
-    })
-  const clearEpisodeHighlight = (episode: string) =>
-    onTransientHighlight?.({ ids: [], origin: attributionKindForEpisode(records, episode) })
-  const reportEpisodeFocus = (episode: string) =>
-    onTransientFocus?.({
-      ids: affectedIdsForEpisode(records, episode),
-      origin: attributionKindForEpisode(records, episode),
-    })
-
   const replyTexts = useMemo(() => replyDisplayTexts(entries, records), [entries, records])
   // 去重后无内容可显示的回复不渲染(dock / feed 形态的消息流)
   const visibleEntries = useMemo(
     () => entries.filter((entry) => entry.kind !== 'agent-text' || replyTexts.get(entry.id) !== ''),
     [entries, replyTexts],
   )
+  const activeTurnId = useMemo(
+    () => (busy ? (harnessActiveTurnId ?? deriveActiveTurnId(entries, records, busy)) : undefined),
+    [entries, records, busy, harnessActiveTurnId],
+  )
+  const liveStatus = useMemo(
+    () => deriveLiveExecutionStatus(records, { busy, activeTurnId }),
+    [records, busy, activeTurnId],
+  )
+  // 最多只有一个 turn 渲染 exec-live-status，确保运行中 DOM 节点数恒为 1（issue #197）
+  const liveTurnKey = useMemo(() => {
+    if (!isSidebar || liveStatus === null) return null
+    if (liveStatus.turnId !== undefined) {
+      const matched = sidebarTurns.find((turn) => turn.key === liveStatus.turnId)
+      if (matched !== undefined) return matched.key
+    }
+    const byEpisode = sidebarTurns.find((turn) => turn.episodes.includes(liveStatus.episode))
+    return byEpisode?.key ?? null
+  }, [isSidebar, liveStatus, sidebarTurns])
 
   const isEmpty = entries.length === 0 && records.length === 0
   const isMock = modeLabel.toLowerCase().includes('mock')
@@ -889,14 +895,7 @@ function AgentPanelView({
                   const visibleReplies = replyAndErrors.filter(
                     (entry) => entry.kind !== 'agent-text' || replyTexts.get(entry.id) !== '',
                   )
-                  const mutatedEp = turn.records.find(
-                    (rec) =>
-                      rec.status === 'success' &&
-                      rec.result?.ok === true &&
-                      rec.result.transaction !== undefined,
-                  )?.episode
-                  const isTurnReverted =
-                    mutatedEp !== undefined && (revertedEpisodes?.has(mutatedEp) ?? false)
+                  const isLiveTurn = liveStatus !== null && liveTurnKey === turn.key
 
                   return (
                     <div key={turn.key} className="sidebar-turn-group">
@@ -915,45 +914,40 @@ function AgentPanelView({
                       )}
                       {turn.records.length > 0 && (
                         <div className="sidebar-turn-tools" aria-label="执行记录">
-                          {turn.episodes.map((ep) => {
-                            const epRecords = turn.records.filter((r) => r.episode === ep)
-                            // 编号按全局 episode 顺序,而非单 turn 内索引(每轮通常仅 1 个 episode);
-                            // 未登记的 episode 回落到本轮顺序,避免显示「指令 0」。
-                            const globalIndex = episodes.indexOf(ep)
-                            const episodeNumber =
-                              globalIndex >= 0 ? globalIndex + 1 : turn.episodes.indexOf(ep) + 1
-                            return (
-                              <div
-                                key={ep}
-                                className="exec-group inline-exec"
-                                data-episode={ep}
-                                data-testid="inline-exec-episode-group"
-                              >
-                                <header
-                                  className="exec-group-header"
-                                  data-testid="exec-episode-header"
-                                  tabIndex={0}
-                                  onMouseEnter={() => reportEpisodeHighlight(ep)}
-                                  onMouseLeave={() => clearEpisodeHighlight(ep)}
-                                  onFocus={() => reportEpisodeFocus(ep)}
-                                  onBlur={(event) => {
-                                    if (event.currentTarget.contains(event.relatedTarget)) return
-                                    onTransientBlur?.()
-                                  }}
-                                >
-                                  <span>指令 {episodeNumber}</span>
-                                </header>
-                                {epRecords.map((record) => (
-                                  <RecordCard
-                                    key={record.callId}
-                                    record={record}
-                                    onHighlight={deps.onHighlight}
-                                    elementLabels={elementLabels}
-                                  />
-                                ))}
-                              </div>
-                            )
-                          })}
+                          {isLiveTurn ? (
+                            <LiveExecutionStatusRow
+                              status={liveStatus}
+                              latestFailure={findLatestLiveFailure(turn.records, {
+                                turnId: liveStatus.turnId,
+                                episode: liveStatus.episode,
+                              })}
+                            />
+                          ) : (
+                            turn.episodes.map((ep) => {
+                              const epRecords = turn.records.filter((r) => r.episode === ep)
+                              // 编号按全局 episode 顺序,而非单 turn 内索引(每轮通常仅 1 个 episode);
+                              // 未登记的 episode 回落到本轮顺序,避免显示「指令 0」。
+                              const globalIndex = episodes.indexOf(ep)
+                              const episodeNumber =
+                                globalIndex >= 0 ? globalIndex + 1 : turn.episodes.indexOf(ep) + 1
+                              return (
+                                <EpisodeExecutionGroup
+                                  key={ep}
+                                  episode={ep}
+                                  episodeNumber={episodeNumber}
+                                  records={epRecords}
+                                  onHighlight={deps.onHighlight}
+                                  elementLabels={elementLabels}
+                                  isReverted={revertedEpisodes?.has(ep) ?? false}
+                                  onRevertEpisode={onRevertEpisode}
+                                  onTransientHighlight={onTransientHighlight}
+                                  onTransientFocus={onTransientFocus}
+                                  onTransientBlur={onTransientBlur}
+                                  inline
+                                />
+                              )
+                            })
+                          )}
                         </div>
                       )}
                       {visibleReplies.length > 0 && (
@@ -969,25 +963,10 @@ function AgentPanelView({
                           )}
                         </ol>
                       )}
-                      {mutatedEp !== undefined && onRevertEpisode !== undefined && (
-                        <div className="sidebar-turn-footer">
-                          {isTurnReverted ? (
-                            <span className="exec-reverted-badge">本轮改动已撤回</span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="exec-revert-btn"
-                              onClick={() => onRevertEpisode(mutatedEp)}
-                            >
-                              撤回本轮 AI 改动
-                            </button>
-                          )}
-                        </div>
-                      )}
                     </div>
                   )
                 })}
-                {busy && (
+                {busy && liveStatus === null && (
                   <div className="typing-row sidebar-typing">
                     <span className="typing-dots" aria-hidden="true">
                       <span />
@@ -1038,6 +1017,8 @@ function AgentPanelView({
                   elementLabels={elementLabels}
                   revertedEpisodes={revertedEpisodes}
                   onRevertEpisode={onRevertEpisode}
+                  busy={busy}
+                  activeTurnId={activeTurnId}
                   onTransientHighlight={onTransientHighlight}
                   onTransientFocus={onTransientFocus}
                   onTransientBlur={onTransientBlur}
