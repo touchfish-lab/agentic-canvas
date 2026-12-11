@@ -69,25 +69,40 @@ export interface MockRuntimeProviderOptions {
 }
 
 /**
- * 将 `create_elements` 的参数按 `elements` 数组逐个元素切分成等长段数：
- * 第 1 段包含第 1 个完整元素，第 k 段追加第 k 个完整元素，最后一段闭合数组与外层对象。
+ * 将 `create_elements` 的参数按 `elements` 数组逐个元素切分成等长段数，
+ * 同时原样保留 `call.input` 上的全部其他属性与键序，确保所有分片拼接后
+ * 与 `JSON.stringify(call.input)` 逐字节一致。
  * 其他工具返回单段完整 JSON（仅在调用方启用 streamToolArgs 时使用）。
  */
 export function splitCreateElementsIntoChunks(call: ToolCall): readonly string[] {
+  const serialized = JSON.stringify(call.input)
+  if (serialized === undefined || serialized === '') return []
+
   if (call.toolName === 'create_elements') {
     const rawElements = call.input.elements
     if (Array.isArray(rawElements) && rawElements.length > 0) {
-      const total = rawElements.length
-      return rawElements.map((item, index) => {
-        const serialized = JSON.stringify(item)
-        const prefix = index === 0 ? '{"elements":[' : ','
-        const suffix = index === total - 1 ? ']}' : ''
-        return `${prefix}${serialized}${suffix}`
-      })
+      const entries = Object.entries(call.input).filter(([, value]) => value !== undefined)
+      const elementsIndex = entries.findIndex(([key]) => key === 'elements')
+      if (elementsIndex >= 0) {
+        const beforeParts = entries
+          .slice(0, elementsIndex)
+          .map(([key, value]) => `${JSON.stringify(key)}:${JSON.stringify(value)}`)
+        const afterParts = entries
+          .slice(elementsIndex + 1)
+          .map(([key, value]) => `${JSON.stringify(key)}:${JSON.stringify(value)}`)
+        const prefixBeforeArray = `{${beforeParts.length > 0 ? `${beforeParts.join(',')},` : ''}"elements":[`
+        const suffixAfterArray = `]${afterParts.length > 0 ? `,${afterParts.join(',')}` : ''}}`
+        const total = rawElements.length
+        return rawElements.map((item, index) => {
+          const itemJson = JSON.stringify(item)
+          const prefix = index === 0 ? prefixBeforeArray : ','
+          const suffix = index === total - 1 ? suffixAfterArray : ''
+          return `${prefix}${itemJson}${suffix}`
+        })
+      }
     }
   }
-  const serialized = JSON.stringify(call.input)
-  return serialized === undefined || serialized === '' ? [] : [serialized]
+  return [serialized]
 }
 
 /** say 步骤的 text-delta 分片粒度(字符数,按 code point 计数):只影响流式观感,不影响拼接结果 */

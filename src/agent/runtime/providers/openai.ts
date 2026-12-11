@@ -22,9 +22,14 @@ export interface OpenAICompatibleOptions {
 }
 
 interface OpenAIAccumulator {
+  readonly order: number
   id?: string
   name?: string
   arguments: string
+  /** 尚未发出的参数分片缓冲：等待 id 与 name 齐备后按稳定 callId 补发 */
+  pendingArgs: string
+  /** 首次发出 delta 时锁定的 callId，确保全流程 callId 稳定不漂移 */
+  emittedCallId?: string
 }
 
 /** 判定模型是否已知不支持 OpenAI `reasoning_effort` 参数 */
@@ -197,7 +202,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       }
     }
 
-    const calls = new Map<number, OpenAIAccumulator>()
+    const calls = new Map<string, OpenAIAccumulator>()
+    const bucketByIndex = new Map<number, string>()
+    let lastBucketKey: string | undefined
+    let nextOrder = 0
+    let fallbackCallSeq = 0
     let sawDone = false
     let sawFinishReason = false
     let accumulatedReasoning = ''
@@ -243,21 +252,56 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         yield { kind: 'text-delta', text: delta.content }
       }
       for (const toolCall of delta?.tool_calls ?? []) {
-        const index = toolCall.index ?? 0
-        const acc = calls.get(index) ?? { arguments: '' }
-        if (toolCall.id !== undefined) acc.id = toolCall.id
-        if (toolCall.function?.name !== undefined) acc.name = toolCall.function.name
-        const argDelta = toolCall.function?.arguments
-        if (argDelta !== undefined) {
-          acc.arguments += argDelta
+        const rawId =
+          typeof toolCall.id === 'string' && toolCall.id !== '' ? toolCall.id : undefined
+        let bucketKey: string
+        if (typeof toolCall.index === 'number') {
+          const existing = bucketByIndex.get(toolCall.index)
+          if (existing !== undefined) {
+            bucketKey = existing
+          } else {
+            bucketKey = `idx:${toolCall.index}`
+            bucketByIndex.set(toolCall.index, bucketKey)
+          }
+        } else if (rawId !== undefined) {
+          // 兼容省略 index 的并行调用：按 callId 分桶，避免多路参数拼入同一 accumulator
+          bucketKey = `id:${rawId}`
+        } else if (lastBucketKey !== undefined) {
+          bucketKey = lastBucketKey
+        } else {
+          bucketKey = `seq:${nextOrder}`
         }
-        calls.set(index, acc)
-        if (argDelta !== undefined && argDelta !== '' && acc.name !== undefined) {
+        lastBucketKey = bucketKey
+
+        let acc = calls.get(bucketKey)
+        if (acc === undefined) {
+          acc = { order: nextOrder++, arguments: '', pendingArgs: '' }
+          calls.set(bucketKey, acc)
+        }
+        if (rawId !== undefined && acc.emittedCallId === undefined) {
+          acc.id = rawId
+        }
+        if (typeof toolCall.function?.name === 'string' && toolCall.function.name !== '') {
+          acc.name = toolCall.function.name
+        }
+        const argDelta =
+          typeof toolCall.function?.arguments === 'string' ? toolCall.function.arguments : ''
+        if (argDelta !== '') {
+          acc.arguments += argDelta
+          acc.pendingArgs += argDelta
+        }
+        // 仅当调用标识与工具名都齐备时立即发出增量；首片缺 id 或 name 时先缓冲再整段补发，
+        // 保证 callId 全程稳定且 deltas 拼接结果严格等于 partialJson。
+        if (acc.id !== undefined && acc.name !== undefined && acc.pendingArgs !== '') {
+          const callId = acc.emittedCallId ?? acc.id
+          acc.emittedCallId = callId
+          const flushed = acc.pendingArgs
+          acc.pendingArgs = ''
           yield {
             kind: 'tool-call-args-delta',
-            callId: acc.id ?? `openai-call-${index}`,
+            callId,
             toolName: acc.name,
-            delta: argDelta,
+            delta: flushed,
             partialJson: acc.arguments,
           }
         }
@@ -269,9 +313,19 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       throw providerStreamInterrupted('OpenAI-compatible 流在完成前中断')
     }
 
-    for (const [index, call] of [...calls.entries()].sort(([a], [b]) => a - b)) {
+    for (const call of [...calls.values()].sort((a, b) => a.order - b.order)) {
       if (call.name === undefined) continue
-      const callId = call.id ?? `openai-call-${index}`
+      const callId = call.emittedCallId ?? call.id ?? `openai-call-${++fallbackCallSeq}`
+      if (call.pendingArgs !== '') {
+        yield {
+          kind: 'tool-call-args-delta',
+          callId,
+          toolName: call.name,
+          delta: call.pendingArgs,
+          partialJson: call.arguments,
+        }
+        call.pendingArgs = ''
+      }
       if (accumulatedReasoning !== '') {
         this.reasoningByToolCallId.set(callId, accumulatedReasoning)
       }

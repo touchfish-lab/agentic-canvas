@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { parseStreamingToolGhosts } from '../streamingGhostParser'
+import {
+  MAX_GHOST_TEXT_LENGTH,
+  MAX_STREAMING_GHOSTS,
+  createIncrementalStreamingGhostParser,
+  parseStreamingToolGhosts,
+} from '../streamingGhostParser'
+import { splitCreateElementsIntoChunks } from '../../runtime/mock'
 
 const FIVE_ELEMENTS = [
   {
@@ -158,5 +164,102 @@ describe('parseStreamingToolGhosts 容错增量 JSON 解析器', () => {
     expect(parseStreamingToolGhosts('delete_elements', '{"ids":["el-1"]}', 'd1')).toEqual([])
     expect(parseStreamingToolGhosts('arrange_elements', '{}', 'a1')).toEqual([])
     expect(parseStreamingToolGhosts('inspect_canvas', '{}', 'i1')).toEqual([])
+  })
+
+  it('连线出现在节点之前时，两遍扫描仍能生成连线虚影', () => {
+    const partial = JSON.stringify({
+      elements: [
+        {
+          kind: 'connector',
+          tempId: 'tmp-conn-before',
+          fromTempId: 'tmp-1',
+          toTempId: 'tmp-2',
+        },
+        FIVE_ELEMENTS[0],
+        FIVE_ELEMENTS[1],
+      ],
+    })
+    const ghosts = parseStreamingToolGhosts('create_elements', partial, 'call-conn-first')
+    expect(ghosts).toHaveLength(3)
+    expect(ghosts.filter((item) => item.kind === 'node')).toHaveLength(2)
+    expect(ghosts.filter((item) => item.kind === 'connector')).toEqual([
+      expect.objectContaining({
+        kind: 'connector',
+        fromPoint: { x: 160, y: 156 },
+        toPoint: { x: 350, y: 156 },
+      }),
+    ])
+  })
+
+  it('对非字符串输入、超大数组输出与超长文本提供安全守卫与截断上限', () => {
+    expect(
+      parseStreamingToolGhosts('create_elements', null as unknown as string, 'null-guard'),
+    ).toEqual([])
+    expect(
+      parseStreamingToolGhosts(undefined as unknown as string, '{"elements":[]}', 'undef-guard'),
+    ).toEqual([])
+
+    const hugeBranches = Array.from({ length: 1000 }, (_, i) => ({
+      label: `分支-${i}-${'超长文案'.repeat(60)}`,
+    }))
+    const hugeScene = JSON.stringify({
+      template: 'product-mindmap',
+      title: `标题-${'字'.repeat(300)}`,
+      root: '根节点',
+      branches: hugeBranches,
+    })
+    const sceneGhosts = parseStreamingToolGhosts('create_scene', hugeScene, 'huge-scene')
+    expect(sceneGhosts.length).toBeLessThanOrEqual(MAX_STREAMING_GHOSTS)
+    for (const ghost of sceneGhosts) {
+      if (ghost.kind === 'node' && ghost.text !== undefined) {
+        expect(ghost.text.length).toBeLessThanOrEqual(MAX_GHOST_TEXT_LENGTH)
+      }
+    }
+  })
+
+  it('增量游标解析器在高频 4 字节分片下结果与全量解析一致且耗时可控', () => {
+    const elements = Array.from({ length: 60 }, (_, i) => ({
+      kind: 'shape',
+      shapeKind: 'rectangle',
+      tempId: `n-${i}`,
+      position: { x: (i % 6) * 200, y: Math.floor(i / 6) * 110 },
+      size: { width: 160, height: 72 },
+      text: `节点 ${i}`,
+    }))
+    const full = JSON.stringify({ elements })
+    const parser = createIncrementalStreamingGhostParser()
+
+    const start = performance.now()
+    let lastGhosts = parser.update('call-inc', 'create_elements', '').ghosts
+    let changeCount = 0
+    for (let offset = 4; offset <= full.length + 4; offset += 4) {
+      const slice = full.slice(0, Math.min(offset, full.length))
+      const result = parser.update('call-inc', 'create_elements', slice)
+      if (result.changed) changeCount += 1
+      lastGhosts = result.ghosts
+    }
+    const elapsedMs = performance.now() - start
+
+    expect(lastGhosts).toEqual(parseStreamingToolGhosts('create_elements', full, 'call-inc'))
+    expect(lastGhosts).toHaveLength(60)
+    // 仅在真正闭合新元素时标记 changed，大幅避免中间分片无效重绘
+    expect(changeCount).toBe(60)
+    expect(elapsedMs).toBeLessThan(1000)
+  })
+
+  it('splitCreateElementsIntoChunks 保留 call.input 上的附加字段，分片拼接等于完整 JSON', () => {
+    const call = {
+      callId: 'call-extra-fields',
+      toolName: 'create_elements',
+      input: {
+        mode: 'append',
+        elements: [FIVE_ELEMENTS[0], FIVE_ELEMENTS[1]],
+        style: 'clean',
+      },
+    }
+    const chunks = splitCreateElementsIntoChunks(call)
+    expect(chunks).toHaveLength(2)
+    expect(chunks.join('')).toBe(JSON.stringify(call.input))
+    expect(JSON.parse(chunks.join(''))).toEqual(call.input)
   })
 })

@@ -303,6 +303,16 @@ function renderStreamingGhostNode(
       `${x},${cy}`,
     ].join(' ')
     outline = <polygon points={points} {...commonProps} />
+  } else if (ghost.elementType === 'shape' && ghost.shapeKind === 'star') {
+    const outer = Math.min(w, h) / 2
+    const inner = outer * 0.45
+    const starPoints: string[] = []
+    for (let index = 0; index < 10; index += 1) {
+      const angle = -Math.PI / 2 + (index * Math.PI) / 5
+      const radius = index % 2 === 0 ? outer : inner
+      starPoints.push(`${cx + Math.cos(angle) * radius},${cy + Math.sin(angle) * radius}`)
+    }
+    outline = <polygon points={starPoints.join(' ')} {...commonProps} />
   } else {
     outline = (
       <rect

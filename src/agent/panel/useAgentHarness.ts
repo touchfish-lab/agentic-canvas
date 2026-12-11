@@ -8,8 +8,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AgentHarness,
+  createIncrementalStreamingGhostParser,
   extractDeleteTargetIds,
-  parseStreamingToolGhosts,
   shouldRequireDestructiveDeleteConfirm,
   type StreamingGhostElement,
 } from '../harness'
@@ -167,6 +167,7 @@ export function useAgentHarness(
   const streamIdRef = useRef<string | null>(null)
   const thinkingIdRef = useRef<string | null>(null)
   const ghostsByCallRef = useRef(new Map<string, readonly StreamingGhostElement[]>())
+  const ghostParserRef = useRef(createIncrementalStreamingGhostParser())
   const harnessRef = useRef<AgentHarness | null>(null)
   const depsRef = useRef(deps)
   const preparingRef = useRef(false)
@@ -333,13 +334,16 @@ export function useAgentHarness(
       window.clearTimeout(cleanupTimerRef.current)
       cleanupTimerRef.current = null
     }
+    const ghostsByCall = ghostsByCallRef.current
+    const ghostParser = ghostParserRef.current
     return () => {
       session.flush()
       cleanupTimerRef.current = window.setTimeout(() => {
         approvalResolverRef.current?.({ approved: false, reason: '已停止当前会话' })
         approvalResolverRef.current = null
         setPendingApproval(null)
-        ghostsByCallRef.current.clear()
+        ghostsByCall.clear()
+        ghostParser.clear()
         setStreamingGhosts([])
         harnessRef.current?.stop()
         void disposeSharedOcrProvider()
@@ -391,6 +395,7 @@ export function useAgentHarness(
   }, [])
 
   const clearAllStreamingGhosts = useCallback(() => {
+    ghostParserRef.current.clear()
     if (ghostsByCallRef.current.size === 0) return
     ghostsByCallRef.current.clear()
     setStreamingGhosts([])
@@ -493,13 +498,18 @@ export function useAgentHarness(
           finalizeStream()
           break
         case 'tool-call-args-delta': {
-          const parsed = parseStreamingToolGhosts(event.toolName, event.partialJson, event.callId)
-          if (parsed.length > 0) {
-            ghostsByCallRef.current.set(event.callId, parsed)
-            syncStreamingGhosts()
-          } else if (ghostsByCallRef.current.has(event.callId)) {
-            ghostsByCallRef.current.delete(event.callId)
-            syncStreamingGhosts()
+          const { ghosts: parsed, changed } = ghostParserRef.current.update(
+            event.callId,
+            event.toolName,
+            event.partialJson,
+          )
+          if (changed) {
+            if (parsed.length > 0) {
+              ghostsByCallRef.current.set(event.callId, parsed)
+              syncStreamingGhosts()
+            } else if (ghostsByCallRef.current.delete(event.callId)) {
+              syncStreamingGhosts()
+            }
           }
           break
         }
@@ -520,6 +530,7 @@ export function useAgentHarness(
           ])
           break
         case 'tool-finished':
+          ghostParserRef.current.delete(event.call.callId)
           if (ghostsByCallRef.current.delete(event.call.callId)) {
             syncStreamingGhosts()
           }
@@ -605,6 +616,8 @@ export function useAgentHarness(
           }
           break
         case 'request': {
+          // 新的 provider 请求开始（含上下文溢出压缩重试），清理可能残留在旧尝试中的虚影
+          clearAllStreamingGhosts()
           modelByTurnRef.current.set(event.turnId, event.model)
           const ep = episodeByTurnRef.current.get(event.turnId)
           if (ep !== undefined) {
@@ -622,6 +635,7 @@ export function useAgentHarness(
           break
         }
         case 'compaction':
+          clearAllStreamingGhosts()
           setDiagnostics((prev) => ({
             ...prev,
             compactionCount: prev.compactionCount + 1,
@@ -662,6 +676,7 @@ export function useAgentHarness(
           },
         ])
       } finally {
+        clearAllStreamingGhosts()
         finalizeThinking()
         finalizeStream()
         approvalResolverRef.current = null
@@ -678,7 +693,7 @@ export function useAgentHarness(
         setCanRetry(harnessRef.current?.canRetry() ?? false)
       }
     },
-    [applyEvent, buildHarnessInstance, finalizeStream, finalizeThinking],
+    [applyEvent, buildHarnessInstance, clearAllStreamingGhosts, finalizeStream, finalizeThinking],
   )
 
   const send = useCallback(

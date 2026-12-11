@@ -18,7 +18,7 @@ import { serializeCanvasSvg } from '../../canvas/export'
 import { createMockRuntimeProvider, type MockToolArgsStreamOptions } from '../../agent/runtime'
 import { useAgentHarness } from '../../agent/panel/useAgentHarness'
 import type { AgentPanelDeps } from '../../agent/panel/types'
-import type { ScriptedRuntime } from '../../shared/agent-runtime'
+import type { AgentRuntime, ScriptedRuntime } from '../../shared/agent-runtime'
 import type { CanvasStore } from '../../shared/store'
 
 const FIVE_NODES = [
@@ -66,21 +66,35 @@ const FIVE_NODES = [
 
 interface HarnessProbeHandle {
   send: (text: string) => Promise<void>
+  stop: () => void
+  rejectPendingApproval: (reason?: string) => void
+  hasPendingApproval: () => boolean
 }
 
 function StreamingCanvasHarness({
   store,
   deps,
+  previewMode = false,
   onReady,
 }: {
   readonly store: CanvasStore
   readonly deps: AgentPanelDeps
+  readonly previewMode?: boolean
   readonly onReady: (handle: HarnessProbeHandle) => void
 }) {
-  const harness = useAgentHarness(deps, 'streaming-ghost-test')
+  const harness = useAgentHarness(deps, 'streaming-ghost-test', { previewMode })
+  const pendingRef = React.useRef(harness.pendingApproval)
   React.useEffect(() => {
-    onReady({ send: harness.send })
-  }, [harness.send, onReady])
+    pendingRef.current = harness.pendingApproval
+  }, [harness.pendingApproval])
+  React.useEffect(() => {
+    onReady({
+      send: harness.send,
+      stop: harness.stop,
+      rejectPendingApproval: harness.rejectPendingTool,
+      hasPendingApproval: () => pendingRef.current !== null,
+    })
+  }, [harness.rejectPendingTool, harness.send, harness.stop, onReady])
   return <CanvasView store={store} streamingGhosts={harness.streamingGhosts} />
 }
 
@@ -131,7 +145,7 @@ describe('#201 流式生长虚影端到端渲染与收敛', () => {
         kind: 'call',
         call: {
           callId: 'call-stream-5',
-          toolName: 'create_elements',
+          toolName: 'create_elements' as const,
           input: { elements: FIVE_NODES },
         },
       },
@@ -193,7 +207,7 @@ describe('#201 流式生长虚影端到端渲染与收敛', () => {
         kind: 'call',
         call: {
           callId: 'call-invalid-batch',
-          toolName: 'create_elements',
+          toolName: 'create_elements' as const,
           input: {
             elements: [
               FIVE_NODES[0],
@@ -238,5 +252,292 @@ describe('#201 流式生长虚影端到端渲染与收敛', () => {
     expect(store.getDocument()).toEqual(initialDoc)
     expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
     expect(store.getSnapshot().transactions).toHaveLength(0)
+  })
+
+  it('Runtime 在 delta 后抛异常、压缩重试、手动停止与 Dry-Run 拒绝均立即清零虚影', async () => {
+    // 1. Runtime 在 delta 后抛异常（consume catch/finally 兜底清零）
+    const store1 = createCanvasStore()
+    const baseDeps1 = createAppAssembly(store1).panelDeps
+    const throwingRuntime: AgentRuntime = {
+      async *converse() {
+        yield { kind: 'episode-started', episode: 'ep-throw' }
+        yield {
+          kind: 'tool-call-args-delta',
+          callId: 'call-throw',
+          toolName: 'create_elements' as const,
+          delta: JSON.stringify({ elements: [FIVE_NODES[0]] }),
+          partialJson: JSON.stringify({ elements: [FIVE_NODES[0]] }),
+          episode: 'ep-throw',
+        }
+        await new Promise((r) => setTimeout(r, 10))
+        throw new Error('模拟流式中断异常')
+      },
+      async resume() {},
+      tools: () => [],
+    }
+    let handle1: HarnessProbeHandle | null = null
+    render(
+      <StreamingCanvasHarness
+        store={store1}
+        deps={{ ...baseDeps1, runtime: throwingRuntime }}
+        onReady={(h) => {
+          handle1 = h
+        }}
+      />,
+    )
+    await waitFor(() => expect(handle1).not.toBeNull())
+    await handle1!.send('触发异常')
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-role="streaming-ghost"]')).toHaveLength(0)
+    })
+    cleanup()
+
+    // 2. 上下文溢出压缩重试（compaction + request）不残留旧 callId 虚影，且并发 callId 独立清理
+    const store2 = createCanvasStore()
+    const baseDeps2 = createAppAssembly(store2).panelDeps
+    const observedCounts: number[] = []
+    const concurrentRuntime: AgentRuntime = {
+      async *converse() {
+        yield { kind: 'episode-started', episode: 'ep-conc' }
+        // 模拟旧尝试留下虚影后触发 compaction 重试
+        yield {
+          kind: 'tool-call-args-delta',
+          callId: 'call-stale',
+          toolName: 'create_elements' as const,
+          delta: JSON.stringify({ elements: [FIVE_NODES[0]] }),
+          partialJson: JSON.stringify({ elements: [FIVE_NODES[0]] }),
+          episode: 'ep-conc',
+        }
+        yield {
+          kind: 'compaction',
+          summary: 'compressed',
+          compactedMessages: 2,
+          tokensBefore: 1000,
+          tokensAfter: 500,
+        }
+        await new Promise((r) => setTimeout(r, 10))
+        observedCounts.push(document.querySelectorAll('[data-role="streaming-ghost"]').length)
+        // 同步两个并发 callId 各自发出 delta
+        yield {
+          kind: 'tool-call-args-delta',
+          callId: 'call-a',
+          toolName: 'create_elements' as const,
+          delta: JSON.stringify({ elements: [FIVE_NODES[0]] }),
+          partialJson: JSON.stringify({ elements: [FIVE_NODES[0]] }),
+          episode: 'ep-conc',
+        }
+        yield {
+          kind: 'tool-call-args-delta',
+          callId: 'call-b',
+          toolName: 'create_elements' as const,
+          delta: JSON.stringify({ elements: [FIVE_NODES[1]] }),
+          partialJson: JSON.stringify({ elements: [FIVE_NODES[1]] }),
+          episode: 'ep-conc',
+        }
+        await new Promise((r) => setTimeout(r, 10))
+        observedCounts.push(document.querySelectorAll('[data-role="streaming-ghost"]').length)
+        yield {
+          kind: 'tool-call',
+          call: {
+            callId: 'call-a',
+            toolName: 'create_elements' as const,
+            input: { elements: [FIVE_NODES[0]] },
+          },
+          episode: 'ep-conc',
+        }
+        await new Promise((r) => setTimeout(r, 10))
+        observedCounts.push(document.querySelectorAll('[data-role="streaming-ghost"]').length)
+        yield {
+          kind: 'tool-call',
+          call: {
+            callId: 'call-b',
+            toolName: 'create_elements' as const,
+            input: { elements: [FIVE_NODES[1]] },
+          },
+          episode: 'ep-conc',
+        }
+        yield { kind: 'turn-done' }
+      },
+      async resume() {},
+      tools: () => [],
+    }
+    let handle2: HarnessProbeHandle | null = null
+    render(
+      <StreamingCanvasHarness
+        store={store2}
+        deps={{ ...baseDeps2, runtime: concurrentRuntime }}
+        onReady={(h) => {
+          handle2 = h
+        }}
+      />,
+    )
+    await waitFor(() => expect(handle2).not.toBeNull())
+    await handle2!.send('并发调用与压缩重试')
+    expect(observedCounts).toEqual([0, 2, 1])
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-role="streaming-ghost"]')).toHaveLength(0)
+      expect(Object.keys(store2.getDocument().elements)).toHaveLength(2)
+    })
+    cleanup()
+
+    // 3. Dry-Run 预览模式下用户拒绝审批，虚影清零且文档零写入
+    const store3 = createCanvasStore()
+    const assembly3 = createAppAssembly(store3, {
+      runtimeProvider: createMockRuntimeProvider({ streamToolArgs: { delayMs: 0 } }),
+    })
+    ;(assembly3.panelDeps.runtime as ScriptedRuntime).load([
+      {
+        kind: 'call',
+        call: {
+          callId: 'call-reject',
+          toolName: 'create_elements' as const,
+          input: { elements: [FIVE_NODES[0], FIVE_NODES[1]] },
+        },
+      },
+    ])
+    let handle3: HarnessProbeHandle | null = null
+    render(
+      <StreamingCanvasHarness
+        store={store3}
+        deps={assembly3.panelDeps}
+        previewMode
+        onReady={(h) => {
+          handle3 = h
+        }}
+      />,
+    )
+    await waitFor(() => expect(handle3).not.toBeNull())
+    const rejectRun = handle3!.send('预览并拒绝')
+    await waitFor(() => expect(handle3!.hasPendingApproval()).toBe(true))
+    act(() => {
+      handle3!.rejectPendingApproval('测试拒绝')
+    })
+    await rejectRun
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-role="streaming-ghost"]')).toHaveLength(0)
+    })
+    expect(Object.keys(store3.getDocument().elements)).toHaveLength(0)
+    cleanup()
+
+    // 4. 流式过程中调用 stop()，虚影立即清零
+    const store4 = createCanvasStore()
+    const baseDeps4 = createAppAssembly(store4).panelDeps
+    let releaseStopGate!: () => void
+    const stopGate = new Promise<void>((r) => {
+      releaseStopGate = r
+    })
+    const hangingRuntime: AgentRuntime = {
+      async *converse() {
+        yield { kind: 'episode-started', episode: 'ep-stop' }
+        yield {
+          kind: 'tool-call-args-delta',
+          callId: 'call-stop',
+          toolName: 'create_elements' as const,
+          delta: JSON.stringify({ elements: [FIVE_NODES[0]] }),
+          partialJson: JSON.stringify({ elements: [FIVE_NODES[0]] }),
+          episode: 'ep-stop',
+        }
+        await stopGate
+        yield { kind: 'turn-done' }
+      },
+      async resume() {},
+      tools: () => [],
+    }
+    let handle4: HarnessProbeHandle | null = null
+    render(
+      <StreamingCanvasHarness
+        store={store4}
+        deps={{ ...baseDeps4, runtime: hangingRuntime }}
+        onReady={(h) => {
+          handle4 = h
+        }}
+      />,
+    )
+    await waitFor(() => expect(handle4).not.toBeNull())
+    const stopRun = handle4!.send('流式停止测试')
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-role="streaming-ghost"]')).toHaveLength(1)
+    })
+    act(() => {
+      handle4!.stop()
+    })
+    releaseStopGate()
+    await stopRun
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-role="streaming-ghost"]')).toHaveLength(0)
+    })
+  })
+
+  it('star 形状虚影使用 polygon 轮廓且 create_scene 分段流式完成后归零落库', async () => {
+    const store = createCanvasStore()
+    const starGhost = {
+      kind: 'node' as const,
+      key: 'star-1',
+      callId: 'call-star',
+      toolName: 'create_elements' as const,
+      elementType: 'shape' as const,
+      shapeKind: 'star' as const,
+      position: { x: 100, y: 100 },
+      size: { width: 120, height: 120 },
+      text: '重点节点',
+    }
+    const { unmount } = render(<CanvasView store={store} streamingGhosts={[starGhost]} />)
+    const starEl = document.querySelector('[data-ghost-key="star-1"] polygon')
+    expect(starEl).not.toBeNull()
+    unmount()
+
+    const sceneStore = createCanvasStore()
+    const observedSceneGhosts: number[] = []
+    const sceneInput = {
+      template: 'product-mindmap',
+      title: '测试脑图',
+      root: '核心模块',
+      branches: [
+        { label: '画布引擎', detail: '事务与渲染' },
+        { label: 'Runtime', detail: '流式与工具' },
+      ],
+      specs: [{ label: '方式', value: '离线规划' }],
+    }
+    const serialized = JSON.stringify(sceneInput)
+    const cut1 = serialized.indexOf(',"root"')
+    const cut2 = serialized.indexOf(',"branches"')
+    const streamToolArgs: MockToolArgsStreamOptions = {
+      splitCallArgs: () => [
+        serialized.slice(0, cut1),
+        serialized.slice(cut1, cut2),
+        serialized.slice(cut2),
+      ],
+      onChunkEmitted: async () => {
+        await flushUiFrame()
+        observedSceneGhosts.push(document.querySelectorAll('[data-role="streaming-ghost"]').length)
+      },
+    }
+    const sceneAssembly = createAppAssembly(sceneStore, {
+      runtimeProvider: createMockRuntimeProvider({ streamToolArgs }),
+    })
+    ;(sceneAssembly.panelDeps.runtime as ScriptedRuntime).load([
+      {
+        kind: 'call',
+        call: { callId: 'call-scene-1', toolName: 'create_scene', input: sceneInput },
+      },
+    ])
+    let handle: HarnessProbeHandle | null = null
+    render(
+      <StreamingCanvasHarness
+        store={sceneStore}
+        deps={sceneAssembly.panelDeps}
+        onReady={(h) => {
+          handle = h
+        }}
+      />,
+    )
+    await waitFor(() => expect(handle).not.toBeNull())
+    await handle!.send('创建脑图')
+    // title(1) -> title+root(2) -> title+root+2 branches+1 spec(5)
+    expect(observedSceneGhosts).toEqual([1, 2, 5])
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-role="streaming-ghost"]')).toHaveLength(0)
+      expect(Object.keys(sceneStore.getDocument().elements).length).toBeGreaterThan(0)
+    })
   })
 })

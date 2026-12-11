@@ -154,6 +154,11 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title:
       '抽屉内执行记录瞬态化（#197）：多步运行中单行 exec-live-status 覆盖刷新、完成后按轮折叠为摘要、失败自动展开与折叠态撤回',
   },
+  {
+    id: 'F4.12',
+    domain: 'F4 Agent 协作交互',
+    title: '流式生长虚影边生成边上屏、落库归零且导出自动剔除虚影层',
+  },
 
   // F5 · 审计时间轴与人机混编定向撤销（2 项）
   { id: 'F5.1', domain: 'F5 审计与定向撤销', title: '操作日志按来源筛选与字段级前后值对比展示' },
