@@ -113,6 +113,7 @@ export function serializeCanvasSvg(
     '[data-role="highlight-ring"]',
     '[data-role="focus-ring"]',
     '[data-role="connector-hit"]',
+    '[data-role="lod-text-hit"]',
   ]
   // 归因角标整组移除: 组内同时含「我 / AI」小标签与元素外圈的归因描边
   if (options.includeAttributionBadges !== true) {
@@ -141,6 +142,8 @@ export function serializeCanvasSvg(
       if (near !== null) node.setAttribute(key, near)
       node.removeAttribute(`data-lod-near-${key}`)
     }
+    // 远景放大层的 pointer-events 只服务于屏上交互, 还原近景后不应残留
+    node.removeAttribute('pointer-events')
     node.removeAttribute('data-lod-scale')
   }
 

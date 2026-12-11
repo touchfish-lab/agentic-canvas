@@ -87,6 +87,7 @@ function ElementLabel({
   opacity,
   lod = 'near',
   viewportScale = 1,
+  constrainToNode = false,
 }: {
   readonly text: string
   readonly x: number
@@ -108,16 +109,21 @@ function ElementLabel({
   readonly opacity?: number
   readonly lod?: CanvasLod
   readonly viewportScale?: number
+  /** 远景图形标签约束在节点内并单行省略, 避免反色文字溢出底色块 */
+  readonly constrainToNode?: boolean
 }) {
+  const isFar = lod === 'far'
   const display = lodDisplayText(text, lod)
-  const labelFontSize =
-    lod === 'far'
-      ? lodLabelFontSize(fontSize, viewportScale, lod)
-      : fitFontSize(display, width, height, fontSize)
-  const labelScale = lodLabelScale(fontSize, viewportScale, lod)
+  const singleLine = isFar && constrainToNode
+  const labelFontSize = isFar
+    ? lodLabelFontSize(fontSize, viewportScale, lod)
+    : fitFontSize(display, width, height, fontSize)
+  const labelScale = singleLine ? 1 : lodLabelScale(fontSize, viewportScale, lod)
   const labelWidth = Math.max(1, width * labelScale)
   const labelHeight = Math.max(1, height * labelScale)
-  const labelX = x - (labelWidth - width) / 2
+  // 远景放大以对齐边为锚点: 左对齐固定左边缘、右对齐固定右边缘, 仅居中时向两侧扩展
+  const labelX =
+    align === 'left' ? x : align === 'right' ? x + width - labelWidth : x - (labelWidth - width) / 2
   const labelY = y - (labelHeight - height) / 2
   return (
     <foreignObject
@@ -125,11 +131,13 @@ function ElementLabel({
       y={labelY}
       width={labelWidth}
       height={labelHeight}
-      data-lod-scale={lod === 'far' ? labelScale : undefined}
-      data-lod-near-x={lod === 'far' ? x : undefined}
-      data-lod-near-y={lod === 'far' ? y : undefined}
-      data-lod-near-width={lod === 'far' ? width : undefined}
-      data-lod-near-height={lod === 'far' ? height : undefined}
+      // 远景放大层只负责视觉, 点击/拖拽交回按真实 element.size 渲染的图形或文本命中层
+      pointerEvents={isFar ? 'none' : undefined}
+      data-lod-scale={isFar ? labelScale : undefined}
+      data-lod-near-x={isFar ? x : undefined}
+      data-lod-near-y={isFar ? y : undefined}
+      data-lod-near-width={isFar ? Math.max(1, width) : undefined}
+      data-lod-near-height={isFar ? Math.max(1, height) : undefined}
     >
       <div
         data-role="element-label"
@@ -185,7 +193,21 @@ function ElementLabel({
           whiteSpace: 'pre-wrap',
         }}
       >
-        {display}
+        {singleLine ? (
+          <span
+            style={{
+              display: 'block',
+              width: '100%',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {display}
+          </span>
+        ) : (
+          display
+        )}
       </div>
     </foreignObject>
   )
@@ -205,28 +227,42 @@ function TextElementView({
 }) {
   const style = element.style as TextElementStyle
   return (
-    <ElementLabel
-      text={element.text}
-      x={element.position.x}
-      y={element.position.y}
-      width={element.size.width}
-      height={element.size.height}
-      fontSize={style.fontSize ?? 14}
-      color={style.color ?? canvasTheme.textColor}
-      align={style.textAlign ?? 'left'}
-      fontWeight={style.fontWeight}
-      fontFamily={style.fontFamily}
-      fontStyle={style.fontStyle}
-      letterSpacing={style.letterSpacing}
-      textTransform={style.textTransform}
-      textStroke={style.textStroke}
-      textStrokeWidth={style.textStrokeWidth}
-      textShadow={style.textShadow}
-      textFill={style.textFill}
-      opacity={style.opacity}
-      lod={lod}
-      viewportScale={viewportScale}
-    />
+    <>
+      {lod === 'far' && (
+        // 远景标签层不接收指针事件, 由按真实 element.size 渲染的透明命中层承接点击/拖拽
+        <rect
+          data-role="lod-text-hit"
+          x={element.position.x}
+          y={element.position.y}
+          width={Math.max(1, element.size.width)}
+          height={Math.max(1, element.size.height)}
+          fill="none"
+          pointerEvents="all"
+        />
+      )}
+      <ElementLabel
+        text={element.text}
+        x={element.position.x}
+        y={element.position.y}
+        width={element.size.width}
+        height={element.size.height}
+        fontSize={style.fontSize ?? 14}
+        color={style.color ?? canvasTheme.textColor}
+        align={style.textAlign ?? 'left'}
+        fontWeight={style.fontWeight}
+        fontFamily={style.fontFamily}
+        fontStyle={style.fontStyle}
+        letterSpacing={style.letterSpacing}
+        textTransform={style.textTransform}
+        textStroke={style.textStroke}
+        textStrokeWidth={style.textStrokeWidth}
+        textShadow={style.textShadow}
+        textFill={style.textFill}
+        opacity={style.opacity}
+        lod={lod}
+        viewportScale={viewportScale}
+      />
+    </>
   )
 }
 
@@ -359,6 +395,7 @@ function ShapeElementView({
           align="center"
           lod={lod}
           viewportScale={viewportScale}
+          constrainToNode={lod === 'far'}
         />
       )}
     </g>
@@ -508,7 +545,6 @@ function ConnectorElementView({
           />
           <text
             data-role="connector-label"
-            data-lod-full-text={element.text}
             x={mid.x}
             y={mid.y - 6}
             textAnchor="middle"

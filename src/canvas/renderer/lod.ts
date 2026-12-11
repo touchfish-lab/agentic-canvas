@@ -24,16 +24,26 @@ export function resolveLod(scale: number): CanvasLod {
   return 'near'
 }
 
-/** 折叠空白后取标题首行（码点安全） */
+/** 返回首个非空行的行号; 全为空白时返回 -1 */
+function firstContentLineIndex(lines: readonly string[]): number {
+  return lines.findIndex((line) => line.trim() !== '')
+}
+
+/** 折叠空白后取标题首个非空行（跳过前导空行，码点安全） */
 export function lodTitle(text: string): string {
-  const firstLine = text.split(/\r?\n/, 1)[0] ?? ''
-  return firstLine.replace(/\s+/g, ' ').trim()
+  const lines = text.split(/\r?\n/)
+  const index = firstContentLineIndex(lines)
+  if (index < 0) return ''
+  return (lines[index] ?? '').replace(/\s+/g, ' ').trim()
 }
 
 /** 取标题之后的首行 / 首句作为摘要，不做 AI 生成 */
 export function lodSummary(text: string): string {
-  // 标题之后仍有正文才生成摘要;单行文本不重复标题
-  const rest = text.slice((text.split(/\r?\n/, 1)[0] ?? '').length).replace(/^\s*\r?\n?/, '')
+  // 标题之后仍有正文才生成摘要;单行文本不重复标题;前导空行不参与摘要
+  const lines = text.split(/\r?\n/)
+  const titleIndex = firstContentLineIndex(lines)
+  if (titleIndex < 0) return ''
+  const rest = lines.slice(titleIndex + 1).join('\n')
   const body = rest.replace(/\s+/g, ' ').trim()
   if (body === '') return ''
   const source = body
@@ -54,14 +64,16 @@ export function lodDisplayText(text: string, lod: CanvasLod): string {
   return summary === '' || summary === title ? title : `${title}\n${summary}`
 }
 
-/** 远景标题字号按 1/scale 补偿并夹到可读上限；中近景沿用元素原字号 */
+/** 远景标题字号按 1/scale 补偿; 上限不低于原字号, 大标题不被反向缩小 */
 export function lodLabelFontSize(base: number, scale: number, lod: CanvasLod): number {
   if (lod !== 'far' || !Number.isFinite(scale) || scale <= 0) return base
-  return Math.min(LOD_FAR_FONT_SIZE_MAX, Math.round((base / scale) * 10) / 10)
+  const cap = Math.max(base, LOD_FAR_FONT_SIZE_MAX)
+  return Math.min(cap, Math.round((base / scale) * 10) / 10)
 }
 
-/** 远景 foreignObject 尺寸放大倍数（与字号补偿同源，保证标题不被裁切） */
+/** 远景 foreignObject 尺寸放大倍数（与字号补偿同源）; 保底 >= 1, 大标题不被压缩 */
 export function lodLabelScale(base: number, scale: number, lod: CanvasLod): number {
   if (lod !== 'far') return 1
-  return Math.min(LOD_FAR_FONT_SIZE_MAX / Math.max(1, base), Math.max(1, 1 / Math.max(0.01, scale)))
+  const cap = Math.max(base, LOD_FAR_FONT_SIZE_MAX)
+  return Math.max(1, Math.min(cap / Math.max(1, base), Math.max(1, 1 / Math.max(0.01, scale))))
 }

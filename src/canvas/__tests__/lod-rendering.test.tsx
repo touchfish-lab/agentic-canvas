@@ -5,7 +5,7 @@
  * 3) 远景状态导出恒定近景全文。
  */
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
 import type {
   CanvasElement,
@@ -22,12 +22,18 @@ import {
   LOD_FAR_CONNECTOR_STROKE_WIDTH,
   lodDisplayText,
   lodLabelFontSize,
+  lodLabelScale,
+  lodTitle,
   resolveLod,
 } from '../renderer/lod'
-import { serializeCanvasSvg } from '../export'
+import { exportCanvasAsPng, serializeCanvasSvg } from '../export'
 import { createCanvasStore } from '../store'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 const FULL_TEXT = '架构总览\n第一步梳理模块边界。第二步确认协同协议与归因事务流。'
 
@@ -67,9 +73,8 @@ function connectorElement(): ConnectorElement {
   }
 }
 
-function seedStore(): ReturnType<typeof createCanvasStore> {
+function seedElements(elements: CanvasElement[]): ReturnType<typeof createCanvasStore> {
   const store = createCanvasStore()
-  const elements: CanvasElement[] = [textElement(), shapeElement(), connectorElement()]
   const tx: AttributedTransaction = {
     id: 'tx-lod',
     origin: 'agent',
@@ -80,6 +85,21 @@ function seedStore(): ReturnType<typeof createCanvasStore> {
   }
   store.applyTransaction(tx)
   return store
+}
+
+function seedStore(): ReturnType<typeof createCanvasStore> {
+  return seedElements([textElement(), shapeElement(), connectorElement()])
+}
+
+function alignedTextElement(id: string, x: number, align: 'left' | 'right'): TextElement {
+  return {
+    id,
+    type: 'text',
+    position: { x, y: 300 },
+    size: { width: 200, height: 80 },
+    text: FULL_TEXT,
+    style: { textAlign: align },
+  }
 }
 
 describe('LOD 常量驱动纯函数（#200）', () => {
@@ -96,8 +116,16 @@ describe('LOD 常量驱动纯函数（#200）', () => {
     expect(lodDisplayText(FULL_TEXT, 'far')).toBe('架构总览')
     expect(lodDisplayText('单行节点文案', 'mid')).toBe('单行节点文案')
     expect(lodDisplayText('版本 v2.5 发布\n下一步灰度。', 'mid')).toContain('版本 v2.5 发布')
-    expect(lodDisplayText(FULL_TEXT, 'mid')).toContain('架构总览\n第一步梳理模块边界')
+    expect(lodDisplayText(FULL_TEXT, 'mid')).toBe('架构总览\n第一步梳理模块边界')
     expect(lodDisplayText(FULL_TEXT, 'near')).toBe(FULL_TEXT)
+  })
+
+  it('标题跳过前导空行，摘要不把空行误当正文', () => {
+    expect(lodTitle('\n\n  架构总览  \n第一步。')).toBe('架构总览')
+    expect(lodDisplayText('\n\n架构总览\n第一步梳理模块边界。', 'far')).toBe('架构总览')
+    expect(lodDisplayText('\n\n架构总览\n第一步梳理模块边界。', 'mid')).toBe(
+      '架构总览\n第一步梳理模块边界',
+    )
   })
 
   it('远景字号按 1/scale 补偿并夹到上限', () => {
@@ -105,6 +133,17 @@ describe('LOD 常量驱动纯函数（#200）', () => {
     expect(lodLabelFontSize(14, 0.25, 'far')).toBe(LOD_FAR_FONT_SIZE_MAX)
     expect(lodLabelFontSize(14, 0.7, 'mid')).toBe(14)
     expect(lodLabelFontSize(14, 1.2, 'near')).toBe(14)
+  })
+
+  it('大标题在远景不缩小，foreignObject 不压缩到原尺寸以下', () => {
+    expect(lodLabelFontSize(88, 0.3, 'far')).toBe(88)
+    expect(lodLabelScale(88, 0.3, 'far')).toBe(1)
+    expect(lodLabelFontSize(34, 0.3, 'far')).toBe(34)
+    expect(lodLabelScale(34, 0.3, 'far')).toBe(1)
+    // 小字号仍按 1/scale 补偿，放大倍数与字号补偿同源
+    expect(lodLabelFontSize(14, 0.3, 'far')).toBe(LOD_FAR_FONT_SIZE_MAX)
+    expect(lodLabelScale(14, 0.3, 'far')).toBeCloseTo(LOD_FAR_FONT_SIZE_MAX / 14, 5)
+    expect(lodLabelScale(14, 0.3, 'far')).toBeGreaterThanOrEqual(1)
   })
 })
 
@@ -122,7 +161,8 @@ describe('LOD 渲染与导出（#200）', () => {
       )
       const labels = [...container.querySelectorAll('[data-role="element-label"]')]
       expect(labels).toHaveLength(2)
-      expect(labels.every((node) => node.textContent?.startsWith(item.expected))).toBe(true)
+      // 精确相等: 原有 startsWith 会被 FULL_TEXT 自身前缀蒙混过关
+      expect(labels.map((node) => node.textContent)).toEqual([item.expected, item.expected])
       const line = container.querySelector('[data-element-id="c1"] [data-role="connector-line"]')
       if (item.lod === 'far') {
         expect(line?.getAttribute('stroke-width')).toBe(String(LOD_FAR_CONNECTOR_STROKE_WIDTH))
@@ -137,10 +177,120 @@ describe('LOD 渲染与导出（#200）', () => {
     }
   })
 
-  it('远景状态导出回填全文与近景字号、还原 foreignObject 几何', () => {
+  it('远景标签不接管指针事件，文本按真实尺寸保留命中层，图形标签约束在节点内', () => {
+    const store = seedStore()
+    const { container } = render(<CanvasView store={store} lod="far" viewportScale={0.3} />)
+
+    const textForeignObject = container.querySelector(
+      '[data-element-id="t1"] foreignObject',
+    ) as SVGForeignObjectElement
+    expect(textForeignObject.getAttribute('pointer-events')).toBe('none')
+    // 放大后的文本标签会溢出原节点，必须由真实 element.size 的命中层承接点击/拖拽
+    const textHit = container.querySelector(
+      '[data-element-id="t1"] [data-role="lod-text-hit"]',
+    ) as SVGRectElement
+    expect(textHit).not.toBeNull()
+    expect(textHit.getAttribute('x')).toBe('100')
+    expect(textHit.getAttribute('y')).toBe('100')
+    expect(textHit.getAttribute('width')).toBe('200')
+    expect(textHit.getAttribute('height')).toBe('80')
+
+    // 图形标签不得溢出底色块，单行省略且 foreignObject 保持原几何
+    const shapeForeignObject = container.querySelector(
+      '[data-element-id="s1"] foreignObject',
+    ) as SVGForeignObjectElement
+    expect(shapeForeignObject.getAttribute('pointer-events')).toBe('none')
+    expect(Number(shapeForeignObject.getAttribute('width'))).toBe(132)
+    expect(Number(shapeForeignObject.getAttribute('height'))).toBe(72)
+    const shapeDivLabel = shapeForeignObject.querySelector('[data-role="element-label"]')
+    expect(shapeDivLabel?.textContent).toBe('架构总览')
+    const singleLine = shapeDivLabel?.querySelector('span') as HTMLElement
+    expect(singleLine.style.whiteSpace).toBe('nowrap')
+    expect(singleLine.style.textOverflow).toBe('ellipsis')
+  })
+
+  it('远景放大后的左/右对齐文本保持原对齐边，不横向跳移', () => {
+    const store = seedElements([
+      alignedTextElement('left', 100, 'left'),
+      alignedTextElement('right', 500, 'right'),
+    ])
+    const { container } = render(<CanvasView store={store} lod="far" viewportScale={0.3} />)
+
+    const left = container.querySelector(
+      '[data-element-id="left"] foreignObject',
+    ) as SVGForeignObjectElement
+    const leftX = Number(left.getAttribute('x'))
+    const leftWidth = Number(left.getAttribute('width'))
+    expect(leftX).toBe(100)
+    expect(leftWidth).toBeGreaterThan(200)
+
+    const right = container.querySelector(
+      '[data-element-id="right"] foreignObject',
+    ) as SVGForeignObjectElement
+    const rightX = Number(right.getAttribute('x'))
+    const rightWidth = Number(right.getAttribute('width'))
+    expect(rightX + rightWidth).toBeCloseTo(700, 6)
+    expect(rightWidth).toBe(leftWidth)
+    // 右对齐标签向左侧扩展，起点不再居中偏移
+    expect(rightX).toBeLessThan(500)
+  })
+
+  function exportAt(
+    store: ReturnType<typeof createCanvasStore>,
+    lod: 'far' | 'mid' | 'near',
+    scale: number,
+  ): string {
+    let svg: SVGSVGElement | null = null
+    const view = render(
+      <CanvasView
+        store={store}
+        lod={lod}
+        viewportScale={scale}
+        svgRefCallback={(node) => {
+          svg = node
+        }}
+      />,
+    )
+    const content = serializeCanvasSvg(svg!)
+    view.unmount()
+    return content
+  }
+
+  it('far / mid 导出均回填全文、还原近景连线并与近景导出逐字节一致', () => {
+    const store = seedStore()
+    const far = exportAt(store, 'far', 0.3)
+    const mid = exportAt(store, 'mid', 0.7)
+    const near = exportAt(store, 'near', 1.2)
+
+    for (const content of [far, mid]) {
+      expect(content).toContain(FULL_TEXT)
+      expect(content).not.toContain('data-lod-full-text')
+      expect(content).not.toContain('data-lod-scale')
+      expect(content).not.toContain('data-role="lod-text-hit"')
+      expect(content).not.toContain('data-lod-near-x')
+      expect(content).toContain('data-element-id="t1"')
+      // 远景导出必须还原近景连线:标签组、标签文本与线宽
+      expect(content).toContain('data-role="connector-label-group"')
+      expect(content).toContain('审批通过')
+      expect(content).toContain('stroke-width="3"')
+      expect(content).not.toContain('data-lod-near-stroke-width')
+      expect(content).toBe(near)
+    }
+
+    // 大标题在远景按原字号导出，不被远期补偿上限反向压缩
+    const bigStore = seedElements([
+      { ...textElement(), id: 'big', text: '海报大标题', style: { fontSize: 88 } },
+      { ...shapeElement(), id: 'bigShape', text: '海报大标题', style: { fontSize: 88 } },
+    ])
+    const bigFar = exportAt(bigStore, 'far', 0.3)
+    const bigNear = exportAt(bigStore, 'near', 1.2)
+    expect(bigFar).toBe(bigNear)
+  })
+
+  it('远景 PNG 导出复用近景化序列化:全文、近景连线标签且无 LOD 元数据', async () => {
     const store = seedStore()
     let svg: SVGSVGElement | null = null
-    const { container } = render(
+    render(
       <CanvasView
         store={store}
         lod="far"
@@ -151,34 +301,45 @@ describe('LOD 渲染与导出（#200）', () => {
       />,
     )
     expect(svg).not.toBeNull()
-    const farLabel = container.querySelector('[data-role="element-label"]') as HTMLElement
-    expect(farLabel.style.fontSize).not.toBe('')
-    const content = serializeCanvasSvg(svg!)
-    expect(content).toContain(FULL_TEXT)
-    expect(content).not.toContain('data-lod-full-text')
-    expect(content).not.toContain('data-lod-scale')
-    expect(content).toContain('data-element-id="t1"')
-    // 远景导出必须还原近景连线:标签组、标签文本与线宽
-    expect(content).toContain('data-role="connector-label-group"')
-    expect(content).toContain('审批通过')
-    expect(content).toContain('stroke-width="3"')
-    expect(content).not.toContain('data-lod-near-stroke-width')
-    const nearSvg = (() => {
-      let captured: SVGSVGElement | null = null
-      const view = render(
-        <CanvasView
-          store={store}
-          lod="near"
-          viewportScale={1.2}
-          svgRefCallback={(node) => {
-            captured = node
-          }}
-        />,
-      )
-      const result = serializeCanvasSvg(captured!)
-      view.unmount()
-      return result
-    })()
-    expect(content).toBe(nearSvg)
+
+    const imageSources: string[] = []
+    const downloads: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloads.push(this.download)
+    })
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      fillStyle: '#ffffff',
+      fillRect: () => undefined,
+      drawImage: () => undefined,
+    } as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,eA==')
+
+    class FakeImage {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      private source = ''
+      get src(): string {
+        return this.source
+      }
+      set src(value: string) {
+        this.source = value
+        imageSources.push(value)
+        queueMicrotask(() => this.onload?.())
+      }
+    }
+    vi.stubGlobal('Image', FakeImage)
+
+    const outcome = await exportCanvasAsPng(svg!, 'LOD 远景画布')
+    expect(outcome.ok).toBe(true)
+    const serialized = decodeURIComponent(imageSources[0] ?? '')
+    expect(serialized).toContain(FULL_TEXT)
+    expect(serialized).not.toContain('data-lod-full-text')
+    expect(serialized).not.toContain('data-lod-scale')
+    expect(serialized).not.toContain('data-role="lod-text-hit"')
+    expect(serialized).toContain('data-role="connector-label-group"')
+    expect(serialized).toContain('审批通过')
+    expect(downloads).toEqual(['LOD-远景画布.png'])
   })
 })

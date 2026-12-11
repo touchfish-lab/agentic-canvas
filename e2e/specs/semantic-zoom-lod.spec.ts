@@ -2,7 +2,8 @@
  * 三级语义缩放（issue #200）真机 E2E 冒烟：
  * 1) scale 0.3 / 0.7 / 1.2 三档文本层级与远景字号补偿；
  * 2) 远景连线标签隐藏且线宽变细；
- * 3) 远景状态导出 SVG 仍为全文。
+ * 3) 远景放大标签不劫持空白区与相邻节点点击；
+ * 4) 远景状态导出 SVG / PNG 仍为全文。
  */
 
 import { readFileSync } from 'node:fs'
@@ -52,9 +53,9 @@ function seededDocument() {
 
 test.describe('三级语义缩放与导出近景化（#200）', () => {
   test('@F2.14 远景/中景/近景文本层级、连线收敛与远景导出全文', async ({ page }) => {
-    const document = seededDocument()
+    const seedDocument = seededDocument()
     await openSeededCanvasWorkspace(page, {
-      document,
+      document: seedDocument,
       transactions: [
         {
           id: 'tx-lod-e2e',
@@ -62,13 +63,20 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
           actorId: 'agent-e2e',
           episode: 'ep-lod-e2e',
           hlc: createHlc(1_700_000_000_000, 1),
-          operations: Object.values(document.elements).map((element) => ({
+          operations: Object.values(seedDocument.elements).map((element) => ({
             kind: 'create' as const,
             element,
           })),
         },
       ],
     })
+
+    // 等进入工作区的浮现动画结束, 避免尺寸/屏幕坐标在动画中途变化
+    await page
+      .locator('.canvas-reveal')
+      .evaluate((element) =>
+        Promise.all(element.getAnimations().map((animation) => animation.finished)),
+      )
 
     // 经缩放按钮把 scale 设为 30%(每次 -0.1,下限 0.25)
     const readout = page.getByTestId('zoom-reset-btn')
@@ -78,6 +86,8 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
       await page.getByTestId('zoom-out-btn').click()
     }
     await expect(readout).toHaveText('30%')
+    // 等 .canvas-frame 的 220ms 缩放过渡结束, 保证点击坐标与最终几何一致
+    await page.waitForTimeout(400)
     const targetLabel = page.locator('[data-element-id="t1"] [data-role="element-label"]')
     const farLabel = targetLabel
     await expect(farLabel).toContainText('架构总览')
@@ -86,10 +96,66 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
       Number.parseFloat((node as HTMLElement).style.fontSize),
     )
     expect(farFont).toBeGreaterThan(14)
+    // 远景放大层不接管指针事件;文本保留按真实 size 渲染的命中层;图形标签单行省略在节点内
+    await expect(page.locator('[data-element-id="t1"] foreignObject')).toHaveAttribute(
+      'pointer-events',
+      'none',
+    )
+    await expect(page.locator('[data-element-id="t1"] [data-role="lod-text-hit"]')).toHaveCount(1)
+    await expect(page.locator('[data-element-id="s1"] foreignObject')).toHaveAttribute(
+      'width',
+      '152',
+    )
+    await expect(page.locator('[data-element-id="s1"] [data-role="element-label"] span')).toHaveCSS(
+      'text-overflow',
+      'ellipsis',
+    )
     await expect(page.locator('[data-role="connector-label-group"]')).toHaveCount(0)
     await expect(
       page.locator('[data-element-id="c1"] [data-role="connector-line"]'),
     ).toHaveAttribute('stroke-width', '1')
+
+    // 远景放大标签不得把真实节点之外的空白区变成节点点击热区
+    const textHitBox = await page
+      .locator('[data-element-id="t1"] [data-role="lod-text-hit"]')
+      .boundingBox()
+    const textLabelBox = await page.locator('[data-element-id="t1"] foreignObject').boundingBox()
+    expect(textHitBox).not.toBeNull()
+    expect(textLabelBox).not.toBeNull()
+    // 放大标签在真实包围盒上方仍有可视区域; 该区域内点击应落到画布空白
+    expect(textLabelBox!.y).toBeLessThan(textHitBox!.y - 12)
+    await page.mouse.click(
+      textHitBox!.x + textHitBox!.width / 2,
+      textHitBox!.y + textHitBox!.height / 2,
+    )
+    await expect(page.locator('[data-element-id="t1"]')).toHaveAttribute('data-highlighted', 'true')
+    const blankPoint = { x: textHitBox!.x + textHitBox!.width / 2, y: textHitBox!.y - 12 }
+    // 点击前确认该点当前命中的是画布背景而非任何元素
+    await expect
+      .poll(() =>
+        page.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y)?.getAttribute('data-role') ?? null,
+          blankPoint,
+        ),
+      )
+      .toBe('canvas-background')
+    await page.mouse.click(blankPoint.x, blankPoint.y)
+    await expect(page.locator('[data-element-id="t1"]')).not.toHaveAttribute(
+      'data-highlighted',
+      'true',
+    )
+    // t1 的放大标签横向覆盖到 s1 附近时, 点击 s1 仍应命中 s1 而不是 t1
+    const neighborBox = await page.locator('[data-element-id="s1"] rect').first().boundingBox()
+    expect(neighborBox).not.toBeNull()
+    await page.mouse.click(
+      neighborBox!.x + neighborBox!.width / 2,
+      neighborBox!.y + neighborBox!.height / 2,
+    )
+    await expect(page.locator('[data-element-id="s1"]')).toHaveAttribute('data-highlighted', 'true')
+    await expect(page.locator('[data-element-id="t1"]')).not.toHaveAttribute(
+      'data-highlighted',
+      'true',
+    )
 
     // 远景导出:全文回填,不含任何 LOD 元数据
     await openExportMenu(page)
@@ -106,11 +172,36 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
     expect(svg).not.toContain('data-lod-full-text')
     expect(svg).not.toContain('data-lod-scale')
     expect(svg).not.toContain('data-lod-near-stroke-width')
+    expect(svg).not.toContain('data-role="lod-text-hit"')
 
-    // 回到 100%:近景全文与连线标签恢复
+    // 远景 PNG 导出复用同一近景化路径,至少应产出合法 PNG
+    await openExportMenu(page)
+    const [pngDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('export-png-btn').click(),
+    ])
+    const pngPath = await pngDownload.path()
+    expect(pngPath).not.toBeNull()
+    const pngBytes = readFileSync(pngPath!)
+    expect(pngBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBe(
+      true,
+    )
+
+    // 70% 中景:标题 + 一行摘要,不含完整第二句;连线标签恢复
+    for (let i = 0; i < 4; i += 1) {
+      await page.getByTestId('zoom-in-btn').click()
+    }
+    await expect(readout).toHaveText('70%')
+    await expect(targetLabel).toContainText('架构总览')
+    await expect(targetLabel).toContainText('第一步梳理模块边界')
+    await expect(targetLabel).not.toContainText('第二步确认协同协议与归因事务流')
+    await expect(page.locator('[data-role="connector-label"]')).toHaveText('审批通过')
+
+    // 回到 100%:近景全文(含第二句)与连线标签恢复
     await readout.click()
     await expect(readout).toHaveText('100%')
     await expect(targetLabel).toContainText('第一步梳理模块边界')
+    await expect(targetLabel).toContainText('第二步确认协同协议与归因事务流')
     await expect(page.locator('[data-role="connector-label"]')).toHaveText('审批通过')
   })
 })

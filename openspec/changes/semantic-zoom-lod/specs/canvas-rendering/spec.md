@@ -14,6 +14,11 @@
 - **WHEN** 修改 `LOD_FAR_SCALE` / `LOD_NEAR_SCALE` 常量并重新运行常量驱动单测
 - **THEN** `resolveLod` 与 `lodDisplayText` 的边界结果按新阈值变化
 
+#### Scenario: 远景放大标签不劫持交互且对齐边不跳移
+
+- **WHEN** 视口 `scale` 小于 `LOD_FAR_SCALE` 且补偿后的标签超出元素真实 `size`
+- **THEN** 放大标签层不接收指针事件，点击 / 拖拽按真实 `size` 命中；左 / 右对齐文本分别固定左 / 右边缘，图形标签约束在节点内单行省略
+
 ### Requirement: 远景连线收敛与导出恒定近景
 
 远景时连线必须（MUST）变细且不得（MUST NOT）渲染连线标签；Scene Frame 若存在则远景必须（MUST）只显示标题。SVG / PNG 导出必须（MUST）始终按近景全文输出，不受当前缩放影响，且不得（MUST NOT）改变导出下载链路的同步契约。
