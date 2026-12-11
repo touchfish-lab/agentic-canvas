@@ -5,6 +5,7 @@ export * from './types'
 export { AgentPanel } from './AgentPanel'
 export {
   CanvasCommandBar,
+  type ActiveContextRefsSnapshot,
   type CanvasCommandBarHandle,
   type CanvasCommandBarProps,
   type CommandBarTemplateItem,

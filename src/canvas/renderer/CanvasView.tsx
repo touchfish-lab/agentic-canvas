@@ -125,6 +125,10 @@ export interface CanvasViewProps {
   readonly viewportScale?: number
   /** 暴露内部 SVG 节点引用供导出能力读取 */
   readonly svgRefCallback?: (svg: SVGSVGElement | null) => void
+  /** 拖拽元素放到带 data-context-drop 的目标（如统一指令栏）上松手时触发，不提交位置移动事务（#198） */
+  readonly onContextDrop?: (elementIds: readonly string[]) => void
+  /** 将与当前选区/引用 Chip 一并注入模型的邻近元素 ID 列表，以淡虚线光圈标示（#198） */
+  readonly contextHaloIds?: readonly string[]
   /** Frame「重排」按钮:复用 reflow_scene 能力 */
   readonly onReflowScene?: (sceneId: string) => void
   /** 归属节点拖出 Frame:位置 + 解绑由组装层放在同一条事务 */
@@ -137,6 +141,32 @@ export interface CanvasViewProps {
   readonly onSceneFrameMove?: (moves: readonly ElementMoveItem[]) => void
   /** 叠加层(行内文本编辑器等), 渲染在画布容器内、SVG 之上 */
   readonly children?: ReactNode
+}
+
+/** 命中检测：判断当前指针视口坐标是否位于带 `data-context-drop` 的目标上方（兼容真机与 jsdom） */
+function findContextDropTarget(clientX: number, clientY: number): HTMLElement | null {
+  if (typeof document === 'undefined') return null
+  const candidates = document.querySelectorAll<HTMLElement>('[data-context-drop]')
+  for (const candidate of candidates) {
+    const rect = candidate.getBoundingClientRect()
+    if (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    ) {
+      return candidate
+    }
+  }
+  if (typeof document.elementsFromPoint === 'function') {
+    for (const node of document.elementsFromPoint(clientX, clientY)) {
+      const drop = node.closest<HTMLElement>('[data-context-drop]')
+      if (drop !== null) return drop
+    }
+  }
+  return null
 }
 
 function isEditableFocusTarget(target: EventTarget | null): boolean {
@@ -282,6 +312,8 @@ export function CanvasView({
   lod = 'near',
   viewportScale = 1,
   svgRefCallback,
+  onContextDrop,
+  contextHaloIds,
   onReflowScene,
   onSceneDetach,
   onSceneFrameMove,
@@ -289,7 +321,32 @@ export function CanvasView({
 }: CanvasViewProps) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const suppressNextBlankClickRef = useRef(false)
+  const activeDropTargetRef = useRef<HTMLElement | null>(null)
   const snapshot = useCanvasSnapshot(store)
+
+  const setActiveDropTarget = useCallback((next: HTMLElement | null) => {
+    const prev = activeDropTargetRef.current
+    if (prev === next) return
+    prev?.removeAttribute('data-context-drop-active')
+    next?.setAttribute('data-context-drop-active', 'true')
+    activeDropTargetRef.current = next
+  }, [])
+
+  useEffect(() => {
+    const clearDropHighlight = () => {
+      activeDropTargetRef.current?.removeAttribute('data-context-drop-active')
+      activeDropTargetRef.current = null
+    }
+    window.addEventListener('pointerup', clearDropHighlight)
+    window.addEventListener('pointercancel', clearDropHighlight)
+    window.addEventListener('blur', clearDropHighlight)
+    return () => {
+      window.removeEventListener('pointerup', clearDropHighlight)
+      window.removeEventListener('pointercancel', clearDropHighlight)
+      window.removeEventListener('blur', clearDropHighlight)
+      clearDropHighlight()
+    }
+  }, [])
   type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se'
 
   const [drag, setDrag] = useState<{
@@ -686,6 +743,14 @@ export function CanvasView({
     const rawDy = point.y - drag.start.y
 
     if (drag.mode === 'move') {
+      // 检测指针是否移到带 data-context-drop 属性的目标（统一指令栏，#198）上方
+      const dropTarget =
+        onContextDrop !== undefined ? findContextDropTarget(event.clientX, event.clientY) : null
+      setActiveDropTarget(dropTarget)
+      if (dropTarget !== null) {
+        setAlignmentGuides([])
+      }
+
       if (drag.groupPeers !== undefined) {
         const peerEntries = Object.values(drag.groupPeers)
         const minX = Math.min(...peerEntries.map((item) => item.original.position.x))
@@ -895,10 +960,28 @@ export function CanvasView({
       return
     }
     finishFrameDrag()
+    const dropTarget =
+      drag !== null && drag.mode === 'move' && onContextDrop !== undefined
+        ? findContextDropTarget(event.clientX, event.clientY)
+        : null
+    setActiveDropTarget(null)
+    if (dropTarget !== null && drag !== null && drag.mode === 'move') {
+      // 松手位于上下文放置目标上方：元素回弹至原位置、零 Store 事务，回调上层追加引用 Chip（#198）
+      const draggedIds = drag.groupPeers !== undefined ? Object.keys(drag.groupPeers) : [drag.id]
+      setAlignmentGuides([])
+      setDrag(null)
+      suppressNextBlankClickRef.current = true
+      window.setTimeout(() => {
+        suppressNextBlankClickRef.current = false
+      }, 0)
+      onContextDrop?.(draggedIds)
+      return
+    }
     finishDrag()
   }
 
   const handlePointerCancel = () => {
+    setActiveDropTarget(null)
     if (marqueeRef.current !== null) {
       updateMarquee(null)
       return
@@ -1487,6 +1570,61 @@ export function CanvasView({
               />
             ),
           )}
+        </g>
+        <g data-layer="context-halo" pointerEvents="none">
+          {contextHaloIds !== undefined &&
+            contextHaloIds.length > 0 &&
+            Array.from(new Set(contextHaloIds)).map((id) => {
+              const element = elementMap[id]
+              if (element === undefined) return null
+              const haloStroke = canvasTheme.focusStroke ?? '#2563eb'
+              if (element.type === 'connector') {
+                const fromEl = elementMap[element.fromId]
+                const toEl = elementMap[element.toId]
+                if (fromEl === undefined || toEl === undefined) return null
+                const pts = computeConnectorPathPoints(
+                  fromEl,
+                  toEl,
+                  element.fromAnchor ?? 'auto',
+                  element.toAnchor ?? 'auto',
+                )
+                return (
+                  <path
+                    key={`halo-${id}`}
+                    data-role="context-halo"
+                    data-halo-element-id={id}
+                    d={roundedPolylinePath(pts)}
+                    fill="none"
+                    stroke={haloStroke}
+                    strokeWidth={3}
+                    strokeDasharray="6 4"
+                    strokeOpacity={0.5}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    pointerEvents="none"
+                  />
+                )
+              }
+              return (
+                <rect
+                  key={`halo-${id}`}
+                  data-role="context-halo"
+                  data-halo-element-id={id}
+                  x={element.position.x - 5}
+                  y={element.position.y - 5}
+                  width={element.size.width + 10}
+                  height={element.size.height + 10}
+                  rx={10}
+                  fill={haloStroke}
+                  fillOpacity={0.05}
+                  stroke={haloStroke}
+                  strokeWidth={1.5}
+                  strokeDasharray="5 4"
+                  strokeOpacity={0.62}
+                  pointerEvents="none"
+                />
+              )
+            })}
         </g>
         {/* 悬停轮次 / 协作者的瞬态归因高亮:只读叠加层,导出时被净化 */}
         {transientActive && transientRingColor !== null && (
