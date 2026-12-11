@@ -22,7 +22,11 @@ import {
   expectTextContrastAtLeast,
   switchThemePreset,
 } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace, openSeededCanvasWorkspace } from '../../helpers/workbench'
+import {
+  openBlankCanvasWorkspace,
+  openSeededCanvasWorkspace,
+  seedAttributionLensEnabled,
+} from '../../helpers/workbench'
 
 interface Box {
   x: number
@@ -70,7 +74,7 @@ const COMMON_VIEWPORTS = [
 ] as const
 
 /**
- * 画布舞台顶行上与工具条默认位置同高的既有控件：左上角缩放条、右上角归因开关、专注模式的浮岛。
+ * 画布舞台顶行上与工具条默认位置同高的既有控件：左上角缩放条、右上角归因图例、专注模式的浮岛。
  * 这里独立枚举而不复用实现里的选择器，实现漏掉任何一块都会被下面的断言发现。
  */
 const TOP_ROW_CONTROL_TEST_IDS = ['viewport-bar', 'attribution-legend', 'zen-hud'] as const
@@ -453,6 +457,11 @@ async function readMoreItemIds(popover: Locator): Promise<string[]> {
 }
 
 test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局', () => {
+  // 归因透镜(#195)默认关闭;本套件验证顶行含图例的旧布局,显式预置开启偏好
+  test.beforeEach(async ({ page }) => {
+    await seedAttributionLensEnabled(page)
+  })
+
   for (const viewport of COMMON_VIEWPORTS) {
     test(`@F9.5 ${viewport.width}×${viewport.height} 下右侧面板展开 / 收起时，单选与多选的工具条文字都单行完整显示`, async ({
       page,

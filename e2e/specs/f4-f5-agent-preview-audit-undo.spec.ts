@@ -20,7 +20,7 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
 
     // 2. 点击执行记录中的元素引用 chip 触发高亮聚焦 (@F4.4)
     const workbench = page.getByTestId('right-workbench')
-    const chip = workbench.locator('.element-chip, [data-element-ref], .inline-exec button').first()
+    const chip = workbench.locator('.exec-ref').first()
     if (await chip.isVisible()) {
       await chip.click()
       await expect(
@@ -29,7 +29,7 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     }
 
     // 3. 选中单个图形元素，点击浮动工具条「询问 AI」直接驱动选区问答 (@F4.2)
-    const firstShape = page.locator('.canvas-frame svg g[data-element-id]').nth(1)
+    const firstShape = page.locator('.canvas-frame svg g[data-type="shape"]').first()
     await firstShape.click()
     await expect(page.getByTestId('selection-toolbar')).toBeVisible()
     await page.getByTestId('selection-ask-ai').click()

@@ -534,6 +534,7 @@ export function ElementView({
   focused,
   attribution,
   dimmed = false,
+  transientDimmed = false,
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
   onPointerDown,
 }: {
@@ -543,6 +544,8 @@ export function ElementView({
   readonly focused: boolean
   readonly attribution?: ElementAttribution
   readonly dimmed?: boolean
+  /** 瞬态高亮期间的非目标元素弱化(与归因筛选弱化共用视觉,不写 Store) */
+  readonly transientDimmed?: boolean
   readonly canvasTheme?: CanvasVisualTheme
   readonly onPointerDown?: (event: ReactPointerEvent<SVGGElement>) => void
 }) {
@@ -594,7 +597,10 @@ export function ElementView({
       onPointerDown={onPointerDown}
       data-highlighted={highlighted ? 'true' : undefined}
       data-focused={focused ? 'true' : undefined}
-      style={dimmed ? { opacity: 0.25, transition: 'opacity 140ms ease' } : undefined}
+      data-transient-dimmed={transientDimmed ? 'true' : undefined}
+      style={
+        dimmed || transientDimmed ? { opacity: 0.25, transition: 'opacity 140ms ease' } : undefined
+      }
     >
       {content}
       {attribution !== undefined && content !== null && (

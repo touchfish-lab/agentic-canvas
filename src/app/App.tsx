@@ -17,6 +17,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react'
 import { createCanvasStore, deriveAuditTrail, hydrateStoreTransactions } from '../canvas'
+import type { AuditLogEntry } from '../canvas/auditTrail'
 import { describeElements } from '../canvas/elementDisplayName'
 import {
   attachPersistenceSaver,
@@ -35,6 +36,11 @@ import {
   type AttributionKind,
   deriveElementAttributions,
 } from '../canvas/attribution'
+import {
+  affectedIdsForAuditEntry,
+  elementIdsForActor,
+  type TransientHighlight,
+} from '../canvas/attributionHighlight'
 import {
   CanvasCollabClient,
   type CollabMode,
@@ -303,11 +309,10 @@ function ActiveHarnessProvider({
 
 function loadAttributionEnabled(): boolean {
   try {
-    const saved = window.localStorage?.getItem(ATTRIBUTION_PREF_KEY)
-    if (saved === 'false') return false
-    return true
+    // 归因透镜(issue #195):默认关闭,仅在用户显式开启并写入 'true' 后启用
+    return window.localStorage?.getItem(ATTRIBUTION_PREF_KEY) === 'true'
   } catch {
-    return true
+    return false
   }
 }
 
@@ -1051,6 +1056,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
   // 归因着色与图例筛选状态 (A3 / P1)
   const [attributionEnabled, setAttributionEnabled] = useState(loadAttributionEnabled)
+  // 聚光筛选态提升到 App 层,供顶栏与设置抽屉两条透镜开关共用清理
+  const [attributionFilter, setAttributionFilter] = useState<AttributionKind | null>(null)
 
   // 专注模式只是临时收起侧栏与抽屉，不改写本地持久化的抽屉偏好；退出时原样恢复进入前的折叠态
   const handleToggleZenMode = useCallback(
@@ -1449,6 +1456,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             setSettingsOpen={setSettingsOpen}
             attributionEnabled={attributionEnabled}
             setAttributionEnabled={setAttributionEnabled}
+            attributionFilter={attributionFilter}
+            setAttributionFilter={setAttributionFilter}
             workbenchPrefs={workbenchPrefs}
             effectiveTheme={effectiveTheme}
             activePreset={activePreset}
@@ -1507,6 +1516,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         onAttributionToggle={(enabled) => {
           setAttributionEnabled(enabled)
           saveAttributionEnabled(enabled)
+          if (!enabled) setAttributionFilter(null)
         }}
         collabEnabled={collabStatus.mode === 'collab'}
         onCollabToggle={(enabled) => handleCollabModeChange(enabled ? 'collab' : 'standalone')}
@@ -1589,6 +1599,9 @@ interface WorkspaceShellProps {
   readonly setSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>
   readonly attributionEnabled: boolean
   readonly setAttributionEnabled: React.Dispatch<React.SetStateAction<boolean>>
+  /** 关闭透镜时通知 App 层清空聚光筛选态 */
+  readonly attributionFilter: AttributionKind | null
+  readonly setAttributionFilter: React.Dispatch<React.SetStateAction<AttributionKind | null>>
   readonly workbenchPrefs: WorkbenchPreferences
   readonly effectiveTheme: ResolvedTheme
   readonly activePreset: ThemePreset
@@ -1659,6 +1672,8 @@ function WorkspaceShell({
   setSettingsOpen,
   attributionEnabled,
   setAttributionEnabled,
+  attributionFilter,
+  setAttributionFilter,
   workbenchPrefs,
   effectiveTheme,
   activePreset,
@@ -1725,6 +1740,8 @@ function WorkspaceShell({
   }, [draftLedger, store])
 
   const [rightWidth, setRightWidth] = useState(356)
+  // 归因透镜的瞬态高亮(issue #195):悬停轮次 / 协作者时只改渲染层,不写 Store
+  const [transientHighlight, setTransientHighlight] = useState<TransientHighlight | null>(null)
   const [canvasMoreOpen, setCanvasMoreOpen] = useState(false)
   const [themePickerOpen, setThemePickerOpen] = useState(false)
   const [auditElementFilter, setAuditElementFilter] = useState<string | null>(null)
@@ -1742,7 +1759,6 @@ function WorkspaceShell({
     | null
   >(null)
   const [workbenchToast, setWorkbenchToast] = useState<string | null>(null)
-  const [attributionFilter, setAttributionFilter] = useState<AttributionKind | null>(null)
   const [manualScale, setManualScale] = useState<number | null>(null)
   const [panOffset, setPanOffset] = useState<Point>({ x: 0, y: 0 })
   // 「适应」的内容适配目标: 非 null 表示视图正处于「连同画板外内容一起适配」的状态,
@@ -1753,7 +1769,7 @@ function WorkspaceShell({
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   // 导出菜单底部「开发者」分组：默认收起，故障复现包等开发用入口收在这里
   const [exportDeveloperOpen, setExportDeveloperOpen] = useState(false)
-  // 导出是否保留归因角标（issue #161）：独立的本地偏好，默认关闭，不与缩放条「归因」显示联动
+  // 导出是否保留归因角标（issue #161）：独立的本地偏好，默认关闭，不与顶栏「归因透镜」显示联动
   const [exportIncludeBadge, setExportIncludeBadge] = useState(loadExportIncludeBadge)
   const [collabMenuOpen, setCollabMenuOpen] = useState(false)
   const [copiedShareLink, setCopiedShareLink] = useState(false)
@@ -2005,6 +2021,100 @@ function WorkspaceShell({
       harness.episodeModels,
       peerNameMap,
     ],
+  )
+
+  // hover 与 focus 分居两个来源槽:焦点仍停留在卡片时鼠标离开不应清掉高亮
+  const transientSourcesRef = useRef<{
+    hover: TransientHighlight | null
+    focus: TransientHighlight | null
+  }>({ hover: null, focus: null })
+  const applyTransientSources = useCallback(() => {
+    const { hover, focus } = transientSourcesRef.current
+    const active = focus ?? hover
+    setTransientHighlight(active !== null && active.ids.length > 0 ? active : null)
+  }, [])
+  /** 抽屉 / 浮层 / 视图等悬停来源消失时统一清空两个来源槽 */
+  const clearTransientHighlight = useCallback(() => {
+    transientSourcesRef.current = { hover: null, focus: null }
+    setTransientHighlight(null)
+  }, [])
+  const setHoverHighlight = useCallback(
+    (highlight: TransientHighlight | null) => {
+      transientSourcesRef.current.hover =
+        highlight !== null && highlight.ids.length > 0 ? highlight : null
+      applyTransientSources()
+    },
+    [applyTransientSources],
+  )
+  const setFocusHighlight = useCallback(
+    (highlight: TransientHighlight | null) => {
+      transientSourcesRef.current.focus =
+        highlight !== null && highlight.ids.length > 0 ? highlight : null
+      applyTransientSources()
+    },
+    [applyTransientSources],
+  )
+  /** 鼠标离开只清 hover 槽,键盘仍持有的 focus 高亮不被误清 */
+  const clearHoverHighlight = useCallback(() => setHoverHighlight(null), [setHoverHighlight])
+  /** 失焦只清 focus 槽,鼠标仍悬停的 hover 高亮继续生效 */
+  const clearFocusHighlight = useCallback(() => setFocusHighlight(null), [setFocusHighlight])
+
+  // 命令面板切标签 / 专注模式隐藏抽屉 / 协同浮层关闭 / 切换视图时不会派发 mouseleave,由依赖变化统一清理
+  const transientSourceKey = `${rightCollapsed}|${rightTab}|${view}|${zenMode}|${collabMenuOpen}|${collabStatus.mode}|${collabStatus.peers.length}`
+  const previousTransientSourceKey = useRef(transientSourceKey)
+  useEffect(() => {
+    if (previousTransientSourceKey.current === transientSourceKey) return
+    previousTransientSourceKey.current = transientSourceKey
+    clearTransientHighlight()
+  }, [transientSourceKey, clearTransientHighlight])
+
+  /** 执行记录轮次悬停:按轮次归因类别上报受影响元素集合,离开时清空(issue #195) */
+  const handleTransientHighlight = useCallback(
+    (highlight: TransientHighlight) => setHoverHighlight(highlight),
+    [setHoverHighlight],
+  )
+  const handleTransientFocus = useCallback(
+    (highlight: TransientHighlight) => setFocusHighlight(highlight),
+    [setFocusHighlight],
+  )
+
+  /** 审计条目按自身 actorKind 决定瞬态高亮配色 */
+  const handleAuditTransientHighlight = useCallback(
+    (entry: AuditLogEntry) =>
+      setHoverHighlight(
+        entry.affectedIds.length === 0
+          ? null
+          : { ids: affectedIdsForAuditEntry(entry), origin: entry.actorKind },
+      ),
+    [setHoverHighlight],
+  )
+  const handleAuditTransientFocus = useCallback(
+    (entry: AuditLogEntry) =>
+      setFocusHighlight(
+        entry.affectedIds.length === 0
+          ? null
+          : { ids: affectedIdsForAuditEntry(entry), origin: entry.actorKind },
+      ),
+    [setFocusHighlight],
+  )
+
+  /** 协作者头像 / 列表行:按 actorId 从最后有效归因派生其最近修改的元素 */
+  const peerTransientHighlight = useCallback(
+    (actorId: string): TransientHighlight | null => {
+      const isLocal = actorId === LOCAL_USER_ACTOR_ID || actorId === selfPeer.actorId
+      const actorIds = isLocal ? [LOCAL_USER_ACTOR_ID, selfPeer.actorId] : [actorId]
+      const ids = elementIdsForActor(attributionSummary.byElementId, actorIds)
+      return ids.length === 0 ? null : { ids, origin: isLocal ? 'user' : 'remote' }
+    },
+    [attributionSummary.byElementId, selfPeer.actorId],
+  )
+  const handlePeerTransientHighlight = useCallback(
+    (actorId: string) => setHoverHighlight(peerTransientHighlight(actorId)),
+    [peerTransientHighlight, setHoverHighlight],
+  )
+  const handlePeerTransientFocus = useCallback(
+    (actorId: string) => setFocusHighlight(peerTransientHighlight(actorId)),
+    [peerTransientHighlight, setFocusHighlight],
   )
 
   // 体检只对「已成形」的内容下结论：尚未定稿的手工新建元素暂不参与判定
@@ -3349,7 +3459,7 @@ function WorkspaceShell({
         {/* 角标只在画布显示归因时才渲染：画布未显示时开关打开也带不出角标，如实提示 */}
         {exportIncludeBadge && !attributionEnabled && (
           <p className="export-option-hint" data-testid="export-attribution-hint">
-            画布当前未显示归因角标，导出结果也不会包含；可在缩放条点「归因」打开
+            画布当前未显示归因角标，导出结果也不会包含；可在顶栏点「归因透镜」打开
           </p>
         )}
       </div>
@@ -3426,7 +3536,16 @@ function WorkspaceShell({
       {collabStatus.mode === 'collab' && (
         <div className="collab-peer-list" data-testid="collab-peer-list">
           {collabStatus.peers.map((peer) => (
-            <div key={peer.actorId} className="collab-peer-row">
+            <div
+              key={peer.actorId}
+              className="collab-peer-row"
+              data-testid="collab-peer-row"
+              onMouseEnter={() => handlePeerTransientHighlight(peer.actorId)}
+              onMouseLeave={clearHoverHighlight}
+              onFocus={() => handlePeerTransientFocus(peer.actorId)}
+              onBlur={clearFocusHighlight}
+              tabIndex={0}
+            >
               <span
                 className="collab-peer-dot"
                 style={{ background: peer.color }}
@@ -3826,14 +3945,14 @@ function WorkspaceShell({
                 </div>
               )}
 
-              {/* 归因透镜开关(issue #191 只确定位置;按需透镜与悬停高亮由 #195 实现),目前沿用归因角标开关 */}
+              {/* 归因透镜开关(issue #195):默认关闭,按需审阅时开启归因角标与图例 */}
               {view === 'canvas' && (
                 <button
                   type="button"
                   className={`topbar-text-btn attribution-lens-btn${attributionEnabled ? ' active' : ''}`}
                   data-testid="attribution-toggle-btn"
                   aria-pressed={attributionEnabled}
-                  title="归因透镜：切换元素归因角标（区分我 / AI / 远程协作者）"
+                  title="归因透镜：审阅期按需区分我 / AI / 远程协作者的元素改动"
                   onClick={() => {
                     const next = !attributionEnabled
                     setAttributionEnabled(next)
@@ -3841,7 +3960,7 @@ function WorkspaceShell({
                     if (!next) setAttributionFilter(null)
                   }}
                 >
-                  归因
+                  归因透镜
                 </button>
               )}
 
@@ -3881,6 +4000,7 @@ function WorkspaceShell({
                     // 展开抽屉即进入抽屉所在的面,主导航高亮随之切到该标签对应的导航项
                     if (rightCollapsed) setNavSurface('panel')
                     setRightCollapsed(!rightCollapsed)
+                    if (!rightCollapsed) clearTransientHighlight()
                   }}
                 >
                   <PanelRightIcon size={16} />
@@ -4090,9 +4210,15 @@ function WorkspaceShell({
                     <div
                       key={peer.actorId}
                       className="avatar peer-avatar"
+                      data-testid="peer-avatar"
                       style={{ background: peer.color, borderColor: 'rgba(255,255,255,0.25)' }}
                       // 悬停只显示协作者的名字: actorId 是内部会话标识, 不该出现在界面上(issue #150 的收尾)
                       title={peer.name}
+                      tabIndex={0}
+                      onMouseEnter={() => handlePeerTransientHighlight(peer.actorId)}
+                      onMouseLeave={clearHoverHighlight}
+                      onFocus={() => handlePeerTransientFocus(peer.actorId)}
+                      onBlur={clearFocusHighlight}
                     >
                       {peer.name.slice(-1)}
                     </div>
@@ -4245,6 +4371,7 @@ function WorkspaceShell({
                     showAttribution={attributionEnabled}
                     attributions={attributionSummary.byElementId}
                     attributionFilter={attributionFilter}
+                    transientHighlight={transientHighlight}
                     onCanvasDoubleClick={(point) => {
                       setEditorTargetId(null)
                       setEditorInitialText('')
@@ -4394,7 +4521,7 @@ function WorkspaceShell({
               )}
 
               {/* 左上角可交互视口缩放与归因工具条。
-                  第一行是缩放 / 适应 / 归因; 缩放低于可读下限时, 第二行出现「恢复可读缩放」(issue #153):
+                  第一行是缩放 / 适应 / 归因透镜; 缩放低于可读下限时, 第二行出现「恢复可读缩放」(issue #153):
                   独占一行、不加宽缩放条——窄舞台下加宽会压到右上角的归因图例 */}
               <div className="zoom-pill viewport-bar" data-testid="viewport-bar">
                 <div className="viewport-bar-row">
@@ -4600,11 +4727,17 @@ function WorkspaceShell({
         drawer={
           <WorkbenchDrawer
             tab={rightTab}
-            onTabChange={openRightTab}
+            onTabChange={(tab) => {
+              clearTransientHighlight()
+              openRightTab(tab)
+            }}
             auditCount={auditSummary.counts.total}
             width={rightWidth}
             onResizeStart={beginRightResize}
-            onClose={() => setRightCollapsed(true)}
+            onClose={() => {
+              clearTransientHighlight()
+              setRightCollapsed(true)
+            }}
             // 在抽屉内(标签栏与标签内容)按下指针或获得焦点 = 在该面板内操作
             onInteract={() => markNavSurface('panel')}
           >
@@ -4656,6 +4789,9 @@ function WorkspaceShell({
                 canvasElements={mentionableElements}
                 onMentionedIdsChange={onMentionedIdsChange}
                 onHoverHighlight={basePanelDeps.onHighlight}
+                onTransientHighlight={handleTransientHighlight}
+                onTransientFocus={handleTransientFocus}
+                onTransientBlur={clearFocusHighlight}
                 onImportCanvasFile={onImportCanvasFile}
                 onOpenProviderSettings={onOpenProviderSettings}
                 elementLabels={elementLabels}
@@ -4674,6 +4810,10 @@ function WorkspaceShell({
                 onClearElementFilter={() => setAuditElementFilter(null)}
                 onFocusElements={(ids) => focusElements(ids)}
                 onRevertEpisode={handleRequestRevertEpisode}
+                onTransientHighlight={handleAuditTransientHighlight}
+                onTransientFocus={handleAuditTransientFocus}
+                onClearTransientHover={clearHoverHighlight}
+                onClearTransientFocus={clearFocusHighlight}
               />
             )}
           </WorkbenchDrawer>

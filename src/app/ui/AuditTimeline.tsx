@@ -21,6 +21,12 @@ export interface AuditTimelineProps {
   readonly onClearElementFilter: () => void
   readonly onFocusElements: (ids: readonly string[]) => void
   readonly onRevertEpisode: (episode: string) => void
+  /** 悬停 / 聚焦条目时的瞬态归因高亮上报 */
+  readonly onTransientHighlight?: (entry: AuditLogEntry) => void
+  readonly onTransientFocus?: (entry: AuditLogEntry) => void
+  /** 鼠标离开只清 hover 槽，键盘 focus 槽由 onClearTransientFocus 单独清理 */
+  readonly onClearTransientHover?: () => void
+  readonly onClearTransientFocus?: () => void
 }
 
 function formatTime(ms: number): string {
@@ -45,6 +51,10 @@ export function AuditTimeline({
   onClearElementFilter,
   onFocusElements,
   onRevertEpisode,
+  onTransientHighlight,
+  onTransientFocus,
+  onClearTransientHover,
+  onClearTransientFocus,
 }: AuditTimelineProps) {
   const [sourceFilter, setSourceFilter] = useState<AuditSourceFilter>('all')
   const [keyword, setKeyword] = useState('')
@@ -175,6 +185,15 @@ export function AuditTimeline({
                 key={entry.id}
                 className={`audit-card kind-${entry.actorKind}${entry.reverted ? ' is-reverted' : ''}`}
                 data-testid={`audit-entry-${entry.id}`}
+                tabIndex={0}
+                onMouseEnter={() => onTransientHighlight?.(entry)}
+                onMouseLeave={() => onClearTransientHover?.()}
+                onFocus={() => onTransientFocus?.(entry)}
+                onBlur={(event) => {
+                  // 焦点在同一张卡片内移动时不清除,避免闪烁
+                  if (event.currentTarget.contains(event.relatedTarget)) return
+                  onClearTransientFocus?.()
+                }}
               >
                 <div className="audit-card-head">
                   <span className={`audit-actor-badge kind-${entry.actorKind}`}>
