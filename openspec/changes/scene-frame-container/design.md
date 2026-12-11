@@ -30,5 +30,5 @@
 ## D5. 旧用例、新冒烟与验收
 
 - 既有「生成示例流程图」走 `create_elements`，不产生 `scene` 句柄，绝大多数 E2E 零影响；`create_scene` 指令相关用例与 `renderer.test.tsx` 的隐藏 scene 用例需确认 Frame 层不污染 `data-element-id` 与导出净化。
-- 新增 `src/canvas/__tests__/scene-frame.test.tsx`（纯函数、渲染、解绑事务、撤销、LWW、导出净化、整框单事务）与 `e2e/specs/scene-frame.spec.ts`（`@F2.13`：Frame 包围全部场景元素；拖出 → 重排 → 坐标断言；Ctrl/Cmd+Z 恢复；标题栏整框平移与一次撤销回位），登记 `F2.13` 到功能追踪矩阵并同步文档计数 65/65。
+- 新增 `src/canvas/__tests__/scene-frame.test.tsx`（纯函数、渲染、解绑事务、撤销、LWW、导出净化、整框单事务）与 `e2e/specs/scene-frame.spec.ts`（`@F2.13`：Frame 包围全部场景元素；拖出 → 重排 → 坐标断言；Ctrl/Cmd+Z 恢复；标题栏整框平移与一次撤销回位），登记 `F2.13` 到功能追踪矩阵并同步文档计数 66/66。
 - 真机 E2E 与全量 CI 一律交 PR 线上执行（本机不跑 E2E），本地只跑 `openspec validate --all --strict`、lint / format / typecheck / npm test / build / build:server / eval:mock / test:matrix。

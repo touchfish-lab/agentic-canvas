@@ -27,6 +27,7 @@ import {
 } from '../canvas/persistence'
 import { repairEmptyScenes } from '../canvas/layout/scene'
 import { CanvasView, type ElementMoveItem } from '../canvas/renderer/CanvasView'
+import { resolveLod } from '../canvas/renderer/lod'
 import { sceneChildrenBox } from '../canvas/renderer/sceneFrame'
 import { polylineMidpoint } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
@@ -1873,6 +1874,8 @@ function WorkspaceShell({
 
   const autoFitScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, view === 'canvas')
   const effectiveScale = manualScale ?? autoFitScale
+  // 语义缩放(issue #200):离散三档字符串,同档连续缩放不触发文字层重算
+  const canvasLod = useMemo(() => resolveLod(effectiveScale), [effectiveScale])
 
   const elements = Object.values(snapshot.document.elements)
   const visibleElements = elements.filter((el) => el.type !== 'scene')
@@ -4473,6 +4476,9 @@ function WorkspaceShell({
                     activeCreateTool={activeCreateTool}
                     onCreateAtPoint={handleCreateAtPoint}
                     plannedPreview={harness.pendingApproval?.plan ?? null}
+                    lod={canvasLod}
+                    // 只有远景消费连续 scale 做字号补偿; 中/近景传常量避免无谓的 props 变化
+                    viewportScale={canvasLod === 'far' ? effectiveScale : 1}
                     showAttribution={attributionEnabled}
                     attributions={attributionSummary.byElementId}
                     attributionFilter={attributionFilter}
