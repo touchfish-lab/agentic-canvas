@@ -67,7 +67,7 @@ describe('离线演示说明文案', () => {
     const text = describeMockLimitation(entry)
     expect(text).toContain('当前是离线演示')
     expect(text).toContain('不连接大模型')
-    expect(text).toContain('示例流程、时间线、对比表、思维导图、海报，以及整理 / 体检 / 解释类指令')
+    expect(text).toContain('示例流程、时间线、对比表、思维导图，以及整理 / 体检 / 解释类指令')
     expect(text).toContain(nextStep)
     expect(text.endsWith('。')).toBe(true)
   })

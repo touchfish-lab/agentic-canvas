@@ -1,7 +1,7 @@
 /**
  * 结构化场景路由门禁。
  *
- * 模型有时会绕过 create_scene,用 create_elements 拼时间线/海报/横评。
+ * 模型有时会绕过 create_scene,用 create_elements 拼时间线/横评/结构图。
  * 这里在工具执行前拦截:结构化意图 + 批量元素 => 明确要求改用 create_scene。
  * 纯函数,便于在 harness 层复用与单测。
  */
@@ -16,7 +16,7 @@ export type ToolGuardResult =
 export const STRUCTURED_ELEMENT_THRESHOLD = 8
 
 interface SceneIntent {
-  readonly template: 'timeline' | 'comparison-table' | 'product-poster' | 'product-mindmap'
+  readonly template: 'timeline' | 'comparison-table' | 'product-mindmap'
   readonly label: string
 }
 
@@ -28,10 +28,6 @@ const INTENTS: readonly { readonly pattern: RegExp; readonly intent: SceneIntent
   {
     pattern: /横评|对比|参数表|参数对比|选购|多产品|多型号/,
     intent: { template: 'comparison-table', label: '横评对比' },
-  },
-  {
-    pattern: /海报|主图|产品图|商品图|价格|卖点|产品介绍/,
-    intent: { template: 'product-poster', label: '产品海报' },
   },
   {
     pattern: /结构图|架构图|思维导图|脑图|信息架构|分层|模块图/,
