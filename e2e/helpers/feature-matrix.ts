@@ -161,7 +161,6 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
       '拖拽元素引用与上下文光圈（#198）：单选/多选拖入指令栏生成去重 Chip 且零事务零协同广播、同源 nearby 虚线光圈随 Chip 显隐',
   },
 
-
   // F5 · 审计时间轴与人机混编定向撤销（2 项）
   { id: 'F5.1', domain: 'F5 审计与定向撤销', title: '操作日志按来源筛选与字段级前后值对比展示' },
   {
