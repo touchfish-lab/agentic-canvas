@@ -12,8 +12,7 @@
    - `src/canvas/__tests__/fuzz-invariants.test.ts`：随机生成人机混合创建、连线、更新、删除与 `buildEpisodeRevertPlan` 按轮次撤回序列，验证每一步 `checkStructureInvariants` 恒成立且非关联节点零误伤；
    - `src/canvas/__tests__/fuzz-collab-lww.test.ts`：生成多端窄时间窗并发增删改与连线冲突，以多种随机乱序及重复重传投递给多个独立副本，验证 `ElementLwwTracker` 状态半格 100% 强最终一致收敛。
 3. **L3 · 真机 Chromium 100% 功能矩阵 E2E（`@playwright/test`）**：
-   - 直接针对独立生产宿主 `build/server/server/index.js` 运行 F1 ~ F9 共 **70 个用户可见功能点**（见 `e2e/helpers/feature-matrix.ts`：按 F1~F9 各域分别为 6 / 14 / 4 / 12 / 2 / 3 / 2 / 5 / 22 项，合计 70 项；其中含 `#191` 的 `F2.11`、`#195` 的 `F2.12`、`#199` 的 `F2.13`、`#200` 的 `F2.14`、`#192` 的 `F4.9`、`#197` 的 `F4.10`、`#198` 的 `F4.11` 与 `#201` 的 `F4.12`，`F9.20` 为历史编号跳跃
-），由 `npm run test:matrix` 强制校验 **70/70（100%）** 映射绑定。
+   - 直接针对独立生产宿主 `build/server/server/index.js` 运行 F1 ~ F9 共 **70 个用户可见功能点**（见 `e2e/helpers/feature-matrix.ts`：按 F1~F9 各域分别为 6 / 14 / 4 / 12 / 2 / 3 / 2 / 5 / 22 项，合计 70 项；其中含 `#191` 的 `F2.11`、`#195` 的 `F2.12`、`#199` 的 `F2.13`、`#200` 的 `F2.14`、`#192` 的 `F4.9`、`#197` 的 `F4.10`、`#198` 的 `F4.11` 与 `#201` 的 `F4.12`，`F9.20` 为历史编号跳跃），由 `npm run test:matrix` 强制校验 **70/70（100%）** 映射绑定。
 
 ## 2. 无头 AI 工作流评测框架（Phase 2 & Phase 3）
 

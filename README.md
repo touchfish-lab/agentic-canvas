@@ -18,9 +18,7 @@
 | **可控 Agent Harness**              | 洋葱圈中间件管道（`beforeModel` / `beforeTool` / `afterTool` / `onError` / `onComplete`）、步数与死循环熔断、**运行中实时 Steering 插话纠偏**、非预览模式下**批量删除自动保护**（`dryRun` 含级联子元素/连线 `>= 3` 强制确认）与场景路由守卫                                                                                                                          |
 | **结构化场景与离线体检**            | 确定性排版引擎一键生成与重排思维导图、时间线、对比表、产品海报与编辑海报（`create_scene` / `reflow_scene`）；零依赖纯规则引擎 `inspect_canvas` 主动检出孤立节点、重叠遮挡、层级环路、重复文案与空白图形，并一键交由 AI 修复                                                                                                                                          |
 | **归因事务与多人协同**              | 用户 / AI / 远端协作者所有操作统一封装为 `AttributedTransaction`（含 `origin`、`actorId`、`episode`、`hlc`），支持三方归因着色、按轮次精准撤回、「谁改了什么」版本汇报；自研 `/ws/collab` 房间中继 + `(HLC, actorId)` 元素级 LWW 强最终一致收敛，断网自动降级单机                                                                                                    |
-| **全链路质量与 AI 评测**            | 三层测试防线（Vitest 单元集成 + `fast-check` 混沌属性测试 + **70/70** 真机 Playwright 功能矩阵（含 `F4.12` 流式生长虚影 / #201））+ **36 题 Golden / 108 题抗饱和扰动**无头 AI 评测                                                                                                                                                                                  |
-
-- **8 项定向变异探针** |
+| **全链路质量与 AI 评测**            | 三层测试防线（Vitest 单元集成 + `fast-check` 混沌属性测试 + **70/70** 真机 Playwright 功能矩阵（含 `F4.12` 流式生长虚影 / #201））+ **36 题 Golden / 108 题抗饱和扰动**无头 AI 评测 + **8 项定向变异探针**                                                                                                                                                           |
 
 ---
 
