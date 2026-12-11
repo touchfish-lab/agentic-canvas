@@ -12,7 +12,7 @@
    - `src/canvas/__tests__/fuzz-invariants.test.ts`：随机生成人机混合创建、连线、更新、删除与 `buildEpisodeRevertPlan` 按轮次撤回序列，验证每一步 `checkStructureInvariants` 恒成立且非关联节点零误伤；
    - `src/canvas/__tests__/fuzz-collab-lww.test.ts`：生成多端窄时间窗并发增删改与连线冲突，以多种随机乱序及重复重传投递给多个独立副本，验证 `ElementLwwTracker` 状态半格 100% 强最终一致收敛。
 3. **L3 · 真机 Chromium 100% 功能矩阵 E2E（`@playwright/test`）**：
-   - 直接针对独立生产宿主 `build/server/server/index.js` 运行 F1 ~ F9 共 **63 个用户可见功能点**（见 `e2e/helpers/feature-matrix.ts`：包含原有 36 项、`#141` 新增的 `F2.8`/`F2.9`/`F2.10`/`F4.8` 主题/展示页/专注模式/就地微调 4 项，以及 `#143`~`#165` 体验巡查回归的 `F9.1`~`F9.23` 共 23 项），由 `npm run test:matrix` 强制校验 **63/63（100%）** 映射绑定。
+   - 直接针对独立生产宿主 `build/server/server/index.js` 运行 F1 ~ F9 共 **64 个用户可见功能点**（见 `e2e/helpers/feature-matrix.ts`：包含原有 36 项、`#141` 新增的 `F2.8`/`F2.9`/`F2.10`/`F4.8` 主题/展示页/专注模式/就地微调 4 项，以及 `#143`~`#165` 体验巡查回归的 `F9.1`~`F9.23` 共 23 项与 `#192` 新增的 `F4.9` 统一画布指令栏 1 项），由 `npm run test:matrix` 强制校验 **64/64（100%）** 映射绑定。
 
 ## 2. 无头 AI 工作流评测框架（Phase 2 & Phase 3）
 
@@ -54,7 +54,7 @@
 
 ```bash
 # Phase 1 & 3 · 全功能真机与混沌验证
-npm run test:matrix    # 校验 63/63 功能追踪矩阵 100% 绑定
+npm run test:matrix    # 校验 64/64 功能追踪矩阵 100% 绑定
 npm run test:e2e       # 构建生产宿主并运行全套 Playwright 真机 Chromium E2E
 npm run test:coverage  # 采集 Vitest V8 覆盖率摘要
 npm run test:gaps      # 输出内核模块未覆盖分支与 8 项定向变异探针击杀报告

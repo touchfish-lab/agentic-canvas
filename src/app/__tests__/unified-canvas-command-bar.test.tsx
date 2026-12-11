@@ -7,7 +7,8 @@
  * 5) 取消选择后自动选区 Chip 移除，手动 `@` 添加的 Chip 保留；
  * 6) 破冰卡粘贴框提交自动拼接建图前缀并在 Mock 模式下完成一轮建图；
  * 7) 破冰卡「打开示例」以 origin 'user' 写入示例并可通过体检检出全部 3 类瑕疵；
- * 8) 选区工具条不再存在独立就地 AI 气泡，点击 AI 按钮聚焦统一指令栏。
+ * 8) 选区工具条不再存在独立就地 AI 气泡，点击 AI 按钮聚焦统一指令栏；
+ * 9) 待审批挂起时破冰入口禁用；粘贴标记跨形态切换后不误加转图前缀。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -382,5 +383,108 @@ describe('统一画布指令栏（#192）', () => {
     })
     expect(capturedBodies[0]).toContain('请绘制结构清晰的流程图：')
     expect(capturedBodies[0]).toContain(LAUNCHER_PASTE_PROMPT_PREFIX)
+  })
+
+  it('待审批挂起时三个破冰胶囊与模板入口全部禁用，点击不会写入画布', async () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'mock')
+    window.localStorage.setItem(
+      WORKBENCH_PREFS_KEY,
+      JSON.stringify({
+        theme: 'light',
+        thinkingEffort: 'off',
+        dryRunPreview: true,
+        customModel: '',
+        userName: 'Tester',
+      }),
+    )
+
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    const launcher = screen.getByTestId('command-bar-launcher')
+    const input = within(launcher).getByLabelText('指令输入')
+
+    // 开启执行前预览后发送一条会触发 dryRun 的指令，停在待确认卡片上
+    fireEvent.click(screen.getByTestId('preview-mode-toggle'))
+    fireEvent.change(input, { target: { value: '生成示例流程图' } })
+    fireEvent.click(within(launcher).getByRole('button', { name: '发送' }))
+    await screen.findByTestId('dryrun-approval-card')
+    expect(screen.getByTestId('command-bar-launcher')).toBeTruthy()
+    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
+
+    const blockedIds = [
+      'launcher-pill-paste-to-diagram',
+      'launcher-pill-mindmap',
+      'launcher-pill-flawed-order',
+      'template-flow',
+      'template-architecture',
+      'template-mindmap',
+    ]
+    for (const testId of blockedIds) {
+      expect(within(launcher).getByTestId(testId)).toBeDisabled()
+    }
+    for (const testId of blockedIds) {
+      fireEvent.click(within(launcher).getByTestId(testId))
+    }
+    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
+
+    // 拒绝后解除挂起，破冰入口恢复可点
+    fireEvent.click(screen.getByTestId('dryrun-reject-btn'))
+    await waitFor(() => {
+      expect(within(launcher).getByTestId('launcher-pill-flawed-order')).not.toBeDisabled()
+    })
+  })
+
+  it('粘贴后不提交、切到常驻形态再重新输入的短单行指令不会误加转图前缀', async () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
+    vi.stubEnv('VITE_AGENT_MODEL', 'test-model')
+    window.localStorage.setItem('ac::agent::mode::v1', 'real')
+    window.localStorage.setItem(
+      WORKBENCH_PREFS_KEY,
+      JSON.stringify({
+        theme: 'light',
+        thinkingEffort: 'off',
+        dryRunPreview: false,
+        customModel: '',
+        userName: 'Tester',
+      }),
+    )
+    const capturedBodies: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      capturedBodies.push(String(init?.body ?? ''))
+      const body =
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '已收到。' }, finish_reason: 'stop' }] })}\n\n` +
+        'data: [DONE]\n\n'
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    const launcher = screen.getByTestId('command-bar-launcher')
+    const launcherInput = within(launcher).getByLabelText('指令输入')
+
+    // 1. 破冰卡内粘贴一段文本但不提交，随后清空输入框
+    fireEvent.paste(launcherInput, { clipboardData: { files: [], items: [] } })
+    fireEvent.change(launcherInput, { target: { value: '粘贴的 PRD 草稿' } })
+    fireEvent.change(launcherInput, { target: { value: '' } })
+
+    // 2. 手工新建 1 个元素切到底部常驻形态，退出破冰卡时清空粘贴标记
+    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    await waitFor(() => {
+      expect(screen.queryByTestId('command-bar-launcher')).toBeNull()
+    })
+    const docked = screen.getByTestId('command-bar-docked')
+    const dockedInput = within(docked).getByLabelText('指令输入')
+
+    // 3. 重新输入短单行普通指令并提交：原文原样发送，不带转图前缀
+    const plainPrompt = '帮我把画布换成深色背景'
+    fireEvent.change(dockedInput, { target: { value: plainPrompt } })
+    fireEvent.click(within(docked).getByRole('button', { name: '发送' }))
+    await waitFor(() => {
+      expect(capturedBodies.length).toBeGreaterThanOrEqual(1)
+    })
+    expect(capturedBodies[0]).toContain(plainPrompt)
+    expect(capturedBodies[0]).not.toContain(LAUNCHER_PASTE_PROMPT_PREFIX)
+    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(1)
   })
 })

@@ -1,3 +1,12 @@
+## MODIFIED Requirements
+
+### Requirement: 指令发起与消息流
+全屏对话视图的对话面板与画布统一指令栏（CanvasCommandBar）必须（SHALL）提供输入框供用户发起自然语言指令，右侧「对话与审计」抽屉中的 `AgentPanel`（`variant="sidebar"`）只读展示对话与执行历史；对话面板必须以消息流展示用户指令与 Agent 回复（文本回复流式呈现）。一条用户消息即一条用户指令，发起时生成新的 episode（见 agent-runtime 规格）。
+
+#### Scenario: Mock 对话往返
+- **WHEN** 用户在 Mock 模式下发送一条指令
+- **THEN** 消息流出现该指令与 Mock Agent 的脚本化回复
+
 ## ADDED Requirements
 
 ### Requirement: 统一画布指令栏作为全应用唯一 Agent 主输入

@@ -5,7 +5,8 @@
  * 2) 破冰卡粘贴文本提交在 Mock 模式下完成一轮建图；
  * 3) 点击「打开示例：含逻辑漏洞的订单状态流」写入订单状态流并切到底部形态；
  * 4) 框选 3 个元素生成 3 个选区 Chip，提交后上下文携带这 3 个元素引用；取消选择后自动 Chip 移除、手动 @ Chip 保留；
- * 5) 选区工具条不再有独立就地 AI 气泡，点击 AI 按钮聚焦统一指令栏。
+ * 5) 选区工具条不再有独立就地 AI 气泡，点击 AI 按钮聚焦统一指令栏；
+ * 6) 窄视口 660×700 且抽屉展开到 520px 时，指令栏与快捷键提示不重叠且都可点。
  */
 
 import { expect, test } from '@playwright/test'
@@ -73,16 +74,24 @@ test.describe('统一画布指令栏（#192）', () => {
     await page.getByTestId('health-check-btn').click()
     await expect(healthPopover).toHaveCount(0)
 
-    // 校验示例节点经视口适配后可见且落在舞台可视区内
+    // 校验全部示例节点经视口适配后完整落在舞台可视区内（不只是首个图形左上角）
     const stageBox = await page.locator('.canvas-stage').boundingBox()
     expect(stageBox).not.toBeNull()
-    const firstSampleShapeBox = await page
+    const sampleShapeBoxes = await page
       .locator('.canvas-frame svg g[data-element-id][data-type="shape"]')
-      .first()
-      .boundingBox()
-    expect(firstSampleShapeBox).not.toBeNull()
-    expect(firstSampleShapeBox!.x).toBeGreaterThanOrEqual(stageBox!.x - 2)
-    expect(firstSampleShapeBox!.y).toBeGreaterThanOrEqual(stageBox!.y - 2)
+      .evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const box = node.getBoundingClientRect()
+          return { x: box.x, y: box.y, right: box.right, bottom: box.bottom }
+        }),
+      )
+    expect(sampleShapeBoxes.length).toBeGreaterThanOrEqual(5)
+    for (const box of sampleShapeBoxes) {
+      expect(box.x).toBeGreaterThanOrEqual(stageBox!.x - 2)
+      expect(box.y).toBeGreaterThanOrEqual(stageBox!.y - 2)
+      expect(box.right).toBeLessThanOrEqual(stageBox!.x + stageBox!.width + 2)
+      expect(box.bottom).toBeLessThanOrEqual(stageBox!.y + stageBox!.height + 2)
+    }
 
     // 先手动通过 @ 添加 1 个元素 Chip
     const shapes = page.locator('.canvas-frame svg g[data-element-id][data-type="shape"]')
@@ -139,5 +148,83 @@ test.describe('统一画布指令栏（#192）', () => {
 
     const drawer = page.getByTestId('right-workbench')
     await expect(drawer).toContainText('针对提及的 4 个画布元素')
+  })
+
+  test('@F4.9 窄视口且抽屉展开到 520 时指令栏与快捷键提示不重叠且都可点', async ({ page }) => {
+    await page.setViewportSize({ width: 660, height: 700 })
+    await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
+
+    // 拖拽抽屉左侧分隔条把宽度拉到上限 520px
+    const handle = page.locator('.right-resize-handle')
+    const handleBox = await handle.boundingBox()
+    expect(handleBox).not.toBeNull()
+    const gripY = handleBox!.y + 100
+    const gripX = handleBox!.x + handleBox!.width / 2
+    await page.mouse.move(gripX, gripY)
+    await page.mouse.down()
+    // 分隔条会随抽屉左移，分多段跟随其新位置，直到宽度达到 520px 上限
+    for (let step = 0; step < 6; step += 1) {
+      await page.mouse.move(gripX - 60, gripY, { steps: 4 })
+    }
+    await page.mouse.up()
+    const drawerBox = await page.getByTestId('right-workbench').boundingBox()
+    expect(drawerBox).not.toBeNull()
+    expect(drawerBox!.width).toBeGreaterThanOrEqual(500)
+    expect(
+      await page
+        .getByTestId('workspace-body')
+        .evaluate((node) => node.style.getPropertyValue('--workbench-drawer-inset')),
+    ).toBe(`${drawerBox!.width}px`)
+
+    // 破冰卡与底部常驻两种形态都要检查（窄屏宽度下界 280px 生效）
+    const slot = page.getByTestId('workbench-slot-command-bar')
+    const hint = page.getByTestId('shortcuts-hint-toast')
+    await expect(hint).toBeVisible()
+    const overlaps = (
+      a: { x: number; y: number; width: number; height: number },
+      b: { x: number; y: number; width: number; height: number },
+    ): boolean =>
+      a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+
+    for (const commandBarId of ['command-bar-launcher', 'command-bar-docked']) {
+      if (commandBarId === 'command-bar-docked') {
+        await page.getByTestId('toolbar-create-rectangle').click()
+      }
+      const commandBar = page.getByTestId(commandBarId)
+      await expect(commandBar).toBeVisible()
+      const [slotBox, hintBox, drawerBox] = await Promise.all([
+        slot.boundingBox(),
+        hint.boundingBox(),
+        page.getByTestId('right-workbench').boundingBox(),
+      ])
+      expect(slotBox).not.toBeNull()
+      expect(hintBox).not.toBeNull()
+      expect(slotBox!.width).toBeGreaterThanOrEqual(280)
+      // 抽屉以浮层覆盖舞台右侧，指令栏与快捷键提示都应留在未被抽屉遮挡的区域内
+      const visibleRightEdge = drawerBox!.x
+      expect(slotBox!.x + slotBox!.width).toBeLessThanOrEqual(visibleRightEdge + 2)
+      expect(hintBox!.x + hintBox!.width).toBeLessThanOrEqual(visibleRightEdge + 2)
+      expect(overlaps(slotBox!, hintBox!)).toBe(false)
+
+      // 指令栏输入框与快捷键提示的两个按钮都必须可点（命中自身而非被上层遮挡）
+      const hitTargets = await page.evaluate(() => {
+        const resolve = (selector: string) => {
+          const node = document.querySelector(selector)
+          if (node === null) return null
+          const box = node.getBoundingClientRect()
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+          return hit === node || node.contains(hit)
+        }
+        return {
+          input: resolve('textarea[data-agent-input]'),
+          open: resolve('[data-testid="shortcuts-hint-open"]'),
+          close: resolve('[data-testid="shortcuts-hint-close"]'),
+        }
+      })
+      expect(hitTargets.input).toBe(true)
+      expect(hitTargets.open).toBe(true)
+      expect(hitTargets.close).toBe(true)
+    }
   })
 })
