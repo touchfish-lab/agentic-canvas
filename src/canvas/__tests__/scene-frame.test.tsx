@@ -10,7 +10,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { CanvasElement, SceneElement, ShapeElement } from '../../shared/element'
 import { createHlc, type AttributedTransaction } from '../../shared/transaction'
 import { buildUserUpdateTransaction } from '../interactions/userTransactions'
-import { CanvasView } from '../renderer/CanvasView'
+import { CanvasView, type ElementMoveItem } from '../renderer/CanvasView'
 import {
   SCENE_FRAME_PADDING,
   collectSceneFrames,
@@ -80,6 +80,25 @@ function seedStore(): ReturnType<typeof createCanvasStore> {
   }
   store.applyTransaction(tx)
   return store
+}
+
+function seedEmptySceneStore(): ReturnType<typeof createCanvasStore> {
+  const store = createCanvasStore()
+  const tx: AttributedTransaction = {
+    id: 'tx-seed-empty',
+    origin: 'agent',
+    actorId: 'agent-test',
+    episode: 'ep-seed-empty',
+    hlc: createHlc(1_000, 1),
+    operations: [{ kind: 'create', element: sceneElement() }],
+  }
+  store.applyTransaction(tx)
+  return store
+}
+
+interface CanvasElementPosition {
+  readonly id: string
+  readonly position: { readonly x: number; readonly y: number }
 }
 
 describe('Scene Frame 纯派生层（#199）', () => {
@@ -171,6 +190,205 @@ describe('Scene Frame 撤销重演（#199）', () => {
     for (const op of plan.operations) {
       if (op.kind === 'create') expect((op.element as { sceneId?: string }).sceneId).not.toBe('')
     }
+  })
+})
+
+describe('Scene Frame 指针手势（#199）', () => {
+  /** 在标题栏按下、向指定页面坐标拖动后抬手 */
+  function dragTitle(
+    container: HTMLElement,
+    from: { readonly x: number; readonly y: number },
+    to: { readonly x: number; readonly y: number },
+  ): void {
+    const svg = container.querySelector('svg')
+    const title = container.querySelector('[data-role="scene-frame-title"]')
+    expect(svg).not.toBeNull()
+    expect(title).not.toBeNull()
+    fireEvent.pointerDown(title!, { button: 0, pointerId: 1, clientX: from.x, clientY: from.y })
+    fireEvent.pointerMove(svg!, { pointerId: 1, clientX: to.x, clientY: to.y })
+    fireEvent.pointerUp(svg!, { pointerId: 1, clientX: to.x, clientY: to.y })
+  }
+
+  it('标题栏拖动整框平移:一次回调提交全部归属元素,纵向夹取保留标题栏高度', () => {
+    const store = seedStore()
+    const onSceneFrameMove = vi.fn<(moves: readonly ElementMoveItem[]) => void>()
+    const { container } = render(
+      <CanvasView store={store} width={1000} height={800} onSceneFrameMove={onSceneFrameMove} />,
+    )
+
+    // 向上猛拖:被归属节点 y=100 / 标题栏 40px 预留挡住,只允许上移 60
+    dragTitle(container, { x: 110, y: 110 }, { x: 110, y: 0 })
+
+    expect(onSceneFrameMove).toHaveBeenCalledTimes(1)
+    const moves = onSceneFrameMove.mock.calls[0]?.[0] as readonly CanvasElementPosition[]
+    const positions = Object.fromEntries(moves.map((move) => [move.id, move.position]))
+    expect(positions.a).toEqual({ x: 100, y: 40 })
+    expect(positions.b).toEqual({ x: 300, y: 140 })
+    expect(positions[SCENE_ID]).toEqual({ x: 100, y: 40 })
+  })
+
+  it('空 Frame 拖动回退场景句柄包围盒夹取,不会算出 Infinity', () => {
+    const store = seedEmptySceneStore()
+    const onSceneFrameMove = vi.fn<(moves: readonly ElementMoveItem[]) => void>()
+    const { container } = render(
+      <CanvasView store={store} width={1000} height={800} onSceneFrameMove={onSceneFrameMove} />,
+    )
+
+    dragTitle(container, { x: 110, y: 110 }, { x: 110, y: 0 })
+
+    expect(onSceneFrameMove).toHaveBeenCalledTimes(1)
+    const moves = onSceneFrameMove.mock.calls[0]?.[0] as readonly CanvasElementPosition[]
+    expect(moves).toEqual([{ id: SCENE_ID, position: { x: 100, y: 40 } }])
+  })
+
+  it('归属节点拖出 Frame 时只回调 onSceneDetach,普通移动回调不触发', () => {
+    const store = seedStore()
+    const onSceneDetach =
+      vi.fn<
+        (detach: {
+          readonly id: string
+          readonly position: { readonly x: number; readonly y: number }
+          readonly sceneId: string
+        }) => void
+      >()
+    const onElementMove =
+      vi.fn<(id: string, position: { readonly x: number; readonly y: number }) => void>()
+    const { container } = render(
+      <CanvasView
+        store={store}
+        width={1000}
+        height={800}
+        onSceneDetach={onSceneDetach}
+        onElementMove={onElementMove}
+      />,
+    )
+    const svg = container.querySelector('svg')
+    const nodeA = container.querySelector('g[data-element-id="a"]')
+    expect(svg).not.toBeNull()
+    expect(nodeA).not.toBeNull()
+
+    fireEvent.pointerDown(nodeA!, { button: 0, clientX: 110, clientY: 110 })
+    fireEvent.pointerMove(svg!, { clientX: 900, clientY: 700 })
+    fireEvent.pointerUp(svg!, { clientX: 900, clientY: 700 })
+
+    expect(onElementMove).not.toHaveBeenCalled()
+    expect(onSceneDetach).toHaveBeenCalledTimes(1)
+    expect(onSceneDetach.mock.calls[0]?.[0]).toEqual({
+      id: 'a',
+      position: { x: 890, y: 690 },
+      sceneId: SCENE_ID,
+    })
+  })
+
+  it('双击标题栏/重排按钮不触发画布或元素双击(不会被就地文本编辑误吞)', () => {
+    const store = seedStore()
+    const onCanvasDoubleClick = vi.fn()
+    const onElementDoubleClick = vi.fn()
+    const { container } = render(
+      <CanvasView
+        store={store}
+        width={1000}
+        height={800}
+        onReflowScene={vi.fn()}
+        onCanvasDoubleClick={onCanvasDoubleClick}
+        onElementDoubleClick={onElementDoubleClick}
+      />,
+    )
+
+    fireEvent.doubleClick(screen.getByTestId('scene-frame-reflow'))
+    fireEvent.doubleClick(screen.getByText('示例导图'))
+    const border = container.querySelector('[data-role="scene-frame-border"]')
+    expect(border).not.toBeNull()
+    fireEvent.doubleClick(border!)
+    expect(onCanvasDoubleClick).not.toHaveBeenCalled()
+    expect(onElementDoubleClick).not.toHaveBeenCalled()
+
+    // 画布空白处双击仍保留「新建文本」入口
+    const svg = container.querySelector('svg')
+    expect(svg).not.toBeNull()
+    fireEvent.doubleClick(svg!)
+    expect(onCanvasDoubleClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('双击被指针捕获重定向到 svg 时按页面命中还原 Frame 层,不冒泡成新建文本', () => {
+    const store = seedStore()
+    const onCanvasDoubleClick = vi.fn()
+    const { container } = render(
+      <CanvasView
+        store={store}
+        width={1000}
+        height={800}
+        onCanvasDoubleClick={onCanvasDoubleClick}
+      />,
+    )
+    const svg = container.querySelector('svg')
+    const title = container.querySelector('[data-role="scene-frame-title"]')
+    expect(svg).not.toBeNull()
+    expect(title).not.toBeNull()
+
+    // 真实浏览器里指针捕获会把 dblclick 的 target 重定向到 svg;用命中测试模拟该场景
+    const hadElementFromPoint = 'elementFromPoint' in document
+    const original = document.elementFromPoint
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      value: () => title,
+    })
+    try {
+      fireEvent.doubleClick(svg!, { clientX: 120, clientY: 60 })
+    } finally {
+      if (hadElementFromPoint) {
+        Object.defineProperty(document, 'elementFromPoint', {
+          configurable: true,
+          value: original,
+        })
+      } else {
+        Reflect.deleteProperty(document, 'elementFromPoint')
+      }
+    }
+    expect(onCanvasDoubleClick).not.toHaveBeenCalled()
+  })
+
+  it('interactionDisabled 时重排按钮不可用且标题栏不启动整框拖动', () => {
+    const store = seedStore()
+    const onReflowScene = vi.fn()
+    const onSceneFrameMove = vi.fn<(moves: readonly ElementMoveItem[]) => void>()
+    const { container } = render(
+      <CanvasView
+        store={store}
+        width={1000}
+        height={800}
+        interactionDisabled
+        onReflowScene={onReflowScene}
+        onSceneFrameMove={onSceneFrameMove}
+      />,
+    )
+
+    expect(screen.queryByTestId('scene-frame-reflow')).toBeNull()
+    dragTitle(container, { x: 110, y: 110 }, { x: 110, y: 0 })
+    expect(onSceneFrameMove).not.toHaveBeenCalled()
+    expect(onReflowScene).not.toHaveBeenCalled()
+  })
+
+  it('Frame 顶到画布上边时标题栏收敛到 y=0,不会裁出视口', () => {
+    const store = createCanvasStore()
+    const scene = sceneElement()
+    const child = shape('a', 100, 34, SCENE_ID)
+    const tx: AttributedTransaction = {
+      id: 'tx-seed-top',
+      origin: 'agent',
+      actorId: 'agent-test',
+      episode: 'ep-seed-top',
+      hlc: createHlc(1_000, 1),
+      operations: [
+        { kind: 'create', element: scene },
+        { kind: 'create', element: child },
+      ],
+    }
+    store.applyTransaction(tx)
+    render(<CanvasView store={store} width={1000} height={800} />)
+
+    const titleRect = document.querySelector('[data-role="scene-frame-title"] rect')
+    expect(titleRect?.getAttribute('y')).toBe('0')
   })
 })
 

@@ -93,6 +93,10 @@ test.describe('Scene Frame 容器与归属边界（#199）', () => {
       ],
     })
 
+    // 画板挂载后会从 scale(1) 过渡到自动适配缩放(220ms),过渡中元素屏幕坐标持续变化;
+    // 等过渡结束再按屏幕包围盒计算拖拽坐标,避免落点漂移
+    await page.waitForTimeout(400)
+
     // 1. Frame 包围全部归属元素,层内不产生 data-element-id
     const frame = page.locator(FRAME)
     await expect(frame).toBeVisible()
@@ -103,30 +107,46 @@ test.describe('Scene Frame 容器与归属边界（#199）', () => {
     const before = await positions(page)
     expect(Object.keys(before)).toHaveLength(2)
 
-    // 2. 拖出节点 a 到 Frame 外(仍在画板内,且不与确定性布局重叠)
+    // 2. 拖出节点 a 到 Frame 外(仍在画板内,且落在重排后版式的空白区)
     const nodeA = page.locator(`${ALL}[data-element-id="a"] rect`).first()
     const nodeBox = await nodeA.boundingBox()
-    const frameBox = await frame.boundingBox()
+    const svgBox = await page.locator('.canvas-frame svg').first().boundingBox()
     expect(nodeBox).not.toBeNull()
-    expect(frameBox).not.toBeNull()
-    await page.mouse.move(nodeBox!.x + 20, nodeBox!.y + 20)
+    expect(svgBox).not.toBeNull()
+    // CanvasView 固定 1200x800:用 svg 的屏幕包围盒把逻辑坐标换算成页面坐标,不依赖当前缩放
+    const scale = svgBox!.width / 1200
+    const grab = {
+      x: (nodeBox!.x + nodeBox!.width / 2 - svgBox!.x) / scale,
+      y: (nodeBox!.y + nodeBox!.height / 2 - svgBox!.y) / scale,
+    }
+    // 落点选在逻辑坐标 (8,120):重排后的 product-mindmap 版式在 x<350、y 82..350 留空,
+    // 避开标题区(y 40..82)、左栏结构树(y>=350)与右侧参数卡(x>=680),避免重排碰撞检查误判
+    await page.mouse.move(nodeBox!.x + nodeBox!.width / 2, nodeBox!.y + nodeBox!.height / 2)
     await page.mouse.down()
-    // 拖到画板右下空区,避开 productMindmap 固定版式(标题/结构树/参数卡)
     await page.mouse.move(
-      frameBox!.x + frameBox!.width + 120,
-      frameBox!.y + frameBox!.height + 220,
-      {
-        steps: 8,
-      },
+      svgBox!.x + (8 + grab.x - 100) * scale,
+      svgBox!.y + (120 + grab.y - 100) * scale,
+      { steps: 8 },
     )
     await page.mouse.up()
     const detached = await positions(page)
     expect(detached.a).not.toBe(before.a)
 
-    // 3. 一键重排:解绑节点坐标不变；有可达布局时归属元素被引擎重建
+    // 3. 一键重排:解绑节点坐标不变；有可达布局时归属元素被引擎重建。
+    //    重排是异步工具调用:以「元素被重建」或「失败 toast」作为完成信号,避免固定等待。
     await page.getByTestId('scene-frame-reflow').click()
-    await expect(page.getByTestId('workbench-toast')).not.toContainText('重排未完成')
-    await expect.poll(async () => Object.keys(await positions(page)).length).toBeGreaterThan(2)
+    let reflowError: string | null = null
+    await expect
+      .poll(
+        async () => {
+          const toast = (await page.getByTestId('workbench-toast').allTextContents()).join('')
+          reflowError = toast.includes('重排未完成') ? toast : null
+          return reflowError ?? (Object.keys(await positions(page)).length > 2 ? 'ok' : '')
+        },
+        { timeout: 15_000 },
+      )
+      .not.toBe('')
+    expect(reflowError).toBeNull()
     const afterReflow = await positions(page)
     expect(afterReflow.a).toBe(detached.a)
 

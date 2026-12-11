@@ -23,11 +23,11 @@ export interface SceneFrameLayerProps {
   ) => void
 }
 
-/** 标题栏从 Frame 左上角向上展开，按钮贴右上角 */
+/** 标题栏从 Frame 左上角向上展开，按钮贴右上角；顶到画布上边时收敛到 y=0，避免标题与按钮被裁出视口 */
 function titleBar(box: SceneFrameBox) {
   return {
     x: box.x,
-    y: box.y - SCENE_FRAME_TITLE_HEIGHT,
+    y: Math.max(0, box.y - SCENE_FRAME_TITLE_HEIGHT),
     width: box.width,
     height: SCENE_FRAME_TITLE_HEIGHT,
   }
@@ -97,6 +97,8 @@ export function SceneFrameLayer({
                 role="button"
                 aria-label={`重排场景 ${scene.title}`}
                 style={{ cursor: 'pointer' }}
+                // 按钮自己消化指针事件：平移/创建模式下点重排不应同时带动舞台手势
+                onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
                   event.stopPropagation()
                   onReflowScene(scene.id)

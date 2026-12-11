@@ -37,7 +37,14 @@ import { hasOpenModal } from '../interactions/modalGuard'
 import { connectorBoundingBoxFromPoints, roundedPolylinePath } from './connectorPath'
 import { ElementView } from './ElementView'
 import { SceneFrameLayer } from './SceneFrameLayer'
-import { collectSceneFrames, isInsideFrame, sceneFrameMoveElements } from './sceneFrame'
+import {
+  SCENE_FRAME_PADDING,
+  SCENE_FRAME_TITLE_HEIGHT,
+  collectSceneFrames,
+  isInsideFrame,
+  sceneFrameChildren,
+  sceneFrameMoveElements,
+} from './sceneFrame'
 import { DEFAULT_CANVAS_VISUAL_THEME, type CanvasVisualTheme } from './theme'
 import { useCanvasSnapshot } from './useCanvasSnapshot'
 
@@ -129,6 +136,16 @@ function isEditableFocusTarget(target: EventTarget | null): boolean {
   return Boolean(
     target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'),
   )
+}
+
+/** 页面坐标命中测试:指针捕获重定向合成事件后用它还原真实元素;jsdom 无此 API,按未命中处理 */
+function elementAtPoint(clientX: number, clientY: number): Element | null {
+  if (typeof document.elementFromPoint !== 'function') return null
+  try {
+    return document.elementFromPoint(clientX, clientY)
+  } catch {
+    return null
+  }
 }
 
 function boxesIntersect(
@@ -282,6 +299,13 @@ export function CanvasView({
     readonly start: Point
     readonly delta: Point
     readonly children: Readonly<Record<string, { readonly position: Point; readonly size: Size }>>
+    /** 夹取基准:只含真实子节点(空框回退场景句柄),不含 connector 的滞后投影包围盒 */
+    readonly bounds: {
+      readonly minX: number
+      readonly minY: number
+      readonly maxX: number
+      readonly maxY: number
+    }
   } | null>(null)
 
   const [alignmentGuides, setAlignmentGuides] = useState<readonly AlignmentGuide[]>([])
@@ -513,14 +537,42 @@ export function CanvasView({
     event.preventDefault()
     const svg = event.currentTarget.ownerSVGElement
     svg?.setPointerCapture?.(event.pointerId)
+    const elements = snapshot.document.elements
     const children: Record<string, { position: Point; size: Size }> = {}
-    for (const child of sceneFrameMoveElements(snapshot.document.elements, sceneId)) {
+    for (const child of sceneFrameMoveElements(elements, sceneId)) {
       children[child.id] = { position: child.position, size: child.size }
     }
-    const scene = snapshot.document.elements[sceneId]
+    const scene = elements[sceneId]
     if (scene !== undefined) children[scene.id] = { position: scene.position, size: scene.size }
+    // 夹取只按真实子节点计算:scene 句柄天然覆盖整框,connector 的投影包围盒可能停留在旧位置
+    const boxes = sceneFrameChildren(elements, sceneId).map((child) =>
+      computeBoundingBox(child.position, child.size),
+    )
+    // 所有子节点解绑后的空 Frame 回退到场景句柄自身包围盒,避免空数组算出 ±Infinity
+    const fallback =
+      scene === undefined ? undefined : computeBoundingBox(scene.position, scene.size)
+    const bounds =
+      boxes.length === 0
+        ? {
+            minX: fallback?.x ?? 0,
+            minY: fallback?.y ?? 0,
+            maxX: (fallback?.x ?? 0) + (fallback?.width ?? 0),
+            maxY: (fallback?.y ?? 0) + (fallback?.height ?? 0),
+          }
+        : {
+            minX: Math.min(...boxes.map((box) => box.x)),
+            minY: Math.min(...boxes.map((box) => box.y)),
+            maxX: Math.max(...boxes.map((box) => box.x + box.width)),
+            maxY: Math.max(...boxes.map((box) => box.y + box.height)),
+          }
     suppressNextBlankClickRef.current = true
-    setFrameDrag({ sceneId, start: toCanvasPoint(event, svg), delta: { x: 0, y: 0 }, children })
+    setFrameDrag({
+      sceneId,
+      start: toCanvasPoint(event, svg),
+      delta: { x: 0, y: 0 },
+      children,
+      bounds,
+    })
   }
 
   const finishFrameDrag = () => {
@@ -598,18 +650,20 @@ export function CanvasView({
 
     if (frameDrag !== null) {
       const point = toCanvasPoint(event, event.currentTarget)
-      // 夹取只按真实归属节点计算:scene 句柄包围盒可能陈旧且天然覆盖整框
-      const entries = Object.entries(frameDrag.children).filter(([id]) => id !== frameDrag.sceneId)
-      const boxes = entries.map(([, item]) => item)
-      const minX = Math.min(...boxes.map((item) => item.position.x))
-      const minY = Math.min(...boxes.map((item) => item.position.y))
-      const maxX = Math.max(...boxes.map((item) => item.position.x + item.size.width))
-      const maxY = Math.max(...boxes.map((item) => item.position.y + item.size.height))
+      const { bounds } = frameDrag
+      // 纵向至少给标题栏留出 padding + 标题高度:否则 Frame 顶到画布上边后标题与按钮会落到 y<0 抓不回来
+      const titleReserve = SCENE_FRAME_PADDING + SCENE_FRAME_TITLE_HEIGHT
       setFrameDrag({
         ...frameDrag,
         delta: {
-          x: Math.min(Math.max(-minX, point.x - frameDrag.start.x), Math.max(0, width - maxX)),
-          y: Math.min(Math.max(-minY, point.y - frameDrag.start.y), Math.max(0, height - maxY)),
+          x: Math.min(
+            Math.max(-bounds.minX, point.x - frameDrag.start.x),
+            Math.max(0, width - bounds.maxX),
+          ),
+          y: Math.min(
+            Math.max(titleReserve - bounds.minY, point.y - frameDrag.start.y),
+            Math.max(0, height - bounds.maxY),
+          ),
         },
       })
       return
@@ -1123,6 +1177,15 @@ export function CanvasView({
 
   const handleDoubleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
     if (interactionDisabled) return
+    const target = event.target as Element
+    // 指针捕获会把抬手后的合成 dblclick 重定向到 <svg>(event.currentTarget);
+    // 用命中测试还原指针下的真实元素。Frame 标题栏/重排按钮是纯展示叠加层,
+    // 双击不应冒泡成画布「新建文本」。
+    const frameTarget =
+      target === event.currentTarget
+        ? (elementAtPoint(event.clientX, event.clientY) ?? target)
+        : target
+    if (frameTarget.closest('[data-layer="scene-frames"]') !== null) return
     const rect = svgRef.current?.getBoundingClientRect()
     // jsdom 等无布局环境下 getBoundingClientRect 为零尺寸, 按 1:1 换算
     const scaleX = rect && rect.width > 0 ? width / rect.width : 1
@@ -1131,7 +1194,6 @@ export function CanvasView({
       x: (event.clientX - (rect?.left ?? 0)) * scaleX,
       y: (event.clientY - (rect?.top ?? 0)) * scaleY,
     }
-    const target = event.target as Element
     const group = target.closest('[data-element-id]')
     // 真实浏览器中指针捕获可能将第二次点击后的合成 dblclick 重定向到 <svg> (event.currentTarget)，此时回退用几何坐标命中节点
     const hitId =
@@ -1249,7 +1311,8 @@ export function CanvasView({
         <SceneFrameLayer
           frames={collectSceneFrames(displayMap)}
           canvasTheme={canvasTheme}
-          onReflowScene={onReflowScene}
+          // 平移/创建手势期间禁用重排:按钮同时消失,避免误触工具事务
+          onReflowScene={interactionDisabled ? undefined : onReflowScene}
           onFrameTitlePointerDown={onSceneFrameMove === undefined ? undefined : beginFrameDrag}
         />
         <g data-layer="connectors">
