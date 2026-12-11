@@ -20,15 +20,15 @@
 
 ## Decisions
 
-### D1. 先等摘要计数与 `data-expanded`，再条件展开
+### D1. 按摘要文本定位目标轮次、核对 `data-expanded` 再条件展开
 
-新增 helper `expandEpisodeSummary(page, { index })`（或等价命名）：`await expect(workbench.getByTestId('exec-episode-summary')).toHaveCount(expectedCount)` 明确第三轮已落定；随后对目标摘要 `await expect(summary).toHaveAttribute('data-expanded', 'false' | 'true')` 做状态稳定检查，仅当为 `false` 时点击，并再断言变为 `true`。
+新增 helper `expandEpisodeSummary(page, episodeText)`：用 `filter({ hasText: episodeText })` 按摘要自带的「`N 次工具调用 · 影响 M 个元素`」定位整理轮次并 `toHaveCount(1)` 等待其落定；随后对目标摘要 `await expect(summary).toHaveAttribute('data-expanded', /^(true|false)$/)` 做状态稳定检查，仅当为 `false` 时点击，再断言变为 `true`。只读问答轮次不产生工具记录，故不写死全局摘要数量；首个 PR CI run 48813214163 的 `Expected: 3 / Received: 2` 即该假设的实证反例。
 
-备选：直接 `.last().click()`（当前实现）—— 点击 `.exec-episode-summary` 的空白处会 toggle，但摘要右侧「撤回此轮」按钮、已完成轮次变为展开态、或第三轮尚未渲染时 `.last()` 会指向上一轮，无法稳定保证目标轮次展开（失败日志中「11/31 次工具调用」与点击后似折叠态即此类竞态表征）。固定睡眠同样被排除。
+备选 1：全局 `toHaveCount(expectedCount)` + 索引（首次实现）—— 只读问答轮次不产生执行记录摘要，硬编码 3 会在 CI 上稳定停在 2，已由 run 48813214163 证伪。备选 2：直接 `.last().click()`（#207 原实现）—— 点击摘要空白处会 toggle，但摘要右侧「撤回此轮」按钮、已完成轮次变为展开态、或目标轮次尚未渲染时 `.last()` 会指向上一轮，无法稳定保证目标轮次展开（失败日志中「11/31 次工具调用」与点击后似折叠态即此类竞态表征）。固定睡眠同样被排除。
 
 ### D2. 结果原文与入参分开显式展开，以结果原文为主判据
 
-定位到第三轮的 `exec-episode-cards` 后：断言 `.exec-card` 中 `arrange_elements` 可见；断言 `.exec-ref` 数量为 4；点开 `exec-result-toggle` 后对 `exec-result-body` 用 `toHaveText('已按 column 整理 4 个元素')`（或同等精确匹配）断言；点开 `.exec-params > summary` 后，把 `pre[aria-label="入参摘要"]` 文本作为可选补充证据，允许 `"layout":"column"` 因截断缺失，但整体断言要求「结果原文精确命中」或「入参精确命中」至少一处成立，且不依赖整个 workbench 的文本扫描。
+定位到整理轮次的 `exec-episode-cards` 后：断言 `.exec-card` 中 `arrange_elements` 可见；断言 `.exec-ref` 数量为 4；点开 `exec-result-toggle` 后对 `exec-result-body` 用 `toHaveText('已按 column 整理 4 个元素')`（或同等精确匹配）断言；点开 `.exec-params > summary` 后，把 `pre[aria-label="入参摘要"]` 文本作为可选补充证据，允许 `"layout":"column"` 因截断缺失，但整体断言要求「结果原文精确命中」或「入参精确命中」至少一处成立，且不依赖整个 workbench 的文本扫描。
 
 备选：保留 `toContainText('column')` 只把作用域收到卡片内 —— 仍可被工具名、入参或无关文本满足，强度不足以证明「column 布局生效」，故不采用；也不采用只断言卡片可见的弱断言。
 
@@ -46,7 +46,7 @@
 
 ## Risks / Trade-offs
 
-- [第三轮未完成时 `.last()` 命中上一轮 / 运行状态节点] → 用 `toHaveCount(3)` 与 `data-expanded` 两阶段状态等待，不用索引盲点。
+- [只读轮次不产生摘要、目标轮次未完成时 `.last()` 命中上一轮 / 运行状态节点] → 用摘要文本 `filter` + `toHaveCount(1)` 与 `data-expanded` 两阶段状态等待，不用全局计数或索引盲点（run 48813214163 实证）。
 - [入参摘要被 120 字符截断，无 `"layout":"column"`] → 结果原文为必选精确断言，入参只作补充证据。
 - [4 个受影响元素中包含场景/连线导致坐标断言不稳] → 限定 `g[data-element-id][data-type="shape"]` 且以引用 Chip 的 `title` 作为元素 ID 集合读取坐标。
 - [主会话期间 main 前进] → 重做三方合并预演、按最终 @F 项数核对矩阵、重跑非真机门禁与新 head 的 CI/复核。

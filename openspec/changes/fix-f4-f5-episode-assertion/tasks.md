@@ -7,8 +7,8 @@
 
 ## 2. E2E helper 与结构化断言改造
 
-- [x] 2.1 在 `e2e/helpers/workbench.ts` 新增按计数与 `data-expanded` 两阶段等待、条件展开轮次摘要的 helper（不使用 `waitForTimeout`）；运行 `npm run typecheck` 与 `npm run format:check` 通过
-- [x] 2.2 把 `e2e/specs/f4-f5-agent-preview-audit-undo.spec.ts` 的 `@F4.1 @F4.2 @F4.4` 第 4 步改为等待第三轮摘要稳定并展开、断言 `arrange_elements` 卡片与 4 个引用 Chip、显式展开 `exec-result` / `exec-params` 后精确断言结果原文或 `"layout":"column"`、追加画布同 x 不同 y 结构化断言；运行 `npm run typecheck`、`npm run lint`、`npm run test:matrix` 与 `npx tsx scripts/verify-feature-matrix.ts` 通过，且源码中不存在 `toContainText('column')` 与 `waitForTimeout`
+- [x] 2.1 在 `e2e/helpers/workbench.ts` 新增按摘要文本定位 + `data-expanded` 两阶段等待、条件展开轮次摘要的 helper（不使用 `waitForTimeout`）；运行 `npm run typecheck` 与 `npm run format:check` 通过
+- [x] 2.2 把 `e2e/specs/f4-f5-agent-preview-audit-undo.spec.ts` 的 `@F4.1 @F4.2 @F4.4` 第 4 步改为等待整理轮次摘要稳定并展开、断言 `arrange_elements` 卡片与 4 个引用 Chip、显式展开 `exec-result` / `exec-params` 后精确断言结果原文或 `"layout":"column"`、追加画布同 x 不同 y 结构化断言；运行 `npm run typecheck`、`npm run lint`、`npm run test:matrix` 与 `npx tsx scripts/verify-feature-matrix.ts` 通过，且源码中不存在 `toContainText('column')` 与 `waitForTimeout`
 
 ## 3. 非真机门禁、PR 与放行证据
 

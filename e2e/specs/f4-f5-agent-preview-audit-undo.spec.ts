@@ -39,11 +39,13 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     await sendPromptInRightAgent(page, '解释选中元素的内容')
     await expect(workbench).toContainText(/针对提及的 1 个画布元素|当前选中了 1 个画布元素/)
 
-    // 4. 在非空画布继续触发场景创建与自适应避让追加 (@F4.1)
+    // 4. 在非空画布继续触发版面整理 (@F4.1)
     //    #197 起正常轮次默认折叠、结果原文与入参摘要亦默认折叠，且入参 JSON 受 120 字符截断，
-    //    因此必须显式展开第三轮并结构化核对 column 布局，而不是扫描整个抽屉的英文子串。
+    //    因此必须显式展开整理轮次并结构化核对 column 布局，而不是扫描整个抽屉的英文子串。
+    //    本次指令带选区 Chip（自动拼接「针对元素 …：」），只读问答轮次不产生工具记录，
+    //    故按摘要里「1 次工具调用 · 影响 4 个元素」定位整理轮次，不用固定摘要数量。
     await sendPromptInRightAgent(page, '把元素纵向排列整理')
-    const cards = await expandEpisodeSummary(page, { expectedCount: 3, index: 2 })
+    const cards = await expandEpisodeSummary(page, '1 次工具调用 · 影响 4 个元素')
     const arrangeCard = cards.locator('.exec-card', { hasText: 'arrange_elements' })
     await expect(arrangeCard).toBeVisible()
     const refs = arrangeCard.locator('.exec-ref')

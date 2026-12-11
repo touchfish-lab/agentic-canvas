@@ -124,20 +124,17 @@ export async function sendPromptInRightAgent(page: Page, prompt: string): Promis
 }
 
 /**
- * 等待指定轮次的执行记录摘要落定并显式展开（issue #197 按轮折叠交互）。
+ * 等待目标轮次的执行记录摘要落定并显式展开（issue #197 按轮折叠交互）。
  *
- * 两阶段等待：先用摘要总数确认该轮已从「运行中单行状态」收口为折叠摘要，再核对该轮
- * `data-expanded`；仅当处于折叠态时点击展开，避免 `.last().click()` 在运行中或已展开时
- * 命中错误轮次 / 反向收起。不使用固定睡眠，且展开结果由断言复核。
+ * 先按 `episodeText`（摘要行自带的指令编号 / 调用次数 / 影响元素数等文本）定位目标轮次并等待
+ * 其出现，再核对 `data-expanded`；仅当处于折叠态时点击展开，避免 `.last().click()` 在运行中或
+ * 已展开时命中错误轮次 / 反向收起。不使用固定睡眠，且展开结果由断言复核。
+ * 只读问答轮次不产生工具记录，因此这里不假设「第 N 条指令 = N 个摘要」。
  */
-export async function expandEpisodeSummary(
-  page: Page,
-  options: { readonly expectedCount: number; readonly index: number },
-) {
+export async function expandEpisodeSummary(page: Page, episodeText: string | RegExp) {
   const workbench = page.getByTestId('right-workbench')
-  const summaries = workbench.getByTestId('exec-episode-summary')
-  await expect(summaries).toHaveCount(options.expectedCount)
-  const summary = summaries.nth(options.index)
+  const summary = workbench.getByTestId('exec-episode-summary').filter({ hasText: episodeText })
+  await expect(summary).toHaveCount(1)
   await expect(summary).toBeVisible()
   // 判断目标轮次是否已展开；运行中轮次渲染为 exec-live-status，不产生折叠摘要
   await expect(summary).toHaveAttribute('data-expanded', /^(true|false)$/)

@@ -6,7 +6,7 @@ main 的 `f4af10d0` push CI run 48803039237 与 `9ea42dce` 的 run 48800589935 �
 
 ## What Changes
 
-- 把 `@F4.1 @F4.2 @F4.4` 用例第 4 步改为：等待第三轮 `exec-episode-summary` 计数与 `data-expanded` 稳定 → 显式展开该轮 → 断言 `arrange_elements` 卡片与 4 个 affectedIds 引用 Chip → 显式展开 `exec-result` / `exec-params` 并断言 `已按 column 整理 4 个元素` 或 `"layout":"column"` → 追加画布「同 x 不同 y」纵向排列结构化断言。
+- 把 `@F4.1 @F4.2 @F4.4` 用例第 4 步改为：等待整理轮次的 `exec-episode-summary` 出现（按摘要文本定位，不假设只读轮次产生摘要）与 `data-expanded` 稳定 → 显式展开该轮 → 断言 `arrange_elements` 卡片与 4 个 affectedIds 引用 Chip → 显式展开 `exec-result` / `exec-params` 并断言 `已按 column 整理 4 个元素` 或 `"layout":"column"` → 追加画布「同 x 不同 y」纵向排列结构化断言。
 - 新增 E2E helper 的稳定等待/展开逻辑（不改产品行为、不使用 `waitForTimeout`、不降低断言强度）。
 - 新增单元测试守卫「折叠默认态 → 显式展开 → 结构化结果」的契约，并在 `agent-panel` 规格增量里补充对应 Scenario 说明。
 - 不改 `src/shared/`、不改 Mock planner / 内置工具结果 / `ExecutionLog` / `sessionView` / `useAgentHarness` 的产品行为；不在本地运行真机 Playwright E2E。
