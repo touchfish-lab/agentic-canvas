@@ -530,7 +530,6 @@
 - **WHEN** 用户打开导出菜单
 - **THEN** JSON 导出项的说明文字包含「备份」与「导入」字样，整个导出菜单默认视图不含「CanvasDocument」
 
-
 ### Requirement: 用户对右侧面板的展开 / 收起选择不被窗口尺寸改写
 
 用户手动展开或收起右侧协作舱后（包括经左侧导航、命令面板、「交由 AI 修复」等入口让面板展开），该选择必须（MUST）在窗口尺寸变化后保持不变：工作区不得（MUST NOT）因窗口变窄或变宽而改写用户已做出的选择，窗口宽度只决定「用户尚未选择」时的默认态。进出专注模式必须（MUST）恢复进入专注前的右侧面板状态。
@@ -992,3 +991,17 @@
 #### Scenario: 侧栏导入画布文件与窄屏不溢出
 - **WHEN** 用户在侧栏通过「导入画布文件」选择合法 `.json` 画布文件，并在 `900×700` 视口下开合抽屉
 - **THEN** 导入的画布内容与标题立即载入当前舞台；`900×700` 视口下抽屉收起与展开时 `document.documentElement.scrollWidth <= window.innerWidth`
+
+### Requirement: 选区工具条聚焦统一指令栏且不再渲染独立就地 AI 气泡
+选中元素上下文浮动工具条（`SelectionToolbar`）MUST 移除独立的「就地 AI 微调」面板与输入框（`selection-inline-ai-*`），工具条上的 AI 按钮 MUST 改为聚焦画布统一指令栏（`CanvasCommandBar`），由指令栏承接选区 Chip 与快捷微调胶囊。
+
+#### Scenario: 点击选区工具条 AI 按钮聚焦统一指令栏
+- **WHEN** 用户在画布上选中节点并点击选区工具条上的 AI 按钮
+- **THEN** DOM 中不存在独立就地 AI 微调气泡，焦点落入画布底部统一指令栏的输入框，且该指令栏已携带所选节点的选区 Chip 与快捷动作胶囊
+
+### Requirement: 内置含逻辑漏洞的订单状态流示例
+`src/app/templates.ts` MUST 提供 `createFlawedOrderFlowSample()` 构造订单状态流示例（待支付 → 已支付 → 已发货 → 已完成 / 已取消），并以 `origin: 'user'` 事务写入画布后适配视口；该示例经 `analyzeCanvasHealth(document)` 分析后 MUST 同时包含 `isolated-node`、`overlapping-nodes`、`empty-shape` 三类问题。
+
+#### Scenario: 通过破冰卡「打开示例」载入含逻辑漏洞的订单状态流
+- **WHEN** 用户在空画布破冰卡点击「打开示例：含逻辑漏洞的订单状态流」
+- **THEN** 示例订单状态流以 `origin: 'user'` 事务写入画布并适配视口，破冰卡切换为底部常驻指令栏，且 `analyzeCanvasHealth(document)` 的 issues 同时包含 `isolated-node`、`overlapping-nodes`、`empty-shape`
