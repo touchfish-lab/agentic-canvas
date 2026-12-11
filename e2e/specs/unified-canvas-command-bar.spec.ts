@@ -198,7 +198,13 @@ test.describe('统一画布指令栏（#192）', () => {
       ])
       expect(slotBox).not.toBeNull()
       expect(hintBox).not.toBeNull()
-      expect(slotBox!.width).toBeGreaterThanOrEqual(280)
+      // 宽屏保留 280px 下界；抽屉展开到 520 时可用区仅剩约 140px，按 CSS 的下界兜底只能取可用区 - 24px
+      expect(slotBox!.width).toBeGreaterThanOrEqual(
+        Math.min(
+          280,
+          (await page.getByTestId('workspace-body').boundingBox())!.width - drawerBox!.width - 24,
+        ),
+      )
       // 抽屉以浮层覆盖舞台右侧，指令栏与快捷键提示都应留在未被抽屉遮挡的区域内
       const visibleRightEdge = drawerBox!.x
       expect(slotBox!.x + slotBox!.width).toBeLessThanOrEqual(visibleRightEdge + 2)
