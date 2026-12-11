@@ -27,6 +27,7 @@ import {
 } from '../canvas/persistence'
 import { repairEmptyScenes } from '../canvas/layout/scene'
 import { CanvasView, type ElementMoveItem } from '../canvas/renderer/CanvasView'
+import { sceneChildrenBox } from '../canvas/renderer/sceneFrame'
 import { polylineMidpoint } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
@@ -2336,6 +2337,19 @@ function WorkspaceShell({
     [commitBatchUpdates],
   )
 
+  /** 拖出 Frame:位置 + sceneId 墓碑 + 句柄包围盒在同一条用户事务 */
+  const handleSceneDetach = useCallback(
+    ({ id, position, sceneId }: { id: string; position: Point; sceneId: string }) => {
+      const elements = store.getDocument().elements
+      const box = sceneChildrenBox(elements, sceneId, id)
+      commitBatchUpdates([
+        { elementId: id, patch: { position, sceneId: '' } },
+        { elementId: sceneId, patch: { position: box.position, size: box.size } },
+      ])
+    },
+    [commitBatchUpdates, store],
+  )
+
   const handleDeleteSelected = useCallback(
     (ids: readonly string[]) => {
       if (ids.length === 0) return
@@ -3118,14 +3132,18 @@ function WorkspaceShell({
 
   /** 场景重排:直接复用 Agent 工具桥接,保证仍走 registry + 一条事务。 */
   const handleReflowScene = (sceneId: string) => {
-    void basePanelDeps.executeTool(
-      {
-        callId: `reflow-${Date.now()}`,
-        toolName: 'reflow_scene',
-        input: { sceneId },
-      },
-      `reflow-${Date.now()}`,
-    )
+    void basePanelDeps
+      .executeTool(
+        {
+          callId: `reflow-${Date.now()}`,
+          toolName: 'reflow_scene',
+          input: { sceneId },
+        },
+        `reflow-${Date.now()}`,
+      )
+      .then((result) => {
+        if (!result.ok) setWorkbenchToast(`重排未完成：${result.message}`)
+      })
   }
 
   const handleSendInRightAgent = (prompt: string) => {
@@ -4394,6 +4412,9 @@ function WorkspaceShell({
                     }}
                     onElementMove={(id, position) => commitUpdate(id, { position })}
                     onElementsMove={commitBatchMoves}
+                    onReflowScene={handleReflowScene}
+                    onSceneDetach={handleSceneDetach}
+                    onSceneFrameMove={commitBatchMoves}
                     onElementResize={(id, geometry) =>
                       commitUpdate(id, {
                         position: geometry.position,

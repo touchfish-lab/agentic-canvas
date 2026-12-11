@@ -66,7 +66,7 @@ function buildRestorePatch(target: CanvasElement, current: CanvasElement): Parti
   const patch: Record<string, unknown> = { ...target }
   for (const key of Object.keys(current)) {
     if (!(key in target)) {
-      patch[key] = undefined
+      patch[key] = key === 'sceneId' ? '' : undefined
     }
   }
   return patch as Partial<CanvasElement>
@@ -78,7 +78,8 @@ function applyPatchToElement(
 ): CanvasElement {
   const merged = { ...existing, ...patch } as unknown as Record<string, unknown>
   for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) {
+    // sceneId 空串是可序列化墓碑,与 Store / LWW 同口径视为删除字段
+    if (value === undefined || (key === 'sceneId' && value === '')) {
       delete merged[key]
     }
   }
