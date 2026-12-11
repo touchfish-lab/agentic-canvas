@@ -60,7 +60,7 @@ function seededDocument() {
           { label: '分支二', detail: '要点二' },
         ],
         specs: [{ label: '参数', value: '值' }],
-        conclusion: '结论胶囊',
+
         suitableFor: '冒烟测试',
       },
       position: { x: 100, y: 100 },
@@ -111,9 +111,14 @@ test.describe('Scene Frame 容器与归属边界（#199）', () => {
     expect(frameBox).not.toBeNull()
     await page.mouse.move(nodeBox!.x + 20, nodeBox!.y + 20)
     await page.mouse.down()
-    await page.mouse.move(frameBox!.x + frameBox!.width + 60, frameBox!.y + frameBox!.height + 60, {
-      steps: 8,
-    })
+    // 拖到画板右下空区,避开 productMindmap 固定版式(标题/结构树/参数卡)
+    await page.mouse.move(
+      frameBox!.x + frameBox!.width + 120,
+      frameBox!.y + frameBox!.height + 220,
+      {
+        steps: 8,
+      },
+    )
     await page.mouse.up()
     const detached = await positions(page)
     expect(detached.a).not.toBe(before.a)
