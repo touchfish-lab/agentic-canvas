@@ -127,6 +127,10 @@ describe('统一画布指令栏（#192）', () => {
       },
       { timeout: 6000 },
     )
+    // 连线层先于节点层渲染且可能有空占位 <g>，可见元素断言必须落在 nodes 层（issue #192 / #195）
+    const nodesLayer = container.querySelector<SVGGElement>('g[data-layer="nodes"]')!
+    expect(nodesLayer.querySelectorAll('g[data-element-id]').length).toBeGreaterThanOrEqual(1)
+    expect(nodesLayer.querySelector('g[data-element-id][data-type="shape"]')).not.toBeNull()
     expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
     expect(drawer.textContent).toContain(LAUNCHER_PASTE_PROMPT_PREFIX)
   })

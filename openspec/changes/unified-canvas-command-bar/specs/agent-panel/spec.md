@@ -18,7 +18,7 @@
 
 #### Scenario: 破冰卡粘贴文本提交在 Mock 模式下完成建图
 - **WHEN** 用户在空画布破冰卡的粘贴框中输入一段 PRD / 需求文本并提交
-- **THEN** 指令栏自动拼接「把以下内容转成结构图（流程 / 架构 / 导图择优），优先使用 create_scene 或 create_elements：」前缀并交由现有 Agent Harness 发送，Mock 模式下能完整走完一轮建图并将元素写入画布
+- **THEN** 指令栏自动拼接「把以下内容转成结构图（流程 / 架构 / 导图择优），优先使用 create_scene 或 create_elements：」前缀并交由现有 Agent Harness 发送，Mock 模式下能完整走完一轮建图并将元素写入画布；`g[data-layer="nodes"]` 下出现可见图形节点，不能以连线层可能存在的空占位 `<g data-type="connector">` 判定建图成功
 
 ### Requirement: 指令栏选区跟随 Chip 与手动提及分离
 画布有选中元素时，统一指令栏 MUST 自动为每个选中元素生成对应的选区 Chip，并在提交时将这些元素引用注入 Agent Harness 上下文；取消画布选择时 MUST 自动移除选区 Chip，同时保留用户通过 `@` 手动添加的引用 Chip。存在选区时，指令栏 MUST 展示 `INLINE_QUICK_ACTIONS` 快捷胶囊。
