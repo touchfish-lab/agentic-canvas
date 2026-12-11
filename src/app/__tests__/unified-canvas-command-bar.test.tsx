@@ -245,4 +245,142 @@ describe('统一画布指令栏（#192）', () => {
     }
     expect(payload).toContain(textId)
   })
+
+  it('重试轮自动恢复上轮提交的引用元素，且选中连线也生成选区 Chip 并注入上下文', async () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
+    vi.stubEnv('VITE_AGENT_MODEL', 'test-model')
+    window.localStorage.setItem('ac::agent::mode::v1', 'real')
+    window.localStorage.setItem(
+      WORKBENCH_PREFS_KEY,
+      JSON.stringify({
+        theme: 'light',
+        thinkingEffort: 'off',
+        dryRunPreview: false,
+        customModel: '',
+        userName: 'Tester',
+      }),
+    )
+
+    const capturedRequestBodies: string[] = []
+    let attempt = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      attempt += 1
+      capturedRequestBodies.push(String(init?.body ?? ''))
+      if (attempt === 1) {
+        return new Response(JSON.stringify({ error: { message: 'temporary 503' } }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      const body =
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '重试已成功。' }, finish_reason: 'stop' }] })}\n\n` +
+        'data: [DONE]\n\n'
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByTestId('template-flow'))
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-element-id][data-type="connector"]').length,
+      ).toBeGreaterThanOrEqual(1)
+    })
+
+    const firstShape = container.querySelector<SVGGElement>('[data-element-id][data-type="shape"]')!
+    const firstConnector = container.querySelector<SVGGElement>(
+      '[data-element-id][data-type="connector"]',
+    )!
+    const shapeId = firstShape.getAttribute('data-element-id')!
+    const connectorId = firstConnector.getAttribute('data-element-id')!
+
+    const commandBar = screen.getByTestId('command-bar-docked')
+    fireEvent.click(firstShape)
+    fireEvent.click(firstConnector, { shiftKey: true })
+
+    // 图形与连线都必须生成对应的选区 Chip
+    expect(within(commandBar).getByTestId(`selection-chip-${shapeId}`)).toBeTruthy()
+    expect(within(commandBar).getByTestId(`selection-chip-${connectorId}`)).toBeTruthy()
+
+    const input = within(commandBar).getByLabelText('指令输入')
+    fireEvent.change(input, { target: { value: '检查这个节点和连线' } })
+    fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
+
+    // 展开抽屉等待失败并取消画布选择，再点抽屉中的重试按钮
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    const drawer = await screen.findByTestId('right-workbench')
+    const retryBtn = await within(drawer).findByTestId('error-retry')
+
+    // 取消选择后点重试：重试轮 payload 仍应包含首轮提交的 shapeId 与 connectorId
+    fireEvent.click(container.querySelector('[data-role="canvas-background"]')!)
+    fireEvent.click(retryBtn)
+
+    await waitFor(() => {
+      expect(capturedRequestBodies.length).toBeGreaterThanOrEqual(2)
+    })
+    const retryPayload = capturedRequestBodies[1]!
+    expect(retryPayload).toContain(shapeId)
+    expect(retryPayload).toContain(connectorId)
+  })
+
+  it('运行中或待审批挂起时破冰示例与模板入口禁用且不写入画布；离开破冰卡清空粘贴标记且粘贴保留技能前缀', async () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
+    vi.stubEnv('VITE_AGENT_MODEL', 'test-model')
+    window.localStorage.setItem('ac::agent::mode::v1', 'real')
+    window.localStorage.setItem(
+      WORKBENCH_PREFS_KEY,
+      JSON.stringify({
+        theme: 'light',
+        thinkingEffort: 'off',
+        dryRunPreview: false,
+        customModel: '',
+        userName: 'Tester',
+      }),
+    )
+
+    let resolveStream!: () => void
+    const capturedBodies: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      capturedBodies.push(String(init?.body ?? ''))
+      await new Promise<void>((resolve) => {
+        resolveStream = resolve
+      })
+      const body =
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '已完成。' }, finish_reason: 'stop' }] })}\n\n` +
+        'data: [DONE]\n\n'
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    const launcher = screen.getByTestId('command-bar-launcher')
+    const input = within(launcher).getByLabelText('指令输入')
+
+    // 1. 破冰卡内先选 /flow 技能，再粘贴文本提交：同时保留技能引导前缀与转图前缀
+    fireEvent.change(input, { target: { value: '/flow' } })
+    const skillPicker = await within(launcher).findByTestId('skills-picker')
+    fireEvent.click(within(skillPicker).getByTestId('skill-option-flow-blueprint'))
+    fireEvent.paste(input, { clipboardData: { files: [], items: [] } })
+    fireEvent.change(input, { target: { value: '步骤A -> 步骤B' } })
+    fireEvent.click(within(launcher).getByRole('button', { name: '发送' }))
+
+    // 2. 运行中（busy）：破冰示例与模板按钮均应 disabled，点击不会写入画布
+    await waitFor(() => {
+      expect(within(launcher).getByTestId('launcher-pill-flawed-order')).toBeDisabled()
+      expect(within(launcher).getByTestId('template-flow')).toBeDisabled()
+    })
+    fireEvent.click(within(launcher).getByTestId('launcher-pill-flawed-order'))
+    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
+
+    resolveStream()
+    await waitFor(() => {
+      expect(within(launcher).getByTestId('launcher-pill-flawed-order')).not.toBeDisabled()
+    })
+    expect(capturedBodies[0]).toContain('请绘制结构清晰的流程图：')
+    expect(capturedBodies[0]).toContain(LAUNCHER_PASTE_PROMPT_PREFIX)
+  })
 })

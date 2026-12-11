@@ -91,33 +91,38 @@ async function storedDocument(page: Page): Promise<CanvasDocument> {
 }
 
 test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的首次体验', () => {
-  test('@F9.7 首次体验：非空画布未命中规则的指令得到离线演示范围与切换入口的说明，画布不新增元素', async ({
+  test('@F9.7 首次体验：0 元素空白画布破冰卡下短单行未命中规则指令不拼转图前缀、如实说明且画布保持 0 元素', async ({
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
-    await page.getByTestId('toolbar-create-rectangle').click()
-    await expect(canvasElements(page)).toHaveCount(1)
-    // 取消选中以验证无选区上下文时的未命中规则回复
-    await page.locator('[data-role="canvas-background"]').click({ position: { x: 20, y: 20 } })
+    await expect(canvasElements(page)).toHaveCount(0)
+    await expect(page.getByTestId('command-bar-launcher')).toBeVisible()
+
+    // 在 0 元素破冰卡直接输入短单行普通指令（非粘贴、非多行）
     await sendPromptInRightAgent(page, '帮我把画布换成深色背景')
     const workbench = rightWorkbench(page)
     await expect(workbench).toBeVisible()
     await waitTurnIdle(page)
 
-    // 1. 回复明确说明不支持、离线演示支持的范围，以及怎么切换到真实模型
+    // 1. 用户消息原文保持未改写（不拼接破冰卡粘贴转图前缀）
+    await expect(workbench).toContainText('帮我把画布换成深色背景')
+    await expect(workbench).not.toContainText('把以下内容转成结构图')
+
+    // 2. 回复明确说明不支持、离线演示支持的范围，以及怎么切换到真实模型
     const reply = lastReply(page)
     await expect(reply).toContainText('离线演示不支持这条指令')
     for (const phrase of SCOPE_PHRASES) await expect(reply).toContainText(phrase)
     await expect(reply).toContainText('「Mock」模式徽标')
     await expect(reply).toContainText('真实模型')
 
-    // 2. 画布没有新增与输入无关的元素，本轮也没有任何执行记录
-    await expect(canvasElements(page)).toHaveCount(1)
+    // 3. 画布仍为 0 元素、破冰卡保持显示，本轮没有任何执行记录
+    await expect(canvasElements(page)).toHaveCount(0)
+    await expect(page.getByTestId('command-bar-launcher')).toBeVisible()
     await expect(workbench.locator('.sidebar-turn-group').last().locator('.exec-card')).toHaveCount(
       0,
     )
 
-    // 3. 回复指向的切换入口真实存在：画布顶部的 Mock 模式徽标可点开模型设置
+    // 4. 回复指向的切换入口真实存在：画布顶部的 Mock 模式徽标可点开模型设置
     const modePill = page.getByTestId('topbar-model-setup-btn')
     await expect(modePill).toContainText('Mock')
     await modePill.click()

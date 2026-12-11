@@ -233,16 +233,28 @@ export function CanvasCommandBar({
 
   const [mentionTurnTracker] = useState(() => {
     let token = 0
+    let lastIds: readonly string[] = []
     return {
-      begin() {
+      begin(ids?: readonly string[]) {
         token += 1
-        return token
+        if (ids !== undefined) lastIds = [...ids]
+        return { token, ids: lastIds }
       },
       isCurrent(candidate: number) {
         return token === candidate
       },
+      lastIds() {
+        return lastIds
+      },
     }
   })
+
+  // 退出空画布破冰卡形态时立即清理粘贴标记，避免形态切换后残留误加转图前缀
+  useEffect(() => {
+    if (!isEmptyCanvas) {
+      pastedInLauncherRef.current = false
+    }
+  }, [isEmptyCanvas])
 
   useImperativeHandle(ref, () => ({
     focus: () => {
@@ -432,7 +444,7 @@ export function CanvasCommandBar({
       referencedElements: readonly MentionedElementRef[],
     ) => {
       const activeIds = referencedElements.map((item) => item.id)
-      const token = mentionTurnTracker.begin()
+      const { token } = mentionTurnTracker.begin(activeIds)
       onMentionedIdsChange?.(activeIds)
       setInput('')
       pastedInLauncherRef.current = false
@@ -465,23 +477,18 @@ export function CanvasCommandBar({
       return
     }
     const trimmed = input.trim()
-    let composed: string
     // 仅当用户在破冰卡内粘贴文本或输入多行结构化文本时自动拼接转图前缀；
-    // 短单行普通指令原样发送，避免改写用户消息原文（issue #192 / #165）
+    // 短单行普通指令原样发送，且统一经 composePromptWithContext 保留技能前缀与元素提及头（issue #192 / #165）
     const shouldPrependLauncherPaste =
-      isEmptyCanvas &&
-      activeSkill === null &&
-      trimmed !== '' &&
-      (pastedInLauncherRef.current || input.includes('\n'))
-    if (shouldPrependLauncherPaste) {
-      composed = `${LAUNCHER_PASTE_PROMPT_PREFIX}${trimmed}`
-    } else {
-      composed = composePromptWithContext({
-        text: input,
-        skill: activeSkill,
-        mentionedElements: effectiveReferencedElements,
-      })
-    }
+      isEmptyCanvas && trimmed !== '' && (pastedInLauncherRef.current || input.includes('\n'))
+    const effectiveText = shouldPrependLauncherPaste
+      ? `${LAUNCHER_PASTE_PROMPT_PREFIX}${trimmed}`
+      : input
+    const composed = composePromptWithContext({
+      text: effectiveText,
+      skill: activeSkill,
+      mentionedElements: effectiveReferencedElements,
+    })
     if (composed === '' && images.length === 0) return
     dispatchPrompt(composed, images, effectiveReferencedElements)
   }
@@ -499,7 +506,12 @@ export function CanvasCommandBar({
     if (composerBlocked) return
     const trimmed = input.trim()
     if (trimmed !== '') {
-      dispatchPrompt(`${LAUNCHER_PASTE_PROMPT_PREFIX}${trimmed}`, images, [])
+      const composed = composePromptWithContext({
+        text: `${LAUNCHER_PASTE_PROMPT_PREFIX}${trimmed}`,
+        skill: activeSkill,
+        mentionedElements: effectiveReferencedElements,
+      })
+      dispatchPrompt(composed, images, effectiveReferencedElements)
       return
     }
     setLauncherHint('请在上方粘贴一段 PRD / OpenSpec / 会议纪要，按 Enter 立即生成结构图')
@@ -509,11 +521,16 @@ export function CanvasCommandBar({
   const handleLauncherMindmapPill = () => {
     if (composerBlocked) return
     const trimmed = input.trim()
-    const prompt =
+    const basePrompt =
       trimmed !== ''
         ? `请围绕以下主题发散一张思维导图：${trimmed}`
         : '请围绕「智能协作画布核心功能」发散一张思维导图'
-    dispatchPrompt(prompt, images, [])
+    const composed = composePromptWithContext({
+      text: basePrompt,
+      skill: activeSkill,
+      mentionedElements: effectiveReferencedElements,
+    })
+    dispatchPrompt(composed, images, effectiveReferencedElements)
   }
 
   const showQuickActions =
@@ -1041,7 +1058,7 @@ export function CanvasCommandBar({
               type="button"
               className="command-bar-launcher-pill is-highlight"
               data-testid="launcher-pill-flawed-order"
-              disabled={locked}
+              disabled={composerBlocked}
               onClick={onOpenFlawedOrderSample}
             >
               打开示例：含逻辑漏洞的订单状态流
@@ -1061,7 +1078,7 @@ export function CanvasCommandBar({
                     type="button"
                     className="command-bar-template-link"
                     data-testid={`template-${template.id}`}
-                    disabled={locked}
+                    disabled={composerBlocked}
                     onClick={() => onUseTemplate(template.id)}
                   >
                     {template.title}

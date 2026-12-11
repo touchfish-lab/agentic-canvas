@@ -537,10 +537,10 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
     await expect(page.locator('.selbar-count')).toHaveText('已选 1')
     await waitForStableBox(toolbar)
 
-    // 1024 宽 + 面板展开：独立就地 AI 气泡已于 #192 合并入底部统一指令栏；先收色板或保持单行不溢出
+    // 1024 宽 + 面板展开：独立就地 AI 气泡移除后，工具条约 350px 宽，在约 450px 舞台内完整单行（等级 0）
     let layout = await readToolbarLayout(page)
     expectSingleRowToolbar(layout, {
-      collapseLevel: layout.collapseLevel,
+      collapseLevel: '0',
       count: '已选 1',
       label: '1024 宽 单选',
     })
@@ -548,20 +548,27 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
     await expect(toolbar.getByTestId('selection-ask-ai')).toBeVisible()
     await expect(toolbar.getByRole('button', { name: '删除选中元素' })).toBeVisible()
 
-    // 缩到 760 宽 + 面板展开：先收色板或次级动作进「更多」，并验证「更多」菜单里的动作仍可点到
+    // 缩到 760 宽 + 面板展开：明确触发等级 1（先收 6 个色板进「更多」，其余动作保持内联）
     await page.setViewportSize({ width: 760, height: 700 })
     await waitForStableBox(toolbar)
     layout = await readToolbarLayout(page)
     expectSingleRowToolbar(layout, {
-      collapseLevel: layout.collapseLevel,
+      collapseLevel: '1',
       count: '已选 1',
       label: '760 宽 单选',
     })
-    expect(Number(layout.collapseLevel)).toBeGreaterThanOrEqual(1)
 
     const shapeRect = elements.first().locator('rect').first()
     const fillBefore = await shapeRect.getAttribute('fill')
     let popover = await openMoreMenu(page)
+    expect(await readMoreItemIds(popover)).toEqual([
+      'selection-more-item-color-ocean',
+      'selection-more-item-color-teal',
+      'selection-more-item-color-emerald',
+      'selection-more-item-color-amber',
+      'selection-more-item-color-rose',
+      'selection-more-item-color-violet',
+    ])
     await popover.getByTestId('selection-more-item-color-amber').click()
     await expect(page.getByTestId('selection-more-popover')).toHaveCount(0)
     await expect(shapeRect).toHaveAttribute('fill', '#fffbeb')

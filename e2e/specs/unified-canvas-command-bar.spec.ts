@@ -48,7 +48,7 @@ test.describe('统一画布指令栏（#192）', () => {
     await expect(page.getByTestId('right-workbench')).toContainText('已创建')
   })
 
-  test('@F4.3 框选 3 个元素生成 3 个选区 Chip，取消选择保留手动 @ Chip，无独立就地 AI 气泡', async ({
+  test('@F4.9 框选 3 个元素生成 3 个选区 Chip，示例检出全部三类体检问题，取消选择保留手动 @ Chip，无独立就地 AI 气泡', async ({
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
@@ -59,6 +59,30 @@ test.describe('统一画布指令栏（#192）', () => {
     await expect(commandBar).toBeVisible()
     await expect(page.locator('.canvas-frame svg')).toContainText('待支付')
     await expect(page.locator('.canvas-frame svg')).toContainText('售后退款审核')
+
+    // 校验顶栏体检面板检出全部 3 类逻辑瑕疵（isolated-node / overlapping-nodes / empty-shape）
+    await page.getByTestId('health-check-btn').click()
+    const healthPopover = page.getByTestId('health-popover')
+    await expect(healthPopover).toBeVisible()
+    await expect(healthPopover.locator('[data-issue-kind="isolated-node"]').first()).toBeVisible()
+    await expect(
+      healthPopover.locator('[data-issue-kind="overlapping-nodes"]').first(),
+    ).toBeVisible()
+    await expect(healthPopover.locator('[data-issue-kind="empty-shape"]').first()).toBeVisible()
+    // 关闭体检弹层继续选区验证
+    await page.getByTestId('health-check-btn').click()
+    await expect(healthPopover).toHaveCount(0)
+
+    // 校验示例节点经视口适配后可见且落在舞台可视区内
+    const stageBox = await page.locator('.canvas-stage').boundingBox()
+    expect(stageBox).not.toBeNull()
+    const firstSampleShapeBox = await page
+      .locator('.canvas-frame svg g[data-element-id][data-type="shape"]')
+      .first()
+      .boundingBox()
+    expect(firstSampleShapeBox).not.toBeNull()
+    expect(firstSampleShapeBox!.x).toBeGreaterThanOrEqual(stageBox!.x - 2)
+    expect(firstSampleShapeBox!.y).toBeGreaterThanOrEqual(stageBox!.y - 2)
 
     // 先手动通过 @ 添加 1 个元素 Chip
     const shapes = page.locator('.canvas-frame svg g[data-element-id][data-type="shape"]')

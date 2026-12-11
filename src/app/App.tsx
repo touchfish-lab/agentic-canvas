@@ -290,20 +290,76 @@ interface AppShell {
 
 const HarnessContext = createContext<UseAgentHarnessResult | null>(null)
 
+interface MentionHolder {
+  readonly get: () => readonly string[]
+  readonly set: (next: readonly string[]) => void
+}
+
 function ActiveHarnessProvider({
   deps,
   canvasId,
   previewMode,
   imageMode,
+  mentionHolder,
   children,
 }: {
   readonly deps: AgentPanelDeps
   readonly canvasId?: string
   readonly previewMode: boolean
   readonly imageMode: 'native' | 'local'
+  readonly mentionHolder: MentionHolder
   readonly children: ReactNode
 }) {
-  const harness = useAgentHarness(deps, canvasId, { previewMode, imageMode })
+  const rawHarness = useAgentHarness(deps, canvasId, { previewMode, imageMode })
+  const [retryTracker] = useState(() => {
+    let lastIds: readonly string[] = []
+    let token = 0
+    return {
+      recordSend(ids: readonly string[]) {
+        token += 1
+        lastIds = [...ids]
+      },
+      beginRetry() {
+        token += 1
+        return { token, ids: lastIds }
+      },
+      isCurrent(candidate: number) {
+        return token === candidate
+      },
+    }
+  })
+
+  const sendWithMentionMemory = useCallback<UseAgentHarnessResult['send']>(
+    (text, images) => {
+      retryTracker.recordSend(mentionHolder.get())
+      return rawHarness.send(text, images)
+    },
+    [mentionHolder, rawHarness, retryTracker],
+  )
+
+  const retryWithMentionMemory = useCallback<UseAgentHarnessResult['retry']>(async () => {
+    const { token, ids } = retryTracker.beginRetry()
+    if (ids.length > 0) {
+      mentionHolder.set(ids)
+    }
+    try {
+      await rawHarness.retry()
+    } finally {
+      if (retryTracker.isCurrent(token)) {
+        mentionHolder.set([])
+      }
+    }
+  }, [mentionHolder, rawHarness, retryTracker])
+
+  const harness = useMemo<UseAgentHarnessResult>(
+    () => ({
+      ...rawHarness,
+      send: sendWithMentionMemory,
+      retry: retryWithMentionMemory,
+    }),
+    [rawHarness, retryWithMentionMemory, sendWithMentionMemory],
+  )
+
   return <HarnessContext.Provider value={harness}>{children}</HarnessContext.Provider>
 }
 
@@ -1006,6 +1062,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
    * 等工作台挂载并完成布局后再按内容适配。
    */
   const [viewportFitRequest, setViewportFitRequest] = useState(0)
+  const handleRequestViewportFit = useCallback(() => setViewportFitRequest((seq) => seq + 1), [])
   const handleViewportFitHandled = useCallback(() => setViewportFitRequest(0), [])
   const [conversationKey, setConversationKey] = useState(0)
   const [canvasPrompts, setCanvasPrompts] = useState<readonly CanvasPrompt[]>(() =>
@@ -1429,6 +1486,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
           canvasId={activeSession?.id}
           previewMode={workbenchPrefs.dryRunPreview}
           imageMode={imageMode}
+          mentionHolder={mentionHolder}
         >
           <WorkspaceShell
             store={store}
@@ -1482,6 +1540,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
             onNotify={setAppToast}
             viewportFitRequest={viewportFitRequest}
+            onRequestViewportFit={handleRequestViewportFit}
             onViewportFitHandled={handleViewportFitHandled}
             saveStatus={saveStatus}
             onRetrySave={retrySave}
@@ -1628,6 +1687,8 @@ interface WorkspaceShellProps {
   readonly onNotify: (toast: AppToast) => void
   /** 演示画布加载后的「适应」请求(序号,0 表示没有待处理的请求) */
   readonly viewportFitRequest: number
+  /** 请求工作台在下一帧内容提交后按内容适配视口 */
+  readonly onRequestViewportFit: () => void
   /** 工作台处理完(或放弃)一次「适应」请求后回报,App 层据此销掉这次请求 */
   readonly onViewportFitHandled: () => void
   /** 真实的保存状态(issue #159): 顶栏照它显示, Ctrl+S 的提示也跟着它走 */
@@ -1692,6 +1753,7 @@ function WorkspaceShell({
   onImportCanvasFile,
   onNotify,
   viewportFitRequest,
+  onRequestViewportFit,
   onViewportFitHandled,
   saveStatus,
   onRetrySave,
@@ -1963,13 +2025,11 @@ function WorkspaceShell({
 
   const mentionableElements = useMemo<readonly MentionedElementRef[]>(
     () =>
-      Object.values(snapshot.document.elements)
-        .filter((el) => el.type !== 'connector')
-        .map((el) => ({
-          id: el.id,
-          label: elementLabels[el.id]!,
-          type: el.type,
-        })),
+      Object.values(snapshot.document.elements).map((el) => ({
+        id: el.id,
+        label: elementLabels[el.id]!,
+        type: el.type,
+      })),
     [snapshot.document.elements, elementLabels],
   )
 
@@ -2500,17 +2560,19 @@ function WorkspaceShell({
   }
 
   const handleUseTemplate = (template: TemplateId) => {
+    if (harness.busy || harness.locked || harness.pendingApproval !== null) return
+    leaveContentFit()
     commitCreate(createTemplateElements(template, activePreset.canvas))
   }
 
-  /** 破冰卡「打开示例：含逻辑漏洞的订单状态流」：以 origin 'user' 事务写入并适配视口（issue #192） */
+  /** 破冰卡「打开示例：含逻辑漏洞的订单状态流」：以 origin 'user' 事务写入并复用逐帧视口适配链路（issue #192） */
   const handleOpenFlawedOrderSample = () => {
+    if (harness.busy || harness.locked || harness.pendingApproval !== null) return
+    leaveContentFit()
     commitCreate(createFlawedOrderFlowSample(activePreset.canvas))
     setManualScale(null)
     setPanOffset({ x: 0, y: 0 })
-    window.requestAnimationFrame(() => {
-      fitViewportRef.current()
-    })
+    onRequestViewportFit()
   }
 
   const resetEditorState = () => {

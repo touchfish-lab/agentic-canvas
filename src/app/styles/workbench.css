@@ -744,15 +744,15 @@
   left: calc((100% - var(--workbench-drawer-inset, 0px)) / 2);
   bottom: 16px;
   transform: translateX(-50%);
-  width: min(660px, calc(100% - var(--workbench-drawer-inset, 0px) - 76px));
-  max-width: calc(100% - 24px);
+  width: clamp(280px, calc(100% - var(--workbench-drawer-inset, 0px) - 76px), 660px);
+  max-width: max(280px, calc(100% - var(--workbench-drawer-inset, 0px) - 24px));
 }
 
 .workbench-slot-command-bar:has(.canvas-command-bar.is-launcher) {
   top: 50%;
   bottom: auto;
   transform: translate(-50%, -50%);
-  width: min(640px, calc(100% - var(--workbench-drawer-inset, 0px) - 76px));
+  width: clamp(280px, calc(100% - var(--workbench-drawer-inset, 0px) - 76px), 640px);
 }
 
 /* 创作工具岛收敛至画布左侧竖排轨道，彻底避免与居中破冰卡及底部统一指令栏重叠（issue #192） */
