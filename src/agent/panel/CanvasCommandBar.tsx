@@ -139,6 +139,14 @@ export interface CommandBarTemplateItem {
 export interface CanvasCommandBarHandle {
   /** 聚焦统一指令栏的输入框 */
   focus(): void
+  /** 将画布拖入的元素 ID 去重追加为手动 `@` 引用 Chip（issue #198） */
+  addMentionIds(ids: readonly string[]): void
+}
+
+/** 指令栏当前有效引用 Chip 集合变化快照，供画布计算同源上下文光圈（issue #198） */
+export interface ActiveContextRefsSnapshot {
+  readonly hasChips: boolean
+  readonly mentionedIds: readonly string[]
 }
 
 export interface CanvasCommandBarProps {
@@ -152,6 +160,8 @@ export interface CanvasCommandBarProps {
   readonly canvasElements: readonly MentionedElementRef[]
   /** 同步本轮显式注入上下文的元素 ID（自动选区 Chip + 手动 `@` Chip） */
   readonly onMentionedIdsChange?: (ids: readonly string[]) => void
+  /** 指令栏实时有效引用 Chip 集合变化回调，驱动画布上下文光圈（issue #198） */
+  readonly onActiveContextRefsChange?: (refs: ActiveContextRefsSnapshot) => void
   /** 悬停 Chip 或 `@` 选项时的纯高亮回调 */
   readonly onHoverHighlight?: (ids: readonly string[]) => void
   /** 从 `+` 菜单导入画布文件 */
@@ -186,6 +196,7 @@ export function CanvasCommandBar({
   selectedIds,
   canvasElements,
   onMentionedIdsChange,
+  onActiveContextRefsChange,
   onHoverHighlight,
   onImportCanvasFile,
   templates,
@@ -271,6 +282,20 @@ export function CanvasCommandBar({
   useImperativeHandle(ref, () => ({
     focus: () => {
       composerInputRef.current?.focus()
+    },
+    addMentionIds: (ids: readonly string[]) => {
+      if (ids.length === 0) return
+      setManualMentionIds((current) => {
+        const next = [...current]
+        let changed = false
+        for (const id of ids) {
+          if (!next.includes(id)) {
+            next.push(id)
+            changed = true
+          }
+        }
+        return changed ? next : current
+      })
     },
   }))
 
@@ -373,6 +398,18 @@ export function CanvasCommandBar({
     () => [...autoSelectionElements, ...manualMentionedElements],
     [autoSelectionElements, manualMentionedElements],
   )
+
+  // 实时同步指令栏当前有效 Chip 集合，驱动画布上下文光圈与 Harness 同源计算（issue #198）
+  const effectiveReferencedIds = useMemo(
+    () => effectiveReferencedElements.map((item) => item.id),
+    [effectiveReferencedElements],
+  )
+  useEffect(() => {
+    onActiveContextRefsChange?.({
+      hasChips: effectiveReferencedIds.length > 0,
+      mentionedIds: effectiveReferencedIds,
+    })
+  }, [effectiveReferencedIds, onActiveContextRefsChange])
 
   const composerBlocked = busy || locked || pendingApproval !== null
   const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, true)

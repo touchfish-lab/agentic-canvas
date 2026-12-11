@@ -67,10 +67,12 @@ import {
   CanvasCommandBar,
   ModeSelect,
   useAgentHarness,
+  type ActiveContextRefsSnapshot,
   type AgentPanelDeps,
   type CanvasCommandBarHandle,
   type UseAgentHarnessResult,
 } from '../agent/panel'
+import { deriveContextHaloIds } from '../agent/context/build'
 import {
   createAnthropicProvider,
   createOpenAICompatibleProvider,
@@ -1585,6 +1587,11 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onRetrySave={retrySave}
             onSavePromptQueue={savePromptQueue}
             onOpenProviderSettings={openProviderSettings}
+            contextWindow={
+              resolveAgentMode(agentMode, activeRuntime.runtimeProvider !== undefined) === 'real'
+                ? activeRuntime.contextWindow
+                : undefined
+            }
           />
         </ActiveHarnessProvider>
       )}
@@ -1742,6 +1749,8 @@ interface WorkspaceShellProps {
   readonly onSavePromptQueue: (canvasId: string, prompts: readonly CanvasPrompt[]) => void
   /** 错误气泡「打开设置」:打开设置抽屉并定位到供应商配置(issue #165) */
   readonly onOpenProviderSettings?: () => void
+  /** 当前真实模型上下文窗口大小（Mock 模式为 undefined），供画布上下文光圈与 Harness 同源计算（#198） */
+  readonly contextWindow?: number
 }
 
 function WorkspaceShell({
@@ -1804,6 +1813,7 @@ function WorkspaceShell({
   onRetrySave,
   onSavePromptQueue,
   onOpenProviderSettings,
+  contextWindow,
 }: WorkspaceShellProps) {
   const harness = useContext(HarnessContext)!
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
@@ -3286,6 +3296,10 @@ function WorkspaceShell({
 
   const selectedElements = visibleElements.filter((el) => snapshot.selectedIds.includes(el.id))
   const commandBarRef = useRef<CanvasCommandBarHandle>(null)
+  const [commandBarRefs, setCommandBarRefs] = useState<ActiveContextRefsSnapshot>({
+    hasChips: false,
+    mentionedIds: [],
+  })
 
   const focusCommandBar = useCallback(() => {
     if (view !== 'canvas') {
@@ -3297,6 +3311,42 @@ function WorkspaceShell({
     }
     commandBarRef.current?.focus()
   }, [setView, view])
+
+  const handleContextDrop = useCallback((ids: readonly string[]) => {
+    if (ids.length === 0) return
+    commandBarRef.current?.addMentionIds(ids)
+  }, [])
+
+  // 上下文光圈（#198）：与 Harness 实际发送路径共享预算常量并调用同一 buildCanvasContext，
+  // 指令栏无任何选区或手动引用 Chip 时提前返回空数组，且仅依赖元素/选区/引用变化避免 hover/拖拽抖动
+  const contextHaloIds = useMemo<readonly string[]>(() => {
+    if (!commandBarRefs.hasChips) return []
+    const localActorIds = new Set([LOCAL_USER_ACTOR_ID, selfPeer.actorId])
+    const peerNames = buildPeerNameDirectory(
+      collabStatus.peers,
+      selfPeer.actorId,
+      workbenchPrefs.userName,
+    )
+    // 显式消费文档引用作为重算触发信号，deriveContextHaloIds 内部仍从 live store 快照读取
+    void snapshot.document.elements
+    return deriveContextHaloIds(store, {
+      hasChips: commandBarRefs.hasChips,
+      selectedIds: snapshot.selectedIds,
+      mentionedIds: commandBarRefs.mentionedIds,
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+      localActorIds,
+      peerNames,
+    })
+  }, [
+    store,
+    snapshot.document.elements,
+    snapshot.selectedIds,
+    commandBarRefs,
+    contextWindow,
+    collabStatus.peers,
+    selfPeer.actorId,
+    workbenchPrefs.userName,
+  ])
 
   const collabButtonLabel =
     collabStatus.mode === 'standalone'
@@ -4449,6 +4499,7 @@ function WorkspaceShell({
               selectedIds={snapshot.selectedIds}
               canvasElements={mentionableElements}
               onMentionedIdsChange={onMentionedIdsChange}
+              onActiveContextRefsChange={setCommandBarRefs}
               onHoverHighlight={basePanelDeps.onHighlight}
               onImportCanvasFile={onImportCanvasFile}
               templates={TEMPLATES}
@@ -4507,6 +4558,8 @@ function WorkspaceShell({
                     activeCreateTool={activeCreateTool}
                     onCreateAtPoint={handleCreateAtPoint}
                     plannedPreview={harness.pendingApproval?.plan ?? null}
+                    onContextDrop={handleContextDrop}
+                    contextHaloIds={contextHaloIds}
                     lod={canvasLod}
                     // 只有远景消费连续 scale 做字号补偿; 中/近景传常量避免无谓的 props 变化
                     viewportScale={canvasLod === 'far' ? effectiveScale : 1}

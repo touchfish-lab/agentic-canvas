@@ -3731,6 +3731,52 @@
 }
 
 /* --------------------------------------------------------------------------
+   拖拽画布元素至统一指令栏生成引用 Chip（issue #198）：放置目标高亮态
+   -------------------------------------------------------------------------- */
+
+.canvas-command-bar[data-context-drop-active='true'] {
+  border-color: var(--ac-accent, #7c9eff);
+  border-style: dashed;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--ac-accent, #7c9eff) 28%, transparent),
+    0 18px 40px rgba(0, 0, 0, 0.34);
+  transform: translateY(-2px);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    transform 120ms ease;
+}
+
+.app-shell.is-workspace[data-theme='light'] .canvas-command-bar[data-context-drop-active='true'] {
+  border-color: var(--ac-accent, #0f766e);
+  border-style: dashed;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--ac-accent, #0f766e) 22%, transparent),
+    0 14px 32px rgba(15, 23, 42, 0.14);
+}
+
+.canvas-command-bar[data-context-drop-active='true']::before {
+  content: '松手添加为上下文引用';
+  align-self: center;
+  margin-bottom: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.92);
+  color: #ffffff;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.32);
+  pointer-events: none;
+}
+
+.app-shell.is-workspace[data-theme='light']
+  .canvas-command-bar[data-context-drop-active='true']::before {
+  background: #0f766e;
+  box-shadow: 0 6px 18px rgba(15, 118, 110, 0.25);
+}
+
+/* --------------------------------------------------------------------------
    抽屉内执行记录瞬态化（issue #197）：运行中单行状态 + 完成后按轮折叠摘要
    -------------------------------------------------------------------------- */
 
