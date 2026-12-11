@@ -108,7 +108,7 @@ Agent 面板的模式入口与工作台外壳。本规格约束模式切换入�
 - **THEN** 强调色停止随时间漂移并保持当前配色
 
 ### Requirement: 指令发起与消息流
-对话面板必须(SHALL)提供输入框供用户发起自然语言指令,并以消息流展示用户指令与 Agent 回复(文本回复流式呈现)。一条用户消息即一条用户指令,发起时生成新的 episode(见 agent-runtime 规格)。
+全屏对话视图的对话面板与画布统一指令栏（CanvasCommandBar）必须（SHALL）提供输入框供用户发起自然语言指令，右侧「对话与审计」抽屉中的 `AgentPanel`（`variant="sidebar"`）只读展示对话与执行历史；对话面板必须以消息流展示用户指令与 Agent 回复（文本回复流式呈现）。一条用户消息即一条用户指令，发起时生成新的 episode（见 agent-runtime 规格）。
 
 #### Scenario: Mock 对话往返
 - **WHEN** 用户在 Mock 模式下发送一条指令

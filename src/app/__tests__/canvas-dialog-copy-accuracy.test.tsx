@@ -204,7 +204,8 @@ describe('「关闭画布」菜单项说明与确认弹窗去向(issue #152)', (
   it('还有其它画布:说明点名将切换到的那一张,确认后停留在工作区并切到点名的那张', async () => {
     seedSessions([RELEASE, PROTOTYPE], RELEASE.id)
     const { container } = await renderWorkspace()
-    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(3)
+    // 画布会话恢复与图层渲染可能晚于 workbench-shell 出现,需等元素挂载完成再断言初始态
+    await waitFor(() => expect(container.querySelectorAll('[data-element-id]')).toHaveLength(3))
 
     const menuItem = openCloseCanvasMenu()
     expect(closeCanvasMenuDescription()).toBe('删除当前画布并切换到「原型草图」')

@@ -127,9 +127,9 @@ test.describe('字号下限与可读性 · issue #148', () => {
 
     for (const preset of THEME_PRESETS) {
       await switchThemePreset(page, preset.id as ThemePresetId)
-      // 双击画布空白处打开就地编辑框（画布坐标取舞台中央）
+      // 双击画布空白处打开就地编辑框（避开空白画布居中破冰卡区域）
       const stage = (await page.locator('.canvas-stage').boundingBox())!
-      await page.mouse.dblclick(stage.x + stage.width / 2, stage.y + stage.height / 2)
+      await page.mouse.dblclick(stage.x + 120, stage.y + 120)
       const editor = page.getByTestId('inline-text-editor')
       await expect(editor).toBeVisible()
 

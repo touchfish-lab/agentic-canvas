@@ -8,7 +8,12 @@
  *   插槽未传入(undefined / null / false)时不渲染任何占位 DOM。
  */
 
-import type { CSSProperties, ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+
+/** 抽屉展开后，未被遮挡的舞台宽度低于该阈值时进入覆盖态，避免指令栏与轻提示被压扁或挤出舞台 */
+const MIN_STAGE_WIDTH_FOR_SIDE_BY_SIDE = 320
+/** 与 workbench.css 中 `.workbench-drawer` 的 `max-width: calc(100% - 24px)` 保持一致 */
+const DRAWER_MAX_WIDTH_GUTTER = 24
 
 export interface WorkbenchShellProps {
   /** 顶栏 */
@@ -47,7 +52,34 @@ export function WorkbenchShell({
   drawerOpen,
   drawerWidth = 0,
 }: WorkbenchShellProps) {
+  const stageShown = hasSlot(stage)
   const drawerShown = drawerOpen && hasSlot(drawer)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [bodyWidth, setBodyWidth] = useState(0)
+
+  useLayoutEffect(() => {
+    const node = bodyRef.current
+    if (node === null) return
+    const updateWidth = () => {
+      const next = Math.round(node.clientWidth)
+      setBodyWidth((prev) => (prev === next ? prev : next))
+    }
+    updateWidth()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(updateWidth)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [stageShown])
+
+  const effectiveDrawerWidth = drawerShown
+    ? bodyWidth > 0
+      ? Math.min(drawerWidth, Math.max(0, bodyWidth - DRAWER_MAX_WIDTH_GUTTER))
+      : drawerWidth
+    : 0
+  const drawerCoversStage =
+    drawerShown &&
+    bodyWidth > 0 &&
+    bodyWidth - effectiveDrawerWidth < MIN_STAGE_WIDTH_FOR_SIDE_BY_SIDE
   const bodyStyle = {
     '--workbench-drawer-inset': `${drawerShown ? drawerWidth : 0}px`,
   } as CSSProperties
@@ -55,11 +87,13 @@ export function WorkbenchShell({
     <section className="workspace" data-testid="workbench-shell">
       {topbar}
       {secondaryView}
-      {hasSlot(stage) && (
+      {stageShown && (
         <div
+          ref={bodyRef}
           className="workspace-body"
           data-testid="workspace-body"
           data-drawer-open={drawerShown ? 'true' : 'false'}
+          data-drawer-covers-stage={drawerCoversStage ? 'true' : 'false'}
           style={bodyStyle}
         >
           {stage}

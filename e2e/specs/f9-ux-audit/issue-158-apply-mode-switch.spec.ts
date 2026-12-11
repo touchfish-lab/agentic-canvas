@@ -6,11 +6,7 @@ import {
   switchThemePreset,
   type ContrastSample,
 } from '../../helpers/a11y'
-import {
-  ensureRightDrawerOpen,
-  openBlankCanvasWorkspace,
-  sendPromptInRightAgent,
-} from '../../helpers/workbench'
+import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/workbench'
 
 const PRESET_IDS = THEME_PRESETS.map((preset) => preset.id) as readonly ThemePresetId[]
 const APPLY_MODES = ['auto', 'preview'] as const
@@ -176,27 +172,26 @@ test.describe('F9 体验巡查修复回归 · issue #158 应用方式开关', ()
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
-    await ensureRightDrawerOpen(page)
-    const workbench = page.getByTestId('right-workbench')
+    const commandBar = page.locator('.canvas-command-bar')
     const elements = page.locator('.canvas-frame svg g[data-element-id]')
-    const approvalCard = workbench.getByTestId('dryrun-approval-card')
-    const sendButton = workbench.getByRole('button', { name: '发送' })
+    const approvalCard = commandBar.getByTestId('dryrun-approval-card')
+    const sendButton = commandBar.getByRole('button', { name: '发送' })
 
     // 1. 清空本地数据后的默认状态：自动应用生效，开关高亮「自动应用」，另一项未激活
-    await expectApplyMode(workbench, 'auto')
-    // 两个选项都可见，开关完整落在右侧协作舱内而不被裁切
-    const { group, autoApply, preview } = switchIn(workbench)
+    await expectApplyMode(commandBar, 'auto')
+    // 两个选项都可见，开关完整落在统一画布指令栏内而不被裁切
+    const { group, autoApply, preview } = switchIn(commandBar)
     await expect(autoApply).toBeVisible()
     await expect(preview).toBeVisible()
-    const [switchBox, workbenchBox] = await Promise.all([
+    const [switchBox, commandBarBox] = await Promise.all([
       group.boundingBox(),
-      workbench.boundingBox(),
+      commandBar.boundingBox(),
     ])
     expect(switchBox).not.toBeNull()
-    expect(workbenchBox).not.toBeNull()
-    expect(switchBox!.x).toBeGreaterThanOrEqual(workbenchBox!.x)
+    expect(commandBarBox).not.toBeNull()
+    expect(switchBox!.x).toBeGreaterThanOrEqual(commandBarBox!.x)
     expect(switchBox!.x + switchBox!.width).toBeLessThanOrEqual(
-      workbenchBox!.x + workbenchBox!.width,
+      commandBarBox!.x + commandBarBox!.width,
     )
 
     // 2. 自动应用：指令直接落库为 6 个元素，全程不出现预览确认卡
@@ -206,8 +201,8 @@ test.describe('F9 体验巡查修复回归 · issue #158 应用方式开关', ()
     await expect(approvalCard).toHaveCount(0)
 
     // 3. 点一下「改动前先预览」：高亮项与 aria-pressed 翻转，悬停提示随之互换
-    await workbench.getByTestId(PREVIEW_TEST_ID).click()
-    await expectApplyMode(workbench, 'preview')
+    await commandBar.getByTestId(PREVIEW_TEST_ID).click()
+    await expectApplyMode(commandBar, 'preview')
 
     // 4. 预览：改动前出现确认卡与半透明预览层，拒绝后画布元素数量不变
     await sendPromptInRightAgent(page, '生成示例流程图')
@@ -215,36 +210,35 @@ test.describe('F9 体验巡查修复回归 · issue #158 应用方式开关', ()
     await expect(approvalCard).toHaveAttribute('data-approval-reason', 'preview')
     await expect(page.locator('g[data-layer="dry-run-preview"]')).toBeVisible()
     await expect(elements).toHaveCount(6)
-    await workbench.getByTestId('dryrun-reject-btn').click()
+    await commandBar.getByTestId('dryrun-reject-btn').click()
     await expect(approvalCard).toHaveCount(0)
     await expect(elements).toHaveCount(6)
     await expect(sendButton).toBeVisible()
 
     // 5. 切回「自动应用」：同一条指令不再弹确认卡，6 个新元素直接追加写入画布（6 → 12）
-    await workbench.getByTestId(AUTO_APPLY_TEST_ID).click()
-    await expectApplyMode(workbench, 'auto')
+    await commandBar.getByTestId(AUTO_APPLY_TEST_ID).click()
+    await expectApplyMode(commandBar, 'auto')
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(elements).toHaveCount(12)
     await expect(sendButton).toBeVisible()
     await expect(approvalCard).toHaveCount(0)
 
     // 6. 开关反映的是持久化后的实际模式：切到预览再刷新页面，仍高亮「改动前先预览」
-    await workbench.getByTestId(PREVIEW_TEST_ID).click()
-    await expectApplyMode(workbench, 'preview')
+    await commandBar.getByTestId(PREVIEW_TEST_ID).click()
+    await expectApplyMode(commandBar, 'preview')
     await page.reload()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
-    await expectApplyMode(page.getByTestId('right-workbench'), 'preview')
+    await expect(page.locator('.canvas-command-bar')).toBeVisible()
+    await expectApplyMode(page.locator('.canvas-command-bar'), 'preview')
   })
 
   test('@F9.16 8 套主题预设下两种生效模式的激活项与未激活项均可区分且文字对比度不低于 3:1', async ({
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
-    await ensureRightDrawerOpen(page)
-    const workbench = page.getByTestId('right-workbench')
-    const { group, autoApply, preview } = switchIn(workbench)
-    const modelPill = workbench.getByTestId('model-config-trigger')
-    const thinkingActive = workbench.getByTestId('thinking-effort-off')
+    const commandBar = page.locator('.canvas-command-bar')
+    const { group, autoApply, preview } = switchIn(commandBar)
+    const modelPill = commandBar.getByTestId('model-config-trigger')
+    const thinkingActive = commandBar.getByTestId('thinking-effort-off')
     const neighborStyles = new Map<string, string>()
 
     for (const mode of APPLY_MODES) {
@@ -252,14 +246,14 @@ test.describe('F9 体验巡查修复回归 · issue #158 应用方式开关', ()
       if ((await target.getAttribute('aria-pressed')) !== 'true') {
         await target.click()
       }
-      await expectApplyMode(workbench, mode)
+      await expectApplyMode(commandBar, mode)
 
       for (const presetId of PRESET_IDS) {
         await switchThemePreset(page, presetId)
         await settleStyles(group)
 
         // 主题只改变配色：开关的状态语义不随主题变化
-        await expectApplyMode(workbench, mode)
+        await expectApplyMode(commandBar, mode)
         const active = mode === 'auto' ? autoApply : preview
         const inactive = mode === 'auto' ? preview : autoApply
         const activeLabel = `${presetId} · 激活项「${optionLabels(mode).active[0]}」`
@@ -306,24 +300,25 @@ test.describe('F9 体验巡查修复回归 · issue #158 应用方式开关', ()
     }
   })
 
-  test('@F9.16 右侧协作舱与全屏专注对话视图的应用方式开关显示一致并同步切换', async ({ page }) => {
+  test('@F9.16 统一画布指令栏与全屏专注对话视图的应用方式开关显示一致并同步切换', async ({
+    page,
+  }) => {
     await openBlankCanvasWorkspace(page)
-    await ensureRightDrawerOpen(page)
-    const workbench = page.getByTestId('right-workbench')
-    const sidebar = switchIn(workbench)
+    const commandBar = page.locator('.canvas-command-bar')
+    const barSwitch = switchIn(commandBar)
     const feedRoot = page.locator('.agent-feed')
     const feed = switchIn(feedRoot)
 
-    // 1. 右侧协作舱默认自动应用
-    await expectApplyMode(workbench, 'auto')
-    const sidebarAuto = await readSwitchState(sidebar.group)
+    // 1. 统一画布指令栏默认自动应用
+    await expectApplyMode(commandBar, 'auto')
+    const barAuto = await readSwitchState(barSwitch.group)
 
     // 2. 进入全屏专注对话视图：开关的文案、aria-pressed、激活类与悬停提示逐项相同
     await page.getByTestId('canvas-more-btn').click()
     await page.getByRole('menuitem', { name: /^AI 协作/ }).click()
     await expect(feed.group).toBeVisible()
     await expectApplyMode(feedRoot, 'auto')
-    expect(await readSwitchState(feed.group)).toEqual(sidebarAuto)
+    expect(await readSwitchState(feed.group)).toEqual(barAuto)
 
     // 3. 在全屏对话视图里切到「改动前先预览」；激活项文字对比度同样不低于 3:1
     await feed.preview.click()
@@ -350,17 +345,20 @@ test.describe('F9 体验巡查修复回归 · issue #158 应用方式开关', ()
       composerBox!.x + composerBox!.width,
     )
 
-    // 4. 回到画布视图：右侧协作舱反映切换后的模式，与全屏对话视图逐项一致
+    // 4. 回到画布视图：统一画布指令栏反映切换后的模式，与全屏对话视图逐项一致
     await page.locator('.sidebar-nav button[title="画布工作区"]').click()
-    await expect(workbench).toBeVisible()
-    await expectApplyMode(workbench, 'preview')
-    expect(await readSwitchState(sidebar.group)).toEqual(feedPreview)
+    await expect(commandBar).toBeVisible()
+    await expectApplyMode(commandBar, 'preview')
+    expect(await readSwitchState(barSwitch.group)).toEqual(feedPreview)
 
-    // 5. 在右侧协作舱切回「自动应用」，全屏对话视图同步
-    await sidebar.autoApply.click()
-    await expectApplyMode(workbench, 'auto')
-    const sidebarAutoAgain = await readSwitchState(sidebar.group)
-    expect(sidebarAutoAgain).toEqual(sidebarAuto)
-    expect(await readSwitchState(feed.group)).toEqual(sidebarAutoAgain)
+    // 5. 在统一画布指令栏切回「自动应用」，再次切入全屏对话视图时同步一致
+    await barSwitch.autoApply.click()
+    await expectApplyMode(commandBar, 'auto')
+    const barAutoAgain = await readSwitchState(barSwitch.group)
+    expect(barAutoAgain).toEqual(barAuto)
+    await page.getByTestId('canvas-more-btn').click()
+    await page.getByRole('menuitem', { name: /^AI 协作/ }).click()
+    await expect(feed.group).toBeVisible()
+    expect(await readSwitchState(feed.group)).toEqual(barAutoAgain)
   })
 })

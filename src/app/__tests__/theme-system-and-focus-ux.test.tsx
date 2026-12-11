@@ -236,7 +236,7 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     expect(screen.getByTestId('right-workbench')).toBeTruthy()
   })
 
-  it('选中元素工具条「就地微调」气泡可提交局部指令并触发 AI 协作响应', async () => {
+  it('选中元素工具条 AI 按钮聚焦统一画布指令栏，携带选区 Chip 提交局部指令并触发响应', async () => {
     const { container } = await enterBlankWorkspace()
 
     // 生成模板元素并选中一个图形节点
@@ -251,12 +251,14 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     fireEvent.click(firstShape)
 
     const toolbar = await screen.findByTestId('selection-toolbar')
-    fireEvent.click(within(toolbar).getByTestId('selection-inline-ai-toggle'))
+    expect(within(toolbar).queryByTestId('selection-inline-ai-toggle')).toBeNull()
+    fireEvent.click(within(toolbar).getByTestId('selection-ask-ai'))
 
-    const inlinePanel = await screen.findByTestId('selection-inline-ai-panel')
-    const inlineInput = within(inlinePanel).getByTestId('selection-inline-ai-input')
-    fireEvent.change(inlineInput, { target: { value: '把文字精简为三个字' } })
-    fireEvent.click(within(inlinePanel).getByTestId('selection-inline-ai-submit'))
+    const commandBar = screen.getByTestId('command-bar-docked')
+    const input = within(commandBar).getByLabelText('指令输入')
+    expect(input).toHaveFocus()
+    fireEvent.change(input, { target: { value: '把文字精简为三个字' } })
+    fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
 
     expect(screen.queryByTestId('selection-inline-ai-panel')).toBeNull()
     const dock = screen.getByTestId('right-workbench')

@@ -154,3 +154,47 @@ export function createTemplateElements(
       return mindmapTemplate(themed)
   }
 }
+
+/**
+ * 构造「含逻辑漏洞的订单状态流」示例（issue #192）：
+ * - 主流程：待支付 → 已支付 → 已发货 → 已完成 / 已取消；
+ * - 内置 3 类可被 analyzeCanvasHealth 检出的结构瑕疵：
+ *   1) isolated-node：「售后退款审核」未与任何节点建立连线；
+ *   2) overlapping-nodes：「风控复核」与「异常人工介入」存在明显面积重叠；
+ *   3) empty-shape：从「已取消」连出的空白图形尚未填写说明文案。
+ */
+export function createFlawedOrderFlowSample(canvasTheme?: CanvasVisualTheme): CanvasElement[] {
+  const themed = canvasTheme !== undefined
+  const title = textElement(320, 72, 560, '订单状态流（含逻辑漏洞示例）', themed)
+  const pendingPay = shapeElement(110, 210, 160, 76, '待支付', 'rectangle', themed)
+  const paid = shapeElement(340, 210, 160, 76, '已支付', 'rectangle', themed)
+  const shipped = shapeElement(570, 210, 160, 76, '已发货', 'rectangle', themed)
+  const completed = shapeElement(820, 145, 160, 76, '已完成', 'rectangle', themed)
+  const cancelled = shapeElement(820, 285, 160, 76, '已取消', 'rectangle', themed)
+
+  // 刻意内置的 3 类结构瑕疵，供体检与 AI 一键修复演示使用
+  const isolatedRefund = shapeElement(120, 470, 180, 76, '售后退款审核', 'rectangle', themed)
+  const overlapRisk = shapeElement(420, 455, 180, 76, '风控复核', 'rectangle', themed)
+  const overlapManual = shapeElement(475, 482, 180, 76, '异常人工介入', 'rectangle', themed)
+  const unnamedFollowup = shapeElement(820, 470, 160, 76, '', 'rectangle', themed)
+
+  return [
+    title,
+    pendingPay,
+    paid,
+    shipped,
+    completed,
+    cancelled,
+    isolatedRefund,
+    overlapRisk,
+    overlapManual,
+    unnamedFollowup,
+    connectorElement(pendingPay.id, paid.id, themed),
+    connectorElement(paid.id, shipped.id, themed),
+    connectorElement(shipped.id, completed.id, themed),
+    connectorElement(pendingPay.id, cancelled.id, themed),
+    connectorElement(paid.id, overlapRisk.id, themed),
+    connectorElement(overlapRisk.id, overlapManual.id, themed),
+    connectorElement(cancelled.id, unnamedFollowup.id, themed),
+  ]
+}

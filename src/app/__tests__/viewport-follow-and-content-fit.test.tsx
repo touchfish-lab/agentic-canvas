@@ -37,8 +37,9 @@ const LAYOUT: StageLayout = {
 
 const ARTBOARD_SCALE = 764 / 1200
 
-/** 右侧协作舱输入框空闲时的占位文案; Agent 运行中与等待确认时都会换成别的提示 */
-const IDLE_PLACEHOLDER = '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
+/** 统一指令栏底部常驻态空闲时的占位文案; Agent 运行中与等待确认时都会换成别的提示 */
+const IDLE_PLACEHOLDER = '描述修改或继续创作，键入 @ 提及元素，或 / 选用画布技能…'
+const LAUNCHER_IDLE_PLACEHOLDER = '粘贴一段 PRD / OpenSpec / 会议纪要，或输入主题…'
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -118,7 +119,7 @@ async function openWorkspace(): Promise<void> {
 }
 
 function composerInput(): HTMLTextAreaElement {
-  return within(rightWorkbench()).getByLabelText('指令输入') as HTMLTextAreaElement
+  return screen.getByLabelText('指令输入') as HTMLTextAreaElement
 }
 
 function sendPrompt(prompt: string): void {
@@ -133,11 +134,14 @@ function sendPrompt(prompt: string): void {
  * 文案都会变), 再多等一拍让回合结束后的收尾(含视图跟随)落地。
  */
 async function waitForTurnEnd(): Promise<void> {
-  await waitFor(() => expect(composerInput().placeholder).toBe(IDLE_PLACEHOLDER))
+  await waitFor(() => {
+    const ph = composerInput().placeholder
+    expect(ph === IDLE_PLACEHOLDER || ph === LAUNCHER_IDLE_PLACEHOLDER).toBe(true)
+  })
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 40))
   })
-  expect(within(rightWorkbench()).queryByRole('button', { name: '停止' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '停止' })).toBeNull()
 }
 
 /** 发送一条指令并等这一轮结束 */
@@ -228,14 +232,14 @@ describe('视图跟随(#146)', () => {
     await openWorkspace()
     await generateOnce(6)
     await generateOnce(12)
-    fireEvent.click(within(rightWorkbench()).getByTestId('preview-mode-toggle'))
+    fireEvent.click(screen.getByTestId('preview-mode-toggle'))
     sendPrompt('生成示例流程图')
-    await within(rightWorkbench()).findByTestId('dryrun-approval-card')
+    await screen.findByTestId('dryrun-approval-card')
     expect(elementGroups()).toHaveLength(12)
   }
 
   async function approveAndSettle(): Promise<void> {
-    fireEvent.click(within(rightWorkbench()).getByTestId('dryrun-approve-btn'))
+    fireEvent.click(screen.getByTestId('dryrun-approve-btn'))
     await waitFor(() => expect(elementGroups()).toHaveLength(18))
     await waitForTurnEnd()
     // 留出视图跟随本该发生的时间(过渡 220ms)

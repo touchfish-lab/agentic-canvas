@@ -71,10 +71,10 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
 
     // 归因透镜默认关闭(#195),本用例先显式开启再验证图例与角标
     fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
-    // 先展开抽屉并通过 Mock Agent 创建 6 个元素 (origin: 'agent')
+    // 先展开抽屉并通过统一指令栏驱动 Mock Agent 创建 6 个元素 (origin: 'agent')
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     const drawer = screen.getByTestId('right-workbench')
-    const input = drawer.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
       '[data-agent-input]',
     )!
     fireEvent.change(input, {

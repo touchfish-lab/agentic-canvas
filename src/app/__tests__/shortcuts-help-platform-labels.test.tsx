@@ -60,7 +60,7 @@ function helpButton(): HTMLElement {
 }
 
 function agentInput(): HTMLElement {
-  return within(screen.getByTestId('right-workbench')).getByLabelText('指令输入')
+  return screen.getByLabelText('指令输入')
 }
 
 async function openHelpAndAssertOpen(): Promise<HTMLElement> {

@@ -476,6 +476,9 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     ctx: MockTurnPlanContext,
   ): AsyncGenerator<MockDynamicStep, void, void> {
     const message = ctx.input.message.trim()
+    // 剥离 composePromptWithContext 自动拼接的「针对元素 …：」前缀，避免元素可读名（如「左上角的连线」）
+    // 命中连线/排布/只读问答等意图正则而误判用户真实指令
+    const intentMessage = message.replace(/^针对元素[^：:]+[：:]\s*/, '')
     let callSeq = 0
     const nextCall = (toolName: string, input: Readonly<Record<string, unknown>>): ToolCall => {
       callSeq += 1
@@ -483,7 +486,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       return { callId: `mock-${prefix}-${callSeq}`, toolName, input }
     }
 
-    const sceneTemplate = detectSceneTemplate(message)
+    const sceneTemplate = detectSceneTemplate(intentMessage)
 
     /** 一批元素的用户可读名称，拼成一句话；回复里一律用它指代元素，不输出元素 ID */
     const namesOf = (ids: readonly string[], limit = 6): string =>
@@ -630,7 +633,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       if (findingKinds.has('overlapping-elements') || findingKinds.has('hierarchy-disorder')) {
         const targets = visibleFreeNodes(deps.getSnapshot()).slice(0, 50)
         if (targets.length >= 2) {
-          const layout = pickArrangeLayout(message, targets)
+          const layout = pickArrangeLayout(intentMessage, targets)
           const arrangeRes = await ctx.callTool(
             nextCall('arrange_elements', {
               elementIds: targets.map((item) => item.id),
@@ -751,7 +754,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     const hasExplicitToolIntent =
       sceneTemplate !== undefined ||
       isExplicitDeleteIntent ||
-      /连接|连线|串联|整理|排布|排列|对齐|网格|横向|纵向|搜索|查找|定位|找一下/.test(message)
+      /连接|连线|串联|整理|排布|排列|对齐|网格|横向|纵向|搜索|查找|定位|找一下/.test(intentMessage)
 
     const hasPoliteActionPrefix =
       /^(?:嗨.*麻烦|请|麻烦|能|可以|能否|能不能)?(?:帮我)?(?:针对元素[^：:]+[：:])?\s*(?:画|生成|创建|绘制|制作|新建|把|将|连接|连线|串联|整理|排布|排列|批量)?(?:删除|移除|清除|清空|用\s*(?:arrange_elements|connect_elements))?/.test(
@@ -762,12 +765,13 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       )
 
     const isExplicitReadOnlyInquiry =
-      !/搜索|查找|定位|找一下/.test(message) &&
+      !/搜索|查找|定位|找一下/.test(intentMessage) &&
       !isExplicitDeleteIntent &&
       (/解释|介绍|说明一下|讲一下|为什么|为何|画布有什么|有哪些元素|几个元素|什么元素/.test(
-        message,
+        intentMessage,
       ) ||
-        (!hasPoliteActionPrefix && /(?:怎么|如何|是否|有没有|吗[？?]?$|[？?]$)/.test(message)))
+        (!hasPoliteActionPrefix &&
+          /(?:怎么|如何|是否|有没有|吗[？?]?$|[？?]$)/.test(intentMessage)))
 
     // 3. 画布现状与选区/@ 提及问答（显式只读提问优先，避免误触发写工具改写画布）
     if (
@@ -867,7 +871,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     }
 
     // 4. 节点连线意图（优先作用于 @ 提及目标，其次当前选区）
-    if (/连接|连线|串联/.test(message)) {
+    if (/连接|连线|串联/.test(intentMessage)) {
       const { pairs } = computeMissingConnections(deps.getSnapshot(), true, mentionedIds)
       if (pairs.length === 0) {
         yield {
@@ -901,7 +905,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     }
 
     // 5. 版面整理意图（优先作用于 @ 提及目标，其次当前选区）
-    if (/整理|排布|排列|对齐|网格|横向|纵向/.test(message)) {
+    if (/整理|排布|排列|对齐|网格|横向|纵向/.test(intentMessage)) {
       const snapshot = deps.getSnapshot()
       const focusIds = mentionedIds.length > 0 ? mentionedIds : snapshot.selectedIds
       const selected = focusIds
@@ -921,7 +925,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         }
         return
       }
-      const layout = pickArrangeLayout(message, targets)
+      const layout = pickArrangeLayout(intentMessage, targets)
       const result = await ctx.callTool(
         nextCall('arrange_elements', {
           elementIds: targets.map((item) => item.id),

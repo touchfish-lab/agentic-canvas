@@ -42,20 +42,32 @@ export interface ContextChipsRailProps {
   readonly onRemoveSkill: () => void
   readonly mentionedElements: readonly MentionedElementRef[]
   readonly onRemoveMention: (id: string) => void
+  /** 画布选区自动跟随生成的引用 Chip（取消选择时自动移除，与手动 `@` Chip 区分） */
+  readonly selectionElements?: readonly MentionedElementRef[]
+  readonly onDismissSelection?: (id: string) => void
   readonly onHoverElement?: (id: string | null) => void
   readonly selectedCount?: number
 }
 
-/** 输入框上方已挂载上下文胶囊条（技能、@ 提及节点、当前选区摘要） */
+/** 输入框上方已挂载上下文胶囊条（技能、@ 提及节点、自动选区节点或选区计数） */
 export function ContextChipsRail({
   activeSkill,
   onRemoveSkill,
   mentionedElements,
   onRemoveMention,
+  selectionElements,
+  onDismissSelection,
   onHoverElement,
   selectedCount = 0,
 }: ContextChipsRailProps) {
-  if (activeSkill === null && mentionedElements.length === 0 && selectedCount === 0) {
+  const autoSelection = selectionElements ?? []
+  const showLegacySelectionPill = selectionElements === undefined && selectedCount > 0
+  if (
+    activeSkill === null &&
+    mentionedElements.length === 0 &&
+    autoSelection.length === 0 &&
+    !showLegacySelectionPill
+  ) {
     return null
   }
   return (
@@ -76,11 +88,40 @@ export function ContextChipsRail({
           </button>
         </span>
       )}
+      {autoSelection.map((item) => (
+        <span
+          key={`sel-${item.id}`}
+          className="ctx-chip is-selection-chip"
+          data-testid={`selection-chip-${item.id}`}
+          data-chip-source="selection"
+          onMouseEnter={() => onHoverElement?.(item.id)}
+          onMouseLeave={() => onHoverElement?.(null)}
+        >
+          <span className="ctx-chip-icon" aria-hidden="true">
+            ▣
+          </span>
+          <span className="ctx-chip-text">{item.label}</span>
+          {onDismissSelection !== undefined && (
+            <button
+              type="button"
+              className="ctx-chip-remove"
+              aria-label={`忽略选区元素 ${item.label}`}
+              onClick={() => {
+                onHoverElement?.(null)
+                onDismissSelection(item.id)
+              }}
+            >
+              ×
+            </button>
+          )}
+        </span>
+      ))}
       {mentionedElements.map((item) => (
         <span
           key={item.id}
           className="ctx-chip is-mention"
           data-testid={`mention-chip-${item.id}`}
+          data-chip-source="manual"
           onMouseEnter={() => onHoverElement?.(item.id)}
           onMouseLeave={() => onHoverElement?.(null)}
         >
@@ -101,7 +142,7 @@ export function ContextChipsRail({
           </button>
         </span>
       ))}
-      {selectedCount > 0 && (
+      {showLegacySelectionPill && (
         <span
           className="ctx-chip is-selection"
           data-testid="composer-selection-pill"
@@ -482,6 +523,7 @@ export function AddContextControl({
                         setActiveState({ key: listKey, index: idx })
                         emitHover(item.id)
                       }}
+                      onMouseMove={() => emitHover(item.id)}
                       onMouseLeave={() => emitHover(null)}
                       onClick={() => selectMentionOption(item)}
                     >

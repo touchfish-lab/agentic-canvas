@@ -350,12 +350,11 @@ describe('图层列表、@ 提及与命令面板不显示元素 ID', () => {
     }
     closeCommandPalette()
 
-    // @ 提及选择器（经 `+` 菜单打开，带搜索框）：选项名称与图层副标题一致，不含元素 ID
-    fireEvent.click(screen.getByTestId('right-tab-agent'))
-    const dock = screen.getByTestId('right-workbench')
-    fireEvent.click(within(dock).getByTestId('composer-add-context-btn'))
-    fireEvent.click(await within(dock).findByTestId('ctx-action-mentions'))
-    const menuPicker = await within(dock).findByTestId('mention-picker')
+    // @ 提及选择器（经统一指令栏 `+` 菜单打开，带搜索框）：选项名称与图层副标题一致，不含元素 ID
+    const commandBar = screen.getByTestId('command-bar-docked')
+    fireEvent.click(within(commandBar).getByTestId('composer-add-context-btn'))
+    fireEvent.click(await within(commandBar).findByTestId('ctx-action-mentions'))
+    const menuPicker = await within(commandBar).findByTestId('mention-picker')
     const search = within(menuPicker).getByLabelText('筛选画布元素')
     expect(search.getAttribute('placeholder')).toBe('搜索画布元素名称…')
     expect(menuPicker.textContent).not.toContain('el-id-')
@@ -366,14 +365,14 @@ describe('图层列表、@ 提及与命令面板不显示元素 ID', () => {
 
     // 键入 `@` 内联唤起的浮层同样不含元素 ID，选中后胶囊显示该名称
     fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(within(dock).queryByTestId('mention-picker')).toBeNull())
-    const input = within(dock).getByLabelText('指令输入')
+    await waitFor(() => expect(within(commandBar).queryByTestId('mention-picker')).toBeNull())
+    const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '请优化 @' } })
-    const picker = await within(dock).findByTestId('mention-picker')
+    const picker = await within(commandBar).findByTestId('mention-picker')
     expect(picker.textContent).not.toContain('el-id-')
 
     fireEvent.click(screen.getByTestId(`mention-option-${ids[1]}`))
-    const chip = within(dock).getByTestId(`mention-chip-${ids[1]}`)
+    const chip = within(commandBar).getByTestId(`mention-chip-${ids[1]}`)
     expect(chip.textContent).toContain(subtitles[1]!)
     expect(chip.textContent).not.toContain('el-id-')
     expect(chip.textContent).not.toContain(ids[1]!)
@@ -472,14 +471,15 @@ describe('用户可见文案检索：界面各处不再出现元素 ID', () => {
     await waitFor(() => expect(document.querySelectorAll('.audit-card').length).toBeGreaterThan(0))
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
 
-    // @ 提及选择器
-    fireEvent.click(screen.getByTestId('right-tab-agent'))
-    const dock = screen.getByTestId('right-workbench')
-    fireEvent.change(within(dock).getByLabelText('指令输入'), { target: { value: '请优化 @' } })
-    await within(dock).findByTestId('mention-picker')
+    // @ 提及选择器（统一指令栏）
+    const commandBar = screen.getByTestId('command-bar-docked')
+    fireEvent.change(within(commandBar).getByLabelText('指令输入'), {
+      target: { value: '请优化 @' },
+    })
+    await within(commandBar).findByTestId('mention-picker')
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
     fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(within(dock).queryByTestId('mention-picker')).toBeNull())
+    await waitFor(() => expect(within(commandBar).queryByTestId('mention-picker')).toBeNull())
 
     // 命令面板（含元素条目）
     const palette = openCommandPalette('')

@@ -98,13 +98,13 @@ describe('从错误气泡打开设置(完整链路)', () => {
   async function triggerProvider401(): Promise<HTMLElement> {
     render(<App />)
 
-    // 顶栏切到真实模型，展开抽屉并发送指令:请求打到同源代理,被拦截为 401
+    // 顶栏切到真实模型，展开抽屉并通过统一指令栏发送指令:请求打到同源代理,被拦截为 401
     fireEvent.change(screen.getByRole('combobox', { name: 'Agent 模式' }), {
       target: { value: 'real' },
     })
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     const drawer = screen.getByTestId('right-workbench')
-    const input = drawer.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
       '[data-agent-input]',
     )!
     fireEvent.change(input, { target: { value: '画一个三层架构图' } })
