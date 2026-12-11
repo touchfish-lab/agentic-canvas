@@ -122,3 +122,51 @@ export async function sendPromptInRightAgent(page: Page, prompt: string): Promis
   await input.fill(prompt)
   await input.press('Enter')
 }
+
+/**
+ * 等待指定轮次的执行记录摘要落定并显式展开（issue #197 按轮折叠交互）。
+ *
+ * 两阶段等待：先用摘要总数确认该轮已从「运行中单行状态」收口为折叠摘要，再核对该轮
+ * `data-expanded`；仅当处于折叠态时点击展开，避免 `.last().click()` 在运行中或已展开时
+ * 命中错误轮次 / 反向收起。不使用固定睡眠，且展开结果由断言复核。
+ */
+export async function expandEpisodeSummary(
+  page: Page,
+  options: { readonly expectedCount: number; readonly index: number },
+) {
+  const workbench = page.getByTestId('right-workbench')
+  const summaries = workbench.getByTestId('exec-episode-summary')
+  await expect(summaries).toHaveCount(options.expectedCount)
+  const summary = summaries.nth(options.index)
+  await expect(summary).toBeVisible()
+  // 判断目标轮次是否已展开；运行中轮次渲染为 exec-live-status，不产生折叠摘要
+  await expect(summary).toHaveAttribute('data-expanded', /^(true|false)$/)
+  if ((await summary.getAttribute('data-expanded')) !== 'true') {
+    await summary.locator('.exec-episode-summary-toggle').click()
+  }
+  await expect(summary).toHaveAttribute('data-expanded', 'true')
+  const cards = summary.locator('xpath=..').getByTestId('exec-episode-cards')
+  await expect(cards).toBeVisible()
+  return cards
+}
+
+/** 显式展开「查看结果」/「入参」details 并返回其正文定位器，供结构化断言精确命中 */
+export async function expandRecordDetails(
+  card: ReturnType<Page['locator']>,
+  kind: 'result' | 'params',
+) {
+  if (kind === 'result') {
+    const details = card.getByTestId('exec-result')
+    if ((await details.getAttribute('open')) === null) {
+      await details.getByTestId('exec-result-toggle').click()
+    }
+    await expect(details).toHaveAttribute('open', '')
+    return details.getByTestId('exec-result-body')
+  }
+  const details = card.locator('.exec-params')
+  if ((await details.getAttribute('open')) === null) {
+    await details.locator('summary').click()
+  }
+  await expect(details).toHaveAttribute('open', '')
+  return details.locator('pre[aria-label="入参摘要"]')
+}
