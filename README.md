@@ -18,7 +18,7 @@
 | **可控 Agent Harness**              | 洋葱圈中间件管道（`beforeModel` / `beforeTool` / `afterTool` / `onError` / `onComplete`）、步数与死循环熔断、**运行中实时 Steering 插话纠偏**、非预览模式下**批量删除自动保护**（`dryRun` 含级联子元素/连线 `>= 3` 强制确认）与场景路由守卫                                                                                                                          |
 | **结构化场景与离线体检**            | 确定性排版引擎一键生成与重排思维导图、时间线、对比表、产品海报与编辑海报（`create_scene` / `reflow_scene`）；零依赖纯规则引擎 `inspect_canvas` 主动检出孤立节点、重叠遮挡、层级环路、重复文案与空白图形，并一键交由 AI 修复                                                                                                                                          |
 | **归因事务与多人协同**              | 用户 / AI / 远端协作者所有操作统一封装为 `AttributedTransaction`（含 `origin`、`actorId`、`episode`、`hlc`），支持三方归因着色、按轮次精准撤回、「谁改了什么」版本汇报；自研 `/ws/collab` 房间中继 + `(HLC, actorId)` 元素级 LWW 强最终一致收敛，断网自动降级单机                                                                                                    |
-| **全链路质量与 AI 评测**            | 三层测试防线（Vitest 单元集成 + `fast-check` 混沌属性测试 + **64/64** 真机 Playwright 功能矩阵）+ **36 题 Golden / 108 题抗饱和扰动**无头 AI 评测 + **8 项定向变异探针**                                                                                                                                                                                             |
+| **全链路质量与 AI 评测**            | 三层测试防线（Vitest 单元集成 + `fast-check` 混沌属性测试 + **65/65** 真机 Playwright 功能矩阵）+ **36 题 Golden / 108 题抗饱和扰动**无头 AI 评测 + **8 项定向变异探针**                                                                                                                                                                                             |
 
 ---
 
@@ -122,7 +122,7 @@ flowchart TB
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | **L1 · 单元/集成 + 覆盖率** | Vitest（`node` + `jsdom` 双环境）+ V8 内核分支覆盖率                                                                                                                                   | `npm test` / `npm run test:coverage`                          |
 | **L2 · 混沌属性测试**       | `fast-check` 随机混编创建/修改/连线/按轮次撤回不变量验证 & 多副本乱序协同 LWW 收敛验证（含反例种子固化）                                                                               | 随 `npm test` 自动执行                                        |
-| **L3 · 真机 Chromium E2E**  | 连接真实独立生产宿主运行 F1 ~ F9 共 **64/64（100%）** 功能追踪矩阵 + Repro 回归回放                                                                                                    | `npm run test:matrix` / `npm run test:e2e`                    |
+| **L3 · 真机 Chromium E2E**  | 连接真实独立生产宿主运行 F1 ~ F9 共 **65/65（100%）** 功能追踪矩阵 + Repro 回归回放                                                                                                    | `npm run test:matrix` / `npm run test:e2e`                    |
 | **无头 AI 工作流评测**      | 纯 Node 组装真实 Store + ToolRegistry + Harness，四层评分器（G1 执行自纠 / G2 规则健康分 / G3 轨迹与零误伤 / G4 可选 Rubric），覆盖 W1~W6 **36 道 Golden** 与 **108 道抗饱和扰动压测** | `npm run eval:mock` / `npm run eval:perturb` / `npm run eval` |
 | **定向变异探针审计**        | 对 8 项核心安全与算法守卫（`M1`~`M8`）实施定向变异，验证断言 **8/8（100%）击杀**                                                                                                       | `npm run test:gaps`                                           |
 
@@ -161,7 +161,7 @@ flowchart TB
 agentic-canvas/
 ├─ docs/                      # 架构、安全、QA/评测、验收演示与协作文档
 ├─ openspec/                  # OpenSpec 主规格库（specs/）与归档记录（changes/archive/）
-├─ e2e/                       # Playwright 真机 E2E 规格、64 项功能追踪矩阵与 Repro 回归包
+├─ e2e/                       # Playwright 真机 E2E 规格、65 项功能追踪矩阵与 Repro 回归包
 ├─ evals/                     # 无头 AI 工作流评测框架、36 题 Golden、扰动引擎与四层评分器
 ├─ scripts/                   # 功能矩阵校验与定向变异探针审计脚本
 ├─ src/
@@ -193,7 +193,7 @@ CI 门禁实际执行顺序：`lint` → `format:check` → `typecheck` → `tes
 | `npm run typecheck`                                       | 前端（`tsconfig.json`）、服务端（`tsconfig.server.json`）与 QA（`tsconfig.qa.json`）全量类型检查 |
 | `npm test`                                                | Vitest 单次全量测试（含 `fast-check` 混沌属性测试）                                              |
 | `npm run test:coverage`                                   | 采集核心模块 V8 分支覆盖率                                                                       |
-| `npm run test:matrix`                                     | 校验真机 E2E 64/64 功能追踪矩阵 100% 绑定                                                        |
+| `npm run test:matrix`                                     | 校验真机 E2E 65/65 功能追踪矩阵 100% 绑定                                                        |
 | `npm run test:e2e`                                        | 构建生产宿主并运行完整 Playwright 真机 Chromium E2E                                              |
 | `npm run test:gaps`                                       | 运行覆盖率缺口分析与 8 项定向变异探针击杀审计                                                    |
 | `npm run eval:mock` / `npm run eval:perturb`              | 运行 36 题离线无头 AI 评测 / 108 题抗饱和扰动压测                                                |

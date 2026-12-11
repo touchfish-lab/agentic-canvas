@@ -37,6 +37,7 @@ import { transientHighlightColor, type TransientHighlight } from '../attribution
 import { hasOpenModal } from '../interactions/modalGuard'
 import { connectorBoundingBoxFromPoints, roundedPolylinePath } from './connectorPath'
 import { ElementView } from './ElementView'
+import { type CanvasLod } from './lod'
 import { DEFAULT_CANVAS_VISUAL_THEME, HIGHLIGHT_PADDING, type CanvasVisualTheme } from './theme'
 import { useCanvasSnapshot } from './useCanvasSnapshot'
 
@@ -109,6 +110,10 @@ export interface CanvasViewProps {
   readonly plannedPreview?: PlannedChanges | null
   /** 画布视觉主题配置（缺省时使用默认亮色主题） */
   readonly canvasTheme?: CanvasVisualTheme
+  /** 当前视口的离散语义缩放层级 */
+  readonly lod?: CanvasLod
+  /** 当前视口缩放比例,用于远景字号补偿 */
+  readonly viewportScale?: number
   /** 暴露内部 SVG 节点引用供导出能力读取 */
   readonly svgRefCallback?: (svg: SVGSVGElement | null) => void
   /** 叠加层(行内文本编辑器等), 渲染在画布容器内、SVG 之上 */
@@ -245,6 +250,8 @@ export function CanvasView({
   onCreateAtPoint,
   plannedPreview = null,
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
+  lod = 'near',
+  viewportScale = 1,
   svgRefCallback,
   children,
 }: CanvasViewProps) {
@@ -1181,6 +1188,8 @@ export function CanvasView({
                 attribution={elemAttr}
                 dimmed={dimmed}
                 transientDimmed={transientDimmed}
+                lod={lod}
+                viewportScale={viewportScale}
                 canvasTheme={canvasTheme}
                 onPointerDown={(event) => beginDrag(event, element)}
               />
@@ -1209,6 +1218,8 @@ export function CanvasView({
                   attribution={elemAttr}
                   dimmed={dimmed}
                   transientDimmed={transientDimmed}
+                  lod={lod}
+                  viewportScale={viewportScale}
                   canvasTheme={canvasTheme}
                   onPointerDown={(event) => beginDrag(event, element)}
                 />
