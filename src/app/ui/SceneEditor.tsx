@@ -5,11 +5,12 @@ import type { SceneElement } from '../../shared/element'
 import type {
   ComparisonTableSpec,
   ProductMindmapSpec,
-  ProductPosterSpec,
   SceneSpec,
   TimelineSpec,
 } from '../../canvas/layout/types'
 import { validateSceneSpec } from '../../canvas/layout/validate'
+
+const SUPPORTED_SCENE_TEMPLATES = new Set(['product-mindmap', 'timeline', 'comparison-table'])
 
 interface SceneEditorProps {
   readonly scene: SceneElement
@@ -81,6 +82,7 @@ function TextAreaField({
 }
 
 export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
+  const retiredTemplate = !SUPPORTED_SCENE_TEMPLATES.has(scene.template)
   const [spec, setSpec] = useState<SceneSpec>(() => parseSpec(scene))
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -97,6 +99,7 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
     setSpec((current) => ({ ...current, ...patch }) as SceneSpec)
 
   const save = async () => {
+    if (retiredTemplate) return
     const checked = validateSceneSpec(spec)
     if (!checked.ok) {
       setError(`${checked.issue.path}: ${checked.issue.message}`)
@@ -120,7 +123,7 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
         <header className="scene-editor-header">
           <div>
             <div className="scene-editor-kicker">场景内容</div>
-            <h2>编辑 · {spec.title}</h2>
+            <h2>{retiredTemplate ? `只读查看 · ${scene.title}` : `编辑 · ${spec.title}`}</h2>
           </div>
           <button type="button" className="scene-editor-close" onClick={onClose} aria-label="关闭">
             ×
@@ -128,127 +131,112 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
         </header>
 
         <div className="scene-editor-body">
-          <section className="scene-editor-grid">
-            <TextField label="标题" value={spec.title} onChange={(title) => update({ title })} />
-            {'subtitle' in spec ? (
-              <TextField
-                label="副标题"
-                value={spec.subtitle ?? ''}
-                onChange={(subtitle) => update({ subtitle })}
-              />
-            ) : null}
-            {spec.template === 'timeline' || spec.template === 'editorial-poster' ? (
-              <TextField
-                label="徽标"
-                value={spec.badge ?? ''}
-                onChange={(badge) => update({ badge })}
-              />
-            ) : null}
-            {spec.template === 'editorial-poster' ? (
-              <TextField
-                label="眉题"
-                value={spec.kicker ?? ''}
-                onChange={(kicker) => update({ kicker })}
-              />
-            ) : null}
-            {'timelineLabel' in spec ? (
-              <TextField
-                label="时间轴标题"
-                value={spec.timelineLabel ?? ''}
-                onChange={(timelineLabel) => update({ timelineLabel })}
-              />
-            ) : null}
-            {'intro' in spec ? (
-              <TextAreaField
-                label="简介"
-                value={spec.intro ?? ''}
-                onChange={(intro) => update({ intro })}
-              />
-            ) : null}
-            {spec.template === 'product-mindmap' || spec.template === 'product-poster' ? (
-              <TextField
-                label="根节点"
-                value={spec.root ?? ''}
-                onChange={(root) => update({ root })}
-              />
-            ) : null}
-            {spec.template === 'product-poster' ? (
-              <TextField
-                label="价格"
-                value={spec.price ?? ''}
-                onChange={(price) => update({ price })}
-              />
-            ) : null}
-            {spec.template === 'product-poster' || spec.template === 'editorial-poster' ? (
-              <TextField
-                label="主图 URL"
-                value={spec.image?.url ?? ''}
-                onChange={(url) =>
-                  update({
-                    image:
-                      url.trim() === ''
-                        ? undefined
-                        : {
-                            ...(spec.image?.alt === undefined ? {} : { alt: spec.image.alt }),
-                            url,
-                          },
-                  })
-                }
-              />
-            ) : null}
-            {'suitableFor' in spec ? (
-              <TextField
-                label="适合人群"
-                value={spec.suitableFor ?? ''}
-                onChange={(suitableFor) => update({ suitableFor })}
-              />
-            ) : null}
-            {'conclusion' in spec ? (
-              <TextField
-                label="结论"
-                value={spec.conclusion ?? ''}
-                onChange={(conclusion) => update({ conclusion })}
-              />
-            ) : null}
-            {'note' in spec ? (
-              <TextField
-                label="备注"
-                value={spec.note ?? ''}
-                onChange={(note) => update({ note })}
-              />
-            ) : null}
-          </section>
-
-          {spec.template === 'timeline' ? <TimelineFields spec={spec} onChange={setSpec} /> : null}
-          {spec.template === 'comparison-table' ? (
-            <ComparisonFields spec={spec} onChange={setSpec} />
-          ) : null}
-          {spec.template === 'product-mindmap' || spec.template === 'product-poster' ? (
-            <BranchFields spec={spec} onChange={setSpec} />
-          ) : null}
-          {spec.template === 'editorial-poster' ? (
+          {retiredTemplate ? (
+            <div className="scene-editor-error" data-testid="scene-editor-retired-notice">
+              该场景模板已下线，当前仅支持只读查看，无法通过编辑器保存或重排。
+            </div>
+          ) : (
             <>
-              <VisualDirectionFields spec={spec} onChange={setSpec} />
-              <EditorialFields spec={spec} onChange={setSpec} />
-            </>
-          ) : null}
+              <section className="scene-editor-grid">
+                <TextField
+                  label="标题"
+                  value={spec.title}
+                  onChange={(title) => update({ title })}
+                />
+                {'subtitle' in spec ? (
+                  <TextField
+                    label="副标题"
+                    value={spec.subtitle ?? ''}
+                    onChange={(subtitle) => update({ subtitle })}
+                  />
+                ) : null}
+                {spec.template === 'timeline' ? (
+                  <TextField
+                    label="徽标"
+                    value={spec.badge ?? ''}
+                    onChange={(badge) => update({ badge })}
+                  />
+                ) : null}
+                {'timelineLabel' in spec ? (
+                  <TextField
+                    label="时间轴标题"
+                    value={spec.timelineLabel ?? ''}
+                    onChange={(timelineLabel) => update({ timelineLabel })}
+                  />
+                ) : null}
+                {'intro' in spec ? (
+                  <TextAreaField
+                    label="简介"
+                    value={spec.intro ?? ''}
+                    onChange={(intro) => update({ intro })}
+                  />
+                ) : null}
+                {spec.template === 'product-mindmap' ? (
+                  <TextField
+                    label="根节点"
+                    value={spec.root ?? ''}
+                    onChange={(root) => update({ root })}
+                  />
+                ) : null}
+                {'suitableFor' in spec ? (
+                  <TextField
+                    label="适合人群"
+                    value={spec.suitableFor ?? ''}
+                    onChange={(suitableFor) => update({ suitableFor })}
+                  />
+                ) : null}
+                {'conclusion' in spec ? (
+                  <TextField
+                    label="结论"
+                    value={spec.conclusion ?? ''}
+                    onChange={(conclusion) => update({ conclusion })}
+                  />
+                ) : null}
+                {'note' in spec ? (
+                  <TextField
+                    label="备注"
+                    value={spec.note ?? ''}
+                    onChange={(note) => update({ note })}
+                  />
+                ) : null}
+              </section>
 
-          {error !== null ? <div className="scene-editor-error">{error}</div> : null}
+              {spec.template === 'timeline' ? (
+                <TimelineFields spec={spec} onChange={setSpec} />
+              ) : null}
+              {spec.template === 'comparison-table' ? (
+                <ComparisonFields spec={spec} onChange={setSpec} />
+              ) : null}
+              {spec.template === 'product-mindmap' ? (
+                <BranchFields spec={spec} onChange={setSpec} />
+              ) : null}
+
+              {error !== null ? <div className="scene-editor-error">{error}</div> : null}
+            </>
+          )}
         </div>
 
         <footer className="scene-editor-footer">
-          <span className="scene-editor-hint">保存后会替换场景子元素并重新布局</span>
-          <button type="button" className="scene-editor-cancel" onClick={onClose}>
-            取消
-          </button>
-          <button
-            type="button"
-            className="scene-editor-save"
-            onClick={() => void save()}
-            disabled={saving}
-          >
-            {saving ? '保存中…' : '保存并重排'}
-          </button>
+          {retiredTemplate ? (
+            <button type="button" className="scene-editor-cancel" onClick={onClose}>
+              关闭
+            </button>
+          ) : (
+            <>
+              <span className="scene-editor-hint">保存后会替换场景子元素并重新布局</span>
+              <button type="button" className="scene-editor-cancel" onClick={onClose}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="scene-editor-save"
+                onClick={() => void save()}
+                disabled={saving}
+              >
+                {saving ? '保存中…' : '保存并重排'}
+              </button>
+            </>
+          )}
         </footer>
       </div>
     </div>
@@ -426,219 +414,11 @@ function ComparisonFields({
   )
 }
 
-function VisualDirectionFields({
-  spec,
-  onChange,
-}: {
-  readonly spec: Extract<SceneSpec, { template: 'editorial-poster' }>
-  readonly onChange: (spec: SceneSpec) => void
-}) {
-  const art = spec.artDirection ?? {}
-  const patch = (value: NonNullable<typeof spec.artDirection>) => {
-    const next: Record<string, string> = { ...art, ...value } as Record<string, string>
-    for (const key of Object.keys(next)) {
-      if (typeof next[key] === 'string' && next[key].trim() === '') delete next[key]
-    }
-    onChange({
-      ...spec,
-      ...(Object.keys(next).length === 0
-        ? { artDirection: undefined }
-        : { artDirection: next as NonNullable<typeof spec.artDirection> }),
-    })
-  }
-  return (
-    <section className="scene-editor-section">
-      <div className="scene-editor-section-head">
-        <strong>视觉方向</strong>
-      </div>
-      <div className="scene-editor-grid">
-        <TextField
-          label="强调色"
-          value={art.accent ?? ''}
-          onChange={(accent) => patch({ accent })}
-        />
-        <TextField
-          label="背景色"
-          value={art.background ?? ''}
-          onChange={(background) => patch({ background })}
-        />
-        <TextField label="主文字色" value={art.text ?? ''} onChange={(text) => patch({ text })} />
-        <TextField
-          label="辅助文字色"
-          value={art.muted ?? ''}
-          onChange={(muted) => patch({ muted })}
-        />
-        <TextField
-          label="照片遮罩"
-          value={art.overlay ?? ''}
-          onChange={(overlay) => patch({ overlay })}
-        />
-        <label className="scene-editor-field">
-          <span>字体</span>
-          <select
-            className={inputClass}
-            value={art.typography ?? 'display'}
-            onChange={(event) =>
-              patch({
-                typography: event.target.value as
-                  'display' | 'serif' | 'condensed' | 'sports' | 'cinematic' | 'tech',
-              })
-            }
-          >
-            <option value="display">Display / 黑体</option>
-            <option value="sports">Sports / 粗黑窄体</option>
-            <option value="condensed">Condensed / 窄体</option>
-            <option value="cinematic">Cinematic / 电影衬线</option>
-            <option value="serif">Serif / 宋体</option>
-            <option value="tech">Tech / 电竞斜体</option>
-          </select>
-        </label>
-        <label className="scene-editor-field">
-          <span>构图</span>
-          <select
-            className={inputClass}
-            value={art.composition ?? 'left'}
-            onChange={(event) =>
-              patch({
-                composition: event.target.value as 'left' | 'center' | 'right' | 'split' | 'bottom',
-              })
-            }
-          >
-            <option value="left">左对齐</option>
-            <option value="center">居中</option>
-            <option value="right">右对齐</option>
-            <option value="split">左文右图</option>
-            <option value="bottom">底部标题</option>
-          </select>
-        </label>
-        <label className="scene-editor-field">
-          <span>标题质感</span>
-          <select
-            className={inputClass}
-            value={art.titleFill ?? 'solid'}
-            onChange={(event) =>
-              patch({ titleFill: event.target.value as 'solid' | 'gold' | 'silver' })
-            }
-          >
-            <option value="solid">纯色</option>
-            <option value="gold">金色渐变</option>
-            <option value="silver">银色渐变</option>
-          </select>
-        </label>
-        <label className="scene-editor-field">
-          <span>照片调色</span>
-          <select
-            className={inputClass}
-            value={art.imageTreatment ?? 'none'}
-            onChange={(event) =>
-              patch({
-                imageTreatment: event.target.value as 'none' | 'noir' | 'sepia' | 'cinematic',
-              })
-            }
-          >
-            <option value="none">原始</option>
-            <option value="cinematic">电影感</option>
-            <option value="noir">黑白 noir</option>
-            <option value="sepia">暖金 sepia</option>
-          </select>
-        </label>
-      </div>
-    </section>
-  )
-}
-
-function EditorialFields({
-  spec,
-  onChange,
-}: {
-  readonly spec: Extract<SceneSpec, { template: 'editorial-poster' }>
-  readonly onChange: (spec: SceneSpec) => void
-}) {
-  return (
-    <section className="scene-editor-section">
-      <div className="scene-editor-section-head">
-        <strong>海报要点</strong>
-        <button
-          type="button"
-          onClick={() => onChange({ ...spec, highlights: [...(spec.highlights ?? []), ''] })}
-        >
-          + 添加要点
-        </button>
-      </div>
-      <div className="scene-editor-list">
-        {(spec.highlights ?? []).map((highlight, index) => (
-          <div className="scene-editor-list-row" key={`poster-highlight-${index}`}>
-            <input
-              className={inputClass}
-              value={highlight}
-              onChange={(event) => {
-                const highlights = [...(spec.highlights ?? [])]
-                highlights[index] = event.target.value
-                onChange({ ...spec, highlights })
-              }}
-            />
-            <button
-              type="button"
-              onClick={() =>
-                onChange({
-                  ...spec,
-                  highlights: (spec.highlights ?? []).filter((_, i) => i !== index),
-                })
-              }
-            >
-              删除
-            </button>
-          </div>
-        ))}
-      </div>
-      <div className="scene-editor-section-head">
-        <strong>数据</strong>
-        <button
-          type="button"
-          onClick={() =>
-            onChange({ ...spec, stats: [...(spec.stats ?? []), { label: '', value: '' }] })
-          }
-        >
-          + 添加数据
-        </button>
-      </div>
-      <div className="scene-editor-list">
-        {(spec.stats ?? []).map((item, index) => (
-          <div className="scene-editor-list-row" key={`poster-stat-${index}`}>
-            <input
-              className={inputClass}
-              value={item.label}
-              placeholder="数据名"
-              onChange={(event) => {
-                const stats = (spec.stats ?? []).map((current, statIndex) =>
-                  statIndex === index ? { ...current, label: event.target.value } : current,
-                )
-                onChange({ ...spec, stats })
-              }}
-            />
-            <input
-              className={inputClass}
-              value={item.value}
-              placeholder="数据值"
-              onChange={(event) => {
-                const stats = (spec.stats ?? []).map((current, statIndex) =>
-                  statIndex === index ? { ...current, value: event.target.value } : current,
-                )
-                onChange({ ...spec, stats })
-              }}
-            />
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
 function BranchFields({
   spec,
   onChange,
 }: {
-  readonly spec: ProductMindmapSpec | ProductPosterSpec
+  readonly spec: ProductMindmapSpec
   readonly onChange: (spec: SceneSpec) => void
 }) {
   return (

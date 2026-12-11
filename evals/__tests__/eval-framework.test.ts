@@ -31,10 +31,10 @@ import { renderEvalReportMarkdown, runEvalSuite, runSingleTrial } from '../runne
 import type { EvalCaseSpec } from '../types'
 
 describe('无头 AI 工作流评测框架（Phase 2）', () => {
-  it('GOLDEN_EVAL_CASES 覆盖 W1~W6 共 36 题且 ID 唯一，报告渲染包含核心统计', async () => {
-    expect(GOLDEN_EVAL_CASES).toHaveLength(36)
+  it('GOLDEN_EVAL_CASES 覆盖 W1~W6 共 35 题且 ID 唯一，报告渲染包含核心统计', async () => {
+    expect(GOLDEN_EVAL_CASES).toHaveLength(35)
     const uniqueIds = new Set(GOLDEN_EVAL_CASES.map((item) => item.id))
-    expect(uniqueIds.size).toBe(36)
+    expect(uniqueIds.size).toBe(35)
 
     const categories = new Set(GOLDEN_EVAL_CASES.map((item) => item.category))
     expect(categories).toEqual(

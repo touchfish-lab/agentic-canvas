@@ -15,8 +15,7 @@ import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasElement, SceneElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import { validateSceneSpec } from '../../canvas/layout/validate'
-import type { EditorialPosterSpec, SceneSpec } from '../../canvas/layout/types'
-import { mergeInferredArtDirection } from '../../canvas/layout/inferStyle'
+import type { SceneSpec } from '../../canvas/layout/types'
 
 export const reflowSceneTool: ToolDefinition = {
   name: 'reflow_scene',
@@ -76,30 +75,16 @@ function plan(
   }
   const parsed = validateSceneSpec(call.input.spec ?? scene.spec)
   if (!parsed.ok) return invalid(call, parsed.issue.path, parsed.issue.message)
-  if (parsed.spec.template === 'product-poster' && parsed.spec.image === undefined) {
+  if (parsed.spec.template === 'product-poster' || parsed.spec.template === 'editorial-poster') {
     return invalid(
       call,
-      '/spec/image',
-      '产品海报需要真实产品图;请改用 editorial-poster 或先补充图片',
+      '/spec/template',
+      '海报场景模板已下线，请改用 product-mindmap / timeline / comparison-table',
     )
   }
-  const inheritedArtDirection =
-    parsed.spec.template === 'editorial-poster' && parsed.spec.artDirection === undefined
-      ? (scene.spec as unknown as EditorialPosterSpec).artDirection
-      : undefined
-  const effectiveSpec =
-    parsed.spec.template === 'editorial-poster'
-      ? {
-          ...parsed.spec,
-          artDirection: mergeInferredArtDirection({
-            ...parsed.spec,
-            ...(inheritedArtDirection === undefined ? {} : { artDirection: inheritedArtDirection }),
-          }),
-        }
-      : parsed.spec
-  const layout = layoutScene(effectiveSpec)
+  const layout = layoutScene(parsed.spec)
   const children = attachSceneId(layout.elements, scene.id)
-  const sceneElement = buildSceneElement(effectiveSpec, scene.id, children)
+  const sceneElement = buildSceneElement(parsed.spec, scene.id, children)
   const oldChildren = Object.values(document).filter(
     (element) => element.sceneId === sceneId && element.type !== 'scene',
   )
@@ -117,7 +102,7 @@ function plan(
       }
     }
   }
-  return { scene, spec: effectiveSpec, oldChildren, children, sceneElement }
+  return { scene, spec: parsed.spec, oldChildren, children, sceneElement }
 }
 
 function transactionFor(
