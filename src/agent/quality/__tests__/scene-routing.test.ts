@@ -20,10 +20,9 @@ describe('guardSceneRouting', () => {
     expect(result.message).toContain('8 个散元素')
   })
 
-  it('横评/海报/结构图路由到对应模板', () => {
+  it('横评/结构图路由到对应模板，海报请求不再被结构化路由拦截', () => {
     const cases = [
       ['做 7 款球拍横评', 'comparison-table'],
-      ['给这双鞋做产品海报，带价格和卖点', 'product-poster'],
       ['画一个三层架构图', 'product-mindmap'],
     ] as const
     for (const [prompt, template] of cases) {
@@ -31,6 +30,7 @@ describe('guardSceneRouting', () => {
       expect(result.ok).toBe(false)
       if (!result.ok) expect(result.message).toContain(template)
     }
+    expect(guardSceneRouting(call(8), '做一张产品海报').ok).toBe(true)
   })
 
   it('小范围补充/非结构化请求/非 create_elements 不拦截', () => {

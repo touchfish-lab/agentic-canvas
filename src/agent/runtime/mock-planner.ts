@@ -24,13 +24,12 @@ export interface SmartMockPlannerDeps {
   readonly getMentionedIds?: () => readonly string[] | undefined
 }
 
-type SceneTemplateChoice = 'product-mindmap' | 'editorial-poster' | 'comparison-table' | 'timeline'
+type SceneTemplateChoice = 'product-mindmap' | 'comparison-table' | 'timeline'
 
 const MAX_SAFE_ROW_WIDTH = 960
 
 /** 离线演示支持的指令范围：未命中规则的回复与起始页说明共用这一份措辞 */
-export const MOCK_DEMO_SCOPE =
-  '示例流程、时间线、对比表、思维导图、海报，以及整理 / 体检 / 解释类指令'
+export const MOCK_DEMO_SCOPE = '示例流程、时间线、对比表、思维导图，以及整理 / 体检 / 解释类指令'
 
 /** 切换到真实模型的入口：画布顶部的模式徽标，尚未配置模型时点它进入模型设置 */
 export const MOCK_SWITCH_HINT =
@@ -70,7 +69,7 @@ function visibleFreeNodes(snapshot: CanvasStoreSnapshot): CanvasElement[] {
 function extractTopicLabel(rawMessage: string, fallback: string): string {
   const cleaned = rawMessage
     .replace(/^(请|帮我|麻烦|试着|能否|可以)?(生成|创建|画一个|绘制|制作|新建|整理|搜索|查找)/, '')
-    .replace(/(流程图|架构图|思维导图|脑图|海报|对比表|横评|时间线|时间轴|示意图)$/g, '')
+    .replace(/(流程图|架构图|思维导图|脑图|对比表|横评|时间线|时间轴|示意图)$/g, '')
     .trim()
   if (cleaned === '') return fallback
   return cleaned.slice(0, 18)
@@ -327,7 +326,6 @@ function buildFlowElementsPayload(
 function detectSceneTemplate(message: string): SceneTemplateChoice | undefined {
   if (/对比表|横评|参数对比|多产品对比/.test(message)) return 'comparison-table'
   if (/时间线|时间轴|路线图|里程碑|发展史/.test(message)) return 'timeline'
-  if (/海报|主图|封面/.test(message)) return 'editorial-poster'
   if (/思维导图|脑图|信息架构/.test(message)) return 'product-mindmap'
   return undefined
 }
@@ -360,19 +358,6 @@ function buildSceneInput(
         { year: '阶段一', title: '基础构建', detail: '确立数据结构与核心渲染引擎' },
         { year: '阶段二', title: '协议打通', detail: '接入统一工具调用与事务归因' },
         { year: '阶段三', title: '智能协同', detail: '实现上下文压缩、检索与多端联动' },
-      ],
-    }
-  }
-  if (template === 'editorial-poster') {
-    return {
-      template: 'editorial-poster',
-      title: topic,
-      kicker: 'AGENTIC CANVAS BRIEF',
-      subtitle: '离线生成概念海报预览',
-      highlights: ['结构清晰可读', '协同历史可追溯', '支持二次精修'],
-      stats: [
-        { label: '画布逻辑尺寸', value: '1200×800' },
-        { label: '协作模式', value: '离线规划' },
       ],
     }
   }

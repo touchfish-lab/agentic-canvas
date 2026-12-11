@@ -3,6 +3,8 @@ import { createEmptyCanvasDocument } from '../../src/shared/element'
 import {
   SESSIONS_STORAGE_KEY,
   ensureRightDrawerOpen,
+  expandEpisodeSummary,
+  expandRecordDetails,
   openBlankCanvasWorkspace,
   openSeededCanvasWorkspace,
   sendPromptInRightAgent,
@@ -37,12 +39,61 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     await sendPromptInRightAgent(page, '解释选中元素的内容')
     await expect(workbench).toContainText(/针对提及的 1 个画布元素|当前选中了 1 个画布元素/)
 
-    // 4. 在非空画布继续触发场景创建与自适应避让追加 (@F4.1)
+    // 4. 在非空画布继续触发版面整理 (@F4.1)
+    //    #197 起正常轮次默认折叠、结果原文与入参摘要亦默认折叠，且入参 JSON 受 120 字符截断，
+    //    因此必须显式展开整理轮次并结构化核对 column 布局，而不是扫描整个抽屉的英文子串。
+    //    本次指令带选区 Chip（自动拼接「针对元素 …：」），只读问答轮次不产生工具记录，
+    //    故按摘要里「1 次工具调用 · 影响 4 个元素」定位整理轮次，不用固定摘要数量。
     await sendPromptInRightAgent(page, '把元素纵向排列整理')
-    const arrangeSummary = workbench.getByTestId('exec-episode-summary').last()
-    await expect(arrangeSummary).toBeVisible()
-    await arrangeSummary.click()
-    await expect(workbench).toContainText('column')
+    const cards = await expandEpisodeSummary(page, '1 次工具调用 · 影响 4 个元素')
+    const arrangeCard = cards.locator('.exec-card', { hasText: 'arrange_elements' })
+    await expect(arrangeCard).toBeVisible()
+    const refs = arrangeCard.locator('.exec-ref')
+    await expect(refs).toHaveCount(4)
+
+    const resultBody = await expandRecordDetails(arrangeCard, 'result')
+    await expect(resultBody).toHaveText('已按 column 整理 4 个元素')
+    const paramsBody = await expandRecordDetails(arrangeCard, 'params')
+    // 入参摘要被 INPUT_SUMMARY_LIMIT 截断时不承担唯一判据，结果原文已精确命中 column
+    const paramsText = (await paramsBody.textContent()) ?? ''
+    expect(
+      paramsText === '' || paramsText.includes('"layout":"column"') || paramsText.endsWith('…'),
+    ).toBe(true)
+
+    // 画布坐标结构化验收：4 个受影响自由元素同 x 不同 y（纵向排列确实生效）
+    // 渲染层对文本用 foreignObject、图形用 rect / ellipse / polygon，统一由首个带坐标的
+    // 主体节点取值（LOD 命中层、高亮/聚焦环、归因徽章都带 data-role，跳过）。
+    const affectedIds = await refs.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute('title') ?? ''),
+    )
+    expect(new Set(affectedIds).size).toBe(4)
+    const positions = await page.locator('.canvas-frame svg g[data-element-id]').evaluateAll(
+      (nodes, ids) =>
+        nodes
+          .filter((node) => ids.includes(node.getAttribute('data-element-id') ?? ''))
+          .map((node) => {
+            const body = node.querySelector(
+              'foreignObject:not([data-role]), rect:not([data-role]), ellipse:not([data-role]), polygon:not([data-role])',
+            )
+            if (body?.tagName.toLowerCase() === 'polygon') {
+              const [first] = (body.getAttribute('points') ?? '').trim().split(/\s+/)
+              const [x, y] = (first ?? '').split(',')
+              return { x: Number(x), y: Number(y) }
+            }
+            const x = body?.getAttribute('x') ?? body?.getAttribute('cx') ?? ''
+            const y = body?.getAttribute('y') ?? body?.getAttribute('cy') ?? ''
+            return { x: Number(x), y: Number(y) }
+          }),
+      affectedIds,
+    )
+    expect(positions).toHaveLength(4)
+    expect(positions.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true)
+    expect(
+      Math.max(...positions.map((p) => p.x)) - Math.min(...positions.map((p) => p.x)),
+    ).toBeLessThanOrEqual(1)
+    const ys = positions.map((p) => p.y).sort((a, b) => a - b)
+    expect(new Set(ys).size).toBe(4)
+    for (let i = 1; i < ys.length; i += 1) expect(ys[i]!).toBeGreaterThan(ys[i - 1]!)
   })
 
   test('@F4.3 开启执行前预览触发 dryRun 卡片：拒绝保持零写库，批准原子落库', async ({ page }) => {

@@ -1,3 +1,4 @@
+/** 已下线：不再对模型与界面暴露，保留备用。 */
 /** editorial-poster:全幅照片/深色氛围海报,标题大字压在图片上,不做产品卡片。 */
 
 import type { CanvasElement, ImageElement, ShapeElement, TextElement } from '../../shared/element'
