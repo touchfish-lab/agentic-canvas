@@ -45,7 +45,8 @@ test.describe('统一画布指令栏（#192）', () => {
     await input.fill('1. 用户提交订单并校验库存\n2. 库存充足则扣款发货\n3. 库存不足则提示缺货')
     await input.press('Enter')
 
-    await expect(page.locator('.canvas-frame svg g[data-element-id]').first()).toBeVisible()
+    // 连线层先于节点层渲染，空 <g> 占位不可见；断言真实可见的图形节点而非 first()（issue #192 / #195）
+    await expect(page.locator('.canvas-frame svg g[data-layer="nodes"] g[data-element-id]').first()).toBeVisible()
     await expect(page.getByTestId('command-bar-docked')).toBeVisible()
     await expect(page.getByTestId('right-workbench')).toContainText('已创建')
   })
