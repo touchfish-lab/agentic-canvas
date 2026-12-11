@@ -224,6 +224,8 @@ export function buildEpisodeRevertPlan(
   const seenPreTargetTouch = new Set<string>()
   const fullPre = new Map<string, CanvasElement | undefined>()
   const partialPre = new Map<string, PartialBaselineEntry>()
+  const targetUpdatedOnlyFields = new Map<string, Set<string>>()
+  const targetCreateOrDeleteIds = new Set<string>()
 
   const getOrInitPartial = (id: string): PartialBaselineEntry => {
     let entry = partialPre.get(id)
@@ -241,6 +243,7 @@ export function buildEpisodeRevertPlan(
         const element = op.element as CanvasElement
         if (typeof element?.id !== 'string') continue
         if (isTarget) {
+          targetCreateOrDeleteIds.add(element.id)
           if (!fullPre.has(element.id) && !partialPre.has(element.id)) {
             const baseline = sim[element.id]
             if (baseline !== undefined) {
@@ -259,6 +262,16 @@ export function buildEpisodeRevertPlan(
         sim[element.id] = element
       } else if (op.kind === 'update') {
         const patch = op.patch as Record<string, unknown>
+        if (isTarget) {
+          let touched = targetUpdatedOnlyFields.get(op.elementId)
+          if (touched === undefined) {
+            touched = new Set<string>()
+            targetUpdatedOnlyFields.set(op.elementId, touched)
+          }
+          for (const field of Object.keys(patch)) {
+            touched.add(field)
+          }
+        }
         if (isTarget && !fullPre.has(op.elementId)) {
           const baseline = sim[op.elementId]
           if (baseline !== undefined && !partialPre.has(op.elementId)) {
@@ -294,6 +307,9 @@ export function buildEpisodeRevertPlan(
         }
       } else if (op.kind === 'delete') {
         const removed = sim[op.elementId]
+        if (isTarget) {
+          targetCreateOrDeleteIds.add(op.elementId)
+        }
         if (isTarget && !fullPre.has(op.elementId)) {
           if (removed !== undefined && !partialPre.has(op.elementId)) {
             fullPre.set(op.elementId, removed)
@@ -308,6 +324,7 @@ export function buildEpisodeRevertPlan(
         if (removed?.type === 'scene') {
           for (const [key, elem] of Object.entries(sim)) {
             if (elem.sceneId === op.elementId) {
+              if (isTarget) targetCreateOrDeleteIds.add(key)
               if (isTarget && !fullPre.has(key) && !partialPre.has(key)) {
                 fullPre.set(key, elem)
               }
@@ -320,6 +337,7 @@ export function buildEpisodeRevertPlan(
             elem.type === 'connector' &&
             (elem.fromId === op.elementId || elem.toId === op.elementId)
           ) {
+            if (isTarget) targetCreateOrDeleteIds.add(key)
             if (isTarget && !fullPre.has(key) && !partialPre.has(key)) {
               fullPre.set(key, elem)
             }
@@ -351,7 +369,32 @@ export function buildEpisodeRevertPlan(
         restoredIds.add(id)
       }
     } else if (!sameElement(pre, live)) {
-      updates.push({ kind: 'update', elementId: id, patch: buildRestorePatch(pre, live) })
+      const touchedFields = !targetCreateOrDeleteIds.has(id)
+        ? targetUpdatedOnlyFields.get(id)
+        : undefined
+      if (touchedFields !== undefined && touchedFields.size > 0) {
+        // 目标轮次仅对既有元素做了局部更新时，只回退被该轮次改过的字段，保留人工对其它字段（如文案）的后续编辑
+        const scopedPatch: Record<string, unknown> = {}
+        const preRecord = pre as unknown as Record<string, unknown>
+        const liveRecord = live as unknown as Record<string, unknown>
+        for (const field of touchedFields) {
+          if (sameValue(preRecord[field], liveRecord[field])) continue
+          if (Object.prototype.hasOwnProperty.call(preRecord, field)) {
+            scopedPatch[field] = preRecord[field]
+          } else {
+            scopedPatch[field] = field === 'sceneId' ? '' : undefined
+          }
+        }
+        if (Object.keys(scopedPatch).length > 0) {
+          updates.push({
+            kind: 'update',
+            elementId: id,
+            patch: scopedPatch as Partial<CanvasElement>,
+          })
+        }
+      } else {
+        updates.push({ kind: 'update', elementId: id, patch: buildRestorePatch(pre, live) })
+      }
     }
   }
 

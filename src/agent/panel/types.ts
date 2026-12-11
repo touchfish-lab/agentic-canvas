@@ -30,7 +30,7 @@ export interface AgentPanelDeps {
    * (D14:episode 由 Runtime 生成,执行层只引用不生成)。
    */
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
-  /** 可选 dry-run 试算回调:开启执行前预览模式时用于生成计划改动。 */
+  /** 可选 dry-run 试算回调:用于批量删除保护估算级联删除数量。 */
   readonly dryRunTool?: (call: ToolCall, episode: string) => Promise<DryRunResult>
   /** 工具执行前的策略门禁;只拒绝结构化请求回退成散元素,不改变普通工具语义。 */
   readonly guardToolCall?: (
@@ -50,12 +50,12 @@ export interface AgentPanelDeps {
   readonly maxConsecutiveToolErrors?: number
 }
 
-/** 待用户确认的 Dry-Run / 批量删除保护工具预览状态 */
+/** 待用户确认的批量删除保护状态 */
 export interface PendingToolApproval {
   readonly call: ToolCall
   readonly episode: string
   readonly plan: PlannedChanges
-  readonly reason?: 'preview' | 'destructive-delete'
+  readonly reason?: 'destructive-delete'
   readonly reasonLabel?: string
 }
 

@@ -115,7 +115,8 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   {
     id: 'F4.3',
     domain: 'F4 Agent 协作交互',
-    title: '开启执行前预览触发 dryRun 卡片：拒绝零写库、批准原子落库',
+    title:
+      '自动应用 + 原地改动回执（#193）：无确认直接落库、描边发光 3s 淡出、撤回保留人工修改与抽屉详情定位',
   },
   {
     id: 'F4.4',
@@ -135,7 +136,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   {
     id: 'F4.7',
     domain: 'F4 Agent 协作交互',
-    title: '非预览模式下批量删除 >= 3 元素自动触发批量删除保护（拒绝零删库 / 批准原子清理）',
+    title: '批量删除 >= 3 元素在画布原地弹出并集红框与确认条（取消零删库 / Enter 确认 / Esc 取消）',
   },
   {
     id: 'F4.8',
@@ -299,12 +300,6 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F9 体验巡查修复回归',
     title:
       '快捷键帮助面板列出全部快捷键，按键提示按平台显示（Windows 与 Linux 为 Ctrl / Shift / Alt），Ctrl+S 不再弹出浏览器保存对话框',
-  },
-  {
-    id: 'F9.16',
-    domain: 'F9 体验巡查修复回归',
-    title:
-      'AI 输入区的应用方式开关高亮当前生效模式（自动应用 / 改动前先预览），悬停提示说明点击后的结果，8 套主题预设下均可区分',
   },
   {
     id: 'F9.17',

@@ -91,41 +91,6 @@ const MODEL_PRESETS = [
   'claude-sonnet-4-20250514',
 ]
 
-interface ApplyModeOption {
-  /** 该选项对应的执行前预览开关取值（true 为改动前先预览） */
-  readonly preview: boolean
-  readonly label: string
-  /** 该模式生效时 Agent 改动画布的行为，用于悬停提示 */
-  readonly description: string
-  readonly testId: string
-}
-
-/**
- * 画布改动应用方式的两个选项。
- * 文案与行为说明只在这里定义一份，右侧协作舱与全屏专注对话视图共用，保证两处入口一致。
- * `preview-mode-toggle` 是既有定位器，保持挂在「改动前先预览」这一项上。
- */
-const APPLY_MODE_GROUP_LABEL = 'Agent 改动画布的应用方式'
-const APPLY_MODE_OPTIONS: readonly ApplyModeOption[] = [
-  {
-    preview: false,
-    label: '自动应用',
-    description: 'Agent 的改动直接写入画布',
-    testId: 'auto-apply-mode-toggle',
-  },
-  {
-    preview: true,
-    label: '改动前先预览',
-    description: 'Agent 修改画布前会先展示半透明预览并等待确认',
-    testId: 'preview-mode-toggle',
-  },
-]
-
-/** 悬停提示：已生效的选项说明当前模式，未生效的选项说明点击后会切换到哪种模式 */
-function applyModeTitle(option: ApplyModeOption, active: boolean): string {
-  return `${active ? '当前为' : '点击后切换为'}「${option.label}」：${option.description}`
-}
-
 export interface AgentPanelProps {
   readonly deps: AgentPanelDeps
   /** 可选外部控制器:传入时复用外层单一 useAgentHarness 会话状态 */
@@ -169,9 +134,6 @@ export interface AgentPanelProps {
   /** 自定义模型覆盖名称与回调 */
   readonly customModel?: string
   readonly onCustomModelChange?: (model: string) => void
-  /** 是否开启执行前 Dry-Run 预览确认 */
-  readonly previewMode?: boolean
-  readonly onPreviewModeChange?: (enabled: boolean) => void
   /** 画布当前选中元素数,用于在输入框显示关联上下文徽标 */
   readonly selectedCount?: number
   /** 画布所有可见元素列表,供 `@ 提及画布元素` 浮层实时搜索与高亮 */
@@ -205,6 +167,8 @@ export interface AgentPanelProps {
   readonly onOpenProviderSettings?: () => void
   /** 右侧「对话与审计」抽屉只读空态下，点击引导按钮聚焦画布统一指令栏（issue #192） */
   readonly onFocusCommandBar?: () => void
+  /** 由改动回执「详情」触发：滚动定位到对应 episode 的执行摘要（issue #193） */
+  readonly focusedEpisode?: { readonly episode: string; readonly nonce: number } | null
 }
 
 function TokenRing({ used, limit }: { readonly used: number; readonly limit: number }) {
@@ -466,7 +430,6 @@ function renderEntryNode(
 
 function AgentPanelControlled(props: AgentPanelProps) {
   const harness = useAgentHarness(props.deps, props.canvasId ?? DEFAULT_CANVAS_ID, {
-    previewMode: props.previewMode === true,
     imageMode: props.imageMode ?? 'native',
   })
   return <AgentPanelView {...props} harness={harness} />
@@ -499,8 +462,6 @@ function AgentPanelView({
   onThinkingEffortChange,
   customModel = '',
   onCustomModelChange,
-  previewMode = false,
-  onPreviewModeChange,
   selectedCount = 0,
   canvasElements,
   onMentionedIdsChange,
@@ -514,6 +475,7 @@ function AgentPanelView({
   onRevertEpisode,
   onOpenProviderSettings,
   onFocusCommandBar,
+  focusedEpisode = null,
 }: AgentPanelProps & { readonly harness: UseAgentHarnessResult }) {
   const isFeed = variant === 'feed'
   const isSidebar = variant === 'sidebar'
@@ -532,8 +494,6 @@ function AgentPanelView({
     notice,
     diagnostics,
     pendingApproval,
-    approvePendingTool,
-    rejectPendingTool,
     locked,
   } = harness
   const [input, setInput] = useState('')
@@ -543,9 +503,9 @@ function AgentPanelView({
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
   const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
   const [mentionedElementIds, setMentionedElementIds] = useState<readonly string[]>([])
-  const [rejectReason, setRejectReason] = useState('')
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false)
   const [draftCustomModel, setDraftCustomModel] = useState(customModel)
+  const panelRootRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const composerInputRef = useRef<HTMLTextAreaElement>(null)
@@ -845,8 +805,17 @@ function AgentPanelView({
   const isEmpty = entries.length === 0 && records.length === 0
   const isMock = modeLabel.toLowerCase().includes('mock')
 
+  useEffect(() => {
+    if (!focusedEpisode || panelRootRef.current === null) return
+    const target = Array.from(
+      panelRootRef.current.querySelectorAll<HTMLElement>('[data-testid="exec-episode-summary"]'),
+    ).find((node) => node.getAttribute('data-episode') === focusedEpisode.episode)
+    target?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+  }, [focusedEpisode])
+
   return (
     <section
+      ref={panelRootRef}
       className={isFeed ? 'agent-feed' : isSidebar ? 'agent-sidebar-panel' : 'agent-dock'}
       aria-label="Agent 面板"
     >
@@ -1030,78 +999,6 @@ function AgentPanelView({
         </div>
       )}
 
-      {!isSidebar && pendingApproval !== null && (
-        <div
-          className={`dryrun-approval-card${pendingApproval.reason === 'destructive-delete' ? ' is-destructive' : ''}`}
-          data-testid="dryrun-approval-card"
-          data-approval-reason={pendingApproval.reason ?? 'preview'}
-          role="region"
-          aria-label={
-            pendingApproval.reason === 'destructive-delete' ? '批量删除保护确认' : '执行前预览确认'
-          }
-        >
-          <div className="dryrun-approval-head">
-            <strong>
-              {pendingApproval.reasonLabel ?? `待确认画布变更：${pendingApproval.call.toolName}`}
-            </strong>
-            <span>
-              {pendingApproval.reason === 'destructive-delete'
-                ? '涉及 3 个及以上元素，已自动拦截待确认'
-                : '预览已叠加在画布上'}
-            </span>
-          </div>
-          <div className="dryrun-approval-stats">
-            {pendingApproval.plan.creates.length > 0 && (
-              <span className="dryrun-badge kind-create">
-                新增 {pendingApproval.plan.creates.length}
-              </span>
-            )}
-            {pendingApproval.plan.updates.length > 0 && (
-              <span className="dryrun-badge kind-update">
-                修改 {pendingApproval.plan.updates.length}
-              </span>
-            )}
-            {pendingApproval.plan.deletes.length > 0 && (
-              <span className="dryrun-badge kind-delete">
-                删除 {pendingApproval.plan.deletes.length}
-              </span>
-            )}
-          </div>
-          <input
-            type="text"
-            className="dryrun-reject-input"
-            placeholder="如需拒绝，可输入调整说明（可选）…"
-            value={rejectReason}
-            onChange={(event) => setRejectReason(event.target.value)}
-          />
-          <div className="dryrun-approval-actions">
-            <button
-              type="button"
-              className="dryrun-btn reject"
-              data-testid="dryrun-reject-btn"
-              onClick={() => {
-                const reason = rejectReason
-                setRejectReason('')
-                rejectPendingTool(reason)
-              }}
-            >
-              拒绝并调整
-            </button>
-            <button
-              type="button"
-              className="dryrun-btn approve"
-              data-testid="dryrun-approve-btn"
-              onClick={() => {
-                setRejectReason('')
-                approvePendingTool()
-              }}
-            >
-              确认应用到画布
-            </button>
-          </div>
-        </div>
-      )}
-
       {!isSidebar && (
         <form
           className="agent-composer"
@@ -1176,9 +1073,7 @@ function AgentPanelView({
             </div>
           )}
 
-          {(onThinkingEffortChange !== undefined ||
-            onCustomModelChange !== undefined ||
-            onPreviewModeChange !== undefined) && (
+          {(onThinkingEffortChange !== undefined || onCustomModelChange !== undefined) && (
             <div className="composer-controls-bar">
               {onThinkingEffortChange !== undefined && (
                 <div className="thinking-effort-group" role="group" aria-label="思考强度">
@@ -1196,36 +1091,6 @@ function AgentPanelView({
                       {item.label}
                     </button>
                   ))}
-                </div>
-              )}
-              {onPreviewModeChange !== undefined && (
-                <div
-                  className="composer-mode-switch"
-                  role="group"
-                  aria-label={APPLY_MODE_GROUP_LABEL}
-                  data-testid="apply-mode-switch"
-                >
-                  {APPLY_MODE_OPTIONS.map((option) => {
-                    // 生效中的模式带激活样式且 aria-pressed 为 true，另一项保持未激活
-                    const active = option.preview === previewMode
-                    return (
-                      <button
-                        key={option.testId}
-                        type="button"
-                        className={`composer-mode-option${active ? ' active' : ''}`}
-                        aria-pressed={active}
-                        data-testid={option.testId}
-                        title={applyModeTitle(option, active)}
-                        onClick={() => {
-                          // 点击已生效的选项不重复回传，避免无意义的偏好写入
-                          if (active) return
-                          onPreviewModeChange(option.preview)
-                        }}
-                      >
-                        {option.label}
-                      </button>
-                    )
-                  })}
                 </div>
               )}
               {onCustomModelChange !== undefined && (

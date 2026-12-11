@@ -26,7 +26,11 @@ import {
   saveDocumentWithResult,
 } from '../canvas/persistence'
 import { repairEmptyScenes } from '../canvas/layout/scene'
-import { CanvasView, type ElementMoveItem } from '../canvas/renderer/CanvasView'
+import {
+  CanvasView,
+  type ChangeReceiptGlowState,
+  type ElementMoveItem,
+} from '../canvas/renderer/CanvasView'
 import { resolveLod } from '../canvas/renderer/lod'
 import { sceneChildrenBox } from '../canvas/renderer/sceneFrame'
 import { polylineMidpoint } from '../canvas/renderer/connectorPath'
@@ -166,6 +170,7 @@ import type { MentionedElementRef } from '../agent/skills/catalog'
 import { Sidebar } from './ui/Sidebar'
 import { WorkbenchShell } from './ui/WorkbenchShell'
 import { WorkbenchDrawer } from './ui/WorkbenchDrawer'
+import { ChangeReceipt, type ChangeReceiptData, type StageViewportBox } from './ui/ChangeReceipt'
 import { AI_COLLAB_LABEL, DRAWER_LABEL, type NavSurface, type RightTab } from './ui/navSemantics'
 import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
 import { formatShortcut, withShortcutHint } from './shortcutLabel'
@@ -308,7 +313,6 @@ interface MentionHolder {
 function ActiveHarnessProvider({
   deps,
   canvasId,
-  previewMode,
   imageMode,
   mentionHolder,
   onHarnessBusyChange,
@@ -316,14 +320,13 @@ function ActiveHarnessProvider({
 }: {
   readonly deps: AgentPanelDeps
   readonly canvasId?: string
-  readonly previewMode: boolean
   readonly imageMode: 'native' | 'local'
   readonly mentionHolder: MentionHolder
   /** 记录当前 harness 的 busy 快照，供展示页安全入口在 Provider 内外的所有调用点共用 */
   readonly onHarnessBusyChange: (busy: boolean) => void
   readonly children: ReactNode
 }) {
-  const rawHarness = useAgentHarness(deps, canvasId, { previewMode, imageMode })
+  const rawHarness = useAgentHarness(deps, canvasId, { imageMode })
   // 把运行态同步给 App 层的展示页安全入口（busy 结束、Provider 卸载时一并归零）
   useEffect(() => {
     onHarnessBusyChange(rawHarness.busy)
@@ -696,6 +699,61 @@ function measureStageLayout(stage: HTMLElement | null): StageLayout | null {
     },
     transformOrigin,
   }
+}
+
+/** 把画布坐标矩形按已测量的舞台布局投影到工作台舞台内坐标，供渲染期纯计算调用（#193） */
+function projectCanvasBoxFromLayout(
+  layout: StageLayout | null,
+  pan: Point,
+  scale: number,
+  box: BoundingBox | null,
+): {
+  readonly rect: StageViewportBox | null
+  readonly stageSize: { readonly width: number; readonly height: number } | null
+} {
+  if (layout === null) return { rect: null, stageSize: null }
+  const stageSize = { width: layout.stageRect.width, height: layout.stageRect.height }
+  if (box === null) return { rect: null, stageSize }
+  const ox = layout.transformOrigin.x
+  const oy = layout.transformOrigin.y
+  return {
+    rect: {
+      left: layout.canvasOrigin.x - layout.stageRect.x + pan.x + ox + (box.x - ox) * scale,
+      top: layout.canvasOrigin.y - layout.stageRect.y + pan.y + oy + (box.y - oy) * scale,
+      width: box.width * scale,
+      height: box.height * scale,
+    },
+    stageSize,
+  }
+}
+
+/** 在舞台尺寸或浮层定位条件变化时异步刷新舞台布局快照，避免渲染阶段读取 ref */
+function useStageLayoutSnapshot(
+  stageRef: RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+  layoutDepsKey: string,
+): StageLayout | null {
+  const [layout, setLayout] = useState<StageLayout | null>(null)
+
+  useEffect(() => {
+    if (!enabled) return
+    const element = stageRef.current
+    if (element === null) return
+    const update = () => {
+      setLayout(measureStageLayout(element))
+    }
+    const rafId = window.requestAnimationFrame(update)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(element)
+    window.addEventListener('resize', update)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      observer?.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [stageRef, enabled, layoutDepsKey])
+
+  return enabled ? layout : null
 }
 
 /** 在舞台布局上代入当前平移缩放, 得到画板坐标 ↔ 页面坐标的视口投影 */
@@ -1539,7 +1597,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
           key={`${activeSession?.id ?? 'default'}-${conversationKey}-${agentMode}`}
           deps={basePanelDeps}
           canvasId={activeSession?.id}
-          previewMode={workbenchPrefs.dryRunPreview}
           imageMode={imageMode}
           mentionHolder={mentionHolder}
           onHarnessBusyChange={setHarnessBusy}
@@ -1657,8 +1714,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
         customModel={workbenchPrefs.customModel}
         onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
-        dryRunPreview={workbenchPrefs.dryRunPreview}
-        onDryRunPreviewToggle={(dryRunPreview) => updateWorkbenchPrefs({ dryRunPreview })}
         userName={workbenchPrefs.userName}
         onUserNameChange={(userName) => updateWorkbenchPrefs({ userName })}
         onClearAllCanvas={() => setConfirmClearAllOpen(true)}
@@ -1846,12 +1901,58 @@ function WorkspaceShell({
   const draftLedger = useMemo(() => new DraftElementLedger(), [])
   const [draftElementIds, setDraftElementIds] = useState<readonly string[]>([])
 
-  // 事务应用后同步台账；切换或重置画布时清空，之后所有元素都按原规则判定
+  // 原地改动回执状态（issue #193）：每轮完成后展示，3s 描边淡出，下次画布操作或新轮次收起
+  const [activeReceipt, setActiveReceipt] = useState<ChangeReceiptData | null>(null)
+  const [focusedEpisode, setFocusedEpisode] = useState<{
+    readonly episode: string
+    readonly nonce: number
+  } | null>(null)
+  const preTurnElementsRef = useRef<Readonly<Record<string, CanvasElement>> | null>(null)
+  const prevBusyRef = useRef(false)
+  const glowTimerRef = useRef<number | null>(null)
+  const receiptTimerRef = useRef<number | null>(null)
+  const latestHarnessTurnRef = useRef({
+    lastCompletedTurn: harness.lastCompletedTurn,
+    records: harness.records,
+  })
+  useEffect(() => {
+    latestHarnessTurnRef.current = {
+      lastCompletedTurn: harness.lastCompletedTurn,
+      records: harness.records,
+    }
+  }, [harness.lastCompletedTurn, harness.records])
+
+  const clearGlowTimer = useCallback(() => {
+    if (glowTimerRef.current !== null) {
+      window.clearTimeout(glowTimerRef.current)
+      glowTimerRef.current = null
+    }
+  }, [])
+
+  const clearReceiptTimer = useCallback(() => {
+    if (receiptTimerRef.current !== null) {
+      window.clearTimeout(receiptTimerRef.current)
+      receiptTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(
+    () => () => {
+      clearGlowTimer()
+      clearReceiptTimer()
+    },
+    [clearGlowTimer, clearReceiptTimer],
+  )
+
+  // 事务应用后同步台账；切换或重置画布、或本地用户新编辑时收起原地回执
   useEffect(() => {
     let lastKey: string | null = null
     return store.subscribe((snap, event) => {
       if (event.type === 'reset') {
         draftLedger.clear()
+        clearGlowTimer()
+        clearReceiptTimer()
+        setActiveReceipt(null)
       } else if (event.type === 'transaction_applied' && event.transaction !== undefined) {
         draftLedger.applyTransaction(event.transaction, snap.document)
       } else {
@@ -1864,7 +1965,7 @@ function WorkspaceShell({
         setDraftElementIds(nextIds)
       }
     })
-  }, [draftLedger, store])
+  }, [clearGlowTimer, clearReceiptTimer, draftLedger, store])
 
   const [rightWidth, setRightWidth] = useState(356)
   // 归因透镜的瞬态高亮(issue #195):悬停轮次 / 协作者时只改渲染层,不写 Store
@@ -1931,12 +2032,159 @@ function WorkspaceShell({
 
   const autoFitScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, view === 'canvas')
   const effectiveScale = manualScale ?? autoFitScale
+  const needsStageLayout =
+    view === 'canvas' &&
+    ((activeReceipt !== null && !harness.busy) || harness.pendingApproval !== null)
+  const stageLayout = useStageLayoutSnapshot(
+    stageRef,
+    needsStageLayout,
+    `${rightCollapsed}-${rightWidth}-${effectiveScale}-${activeReceipt?.episode ?? ''}-${harness.pendingApproval?.call.callId ?? ''}`,
+  )
+  const showReceipt =
+    view === 'canvas' && activeReceipt !== null && !harness.busy && harness.pendingApproval === null
+  const receiptProjection =
+    showReceipt && activeReceipt !== null
+      ? projectCanvasBoxFromLayout(stageLayout, panOffset, effectiveScale, activeReceipt.unionBox)
+      : null
   // 语义缩放(issue #200):离散三档字符串,同档连续缩放不触发文字层重算
   const canvasLod = useMemo(() => resolveLod(effectiveScale), [effectiveScale])
 
   const elements = Object.values(snapshot.document.elements)
   const visibleElements = elements.filter((el) => el.type !== 'scene')
   const elementCount = elements.length
+
+  // 捕获每轮开始前快照并在轮次结束时生成原地改动回执（issue #193）
+  useEffect(() => {
+    const wasBusy = prevBusyRef.current
+    prevBusyRef.current = harness.busy
+    if (!wasBusy && harness.busy) {
+      preTurnElementsRef.current = store.getDocument().elements
+      clearGlowTimer()
+      clearReceiptTimer()
+      receiptTimerRef.current = window.setTimeout(() => {
+        receiptTimerRef.current = null
+        if (prevBusyRef.current) {
+          setActiveReceipt(null)
+        }
+      }, 0)
+      return
+    }
+    if (!wasBusy || harness.busy) return
+
+    clearReceiptTimer()
+    receiptTimerRef.current = window.setTimeout(() => {
+      receiptTimerRef.current = null
+      if (prevBusyRef.current) return
+      const { lastCompletedTurn, records } = latestHarnessTurnRef.current
+      const completedEpisode =
+        lastCompletedTurn?.episode ??
+        [...records].reverse().find((r) => r.status === 'success' && r.result?.ok)?.episode
+      if (completedEpisode === undefined) {
+        preTurnElementsRef.current = null
+        return
+      }
+
+      const epRecords = records.filter(
+        (r) => r.episode === completedEpisode && r.status === 'success' && r.result?.ok,
+      )
+      const affectedIds = [
+        ...new Set(epRecords.flatMap((r) => (r.result?.ok ? r.result.affectedIds : []))),
+      ]
+      const preElements = preTurnElementsRef.current ?? {}
+      preTurnElementsRef.current = null
+      if (affectedIds.length === 0) return
+
+      const liveElements = store.getDocument().elements
+      const createdIds: string[] = []
+      const updatedIds: string[] = []
+      const deletedBoxes: Array<{
+        readonly id: string
+        readonly x: number
+        readonly y: number
+        readonly width: number
+        readonly height: number
+      }> = []
+      const boxes: BoundingBox[] = []
+
+      for (const id of affectedIds) {
+        const before = preElements[id]
+        const after = liveElements[id]
+        if (before === undefined && after !== undefined) {
+          createdIds.push(id)
+        } else if (before !== undefined && after !== undefined) {
+          updatedIds.push(id)
+        } else if (
+          before !== undefined &&
+          after === undefined &&
+          before.type !== 'connector' &&
+          before.type !== 'scene'
+        ) {
+          const box = {
+            id,
+            x: before.position.x,
+            y: before.position.y,
+            width: before.size.width,
+            height: before.size.height,
+          }
+          deletedBoxes.push(box)
+          boxes.push(box)
+        }
+        if (after !== undefined && after.type !== 'connector' && after.type !== 'scene') {
+          boxes.push({
+            x: after.position.x,
+            y: after.position.y,
+            width: after.size.width,
+            height: after.size.height,
+          })
+        }
+      }
+
+      const unionBox = boxes.length > 0 ? unionBoxes(boxes) : null
+      clearGlowTimer()
+      setActiveReceipt({
+        episode: completedEpisode,
+        affectedIds,
+        createdIds,
+        updatedIds,
+        deletedBoxes,
+        unionBox,
+        glowActive: true,
+      })
+      glowTimerRef.current = window.setTimeout(() => {
+        glowTimerRef.current = null
+        setActiveReceipt((prev) => (prev === null ? null : { ...prev, glowActive: false }))
+      }, 3000)
+    }, 0)
+  }, [clearGlowTimer, clearReceiptTimer, harness.busy, store])
+
+  // 批量删除原地确认挂起时，捕获阶段监听 Enter / Esc（焦点在可编辑控件内时不拦截）
+  useEffect(() => {
+    if (view !== 'canvas' || harness.pendingApproval === null) return
+    const isEditableTarget = (target: EventTarget | null): boolean =>
+      target instanceof Element &&
+      Boolean(
+        target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') ||
+        (target as HTMLElement).isContentEditable,
+      )
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
+      if (isEditableTarget(event.target)) return
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        event.stopPropagation()
+        harness.approvePendingTool()
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        event.stopPropagation()
+        harness.rejectPendingTool('用户取消批量删除')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [harness, view])
 
   // 全部元素的包围盒(画板坐标): 「适应」与滚轮平移范围的依据
   const contentBox = useMemo(
@@ -2483,12 +2731,14 @@ function WorkspaceShell({
       const docElements = store.getDocument().elements
       const liveIds = ids.filter((id) => docElements[id] !== undefined)
       if (liveIds.length > 0) {
+        clearGlowTimer()
+        setActiveReceipt(null)
         store.applyTransaction(buildUserDeleteTransaction(liveIds, undefined, activeActorId))
       }
       store.setSelection([])
       store.clearTransientStates()
     },
-    [activeActorId, store],
+    [activeActorId, clearGlowTimer, store],
   )
 
   const cloneElementsBatch = useCallback(
@@ -2770,6 +3020,8 @@ function WorkspaceShell({
   }
 
   const handleEditorCommit = (text: string) => {
+    clearGlowTimer()
+    setActiveReceipt(null)
     const point = editorPoint
     const targetId = editorTargetId
     resetEditorState()
@@ -3053,6 +3305,29 @@ function WorkspaceShell({
     }
     setWorkbenchToast(result.message ?? `已撤回本轮改写（影响 ${target.affectedCount} 个元素）`)
   }, [activePendingRevert, revertEpisode])
+
+  const handleReceiptRevert = useCallback(
+    (episode: string) => {
+      clearGlowTimer()
+      setActiveReceipt(null)
+      const result = revertEpisode(episode)
+      if (!result.ok) {
+        setWorkbenchToast(result.message ?? '该轮次操作已撤回或不存在有效变更')
+        return
+      }
+      setWorkbenchToast(result.message ?? '已撤回本轮改写')
+    },
+    [clearGlowTimer, revertEpisode],
+  )
+
+  const handleReceiptDetails = useCallback(
+    (episode: string) => {
+      setRightCollapsed(false)
+      openRightTab('agent')
+      setFocusedEpisode({ episode, nonce: Date.now() })
+    },
+    [openRightTab, setRightCollapsed],
+  )
 
   const handleCopyShareLink = () => {
     const url = new URL(window.location.href)
@@ -3935,6 +4210,19 @@ function WorkspaceShell({
       <WorkbenchShell
         drawerOpen={view === 'canvas' && !rightCollapsed}
         drawerWidth={rightWidth}
+        changeReceipt={
+          showReceipt && activeReceipt !== null && receiptProjection !== null ? (
+            <ChangeReceipt
+              receipt={activeReceipt}
+              anchorRect={receiptProjection.rect}
+              stageSize={receiptProjection.stageSize}
+              drawerInset={!rightCollapsed ? rightWidth : 0}
+              onRevert={handleReceiptRevert}
+              onOpenDetails={handleReceiptDetails}
+              onPanToChanges={() => focusElements(activeReceipt.affectedIds)}
+            />
+          ) : undefined
+        }
         topbar={
           <header className="topbar">
             <div className="doc-meta">
@@ -4459,8 +4747,6 @@ function WorkspaceShell({
                   }
                   customModel={workbenchPrefs.customModel}
                   onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
-                  previewMode={workbenchPrefs.dryRunPreview}
-                  onPreviewModeChange={(dryRunPreview) => updateWorkbenchPrefs({ dryRunPreview })}
                   selectedCount={snapshot.selectedIds.length}
                   canvasElements={mentionableElements}
                   onMentionedIdsChange={onMentionedIdsChange}
@@ -4529,8 +4815,6 @@ function WorkspaceShell({
               onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
               customModel={workbenchPrefs.customModel}
               onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
-              previewMode={workbenchPrefs.dryRunPreview}
-              onPreviewModeChange={(dryRunPreview) => updateWorkbenchPrefs({ dryRunPreview })}
               quickActionHint={agentMode === 'mock' ? MOCK_INLINE_AI_HINT.title : undefined}
               liveStatusMirroredInDrawer={drawerAgentShowsLiveStatus}
             />
@@ -4549,6 +4833,8 @@ function WorkspaceShell({
               onPointerDownCapture={() => {
                 markNavSurface('canvas')
                 markStagePointerActive(true)
+                clearGlowTimer()
+                setActiveReceipt(null)
               }}
               onPointerMove={handleStagePointerMove}
               onPointerUp={handleStagePointerUp}
@@ -4576,6 +4862,16 @@ function WorkspaceShell({
                     activeCreateTool={activeCreateTool}
                     onCreateAtPoint={handleCreateAtPoint}
                     plannedPreview={harness.pendingApproval?.plan ?? null}
+                    changeReceiptGlow={
+                      activeReceipt !== null && activeReceipt.glowActive
+                        ? ({
+                            createdIds: activeReceipt.createdIds,
+                            updatedIds: activeReceipt.updatedIds,
+                            deletedBoxes: activeReceipt.deletedBoxes,
+                            active: true,
+                          } satisfies ChangeReceiptGlowState)
+                        : null
+                    }
                     onContextDrop={handleContextDrop}
                     contextHaloIds={contextHaloIds}
                     lod={canvasLod}
@@ -4711,6 +5007,101 @@ function WorkspaceShell({
                   </CanvasView>
                 </div>
               </div>
+
+              {harness.pendingApproval !== null &&
+                (() => {
+                  const plan = harness.pendingApproval.plan
+                  const deleteConnectorsCount = plan.deletes.filter(
+                    (item) => item.type === 'connector',
+                  ).length
+                  const deleteNodesCount = plan.deletes.filter(
+                    (item) => item.type !== 'connector',
+                  ).length
+                  const docElements = snapshot.document.elements
+                  const deleteTargets = plan.deletes
+                    .filter((item) => item.type !== 'connector')
+                    .map((item) => docElements[item.id])
+                    .filter(
+                      (el): el is CanvasElement => el !== undefined && el.type !== 'connector',
+                    )
+                  const nonSceneTargets = deleteTargets.filter((el) => el.type !== 'scene')
+                  const boxTargets = nonSceneTargets.length > 0 ? nonSceneTargets : deleteTargets
+                  const unionBox =
+                    boxTargets.length > 0
+                      ? unionBoxes(
+                          boxTargets.map((el) => ({
+                            x: el.position.x,
+                            y: el.position.y,
+                            width: el.size.width,
+                            height: el.size.height,
+                          })),
+                        )
+                      : null
+                  const projected = projectCanvasBoxFromLayout(
+                    stageLayout,
+                    panOffset,
+                    effectiveScale,
+                    unionBox,
+                  )
+                  const guardStyle: React.CSSProperties =
+                    projected.rect && projected.stageSize && projected.stageSize.width > 0
+                      ? (() => {
+                          const drawerInset = !rightCollapsed ? rightWidth : 0
+                          const cardWidth = 310
+                          const cardHeight = 46
+                          const maxLeft = Math.max(
+                            16,
+                            projected.stageSize.width - drawerInset - cardWidth - 16,
+                          )
+                          const left = Math.min(
+                            Math.max(
+                              16,
+                              projected.rect.left + projected.rect.width / 2 - cardWidth / 2,
+                            ),
+                            maxLeft,
+                          )
+                          const preferBottom = projected.rect.top + projected.rect.height + 16
+                          const maxTop = Math.max(72, projected.stageSize.height - cardHeight - 92)
+                          const top =
+                            preferBottom <= maxTop
+                              ? preferBottom
+                              : Math.max(72, projected.rect.top - cardHeight - 16)
+                          return { left: Math.round(left), top: Math.round(top) }
+                        })()
+                      : { top: 84, left: '50%', transform: 'translateX(-50%)' }
+                  return (
+                    <div
+                      className="delete-guard-card"
+                      data-testid="delete-guard"
+                      role="alertdialog"
+                      aria-label="批量删除保护确认"
+                      style={guardStyle}
+                      onPointerDown={(event) => event.stopPropagation()}
+                    >
+                      <span className="delete-guard-label">
+                        将删除 {deleteNodesCount} 个元素 · 级联 {deleteConnectorsCount} 条连线
+                      </span>
+                      <div className="delete-guard-actions">
+                        <button
+                          type="button"
+                          className="delete-guard-btn confirm"
+                          data-testid="delete-guard-confirm"
+                          onClick={() => harness.approvePendingTool()}
+                        >
+                          确认删除
+                        </button>
+                        <button
+                          type="button"
+                          className="delete-guard-btn cancel"
+                          data-testid="delete-guard-cancel"
+                          onClick={() => harness.rejectPendingTool('用户取消批量删除')}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })()}
 
               {/* 左上角可交互视口缩放与归因工具条。
                   第一行是缩放 / 适应 / 归因透镜; 缩放低于可读下限时, 第二行出现「恢复可读缩放」(issue #153):
@@ -4972,8 +5363,6 @@ function WorkspaceShell({
                 }
                 customModel={workbenchPrefs.customModel}
                 onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
-                previewMode={workbenchPrefs.dryRunPreview}
-                onPreviewModeChange={(dryRunPreview) => updateWorkbenchPrefs({ dryRunPreview })}
                 selectedCount={snapshot.selectedIds.length}
                 canvasElements={mentionableElements}
                 onMentionedIdsChange={onMentionedIdsChange}
@@ -4984,6 +5373,7 @@ function WorkspaceShell({
                 onImportCanvasFile={onImportCanvasFile}
                 onOpenProviderSettings={onOpenProviderSettings}
                 onFocusCommandBar={focusCommandBar}
+                focusedEpisode={focusedEpisode}
                 elementLabels={elementLabels}
                 revertedEpisodes={revertedEpisodes}
                 onRevertEpisode={handleRequestRevertEpisode}

@@ -339,4 +339,35 @@ describe('useCanvasUndo(M2)', () => {
     expect(revertedConn).toBeDefined()
     expect(Object.prototype.hasOwnProperty.call(revertedConn, 'text')).toBe(false)
   })
+
+  it('撤回仅改坐标的 AI 轮次时保留人工后续修改的卡片文字', () => {
+    const store = createCanvasStore()
+    const card = buildShapeElement({ x: 80, y: 120 }, 'rectangle', '原始标题')
+    act(() => {
+      store.applyTransaction(buildUserCreateTransaction([card], 'ep-init'))
+      store.applyTransaction(
+        buildUserUpdateTransaction(
+          [{ elementId: card.id, patch: { position: { x: 260, y: 120 } } }],
+          'ep-ai-arrange',
+        ),
+      )
+      store.applyTransaction(
+        buildUserUpdateTransaction(
+          [{ elementId: card.id, patch: { text: '人工微调后的标题' } }],
+          'ep-user-rename',
+        ),
+      )
+    })
+
+    const view = renderHook(() => useCanvasUndo(store))
+    let res: { ok: boolean } = { ok: false }
+    act(() => {
+      res = view.result.current.revertEpisode('ep-ai-arrange')
+    })
+
+    expect(res.ok).toBe(true)
+    const after = store.getDocument().elements[card.id]
+    expect(after?.position).toEqual({ x: 80, y: 120 })
+    expect((after as { text?: string } | undefined)?.text).toBe('人工微调后的标题')
+  })
 })

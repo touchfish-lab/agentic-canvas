@@ -27,7 +27,6 @@ beforeEach(() => {
     JSON.stringify({
       theme: 'light',
       thinkingEffort: 'off',
-      dryRunPreview: false,
       customModel: '',
       userName: 'Tester',
     }),
