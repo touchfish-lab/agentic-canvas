@@ -60,7 +60,7 @@ flowchart LR
    - **环境变量方式**：在 `.env` 中配置 `VITE_AGENT_PROVIDER`、`VITE_AGENT_MODEL` 与服务端密钥（`OPENAI_API_KEY` 或 `ANTHROPIC_API_KEY`）。
 2. 本地执行校验命令确保代码基线健康，以独立生产宿主启动验证（或运行 `npm run dev`）：
    ```bash
-   npm run test:matrix   # 确认 68/68 E2E 功能追踪矩阵 100% 绑定
+   npm run test:matrix   # 确认 70/70 E2E 功能追踪矩阵 100% 绑定
    npm start             # 构建前后端并启动 http://127.0.0.1:8787
    ```
 3. 清理测试残留画布数据（或开启无痕浏览器窗口），分别打开两个标签页准备协同演示。

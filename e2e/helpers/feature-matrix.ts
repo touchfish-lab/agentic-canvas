@@ -101,7 +101,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title: '同浏览器多标签页打开同一画布时的写入租约互斥保护',
   },
 
-  // F4 · Agent 对话、预览门禁与恢复（8 项）
+  // F4 · Agent 协作交互（12 项）
   {
     id: 'F4.1',
     domain: 'F4 Agent 协作交互',
@@ -153,6 +153,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F4 Agent 协作交互',
     title:
       '抽屉内执行记录瞬态化（#197）：多步运行中单行 exec-live-status 覆盖刷新、完成后按轮折叠为摘要、失败自动展开与折叠态撤回',
+  },
+  {
+    id: 'F4.11',
+    domain: 'F4 Agent 协作交互',
+    title:
+      '拖拽元素引用与上下文光圈（#198）：单选/多选拖入指令栏生成去重 Chip 且零事务零协同广播、同源 nearby 虚线光圈随 Chip 显隐',
   },
   {
     id: 'F4.12',

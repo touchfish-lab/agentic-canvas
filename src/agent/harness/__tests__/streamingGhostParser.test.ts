@@ -247,6 +247,46 @@ describe('parseStreamingToolGhosts 容错增量 JSON 解析器', () => {
     expect(elapsedMs).toBeLessThan(1000)
   })
 
+  it('连续 2 万个尾逗号不递归爆栈，纯函数与增量解析器均返回 0 虚影', () => {
+    const malformed = '{"elements":[' + ','.repeat(20000)
+
+    expect(() => parseStreamingToolGhosts('create_elements', malformed, 'c-commas')).not.toThrow()
+    expect(parseStreamingToolGhosts('create_elements', malformed, 'c-commas')).toEqual([])
+
+    const parser = createIncrementalStreamingGhostParser()
+    expect(() => parser.update('c-inc-commas', 'create_elements', malformed)).not.toThrow()
+    expect(parser.update('c-inc-commas', 'create_elements', malformed)).toEqual({
+      ghosts: [],
+      changed: false,
+    })
+    // 畸形逗号之后继续追加合法元素，游标仍能解析出虚影
+    const recovered = malformed + JSON.stringify(FIVE_ELEMENTS[0]) + ']}'
+    expect(parseStreamingToolGhosts('create_elements', recovered, 'c-commas')).toHaveLength(1)
+    expect(parser.update('c-inc-commas', 'create_elements', recovered).ghosts).toHaveLength(1)
+  })
+
+  it('固定序列的畸形字符串 fuzz 下两个入口都不抛异常', () => {
+    // 固定线性同余序列（不用 Math.random），覆盖随机括号/引号/逗号/转义与超长畸形串
+    const alphabet = ['{', '}', '[', ']', '"', ',', ':', '\\', 't', 'n', '1', ' ', 'elements']
+    let seed = 20261211
+    const next = (): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      return seed
+    }
+    const parser = createIncrementalStreamingGhostParser()
+    for (let round = 0; round < 200; round += 1) {
+      let malformed = '{"elements":['
+      const length = next() % 120
+      for (let i = 0; i < length; i += 1) {
+        malformed += alphabet[next() % alphabet.length]
+      }
+      expect(() => parseStreamingToolGhosts('create_elements', malformed, 'c-fuzz')).not.toThrow()
+      expect(() => parseStreamingToolGhosts('create_scene', malformed, 'c-fuzz')).not.toThrow()
+      expect(() => parser.update('c-fuzz-inc', 'create_elements', malformed)).not.toThrow()
+      expect(() => parser.update('c-fuzz-inc', 'create_scene', malformed)).not.toThrow()
+    }
+  })
+
   it('splitCreateElementsIntoChunks 保留 call.input 上的附加字段，分片拼接等于完整 JSON', () => {
     const call = {
       callId: 'call-extra-fields',

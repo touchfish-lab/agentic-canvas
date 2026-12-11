@@ -642,6 +642,171 @@ describe('三供应商 AgentRuntimeProvider 可替换性一致性验证', () => 
     }
   })
 
+  it('OpenAI 兼容 provider 首片带 index、后续仅 id+arguments 时不拆分同一次调用', async () => {
+    const { OpenAICompatibleAdapter } = await import('../providers/openai')
+
+    const makeSseResponse = (lines: readonly string[]): Response => {
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(lines.join('\n') + '\n'))
+          controller.close()
+        },
+      })
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    }
+    const sseLine = (delta: Record<string, unknown>, finishReason?: string): string =>
+      `data: ${JSON.stringify({
+        choices: [
+          {
+            delta,
+            ...(finishReason === undefined ? {} : { finish_reason: finishReason }),
+          },
+        ],
+      })}`
+
+    const finalInput = { mode: 'append', elements: [{ kind: 'text', text: '间歇 index' }] }
+    const fullArgs = JSON.stringify(finalInput)
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'https://mock.local',
+      fetchImpl: async () =>
+        makeSseResponse([
+          sseLine({
+            tool_calls: [{ index: 0, id: 'call-1', function: { name: 'create_elements' } }],
+          }),
+          '',
+          sseLine({
+            tool_calls: [{ id: 'call-1', function: { arguments: fullArgs.slice(0, 20) } }],
+          }),
+          '',
+          sseLine(
+            {
+              tool_calls: [{ id: 'call-1', function: { arguments: fullArgs.slice(20) } }],
+            },
+            'tool_calls',
+          ),
+          '',
+          'data: [DONE]',
+          '',
+        ]),
+    })
+
+    const deltas: Array<{
+      callId: string
+      toolName: string
+      delta: string
+      partialJson: string
+    }> = []
+    const calls: Array<{ callId: string; toolName: string; input: unknown }> = []
+    for await (const ev of adapter.stream({ model: 'gpt-4o-mini', messages: [], tools: [] })) {
+      if (ev.kind === 'tool-call-args-delta') {
+        deltas.push({
+          callId: ev.callId,
+          toolName: ev.toolName,
+          delta: ev.delta,
+          partialJson: ev.partialJson,
+        })
+      } else if (ev.kind === 'tool-call') {
+        calls.push({ callId: ev.call.callId, toolName: ev.call.toolName, input: ev.call.input })
+      }
+    }
+
+    expect(calls).toEqual([{ callId: 'call-1', toolName: 'create_elements', input: finalInput }])
+    expect(deltas).toHaveLength(2)
+    expect(deltas.every((d) => d.callId === 'call-1' && d.toolName === 'create_elements')).toBe(
+      true,
+    )
+    expect(deltas.map((d) => d.delta).join('')).toBe(fullArgs)
+    expect(deltas.at(-1)?.partialJson).toBe(fullArgs)
+    expect(JSON.stringify(calls[0]?.input)).toBe(fullArgs)
+  })
+
+  it('OpenAI 兼容 provider 两路并行调用复用 index:0 但 id 不同时各自独立分桶', async () => {
+    const { OpenAICompatibleAdapter } = await import('../providers/openai')
+
+    const makeSseResponse = (lines: readonly string[]): Response => {
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(lines.join('\n') + '\n'))
+          controller.close()
+        },
+      })
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    }
+    const sseLine = (delta: Record<string, unknown>, finishReason?: string): string =>
+      `data: ${JSON.stringify({
+        choices: [
+          {
+            delta,
+            ...(finishReason === undefined ? {} : { finish_reason: finishReason }),
+          },
+        ],
+      })}`
+
+    const inputA = { focus: 'who-changed-what' }
+    const inputB = { mode: 'append', elements: [] }
+    const argsA = JSON.stringify(inputA)
+    const argsB = JSON.stringify(inputB)
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'https://mock.local',
+      fetchImpl: async () =>
+        makeSseResponse([
+          sseLine({
+            tool_calls: [
+              { index: 0, id: 'call-a', function: { name: 'summarize_canvas_history' } },
+              { index: 0, id: 'call-b', function: { name: 'create_elements' } },
+            ],
+          }),
+          '',
+          sseLine(
+            {
+              tool_calls: [
+                { index: 0, id: 'call-a', function: { arguments: argsA.slice(0, 10) } },
+                { index: 0, id: 'call-b', function: { arguments: argsB.slice(0, 10) } },
+              ],
+            },
+            'tool_calls',
+          ),
+          '',
+          sseLine({
+            tool_calls: [
+              { id: 'call-a', function: { arguments: argsA.slice(10) } },
+              { id: 'call-b', function: { arguments: argsB.slice(10) } },
+            ],
+          }),
+          '',
+          'data: [DONE]',
+          '',
+        ]),
+    })
+
+    const deltas: Array<{ callId: string; delta: string; partialJson: string }> = []
+    const calls: Array<{ callId: string; toolName: string; input: unknown }> = []
+    for await (const ev of adapter.stream({ model: 'gpt-4o-mini', messages: [], tools: [] })) {
+      if (ev.kind === 'tool-call-args-delta') {
+        deltas.push({ callId: ev.callId, delta: ev.delta, partialJson: ev.partialJson })
+      } else if (ev.kind === 'tool-call') {
+        calls.push({ callId: ev.call.callId, toolName: ev.call.toolName, input: ev.call.input })
+      }
+    }
+
+    expect(calls).toEqual([
+      { callId: 'call-a', toolName: 'summarize_canvas_history', input: inputA },
+      { callId: 'call-b', toolName: 'create_elements', input: inputB },
+    ])
+    for (const [callId, expectedArgs, expectedInput] of [
+      ['call-a', argsA, inputA],
+      ['call-b', argsB, inputB],
+    ] as const) {
+      const own = deltas.filter((d) => d.callId === callId)
+      expect(own.length).toBeGreaterThan(0)
+      expect(own.map((d) => d.delta).join('')).toBe(expectedArgs)
+      expect(own.at(-1)?.partialJson).toBe(expectedArgs)
+      expect(JSON.stringify(expectedInput)).toBe(expectedArgs)
+    }
+  })
+
   it('AgentHarness 走 SteppableRuntime.streamStep 链路也能按序收到 tool-call-args-delta 再触发 tool-started', async () => {
     parityServer = await startParitySseServer()
     const { AgentHarness } = await import('../../harness')

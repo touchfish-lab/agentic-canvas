@@ -208,6 +208,13 @@ function advanceCompleteArrayItems(src: string, state: ArrayScanState, maxItems:
       state.nextCursor = cursor + 1
       break
     }
+    // 连续逗号（含上次停在元素之后、本次补来逗号的增量场景）在主循环内迭代消费，
+    // 绝不递归补扫：畸形 partialJson 的长逗号序列不会打爆调用栈。
+    if (src[cursor] === ',') {
+      cursor += 1
+      state.nextCursor = cursor
+      continue
+    }
 
     const itemEnd = scanJsonValueEnd(src, cursor)
     if (itemEnd < 0) break
@@ -241,13 +248,9 @@ function advanceCompleteArrayItems(src: string, state: ArrayScanState, maxItems:
     break
   }
 
-  // 若上次停在元素之后且本次补来了逗号，先消费逗号再继续扫描
+  // 上次停在元素之后且本次补来了闭合中括号时，同样在主循环之外收敛游标。
   if (!state.closed && state.items.length < maxItems) {
     const peek = skipWhitespace(src, state.nextCursor)
-    if (peek < src.length && src[peek] === ',') {
-      state.nextCursor = peek + 1
-      return advanceCompleteArrayItems(src, state, maxItems) || added
-    }
     if (peek < src.length && src[peek] === ']') {
       state.closed = true
       state.nextCursor = peek + 1

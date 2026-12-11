@@ -204,6 +204,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
 
     const calls = new Map<string, OpenAIAccumulator>()
     const bucketByIndex = new Map<number, string>()
+    const bucketByCallId = new Map<string, string>()
     let lastBucketKey: string | undefined
     let nextOrder = 0
     let fallbackCallSeq = 0
@@ -255,10 +256,28 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         const rawId =
           typeof toolCall.id === 'string' && toolCall.id !== '' ? toolCall.id : undefined
         let bucketKey: string
-        if (typeof toolCall.index === 'number') {
+        const idBucketKey = rawId === undefined ? undefined : bucketByCallId.get(rawId)
+        if (idBucketKey !== undefined) {
+          // rawId 到达时优先按 id 命中已有 accumulator：兼容网关只在首片带 index（或间歇带 index）时，
+          // 不会把同一调用拆成多个 callId，也不会让多路并行调用共用 index 导致参数串接。
+          bucketKey = idBucketKey
+        } else if (typeof toolCall.index === 'number') {
           const existing = bucketByIndex.get(toolCall.index)
           if (existing !== undefined) {
-            bucketKey = existing
+            const sameIndexAcc = calls.get(existing)
+            // 无 id 的后续分片按 index 复用；同一 index 复用于不同 id 的调用时不能合并
+            // accumulator，否则 arguments 会串接成非法 JSON
+            if (
+              rawId === undefined ||
+              sameIndexAcc === undefined ||
+              sameIndexAcc.id === undefined ||
+              sameIndexAcc.id === rawId
+            ) {
+              bucketKey = existing
+            } else {
+              bucketKey = `idx:${toolCall.index}:${nextOrder}`
+              bucketByIndex.set(toolCall.index, bucketKey)
+            }
           } else {
             bucketKey = `idx:${toolCall.index}`
             bucketByIndex.set(toolCall.index, bucketKey)
@@ -278,8 +297,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           acc = { order: nextOrder++, arguments: '', pendingArgs: '' }
           calls.set(bucketKey, acc)
         }
-        if (rawId !== undefined && acc.emittedCallId === undefined) {
-          acc.id = rawId
+        if (rawId !== undefined) {
+          bucketByCallId.set(rawId, bucketKey)
+          if (acc.emittedCallId === undefined) {
+            acc.id = rawId
+          }
         }
         if (typeof toolCall.function?.name === 'string' && toolCall.function.name !== '') {
           acc.name = toolCall.function.name
