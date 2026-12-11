@@ -6,7 +6,8 @@
  * 3) 点击「打开示例：含逻辑漏洞的订单状态流」写入订单状态流并切到底部形态；
  * 4) 框选 3 个元素生成 3 个选区 Chip，提交后上下文携带这 3 个元素引用；取消选择后自动 Chip 移除、手动 @ Chip 保留；
  * 5) 选区工具条不再有独立就地 AI 气泡，点击 AI 按钮聚焦统一指令栏；
- * 6) 窄视口 660×700 且抽屉展开到 520px 时，指令栏与快捷键提示不重叠且都可点。
+ * 6) 窄视口 660×700 下把抽屉拖到最宽（520px）时，指令栏与快捷键提示切换覆盖态浮于抽屉之上，
+ *    保持水平排版不溢出到左侧导航、互不重叠、且与 viewport-bar / 工具岛均不相交且可点。
  */
 
 import { expect, test } from '@playwright/test'
@@ -148,5 +149,74 @@ test.describe('统一画布指令栏（#192）', () => {
 
     const drawer = page.getByTestId('right-workbench')
     await expect(drawer).toContainText('针对提及的 4 个画布元素')
+  })
+
+  test('@F4.9 窄视口 660×700 拖宽抽屉到上限时，指令栏与快捷键提示不压成竖排、不溢出左侧导航且均可点', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 660, height: 700 })
+    await openBlankCanvasWorkspace(page)
+
+    const hint = page.getByTestId('shortcuts-hint-toast')
+    await expect(hint).toBeVisible()
+
+    // 新建 1 个元素使指令栏切到底部常驻态，再展开抽屉并经真实拖拽拉到最大宽度
+    await page.getByTestId('toolbar-create-rectangle').click()
+    const commandBarSlot = page.getByTestId('workbench-slot-command-bar')
+    await expect(page.getByTestId('command-bar-docked')).toBeVisible()
+    await ensureRightDrawerOpen(page)
+
+    const handle = page.locator('.right-resize-handle')
+    const handleBox = await handle.boundingBox()
+    expect(handleBox).not.toBeNull()
+    const dragY = handleBox!.y + handleBox!.height / 2
+    await page.mouse.move(handleBox!.x + handleBox!.width / 2, dragY)
+    await page.mouse.down()
+    await page.mouse.move(handleBox!.x - 600, dragY, { steps: 8 })
+    await page.mouse.up()
+
+    await expect(page.getByTestId('workspace-body')).toHaveAttribute(
+      'data-drawer-covers-stage',
+      'true',
+    )
+
+    const [bodyBox, slotBox, hintBox, viewportBarBox, toolbarBox] = await Promise.all([
+      page.getByTestId('workspace-body').boundingBox(),
+      commandBarSlot.boundingBox(),
+      hint.boundingBox(),
+      page.locator('.zoom-pill.viewport-bar').boundingBox(),
+      page.locator('.floating-toolbar').boundingBox(),
+    ])
+    expect(bodyBox).not.toBeNull()
+    expect(slotBox).not.toBeNull()
+    expect(hintBox).not.toBeNull()
+    expect(viewportBarBox).not.toBeNull()
+    expect(toolbarBox).not.toBeNull()
+
+    const boxesOverlap = (
+      a: { x: number; y: number; width: number; height: number },
+      b: { x: number; y: number; width: number; height: number },
+    ) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+
+    // 指令栏保持可用宽度（>= 280px）且完整落在 workspace-body 内，不会溢出到左侧导航
+    expect(slotBox!.width).toBeGreaterThanOrEqual(280)
+    expect(slotBox!.height).toBeLessThan(slotBox!.width)
+    expect(slotBox!.x).toBeGreaterThanOrEqual(bodyBox!.x - 1)
+    expect(slotBox!.x + slotBox!.width).toBeLessThanOrEqual(bodyBox!.x + bodyBox!.width + 1)
+
+    // 快捷键提示保持水平排版、完整落在工作区内，且不与 viewport-bar、工具岛、指令栏相交
+    expect(hintBox!.width).toBeGreaterThan(hintBox!.height)
+    expect(hintBox!.x).toBeGreaterThanOrEqual(bodyBox!.x - 1)
+    expect(hintBox!.x + hintBox!.width).toBeLessThanOrEqual(bodyBox!.x + bodyBox!.width + 1)
+    expect(boxesOverlap(hintBox!, viewportBarBox!)).toBe(false)
+    expect(boxesOverlap(hintBox!, toolbarBox!)).toBe(false)
+    expect(boxesOverlap(hintBox!, slotBox!)).toBe(false)
+
+    // 两者均真实可点击交互
+    const input = commandBarSlot.locator('textarea[data-agent-input]')
+    await input.click()
+    await expect(input).toBeFocused()
+    await page.getByTestId('shortcuts-hint-close').click()
+    await expect(hint).toHaveCount(0)
   })
 })

@@ -429,15 +429,18 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     )
     expect(await page.evaluate((key) => window.localStorage.getItem(key), HINT_SEEN_KEY)).toBeNull()
 
-    // 提示不压住顶栏与底部工具岛，且位于画布舞台内
-    const [hintBox, topbarBox, toolbarBox, stageBox] = await Promise.all([
+    // 提示不压住顶栏、左上角视口缩放条与左侧工具岛，且位于画布舞台内
+    const [hintBox, topbarBox, viewportBarBox, toolbarBox, stageBox] = await Promise.all([
       hint.boundingBox(),
       page.locator('header.topbar').boundingBox(),
+      page.locator('.zoom-pill.viewport-bar').boundingBox(),
       page.locator('.floating-toolbar').boundingBox(),
       page.locator('.canvas-stage').boundingBox(),
     ])
     expect(hintBox).not.toBeNull()
+    expect(viewportBarBox).not.toBeNull()
     expect(overlaps(hintBox!, topbarBox!)).toBe(false)
+    expect(overlaps(hintBox!, viewportBarBox!)).toBe(false)
     expect(overlaps(hintBox!, toolbarBox!)).toBe(false)
     expect(hintBox!.x).toBeGreaterThanOrEqual(stageBox!.x)
     expect(hintBox!.y).toBeGreaterThanOrEqual(stageBox!.y)
