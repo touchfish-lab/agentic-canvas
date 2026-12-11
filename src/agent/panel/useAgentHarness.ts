@@ -61,6 +61,8 @@ export interface UseAgentHarnessResult {
   readonly episodePrompts: Readonly<Record<string, string>>
   readonly episodeModels: Readonly<Record<string, string>>
   readonly busy: boolean
+  /** 当前正在执行中的轮次 ID（由 turn-started 写入、轮次结束时清空；重试轮不追加 user 消息时据此精确识别活跃轮） */
+  readonly activeTurnId?: string | null
   readonly send: (
     text: string,
     images?: readonly import('../../shared/agent-runtime').AgentImage[],
@@ -147,6 +149,7 @@ export function useAgentHarness(
     initialView.episodeModels,
   )
   const [busy, setBusy] = useState(false)
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null)
   const [canRetry, setCanRetry] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [pendingApproval, setPendingApproval] = useState<PendingToolApproval | null>(null)
@@ -386,6 +389,7 @@ export function useAgentHarness(
     (event: HarnessEvent): void => {
       switch (event.kind) {
         case 'turn-started':
+          setActiveTurnId(event.turnId)
           if (event.input.trim() !== '') {
             promptByTurnRef.current.set(event.turnId, event.input.trim())
           }
@@ -511,6 +515,7 @@ export function useAgentHarness(
           ])
           break
         case 'turn-failed':
+          setActiveTurnId(null)
           setEntries((prev) => [
             ...prev,
             {
@@ -526,6 +531,7 @@ export function useAgentHarness(
           setPendingSteers([])
           break
         case 'turn-aborted':
+          setActiveTurnId(null)
           setRecords((prev) => closeRunningRecords(prev, '用户已停止,该工具调用的结果未完成'))
           setNotice('本轮已停止,可以重新输入或点重试')
           setLastStopReason('aborted')
@@ -586,6 +592,7 @@ export function useAgentHarness(
         case 'context-snapshot':
           break
         case 'turn-finished':
+          setActiveTurnId(null)
           setLastStopReason(event.stopReason ?? 'completed')
           setPendingSteers([])
           break
@@ -622,6 +629,7 @@ export function useAgentHarness(
         stopRequestedRef.current = false
         busyRef.current = false
         setBusy(false)
+        setActiveTurnId(null)
         if (depsDirtyRef.current) {
           depsDirtyRef.current = false
           harnessRef.current = buildHarnessInstance()
@@ -731,6 +739,7 @@ export function useAgentHarness(
     episodePrompts,
     episodeModels,
     busy,
+    activeTurnId,
     send,
     steer,
     pendingSteers,

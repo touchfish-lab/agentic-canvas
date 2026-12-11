@@ -154,6 +154,8 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await waitTurnIdle(page)
 
     const turn = lastTurn(page)
+    // #197：完成后默认折叠为一行摘要，先展开轮次再核对卡片内部细节
+    await turn.getByTestId('exec-episode-summary').click()
     const card = turn.locator('.exec-card').first()
     const fold = card.getByTestId('exec-result')
     const toggle = card.getByTestId('exec-result-toggle')
@@ -235,6 +237,7 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await sendBriefSkill(page)
 
     const turn = lastTurn(page)
+    await turn.getByTestId('exec-episode-summary').click()
     await expect(turn.locator('.exec-card')).toHaveCount(1)
     await expect(turn.locator('.exec-tool')).toContainText('summarize_canvas_history')
     await expect(turn.locator('.exec-status')).toHaveText('成功')
@@ -257,9 +260,10 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     // 展开后，用户可见文本里也只有这一处
     expect(countOccurrences(await rightWorkbench(page).innerText(), report)).toBe(1)
 
-    // 4. 全屏专注对话视图：同一份会话，结果同样默认折叠、原文同样只渲染一次
+    // 4. 全屏专注对话视图：同一份会话，展开摘要后结果同样默认折叠、原文同样只渲染一次
     const feed = await openFeedView(page)
     await expect(feed.getByText('总结一下当前谁改了什么，并生成一份汇报文案')).toBeVisible()
+    await feed.locator('.execution-log').getByTestId('exec-episode-summary').first().click()
     const feedRecords = feed.locator('.execution-log .exec-card')
     await expect(feedRecords).toHaveCount(1)
     await expect(feedRecords.locator('.exec-tool')).toContainText('summarize_canvas_history')
@@ -271,9 +275,10 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await expect(feedRecords.getByTestId('exec-result-body')).toBeVisible()
     await expect(feedRecords.getByTestId('exec-result-body')).toHaveText(report)
 
-    // 5. 回到画布工作区，右侧协作舱仍是同一条记录
+    // 5. 回到画布工作区，右侧协作舱仍是同一条记录（展开后验证）
     await page.locator('.sidebar-nav button[title="画布工作区"]').click()
     await expect(rightWorkbench(page)).toBeVisible()
+    await lastTurn(page).getByTestId('exec-episode-summary').click()
     await expect(lastTurn(page).locator('.exec-card')).toHaveCount(1)
     await expectNoEchoedReply(lastTurn(page), report)
   })
@@ -290,6 +295,7 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await sendBriefSkill(page)
 
     const turn = lastTurn(page)
+    await turn.getByTestId('exec-episode-summary').click()
     const card = turn.locator('.exec-card').first()
     await expect(turn.locator('.exec-card')).toHaveCount(1)
     await expect(card.locator('.exec-tool')).toContainText('summarize_canvas_history')
@@ -317,9 +323,13 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     const sidebarReplies = await rightWorkbench(page).locator('.agent-text').allTextContents()
     expect(sidebarReplies.length).toBeGreaterThan(1)
 
-    // 4. 全屏专注对话视图：全部回复与右侧协作舱逐字相同，结果原文同样只渲染一次
+    // 4. 全屏专注对话视图：全部回复与右侧协作舱逐字相同，展开两轮摘要后结果原文同样只渲染一次
     const feed = await openFeedView(page)
     await expect(feed.locator('.agent-text')).toHaveText(sidebarReplies)
+    const feedSummaries = feed.locator('.execution-log').getByTestId('exec-episode-summary')
+    await expect(feedSummaries).toHaveCount(2)
+    await feedSummaries.nth(0).click()
+    await feedSummaries.nth(1).click()
     expect(countOccurrences((await feed.textContent()) ?? '', report)).toBe(1)
     const feedRecords = feed.locator('.execution-log .exec-card')
     await expect(feedRecords).toHaveCount(2)
@@ -337,30 +347,36 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
       feedRecords.filter({ hasNotText: 'summarize_canvas_history' }).locator('.exec-ref'),
     ).toHaveCount(6)
 
-    // 5. 刷新后从本地会话恢复：去重与折叠仍然成立
+    // 5. 刷新后从本地会话恢复：默认折叠为摘要，展开后去重与卡片折叠仍然成立
     await page.reload()
     await expect(rightWorkbench(page)).toBeVisible()
     await page.getByTestId('right-tab-agent').click()
     const restoredTurn = lastTurn(page)
+    await expect(restoredTurn.getByTestId('exec-episode-summary')).toHaveAttribute(
+      'data-expanded',
+      'false',
+    )
+    await restoredTurn.getByTestId('exec-episode-summary').click()
     await expect(restoredTurn.locator('.exec-card')).toHaveCount(1)
     await expect(restoredTurn.locator('.agent-text')).toHaveText([replyText])
     await expect(restoredTurn.getByTestId('exec-result')).toHaveJSProperty('open', false)
     expect(countOccurrences((await rightWorkbench(page).textContent()) ?? '', report)).toBe(1)
   })
 
-  test('@F9.21 折叠后「撤回本轮 AI 改动」「撤回此轮」与「查看元素操作日志」入口仍然可见可用', async ({
-    page,
-  }) => {
+  test('@F9.21 折叠后「撤回此轮」与「查看元素操作日志」入口仍然可见可用', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(canvasElements(page)).toHaveCount(6)
     await waitTurnIdle(page)
 
-    // 1. 结果折叠时「撤回本轮 AI 改动」可见；展开结果后仍在，且不在折叠区内
+    // 1. 轮次折叠时「撤回此轮」直接在摘要行可见；展开轮次与结果后仍在，且不在折叠区内
     const firstTurn = lastTurn(page)
-    const revert = firstTurn.getByRole('button', { name: '撤回本轮 AI 改动' })
-    await expect(firstTurn.getByTestId('exec-result')).toHaveJSProperty('open', false)
+    const summary = firstTurn.getByTestId('exec-episode-summary')
+    const revert = firstTurn.getByRole('button', { name: '撤回此轮' })
+    await expect(summary).toHaveAttribute('data-expanded', 'false')
     await expect(revert).toBeVisible()
+    await summary.click()
+    await expect(firstTurn.getByTestId('exec-result')).toHaveJSProperty('open', false)
     await firstTurn.getByTestId('exec-result-toggle').click()
     await expect(firstTurn.getByTestId('exec-result')).toHaveJSProperty('open', true)
     await expect(revert).toBeVisible()
@@ -382,13 +398,13 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await expect(canvasElements(page)).toHaveCount(6)
     await expect(revert).toBeVisible()
 
-    // 3. 再次撤回并确认：AI 创建的 6 个元素被移除，执行记录与展开的结果仍在
+    // 3. 再次撤回并确认：AI 创建的 6 个元素被移除，摘要标注「已撤回」，展开的卡片与结果仍在
     await revert.click()
     await expect(dialog).toBeVisible()
     await page.getByTestId('confirm-revert-episode-btn').click()
     await expect(dialog).toHaveCount(0)
     await expect(canvasElements(page)).toHaveCount(0)
-    await expect(firstTurn.getByText('本轮改动已撤回')).toBeVisible()
+    await expect(summary.getByText('已撤回')).toBeVisible()
     await expect(firstTurn.locator('.exec-card')).toHaveCount(1)
     await expect(firstTurn.getByTestId('exec-result-body')).toBeVisible()
 
@@ -422,6 +438,7 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     const feedRevert = feed.locator('.execution-log').getByRole('button', { name: '撤回此轮' })
     await expect(feedRevert).toHaveCount(1)
     await expect(feed.locator('.execution-log').getByText('已撤回')).toHaveCount(1)
+    await feed.locator('.execution-log').getByTestId('exec-episode-summary').last().click()
     await feed.locator('.execution-log').getByTestId('exec-result-toggle').last().click()
     await expect(feedRevert).toBeVisible()
     await feedRevert.click()
@@ -443,6 +460,7 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await expect(canvasElements(page)).toHaveCount(6)
     await waitTurnIdle(page)
 
+    await lastTurn(page).getByTestId('exec-episode-summary').click()
     const card = lastTurn(page).locator('.exec-card').first()
     const fold = card.getByTestId('exec-result')
     const toggle = card.getByTestId('exec-result-toggle')
