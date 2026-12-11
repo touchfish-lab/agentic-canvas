@@ -101,7 +101,7 @@ async function renderPanel(script: MockScript, options: RenderOptions = {}) {
   const variant = options.variant ?? 'dock'
   let controllerRef: UseAgentHarnessResult | null = null
   function SidebarHarnessHost() {
-    const harness = useAgentHarness(deps, canvasId, { previewMode: false, imageMode: 'native' })
+    const harness = useAgentHarness(deps, canvasId, { imageMode: 'native' })
     controllerRef = harness
     return (
       <AgentPanel

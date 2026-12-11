@@ -113,6 +113,7 @@ export function serializeCanvasSvg(
     '[data-layer="transient-highlight"]',
     '[data-layer="scene-frames"]',
     '[data-layer="streaming-ghosts"]',
+    '[data-layer="change-receipt-glow"]',
 
     '[data-role="connection-preview"]',
     '[data-role="highlight-ring"]',

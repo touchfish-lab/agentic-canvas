@@ -754,6 +754,9 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     const hasExplicitToolIntent =
       sceneTemplate !== undefined ||
       isExplicitDeleteIntent ||
+      /(?:画|生成|创建|绘制|制作|新建).*?(?:示例|流程|架构|链路|拓扑|示意图|步骤图)/.test(
+        intentMessage,
+      ) ||
       /连接|连线|串联|整理|排布|排列|对齐|网格|横向|纵向|搜索|查找|定位|找一下/.test(intentMessage)
 
     const hasPoliteActionPrefix =

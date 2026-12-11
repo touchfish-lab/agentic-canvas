@@ -46,8 +46,6 @@ export interface SettingsDrawerProps {
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
   readonly customModel?: string
   readonly onCustomModelChange?: (model: string) => void
-  readonly dryRunPreview?: boolean
-  readonly onDryRunPreviewToggle?: (enabled: boolean) => void
   readonly userName?: string
   readonly onUserNameChange?: (name: string) => void
   readonly onClearAllCanvas: () => void
@@ -98,8 +96,6 @@ export function SettingsDrawer({
   onThinkingEffortChange,
   customModel = '',
   onCustomModelChange,
-  dryRunPreview = false,
-  onDryRunPreviewToggle,
   userName = '本地创作者',
   onUserNameChange,
   onClearAllCanvas,
@@ -330,21 +326,6 @@ export function SettingsDrawer({
                   data-testid="settings-attribution-switch"
                   checked={attributionEnabled}
                   onChange={(event) => onAttributionToggle(event.target.checked)}
-                />
-              </label>
-            )}
-            {onDryRunPreviewToggle !== undefined && (
-              <label className="settings-toggle" style={{ marginTop: 10 }}>
-                <span className="settings-toggle-text">
-                  <strong>AI 改写前预览确认</strong>
-                  <span>开启后，AI 修改画布前会先在画布预览计划并等待手动确认</span>
-                </span>
-                <input
-                  type="checkbox"
-                  className="settings-switch"
-                  data-testid="settings-dryrun-switch"
-                  checked={dryRunPreview}
-                  onChange={(event) => onDryRunPreviewToggle(event.target.checked)}
                 />
               </label>
             )}

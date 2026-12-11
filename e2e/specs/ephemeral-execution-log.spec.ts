@@ -221,11 +221,10 @@ test.describe('抽屉内执行记录瞬态化（#197）', () => {
       'false',
     )
 
-    // 第 2 轮：开启执行前预览并拒绝执行 → 产生真实失败工具记录（execution_failed），该轮自动展开
-    await page.getByTestId('preview-mode-toggle').click()
-    await sendPromptInRightAgent(page, '把元素纵向排列整理')
-    await expect(page.getByTestId('dryrun-approval-card')).toBeVisible()
-    await page.getByTestId('dryrun-reject-btn').click()
+    // 第 2 轮：触发批量删除原地拦截并取消 → 产生真实失败工具记录（execution_failed），该轮自动展开
+    await sendPromptInRightAgent(page, '请清空全部元素')
+    await expect(page.getByTestId('delete-guard')).toBeVisible()
+    await page.getByTestId('delete-guard-cancel').click()
 
     await expect(workbench.getByTestId('exec-episode-summary')).toHaveCount(2)
     await expect(workbench.getByTestId('exec-episode-summary').nth(0)).toHaveAttribute(

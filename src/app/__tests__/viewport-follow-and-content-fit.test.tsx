@@ -225,21 +225,20 @@ describe('视图跟随(#146)', () => {
   })
 
   /**
-   * Mock 一轮在微任务内结束, 无法在它运行期间插入操作。开启「改动前先预览」后工具调用停在确认卡片上,
-   * 得到一个确定的「Agent 正在生成」的时间窗; 前两次生成的内容本来可见, 第三次追加到画板之下需要跟随。
+   * 前两次生成的内容本来可见, 第三次追加到画板之下需要跟随。
+   * 先在指令框填入待发文本但不提交，等就地编辑或按住指针就绪后再点击发送按钮触发自动应用生成，
+   * 从而精确覆盖「生成结束但用户仍在输入 / 按住指针时延迟跟随」。
    */
   async function armPendingGeneration(): Promise<void> {
     await openWorkspace()
     await generateOnce(6)
     await generateOnce(12)
-    fireEvent.click(screen.getByTestId('preview-mode-toggle'))
-    sendPrompt('生成示例流程图')
-    await screen.findByTestId('dryrun-approval-card')
+    fireEvent.change(composerInput(), { target: { value: '生成示例流程图' } })
     expect(elementGroups()).toHaveLength(12)
   }
 
   async function approveAndSettle(): Promise<void> {
-    fireEvent.click(screen.getByTestId('dryrun-approve-btn'))
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
     await waitFor(() => expect(elementGroups()).toHaveLength(18))
     await waitForTurnEnd()
     // 留出视图跟随本该发生的时间(过渡 220ms)
