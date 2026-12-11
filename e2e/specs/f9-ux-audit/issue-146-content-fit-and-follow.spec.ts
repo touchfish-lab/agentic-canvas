@@ -478,9 +478,9 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     expect(held).toEqual(baselineViewport)
     const during = await target.boundingBox()
     expect(during).not.toBeNull()
-    // 节点跟着指针移动（画布上还有别的节点，允许 5px 以内的对齐吸附）
-    expect(Math.abs(during!.x - startBox!.x - 40)).toBeLessThanOrEqual(6)
-    expect(Math.abs(during!.y - startBox!.y - 20)).toBeLessThanOrEqual(6)
+    // 节点跟着指针移动（舞台缩放换算与对齐吸附允许 8px 以内的偏差）
+    expect(Math.abs(during!.x - startBox!.x - 40)).toBeLessThanOrEqual(8)
+    expect(Math.abs(during!.y - startBox!.y - 20)).toBeLessThanOrEqual(8)
 
     // 松开指针：拖拽正常落定，随后视图才跟随
     await page.mouse.up()

@@ -156,7 +156,7 @@ async function renderPanel(script: MockScript, options: RenderOptions = {}) {
       expect(screen.getByRole('button', { name: '发送' })).toBeInTheDocument()
     })
   }
-  return { canvasId, container, executeTool, onHighlight, send, waitTurnDone }
+  return { canvasId, container, executeTool, onHighlight, runtime, send, waitTurnDone }
 }
 
 function countOccurrences(text: string, needle: string): number {
@@ -517,5 +517,24 @@ describe('刷新恢复后去重与折叠仍然成立', () => {
       '包含元素：「需求梳理」',
     )
     expect(screen.getByTestId('exec-result')).not.toHaveAttribute('open')
+  })
+})
+
+describe('抽屉轮次分组头编号（issue #195 B 线 review）', () => {
+  it('多轮对话按全局 episode 顺序编号，而不是每轮都从「指令 1」开始', async () => {
+    const { runtime, send, waitTurnDone, container } = await renderPanel(
+      [{ kind: 'call', call: callA }],
+      { variant: 'sidebar' },
+    )
+
+    await send('第一轮')
+    await waitTurnDone()
+    // 第二轮换一个 callId，避免工具结果按 callId 归并到下一条记录
+    runtime.load([{ kind: 'call', call: { ...callA, callId: 'call-b' } }])
+    await send('第二轮')
+    await waitTurnDone()
+
+    const headers = [...container.querySelectorAll('[data-testid="exec-episode-header"]')]
+    expect(headers.map((header) => header.textContent?.trim())).toEqual(['指令 1', '指令 2'])
   })
 })

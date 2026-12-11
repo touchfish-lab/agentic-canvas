@@ -101,7 +101,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     const firstTemplate = page.locator('[data-testid^="template-"]').first()
     await expect(firstTemplate).toBeVisible()
     await firstTemplate.click()
-    await expect(page.locator('.canvas-frame svg g[data-element-id]').first()).toBeVisible()
+    await expect(page.locator('.canvas-frame svg g[data-type="shape"]').first()).toBeVisible()
     const canvas1Count = await page.locator('.canvas-frame svg g[data-element-id]').count()
     expect(canvas1Count).toBeGreaterThan(1)
 
@@ -162,7 +162,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
 
     // 4. 创建节点并在统一画布指令栏测试中文紧邻 @ 触发、Escape 关闭与键盘 Enter 选中挂载胶囊 (@F4.6)
     await page.getByTestId('template-flow').click()
-    await expect(page.locator('.canvas-frame svg g[data-element-id]').first()).toBeVisible()
+    await expect(page.locator('.canvas-frame svg g[data-type="shape"]').first()).toBeVisible()
 
     const commandBar = page.getByTestId('command-bar-docked')
     const composerInput = commandBar.getByLabel('指令输入')
@@ -287,7 +287,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     // 3. 在工作台创建模板画布，通过顶栏更多菜单重新进入展示页再返回，元素数量完好保留
     await page.getByTestId('template-flow').click()
     const elements = page.locator('.canvas-frame svg g[data-element-id]')
-    await expect(elements.first()).toBeVisible()
+    await expect(page.locator('.canvas-frame svg g[data-type="shape"]').first()).toBeVisible()
     const countBeforeShowcase = await elements.count()
     expect(countBeforeShowcase).toBeGreaterThan(1)
 

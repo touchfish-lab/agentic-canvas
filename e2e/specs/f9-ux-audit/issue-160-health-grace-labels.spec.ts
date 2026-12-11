@@ -1,6 +1,10 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { collectVisibleTextFontSizes, expectTextContrastAtLeast } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/workbench'
+import {
+  enableAttributionLens,
+  openBlankCanvasWorkspace,
+  sendPromptInRightAgent,
+} from '../../helpers/workbench'
 
 /** 手工新建的元素 ID 以 el-id- 开头，Agent 创建的元素不带这个前缀 */
 const MANUAL_ELEMENTS = '.canvas-frame svg g[data-element-id^="el-id-"]'
@@ -87,6 +91,7 @@ test.describe('F9 体验巡查修复回归 · issue #160 体检创作宽限与�
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await enableAttributionLens(page)
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(page.locator(ALL_ELEMENTS)).toHaveCount(6)
     await expect(page.locator(MANUAL_ELEMENTS)).toHaveCount(0)

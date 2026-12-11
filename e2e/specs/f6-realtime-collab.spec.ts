@@ -42,6 +42,38 @@ test.describe('F6 多人实时 WebSocket 协同、归因同步与断网离线重
       }
       await expect(legendB).toBeVisible()
 
+      // 端 B 手工新增一个节点,使其成为「最后有效写入者」可识别的远程元素
+      await pageB.getByTestId('toolbar-create-rectangle').click()
+      await expect(pageA.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(8)
+      const remoteElementId = await pageA
+        .locator('.canvas-frame svg g[data-element-id][data-type="shape"]')
+        .last()
+        .getAttribute('data-element-id')
+
+      // 归因透镜(#195):A 悬停 B 的协作者列表行,高亮 B 最近修改的元素且不影响对端
+      await pageA.getByTestId('collab-menu-btn').click()
+      const peerRows = pageA.locator('[data-testid="collab-peer-row"]')
+      const bRow = peerRows.filter({ hasNotText: '（我）' }).first()
+      await expect(bRow).toBeVisible()
+      await bRow.hover()
+      await expect(pageA.locator('[data-role="transient-highlight-ring"]')).toHaveCount(1)
+      expect(
+        await pageA
+          .locator('[data-role="transient-highlight-ring"]')
+          .getAttribute('data-transient-highlight-id'),
+      ).toBe(remoteElementId)
+      await expect(pageB.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
+      await pageA.mouse.move(0, 0)
+      await expect(pageA.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
+      // 键盘 focus 独立于 hover 槽：悬停后移开只清 hover，focus 高亮保持到失焦
+      await bRow.focus()
+      await bRow.hover()
+      await pageA.mouse.move(0, 0)
+      await expect(pageA.locator('[data-role="transient-highlight-ring"]')).toHaveCount(1)
+      await bRow.evaluate((node) => (node as HTMLElement).blur())
+      await expect(pageA.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
+      await pageA.getByTestId('collab-menu-btn').click()
+
       // 3. 端 B 切换单机离线（或网络隔离），两端各自新增独立节点后切回协同重连收敛 (@F6.3)
       await pageB.getByTestId('collab-menu-btn').click()
       await pageB.getByTestId('collab-toggle-btn').click()
@@ -51,16 +83,16 @@ test.describe('F6 多人实时 WebSocket 协同、归因同步与断网离线重
       // 离线期间：端 A 新增圆形，端 B 新增星形
       await pageA.getByTestId('toolbar-create-circle').click()
       await pageB.getByTestId('toolbar-create-star').click()
-      await expect(pageA.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(8)
-      await expect(pageB.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(8)
+      await expect(pageA.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(9)
+      await expect(pageB.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(9)
 
-      // 端 B 重新开启协同入房，双向补齐各自增量至 9 个元素一致
+      // 端 B 重新开启协同入房，双向补齐各自增量至 10 个元素一致
       await pageB.getByTestId('collab-menu-btn').click()
       await pageB.getByTestId('collab-toggle-btn').click()
       await pageB.getByTestId('collab-menu-btn').click()
 
-      await expect(pageA.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(9)
-      await expect(pageB.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(9)
+      await expect(pageA.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(10)
+      await expect(pageB.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(10)
     } finally {
       await contextA.close()
       await contextB.close()
