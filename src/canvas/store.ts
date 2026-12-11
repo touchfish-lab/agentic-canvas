@@ -298,7 +298,8 @@ export class CanvasStoreImpl implements CanvasStore {
           ...patch,
         } as unknown as Record<string, unknown>
         for (const [key, value] of Object.entries(patch)) {
-          if (value === undefined) {
+          // undefined 与空字符串哨兵都表示移除可选字段(后者可经 JSON 协同事务流保留)
+          if (value === undefined || (key === 'sceneId' && value === '')) {
             delete nextElement[key]
           }
         }

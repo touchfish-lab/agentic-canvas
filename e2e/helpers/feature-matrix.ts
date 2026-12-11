@@ -74,6 +74,13 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   },
 
   {
+    id: 'F2.13',
+    domain: 'F2 视口与工作台',
+    title:
+      'Scene Frame 容器（#199）：场景标题与细边框包围归属元素、框内一键重排、拖出即解绑与标题栏整框单事务平移',
+  },
+
+  {
     id: 'F2.14',
     domain: 'F2 视口与工作台',
     title:

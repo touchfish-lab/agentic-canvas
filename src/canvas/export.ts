@@ -110,6 +110,7 @@ export function serializeCanvasSvg(
     '[data-layer="guides"]',
     '[data-layer="dry-run-preview"]',
     '[data-layer="transient-highlight"]',
+    '[data-layer="scene-frames"]',
     '[data-role="connection-preview"]',
     '[data-role="highlight-ring"]',
     '[data-role="focus-ring"]',
