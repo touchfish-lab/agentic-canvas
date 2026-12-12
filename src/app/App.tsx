@@ -2187,14 +2187,19 @@ function WorkspaceShell({
 
   const autoFitScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, view === 'canvas')
   const effectiveScale = manualScale ?? autoFitScale
+  const elements = Object.values(snapshot.document.elements)
   const needsStageLayout =
     view === 'canvas' &&
-    ((activeReceipt !== null && !harness.busy) || harness.pendingApproval !== null)
+    (elements.length > 0 ||
+      (activeReceipt !== null && !harness.busy) ||
+      harness.pendingApproval !== null)
   const stageLayout = useStageLayoutSnapshot(
     stageRef,
     needsStageLayout,
     `${rightCollapsed}-${rightWidth}-${effectiveScale}-${activeReceipt?.episode ?? ''}-${harness.pendingApproval?.call.callId ?? ''}`,
   )
+  const mapViewport =
+    stageLayout && buildSpawnViewport({ ...stageLayout, pan: panOffset, scale: effectiveScale })
   const showReceipt =
     view === 'canvas' && activeReceipt !== null && !harness.busy && harness.pendingApproval === null
   const receiptProjection =
@@ -2204,7 +2209,6 @@ function WorkspaceShell({
   // 语义缩放(issue #200):离散三档字符串,同档连续缩放不触发文字层重算
   const canvasLod = useMemo(() => resolveLod(effectiveScale), [effectiveScale])
 
-  const elements = Object.values(snapshot.document.elements)
   const visibleElements = elements.filter((el) => el.type !== 'scene')
   const elementCount = elements.length
 
@@ -5694,13 +5698,23 @@ function WorkspaceShell({
                   elements={elements}
                   canvasWidth={CANVAS_WIDTH}
                   canvasHeight={CANVAS_HEIGHT}
-                  panOffset={panOffset}
-                  scale={effectiveScale}
+                  viewport={mapViewport}
+                  drawerWidth={rightCollapsed ? 0 : rightWidth}
                   onPanToCanvasPoint={(pt) => {
+                    if (!mapViewport) return
                     leaveContentFit()
+                    const { origin, visible, scale } = mapViewport
                     setPanOffset({
-                      x: Math.round((CANVAS_WIDTH / 2 - pt.x) * effectiveScale),
-                      y: Math.round((CANVAS_HEIGHT / 2 - pt.y) * effectiveScale),
+                      x: Math.round(
+                        panOffset.x +
+                          visible.x +
+                          Math.max(0, visible.width - (rightCollapsed ? 0 : rightWidth)) / 2 -
+                          origin.x -
+                          pt.x * scale,
+                      ),
+                      y: Math.round(
+                        panOffset.y + visible.y + visible.height / 2 - origin.y - pt.y * scale,
+                      ),
                     })
                   }}
                 />

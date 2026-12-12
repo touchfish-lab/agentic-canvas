@@ -2,7 +2,8 @@
  * 右下角可折叠画布缩略小地图:直观展示全部元素空间分布并支持点击平移定位。
  */
 
-import { useState } from 'react'
+import type { SpawnViewport } from '../elementSpawn'
+import { useState, useLayoutEffect, useRef, type PointerEvent } from 'react'
 import type { CanvasElement, Point } from '../../shared/element'
 import { MapIcon } from './icons'
 
@@ -10,8 +11,8 @@ export interface MinimapProps {
   readonly elements: readonly CanvasElement[]
   readonly canvasWidth: number
   readonly canvasHeight: number
-  readonly panOffset: Point
-  readonly scale: number
+  readonly viewport: SpawnViewport | null
+  readonly drawerWidth: number
   readonly onPanToCanvasPoint: (point: Point) => void
 }
 
@@ -22,18 +23,50 @@ export function Minimap({
   elements,
   canvasWidth,
   canvasHeight,
-  panOffset,
-  scale,
+  viewport,
+  drawerWidth,
   onPanToCanvasPoint,
 }: MinimapProps) {
   const [collapsed, setCollapsed] = useState(false)
   const nodes = elements.filter((el) => el.type !== 'connector' && el.type !== 'scene')
 
+  const drag = useRef<number | null>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const [bottom, setBottom] = useState(72)
+  // 指令栏与小地图横向相交时才上移，跟随多行输入和抽屉宽度变化。
+  useLayoutEffect(() => {
+    const node = root.current ?? toggle.current
+    const body = node?.closest('.workspace-body')
+    const bar = body?.querySelector('.workbench-slot-command-bar')
+    if (!node || !body || !bar || typeof ResizeObserver === 'undefined') return
+    const update = () => {
+      const box = bar.getBoundingClientRect()
+      const stage = body.getBoundingClientRect()
+      const overlap = box.right + 8 > node.getBoundingClientRect().left
+      setBottom(
+        overlap
+          ? Math.max(
+              72,
+              Math.min(stage.height - node.offsetHeight - 64, stage.bottom - box.top + 10),
+            )
+          : 72,
+      )
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(bar)
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [collapsed, drawerWidth])
+
   if (collapsed) {
     return (
       <button
         type="button"
+        ref={toggle}
         className="minimap-collapsed-btn"
+        style={{ bottom }}
         data-testid="minimap-toggle-btn"
         title="展开画布小地图"
         onClick={() => setCollapsed(false)}
@@ -46,21 +79,31 @@ export function Minimap({
 
   const ratioX = MINI_W / canvasWidth
   const ratioY = MINI_H / canvasHeight
-  const viewW = Math.min(MINI_W, MINI_W / Math.max(0.25, scale))
-  const viewH = Math.min(MINI_H, MINI_H / Math.max(0.25, scale))
-  const viewX = Math.min(
-    Math.max(0, MINI_W / 2 - viewW / 2 - (panOffset.x * ratioX) / Math.max(0.25, scale)),
-    MINI_W - viewW,
-  )
-  const viewY = Math.min(
-    Math.max(0, MINI_H / 2 - viewH / 2 - (panOffset.y * ratioY) / Math.max(0.25, scale)),
-    MINI_H - viewH,
-  )
+  const clamp = (value: number, max: number) => Math.max(0, Math.min(value, max))
+  // 将舞台内容区反投影到画板，再取与画板相交的部分。
+  const left = viewport ? (viewport.visible.x - viewport.origin.x) / viewport.scale : 0
+  const top = viewport ? (viewport.visible.y - viewport.origin.y) / viewport.scale : 0
+  const right = viewport
+    ? left + Math.max(0, viewport.visible.width - drawerWidth) / viewport.scale
+    : canvasWidth
+  const bottomEdge = viewport ? top + viewport.visible.height / viewport.scale : canvasHeight
+  const viewX = clamp(left, canvasWidth) * ratioX
+  const viewY = clamp(top, canvasHeight) * ratioY
+  const viewW = clamp(right, canvasWidth) * ratioX - viewX
+  const viewH = clamp(bottomEdge, canvasHeight) * ratioY - viewY
+  function navigate(event: PointerEvent<SVGSVGElement>) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    onPanToCanvasPoint({
+      x: clamp((event.clientX - rect.left) / rect.width, 1) * canvasWidth,
+      y: clamp((event.clientY - rect.top) / rect.height, 1) * canvasHeight,
+    })
+  }
 
   return (
-    <div className="canvas-minimap" data-testid="canvas-minimap">
+    <div ref={root} style={{ bottom }} className="canvas-minimap" data-testid="canvas-minimap">
       <div className="minimap-head">
-        <span>缩略地图</span>
+        <span>拖动定位</span>
         <button
           type="button"
           data-testid="minimap-toggle-btn"
@@ -75,14 +118,19 @@ export function Minimap({
         height={MINI_H}
         viewBox={`0 0 ${MINI_W} ${MINI_H}`}
         className="minimap-svg"
-        onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect()
-          const relX = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5
-          const relY = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5
-          onPanToCanvasPoint({
-            x: relX * canvasWidth,
-            y: relY * canvasHeight,
-          })
+        aria-label="缩略地图，点击或拖动定位"
+        onPointerDown={(event) => {
+          if (event.button !== 0 || drag.current !== null) return
+          event.stopPropagation()
+          event.currentTarget.setPointerCapture(event.pointerId)
+          drag.current = event.pointerId
+          navigate(event)
+        }}
+        onPointerMove={(event) => {
+          if (drag.current === event.pointerId) navigate(event)
+        }}
+        onLostPointerCapture={(event) => {
+          if (drag.current === event.pointerId) drag.current = null
         }}
       >
         {nodes.map((el) => (
@@ -103,8 +151,9 @@ export function Minimap({
           width={viewW}
           height={viewH}
           rx={2}
-          fill="rgba(59, 130, 246, 0.1)"
-          stroke="#3b82f6"
+          fill="var(--ac-accent)"
+          fillOpacity={0.12}
+          stroke="var(--ac-accent)"
           strokeWidth={1.2}
         />
       </svg>
