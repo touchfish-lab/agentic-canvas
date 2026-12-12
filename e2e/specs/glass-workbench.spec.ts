@@ -100,7 +100,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
   })
 }
 
-test('@F2.11 导航与画布上下对齐，圆角只裁画纸底纹，工具选中动效遵循系统偏好', async ({ page }) => {
+test('@F2.11 导航与画布上下对齐，圆角只裁画纸底纹，工具选中时图标保持静止', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await openBlankCanvasWorkspace(page)
   const sidebar = page.locator('.sidebar')
@@ -124,7 +124,7 @@ test('@F2.11 导航与画布上下对齐，圆角只裁画纸底纹，工具选�
   await aligned()
   const circle = page.getByTestId('toolbar-create-circle')
   await circle.click()
-  await expect(circle.locator('svg')).toHaveCSS('animation-name', 'glass-settle')
+  await expect(circle.locator('svg')).toHaveCSS('animation-name', 'none')
   const frame = page.locator('.canvas-frame')
   await expect(frame).toHaveCSS('overflow', 'visible')
   await expect(frame.locator('[data-component="canvas-view"] > svg')).toHaveCSS(
@@ -157,3 +157,46 @@ test('@F2.11 玻璃组件在导航和输入区生效，竖向工具栏支持方�
   await expect(hand).toHaveAttribute('aria-pressed', 'true')
   await expect(hand.locator('[data-lens="tool"]')).toBeVisible()
 })
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`@F2.11 ${colorScheme} 玻璃操作和工具图标悬停、按下时尺寸与位置保持稳定`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'no-preference' })
+    await openBlankCanvasWorkspace(page)
+    await page.evaluate(() => document.fonts.ready)
+    const nav = ['.new-canvas-btn', '.sidebar-import-btn', '.sidebar-settings-btn']
+    for (const selector of [...nav, '.command-bar-launcher-pill', '.ftool-btn', '.viewport-btn']) {
+      const button = page.locator(selector).first()
+      await expect(button).toBeVisible()
+      if (nav.includes(selector) || selector === '.command-bar-launcher-pill') {
+        await expect(button).toHaveCSS('backdrop-filter', /url\(/)
+        await expect(button.locator('.lg__specular')).toBeVisible()
+      }
+      const measure = () =>
+        button.evaluate(async (el) => {
+          await Promise.all(
+            el
+              .getAnimations({ subtree: true })
+              .filter((a) => a.effect?.getComputedTiming().iterations === 1)
+              .map((a) => a.finished.catch(() => {})),
+          )
+          return [el, ...el.querySelectorAll('svg:not(.lg__defs)')].map((node) => {
+            const { x, y, width, height } = node.getBoundingClientRect()
+            return { x, y, width, height, rotate: getComputedStyle(node).rotate }
+          })
+        })
+      const initial = await measure()
+      await button.hover()
+      expect(await measure()).toEqual(initial)
+      await page.mouse.down()
+      expect(await measure()).toEqual(initial)
+      await page.mouse.move(1, 1)
+      await page.mouse.up()
+    }
+    await page.setViewportSize({ width: 660, height: 700 })
+    for (const selector of nav) {
+      await expect(page.locator(selector + ' svg:not(.lg__defs)')).toBeVisible()
+    }
+  })
+}

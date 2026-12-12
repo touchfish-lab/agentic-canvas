@@ -299,11 +299,16 @@ export function Sidebar({
         </button>
       )}
       <div className="sidebar-actions tw:flex tw:shrink-0 tw:gap-2 tw:mt-3">
-        {' '}
-        <button type="button" className="new-canvas-btn" onClick={onNewCanvas} title="新建画布">
+        <GlassButton
+          tone="primary"
+          type="button"
+          className="new-canvas-btn"
+          onClick={onNewCanvas}
+          title="新建画布"
+        >
           <PlusIcon size={17} />
           {!collapsed && <span>新建画布</span>}
-        </button>
+        </GlassButton>
         {onImportCanvasFile !== undefined && (
           <>
             <GlassButton
@@ -573,7 +578,7 @@ export function Sidebar({
       )}
       <div className="sidebar-spacer" />
       <div className="sidebar-footer">
-        <button
+        <GlassButton
           type="button"
           className={`sidebar-settings-btn${settingsOpen ? ' active' : ''}`}
           aria-label="设置"
@@ -586,7 +591,7 @@ export function Sidebar({
           {!collapsed && showCollabBadge && (
             <span className="sidebar-settings-badge">{collabSummary}</span>
           )}
-        </button>
+        </GlassButton>
       </div>
     </aside>
   )

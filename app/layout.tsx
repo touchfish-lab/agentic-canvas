@@ -25,6 +25,7 @@ import '../src/app/styles.css'
 import '../src/app/styles/workbench.css'
 import '../src/app/styles/themes.css'
 import '../src/app/styles/glass.css'
+import '../src/app/styles/controls.css'
 
 export const metadata: Metadata = { title: 'Canvas AI · 智能画布' }
 export const viewport: Viewport = { themeColor: '#080a0f' }

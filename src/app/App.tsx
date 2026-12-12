@@ -4411,14 +4411,15 @@ function WorkspaceShell({
 
       <div className="collab-room-box">
         <span className="collab-room-label">房间 ID：{effectiveRoomId.slice(0, 18)}</span>
-        <button
+        <GlassButton
+          tone="primary"
           type="button"
           className="collab-copy-btn"
           data-testid="collab-copy-link-btn"
           onClick={handleCopyShareLink}
         >
           {copiedShareLink ? '已复制链接' : '复制协作链接'}
-        </button>
+        </GlassButton>
       </div>
 
       {collabStatus.mode === 'collab' && (

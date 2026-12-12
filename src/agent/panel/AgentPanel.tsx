@@ -1,4 +1,4 @@
-import { GlassLayer } from '../../ui/Glass'
+import { GlassButton, GlassLayer } from '../../ui/Glass'
 import { useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 import { MarkdownText } from './MarkdownText'
@@ -886,7 +886,7 @@ function AgentPanelView({
             {SUGGESTIONS.map((suggestion) => {
               const SuggestionIcon = suggestion.icon
               return (
-                <button
+                <GlassButton
                   key={suggestion.title}
                   type="button"
                   className="dock-suggestion"
@@ -898,7 +898,7 @@ function AgentPanelView({
                 >
                   <SuggestionIcon size={13} />
                   {suggestion.title}
-                </button>
+                </GlassButton>
               )
             })}
           </div>
@@ -1139,7 +1139,7 @@ function AgentPanelView({
             {SUGGESTIONS.map((suggestion) => {
               const SuggestionIcon = suggestion.icon
               return (
-                <button
+                <GlassButton
                   key={suggestion.title}
                   type="button"
                   className="dock-suggestion"
@@ -1151,7 +1151,7 @@ function AgentPanelView({
                 >
                   <SuggestionIcon size={13} />
                   {suggestion.title}
-                </button>
+                </GlassButton>
               )
             })}
           </div>

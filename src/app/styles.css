@@ -237,7 +237,6 @@ summary:focus-visible {
 .new-canvas-btn:hover {
   border-color: var(--line-strong);
   box-shadow: 0 4px 10px rgba(35, 43, 54, 0.05);
-  transform: translateY(-1px);
 }
 
 .sidebar-nav {
@@ -983,7 +982,6 @@ summary:focus-visible {
 .template-card:hover {
   border-color: var(--ac-accent, var(--line-strong));
   box-shadow: 0 10px 24px rgba(28, 27, 24, 0.08);
-  transform: translateY(-2px);
 }
 
 .template-preview {
@@ -1353,7 +1351,6 @@ summary:focus-visible {
 
 .send-btn:hover:not(:disabled) {
   filter: brightness(1.08);
-  transform: translateY(-1px);
 }
 
 .send-btn:disabled {
@@ -2303,7 +2300,6 @@ summary:focus-visible {
 
 .landing-send:hover:not(:disabled) {
   filter: brightness(1.08);
-  transform: translateY(-1px);
 }
 
 .landing-send:disabled {
@@ -3502,10 +3498,6 @@ summary:focus-visible {
   );
 }
 
-.app-shell.is-workspace.is-dark-workspace .new-canvas-btn:active {
-  transform: scale(0.985);
-}
-
 .app-shell.is-workspace.is-dark-workspace .nav-item {
   color: var(--shell-muted);
   border-radius: 9px;
@@ -3556,7 +3548,6 @@ summary:focus-visible {
   border-color: rgba(var(--shell-glow), 0.34);
   background: rgba(var(--shell-glow), 0.1);
   color: #dbe4ff;
-  transform: translateY(-1px);
 }
 
 .app-shell.is-workspace.is-dark-workspace .recent-item:hover:not(.active) {
@@ -3940,7 +3931,6 @@ summary:focus-visible {
 
 .app-shell.is-workspace.is-dark-workspace .send-btn:hover:not(:disabled) {
   filter: brightness(1.1);
-  transform: translateY(-1px);
 }
 
 .app-shell.is-workspace.is-dark-workspace .send-btn:disabled {

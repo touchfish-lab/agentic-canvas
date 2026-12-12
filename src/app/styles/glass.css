@@ -79,19 +79,6 @@
   & .brand-text {
     letter-spacing: -0.035em;
   }
-  & .sidebar .new-canvas-btn {
-    background: linear-gradient(175deg, #308eff, #0463db);
-    box-shadow:
-      inset 0 1px #ffffff69,
-      0 4px 12px #126aff32;
-    border: 1px solid #185cce33;
-    color: white;
-    border-radius: 14px;
-    font-weight: 600;
-  }
-  & .sidebar .new-canvas-btn:hover {
-    filter: brightness(1.07);
-  }
   & .topbar :is(.icon-group, .mode-pill-wrap, .collab-btn) {
     background: var(--glass-veil);
     border-radius: 99px;
@@ -201,14 +188,6 @@
     height: 84px;
     filter: drop-shadow(0 10px 14px #395ef638);
   }
-  @media (prefers-reduced-motion: no-preference) {
-    & .launcher-glass-mark {
-      transition: transform 440ms var(--glass-spring);
-    }
-    & .is-launcher:focus-within .launcher-glass-mark {
-      transform: translateY(-4px) rotate(-6deg) scale(1.06);
-    }
-  }
   & .command-bar-launcher-head h2 {
     color: var(--glass-ink);
     font-size: clamp(25px, 2.4vw, 34px);
@@ -287,7 +266,7 @@
   & .command-bar-launcher-pill {
     font-size: 14px;
     padding: 10px 16px;
-    gap: 7px;
+    gap: 8px;
   }
   & .command-bar-launcher-pill svg {
     color: var(--glass-blue);
@@ -297,10 +276,6 @@
   }
   & .command-bar-launcher-pill:nth-child(3) svg {
     color: light-dark(#cd4c19, #ffaf76);
-  }
-  & .command-bar-launcher-pill:hover:not(:disabled) {
-    background: var(--glass-base);
-    translate: 0 -2px;
   }
   & .command-bar-template-row {
     color: var(--ac-text);
@@ -418,35 +393,6 @@
       inset 0 1px #ffffff80,
       0 2px 6px #036cff40;
   }
-  &
-    :is(
-      .ftool-btn,
-      .viewport-btn,
-      .right-tab-btn,
-      .command-bar-launcher-pill,
-      .send-btn,
-      .icon-btn,
-      .new-canvas-btn
-    ) {
-    transition:
-      scale 240ms var(--glass-spring),
-      translate 260ms var(--glass-spring),
-      background-color 180ms,
-      color 180ms;
-  }
-  &
-    :is(
-      .ftool-btn,
-      .viewport-btn,
-      .right-tab-btn,
-      .command-bar-launcher-pill,
-      .send-btn,
-      .icon-btn,
-      .new-canvas-btn
-    ):active:not(:disabled) {
-    scale: 0.94;
-    transition-duration: 80ms;
-  }
   & .canvas-command-bar.is-docked,
   & .command-bar-collapsed-pill {
     animation: glass-rise 300ms var(--glass-spring);
@@ -500,7 +446,7 @@
   }
 }
 @media (max-width: 900px) {
-  .app-shell.is-workspace[data-preset] .sidebar-settings-btn span {
+  .app-shell.is-workspace[data-preset] .sidebar-settings-btn span:not([class]) {
     display: none;
   }
 }
@@ -598,10 +544,6 @@
   & .sidebar-actions .sidebar-import-btn {
     width: auto;
     flex-shrink: 0;
-    background: var(--glass-fill);
-    color: var(--glass-blue);
-    box-shadow: var(--glass-stroke);
-    border: 0;
   }
   & .sidebar.is-collapsed {
     padding-inline: 5px;
@@ -675,20 +617,8 @@
     width: 100%;
     border-color: var(--glass-edge);
   }
-  & .sidebar .sidebar-settings-btn {
-    border-radius: 18px;
-    color: var(--glass-ink);
-    background: var(--glass-row);
-    box-shadow: var(--glass-stroke);
-  }
-  &
-    .sidebar
-    :is(
-      .sidebar-settings-btn,
-      .sidebar-search-btn,
-      .sidebar-import-btn,
-      .recent-item:not(.active)
-    ):hover {
+
+  & .sidebar :is(.sidebar-search-btn, .recent-item:not(.active)):hover {
     background: var(--glass-tint);
   }
   & :is(.sidebar-collapse-btn, .settings-close) {
@@ -895,75 +825,9 @@
     border-radius: 18px;
     border-color: var(--glass-edge);
   }
-  & .settings-modal .provider-preset-grid button {
-    border-radius: 20px;
-  }
-  & .settings-modal .provider-preset-grid button[aria-checked='true'] {
-    background: var(--glass-tint);
-    border-color: var(--glass-blue);
-    color: var(--glass-blue);
-  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .app-shell.is-workspace[data-preset] {
-    /* 动效落在图标内部，悬停时不移动按钮的命中区域。 */
-    &
-      :is(
-        .ftool-btn,
-        .sidebar-collapse-btn,
-        .sidebar-settings-btn,
-        .sidebar-import-btn,
-        .new-canvas-btn,
-        .viewport-btn,
-        .icon-btn,
-        .right-tab-btn
-      )
-      svg,
-    & .recent-icon {
-      transition:
-        scale 300ms var(--glass-spring),
-        translate 300ms var(--glass-spring),
-        rotate 380ms var(--glass-spring);
-    }
-    @media (hover: hover) {
-      &
-        :is(
-          .ftool-btn,
-          .sidebar-collapse-btn,
-          .sidebar-import-btn,
-          .viewport-btn,
-          .icon-btn,
-          .right-tab-btn
-        ):enabled:hover
-        svg,
-      & .recent-item:hover .recent-icon {
-        scale: 1.1;
-        translate: 0 -1px;
-      }
-      & .sidebar-settings-btn:hover svg {
-        rotate: 32deg;
-      }
-      & .new-canvas-btn:hover svg {
-        rotate: 90deg;
-      }
-    }
-    &
-      :is(
-        .sidebar-settings-btn,
-        .sidebar-import-btn,
-        .sidebar-collapse-btn,
-        .recent-item-main
-      ):active
-      :is(svg, .recent-icon) {
-      scale: 0.88;
-      transition-duration: 80ms;
-    }
-    & :is(.ftool-btn, .right-tab-btn).active svg {
-      animation: glass-settle 390ms ease-out;
-    }
-    & .recent-item.active .recent-icon {
-      animation: glass-settle 360ms ease-out;
-    }
     transition: grid-template-columns 310ms cubic-bezier(0.22, 0.85, 0.22, 1);
     & :is(.sidebar, .settings-nav-item, .recent-item, .dock-suggestion) {
       transition:
@@ -974,17 +838,6 @@
     & :is(.feed-main, .settings-body, .recent-item-menu, .command-list) {
       animation: glass-arrive 280ms var(--glass-spring);
     }
-  }
-}
-@keyframes glass-settle {
-  0% {
-    scale: 0.84;
-  }
-  52% {
-    scale: 1.12;
-  }
-  100% {
-    scale: 1;
   }
 }
 @keyframes glass-arrive {
@@ -1024,21 +877,12 @@
     --lg-shadow: none;
     --lg-inner-shadow: inset 0 1px var(--glass-lip);
   }
-  & .glass-button {
-    background: transparent;
-    --lg-inner-shadow: inset 0 1px var(--glass-lip);
-  }
   & .glass-button > .lg__content {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: inherit;
     height: auto;
-  }
-  & .glass-button > .lg__tint,
-  & .glass-button > .lg__specular,
-  & .glass-button > .lg__glow {
-    display: block;
   }
   & .glass-button > .lg__defs {
     width: 0;
@@ -1092,10 +936,6 @@
       animation: none;
       transition: none;
     }
-    & :is(.command-bar-launcher-pill, button):not(:disabled):is(:active, :hover) {
-      scale: 1;
-      translate: none;
-    }
   }
 }
 @media (max-width: 900px) {
@@ -1111,7 +951,7 @@
     & .sidebar-actions .new-canvas-btn {
       display: flex;
     }
-    & .sidebar-actions .new-canvas-btn span {
+    & .sidebar-actions .new-canvas-btn span:not([class]) {
       display: none;
     }
     & :is(.sidebar-search-btn, .sidebar-settings-btn, .sidebar-actions button) {

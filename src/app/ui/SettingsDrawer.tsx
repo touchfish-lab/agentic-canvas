@@ -1,4 +1,4 @@
-import { SelectionLens, GlassLayer } from '../../ui/Glass'
+import { GlassButton, SelectionLens, GlassLayer } from '../../ui/Glass'
 /**
  * 独立居中设置页（参考桌面应用与主流 Agent 设置架构）：
  * 左侧分类子页导航 + 右侧独立配置面板，不遮挡工作台结构且支持快速在各子页间切换。
@@ -495,9 +495,14 @@ function SettingsModalContent({
                     <strong>重置工作台数据</strong>
                     <span>将删除本机所有画布、对话记录与历史事务，该操作不可撤销。</span>
                   </div>
-                  <button type="button" className="settings-danger" onClick={onClearAllCanvas}>
+                  <GlassButton
+                    tone="danger"
+                    type="button"
+                    className="settings-danger"
+                    onClick={onClearAllCanvas}
+                  >
                     清空所有画布与对话记录
-                  </button>
+                  </GlassButton>
                 </div>
               </section>
             )}

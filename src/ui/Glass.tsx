@@ -3,7 +3,7 @@ import { Button } from '@base-ui/react/button'
 import { Toolbar } from '@base-ui/react/toolbar'
 import { LiquidGlass } from '@vepando/liquid-glass-react'
 import { motion, useReducedMotion } from 'motion/react'
-import type { ComponentPropsWithoutRef, ReactNode } from 'react'
+import type { ComponentPropsWithRef, ReactNode } from 'react'
 
 // 折射层单独挂载，避免库内部的包裹元素干扰表单、网格、拖放与焦点。
 export function GlassLayer() {
@@ -22,12 +22,16 @@ export function GlassLayer() {
   )
 }
 
-// 交互按钮直接使用库的按压高光，保留原生 disabled、键盘与表单语义。
-export function GlassButton({ children, className, ...props }: ComponentPropsWithoutRef<'button'>) {
-  const reduced = useReducedMotion()
+// 交互按钮共用玻璃材质，关闭库自带的按压缩放，保留原生 disabled、键盘与表单语义。
+export function GlassButton({
+  children,
+  className,
+  tone = 'neutral',
+  ...props
+}: ComponentPropsWithRef<'button'> & { tone?: 'neutral' | 'primary' | 'danger' }) {
   if (typeof ResizeObserver === 'undefined')
     return (
-      <button {...props} className={className}>
+      <button {...props} className={className} data-tone={tone}>
         {children}
       </button>
     )
@@ -35,11 +39,13 @@ export function GlassButton({ children, className, ...props }: ComponentPropsWit
     <LiquidGlass
       render={<Button {...props} />}
       className={`glass-button ${className ?? ''}`}
-      interactive={!reduced && !props.disabled}
+      data-tone={tone}
       radius="auto"
-      blur={10}
+      blur={5}
+      bezel={6}
+      refraction={0.8}
       dispersion={0}
-      tint="var(--glass-veil)"
+      tint="var(--button-wash)"
     >
       {children}
     </LiquidGlass>
