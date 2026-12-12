@@ -3,9 +3,16 @@
  * 主题与画布工作台共用同一套 Theme Token，消除进入工作台时的明暗闪烁。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronIcon } from '../../agent/panel/icons'
 import { ModeSelect, type ModeOption } from '../../agent/panel'
+import {
+  ApplyModeSelect,
+  ModelConfigSelect,
+  ThinkingEffortSelect,
+  type ComposerMenuKind,
+} from '../../agent/panel/ComposerControls'
+import type { ThinkingEffort } from '../../agent/runtime'
 import {
   AddContextControl,
   ContextChipsRail,
@@ -26,7 +33,7 @@ import {
   readImageFile,
 } from '../../agent/panel/images'
 import { describeMockLimitation, type MockLimitationEntry } from '../modeLabel'
-import { SendIcon, SparklesIcon } from './icons'
+import { SendIcon } from './icons'
 
 const SUGGESTIONS = ['生成示例流程图', '画一条产品发布时间线', '制作技术方案对比表']
 
@@ -35,14 +42,22 @@ export interface LandingHeroProps {
   readonly onStartBlank: () => void
   readonly onImportCanvasFile?: (file: File) => void
   readonly onOpenSettings?: () => void
-  readonly onOpenShowcase?: () => void
-  readonly activePresetLabel?: string
   /** 当前模式的短标签;只在没有可切换项时作为纯文本展示 */
   readonly modeLabel?: string
   /** 可切换的运行模式;缺省或只有一项时不渲染选择器 */
   readonly modeOptions?: readonly ModeOption[]
   readonly activeMode?: string
   readonly onModeChange?: (value: string) => void
+  readonly activeModelName?: string
+  readonly defaultModelName?: string
+  readonly providerLabel?: string
+  readonly configuredModels?: readonly string[]
+  readonly customModel?: string
+  readonly onCustomModelChange?: (model: string) => void
+  readonly thinkingEffort?: ThinkingEffort
+  readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
+  readonly previewMode?: boolean
+  readonly onPreviewModeChange?: (preview: boolean) => void
 }
 
 export function LandingHero({
@@ -50,12 +65,20 @@ export function LandingHero({
   onStartBlank,
   onImportCanvasFile,
   onOpenSettings,
-  onOpenShowcase,
-  activePresetLabel,
   modeLabel = 'Mock',
   modeOptions,
   activeMode,
   onModeChange,
+  activeModelName,
+  defaultModelName,
+  providerLabel,
+  configuredModels,
+  customModel = '',
+  onCustomModelChange,
+  thinkingEffort = 'none',
+  onThinkingEffortChange,
+  previewMode = false,
+  onPreviewModeChange,
 }: LandingHeroProps) {
   const [value, setValue] = useState('')
   const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
@@ -63,10 +86,29 @@ export function LandingHero({
   const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
   const [images, setImages] = useState<readonly AgentImage[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
+  const [openMenu, setOpenMenu] = useState<ComposerMenuKind>('none')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const importRef = useRef<HTMLInputElement>(null)
   const contextControlRef = useRef<AddContextControlHandle>(null)
+  const controlsBarRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (openMenu === 'none') return
+    const onPointerDown = (event: PointerEvent) => {
+      if (controlsBarRef.current?.contains(event.target as Node) === true) return
+      setOpenMenu('none')
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenMenu('none')
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [openMenu])
 
   const inlineTrigger = detectInlineTrigger(value, false)
   const triggerKey = inlineTriggerKey(inlineTrigger)
@@ -119,6 +161,16 @@ export function LandingHero({
     return () => document.removeEventListener('paste', onPaste)
   }, [addImages])
 
+  // 首页输入框随输入行数自适应增高，上限 200px
+  useLayoutEffect(() => {
+    const textarea = inputRef.current
+    if (textarea === null) return
+    textarea.style.height = 'auto'
+    if (textarea.scrollHeight > 0) {
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`
+    }
+  }, [value])
+
   const submit = (rawText: string, overrideSkill: CanvasSkill | null = activeSkill): void => {
     const composed = composePromptWithContext({ text: rawText, skill: overrideSkill })
     if (composed === '' && images.length === 0) return
@@ -151,45 +203,13 @@ export function LandingHero({
 
   return (
     <main className="landing">
-      <div className="landing-aurora aurora-a" aria-hidden="true" />
-      <div className="landing-aurora aurora-b" aria-hidden="true" />
-      <div className="landing-aurora aurora-c" aria-hidden="true" />
-      <div className="landing-grid" aria-hidden="true" />
-
-      {(onOpenShowcase !== undefined || activePresetLabel !== undefined) && (
-        <div className="landing-top-actions">
-          {activePresetLabel !== undefined && (
-            <span className="landing-preset-badge" title="当前工作台外观主题">
-              {activePresetLabel}
-            </span>
-          )}
-          {onOpenShowcase !== undefined && (
-            <button
-              type="button"
-              className="landing-showcase-btn"
-              data-testid="open-showcase-btn"
-              onClick={onOpenShowcase}
-            >
-              <SparklesIcon size={13} />
-              <span>炫彩展示页</span>
-            </button>
-          )}
-        </div>
-      )}
-
       <div className="landing-content">
-        <div className="landing-kicker">
-          <span className="landing-kicker-dot" />
-          AGENTIC CANVAS · 智能协作
-        </div>
         <h1>
           把想法，
           <span className="gradient-text">画成一张图</span>
         </h1>
         <p className="landing-subtitle">
-          用一句话描述，Agent 会通过工具在画布上创建、连接和整理元素。
-          <br />
-          每一步改动都可追踪，随时可以撤回。
+          描述你想表达的结构，Agent 会在画布上创建、连接并整理元素，每一步都可撤回。
         </p>
         {isMockMode && (
           <p className="landing-mock-note" data-testid="landing-mock-note">
@@ -265,7 +285,7 @@ export function LandingHero({
                 />
               </div>
 
-              <div className="landing-prompt-bottom">
+              <div className="landing-prompt-bottom" ref={controlsBarRef}>
                 <div className="landing-tools">
                   <AddContextControl
                     ref={contextControlRef}
@@ -283,7 +303,42 @@ export function LandingHero({
                       : {})}
                     placement="up"
                   />
-                  <span className="landing-tool-hint">键入 / 选技能 · 支持粘贴参考图</span>
+
+                  {onCustomModelChange !== undefined && (
+                    <ModelConfigSelect
+                      isMock={isMockMode}
+                      activeModelName={activeModelName}
+                      defaultModelName={defaultModelName}
+                      providerLabel={providerLabel}
+                      configuredModels={configuredModels}
+                      customModel={customModel}
+                      onCustomModelChange={onCustomModelChange}
+                      modeOptions={modeOptions}
+                      activeMode={activeMode ?? modeOptions?.[0]?.value ?? 'mock'}
+                      onModeChange={onModeChange}
+                      onOpenSettings={onOpenSettings}
+                      open={openMenu === 'model'}
+                      onToggle={() => setOpenMenu((prev) => (prev === 'model' ? 'none' : 'model'))}
+                      onClose={() => setOpenMenu('none')}
+                      placement="down"
+                      align="left"
+                      fallbackLabel={modeLabel}
+                    />
+                  )}
+
+                  {onThinkingEffortChange !== undefined && (
+                    <ThinkingEffortSelect
+                      value={thinkingEffort}
+                      onChange={onThinkingEffortChange}
+                      open={openMenu === 'thinking'}
+                      onToggle={() =>
+                        setOpenMenu((prev) => (prev === 'thinking' ? 'none' : 'thinking'))
+                      }
+                      onClose={() => setOpenMenu('none')}
+                      placement="down"
+                      align="left"
+                    />
+                  )}
 
                   <input
                     ref={fileRef}
@@ -312,35 +367,49 @@ export function LandingHero({
                   />
                 </div>
                 <div className="landing-submit">
-                  {hasRealProvider ? (
-                    <ModeSelect
-                      className="landing-model"
-                      options={modeOptions ?? []}
-                      value={activeMode ?? modeOptions?.[0]?.value ?? 'mock'}
-                      onChange={(next) => onModeChange?.(next)}
-                      fallbackLabel={modeLabel}
-                    />
-                  ) : onOpenSettings !== undefined ? (
-                    <button
-                      type="button"
-                      className="landing-model-setup-btn"
-                      data-testid="landing-open-settings"
-                      onClick={onOpenSettings}
-                      title="当前为离线 Mock 模式，点击查看模型配置"
-                    >
-                      <span className="landing-model">{modeLabel}</span>
-                      <span className="landing-model-sep" aria-hidden="true">
-                        ·
-                      </span>
-                      <span>配置模型</span>
-                    </button>
-                  ) : (
-                    <ModeSelect
-                      className="landing-model"
-                      options={modeOptions ?? []}
-                      value={activeMode ?? 'mock'}
-                      onChange={(next) => onModeChange?.(next)}
-                      fallbackLabel={modeLabel}
+                  {onCustomModelChange === undefined &&
+                    (hasRealProvider ? (
+                      <ModeSelect
+                        className="landing-model"
+                        options={modeOptions ?? []}
+                        value={activeMode ?? modeOptions?.[0]?.value ?? 'mock'}
+                        onChange={(next) => onModeChange?.(next)}
+                        fallbackLabel={modeLabel}
+                        onOpenSettings={onOpenSettings}
+                      />
+                    ) : onOpenSettings !== undefined ? (
+                      <button
+                        type="button"
+                        className="landing-model-setup-btn"
+                        data-testid="landing-open-settings"
+                        onClick={onOpenSettings}
+                        title="当前为离线 Mock 模式，点击查看模型配置"
+                      >
+                        <span className="landing-model">{modeLabel}</span>
+                        <span className="landing-model-sep" aria-hidden="true">
+                          ·
+                        </span>
+                        <span>配置模型</span>
+                      </button>
+                    ) : (
+                      <ModeSelect
+                        className="landing-model"
+                        options={modeOptions ?? []}
+                        value={activeMode ?? 'mock'}
+                        onChange={(next) => onModeChange?.(next)}
+                        fallbackLabel={modeLabel}
+                      />
+                    ))}
+
+                  {onPreviewModeChange !== undefined && (
+                    <ApplyModeSelect
+                      previewMode={previewMode}
+                      onChange={onPreviewModeChange}
+                      open={openMenu === 'apply'}
+                      onToggle={() => setOpenMenu((prev) => (prev === 'apply' ? 'none' : 'apply'))}
+                      onClose={() => setOpenMenu('none')}
+                      placement="down"
+                      align="right"
                     />
                   )}
                   <button
@@ -371,12 +440,11 @@ export function LandingHero({
         </div>
 
         <div className="landing-foot">
-          {/* 「从空白画布开始」是空白画布的唯一入口：不再在输入框内放带「+」的磁贴，输入框里的「+」只表示「添加上下文」 */}
+          {/* 「从空白画布开始」是空白画布的唯一入口：输入框里的「+」只表示「添加上下文」 */}
           <button type="button" className="landing-blank" onClick={onStartBlank}>
             从空白画布开始
             <ChevronIcon size={13} />
           </button>
-          <span>支持 Mock / 真实模型 · 画布数据保存在本地</span>
         </div>
       </div>
     </main>

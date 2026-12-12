@@ -196,4 +196,35 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
     const select = await screen.findByRole('combobox', { name: 'Agent 模式' })
     expect(select.textContent).toContain('DeepSeek · deepseek-chat')
   })
+
+  it('提供 Gemini / 通义千问等主流预设，自定义模式通过接口格式切换 OpenAI API 与 Anthropic API', async () => {
+    render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByTestId('landing-open-settings'))
+    const card = await screen.findByTestId('provider-config-card')
+
+    expect(card.textContent).not.toContain('OpenAI 兼容')
+    expect(card.textContent).not.toContain('Anthropic 兼容')
+
+    fireEvent.click(screen.getByTestId('provider-preset-gemini'))
+    expect((screen.getByTestId('provider-base-url-input') as HTMLInputElement).value).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/openai',
+    )
+
+    fireEvent.click(screen.getByTestId('provider-preset-qwen'))
+    expect((screen.getByTestId('provider-base-url-input') as HTMLInputElement).value).toBe(
+      'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    )
+
+    // 切到自定义后展示接口格式切换，统一在单一入口内选择协议格式
+    fireEvent.click(screen.getByTestId('provider-preset-custom'))
+    const openaiBtn = screen.getByTestId('provider-protocol-openai')
+    const anthropicBtn = screen.getByTestId('provider-protocol-anthropic')
+    expect(openaiBtn.getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.click(anthropicBtn)
+    expect(anthropicBtn.getAttribute('aria-checked')).toBe('true')
+    expect((screen.getByTestId('provider-base-url-input') as HTMLInputElement).value).toBe(
+      'https://api.anthropic.com/v1',
+    )
+  })
 })

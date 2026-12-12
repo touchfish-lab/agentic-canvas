@@ -90,10 +90,11 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     const warmPaper = getThemePreset('warm-paper')
     const blueprint = getThemePreset('cyanotype-blueprint')
 
-    // 1) 通过设置抽屉切换浅色预设 warm-paper (1A)
+    // 1) 通过设置页的「外观与主题」子页切换浅色预设 warm-paper (1A)
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
     fireEvent.click(within(sidebar).getByRole('button', { name: '设置' }))
     const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByTestId('settings-nav-appearance'))
     fireEvent.click(within(dialog).getByTestId('theme-preset-warm-paper'))
 
     const shell = first.container.querySelector('.app-shell')

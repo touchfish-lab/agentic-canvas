@@ -234,7 +234,7 @@ describe('前端工作台全面改造集成测试', () => {
       WORKBENCH_PREFS_KEY,
       JSON.stringify({
         theme: 'dark',
-        thinkingEffort: 'off',
+        thinkingEffort: 'none',
         previewMode: false,
         customModel: '',
         userName: 'Alice',

@@ -238,7 +238,7 @@ test.describe('F9 体验巡查修复回归 · issue #158 应用方式开关', ()
     const workbench = page.getByTestId('right-workbench')
     const { group, autoApply, preview } = switchIn(workbench)
     const modelPill = workbench.getByTestId('model-config-trigger')
-    const thinkingActive = workbench.getByTestId('thinking-effort-off')
+    const thinkingActive = workbench.getByTestId('thinking-effort-none')
     const neighborStyles = new Map<string, string>()
 
     for (const mode of APPLY_MODES) {

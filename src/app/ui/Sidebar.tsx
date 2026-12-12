@@ -328,12 +328,7 @@ export function Sidebar({
           onClick={onFocusAgent}
         >
           <SparklesIcon size={16} />
-          {!collapsed && (
-            <>
-              <span>{NAV_LABELS.agent}</span>
-              <span className="nav-new">AI</span>
-            </>
-          )}
+          {!collapsed && <span>{NAV_LABELS.agent}</span>}
         </button>
         <button
           type="button"
@@ -348,7 +343,7 @@ export function Sidebar({
         </button>
       </nav>
 
-      {!collapsed && (
+      {!collapsed && canvases.length > 0 && (
         <div className="sidebar-section sidebar-recent" ref={sectionRef}>
           <div className="sidebar-label">最近画布</div>
           <div className="recent-list" ref={listRef}>
@@ -534,7 +529,7 @@ export function Sidebar({
             className={`user-settings${settingsOpen ? ' active' : ''}`}
             aria-label="设置"
             aria-expanded={settingsOpen}
-            title="设置"
+            title={withShortcutHint('设置', ['mod', ','])}
             onClick={onOpenSettings}
           >
             <SettingsIcon size={16} />

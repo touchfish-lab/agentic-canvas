@@ -391,7 +391,7 @@ describe('三供应商 AgentRuntimeProvider 可替换性一致性验证', () => 
       {
         model: 'claude-sonnet-4-20250514',
         outputTokens: 1024,
-        options: { thinkingEffort: 'medium' },
+        options: { thinkingEffort: 'high' },
       },
     )
 

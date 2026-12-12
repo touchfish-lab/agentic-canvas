@@ -305,6 +305,7 @@ describe('确认弹窗模态隔离(issue #144)', () => {
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
     fireEvent.click(within(sidebar).getByRole('button', { name: '设置' }))
     const drawer = await screen.findByRole('dialog', { name: '设置' })
+    fireEvent.click(within(drawer).getByTestId('settings-nav-data'))
     const settingsClearBtn = within(drawer).getByRole('button', {
       name: '清空所有画布与对话记录',
     })

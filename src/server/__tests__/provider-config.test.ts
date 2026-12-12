@@ -434,4 +434,48 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
     })
     expect(store.getWebSearchOptions().apiKey).not.toBe('sk-openai-only-4444')
   })
+
+  it('内置主流供应商（含 Gemini / 通义千问）与自定义服务名称不含冗余兼容字样', () => {
+    const store = createProviderConfigStore({}, { configPath: makeTempConfigPath() })
+    const geminiSaved = store.update({
+      activePreset: 'gemini',
+      protocol: 'openai-compatible',
+      baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-2.5-pro',
+      apiKey: 'AIzaSy-test-key-1234',
+    })
+    expect(geminiSaved.providerLabel).toBe('Gemini')
+
+    const qwenSaved = store.update({
+      activePreset: 'qwen',
+      protocol: 'openai-compatible',
+      baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      model: 'qwen-plus',
+      apiKey: 'sk-qwen-test-1234',
+    })
+    expect(qwenSaved.providerLabel).toBe('通义千问')
+
+    const customOpenAI = store.update({
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'https://gateway.example.com/v1',
+      model: 'custom-model-1',
+      apiKey: 'sk-custom-1234',
+    })
+    expect(customOpenAI.providerLabel).toBe('自定义')
+
+    const customAnthropic = store.update({
+      activePreset: 'custom-anthropic',
+      protocol: 'anthropic',
+      baseURL: 'https://claude-proxy.example.com/v1',
+      model: 'claude-sonnet-4-20250514',
+      apiKey: 'sk-ant-custom-1234',
+    })
+    expect(customAnthropic.providerLabel).toBe('自定义')
+
+    for (const preset of customAnthropic.presets) {
+      expect(preset.label).not.toContain('兼容')
+      expect(preset.shortLabel).not.toContain('兼容')
+    }
+  })
 })

@@ -415,6 +415,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     expect(rows.filter((row) => row.lastIsBadge)).toEqual([
       { label: '进入专注无界模式', lastText: 'Ctrl+Shift+F', lastIsBadge: true, tag: 'KBD' },
       { label: '查看快捷键', lastText: '?', lastIsBadge: true, tag: 'KBD' },
+      { label: '打开设置', lastText: 'Ctrl+,', lastIsBadge: true, tag: 'KBD' },
     ])
     expect(rows.filter((row) => !row.lastIsBadge).map((row) => row.label)).toContain('新建画布')
 
@@ -424,7 +425,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
       .evaluateAll((nodes) =>
         nodes.map((node) => Number.parseFloat(getComputedStyle(node).fontSize)),
       )
-    expect(badgeSizes).toHaveLength(2)
+    expect(badgeSizes).toHaveLength(3)
     expect(Math.min(...badgeSizes)).toBeGreaterThanOrEqual(12)
 
     // 用键盘执行「查看快捷键」：帮助面板打开，对应两行的写法与命令面板一致
@@ -463,7 +464,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
       '⇧⌘F',
     )
     await expect(items(page).nth(HELP_ITEM_INDEX).locator('.command-item-shortcut')).toHaveText('?')
-    await expect(palette(page).locator('.command-item-shortcut')).toHaveCount(2)
+    await expect(palette(page).locator('.command-item-shortcut')).toHaveCount(3)
     await expect(palette(page)).not.toContainText('Ctrl')
 
     await pressMany(page, 'ArrowDown', HELP_ITEM_INDEX)

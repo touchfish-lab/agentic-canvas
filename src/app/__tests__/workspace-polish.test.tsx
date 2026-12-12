@@ -74,6 +74,12 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
     fireEvent.click(document.querySelector('.view-toggle') as HTMLElement)
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
 
+    // 默认保持纯净画布，不渲染归因角标与浮层图例
+    expect(screen.queryByTestId('attribution-legend')).toBeNull()
+    expect(document.querySelector('[data-role="attribution-badge"]')).toBeNull()
+
+    // 手动开启归因按钮后展示图例并支持按来源筛选
+    fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
     const legend = screen.getByTestId('attribution-legend')
     expect(legend.textContent).toContain('我1')
     expect(legend.textContent).toContain('AI6')

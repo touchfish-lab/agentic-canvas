@@ -179,7 +179,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   async *stream(request: ProviderStreamRequest): AsyncIterable<ProviderStreamEvent> {
     const canSendReasoning =
       request.thinkingEffort !== undefined &&
-      request.thinkingEffort !== 'off' &&
+      request.thinkingEffort !== 'none' &&
       supportsOpenAIReasoningEffort(request.model)
 
     let response = await this.sendCompletionRequest(request, canSendReasoning)

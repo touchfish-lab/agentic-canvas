@@ -11,7 +11,7 @@ import {
   type ThemePresetId,
 } from '../themePresets'
 import type { WorkspaceTheme } from '../workspaceTheme'
-import { MonitorIcon, MoonIcon, SparklesIcon, SunIcon } from './icons'
+import { MonitorIcon, MoonIcon, SunIcon } from './icons'
 
 export interface ThemePresetGridProps {
   readonly activePresetId: ThemePresetId
@@ -91,7 +91,6 @@ export interface ThemePickerPopoverProps {
   readonly onThemeModeChange: (mode: WorkspaceTheme) => void
   readonly activePresetId: ThemePresetId
   readonly onSelectPreset: (id: ThemePresetId) => void
-  readonly onOpenShowcase?: () => void
 }
 
 export function ThemePickerPopover({
@@ -99,7 +98,6 @@ export function ThemePickerPopover({
   onThemeModeChange,
   activePresetId,
   onSelectPreset,
-  onOpenShowcase,
 }: ThemePickerPopoverProps) {
   return (
     <div
@@ -148,18 +146,6 @@ export function ThemePickerPopover({
       </div>
 
       <ThemePresetGrid activePresetId={activePresetId} onSelectPreset={onSelectPreset} />
-
-      {onOpenShowcase !== undefined && (
-        <button
-          type="button"
-          className="theme-showcase-link"
-          data-testid="popover-open-showcase-btn"
-          onClick={onOpenShowcase}
-        >
-          <SparklesIcon size={13} />
-          <span>查看炫彩产品展示页</span>
-        </button>
-      )}
     </div>
   )
 }

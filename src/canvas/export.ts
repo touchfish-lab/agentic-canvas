@@ -4,8 +4,11 @@
  * 职责归属: 成员 A (画布引擎与协同通道)
  */
 
-import type { CanvasDocument } from '../shared/element'
+import type { CanvasDocument, CanvasElement } from '../shared/element'
+import { computeBoundingBox, computeConnectorPathPoints } from '../shared/geometry'
 import type { AttributedTransaction } from '../shared/transaction'
+import { ATTRIBUTION_PALETTE, formatAttributionBadge, type ElementAttribution } from './attribution'
+import { polylineMidpoint } from './renderer/connectorPath'
 
 export interface CanvasReproBundle {
   readonly kind: 'agentic-canvas-repro'
@@ -43,10 +46,13 @@ export function sanitizeExportFilename(
 /** 序列化画布 SVG 时的可选设置 */
 export interface SerializeCanvasSvgOptions {
   /**
-   * 是否保留元素上的归因角标(「我 / AI」标记及其归因描边)。
+   * 是否保留元素上的归因角标(「我 / AI」标记)。
    * 默认不保留: 导出内容用于文档插入与汇报演示, 角标属于画布上的协作查看态。
    */
   readonly includeAttributionBadges?: boolean
+  /** 当实时画布关闭归因角标、但导出显式勾选保留归因角标时，用于在克隆 SVG 上按需补绘角标 */
+  readonly attributions?: Readonly<Record<string, ElementAttribution>>
+  readonly elements?: Readonly<Record<string, CanvasElement>>
 }
 
 /** 导出 PNG 位图时的可选设置 */
@@ -121,6 +127,77 @@ export function serializeCanvasSvg(
   for (const selector of transientSelectors) {
     for (const node of Array.from(clone.querySelectorAll(selector))) {
       node.remove()
+    }
+  }
+
+  // 当实时画布处于纯净模式但导出显式勾选保留归因角标时，在克隆 SVG 上按需补绘角标
+  if (
+    options.includeAttributionBadges === true &&
+    options.attributions !== undefined &&
+    options.elements !== undefined
+  ) {
+    const svgNs = 'http://www.w3.org/2000/svg'
+    const doc = svgElement.ownerDocument
+    for (const elemGroup of Array.from(clone.querySelectorAll('[data-element-id]'))) {
+      if (elemGroup.querySelector('[data-role="attribution-badge"]') !== null) continue
+      const id = elemGroup.getAttribute('data-element-id')
+      if (id === null) continue
+      const attribution = options.attributions[id]
+      const element = options.elements[id]
+      if (attribution === undefined || element === undefined || element.type === 'scene') continue
+
+      const palette = ATTRIBUTION_PALETTE[attribution.kind]
+      const label = formatAttributionBadge(attribution)
+      const badgeWidth = Math.max(24, label.length * 7 + 12)
+      const badgeHeight = 16
+      let badgeX: number
+      let badgeY: number
+      if (element.type === 'connector') {
+        const fromEl = options.elements[element.fromId]
+        const toEl = options.elements[element.toId]
+        if (fromEl === undefined || toEl === undefined) continue
+        const pts = computeConnectorPathPoints(
+          fromEl,
+          toEl,
+          element.fromAnchor ?? 'auto',
+          element.toAnchor ?? 'auto',
+        )
+        const mid = polylineMidpoint(pts)
+        badgeX = mid.x - badgeWidth / 2
+        badgeY = mid.y + 4
+      } else {
+        const bbox = computeBoundingBox(element.position, element.size)
+        badgeX = bbox.x + bbox.width - badgeWidth + 4
+        badgeY = bbox.y - 9
+      }
+
+      const badgeGroup = doc.createElementNS(svgNs, 'g')
+      badgeGroup.setAttribute('data-role', 'attribution-badge')
+      badgeGroup.setAttribute('data-attribution', attribution.kind)
+      badgeGroup.setAttribute('pointer-events', 'none')
+
+      const badgeRect = doc.createElementNS(svgNs, 'rect')
+      badgeRect.setAttribute('x', String(badgeX))
+      badgeRect.setAttribute('y', String(badgeY))
+      badgeRect.setAttribute('width', String(badgeWidth))
+      badgeRect.setAttribute('height', String(badgeHeight))
+      badgeRect.setAttribute('rx', '8')
+      badgeRect.setAttribute('fill', palette.badgeBg)
+      badgeRect.setAttribute('stroke', '#ffffff')
+      badgeRect.setAttribute('stroke-width', '1.2')
+
+      const badgeText = doc.createElementNS(svgNs, 'text')
+      badgeText.setAttribute('x', String(badgeX + badgeWidth / 2))
+      badgeText.setAttribute('y', String(badgeY + 11.5))
+      badgeText.setAttribute('text-anchor', 'middle')
+      badgeText.setAttribute('font-size', '9.5')
+      badgeText.setAttribute('font-weight', '700')
+      badgeText.setAttribute('fill', palette.badgeText)
+      badgeText.textContent = label
+
+      badgeGroup.appendChild(badgeRect)
+      badgeGroup.appendChild(badgeText)
+      elemGroup.appendChild(badgeGroup)
     }
   }
 

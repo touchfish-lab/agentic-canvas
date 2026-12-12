@@ -26,7 +26,7 @@ export function Minimap({
   scale,
   onPanToCanvasPoint,
 }: MinimapProps) {
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState(true)
   const nodes = elements.filter((el) => el.type !== 'connector' && el.type !== 'scene')
 
   if (collapsed) {

@@ -137,15 +137,24 @@ export function loadCanvasSessions(): CanvasSessionsLoadResult {
     }
   }
 
+  const rawActiveId =
+    typeof parsed.activeId === 'string' &&
+    sessions.some((session) => session.id === parsed.activeId)
+      ? parsed.activeId
+      : sessions[0]!.id
+  const nonEmptySessions = sessions.filter((session) => !isDisposableEmptySession(session))
+  const cleanedState: CanvasSessionState =
+    nonEmptySessions.length > 0
+      ? {
+          sessions: nonEmptySessions,
+          activeId: nonEmptySessions.some((session) => session.id === rawActiveId)
+            ? rawActiveId
+            : sortCanvasSessionsByRecency(nonEmptySessions)[0]!.id,
+        }
+      : pruneEmptyCanvasSessions({ sessions, activeId: rawActiveId }, rawActiveId)
+
   return {
-    state: {
-      sessions,
-      activeId:
-        typeof parsed.activeId === 'string' &&
-        sessions.some((session) => session.id === parsed.activeId)
-          ? parsed.activeId
-          : sessions[0]!.id,
-    },
+    state: cleanedState,
     ...(dropped > 0 ? { warning: `本地画布数据损坏, 已跳过 ${dropped} 个无法恢复的画布` } : {}),
   }
 }
@@ -158,9 +167,10 @@ export function saveCanvasSessions(
   state: CanvasSessionState,
   storage: Storage | null = getLocalStorageOrNull(),
 ): StorageWriteResult {
+  const pruned = pruneEmptyCanvasSessions(state, state.activeId)
   const trimmed: CanvasSessionState = {
-    ...state,
-    sessions: state.sessions.map((session) => ({
+    ...pruned,
+    sessions: pruned.sessions.map((session) => ({
       ...session,
       transactions: (session.transactions ?? []).slice(-MAX_SESSION_TRANSACTIONS),
     })),
@@ -172,6 +182,59 @@ export function saveCanvasSessions(
 
 /** 自动命名的基准名称:第一张画布直接使用,之后依次附加序号 */
 export const UNTITLED_CANVAS_TITLE = '未命名画布'
+
+const DEFAULT_UNTITLED_PATTERN = /^未命名画布(?: \d+)?$/
+
+/** 判断标题是否为系统自动生成的默认未命名格式 */
+export function isDefaultUntitledTitle(title: string): boolean {
+  return DEFAULT_UNTITLED_PATTERN.test(title.trim())
+}
+
+/** 判断会话是否为可自动丢弃的空草稿（无元素、无事务且未被用户手动重命名） */
+export function isDisposableEmptySession(session: CanvasSession): boolean {
+  return (
+    Object.keys(session.document.elements).length === 0 &&
+    (session.transactions?.length ?? 0) === 0 &&
+    isDefaultUntitledTitle(session.title)
+  )
+}
+
+/** 清理除保留项之外的所有闲置空草稿，保证至少留存一条可用会话 */
+export function pruneEmptyCanvasSessions(
+  state: CanvasSessionState,
+  keepId?: string,
+): CanvasSessionState {
+  const kept = state.sessions.filter(
+    (session) => session.id === keepId || !isDisposableEmptySession(session),
+  )
+  if (kept.length === 0) {
+    const fallback =
+      state.sessions.find((session) => session.id === state.activeId) ?? state.sessions[0]
+    return fallback ? { sessions: [fallback], activeId: fallback.id } : state
+  }
+  const activeId = kept.some((session) => session.id === state.activeId)
+    ? state.activeId
+    : kept[0]!.id
+  return { sessions: kept, activeId }
+}
+
+/** 从首条用户指令提取简短可读的画布标题，并自动避免与已有画布重名 */
+export function deriveCanvasTitleFromPrompt(
+  prompt: string,
+  sessions: readonly TitledSession[],
+): string {
+  const stripped = prompt
+    .replace(/^\[技能:[^\]]+\]\s*/u, '')
+    .replace(/^\/\S+\s*/u, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[，。！？、：；,.!?:;“”"'（）()【】[\]\s]+/, '')
+    .replace(/[，。！？、：；,.!?:;“”"'\s]+$/, '')
+    .trim()
+  if (stripped === '') return nextUntitledCanvasTitle(sessions)
+  const chars = Array.from(stripped)
+  const base = chars.length > 14 ? `${chars.slice(0, 14).join('')}` : stripped
+  return firstAvailableTitle(base, takenTitles(sessions))
+}
 
 /** 副本名称的后缀:复制得到的画布命名为「原名 副本」 */
 export const COPY_TITLE_SUFFIX = '副本'

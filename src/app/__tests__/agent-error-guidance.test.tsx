@@ -21,8 +21,6 @@ const drawerBaseProps = {
   onModeChange: () => {},
   modeLabel: 'Mock（离线演示）',
   runtimeLabel: 'Mock',
-  ambientEnabled: true,
-  onAmbientToggle: () => {},
   onClearAllCanvas: () => {},
   canvasCount: 1,
 } as const

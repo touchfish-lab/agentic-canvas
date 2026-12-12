@@ -101,7 +101,7 @@ describe('OpenAI-compatible adapter', () => {
       },
     })
     const error = await captureError(() =>
-      drain(adapter.stream({ ...BASE_REQUEST, model: 'custom-gateway', thinkingEffort: 'medium' })),
+      drain(adapter.stream({ ...BASE_REQUEST, model: 'custom-gateway', thinkingEffort: 'high' })),
     )
     expect(attempt).toBe(2)
     expect(error.status).toBe(401)

@@ -8,12 +8,29 @@
  *   思考强度四档调节、自定义模型覆盖、Token 环形指示器与引用定位高亮。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useAgentHarness, type UseAgentHarnessResult } from './useAgentHarness'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { ThinkingEffort } from '../runtime/providers/types'
+import {
+  ApplyModeSelect,
+  MiniCheck,
+  MiniCopyIcon,
+  ModelConfigSelect,
+  ThinkingEffortSelect,
+  type ComposerMenuKind,
+} from './ComposerControls'
 import { ExecutionLog, RecordCard } from './ExecutionLog'
+import { MarkdownText } from './MarkdownText'
 import { ModeSelect } from './ModeSelect'
 import { replyDisplayTexts } from './toolResultEcho'
 import {
@@ -39,7 +56,6 @@ import {
   BotIcon,
   ChevronIcon,
   LayersIcon,
-  PaperclipIcon,
   SendIcon,
   SparklesIcon,
   StopIcon,
@@ -47,6 +63,7 @@ import {
 import { DEFAULT_CANVAS_ID } from './storage'
 
 function formatTokenCount(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
 }
 
@@ -73,56 +90,6 @@ const SUGGESTIONS: readonly Suggestion[] = [
     icon: BotIcon,
   },
 ]
-
-const THINKING_EFFORTS: readonly { readonly value: ThinkingEffort; readonly label: string }[] = [
-  { value: 'off', label: '关闭' },
-  { value: 'low', label: '轻量' },
-  { value: 'medium', label: '标准' },
-  { value: 'high', label: '深度' },
-]
-
-const MODEL_PRESETS = [
-  'gpt-4o-mini',
-  'gpt-4.1',
-  'deepseek-chat',
-  'deepseek-reasoner',
-  'claude-sonnet-4-20250514',
-]
-
-interface ApplyModeOption {
-  /** 该选项对应的执行前预览开关取值（true 为改动前先预览） */
-  readonly preview: boolean
-  readonly label: string
-  /** 该模式生效时 Agent 改动画布的行为，用于悬停提示 */
-  readonly description: string
-  readonly testId: string
-}
-
-/**
- * 画布改动应用方式的两个选项。
- * 文案与行为说明只在这里定义一份，右侧协作舱与全屏专注对话视图共用，保证两处入口一致。
- * `preview-mode-toggle` 是既有定位器，保持挂在「改动前先预览」这一项上。
- */
-const APPLY_MODE_GROUP_LABEL = 'Agent 改动画布的应用方式'
-const APPLY_MODE_OPTIONS: readonly ApplyModeOption[] = [
-  {
-    preview: false,
-    label: '自动应用',
-    description: 'Agent 的改动直接写入画布',
-    testId: 'auto-apply-mode-toggle',
-  },
-  {
-    preview: true,
-    label: '改动前先预览',
-    description: 'Agent 修改画布前会先展示半透明预览并等待确认',
-    testId: 'preview-mode-toggle',
-  },
-]
-
-/** 悬停提示：已生效的选项说明当前模式，未生效的选项说明点击后会切换到哪种模式 */
-function applyModeTitle(option: ApplyModeOption, active: boolean): string {
-  return `${active ? '当前为' : '点击后切换为'}「${option.label}」：${option.description}`
-}
 
 export interface AgentPanelProps {
   readonly deps: AgentPanelDeps
@@ -164,7 +131,15 @@ export interface AgentPanelProps {
   /** 思考强度档位与回调 */
   readonly thinkingEffort?: ThinkingEffort
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
-  /** 自定义模型覆盖名称与回调 */
+  /** 当前生效的模型名称（用于底部快捷入口显示） */
+  readonly activeModelName?: string
+  /** 当前供应商默认主模型名称 */
+  readonly defaultModelName?: string
+  /** 当前供应商短名称 */
+  readonly providerLabel?: string
+  /** 用户当前已配置的模型列表 */
+  readonly configuredModels?: readonly string[]
+  /** 会话级模型选择与回调 */
   readonly customModel?: string
   readonly onCustomModelChange?: (model: string) => void
   /** 是否开启执行前 Dry-Run 预览确认 */
@@ -198,19 +173,22 @@ function TokenRing({ used, limit }: { readonly used: number; readonly limit: num
   const circumference = 2 * Math.PI * radius
   const dashOffset = circumference * (1 - ratio)
   const tone = ratio > 0.85 ? '#ef4444' : ratio > 0.6 ? '#f59e0b' : 'currentColor'
+  const usedLabel = formatTokenCount(used)
+  const limitLabel = formatTokenCount(limit)
   return (
     <span
       className="token-ring-wrap"
-      title={`上下文已用 ${used} / ${limit} tokens (${Math.round(ratio * 100)}%)`}
+      aria-label={`上下文已用 ${usedLabel} / ${limitLabel} tokens`}
+      title={`上下文已用 ${usedLabel} / ${limitLabel} tokens (${Math.round(ratio * 100)}%)`}
     >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
         <circle
           cx="8"
           cy="8"
           r={radius}
           fill="none"
           stroke="currentColor"
-          strokeOpacity="0.2"
+          strokeOpacity="0.22"
           strokeWidth="2"
         />
         <circle
@@ -226,10 +204,30 @@ function TokenRing({ used, limit }: { readonly used: number; readonly limit: num
           transform="rotate(-90 8 8)"
         />
       </svg>
-      <span>
-        {formatTokenCount(used)} / {formatTokenCount(limit)}
-      </span>
     </span>
+  )
+}
+
+function CopyReplyButton({ text }: { readonly text: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      className={`agent-copy-btn${copied ? ' is-copied' : ''}`}
+      data-testid="agent-copy-reply-btn"
+      aria-label="复制回复"
+      title="复制此条回复"
+      onClick={() => {
+        void copyTextToClipboard(text).then((ok) => {
+          if (!ok) return
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 1800)
+        })
+      }}
+    >
+      {copied ? <MiniCheck /> : <MiniCopyIcon />}
+      <span>{copied ? '已复制' : '复制'}</span>
+    </button>
   )
 }
 
@@ -402,7 +400,7 @@ function renderEntryNode(
           <details className="thinking-block" open={!entry.done} data-testid="thinking-block">
             <summary className="thinking-summary">
               <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
-              <span>{entry.done ? `思考推理过程 (${entry.text.length} 字)` : '正在深度思考…'}</span>
+              <span>{entry.done ? `已思考 · ${entry.text.length} 字` : '正在思考…'}</span>
             </summary>
             <div className="thinking-body">{entry.text}</div>
           </details>
@@ -423,9 +421,14 @@ function renderEntryNode(
         <div className="message-body">
           <div className="message-meta">Agent</div>
           <div className="agent-text">
-            {text}
+            <MarkdownText content={text} />
             {!entry.done && <span className="streaming-cursor" aria-hidden="true" />}
           </div>
+          {entry.done && (
+            <div className="agent-reply-actions">
+              <CopyReplyButton text={text} />
+            </div>
+          )}
         </div>
       </li>
     )
@@ -480,8 +483,12 @@ function AgentPanelView({
   onModeChange,
   showModeSelect = true,
   composerShortcutHint,
-  thinkingEffort = 'off',
+  thinkingEffort = 'none',
   onThinkingEffortChange,
+  activeModelName,
+  defaultModelName,
+  providerLabel,
+  configuredModels,
   customModel = '',
   onCustomModelChange,
   previewMode = false,
@@ -524,13 +531,12 @@ function AgentPanelView({
   const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
   const [mentionedElementIds, setMentionedElementIds] = useState<readonly string[]>([])
   const [rejectReason, setRejectReason] = useState('')
-  const [modelPopoverOpen, setModelPopoverOpen] = useState(false)
-  const [draftCustomModel, setDraftCustomModel] = useState(customModel)
+  const [openComposerMenu, setOpenComposerMenu] = useState<ComposerMenuKind>('none')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const composerInputRef = useRef<HTMLTextAreaElement>(null)
   const contextControlRef = useRef<AddContextControlHandle>(null)
-  const modelWrapRef = useRef<HTMLDivElement>(null)
+  const composerControlsRef = useRef<HTMLDivElement>(null)
   const [mentionTurnTracker] = useState(() => {
     let lastIds: readonly string[] = []
     let token = 0
@@ -550,14 +556,31 @@ function AgentPanelView({
   const endRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!modelPopoverOpen) return
+    if (openComposerMenu === 'none') return
     const onPointerDown = (event: PointerEvent) => {
-      if (modelWrapRef.current?.contains(event.target as Node) === true) return
-      setModelPopoverOpen(false)
+      if (composerControlsRef.current?.contains(event.target as Node) === true) return
+      setOpenComposerMenu('none')
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenComposerMenu('none')
     }
     document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [modelPopoverOpen])
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [openComposerMenu])
+
+  // 根据输入行数自适应增高输入框，避免多行提示词被压在固定两行内
+  useLayoutEffect(() => {
+    const textarea = composerInputRef.current
+    if (textarea === null) return
+    textarea.style.height = 'auto'
+    if (textarea.scrollHeight > 0) {
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`
+    }
+  }, [input])
 
   // 新消息/执行记录/运行状态变化时滚到底部(jsdom 未实现 scrollIntoView 时安全跳过)
   useEffect(() => {
@@ -1092,7 +1115,7 @@ function AgentPanelView({
             </div>
             <div className="composer-title">
               <strong>Agent</strong>
-              <span>{isMock ? 'Mock · 离线演示模式' : `${modeLabel} · 实时模型`}</span>
+              <span>{isMock ? '离线演示模式' : modeLabel}</span>
             </div>
             {showModeSelect && modeOptions !== undefined && modeOptions.length > 1 && (
               <ModeSelect
@@ -1102,6 +1125,7 @@ function AgentPanelView({
                 onChange={(next) => onModeChange?.(next)}
                 busy={busy || locked}
                 fallbackLabel={modeLabel}
+                onOpenSettings={onOpenProviderSettings}
               />
             )}
             {!isEmpty && !isFeed && (
@@ -1138,131 +1162,6 @@ function AgentPanelView({
                 </button>
               )
             })}
-          </div>
-        )}
-
-        {(onThinkingEffortChange !== undefined ||
-          onCustomModelChange !== undefined ||
-          onPreviewModeChange !== undefined) && (
-          <div className="composer-controls-bar">
-            {onThinkingEffortChange !== undefined && (
-              <div className="thinking-effort-group" role="group" aria-label="思考强度">
-                <span className="thinking-effort-label">思考</span>
-                {THINKING_EFFORTS.map((item) => (
-                  <button
-                    key={item.value}
-                    type="button"
-                    disabled={busy}
-                    aria-pressed={thinkingEffort === item.value}
-                    data-testid={`thinking-effort-${item.value}`}
-                    className={`thinking-effort-btn${thinkingEffort === item.value ? ' active' : ''}`}
-                    onClick={() => onThinkingEffortChange(item.value)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            )}
-            {onPreviewModeChange !== undefined && (
-              <div
-                className="composer-mode-switch"
-                role="group"
-                aria-label={APPLY_MODE_GROUP_LABEL}
-                data-testid="apply-mode-switch"
-              >
-                {APPLY_MODE_OPTIONS.map((option) => {
-                  // 生效中的模式带激活样式且 aria-pressed 为 true，另一项保持未激活
-                  const active = option.preview === previewMode
-                  return (
-                    <button
-                      key={option.testId}
-                      type="button"
-                      className={`composer-mode-option${active ? ' active' : ''}`}
-                      aria-pressed={active}
-                      data-testid={option.testId}
-                      title={applyModeTitle(option, active)}
-                      onClick={() => {
-                        // 点击已生效的选项不重复回传，避免无意义的偏好写入
-                        if (active) return
-                        onPreviewModeChange(option.preview)
-                      }}
-                    >
-                      {option.label}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-            {onCustomModelChange !== undefined && (
-              <div className="model-override-wrap" ref={modelWrapRef}>
-                <button
-                  type="button"
-                  className={`composer-pill-toggle${customModel !== '' ? ' active' : ''}`}
-                  data-testid="model-config-trigger"
-                  disabled={busy}
-                  onClick={() => {
-                    setModelPopoverOpen((prev) => {
-                      const next = !prev
-                      if (next) setDraftCustomModel(customModel)
-                      return next
-                    })
-                  }}
-                >
-                  {customModel !== '' ? `模型: ${customModel}` : '模型参数'}
-                </button>
-                {modelPopoverOpen && (
-                  <div className="model-override-popover" data-testid="model-config-popover">
-                    <div className="model-override-title">自定义模型标识</div>
-                    <input
-                      type="text"
-                      className="model-override-input"
-                      aria-label="自定义模型名称"
-                      placeholder="留空则沿用环境变量默认模型"
-                      value={draftCustomModel}
-                      onChange={(event) => setDraftCustomModel(event.target.value)}
-                    />
-                    <div className="model-preset-chips">
-                      {MODEL_PRESETS.map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          className="model-preset-chip"
-                          onClick={() => {
-                            setDraftCustomModel(preset)
-                            onCustomModelChange(preset)
-                            setModelPopoverOpen(false)
-                          }}
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="model-override-actions">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDraftCustomModel('')
-                          onCustomModelChange('')
-                          setModelPopoverOpen(false)
-                        }}
-                      >
-                        恢复默认
-                      </button>
-                      <button
-                        type="button"
-                        className="primary"
-                        onClick={() => {
-                          onCustomModelChange(draftCustomModel.trim())
-                          setModelPopoverOpen(false)
-                        }}
-                      >
-                        应用模型
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         )}
 
@@ -1356,7 +1255,7 @@ function AgentPanelView({
             }
             disabled={locked || pendingApproval !== null}
           />
-          <div className="composer-actions">
+          <div className="composer-actions" ref={composerControlsRef}>
             <AddContextControl
               ref={contextControlRef}
               mode={effectivePopupMode}
@@ -1382,16 +1281,46 @@ function AgentPanelView({
                 : {})}
               placement="up"
             />
-            <button
-              type="button"
-              className="composer-btn"
-              aria-label="添加图片"
-              title="上传参考图片（也支持直接粘贴）"
-              disabled={busy || locked || images.length >= MAX_IMAGES}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <PaperclipIcon size={15} />
-            </button>
+
+            {onCustomModelChange !== undefined && (
+              <ModelConfigSelect
+                isMock={isMock}
+                activeModelName={activeModelName}
+                defaultModelName={defaultModelName}
+                providerLabel={providerLabel}
+                configuredModels={configuredModels}
+                customModel={customModel}
+                onCustomModelChange={onCustomModelChange}
+                modeOptions={modeOptions}
+                activeMode={activeMode}
+                onModeChange={onModeChange}
+                onOpenSettings={onOpenProviderSettings}
+                open={openComposerMenu === 'model'}
+                onToggle={() =>
+                  setOpenComposerMenu((prev) => (prev === 'model' ? 'none' : 'model'))
+                }
+                onClose={() => setOpenComposerMenu('none')}
+                disabled={busy}
+                placement="up"
+                align="left"
+              />
+            )}
+
+            {onThinkingEffortChange !== undefined && (
+              <ThinkingEffortSelect
+                value={thinkingEffort}
+                onChange={onThinkingEffortChange}
+                open={openComposerMenu === 'thinking'}
+                onToggle={() =>
+                  setOpenComposerMenu((prev) => (prev === 'thinking' ? 'none' : 'thinking'))
+                }
+                onClose={() => setOpenComposerMenu('none')}
+                disabled={busy}
+                placement="up"
+                align="left"
+              />
+            )}
+
             <input
               ref={fileInputRef}
               type="file"
@@ -1418,6 +1347,26 @@ function AgentPanelView({
               }}
             />
             <span className="composer-spacer" />
+
+            {onPreviewModeChange !== undefined && (
+              <ApplyModeSelect
+                previewMode={previewMode}
+                onChange={onPreviewModeChange}
+                open={openComposerMenu === 'apply'}
+                onToggle={() =>
+                  setOpenComposerMenu((prev) => (prev === 'apply' ? 'none' : 'apply'))
+                }
+                onClose={() => setOpenComposerMenu('none')}
+                placement="up"
+                align="right"
+              />
+            )}
+            {diagnostics.request !== undefined && (
+              <TokenRing
+                used={diagnostics.request.estimatedTokens}
+                limit={diagnostics.request.contextWindow}
+              />
+            )}
             {busy ? (
               <div className="composer-busy-actions">
                 {pendingApproval === null && input.trim() !== '' && (
@@ -1445,6 +1394,9 @@ function AgentPanelView({
                 type="submit"
                 className="send-btn"
                 aria-label="发送"
+                title={
+                  composerShortcutHint !== undefined ? `发送 (${composerShortcutHint})` : '发送'
+                }
                 disabled={
                   locked ||
                   (input.trim() === '' &&
@@ -1458,29 +1410,22 @@ function AgentPanelView({
             )}
           </div>
         </div>
-        <div className="composer-hint">
-          {locked ? (
-            <span className="composer-notice">另一个标签页正在使用当前画布，当前页为只读</span>
-          ) : notice !== null ? (
-            <span className="composer-notice" role="status">
-              {notice}
-            </span>
-          ) : composerShortcutHint !== undefined ? (
-            <span data-testid="composer-shortcut-hint">{composerShortcutHint}</span>
-          ) : null}
-          <span className="composer-diagnostics-readout">
-            <span>{modeLabel}</span>
-            {diagnostics.request !== undefined && (
-              <TokenRing
-                used={diagnostics.request.estimatedTokens}
-                limit={diagnostics.request.contextWindow}
-              />
-            )}
+        {(locked || notice !== null || diagnostics.compactionCount > 0) && (
+          <div className="composer-hint">
+            {locked ? (
+              <span className="composer-notice">另一个标签页正在使用当前画布，当前页为只读</span>
+            ) : notice !== null ? (
+              <span className="composer-notice" role="status">
+                {notice}
+              </span>
+            ) : null}
             {diagnostics.compactionCount > 0 && (
-              <span>· 已压缩 {diagnostics.compactionCount} 次</span>
+              <span className="composer-diagnostics-readout">
+                <span>已压缩 {diagnostics.compactionCount} 次</span>
+              </span>
             )}
-          </span>
-        </div>
+          </div>
+        )}
       </form>
     </section>
   )

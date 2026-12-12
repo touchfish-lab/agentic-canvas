@@ -41,13 +41,13 @@ const WINDOWS_KEYS = {
     'Delete',
     'Esc',
   ],
-  global: ['Ctrl+Z', 'Ctrl+Shift+Z', 'Ctrl+K', 'Ctrl+Shift+F', 'Ctrl+S', '?'],
+  global: ['Ctrl+Z', 'Ctrl+Shift+Z', 'Ctrl+K', 'Ctrl+,', 'Ctrl+Shift+F', 'Ctrl+S', '?'],
   agent: ['Enter', 'Shift+Enter'],
 }
 
 /** macOS 键位下对应的按键徽标 */
 const MAC_KEYS = {
-  global: ['⌘Z', '⇧⌘Z', '⌘K', '⇧⌘F', '⌘S', '?'],
+  global: ['⌘Z', '⇧⌘Z', '⌘K', '⌘,', '⇧⌘F', '⌘S', '?'],
 }
 
 async function groupKeyLabels(page: Page, groupId: 'canvas' | 'global' | 'agent') {
@@ -168,8 +168,8 @@ async function expectHelpPanelReadable(page: Page, theme: string) {
       )
     return { actions: pick('tbody th'), keys: pick('tbody td') }
   })
-  expect(bodyFontSizes.actions).toHaveLength(17)
-  expect(bodyFontSizes.keys).toHaveLength(17)
+  expect(bodyFontSizes.actions).toHaveLength(18)
+  expect(bodyFontSizes.keys).toHaveLength(18)
   expect(Math.min(...bodyFontSizes.actions)).toBeGreaterThanOrEqual(14)
   expect(Math.min(...bodyFontSizes.keys)).toBeGreaterThanOrEqual(14)
 }
@@ -231,9 +231,9 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     expect(await groupKeyLabels(page, 'agent')).toEqual(WINDOWS_KEYS.agent)
     // 每条操作说明都对应至少一个按键徽标
     expect(await groupActions(page, 'canvas')).toHaveLength(10)
-    expect(await groupActions(page, 'global')).toHaveLength(5)
+    expect(await groupActions(page, 'global')).toHaveLength(6)
     expect(await groupActions(page, 'agent')).toHaveLength(2)
-    expect(await dialog.locator('tbody tr')).toHaveCount(17)
+    expect(await dialog.locator('tbody tr')).toHaveCount(18)
 
     // 整个页面（含悬停提示）不出现 macOS 键位符号
     const visibleCopy = await page.evaluate(() => {

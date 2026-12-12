@@ -1,11 +1,12 @@
 /**
- * 应用内供应商与 API Key 图形化配置面板（参考 DeepSeek Harness 设置体验）：
- * - 预设芯片一键填充 Base URL、协议与常用模型；
+ * 应用内模型供应商与 API Key 配置面板：
+ * - 提供主流模型服务预设与统一的「自定义」接口格式切换；
  * - API Key 支持显隐切换与脱敏状态提示，留空保存可保留服务端已有密钥；
- * - 支持一键「测试连接」「保存并启用」「清除本地密钥」，全程免改 .env、免重启热生效。
+ * - 支持一键「测试连接」「保存并启用」「清除密钥」，全程免改 .env、免重启热生效。
  */
 
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
+import { buildProviderModelScopeKey } from '../modelConfigPreference'
 import {
   FALLBACK_PROVIDER_PRESETS,
   resetProviderSettings,
@@ -22,6 +23,8 @@ export interface ProviderSettingsSectionProps {
   readonly settings: ProviderSettingsView | null
   readonly loading?: boolean
   readonly onSaved: (next: ProviderSettingsView) => void
+  readonly extraModelsByProvider?: Readonly<Record<string, readonly string[]>>
+  readonly onExtraModelsChange?: (scopeKey: string, models: readonly string[]) => void
 }
 
 interface ProviderFormDraft {
@@ -31,6 +34,10 @@ interface ProviderFormDraft {
   readonly model: string
   readonly reuseForSearch: boolean
   readonly reuseForVision: boolean
+}
+
+function isCustomPresetId(id: ProviderPresetId): boolean {
+  return id === 'custom-openai' || id === 'custom-anthropic'
 }
 
 function findPreset(presets: readonly ProviderPreset[], id: ProviderPresetId): ProviderPreset {
@@ -49,6 +56,8 @@ export function ProviderSettingsSection({
   settings,
   loading = false,
   onSaved,
+  extraModelsByProvider,
+  onExtraModelsChange,
 }: ProviderSettingsSectionProps) {
   const presets =
     settings?.presets && settings.presets.length > 0 ? settings.presets : FALLBACK_PROVIDER_PRESETS
@@ -71,6 +80,7 @@ export function ProviderSettingsSection({
   }
 
   const [apiKeyDraft, setApiKeyDraft] = useState<string>('')
+  const [extraModelDraft, setExtraModelDraft] = useState<string>('')
   const [showKey, setShowKey] = useState(false)
   const [testing, setTesting] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -82,8 +92,40 @@ export function ProviderSettingsSection({
   } | null>(null)
 
   const selectedPreset = findPreset(presets, activePreset)
+  const namedPresets = presets.filter((item) => !isCustomPresetId(item.id))
+  const customOpenAIPreset = findPreset(presets, 'custom-openai')
+  const customAnthropicPreset = findPreset(presets, 'custom-anthropic')
+  const isCustomSelected = isCustomPresetId(activePreset)
+  const currentScopeKey = buildProviderModelScopeKey(activePreset, baseURL)
+  const savedExtraModels = (extraModelsByProvider?.[currentScopeKey] ?? []).filter(
+    (item) => item !== model.trim(),
+  )
+
+  const handleAddExtraModel = () => {
+    if (onExtraModelsChange === undefined) return
+    const nextModel = extraModelDraft.trim()
+    if (nextModel === '' || nextModel === model.trim()) {
+      setExtraModelDraft('')
+      return
+    }
+    const existing = extraModelsByProvider?.[currentScopeKey] ?? []
+    if (!existing.includes(nextModel)) {
+      onExtraModelsChange(currentScopeKey, [...existing, nextModel])
+    }
+    setExtraModelDraft('')
+  }
+
+  const handleRemoveExtraModel = (target: string) => {
+    if (onExtraModelsChange === undefined) return
+    const existing = extraModelsByProvider?.[currentScopeKey] ?? []
+    onExtraModelsChange(
+      currentScopeKey,
+      existing.filter((item) => item !== target),
+    )
+  }
+
   const busy = testing || saving || resetting
-  // 首次向服务端水合配置完成前禁用表单交互，避免基于默认 DeepSeek 占位快照覆写
+  // 首次向服务端水合配置完成前禁用表单交互，避免基于默认占位快照覆写
   const controlsDisabled = busy || (loading && settings === null)
   const canReuseSavedKey =
     settings?.hasApiKey === true &&
@@ -91,6 +133,8 @@ export function ProviderSettingsSection({
     protocol === settings.protocol &&
     safeOriginOf(baseURL) !== null &&
     safeOriginOf(baseURL) === safeOriginOf(settings.baseURL)
+  const canSubmit = !controlsDisabled && baseURL.trim() !== '' && model.trim() !== ''
+  const isBaseUrlCustomized = baseURL.trim() !== selectedPreset.defaultBaseURL
 
   const handleSelectPreset = (preset: ProviderPreset) => {
     updateDraft({
@@ -98,6 +142,23 @@ export function ProviderSettingsSection({
       protocol: preset.protocol,
       baseURL: preset.defaultBaseURL,
       model: preset.defaultModel,
+    })
+    setTestResult(null)
+    setStatusMessage(null)
+  }
+
+  const handleSelectCustom = () => {
+    if (isCustomSelected) return
+    handleSelectPreset(customOpenAIPreset)
+  }
+
+  const handleSelectCustomProtocol = (nextProtocol: ProviderProtocol) => {
+    const targetPreset = nextProtocol === 'anthropic' ? customAnthropicPreset : customOpenAIPreset
+    updateDraft({
+      activePreset: targetPreset.id,
+      protocol: targetPreset.protocol,
+      baseURL: targetPreset.defaultBaseURL,
+      model: targetPreset.defaultModel,
     })
     setTestResult(null)
     setStatusMessage(null)
@@ -195,6 +256,12 @@ export function ProviderSettingsSection({
     }
   }
 
+  const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!canSubmit) return
+    void handleSave()
+  }
+
   const sourceBadge =
     settings?.source === 'file'
       ? `本地安全存储${settings.apiKeyMasked ? ` · ${settings.apiKeyMasked}` : ''}`
@@ -204,8 +271,15 @@ export function ProviderSettingsSection({
           ? '正在同步服务端配置…'
           : '尚未配置真实密钥'
 
+  const configuredPresetId = settings?.configured ? settings.activePreset : null
+  const isCustomConfigured = configuredPresetId !== null && isCustomPresetId(configuredPresetId)
+
   return (
-    <div className="provider-config-card" data-testid="provider-config-card">
+    <form
+      className="provider-config-card"
+      data-testid="provider-config-card"
+      onSubmit={handleFormSubmit}
+    >
       <div className="provider-config-head">
         <div>
           <strong>连接大模型供应商</strong>
@@ -215,47 +289,78 @@ export function ProviderSettingsSection({
         </div>
         {settings?.configured && (
           <span className="provider-status-pill is-ready" data-testid="provider-ready-pill">
-            已就绪
+            已就绪 · {settings.providerLabel}
           </span>
         )}
       </div>
 
       <div className="provider-preset-grid" role="radiogroup" aria-label="模型供应商预设">
-        {presets.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            role="radio"
-            aria-checked={activePreset === preset.id}
-            data-testid={`provider-preset-${preset.id}`}
-            className={`provider-preset-chip${activePreset === preset.id ? ' active' : ''}`}
-            disabled={controlsDisabled}
-            onClick={() => handleSelectPreset(preset)}
-          >
-            {preset.label}
-          </button>
-        ))}
+        {namedPresets.map((preset) => {
+          const isConfigured = configuredPresetId === preset.id
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              role="radio"
+              aria-checked={activePreset === preset.id}
+              data-testid={`provider-preset-${preset.id}`}
+              className={`provider-preset-chip${activePreset === preset.id ? ' active' : ''}${isConfigured ? ' is-configured' : ''}`}
+              disabled={controlsDisabled}
+              onClick={() => handleSelectPreset(preset)}
+            >
+              {isConfigured && (
+                <span className="provider-configured-dot" aria-hidden="true" title="当前已启用" />
+              )}
+              <span>{preset.label}</span>
+            </button>
+          )
+        })}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={isCustomSelected}
+          data-testid="provider-preset-custom"
+          className={`provider-preset-chip${isCustomSelected ? ' active' : ''}${isCustomConfigured ? ' is-configured' : ''}`}
+          disabled={controlsDisabled}
+          onClick={handleSelectCustom}
+        >
+          {isCustomConfigured && (
+            <span className="provider-configured-dot" aria-hidden="true" title="当前已启用" />
+          )}
+          <span>自定义</span>
+        </button>
       </div>
       <p className="provider-preset-hint">{selectedPreset.docHint}</p>
 
-      <div className="settings-field-block">
-        <label className="settings-field-label" htmlFor="provider-base-url">
-          Base URL（接口地址）
-        </label>
-        <input
-          id="provider-base-url"
-          type="url"
-          className="settings-text-input"
-          data-testid="provider-base-url-input"
-          placeholder={selectedPreset.defaultBaseURL}
-          value={baseURL}
-          disabled={controlsDisabled}
-          onChange={(event) => {
-            updateDraft({ baseURL: event.target.value })
-            setTestResult(null)
-          }}
-        />
-      </div>
+      {isCustomSelected && (
+        <div className="settings-field-block">
+          <span className="settings-field-label">接口格式</span>
+          <div className="provider-protocol-row" role="radiogroup" aria-label="接口格式">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={protocol === 'openai-compatible'}
+              data-testid="provider-protocol-openai"
+              className={`provider-protocol-btn${protocol === 'openai-compatible' ? ' active' : ''}`}
+              disabled={controlsDisabled}
+              onClick={() => handleSelectCustomProtocol('openai-compatible')}
+            >
+              OpenAI API
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={protocol === 'anthropic'}
+              data-testid="provider-protocol-anthropic"
+              className={`provider-protocol-btn${protocol === 'anthropic' ? ' active' : ''}`}
+              disabled={controlsDisabled}
+              onClick={() => handleSelectCustomProtocol('anthropic')}
+            >
+              Anthropic API
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="settings-field-block">
         <label className="settings-field-label" htmlFor="provider-api-key">
@@ -301,7 +406,7 @@ export function ProviderSettingsSection({
 
       <div className="settings-field-block">
         <label className="settings-field-label" htmlFor="provider-model-name">
-          默认模型名称
+          模型
         </label>
         <input
           id="provider-model-name"
@@ -316,7 +421,7 @@ export function ProviderSettingsSection({
             setTestResult(null)
           }}
         />
-        {selectedPreset.quickModels.length > 0 && (
+        {!isCustomSelected && selectedPreset.quickModels.length > 0 && (
           <div className="provider-quick-models" aria-label="常用模型快捷选择">
             {selectedPreset.quickModels.map((quickModel) => (
               <button
@@ -335,6 +440,91 @@ export function ProviderSettingsSection({
             ))}
           </div>
         )}
+      </div>
+
+      {onExtraModelsChange !== undefined && (
+        <div className="settings-field-block">
+          <label className="settings-field-label" htmlFor="provider-extra-model-input">
+            其他可用模型（可选）
+          </label>
+          <div className="provider-extra-models-row">
+            <input
+              id="provider-extra-model-input"
+              type="text"
+              className="settings-text-input"
+              placeholder="输入当前服务支持的其他模型 ID 后点击添加"
+              value={extraModelDraft}
+              disabled={controlsDisabled}
+              onChange={(event) => setExtraModelDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  handleAddExtraModel()
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="provider-key-toggle"
+              disabled={controlsDisabled || extraModelDraft.trim() === ''}
+              onClick={handleAddExtraModel}
+            >
+              添加
+            </button>
+          </div>
+          {savedExtraModels.length > 0 && (
+            <div className="provider-extra-model-list" aria-label="已添加的其他可用模型">
+              {savedExtraModels.map((item) => (
+                <span key={item} className="provider-extra-model-tag">
+                  <span>{item}</span>
+                  <button
+                    type="button"
+                    className="provider-extra-model-remove"
+                    aria-label={`移除模型 ${item}`}
+                    disabled={controlsDisabled}
+                    onClick={() => handleRemoveExtraModel(item)}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="settings-field-block">
+        <div className="provider-baseurl-head">
+          <label className="settings-field-label" htmlFor="provider-base-url">
+            接口地址 (Base URL)
+          </label>
+          {isBaseUrlCustomized && (
+            <button
+              type="button"
+              className="provider-reset-url-btn"
+              disabled={controlsDisabled}
+              onClick={() => {
+                updateDraft({ baseURL: selectedPreset.defaultBaseURL })
+                setTestResult(null)
+              }}
+            >
+              恢复默认
+            </button>
+          )}
+        </div>
+        <input
+          id="provider-base-url"
+          type="url"
+          className="settings-text-input"
+          data-testid="provider-base-url-input"
+          placeholder={selectedPreset.defaultBaseURL}
+          value={baseURL}
+          disabled={controlsDisabled}
+          onChange={(event) => {
+            updateDraft({ baseURL: event.target.value })
+            setTestResult(null)
+          }}
+        />
       </div>
 
       <div className="provider-reuse-row">
@@ -367,17 +557,16 @@ export function ProviderSettingsSection({
           type="button"
           className="provider-btn-secondary"
           data-testid="provider-test-btn"
-          disabled={controlsDisabled || baseURL.trim() === '' || model.trim() === ''}
+          disabled={!canSubmit}
           onClick={() => void handleTest()}
         >
           {testing ? '测试中…' : '测试连接'}
         </button>
         <button
-          type="button"
+          type="submit"
           className="provider-btn-primary"
           data-testid="provider-save-btn"
-          disabled={controlsDisabled || baseURL.trim() === '' || model.trim() === ''}
-          onClick={() => void handleSave()}
+          disabled={!canSubmit}
         >
           {saving ? '保存中…' : '保存并启用'}
         </button>
@@ -413,6 +602,6 @@ export function ProviderSettingsSection({
           {statusMessage.text}
         </div>
       )}
-    </div>
+    </form>
   )
 }

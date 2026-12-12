@@ -58,6 +58,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         ],
       },
       { action: '打开命令面板', keys: [['mod', 'k']] },
+      { action: '打开设置', keys: [['mod', ',']] },
       { action: '切换专注模式', keys: [['mod', 'shift', 'f']] },
       { action: '保存（改动已自动保存）', keys: [['mod', 's']] },
       { action: '查看快捷键', keys: [['?']] },

@@ -90,6 +90,7 @@ async function openLandingWithPreset(page: Page, preset: ThemePreset): Promise<L
     await sidebar.getByRole('button', { name: '设置' }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
+    await dialog.getByTestId('settings-nav-appearance').click()
     await dialog.getByTestId(`theme-preset-${preset.id}`).click()
     await expect(appShell).toHaveAttribute('data-preset', preset.id)
     await page.keyboard.press('Escape')

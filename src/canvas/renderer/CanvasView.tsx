@@ -43,6 +43,11 @@ const CANVAS_DEFAULT_WIDTH = 1600
 const CANVAS_DEFAULT_HEIGHT = 1000
 const SNAP_THRESHOLD_PX = 5
 const MARQUEE_MIN_DRAG_PX = 3
+/** 允许元素向画板外延展的自由空间边界，消除撞上 1200×800 空气墙的束缚感 */
+const WORLD_OVERFLOW_X = 2400
+const WORLD_OVERFLOW_Y = 1600
+/** 连线端口相对元素边界的外移距离，与 4 角缩放方块视觉分离 */
+const CONNECTION_PORT_OFFSET = 9
 
 export interface CanvasConnection {
   readonly fromId: string
@@ -174,7 +179,10 @@ function computeSmartSnap(
         const absDiff = Math.abs(diff)
         if (absDiff <= SNAP_THRESHOLD_PX && (bestDx === null || absDiff < Math.abs(bestDx))) {
           const candidateX = movingBox.x + diff
-          if (candidateX >= 0 && candidateX + movingBox.width <= canvasWidth) {
+          if (
+            candidateX >= -WORLD_OVERFLOW_X &&
+            candidateX + movingBox.width <= canvasWidth + WORLD_OVERFLOW_X
+          ) {
             bestDx = diff
             bestGuideX = {
               axis: 'x',
@@ -193,7 +201,10 @@ function computeSmartSnap(
         const absDiff = Math.abs(diff)
         if (absDiff <= SNAP_THRESHOLD_PX && (bestDy === null || absDiff < Math.abs(bestDy))) {
           const candidateY = movingBox.y + diff
-          if (candidateY >= 0 && candidateY + movingBox.height <= canvasHeight) {
+          if (
+            candidateY >= -WORLD_OVERFLOW_Y &&
+            candidateY + movingBox.height <= canvasHeight + WORLD_OVERFLOW_Y
+          ) {
             bestDy = diff
             bestGuideY = {
               axis: 'y',
@@ -279,6 +290,41 @@ export function CanvasView({
   } | null>(null)
 
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
+  // 拖拽开始时缓存静止节点，避免每像素移动反复遍历全表；指针移动经 rAF 合帧提交
+  const staticNodesRef = useRef<readonly CanvasElement[]>([])
+  const moveRafRef = useRef<number | null>(null)
+  const pendingMoveActionRef = useRef<(() => void) | null>(null)
+
+  const schedulePointerUpdate = useCallback((action: () => void) => {
+    pendingMoveActionRef.current = action
+    if (moveRafRef.current === null) {
+      moveRafRef.current = window.requestAnimationFrame(() => {
+        moveRafRef.current = null
+        const run = pendingMoveActionRef.current
+        pendingMoveActionRef.current = null
+        run?.()
+      })
+    }
+  }, [])
+
+  const flushPendingPointerUpdate = useCallback(() => {
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current)
+      moveRafRef.current = null
+    }
+    const run = pendingMoveActionRef.current
+    pendingMoveActionRef.current = null
+    run?.()
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (moveRafRef.current !== null) {
+        window.cancelAnimationFrame(moveRafRef.current)
+      }
+    },
+    [],
+  )
 
   const setSvgNode = useCallback(
     (node: SVGSVGElement | null) => {
@@ -439,6 +485,14 @@ export function CanvasView({
 
     const svg = event.currentTarget.ownerSVGElement
     svg?.setPointerCapture?.(event.pointerId)
+    const movingIds = new Set(
+      groupPeers !== undefined && Object.keys(groupPeers).length > 1
+        ? Object.keys(groupPeers)
+        : [element.id],
+    )
+    staticNodesRef.current = Object.values(snapshot.document.elements).filter(
+      (el) => el.type !== 'connector' && el.type !== 'scene' && !movingIds.has(el.id),
+    )
     setAlignmentGuides([])
     setDrag({
       id: element.id,
@@ -451,7 +505,7 @@ export function CanvasView({
   }
 
   const beginResize = (
-    event: ReactPointerEvent<SVGCircleElement>,
+    event: ReactPointerEvent<SVGRectElement>,
     element: CanvasElement,
     corner: ResizeCorner,
   ) => {
@@ -492,35 +546,42 @@ export function CanvasView({
     })
   }
 
-  // 元素必须留在画布内:拖出去之后既看不见也选不中,只能靠撤销救回来
+  // 允许元素自由延展到画板外宽广区域，同时防止坐标飞出可寻回范围
   const clampPosition = (position: Point, size: Size): Point => ({
-    x: Math.min(Math.max(0, position.x), Math.max(0, width - size.width)),
-    y: Math.min(Math.max(0, position.y), Math.max(0, height - size.height)),
+    x: Math.min(Math.max(-WORLD_OVERFLOW_X, position.x), width + WORLD_OVERFLOW_X - size.width),
+    y: Math.min(Math.max(-WORLD_OVERFLOW_Y, position.y), height + WORLD_OVERFLOW_Y - size.height),
   })
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const svg = event.currentTarget
     if (marquee !== null) {
-      const point = toCanvasPoint(event, event.currentTarget)
-      setMarquee({
-        ...marquee,
-        current: point,
+      const point = toCanvasPoint(event, svg)
+      schedulePointerUpdate(() => {
+        setMarquee((prev) => (prev === null ? null : { ...prev, current: point }))
       })
       return
     }
 
     if (connect !== null) {
-      const point = toCanvasPoint(event, event.currentTarget)
+      const point = toCanvasPoint(event, svg)
       const target = nodeAtPoint(point, connect.fromId)
-      setConnect({
-        ...connect,
-        current: point,
-        targetId: target?.id,
+      schedulePointerUpdate(() => {
+        setConnect((prev) =>
+          prev === null
+            ? null
+            : {
+                ...prev,
+                current: point,
+                targetId: target?.id,
+              },
+        )
       })
       return
     }
 
     if (drag === null) return
-    const point = toCanvasPoint(event, event.currentTarget)
+    const point = toCanvasPoint(event, svg)
+    const altKey = event.altKey
     const rawDx = point.x - drag.start.x
     const rawDy = point.y - drag.start.y
 
@@ -536,15 +597,18 @@ export function CanvasView({
           ...peerEntries.map((item) => item.original.position.y + item.original.size.height),
         )
 
-        let clampedDx = Math.min(Math.max(-minX, rawDx), Math.max(0, width - maxX))
-        let clampedDy = Math.min(Math.max(-minY, rawDy), Math.max(0, height - maxY))
-
-        const movingSet = new Set(Object.keys(drag.groupPeers))
-        const staticNodes = Object.values(snapshot.document.elements).filter(
-          (el) => el.type !== 'connector' && el.type !== 'scene' && !movingSet.has(el.id),
+        let clampedDx = Math.min(
+          Math.max(-WORLD_OVERFLOW_X - minX, rawDx),
+          width + WORLD_OVERFLOW_X - maxX,
+        )
+        let clampedDy = Math.min(
+          Math.max(-WORLD_OVERFLOW_Y - minY, rawDy),
+          height + WORLD_OVERFLOW_Y - maxY,
         )
 
-        if (!event.altKey && staticNodes.length > 0) {
+        const staticNodes = staticNodesRef.current
+        let nextGuides: readonly AlignmentGuide[] = []
+        if (!altKey && staticNodes.length > 0) {
           const groupBox = {
             x: minX + clampedDx,
             y: minY + clampedDy,
@@ -554,9 +618,7 @@ export function CanvasView({
           const snap = computeSmartSnap(groupBox, staticNodes, width, height)
           clampedDx = snap.snappedPosition.x - minX
           clampedDy = snap.snappedPosition.y - minY
-          setAlignmentGuides(snap.guides)
-        } else {
-          setAlignmentGuides([])
+          nextGuides = snap.guides
         }
 
         const nextGroupPeers: Record<
@@ -572,13 +634,20 @@ export function CanvasView({
             },
           }
         }
-        setDrag({
-          ...drag,
-          preview: {
-            position: nextGroupPeers[drag.id]?.position ?? drag.original.position,
-            size: drag.original.size,
-          },
-          groupPeers: nextGroupPeers,
+        schedulePointerUpdate(() => {
+          setAlignmentGuides(nextGuides)
+          setDrag((prev) =>
+            prev === null
+              ? null
+              : {
+                  ...prev,
+                  preview: {
+                    position: nextGroupPeers[prev.id]?.position ?? prev.original.position,
+                    size: prev.original.size,
+                  },
+                  groupPeers: nextGroupPeers,
+                },
+          )
         })
         return
       }
@@ -588,10 +657,9 @@ export function CanvasView({
         drag.original.size,
       )
 
-      const staticNodes = Object.values(snapshot.document.elements).filter(
-        (el) => el.type !== 'connector' && el.type !== 'scene' && el.id !== drag.id,
-      )
-      if (!event.altKey && staticNodes.length > 0) {
+      const staticNodes = staticNodesRef.current
+      let nextGuides: readonly AlignmentGuide[] = []
+      if (!altKey && staticNodes.length > 0) {
         const snap = computeSmartSnap(
           {
             x: nextPos.x,
@@ -604,17 +672,22 @@ export function CanvasView({
           height,
         )
         nextPos = snap.snappedPosition
-        setAlignmentGuides(snap.guides)
-      } else {
-        setAlignmentGuides([])
+        nextGuides = snap.guides
       }
 
-      setDrag({
-        ...drag,
-        preview: {
-          position: nextPos,
-          size: drag.original.size,
-        },
+      schedulePointerUpdate(() => {
+        setAlignmentGuides(nextGuides)
+        setDrag((prev) =>
+          prev === null
+            ? null
+            : {
+                ...prev,
+                preview: {
+                  position: nextPos,
+                  size: prev.original.size,
+                },
+              },
+        )
       })
       return
     }
@@ -637,15 +710,20 @@ export function CanvasView({
     } else {
       nextHeight = Math.max(minSize, original.size.height + rawDy)
     }
-    // 缩放同样夹在画布内:左上角不能出界,右下角不能越过画布边
-    x = Math.min(Math.max(0, x), Math.max(0, width - minSize))
-    y = Math.min(Math.max(0, y), Math.max(0, height - minSize))
-    nextWidth = Math.min(nextWidth, width - x)
-    nextHeight = Math.min(nextHeight, height - y)
+    x = Math.min(Math.max(-WORLD_OVERFLOW_X, x), width + WORLD_OVERFLOW_X - minSize)
+    y = Math.min(Math.max(-WORLD_OVERFLOW_Y, y), height + WORLD_OVERFLOW_Y - minSize)
+    nextWidth = Math.min(nextWidth, width + WORLD_OVERFLOW_X - x)
+    nextHeight = Math.min(nextHeight, height + WORLD_OVERFLOW_Y - y)
 
-    setDrag({
-      ...drag,
-      preview: { position: { x, y }, size: { width: nextWidth, height: nextHeight } },
+    schedulePointerUpdate(() => {
+      setDrag((prev) =>
+        prev === null
+          ? null
+          : {
+              ...prev,
+              preview: { position: { x, y }, size: { width: nextWidth, height: nextHeight } },
+            },
+      )
     })
   }
 
@@ -691,6 +769,7 @@ export function CanvasView({
   }
 
   const handlePointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    flushPendingPointerUpdate()
     try {
       if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId)
@@ -733,6 +812,7 @@ export function CanvasView({
   }
 
   const handlePointerCancel = () => {
+    flushPendingPointerUpdate()
     if (marquee !== null) {
       setMarquee(null)
       return
@@ -833,6 +913,18 @@ export function CanvasView({
         return
       }
 
+      // Enter 直接对单个选中元素开启就地文字编辑（与主流白板产品一致）
+      if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (onElementDoubleClick !== undefined && snapshot.selectedIds.length === 1) {
+          const targetId = snapshot.selectedIds[0]
+          if (targetId !== undefined) {
+            event.preventDefault()
+            onElementDoubleClick(targetId)
+            return
+          }
+        }
+      }
+
       // Escape 清空选中
       if (event.key === 'Escape') {
         if (snapshot.selectedIds.length > 0 && (onSelectionChange || onElementSelect)) {
@@ -871,12 +963,12 @@ export function CanvasView({
           if (elem === undefined || elem.type === 'connector' || elem.type === 'scene') continue
           const clamped = {
             x: Math.min(
-              Math.max(0, elem.position.x + deltaX),
-              Math.max(0, width - elem.size.width),
+              Math.max(-WORLD_OVERFLOW_X, elem.position.x + deltaX),
+              width + WORLD_OVERFLOW_X - elem.size.width,
             ),
             y: Math.min(
-              Math.max(0, elem.position.y + deltaY),
-              Math.max(0, height - elem.size.height),
+              Math.max(-WORLD_OVERFLOW_Y, elem.position.y + deltaY),
+              height + WORLD_OVERFLOW_Y - elem.size.height,
             ),
           }
           if (clamped.x !== elem.position.x || clamped.y !== elem.position.y) {
@@ -896,6 +988,7 @@ export function CanvasView({
     commitMoves,
     height,
     onDeleteSelected,
+    onElementDoubleClick,
     onElementMove,
     onElementSelect,
     onElementsMove,
@@ -1121,6 +1214,7 @@ export function CanvasView({
                 elements={elementMap}
                 highlighted={highlightedSet.has(element.id)}
                 focused={focusedId === element.id}
+                selected={selectedSet.has(element.id)}
                 attribution={elemAttr}
                 dimmed={dimmed}
                 canvasTheme={canvasTheme}
@@ -1147,6 +1241,7 @@ export function CanvasView({
                   elements={elementMap}
                   highlighted={highlightedSet.has(element.id)}
                   focused={focusedId === element.id}
+                  selected={selectedSet.has(element.id)}
                   attribution={elemAttr}
                   dimmed={dimmed}
                   canvasTheme={canvasTheme}
@@ -1172,7 +1267,7 @@ export function CanvasView({
                   y1={connect.start.y}
                   x2={end.x}
                   y2={end.y}
-                  stroke="#2563eb"
+                  stroke={canvasTheme.focusStroke}
                   strokeWidth={1.75}
                   strokeDasharray="5 4"
                 />
@@ -1184,12 +1279,16 @@ export function CanvasView({
                     height={target.size.height + 8}
                     rx={8}
                     fill="none"
-                    stroke="#2563eb"
-                    strokeWidth={1.75}
-                    strokeDasharray="4 3"
+                    stroke={canvasTheme.focusStroke}
+                    strokeWidth={1.5}
                   />
                 )}
-                <circle cx={connect.start.x} cy={connect.start.y} r={3.5} fill="#2563eb" />
+                <circle
+                  cx={connect.start.x}
+                  cy={connect.start.y}
+                  r={3.5}
+                  fill={canvasTheme.focusStroke}
+                />
               </g>
             )
           })()}
@@ -1204,9 +1303,9 @@ export function CanvasView({
                 y1={guide.from}
                 x2={guide.position}
                 y2={guide.to}
-                stroke="#ec4899"
-                strokeWidth={1.25}
-                strokeDasharray="4 3"
+                stroke="#d16a5e"
+                strokeWidth={1}
+                strokeOpacity={0.85}
               />
             ) : (
               <line
@@ -1217,9 +1316,9 @@ export function CanvasView({
                 y1={guide.position}
                 x2={guide.to}
                 y2={guide.position}
-                stroke="#ec4899"
-                strokeWidth={1.25}
-                strokeDasharray="4 3"
+                stroke="#d16a5e"
+                strokeWidth={1}
+                strokeOpacity={0.85}
               />
             ),
           )}
@@ -1232,19 +1331,85 @@ export function CanvasView({
             (() => {
               const hovered = elementMap[hoveredNodeId]
               if (!hovered || hovered.type === 'connector' || hovered.type === 'scene') return null
+              const { x: hx, y: hy } = hovered.position
+              const { width: hw, height: hh } = hovered.size
+              const hcx = hx + hw / 2
+              const hcy = hy + hh / 2
+              const hoverProps = {
+                'data-role': 'hover-outline',
+                fill: 'none',
+                stroke: canvasTheme.focusStroke,
+                strokeWidth: 1.25,
+                strokeOpacity: 0.48,
+                pointerEvents: 'none' as const,
+              }
+              if (hovered.type === 'shape') {
+                switch (hovered.shapeKind) {
+                  case 'circle':
+                    return (
+                      <ellipse
+                        {...hoverProps}
+                        cx={hcx}
+                        cy={hcy}
+                        rx={hw / 2 + 1.5}
+                        ry={hh / 2 + 1.5}
+                      />
+                    )
+                  case 'diamond':
+                    return (
+                      <polygon
+                        {...hoverProps}
+                        points={`${hcx},${hy - 1.5} ${hx + hw + 1.5},${hcy} ${hcx},${hy + hh + 1.5} ${hx - 1.5},${hcy}`}
+                      />
+                    )
+                  case 'triangle':
+                    return (
+                      <polygon
+                        {...hoverProps}
+                        points={`${hcx},${hy - 1.5} ${hx + hw + 1.5},${hy + hh + 1.5} ${hx - 1.5},${hy + hh + 1.5}`}
+                      />
+                    )
+                  case 'hexagon':
+                    return (
+                      <polygon
+                        {...hoverProps}
+                        points={[
+                          [hx + hw * 0.25, hy - 1.5],
+                          [hx + hw * 0.75, hy - 1.5],
+                          [hx + hw + 1.5, hcy],
+                          [hx + hw * 0.75, hy + hh + 1.5],
+                          [hx + hw * 0.25, hy + hh + 1.5],
+                          [hx - 1.5, hcy],
+                        ]
+                          .map(([px, py]) => `${px},${py}`)
+                          .join(' ')}
+                      />
+                    )
+                  case 'star': {
+                    const outer = Math.min(hw, hh) / 2 + 1.5
+                    const inner = outer * 0.45
+                    const starPts: string[] = []
+                    for (let idx = 0; idx < 10; idx += 1) {
+                      const angle = -Math.PI / 2 + (idx * Math.PI) / 5
+                      const radius = idx % 2 === 0 ? outer : inner
+                      starPts.push(
+                        `${hcx + Math.cos(angle) * radius},${hcy + Math.sin(angle) * radius}`,
+                      )
+                    }
+                    return <polygon {...hoverProps} points={starPts.join(' ')} />
+                  }
+                  default:
+                    break
+                }
+              }
               return (
                 <rect
-                  data-role="hover-outline"
-                  x={hovered.position.x - 1}
-                  y={hovered.position.y - 1}
-                  width={hovered.size.width + 2}
-                  height={hovered.size.height + 2}
-                  rx={8}
-                  fill="none"
-                  stroke="#60a5fa"
-                  strokeWidth={1.25}
-                  strokeOpacity={0.75}
-                  pointerEvents="none"
+                  {...hoverProps}
+                  x={hx - 1.5}
+                  y={hy - 1.5}
+                  width={hw + 3}
+                  height={hh + 3}
+                  rx={hovered.type === 'shape' ? (hovered.style.borderRadius ?? 9) : 8}
                 />
               )
             })()}
@@ -1270,18 +1435,17 @@ export function CanvasView({
                   <path
                     d={d}
                     fill="none"
-                    stroke="#3b82f6"
+                    stroke={canvasTheme.focusStroke}
                     strokeWidth={6}
-                    strokeOpacity={0.22}
+                    strokeOpacity={0.16}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
                   <path
                     d={d}
                     fill="none"
-                    stroke="#2563eb"
+                    stroke={canvasTheme.focusStroke}
                     strokeWidth={1.75}
-                    strokeDasharray="5 4"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
@@ -1289,20 +1453,20 @@ export function CanvasView({
                     <circle
                       cx={startPt.x}
                       cy={startPt.y}
-                      r={4.5}
+                      r={4}
                       fill="#ffffff"
-                      stroke="#2563eb"
-                      strokeWidth={2}
+                      stroke={canvasTheme.focusStroke}
+                      strokeWidth={1.75}
                     />
                   )}
                   {endPt !== undefined && (
                     <circle
                       cx={endPt.x}
                       cy={endPt.y}
-                      r={4.5}
+                      r={4}
                       fill="#ffffff"
-                      stroke="#2563eb"
-                      strokeWidth={2}
+                      stroke={canvasTheme.focusStroke}
+                      strokeWidth={1.75}
                     />
                   )}
                 </g>
@@ -1315,36 +1479,37 @@ export function CanvasView({
             return (
               <g key={id} data-role="selection-overlay">
                 <rect
-                  x={x}
-                  y={y}
-                  width={w}
-                  height={h}
+                  x={x - 1}
+                  y={y - 1}
+                  width={w + 2}
+                  height={h + 2}
                   rx={4}
                   fill="none"
-                  stroke="#2563eb"
-                  strokeWidth={1.5}
-                  strokeDasharray="4 3"
+                  stroke={canvasTheme.focusStroke}
+                  strokeWidth={1.25}
                   pointerEvents="none"
                 />
                 {singleSelected &&
                   onElementResize !== undefined &&
                   (
                     [
-                      ['nw', x, y],
-                      ['ne', x + w, y],
-                      ['sw', x, y + h],
-                      ['se', x + w, y + h],
+                      ['nw', x - 1, y - 1],
+                      ['ne', x + w + 1, y - 1],
+                      ['sw', x - 1, y + h + 1],
+                      ['se', x + w + 1, y + h + 1],
                     ] as const
                   ).map(([corner, cx, cy]) => (
-                    <circle
+                    <rect
                       key={corner}
                       data-role="resize-handle"
                       data-corner={corner}
-                      cx={cx}
-                      cy={cy}
-                      r={5}
+                      x={cx - 4}
+                      y={cy - 4}
+                      width={8}
+                      height={8}
+                      rx={2}
                       fill="#ffffff"
-                      stroke="#2563eb"
+                      stroke={canvasTheme.focusStroke}
                       strokeWidth={1.5}
                       style={{
                         cursor: corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize',
@@ -1357,17 +1522,30 @@ export function CanvasView({
                   onConnect !== undefined &&
                   (['top', 'right', 'bottom', 'left'] as const).map((side) => {
                     const point = sidePoint(element, side)
+                    const px =
+                      side === 'left'
+                        ? point.x - CONNECTION_PORT_OFFSET
+                        : side === 'right'
+                          ? point.x + CONNECTION_PORT_OFFSET
+                          : point.x
+                    const py =
+                      side === 'top'
+                        ? point.y - CONNECTION_PORT_OFFSET
+                        : side === 'bottom'
+                          ? point.y + CONNECTION_PORT_OFFSET
+                          : point.y
                     return (
                       <circle
                         key={side}
                         data-role="connection-port"
                         data-anchor={side}
-                        cx={point.x}
-                        cy={point.y}
-                        r={5}
-                        fill="#ffffff"
-                        stroke="#2563eb"
-                        strokeWidth={1.5}
+                        cx={px}
+                        cy={py}
+                        r={4}
+                        fill={canvasTheme.focusStroke}
+                        fillOpacity={0.2}
+                        stroke={canvasTheme.focusStroke}
+                        strokeWidth={1.25}
                         style={{ cursor: 'crosshair' }}
                         onPointerDown={(event) => beginConnect(event, element, side)}
                         onClick={(event) => event.stopPropagation()}
@@ -1385,10 +1563,10 @@ export function CanvasView({
               width={marqueeRect.width}
               height={marqueeRect.height}
               rx={3}
-              fill="rgba(37, 99, 235, 0.08)"
-              stroke="#2563eb"
+              fill={canvasTheme.focusStroke}
+              fillOpacity={0.08}
+              stroke={canvasTheme.focusStroke}
               strokeWidth={1.25}
-              strokeDasharray="5 3"
               pointerEvents="none"
             />
           )}

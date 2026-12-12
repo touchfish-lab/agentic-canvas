@@ -14,7 +14,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
-  type WheelEvent as ReactWheelEvent,
 } from 'react'
 import { createCanvasStore, deriveAuditTrail, hydrateStoreTransactions } from '../canvas'
 import { describeElements } from '../canvas/elementDisplayName'
@@ -155,7 +154,6 @@ import { useNarrowViewport } from './useNarrowViewport'
 import type { MentionedElementRef } from '../agent/skills/catalog'
 import { Sidebar } from './ui/Sidebar'
 import { AI_COLLAB_LABEL, type NavSurface, type RightTab } from './ui/navSemantics'
-import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
 import { formatShortcut, withShortcutHint } from './shortcutLabel'
 import { loadShortcutsHintSeen, saveShortcutsHintSeen } from './shortcutsHintPreference'
 import {
@@ -177,16 +175,18 @@ import {
 import { LandingHero } from './ui/LandingHero'
 import { SettingsDrawer } from './ui/SettingsDrawer'
 import { ThemePickerPopover } from './ui/ThemePickerPopover'
-import { ShowcaseView } from './ui/ShowcaseView'
-import { clearShowcaseViewParam, readShowcaseFromQuery } from './showcaseQuery'
 import { TEMPLATES, createTemplateElements, type TemplateId } from './templates'
 import {
   MAX_SESSION_TRANSACTIONS,
   copyCanvasAgentSession,
   createCanvasSession,
+  deriveCanvasTitleFromPrompt,
   duplicateCanvasSession,
+  isDefaultUntitledTitle,
+  isDisposableEmptySession,
   loadCanvasSessions,
   nextUntitledCanvasTitle,
+  pruneEmptyCanvasSessions,
   renameCanvasSession,
   saveCanvasSessions,
   sortCanvasSessionsByRecency,
@@ -214,7 +214,9 @@ import { CommandPalette } from './ui/CommandPalette'
 import { ConfirmDialog } from './ui/ConfirmDialog'
 import { ShortcutsHelp } from './ui/ShortcutsHelp'
 import {
+  buildProviderModelScopeKey,
   loadWorkbenchPreferences,
+  sanitizeModelList,
   saveWorkbenchPreferences,
   type WorkbenchPreferences,
 } from './modelConfigPreference'
@@ -222,7 +224,6 @@ import type { ElementPatchUpdate } from './ui/layoutHelpers'
 import {
   ActivityIcon,
   CheckCircleIcon,
-  ChevronDownIcon,
   CloseIcon,
   DownloadIcon,
   EditIcon,
@@ -247,10 +248,6 @@ const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
 const CANVAS_SIZE: Size = { width: CANVAS_WIDTH, height: CANVAS_HEIGHT }
 const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
-/** 展示页「加载系统架构图演示」新建的画布名称:画布列表里以此认出这张演示画布(issue #151) */
-const SHOWCASE_DEMO_CANVAS_TITLE = '系统架构图演示'
-/** 演示画布加载后等待舞台完成布局的最多帧数(约半秒),超过即放弃这次「适应」 */
-const VIEWPORT_FIT_MAX_ATTEMPTS = 30
 /** 首次进入工作台的快捷键提示自动消失的时长(毫秒) */
 const SHORTCUTS_HINT_DURATION_MS = 10_000
 const MIN_VIEWPORT_SCALE = 0.25
@@ -316,10 +313,9 @@ function ActiveHarnessProvider({
 function loadAttributionEnabled(): boolean {
   try {
     const saved = window.localStorage?.getItem(ATTRIBUTION_PREF_KEY)
-    if (saved === 'false') return false
-    return true
+    return saved === 'true'
   } catch {
-    return true
+    return false
   }
 }
 
@@ -924,14 +920,70 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     [serverProviderSettings, runtime, imageMode],
   )
 
+  const providerModelScopeKey = useMemo(
+    () =>
+      buildProviderModelScopeKey(
+        serverProviderSettings?.activePreset ?? activeRuntime.runtimeLabel,
+        serverProviderSettings?.baseURL ?? activeRuntime.baseURL,
+      ),
+    [
+      activeRuntime.baseURL,
+      activeRuntime.runtimeLabel,
+      serverProviderSettings?.activePreset,
+      serverProviderSettings?.baseURL,
+    ],
+  )
+  const configuredModels = useMemo(() => {
+    if (activeRuntime.runtimeProvider === undefined) return [] as readonly string[]
+    const extra = workbenchPrefs.extraModelsByProvider[providerModelScopeKey] ?? []
+    return sanitizeModelList([activeRuntime.model, ...extra])
+  }, [
+    activeRuntime.model,
+    activeRuntime.runtimeProvider,
+    providerModelScopeKey,
+    workbenchPrefs.extraModelsByProvider,
+  ])
   const effectiveModel =
-    workbenchPrefs.customModel !== '' ? workbenchPrefs.customModel : activeRuntime.model
+    workbenchPrefs.customModel !== '' && configuredModels.includes(workbenchPrefs.customModel)
+      ? workbenchPrefs.customModel
+      : activeRuntime.model
   const agentMode = resolveAgentMode(
     modePreference.mode,
     activeRuntime.runtimeProvider !== undefined,
   )
   const runtimeLabel = agentMode === 'real' ? activeRuntime.runtimeLabel : 'Mock'
   const runtimeModel = agentMode === 'real' ? effectiveModel : undefined
+  const handleExtraModelsChange = useCallback(
+    (scopeKey: string, models: readonly string[]) => {
+      const cleaned = sanitizeModelList(models)
+      const nextMap: Record<string, readonly string[]> = {
+        ...workbenchPrefs.extraModelsByProvider,
+      }
+      if (cleaned.length > 0) {
+        nextMap[scopeKey] = cleaned
+      } else {
+        delete nextMap[scopeKey]
+      }
+      const nextCustomModel =
+        scopeKey === providerModelScopeKey &&
+        workbenchPrefs.customModel !== '' &&
+        workbenchPrefs.customModel !== activeRuntime.model &&
+        !cleaned.includes(workbenchPrefs.customModel)
+          ? ''
+          : workbenchPrefs.customModel
+      updateWorkbenchPrefs({
+        extraModelsByProvider: nextMap,
+        ...(nextCustomModel !== workbenchPrefs.customModel ? { customModel: nextCustomModel } : {}),
+      })
+    },
+    [
+      activeRuntime.model,
+      providerModelScopeKey,
+      updateWorkbenchPrefs,
+      workbenchPrefs.customModel,
+      workbenchPrefs.extraModelsByProvider,
+    ],
+  )
   const modeOptions = useMemo(
     () => [
       { value: 'mock', label: 'Mock（离线演示）' },
@@ -1001,13 +1053,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   )
   const [initialPrompt, setInitialPrompt] = useState<string | undefined>(undefined)
   const [initialImages, setInitialImages] = useState<readonly AgentImage[]>([])
-  /**
-   * 演示画布加载后的「适应」请求(序号,0 表示没有待处理的请求)。
-   * 展示页打开期间工作台没有挂载,拿不到舞台布局,所以先在这里记下请求,
-   * 等工作台挂载并完成布局后再按内容适配。
-   */
-  const [viewportFitRequest, setViewportFitRequest] = useState(0)
-  const handleViewportFitHandled = useCallback(() => setViewportFitRequest(0), [])
   const [conversationKey, setConversationKey] = useState(0)
   const [canvasPrompts, setCanvasPrompts] = useState<readonly CanvasPrompt[]>(() =>
     loadCanvasPromptQueue(activeSession?.id ?? 'default'),
@@ -1026,6 +1071,29 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     setSettingsLocate('provider')
     setSettingsOpen(true)
   }, [])
+
+  // 全局快捷键 Ctrl+, / Cmd+, 打开或关闭独立设置页（桌面应用与主流 Agent 约定）
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key !== ','
+      ) {
+        return
+      }
+      if (hasOpenModal() && !settingsOpen) return
+      event.preventDefault()
+      if (settingsOpen) {
+        closeSettings()
+      } else {
+        setSettingsOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [closeSettings, settingsOpen])
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   // 首页「最近画布」列表里待删除的画布(issue #154):非 null 时显示删除确认弹窗
   const [deleteCanvasId, setDeleteCanvasId] = useState<string | null>(null)
@@ -1058,8 +1126,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     readonly sidebarCollapsed: boolean
     readonly rightCollapsed: boolean
   } | null>(null)
-  const [showcaseOpen, setShowcaseOpen] = useState(readShowcaseFromQuery)
-  const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
   // 归因着色与图例筛选状态 (A3 / P1)
   const [attributionEnabled, setAttributionEnabled] = useState(loadAttributionEnabled)
 
@@ -1301,9 +1367,31 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   )
 
   const startWorkspace = (prompt?: string, images: readonly AgentImage[] = []) => {
+    if (prompt !== undefined && prompt.trim() !== '' && activeSession !== undefined) {
+      if (isDefaultUntitledTitle(activeSession.title)) {
+        const otherSessions = sessions.filter((item) => item.id !== activeSession.id)
+        const nextTitle = deriveCanvasTitleFromPrompt(prompt, otherSessions)
+        setSessionState((prev) => ({
+          ...prev,
+          sessions: prev.sessions.map((item) =>
+            item.id === activeSession.id
+              ? {
+                  ...item,
+                  title: nextTitle,
+                  document: withDocumentTitle(item.document, nextTitle),
+                  updatedAt: Date.now(),
+                }
+              : item,
+          ),
+        }))
+      }
+      // 首页提交指令直接进入画布同屏视图并展开右侧 AI 协作面板，实时呈现绘制结果
+      setRightCollapsed(false)
+      openRightTab('agent')
+    }
     setInitialPrompt(prompt)
     setInitialImages(images)
-    setView(prompt === undefined ? 'canvas' : 'feed')
+    setView('canvas')
     setStarted(true)
   }
 
@@ -1341,10 +1429,17 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         setCanvasPrompts([])
         clearCanvasPromptQueue(hydratedSession.id)
         activeIdRef.current = hydratedSession.id
-        setSessionState((prev) => ({
-          sessions: [...prev.sessions, hydratedSession],
-          activeId: hydratedSession.id,
-        }))
+        setSessionState((prev) => {
+          const leaving = prev.sessions.find((item) => item.id === prev.activeId)
+          if (leaving !== undefined && isDisposableEmptySession(leaving)) {
+            removeCanvasRecords(leaving.id)
+          }
+          const kept = prev.sessions.filter((item) => !isDisposableEmptySession(item))
+          return {
+            sessions: [...kept, hydratedSession],
+            activeId: hydratedSession.id,
+          }
+        })
         setConversationKey((key) => key + 1)
         setStarted(true)
         setView('canvas')
@@ -1362,28 +1457,11 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     [canvasPrompts, mentionHolder, savePromptQueue, store],
   )
 
-  /** 离开展示页的统一出口:关闭展示页,并把只用于「打开时进入展示页」的 `view=showcase` 从地址栏去掉 */
-  const closeShowcase = () => {
-    setShowcaseOpen(false)
-    clearShowcaseViewParam()
-  }
-
-  const handleEnterFromShowcase = (presetId?: ThemePresetId) => {
-    if (presetId !== undefined) {
-      handleSelectPreset(presetId)
-    }
-    closeShowcase()
-    setStarted(true)
-    setView('canvas')
-  }
-
-  /**
-   * 展示页「加载系统架构图演示」:无论当前画布是否为空,都新建一张演示画布、写入模板并打开;
-   * 原画布留在左侧「最近画布」里,内容不变(此前只在画布为空时写入,画布非空时点了没有任何反应)。
-   * 模板以一条用户事务写入,可整批撤回;加载后按内容适配视图,并弹出轻提示说明已新建演示画布。
-   */
-  // 「最近画布」列表按更新时间由新到旧展示;关闭 / 删除后的去向也按这个顺序取「剩余画布里的第一个」
+  // 「最近画布」列表按更新时间由新到旧展示;首页过滤所有未使用的空草稿
   const recentSessions = sortCanvasSessionsByRecency(sessions)
+  const landingVisibleSessions = recentSessions.filter(
+    (session) => !isDisposableEmptySession(session),
+  )
   const deleteCanvasTarget =
     deleteCanvasId === null ? undefined : sessions.find((session) => session.id === deleteCanvasId)
 
@@ -1408,41 +1486,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     document.querySelector<HTMLElement>(
       `.recent-item[data-canvas-id="${canvasId}"] [data-testid="recent-canvas-menu-button"]`,
     )
-
-  const handleStartDemoFromShowcase = (template: TemplateId) => {
-    // 先把模板事务备好:这一步若失败,下面的画布与输入状态都还不会被改动
-    const actorId = collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
-    const templateTransaction = buildUserCreateTransaction(
-      createTemplateElements(template, activePreset.canvas),
-      undefined,
-      actorId,
-    )
-    const session = createCanvasSession(SHOWCASE_DEMO_CANVAS_TITLE)
-    // 当前画布尚未发送的指令留在它自己名下,不带到演示画布
-    saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
-    clearCanvasPromptQueue(session.id)
-    setCanvasPrompts([])
-    mentionHolder.set([])
-    setInitialPrompt(undefined)
-    setInitialImages([])
-    // 先切换会话指针再写入:store 的订阅按当前会话指针把文档与事务流记回对应的画布
-    activeIdRef.current = session.id
-    setSessionState((prev) => ({ sessions: [...prev.sessions, session], activeId: session.id }))
-    store.reset(session.document)
-    // 协同模式下先切到演示画布自己的房间再写入:事务是即时广播的,等渲染后再切房间就晚了,
-    // 模板会被发到原画布所在的房间。地址指定了共享房间时房间不随画布变化,这里等于不变。
-    collabClientRef.current?.setRoom(sharedRoomParam ?? session.id)
-    store.applyTransaction(templateTransaction)
-    setConversationKey((key) => key + 1)
-    closeShowcase()
-    setStarted(true)
-    setView('canvas')
-    setViewportFitRequest((seq) => seq + 1)
-    setAppToast({
-      kind: 'ok',
-      text: `已新建演示画布「${SHOWCASE_DEMO_CANVAS_TITLE}」，原画布保持不变`,
-    })
-  }
 
   const doClearAllCanvas = () => {
     for (const key of Object.keys(window.localStorage)) {
@@ -1484,13 +1527,33 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     hydrateStoreTransactions(store, next.transactions ?? [])
   }
 
-  /** 首页列表里切到一张画布并进入工作区 */
+  /** 首页列表里切到一张画布并进入工作区，切走空草稿时自动丢弃该空画布 */
   const activateCanvas = (target: CanvasSession) => {
-    saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
+    const leavingId = activeIdRef.current
+    const leavingSession = sessions.find((session) => session.id === leavingId)
+    const dropLeaving =
+      leavingSession !== undefined &&
+      leavingSession.id !== target.id &&
+      isDisposableEmptySession(leavingSession)
+    if (dropLeaving) {
+      removeCanvasRecords(leavingId)
+    } else {
+      saveCanvasPromptQueue(leavingId, canvasPrompts)
+    }
     setCanvasPrompts(loadCanvasPromptQueue(target.id))
     mentionHolder.set([])
     activeIdRef.current = target.id
-    setSessionState((prev) => ({ ...prev, activeId: target.id }))
+    setSessionState((prev) =>
+      pruneEmptyCanvasSessions(
+        {
+          sessions: dropLeaving
+            ? prev.sessions.filter((session) => session.id !== leavingId)
+            : prev.sessions,
+          activeId: target.id,
+        },
+        target.id,
+      ),
+    )
     store.reset(target.document)
     hydrateStoreTransactions(store, target.transactions ?? [])
     setStarted(true)
@@ -1512,28 +1575,12 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   return (
     <div
       ref={appRef}
-      className={`app-shell ${showcaseOpen ? 'is-showcase' : started ? 'is-workspace' : 'is-landing'}${!showcaseOpen && started && sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${!showcaseOpen && started && view === 'canvas' && zenMode ? ' is-zen-mode' : ''}${effectiveTheme === 'dark' ? ' is-dark-workspace is-dark-theme' : ''}`}
+      className={`app-shell ${started ? 'is-workspace' : 'is-landing'}${started && sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${started && view === 'canvas' && zenMode ? ' is-zen-mode' : ''}${effectiveTheme === 'dark' ? ' is-dark-workspace is-dark-theme' : ''}`}
       data-theme={effectiveTheme}
       data-preset={activePreset.id}
       data-theme-pref={workbenchPrefs.theme}
     >
-      {showcaseOpen ? (
-        <ShowcaseView
-          activePreset={activePreset}
-          ambientEnabled={ambientEnabled}
-          hasCanvasElements={Object.keys(activeSession?.document.elements ?? {}).length > 0}
-          onEnterWorkspace={handleEnterFromShowcase}
-          onStartDemo={handleStartDemoFromShowcase}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onExitShowcase={() => {
-            closeShowcase()
-            if (!started) {
-              setStarted(true)
-              setView('canvas')
-            }
-          }}
-        />
-      ) : !started ? (
+      {!started ? (
         <>
           <Sidebar
             onFocusAgent={() => {
@@ -1544,17 +1591,30 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
               }, 0)
             }}
             onNewCanvas={() => {
-              // 新名称取列表里第一个没被占用的,删除 / 新建任意组合后都不会重名(issue #154)
+              // 当前已是闲置空草稿时直接聚焦输入，不再反复累积「未命名画布 2 / 3 / 4」
+              if (activeSession !== undefined && isDisposableEmptySession(activeSession)) {
+                window.setTimeout(() => {
+                  document
+                    .querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')
+                    ?.focus()
+                }, 0)
+                return
+              }
               const session = createCanvasSession(nextUntitledCanvasTitle(sessions))
               saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
               clearCanvasPromptQueue(session.id)
               setCanvasPrompts([])
               mentionHolder.set([])
               activeIdRef.current = session.id
-              setSessionState((prev) => ({
-                sessions: [...prev.sessions, session],
-                activeId: session.id,
-              }))
+              setSessionState((prev) =>
+                pruneEmptyCanvasSessions(
+                  {
+                    sessions: [...prev.sessions, session],
+                    activeId: session.id,
+                  },
+                  session.id,
+                ),
+              )
               store.reset(session.document)
             }}
             onClearAllCanvas={() => setConfirmClearAllOpen(true)}
@@ -1564,7 +1624,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
               setNavSurface('canvas')
             }}
             onShowHistory={() => {
-              // 首页点「执行历史」同样直接落到右侧「操作日志」标签页,不再进入全屏对话视图
+              // 首页点「执行历史」直接进入右侧「操作日志」标签页
               setStarted(true)
               setView('canvas')
               setRightCollapsed(false)
@@ -1572,7 +1632,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             }}
             activeView={null}
             workspaceStarted={false}
-            canvases={recentSessions.map((session) => ({
+            canvases={landingVisibleSessions.map((session) => ({
               id: session.id,
               title: session.title,
               active: session.id === activeId,
@@ -1582,16 +1642,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onSwitchCanvas={(id) => {
               const target = sessions.find((s) => s.id === id)
               if (!target) return
-              savePromptQueue(activeIdRef.current, canvasPrompts)
-              setCanvasPrompts(loadCanvasPromptQueue(id))
-              mentionHolder.set([])
-              activeIdRef.current = id
-              setSessionState((prev) => ({ ...prev, activeId: id }))
-              store.reset(target.document)
-              hydrateStoreTransactions(store, target.transactions ?? [])
-              setStarted(true)
-              setView('canvas')
-              if (target) activateCanvas(target)
+              activateCanvas(target)
             }}
             onRenameCanvas={renameCanvasFromList}
             onDuplicateCanvas={duplicateCanvasFromList}
@@ -1604,13 +1655,21 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onSubmit={startWorkspace}
             onStartBlank={() => startWorkspace()}
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onOpenShowcase={() => setShowcaseOpen(true)}
-            activePresetLabel={activePreset.name}
+            onOpenSettings={openProviderSettings}
             modeLabel={describeModeShort(runtimeLabel, runtimeModel)}
             modeOptions={modeOptions}
             activeMode={agentMode}
             onModeChange={handleModeChange}
+            activeModelName={runtimeModel}
+            defaultModelName={activeRuntime.model}
+            providerLabel={activeRuntime.runtimeLabel}
+            configuredModels={configuredModels}
+            customModel={workbenchPrefs.customModel}
+            onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
+            thinkingEffort={workbenchPrefs.thinkingEffort}
+            onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
+            previewMode={workbenchPrefs.dryRunPreview}
+            onPreviewModeChange={(dryRunPreview) => updateWorkbenchPrefs({ dryRunPreview })}
           />
         </>
       ) : (
@@ -1628,6 +1687,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             modeWarning={modePreference.warning}
             runtimeLabel={runtimeLabel}
             runtimeModel={runtimeModel}
+            defaultModelName={activeRuntime.model}
+            providerLabel={activeRuntime.runtimeLabel}
+            configuredModels={configuredModels}
             modeOptions={modeOptions}
             agentMode={agentMode}
             onModeChange={handleModeChange}
@@ -1673,13 +1735,10 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onLeaveWorkspace={resetWorkbenchPanels}
             zenMode={zenMode}
             onToggleZenMode={handleToggleZenMode}
-            onOpenShowcase={() => setShowcaseOpen(true)}
             onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
             onMentionedIdsChange={handleMentionedIdsChange}
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
             onNotify={setAppToast}
-            viewportFitRequest={viewportFitRequest}
-            onViewportFitHandled={handleViewportFitHandled}
             saveStatus={saveStatus}
             onRetrySave={retrySave}
             onSavePromptQueue={savePromptQueue}
@@ -1701,11 +1760,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         providerSettings={serverProviderSettings}
         providerSettingsLoading={providerSettingsLoading}
         onProviderSettingsSaved={handleProviderSettingsSaved}
-        ambientEnabled={ambientEnabled}
-        onAmbientToggle={(enabled) => {
-          setAmbientEnabled(enabled)
-          saveAmbientEnabled(enabled)
-        }}
         attributionEnabled={attributionEnabled}
         onAttributionToggle={(enabled) => {
           setAttributionEnabled(enabled)
@@ -1726,17 +1780,18 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         onThemeChange={(theme) => updateWorkbenchPrefs({ theme })}
         activePresetId={activePreset.id}
         onSelectPreset={handleSelectPreset}
-        onOpenShowcase={() => setShowcaseOpen(true)}
         thinkingEffort={workbenchPrefs.thinkingEffort}
         onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
         customModel={workbenchPrefs.customModel}
         onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
+        extraModelsByProvider={workbenchPrefs.extraModelsByProvider}
+        onExtraModelsChange={handleExtraModelsChange}
         dryRunPreview={workbenchPrefs.dryRunPreview}
         onDryRunPreviewToggle={(dryRunPreview) => updateWorkbenchPrefs({ dryRunPreview })}
         userName={workbenchPrefs.userName}
         onUserNameChange={(userName) => updateWorkbenchPrefs({ userName })}
         onClearAllCanvas={() => setConfirmClearAllOpen(true)}
-        canvasCount={sessions.length}
+        canvasCount={landingVisibleSessions.length}
       />
 
       {appToast !== null && (
@@ -1795,6 +1850,9 @@ interface WorkspaceShellProps {
   readonly modeWarning: string | undefined
   readonly runtimeLabel: string
   readonly runtimeModel: string | undefined
+  readonly defaultModelName?: string
+  readonly providerLabel?: string
+  readonly configuredModels?: readonly string[]
   readonly modeOptions: readonly { readonly value: string; readonly label: string }[]
   readonly agentMode: AgentMode
   readonly onModeChange: (next: string) => void
@@ -1845,16 +1903,11 @@ interface WorkspaceShellProps {
   readonly onLeaveWorkspace: () => void
   readonly zenMode: boolean
   readonly onToggleZenMode: (force?: boolean) => void
-  readonly onOpenShowcase: () => void
   readonly onOpenClearAllConfirm: () => void
   readonly onMentionedIdsChange: (ids: readonly string[]) => void
   readonly onImportCanvasFile: (file: File) => void
   /** 向 App 层的全局两态轻提示上报操作结果(导出成功 / 失败) */
   readonly onNotify: (toast: AppToast) => void
-  /** 演示画布加载后的「适应」请求(序号,0 表示没有待处理的请求) */
-  readonly viewportFitRequest: number
-  /** 工作台处理完(或放弃)一次「适应」请求后回报,App 层据此销掉这次请求 */
-  readonly onViewportFitHandled: () => void
   /** 真实的保存状态(issue #159): 顶栏照它显示, Ctrl+S 的提示也跟着它走 */
   readonly saveStatus: SaveStatus
   /** 把最新的画布、会话列表与待发送队列重新写一遍, 返回重试之后的保存状态 */
@@ -1872,6 +1925,9 @@ function WorkspaceShell({
   modeWarning,
   runtimeLabel,
   runtimeModel,
+  defaultModelName,
+  providerLabel,
+  configuredModels,
   modeOptions,
   agentMode,
   onModeChange,
@@ -1917,13 +1973,10 @@ function WorkspaceShell({
   onLeaveWorkspace,
   zenMode,
   onToggleZenMode,
-  onOpenShowcase,
   onOpenClearAllConfirm,
   onMentionedIdsChange,
   onImportCanvasFile,
   onNotify,
-  viewportFitRequest,
-  onViewportFitHandled,
   saveStatus,
   onRetrySave,
   onSavePromptQueue,
@@ -1982,6 +2035,23 @@ function WorkspaceShell({
   const [attributionFilter, setAttributionFilter] = useState<AttributionKind | null>(null)
   const [manualScale, setManualScale] = useState<number | null>(null)
   const [panOffset, setPanOffset] = useState<Point>({ x: 0, y: 0 })
+  // 仅在点击缩放 / 适应 / 重置按钮时短暂开启过渡动画，滚轮缩放与拖拽平移保持 0ms 零延迟跟手
+  const [smoothViewport, setSmoothViewport] = useState(false)
+  const smoothTimerRef = useRef<number | null>(null)
+  const triggerSmoothViewport = useCallback(() => {
+    setSmoothViewport(true)
+    if (smoothTimerRef.current !== null) window.clearTimeout(smoothTimerRef.current)
+    smoothTimerRef.current = window.setTimeout(() => {
+      smoothTimerRef.current = null
+      setSmoothViewport(false)
+    }, 180)
+  }, [])
+  useEffect(
+    () => () => {
+      if (smoothTimerRef.current !== null) window.clearTimeout(smoothTimerRef.current)
+    },
+    [],
+  )
   // 「适应」的内容适配目标: 非 null 表示视图正处于「连同画板外内容一起适配」的状态,
   // 舞台尺寸变化时随之重算; 用户主动缩放 / 平移后置回 null
   const [fitContentBox, setFitContentBox] = useState<BoundingBox | null>(null)
@@ -1997,8 +2067,11 @@ function WorkspaceShell({
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false)
   // 指向帮助入口的一次性提示:本地偏好里没有「已看过」记录时才出现(issue #157)
   const [shortcutsHintVisible, setShortcutsHintVisible] = useState(() => !loadShortcutsHintSeen())
-  // 「最近画布」列表按更新时间由新到旧展示;关闭 / 删除后的去向也按这个顺序取「剩余画布里的第一个」
+  // 「最近画布」列表按更新时间由新到旧展示;工作台隐藏其他闲置空草稿，仅展示当前画布与真实保存画布
   const recentSessions = sortCanvasSessionsByRecency(sessions)
+  const workspaceVisibleSessions = recentSessions.filter(
+    (session) => session.id === activeId || !isDisposableEmptySession(session),
+  )
   const deleteCanvasTarget =
     deleteCanvasId === null ? undefined : sessions.find((session) => session.id === deleteCanvasId)
 
@@ -2011,6 +2084,9 @@ function WorkspaceShell({
   const [editorAllowEmpty, setEditorAllowEmpty] = useState(false)
 
   const stageRef = useRef<HTMLDivElement>(null)
+  const frameRef = useRef<HTMLDivElement>(null)
+  const panRafRef = useRef<number | null>(null)
+  const pendingPanRef = useRef<Point | null>(null)
   // 确认弹窗关闭后的焦点归还目标:菜单项随菜单卸载,焦点回到菜单入口而非已消失的菜单项
   const canvasMoreBtnRef = useRef<HTMLButtonElement>(null)
   const commandPaletteBtnRef = useRef<HTMLButtonElement>(null)
@@ -2762,21 +2838,29 @@ function WorkspaceShell({
       MAX_VIEWPORT_SCALE,
       Math.max(MIN_VIEWPORT_SCALE, Math.round((effectiveScale + delta) * 20) / 20),
     )
+    triggerSmoothViewport()
     leaveContentFit()
     setManualScale(next)
   }
 
   const handleResetHundred = () => {
+    triggerSmoothViewport()
     leaveContentFit()
     setManualScale(1)
     setPanOffset({ x: 0, y: 0 })
   }
+
+  const handleResetHundredRef = useRef(handleResetHundred)
+  useEffect(() => {
+    handleResetHundredRef.current = handleResetHundred
+  })
 
   /**
    * 一键恢复可读缩放(issue #153): 用户主动缩放或按「适应」把视图缩到可读下限以下后,
    * 清掉手动缩放与平移、退出内容适配态, 回到不低于 50% 的自动适配缩放。
    */
   const handleRestoreReadableZoom = () => {
+    triggerSmoothViewport()
     leaveContentFit()
     setManualScale(null)
     setPanOffset({ x: 0, y: 0 })
@@ -2803,62 +2887,109 @@ function WorkspaceShell({
     const stage = stageRef.current
     const fit = stage === null ? null : measureContentFit(stage, contentBox)
     const fitsContent = fit !== null && fit.exceedsArtboard
+    triggerSmoothViewport()
     setFitContentBox(fitsContent ? contentBox : null)
     setManualScale(fitsContent ? fit.scale : null)
     setPanOffset(fitsContent ? fit.pan : { x: 0, y: 0 })
   }
 
-  // 提交后把最新的「适应」闭包交给下面的 effect 使用(它随内容变化,不宜作为 effect 的依赖)
+  // 提交后把最新的「适应」闭包交给下面的快捷键使用(它随内容变化,不宜作为 effect 的依赖)
   const fitViewportRef = useRef(handleFitViewport)
   useEffect(() => {
     fitViewportRef.current = handleFitViewport
   })
 
-  /**
-   * 演示画布加载后按内容适配一次(issue #151)。展示页打开期间工作台没有挂载,请求由 App 层记下、
-   * 工作台挂载后再执行;舞台布局尚未就绪时逐帧重试,超过上限就放弃,不让这次请求留到之后突然生效。
-   * 处理完(或放弃)即回报 App 层销掉请求,之后工作台重新挂载也不会再适配一次。
-   */
+  // 画布视口缩放快捷键：Ctrl/Cmd+0 重置 100%，Shift+1 适应全部内容
   useEffect(() => {
-    if (viewportFitRequest === 0 || view !== 'canvas') return
-    let frame = 0
-    let attempts = 0
-    const run = () => {
-      attempts += 1
-      const laidOut = measureStageLayout(stageRef.current) !== null
-      if (!laidOut && attempts < VIEWPORT_FIT_MAX_ATTEMPTS) {
-        frame = window.requestAnimationFrame(run)
+    if (view !== 'canvas') return
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false
+      const tag = target.tagName
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+    }
+    const onViewportKeyDown = (event: KeyboardEvent) => {
+      if (hasOpenModal() || isEditable(event.target)) return
+      const mod = event.ctrlKey || event.metaKey
+      if (mod && event.key === '0') {
+        event.preventDefault()
+        handleResetHundredRef.current()
+      } else if (!mod && event.shiftKey && event.key === '!') {
+        event.preventDefault()
+        fitViewportRef.current()
+      }
+    }
+    window.addEventListener('keydown', onViewportKeyDown)
+    return () => window.removeEventListener('keydown', onViewportKeyDown)
+  }, [view])
+
+  // 持有最新视口状态供非被动 wheel 监听实时读取，避免每次缩放平移重新绑定监听
+  const viewportStateRef = useRef({
+    effectiveScale,
+    panOffset,
+    viewportRegion,
+    leaveContentFit,
+  })
+  useEffect(() => {
+    viewportStateRef.current = {
+      effectiveScale,
+      panOffset,
+      viewportRegion,
+      leaveContentFit,
+    }
+  })
+
+  // 非被动原生 wheel 监听：Ctrl/Cmd+滚轮（含触控板捏合）阻止浏览器缩放并以光标为锚点平滑缩放；
+  // 普通滚轮与双指滑动直接 1:1 跟手平移，彻底消除被动事件警告与过渡迟滞
+  useEffect(() => {
+    const stage = stageRef.current
+    if (stage === null || view !== 'canvas') return
+    const onNativeWheel = (event: WheelEvent) => {
+      const {
+        effectiveScale: scaleNow,
+        panOffset: panNow,
+        viewportRegion: regionNow,
+        leaveContentFit: exitFit,
+      } = viewportStateRef.current
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault()
+        setSmoothViewport(false)
+        // 按滚轮位移指数倍乘缩放，触控板微捏合与鼠标滚轮均平滑顺手
+        const clampedDelta = Math.max(-120, Math.min(120, event.deltaY))
+        const factor = Math.exp(-clampedDelta * 0.0025)
+        const nextScale = Math.min(
+          MAX_VIEWPORT_SCALE,
+          Math.max(MIN_VIEWPORT_SCALE, Number((scaleNow * factor).toFixed(3))),
+        )
+        if (nextScale === scaleNow) return
+        const frame = frameRef.current
+        if (frame !== null) {
+          const rect = frame.getBoundingClientRect()
+          const anchorX = rect.left + rect.width / 2
+          const anchorY = rect.top
+          const ratio = nextScale / scaleNow - 1
+          setPanOffset({
+            x: panNow.x - (event.clientX - anchorX) * ratio,
+            y: panNow.y - (event.clientY - anchorY) * ratio,
+          })
+        }
+        exitFit()
+        setManualScale(nextScale)
         return
       }
-      if (laidOut) fitViewportRef.current()
-      onViewportFitHandled()
+      if (event.deltaX !== 0 || event.deltaY !== 0) {
+        event.preventDefault()
+        setSmoothViewport(false)
+        const limits = measureWheelPanLimits(stage, scaleNow, regionNow)
+        setPanOffset((prev) => ({
+          x: Math.max(limits.x.min, Math.min(limits.x.max, prev.x - event.deltaX * 0.85)),
+          y: Math.max(limits.y.min, Math.min(limits.y.max, prev.y - event.deltaY * 0.85)),
+        }))
+        exitFit()
+      }
     }
-    frame = window.requestAnimationFrame(run)
-    return () => window.cancelAnimationFrame(frame)
-  }, [viewportFitRequest, view, onViewportFitHandled])
-
-  const handleStageWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
-    if (event.ctrlKey || event.metaKey) {
-      event.preventDefault()
-      const step = event.deltaY < 0 ? 0.08 : -0.08
-      const next = Math.min(
-        MAX_VIEWPORT_SCALE,
-        Math.max(MIN_VIEWPORT_SCALE, Number((effectiveScale + step).toFixed(2))),
-      )
-      leaveContentFit()
-      setManualScale(next)
-      return
-    }
-    if (event.deltaX !== 0 || event.deltaY !== 0) {
-      // 平移范围: 保底 ±800 / ±600, 内容超出画板时按内容范围放大, 保证滚轮能到达全部内容
-      const limits = measureWheelPanLimits(stageRef.current, effectiveScale, viewportRegion)
-      setPanOffset((prev) => ({
-        x: Math.max(limits.x.min, Math.min(limits.x.max, prev.x - event.deltaX * 0.5)),
-        y: Math.max(limits.y.min, Math.min(limits.y.max, prev.y - event.deltaY * 0.5)),
-      }))
-      leaveContentFit()
-    }
-  }
+    stage.addEventListener('wheel', onNativeWheel, { passive: false })
+    return () => stage.removeEventListener('wheel', onNativeWheel)
+  }, [view])
 
   const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     const isMiddleButton = event.button === 1
@@ -2866,6 +2997,7 @@ function WorkspaceShell({
     if (!panGesture) return
     event.preventDefault()
     event.currentTarget.setPointerCapture?.(event.pointerId)
+    setSmoothViewport(false)
     leaveContentFit()
     setIsPanning(true)
     panStartRef.current = {
@@ -2879,14 +3011,30 @@ function WorkspaceShell({
     if (!isPanning || panStartRef.current === null) return
     const dx = event.clientX - panStartRef.current.clientX
     const dy = event.clientY - panStartRef.current.clientY
-    setPanOffset({
+    pendingPanRef.current = {
       x: panStartRef.current.origin.x + dx,
       y: panStartRef.current.origin.y + dy,
-    })
+    }
+    if (panRafRef.current === null) {
+      panRafRef.current = window.requestAnimationFrame(() => {
+        panRafRef.current = null
+        if (pendingPanRef.current !== null) {
+          setPanOffset(pendingPanRef.current)
+        }
+      })
+    }
   }
 
   const handleStagePointerUp = () => {
     if (!isPanning) return
+    if (panRafRef.current !== null) {
+      window.cancelAnimationFrame(panRafRef.current)
+      panRafRef.current = null
+    }
+    if (pendingPanRef.current !== null) {
+      setPanOffset(pendingPanRef.current)
+      pendingPanRef.current = null
+    }
     setIsPanning(false)
     panStartRef.current = null
   }
@@ -2912,6 +3060,12 @@ function WorkspaceShell({
 
   const exportBadgeOptions: SerializeCanvasSvgOptions = {
     includeAttributionBadges: exportIncludeBadge,
+    ...(exportIncludeBadge
+      ? {
+          attributions: attributionSummary.byElementId,
+          elements: snapshot.document.elements,
+        }
+      : {}),
   }
 
   const handleExportSvg = () => {
@@ -3123,29 +3277,51 @@ function WorkspaceShell({
   }
 
   const doNewCanvas = () => {
-    // 新名称取列表里第一个没被占用的,删除 / 新建任意组合后都不会重名(issue #154)
-    const session = createCanvasSession(nextUntitledCanvasTitle(sessions))
     const currentSnap = store.getSnapshot()
+    const currentIsDisposableEmpty =
+      activeSession !== undefined &&
+      Object.keys(currentSnap.document.elements).length === 0 &&
+      currentSnap.transactions.length === 0 &&
+      isDefaultUntitledTitle(activeSession.title)
+
+    // 当前画布本身就是闲置空草稿时直接回到首页复用它，避免反复生成「未命名画布 2 / 3」
+    if (currentIsDisposableEmpty) {
+      setInitialPrompt(undefined)
+      setCanvasPrompts([])
+      onMentionedIdsChange([])
+      resetEditorState()
+      setAuditElementFilter(null)
+      setConfirmNewCanvasOpen(false)
+      setView('feed')
+      setStarted(false)
+      onLeaveWorkspace()
+      return
+    }
+
+    const session = createCanvasSession(nextUntitledCanvasTitle(sessions))
     onSavePromptQueue(activeId, canvasPrompts)
     clearCanvasPromptQueue(session.id)
     activeIdRef.current = session.id
-    setSessionState((prev) => ({
-      sessions: [
-        ...prev.sessions.map((item) =>
-          item.id === prev.activeId
-            ? {
-                ...item,
-                // 只把当前画布的最新内容写回,不动它的更新时间:创建新画布不算改动上一张,
-                // 新画布才是最近更新的一张(issue #154)
-                document: withDocumentTitle(currentSnap.document, item.title),
-                transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
-              }
-            : item,
-        ),
-        session,
-      ],
-      activeId: session.id,
-    }))
+    setSessionState((prev) =>
+      pruneEmptyCanvasSessions(
+        {
+          sessions: [
+            ...prev.sessions.map((item) =>
+              item.id === prev.activeId
+                ? {
+                    ...item,
+                    document: withDocumentTitle(currentSnap.document, item.title),
+                    transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+                  }
+                : item,
+            ),
+            session,
+          ],
+          activeId: session.id,
+        },
+        session.id,
+      ),
+    )
     store.reset(session.document)
     setConversationKey((key) => key + 1)
     setInitialPrompt(undefined)
@@ -3171,27 +3347,44 @@ function WorkspaceShell({
     if (id === activeId) return
     const target = sessions.find((session) => session.id === id)
     if (!target) return
+    const currentSnap = store.getSnapshot()
+    const leavingSession = activeSession
+    const dropLeaving =
+      leavingSession !== undefined &&
+      Object.keys(currentSnap.document.elements).length === 0 &&
+      currentSnap.transactions.length === 0 &&
+      isDefaultUntitledTitle(leavingSession.title)
     setConversationKey((key) => key + 1)
-    onSavePromptQueue(activeId, canvasPrompts)
+    if (dropLeaving) {
+      removeCanvasRecords(activeId)
+    } else {
+      onSavePromptQueue(activeId, canvasPrompts)
+    }
     setCanvasPrompts(loadCanvasPromptQueue(id))
     onMentionedIdsChange([])
     resetEditorState()
     setAuditElementFilter(null)
-    const currentSnap = store.getSnapshot()
     activeIdRef.current = id
-    setSessionState((prev) => ({
-      sessions: prev.sessions.map((item) =>
-        item.id === prev.activeId
-          ? {
-              ...item,
-              document: withDocumentTitle(currentSnap.document, item.title),
-              transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
-              updatedAt: Date.now(),
-            }
-          : item,
+    setSessionState((prev) =>
+      pruneEmptyCanvasSessions(
+        {
+          sessions: dropLeaving
+            ? prev.sessions.filter((item) => item.id !== prev.activeId)
+            : prev.sessions.map((item) =>
+                item.id === prev.activeId
+                  ? {
+                      ...item,
+                      document: withDocumentTitle(currentSnap.document, item.title),
+                      transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+                      updatedAt: Date.now(),
+                    }
+                  : item,
+              ),
+          activeId: id,
+        },
+        id,
       ),
-      activeId: id,
-    }))
+    )
     store.reset(target.document)
     hydrateStoreTransactions(store, target.transactions ?? [])
     setStarted(true)
@@ -3457,10 +3650,11 @@ function WorkspaceShell({
         run: handleNewCanvas,
       },
       {
-        id: 'cmd-open-showcase',
-        label: '打开炫彩产品展示页',
-        hint: 'Showcase',
-        run: onOpenShowcase,
+        id: 'cmd-open-settings',
+        label: '打开设置',
+        hint: '偏好与模型',
+        shortcut: ['mod', ','],
+        run: () => setSettingsOpen(true),
       },
       ...THEME_PRESETS.map((preset) => ({
         id: `cmd-preset-${preset.id}`,
@@ -3478,7 +3672,6 @@ function WorkspaceShell({
       elementCount,
       zenMode,
       onToggleZenMode,
-      onOpenShowcase,
       onSelectPreset,
       openShortcutsHelp,
     ],
@@ -3588,10 +3781,10 @@ function WorkspaceShell({
             }}
           />
         </label>
-        {/* 角标只在画布显示归因时才渲染：画布未显示时开关打开也带不出角标，如实提示 */}
+        {/* 实时画布关闭归因时，勾选保留角标会在导出结果中自动补绘角标 */}
         {exportIncludeBadge && !attributionEnabled && (
           <p className="export-option-hint" data-testid="export-attribution-hint">
-            画布当前未显示归因角标，导出结果也不会包含；可在缩放条点「归因」打开
+            实时画布当前保持纯净，导出 SVG / PNG 时将自动附带归因角标
           </p>
         )}
       </div>
@@ -3726,7 +3919,7 @@ function WorkspaceShell({
         rightCollapsed={rightCollapsed}
         navSurface={navSurface}
         workspaceStarted={true}
-        canvases={recentSessions.map((session) => ({
+        canvases={workspaceVisibleSessions.map((session) => ({
           id: session.id,
           title: session.title,
           active: session.id === activeId,
@@ -3876,11 +4069,6 @@ function WorkspaceShell({
       <section className="workspace">
         <header className="topbar">
           <div className="doc-meta">
-            <div className="breadcrumb">
-              <span>Canvas AI</span>
-              <ChevronDownIcon size={12} />
-              <span className="breadcrumb-current">工作区</span>
-            </div>
             <div className="doc-title-row">
               {editingTitle ? (
                 <input
@@ -4002,6 +4190,7 @@ function WorkspaceShell({
                     value={agentMode}
                     onChange={onModeChange}
                     fallbackLabel={runtimeLabel}
+                    onOpenSettings={onOpenProviderSettings}
                   />
                 </span>
               ) : (
@@ -4156,10 +4345,6 @@ function WorkspaceShell({
                   onSelectPreset={(id) => {
                     onSelectPreset(id)
                     setThemePickerOpen(false)
-                  }}
-                  onOpenShowcase={() => {
-                    setThemePickerOpen(false)
-                    onOpenShowcase()
                   }}
                 />
               )}
@@ -4321,19 +4506,6 @@ function WorkspaceShell({
                   <button
                     type="button"
                     role="menuitem"
-                    className="popover-action-item"
-                    data-testid="open-showcase-menu-item"
-                    onClick={() => {
-                      setCanvasMoreOpen(false)
-                      onOpenShowcase()
-                    }}
-                  >
-                    <strong>打开炫彩展示页</strong>
-                    <span>全屏浏览原版极光展示页与能力导览</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
                     className="popover-action-item is-danger"
                     data-testid="close-canvas-menu-item"
                     onClick={() => {
@@ -4368,7 +4540,7 @@ function WorkspaceShell({
               <HelpIcon size={16} />
             </button>
 
-            {collabStatus.mode === 'collab' && collabStatus.peers.length > 0 ? (
+            {collabStatus.mode === 'collab' && collabStatus.peers.length > 0 && (
               <div
                 className="peer-avatar-stack"
                 title={`在线协作者 (${collabStatus.peers.length})`}
@@ -4384,10 +4556,6 @@ function WorkspaceShell({
                     {peer.name.slice(-1)}
                   </div>
                 ))}
-              </div>
-            ) : (
-              <div className="avatar" title={workbenchPrefs.userName}>
-                {workbenchPrefs.userName.slice(0, 1).toUpperCase() || 'U'}
               </div>
             )}
           </div>
@@ -4441,6 +4609,10 @@ function WorkspaceShell({
               showModeSelect={view === 'feed'}
               thinkingEffort={workbenchPrefs.thinkingEffort}
               onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
+              activeModelName={runtimeModel}
+              defaultModelName={defaultModelName}
+              providerLabel={providerLabel}
+              configuredModels={configuredModels}
               customModel={workbenchPrefs.customModel}
               onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
               previewMode={workbenchPrefs.dryRunPreview}
@@ -4500,7 +4672,6 @@ function WorkspaceShell({
               // 在画布舞台内(画布节点、行内编辑器、浮动工具条、小地图)按下指针或获得焦点 = 在画布上操作;
               // 捕获阶段同时记录「按住指针」(Agent 生成期间的视图跟随延迟到松开)
               onFocusCapture={() => markNavSurface('canvas')}
-              onWheel={handleStageWheel}
               onPointerDown={handleStagePointerDown}
               onPointerDownCapture={() => {
                 markNavSurface('canvas')
@@ -4512,12 +4683,12 @@ function WorkspaceShell({
             >
               <div className="canvas-reveal">
                 <div
-                  className="canvas-frame"
+                  ref={frameRef}
+                  className={`canvas-frame${smoothViewport ? ' is-smooth-zoom' : ''}`}
                   style={{
                     width: CANVAS_WIDTH,
                     height: CANVAS_HEIGHT,
-                    transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${effectiveScale})`,
-                    transition: isPanning ? 'none' : undefined,
+                    transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${effectiveScale})`,
                   }}
                 >
                   <CanvasView
@@ -4547,13 +4718,13 @@ function WorkspaceShell({
                     }}
                     onSelectionChange={(ids) => {
                       store.setSelection(ids)
-                      store.setHighlight(ids)
-                      store.setFocus(ids.length === 1 ? (ids[0] ?? null) : null)
+                      store.setHighlight([])
+                      store.setFocus(null)
                     }}
                     onElementSelect={(id) => {
                       store.setSelection(id === null ? [] : [id])
-                      store.setHighlight(id === null ? [] : [id])
-                      store.setFocus(id)
+                      store.setHighlight([])
+                      store.setFocus(null)
                     }}
                     onElementMove={(id, position) => commitUpdate(id, { position })}
                     onElementsMove={commitBatchMoves}
@@ -5011,6 +5182,10 @@ function WorkspaceShell({
                         onThinkingEffortChange={(thinkingEffort) =>
                           updateWorkbenchPrefs({ thinkingEffort })
                         }
+                        activeModelName={runtimeModel}
+                        defaultModelName={defaultModelName}
+                        providerLabel={providerLabel}
+                        configuredModels={configuredModels}
                         customModel={workbenchPrefs.customModel}
                         onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
                         previewMode={workbenchPrefs.dryRunPreview}

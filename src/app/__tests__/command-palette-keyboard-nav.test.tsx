@@ -10,7 +10,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
-import { THEME_PRESETS } from '../themePresets'
 
 /** 固定浏览器平台信号:`userAgentData.platform` 与 `navigator.platform` */
 function stubKeyboardPlatform(platform: string, userAgentDataPlatform: string): void {
@@ -183,11 +182,12 @@ describe('命令面板键盘操作(issue #156)', () => {
 
     expect(badgeOf('进入专注无界模式')).toBe('Ctrl+Shift+F')
     expect(badgeOf('查看快捷键')).toBe('?')
-    // 其余命令(右侧面板、主题、导出、新建画布、展示页与各套主题)都没有快捷键徽标
+    expect(badgeOf('打开设置')).toBe('Ctrl+,')
+    // 其余命令(右侧面板、主题、导出、新建画布、展示页)都没有快捷键徽标
     const withBadge = items.filter((node) => node.querySelector('.command-item-shortcut') !== null)
-    expect(withBadge).toHaveLength(2)
+    expect(withBadge).toHaveLength(3)
     expect(badgeOf('新建画布')).toBeNull()
-    expect(badgeOf(`切换主题：${THEME_PRESETS[0]!.name}`)).toBeNull()
+    expect(badgeOf('打开炫彩产品展示页')).toBeNull()
     // 徽标排在行尾:带归类说明的条目仍是「说明在前」,徽标不混进说明
     expect(itemOf('进入专注无界模式').lastElementChild?.textContent).toBe('Ctrl+Shift+F')
     expect(itemOf('进入专注无界模式').querySelector('.command-item-hint')).toBeNull()

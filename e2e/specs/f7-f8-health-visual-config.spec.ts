@@ -157,7 +157,12 @@ test.describe('F7 & F8 主动健康体检自愈、视觉图片附件、模型切
 
     try {
       await page.goto('/')
-      await page.getByTestId('landing-open-settings').click()
+      const landingSetupBtn = page.getByTestId('landing-open-settings')
+      if (await landingSetupBtn.isVisible()) {
+        await landingSetupBtn.click()
+      } else {
+        await page.getByRole('button', { name: '设置' }).click()
+      }
       await expect(page.getByTestId('provider-config-card')).toBeVisible()
 
       await page.getByTestId('provider-preset-deepseek').click()

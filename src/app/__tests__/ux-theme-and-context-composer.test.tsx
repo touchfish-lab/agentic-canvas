@@ -78,8 +78,9 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
       expect(shell?.getAttribute('data-theme')).toBe('light')
     })
 
-    // 打开设置抽屉，应只有唯一三段主题选择器，不再存在重复的深色工作台勾选开关
+    // 打开独立设置页并切到「外观与主题」子页，确认只有唯一三段主题选择器
     fireEvent.click(screen.getByTestId('landing-open-settings'))
+    fireEvent.click(screen.getByTestId('settings-nav-appearance'))
     expect(screen.getByTestId('settings-theme-light')).toBeTruthy()
     expect(screen.getByTestId('settings-theme-dark')).toBeTruthy()
     expect(screen.getByTestId('settings-theme-system')).toBeTruthy()

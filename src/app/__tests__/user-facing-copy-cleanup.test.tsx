@@ -13,19 +13,9 @@ import { App } from '../App'
 import { THEME_PRESETS, getThemePreset } from '../themePresets'
 import { CommandPalette } from '../ui/CommandPalette'
 import { Inspector } from '../ui/Inspector'
-import { ShowcaseView } from '../ui/ShowcaseView'
 import { ThemePickerPopover } from '../ui/ThemePickerPopover'
 import { describeElements } from '../../canvas/elementDisplayName'
 import { createEmptyCanvasDocument, type CanvasElement } from '../../shared/element'
-
-const FORBIDDEN_SHOWCASE_WORDS = [
-  'HLC',
-  'Harness',
-  'LWW',
-  '/ws/collab',
-  '能力巡礼',
-  '去噪耐看',
-] as const
 
 /** 主题编号只在前后为空白或字符串边界时才算出现，避免误伤普通文案 */
 const PRESET_CODE_PATTERN = new RegExp(
@@ -151,14 +141,12 @@ describe('主题只显示名称，不出现内部编号', () => {
     }
   })
 
-  it('起始页徽标、顶栏按钮提示、设置抽屉与命令面板的主题项均不含编号', async () => {
-    // 1) 起始页右上角徽标只显示当前主题名
+  it('顶栏按钮提示、设置页与命令面板的主题项均不含编号，首页无多余主题徽标', async () => {
     render(<App autoSyncProviderSettings={false} />)
     const defaultLight = getThemePreset('swiss-daylight')
     await screen.findByRole('button', { name: /从空白画布开始/ })
-    const badge = document.querySelector('.landing-preset-badge')
-    expect(badge?.textContent).toBe(defaultLight.name)
-    expect(badge?.textContent).not.toMatch(PRESET_CODE_PATTERN)
+    expect(document.querySelector('.landing-preset-badge')).toBeNull()
+    expect(screen.queryByTestId('open-showcase-btn')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
     await screen.findByTestId('right-workbench')
 
@@ -166,10 +154,13 @@ describe('主题只显示名称，不出现内部编号', () => {
     const presetBtn = screen.getByTestId('theme-preset-btn')
     expect(presetBtn.getAttribute('title')).toBe(`切换工作台主题 · 当前：${defaultLight.name}`)
 
-    // 3) 设置抽屉里的主题预设网格不含编号
+    // 3) 设置页里的供应商与主题预设均不含编号与冗余兼容文案
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
     fireEvent.click(within(sidebar).getByRole('button', { name: '设置' }))
     const dialog = await screen.findByRole('dialog', { name: '设置' })
+    expect(dialog.textContent).not.toContain('OpenAI 兼容')
+    expect(dialog.textContent).not.toContain('Anthropic 兼容')
+    fireEvent.click(within(dialog).getByTestId('settings-nav-appearance'))
     const grid = dialog.querySelector('.theme-preset-groups')
     expect(grid?.querySelectorAll('.theme-preset-card')).toHaveLength(THEME_PRESETS.length)
     expect(grid?.textContent).not.toMatch(PRESET_CODE_PATTERN)
@@ -197,78 +188,6 @@ describe('主题只显示名称，不出现内部编号', () => {
       expect(item.textContent).not.toMatch(PRESET_CODE_PATTERN)
     }
     closeCommandPalette()
-  })
-})
-
-describe('展示页文案面向用户', () => {
-  function renderShowcase(ambientEnabled = true) {
-    const onStartDemo = vi.fn()
-    const utils = render(
-      <ShowcaseView
-        activePreset={getThemePreset('linear-graphite')}
-        ambientEnabled={ambientEnabled}
-        hasCanvasElements={false}
-        onEnterWorkspace={() => {}}
-        onStartDemo={onStartDemo}
-        onOpenSettings={() => {}}
-        onExitShowcase={() => {}}
-      />,
-    )
-    return { ...utils, onStartDemo }
-  }
-
-  it('整页文案不含内部术语与主题编号', () => {
-    renderShowcase()
-    const page = screen.getByTestId('showcase-page')
-    const text = page.textContent ?? ''
-    for (const word of FORBIDDEN_SHOWCASE_WORDS) {
-      expect(text, `展示页不应出现「${word}」`).not.toContain(word)
-    }
-    expect(text).not.toMatch(PRESET_CODE_PATTERN)
-  })
-
-  it('四张能力卡片各有一句用户说明与一句技术点', () => {
-    renderShowcase()
-    const cards = document.querySelectorAll<HTMLElement>('.showcase-feature-card')
-    expect(cards).toHaveLength(4)
-    for (const card of cards) {
-      const [summary, techNote] = Array.from(card.querySelectorAll('p'))
-      expect(summary).toBeDefined()
-      expect(techNote).toBeDefined()
-      expect(summary!.textContent).not.toMatch(/^\s*技术点：/)
-      expect(techNote!.classList.contains('showcase-feature-tech')).toBe(true)
-      expect(techNote!.textContent).toMatch(/^技术点：.+。$/)
-    }
-    // 页眉副标题与说明段不再是设计文档口径
-    expect(screen.getByTestId('showcase-brand-caption').textContent).toBe(
-      '产品展示页 · 背景光效缓慢流动',
-    )
-    expect(document.querySelector('.landing-subtitle')?.textContent).toContain(
-      '让画布上的内容成为主角',
-    )
-  })
-
-  it('页眉副标题随环境光效开关变化，主题按钮与当前主题只显示名称', () => {
-    renderShowcase(false)
-    expect(screen.getByTestId('showcase-brand-caption').textContent).toBe(
-      '产品展示页 · 背景光效静止',
-    )
-    expect(screen.getByTestId('showcase-current-preset').textContent).toBe('当前：深墨石墨')
-    for (const preset of THEME_PRESETS) {
-      const pill = screen.getByTestId(`showcase-preset-${preset.id}`)
-      expect(pill.textContent).toBe(preset.name)
-    }
-    expect(document.querySelector('.showcase-presets')?.textContent).not.toMatch(
-      PRESET_CODE_PATTERN,
-    )
-  })
-
-  it('「加载系统架构图演示」按钮文案与行为保持不变', () => {
-    const { onStartDemo } = renderShowcase()
-    const demoBtn = screen.getByTestId('showcase-demo-arch')
-    expect(demoBtn.textContent).toBe('加载系统架构图演示 →')
-    fireEvent.click(demoBtn)
-    expect(onStartDemo).toHaveBeenCalledWith('architecture')
   })
 })
 
