@@ -55,16 +55,19 @@ async function expectBodyTextAtLeast14(page: Page, rootSelector: string): Promis
   ).toEqual([])
 }
 
+/** 发送示例流程图指令并等待助手正文渲染完成且底部指令栏「停止」态收口 */
+async function sendExampleFlowAndWaitSettled(page: Page): Promise<void> {
+  await sendPromptInRightAgent(page, '生成示例流程图')
+  await expect(page.getByTestId('right-workbench').locator('.agent-text')).not.toHaveCount(0)
+  await expect(
+    page.locator('.canvas-command-bar').getByRole('button', { name: '停止' }),
+  ).toHaveCount(0)
+}
+
 test.describe('字号下限与可读性 · issue #148', () => {
   test('@F9.6 工作区三个右侧标签：8 套预设下可见文字都不小于 12px', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
-    await sendPromptInRightAgent(page, '生成示例流程图')
-    await page
-      .getByTestId('right-workbench')
-      .getByRole('button', { name: '停止' })
-      .waitFor({ state: 'hidden', timeout: 15000 })
-      .catch(() => undefined)
-    await page.waitForTimeout(400)
+    await sendExampleFlowAndWaitSettled(page)
 
     for (const preset of THEME_PRESETS) {
       await switchThemePreset(page, preset.id as ThemePresetId)
@@ -81,12 +84,7 @@ test.describe('字号下限与可读性 · issue #148', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
-    await sendPromptInRightAgent(page, '生成示例流程图')
-    await page
-      .getByTestId('right-workbench')
-      .getByRole('button', { name: '停止' })
-      .waitFor({ state: 'hidden', timeout: 15000 })
-      .catch(() => undefined)
+    await sendExampleFlowAndWaitSettled(page)
 
     // 全屏对话页
     await page.getByTestId('canvas-more-btn').click()
