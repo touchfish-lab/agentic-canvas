@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { openBlankCanvasWorkspace } from '../helpers/workbench'
 test('多词可跨标题和提示匹配，超过十六项时仍可选中末项', async ({ page }) => {
   await openBlankCanvasWorkspace(page)
-  for (let i = 0; i < 17; i++) await page.getByTestId('toolbar-create-rectangle').click()
+  for (let i = 0; i < 17; i++) await page.getByTestId('toolbar-create-rectangle').dblclick()
   await page.keyboard.press('Control+k')
   const input = page.getByTestId('command-palette-input')
   await input.fill('定位 矩形')
@@ -20,7 +20,7 @@ test('多词可跨标题和提示匹配，超过十六项时仍可选中末项',
 
 test('从截断标题后的正文定位，切换搜索范围不丢失关键词', async ({ page }) => {
   await openBlankCanvasWorkspace(page)
-  await page.getByTestId('toolbar-create-rectangle').click()
+  await page.getByTestId('toolbar-create-rectangle').dblclick()
   await page.locator('.canvas-frame svg g[data-element-id]').first().click()
   await page.getByTestId('toggle-right-workbench-btn').click()
   await page.getByTestId('right-tab-inspector').click()
