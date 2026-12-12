@@ -71,7 +71,7 @@ export function WorkbenchDrawer({
             onClick={() => onTabChange('inspector')}
           >
             <SlidersIcon size={13} />
-            <span>属性与结构</span>
+            <span>属性</span>
           </button>
           <button
             type="button"
@@ -82,7 +82,7 @@ export function WorkbenchDrawer({
             onClick={() => onTabChange('audit')}
           >
             <ActivityIcon size={13} />
-            <span>操作日志</span>
+            <span>轨迹</span>
             {auditCount > 0 && <span className="right-tab-count">{auditCount}</span>}
           </button>
           <button

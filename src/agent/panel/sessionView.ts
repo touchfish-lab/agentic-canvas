@@ -178,9 +178,30 @@ export function findLatestLiveFailure(
   return null
 }
 
+const TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  web_search: '联网搜索',
+  research_web: '资料检索',
+  create_elements: '添加元素',
+  update_elements: '修改元素',
+  delete_elements: '删除元素',
+  connect_elements: '连接元素',
+  arrange_elements: '整理排版',
+  get_canvas_state: '读取画布',
+  search_elements: '查找元素',
+  create_scene: '生成结构图',
+  reflow_scene: '重排结构',
+  generate_image: '生成图片',
+  analyze_reference: '解析参考图',
+  summarize_history: '整理对话摘要',
+}
+
+export function formatToolDisplayName(toolName: string): string {
+  return TOOL_DISPLAY_NAMES[toolName] ?? toolName
+}
+
 /** 格式化运行中瞬态单行文案：「正在调用 {toolName}…（第 k 步）」。 */
 export function formatLiveExecutionStatus(status: LiveExecutionStatus): string {
-  return `正在调用 ${status.toolName}…（第 ${status.step} 步）`
+  return `正在调用 ${formatToolDisplayName(status.toolName)}…（第 ${status.step} 步）`
 }
 
 /** 把仍是 running 的记录收尾:刷新后 sessionView 与实时流共用同一收尾语义。 */
@@ -232,6 +253,7 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
           turnId: event.turnId,
           text: event.text,
           done: true,
+          ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
         })
         break
       case 'assistant':

@@ -51,7 +51,59 @@ import {
 import { DEFAULT_CANVAS_ID } from './storage'
 
 function formatTokenCount(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
+}
+
+function formatThinkingDuration(ms: number): string {
+  const safeMs = Math.max(0, ms)
+  if (safeMs < 60_000) return `${(safeMs / 1000).toFixed(1)}s`
+  const mins = Math.floor(safeMs / 60_000)
+  const secs = Math.round((safeMs % 60_000) / 1000)
+  return `${mins}m ${secs}s`
+}
+
+function ThinkingEntry({
+  entry,
+}: {
+  readonly entry: Extract<ChatEntry, { readonly kind: 'agent-thinking' }>
+}) {
+  const [now, setNow] = useState<number | null>(null)
+  const startedAt = entry.startedAt
+  const isRunning = !entry.done && startedAt !== undefined
+
+  useEffect(() => {
+    if (!isRunning) return
+    const timer = window.setInterval(() => {
+      setNow(Date.now())
+    }, 200)
+    return () => window.clearInterval(timer)
+  }, [isRunning])
+
+  const label = entry.done
+    ? entry.durationMs !== undefined
+      ? `已思考 ${formatThinkingDuration(entry.durationMs)}`
+      : '思考过程'
+    : startedAt !== undefined && now !== null
+      ? `正在思考… ${formatThinkingDuration(Math.max(0, now - startedAt))}`
+      : '正在思考…'
+
+  return (
+    <li className="message-row agent thinking-row">
+      <div className="agent-avatar thinking-avatar">
+        <SparklesIcon size={12} />
+      </div>
+      <div className="message-body">
+        <details className="thinking-block" data-testid="thinking-block">
+          <summary className="thinking-summary">
+            <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
+            <span>{label}</span>
+          </summary>
+          <div className="thinking-body">{entry.text}</div>
+        </details>
+      </div>
+    </li>
+  )
 }
 
 interface Suggestion {
@@ -360,22 +412,7 @@ function renderEntryNode(
   }
 
   if (entry.kind === 'agent-thinking') {
-    return (
-      <li key={entry.id} className="message-row agent thinking-row">
-        <div className="agent-avatar thinking-avatar">
-          <SparklesIcon size={12} />
-        </div>
-        <div className="message-body">
-          <details className="thinking-block" data-testid="thinking-block">
-            <summary className="thinking-summary">
-              <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
-              <span>{entry.done ? `思考推理过程 (${entry.text.length} 字)` : '正在深度思考…'}</span>
-            </summary>
-            <div className="thinking-body">{entry.text}</div>
-          </details>
-        </div>
-      </li>
-    )
+    return <ThinkingEntry key={entry.id} entry={entry} />
   }
 
   if (entry.kind === 'agent-text') {
@@ -828,8 +865,8 @@ function AgentPanelView({
           <div className="sidebar-agent-empty-orb">
             <SparklesIcon size={20} />
           </div>
-          <strong>对话与执行历史</strong>
-          <p>在画布统一指令栏下达指令后，对话内容与每一步工具调用记录会实时同步到这里。</p>
+          <strong>AI 助手</strong>
+          <p>在画布下方输入框描述需求后，对话内容与工具执行步骤会同步展示在这里。</p>
           {onFocusCommandBar !== undefined && (
             <button
               type="button"

@@ -3078,11 +3078,14 @@ function WorkspaceShell({
         setActiveCreateTool('select')
       } else if (!mod && key === 'h') {
         setActiveCreateTool((prev) => (prev === 'pan' ? 'select' : 'pan'))
+      } else if (!mod && event.key === 'Escape' && activeCreateTool !== 'select') {
+        setActiveCreateTool('select')
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
+    activeCreateTool,
     cloneElementsBatch,
     commandOpen,
     commitDraftCreate,
@@ -3151,17 +3154,19 @@ function WorkspaceShell({
 
   const handleCreateAtPoint = (point: Point) => {
     if (activeCreateTool === 'text') {
-      spawnElementAtPoint(
-        (position) => buildTextElement(position, '文本'),
-        DEFAULT_TEXT_SIZE,
-        point,
-      )
+      spawnElementAtPoint((position) => buildTextElement(position, '文本'), DEFAULT_TEXT_SIZE, {
+        x: Math.round(point.x - DEFAULT_TEXT_SIZE.width / 2),
+        y: Math.round(point.y - DEFAULT_TEXT_SIZE.height / 2),
+      })
       setActiveCreateTool('select')
     } else if (activeCreateTool !== 'select' && activeCreateTool !== 'pan') {
       spawnElementAtPoint(
         (position) => buildShapeElement(position, activeCreateTool),
         DEFAULT_SHAPE_SIZE,
-        point,
+        {
+          x: Math.round(point.x - DEFAULT_SHAPE_SIZE.width / 2),
+          y: Math.round(point.y - DEFAULT_SHAPE_SIZE.height / 2),
+        },
       )
       setActiveCreateTool('select')
     }
@@ -4067,9 +4072,9 @@ function WorkspaceShell({
 
   const collabButtonLabel =
     collabStatus.mode === 'standalone'
-      ? '协同'
+      ? '协作'
       : collabStatus.state === 'connected'
-        ? `协同 · ${collabStatus.peers.length}`
+        ? `协作 · ${collabStatus.peers.length}`
         : collabStatus.state === 'connecting'
           ? '连接中'
           : '单机兜底'
@@ -4080,8 +4085,8 @@ function WorkspaceShell({
       : collabStatus.state === 'connected'
         ? `房间已连接 · 当前 ${collabStatus.peers.length} 人在线`
         : collabStatus.state === 'connecting'
-          ? '正在连接协同中继服务…'
-          : (collabStatus.lastError ?? '协同连接未就绪，已自动降级单机编辑')
+          ? '正在连接协作中继服务…'
+          : (collabStatus.lastError ?? '协作连接未就绪，已自动降级单机编辑')
 
   // 「更多画布操作」里协同条目右侧的即时状态(issue #153): 与顶栏协同按钮同一套状态用语
   const collabMenuHint =
@@ -4111,8 +4116,8 @@ function WorkspaceShell({
     () => [
       {
         id: 'cmd-tab-inspector',
-        label: '切换右侧面板：属性与结构',
-        hint: '检查器',
+        label: '切换右侧面板：属性',
+        hint: '属性',
         run: () => {
           if (zenMode) onToggleZenMode(false)
           setView('canvas')
@@ -4122,7 +4127,7 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-tab-agent',
-        label: '切换右侧面板：AI 同屏协作',
+        label: '切换右侧面板：AI 助手',
         hint: 'Agent',
         run: () => {
           if (zenMode) onToggleZenMode(false)
@@ -4133,7 +4138,7 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-tab-audit',
-        label: '切换右侧面板：人机操作日志',
+        label: '切换右侧面板：修改轨迹',
         hint: `${auditSummary.counts.total} 条`,
         run: () => {
           if (zenMode) onToggleZenMode(false)
@@ -4150,7 +4155,7 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-collab',
-        label: '打开协同与房间分享',
+        label: '打开协作与房间分享',
         hint: '房间分享',
         // 窄窗口下顶栏没有协同按钮(issue #153), 命令面板是任何宽度都可达的入口
         run: openCollabMenu,
@@ -4255,7 +4260,7 @@ function WorkspaceShell({
       <div className="export-option-block" data-testid="export-attribution-option">
         <label className="export-option">
           <span className="export-option-text">
-            <strong>包含归因角标</strong>
+            <strong>包含来源标记</strong>
             <span>导出 SVG 与 PNG 时保留元素上的「我 / AI」标记</span>
           </span>
           <input
@@ -4272,10 +4277,10 @@ function WorkspaceShell({
             }}
           />
         </label>
-        {/* 角标只在画布显示归因时才渲染：画布未显示时开关打开也带不出角标，如实提示 */}
+        {/* 角标只在画布显示来源时才渲染：画布未显示时开关打开也带不出角标，如实提示 */}
         {exportIncludeBadge && !attributionEnabled && (
           <p className="export-option-hint" data-testid="export-attribution-hint">
-            画布当前未显示归因角标，导出结果也不会包含；可在顶栏点「归因透镜」打开
+            画布当前未显示来源标记，导出结果也不会包含；可在顶栏点「来源」打开
           </p>
         )}
       </div>
@@ -4313,7 +4318,7 @@ function WorkspaceShell({
     <div className="topbar-popover collab-popover" data-testid="collab-popover">
       <div className="collab-popover-head">
         <div>
-          <strong>实时协同通道</strong>
+          <strong>多人实时协作</strong>
           <span>{collabSummaryText}</span>
         </div>
         <button
@@ -4345,7 +4350,7 @@ function WorkspaceShell({
           data-testid="collab-copy-link-btn"
           onClick={handleCopyShareLink}
         >
-          {copiedShareLink ? '已复制链接' : '复制协同链接'}
+          {copiedShareLink ? '已复制链接' : '复制协作链接'}
         </button>
       </div>
 
@@ -4653,10 +4658,14 @@ function WorkspaceShell({
                   >
                     {saveStatusText(saveStatus)}
                   </span>
-                  <span className="autosave-sep" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="autosave-count">元素 {elementCount}</span>
+                  {elementCount > 0 && (
+                    <>
+                      <span className="autosave-sep" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="autosave-count">元素 {elementCount}</span>
+                    </>
+                  )}
                   {canRetrySave(saveStatus) && (
                     <button
                       type="button"
@@ -4761,14 +4770,14 @@ function WorkspaceShell({
                 </button>
               </div>
 
-              {/* 归因透镜开关(issue #195):默认关闭,按需审阅时开启归因角标与图例 */}
-              {view === 'canvas' && (
+              {/* 来源开关：画布有元素后展示，按需区分我 / AI / 协作者创建的元素 */}
+              {view === 'canvas' && elementCount > 0 && (
                 <button
                   type="button"
                   className={`topbar-text-btn attribution-lens-btn${attributionEnabled ? ' active' : ''}`}
                   data-testid="attribution-toggle-btn"
                   aria-pressed={attributionEnabled}
-                  title="归因透镜：审阅期按需区分我 / AI / 远程协作者的元素改动"
+                  title="显示或隐藏每个元素的创建来源标记（我 / AI / 协作者）"
                   onClick={() => {
                     const next = !attributionEnabled
                     setAttributionEnabled(next)
@@ -4776,7 +4785,7 @@ function WorkspaceShell({
                     if (!next) setAttributionFilter(null)
                   }}
                 >
-                  归因透镜
+                  来源
                 </button>
               )}
 
@@ -4869,7 +4878,7 @@ function WorkspaceShell({
                         data-testid="canvas-more-collab-item"
                         onClick={() => openDetachedPopover(() => setCollabMenuOpen(true))}
                       >
-                        <strong>协同</strong>
+                        <strong>协作</strong>
                         <span className="canvas-more-action-hint">{collabMenuHint}</span>
                       </button>
                     )}
