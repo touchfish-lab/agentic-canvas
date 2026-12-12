@@ -204,8 +204,10 @@ function CommandPaletteDialog({
     }
   }, [])
 
+  const [scope, setScope] = useState<'全部' | CommandItem['group']>('全部')
+  const terms = useMemo(() => query.toLowerCase().split(/\s+/).filter(Boolean), [query])
   const items = useMemo(() => {
-    const all: CommandItem[] = [
+    const all: (CommandItem & { body?: string; excerpt?: string })[] = [
       ...commands.map((cmd) => ({ ...cmd, group: '命令' as const })),
       ...elements
         .filter((el) => el.type !== 'scene')
@@ -216,13 +218,29 @@ function CommandPaletteDialog({
           label: `定位：${elementCommandLabel(el, elementLabels)}`,
           // 类型提示用中文名（矩形 / 文本 / 图片…），不露出内部类型标识
           hint: elementTypeName(el),
+          body: terms.length ? elementTitle(el, Infinity) : undefined,
           run: () => onFocusElement(el.id),
         })),
     ]
-    const q = query.trim().toLowerCase()
-    if (q === '') return all.slice(0, 14)
-    return all.filter((item) => searchableText(item, platform).includes(q)).slice(0, 16)
-  }, [commands, elements, elementLabels, onFocusElement, platform, query])
+    if (!terms.length && scope === '全部') return all.slice(0, 14)
+    return all.filter((item) => {
+      if (scope !== '全部' && item.group !== scope) return false
+      const text = searchableText(item, platform)
+      const missing = terms.filter((term) => !text.includes(term))
+      if (!missing.length) return true
+      if (!item.body) return false
+      const body = item.body.toLowerCase()
+      if (!missing.every((term) => body.includes(term))) return false
+      // 标题只保留前 20 字，正文命中时显示附近上下文，方便辨认同名元素。
+      const first = missing[0]!
+      const offset = body.indexOf(first)
+      const start = Math.max(0, offset - 12)
+      const end = offset + first.length + 20
+      item.excerpt =
+        (start ? '…' : '') + item.body.slice(start, end) + (end < body.length ? '…' : '')
+      return true
+    })
+  }, [commands, elements, elementLabels, onFocusElement, platform, terms, scope])
 
   const activeIndex = items.findIndex((item) => item.id === activeId)
   const highlightedIndex = activeIndex >= 0 ? activeIndex : 0
@@ -255,6 +273,7 @@ function CommandPaletteDialog({
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     // 输入法组字期间的按键用于确认候选词,不是对面板的操作
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.target instanceof HTMLButtonElement && event.target.closest('.command-scopes')) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       moveHighlight(event.key === 'ArrowDown' ? 1 : -1)
@@ -316,7 +335,28 @@ function CommandPaletteDialog({
               setActiveId(null)
             }}
           />
+          {(terms.length > 0 || scope !== '全部') && (
+            <span className="command-count" role="status">
+              {items.length} 项
+            </span>
+          )}
           <kbd className="command-kbd">{formatShortcut(['esc'])}</kbd>
+        </div>
+        <div className="command-scopes" role="group" aria-label="搜索范围">
+          {(['全部', '命令', '元素'] as const).map((group) => (
+            <button
+              key={group}
+              type="button"
+              aria-pressed={scope === group}
+              onClick={() => {
+                setScope(group)
+                setActiveId(null)
+                inputRef.current?.focus()
+              }}
+            >
+              {group}
+            </button>
+          ))}
         </div>
         <div
           className="command-list"
@@ -327,7 +367,11 @@ function CommandPaletteDialog({
           data-testid="command-palette-list"
         >
           {items.length === 0 ? (
-            <div className="command-empty">未找到匹配的命令或元素</div>
+            <div className="command-empty">
+              {scope === '全部'
+                ? '未找到匹配的命令或元素'
+                : '没有匹配的' + scope + '，试试切换到「全部」'}
+            </div>
           ) : (
             items.map((item, index) => {
               const selected = index === highlightedIndex
@@ -353,9 +397,12 @@ function CommandPaletteDialog({
                   }}
                 >
                   <span className="command-group-tag">{item.group}</span>
-                  <span className="command-item-label">{item.label}</span>
+                  <span className="command-item-label">
+                    {highlightMatches(item.label, terms)}
+                    {item.excerpt && <small>{item.excerpt}</small>}
+                  </span>
                   {item.hint !== undefined && (
-                    <span className="command-item-hint">{item.hint}</span>
+                    <span className="command-item-hint">{highlightMatches(item.hint, terms)}</span>
                   )}
                   {item.shortcut !== undefined && (
                     <kbd className="command-item-shortcut" data-testid="command-item-shortcut">
@@ -370,4 +417,10 @@ function CommandPaletteDialog({
       </div>
     </div>
   )
+}
+
+// 整个命中字段一起标记，保留连续的可读名称与复制文本。
+function highlightMatches(label: string, terms: string[]) {
+  const text = label.toLowerCase()
+  return terms.some((term) => text.includes(term)) ? <mark>{label}</mark> : label
 }
