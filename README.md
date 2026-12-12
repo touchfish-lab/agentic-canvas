@@ -227,5 +227,5 @@ CI 门禁实际执行顺序：`lint` → `format:check` → `typecheck` → `tes
 - **语义检索与多人协同历史总结**：[docs/B-SEARCH-AND-COLLAB-SUMMARY.md](docs/B-SEARCH-AND-COLLAB-SUMMARY.md)
 - **验收标准核查与三幕演示彩排指南**：[docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)
 - **课题任务基准与团队分工**：[docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md) · [docs/TEAM_PLAN.md](docs/TEAM_PLAN.md)
-- **课程设计交付文档**：[UML 2.x 建模](docs/course/UML-MODELING.md) · [16 章实验报告](docs/course/COURSE-REPORT.md) · [团队贡献量模板](docs/course/TEAM-CONTRIBUTION-TEMPLATE.csv)
+- **课程设计交付文档**：[UML 2.x 建模](docs/course/UML-MODELING.md) · [16 章实验报告](docs/course/COURSE-REPORT.md) · [汇报 PPT (12 页)](docs/course/Agentic-Canvas-汇报PPT.pptx) · [团队贡献量模板](docs/course/TEAM-CONTRIBUTION-TEMPLATE.csv)
 - **AI 与团队协作工作指引**：[AGENTS.md](AGENTS.md)
