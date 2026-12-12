@@ -21,8 +21,8 @@ export type NavSurface = 'canvas' | 'panel'
 /** 导航项的用户可见名称,左侧主导航与各落点的标题共用 */
 export const NAV_LABELS = {
   canvas: '画布',
-  agent: 'AI 协作',
-  history: '执行历史',
+  agent: 'AI 助手',
+  history: '轨迹',
 } as const satisfies Readonly<Record<NavId, string>>
 
 /**
@@ -31,8 +31,8 @@ export const NAV_LABELS = {
  */
 export const AI_COLLAB_LABEL: string = NAV_LABELS.agent
 
-/** 「对话与审计」抽屉(issue #191,原右侧三标签协作舱)的用户可见名称:顶栏开关、抽屉标题与提示文案共用 */
-export const DRAWER_LABEL = '对话与审计'
+/** 抽屉的用户可见名称:顶栏开关、抽屉标题与提示文案共用 */
+export const DRAWER_LABEL = 'AI 助手'
 
 export interface NavHighlightState {
   readonly view: WorkbenchView

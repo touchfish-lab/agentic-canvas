@@ -16,7 +16,7 @@ const TABS: readonly RightTab[] = ['inspector', 'agent', 'audit']
 const SURFACES: readonly NavSurface[] = ['canvas', 'panel']
 const NAV_IDS: readonly NavId[] = ['canvas', 'agent', 'history']
 
-/** 以「画布视图 + 右侧 AI 协作标签展开 + 最近在画布操作」为基准的状态 */
+/** 以「画布视图 + 右侧 AI 助手标签展开 + 最近在画布操作」为基准的状态 */
 function state(patch: Partial<NavHighlightState>): NavHighlightState {
   return { view: 'canvas', rightTab: 'agent', rightCollapsed: false, surface: 'canvas', ...patch }
 }
@@ -35,7 +35,7 @@ function eachState(run: (next: NavHighlightState) => void): void {
 }
 
 describe('resolveActiveNav：视图状态到导航高亮的映射（issue #155）', () => {
-  it('全屏对话视图只高亮「AI 协作」，与右侧标签、折叠态、最近操作面都无关', () => {
+  it('全屏对话视图只高亮「AI 助手」，与右侧标签、折叠态、最近操作面都无关', () => {
     eachState((next) => {
       if (next.view !== 'feed') return
       expect(resolveActiveNav(next)).toBe('agent')
@@ -57,13 +57,13 @@ describe('resolveActiveNav：视图状态到导航高亮的映射（issue #155�
 
   it('在右侧面板内操作时高亮与所操作的面板一致', () => {
     expect(resolveActiveNav(state({ surface: 'panel', rightTab: 'agent' }))).toBe('agent')
-    // 「操作日志」标签就是「执行历史」的落点
+    // 「操作日志」标签就是「轨迹」的落点
     expect(resolveActiveNav(state({ surface: 'panel', rightTab: 'audit' }))).toBe('history')
     // 「属性与结构」是画布的属性面板，同属画布
     expect(resolveActiveNav(state({ surface: 'panel', rightTab: 'inspector' }))).toBe('canvas')
   })
 
-  it('同屏时高亮取决于最近操作的面：右侧停着「操作日志」，在画布操作高亮画布、在面板操作高亮执行历史', () => {
+  it('同屏时高亮取决于最近操作的面：右侧停着「操作日志」，在画布操作高亮画布、在面板操作高亮轨迹', () => {
     expect(resolveActiveNav(state({ surface: 'canvas', rightTab: 'audit' }))).toBe('canvas')
     expect(resolveActiveNav(state({ surface: 'panel', rightTab: 'audit' }))).toBe('history')
     expect(resolveActiveNav(state({ surface: 'canvas', rightTab: 'agent' }))).toBe('canvas')
@@ -82,10 +82,10 @@ describe('resolveActiveNav：视图状态到导航高亮的映射（issue #155�
   it('点哪个导航项就高亮哪个：每个导航项的落点状态都反向映射回自身', () => {
     // 「画布」的落点：画布视图，最近在画布上操作
     expect(resolveActiveNav(state({ surface: 'canvas' }))).toBe('canvas')
-    // 「AI 协作」的落点：全屏对话视图，或画布同屏时右侧「AI 协作」标签
+    // 「AI 助手」的落点：全屏对话视图，或画布同屏时右侧「AI 助手」标签
     expect(resolveActiveNav(state({ view: 'feed' }))).toBe('agent')
     expect(resolveActiveNav(state({ surface: 'panel', rightTab: 'agent' }))).toBe('agent')
-    // 「执行历史」的落点：画布同屏时右侧「操作日志」标签
+    // 「轨迹」的落点：画布同屏时右侧「操作日志」标签
     expect(resolveActiveNav(state({ surface: 'panel', rightTab: 'audit' }))).toBe('history')
   })
 
@@ -97,12 +97,12 @@ describe('resolveActiveNav：视图状态到导航高亮的映射（issue #155�
 })
 
 describe('导航项命名（issue #155）', () => {
-  it('三个导航项名称互不相同，对话能力的唯一名称是「AI 协作」', () => {
+  it('三个导航项名称互不相同，对话能力的唯一名称是「AI 助手」', () => {
     expect(Object.keys(NAV_LABELS).sort()).toEqual([...NAV_IDS].sort())
     expect(new Set(Object.values(NAV_LABELS)).size).toBe(3)
     expect(NAV_LABELS.canvas).toBe('画布')
-    expect(NAV_LABELS.history).toBe('执行历史')
-    expect(AI_COLLAB_LABEL).toBe('AI 协作')
+    expect(NAV_LABELS.history).toBe('轨迹')
+    expect(AI_COLLAB_LABEL).toBe('AI 助手')
     expect(NAV_LABELS.agent).toBe(AI_COLLAB_LABEL)
   })
 

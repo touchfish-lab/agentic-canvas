@@ -68,7 +68,7 @@ describe('新建元素立即可操作(#145)', () => {
     render(<App />)
     openBlankWorkspace()
 
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
 
     expect(elementGroups()).toHaveLength(1)
     expect(selectionOverlays()).toHaveLength(1)
@@ -82,14 +82,15 @@ describe('新建元素立即可操作(#145)', () => {
 
     expect(elementGroups()).toHaveLength(0)
     expect(selectionOverlays()).toHaveLength(0)
-    expect(screen.getByText('元素 0')).toBeTruthy()
+    expect(screen.queryByText('元素 0')).toBeNull()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
   })
 
   it('Ctrl+Z 撤销新建, 再按一次重做恢复', () => {
     render(<App />)
     openBlankWorkspace()
 
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     expect(elementGroups()).toHaveLength(1)
 
     pressUndo()
@@ -103,7 +104,7 @@ describe('新建元素立即可操作(#145)', () => {
     render(<App />)
     openBlankWorkspace()
 
-    fireEvent.click(screen.getByTestId('toolbar-create-circle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-circle'))
     const createdId = elementGroups()[0]?.getAttribute('data-element-id')
     expect(createdId).toBeTruthy()
 
@@ -122,7 +123,7 @@ describe('新建元素立即可操作(#145)', () => {
     render(<App />)
     openBlankWorkspace()
 
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     pressUndo()
     expect(elementGroups()).toHaveLength(0)
 
@@ -137,11 +138,11 @@ describe('工作台内的落点规则(#145)', () => {
     render(<App />)
     openBlankWorkspace()
 
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     const first = selectedBox()
-    fireEvent.click(screen.getByTestId('toolbar-create-text'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-text'))
     const second = selectedBox()
-    fireEvent.click(screen.getByTestId('toolbar-create-circle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-circle'))
     const third = selectedBox()
 
     expect(first).toEqual({ x: 530, y: 360, width: 140, height: 80 })
@@ -157,9 +158,9 @@ describe('工作台内的落点规则(#145)', () => {
     render(<App />)
     openBlankWorkspace()
 
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     const firstId = elementGroups()[0]?.getAttribute('data-element-id')
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     expect(selectedBox()).toEqual({ x: 530, y: 464, width: 140, height: 80 })
     expect(elementGroups()).toHaveLength(2)
 
@@ -173,14 +174,14 @@ describe('工作台内的落点规则(#145)', () => {
     render(<App />)
     openBlankWorkspace()
 
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     expect(selectedBox()).toEqual({ x: 530, y: 464, width: 140, height: 80 })
 
     // 撤销后画板上只剩第一个矩形, 失效的选中项不作为锚点, 基准位置回到画板中心
     pressUndo()
     expect(elementGroups()).toHaveLength(1)
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
 
     expect(elementGroups()).toHaveLength(2)
     expect(selectedBox()).toEqual({ x: 530, y: 464, width: 140, height: 80 })

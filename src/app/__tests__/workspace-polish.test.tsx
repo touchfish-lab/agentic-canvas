@@ -70,7 +70,7 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
     render(<App />)
 
     // 归因透镜默认关闭(#195),本用例先显式开启再验证图例与角标
-    fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
+
     // 先展开抽屉并通过统一指令栏驱动 Mock Agent 创建 6 个元素 (origin: 'agent')
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     const drawer = screen.getByTestId('right-workbench')
@@ -85,8 +85,9 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
       '1 次工具调用 · 影响 6 个元素',
     )
 
+    fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
     // 手动新增 1 个矩形 (origin: 'user')
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
 
     const legend = screen.getByTestId('attribution-legend')
     expect(legend.textContent).toContain('我1')
@@ -115,7 +116,7 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
 
     render(<App />)
     openBlankWorkspace()
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
 
     // 通过「更多」打开导出弹层并触发 SVG / JSON 导出
     openExportMenu()
@@ -139,7 +140,7 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
     })
 
     // 即使协同连接未就绪/降级, 本地创建元素依旧立即可用 (D18)
-    fireEvent.click(screen.getByTestId('toolbar-create-circle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-circle'))
     expect(screen.getByText('元素 2')).toBeTruthy()
   })
 })

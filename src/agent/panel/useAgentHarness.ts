@@ -196,6 +196,7 @@ export function useAgentHarness(
   const depsDirtyRef = useRef(false)
   const streamIdRef = useRef<string | null>(null)
   const thinkingIdRef = useRef<string | null>(null)
+  const thinkingStartedAtRef = useRef<number | null>(null)
   const ghostsByCallRef = useRef(new Map<string, readonly StreamingGhostElement[]>())
   const ghostParserRef = useRef(createIncrementalStreamingGhostParser())
   const harnessRef = useRef<AgentHarness | null>(null)
@@ -363,9 +364,18 @@ export function useAgentHarness(
     const id = thinkingIdRef.current
     if (id === null) return
     thinkingIdRef.current = null
+    const startedAt = thinkingStartedAtRef.current
+    thinkingStartedAtRef.current = null
+    const durationMs = startedAt === null ? undefined : Math.max(0, Date.now() - startedAt)
     setEntries((prev) =>
       prev.map((entry) =>
-        entry.kind === 'agent-thinking' && entry.id === id ? { ...entry, done: true } : entry,
+        entry.kind === 'agent-thinking' && entry.id === id
+          ? {
+              ...entry,
+              done: true,
+              ...(durationMs === undefined ? {} : { durationMs }),
+            }
+          : entry,
       ),
     )
   }, [])
@@ -456,6 +466,8 @@ export function useAgentHarness(
         }
         case 'thinking-delta':
           if (thinkingIdRef.current === null) {
+            const startedAt = Date.now()
+            thinkingStartedAtRef.current = startedAt
             const id = nextViewId('thinking')
             thinkingIdRef.current = id
             setEntries((prev) => [
@@ -466,6 +478,7 @@ export function useAgentHarness(
                 turnId: event.turnId,
                 text: event.text,
                 done: false,
+                startedAt,
               },
             ])
           } else {

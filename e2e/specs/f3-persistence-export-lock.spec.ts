@@ -43,7 +43,7 @@ test.describe('F3 持久化恢复、损坏自愈、真机文件导出与多标�
     expect(hasRestoreAlert || hasSessionsAlert).toBe(true)
 
     // 兜底后画布依然可正常创作
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
   })
 

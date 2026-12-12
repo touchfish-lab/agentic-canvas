@@ -31,6 +31,19 @@ function readOptionLabels(select: HTMLSelectElement): string[] {
 }
 
 describe('模式名括号一致性(issue #164)', () => {
+  it('网关长路径仅在紧凑入口缩写，完整标识仍可查询', async () => {
+    const model = 'workspace-long-deployment-identifier/deepseek-flash'
+    vi.stubEnv('VITE_AGENT_MODEL', model)
+    render(<App autoSyncProviderSettings={false} />)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Agent 模式' }), {
+      target: { value: 'real' },
+    })
+    const label = document.querySelector('.mode-pill .mode-trigger-label')
+    await waitFor(() => expect(label).toHaveTextContent(/^deepseek-flash$/))
+    expect(label?.getAttribute('title')).toContain(model)
+    expect(label?.closest('button')?.getAttribute('aria-label')).toContain(model)
+  })
+
   it('工作台顶栏模式选择器的 Mock 选项显示为全角括号的「Mock（离线演示）」', () => {
     render(<App autoSyncProviderSettings={false} />)
 

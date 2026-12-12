@@ -106,8 +106,8 @@ describe('工作台静默体检胶囊的创作宽限与可定位交互（#196）
     expect(screen.queryByTestId('health-check-btn')).toBeNull()
 
     // 1. 从工具条连续新建空白矩形与文本框：创作宽限中，即使停手也不弹窗
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
-    fireEvent.click(screen.getByTestId('toolbar-create-text'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-text'))
     expect(manualElements()).toHaveLength(2)
     await waitIdleWindow()
     expect(screen.queryByTestId('health-capsule')).toBeNull()
@@ -149,7 +149,7 @@ describe('工作台静默体检胶囊的创作宽限与可定位交互（#196）
     const first = render(<App />)
     await screen.findByTestId('workbench-shell')
 
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
     expect(screen.queryByTestId('health-capsule')).toBeNull()
 

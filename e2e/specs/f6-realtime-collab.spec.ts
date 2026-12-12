@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { sendPromptInRightAgent } from '../helpers/workbench'
 
-test.describe('F6 多人实时 WebSocket 协同、归因同步与断网离线重连收敛', () => {
+test.describe('F6 多人实时 WebSocket 协作、归因同步与断网离线重连收敛', () => {
   test('@F6.1 @F6.2 @F6.3 双浏览器上下文同房实时同步、三方归因呈现及单机离线切换重连收敛', async ({
     browser,
   }) => {
@@ -13,14 +13,14 @@ test.describe('F6 多人实时 WebSocket 协同、归因同步与断网离线重
       const pageA = await contextA.newPage()
       const pageB = await contextB.newPage()
 
-      // 1. 双端通过带 ?room= 参数的链接直接进入同一协同房间 (@F6.1)
+      // 1. 双端通过带 ?room= 参数的链接直接进入同一协作房间 (@F6.1)
       await pageA.goto(`/?room=${roomId}`)
       await pageB.goto(`/?room=${roomId}`)
       await expect(pageA.locator('.canvas-stage')).toBeVisible()
       await expect(pageB.locator('.canvas-stage')).toBeVisible()
 
-      await expect(pageA.getByTestId('collab-menu-btn')).toContainText('协同 · 2')
-      await expect(pageB.getByTestId('collab-menu-btn')).toContainText('协同 · 2')
+      await expect(pageA.getByTestId('collab-menu-btn')).toContainText('协作 · 2')
+      await expect(pageB.getByTestId('collab-menu-btn')).toContainText('协作 · 2')
 
       await pageA.getByTestId('collab-menu-btn').click()
       await expect(pageA.getByTestId('collab-peer-list')).toBeVisible()
@@ -32,7 +32,7 @@ test.describe('F6 多人实时 WebSocket 协同、归因同步与断网离线重
       await expect(pageA.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
       await expect(pageB.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
 
-      await pageA.getByTestId('toolbar-create-diamond').click()
+      await pageA.getByTestId('toolbar-create-diamond').dblclick()
       await expect(pageB.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(7)
 
       // 端 B 开启归因图例，验证可识别协作者与 AI 元素
@@ -43,7 +43,7 @@ test.describe('F6 多人实时 WebSocket 协同、归因同步与断网离线重
       await expect(legendB).toBeVisible()
 
       // 端 B 手工新增一个节点,使其成为「最后有效写入者」可识别的远程元素
-      await pageB.getByTestId('toolbar-create-rectangle').click()
+      await pageB.getByTestId('toolbar-create-rectangle').dblclick()
       await expect(pageA.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(8)
       const remoteElementId = await pageA
         .locator('.canvas-frame svg g[data-element-id][data-type="shape"]')
@@ -74,19 +74,19 @@ test.describe('F6 多人实时 WebSocket 协同、归因同步与断网离线重
       await expect(pageA.locator('[data-role="transient-highlight-ring"]')).toHaveCount(0)
       await pageA.getByTestId('collab-menu-btn').click()
 
-      // 3. 端 B 切换单机离线（或网络隔离），两端各自新增独立节点后切回协同重连收敛 (@F6.3)
+      // 3. 端 B 切换单机离线（或网络隔离），两端各自新增独立节点后切回协作重连收敛 (@F6.3)
       await pageB.getByTestId('collab-menu-btn').click()
       await pageB.getByTestId('collab-toggle-btn').click()
       await pageB.getByTestId('collab-menu-btn').click()
-      await expect(pageA.getByTestId('collab-menu-btn')).toContainText('协同 · 1')
+      await expect(pageA.getByTestId('collab-menu-btn')).toContainText('协作 · 1')
 
       // 离线期间：端 A 新增圆形，端 B 新增星形
-      await pageA.getByTestId('toolbar-create-circle').click()
-      await pageB.getByTestId('toolbar-create-star').click()
+      await pageA.getByTestId('toolbar-create-circle').dblclick()
+      await pageB.getByTestId('toolbar-create-star').dblclick()
       await expect(pageA.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(9)
       await expect(pageB.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(9)
 
-      // 端 B 重新开启协同入房，双向补齐各自增量至 10 个元素一致
+      // 端 B 重新开启协作入房，双向补齐各自增量至 10 个元素一致
       await pageB.getByTestId('collab-menu-btn').click()
       await pageB.getByTestId('collab-toggle-btn').click()
       await pageB.getByTestId('collab-menu-btn').click()

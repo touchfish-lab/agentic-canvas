@@ -22,25 +22,26 @@ test.describe('统一画布指令栏（#192）', () => {
     await expect(launcher).toBeVisible()
     await expect(page.locator('textarea[data-agent-input]')).toHaveCount(1)
 
-    // 展开右侧「对话与审计」抽屉：抽屉只读无输入框，全应用仍只有 1 个 Agent textarea
+    // 展开右侧「对话与审计」抽屉：抽屉接管输入，全应用仍只有 1 个 Agent textarea
     await ensureRightDrawerOpen(page)
     await expect(
       page.getByTestId('right-workbench').locator('textarea[data-agent-input]'),
-    ).toHaveCount(0)
+    ).toHaveCount(1)
     await expect(page.locator('textarea[data-agent-input]')).toHaveCount(1)
-
-    // 2. 添加 1 个元素 → 切换为底部常驻形态；删除后恢复破冰卡
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('drawer-close-btn').click()
+    // 2. 添加 1 个元素 → 切换为底部常驻形态；删除后保持停靠，避免打断创作
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(page.getByTestId('command-bar-docked')).toBeVisible()
     await expect(page.getByTestId('command-bar-launcher')).toHaveCount(0)
     await expect(page.locator('textarea[data-agent-input]')).toHaveCount(1)
 
     await page.keyboard.press('Delete')
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
-    await expect(page.getByTestId('command-bar-launcher')).toBeVisible()
+    await expect(page.getByTestId('command-bar-docked')).toBeVisible()
     await expect(page.locator('textarea[data-agent-input]')).toHaveCount(1)
 
     // 3. 破冰卡粘贴框提交多行 PRD 文本在 Mock 模式下完成一轮建图
+    await page.reload()
     const input = launcher.locator('textarea[data-agent-input]')
     await input.fill('1. 用户提交订单并校验库存\n2. 库存充足则扣款发货\n3. 库存不足则提示缺货')
     await input.press('Enter')
@@ -50,6 +51,7 @@ test.describe('统一画布指令栏（#192）', () => {
       page.locator('.canvas-frame svg g[data-layer="nodes"] g[data-element-id]').first(),
     ).toBeVisible()
     await expect(page.getByTestId('command-bar-docked')).toBeVisible()
+    await ensureRightDrawerOpen(page)
     await expect(
       page.getByTestId('right-workbench').getByTestId('exec-episode-summary').first(),
     ).toContainText('1 次工具调用 · 影响 6 个元素')
@@ -143,10 +145,9 @@ test.describe('统一画布指令栏（#192）', () => {
     await expect(commandBar.getByTestId(`selection-chip-${selId2}`)).toBeVisible()
     await expect(commandBar.getByTestId(`selection-chip-${selId3}`)).toBeVisible()
 
-    await ensureRightDrawerOpen(page)
     await input.fill('解释这几个节点的关系')
     await input.press('Enter')
-
+    await ensureRightDrawerOpen(page)
     const drawer = page.getByTestId('right-workbench')
     await expect(drawer).toContainText('针对提及的 4 个画布元素')
   })
@@ -161,10 +162,11 @@ test.describe('统一画布指令栏（#192）', () => {
     await expect(hint).toBeVisible()
 
     // 新建 1 个元素使指令栏切到底部常驻态，再展开抽屉并经真实拖拽拉到最大宽度
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     const commandBarSlot = page.getByTestId('workbench-slot-command-bar')
     await expect(page.getByTestId('command-bar-docked')).toBeVisible()
     await ensureRightDrawerOpen(page)
+    await page.getByTestId('right-tab-inspector').click()
 
     const handle = page.locator('.right-resize-handle')
     const handleBox = await handle.boundingBox()

@@ -1,3 +1,4 @@
+import { useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 import { MarkdownText } from './MarkdownText'
 /**
@@ -51,7 +52,60 @@ import {
 import { DEFAULT_CANVAS_ID } from './storage'
 
 function formatTokenCount(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
+}
+
+function formatThinkingDuration(ms: number): string {
+  const safeMs = Math.max(0, ms)
+  if (safeMs < 60_000) return `${(safeMs / 1000).toFixed(1)}s`
+  const totalSeconds = Math.round(safeMs / 1000)
+  const mins = Math.floor(totalSeconds / 60)
+  const secs = totalSeconds % 60
+  return `${mins}m ${secs}s`
+}
+
+function ThinkingEntry({
+  entry,
+}: {
+  readonly entry: Extract<ChatEntry, { readonly kind: 'agent-thinking' }>
+}) {
+  const [now, setNow] = useState<number | null>(null)
+  const startedAt = entry.startedAt
+  const isRunning = !entry.done && startedAt !== undefined
+
+  useEffect(() => {
+    if (!isRunning) return
+    const timer = window.setInterval(() => {
+      setNow(Date.now())
+    }, 200)
+    return () => window.clearInterval(timer)
+  }, [isRunning])
+
+  const label = entry.done
+    ? entry.durationMs !== undefined
+      ? `已思考 ${formatThinkingDuration(entry.durationMs)}`
+      : '思考过程'
+    : startedAt !== undefined && now !== null
+      ? `正在思考… ${formatThinkingDuration(Math.max(0, now - startedAt))}`
+      : '正在思考…'
+
+  return (
+    <li className="message-row agent thinking-row">
+      <div className="agent-avatar thinking-avatar">
+        <SparklesIcon size={12} />
+      </div>
+      <div className="message-body">
+        <details className="thinking-block" data-testid="thinking-block">
+          <summary className="thinking-summary">
+            <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
+            <span>{label}</span>
+          </summary>
+          <div className="thinking-body">{entry.text}</div>
+        </details>
+      </div>
+    </li>
+  )
 }
 
 interface Suggestion {
@@ -79,6 +133,7 @@ const SUGGESTIONS: readonly Suggestion[] = [
 ]
 
 export interface AgentPanelProps {
+  readonly onFirstPrompt?: (text: string) => void
   readonly deps: AgentPanelDeps
   /** 可选外部控制器:传入时复用外层单一 useAgentHarness 会话状态 */
   readonly controller?: UseAgentHarnessResult
@@ -360,22 +415,7 @@ function renderEntryNode(
   }
 
   if (entry.kind === 'agent-thinking') {
-    return (
-      <li key={entry.id} className="message-row agent thinking-row">
-        <div className="agent-avatar thinking-avatar">
-          <SparklesIcon size={12} />
-        </div>
-        <div className="message-body">
-          <details className="thinking-block" data-testid="thinking-block">
-            <summary className="thinking-summary">
-              <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
-              <span>{entry.done ? `思考推理过程 (${entry.text.length} 字)` : '正在深度思考…'}</span>
-            </summary>
-            <div className="thinking-body">{entry.text}</div>
-          </details>
-        </div>
-      </li>
-    )
+    return <ThinkingEntry key={entry.id} entry={entry} />
   }
 
   if (entry.kind === 'agent-text') {
@@ -431,6 +471,7 @@ export function AgentPanel(props: AgentPanelProps) {
 }
 
 function AgentPanelView({
+  onFirstPrompt,
   deps,
   harness,
   initialPrompt,
@@ -461,7 +502,6 @@ function AgentPanelView({
   revertedEpisodes,
   onRevertEpisode,
   onOpenProviderSettings,
-  onFocusCommandBar,
   focusedEpisode = null,
 }: AgentPanelProps & { readonly harness: UseAgentHarnessResult }) {
   const isFeed = variant === 'feed'
@@ -483,13 +523,19 @@ function AgentPanelView({
     pendingApproval,
     locked,
   } = harness
-  const [input, setInput] = useState('')
-  const [images, setImages] = useState<readonly AgentImage[]>([])
+  const {
+    input,
+    setInput,
+    images,
+    setImages,
+    activeSkill,
+    setActiveSkill,
+    mentionedElementIds,
+    setMentionedElementIds,
+  } = useComposerDraft()
   const [imageError, setImageError] = useState<string | null>(null)
   const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
-  const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
-  const [mentionedElementIds, setMentionedElementIds] = useState<readonly string[]>([])
   const panelRootRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
@@ -571,7 +617,7 @@ function AgentPanelView({
         setImageError(error instanceof Error ? error.message : String(error))
       }
     },
-    [images],
+    [images, setImages],
   )
 
   // 画布/任意位置粘贴图片都交给当前 Agent 输入框;不覆盖纯文本粘贴，运行中/只读时不接收
@@ -650,7 +696,7 @@ function AgentPanelView({
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger, popupMode],
+    [inlineActive, inlineTrigger, popupMode, setInput, setMentionedElementIds],
   )
 
   const handleSelectSkill = useCallback(
@@ -663,7 +709,7 @@ function AgentPanelView({
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger],
+    [inlineActive, inlineTrigger, setInput, setActiveSkill],
   )
 
   const handleHoverMention = useCallback(
@@ -705,6 +751,8 @@ function AgentPanelView({
       mentionedElements,
     })
     if (composed === '' && images.length === 0) return
+    if (input.trim() && !entries.some((entry) => entry.kind === 'user'))
+      onFirstPrompt?.(input.trim())
     const attached = images
     const activeMentionIds = mentionedElements.map((item) => item.id)
     const { token } = mentionTurnTracker.begin(activeMentionIds)
@@ -828,19 +876,28 @@ function AgentPanelView({
           <div className="sidebar-agent-empty-orb">
             <SparklesIcon size={20} />
           </div>
-          <strong>对话与执行历史</strong>
-          <p>在画布统一指令栏下达指令后，对话内容与每一步工具调用记录会实时同步到这里。</p>
-          {onFocusCommandBar !== undefined && (
-            <button
-              type="button"
-              className="dock-suggestion"
-              data-testid="drawer-focus-command-bar-btn"
-              onClick={onFocusCommandBar}
-            >
-              <SparklesIcon size={13} />
-              前往画布指令栏
-            </button>
-          )}
+          <strong>AI 助手</strong>
+          <p>在这里直接描述你想生成的图形、流程或修改要求，画布会实时响应。</p>
+          <div className="sidebar-agent-chips">
+            {SUGGESTIONS.map((suggestion) => {
+              const SuggestionIcon = suggestion.icon
+              return (
+                <button
+                  key={suggestion.title}
+                  type="button"
+                  className="dock-suggestion"
+                  disabled={busy || locked}
+                  onClick={() => {
+                    setThreadOpen(true)
+                    void send(suggestion.prompt)
+                  }}
+                >
+                  <SuggestionIcon size={13} />
+                  {suggestion.title}
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
 
@@ -1022,303 +1079,303 @@ function AgentPanelView({
         </div>
       )}
 
-      {!isSidebar && (
-        <form
-          className="agent-composer"
-          onSubmit={(event) => {
-            event.preventDefault()
-            handleSubmit()
-          }}
-          onDragOver={(event) => {
-            if (event.dataTransfer.types.includes('Files')) event.preventDefault()
-          }}
-          onDrop={(event) => {
-            if (busy || locked) return
-            const files = imageFilesFromTransfer(event.dataTransfer)
-            if (files.length === 0) return
-            event.preventDefault()
-            void addImages(files)
-          }}
-        >
-          {!isSidebar && (
-            <div className="composer-head">
-              <div className="agent-orb">
-                <SparklesIcon size={16} />
-              </div>
-              <div className="composer-title">
-                <strong>Agent</strong>
-                <span>{isMock ? 'Mock · 离线演示模式' : `${modeLabel} · 实时模型`}</span>
-              </div>
-              {showModeSelect && modeOptions !== undefined && modeOptions.length > 1 && (
-                <ModeSelect
-                  className="composer-mode"
-                  options={modeOptions}
-                  value={activeMode ?? modeOptions[0]?.value ?? ''}
-                  onChange={(next) => onModeChange?.(next)}
-                  busy={busy || locked}
-                  fallbackLabel={modeLabel}
-                />
-              )}
-              {!isEmpty && !isFeed && (
-                <button
-                  type="button"
-                  className="dock-toggle"
-                  aria-label={threadOpen ? '收起对话' : '展开对话'}
-                  title={threadOpen ? '收起对话' : '展开对话'}
-                  onClick={() => setThreadOpen((open) => !open)}
-                >
-                  <ChevronIcon size={14} className={threadOpen ? 'rotated' : ''} />
-                </button>
-              )}
+      <form
+        className="agent-composer"
+        onSubmit={(event) => {
+          event.preventDefault()
+          handleSubmit()
+        }}
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+        }}
+        onDrop={(event) => {
+          if (busy || locked) return
+          const files = imageFilesFromTransfer(event.dataTransfer)
+          if (files.length === 0) return
+          event.preventDefault()
+          void addImages(files)
+        }}
+      >
+        {!isSidebar && (
+          <div className="composer-head">
+            <div className="agent-orb">
+              <SparklesIcon size={16} />
             </div>
-          )}
-
-          {isEmpty && !isFeed && !isSidebar && (
-            <div className="dock-suggestions">
-              {SUGGESTIONS.map((suggestion) => {
-                const SuggestionIcon = suggestion.icon
-                return (
-                  <button
-                    key={suggestion.title}
-                    type="button"
-                    className="dock-suggestion"
-                    disabled={busy || locked}
-                    onClick={() => {
-                      setThreadOpen(true)
-                      void send(suggestion.prompt)
-                    }}
-                  >
-                    <SuggestionIcon size={13} />
-                    {suggestion.title}
-                  </button>
-                )
-              })}
+            <div className="composer-title">
+              <strong>Agent</strong>
+              <span>{isMock ? 'Mock · 离线演示模式' : `${modeLabel} · 实时模型`}</span>
             </div>
-          )}
-
-          <WorkbenchControls
-            model={modelControls}
-            effort={thinkingEffort}
-            onEffort={onThinkingEffortChange}
-          />
-
-          <div className="composer-shell">
-            <ContextChipsRail
-              activeSkill={activeSkill}
-              onRemoveSkill={() => setActiveSkill(null)}
-              mentionedElements={mentionedElements}
-              onRemoveMention={(id) =>
-                setMentionedElementIds((current) => current.filter((itemId) => itemId !== id))
-              }
-              onHoverElement={handleHoverMention}
-              selectedCount={selectedCount}
-            />
-            {images.length > 0 && (
-              <div className="composer-image-rail" aria-label="待发送图片">
-                {images.map((image, index) => (
-                  <div className="composer-image-item" key={`${image.name ?? 'image'}-${index}`}>
-                    <img
-                      src={`data:${image.mediaType};base64,${image.data}`}
-                      alt={image.name ?? `附图 ${index + 1}`}
-                      className="composer-image"
-                    />
-                    <button
-                      type="button"
-                      className="composer-image-remove"
-                      aria-label={`移除图片 ${index + 1}`}
-                      onClick={() => setImages((current) => current.filter((_, i) => i !== index))}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {imageError !== null && (
-              <div className="composer-image-error" role="alert">
-                {imageError}
-              </div>
-            )}
-            {pendingSteers.length > 0 && (
-              <div
-                className="composer-steer-rail"
-                data-testid="pending-steers-rail"
-                aria-label="待生效纠偏"
-              >
-                {pendingSteers.map((item, idx) => (
-                  <span key={`${item}-${idx}`} className="composer-steer-chip">
-                    待生效纠偏：{item}
-                  </span>
-                ))}
-              </div>
-            )}
-            <textarea
-              ref={composerInputRef}
-              aria-label="指令输入"
-              data-agent-input
-              className="composer-input"
-              rows={isSidebar ? 2 : 1}
-              value={input}
-              onChange={(event) => {
-                setDismissedTriggerKey(null)
-                setInput(event.target.value)
-              }}
-              onPaste={(event) => {
-                if (busy || locked) return
-                const files = imageFilesFromTransfer(event.clipboardData)
-                if (files.length === 0) return
-                event.preventDefault()
-                void addImages(files)
-              }}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return
-                if (contextControlRef.current?.handleEditorKeyDown(event) === true) {
-                  return
-                }
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault()
-                  handleSubmit()
-                }
-              }}
-              placeholder={
-                pendingApproval !== null
-                  ? '请先在上方确认卡片中批准或拒绝待执行改动…'
-                  : busy
-                    ? 'Agent 运行中：输入补充要求可实时纠偏（Enter 发送纠偏）…'
-                    : (activeSkill?.placeholder ??
-                      (isSidebar
-                        ? '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
-                        : '描述你想创建的画布内容，键入 / 选用技能或粘贴图片…'))
-              }
-              disabled={locked || pendingApproval !== null}
-            />
-            <div className="composer-actions">
-              <AddContextControl
-                ref={contextControlRef}
-                mode={effectivePopupMode}
-                onModeChange={handlePopupModeChange}
-                disabled={composerBlocked}
-                canUploadImages={images.length < MAX_IMAGES}
-                onPickImages={() => fileInputRef.current?.click()}
-                {...(canvasElements !== undefined
-                  ? {
-                      canvasElements,
-                      mentionedIds: mentionedIdSet,
-                      onToggleMention: handleToggleMention,
-                      onHoverElement: handleHoverMention,
-                    }
-                  : {})}
-                activeSkillId={activeSkill?.id ?? null}
-                onSelectSkill={handleSelectSkill}
-                {...(onImportCanvasFile !== undefined
-                  ? { onImportCanvasFile: () => importInputRef.current?.click() }
-                  : {})}
-                {...(inlineActive && inlineTrigger !== null && popupMode === 'closed'
-                  ? { inlineQuery: inlineTrigger.query }
-                  : {})}
-                placement="up"
+            {showModeSelect && modeOptions !== undefined && modeOptions.length > 1 && (
+              <ModeSelect
+                className="composer-mode"
+                options={modeOptions}
+                value={activeMode ?? modeOptions[0]?.value ?? ''}
+                onChange={(next) => onModeChange?.(next)}
+                busy={busy || locked}
+                fallbackLabel={modeLabel}
               />
+            )}
+            {!isEmpty && !isFeed && (
               <button
                 type="button"
-                className="composer-btn"
-                aria-label="添加图片"
-                title="上传参考图片（也支持直接粘贴）"
-                disabled={busy || locked || images.length >= MAX_IMAGES}
-                onClick={() => fileInputRef.current?.click()}
+                className="dock-toggle"
+                aria-label={threadOpen ? '收起对话' : '展开对话'}
+                title={threadOpen ? '收起对话' : '展开对话'}
+                onClick={() => setThreadOpen((open) => !open)}
               >
-                <PaperclipIcon size={15} />
+                <ChevronIcon size={14} className={threadOpen ? 'rotated' : ''} />
               </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                multiple
-                data-testid="agent-image-input"
-                style={{ display: 'none' }}
-                onChange={(event) => {
-                  const files = [...(event.target.files ?? [])]
-                  event.target.value = ''
-                  void addImages(files)
-                }}
-              />
-              <input
-                ref={importInputRef}
-                type="file"
-                accept=".json,.repro.json,application/json"
-                data-testid="agent-import-input"
-                style={{ display: 'none' }}
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  event.target.value = ''
-                  if (file) onImportCanvasFile?.(file)
-                }}
-              />
-              <span className="composer-spacer" />
-              {busy ? (
-                <div className="composer-busy-actions">
-                  {pendingApproval === null && input.trim() !== '' && (
-                    <button
-                      type="submit"
-                      className="composer-steer-btn"
-                      data-testid="steer-send-btn"
-                      aria-label="发送纠偏"
-                      title="在下一步推理前注入实时纠偏，不强行中断当前轮"
-                    >
-                      发送纠偏
-                    </button>
-                  )}
+            )}
+          </div>
+        )}
+
+        {isEmpty && !isFeed && !isSidebar && (
+          <div className="dock-suggestions">
+            {SUGGESTIONS.map((suggestion) => {
+              const SuggestionIcon = suggestion.icon
+              return (
+                <button
+                  key={suggestion.title}
+                  type="button"
+                  className="dock-suggestion"
+                  disabled={busy || locked}
+                  onClick={() => {
+                    setThreadOpen(true)
+                    void send(suggestion.prompt)
+                  }}
+                >
+                  <SuggestionIcon size={13} />
+                  {suggestion.title}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        <WorkbenchControls
+          model={modelControls}
+          effort={thinkingEffort}
+          onEffort={onThinkingEffortChange}
+        />
+
+        <div className="composer-shell">
+          <ContextChipsRail
+            activeSkill={activeSkill}
+            onRemoveSkill={() => setActiveSkill(null)}
+            mentionedElements={mentionedElements}
+            onRemoveMention={(id) =>
+              setMentionedElementIds((current) => current.filter((itemId) => itemId !== id))
+            }
+            onHoverElement={handleHoverMention}
+            selectedCount={selectedCount}
+          />
+          {images.length > 0 && (
+            <div className="composer-image-rail" aria-label="待发送图片">
+              {images.map((image, index) => (
+                <div className="composer-image-item" key={`${image.name ?? 'image'}-${index}`}>
+                  <img
+                    src={`data:${image.mediaType};base64,${image.data}`}
+                    alt={image.name ?? `附图 ${index + 1}`}
+                    className="composer-image"
+                  />
                   <button
                     type="button"
-                    className="send-btn stop-btn"
-                    aria-label="停止"
-                    onClick={stop}
+                    className="composer-image-remove"
+                    aria-label={`移除图片 ${index + 1}`}
+                    onClick={() => setImages((current) => current.filter((_, i) => i !== index))}
                   >
-                    <StopIcon size={15} />
+                    ×
                   </button>
                 </div>
-              ) : (
-                <button
-                  type="submit"
-                  className="send-btn"
-                  aria-label="发送"
-                  disabled={
-                    locked ||
-                    (input.trim() === '' &&
-                      images.length === 0 &&
-                      activeSkill === null &&
-                      mentionedElements.length === 0)
-                  }
-                >
-                  <SendIcon size={15} />
-                </button>
-              )}
+              ))}
             </div>
+          )}
+          {imageError !== null && (
+            <div className="composer-image-error" role="alert">
+              {imageError}
+            </div>
+          )}
+          {pendingSteers.length > 0 && (
+            <div
+              className="composer-steer-rail"
+              data-testid="pending-steers-rail"
+              aria-label="待生效纠偏"
+            >
+              {pendingSteers.map((item, idx) => (
+                <span key={`${item}-${idx}`} className="composer-steer-chip">
+                  待生效纠偏：{item}
+                </span>
+              ))}
+            </div>
+          )}
+          <textarea
+            ref={composerInputRef}
+            aria-label="指令输入"
+            data-agent-input
+            className="composer-input"
+            rows={isSidebar ? 2 : 1}
+            value={input}
+            onChange={(event) => {
+              setDismissedTriggerKey(null)
+              setInput(event.target.value)
+            }}
+            onPaste={(event) => {
+              if (busy || locked) return
+              const files = imageFilesFromTransfer(event.clipboardData)
+              if (files.length === 0) return
+              event.preventDefault()
+              void addImages(files)
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
+              if (contextControlRef.current?.handleEditorKeyDown(event) === true) {
+                return
+              }
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault()
+                handleSubmit()
+              }
+            }}
+            placeholder={
+              pendingApproval !== null
+                ? '请先在上方确认卡片中批准或拒绝待执行改动…'
+                : busy
+                  ? 'Agent 运行中：输入补充要求可实时纠偏（Enter 发送纠偏）…'
+                  : (activeSkill?.placeholder ??
+                    (isSidebar
+                      ? '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
+                      : '描述你想创建的画布内容，键入 / 选用技能或粘贴图片…'))
+            }
+            disabled={locked || pendingApproval !== null}
+          />
+          <div className="composer-actions">
+            <AddContextControl
+              ref={contextControlRef}
+              mode={effectivePopupMode}
+              onModeChange={handlePopupModeChange}
+              disabled={composerBlocked}
+              canUploadImages={images.length < MAX_IMAGES}
+              onPickImages={() => fileInputRef.current?.click()}
+              {...(canvasElements !== undefined
+                ? {
+                    canvasElements,
+                    mentionedIds: mentionedIdSet,
+                    onToggleMention: handleToggleMention,
+                    onHoverElement: handleHoverMention,
+                  }
+                : {})}
+              activeSkillId={activeSkill?.id ?? null}
+              onSelectSkill={handleSelectSkill}
+              {...(onImportCanvasFile !== undefined
+                ? { onImportCanvasFile: () => importInputRef.current?.click() }
+                : {})}
+              {...(inlineActive && inlineTrigger !== null && popupMode === 'closed'
+                ? { inlineQuery: inlineTrigger.query }
+                : {})}
+              placement="up"
+            />
+            <button
+              type="button"
+              className="composer-btn"
+              aria-label="添加图片"
+              title="上传参考图片（也支持直接粘贴）"
+              disabled={busy || locked || images.length >= MAX_IMAGES}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <PaperclipIcon size={15} />
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              multiple
+              data-testid="agent-image-input"
+              style={{ display: 'none' }}
+              onChange={(event) => {
+                const files = [...(event.target.files ?? [])]
+                event.target.value = ''
+                void addImages(files)
+              }}
+            />
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".json,.repro.json,application/json"
+              data-testid="agent-import-input"
+              style={{ display: 'none' }}
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                event.target.value = ''
+                if (file) onImportCanvasFile?.(file)
+              }}
+            />
+            <span className="composer-spacer" />
+            {busy ? (
+              <div className="composer-busy-actions">
+                {pendingApproval === null && input.trim() !== '' && (
+                  <button
+                    type="submit"
+                    className="composer-steer-btn"
+                    data-testid="steer-send-btn"
+                    aria-label="发送纠偏"
+                    title="在下一步推理前注入实时纠偏，不强行中断当前轮"
+                  >
+                    发送纠偏
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="send-btn stop-btn"
+                  aria-label="停止"
+                  onClick={stop}
+                >
+                  <StopIcon size={15} />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="submit"
+                className="send-btn"
+                aria-label="发送"
+                disabled={
+                  locked ||
+                  (input.trim() === '' &&
+                    images.length === 0 &&
+                    activeSkill === null &&
+                    mentionedElements.length === 0)
+                }
+              >
+                <SendIcon size={15} />
+              </button>
+            )}
           </div>
-          <div className="composer-hint">
-            {locked ? (
-              <span className="composer-notice">另一个标签页正在使用当前画布，当前页为只读</span>
-            ) : notice !== null ? (
-              <span className="composer-notice" role="status">
-                {notice}
-              </span>
-            ) : composerShortcutHint !== undefined ? (
-              <span data-testid="composer-shortcut-hint">{composerShortcutHint}</span>
-            ) : null}
-            <span className="composer-diagnostics-readout">
-              <span>{modeLabel}</span>
-              {diagnostics.request !== undefined && (
-                <TokenRing
-                  used={diagnostics.request.estimatedTokens}
-                  limit={diagnostics.request.contextWindow}
-                />
-              )}
-              {diagnostics.compactionCount > 0 && (
-                <span>· 已压缩 {diagnostics.compactionCount} 次</span>
-              )}
+        </div>
+        <div className="composer-hint">
+          {locked ? (
+            <span className="composer-notice">另一个标签页正在使用当前画布，当前页为只读</span>
+          ) : notice !== null ? (
+            <span className="composer-notice" role="status">
+              {notice}
             </span>
-          </div>
-        </form>
-      )}
+          ) : composerShortcutHint !== undefined ? (
+            <span data-testid="composer-shortcut-hint">{composerShortcutHint}</span>
+          ) : null}
+          <span className="composer-diagnostics-readout">
+            <span className="composer-model-readout" title={modeLabel}>
+              {modeLabel}
+            </span>
+            {diagnostics.request !== undefined && (
+              <TokenRing
+                used={diagnostics.request.estimatedTokens}
+                limit={diagnostics.request.contextWindow}
+              />
+            )}
+            {diagnostics.compactionCount > 0 && (
+              <span>· 已压缩 {diagnostics.compactionCount} 次</span>
+            )}
+          </span>
+        </div>
+      </form>
     </section>
   )
 }

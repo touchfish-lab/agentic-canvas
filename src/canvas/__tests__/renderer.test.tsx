@@ -399,7 +399,7 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     expect(onSelect).toHaveBeenLastCalledWith(null)
   })
 
-  it('拖动超出画布边界时坐标被夹在画布内', () => {
+  it('拖动超出画布边界时坐标被夹在扩展区域内', () => {
     const store = createCanvasStore()
     store.applyTransaction(createTx([shape('r-clamp', 'rectangle', 10, 10)]))
     store.setSelection(['r-clamp'])
@@ -420,8 +420,8 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     })
     fireEvent.pointerUp(container.querySelector('svg') as Element, { pointerId: 11 })
 
-    // 600-100 / 400-60:元素必须完整留在画布内
-    expect(onMove).toHaveBeenCalledWith('r-clamp', { x: 500, y: 340 })
+    // 扩展区域最右下仍保留完整元素
+    expect(onMove).toHaveBeenCalledWith('r-clamp', { x: 2900, y: 1940 })
   })
 
   it('拖拽期间元素被改动时, 松手不覆盖新状态', () => {

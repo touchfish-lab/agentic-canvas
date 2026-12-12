@@ -90,7 +90,7 @@ function collectUserVisibleCopy(): string {
 /** 用工具条创建 n 个无标题矩形，返回画布上按创建顺序排列的元素 ID */
 function createRectangles(count: number): string[] {
   for (let index = 0; index < count; index += 1) {
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
   }
   const groups = Array.from(
     document.querySelectorAll<SVGGElement>('.canvas-frame svg g[data-type="shape"]'),

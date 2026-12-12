@@ -541,7 +541,7 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
     const elements = page.locator('.canvas-frame svg g[data-element-id]')
 
     // 新建一个矩形并保持选中
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(elements).toHaveCount(1)
     await expect(page.locator('.selbar-count')).toHaveText('已选 1')
     await waitForStableBox(toolbar)
