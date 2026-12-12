@@ -150,6 +150,8 @@ export interface CanvasCommandBarProps {
    * 抽屉展开时指令栏上方仍镜像显示同一进度，但改用 `command-bar-live-status` 避免 DOM 重复。
    */
   readonly liveStatusMirroredInDrawer?: boolean
+  readonly collapsed?: boolean
+  readonly onCollapsedChange?: (collapsed: boolean) => void
 }
 
 export function CanvasCommandBar({
@@ -173,6 +175,8 @@ export function CanvasCommandBar({
   modelControls,
   quickActionHint,
   liveStatusMirroredInDrawer = false,
+  collapsed: collapsedProp,
+  onCollapsedChange,
 }: CanvasCommandBarProps) {
   const {
     entries,
@@ -193,7 +197,15 @@ export function CanvasCommandBar({
   const [images, setImages] = useState<readonly AgentImage[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
   const [launcherHint, setLauncherHint] = useState<string | null>(null)
-  const [collapsed, setCollapsed] = useState(false)
+  const [internalCollapsed, setInternalCollapsed] = useState(false)
+  const effectiveCollapsed = collapsedProp ?? internalCollapsed
+  const setCollapsed = useCallback(
+    (next: boolean) => {
+      if (collapsedProp === undefined) setInternalCollapsed(next)
+      onCollapsedChange?.(next)
+    },
+    [collapsedProp, onCollapsedChange],
+  )
   const [multilineExpanded, setMultilineExpanded] = useState(false)
   const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
@@ -264,7 +276,10 @@ export function CanvasCommandBar({
   useEffect(() => {
     if (busy || locked) return
     const onPaste = (event: ClipboardEvent) => {
-      if (event.target instanceof Element && event.target.closest('.canvas-command-bar') !== null) {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('.canvas-command-bar, .agent-composer, .composer-shell') !== null
+      ) {
         return
       }
       const files = imageFilesFromTransfer(event.clipboardData)
@@ -275,7 +290,7 @@ export function CanvasCommandBar({
     }
     document.addEventListener('paste', onPaste)
     return () => document.removeEventListener('paste', onPaste)
-  }, [addImages, busy, locked])
+  }, [addImages, busy, locked, setCollapsed])
 
   const elementById = useMemo(
     () => new Map(canvasElements.map((item) => [item.id, item])),
@@ -485,7 +500,7 @@ export function CanvasCommandBar({
         dispatchPrompt(composed, [], refs)
       },
     }),
-    [composerBlocked, dispatchPrompt, elementById],
+    [composerBlocked, dispatchPrompt, elementById, setCollapsed],
   )
 
   const handleSubmit = () => {
@@ -584,7 +599,7 @@ export function CanvasCommandBar({
     effectiveReferencedElements.length > 0 &&
     selectedIds.length > 0
 
-  const isCollapsed = !isEmptyCanvas && collapsed
+  const isCollapsed = !isEmptyCanvas && effectiveCollapsed
   const isMultiline = isEmptyCanvas || multilineExpanded || input.includes('\n')
   const canSend =
     !locked &&

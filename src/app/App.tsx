@@ -2033,7 +2033,17 @@ function WorkspaceShell({
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
   const snapshot = useCanvasSnapshot(store)
 
-  const drawerAgentShowsLiveStatus = view === 'canvas' && !rightCollapsed && rightTab === 'agent'
+  const activeCanvasId = activeSession?.id ?? 'default'
+  const [launcherDismissedByCanvas, setLauncherDismissedByCanvas] = useState<
+    Readonly<Record<string, boolean>>
+  >({})
+  const dismissLauncher = useCallback(() => {
+    setLauncherDismissedByCanvas((prev) =>
+      prev[activeCanvasId] ? prev : { ...prev, [activeCanvasId]: true },
+    )
+  }, [activeCanvasId])
+  const rightAgentOpen = view === 'canvas' && !rightCollapsed && rightTab === 'agent'
+  const drawerAgentShowsLiveStatus = rightAgentOpen
   const activeActorId =
     collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
   const { undo, redo, canUndo, canRedo, previewEpisodeRevert, revertEpisode, revertedEpisodes } =
@@ -4022,6 +4032,31 @@ function WorkspaceShell({
     hasChips: false,
     mentionedIds: [],
   })
+  const showCenterLauncher =
+    elementCount === 0 &&
+    harness.entries.length === 0 &&
+    !harness.busy &&
+    !launcherDismissedByCanvas[activeCanvasId] &&
+    !rightAgentOpen
+  const [commandBarOverride, setCommandBarOverride] = useState<{
+    readonly forRightAgentOpen: boolean
+    readonly collapsed: boolean
+  } | null>(null)
+  const commandBarCollapsed =
+    commandBarOverride !== null && commandBarOverride.forRightAgentOpen === rightAgentOpen
+      ? commandBarOverride.collapsed
+      : rightAgentOpen
+  const handleCommandBarCollapsedChange = useCallback(
+    (nextCollapsed: boolean) => {
+      if (!nextCollapsed && rightAgentOpen) {
+        setRightCollapsed(true)
+        setCommandBarOverride(null)
+        return
+      }
+      setCommandBarOverride({ forRightAgentOpen: rightAgentOpen, collapsed: nextCollapsed })
+    },
+    [rightAgentOpen, setRightCollapsed],
+  )
 
   const focusCommandBar = useCallback(() => {
     if (view !== 'canvas') {
@@ -4391,7 +4426,11 @@ function WorkspaceShell({
           if (view === 'canvas') {
             setRightCollapsed(false)
             openRightTab('agent')
-            commandBarRef.current?.focus()
+            window.requestAnimationFrame(() => {
+              document
+                .querySelector<HTMLTextAreaElement>('.agent-sidebar-panel [data-agent-input]')
+                ?.focus()
+            })
             return
           }
           setView('feed')
@@ -5119,8 +5158,11 @@ function WorkspaceShell({
             <CanvasCommandBar
               modelControls={modelControls}
               ref={commandBarRef}
-              isEmptyCanvas={elementCount === 0}
+              isEmptyCanvas={showCenterLauncher}
+              collapsed={commandBarCollapsed}
+              onCollapsedChange={handleCommandBarCollapsedChange}
               onFirstPrompt={(text) => {
+                dismissLauncher()
                 if (
                   activeSession &&
                   isDefaultUntitledTitle(activeSession.title) &&
@@ -5785,7 +5827,10 @@ function WorkspaceShell({
               <div className="stage-bottom-stack">
                 <FloatingToolbar
                   activeTool={activeCreateTool}
-                  onToolChange={setActiveCreateTool}
+                  onToolChange={(tool) => {
+                    if (tool !== 'select' && tool !== 'pan') dismissLauncher()
+                    setActiveCreateTool(tool)
+                  }}
                   onCreateText={handleCreateText}
                   onCreateShape={handleCreateShape}
                 />
