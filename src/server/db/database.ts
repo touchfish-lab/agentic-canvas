@@ -12,7 +12,7 @@ import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 export const DEFAULT_SQLITE_DB_REL_PATH = '.data/agentic-canvas.db'
-export const CURRENT_DB_SCHEMA_VERSION = 1
+export const CURRENT_DB_SCHEMA_VERSION = 2
 
 export interface SqliteDatabaseOptions {
   /** 显式指定数据库文件路径或 `:memory:` */
@@ -29,12 +29,11 @@ interface SchemaMigration {
   readonly statements: readonly string[]
 }
 
-const MIGRATIONS: readonly SchemaMigration[] = [
-  {
-    version: 1,
-    name: 'initial_canvas_and_agent_schema',
-    statements: [
-      `CREATE TABLE IF NOT EXISTS canvas_sessions (
+const initialSchema: SchemaMigration = {
+  version: 1,
+  name: 'initial_canvas_and_agent_schema',
+  statements: [
+    `CREATE TABLE IF NOT EXISTS canvas_sessions (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
         document_json TEXT NOT NULL,
@@ -42,9 +41,9 @@ const MIGRATIONS: readonly SchemaMigration[] = [
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`,
-      `CREATE INDEX IF NOT EXISTS idx_canvas_sessions_updated_at
+    `CREATE INDEX IF NOT EXISTS idx_canvas_sessions_updated_at
         ON canvas_sessions(updated_at DESC)`,
-      `CREATE TABLE IF NOT EXISTS canvas_transactions (
+    `CREATE TABLE IF NOT EXISTS canvas_transactions (
         id TEXT PRIMARY KEY,
         session_id TEXT NOT NULL REFERENCES canvas_sessions(id) ON DELETE CASCADE,
         seq INTEGER NOT NULL,
@@ -55,11 +54,11 @@ const MIGRATIONS: readonly SchemaMigration[] = [
         payload_json TEXT NOT NULL,
         created_at INTEGER NOT NULL
       )`,
-      `CREATE INDEX IF NOT EXISTS idx_canvas_transactions_session_seq
+    `CREATE INDEX IF NOT EXISTS idx_canvas_transactions_session_seq
         ON canvas_transactions(session_id, seq ASC)`,
-      `CREATE INDEX IF NOT EXISTS idx_canvas_transactions_episode
+    `CREATE INDEX IF NOT EXISTS idx_canvas_transactions_episode
         ON canvas_transactions(session_id, episode)`,
-      `CREATE TABLE IF NOT EXISTS agent_session_events (
+    `CREATE TABLE IF NOT EXISTS agent_session_events (
         id TEXT PRIMARY KEY,
         session_id TEXT NOT NULL REFERENCES canvas_sessions(id) ON DELETE CASCADE,
         turn_id TEXT NOT NULL,
@@ -68,9 +67,9 @@ const MIGRATIONS: readonly SchemaMigration[] = [
         payload_json TEXT NOT NULL,
         created_at INTEGER NOT NULL
       )`,
-      `CREATE INDEX IF NOT EXISTS idx_agent_session_events_session_seq
+    `CREATE INDEX IF NOT EXISTS idx_agent_session_events_session_seq
         ON agent_session_events(session_id, seq ASC)`,
-      `CREATE TABLE IF NOT EXISTS llm_cache (
+    `CREATE TABLE IF NOT EXISTS llm_cache (
         cache_key TEXT PRIMARY KEY,
         provider TEXT NOT NULL,
         model TEXT NOT NULL,
@@ -80,9 +79,32 @@ const MIGRATIONS: readonly SchemaMigration[] = [
         created_at INTEGER NOT NULL,
         expires_at INTEGER
       )`,
-      `CREATE INDEX IF NOT EXISTS idx_llm_cache_provider_model
+    `CREATE INDEX IF NOT EXISTS idx_llm_cache_provider_model
         ON llm_cache(provider, model)`,
-    ],
+  ],
+}
+
+// 副本与原画布保留相同的事件及事务 ID，唯一性只在画布内成立。
+const scopedHistoryTables = ['canvas_transactions', 'agent_session_events']
+const MIGRATIONS: readonly SchemaMigration[] = [
+  initialSchema,
+  {
+    version: 2,
+    name: 'scope_history_by_session',
+    statements: scopedHistoryTables.flatMap((table) => {
+      const ddl = initialSchema.statements.find((sql) =>
+        sql.startsWith('CREATE TABLE IF NOT EXISTS ' + table + ' ('),
+      )!
+      return [
+        `ALTER TABLE ${table} RENAME TO ${table}_v1`,
+        ddl
+          .replace('id TEXT PRIMARY KEY', 'id TEXT NOT NULL')
+          .replace(/\)$/, ', PRIMARY KEY (session_id, id))'),
+        `INSERT INTO ${table} SELECT * FROM ${table}_v1`,
+        `DROP TABLE ${table}_v1`,
+        ...initialSchema.statements.filter((sql) => sql.includes('ON ' + table + '(')),
+      ]
+    }),
   },
 ]
 
@@ -201,12 +223,12 @@ export class SqliteDatabaseManager {
     const conn = this.getConnection()
     const isOuter = this.transactionDepth === 0
     const savepointName = `sp_${this.transactionDepth}`
-    this.transactionDepth += 1
     if (isOuter) {
       conn.exec('BEGIN IMMEDIATE')
     } else {
       conn.exec(`SAVEPOINT ${savepointName}`)
     }
+    this.transactionDepth += 1
     try {
       const result = work(conn)
       if (isOuter) {

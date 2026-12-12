@@ -280,6 +280,18 @@ export class PersistenceService {
     const activeId = typeof rawPayload.activeId === 'string' ? rawPayload.activeId : ''
 
     this.dbManager.runInTransaction(() => {
+      // 浏览器快照可能只包含部分会话。自动同步只合并较新的记录，删除走显式 DELETE。
+      if (rawPayload.merge === true) {
+        for (const session of parsedSessions) {
+          const existing = this.sessionsRepo.findById(session.id)
+          if (existing && existing.updatedAt >= session.updatedAt) {
+            if (session.id === activeId) this.sessionsRepo.setActive(activeId)
+            continue
+          }
+          this.upsertSession(session.id, session, session.id === activeId)
+        }
+        return
+      }
       this.sessionsRepo.replaceAll(parsedSessions, activeId)
       for (const session of parsedSessions) {
         this.transactionsRepo.replaceSessionTransactions(
@@ -357,6 +369,7 @@ export class PersistenceService {
         this.sessionsRepo.upsert({
           id: trimmedId,
           title: '未命名画布',
+          updatedAt: 0,
           document: createEmptyCanvasDocument({ id: trimmedId, title: '未命名画布' }),
         })
       }

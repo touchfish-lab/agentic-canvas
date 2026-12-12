@@ -106,6 +106,21 @@ describe('SQLite OOP Repositories', () => {
     expect(agentEvents.count()).toBe(0)
   })
 
+  it('复制保留同 ID 历史，删除副本不影响原画布', () => {
+    for (const id of ['original', 'copy']) {
+      sessions.upsert({ id, title: id, document: createEmptyCanvasDocument({ id, title: id }) })
+      transactions.replaceSessionTransactions(id, [makeTransaction('same')])
+      agentEvents.replaceSessionEvents(id, [
+        { id: 'same', turnId: 'turn', kind: 'user', at: 123, text: id },
+      ])
+    }
+    expect(transactions.count()).toBe(2)
+    expect(agentEvents.findById(['copy', 'same'])?.event.text).toBe('copy')
+    sessions.deleteById('copy')
+    expect(transactions.findById(['original', 'same'])?.transaction.id).toBe('same')
+    expect(agentEvents.findById(['original', 'same'])?.event.text).toBe('original')
+  })
+
   it('TransactionRepository 与 AgentEventRepository 遵守容量上限裁剪', () => {
     sessions.upsert({
       id: 'c-limit',

@@ -1157,9 +1157,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   const sessionsWarning = sessionsLoad.warning
   const { sessions, activeId } = sessionState
   const activeIdRef = useRef(activeId)
-  const sessionStateRef = useRef(sessionState)
-  const remoteSyncReadyRef = useRef(false)
-  const skipNextRemoteSyncRef = useRef(false)
+  const [remoteSyncReady, setRemoteSyncReady] = useState(false)
+  const clearingSessions = useRef(false)
   const activeSession = sessions.find((session) => session.id === activeId) ?? sessions[0]
 
   // 工作台始终停在画布视图;全屏对话视图只能从「更多画布操作」主动进入
@@ -1390,19 +1389,14 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     activeIdRef.current = activeId
   }, [activeId])
   useEffect(() => {
-    sessionStateRef.current = sessionState
-  }, [sessionState])
-
-  useEffect(() => {
     if (!autoSyncProviderSettings) return
     let cancelled = false
     void fetchRemoteSessionsState().then((remoteState) => {
       if (cancelled) return
-      remoteSyncReadyRef.current = true
+      setRemoteSyncReady(true)
       const action = reconcileSessionsOnStartup(sessionsLoad, remoteState)
       if (action.kind === 'merge-remote') {
         if (!shouldAutoHydrateRemoteSessions(remoteState)) return
-        skipNextRemoteSyncRef.current = true
         setSessionState((prev) => {
           const existingIds = new Set(prev.sessions.map((s) => s.id))
           const appended = action.sessionsToAppend.filter((s) => !existingIds.has(s.id))
@@ -1412,8 +1406,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             sessions: [...prev.sessions, ...appended],
           }
         })
-      } else if (action.kind === 'push-local') {
-        void syncRemoteSessionsState(sessionStateRef.current)
       }
     })
     return () => {
@@ -1426,20 +1418,17 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   }, [saveTracker, sessionState])
 
   useEffect(() => {
-    if (!autoSyncProviderSettings || !remoteSyncReadyRef.current) return
-    if (skipNextRemoteSyncRef.current) {
-      skipNextRemoteSyncRef.current = false
-      return
-    }
+    if (!autoSyncProviderSettings || !remoteSyncReady) return
+
     const hasSubstantive = sessionState.sessions.some(isSubstantiveCanvasSession)
     if (!hasSubstantive && sessionState.sessions.length <= 1) return
     const timer = window.setTimeout(() => {
-      void syncRemoteSessionsState(sessionState)
+      if (!clearingSessions.current) void syncRemoteSessionsState(sessionState)
     }, 300)
     return () => {
       window.clearTimeout(timer)
     }
-  }, [autoSyncProviderSettings, sessionState])
+  }, [autoSyncProviderSettings, remoteSyncReady, sessionState])
 
   useEffect(() => {
     const canvasId = activeSession?.id ?? 'default'
@@ -1635,7 +1624,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       if (key.startsWith('ac::')) window.localStorage.removeItem(key)
     }
     if (autoSyncProviderSettings) {
-      void syncRemoteSessionsState({ sessions: [], activeId: '' })
+      clearingSessions.current = true
+      void Promise.all(sessions.map(({ id }) => deleteRemoteSession(id)))
         .catch(() => false)
         .finally(() => {
           window.location.reload()
@@ -1813,7 +1803,10 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
           onConfirm={doClearAllCanvas}
           onCancel={() => setConfirmClearAllOpen(false)}
         >
-          <p>所有画布、对话记录和 Agent 历史都会从本机删除，这个操作不能撤销。</p>
+          <p>
+            列表中的所有画布、对话记录和 Agent
+            历史都会从本机及已连接的数据库删除，这个操作不能撤销。
+          </p>
         </ConfirmDialog>
       )}
     </div>

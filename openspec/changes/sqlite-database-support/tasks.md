@@ -15,4 +15,4 @@
 - [x] 4.3 完成远程 `main@origin`（#191/#154/#159/#193）变基与 `AGENTIC_DB_AUTO_HYDRATE` E2E 隔离适配
 - [x] 4.4 补充 `Dockerfile` / `docker-compose.yml`、UML 2.x 建模、16 章课程实验报告与团队贡献模板
 - [x] 4.5 运行全量静态检查、单测、无头评测、构建、69/69 矩阵覆盖与 OpenSpec 严格校验
-- [ ] 4.6 安装 Playwright Chromium 浏览器并运行真机端到端回归（`npx playwright install chromium && npm run test:e2e`）
+- [x] 4.6 安装 Playwright Chromium 浏览器并运行真机端到端回归（`npx playwright install chromium && npm run test:e2e`）

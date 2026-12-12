@@ -278,7 +278,10 @@ interface RawTransactionRow {
 /**
  * 归因事务仓储。
  */
-export class TransactionRepository extends BaseRepository<CanvasTransactionRecord, string> {
+export class TransactionRepository extends BaseRepository<
+  CanvasTransactionRecord,
+  readonly [string, string]
+> {
   constructor(dbManager: SqliteDatabaseManager) {
     super(dbManager, 'canvas_transactions')
   }
@@ -293,14 +296,14 @@ export class TransactionRepository extends BaseRepository<CanvasTransactionRecor
     }
   }
 
-  public findById(id: string): CanvasTransactionRecord | null {
+  public findById([sessionId, id]: readonly [string, string]): CanvasTransactionRecord | null {
     const row = this.connection
       .prepare(
         `SELECT id, session_id, seq, payload_json, created_at
          FROM canvas_transactions
-         WHERE id = ?`,
+         WHERE session_id = ? AND id = ?`,
       )
-      .get(id) as RawTransactionRow | undefined
+      .get(sessionId, id) as RawTransactionRow | undefined
     return row === undefined ? null : this.mapRow(row)
   }
 
@@ -348,8 +351,7 @@ export class TransactionRepository extends BaseRepository<CanvasTransactionRecor
         `INSERT INTO canvas_transactions
            (id, session_id, seq, origin, actor_id, episode, hlc, payload_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           session_id = excluded.session_id,
+         ON CONFLICT(session_id,id) DO UPDATE SET
            seq = excluded.seq,
            origin = excluded.origin,
            actor_id = excluded.actor_id,
@@ -391,8 +393,7 @@ export class TransactionRepository extends BaseRepository<CanvasTransactionRecor
         `INSERT INTO canvas_transactions
            (id, session_id, seq, origin, actor_id, episode, hlc, payload_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           session_id = excluded.session_id,
+         ON CONFLICT(session_id,id) DO UPDATE SET
            origin = excluded.origin,
            actor_id = excluded.actor_id,
            episode = excluded.episode,
@@ -422,8 +423,10 @@ export class TransactionRepository extends BaseRepository<CanvasTransactionRecor
     })
   }
 
-  public deleteById(id: string): boolean {
-    const result = this.connection.prepare('DELETE FROM canvas_transactions WHERE id = ?').run(id)
+  public deleteById([sessionId, id]: readonly [string, string]): boolean {
+    const result = this.connection
+      .prepare('DELETE FROM canvas_transactions WHERE session_id = ? AND id = ?')
+      .run(sessionId, id)
     return result.changes > 0
   }
 
@@ -448,7 +451,10 @@ interface RawAgentEventRow {
 /**
  * Agent 会话事件仓储（支持按画布 ID 持久化与 1000 条上限裁剪）。
  */
-export class AgentEventRepository extends BaseRepository<AgentEventRecord, string> {
+export class AgentEventRepository extends BaseRepository<
+  AgentEventRecord,
+  readonly [string, string]
+> {
   constructor(dbManager: SqliteDatabaseManager) {
     super(dbManager, 'agent_session_events')
   }
@@ -465,14 +471,14 @@ export class AgentEventRepository extends BaseRepository<AgentEventRecord, strin
     }
   }
 
-  public findById(id: string): AgentEventRecord | null {
+  public findById([sessionId, id]: readonly [string, string]): AgentEventRecord | null {
     const row = this.connection
       .prepare(
         `SELECT id, session_id, turn_id, kind, seq, payload_json, created_at
          FROM agent_session_events
-         WHERE id = ?`,
+         WHERE session_id = ? AND id = ?`,
       )
-      .get(id) as RawAgentEventRow | undefined
+      .get(sessionId, id) as RawAgentEventRow | undefined
     return row === undefined ? null : this.mapRow(row)
   }
 
@@ -508,8 +514,7 @@ export class AgentEventRepository extends BaseRepository<AgentEventRecord, strin
         `INSERT INTO agent_session_events
            (id, session_id, turn_id, kind, seq, payload_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           session_id = excluded.session_id,
+         ON CONFLICT(session_id,id) DO UPDATE SET
            turn_id = excluded.turn_id,
            kind = excluded.kind,
            seq = excluded.seq,
@@ -529,8 +534,10 @@ export class AgentEventRepository extends BaseRepository<AgentEventRecord, strin
     })
   }
 
-  public deleteById(id: string): boolean {
-    const result = this.connection.prepare('DELETE FROM agent_session_events WHERE id = ?').run(id)
+  public deleteById([sessionId, id]: readonly [string, string]): boolean {
+    const result = this.connection
+      .prepare('DELETE FROM agent_session_events WHERE session_id = ? AND id = ?')
+      .run(sessionId, id)
     return result.changes > 0
   }
 

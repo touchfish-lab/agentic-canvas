@@ -15,6 +15,24 @@ describe('PersistenceService 与 /api/db/* 处理器', () => {
     service.close()
   })
 
+  it('自动同步不会删除未加载的画布或以旧快照覆盖新文档', () => {
+    const session = {
+      id: 'a',
+      title: '新',
+      document: createEmptyCanvasDocument({ id: 'a', title: '新' }),
+      updatedAt: 30,
+    }
+    service.saveSessionsState({ sessions: [session, { ...session, id: 'b' }], activeId: 'b' })
+    const result = service.saveSessionsState({
+      merge: true,
+      sessions: [{ ...session, title: '旧', updatedAt: 10 }],
+      activeId: 'a',
+    })
+    expect(result.sessions).toHaveLength(2)
+    expect(result.sessions.find((s) => s.id === 'a')?.title).toBe('新')
+    expect(result.activeId).toBe('a')
+  })
+
   it('支持多画布会话保存、查询、单画布更新与级联删除', async () => {
     const doc1 = createEmptyCanvasDocument({ id: 'doc-1', title: '画布一' })
     const doc2 = createEmptyCanvasDocument({ id: 'doc-2', title: '画布二' })

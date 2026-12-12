@@ -7,7 +7,12 @@
  * - 后端不可用时静默降级，不阻塞画布交互。
  */
 
-import type { CanvasSession, CanvasSessionState, CanvasSessionsLoadResult } from './canvasSessions'
+import {
+  isRecoverableDocument,
+  type CanvasSession,
+  type CanvasSessionState,
+  type CanvasSessionsLoadResult,
+} from './canvasSessions'
 
 export function isSubstantiveCanvasSession(session: CanvasSession): boolean {
   return (
@@ -43,7 +48,7 @@ export async function fetchRemoteSessionsState(
         typeof (item as Partial<CanvasSession>).id === 'string' &&
         typeof (item as Partial<CanvasSession>).title === 'string' &&
         typeof (item as Partial<CanvasSession>).updatedAt === 'number' &&
-        (item as Partial<CanvasSession>).document !== undefined,
+        isRecoverableDocument((item as Partial<CanvasSession>).document),
     )
     const activeId =
       typeof data.activeId === 'string' && sessions.some((s) => s.id === data.activeId)
@@ -96,7 +101,7 @@ export async function syncRemoteSessionsState(
     const response = await fetchImpl('/api/db/sessions', {
       method: 'PUT',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify(state),
+      body: JSON.stringify({ ...state, merge: true }),
     })
     return response.ok
   } catch {

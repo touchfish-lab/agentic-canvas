@@ -56,7 +56,7 @@ describe('SqliteDatabaseManager', () => {
     const dbPath = createTempDbPath('nested/agentic.db')
     const first = new SqliteDatabaseManager({ dbPath })
     expect(existsSync(dbPath)).toBe(true)
-    expect(first.getSchemaVersion()).toBe(1)
+    expect(first.getSchemaVersion()).toBe(CURRENT_DB_SCHEMA_VERSION)
 
     const fkRow = first.getConnection().prepare('PRAGMA foreign_keys').get() as {
       foreign_keys: number
@@ -65,7 +65,7 @@ describe('SqliteDatabaseManager', () => {
     first.close()
 
     const second = new SqliteDatabaseManager({ dbPath })
-    expect(second.getSchemaVersion()).toBe(1)
+    expect(second.getSchemaVersion()).toBe(CURRENT_DB_SCHEMA_VERSION)
     second.close()
   })
 

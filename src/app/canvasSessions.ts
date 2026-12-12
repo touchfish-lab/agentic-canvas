@@ -75,7 +75,7 @@ function sanitizeTransactions(value: unknown): readonly AttributedTransaction[] 
  * 若把未经校验的文档交给 `store.reset`,结构不变量会在 effect 中抛错并卸载整棵树
  * (表现为整页白屏),因此这里在读取边界就按与 store 相同的规则校验一遍。
  */
-function isRecoverableDocument(value: unknown): boolean {
+export function isRecoverableDocument(value: unknown): boolean {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const document = value as Partial<CanvasDocument>
   if (typeof document.schemaVersion !== 'number') return false
