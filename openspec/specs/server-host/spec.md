@@ -48,6 +48,10 @@
 - **WHEN** 客户端向 `POST /api/settings/providers/test` 提交草稿供应商参数或复用已存密钥发起连通性探测
 - **THEN** 服务端代发最小上游探测请求，成功时返回 `ok: true` 与 `latencyMs`，鉴权失败/模型不存在/网络异常时返回 `ok: false` 与明确中文错误原因
 
+#### Scenario: 多档案与独立搜索设置
+- **WHEN** 用户保存多个服务商并设置搜索引擎，随后切换或删除单一服务商
+- **THEN** 两种宿主均保留其他档案和搜索开关，通过 models 和 search-test 接口分别拉取模型和测试搜索
+
 ### Requirement: 同源图片代理对 3xx 畸形重定向与二次跳转 SSRF 须具备完整防护与验证
 `src/server/image-proxy.ts` 在处理 `3xx` 重定向响应时 MUST 捕获畸形 `Location` URL 解析异常并返回 HTTP `502` JSON 错误（附带 `x-content-type-options: nosniff`），且每跳重定向目标均 MUST 重新通过公网 SSRF 校验；配套离线单元测试须覆盖上述防护及上游异常、超长声明与空响应体分支，使 `src/server/image-proxy.ts` 分支覆盖率不低于 `95%`。
 
@@ -65,3 +69,26 @@
 #### Scenario: 畸形帧或缺失握手键时安全断开并回收房间状态
 - **WHEN** 客户端发起缺失 `Sec-WebSocket-Key` 的升级请求，或在已连接状态下发送超限/孤立续帧或触发套接字写入异常
 - **THEN** 服务端返回 `400` 或发送关闭帧并执行连接清理，房间在线成员与房间计数保持一致无泄漏
+
+### Requirement: 服务端 SQLite 持久化与双宿主 API 一致性
+
+独立 Node 服务端（`createAgenticServer`）与 Vite 开发/预览代理中间件必须（MUST）基于 SQLite（默认 `.data/agentic-canvas.db`，支持 `AGENTIC_DB_PATH` 覆盖）提供一致的持久化接口，包括 `/api/db/health`（`GET`）、`/api/db/sessions`（`GET` / `PUT`）、`/api/db/sessions/:id`（`PUT` / `DELETE`）、`/api/db/agent-sessions/:canvasId`（`GET` / `PUT` / `DELETE`）与 `/api/db/cache/stats`（`GET`）/ `/api/db/cache`（`DELETE`）；所有写入画布文档必须（MUST）校验结构合法性，非法请求返回 HTTP 400 且不得（MUST NOT）破坏数据库已有事务一致性。
+
+#### Scenario: 画布会话与归因事务落库及级联清理
+
+- **WHEN** 客户端通过 `PUT /api/db/sessions` 保存包含多个画布会话、画布文档与归因事务的数据后重新请求 `GET /api/db/sessions`，随后调用 `DELETE /api/db/sessions/:id`
+- **THEN** 重新查询返回完整一致的会话、文档、活跃画布标识与事务列表；删除指定会话后，其关联的 `canvas_transactions` 与 `agent_session_events` 记录级联清除
+
+#### Scenario: 写入非法画布文档被持久化边界拒绝
+
+- **WHEN** 客户端向 `PUT /api/db/sessions/:id` 提交缺失或破坏结构不变量的画布文档
+- **THEN** 服务端返回 HTTP 400 并附带明确中文错误信息，数据库已有画布与事务记录保持不变
+
+### Requirement: 可控 LLM 代理响应缓存
+
+当启用 `ENABLE_LLM_CACHE=1` 时，模型代理接口（`/api/openai/*`、`/api/anthropic/*`）必须（MUST）将可缓存的模型响应持久化至 SQLite `llm_cache` 表，在收到相同上游协议、模型与规范化请求体时命中缓存并返回响应头 `X-Agentic-Cache: HIT`（未命中时返回 `MISS`），且必须（MUST）支持通过 `DELETE /api/db/cache` 清空缓存与 `GET /api/db/cache/stats` 查询命中统计。
+
+#### Scenario: 重复模型请求命中 SQLite 缓存并可观测
+
+- **WHEN** 在开启 `ENABLE_LLM_CACHE=1` 条件下连续两次向 `/api/openai/chat/completions` 发送完全相同的对话请求
+- **THEN** 首次请求转发上游并标记 `X-Agentic-Cache: MISS`，第二次请求直接命中 SQLite 缓存、标记 `X-Agentic-Cache: HIT` 且不再触发重复上游请求，缓存统计命中次数加 1
