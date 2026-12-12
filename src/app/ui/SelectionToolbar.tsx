@@ -317,7 +317,7 @@ function SelectionToolbarContent({
     }
     moreItems.push({
       id: 'history',
-      label: '查看元素操作日志',
+      label: '查看元素轨迹',
       title: '在操作日志中追溯修改历史',
       testId: 'selection-more-item-history',
       icon: <HistoryIcon size={14} />,
@@ -402,7 +402,7 @@ function SelectionToolbarContent({
             type="button"
             className="selbar-icon-btn"
             title="在操作日志中追溯修改历史"
-            aria-label="查看元素操作日志"
+            aria-label="查看元素轨迹"
             onClick={() => onViewHistory(firstId)}
           >
             <HistoryIcon size={14} />

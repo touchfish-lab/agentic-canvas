@@ -7,7 +7,7 @@ import {
 } from '../helpers/workbench'
 
 test.describe('F1 画布手工建图与真实几何交互', () => {
-  test('@F1.1 工具栏一键创建文本与全部 6 种几何图形', async ({ page }) => {
+  test('@F1.1 工具栏双击创建文本与全部 6 种几何图形', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
 
     const tools = [
@@ -20,7 +20,7 @@ test.describe('F1 画布手工建图与真实几何交互', () => {
       'toolbar-create-star',
     ]
     for (const testId of tools) {
-      await page.getByTestId(testId).click()
+      await page.getByTestId(testId).dblclick()
     }
 
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(7)

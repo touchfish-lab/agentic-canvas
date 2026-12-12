@@ -161,7 +161,7 @@ describe('「新建画布？」确认弹窗文案(issue #152)', () => {
     expect(canvases.find((canvas) => canvas.id === RELEASE.id)).toMatchObject({
       title: RELEASE.title,
       active: false,
-      meta: '3 项',
+      meta: '3 个元素',
     })
     expect(canvases.filter((canvas) => canvas.active)).toHaveLength(1)
     expect(window.localStorage.getItem(agentSessionStorageKey(RELEASE.id))).toBe('[]')

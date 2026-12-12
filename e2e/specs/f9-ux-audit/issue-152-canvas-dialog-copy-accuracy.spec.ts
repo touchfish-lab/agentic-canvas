@@ -138,7 +138,7 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
       id: releaseId,
       title: '发布计划',
       active: false,
-      meta: '6 项',
+      meta: '6 个元素',
     })
     expect(canvases.filter((canvas) => canvas.active)).toHaveLength(1)
     expect(
@@ -165,7 +165,7 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
     // 再建两张画布:列表按更新时间倒序,最后建的在最前
     // (发布计划先建并改名、原型草图其后放 1 个元素、会议纪要最后;改名后「未命名画布」被释放,新画布依次取到它)
     await createCanvasFromWorkspace(page, true)
-    await page.getByTestId('toolbar-create-star').click()
+    await page.getByTestId('toolbar-create-star').dblclick()
     await expect(canvasElements(page)).toHaveCount(1)
     const prototypeId = await activeCanvasId(page)
     await createCanvasFromWorkspace(page, true)
@@ -173,8 +173,8 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
     const notesId = await activeCanvasId(page)
     expect(await readRecentCanvases(page)).toEqual([
       { id: notesId, title: '未命名画布 2', active: true, meta: '当前' },
-      { id: prototypeId, title: '未命名画布', active: false, meta: '1 项' },
-      { id: releaseId, title: '发布计划', active: false, meta: '6 项' },
+      { id: prototypeId, title: '未命名画布', active: false, meta: '1 个元素' },
+      { id: releaseId, title: '发布计划', active: false, meta: '6 个元素' },
     ])
 
     // 1. 关闭最新的一张:说明点名剩余画布里的第一个「未命名画布」,不写「返回首页」

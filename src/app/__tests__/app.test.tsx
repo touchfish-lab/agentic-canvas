@@ -34,10 +34,10 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     expect(screen.queryByTestId('right-workbench')).toBeNull()
   })
 
-  it('侧栏 AI 协作入口展开抽屉并聚焦统一画布指令栏', async () => {
+  it('顶栏展开 AI 助手并聚焦输入框', async () => {
     render(<App />)
 
-    fireEvent.click(document.querySelectorAll('.nav-item')[1] as HTMLElement)
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
 
     expect(screen.getByTestId('right-workbench')).toBeTruthy()
     await waitFor(() => {
@@ -93,11 +93,12 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
   })
 
   it('空画布启动: 工具栏与画布渲染, 无恢复提示', () => {
-    const { getByTestId, getByText } = render(<App />)
+    const { getByTestId } = render(<App />)
     enterWorkspace()
 
     expect(getByTestId('toolbar-create-text')).toBeTruthy()
-    expect(getByText('元素 0')).toBeTruthy()
+    expect(screen.queryByText('元素 0')).toBeNull()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
     expect(document.querySelector('[data-component="canvas-view"] svg')).not.toBeNull()
     expect(document.querySelector('[data-testid="restore-warning"]')).toBeNull()
   })
@@ -121,8 +122,8 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
   it('从连接点拖到已有图形创建连线', () => {
     const { getByTestId } = render(<App />)
     enterWorkspace()
-    fireEvent.click(getByTestId('toolbar-create-rectangle'))
-    fireEvent.click(getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(getByTestId('toolbar-create-rectangle'))
     const first = document.querySelectorAll('[data-type="shape"]')[0] as SVGGElement
     fireEvent.click(first)
     const port = document.querySelector(
@@ -153,7 +154,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()
 
-    fireEvent.click(getByTestId('toolbar-create-text'))
+    fireEvent.doubleClick(getByTestId('toolbar-create-text'))
 
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
     expect(getByText('元素 1')).toBeTruthy()
@@ -182,8 +183,8 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
   it('重新挂载(模拟刷新)后画布从 localStorage 恢复', () => {
     const first = render(<App />)
     enterWorkspace()
-    fireEvent.click(first.getByTestId('toolbar-create-text'))
-    fireEvent.click(first.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(first.getByTestId('toolbar-create-text'))
+    fireEvent.doubleClick(first.getByTestId('toolbar-create-rectangle'))
     expect(first.getByText('元素 2')).toBeTruthy()
     first.unmount()
 
@@ -197,7 +198,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
   it('创建元素后可以撤销/重做', async () => {
     const { getByTestId, getByRole } = render(<App />)
     enterWorkspace()
-    fireEvent.click(getByTestId('toolbar-create-text'))
+    fireEvent.doubleClick(getByTestId('toolbar-create-text'))
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
 
     const undo = getByRole('button', { name: '撤销' })
@@ -214,7 +215,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
   it('关闭当前画布后换上空白画布,并删除该画布会话', async () => {
     const { getByTestId } = render(<App />)
     enterWorkspace()
-    fireEvent.click(getByTestId('toolbar-create-text'))
+    fireEvent.doubleClick(getByTestId('toolbar-create-text'))
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
 
     fireEvent.click(screen.getByTestId('canvas-more-btn'))
@@ -229,7 +230,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
   it('新建画布直接打开新空白画布', async () => {
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()
-    fireEvent.click(getByTestId('toolbar-create-text'))
+    fireEvent.doubleClick(getByTestId('toolbar-create-text'))
     expect(getByText('元素 1')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
@@ -244,7 +245,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
   it('新建画布后, 左侧仍保留旧画布入口', async () => {
     const { getByTestId } = render(<App />)
     enterWorkspace()
-    fireEvent.click(getByTestId('toolbar-create-text'))
+    fireEvent.doubleClick(getByTestId('toolbar-create-text'))
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
@@ -264,15 +265,16 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
   it('最近画布列表可以切换回上一张画布', () => {
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()
-    fireEvent.click(getByTestId('toolbar-create-text'))
+    fireEvent.doubleClick(getByTestId('toolbar-create-text'))
 
     fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
     enterWorkspace()
-    expect(getByText('元素 0')).toBeTruthy()
+    expect(screen.queryByText('元素 0')).toBeNull()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
 
-    fireEvent.click(getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(getByTestId('toolbar-create-rectangle'))
     expect(getByText('元素 1')).toBeTruthy()
 
     // 列表按更新时间倒序,当前画布不一定在首位:按是否为当前项挑选要切过去的画布
@@ -296,7 +298,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
   it('切换画布时内联编辑器收起, 不会把旧画布的输入带到新画布', () => {
     const { getByTestId } = render(<App />)
     enterWorkspace()
-    fireEvent.click(getByTestId('toolbar-create-text'))
+    fireEvent.doubleClick(getByTestId('toolbar-create-text'))
 
     fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '新建画布' }))
@@ -321,7 +323,8 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     render(<App />)
     enterWorkspace()
 
-    fireEvent.click(screen.getByRole('button', { name: '执行历史' }))
+    openDrawer()
+    fireEvent.click(screen.getByTestId('right-tab-audit'))
 
     // 不再进入全屏对话视图:停在画布同屏视图并直接切到「操作日志」标签
     expect(screen.getByTestId('audit-timeline')).toBeTruthy()
@@ -334,7 +337,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     enterWorkspace()
 
     const dock = openDrawer()
-    const commandBar = screen.getByTestId('command-bar-launcher')
+    const commandBar = screen.getByTestId('right-workbench')
     fireEvent.change(within(commandBar).getByLabelText('指令输入'), {
       target: { value: '帮我调整当前画布' },
     })
@@ -349,10 +352,11 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     adapter.setRawItem('canvas', 'agentic_canvas_doc', '{ corrupt-data ')
 
     // 不主动调用 enterWorkspace:验证真实用户路径——损坏后停在首页也必须看到提示
-    const { getByTestId, getByText } = render(<App />)
+    const { getByTestId } = render(<App />)
 
     expect(getByTestId('restore-warning')).toBeTruthy()
-    expect(getByText('元素 0')).toBeTruthy()
+    expect(screen.queryByText('元素 0')).toBeNull()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
   })
 
@@ -360,10 +364,11 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     // 绕过适配器, 模拟浏览器中数据被写坏的实际情况
     window.localStorage.setItem('ac::canvas::agentic_canvas_doc', '{ corrupt-data ')
 
-    const { getByTestId, getByText } = render(<App />)
+    const { getByTestId } = render(<App />)
 
     expect(getByTestId('restore-warning')).toBeTruthy()
-    expect(getByText('元素 0')).toBeTruthy()
+    expect(screen.queryByText('元素 0')).toBeNull()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
   })
 
@@ -400,11 +405,12 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
       }),
     )
 
-    const { getByTestId, getByText } = render(<App />)
+    const { getByTestId } = render(<App />)
 
     // 页面仍在(未白屏), bad session 被跳过, 以空画布继续
     expect(getByTestId('sessions-warning')).toBeTruthy()
-    expect(getByText('元素 0')).toBeTruthy()
+    expect(screen.queryByText('元素 0')).toBeNull()
+    expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
     expect(document.querySelector('.app-shell')).not.toBeNull()
   })
@@ -498,16 +504,16 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(6)
     expect(screen.getByText('元素 6')).toBeTruthy()
 
-    // 通过顶栏更多菜单切回全屏对话视图(入口与页面标题统一叫「AI 协作」, issue #155):
+    // 通过顶栏更多菜单切回全屏对话视图(入口与页面标题统一叫「AI 助手」, issue #155):
     // Agent 消息与执行摘要仍在, 不因切换视图丢状态
     fireEvent.click(screen.getByTestId('canvas-more-btn'))
-    fireEvent.click(screen.getByRole('menuitem', { name: /^AI 协作/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^AI 助手/ }))
     const reopenedFeedShell = document.querySelector<HTMLElement>('.feed-shell')!
     expect(await within(reopenedFeedShell).findByTestId('exec-episode-summary')).toHaveTextContent(
       '1 次工具调用 · 影响 6 个元素',
     )
     expect(within(reopenedFeedShell).getByText('画一个三层架构图')).toBeTruthy()
-    expect(screen.getByRole('heading', { level: 2, name: 'AI 协作' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'AI 助手' })).toBeTruthy()
   })
 
   it('StrictMode 下首轮 prompt 不会被 cleanup 误取消', async () => {
@@ -518,7 +524,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     )
 
     const dock = openDrawer()
-    const commandBar = screen.getByTestId('command-bar-launcher')
+    const commandBar = screen.getByTestId('right-workbench')
     fireEvent.change(within(commandBar).getByLabelText('指令输入'), {
       target: { value: '画一个三层架构图' },
     })
@@ -537,7 +543,7 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
 
     // 未命中规则的指令不再创建元素（issue #149），这里改用离线演示明确支持的示例流程
     const dock = openDrawer()
-    const commandBar = screen.getByTestId('command-bar-launcher')
+    const commandBar = screen.getByTestId('right-workbench')
     fireEvent.change(within(commandBar).getByLabelText('指令输入'), {
       target: { value: '生成示例流程图' },
     })

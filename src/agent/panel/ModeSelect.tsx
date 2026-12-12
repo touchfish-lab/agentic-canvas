@@ -79,6 +79,9 @@ export function ModeSelect({
   const current = options.find((option) => option.value === value) ?? options[0]
   const rootClass = className === undefined ? 'mode-select' : `mode-select ${className}`
 
+  // 网关会把工作区路径附在模型名前，紧凑入口保留末段，完整标识仍可悬停或展开查看。
+  const label = current?.label ?? fallbackLabel ?? ''
+  const shortLabel = label.length > 32 ? label.split('/').pop() || label : label
   return (
     <div ref={rootRef} className={rootClass} data-open={open ? '' : undefined}>
       {/* 语义层:视觉隐藏,但保持 combobox 角色与原生 change 事件 */}
@@ -107,7 +110,9 @@ export function ModeSelect({
         title={busy ? '本轮结束后可切换模式' : '切换离线演示与真实模型'}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="mode-trigger-label">{current?.label ?? fallbackLabel}</span>
+        <span className="mode-trigger-label" title={label}>
+          {shortLabel}
+        </span>
         <span className="mode-trigger-chevron" aria-hidden="true" />
       </button>
 

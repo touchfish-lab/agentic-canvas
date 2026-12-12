@@ -114,7 +114,7 @@ describe('保存失败可见、可恢复（issue #159）', () => {
     expect(screen.queryByTestId('save-export-backup-btn')).toBeNull()
 
     const restore = failLocalStorageWrites()
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
 
     await waitFor(() => expect(saveStatus()).toHaveAttribute('data-save-state', 'failed'))
     expect(saveStatus()).toHaveTextContent('保存失败：浏览器本地存储空间已满')
@@ -136,7 +136,7 @@ describe('保存失败可见、可恢复（issue #159）', () => {
   it('失败状态提供「重试」与「导出备份」; 重试成功后回到「已自动保存」, 数据确实写入本地', async () => {
     await enterBlankWorkspace()
     const restore = failLocalStorageWrites()
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     await waitFor(() => expect(saveStatus()).toHaveAttribute('data-save-state', 'failed'))
 
     expect(screen.getByTestId('save-retry-btn')).toHaveTextContent('重试')
@@ -164,11 +164,11 @@ describe('保存失败可见、可恢复（issue #159）', () => {
     expect(dispatchBeforeUnload().defaultPrevented).toBe(false)
 
     const restore = failLocalStorageWrites()
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     await waitFor(() => expect(saveStatus()).toHaveAttribute('data-save-state', 'failed'))
 
     // 继续编辑: 不报错, 元素仍在内存里
-    expect(() => fireEvent.click(screen.getByTestId('toolbar-create-star'))).not.toThrow()
+    expect(() => fireEvent.doubleClick(screen.getByTestId('toolbar-create-star'))).not.toThrow()
     expect(canvasElementCount()).toBe(2)
     expect(saveStatus()).toHaveTextContent('元素 2')
 
@@ -193,7 +193,7 @@ describe('保存失败可见、可恢复（issue #159）', () => {
   it('Ctrl+S 的提示跟随真实保存状态: 保存失败时不再提示「画布已自动保存」, 恢复后照旧', async () => {
     await enterBlankWorkspace()
     const restore = failLocalStorageWrites()
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     await waitFor(() => expect(saveStatus()).toHaveAttribute('data-save-state', 'failed'))
 
     // 保存失败: Ctrl+S 先重试, 仍然失败就如实报失败, 不说已自动保存
@@ -228,7 +228,9 @@ describe('保存失败可见、可恢复（issue #159）', () => {
       expect(screen.getByTestId('save-export-backup-btn')).toHaveTextContent('导出备份')
 
       // 照常编辑: 不报错, 元素在内存里, 提示一直在
-      expect(() => fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))).not.toThrow()
+      expect(() =>
+        fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle')),
+      ).not.toThrow()
       expect(canvasElementCount()).toBe(1)
       expect(saveStatus()).toHaveTextContent('元素 1')
       expect(saveStatus()).toHaveAttribute('data-save-state', 'unavailable')

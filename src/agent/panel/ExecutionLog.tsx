@@ -19,6 +19,7 @@ import {
   deriveLiveExecutionStatus,
   findLatestLiveFailure,
   formatLiveExecutionStatus,
+  formatToolDisplayName,
   summarizeEpisodeRecords,
   type LiveExecutionFailureSummary,
   type LiveExecutionStatus,
@@ -104,9 +105,9 @@ export function EpisodeExecutionGroup({
     ids: affectedIdsForEpisode(records, episode),
     origin: attributionKindForEpisode(records, episode),
   }
-  // null 表示遵循默认策略（正常轮次折叠、含失败调用轮次默认展开），刷新恢复后自动回到默认态
+  // 每轮工具调用默认折叠为摘要行，点击后展开逐条明细（含失败卡片）
   const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null)
-  const expanded = expandedOverride ?? summary.hasFailure
+  const expanded = expandedOverride ?? false
   const toggle = () => {
     setExpandedOverride(!expanded)
   }
@@ -190,27 +191,6 @@ export function EpisodeExecutionGroup({
       )}
     </article>
   )
-}
-
-const TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  web_search: '联网搜索',
-  research_web: '资料检索',
-  create_elements: '添加元素',
-  update_elements: '修改元素',
-  delete_elements: '删除元素',
-  connect_elements: '连接元素',
-  arrange_elements: '整理排版',
-  get_canvas_state: '读取画布',
-  search_elements: '查找元素',
-  create_scene: '生成结构图',
-  reflow_scene: '重排结构',
-  generate_image: '生成图片',
-  analyze_reference: '解析参考图',
-  summarize_history: '整理对话摘要',
-}
-
-function formatToolDisplayName(toolName: string): string {
-  return TOOL_DISPLAY_NAMES[toolName] ?? toolName
 }
 
 export function ExecutionLog({
