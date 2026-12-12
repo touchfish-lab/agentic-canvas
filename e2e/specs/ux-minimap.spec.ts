@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { openBlankCanvasWorkspace, ensureRightDrawerOpen } from '../helpers/workbench'
 test('小地图避让指令栏，拖动同步视口，释放后停止', async ({ page }) => {
   await openBlankCanvasWorkspace(page)
-  await page.getByTestId('toolbar-create-rectangle').click()
+  await page.getByTestId('toolbar-create-rectangle').dblclick()
   await ensureRightDrawerOpen(page)
   await page.getByTestId('zoom-reset-btn').click()
   const map = page.locator('.minimap-svg')
