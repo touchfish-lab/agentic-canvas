@@ -2,6 +2,7 @@
  * 底部悬浮创作工具岛:承接选择、抓手平移与 7 类元素快速创建。
  */
 
+import { useLayoutEffect, useRef } from 'react'
 import type { ShapeKind } from '../../shared/element'
 import {
   CircleIcon,
@@ -47,8 +48,17 @@ export function FloatingToolbar({
   onCreateText,
   onCreateShape,
 }: FloatingToolbarProps) {
+  const toolbar = useRef<HTMLDivElement>(null)
+  // 指示器独立于按钮，切换时只移动高光，不改变命中区域或焦点。
+  useLayoutEffect(() => {
+    const root = toolbar.current
+    const button = root?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+    if (!root || !button) return
+    root.style.setProperty('--tool-offset', `${button.offsetTop}px`)
+  }, [activeTool])
+
   return (
-    <div className="floating-toolbar" role="toolbar" aria-label="画布创作工具岛">
+    <div ref={toolbar} className="floating-toolbar" role="toolbar" aria-label="画布创作工具岛">
       <button
         type="button"
         className={`ftool-btn${activeTool === 'select' ? ' active' : ''}`}

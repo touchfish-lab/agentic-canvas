@@ -23,6 +23,7 @@ import '@fontsource/noto-serif-sc/chinese-simplified-900.css'
 import './styles.css'
 import './styles/workbench.css'
 import './styles/themes.css'
+import './styles/glass.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

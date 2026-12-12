@@ -1,0 +1,68 @@
+import { expect, test } from '@playwright/test'
+import { openBlankCanvasWorkspace } from '../helpers/workbench'
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`@F4.9 ${colorScheme} 窄屏玻璃输入与工具岛互不遮挡，绘图后恢复画纸`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme })
+    await page.setViewportSize({ width: 660, height: 700 })
+    await openBlankCanvasWorkspace(page)
+    const launcher = page.getByTestId('command-bar-launcher')
+    await expect(launcher.getByRole('heading')).toHaveText('今天想画点什么？')
+    const tools = page.getByRole('toolbar', { name: '画布创作工具岛' })
+    const bounds = await tools.boundingBox()
+    expect(bounds!.x + bounds!.width).toBeLessThan((await launcher.boundingBox())!.x)
+    await launcher.getByTestId('model-config-trigger').click()
+    await expect(page.getByTestId('model-config-popover')).toBeVisible()
+    await page.keyboard.press('Escape')
+    const indicator = () => tools.evaluate((el) => getComputedStyle(el, '::before').transform)
+    const before = await indicator()
+    const circle = tools.getByTestId('toolbar-create-circle')
+    await circle.click()
+    await expect(circle).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(indicator).not.toBe(before)
+    await expect(page.getByTestId('command-bar-docked')).toBeVisible()
+    await expect
+      .poll(() =>
+        page.locator('.canvas-stage').evaluate((el) => getComputedStyle(el, '::before').opacity),
+      )
+      .toBe('0')
+    await expect(page.locator('[data-role="canvas-background"]')).not.toHaveCSS(
+      'fill',
+      'rgba(0, 0, 0, 0)',
+    )
+  })
+}
+test('@F2.11 减少动态效果时工具切换和对话抽屉即时响应', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await openBlankCanvasWorkspace(page)
+  const toolbar = page.locator('.floating-toolbar')
+  expect(await toolbar.evaluate((el) => getComputedStyle(el, '::before').transitionDuration)).toBe(
+    '0s',
+  )
+  await page.getByTestId('toggle-right-workbench-btn').click()
+  const drawer = page.getByTestId('right-workbench')
+  await expect(drawer).toHaveCSS('animation-name', 'none')
+  await expect(drawer.locator('.right-workbench-inner')).toHaveCSS('animation-name', 'none')
+  await drawer.getByTestId('right-tab-inspector').click()
+  await expect(drawer.getByTestId('right-tab-inspector')).toHaveAttribute('aria-selected', 'true')
+  await drawer.getByTestId('right-tab-agent').click()
+  await drawer.getByTestId('drawer-close-btn').click()
+  await expect(page.getByTestId('command-bar-launcher')).toBeVisible()
+})
+
+test('@F2.11 手机宽度下对话输入与底部展开按钮不重叠', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openBlankCanvasWorkspace(page)
+  await page.getByTestId('toggle-right-workbench-btn').click()
+  const pill = page.getByTestId('command-bar-expand-pill')
+  const composer = page.locator('.agent-sidebar-panel .agent-composer')
+  await expect(composer).toBeVisible()
+  await expect
+    .poll(async () => {
+      const box = await composer.boundingBox()
+      return box!.y + box!.height <= (await pill.boundingBox())!.y
+    })
+    .toBe(true)
+  await pill.click()
+  await expect(page.getByTestId('right-workbench')).toHaveCount(0)
+})

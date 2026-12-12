@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 100" fill="none">
+  <defs>
+    <linearGradient id="edge" x2=".6" y2="1">
+      <stop stop-color="#fff"/><stop offset=".44" stop-color="#eefaff" stop-opacity=".4"/><stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="blue" x1=".15" y1=".95" x2=".9" y2=".1">
+      <stop stop-color="#1753f7"/><stop offset=".5" stop-color="#139dfa"/><stop offset="1" stop-color="#6df8ff"/>
+    </linearGradient>
+    <linearGradient id="lilac" x1=".06" y1=".9" x2="1" y2=".13">
+      <stop stop-color="#4dcfff"/><stop offset=".36" stop-color="#536bff"/><stop offset=".75" stop-color="#ad79ff"/><stop offset="1" stop-color="#ffbeec"/>
+    </linearGradient>
+    <linearGradient id="shine" x1=".15" y1="0" x2=".45" y2="1">
+      <stop stop-color="white" stop-opacity=".85"/><stop offset=".4" stop-color="white" stop-opacity=".05"/><stop offset=".8" stop-color="white" stop-opacity=".04"/><stop offset="1" stop-color="#f6faff" stop-opacity=".55"/>
+    </linearGradient>
+  </defs>
+  <g transform="rotate(-18 43 46)">
+    <rect x="10" y="13" width="66" height="66" rx="19" fill="url(#blue)" stroke="url(#edge)" stroke-width="1.6"/>
+    <rect x="12" y="15" width="62" height="62" rx="17" fill="url(#shine)"/>
+  </g>
+  <g transform="rotate(12 59 55)">
+    <rect x="25" y="21" width="68" height="68" rx="20" fill="url(#lilac)" fill-opacity=".91" stroke="url(#edge)" stroke-width="2"/>
+    <rect x="27" y="23" width="64" height="64" rx="18" fill="url(#shine)"/>
+    <path d="M28 54Q50 40 89 34Q87 23 72 23H45Q26 23 28 54Z" fill="#fff" opacity=".17"/>
+  </g>
+  <path d="M56 35C59 49 61 52 75 55C61 58 59 61 56 75C53 61 51 58 37 55C51 52 53 49 56 35ZM75 30Q76 37 83 38Q76 39 75 46Q74 39 67 38Q74 37 75 30Z" fill="white"/>
+</svg>
