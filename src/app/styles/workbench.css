@@ -2339,6 +2339,59 @@
   margin-left: 0;
 }
 
+.command-scopes {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 2px;
+}
+.command-scopes button {
+  border-radius: 6px;
+  color: var(--ac-muted);
+  font-size: var(--fs-caption-lg);
+  padding: 5px 12px;
+}
+.command-scopes button:is(:hover, [aria-pressed='true']) {
+  color: var(--ac-text);
+  background: var(--ac-accent-soft);
+}
+.command-scopes button[aria-pressed='true'] {
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px var(--ac-accent);
+}
+.command-item-label small {
+  display: block;
+  font-size: var(--fs-caption);
+  color: var(--ac-muted);
+  margin-top: 4px;
+}
+.command-count {
+  color: var(--ac-muted);
+  font-size: var(--fs-caption);
+}
+.command-search-row .command-input {
+  min-width: 0;
+}
+.command-item mark {
+  color: var(--ac-text);
+  background: var(--ac-accent-soft);
+  font-weight: 700;
+  border-radius: 3px;
+  padding: 1px 2px;
+}
+.command-item-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.command-item .command-item-hint {
+  color: var(--ac-muted);
+  flex-shrink: 0;
+}
+
+.command-dialog .command-group-tag {
+  color: var(--ac-muted);
+  background: var(--ac-panel-2);
+}
+
 .command-empty {
   padding: 24px;
   text-align: center;
