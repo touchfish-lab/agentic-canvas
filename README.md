@@ -69,6 +69,20 @@ cp .env.example .env
 # 填入 OPENAI_API_KEY / OPENAI_BASE_URL（或 ANTHROPIC_API_KEY）与 VITE_AGENT_PROVIDER 后运行 npm start
 ```
 
+### 方式四：Docker-Compose 一键部署（自包含运行）
+
+内置多阶段 [Dockerfile](Dockerfile) 与 [docker-compose.yml](docker-compose.yml)，同源启动前端工作台、Node 服务端、SQLite 持久化卷（`./.data:/app/.data`）与智能体缓存（默认开启 `ENABLE_LLM_CACHE=1`），内置规则体检引擎与 `MockAgentRuntime` 可在零外部依赖下直接运行：
+
+```bash
+docker compose up -d --build
+```
+
+启动后访问 `http://localhost:8787`；如需在容器内联调本地开源大模型（Ollama），可开启可选 `local-llm` profile：
+
+```bash
+docker compose --profile local-llm up -d --build
+```
+
 #### 多人协同演示
 
 - **本机双标签页**：访问 `http://localhost:5173`（或 `http://127.0.0.1:8787`）→ 点击画布顶栏「协同」切换开启并复制房间链接 → 在新标签页或无痕窗口打开带 `?room=...` 的链接即可实时联动（两标签页自动通过 `sessionStorage` 分配独立 `actorId`）。
@@ -153,6 +167,8 @@ flowchart TB
 | `VISION_API_KEY` / `VISION_BASE_URL` / `VISION_MODEL`                | 服务端 | 空                                  | 可选远程 VLM 视觉参考分析配置                                                                              |
 | `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL`       | 服务端 | 空                                  | 可选向量语义检索配置                                                                                       |
 | `HOST` / `PORT` / `STATIC_DIR`                                       | 服务端 | `0.0.0.0` / `8787` / `dist`         | 独立 Node 服务端监听地址、端口与静态构建产物目录                                                           |
+| `AGENTIC_DB_PATH`                                                    | 服务端 | `.data/agentic-canvas.db`           | SQLite 持久化数据库文件路径（测试隔离支持 `:memory:`）                                                     |
+| `ENABLE_LLM_CACHE`                                                   | 服务端 | 关闭                                | 设为 `1` 时启用基于 SQLite 的大模型代理响应缓存，并返回 `X-Agentic-Cache` 响应头                           |
 
 ---
 
@@ -212,4 +228,5 @@ CI 门禁实际执行顺序：`lint` → `format:check` → `typecheck` → `tes
 - **语义检索与多人协同历史总结**：[docs/B-SEARCH-AND-COLLAB-SUMMARY.md](docs/B-SEARCH-AND-COLLAB-SUMMARY.md)
 - **验收标准核查与三幕演示脚本**：[docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)
 - **课题任务基准与团队分工**：[docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md) · [docs/TEAM_PLAN.md](docs/TEAM_PLAN.md)
+- **课程设计交付文档**：[UML 2.x 建模](docs/course/UML-MODELING.md) · [16 章实验报告](docs/course/COURSE-REPORT.md) · [汇报 PPT (12 页)](docs/course/Agentic-Canvas-汇报PPT.pptx) · [团队贡献量模板](docs/course/TEAM-CONTRIBUTION-TEMPLATE.csv)
 - **AI 与团队协作工作指引**：[AGENTS.md](AGENTS.md)

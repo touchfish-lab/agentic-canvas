@@ -113,6 +113,15 @@ import {
   fetchProviderSettings,
   type ProviderSettingsView,
 } from './providerSettings'
+import {
+  deleteRemoteSession,
+  fetchRemoteSessionsState,
+  isSubstantiveCanvasSession,
+  reconcileSessionsOnStartup,
+  shouldAutoHydrateRemoteSessions,
+  syncRemoteSessionsState,
+} from './remotePersistence'
+import { copyRemoteAgentEvents } from '../agent/session/remote'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo, type EpisodeRevertPreview } from './useCanvasUndo'
 import {
@@ -283,12 +292,15 @@ interface AppToast {
  * 删除画布时一并清掉它的待发送指令与对话记录(issue #154 起首页列表也能删除画布)。
  * 对话记录延后删除:让对话面板卸载时的落盘先完成,避免刚删掉又被写回来。
  */
-function removeCanvasRecords(canvasId: string): void {
+function removeCanvasRecords(canvasId: string, syncRemote: boolean = false): void {
   window.setTimeout(() => {
     try {
       window.localStorage.removeItem(`ac::agent::session::v1::${canvasId}`)
     } catch {
       // 忽略本地存储删除异常
+    }
+    if (syncRemote) {
+      void deleteRemoteSession(canvasId)
     }
   }, 0)
   clearCanvasPromptQueue(canvasId)
@@ -1145,6 +1157,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   const sessionsWarning = sessionsLoad.warning
   const { sessions, activeId } = sessionState
   const activeIdRef = useRef(activeId)
+  const [remoteSyncReady, setRemoteSyncReady] = useState(false)
+  const clearingSessions = useRef(false)
   const activeSession = sessions.find((session) => session.id === activeId) ?? sessions[0]
 
   // 工作台始终停在画布视图;全屏对话视图只能从「更多画布操作」主动进入
@@ -1374,10 +1388,47 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   useEffect(() => {
     activeIdRef.current = activeId
   }, [activeId])
+  useEffect(() => {
+    if (!autoSyncProviderSettings) return
+    let cancelled = false
+    void fetchRemoteSessionsState().then((remoteState) => {
+      if (cancelled) return
+      setRemoteSyncReady(true)
+      const action = reconcileSessionsOnStartup(sessionsLoad, remoteState)
+      if (action.kind === 'merge-remote') {
+        if (!shouldAutoHydrateRemoteSessions(remoteState)) return
+        setSessionState((prev) => {
+          const existingIds = new Set(prev.sessions.map((s) => s.id))
+          const appended = action.sessionsToAppend.filter((s) => !existingIds.has(s.id))
+          if (appended.length === 0) return prev
+          return {
+            ...prev,
+            sessions: [...prev.sessions, ...appended],
+          }
+        })
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [autoSyncProviderSettings, sessionsLoad])
 
   useEffect(() => {
     saveTracker.run('sessions', sessionState, () => saveCanvasSessions(sessionState))
   }, [saveTracker, sessionState])
+
+  useEffect(() => {
+    if (!autoSyncProviderSettings || !remoteSyncReady) return
+
+    const hasSubstantive = sessionState.sessions.some(isSubstantiveCanvasSession)
+    if (!hasSubstantive && sessionState.sessions.length <= 1) return
+    const timer = window.setTimeout(() => {
+      if (!clearingSessions.current) void syncRemoteSessionsState(sessionState)
+    }, 300)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [autoSyncProviderSettings, remoteSyncReady, sessionState])
 
   useEffect(() => {
     const canvasId = activeSession?.id ?? 'default'
@@ -1572,6 +1623,15 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     for (const key of Object.keys(window.localStorage)) {
       if (key.startsWith('ac::')) window.localStorage.removeItem(key)
     }
+    if (autoSyncProviderSettings) {
+      clearingSessions.current = true
+      void Promise.all(sessions.map(({ id }) => deleteRemoteSession(id)))
+        .catch(() => false)
+        .finally(() => {
+          window.location.reload()
+        })
+      return
+    }
     window.location.reload()
   }
 
@@ -1662,6 +1722,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onRetrySave={retrySave}
             onSavePromptQueue={savePromptQueue}
             onOpenProviderSettings={openProviderSettings}
+            autoSyncRemotePersistence={autoSyncProviderSettings}
             contextWindow={
               resolveAgentMode(agentMode, activeRuntime.runtimeProvider !== undefined) === 'real'
                 ? activeRuntime.contextWindow
@@ -1742,7 +1803,10 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
           onConfirm={doClearAllCanvas}
           onCancel={() => setConfirmClearAllOpen(false)}
         >
-          <p>所有画布、对话记录和 Agent 历史都会从本机删除，这个操作不能撤销。</p>
+          <p>
+            列表中的所有画布、对话记录和 Agent
+            历史都会从本机及已连接的数据库删除，这个操作不能撤销。
+          </p>
         </ConfirmDialog>
       )}
     </div>
@@ -1824,6 +1888,8 @@ interface WorkspaceShellProps {
   readonly onOpenProviderSettings?: () => void
   /** 当前真实模型上下文窗口大小（Mock 模式为 undefined），供画布上下文光圈与 Harness 同源计算（#198） */
   readonly contextWindow?: number
+  /** 是否允许与服务端 SQLite 同步删除与复制操作（单测默认关闭） */
+  readonly autoSyncRemotePersistence?: boolean
 }
 
 function WorkspaceShell({
@@ -1887,6 +1953,7 @@ function WorkspaceShell({
   onSavePromptQueue,
   onOpenProviderSettings,
   contextWindow,
+  autoSyncRemotePersistence = false,
 }: WorkspaceShellProps) {
   const harness = useContext(HarnessContext)!
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
@@ -3371,7 +3438,7 @@ function WorkspaceShell({
       canvasId === undefined ? activeSession : sessions.find((session) => session.id === canvasId)
     if (closing === undefined) return
     setConfirmCloseCanvasOpen(false)
-    removeCanvasRecords(closing.id)
+    removeCanvasRecords(closing.id, autoSyncRemotePersistence)
     if (closing.id !== activeId) {
       setSessionState((prev) => ({
         ...prev,
@@ -3426,7 +3493,10 @@ function WorkspaceShell({
         : source
     const copy = duplicateCanvasSession(origin, sessions)
     // 只带走已落盘的对话记录;待发送的指令不带过去,副本一打开就替用户把指令发出去
-    copyCanvasAgentSession(origin.id, copy.id)
+    const copiedLocally = copyCanvasAgentSession(origin.id, copy.id)
+    if (!copiedLocally && autoSyncRemotePersistence) {
+      void copyRemoteAgentEvents(origin.id, copy.id)
+    }
     setConversationKey((key) => key + 1)
     saveCanvasPromptQueue(activeId, canvasPrompts)
     setCanvasPrompts([])

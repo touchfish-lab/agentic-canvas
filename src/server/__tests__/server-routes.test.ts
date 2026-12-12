@@ -370,4 +370,50 @@ describe('createAgenticServer 全量路由与静态资源托管', () => {
     expect(payload.embeddings).toHaveLength(2)
     expect(payload.embeddings[0]).toEqual([0.25, 0.75, 0.1])
   })
+
+  it('挂载 /api/db/* SQLite 持久化路由并在 /api/health 返回数据库摘要', async () => {
+    const { port } = await startServer()
+    const base = `http://127.0.0.1:${port}`
+
+    const healthRes = await fetch(`${base}/api/health`)
+    expect(healthRes.status).toBe(200)
+    const health = (await healthRes.json()) as {
+      ok: boolean
+      db: { ok: boolean; schemaVersion: number; counts: { sessions: number } }
+    }
+    expect(health.ok).toBe(true)
+    expect(health.db.ok).toBe(true)
+    expect(health.db.schemaVersion).toBeGreaterThanOrEqual(1)
+
+    const putRes = await fetch(`${base}/api/db/sessions`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        activeId: 'srv-1',
+        sessions: [
+          {
+            id: 'srv-1',
+            title: '服务端画布',
+            document: {
+              schemaVersion: 1,
+              id: 'doc-srv-1',
+              title: '服务端画布',
+              elements: {},
+              createdAt: 1000,
+              updatedAt: 1000,
+            },
+            transactions: [],
+            updatedAt: 1000,
+          },
+        ],
+      }),
+    })
+    expect(putRes.status).toBe(200)
+
+    const getRes = await fetch(`${base}/api/db/sessions`)
+    expect(getRes.status).toBe(200)
+    const loaded = (await getRes.json()) as { activeId: string; sessions: Array<{ id: string }> }
+    expect(loaded.activeId).toBe('srv-1')
+    expect(loaded.sessions.map((s) => s.id)).toEqual(['srv-1'])
+  })
 })

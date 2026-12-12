@@ -28,12 +28,18 @@ function isSurfaceEventKind(kind: AgentSessionEvent['kind']): boolean {
   )
 }
 
+export interface AgentSessionPersistenceHooks {
+  readonly onFlush?: (canvasId: string, events: readonly AgentSessionEvent[]) => void
+  readonly onClear?: (canvasId: string) => void
+}
+
 export class AgentSession {
   private readonly items: AgentSessionEvent[]
   private surfaceIds: string[] = []
   private readonly canvasId: string
   private readonly storage: Storage
   private dirty = false
+  private hooks?: AgentSessionPersistenceHooks
 
   constructor(canvasId: string, storage: Storage = window.localStorage) {
     this.canvasId = canvasId
@@ -154,11 +160,31 @@ export class AgentSession {
     this.flush()
   }
 
+  /** 绑定远端持久化钩子（如 SQLite 同步）。 */
+  setPersistenceHooks(hooks?: AgentSessionPersistenceHooks): void {
+    this.hooks = hooks
+  }
+
+  /**
+   * 仅当本地会话尚无事件时从远端数据库恢复事件并回写本地缓存。
+   * 返回是否发生了恢复。
+   */
+  hydrateRemoteEvents(remoteEvents: readonly AgentSessionEvent[]): boolean {
+    if (this.items.length > 0 || remoteEvents.length === 0) return false
+    this.items.push(...remoteEvents)
+    this.trimToTurnBoundary()
+    this.rebuildSurface()
+    saveSessionEvents(this.canvasId, this.items, this.storage)
+    this.dirty = false
+    return true
+  }
+
   /** 一轮结束后批量写一次,避免每个 delta 同步写 localStorage。 */
   flush(): void {
     if (!this.dirty) return
     if (saveSessionEvents(this.canvasId, this.items, this.storage)) {
       this.dirty = false
+      this.hooks?.onFlush?.(this.canvasId, this.items)
     }
   }
 
@@ -167,5 +193,6 @@ export class AgentSession {
     this.surfaceIds = []
     this.dirty = false
     clearSessionEvents(this.canvasId, this.storage)
+    this.hooks?.onClear?.(this.canvasId)
   }
 }

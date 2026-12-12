@@ -90,13 +90,17 @@ function isEvent(value: unknown): value is AgentSessionEvent {
   }
 }
 
+export function filterValidSessionEvents(raw: unknown): AgentSessionEvent[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter(isEvent).slice(-MAX_EVENTS)
+}
+
 export function loadSessionEvents(canvasId: string, storage: Storage): AgentSessionEvent[] {
   try {
     const raw = storage.getItem(agentSessionStorageKey(canvasId))
     if (!raw) return []
     const parsed = JSON.parse(raw) as unknown
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter(isEvent).slice(-MAX_EVENTS)
+    return filterValidSessionEvents(parsed)
   } catch {
     return []
   }
