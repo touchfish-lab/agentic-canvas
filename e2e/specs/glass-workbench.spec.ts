@@ -96,3 +96,43 @@ for (const colorScheme of ['light', 'dark'] as const) {
     expect((await create.boundingBox())!.x).toEqual((await upload.boundingBox())!.x)
   })
 }
+
+test('@F2.11 导航与画布上下对齐，圆角只裁画纸底纹，工具选中动效遵循系统偏好', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await openBlankCanvasWorkspace(page)
+  const sidebar = page.locator('.sidebar')
+  const workspace = page.getByTestId('workbench-shell')
+  const stage = page.locator('.canvas-stage')
+  const aligned = async () => {
+    const nav = (await sidebar.boundingBox())!
+    const shell = (await workspace.boundingBox())!
+    expect(shell.y).toBe(nav.y)
+    expect(shell.height).toBe(nav.height)
+    expect(shell.x - nav.x - nav.width).toBe(nav.y)
+    expect(page.viewportSize()!.width - shell.x - shell.width).toBe(nav.y)
+    await expect(stage).toHaveCSS(
+      'border-bottom-left-radius',
+      await sidebar.evaluate((el) => getComputedStyle(el).borderRadius),
+    )
+    expect(
+      await stage.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius)),
+    ).toBeGreaterThan(0)
+  }
+  await aligned()
+  const circle = page.getByTestId('toolbar-create-circle')
+  await circle.click()
+  await expect(circle.locator('svg')).toHaveCSS('animation-name', 'glass-settle')
+  const frame = page.locator('.canvas-frame')
+  await expect(frame).toHaveCSS('overflow', 'visible')
+  await expect(frame.locator('[data-component="canvas-view"] > svg')).toHaveCSS(
+    'overflow',
+    'visible',
+  )
+  await expect(frame.locator('[data-role="canvas-background"]')).toHaveCSS('clip-path', /round/)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(circle.locator('svg')).toHaveCSS('animation-name', 'none')
+  await sidebar.getByRole('button', { name: '收起侧栏' }).click()
+  await aligned()
+  await page.setViewportSize({ width: 660, height: 700 })
+  await aligned()
+})

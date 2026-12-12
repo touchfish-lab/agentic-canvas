@@ -1,5 +1,7 @@
 /* 工作台外壳使用预设文字色和纸色，画纸不参与玻璃合成。 */
 .app-shell.is-workspace[data-preset] {
+  --glass-inset: 10px;
+  --glass-corner: 26px;
   --glass-blue: #0058c5;
   --glass-ink: #142743;
   --glass-base: #f6faff;
@@ -36,10 +38,28 @@
 }
 
 .app-shell.is-workspace[data-preset] {
-  & .topbar {
+  /* 圆角分别落在顶栏和舞台，工作区本身不裁切跨层菜单。 */
+  &:not(.is-zen-mode) .workspace {
+    margin: var(--glass-inset) var(--glass-inset) var(--glass-inset) 0;
+    border-radius: var(--glass-corner);
     background: var(--glass-veil);
+    box-shadow: var(--glass-depth);
+  }
+  &:not(.is-zen-mode) :is(.canvas-stage, .feed-shell) {
+    border-radius: calc(var(--glass-corner) - 4px) calc(var(--glass-corner) - 4px)
+      var(--glass-corner) var(--glass-corner);
+    box-shadow: var(--glass-stroke);
+  }
+  /* 只改变纸张与 SVG 底纹的圆角，画板外的元素仍可操作。 */
+  & .canvas-frame {
+    --radius-lg: 26px;
+    border-radius: calc(var(--radius-lg) + 1px);
+  }
+  & .topbar {
+    border-radius: var(--glass-corner) var(--glass-corner) 0 0;
+    background: transparent;
     backdrop-filter: var(--glass-blur);
-    border-color: var(--glass-edge);
+    border-color: transparent;
     box-shadow: inset 0 1px var(--glass-lip);
   }
   & .brand-mark,
@@ -548,10 +568,10 @@
 /* 导航、对话与偏好设置共享同一层级，内容区使用实色文字。 */
 .app-shell.is-workspace[data-preset] {
   & .sidebar {
-    margin: 10px;
+    margin: var(--glass-inset);
     padding: 14px 12px 10px;
     border: 0;
-    border-radius: 26px;
+    border-radius: var(--glass-corner);
     background:
       radial-gradient(ellipse 440px 65% at 0 20%, #45baff1c, transparent),
       radial-gradient(ellipse 420px 55% at 4% 95%, #ac8eff1a, transparent), var(--glass-fill);
@@ -609,7 +629,6 @@
   }
   & .sidebar.is-collapsed {
     padding-inline: 5px;
-    margin-inline: 7px;
   }
   & .sidebar.is-collapsed .sidebar-actions {
     flex-direction: column;
@@ -911,6 +930,64 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .app-shell.is-workspace[data-preset] {
+    /* 动效落在图标内部，悬停时不移动按钮的命中区域。 */
+    &
+      :is(
+        .ftool-btn,
+        .sidebar-collapse-btn,
+        .sidebar-settings-btn,
+        .sidebar-import-btn,
+        .new-canvas-btn,
+        .viewport-btn,
+        .icon-btn,
+        .right-tab-btn
+      )
+      svg,
+    & .recent-icon {
+      transition:
+        scale 300ms var(--glass-spring),
+        translate 300ms var(--glass-spring),
+        rotate 380ms var(--glass-spring);
+    }
+    @media (hover: hover) {
+      &
+        :is(
+          .ftool-btn,
+          .sidebar-collapse-btn,
+          .sidebar-import-btn,
+          .viewport-btn,
+          .icon-btn,
+          .right-tab-btn
+        ):enabled:hover
+        svg,
+      & .recent-item:hover .recent-icon {
+        scale: 1.1;
+        translate: 0 -1px;
+      }
+      & .sidebar-settings-btn:hover svg {
+        rotate: 32deg;
+      }
+      & .new-canvas-btn:hover svg {
+        rotate: 90deg;
+      }
+    }
+    &
+      :is(
+        .sidebar-settings-btn,
+        .sidebar-import-btn,
+        .sidebar-collapse-btn,
+        .recent-item-main
+      ):active
+      :is(svg, .recent-icon) {
+      scale: 0.88;
+      transition-duration: 80ms;
+    }
+    & :is(.ftool-btn, .right-tab-btn).active svg {
+      animation: glass-settle 390ms ease-out;
+    }
+    & .recent-item.active .recent-icon {
+      animation: glass-settle 360ms ease-out;
+    }
     transition: grid-template-columns 310ms cubic-bezier(0.22, 0.85, 0.22, 1);
     & :is(.sidebar, .settings-nav-item, .recent-item, .dock-suggestion) {
       transition:
@@ -921,6 +998,17 @@
     & :is(.feed-main, .settings-body, .recent-item-menu, .command-list) {
       animation: glass-arrive 280ms var(--glass-spring);
     }
+  }
+}
+@keyframes glass-settle {
+  0% {
+    scale: 0.84;
+  }
+  52% {
+    scale: 1.12;
+  }
+  100% {
+    scale: 1;
   }
 }
 @keyframes glass-arrive {
@@ -981,8 +1069,11 @@
   }
 }
 @media (max-width: 900px) {
+  .app-shell.is-workspace[data-preset] {
+    --glass-inset: 6px;
+    --glass-corner: 22px;
+  }
   .app-shell.is-workspace[data-preset] .sidebar {
-    margin: 6px;
     padding-inline: 5px;
     & .sidebar-actions {
       flex-direction: column;
@@ -1001,5 +1092,14 @@
     & .sidebar-collapse-btn {
       display: none;
     }
+  }
+}
+@media (max-width: 560px) {
+  .app-shell.is-workspace[data-preset] {
+    --glass-corner: 18px;
+    --glass-inset: 4px;
+  }
+  .app-shell.is-workspace[data-preset]:not(.is-zen-mode) .workspace {
+    margin-inline-start: var(--glass-inset);
   }
 }
