@@ -12,5 +12,7 @@
 ## 4. 前端同步与 LLM 缓存接入
 - [x] 4.1 实现 `src/app/remotePersistence.ts` 并接入 `App.tsx` 与 `AgentSession`，附同步与离线降级测试
 - [x] 4.2 将 `LlmCacheRepository` 接入 `provider-proxy.ts`（`ENABLE_LLM_CACHE` + `X-Agentic-Cache`）并补充测试与文档
-- [x] 4.3 运行全量静态检查、单测、无头评测、构建、矩阵覆盖与 OpenSpec 严格校验
-- [ ] 4.4 安装 Playwright Chromium 浏览器并运行真机端到端回归（`npx playwright install chromium && npm run test:e2e`）
+- [x] 4.3 完成远程 `main@origin`（#191/#154/#159/#193）变基与 `AGENTIC_DB_AUTO_HYDRATE` E2E 隔离适配
+- [x] 4.4 补充 `Dockerfile` / `docker-compose.yml`、UML 2.x 建模、16 章课程实验报告与团队贡献模板
+- [x] 4.5 运行全量静态检查、单测、无头评测、构建、69/69 矩阵覆盖与 OpenSpec 严格校验
+- [ ] 4.6 安装 Playwright Chromium 浏览器并运行真机端到端回归（`npx playwright install chromium && npm run test:e2e`）
