@@ -171,8 +171,8 @@ export function Inspector({
     <aside className="inspector" aria-label="画布检查器">
       <header className="inspector-header">
         <div>
-          <strong>属性与结构</strong>
-          <span>结构编辑与归因</span>
+          <strong>属性</strong>
+          <span>样式与图层</span>
         </div>
         <span className="inspector-badge">
           {selectedElements.length > 0 ? `已选 ${selectedElements.length}` : '画布'}
@@ -208,7 +208,7 @@ export function Inspector({
                   <button
                     type="button"
                     className="inspector-mini-btn"
-                    title="查看该元素的操作日志轨迹"
+                    title="查看此元素的修改轨迹"
                     onClick={() => onViewElementAudit(singleSelected.id)}
                   >
                     <HistoryIcon size={12} />
@@ -218,7 +218,7 @@ export function Inspector({
                   <button
                     type="button"
                     className="inspector-mini-btn"
-                    title={withShortcutHint('克隆元素', ['mod', 'd'])}
+                    title={withShortcutHint('复制一份', ['mod', 'd'])}
                     onClick={() => onDuplicateElements([singleSelected.id])}
                   >
                     <CopyIcon size={12} />
@@ -666,7 +666,7 @@ export function Inspector({
           )}
           {visibleElements.length === 0 ? (
             <p className="inspector-empty">
-              画布还是空的。从下方工具岛或模板开始，也可以在右侧「AI 协作」直接生成。
+              画布还是空的。可以从下方工具栏或模板开始，也可以在右侧向 AI 描述想法。
             </p>
           ) : (
             <div className="inspector-elements">

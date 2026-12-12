@@ -110,12 +110,12 @@ export function Sidebar({
   onDeleteCanvas,
   onOpenSettings,
   settingsOpen = false,
-  userName = '本地创作者',
-  collabSummary = '单机工作台',
+  collabSummary = '本地编辑',
   collapsed = false,
   onToggleCollapse,
 }: SidebarProps) {
-  const avatarInitial = userName.trim().slice(0, 1).toUpperCase() || 'U'
+  const showCollabBadge =
+    collabSummary !== '' && collabSummary !== '本地编辑' && collabSummary !== '单机工作台'
 
   // 列表项菜单(同一时刻最多展开一个)与就地重命名,都只是侧栏自己的界面状态
   const [menuCanvasId, setMenuCanvasId] = useState<string | null>(null)
@@ -267,13 +267,12 @@ export function Sidebar({
       data-collapsed={collapsed ? 'true' : undefined}
     >
       <div className="sidebar-brand">
-        <div className="brand-mark">
-          <SparklesIcon size={18} />
+        <div className="brand-mark" aria-hidden="true">
+          <SparklesIcon size={14} />
         </div>
         {!collapsed && (
           <div className="brand-text">
             <strong>Canvas AI</strong>
-            <span>智能协作画布工作台</span>
           </div>
         )}
         {onToggleCollapse !== undefined && workspaceStarted && (
@@ -335,7 +334,7 @@ export function Sidebar({
           className={navItemClass('history')}
           aria-current={navCurrent('history')}
           data-testid="nav-history"
-          title="执行历史：打开右侧操作日志"
+          title="画布改动轨迹"
           onClick={onShowHistory}
         >
           <HistoryIcon size={16} />
@@ -351,7 +350,9 @@ export function Sidebar({
               const meta = canvas.active
                 ? '当前'
                 : canvas.elementCount !== undefined
-                  ? `${canvas.elementCount} 项`
+                  ? canvas.elementCount === 0
+                    ? '空白'
+                    : `${canvas.elementCount} 个元素`
                   : '切换'
               const timeLabel =
                 canvas.updatedAt === undefined
@@ -514,27 +515,20 @@ export function Sidebar({
       <div className="sidebar-spacer" />
 
       <div className="sidebar-footer">
-        <div className="user-chip">
-          <div className="avatar" title={userName}>
-            {avatarInitial}
-          </div>
-          {!collapsed && (
-            <div className="user-meta">
-              <strong>{userName}</strong>
-              <span>{collabSummary}</span>
-            </div>
+        <button
+          type="button"
+          className={`sidebar-settings-btn${settingsOpen ? ' active' : ''}`}
+          aria-label="设置"
+          aria-expanded={settingsOpen}
+          title={withShortcutHint('设置', ['mod', ','])}
+          onClick={onOpenSettings}
+        >
+          <SettingsIcon size={15} />
+          {!collapsed && <span>设置</span>}
+          {!collapsed && showCollabBadge && (
+            <span className="sidebar-settings-badge">{collabSummary}</span>
           )}
-          <button
-            type="button"
-            className={`user-settings${settingsOpen ? ' active' : ''}`}
-            aria-label="设置"
-            aria-expanded={settingsOpen}
-            title={withShortcutHint('设置', ['mod', ','])}
-            onClick={onOpenSettings}
-          >
-            <SettingsIcon size={16} />
-          </button>
-        </div>
+        </button>
       </div>
     </aside>
   )

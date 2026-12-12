@@ -264,13 +264,21 @@ export function ProviderSettingsSection({
 
   const sourceBadge =
     settings?.source === 'file'
-      ? `本地安全存储${settings.apiKeyMasked ? ` · ${settings.apiKeyMasked}` : ''}`
+      ? settings.apiKeyMasked
+        ? `已保存密钥 ${settings.apiKeyMasked}`
+        : '已保存配置'
       : settings?.source === 'env'
-        ? `环境变量 .env${settings.apiKeyMasked ? ` · ${settings.apiKeyMasked}` : ''}`
+        ? settings.apiKeyMasked
+          ? `来自环境变量 · ${settings.apiKeyMasked}`
+          : '来自环境变量'
         : loading
-          ? '正在同步服务端配置…'
-          : '尚未配置真实密钥'
+          ? '正在同步配置…'
+          : '未配置密钥'
 
+  const presetHint =
+    FALLBACK_PROVIDER_PRESETS.find((item) => item.id === selectedPreset.id)?.docHint ??
+    selectedPreset.docHint
+  const supportsSearchReuse = activePreset === 'deepseek' || activePreset === 'anthropic'
   const configuredPresetId = settings?.configured ? settings.activePreset : null
   const isCustomConfigured = configuredPresetId !== null && isCustomPresetId(configuredPresetId)
 
@@ -282,14 +290,14 @@ export function ProviderSettingsSection({
     >
       <div className="provider-config-head">
         <div>
-          <strong>连接大模型供应商</strong>
+          <strong>服务商配置</strong>
           <span className="provider-config-source" data-testid="provider-config-source">
             {sourceBadge}
           </span>
         </div>
         {settings?.configured && (
           <span className="provider-status-pill is-ready" data-testid="provider-ready-pill">
-            已就绪 · {settings.providerLabel}
+            已连接
           </span>
         )}
       </div>
@@ -330,7 +338,7 @@ export function ProviderSettingsSection({
           <span>自定义</span>
         </button>
       </div>
-      <p className="provider-preset-hint">{selectedPreset.docHint}</p>
+      <p className="provider-preset-hint">{presetHint}</p>
 
       {isCustomSelected && (
         <div className="settings-field-block">
@@ -366,9 +374,7 @@ export function ProviderSettingsSection({
         <label className="settings-field-label" htmlFor="provider-api-key">
           API Key
           {canReuseSavedKey && settings !== null && (
-            <span className="provider-key-saved-tag">
-              已保存 {settings.apiKeyMasked}（留空保持不变）
-            </span>
+            <span className="provider-key-saved-tag">已保存 {settings.apiKeyMasked}</span>
           )}
         </label>
         <div className="provider-key-row">
@@ -381,7 +387,7 @@ export function ProviderSettingsSection({
             spellCheck={false}
             placeholder={
               canReuseSavedKey && settings !== null
-                ? `已安全保存（${settings.apiKeyMasked}），输入新 Key 将覆盖`
+                ? '留空沿用已保存密钥，输入新密钥可替换'
                 : selectedPreset.placeholderKey
             }
             value={apiKeyDraft}
@@ -445,14 +451,14 @@ export function ProviderSettingsSection({
       {onExtraModelsChange !== undefined && (
         <div className="settings-field-block">
           <label className="settings-field-label" htmlFor="provider-extra-model-input">
-            其他可用模型（可选）
+            备选模型
           </label>
           <div className="provider-extra-models-row">
             <input
               id="provider-extra-model-input"
               type="text"
               className="settings-text-input"
-              placeholder="输入当前服务支持的其他模型 ID 后点击添加"
+              placeholder="输入模型名后按回车或点击添加"
               value={extraModelDraft}
               disabled={controlsDisabled}
               onChange={(event) => setExtraModelDraft(event.target.value)}
@@ -496,7 +502,7 @@ export function ProviderSettingsSection({
       <div className="settings-field-block">
         <div className="provider-baseurl-head">
           <label className="settings-field-label" htmlFor="provider-base-url">
-            接口地址 (Base URL)
+            接口地址
           </label>
           {isBaseUrlCustomized && (
             <button
@@ -528,17 +534,19 @@ export function ProviderSettingsSection({
       </div>
 
       <div className="provider-reuse-row">
-        <label className="provider-reuse-item">
-          <input
-            type="checkbox"
-            className="provider-reuse-check"
-            data-testid="provider-reuse-search"
-            checked={reuseForSearch}
-            disabled={controlsDisabled}
-            onChange={(event) => updateDraft({ reuseForSearch: event.target.checked })}
-          />
-          <span>联网检索复用密钥</span>
-        </label>
+        {supportsSearchReuse && (
+          <label className="provider-reuse-item">
+            <input
+              type="checkbox"
+              className="provider-reuse-check"
+              data-testid="provider-reuse-search"
+              checked={reuseForSearch}
+              disabled={controlsDisabled}
+              onChange={(event) => updateDraft({ reuseForSearch: event.target.checked })}
+            />
+            <span>联网搜索复用此密钥</span>
+          </label>
+        )}
         <label className="provider-reuse-item">
           <input
             type="checkbox"
@@ -548,7 +556,7 @@ export function ProviderSettingsSection({
             disabled={controlsDisabled}
             onChange={(event) => updateDraft({ reuseForVision: event.target.checked })}
           />
-          <span>视觉识图复用配置</span>
+          <span>图片理解复用此配置</span>
         </label>
       </div>
 

@@ -209,7 +209,7 @@ export function LandingHero({
           <span className="gradient-text">画成一张图</span>
         </h1>
         <p className="landing-subtitle">
-          描述你想表达的结构，Agent 会在画布上创建、连接并整理元素，每一步都可撤回。
+          输入你的想法，AI 会自动在画布上绘制、连接并整理结构，每一步都能随时撤回。
         </p>
         {isMockMode && (
           <p className="landing-mock-note" data-testid="landing-mock-note">
@@ -278,8 +278,7 @@ export function LandingHero({
                     }
                   }}
                   placeholder={
-                    activeSkill?.placeholder ??
-                    '描述你想创建的画布，或键入 / 选用画布技能（支持粘贴参考图）…'
+                    activeSkill?.placeholder ?? '描述你想画的流程图、架构图或想法，支持粘贴参考图…'
                   }
                   autoComplete="off"
                 />

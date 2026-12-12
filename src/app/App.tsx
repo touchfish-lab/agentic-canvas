@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -55,7 +56,6 @@ import { loadExportIncludeBadge, saveExportIncludeBadge } from './exportPreferen
 import { checkStructureInvariants } from '../canvas/invariants'
 import {
   AgentPanel,
-  ModeSelect,
   useAgentHarness,
   type AgentPanelDeps,
   type UseAgentHarnessResult,
@@ -629,7 +629,7 @@ function collectStageOccluders(stage: HTMLElement): BoundingBox[] {
 }
 
 const STAGE_HUD_SELECTOR =
-  '.zoom-pill, .floating-toolbar, .selection-toolbar, .canvas-minimap, .minimap-collapsed-btn, .attribution-legend, .template-card, .shortcuts-hint-toast'
+  '.zoom-pill, .floating-toolbar, .selection-toolbar, .canvas-minimap, .minimap-collapsed-btn, .attribution-legend, .template-card, .shortcuts-hint-toast, .canvas-context-menu'
 
 function isStageHudTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(STAGE_HUD_SELECTOR) !== null
@@ -1008,7 +1008,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   )
   const modeOptions = useMemo(
     () => [
-      { value: 'mock', label: 'Mock（离线演示）' },
+      { value: 'mock', label: '离线演示' },
       ...(activeRuntime.runtimeProvider === undefined
         ? []
         : [{ value: 'real', label: describeMode(activeRuntime.runtimeLabel, effectiveModel) }]),
@@ -1791,12 +1791,12 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         onCollabToggle={(enabled) => handleCollabModeChange(enabled ? 'collab' : 'standalone')}
         collabStatusText={
           collabStatus.mode === 'standalone'
-            ? '当前为单机模式；开启后可通过房间链接多人实时同步画布'
+            ? '当前为本地编辑；开启后可通过房间链接邀请他人一起编辑画布'
             : collabStatus.state === 'connected'
               ? `房间已连接 · 当前 ${collabStatus.peers.length} 人在线`
               : collabStatus.state === 'connecting'
-                ? '正在连接协同中继服务…'
-                : (collabStatus.lastError ?? '协同连接未就绪，已自动降级单机编辑')
+                ? '正在连接协作服务…'
+                : (collabStatus.lastError ?? '连接异常，当前本地编辑不受影响')
         }
         theme={workbenchPrefs.theme}
         onThemeChange={(theme) => updateWorkbenchPrefs({ theme })}
@@ -2042,6 +2042,12 @@ function WorkspaceShell({
   const [auditElementFilter, setAuditElementFilter] = useState<string | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
   const [healthOpen, setHealthOpen] = useState(false)
+  const [contextMenu, setContextMenu] = useState<{
+    readonly x: number
+    readonly y: number
+    readonly canvasPoint: Point
+    readonly targetElementId: string | null
+  } | null>(null)
   const [activeCreateTool, setActiveCreateTool] = useState<CanvasToolMode>('select')
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
@@ -2989,6 +2995,7 @@ function WorkspaceShell({
 
     const onNativeWheel = (event: WheelEvent) => {
       if (isStageHudTarget(event.target)) return
+      setContextMenu(null)
       const {
         effectiveScale: renderedScale,
         panOffset: renderedPan,
@@ -3055,8 +3062,107 @@ function WorkspaceShell({
     }
   }, [view])
 
+  useEffect(() => {
+    if (contextMenu === null) return
+    const closeMenu = () => setContextMenu(null)
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.canvas-context-menu')) return
+      closeMenu()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeMenu()
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [contextMenu])
+
+  const openElementEditor = (id: string) => {
+    const docElements = store.getDocument().elements
+    const element = docElements[id]
+    if (element === undefined || element.type === 'image' || element.type === 'scene') {
+      return
+    }
+    if (element.type === 'connector') {
+      const fromEl = docElements[element.fromId]
+      const toEl = docElements[element.toId]
+      if (!fromEl || !toEl) return
+      const pts = computeConnectorPathPoints(
+        fromEl,
+        toEl,
+        element.fromAnchor ?? 'auto',
+        element.toAnchor ?? 'auto',
+      )
+      const mid = polylineMidpoint(pts)
+      setEditorPoint({
+        x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
+        y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
+      })
+      setEditorTargetId(id)
+      setEditorInitialText(element.text ?? '')
+      setEditorSize({ width: 160, height: 38 })
+      setEditorAlign('center')
+      setEditorFontSize(12)
+      setEditorAllowEmpty(true)
+      return
+    }
+    const isShape = element.type === 'shape'
+    setEditorPoint({
+      x: element.position.x + (isShape ? 4 : 0),
+      y: element.position.y + (isShape ? 4 : 0),
+    })
+    setEditorTargetId(id)
+    setEditorInitialText(element.text)
+    setEditorSize({
+      width: Math.max(40, element.size.width - (isShape ? 8 : 0)),
+      height: Math.max(30, element.size.height - (isShape ? 8 : 0)),
+    })
+    setEditorAlign(element.type === 'shape' ? 'center' : (element.style.textAlign ?? 'left'))
+    setEditorFontSize(element.style.fontSize ?? 14)
+    setEditorAllowEmpty(isShape)
+  }
+
+  const handleStageContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (isStageHudTarget(event.target) || editorPoint !== null) return
+    event.preventDefault()
+    const stage = stageRef.current
+    const stageRect = stage?.getBoundingClientRect()
+    if (stageRect === undefined) return
+    const targetGroup =
+      event.target instanceof Element ? event.target.closest('[data-element-id]') : null
+    const targetElementId = targetGroup?.getAttribute('data-element-id') ?? null
+    if (targetElementId !== null && !snapshot.selectedIds.includes(targetElementId)) {
+      store.setSelection([targetElementId])
+      store.setHighlight([])
+      store.setFocus(null)
+    }
+    const frameRect = frameRef.current?.getBoundingClientRect()
+    const canvasPoint: Point =
+      frameRect !== undefined && effectiveScale > 0
+        ? {
+            x: Math.round((event.clientX - frameRect.left) / effectiveScale),
+            y: Math.round((event.clientY - frameRect.top) / effectiveScale),
+          }
+        : { x: Math.round(CANVAS_WIDTH / 2), y: Math.round(CANVAS_HEIGHT / 2) }
+    const menuWidth = 188
+    const menuHeight = targetElementId !== null ? 228 : 176
+    const x = Math.max(
+      12,
+      Math.min(stageRect.width - menuWidth - 12, event.clientX - stageRect.left),
+    )
+    const y = Math.max(
+      12,
+      Math.min(stageRect.height - menuHeight - 12, event.clientY - stageRect.top),
+    )
+    setContextMenu({ x, y, canvasPoint, targetElementId })
+  }
+
   const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (isStageHudTarget(event.target)) return
+    setContextMenu(null)
     const isMiddleButton = event.button === 1
     const panGesture = spacePressed || isMiddleButton || activeCreateTool === 'pan'
     if (!panGesture) return
@@ -3580,23 +3686,23 @@ function WorkspaceShell({
 
   const collabButtonLabel =
     collabStatus.mode === 'standalone'
-      ? '协同'
+      ? '协作'
       : collabStatus.state === 'connected'
-        ? `协同 · ${collabStatus.peers.length}`
+        ? `协作 · ${collabStatus.peers.length}`
         : collabStatus.state === 'connecting'
           ? '连接中'
-          : '单机兜底'
+          : '协作异常'
 
   const collabSummaryText =
     collabStatus.mode === 'standalone'
-      ? '当前为单机模式；开启后可通过房间链接多人实时同步画布'
+      ? '当前为本地编辑；开启后可通过房间链接邀请他人一起编辑画布'
       : collabStatus.state === 'connected'
         ? `房间已连接 · 当前 ${collabStatus.peers.length} 人在线`
         : collabStatus.state === 'connecting'
-          ? '正在连接协同中继服务…'
-          : (collabStatus.lastError ?? '协同连接未就绪，已自动降级单机编辑')
+          ? '正在连接协作服务…'
+          : (collabStatus.lastError ?? '连接异常，当前本地编辑不受影响')
 
-  // 「更多画布操作」里协同条目右侧的即时状态(issue #153): 与顶栏协同按钮同一套状态用语
+  // 「更多画布操作」里协作条目右侧的即时状态(issue #153): 与顶栏按钮同一套状态用语
   const collabMenuHint =
     collabStatus.mode === 'standalone'
       ? '未开启'
@@ -3604,7 +3710,7 @@ function WorkspaceShell({
         ? `已连接 · ${collabStatus.peers.length} 人`
         : collabStatus.state === 'connecting'
           ? '连接中'
-          : '单机兜底'
+          : '协作异常'
 
   // 窄窗口下体检 / 导出 / 协同浮层挂在「更多」按钮下方(issue #153): 浮层打开期间「更多」按钮保持高亮
   const detachedPopoverOpen = narrowViewport && (healthOpen || exportMenuOpen || collabMenuOpen)
@@ -3623,8 +3729,8 @@ function WorkspaceShell({
     () => [
       {
         id: 'cmd-tab-inspector',
-        label: '切换右侧面板：属性与结构',
-        hint: '检查器',
+        label: '切换右侧面板：属性',
+        hint: '样式与图层',
         run: () => {
           if (zenMode) onToggleZenMode(false)
           setView('canvas')
@@ -3634,8 +3740,8 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-tab-agent',
-        label: '切换右侧面板：AI 同屏协作',
-        hint: 'Agent',
+        label: '切换右侧面板：AI 助手',
+        hint: 'AI',
         run: () => {
           if (zenMode) onToggleZenMode(false)
           setView('canvas')
@@ -3645,7 +3751,7 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-tab-audit',
-        label: '切换右侧面板：人机操作日志',
+        label: '切换右侧面板：画布轨迹',
         hint: `${auditSummary.counts.total} 条`,
         run: () => {
           if (zenMode) onToggleZenMode(false)
@@ -3662,7 +3768,7 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-health',
-        label: '查看画布结构健康体检',
+        label: '检查画布排版与连线',
         hint: `${healthReport.issues.length} 项建议`,
         run: () => {
           if (zenMode) onToggleZenMode(false)
@@ -3672,9 +3778,9 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-collab',
-        label: '打开协同与房间分享',
-        hint: '房间分享',
-        // 窄窗口下顶栏没有协同按钮(issue #153), 命令面板是任何宽度都可达的入口
+        label: '多人协作与房间分享',
+        hint: '协作',
+        // 窄窗口下顶栏没有协作按钮(issue #153), 命令面板是任何宽度都可达的入口
         run: openCollabMenu,
       },
       {
@@ -3756,11 +3862,11 @@ function WorkspaceShell({
   const healthPopover = healthOpen && (
     <div className="topbar-popover health-popover" data-testid="health-popover">
       <div className="health-popover-head">
-        <strong>画布健康体检 · {healthReport.score} 分</strong>
+        <strong>画布检查 · {healthReport.score} 分</strong>
         <span>{healthReport.issues.length} 项建议</span>
       </div>
       {healthReport.issues.length === 0 ? (
-        <div className="health-empty">结构清晰，未发现孤立、重叠或空白问题节点。</div>
+        <div className="health-empty">排版整洁，未发现重叠、孤立或空白节点。</div>
       ) : (
         <div className="health-issue-list">
           {healthReport.issues.map((issue) => (
@@ -3776,13 +3882,13 @@ function WorkspaceShell({
                   type="button"
                   className="health-locate-btn"
                   data-testid="health-issue-locate-btn"
-                  title="在画布上选中并高亮涉及的元素"
+                  title="在画布上选中并定位到相关元素"
                   onClick={() => {
                     backToCanvas()
                     focusElements(issue.elementIds)
                   }}
                 >
-                  定位高亮
+                  定位
                 </button>
                 <button
                   type="button"
@@ -3794,7 +3900,7 @@ function WorkspaceShell({
                     handleSendInRightAgent(issue.suggestedPrompt)
                   }}
                 >
-                  交由 AI 修复
+                  AI 自动修复
                 </button>
               </div>
             </div>
@@ -3838,8 +3944,8 @@ function WorkspaceShell({
       <div className="export-option-block" data-testid="export-attribution-option">
         <label className="export-option">
           <span className="export-option-text">
-            <strong>包含归因角标</strong>
-            <span>导出 SVG 与 PNG 时保留元素上的「我 / AI」标记</span>
+            <strong>显示来源标记</strong>
+            <span>导出图片时保留「我 / AI」来源角标</span>
           </span>
           <input
             type="checkbox"
@@ -3855,10 +3961,10 @@ function WorkspaceShell({
             }}
           />
         </label>
-        {/* 实时画布关闭归因时，勾选保留角标会在导出结果中自动补绘角标 */}
+        {/* 画布隐藏标记时，勾选保留角标会在导出结果中自动补绘角标 */}
         {exportIncludeBadge && !attributionEnabled && (
           <p className="export-option-hint" data-testid="export-attribution-hint">
-            实时画布当前保持纯净，导出 SVG / PNG 时将自动附带归因角标
+            当前画布隐藏了标记，导出图片时仍会自动附带
           </p>
         )}
       </div>
@@ -3883,8 +3989,8 @@ function WorkspaceShell({
               data-testid="export-repro-btn"
               onClick={handleExportRepro}
             >
-              <strong>导出故障复现包</strong>
-              <span>含文档、归因事务与会话轨迹，可直接投入回归集</span>
+              <strong>导出诊断包</strong>
+              <span>包含完整画布数据与操作轨迹，便于排查问题</span>
             </button>
           </div>
         )}
@@ -3896,7 +4002,7 @@ function WorkspaceShell({
     <div className="topbar-popover collab-popover" data-testid="collab-popover">
       <div className="collab-popover-head">
         <div>
-          <strong>实时协同通道</strong>
+          <strong>多人协作</strong>
           <span>{collabSummaryText}</span>
         </div>
         <button
@@ -3907,13 +4013,13 @@ function WorkspaceShell({
             onCollabModeChange(collabStatus.mode === 'collab' ? 'standalone' : 'collab')
           }
         >
-          {collabStatus.mode === 'collab' ? '已开启' : '单机'}
+          {collabStatus.mode === 'collab' ? '已开启' : '未开启'}
         </button>
       </div>
 
       {collabStatus.state === 'degraded' && (
         <div className="collab-degraded-banner" data-testid="collab-degraded-banner">
-          <span>{collabStatus.lastError ?? '连接异常，当前本地单机编辑不受影响'}</span>
+          <span>{collabStatus.lastError ?? '连接异常，当前本地编辑不受影响'}</span>
           <button type="button" onClick={() => collabClientRef.current?.reconnect()}>
             重连
           </button>
@@ -4007,7 +4113,7 @@ function WorkspaceShell({
         onOpenSettings={() => setSettingsOpen(true)}
         settingsOpen={settingsOpen}
         userName={workbenchPrefs.userName}
-        collabSummary={collabStatus.mode === 'collab' ? collabButtonLabel : '单机工作台'}
+        collabSummary={collabStatus.mode === 'collab' ? collabButtonLabel : '本地编辑'}
         collapsed={sidebarCollapsed}
         onToggleCollapse={onToggleSidebarCollapse}
       />
@@ -4198,10 +4304,14 @@ function WorkspaceShell({
                 >
                   {saveStatusText(saveStatus)}
                 </span>
-                <span className="autosave-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span className="autosave-count">元素 {elementCount}</span>
+                {elementCount > 0 && (
+                  <>
+                    <span className="autosave-sep" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="autosave-count">{elementCount} 个元素</span>
+                  </>
+                )}
                 {canRetrySave(saveStatus) && (
                   <button
                     type="button"
@@ -4254,32 +4364,6 @@ function WorkspaceShell({
               </button>
             )}
 
-            {view === 'canvas' &&
-              (modeOptions.length > 1 ? (
-                <span className="mode-pill-wrap">
-                  <span className="mode-dot" aria-hidden="true" />
-                  <ModeSelect
-                    className="mode-pill"
-                    options={modeOptions}
-                    value={agentMode}
-                    onChange={onModeChange}
-                    fallbackLabel={runtimeLabel}
-                    onOpenSettings={onOpenProviderSettings}
-                  />
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="mode-pill-wrap mode-setup-pill"
-                  data-testid="topbar-model-setup-btn"
-                  title="当前为离线 Mock 模式，点击打开模型设置"
-                  onClick={() => setSettingsOpen(true)}
-                >
-                  <span className="mode-dot" aria-hidden="true" />
-                  <span className="mode-pill">{runtimeLabel}</span>
-                </button>
-              ))}
-
             <div className="icon-group">
               <button
                 type="button"
@@ -4310,7 +4394,7 @@ function WorkspaceShell({
                   type="button"
                   className={`topbar-text-btn${healthOpen ? ' active' : ''}`}
                   data-testid="health-check-btn"
-                  title="画布结构健康体检"
+                  title="检查画布排版与连线"
                   onClick={() => {
                     setExportMenuOpen(false)
                     setCollabMenuOpen(false)
@@ -4320,7 +4404,7 @@ function WorkspaceShell({
                   }}
                 >
                   <CheckCircleIcon size={15} />
-                  体检
+                  检查
                   {healthReport.issues.length > 0 && (
                     <span className="health-badge">{healthReport.issues.length}</span>
                   )}
@@ -4507,11 +4591,11 @@ function WorkspaceShell({
                         data-testid="canvas-more-health-item"
                         onClick={() => openDetachedPopover(() => setHealthOpen(true))}
                       >
-                        <strong>体检</strong>
+                        <strong>检查</strong>
                         <span className="canvas-more-action-hint">
                           {healthReport.issues.length > 0
                             ? `${healthReport.issues.length} 项建议`
-                            : '查看体检结果'}
+                            : '排版与连线'}
                         </span>
                       </button>
                       <button
@@ -4538,7 +4622,7 @@ function WorkspaceShell({
                         data-testid="canvas-more-collab-item"
                         onClick={() => openDetachedPopover(() => setCollabMenuOpen(true))}
                       >
-                        <strong>协同</strong>
+                        <strong>协作</strong>
                         <span className="canvas-more-action-hint">{collabMenuHint}</span>
                       </button>
                       {view === 'canvas' && (
@@ -4746,6 +4830,7 @@ function WorkspaceShell({
               // 在画布舞台内(画布节点、行内编辑器、浮动工具条、小地图)按下指针或获得焦点 = 在画布上操作;
               // 捕获阶段同时记录「按住指针」(Agent 生成期间的视图跟随延迟到松开)
               onFocusCapture={() => markNavSurface('canvas')}
+              onContextMenu={handleStageContextMenu}
               onPointerDown={handleStagePointerDown}
               onPointerDownCapture={() => {
                 markNavSurface('canvas')
@@ -4831,56 +4916,7 @@ function WorkspaceShell({
                       if (duplicate) return
                       commitCreate([buildConnectorElement(from, to, fromAnchor, toAnchor)])
                     }}
-                    onElementDoubleClick={(id) => {
-                      const docElements = store.getDocument().elements
-                      const element = docElements[id]
-                      if (
-                        element === undefined ||
-                        element.type === 'image' ||
-                        element.type === 'scene'
-                      ) {
-                        return
-                      }
-                      if (element.type === 'connector') {
-                        const fromEl = docElements[element.fromId]
-                        const toEl = docElements[element.toId]
-                        if (!fromEl || !toEl) return
-                        const pts = computeConnectorPathPoints(
-                          fromEl,
-                          toEl,
-                          element.fromAnchor ?? 'auto',
-                          element.toAnchor ?? 'auto',
-                        )
-                        const mid = polylineMidpoint(pts)
-                        setEditorPoint({
-                          x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
-                          y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
-                        })
-                        setEditorTargetId(id)
-                        setEditorInitialText(element.text ?? '')
-                        setEditorSize({ width: 160, height: 38 })
-                        setEditorAlign('center')
-                        setEditorFontSize(12)
-                        setEditorAllowEmpty(true)
-                        return
-                      }
-                      const isShape = element.type === 'shape'
-                      setEditorPoint({
-                        x: element.position.x + (isShape ? 4 : 0),
-                        y: element.position.y + (isShape ? 4 : 0),
-                      })
-                      setEditorTargetId(id)
-                      setEditorInitialText(element.text)
-                      setEditorSize({
-                        width: Math.max(40, element.size.width - (isShape ? 8 : 0)),
-                        height: Math.max(30, element.size.height - (isShape ? 8 : 0)),
-                      })
-                      setEditorAlign(
-                        element.type === 'shape' ? 'center' : (element.style.textAlign ?? 'left'),
-                      )
-                      setEditorFontSize(element.style.fontSize ?? 14)
-                      setEditorAllowEmpty(isShape)
-                    }}
+                    onElementDoubleClick={openElementEditor}
                     onDeleteSelected={handleDeleteSelected}
                   >
                     {editorPoint && (
@@ -4904,7 +4940,7 @@ function WorkspaceShell({
                     <div className="canvas-empty">
                       <span className="canvas-empty-kicker">空白画布</span>
                       <strong>从一个想法开始</strong>
-                      <p>选择一个模板快速开始，或点击右侧「AI 协作」同屏生成结构图。</p>
+                      <p>选一个模板快速开始，或直接在右侧向 AI 描述你想画的内容。</p>
                       <div className="template-grid">
                         {TEMPLATES.map((template) => (
                           <button
@@ -4972,22 +5008,26 @@ function WorkspaceShell({
                   >
                     适应
                   </button>
-                  <span className="viewport-divider" aria-hidden="true" />
-                  <button
-                    type="button"
-                    className={`viewport-btn viewport-text-btn${attributionEnabled ? ' active' : ''}`}
-                    data-testid="attribution-toggle-btn"
-                    aria-pressed={attributionEnabled}
-                    title="切换元素归因角标(区分我 / AI / 远程协作者)"
-                    onClick={() => {
-                      const next = !attributionEnabled
-                      setAttributionEnabled(next)
-                      saveAttributionEnabled(next)
-                      if (!next) setAttributionFilter(null)
-                    }}
-                  >
-                    归因
-                  </button>
+                  {elementCount > 0 && (
+                    <>
+                      <span className="viewport-divider" aria-hidden="true" />
+                      <button
+                        type="button"
+                        className={`viewport-btn viewport-text-btn${attributionEnabled ? ' active' : ''}`}
+                        data-testid="attribution-toggle-btn"
+                        aria-pressed={attributionEnabled}
+                        title="显示或隐藏元素来源标记（我 / AI / 协作者）"
+                        onClick={() => {
+                          const next = !attributionEnabled
+                          setAttributionEnabled(next)
+                          saveAttributionEnabled(next)
+                          if (!next) setAttributionFilter(null)
+                        }}
+                      >
+                        来源
+                      </button>
+                    </>
+                  )}
                 </div>
                 {isBelowReadableScale(effectiveScale) && (
                   <button
@@ -5144,6 +5184,164 @@ function WorkspaceShell({
                   onCreateShape={handleCreateShape}
                 />
               </div>
+
+              {contextMenu !== null && (
+                <div
+                  className="canvas-context-menu"
+                  role="menu"
+                  aria-label="画布快捷菜单"
+                  data-testid="canvas-context-menu"
+                  style={{ left: contextMenu.x, top: contextMenu.y }}
+                >
+                  {contextMenu.targetElementId !== null ? (
+                    <>
+                      {(() => {
+                        const targetEl = store.getDocument().elements[contextMenu.targetElementId]
+                        const canEditText =
+                          targetEl !== undefined &&
+                          (targetEl.type === 'text' ||
+                            targetEl.type === 'shape' ||
+                            targetEl.type === 'connector')
+                        return canEditText ? (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="canvas-context-item"
+                            onClick={() => {
+                              const id = contextMenu.targetElementId
+                              setContextMenu(null)
+                              if (id !== null) openElementEditor(id)
+                            }}
+                          >
+                            编辑文字
+                          </button>
+                        ) : null
+                      })()}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          const ids =
+                            snapshot.selectedIds.length > 0
+                              ? snapshot.selectedIds
+                              : [contextMenu.targetElementId!]
+                          setContextMenu(null)
+                          cloneElementsBatch(ids)
+                        }}
+                      >
+                        <span>复制一份</span>
+                        <kbd>{formatShortcut(['mod', 'd'])}</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          setContextMenu(null)
+                          handleSendInRightAgent('请优化当前选中元素的排版、配色与文字表达。')
+                        }}
+                      >
+                        交由 AI 优化
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          const id = contextMenu.targetElementId
+                          setContextMenu(null)
+                          if (zenMode) onToggleZenMode(false)
+                          setAuditElementFilter(id)
+                          setRightCollapsed(false)
+                          openRightTab('audit')
+                        }}
+                      >
+                        查看轨迹
+                      </button>
+                      <div className="canvas-context-divider" role="separator" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item is-danger"
+                        onClick={() => {
+                          const ids =
+                            snapshot.selectedIds.length > 0
+                              ? snapshot.selectedIds
+                              : [contextMenu.targetElementId!]
+                          setContextMenu(null)
+                          handleDeleteSelected(ids)
+                        }}
+                      >
+                        <span>删除</span>
+                        <kbd>Del</kbd>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          const pt = contextMenu.canvasPoint
+                          setContextMenu(null)
+                          setEditorTargetId(null)
+                          setEditorInitialText('')
+                          setEditorSize(undefined)
+                          setEditorAlign('left')
+                          setEditorFontSize(14)
+                          setEditorAllowEmpty(false)
+                          setEditorPoint(clampSpawnOrigin(pt, DEFAULT_TEXT_SIZE, CANVAS_SIZE))
+                        }}
+                      >
+                        在此处添加文本
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          const pt = contextMenu.canvasPoint
+                          setContextMenu(null)
+                          spawnElementAtPoint(
+                            (position) => buildShapeElement(position, 'rectangle'),
+                            DEFAULT_SHAPE_SIZE,
+                            pt,
+                          )
+                        }}
+                      >
+                        在此处添加矩形
+                      </button>
+                      <div className="canvas-context-divider" role="separator" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          setContextMenu(null)
+                          handleFitViewport()
+                        }}
+                      >
+                        <span>适应画布</span>
+                        <kbd>Shift+1</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          setContextMenu(null)
+                          handleResetHundred()
+                        }}
+                      >
+                        <span>重置为 100%</span>
+                        <kbd>{formatShortcut(['mod', '0'])}</kbd>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* 右侧可调宽、可一键收起的三标签智能协作舱 */}
@@ -5185,7 +5383,7 @@ function WorkspaceShell({
                       onClick={() => openRightTab('inspector')}
                     >
                       <SlidersIcon size={13} />
-                      <span>属性与结构</span>
+                      <span>属性</span>
                     </button>
                     <button
                       type="button"
@@ -5196,7 +5394,7 @@ function WorkspaceShell({
                       onClick={() => openRightTab('audit')}
                     >
                       <ActivityIcon size={13} />
-                      <span>操作日志</span>
+                      <span>轨迹</span>
                       {auditSummary.counts.total > 0 && (
                         <span className="right-tab-count">{auditSummary.counts.total}</span>
                       )}

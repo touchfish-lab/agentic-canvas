@@ -334,7 +334,7 @@ export function ModelConfigSelect({
         ? customModel
         : ''
   const displayModel = isMock
-    ? 'Mock'
+    ? '离线演示'
     : effectiveActiveModel !== ''
       ? shortModelName(effectiveActiveModel)
       : fallbackLabel
@@ -434,9 +434,11 @@ export function ModelConfigSelect({
               }}
             >
               <span className="composer-select-option-text">
-                <strong>Mock（离线演示）</strong>
+                <strong>离线演示</strong>
                 <span>
-                  {hasConfiguredModels ? '离线演示，不调用外部接口' : '尚未配置大模型供应商与密钥'}
+                  {hasConfiguredModels
+                    ? '内置本地示例，不调用外部接口'
+                    : '尚未配置大模型供应商与密钥'}
                 </span>
               </span>
               {isMock && (

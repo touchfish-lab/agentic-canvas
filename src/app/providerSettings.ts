@@ -97,7 +97,7 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     quickModels: ['gpt-4.1', 'gpt-4o-mini', 'o4-mini', 'o3'],
     requiresApiKey: true,
     placeholderKey: 'sk-proj-xxxxxxxxxxxx',
-    docHint: 'OpenAI 官方接口，支持多模态图片理解与工具调用',
+    docHint: 'OpenAI 官方服务',
   },
   {
     id: 'anthropic',
@@ -113,7 +113,7 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     ],
     requiresApiKey: true,
     placeholderKey: 'sk-ant-xxxxxxxxxxxx',
-    docHint: 'Anthropic Claude 官方接口，擅长复杂结构与长上下文',
+    docHint: 'Anthropic Claude 官方服务',
   },
   {
     id: 'deepseek',
@@ -125,7 +125,7 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     quickModels: ['deepseek-chat', 'deepseek-reasoner'],
     requiresApiKey: true,
     placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
-    docHint: 'DeepSeek 官方接口，支持 V3 对话与 R1 深度思考',
+    docHint: 'DeepSeek 官方服务',
   },
   {
     id: 'gemini',
@@ -137,7 +137,7 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     quickModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
     requiresApiKey: true,
     placeholderKey: 'AIzaSyxxxxxxxxxxxxxx',
-    docHint: 'Google Gemini 接口，支持长上下文与多模态理解',
+    docHint: 'Google Gemini 服务',
   },
   {
     id: 'qwen',
@@ -149,7 +149,7 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     quickModels: ['qwen-plus', 'qwen-max', 'qwq-32b'],
     requiresApiKey: true,
     placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
-    docHint: '阿里云百炼通义千问模型服务',
+    docHint: '阿里云百炼通义千问',
   },
   {
     id: 'openrouter',
@@ -161,7 +161,7 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     quickModels: ['openai/gpt-4.1', 'anthropic/claude-sonnet-4', 'deepseek/deepseek-chat-v3-0324'],
     requiresApiKey: true,
     placeholderKey: 'sk-or-v1-xxxxxxxxxxxx',
-    docHint: '一个密钥聚合多家主流大模型服务',
+    docHint: 'OpenRouter 多模型聚合服务',
   },
   {
     id: 'ollama',
@@ -173,7 +173,7 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     quickModels: ['qwen2.5:14b', 'deepseek-r1:14b', 'llama3.3:latest'],
     requiresApiKey: false,
     placeholderKey: '本地运行无需填写 API Key',
-    docHint: '本地离线运行开源大模型，无需云端 API Key',
+    docHint: '本地 Ollama 服务，无需密钥',
   },
   {
     id: 'custom-openai',
@@ -185,7 +185,7 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     quickModels: [],
     requiresApiKey: true,
     placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
-    docHint: '连接第三方模型服务或私有部署端点',
+    docHint: '使用自定义接口地址与模型',
   },
   {
     id: 'custom-anthropic',
@@ -197,7 +197,7 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     quickModels: [],
     requiresApiKey: true,
     placeholderKey: 'sk-ant-xxxxxxxxxxxx',
-    docHint: '连接第三方模型服务或私有部署端点',
+    docHint: '使用自定义接口地址与模型',
   },
 ]
 

@@ -172,20 +172,20 @@ summary:focus-visible {
 .sidebar-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 4px;
+  gap: 8px;
+  padding: 2px 4px;
 }
 
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 26px;
+  height: 26px;
   flex: 0 0 auto;
-  border-radius: 10px;
-  background: var(--ink);
-  color: #fff;
-  box-shadow: 0 5px 12px rgba(29, 35, 43, 0.18);
+  border-radius: 8px;
+  background: var(--ac-accent-soft, rgba(45, 74, 94, 0.1));
+  color: var(--ac-accent, #2d4a5e);
+  box-shadow: none;
 }
 
 .brand-text {
@@ -1636,8 +1636,23 @@ summary:focus-visible {
 .exec-card {
   padding: 9px 10px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 10px;
   background: var(--surface-2);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.exec-error {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.exec-params pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .exec-card + .exec-card {
@@ -3396,11 +3411,9 @@ summary:focus-visible {
 }
 
 .app-shell.is-workspace.is-dark-workspace .brand-mark {
-  background: linear-gradient(140deg, #7c9eff 0%, #c9a2ff 55%, #5eead4 100%);
-  color: #0a0b0f;
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.14),
-    0 6px 20px rgba(var(--shell-glow), 0.28);
+  background: var(--ac-accent-soft, rgba(138, 173, 200, 0.14));
+  color: var(--ac-accent, #8aadc8);
+  box-shadow: none;
 }
 
 .app-shell.is-workspace.is-dark-workspace .brand-text strong {

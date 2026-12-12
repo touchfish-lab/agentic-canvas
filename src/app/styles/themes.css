@@ -60,10 +60,24 @@
 }
 
 .app-shell[data-preset] .brand-mark {
-  border-radius: 11px;
-  background: var(--ac-accent);
-  color: var(--ac-accent-text);
+  border-radius: 8px;
+  background: var(--ac-accent-soft);
+  color: var(--ac-accent);
   box-shadow: none;
+}
+
+.app-shell[data-preset] .sidebar-settings-btn {
+  color: var(--ac-muted);
+}
+
+.app-shell[data-preset] .sidebar-settings-btn:hover {
+  background: var(--ac-panel-2);
+  color: var(--ac-text);
+}
+
+.app-shell[data-preset] .sidebar-settings-btn.active {
+  background: var(--ac-accent-soft);
+  color: var(--ac-accent);
 }
 
 .app-shell[data-preset] .brand-text span,

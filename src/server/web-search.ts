@@ -398,7 +398,10 @@ export async function handleWebSearch(
   if (request.method !== 'POST') return json(405, { error: '只支持 POST' })
   const apiKey = options.apiKey
   if (apiKey === undefined || apiKey === '') {
-    return json(401, { error: 'OPENAI_API_KEY 未配置，无法使用联网搜索' })
+    return json(401, {
+      error:
+        '当前模型服务未配置联网搜索，如需联网检索请使用 DeepSeek / Anthropic 或在服务端配置 WEB_SEARCH_API_KEY',
+    })
   }
   let body: unknown
   try {

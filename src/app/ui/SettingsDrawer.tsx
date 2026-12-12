@@ -38,37 +38,37 @@ interface SettingsTabMeta {
 const SETTINGS_TABS: readonly SettingsTabMeta[] = [
   {
     id: 'models',
-    label: '模型与供应商',
-    title: '模型与供应商',
-    subtitle: '连接大模型服务、切换运行模式并调节思考强度',
+    label: '模型',
+    title: '模型',
+    subtitle: '管理大模型连接与思考深度',
     icon: SparklesIcon,
   },
   {
     id: 'appearance',
-    label: '外观与主题',
-    title: '外观与主题',
-    subtitle: '设置明暗外观与 8 套主题预设',
+    label: '外观',
+    title: '外观',
+    subtitle: '主题模式与配色风格',
     icon: PaletteIcon,
   },
   {
     id: 'behavior',
-    label: '画布与 AI',
-    title: '画布与 AI',
-    subtitle: '控制 AI 改写前预览确认与元素归因着色',
+    label: '画布',
+    title: '画布',
+    subtitle: 'AI 改动确认与元素来源标记',
     icon: SlidersIcon,
   },
   {
     id: 'collab',
-    label: '身份与协同',
-    title: '身份与协同',
-    subtitle: '配置创作者显示名称与多人实时协同房间',
+    label: '协作',
+    title: '协作',
+    subtitle: '个人昵称与多人协作',
     icon: ShareIcon,
   },
   {
     id: 'data',
-    label: '数据与存储',
-    title: '数据与存储',
-    subtitle: '查看本地存储概况或重置全部画布数据',
+    label: '存储',
+    title: '存储',
+    subtitle: '本地画布数据与重置',
     icon: FolderIcon,
   },
 ]
@@ -125,7 +125,6 @@ function SettingsModalContent({
   modeOptions,
   activeMode,
   onModeChange,
-  modeLabel,
   runtimeLabel,
   runtimeModel,
   providerSettings = null,
@@ -203,7 +202,6 @@ function SettingsModalContent({
         <aside className="settings-sidebar" aria-label="设置分类导航">
           <div className="settings-sidebar-head">
             <strong>设置</strong>
-            <span>工作台与模型配置</span>
           </div>
 
           <nav
@@ -235,7 +233,6 @@ function SettingsModalContent({
           </nav>
 
           <footer className="settings-foot">
-            <span className="settings-foot-brand">Canvas AI · Studio</span>
             <span
               className="settings-foot-mode"
               title={describeModeShort(runtimeLabel, runtimeModel)}
@@ -272,9 +269,6 @@ function SettingsModalContent({
               <>
                 <section className="settings-section">
                   <div className="settings-label">运行模式</div>
-                  <p className="settings-hint">
-                    当前生效：<strong>{modeLabel}</strong>
-                  </p>
                   {hasRealProvider ? (
                     <div className="settings-mode-list" role="radiogroup" aria-label="Agent 模式">
                       {modeOptions.map((option) => (
@@ -293,8 +287,8 @@ function SettingsModalContent({
                             <strong>{option.label}</strong>
                             <span>
                               {option.value === 'mock'
-                                ? '离线脚本演示，不消耗模型额度'
-                                : '真实大模型服务，按 token 计费'}
+                                ? '内置本地示例，无需配置密钥'
+                                : '当前使用的在线模型'}
                             </span>
                           </span>
                           <span className="settings-mode-check" aria-hidden="true">
@@ -305,15 +299,14 @@ function SettingsModalContent({
                     </div>
                   ) : (
                     <p className="settings-empty">
-                      尚未连接大模型服务。可在下方直接选择供应商并填写 API
-                      Key，保存后即刻生效，无需编辑 <code>.env</code> 或重启服务。
+                      尚未配置在线模型，可在下方填写服务商与 API Key，保存后即刻生效。
                     </p>
                   )}
                 </section>
 
                 {onProviderSettingsSaved !== undefined && (
                   <section className="settings-section">
-                    <div className="settings-label">供应商与密钥</div>
+                    <div className="settings-label">服务商</div>
                     <ProviderSettingsSection
                       settings={providerSettings}
                       loading={providerSettingsLoading}
@@ -321,9 +314,7 @@ function SettingsModalContent({
                       extraModelsByProvider={extraModelsByProvider}
                       onExtraModelsChange={onExtraModelsChange}
                     />
-                    <p className="settings-note">
-                      密钥仅保存在本地服务端代理，浏览器不会读取明文密钥。
-                    </p>
+                    <p className="settings-note">密钥仅保存在本地服务，不会暴露给网页。</p>
                   </section>
                 )}
 
@@ -331,8 +322,8 @@ function SettingsModalContent({
                   <section className="settings-section">
                     <div className="settings-label">思考强度</div>
                     <p className="settings-hint">
-                      按标准 OpenAI 推理强度调节模型思考深度（对应 <code>none</code> /{' '}
-                      <code>low</code> / <code>high</code> / <code>max</code>）。
+                      控制 AI 生成前的思考深度（对应 <code>none</code> / <code>low</code> /{' '}
+                      <code>high</code> / <code>max</code>）。
                     </p>
                     <div
                       className="settings-effort-grid"
@@ -421,8 +412,8 @@ function SettingsModalContent({
                   {onDryRunPreviewToggle !== undefined && (
                     <label className="settings-toggle">
                       <span className="settings-toggle-text">
-                        <strong>AI 改写前预览确认</strong>
-                        <span>开启后，AI 修改画布前会先在画布展示半透明预览并等待手动确认</span>
+                        <strong>修改画布前先确认</strong>
+                        <span>开启后，AI 修改画布前会先展示预览并等待你批准</span>
                       </span>
                       <input
                         type="checkbox"
@@ -436,8 +427,8 @@ function SettingsModalContent({
                   {onAttributionToggle !== undefined && (
                     <label className="settings-toggle">
                       <span className="settings-toggle-text">
-                        <strong>元素归因着色</strong>
-                        <span>在画布元素上区分显示本地用户、AI Agent 与远程协作者</span>
+                        <strong>显示来源标记</strong>
+                        <span>在画布元素上用角标区分我、AI 与协作者创建的内容</span>
                       </span>
                       <input
                         type="checkbox"
@@ -454,11 +445,11 @@ function SettingsModalContent({
 
             {activeTab === 'collab' && (
               <section className="settings-section">
-                <div className="settings-label">身份与协同房间</div>
+                <div className="settings-label">身份与多人协作</div>
                 {onUserNameChange !== undefined && (
                   <div className="settings-field-block" style={{ marginBottom: 16 }}>
                     <label className="settings-field-label" htmlFor="settings-user-name">
-                      本地创作者显示名称
+                      我的显示名称
                     </label>
                     <input
                       id="settings-user-name"
@@ -472,11 +463,8 @@ function SettingsModalContent({
                 {onCollabToggle !== undefined && (
                   <label className="settings-toggle">
                     <span className="settings-toggle-text">
-                      <strong>多人实时协同</strong>
-                      <span>
-                        {collabStatusText ??
-                          '开启后通过轻量 WebSocket 房间同步事务，异常自动降级单机'}
-                      </span>
+                      <strong>多人协作</strong>
+                      <span>{collabStatusText ?? '开启后可通过房间链接邀请他人一起编辑画布'}</span>
                     </span>
                     <input
                       type="checkbox"

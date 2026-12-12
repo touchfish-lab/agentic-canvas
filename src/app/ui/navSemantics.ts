@@ -21,8 +21,8 @@ export type NavSurface = 'canvas' | 'panel'
 /** 导航项的用户可见名称,左侧主导航与各落点的标题共用 */
 export const NAV_LABELS = {
   canvas: '画布',
-  agent: 'AI 协作',
-  history: '执行历史',
+  agent: 'AI 助手',
+  history: '轨迹',
 } as const satisfies Readonly<Record<NavId, string>>
 
 /**

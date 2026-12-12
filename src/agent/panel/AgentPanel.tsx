@@ -29,7 +29,7 @@ import {
   ThinkingEffortSelect,
   type ComposerMenuKind,
 } from './ComposerControls'
-import { ExecutionLog, RecordCard } from './ExecutionLog'
+import { ExecutionLog, RecordCard, formatToolDisplayName } from './ExecutionLog'
 import { MarkdownText } from './MarkdownText'
 import { ModeSelect } from './ModeSelect'
 import { replyDisplayTexts } from './toolResultEcho'
@@ -360,6 +360,44 @@ function ErrorEntry({ entry, retry, canRetry, onOpenProviderSettings }: ErrorEnt
  * replyTexts 是每条 Agent 回复应当显示的文本(issue #163:与工具结果原文重复的部分已剔除);
  * 去重后无内容可显示的回复返回 null,不渲染空气泡。
  */
+function ThinkingBlock({
+  entry,
+}: {
+  readonly entry: Extract<ChatEntry, { readonly kind: 'agent-thinking' }>
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const previewLine = useMemo(() => {
+    const lines = entry.text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== '')
+    return lines[lines.length - 1] ?? ''
+  }, [entry.text])
+
+  return (
+    <div className={`thinking-block${expanded ? ' is-open' : ''}`} data-testid="thinking-block">
+      <button
+        type="button"
+        className="thinking-summary thinking-toggle-btn"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+      >
+        <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
+        <span className="thinking-label">
+          {entry.done ? `思考过程 · ${entry.text.length} 字` : '正在思考…'}
+        </span>
+        {!expanded && !entry.done && previewLine !== '' && (
+          <span className="thinking-preview-line">{previewLine}</span>
+        )}
+        <span className="thinking-chevron" aria-hidden="true">
+          {expanded ? '▴' : '▾'}
+        </span>
+      </button>
+      {expanded && <div className="thinking-body">{entry.text}</div>}
+    </div>
+  )
+}
+
 function renderEntryNode(
   entry: ChatEntry,
   retry: () => Promise<void>,
@@ -397,13 +435,7 @@ function renderEntryNode(
           <SparklesIcon size={12} />
         </div>
         <div className="message-body">
-          <details className="thinking-block" open={!entry.done} data-testid="thinking-block">
-            <summary className="thinking-summary">
-              <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
-              <span>{entry.done ? `已思考 · ${entry.text.length} 字` : '正在思考…'}</span>
-            </summary>
-            <div className="thinking-body">{entry.text}</div>
-          </details>
+          <ThinkingBlock entry={entry} />
         </div>
       </li>
     )
@@ -553,6 +585,9 @@ function AgentPanelView({
   })
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false)
+  const threadScrollRef = useRef<HTMLDivElement>(null)
+  const autoFollowRef = useRef(true)
   const endRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -582,10 +617,40 @@ function AgentPanelView({
     }
   }, [input])
 
-  // 新消息/执行记录/运行状态变化时滚到底部(jsdom 未实现 scrollIntoView 时安全跳过)
+  const handleThreadScroll = useCallback(() => {
+    const el = threadScrollRef.current
+    if (el === null) return
+    const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (distanceToBottom > 48) {
+      autoFollowRef.current = false
+      setShowScrollToBottom(true)
+    } else if (distanceToBottom <= 28) {
+      autoFollowRef.current = true
+      setShowScrollToBottom(false)
+    }
+  }, [])
+
+  const scrollToBottom = useCallback((smooth: boolean) => {
+    autoFollowRef.current = true
+    setShowScrollToBottom(false)
+    const el = threadScrollRef.current
+    if (el === null) return
+    if (smooth && typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    } else {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [])
+
+  // 仅当用户停留在底部时跟随新内容自动滚动；用户向上翻看历史时绝不强行拽回底部
   useEffect(() => {
-    if (!threadOpen || isFeed) return
-    endRef.current?.scrollIntoView?.({ block: 'end' })
+    if (!threadOpen || isFeed || !autoFollowRef.current) return
+    const el = threadScrollRef.current
+    if (el !== null) {
+      el.scrollTop = el.scrollHeight
+    } else {
+      endRef.current?.scrollIntoView?.({ block: 'end' })
+    }
   }, [entries, records, busy, pendingApproval, threadOpen, isFeed])
 
   const addImages = useCallback(
@@ -756,6 +821,8 @@ function AgentPanelView({
     setPopupMode('closed')
     setImageError(null)
     setThreadOpen(true)
+    autoFollowRef.current = true
+    setShowScrollToBottom(false)
     void send(composed, attached).finally(() => {
       if (mentionTurnTracker.isCurrent(token)) {
         onMentionedIdsChange?.([])
@@ -828,7 +895,10 @@ function AgentPanelView({
   )
 
   const isEmpty = entries.length === 0 && records.length === 0
-  const isMock = modeLabel.toLowerCase().includes('mock')
+  const isMock =
+    activeMode !== undefined
+      ? activeMode === 'mock'
+      : modeLabel.toLowerCase().includes('mock') || modeLabel.includes('离线演示')
 
   return (
     <section
@@ -840,8 +910,8 @@ function AgentPanelView({
           <div className="sidebar-agent-empty-orb">
             <SparklesIcon size={20} />
           </div>
-          <strong>同屏 AI 画布助手</strong>
-          <p>在这里直接描述你想生成的图形、流程或整理要求，中央画布会实时响应每一步工具写入。</p>
+          <strong>AI 画布助手</strong>
+          <p>直接描述你想画的流程图、架构图或修改意见，画布会同步更新。</p>
           <div className="sidebar-agent-chips">
             {SUGGESTIONS.map((suggestion) => {
               const SuggestionIcon = suggestion.icon
@@ -851,7 +921,11 @@ function AgentPanelView({
                   type="button"
                   className="dock-suggestion"
                   disabled={busy || locked}
-                  onClick={() => void send(suggestion.prompt)}
+                  onClick={() => {
+                    autoFollowRef.current = true
+                    setShowScrollToBottom(false)
+                    void send(suggestion.prompt)
+                  }}
                 >
                   <SuggestionIcon size={13} />
                   {suggestion.title}
@@ -863,8 +937,14 @@ function AgentPanelView({
       )}
 
       {!isEmpty && (isFeed || isSidebar || threadOpen) && (
-        <div className={isFeed ? 'feed-thread' : isSidebar ? 'sidebar-thread' : 'agent-thread'}>
+        <div
+          ref={isSidebar ? threadScrollRef : undefined}
+          onScroll={isSidebar ? handleThreadScroll : undefined}
+          className={isFeed ? 'feed-thread' : isSidebar ? 'sidebar-thread' : 'agent-thread'}
+        >
           <div
+            ref={!isSidebar && !isFeed ? threadScrollRef : undefined}
+            onScroll={!isSidebar && !isFeed ? handleThreadScroll : undefined}
             className={
               isFeed
                 ? 'feed-thread-inner'
@@ -910,25 +990,56 @@ function AgentPanelView({
                           )}
                         </ol>
                       )}
-                      {turn.records.length > 0 && (
-                        <div className="sidebar-turn-tools" aria-label="执行记录">
-                          {turn.episodes.map((ep) => {
-                            const epRecords = turn.records.filter((r) => r.episode === ep)
-                            return (
-                              <div key={ep} className="exec-group inline-exec" data-episode={ep}>
-                                {epRecords.map((record) => (
-                                  <RecordCard
-                                    key={record.callId}
-                                    record={record}
-                                    onHighlight={deps.onHighlight}
-                                    elementLabels={elementLabels}
-                                  />
-                                ))}
+                      {turn.records.length > 0 &&
+                        (() => {
+                          const total = turn.records.length
+                          const runningRec = turn.records.find((r) => r.status === 'running')
+                          const failedCount = turn.records.filter(
+                            (r) => r.status === 'failure',
+                          ).length
+                          const summaryText =
+                            runningRec !== undefined
+                              ? `正在执行「${formatToolDisplayName(runningRec.toolName)}」…（${total} 步）`
+                              : failedCount > 0
+                                ? `执行了 ${total} 步操作（${failedCount} 步失败）`
+                                : `已完成 ${total} 步操作`
+                          return (
+                            <details
+                              className={`turn-tools-collapse${failedCount > 0 ? ' has-failure' : ''}`}
+                              data-testid="turn-tools-collapse"
+                            >
+                              <summary className="turn-tools-summary">
+                                <span
+                                  className={`turn-tools-dot${runningRec !== undefined ? ' is-running' : failedCount > 0 ? ' is-failed' : ''}`}
+                                  aria-hidden="true"
+                                />
+                                <span>{summaryText}</span>
+                                <span className="turn-tools-hint">详情</span>
+                              </summary>
+                              <div className="sidebar-turn-tools" aria-label="执行记录">
+                                {turn.episodes.map((ep) => {
+                                  const epRecords = turn.records.filter((r) => r.episode === ep)
+                                  return (
+                                    <div
+                                      key={ep}
+                                      className="exec-group inline-exec"
+                                      data-episode={ep}
+                                    >
+                                      {epRecords.map((record) => (
+                                        <RecordCard
+                                          key={record.callId}
+                                          record={record}
+                                          onHighlight={deps.onHighlight}
+                                          elementLabels={elementLabels}
+                                        />
+                                      ))}
+                                    </div>
+                                  )
+                                })}
                               </div>
-                            )
-                          })}
-                        </div>
-                      )}
+                            </details>
+                          )
+                        })()}
                       {visibleReplies.length > 0 && (
                         <ol className="message-list">
                           {visibleReplies.map((entry) =>
@@ -967,7 +1078,7 @@ function AgentPanelView({
                       <span />
                       <span />
                     </span>
-                    Agent 正在执行…
+                    AI 正在处理…
                   </div>
                 )}
               </div>
@@ -1016,6 +1127,19 @@ function AgentPanelView({
             )}
             <div ref={endRef} />
           </div>
+        </div>
+      )}
+
+      {showScrollToBottom && !isEmpty && !isFeed && (
+        <div className="scroll-to-bottom-wrap">
+          <button
+            type="button"
+            className="scroll-to-bottom-btn"
+            data-testid="scroll-to-bottom-btn"
+            onClick={() => scrollToBottom(true)}
+          >
+            回到底部 ↓
+          </button>
         </div>
       )}
 
@@ -1247,11 +1371,11 @@ function AgentPanelView({
               pendingApproval !== null
                 ? '请先在上方确认卡片中批准或拒绝待执行改动…'
                 : busy
-                  ? 'Agent 运行中：输入补充要求可实时纠偏（Enter 发送纠偏）…'
+                  ? 'AI 正在生成中：直接输入可实时补充要求（Enter 发送）…'
                   : (activeSkill?.placeholder ??
                     (isSidebar
-                      ? '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
-                      : '描述你想创建的画布内容，键入 / 选用技能或粘贴图片…'))
+                      ? '描述你想画的内容，或键入 / 选技能、@ 引用元素…'
+                      : '描述你想画的内容，键入 / 选技能或粘贴图片…'))
             }
             disabled={locked || pendingApproval !== null}
           />
