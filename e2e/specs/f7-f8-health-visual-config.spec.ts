@@ -110,7 +110,7 @@ test.describe('F7 & F8 主动健康体检自愈、视觉图片附件、模型切
     await page.getByTestId('right-tab-agent').click()
 
     // 1. 模型与思考强度档位配置弹层切换 (@F8.2，位于统一画布指令栏)
-    const commandBar = page.getByTestId('command-bar-launcher')
+    const commandBar = page.getByTestId('right-workbench')
     await commandBar.getByTestId('model-config-trigger').click()
     await expect(commandBar.getByTestId('model-config-popover')).toBeVisible()
     await commandBar.getByTestId('thinking-effort-trigger').click()

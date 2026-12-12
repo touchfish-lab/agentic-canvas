@@ -3,9 +3,9 @@
  * 1) summarizeEpisodeRecords 纯函数：给定记录数组正确计算 N（工具调用数）、M（去重受影响元素数）、失败与写事务标记；
  * 2) 4 步 Mock 运行期间 DOM 中 exec-live-status 始终只有 1 个节点，文本随步骤更新；抽屉关闭/展开下与统一指令栏同步且不重复；
  * 3) 完成后默认折叠为单行摘要 exec-episode-summary，支持点击与 Enter 展开/收起完整卡片；
- * 4) 含失败工具调用的轮次默认自动展开，错误码与自纠提示直接可见；
+ * 4) 含失败工具调用的轮次默认折叠，展开后，错误码与自纠提示直接可见；
  * 5) 折叠态下可直接点击「撤回此轮」，撤回后摘要标注「已撤回」；
- * 6) 刷新恢复后正常轮次默认折叠，失败轮次默认展开。
+ * 6) 刷新恢复后正常轮次默认折叠，失败轮次默认折叠。
  */
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -187,14 +187,14 @@ describe('summarizeEpisodeRecords 与 deriveLiveExecutionStatus 纯函数（#197
       episode: 'ep-2',
       turnId: 'turn-2',
     })
-    expect(formatLiveExecutionStatus(live!)).toBe('正在调用 arrange_elements…（第 3 步）')
+    expect(formatLiveExecutionStatus(live!)).toBe('正在调用 整理排版…（第 3 步）')
 
     // 步骤间隙（刚结束第 3 步、busy 仍为 true）保持单行不闪烁
     const betweenSteps = deriveLiveExecutionStatus(
       [finishedTurn1, { ...runningStep3, status: 'success' }],
       { busy: true, activeTurnId: 'turn-2' },
     )
-    expect(formatLiveExecutionStatus(betweenSteps!)).toBe('正在调用 arrange_elements…（第 3 步）')
+    expect(formatLiveExecutionStatus(betweenSteps!)).toBe('正在调用 整理排版…（第 3 步）')
 
     // 轮次结束后归 null
     expect(
@@ -236,6 +236,7 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
       return (
         <div>
           <CanvasCommandBar
+            collapsed={drawerOpen}
             isEmptyCanvas={false}
             harness={harness}
             selectedIds={[]}
@@ -268,18 +269,19 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
         expect(resolvers.length).toBe(idx + 1)
         const liveNodes = screen.getAllByTestId('exec-live-status')
         expect(liveNodes).toHaveLength(1)
-        expect(liveNodes[0]).toHaveTextContent(`正在调用 ${stepInfo.tool}…（第 ${idx + 1} 步）`)
+        expect(liveNodes[0]).toHaveTextContent(
+          `正在调用 ${['inspect_canvas', '添加元素', '连接元素', '整理排版'][idx]}…（第 ${idx + 1} 步）`,
+        )
       })
-      // 抽屉打开时指令栏上方镜像展示相同进度（不重复占 exec-live-status）
-      expect(screen.getByTestId('command-bar-live-status')).toHaveTextContent(
-        `正在调用 ${stepInfo.tool}…（第 ${idx + 1} 步）`,
-      )
+
+      expect(screen.getByTestId('command-bar-collapsed')).toHaveTextContent('运行中')
+
       // 在第 2 步切关闭抽屉：此时指令栏上方承载唯一 exec-live-status
       if (idx === 1) {
         rerender(<HarnessBridge drawerOpen={false} />)
         const closedNodes = screen.getAllByTestId('exec-live-status')
         expect(closedNodes).toHaveLength(1)
-        expect(closedNodes[0]).toHaveTextContent('正在调用 create_elements…（第 2 步）')
+        expect(closedNodes[0]).toHaveTextContent('正在调用 添加元素…（第 2 步）')
         rerender(<HarnessBridge drawerOpen={true} />)
       }
 
@@ -321,7 +323,7 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
     expect(document.querySelectorAll('.exec-card')).toHaveLength(4)
   })
 
-  it('含失败调用的轮次默认自动展开且错误码可见；刷新恢复后失败轮次仍展开、成功轮次默认折叠', async () => {
+  it('含失败调用的轮次默认折叠，展开后且错误码可见；刷新恢复后失败轮次仍折叠、成功轮次默认折叠', async () => {
     const canvasId = 'ephemeral-reload-mixed'
     const runtime = createScriptedRuntime()
     runtime.load([
@@ -367,7 +369,7 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
       expect(summaries[0]).toHaveAttribute('data-expanded', 'false')
     })
 
-    // 第 2 轮：失败，默认自动展开且错误码可见
+    // 第 2 轮：失败，默认折叠，展开后且错误码可见
     shouldFail = true
     runtime.load([
       {
@@ -382,13 +384,14 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
       const summaries = screen.getAllByTestId('exec-episode-summary')
       expect(summaries).toHaveLength(2)
       expect(summaries[0]).toHaveAttribute('data-expanded', 'false')
-      expect(summaries[1]).toHaveAttribute('data-expanded', 'true')
+      expect(summaries[1]).toHaveAttribute('data-expanded', 'false')
     })
+    fireEvent.click(screen.getAllByTestId('exec-episode-summary')[1]!)
     expect(screen.getByRole('alert')).toHaveTextContent(
       'invalid_params:参数缺少必填字段(/elements/0/text)',
     )
 
-    // 模拟刷新恢复：成功轮次默认折叠，失败轮次默认展开
+    // 模拟刷新恢复：成功轮次默认折叠，失败轮次默认折叠
     cleanup()
     const freshRuntime = createScriptedRuntime()
     render(
@@ -403,8 +406,9 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
       const summaries = screen.getAllByTestId('exec-episode-summary')
       expect(summaries).toHaveLength(2)
       expect(summaries[0]).toHaveAttribute('data-expanded', 'false')
-      expect(summaries[1]).toHaveAttribute('data-expanded', 'true')
+      expect(summaries[1]).toHaveAttribute('data-expanded', 'false')
     })
+    fireEvent.click(screen.getAllByTestId('exec-episode-summary')[1]!)
     expect(screen.getByRole('alert')).toHaveTextContent('invalid_params:参数缺少必填字段')
   })
 
@@ -549,7 +553,7 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('exec-live-status')).toHaveLength(1)
       expect(screen.getByTestId('exec-live-status')).toHaveTextContent(
-        '正在调用 create_elements…（第 2 步）',
+        '正在调用 添加元素…（第 2 步）',
       )
       expect(screen.getByTestId('exec-live-failure')).toHaveTextContent(
         'invalid_params:更新列表不能为空(updates)',
@@ -654,8 +658,8 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
     }
 
     render(<SidebarRetryProbe />)
-    fireEvent.change(screen.getByLabelText('指令输入'), { target: { value: '首轮请求' } })
-    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    fireEvent.change(screen.getAllByLabelText('指令输入')[0]!, { target: { value: '首轮请求' } })
+    fireEvent.click(screen.getAllByRole('button', { name: '发送' })[0]!)
 
     // 首轮结束后出现重试按钮与首轮摘要
     const retryBtn = await screen.findByTestId('error-retry')

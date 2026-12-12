@@ -1,3 +1,4 @@
+import { useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 /**
  * 统一画布指令栏（issue #192）：全应用唯一的画布主 Agent 输入入口，挂载于 `WorkbenchShell.commandBar` 插槽。
@@ -193,8 +194,16 @@ export function CanvasCommandBar({
     locked,
   } = harness
 
-  const [input, setInput] = useState('')
-  const [images, setImages] = useState<readonly AgentImage[]>([])
+  const {
+    input,
+    setInput,
+    images,
+    setImages,
+    activeSkill,
+    setActiveSkill,
+    mentionedElementIds: manualMentionIds,
+    setMentionedElementIds: setManualMentionIds,
+  } = useComposerDraft()
   const [imageError, setImageError] = useState<string | null>(null)
   const [launcherHint, setLauncherHint] = useState<string | null>(null)
   const [internalCollapsed, setInternalCollapsed] = useState(false)
@@ -209,8 +218,6 @@ export function CanvasCommandBar({
   const [multilineExpanded, setMultilineExpanded] = useState(false)
   const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
-  const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
-  const [manualMentionIds, setManualMentionIds] = useState<readonly string[]>([])
   const [dismissedSelection, setDismissedSelection] = useState<{
     readonly key: string
     readonly ids: readonly string[]
@@ -269,7 +276,7 @@ export function CanvasCommandBar({
         setImageError(error instanceof Error ? error.message : String(error))
       }
     },
-    [images],
+    [images, setImages],
   )
 
   // 画布任意位置粘贴图片时交给统一指令栏；运行中或只读时不拦截
@@ -394,7 +401,7 @@ export function CanvasCommandBar({
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger, popupMode],
+    [inlineActive, inlineTrigger, popupMode, setInput, setManualMentionIds],
   )
 
   const handleSelectSkill = useCallback(
@@ -407,7 +414,7 @@ export function CanvasCommandBar({
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger],
+    [inlineActive, inlineTrigger, setInput, setActiveSkill],
   )
 
   const handleHoverElement = useCallback(
@@ -453,7 +460,15 @@ export function CanvasCommandBar({
         }
       })
     },
-    [mentionTurnTracker, onMentionedIdsChange, send],
+    [
+      mentionTurnTracker,
+      onMentionedIdsChange,
+      send,
+      setImages,
+      setInput,
+      setActiveSkill,
+      setManualMentionIds,
+    ],
   )
 
   useImperativeHandle(
@@ -500,7 +515,7 @@ export function CanvasCommandBar({
         dispatchPrompt(composed, [], refs)
       },
     }),
-    [composerBlocked, dispatchPrompt, elementById, setCollapsed],
+    [composerBlocked, dispatchPrompt, elementById, setCollapsed, setManualMentionIds],
   )
 
   const handleSubmit = () => {

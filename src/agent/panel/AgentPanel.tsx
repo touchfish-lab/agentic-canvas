@@ -1,3 +1,4 @@
+import { useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 import { MarkdownText } from './MarkdownText'
 /**
@@ -58,8 +59,9 @@ function formatTokenCount(value: number): string {
 function formatThinkingDuration(ms: number): string {
   const safeMs = Math.max(0, ms)
   if (safeMs < 60_000) return `${(safeMs / 1000).toFixed(1)}s`
-  const mins = Math.floor(safeMs / 60_000)
-  const secs = Math.round((safeMs % 60_000) / 1000)
+  const totalSeconds = Math.round(safeMs / 1000)
+  const mins = Math.floor(totalSeconds / 60)
+  const secs = totalSeconds % 60
   return `${mins}m ${secs}s`
 }
 
@@ -131,6 +133,7 @@ const SUGGESTIONS: readonly Suggestion[] = [
 ]
 
 export interface AgentPanelProps {
+  readonly onFirstPrompt?: (text: string) => void
   readonly deps: AgentPanelDeps
   /** 可选外部控制器:传入时复用外层单一 useAgentHarness 会话状态 */
   readonly controller?: UseAgentHarnessResult
@@ -468,6 +471,7 @@ export function AgentPanel(props: AgentPanelProps) {
 }
 
 function AgentPanelView({
+  onFirstPrompt,
   deps,
   harness,
   initialPrompt,
@@ -519,13 +523,19 @@ function AgentPanelView({
     pendingApproval,
     locked,
   } = harness
-  const [input, setInput] = useState('')
-  const [images, setImages] = useState<readonly AgentImage[]>([])
+  const {
+    input,
+    setInput,
+    images,
+    setImages,
+    activeSkill,
+    setActiveSkill,
+    mentionedElementIds,
+    setMentionedElementIds,
+  } = useComposerDraft()
   const [imageError, setImageError] = useState<string | null>(null)
   const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
-  const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
-  const [mentionedElementIds, setMentionedElementIds] = useState<readonly string[]>([])
   const panelRootRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
@@ -607,7 +617,7 @@ function AgentPanelView({
         setImageError(error instanceof Error ? error.message : String(error))
       }
     },
-    [images],
+    [images, setImages],
   )
 
   // 画布/任意位置粘贴图片都交给当前 Agent 输入框;不覆盖纯文本粘贴，运行中/只读时不接收
@@ -686,7 +696,7 @@ function AgentPanelView({
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger, popupMode],
+    [inlineActive, inlineTrigger, popupMode, setInput, setMentionedElementIds],
   )
 
   const handleSelectSkill = useCallback(
@@ -699,7 +709,7 @@ function AgentPanelView({
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger],
+    [inlineActive, inlineTrigger, setInput, setActiveSkill],
   )
 
   const handleHoverMention = useCallback(
@@ -741,6 +751,8 @@ function AgentPanelView({
       mentionedElements,
     })
     if (composed === '' && images.length === 0) return
+    if (input.trim() && !entries.some((entry) => entry.kind === 'user'))
+      onFirstPrompt?.(input.trim())
     const attached = images
     const activeMentionIds = mentionedElements.map((item) => item.id)
     const { token } = mentionTurnTracker.begin(activeMentionIds)

@@ -394,7 +394,7 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     const frameBefore = await readBox(page, '.canvas-frame')
 
     // 手工新建：新元素落在可视区域中心，视图保持不动
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(page.locator(ALL_GROUPS)).toHaveCount(1)
     await waitForCanvasSettled(page)
     expect(sameBox(await readBox(page, '.canvas-frame'), frameBefore)).toBe(true)

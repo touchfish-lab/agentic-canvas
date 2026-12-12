@@ -372,6 +372,7 @@ describe('执行记录卡片默认折叠完整结果', () => {
     await send('创建一个空文本元素')
     await waitTurnDone()
 
+    expandEpisodeSummaries()
     const error = await screen.findByRole('alert')
     expect(error).toHaveTextContent('invalid_params:第 1 个元素文本为空(/elements/0/text)')
     expect(screen.queryByTestId('exec-result')).toBeNull()
@@ -391,7 +392,7 @@ describe('执行记录卡片默认折叠完整结果', () => {
     expect(await screen.findByLabelText('执行记录')).toBeInTheDocument()
     // 运行中只渲染单行瞬态状态，不出现「查看结果」（#197）
     expect(screen.getByTestId('exec-live-status')).toHaveTextContent(
-      '正在调用 create_elements…（第 1 步）',
+      '正在调用 添加元素…（第 1 步）',
     )
     expect(screen.queryByTestId('exec-result')).toBeNull()
 

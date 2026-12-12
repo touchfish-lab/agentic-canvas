@@ -196,6 +196,8 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     const { container } = await enterBlankWorkspace()
 
     // 生成模板元素并选中一个图形节点
+    if (screen.queryByTestId('command-bar-collapsed'))
+      fireEvent.click(screen.getByTestId('command-bar-expand-pill'))
     fireEvent.click(screen.getByTestId('template-flow'))
     await waitFor(() => {
       expect(
@@ -217,6 +219,7 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
 
     expect(screen.queryByTestId('selection-inline-ai-panel')).toBeNull()
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     const dock = screen.getByTestId('right-workbench')
     await waitFor(
       () => {

@@ -1,3 +1,4 @@
+import { ComposerDraftContext, useComposerDraft } from '../agent/panel/useComposerDraft'
 import { buildProviderModelScopeKey, sanitizeModelList } from './modelConfigPreference'
 import type { ModelOptionGroup } from '../agent/panel/ComposerControls'
 /**
@@ -386,7 +387,13 @@ function ActiveHarnessProvider({
     [rawHarness, retryWithMentionMemory, sendWithMentionMemory],
   )
 
-  return <HarnessContext.Provider value={harness}>{children}</HarnessContext.Provider>
+  // 让输入更新只通知编辑器，避免每次按键都重绘整个画布。
+  const draft = useComposerDraft()
+  return (
+    <HarnessContext.Provider value={harness}>
+      <ComposerDraftContext.Provider value={draft}>{children}</ComposerDraftContext.Provider>
+    </HarnessContext.Provider>
+  )
 }
 
 function loadAttributionEnabled(): boolean {
@@ -2043,6 +2050,15 @@ function WorkspaceShell({
     )
   }, [activeCanvasId])
   const rightAgentOpen = view === 'canvas' && !rightCollapsed && rightTab === 'agent'
+  const focusDrawerOnOpen = useRef(false)
+  useEffect(() => {
+    if (rightAgentOpen && focusDrawerOnOpen.current) {
+      focusDrawerOnOpen.current = false
+      document
+        .querySelector<HTMLTextAreaElement>('.agent-sidebar-panel [data-agent-input]')
+        ?.focus()
+    }
+  }, [rightAgentOpen])
   const drawerAgentShowsLiveStatus = rightAgentOpen
   const activeActorId =
     collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
@@ -4032,6 +4048,17 @@ function WorkspaceShell({
     hasChips: false,
     mentionedIds: [],
   })
+  const handleFirstPrompt = (text: string) => {
+    dismissLauncher()
+    if (
+      activeSession &&
+      isDefaultUntitledTitle(activeSession.title) &&
+      !activeSession.transactions?.length &&
+      !harness.entries.some((entry) => entry.kind === 'user')
+    ) {
+      renameCanvas(activeSession.id, deriveCanvasTitleFromPrompt(text, sessions))
+    }
+  }
   const showCenterLauncher =
     elementCount === 0 &&
     harness.entries.length === 0 &&
@@ -4861,7 +4888,10 @@ function WorkspaceShell({
                   aria-pressed={!rightCollapsed}
                   onClick={() => {
                     // 展开抽屉即进入抽屉所在的面,主导航高亮随之切到该标签对应的导航项
-                    if (rightCollapsed) setNavSurface('panel')
+                    if (rightCollapsed) {
+                      setNavSurface('panel')
+                      focusDrawerOnOpen.current = rightTab === 'agent'
+                    }
                     setRightCollapsed(!rightCollapsed)
                     if (!rightCollapsed) clearTransientHighlight()
                   }}
@@ -5086,6 +5116,7 @@ function WorkspaceShell({
                   </button>
                 </header>
                 <AgentPanel
+                  onFirstPrompt={handleFirstPrompt}
                   modelControls={modelControls}
                   composerShortcutHint={describeComposerShortcuts()}
                   canvasId={activeSession?.id}
@@ -5156,22 +5187,12 @@ function WorkspaceShell({
         commandBar={
           view === 'canvas' ? (
             <CanvasCommandBar
+              onFirstPrompt={handleFirstPrompt}
               modelControls={modelControls}
               ref={commandBarRef}
               isEmptyCanvas={showCenterLauncher}
               collapsed={commandBarCollapsed}
               onCollapsedChange={handleCommandBarCollapsedChange}
-              onFirstPrompt={(text) => {
-                dismissLauncher()
-                if (
-                  activeSession &&
-                  isDefaultUntitledTitle(activeSession.title) &&
-                  !activeSession.transactions?.length &&
-                  !harness.entries.some((entry) => entry.kind === 'user')
-                ) {
-                  renameCanvas(activeSession.id, deriveCanvasTitleFromPrompt(text, sessions))
-                }
-              }}
               harness={harness}
               selectedIds={snapshot.selectedIds}
               canvasElements={mentionableElements}
@@ -5880,6 +5901,7 @@ function WorkspaceShell({
 
             {rightTab === 'agent' && (
               <AgentPanel
+                onFirstPrompt={handleFirstPrompt}
                 modelControls={modelControls}
                 composerShortcutHint={describeComposerShortcuts()}
                 canvasId={activeSession?.id}

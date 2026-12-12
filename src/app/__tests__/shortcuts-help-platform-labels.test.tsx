@@ -188,6 +188,7 @@ describe('快捷键帮助面板的入口与键盘操作(issue #157)', () => {
   it('点击顶栏「?」打开面板,按 Esc 关闭且焦点归还给「?」按钮', async () => {
     await enterBlankWorkspace()
 
+    helpButton().focus()
     fireEvent.click(helpButton())
     await openHelpAndAssertOpen()
 
@@ -204,6 +205,7 @@ describe('快捷键帮助面板的入口与键盘操作(issue #157)', () => {
 
   it('按 ? 打开面板(焦点在页面主体上),Esc 关闭后焦点回到顶栏「?」按钮', async () => {
     await enterBlankWorkspace()
+    screen.getByLabelText('指令输入').blur()
     expect(document.activeElement).toBe(document.body)
 
     const dispatched = fireEvent.keyDown(document.body, { key: '?' })
@@ -255,7 +257,7 @@ describe('快捷键帮助面板的入口与键盘操作(issue #157)', () => {
   it('面板打开期间画布快捷键不生效,Esc 只关闭面板不清空选中,关闭后快捷键恢复', async () => {
     const { container } = await enterBlankWorkspace()
     for (const testId of ['toolbar-create-rectangle', 'toolbar-create-star']) {
-      fireEvent.click(screen.getByTestId(testId))
+      fireEvent.doubleClick(screen.getByTestId(testId))
     }
     fireEvent.click(container.querySelector('[data-element-id]')!)
     expect(screen.getByTestId('selection-toolbar')).toBeTruthy()

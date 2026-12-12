@@ -111,7 +111,7 @@ test.describe('F9 体验巡查修复回归 · issue #154 最近画布列表可�
     // 再建两张画布：第二张放 1 个元素，第三张为空白；当前是第三张
     await createBlankCanvas(page, true)
     const secondId = await activeCanvasId(page)
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(canvasNodes(page)).toHaveCount(1)
     await createBlankCanvas(page, true)
     const thirdId = await activeCanvasId(page)
@@ -216,7 +216,7 @@ test.describe('F9 体验巡查修复回归 · issue #154 最近画布列表可�
     // 建两张画布：B 放了 1 个元素，C 为空白
     await createBlankCanvas(page, false)
     const secondId = await activeCanvasId(page)
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(canvasNodes(page)).toHaveCount(1)
     await createBlankCanvas(page, true)
     const thirdId = await activeCanvasId(page)
@@ -247,7 +247,7 @@ test.describe('F9 体验巡查修复回归 · issue #154 最近画布列表可�
     expect(times.every((time) => time.length > 0)).toBe(true)
 
     // 在「路线图」上新建一个元素：它成为最近更新的一张，即时排到最前
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     const sorted = await readRecent(page)
     expect(sorted[0].id).toBe(firstId)
     expect(sorted[0].active).toBe(true)

@@ -2,8 +2,8 @@
  * 窄窗口适配（issue #153）组件级回归：
  * 1) 窄窗口（< 1280）默认收起右侧面板且进入工作区仍停在「AI 协作」；宽窗口行为不变；
  * 2) 尚未做出选择时默认态跟随窗口宽度变化；用户选择过之后窗口尺寸变化不改写；
- * 3) 窄窗口下「更多画布操作」收纳体检 / 导出 / 协同 / 专注四个入口，浮层挂在「更多」按钮下方；
- * 4) 命令面板提供协同命令（任何宽度可达）；
+ * 3) 窄窗口下「更多画布操作」收纳体检 / 导出 / 协作 / 专注四个入口，浮层挂在「更多」按钮下方；
+ * 4) 命令面板提供协作命令（任何宽度可达）；
  * 5) 缩放低于 50% 时缩放条出现「恢复可读缩放」，点击后回到自动适配缩放。
  *
  * 窄窗口判定同时依赖 `window.innerWidth` 与文档根元素的布局宽度，这里用 defineProperty 覆盖二者；
@@ -147,7 +147,7 @@ describe('窄窗口下顶栏动作收进「更多画布操作」（issue #153）
     expect(within(exportPopover).getByTestId('export-png-btn')).toBeTruthy()
     expect(within(exportPopover).getByTestId('export-json-btn')).toBeTruthy()
 
-    // 协同：打开协同浮层，含开关与「复制协同链接」
+    // 协作：打开协作浮层，含开关与「复制协作链接」
     openMoreMenu()
     fireEvent.click(screen.getByTestId('canvas-more-collab-item'))
     const collabPopover = screen.getByTestId('collab-popover')
@@ -160,7 +160,7 @@ describe('窄窗口下顶栏动作收进「更多画布操作」（issue #153）
     expect(document.querySelector('.app-shell')?.classList.contains('is-zen-mode')).toBe(true)
   })
 
-  it('宽窗口下协同在顶栏，导出/主题/专注常驻「更多画布操作」菜单，旧体检入口已下线', () => {
+  it('宽窗口下协作在顶栏，导出/主题/专注常驻「更多画布操作」菜单，旧体检入口已下线', () => {
     setViewportWidth(1440)
     render(<App autoSyncProviderSettings={false} />)
     enterWorkspace()
@@ -180,8 +180,8 @@ describe('窄窗口下顶栏动作收进「更多画布操作」（issue #153）
   })
 })
 
-describe('命令面板提供协同入口（issue #153）', () => {
-  it('窄窗口下经命令面板输入「协同」并回车可打开协同浮层', async () => {
+describe('命令面板提供协作入口（issue #153）', () => {
+  it('窄窗口下经命令面板输入「协作」并回车可打开协作浮层', async () => {
     setViewportWidth(1024)
     render(<App autoSyncProviderSettings={false} />)
     enterWorkspace()
@@ -189,7 +189,7 @@ describe('命令面板提供协同入口（issue #153）', () => {
     fireEvent.click(screen.getByTestId('command-palette-btn'))
     const input = screen.getByLabelText('搜索命令或画布元素')
     await waitFor(() => expect(input).toHaveFocus())
-    fireEvent.change(input, { target: { value: '协同' } })
+    fireEvent.change(input, { target: { value: '协作' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
     const collabPopover = await screen.findByTestId('collab-popover')

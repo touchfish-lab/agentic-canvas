@@ -508,6 +508,13 @@ export function CanvasView({
     readonly staticNodes?: readonly CanvasElement[]
   } | null>(null)
 
+  // pointerup 可能早于下一帧。刷新合帧回调后立即读取最新几何，避免提交上一帧的位置。
+  const dragRef = useRef<typeof drag>(null)
+  const setPreview = useCallback((next: typeof drag) => {
+    dragRef.current = next
+    setDrag(next)
+  }, [])
+
   const [frameDrag, setFrameDrag] = useState<{
     readonly sceneId: string
     readonly start: Point
@@ -938,18 +945,12 @@ export function CanvasView({
     const rawDy = point.y - drag.start.y
 
     if (drag.mode === 'move') {
-      const clientX = event.clientX
-      const clientY = event.clientY
       const altKey = event.altKey
+      // 引用目标的进入与离开需即时反馈，重排和吸附计算仍逐帧执行。
+      const dropTarget = onContextDrop ? findContextDropTarget(event.clientX, event.clientY) : null
+      setActiveDropTarget(dropTarget)
       schedulePointerUpdate(() => {
-        // 检测指针是否移到带 data-context-drop 属性的目标（统一指令栏，#198）上方
-        const dropTarget =
-          onContextDrop !== undefined ? findContextDropTarget(clientX, clientY) : null
-        setActiveDropTarget(dropTarget)
-        if (dropTarget !== null) {
-          setAlignmentGuides([])
-        }
-
+        if (dropTarget !== null) setAlignmentGuides([])
         if (drag.groupPeers !== undefined) {
           const peerEntries = Object.values(drag.groupPeers)
           const minX = Math.min(...peerEntries.map((item) => item.original.position.x))
@@ -999,7 +1000,7 @@ export function CanvasView({
               },
             }
           }
-          setDrag({
+          setPreview({
             ...drag,
             preview: {
               position: nextGroupPeers[drag.id]?.position ?? drag.original.position,
@@ -1034,7 +1035,7 @@ export function CanvasView({
           setAlignmentGuides([])
         }
 
-        setDrag({
+        setPreview({
           ...drag,
           preview: {
             position: nextPos,
@@ -1069,7 +1070,7 @@ export function CanvasView({
     nextHeight = Math.min(nextHeight, height + WORLD_OVERFLOW_Y - y)
 
     schedulePointerUpdate(() => {
-      setDrag({
+      setPreview({
         ...drag,
         preview: { position: { x, y }, size: { width: nextWidth, height: nextHeight } },
       })
@@ -1169,6 +1170,7 @@ export function CanvasView({
     setActiveDropTarget(null)
     if (dropTarget !== null && drag !== null && drag.mode === 'move') {
       // 松手位于上下文放置目标上方：元素回弹至原位置、零 Store 事务，回调上层追加引用 Chip（#198）
+      dragRef.current = null
       const draggedIds = drag.groupPeers !== undefined ? Object.keys(drag.groupPeers) : [drag.id]
       setAlignmentGuides([])
       setDrag(null)
@@ -1198,14 +1200,16 @@ export function CanvasView({
   }
 
   const finishDrag = () => {
+    const latest = dragRef.current ?? drag
+    dragRef.current = null
     setAlignmentGuides([])
-    if (drag === null) return
+    if (latest === null) return
     // 真实浏览器中 setPointerCapture 会把抬手后的合成 click 重定向到 <svg>，抑制空白分支误清空刚选中的节点
     suppressNextBlankClickRef.current = true
 
-    if (drag.mode === 'move' && drag.groupPeers !== undefined) {
+    if (latest.mode === 'move' && latest.groupPeers !== undefined) {
       const moves: ElementMoveItem[] = []
-      for (const [peerId, entry] of Object.entries(drag.groupPeers)) {
+      for (const [peerId, entry] of Object.entries(latest.groupPeers)) {
         const current = snapshot.document.elements[peerId]
         const stale =
           current === undefined ||
@@ -1226,22 +1230,22 @@ export function CanvasView({
     }
 
     const changed =
-      drag.preview.position.x !== drag.original.position.x ||
-      drag.preview.position.y !== drag.original.position.y ||
-      drag.preview.size.width !== drag.original.size.width ||
-      drag.preview.size.height !== drag.original.size.height
+      latest.preview.position.x !== latest.original.position.x ||
+      latest.preview.position.y !== latest.original.position.y ||
+      latest.preview.size.width !== latest.original.size.width ||
+      latest.preview.size.height !== latest.original.size.height
     // 拖拽期间元素可能已被撤销或 Agent 改过:此时不能拿拖拽开始时的几何覆盖新状态
-    const current = snapshot.document.elements[drag.id]
+    const current = snapshot.document.elements[latest.id]
     const stale =
       current === undefined ||
-      current.position.x !== drag.original.position.x ||
-      current.position.y !== drag.original.position.y ||
-      current.size.width !== drag.original.size.width ||
-      current.size.height !== drag.original.size.height
+      current.position.x !== latest.original.position.x ||
+      current.position.y !== latest.original.position.y ||
+      current.size.width !== latest.original.size.width ||
+      current.size.height !== latest.original.size.height
 
     if (changed && !stale) {
-      if (drag.mode === 'move') {
-        const sceneId = drag.original.sceneId
+      if (latest.mode === 'move') {
+        const sceneId = latest.original.sceneId
         const frame =
           sceneId === undefined
             ? undefined
@@ -1249,8 +1253,8 @@ export function CanvasView({
                 (item) => item.scene.id === sceneId,
               )
         const movedBox = {
-          ...drag.preview.position,
-          ...drag.preview.size,
+          ...latest.preview.position,
+          ...latest.preview.size,
         }
         // 判定必须用落库快照:displayMap 会随被拖节点一起扩张,永远判不出「拖出」
         if (
@@ -1259,12 +1263,12 @@ export function CanvasView({
           frame !== undefined &&
           !isInsideFrame(frame.box, movedBox)
         ) {
-          onSceneDetach({ id: drag.id, position: drag.preview.position, sceneId })
+          onSceneDetach({ id: latest.id, position: latest.preview.position, sceneId })
         } else {
-          onElementMove?.(drag.id, drag.preview.position)
+          onElementMove?.(latest.id, latest.preview.position)
         }
       } else {
-        onElementResize?.(drag.id, drag.preview)
+        onElementResize?.(latest.id, latest.preview)
       }
     }
     setDrag(null)

@@ -223,7 +223,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     await openBlankCanvasWorkspace(page)
     await ensureRightDrawerOpen(page)
     await waitForCanvasReveal(page)
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(shapes(page)).toHaveCount(1)
     await expect(page.getByTestId('selection-toolbar')).toBeVisible()
     const shapeBoxBefore = (await shapes(page).first().boundingBox())!
@@ -244,7 +244,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     await expect(page.getByTestId('right-workbench')).toBeVisible()
     await expect(page.getByTestId('audit-timeline')).toHaveCount(0)
 
-    // 查询「导出」命中 3 条：ArrowDown 后第二项高亮；改查「协同」后高亮回到第一项（不再有旧体检命令）
+    // 查询「导出」命中 3 条：ArrowDown 后第二项高亮；改查「协作」后高亮回到第一项（不再有旧体检命令）
     await searchInput(page).fill('体检')
     await expect(items(page)).toHaveCount(0)
 
@@ -255,14 +255,14 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     await expect(items(page).nth(1)).toHaveAttribute('aria-selected', 'true')
     await expect(highlighted(page)).toHaveCount(1)
 
-    await searchInput(page).fill('协同')
+    await searchInput(page).fill('协作')
     await expect(items(page)).toHaveCount(1)
-    await expect(highlighted(page).locator('.command-item-label')).toHaveText('打开协同与房间分享')
+    await expect(highlighted(page).locator('.command-item-label')).toHaveText('打开协作与房间分享')
     await expect(searchInput(page)).toHaveAttribute(
       'aria-activedescendant',
       (await items(page).nth(0).getAttribute('id'))!,
     )
-    // 回车执行第一条匹配结果：协同浮层打开，画布元素未动
+    // 回车执行第一条匹配结果：协作浮层打开，画布元素未动
     await page.keyboard.press('Enter')
     await expect(palette(page)).toHaveCount(0)
     await expect(page.getByTestId('collab-popover')).toBeVisible()
