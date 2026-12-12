@@ -1,6 +1,6 @@
-/* 工作台外壳使用预设文字色和纸色，玻璃仅属于悬浮操作层。 */
+/* 工作台外壳使用预设文字色和纸色，画纸不参与玻璃合成。 */
 .app-shell.is-workspace[data-preset] {
-  --glass-blue: #0664dd;
+  --glass-blue: #0058c5;
   --glass-ink: #142743;
   --glass-base: #f6faff;
   --glass-lip: #ffffffdc;
@@ -16,7 +16,12 @@
   --glass-depth:
     inset 0 1px 0 var(--glass-lip), inset 0 -1px 0 var(--glass-glint), 0 0 0 1px var(--glass-edge),
     0 8px 24px var(--glass-drop);
-  background: color-mix(in srgb, var(--ac-bg) 84%, #93bcff);
+  --glass-tint: color-mix(in srgb, var(--glass-blue) 12%, transparent);
+  --glass-row: color-mix(in srgb, var(--glass-base) 56%, transparent);
+  --glass-stroke: inset 0 1px var(--glass-lip), 0 0 0 1px var(--glass-edge);
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans', system-ui, sans-serif;
+  background: var(--glass-base);
 }
 
 .app-shell.is-workspace[data-theme='dark'] {
@@ -31,12 +36,12 @@
 }
 
 .app-shell.is-workspace[data-preset] {
-  & :is(.sidebar, .topbar) {
-    background: color-mix(in srgb, var(--ac-panel) 60%, transparent);
+  & .topbar {
+    background: var(--glass-veil);
+    backdrop-filter: var(--glass-blur);
     border-color: var(--glass-edge);
-    box-shadow: inset 0 1px var(--glass-glint);
+    box-shadow: inset 0 1px var(--glass-lip);
   }
-
   & .brand-mark,
   & .launcher-glass-mark,
   & .sidebar-agent-empty-orb {
@@ -66,30 +71,6 @@
   }
   & .sidebar .new-canvas-btn:hover {
     filter: brightness(1.07);
-  }
-  & .sidebar :is(.sidebar-import-btn, .sidebar-search-btn, .recent-item, .sidebar-settings-btn) {
-    border-radius: 13px;
-  }
-  & .sidebar .sidebar-import-btn:not(:hover) {
-    background: transparent;
-    border-color: transparent;
-  }
-  & .sidebar .sidebar-search-btn:not(:hover) {
-    background: var(--glass-edge);
-    border-color: transparent;
-  }
-  & .sidebar .recent-filter {
-    border-radius: 12px;
-    background: var(--glass-veil);
-    border-color: var(--glass-edge);
-  }
-  & .sidebar .recent-item.active {
-    background: var(--glass-fill);
-    box-shadow: var(--glass-depth);
-    border-color: transparent;
-  }
-  & .sidebar .recent-icon {
-    color: var(--glass-blue);
   }
   & .topbar :is(.icon-group, .mode-pill-wrap, .collab-btn) {
     background: var(--glass-veil);
@@ -390,7 +371,7 @@
   & .agent-sidebar-panel .composer-shell:focus-within {
     border-color: var(--glass-blue);
   }
-  & .agent-sidebar-panel .dock-suggestion {
+  & :is(.agent-feed, .agent-sidebar-panel) .dock-suggestion {
     border-radius: 99px;
   }
   & .floating-toolbar {
@@ -564,9 +545,393 @@
   }
 }
 
+/* 导航、对话与偏好设置共享同一层级，内容区使用实色文字。 */
+.app-shell.is-workspace[data-preset] {
+  & .sidebar {
+    margin: 10px;
+    padding: 14px 12px 10px;
+    border: 0;
+    border-radius: 26px;
+    background:
+      radial-gradient(ellipse 440px 65% at 0 20%, #45baff1c, transparent),
+      radial-gradient(ellipse 420px 55% at 4% 95%, #ac8eff1a, transparent), var(--glass-fill);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-depth);
+  }
+  & .sidebar-brand {
+    padding: 0 2px 14px;
+  }
+  & .sidebar .brand-text strong {
+    font-size: 16px;
+    font-weight: 650;
+    color: var(--glass-ink);
+  }
+  & .sidebar .sidebar-search-btn {
+    margin: 0;
+    height: 36px;
+    flex-shrink: 0;
+    background: color-mix(in srgb, var(--glass-ink) 6%, transparent);
+    border: 0;
+    border-radius: 18px;
+    padding-inline: 12px 8px;
+    color: var(--ac-muted);
+  }
+  & .sidebar-search-btn kbd {
+    border: none;
+    background: var(--glass-row);
+    border-radius: 10px;
+    font-family: inherit;
+    color: inherit;
+  }
+  & .sidebar-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+    flex-shrink: 0;
+  }
+  & .sidebar-actions :is(.new-canvas-btn, .sidebar-import-btn) {
+    justify-content: center;
+    margin: 0;
+    height: 38px;
+    gap: 6px;
+    white-space: nowrap;
+    padding: 0 10px;
+    border-radius: 20px;
+    font-size: 14px;
+  }
+  & .sidebar-actions .sidebar-import-btn {
+    width: auto;
+    flex-shrink: 0;
+    background: var(--glass-fill);
+    color: var(--glass-blue);
+    box-shadow: var(--glass-stroke);
+    border: 0;
+  }
+  & .sidebar.is-collapsed {
+    padding-inline: 5px;
+    margin-inline: 7px;
+  }
+  & .sidebar.is-collapsed .sidebar-actions {
+    flex-direction: column;
+    margin: 0;
+  }
+  & .sidebar.is-collapsed .sidebar-actions button {
+    width: 38px;
+    padding: 0;
+  }
+  & .sidebar .sidebar-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    letter-spacing: 0;
+    font-size: 13px;
+    padding: 0 4px 0 8px;
+    min-height: 30px;
+  }
+  & .sidebar .clear-all-btn {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    margin: 0;
+    border-radius: 50%;
+  }
+  & .sidebar .recent-filter {
+    background: var(--glass-row);
+    border-radius: 14px;
+    border-color: var(--glass-edge);
+  }
+  & .sidebar .recent-list {
+    gap: 4px;
+    padding: 2px;
+    scrollbar-gutter: auto;
+  }
+  & .sidebar .recent-item {
+    border-radius: 16px;
+    padding: 9px 8px;
+    min-width: 0;
+  }
+  & .sidebar .recent-item.active {
+    background: var(--glass-tint);
+    color: var(--glass-ink);
+    box-shadow: inset 0 1px var(--glass-glint);
+  }
+  & .recent-item .recent-icon {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    color: var(--glass-blue);
+    background: var(--glass-row);
+  }
+  & .recent-item.active .recent-icon {
+    background: linear-gradient(#48aeff, #0664dd);
+    color: white;
+    box-shadow:
+      inset 0 1px var(--glass-glint),
+      0 3px 7px #125dc321;
+  }
+  & .recent-item .recent-name {
+    font-size: 14px;
+    font-weight: 550;
+  }
+  & .sidebar-footer {
+    width: 100%;
+    border-color: var(--glass-edge);
+  }
+  & .sidebar .sidebar-settings-btn {
+    border-radius: 18px;
+    color: var(--glass-ink);
+    background: var(--glass-row);
+    box-shadow: var(--glass-stroke);
+  }
+  &
+    .sidebar
+    :is(
+      .sidebar-settings-btn,
+      .sidebar-search-btn,
+      .sidebar-import-btn,
+      .recent-item:not(.active)
+    ):hover {
+    background: var(--glass-tint);
+  }
+  & :is(.sidebar-collapse-btn, .settings-close) {
+    border-radius: 50%;
+    background: var(--glass-row);
+  }
+  & :is(button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--glass-blue);
+    outline-offset: -2px;
+  }
+
+  /* 对话与检查器 */
+  & .feed-shell {
+    background:
+      linear-gradient(var(--glass-row), var(--glass-row)),
+      url('./aurora.svg') center/cover,
+      var(--glass-base);
+    overflow: auto;
+  }
+  & .feed-main {
+    max-width: 900px;
+  }
+  & .feed-heading h2 {
+    font-size: 24px;
+    letter-spacing: -0.03em;
+  }
+  & .feed-back-btn {
+    background: var(--glass-fill);
+    border-radius: 24px;
+    box-shadow: var(--glass-stroke);
+    color: var(--glass-blue);
+    border: none;
+  }
+  & .agent-feed .sidebar-agent-empty {
+    min-height: 0;
+    overflow: auto;
+    justify-content: safe center;
+  }
+  & .agent-feed .sidebar-agent-empty strong {
+    font-size: clamp(20px, 2vw, 28px);
+    letter-spacing: -0.03em;
+    color: var(--glass-ink);
+  }
+  & .agent-feed .sidebar-agent-empty p {
+    max-width: 34em;
+    color: var(--ac-muted);
+  }
+  & .agent-feed .sidebar-agent-chips {
+    margin-top: 14px;
+    gap: 10px;
+  }
+  & .agent-feed .dock-suggestion {
+    background: var(--glass-fill);
+    box-shadow: var(--glass-depth);
+    border: none;
+    padding: 10px 16px;
+    color: var(--glass-ink);
+  }
+  & .agent-feed .agent-composer {
+    border-radius: 26px;
+    background: var(--glass-fill);
+    box-shadow: var(--glass-depth);
+    backdrop-filter: var(--glass-blur);
+    border: 0;
+    padding: 12px;
+  }
+  & .agent-feed .composer-shell {
+    background: transparent;
+    box-shadow: none;
+    border-color: transparent;
+  }
+  & :is(.agent-feed, .agent-sidebar-panel) .user-bubble {
+    border-radius: 20px 20px 6px 20px;
+  }
+  & .right-workbench :is(.inspector, .audit-timeline) {
+    background: transparent;
+    border: none;
+  }
+  & .inspector-section {
+    border-color: var(--glass-edge);
+  }
+  &
+    :is(
+      .inspector-stat,
+      .audit-card,
+      .inspector-layer-row,
+      .change-receipt,
+      .health-capsule-breakdown
+    ) {
+    border-radius: 16px;
+    background: var(--glass-row);
+    border-color: var(--glass-edge);
+  }
+  & :is(.inspector-stat strong, .settings-nav-item.active svg) {
+    color: var(--glass-blue);
+  }
+  &
+    :is(
+      .inspector-input,
+      .inspector-select,
+      .inspector-layer-search,
+      .inspector-num-field input,
+      .settings-text-input,
+      .provider-config-card input:not([type='checkbox'])
+    ) {
+    background: var(--glass-row);
+    border: 1px solid var(--glass-edge);
+    border-radius: 12px;
+    color: var(--ac-text);
+  }
+
+  /* 浮层使用较厚的底色，防止画布上的文字透过菜单。 */
+  &
+    :is(
+      .topbar-popover,
+      .recent-item-menu,
+      .composer-select-popover,
+      .model-override-popover,
+      .model-select-popover,
+      .ctx-popover,
+      .canvas-context-menu,
+      .selbar-more-popover,
+      .shortcuts-dialog,
+      .confirm-dialog,
+      .command-dialog,
+      .settings-modal,
+      .scene-editor
+    ) {
+    background: var(--glass-base);
+    border: 0;
+    border-radius: 20px;
+    box-shadow:
+      var(--glass-depth),
+      0 20px 60px var(--glass-drop);
+    backdrop-filter: var(--glass-blur);
+  }
+  &
+    :is(
+      .recent-item-menu-action,
+      .canvas-more-action-item,
+      .popover-action-item,
+      .command-item,
+      .settings-nav-item,
+      .settings-mode,
+      .settings-effort-card,
+      .settings-theme-btn
+    ) {
+    border-radius: 13px;
+  }
+  &
+    :is(
+      .settings-scrim,
+      .command-backdrop,
+      .shortcuts-backdrop,
+      .confirm-backdrop,
+      .scene-editor-backdrop
+    ) {
+    background: #10244038;
+    backdrop-filter: blur(10px);
+  }
+  & :is(.settings-modal, .command-dialog, .shortcuts-dialog, .confirm-dialog) {
+    border-radius: 26px;
+  }
+  /* 确认信息沿用主题指定的高对比度浮层底色。 */
+  & .confirm-dialog {
+    background: var(--ac-elevated);
+  }
+  & .settings-sidebar {
+    background: linear-gradient(155deg, var(--glass-tint), transparent 70%);
+    border-color: var(--glass-edge);
+  }
+  & .settings-nav {
+    gap: 5px;
+  }
+  & .settings-nav-item {
+    gap: 10px;
+    padding-block: 11px;
+    border-color: transparent;
+  }
+  &
+    :is(
+      .settings-nav-item.active,
+      .settings-mode.active,
+      .settings-effort-card.active,
+      .settings-theme-btn.active
+    ) {
+    background: var(--glass-tint);
+    color: var(--glass-blue);
+    border-color: transparent;
+    box-shadow: inset 0 1px var(--glass-glint);
+  }
+  & .settings-main {
+    background: var(--glass-row);
+  }
+  & :is(.settings-head, .settings-section, .settings-foot, .command-search-row) {
+    border-color: var(--glass-edge);
+  }
+  & :is(.settings-head, .settings-sidebar-head) strong {
+    font-size: 19px;
+    letter-spacing: -0.025em;
+  }
+  & :is(.settings-empty, .provider-config-card, .settings-toggle, .shortcuts-group) {
+    background: var(--glass-row);
+    border-radius: 18px;
+    border-color: var(--glass-edge);
+  }
+  & .settings-modal .provider-preset-grid button {
+    border-radius: 20px;
+  }
+  & .settings-modal .provider-preset-grid button[aria-checked='true'] {
+    background: var(--glass-tint);
+    border-color: var(--glass-blue);
+    color: var(--glass-blue);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-shell.is-workspace[data-preset] {
+    transition: grid-template-columns 310ms cubic-bezier(0.22, 0.85, 0.22, 1);
+    & :is(.sidebar, .settings-nav-item, .recent-item, .dock-suggestion) {
+      transition:
+        background-color 180ms ease,
+        box-shadow 220ms ease,
+        margin 300ms ease;
+    }
+    & :is(.feed-main, .settings-body, .recent-item-menu, .command-list) {
+      animation: glass-arrive 280ms var(--glass-spring);
+    }
+  }
+}
+@keyframes glass-arrive {
+  from {
+    translate: 0 6px;
+  }
+}
 @supports not (backdrop-filter: blur(1px)) {
   .app-shell.is-workspace[data-preset] {
     --glass-veil: var(--glass-base);
+    --glass-row: var(--glass-base);
     & .workbench-drawer .right-workbench-inner {
       background: var(--ac-panel);
     }
@@ -575,9 +940,10 @@
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .app-shell.is-workspace[data-preset] {
     --glass-veil: var(--glass-base);
+    --glass-row: var(--glass-base);
     --glass-blur: none;
     --glass-fill: var(--glass-base);
-    & :is(.sidebar, .topbar, .workbench-drawer .right-workbench-inner) {
+    & :is(.sidebar, .topbar, .feed-shell, .workbench-drawer .right-workbench-inner) {
       background: var(--ac-panel);
     }
     & .canvas-stage::before {
@@ -590,6 +956,9 @@
     &
       :is(
         .workspace,
+        .sidebar,
+        .recent-item,
+        .settings-modal,
         .command-bar-launcher-head,
         .workbench-drawer,
         .canvas-command-bar,
@@ -608,6 +977,29 @@
     & :is(.command-bar-launcher-pill, button):not(:disabled):is(:active, :hover) {
       scale: 1;
       translate: none;
+    }
+  }
+}
+@media (max-width: 900px) {
+  .app-shell.is-workspace[data-preset] .sidebar {
+    margin: 6px;
+    padding-inline: 5px;
+    & .sidebar-actions {
+      flex-direction: column;
+    }
+    & .sidebar-actions .new-canvas-btn {
+      display: flex;
+    }
+    & .sidebar-actions .new-canvas-btn span {
+      display: none;
+    }
+    & :is(.sidebar-search-btn, .sidebar-settings-btn, .sidebar-actions button) {
+      width: 38px;
+      padding: 0;
+      justify-content: center;
+    }
+    & .sidebar-collapse-btn {
+      display: none;
     }
   }
 }

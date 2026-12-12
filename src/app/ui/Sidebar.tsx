@@ -283,41 +283,6 @@ export function Sidebar({
           </button>
         )}
       </div>
-
-      <button type="button" className="new-canvas-btn" onClick={onNewCanvas} title="新建画布">
-        <PlusIcon size={17} />
-        {!collapsed && <span>新建画布</span>}
-      </button>
-
-      {onImportCanvasFile !== undefined && (
-        <>
-          <button
-            type="button"
-            className="sidebar-import-btn"
-            data-testid="sidebar-import-canvas-btn"
-            title="导入画布文件（.json / .repro.json）"
-            aria-label="导入画布文件"
-            onClick={() => importInputRef.current?.click()}
-          >
-            <UploadIcon size={14} />
-            {!collapsed && <span>导入画布文件</span>}
-          </button>
-          <input
-            ref={importInputRef}
-            type="file"
-            hidden
-            accept=".json,.repro.json,application/json"
-            data-testid="sidebar-import-canvas-input"
-            onChange={(event) => {
-              const file = event.target.files?.[0]
-              // 清空取值:同一个文件再次选择时仍会触发 change
-              event.target.value = ''
-              if (file !== undefined) onImportCanvasFile(file)
-            }}
-          />
-        </>
-      )}
-
       {!collapsed && onOpenCommandPalette !== undefined && (
         <button
           type="button"
@@ -330,10 +295,56 @@ export function Sidebar({
           <kbd>{formatShortcut(['mod', 'k'])}</kbd>
         </button>
       )}
-
+      <div className="sidebar-actions">
+        {' '}
+        <button type="button" className="new-canvas-btn" onClick={onNewCanvas} title="新建画布">
+          <PlusIcon size={17} />
+          {!collapsed && <span>新建画布</span>}
+        </button>
+        {onImportCanvasFile !== undefined && (
+          <>
+            <button
+              type="button"
+              className="sidebar-import-btn"
+              data-testid="sidebar-import-canvas-btn"
+              title="导入画布文件（.json / .repro.json）"
+              aria-label="导入画布文件"
+              onClick={() => importInputRef.current?.click()}
+            >
+              <UploadIcon size={17} />
+              {!collapsed && <span>导入</span>}
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              hidden
+              accept=".json,.repro.json,application/json"
+              data-testid="sidebar-import-canvas-input"
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                // 清空取值:同一个文件再次选择时仍会触发 change
+                event.target.value = ''
+                if (file !== undefined) onImportCanvasFile(file)
+              }}
+            />
+          </>
+        )}
+      </div>{' '}
       {!collapsed && canvases.length > 0 && (
         <div className="sidebar-section sidebar-recent" ref={sectionRef}>
-          <div className="sidebar-label">最近画布</div>
+          <div className="sidebar-label">
+            最近画布{' '}
+            <button
+              type="button"
+              className="clear-all-btn"
+              aria-label="清空所有画布"
+              title="清空所有画布"
+              disabled={!!keyword}
+              onClick={onClearAllCanvas}
+            >
+              <TrashIcon size={15} />
+            </button>
+          </div>
           {(canvases.length > 1 || query) && (
             <div className="recent-filter">
               <SearchIcon size={14} />
@@ -445,7 +456,7 @@ export function Sidebar({
                         aria-current={canvas.active ? 'page' : undefined}
                       >
                         <span className="recent-icon">
-                          <FolderIcon size={14} />
+                          <FolderIcon size={17} />
                         </span>
                         <span className="recent-text">
                           <span className="recent-name">{canvas.title}</span>
@@ -555,19 +566,9 @@ export function Sidebar({
               )}
             </div>
           )}
-          <button
-            type="button"
-            className="clear-all-btn"
-            disabled={!!keyword}
-            onClick={onClearAllCanvas}
-          >
-            清空所有画布
-          </button>
         </div>
       )}
-
       <div className="sidebar-spacer" />
-
       <div className="sidebar-footer">
         <button
           type="button"
