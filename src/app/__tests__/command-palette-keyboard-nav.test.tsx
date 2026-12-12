@@ -129,7 +129,7 @@ describe('命令面板键盘操作(issue #156)', () => {
 
   it('面板打开期间方向键与上下循环只移动面板内的高亮,背后的画布不变', async () => {
     const { container } = await enterBlankWorkspace()
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     const canvasView = container.querySelector('[data-component="canvas-view"]')!
     const canvasBefore = canvasView.innerHTML
 

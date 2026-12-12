@@ -1,7 +1,7 @@
 /**
  * 统一画布指令栏（issue #192）单元测试与集成测试：
  * 1) createFlawedOrderFlowSample() 经 analyzeCanvasHealth 同时检出 isolated-node / overlapping-nodes / empty-shape；
- * 2) 空画布显示破冰卡（command-bar-launcher），出现第 1 个元素后切换为底部常驻（command-bar-docked），清空后恢复；
+ * 2) 空画布显示破冰卡（command-bar-launcher），出现第 1 个元素后切换为底部常驻（command-bar-docked），清空后继续停靠；
  * 3) 全应用任意视图与抽屉状态下仅存在 1 个 Agent 文本输入框（textarea[data-agent-input]）；
  * 4) 框选 3 个元素自动生成 3 个选区 Chip，提交后发给 Harness 的上下文包含这 3 个元素引用；
  * 5) 取消选择后自动选区 Chip 移除，手动 `@` 添加的 Chip 保留；
@@ -58,7 +58,7 @@ describe('createFlawedOrderFlowSample（#192 含逻辑漏洞的订单状态流�
 })
 
 describe('统一画布指令栏（#192）', () => {
-  it('0 元素显示破冰卡，出现元素后切到底部常驻，清空后恢复；全应用恒仅有 1 个 Agent textarea', async () => {
+  it('0 元素显示破冰卡，出现元素后切到底部常驻，清空后继续停靠；全应用恒仅有 1 个 Agent textarea', async () => {
     const { container } = render(<App autoSyncProviderSettings={false} />)
 
     // 1. 0 元素：破冰卡形态 + 唯一 Agent textarea
@@ -80,25 +80,28 @@ describe('统一画布指令栏（#192）', () => {
     expect(within(launcher).getByTestId('template-mindmap')).toHaveTextContent('思维导图')
     expect(agentTextareas()).toHaveLength(1)
 
-    // 展开右侧「对话与审计」抽屉：抽屉只读，全应用仍只有 1 个 Agent textarea
+    // 展开抽屉后由右侧接管输入
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     const drawer = await screen.findByTestId('right-workbench')
-    expect(drawer.querySelectorAll('textarea[data-agent-input]')).toHaveLength(0)
+    expect(drawer.querySelectorAll('textarea[data-agent-input]')).toHaveLength(1)
+    expect(screen.getByTestId('command-bar-collapsed')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     expect(agentTextareas()).toHaveLength(1)
 
     // 2. 添加第 1 个元素：切换为底部常驻形态
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     expect(screen.queryByTestId('command-bar-launcher')).toBeNull()
     expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
     expect(agentTextareas()).toHaveLength(1)
 
-    // 3. 删除该元素清空画布：恢复破冰卡形态
+    // 3. 删除该元素清空画布：继续停靠
     fireEvent.keyDown(document.body, { key: 'Delete' })
     await waitFor(() => {
       expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
     })
-    expect(screen.getByTestId('command-bar-launcher')).toBeTruthy()
-    expect(screen.queryByTestId('command-bar-docked')).toBeNull()
+    expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
+    expect(screen.queryByTestId('command-bar-launcher')).toBeNull()
     expect(agentTextareas()).toHaveLength(1)
 
     // 4. 切到全屏对话视图：全应用仍只有 1 个 Agent textarea
@@ -110,8 +113,6 @@ describe('统一画布指令栏（#192）', () => {
 
   it('破冰卡粘贴文本提交拼接指定前缀并在 Mock 模式下走完一轮建图', async () => {
     const { container } = render(<App autoSyncProviderSettings={false} />)
-    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
-    const drawer = await screen.findByTestId('right-workbench')
 
     const launcher = screen.getByTestId('command-bar-launcher')
     const input = within(launcher).getByLabelText('指令输入')
@@ -132,6 +133,8 @@ describe('统一画布指令栏（#192）', () => {
     expect(nodesLayer.querySelectorAll('g[data-element-id]').length).toBeGreaterThanOrEqual(1)
     expect(nodesLayer.querySelector('g[data-element-id][data-type="shape"]')).not.toBeNull()
     expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    const drawer = await screen.findByTestId('right-workbench')
     expect(drawer.textContent).toContain(LAUNCHER_PASTE_PROMPT_PREFIX)
   })
 
@@ -150,7 +153,7 @@ describe('统一画布指令栏（#192）', () => {
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     fireEvent.click(screen.getByTestId('right-tab-audit'))
     const timeline = await screen.findByTestId('audit-timeline')
-    expect(within(timeline).getByTestId('audit-filter-user').textContent).toMatch(/人工\s*[1-9]/)
+    expect(within(timeline).getByTestId('audit-filter-user').textContent).toMatch(/手动\s*[1-9]/)
   })
 
   it('选中 3 个元素自动生成 3 个选区 Chip，提交后上下文包含全部 3 个元素引用；取消选择保留手动 @ Chip', async () => {
@@ -369,24 +372,24 @@ describe('统一画布指令栏（#192）', () => {
     fireEvent.paste(input, { clipboardData: { files: [], items: [] } })
     fireEvent.change(input, { target: { value: '步骤A -> 步骤B' } })
     fireEvent.click(within(launcher).getByRole('button', { name: '发送' }))
+    expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
+    expect(screen.queryByTestId('template-flow')).toBeNull()
 
-    // 2. 运行中（busy）：破冰示例与模板按钮均应 disabled，点击不会写入画布
-    await waitFor(() => {
-      expect(within(launcher).getByTestId('launcher-pill-flawed-order')).toBeDisabled()
-      expect(within(launcher).getByTestId('template-flow')).toBeDisabled()
-    })
-    fireEvent.click(within(launcher).getByTestId('launcher-pill-flawed-order'))
     expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
 
+    await waitFor(() => expect(resolveStream).toBeTypeOf('function'))
     resolveStream()
     await waitFor(() => {
-      expect(within(launcher).getByTestId('launcher-pill-flawed-order')).not.toBeDisabled()
+      expect(screen.getByLabelText('指令输入')).not.toHaveAttribute(
+        'placeholder',
+        expect.stringContaining('运行中'),
+      )
     })
     expect(capturedBodies[0]).toContain('请绘制结构清晰的流程图：')
     expect(capturedBodies[0]).toContain(LAUNCHER_PASTE_PROMPT_PREFIX)
   })
 
-  it('运行中三个破冰胶囊与模板入口全部禁用，点击不会写入画布', async () => {
+  it('运行中三个破冰胶囊与模板入口全部隐藏，画布保持空白', async () => {
     vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
     vi.stubEnv('VITE_AGENT_MODEL', 'test-model')
     window.localStorage.setItem('ac::agent::mode::v1', 'real')
@@ -420,10 +423,8 @@ describe('统一画布指令栏（#192）', () => {
 
     fireEvent.change(input, { target: { value: '请等待流完成' } })
     fireEvent.click(within(launcher).getByRole('button', { name: '发送' }))
-    await waitFor(() => {
-      expect(within(launcher).getByTestId('launcher-pill-flawed-order')).toBeDisabled()
-    })
-    expect(screen.getByTestId('command-bar-launcher')).toBeTruthy()
+    expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
+
     expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
 
     const blockedIds = [
@@ -435,16 +436,18 @@ describe('统一画布指令栏（#192）', () => {
       'template-mindmap',
     ]
     for (const testId of blockedIds) {
-      expect(within(launcher).getByTestId(testId)).toBeDisabled()
+      expect(screen.queryByTestId(testId)).toBeNull()
     }
-    for (const testId of blockedIds) {
-      fireEvent.click(within(launcher).getByTestId(testId))
-    }
+
     expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
 
+    await waitFor(() => expect(resolveStream).toBeTypeOf('function'))
     resolveStream()
     await waitFor(() => {
-      expect(within(launcher).getByTestId('launcher-pill-flawed-order')).not.toBeDisabled()
+      expect(screen.getByLabelText('指令输入')).not.toHaveAttribute(
+        'placeholder',
+        expect.stringContaining('运行中'),
+      )
     })
   })
 
@@ -484,6 +487,7 @@ describe('统一画布指令栏（#192）', () => {
 
     // 2. 手工新建 1 个元素切到底部常驻形态，退出破冰卡时清空粘贴标记
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     await waitFor(() => {
       expect(screen.queryByTestId('command-bar-launcher')).toBeNull()
     })

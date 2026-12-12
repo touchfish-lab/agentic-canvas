@@ -55,7 +55,7 @@ describe('前端工作台全面改造集成测试', () => {
     expect(container.querySelector('[data-role="canvas-background"]')).not.toBeNull()
 
     // 在统一指令栏发起 Mock 对话
-    const commandBar = screen.getByTestId('command-bar-launcher')
+    const commandBar = screen.getByTestId('right-workbench')
     const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '请绘制三步工作流' } })
     fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
@@ -100,6 +100,7 @@ describe('前端工作台全面改造集成测试', () => {
     const firstRender = await enterBlankWorkspace()
 
     // 在首个画布使用流程图模板创建人工元素
+    fireEvent.click(screen.getByTestId('right-tab-inspector'))
     fireEvent.click(screen.getByTestId('template-flow'))
     await waitFor(() => {
       expect(firstRender.container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
@@ -116,7 +117,7 @@ describe('前端工作台全面改造集成测试', () => {
 
     const sidebarOnLanding = screen.getByRole('complementary', { name: '工作区导航' })
     const firstCanvasBtn = within(sidebarOnLanding).getByRole('button', {
-      name: /未命名画布.*\d+\s*项/,
+      name: /未命名画布.*\d+\s*个元素/,
     })
     fireEvent.click(firstCanvasBtn)
     await waitFor(() => {
@@ -132,12 +133,13 @@ describe('前端工作台全面改造集成测试', () => {
     // 验证操作日志中仍保留人工创建记录与属性检查器中的归因徽标
     fireEvent.click(screen.getByTestId('right-tab-audit'))
     const timeline = await screen.findByTestId('audit-timeline')
-    expect(within(timeline).getByTestId('audit-filter-user').textContent).toMatch(/人工\s*[1-9]/)
+    expect(within(timeline).getByTestId('audit-filter-user').textContent).toMatch(/手动\s*[1-9]/)
   })
 
   it('通过可编辑检查器修改属性、多选批量统一左边缘坐标并支持 Ctrl+C/Ctrl+V 粘贴元素', async () => {
     const { container } = await enterBlankWorkspace()
 
+    fireEvent.click(screen.getByTestId('right-tab-inspector'))
     fireEvent.click(screen.getByTestId('template-flow'))
     await waitFor(() => {
       expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)
@@ -183,11 +185,12 @@ describe('前端工作台全面改造集成测试', () => {
     // 验证检查器编辑在操作日志中记为人工修改
     fireEvent.click(screen.getByTestId('right-tab-audit'))
     const timeline = await screen.findByTestId('audit-timeline')
-    expect(within(timeline).getByTestId('audit-filter-user').textContent).toMatch(/人工\s*[1-9]/)
+    expect(within(timeline).getByTestId('audit-filter-user').textContent).toMatch(/手动\s*[1-9]/)
   })
 
   it('明暗主题与思考强度选项持久化存储，并支持 Ctrl+K 命令面板检索聚焦元素', async () => {
     const { container } = await enterBlankWorkspace()
+    fireEvent.click(screen.getByTestId('right-tab-inspector'))
     fireEvent.click(screen.getByTestId('template-flow'))
     await waitFor(() => {
       expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
@@ -377,7 +380,7 @@ describe('前端工作台全面改造集成测试', () => {
     fireEvent.click(screen.getByTestId('right-tab-agent'))
 
     const dock = screen.getByTestId('right-workbench')
-    const commandBar = screen.getByTestId('command-bar-docked')
+    const commandBar = screen.getByTestId('right-workbench')
     const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '请汇总当前画布改动归因' } })
     fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))

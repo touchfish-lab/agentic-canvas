@@ -1,3 +1,4 @@
+import { ComposerDraftContext, useComposerDraft } from '../agent/panel/useComposerDraft'
 import { buildProviderModelScopeKey, sanitizeModelList } from './modelConfigPreference'
 import type { ModelOptionGroup } from '../agent/panel/ComposerControls'
 /**
@@ -386,7 +387,13 @@ function ActiveHarnessProvider({
     [rawHarness, retryWithMentionMemory, sendWithMentionMemory],
   )
 
-  return <HarnessContext.Provider value={harness}>{children}</HarnessContext.Provider>
+  // 让输入更新只通知编辑器，避免每次按键都重绘整个画布。
+  const draft = useComposerDraft()
+  return (
+    <HarnessContext.Provider value={harness}>
+      <ComposerDraftContext.Provider value={draft}>{children}</ComposerDraftContext.Provider>
+    </HarnessContext.Provider>
+  )
 }
 
 function loadAttributionEnabled(): boolean {
@@ -2033,7 +2040,26 @@ function WorkspaceShell({
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
   const snapshot = useCanvasSnapshot(store)
 
-  const drawerAgentShowsLiveStatus = view === 'canvas' && !rightCollapsed && rightTab === 'agent'
+  const activeCanvasId = activeSession?.id ?? 'default'
+  const [launcherDismissedByCanvas, setLauncherDismissedByCanvas] = useState<
+    Readonly<Record<string, boolean>>
+  >({})
+  const dismissLauncher = useCallback(() => {
+    setLauncherDismissedByCanvas((prev) =>
+      prev[activeCanvasId] ? prev : { ...prev, [activeCanvasId]: true },
+    )
+  }, [activeCanvasId])
+  const rightAgentOpen = view === 'canvas' && !rightCollapsed && rightTab === 'agent'
+  const focusDrawerOnOpen = useRef(false)
+  useEffect(() => {
+    if (rightAgentOpen && focusDrawerOnOpen.current) {
+      focusDrawerOnOpen.current = false
+      document
+        .querySelector<HTMLTextAreaElement>('.agent-sidebar-panel [data-agent-input]')
+        ?.focus()
+    }
+  }, [rightAgentOpen])
+  const drawerAgentShowsLiveStatus = rightAgentOpen
   const activeActorId =
     collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
   const { undo, redo, canUndo, canRedo, previewEpisodeRevert, revertEpisode, revertedEpisodes } =
@@ -3078,11 +3104,14 @@ function WorkspaceShell({
         setActiveCreateTool('select')
       } else if (!mod && key === 'h') {
         setActiveCreateTool((prev) => (prev === 'pan' ? 'select' : 'pan'))
+      } else if (!mod && event.key === 'Escape' && activeCreateTool !== 'select') {
+        setActiveCreateTool('select')
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
+    activeCreateTool,
     cloneElementsBatch,
     commandOpen,
     commitDraftCreate,
@@ -3151,17 +3180,19 @@ function WorkspaceShell({
 
   const handleCreateAtPoint = (point: Point) => {
     if (activeCreateTool === 'text') {
-      spawnElementAtPoint(
-        (position) => buildTextElement(position, '文本'),
-        DEFAULT_TEXT_SIZE,
-        point,
-      )
+      spawnElementAtPoint((position) => buildTextElement(position, '文本'), DEFAULT_TEXT_SIZE, {
+        x: Math.round(point.x - DEFAULT_TEXT_SIZE.width / 2),
+        y: Math.round(point.y - DEFAULT_TEXT_SIZE.height / 2),
+      })
       setActiveCreateTool('select')
     } else if (activeCreateTool !== 'select' && activeCreateTool !== 'pan') {
       spawnElementAtPoint(
         (position) => buildShapeElement(position, activeCreateTool),
         DEFAULT_SHAPE_SIZE,
-        point,
+        {
+          x: Math.round(point.x - DEFAULT_SHAPE_SIZE.width / 2),
+          y: Math.round(point.y - DEFAULT_SHAPE_SIZE.height / 2),
+        },
       )
       setActiveCreateTool('select')
     }
@@ -4017,6 +4048,42 @@ function WorkspaceShell({
     hasChips: false,
     mentionedIds: [],
   })
+  const handleFirstPrompt = (text: string) => {
+    dismissLauncher()
+    if (
+      activeSession &&
+      isDefaultUntitledTitle(activeSession.title) &&
+      !activeSession.transactions?.length &&
+      !harness.entries.some((entry) => entry.kind === 'user')
+    ) {
+      renameCanvas(activeSession.id, deriveCanvasTitleFromPrompt(text, sessions))
+    }
+  }
+  const showCenterLauncher =
+    elementCount === 0 &&
+    harness.entries.length === 0 &&
+    !harness.busy &&
+    !launcherDismissedByCanvas[activeCanvasId] &&
+    !rightAgentOpen
+  const [commandBarOverride, setCommandBarOverride] = useState<{
+    readonly forRightAgentOpen: boolean
+    readonly collapsed: boolean
+  } | null>(null)
+  const commandBarCollapsed =
+    commandBarOverride !== null && commandBarOverride.forRightAgentOpen === rightAgentOpen
+      ? commandBarOverride.collapsed
+      : rightAgentOpen
+  const handleCommandBarCollapsedChange = useCallback(
+    (nextCollapsed: boolean) => {
+      if (!nextCollapsed && rightAgentOpen) {
+        setRightCollapsed(true)
+        setCommandBarOverride(null)
+        return
+      }
+      setCommandBarOverride({ forRightAgentOpen: rightAgentOpen, collapsed: nextCollapsed })
+    },
+    [rightAgentOpen, setRightCollapsed],
+  )
 
   const focusCommandBar = useCallback(() => {
     if (view !== 'canvas') {
@@ -4067,9 +4134,9 @@ function WorkspaceShell({
 
   const collabButtonLabel =
     collabStatus.mode === 'standalone'
-      ? '协同'
+      ? '协作'
       : collabStatus.state === 'connected'
-        ? `协同 · ${collabStatus.peers.length}`
+        ? `协作 · ${collabStatus.peers.length}`
         : collabStatus.state === 'connecting'
           ? '连接中'
           : '单机兜底'
@@ -4080,8 +4147,8 @@ function WorkspaceShell({
       : collabStatus.state === 'connected'
         ? `房间已连接 · 当前 ${collabStatus.peers.length} 人在线`
         : collabStatus.state === 'connecting'
-          ? '正在连接协同中继服务…'
-          : (collabStatus.lastError ?? '协同连接未就绪，已自动降级单机编辑')
+          ? '正在连接协作中继服务…'
+          : (collabStatus.lastError ?? '协作连接未就绪，已自动降级单机编辑')
 
   // 「更多画布操作」里协同条目右侧的即时状态(issue #153): 与顶栏协同按钮同一套状态用语
   const collabMenuHint =
@@ -4111,8 +4178,8 @@ function WorkspaceShell({
     () => [
       {
         id: 'cmd-tab-inspector',
-        label: '切换右侧面板：属性与结构',
-        hint: '检查器',
+        label: '切换右侧面板：属性',
+        hint: '属性',
         run: () => {
           if (zenMode) onToggleZenMode(false)
           setView('canvas')
@@ -4122,7 +4189,7 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-tab-agent',
-        label: '切换右侧面板：AI 同屏协作',
+        label: '切换右侧面板：AI 助手',
         hint: 'Agent',
         run: () => {
           if (zenMode) onToggleZenMode(false)
@@ -4133,7 +4200,7 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-tab-audit',
-        label: '切换右侧面板：人机操作日志',
+        label: '切换右侧面板：修改轨迹',
         hint: `${auditSummary.counts.total} 条`,
         run: () => {
           if (zenMode) onToggleZenMode(false)
@@ -4150,7 +4217,7 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-collab',
-        label: '打开协同与房间分享',
+        label: '打开协作与房间分享',
         hint: '房间分享',
         // 窄窗口下顶栏没有协同按钮(issue #153), 命令面板是任何宽度都可达的入口
         run: openCollabMenu,
@@ -4255,7 +4322,7 @@ function WorkspaceShell({
       <div className="export-option-block" data-testid="export-attribution-option">
         <label className="export-option">
           <span className="export-option-text">
-            <strong>包含归因角标</strong>
+            <strong>包含来源标记</strong>
             <span>导出 SVG 与 PNG 时保留元素上的「我 / AI」标记</span>
           </span>
           <input
@@ -4272,10 +4339,10 @@ function WorkspaceShell({
             }}
           />
         </label>
-        {/* 角标只在画布显示归因时才渲染：画布未显示时开关打开也带不出角标，如实提示 */}
+        {/* 角标只在画布显示来源时才渲染：画布未显示时开关打开也带不出角标，如实提示 */}
         {exportIncludeBadge && !attributionEnabled && (
           <p className="export-option-hint" data-testid="export-attribution-hint">
-            画布当前未显示归因角标，导出结果也不会包含；可在顶栏点「归因透镜」打开
+            画布当前未显示来源标记，导出结果也不会包含；可在顶栏点「来源」打开
           </p>
         )}
       </div>
@@ -4313,7 +4380,7 @@ function WorkspaceShell({
     <div className="topbar-popover collab-popover" data-testid="collab-popover">
       <div className="collab-popover-head">
         <div>
-          <strong>实时协同通道</strong>
+          <strong>多人实时协作</strong>
           <span>{collabSummaryText}</span>
         </div>
         <button
@@ -4345,7 +4412,7 @@ function WorkspaceShell({
           data-testid="collab-copy-link-btn"
           onClick={handleCopyShareLink}
         >
-          {copiedShareLink ? '已复制链接' : '复制协同链接'}
+          {copiedShareLink ? '已复制链接' : '复制协作链接'}
         </button>
       </div>
 
@@ -4386,7 +4453,11 @@ function WorkspaceShell({
           if (view === 'canvas') {
             setRightCollapsed(false)
             openRightTab('agent')
-            commandBarRef.current?.focus()
+            window.requestAnimationFrame(() => {
+              document
+                .querySelector<HTMLTextAreaElement>('.agent-sidebar-panel [data-agent-input]')
+                ?.focus()
+            })
             return
           }
           setView('feed')
@@ -4653,10 +4724,14 @@ function WorkspaceShell({
                   >
                     {saveStatusText(saveStatus)}
                   </span>
-                  <span className="autosave-sep" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="autosave-count">元素 {elementCount}</span>
+                  {elementCount > 0 && (
+                    <>
+                      <span className="autosave-sep" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="autosave-count">元素 {elementCount}</span>
+                    </>
+                  )}
                   {canRetrySave(saveStatus) && (
                     <button
                       type="button"
@@ -4761,14 +4836,14 @@ function WorkspaceShell({
                 </button>
               </div>
 
-              {/* 归因透镜开关(issue #195):默认关闭,按需审阅时开启归因角标与图例 */}
-              {view === 'canvas' && (
+              {/* 来源开关：画布有元素后展示，按需区分我 / AI / 协作者创建的元素 */}
+              {view === 'canvas' && elementCount > 0 && (
                 <button
                   type="button"
                   className={`topbar-text-btn attribution-lens-btn${attributionEnabled ? ' active' : ''}`}
                   data-testid="attribution-toggle-btn"
                   aria-pressed={attributionEnabled}
-                  title="归因透镜：审阅期按需区分我 / AI / 远程协作者的元素改动"
+                  title="显示或隐藏每个元素的创建来源标记（我 / AI / 协作者）"
                   onClick={() => {
                     const next = !attributionEnabled
                     setAttributionEnabled(next)
@@ -4776,7 +4851,7 @@ function WorkspaceShell({
                     if (!next) setAttributionFilter(null)
                   }}
                 >
-                  归因透镜
+                  来源
                 </button>
               )}
 
@@ -4813,7 +4888,10 @@ function WorkspaceShell({
                   aria-pressed={!rightCollapsed}
                   onClick={() => {
                     // 展开抽屉即进入抽屉所在的面,主导航高亮随之切到该标签对应的导航项
-                    if (rightCollapsed) setNavSurface('panel')
+                    if (rightCollapsed) {
+                      setNavSurface('panel')
+                      focusDrawerOnOpen.current = rightTab === 'agent' && elementCount === 0
+                    }
                     setRightCollapsed(!rightCollapsed)
                     if (!rightCollapsed) clearTransientHighlight()
                   }}
@@ -4869,7 +4947,7 @@ function WorkspaceShell({
                         data-testid="canvas-more-collab-item"
                         onClick={() => openDetachedPopover(() => setCollabMenuOpen(true))}
                       >
-                        <strong>协同</strong>
+                        <strong>协作</strong>
                         <span className="canvas-more-action-hint">{collabMenuHint}</span>
                       </button>
                     )}
@@ -5038,6 +5116,7 @@ function WorkspaceShell({
                   </button>
                 </header>
                 <AgentPanel
+                  onFirstPrompt={handleFirstPrompt}
                   modelControls={modelControls}
                   composerShortcutHint={describeComposerShortcuts()}
                   canvasId={activeSession?.id}
@@ -5108,19 +5187,12 @@ function WorkspaceShell({
         commandBar={
           view === 'canvas' ? (
             <CanvasCommandBar
+              onFirstPrompt={handleFirstPrompt}
               modelControls={modelControls}
               ref={commandBarRef}
-              isEmptyCanvas={elementCount === 0}
-              onFirstPrompt={(text) => {
-                if (
-                  activeSession &&
-                  isDefaultUntitledTitle(activeSession.title) &&
-                  !activeSession.transactions?.length &&
-                  !harness.entries.some((entry) => entry.kind === 'user')
-                ) {
-                  renameCanvas(activeSession.id, deriveCanvasTitleFromPrompt(text, sessions))
-                }
-              }}
+              isEmptyCanvas={showCenterLauncher}
+              collapsed={commandBarCollapsed}
+              onCollapsedChange={handleCommandBarCollapsedChange}
               harness={harness}
               selectedIds={snapshot.selectedIds}
               canvasElements={mentionableElements}
@@ -5154,6 +5226,10 @@ function WorkspaceShell({
               onPointerDown={handleStagePointerDown}
               onPointerDownCapture={() => {
                 markNavSurface('canvas')
+                // SVG 拖动会阻止默认聚焦，切回画布时显式释放输入焦点，恢复画布快捷键。
+                const active = document.activeElement
+                if (active instanceof HTMLTextAreaElement && active.matches('[data-agent-input]'))
+                  active.blur()
                 markStagePointerActive(true)
                 clearGlowTimer()
                 setActiveReceipt(null)
@@ -5776,7 +5852,10 @@ function WorkspaceShell({
               <div className="stage-bottom-stack">
                 <FloatingToolbar
                   activeTool={activeCreateTool}
-                  onToolChange={setActiveCreateTool}
+                  onToolChange={(tool) => {
+                    if (tool !== 'select' && tool !== 'pan') dismissLauncher()
+                    setActiveCreateTool(tool)
+                  }}
                   onCreateText={handleCreateText}
                   onCreateShape={handleCreateShape}
                 />
@@ -5826,6 +5905,7 @@ function WorkspaceShell({
 
             {rightTab === 'agent' && (
               <AgentPanel
+                onFirstPrompt={handleFirstPrompt}
                 modelControls={modelControls}
                 composerShortcutHint={describeComposerShortcuts()}
                 canvasId={activeSession?.id}

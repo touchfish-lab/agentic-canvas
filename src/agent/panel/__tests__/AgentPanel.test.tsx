@@ -171,6 +171,7 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
 
     await send('创建一个空文本元素')
 
+    fireEvent.click(await screen.findByTestId('exec-episode-summary'))
     const record = await screen.findByText(/invalid_params:第 1 个元素文本为空/)
     expect(record).toHaveTextContent('(/elements/0/text)')
   })

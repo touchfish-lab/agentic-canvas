@@ -14,7 +14,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await openBlankCanvasWorkspace(page)
 
     // 创建一个矩形节点用于检查器双向绑定测试
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     const shape = page.locator('.canvas-frame svg g[data-element-id]').first()
     await shape.click()
 
@@ -61,7 +61,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     // 先由 AI 创建元素，再手工新增一个元素，构造混合归因画布
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(7)
 
     // 1. 亮暗主题切换 (@F2.5)
@@ -89,7 +89,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await page.getByTestId('command-palette-btn').click()
     const palette = page.getByTestId('command-palette')
     await expect(palette).toBeVisible()
-    await palette.locator('input').fill('人机操作日志')
+    await palette.locator('input').fill('修改轨迹')
     await palette.locator('input').press('Enter')
     await expect(page.getByTestId('audit-timeline')).toBeVisible()
   })
@@ -120,7 +120,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     if (await startBlankBtn.isVisible()) {
       await startBlankBtn.click()
     }
-    await page.getByTestId('toolbar-create-star').click()
+    await page.getByTestId('toolbar-create-star').dblclick()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 
     // 切回第一张画布，验证元素数量完好保留（列表按更新时间倒序，当前画布不一定在首位）
@@ -151,6 +151,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     const workbench = page.getByTestId('right-workbench')
     await expect(workbench).toBeVisible()
 
+    await page.getByTestId('drawer-close-btn').click()
     // 3. 统一画布指令栏内 + 菜单可选择画布技能 (@F4.6)
     const commandBarLauncher = page.getByTestId('command-bar-launcher')
     await commandBarLauncher.getByTestId('composer-add-context-btn').click()
@@ -248,7 +249,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await page.keyboard.press('Escape')
 
     // 5. 创建一个图形并导出 SVG，验证导出文件保真包含当前蓝图画布背景色
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
     await openExportMenu(page)
     const [svgDownload] = await Promise.all([

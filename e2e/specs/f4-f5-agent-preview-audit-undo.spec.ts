@@ -167,7 +167,7 @@ test.describe('F4 & F5 Agent 对话、原地回执与保护、中断恢复、审
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
 
     // 2. 人工独立新增 1 个六边形节点（共 7 个元素）
-    await page.getByTestId('toolbar-create-hexagon').click()
+    await page.getByTestId('toolbar-create-hexagon').dblclick()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(7)
 
     // 3. 切换至操作日志，验证来源筛选器 (@F5.1)
@@ -246,11 +246,11 @@ test.describe('F4 & F5 Agent 对话、原地回执与保护、中断恢复、审
     await expect(commandBar.getByTestId('command-bar-quick-actions')).toBeVisible()
 
     // 3. 输入局部指令并提交：指令送达抽屉协作流并给出选区一致响应
-    await ensureRightDrawerOpen(page)
+
     const input = commandBar.locator('textarea[data-agent-input]')
     await input.fill('解释选中元素的内容')
     await input.press('Enter')
-
+    await ensureRightDrawerOpen(page)
     const workbench = page.getByTestId('right-workbench')
     await expect(workbench).toContainText('解释选中元素的内容')
     await expect(workbench).toContainText('针对提及的 1 个画布元素')

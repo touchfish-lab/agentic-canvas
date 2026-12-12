@@ -265,7 +265,7 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     await expect.poll(() => focusedTestId(page)).toBe('shortcuts-help-btn')
 
     // 关闭后画布快捷键立即恢复：新建一个矩形并删除
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(shapes(page)).toHaveCount(1)
     await page.keyboard.press('Delete')
     await expect(shapes(page)).toHaveCount(0)
@@ -332,7 +332,7 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
   }) => {
     await openBlankCanvasWorkspace(page)
     for (const testId of ['toolbar-create-rectangle', 'toolbar-create-star']) {
-      await page.getByTestId(testId).click()
+      await page.getByTestId(testId).dblclick()
     }
     await shapes(page).first().click()
     await expect(page.getByTestId('selection-toolbar')).toBeVisible()
@@ -489,11 +489,11 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     )
 
     // 同一会话内切到对话视图再回到画布视图，提示不会重新出现
-    // #155 之后左侧「AI 协作」不再切换到全屏对话页，全屏对话页从「更多画布操作」菜单进入
+    // #155 之后左侧「AI 助手」不再切换到全屏对话页，全屏对话页从「更多画布操作」菜单进入
     await page.getByTestId('canvas-more-btn').click()
-    await page.getByRole('menuitem', { name: /^AI 协作/ }).click()
+    await page.getByRole('menuitem', { name: /^AI 助手/ }).click()
     await expect(page.locator('.canvas-stage')).toHaveCount(0)
-    await page.locator('.sidebar-nav button[title="画布工作区"]').click()
+    await page.getByTestId('feed-back-to-canvas').click()
     await expect(page.locator('.canvas-stage')).toBeVisible()
     await expect(hint).toHaveCount(0)
 

@@ -51,6 +51,10 @@ function isEvent(value: unknown): value is AgentSessionEvent {
             )))
       )
     case 'thinking':
+      return (
+        typeof value.text === 'string' &&
+        (value.durationMs === undefined || typeof value.durationMs === 'number')
+      )
     case 'assistant':
       return typeof value.text === 'string'
     case 'canvas':
