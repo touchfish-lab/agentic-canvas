@@ -138,7 +138,7 @@ Agent 创建的内容允许（MAY）超出画板范围，不做与用户拖拽�
 #### Scenario: Mock 评测基线不回归
 
 - **WHEN** 运行 `npm run eval:mock`
-- **THEN** 36 题全部通过，通过率与零误伤率均为 100%
+- **THEN** 35 题全部通过，通过率与零误伤率均为 100%
 
 ### Requirement: 默认 Mock 模式首次体验的诚实回复
 

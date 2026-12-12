@@ -6,4 +6,4 @@
 ## 2. 校验与交付
 
 - [x] 2.1 运行 `openspec validate sync-spec-eval-matrix-counts --strict` 与 `openspec validate --all --strict`
-- [ ] 2.2 提交 PR，关联 #230 与 #224；合入后归档本 change
+- [x] 2.2 提交 PR，关联 #230 与 #224；合入后归档本 change
