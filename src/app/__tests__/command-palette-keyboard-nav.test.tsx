@@ -192,8 +192,10 @@ describe('命令面板键盘操作(issue #156)', () => {
     expect(itemOf('进入专注无界模式').lastElementChild?.textContent).toBe('Ctrl+Shift+F')
     expect(itemOf('进入专注无界模式').querySelector('.command-item-hint')).toBeNull()
 
-    // 用键盘执行「查看快捷键」(第 11 项):帮助面板的写法与命令面板一致
-    for (let step = 0; step < 10; step += 1) {
+    // 用键盘执行「查看快捷键」:帮助面板的写法与命令面板一致
+    const helpSteps = items.indexOf(itemOf('查看快捷键'))
+    expect(helpSteps).toBeGreaterThan(0)
+    for (let step = 0; step < helpSteps; step += 1) {
       fireEvent.keyDown(searchInput(palette), { key: 'ArrowDown' })
     }
     expect(highlightedOption(palette)).toBe(itemOf('查看快捷键'))

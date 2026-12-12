@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { serializeCanvasSvg } from '../../../canvas/export'
 import { CanvasView } from '../../../canvas/renderer/CanvasView'
 import { createCanvasStore } from '../../../canvas/store'
@@ -233,6 +233,9 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
     tempInput.remove()
 
     // 非可编辑焦点按 Escape 取消删除并记录拒绝
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => {
       expect(screen.queryByTestId('delete-guard')).toBeNull()
@@ -243,6 +246,9 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
     fireEvent.change(dockedInput, { target: { value: '请清空全部元素' } })
     fireEvent.click(within(docked).getByRole('button', { name: '发送' }))
     await screen.findByTestId('delete-guard')
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
     fireEvent.keyDown(window, { key: 'Enter' })
     await waitFor(() => {
       expect(screen.queryByTestId('delete-guard')).toBeNull()
