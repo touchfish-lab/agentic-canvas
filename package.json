@@ -37,6 +37,7 @@
     "@fontsource/plus-jakarta-sans": "^5.3.1",
     "@fontsource/zcool-qingke-huangyou": "^5.3.0",
     "@luzixu/harmonyos-sans": "^0.1.2",
+    "cheerio": "^1.2.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-markdown": "^10.1.0",

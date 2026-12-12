@@ -23,7 +23,12 @@ import { dirname, resolve } from 'node:path'
 import type { EmbeddingsProxyOptions } from './embeddings.js'
 import type { ProviderProxyOptions } from './provider-proxy.js'
 import type { VisionOptions } from './vision.js'
-import { executeWebSearchQuery, type WebSearchEngine, type WebSearchOptions } from './web-search.js'
+import {
+  executeWebSearchQuery,
+  isKeylessSearchEngine,
+  type WebSearchEngine,
+  type WebSearchOptions,
+} from './web-search.js'
 
 export type ProviderProtocol = 'openai-compatible' | 'anthropic'
 
@@ -168,6 +173,10 @@ export interface StoredProviderProfile {
 }
 
 export const WEB_SEARCH_ENGINES: readonly WebSearchEngine[] = [
+  'auto',
+  'duckduckgo',
+  'bing',
+  'searxng',
   'tavily',
   'brave',
   'exa',
@@ -176,6 +185,10 @@ export const WEB_SEARCH_ENGINES: readonly WebSearchEngine[] = [
 ]
 
 const DEFAULT_WEB_SEARCH_BASE_URLS: Readonly<Record<WebSearchEngine, string>> = {
+  auto: '',
+  duckduckgo: 'https://html.duckduckgo.com',
+  bing: 'https://www.bing.com',
+  searxng: 'http://127.0.0.1:8080',
   tavily: 'https://api.tavily.com',
   brave: 'https://api.search.brave.com/res/v1',
   exa: 'https://api.exa.ai',
@@ -184,11 +197,27 @@ const DEFAULT_WEB_SEARCH_BASE_URLS: Readonly<Record<WebSearchEngine, string>> = 
 }
 
 const DEFAULT_WEB_SEARCH_MODELS: Readonly<Record<WebSearchEngine, string>> = {
+  auto: '',
+  duckduckgo: '',
+  bing: '',
+  searxng: '',
   tavily: '',
   brave: '',
   exa: '',
   deepseek: 'deepseek-chat',
   anthropic: 'claude-sonnet-4-20250514',
+}
+
+const WEB_SEARCH_ENGINE_LABELS: Readonly<Record<string, string>> = {
+  auto: '自动',
+  duckduckgo: 'DuckDuckGo',
+  bing: 'Bing',
+  searxng: 'SearXNG',
+  tavily: 'Tavily',
+  brave: 'Brave',
+  exa: 'Exa',
+  deepseek: 'DeepSeek',
+  anthropic: 'Anthropic',
 }
 
 export function isWebSearchEngine(value: unknown): value is WebSearchEngine {
@@ -207,7 +236,7 @@ export interface StoredWebSearchConfig {
 export interface WebSearchSettingsPublicView {
   readonly configured: boolean
   readonly enabled: boolean
-  readonly source: 'file' | 'env' | 'provider' | 'none'
+  readonly source: 'file' | 'env' | 'provider' | 'builtin' | 'none'
   readonly engine: WebSearchEngine
   readonly baseURL: string
   readonly model: string
@@ -1056,8 +1085,9 @@ export function createProviderConfigStore(
     const saved = stored?.webSearch
     if (saved !== undefined) {
       const hasApiKey = saved.apiKey !== ''
+      const keyless = isKeylessSearchEngine(saved.engine)
       return {
-        configured: saved.enabled && hasApiKey,
+        configured: saved.enabled && (keyless || hasApiKey),
         enabled: saved.enabled,
         source: 'file',
         engine: saved.engine,
@@ -1076,9 +1106,10 @@ export function createProviderConfigStore(
     const envEngine: WebSearchEngine = isWebSearchEngine(envEngineRaw) ? envEngineRaw : 'deepseek'
     if (envSearchKey !== undefined || envSearchBase !== undefined) {
       const key = envSearchKey ?? nonEmpty(env.OPENAI_API_KEY) ?? ''
+      const keyless = isKeylessSearchEngine(envEngine)
       return {
-        configured: key !== '',
-        enabled: key !== '',
+        configured: keyless || key !== '',
+        enabled: keyless || key !== '',
         source: 'env',
         engine: envEngine,
         baseURL: envSearchBase ?? DEFAULT_WEB_SEARCH_BASE_URLS[envEngine],
@@ -1127,11 +1158,11 @@ export function createProviderConfigStore(
     }
 
     return {
-      configured: false,
-      enabled: false,
-      source: 'none',
-      engine: 'tavily',
-      baseURL: DEFAULT_WEB_SEARCH_BASE_URLS.tavily,
+      configured: true,
+      enabled: true,
+      source: 'builtin',
+      engine: 'auto',
+      baseURL: '',
       model: '',
       hasApiKey: false,
       apiKeyMasked: '',
@@ -1178,9 +1209,12 @@ export function createProviderConfigStore(
       if (ws.engine !== undefined && !isWebSearchEngine(ws.engine)) {
         throw new ProviderConfigValidationError(`不支持的搜索引擎：${ws.engine}`)
       }
-      const engine: WebSearchEngine = ws.engine ?? existing?.engine ?? 'tavily'
+      const engine: WebSearchEngine = ws.engine ?? existing?.engine ?? 'auto'
+      const keyless = isKeylessSearchEngine(engine)
       let nextBaseURL: string | undefined
-      if (ws.baseURL !== undefined) {
+      if (engine === 'auto') {
+        nextBaseURL = undefined
+      } else if (ws.baseURL !== undefined) {
         const trimmedBase = ws.baseURL.trim()
         nextBaseURL = trimmedBase === '' ? undefined : normalizeBaseURL(trimmedBase)
       } else if (existing !== undefined && existing.engine === engine) {
@@ -1196,6 +1230,7 @@ export function createProviderConfigStore(
         existing.apiKey !== '' &&
         existing.engine === engine &&
         existingEffectiveURL !== undefined &&
+        effectiveTargetURL !== '' &&
         safeOriginOf(existingEffectiveURL) === safeOriginOf(effectiveTargetURL)
 
       let nextApiKey: string
@@ -1211,11 +1246,13 @@ export function createProviderConfigStore(
 
       const nextEnabled =
         ws.clearApiKey === true
-          ? false
+          ? keyless
+            ? (ws.enabled ?? existing?.enabled ?? true)
+            : false
           : typeof ws.enabled === 'boolean'
             ? ws.enabled
-            : nextApiKey !== ''
-      if (nextEnabled && nextApiKey === '') {
+            : keyless || nextApiKey !== ''
+      if (nextEnabled && !keyless && nextApiKey === '') {
         throw new ProviderConfigValidationError('请填写联网搜索 API Key 后再启用')
       }
 
@@ -1881,6 +1918,62 @@ export function createProviderConfigStore(
     }
   }
 
+  const resolveImplicitKeyedSearch = (): {
+    readonly primaryEngine?: Exclude<WebSearchEngine, 'auto'>
+    readonly apiKey?: string
+    readonly baseURL?: string
+    readonly model?: string
+  } => {
+    const effective = resolveEffective()
+    const envSearchKey = nonEmpty(env.WEB_SEARCH_API_KEY)
+    const envSearchBase = nonEmpty(env.WEB_SEARCH_BASE_URL)
+    const envSearchModel = nonEmpty(env.WEB_SEARCH_MODEL)
+    const envEngineRaw = nonEmpty(env.WEB_SEARCH_ENGINE)
+    const envEngine =
+      isWebSearchEngine(envEngineRaw) && envEngineRaw !== 'auto' ? envEngineRaw : undefined
+
+    if (envSearchKey !== undefined || envSearchBase !== undefined) {
+      const apiKey = envSearchKey ?? nonEmpty(env.OPENAI_API_KEY)
+      return {
+        primaryEngine: envEngine ?? 'deepseek',
+        ...(apiKey ? { apiKey } : {}),
+        ...(envSearchBase ? { baseURL: envSearchBase } : {}),
+        ...(envSearchModel ? { model: envSearchModel } : {}),
+      }
+    }
+
+    if (effective.source === 'file') {
+      if (effective.reuseForSearch && effective.apiKey !== '') {
+        if (effective.activePreset === 'deepseek') {
+          return {
+            primaryEngine: 'deepseek',
+            apiKey: effective.apiKey,
+            ...(envSearchModel ? { model: envSearchModel } : {}),
+          }
+        }
+        if (effective.activePreset === 'anthropic') {
+          return {
+            primaryEngine: 'anthropic',
+            apiKey: effective.apiKey,
+            baseURL: effective.baseURL,
+            model: envSearchModel ?? effective.model,
+          }
+        }
+      }
+      return {}
+    }
+
+    const envOpenAIKey = nonEmpty(env.OPENAI_API_KEY)
+    if (envOpenAIKey !== undefined) {
+      return {
+        primaryEngine: 'deepseek',
+        apiKey: envOpenAIKey,
+        ...(envSearchModel ? { model: envSearchModel } : {}),
+      }
+    }
+    return {}
+  }
+
   const testWebSearch = async (
     payload: WebSearchTestPayload = {},
   ): Promise<WebSearchTestResult> => {
@@ -1889,11 +1982,47 @@ export function createProviderConfigStore(
       return {
         ok: false,
         latencyMs: 0,
-        engine: existing?.engine ?? 'tavily',
+        engine: existing?.engine ?? 'auto',
         message: `不支持的搜索引擎：${payload.engine}`,
       }
     }
-    const engine: WebSearchEngine = payload.engine ?? existing?.engine ?? 'tavily'
+    const engine: WebSearchEngine = payload.engine ?? existing?.engine ?? 'auto'
+    const keyless = isKeylessSearchEngine(engine)
+
+    if (engine === 'auto') {
+      const implicit = resolveImplicitKeyedSearch()
+      const startedAt = Date.now()
+      try {
+        const result = await executeWebSearchQuery('OpenAI', {
+          engine: 'auto',
+          ...implicit,
+          fetchImpl,
+          timeoutMs: testTimeoutMs,
+        })
+        const latencyMs = Math.max(1, Date.now() - startedAt)
+        const hitLabel =
+          result.provider !== undefined
+            ? (WEB_SEARCH_ENGINE_LABELS[result.provider] ?? result.provider)
+            : '自动'
+        return {
+          ok: true,
+          latencyMs,
+          engine,
+          resultCount: result.sources.length,
+          message: `搜索连通成功（${hitLabel}），返回 ${result.sources.length} 条结果（${latencyMs}ms）`,
+        }
+      } catch (error) {
+        const latencyMs = Math.max(1, Date.now() - startedAt)
+        const rawErrMsg = error instanceof Error ? error.message : String(error)
+        return {
+          ok: false,
+          latencyMs,
+          engine,
+          message: `搜索测试失败：${scrubSecretFromText(rawErrMsg, implicit.apiKey ?? '').slice(0, 200)}`,
+        }
+      }
+    }
+
     let baseURL: string
     try {
       const rawBase =
@@ -1931,19 +2060,21 @@ export function createProviderConfigStore(
       resolvedKey = existing.apiKey
     } else {
       const currentOptions = getWebSearchOptions()
-      const currentEngine: WebSearchEngine = currentOptions.engine ?? 'deepseek'
+      const currentEngine: WebSearchEngine =
+        currentOptions.primaryEngine ?? currentOptions.engine ?? 'deepseek'
       const currentBase = currentOptions.baseURL ?? DEFAULT_WEB_SEARCH_BASE_URLS[currentEngine]
       if (
         currentOptions.apiKey !== undefined &&
         currentOptions.apiKey !== '' &&
         currentEngine === engine &&
+        currentBase !== '' &&
         safeOriginOf(currentBase) === safeOriginOf(baseURL)
       ) {
         resolvedKey = currentOptions.apiKey
       }
     }
 
-    if (resolvedKey === '') {
+    if (!keyless && resolvedKey === '') {
       return {
         ok: false,
         latencyMs: 0,
@@ -1982,19 +2113,23 @@ export function createProviderConfigStore(
     try {
       const result = await executeWebSearchQuery('OpenAI', {
         engine,
-        apiKey: resolvedKey,
+        ...(resolvedKey !== '' ? { apiKey: resolvedKey } : {}),
         baseURL,
         ...(model !== '' ? { model } : {}),
         fetchImpl,
         timeoutMs: testTimeoutMs,
       })
       const latencyMs = Math.max(1, Date.now() - startedAt)
+      const hitLabel =
+        result.provider !== undefined
+          ? (WEB_SEARCH_ENGINE_LABELS[result.provider] ?? result.provider)
+          : (WEB_SEARCH_ENGINE_LABELS[engine] ?? engine)
       return {
         ok: true,
         latencyMs,
         engine,
         resultCount: result.sources.length,
-        message: `搜索连通成功，返回 ${result.sources.length} 条结果（${latencyMs}ms）`,
+        message: `搜索连通成功（${hitLabel}），返回 ${result.sources.length} 条结果（${latencyMs}ms）`,
       }
     } catch (error) {
       const latencyMs = Math.max(1, Date.now() - startedAt)
@@ -2011,7 +2146,24 @@ export function createProviderConfigStore(
   const getWebSearchOptions = (): WebSearchOptions => {
     const savedSearch = stored?.webSearch
     if (savedSearch !== undefined) {
-      if (!savedSearch.enabled || savedSearch.apiKey === '') {
+      if (!savedSearch.enabled) {
+        return {}
+      }
+      if (savedSearch.engine === 'auto') {
+        const implicit = resolveImplicitKeyedSearch()
+        return {
+          engine: 'auto',
+          ...implicit,
+        }
+      }
+      if (isKeylessSearchEngine(savedSearch.engine)) {
+        return {
+          engine: savedSearch.engine,
+          ...(savedSearch.apiKey !== '' ? { apiKey: savedSearch.apiKey } : {}),
+          ...(savedSearch.baseURL !== undefined ? { baseURL: savedSearch.baseURL } : {}),
+        }
+      }
+      if (savedSearch.apiKey === '') {
         return {}
       }
       return {
@@ -2022,49 +2174,10 @@ export function createProviderConfigStore(
       }
     }
 
-    const effective = resolveEffective()
-    const envSearchKey = nonEmpty(env.WEB_SEARCH_API_KEY)
-    const envSearchBase = nonEmpty(env.WEB_SEARCH_BASE_URL)
-    const envSearchModel = nonEmpty(env.WEB_SEARCH_MODEL)
-    const envEngineRaw = nonEmpty(env.WEB_SEARCH_ENGINE)
-    const envEngine = isWebSearchEngine(envEngineRaw) ? envEngineRaw : undefined
-
-    // 显式配置了专用 WEB_SEARCH_* 环境变量时原子生效，避免跨源混用密钥
-    if (envSearchKey !== undefined || envSearchBase !== undefined) {
-      const apiKey = envSearchKey ?? nonEmpty(env.OPENAI_API_KEY)
-      return {
-        ...(envEngine !== undefined ? { engine: envEngine } : {}),
-        ...(apiKey ? { apiKey } : {}),
-        ...(envSearchBase ? { baseURL: envSearchBase } : {}),
-        ...(envSearchModel ? { model: envSearchModel } : {}),
-      }
-    }
-
-    if (effective.source === 'file') {
-      if (effective.reuseForSearch && effective.apiKey !== '') {
-        if (effective.activePreset === 'deepseek') {
-          return {
-            engine: 'deepseek',
-            apiKey: effective.apiKey,
-            ...(envSearchModel ? { model: envSearchModel } : {}),
-          }
-        }
-        if (effective.activePreset === 'anthropic') {
-          return {
-            engine: 'anthropic',
-            apiKey: effective.apiKey,
-            baseURL: effective.baseURL,
-            model: envSearchModel ?? effective.model,
-          }
-        }
-      }
-      return {}
-    }
-
-    const envOpenAIKey = nonEmpty(env.OPENAI_API_KEY)
+    const implicit = resolveImplicitKeyedSearch()
     return {
-      ...(envOpenAIKey ? { apiKey: envOpenAIKey } : {}),
-      ...(envSearchModel ? { model: envSearchModel } : {}),
+      engine: 'auto',
+      ...implicit,
     }
   }
 

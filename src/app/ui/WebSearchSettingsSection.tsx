@@ -1,7 +1,7 @@
 /**
  * 联网搜索服务配置面板：
- * 支持独立选择搜索引擎（Tavily / Brave Search / Exa / DeepSeek / Anthropic）、
- * 填写 API Key 与自定义接口地址，并支持连通性测试与一键清除密钥。
+ * 支持自动免密钥回退（DuckDuckGo / Bing）、SearXNG 自建实例及 Tavily / Brave Search / Exa / DeepSeek / Anthropic，
+ * 免密钥引擎开箱即用，带密钥引擎支持脱敏保存与连通测试。
  */
 
 import { useState, type FormEvent } from 'react'
@@ -42,10 +42,10 @@ function safeOriginOf(url: string): string | null {
 
 function buildDefaultDraft(settings: ProviderSettingsView | null): WebSearchFormDraft {
   const ws = settings?.webSearch
-  const engine: WebSearchEngine = ws?.engine ?? 'tavily'
+  const engine: WebSearchEngine = ws?.engine ?? 'auto'
   const meta = findSearchProvider(engine)
   return {
-    enabled: ws?.enabled ?? false,
+    enabled: ws?.enabled ?? true,
     engine,
     baseURL: ws?.baseURL ?? meta.defaultBaseURL,
     model: ws?.model ?? meta.defaultModel,
@@ -95,15 +95,21 @@ export function WebSearchSettingsSection({
     savedSearch !== undefined ? findSearchProvider(savedSearch.engine).label : selectedMeta.label
 
   const sourceHint =
-    savedSearch === undefined || savedSearch.source === 'none'
-      ? '尚未配置，开启后 Agent 可实时联网检索资料'
-      : savedSearch.source === 'file'
-        ? savedSearch.hasApiKey
-          ? `本地已保存密钥 ${savedSearch.apiKeyMasked}`
-          : '已保存在本地配置（尚未填写密钥）'
-        : savedSearch.source === 'provider'
-          ? `当前复用模型服务商（${activeEngineLabel}）密钥`
-          : `来自服务端环境变量（${activeEngineLabel}）`
+    savedSearch === undefined || savedSearch.source === 'builtin'
+      ? '内置自动回退（未填密钥时自动使用 DuckDuckGo / Bing）'
+      : savedSearch.source === 'none'
+        ? '尚未开启，启用后 Agent 可联网检索最新资料'
+        : savedSearch.source === 'file'
+          ? savedSearch.hasApiKey
+            ? `本地已保存密钥 ${savedSearch.apiKeyMasked}`
+            : savedSearch.enabled
+              ? `本地已保存（${activeEngineLabel}，免密钥模式）`
+              : '已保存在本地配置（当前已关闭）'
+          : savedSearch.source === 'provider'
+            ? `当前复用模型服务商（${activeEngineLabel}）密钥`
+            : `来自服务端环境变量（${activeEngineLabel}）`
+
+  const showApiKeyField = selectedMeta.requiresApiKey || engine === 'searxng'
 
   const updateDraft = (patch: Partial<WebSearchFormDraft>) => {
     setDraft((prev) => ({ ...(prev ?? baseValues), ...patch }))
@@ -145,7 +151,12 @@ export function WebSearchSettingsSection({
 
   const handleSave = async () => {
     const willEnable = enabled || apiKeyDraft.trim() !== ''
-    if (willEnable && apiKeyDraft.trim() === '' && !canReuseSavedKey) {
+    if (
+      selectedMeta.requiresApiKey &&
+      willEnable &&
+      apiKeyDraft.trim() === '' &&
+      !canReuseSavedKey
+    ) {
       setStatusMessage({
         kind: 'error',
         text: '请填写该搜索引擎的 API Key 后再保存启用',
@@ -159,7 +170,7 @@ export function WebSearchSettingsSection({
         enabled: willEnable,
         engine,
         ...(apiKeyDraft.trim() !== '' ? { apiKey: apiKeyDraft.trim() } : {}),
-        baseURL: isBaseUrlCustomized ? baseURL.trim() : '',
+        baseURL: selectedMeta.supportsBaseURL && isBaseUrlCustomized ? baseURL.trim() : '',
         ...(selectedMeta.requiresModel ? { model: model.trim() } : { model: '' }),
       })
       setDraft(null)
@@ -273,80 +284,92 @@ export function WebSearchSettingsSection({
       </div>
       <p className="provider-preset-hint">{selectedMeta.hint}</p>
 
-      <div className="provider-form-grid">
-        <div className="settings-field-block">
-          <label className="settings-field-label" htmlFor="websearch-api-key">
-            API Key
-            {canReuseSavedKey && savedKeyMask !== '' && (
-              <span className="provider-key-saved-tag">已保存 {savedKeyMask}</span>
-            )}
-          </label>
-          <div className="provider-key-row">
-            <input
-              id="websearch-api-key"
-              type={showKey ? 'text' : 'password'}
-              className="settings-text-input"
-              data-testid="websearch-api-key-input"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={
-                canReuseSavedKey
-                  ? '留空沿用已保存密钥，输入新密钥可替换'
-                  : selectedMeta.placeholderKey
-              }
-              value={apiKeyDraft}
-              disabled={controlsDisabled}
-              onChange={(event) => {
-                setApiKeyDraft(event.target.value)
-                setTestResult(null)
-              }}
-            />
-            <button
-              type="button"
-              className="provider-key-toggle"
-              aria-label={showKey ? '隐藏搜索 API Key' : '显示搜索 API Key'}
-              disabled={controlsDisabled}
-              onClick={() => setShowKey((prev) => !prev)}
-            >
-              {showKey ? '隐藏' : '显示'}
-            </button>
-          </div>
+      {engine === 'auto' ? (
+        <div className="websearch-auto-note" data-testid="websearch-auto-note">
+          无需填写任何 API Key
+          即可使用联网搜索：优先复用已配置的搜索密钥，未配置或接口失败时自动回退至 DuckDuckGo 与
+          Bing 免密钥网页搜索。
         </div>
+      ) : (
+        <div className={showApiKeyField ? 'provider-form-grid' : undefined}>
+          {showApiKeyField && (
+            <div className="settings-field-block">
+              <label className="settings-field-label" htmlFor="websearch-api-key">
+                {selectedMeta.requiresApiKey ? 'API Key' : 'API Key（可选）'}
+                {canReuseSavedKey && savedKeyMask !== '' && (
+                  <span className="provider-key-saved-tag">已保存 {savedKeyMask}</span>
+                )}
+              </label>
+              <div className="provider-key-row">
+                <input
+                  id="websearch-api-key"
+                  type={showKey ? 'text' : 'password'}
+                  className="settings-text-input"
+                  data-testid="websearch-api-key-input"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={
+                    canReuseSavedKey
+                      ? '留空沿用已保存密钥，输入新密钥可替换'
+                      : selectedMeta.placeholderKey
+                  }
+                  value={apiKeyDraft}
+                  disabled={controlsDisabled}
+                  onChange={(event) => {
+                    setApiKeyDraft(event.target.value)
+                    setTestResult(null)
+                  }}
+                />
+                <button
+                  type="button"
+                  className="provider-key-toggle"
+                  aria-label={showKey ? '隐藏搜索 API Key' : '显示搜索 API Key'}
+                  disabled={controlsDisabled}
+                  onClick={() => setShowKey((prev) => !prev)}
+                >
+                  {showKey ? '隐藏' : '显示'}
+                </button>
+              </div>
+            </div>
+          )}
 
-        <div className="settings-field-block">
-          <div className="provider-baseurl-head">
-            <label className="settings-field-label" htmlFor="websearch-base-url">
-              接口地址（可选）
-            </label>
-            {isBaseUrlCustomized && (
-              <button
-                type="button"
-                className="provider-reset-url-btn"
+          {selectedMeta.supportsBaseURL && (
+            <div className="settings-field-block">
+              <div className="provider-baseurl-head">
+                <label className="settings-field-label" htmlFor="websearch-base-url">
+                  {engine === 'searxng' ? '实例地址' : '接口地址（可选）'}
+                </label>
+                {isBaseUrlCustomized && (
+                  <button
+                    type="button"
+                    className="provider-reset-url-btn"
+                    disabled={controlsDisabled}
+                    onClick={() => {
+                      updateDraft({ baseURL: selectedMeta.defaultBaseURL })
+                      setTestResult(null)
+                    }}
+                  >
+                    恢复默认
+                  </button>
+                )}
+              </div>
+              <input
+                id="websearch-base-url"
+                type="url"
+                className="settings-text-input"
+                data-testid="websearch-base-url-input"
+                placeholder={selectedMeta.defaultBaseURL}
+                value={baseURL}
                 disabled={controlsDisabled}
-                onClick={() => {
-                  updateDraft({ baseURL: selectedMeta.defaultBaseURL })
+                onChange={(event) => {
+                  updateDraft({ baseURL: event.target.value })
                   setTestResult(null)
                 }}
-              >
-                恢复默认
-              </button>
-            )}
-          </div>
-          <input
-            id="websearch-base-url"
-            type="url"
-            className="settings-text-input"
-            data-testid="websearch-base-url-input"
-            placeholder={selectedMeta.defaultBaseURL}
-            value={baseURL}
-            disabled={controlsDisabled}
-            onChange={(event) => {
-              updateDraft({ baseURL: event.target.value })
-              setTestResult(null)
-            }}
-          />
+              />
+            </div>
+          )}
         </div>
-      </div>
+      )}
 
       {selectedMeta.requiresModel && (
         <div className="settings-field-block">

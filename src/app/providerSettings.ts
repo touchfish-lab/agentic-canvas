@@ -47,7 +47,8 @@ export interface ProviderProfileView {
   readonly updatedAt: number
 }
 
-export type WebSearchEngine = 'tavily' | 'brave' | 'exa' | 'deepseek' | 'anthropic'
+export type WebSearchEngine =
+  'auto' | 'duckduckgo' | 'bing' | 'searxng' | 'tavily' | 'brave' | 'exa' | 'deepseek' | 'anthropic'
 
 export interface WebSearchProviderMeta {
   readonly id: WebSearchEngine
@@ -56,13 +57,15 @@ export interface WebSearchProviderMeta {
   readonly defaultModel: string
   readonly placeholderKey: string
   readonly hint: string
+  readonly requiresApiKey: boolean
+  readonly supportsBaseURL: boolean
   readonly requiresModel: boolean
 }
 
 export interface WebSearchSettingsView {
   readonly configured: boolean
   readonly enabled: boolean
-  readonly source: 'file' | 'env' | 'provider' | 'none'
+  readonly source: 'file' | 'env' | 'provider' | 'builtin' | 'none'
   readonly engine: WebSearchEngine
   readonly baseURL: string
   readonly model: string
@@ -97,12 +100,58 @@ export interface WebSearchTestResult {
 
 export const WEB_SEARCH_PROVIDERS: readonly WebSearchProviderMeta[] = [
   {
+    id: 'auto',
+    label: '自动（免密钥）',
+    defaultBaseURL: '',
+    defaultModel: '',
+    placeholderKey: '',
+    hint: '优先使用已配置搜索服务，未配置或失败时自动回退 DuckDuckGo / Bing 免密钥搜索',
+    requiresApiKey: false,
+    supportsBaseURL: false,
+    requiresModel: false,
+  },
+  {
+    id: 'duckduckgo',
+    label: 'DuckDuckGo',
+    defaultBaseURL: 'https://html.duckduckgo.com',
+    defaultModel: '',
+    placeholderKey: '',
+    hint: '免 API Key 隐私网页搜索，支持填写自建反代地址',
+    requiresApiKey: false,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'bing',
+    label: 'Bing 网页',
+    defaultBaseURL: 'https://www.bing.com',
+    defaultModel: '',
+    placeholderKey: '',
+    hint: '免 API Key 网页检索，国内外网络均可直连',
+    requiresApiKey: false,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'searxng',
+    label: 'SearXNG',
+    defaultBaseURL: 'http://127.0.0.1:8080',
+    defaultModel: '',
+    placeholderKey: '可选，如实例开启了鉴权令牌可在此填写',
+    hint: '连接本地或自建 SearXNG 实例（JSON 接口），免商业密钥',
+    requiresApiKey: false,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
     id: 'tavily',
     label: 'Tavily',
     defaultBaseURL: 'https://api.tavily.com',
     defaultModel: '',
     placeholderKey: 'tvly-xxxxxxxxxxxxxxxx',
     hint: '面向 AI Agent 的联网搜索接口，返回摘要与来源链接',
+    requiresApiKey: true,
+    supportsBaseURL: true,
     requiresModel: false,
   },
   {
@@ -112,6 +161,8 @@ export const WEB_SEARCH_PROVIDERS: readonly WebSearchProviderMeta[] = [
     defaultModel: '',
     placeholderKey: 'BSAxxxxxxxxxxxxxxxx',
     hint: 'Brave 独立网页搜索索引，适合新闻、文档与资讯检索',
+    requiresApiKey: true,
+    supportsBaseURL: true,
     requiresModel: false,
   },
   {
@@ -121,6 +172,8 @@ export const WEB_SEARCH_PROVIDERS: readonly WebSearchProviderMeta[] = [
     defaultModel: '',
     placeholderKey: 'exa-xxxxxxxxxxxxxxxx',
     hint: 'Exa 神经语义搜索引擎，适合深度资料与技术检索',
+    requiresApiKey: true,
+    supportsBaseURL: true,
     requiresModel: false,
   },
   {
@@ -130,6 +183,8 @@ export const WEB_SEARCH_PROVIDERS: readonly WebSearchProviderMeta[] = [
     defaultModel: 'deepseek-chat',
     placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
     hint: '使用 DeepSeek 官方内置联网检索工具',
+    requiresApiKey: true,
+    supportsBaseURL: true,
     requiresModel: true,
   },
   {
@@ -139,6 +194,8 @@ export const WEB_SEARCH_PROVIDERS: readonly WebSearchProviderMeta[] = [
     defaultModel: 'claude-sonnet-4-20250514',
     placeholderKey: 'sk-ant-xxxxxxxxxxxx',
     hint: '使用 Claude 原生 web_search 工具进行联网检索',
+    requiresApiKey: true,
+    supportsBaseURL: true,
     requiresModel: true,
   },
 ]
