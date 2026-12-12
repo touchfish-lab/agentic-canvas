@@ -95,6 +95,7 @@ describe('ShortcutsHelp', () => {
       'Ctrl+Z',
       'Ctrl+Shift+Z',
       'Ctrl+K',
+      'Ctrl+,',
       'Ctrl+Shift+F',
       'Ctrl+S',
       '?',
@@ -119,7 +120,7 @@ describe('ShortcutsHelp', () => {
   it('macOS 键位显示 ⌘ / ⇧ / ⌥', () => {
     render(<ShortcutsHelp {...baseProps} platform="mac" />)
 
-    expect(keyLabels('global')).toEqual(['⌘Z', '⇧⌘Z', '⌘K', '⇧⌘F', '⌘S', '?'])
+    expect(keyLabels('global')).toEqual(['⌘Z', '⇧⌘Z', '⌘K', '⌘,', '⇧⌘F', '⌘S', '?'])
     expect(keyLabels('canvas').slice(0, 7)).toEqual([
       'V',
       'H',

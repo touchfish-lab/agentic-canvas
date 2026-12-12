@@ -1,3 +1,5 @@
+import { buildProviderModelScopeKey, sanitizeModelList } from './modelConfigPreference'
+import type { ModelOptionGroup } from '../agent/panel/ComposerControls'
 /**
  * src/app —— 组装层:页面布局、Store、单一 Agent 会话源、人机操作日志、双主题与协同装配。
  */
@@ -14,7 +16,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
-  type WheelEvent as ReactWheelEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { createCanvasStore, deriveAuditTrail, hydrateStoreTransactions } from '../canvas'
 import type { AuditLogEntry } from '../canvas/auditTrail'
@@ -110,6 +112,7 @@ import {
 import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
 import {
   buildRuntimeFromServerSettings,
+  activateProviderProfile,
   fetchProviderSettings,
   type ProviderSettingsView,
 } from './providerSettings'
@@ -183,7 +186,6 @@ import { WorkbenchShell } from './ui/WorkbenchShell'
 import { WorkbenchDrawer } from './ui/WorkbenchDrawer'
 import { ChangeReceipt, type ChangeReceiptData, type StageViewportBox } from './ui/ChangeReceipt'
 import { AI_COLLAB_LABEL, DRAWER_LABEL, type NavSurface, type RightTab } from './ui/navSemantics'
-import { loadAmbientEnabled, saveAmbientEnabled } from './ambientPreference'
 import { formatShortcut, withShortcutHint } from './shortcutLabel'
 import { loadShortcutsHintSeen, saveShortcutsHintSeen } from './shortcutsHintPreference'
 import {
@@ -204,8 +206,6 @@ import {
 } from './themePresets'
 import { SettingsDrawer } from './ui/SettingsDrawer'
 import { ThemePickerPopover } from './ui/ThemePickerPopover'
-import { ShowcaseView } from './ui/ShowcaseView'
-import { clearShowcaseViewParam, readShowcaseFromQuery } from './showcaseQuery'
 import {
   TEMPLATES,
   createFlawedOrderFlowSample,
@@ -217,6 +217,8 @@ import {
   copyCanvasAgentSession,
   createCanvasSession,
   duplicateCanvasSession,
+  deriveCanvasTitleFromPrompt,
+  isDefaultUntitledTitle,
   loadCanvasSessions,
   nextUntitledCanvasTitle,
   renameCanvasSession,
@@ -266,8 +268,6 @@ const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
 const CANVAS_SIZE: Size = { width: CANVAS_WIDTH, height: CANVAS_HEIGHT }
 const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
-/** 展示页「加载系统架构图演示」新建的画布名称:画布列表里以此认出这张演示画布(issue #151) */
-const SHOWCASE_DEMO_CANVAS_TITLE = '系统架构图演示'
 /** 演示画布加载后等待舞台完成布局的最多帧数(约半秒),超过即放弃这次「适应」 */
 const VIEWPORT_FIT_MAX_ATTEMPTS = 30
 /** 首次进入工作台的快捷键提示自动消失的时长(毫秒) */
@@ -328,23 +328,15 @@ function ActiveHarnessProvider({
   canvasId,
   imageMode,
   mentionHolder,
-  onHarnessBusyChange,
   children,
 }: {
   readonly deps: AgentPanelDeps
   readonly canvasId?: string
   readonly imageMode: 'native' | 'local'
   readonly mentionHolder: MentionHolder
-  /** 记录当前 harness 的 busy 快照，供展示页安全入口在 Provider 内外的所有调用点共用 */
-  readonly onHarnessBusyChange: (busy: boolean) => void
   readonly children: ReactNode
 }) {
   const rawHarness = useAgentHarness(deps, canvasId, { imageMode })
-  // 把运行态同步给 App 层的展示页安全入口（busy 结束、Provider 卸载时一并归零）
-  useEffect(() => {
-    onHarnessBusyChange(rawHarness.busy)
-    return () => onHarnessBusyChange(false)
-  }, [onHarnessBusyChange, rawHarness.busy])
   const [retryTracker] = useState(() => {
     let lastIds: readonly string[] = []
     let token = 0
@@ -817,6 +809,28 @@ function measureContentFit(
  * 滚轮平移允许的范围: 保底 ±800 / ±600, 内容超出画板时按内容范围放大。
  * 结果只取决于缩放与布局(与当前平移无关); 无法测量布局时返回保底范围。
  */
+const STAGE_HUD_SELECTOR =
+  '.zoom-pill, .floating-toolbar, .selection-toolbar, .canvas-minimap, .minimap-collapsed-btn, .attribution-legend, .template-card, .shortcuts-hint-toast, .canvas-context-menu'
+
+function isStageHudTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(STAGE_HUD_SELECTOR) !== null
+}
+
+/** 统一不同鼠标驱动与浏览器的 wheel 位移量纲（像素 / 行 / 页） */
+function normalizeWheelDelta(delta: number, deltaMode: number): number {
+  if (deltaMode === 1) return delta * 24
+  if (deltaMode === 2) return delta * 240
+  return delta
+}
+
+/** 单向边界夹取：阻止继续向界外滑动，且不把已越界位置在反向或轻触时瞬移弹回 */
+function clampDeltaTowardsRange(current: number, delta: number, min: number, max: number): number {
+  const next = current + delta
+  if (delta < 0) return Math.min(current, Math.max(min, next))
+  if (delta > 0) return Math.max(current, Math.min(max, next))
+  return current
+}
+
 function measureWheelPanLimits(
   stage: HTMLElement | null,
   scale: number,
@@ -1088,14 +1102,109 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     [serverProviderSettings, runtime, imageMode],
   )
 
+  const providerModelScopeKey = useMemo(
+    () =>
+      buildProviderModelScopeKey(
+        serverProviderSettings?.activePreset ?? activeRuntime.runtimeLabel,
+        serverProviderSettings?.baseURL ?? activeRuntime.baseURL,
+      ),
+    [
+      activeRuntime.baseURL,
+      activeRuntime.runtimeLabel,
+      serverProviderSettings?.activePreset,
+      serverProviderSettings?.baseURL,
+    ],
+  )
+  const configuredModels = useMemo(() => {
+    if (activeRuntime.runtimeProvider === undefined) return [] as readonly string[]
+    const activeProfile = serverProviderSettings?.profiles?.find(
+      (item) => item.id === serverProviderSettings.activeProfileId,
+    )
+    const extra = activeProfile
+      ? []
+      : (workbenchPrefs.extraModelsByProvider[providerModelScopeKey] ?? [])
+    return sanitizeModelList([activeRuntime.model, ...(activeProfile?.models ?? []), ...extra])
+  }, [
+    activeRuntime.model,
+    activeRuntime.runtimeProvider,
+    providerModelScopeKey,
+    serverProviderSettings,
+    workbenchPrefs.extraModelsByProvider,
+  ])
+  const modelGroups = useMemo<readonly ModelOptionGroup[]>(() => {
+    const profiles = serverProviderSettings?.profiles ?? []
+    if (profiles.length > 0) {
+      return profiles
+        .filter(
+          (profile) =>
+            profile.hasApiKey ||
+            serverProviderSettings?.presets.find((p) => p.id === profile.preset)?.requiresApiKey ===
+              false,
+        )
+        .map((profile) => {
+          const isActive = profile.id === serverProviderSettings?.activeProfileId
+          const models = sanitizeModelList([profile.model, ...profile.models])
+          return {
+            profileId: profile.id,
+            providerLabel: profile.name,
+            defaultModel: profile.model,
+            models,
+            isActiveProvider: isActive,
+          }
+        })
+        .filter((group) => group.models.length > 0)
+    }
+    if (configuredModels.length === 0) return []
+    return [
+      {
+        providerLabel: activeRuntime.runtimeLabel,
+        defaultModel: activeRuntime.model,
+        models: configuredModels,
+        isActiveProvider: true,
+      },
+    ]
+  }, [activeRuntime.model, activeRuntime.runtimeLabel, configuredModels, serverProviderSettings])
   const effectiveModel =
-    workbenchPrefs.customModel !== '' ? workbenchPrefs.customModel : activeRuntime.model
+    workbenchPrefs.customModel !== '' && configuredModels.includes(workbenchPrefs.customModel)
+      ? workbenchPrefs.customModel
+      : activeRuntime.model
   const agentMode = resolveAgentMode(
     modePreference.mode,
     activeRuntime.runtimeProvider !== undefined,
   )
   const runtimeLabel = agentMode === 'real' ? activeRuntime.runtimeLabel : 'Mock'
   const runtimeModel = agentMode === 'real' ? effectiveModel : undefined
+  const handleExtraModelsChange = useCallback(
+    (scopeKey: string, models: readonly string[]) => {
+      const cleaned = sanitizeModelList(models)
+      const nextMap: Record<string, readonly string[]> = {
+        ...workbenchPrefs.extraModelsByProvider,
+      }
+      if (cleaned.length > 0) {
+        nextMap[scopeKey] = cleaned
+      } else {
+        delete nextMap[scopeKey]
+      }
+      const nextCustomModel =
+        scopeKey === providerModelScopeKey &&
+        workbenchPrefs.customModel !== '' &&
+        workbenchPrefs.customModel !== activeRuntime.model &&
+        !cleaned.includes(workbenchPrefs.customModel)
+          ? ''
+          : workbenchPrefs.customModel
+      updateWorkbenchPrefs({
+        extraModelsByProvider: nextMap,
+        ...(nextCustomModel !== workbenchPrefs.customModel ? { customModel: nextCustomModel } : {}),
+      })
+    },
+    [
+      activeRuntime.model,
+      providerModelScopeKey,
+      updateWorkbenchPrefs,
+      workbenchPrefs.customModel,
+      workbenchPrefs.extraModelsByProvider,
+    ],
+  )
   const modeOptions = useMemo(
     () => [
       { value: 'mock', label: 'Mock（离线演示）' },
@@ -1113,14 +1222,16 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   }, [])
 
   const handleProviderSettingsSaved = useCallback(
-    (next: ProviderSettingsView) => {
+    (next: ProviderSettingsView, keepMode = false) => {
       // 递增请求序号使所有在途 GET 响应自动作废，避免旧快照覆盖最新保存结果
       settingsReqSeqRef.current += 1
       setProviderSettingsLoading(false)
       const prev = serverProviderSettings
       setServerProviderSettings(next)
+      if (keepMode) return
       const providerOrModelChanged =
         prev === null ||
+        prev.activeProfileId !== next.activeProfileId ||
         prev.activePreset !== next.activePreset ||
         prev.protocol !== next.protocol ||
         prev.model !== next.model ||
@@ -1135,6 +1246,23 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       }
     },
     [handleModeChange, serverProviderSettings, updateWorkbenchPrefs, workbenchPrefs.customModel],
+  )
+
+  const handleSelectProviderModel = useCallback(
+    (profileId: string, modelId: string) => {
+      void activateProviderProfile(profileId, modelId)
+        .then((updated) => {
+          handleProviderSettingsSaved(updated)
+          updateWorkbenchPrefs({ customModel: '' })
+        })
+        .catch((error) => {
+          setAppToast({
+            kind: 'error',
+            text: error instanceof Error ? error.message : '切换服务商模型失败',
+          })
+        })
+    },
+    [handleProviderSettingsSaved, updateWorkbenchPrefs],
   )
 
   const [sessionsLoad] = useState(loadCanvasSessions)
@@ -1189,6 +1317,27 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     setSettingsLocate('provider')
     setSettingsOpen(true)
   }, [])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key !== ','
+      ) {
+        return
+      }
+      if (hasOpenModal() && !settingsOpen) return
+      event.preventDefault()
+      if (settingsOpen) {
+        closeSettings()
+      } else {
+        setSettingsOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [closeSettings, settingsOpen])
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   // 顶栏带文字的动作在窄窗口下收进「更多画布操作」(issue #153)
@@ -1217,27 +1366,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     readonly sidebarCollapsed: boolean
     readonly rightCollapsed: boolean
   } | null>(null)
-  const [showcaseOpen, setShowcaseOpen] = useState(readShowcaseFromQuery)
-  /** 运行中禁止切换展示页，避免卸载 ActiveHarnessProvider 丢失进行中的轮次状态 */
-  const harnessBusyRef = useRef(false)
-  const notifyShowcaseBlocked = useCallback(() => {
-    setAppToast({
-      kind: 'error',
-      text: 'Agent 正在执行中，请等待本轮结束或先停止后再打开展示页',
-    })
-  }, [])
-  const setHarnessBusy = useCallback((busy: boolean) => {
-    harnessBusyRef.current = busy
-  }, [])
-  /** 展示页的唯一安全出口：WorkspaceShell 内所有入口与 SettingsDrawer 共用这一道 harness.busy 门控 */
-  const handleSafeOpenShowcase = useCallback(() => {
-    if (harnessBusyRef.current) {
-      notifyShowcaseBlocked()
-      return
-    }
-    setShowcaseOpen(true)
-  }, [notifyShowcaseBlocked])
-  const [ambientEnabled, setAmbientEnabled] = useState(loadAmbientEnabled)
   // 归因着色与图例筛选状态 (A3 / P1)
   const [attributionEnabled, setAttributionEnabled] = useState(loadAttributionEnabled)
   // 聚光筛选态提升到 App 层,供顶栏与设置抽屉两条透镜开关共用清理
@@ -1568,57 +1696,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     [canvasPrompts, mentionHolder, savePromptQueue, store],
   )
 
-  /** 离开展示页的统一出口:关闭展示页,并把只用于「打开时进入展示页」的 `view=showcase` 从地址栏去掉 */
-  const closeShowcase = () => {
-    setShowcaseOpen(false)
-    clearShowcaseViewParam()
-  }
-
-  const handleEnterFromShowcase = (presetId?: ThemePresetId) => {
-    if (presetId !== undefined) {
-      handleSelectPreset(presetId)
-    }
-    closeShowcase()
-    setView('canvas')
-  }
-
-  /**
-   * 展示页「加载系统架构图演示」:无论当前画布是否为空,都新建一张演示画布、写入模板并打开;
-   * 原画布留在左侧「最近画布」里,内容不变(此前只在画布为空时写入,画布非空时点了没有任何反应)。
-   * 模板以一条用户事务写入,可整批撤回;加载后按内容适配视图,并弹出轻提示说明已新建演示画布。
-   */
-  const handleStartDemoFromShowcase = (template: TemplateId) => {
-    // 先把模板事务备好:这一步若失败,下面的画布与输入状态都还不会被改动
-    const actorId = collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
-    const templateTransaction = buildUserCreateTransaction(
-      createTemplateElements(template, activePreset.canvas),
-      undefined,
-      actorId,
-    )
-    const session = createCanvasSession(SHOWCASE_DEMO_CANVAS_TITLE)
-    // 当前画布尚未发送的指令留在它自己名下,不带到演示画布
-    saveCanvasPromptQueue(activeIdRef.current, canvasPrompts)
-    clearCanvasPromptQueue(session.id)
-    setCanvasPrompts([])
-    mentionHolder.set([])
-    // 先切换会话指针再写入:store 的订阅按当前会话指针把文档与事务流记回对应的画布
-    activeIdRef.current = session.id
-    setSessionState((prev) => ({ sessions: [...prev.sessions, session], activeId: session.id }))
-    store.reset(session.document)
-    // 协同模式下先切到演示画布自己的房间再写入:事务是即时广播的,等渲染后再切房间就晚了,
-    // 模板会被发到原画布所在的房间。地址指定了共享房间时房间不随画布变化,这里等于不变。
-    collabClientRef.current?.setRoom(sharedRoomParam ?? session.id)
-    store.applyTransaction(templateTransaction)
-    setConversationKey((key) => key + 1)
-    closeShowcase()
-    setView('canvas')
-    setViewportFitRequest((seq) => seq + 1)
-    setAppToast({
-      kind: 'ok',
-      text: `已新建演示画布「${SHOWCASE_DEMO_CANVAS_TITLE}」，原画布保持不变`,
-    })
-  }
-
   const doClearAllCanvas = () => {
     for (const key of Object.keys(window.localStorage)) {
       if (key.startsWith('ac::')) window.localStorage.removeItem(key)
@@ -1638,29 +1715,18 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   return (
     <div
       ref={appRef}
-      className={`app-shell ${showcaseOpen ? 'is-showcase' : 'is-workspace'}${!showcaseOpen && sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${!showcaseOpen && view === 'canvas' && zenMode ? ' is-zen-mode' : ''}${effectiveTheme === 'dark' ? ' is-dark-workspace is-dark-theme' : ''}`}
+      className={`app-shell is-workspace${sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${view === 'canvas' && zenMode ? ' is-zen-mode' : ''}${effectiveTheme === 'dark' ? ' is-dark-workspace is-dark-theme' : ''}`}
       data-theme={effectiveTheme}
       data-preset={activePreset.id}
       data-theme-pref={workbenchPrefs.theme}
     >
-      {showcaseOpen ? (
-        <ShowcaseView
-          activePreset={activePreset}
-          ambientEnabled={ambientEnabled}
-          hasCanvasElements={Object.keys(activeSession?.document.elements ?? {}).length > 0}
-          onEnterWorkspace={handleEnterFromShowcase}
-          onStartDemo={handleStartDemoFromShowcase}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onExitShowcase={closeShowcase}
-        />
-      ) : (
+      {activeSession !== undefined && (
         <ActiveHarnessProvider
           key={`${activeSession?.id ?? 'default'}-${conversationKey}-${agentMode}`}
           deps={basePanelDeps}
           canvasId={activeSession?.id}
           imageMode={imageMode}
           mentionHolder={mentionHolder}
-          onHarnessBusyChange={setHarnessBusy}
         >
           <WorkspaceShell
             store={store}
@@ -1669,6 +1735,11 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             modeWarning={modePreference.warning}
             runtimeLabel={runtimeLabel}
             runtimeModel={runtimeModel}
+            defaultModelName={activeRuntime.model}
+            providerLabel={activeRuntime.runtimeLabel}
+            configuredModels={configuredModels}
+            modelGroups={modelGroups}
+            onSelectProviderModel={handleSelectProviderModel}
             modeOptions={modeOptions}
             agentMode={agentMode}
             onModeChange={handleModeChange}
@@ -1710,7 +1781,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             setNavSurface={setNavSurface}
             zenMode={zenMode}
             onToggleZenMode={handleToggleZenMode}
-            onOpenShowcase={handleSafeOpenShowcase}
             onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
             onMentionedIdsChange={handleMentionedIdsChange}
             onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
@@ -1745,11 +1815,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         providerSettings={serverProviderSettings}
         providerSettingsLoading={providerSettingsLoading}
         onProviderSettingsSaved={handleProviderSettingsSaved}
-        ambientEnabled={ambientEnabled}
-        onAmbientToggle={(enabled) => {
-          setAmbientEnabled(enabled)
-          saveAmbientEnabled(enabled)
-        }}
         attributionEnabled={attributionEnabled}
         onAttributionToggle={(enabled) => {
           setAttributionEnabled(enabled)
@@ -1771,9 +1836,10 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         onThemeChange={(theme) => updateWorkbenchPrefs({ theme })}
         activePresetId={activePreset.id}
         onSelectPreset={handleSelectPreset}
-        onOpenShowcase={handleSafeOpenShowcase}
         thinkingEffort={workbenchPrefs.thinkingEffort}
         onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
+        extraModelsByProvider={workbenchPrefs.extraModelsByProvider}
+        onExtraModelsChange={handleExtraModelsChange}
         customModel={workbenchPrefs.customModel}
         onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
         userName={workbenchPrefs.userName}
@@ -1820,6 +1886,11 @@ interface WorkspaceShellProps {
   readonly modeWarning: string | undefined
   readonly runtimeLabel: string
   readonly runtimeModel: string | undefined
+  readonly defaultModelName?: string
+  readonly providerLabel?: string
+  readonly configuredModels?: readonly string[]
+  readonly modelGroups?: readonly ModelOptionGroup[]
+  readonly onSelectProviderModel?: (profileId: string, modelId: string) => void
   readonly modeOptions: readonly { readonly value: string; readonly label: string }[]
   readonly agentMode: AgentMode
   readonly onModeChange: (next: string) => void
@@ -1866,7 +1937,6 @@ interface WorkspaceShellProps {
   readonly setNavSurface: (surface: NavSurface) => void
   readonly zenMode: boolean
   readonly onToggleZenMode: (force?: boolean) => void
-  readonly onOpenShowcase: () => void
   readonly onOpenClearAllConfirm: () => void
   readonly onMentionedIdsChange: (ids: readonly string[]) => void
   readonly onImportCanvasFile: (file: File) => void
@@ -1899,6 +1969,11 @@ function WorkspaceShell({
   modeWarning,
   runtimeLabel,
   runtimeModel,
+  defaultModelName,
+  providerLabel,
+  configuredModels,
+  modelGroups,
+  onSelectProviderModel,
   modeOptions,
   agentMode,
   onModeChange,
@@ -1940,7 +2015,6 @@ function WorkspaceShell({
   setNavSurface,
   zenMode,
   onToggleZenMode,
-  onOpenShowcase,
   onOpenClearAllConfirm,
   onMentionedIdsChange,
   onImportCanvasFile,
@@ -2089,6 +2163,15 @@ function WorkspaceShell({
   const [editorFontSize, setEditorFontSize] = useState(14)
   const [editorAllowEmpty, setEditorAllowEmpty] = useState(false)
 
+  const [contextMenu, setContextMenu] = useState<{
+    readonly x: number
+    readonly y: number
+    readonly canvasPoint: Point
+    readonly targetElementId: string | null
+  } | null>(null)
+  const frameRef = useRef<HTMLDivElement>(null)
+  const panRafRef = useRef<number | null>(null)
+  const pendingPanRef = useRef<Point | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   // 确认弹窗关闭后的焦点归还目标:菜单项随菜单卸载,焦点回到菜单入口而非已消失的菜单项
   const canvasMoreBtnRef = useRef<HTMLButtonElement>(null)
@@ -3204,35 +3287,252 @@ function WorkspaceShell({
     return () => window.cancelAnimationFrame(frame)
   }, [viewportFitRequest, view, onViewportFitHandled])
 
-  const handleStageWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
-    if (event.ctrlKey || event.metaKey) {
-      event.preventDefault()
-      const step = event.deltaY < 0 ? 0.08 : -0.08
-      const next = Math.min(
-        MAX_VIEWPORT_SCALE,
-        Math.max(MIN_VIEWPORT_SCALE, Number((effectiveScale + step).toFixed(2))),
-      )
-      leaveContentFit()
-      setManualScale(next)
+  const handleResetHundredRef = useRef(handleResetHundred)
+  useEffect(() => {
+    handleResetHundredRef.current = handleResetHundred
+  })
+  // 画布视口缩放快捷键：Ctrl/Cmd+0 重置 100%，Shift+1 适应全部内容
+  useEffect(() => {
+    if (view !== 'canvas') return
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false
+      const tag = target.tagName
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+    }
+    const onViewportKeyDown = (event: KeyboardEvent) => {
+      if (hasOpenModal() || isEditable(event.target)) return
+      const mod = event.ctrlKey || event.metaKey
+      if (mod && event.key === '0') {
+        event.preventDefault()
+        handleResetHundredRef.current()
+      } else if (!mod && event.shiftKey && event.key === '!') {
+        event.preventDefault()
+        fitViewportRef.current()
+      }
+    }
+    window.addEventListener('keydown', onViewportKeyDown)
+    return () => window.removeEventListener('keydown', onViewportKeyDown)
+  }, [view])
+
+  // 持有最新视口状态供非被动 wheel 监听实时读取，避免每次缩放平移重新绑定监听
+  const viewportStateRef = useRef({
+    effectiveScale,
+    panOffset,
+    viewportRegion,
+    leaveContentFit,
+  })
+  useEffect(() => {
+    viewportStateRef.current = {
+      effectiveScale,
+      panOffset,
+      viewportRegion,
+      leaveContentFit,
+    }
+  })
+
+  // 非被动原生 wheel 监听：Ctrl/Cmd+滚轮（含触控板捏合）阻止浏览器缩放并以光标为锚点平滑缩放；
+  // 普通滚轮、双指滑动与 Shift+滚轮通过帧内合并 rAF 批处理，消除连续重渲染卡顿与边界弹跳
+  useEffect(() => {
+    const stage = stageRef.current
+    if (stage === null || view !== 'canvas') return
+    let wheelRafId: number | null = null
+    let pendingPan: Point | null = null
+    let pendingScale: number | null = null
+    let cachedLimits: ReturnType<typeof measureWheelPanLimits> | null = null
+
+    const flushWheel = () => {
+      wheelRafId = null
+      const nextPan = pendingPan
+      const nextScale = pendingScale
+      pendingPan = null
+      pendingScale = null
+      cachedLimits = null
+      if (nextPan !== null) setPanOffset(nextPan)
+      if (nextScale !== null) setManualScale(nextScale)
+    }
+
+    const scheduleFlush = () => {
+      if (wheelRafId === null) {
+        wheelRafId = window.requestAnimationFrame(flushWheel)
+      }
+    }
+
+    const onNativeWheel = (event: WheelEvent) => {
+      if (isStageHudTarget(event.target)) return
+      setContextMenu(null)
+      const {
+        effectiveScale: renderedScale,
+        panOffset: renderedPan,
+        viewportRegion: regionNow,
+        leaveContentFit: exitFit,
+      } = viewportStateRef.current
+      const scaleNow = pendingScale ?? renderedScale
+      const panNow = pendingPan ?? renderedPan
+      const rawDx = normalizeWheelDelta(event.deltaX, event.deltaMode)
+      const rawDy = normalizeWheelDelta(event.deltaY, event.deltaMode)
+
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault()
+
+        // 按滚轮位移指数倍乘缩放，触控板微捏合与鼠标滚轮均平滑顺手
+        const clampedDelta = Math.max(-120, Math.min(120, rawDy))
+        const factor = Math.exp(-clampedDelta * 0.0025)
+        const nextScale = Math.min(
+          MAX_VIEWPORT_SCALE,
+          Math.max(MIN_VIEWPORT_SCALE, Number((scaleNow * factor).toFixed(3))),
+        )
+        if (nextScale === scaleNow) return
+        const frame = frameRef.current
+        if (frame !== null) {
+          const rect = frame.getBoundingClientRect()
+          const anchorX = rect.left + rect.width / 2 + (panNow.x - renderedPan.x)
+          const anchorY = rect.top + (panNow.y - renderedPan.y)
+          const ratio = nextScale / scaleNow - 1
+          pendingPan = {
+            x: panNow.x - (event.clientX - anchorX) * ratio,
+            y: panNow.y - (event.clientY - anchorY) * ratio,
+          }
+        }
+        pendingScale = nextScale
+        cachedLimits = null
+        exitFit()
+        scheduleFlush()
+        return
+      }
+
+      const dx = event.shiftKey && rawDx === 0 ? rawDy : rawDx
+      const dy = event.shiftKey && rawDx === 0 ? 0 : rawDy
+      if (dx !== 0 || dy !== 0) {
+        event.preventDefault()
+
+        if (cachedLimits === null) {
+          cachedLimits = measureWheelPanLimits(stage, scaleNow, regionNow)
+        }
+        pendingPan = {
+          x: clampDeltaTowardsRange(panNow.x, -dx, cachedLimits.x.min, cachedLimits.x.max),
+          y: clampDeltaTowardsRange(panNow.y, -dy, cachedLimits.y.min, cachedLimits.y.max),
+        }
+        exitFit()
+        scheduleFlush()
+      }
+    }
+
+    stage.addEventListener('wheel', onNativeWheel, { passive: false })
+    return () => {
+      stage.removeEventListener('wheel', onNativeWheel)
+      if (wheelRafId !== null) {
+        window.cancelAnimationFrame(wheelRafId)
+      }
+    }
+  }, [view])
+
+  useEffect(() => {
+    if (contextMenu === null) return
+    const closeMenu = () => setContextMenu(null)
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.canvas-context-menu')) return
+      closeMenu()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeMenu()
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [contextMenu])
+
+  const openElementEditor = (id: string) => {
+    const docElements = store.getDocument().elements
+    const element = docElements[id]
+    if (element === undefined || element.type === 'image' || element.type === 'scene') {
       return
     }
-    if (event.deltaX !== 0 || event.deltaY !== 0) {
-      // 平移范围: 保底 ±800 / ±600, 内容超出画板时按内容范围放大, 保证滚轮能到达全部内容
-      const limits = measureWheelPanLimits(stageRef.current, effectiveScale, viewportRegion)
-      setPanOffset((prev) => ({
-        x: Math.max(limits.x.min, Math.min(limits.x.max, prev.x - event.deltaX * 0.5)),
-        y: Math.max(limits.y.min, Math.min(limits.y.max, prev.y - event.deltaY * 0.5)),
-      }))
-      leaveContentFit()
+    if (element.type === 'connector') {
+      const fromEl = docElements[element.fromId]
+      const toEl = docElements[element.toId]
+      if (!fromEl || !toEl) return
+      const pts = computeConnectorPathPoints(
+        fromEl,
+        toEl,
+        element.fromAnchor ?? 'auto',
+        element.toAnchor ?? 'auto',
+      )
+      const mid = polylineMidpoint(pts)
+      setEditorPoint({
+        x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
+        y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
+      })
+      setEditorTargetId(id)
+      setEditorInitialText(element.text ?? '')
+      setEditorSize({ width: 160, height: 38 })
+      setEditorAlign('center')
+      setEditorFontSize(12)
+      setEditorAllowEmpty(true)
+      return
     }
+    const isShape = element.type === 'shape'
+    setEditorPoint({
+      x: element.position.x + (isShape ? 4 : 0),
+      y: element.position.y + (isShape ? 4 : 0),
+    })
+    setEditorTargetId(id)
+    setEditorInitialText(element.text)
+    setEditorSize({
+      width: Math.max(40, element.size.width - (isShape ? 8 : 0)),
+      height: Math.max(30, element.size.height - (isShape ? 8 : 0)),
+    })
+    setEditorAlign(element.type === 'shape' ? 'center' : (element.style.textAlign ?? 'left'))
+    setEditorFontSize(element.style.fontSize ?? 14)
+    setEditorAllowEmpty(isShape)
+  }
+
+  const handleStageContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (isStageHudTarget(event.target) || editorPoint !== null) return
+    event.preventDefault()
+    const stage = stageRef.current
+    const stageRect = stage?.getBoundingClientRect()
+    if (stageRect === undefined) return
+    const targetGroup =
+      event.target instanceof Element ? event.target.closest('[data-element-id]') : null
+    const targetElementId = targetGroup?.getAttribute('data-element-id') ?? null
+    if (targetElementId !== null && !snapshot.selectedIds.includes(targetElementId)) {
+      store.setSelection([targetElementId])
+      store.setHighlight([])
+      store.setFocus(null)
+    }
+    const frameRect = frameRef.current?.getBoundingClientRect()
+    const canvasPoint: Point =
+      frameRect !== undefined && effectiveScale > 0
+        ? {
+            x: Math.round((event.clientX - frameRect.left) / effectiveScale),
+            y: Math.round((event.clientY - frameRect.top) / effectiveScale),
+          }
+        : { x: Math.round(CANVAS_WIDTH / 2), y: Math.round(CANVAS_HEIGHT / 2) }
+    const menuWidth = 188
+    const menuHeight = targetElementId !== null ? 228 : 176
+    const x = Math.max(
+      12,
+      Math.min(stageRect.width - menuWidth - 12, event.clientX - stageRect.left),
+    )
+    const y = Math.max(
+      12,
+      Math.min(stageRect.height - menuHeight - 12, event.clientY - stageRect.top),
+    )
+    setContextMenu({ x, y, canvasPoint, targetElementId })
   }
 
   const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (isStageHudTarget(event.target)) return
+    setContextMenu(null)
     const isMiddleButton = event.button === 1
     const panGesture = spacePressed || isMiddleButton || activeCreateTool === 'pan'
     if (!panGesture) return
     event.preventDefault()
     event.currentTarget.setPointerCapture?.(event.pointerId)
+
     leaveContentFit()
     setIsPanning(true)
     panStartRef.current = {
@@ -3246,14 +3546,39 @@ function WorkspaceShell({
     if (!isPanning || panStartRef.current === null) return
     const dx = event.clientX - panStartRef.current.clientX
     const dy = event.clientY - panStartRef.current.clientY
-    setPanOffset({
+    const nextPan = {
       x: panStartRef.current.origin.x + dx,
       y: panStartRef.current.origin.y + dy,
-    })
+    }
+    pendingPanRef.current = nextPan
+    viewportStateRef.current = {
+      ...viewportStateRef.current,
+      panOffset: nextPan,
+    }
+    if (panRafRef.current === null) {
+      panRafRef.current = window.requestAnimationFrame(() => {
+        panRafRef.current = null
+        if (pendingPanRef.current !== null) {
+          setPanOffset(pendingPanRef.current)
+        }
+      })
+    }
   }
 
   const handleStagePointerUp = () => {
     if (!isPanning) return
+    if (panRafRef.current !== null) {
+      window.cancelAnimationFrame(panRafRef.current)
+      panRafRef.current = null
+    }
+    if (pendingPanRef.current !== null) {
+      viewportStateRef.current = {
+        ...viewportStateRef.current,
+        panOffset: pendingPanRef.current,
+      }
+      setPanOffset(pendingPanRef.current)
+      pendingPanRef.current = null
+    }
     setIsPanning(false)
     panStartRef.current = null
   }
@@ -3672,6 +3997,21 @@ function WorkspaceShell({
   }
 
   const selectedElements = visibleElements.filter((el) => snapshot.selectedIds.includes(el.id))
+  const modelControls = {
+    isMock: agentMode === 'mock',
+    activeModelName: runtimeModel,
+    defaultModelName,
+    providerLabel,
+    configuredModels,
+    modelGroups,
+    onSelectProviderModel,
+    modeOptions,
+    activeMode: agentMode,
+    onModeChange,
+    onOpenSettings: onOpenProviderSettings,
+    customModel: workbenchPrefs.customModel,
+    onCustomModelChange: (customModel: string) => updateWorkbenchPrefs({ customModel }),
+  }
   const commandBarRef = useRef<CanvasCommandBarHandle>(null)
   const [commandBarRefs, setCommandBarRefs] = useState<ActiveContextRefsSnapshot>({
     hasChips: false,
@@ -3861,12 +4201,6 @@ function WorkspaceShell({
         hint: '会话',
         run: handleNewCanvas,
       },
-      {
-        id: 'cmd-open-showcase',
-        label: '打开炫彩产品展示页',
-        hint: 'Showcase',
-        run: onOpenShowcase,
-      },
       ...THEME_PRESETS.map((preset) => ({
         id: `cmd-preset-${preset.id}`,
         label: `切换主题：${preset.name}`,
@@ -3882,7 +4216,6 @@ function WorkspaceShell({
       elementCount,
       zenMode,
       onToggleZenMode,
-      onOpenShowcase,
       onSelectPreset,
       openShortcutsHelp,
     ],
@@ -4604,19 +4937,6 @@ function WorkspaceShell({
                     <button
                       type="button"
                       role="menuitem"
-                      className="popover-action-item"
-                      data-testid="open-showcase-menu-item"
-                      onClick={() => {
-                        setCanvasMoreOpen(false)
-                        onOpenShowcase()
-                      }}
-                    >
-                      <strong>打开炫彩展示页</strong>
-                      <span>全屏浏览原版极光展示页与能力导览</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
                       className="popover-action-item is-danger"
                       data-testid="close-canvas-menu-item"
                       onClick={() => {
@@ -4642,10 +4962,6 @@ function WorkspaceShell({
                     onSelectPreset={(id) => {
                       onSelectPreset(id)
                       setThemePickerOpen(false)
-                    }}
-                    onOpenShowcase={() => {
-                      setThemePickerOpen(false)
-                      onOpenShowcase()
                     }}
                   />
                 )}
@@ -4722,6 +5038,7 @@ function WorkspaceShell({
                   </button>
                 </header>
                 <AgentPanel
+                  modelControls={modelControls}
                   composerShortcutHint={describeComposerShortcuts()}
                   canvasId={activeSession?.id}
                   imageMode={imageMode}
@@ -4791,8 +5108,19 @@ function WorkspaceShell({
         commandBar={
           view === 'canvas' ? (
             <CanvasCommandBar
+              modelControls={modelControls}
               ref={commandBarRef}
               isEmptyCanvas={elementCount === 0}
+              onFirstPrompt={(text) => {
+                if (
+                  activeSession &&
+                  isDefaultUntitledTitle(activeSession.title) &&
+                  !activeSession.transactions?.length &&
+                  !harness.entries.some((entry) => entry.kind === 'user')
+                ) {
+                  renameCanvas(activeSession.id, deriveCanvasTitleFromPrompt(text, sessions))
+                }
+              }}
               harness={harness}
               selectedIds={snapshot.selectedIds}
               canvasElements={mentionableElements}
@@ -4822,7 +5150,7 @@ function WorkspaceShell({
               // 在画布舞台内(画布节点、行内编辑器、浮动工具条、小地图)按下指针或获得焦点 = 在画布上操作;
               // 捕获阶段同时记录「按住指针」(Agent 生成期间的视图跟随延迟到松开)
               onFocusCapture={() => markNavSurface('canvas')}
-              onWheel={handleStageWheel}
+              onContextMenu={handleStageContextMenu}
               onPointerDown={handleStagePointerDown}
               onPointerDownCapture={() => {
                 markNavSurface('canvas')
@@ -4836,6 +5164,7 @@ function WorkspaceShell({
             >
               <div className="canvas-reveal">
                 <div
+                  ref={frameRef}
                   className="canvas-frame"
                   style={{
                     width: CANVAS_WIDTH,
@@ -5202,6 +5531,163 @@ function WorkspaceShell({
                 />
               )}
 
+              {contextMenu !== null && (
+                <div
+                  className="canvas-context-menu"
+                  role="menu"
+                  aria-label="画布快捷菜单"
+                  data-testid="canvas-context-menu"
+                  style={{ left: contextMenu.x, top: contextMenu.y }}
+                >
+                  {contextMenu.targetElementId !== null ? (
+                    <>
+                      {(() => {
+                        const targetEl = store.getDocument().elements[contextMenu.targetElementId]
+                        const canEditText =
+                          targetEl !== undefined &&
+                          (targetEl.type === 'text' ||
+                            targetEl.type === 'shape' ||
+                            targetEl.type === 'connector')
+                        return canEditText ? (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="canvas-context-item"
+                            onClick={() => {
+                              const id = contextMenu.targetElementId
+                              setContextMenu(null)
+                              if (id !== null) openElementEditor(id)
+                            }}
+                          >
+                            编辑文字
+                          </button>
+                        ) : null
+                      })()}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          const ids =
+                            snapshot.selectedIds.length > 0
+                              ? snapshot.selectedIds
+                              : [contextMenu.targetElementId!]
+                          setContextMenu(null)
+                          cloneElementsBatch(ids)
+                        }}
+                      >
+                        <span>复制一份</span>
+                        <kbd>{formatShortcut(['mod', 'd'])}</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          setContextMenu(null)
+                          void harness.send('请优化当前选中元素的排版、配色与文字表达。', [])
+                        }}
+                      >
+                        交由 AI 优化
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          const id = contextMenu.targetElementId
+                          setContextMenu(null)
+                          if (zenMode) onToggleZenMode(false)
+                          setAuditElementFilter(id)
+                          setRightCollapsed(false)
+                          openRightTab('audit')
+                        }}
+                      >
+                        查看轨迹
+                      </button>
+                      <div className="canvas-context-divider" role="separator" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item is-danger"
+                        onClick={() => {
+                          const ids =
+                            snapshot.selectedIds.length > 0
+                              ? snapshot.selectedIds
+                              : [contextMenu.targetElementId!]
+                          setContextMenu(null)
+                          handleDeleteSelected(ids)
+                        }}
+                      >
+                        <span>删除</span>
+                        <kbd>Del</kbd>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          const pt = contextMenu.canvasPoint
+                          setContextMenu(null)
+                          setEditorTargetId(null)
+                          setEditorInitialText('')
+                          setEditorSize(undefined)
+                          setEditorAlign('left')
+                          setEditorFontSize(14)
+                          setEditorAllowEmpty(false)
+                          setEditorPoint(clampSpawnOrigin(pt, DEFAULT_TEXT_SIZE, CANVAS_SIZE))
+                        }}
+                      >
+                        在此处添加文本
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          const pt = contextMenu.canvasPoint
+                          setContextMenu(null)
+                          spawnElementAtPoint(
+                            (position) => buildShapeElement(position, 'rectangle'),
+                            DEFAULT_SHAPE_SIZE,
+                            pt,
+                          )
+                        }}
+                      >
+                        在此处添加矩形
+                      </button>
+                      <div className="canvas-context-divider" role="separator" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          setContextMenu(null)
+                          handleFitViewport()
+                        }}
+                      >
+                        <span>适应画布</span>
+                        <kbd>Shift+1</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="canvas-context-item"
+                        onClick={() => {
+                          setContextMenu(null)
+                          handleResetHundred()
+                        }}
+                      >
+                        <span>重置为 100%</span>
+                        <kbd>{formatShortcut(['mod', '0'])}</kbd>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
               {/* 右下角画布缩略小地图 */}
               {visibleElements.length > 0 && (
                 <Minimap
@@ -5340,6 +5826,7 @@ function WorkspaceShell({
 
             {rightTab === 'agent' && (
               <AgentPanel
+                modelControls={modelControls}
                 composerShortcutHint={describeComposerShortcuts()}
                 canvasId={activeSession?.id}
                 imageMode={imageMode}

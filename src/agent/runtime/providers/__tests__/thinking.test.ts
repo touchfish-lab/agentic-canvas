@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AnthropicAdapter,
   OpenAICompatibleAdapter,
+  parseThinkingEffort,
   type ProviderStreamEvent,
   type ProviderStreamRequest,
   type ProviderTransport,
@@ -69,10 +70,10 @@ describe('thinkingEffort 参数透传与 thinking-delta 解析', () => {
     ])
   })
 
-  it('OpenAICompatibleAdapter 在 off 档位省略 reasoning_effort 字段', async () => {
-    const captured: { body?: Record<string, unknown> } = {}
+  it('OpenAICompatibleAdapter 在 none 档位省略 reasoning_effort，在 max 档位透传 max', async () => {
+    const bodies: Array<Record<string, unknown>> = []
     const transport: ProviderTransport = async (_url, init) => {
-      captured.body = JSON.parse(String(init.body)) as Record<string, unknown>
+      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
       return sseResponse([
         'data: {"choices":[{"delta":{"content":"直接回复"},"finish_reason":"stop"}]}\n\n',
         'data: [DONE]\n\n',
@@ -80,16 +81,28 @@ describe('thinkingEffort 参数透传与 thinking-delta 解析', () => {
     }
 
     const adapter = new OpenAICompatibleAdapter({ fetchImpl: transport })
-    await collectEvents(adapter.stream({ ...BASE_REQUEST, thinkingEffort: 'off' }))
+    await collectEvents(adapter.stream({ ...BASE_REQUEST, thinkingEffort: 'none' }))
+    await collectEvents(adapter.stream({ ...BASE_REQUEST, thinkingEffort: 'max' }))
 
-    expect(captured.body).toBeDefined()
-    expect('reasoning_effort' in captured.body!).toBe(false)
+    expect(bodies[0]).toBeDefined()
+    expect('reasoning_effort' in bodies[0]!).toBe(false)
+    expect(bodies[1]?.reasoning_effort).toBe('max')
+  })
+
+  it('parseThinkingEffort 支持标准档位并兼容旧持久化值', () => {
+    expect(parseThinkingEffort('none')).toBe('none')
+    expect(parseThinkingEffort('low')).toBe('low')
+    expect(parseThinkingEffort('high')).toBe('high')
+    expect(parseThinkingEffort('max')).toBe('max')
+    expect(parseThinkingEffort('off')).toBe('none')
+    expect(parseThinkingEffort('medium')).toBe('high')
+    expect(parseThinkingEffort('unknown')).toBeUndefined()
   })
 
   it.each([
     ['low', 2048],
-    ['medium', 8192],
     ['high', 16384],
+    ['max', 32768],
   ] as const)(
     'AnthropicAdapter 在 %s 档位注入 budget_tokens=%d、抬升 max_tokens 并解析 thinking_delta',
     async (effort, expectedBudget) => {
@@ -118,7 +131,7 @@ describe('thinkingEffort 参数透传与 thinking-delta 解析', () => {
     },
   )
 
-  it('AnthropicAdapter 在 off 档位省略 thinking 并维持原 max_tokens', async () => {
+  it('AnthropicAdapter 在 none 档位省略 thinking 并维持原 max_tokens', async () => {
     const captured: { body?: Record<string, unknown> } = {}
     const transport: ProviderTransport = async (_url, init) => {
       captured.body = JSON.parse(String(init.body)) as Record<string, unknown>
@@ -129,7 +142,7 @@ describe('thinkingEffort 参数透传与 thinking-delta 解析', () => {
     }
 
     const adapter = new AnthropicAdapter({ fetchImpl: transport, maxTokens: 3000 })
-    await collectEvents(adapter.stream({ ...BASE_REQUEST, thinkingEffort: 'off' }))
+    await collectEvents(adapter.stream({ ...BASE_REQUEST, thinkingEffort: 'none' }))
 
     expect(captured.body?.max_tokens).toBe(3000)
     expect('thinking' in captured.body!).toBe(false)
@@ -195,10 +208,10 @@ describe('thinkingEffort 参数透传与 thinking-delta 解析', () => {
     })
 
     const events = await collectEvents(
-      adapter.stream({ ...BASE_REQUEST, model: 'custom-vllm-model', thinkingEffort: 'medium' }),
+      adapter.stream({ ...BASE_REQUEST, model: 'custom-vllm-model', thinkingEffort: 'high' }),
     )
     expect(attempt).toBe(2)
-    expect(bodies[0]?.reasoning_effort).toBe('medium')
+    expect(bodies[0]?.reasoning_effort).toBe('high')
     expect('reasoning_effort' in bodies[1]!).toBe(false)
     expect(events).toEqual([{ kind: 'text-delta', text: '降级成功' }, { kind: 'done' }])
   })

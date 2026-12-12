@@ -302,7 +302,7 @@ describe('执行记录卡片默认折叠完整结果', () => {
     expandEpisodeSummaries()
 
     const record = screen.getByLabelText('执行记录')
-    expect(within(record).getByText('create_elements')).toBeInTheDocument()
+    expect(within(record).getByText('添加元素')).toBeInTheDocument()
     expect(within(record).getByText('成功')).toBeInTheDocument()
     expect(within(record).getByText(/\d+ ms/)).toBeInTheDocument()
 

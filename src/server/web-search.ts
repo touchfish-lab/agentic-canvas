@@ -1,12 +1,24 @@
 /**
- * 服务端联网搜索代理:使用 DeepSeek Anthropic-compatible Messages +
- * 原生 web_search_20250305 工具。浏览器只发 query,key 只留在 server env。
+ * 服务端联网搜索代理：支持自动回退（DuckDuckGo / Bing 免密钥）、SearXNG、
+ * Tavily、Brave Search、Exa、DeepSeek 与 Anthropic 原生搜索。
+ * 浏览器只发 query，密钥仅保存在服务端配置或环境变量中。
  */
 
 import { isIP } from 'node:net'
 import { lookup } from 'node:dns/promises'
+import { load as loadHtml } from 'cheerio'
+
+export type WebSearchEngine =
+  'auto' | 'duckduckgo' | 'bing' | 'searxng' | 'tavily' | 'brave' | 'exa' | 'deepseek' | 'anthropic'
+
+export function isKeylessSearchEngine(engine: WebSearchEngine): boolean {
+  return engine === 'auto' || engine === 'duckduckgo' || engine === 'bing' || engine === 'searxng'
+}
 
 export interface WebSearchOptions {
+  readonly engine?: WebSearchEngine
+  /** auto 模式下优先尝试的带密钥引擎，失败时自动回退免密钥链路 */
+  readonly primaryEngine?: Exclude<WebSearchEngine, 'auto'>
   readonly apiKey?: string
   readonly baseURL?: string
   readonly model?: string
@@ -36,6 +48,7 @@ export interface WebSearchResult {
   readonly sources: readonly WebSource[]
   readonly images: readonly WebImage[]
   readonly truncated: boolean
+  readonly provider?: string
 }
 
 export interface WebSearchGroup {
@@ -46,8 +59,22 @@ export interface WebSearchGroup {
 
 const DEFAULT_BASE_URL = 'https://api.deepseek.com/anthropic/v1'
 const DEFAULT_MODEL = 'deepseek-chat'
+const DEFAULT_ANTHROPIC_BASE_URL = 'https://api.anthropic.com/v1'
+const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-20250514'
+const DEFAULT_TAVILY_BASE_URL = 'https://api.tavily.com'
+const DEFAULT_BRAVE_BASE_URL = 'https://api.search.brave.com/res/v1'
+const DEFAULT_EXA_BASE_URL = 'https://api.exa.ai'
+const DEFAULT_DUCKDUCKGO_BASE_URL = 'https://html.duckduckgo.com'
+const DEFAULT_BING_BASE_URL = 'https://www.bing.com'
+const DEFAULT_BING_CN_BASE_URL = 'https://cn.bing.com'
+const DEFAULT_SEARXNG_BASE_URL = 'http://127.0.0.1:8080'
+const BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+const DDG_COOLDOWN_MS = 5 * 60_000
 const MAX_QUERIES = 4
 const MAX_RESULTS = 8
+
+let ddgCooldownUntil = 0
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -158,6 +185,642 @@ async function runSearch(
     )
   }
   return mapSearchResponse(await response.json(), query)
+}
+
+function summarizeSourcesAsAnswer(sources: readonly WebSource[]): string {
+  return sources
+    .slice(0, 5)
+    .map((source) => {
+      const heading = sourceLabel(source.url, source.title)
+      return source.snippet !== undefined && source.snippet !== ''
+        ? `- ${heading}：${source.snippet}`
+        : `- ${heading}`
+    })
+    .join('\n')
+}
+
+async function runTavilySearch(
+  query: string,
+  options: {
+    readonly apiKey: string
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const response = await options.fetchImpl(`${options.baseURL}/search`, {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json',
+    },
+    body: JSON.stringify({
+      api_key: options.apiKey,
+      query,
+      search_depth: 'basic',
+      max_results: MAX_RESULTS,
+      include_answer: true,
+    }),
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `Tavily 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 500)}`}`,
+    )
+  }
+  const value = (await response.json()) as unknown
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('Tavily 搜索上游返回了非对象响应')
+  }
+  const record = value as Record<string, unknown>
+  const rawResults = Array.isArray(record.results) ? record.results : []
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  for (const item of rawResults) {
+    if (typeof item !== 'object' || item === null) continue
+    const entry = item as Record<string, unknown>
+    if (typeof entry.url !== 'string' || entry.url.trim() === '') continue
+    const url = entry.url.trim()
+    if (seen.has(url)) continue
+    seen.add(url)
+    sources.push({
+      url,
+      ...(typeof entry.title === 'string' && entry.title.trim() !== ''
+        ? { title: entry.title.trim() }
+        : {}),
+      ...(typeof entry.content === 'string' && entry.content.trim() !== ''
+        ? { snippet: entry.content.trim().slice(0, 400) }
+        : {}),
+      ...(typeof entry.published_date === 'string' && entry.published_date.trim() !== ''
+        ? { publishedAt: entry.published_date.trim() }
+        : {}),
+    })
+  }
+  if (sources.length === 0) {
+    throw new Error(`Tavily 搜索没有返回结果（query: ${query}）`)
+  }
+  const rawAnswer =
+    typeof record.answer === 'string' && record.answer.trim() !== ''
+      ? record.answer.trim()
+      : summarizeSourcesAsAnswer(sources)
+  return {
+    answer: rawAnswer,
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+  }
+}
+
+async function runBraveSearch(
+  query: string,
+  options: {
+    readonly apiKey: string
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const endpoint = `${options.baseURL}/web/search?q=${encodeURIComponent(query)}&count=${MAX_RESULTS}`
+  const response = await options.fetchImpl(endpoint, {
+    method: 'GET',
+    redirect: 'error',
+    headers: {
+      accept: 'application/json',
+      'x-subscription-token': options.apiKey,
+    },
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `Brave 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 500)}`}`,
+    )
+  }
+  const value = (await response.json()) as unknown
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('Brave 搜索上游返回了非对象响应')
+  }
+  const webObj = (value as { web?: unknown }).web
+  const rawResults =
+    typeof webObj === 'object' &&
+    webObj !== null &&
+    Array.isArray((webObj as { results?: unknown }).results)
+      ? (webObj as { results: unknown[] }).results
+      : []
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  for (const item of rawResults) {
+    if (typeof item !== 'object' || item === null) continue
+    const entry = item as Record<string, unknown>
+    if (typeof entry.url !== 'string' || entry.url.trim() === '') continue
+    const url = entry.url.trim()
+    if (seen.has(url)) continue
+    seen.add(url)
+    sources.push({
+      url,
+      ...(typeof entry.title === 'string' && entry.title.trim() !== ''
+        ? { title: entry.title.trim() }
+        : {}),
+      ...(typeof entry.description === 'string' && entry.description.trim() !== ''
+        ? { snippet: entry.description.trim().slice(0, 400) }
+        : {}),
+      ...(typeof entry.age === 'string' && entry.age.trim() !== ''
+        ? { publishedAt: entry.age.trim() }
+        : {}),
+    })
+  }
+  if (sources.length === 0) {
+    throw new Error(`Brave 搜索没有返回结果（query: ${query}）`)
+  }
+  return {
+    answer: summarizeSourcesAsAnswer(sources),
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+  }
+}
+
+async function runExaSearch(
+  query: string,
+  options: {
+    readonly apiKey: string
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const response = await options.fetchImpl(`${options.baseURL}/search`, {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      'x-api-key': options.apiKey,
+    },
+    body: JSON.stringify({
+      query,
+      numResults: MAX_RESULTS,
+      contents: { text: { maxCharacters: 400 } },
+    }),
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `Exa 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 500)}`}`,
+    )
+  }
+  const value = (await response.json()) as unknown
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('Exa 搜索上游返回了非对象响应')
+  }
+  const rawResults = Array.isArray((value as { results?: unknown }).results)
+    ? (value as { results: unknown[] }).results
+    : []
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  for (const item of rawResults) {
+    if (typeof item !== 'object' || item === null) continue
+    const entry = item as Record<string, unknown>
+    if (typeof entry.url !== 'string' || entry.url.trim() === '') continue
+    const url = entry.url.trim()
+    if (seen.has(url)) continue
+    seen.add(url)
+    sources.push({
+      url,
+      ...(typeof entry.title === 'string' && entry.title.trim() !== ''
+        ? { title: entry.title.trim() }
+        : {}),
+      ...(typeof entry.text === 'string' && entry.text.trim() !== ''
+        ? { snippet: entry.text.trim().slice(0, 400) }
+        : {}),
+      ...(typeof entry.publishedDate === 'string' && entry.publishedDate.trim() !== ''
+        ? { publishedAt: entry.publishedDate.trim() }
+        : {}),
+    })
+  }
+  if (sources.length === 0) {
+    throw new Error(`Exa 搜索没有返回结果（query: ${query}）`)
+  }
+  return {
+    answer: summarizeSourcesAsAnswer(sources),
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+  }
+}
+
+function normalizePublicHttpUrl(raw: string, baseURL?: string): string | null {
+  try {
+    const parsed = baseURL !== undefined ? new URL(raw, baseURL) : new URL(raw)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
+function unwrapDuckDuckGoHref(rawHref: string, baseURL: string): string | null {
+  try {
+    const resolved = new URL(rawHref, baseURL)
+    if (resolved.pathname.startsWith('/l/') || resolved.searchParams.has('uddg')) {
+      const target = resolved.searchParams.get('uddg')
+      if (target !== null && target.trim() !== '') {
+        return normalizePublicHttpUrl(target.trim())
+      }
+    }
+    return normalizePublicHttpUrl(resolved.toString())
+  } catch {
+    return null
+  }
+}
+
+function unwrapBingHref(rawHref: string, baseURL: string): string | null {
+  try {
+    const resolved = new URL(rawHref, baseURL)
+    if (resolved.hostname.endsWith('bing.com') && resolved.pathname.startsWith('/ck/a')) {
+      const encoded = resolved.searchParams.get('u')
+      if (encoded !== null && encoded.startsWith('a1') && encoded.length > 2) {
+        const b64 = encoded.slice(2).replace(/-/g, '+').replace(/_/g, '/')
+        const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4)
+        const decoded = Buffer.from(padded, 'base64').toString('utf8').trim()
+        const unwrapped = normalizePublicHttpUrl(decoded)
+        if (unwrapped !== null) return unwrapped
+      }
+    }
+    return normalizePublicHttpUrl(resolved.toString())
+  } catch {
+    return null
+  }
+}
+
+async function runDuckDuckGoSearch(
+  query: string,
+  options: {
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const endpoint = `${options.baseURL}/html/?q=${encodeURIComponent(query)}`
+  const response = await options.fetchImpl(endpoint, {
+    method: 'GET',
+    redirect: 'follow',
+    headers: {
+      accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      'user-agent': BROWSER_USER_AGENT,
+    },
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (response.status === 202) {
+    throw new Error('DuckDuckGo 触发频率限制或人机校验，请切换其他引擎或配置 API Key')
+  }
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `DuckDuckGo 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 300)}`}`,
+    )
+  }
+  const html = await response.text()
+  if (/anomaly-modal|bots use DuckDuckGo|Unfortunately, bots use DuckDuckGo/i.test(html)) {
+    throw new Error('DuckDuckGo 触发频率限制或人机校验，请切换其他引擎或配置 API Key')
+  }
+  const $ = loadHtml(html)
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  $('.result, .web-result').each((_, element) => {
+    const link = $(element).find('a.result__a').first()
+    const rawHref = link.attr('href')?.trim() ?? ''
+    if (rawHref === '') return
+    const url = unwrapDuckDuckGoHref(rawHref, options.baseURL)
+    if (url === null || seen.has(url)) return
+    seen.add(url)
+    const title = link.text().replace(/\s+/g, ' ').trim()
+    const snippet = $(element).find('.result__snippet').first().text().replace(/\s+/g, ' ').trim()
+    sources.push({
+      url,
+      ...(title !== '' ? { title } : {}),
+      ...(snippet !== '' ? { snippet: snippet.slice(0, 400) } : {}),
+    })
+  })
+  if (sources.length === 0) {
+    throw new Error(`DuckDuckGo 搜索没有返回结果（query: ${query}）`)
+  }
+  return {
+    answer: summarizeSourcesAsAnswer(sources),
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+    provider: 'duckduckgo',
+  }
+}
+
+async function runBingSearch(
+  query: string,
+  options: {
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const endpoint = `${options.baseURL}/search?q=${encodeURIComponent(query)}&count=${MAX_RESULTS}&setlang=zh-Hans`
+  const response = await options.fetchImpl(endpoint, {
+    method: 'GET',
+    redirect: 'follow',
+    headers: {
+      accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      'user-agent': BROWSER_USER_AGENT,
+    },
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `Bing 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 300)}`}`,
+    )
+  }
+  const html = await response.text()
+  const $ = loadHtml(html)
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  $('li.b_algo').each((_, element) => {
+    const link = $(element).find('h2 a').first()
+    const rawHref = link.attr('href')?.trim() ?? ''
+    if (rawHref === '') return
+    const url = unwrapBingHref(rawHref, options.baseURL)
+    if (url === null || seen.has(url)) return
+    seen.add(url)
+    const title = link.text().replace(/\s+/g, ' ').trim()
+    const rawSnippet = $(element)
+      .find('.b_caption p, .b_algoSlug')
+      .first()
+      .text()
+      .replace(/\s+/g, ' ')
+      .replace(/\s*…?\s*阅读更多\s*$/, '')
+      .trim()
+    sources.push({
+      url,
+      ...(title !== '' ? { title } : {}),
+      ...(rawSnippet !== '' ? { snippet: rawSnippet.slice(0, 400) } : {}),
+    })
+  })
+  if (sources.length === 0) {
+    throw new Error(`Bing 搜索没有返回结果（query: ${query}）`)
+  }
+  return {
+    answer: summarizeSourcesAsAnswer(sources),
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+    provider: 'bing',
+  }
+}
+
+async function runSearXNGSearch(
+  query: string,
+  options: {
+    readonly apiKey?: string
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const endpoint = `${options.baseURL}/search?q=${encodeURIComponent(query)}&format=json&categories=general`
+  const headers: Record<string, string> = {
+    accept: 'application/json',
+  }
+  if (options.apiKey !== undefined && options.apiKey !== '') {
+    headers.authorization = `Bearer ${options.apiKey}`
+  }
+  const response = await options.fetchImpl(endpoint, {
+    method: 'GET',
+    redirect: 'error',
+    headers,
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `SearXNG 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 300)}`}`,
+    )
+  }
+  const value = (await response.json()) as unknown
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('SearXNG 搜索上游返回了非对象响应')
+  }
+  const rawResults = Array.isArray((value as { results?: unknown }).results)
+    ? (value as { results: unknown[] }).results
+    : []
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  for (const item of rawResults) {
+    if (typeof item !== 'object' || item === null) continue
+    const entry = item as Record<string, unknown>
+    if (typeof entry.url !== 'string' || entry.url.trim() === '') continue
+    const url = normalizePublicHttpUrl(entry.url.trim())
+    if (url === null || seen.has(url)) continue
+    seen.add(url)
+    sources.push({
+      url,
+      ...(typeof entry.title === 'string' && entry.title.trim() !== ''
+        ? { title: entry.title.trim() }
+        : {}),
+      ...(typeof entry.content === 'string' && entry.content.trim() !== ''
+        ? { snippet: entry.content.trim().slice(0, 400) }
+        : {}),
+      ...(typeof entry.publishedDate === 'string' && entry.publishedDate.trim() !== ''
+        ? { publishedAt: entry.publishedDate.trim() }
+        : {}),
+    })
+  }
+  if (sources.length === 0) {
+    throw new Error(`SearXNG 搜索没有返回结果（query: ${query}）`)
+  }
+  return {
+    answer: summarizeSourcesAsAnswer(sources),
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+    provider: 'searxng',
+  }
+}
+
+async function runSingleEngineSearch(
+  query: string,
+  engine: Exclude<WebSearchEngine, 'auto'>,
+  options: {
+    readonly apiKey: string
+    readonly customBase?: string
+    readonly model?: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const { apiKey, customBase, model, fetchImpl, timeoutMs } = options
+  if (engine === 'duckduckgo') {
+    return runDuckDuckGoSearch(query, {
+      baseURL:
+        customBase !== undefined && customBase !== '' ? customBase : DEFAULT_DUCKDUCKGO_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+  }
+  if (engine === 'bing') {
+    return runBingSearch(query, {
+      baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_BING_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+  }
+  if (engine === 'searxng') {
+    return runSearXNGSearch(query, {
+      ...(apiKey !== '' ? { apiKey } : {}),
+      baseURL:
+        customBase !== undefined && customBase !== '' ? customBase : DEFAULT_SEARXNG_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+  }
+  if (apiKey === '') {
+    throw new Error('尚未配置联网搜索 API Key')
+  }
+  if (engine === 'tavily') {
+    const res = await runTavilySearch(query, {
+      apiKey,
+      baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_TAVILY_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+    return { ...res, provider: 'tavily' }
+  }
+  if (engine === 'brave') {
+    const res = await runBraveSearch(query, {
+      apiKey,
+      baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_BRAVE_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+    return { ...res, provider: 'brave' }
+  }
+  if (engine === 'exa') {
+    const res = await runExaSearch(query, {
+      apiKey,
+      baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_EXA_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+    return { ...res, provider: 'exa' }
+  }
+  if (engine === 'anthropic') {
+    const res = await runSearch(query, {
+      apiKey,
+      baseURL:
+        customBase !== undefined && customBase !== '' ? customBase : DEFAULT_ANTHROPIC_BASE_URL,
+      model: model !== undefined && model.trim() !== '' ? model.trim() : DEFAULT_ANTHROPIC_MODEL,
+      fetchImpl,
+      timeoutMs,
+    })
+    return { ...res, provider: 'anthropic' }
+  }
+  const res = await runSearch(query, {
+    apiKey,
+    baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_BASE_URL,
+    model: model !== undefined && model.trim() !== '' ? model.trim() : DEFAULT_MODEL,
+    fetchImpl,
+    timeoutMs,
+  })
+  return { ...res, provider: 'deepseek' }
+}
+
+async function runAutoSearch(
+  query: string,
+  options: {
+    readonly primaryEngine?: Exclude<WebSearchEngine, 'auto'>
+    readonly apiKey: string
+    readonly customBase?: string
+    readonly model?: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const errors: string[] = []
+  const { primaryEngine, apiKey, customBase, model, fetchImpl, timeoutMs } = options
+
+  if (primaryEngine !== undefined && (isKeylessSearchEngine(primaryEngine) || apiKey !== '')) {
+    try {
+      return await runSingleEngineSearch(query, primaryEngine, {
+        apiKey,
+        ...(customBase !== undefined ? { customBase } : {}),
+        ...(model !== undefined ? { model } : {}),
+        fetchImpl,
+        timeoutMs,
+      })
+    } catch (error) {
+      errors.push(`${primaryEngine}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  // 免密钥回退链：优先尝试 DuckDuckGo（触发超时或人机校验后进入短暂冷却），再回退 Bing 国际/国内站点
+  if (Date.now() >= ddgCooldownUntil) {
+    try {
+      return await runDuckDuckGoSearch(query, {
+        baseURL: DEFAULT_DUCKDUCKGO_BASE_URL,
+        fetchImpl,
+        timeoutMs: Math.min(timeoutMs, 4500),
+      })
+    } catch (error) {
+      ddgCooldownUntil = Date.now() + DDG_COOLDOWN_MS
+      errors.push(`duckduckgo: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  for (const bingBase of [DEFAULT_BING_BASE_URL, DEFAULT_BING_CN_BASE_URL]) {
+    try {
+      return await runBingSearch(query, {
+        baseURL: bingBase,
+        fetchImpl,
+        timeoutMs: Math.min(timeoutMs, 12_000),
+      })
+    } catch (error) {
+      errors.push(`bing(${bingBase}): ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  throw new Error(`全部搜索引擎均失败：${errors.join('；')}`)
+}
+
+export async function executeWebSearchQuery(
+  query: string,
+  options: WebSearchOptions,
+): Promise<WebSearchResult> {
+  const apiKey = options.apiKey?.trim() ?? ''
+  const engine: WebSearchEngine = options.engine ?? 'deepseek'
+  const fetchImpl = options.fetchImpl ?? fetch
+  const timeoutMs = options.timeoutMs ?? 60_000
+  const customBase = options.baseURL?.trim().replace(/\/+$/, '')
+
+  if (engine === 'auto') {
+    return runAutoSearch(query, {
+      ...(options.primaryEngine !== undefined ? { primaryEngine: options.primaryEngine } : {}),
+      apiKey,
+      ...(customBase !== undefined && customBase !== '' ? { customBase } : {}),
+      ...(options.model !== undefined ? { model: options.model } : {}),
+      fetchImpl,
+      timeoutMs,
+    })
+  }
+
+  return runSingleEngineSearch(query, engine, {
+    apiKey,
+    ...(customBase !== undefined && customBase !== '' ? { customBase } : {}),
+    ...(options.model !== undefined ? { model: options.model } : {}),
+    fetchImpl,
+    timeoutMs,
+  })
 }
 
 function isPrivateAddress(address: string): boolean {
@@ -397,8 +1060,11 @@ export async function handleWebSearch(
 ): Promise<Response> {
   if (request.method !== 'POST') return json(405, { error: '只支持 POST' })
   const apiKey = options.apiKey
-  if (apiKey === undefined || apiKey === '') {
-    return json(401, { error: 'OPENAI_API_KEY 未配置，无法使用联网搜索' })
+  const keyless = options.engine !== undefined && isKeylessSearchEngine(options.engine)
+  if (!keyless && (apiKey === undefined || apiKey === '')) {
+    return json(401, {
+      error: '尚未启用联网搜索，请打开「设置 → 搜索」开启免密钥搜索或填写搜索引擎 API Key',
+    })
   }
   let body: unknown
   try {
@@ -410,15 +1076,17 @@ export async function handleWebSearch(
   if (typeof parsed === 'string') return json(400, { error: parsed })
 
   try {
-    const resolved = {
-      apiKey,
-      baseURL: (options.baseURL ?? DEFAULT_BASE_URL).replace(/\/$/, ''),
-      model: options.model ?? DEFAULT_MODEL,
-      fetchImpl: options.fetchImpl ?? fetch,
-      timeoutMs: options.timeoutMs ?? 60_000,
-    }
+    const fetchImpl = options.fetchImpl ?? fetch
     // 多 query 并发;每个 query 独立搜索,按 query 顺序合并去重来源
-    const results = await Promise.all(parsed.map((query) => runSearch(query, resolved)))
+    const results = await Promise.all(
+      parsed.map((query) =>
+        executeWebSearchQuery(query, {
+          ...options,
+          ...(apiKey !== undefined ? { apiKey } : {}),
+          fetchImpl,
+        }),
+      ),
+    )
     const seen = new Set<string>()
     const sources: WebSource[] = []
     for (const result of results) {
@@ -428,7 +1096,7 @@ export async function handleWebSearch(
         sources.push(source)
       }
     }
-    const images = await extractImages(sources.slice(0, MAX_RESULTS), resolved.fetchImpl)
+    const images = await extractImages(sources.slice(0, MAX_RESULTS), fetchImpl)
     return json(200, {
       answer: results
         .map((result, index) =>

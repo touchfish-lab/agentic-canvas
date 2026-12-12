@@ -18,7 +18,7 @@ function openExportMenu(): void {
 }
 
 describe('M2 工作区交互打磨、归因图例、导出与协同集成', () => {
-  it('视口缩放栏支持放大、缩小、重置 100% 与 Ctrl+滚轮缩放', () => {
+  it('视口缩放栏支持放大、缩小、重置 100% 与 Ctrl+滚轮缩放', async () => {
     render(<App />)
     openBlankWorkspace()
 
@@ -35,7 +35,7 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
     // Ctrl + 滚轮向上放大
     const stage = document.querySelector('.canvas-stage') as HTMLElement
     fireEvent.wheel(stage, { ctrlKey: true, deltaY: -100 })
-    expect(resetBtn.textContent).toBe('98%')
+    await waitFor(() => expect(resetBtn.textContent).toBe('116%'))
 
     // 点击百分比读数重置回 100%
     fireEvent.click(resetBtn)

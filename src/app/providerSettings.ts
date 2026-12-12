@@ -10,9 +10,10 @@ import { createAnthropicProvider, createOpenAICompatibleProvider } from '../agen
 export type ProviderProtocol = 'openai-compatible' | 'anthropic'
 
 export type ProviderPresetId =
-  | 'deepseek'
   | 'openai'
   | 'anthropic'
+  | 'deepseek'
+  | 'gemini'
   | 'openrouter'
   | 'ollama'
   | 'custom-openai'
@@ -31,9 +32,178 @@ export interface ProviderPreset {
   readonly docHint: string
 }
 
+export interface ProviderProfileView {
+  readonly id: string
+  readonly name: string
+  readonly preset: ProviderPresetId
+  readonly protocol: ProviderProtocol
+  readonly baseURL: string
+  readonly model: string
+  readonly models: readonly string[]
+  readonly hasApiKey: boolean
+  readonly apiKeyMasked: string
+  readonly reuseForSearch: boolean
+  readonly reuseForVision: boolean
+  readonly updatedAt: number
+}
+
+export type WebSearchEngine =
+  'auto' | 'duckduckgo' | 'bing' | 'searxng' | 'tavily' | 'brave' | 'exa' | 'deepseek' | 'anthropic'
+
+export interface WebSearchProviderMeta {
+  readonly id: WebSearchEngine
+  readonly label: string
+  readonly defaultBaseURL: string
+  readonly defaultModel: string
+  readonly placeholderKey: string
+  readonly hint: string
+  readonly requiresApiKey: boolean
+  readonly supportsBaseURL: boolean
+  readonly requiresModel: boolean
+}
+
+export interface WebSearchSettingsView {
+  readonly configured: boolean
+  readonly enabled: boolean
+  readonly source: 'file' | 'env' | 'provider' | 'builtin' | 'none'
+  readonly engine: WebSearchEngine
+  readonly baseURL: string
+  readonly model: string
+  readonly hasApiKey: boolean
+  readonly apiKeyMasked: string
+  readonly updatedAt?: number
+}
+
+export interface WebSearchSettingsUpdateInput {
+  readonly enabled?: boolean
+  readonly engine?: WebSearchEngine
+  readonly apiKey?: string
+  readonly clearApiKey?: boolean
+  readonly baseURL?: string
+  readonly model?: string
+}
+
+export interface WebSearchTestInput {
+  readonly engine?: WebSearchEngine
+  readonly apiKey?: string
+  readonly baseURL?: string
+  readonly model?: string
+}
+
+export interface WebSearchTestResult {
+  readonly ok: boolean
+  readonly latencyMs: number
+  readonly engine: WebSearchEngine
+  readonly resultCount?: number
+  readonly message: string
+}
+
+export const WEB_SEARCH_PROVIDERS: readonly WebSearchProviderMeta[] = [
+  {
+    id: 'auto',
+    label: '自动（免密钥）',
+    defaultBaseURL: '',
+    defaultModel: '',
+    placeholderKey: '',
+    hint: '优先使用已配置搜索服务，未配置或失败时自动回退 DuckDuckGo / Bing 免密钥搜索',
+    requiresApiKey: false,
+    supportsBaseURL: false,
+    requiresModel: false,
+  },
+  {
+    id: 'duckduckgo',
+    label: 'DuckDuckGo',
+    defaultBaseURL: 'https://html.duckduckgo.com',
+    defaultModel: '',
+    placeholderKey: '',
+    hint: '免 API Key 隐私网页搜索，支持填写自建反代地址',
+    requiresApiKey: false,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'bing',
+    label: 'Bing 网页',
+    defaultBaseURL: 'https://www.bing.com',
+    defaultModel: '',
+    placeholderKey: '',
+    hint: '免 API Key 网页检索，国内外网络均可直连',
+    requiresApiKey: false,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'searxng',
+    label: 'SearXNG',
+    defaultBaseURL: 'http://127.0.0.1:8080',
+    defaultModel: '',
+    placeholderKey: '可选，如实例开启了鉴权令牌可在此填写',
+    hint: '连接本地或自建 SearXNG 实例（JSON 接口），免商业密钥',
+    requiresApiKey: false,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'tavily',
+    label: 'Tavily',
+    defaultBaseURL: 'https://api.tavily.com',
+    defaultModel: '',
+    placeholderKey: 'tvly-xxxxxxxxxxxxxxxx',
+    hint: '面向 AI Agent 的联网搜索接口，返回摘要与来源链接',
+    requiresApiKey: true,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'brave',
+    label: 'Brave Search',
+    defaultBaseURL: 'https://api.search.brave.com/res/v1',
+    defaultModel: '',
+    placeholderKey: 'BSAxxxxxxxxxxxxxxxx',
+    hint: 'Brave 独立网页搜索索引，适合新闻、文档与资讯检索',
+    requiresApiKey: true,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'exa',
+    label: 'Exa',
+    defaultBaseURL: 'https://api.exa.ai',
+    defaultModel: '',
+    placeholderKey: 'exa-xxxxxxxxxxxxxxxx',
+    hint: 'Exa 神经语义搜索引擎，适合深度资料与技术检索',
+    requiresApiKey: true,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    defaultBaseURL: 'https://api.deepseek.com/anthropic/v1',
+    defaultModel: 'deepseek-chat',
+    placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
+    hint: '使用 DeepSeek 官方内置联网检索工具',
+    requiresApiKey: true,
+    supportsBaseURL: true,
+    requiresModel: true,
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    defaultBaseURL: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-20250514',
+    placeholderKey: 'sk-ant-xxxxxxxxxxxx',
+    hint: '使用 Claude 原生 web_search 工具进行联网检索',
+    requiresApiKey: true,
+    supportsBaseURL: true,
+    requiresModel: true,
+  },
+]
+
 export interface ProviderSettingsView {
   readonly configured: boolean
   readonly source: 'file' | 'env' | 'none'
+  readonly activeProfileId?: string
   readonly activePreset: ProviderPresetId
   readonly providerLabel: string
   readonly protocol: ProviderProtocol
@@ -44,22 +214,32 @@ export interface ProviderSettingsView {
   readonly reuseForSearch: boolean
   readonly reuseForVision: boolean
   readonly updatedAt?: number
+  readonly profiles?: readonly ProviderProfileView[]
   readonly presets: readonly ProviderPreset[]
+  readonly webSearch?: WebSearchSettingsView
 }
 
 export interface ProviderSettingsUpdateInput {
-  readonly activePreset: ProviderPresetId
-  readonly protocol: ProviderProtocol
-  readonly baseURL: string
-  readonly model: string
+  readonly profileId?: string
+  readonly name?: string
+  readonly activePreset?: ProviderPresetId
+  readonly protocol?: ProviderProtocol
+  readonly baseURL?: string
+  readonly model?: string
+  readonly models?: readonly string[]
   readonly apiKey?: string
   readonly clearApiKey?: boolean
   readonly resetToEnv?: boolean
-  readonly reuseForSearch: boolean
-  readonly reuseForVision: boolean
+  readonly reuseForSearch?: boolean
+  readonly reuseForVision?: boolean
+  readonly activate?: boolean
+  readonly activateProfileId?: string
+  readonly deleteProfileId?: string
+  readonly webSearch?: WebSearchSettingsUpdateInput
 }
 
 export interface ProviderTestInput {
+  readonly profileId?: string
   readonly activePreset: ProviderPresetId
   readonly protocol: ProviderProtocol
   readonly baseURL: string
@@ -75,6 +255,28 @@ export interface ProviderTestResult {
   readonly message: string
 }
 
+export interface ProviderModelsInput {
+  readonly profileId?: string
+  readonly activePreset: ProviderPresetId
+  readonly protocol: ProviderProtocol
+  readonly baseURL: string
+  readonly apiKey?: string
+}
+
+export interface RemoteModelItem {
+  readonly id: string
+  readonly label?: string
+  readonly ownedBy?: string
+}
+
+export interface ProviderModelsResult {
+  readonly ok: boolean
+  readonly status?: number
+  readonly latencyMs: number
+  readonly models: readonly RemoteModelItem[]
+  readonly message: string
+}
+
 export interface RuntimeDescriptor {
   readonly runtimeProvider?: ReturnType<typeof createOpenAICompatibleProvider>
   readonly runtimeLabel: string
@@ -86,6 +288,34 @@ export interface RuntimeDescriptor {
 
 export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
   {
+    id: 'openai',
+    label: 'OpenAI',
+    shortLabel: 'OpenAI',
+    protocol: 'openai-compatible',
+    defaultBaseURL: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4.1',
+    quickModels: ['gpt-4.1', 'gpt-4o-mini', 'o4-mini', 'o3'],
+    requiresApiKey: true,
+    placeholderKey: 'sk-proj-xxxxxxxxxxxx',
+    docHint: 'OpenAI 官方服务',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    shortLabel: 'Anthropic',
+    protocol: 'anthropic',
+    defaultBaseURL: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-20250514',
+    quickModels: [
+      'claude-sonnet-4-20250514',
+      'claude-3-7-sonnet-latest',
+      'claude-3-5-haiku-latest',
+    ],
+    requiresApiKey: true,
+    placeholderKey: 'sk-ant-xxxxxxxxxxxx',
+    docHint: 'Anthropic Claude 官方服务',
+  },
+  {
     id: 'deepseek',
     label: 'DeepSeek',
     shortLabel: 'DeepSeek',
@@ -95,31 +325,19 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     quickModels: ['deepseek-chat', 'deepseek-reasoner'],
     requiresApiKey: true,
     placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
-    docHint: '支持 DeepSeek V3 对话与 R1 深度推理，兼容联网搜索',
+    docHint: 'DeepSeek 官方服务',
   },
   {
-    id: 'openai',
-    label: 'OpenAI',
-    shortLabel: 'OpenAI',
+    id: 'gemini',
+    label: 'Google Gemini',
+    shortLabel: 'Gemini',
     protocol: 'openai-compatible',
-    defaultBaseURL: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-    quickModels: ['gpt-4o-mini', 'gpt-4.1', 'o4-mini'],
+    defaultBaseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.5-pro',
+    quickModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
     requiresApiKey: true,
-    placeholderKey: 'sk-proj-xxxxxxxxxxxx',
-    docHint: '原生支持多模态图片理解与结构化工具调用',
-  },
-  {
-    id: 'anthropic',
-    label: 'Anthropic',
-    shortLabel: 'Anthropic',
-    protocol: 'anthropic',
-    defaultBaseURL: 'https://api.anthropic.com/v1',
-    defaultModel: 'claude-sonnet-4-20250514',
-    quickModels: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest'],
-    requiresApiKey: true,
-    placeholderKey: 'sk-ant-xxxxxxxxxxxx',
-    docHint: 'Anthropic Messages 协议，擅长复杂结构与长上下文',
+    placeholderKey: 'AIzaSyxxxxxxxxxxxxxx',
+    docHint: 'Google Gemini 服务',
   },
   {
     id: 'openrouter',
@@ -127,51 +345,47 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     shortLabel: 'OpenRouter',
     protocol: 'openai-compatible',
     defaultBaseURL: 'https://openrouter.ai/api/v1',
-    defaultModel: 'deepseek/deepseek-chat-v3-0324',
-    quickModels: [
-      'deepseek/deepseek-chat-v3-0324',
-      'openai/gpt-4o-mini',
-      'anthropic/claude-sonnet-4',
-    ],
+    defaultModel: 'openai/gpt-4.1',
+    quickModels: ['openai/gpt-4.1', 'anthropic/claude-sonnet-4', 'deepseek/deepseek-chat-v3-0324'],
     requiresApiKey: true,
     placeholderKey: 'sk-or-v1-xxxxxxxxxxxx',
-    docHint: '聚合多厂商模型的统一 OpenAI 兼容网关',
+    docHint: 'OpenRouter 多模型聚合服务',
   },
   {
     id: 'ollama',
-    label: 'Ollama 本地',
+    label: 'Ollama',
     shortLabel: 'Ollama',
     protocol: 'openai-compatible',
     defaultBaseURL: 'http://127.0.0.1:11434/v1',
     defaultModel: 'qwen2.5:14b',
     quickModels: ['qwen2.5:14b', 'deepseek-r1:14b', 'llama3.3:latest'],
     requiresApiKey: false,
-    placeholderKey: '本地 Ollama 通常无需填写 API Key',
-    docHint: '完全离线运行本地大模型，无需云端 API Key',
+    placeholderKey: '本地运行无需填写 API Key',
+    docHint: '本地 Ollama 服务，无需密钥',
   },
   {
     id: 'custom-openai',
-    label: '自定义 OpenAI',
-    shortLabel: 'OpenAI 兼容',
+    label: '自定义服务',
+    shortLabel: '自定义',
     protocol: 'openai-compatible',
     defaultBaseURL: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
-    quickModels: ['deepseek-chat', 'gpt-4o-mini', 'qwen-plus'],
+    quickModels: [],
     requiresApiKey: true,
     placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
-    docHint: '任意兼容 OpenAI Chat Completions 的中转站或私有部署',
+    docHint: '使用自定义接口地址与模型',
   },
   {
     id: 'custom-anthropic',
-    label: '自定义 Anthropic',
-    shortLabel: 'Anthropic 兼容',
+    label: '自定义服务',
+    shortLabel: '自定义',
     protocol: 'anthropic',
     defaultBaseURL: 'https://api.anthropic.com/v1',
     defaultModel: 'claude-sonnet-4-20250514',
-    quickModels: ['claude-sonnet-4-20250514'],
+    quickModels: [],
     requiresApiKey: true,
     placeholderKey: 'sk-ant-xxxxxxxxxxxx',
-    docHint: '任意兼容 Anthropic Messages 接口的代理网关',
+    docHint: '使用自定义接口地址与模型',
   },
 ]
 
@@ -253,6 +467,64 @@ export async function testProviderConnection(
     throw new Error(await extractErrorMessage(response, '连通性检测失败'))
   }
   return (await response.json()) as ProviderTestResult
+}
+
+export async function fetchProviderModels(
+  input: ProviderModelsInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderModelsResult> {
+  const response = await fetchImpl('/api/settings/providers/models', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) {
+    throw new Error(await extractErrorMessage(response, '获取模型列表失败'))
+  }
+  return (await response.json()) as ProviderModelsResult
+}
+
+export async function activateProviderProfile(
+  profileId: string,
+  model?: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderSettingsView> {
+  return saveProviderSettings(
+    {
+      activateProfileId: profileId,
+      ...(model !== undefined && model.trim() !== '' ? { model: model.trim() } : {}),
+    },
+    fetchImpl,
+  )
+}
+
+export async function deleteProviderProfile(
+  profileId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderSettingsView> {
+  return saveProviderSettings({ deleteProfileId: profileId }, fetchImpl)
+}
+
+export async function saveWebSearchSettings(
+  input: WebSearchSettingsUpdateInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderSettingsView> {
+  return saveProviderSettings({ webSearch: input }, fetchImpl)
+}
+
+export async function testWebSearchConnection(
+  input: WebSearchTestInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<WebSearchTestResult> {
+  const response = await fetchImpl('/api/settings/providers/search-test', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) {
+    throw new Error(await extractErrorMessage(response, '联网搜索测试失败'))
+  }
+  return (await response.json()) as WebSearchTestResult
 }
 
 /**

@@ -113,11 +113,6 @@ test.describe('字号下限与可读性 · issue #148', () => {
     await openThemePicker(page)
     await expectUiTextFloor(page, '[data-testid="theme-picker-popover"]', '主题选择器')
     await page.keyboard.press('Escape')
-
-    // 展示页
-    await page.goto('/?view=showcase')
-    await page.getByTestId('showcase-page').waitFor()
-    await expectUiTextFloor(page, '[data-testid="showcase-page"]', '展示页')
   })
 
   test('@F9.6 就地编辑框的占位提示在 8 套预设下对比度不低于 4.5:1', async ({ page }) => {

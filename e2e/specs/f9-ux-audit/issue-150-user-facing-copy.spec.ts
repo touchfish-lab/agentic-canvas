@@ -27,15 +27,6 @@ import {
   sendPromptInRightAgent,
 } from '../../helpers/workbench'
 
-const FORBIDDEN_SHOWCASE_WORDS = [
-  'HLC',
-  'Harness',
-  'LWW',
-  '/ws/collab',
-  '能力巡礼',
-  '去噪耐看',
-] as const
-
 /** 主题编号只在前后为空白或字符串边界时才算出现，避免误伤普通文案 */
 const PRESET_CODE_PATTERN = new RegExp(
   `(^|\\s)(${THEME_PRESETS.map((preset) => preset.code).join('|')})(\\s|$)`,
@@ -121,6 +112,7 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     await sidebar.getByRole('button', { name: '设置' }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
+    await dialog.getByTestId('settings-nav-appearance').click()
     const grid = dialog.locator('.theme-preset-groups')
     await expect(grid.locator('.theme-preset-card')).toHaveCount(THEME_PRESETS.length)
     expect(await grid.innerText()).not.toMatch(PRESET_CODE_PATTERN)
@@ -148,18 +140,6 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     expect(await palette.innerText()).not.toMatch(PRESET_CODE_PATTERN)
     await page.keyboard.press('Escape')
     await expect(palette).toHaveCount(0)
-
-    // 5. 展示页的主题按钮与「当前」主题只显示名称
-    await page.goto('/?view=showcase')
-    const showcase = page.getByTestId('showcase-page')
-    await expect(showcase).toBeVisible()
-    await expect(page.getByTestId('showcase-current-preset')).toHaveText(
-      `当前：${defaultLight.name}`,
-    )
-    for (const preset of THEME_PRESETS) {
-      await expect(page.getByTestId(`showcase-preset-${preset.id}`)).toHaveText(preset.name)
-    }
-    expect(await showcase.locator('.showcase-presets').innerText()).not.toMatch(PRESET_CODE_PATTERN)
   })
 
   test('@F9.8 图层列表与 @ 提及不显示元素 ID：三个无标题矩形可分辨，点击某一行选中画布上对应元素', async ({
@@ -383,55 +363,6 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     await expect(palette).toHaveCount(0)
   })
 
-  test('@F9.8 展示页文案面向用户：不含内部术语，四张卡片各有一句说明与一句技术点', async ({
-    page,
-  }) => {
-    await page.goto('/?view=showcase')
-    const showcase = page.getByTestId('showcase-page')
-    await expect(showcase).toBeVisible()
-
-    // 1. 整页文案不含内部术语
-    const pageText = (await showcase.innerText()) ?? ''
-    for (const word of FORBIDDEN_SHOWCASE_WORDS) {
-      expect(pageText, `展示页不应出现「${word}」`).not.toContain(word)
-    }
-    expect(pageText).not.toMatch(PRESET_CODE_PATTERN)
-
-    // 2. 四张能力卡片：标题 + 一句用户说明 + 以「技术点：」开头的一句技术点
-    const cards = showcase.locator('.showcase-feature-card')
-    await expect(cards).toHaveCount(4)
-    for (const id of ['canvas-engine', 'agent-collab', 'visual-themes', 'realtime-collab']) {
-      const card = page.getByTestId(`showcase-feature-${id}`)
-      await expect(card).toBeVisible()
-      await expect(card.locator('h3')).toBeVisible()
-      const paragraphs = card.locator('p')
-      await expect(paragraphs).toHaveCount(2)
-      const summary = (await paragraphs.nth(0).innerText()).trim()
-      const techNote = (await paragraphs.nth(1).innerText()).trim()
-      expect(summary.length).toBeGreaterThan(10)
-      expect(summary.startsWith('技术点：')).toBe(false)
-      expect(techNote).toMatch(/^技术点：.+。$/)
-    }
-    // 新增的「技术点」一行字号不小于 12px（四张卡片逐张度量）
-    for (let index = 1; index <= 4; index += 1) {
-      await expectMinVisibleFontSize(
-        page,
-        `.showcase-feature-card:nth-child(${index}) .showcase-feature-tech`,
-        12,
-        `展示页第 ${index} 张卡片的「技术点」一行`,
-      )
-    }
-
-    // 3. 页眉副标题与说明段是可理解的描述，并随环境光效开关变化
-    const caption = page.getByTestId('showcase-brand-caption')
-    await expect(caption).toHaveText('产品展示页 · 背景光效缓慢流动')
-    await expect(showcase.locator('.landing-subtitle')).toContainText('让画布上的内容成为主角')
-
-    // 4. 「加载系统架构图演示」按钮文案保持不变，点击后加载演示画布（行为归 #151，此处只锁定未被本 issue 改动）
-    const demoBtn = page.getByTestId('showcase-demo-arch')
-    await expect(demoBtn).toHaveText('加载系统架构图演示 →')
-  })
-
   test('@F9.8 真机走查各界面：用户可见文案、悬停提示与占位符中检索不到元素 ID', async ({
     page,
   }) => {
@@ -485,11 +416,5 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     expect(await collectUserVisibleCopy(page)).not.toContain('el-id-')
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog')).toHaveCount(0)
-
-    // 展示页
-    await page.getByTestId('canvas-more-btn').click()
-    await page.getByTestId('open-showcase-menu-item').click()
-    await expect(page.getByTestId('showcase-page')).toBeVisible()
-    expect(await collectUserVisibleCopy(page)).not.toContain('el-id-')
   })
 })

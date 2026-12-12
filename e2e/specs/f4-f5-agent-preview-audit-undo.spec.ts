@@ -46,7 +46,7 @@ test.describe('F4 & F5 Agent 对话、原地回执与保护、中断恢复、审
     //    故按摘要里「1 次工具调用 · 影响 4 个元素」定位整理轮次，不用固定摘要数量。
     await sendPromptInRightAgent(page, '把元素纵向排列整理')
     const cards = await expandEpisodeSummary(page, '1 次工具调用 · 影响 4 个元素')
-    const arrangeCard = cards.locator('.exec-card', { hasText: 'arrange_elements' })
+    const arrangeCard = cards.locator('.exec-card', { hasText: '整理排版' })
     await expect(arrangeCard).toBeVisible()
     const refs = arrangeCard.locator('.exec-ref')
     await expect(refs).toHaveCount(4)

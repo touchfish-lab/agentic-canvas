@@ -18,6 +18,7 @@ export type WorkbenchTheme = WorkspaceTheme
 export interface WorkbenchPreferences {
   readonly thinkingEffort: ThinkingEffort
   readonly customModel: string
+  readonly extraModelsByProvider: Readonly<Record<string, readonly string[]>>
   readonly theme: WorkbenchTheme
   readonly lightPreset: LightThemePresetId
   readonly darkPreset: DarkThemePresetId
@@ -27,16 +28,56 @@ export interface WorkbenchPreferences {
 export const WORKBENCH_PREFS_KEY = 'ac::workbench::prefs::v1'
 
 export const DEFAULT_WORKBENCH_PREFERENCES: WorkbenchPreferences = {
-  thinkingEffort: 'off',
+  thinkingEffort: 'none',
   customModel: '',
+  extraModelsByProvider: {},
   theme: 'system',
   lightPreset: DEFAULT_LIGHT_PRESET,
   darkPreset: DEFAULT_DARK_PRESET,
   userName: '本地创作者',
 }
 
-function isThinkingEffort(value: unknown): value is ThinkingEffort {
-  return value === 'off' || value === 'low' || value === 'medium' || value === 'high'
+export function buildProviderModelScopeKey(presetOrLabel: string, baseURL?: string): string {
+  const normalizedPreset = presetOrLabel.trim().toLowerCase()
+  const normalizedUrl = (baseURL ?? '').trim().replace(/\/+$/, '').toLowerCase()
+  return `${normalizedPreset}::${normalizedUrl}`
+}
+
+export function sanitizeModelList(values: unknown): readonly string[] {
+  if (!Array.isArray(values)) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const item of values) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (trimmed === '' || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    result.push(trimmed)
+  }
+  return result
+}
+
+function parseExtraModelsByProvider(value: unknown): Readonly<Record<string, readonly string[]>> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out: Record<string, readonly string[]> = {}
+  for (const [key, rawList] of Object.entries(value as Record<string, unknown>)) {
+    const trimmedKey = key.trim()
+    if (trimmedKey === '') continue
+    const cleaned = sanitizeModelList(rawList)
+    if (cleaned.length > 0) {
+      out[trimmedKey] = cleaned
+    }
+  }
+  return out
+}
+
+function normalizeThinkingEffort(value: unknown): ThinkingEffort | null {
+  if (value === 'none' || value === 'low' || value === 'high' || value === 'max') {
+    return value
+  }
+  if (value === 'off') return 'none'
+  if (value === 'medium') return 'high'
+  return null
 }
 
 export function loadWorkbenchPreferences(): WorkbenchPreferences {
@@ -51,13 +92,14 @@ export function loadWorkbenchPreferences(): WorkbenchPreferences {
     const parsed = JSON.parse(raw) as Partial<WorkbenchPreferences> | null
     if (!parsed || typeof parsed !== 'object') return fallback
     return {
-      thinkingEffort: isThinkingEffort(parsed.thinkingEffort)
-        ? parsed.thinkingEffort
-        : DEFAULT_WORKBENCH_PREFERENCES.thinkingEffort,
+      thinkingEffort:
+        normalizeThinkingEffort(parsed.thinkingEffort) ??
+        DEFAULT_WORKBENCH_PREFERENCES.thinkingEffort,
       customModel:
         typeof parsed.customModel === 'string'
           ? parsed.customModel.trim()
           : DEFAULT_WORKBENCH_PREFERENCES.customModel,
+      extraModelsByProvider: parseExtraModelsByProvider(parsed.extraModelsByProvider),
       theme: isWorkspaceTheme(parsed.theme) ? parsed.theme : legacyTheme,
       lightPreset: isLightThemePresetId(parsed.lightPreset)
         ? parsed.lightPreset

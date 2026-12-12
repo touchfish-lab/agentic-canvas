@@ -204,7 +204,10 @@ export function serializeCanvasSvg(
       text.setAttribute('y', String(Number(midY) - 6))
       text.setAttribute('text-anchor', 'middle')
       text.setAttribute('font-size', '12')
-      text.setAttribute('font-family', 'sans-serif')
+      text.setAttribute(
+        'font-family',
+        "'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+      )
       text.setAttribute('font-weight', '500')
       text.setAttribute('fill', line.getAttribute('data-lod-connector-label-text') ?? '')
       text.textContent = label

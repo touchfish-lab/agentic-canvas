@@ -315,6 +315,12 @@ describe('CanvasView M2 交互打磨与视觉修复', () => {
     expect(
       container.querySelector('[data-element-id="user-node"] [data-role="attribution-badge"]'),
     ).not.toBeNull()
+    // 归因角标只渲染角标胶囊，不在图形外圈绘制矩形外框
+    expect(
+      container.querySelectorAll(
+        '[data-element-id="user-node"] [data-role="attribution-badge"] rect',
+      ),
+    ).toHaveLength(1)
     expect(
       container
         .querySelector('[data-element-id="agent-node"] [data-role="attribution-badge"]')

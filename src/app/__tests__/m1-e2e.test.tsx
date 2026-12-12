@@ -34,7 +34,7 @@ describe('M1 首工具端到端链路(7.1)', () => {
     const summary = await within(executionLog).findByTestId('exec-episode-summary')
     expect(summary).toHaveTextContent('1 次工具调用 · 影响 6 个元素')
     fireEvent.click(summary)
-    expect(within(executionLog).getByText('create_elements')).toBeInTheDocument()
+    expect(within(executionLog).getByText('添加元素')).toBeInTheDocument()
     expect(await screen.findByText('已创建 6 个元素')).toBeInTheDocument()
 
     // store 订阅者收到 agent 事务,且写入 6 个真实元素

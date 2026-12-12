@@ -113,6 +113,7 @@ describe('透镜关闭入口与筛选态清理（#195）', () => {
     expect(screen.getByTestId('attribution-filter-agent').getAttribute('aria-pressed')).toBe('true')
 
     fireEvent.click(document.querySelector('button.user-settings')!)
+    fireEvent.click(screen.getByTestId('settings-nav-behavior'))
     fireEvent.click(screen.getByTestId('settings-attribution-switch'))
     expect(screen.queryByTestId('attribution-legend')).toBeNull()
     fireEvent.click(document.querySelector('.settings-scrim')!)

@@ -50,11 +50,6 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title: '8 套声明式主题预设切换、极性记忆、画布底色与 SVG 导出联动及刷新持久化',
   },
   {
-    id: 'F2.9',
-    domain: 'F2 视口与工作台',
-    title: '独立炫彩展示页（Showcase）URL 与菜单入口进出、选主题直达且往返不丢画布',
-  },
-  {
     id: 'F2.10',
     domain: 'F2 视口与工作台',
     title: '专注无界模式（Zen Mode）按钮与 Ctrl+Shift+F 切换、HUD 交互及退出无损恢复布局',
@@ -226,6 +221,8 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F8 视觉附件与模型配置',
     title: '应用内供应商与 API Key 配置热生效、跨源密钥隔离、脱敏回显与刷新水合',
   },
+  { id: 'F8.6', domain: 'F8 视觉附件与模型配置', title: '按档案选择启用模型并跨服务商切换' },
+  { id: 'F8.7', domain: 'F8 视觉附件与模型配置', title: '免密钥搜索配置与开关持久化' },
 
   // F9 · 2026-12 产品体验巡查修复回归（issue #143 ~ #165，每个修复点绑定一条真机用例）
   { id: 'F9.1', domain: 'F9 体验巡查修复回归', title: '深色主题关键文字可读且浅色预设无回归' },
@@ -259,12 +256,6 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
       '默认 Mock 首次体验诚实：未命中规则的指令说明离线演示范围与切换入口且不改画布，起始页有离线演示说明，回复用元素名称、不含元素 ID 与内部说法',
   },
   { id: 'F9.8', domain: 'F9 体验巡查修复回归', title: '界面不再露出主题编号、元素 ID 与开发文案' },
-  {
-    id: 'F9.9',
-    domain: 'F9 体验巡查修复回归',
-    title:
-      '展示页「加载系统架构图演示」总是新建并打开演示画布，离开展示页后地址栏不再残留展示页参数',
-  },
   {
     id: 'F9.10',
     domain: 'F9 体验巡查修复回归',

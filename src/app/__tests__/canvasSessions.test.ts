@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CANVAS_SESSIONS_STORAGE_KEY,
   createCanvasSession,
+  pruneEmptyCanvasSessions,
   saveCanvasSessions,
   type CanvasSessionState,
 } from '../canvasSessions'
@@ -512,4 +513,16 @@ describe('formatCanvasUpdatedClock(悬停时展示的完整时间)', () => {
     )
     expect(formatCanvasUpdatedClock(new Date(2026, 0, 1, 9, 0, 0).getTime())).toBe('2026/1/1 09:00')
   })
+})
+
+it('清理空草稿时保留只读对话、排队指令和当前画布', () => {
+  const storage = new ControllableStorage()
+  const sessions = ['chat', 'queued', 'blank', 'active'].map((id) => ({
+    ...createCanvasSession('未命名画布'),
+    id,
+  }))
+  storage.setItem('ac::agent::session::v1::chat', '[{}]')
+  storage.setItem('ac::canvas::prompts::v1::queued', '[{}]')
+  const result = pruneEmptyCanvasSessions({ sessions, activeId: 'active' }, 'active', storage)
+  expect(result.sessions.map((s) => s.id)).toEqual(['chat', 'queued', 'active'])
 })

@@ -1,3 +1,5 @@
+import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
+import { MarkdownText } from './MarkdownText'
 /**
  * Agent 对话面板(M1 任务 4.1~4.3,规格 agent-panel,工作台协作舱升级)。
  *
@@ -76,21 +78,6 @@ const SUGGESTIONS: readonly Suggestion[] = [
   },
 ]
 
-const THINKING_EFFORTS: readonly { readonly value: ThinkingEffort; readonly label: string }[] = [
-  { value: 'off', label: '关闭' },
-  { value: 'low', label: '轻量' },
-  { value: 'medium', label: '标准' },
-  { value: 'high', label: '深度' },
-]
-
-const MODEL_PRESETS = [
-  'gpt-4o-mini',
-  'gpt-4.1',
-  'deepseek-chat',
-  'deepseek-reasoner',
-  'claude-sonnet-4-20250514',
-]
-
 export interface AgentPanelProps {
   readonly deps: AgentPanelDeps
   /** 可选外部控制器:传入时复用外层单一 useAgentHarness 会话状态 */
@@ -132,6 +119,7 @@ export interface AgentPanelProps {
   readonly thinkingEffort?: ThinkingEffort
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
   /** 自定义模型覆盖名称与回调 */
+  readonly modelControls?: WorkbenchModelProps
   readonly customModel?: string
   readonly onCustomModelChange?: (model: string) => void
   /** 画布当前选中元素数,用于在输入框显示关联上下文徽标 */
@@ -378,7 +366,7 @@ function renderEntryNode(
           <SparklesIcon size={12} />
         </div>
         <div className="message-body">
-          <details className="thinking-block" open={!entry.done} data-testid="thinking-block">
+          <details className="thinking-block" data-testid="thinking-block">
             <summary className="thinking-summary">
               <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
               <span>{entry.done ? `思考推理过程 (${entry.text.length} 字)` : '正在深度思考…'}</span>
@@ -402,7 +390,7 @@ function renderEntryNode(
         <div className="message-body">
           <div className="message-meta">Agent</div>
           <div className="agent-text">
-            {text}
+            <MarkdownText content={text} />
             {!entry.done && <span className="streaming-cursor" aria-hidden="true" />}
           </div>
         </div>
@@ -458,10 +446,9 @@ function AgentPanelView({
   onModeChange,
   showModeSelect = true,
   composerShortcutHint,
-  thinkingEffort = 'off',
+  thinkingEffort = 'none',
   onThinkingEffortChange,
-  customModel = '',
-  onCustomModelChange,
+  modelControls,
   selectedCount = 0,
   canvasElements,
   onMentionedIdsChange,
@@ -503,14 +490,11 @@ function AgentPanelView({
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
   const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
   const [mentionedElementIds, setMentionedElementIds] = useState<readonly string[]>([])
-  const [modelPopoverOpen, setModelPopoverOpen] = useState(false)
-  const [draftCustomModel, setDraftCustomModel] = useState(customModel)
   const panelRootRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const composerInputRef = useRef<HTMLTextAreaElement>(null)
   const contextControlRef = useRef<AddContextControlHandle>(null)
-  const modelWrapRef = useRef<HTMLDivElement>(null)
   const [mentionTurnTracker] = useState(() => {
     let lastIds: readonly string[] = []
     let token = 0
@@ -527,23 +511,43 @@ function AgentPanelView({
   })
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
+  const lastUserId = entries.reduce((id, entry) => (entry.kind === 'user' ? entry.id : id), '')
+  const [pausedForMessage, setPausedForMessage] = useState<string | null>(null)
+  const showScrollToBottom = pausedForMessage === lastUserId
+  const threadScrollRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!modelPopoverOpen) return
-    const onPointerDown = (event: PointerEvent) => {
-      if (modelWrapRef.current?.contains(event.target as Node) === true) return
-      setModelPopoverOpen(false)
+  const handleThreadScroll = useCallback(() => {
+    const el = threadScrollRef.current
+    if (el === null) return
+    const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (distanceToBottom > 48) {
+      setPausedForMessage(lastUserId)
+    } else if (distanceToBottom <= 28) {
+      setPausedForMessage(null)
     }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [modelPopoverOpen])
+  }, [lastUserId])
 
-  // 新消息/执行记录/运行状态变化时滚到底部(jsdom 未实现 scrollIntoView 时安全跳过)
+  const scrollToBottom = useCallback((smooth: boolean) => {
+    setPausedForMessage(null)
+    const el = threadScrollRef.current
+    if (el === null) return
+    if (smooth && typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    } else {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [])
+
+  // 仅当用户停留在底部时跟随新内容自动滚动；用户向上翻看历史时绝不强行拽回底部
   useEffect(() => {
-    if (!threadOpen || isFeed) return
-    endRef.current?.scrollIntoView?.({ block: 'end' })
-  }, [entries, records, busy, pendingApproval, threadOpen, isFeed])
+    if (!threadOpen || isFeed || showScrollToBottom) return
+    const el = threadScrollRef.current
+    if (el !== null) {
+      el.scrollTop = el.scrollHeight
+    } else {
+      endRef.current?.scrollIntoView?.({ block: 'end' })
+    }
+  }, [entries, records, busy, pendingApproval, threadOpen, isFeed, showScrollToBottom])
 
   const addImages = useCallback(
     async (files: readonly File[]) => {
@@ -841,8 +845,14 @@ function AgentPanelView({
       )}
 
       {!isEmpty && (isFeed || isSidebar || threadOpen) && (
-        <div className={isFeed ? 'feed-thread' : isSidebar ? 'sidebar-thread' : 'agent-thread'}>
+        <div
+          ref={isSidebar ? threadScrollRef : undefined}
+          onScroll={isSidebar ? handleThreadScroll : undefined}
+          className={isFeed ? 'feed-thread' : isSidebar ? 'sidebar-thread' : 'agent-thread'}
+        >
           <div
+            ref={!isSidebar && !isFeed ? threadScrollRef : undefined}
+            onScroll={!isSidebar && !isFeed ? handleThreadScroll : undefined}
             className={
               isFeed
                 ? 'feed-thread-inner'
@@ -999,6 +1009,19 @@ function AgentPanelView({
         </div>
       )}
 
+      {showScrollToBottom && !isEmpty && !isFeed && (
+        <div className="scroll-to-bottom-wrap">
+          <button
+            type="button"
+            className="scroll-to-bottom-btn"
+            data-testid="scroll-to-bottom-btn"
+            onClick={() => scrollToBottom(true)}
+          >
+            回到底部 ↓
+          </button>
+        </div>
+      )}
+
       {!isSidebar && (
         <form
           className="agent-composer"
@@ -1073,98 +1096,11 @@ function AgentPanelView({
             </div>
           )}
 
-          {(onThinkingEffortChange !== undefined || onCustomModelChange !== undefined) && (
-            <div className="composer-controls-bar">
-              {onThinkingEffortChange !== undefined && (
-                <div className="thinking-effort-group" role="group" aria-label="思考强度">
-                  <span className="thinking-effort-label">思考</span>
-                  {THINKING_EFFORTS.map((item) => (
-                    <button
-                      key={item.value}
-                      type="button"
-                      disabled={busy}
-                      aria-pressed={thinkingEffort === item.value}
-                      data-testid={`thinking-effort-${item.value}`}
-                      className={`thinking-effort-btn${thinkingEffort === item.value ? ' active' : ''}`}
-                      onClick={() => onThinkingEffortChange(item.value)}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {onCustomModelChange !== undefined && (
-                <div className="model-override-wrap" ref={modelWrapRef}>
-                  <button
-                    type="button"
-                    className={`composer-pill-toggle${customModel !== '' ? ' active' : ''}`}
-                    data-testid="model-config-trigger"
-                    disabled={busy}
-                    onClick={() => {
-                      setModelPopoverOpen((prev) => {
-                        const next = !prev
-                        if (next) setDraftCustomModel(customModel)
-                        return next
-                      })
-                    }}
-                  >
-                    {customModel !== '' ? `模型: ${customModel}` : '模型参数'}
-                  </button>
-                  {modelPopoverOpen && (
-                    <div className="model-override-popover" data-testid="model-config-popover">
-                      <div className="model-override-title">自定义模型标识</div>
-                      <input
-                        type="text"
-                        className="model-override-input"
-                        aria-label="自定义模型名称"
-                        placeholder="留空则沿用环境变量默认模型"
-                        value={draftCustomModel}
-                        onChange={(event) => setDraftCustomModel(event.target.value)}
-                      />
-                      <div className="model-preset-chips">
-                        {MODEL_PRESETS.map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            className="model-preset-chip"
-                            onClick={() => {
-                              setDraftCustomModel(preset)
-                              onCustomModelChange(preset)
-                              setModelPopoverOpen(false)
-                            }}
-                          >
-                            {preset}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="model-override-actions">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDraftCustomModel('')
-                            onCustomModelChange('')
-                            setModelPopoverOpen(false)
-                          }}
-                        >
-                          恢复默认
-                        </button>
-                        <button
-                          type="button"
-                          className="primary"
-                          onClick={() => {
-                            onCustomModelChange(draftCustomModel.trim())
-                            setModelPopoverOpen(false)
-                          }}
-                        >
-                          应用模型
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+          <WorkbenchControls
+            model={modelControls}
+            effort={thinkingEffort}
+            onEffort={onThinkingEffortChange}
+          />
 
           <div className="composer-shell">
             <ContextChipsRail

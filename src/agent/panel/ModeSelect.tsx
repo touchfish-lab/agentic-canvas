@@ -29,6 +29,8 @@ export interface ModeSelectProps {
   /** 只有一种模式时的降级文案,由调用方决定具体措辞 */
   readonly fallbackLabel: string
   readonly className?: string
+  /** 底部快捷跳转至模型与供应商设置 */
+  readonly onOpenSettings?: () => void
 }
 
 export function ModeSelect({
@@ -38,6 +40,7 @@ export function ModeSelect({
   busy = false,
   fallbackLabel,
   className,
+  onOpenSettings,
 }: ModeSelectProps) {
   const [openRequested, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -84,7 +87,7 @@ export function ModeSelect({
         aria-label="Agent 模式"
         value={value}
         disabled={busy}
-        title={busy ? '本轮结束后可切换模式' : '切换 Mock / 真实 provider'}
+        title={busy ? '本轮结束后可切换模式' : '切换离线演示与真实模型'}
         onChange={(event) => onChange(event.target.value)}
       >
         {options.map((option) => (
@@ -101,7 +104,7 @@ export function ModeSelect({
         aria-expanded={open}
         aria-label={`当前模式:${current?.label ?? ''}`}
         disabled={busy}
-        title={busy ? '本轮结束后可切换模式' : '切换 Mock / 真实 provider'}
+        title={busy ? '本轮结束后可切换模式' : '切换离线演示与真实模型'}
         onClick={() => setOpen((value) => !value)}
       >
         <span className="mode-trigger-label">{current?.label ?? fallbackLabel}</span>
@@ -136,6 +139,22 @@ export function ModeSelect({
               </button>
             )
           })}
+          {onOpenSettings !== undefined && (
+            <>
+              <div className="mode-menu-divider" role="separator" />
+              <button
+                type="button"
+                className="mode-menu-settings-btn"
+                data-testid="mode-menu-open-settings"
+                onClick={() => {
+                  setOpen(false)
+                  onOpenSettings()
+                }}
+              >
+                配置模型与供应商…
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>

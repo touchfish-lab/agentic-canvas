@@ -13,19 +13,9 @@ import { App } from '../App'
 import { THEME_PRESETS, getThemePreset } from '../themePresets'
 import { CommandPalette } from '../ui/CommandPalette'
 import { Inspector } from '../ui/Inspector'
-import { ShowcaseView } from '../ui/ShowcaseView'
 import { ThemePickerPopover } from '../ui/ThemePickerPopover'
 import { describeElements } from '../../canvas/elementDisplayName'
 import { createEmptyCanvasDocument, type CanvasElement } from '../../shared/element'
-
-const FORBIDDEN_SHOWCASE_WORDS = [
-  'HLC',
-  'Harness',
-  'LWW',
-  '/ws/collab',
-  '能力巡礼',
-  '去噪耐看',
-] as const
 
 /** 主题编号只在前后为空白或字符串边界时才算出现，避免误伤普通文案 */
 const PRESET_CODE_PATTERN = new RegExp(
@@ -173,6 +163,7 @@ describe('主题只显示名称，不出现内部编号', () => {
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
     fireEvent.click(within(sidebar).getByRole('button', { name: '设置' }))
     const dialog = await screen.findByRole('dialog', { name: '设置' })
+    fireEvent.click(screen.getByTestId('settings-nav-appearance'))
     const grid = dialog.querySelector('.theme-preset-groups')
     expect(grid?.querySelectorAll('.theme-preset-card')).toHaveLength(THEME_PRESETS.length)
     expect(grid?.textContent).not.toMatch(PRESET_CODE_PATTERN)
@@ -200,78 +191,6 @@ describe('主题只显示名称，不出现内部编号', () => {
       expect(item.textContent).not.toMatch(PRESET_CODE_PATTERN)
     }
     closeCommandPalette()
-  })
-})
-
-describe('展示页文案面向用户', () => {
-  function renderShowcase(ambientEnabled = true) {
-    const onStartDemo = vi.fn()
-    const utils = render(
-      <ShowcaseView
-        activePreset={getThemePreset('linear-graphite')}
-        ambientEnabled={ambientEnabled}
-        hasCanvasElements={false}
-        onEnterWorkspace={() => {}}
-        onStartDemo={onStartDemo}
-        onOpenSettings={() => {}}
-        onExitShowcase={() => {}}
-      />,
-    )
-    return { ...utils, onStartDemo }
-  }
-
-  it('整页文案不含内部术语与主题编号', () => {
-    renderShowcase()
-    const page = screen.getByTestId('showcase-page')
-    const text = page.textContent ?? ''
-    for (const word of FORBIDDEN_SHOWCASE_WORDS) {
-      expect(text, `展示页不应出现「${word}」`).not.toContain(word)
-    }
-    expect(text).not.toMatch(PRESET_CODE_PATTERN)
-  })
-
-  it('四张能力卡片各有一句用户说明与一句技术点', () => {
-    renderShowcase()
-    const cards = document.querySelectorAll<HTMLElement>('.showcase-feature-card')
-    expect(cards).toHaveLength(4)
-    for (const card of cards) {
-      const [summary, techNote] = Array.from(card.querySelectorAll('p'))
-      expect(summary).toBeDefined()
-      expect(techNote).toBeDefined()
-      expect(summary!.textContent).not.toMatch(/^\s*技术点：/)
-      expect(techNote!.classList.contains('showcase-feature-tech')).toBe(true)
-      expect(techNote!.textContent).toMatch(/^技术点：.+。$/)
-    }
-    // 页眉副标题与说明段不再是设计文档口径
-    expect(screen.getByTestId('showcase-brand-caption').textContent).toBe(
-      '产品展示页 · 背景光效缓慢流动',
-    )
-    expect(document.querySelector('.landing-subtitle')?.textContent).toContain(
-      '让画布上的内容成为主角',
-    )
-  })
-
-  it('页眉副标题随环境光效开关变化，主题按钮与当前主题只显示名称', () => {
-    renderShowcase(false)
-    expect(screen.getByTestId('showcase-brand-caption').textContent).toBe(
-      '产品展示页 · 背景光效静止',
-    )
-    expect(screen.getByTestId('showcase-current-preset').textContent).toBe('当前：深墨石墨')
-    for (const preset of THEME_PRESETS) {
-      const pill = screen.getByTestId(`showcase-preset-${preset.id}`)
-      expect(pill.textContent).toBe(preset.name)
-    }
-    expect(document.querySelector('.showcase-presets')?.textContent).not.toMatch(
-      PRESET_CODE_PATTERN,
-    )
-  })
-
-  it('「加载系统架构图演示」按钮文案与行为保持不变', () => {
-    const { onStartDemo } = renderShowcase()
-    const demoBtn = screen.getByTestId('showcase-demo-arch')
-    expect(demoBtn.textContent).toBe('加载系统架构图演示 →')
-    fireEvent.click(demoBtn)
-    expect(onStartDemo).toHaveBeenCalledWith('architecture')
   })
 })
 
@@ -503,12 +422,6 @@ describe('用户可见文案检索：界面各处不再出现元素 ID', () => {
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByTestId('settings-drawer')).toBeNull())
-
-    // 展示页
-    fireEvent.click(screen.getByTestId('canvas-more-btn'))
-    fireEvent.click(await screen.findByTestId('open-showcase-menu-item'))
-    await screen.findByTestId('showcase-page')
-    expect(collectUserVisibleCopy()).not.toContain('el-id-')
   })
 })
 

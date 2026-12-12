@@ -23,14 +23,20 @@ import { dirname, resolve } from 'node:path'
 import type { EmbeddingsProxyOptions } from './embeddings.js'
 import type { ProviderProxyOptions } from './provider-proxy.js'
 import type { VisionOptions } from './vision.js'
-import type { WebSearchOptions } from './web-search.js'
+import {
+  executeWebSearchQuery,
+  isKeylessSearchEngine,
+  type WebSearchEngine,
+  type WebSearchOptions,
+} from './web-search.js'
 
 export type ProviderProtocol = 'openai-compatible' | 'anthropic'
 
 export type ProviderPresetId =
-  | 'deepseek'
   | 'openai'
   | 'anthropic'
+  | 'deepseek'
+  | 'gemini'
   | 'openrouter'
   | 'ollama'
   | 'custom-openai'
@@ -51,6 +57,34 @@ export interface ProviderPreset {
 
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   {
+    id: 'openai',
+    label: 'OpenAI',
+    shortLabel: 'OpenAI',
+    protocol: 'openai-compatible',
+    defaultBaseURL: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4.1',
+    quickModels: ['gpt-4.1', 'gpt-4o-mini', 'o4-mini', 'o3'],
+    requiresApiKey: true,
+    placeholderKey: 'sk-proj-xxxxxxxxxxxx',
+    docHint: 'OpenAI 官方服务',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    shortLabel: 'Anthropic',
+    protocol: 'anthropic',
+    defaultBaseURL: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-20250514',
+    quickModels: [
+      'claude-sonnet-4-20250514',
+      'claude-3-7-sonnet-latest',
+      'claude-3-5-haiku-latest',
+    ],
+    requiresApiKey: true,
+    placeholderKey: 'sk-ant-xxxxxxxxxxxx',
+    docHint: 'Anthropic Claude 官方服务',
+  },
+  {
     id: 'deepseek',
     label: 'DeepSeek',
     shortLabel: 'DeepSeek',
@@ -60,31 +94,19 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     quickModels: ['deepseek-chat', 'deepseek-reasoner'],
     requiresApiKey: true,
     placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
-    docHint: '支持 DeepSeek V3 对话与 R1 深度推理，兼容联网搜索',
+    docHint: 'DeepSeek 官方服务',
   },
   {
-    id: 'openai',
-    label: 'OpenAI',
-    shortLabel: 'OpenAI',
+    id: 'gemini',
+    label: 'Google Gemini',
+    shortLabel: 'Gemini',
     protocol: 'openai-compatible',
-    defaultBaseURL: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-    quickModels: ['gpt-4o-mini', 'gpt-4.1', 'o4-mini'],
+    defaultBaseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.5-pro',
+    quickModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
     requiresApiKey: true,
-    placeholderKey: 'sk-proj-xxxxxxxxxxxx',
-    docHint: '原生支持多模态图片理解与结构化工具调用',
-  },
-  {
-    id: 'anthropic',
-    label: 'Anthropic',
-    shortLabel: 'Anthropic',
-    protocol: 'anthropic',
-    defaultBaseURL: 'https://api.anthropic.com/v1',
-    defaultModel: 'claude-sonnet-4-20250514',
-    quickModels: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest'],
-    requiresApiKey: true,
-    placeholderKey: 'sk-ant-xxxxxxxxxxxx',
-    docHint: 'Anthropic Messages 协议，擅长复杂结构与长上下文',
+    placeholderKey: 'AIzaSyxxxxxxxxxxxxxx',
+    docHint: 'Google Gemini 服务',
   },
   {
     id: 'openrouter',
@@ -92,53 +114,167 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     shortLabel: 'OpenRouter',
     protocol: 'openai-compatible',
     defaultBaseURL: 'https://openrouter.ai/api/v1',
-    defaultModel: 'deepseek/deepseek-chat-v3-0324',
-    quickModels: [
-      'deepseek/deepseek-chat-v3-0324',
-      'openai/gpt-4o-mini',
-      'anthropic/claude-sonnet-4',
-    ],
+    defaultModel: 'openai/gpt-4.1',
+    quickModels: ['openai/gpt-4.1', 'anthropic/claude-sonnet-4', 'deepseek/deepseek-chat-v3-0324'],
     requiresApiKey: true,
     placeholderKey: 'sk-or-v1-xxxxxxxxxxxx',
-    docHint: '聚合多厂商模型的统一 OpenAI 兼容网关',
+    docHint: 'OpenRouter 多模型聚合服务',
   },
   {
     id: 'ollama',
-    label: 'Ollama 本地',
+    label: 'Ollama',
     shortLabel: 'Ollama',
     protocol: 'openai-compatible',
     defaultBaseURL: 'http://127.0.0.1:11434/v1',
     defaultModel: 'qwen2.5:14b',
     quickModels: ['qwen2.5:14b', 'deepseek-r1:14b', 'llama3.3:latest'],
     requiresApiKey: false,
-    placeholderKey: '本地 Ollama 通常无需填写 API Key',
-    docHint: '完全离线运行本地大模型，无需云端 API Key',
+    placeholderKey: '本地运行无需填写 API Key',
+    docHint: '本地 Ollama 服务，无需密钥',
   },
   {
     id: 'custom-openai',
-    label: '自定义 OpenAI',
-    shortLabel: 'OpenAI 兼容',
+    label: '自定义服务',
+    shortLabel: '自定义',
     protocol: 'openai-compatible',
     defaultBaseURL: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
-    quickModels: ['deepseek-chat', 'gpt-4o-mini', 'qwen-plus'],
+    quickModels: [],
     requiresApiKey: true,
     placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
-    docHint: '任意兼容 OpenAI Chat Completions 的中转站或私有部署',
+    docHint: '使用自定义接口地址与模型',
   },
   {
     id: 'custom-anthropic',
-    label: '自定义 Anthropic',
-    shortLabel: 'Anthropic 兼容',
+    label: '自定义服务',
+    shortLabel: '自定义',
     protocol: 'anthropic',
     defaultBaseURL: 'https://api.anthropic.com/v1',
     defaultModel: 'claude-sonnet-4-20250514',
-    quickModels: ['claude-sonnet-4-20250514'],
+    quickModels: [],
     requiresApiKey: true,
     placeholderKey: 'sk-ant-xxxxxxxxxxxx',
-    docHint: '任意兼容 Anthropic Messages 接口的代理网关',
+    docHint: '使用自定义接口地址与模型',
   },
 ]
+
+export interface StoredProviderProfile {
+  readonly id: string
+  readonly name: string
+  readonly preset: ProviderPresetId
+  readonly protocol: ProviderProtocol
+  readonly baseURL: string
+  readonly model: string
+  readonly models: readonly string[]
+  readonly apiKey: string
+  readonly reuseForSearch: boolean
+  readonly reuseForVision: boolean
+  readonly updatedAt: number
+}
+
+export const WEB_SEARCH_ENGINES: readonly WebSearchEngine[] = [
+  'auto',
+  'duckduckgo',
+  'bing',
+  'searxng',
+  'tavily',
+  'brave',
+  'exa',
+  'deepseek',
+  'anthropic',
+]
+
+const DEFAULT_WEB_SEARCH_BASE_URLS: Readonly<Record<WebSearchEngine, string>> = {
+  auto: '',
+  duckduckgo: 'https://html.duckduckgo.com',
+  bing: 'https://www.bing.com',
+  searxng: 'http://127.0.0.1:8080',
+  tavily: 'https://api.tavily.com',
+  brave: 'https://api.search.brave.com/res/v1',
+  exa: 'https://api.exa.ai',
+  deepseek: 'https://api.deepseek.com/anthropic/v1',
+  anthropic: 'https://api.anthropic.com/v1',
+}
+
+const DEFAULT_WEB_SEARCH_MODELS: Readonly<Record<WebSearchEngine, string>> = {
+  auto: '',
+  duckduckgo: '',
+  bing: '',
+  searxng: '',
+  tavily: '',
+  brave: '',
+  exa: '',
+  deepseek: 'deepseek-chat',
+  anthropic: 'claude-sonnet-4-20250514',
+}
+
+const WEB_SEARCH_ENGINE_LABELS: Readonly<Record<string, string>> = {
+  auto: '自动',
+  duckduckgo: 'DuckDuckGo',
+  bing: 'Bing',
+  searxng: 'SearXNG',
+  tavily: 'Tavily',
+  brave: 'Brave',
+  exa: 'Exa',
+  deepseek: 'DeepSeek',
+  anthropic: 'Anthropic',
+}
+
+export function isWebSearchEngine(value: unknown): value is WebSearchEngine {
+  return typeof value === 'string' && (WEB_SEARCH_ENGINES as readonly string[]).includes(value)
+}
+
+export interface StoredWebSearchConfig {
+  readonly enabled: boolean
+  readonly engine: WebSearchEngine
+  readonly apiKey: string
+  readonly baseURL?: string
+  readonly model?: string
+  readonly updatedAt: number
+}
+
+export interface WebSearchSettingsPublicView {
+  readonly configured: boolean
+  readonly enabled: boolean
+  readonly source: 'file' | 'env' | 'provider' | 'builtin' | 'none'
+  readonly engine: WebSearchEngine
+  readonly baseURL: string
+  readonly model: string
+  readonly hasApiKey: boolean
+  readonly apiKeyMasked: string
+  readonly updatedAt?: number
+}
+
+export interface WebSearchUpdatePayload {
+  readonly enabled?: boolean
+  readonly engine?: string
+  readonly apiKey?: string
+  readonly clearApiKey?: boolean
+  readonly baseURL?: string
+  readonly model?: string
+}
+
+export interface WebSearchTestPayload {
+  readonly engine?: string
+  readonly apiKey?: string
+  readonly baseURL?: string
+  readonly model?: string
+}
+
+export interface WebSearchTestResult {
+  readonly ok: boolean
+  readonly latencyMs: number
+  readonly engine: WebSearchEngine
+  readonly resultCount?: number
+  readonly message: string
+}
+
+export interface StoredProviderConfigV2 {
+  readonly version: 2
+  readonly activeProfileId: string
+  readonly profiles: readonly StoredProviderProfile[]
+  readonly webSearch?: StoredWebSearchConfig
+}
 
 export interface StoredProviderConfig {
   readonly version: 1
@@ -152,9 +288,25 @@ export interface StoredProviderConfig {
   readonly updatedAt: number
 }
 
+export interface ProviderProfilePublicView {
+  readonly id: string
+  readonly name: string
+  readonly preset: ProviderPresetId
+  readonly protocol: ProviderProtocol
+  readonly baseURL: string
+  readonly model: string
+  readonly models: readonly string[]
+  readonly hasApiKey: boolean
+  readonly apiKeyMasked: string
+  readonly reuseForSearch: boolean
+  readonly reuseForVision: boolean
+  readonly updatedAt: number
+}
+
 export interface ProviderSettingsPublicView {
   readonly configured: boolean
   readonly source: 'file' | 'env' | 'none'
+  readonly activeProfileId?: string
   readonly activePreset: ProviderPresetId
   readonly providerLabel: string
   readonly protocol: ProviderProtocol
@@ -165,27 +317,59 @@ export interface ProviderSettingsPublicView {
   readonly reuseForSearch: boolean
   readonly reuseForVision: boolean
   readonly updatedAt?: number
+  readonly profiles: readonly ProviderProfilePublicView[]
   readonly presets: readonly ProviderPreset[]
+  readonly webSearch: WebSearchSettingsPublicView
 }
 
 export interface ProviderSettingsUpdatePayload {
+  readonly profileId?: string
+  readonly name?: string
   readonly activePreset?: string
   readonly protocol?: string
   readonly baseURL?: string
   readonly model?: string
+  readonly models?: readonly string[]
   readonly apiKey?: string
   readonly clearApiKey?: boolean
   readonly resetToEnv?: boolean
   readonly reuseForSearch?: boolean
   readonly reuseForVision?: boolean
+  readonly activate?: boolean
+  readonly activateProfileId?: string
+  readonly deleteProfileId?: string
+  readonly webSearch?: WebSearchUpdatePayload
 }
 
 export interface ProviderTestPayload {
+  readonly profileId?: string
   readonly activePreset?: string
   readonly protocol?: string
   readonly baseURL?: string
   readonly model?: string
   readonly apiKey?: string
+}
+
+export interface ProviderModelsPayload {
+  readonly profileId?: string
+  readonly activePreset?: string
+  readonly protocol?: string
+  readonly baseURL?: string
+  readonly apiKey?: string
+}
+
+export interface RemoteModelItem {
+  readonly id: string
+  readonly label?: string
+  readonly ownedBy?: string
+}
+
+export interface ProviderModelsResult {
+  readonly ok: boolean
+  readonly status?: number
+  readonly latencyMs: number
+  readonly models: readonly RemoteModelItem[]
+  readonly message: string
 }
 
 export interface ProviderTestResult {
@@ -226,6 +410,8 @@ export interface ProviderConfigStore {
   update(payload: ProviderSettingsUpdatePayload): ProviderSettingsPublicView
   resetToEnv(): ProviderSettingsPublicView
   testConnection(payload?: ProviderTestPayload): Promise<ProviderTestResult>
+  listModels(payload?: ProviderModelsPayload): Promise<ProviderModelsResult>
+  testWebSearch(payload?: WebSearchTestPayload): Promise<WebSearchTestResult>
   getProxyOptions(): ProviderProxyOptions
   getWebSearchOptions(): WebSearchOptions
   getVisionOptions(): VisionOptions
@@ -236,6 +422,7 @@ export interface ProviderConfigStore {
 interface EffectiveProviderConfig {
   readonly source: 'file' | 'env' | 'none'
   readonly configured: boolean
+  readonly activeProfileId?: string
   readonly activePreset: ProviderPresetId
   readonly providerLabel: string
   readonly protocol: ProviderProtocol
@@ -484,20 +671,143 @@ function inferPresetFromEnv(protocol: ProviderProtocol, baseURL: string): Provid
     return lower.includes('api.anthropic.com') ? 'anthropic' : 'custom-anthropic'
   }
   if (lower.includes('deepseek.com')) return 'deepseek'
+  if (lower.includes('generativelanguage.googleapis.com')) return 'gemini'
   if (lower.includes('openrouter.ai')) return 'openrouter'
   if (lower.includes(':11434') || lower.includes('ollama')) return 'ollama'
   if (lower.includes('api.openai.com')) return 'openai'
   return 'custom-openai'
 }
 
-function readStoredConfigFile(configPath: string): StoredProviderConfig | null {
+function sanitizeModelsArray(values: unknown, primaryModel?: string): readonly string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const push = (raw: unknown) => {
+    if (typeof raw !== 'string') return
+    const trimmed = raw.trim()
+    if (trimmed === '' || seen.has(trimmed)) return
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  if (primaryModel !== undefined) push(primaryModel)
+  if (Array.isArray(values)) {
+    for (const item of values) push(item)
+  }
+  return out
+}
+
+function defaultProfileName(presetId: ProviderPresetId, baseURL: string): string {
+  const preset = findProviderPreset(presetId)
+  if (presetId === 'custom-openai' || presetId === 'custom-anthropic') {
+    try {
+      const host = new URL(baseURL).hostname.replace(/^www\./, '')
+      if (host !== '' && host !== 'api.openai.com' && host !== 'api.anthropic.com') {
+        return host
+      }
+    } catch {
+      // 忽略无效 URL
+    }
+  }
+  return preset?.shortLabel ?? '自定义'
+}
+
+function normalizeStoredProfile(raw: unknown): StoredProviderProfile | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const item = raw as Partial<StoredProviderProfile>
+  if (
+    typeof item.id !== 'string' ||
+    item.id.trim() === '' ||
+    !isProviderPresetId(item.preset) ||
+    !isProviderProtocol(item.protocol) ||
+    typeof item.baseURL !== 'string' ||
+    typeof item.model !== 'string'
+  ) {
+    return null
+  }
+  const baseURL = normalizeBaseURL(item.baseURL)
+  const model = item.model.trim()
+  const models = sanitizeModelsArray(item.models, model)
+  const name =
+    typeof item.name === 'string' && item.name.trim() !== ''
+      ? item.name.trim().slice(0, 48)
+      : defaultProfileName(item.preset, baseURL)
+  return {
+    id: item.id.trim(),
+    name,
+    preset: item.preset,
+    protocol: item.protocol,
+    baseURL,
+    model,
+    models,
+    apiKey: typeof item.apiKey === 'string' ? item.apiKey.trim() : '',
+    reuseForSearch: item.reuseForSearch !== false,
+    reuseForVision: item.reuseForVision !== false,
+    updatedAt:
+      typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt)
+        ? item.updatedAt
+        : Date.now(),
+  }
+}
+
+function normalizeStoredWebSearch(raw: unknown): StoredWebSearchConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const item = raw as Partial<StoredWebSearchConfig>
+  if (!isWebSearchEngine(item.engine)) return undefined
+  let baseURL: string | undefined
+  if (typeof item.baseURL === 'string' && item.baseURL.trim() !== '') {
+    try {
+      baseURL = normalizeBaseURL(item.baseURL)
+    } catch {
+      return undefined
+    }
+  }
+  const model =
+    typeof item.model === 'string' && item.model.trim() !== '' ? item.model.trim() : undefined
+  return {
+    enabled: item.enabled !== false,
+    engine: item.engine,
+    apiKey: typeof item.apiKey === 'string' ? item.apiKey.trim() : '',
+    ...(baseURL !== undefined ? { baseURL } : {}),
+    ...(model !== undefined ? { model } : {}),
+    updatedAt:
+      typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt)
+        ? item.updatedAt
+        : Date.now(),
+  }
+}
+
+function readStoredConfigFile(configPath: string): StoredProviderConfigV2 | null {
   if (!existsSync(configPath)) return null
   try {
     const raw = readFileSync(configPath, 'utf8')
-    const parsed = JSON.parse(raw) as Partial<StoredProviderConfig>
+    const parsed = JSON.parse(raw) as Partial<StoredProviderConfigV2> &
+      Partial<StoredProviderConfig>
+    if (!parsed || typeof parsed !== 'object') return null
+
+    if (parsed.version === 2 && Array.isArray(parsed.profiles)) {
+      const profiles: StoredProviderProfile[] = []
+      const seenIds = new Set<string>()
+      for (const entry of parsed.profiles) {
+        const normalized = normalizeStoredProfile(entry)
+        if (normalized !== null && !seenIds.has(normalized.id)) {
+          seenIds.add(normalized.id)
+          profiles.push(normalized)
+        }
+      }
+      const webSearch = normalizeStoredWebSearch(parsed.webSearch)
+      if (profiles.length === 0 && webSearch === undefined) return null
+      const activeProfileId =
+        typeof parsed.activeProfileId === 'string' && seenIds.has(parsed.activeProfileId)
+          ? parsed.activeProfileId
+          : (profiles[0]?.id ?? '')
+      return {
+        version: 2,
+        activeProfileId,
+        profiles,
+        ...(webSearch !== undefined ? { webSearch } : {}),
+      }
+    }
+
     if (
-      !parsed ||
-      typeof parsed !== 'object' ||
       !isProviderPresetId(parsed.activePreset) ||
       !isProviderProtocol(parsed.protocol) ||
       typeof parsed.baseURL !== 'string' ||
@@ -506,12 +816,16 @@ function readStoredConfigFile(configPath: string): StoredProviderConfig | null {
       return null
     }
     const baseURL = normalizeBaseURL(parsed.baseURL)
-    return {
-      version: 1,
-      activePreset: parsed.activePreset,
+    const model = parsed.model.trim()
+    const profileId = `profile-${parsed.activePreset}`
+    const migrated: StoredProviderProfile = {
+      id: profileId,
+      name: defaultProfileName(parsed.activePreset, baseURL),
+      preset: parsed.activePreset,
       protocol: parsed.protocol,
       baseURL,
-      model: parsed.model.trim(),
+      model,
+      models: sanitizeModelsArray([], model),
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
       reuseForSearch: parsed.reuseForSearch !== false,
       reuseForVision: parsed.reuseForVision !== false,
@@ -520,12 +834,17 @@ function readStoredConfigFile(configPath: string): StoredProviderConfig | null {
           ? parsed.updatedAt
           : Date.now(),
     }
+    return {
+      version: 2,
+      activeProfileId: profileId,
+      profiles: [migrated],
+    }
   } catch {
     return null
   }
 }
 
-function writeStoredConfigFile(configPath: string, config: StoredProviderConfig): void {
+function writeStoredConfigFile(configPath: string, config: StoredProviderConfigV2): void {
   const dir = dirname(configPath)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const tmpPath = `${configPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
@@ -625,8 +944,37 @@ export function createProviderConfigStore(
   const testTimeoutMs = options.testTimeoutMs ?? DEFAULT_TEST_TIMEOUT_MS
   const allowRemoteWrite = env.ALLOW_REMOTE_PROVIDER_CONFIG === '1'
 
-  let stored: StoredProviderConfig | null =
+  let stored: StoredProviderConfigV2 | null =
     options.ignoreStoredProviderConfig === true ? null : readStoredConfigFile(configPath)
+
+  const getActiveStoredProfile = (): StoredProviderProfile | null => {
+    if (stored === null || stored.profiles.length === 0) return null
+    return (
+      stored.profiles.find((item) => item.id === stored!.activeProfileId) ??
+      stored.profiles[0] ??
+      null
+    )
+  }
+
+  const findStoredProfileById = (profileId: string | undefined): StoredProviderProfile | null => {
+    if (stored === null || profileId === undefined || profileId.trim() === '') return null
+    return stored.profiles.find((item) => item.id === profileId.trim()) ?? null
+  }
+
+  const toPublicProfile = (profile: StoredProviderProfile): ProviderProfilePublicView => ({
+    id: profile.id,
+    name: profile.name,
+    preset: profile.preset,
+    protocol: profile.protocol,
+    baseURL: profile.baseURL,
+    model: profile.model,
+    models: profile.models,
+    hasApiKey: profile.apiKey !== '',
+    apiKeyMasked: maskApiKey(profile.apiKey),
+    reuseForSearch: profile.reuseForSearch,
+    reuseForVision: profile.reuseForVision,
+    updatedAt: profile.updatedAt,
+  })
 
   const resolveFromEnv = (): EffectiveProviderConfig => {
     const envProvider = nonEmpty(env.VITE_AGENT_PROVIDER)
@@ -709,29 +1057,124 @@ export function createProviderConfigStore(
   }
 
   const resolveEffective = (): EffectiveProviderConfig => {
-    if (stored !== null) {
-      const preset = findProviderPreset(stored.activePreset) ?? PROVIDER_PRESETS[0]!
-      const configured = stored.apiKey !== '' || !preset.requiresApiKey
+    const activeProfile = getActiveStoredProfile()
+    if (activeProfile !== null) {
+      const preset = findProviderPreset(activeProfile.preset) ?? PROVIDER_PRESETS[0]!
+      const configured = activeProfile.apiKey !== '' || !preset.requiresApiKey
       return {
         source: 'file',
         configured,
-        activePreset: stored.activePreset,
-        providerLabel: preset.shortLabel,
-        protocol: stored.protocol,
-        baseURL: stored.baseURL,
-        model: stored.model || preset.defaultModel,
-        apiKey: stored.apiKey,
-        reuseForSearch: stored.reuseForSearch,
-        reuseForVision: stored.reuseForVision,
-        updatedAt: stored.updatedAt,
+        activeProfileId: activeProfile.id,
+        activePreset: activeProfile.preset,
+        providerLabel: activeProfile.name || preset.shortLabel,
+        protocol: activeProfile.protocol,
+        baseURL: activeProfile.baseURL,
+        model: activeProfile.model || preset.defaultModel,
+        apiKey: activeProfile.apiKey,
+        reuseForSearch: activeProfile.reuseForSearch,
+        reuseForVision: activeProfile.reuseForVision,
+        updatedAt: activeProfile.updatedAt,
       }
     }
     return resolveFromEnv()
   }
 
+  const toWebSearchPublicView = (
+    effective: EffectiveProviderConfig,
+  ): WebSearchSettingsPublicView => {
+    const saved = stored?.webSearch
+    if (saved !== undefined) {
+      const hasApiKey = saved.apiKey !== ''
+      const keyless = isKeylessSearchEngine(saved.engine)
+      return {
+        configured: saved.enabled && (keyless || hasApiKey),
+        enabled: saved.enabled,
+        source: 'file',
+        engine: saved.engine,
+        baseURL: saved.baseURL ?? DEFAULT_WEB_SEARCH_BASE_URLS[saved.engine],
+        model: saved.model ?? DEFAULT_WEB_SEARCH_MODELS[saved.engine],
+        hasApiKey,
+        apiKeyMasked: maskApiKey(saved.apiKey),
+        updatedAt: saved.updatedAt,
+      }
+    }
+
+    const envSearchKey = nonEmpty(env.WEB_SEARCH_API_KEY)
+    const envSearchBase = nonEmpty(env.WEB_SEARCH_BASE_URL)
+    const envSearchModel = nonEmpty(env.WEB_SEARCH_MODEL)
+    const envEngineRaw = nonEmpty(env.WEB_SEARCH_ENGINE)
+    const envEngine: WebSearchEngine = isWebSearchEngine(envEngineRaw) ? envEngineRaw : 'deepseek'
+    if (envSearchKey !== undefined || envSearchBase !== undefined) {
+      const key = envSearchKey ?? nonEmpty(env.OPENAI_API_KEY) ?? ''
+      const keyless = isKeylessSearchEngine(envEngine)
+      return {
+        configured: keyless || key !== '',
+        enabled: keyless || key !== '',
+        source: 'env',
+        engine: envEngine,
+        baseURL: envSearchBase ?? DEFAULT_WEB_SEARCH_BASE_URLS[envEngine],
+        model: envSearchModel ?? DEFAULT_WEB_SEARCH_MODELS[envEngine],
+        hasApiKey: key !== '',
+        apiKeyMasked: maskApiKey(key),
+      }
+    }
+
+    if (
+      effective.source === 'file' &&
+      effective.reuseForSearch &&
+      effective.apiKey !== '' &&
+      (effective.activePreset === 'deepseek' || effective.activePreset === 'anthropic')
+    ) {
+      const engine: WebSearchEngine =
+        effective.activePreset === 'anthropic' ? 'anthropic' : 'deepseek'
+      return {
+        configured: true,
+        enabled: true,
+        source: 'provider',
+        engine,
+        baseURL: engine === 'anthropic' ? effective.baseURL : DEFAULT_WEB_SEARCH_BASE_URLS.deepseek,
+        model:
+          envSearchModel ??
+          (engine === 'anthropic' ? effective.model : DEFAULT_WEB_SEARCH_MODELS.deepseek),
+        hasApiKey: true,
+        apiKeyMasked: maskApiKey(effective.apiKey),
+      }
+    }
+
+    if (effective.source !== 'file') {
+      const envOpenAIKey = nonEmpty(env.OPENAI_API_KEY)
+      if (envOpenAIKey !== undefined) {
+        return {
+          configured: true,
+          enabled: true,
+          source: 'env',
+          engine: 'deepseek',
+          baseURL: DEFAULT_WEB_SEARCH_BASE_URLS.deepseek,
+          model: envSearchModel ?? DEFAULT_WEB_SEARCH_MODELS.deepseek,
+          hasApiKey: true,
+          apiKeyMasked: maskApiKey(envOpenAIKey),
+        }
+      }
+    }
+
+    return {
+      configured: true,
+      enabled: true,
+      source: 'builtin',
+      engine: 'auto',
+      baseURL: '',
+      model: '',
+      hasApiKey: false,
+      apiKeyMasked: '',
+    }
+  }
+
   const toPublicView = (effective: EffectiveProviderConfig): ProviderSettingsPublicView => ({
     configured: effective.configured,
     source: effective.source,
+    ...(effective.activeProfileId !== undefined
+      ? { activeProfileId: effective.activeProfileId }
+      : {}),
     activePreset: effective.activePreset,
     providerLabel: effective.providerLabel,
     protocol: effective.protocol,
@@ -742,7 +1185,9 @@ export function createProviderConfigStore(
     reuseForSearch: effective.reuseForSearch,
     reuseForVision: effective.reuseForVision,
     ...(effective.updatedAt !== undefined ? { updatedAt: effective.updatedAt } : {}),
+    profiles: stored !== null ? stored.profiles.map(toPublicProfile) : [],
     presets: PROVIDER_PRESETS,
+    webSearch: toWebSearchPublicView(effective),
   })
 
   const resetToEnv = (): ProviderSettingsPublicView => {
@@ -758,6 +1203,151 @@ export function createProviderConfigStore(
       return resetToEnv()
     }
 
+    if (payload.webSearch !== undefined) {
+      const ws = payload.webSearch
+      const existing = stored?.webSearch
+      if (ws.engine !== undefined && !isWebSearchEngine(ws.engine)) {
+        throw new ProviderConfigValidationError(`不支持的搜索引擎：${ws.engine}`)
+      }
+      const engine: WebSearchEngine = ws.engine ?? existing?.engine ?? 'auto'
+      const keyless = isKeylessSearchEngine(engine)
+      let nextBaseURL: string | undefined
+      if (engine === 'auto') {
+        nextBaseURL = undefined
+      } else if (ws.baseURL !== undefined) {
+        const trimmedBase = ws.baseURL.trim()
+        nextBaseURL = trimmedBase === '' ? undefined : normalizeBaseURL(trimmedBase)
+      } else if (existing !== undefined && existing.engine === engine) {
+        nextBaseURL = existing.baseURL
+      }
+      const effectiveTargetURL = nextBaseURL ?? DEFAULT_WEB_SEARCH_BASE_URLS[engine]
+      const existingEffectiveURL =
+        existing !== undefined
+          ? (existing.baseURL ?? DEFAULT_WEB_SEARCH_BASE_URLS[existing.engine])
+          : undefined
+      const canReuseSavedSearchKey =
+        existing !== undefined &&
+        existing.apiKey !== '' &&
+        existing.engine === engine &&
+        existingEffectiveURL !== undefined &&
+        effectiveTargetURL !== '' &&
+        safeOriginOf(existingEffectiveURL) === safeOriginOf(effectiveTargetURL)
+
+      let nextApiKey: string
+      if (ws.clearApiKey === true) {
+        nextApiKey = ''
+      } else if (typeof ws.apiKey === 'string' && ws.apiKey.trim() !== '') {
+        nextApiKey = ws.apiKey.trim()
+      } else if (canReuseSavedSearchKey) {
+        nextApiKey = existing.apiKey
+      } else {
+        nextApiKey = ''
+      }
+
+      const nextEnabled =
+        ws.clearApiKey === true
+          ? keyless
+            ? (ws.enabled ?? existing?.enabled ?? true)
+            : false
+          : typeof ws.enabled === 'boolean'
+            ? ws.enabled
+            : keyless || nextApiKey !== ''
+      if (nextEnabled && !keyless && nextApiKey === '') {
+        throw new ProviderConfigValidationError('请填写联网搜索 API Key 后再启用')
+      }
+
+      let nextModel: string | undefined
+      if (ws.model !== undefined) {
+        const trimmedModel = ws.model.trim()
+        nextModel = trimmedModel === '' ? undefined : trimmedModel
+      } else if (existing !== undefined && existing.engine === engine) {
+        nextModel = existing.model
+      }
+
+      const nextWebSearch: StoredWebSearchConfig = {
+        enabled: nextEnabled,
+        engine,
+        apiKey: nextApiKey,
+        ...(nextBaseURL !== undefined ? { baseURL: nextBaseURL } : {}),
+        ...(nextModel !== undefined ? { model: nextModel } : {}),
+        updatedAt: Date.now(),
+      }
+      const nextStored: StoredProviderConfigV2 = {
+        version: 2,
+        activeProfileId: stored?.activeProfileId ?? '',
+        profiles: stored?.profiles ?? [],
+        webSearch: nextWebSearch,
+      }
+      writeStoredConfigFile(configPath, nextStored)
+      stored = nextStored
+      return toPublicView(resolveEffective())
+    }
+
+    if (typeof payload.deleteProfileId === 'string' && payload.deleteProfileId.trim() !== '') {
+      const deleteId = payload.deleteProfileId.trim()
+      if (stored === null) {
+        return toPublicView(resolveEffective())
+      }
+      const remaining = stored.profiles.filter((item) => item.id !== deleteId)
+      if (remaining.length === 0) {
+        if (stored.webSearch !== undefined) {
+          const nextStored: StoredProviderConfigV2 = {
+            version: 2,
+            activeProfileId: '',
+            profiles: [],
+            webSearch: stored.webSearch,
+          }
+          writeStoredConfigFile(configPath, nextStored)
+          stored = nextStored
+          return toPublicView(resolveEffective())
+        }
+        return resetToEnv()
+      }
+      const nextActiveId =
+        stored.activeProfileId === deleteId ? remaining[0]!.id : stored.activeProfileId
+      const nextStored: StoredProviderConfigV2 = {
+        version: 2,
+        activeProfileId: nextActiveId,
+        profiles: remaining,
+        ...(stored.webSearch !== undefined ? { webSearch: stored.webSearch } : {}),
+      }
+      writeStoredConfigFile(configPath, nextStored)
+      stored = nextStored
+      return toPublicView(resolveEffective())
+    }
+
+    if (typeof payload.activateProfileId === 'string' && payload.activateProfileId.trim() !== '') {
+      const targetId = payload.activateProfileId.trim()
+      const target = findStoredProfileById(targetId)
+      if (target === null || stored === null) {
+        throw new ProviderConfigValidationError('未找到指定的服务商配置')
+      }
+      const nextModel =
+        typeof payload.model === 'string' && payload.model.trim() !== ''
+          ? payload.model.trim()
+          : target.model
+      const nextModels = sanitizeModelsArray(target.models, nextModel)
+      const nextProfiles = stored.profiles.map((item) =>
+        item.id === target.id
+          ? {
+              ...item,
+              model: nextModel,
+              models: nextModels,
+              updatedAt: Date.now(),
+            }
+          : item,
+      )
+      const nextStored: StoredProviderConfigV2 = {
+        version: 2,
+        activeProfileId: target.id,
+        profiles: nextProfiles,
+        ...(stored.webSearch !== undefined ? { webSearch: stored.webSearch } : {}),
+      }
+      writeStoredConfigFile(configPath, nextStored)
+      stored = nextStored
+      return toPublicView(resolveEffective())
+    }
+
     const current = resolveEffective()
     if (payload.activePreset !== undefined && !isProviderPresetId(payload.activePreset)) {
       throw new ProviderConfigValidationError(`不支持的供应商预设：${payload.activePreset}`)
@@ -766,37 +1356,65 @@ export function createProviderConfigStore(
       throw new ProviderConfigValidationError(`不支持的接口协议：${payload.protocol}`)
     }
 
-    const presetId: ProviderPresetId = payload.activePreset ?? current.activePreset
-    const preset = findProviderPreset(presetId) ?? PROVIDER_PRESETS[0]!
+    const requestedProfileId =
+      typeof payload.profileId === 'string' && payload.profileId.trim() !== ''
+        ? payload.profileId.trim()
+        : undefined
+    const isExplicitNew = requestedProfileId === '__new__'
+    const existingById = isExplicitNew ? null : findStoredProfileById(requestedProfileId)
 
-    const protocol: ProviderProtocol = payload.protocol ?? preset.protocol
+    const presetId: ProviderPresetId =
+      payload.activePreset ?? existingById?.preset ?? current.activePreset
+    const preset = findProviderPreset(presetId) ?? PROVIDER_PRESETS[0]!
+    const protocol: ProviderProtocol = payload.protocol ?? existingById?.protocol ?? preset.protocol
 
     const rawBaseURL =
       typeof payload.baseURL === 'string' && payload.baseURL.trim() !== ''
         ? payload.baseURL
-        : presetId !== current.activePreset
-          ? preset.defaultBaseURL
-          : current.baseURL
+        : existingById !== null
+          ? existingById.baseURL
+          : !isExplicitNew && presetId === current.activePreset
+            ? current.baseURL
+            : preset.defaultBaseURL
     const baseURL = normalizeBaseURL(rawBaseURL)
+
+    const matchedSameProfile =
+      existingById ??
+      (!isExplicitNew && stored !== null
+        ? (stored.profiles.find(
+            (item) =>
+              item.preset === presetId &&
+              item.protocol === protocol &&
+              safeOriginOf(item.baseURL) === safeOriginOf(baseURL),
+          ) ?? null)
+        : null)
 
     const rawModel =
       typeof payload.model === 'string' && payload.model.trim() !== ''
         ? payload.model.trim()
-        : presetId !== current.activePreset
-          ? preset.defaultModel
-          : current.model
+        : matchedSameProfile !== null
+          ? matchedSameProfile.model
+          : !isExplicitNew && presetId === current.activePreset
+            ? current.model
+            : preset.defaultModel
     if (rawModel === '') {
       throw new ProviderConfigValidationError('模型名称不能为空')
     }
 
     let nextApiKey: string
+    const sameProfileOriginReusable =
+      matchedSameProfile !== null &&
+      matchedSameProfile.apiKey !== '' &&
+      matchedSameProfile.protocol === protocol &&
+      safeOriginOf(matchedSameProfile.baseURL) === safeOriginOf(baseURL)
     if (payload.clearApiKey === true) {
       nextApiKey = ''
     } else if (typeof payload.apiKey === 'string' && payload.apiKey.trim() !== '') {
       nextApiKey = payload.apiKey.trim()
-    } else if (canReuseExistingKey(current, presetId, protocol, baseURL)) {
-      // 仅当预设、协议与 Base URL origin 均未变化时才复用已有密钥，绝不跨供应商外泄
-      nextApiKey = stored?.apiKey ?? current.apiKey
+    } else if (sameProfileOriginReusable) {
+      nextApiKey = matchedSameProfile.apiKey
+    } else if (!isExplicitNew && canReuseExistingKey(current, presetId, protocol, baseURL)) {
+      nextApiKey = current.apiKey
     } else if (!preset.requiresApiKey) {
       nextApiKey = ''
     } else {
@@ -805,26 +1423,61 @@ export function createProviderConfigStore(
       )
     }
 
-    const nextConfig: StoredProviderConfig = {
-      version: 1,
-      activePreset: presetId,
+    const nextProfileId =
+      matchedSameProfile?.id ??
+      (requestedProfileId !== undefined && !isExplicitNew
+        ? requestedProfileId
+        : `profile-${presetId}-${randomBytes(3).toString('hex')}`)
+
+    const nextName =
+      typeof payload.name === 'string' && payload.name.trim() !== ''
+        ? payload.name.trim().slice(0, 48)
+        : matchedSameProfile !== null
+          ? matchedSameProfile.name
+          : defaultProfileName(presetId, baseURL)
+
+    const nextModels = sanitizeModelsArray(
+      payload.models !== undefined ? payload.models : matchedSameProfile?.models,
+      rawModel,
+    )
+
+    const nextProfile: StoredProviderProfile = {
+      id: nextProfileId,
+      name: nextName,
+      preset: presetId,
       protocol,
       baseURL,
       model: rawModel,
+      models: nextModels,
       apiKey: nextApiKey,
       reuseForSearch:
         typeof payload.reuseForSearch === 'boolean'
           ? payload.reuseForSearch
-          : current.reuseForSearch,
+          : (matchedSameProfile?.reuseForSearch ?? current.reuseForSearch),
       reuseForVision:
         typeof payload.reuseForVision === 'boolean'
           ? payload.reuseForVision
-          : current.reuseForVision,
+          : (matchedSameProfile?.reuseForVision ?? current.reuseForVision),
       updatedAt: Date.now(),
     }
 
-    writeStoredConfigFile(configPath, nextConfig)
-    stored = nextConfig
+    const existingList = stored?.profiles ?? []
+    const hasExisting = existingList.some((item) => item.id === nextProfile.id)
+    const nextProfiles = hasExisting
+      ? existingList.map((item) => (item.id === nextProfile.id ? nextProfile : item))
+      : [...existingList, nextProfile]
+
+    const shouldActivate =
+      payload.activate !== false || stored === null || stored.activeProfileId === ''
+    const nextStored: StoredProviderConfigV2 = {
+      version: 2,
+      activeProfileId: shouldActivate || stored === null ? nextProfile.id : stored.activeProfileId,
+      profiles: nextProfiles,
+      ...(stored?.webSearch !== undefined ? { webSearch: stored.webSearch } : {}),
+    }
+
+    writeStoredConfigFile(configPath, nextStored)
+    stored = nextStored
     return toPublicView(resolveEffective())
   }
 
@@ -877,9 +1530,17 @@ export function createProviderConfigStore(
     }
 
     const rawDraftKey = typeof payload.apiKey === 'string' ? payload.apiKey.trim() : ''
+    const targetProfile = findStoredProfileById(payload.profileId)
+    const canReuseProfileKey =
+      targetProfile !== null &&
+      targetProfile.apiKey !== '' &&
+      targetProfile.protocol === protocol &&
+      safeOriginOf(targetProfile.baseURL) === safeOriginOf(baseURL)
     let resolvedKey = ''
     if (rawDraftKey !== '') {
       resolvedKey = rawDraftKey
+    } else if (canReuseProfileKey) {
+      resolvedKey = targetProfile.apiKey
     } else if (canReuseExistingKey(current, presetId, protocol, baseURL)) {
       resolvedKey = current.apiKey
     } else if (!preset.requiresApiKey) {
@@ -1004,6 +1665,219 @@ export function createProviderConfigStore(
     }
   }
 
+  const listModels = async (payload: ProviderModelsPayload = {}): Promise<ProviderModelsResult> => {
+    const current = resolveEffective()
+    const targetProfile = findStoredProfileById(payload.profileId)
+    if (payload.activePreset !== undefined && !isProviderPresetId(payload.activePreset)) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        models: [],
+        message: `不支持的服务商预设：${payload.activePreset}`,
+      }
+    }
+    if (payload.protocol !== undefined && !isProviderProtocol(payload.protocol)) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        models: [],
+        message: `不支持的接口协议：${payload.protocol}`,
+      }
+    }
+
+    const presetId: ProviderPresetId =
+      payload.activePreset ?? targetProfile?.preset ?? current.activePreset
+    const preset = findProviderPreset(presetId) ?? PROVIDER_PRESETS[0]!
+    const protocol: ProviderProtocol =
+      payload.protocol ?? targetProfile?.protocol ?? preset.protocol
+
+    let baseURL: string
+    try {
+      const candidateURL =
+        typeof payload.baseURL === 'string' && payload.baseURL.trim() !== ''
+          ? payload.baseURL
+          : (targetProfile?.baseURL ??
+            (presetId !== current.activePreset ? preset.defaultBaseURL : current.baseURL))
+      baseURL = normalizeBaseURL(candidateURL)
+    } catch (error) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        models: [],
+        message: error instanceof Error ? error.message : '接口地址格式不正确',
+      }
+    }
+
+    const rawDraftKey = typeof payload.apiKey === 'string' ? payload.apiKey.trim() : ''
+    const canReuseProfileKey =
+      targetProfile !== null &&
+      targetProfile.apiKey !== '' &&
+      targetProfile.protocol === protocol &&
+      safeOriginOf(targetProfile.baseURL) === safeOriginOf(baseURL)
+    let resolvedKey = ''
+    if (rawDraftKey !== '') {
+      resolvedKey = rawDraftKey
+    } else if (canReuseProfileKey) {
+      resolvedKey = targetProfile.apiKey
+    } else if (canReuseExistingKey(current, presetId, protocol, baseURL)) {
+      resolvedKey = current.apiKey
+    } else if (!preset.requiresApiKey) {
+      resolvedKey = 'ollama'
+    }
+
+    if (resolvedKey === '' && preset.requiresApiKey) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        models: [],
+        message: '请先填写 API Key 再获取模型列表',
+      }
+    }
+
+    if (shouldCheckDns) {
+      const hostname = new URL(baseURL).hostname.replace(/^\[|\]$/g, '')
+      if (isIP(hostname) === 0 && !isLoopbackHostname(hostname)) {
+        try {
+          const addresses = await lookupAddresses(hostname)
+          if (addresses.some((addr) => isBlockedSsrfIp(addr))) {
+            return {
+              ok: false,
+              latencyMs: 0,
+              models: [],
+              message: '出于安全限制，目标域名解析到了受禁地址，已阻断请求',
+            }
+          }
+        } catch {
+          // DNS 无法解析交由后续 fetch 报错
+        }
+      }
+    }
+
+    const startedAt = Date.now()
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), testTimeoutMs)
+    try {
+      const targetURL = `${baseURL}/models`
+      const headers: Record<string, string> = { accept: 'application/json' }
+      if (protocol === 'anthropic') {
+        if (resolvedKey !== '') headers['x-api-key'] = resolvedKey
+        headers['anthropic-version'] = '2023-06-01'
+      } else if (resolvedKey !== '') {
+        headers.authorization = `Bearer ${resolvedKey}`
+      }
+
+      const upstream = await fetchImpl(targetURL, {
+        method: 'GET',
+        headers,
+        redirect: 'error',
+        signal: controller.signal,
+      })
+      const latencyMs = Math.max(1, Date.now() - startedAt)
+      const text = await readBoundedText(upstream, 512 * 1024).catch(() => '')
+
+      if (!upstream.ok) {
+        const detail = scrubSecretFromText(extractUpstreamErrorMessage(text), resolvedKey).slice(
+          0,
+          200,
+        )
+        return {
+          ok: false,
+          status: upstream.status,
+          latencyMs,
+          models: [],
+          message: diagnoseHttpError(upstream.status, detail),
+        }
+      }
+
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(text) as unknown
+      } catch {
+        return {
+          ok: false,
+          status: upstream.status,
+          latencyMs,
+          models: [],
+          message: '该接口未返回标准 JSON 模型列表，请手动添加模型名',
+        }
+      }
+
+      const rawList: unknown[] = Array.isArray(parsed)
+        ? parsed
+        : typeof parsed === 'object' && parsed !== null
+          ? Array.isArray((parsed as { data?: unknown }).data)
+            ? (parsed as { data: unknown[] }).data
+            : Array.isArray((parsed as { models?: unknown }).models)
+              ? (parsed as { models: unknown[] }).models
+              : []
+          : []
+
+      const seen = new Set<string>()
+      const models: RemoteModelItem[] = []
+      for (const entry of rawList) {
+        if (typeof entry === 'string') {
+          const id = entry.trim()
+          if (id !== '' && !seen.has(id)) {
+            seen.add(id)
+            models.push({ id })
+          }
+          continue
+        }
+        if (typeof entry !== 'object' || entry === null) continue
+        const rec = entry as Record<string, unknown>
+        const rawId =
+          typeof rec.id === 'string' ? rec.id : typeof rec.name === 'string' ? rec.name : ''
+        const id = rawId.trim()
+        if (id === '' || seen.has(id)) continue
+        seen.add(id)
+        const label =
+          typeof rec.display_name === 'string' && rec.display_name.trim() !== ''
+            ? rec.display_name.trim()
+            : undefined
+        const ownedBy =
+          typeof rec.owned_by === 'string' && rec.owned_by.trim() !== ''
+            ? rec.owned_by.trim()
+            : undefined
+        models.push({
+          id,
+          ...(label !== undefined ? { label } : {}),
+          ...(ownedBy !== undefined ? { ownedBy } : {}),
+        })
+      }
+
+      models.sort((a, b) => a.id.localeCompare(b.id))
+      return {
+        ok: true,
+        status: upstream.status,
+        latencyMs,
+        models,
+        message:
+          models.length > 0
+            ? `已获取 ${models.length} 个可用模型（${latencyMs}ms）`
+            : '接口已连通，但未返回可用模型列表，可手动输入添加',
+      }
+    } catch (error) {
+      const latencyMs = Math.max(1, Date.now() - startedAt)
+      if (error instanceof Error && error.name === 'AbortError') {
+        return {
+          ok: false,
+          latencyMs,
+          models: [],
+          message: `获取模型超时（>${Math.round(testTimeoutMs / 1000)}s），请检查接口地址或网络`,
+        }
+      }
+      const rawErrMsg = error instanceof Error ? error.message : String(error)
+      return {
+        ok: false,
+        latencyMs,
+        models: [],
+        message: `无法获取模型列表：${scrubSecretFromText(rawErrMsg, resolvedKey).slice(0, 200)}`,
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   const getProxyOptions = (): ProviderProxyOptions => {
     const effective = resolveEffective()
     let openaiKey = nonEmpty(env.OPENAI_API_KEY)
@@ -1044,44 +1918,266 @@ export function createProviderConfigStore(
     }
   }
 
-  const getWebSearchOptions = (): WebSearchOptions => {
+  const resolveImplicitKeyedSearch = (): {
+    readonly primaryEngine?: Exclude<WebSearchEngine, 'auto'>
+    readonly apiKey?: string
+    readonly baseURL?: string
+    readonly model?: string
+  } => {
     const effective = resolveEffective()
     const envSearchKey = nonEmpty(env.WEB_SEARCH_API_KEY)
     const envSearchBase = nonEmpty(env.WEB_SEARCH_BASE_URL)
     const envSearchModel = nonEmpty(env.WEB_SEARCH_MODEL)
+    const envEngineRaw = nonEmpty(env.WEB_SEARCH_ENGINE)
+    const envEngine =
+      isWebSearchEngine(envEngineRaw) && envEngineRaw !== 'auto' ? envEngineRaw : undefined
 
-    // 显式配置了专用 WEB_SEARCH_* 环境变量时原子生效，避免跨源混用密钥
     if (envSearchKey !== undefined || envSearchBase !== undefined) {
       const apiKey = envSearchKey ?? nonEmpty(env.OPENAI_API_KEY)
       return {
+        primaryEngine: envEngine ?? 'deepseek',
         ...(apiKey ? { apiKey } : {}),
         ...(envSearchBase ? { baseURL: envSearchBase } : {}),
         ...(envSearchModel ? { model: envSearchModel } : {}),
       }
     }
 
-    if (effective.source === 'file' && effective.reuseForSearch && effective.apiKey !== '') {
-      // web-search 默认走 DeepSeek Anthropic 兼容端点：只允许 DeepSeek 走默认端点，
-      // Anthropic 需配对自身 baseURL/model；严禁将 OpenAI / OpenRouter / 自定义密钥发往 DeepSeek
-      if (effective.activePreset === 'deepseek') {
-        return {
-          apiKey: effective.apiKey,
-          ...(envSearchModel ? { model: envSearchModel } : {}),
+    if (effective.source === 'file') {
+      if (effective.reuseForSearch && effective.apiKey !== '') {
+        if (effective.activePreset === 'deepseek') {
+          return {
+            primaryEngine: 'deepseek',
+            apiKey: effective.apiKey,
+            ...(envSearchModel ? { model: envSearchModel } : {}),
+          }
+        }
+        if (effective.activePreset === 'anthropic') {
+          return {
+            primaryEngine: 'anthropic',
+            apiKey: effective.apiKey,
+            baseURL: effective.baseURL,
+            model: envSearchModel ?? effective.model,
+          }
         }
       }
-      if (effective.activePreset === 'anthropic') {
+      return {}
+    }
+
+    const envOpenAIKey = nonEmpty(env.OPENAI_API_KEY)
+    if (envOpenAIKey !== undefined) {
+      return {
+        primaryEngine: 'deepseek',
+        apiKey: envOpenAIKey,
+        ...(envSearchModel ? { model: envSearchModel } : {}),
+      }
+    }
+    return {}
+  }
+
+  const testWebSearch = async (
+    payload: WebSearchTestPayload = {},
+  ): Promise<WebSearchTestResult> => {
+    const existing = stored?.webSearch
+    if (payload.engine !== undefined && !isWebSearchEngine(payload.engine)) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        engine: existing?.engine ?? 'auto',
+        message: `不支持的搜索引擎：${payload.engine}`,
+      }
+    }
+    const engine: WebSearchEngine = payload.engine ?? existing?.engine ?? 'auto'
+    const keyless = isKeylessSearchEngine(engine)
+
+    if (engine === 'auto') {
+      const implicit = resolveImplicitKeyedSearch()
+      const startedAt = Date.now()
+      try {
+        const result = await executeWebSearchQuery('OpenAI', {
+          engine: 'auto',
+          ...implicit,
+          fetchImpl,
+          timeoutMs: testTimeoutMs,
+        })
+        const latencyMs = Math.max(1, Date.now() - startedAt)
+        const hitLabel =
+          result.provider !== undefined
+            ? (WEB_SEARCH_ENGINE_LABELS[result.provider] ?? result.provider)
+            : '自动'
         return {
-          apiKey: effective.apiKey,
-          baseURL: effective.baseURL,
-          model: envSearchModel ?? effective.model,
+          ok: true,
+          latencyMs,
+          engine,
+          resultCount: result.sources.length,
+          message: `搜索连通成功（${hitLabel}），返回 ${result.sources.length} 条结果（${latencyMs}ms）`,
+        }
+      } catch (error) {
+        const latencyMs = Math.max(1, Date.now() - startedAt)
+        const rawErrMsg = error instanceof Error ? error.message : String(error)
+        return {
+          ok: false,
+          latencyMs,
+          engine,
+          message: `搜索测试失败：${scrubSecretFromText(rawErrMsg, implicit.apiKey ?? '').slice(0, 200)}`,
         }
       }
     }
 
-    const envOpenAIKey = nonEmpty(env.OPENAI_API_KEY)
+    let baseURL: string
+    try {
+      const rawBase =
+        typeof payload.baseURL === 'string' && payload.baseURL.trim() !== ''
+          ? payload.baseURL
+          : existing !== undefined && existing.engine === engine && existing.baseURL !== undefined
+            ? existing.baseURL
+            : DEFAULT_WEB_SEARCH_BASE_URLS[engine]
+      baseURL = normalizeBaseURL(rawBase)
+    } catch (error) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        engine,
+        message: error instanceof Error ? error.message : '搜索接口地址格式不正确',
+      }
+    }
+
+    const existingEffectiveURL =
+      existing !== undefined
+        ? (existing.baseURL ?? DEFAULT_WEB_SEARCH_BASE_URLS[existing.engine])
+        : undefined
+    const canReuseSavedKey =
+      existing !== undefined &&
+      existing.apiKey !== '' &&
+      existing.engine === engine &&
+      existingEffectiveURL !== undefined &&
+      safeOriginOf(existingEffectiveURL) === safeOriginOf(baseURL)
+
+    const rawDraftKey = typeof payload.apiKey === 'string' ? payload.apiKey.trim() : ''
+    let resolvedKey = ''
+    if (rawDraftKey !== '') {
+      resolvedKey = rawDraftKey
+    } else if (canReuseSavedKey) {
+      resolvedKey = existing.apiKey
+    } else {
+      const currentOptions = getWebSearchOptions()
+      const currentEngine: WebSearchEngine =
+        currentOptions.primaryEngine ?? currentOptions.engine ?? 'deepseek'
+      const currentBase = currentOptions.baseURL ?? DEFAULT_WEB_SEARCH_BASE_URLS[currentEngine]
+      if (
+        currentOptions.apiKey !== undefined &&
+        currentOptions.apiKey !== '' &&
+        currentEngine === engine &&
+        currentBase !== '' &&
+        safeOriginOf(currentBase) === safeOriginOf(baseURL)
+      ) {
+        resolvedKey = currentOptions.apiKey
+      }
+    }
+
+    if (!keyless && resolvedKey === '') {
+      return {
+        ok: false,
+        latencyMs: 0,
+        engine,
+        message: '请先填写该搜索引擎的 API Key 再测试',
+      }
+    }
+
+    if (shouldCheckDns) {
+      const hostname = new URL(baseURL).hostname.replace(/^\[|\]$/g, '')
+      if (isIP(hostname) === 0 && !isLoopbackHostname(hostname)) {
+        try {
+          const addresses = await lookupAddresses(hostname)
+          if (addresses.some((addr) => isBlockedSsrfIp(addr))) {
+            return {
+              ok: false,
+              latencyMs: 0,
+              engine,
+              message: '出于安全限制，目标域名解析到了受禁地址，已阻断测试请求',
+            }
+          }
+        } catch {
+          // DNS 无法解析交由后续 fetch 报错
+        }
+      }
+    }
+
+    const model =
+      typeof payload.model === 'string' && payload.model.trim() !== ''
+        ? payload.model.trim()
+        : existing !== undefined && existing.engine === engine && existing.model !== undefined
+          ? existing.model
+          : DEFAULT_WEB_SEARCH_MODELS[engine]
+
+    const startedAt = Date.now()
+    try {
+      const result = await executeWebSearchQuery('OpenAI', {
+        engine,
+        ...(resolvedKey !== '' ? { apiKey: resolvedKey } : {}),
+        baseURL,
+        ...(model !== '' ? { model } : {}),
+        fetchImpl,
+        timeoutMs: testTimeoutMs,
+      })
+      const latencyMs = Math.max(1, Date.now() - startedAt)
+      const hitLabel =
+        result.provider !== undefined
+          ? (WEB_SEARCH_ENGINE_LABELS[result.provider] ?? result.provider)
+          : (WEB_SEARCH_ENGINE_LABELS[engine] ?? engine)
+      return {
+        ok: true,
+        latencyMs,
+        engine,
+        resultCount: result.sources.length,
+        message: `搜索连通成功（${hitLabel}），返回 ${result.sources.length} 条结果（${latencyMs}ms）`,
+      }
+    } catch (error) {
+      const latencyMs = Math.max(1, Date.now() - startedAt)
+      const rawErrMsg = error instanceof Error ? error.message : String(error)
+      return {
+        ok: false,
+        latencyMs,
+        engine,
+        message: `搜索测试失败：${scrubSecretFromText(rawErrMsg, resolvedKey).slice(0, 200)}`,
+      }
+    }
+  }
+
+  const getWebSearchOptions = (): WebSearchOptions => {
+    const savedSearch = stored?.webSearch
+    if (savedSearch !== undefined) {
+      if (!savedSearch.enabled) {
+        return {}
+      }
+      if (savedSearch.engine === 'auto') {
+        const implicit = resolveImplicitKeyedSearch()
+        return {
+          engine: 'auto',
+          ...implicit,
+        }
+      }
+      if (isKeylessSearchEngine(savedSearch.engine)) {
+        return {
+          engine: savedSearch.engine,
+          ...(savedSearch.apiKey !== '' ? { apiKey: savedSearch.apiKey } : {}),
+          ...(savedSearch.baseURL !== undefined ? { baseURL: savedSearch.baseURL } : {}),
+        }
+      }
+      if (savedSearch.apiKey === '') {
+        return {}
+      }
+      return {
+        engine: savedSearch.engine,
+        apiKey: savedSearch.apiKey,
+        ...(savedSearch.baseURL !== undefined ? { baseURL: savedSearch.baseURL } : {}),
+        ...(savedSearch.model !== undefined ? { model: savedSearch.model } : {}),
+      }
+    }
+
+    const implicit = resolveImplicitKeyedSearch()
     return {
-      ...(envOpenAIKey ? { apiKey: envOpenAIKey } : {}),
-      ...(envSearchModel ? { model: envSearchModel } : {}),
+      engine: 'auto',
+      ...implicit,
     }
   }
 
@@ -1195,6 +2291,8 @@ export function createProviderConfigStore(
     update,
     resetToEnv,
     testConnection,
+    listModels,
+    testWebSearch,
     getProxyOptions,
     getWebSearchOptions,
     getVisionOptions,
@@ -1305,5 +2403,85 @@ export async function handleProviderTest(
   }
 
   const result = await store.testConnection(body)
+  return jsonResponse(200, result)
+}
+
+/** 处理 POST `/api/settings/providers/models` */
+export async function handleProviderModels(
+  request: Request,
+  store: ProviderConfigStore,
+  context?: ProviderRequestContext,
+): Promise<Response> {
+  if (request.method.toUpperCase() !== 'POST') {
+    return jsonResponse(405, { error: 'method not allowed' })
+  }
+  const effectiveContext: ProviderRequestContext = {
+    ...context,
+    headers: context?.headers ?? request.headers,
+  }
+  if (!store.isWriteAllowed(effectiveContext)) {
+    return jsonResponse(403, {
+      error: '出于安全限制，仅允许在本机同源环境获取服务商模型列表',
+    })
+  }
+
+  let body: ProviderModelsPayload = {}
+  const rawText = await request.text().catch(() => '')
+  if (rawText.trim() !== '') {
+    if (!isJsonContentType(request)) {
+      return jsonResponse(415, { error: '请求头 Content-Type 必须为 application/json' })
+    }
+    try {
+      const parsed = JSON.parse(rawText) as unknown
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        return jsonResponse(400, { error: '请求体必须为 JSON 对象' })
+      }
+      body = parsed as ProviderModelsPayload
+    } catch {
+      return jsonResponse(400, { error: '无效的 JSON 请求体' })
+    }
+  }
+
+  const result = await store.listModels(body)
+  return jsonResponse(200, result)
+}
+
+/** 处理 POST `/api/settings/providers/search-test` */
+export async function handleWebSearchTest(
+  request: Request,
+  store: ProviderConfigStore,
+  context?: ProviderRequestContext,
+): Promise<Response> {
+  if (request.method.toUpperCase() !== 'POST') {
+    return jsonResponse(405, { error: 'method not allowed' })
+  }
+  const effectiveContext: ProviderRequestContext = {
+    ...context,
+    headers: context?.headers ?? request.headers,
+  }
+  if (!store.isWriteAllowed(effectiveContext)) {
+    return jsonResponse(403, {
+      error: '出于安全限制，仅允许在本机同源环境发起联网搜索测试',
+    })
+  }
+
+  let body: WebSearchTestPayload = {}
+  const rawText = await request.text().catch(() => '')
+  if (rawText.trim() !== '') {
+    if (!isJsonContentType(request)) {
+      return jsonResponse(415, { error: '请求头 Content-Type 必须为 application/json' })
+    }
+    try {
+      const parsed = JSON.parse(rawText) as unknown
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        return jsonResponse(400, { error: '请求体必须为 JSON 对象' })
+      }
+      body = parsed as WebSearchTestPayload
+    } catch {
+      return jsonResponse(400, { error: '无效的 JSON 请求体' })
+    }
+  }
+
+  const result = await store.testWebSearch(body)
   return jsonResponse(200, result)
 }

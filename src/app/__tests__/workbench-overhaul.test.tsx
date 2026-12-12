@@ -205,6 +205,7 @@ describe('前端工作台全面改造集成测试', () => {
 
     // 在统一指令栏设置思考强度
     const commandBar = screen.getByTestId('command-bar-docked')
+    fireEvent.click(within(commandBar).getByTestId('thinking-effort-trigger'))
     fireEvent.click(within(commandBar).getByTestId('thinking-effort-high'))
 
     const savedPrefs = JSON.parse(window.localStorage.getItem(WORKBENCH_PREFS_KEY) ?? '{}') as {

@@ -164,7 +164,7 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
 
     // 1. 卡片默认可见的只有工具名、状态、耗时与受影响元素标签
     await expect(turn.locator('.exec-card')).toHaveCount(1)
-    await expect(card.locator('.exec-tool')).toContainText('create_elements')
+    await expect(card.locator('.exec-tool')).toContainText('添加元素')
     await expect(card.locator('.exec-status')).toHaveText('成功')
     await expect(card.locator('.exec-duration')).toHaveText(/^\d+ ms$/)
     await expect(toggle).toBeVisible()

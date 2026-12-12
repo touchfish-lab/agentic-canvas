@@ -192,6 +192,27 @@ export function EpisodeExecutionGroup({
   )
 }
 
+const TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  web_search: '联网搜索',
+  research_web: '资料检索',
+  create_elements: '添加元素',
+  update_elements: '修改元素',
+  delete_elements: '删除元素',
+  connect_elements: '连接元素',
+  arrange_elements: '整理排版',
+  get_canvas_state: '读取画布',
+  search_elements: '查找元素',
+  create_scene: '生成结构图',
+  reflow_scene: '重排结构',
+  generate_image: '生成图片',
+  analyze_reference: '解析参考图',
+  summarize_history: '整理对话摘要',
+}
+
+function formatToolDisplayName(toolName: string): string {
+  return TOOL_DISPLAY_NAMES[toolName] ?? toolName
+}
+
 export function ExecutionLog({
   records,
   episodes,
@@ -300,9 +321,9 @@ export function RecordCard({
   return (
     <div className="exec-card" data-call-id={record.callId}>
       <div className="exec-card-top">
-        <span className="exec-tool">
-          {record.toolName}
-          {record.step !== undefined && <em className="exec-step">Step {record.step}</em>}
+        <span className="exec-tool" title={record.toolName}>
+          {formatToolDisplayName(record.toolName)}
+          {record.step !== undefined && <em className="exec-step">第 {record.step} 步</em>}
         </span>
         <span className={`exec-status ${record.status}`}>
           {record.status === 'running' ? (

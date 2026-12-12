@@ -150,7 +150,7 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     const summary = within(log).getByTestId('exec-episode-summary')
     expect(summary).toHaveTextContent('1 次工具调用 · 影响 1 个元素')
     fireEvent.click(summary)
-    expect(within(log).getByText('create_elements')).toBeInTheDocument()
+    expect(within(log).getByText('添加元素')).toBeInTheDocument()
     expect(within(log).getByText('已创建 1 个元素')).toBeInTheDocument()
   })
 
@@ -324,12 +324,12 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     const summary = await screen.findByTestId('exec-episode-summary')
     expect(summary).toHaveTextContent('2 次工具调用 · 影响 1 个元素')
     fireEvent.click(summary)
-    const toolNames = await screen.findAllByText('create_elements')
+    const toolNames = await screen.findAllByText('添加元素')
     expect(toolNames).toHaveLength(2)
 
     const groups = document.querySelectorAll('article[data-episode]')
     expect(groups).toHaveLength(1)
-    expect(within(groups[0] as HTMLElement).getAllByText('create_elements')).toHaveLength(2)
+    expect(within(groups[0] as HTMLElement).getAllByText('添加元素')).toHaveLength(2)
   })
 })
 

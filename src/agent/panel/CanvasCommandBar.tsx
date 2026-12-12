@@ -1,3 +1,4 @@
+import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 /**
  * 统一画布指令栏（issue #192）：全应用唯一的画布主 Agent 输入入口，挂载于 `WorkbenchShell.commandBar` 插槽。
  *
@@ -44,21 +45,6 @@ import type { UseAgentHarnessResult } from './useAgentHarness'
 
 const LAUNCHER_PLACEHOLDER = '粘贴一段 PRD / OpenSpec / 会议纪要，或输入主题…'
 const DOCKED_PLACEHOLDER = '描述修改或继续创作，键入 @ 提及元素，或 / 选用画布技能…'
-
-const THINKING_EFFORTS: readonly { readonly value: ThinkingEffort; readonly label: string }[] = [
-  { value: 'off', label: '关闭' },
-  { value: 'low', label: '轻量' },
-  { value: 'medium', label: '标准' },
-  { value: 'high', label: '深度' },
-]
-
-const MODEL_PRESETS = [
-  'gpt-4o-mini',
-  'gpt-4.1',
-  'deepseek-chat',
-  'deepseek-reasoner',
-  'claude-sonnet-4-20250514',
-]
 
 function formatTokenCount(value: number): string {
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
@@ -128,6 +114,7 @@ export interface ActiveContextRefsSnapshot {
 export interface CanvasCommandBarProps {
   readonly ref?: Ref<CanvasCommandBarHandle>
   /** 画布是否为 0 个元素：true 显示居中破冰卡，false 显示底部常驻指令栏 */
+  readonly onFirstPrompt?: (text: string) => void
   readonly isEmptyCanvas: boolean
   readonly harness: UseAgentHarnessResult
   /** 当前画布选中元素 ID 列表，用于自动同步选区 Chip 与快捷动作胶囊 */
@@ -151,6 +138,7 @@ export interface CanvasCommandBarProps {
   readonly composerShortcutHint?: string
   readonly thinkingEffort?: ThinkingEffort
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
+  readonly modelControls?: WorkbenchModelProps
   readonly customModel?: string
   readonly onCustomModelChange?: (model: string) => void
   /** 离线演示模式下选区快捷动作的补充说明（仅用于悬停 title，不额外占高） */
@@ -166,6 +154,7 @@ export interface CanvasCommandBarProps {
 export function CanvasCommandBar({
   ref,
   isEmptyCanvas,
+  onFirstPrompt,
   harness,
   selectedIds,
   canvasElements,
@@ -178,10 +167,9 @@ export function CanvasCommandBar({
   onOpenFlawedOrderSample,
   modeLabel = 'Mock 模式',
   composerShortcutHint,
-  thinkingEffort = 'off',
+  thinkingEffort = 'none',
   onThinkingEffortChange,
-  customModel = '',
-  onCustomModelChange,
+  modelControls,
   quickActionHint,
   liveStatusMirroredInDrawer = false,
 }: CanvasCommandBarProps) {
@@ -213,14 +201,11 @@ export function CanvasCommandBar({
     readonly key: string
     readonly ids: readonly string[]
   }>({ key: '', ids: [] })
-  const [modelPopoverOpen, setModelPopoverOpen] = useState(false)
-  const [draftCustomModel, setDraftCustomModel] = useState(customModel)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const composerInputRef = useRef<HTMLTextAreaElement>(null)
   const contextControlRef = useRef<AddContextControlHandle>(null)
-  const modelWrapRef = useRef<HTMLDivElement>(null)
   const pastedInLauncherRef = useRef(false)
 
   const [mentionTurnTracker] = useState(() => {
@@ -247,16 +232,6 @@ export function CanvasCommandBar({
       pastedInLauncherRef.current = false
     }
   }, [isEmptyCanvas])
-
-  useEffect(() => {
-    if (!modelPopoverOpen) return
-    const onPointerDown = (event: PointerEvent) => {
-      if (modelWrapRef.current?.contains(event.target as Node) === true) return
-      setModelPopoverOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [modelPopoverOpen])
 
   const addImages = useCallback(
     async (files: readonly File[]) => {
@@ -533,6 +508,7 @@ export function CanvasCommandBar({
       mentionedElements: effectiveReferencedElements,
     })
     if (composed === '' && images.length === 0) return
+    if (isEmptyCanvas && trimmed) onFirstPrompt?.(trimmed)
     dispatchPrompt(composed, images, effectiveReferencedElements)
   }
 
@@ -885,98 +861,11 @@ export function CanvasCommandBar({
           </div>
         </div>
 
-        {(onThinkingEffortChange !== undefined || onCustomModelChange !== undefined) && (
-          <div className="composer-controls-bar command-bar-controls">
-            {onThinkingEffortChange !== undefined && (
-              <div className="thinking-effort-group" role="group" aria-label="思考强度">
-                <span className="thinking-effort-label">思考</span>
-                {THINKING_EFFORTS.map((item) => (
-                  <button
-                    key={item.value}
-                    type="button"
-                    disabled={busy}
-                    aria-pressed={thinkingEffort === item.value}
-                    data-testid={`thinking-effort-${item.value}`}
-                    className={`thinking-effort-btn${thinkingEffort === item.value ? ' active' : ''}`}
-                    onClick={() => onThinkingEffortChange(item.value)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            )}
-            {onCustomModelChange !== undefined && (
-              <div className="model-override-wrap" ref={modelWrapRef}>
-                <button
-                  type="button"
-                  className={`composer-pill-toggle${customModel !== '' ? ' active' : ''}`}
-                  data-testid="model-config-trigger"
-                  disabled={busy}
-                  onClick={() => {
-                    setModelPopoverOpen((prev) => {
-                      const next = !prev
-                      if (next) setDraftCustomModel(customModel)
-                      return next
-                    })
-                  }}
-                >
-                  {customModel !== '' ? `模型: ${customModel}` : '模型参数'}
-                </button>
-                {modelPopoverOpen && (
-                  <div className="model-override-popover" data-testid="model-config-popover">
-                    <div className="model-override-title">自定义模型标识</div>
-                    <input
-                      type="text"
-                      className="model-override-input"
-                      aria-label="自定义模型名称"
-                      placeholder="留空则沿用环境变量默认模型"
-                      value={draftCustomModel}
-                      onChange={(event) => setDraftCustomModel(event.target.value)}
-                    />
-                    <div className="model-preset-chips">
-                      {MODEL_PRESETS.map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          className="model-preset-chip"
-                          onClick={() => {
-                            setDraftCustomModel(preset)
-                            onCustomModelChange(preset)
-                            setModelPopoverOpen(false)
-                          }}
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="model-override-actions">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDraftCustomModel('')
-                          onCustomModelChange('')
-                          setModelPopoverOpen(false)
-                        }}
-                      >
-                        恢复默认
-                      </button>
-                      <button
-                        type="button"
-                        className="primary"
-                        onClick={() => {
-                          onCustomModelChange(draftCustomModel.trim())
-                          setModelPopoverOpen(false)
-                        }}
-                      >
-                        应用模型
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+        <WorkbenchControls
+          model={modelControls}
+          effort={thinkingEffort}
+          onEffort={onThinkingEffortChange}
+        />
 
         <div className="composer-hint command-bar-footer">
           {locked ? (

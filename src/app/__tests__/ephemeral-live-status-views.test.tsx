@@ -145,7 +145,7 @@ describe('#197 真实 App 多视图切换 exec-live-status 唯一性', () => {
     })
   })
 
-  it('运行中经「更多」菜单/主题选择器/设置抽屉打开展示页均被拦截，exec-live-status 仍为 1 节点', async () => {
+  it('运行中打开设置切换子页，exec-live-status 仍为 1 节点', async () => {
     let callIdx = 0
     let releaseSecondResponse!: () => void
     const secondResponseGate = new Promise<void>((resolve) => {
@@ -196,41 +196,14 @@ describe('#197 真实 App 多视图切换 exec-live-status 唯一性', () => {
       expect(screen.getAllByTestId('exec-live-status')).toHaveLength(1)
     })
 
-    // 1. 「更多」菜单直达展示页：被 harness.busy 门控拦截，提示且不卸载 Harness Provider
     fireEvent.click(screen.getByTestId('canvas-more-btn'))
-    fireEvent.click(screen.getByTestId('open-showcase-menu-item'))
-    await waitFor(() => {
-      expect(screen.getByTestId('app-global-toast')).toHaveTextContent('Agent 正在执行中')
-    })
-    expect(screen.queryByTestId('showcase-page')).toBeNull()
-    expect(screen.getAllByTestId('exec-live-status')).toHaveLength(1)
-
-    // 2. 「更多 → 主题与外观 → 查看炫彩产品展示页」同样被拦截
-    fireEvent.click(screen.getByTestId('canvas-more-btn'))
-    fireEvent.click(screen.getByTestId('canvas-more-theme-item'))
-    fireEvent.click(await screen.findByTestId('popover-open-showcase-btn'))
-    expect(screen.queryByTestId('showcase-page')).toBeNull()
-    expect(screen.getAllByTestId('exec-live-status')).toHaveLength(1)
-
-    // 3. 设置抽屉内的展示页入口同样共用安全门控
+    expect(screen.queryByTestId('open-showcase-menu-item')).toBeNull()
+    fireEvent.keyDown(window, { key: 'Escape' })
     fireEvent.click(screen.getByRole('button', { name: '设置' }))
-    fireEvent.click(await screen.findByTestId('settings-open-showcase-btn'))
-    expect(screen.queryByTestId('showcase-page')).toBeNull()
+    fireEvent.click(await screen.findByTestId('settings-nav-appearance'))
     expect(screen.getAllByTestId('exec-live-status')).toHaveLength(1)
-
-    // 4. 命令面板入口同样被拦截（既有入口不回归）
-    fireEvent.click(screen.getByTestId('command-palette-btn'))
-    fireEvent.click(await screen.findByText('打开炫彩产品展示页'))
-    expect(screen.queryByTestId('showcase-page')).toBeNull()
-    expect(screen.getAllByTestId('exec-live-status')).toHaveLength(1)
-
-    // 放行完成后再打开展示页：门控自动解除，仍能正常进入
+    fireEvent.keyDown(window, { key: 'Escape' })
     releaseSecondResponse()
-    await waitFor(() => {
-      expect(screen.queryAllByTestId('exec-live-status')).toHaveLength(0)
-    })
-    fireEvent.click(screen.getByTestId('canvas-more-btn'))
-    fireEvent.click(screen.getByTestId('open-showcase-menu-item'))
-    expect(await screen.findByTestId('showcase-page')).toBeTruthy()
+    await waitFor(() => expect(screen.queryAllByTestId('exec-live-status')).toHaveLength(0))
   })
 })

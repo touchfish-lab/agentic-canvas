@@ -129,7 +129,7 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
     expect(updated.model).toBe('deepseek-reasoner')
     expect(updated.apiKeyMasked).toBe('sk-d***9876')
     expect(store.getProxyOptions().openaiKey).toBe(secret)
-    expect(store.getWebSearchOptions().apiKey).toBe('sk-env-fallback-1111')
+    expect(store.getWebSearchOptions().apiKey).toBeUndefined()
     expect(store.getVisionOptions().apiKey).toBe('sk-env-fallback-1111')
 
     // 重置后删除磁盘文件并自动回退至 .env
@@ -440,6 +440,50 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
     expect(store.getWebSearchOptions().apiKey).not.toBe('sk-openai-only-4444')
   })
 
+  it('内置主流供应商（含 Gemini / OpenRouter）与自定义服务名称不含冗余兼容字样', () => {
+    const store = createProviderConfigStore({}, { configPath: makeTempConfigPath() })
+    const geminiSaved = store.update({
+      activePreset: 'gemini',
+      protocol: 'openai-compatible',
+      baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-2.5-pro',
+      apiKey: 'AIzaSy-test-key-1234',
+    })
+    expect(geminiSaved.providerLabel).toBe('Gemini')
+
+    const openrouterSaved = store.update({
+      activePreset: 'openrouter',
+      protocol: 'openai-compatible',
+      baseURL: 'https://openrouter.ai/api/v1',
+      model: 'openai/gpt-4.1',
+      apiKey: 'sk-or-v1-test-1234',
+    })
+    expect(openrouterSaved.providerLabel).toBe('OpenRouter')
+
+    const customOpenAI = store.update({
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'https://gateway.example.com/v1',
+      model: 'custom-model-1',
+      apiKey: 'sk-custom-1234',
+    })
+    expect(customOpenAI.providerLabel).toBe('gateway.example.com')
+
+    const customAnthropic = store.update({
+      activePreset: 'custom-anthropic',
+      protocol: 'anthropic',
+      baseURL: 'https://claude-proxy.example.com/v1',
+      model: 'claude-sonnet-4-20250514',
+      apiKey: 'sk-ant-custom-1234',
+    })
+    expect(customAnthropic.providerLabel).toBe('claude-proxy.example.com')
+
+    for (const preset of customAnthropic.presets) {
+      expect(preset.label).not.toContain('兼容')
+      expect(preset.shortLabel).not.toContain('兼容')
+    }
+  })
+
   it('SSRF IPv4/IPv6/元数据主机与预设/协议判定边界覆盖', () => {
     expect(findProviderPreset(undefined)).toBeUndefined()
     expect(findProviderPreset('unknown')).toBeUndefined()
@@ -642,6 +686,8 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
 
     // 专用子服务环境变量原子生效，不受文件配置影响
     expect(store.getWebSearchOptions()).toEqual({
+      engine: 'auto',
+      primaryEngine: 'deepseek',
       apiKey: 'sk-search-dedicated',
       baseURL: 'https://search.example/v1',
       model: 'search-v1',

@@ -50,10 +50,13 @@ function makeDocument(elementCount: number): CanvasDocument {
 
 /** 预置多张画布;当前画布有元素时 App 直接进入工作区 */
 function seedSessions(canvases: readonly SeededCanvas[], activeId: string): void {
+  // 固定同一批会话的更新时间，避免跨毫秒创建时较晚的会话抢占指定 activeId。
+  const updatedAt = Date.now()
   saveCanvasSessions({
     sessions: canvases.map((canvas) => ({
       ...createCanvasSession(canvas.title, makeDocument(canvas.elementCount)),
       id: canvas.id,
+      updatedAt,
     })),
     activeId,
   })

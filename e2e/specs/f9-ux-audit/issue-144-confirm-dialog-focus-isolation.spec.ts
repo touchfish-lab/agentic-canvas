@@ -363,6 +363,7 @@ test.describe('确认弹窗模态隔离（issue #144）', () => {
     const drawer = page.getByRole('dialog', { name: '设置' })
     await expect(drawer).toBeVisible()
 
+    await drawer.getByTestId('settings-nav-data').click()
     const trigger = drawer.getByRole('button', { name: '清空所有画布与对话记录' })
     await trigger.click()
     const dialog = page.getByTestId('confirm-dialog-clear-all')

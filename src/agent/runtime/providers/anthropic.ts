@@ -14,10 +14,10 @@ import type {
   ThinkingEffort,
 } from './types'
 
-const THINKING_BUDGET_TOKENS: Record<Exclude<ThinkingEffort, 'off'>, number> = {
+const THINKING_BUDGET_TOKENS: Record<Exclude<ThinkingEffort, 'none'>, number> = {
   low: 2048,
-  medium: 8192,
   high: 16384,
+  max: 32768,
 }
 
 export interface AnthropicOptions {
@@ -188,10 +188,10 @@ export class AnthropicAdapter implements ProviderAdapter {
   async *stream(request: ProviderStreamRequest): AsyncIterable<ProviderStreamEvent> {
     const thinkingRequested =
       request.thinkingEffort !== undefined &&
-      request.thinkingEffort !== 'off' &&
+      request.thinkingEffort !== 'none' &&
       supportsAnthropicThinking(request.model)
     const budgetTokens = thinkingRequested
-      ? THINKING_BUDGET_TOKENS[request.thinkingEffort as Exclude<ThinkingEffort, 'off'>]
+      ? THINKING_BUDGET_TOKENS[request.thinkingEffort as Exclude<ThinkingEffort, 'none'>]
       : 0
 
     let response = await this.sendMessagesRequest(request, thinkingRequested, budgetTokens)

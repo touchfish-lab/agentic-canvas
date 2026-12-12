@@ -4,6 +4,7 @@
 > Phase 2 关联 Issue：[#113](https://github.com/touchfish-lab/agentic-canvas/issues/113)（OpenSpec：`agent-workflow-eval-suite`）  
 > Phase 3 关联 Issue：[#126](https://github.com/touchfish-lab/agentic-canvas/issues/126)（PR `#127`，OpenSpec：`review-hardening-and-qa-eval-expansion`，已归档为主规格 `review-hardening-and-qa-eval`）  
 > Phase 4 关联 Issue：[#141](https://github.com/touchfish-lab/agentic-canvas/issues/141)（OpenSpec：`theme-ux-e2e-matrix-and-docs-sync`，补齐 PR `#138` 主题/展示页/专注模式/就地微调 4 项真机 E2E）
+> #234 下线独立展示页及 F2.9、F9.9。新增 F8.6 多档案模型切换、F8.7 搜索开关持久化，矩阵共 69 项。配置写入测试使用独立宿主。
 
 ## 1. 全功能测试三道防线（Phase 1 & Phase 3）
 

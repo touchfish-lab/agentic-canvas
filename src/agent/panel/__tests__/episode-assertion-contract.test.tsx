@@ -83,7 +83,7 @@ describe('按轮折叠下的结构化断言契约（#220）', () => {
     expect(summary).toHaveAttribute('data-expanded', 'true')
 
     const cards = screen.getByTestId('exec-episode-cards')
-    const card = within(cards).getByText('arrange_elements').closest('.exec-card')
+    const card = within(cards).getByText('整理排版').closest('.exec-card')
     expect(card).not.toBeNull()
     expect(card?.querySelectorAll('.exec-ref')).toHaveLength(4)
 

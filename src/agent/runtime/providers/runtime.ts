@@ -22,9 +22,11 @@ import type { ProviderAdapter, ProviderMessage, ProviderToolCall, ThinkingEffort
 export const LIVE_STEER_PREFIX = '[实时纠偏]'
 
 export function parseThinkingEffort(value: unknown): ThinkingEffort | undefined {
-  if (value === 'off' || value === 'low' || value === 'medium' || value === 'high') {
+  if (value === 'none' || value === 'low' || value === 'high' || value === 'max') {
     return value
   }
+  if (value === 'off') return 'none'
+  if (value === 'medium') return 'high'
   return undefined
 }
 

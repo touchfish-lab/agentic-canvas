@@ -105,6 +105,7 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
     fireEvent.click(within(sidebar).getByRole('button', { name: '设置' }))
     const dialog = await screen.findByRole('dialog')
+    fireEvent.click(screen.getByTestId('settings-nav-appearance'))
     fireEvent.click(within(dialog).getByTestId('theme-preset-warm-paper'))
 
     const shell = first.container.querySelector('.app-shell')
@@ -153,51 +154,6 @@ describe('主题系统、Showcase 展示页、专注无界与就地 AI 微调', 
     expect(
       second.container.querySelector('[data-role="canvas-background"]')?.getAttribute('fill'),
     ).toBe(blueprint.canvas.background)
-  })
-
-  it('独立炫彩 Showcase 页面支持 URL 与按钮入口，选主题进入并往返不丢画布元素', async () => {
-    // 1) 通过 URL ?view=showcase 直接打开炫彩展示页
-    window.history.replaceState({}, '', '/?view=showcase')
-    const urlRender = render(<App autoSyncProviderSettings={false} />)
-    const urlShowcase = await screen.findByTestId('showcase-page')
-    expect(urlShowcase.querySelectorAll('.landing-aurora').length).toBe(3)
-    expect(urlShowcase.querySelector('.gradient-text')).not.toBeNull()
-    // 从 Showcase 直接进入工作台
-    fireEvent.click(screen.getByTestId('showcase-enter-workspace'))
-    await screen.findByTestId('workbench-shell')
-    urlRender.unmount()
-
-    // 2) 从工作台「更多」菜单打开 Showcase，选定 obsidian-focus 主题进入画布
-    window.localStorage.clear()
-    window.history.replaceState({}, '', '/')
-    const { container } = render(<App autoSyncProviderSettings={false} />)
-    const appShell = container.querySelector('.app-shell')
-    expect(appShell?.classList.contains('is-showcase')).toBe(false)
-
-    fireEvent.click(screen.getByTestId('canvas-more-btn'))
-    fireEvent.click(await screen.findByTestId('open-showcase-menu-item'))
-    expect(await screen.findByTestId('showcase-page')).toBeTruthy()
-    expect(appShell?.classList.contains('is-showcase')).toBe(true)
-
-    fireEvent.click(screen.getByTestId('showcase-preset-obsidian-focus'))
-    await screen.findByTestId('workbench-shell')
-    expect(appShell?.getAttribute('data-preset')).toBe('obsidian-focus')
-    expect(appShell?.getAttribute('data-theme')).toBe('dark')
-
-    // 在工作台创建模板元素后重开 Showcase 再返回，既有元素应完整保留
-    fireEvent.click(screen.getByTestId('template-flow'))
-    await waitFor(() => {
-      expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
-    })
-    const countBeforeShowcase = container.querySelectorAll('[data-element-id]').length
-
-    fireEvent.click(screen.getByTestId('canvas-more-btn'))
-    fireEvent.click(await screen.findByTestId('open-showcase-menu-item'))
-    expect(await screen.findByTestId('showcase-page')).toBeTruthy()
-
-    fireEvent.click(screen.getByTestId('showcase-enter-workspace'))
-    await screen.findByTestId('workbench-shell')
-    expect(container.querySelectorAll('[data-element-id]').length).toBe(countBeforeShowcase)
   })
 
   it('专注无界模式（按钮与 Ctrl+Shift+F）隐藏边栏并显示 HUD，退出后精准恢复原展开/折叠状态', async () => {

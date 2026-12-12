@@ -214,6 +214,7 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await sidebar.getByRole('button', { name: '设置' }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
+    await dialog.getByTestId('settings-nav-appearance').click()
     await dialog.getByTestId('theme-preset-warm-paper').click()
 
     await expect(appShell).toHaveAttribute('data-theme', 'light')
@@ -267,39 +268,6 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await expect(bgRect).toHaveAttribute('fill', blueprint.canvas.background)
   })
 
-  test('@F2.9 独立炫彩展示页（Showcase）URL 与菜单入口进出、选主题直达且往返不丢画布', async ({
-    page,
-  }) => {
-    // 1. 直接通过 ?view=showcase 打开独立炫彩展示页
-    await page.goto('/?view=showcase')
-    const showcase = page.getByTestId('showcase-page')
-    await expect(showcase).toBeVisible()
-    await expect(showcase.locator('.landing-aurora')).toHaveCount(3)
-    await expect(showcase.locator('.gradient-text')).toBeVisible()
-
-    // 2. 在展示页点击 obsidian-focus 主题预览卡直达工作台并应用主题
-    await page.getByTestId('showcase-preset-obsidian-focus').click()
-    await expect(page.locator('.canvas-stage')).toBeVisible()
-    const appShell = page.locator('.app-shell')
-    await expect(appShell).toHaveAttribute('data-preset', 'obsidian-focus')
-    await expect(appShell).toHaveAttribute('data-theme', 'dark')
-
-    // 3. 在工作台创建模板画布，通过顶栏更多菜单重新进入展示页再返回，元素数量完好保留
-    await page.getByTestId('template-flow').click()
-    const elements = page.locator('.canvas-frame svg g[data-element-id]')
-    await expect(page.locator('.canvas-frame svg g[data-type="shape"]').first()).toBeVisible()
-    const countBeforeShowcase = await elements.count()
-    expect(countBeforeShowcase).toBeGreaterThan(1)
-
-    await page.getByTestId('canvas-more-btn').click()
-    await page.getByTestId('open-showcase-menu-item').click()
-    await expect(page.getByTestId('showcase-page')).toBeVisible()
-
-    await page.getByTestId('showcase-enter-workspace').click()
-    await expect(page.locator('.canvas-stage')).toBeVisible()
-    await expect(elements).toHaveCount(countBeforeShowcase)
-  })
-
   test('@F2.10 专注无界模式（Zen Mode）菜单与 Ctrl+Shift+F 切换、HUD 交互及退出无损恢复布局', async ({
     page,
   }) => {
@@ -338,4 +306,16 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     await expect(appShell).not.toHaveClass(/is-zen-mode/)
     await expect(page.getByTestId('right-workbench')).toBeVisible()
   })
+})
+
+test('@F2.1 右键在画布上添加矩形，重置视图后仍可撤销', async ({ page }) => {
+  await page.goto('/')
+  const svg = page.locator('.canvas-frame svg').first()
+  await svg.click({ button: 'right', position: { x: 80, y: 80 } })
+  await page.getByRole('menuitem', { name: '在此处添加矩形' }).click()
+  await expect(svg.locator('[data-element-id]')).toHaveCount(1)
+  await page.keyboard.press('Control+0')
+  await expect(page.getByTestId('zoom-reset-btn')).toHaveText('100%')
+  await page.keyboard.press('Control+z')
+  await expect(svg.locator('[data-element-id]')).toHaveCount(0)
 })

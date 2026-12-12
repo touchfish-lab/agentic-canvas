@@ -274,13 +274,13 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     await expect(toast).toBeVisible()
     await expect(toast).toHaveText(`已导出 ${svg.filename}`)
     await expect(toast).toHaveAttribute('role', 'status')
-    expect(svg.filename).toBe('未命名画布.svg')
+    expect(svg.filename).toBe('生成示例流程图.svg')
     expect(svg.bytes.toString('utf8')).toContain('xmlns="http://www.w3.org/1999/xhtml"')
 
     // 2. 高清 PNG（异步生成，完成后才提示）
     const png = await exportFromFileMenu(page, 'export-png-btn')
     await expect(toast).toHaveText(`已导出 ${png.filename}`)
-    expect(png.filename).toBe('未命名画布.png')
+    expect(png.filename).toBe('生成示例流程图.png')
     expect(png.bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBe(
       true,
     )
@@ -288,7 +288,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     // 3. JSON
     const json = await exportFromFileMenu(page, 'export-json-btn')
     await expect(toast).toHaveText(`已导出 ${json.filename}`)
-    expect(json.filename).toBe('未命名画布.json')
+    expect(json.filename).toBe('生成示例流程图.json')
     expect(Object.keys(JSON.parse(json.bytes.toString('utf8')).elements)).toHaveLength(6)
 
     // 4. 故障复现包：入口在导出菜单底部默认收起的「开发者」分组里
@@ -300,7 +300,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     ])
     const reproFilename = reproDownload.suggestedFilename()
     await expect(toast).toHaveText(`已导出 ${reproFilename}`)
-    expect(reproFilename).toBe('未命名画布.repro.json')
+    expect(reproFilename).toBe('生成示例流程图.repro.json')
 
     // 成功提示不带失败样式
     await expect(toast).not.toHaveClass(/is-error/)

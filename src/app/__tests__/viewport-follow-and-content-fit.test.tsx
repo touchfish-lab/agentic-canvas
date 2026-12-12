@@ -189,13 +189,13 @@ describe('视图跟随(#146)', () => {
 
     // 先把视图平移到别处: 只读总结类的一轮不产生新元素, 视图不应被拉动
     fireEvent.wheel(document.querySelector('.canvas-stage')!, { deltaY: 160 })
-    await expectView({ x: 0, y: -80, scale: ARTBOARD_SCALE })
+    await expectView({ x: 0, y: -160, scale: ARTBOARD_SCALE })
 
     sendPrompt('总结一下当前谁改了什么')
     await waitForTurnEnd()
 
     expect(elementGroups()).toHaveLength(6)
-    await expectView({ x: 0, y: -80, scale: ARTBOARD_SCALE })
+    await expectView({ x: 0, y: -160, scale: ARTBOARD_SCALE })
   })
 
   it('手工新建与拖动元素不触发视图跳变', async () => {
@@ -298,7 +298,7 @@ describe('「适应」按内容缩放(#146)', () => {
     fireEvent.wheel(document.querySelector('.canvas-stage')!, { deltaY: 160 })
     // 每次点「+」放大 10% 并取整到 5%: 64% → 75% → 85%
     await waitFor(() => expect(readView().scale).toBe(0.85))
-    expect(readView().y).toBeLessThan(0)
+    await waitFor(() => expect(readView().y).toBe(-160))
 
     fireEvent.click(screen.getByTestId('zoom-fit-btn'))
     await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })

@@ -341,7 +341,7 @@ describe('三供应商 AgentRuntimeProvider 可替换性一致性验证', () => 
     const firstSummary = await within(executionLog).findByTestId('exec-episode-summary')
     expect(firstSummary).toHaveTextContent('1 次工具调用 · 影响 6 个元素')
     await user.click(firstSummary)
-    expect(within(executionLog).getByText('create_elements')).toBeInTheDocument()
+    expect(within(executionLog).getByText('添加元素')).toBeInTheDocument()
 
     // 等待第 1 轮完全收敛（输入框恢复可编辑且「发送」按钮重新就绪）后再发起第 2 轮
     await waitFor(() => {
@@ -398,7 +398,7 @@ describe('三供应商 AgentRuntimeProvider 可替换性一致性验证', () => 
       {
         model: 'claude-sonnet-4-20250514',
         outputTokens: 1024,
-        options: { thinkingEffort: 'medium' },
+        options: { thinkingEffort: 'high' },
       },
     )
 

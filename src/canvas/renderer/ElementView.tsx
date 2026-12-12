@@ -13,7 +13,7 @@
  *    箭头使用显式描边色 marker(消除 Safari context-stroke 兼容性问题, 审查整改 5.6)
  */
 
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
+import { memo, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import type {
   CanvasElement,
   ConnectorElement,
@@ -154,7 +154,9 @@ function ElementLabel({
             align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start',
           textAlign: align,
           fontSize: labelFontSize,
-          fontFamily: fontFamily ?? 'sans-serif',
+          fontFamily:
+            fontFamily ??
+            "'Plus Jakarta Sans', -apple-system, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans', 'Noto Sans SC', sans-serif",
           fontStyle,
           fontWeight,
           letterSpacing: letterSpacing === undefined ? undefined : `${letterSpacing}px`,
@@ -177,15 +179,11 @@ function ElementLabel({
                   WebkitTextFillColor: 'transparent',
                 }
               : {}),
-          // 海报标题用更硬的描边/深投影;普通文本仍按颜色自动选择阴影
+          // 海报标题使用显式投影，普通画布文字保持清晰锐利
           textShadow:
-            textShadow === 'none'
-              ? 'none'
-              : textShadow === 'poster'
-                ? '0 3px 0 rgba(0, 0, 0, 0.28), 0 14px 32px rgba(0, 0, 0, 0.62)'
-                : /^#(?:fff|ffffff)$/i.test(color) || /^rgba\(255,\s*255,\s*255/i.test(color)
-                  ? '0 2px 14px rgba(0, 0, 0, 0.72)'
-                  : '0 0 5px rgba(255, 255, 255, 0.95)',
+            textShadow === 'poster'
+              ? '0 3px 0 rgba(0, 0, 0, 0.28), 0 14px 32px rgba(0, 0, 0, 0.62)'
+              : 'none',
           lineHeight: 1.35,
           overflow: 'hidden',
           overflowWrap: 'break-word',
@@ -378,7 +376,7 @@ function ShapeElementView({
   const shapeShadowStyle =
     canvasTheme.shapeShadow === 'none'
       ? undefined
-      : { filter: canvasTheme.shapeShadow ?? 'drop-shadow(0 6px 12px rgba(31, 45, 61, 0.09))' }
+      : { filter: canvasTheme.shapeShadow ?? 'drop-shadow(0 2px 6px rgba(15, 23, 42, 0.06))' }
 
   return (
     <g>
@@ -392,6 +390,7 @@ function ShapeElementView({
           height={height - 8}
           fontSize={style.fontSize ?? 14}
           color={textColor}
+          textShadow="none"
           align="center"
           lod={lod}
           viewportScale={viewportScale}
@@ -549,7 +548,7 @@ function ConnectorElementView({
             y={mid.y - 6}
             textAnchor="middle"
             fontSize={12}
-            fontFamily="sans-serif"
+            fontFamily="'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
             fontWeight={500}
             fill={canvasTheme.connectorLabelText}
           >
@@ -586,19 +585,6 @@ function AttributionBadgeView({
 
   return (
     <g data-role="attribution-badge" data-attribution={attribution.kind} pointerEvents="none">
-      {!isConnector && (
-        <rect
-          x={bbox.x - 1.5}
-          y={bbox.y - 1.5}
-          width={bbox.width + 3}
-          height={bbox.height + 3}
-          rx={9}
-          fill="none"
-          stroke={palette.accent}
-          strokeWidth={1.5}
-          strokeOpacity={0.62}
-        />
-      )}
       <rect
         x={badgeX}
         y={badgeY}
@@ -614,7 +600,7 @@ function AttributionBadgeView({
         y={badgeY + 11.5}
         textAnchor="middle"
         fontSize={9.5}
-        fontFamily="sans-serif"
+        fontFamily="'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
         fontWeight={700}
         fill={palette.badgeText}
       >
@@ -624,26 +610,12 @@ function AttributionBadgeView({
   )
 }
 
-/**
- * 单个元素的渲染入口(含高亮/聚焦瞬态视觉与可选归因角标)
- */
-export function ElementView({
-  element,
-  elements,
-  highlighted,
-  focused,
-  attribution,
-  dimmed = false,
-  transientDimmed = false,
-  lod = 'near',
-  viewportScale = 1,
-  canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
-  onPointerDown,
-}: {
+export interface ElementViewProps {
   readonly element: CanvasElement
   readonly elements: Readonly<Record<string, CanvasElement>>
   readonly highlighted: boolean
   readonly focused: boolean
+  readonly selected?: boolean
   readonly attribution?: ElementAttribution
   readonly dimmed?: boolean
   /** 瞬态高亮期间的非目标元素弱化(与归因筛选弱化共用视觉,不写 Store) */
@@ -652,7 +624,25 @@ export function ElementView({
   readonly viewportScale?: number
   readonly canvasTheme?: CanvasVisualTheme
   readonly onPointerDown?: (event: ReactPointerEvent<SVGGElement>) => void
-}) {
+}
+
+/**
+ * 单个元素的渲染入口(含高亮/聚焦瞬态视觉与可选归因角标)，按元素级 memo 避免拖拽单节点时全画布重绘
+ */
+function ElementViewBase({
+  element,
+  elements,
+  highlighted,
+  focused,
+  selected = false,
+  attribution,
+  dimmed = false,
+  transientDimmed = false,
+  lod = 'near',
+  viewportScale = 1,
+  canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
+  onPointerDown,
+}: ElementViewProps) {
   let content: ReactNode = null
   let connectorPoints: readonly Point[] | null = null
 
@@ -730,7 +720,7 @@ export function ElementView({
           bbox={overlayBBox}
         />
       )}
-      {highlighted && (
+      {highlighted && !selected && (
         <rect
           data-role="highlight-ring"
           x={overlayBBox.x - HIGHLIGHT_PADDING}
@@ -740,22 +730,50 @@ export function ElementView({
           rx={6}
           fill="none"
           stroke={canvasTheme.highlightStroke ?? HIGHLIGHT_STROKE}
-          strokeWidth={2}
+          strokeWidth={1.75}
         />
       )}
-      {focused && (
+      {focused && !selected && (
         <rect
           data-role="focus-ring"
           x={overlayBBox.x - FOCUS_PADDING}
           y={overlayBBox.y - FOCUS_PADDING}
           width={overlayBBox.width + FOCUS_PADDING * 2}
           height={overlayBBox.height + FOCUS_PADDING * 2}
-          rx={4}
+          rx={5}
           fill="none"
           stroke={canvasTheme.focusStroke ?? FOCUS_STROKE}
-          strokeWidth={2.5}
+          strokeWidth={2}
         />
       )}
     </g>
   )
 }
+
+function areElementViewPropsEqual(prev: ElementViewProps, next: ElementViewProps): boolean {
+  if (
+    prev.element !== next.element ||
+    prev.lod !== next.lod ||
+    prev.viewportScale !== next.viewportScale ||
+    prev.transientDimmed !== next.transientDimmed ||
+    prev.onPointerDown !== next.onPointerDown ||
+    prev.highlighted !== next.highlighted ||
+    prev.focused !== next.focused ||
+    prev.selected !== next.selected ||
+    prev.dimmed !== next.dimmed ||
+    prev.canvasTheme !== next.canvasTheme ||
+    prev.attribution?.kind !== next.attribution?.kind ||
+    prev.attribution?.actorId !== next.attribution?.actorId
+  ) {
+    return false
+  }
+  if (prev.element.type === 'connector' && next.element.type === 'connector') {
+    return (
+      prev.elements[prev.element.fromId] === next.elements[next.element.fromId] &&
+      prev.elements[prev.element.toId] === next.elements[next.element.toId]
+    )
+  }
+  return true
+}
+
+export const ElementView = memo(ElementViewBase, areElementViewPropsEqual)
