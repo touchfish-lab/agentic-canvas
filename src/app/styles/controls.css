@@ -114,6 +114,7 @@
       .selbar-btn,
       .change-receipt-action,
       .health-capsule-fix-btn,
+      .autosave-action,
       .error-retry-btn,
       .error-action-btn
     ) {
@@ -181,10 +182,9 @@
     outline-offset: -2px;
   }
   @media (prefers-reduced-motion: no-preference) {
-    /* 主题切换时文字颜色必须立即跟随底色，避免过渡期间对比度不足。 */
+    /* 主题切换时文字和底色必须同步更新，避免过渡期间对比度不足。 */
     & button {
       transition:
-        background-color 160ms ease,
         border-color 160ms ease,
         box-shadow 160ms ease;
     }
