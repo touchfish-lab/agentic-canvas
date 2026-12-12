@@ -359,91 +359,14 @@ export function Inspector({
 
             {singleSelected.type !== 'connector' && (
               <>
-                <div className="inspector-geometry-grid">
-                  <label className="inspector-num-field">
-                    <span>X</span>
-                    <input
-                      type="number"
-                      aria-label="X 坐标"
-                      value={Math.round(singleSelected.position.x)}
-                      onChange={(event) => {
-                        const val = Number(event.target.value)
-                        if (!Number.isFinite(val)) return
-                        patchSingle(singleSelected, {
-                          position: {
-                            x: Math.min(Math.max(0, val), canvasWidth - singleSelected.size.width),
-                            y: singleSelected.position.y,
-                          },
-                        })
-                      }}
-                    />
-                  </label>
-                  <label className="inspector-num-field">
-                    <span>Y</span>
-                    <input
-                      type="number"
-                      aria-label="Y 坐标"
-                      value={Math.round(singleSelected.position.y)}
-                      onChange={(event) => {
-                        const val = Number(event.target.value)
-                        if (!Number.isFinite(val)) return
-                        patchSingle(singleSelected, {
-                          position: {
-                            x: singleSelected.position.x,
-                            y: Math.min(
-                              Math.max(0, val),
-                              canvasHeight - singleSelected.size.height,
-                            ),
-                          },
-                        })
-                      }}
-                    />
-                  </label>
-                  <label className="inspector-num-field">
-                    <span>W</span>
-                    <input
-                      type="number"
-                      aria-label="宽度"
-                      min={24}
-                      value={Math.round(singleSelected.size.width)}
-                      onChange={(event) => {
-                        const val = Number(event.target.value)
-                        if (!Number.isFinite(val)) return
-                        patchSingle(singleSelected, {
-                          size: {
-                            width: Math.min(
-                              Math.max(24, val),
-                              canvasWidth - singleSelected.position.x,
-                            ),
-                            height: singleSelected.size.height,
-                          },
-                        })
-                      }}
-                    />
-                  </label>
-                  <label className="inspector-num-field">
-                    <span>H</span>
-                    <input
-                      type="number"
-                      aria-label="高度"
-                      min={24}
-                      value={Math.round(singleSelected.size.height)}
-                      onChange={(event) => {
-                        const val = Number(event.target.value)
-                        if (!Number.isFinite(val)) return
-                        patchSingle(singleSelected, {
-                          size: {
-                            width: singleSelected.size.width,
-                            height: Math.min(
-                              Math.max(24, val),
-                              canvasHeight - singleSelected.position.y,
-                            ),
-                          },
-                        })
-                      }}
-                    />
-                  </label>
-                </div>
+                <GeometryEditor
+                  key={singleSelected.id}
+                  position={singleSelected.position}
+                  size={singleSelected.size}
+                  canvasWidth={canvasWidth}
+                  canvasHeight={canvasHeight}
+                  onPatch={(patch) => patchSingle(singleSelected, patch)}
+                />
 
                 {singleSelected.type === 'shape' && (
                   <div className="inspector-field">
@@ -710,5 +633,133 @@ export function Inspector({
         </section>
       </div>
     </aside>
+  )
+}
+
+// 逐位输入时允许空串与未完成的数字，失焦统一提交一次，避免污染撤销栈。
+function GeometryField({
+  label,
+  symbol,
+  value,
+  min,
+  max,
+  commit,
+}: {
+  label: string
+  symbol: string
+  value: number
+  min: number
+  max: number
+  commit: (value: number) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <label className="inspector-num-field">
+      <span>{symbol}</span>
+      <input
+        type="number"
+        aria-label={label}
+        min={min}
+        max={Math.max(min, max)}
+        value={draft ?? Math.round(value)}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            setDraft(null)
+          } else if (event.key === 'Enter') {
+            event.preventDefault()
+            event.currentTarget.blur()
+          }
+        }}
+        onBlur={(event) => {
+          const next = event.currentTarget.valueAsNumber
+          setDraft(null)
+          if (draft === null || !Number.isFinite(next) || next === Math.round(value)) return
+          const bounded = Math.max(min, Math.min(max, next))
+          if (bounded !== value) commit(bounded)
+        }}
+      />
+    </label>
+  )
+}
+
+function GeometryEditor({
+  position,
+  size,
+  canvasWidth,
+  canvasHeight,
+  onPatch,
+}: {
+  position: { x: number; y: number }
+  size: { width: number; height: number }
+  canvasWidth: number
+  canvasHeight: number
+  onPatch: (patch: Record<string, unknown>) => void
+}) {
+  const [locked, setLocked] = useState(false)
+  function resize(axis: 'width' | 'height', value: number) {
+    if (!locked) {
+      onPatch({ size: { ...size, [axis]: value } })
+      return
+    }
+    // 取两轴允许缩放区间的交集，避免分别限幅使比例变形。
+    const minScale = Math.max(24 / size.width, 24 / size.height)
+    const maxScale = Math.min(
+      (canvasWidth - position.x) / size.width,
+      (canvasHeight - position.y) / size.height,
+    )
+    if (minScale > maxScale || !Number.isFinite(minScale)) return
+    const scale = Math.min(maxScale, Math.max(minScale, value / size[axis]))
+    if (scale !== 1) onPatch({ size: { width: size.width * scale, height: size.height * scale } })
+  }
+  return (
+    <div className="inspector-geometry-grid">
+      <GeometryField
+        label="X 坐标"
+        symbol="X"
+        value={position.x}
+        min={0}
+        max={canvasWidth - size.width}
+        commit={(x) => onPatch({ position: { ...position, x } })}
+      />
+      <GeometryField
+        label="Y 坐标"
+        symbol="Y"
+        value={position.y}
+        min={0}
+        max={canvasHeight - size.height}
+        commit={(y) => onPatch({ position: { ...position, y } })}
+      />
+      <GeometryField
+        label="宽度"
+        symbol="W"
+        value={size.width}
+        min={24}
+        max={canvasWidth - position.x}
+        commit={(width) => resize('width', width)}
+      />
+      <GeometryField
+        label="高度"
+        symbol="H"
+        value={size.height}
+        min={24}
+        max={canvasHeight - position.y}
+        commit={(height) => resize('height', height)}
+      />
+      <div className="geometry-options">
+        <label>
+          <input
+            type="checkbox"
+            checked={locked}
+            onChange={(event) => setLocked(event.target.checked)}
+          />
+          锁定宽高比
+        </label>
+        <small>Enter 确认 · Esc 取消</small>
+      </div>
+    </div>
   )
 }
