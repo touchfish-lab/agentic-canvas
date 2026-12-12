@@ -19,7 +19,7 @@
 | **可控 Agent Harness**                  | 洋葱圈中间件管道（`beforeModel` / `beforeTool` / `afterTool` / `onError` / `onComplete`）、步数与死循环熔断、**运行中实时 Steering 插话纠偏**、批量删除守卫与结构化场景路由校验                                                                                                                                    |
 | **结构化场景、静默体检与海报下线**      | 确定性排版引擎专注思维导图、时间线与对比表三种拓扑/结构场景（`create_scene` / `reflow_scene`；海报场景界面与工具入口已下线）；纯规则引擎 `inspect_canvas` + **右下角静默体检胶囊**（停手 `2.5s` 且有问题才浮现，悬停全选高亮，一键 `audit-and-fix` 修复，按问题签名暂不提示）                                      |
 | **按需归因透镜与多人协同**              | 所有人工与 AI 改写统一封装为 `AttributedTransaction`；归因染色改为顶栏「归因透镜」按需开关，并在抽屉内支持悬停轮次 / 协作者临时高亮；自研 `/ws/collab` 房间中继 + `(HLC, actorId)` 元素级 LWW 强最终一致收敛，断网自动降级单机                                                                                     |
-| **全链路质量与 AI 评测**                | 三层测试防线（Vitest 单元集成 + `fast-check` 混沌属性测试 + **69/69** 真机 Playwright 功能追踪矩阵（`#193` 下线 `F9.16`，含 `F4.12` 流式生长虚影 / #201））+ **36 题 Golden / 108 题抗饱和扰动**无头 AI 评测 + **8 项定向变异探针**                                                                                |
+| **全链路质量与 AI 评测**                | 三层测试防线（Vitest 单元集成 + `fast-check` 混沌属性测试 + **69/69** 真机 Playwright 功能追踪矩阵（`#193` 下线 `F9.16`，含 `F4.12` 流式生长虚影 / #201））+ **35 题 Golden / 105 题抗饱和扰动**无头 AI 评测 + **8 项定向变异探针**                                                                                |
 
 ---
 
@@ -163,7 +163,7 @@ agentic-canvas/
 ├─ docs/                      # 架构、安全、QA/评测、验收演示与协作文档
 ├─ openspec/                  # OpenSpec 主规格库（specs/）与归档记录（changes/archive/）
 ├─ e2e/                       # Playwright 真机 E2E 规格、69 项功能追踪矩阵与 Repro 回归包
-├─ evals/                     # 无头 AI 工作流评测框架、36 题 Golden、扰动引擎与四层评分器
+├─ evals/                     # 无头 AI 工作流评测框架、35 题 Golden、扰动引擎与四层评分器
 ├─ scripts/                   # 功能矩阵校验与定向变异探针审计脚本
 ├─ src/
 │  ├─ shared/                 # 公共数据模型、HLC、几何库、工具协议与 AgentRuntime 冻结接口
@@ -197,7 +197,7 @@ CI 门禁实际执行顺序：`lint` → `format:check` → `typecheck` → `tes
 | `npm run test:matrix`                                     | 校验真机 E2E 69/69 功能追踪矩阵 100% 绑定                                                        |
 | `npm run test:e2e`                                        | 构建生产宿主并运行完整 Playwright 真机 Chromium E2E                                              |
 | `npm run test:gaps`                                       | 运行覆盖率缺口分析与 8 项定向变异探针击杀审计                                                    |
-| `npm run eval:mock` / `npm run eval:perturb`              | 运行 36 题离线无头 AI 评测 / 108 题抗饱和扰动压测                                                |
+| `npm run eval:mock` / `npm run eval:perturb`              | 运行 35 题离线无头 AI 评测 / 105 题抗饱和扰动压测                                                |
 | `npm run build` / `npm run build:server`                  | 分别构建前端静态资源（`dist/`）与独立 Node 服务端（`build/server/`）                             |
 | `npx @fission-ai/openspec@1.14.0 validate --all --strict` | OpenSpec 全量规格与变更严格校验                                                                  |
 

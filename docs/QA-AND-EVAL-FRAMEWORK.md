@@ -60,8 +60,8 @@ npm run test:coverage  # 采集 Vitest V8 覆盖率摘要
 npm run test:gaps      # 输出内核模块未覆盖分支与 8 项定向变异探针击杀报告
 
 # Phase 2 & 3 · 无头 AI 工作流评测
-npm run eval:mock                                              # 零成本离线 Mock 36 题 CI 门禁
-npm run eval:perturb                                           # 抗饱和扰动扩题压测（108 题）
+npm run eval:mock                                              # 零成本离线 Mock 35 题 CI 门禁
+npm run eval:perturb                                           # 抗饱和扰动扩题压测（105 题）
 npm run eval -- --provider mock --include-regressions --judge  # 带 Repro 回归与 G4 Rubric 校验
 EVAL_PROVIDER=openai-compatible npm run eval -- --trials 3 --judge  # 读取 .env 密钥直连线上模型 K=3 评测
 EVAL_PROVIDER=mock npm run eval -- --save-baseline evals/reports/base.json
