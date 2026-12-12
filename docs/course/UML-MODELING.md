@@ -61,6 +61,8 @@ flowchart LR
 
 ## 2. UML 2.x 核心类图（Class Diagram）
 
+事务和事件仓储使用复合键 `HistoryKey = readonly [sessionId: string, id: string]`，复制画布时保留原始 ID。
+
 类图按「服务端持久化 OOP 分层」「画布引擎与协同层」「智能体调度与工具层」三部分严谨展示继承、实现、组合与依赖关系。
 
 ### 2.1 服务端 SQLite 持久化与领域服务类图（`src/server/db/`）
@@ -101,20 +103,20 @@ classDiagram
     }
 
     class TransactionRepository {
-        +findById(id: string) CanvasTransactionRecord | null
+        +findById(key: HistoryKey) CanvasTransactionRecord | null
         +findBySessionId(sessionId: string, limit?: number) AttributedTransaction[]
         +findByEpisode(sessionId: string, episode: string) AttributedTransaction[]
         +replaceSessionTransactions(sessionId: string, txs: AttributedTransaction[], max?: number) void
         +append(sessionId: string, tx: AttributedTransaction, max?: number) void
-        +deleteById(id: string) boolean
+        +deleteById(key: HistoryKey) boolean
         +deleteBySessionId(sessionId: string) number
     }
 
     class AgentEventRepository {
-        +findById(id: string) AgentEventRecord | null
+        +findById(key: HistoryKey) AgentEventRecord | null
         +findBySessionId(sessionId: string, limit?: number) StoredAgentEventInput[]
         +replaceSessionEvents(sessionId: string, events: StoredAgentEventInput[], max?: number) void
-        +deleteById(id: string) boolean
+        +deleteById(key: HistoryKey) boolean
         +deleteBySessionId(sessionId: string) number
     }
 

@@ -1,7 +1,7 @@
 # 《软件工程》课程设计实验报告：Agentic Canvas 智能协作画布系统
 
-> **课题名称**：Agentic Canvas —— 支持 AI Agent 协作的面向对象智能画布系统  
-> **小组信息**：组长 `[待填写]` · 架构师 `[待填写]` · 配置管理员 `[待填写]` · 测试经理 `[待填写]` · AI 工程师 `[待填写]`  
+> **课题名称**：Agentic Canvas —— 支持 AI Agent 协作的面向对象智能画布系统<br>
+> **小组信息**：组长 `[待填写]` · 架构师 `[待填写]` · 配置管理员 `[待填写]` · 测试经理 `[待填写]` · AI 工程师 `[待填写]`<br>
 > **关联文档**：[UML 2.x 建模文档](UML-MODELING.md) · [团队贡献量模板](TEAM-CONTRIBUTION-TEMPLATE.csv) · [系统架构说明](../AGENT-ARCHITECTURE.md)
 
 ---
@@ -112,7 +112,7 @@ erDiagram
     }
     CANVAS_TRANSACTIONS {
         text id PK
-        text session_id FK
+        text session_id PK, FK
         integer seq
         text origin
         text actor_id
@@ -123,7 +123,7 @@ erDiagram
     }
     AGENT_SESSION_EVENTS {
         text id PK
-        text session_id FK
+        text session_id PK, FK
         text turn_id
         text kind
         integer seq
@@ -146,8 +146,8 @@ erDiagram
 
 1. `schema_migrations`：记录已应用的 DDL 版本，确保幂等升级。
 2. `canvas_sessions`：存储画布元数据、完整 `CanvasDocument` JSON 快照与活跃状态 `is_active`。
-3. `canvas_transactions`：按 `(session_id, seq)` 索引存储归因事务（上限 200 条/画布），支持按 `episode` 检索与随会话级联删除。
-4. `agent_session_events`：按 `(session_id, seq)` 索引存储 Agent 对话、思考、工具调用、上下文与压缩事件（上限 1000 条/画布）。
+3. `canvas_transactions`：以 `(session_id, id)` 为联合主键，按 `(session_id, seq)` 索引存储归因事务（上限 200 条/画布），支持按 `episode` 检索与随会话级联删除。
+4. `agent_session_events`：以 `(session_id, id)` 为联合主键，按 `(session_id, seq)` 索引存储 Agent 对话、思考、工具调用、上下文与压缩事件（上限 1000 条/画布）。
 5. `llm_cache`：以 `protocol:sha256(target, body)` 为主键缓存大模型 JSON/SSE 响应，支持 TTL 过期清理、500 条容量上限与 `hit_count` 统计。
 
 ---
