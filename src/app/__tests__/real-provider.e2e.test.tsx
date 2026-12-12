@@ -13,7 +13,7 @@
  * 真实 CanvasStore 事务」整条链路,不 mock provider 也不 mock store。
  */
 
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AgentPanel } from '../../agent/panel'
 import { createCanvasStore } from '../../canvas/store'
@@ -51,7 +51,13 @@ describe.skipIf(baseURL === undefined)('真实 provider 端到端(6.2)', () => {
 
     // 执行记录出现 = provider 真的返回了 tool call 并被执行
     const executionLog = await screen.findByLabelText('执行记录', {}, { timeout: 90_000 })
-    expect(within(executionLog).getByText('create_elements')).toBeInTheDocument()
+    const summary = await within(executionLog).findByTestId(
+      'exec-episode-summary',
+      {},
+      { timeout: 90000 },
+    )
+    if (summary.getAttribute('data-expanded') === 'false') fireEvent.click(summary)
+    expect(within(executionLog).getByTitle('create_elements')).toHaveTextContent('添加元素')
 
     await waitFor(
       () => {
