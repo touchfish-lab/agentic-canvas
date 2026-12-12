@@ -565,7 +565,8 @@
   position: absolute;
   right: 18px;
   bottom: 72px;
-  z-index: 6;
+  /* 选区「更多」菜单位于第 6 层，窄屏重叠时应优先接收点击。 */
+  z-index: 5;
   padding: 6px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 10px;
@@ -589,9 +590,11 @@
 }
 
 .minimap-svg {
+  touch-action: none;
+  user-select: none;
   display: block;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--ac-panel-2);
   cursor: crosshair;
 }
 
@@ -599,7 +602,7 @@
   position: absolute;
   right: 18px;
   bottom: 72px;
-  z-index: 6;
+  z-index: 5;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -752,6 +755,18 @@
   transform: translateX(-50%);
   width: clamp(280px, calc(var(--workbench-command-bar-area) - 76px), 660px);
   max-width: max(280px, calc(var(--workbench-command-bar-area) - 24px));
+}
+
+/* 给展开的小地图留出 166px + 外边距与间隔，避免将地图推到新生成的节点上。 */
+.workspace-body[data-drawer-covers-stage='false']:has(.canvas-minimap)
+  .workbench-slot-command-bar:has(.is-docked) {
+  --dock-width: clamp(280px, calc(var(--workbench-command-bar-area) - 242px), 660px);
+  width: var(--dock-width);
+  left: clamp(
+    calc(38px + var(--dock-width) / 2),
+    calc(var(--workbench-command-bar-area) / 2),
+    calc(var(--workbench-command-bar-area) - 198px - var(--dock-width) / 2)
+  );
 }
 
 .workbench-slot-command-bar:has(.canvas-command-bar.is-launcher) {
