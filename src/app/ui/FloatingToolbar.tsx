@@ -74,15 +74,18 @@ export function FloatingToolbar({
 
       {CREATE_ITEMS.map((item) => {
         const ItemIcon = item.icon
+        const isActive = activeTool === item.id
         return (
           <button
             key={item.id}
             type="button"
-            className={`ftool-btn with-label${activeTool === item.id ? ' active' : ''}`}
+            className={`ftool-btn with-label${isActive ? ' active' : ''}`}
             data-testid={item.testId}
-            title={`创建${item.label}`}
+            title={`选择${item.label}，点击画布放置（双击直接放置）`}
             aria-label={`添加${item.label}`}
-            onClick={() => {
+            aria-pressed={isActive}
+            onClick={() => onToolChange(isActive ? 'select' : item.id)}
+            onDoubleClick={() => {
               if (item.id === 'text') onCreateText()
               else onCreateShape(item.id)
             }}

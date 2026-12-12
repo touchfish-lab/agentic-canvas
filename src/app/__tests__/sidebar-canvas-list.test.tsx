@@ -93,7 +93,7 @@ describe('最近画布列表项(issue #154)', () => {
     renderSidebar()
 
     expect(itemTexts('.recent-name')).toEqual(['发布计划', '原型草图', '会议纪要'])
-    expect(itemTexts('.recent-meta')).toEqual(['当前', '1 项', '2 项'])
+    expect(itemTexts('.recent-meta')).toEqual(['当前', '1 个元素', '2 个元素'])
     expect(itemTexts('.recent-time')).toEqual(['刚刚', '3 分钟前', '昨天'])
     // 只有当前画布带 aria-current="page"
     expect(

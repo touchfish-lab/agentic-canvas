@@ -140,6 +140,7 @@ describe('PR-A 视觉主题统一、工作台减噪与上下文输入闭环', ()
     await screen.findByTestId('right-workbench')
 
     // 先生成流程图元素以便测试 @ 提及
+    fireEvent.click(screen.getByTestId('right-tab-inspector'))
     fireEvent.click(screen.getByTestId('template-flow'))
     await waitFor(() => {
       expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThanOrEqual(3)

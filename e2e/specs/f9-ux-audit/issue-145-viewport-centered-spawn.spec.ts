@@ -129,7 +129,7 @@ async function expectEveryToolbarElementCentered(page: Page): Promise<void> {
   const stage = await readBox(page, '.canvas-stage')
   expect(stage).not.toBeNull()
   for (const toolId of ELEMENT_TOOL_IDS) {
-    await page.getByTestId(toolId).click()
+    await page.getByTestId(toolId).dblclick()
     await expect(elementLocator(page)).toHaveCount(1)
     await expect(page.locator('[data-role="selection-overlay"]')).toHaveCount(1)
     await waitForCanvasSettled(page)
@@ -158,7 +158,7 @@ test.describe('F9.3 新建元素落点跟随当前视口（issue #145）', () =>
     expect(frameBefore!.y).toBeLessThan(stage!.y)
 
     for (const toolId of ELEMENT_TOOL_IDS) {
-      await page.getByTestId(toolId).click()
+      await page.getByTestId(toolId).dblclick()
       await expect(elementLocator(page)).toHaveCount(1)
       await expect(page.locator('[data-role="selection-overlay"]')).toHaveCount(1)
 
@@ -207,7 +207,7 @@ test.describe('F9.3 新建元素落点跟随当前视口（issue #145）', () =>
     await waitForCanvasSettled(page)
 
     const frameBefore = await readBox(page, '.canvas-frame')
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(elementLocator(page)).toHaveCount(1)
     await waitForCanvasSettled(page)
 
@@ -230,7 +230,7 @@ test.describe('F9.3 新建元素落点跟随当前视口（issue #145）', () =>
       'toolbar-create-text',
       'toolbar-create-circle',
     ]) {
-      await page.getByTestId(toolId).click()
+      await page.getByTestId(toolId).dblclick()
       await expect(elementLocator(page)).toHaveCount(boxes.length + 1)
       await expect(page.locator('[data-role="selection-overlay"]')).toHaveCount(1)
       const box = await readSelectedElementBox(page)
@@ -247,13 +247,13 @@ test.describe('F9.3 新建元素落点跟随当前视口（issue #145）', () =>
     await openBlankCanvasWorkspace(page)
     await waitForCanvasSettled(page)
 
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(elementLocator(page)).toHaveCount(1)
-    const rectangle = await readSelectedElementBox(page)
+    const rectangle = (await elementLocator(page).first().locator('rect').first().boundingBox())!
     const rectangleGroup = elementLocator(page).first()
     const rectangleId = await rectangleGroup.getAttribute('data-element-id')
 
-    await page.getByTestId('toolbar-create-text').click()
+    await page.getByTestId('toolbar-create-text').dblclick()
     await expect(elementLocator(page)).toHaveCount(2)
     const text = await readSelectedElementBox(page)
 
@@ -296,7 +296,7 @@ test.describe('F9.3 新建元素落点跟随当前视口（issue #145）', () =>
     await seed.click()
     await expect(page.locator('[data-role="selection-overlay"]')).toHaveCount(1)
 
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(elementLocator(page)).toHaveCount(2)
     await waitForCanvasSettled(page)
     const created = await readSelectedElementBox(page)
@@ -317,7 +317,7 @@ test.describe('F9.3 新建元素落点跟随当前视口（issue #145）', () =>
     await openBlankCanvasWorkspace(page)
     await waitForCanvasSettled(page)
 
-    await page.getByTestId('toolbar-create-hexagon').click()
+    await page.getByTestId('toolbar-create-hexagon').dblclick()
     await expect(elementLocator(page)).toHaveCount(1)
     // 选中态：出现选中框、四角控制点与选中工具条
     await expect(page.locator('[data-role="selection-overlay"]')).toHaveCount(1)

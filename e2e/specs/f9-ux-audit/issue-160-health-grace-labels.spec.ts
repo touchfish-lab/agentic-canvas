@@ -41,7 +41,7 @@ test.describe('F9 体验巡查修复回归 · issue #160 体检创作宽限与�
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
-    await enableAttributionLens(page)
+
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(page.locator(ALL_ELEMENTS)).toHaveCount(6)
     await expect(page.locator(MANUAL_ELEMENTS)).toHaveCount(0)
@@ -50,12 +50,13 @@ test.describe('F9 体验巡查修复回归 · issue #160 体检创作宽限与�
     await expect(capsule).toHaveCount(0)
 
     // 1. 从工具条新建一个矩形和一个文本框（未输入文字）：处于创作宽限中，停手 > 2.5s 也不弹出胶囊
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
+    await enableAttributionLens(page)
     await expect(page.locator(ALL_ELEMENTS)).toHaveCount(7)
     const freshRect = page.locator(`${MANUAL_ELEMENTS}[data-type="shape"]`)
     await expect(freshRect).toHaveAttribute('data-attribution', 'user')
 
-    await page.getByTestId('toolbar-create-text').click()
+    await page.getByTestId('toolbar-create-text').dblclick()
     await expect(page.locator(ALL_ELEMENTS)).toHaveCount(8)
     const freshText = page.locator(`${MANUAL_ELEMENTS}[data-type="text"]`)
 
@@ -105,7 +106,7 @@ test.describe('F9 体验巡查修复回归 · issue #160 体检创作宽限与�
     let lastCreatedId = ''
     for (let index = 1; index <= 4; index += 1) {
       const idsBefore = await elementIds(page)
-      await page.getByTestId('toolbar-create-rectangle').click()
+      await page.getByTestId('toolbar-create-rectangle').dblclick()
       await expect(page.locator(ALL_ELEMENTS)).toHaveCount(index)
       lastCreatedId = (await elementIds(page)).find((id) => !idsBefore.includes(id)) ?? ''
       await expect(capsule).toHaveCount(0)

@@ -1,6 +1,6 @@
 /** AgentSession: append-only、按画布持久化与 derive 输入。 */
 
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentSession } from '../session'
 import { SessionRecorder } from '../recorder'
 import { agentSessionStorageKey, clearSessionEvents } from '../storage'
@@ -34,6 +34,32 @@ describe('AgentSession', () => {
 
   beforeEach(() => {
     storage = new TestStorage()
+  })
+
+  it('思考耗时从第一段开始累计，刷新后保留，并兼容旧记录', () => {
+    const session = new AgentSession('timing', storage)
+    const recorder = new SessionRecorder(session)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    try {
+      recorder.onEvent({ kind: 'thinking-delta', turnId: 'one', text: '拆解' })
+      now.mockReturnValue(1300)
+      recorder.onEvent({ kind: 'thinking-delta', turnId: 'one', text: '目标' })
+      now.mockReturnValue(1850)
+      recorder.onEvent({ kind: 'thinking-done', turnId: 'one' })
+      session.append({ kind: 'thinking', turnId: 'old', text: '旧记录' })
+      session.flush()
+      const entries = deriveSessionView(new AgentSession('timing', storage).events()).entries
+      expect(entries[0]).toMatchObject({
+        kind: 'agent-thinking',
+        text: '拆解目标',
+        durationMs: 850,
+        done: true,
+      })
+      expect(entries[1]).toMatchObject({ kind: 'agent-thinking', text: '旧记录', done: true })
+      expect(entries[1]).not.toHaveProperty('durationMs')
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it('flush 后按 canvasId 恢复事件', () => {

@@ -2,8 +2,8 @@
  * F9.11 · issue #153 回归：窄窗口（1024×768）下核心操作可达、画布保持可读，常规宽度下顶栏无重叠无截断。
  *
  * - 1024×768 首次进入：右侧协作舱默认收起，画布舞台宽度 ≥ 视口宽度 60%，缩放读数 ≥ 50%；
- * - 1024 宽下「体检 / 导出 / 协同 / 专注」四个动作都能从「更多画布操作」打开（浮层挂在「更多」按钮下方），
- *   协同也能从命令面板打开；其余顶栏控件（含快捷键帮助、头像）保留且完整落在视口内；
+ * - 1024 宽下「体检 / 导出 / 协作 / 专注」四个动作都能从「更多画布操作」打开（浮层挂在「更多」按钮下方），
+ *   协作也能从命令面板打开；其余顶栏控件（含快捷键帮助、头像）保留且完整落在视口内；
  * - 1280 / 1366 / 1440 / 1920 四种宽度下顶栏可见控件包围盒两两不相交、都在视口内，按钮文字不被截断，
  *   文档标题以省略号收起、不越过标题区；
  * - 面板状态：未做出选择时默认态跟随窗口宽度；用户选择过之后调整窗口大小不再改写；
@@ -194,7 +194,7 @@ test.describe('F9 体验巡查修复回归 · issue #153 窄窗口适配', () =>
     await expect(exportPopover.getByTestId('export-png-btn')).toBeVisible()
     await expect(exportPopover.getByTestId('export-json-btn')).toBeVisible()
 
-    // 协同：浮层含协同开关与「复制协同链接」
+    // 协作：浮层含协作开关与「复制协作链接」
     await moreBtn.click()
     await menu.getByTestId('canvas-more-collab-item').click()
     const collabPopover = page.getByTestId('collab-popover')
@@ -214,16 +214,16 @@ test.describe('F9 体验巡查修复回归 · issue #153 窄窗口适配', () =>
     expect(moreWrapBox.x + moreWrapBox.width).toBeGreaterThan(0)
   })
 
-  test('@F9.11 1024 宽下协同也能从命令面板打开', async ({ page }) => {
+  test('@F9.11 1024 宽下协作也能从命令面板打开', async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 768 })
     await openBlankCanvasWorkspace(page)
 
     await page.getByTestId('command-palette-btn').click()
     const input = page.getByLabel('搜索命令或画布元素')
     await expect(input).toBeFocused()
-    await input.fill('协同')
+    await input.fill('协作')
     // issue #156 起命令项是 listbox 里的 option(不再是 button),按 role 定位
-    await page.getByRole('option', { name: /打开协同与房间分享/ }).click()
+    await page.getByRole('option', { name: /打开协作与房间分享/ }).click()
 
     const collabPopover = page.getByTestId('collab-popover')
     await expect(collabPopover).toBeVisible()
@@ -247,7 +247,7 @@ test.describe('F9 体验巡查修复回归 · issue #153 窄窗口适配', () =>
     await expect(narrowMenu.getByTestId('canvas-more-zen-item')).toBeVisible()
     await page.keyboard.press('Escape')
 
-    // 1280：常规窗口。协同在顶栏，导出/主题/专注常驻「更多」；抽屉仍默认收起
+    // 1280：常规窗口。协作在顶栏，导出/主题/专注常驻「更多」；抽屉仍默认收起
     await page.setViewportSize({ width: 1280, height: 900 })
     await expect(page.getByTestId('health-check-btn')).toHaveCount(0)
     await expect(page.getByTestId('collab-menu-btn'), '1280：collab-menu-btn 应可见').toBeVisible()
@@ -295,7 +295,7 @@ test.describe('F9 体验巡查修复回归 · issue #153 窄窗口适配', () =>
       await page.setViewportSize({ width: viewport.width, height: viewport.height })
       await openBlankCanvasWorkspace(page)
 
-      // 常规宽度下协同直接在顶栏可见，旧体检按钮已移除
+      // 常规宽度下协作直接在顶栏可见，旧体检按钮已移除
       await expect(page.getByTestId('health-check-btn')).toHaveCount(0)
       await expect(
         page.getByTestId('collab-menu-btn'),
@@ -305,7 +305,7 @@ test.describe('F9 体验巡查修复回归 · issue #153 窄窗口适配', () =>
       // 几何干净：可见控件两两不相交、都在视口内、文字不截断；标题区与动作区不相交
       await expectTopbarGeometryClean(page, viewport.label)
 
-      // 「更多画布操作」菜单不重复列出体检与协同，常驻导出/主题/专注
+      // 「更多画布操作」菜单不重复列出体检与协作，常驻导出/主题/专注
       await page.getByTestId('canvas-more-btn').click()
       const menu = page.getByTestId('canvas-more-popover')
       await expect(menu).toBeVisible()

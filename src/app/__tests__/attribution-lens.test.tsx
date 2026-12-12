@@ -1,5 +1,5 @@
 /**
- * 归因透镜（issue #195）单元测试：
+ * 来源（issue #195）单元测试：
  * 1) 清空 localStorage 冷启动默认关闭透镜，画布无角标 / 图例；
  * 2) 显式开启后写入偏好，重新挂载 App 仍保持开启，关闭时清空聚光筛选；
  * 3) 瞬态高亮纯派生层（轮次 affectedIds 并集、审计条目、协作者 actorId）。
@@ -69,12 +69,14 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-describe('归因透镜默认关闭与显式开启（#195）', () => {
-  it('清空存储冷启动无角标 / 图例，按钮文案为「归因透镜」', () => {
+describe('来源默认关闭与显式开启（#195）', () => {
+  it('清空存储冷启动无角标 / 图例，按钮文案为「来源」', () => {
     render(<App autoSyncProviderSettings={false} />)
+    expect(screen.queryByTestId('attribution-toggle-btn')).toBeNull()
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     const toggle = screen.getByTestId('attribution-toggle-btn')
     expect(toggle.getAttribute('aria-pressed')).toBe('false')
-    expect(toggle.textContent).toBe('归因透镜')
+    expect(toggle.textContent).toBe('来源')
     expect(screen.queryByTestId('attribution-legend')).toBeNull()
     expect(document.querySelector('[data-role="attribution-badge"]')).toBeNull()
     expect(document.querySelector('[data-layer="transient-highlight"]')).toBeNull()
@@ -82,7 +84,7 @@ describe('归因透镜默认关闭与显式开启（#195）', () => {
 
   it('显式开启后写入偏好，重新挂载仍开启且角标随之出现', () => {
     const { unmount } = render(<App autoSyncProviderSettings={false} />)
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     expect(document.querySelector('[data-role="attribution-badge"]')).toBeNull()
 
     fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
@@ -107,12 +109,13 @@ describe('归因透镜默认关闭与显式开启（#195）', () => {
 describe('透镜关闭入口与筛选态清理（#195）', () => {
   it('设置抽屉关闭透镜后重新开启,聚光筛选态不复活', () => {
     render(<App autoSyncProviderSettings={false} />)
+
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
     fireEvent.click(screen.getByTestId('attribution-filter-agent'))
     expect(screen.getByTestId('attribution-filter-agent').getAttribute('aria-pressed')).toBe('true')
 
-    fireEvent.click(document.querySelector('button.user-settings')!)
+    fireEvent.click(document.querySelector('button.sidebar-settings-btn')!)
     fireEvent.click(screen.getByTestId('settings-nav-behavior'))
     fireEvent.click(screen.getByTestId('settings-attribution-switch'))
     expect(screen.queryByTestId('attribution-legend')).toBeNull()
@@ -197,7 +200,7 @@ describe('瞬态高亮纯派生层（#195）', () => {
 describe('审计卡片 hover / focus 双槽隔离（issue #195 B 线 review）', () => {
   it('键盘 focus 的高亮不因鼠标离开被清除，失焦后才消失', async () => {
     const { container } = render(<App autoSyncProviderSettings={false} />)
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     if (screen.queryByTestId('right-workbench') === null) {
       fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     }

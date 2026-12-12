@@ -9,6 +9,7 @@ export class SessionRecorder implements HarnessPlugin {
   private readonly session: AgentSession
   private readonly textByTurn = new Map<string, string>()
   private readonly thinkingByTurn = new Map<string, string>()
+  private readonly thinkingStartedAtByTurn = new Map<string, number>()
 
   constructor(session: AgentSession) {
     this.session = session
@@ -16,10 +17,18 @@ export class SessionRecorder implements HarnessPlugin {
 
   private flushThinking(turnId: string): void {
     const text = this.thinkingByTurn.get(turnId) ?? ''
+    const startedAt = this.thinkingStartedAtByTurn.get(turnId)
+    const durationMs = startedAt === undefined ? undefined : Math.max(0, Date.now() - startedAt)
     if (text !== '') {
-      this.session.append({ kind: 'thinking', turnId, text })
+      this.session.append({
+        kind: 'thinking',
+        turnId,
+        text,
+        ...(durationMs === undefined ? {} : { durationMs }),
+      })
     }
     this.thinkingByTurn.delete(turnId)
+    this.thinkingStartedAtByTurn.delete(turnId)
   }
 
   private flushText(turnId: string): void {
@@ -53,6 +62,9 @@ export class SessionRecorder implements HarnessPlugin {
         })
         break
       case 'thinking-delta':
+        if (!this.thinkingStartedAtByTurn.has(event.turnId)) {
+          this.thinkingStartedAtByTurn.set(event.turnId, Date.now())
+        }
         this.thinkingByTurn.set(
           event.turnId,
           (this.thinkingByTurn.get(event.turnId) ?? '') + event.text,

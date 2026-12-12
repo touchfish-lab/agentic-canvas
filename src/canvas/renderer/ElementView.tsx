@@ -283,7 +283,8 @@ function ShapeElementView({
   const style = element.style
   const kindTheme = canvasTheme.shapeKindColors[element.shapeKind]
   const stroke = style.stroke ?? kindTheme.stroke ?? canvasTheme.shapeDefaultStroke
-  const strokeWidth = style.strokeWidth ?? 1.5
+  const strokeWidth =
+    style.strokeWidth ?? (style.stroke !== undefined || canvasTheme.wireframe ? 1.5 : 0)
   const fill =
     style.fill ??
     (canvasTheme.wireframe ? 'transparent' : (kindTheme.fill ?? canvasTheme.shapeDefaultFill))
