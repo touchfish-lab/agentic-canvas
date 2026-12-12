@@ -962,7 +962,9 @@ export function CanvasCommandBar({
             <span data-testid="composer-shortcut-hint">{composerShortcutHint}</span>
           ) : null}
           <span className="composer-diagnostics-readout">
-            <span>{modeLabel}</span>
+            <span className="composer-model-readout" title={modeLabel}>
+              {modeLabel}
+            </span>
             {diagnostics.request !== undefined && (
               <TokenRing
                 used={diagnostics.request.estimatedTokens}

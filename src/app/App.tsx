@@ -4890,7 +4890,7 @@ function WorkspaceShell({
                     // 展开抽屉即进入抽屉所在的面,主导航高亮随之切到该标签对应的导航项
                     if (rightCollapsed) {
                       setNavSurface('panel')
-                      focusDrawerOnOpen.current = rightTab === 'agent'
+                      focusDrawerOnOpen.current = rightTab === 'agent' && elementCount === 0
                     }
                     setRightCollapsed(!rightCollapsed)
                     if (!rightCollapsed) clearTransientHighlight()
@@ -5226,6 +5226,10 @@ function WorkspaceShell({
               onPointerDown={handleStagePointerDown}
               onPointerDownCapture={() => {
                 markNavSurface('canvas')
+                // SVG 拖动会阻止默认聚焦，切回画布时显式释放输入焦点，恢复画布快捷键。
+                const active = document.activeElement
+                if (active instanceof HTMLTextAreaElement && active.matches('[data-agent-input]'))
+                  active.blur()
                 markStagePointerActive(true)
                 clearGlowTimer()
                 setActiveReceipt(null)

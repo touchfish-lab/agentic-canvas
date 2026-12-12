@@ -5070,3 +5070,35 @@
   font-weight: 600;
   color: var(--ac-dim, var(--shell-dim, #8e8a80));
 }
+
+/* 在窄抽屉中，优先展示输入提示与用量，长模型名可悬停查看。 */
+.app-shell.is-workspace .mode-pill .mode-trigger-label {
+  display: inline-block;
+  max-width: min(20vw, 190px);
+  vertical-align: middle;
+}
+
+.app-shell.is-workspace .mode-menu .mode-item-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.composer-diagnostics-readout,
+.composer-model-readout {
+  min-width: 0;
+}
+
+.composer-model-readout {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.agent-sidebar-panel .composer-hint {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.agent-sidebar-panel .composer-diagnostics-readout {
+  max-width: 100%;
+}
