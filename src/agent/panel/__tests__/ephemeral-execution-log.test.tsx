@@ -644,7 +644,6 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
             templates={[]}
             onUseTemplate={() => undefined}
             onOpenFlawedOrderSample={() => undefined}
-            modeLabel="Mock"
             liveStatusMirroredInDrawer
           />
           <AgentPanel

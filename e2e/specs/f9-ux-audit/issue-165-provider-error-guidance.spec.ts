@@ -106,16 +106,16 @@ function readClipboardWrites(page: Page): Promise<string[]> {
   )
 }
 
-/** 在工作区顶栏的模式选择器里切到真实模型 */
+/** 在输入区的模式选择器里切到真实模型 */
 async function switchToRealModel(page: Page): Promise<void> {
-  const trigger = page.locator('.mode-pill-wrap .mode-trigger')
+  const trigger = page.getByTestId('model-config-trigger')
   await expect(trigger).toHaveCount(1)
   await trigger.click()
   await page
-    .getByRole('listbox', { name: 'Agent 模式' })
+    .getByTestId('model-config-popover')
     .getByRole('option', { name: /OpenAI/ })
     .click()
-  await expect(trigger).toContainText('OpenAI · gpt-4o-mini')
+  await expect(trigger).toContainText('gpt-4o-mini')
 }
 
 test.describe('F9 体验巡查修复回归 · issue #165 供应商请求失败的错误引导', () => {

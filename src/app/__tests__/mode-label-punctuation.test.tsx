@@ -26,54 +26,35 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-function readOptionLabels(select: HTMLSelectElement): string[] {
-  return Array.from(select.options).map((option) => option.textContent ?? '')
-}
-
 describe('模式名括号一致性(issue #164)', () => {
   it('网关长路径仅在紧凑入口缩写，完整标识仍可查询', async () => {
     const model = 'workspace-long-deployment-identifier/deepseek-flash'
     vi.stubEnv('VITE_AGENT_MODEL', model)
     render(<App autoSyncProviderSettings={false} />)
-    fireEvent.change(screen.getByRole('combobox', { name: 'Agent 模式' }), {
-      target: { value: 'real' },
-    })
-    const label = document.querySelector('.mode-pill .mode-trigger-label')
-    await waitFor(() => expect(label).toHaveTextContent(/^deepseek-flash$/))
-    expect(label?.getAttribute('title')).toContain(model)
-    expect(label?.closest('button')?.getAttribute('aria-label')).toContain(model)
+    fireEvent.click(screen.getByTestId('model-config-trigger'))
+    fireEvent.click(screen.getByRole('option', { name: /deepseek-flash/ }))
+    const trigger = screen.getByTestId('model-config-trigger')
+    await waitFor(() => expect(trigger).toHaveTextContent(/^deepseek-flash$/))
+    expect(trigger.getAttribute('title')).toContain(model)
+    expect(trigger.getAttribute('aria-label')).toContain(model)
   })
 
-  it('工作台顶栏模式选择器的 Mock 选项显示为全角括号的「Mock（离线演示）」', () => {
+  it('输入区和菜单使用全角括号，切换真实模型后可以切回 Mock', async () => {
     render(<App autoSyncProviderSettings={false} />)
-
-    const select = screen.getByRole('combobox', { name: 'Agent 模式' }) as HTMLSelectElement
-    const labels = readOptionLabels(select)
-
-    expect(labels[0]).toBe(MOCK_OPTION_LABEL)
-    expect(labels.some((label) => HALF_WIDTH_PARENS.test(label))).toBe(false)
-  })
-
-  it('工作台顶栏可见的模式触发器同样显示全角括号模式名, 切到真实模型后不再显示 Mock', async () => {
-    render(<App autoSyncProviderSettings={false} />)
-
-    const pill = document.querySelector('.mode-select.mode-pill') as HTMLElement
-    const labels = readOptionLabels(pill.querySelector('select') as HTMLSelectElement)
-    expect(labels[0]).toBe(MOCK_OPTION_LABEL)
-
-    const trigger = pill.querySelector('.mode-trigger-label') as HTMLElement
-    expect(trigger.textContent).toBe(MOCK_OPTION_LABEL)
-    expect(pill.querySelector('.mode-trigger')?.getAttribute('aria-label')).toBe(
-      `当前模式:${MOCK_OPTION_LABEL}`,
+    const trigger = screen.getByTestId('model-config-trigger')
+    expect(trigger).toHaveTextContent(MOCK_OPTION_LABEL)
+    fireEvent.click(trigger)
+    const mock = screen.getByRole('option', { name: /Mock/ })
+    expect(mock).toHaveTextContent(MOCK_OPTION_LABEL)
+    expect(mock.textContent).not.toMatch(HALF_WIDTH_PARENS)
+    fireEvent.click(screen.getByRole('option', { name: /gpt-4o-mini/ }))
+    await waitFor(() =>
+      expect(screen.getByTestId('model-config-trigger')).toHaveTextContent('gpt-4o-mini'),
     )
-
-    fireEvent.change(pill.querySelector('select') as HTMLSelectElement, {
-      target: { value: 'real' },
-    })
-    await waitFor(() => {
-      expect(
-        document.querySelector('.mode-select.mode-pill .mode-trigger-label')?.textContent,
-      ).toBe('OpenAI · gpt-4o-mini')
-    })
+    fireEvent.click(screen.getByTestId('model-config-trigger'))
+    fireEvent.click(screen.getByRole('option', { name: /Mock/ }))
+    await waitFor(() =>
+      expect(screen.getByTestId('model-config-trigger')).toHaveTextContent(MOCK_OPTION_LABEL),
+    )
   })
 })

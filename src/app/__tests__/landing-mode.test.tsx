@@ -49,12 +49,11 @@ afterEach(() => {
 })
 
 describe('工作台切换模式后立即生效', () => {
-  it('在顶栏选真实 provider 后提交, 首轮请求打到真实 provider', async () => {
+  it('在输入区选真实 provider 后提交, 首轮请求打到真实 provider', async () => {
     render(<App />)
 
-    // 顶栏:选真实模式
-    const select = screen.getByRole('combobox', { name: 'Agent 模式' })
-    fireEvent.change(select, { target: { value: 'real' } })
+    fireEvent.click(screen.getByTestId('model-config-trigger'))
+    fireEvent.click(screen.getByRole('option', { name: /test-model/ }))
     expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
 
     // 展开抽屉并通过统一指令栏提交指令

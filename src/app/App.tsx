@@ -72,7 +72,6 @@ import { checkStructureInvariants } from '../canvas/invariants'
 import {
   AgentPanel,
   CanvasCommandBar,
-  ModeSelect,
   useAgentHarness,
   type ActiveContextRefsSnapshot,
   type AgentPanelDeps,
@@ -4792,31 +4791,6 @@ function WorkspaceShell({
                 </button>
               )}
 
-              {view === 'canvas' &&
-                (modeOptions.length > 1 ? (
-                  <span className="mode-pill-wrap">
-                    <span className="mode-dot" aria-hidden="true" />
-                    <ModeSelect
-                      className="mode-pill"
-                      options={modeOptions}
-                      value={agentMode}
-                      onChange={onModeChange}
-                      fallbackLabel={runtimeLabel}
-                    />
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="mode-pill-wrap mode-setup-pill"
-                    data-testid="topbar-model-setup-btn"
-                    title="当前为离线 Mock 模式，点击打开模型设置"
-                    onClick={() => setSettingsOpen(true)}
-                  >
-                    <span className="mode-dot" aria-hidden="true" />
-                    <span className="mode-pill">{runtimeLabel}</span>
-                  </button>
-                ))}
-
               <div className="icon-group">
                 <button
                   type="button"
@@ -5207,7 +5181,6 @@ function WorkspaceShell({
               templates={TEMPLATES}
               onUseTemplate={(templateId) => handleUseTemplate(templateId as TemplateId)}
               onOpenFlawedOrderSample={handleOpenFlawedOrderSample}
-              modeLabel={describeMode(runtimeLabel, runtimeModel)}
               composerShortcutHint={describeComposerShortcuts()}
               thinkingEffort={workbenchPrefs.thinkingEffort}
               onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}

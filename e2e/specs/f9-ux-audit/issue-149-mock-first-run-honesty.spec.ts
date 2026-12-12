@@ -116,7 +116,7 @@ test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的�
     const reply = lastReply(page)
     await expect(reply).toContainText('离线演示不支持这条指令')
     for (const phrase of SCOPE_PHRASES) await expect(reply).toContainText(phrase)
-    await expect(reply).toContainText('「Mock」模式徽标')
+    await expect(reply).toContainText('输入区的「Mock（离线演示）」')
     await expect(reply).toContainText('真实模型')
 
     // 3. 画布仍为 0 元素、破冰卡收起，本轮没有任何执行记录
@@ -126,10 +126,11 @@ test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的�
       0,
     )
 
-    // 4. 回复指向的切换入口真实存在：画布顶部的 Mock 模式徽标可点开模型设置
-    const modePill = page.getByTestId('topbar-model-setup-btn')
+    // 4. 回复指向的切换入口真实存在：输入区的模型菜单可点开模型设置
+    const modePill = page.getByTestId('model-config-trigger')
     await expect(modePill).toContainText('Mock')
     await modePill.click()
+    await page.getByRole('button', { name: /前往配置服务商与模型/ }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
   })
 

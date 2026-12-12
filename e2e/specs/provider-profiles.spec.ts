@@ -49,7 +49,8 @@ test.describe('独立配置宿主', () => {
 
     try {
       await page.goto('/')
-      await page.getByTestId('topbar-model-setup-btn').click()
+      await page.getByTestId('model-config-trigger').click()
+      await page.getByRole('button', { name: /前往配置服务商与模型/ }).click()
       await expect(page.getByTestId('provider-config-card')).toBeVisible()
 
       await page.getByTestId('provider-preset-deepseek').click()
@@ -84,7 +85,7 @@ test.describe('独立配置宿主', () => {
 
       // 4. 刷新浏览器后首屏自动水合服务端已保存的 DeepSeek 配置（免重新填密钥）
       await page.reload()
-      await expect(page.getByRole('combobox', { name: 'Agent 模式' })).toHaveValue('real')
+      await expect(page.getByTestId('model-config-trigger')).toContainText('deepseek-reasoner')
       await page.getByRole('button', { name: '设置' }).click()
       await expect(page.getByTestId('provider-config-source')).toContainText('sk-e***4321')
 
@@ -148,3 +149,41 @@ test('@F8.7 无密钥搜索开关保存后重新加载仍生效', async ({ page 
   await expect(page.getByTestId('websearch-enabled-switch')).not.toBeChecked()
   await expect(page.getByTestId('websearch-engine-bing')).toHaveAttribute('aria-checked', 'true')
 })
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`@F8.5 ${colorScheme} 画布与抽屉共用唯一模型入口，菜单紧贴按钮`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme })
+    await page.goto('/')
+    await expect(page.locator('.app-shell')).toHaveAttribute('data-theme', colorScheme)
+    await expect(page.locator('.mode-pill-wrap')).toHaveCount(0)
+    for (const surface of ['command-bar-launcher', 'command-bar-docked', 'right-workbench']) {
+      if (surface === 'command-bar-docked')
+        await page.getByTestId('toolbar-create-rectangle').dblclick()
+      if (surface === 'right-workbench')
+        await page.getByTestId('toggle-right-workbench-btn').click()
+      await expect(page.getByTestId('model-config-trigger')).toHaveCount(1)
+      await expect(page.locator('.composer-model-readout')).toHaveCount(0)
+      const trigger = page.getByTestId(surface).getByTestId('model-config-trigger')
+      await expect(trigger).toHaveText('Mock（离线演示）')
+      const label = trigger.locator('.composer-model-label')
+      expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await trigger.click()
+      const menu = page.getByTestId('model-config-popover')
+      await expect(menu).toBeVisible()
+      await expect
+        .poll(async () =>
+          menu.evaluate((el) => {
+            const anchor = el.parentElement!.querySelector('button')!.getBoundingClientRect()
+            const box = el.getBoundingClientRect()
+            return Math.max(
+              Math.min(Math.abs(box.left - anchor.left), Math.abs(box.right - anchor.right)),
+              Math.abs(anchor.top - box.bottom - 8),
+            )
+          }),
+        )
+        .toBeLessThan(3)
+      await menu.getByRole('option', { name: /Mock/ }).click()
+      await expect(menu).toHaveCount(0)
+    }
+  })
+}

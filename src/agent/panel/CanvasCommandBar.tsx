@@ -136,7 +136,6 @@ export interface CanvasCommandBarProps {
   readonly onUseTemplate: (templateId: string) => void
   /** 破冰卡「打开示例：含逻辑漏洞的订单状态流」回调 */
   readonly onOpenFlawedOrderSample: () => void
-  readonly modeLabel?: string
   readonly composerShortcutHint?: string
   readonly thinkingEffort?: ThinkingEffort
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
@@ -169,7 +168,6 @@ export function CanvasCommandBar({
   templates,
   onUseTemplate,
   onOpenFlawedOrderSample,
-  modeLabel = 'Mock 模式',
   composerShortcutHint,
   thinkingEffort = 'none',
   onThinkingEffortChange,
@@ -962,9 +960,6 @@ export function CanvasCommandBar({
             <span data-testid="composer-shortcut-hint">{composerShortcutHint}</span>
           ) : null}
           <span className="composer-diagnostics-readout">
-            <span className="composer-model-readout" title={modeLabel}>
-              {modeLabel}
-            </span>
             {diagnostics.request !== undefined && (
               <TokenRing
                 used={diagnostics.request.estimatedTokens}

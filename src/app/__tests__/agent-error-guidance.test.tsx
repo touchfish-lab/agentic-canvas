@@ -98,10 +98,9 @@ describe('从错误气泡打开设置(完整链路)', () => {
   async function triggerProvider401(): Promise<HTMLElement> {
     render(<App />)
 
-    // 顶栏切到真实模型，展开抽屉并通过统一指令栏发送指令:请求打到同源代理,被拦截为 401
-    fireEvent.change(screen.getByRole('combobox', { name: 'Agent 模式' }), {
-      target: { value: 'real' },
-    })
+    // 输入区切到真实模型，展开抽屉并通过统一指令栏发送指令:请求打到同源代理,被拦截为 401
+    fireEvent.click(screen.getByTestId('model-config-trigger'))
+    fireEvent.click(screen.getByRole('option', { name: /test-model/ }))
     fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     const drawer = screen.getByTestId('right-workbench')
     const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
