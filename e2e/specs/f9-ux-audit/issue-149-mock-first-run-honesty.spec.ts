@@ -16,13 +16,10 @@ import {
   type CanvasDocument,
   type CanvasElement,
 } from '../../../src/shared/element'
-import {
-  collectVisibleTextFontSizes,
-  expectMinVisibleFontSize,
-  expectTextContrastAtLeast,
-} from '../../helpers/a11y'
+import { expectMinVisibleFontSize, expectTextContrastAtLeast } from '../../helpers/a11y'
 import {
   SESSIONS_STORAGE_KEY,
+  ensureRightDrawerOpen,
   openBlankCanvasWorkspace,
   openSeededCanvasWorkspace,
   sendPromptInRightAgent,
@@ -33,21 +30,17 @@ const TEXT_MIN = 4.5
 /** 新增界面文字的字号下限 */
 const MIN_FONT_SIZE = 12
 
-/** 离线演示支持的范围，回复与起始页说明都要点到 */
+/** 离线演示支持的范围，回复都要点到 */
 const SCOPE_PHRASES = [
   '示例流程',
   '时间线',
   '对比表',
   '思维导图',
-  '海报',
   '整理 / 体检 / 解释类指令',
 ] as const
 
 /** Mock 回复里不应再出现的内部说法 */
 const INTERNAL_TERMS_RE = /registry|chip|C 的|工具执行/
-
-/** 包围盒容差：亚像素舍入可能带来远小于 1px 的误差 */
-const EPSILON = 0.5
 
 function rightWorkbench(page: Page): Locator {
   return page.getByTestId('right-workbench')
@@ -62,20 +55,11 @@ function lastReply(page: Page): Locator {
   return rightWorkbench(page).locator('.agent-text').last()
 }
 
-/** 等本轮结束：发送按钮换回来 */
+/** 等本轮结束：统一画布指令栏的发送按钮换回来 */
 async function waitTurnIdle(page: Page): Promise<void> {
   await expect(
-    rightWorkbench(page).getByRole('button', { name: '发送', exact: true }),
+    page.locator('.canvas-command-bar').getByRole('button', { name: '发送', exact: true }),
   ).toBeVisible()
-}
-
-async function boxOf(
-  locator: Locator,
-  label: string,
-): Promise<NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>> {
-  const box = await locator.boundingBox()
-  expect(box, `${label} 应可见并具有包围盒`).not.toBeNull()
-  return box!
 }
 
 function makeRectangle(id: string, x: number, y: number, text = ''): CanvasElement {
@@ -105,132 +89,39 @@ async function storedDocument(page: Page): Promise<CanvasDocument> {
   }, SESSIONS_STORAGE_KEY)
 }
 
-/** 起始页离线演示说明的排布：位于副标题与输入框之间，空白画布入口仍在输入框下方并完整落在视口内 */
-async function expectLandingNoteLayout(page: Page, label: string): Promise<void> {
-  const landing = page.locator('main.landing')
-  const note = landing.getByTestId('landing-mock-note')
-  await expect(note).toBeVisible()
-  // 字体就绪后再量尺寸，避免仍在加载的回退字体让读数漂移
-  await page.evaluate(() => document.fonts.ready)
-
-  const [noteBox, subtitleBox, promptBox, entryBox] = await Promise.all([
-    boxOf(note, `${label} 离线演示说明`),
-    boxOf(landing.locator('.landing-subtitle'), `${label} 副标题`),
-    boxOf(landing.locator('.landing-prompt'), `${label} 输入框`),
-    boxOf(landing.getByRole('button', { name: '从空白画布开始' }), `${label} 空白画布入口`),
-  ])
-  expect(noteBox.y, `${label} 说明应在副标题下方`).toBeGreaterThanOrEqual(
-    subtitleBox.y + subtitleBox.height - EPSILON,
-  )
-  expect(noteBox.y + noteBox.height, `${label} 说明应在输入框上方`).toBeLessThanOrEqual(
-    promptBox.y + EPSILON,
-  )
-  expect(entryBox.y, `${label} 空白画布入口应在输入框下方`).toBeGreaterThanOrEqual(
-    promptBox.y + promptBox.height - EPSILON,
-  )
-
-  const viewport = page.viewportSize()
-  expect(viewport).not.toBeNull()
-  for (const [name, box] of [
-    ['离线演示说明', noteBox],
-    ['空白画布入口', entryBox],
-  ] as const) {
-    expect(box.y, `${label} ${name} 顶边应在视口内`).toBeGreaterThanOrEqual(0)
-    expect(box.x, `${label} ${name} 左边缘应在视口内`).toBeGreaterThanOrEqual(0)
-    expect(box.x + box.width, `${label} ${name} 右边缘应在视口内`).toBeLessThanOrEqual(
-      viewport!.width + EPSILON,
-    )
-    expect(box.y + box.height, `${label} ${name} 底边应在视口内`).toBeLessThanOrEqual(
-      viewport!.height + EPSILON,
-    )
-  }
-
-  const samples = await collectVisibleTextFontSizes(page, '[data-testid="landing-mock-note"]')
-  expect(samples.length, `${label} 说明应有可见文字`).toBeGreaterThan(0)
-  const smallest = Math.min(...samples.map((sample) => sample.fontSize))
-  test.info().annotations.push({
-    type: 'a11y',
-    description: `${label}：离线演示说明最小字号 ${smallest}px，共 ${samples.length} 处文字`,
-  })
-}
-
 test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的首次体验', () => {
-  test('@F9.7 起始页在 Mock 模式下有一行不小于 12px 的离线演示说明，且不挤掉空白画布入口', async ({
+  test('@F9.7 首次体验：0 元素空白画布破冰卡下短单行未命中规则指令不拼转图前缀、如实说明且画布保持 0 元素', async ({
     page,
   }) => {
-    await page.emulateMedia({ colorScheme: 'light' })
-    await page.goto('/')
-    const landing = page.locator('main.landing')
-    await expect(landing).toBeVisible()
+    await openBlankCanvasWorkspace(page)
+    await expect(canvasElements(page)).toHaveCount(0)
+    await expect(page.getByTestId('command-bar-launcher')).toBeVisible()
 
-    // 1. 说明行可见，讲清楚当前是离线演示、不连接大模型、支持范围与下一步
-    const note = landing.getByTestId('landing-mock-note')
-    await expect(note).toBeVisible()
-    const text = (await note.innerText()) ?? ''
-    for (const phrase of ['当前是离线演示', '不连接大模型', ...SCOPE_PHRASES, '「配置模型」']) {
-      expect(text, `起始页说明应包含「${phrase}」`).toContain(phrase)
-    }
-    // 说明里的「配置模型」是输入框右下角真实存在的入口
-    await expect(page.getByTestId('landing-open-settings')).toContainText('配置模型')
-
-    // 2. 字号不小于 12px、文字对比度不低于 4.5:1
-    await expectMinVisibleFontSize(
-      page,
-      '[data-testid="landing-mock-note"]',
-      MIN_FONT_SIZE,
-      '起始页离线演示说明',
-    )
-    await expectTextContrastAtLeast(note, TEXT_MIN, { label: '起始页离线演示说明' })
-
-    // 3. 1440×900 与 1366×768 下的排布
-    await expectLandingNoteLayout(page, '1440×900')
-    await page.setViewportSize({ width: 1366, height: 768 })
-    await expectLandingNoteLayout(page, '1366×768')
-
-    // 4. 深色外观下说明同样可读
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await page.emulateMedia({ colorScheme: 'dark' })
-    await page.reload()
-    await expect(page.locator('.app-shell')).toHaveAttribute('data-theme', 'dark')
-    await expect(note).toBeVisible()
-    await expectTextContrastAtLeast(note, TEXT_MIN, { label: '深色外观下起始页离线演示说明' })
-    await expectMinVisibleFontSize(
-      page,
-      '[data-testid="landing-mock-note"]',
-      MIN_FONT_SIZE,
-      '深色外观下起始页离线演示说明',
-    )
-  })
-
-  test('@F9.7 首次体验：未命中规则的指令得到离线演示范围与切换入口的说明，画布不新增元素', async ({
-    page,
-  }) => {
-    // 全新用户从起始页输入一句话进入工作区
-    await page.goto('/')
-    const landing = page.locator('main.landing')
-    await landing.getByLabel('指令输入').fill('帮我把画布换成深色背景')
-    await landing.getByLabel('指令输入').press('Enter')
-
-    // 起始页提交后先落在全屏对话视图，点「回到画布」看同一轮对话与画布
-    await page.getByTestId('feed-back-to-canvas').click()
+    // 在 0 元素破冰卡直接输入短单行普通指令（非粘贴、非多行）
+    await sendPromptInRightAgent(page, '帮我把画布换成深色背景')
     const workbench = rightWorkbench(page)
     await expect(workbench).toBeVisible()
     await waitTurnIdle(page)
 
-    // 1. 回复明确说明不支持、离线演示支持的范围，以及怎么切换到真实模型
+    // 1. 用户消息原文保持未改写（不拼接破冰卡粘贴转图前缀）
+    await expect(workbench).toContainText('帮我把画布换成深色背景')
+    await expect(workbench).not.toContainText('把以下内容转成结构图')
+
+    // 2. 回复明确说明不支持、离线演示支持的范围，以及怎么切换到真实模型
     const reply = lastReply(page)
     await expect(reply).toContainText('离线演示不支持这条指令')
     for (const phrase of SCOPE_PHRASES) await expect(reply).toContainText(phrase)
     await expect(reply).toContainText('「Mock」模式徽标')
     await expect(reply).toContainText('真实模型')
 
-    // 2. 画布没有新增与输入无关的元素，本轮也没有任何执行记录
+    // 3. 画布仍为 0 元素、破冰卡保持显示，本轮没有任何执行记录
     await expect(canvasElements(page)).toHaveCount(0)
+    await expect(page.getByTestId('command-bar-launcher')).toBeVisible()
     await expect(workbench.locator('.sidebar-turn-group').last().locator('.exec-card')).toHaveCount(
       0,
     )
 
-    // 3. 回复指向的切换入口真实存在：画布顶部的 Mock 模式徽标可点开模型设置
+    // 4. 回复指向的切换入口真实存在：画布顶部的 Mock 模式徽标可点开模型设置
     const modePill = page.getByTestId('topbar-model-setup-btn')
     await expect(modePill).toContainText('Mock')
     await modePill.click()
@@ -327,42 +218,47 @@ test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的�
     await node.click()
     const toolbar = page.getByTestId('selection-toolbar')
     await expect(toolbar).toBeVisible()
+    await expect(toolbar.getByTestId('selection-inline-ai-toggle')).toHaveCount(0)
 
-    // 1. 入口提示说明当前是离线演示、只有固定效果；面板里的说明不小于 12px、对比度不低于 4.5:1
-    const toggle = toolbar.getByTestId('selection-inline-ai-toggle')
-    await expect(toggle).toHaveText('就地微调')
-    await expect(toggle).toHaveAttribute('title', /离线演示/)
-    await toggle.click()
-    const panel = page.getByTestId('selection-inline-ai-panel')
-    await expect(panel).toBeVisible()
-    const modeNote = panel.getByTestId('selection-inline-ai-mode-note')
-    await expect(modeNote).toContainText('离线演示')
-    await expect(modeNote).toContainText('「扩展关联节点」需要真实模型')
+    // 1. 选区快捷动作合并至统一画布指令栏，悬停提示说明当前是离线演示、只有固定效果
+    const quickActions = page.getByTestId('command-bar-quick-actions')
+    await expect(quickActions).toBeVisible()
+    await expect(quickActions.getByTestId('quick-action-condense-text')).toHaveAttribute(
+      'title',
+      /离线演示/,
+    )
     await expectMinVisibleFontSize(
       page,
-      '[data-testid="selection-inline-ai-mode-note"]',
+      '[data-testid="command-bar-quick-actions"] button',
       MIN_FONT_SIZE,
-      '就地微调面板的离线演示说明',
+      '指令栏选区快捷胶囊',
     )
-    await expectTextContrastAtLeast(modeNote, TEXT_MIN, { label: '就地微调面板的离线演示说明' })
+    await expectTextContrastAtLeast(
+      quickActions.getByTestId('quick-action-condense-text'),
+      TEXT_MIN,
+      {
+        label: '指令栏选区快捷胶囊',
+      },
+    )
+
+    // 展开抽屉以便断言回复文案
+    await ensureRightDrawerOpen(page)
 
     // 2. 精简文案：节点上的文字被截短为第一句
-    await panel.getByRole('button', { name: '精简文案' }).click()
+    await quickActions.getByTestId('quick-action-condense-text').click()
     await expect(nodeLabel).toHaveText('这是一段很长的节点文案')
     await waitTurnIdle(page)
     await expect(lastReply(page)).toContainText('已精简 1 个元素的文字')
     await expect(lastReply(page)).toContainText('没有改写措辞')
 
     // 3. 扩展关联节点：画布不新增元素，回复明确说明离线演示做不到
-    await toggle.click()
-    await panel.getByRole('button', { name: '扩展关联节点' }).click()
+    await quickActions.getByTestId('quick-action-extend-related').click()
     await waitTurnIdle(page)
     await expect(lastReply(page)).toContainText('离线演示做不到')
     await expect(canvasElements(page)).toHaveCount(1)
 
     // 4. 统一排版风格：节点换成同一套配色，尺寸保持不变
-    await toggle.click()
-    await panel.getByRole('button', { name: '统一排版风格' }).click()
+    await quickActions.getByTestId('quick-action-unify-style').click()
     await waitTurnIdle(page)
     await expect(lastReply(page)).toContainText('已统一 1 个元素的排版风格')
     await expect(nodeRect).toHaveAttribute('fill', '#eef6ff')
@@ -390,15 +286,17 @@ test.describe('F9 体验巡查修复回归 · issue #149 默认 Mock 模式的�
       },
     }
     await openSeededCanvasWorkspace(page, { document })
+    await ensureRightDrawerOpen(page)
 
     await page.getByTestId('right-tab-agent').click()
     const workbench = rightWorkbench(page)
-    const input = workbench.getByLabel('指令输入')
+    const commandBar = page.getByTestId('command-bar-docked')
+    const input = commandBar.getByLabel('指令输入')
     await input.fill('请解释 @')
-    const mentionPicker = workbench.getByTestId('mention-picker')
+    const mentionPicker = commandBar.getByTestId('mention-picker')
     await expect(mentionPicker).toBeVisible()
     await mentionPicker.locator('[data-testid^="mention-option-"]').first().click()
-    const chip = workbench.locator('[data-testid^="mention-chip-"]')
+    const chip = commandBar.locator('[data-testid^="mention-chip-"]')
     await expect(chip).toHaveCount(1)
     await input.press('Enter')
     await waitTurnIdle(page)

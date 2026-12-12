@@ -10,6 +10,7 @@ import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protoco
 import { ProviderRuntime } from '../../runtime/providers/runtime'
 import type { ProviderAdapter, ProviderMessage } from '../../runtime/providers/types'
 import { AgentPanel } from '../AgentPanel'
+import { useAgentHarness } from '../useAgentHarness'
 
 const EMPTY_REGISTRY = {
   list: () => [],
@@ -150,55 +151,74 @@ describe('PR-C AgentPanel 实时 Steering 与批量删除自动保护', () => {
     }
 
     const executeTool = vi.fn(async (call: ToolCall) => makeOk(call))
-
-    render(
-      <AgentPanel
-        canvasId="delete-guard-test"
-        previewMode={false}
-        deps={{
+    const harnessHolder: { current: ReturnType<typeof useAgentHarness> | null } = { current: null }
+    function DeleteGuardHost() {
+      const harness = useAgentHarness(
+        {
           runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
           executeTool,
           onHighlight: () => undefined,
-        }}
-      />,
-    )
+        },
+        'delete-guard-test',
+      )
+      harnessHolder.current = harness
+      return (
+        <AgentPanel
+          controller={harness}
+          canvasId="delete-guard-test"
+          deps={{
+            runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+            executeTool,
+            onHighlight: () => undefined,
+          }}
+        />
+      )
+    }
+
+    render(<DeleteGuardHost />)
 
     const input = screen.getByRole('textbox', { name: '指令输入' })
 
-    // 第 1 轮：删除 2 个元素（< 3），非预览模式下不弹窗直接执行
+    // 第 1 轮：删除 2 个元素（< 3），自动应用下直接执行，不触发挂起
     fireEvent.change(input, { target: { value: '删掉两个节点' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
     await waitFor(() => {
       expect(executeTool).toHaveBeenCalledTimes(1)
     })
-    expect(screen.queryByTestId('dryrun-approval-card')).toBeNull()
+    expect(harnessHolder.current?.pendingApproval).toBeNull()
 
-    // 第 2 轮：删除 3 个元素（>= 3），自动弹出批量删除保护卡片，点拒绝后零执行
+    // 第 2 轮：删除 3 个元素（>= 3），自动挂起批量删除保护，拒绝后零执行
     fireEvent.change(input, { target: { value: '批量清空三个节点' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
-    const card = await screen.findByTestId('dryrun-approval-card')
-    expect(card.getAttribute('data-approval-reason')).toBe('destructive-delete')
-    expect(card.textContent).toContain('批量删除保护：即将删除 3 个画布元素')
-
-    fireEvent.click(screen.getByTestId('dryrun-reject-btn'))
     await waitFor(() => {
-      expect(screen.queryByTestId('dryrun-approval-card')).toBeNull()
+      expect(harnessHolder.current?.pendingApproval).not.toBeNull()
+    })
+    expect(harnessHolder.current?.pendingApproval?.reason).toBe('destructive-delete')
+    expect(harnessHolder.current?.pendingApproval?.reasonLabel).toContain(
+      '批量删除保护：即将删除 3 个画布元素',
+    )
+
+    harnessHolder.current!.rejectPendingTool('取消批量删除')
+    await waitFor(() => {
+      expect(harnessHolder.current?.pendingApproval).toBeNull()
     })
     expect(executeTool).toHaveBeenCalledTimes(1)
 
-    // 第 3 轮：再次批量删除 3 个元素，点击批准后执行删除
+    // 第 3 轮：再次批量删除 3 个元素，批准后执行删除
     fireEvent.change(input, { target: { value: '确认清空这三个节点' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
-    await screen.findByTestId('dryrun-approval-card')
-    fireEvent.click(screen.getByTestId('dryrun-approve-btn'))
+    await waitFor(() => {
+      expect(harnessHolder.current?.pendingApproval).not.toBeNull()
+    })
+    harnessHolder.current!.approvePendingTool()
 
     await waitFor(() => {
       expect(executeTool).toHaveBeenCalledTimes(2)
     })
   })
 
-  it('级联删除保护：即使只传入 1 个场景 ID，若 dryRun 级联删除 >= 3 项仍强制弹出批量删除保护', async () => {
+  it('级联删除保护：即使只传入 1 个场景 ID，若 dryRun 级联删除 >= 3 项仍强制挂起批量删除保护', async () => {
     const deleteSceneCall: ToolCall = {
       callId: 'call-del-scene',
       toolName: 'delete_elements',
@@ -232,29 +252,35 @@ describe('PR-C AgentPanel 实时 Steering 与批量删除自动保护', () => {
       },
     }))
 
-    render(
-      <AgentPanel
-        canvasId="cascade-delete-guard-test"
-        previewMode={false}
-        deps={{
-          runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
-          executeTool,
-          dryRunTool,
-          onHighlight: () => undefined,
-        }}
-      />,
-    )
+    const harnessHolder: { current: ReturnType<typeof useAgentHarness> | null } = { current: null }
+    const deps = {
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool,
+      dryRunTool,
+      onHighlight: () => undefined,
+    }
+    function CascadeHost() {
+      const harness = useAgentHarness(deps, 'cascade-delete-guard-test')
+      harnessHolder.current = harness
+      return <AgentPanel controller={harness} canvasId="cascade-delete-guard-test" deps={deps} />
+    }
+
+    render(<CascadeHost />)
 
     const input = screen.getByRole('textbox', { name: '指令输入' })
     fireEvent.change(input, { target: { value: '删除这个场景' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
-    const card = await screen.findByTestId('dryrun-approval-card')
-    expect(card.getAttribute('data-approval-reason')).toBe('destructive-delete')
-    expect(card.textContent).toContain('批量删除保护：即将删除 4 个画布元素')
+    await waitFor(() => {
+      expect(harnessHolder.current?.pendingApproval).not.toBeNull()
+    })
+    expect(harnessHolder.current?.pendingApproval?.reason).toBe('destructive-delete')
+    expect(harnessHolder.current?.pendingApproval?.reasonLabel).toContain(
+      '批量删除保护：即将删除 4 个画布元素',
+    )
     expect(dryRunTool).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByTestId('dryrun-reject-btn'))
+    harnessHolder.current!.rejectPendingTool('取消场景删除')
     expect(await screen.findByText('已取消场景删除')).toBeTruthy()
     expect(executeTool).not.toHaveBeenCalled()
   })

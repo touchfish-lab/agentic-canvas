@@ -46,7 +46,6 @@ function renderSidebar(overrides: Partial<SidebarProps> = {}) {
       onShowCanvas={() => {}}
       onShowHistory={() => {}}
       activeView="canvas"
-      workspaceStarted={true}
       canvases={[RELEASE, PROTOTYPE, NOTES]}
       onOpenSettings={() => {}}
       {...overrides}

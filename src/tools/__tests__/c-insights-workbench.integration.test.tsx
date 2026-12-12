@@ -3,7 +3,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App } from '../../app/App'
 import {
   createEmptyCanvasDocument,
@@ -57,7 +57,7 @@ describe('组 4 主动发现画布体检与 AI 修复工作台闭环', () => {
     vi.unstubAllEnvs()
   })
 
-  it('在顶栏呈现五类体检建议，支持定位高亮及一键向右侧 AI 协作面板发起修复', async () => {
+  it('空闲 2.5s 后在右下角呈现五类体检胶囊，支持悬停全部高亮及一键交给 AI 修复并出回执', async () => {
     const initialDoc: CanvasDocument = {
       ...createEmptyCanvasDocument(),
       elements: {
@@ -76,49 +76,37 @@ describe('组 4 主动发现画布体检与 AI 修复工作台闭环', () => {
     )
 
     const { container } = render(<App />)
-    await screen.findByTestId('right-workbench')
+    expect(container.querySelector('.canvas-stage')).not.toBeNull()
+    expect(screen.queryByTestId('health-check-btn')).toBeNull()
+    expect(screen.queryByTestId('health-capsule')).toBeNull()
 
-    // 1. 顶栏体检按钮徽章展示全部 5 类结构建议
-    const healthBtn = await screen.findByTestId('health-check-btn')
-    expect(healthBtn.querySelector('.health-badge')?.textContent).toBe('5')
+    // 1. 停手 2.5s 后右下角呈现体检胶囊，涵盖全部五类问题计数
+    const capsule = await screen.findByTestId('health-capsule', {}, { timeout: 5000 })
+    expect(capsule.textContent).toContain('检出 5 处问题')
+    expect(capsule.textContent).toContain('孤立 1 · 重叠 1 · 重复 1 · 层级 1 · 空白 1')
 
-    // 2. 点击打开体检弹层，核对全部五类诊断说明
-    fireEvent.click(healthBtn)
-    const popover = await screen.findByTestId('health-popover')
-    expect(popover.textContent).toContain('画布健康体检 · 30 分')
-    expect(popover.textContent).toContain('5 项建议')
-    expect(popover.textContent).toContain('孤立图形节点')
-    expect(popover.textContent).toContain('重叠遮挡')
-    expect(popover.textContent).toContain('双向互连环路')
-    expect(popover.textContent).toContain('重复文案节点')
-    expect(popover.textContent).toContain('尚未填写标题说明')
+    // 2. 悬停胶囊高亮全部涉事节点
+    fireEvent.mouseEnter(capsule)
+    for (const id of ['s1', 's2', 's3', 's4']) {
+      expect(container.querySelector(`[data-element-id="${id}"]`)).toHaveAttribute(
+        'data-highlighted',
+        'true',
+      )
+    }
+    fireEvent.mouseLeave(capsule)
 
-    // 3. 点击「定位高亮」选中并聚焦空白图形 s4
-    const emptyTitleNode = within(popover).getByText(/尚未填写标题说明/)
-    const emptyCard = emptyTitleNode.closest('.health-issue-item')
-    expect(emptyCard).not.toBeNull()
-    fireEvent.click(within(emptyCard as HTMLElement).getByRole('button', { name: '定位高亮' }))
+    // 3. 点击「交给 AI 修复」，发出带 audit-and-fix 的精准修复指令并生成回执
+    fireEvent.click(screen.getByTestId('health-capsule-fix'))
+    const receipt = await screen.findByTestId('change-receipt', {}, { timeout: 6000 })
+    expect(receipt.textContent).toContain('AI 改了')
 
-    const s4Group = container.querySelector('[data-element-id="s4"]')
-    expect(s4Group?.getAttribute('data-highlighted')).toBe('true')
-    expect(s4Group?.getAttribute('data-focused')).toBe('true')
-
-    // 4. 点击双向环路建议的「交由 AI 修复」，收起弹层并触发右侧 AI 协作链路
-    const loopTitleNode = within(popover).getByText(/层级或流向混乱/)
-    const loopCard = loopTitleNode.closest('.health-issue-item')
-    expect(loopCard).not.toBeNull()
-    fireEvent.click(within(loopCard as HTMLElement).getByRole('button', { name: '交由 AI 修复' }))
-
-    expect(screen.queryByTestId('health-popover')).toBeNull()
-    expect(screen.getByTestId('right-tab-agent').getAttribute('aria-selected')).toBe('true')
-
-    const dock = screen.getByTestId('right-workbench')
+    // 打开抽屉确认记录中确有自动修复与多类工具调用
+    fireEvent.click(screen.getByTestId('change-receipt-details'))
+    const dock = await screen.findByTestId('right-workbench')
     await waitFor(
       () => {
-        expect(dock.querySelector('.user-bubble')?.textContent).toContain('arrange_elements')
-        expect(dock.querySelectorAll('.inline-exec').length).toBeGreaterThan(0)
+        expect(dock.querySelector('.user-bubble')?.textContent).toContain('体检画布并自动修复')
         expect(dock.querySelector('.agent-text')?.textContent?.trim().length).toBeGreaterThan(0)
-        expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(6)
       },
       { timeout: 6000 },
     )

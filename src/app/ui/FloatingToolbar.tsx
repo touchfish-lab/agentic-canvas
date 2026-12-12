@@ -48,7 +48,7 @@ export function FloatingToolbar({
   onCreateShape,
 }: FloatingToolbarProps) {
   return (
-    <div className="floating-toolbar" role="toolbar" aria-label="画布工具栏">
+    <div className="floating-toolbar" role="toolbar" aria-label="画布创作工具岛">
       <button
         type="button"
         className={`ftool-btn${activeTool === 'select' ? ' active' : ''}`}
@@ -62,8 +62,8 @@ export function FloatingToolbar({
       <button
         type="button"
         className={`ftool-btn${activeTool === 'pan' ? ' active' : ''}`}
-        title={`拖动画布 (${formatShortcut(['h'])} / 按住 ${formatShortcut(['space'])} 拖动)`}
-        aria-label="拖动画布"
+        title={`抓手平移视口 (${formatShortcut(['h'])} / 按住 ${formatShortcut(['space'])} 拖拽)`}
+        aria-label="平移模式"
         aria-pressed={activeTool === 'pan'}
         onClick={() => onToolChange(activeTool === 'pan' ? 'select' : 'pan')}
       >

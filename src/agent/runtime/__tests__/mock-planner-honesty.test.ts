@@ -51,16 +51,7 @@ class MemoryStorage implements Storage {
 }
 
 /** 离线演示支持范围内的每一项，回复里都要点到 */
-const SCOPE_KEYWORDS = [
-  '示例流程',
-  '时间线',
-  '对比表',
-  '思维导图',
-  '海报',
-  '整理',
-  '体检',
-  '解释',
-] as const
+const SCOPE_KEYWORDS = ['示例流程', '时间线', '对比表', '思维导图', '整理', '体检', '解释'] as const
 
 /** 用户可见文案里不应出现的内部说法 */
 const INTERNAL_TERMS_RE = /registry|chip|工具执行|C 的/i

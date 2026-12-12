@@ -195,7 +195,7 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
     // 3. 刷新后画布还在，且没有离开确认（改动已保存）
     const dialogs = watchLeaveDialogs(page)
     await page.reload()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
     await expect(canvasNodes(page)).toHaveCount(1)
     await expect(status).toHaveAttribute('data-save-state', 'saved')
     expect(dialogs).toEqual([])
@@ -233,7 +233,8 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
     // 刷新前出现离开确认；确认离开后这次没保存的改动确实丢了
     const dialogs = watchLeaveDialogs(page)
     await page.reload()
-    await expect(page.getByRole('button', { name: '从空白画布开始' })).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
+    await expect(canvasNodes(page)).toHaveCount(0)
     expect(dialogs).toEqual(['beforeunload'])
     expect(await readStoredElementCounts(page)).toEqual([0])
     expect(pageErrors).toEqual([])
@@ -288,6 +289,8 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
     // 照常手工编辑，也能照常让 AI 改动画布：提示一直在
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(canvasNodes(page)).toHaveCount(1)
+    // 取消新矩形选中，避免选区 Chip 路由到针对单节点改写分支
+    await page.keyboard.press('Escape')
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(canvasNodes(page)).toHaveCount(7)
     await expect(status).toHaveAttribute('data-save-state', 'unavailable')
@@ -307,9 +310,8 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
     // 这次编辑确实不会保存：刷新前确认；确认离开后 7 个元素一个都没留下，应用照常打开，提示依旧
     const dialogs = watchLeaveDialogs(page)
     await page.reload()
-    await expect(page.getByRole('button', { name: '从空白画布开始' })).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
     expect(dialogs).toEqual(['beforeunload'])
-    await page.getByRole('button', { name: '从空白画布开始' }).click()
     await expect(canvasNodes(page)).toHaveCount(0)
     await expect(status).toHaveAttribute('data-save-state', 'unavailable')
     await expect(status).toContainText('当前不会保存')

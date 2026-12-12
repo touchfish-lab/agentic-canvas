@@ -1,8 +1,8 @@
 /**
- * 选中元素上下文浮动工具条:快速换色、多选排布、复制、删除、溯源日志与快捷 AI 指令。
+ * 选中元素上下文浮动工具条:快速换色、多选排布、复制、删除、溯源日志与「聚焦统一指令栏」入口。
  * 宽度不足时不压缩文字,而是按优先级把动作收进「更多」弹层(见 selectionToolbarLayout.ts):
- * 先收色板,再收排布 / 复制 / 操作日志,最后才收「就地微调」;计数、删除与「交由 AI 优化」始终内联。
- * 工具条按整个画布舞台居中;与舞台顶行的缩放条 / 归因开关挤不到同一行时整体下移到它们下方。
+ * 先收色板,再收排布 / 复制 / 操作日志;计数、删除与 AI 按钮始终内联。
+ * 独立的就地 AI 微调气泡已于 issue #192 合并入底部统一画布指令栏。
  */
 
 import {
@@ -11,14 +11,12 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react'
 import { flushSync } from 'react-dom'
 import { CANVAS_COLOR_PRESETS, type CanvasColorPreset } from '../../canvas/renderer/theme'
 import type { CanvasElement } from '../../shared/element'
-import { INLINE_QUICK_ACTIONS } from '../../agent/skills/inlineQuickActions'
 import { CopyIcon, HistoryIcon, MoreHorizontalIcon, SparklesIcon, TrashIcon } from './icons'
 import { withShortcutHint } from '../shortcutLabel'
 import {
@@ -35,32 +33,19 @@ import {
   resolveToolbarVisibility,
 } from './selectionToolbarLayout'
 
-/** 当前模式下就地微调的补充说明（离线演示）：入口的悬停提示与面板里的一行说明 */
-export interface InlineAiHint {
-  readonly title: string
-  readonly note: string
-}
-
 export interface SelectionToolbarProps {
   readonly selectedElements: readonly CanvasElement[]
   readonly onUpdateElements: (updates: readonly ElementPatchUpdate[]) => void
   readonly onDuplicateSelected: () => void
   readonly onDeleteSelected: () => void
   readonly onViewHistory: (id: string) => void
-  readonly onAskAi: (prompt: string) => void
-  /** 就地微调提交回调（未传时回退至 onAskAi） */
-  readonly onInlineAskAi?: (prompt: string) => void
-  /**
-   * 离线演示下就地微调的提示；真实模型下不传。
-   * 说明只放在展开后的面板里，不占工具条自身宽度，收纳与下移的实测不受影响。
-   */
-  readonly inlineAiHint?: InlineAiHint
+  /** 点击 AI 按钮时聚焦底部统一画布指令栏（issue #192） */
+  readonly onFocusCommandBar: () => void
 }
 
 /** 工具条与「更多」弹层共用的色板（前 6 个预设色） */
 const SWATCH_PRESETS = CANVAS_COLOR_PRESETS.slice(0, 6)
 
-const INLINE_AI_TOGGLE_TITLE = '在选中节点旁直接下达局部 AI 微调指令'
 const MORE_MENU_LABEL = '更多选中元素操作'
 
 /** 「更多」弹层里的一个动作 */
@@ -79,12 +64,8 @@ function SelectionToolbarContent({
   onDuplicateSelected,
   onDeleteSelected,
   onViewHistory,
-  onAskAi,
-  onInlineAskAi,
-  inlineAiHint,
+  onFocusCommandBar,
 }: SelectionToolbarProps) {
-  const [inlineOpen, setInlineOpen] = useState(false)
-  const [inlinePrompt, setInlinePrompt] = useState('')
   const [moreOpen, setMoreOpen] = useState(false)
   const [collapseLevel, setCollapseLevel] = useState<number>(SELECTION_COLLAPSE.none)
   // 每次重新适配自增,让收纳等级已经是 0 时也能再实测一轮
@@ -94,28 +75,12 @@ function SelectionToolbarContent({
   const wrapRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const moreToggleRef = useRef<HTMLButtonElement>(null)
-  // 离线演示下入口的悬停提示改为说明「只有固定效果」;提示文字只在悬停时出现,不占工具条宽度
-  const inlineAiTitle = inlineAiHint?.title ?? INLINE_AI_TOGGLE_TITLE
   const shapeSelection = selectedElements.filter((el) => el.type === 'shape')
   const nodeSelection = selectedElements.filter(
     (el) => el.type !== 'connector' && el.type !== 'scene',
   )
   const firstId = selectedElements[0]!.id
-  const submitInline = onInlineAskAi ?? onAskAi
   const visibility = resolveToolbarVisibility(collapseLevel)
-
-  const triggerInlinePrompt = (prompt: string) => {
-    const trimmed = prompt.trim()
-    if (trimmed === '') return
-    setInlinePrompt('')
-    setInlineOpen(false)
-    submitInline(trimmed)
-  }
-
-  const handleInlineSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    triggerInlinePrompt(inlinePrompt)
-  }
 
   const applyColorPreset = (preset: CanvasColorPreset) => {
     onUpdateElements(
@@ -196,10 +161,33 @@ function SelectionToolbarContent({
             refit()
           })
     mutationObserver?.observe(stage, { childList: true })
+    // 浮层抽屉开合或拖拽调宽会更新 .workspace-body 的 --workbench-drawer-inset / data-drawer-open
+    const workspaceBody = stage.closest<HTMLElement>('.workspace-body')
+    let lastDrawerInset = workspaceBody?.style.getPropertyValue('--workbench-drawer-inset') ?? ''
+    let lastDrawerOpen = workspaceBody?.getAttribute('data-drawer-open') ?? ''
+    const drawerObserver =
+      typeof MutationObserver === 'undefined' || workspaceBody === null
+        ? null
+        : new MutationObserver(() => {
+            if (!active) return
+            const nextInset = workspaceBody.style.getPropertyValue('--workbench-drawer-inset')
+            const nextOpen = workspaceBody.getAttribute('data-drawer-open') ?? ''
+            if (nextInset === lastDrawerInset && nextOpen === lastDrawerOpen) return
+            lastDrawerInset = nextInset
+            lastDrawerOpen = nextOpen
+            refit()
+          })
+    if (drawerObserver !== null && workspaceBody !== null) {
+      drawerObserver.observe(workspaceBody, {
+        attributes: true,
+        attributeFilter: ['style', 'data-drawer-open'],
+      })
+    }
     return () => {
       active = false
       observer.disconnect()
       mutationObserver?.disconnect()
+      drawerObserver?.disconnect()
     }
   }, [refit])
 
@@ -329,22 +317,11 @@ function SelectionToolbarContent({
     }
     moreItems.push({
       id: 'history',
-      label: '修改轨迹',
-      title: '查看此元素的修改轨迹',
+      label: '查看元素操作日志',
+      title: '在操作日志中追溯修改历史',
       testId: 'selection-more-item-history',
       icon: <HistoryIcon size={14} />,
       run: () => onViewHistory(firstId),
-    })
-  }
-  if (!visibility.inlineAiInline) {
-    moreItems.push({
-      id: 'inline-ai',
-      label: '就地微调',
-      // 收进弹层后沿用原有 testid 与悬停提示,既有定位方式继续有效
-      testId: 'selection-inline-ai-toggle',
-      title: inlineAiTitle,
-      icon: <SparklesIcon size={14} />,
-      run: () => setInlineOpen(true),
     })
   }
 
@@ -424,8 +401,8 @@ function SelectionToolbarContent({
           <button
             type="button"
             className="selbar-icon-btn"
-            title="查看此元素的修改轨迹"
-            aria-label="修改轨迹"
+            title="在操作日志中追溯修改历史"
+            aria-label="查看元素操作日志"
             onClick={() => onViewHistory(firstId)}
           >
             <HistoryIcon size={14} />
@@ -441,36 +418,14 @@ function SelectionToolbarContent({
           <TrashIcon size={14} />
         </button>
 
-        {visibility.inlineAiInline && (
-          <>
-            <span className="selbar-divider" aria-hidden="true" />
-            <button
-              type="button"
-              className={`selbar-inline-btn${inlineOpen ? ' active' : ''}`}
-              data-testid="selection-inline-ai-toggle"
-              aria-expanded={inlineOpen}
-              title={inlineAiTitle}
-              onClick={() => setInlineOpen((prev) => !prev)}
-            >
-              就地微调
-            </button>
-          </>
-        )}
-
         <button
           type="button"
           className="selbar-ai-btn"
           data-testid="selection-ask-ai"
-          onClick={() =>
-            onAskAi(
-              selectedElements.length > 1
-                ? `请结合画布上下文解释这 ${selectedElements.length} 个选中元素之间的关系，并优化它们的排布与文案表达。`
-                : '请帮我润色当前选中元素的文案，并建议合适的关联节点扩展方案。',
-            )
-          }
+          title="聚焦画布底部统一指令栏（已自动携带当前选区 Chip）"
+          onClick={onFocusCommandBar}
         >
-          <SparklesIcon size={13} />
-          交由 AI 优化
+          <SparklesIcon size={13} />问 AI
         </button>
 
         {visibility.moreVisible && (
@@ -515,59 +470,6 @@ function SelectionToolbarContent({
               {item.label}
             </button>
           ))}
-        </div>
-      )}
-
-      {inlineOpen && (
-        <div
-          className="selbar-inline-ai-panel"
-          data-testid="selection-inline-ai-panel"
-          role="region"
-          aria-label="节点就地 AI 微调"
-        >
-          <div className="selbar-inline-ai-chips">
-            {INLINE_QUICK_ACTIONS.map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                className="selbar-inline-chip"
-                onClick={() => triggerInlinePrompt(item.prompt)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-          {/* 离线演示的说明：只出现在展开后的面板里，说明快捷项在当前模式下的实际效果 */}
-          {inlineAiHint !== undefined && (
-            <p className="selbar-inline-ai-note" data-testid="selection-inline-ai-mode-note">
-              {inlineAiHint.note}
-            </p>
-          )}
-          <form className="selbar-inline-ai-form" onSubmit={handleInlineSubmit}>
-            <input
-              type="text"
-              className="selbar-inline-ai-input"
-              data-testid="selection-inline-ai-input"
-              aria-label="输入针对选中元素的局部修改指令"
-              placeholder="针对选中元素输入局部微调指令…"
-              value={inlinePrompt}
-              onChange={(event) => setInlinePrompt(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  event.stopPropagation()
-                  setInlineOpen(false)
-                }
-              }}
-            />
-            <button
-              type="submit"
-              className="selbar-inline-ai-submit"
-              data-testid="selection-inline-ai-submit"
-              disabled={inlinePrompt.trim() === ''}
-            >
-              应用
-            </button>
-          </form>
         </div>
       )}
     </div>

@@ -55,6 +55,15 @@ export type HarnessEvent =
   | { readonly kind: 'text-delta'; readonly turnId: string; readonly text: string }
   | { readonly kind: 'text-done'; readonly turnId: string }
   | {
+      readonly kind: 'tool-call-args-delta'
+      readonly turnId: string
+      readonly callId: string
+      readonly toolName: string
+      readonly delta: string
+      readonly partialJson: string
+      readonly episode: string
+    }
+  | {
       readonly kind: 'tool-started'
       readonly turnId: string
       readonly call: ToolCall

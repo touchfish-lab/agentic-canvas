@@ -252,6 +252,13 @@ describe('thinkingEffort 参数透传与 thinking-delta 解析', () => {
     expect(firstEvents).toEqual([
       { kind: 'thinking-delta', text: '先查元素位置' },
       {
+        kind: 'tool-call-args-delta',
+        callId: 'call_t1',
+        toolName: 'search_elements',
+        delta: '{"query":"网关"}',
+        partialJson: '{"query":"网关"}',
+      },
+      {
         kind: 'tool-call',
         call: { callId: 'call_t1', toolName: 'search_elements', input: { query: '网关' } },
       },

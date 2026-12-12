@@ -26,9 +26,77 @@ export interface BuildContextOptions {
   readonly peerNames?: Readonly<Record<string, string>>
 }
 
-const DEFAULT_NEARBY_LIMIT = 8
-const DEFAULT_HISTORY_LIMIT = 5
+/**
+ * Harness 实际请求构建与画布上下文光圈（#198）共用的上下文预算配置常量。
+ * 统一从此处读取，确保画布上展示的 nearby 光圈与实际注入模型的 nearby 集合完全同源。
+ */
+export const SHARED_CONTEXT_BUDGET = {
+  nearbyLimit: 8,
+  historyLimit: 5,
+  defaultMaxChars: 12_000,
+  minMaxChars: 1_000,
+  maxMaxChars: 16_000,
+  contextWindowRatio: 0.125,
+} as const
+
+const DEFAULT_NEARBY_LIMIT = SHARED_CONTEXT_BUDGET.nearbyLimit
+const DEFAULT_HISTORY_LIMIT = SHARED_CONTEXT_BUDGET.historyLimit
 const DEFAULT_MAX_CHARS = 14_500
+
+/**
+ * 按运行时 contextWindow 解析与 Harness 同源的 `buildCanvasContext` 预算参数（#198）。
+ * 不修改原有预算数值（无 contextWindow 时默认 12000 字符，否则按窗口 12.5% 夹取到 [1000, 16000]）。
+ */
+export function resolveCanvasContextBudget(
+  contextWindow?: number,
+): Required<Pick<BuildContextOptions, 'nearbyLimit' | 'historyLimit' | 'maxChars'>> {
+  const maxChars =
+    contextWindow === undefined
+      ? SHARED_CONTEXT_BUDGET.defaultMaxChars
+      : Math.min(
+          SHARED_CONTEXT_BUDGET.maxMaxChars,
+          Math.max(
+            SHARED_CONTEXT_BUDGET.minMaxChars,
+            Math.floor(contextWindow * SHARED_CONTEXT_BUDGET.contextWindowRatio),
+          ),
+        )
+  return {
+    nearbyLimit: SHARED_CONTEXT_BUDGET.nearbyLimit,
+    historyLimit: SHARED_CONTEXT_BUDGET.historyLimit,
+    maxChars,
+  }
+}
+
+export interface ContextHaloOptions {
+  /** 指令栏当前是否持有至少一个选区或手动引用 Chip；为 false 时光圈清空 */
+  readonly hasChips: boolean
+  readonly selectedIds?: readonly string[]
+  readonly mentionedIds?: readonly string[]
+  readonly contextWindow?: number
+  readonly localActorIds?: string | ReadonlySet<string>
+  readonly peerNames?: Readonly<Record<string, string>>
+}
+
+/**
+ * 计算画布上下文光圈元素 ID 列表（#198）：
+ * 与 Harness 构建路径共用 `resolveCanvasContextBudget` 并调用同一个 `buildCanvasContext`，
+ * 返回其 `nearby` 元素 ID；当指令栏没有任何引用 Chip 时返回空数组（光圈消失）。
+ */
+export function deriveContextHaloIds(
+  store: CanvasStore,
+  options: ContextHaloOptions,
+): readonly string[] {
+  if (!options.hasChips) return []
+  const budget = resolveCanvasContextBudget(options.contextWindow)
+  const ctx = buildCanvasContext(store, {
+    ...budget,
+    ...(options.selectedIds === undefined ? {} : { selectedIds: options.selectedIds }),
+    ...(options.mentionedIds === undefined ? {} : { mentionedIds: options.mentionedIds }),
+    ...(options.localActorIds === undefined ? {} : { localActorIds: options.localActorIds }),
+    ...(options.peerNames === undefined ? {} : { peerNames: options.peerNames }),
+  })
+  return ctx.nearby.map((item) => item.id)
+}
 
 /**
  * 身份说明与 prompt 包裹的固定开销:预算必须按「真正发给 provider 的文本」计量,

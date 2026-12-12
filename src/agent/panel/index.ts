@@ -3,7 +3,23 @@
 // Runtime 实现的替换与画布瞬态联动由组装层(src/app/assembly.ts)装配。
 export * from './types'
 export { AgentPanel } from './AgentPanel'
-export { ExecutionLog } from './ExecutionLog'
+export {
+  CanvasCommandBar,
+  type ActiveContextRefsSnapshot,
+  type CanvasCommandBarHandle,
+  type CanvasCommandBarProps,
+  type CommandBarTemplateItem,
+} from './CanvasCommandBar'
+export { LAUNCHER_PASTE_PROMPT_PREFIX } from './commandBarPrompt'
+export { EpisodeExecutionGroup, ExecutionLog, LiveExecutionStatusRow } from './ExecutionLog'
+export {
+  deriveActiveTurnId,
+  deriveLiveExecutionStatus,
+  formatLiveExecutionStatus,
+  summarizeEpisodeRecords,
+  type EpisodeExecutionSummary,
+  type LiveExecutionStatus,
+} from './sessionView'
 export { ModeSelect, type ModeOption, type ModeSelectProps } from './ModeSelect'
 export {
   useAgentHarness,

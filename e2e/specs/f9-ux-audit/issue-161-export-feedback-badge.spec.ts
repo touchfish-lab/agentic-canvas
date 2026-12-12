@@ -20,7 +20,12 @@ import {
   expectTextContrastAtLeast,
   switchThemePreset,
 } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/workbench'
+import {
+  enableAttributionLens,
+  openBlankCanvasWorkspace,
+  openExportMenu,
+  sendPromptInRightAgent,
+} from '../../helpers/workbench'
 
 /** 角标分组在导出内容里的标记 */
 const BADGE_MARK = 'data-role="attribution-badge"'
@@ -45,7 +50,7 @@ async function exportFromFileMenu(
   testId: string,
 ): Promise<{ filename: string; bytes: Buffer }> {
   if (!(await page.getByTestId('export-popover').isVisible())) {
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
   }
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -223,7 +228,7 @@ async function elementBadgeRegion(page: Page): Promise<{
 
 /** 打开导出菜单把「包含归因角标」开关设为目标状态，然后关闭菜单 */
 async function setIncludeBadge(page: Page, include: boolean): Promise<void> {
-  await page.getByTestId('export-menu-btn').click()
+  await openExportMenu(page)
   const toggle = page.getByTestId('export-attribution-switch')
   await expect(toggle).toBeVisible()
   if ((await toggle.isChecked()) !== include) {
@@ -258,6 +263,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
   test('@F9.19 四种导出成功后都弹出「已导出 <文件名>」且与下载文件名一致', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await openBlankCanvasWorkspace(page)
+    await enableAttributionLens(page)
     await sendPromptInRightAgent(page, '生成示例流程图')
     const canvasNodes = page.locator('.canvas-frame svg g[data-element-id]')
     await expect(canvasNodes).toHaveCount(6)
@@ -286,7 +292,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     expect(Object.keys(JSON.parse(json.bytes.toString('utf8')).elements)).toHaveLength(6)
 
     // 4. 故障复现包：入口在导出菜单底部默认收起的「开发者」分组里
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     await page.getByTestId('export-developer-toggle').click()
     const [reproDownload] = await Promise.all([
       page.waitForEvent('download'),
@@ -327,10 +333,11 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     })
 
     await openBlankCanvasWorkspace(page)
+    await enableAttributionLens(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     await page.getByTestId('export-png-btn').click()
     const toast = page.getByTestId('app-global-toast')
     await expect(toast).toBeVisible()
@@ -353,13 +360,14 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
   }) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await openBlankCanvasWorkspace(page)
+    await enableAttributionLens(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
-    // 前置：画布默认显示归因，元素右上角确实有「我」角标
+    // 前置：显式开启透镜后画布显示归因，元素右上角确实有「我」角标
     await expect(canvasBadges(page)).toHaveCount(1)
 
     // 1. 首次打开：开关关闭，且没有写过偏好
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     const toggle = page.getByTestId('export-attribution-switch')
     await expect(toggle).toHaveAttribute('role', 'switch')
     await expect(toggle).not.toBeChecked()
@@ -391,14 +399,11 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
       hexToRgbText(getThemePreset('swiss-daylight').canvas.background),
     )
 
-    // 4. 打开开关：状态与本地配置同步；画布保持纯净，导出自动附带归因角标
+    // 4. 打开开关：状态与本地偏好同步；画布上的归因显示不随之变化
     await setIncludeBadge(page, true)
     expect(await readBadgePreference(page)).toBe('true')
-    await expect(canvasBadges(page)).toHaveCount(0)
-    await expect(page.getByTestId('attribution-toggle-btn')).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    )
+    await expect(canvasBadges(page)).toHaveCount(1)
+    await expect(page.getByTestId('attribution-toggle-btn')).toHaveAttribute('aria-pressed', 'true')
 
     // 5. 打开状态导出 SVG：角标在元素分组内；除角标分组外与关闭时的文件逐字节一致
     const svgOn = await exportFromFileMenu(page, 'export-svg-btn')
@@ -444,8 +449,8 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     // 8. 刷新后偏好保持为打开；关回后写入关闭并立即生效
     await setIncludeBadge(page, true)
     await page.reload()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
-    await page.getByTestId('export-menu-btn').click()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
+    await openExportMenu(page)
     await expect(page.getByTestId('export-attribution-switch')).toBeChecked()
     await page.keyboard.press('Escape')
     await setIncludeBadge(page, false)
@@ -459,11 +464,12 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
   }, testInfo) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await openBlankCanvasWorkspace(page)
+    await enableAttributionLens(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 
     // 1. 位置与结构：默认视图仍只有 3 个常规导出项，开关在 JSON 项之后、开发者分组之前
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     const popover = page.getByTestId('export-popover')
     await expect(popover.locator('.popover-action-item')).toHaveCount(3)
     await expect(page.getByTestId('export-repro-btn')).toHaveCount(0)
@@ -513,13 +519,16 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
       `${descriptionContrast.ratio.toFixed(2)}:1（前景 ${descriptionContrast.fg} / 背景 ${descriptionContrast.bg}）`,
     )
 
-    // 3. 默认关闭「归因」：画布上不显示角标，打开导出角标开关会提示导出时自动附带角标
+    // 3. 顶栏关闭「归因透镜」：画布上不再显示角标，此时打开开关会提示导出结果同样不含角标
     await page.keyboard.press('Escape')
+    await page.getByTestId('attribution-toggle-btn').click()
     await expect(canvasBadges(page)).toHaveCount(0)
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     await page.getByTestId('export-attribution-switch').click()
     const hint = page.getByTestId('export-attribution-hint')
-    await expect(hint).toHaveText('实时画布当前保持纯净，导出 SVG / PNG 时将自动附带归因角标')
+    await expect(hint).toHaveText(
+      '画布当前未显示归因角标，导出结果也不会包含；可在顶栏点「归因透镜」打开',
+    )
     const hintTextSizes = await expectMinVisibleFontSize(
       page,
       '[data-testid="export-attribution-option"]',
@@ -532,21 +541,21 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
       `${Math.min(...hintTextSizes.map((sample) => sample.fontSize))}px（共 ${hintTextSizes.length} 处可见文字）`,
     )
     const hintContrast = await expectTextContrastAtLeast(hint, 4.5, {
-      label: '「实时画布当前保持纯净」提示',
+      label: '「画布当前未显示归因角标」提示',
     })
     annotate(
       testInfo,
-      '「实时画布当前保持纯净」提示对比度',
+      '「画布当前未显示归因角标」提示对比度',
       `${hintContrast.ratio.toFixed(2)}:1（前景 ${hintContrast.fg} / 背景 ${hintContrast.bg}）`,
     )
-    // 开关打开而画布保持纯净：导出结果自动附带角标
-    const svgWithAutoBadge = await exportFromFileMenu(page, 'export-svg-btn')
-    expect(svgWithAutoBadge.bytes.toString('utf8')).toContain(BADGE_MARK)
+    // 开关打开而画布未显示角标：导出结果确实不含角标
+    const svgHidden = await exportFromFileMenu(page, 'export-svg-btn')
+    expect(svgHidden.bytes.toString('utf8')).not.toContain(BADGE_MARK)
 
     // 4. 画布重新显示角标后提示消失，开关保持打开；关闭开关后不再出现提示
     await page.getByTestId('attribution-toggle-btn').click()
     await expect(canvasBadges(page)).toHaveCount(1)
-    await page.getByTestId('export-menu-btn').click()
+    await openExportMenu(page)
     await expect(page.getByTestId('export-attribution-switch')).toBeChecked()
     await expect(hint).toHaveCount(0)
     await page.getByTestId('export-attribution-switch').click()
@@ -558,6 +567,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await enableAttributionLens(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
     const canvasBackground = page.locator('.canvas-frame svg [data-role="canvas-background"]')

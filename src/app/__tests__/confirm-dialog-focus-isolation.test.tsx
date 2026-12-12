@@ -56,7 +56,7 @@ function pressBlockedKeysOutsideDialog(): void {
 
 async function enterBlankWorkspace() {
   const rendered = render(<App />)
-  fireEvent.click(await screen.findByRole('button', { name: /从空白画布开始/ }))
+  fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
   await screen.findByTestId('right-workbench')
   return rendered
 }
@@ -270,7 +270,7 @@ describe('确认弹窗模态隔离(issue #144)', () => {
     expect(screen.getByTestId('right-workbench')).toBeTruthy()
   })
 
-  it('首页打开「清空所有画布？」时同样隔离,Esc 关闭后焦点归还', async () => {
+  it('工作台冷启动直接打开「清空所有画布？」时同样隔离,Esc 关闭后焦点归还', async () => {
     const { container } = render(<App />)
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
     const clearAllBtn = within(sidebar).getByRole('button', { name: '清空所有画布' })
@@ -295,7 +295,7 @@ describe('确认弹窗模态隔离(issue #144)', () => {
     await waitFor(() => expect(screen.queryByTestId('confirm-dialog-clear-all')).toBeNull())
 
     expectDialogClosed(container, 'confirm-dialog-clear-all', clearAllBtn)
-    expect(screen.getByText('画成一张图')).toBeTruthy()
+    expect(screen.getByTestId('workbench-shell')).toBeTruthy()
     expect(window.localStorage.getItem(CANVAS_SESSIONS_STORAGE_KEY)).not.toBeNull()
   })
 
@@ -305,7 +305,7 @@ describe('确认弹窗模态隔离(issue #144)', () => {
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
     fireEvent.click(within(sidebar).getByRole('button', { name: '设置' }))
     const drawer = await screen.findByRole('dialog', { name: '设置' })
-    fireEvent.click(within(drawer).getByTestId('settings-nav-data'))
+    fireEvent.click(screen.getByTestId('settings-nav-data'))
     const settingsClearBtn = within(drawer).getByRole('button', {
       name: '清空所有画布与对话记录',
     })
@@ -335,10 +335,10 @@ describe('确认弹窗模态隔离(issue #144)', () => {
 
   it('「确认撤回本轮操作？」打开时隔离快捷键,Esc 关闭不执行撤回并把焦点还给「撤回此轮」按钮', async () => {
     const { container } = await enterBlankWorkspace()
-    const dock = screen.getByTestId('right-workbench')
-    const input = within(dock).getByLabelText('指令输入')
+    const commandBar = screen.getByTestId('command-bar-launcher')
+    const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '请绘制三步工作流' } })
-    fireEvent.click(within(dock).getByRole('button', { name: '发送' }))
+    fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
     await waitFor(
       () => expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0),
       { timeout: 6000 },

@@ -935,6 +935,7 @@
 
 .selbar-inline-ai-panel {
   width: min(380px, calc(100vw - 32px));
+  max-width: 100%;
   padding: 10px;
   border-radius: 12px;
   border: 1px solid var(--ac-line-strong, rgba(148, 163, 184, 0.35));
@@ -1087,42 +1088,45 @@
   color: var(--ac-accent-text, #fff);
 }
 
-.app-shell.is-landing[data-theme='dark'] .confirm-dialog {
+/* 深色模式确认弹窗：改用预设浮层实底，保证文字对比度达标 */
+.app-shell[data-theme='dark'] .confirm-dialog {
   background: var(--ac-elevated, rgba(255, 255, 255, 0.94));
   border-color: var(--ac-line-strong, rgba(255, 255, 255, 0.72));
   color: var(--ac-text, var(--text));
   box-shadow: var(--ac-shadow, 0 24px 70px rgba(15, 23, 42, 0.18));
 }
 
-.app-shell.is-landing[data-theme='dark'] .mode-menu {
+/* 深色模式模型模式下拉：改用预设实底 + 强调色描边与勾号，避免文字压在渐变底上 */
+.app-shell[data-theme='dark'] .mode-menu {
   background: var(--ac-elevated, #1e222b);
   border-color: var(--ac-line-strong, rgba(255, 255, 255, 0.12));
   color: var(--ac-text, #f1f5f9);
 }
 
-.app-shell.is-landing[data-theme='dark'] .mode-item {
+.app-shell[data-theme='dark'] .mode-item {
   color: var(--ac-text, #e2e8f0);
 }
 
-.app-shell.is-landing[data-theme='dark'] .mode-item:hover,
-.app-shell.is-landing[data-theme='dark'] .mode-item.selected {
+.app-shell[data-theme='dark'] .mode-item:hover,
+.app-shell[data-theme='dark'] .mode-item.selected {
   background: var(--ac-accent-soft, rgba(124, 158, 255, 0.16));
   border-color: var(--ac-accent, rgba(124, 158, 255, 0.32));
   color: var(--ac-text, #ffffff);
 }
 
-.app-shell.is-landing[data-theme='dark'] .mode-item-text strong {
+.app-shell[data-theme='dark'] .mode-item-text strong {
   color: var(--ac-text, #f1f5f9);
 }
 
-.app-shell.is-landing[data-theme='dark'] .mode-item-text span {
+.app-shell[data-theme='dark'] .mode-item-text span {
   color: var(--ac-muted, #94a3b8);
 }
 
-.app-shell.is-landing[data-theme='dark'] .mode-item-check {
+.app-shell[data-theme='dark'] .mode-item-check {
   color: var(--ac-accent, #7c9eff);
 }
 
+/* 执行记录：工具名、影响摘要与入参摘要原先写死浅色底上的深灰文字，卡片底色随预设变深后不可读 */
 .app-shell[data-theme='dark'] .exec-tool {
   color: var(--ac-text, #39434f);
 }
@@ -1132,6 +1136,8 @@
   color: var(--ac-muted, #5f6875);
 }
 
+/* 执行记录元素标签：描边与悬停底原先写死浅色薄荷绿；
+   强调色文字压在同色浅底上在部分预设不足 4.5:1，深色下改为主文字色，悬停换实底 */
 .app-shell[data-theme='dark'] .exec-ref {
   border-color: var(--ac-line-strong, #cfe0da);
   color: var(--ac-text, var(--accent));

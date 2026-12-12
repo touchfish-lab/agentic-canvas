@@ -4,11 +4,8 @@
  * 职责归属: 成员 A (画布引擎与协同通道)
  */
 
-import type { CanvasDocument, CanvasElement } from '../shared/element'
-import { computeBoundingBox, computeConnectorPathPoints } from '../shared/geometry'
+import type { CanvasDocument } from '../shared/element'
 import type { AttributedTransaction } from '../shared/transaction'
-import { ATTRIBUTION_PALETTE, formatAttributionBadge, type ElementAttribution } from './attribution'
-import { polylineMidpoint } from './renderer/connectorPath'
 
 export interface CanvasReproBundle {
   readonly kind: 'agentic-canvas-repro'
@@ -46,13 +43,10 @@ export function sanitizeExportFilename(
 /** 序列化画布 SVG 时的可选设置 */
 export interface SerializeCanvasSvgOptions {
   /**
-   * 是否保留元素上的归因角标(「我 / AI」标记)。
+   * 是否保留元素上的归因角标(「我 / AI」标记及其归因描边)。
    * 默认不保留: 导出内容用于文档插入与汇报演示, 角标属于画布上的协作查看态。
    */
   readonly includeAttributionBadges?: boolean
-  /** 当实时画布关闭归因角标、但导出显式勾选保留归因角标时，用于在克隆 SVG 上按需补绘角标 */
-  readonly attributions?: Readonly<Record<string, ElementAttribution>>
-  readonly elements?: Readonly<Record<string, CanvasElement>>
 }
 
 /** 导出 PNG 位图时的可选设置 */
@@ -115,10 +109,18 @@ export function serializeCanvasSvg(
     '[data-layer="selection"]',
     '[data-layer="guides"]',
     '[data-layer="dry-run-preview"]',
+    '[data-layer="context-halo"]',
+    '[data-layer="transient-highlight"]',
+    '[data-layer="scene-frames"]',
+    '[data-layer="streaming-ghosts"]',
+    '[data-layer="change-receipt-glow"]',
+
     '[data-role="connection-preview"]',
     '[data-role="highlight-ring"]',
     '[data-role="focus-ring"]',
     '[data-role="connector-hit"]',
+    '[data-role="transient-highlight-ring"]',
+    '[data-role="lod-text-hit"]',
   ]
   // 归因角标整组移除: 组内同时含「我 / AI」小标签与元素外圈的归因描边
   if (options.includeAttributionBadges !== true) {
@@ -130,75 +132,89 @@ export function serializeCanvasSvg(
     }
   }
 
-  // 当实时画布处于纯净模式但导出显式勾选保留归因角标时，在克隆 SVG 上按需补绘角标
-  if (
-    options.includeAttributionBadges === true &&
-    options.attributions !== undefined &&
-    options.elements !== undefined
-  ) {
-    const svgNs = 'http://www.w3.org/2000/svg'
-    const doc = svgElement.ownerDocument
-    for (const elemGroup of Array.from(clone.querySelectorAll('[data-element-id]'))) {
-      if (elemGroup.querySelector('[data-role="attribution-badge"]') !== null) continue
-      const id = elemGroup.getAttribute('data-element-id')
-      if (id === null) continue
-      const attribution = options.attributions[id]
-      const element = options.elements[id]
-      if (attribution === undefined || element === undefined || element.type === 'scene') continue
+  // 瞬态高亮期间的非目标元素弱化是编辑态样式,导出时精确回滚。
+  // 不能比对 style 字符串:真实 Chromium 会省略默认的 ease,timing-function 的序列化结果因引擎而异;
+  // 按 CSSOM 只移除弱化用到的两个属性,元素原有的其它内联样式继续保留。
+  for (const node of Array.from(clone.querySelectorAll('[data-transient-dimmed]'))) {
+    node.removeAttribute('data-transient-dimmed')
+    if (!(node instanceof Element)) continue
+    const { style } = node as Element & ElementCSSInlineStyle
+    style.removeProperty('opacity')
+    style.removeProperty('transition')
+    if (style.length === 0) node.removeAttribute('style')
+  }
 
-      const palette = ATTRIBUTION_PALETTE[attribution.kind]
-      const label = formatAttributionBadge(attribution)
-      const badgeWidth = Math.max(24, label.length * 7 + 12)
-      const badgeHeight = 16
-      let badgeX: number
-      let badgeY: number
-      if (element.type === 'connector') {
-        const fromEl = options.elements[element.fromId]
-        const toEl = options.elements[element.toId]
-        if (fromEl === undefined || toEl === undefined) continue
-        const pts = computeConnectorPathPoints(
-          fromEl,
-          toEl,
-          element.fromAnchor ?? 'auto',
-          element.toAnchor ?? 'auto',
-        )
-        const mid = polylineMidpoint(pts)
-        badgeX = mid.x - badgeWidth / 2
-        badgeY = mid.y + 4
-      } else {
-        const bbox = computeBoundingBox(element.position, element.size)
-        badgeX = bbox.x + bbox.width - badgeWidth + 4
-        badgeY = bbox.y - 9
-      }
-
-      const badgeGroup = doc.createElementNS(svgNs, 'g')
-      badgeGroup.setAttribute('data-role', 'attribution-badge')
-      badgeGroup.setAttribute('data-attribution', attribution.kind)
-      badgeGroup.setAttribute('pointer-events', 'none')
-
-      const badgeRect = doc.createElementNS(svgNs, 'rect')
-      badgeRect.setAttribute('x', String(badgeX))
-      badgeRect.setAttribute('y', String(badgeY))
-      badgeRect.setAttribute('width', String(badgeWidth))
-      badgeRect.setAttribute('height', String(badgeHeight))
-      badgeRect.setAttribute('rx', '8')
-      badgeRect.setAttribute('fill', palette.badgeBg)
-      badgeRect.setAttribute('stroke', '#ffffff')
-      badgeRect.setAttribute('stroke-width', '1.2')
-
-      const badgeText = doc.createElementNS(svgNs, 'text')
-      badgeText.setAttribute('x', String(badgeX + badgeWidth / 2))
-      badgeText.setAttribute('y', String(badgeY + 11.5))
-      badgeText.setAttribute('text-anchor', 'middle')
-      badgeText.setAttribute('font-size', '9.5')
-      badgeText.setAttribute('font-weight', '700')
-      badgeText.setAttribute('fill', palette.badgeText)
-      badgeText.textContent = label
-
-      badgeGroup.appendChild(badgeRect)
-      badgeGroup.appendChild(badgeText)
-      elemGroup.appendChild(badgeGroup)
+  // 语义缩放(issue #200):导出恒定近景,按元数据回填全文与字号并还原 foreignObject 几何
+  for (const node of Array.from(clone.querySelectorAll('[data-lod-full-text]'))) {
+    const fullText = node.getAttribute('data-lod-full-text') ?? ''
+    node.textContent = fullText
+    const nearFontSize = node.getAttribute('data-lod-font-size')
+    if (nearFontSize !== null && node instanceof HTMLElement) {
+      node.style.fontSize = `${nearFontSize}px`
     }
+    node.removeAttribute('data-lod-full-text')
+    node.removeAttribute('data-lod-font-size')
+  }
+  for (const node of Array.from(clone.querySelectorAll('foreignObject[data-lod-scale]'))) {
+    for (const key of ['x', 'y', 'width', 'height']) {
+      const near = node.getAttribute(`data-lod-near-${key}`)
+      if (near !== null) node.setAttribute(key, near)
+      node.removeAttribute(`data-lod-near-${key}`)
+    }
+    // 远景放大层的 pointer-events 只服务于屏上交互, 还原近景后不应残留
+    node.removeAttribute('pointer-events')
+    node.removeAttribute('data-lod-scale')
+  }
+
+  // 远景连线的标签组不渲染,导出时按同一几何与主题色重建近景标签并还原线宽
+  const LOD_CONNECTOR_ATTRS = [
+    'data-lod-near-stroke-width',
+    'data-lod-connector-label',
+    'data-lod-connector-mid-x',
+    'data-lod-connector-mid-y',
+    'data-lod-connector-label-width',
+    'data-lod-connector-label-bg',
+    'data-lod-connector-label-border',
+    'data-lod-connector-label-text',
+  ]
+  for (const line of Array.from(clone.querySelectorAll('[data-lod-near-stroke-width]'))) {
+    const nearWidth = line.getAttribute('data-lod-near-stroke-width')
+    if (nearWidth !== null) line.setAttribute('stroke-width', nearWidth)
+    const label = line.getAttribute('data-lod-connector-label') ?? ''
+    const midX = line.getAttribute('data-lod-connector-mid-x') ?? '0'
+    const midY = line.getAttribute('data-lod-connector-mid-y') ?? '0'
+    const width = line.getAttribute('data-lod-connector-label-width') ?? '0'
+    if (label !== '' && line.parentElement !== null) {
+      const group = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+      group.setAttribute('data-role', 'connector-label-group')
+      group.setAttribute('style', 'cursor: pointer;')
+      const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+      bg.setAttribute('data-role', 'connector-label-bg')
+      bg.setAttribute('x', String(Number(midX) - Number(width) / 2))
+      bg.setAttribute('y', String(Number(midY) - 20))
+      bg.setAttribute('width', width)
+      bg.setAttribute('height', '20')
+      bg.setAttribute('rx', '6')
+      bg.setAttribute('fill', line.getAttribute('data-lod-connector-label-bg') ?? '')
+      bg.setAttribute('stroke', line.getAttribute('data-lod-connector-label-border') ?? '')
+      bg.setAttribute('stroke-width', '1')
+      const text = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+      text.setAttribute('data-role', 'connector-label')
+      text.setAttribute('x', midX)
+      text.setAttribute('y', String(Number(midY) - 6))
+      text.setAttribute('text-anchor', 'middle')
+      text.setAttribute('font-size', '12')
+      text.setAttribute(
+        'font-family',
+        "'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+      )
+      text.setAttribute('font-weight', '500')
+      text.setAttribute('fill', line.getAttribute('data-lod-connector-label-text') ?? '')
+      text.textContent = label
+      group.append(bg, text)
+      line.after(group)
+    }
+    for (const attr of LOD_CONNECTOR_ATTRS) line.removeAttribute(attr)
   }
 
   // 独立 XML / Image 解码环境下,<foreignObject> 内部 HTML 根节点必须显式声明 XHTML 命名空间,否则文本在真机导出 SVG/PNG 中不可见

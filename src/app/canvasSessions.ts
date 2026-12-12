@@ -1,3 +1,4 @@
+import { CANVAS_PROMPT_STORAGE_PREFIX } from './canvasPromptQueue'
 /** 本地多画布会话:M1 只做单机切换,不涉及协同或服务端。 */
 
 import { agentSessionStorageKey } from '../agent/session/storage'
@@ -167,7 +168,7 @@ export function saveCanvasSessions(
   state: CanvasSessionState,
   storage: Storage | null = getLocalStorageOrNull(),
 ): StorageWriteResult {
-  const pruned = pruneEmptyCanvasSessions(state, state.activeId)
+  const pruned = pruneEmptyCanvasSessions(state, state.activeId, storage)
   const trimmed: CanvasSessionState = {
     ...pruned,
     sessions: pruned.sessions.map((session) => ({
@@ -191,21 +192,38 @@ export function isDefaultUntitledTitle(title: string): boolean {
 }
 
 /** 判断会话是否为可自动丢弃的空草稿（无元素、无事务且未被用户手动重命名） */
-export function isDisposableEmptySession(session: CanvasSession): boolean {
-  return (
+export function isDisposableEmptySession(
+  session: CanvasSession,
+  storage: Storage | null = getLocalStorageOrNull(),
+): boolean {
+  if (!storage) return false
+  if (!(
     Object.keys(session.document.elements).length === 0 &&
     (session.transactions?.length ?? 0) === 0 &&
     isDefaultUntitledTitle(session.title)
-  )
+  ))
+    return false
+  // 只读问答和排队指令不会产生画布事务，不能把这些会话当作空草稿。
+  try {
+    return [agentSessionStorageKey(session.id), CANVAS_PROMPT_STORAGE_PREFIX + session.id].every(
+      (key) => {
+        const raw = storage.getItem(key)
+        return raw === null || raw === '[]'
+      },
+    )
+  } catch {
+    return false
+  }
 }
 
 /** 清理除保留项之外的所有闲置空草稿，保证至少留存一条可用会话 */
 export function pruneEmptyCanvasSessions(
   state: CanvasSessionState,
   keepId?: string,
+  storage: Storage | null = getLocalStorageOrNull(),
 ): CanvasSessionState {
   const kept = state.sessions.filter(
-    (session) => session.id === keepId || !isDisposableEmptySession(session),
+    (session) => session.id === keepId || !isDisposableEmptySession(session, storage),
   )
   if (kept.length === 0) {
     const fallback =

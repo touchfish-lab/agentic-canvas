@@ -8,8 +8,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AgentHarness,
+  createIncrementalStreamingGhostParser,
   extractDeleteTargetIds,
   shouldRequireDestructiveDeleteConfirm,
+  type StreamingGhostElement,
 } from '../harness'
 import { LIVE_STEER_PREFIX } from '../runtime/providers/runtime'
 import { AgentSession } from '../session/session'
@@ -26,17 +28,6 @@ import type { HarnessEvent, HarnessStopReason } from '../harness/types'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry, PendingToolApproval } from './types'
 
 const INPUT_SUMMARY_LIMIT = 120
-const READ_ONLY_TOOLS = new Set([
-  'web_search',
-  'search_elements',
-  'summarize_canvas_history',
-  'inspect_canvas',
-  'research_web',
-  'research_brief',
-  'analyze_reference',
-  'environment_image',
-  'generate_image',
-])
 
 function summarizeInput(input: Readonly<Record<string, unknown>>): string {
   const json = JSON.stringify(input) ?? '{}'
@@ -50,8 +41,12 @@ function nextViewId(prefix: string): string {
 }
 
 export interface UseAgentHarnessOptions {
-  readonly previewMode?: boolean
   readonly imageMode?: 'native' | 'local'
+}
+
+export interface CompletedTurnInfo {
+  readonly turnId: string
+  readonly episode: string
 }
 
 export interface UseAgentHarnessResult {
@@ -61,6 +56,10 @@ export interface UseAgentHarnessResult {
   readonly episodePrompts: Readonly<Record<string, string>>
   readonly episodeModels: Readonly<Record<string, string>>
   readonly busy: boolean
+  /** 当前正在执行中的轮次 ID（由 turn-started 写入、轮次结束时清空；重试轮不追加 user 消息时据此精确识别活跃轮） */
+  readonly activeTurnId?: string | null
+  /** 最近一次正常结束的 turn 与对应 episode（用于触发原地改动回执） */
+  readonly lastCompletedTurn?: CompletedTurnInfo | null
   readonly send: (
     text: string,
     images?: readonly import('../../shared/agent-runtime').AgentImage[],
@@ -77,10 +76,12 @@ export interface UseAgentHarnessResult {
   /** 本轮被用户停止等需要提示一次的状态;下一次发送/重试时清除 */
   readonly notice: string | null
   readonly diagnostics: SessionDiagnostics
-  /** Dry-Run 预览模式下待用户确认的工具调用 */
+  /** 批量删除保护挂起时待用户确认的工具调用 */
   readonly pendingApproval: PendingToolApproval | null
   readonly approvePendingTool: () => void
   readonly rejectPendingTool: (reason?: string) => void
+  /** 流式工具参数到达期间的乐观虚影列表（只读，不写入 CanvasStore） */
+  readonly streamingGhosts: readonly StreamingGhostElement[]
   /** 另一个标签页持有当前画布的 Agent 写入锁 */
   readonly locked: boolean
 }
@@ -90,17 +91,10 @@ export function useAgentHarness(
   canvasId?: string,
   optionsOrImageMode: 'native' | 'local' | UseAgentHarnessOptions = {},
 ): UseAgentHarnessResult {
-  const previewMode =
-    typeof optionsOrImageMode === 'object' && optionsOrImageMode.previewMode === true
   const imageMode: 'native' | 'local' =
     typeof optionsOrImageMode === 'string'
       ? optionsOrImageMode
       : (optionsOrImageMode.imageMode ?? 'native')
-
-  const previewModeRef = useRef(previewMode)
-  useEffect(() => {
-    previewModeRef.current = previewMode
-  }, [previewMode])
 
   // owner 存在 sessionStorage:StrictMode 两次初始化/刷新后仍是同一标签页身份,
   // 因此同步 tryAcquire 不会锁定当前标签页。
@@ -147,9 +141,12 @@ export function useAgentHarness(
     initialView.episodeModels,
   )
   const [busy, setBusy] = useState(false)
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null)
+  const [lastCompletedTurn, setLastCompletedTurn] = useState<CompletedTurnInfo | null>(null)
   const [canRetry, setCanRetry] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [pendingApproval, setPendingApproval] = useState<PendingToolApproval | null>(null)
+  const [streamingGhosts, setStreamingGhosts] = useState<readonly StreamingGhostElement[]>([])
   const [pendingSteers, setPendingSteers] = useState<readonly string[]>([])
   const [lastStopReason, setLastStopReason] = useState<HarnessStopReason | null>(null)
 
@@ -158,6 +155,8 @@ export function useAgentHarness(
   const depsDirtyRef = useRef(false)
   const streamIdRef = useRef<string | null>(null)
   const thinkingIdRef = useRef<string | null>(null)
+  const ghostsByCallRef = useRef(new Map<string, readonly StreamingGhostElement[]>())
+  const ghostParserRef = useRef(createIncrementalStreamingGhostParser())
   const harnessRef = useRef<AgentHarness | null>(null)
   const depsRef = useRef(deps)
   const preparingRef = useRef(false)
@@ -170,7 +169,7 @@ export function useAgentHarness(
   >(null)
 
   const buildHarnessInstance = useCallback(() => {
-    const executeWithOptionalPreview = async (
+    const executeWithDeleteGuard = async (
       call: ToolCall,
       episode: string,
     ): Promise<ToolExecutionResult> => {
@@ -187,19 +186,15 @@ export function useAgentHarness(
       }
       setLocked(false)
       const currentDeps = depsRef.current
-      const needsGlobalPreview =
-        previewModeRef.current &&
-        currentDeps.dryRunTool !== undefined &&
-        !READ_ONLY_TOOLS.has(call.toolName)
-      // delete_elements 始终优先经 dryRunTool 计算级联删除总数（含场景子元素与关联连线），杜绝单场景/单枢纽绕过保护
+      // 默认且唯一的改写方式为自动应用；仅 delete_elements >= 3（含级联场景子元素与连线）在画布原地拦截确认
       const isDeleteCall = call.toolName === 'delete_elements'
       const rawDeleteTriggered = shouldRequireDestructiveDeleteConfirm(call)
 
-      if (needsGlobalPreview || isDeleteCall) {
+      if (isDeleteCall) {
         let plan: PlannedChanges | null = null
         if (currentDeps.dryRunTool !== undefined) {
           const dry = await currentDeps.dryRunTool(call, episode)
-          // await 期间用户可能已点击停止：绝不继续弹出孤立确认卡片导致 busy 永久挂死
+          // await 期间用户可能已点击停止：绝不继续弹出孤立确认导致 busy 永久挂死
           if (stopRequestedRef.current) {
             return {
               ok: false,
@@ -227,49 +222,30 @@ export function useAgentHarness(
           }
         }
 
-        if (plan !== null) {
-          const totalPlanned = plan.creates.length + plan.updates.length + plan.deletes.length
-          const destructiveConfirmed = shouldRequireDestructiveDeleteConfirm(
-            call,
-            plan.deletes.length,
-          )
-          const shouldPause =
-            (needsGlobalPreview && totalPlanned > 0) ||
-            (!needsGlobalPreview && destructiveConfirmed)
-
-          if (shouldPause) {
-            const deleteCount = plan.deletes.length
-            const approvalReason: PendingToolApproval['reason'] =
-              !needsGlobalPreview && destructiveConfirmed ? 'destructive-delete' : 'preview'
-            const reasonLabel =
-              approvalReason === 'destructive-delete'
-                ? `批量删除保护：即将删除 ${deleteCount} 个画布元素`
-                : undefined
-            const decision = await new Promise<{ approved: boolean; reason?: string }>(
-              (resolve) => {
-                approvalResolverRef.current = resolve
-                setPendingApproval({
-                  call,
-                  episode,
-                  plan,
-                  reason: approvalReason,
-                  ...(reasonLabel === undefined ? {} : { reasonLabel }),
-                })
-              },
-            )
-            approvalResolverRef.current = null
-            setPendingApproval(null)
-            if (!decision.approved) {
-              return {
-                ok: false,
-                toolName: call.toolName,
-                callId: call.callId,
-                code: 'execution_failed',
-                message:
-                  decision.reason && decision.reason.trim() !== ''
-                    ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
-                    : '用户拒绝执行该画布改动，请重新规划方案',
-              }
+        if (plan !== null && shouldRequireDestructiveDeleteConfirm(call, plan.deletes.length)) {
+          const deleteCount = plan.deletes.length
+          const decision = await new Promise<{ approved: boolean; reason?: string }>((resolve) => {
+            approvalResolverRef.current = resolve
+            setPendingApproval({
+              call,
+              episode,
+              plan,
+              reason: 'destructive-delete',
+              reasonLabel: `批量删除保护：即将删除 ${deleteCount} 个画布元素`,
+            })
+          })
+          approvalResolverRef.current = null
+          setPendingApproval(null)
+          if (!decision.approved) {
+            return {
+              ok: false,
+              toolName: call.toolName,
+              callId: call.callId,
+              code: 'execution_failed',
+              message:
+                decision.reason && decision.reason.trim() !== ''
+                  ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
+                  : '用户拒绝执行该画布改动，请重新规划方案',
             }
           }
         }
@@ -286,7 +262,7 @@ export function useAgentHarness(
     const currentDeps = depsRef.current
     return new AgentHarness({
       runtime: currentDeps.runtime,
-      executeTool: executeWithOptionalPreview,
+      executeTool: executeWithDeleteGuard,
       ...(lastUser === undefined
         ? {}
         : {
@@ -324,12 +300,17 @@ export function useAgentHarness(
       window.clearTimeout(cleanupTimerRef.current)
       cleanupTimerRef.current = null
     }
+    const ghostsByCall = ghostsByCallRef.current
+    const ghostParser = ghostParserRef.current
     return () => {
       session.flush()
       cleanupTimerRef.current = window.setTimeout(() => {
         approvalResolverRef.current?.({ approved: false, reason: '已停止当前会话' })
         approvalResolverRef.current = null
         setPendingApproval(null)
+        ghostsByCall.clear()
+        ghostParser.clear()
+        setStreamingGhosts([])
         harnessRef.current?.stop()
         void disposeSharedOcrProvider()
         cleanupTimerRef.current = null
@@ -371,6 +352,21 @@ export function useAgentHarness(
     }
   }, [lock, session])
 
+  const syncStreamingGhosts = useCallback(() => {
+    const flattened: StreamingGhostElement[] = []
+    for (const list of ghostsByCallRef.current.values()) {
+      flattened.push(...list)
+    }
+    setStreamingGhosts(flattened)
+  }, [])
+
+  const clearAllStreamingGhosts = useCallback(() => {
+    ghostParserRef.current.clear()
+    if (ghostsByCallRef.current.size === 0) return
+    ghostsByCallRef.current.clear()
+    setStreamingGhosts([])
+  }, [])
+
   const finalizeStream = useCallback(() => {
     const id = streamIdRef.current
     if (id === null) return
@@ -386,6 +382,8 @@ export function useAgentHarness(
     (event: HarnessEvent): void => {
       switch (event.kind) {
         case 'turn-started':
+          setActiveTurnId(event.turnId)
+          setLastCompletedTurn(null)
           if (event.input.trim() !== '') {
             promptByTurnRef.current.set(event.turnId, event.input.trim())
           }
@@ -466,6 +464,22 @@ export function useAgentHarness(
         case 'text-done':
           finalizeStream()
           break
+        case 'tool-call-args-delta': {
+          const { ghosts: parsed, changed } = ghostParserRef.current.update(
+            event.callId,
+            event.toolName,
+            event.partialJson,
+          )
+          if (changed) {
+            if (parsed.length > 0) {
+              ghostsByCallRef.current.set(event.callId, parsed)
+              syncStreamingGhosts()
+            } else if (ghostsByCallRef.current.delete(event.callId)) {
+              syncStreamingGhosts()
+            }
+          }
+          break
+        }
         case 'tool-started':
           finalizeThinking()
           finalizeStream()
@@ -483,6 +497,10 @@ export function useAgentHarness(
           ])
           break
         case 'tool-finished':
+          ghostParserRef.current.delete(event.call.callId)
+          if (ghostsByCallRef.current.delete(event.call.callId)) {
+            syncStreamingGhosts()
+          }
           setRecords((prev) =>
             prev.map((record) =>
               record.callId === event.call.callId
@@ -499,6 +517,7 @@ export function useAgentHarness(
           )
           break
         case 'error':
+          clearAllStreamingGhosts()
           setEntries((prev) => [
             ...prev,
             {
@@ -511,6 +530,8 @@ export function useAgentHarness(
           ])
           break
         case 'turn-failed':
+          setActiveTurnId(null)
+          clearAllStreamingGhosts()
           setEntries((prev) => [
             ...prev,
             {
@@ -526,6 +547,8 @@ export function useAgentHarness(
           setPendingSteers([])
           break
         case 'turn-aborted':
+          setActiveTurnId(null)
+          clearAllStreamingGhosts()
           setRecords((prev) => closeRunningRecords(prev, '用户已停止,该工具调用的结果未完成'))
           setNotice('本轮已停止,可以重新输入或点重试')
           setLastStopReason('aborted')
@@ -560,6 +583,8 @@ export function useAgentHarness(
           }
           break
         case 'request': {
+          // 新的 provider 请求开始（含上下文溢出压缩重试），清理可能残留在旧尝试中的虚影
+          clearAllStreamingGhosts()
           modelByTurnRef.current.set(event.turnId, event.model)
           const ep = episodeByTurnRef.current.get(event.turnId)
           if (ep !== undefined) {
@@ -577,6 +602,7 @@ export function useAgentHarness(
           break
         }
         case 'compaction':
+          clearAllStreamingGhosts()
           setDiagnostics((prev) => ({
             ...prev,
             compactionCount: prev.compactionCount + 1,
@@ -585,13 +611,21 @@ export function useAgentHarness(
           break
         case 'context-snapshot':
           break
-        case 'turn-finished':
+        case 'turn-finished': {
+          setActiveTurnId(null)
+          clearAllStreamingGhosts()
           setLastStopReason(event.stopReason ?? 'completed')
+          const finishedEp = episodeByTurnRef.current.get(event.turnId)
+          if (finishedEp !== undefined) {
+            setLastCompletedTurn({ turnId: event.turnId, episode: finishedEp })
+          }
+
           setPendingSteers([])
           break
+        }
       }
     },
-    [finalizeStream, finalizeThinking],
+    [clearAllStreamingGhosts, finalizeStream, finalizeThinking, syncStreamingGhosts],
   )
 
   const consume = useCallback(
@@ -614,6 +648,7 @@ export function useAgentHarness(
           },
         ])
       } finally {
+        clearAllStreamingGhosts()
         finalizeThinking()
         finalizeStream()
         approvalResolverRef.current = null
@@ -622,6 +657,7 @@ export function useAgentHarness(
         stopRequestedRef.current = false
         busyRef.current = false
         setBusy(false)
+        setActiveTurnId(null)
         if (depsDirtyRef.current) {
           depsDirtyRef.current = false
           harnessRef.current = buildHarnessInstance()
@@ -629,7 +665,7 @@ export function useAgentHarness(
         setCanRetry(harnessRef.current?.canRetry() ?? false)
       }
     },
-    [applyEvent, buildHarnessInstance, finalizeStream, finalizeThinking],
+    [applyEvent, buildHarnessInstance, clearAllStreamingGhosts, finalizeStream, finalizeThinking],
   )
 
   const send = useCallback(
@@ -709,9 +745,10 @@ export function useAgentHarness(
     approvalResolverRef.current?.({ approved: false, reason: '用户已停止本轮执行' })
     approvalResolverRef.current = null
     setPendingApproval(null)
+    clearAllStreamingGhosts()
     setPendingSteers([])
     harnessRef.current?.stop()
-  }, [])
+  }, [clearAllStreamingGhosts])
 
   const approvePendingTool = useCallback(() => {
     approvalResolverRef.current?.({ approved: true })
@@ -731,6 +768,8 @@ export function useAgentHarness(
     episodePrompts,
     episodeModels,
     busy,
+    activeTurnId,
+    lastCompletedTurn,
     send,
     steer,
     pendingSteers,
@@ -743,6 +782,7 @@ export function useAgentHarness(
     pendingApproval,
     approvePendingTool,
     rejectPendingTool,
+    streamingGhosts,
     locked,
   }
 }

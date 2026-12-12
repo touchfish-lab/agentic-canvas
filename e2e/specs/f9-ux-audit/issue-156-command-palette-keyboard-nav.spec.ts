@@ -15,7 +15,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { THEME_PRESETS } from '../../../src/app/themePresets'
 import { expectTextContrastAtLeast, switchThemePreset } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace } from '../../helpers/workbench'
+import { ensureRightDrawerOpen, openBlankCanvasWorkspace } from '../../helpers/workbench'
 
 const palette = (page: Page) => page.getByTestId('command-palette')
 const searchInput = (page: Page) => page.getByTestId('command-palette-input')
@@ -24,11 +24,11 @@ const highlighted = (page: Page) => palette(page).locator('.command-item[aria-se
 const helpDialog = (page: Page) => page.getByTestId('shortcuts-help-dialog')
 const shapes = (page: Page) => page.locator('.canvas-frame svg g[data-element-id]')
 
-/** 不带查询时面板显示的条数：12 条命令加前 2 套主题 */
+/** 不带查询时面板显示的条数：11 条命令加前 3 套主题 */
 const DEFAULT_ITEM_COUNT = 14
 /** 「进入 / 退出专注无界模式」在默认列表里的序号（从 0 起），「查看快捷键」紧随其后 */
-const ZEN_ITEM_INDEX = 9
-const HELP_ITEM_INDEX = 10
+const ZEN_ITEM_INDEX = 8
+const HELP_ITEM_INDEX = 9
 
 async function pressMany(page: Page, key: string, times: number): Promise<void> {
   for (let step = 0; step < times; step += 1) await page.keyboard.press(key)
@@ -139,6 +139,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     const appShell = page.locator('.app-shell')
     await expect(appShell).not.toHaveClass(/is-zen-mode/)
 
@@ -220,6 +221,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     await waitForCanvasReveal(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     await expect(shapes(page)).toHaveCount(1)
@@ -242,7 +244,10 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     await expect(page.getByTestId('right-workbench')).toBeVisible()
     await expect(page.getByTestId('audit-timeline')).toHaveCount(0)
 
-    // 查询「导出」命中 3 条：ArrowDown 后第二项高亮；改查「体检」后高亮回到第一项
+    // 查询「导出」命中 3 条：ArrowDown 后第二项高亮；改查「协同」后高亮回到第一项（不再有旧体检命令）
+    await searchInput(page).fill('体检')
+    await expect(items(page)).toHaveCount(0)
+
     await searchInput(page).fill('导出')
     await expect(items(page)).toHaveCount(3)
     await expect(items(page).nth(0)).toHaveAttribute('aria-selected', 'true')
@@ -250,19 +255,17 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     await expect(items(page).nth(1)).toHaveAttribute('aria-selected', 'true')
     await expect(highlighted(page)).toHaveCount(1)
 
-    await searchInput(page).fill('体检')
+    await searchInput(page).fill('协同')
     await expect(items(page)).toHaveCount(1)
-    await expect(highlighted(page).locator('.command-item-label')).toHaveText(
-      '查看画布结构健康体检',
-    )
+    await expect(highlighted(page).locator('.command-item-label')).toHaveText('打开协同与房间分享')
     await expect(searchInput(page)).toHaveAttribute(
       'aria-activedescendant',
       (await items(page).nth(0).getAttribute('id'))!,
     )
-    // 回车执行第一条匹配结果：体检浮层打开，画布元素未动
+    // 回车执行第一条匹配结果：协同浮层打开，画布元素未动
     await page.keyboard.press('Enter')
     await expect(palette(page)).toHaveCount(0)
-    await expect(page.getByTestId('health-popover')).toBeVisible()
+    await expect(page.getByTestId('collab-popover')).toBeVisible()
     await expect(shapes(page)).toHaveCount(1)
     expect((await shapes(page).first().boundingBox())!).toEqual(shapeBoxBefore)
   })
@@ -271,6 +274,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     await openPalette(page)
     await expect(items(page)).toHaveCount(DEFAULT_ITEM_COUNT)
 
@@ -338,7 +342,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
-    const agentInput = page.getByTestId('right-workbench').locator('[data-agent-input]')
+    const agentInput = page.locator('textarea[data-agent-input]')
     const paletteButton = page.getByTestId('command-palette-btn')
     const sidebarSearch = page.locator('.sidebar-search-btn')
 
@@ -401,6 +405,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     await openPalette(page)
 
     // 每行的最后一个节点:带快捷键的两行以徽标收尾,其余行不是徽标
@@ -415,7 +420,6 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     expect(rows.filter((row) => row.lastIsBadge)).toEqual([
       { label: '进入专注无界模式', lastText: 'Ctrl+Shift+F', lastIsBadge: true, tag: 'KBD' },
       { label: '查看快捷键', lastText: '?', lastIsBadge: true, tag: 'KBD' },
-      { label: '打开设置', lastText: 'Ctrl+,', lastIsBadge: true, tag: 'KBD' },
     ])
     expect(rows.filter((row) => !row.lastIsBadge).map((row) => row.label)).toContain('新建画布')
 
@@ -425,7 +429,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
       .evaluateAll((nodes) =>
         nodes.map((node) => Number.parseFloat(getComputedStyle(node).fontSize)),
       )
-    expect(badgeSizes).toHaveLength(3)
+    expect(badgeSizes).toHaveLength(2)
     expect(Math.min(...badgeSizes)).toBeGreaterThanOrEqual(12)
 
     // 用键盘执行「查看快捷键」：帮助面板打开，对应两行的写法与命令面板一致
@@ -454,6 +458,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
       define('userAgentData', { platform: 'macOS' })
     })
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     await openPalette(page)
 
     await expect(items(page)).toHaveCount(DEFAULT_ITEM_COUNT)
@@ -464,7 +469,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
       '⇧⌘F',
     )
     await expect(items(page).nth(HELP_ITEM_INDEX).locator('.command-item-shortcut')).toHaveText('?')
-    await expect(palette(page).locator('.command-item-shortcut')).toHaveCount(3)
+    await expect(palette(page).locator('.command-item-shortcut')).toHaveCount(2)
     await expect(palette(page)).not.toContainText('Ctrl')
 
     await pressMany(page, 'ArrowDown', HELP_ITEM_INDEX)
@@ -482,6 +487,7 @@ test.describe('命令面板键盘导航（issue #156）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
     const minimum: Record<string, number> = {}
 
     for (const preset of THEME_PRESETS) {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { handleWebSearch } from '../web-search.js'
+import { executeWebSearchQuery, handleWebSearch } from '../web-search.js'
 
 const fixture = {
   content: [
@@ -139,4 +139,28 @@ describe('web-search SSRF guard', () => {
     expect(isSafeHttpUrl('http://localtest.me/')).toBe(false)
     expect(isSafeHttpUrl('https://93.184.216.34/')).toBe(true)
   })
+})
+
+it('自动检索在首选引擎和 DuckDuckGo 不可用时切到 Bing 并去重', async () => {
+  const html =
+    '<li class="b_algo"><h2><a href="https://example.org/post">工作台</a></h2><div class="b_caption"><p>检索摘要</p></div></li>'
+  const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+    String(input).includes('bing.com')
+      ? new Response(html + html)
+      : new Response('', { status: 503 }),
+  )
+  const result = await executeWebSearchQuery('画布', {
+    engine: 'auto',
+    primaryEngine: 'brave',
+    apiKey: 'fixture',
+    fetchImpl,
+  })
+  expect(result.sources).toEqual([
+    { title: '工作台', url: 'https://example.org/post', snippet: '检索摘要' },
+  ])
+  expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).hostname)).toEqual([
+    'api.search.brave.com',
+    'html.duckduckgo.com',
+    'www.bing.com',
+  ])
 })

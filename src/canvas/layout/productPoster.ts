@@ -1,3 +1,4 @@
+/** 已下线：不再对模型与界面暴露，保留备用。 */
 /** product-poster:产品图主视觉 + 价格/卖点/参数卡,避免继续做参数表式思维导图。 */
 
 import type { CanvasElement, ImageElement, ShapeElement, TextElement } from '../../shared/element'

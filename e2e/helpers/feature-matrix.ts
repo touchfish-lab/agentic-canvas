@@ -1,5 +1,5 @@
 /**
- * 全量产品功能追踪矩阵注册表（F1 ~ F8 共 40 个用户可见核心功能点）。
+ * 全量产品功能追踪矩阵注册表（F1 ~ F9 共 70 个用户可见核心功能点）。
  *
  * 每个功能点必须至少被 e2e/specs/ 下的一条真实浏览器 Playwright 用例显式标注（如 `@F1.1`），
  * 由 scripts/verify-feature-matrix.ts 强制核验 100% 绑定覆盖。
@@ -28,7 +28,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   },
   { id: 'F1.6', domain: 'F1 画布手工创作', title: '删除图形节点时自动级联清理关联连线' },
 
-  // F2 · 视口、工作台与多画布管理（10 项）
+  // F2 · 视口、工作台与多画布管理（14 项）
   { id: 'F2.1', domain: 'F2 视口与工作台', title: '视口放大、缩小、重置、自适应缩放与抓手平移' },
   { id: 'F2.2', domain: 'F2 视口与工作台', title: '小地图折叠展开切换与视口状态呈现' },
   {
@@ -54,6 +54,33 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F2 视口与工作台',
     title: '专注无界模式（Zen Mode）按钮与 Ctrl+Shift+F 切换、HUD 交互及退出无损恢复布局',
   },
+  {
+    id: 'F2.11',
+    domain: 'F2 视口与工作台',
+    title:
+      '画布即主界面（#191）：无首页冷启动、最近画布恢复、浮层「对话与审计」抽屉不挤压画布且跨刷新记忆、侧栏导入画布与窄屏不溢出',
+  },
+
+  {
+    id: 'F2.12',
+    domain: 'F2 视口与工作台',
+    title:
+      '归因透镜默认关闭且显式开启后跨刷新保持，悬停执行记录轮次 / 协作者临时高亮对应元素并离开即清除',
+  },
+
+  {
+    id: 'F2.13',
+    domain: 'F2 视口与工作台',
+    title:
+      'Scene Frame 容器（#199）：场景标题与细边框包围归属元素、框内一键重排、拖出即解绑与标题栏整框单事务平移',
+  },
+
+  {
+    id: 'F2.14',
+    domain: 'F2 视口与工作台',
+    title:
+      '三级语义缩放（#200）：远景标题与字号补偿、中景一行摘要、近景全文，远景连线收敛且导出恒定近景',
+  },
 
   // F3 · 持久化、真机导出与容错自愈（4 项）
   { id: 'F3.1', domain: 'F3 持久化与导出', title: '刷新浏览器后画布元素与 Agent 会话历史完整恢复' },
@@ -69,7 +96,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     title: '同浏览器多标签页打开同一画布时的写入租约互斥保护',
   },
 
-  // F4 · Agent 对话、预览门禁与恢复（8 项）
+  // F4 · Agent 协作交互（12 项）
   {
     id: 'F4.1',
     domain: 'F4 Agent 协作交互',
@@ -83,7 +110,8 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   {
     id: 'F4.3',
     domain: 'F4 Agent 协作交互',
-    title: '开启执行前预览触发 dryRun 卡片：拒绝零写库、批准原子落库',
+    title:
+      '自动应用 + 原地改动回执（#193）：无确认直接落库、描边发光 3s 淡出、撤回保留人工修改与抽屉详情定位',
   },
   {
     id: 'F4.4',
@@ -103,12 +131,35 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   {
     id: 'F4.7',
     domain: 'F4 Agent 协作交互',
-    title: '非预览模式下批量删除 >= 3 元素自动触发批量删除保护（拒绝零删库 / 批准原子清理）',
+    title: '批量删除 >= 3 元素在画布原地弹出并集红框与确认条（取消零删库 / Enter 确认 / Esc 取消）',
   },
   {
     id: 'F4.8',
     domain: 'F4 Agent 协作交互',
-    title: '选中节点浮动工具条展开就地 AI 微调气泡提交局部指令并完成响应',
+    title: '选中节点后通过统一画布指令栏（自动选区 Chip + 快捷微调）提交局部指令并完成响应',
+  },
+  {
+    id: 'F4.9',
+    domain: 'F4 Agent 协作交互',
+    title:
+      '统一画布指令栏（#192）：空画布破冰卡 / 底部常驻切换、全应用唯一 Agent 输入框、选区跟随 Chip 与含漏洞订单流示例',
+  },
+  {
+    id: 'F4.10',
+    domain: 'F4 Agent 协作交互',
+    title:
+      '抽屉内执行记录瞬态化（#197）：多步运行中单行 exec-live-status 覆盖刷新、完成后按轮折叠为摘要、失败自动展开与折叠态撤回',
+  },
+  {
+    id: 'F4.11',
+    domain: 'F4 Agent 协作交互',
+    title:
+      '拖拽元素引用与上下文光圈（#198）：单选/多选拖入指令栏生成去重 Chip 且零事务零协同广播、同源 nearby 虚线光圈随 Chip 显隐',
+  },
+  {
+    id: 'F4.12',
+    domain: 'F4 Agent 协作交互',
+    title: '流式生长虚影边生成边上屏、落库归零且导出自动剔除虚影层',
   },
 
   // F5 · 审计时间轴与人机混编定向撤销（2 项）
@@ -140,12 +191,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   {
     id: 'F7.1',
     domain: 'F7 主动健康体检',
-    title: '顶栏体检徽章准确检出孤立、重叠、环路、重名与空白五类结构问题',
+    title: '右下角静默体检胶囊空闲 2.5s 后检出孤立、重叠、环路、重名与空白五类结构问题（#196）',
   },
   {
     id: 'F7.2',
     domain: 'F7 主动健康体检',
-    title: '体检卡片支持定位高亮问题节点及一键交由 AI 原位修复提分',
+    title: '体检胶囊支持悬停统一高亮问题节点、按签名暂不提示及一键交给 AI 修复并出回执（#196）',
   },
 
   // F8 · 视觉附件与模型配置切换（5 项）
@@ -170,6 +221,8 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F8 视觉附件与模型配置',
     title: '应用内供应商与 API Key 配置热生效、跨源密钥隔离、脱敏回显与刷新水合',
   },
+  { id: 'F8.6', domain: 'F8 视觉附件与模型配置', title: '按档案选择启用模型并跨服务商切换' },
+  { id: 'F8.7', domain: 'F8 视觉附件与模型配置', title: '免密钥搜索配置与开关持久化' },
 
   // F9 · 2026-12 产品体验巡查修复回归（issue #143 ~ #165，每个修复点绑定一条真机用例）
   { id: 'F9.1', domain: 'F9 体验巡查修复回归', title: '深色主题关键文字可读且浅色预设无回归' },
@@ -188,7 +241,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     id: 'F9.5',
     domain: 'F9 体验巡查修复回归',
     title:
-      '选中工具条在任意面板状态与窗口宽度下文字单行完整显示，空间不足时按色板、次级动作、就地微调的顺序收进「更多」且仍可点到',
+      '选中工具条在任意面板状态与窗口宽度下文字单行完整显示，空间不足时按收纳等级 0..2 依次收起快速换色色板与次级动作到「更多」且仍可点到',
   },
   {
     id: 'F9.6',
@@ -213,7 +266,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     id: 'F9.11',
     domain: 'F9 体验巡查修复回归',
     title:
-      '窄窗口下体检 / 导出 / 协同 / 专注收进「更多画布操作」且全部可达、右侧面板默认收起且画布保持可读、自动缩放不低于 50%',
+      '窄窗口下导出 / 协同 / 专注收进「更多画布操作」且全部可达、右侧面板默认收起且画布保持可读、自动缩放不低于 50%',
   },
   {
     id: 'F9.12',
@@ -240,12 +293,6 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
       '快捷键帮助面板列出全部快捷键，按键提示按平台显示（Windows 与 Linux 为 Ctrl / Shift / Alt），Ctrl+S 不再弹出浏览器保存对话框',
   },
   {
-    id: 'F9.16',
-    domain: 'F9 体验巡查修复回归',
-    title:
-      'AI 输入区的应用方式开关高亮当前生效模式（自动应用 / 改动前先预览），悬停提示说明点击后的结果，8 套主题预设下均可区分',
-  },
-  {
     id: 'F9.17',
     domain: 'F9 体验巡查修复回归',
     title:
@@ -254,14 +301,13 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   {
     id: 'F9.18',
     domain: 'F9 体验巡查修复回归',
-    title: '体检对刚新建的空白图形不扣分，定稿后按原规则判定，建议以可定位名称指代问题元素',
+    title: '静默体检胶囊对刚新建的空白图形不扣分，定稿停手后按原规则计入并高亮修复',
   },
   {
     id: 'F9.19',
     domain: 'F9 体验巡查修复回归',
     title: '四种导出均弹出含文件名的成败提示，导出内容默认不带归因角标并可用开关保留',
   },
-  { id: 'F9.20', domain: 'F9 体验巡查修复回归', title: '起始页只有一个空白画布入口且不带「+」' },
   {
     id: 'F9.21',
     domain: 'F9 体验巡查修复回归',

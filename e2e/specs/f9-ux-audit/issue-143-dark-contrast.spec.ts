@@ -228,8 +228,10 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
       const appShell = page.locator('.app-shell')
       await expect(appShell).toHaveAttribute('data-theme', preset.polarity)
 
-      // 1. 空白画布：模板卡片分类标签与两处头像首字
-      const templateLabels = page.locator('.canvas-empty .template-card strong')
+      // 1. 空白画布：破冰卡模板入口与两处头像首字
+      const templateLabels = page.locator(
+        '[data-testid="command-bar-launcher"] .command-bar-template-link',
+      )
       await expect(templateLabels).toHaveText(['流程图', '架构图', '思维导图'])
       for (const label of await templateLabels.all()) {
         await measure(
@@ -260,6 +262,8 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
       expect(titleSample.fg).toBe(toRgbString(preset.canvas.textColor))
 
       const execRefMin = LIGHT_EXEC_REF_BASELINE_MIN[preset.id] ?? TEXT_MIN
+      // #197 完成后轮次默认折叠，先展开摘要再测量卡片内元素标签对比度
+      await page.getByTestId('right-workbench').getByTestId('exec-episode-summary').first().click()
       const execRefs = page.getByTestId('right-workbench').locator('.exec-card .exec-ref')
       await expect(execRefs).toHaveCount(6)
       for (const ref of await execRefs.all()) {

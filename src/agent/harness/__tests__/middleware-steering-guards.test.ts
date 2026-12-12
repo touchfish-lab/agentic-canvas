@@ -14,7 +14,11 @@ import type { ProviderAdapter, ProviderMessage } from '../../runtime/providers/t
 import {
   AgentHarness,
   countDeleteTargets,
+  extractDeleteTargetIds,
+  runAfterToolCallWaterfall,
+  runBeforeToolCallWaterfall,
   shouldRequireDestructiveDeleteConfirm,
+  toolErrorSignature,
   type HarnessEvent,
   type HarnessPlugin,
 } from '../index'
@@ -401,5 +405,79 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
     const finished = events.filter((e) => e.kind === 'tool-finished')
     expect(finished.map((e) => e.call.callId)).toEqual(['par-1', 'par-2', 'par-3'])
     expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'loop_detected' })
+  })
+
+  it('middleware 瀑布流与删除辅助函数边界：undefined 透传、continue 无覆盖、非数组与非删除工具', async () => {
+    const baseCall = makeCall('mw-1', 'update_elements', { text: 'v1' })
+    const baseResult = makeOk(baseCall, 'ok')
+
+    // beforeToolCall: 缺少钩子 / 返回 undefined / 返回 continue 且不覆写 call / 抛出异常均安全透传
+    const beforeOutcome = await runBeforeToolCallWaterfall(
+      [
+        { name: 'no-hook' },
+        { name: 'returns-undef', beforeToolCall: () => undefined },
+        { name: 'continue-no-override', beforeToolCall: () => ({ kind: 'continue' }) },
+        {
+          name: 'throws-before',
+          beforeToolCall: () => {
+            throw new Error('boom-before')
+          },
+        },
+      ],
+      { turnId: 'turn-1', episode: 'ep-1', input: 'test', step: 1, call: baseCall },
+    )
+    expect(beforeOutcome).toEqual({ kind: 'continue', call: baseCall })
+
+    // afterToolCall: 缺少钩子 / 返回 undefined / 抛出异常 / 返回新结果
+    const modifiedResult: ToolExecutionResult = makeOk(baseCall, 'annotated')
+    const afterResult = await runAfterToolCallWaterfall(
+      [
+        { name: 'no-after' },
+        { name: 'returns-undef', afterToolCall: () => undefined },
+        {
+          name: 'throws-after',
+          afterToolCall: () => {
+            throw new Error('boom-after')
+          },
+        },
+        { name: 'annotate', afterToolCall: () => modifiedResult },
+      ],
+      {
+        turnId: 'turn-1',
+        episode: 'ep-1',
+        input: 'test',
+        step: 1,
+        call: baseCall,
+        result: baseResult,
+        durationMs: 5,
+      },
+    )
+    expect(afterResult).toEqual(modifiedResult)
+
+    // toolErrorSignature: 成功返回 null，失败返回去首尾空白的归一化签名
+    expect(toolErrorSignature(baseCall, baseResult)).toBeNull()
+    expect(toolErrorSignature(baseCall, makeFail(baseCall, '  目标不存在  '))).toBe(
+      'update_elements:execution_failed:目标不存在',
+    )
+
+    // extractDeleteTargetIds / countDeleteTargets / shouldRequireDestructiveDeleteConfirm 边界
+    expect(extractDeleteTargetIds(baseCall)).toEqual([])
+    expect(
+      extractDeleteTargetIds(makeCall('d-non-arr', 'delete_elements', { elementIds: 'not-array' })),
+    ).toEqual([])
+    expect(
+      extractDeleteTargetIds(
+        makeCall('d-mixed', 'delete_elements', {
+          elementIds: [' a ', '', '   ', 123, null, 'a', 'b'],
+        }),
+      ),
+    ).toEqual(['a', 'b'])
+    expect(countDeleteTargets(makeCall('d-cnt', 'delete_elements', { elementIds: ['x'] }))).toBe(1)
+    expect(shouldRequireDestructiveDeleteConfirm(baseCall, 10)).toBe(false)
+    expect(
+      shouldRequireDestructiveDeleteConfirm(
+        makeCall('d-3', 'delete_elements', { elementIds: ['a', 'b', 'c'] }),
+      ),
+    ).toBe(true)
   })
 })

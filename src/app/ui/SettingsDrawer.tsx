@@ -63,7 +63,7 @@ const SETTINGS_TABS: readonly SettingsTabMeta[] = [
     id: 'behavior',
     label: '画布',
     title: '画布',
-    subtitle: 'AI 改动确认与元素来源标记',
+    subtitle: '元素来源标记',
     icon: SlidersIcon,
   },
   {
@@ -93,7 +93,7 @@ export interface SettingsDrawerProps {
   readonly runtimeModel?: string
   readonly providerSettings?: ProviderSettingsView | null
   readonly providerSettingsLoading?: boolean
-  readonly onProviderSettingsSaved?: (next: ProviderSettingsView) => void
+  readonly onProviderSettingsSaved?: (next: ProviderSettingsView, keepMode?: boolean) => void
   readonly workspaceDark?: boolean
   readonly onWorkspaceDarkToggle?: (dark: boolean) => void
   readonly attributionEnabled?: boolean
@@ -111,8 +111,6 @@ export interface SettingsDrawerProps {
   readonly onCustomModelChange?: (model: string) => void
   readonly extraModelsByProvider?: Readonly<Record<string, readonly string[]>>
   readonly onExtraModelsChange?: (scopeKey: string, models: readonly string[]) => void
-  readonly dryRunPreview?: boolean
-  readonly onDryRunPreviewToggle?: (enabled: boolean) => void
   readonly userName?: string
   readonly onUserNameChange?: (name: string) => void
   readonly onClearAllCanvas: () => void
@@ -152,8 +150,6 @@ function SettingsModalContent({
   onSelectPreset,
   thinkingEffort = 'none',
   onThinkingEffortChange,
-  dryRunPreview = false,
-  onDryRunPreviewToggle,
   userName = '本地创作者',
   onUserNameChange,
   onClearAllCanvas,
@@ -365,7 +361,7 @@ function SettingsModalContent({
                 <WebSearchSettingsSection
                   settings={providerSettings}
                   loading={providerSettingsLoading}
-                  onSaved={onProviderSettingsSaved}
+                  onSaved={(next) => onProviderSettingsSaved(next, true)}
                 />
                 <p className="settings-note">搜索密钥仅保存在本地服务，不会暴露给网页。</p>
               </section>
@@ -430,21 +426,6 @@ function SettingsModalContent({
               <section className="settings-section">
                 <div className="settings-label">AI 与画布交互</div>
                 <div className="settings-toggle-stack">
-                  {onDryRunPreviewToggle !== undefined && (
-                    <label className="settings-toggle">
-                      <span className="settings-toggle-text">
-                        <strong>修改画布前先确认</strong>
-                        <span>开启后，AI 修改画布前会先展示预览并等待你批准</span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        className="settings-switch"
-                        data-testid="settings-dryrun-switch"
-                        checked={dryRunPreview}
-                        onChange={(event) => onDryRunPreviewToggle(event.target.checked)}
-                      />
-                    </label>
-                  )}
                   {onAttributionToggle !== undefined && (
                     <label className="settings-toggle">
                       <span className="settings-toggle-text">

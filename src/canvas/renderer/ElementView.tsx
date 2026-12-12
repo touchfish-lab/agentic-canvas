@@ -26,6 +26,13 @@ import type {
 import { computeBoundingBox, computeConnectorPathPoints } from '../../shared/geometry'
 import { displayImageSrc } from './imageSrc'
 import {
+  lodDisplayText,
+  lodLabelFontSize,
+  lodLabelScale,
+  LOD_FAR_CONNECTOR_STROKE_WIDTH,
+  type CanvasLod,
+} from './lod'
+import {
   ATTRIBUTION_PALETTE,
   type ElementAttribution,
   formatAttributionBadge,
@@ -78,6 +85,9 @@ function ElementLabel({
   textShadow,
   textFill,
   opacity,
+  lod = 'near',
+  viewportScale = 1,
+  constrainToNode = false,
 }: {
   readonly text: string
   readonly x: number
@@ -97,11 +107,42 @@ function ElementLabel({
   readonly textShadow?: 'auto' | 'none' | 'poster'
   readonly textFill?: 'solid' | 'gold' | 'silver'
   readonly opacity?: number
+  readonly lod?: CanvasLod
+  readonly viewportScale?: number
+  /** 远景图形标签约束在节点内并单行省略, 避免反色文字溢出底色块 */
+  readonly constrainToNode?: boolean
 }) {
+  const isFar = lod === 'far'
+  const display = lodDisplayText(text, lod)
+  const singleLine = isFar && constrainToNode
+  const labelFontSize = isFar
+    ? lodLabelFontSize(fontSize, viewportScale, lod)
+    : fitFontSize(display, width, height, fontSize)
+  const labelScale = singleLine ? 1 : lodLabelScale(fontSize, viewportScale, lod)
+  const labelWidth = Math.max(1, width * labelScale)
+  const labelHeight = Math.max(1, height * labelScale)
+  // 远景放大以对齐边为锚点: 左对齐固定左边缘、右对齐固定右边缘, 仅居中时向两侧扩展
+  const labelX =
+    align === 'left' ? x : align === 'right' ? x + width - labelWidth : x - (labelWidth - width) / 2
+  const labelY = y - (labelHeight - height) / 2
   return (
-    <foreignObject x={x} y={y} width={Math.max(1, width)} height={Math.max(1, height)}>
+    <foreignObject
+      x={labelX}
+      y={labelY}
+      width={labelWidth}
+      height={labelHeight}
+      // 远景放大层只负责视觉, 点击/拖拽交回按真实 element.size 渲染的图形或文本命中层
+      pointerEvents={isFar ? 'none' : undefined}
+      data-lod-scale={isFar ? labelScale : undefined}
+      data-lod-near-x={isFar ? x : undefined}
+      data-lod-near-y={isFar ? y : undefined}
+      data-lod-near-width={isFar ? Math.max(1, width) : undefined}
+      data-lod-near-height={isFar ? Math.max(1, height) : undefined}
+    >
       <div
         data-role="element-label"
+        data-lod-full-text={lod === 'near' ? undefined : text}
+        data-lod-font-size={lod === 'near' ? undefined : fitFontSize(text, width, height, fontSize)}
         style={{
           width: '100%',
           height: '100%',
@@ -112,7 +153,7 @@ function ElementLabel({
           justifyContent:
             align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start',
           textAlign: align,
-          fontSize: fitFontSize(text, width, height, fontSize),
+          fontSize: labelFontSize,
           fontFamily:
             fontFamily ??
             "'Plus Jakarta Sans', -apple-system, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans', 'Noto Sans SC', sans-serif",
@@ -150,7 +191,21 @@ function ElementLabel({
           whiteSpace: 'pre-wrap',
         }}
       >
-        {text}
+        {singleLine ? (
+          <span
+            style={{
+              display: 'block',
+              width: '100%',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {display}
+          </span>
+        ) : (
+          display
+        )}
       </div>
     </foreignObject>
   )
@@ -160,32 +215,52 @@ function ElementLabel({
 function TextElementView({
   element,
   canvasTheme,
+  lod,
+  viewportScale,
 }: {
   readonly element: TextElement
   readonly canvasTheme: CanvasVisualTheme
+  readonly lod: CanvasLod
+  readonly viewportScale: number
 }) {
   const style = element.style as TextElementStyle
   return (
-    <ElementLabel
-      text={element.text}
-      x={element.position.x}
-      y={element.position.y}
-      width={element.size.width}
-      height={element.size.height}
-      fontSize={style.fontSize ?? 14}
-      color={style.color ?? canvasTheme.textColor}
-      align={style.textAlign ?? 'left'}
-      fontWeight={style.fontWeight}
-      fontFamily={style.fontFamily}
-      fontStyle={style.fontStyle}
-      letterSpacing={style.letterSpacing}
-      textTransform={style.textTransform}
-      textStroke={style.textStroke}
-      textStrokeWidth={style.textStrokeWidth}
-      textShadow={style.textShadow}
-      textFill={style.textFill}
-      opacity={style.opacity}
-    />
+    <>
+      {lod === 'far' && (
+        // 远景标签层不接收指针事件, 由按真实 element.size 渲染的透明命中层承接点击/拖拽
+        <rect
+          data-role="lod-text-hit"
+          x={element.position.x}
+          y={element.position.y}
+          width={Math.max(1, element.size.width)}
+          height={Math.max(1, element.size.height)}
+          fill="none"
+          pointerEvents="all"
+        />
+      )}
+      <ElementLabel
+        text={element.text}
+        x={element.position.x}
+        y={element.position.y}
+        width={element.size.width}
+        height={element.size.height}
+        fontSize={style.fontSize ?? 14}
+        color={style.color ?? canvasTheme.textColor}
+        align={style.textAlign ?? 'left'}
+        fontWeight={style.fontWeight}
+        fontFamily={style.fontFamily}
+        fontStyle={style.fontStyle}
+        letterSpacing={style.letterSpacing}
+        textTransform={style.textTransform}
+        textStroke={style.textStroke}
+        textStrokeWidth={style.textStrokeWidth}
+        textShadow={style.textShadow}
+        textFill={style.textFill}
+        opacity={style.opacity}
+        lod={lod}
+        viewportScale={viewportScale}
+      />
+    </>
   )
 }
 
@@ -193,9 +268,13 @@ function TextElementView({
 function ShapeElementView({
   element,
   canvasTheme,
+  lod,
+  viewportScale,
 }: {
   readonly element: ShapeElement
   readonly canvasTheme: CanvasVisualTheme
+  readonly lod: CanvasLod
+  readonly viewportScale: number
 }) {
   const { x, y } = element.position
   const { width, height } = element.size
@@ -313,6 +392,9 @@ function ShapeElementView({
           color={textColor}
           textShadow="none"
           align="center"
+          lod={lod}
+          viewportScale={viewportScale}
+          constrainToNode={lod === 'far'}
         />
       )}
     </g>
@@ -357,21 +439,38 @@ function ConnectorElementView({
   element,
   points,
   canvasTheme,
+  lod,
 }: {
   readonly element: ConnectorElement
   readonly points: readonly Point[]
   readonly canvasTheme: CanvasVisualTheme
+  readonly lod: CanvasLod
 }) {
   const style = element.style
   const stroke = style.stroke ?? canvasTheme.connectorStroke
-  const strokeWidth = style.strokeWidth ?? 2
+  const strokeWidth = lod === 'far' ? LOD_FAR_CONNECTOR_STROKE_WIDTH : (style.strokeWidth ?? 2)
   const d = roundedPolylinePath(points)
   const mid = polylineMidpoint(points)
   // 审查整改 5.6: 为每条连线生成独立描边色 marker, 不依赖 Safari 兼容性存疑的 context-stroke
   const startMarkerId = `connector-arrow-start-${element.id}`
   const endMarkerId = `connector-arrow-end-${element.id}`
-  const hasLabel = element.text !== undefined && element.text !== ''
-  const labelWidth = hasLabel ? Math.min(220, Math.max(36, element.text!.length * 11 + 16)) : 0
+  const hasLabel = lod !== 'far' && element.text !== undefined && element.text !== ''
+  const labelText = element.text ?? ''
+  const labelWidth = labelText === '' ? 0 : Math.min(220, Math.max(36, labelText.length * 11 + 16))
+  // 远景导出近景化元数据:连线自身记录线宽与标签几何 / 主题色,标签组不渲染但仍可重建
+  const farConnectorMetadata =
+    lod === 'far'
+      ? {
+          'data-lod-near-stroke-width': String(style.strokeWidth ?? 2),
+          'data-lod-connector-label': labelText,
+          'data-lod-connector-mid-x': String(mid.x),
+          'data-lod-connector-mid-y': String(mid.y),
+          'data-lod-connector-label-width': String(labelWidth),
+          'data-lod-connector-label-bg': canvasTheme.connectorLabelBg,
+          'data-lod-connector-label-border': canvasTheme.connectorLabelBorder,
+          'data-lod-connector-label-text': canvasTheme.connectorLabelText,
+        }
+      : {}
 
   return (
     <g>
@@ -428,6 +527,7 @@ function ConnectorElementView({
         markerStart={style.arrowStart ? `url(#${startMarkerId})` : undefined}
         markerEnd={style.arrowEnd ? `url(#${endMarkerId})` : undefined}
         style={{ pointerEvents: 'none' }}
+        {...farConnectorMetadata}
       />
       {hasLabel && (
         <g data-role="connector-label-group" style={{ cursor: 'pointer' }}>
@@ -518,6 +618,10 @@ export interface ElementViewProps {
   readonly selected?: boolean
   readonly attribution?: ElementAttribution
   readonly dimmed?: boolean
+  /** 瞬态高亮期间的非目标元素弱化(与归因筛选弱化共用视觉,不写 Store) */
+  readonly transientDimmed?: boolean
+  readonly lod?: CanvasLod
+  readonly viewportScale?: number
   readonly canvasTheme?: CanvasVisualTheme
   readonly onPointerDown?: (event: ReactPointerEvent<SVGGElement>) => void
 }
@@ -533,6 +637,9 @@ function ElementViewBase({
   selected = false,
   attribution,
   dimmed = false,
+  transientDimmed = false,
+  lod = 'near',
+  viewportScale = 1,
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
   onPointerDown,
 }: ElementViewProps) {
@@ -540,9 +647,23 @@ function ElementViewBase({
   let connectorPoints: readonly Point[] | null = null
 
   if (element.type === 'text') {
-    content = <TextElementView element={element} canvasTheme={canvasTheme} />
+    content = (
+      <TextElementView
+        element={element}
+        canvasTheme={canvasTheme}
+        lod={lod}
+        viewportScale={viewportScale}
+      />
+    )
   } else if (element.type === 'shape') {
-    content = <ShapeElementView element={element} canvasTheme={canvasTheme} />
+    content = (
+      <ShapeElementView
+        element={element}
+        canvasTheme={canvasTheme}
+        lod={lod}
+        viewportScale={viewportScale}
+      />
+    )
   } else if (element.type === 'image') {
     content = <ImageElementView element={element} />
   } else if (element.type === 'scene') {
@@ -564,6 +685,7 @@ function ElementViewBase({
           element={element}
           points={connectorPoints}
           canvasTheme={canvasTheme}
+          lod={lod}
         />
       )
     }
@@ -584,7 +706,10 @@ function ElementViewBase({
       onPointerDown={onPointerDown}
       data-highlighted={highlighted ? 'true' : undefined}
       data-focused={focused ? 'true' : undefined}
-      style={dimmed ? { opacity: 0.25, transition: 'opacity 140ms ease' } : undefined}
+      data-transient-dimmed={transientDimmed ? 'true' : undefined}
+      style={
+        dimmed || transientDimmed ? { opacity: 0.25, transition: 'opacity 140ms ease' } : undefined
+      }
     >
       {content}
       {attribution !== undefined && content !== null && (
@@ -628,6 +753,10 @@ function ElementViewBase({
 function areElementViewPropsEqual(prev: ElementViewProps, next: ElementViewProps): boolean {
   if (
     prev.element !== next.element ||
+    prev.lod !== next.lod ||
+    prev.viewportScale !== next.viewportScale ||
+    prev.transientDimmed !== next.transientDimmed ||
+    prev.onPointerDown !== next.onPointerDown ||
     prev.highlighted !== next.highlighted ||
     prev.focused !== next.focused ||
     prev.selected !== next.selected ||

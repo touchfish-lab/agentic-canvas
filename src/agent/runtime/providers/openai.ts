@@ -22,9 +22,14 @@ export interface OpenAICompatibleOptions {
 }
 
 interface OpenAIAccumulator {
+  readonly order: number
   id?: string
   name?: string
   arguments: string
+  /** 尚未发出的参数分片缓冲：等待 id 与 name 齐备后按稳定 callId 补发 */
+  pendingArgs: string
+  /** 首次发出 delta 时锁定的 callId，确保全流程 callId 稳定不漂移 */
+  emittedCallId?: string
 }
 
 /** 判定模型是否已知不支持 OpenAI `reasoning_effort` 参数 */
@@ -197,7 +202,12 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       }
     }
 
-    const calls = new Map<number, OpenAIAccumulator>()
+    const calls = new Map<string, OpenAIAccumulator>()
+    const bucketByIndex = new Map<number, string>()
+    const bucketByCallId = new Map<string, string>()
+    let lastBucketKey: string | undefined
+    let nextOrder = 0
+    let fallbackCallSeq = 0
     let sawDone = false
     let sawFinishReason = false
     let accumulatedReasoning = ''
@@ -243,14 +253,80 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         yield { kind: 'text-delta', text: delta.content }
       }
       for (const toolCall of delta?.tool_calls ?? []) {
-        const index = toolCall.index ?? 0
-        const acc = calls.get(index) ?? { arguments: '' }
-        if (toolCall.id !== undefined) acc.id = toolCall.id
-        if (toolCall.function?.name !== undefined) acc.name = toolCall.function.name
-        if (toolCall.function?.arguments !== undefined) {
-          acc.arguments += toolCall.function.arguments
+        const rawId =
+          typeof toolCall.id === 'string' && toolCall.id !== '' ? toolCall.id : undefined
+        let bucketKey: string
+        const idBucketKey = rawId === undefined ? undefined : bucketByCallId.get(rawId)
+        if (idBucketKey !== undefined) {
+          // rawId 到达时优先按 id 命中已有 accumulator：兼容网关只在首片带 index（或间歇带 index）时，
+          // 不会把同一调用拆成多个 callId，也不会让多路并行调用共用 index 导致参数串接。
+          bucketKey = idBucketKey
+        } else if (typeof toolCall.index === 'number') {
+          const existing = bucketByIndex.get(toolCall.index)
+          if (existing !== undefined) {
+            const sameIndexAcc = calls.get(existing)
+            // 无 id 的后续分片按 index 复用；同一 index 复用于不同 id 的调用时不能合并
+            // accumulator，否则 arguments 会串接成非法 JSON
+            if (
+              rawId === undefined ||
+              sameIndexAcc === undefined ||
+              sameIndexAcc.id === undefined ||
+              sameIndexAcc.id === rawId
+            ) {
+              bucketKey = existing
+            } else {
+              bucketKey = `idx:${toolCall.index}:${nextOrder}`
+              bucketByIndex.set(toolCall.index, bucketKey)
+            }
+          } else {
+            bucketKey = `idx:${toolCall.index}`
+            bucketByIndex.set(toolCall.index, bucketKey)
+          }
+        } else if (rawId !== undefined) {
+          // 兼容省略 index 的并行调用：按 callId 分桶，避免多路参数拼入同一 accumulator
+          bucketKey = `id:${rawId}`
+        } else if (lastBucketKey !== undefined) {
+          bucketKey = lastBucketKey
+        } else {
+          bucketKey = `seq:${nextOrder}`
         }
-        calls.set(index, acc)
+        lastBucketKey = bucketKey
+
+        let acc = calls.get(bucketKey)
+        if (acc === undefined) {
+          acc = { order: nextOrder++, arguments: '', pendingArgs: '' }
+          calls.set(bucketKey, acc)
+        }
+        if (rawId !== undefined) {
+          bucketByCallId.set(rawId, bucketKey)
+          if (acc.emittedCallId === undefined) {
+            acc.id = rawId
+          }
+        }
+        if (typeof toolCall.function?.name === 'string' && toolCall.function.name !== '') {
+          acc.name = toolCall.function.name
+        }
+        const argDelta =
+          typeof toolCall.function?.arguments === 'string' ? toolCall.function.arguments : ''
+        if (argDelta !== '') {
+          acc.arguments += argDelta
+          acc.pendingArgs += argDelta
+        }
+        // 仅当调用标识与工具名都齐备时立即发出增量；首片缺 id 或 name 时先缓冲再整段补发，
+        // 保证 callId 全程稳定且 deltas 拼接结果严格等于 partialJson。
+        if (acc.id !== undefined && acc.name !== undefined && acc.pendingArgs !== '') {
+          const callId = acc.emittedCallId ?? acc.id
+          acc.emittedCallId = callId
+          const flushed = acc.pendingArgs
+          acc.pendingArgs = ''
+          yield {
+            kind: 'tool-call-args-delta',
+            callId,
+            toolName: acc.name,
+            delta: flushed,
+            partialJson: acc.arguments,
+          }
+        }
       }
     }
 
@@ -259,9 +335,19 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       throw providerStreamInterrupted('OpenAI-compatible 流在完成前中断')
     }
 
-    for (const [index, call] of [...calls.entries()].sort(([a], [b]) => a - b)) {
+    for (const call of [...calls.values()].sort((a, b) => a.order - b.order)) {
       if (call.name === undefined) continue
-      const callId = call.id ?? `openai-call-${index}`
+      const callId = call.emittedCallId ?? call.id ?? `openai-call-${++fallbackCallSeq}`
+      if (call.pendingArgs !== '') {
+        yield {
+          kind: 'tool-call-args-delta',
+          callId,
+          toolName: call.name,
+          delta: call.pendingArgs,
+          partialJson: call.arguments,
+        }
+        call.pendingArgs = ''
+      }
       if (accumulatedReasoning !== '') {
         this.reasoningByToolCallId.set(callId, accumulatedReasoning)
       }

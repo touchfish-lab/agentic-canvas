@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
+import { THEME_PRESETS } from '../themePresets'
 
 /** 固定浏览器平台信号:`userAgentData.platform` 与 `navigator.platform` */
 function stubKeyboardPlatform(platform: string, userAgentDataPlatform: string): void {
@@ -29,7 +30,7 @@ function restoreKeyboardPlatform(): void {
 
 async function enterBlankWorkspace() {
   const rendered = render(<App autoSyncProviderSettings={false} />)
-  fireEvent.click(await screen.findByRole('button', { name: /从空白画布开始/ }))
+  fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
   await screen.findByTestId('right-workbench')
   return rendered
 }
@@ -151,7 +152,7 @@ describe('命令面板键盘操作(issue #156)', () => {
 
   it('Esc 关闭面板后焦点回到打开前的元素', async () => {
     await enterBlankWorkspace()
-    const agentInput = within(screen.getByTestId('right-workbench')).getByLabelText('指令输入')
+    const agentInput = screen.getByLabelText('指令输入')
     agentInput.focus()
 
     const palette = await openPalette()
@@ -182,18 +183,19 @@ describe('命令面板键盘操作(issue #156)', () => {
 
     expect(badgeOf('进入专注无界模式')).toBe('Ctrl+Shift+F')
     expect(badgeOf('查看快捷键')).toBe('?')
-    expect(badgeOf('打开设置')).toBe('Ctrl+,')
-    // 其余命令(右侧面板、主题、导出、新建画布、展示页)都没有快捷键徽标
+    // 其余命令(右侧面板、主题、导出、新建画布、展示页与各套主题)都没有快捷键徽标
     const withBadge = items.filter((node) => node.querySelector('.command-item-shortcut') !== null)
-    expect(withBadge).toHaveLength(3)
+    expect(withBadge).toHaveLength(2)
     expect(badgeOf('新建画布')).toBeNull()
-    expect(badgeOf('打开炫彩产品展示页')).toBeNull()
+    expect(badgeOf(`切换主题：${THEME_PRESETS[0]!.name}`)).toBeNull()
     // 徽标排在行尾:带归类说明的条目仍是「说明在前」,徽标不混进说明
     expect(itemOf('进入专注无界模式').lastElementChild?.textContent).toBe('Ctrl+Shift+F')
     expect(itemOf('进入专注无界模式').querySelector('.command-item-hint')).toBeNull()
 
-    // 用键盘执行「查看快捷键」(第 11 项):帮助面板的写法与命令面板一致
-    for (let step = 0; step < 10; step += 1) {
+    // 用键盘执行「查看快捷键」:帮助面板的写法与命令面板一致
+    const helpSteps = items.indexOf(itemOf('查看快捷键'))
+    expect(helpSteps).toBeGreaterThan(0)
+    for (let step = 0; step < helpSteps; step += 1) {
       fireEvent.keyDown(searchInput(palette), { key: 'ArrowDown' })
     }
     expect(highlightedOption(palette)).toBe(itemOf('查看快捷键'))

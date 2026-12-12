@@ -91,7 +91,7 @@ describe('独立多子页设置窗口', () => {
     )
 
     expect(document.querySelectorAll('.settings-mode')).toHaveLength(0)
-    expect(document.querySelector('.settings-empty')?.textContent).toContain('尚未连接大模型服务')
+    expect(document.querySelector('.settings-empty')?.textContent).toContain('尚未配置在线模型')
 
     const effortRadios = Array.from(
       document.querySelectorAll<HTMLButtonElement>('.settings-effort-card'),

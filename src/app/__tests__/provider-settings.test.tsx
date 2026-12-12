@@ -3,7 +3,7 @@
  * 验证在「设置」抽屉中点选 DeepSeek 预设、测试连接、保存并启用后：
  * 1) 无需刷新页面即可热切换工作台模式为 DeepSeek 真实模型；
  * 2) 明文 API Key 立即从输入框清空且永不写入 localStorage / sessionStorage；
- * 3) 点击清除密钥后平滑回退至离线 Mock 模式。
+ * 3) 点击清除密钥后平滑回退至离线演示 模式。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -117,7 +117,7 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
     render(<App />)
 
     // 从落地页点击「Mock · 配置模型」直达设置抽屉
-    fireEvent.click(screen.getByTestId('landing-open-settings'))
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
     await screen.findByTestId('provider-config-card')
 
     // 选择 DeepSeek 预设与 deepseek-reasoner 快捷模型
@@ -126,7 +126,8 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
       'https://api.deepseek.com/v1',
     )
     fireEvent.click(screen.getByTestId('provider-quick-model-deepseek-reasoner'))
-    expect((screen.getByTestId('provider-model-input') as HTMLInputElement).value).toBe(
+    fireEvent.click(screen.getByRole('button', { name: 'deepseek-reasoner' }))
+    expect(screen.getByTestId('provider-model-input').getAttribute('placeholder')).toContain(
       'deepseek-reasoner',
     )
 
@@ -145,8 +146,8 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
 
     // 点击保存并启用
     fireEvent.click(screen.getByTestId('provider-save-btn'))
-    expect((await screen.findByTestId('provider-save-status')).textContent).toContain(
-      '已保存并热生效：DeepSeek · deepseek-reasoner',
+    expect((await screen.findByTestId('provider-status-message')).textContent).toContain(
+      '已保存并启用：DeepSeek · deepseek-reasoner',
     )
 
     // 输入框明文已清空、服务端脱敏标签可见、模式已免刷新热切为 DeepSeek
@@ -163,9 +164,9 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
     expect(allLocalStorage).not.toContain(rawSecret)
     expect(allSessionStorage).not.toContain(rawSecret)
 
-    // 清除本地密钥后平滑回退至离线 Mock
+    // 清除本地密钥后平滑回退至离线演示
     fireEvent.click(screen.getByTestId('provider-reset-btn'))
-    expect((await screen.findByTestId('provider-save-status')).textContent).toContain('离线 Mock')
+    expect((await screen.findByTestId('provider-status-message')).textContent).toContain('离线演示')
     await waitFor(() => {
       expect(screen.queryByRole('combobox', { name: 'Agent 模式' })).toBeNull()
     })
@@ -199,7 +200,7 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
 
   it('提供 Gemini / OpenRouter 等主流预设，自定义模式通过接口格式切换 OpenAI API 与 Anthropic API', async () => {
     render(<App autoSyncProviderSettings={false} />)
-    fireEvent.click(screen.getByTestId('landing-open-settings'))
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
     const card = await screen.findByTestId('provider-config-card')
 
     expect(card.textContent).not.toContain('OpenAI 兼容')

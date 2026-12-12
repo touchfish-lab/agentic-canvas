@@ -1,6 +1,10 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { expectTextContrastAtLeast } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace } from '../../helpers/workbench'
+import {
+  ensureRightDrawerOpen,
+  openBlankCanvasWorkspace,
+  openThemePicker,
+} from '../../helpers/workbench'
 
 /**
  * issue #155：左侧主导航「画布 / AI 协作 / 执行历史」各有唯一落点，高亮（aria-current）如实反映
@@ -63,9 +67,9 @@ test.describe('左侧导航语义（issue #155）', () => {
   test('@F9.13 全新状态下点「执行历史」：不进入全屏对话页，操作日志列表直接出现在视口内并高亮「执行历史」', async ({
     page,
   }) => {
-    // 全新状态：首页，三个导航项都不高亮
+    // 全新状态直接进入画布，默认高亮「画布」
     await page.goto('/')
-    expect(await highlightedNav(page)).toBeNull()
+    expect(await highlightedNav(page)).toBe('canvas')
 
     await nav(page, 'history').click()
 
@@ -101,11 +105,11 @@ test.describe('左侧导航语义（issue #155）', () => {
     await expect(page.locator('.canvas-frame svg [data-role="canvas-background"]')).toBeVisible()
     await expect(page.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
 
-    // 2. AI 协作：落点是右侧「AI 协作」标签，输入框获得焦点，画布仍同屏
+    // 2. AI 协作：落点是右侧「AI 协作」标签，同时聚焦统一画布指令栏，画布仍同屏
     await nav(page, 'agent').click()
     expect(await highlightedNav(page)).toBe('agent')
     await expect(page.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByTestId('right-workbench').locator('[data-agent-input]')).toBeFocused()
+    await expect(page.locator('textarea[data-agent-input]')).toBeFocused()
     await expect(page.locator('.canvas-stage')).toBeVisible()
 
     // 3. 执行历史：先手工新建两个元素，让操作日志有真实记录
@@ -116,7 +120,7 @@ test.describe('左侧导航语义（issue #155）', () => {
     await nav(page, 'history').click()
     expect(await highlightedNav(page)).toBe('history')
     await expect(page.getByTestId('right-tab-audit')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator('.feed-shell')).toBeHidden()
+    await expect(page.locator('.feed-shell')).toHaveCount(0)
 
     // 操作日志列表直接出现在视口内：首条记录完整可见，条数与标签上的计数一致
     const timeline = page.getByTestId('audit-timeline')
@@ -143,9 +147,9 @@ test.describe('左侧导航语义（issue #155）', () => {
     await openBlankCanvasWorkspace(page)
     await page.getByTestId('toolbar-create-rectangle').click()
     const shape = page.locator('.canvas-frame svg g[data-element-id]').first()
-    const agentInput = page.getByTestId('right-workbench').locator('[data-agent-input]')
+    const agentInput = page.locator('textarea[data-agent-input]')
 
-    // 在右侧「AI 协作」标签内输入：高亮「AI 协作」
+    // 点击左侧「AI 协作」打开抽屉并在统一指令栏输入：高亮「AI 协作」
     await nav(page, 'agent').click()
     await agentInput.fill('把画布整理一下')
     expect(await highlightedNav(page)).toBe('agent')
@@ -178,7 +182,9 @@ test.describe('左侧导航语义（issue #155）', () => {
     expect(await highlightedNav(page)).toBe('agent')
 
     // 在画布空白处按下：高亮「画布」
-    await page.locator('.canvas-frame svg [data-role="canvas-background"]').click()
+    await page
+      .locator('.canvas-frame svg [data-role="canvas-background"]')
+      .click({ position: { x: 40, y: 40 } })
     expect(await highlightedNav(page)).toBe('canvas')
 
     // 收起右侧面板：画面上只有画布；重新展开：回到面板标签对应的导航项
@@ -194,6 +200,7 @@ test.describe('左侧导航语义（issue #155）', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await ensureRightDrawerOpen(page)
 
     // 左侧导航与右侧标签
     await expect(nav(page, 'agent')).toContainText(AI_COLLAB_LABEL)
@@ -229,7 +236,12 @@ test.describe('左侧导航语义（issue #155）', () => {
     })
 
     // 切到深色主题：等按钮配色过渡结束后再测量，确认两种主题下入口文字都可读
-    await page.getByTestId('theme-toggle-btn').click()
+    await openThemePicker(page)
+    await page
+      .getByTestId('theme-picker-popover')
+      .getByRole('radio', { name: '深', exact: true })
+      .click()
+    await page.keyboard.press('Escape')
     await expect(page.locator('.app-shell')).toHaveAttribute('data-theme', 'dark')
     await backButton.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
     await page.waitForTimeout(250)

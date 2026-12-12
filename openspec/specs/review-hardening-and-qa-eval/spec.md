@@ -1,7 +1,7 @@
 # review-hardening-and-qa-eval Specification
 
 ## Purpose
-沉淀对抗性自审加固后的质量保障能力基线：以 36 项 100% 追踪的功能矩阵 E2E、36 题无头 AI 评测（含 108 题扰动压测）与 8 项定向变异探针构成三层质量底座，约束统一上下文输入键盘导航、安全画布导入、批量删除保护等关键交互与守卫行为，防止回归。
+沉淀对抗性自审加固后的质量保障能力基线：以 69 项 100% 追踪的功能矩阵 E2E、35 题无头 AI 评测（含 105 题扰动压测）与 8 项定向变异探针构成三层质量底座，约束统一上下文输入键盘导航、安全画布导入、批量删除保护等关键交互与守卫行为，防止回归。
 
 ## Requirements
 
@@ -39,9 +39,54 @@
 - **WHEN** Agent 发起 `delete_elements` 删除 1 个场景（含多个子元素）或 1 个连接 3 条以上连线的枢纽节点，或同 step 并行多个工具调用中途触发 `loop_detected`
 - **THEN** 前端先执行含场景子元素与连线级联统计的 `dryRunTool`，当实际删除元素数 `>= 3` 时强制弹出「批量删除保护」确认卡片；并行熔断时为剩余未执行工具补齐 `resume` 配对后再结束本轮。
 
-### Requirement: E2E 功能追踪矩阵（36 项）、无头评测（36 题）与变异探针（8 个）闭环
+### Requirement: 8 套主题、炫彩展示页、专注无界模式与就地 AI 微调的真机 E2E 回归覆盖
+
+真机 Playwright E2E 功能追踪矩阵（`e2e/helpers/feature-matrix.ts`）SHALL 覆盖 69 项用户可见核心能力，并通过 `npm run test:matrix` 强制校验 69/69（100%）映射绑定。
+
+#### Scenario: 真机校验 8 套主题切换与导出保真、Showcase 往返与专注无界模式恢复
+
+- **WHEN** 在独立生产宿主上运行 Playwright Chromium E2E（`@F2.8`、`@F2.9`、`@F2.10`）
+- **THEN** 8 套主题预设切换同步更新根节点 `data-preset`、画布 SVG 背景色、真实导出 SVG 内容与跨刷新持久化；`?view=showcase` 与顶栏入口往返保留既有画布元素；专注无界模式支持按钮及快捷键切换并在退出时无损恢复右侧协作舱原有折叠态。
+
+#### Scenario: 真机校验选中节点就地 AI 微调气泡闭环
+
+- **WHEN** 在工作台选中画布图形节点并展开浮动工具条的就地 AI 微调气泡提交局部指令（`@F4.8`）
+- **THEN** 微调气泡自动关闭，局部指令附带当前选中上下文送达右侧 Agent 面板并获得完整的 AI 响应。
+
+### Requirement: 供应商配置中心与 Harness 中间件核心安全分支须具备高覆盖率单元验证
+`src/server/provider-config.ts` 的 SSRF/CSRF/配置恢复/上游诊断/子服务隔离分支与 `src/agent/harness/middleware.ts` 的插件瀑布流及批量删除过滤分支 MUST 由确定性离线单元测试覆盖，`middleware.ts` 分支覆盖率达到 `100%`，`provider-config.ts` 分支覆盖率不低于 `85%`。
+
+#### Scenario: 运行 test:gaps 验证覆盖率与 8 项定向变异探针
+- **WHEN** 在本地或 CI 运行 `npm run test:gaps`
+- **THEN** `src/agent/harness/middleware.ts` 分支覆盖率为 `100.0%`，`src/server/provider-config.ts` 分支覆盖率不低于 `85.0%`，且 8/8 定向变异探针全部击杀
+
+### Requirement: 真机 E2E 断言必须与按轮折叠交互契约一致
+
+真机 Playwright E2E 用例 MUST 先按目标轮次自身可辨识内容等待其摘要出现与展开状态稳定（不得假设每条指令都产生工具记录摘要）、再按产品交互展开轮次与结果/入参折叠区，然后 MUST 用结构化断言核对工具名、受影响元素数量与结果原文；不得（MUST NOT）对整个抽屉使用宽泛英文子串断言、不得（MUST NOT）以 `waitForTimeout` 等固定睡眠替代状态等待、不得（MUST NOT）通过删除断言降低验收强度。
+
+#### Scenario: @F4.1/@F4.2/@F4.4 纵向排列断言在折叠交互下稳定通过
+
+- **WHEN** 在独立生产宿主上运行 Playwright Chromium E2E 的 `@F4.1 @F4.2 @F4.4` 用例，第四轮指令为「把元素纵向排列整理」
+- **THEN** 用例按「`1 次工具调用 · 影响 4 个元素`」等待整理轮次 `exec-episode-summary` 出现并确认 `data-expanded` 稳定，显式展开该轮后断言 `arrange_elements` 卡片与 4 个引用 Chip 可见，展开 `exec-result` / `exec-params` 后断言 `已按 column 整理 4 个元素` 或 `"layout":"column"`，并核对画布坐标同 x 不同 y
+- **AND** `npm run test:matrix` 与 `npx tsx scripts/verify-feature-matrix.ts` 保持 100% 覆盖，真机门禁由同 sha 的 `pull_request` CI SUCCESS 证明
+
+#### Scenario: 折叠态宽泛子串断言不得回归
+
+- **WHEN** 检查 `e2e/specs/f4-f5-agent-preview-audit-undo.spec.ts` 中 `@F4.1 @F4.2 @F4.4` 用例的纵向排列步骤
+- **THEN** 不存在对整个 `right-workbench` 的 `toContainText('column')` 断言，也不存在 `waitForTimeout`；断言定位到具体卡片、折叠区与画布坐标
+
+### Requirement: 统一画布指令栏架构下的 E2E 轮次收敛等待
+
+真机 Playwright E2E 用例在画布视图发送指令并等待本轮结束时，MUST 等待 `.canvas-command-bar` 中的「停止」状态归零及助手回复正文（`.agent-text`）实际渲染就绪，不得（MUST NOT）仅等待 `right-workbench` 内不存在的「停止」按钮或依赖固定 `waitForTimeout` 掩盖渲染时序。
+
+#### Scenario: @F9.6 全屏对话页字号检查稳定采到助手正文
+
+- **WHEN** 在画布工作台发送「生成示例流程图」后切换到全屏「AI 协作」视图并执行 `expectBodyTextAtLeast14(page, '.agent-feed')`
+- **THEN** 用例先确认 `right-workbench` 内 `.agent-text` 数量大于 0 且 `.canvas-command-bar` 无「停止」按钮，切换视图后 `.agent-feed` 稳定存在至少一段正文文字并通过 14px 字号下限断言
+
+### Requirement: E2E 功能追踪矩阵、无头评测与变异探针闭环
 项目测试与评测基建 SHALL 全量覆盖 PR-A / PR-B / PR-C 新增能力并验证核心安全守卫可被测试断言击杀。
 
 #### Scenario: 全量矩阵核验、无头评测与变异探针通过
 - **WHEN** 运行 `npm run test:matrix`、`npm run test:e2e`、`npm run eval:mock`、`npm run eval:perturb` 与 `npx tsx scripts/audit-test-gaps.ts --mutate`
-- **THEN** 功能矩阵覆盖达到 36/36（100%）、Chromium E2E 全部通过、36 题 Golden 与扰动评测全绿且零误伤率 100%、8 个变异探针 100% 击杀。
+- **THEN** 功能矩阵覆盖达到 69/69（100%）、Chromium E2E 全部通过、35 题 Golden 与扰动评测全绿且零误伤率 100%、8 个变异探针 100% 击杀。

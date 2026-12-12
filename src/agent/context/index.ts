@@ -1,4 +1,9 @@
-export { buildCanvasContext } from './build'
+export {
+  buildCanvasContext,
+  deriveContextHaloIds,
+  resolveCanvasContextBudget,
+  SHARED_CONTEXT_BUDGET,
+} from './build'
 export { createContextSnapshot } from './snapshot'
 export {
   buildCanvasVersionSummary,
@@ -12,5 +17,5 @@ export {
   type VersionEpisodeSummary,
   type VersionSummaryFocus,
 } from './version-summary'
-export type { BuildContextOptions } from './build'
+export type { BuildContextOptions, ContextHaloOptions } from './build'
 export type { CanvasContext, CanvasSummary, ContextElement, HistorySummary } from './types'

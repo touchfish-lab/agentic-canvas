@@ -62,4 +62,11 @@
 
 #### Scenario: 开发者核对质量保障与评测基线文档
 - **WHEN** 开发者查阅 `docs/QA-AND-EVAL-FRAMEWORK.md`、`docs/AGENT-ARCHITECTURE.md` 与 `docs/TOOLS-AND-SAFETY.md`
-- **THEN** 文档中的功能矩阵数量（36 项）、无头评测题数（36 题 Golden / 108 题扰动）、变异探针数量（8 个）、Harness 中间件/Steering/批量删除保护及供应商配置接口安全护栏均与当前仓库实现一致
+- **THEN** 文档中的功能矩阵数量（69 项）、无头评测题数（35 题 Golden / 105 题扰动）、变异探针数量（8 个）、Harness 中间件/Steering/批量删除保护及供应商配置接口安全护栏均与当前仓库实现一致
+
+### Requirement: 仓库依赖锁文件不得残留可无损修复的已知安全漏洞
+`package-lock.json` 中的直接与传递依赖 MUST 保持 `npm audit` 零已知漏洞状态（涵盖 `cross-spawn`、`zod` 与 `@typescript-eslint/*` 链路中的 `minimatch`），并在升级后通过全量 lint、类型检查、测试与构建门禁。
+
+#### Scenario: 执行 npm audit 检查零漏洞
+- **WHEN** 在仓库根目录运行 `npm audit`
+- **THEN** 命令以退出码 `0` 结束并报告 `found 0 vulnerabilities`

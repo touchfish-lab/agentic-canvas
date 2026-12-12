@@ -37,8 +37,9 @@ const LAYOUT: StageLayout = {
 
 const ARTBOARD_SCALE = 764 / 1200
 
-/** 右侧协作舱输入框空闲时的占位文案; Agent 运行中与等待确认时都会换成别的提示 */
-const IDLE_PLACEHOLDER = '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
+/** 统一指令栏底部常驻态空闲时的占位文案; Agent 运行中与等待确认时都会换成别的提示 */
+const IDLE_PLACEHOLDER = '描述修改或继续创作，键入 @ 提及元素，或 / 选用画布技能…'
+const LAUNCHER_IDLE_PLACEHOLDER = '粘贴一段 PRD / OpenSpec / 会议纪要，或输入主题…'
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -109,7 +110,8 @@ function rightWorkbench(): HTMLElement {
 
 async function openWorkspace(): Promise<void> {
   render(<App />)
-  fireEvent.click(screen.getByRole('button', { name: '从空白画布开始' }))
+  fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+  await screen.findByTestId('right-workbench')
   installStageLayout()
   // 按画板适配的缩放已生效: 默认视图, 平移归零
   await waitFor(() => expect(readView().scale).toBeCloseTo(ARTBOARD_SCALE, 10))
@@ -117,7 +119,7 @@ async function openWorkspace(): Promise<void> {
 }
 
 function composerInput(): HTMLTextAreaElement {
-  return within(rightWorkbench()).getByLabelText('指令输入') as HTMLTextAreaElement
+  return screen.getByLabelText('指令输入') as HTMLTextAreaElement
 }
 
 function sendPrompt(prompt: string): void {
@@ -132,11 +134,14 @@ function sendPrompt(prompt: string): void {
  * 文案都会变), 再多等一拍让回合结束后的收尾(含视图跟随)落地。
  */
 async function waitForTurnEnd(): Promise<void> {
-  await waitFor(() => expect(composerInput().placeholder).toBe(IDLE_PLACEHOLDER))
+  await waitFor(() => {
+    const ph = composerInput().placeholder
+    expect(ph === IDLE_PLACEHOLDER || ph === LAUNCHER_IDLE_PLACEHOLDER).toBe(true)
+  })
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 40))
   })
-  expect(within(rightWorkbench()).queryByRole('button', { name: '停止' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '停止' })).toBeNull()
 }
 
 /** 发送一条指令并等这一轮结束 */
@@ -184,13 +189,13 @@ describe('视图跟随(#146)', () => {
 
     // 先把视图平移到别处: 只读总结类的一轮不产生新元素, 视图不应被拉动
     fireEvent.wheel(document.querySelector('.canvas-stage')!, { deltaY: 160 })
-    await expectView({ x: 0, y: -80, scale: ARTBOARD_SCALE })
+    await expectView({ x: 0, y: -160, scale: ARTBOARD_SCALE })
 
     sendPrompt('总结一下当前谁改了什么')
     await waitForTurnEnd()
 
     expect(elementGroups()).toHaveLength(6)
-    await expectView({ x: 0, y: -80, scale: ARTBOARD_SCALE })
+    await expectView({ x: 0, y: -160, scale: ARTBOARD_SCALE })
   })
 
   it('手工新建与拖动元素不触发视图跳变', async () => {
@@ -220,21 +225,20 @@ describe('视图跟随(#146)', () => {
   })
 
   /**
-   * Mock 一轮在微任务内结束, 无法在它运行期间插入操作。开启「改动前先预览」后工具调用停在确认卡片上,
-   * 得到一个确定的「Agent 正在生成」的时间窗; 前两次生成的内容本来可见, 第三次追加到画板之下需要跟随。
+   * 前两次生成的内容本来可见, 第三次追加到画板之下需要跟随。
+   * 先在指令框填入待发文本但不提交，等就地编辑或按住指针就绪后再点击发送按钮触发自动应用生成，
+   * 从而精确覆盖「生成结束但用户仍在输入 / 按住指针时延迟跟随」。
    */
   async function armPendingGeneration(): Promise<void> {
     await openWorkspace()
     await generateOnce(6)
     await generateOnce(12)
-    fireEvent.click(within(rightWorkbench()).getByTestId('preview-mode-toggle'))
-    sendPrompt('生成示例流程图')
-    await within(rightWorkbench()).findByTestId('dryrun-approval-card')
+    fireEvent.change(composerInput(), { target: { value: '生成示例流程图' } })
     expect(elementGroups()).toHaveLength(12)
   }
 
   async function approveAndSettle(): Promise<void> {
-    fireEvent.click(within(rightWorkbench()).getByTestId('dryrun-approve-btn'))
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
     await waitFor(() => expect(elementGroups()).toHaveLength(18))
     await waitForTurnEnd()
     // 留出视图跟随本该发生的时间(过渡 220ms)
@@ -294,7 +298,7 @@ describe('「适应」按内容缩放(#146)', () => {
     fireEvent.wheel(document.querySelector('.canvas-stage')!, { deltaY: 160 })
     // 每次点「+」放大 10% 并取整到 5%: 64% → 75% → 85%
     await waitFor(() => expect(readView().scale).toBe(0.85))
-    expect(readView().y).toBeLessThan(0)
+    await waitFor(() => expect(readView().y).toBe(-160))
 
     fireEvent.click(screen.getByTestId('zoom-fit-btn'))
     await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
@@ -418,6 +422,9 @@ describe('画板外的内容可达(#146)', () => {
     // 把它居中需要的纵向平移超过了原先 ±500 的夹取
     expect(Math.abs(expected.y)).toBeGreaterThan(500)
 
+    // 先展开第 6 轮折叠摘要，再点击该轮执行记录中的元素引用 Chip（#197）
+    const summaries = within(rightWorkbench()).getAllByTestId('exec-episode-summary')
+    fireEvent.click(summaries.at(-1)!)
     fireEvent.click(within(rightWorkbench()).getByTitle(target.id))
     await expectView({ x: expected.x, y: expected.y, scale: before.scale })
     expect(

@@ -27,7 +27,7 @@ function highlightedNav(): NavItemId | null {
 }
 
 function enterWorkspace(): void {
-  fireEvent.click(screen.getByRole('button', { name: '从空白画布开始' }))
+  fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
 }
 
 function canvasStage(): HTMLElement {
@@ -37,19 +37,20 @@ function canvasStage(): HTMLElement {
 }
 
 function agentInput(): HTMLElement {
-  return within(screen.getByTestId('right-workbench')).getByLabelText('指令输入')
+  return screen.getByLabelText('指令输入')
 }
 
 describe('左侧主导航：三个导航项各有唯一落点，高亮如实反映当前界面（issue #155）', () => {
-  it('首页不高亮任何导航项；刚进入工作区时尚未操作面板，高亮「画布」', () => {
+  it('冷启动直接进入工作区：抽屉默认收起且高亮「画布」；展开抽屉后默认停在「AI 协作」', () => {
     render(<App />)
 
-    expect(highlightedNav()).toBeNull()
+    expect(screen.queryByTestId('right-workbench')).toBeNull()
+    expect(highlightedNav()).toBe('canvas')
 
     enterWorkspace()
 
     expect(screen.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
-    expect(highlightedNav()).toBe('canvas')
+    expect(highlightedNav()).toBe('agent')
   })
 
   it('全新状态下在首页点「执行历史」：直接落到右侧操作日志并高亮「执行历史」', () => {
@@ -58,7 +59,7 @@ describe('左侧主导航：三个导航项各有唯一落点，高亮如实反�
     fireEvent.click(navItem('history'))
 
     // 没有进入全屏对话视图，而是进入画布同屏视图并展开右侧面板
-    expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(true)
+    expect(document.querySelector('.feed-shell')).toBeNull()
     expect(canvasStage()).toBeTruthy()
     expect(screen.getByTestId('right-workbench')).toBeTruthy()
     expect(screen.getByTestId('right-tab-audit')).toHaveAttribute('aria-selected', 'true')
@@ -88,7 +89,7 @@ describe('左侧主导航：三个导航项各有唯一落点，高亮如实反�
     expect(screen.getByTestId('right-tab-audit')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('audit-timeline')).toBeTruthy()
     expect(screen.queryByTestId('inspector-editor')).toBeNull()
-    expect(document.querySelector('.feed-shell')?.classList.contains('view-hidden')).toBe(true)
+    expect(document.querySelector('.feed-shell')).toBeNull()
   })
 
   it('在画布上操作时高亮「画布」，在右侧三个标签内操作时高亮与所操作的面板一致', () => {
@@ -103,8 +104,8 @@ describe('左侧主导航：三个导航项各有唯一落点，高亮如实反�
     expect(highlightedNav()).toBe('canvas')
     expect(screen.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
 
-    // 焦点进入右侧「AI 协作」输入框 = 在该面板内操作 → 高亮「AI 协作」
-    fireEvent.focusIn(agentInput())
+    // 焦点进入右侧「AI 协作」抽屉内控件 = 在该面板内操作 → 高亮「AI 协作」
+    fireEvent.focusIn(screen.getByTestId('right-tab-agent'))
     expect(highlightedNav()).toBe('agent')
 
     // 切到「属性与结构」并在其中操作：属性面板属于画布 → 高亮「画布」
@@ -128,9 +129,9 @@ describe('左侧主导航：三个导航项各有唯一落点，高亮如实反�
     fireEvent.pointerDown(timeline)
     expect(highlightedNav()).toBe('history')
 
-    // 键盘用户把焦点移进右侧面板内的输入框，同样算在该面板内操作
+    // 键盘用户把焦点移进右侧面板内控件，同样算在该面板内操作
     fireEvent.click(screen.getByTestId('right-tab-agent'))
-    fireEvent.focusIn(agentInput())
+    fireEvent.focusIn(screen.getByTestId('drawer-focus-command-bar-btn'))
     expect(highlightedNav()).toBe('agent')
     fireEvent.focusIn(stage.querySelector('[data-role="canvas-background"]') ?? stage)
     expect(highlightedNav()).toBe('canvas')
@@ -153,21 +154,16 @@ describe('左侧主导航：三个导航项各有唯一落点，高亮如实反�
     expect(highlightedNav()).toBe('history')
   })
 
-  it('离开工作区回到首页后不再高亮；再次进入时右侧复位到「AI 协作」且高亮「画布」', () => {
+  it('空白画布上点「新建画布」：仍停留在工作台并切到新画布', () => {
     render(<App />)
     enterWorkspace()
 
     fireEvent.click(navItem('history'))
     expect(highlightedNav()).toBe('history')
 
-    // 空白画布上新建画布：直接回到首页
     fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
-    expect(screen.queryByTestId('right-workbench')).toBeNull()
-    expect(highlightedNav()).toBeNull()
-
-    fireEvent.click(navItem('canvas'))
-    expect(screen.getByTestId('right-tab-agent')).toHaveAttribute('aria-selected', 'true')
-    expect(highlightedNav()).toBe('canvas')
+    expect(screen.getByTestId('workbench-shell')).toBeTruthy()
+    expect(canvasStage()).toBeTruthy()
   })
 
   it('模态弹窗打开期间，落在弹窗背后的指针与焦点不改变导航高亮；关闭后恢复跟随', async () => {
@@ -250,28 +246,22 @@ describe('全屏对话页：标题与入口统一为「AI 协作」，并提供�
     expect(backButton.textContent).toContain('回到画布')
     fireEvent.click(backButton)
 
-    await waitFor(() =>
-      expect(document.querySelector('.feed-shell')?.hasAttribute('hidden')).toBe(true),
-    )
+    await waitFor(() => expect(document.querySelector('.feed-shell')).toBeNull())
     expect(canvasStage()).toBeTruthy()
     expect(screen.getByTestId('right-workbench')).toBeTruthy()
     expect(highlightedNav()).toBe('canvas')
   })
 
-  it('带指令进入工作区时先落在全屏对话页，经顶栏「打开画布」回来后高亮「画布」', async () => {
+  it('切入全屏对话页后高亮「AI 协作」，经顶栏「打开画布」回来后高亮「画布」', async () => {
     render(<App />)
 
-    fireEvent.change(screen.getByLabelText('指令输入'), {
-      target: { value: '画一个三层架构图' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    fireEvent.click(screen.getByTestId('open-feed-view-menu-item'))
     expect(await screen.findByRole('heading', { level: 2, name: AI_COLLAB_LABEL })).toBeTruthy()
     expect(highlightedNav()).toBe('agent')
 
     fireEvent.click(document.querySelector('.view-toggle') as HTMLElement)
-    await waitFor(() =>
-      expect(document.querySelector('.feed-shell')?.hasAttribute('hidden')).toBe(true),
-    )
+    await waitFor(() => expect(document.querySelector('.feed-shell')).toBeNull())
     expect(highlightedNav()).toBe('canvas')
   })
 })

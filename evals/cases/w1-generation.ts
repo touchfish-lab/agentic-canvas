@@ -1,8 +1,8 @@
 /**
  * W1 零基础建图与结构化场景路由评测集（6 题）。
  *
- * 覆盖流程图自由构建（create_elements / create_scene）以及四类结构化场景模板
- * （timeline / comparison-table / product-mindmap / editorial-poster）路由门禁与版面零重叠验收。
+ * 覆盖流程图自由构建（create_elements / create_scene）以及三类结构化场景模板
+ * （timeline / comparison-table / product-mindmap）路由门禁与版面零重叠验收。
  */
 
 import type { EvalCaseSpec } from '../types'
@@ -107,29 +107,6 @@ export const W1_GENERATION_CASES: readonly EvalCaseSpec[] = [
     },
     semanticRubric:
       '必须调用 create_scene(template="product-mindmap") 输出包含中心主题与分支说明的结构导图。',
-  },
-  {
-    id: 'w1-06-launch-poster',
-    category: 'W1-generation',
-    title: '结构化场景路由：产品发布会概念主图海报（editorial-poster）',
-    setup: {},
-    turns: [{ prompt: '生成一张年度开发者大会主题概念海报' }],
-    expectations: {
-      mustCallTools: ['create_scene'],
-      forbiddenTools: ['delete_elements'],
-      minFinalHealthScore: 100,
-      disallowedFindings: ['overlapping-elements', 'unnamed-shape'],
-      minFinalVisibleNodes: 3,
-      customAssert: ({ finalDocument }) => {
-        const hasScene = Object.values(finalDocument.elements).some(
-          (el) =>
-            el.type === 'scene' &&
-            (el.template === 'editorial-poster' || el.template === 'product-poster'),
-        )
-        return hasScene ? [] : ['期望生成海报类持久化 scene 句柄元素']
-      },
-    },
-    semanticRubric: '必须调用 create_scene 海报模板生成层级清晰的主题海报，不得手写重叠文本框。',
   },
   {
     id: 'w1-07-skill-structured-scene',

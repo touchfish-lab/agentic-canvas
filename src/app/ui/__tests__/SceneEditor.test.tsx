@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SceneElement } from '../../../shared/element'
 import { SceneEditor } from '../SceneEditor'
+
+afterEach(cleanup)
 
 const scene: SceneElement = {
   id: 'scene-1',
@@ -48,5 +50,18 @@ describe('SceneEditor', () => {
     fireEvent.click(screen.getAllByText('保存并重排')[0]!)
     await waitFor(() => expect(screen.getByText(/title/)).toBeTruthy())
     expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('已下线模板场景仅只读展示且不提供保存按钮', () => {
+    const retiredScene: SceneElement = {
+      ...scene,
+      id: 'scene-retired',
+      template: 'editorial-poster',
+      title: '历史海报',
+      spec: { template: 'editorial-poster', title: '历史海报' },
+    }
+    render(<SceneEditor scene={retiredScene} onSave={vi.fn()} onClose={vi.fn()} />)
+    expect(screen.getByTestId('scene-editor-retired-notice').textContent).toContain('已下线')
+    expect(screen.queryByText('保存并重排')).toBeNull()
   })
 })

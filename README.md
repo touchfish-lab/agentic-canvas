@@ -1,24 +1,25 @@
 # Agentic Canvas
 
-> **从零自研的 AI 原生智能协作画布** —— 融合原生 SVG 归因画布引擎、统一 `+` / `@` / `/` 上下文输入、应用内热生效多模型接入、可控 Agent Harness（中间件 / 实时 Steering / 批量删除保护）、离线规则体检与轻量多人实时协同。
+> **从零自研的 AI 原生空间优先智能协作画布** —— 画布即主界面工作台，融合原生 SVG 归因画布引擎、统一画布指令栏（破冰卡 / 选区跟随 / 拖拽 `@` 引用 / 上下文光圈）、流式生长虚影、自动应用 + 原地改动回执、右下角静默体检胶囊、Scene Frame 与三级语义缩放（LOD），以及轻量化多人实时协同。
 
 - **零第三方白板库**：画布模型、归因事务流、几何算法、原生 SVG 渲染、正交避让连线、WebSocket 帧编解码与 HLC/LWW 协同全部自主编写（不依赖 `tldraw`、`Excalidraw`、`react-flow`、`konva`）。
-- **开箱即用 + 30 秒直连真实模型**：内置零密钥 `MockAgentRuntime` 本地即跑；同时支持在右上角**设置抽屉**直接填入 DeepSeek / OpenAI / Anthropic / OpenRouter / Ollama 等任意供应商密钥，一键测通并热生效，无需手改 `.env` 或重启服务。
-- **过程可见、异常安全、精准可撤**：支持执行前 `dryRun` 预览、运行中实时插话纠偏（Steering）、批量删除自动保护（`>= 3` 元素含级联统计自动弹确认卡）、按指令轮次（`episode`）逆向撤回且不误伤人工后续编辑。
+- **开箱即用 + 30 秒直连真实模型**：内置零密钥 `MockAgentRuntime` 本地即跑；同时支持在侧栏**设置**直接填入 DeepSeek / OpenAI / Anthropic / OpenRouter / Ollama 等任意供应商密钥，一键测通并热生效，无需手改 `.env` 或重启服务。
+- **空间优先交互与安全可控**：冷启动直达全幅画布，非高危 AI 改写边生成（流式虚影）边自动落库并弹出原地改动回执（一键按轮次撤回且保留人工文字等未重叠编辑），仅批量删除 `>= 3` 项触发画布原地红框拦截，支持按需「归因透镜」与停手 2.5s 才出现的右下角静默体检胶囊。
 
 ---
 
 ## 核心特性一览
 
-| 维度                                | 核心能力                                                                                                                                                                                                                                                                                                                                                             |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **工作台与视觉体验**                | 8 套声明式耐看主题预设（4 浅 + 4 深，默认 `swiss-daylight` 2A / `linear-graphite` 2B）与三态外观正交融合、画布底纹与 SVG/PNG 导出色值保真联动；独立炫彩展示页（`?view=showcase`）；专注无界模式（`Ctrl/Cmd+Shift+F`）与节点就地 AI 微调气泡；右侧可折叠三标签协作舱（默认聚焦「AI 协作」）；`⌘K` 全局命令面板；多画布会话管理与导出 PNG / SVG / JSON / `.repro.json` |
-| **统一 `+` / `@` / `/` 上下文输入** | 一个 `+` 菜单聚合参考图上传、`@ 提及画布元素`、`/` 结构化画布技能与画布文件导入；输入框直接键入 `@` 实时检索节点、悬停联动高亮画布、支持 `↑`/`↓`/`Enter`/`Tab`/`Escape` 键盘闭环，被提及节点以完整结构无裁剪注入 `<canvas_context>`                                                                                                                                  |
-| **应用内供应商与密钥配置**          | 内置 DeepSeek / OpenAI / Anthropic / OpenRouter / Ollama / 自定义预设；支持**测试连接**、**保存并启用**、**清除本地密钥**；密钥仅由服务端以 `0600` 权限落盘 `.data/provider-config.json`、浏览器 `localStorage` 零明文留存、跨预设切换自动隔离密钥                                                                                                                   |
-| **可控 Agent Harness**              | 洋葱圈中间件管道（`beforeModel` / `beforeTool` / `afterTool` / `onError` / `onComplete`）、步数与死循环熔断、**运行中实时 Steering 插话纠偏**、非预览模式下**批量删除自动保护**（`dryRun` 含级联子元素/连线 `>= 3` 强制确认）与场景路由守卫                                                                                                                          |
-| **结构化场景与离线体检**            | 确定性排版引擎一键生成与重排思维导图、时间线、对比表、产品海报与编辑海报（`create_scene` / `reflow_scene`）；零依赖纯规则引擎 `inspect_canvas` 主动检出孤立节点、重叠遮挡、层级环路、重复文案与空白图形，并一键交由 AI 修复                                                                                                                                          |
-| **归因事务与多人协同**              | 用户 / AI / 远端协作者所有操作统一封装为 `AttributedTransaction`（含 `origin`、`actorId`、`episode`、`hlc`），支持三方归因着色、按轮次精准撤回、「谁改了什么」版本汇报；自研 `/ws/collab` 房间中继 + `(HLC, actorId)` 元素级 LWW 强最终一致收敛，断网自动降级单机                                                                                                    |
-| **全链路质量与 AI 评测**            | 三层测试防线（Vitest 单元集成 + `fast-check` 混沌属性测试 + **63/63** 真机 Playwright 功能矩阵）+ **36 题 Golden / 108 题抗饱和扰动**无头 AI 评测 + **8 项定向变异探针**                                                                                                                                                                                             |
+| 维度                                    | 核心能力                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **空间优先工作台与视觉体验**            | 无独立首页直达全幅画布；顶部精简操作栏 + 默认收起的右侧浮层「对话与审计」抽屉；8 套声明式主题预设（4 浅 + 4 深，默认 `swiss-daylight` / `linear-graphite`）与 SVG/PNG 导出色值保真联动；专注无界模式（`Ctrl/Cmd+Shift+F`）；多画布会话管理与 **Scene Frame** 容器（框内重排 / 拖出解绑）及 **三级语义缩放（LOD）** |
+| **统一画布指令栏与 `+`/`@`/`/` 上下文** | 空画布时以居中破冰卡引导（粘贴转图 / 发散导图 / 瑕疵订单示例），非空时收敛为底部常驻指令栏；支持画布选区自动跟随 Chip、拖拽画布元素直达指令栏生成 `@` 引用、同源虚线上下文光圈，以及 `+` / `/` 结构化技能与精确无裁剪 `<canvas_context>` 注入                                                                      |
+| **流式虚影、原地回执与批量删除拦截**    | AI 生成期间先呈现无副作用的 SVG **流式生长虚影**；非高危改动自动落库并给出 3s 三色发光与「AI 改了 N 处 · 撤回此轮 · 详情」原地胶囊（视口外贴边带方向箭头）；仅 `dryRun` 级联删除 `>= 3` 个元素时就地弹出红色并集框与确认条（捕获阶段保护编辑区 `Enter`）                                                           |
+| **应用内供应商与密钥配置**              | 内置 DeepSeek / OpenAI / Anthropic / OpenRouter / Ollama / 自定义预设；支持**测试连接**、**保存并启用**、**清除本地密钥**；密钥仅由服务端以 `0600` 权限落盘 `.data/provider-config.json`、浏览器 `localStorage` 零明文留存、跨预设切换自动隔离密钥                                                                 |
+| **可控 Agent Harness**                  | 洋葱圈中间件管道（`beforeModel` / `beforeTool` / `afterTool` / `onError` / `onComplete`）、步数与死循环熔断、**运行中实时 Steering 插话纠偏**、批量删除守卫与结构化场景路由校验                                                                                                                                    |
+| **结构化场景、静默体检与海报下线**      | 确定性排版引擎专注思维导图、时间线与对比表三种拓扑/结构场景（`create_scene` / `reflow_scene`；海报场景界面与工具入口已下线）；纯规则引擎 `inspect_canvas` + **右下角静默体检胶囊**（停手 `2.5s` 且有问题才浮现，悬停全选高亮，一键 `audit-and-fix` 修复，按问题签名暂不提示）                                      |
+| **按需归因透镜与多人协同**              | 所有人工与 AI 改写统一封装为 `AttributedTransaction`；归因染色改为顶栏「归因透镜」按需开关，并在抽屉内支持悬停轮次 / 协作者临时高亮；自研 `/ws/collab` 房间中继 + `(HLC, actorId)` 元素级 LWW 强最终一致收敛，断网自动降级单机                                                                                     |
+| **全链路质量与 AI 评测**                | 三层测试防线（Vitest 单元集成 + `fast-check` 混沌属性测试 + **69/69** 真机 Playwright 功能追踪矩阵（`#193` 下线 `F9.16`，含 `F4.12` 流式生长虚影 / #201））+ **35 题 Golden / 105 题抗饱和扰动**无头 AI 评测 + **8 项定向变异探针**                                                                                |
 
 ---
 
@@ -40,16 +41,20 @@ npm install
 npm run dev
 ```
 
-启动后访问 `http://localhost:5173`。默认使用内置 `MockAgentRuntime`，无需任何 API 密钥即可体验画布创作、模板与场景生成、`+` / `@` / `/` 上下文输入、离线体检、执行前预览、批量删除保护、按轮次撤销与双标签页协同。
+启动后访问 `http://localhost:5173` 直达全幅画布工作台。默认使用内置 `MockAgentRuntime`，无需任何 API 密钥即可通过破冰卡开启画布创作、模板与结构化场景生成、拖拽/选区/@ 上下文引用、流式虚影与原地回执、停手 2.5s 静默体检、批量删除红框保护、按轮次撤销与双标签页协同。
 
 ### 方式二：应用内 30 秒接入真实大模型（推荐）
 
 启动 `npm run dev` 或 `npm start` 后，**无需编辑 `.env` 文件，也无需重启服务**：
 
-1. 点击工作台右上角头像 / 设置入口打开 **「设置抽屉」**，切换到 **「模型与供应商」**；
+1. 点击侧栏 **「设置」** 或按 `Ctrl/Cmd+,` 打开 **「模型」** 子页；
 2. 选择预设（**DeepSeek** / **OpenAI** / **Anthropic** / **OpenRouter** / **Ollama 本地** / **自定义**），填入 API Key（本地 Ollama 可留空）与目标模型；
 3. 点击 **「测试连接」** 实时查看上游延迟与诊断结果；
 4. 点击 **「保存并启用」** —— 配置立即由服务端以 `0600` 权限原子写入 `.data/provider-config.json`（已被 `.gitignore` 忽略），代理路由与当前工作台热切换为真实模型生效。
+
+指令栏的模型菜单只显示各档案已启用的模型和离线演示。可在「设置 → 模型」添加服务商，从接口获取模型或手动添加，再点已启用的模型设为默认。
+
+「设置 → 搜索」可独立关闭联网检索。自动模式会优先尝试已配置的搜索服务，失败时会将查询发送给 DuckDuckGo 或 Bing。需要限定检索服务时请选择具体引擎。
 
 > **安全边界**：明文 API Key 永远不写入浏览器 `localStorage`、不进入前端产物；`GET /api/settings/providers` 仅返回脱敏掩码；`PUT` 写接口默认仅允许本机回环地址并具备防 CSRF / 跨源密钥隔离 / 云元数据 SSRF 拦截。
 
@@ -79,7 +84,7 @@ cp .env.example .env
 
 ```mermaid
 flowchart TB
-    User["用户交互（8 套主题与专注工作台 / 节点就地微调 / + @ / 上下文输入）"]
+    User["用户交互（8 套主题与专注工作台 / 底部统一指令栏选区 Chip 与快捷微调胶囊 / + @ / 上下文输入）"]
     Panel["AgentPanel & ContextComposerBar (src/agent/panel, src/app)"]
     Harness["AgentHarness（洋葱圈中间件 / 熔断 / 实时 Steering / 路由门禁）"]
     Runtime["AgentRuntime（Mock / OpenAI-compatible / Anthropic）"]
@@ -109,7 +114,7 @@ flowchart TB
 2. **上下文预算与精确注入**：`src/agent/context/build.ts` 按预算组装 `summary` / `selected` / `mentioned`（`@` 提及节点）/ `nearby` / `elementIndex` / `history` / `omitted`；压缩裁剪按信息损失从小到大逐级执行，始终完整保留当前选区与 `@` 提及元素。
 3. **可控安全护栏**：
    - **运行中 Steering**：Agent 执行期间无需强行中止，输入纠偏指令即可排队注入下一推理步（Anthropic 协议自动合并相邻 `tool_result` 与 Steering `user` 消息防止 400）；
-   - **批量删除保护**：即使关闭全局预览模式，当 `delete_elements` 经 `dryRun` 预估实际删除元素（含场景子元素与级联连线）达到 `>= 3` 个时，自动弹出确认卡片；
+   - **批量删除保护**：非高危工具默认自动落库；当 `delete_elements` 经 `dryRun` 预估实际删除元素（含场景子元素与级联连线）达到 `>= 3` 个时，就地渲染并集红框与确认条（捕获阶段隔离可编辑输入区 `Enter`）；
    - **不可信输入隔离与 SSRF 防护**：网页检索与本地 OCR 文本显式标记为不可信资料；图片代理、联网搜索与供应商配置探测均拦截私网/环回/云元数据地址及带凭据 URL。
 
 ---
@@ -122,7 +127,7 @@ flowchart TB
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | **L1 · 单元/集成 + 覆盖率** | Vitest（`node` + `jsdom` 双环境）+ V8 内核分支覆盖率                                                                                                                                   | `npm test` / `npm run test:coverage`                          |
 | **L2 · 混沌属性测试**       | `fast-check` 随机混编创建/修改/连线/按轮次撤回不变量验证 & 多副本乱序协同 LWW 收敛验证（含反例种子固化）                                                                               | 随 `npm test` 自动执行                                        |
-| **L3 · 真机 Chromium E2E**  | 连接真实独立生产宿主运行 F1 ~ F9 共 **63/63（100%）** 功能追踪矩阵 + Repro 回归回放                                                                                                    | `npm run test:matrix` / `npm run test:e2e`                    |
+| **L3 · 真机 Chromium E2E**  | 连接真实独立生产宿主运行 F1 ~ F9 共 **69/69（100%）** 功能追踪矩阵 + Repro 回归回放                                                                                                    | `npm run test:matrix` / `npm run test:e2e`                    |
 | **无头 AI 工作流评测**      | 纯 Node 组装真实 Store + ToolRegistry + Harness，四层评分器（G1 执行自纠 / G2 规则健康分 / G3 轨迹与零误伤 / G4 可选 Rubric），覆盖 W1~W6 **36 道 Golden** 与 **108 道抗饱和扰动压测** | `npm run eval:mock` / `npm run eval:perturb` / `npm run eval` |
 | **定向变异探针审计**        | 对 8 项核心安全与算法守卫（`M1`~`M8`）实施定向变异，验证断言 **8/8（100%）击杀**                                                                                                       | `npm run test:gaps`                                           |
 
@@ -132,7 +137,7 @@ flowchart TB
 
 完整模板见 [.env.example](.env.example)。`VITE_*` 变量会进入前端编译产物，**严禁在 `VITE_*` 中存放任何 API 密钥**。
 
-> **优先级说明**：通过应用内设置抽屉保存的 `.data/provider-config.json` 配置会在服务端实时覆盖同名环境变量，并立即热生效；未在应用内配置时回退读取 `.env` 环境变量。
+> **优先级说明**：通过应用内设置弹窗保存的 `.data/provider-config.json` 配置会在服务端实时覆盖同名环境变量，并立即热生效；未在应用内配置时回退读取 `.env` 环境变量。
 
 | 变量名                                                               | 作用域 | 默认值                              | 说明                                                                                                       |
 | -------------------------------------------------------------------- | ------ | ----------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -161,8 +166,8 @@ flowchart TB
 agentic-canvas/
 ├─ docs/                      # 架构、安全、QA/评测、验收演示与协作文档
 ├─ openspec/                  # OpenSpec 主规格库（specs/）与归档记录（changes/archive/）
-├─ e2e/                       # Playwright 真机 E2E 规格、63 项功能追踪矩阵与 Repro 回归包
-├─ evals/                     # 无头 AI 工作流评测框架、36 题 Golden、扰动引擎与四层评分器
+├─ e2e/                       # Playwright 真机 E2E 规格、69 项功能追踪矩阵与 Repro 回归包
+├─ evals/                     # 无头 AI 工作流评测框架、35 题 Golden、扰动引擎与四层评分器
 ├─ scripts/                   # 功能矩阵校验与定向变异探针审计脚本
 ├─ src/
 │  ├─ shared/                 # 公共数据模型、HLC、几何库、工具协议与 AgentRuntime 冻结接口
@@ -170,7 +175,7 @@ agentic-canvas/
 │  ├─ agent/                  # 多供应商 Runtime、DSH 风格 Harness/中间件、上下文构建、技能目录、会话恢复与对话面板
 │  ├─ tools/                  # ToolRegistry 唯一执行入口、Schema/语义校验、内置画布/场景/搜索工具与离线规则体检引擎
 │  ├─ server/                 # 独立 Node 宿主、应用内供应商配置热管理、/api/* 安全代理与 /ws/collab 房间中继
-│  └─ app/                    # 应用组装层、8 套主题工作台、炫彩展示页、专注模式、设置抽屉、多画布管理与按轮次撤销
+│  └─ app/                    # 应用组装层、8 套主题工作台、多服务商设置、专注模式、设置弹窗、多画布管理与按轮次撤销
 ├─ .env.example               # 环境变量配置模板
 ├─ AGENTS.md                  # 团队与 AI Agent 协作工作指引
 ├─ playwright.config.ts       # Playwright 真机 E2E 配置
@@ -193,10 +198,10 @@ CI 门禁实际执行顺序：`lint` → `format:check` → `typecheck` → `tes
 | `npm run typecheck`                                       | 前端（`tsconfig.json`）、服务端（`tsconfig.server.json`）与 QA（`tsconfig.qa.json`）全量类型检查 |
 | `npm test`                                                | Vitest 单次全量测试（含 `fast-check` 混沌属性测试）                                              |
 | `npm run test:coverage`                                   | 采集核心模块 V8 分支覆盖率                                                                       |
-| `npm run test:matrix`                                     | 校验真机 E2E 63/63 功能追踪矩阵 100% 绑定                                                        |
+| `npm run test:matrix`                                     | 校验真机 E2E 69/69 功能追踪矩阵 100% 绑定                                                        |
 | `npm run test:e2e`                                        | 构建生产宿主并运行完整 Playwright 真机 Chromium E2E                                              |
 | `npm run test:gaps`                                       | 运行覆盖率缺口分析与 8 项定向变异探针击杀审计                                                    |
-| `npm run eval:mock` / `npm run eval:perturb`              | 运行 36 题离线无头 AI 评测 / 108 题抗饱和扰动压测                                                |
+| `npm run eval:mock` / `npm run eval:perturb`              | 运行 35 题离线无头 AI 评测 / 105 题抗饱和扰动压测                                                |
 | `npm run build` / `npm run build:server`                  | 分别构建前端静态资源（`dist/`）与独立 Node 服务端（`build/server/`）                             |
 | `npx @fission-ai/openspec@1.14.0 validate --all --strict` | OpenSpec 全量规格与变更严格校验                                                                  |
 
@@ -209,6 +214,6 @@ CI 门禁实际执行顺序：`lint` → `format:check` → `typecheck` → `tes
 - **全功能测试与无头 AI 评测质量框架**：[docs/QA-AND-EVAL-FRAMEWORK.md](docs/QA-AND-EVAL-FRAMEWORK.md)
 - **多供应商 Runtime 动态规划与一致性验证**：[docs/B-RUNTIME-AND-PARITY.md](docs/B-RUNTIME-AND-PARITY.md)
 - **语义检索与多人协同历史总结**：[docs/B-SEARCH-AND-COLLAB-SUMMARY.md](docs/B-SEARCH-AND-COLLAB-SUMMARY.md)
-- **验收标准核查与三幕演示彩排指南**：[docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)
+- **验收标准核查与三幕演示脚本**：[docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)
 - **课题任务基准与团队分工**：[docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md) · [docs/TEAM_PLAN.md](docs/TEAM_PLAN.md)
 - **AI 与团队协作工作指引**：[AGENTS.md](AGENTS.md)

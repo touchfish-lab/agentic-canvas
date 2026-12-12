@@ -1,6 +1,10 @@
 import { expect, test } from '@playwright/test'
 import { createEmptyCanvasDocument } from '../../src/shared/element'
-import { openBlankCanvasWorkspace, openSeededCanvasWorkspace } from '../helpers/workbench'
+import {
+  ensureRightDrawerOpen,
+  openBlankCanvasWorkspace,
+  openSeededCanvasWorkspace,
+} from '../helpers/workbench'
 
 test.describe('F1 画布手工建图与真实几何交互', () => {
   test('@F1.1 工具栏一键创建文本与全部 6 种几何图形', async ({ page }) => {
@@ -144,13 +148,38 @@ test.describe('F1 画布手工建图与真实几何交互', () => {
 
     // 2. 先清除单选浮条再空白拖拽框选全部三个节点，使用检查器多选顶部对齐与横向等距分布 (@F1.4)
     await page.keyboard.press('Escape')
-    const svgBox = await page.locator('.canvas-frame svg').first().boundingBox()
+    await expect(rightPort).toBeHidden()
+    const nodeC = page.locator('.canvas-frame svg g[data-element-id="node-c"]')
+    const [svgBox, boxA, boxB, boxC] = await Promise.all([
+      page.locator('.canvas-frame svg').first().boundingBox(),
+      nodeA.boundingBox(),
+      nodeB.boundingBox(),
+      nodeC.boundingBox(),
+    ])
     expect(svgBox).not.toBeNull()
-    await page.mouse.move(svgBox!.x + 30, svgBox!.y + 30)
+    expect(boxA).not.toBeNull()
+    expect(boxB).not.toBeNull()
+    expect(boxC).not.toBeNull()
+
+    // 基于三节点真实包围盒计算框选起终点，并夹紧在 <svg> 可视边界内，避免终点越入右侧工作台
+    const startX = Math.max(svgBox!.x + 12, Math.min(boxA!.x, boxB!.x, boxC!.x) - 24)
+    const startY = Math.max(svgBox!.y + 12, Math.min(boxA!.y, boxB!.y, boxC!.y) - 24)
+    const endX = Math.min(
+      svgBox!.x + svgBox!.width - 12,
+      Math.max(boxA!.x + boxA!.width, boxB!.x + boxB!.width, boxC!.x + boxC!.width) + 24,
+    )
+    const endY = Math.min(
+      svgBox!.y + svgBox!.height - 12,
+      Math.max(boxA!.y + boxA!.height, boxB!.y + boxB!.height, boxC!.y + boxC!.height) + 24,
+    )
+
+    await page.mouse.move(startX, startY)
     await page.mouse.down()
-    await page.mouse.move(svgBox!.x + 860, svgBox!.y + 360, { steps: 10 })
+    await page.mouse.move(endX, endY, { steps: 10 })
+    await expect(page.locator('[data-role="marquee-box"]')).toBeVisible()
     await page.mouse.up()
 
+    await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-inspector').click()
     await expect(page.getByTestId('inspector-multi-align')).toBeVisible()
     await page.getByTestId('align-top').click()
@@ -160,9 +189,11 @@ test.describe('F1 画布手工建图与真实几何交互', () => {
     const boxBAfterAlign = await nodeB.boundingBox()
     expect(Math.abs(boxAAfterAlign!.y - boxBAfterAlign!.y)).toBeLessThan(4)
 
-    // 3. 选中 node-b 按 Delete 删除，验证节点与关联连线一并级联清理 (@F1.6)
-    await page.mouse.click(svgBox!.x + 20, svgBox!.y + 20)
+    // 3. 收起抽屉并清空多选，单选 node-b 按 Delete 删除，验证节点与关联连线一并级联清理 (@F1.6)
+    await page.getByTestId('drawer-close-btn').click()
+    await page.keyboard.press('Escape')
     await nodeB.click()
+    await expect(page.locator('.selbar-count')).toHaveText('已选 1')
     await page.keyboard.press('Delete')
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(2)
     await expect(page.locator('.canvas-frame svg g[data-element-id="node-b"]')).toHaveCount(0)

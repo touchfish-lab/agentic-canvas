@@ -2,7 +2,11 @@ import { expect, test, type Page } from '@playwright/test'
 import { THEME_PRESETS, type ThemePresetId } from '../../../src/app/themePresets'
 import { contrastRatio, parseColor } from '../../../src/canvas/interactions/placeholderColor'
 import { collectVisibleTextFontSizes, switchThemePreset } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/workbench'
+import {
+  openBlankCanvasWorkspace,
+  openThemePicker,
+  sendPromptInRightAgent,
+} from '../../helpers/workbench'
 
 /**
  * issue #148 · 界面文字不小于 12px、正文不小于 14px、次要文字对比度不低于 4.5:1。
@@ -51,38 +55,19 @@ async function expectBodyTextAtLeast14(page: Page, rootSelector: string): Promis
   ).toEqual([])
 }
 
+/** 发送示例流程图指令并等待助手正文渲染完成且底部指令栏「停止」态收口 */
+async function sendExampleFlowAndWaitSettled(page: Page): Promise<void> {
+  await sendPromptInRightAgent(page, '生成示例流程图')
+  await expect(page.getByTestId('right-workbench').locator('.agent-text')).not.toHaveCount(0)
+  await expect(
+    page.locator('.canvas-command-bar').getByRole('button', { name: '停止' }),
+  ).toHaveCount(0)
+}
+
 test.describe('字号下限与可读性 · issue #148', () => {
-  test('@F9.6 起始页：8 套预设下可见文字都不小于 12px，Mock 说明行与入口完整可见', async ({
-    page,
-  }) => {
-    // 起始页本身只显示主题名徽标、不提供切换；先在工作台把 8 套预设逐一选中
-    // （预设存在本地偏好里，刷新后起始页沿用），再回到起始页断言字号下限。
-    await openBlankCanvasWorkspace(page)
-    for (const preset of THEME_PRESETS) {
-      await switchThemePreset(page, preset.id as ThemePresetId)
-      await page.goto('/')
-      await expect(page.locator('.app-shell')).toHaveAttribute('data-preset', preset.id)
-      await expect(page.getByTestId('landing-mock-note')).toBeVisible()
-      await expectUiTextFloor(page, 'main.landing', `起始页（${preset.name}）`)
-
-      // 入口与示例胶囊都不因字号变大而溢出
-      const blankEntry = page.getByRole('button', { name: '从空白画布开始' })
-      await expect(blankEntry).toBeVisible()
-      const box = (await blankEntry.boundingBox())!
-      expect(box.height, `空白画布入口不应被压扁（${preset.name}）`).toBeGreaterThanOrEqual(20)
-      await openBlankCanvasWorkspace(page)
-    }
-  })
-
   test('@F9.6 工作区三个右侧标签：8 套预设下可见文字都不小于 12px', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
-    await sendPromptInRightAgent(page, '生成示例流程图')
-    await page
-      .getByTestId('right-workbench')
-      .getByRole('button', { name: '停止' })
-      .waitFor({ state: 'hidden', timeout: 15000 })
-      .catch(() => undefined)
-    await page.waitForTimeout(400)
+    await sendExampleFlowAndWaitSettled(page)
 
     for (const preset of THEME_PRESETS) {
       await switchThemePreset(page, preset.id as ThemePresetId)
@@ -99,12 +84,7 @@ test.describe('字号下限与可读性 · issue #148', () => {
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
-    await sendPromptInRightAgent(page, '生成示例流程图')
-    await page
-      .getByTestId('right-workbench')
-      .getByRole('button', { name: '停止' })
-      .waitFor({ state: 'hidden', timeout: 15000 })
-      .catch(() => undefined)
+    await sendExampleFlowAndWaitSettled(page)
 
     // 全屏对话页
     await page.getByTestId('canvas-more-btn').click()
@@ -130,15 +110,9 @@ test.describe('字号下限与可读性 · issue #148', () => {
     await page.keyboard.press('Escape')
 
     // 主题选择器
-    await page.getByTestId('theme-preset-btn').click()
-    await page.getByTestId('theme-picker-popover').waitFor()
+    await openThemePicker(page)
     await expectUiTextFloor(page, '[data-testid="theme-picker-popover"]', '主题选择器')
     await page.keyboard.press('Escape')
-
-    // 展示页
-    await page.goto('/?view=showcase')
-    await page.getByTestId('showcase-page').waitFor()
-    await expectUiTextFloor(page, '[data-testid="showcase-page"]', '展示页')
   })
 
   test('@F9.6 就地编辑框的占位提示在 8 套预设下对比度不低于 4.5:1', async ({ page }) => {
@@ -146,9 +120,9 @@ test.describe('字号下限与可读性 · issue #148', () => {
 
     for (const preset of THEME_PRESETS) {
       await switchThemePreset(page, preset.id as ThemePresetId)
-      // 双击画布空白处打开就地编辑框（画布坐标取舞台中央）
+      // 双击画布空白处打开就地编辑框（避开空白画布居中破冰卡区域）
       const stage = (await page.locator('.canvas-stage').boundingBox())!
-      await page.mouse.dblclick(stage.x + stage.width / 2, stage.y + stage.height / 2)
+      await page.mouse.dblclick(stage.x + 120, stage.y + 120)
       const editor = page.getByTestId('inline-text-editor')
       await expect(editor).toBeVisible()
 

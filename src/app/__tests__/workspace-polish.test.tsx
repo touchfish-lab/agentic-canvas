@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
 
 afterEach(cleanup)
@@ -9,11 +9,16 @@ beforeEach(() => {
 })
 
 function openBlankWorkspace(): void {
-  fireEvent.click(screen.getByRole('button', { name: '从空白画布开始' }))
+  expect(document.querySelector('.canvas-stage')).not.toBeNull()
+}
+
+function openExportMenu(): void {
+  fireEvent.click(screen.getByTestId('canvas-more-btn'))
+  fireEvent.click(screen.getByTestId('canvas-more-export-item'))
 }
 
 describe('M2 工作区交互打磨、归因图例、导出与协同集成', () => {
-  it('视口缩放栏支持放大、缩小、重置 100% 与 Ctrl+滚轮缩放', () => {
+  it('视口缩放栏支持放大、缩小、重置 100% 与 Ctrl+滚轮缩放', async () => {
     render(<App />)
     openBlankWorkspace()
 
@@ -30,7 +35,7 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
     // Ctrl + 滚轮向上放大
     const stage = document.querySelector('.canvas-stage') as HTMLElement
     fireEvent.wheel(stage, { ctrlKey: true, deltaY: -100 })
-    expect(resetBtn.textContent).toBe('98%')
+    await waitFor(() => expect(resetBtn.textContent).toBe('116%'))
 
     // 点击百分比读数重置回 100%
     fireEvent.click(resetBtn)
@@ -55,6 +60,7 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
     fireEvent.keyDown(editor, { key: 'Enter' })
 
     expect(document.querySelector('[data-role="connector-label"]')?.textContent).toBe('审批通过')
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
     fireEvent.click(screen.getByTestId('right-tab-inspector'))
     // 图层行改为「类型 + 名称」的可读名称，不再显示元素 ID
     expect(document.querySelector('.inspector')?.textContent).toContain('连线「审批通过」')
@@ -63,23 +69,25 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
   it('归因图例区分用户与 AI Agent 元素, 支持一键聚光筛选与显示切换', async () => {
     render(<App />)
 
-    // 先通过 Mock Agent 创建 6 个元素 (origin: 'agent')
-    fireEvent.change(screen.getByLabelText('指令输入'), {
+    // 归因透镜默认关闭(#195),本用例先显式开启再验证图例与角标
+    fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
+    // 先展开抽屉并通过统一指令栏驱动 Mock Agent 创建 6 个元素 (origin: 'agent')
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    const drawer = screen.getByTestId('right-workbench')
+    const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      '[data-agent-input]',
+    )!
+    fireEvent.change(input, {
       target: { value: '生成架构图' },
     })
-    fireEvent.click(screen.getByRole('button', { name: '发送' }))
-    expect(await screen.findByText('已创建 6 个元素')).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await within(drawer).findByTestId('exec-episode-summary')).toHaveTextContent(
+      '1 次工具调用 · 影响 6 个元素',
+    )
 
-    // 切到画布视图并手动新增 1 个矩形 (origin: 'user')
-    fireEvent.click(document.querySelector('.view-toggle') as HTMLElement)
+    // 手动新增 1 个矩形 (origin: 'user')
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
 
-    // 默认保持纯净画布，不渲染归因角标与浮层图例
-    expect(screen.queryByTestId('attribution-legend')).toBeNull()
-    expect(document.querySelector('[data-role="attribution-badge"]')).toBeNull()
-
-    // 手动开启归因按钮后展示图例并支持按来源筛选
-    fireEvent.click(screen.getByTestId('attribution-toggle-btn'))
     const legend = screen.getByTestId('attribution-legend')
     expect(legend.textContent).toContain('我1')
     expect(legend.textContent).toContain('AI6')
@@ -109,13 +117,13 @@ describe('M2 工作区交互打磨、归因图例、导出与协同集成', () =
     openBlankWorkspace()
     fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
 
-    // 打开导出弹层并触发 SVG / JSON 导出
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    // 通过「更多」打开导出弹层并触发 SVG / JSON 导出
+    openExportMenu()
     expect(screen.getByTestId('export-popover')).toBeTruthy()
     fireEvent.click(screen.getByTestId('export-svg-btn'))
     expect(screen.queryByTestId('export-popover')).toBeNull()
 
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     fireEvent.click(screen.getByTestId('export-json-btn'))
     expect(screen.queryByTestId('export-popover')).toBeNull()
     expect(downloads).toEqual(['未命名画布.svg', '未命名画布.json'])

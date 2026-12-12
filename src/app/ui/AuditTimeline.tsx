@@ -21,6 +21,12 @@ export interface AuditTimelineProps {
   readonly onClearElementFilter: () => void
   readonly onFocusElements: (ids: readonly string[]) => void
   readonly onRevertEpisode: (episode: string) => void
+  /** 悬停 / 聚焦条目时的瞬态归因高亮上报 */
+  readonly onTransientHighlight?: (entry: AuditLogEntry) => void
+  readonly onTransientFocus?: (entry: AuditLogEntry) => void
+  /** 鼠标离开只清 hover 槽，键盘 focus 槽由 onClearTransientFocus 单独清理 */
+  readonly onClearTransientHover?: () => void
+  readonly onClearTransientFocus?: () => void
 }
 
 function formatTime(ms: number): string {
@@ -34,8 +40,8 @@ function formatTime(ms: number): string {
 
 function kindBadgeText(entry: AuditLogEntry): string {
   if (entry.actorKind === 'agent') return 'AI'
-  if (entry.actorKind === 'user') return '手动'
-  return '协作者'
+  if (entry.actorKind === 'user') return '人工'
+  return '远程'
 }
 
 export function AuditTimeline({
@@ -45,6 +51,10 @@ export function AuditTimeline({
   onClearElementFilter,
   onFocusElements,
   onRevertEpisode,
+  onTransientHighlight,
+  onTransientFocus,
+  onClearTransientHover,
+  onClearTransientFocus,
 }: AuditTimelineProps) {
   const [sourceFilter, setSourceFilter] = useState<AuditSourceFilter>('all')
   const [keyword, setKeyword] = useState('')
@@ -99,7 +109,7 @@ export function AuditTimeline({
   return (
     <div className="audit-timeline" data-testid="audit-timeline">
       <div className="audit-toolbar">
-        <div className="audit-filter-pills" role="tablist" aria-label="筛选记录">
+        <div className="audit-filter-pills" role="tablist" aria-label="操作来源筛选">
           <button
             type="button"
             className={`audit-filter-btn${sourceFilter === 'all' ? ' active' : ''}`}
@@ -122,7 +132,7 @@ export function AuditTimeline({
             data-testid="audit-filter-user"
             onClick={() => setSourceFilter('user')}
           >
-            手动 <span>{summary.counts.user}</span>
+            人工 <span>{summary.counts.user}</span>
           </button>
           {summary.counts.remote > 0 && (
             <button
@@ -131,7 +141,7 @@ export function AuditTimeline({
               data-testid="audit-filter-remote"
               onClick={() => setSourceFilter('remote')}
             >
-              协作者 <span>{summary.counts.remote}</span>
+              协同 <span>{summary.counts.remote}</span>
             </button>
           )}
         </div>
@@ -139,8 +149,8 @@ export function AuditTimeline({
         <input
           type="search"
           className="audit-search-input"
-          aria-label="搜索轨迹"
-          placeholder="搜索改动记录、元素名称或指令…"
+          aria-label="检索操作日志"
+          placeholder="搜索操作摘要、元素名称或指令…"
           value={keyword}
           onChange={(event) => setKeyword(event.target.value)}
         />
@@ -160,8 +170,10 @@ export function AuditTimeline({
       <div className="audit-list">
         {filteredEntries.length === 0 ? (
           <div className="audit-empty">
-            <strong>暂无修改记录</strong>
-            <p>你和 AI 在画布上的每一次修改都会记录在这里，方便随时回看或撤回。</p>
+            <strong>暂无符合条件的操作记录</strong>
+            <p>
+              无论是手动绘制编辑、远程协同，还是 AI Agent 工具写入，都会以时间轴形式沉淀在这里。
+            </p>
           </div>
         ) : (
           filteredEntries.map((entry) => {
@@ -173,6 +185,15 @@ export function AuditTimeline({
                 key={entry.id}
                 className={`audit-card kind-${entry.actorKind}${entry.reverted ? ' is-reverted' : ''}`}
                 data-testid={`audit-entry-${entry.id}`}
+                tabIndex={0}
+                onMouseEnter={() => onTransientHighlight?.(entry)}
+                onMouseLeave={() => onClearTransientHover?.()}
+                onFocus={() => onTransientFocus?.(entry)}
+                onBlur={(event) => {
+                  // 焦点在同一张卡片内移动时不清除,避免闪烁
+                  if (event.currentTarget.contains(event.relatedTarget)) return
+                  onClearTransientFocus?.()
+                }}
               >
                 <div className="audit-card-head">
                   <span className={`audit-actor-badge kind-${entry.actorKind}`}>

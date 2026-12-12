@@ -77,9 +77,7 @@ function dispatchBeforeUnload(): Event {
 /** 挂载应用并进入空白工作区 */
 async function enterBlankWorkspace(): Promise<void> {
   render(<App autoSyncProviderSettings={false} />)
-  const startBlank = await screen.findByRole('button', { name: /从空白画布开始/ })
-  fireEvent.click(startBlank)
-  await screen.findByTestId('right-workbench')
+  await screen.findByTestId('workbench-shell')
 }
 
 function saveStatus(): HTMLElement {

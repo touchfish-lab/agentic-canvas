@@ -16,6 +16,7 @@ export function MarkdownText({ content }: MarkdownTextProps) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
+          p: ({ children }) => <p className="agent-message">{children}</p>,
           a: ({ href, children }) => (
             <a href={href} target="_blank" rel="noopener noreferrer">
               {children}

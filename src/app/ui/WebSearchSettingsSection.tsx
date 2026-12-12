@@ -150,7 +150,7 @@ export function WebSearchSettingsSection({
   }
 
   const handleSave = async () => {
-    const willEnable = enabled || apiKeyDraft.trim() !== ''
+    const willEnable = enabled
     if (
       selectedMeta.requiresApiKey &&
       willEnable &&

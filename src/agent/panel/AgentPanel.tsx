@@ -1,3 +1,5 @@
+import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
+import { MarkdownText } from './MarkdownText'
 /**
  * Agent 对话面板(M1 任务 4.1~4.3,规格 agent-panel,工作台协作舱升级)。
  *
@@ -8,30 +10,14 @@
  *   思考强度四档调节、自定义模型覆盖、Token 环形指示器与引用定位高亮。
  */
 
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAgentHarness, type UseAgentHarnessResult } from './useAgentHarness'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { ThinkingEffort } from '../runtime/providers/types'
-import {
-  ApplyModeSelect,
-  MiniCheck,
-  MiniCopyIcon,
-  ModelConfigSelect,
-  ThinkingEffortSelect,
-  type ComposerMenuKind,
-  type ModelOptionGroup,
-} from './ComposerControls'
-import { ExecutionLog, RecordCard, formatToolDisplayName } from './ExecutionLog'
-import { MarkdownText } from './MarkdownText'
+import { EpisodeExecutionGroup, ExecutionLog, LiveExecutionStatusRow } from './ExecutionLog'
+import { deriveActiveTurnId, deriveLiveExecutionStatus, findLatestLiveFailure } from './sessionView'
+import type { AttributionKind } from '../../canvas/attribution'
 import { ModeSelect } from './ModeSelect'
 import { replyDisplayTexts } from './toolResultEcho'
 import {
@@ -57,6 +43,7 @@ import {
   BotIcon,
   ChevronIcon,
   LayersIcon,
+  PaperclipIcon,
   SendIcon,
   SparklesIcon,
   StopIcon,
@@ -64,7 +51,6 @@ import {
 import { DEFAULT_CANVAS_ID } from './storage'
 
 function formatTokenCount(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
 }
 
@@ -132,23 +118,10 @@ export interface AgentPanelProps {
   /** 思考强度档位与回调 */
   readonly thinkingEffort?: ThinkingEffort
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
-  /** 当前生效的模型名称（用于底部快捷入口显示） */
-  readonly activeModelName?: string
-  /** 当前供应商默认主模型名称 */
-  readonly defaultModelName?: string
-  /** 当前供应商短名称 */
-  readonly providerLabel?: string
-  /** 用户当前已配置的模型列表 */
-  readonly configuredModels?: readonly string[]
-  /** 多服务商模型分组清单（支持跨服务商一键切换） */
-  readonly modelGroups?: readonly ModelOptionGroup[]
-  readonly onSelectProviderModel?: (profileId: string, modelId: string) => void
-  /** 会话级模型选择与回调 */
+  /** 自定义模型覆盖名称与回调 */
+  readonly modelControls?: WorkbenchModelProps
   readonly customModel?: string
   readonly onCustomModelChange?: (model: string) => void
-  /** 是否开启执行前 Dry-Run 预览确认 */
-  readonly previewMode?: boolean
-  readonly onPreviewModeChange?: (enabled: boolean) => void
   /** 画布当前选中元素数,用于在输入框显示关联上下文徽标 */
   readonly selectedCount?: number
   /** 画布所有可见元素列表,供 `@ 提及画布元素` 浮层实时搜索与高亮 */
@@ -157,6 +130,17 @@ export interface AgentPanelProps {
   readonly onMentionedIdsChange?: (ids: readonly string[]) => void
   /** `@` 浮层悬停时纯高亮回调（不强制平移视口，避免鼠标扫过时画布跳动） */
   readonly onHoverHighlight?: (ids: readonly string[]) => void
+  /** 执行记录轮次分组头悬停 / 聚焦时的瞬态归因高亮上报 */
+  readonly onTransientHighlight?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
+  /** 键盘 focus / blur 的独立来源上报 */
+  readonly onTransientFocus?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
+  readonly onTransientBlur?: () => void
   /** 从 `+` 菜单导入画布 JSON 或故障复现包 */
   readonly onImportCanvasFile?: (file: File) => void
   /** 画布元素可读标签映射,供引用胶囊显示可读标题 */
@@ -169,6 +153,10 @@ export interface AgentPanelProps {
    * 由组装层打开设置抽屉并定位到供应商配置;面板不依赖设置界面的实现。
    */
   readonly onOpenProviderSettings?: () => void
+  /** 右侧「对话与审计」抽屉只读空态下，点击引导按钮聚焦画布统一指令栏（issue #192） */
+  readonly onFocusCommandBar?: () => void
+  /** 由改动回执「详情」触发：滚动定位到对应 episode 的执行摘要（issue #193） */
+  readonly focusedEpisode?: { readonly episode: string; readonly nonce: number } | null
 }
 
 function TokenRing({ used, limit }: { readonly used: number; readonly limit: number }) {
@@ -177,22 +165,19 @@ function TokenRing({ used, limit }: { readonly used: number; readonly limit: num
   const circumference = 2 * Math.PI * radius
   const dashOffset = circumference * (1 - ratio)
   const tone = ratio > 0.85 ? '#ef4444' : ratio > 0.6 ? '#f59e0b' : 'currentColor'
-  const usedLabel = formatTokenCount(used)
-  const limitLabel = formatTokenCount(limit)
   return (
     <span
       className="token-ring-wrap"
-      aria-label={`上下文已用 ${usedLabel} / ${limitLabel} tokens`}
-      title={`上下文已用 ${usedLabel} / ${limitLabel} tokens (${Math.round(ratio * 100)}%)`}
+      title={`上下文已用 ${used} / ${limit} tokens (${Math.round(ratio * 100)}%)`}
     >
-      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
         <circle
           cx="8"
           cy="8"
           r={radius}
           fill="none"
           stroke="currentColor"
-          strokeOpacity="0.22"
+          strokeOpacity="0.2"
           strokeWidth="2"
         />
         <circle
@@ -208,30 +193,10 @@ function TokenRing({ used, limit }: { readonly used: number; readonly limit: num
           transform="rotate(-90 8 8)"
         />
       </svg>
+      <span>
+        {formatTokenCount(used)} / {formatTokenCount(limit)}
+      </span>
     </span>
-  )
-}
-
-function CopyReplyButton({ text }: { readonly text: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <button
-      type="button"
-      className={`agent-copy-btn${copied ? ' is-copied' : ''}`}
-      data-testid="agent-copy-reply-btn"
-      aria-label="复制回复"
-      title="复制此条回复"
-      onClick={() => {
-        void copyTextToClipboard(text).then((ok) => {
-          if (!ok) return
-          setCopied(true)
-          window.setTimeout(() => setCopied(false), 1800)
-        })
-      }}
-    >
-      {copied ? <MiniCheck /> : <MiniCopyIcon />}
-      <span>{copied ? '已复制' : '复制'}</span>
-    </button>
   )
 }
 
@@ -364,44 +329,6 @@ function ErrorEntry({ entry, retry, canRetry, onOpenProviderSettings }: ErrorEnt
  * replyTexts 是每条 Agent 回复应当显示的文本(issue #163:与工具结果原文重复的部分已剔除);
  * 去重后无内容可显示的回复返回 null,不渲染空气泡。
  */
-function ThinkingBlock({
-  entry,
-}: {
-  readonly entry: Extract<ChatEntry, { readonly kind: 'agent-thinking' }>
-}) {
-  const [expanded, setExpanded] = useState(false)
-  const previewLine = useMemo(() => {
-    const lines = entry.text
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line !== '')
-    return lines[lines.length - 1] ?? ''
-  }, [entry.text])
-
-  return (
-    <div className={`thinking-block${expanded ? ' is-open' : ''}`} data-testid="thinking-block">
-      <button
-        type="button"
-        className="thinking-summary thinking-toggle-btn"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-      >
-        <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
-        <span className="thinking-label">
-          {entry.done ? `思考过程 · ${entry.text.length} 字` : '正在思考…'}
-        </span>
-        {!expanded && !entry.done && previewLine !== '' && (
-          <span className="thinking-preview-line">{previewLine}</span>
-        )}
-        <span className="thinking-chevron" aria-hidden="true">
-          {expanded ? '▴' : '▾'}
-        </span>
-      </button>
-      {expanded && <div className="thinking-body">{entry.text}</div>}
-    </div>
-  )
-}
-
 function renderEntryNode(
   entry: ChatEntry,
   retry: () => Promise<void>,
@@ -439,7 +366,13 @@ function renderEntryNode(
           <SparklesIcon size={12} />
         </div>
         <div className="message-body">
-          <ThinkingBlock entry={entry} />
+          <details className="thinking-block" data-testid="thinking-block">
+            <summary className="thinking-summary">
+              <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
+              <span>{entry.done ? `思考推理过程 (${entry.text.length} 字)` : '正在深度思考…'}</span>
+            </summary>
+            <div className="thinking-body">{entry.text}</div>
+          </details>
         </div>
       </li>
     )
@@ -460,11 +393,6 @@ function renderEntryNode(
             <MarkdownText content={text} />
             {!entry.done && <span className="streaming-cursor" aria-hidden="true" />}
           </div>
-          {entry.done && (
-            <div className="agent-reply-actions">
-              <CopyReplyButton text={text} />
-            </div>
-          )}
         </div>
       </li>
     )
@@ -490,7 +418,6 @@ function renderEntryNode(
 
 function AgentPanelControlled(props: AgentPanelProps) {
   const harness = useAgentHarness(props.deps, props.canvasId ?? DEFAULT_CANVAS_ID, {
-    previewMode: props.previewMode === true,
     imageMode: props.imageMode ?? 'native',
   })
   return <AgentPanelView {...props} harness={harness} />
@@ -521,25 +448,21 @@ function AgentPanelView({
   composerShortcutHint,
   thinkingEffort = 'none',
   onThinkingEffortChange,
-  activeModelName,
-  defaultModelName,
-  providerLabel,
-  configuredModels,
-  modelGroups,
-  onSelectProviderModel,
-  customModel = '',
-  onCustomModelChange,
-  previewMode = false,
-  onPreviewModeChange,
+  modelControls,
   selectedCount = 0,
   canvasElements,
   onMentionedIdsChange,
   onHoverHighlight,
+  onTransientHighlight,
+  onTransientFocus,
+  onTransientBlur,
   onImportCanvasFile,
   elementLabels,
   revertedEpisodes,
   onRevertEpisode,
   onOpenProviderSettings,
+  onFocusCommandBar,
+  focusedEpisode = null,
 }: AgentPanelProps & { readonly harness: UseAgentHarnessResult }) {
   const isFeed = variant === 'feed'
   const isSidebar = variant === 'sidebar'
@@ -548,6 +471,7 @@ function AgentPanelView({
     records,
     episodes,
     busy,
+    activeTurnId: harnessActiveTurnId,
     send,
     steer,
     pendingSteers,
@@ -557,8 +481,6 @@ function AgentPanelView({
     notice,
     diagnostics,
     pendingApproval,
-    approvePendingTool,
-    rejectPendingTool,
     locked,
   } = harness
   const [input, setInput] = useState('')
@@ -568,13 +490,11 @@ function AgentPanelView({
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
   const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
   const [mentionedElementIds, setMentionedElementIds] = useState<readonly string[]>([])
-  const [rejectReason, setRejectReason] = useState('')
-  const [openComposerMenu, setOpenComposerMenu] = useState<ComposerMenuKind>('none')
+  const panelRootRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const composerInputRef = useRef<HTMLTextAreaElement>(null)
   const contextControlRef = useRef<AddContextControlHandle>(null)
-  const composerControlsRef = useRef<HTMLDivElement>(null)
   const [mentionTurnTracker] = useState(() => {
     let lastIds: readonly string[] = []
     let token = 0
@@ -591,54 +511,24 @@ function AgentPanelView({
   })
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false)
+  const lastUserId = entries.reduce((id, entry) => (entry.kind === 'user' ? entry.id : id), '')
+  const [pausedForMessage, setPausedForMessage] = useState<string | null>(null)
+  const showScrollToBottom = pausedForMessage === lastUserId
   const threadScrollRef = useRef<HTMLDivElement>(null)
-  const autoFollowRef = useRef(true)
   const endRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (openComposerMenu === 'none') return
-    const onPointerDown = (event: PointerEvent) => {
-      if (composerControlsRef.current?.contains(event.target as Node) === true) return
-      setOpenComposerMenu('none')
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpenComposerMenu('none')
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [openComposerMenu])
-
-  // 根据输入行数自适应增高输入框，避免多行提示词被压在固定两行内
-  useLayoutEffect(() => {
-    const textarea = composerInputRef.current
-    if (textarea === null) return
-    textarea.style.height = 'auto'
-    if (textarea.scrollHeight > 0) {
-      textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`
-    }
-  }, [input])
-
   const handleThreadScroll = useCallback(() => {
     const el = threadScrollRef.current
     if (el === null) return
     const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
     if (distanceToBottom > 48) {
-      autoFollowRef.current = false
-      setShowScrollToBottom(true)
+      setPausedForMessage(lastUserId)
     } else if (distanceToBottom <= 28) {
-      autoFollowRef.current = true
-      setShowScrollToBottom(false)
+      setPausedForMessage(null)
     }
-  }, [])
+  }, [lastUserId])
 
   const scrollToBottom = useCallback((smooth: boolean) => {
-    autoFollowRef.current = true
-    setShowScrollToBottom(false)
+    setPausedForMessage(null)
     const el = threadScrollRef.current
     if (el === null) return
     if (smooth && typeof el.scrollTo === 'function') {
@@ -650,14 +540,14 @@ function AgentPanelView({
 
   // 仅当用户停留在底部时跟随新内容自动滚动；用户向上翻看历史时绝不强行拽回底部
   useEffect(() => {
-    if (!threadOpen || isFeed || !autoFollowRef.current) return
+    if (!threadOpen || isFeed || showScrollToBottom) return
     const el = threadScrollRef.current
     if (el !== null) {
       el.scrollTop = el.scrollHeight
     } else {
       endRef.current?.scrollIntoView?.({ block: 'end' })
     }
-  }, [entries, records, busy, pendingApproval, threadOpen, isFeed])
+  }, [entries, records, busy, pendingApproval, threadOpen, isFeed, showScrollToBottom])
 
   const addImages = useCallback(
     async (files: readonly File[]) => {
@@ -827,8 +717,6 @@ function AgentPanelView({
     setPopupMode('closed')
     setImageError(null)
     setThreadOpen(true)
-    autoFollowRef.current = true
-    setShowScrollToBottom(false)
     void send(composed, attached).finally(() => {
       if (mentionTurnTracker.isCurrent(token)) {
         onMentionedIdsChange?.([])
@@ -899,46 +787,60 @@ function AgentPanelView({
     () => entries.filter((entry) => entry.kind !== 'agent-text' || replyTexts.get(entry.id) !== ''),
     [entries, replyTexts],
   )
+  const activeTurnId = useMemo(
+    () => (busy ? (harnessActiveTurnId ?? deriveActiveTurnId(entries, records, busy)) : undefined),
+    [entries, records, busy, harnessActiveTurnId],
+  )
+  const liveStatus = useMemo(
+    () => deriveLiveExecutionStatus(records, { busy, activeTurnId }),
+    [records, busy, activeTurnId],
+  )
+  // 最多只有一个 turn 渲染 exec-live-status，确保运行中 DOM 节点数恒为 1（issue #197）
+  const liveTurnKey = useMemo(() => {
+    if (!isSidebar || liveStatus === null) return null
+    if (liveStatus.turnId !== undefined) {
+      const matched = sidebarTurns.find((turn) => turn.key === liveStatus.turnId)
+      if (matched !== undefined) return matched.key
+    }
+    const byEpisode = sidebarTurns.find((turn) => turn.episodes.includes(liveStatus.episode))
+    return byEpisode?.key ?? null
+  }, [isSidebar, liveStatus, sidebarTurns])
 
   const isEmpty = entries.length === 0 && records.length === 0
-  const isMock =
-    activeMode !== undefined
-      ? activeMode === 'mock'
-      : modeLabel.toLowerCase().includes('mock') || modeLabel.includes('离线演示')
+  const isMock = modeLabel.toLowerCase().includes('mock')
+
+  useEffect(() => {
+    if (!focusedEpisode || panelRootRef.current === null) return
+    const target = Array.from(
+      panelRootRef.current.querySelectorAll<HTMLElement>('[data-testid="exec-episode-summary"]'),
+    ).find((node) => node.getAttribute('data-episode') === focusedEpisode.episode)
+    target?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+  }, [focusedEpisode])
 
   return (
     <section
+      ref={panelRootRef}
       className={isFeed ? 'agent-feed' : isSidebar ? 'agent-sidebar-panel' : 'agent-dock'}
       aria-label="Agent 面板"
     >
       {isEmpty && isSidebar && (
-        <div className="sidebar-agent-empty">
+        <div className="sidebar-agent-empty" data-testid="drawer-agent-empty">
           <div className="sidebar-agent-empty-orb">
             <SparklesIcon size={20} />
           </div>
-          <strong>AI 画布助手</strong>
-          <p>直接描述你想画的流程图、架构图或修改意见，画布会同步更新。</p>
-          <div className="sidebar-agent-chips">
-            {SUGGESTIONS.map((suggestion) => {
-              const SuggestionIcon = suggestion.icon
-              return (
-                <button
-                  key={suggestion.title}
-                  type="button"
-                  className="dock-suggestion"
-                  disabled={busy || locked}
-                  onClick={() => {
-                    autoFollowRef.current = true
-                    setShowScrollToBottom(false)
-                    void send(suggestion.prompt)
-                  }}
-                >
-                  <SuggestionIcon size={13} />
-                  {suggestion.title}
-                </button>
-              )
-            })}
-          </div>
+          <strong>对话与执行历史</strong>
+          <p>在画布统一指令栏下达指令后，对话内容与每一步工具调用记录会实时同步到这里。</p>
+          {onFocusCommandBar !== undefined && (
+            <button
+              type="button"
+              className="dock-suggestion"
+              data-testid="drawer-focus-command-bar-btn"
+              onClick={onFocusCommandBar}
+            >
+              <SparklesIcon size={13} />
+              前往画布指令栏
+            </button>
+          )}
         </div>
       )}
 
@@ -972,14 +874,7 @@ function AgentPanelView({
                   const visibleReplies = replyAndErrors.filter(
                     (entry) => entry.kind !== 'agent-text' || replyTexts.get(entry.id) !== '',
                   )
-                  const mutatedEp = turn.records.find(
-                    (rec) =>
-                      rec.status === 'success' &&
-                      rec.result?.ok === true &&
-                      rec.result.transaction !== undefined,
-                  )?.episode
-                  const isTurnReverted =
-                    mutatedEp !== undefined && (revertedEpisodes?.has(mutatedEp) ?? false)
+                  const isLiveTurn = liveStatus !== null && liveTurnKey === turn.key
 
                   return (
                     <div key={turn.key} className="sidebar-turn-group">
@@ -996,56 +891,44 @@ function AgentPanelView({
                           )}
                         </ol>
                       )}
-                      {turn.records.length > 0 &&
-                        (() => {
-                          const total = turn.records.length
-                          const runningRec = turn.records.find((r) => r.status === 'running')
-                          const failedCount = turn.records.filter(
-                            (r) => r.status === 'failure',
-                          ).length
-                          const summaryText =
-                            runningRec !== undefined
-                              ? `正在执行「${formatToolDisplayName(runningRec.toolName)}」…（${total} 步）`
-                              : failedCount > 0
-                                ? `执行了 ${total} 步操作（${failedCount} 步失败）`
-                                : `已完成 ${total} 步操作`
-                          return (
-                            <details
-                              className={`turn-tools-collapse${failedCount > 0 ? ' has-failure' : ''}`}
-                              data-testid="turn-tools-collapse"
-                            >
-                              <summary className="turn-tools-summary">
-                                <span
-                                  className={`turn-tools-dot${runningRec !== undefined ? ' is-running' : failedCount > 0 ? ' is-failed' : ''}`}
-                                  aria-hidden="true"
+                      {turn.records.length > 0 && (
+                        <div className="sidebar-turn-tools" aria-label="执行记录">
+                          {isLiveTurn ? (
+                            <LiveExecutionStatusRow
+                              status={liveStatus}
+                              latestFailure={findLatestLiveFailure(turn.records, {
+                                turnId: liveStatus.turnId,
+                                episode: liveStatus.episode,
+                              })}
+                            />
+                          ) : (
+                            turn.episodes.map((ep) => {
+                              const epRecords = turn.records.filter((r) => r.episode === ep)
+                              // 编号按全局 episode 顺序,而非单 turn 内索引(每轮通常仅 1 个 episode);
+                              // 未登记的 episode 回落到本轮顺序,避免显示「指令 0」。
+                              const globalIndex = episodes.indexOf(ep)
+                              const episodeNumber =
+                                globalIndex >= 0 ? globalIndex + 1 : turn.episodes.indexOf(ep) + 1
+                              return (
+                                <EpisodeExecutionGroup
+                                  key={ep}
+                                  episode={ep}
+                                  episodeNumber={episodeNumber}
+                                  records={epRecords}
+                                  onHighlight={deps.onHighlight}
+                                  elementLabels={elementLabels}
+                                  isReverted={revertedEpisodes?.has(ep) ?? false}
+                                  onRevertEpisode={onRevertEpisode}
+                                  onTransientHighlight={onTransientHighlight}
+                                  onTransientFocus={onTransientFocus}
+                                  onTransientBlur={onTransientBlur}
+                                  inline
                                 />
-                                <span>{summaryText}</span>
-                                <span className="turn-tools-hint">详情</span>
-                              </summary>
-                              <div className="sidebar-turn-tools" aria-label="执行记录">
-                                {turn.episodes.map((ep) => {
-                                  const epRecords = turn.records.filter((r) => r.episode === ep)
-                                  return (
-                                    <div
-                                      key={ep}
-                                      className="exec-group inline-exec"
-                                      data-episode={ep}
-                                    >
-                                      {epRecords.map((record) => (
-                                        <RecordCard
-                                          key={record.callId}
-                                          record={record}
-                                          onHighlight={deps.onHighlight}
-                                          elementLabels={elementLabels}
-                                        />
-                                      ))}
-                                    </div>
-                                  )
-                                })}
-                              </div>
-                            </details>
-                          )
-                        })()}
+                              )
+                            })
+                          )}
+                        </div>
+                      )}
                       {visibleReplies.length > 0 && (
                         <ol className="message-list">
                           {visibleReplies.map((entry) =>
@@ -1059,32 +942,17 @@ function AgentPanelView({
                           )}
                         </ol>
                       )}
-                      {mutatedEp !== undefined && onRevertEpisode !== undefined && (
-                        <div className="sidebar-turn-footer">
-                          {isTurnReverted ? (
-                            <span className="exec-reverted-badge">本轮改动已撤回</span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="exec-revert-btn"
-                              onClick={() => onRevertEpisode(mutatedEp)}
-                            >
-                              撤回本轮 AI 改动
-                            </button>
-                          )}
-                        </div>
-                      )}
                     </div>
                   )
                 })}
-                {busy && (
+                {busy && liveStatus === null && (
                   <div className="typing-row sidebar-typing">
                     <span className="typing-dots" aria-hidden="true">
                       <span />
                       <span />
                       <span />
                     </span>
-                    AI 正在处理…
+                    Agent 正在执行…
                   </div>
                 )}
               </div>
@@ -1128,6 +996,11 @@ function AgentPanelView({
                   elementLabels={elementLabels}
                   revertedEpisodes={revertedEpisodes}
                   onRevertEpisode={onRevertEpisode}
+                  busy={busy}
+                  activeTurnId={activeTurnId}
+                  onTransientHighlight={onTransientHighlight}
+                  onTransientFocus={onTransientFocus}
+                  onTransientBlur={onTransientBlur}
                 />
               </>
             )}
@@ -1149,400 +1022,278 @@ function AgentPanelView({
         </div>
       )}
 
-      {pendingApproval !== null && (
-        <div
-          className={`dryrun-approval-card${pendingApproval.reason === 'destructive-delete' ? ' is-destructive' : ''}`}
-          data-testid="dryrun-approval-card"
-          data-approval-reason={pendingApproval.reason ?? 'preview'}
-          role="region"
-          aria-label={
-            pendingApproval.reason === 'destructive-delete' ? '批量删除保护确认' : '执行前预览确认'
-          }
+      {!isSidebar && (
+        <form
+          className="agent-composer"
+          onSubmit={(event) => {
+            event.preventDefault()
+            handleSubmit()
+          }}
+          onDragOver={(event) => {
+            if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+          }}
+          onDrop={(event) => {
+            if (busy || locked) return
+            const files = imageFilesFromTransfer(event.dataTransfer)
+            if (files.length === 0) return
+            event.preventDefault()
+            void addImages(files)
+          }}
         >
-          <div className="dryrun-approval-head">
-            <strong>
-              {pendingApproval.reasonLabel ?? `待确认画布变更：${pendingApproval.call.toolName}`}
-            </strong>
-            <span>
-              {pendingApproval.reason === 'destructive-delete'
-                ? '涉及 3 个及以上元素，已自动拦截待确认'
-                : '预览已叠加在画布上'}
-            </span>
-          </div>
-          <div className="dryrun-approval-stats">
-            {pendingApproval.plan.creates.length > 0 && (
-              <span className="dryrun-badge kind-create">
-                新增 {pendingApproval.plan.creates.length}
-              </span>
-            )}
-            {pendingApproval.plan.updates.length > 0 && (
-              <span className="dryrun-badge kind-update">
-                修改 {pendingApproval.plan.updates.length}
-              </span>
-            )}
-            {pendingApproval.plan.deletes.length > 0 && (
-              <span className="dryrun-badge kind-delete">
-                删除 {pendingApproval.plan.deletes.length}
-              </span>
-            )}
-          </div>
-          <input
-            type="text"
-            className="dryrun-reject-input"
-            placeholder="如需拒绝，可输入调整说明（可选）…"
-            value={rejectReason}
-            onChange={(event) => setRejectReason(event.target.value)}
-          />
-          <div className="dryrun-approval-actions">
-            <button
-              type="button"
-              className="dryrun-btn reject"
-              data-testid="dryrun-reject-btn"
-              onClick={() => {
-                const reason = rejectReason
-                setRejectReason('')
-                rejectPendingTool(reason)
-              }}
-            >
-              拒绝并调整
-            </button>
-            <button
-              type="button"
-              className="dryrun-btn approve"
-              data-testid="dryrun-approve-btn"
-              onClick={() => {
-                setRejectReason('')
-                approvePendingTool()
-              }}
-            >
-              确认应用到画布
-            </button>
-          </div>
-        </div>
-      )}
-
-      <form
-        className="agent-composer"
-        onSubmit={(event) => {
-          event.preventDefault()
-          handleSubmit()
-        }}
-        onDragOver={(event) => {
-          if (event.dataTransfer.types.includes('Files')) event.preventDefault()
-        }}
-        onDrop={(event) => {
-          if (busy || locked) return
-          const files = imageFilesFromTransfer(event.dataTransfer)
-          if (files.length === 0) return
-          event.preventDefault()
-          void addImages(files)
-        }}
-      >
-        {!isSidebar && (
-          <div className="composer-head">
-            <div className="agent-orb">
-              <SparklesIcon size={16} />
-            </div>
-            <div className="composer-title">
-              <strong>Agent</strong>
-              <span>{isMock ? '离线演示模式' : modeLabel}</span>
-            </div>
-            {showModeSelect && modeOptions !== undefined && modeOptions.length > 1 && (
-              <ModeSelect
-                className="composer-mode"
-                options={modeOptions}
-                value={activeMode ?? modeOptions[0]?.value ?? ''}
-                onChange={(next) => onModeChange?.(next)}
-                busy={busy || locked}
-                fallbackLabel={modeLabel}
-                onOpenSettings={onOpenProviderSettings}
-              />
-            )}
-            {!isEmpty && !isFeed && (
-              <button
-                type="button"
-                className="dock-toggle"
-                aria-label={threadOpen ? '收起对话' : '展开对话'}
-                title={threadOpen ? '收起对话' : '展开对话'}
-                onClick={() => setThreadOpen((open) => !open)}
-              >
-                <ChevronIcon size={14} className={threadOpen ? 'rotated' : ''} />
-              </button>
-            )}
-          </div>
-        )}
-
-        {isEmpty && !isFeed && !isSidebar && (
-          <div className="dock-suggestions">
-            {SUGGESTIONS.map((suggestion) => {
-              const SuggestionIcon = suggestion.icon
-              return (
+          {!isSidebar && (
+            <div className="composer-head">
+              <div className="agent-orb">
+                <SparklesIcon size={16} />
+              </div>
+              <div className="composer-title">
+                <strong>Agent</strong>
+                <span>{isMock ? 'Mock · 离线演示模式' : `${modeLabel} · 实时模型`}</span>
+              </div>
+              {showModeSelect && modeOptions !== undefined && modeOptions.length > 1 && (
+                <ModeSelect
+                  className="composer-mode"
+                  options={modeOptions}
+                  value={activeMode ?? modeOptions[0]?.value ?? ''}
+                  onChange={(next) => onModeChange?.(next)}
+                  busy={busy || locked}
+                  fallbackLabel={modeLabel}
+                />
+              )}
+              {!isEmpty && !isFeed && (
                 <button
-                  key={suggestion.title}
                   type="button"
-                  className="dock-suggestion"
-                  disabled={busy || locked}
-                  onClick={() => {
-                    setThreadOpen(true)
-                    void send(suggestion.prompt)
-                  }}
+                  className="dock-toggle"
+                  aria-label={threadOpen ? '收起对话' : '展开对话'}
+                  title={threadOpen ? '收起对话' : '展开对话'}
+                  onClick={() => setThreadOpen((open) => !open)}
                 >
-                  <SuggestionIcon size={13} />
-                  {suggestion.title}
+                  <ChevronIcon size={14} className={threadOpen ? 'rotated' : ''} />
                 </button>
-              )
-            })}
-          </div>
-        )}
+              )}
+            </div>
+          )}
 
-        <div className="composer-shell">
-          <ContextChipsRail
-            activeSkill={activeSkill}
-            onRemoveSkill={() => setActiveSkill(null)}
-            mentionedElements={mentionedElements}
-            onRemoveMention={(id) =>
-              setMentionedElementIds((current) => current.filter((itemId) => itemId !== id))
-            }
-            onHoverElement={handleHoverMention}
-            selectedCount={selectedCount}
-          />
-          {images.length > 0 && (
-            <div className="composer-image-rail" aria-label="待发送图片">
-              {images.map((image, index) => (
-                <div className="composer-image-item" key={`${image.name ?? 'image'}-${index}`}>
-                  <img
-                    src={`data:${image.mediaType};base64,${image.data}`}
-                    alt={image.name ?? `附图 ${index + 1}`}
-                    className="composer-image"
-                  />
+          {isEmpty && !isFeed && !isSidebar && (
+            <div className="dock-suggestions">
+              {SUGGESTIONS.map((suggestion) => {
+                const SuggestionIcon = suggestion.icon
+                return (
                   <button
+                    key={suggestion.title}
                     type="button"
-                    className="composer-image-remove"
-                    aria-label={`移除图片 ${index + 1}`}
-                    onClick={() => setImages((current) => current.filter((_, i) => i !== index))}
+                    className="dock-suggestion"
+                    disabled={busy || locked}
+                    onClick={() => {
+                      setThreadOpen(true)
+                      void send(suggestion.prompt)
+                    }}
                   >
-                    ×
+                    <SuggestionIcon size={13} />
+                    {suggestion.title}
                   </button>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
-          {imageError !== null && (
-            <div className="composer-image-error" role="alert">
-              {imageError}
-            </div>
-          )}
-          {pendingSteers.length > 0 && (
-            <div
-              className="composer-steer-rail"
-              data-testid="pending-steers-rail"
-              aria-label="待生效纠偏"
-            >
-              {pendingSteers.map((item, idx) => (
-                <span key={`${item}-${idx}`} className="composer-steer-chip">
-                  待生效纠偏：{item}
-                </span>
-              ))}
-            </div>
-          )}
-          <textarea
-            ref={composerInputRef}
-            aria-label="指令输入"
-            data-agent-input
-            className="composer-input"
-            rows={isSidebar ? 2 : 1}
-            value={input}
-            onChange={(event) => {
-              setDismissedTriggerKey(null)
-              setInput(event.target.value)
-            }}
-            onPaste={(event) => {
-              if (busy || locked) return
-              const files = imageFilesFromTransfer(event.clipboardData)
-              if (files.length === 0) return
-              event.preventDefault()
-              void addImages(files)
-            }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return
-              if (contextControlRef.current?.handleEditorKeyDown(event) === true) {
-                return
-              }
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault()
-                handleSubmit()
-              }
-            }}
-            placeholder={
-              pendingApproval !== null
-                ? '请先在上方确认卡片中批准或拒绝待执行改动…'
-                : busy
-                  ? 'AI 正在生成中：直接输入可实时补充要求（Enter 发送）…'
-                  : (activeSkill?.placeholder ??
-                    (isSidebar
-                      ? '描述你想画的内容，或键入 / 选技能、@ 引用元素…'
-                      : '描述你想画的内容，键入 / 选技能或粘贴图片…'))
-            }
-            disabled={locked || pendingApproval !== null}
+
+          <WorkbenchControls
+            model={modelControls}
+            effort={thinkingEffort}
+            onEffort={onThinkingEffortChange}
           />
-          <div className="composer-actions" ref={composerControlsRef}>
-            <AddContextControl
-              ref={contextControlRef}
-              mode={effectivePopupMode}
-              onModeChange={handlePopupModeChange}
-              disabled={composerBlocked}
-              canUploadImages={images.length < MAX_IMAGES}
-              onPickImages={() => fileInputRef.current?.click()}
-              {...(canvasElements !== undefined
-                ? {
-                    canvasElements,
-                    mentionedIds: mentionedIdSet,
-                    onToggleMention: handleToggleMention,
-                    onHoverElement: handleHoverMention,
-                  }
-                : {})}
-              activeSkillId={activeSkill?.id ?? null}
-              onSelectSkill={handleSelectSkill}
-              {...(onImportCanvasFile !== undefined
-                ? { onImportCanvasFile: () => importInputRef.current?.click() }
-                : {})}
-              {...(inlineActive && inlineTrigger !== null && popupMode === 'closed'
-                ? { inlineQuery: inlineTrigger.query }
-                : {})}
-              placement="up"
+
+          <div className="composer-shell">
+            <ContextChipsRail
+              activeSkill={activeSkill}
+              onRemoveSkill={() => setActiveSkill(null)}
+              mentionedElements={mentionedElements}
+              onRemoveMention={(id) =>
+                setMentionedElementIds((current) => current.filter((itemId) => itemId !== id))
+              }
+              onHoverElement={handleHoverMention}
+              selectedCount={selectedCount}
             />
-
-            {onCustomModelChange !== undefined && (
-              <ModelConfigSelect
-                isMock={isMock}
-                activeModelName={activeModelName}
-                defaultModelName={defaultModelName}
-                providerLabel={providerLabel}
-                configuredModels={configuredModels}
-                modelGroups={modelGroups}
-                onSelectProviderModel={onSelectProviderModel}
-                customModel={customModel}
-                onCustomModelChange={onCustomModelChange}
-                modeOptions={modeOptions}
-                activeMode={activeMode}
-                onModeChange={onModeChange}
-                onOpenSettings={onOpenProviderSettings}
-                open={openComposerMenu === 'model'}
-                onToggle={() =>
-                  setOpenComposerMenu((prev) => (prev === 'model' ? 'none' : 'model'))
-                }
-                onClose={() => setOpenComposerMenu('none')}
-                disabled={busy}
-                placement="up"
-                align="left"
-              />
+            {images.length > 0 && (
+              <div className="composer-image-rail" aria-label="待发送图片">
+                {images.map((image, index) => (
+                  <div className="composer-image-item" key={`${image.name ?? 'image'}-${index}`}>
+                    <img
+                      src={`data:${image.mediaType};base64,${image.data}`}
+                      alt={image.name ?? `附图 ${index + 1}`}
+                      className="composer-image"
+                    />
+                    <button
+                      type="button"
+                      className="composer-image-remove"
+                      aria-label={`移除图片 ${index + 1}`}
+                      onClick={() => setImages((current) => current.filter((_, i) => i !== index))}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
-
-            {onThinkingEffortChange !== undefined && (
-              <ThinkingEffortSelect
-                value={thinkingEffort}
-                onChange={onThinkingEffortChange}
-                open={openComposerMenu === 'thinking'}
-                onToggle={() =>
-                  setOpenComposerMenu((prev) => (prev === 'thinking' ? 'none' : 'thinking'))
-                }
-                onClose={() => setOpenComposerMenu('none')}
-                disabled={busy}
-                placement="up"
-                align="left"
-              />
+            {imageError !== null && (
+              <div className="composer-image-error" role="alert">
+                {imageError}
+              </div>
             )}
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              multiple
-              data-testid="agent-image-input"
-              style={{ display: 'none' }}
+            {pendingSteers.length > 0 && (
+              <div
+                className="composer-steer-rail"
+                data-testid="pending-steers-rail"
+                aria-label="待生效纠偏"
+              >
+                {pendingSteers.map((item, idx) => (
+                  <span key={`${item}-${idx}`} className="composer-steer-chip">
+                    待生效纠偏：{item}
+                  </span>
+                ))}
+              </div>
+            )}
+            <textarea
+              ref={composerInputRef}
+              aria-label="指令输入"
+              data-agent-input
+              className="composer-input"
+              rows={isSidebar ? 2 : 1}
+              value={input}
               onChange={(event) => {
-                const files = [...(event.target.files ?? [])]
-                event.target.value = ''
+                setDismissedTriggerKey(null)
+                setInput(event.target.value)
+              }}
+              onPaste={(event) => {
+                if (busy || locked) return
+                const files = imageFilesFromTransfer(event.clipboardData)
+                if (files.length === 0) return
+                event.preventDefault()
                 void addImages(files)
               }}
-            />
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".json,.repro.json,application/json"
-              data-testid="agent-import-input"
-              style={{ display: 'none' }}
-              onChange={(event) => {
-                const file = event.target.files?.[0]
-                event.target.value = ''
-                if (file) onImportCanvasFile?.(file)
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                if (contextControlRef.current?.handleEditorKeyDown(event) === true) {
+                  return
+                }
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  handleSubmit()
+                }
               }}
+              placeholder={
+                pendingApproval !== null
+                  ? '请先在上方确认卡片中批准或拒绝待执行改动…'
+                  : busy
+                    ? 'Agent 运行中：输入补充要求可实时纠偏（Enter 发送纠偏）…'
+                    : (activeSkill?.placeholder ??
+                      (isSidebar
+                        ? '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
+                        : '描述你想创建的画布内容，键入 / 选用技能或粘贴图片…'))
+              }
+              disabled={locked || pendingApproval !== null}
             />
-            <span className="composer-spacer" />
-
-            {onPreviewModeChange !== undefined && (
-              <ApplyModeSelect
-                previewMode={previewMode}
-                onChange={onPreviewModeChange}
-                open={openComposerMenu === 'apply'}
-                onToggle={() =>
-                  setOpenComposerMenu((prev) => (prev === 'apply' ? 'none' : 'apply'))
-                }
-                onClose={() => setOpenComposerMenu('none')}
+            <div className="composer-actions">
+              <AddContextControl
+                ref={contextControlRef}
+                mode={effectivePopupMode}
+                onModeChange={handlePopupModeChange}
+                disabled={composerBlocked}
+                canUploadImages={images.length < MAX_IMAGES}
+                onPickImages={() => fileInputRef.current?.click()}
+                {...(canvasElements !== undefined
+                  ? {
+                      canvasElements,
+                      mentionedIds: mentionedIdSet,
+                      onToggleMention: handleToggleMention,
+                      onHoverElement: handleHoverMention,
+                    }
+                  : {})}
+                activeSkillId={activeSkill?.id ?? null}
+                onSelectSkill={handleSelectSkill}
+                {...(onImportCanvasFile !== undefined
+                  ? { onImportCanvasFile: () => importInputRef.current?.click() }
+                  : {})}
+                {...(inlineActive && inlineTrigger !== null && popupMode === 'closed'
+                  ? { inlineQuery: inlineTrigger.query }
+                  : {})}
                 placement="up"
-                align="right"
               />
-            )}
-            {diagnostics.request !== undefined && (
-              <TokenRing
-                used={diagnostics.request.estimatedTokens}
-                limit={diagnostics.request.contextWindow}
-              />
-            )}
-            {busy ? (
-              <div className="composer-busy-actions">
-                {pendingApproval === null && input.trim() !== '' && (
-                  <button
-                    type="submit"
-                    className="composer-steer-btn"
-                    data-testid="steer-send-btn"
-                    aria-label="发送纠偏"
-                    title="在下一步推理前注入实时纠偏，不强行中断当前轮"
-                  >
-                    发送纠偏
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="send-btn stop-btn"
-                  aria-label="停止"
-                  onClick={stop}
-                >
-                  <StopIcon size={15} />
-                </button>
-              </div>
-            ) : (
               <button
-                type="submit"
-                className="send-btn"
-                aria-label="发送"
-                title={
-                  composerShortcutHint !== undefined ? `发送 (${composerShortcutHint})` : '发送'
-                }
-                disabled={
-                  locked ||
-                  (input.trim() === '' &&
-                    images.length === 0 &&
-                    activeSkill === null &&
-                    mentionedElements.length === 0)
-                }
+                type="button"
+                className="composer-btn"
+                aria-label="添加图片"
+                title="上传参考图片（也支持直接粘贴）"
+                disabled={busy || locked || images.length >= MAX_IMAGES}
+                onClick={() => fileInputRef.current?.click()}
               >
-                <SendIcon size={15} />
+                <PaperclipIcon size={15} />
               </button>
-            )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                multiple
+                data-testid="agent-image-input"
+                style={{ display: 'none' }}
+                onChange={(event) => {
+                  const files = [...(event.target.files ?? [])]
+                  event.target.value = ''
+                  void addImages(files)
+                }}
+              />
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".json,.repro.json,application/json"
+                data-testid="agent-import-input"
+                style={{ display: 'none' }}
+                onChange={(event) => {
+                  const file = event.target.files?.[0]
+                  event.target.value = ''
+                  if (file) onImportCanvasFile?.(file)
+                }}
+              />
+              <span className="composer-spacer" />
+              {busy ? (
+                <div className="composer-busy-actions">
+                  {pendingApproval === null && input.trim() !== '' && (
+                    <button
+                      type="submit"
+                      className="composer-steer-btn"
+                      data-testid="steer-send-btn"
+                      aria-label="发送纠偏"
+                      title="在下一步推理前注入实时纠偏，不强行中断当前轮"
+                    >
+                      发送纠偏
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="send-btn stop-btn"
+                    aria-label="停止"
+                    onClick={stop}
+                  >
+                    <StopIcon size={15} />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="submit"
+                  className="send-btn"
+                  aria-label="发送"
+                  disabled={
+                    locked ||
+                    (input.trim() === '' &&
+                      images.length === 0 &&
+                      activeSkill === null &&
+                      mentionedElements.length === 0)
+                  }
+                >
+                  <SendIcon size={15} />
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-        {(locked || notice !== null || diagnostics.compactionCount > 0) && (
           <div className="composer-hint">
             {locked ? (
               <span className="composer-notice">另一个标签页正在使用当前画布，当前页为只读</span>
@@ -1550,15 +1301,24 @@ function AgentPanelView({
               <span className="composer-notice" role="status">
                 {notice}
               </span>
+            ) : composerShortcutHint !== undefined ? (
+              <span data-testid="composer-shortcut-hint">{composerShortcutHint}</span>
             ) : null}
-            {diagnostics.compactionCount > 0 && (
-              <span className="composer-diagnostics-readout">
-                <span>已压缩 {diagnostics.compactionCount} 次</span>
-              </span>
-            )}
+            <span className="composer-diagnostics-readout">
+              <span>{modeLabel}</span>
+              {diagnostics.request !== undefined && (
+                <TokenRing
+                  used={diagnostics.request.estimatedTokens}
+                  limit={diagnostics.request.contextWindow}
+                />
+              )}
+              {diagnostics.compactionCount > 0 && (
+                <span>· 已压缩 {diagnostics.compactionCount} 次</span>
+              )}
+            </span>
           </div>
-        )}
-      </form>
+        </form>
+      )}
     </section>
   )
 }

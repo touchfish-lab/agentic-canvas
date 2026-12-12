@@ -3,15 +3,20 @@
  */
 
 import { createServer } from 'node:http'
-import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  ProviderConfigValidationError,
   createProviderConfigStore,
+  findProviderPreset,
   handleProviderSettings,
   handleProviderTest,
+  isBlockedSsrfIp,
   isLoopbackAddress,
+  isProviderPresetId,
+  isProviderProtocol,
   maskApiKey,
   normalizeBaseURL,
 } from '../provider-config.js'
@@ -124,7 +129,7 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
     expect(updated.model).toBe('deepseek-reasoner')
     expect(updated.apiKeyMasked).toBe('sk-d***9876')
     expect(store.getProxyOptions().openaiKey).toBe(secret)
-    expect(store.getWebSearchOptions().apiKey).toBe('sk-env-fallback-1111')
+    expect(store.getWebSearchOptions().apiKey).toBeUndefined()
     expect(store.getVisionOptions().apiKey).toBe('sk-env-fallback-1111')
 
     // 重置后删除磁盘文件并自动回退至 .env
@@ -462,7 +467,7 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
       model: 'custom-model-1',
       apiKey: 'sk-custom-1234',
     })
-    expect(customOpenAI.providerLabel).toBe('自定义')
+    expect(customOpenAI.providerLabel).toBe('gateway.example.com')
 
     const customAnthropic = store.update({
       activePreset: 'custom-anthropic',
@@ -471,11 +476,534 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
       model: 'claude-sonnet-4-20250514',
       apiKey: 'sk-ant-custom-1234',
     })
-    expect(customAnthropic.providerLabel).toBe('自定义')
+    expect(customAnthropic.providerLabel).toBe('claude-proxy.example.com')
 
     for (const preset of customAnthropic.presets) {
       expect(preset.label).not.toContain('兼容')
       expect(preset.shortLabel).not.toContain('兼容')
     }
+  })
+
+  it('SSRF IPv4/IPv6/元数据主机与预设/协议判定边界覆盖', () => {
+    expect(findProviderPreset(undefined)).toBeUndefined()
+    expect(findProviderPreset('unknown')).toBeUndefined()
+    expect(findProviderPreset('anthropic')?.protocol).toBe('anthropic')
+    expect(isProviderPresetId('deepseek')).toBe(true)
+    expect(isProviderPresetId('nope')).toBe(false)
+    expect(isProviderPresetId(123)).toBe(false)
+    expect(isProviderProtocol('openai-compatible')).toBe(true)
+    expect(isProviderProtocol('anthropic')).toBe(true)
+    expect(isProviderProtocol('grpc')).toBe(false)
+
+    // isBlockedSsrfIp 覆盖空串、IPv6 未指定/EC2 元数据/链路本地、IPv4-mapped IPv6、0.0.0.0/8 与公网放行
+    expect(isBlockedSsrfIp('')).toBe(true)
+    expect(isBlockedSsrfIp('::')).toBe(true)
+    expect(isBlockedSsrfIp('0:0:0:0:0:0:0:0')).toBe(true)
+    expect(isBlockedSsrfIp('fd00:ec2::254')).toBe(true)
+    expect(isBlockedSsrfIp('[fe80::1%eth0]')).toBe(true)
+    expect(isBlockedSsrfIp('febf::1234')).toBe(true)
+    expect(isBlockedSsrfIp('::ffff:169.254.169.254')).toBe(true)
+    expect(isBlockedSsrfIp('0.1.2.3')).toBe(true)
+    expect(isBlockedSsrfIp('169.254.10.20')).toBe(true)
+    expect(isBlockedSsrfIp('100.100.100.200')).toBe(true)
+    expect(isBlockedSsrfIp('93.184.216.34')).toBe(false)
+    expect(isBlockedSsrfIp('127.0.0.1')).toBe(false)
+
+    // normalizeBaseURL 拒绝元数据域名与锚点，允许公网 IP
+    expect(() => normalizeBaseURL('http://metadata.google.internal/computeMetadata')).toThrow(
+      ProviderConfigValidationError,
+    )
+    expect(() => normalizeBaseURL('https://api.openai.com/v1#frag')).toThrow(/查询参数或锚点/)
+    expect(normalizeBaseURL('https://93.184.216.34/v1/')).toBe('https://93.184.216.34/v1')
+  })
+
+  it('落盘配置重载、损坏文件静默降级、ignoreStoredProviderConfig 与多种 env 预设推断', () => {
+    const configPath = makeTempConfigPath()
+
+    // 1. 合法落盘配置可被新实例完整读取（含非法 updatedAt 兜底）
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        version: 1,
+        activePreset: 'anthropic',
+        protocol: 'anthropic',
+        baseURL: 'https://api.anthropic.com/v1/',
+        model: 'claude-sonnet-4-20250514',
+        apiKey: 'sk-ant-disk-123456',
+        reuseForSearch: true,
+        reuseForVision: false,
+        updatedAt: 'not-a-number',
+      }),
+      'utf8',
+    )
+    const reloaded = createProviderConfigStore({}, { configPath })
+    expect(reloaded.getPublicView()).toMatchObject({
+      source: 'file',
+      configured: true,
+      activePreset: 'anthropic',
+      protocol: 'anthropic',
+      reuseForSearch: true,
+      reuseForVision: false,
+    })
+    expect(typeof reloaded.getPublicView().updatedAt).toBe('number')
+    expect(reloaded.getProxyOptions()).toMatchObject({
+      anthropicKey: 'sk-ant-disk-123456',
+      anthropicBaseURL: 'https://api.anthropic.com/v1',
+    })
+    expect(reloaded.getWebSearchOptions()).toMatchObject({
+      apiKey: 'sk-ant-disk-123456',
+      baseURL: 'https://api.anthropic.com/v1',
+      model: 'claude-sonnet-4-20250514',
+    })
+
+    // 2. ignoreStoredProviderConfig=true 忽略磁盘配置
+    const ignored = createProviderConfigStore({}, { configPath, ignoreStoredProviderConfig: true })
+    expect(ignored.getPublicView().source).toBe('none')
+
+    // 3. 损坏 JSON / 非法预设 / 含 SSRF URL 的落盘文件均安全回退 env
+    const corruptPath = makeTempConfigPath()
+    writeFileSync(corruptPath, '{bad json', 'utf8')
+    expect(createProviderConfigStore({}, { configPath: corruptPath }).getPublicView().source).toBe(
+      'none',
+    )
+
+    writeFileSync(
+      corruptPath,
+      JSON.stringify({
+        activePreset: 'invalid-preset',
+        protocol: 'openai-compatible',
+        baseURL: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+      }),
+      'utf8',
+    )
+    expect(createProviderConfigStore({}, { configPath: corruptPath }).getPublicView().source).toBe(
+      'none',
+    )
+
+    writeFileSync(
+      corruptPath,
+      JSON.stringify({
+        activePreset: 'custom-openai',
+        protocol: 'openai-compatible',
+        baseURL: 'http://169.254.169.254/latest',
+        model: 'gpt-4o-mini',
+      }),
+      'utf8',
+    )
+    expect(createProviderConfigStore({}, { configPath: corruptPath }).getPublicView().source).toBe(
+      'none',
+    )
+
+    // 4. env 预设推断：Anthropic 默认/自定义、OpenRouter、Ollama 免 Key、DeepSeek、Custom OpenAI
+    const antAuto = createProviderConfigStore(
+      {
+        ANTHROPIC_API_KEY: 'sk-ant-env-1234',
+        ANTHROPIC_BASE_URL: 'https://proxy.claude.example/v1/',
+      },
+      { configPath: makeTempConfigPath() },
+    )
+    expect(antAuto.getPublicView()).toMatchObject({
+      source: 'env',
+      activePreset: 'custom-anthropic',
+      protocol: 'anthropic',
+      configured: true,
+    })
+
+    const antUnconfigured = createProviderConfigStore(
+      { VITE_AGENT_PROVIDER: 'anthropic' },
+      { configPath: makeTempConfigPath() },
+    )
+    expect(antUnconfigured.getPublicView()).toMatchObject({
+      source: 'none',
+      activePreset: 'anthropic',
+      configured: false,
+    })
+
+    const openRouterEnv = createProviderConfigStore(
+      {
+        OPENAI_API_KEY: 'sk-or-env-9999',
+        OPENAI_BASE_URL: 'https://openrouter.ai/api/v1/',
+      },
+      { configPath: makeTempConfigPath() },
+    )
+    expect(openRouterEnv.getPublicView().activePreset).toBe('openrouter')
+
+    const ollamaEnv = createProviderConfigStore(
+      {
+        VITE_AGENT_PROVIDER: 'openai-compatible',
+        OPENAI_BASE_URL: 'http://127.0.0.1:11434/v1',
+      },
+      { configPath: makeTempConfigPath() },
+    )
+    expect(ollamaEnv.getPublicView()).toMatchObject({
+      source: 'env',
+      activePreset: 'ollama',
+      configured: true,
+    })
+    expect(ollamaEnv.getProxyOptions().openaiKey).toBe('ollama')
+
+    const customOpenAiEnv = createProviderConfigStore(
+      {
+        OPENAI_API_KEY: 'sk-custom-1234',
+        OPENAI_BASE_URL: 'https://gateway.internal.example/v1',
+      },
+      { configPath: makeTempConfigPath() },
+    )
+    expect(customOpenAiEnv.getPublicView().activePreset).toBe('custom-openai')
+  })
+
+  it('update 参数校验与 clearApiKey/resetToEnv、专用环境变量原子覆盖子服务选项', () => {
+    const configPath = makeTempConfigPath()
+    const store = createProviderConfigStore(
+      {
+        WEB_SEARCH_API_KEY: 'sk-search-dedicated',
+        WEB_SEARCH_BASE_URL: 'https://search.example/v1',
+        WEB_SEARCH_MODEL: 'search-v1',
+        VISION_API_KEY: 'sk-vision-dedicated',
+        VISION_BASE_URL: 'https://vision.example/v1',
+        VISION_MODEL: 'vision-v1',
+        EMBEDDING_API_KEY: 'sk-emb-dedicated',
+        EMBEDDING_BASE_URL: 'https://emb.example/v1',
+        EMBEDDING_MODEL: 'text-embedding-3-small',
+      },
+      { configPath },
+    )
+
+    expect(() => store.update({ activePreset: 'nonexistent' })).toThrow(
+      ProviderConfigValidationError,
+    )
+    expect(() => store.update({ protocol: 'soap' })).toThrow(ProviderConfigValidationError)
+
+    // 先写入有效密钥再清空密钥（clearApiKey）并测试 resetToEnv
+    store.update({
+      activePreset: 'deepseek',
+      apiKey: 'sk-ds-clear-test-1234',
+    })
+    const cleared = store.update({ clearApiKey: true })
+    expect(cleared.hasApiKey).toBe(false)
+    expect(cleared.configured).toBe(false)
+
+    // 专用子服务环境变量原子生效，不受文件配置影响
+    expect(store.getWebSearchOptions()).toEqual({
+      engine: 'auto',
+      primaryEngine: 'deepseek',
+      apiKey: 'sk-search-dedicated',
+      baseURL: 'https://search.example/v1',
+      model: 'search-v1',
+    })
+    expect(store.getVisionOptions()).toEqual({
+      apiKey: 'sk-vision-dedicated',
+      baseURL: 'https://vision.example/v1',
+      model: 'vision-v1',
+    })
+    expect(store.getEmbeddingsOptions()).toEqual({
+      apiKey: 'sk-emb-dedicated',
+      baseURL: 'https://emb.example/v1',
+      model: 'text-embedding-3-small',
+    })
+
+    // 通过 update({ resetToEnv: true }) 触发重置
+    const afterReset = store.update({ resetToEnv: true })
+    expect(afterReset.source).toBe('none')
+
+    // 未配专用 EMBEDDING_* 时，Ollama 文件配置复用 'ollama' 令牌到 embeddings 与 vision
+    const localStore = createProviderConfigStore({}, { configPath: makeTempConfigPath() })
+    localStore.update({ activePreset: 'ollama', model: 'qwen2.5:14b' })
+    expect(localStore.getEmbeddingsOptions()).toEqual({
+      apiKey: 'ollama',
+      baseURL: 'http://127.0.0.1:11434/v1',
+    })
+    expect(localStore.getVisionOptions()).toEqual({
+      apiKey: 'ollama',
+      baseURL: 'http://127.0.0.1:11434/v1',
+      model: 'qwen2.5:14b',
+    })
+  })
+
+  it('testConnection 覆盖参数错误、免 Key Ollama、全 HTTP 错误码诊断、大响应截断与超时/网络异常', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const store = createProviderConfigStore(
+      {},
+      {
+        configPath: makeTempConfigPath(),
+        fetchImpl: fetchMock,
+        testTimeoutMs: 30,
+        lookupImpl: async (host) => {
+          if (host === 'dns-fail.example') throw new Error('ENOTFOUND')
+          return ['93.184.216.34']
+        },
+      },
+    )
+
+    // 1. 非法预设 / 非法协议 / 非法 URL / 未填 Key
+    expect((await store.testConnection({ activePreset: 'bad' })).message).toContain(
+      '不支持的供应商预设',
+    )
+    expect((await store.testConnection({ protocol: 'bad' })).message).toContain('不支持的接口协议')
+    expect((await store.testConnection({ baseURL: 'ftp://bad.host' })).message).toContain(
+      '仅支持 http:// 或 https://',
+    )
+    expect((await store.testConnection({ activePreset: 'deepseek' })).message).toContain(
+      '请先填写 API Key',
+    )
+
+    // 2. Ollama 无需填 Key 自动发 'ollama'
+    fetchMock.mockResolvedValueOnce(new Response('{}', { status: 200 }))
+    const ollamaRes = await store.testConnection({ activePreset: 'ollama' })
+    expect(ollamaRes.ok).toBe(true)
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://127.0.0.1:11434/v1/chat/completions',
+      expect.objectContaining({
+        headers: expect.objectContaining({ authorization: 'Bearer ollama' }),
+      }),
+    )
+
+    // 3. HTTP 402 / 404 / 429 / 503 / 418 与多种错误体格式（string error / message / 纯文本 / 超长流截断）
+    const cases: Array<{ status: number; body: string; expected: string }> = [
+      {
+        status: 402,
+        body: JSON.stringify({ error: 'insufficient balance' }),
+        expected: '余额不足',
+      },
+      {
+        status: 404,
+        body: JSON.stringify({ message: 'model not found' }),
+        expected: '未找到指定模型',
+      },
+      { status: 429, body: 'rate limit exceeded', expected: '限流或配额不足' },
+      { status: 503, body: '', expected: '上游模型服务暂时异常' },
+      { status: 418, body: 'x'.repeat(20 * 1024), expected: '上游返回错误（HTTP 418）' },
+    ]
+    for (const item of cases) {
+      fetchMock.mockResolvedValueOnce(new Response(item.body, { status: item.status }))
+      const res = await store.testConnection({
+        activePreset: 'deepseek',
+        apiKey: 'sk-diag-key-1234',
+      })
+      expect(res.ok).toBe(false)
+      expect(res.status).toBe(item.status)
+      expect(res.message).toContain(item.expected)
+    }
+
+    // 4. DNS 失败交由 fetch 报错并脱敏密钥
+    fetchMock.mockRejectedValueOnce(new Error('connect failed for sk-net-secret-9999'))
+    const netErr = await store.testConnection({
+      activePreset: 'custom-openai',
+      baseURL: 'https://dns-fail.example/v1',
+      apiKey: 'sk-net-secret-9999',
+    })
+    expect(netErr.ok).toBe(false)
+    expect(netErr.message).toContain('无法连接到')
+    expect(netErr.message).not.toContain('sk-net-secret-9999')
+    expect(netErr.message).toContain('[REDACTED]')
+
+    // 5. AbortError 超时诊断
+    fetchMock.mockImplementationOnce(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const abortErr = new Error('aborted')
+            abortErr.name = 'AbortError'
+            reject(abortErr)
+          })
+        }),
+    )
+    const timeoutRes = await store.testConnection({
+      activePreset: 'deepseek',
+      apiKey: 'sk-timeout-1234',
+    })
+    expect(timeoutRes.ok).toBe(false)
+    expect(timeoutRes.message).toContain('请求超时')
+  })
+
+  it('isWriteAllowed 与 HTTP 处理器覆盖 Host/Origin/Forwarded/Sec-Fetch-Site 及 400/405/415/DELETE', async () => {
+    const store = createProviderConfigStore({}, { configPath: makeTempConfigPath() })
+
+    // allowWriteOverride / ALLOW_REMOTE_PROVIDER_CONFIG=1
+    expect(store.isWriteAllowed({ remoteAddress: '10.0.0.8', allowWriteOverride: true })).toBe(true)
+    const remoteStore = createProviderConfigStore(
+      { ALLOW_REMOTE_PROVIDER_CONFIG: '1' },
+      { configPath: makeTempConfigPath() },
+    )
+    expect(remoteStore.isWriteAllowed({ remoteAddress: '10.0.0.8' })).toBe(true)
+
+    // 各种安全头拦截与放行（含 plain record 与数组头）
+    expect(store.isWriteAllowed({ remoteAddress: '127.0.0.1' })).toBe(true)
+    expect(
+      store.isWriteAllowed({
+        remoteAddress: '127.0.0.1',
+        headers: { forwarded: ['for=203.0.113.1'] },
+      }),
+    ).toBe(false)
+    expect(
+      store.isWriteAllowed({
+        remoteAddress: '127.0.0.1',
+        headers: { host: 'evil.example:8787' },
+      }),
+    ).toBe(false)
+    expect(
+      store.isWriteAllowed({
+        remoteAddress: '127.0.0.1',
+        headers: { host: 'not a valid host:::' },
+      }),
+    ).toBe(false)
+    expect(
+      store.isWriteAllowed({
+        remoteAddress: '127.0.0.1',
+        headers: { host: '127.0.0.1:8787', origin: 'http://127.0.0.1:5173' },
+      }),
+    ).toBe(false)
+    expect(
+      store.isWriteAllowed({
+        remoteAddress: '127.0.0.1',
+        headers: { host: '127.0.0.1:8787', origin: 'not-a-url' },
+      }),
+    ).toBe(false)
+    expect(
+      store.isWriteAllowed({
+        remoteAddress: '127.0.0.1',
+        headers: { host: '127.0.0.1:8787', origin: 'ftp://127.0.0.1:8787' },
+      }),
+    ).toBe(false)
+    expect(
+      store.isWriteAllowed({
+        remoteAddress: '127.0.0.1',
+        headers: { 'sec-fetch-site': 'cross-site' },
+      }),
+    ).toBe(false)
+    expect(
+      store.isWriteAllowed({
+        remoteAddress: '127.0.0.1',
+        headers: new Headers({
+          host: 'localhost:8787',
+          origin: 'http://127.0.0.1:8787',
+          'sec-fetch-site': 'same-origin',
+        }),
+      }),
+    ).toBe(true)
+
+    // handleProviderSettings: GET / 405 / 415 / 400 (array, bad json, validation error) / DELETE 200
+    const getRes = await handleProviderSettings(
+      new Request('http://127.0.0.1/api/settings/providers', { method: 'GET' }),
+      store,
+    )
+    expect(getRes.status).toBe(200)
+
+    const methodNotAllowed = await handleProviderSettings(
+      new Request('http://127.0.0.1/api/settings/providers', { method: 'POST' }),
+      store,
+      { remoteAddress: '127.0.0.1' },
+    )
+    expect(methodNotAllowed.status).toBe(405)
+
+    const badCt = await handleProviderSettings(
+      new Request('http://127.0.0.1/api/settings/providers', {
+        method: 'PUT',
+        body: '{}',
+      }),
+      store,
+      { remoteAddress: '127.0.0.1' },
+    )
+    expect(badCt.status).toBe(415)
+
+    const arrBody = await handleProviderSettings(
+      new Request('http://127.0.0.1/api/settings/providers', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: '[]',
+      }),
+      store,
+      { remoteAddress: '127.0.0.1' },
+    )
+    expect(arrBody.status).toBe(400)
+
+    const badJson = await handleProviderSettings(
+      new Request('http://127.0.0.1/api/settings/providers', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: '{invalid',
+      }),
+      store,
+      { remoteAddress: '127.0.0.1' },
+    )
+    expect(badJson.status).toBe(400)
+
+    const validationErr = await handleProviderSettings(
+      new Request('http://127.0.0.1/api/settings/providers', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ activePreset: 'unknown-preset' }),
+      }),
+      store,
+      { remoteAddress: '127.0.0.1' },
+    )
+    expect(validationErr.status).toBe(400)
+
+    const delRes = await handleProviderSettings(
+      new Request('http://127.0.0.1/api/settings/providers', { method: 'DELETE' }),
+      store,
+      { remoteAddress: '127.0.0.1' },
+    )
+    expect(delRes.status).toBe(200)
+
+    // handleProviderTest: 405 / 403 / empty body / 400 (array & invalid JSON)
+    expect(
+      (
+        await handleProviderTest(
+          new Request('http://127.0.0.1/api/settings/providers/test', { method: 'GET' }),
+          store,
+          { remoteAddress: '127.0.0.1' },
+        )
+      ).status,
+    ).toBe(405)
+
+    expect(
+      (
+        await handleProviderTest(
+          new Request('http://127.0.0.1/api/settings/providers/test', { method: 'POST' }),
+          store,
+          { remoteAddress: '192.168.1.2' },
+        )
+      ).status,
+    ).toBe(403)
+
+    expect(
+      (
+        await handleProviderTest(
+          new Request('http://127.0.0.1/api/settings/providers/test', { method: 'POST' }),
+          store,
+          { remoteAddress: '127.0.0.1' },
+        )
+      ).status,
+    ).toBe(200)
+
+    expect(
+      (
+        await handleProviderTest(
+          new Request('http://127.0.0.1/api/settings/providers/test', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: '[]',
+          }),
+          store,
+          { remoteAddress: '127.0.0.1' },
+        )
+      ).status,
+    ).toBe(400)
+
+    expect(
+      (
+        await handleProviderTest(
+          new Request('http://127.0.0.1/api/settings/providers/test', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: '{broken',
+          }),
+          store,
+          { remoteAddress: '127.0.0.1' },
+        )
+      ).status,
+    ).toBe(400)
   })
 })

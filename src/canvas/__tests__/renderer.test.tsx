@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { createCanvasStore } from '../store'
 import { CanvasView } from '../renderer/CanvasView'
 import { type AttributedTransaction, createHlc } from '../../shared/transaction'
+import { createEmptyCanvasDocument } from '../../shared/element'
+import type { CanvasStore, CanvasStoreSnapshot } from '../../shared/store'
 import type {
   CanvasElement,
   ShapeElement,
@@ -476,5 +478,63 @@ describe('SVG 渲染三类元素(任务 6.1)', () => {
     const image = container.querySelector('[data-element-id="img-1"] image')
     expect(image?.getAttribute('href')).toBe('/api/image?url=https%3A%2F%2Fexample.com%2Fa.webp')
     expect(image?.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet')
+  })
+})
+
+describe('瞬态高亮叠加层的悬空连线守卫（issue #195 B 线 review）', () => {
+  /** 用只读快照挂载 CanvasView,便于构造 store 不变量拒绝的端点缺失连线 */
+  function renderWithTransient(elements: Record<string, CanvasElement>, ids: readonly string[]) {
+    const document = { ...createEmptyCanvasDocument(), elements }
+    const snapshot: CanvasStoreSnapshot = {
+      document,
+      selectedIds: [],
+      highlightedIds: [],
+      focusedId: null,
+      transactions: [],
+    }
+    const store = {
+      getSnapshot: () => snapshot,
+      getDocument: () => document,
+      subscribe: () => () => undefined,
+      setSelection: () => undefined,
+    } as unknown as CanvasStore
+    return render(<CanvasView store={store} transientHighlight={{ ids, origin: 'agent' }} />)
+  }
+
+  it('仅含端点缺失的连线时不绘制外环，也不弱化其它元素', () => {
+    const { container } = renderWithTransient(
+      {
+        keep: shape('keep', 'rectangle', 40, 40),
+        dangling: connector('dangling', 'missing-a', 'missing-b'),
+      },
+      ['dangling'],
+    )
+
+    expect(container.querySelector('[data-layer="transient-highlight"]')).toBeNull()
+    expect(container.querySelector('[data-role="transient-highlight-ring"]')).toBeNull()
+    const keep = container.querySelector('[data-element-id="keep"]') as SVGGElement | null
+    expect(keep?.getAttribute('data-transient-dimmed')).toBeNull()
+    expect(keep?.style.opacity ?? '').toBe('')
+  })
+
+  it('混合有效元素与悬空连线时只为有效元素绘环并按其弱化其余元素', () => {
+    const { container } = renderWithTransient(
+      {
+        keep: shape('keep', 'rectangle', 40, 40),
+        other: shape('other', 'rectangle', 240, 40),
+        dangling: connector('dangling', 'missing-a', 'missing-b'),
+      },
+      ['dangling', 'keep'],
+    )
+
+    const rings = container.querySelectorAll('[data-role="transient-highlight-ring"]')
+    expect(rings).toHaveLength(1)
+    expect(rings[0]?.getAttribute('data-transient-highlight-id')).toBe('keep')
+    expect(
+      container.querySelector('[data-element-id="keep"]')?.getAttribute('data-transient-dimmed'),
+    ).toBeNull()
+    expect(
+      container.querySelector('[data-element-id="other"]')?.getAttribute('data-transient-dimmed'),
+    ).toBe('true')
   })
 })

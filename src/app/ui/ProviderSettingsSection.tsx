@@ -86,8 +86,7 @@ function buildDefaultDraft(
   const activeProfile =
     profiles.find((item) => item.id === settings?.activeProfileId) ?? profiles[0]
   if (activeProfile !== undefined) {
-    const legacyKey = buildProviderModelScopeKey(activeProfile.preset, activeProfile.baseURL)
-    return buildDraftFromProfile(activeProfile, extraModelsByProvider?.[legacyKey])
+    return buildDraftFromProfile(activeProfile)
   }
   const initialPreset = findPreset(presets, settings?.activePreset ?? 'deepseek')
   const baseURL = settings?.baseURL ?? initialPreset.defaultBaseURL
@@ -211,8 +210,7 @@ export function ProviderSettingsSection({
   }
 
   const handleSelectSavedProfile = (profile: ProviderProfileView) => {
-    const legacyKey = buildProviderModelScopeKey(profile.preset, profile.baseURL)
-    setDraft(buildDraftFromProfile(profile, extraModelsByProvider?.[legacyKey]))
+    setDraft(buildDraftFromProfile(profile))
     setApiKeyDraft('')
     setShowKey(false)
     setRemoteModels([])
@@ -517,7 +515,7 @@ export function ProviderSettingsSection({
       ? editingProfile.apiKeyMasked
         ? `已保存密钥 ${editingProfile.apiKeyMasked}`
         : '已保存配置'
-      : isNewProfile
+      : isNewProfile && draft !== null
         ? '新建独立服务商配置'
         : settings?.source === 'file'
           ? settings.apiKeyMasked
@@ -542,7 +540,7 @@ export function ProviderSettingsSection({
     >
       <div className="provider-config-head">
         <div>
-          <strong>{isNewProfile ? '添加服务商' : '服务商配置'}</strong>
+          <strong>连接大模型供应商</strong>
           <span className="provider-config-source" data-testid="provider-config-source">
             {sourceBadge}
           </span>
@@ -1004,7 +1002,8 @@ export function ProviderSettingsSection({
             {resetting ? '删除中…' : '删除此服务商'}
           </button>
         ) : (
-          settings?.source === 'file' && (
+          settings?.source === 'file' &&
+          savedProfiles.length === 0 && (
             <button
               type="button"
               className="provider-btn-danger"

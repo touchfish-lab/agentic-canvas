@@ -11,12 +11,17 @@
  */
 
 import { CanvasStoreError } from '../canvas/errors'
+import { resolveCanvasContextBudget } from '../agent/context/build'
 import { createContextSnapshot } from '../agent/context/snapshot'
 import { createId } from '../shared/id'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
 import type { SearchMode } from '../agent/search'
 import type { AgentPanelDeps } from '../agent/panel'
-import { createMockRuntimeProvider, createSmartMockPlanner } from '../agent/runtime'
+import {
+  createMockRuntimeProvider,
+  createSmartMockPlanner,
+  type MockToolArgsStreamOptions,
+} from '../agent/runtime'
 import { createBuiltinToolRegistry } from '../tools/builtin'
 import { ToolExecutionAbort, type ToolStorePort } from '../tools/registry'
 import { createTempIdScope, type TempIdMapper } from '../tools/temp-id'
@@ -44,6 +49,8 @@ export interface AppAssemblyOptions {
   readonly getPeerNames?: () => Readonly<Record<string, string>> | undefined
   /** 当前回合用户通过 @ 显式提及的画布元素 ID 列表 */
   readonly getMentionedIds?: () => readonly string[] | undefined
+  /** Mock 演示模式下启用工具参数分段吐出以呈现流式生长虚影 */
+  readonly streamToolArgs?: MockToolArgsStreamOptions
 }
 
 function resolveDefaultSearchMode(explicit?: SearchMode): SearchMode {
@@ -75,6 +82,7 @@ export function createAppAssembly(
           ? { getMentionedIds: options.getMentionedIds }
           : {}),
       }),
+      ...(options.streamToolArgs === undefined ? {} : { streamToolArgs: options.streamToolArgs }),
     })
   const runtime = runtimeProvider.createRuntime({
     config: options.runtimeConfig ?? {},
@@ -159,15 +167,11 @@ export function createAppAssembly(
   }
 
   // 每次 turn 从真实 store 快照构建 bounded context;不读 DOM、不塞完整文档
-  const contextWindow = options.runtimeConfig?.contextWindow
-  // 4000 字符只够装十几个元素,会让 elementIndex 提前清空;默认给到 12000
-  const contextMaxChars =
-    contextWindow === undefined
-      ? 12_000
-      : Math.min(16_000, Math.max(1_000, Math.floor(contextWindow * 0.125)))
+  // 预算参数与画布上下文光圈（#198）共用 resolveCanvasContextBudget，确保 nearby 完全同源
+  const contextBudget = resolveCanvasContextBudget(options.runtimeConfig?.contextWindow)
   const context = () =>
     createContextSnapshot(store, {
-      maxChars: contextMaxChars,
+      ...contextBudget,
       localActorIds: options.getLocalActorIds?.(),
       peerNames: options.getPeerNames?.(),
       mentionedIds: options.getMentionedIds?.(),

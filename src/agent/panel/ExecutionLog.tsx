@@ -1,18 +1,196 @@
 /**
- * 执行记录视图(M1 任务 4.2~4.3):按 episode 分组展示工具调用。
+ * 执行记录视图（M1 任务 4.2~4.3；issue #197 瞬态化升级）：按 episode 分组展示工具调用。
  *
- * 每条记录含工具名、入参摘要(JSON 截断)与执行结果:
- * - 成功:卡片默认只显示工具名、状态、耗时与 affectedIds 引用 chip(支持传入可读名称映射),
- *   完整结果原文折叠在「查看结果」后(issue #163:同一段结果不再在 Agent 回复里重复出现,
- *   卡片仍是可追溯的那一处);
- * - 失败:结构化错误码、自纠提示与出错的入参位置(JSON Pointer),错误始终直接可见;
- * - 引用 chip 可点击 → 触发注入的 onHighlight(由组装层接画布 highlight/focus 瞬态);
- * - 支持显示「已撤回」状态与「撤回此轮」按钮。
+ * 交互形态：
+ * - 运行中：同一轮只渲染一行覆盖刷新的瞬态状态 `exec-live-status`（「正在调用 {toolName}…（第 k 步）」）；
+ * - 完成后：每轮默认折叠为一行摘要 `exec-episode-summary`（「N 次工具调用 · 影响 M 个元素 · 撤回此轮」），
+ *   点击或聚焦后按 Enter 展开/收起该轮全部 `RecordCard`；
+ * - 含失败调用的轮次默认展开，错误码、自纠提示与出错位置直接可见；
+ * - 已撤回的轮次在摘要上标注「已撤回」，折叠态下可直接点击「撤回此轮」无需展开；
+ * - 展开后的卡片保留「受影响元素」可点击高亮 Chip、默认折叠的「查看结果」与「入参」明细。
  */
 
+import { useState, type MouseEvent } from 'react'
+import { affectedIdsForEpisode, attributionKindForEpisode } from '../../canvas/attributionHighlight'
+import type { AttributionKind } from '../../canvas/attribution'
 import type { AgentPanelDeps, ExecutionRecordEntry } from './types'
 import { toolResultText } from './toolResultEcho'
-import { AlertIcon, CheckIcon, LoaderIcon } from './icons'
+import {
+  deriveLiveExecutionStatus,
+  findLatestLiveFailure,
+  formatLiveExecutionStatus,
+  summarizeEpisodeRecords,
+  type LiveExecutionFailureSummary,
+  type LiveExecutionStatus,
+} from './sessionView'
+import { AlertIcon, CheckIcon, ChevronIcon, LoaderIcon } from './icons'
+
+export function LiveExecutionStatusRow({
+  status,
+  latestFailure = null,
+  testId = 'exec-live-status',
+  className,
+  announceFailure = true,
+}: {
+  readonly status: LiveExecutionStatus
+  readonly latestFailure?: LiveExecutionFailureSummary | null
+  readonly testId?: string
+  readonly className?: string
+  /** 镜像行只是视觉同步：不承担 alert 语义与 exec-live-failure 唯一标识，避免重复播报与重复 testid */
+  readonly announceFailure?: boolean
+}) {
+  return (
+    <div
+      className={className ? `exec-live-status ${className}` : 'exec-live-status'}
+      data-testid={testId}
+      data-step={status.step}
+      data-tool={status.toolName}
+      role="status"
+      aria-live="polite"
+    >
+      <LoaderIcon size={12} className="exec-spinner" />
+      <span className="exec-live-status-text">{formatLiveExecutionStatus(status)}</span>
+      {latestFailure !== null && (
+        <span
+          className="exec-error exec-live-error"
+          {...(announceFailure ? { role: 'alert', 'data-testid': 'exec-live-failure' } : {})}
+        >
+          <AlertIcon size={11} />
+          <span>
+            {latestFailure.code}:{latestFailure.message}
+            {latestFailure.path !== undefined && `(${latestFailure.path})`}
+          </span>
+        </span>
+      )}
+    </div>
+  )
+}
+
+export function EpisodeExecutionGroup({
+  episode,
+  episodeNumber,
+  records,
+  onHighlight,
+  elementLabels,
+  isReverted = false,
+  onRevertEpisode,
+  onTransientHighlight,
+  onTransientFocus,
+  onTransientBlur,
+  inline = false,
+}: {
+  readonly episode: string
+  readonly episodeNumber?: number
+  readonly records: readonly ExecutionRecordEntry[]
+  readonly onHighlight: AgentPanelDeps['onHighlight']
+  readonly elementLabels?: Readonly<Record<string, string>>
+  readonly isReverted?: boolean
+  readonly onRevertEpisode?: (episode: string) => void
+  /** 悬停 / 聚焦轮次摘要头时的瞬态归因高亮上报（离开时传空集合） */
+  readonly onTransientHighlight?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
+  /** 键盘 focus / blur 的独立来源上报 */
+  readonly onTransientFocus?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
+  readonly onTransientBlur?: () => void
+  readonly inline?: boolean
+}) {
+  const summary = summarizeEpisodeRecords(records)
+  const episodeHighlight = {
+    ids: affectedIdsForEpisode(records, episode),
+    origin: attributionKindForEpisode(records, episode),
+  }
+  // null 表示遵循默认策略（正常轮次折叠、含失败调用轮次默认展开），刷新恢复后自动回到默认态
+  const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null)
+  const expanded = expandedOverride ?? summary.hasFailure
+  const toggle = () => {
+    setExpandedOverride(!expanded)
+  }
+
+  const handleSummaryClick = (event: MouseEvent<HTMLDivElement>) => {
+    // 点击内层独立按钮（toggle 或「撤回此轮」）时由按钮自身处理，点击摘要行空白区时展开/收起
+    if (event.target instanceof Element && event.target.closest('button') !== null) {
+      return
+    }
+    toggle()
+  }
+
+  const canRevert = !isReverted && summary.hasMutation && onRevertEpisode !== undefined
+
+  return (
+    <article
+      className={inline ? 'exec-group inline-exec' : 'exec-group'}
+      data-episode={episode}
+      data-has-failure={summary.hasFailure ? 'true' : 'false'}
+    >
+      <div
+        className={`exec-episode-summary${expanded ? ' is-expanded' : ''}${summary.hasFailure ? ' has-failure' : ''}`}
+        data-testid="exec-episode-summary"
+        data-episode={episode}
+        data-expanded={expanded ? 'true' : 'false'}
+        onClick={handleSummaryClick}
+      >
+        <button
+          type="button"
+          className="exec-episode-summary-toggle"
+          data-testid="exec-episode-header"
+          aria-expanded={expanded}
+          onClick={toggle}
+          onMouseEnter={() => onTransientHighlight?.(episodeHighlight)}
+          onMouseLeave={() => onTransientHighlight?.({ ids: [], origin: episodeHighlight.origin })}
+          onFocus={() => onTransientFocus?.(episodeHighlight)}
+          onBlur={(event) => {
+            // 焦点在同一按钮内移动时不清除，避免闪烁
+            if (event.currentTarget.contains(event.relatedTarget)) return
+            onTransientBlur?.()
+          }}
+        >
+          <ChevronIcon size={12} className={`exec-episode-chevron${expanded ? ' is-open' : ''}`} />
+          {episodeNumber !== undefined && (
+            <span className="exec-episode-index">指令 {episodeNumber}</span>
+          )}
+          <span className="exec-episode-summary-text">
+            {summary.toolCount} 次工具调用 · 影响 {summary.affectedCount} 个元素
+          </span>
+          {summary.hasFailure && <span className="exec-episode-fail-badge">含失败</span>}
+          {isReverted && <span className="exec-reverted-badge">已撤回</span>}
+        </button>
+
+        {canRevert && (
+          <span className="exec-episode-summary-actions">
+            <span className="exec-episode-summary-sep" aria-hidden="true">
+              ·
+            </span>
+            <button
+              type="button"
+              className="exec-revert-btn exec-episode-revert-btn"
+              onClick={() => onRevertEpisode(episode)}
+            >
+              撤回此轮
+            </button>
+          </span>
+        )}
+      </div>
+
+      {expanded && (
+        <div className="exec-episode-cards" data-testid="exec-episode-cards">
+          {records.map((record) => (
+            <RecordCard
+              key={record.callId}
+              record={record}
+              onHighlight={onHighlight}
+              elementLabels={elementLabels}
+            />
+          ))}
+        </div>
+      )}
+    </article>
+  )
+}
 
 const TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   web_search: '联网搜索',
@@ -31,7 +209,7 @@ const TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   summarize_history: '整理对话摘要',
 }
 
-export function formatToolDisplayName(toolName: string): string {
+function formatToolDisplayName(toolName: string): string {
   return TOOL_DISPLAY_NAMES[toolName] ?? toolName
 }
 
@@ -42,6 +220,11 @@ export function ExecutionLog({
   elementLabels,
   revertedEpisodes,
   onRevertEpisode,
+  busy = false,
+  activeTurnId,
+  onTransientHighlight,
+  onTransientFocus,
+  onTransientBlur,
 }: {
   /** 全部执行记录(时间序) */
   readonly records: readonly ExecutionRecordEntry[]
@@ -51,8 +234,23 @@ export function ExecutionLog({
   readonly elementLabels?: Readonly<Record<string, string>>
   readonly revertedEpisodes?: ReadonlySet<string>
   readonly onRevertEpisode?: (episode: string) => void
+  readonly busy?: boolean
+  readonly activeTurnId?: string
+  /** 悬停 / 聚焦轮次分组头时的瞬态高亮上报(离开时传空集合) */
+  readonly onTransientHighlight?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
+  /** 键盘 focus / blur 的独立来源上报 */
+  readonly onTransientFocus?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
+  readonly onTransientBlur?: () => void
 }) {
   if (records.length === 0) return null
+
+  const liveStatus = deriveLiveExecutionStatus(records, { busy, activeTurnId })
 
   // 同一条指令(episode)的多次工具执行归为一组(规格:执行记录与 episode 关联)
   const grouped = new Map<string, ExecutionRecordEntry[]>()
@@ -66,6 +264,8 @@ export function ExecutionLog({
   for (const episode of episodes) if (grouped.has(episode)) groups.push(episode)
   for (const episode of grouped.keys()) if (!groups.includes(episode)) groups.push(episode)
 
+  const liveEpisode = liveStatus?.episode
+
   return (
     <section className="execution-log" aria-label="执行记录">
       <div className="exec-header">
@@ -77,39 +277,26 @@ export function ExecutionLog({
 
       {groups.map((episode, index) => {
         const epRecords = grouped.get(episode) ?? []
-        const isReverted = revertedEpisodes?.has(episode) ?? false
-        const hasSuccessfulMutation = epRecords.some(
-          (item) =>
-            item.status === 'success' &&
-            item.result?.ok === true &&
-            item.result.transaction !== undefined,
-        )
+        if (liveStatus !== null && episode === liveEpisode) {
+          const liveFailure = findLatestLiveFailure(epRecords, { episode })
+          return (
+            <LiveExecutionStatusRow key={episode} status={liveStatus} latestFailure={liveFailure} />
+          )
+        }
         return (
-          <article key={episode} className="exec-group" data-episode={episode}>
-            <header className="exec-group-header">
-              <span>指令 {index + 1}</span>
-              <span className="exec-group-actions">
-                {isReverted && <span className="exec-reverted-badge">已撤回</span>}
-                {!isReverted && hasSuccessfulMutation && onRevertEpisode !== undefined && (
-                  <button
-                    type="button"
-                    className="exec-revert-btn"
-                    onClick={() => onRevertEpisode(episode)}
-                  >
-                    撤回此轮
-                  </button>
-                )}
-              </span>
-            </header>
-            {epRecords.map((record) => (
-              <RecordCard
-                key={record.callId}
-                record={record}
-                onHighlight={onHighlight}
-                elementLabels={elementLabels}
-              />
-            ))}
-          </article>
+          <EpisodeExecutionGroup
+            key={episode}
+            episode={episode}
+            episodeNumber={index + 1}
+            records={epRecords}
+            onHighlight={onHighlight}
+            elementLabels={elementLabels}
+            isReverted={revertedEpisodes?.has(episode) ?? false}
+            onRevertEpisode={onRevertEpisode}
+            onTransientHighlight={onTransientHighlight}
+            onTransientFocus={onTransientFocus}
+            onTransientBlur={onTransientBlur}
+          />
         )
       })}
     </section>

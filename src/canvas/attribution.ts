@@ -48,21 +48,21 @@ export const ATTRIBUTION_PALETTE: Readonly<
     badgeText: '#ffffff',
     accent: '#14b8a6',
     shortLabel: '我',
-    fullLabel: '我',
+    fullLabel: '本地用户',
   },
   agent: {
     badgeBg: '#6d28d9',
     badgeText: '#ffffff',
     accent: '#8b5cf6',
     shortLabel: 'AI',
-    fullLabel: 'AI',
+    fullLabel: 'AI Agent',
   },
   remote: {
     badgeBg: '#0369a1',
     badgeText: '#ffffff',
     accent: '#0ea5e9',
     shortLabel: '协',
-    fullLabel: '协作者',
+    fullLabel: '远程协作者',
   },
 }
 

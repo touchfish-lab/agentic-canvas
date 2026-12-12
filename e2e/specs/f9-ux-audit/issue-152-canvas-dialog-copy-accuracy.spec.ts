@@ -72,8 +72,7 @@ async function createCanvasFromWorkspace(page: Page, confirmDialog: boolean): Pr
   } else {
     await expect(newCanvasDialog(page)).toHaveCount(0)
   }
-  await page.getByRole('button', { name: '从空白画布开始' }).click()
-  await expect(page.getByTestId('right-workbench')).toBeVisible()
+  await expect(page.locator('.canvas-stage')).toBeVisible()
 }
 
 /** 打开顶栏「更多画布操作」，返回「关闭画布」菜单项 */
@@ -104,7 +103,7 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
     await sidebar(page).getByRole('button', { name: '新建画布' }).click()
     await expect(newCanvasDialog(page)).toBeVisible()
     await expect(newCanvasDialog(page)).toContainText('将新建一个空白画布，当前画布保留在左侧列表')
-    await expect(newCanvasDialog(page)).toContainText('新建后会回到首页')
+    await expect(newCanvasDialog(page)).toContainText('新建后直接打开新画布')
     for (const word of INACCURATE_NEW_CANVAS_WORDS) {
       await expect(newCanvasDialog(page)).not.toContainText(word)
     }
@@ -128,11 +127,11 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
       await expect(newCanvasDialog(page)).not.toContainText(word)
     }
 
-    // 3. 确认：回到首页，原画布连同 6 个元素留在左侧列表，对话记录没有被清除
+    // 3. 确认：直接打开新空白画布，原画布连同 6 个元素留在左侧列表，对话记录没有被清除
     await page.getByTestId('confirm-dialog-new-canvas-confirm').click()
     await expect(newCanvasDialog(page)).toHaveCount(0)
-    await expect(page.getByText('画成一张图')).toBeVisible()
-    await expect(page.getByTestId('right-workbench')).toHaveCount(0)
+    await expect(page.locator('.canvas-stage')).toBeVisible()
+    await expect(canvasElements(page)).toHaveCount(0)
     const canvases = await readRecentCanvases(page)
     expect(canvases).toHaveLength(2)
     expect(canvases.find((canvas) => canvas.id === releaseId)).toEqual({
@@ -210,15 +209,15 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
     await expect(canvasTitle(page)).toHaveText('发布计划')
     await expect(canvasElements(page)).toHaveCount(6)
 
-    // 3. 只剩当前一张：才写「返回首页」，确认后确实回到首页
+    // 3. 只剩当前一张：说明写换上空白画布，确认后停留在工作台并打开空白画布
     menuItem = await openCloseCanvasMenu(page)
-    await expect(closeCanvasDescription(page)).toHaveText('删除当前画布并返回首页')
+    await expect(closeCanvasDescription(page)).toHaveText('删除当前画布并换上空白画布')
     await expect(menuItem).not.toContainText('切换到')
     await menuItem.click()
-    await expect(closeCanvasDestination(page)).toHaveText('关闭后将返回首页。')
+    await expect(closeCanvasDestination(page)).toHaveText('关闭后将打开一张新的空白画布。')
     await page.getByTestId('confirm-dialog-close-canvas-confirm').click()
     await expect(closeCanvasDialog(page)).toHaveCount(0)
-    await expect(page.getByText('画成一张图')).toBeVisible()
-    await expect(page.getByTestId('right-workbench')).toHaveCount(0)
+    await expect(page.locator('.canvas-stage')).toBeVisible()
+    await expect(canvasElements(page)).toHaveCount(0)
   })
 })

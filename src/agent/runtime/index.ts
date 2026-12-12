@@ -2,8 +2,10 @@
 
 export {
   createMockRuntimeProvider,
+  splitCreateElementsIntoChunks,
   type MockDynamicStep,
   type MockRuntimeProviderOptions,
+  type MockToolArgsStreamOptions,
   type MockTurnPlanContext,
   type MockTurnPlanner,
 } from './mock'

@@ -362,8 +362,8 @@ test.describe('确认弹窗模态隔离（issue #144）', () => {
     await sidebar.getByRole('button', { name: '设置' }).click()
     const drawer = page.getByRole('dialog', { name: '设置' })
     await expect(drawer).toBeVisible()
-    await drawer.getByTestId('settings-nav-data').click()
 
+    await drawer.getByTestId('settings-nav-data').click()
     const trigger = drawer.getByRole('button', { name: '清空所有画布与对话记录' })
     await trigger.click()
     const dialog = page.getByTestId('confirm-dialog-clear-all')
@@ -401,7 +401,7 @@ test.describe('确认弹窗模态隔离（issue #144）', () => {
     expect(
       await page.evaluate((key) => window.localStorage.getItem(key), SESSIONS_STORAGE_KEY),
     ).not.toBeNull()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
   })
 
   test('@F9.2 确认弹窗打开时 Ctrl+K 不再叠开命令面板，命令面板自身打开时 Ctrl+K 仍可关闭它', async ({

@@ -2,6 +2,7 @@
  * 左侧工作区导航:品牌、全局搜索入口、主导航、最近画布会话列表与协作者身份。
  *
  * 纯展示 + 回调,支持收起折叠以最大化中央画布空间。
+ * 画布即主界面(issue #191)起不再有首页:新建、切换、重命名、删除画布与「导入画布文件」都收敛在这里。
  * 「最近画布」列表按更新时间由新到旧排列,每项显示相对更新时间,悬停出现重命名 / 复制 / 删除菜单(issue #154)。
  */
 
@@ -16,6 +17,8 @@ import {
   CopyIcon,
   EditIcon,
   FolderIcon,
+  GridIcon,
+  HistoryIcon,
   MoreHorizontalIcon,
   PlusIcon,
   SearchIcon,
@@ -23,8 +26,16 @@ import {
   SidebarToggleIcon,
   SparklesIcon,
   TrashIcon,
+  UploadIcon,
 } from './icons'
-import type { NavSurface, RightTab, WorkbenchView } from './navSemantics'
+import {
+  NAV_LABELS,
+  resolveActiveNav,
+  type NavId,
+  type NavSurface,
+  type RightTab,
+  type WorkbenchView,
+} from './navSemantics'
 
 import { formatCanvasUpdatedClock, formatCanvasUpdatedTime } from '../canvasSessions'
 import { formatShortcut, withShortcutHint } from '../shortcutLabel'
@@ -48,15 +59,15 @@ export interface SidebarProps {
   readonly onShowHistory: () => void
   /** 打开全局命令面板 (Ctrl/Cmd+K) */
   readonly onOpenCommandPalette?: () => void
-  /** 当前视图;首页尚未进入工作区时为 null,此时不高亮任何导航项 */
-  readonly activeView: WorkbenchView | null
+  /** 导入画布文件(.json / .repro.json):导入为一张新画布并切过去 */
+  readonly onImportCanvasFile?: (file: File) => void
+  /** 当前视图,决定主导航高亮 */
+  readonly activeView: WorkbenchView
   readonly rightTab?: RightTab
   /** 右侧协作面板是否已折叠，用于准确同步主导航高亮态 */
   readonly rightCollapsed?: boolean
   /** 用户最近一次操作所在的面(画布 / 右侧面板),画布与右侧面板同屏时据此决定高亮哪一项 */
   readonly navSurface?: NavSurface
-  /** 首页只保留入口, 画布列表进入工作区后高亮扩展 */
-  readonly workspaceStarted: boolean
   /** 画布列表,由调用方按更新时间由新到旧排好序 */
   readonly canvases: readonly {
     readonly id: string
@@ -83,10 +94,17 @@ export interface SidebarProps {
 }
 
 export function Sidebar({
+  onFocusAgent,
   onNewCanvas,
   onClearAllCanvas,
+  onShowCanvas,
+  onShowHistory,
   onOpenCommandPalette,
-  workspaceStarted,
+  onImportCanvasFile,
+  activeView,
+  rightTab = 'agent',
+  rightCollapsed = false,
+  navSurface = 'canvas',
   canvases,
   onSwitchCanvas,
   onRenameCanvas,
@@ -94,12 +112,12 @@ export function Sidebar({
   onDeleteCanvas,
   onOpenSettings,
   settingsOpen = false,
-  collabSummary = '本地编辑',
+  userName = '本地创作者',
+  collabSummary = '单机工作台',
   collapsed = false,
   onToggleCollapse,
 }: SidebarProps) {
-  const showCollabBadge =
-    collabSummary !== '' && collabSummary !== '本地编辑' && collabSummary !== '单机工作台'
+  const avatarInitial = userName.trim().slice(0, 1).toUpperCase() || 'U'
 
   // 列表项菜单(同一时刻最多展开一个)与就地重命名,都只是侧栏自己的界面状态
   const [menuCanvasId, setMenuCanvasId] = useState<string | null>(null)
@@ -112,6 +130,7 @@ export function Sidebar({
   const menuRef = useRef<HTMLDivElement>(null)
   const activeItemRef = useRef<HTMLDivElement>(null)
   const menuButtonRefs = useRef(new Map<string, HTMLButtonElement>())
+  const importInputRef = useRef<HTMLInputElement>(null)
 
   const hasRelativeTime = canvases.some((canvas) => canvas.updatedAt !== undefined)
   const activeCanvasId = canvases.find((canvas) => canvas.active)?.id
@@ -236,6 +255,16 @@ export function Sidebar({
     items[nextIndex]?.focus()
   }
 
+  // 高亮完全由视图状态推导(见 navSemantics),点哪个导航项、在哪里操作,高亮就如实跟到哪里
+  const activeNav = resolveActiveNav({
+    view: activeView,
+    rightTab,
+    rightCollapsed,
+    surface: navSurface,
+  })
+  const navItemClass = (id: NavId) => `nav-item${activeNav === id ? ' active' : ''}`
+  const navCurrent = (id: NavId) => (activeNav === id ? 'page' : undefined)
+
   return (
     <aside
       className={`sidebar${collapsed ? ' is-collapsed' : ''}`}
@@ -243,15 +272,16 @@ export function Sidebar({
       data-collapsed={collapsed ? 'true' : undefined}
     >
       <div className="sidebar-brand">
-        <div className="brand-mark" aria-hidden="true">
-          <SparklesIcon size={14} />
+        <div className="brand-mark">
+          <SparklesIcon size={18} />
         </div>
         {!collapsed && (
           <div className="brand-text">
             <strong>Canvas AI</strong>
+            <span>智能协作画布工作台</span>
           </div>
         )}
-        {onToggleCollapse !== undefined && workspaceStarted && (
+        {onToggleCollapse !== undefined && (
           <button
             type="button"
             className="sidebar-collapse-btn"
@@ -269,7 +299,36 @@ export function Sidebar({
         {!collapsed && <span>新建画布</span>}
       </button>
 
-      {!collapsed && onOpenCommandPalette !== undefined && workspaceStarted && (
+      {onImportCanvasFile !== undefined && (
+        <>
+          <button
+            type="button"
+            className="sidebar-import-btn"
+            data-testid="sidebar-import-canvas-btn"
+            title="导入画布文件（.json / .repro.json）"
+            aria-label="导入画布文件"
+            onClick={() => importInputRef.current?.click()}
+          >
+            <UploadIcon size={14} />
+            {!collapsed && <span>导入画布文件</span>}
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            hidden
+            accept=".json,.repro.json,application/json"
+            data-testid="sidebar-import-canvas-input"
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              // 清空取值:同一个文件再次选择时仍会触发 change
+              event.target.value = ''
+              if (file !== undefined) onImportCanvasFile(file)
+            }}
+          />
+        </>
+      )}
+
+      {!collapsed && onOpenCommandPalette !== undefined && (
         <button
           type="button"
           className="sidebar-search-btn"
@@ -282,7 +341,48 @@ export function Sidebar({
         </button>
       )}
 
-      {!collapsed && canvases.length > 0 && (
+      <nav className="sidebar-nav" aria-label="主导航">
+        <button
+          type="button"
+          className={navItemClass('canvas')}
+          aria-current={navCurrent('canvas')}
+          data-testid="nav-canvas"
+          title="画布工作区"
+          onClick={onShowCanvas}
+        >
+          <GridIcon size={16} />
+          {!collapsed && <span>{NAV_LABELS.canvas}</span>}
+        </button>
+        <button
+          type="button"
+          className={navItemClass('agent')}
+          aria-current={navCurrent('agent')}
+          data-testid="nav-agent"
+          title={NAV_LABELS.agent}
+          onClick={onFocusAgent}
+        >
+          <SparklesIcon size={16} />
+          {!collapsed && (
+            <>
+              <span>{NAV_LABELS.agent}</span>
+              <span className="nav-new">AI</span>
+            </>
+          )}
+        </button>
+        <button
+          type="button"
+          className={navItemClass('history')}
+          aria-current={navCurrent('history')}
+          data-testid="nav-history"
+          title="执行历史：打开右侧操作日志"
+          onClick={onShowHistory}
+        >
+          <HistoryIcon size={16} />
+          {!collapsed && <span>{NAV_LABELS.history}</span>}
+        </button>
+      </nav>
+
+      {!collapsed && (
         <div className="sidebar-section sidebar-recent" ref={sectionRef}>
           <div className="sidebar-label">最近画布</div>
           <div className="recent-list" ref={listRef}>
@@ -290,9 +390,7 @@ export function Sidebar({
               const meta = canvas.active
                 ? '当前'
                 : canvas.elementCount !== undefined
-                  ? canvas.elementCount === 0
-                    ? '空白'
-                    : `${canvas.elementCount} 个元素`
+                  ? `${canvas.elementCount} 项`
                   : '切换'
               const timeLabel =
                 canvas.updatedAt === undefined
@@ -455,20 +553,27 @@ export function Sidebar({
       <div className="sidebar-spacer" />
 
       <div className="sidebar-footer">
-        <button
-          type="button"
-          className={`sidebar-settings-btn${settingsOpen ? ' active' : ''}`}
-          aria-label="设置"
-          aria-expanded={settingsOpen}
-          title={withShortcutHint('设置', ['mod', ','])}
-          onClick={onOpenSettings}
-        >
-          <SettingsIcon size={15} />
-          {!collapsed && <span>设置</span>}
-          {!collapsed && showCollabBadge && (
-            <span className="sidebar-settings-badge">{collabSummary}</span>
+        <div className="user-chip">
+          <div className="avatar" title={userName}>
+            {avatarInitial}
+          </div>
+          {!collapsed && (
+            <div className="user-meta">
+              <strong>{userName}</strong>
+              <span>{collabSummary}</span>
+            </div>
           )}
-        </button>
+          <button
+            type="button"
+            className={`user-settings${settingsOpen ? ' active' : ''}`}
+            aria-label="设置"
+            aria-expanded={settingsOpen}
+            title="设置"
+            onClick={onOpenSettings}
+          >
+            <SettingsIcon size={16} />
+          </button>
+        </div>
       </div>
     </aside>
   )

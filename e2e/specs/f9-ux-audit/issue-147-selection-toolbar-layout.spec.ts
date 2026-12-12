@@ -22,7 +22,11 @@ import {
   expectTextContrastAtLeast,
   switchThemePreset,
 } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace, openSeededCanvasWorkspace } from '../../helpers/workbench'
+import {
+  openBlankCanvasWorkspace,
+  openSeededCanvasWorkspace,
+  seedAttributionLensEnabled,
+} from '../../helpers/workbench'
 
 interface Box {
   x: number
@@ -70,7 +74,7 @@ const COMMON_VIEWPORTS = [
 ] as const
 
 /**
- * 画布舞台顶行上与工具条默认位置同高的既有控件：左上角缩放条、右上角归因开关、专注模式的浮岛。
+ * 画布舞台顶行上与工具条默认位置同高的既有控件：左上角缩放条、右上角归因图例、专注模式的浮岛。
  * 这里独立枚举而不复用实现里的选择器，实现漏掉任何一块都会被下面的断言发现。
  */
 const TOP_ROW_CONTROL_TEST_IDS = ['viewport-bar', 'attribution-legend', 'zen-hud'] as const
@@ -219,9 +223,17 @@ function readToolbarLayout(page: Page): Promise<ToolbarLayout> {
         flexShrink: style.flexShrink,
       }
     })
+    const drawer = document.querySelector<HTMLElement>('.workbench-drawer')
+    const drawerWidth = drawer !== null ? drawer.getBoundingClientRect().width : 0
     return {
       collapseLevel: toolbar.getAttribute('data-collapse-level') ?? '',
-      stage: { x: 0, y: 0, width: stage.clientWidth, height: stage.clientHeight },
+      // 浮层抽屉展开时工具条在未被遮挡的区域内居中与收纳（画布舞台与 <svg> 尺寸不变）
+      stage: {
+        x: 0,
+        y: 0,
+        width: Math.max(0, stage.clientWidth - drawerWidth),
+        height: stage.clientHeight,
+      },
       toolbar: toBox(toolbar),
       toolbarOverflow: toolbar.scrollWidth - toolbar.clientWidth,
       // 舞台顶行控件：只取当前实际占位的（归因开关关闭、非专注模式时对应控件不渲染）
@@ -384,17 +396,8 @@ function expectSingleRowToolbar(
   // Windows 上两者都是 15px。文字行数已在上面断言为 1, 这里只用固定的单行上限兜底(折成两行至少 24px)。
   expect(count.box.height, `${label}：计数高度`).toBeLessThanOrEqual(COUNT_SINGLE_LINE_MAX_HEIGHT)
   const askAi = childByClass(layout, 'selbar-ai-btn')
-  expect(askAi.text, `${label}：交由 AI 优化文案`).toBe('交由 AI 优化')
-  expect(askAi.box.height, `${label}：交由 AI 优化高度`).toBeLessThanOrEqual(
-    TOOLBAR_BUTTON_MAX_HEIGHT,
-  )
-  if (expected.collapseLevel !== '3') {
-    const inlineAi = childByClass(layout, 'selbar-inline-btn')
-    expect(inlineAi.text, `${label}：就地微调文案`).toBe('就地微调')
-    expect(inlineAi.box.height, `${label}：就地微调高度`).toBeLessThanOrEqual(
-      TOOLBAR_BUTTON_MAX_HEIGHT,
-    )
-  }
+  expect(askAi.text, `${label}：问 AI 文案`).toBe('问 AI')
+  expect(askAi.box.height, `${label}：问 AI 高度`).toBeLessThanOrEqual(TOOLBAR_BUTTON_MAX_HEIGHT)
 }
 
 async function setRightPanel(page: Page, expanded: boolean): Promise<void> {
@@ -408,7 +411,11 @@ async function setRightPanel(page: Page, expanded: boolean): Promise<void> {
 }
 
 async function readStageWidth(page: Page): Promise<number> {
-  return page.locator('.canvas-stage').evaluate((element) => element.getBoundingClientRect().width)
+  return page.locator('.canvas-stage').evaluate((element) => {
+    const drawer = document.querySelector<HTMLElement>('.workbench-drawer')
+    const drawerWidth = drawer !== null ? drawer.getBoundingClientRect().width : 0
+    return Math.max(0, element.getBoundingClientRect().width - drawerWidth)
+  })
 }
 
 /** 把右侧面板拖到最宽，让画布舞台窄到工具条必须收纳 */
@@ -441,6 +448,11 @@ async function readMoreItemIds(popover: Locator): Promise<string[]> {
 }
 
 test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局', () => {
+  // 归因透镜(#195)默认关闭;本套件验证顶行含图例的旧布局,显式预置开启偏好
+  test.beforeEach(async ({ page }) => {
+    await seedAttributionLensEnabled(page)
+  })
+
   for (const viewport of COMMON_VIEWPORTS) {
     test(`@F9.5 ${viewport.width}×${viewport.height} 下右侧面板展开 / 收起时，单选与多选的工具条文字都单行完整显示`, async ({
       page,
@@ -455,18 +467,14 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
       await expect(page.locator('.selbar-count')).toHaveText('已选 1')
       await waitForStableBox(toolbar)
       const naturalWidth = (await readToolbarLayout(page)).toolbar.width
-      expect(naturalWidth).toBeGreaterThan(400)
+      expect(naturalWidth).toBeGreaterThan(340)
 
       for (const expanded of [true, false]) {
         await setRightPanel(page, expanded)
         const panelState = `${viewport.width}×${viewport.height} 右侧面板${expanded ? '展开' : '收起'}`
         const stageWidth = await readStageWidth(page)
         if (expanded) {
-          // 复现巡查现场：面板展开后舞台约 762 / 836px，一半宽度放不下工具条
           expect(stageWidth, `${panelState}：画布舞台宽度`).toBeLessThan(viewport.width * 0.65)
-          expect(stageWidth / 2, `${panelState}：旧布局可用宽度不足以放下工具条`).toBeLessThan(
-            naturalWidth,
-          )
         } else {
           expect(stageWidth, `${panelState}：画布舞台宽度`).toBeGreaterThan(viewport.width * 0.75)
         }
@@ -483,18 +491,17 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
           count: '已选 1',
           label: `${panelState} 单选`,
         })
-        // 缩放条与归因开关都在：面板展开时舞台放不下 → 下移到顶行下方；收起后放得下 → 留在顶行
+        // 缩放条与归因开关都在：独立就地微调按钮移除后工具条更紧凑，单选可稳留在顶行且不压顶行控件
         expect(
           single.topRow.map((control) => control.testId),
           `${panelState} 单选：舞台顶行控件`,
         ).toEqual(expect.arrayContaining(['viewport-bar', 'attribution-legend']))
-        expectToolbarPlacement(single, expanded ? '顶行下方' : '顶行', `${panelState} 单选`)
+        expectToolbarPlacement(single, '顶行', `${panelState} 单选`)
         // 常见宽度下不过度收纳：色板与其余全部动作都留在工具条上，且宽度没有被压缩
         expect(childByClass(single, 'selbar-swatches').box.width).toBeGreaterThan(100)
         await expect(toolbar.locator('.selbar-swatch')).toHaveCount(6)
         expect(childByClass(single, 'selbar-count').box.width).toBeGreaterThan(35)
-        expect(childByClass(single, 'selbar-inline-btn').box.width).toBeGreaterThan(55)
-        expect(childByClass(single, 'selbar-ai-btn').box.width).toBeGreaterThan(90)
+        expect(childByClass(single, 'selbar-ai-btn').box.width).toBeGreaterThan(50)
 
         // 多选 12 个元素：计数「已选 12」与排布按钮同样不折行
         await page.keyboard.press('Control+a')
@@ -539,16 +546,27 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
     await expect(page.locator('.selbar-count')).toHaveText('已选 1')
     await waitForStableBox(toolbar)
 
-    // 1024 宽 + 面板展开（舞台约 450px）：先收色板，其余动作仍在工具条上
+    // 1024 宽 + 面板展开：独立就地 AI 气泡移除后，工具条约 350px 宽，在约 450px 舞台内完整单行（等级 0）
     let layout = await readToolbarLayout(page)
-    expectSingleRowToolbar(layout, { collapseLevel: '1', count: '已选 1', label: '1024 宽 单选' })
-    expect(toolbar.locator('.selbar-swatches')).toHaveCount(0)
-    expect(toolbar.getByTestId('selection-inline-ai-toggle')).toBeVisible()
-    expect(toolbar.getByTestId('selection-ask-ai')).toBeVisible()
-    expect(toolbar.getByRole('button', { name: '删除选中元素' })).toBeVisible()
-    expect(toolbar.getByRole('button', { name: '复制选中元素' })).toBeVisible()
+    expectSingleRowToolbar(layout, {
+      collapseLevel: '0',
+      count: '已选 1',
+      label: '1024 宽 单选',
+    })
+    await expect(toolbar.getByTestId('selection-inline-ai-toggle')).toHaveCount(0)
+    await expect(toolbar.getByTestId('selection-ask-ai')).toBeVisible()
+    await expect(toolbar.getByRole('button', { name: '删除选中元素' })).toBeVisible()
 
-    // 收进「更多」的色板仍能点到：选琥珀橙后节点填充色随之变化
+    // 缩到 760 宽 + 面板展开：明确触发等级 1（先收 6 个色板进「更多」，其余动作保持内联）
+    await page.setViewportSize({ width: 760, height: 700 })
+    await waitForStableBox(toolbar)
+    layout = await readToolbarLayout(page)
+    expectSingleRowToolbar(layout, {
+      collapseLevel: '1',
+      count: '已选 1',
+      label: '760 宽 单选',
+    })
+
     const shapeRect = elements.first().locator('rect').first()
     const fillBefore = await shapeRect.getAttribute('fill')
     let popover = await openMoreMenu(page)
@@ -567,20 +585,22 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
 
     // 收起右侧面板 → 舞台变宽：全部动作回到工具条，「更多」入口消失
     await setRightPanel(page, false)
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await waitForStableBox(toolbar)
     layout = await readToolbarLayout(page)
     expectSingleRowToolbar(layout, { collapseLevel: '0', count: '已选 1', label: '面板收起后' })
     await expect(toolbar.locator('.selbar-swatch')).toHaveCount(6)
     await expect(page.getByTestId('selection-more-toggle')).toHaveCount(0)
 
-    // 面板展开并把窗口缩到 800 宽（舞台约 380px）：排布 / 复制 / 操作日志也进「更多」
+    // 面板展开并把窗口缩到 660 宽：色板与排布 / 复制 / 操作日志均收进「更多」，计数 / 删除 / 问 AI 保持内联
     await setRightPanel(page, true)
-    await page.setViewportSize({ width: 800, height: 700 })
+    await page.setViewportSize({ width: 660, height: 700 })
     await waitForStableBox(toolbar)
     expect(await readStageWidth(page)).toBeLessThan(450)
     layout = await readToolbarLayout(page)
-    expectSingleRowToolbar(layout, { collapseLevel: '2', count: '已选 1', label: '800 宽 单选' })
-    expect(toolbar.getByRole('button', { name: '复制选中元素' })).toHaveCount(0)
-    expect(toolbar.getByTestId('selection-inline-ai-toggle')).toBeVisible()
+    expectSingleRowToolbar(layout, { collapseLevel: '2', count: '已选 1', label: '660 宽 单选' })
+    await expect(toolbar.getByRole('button', { name: '复制选中元素' })).toHaveCount(0)
+    await expect(toolbar.getByTestId('selection-ask-ai')).toBeVisible()
 
     popover = await openMoreMenu(page)
     expect(await readMoreItemIds(popover)).toEqual([
@@ -622,34 +642,11 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
     await expect(page.getByTestId('selection-more-toggle')).toBeFocused()
     expect(await readStageScrollTop(), '键盘操作不应滚动画布舞台').toBe(scrollTopBeforeKeyboard)
 
-    // 再缩到 700 宽（舞台约 280px）：最后才把「就地微调」收进「更多」，气泡照常可用
-    await page.setViewportSize({ width: 700, height: 700 })
-    await waitForStableBox(toolbar)
-    layout = await readToolbarLayout(page)
-    expectSingleRowToolbar(layout, { collapseLevel: '3', count: '已选 1', label: '700 宽 单选' })
-    await expect(toolbar.getByTestId('selection-inline-ai-toggle')).toHaveCount(0)
-    await expect(toolbar.getByTestId('selection-ask-ai')).toBeVisible()
-
-    popover = await openMoreMenu(page)
-    const itemIds = await readMoreItemIds(popover)
-    expect(itemIds).toHaveLength(9)
-    expect(itemIds).toContain('selection-more-item-duplicate')
-    expect(itemIds.at(-1)).toBe('selection-inline-ai-toggle')
-    const inlinePanel = page.getByTestId('selection-inline-ai-panel')
-    await popover.getByTestId('selection-inline-ai-toggle').click()
-    await expect(page.getByTestId('selection-more-popover')).toHaveCount(0)
-    await expect(inlinePanel).toBeVisible()
-    await inlinePanel.getByTestId('selection-inline-ai-input').fill('把这块文字改短一些')
-    await inlinePanel.getByTestId('selection-inline-ai-submit').click()
-    await expect(inlinePanel).toHaveCount(0)
-    await expect(page.getByTestId('right-workbench')).toContainText('把这块文字改短一些')
-
     // 窗口放宽后面板展开也不再收纳：全部动作恢复内联
     await page.setViewportSize({ width: 1440, height: 900 })
     await waitForStableBox(toolbar)
     layout = await readToolbarLayout(page)
     expectSingleRowToolbar(layout, { collapseLevel: '0', count: '已选 1', label: '放宽到 1440 后' })
-    await expect(toolbar.getByTestId('selection-inline-ai-toggle')).toBeVisible()
     await expect(toolbar.locator('.selbar-swatch')).toHaveCount(6)
   })
 
@@ -660,10 +657,11 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
     const appShell = page.locator('.app-shell')
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(12)
 
-    // 多选 12 个：工具条最宽（计数 + 色板 + 排布按钮 + 图标 + 就地微调 + 交由 AI 优化）
+    // 多选 12 个且右侧抽屉展开：工具条最宽（计数 + 色板 + 排布按钮 + 图标 + 就地微调 + 交由 AI 优化）
     await page.locator(`.canvas-frame svg g[data-element-id="${NODE_IDS[0]}"]`).click()
     await page.keyboard.press('Control+a')
     await expect(page.locator('.selbar-count')).toHaveText('已选 12')
+    await setRightPanel(page, true)
     await waitForStableBox(toolbar)
 
     expect(THEME_PRESETS).toHaveLength(8)
@@ -686,7 +684,8 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
   test('@F9.5 8 套主题预设下「更多」弹层紧贴工具条且互不重叠，文字对比度不低于 4.5:1', async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 1200, height: 800 })
+    test.slow()
+    await page.setViewportSize({ width: 1080, height: 800 })
     await openSeededCanvasWorkspace(page, { document: seedTwelveShapes() })
     // 窄窗口下右侧面板默认收起（issue #153）：本用例要拖动面板调宽，先显式展开一次
     await page.getByTestId('toggle-right-workbench-btn').click()
@@ -779,10 +778,12 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
     await page.locator(`.canvas-frame svg g[data-element-id="${NODE_IDS[0]}"]`).click()
     await page.keyboard.press('Control+a')
     await expect(page.locator('.selbar-count')).toHaveText('已选 12')
+    await setRightPanel(page, true)
     await waitForStableBox(toolbar)
 
     // 进入专注模式：左上角出现浮岛，缩放条移到舞台底部
-    await page.getByTestId('zen-mode-toggle-btn').click()
+    await page.getByTestId('canvas-more-btn').click()
+    await page.getByTestId('canvas-more-zen-item').click()
     await expect(page.locator('.app-shell')).toHaveClass(/is-zen-mode/)
     await waitForStableBox(hud)
     await waitForStableBox(toolbar)

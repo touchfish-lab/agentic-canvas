@@ -41,9 +41,16 @@ function mockPrefersColorScheme(prefersDark: boolean) {
 
 async function enterBlankWorkspace() {
   const rendered = render(<App autoSyncProviderSettings={false} />)
-  fireEvent.click(await screen.findByRole('button', { name: /从空白画布开始/ }))
+  if (screen.queryByTestId('right-workbench') === null) {
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+  }
   await screen.findByTestId('right-workbench')
   return rendered
+}
+
+function openExportMenu(): void {
+  fireEvent.click(screen.getByTestId('canvas-more-btn'))
+  fireEvent.click(screen.getByTestId('canvas-more-export-item'))
 }
 
 function openCommandPalette(query: string): HTMLElement {
@@ -141,26 +148,22 @@ describe('主题只显示名称，不出现内部编号', () => {
     }
   })
 
-  it('顶栏按钮提示、设置页与命令面板的主题项均不含编号，首页无多余主题徽标', async () => {
+  it('「更多 → 主题与外观」、设置抽屉与命令面板的主题项均不含编号', async () => {
     render(<App autoSyncProviderSettings={false} />)
     const defaultLight = getThemePreset('swiss-daylight')
-    await screen.findByRole('button', { name: /从空白画布开始/ })
-    expect(document.querySelector('.landing-preset-badge')).toBeNull()
-    expect(screen.queryByTestId('open-showcase-btn')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
-    await screen.findByTestId('right-workbench')
 
-    // 2) 顶栏主题按钮的悬停提示只带主题名
-    const presetBtn = screen.getByTestId('theme-preset-btn')
-    expect(presetBtn.getAttribute('title')).toBe(`切换工作台主题 · 当前：${defaultLight.name}`)
+    // 1) 「更多」菜单里的「主题与外观」副标题只带主题名
+    fireEvent.click(screen.getByTestId('canvas-more-btn'))
+    const themeItem = screen.getByTestId('canvas-more-theme-item')
+    expect(themeItem.textContent).toContain(defaultLight.name)
+    expect(themeItem.textContent).not.toMatch(PRESET_CODE_PATTERN)
+    fireEvent.keyDown(window, { key: 'Escape' })
 
-    // 3) 设置页里的供应商与主题预设均不含编号与冗余兼容文案
+    // 3) 设置抽屉里的主题预设网格不含编号
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
     fireEvent.click(within(sidebar).getByRole('button', { name: '设置' }))
     const dialog = await screen.findByRole('dialog', { name: '设置' })
-    expect(dialog.textContent).not.toContain('OpenAI 兼容')
-    expect(dialog.textContent).not.toContain('Anthropic 兼容')
-    fireEvent.click(within(dialog).getByTestId('settings-nav-appearance'))
+    fireEvent.click(screen.getByTestId('settings-nav-appearance'))
     const grid = dialog.querySelector('.theme-preset-groups')
     expect(grid?.querySelectorAll('.theme-preset-card')).toHaveLength(THEME_PRESETS.length)
     expect(grid?.textContent).not.toMatch(PRESET_CODE_PATTERN)
@@ -266,12 +269,11 @@ describe('图层列表、@ 提及与命令面板不显示元素 ID', () => {
     }
     closeCommandPalette()
 
-    // @ 提及选择器（经 `+` 菜单打开，带搜索框）：选项名称与图层副标题一致，不含元素 ID
-    fireEvent.click(screen.getByTestId('right-tab-agent'))
-    const dock = screen.getByTestId('right-workbench')
-    fireEvent.click(within(dock).getByTestId('composer-add-context-btn'))
-    fireEvent.click(await within(dock).findByTestId('ctx-action-mentions'))
-    const menuPicker = await within(dock).findByTestId('mention-picker')
+    // @ 提及选择器（经统一指令栏 `+` 菜单打开，带搜索框）：选项名称与图层副标题一致，不含元素 ID
+    const commandBar = screen.getByTestId('command-bar-docked')
+    fireEvent.click(within(commandBar).getByTestId('composer-add-context-btn'))
+    fireEvent.click(await within(commandBar).findByTestId('ctx-action-mentions'))
+    const menuPicker = await within(commandBar).findByTestId('mention-picker')
     const search = within(menuPicker).getByLabelText('筛选画布元素')
     expect(search.getAttribute('placeholder')).toBe('搜索画布元素名称…')
     expect(menuPicker.textContent).not.toContain('el-id-')
@@ -282,14 +284,14 @@ describe('图层列表、@ 提及与命令面板不显示元素 ID', () => {
 
     // 键入 `@` 内联唤起的浮层同样不含元素 ID，选中后胶囊显示该名称
     fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(within(dock).queryByTestId('mention-picker')).toBeNull())
-    const input = within(dock).getByLabelText('指令输入')
+    await waitFor(() => expect(within(commandBar).queryByTestId('mention-picker')).toBeNull())
+    const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '请优化 @' } })
-    const picker = await within(dock).findByTestId('mention-picker')
+    const picker = await within(commandBar).findByTestId('mention-picker')
     expect(picker.textContent).not.toContain('el-id-')
 
     fireEvent.click(screen.getByTestId(`mention-option-${ids[1]}`))
-    const chip = within(dock).getByTestId(`mention-chip-${ids[1]}`)
+    const chip = within(commandBar).getByTestId(`mention-chip-${ids[1]}`)
     expect(chip.textContent).toContain(subtitles[1]!)
     expect(chip.textContent).not.toContain('el-id-')
     expect(chip.textContent).not.toContain(ids[1]!)
@@ -325,7 +327,7 @@ describe('图层列表、@ 提及与命令面板不显示元素 ID', () => {
 describe('故障复现包入口收进「开发者」分组', () => {
   it('导出菜单默认不含复现包入口，展开「开发者」后出现，重新打开菜单再度收起', async () => {
     await enterBlankWorkspace()
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     const popover = screen.getByTestId('export-popover')
     expect(within(popover).getByTestId('export-svg-btn')).toBeTruthy()
     expect(within(popover).getByTestId('export-png-btn')).toBeTruthy()
@@ -348,9 +350,9 @@ describe('故障复现包入口收进「开发者」分组', () => {
     expect(reproBtn.textContent).toContain('回归集')
 
     // 关闭后重新打开：分组回到默认收起状态
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByTestId('export-popover')).toBeNull()
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     const reopened = screen.getByTestId('export-popover')
     expect(within(reopened).queryByTestId('export-repro-btn')).toBeNull()
     expect(
@@ -369,13 +371,10 @@ describe('故障复现包入口收进「开发者」分组', () => {
 })
 
 describe('用户可见文案检索：界面各处不再出现元素 ID', () => {
-  it('走查起始页、图层列表、@ 提及、命令面板、导出菜单、设置抽屉与展示页，均检索不到 el-id-', async () => {
-    render(<App autoSyncProviderSettings={false} />)
-    await screen.findByRole('button', { name: /从空白画布开始/ })
+  it('走查工作台、图层列表、@ 提及、命令面板、导出菜单、设置抽屉与展示页，均检索不到 el-id-', async () => {
+    await enterBlankWorkspace()
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
 
-    fireEvent.click(screen.getByRole('button', { name: /从空白画布开始/ }))
-    await screen.findByTestId('right-workbench')
     const ids = createRectangles(3)
     expect(ids.every((id) => id.startsWith('el-id-'))).toBe(true)
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
@@ -391,14 +390,15 @@ describe('用户可见文案检索：界面各处不再出现元素 ID', () => {
     await waitFor(() => expect(document.querySelectorAll('.audit-card').length).toBeGreaterThan(0))
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
 
-    // @ 提及选择器
-    fireEvent.click(screen.getByTestId('right-tab-agent'))
-    const dock = screen.getByTestId('right-workbench')
-    fireEvent.change(within(dock).getByLabelText('指令输入'), { target: { value: '请优化 @' } })
-    await within(dock).findByTestId('mention-picker')
+    // @ 提及选择器（统一指令栏）
+    const commandBar = screen.getByTestId('command-bar-docked')
+    fireEvent.change(within(commandBar).getByLabelText('指令输入'), {
+      target: { value: '请优化 @' },
+    })
+    await within(commandBar).findByTestId('mention-picker')
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
     fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(within(dock).queryByTestId('mention-picker')).toBeNull())
+    await waitFor(() => expect(within(commandBar).queryByTestId('mention-picker')).toBeNull())
 
     // 命令面板（含元素条目）
     const palette = openCommandPalette('')
@@ -407,7 +407,7 @@ describe('用户可见文案检索：界面各处不再出现元素 ID', () => {
     closeCommandPalette()
 
     // 导出菜单（默认视图与展开「开发者」后）
-    fireEvent.click(screen.getByTestId('export-menu-btn'))
+    openExportMenu()
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
     fireEvent.click(screen.getByTestId('export-developer-toggle'))
     expect(screen.getByTestId('export-repro-btn')).toBeTruthy()
@@ -422,12 +422,6 @@ describe('用户可见文案检索：界面各处不再出现元素 ID', () => {
     expect(collectUserVisibleCopy()).not.toContain('el-id-')
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByTestId('settings-drawer')).toBeNull())
-
-    // 展示页
-    fireEvent.click(screen.getByTestId('canvas-more-btn'))
-    fireEvent.click(await screen.findByTestId('open-showcase-menu-item'))
-    await screen.findByTestId('showcase-page')
-    expect(collectUserVisibleCopy()).not.toContain('el-id-')
   })
 })
 

@@ -208,7 +208,11 @@ export class AnthropicAdapter implements ProviderAdapter {
       }
     }
 
-    const toolUses = new Map<number, { id?: string; name?: string; json: string }>()
+    const toolUses = new Map<
+      number,
+      { callId: string; name?: string; json: string; pendingJson: string }
+    >()
+    let fallbackCallSeq = 0
     const activeThinking = new Map<
       number,
       { type: 'thinking'; thinking: string; signature: string }
@@ -253,10 +257,28 @@ export class AnthropicAdapter implements ProviderAdapter {
         ) {
           const active = activeThinking.get(index)
           if (active !== undefined) active.signature += delta.signature
+        } else if (
+          delta?.type === 'input_json_delta' &&
+          typeof delta.partial_json === 'string' &&
+          delta.partial_json !== ''
+        ) {
+          const acc = toolUses.get(index)
+          if (acc !== undefined) {
+            acc.json += delta.partial_json
+            acc.pendingJson += delta.partial_json
+            if (acc.name !== undefined) {
+              const flushed = acc.pendingJson
+              acc.pendingJson = ''
+              yield {
+                kind: 'tool-call-args-delta',
+                callId: acc.callId,
+                toolName: acc.name,
+                delta: flushed,
+                partialJson: acc.json,
+              }
+            }
+          }
         }
-        const acc = toolUses.get(index)
-        const jsonDelta = delta?.partial_json
-        if (acc !== undefined && jsonDelta !== undefined) acc.json += jsonDelta
       } else if (type === 'content_block_start') {
         const block = payload.content_block as
           | {
@@ -269,10 +291,15 @@ export class AnthropicAdapter implements ProviderAdapter {
             }
           | undefined
         if (block?.type === 'tool_use') {
+          const callId =
+            typeof block.id === 'string' && block.id !== ''
+              ? block.id
+              : `anthropic-call-${++fallbackCallSeq}`
           toolUses.set(index, {
-            ...(block.id === undefined ? {} : { id: block.id }),
-            ...(block.name === undefined ? {} : { name: block.name }),
+            callId,
+            ...(typeof block.name === 'string' && block.name !== '' ? { name: block.name } : {}),
             json: '',
+            pendingJson: '',
           })
         } else if (block?.type === 'thinking') {
           activeThinking.set(index, {
@@ -293,12 +320,21 @@ export class AnthropicAdapter implements ProviderAdapter {
         }
         const call = toolUses.get(index)
         if (call?.name !== undefined) {
-          const callId = call.id ?? `anthropic-call-${index}`
-          emittedToolCallIds.push(callId)
+          if (call.pendingJson !== '') {
+            yield {
+              kind: 'tool-call-args-delta',
+              callId: call.callId,
+              toolName: call.name,
+              delta: call.pendingJson,
+              partialJson: call.json,
+            }
+            call.pendingJson = ''
+          }
+          emittedToolCallIds.push(call.callId)
           yield {
             kind: 'tool-call',
             call: {
-              callId,
+              callId: call.callId,
               toolName: call.name,
               input: parseToolArguments(call.json, 'Anthropic'),
             },

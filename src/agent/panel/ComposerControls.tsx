@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 /**
  * 首页与工作台共用的输入区紧凑下拉控制组件：
  * 模型与模式选择、标准四档思考强度、画布写入权限。
@@ -6,34 +7,7 @@
 import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../runtime/providers/types'
 import type { ModeOption } from './ModeSelect'
 
-export interface ApplyModeOption {
-  readonly preview: boolean
-  readonly label: string
-  readonly description: string
-  readonly testId: string
-}
-
-export const APPLY_MODE_GROUP_LABEL = '画布写入权限'
-export const APPLY_MODE_OPTIONS: readonly ApplyModeOption[] = [
-  {
-    preview: false,
-    label: '自动执行',
-    description: 'AI 改动直接写入画布，随时可撤回',
-    testId: 'auto-apply-mode-toggle',
-  },
-  {
-    preview: true,
-    label: '改动前确认',
-    description: 'AI 改动画布前先展示半透明预览并等待批准',
-    testId: 'preview-mode-toggle',
-  },
-]
-
-export function applyModeTitle(option: ApplyModeOption, active: boolean): string {
-  return `${active ? '当前为' : '点击后切换为'}「${option.label}」：${option.description}`
-}
-
-export function shortModelName(model: string): string {
+function shortModelName(model: string): string {
   const trimmed = model.trim()
   const slashIndex = trimmed.lastIndexOf('/')
   return slashIndex >= 0 && slashIndex < trimmed.length - 1
@@ -97,21 +71,6 @@ export function MiniCopyIcon() {
     </svg>
   )
 }
-
-export function MiniShieldIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-      <path
-        d="M7 1.6L11.5 3.3V6.8C11.5 9.6 9.6 11.7 7 12.6C4.4 11.7 2.5 9.6 2.5 6.8V3.3L7 1.6Z"
-        stroke="currentColor"
-        strokeWidth="1.25"
-        strokeLinejoin="round"
-      />
-    </svg>
-  )
-}
-
-export type ComposerMenuKind = 'none' | 'thinking' | 'apply' | 'model'
 
 export interface ThinkingEffortSelectProps {
   readonly value: ThinkingEffort
@@ -187,91 +146,6 @@ export function ThinkingEffortSelect({
                 <span className="composer-select-option-text">
                   <strong>{item.label}</strong>
                   <span>{item.description}</span>
-                </span>
-                {selected && (
-                  <span className="composer-select-check">
-                    <MiniCheck />
-                  </span>
-                )}
-              </button>
-            )
-          })}
-        </div>
-      )}
-    </div>
-  )
-}
-
-export interface ApplyModeSelectProps {
-  readonly previewMode: boolean
-  readonly onChange: (preview: boolean) => void
-  readonly open: boolean
-  readonly onToggle: () => void
-  readonly onClose: () => void
-  readonly placement?: 'up' | 'down'
-  readonly align?: 'left' | 'right'
-}
-
-export function ApplyModeSelect({
-  previewMode,
-  onChange,
-  open,
-  onToggle,
-  onClose,
-  placement = 'up',
-  align = 'right',
-}: ApplyModeSelectProps) {
-  const activeApply =
-    APPLY_MODE_OPTIONS.find((opt) => opt.preview === previewMode) ?? APPLY_MODE_OPTIONS[0]!
-  const popoverClass = [
-    'composer-select-popover',
-    placement === 'down' ? 'placement-down' : '',
-    align === 'right' ? 'align-right' : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
-
-  return (
-    <div className="composer-select-wrap" data-testid="apply-mode-switch">
-      <button
-        type="button"
-        className={`composer-select-trigger${open ? ' is-open' : ''}${previewMode ? ' is-engaged' : ''}`}
-        data-testid="apply-mode-trigger"
-        aria-label={APPLY_MODE_GROUP_LABEL}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        title={applyModeTitle(activeApply, true)}
-        onClick={onToggle}
-      >
-        <MiniShieldIcon />
-        <span>{previewMode ? '改动前确认' : '自动执行'}</span>
-      </button>
-      {open && (
-        <div
-          className={popoverClass}
-          role="listbox"
-          aria-label={APPLY_MODE_GROUP_LABEL}
-          data-testid="apply-mode-menu"
-        >
-          <div className="composer-select-head">画布写入权限</div>
-          {APPLY_MODE_OPTIONS.map((option) => {
-            const selected = option.preview === previewMode
-            return (
-              <button
-                key={option.testId}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                data-testid={option.testId}
-                className={`composer-select-option${selected ? ' selected' : ''}`}
-                onClick={() => {
-                  if (!selected) onChange(option.preview)
-                  onClose()
-                }}
-              >
-                <span className="composer-select-option-text">
-                  <strong>{option.label}</strong>
-                  <span>{option.description}</span>
                 </span>
                 {selected && (
                   <span className="composer-select-check">
@@ -514,6 +388,57 @@ export function ModelConfigSelect({
             </>
           )}
         </div>
+      )}
+    </div>
+  )
+}
+
+export type WorkbenchModelProps = Omit<ModelConfigSelectProps, 'open' | 'onToggle' | 'onClose'>
+export function WorkbenchControls({
+  model,
+  effort,
+  onEffort,
+}: {
+  model?: WorkbenchModelProps
+  effort: ThinkingEffort
+  onEffort?: (e: ThinkingEffort) => void
+}) {
+  const [menu, setMenu] = useState<'model' | 'thinking' | null>(null)
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    const close = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setMenu(null)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenu(null)
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [menu])
+  if (!model && !onEffort) return null
+  return (
+    <div className="composer-controls-bar" ref={root}>
+      {model && (
+        <ModelConfigSelect
+          {...model}
+          open={menu === 'model'}
+          onToggle={() => setMenu(menu === 'model' ? null : 'model')}
+          onClose={() => setMenu(null)}
+        />
+      )}
+      {onEffort && (
+        <ThinkingEffortSelect
+          value={effort}
+          onChange={onEffort}
+          open={menu === 'thinking'}
+          onToggle={() => setMenu(menu === 'thinking' ? null : 'thinking')}
+          onClose={() => setMenu(null)}
+        />
       )}
     </div>
   )

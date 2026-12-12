@@ -16,7 +16,7 @@ beforeEach(() => {
 })
 
 function openBlankWorkspace(): void {
-  fireEvent.click(screen.getByRole('button', { name: '从空白画布开始' }))
+  expect(document.querySelector('.canvas-stage')).not.toBeNull()
 }
 
 function elementGroups(): Element[] {

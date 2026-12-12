@@ -14,7 +14,7 @@
 
 import { expect, test, type Page } from '@playwright/test'
 import { expectMinVisibleFontSize, expectTextContrastAtLeast } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace } from '../../helpers/workbench'
+import { openBlankCanvasWorkspace, openThemePicker } from '../../helpers/workbench'
 
 const DOC_STORAGE_KEY = 'ac::canvas::agentic_canvas_doc'
 const HINT_SEEN_KEY = 'ac::app::shortcuts-hint::v1'
@@ -191,10 +191,9 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
       'title',
       '全局命令面板 (Ctrl+K)',
     )
-    await expect(page.getByTestId('zen-mode-toggle-btn')).toHaveAttribute(
-      'title',
-      '专注无界模式 (Ctrl+Shift+F)',
-    )
+    await page.getByTestId('canvas-more-btn').click()
+    await expect(page.getByTestId('canvas-more-zen-item')).toContainText('Ctrl+Shift+F')
+    await page.keyboard.press('Escape')
     await expect(page.getByTestId('zoom-in-btn')).toHaveAttribute('title', '放大 (Ctrl+滚轮)')
     await expect(page.getByTestId('zoom-out-btn')).toHaveAttribute('title', '缩小 (Ctrl+滚轮)')
     await expect(page.getByRole('button', { name: '撤销', exact: true })).toHaveAttribute(
@@ -215,7 +214,10 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     await page.keyboard.press('Escape')
     await expect(palette).toHaveCount(0)
 
-    // 4. 按 ? 打开帮助面板（焦点在页面主体上）
+    // 4. 按 ? 打开帮助面板（焦点回到页面主体上，验证关闭后焦点回退到快捷键帮助入口）
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    })
     await page.keyboard.press('?')
     const dialog = helpDialog(page)
     await expect(dialog).toBeVisible()
@@ -269,7 +271,12 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     await expect(shapes(page)).toHaveCount(0)
 
     // 6. 深色主题下同样可读
-    await page.getByTestId('theme-toggle-btn').click()
+    await openThemePicker(page)
+    await page
+      .getByTestId('theme-picker-popover')
+      .getByRole('radio', { name: '深', exact: true })
+      .click()
+    await page.keyboard.press('Escape')
     await expect(page.locator('.app-shell')).toHaveAttribute('data-theme', 'dark')
     await helpButton(page).click()
     await expect(dialog).toBeVisible()
@@ -305,7 +312,7 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     // 页面未导航：地址不变、主框架没有发生导航、工作台仍在
     expect(page.url()).toBe(urlBefore)
     expect(mainFrameNavigations).toBe(0)
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
 
     // 再按一次提示仍在（不是只在第一次生效）
     await page.keyboard.press('Control+s')
@@ -313,7 +320,7 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     expect(await readSaveKeyProbe(page)).toHaveLength(3)
 
     // 焦点在输入框内时同样被拦截，且不会把字母输进输入框
-    const input = page.getByTestId('right-workbench').locator('[data-agent-input]')
+    const input = page.locator('textarea[data-agent-input]')
     await input.click()
     await page.keyboard.press('Control+s')
     await expect(input).toHaveValue('')
@@ -401,7 +408,7 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     await expect.poll(() => focusedTestId(page)).toBe('shortcuts-help-btn')
 
     // 焦点在输入框内时按 ? 属于正常打字，不打开面板
-    const input = page.getByTestId('right-workbench').locator('[data-agent-input]')
+    const input = page.locator('textarea[data-agent-input]')
     await input.click()
     await page.keyboard.type('??')
     await expect(input).toHaveValue('??')
@@ -422,17 +429,18 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     )
     expect(await page.evaluate((key) => window.localStorage.getItem(key), HINT_SEEN_KEY)).toBeNull()
 
-    // 提示不压住顶栏、右侧协作舱与底部工具岛，且位于画布舞台内
-    const [hintBox, topbarBox, rightBox, toolbarBox, stageBox] = await Promise.all([
+    // 提示不压住顶栏、左上角视口缩放条与左侧工具岛，且位于画布舞台内
+    const [hintBox, topbarBox, viewportBarBox, toolbarBox, stageBox] = await Promise.all([
       hint.boundingBox(),
       page.locator('header.topbar').boundingBox(),
-      page.getByTestId('right-workbench').boundingBox(),
+      page.locator('.zoom-pill.viewport-bar').boundingBox(),
       page.locator('.floating-toolbar').boundingBox(),
       page.locator('.canvas-stage').boundingBox(),
     ])
     expect(hintBox).not.toBeNull()
+    expect(viewportBarBox).not.toBeNull()
     expect(overlaps(hintBox!, topbarBox!)).toBe(false)
-    expect(overlaps(hintBox!, rightBox!)).toBe(false)
+    expect(overlaps(hintBox!, viewportBarBox!)).toBe(false)
     expect(overlaps(hintBox!, toolbarBox!)).toBe(false)
     expect(hintBox!.x).toBeGreaterThanOrEqual(stageBox!.x)
     expect(hintBox!.y).toBeGreaterThanOrEqual(stageBox!.y)
@@ -465,7 +473,7 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
 
     // 刷新后再次进入工作台：不再出现
     await openBlankCanvasWorkspace(page)
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
     await expect(page.getByTestId('shortcuts-hint-toast')).toHaveCount(0)
   })
 
@@ -484,14 +492,14 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     // #155 之后左侧「AI 协作」不再切换到全屏对话页，全屏对话页从「更多画布操作」菜单进入
     await page.getByTestId('canvas-more-btn').click()
     await page.getByRole('menuitem', { name: /^AI 协作/ }).click()
-    await expect(page.getByTestId('right-workbench')).toHaveCount(0)
+    await expect(page.locator('.canvas-stage')).toHaveCount(0)
     await page.locator('.sidebar-nav button[title="画布工作区"]').click()
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
     await expect(hint).toHaveCount(0)
 
     await page.reload()
     await openBlankCanvasWorkspace(page)
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
+    await expect(page.locator('.canvas-stage')).toBeVisible()
     await expect(page.getByTestId('shortcuts-hint-toast')).toHaveCount(0)
   })
 
@@ -523,10 +531,9 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
       'title',
       '全局命令面板 (⌘K)',
     )
-    await expect(page.getByTestId('zen-mode-toggle-btn')).toHaveAttribute(
-      'title',
-      '专注无界模式 (⇧⌘F)',
-    )
+    await page.getByTestId('canvas-more-btn').click()
+    await expect(page.getByTestId('canvas-more-zen-item')).toContainText('⇧⌘F')
+    await page.keyboard.press('Escape')
     await expect(page.getByRole('button', { name: '撤销', exact: true })).toHaveAttribute(
       'title',
       '撤销 (⌘Z)',

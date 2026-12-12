@@ -1,5 +1,5 @@
 /**
- * 工作台可持久化选项配置：思考强度、自定义模型覆盖、执行前预览开关、三态外观主题与用户昵称。
+ * 工作台可持久化选项配置：思考强度、自定义模型覆盖、三态外观主题与用户昵称。
  */
 
 import type { ThinkingEffort } from '../agent/runtime'
@@ -19,7 +19,6 @@ export interface WorkbenchPreferences {
   readonly thinkingEffort: ThinkingEffort
   readonly customModel: string
   readonly extraModelsByProvider: Readonly<Record<string, readonly string[]>>
-  readonly dryRunPreview: boolean
   readonly theme: WorkbenchTheme
   readonly lightPreset: LightThemePresetId
   readonly darkPreset: DarkThemePresetId
@@ -32,7 +31,6 @@ export const DEFAULT_WORKBENCH_PREFERENCES: WorkbenchPreferences = {
   thinkingEffort: 'none',
   customModel: '',
   extraModelsByProvider: {},
-  dryRunPreview: false,
   theme: 'system',
   lightPreset: DEFAULT_LIGHT_PRESET,
   darkPreset: DEFAULT_DARK_PRESET,
@@ -102,10 +100,6 @@ export function loadWorkbenchPreferences(): WorkbenchPreferences {
           ? parsed.customModel.trim()
           : DEFAULT_WORKBENCH_PREFERENCES.customModel,
       extraModelsByProvider: parseExtraModelsByProvider(parsed.extraModelsByProvider),
-      dryRunPreview:
-        typeof parsed.dryRunPreview === 'boolean'
-          ? parsed.dryRunPreview
-          : DEFAULT_WORKBENCH_PREFERENCES.dryRunPreview,
       theme: isWorkspaceTheme(parsed.theme) ? parsed.theme : legacyTheme,
       lightPreset: isLightThemePresetId(parsed.lightPreset)
         ? parsed.lightPreset

@@ -1865,6 +1865,7 @@ summary:focus-visible {
   }
 
   .brand-text,
+  .sidebar-collapse-btn,
   .new-canvas-btn,
   .sidebar-label,
   .sidebar-nav,
@@ -3258,18 +3259,22 @@ summary:focus-visible {
 }
 
 /*
- * 首次进入工作台的一次性快捷键提示(issue #157):沿用轻提示的外观,放在画布舞台左下角、
- * 悬浮工具岛上方的空区。容器本身不拦截鼠标,只有两个按钮可点,提示的文字区域不会挡住画布操作。
+ * 首次进入工作台的一次性快捷键提示(issue #157):放在画布舞台左上空区（视口缩放条下方、
+ * 左侧竖排工具岛右侧），彻底避开顶栏、viewport-bar、工具岛与居中/底部统一指令栏。
+ * 容器本身不拦截鼠标,只有两个按钮可点,提示的文字区域不会挡住画布操作。
+ * 抽屉在并排态下用 --workbench-drawer-inset 限制最大宽度；窄视口抽屉覆盖舞台时浮于抽屉之上，
+ * 避免被压成竖排文字。
  */
 .shortcuts-hint-toast {
   position: absolute;
-  left: 16px;
-  bottom: 104px;
-  z-index: 8;
+  left: 72px;
+  top: 62px;
+  z-index: 32;
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  max-width: calc(100% - 32px);
+  width: fit-content;
+  max-width: max(0px, calc(100% - 88px - var(--workbench-drawer-inset, 0px)));
   padding: 8px 8px 8px 14px;
   border: 1px solid var(--ac-line-strong, var(--line));
   border-radius: 10px;
@@ -5585,4 +5590,13 @@ summary:focus-visible {
 .inline-text-editor::placeholder {
   color: var(--inline-editor-placeholder, rgb(117, 117, 117));
   opacity: 1; /* Firefox 默认给 placeholder 加透明度, 会把对比度再拉低 */
+}
+
+/* --------------------------------------------------------------------------
+   窄视口 + 抽屉覆盖舞台(issue #192 复核):抽屉几乎铺满舞台时，快捷键提示浮于抽屉之上并按
+   完整工作区宽度排版，避免被挤压成竖排文字且继续避开 viewport-bar 与底部/居中指令栏。
+   -------------------------------------------------------------------------- */
+.workspace-body[data-drawer-covers-stage='true'] .shortcuts-hint-toast {
+  z-index: 36;
+  max-width: calc(100% - 88px);
 }
