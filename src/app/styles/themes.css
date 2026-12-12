@@ -567,8 +567,8 @@
 }
 
 .app-shell[data-preset] .settings-drawer {
-  border-radius: 20px;
-  background: var(--ac-panel);
+  border-radius: 18px;
+  background: var(--ac-elevated);
   border: 1px solid var(--ac-line);
   color: var(--ac-text);
   box-shadow:
@@ -579,6 +579,12 @@
 .app-shell[data-preset] .settings-sidebar {
   background: var(--ac-panel-2);
   border-color: var(--ac-line);
+}
+
+.app-shell[data-preset] .provider-config-card,
+.app-shell[data-preset] .websearch-config-card {
+  background: var(--ac-panel);
+  border: 1px solid var(--ac-line);
 }
 
 .app-shell[data-preset] .settings-head,
@@ -611,10 +617,30 @@
 
 .app-shell[data-preset] .settings-theme-btn,
 .app-shell[data-preset] .settings-effort-card,
-.app-shell[data-preset] .settings-text-input,
 .app-shell[data-preset] .settings-mode {
-  background: var(--ac-panel-2);
+  background: var(--ac-panel);
   border-color: var(--ac-line);
+  color: var(--ac-text);
+}
+
+.app-shell[data-preset] .settings-text-input {
+  background: var(--ac-elevated);
+  border: 1px solid var(--ac-line-strong);
+  color: var(--ac-text);
+  box-shadow: 0 1px 2px rgba(28, 27, 24, 0.04);
+}
+
+.app-shell[data-preset] .settings-text-input:focus {
+  border-color: var(--ac-accent);
+  box-shadow: 0 0 0 3px var(--ac-accent-soft);
+  outline: none;
+}
+
+.app-shell[data-preset] .provider-preset-chip,
+.app-shell[data-preset] .provider-key-toggle,
+.app-shell[data-preset] .provider-btn-secondary {
+  background: var(--ac-elevated);
+  border-color: var(--ac-line-strong);
   color: var(--ac-text);
 }
 

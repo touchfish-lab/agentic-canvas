@@ -1,12 +1,15 @@
 /**
- * 服务端联网搜索代理:使用 DeepSeek Anthropic-compatible Messages +
- * 原生 web_search_20250305 工具。浏览器只发 query,key 只留在 server env。
+ * 服务端联网搜索代理：支持 Tavily、Brave Search、Exa、DeepSeek 与 Anthropic 原生搜索。
+ * 浏览器只发 query，密钥仅保存在服务端配置或环境变量中。
  */
 
 import { isIP } from 'node:net'
 import { lookup } from 'node:dns/promises'
 
+export type WebSearchEngine = 'tavily' | 'brave' | 'exa' | 'deepseek' | 'anthropic'
+
 export interface WebSearchOptions {
+  readonly engine?: WebSearchEngine
   readonly apiKey?: string
   readonly baseURL?: string
   readonly model?: string
@@ -46,6 +49,11 @@ export interface WebSearchGroup {
 
 const DEFAULT_BASE_URL = 'https://api.deepseek.com/anthropic/v1'
 const DEFAULT_MODEL = 'deepseek-chat'
+const DEFAULT_ANTHROPIC_BASE_URL = 'https://api.anthropic.com/v1'
+const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-20250514'
+const DEFAULT_TAVILY_BASE_URL = 'https://api.tavily.com'
+const DEFAULT_BRAVE_BASE_URL = 'https://api.search.brave.com/res/v1'
+const DEFAULT_EXA_BASE_URL = 'https://api.exa.ai'
 const MAX_QUERIES = 4
 const MAX_RESULTS = 8
 
@@ -158,6 +166,293 @@ async function runSearch(
     )
   }
   return mapSearchResponse(await response.json(), query)
+}
+
+function summarizeSourcesAsAnswer(sources: readonly WebSource[]): string {
+  return sources
+    .slice(0, 5)
+    .map((source) => {
+      const heading = sourceLabel(source.url, source.title)
+      return source.snippet !== undefined && source.snippet !== ''
+        ? `- ${heading}：${source.snippet}`
+        : `- ${heading}`
+    })
+    .join('\n')
+}
+
+async function runTavilySearch(
+  query: string,
+  options: {
+    readonly apiKey: string
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const response = await options.fetchImpl(`${options.baseURL}/search`, {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json',
+    },
+    body: JSON.stringify({
+      api_key: options.apiKey,
+      query,
+      search_depth: 'basic',
+      max_results: MAX_RESULTS,
+      include_answer: true,
+    }),
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `Tavily 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 500)}`}`,
+    )
+  }
+  const value = (await response.json()) as unknown
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('Tavily 搜索上游返回了非对象响应')
+  }
+  const record = value as Record<string, unknown>
+  const rawResults = Array.isArray(record.results) ? record.results : []
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  for (const item of rawResults) {
+    if (typeof item !== 'object' || item === null) continue
+    const entry = item as Record<string, unknown>
+    if (typeof entry.url !== 'string' || entry.url.trim() === '') continue
+    const url = entry.url.trim()
+    if (seen.has(url)) continue
+    seen.add(url)
+    sources.push({
+      url,
+      ...(typeof entry.title === 'string' && entry.title.trim() !== ''
+        ? { title: entry.title.trim() }
+        : {}),
+      ...(typeof entry.content === 'string' && entry.content.trim() !== ''
+        ? { snippet: entry.content.trim().slice(0, 400) }
+        : {}),
+      ...(typeof entry.published_date === 'string' && entry.published_date.trim() !== ''
+        ? { publishedAt: entry.published_date.trim() }
+        : {}),
+    })
+  }
+  if (sources.length === 0) {
+    throw new Error(`Tavily 搜索没有返回结果（query: ${query}）`)
+  }
+  const rawAnswer =
+    typeof record.answer === 'string' && record.answer.trim() !== ''
+      ? record.answer.trim()
+      : summarizeSourcesAsAnswer(sources)
+  return {
+    answer: rawAnswer,
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+  }
+}
+
+async function runBraveSearch(
+  query: string,
+  options: {
+    readonly apiKey: string
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const endpoint = `${options.baseURL}/web/search?q=${encodeURIComponent(query)}&count=${MAX_RESULTS}`
+  const response = await options.fetchImpl(endpoint, {
+    method: 'GET',
+    redirect: 'error',
+    headers: {
+      accept: 'application/json',
+      'x-subscription-token': options.apiKey,
+    },
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `Brave 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 500)}`}`,
+    )
+  }
+  const value = (await response.json()) as unknown
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('Brave 搜索上游返回了非对象响应')
+  }
+  const webObj = (value as { web?: unknown }).web
+  const rawResults =
+    typeof webObj === 'object' &&
+    webObj !== null &&
+    Array.isArray((webObj as { results?: unknown }).results)
+      ? (webObj as { results: unknown[] }).results
+      : []
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  for (const item of rawResults) {
+    if (typeof item !== 'object' || item === null) continue
+    const entry = item as Record<string, unknown>
+    if (typeof entry.url !== 'string' || entry.url.trim() === '') continue
+    const url = entry.url.trim()
+    if (seen.has(url)) continue
+    seen.add(url)
+    sources.push({
+      url,
+      ...(typeof entry.title === 'string' && entry.title.trim() !== ''
+        ? { title: entry.title.trim() }
+        : {}),
+      ...(typeof entry.description === 'string' && entry.description.trim() !== ''
+        ? { snippet: entry.description.trim().slice(0, 400) }
+        : {}),
+      ...(typeof entry.age === 'string' && entry.age.trim() !== ''
+        ? { publishedAt: entry.age.trim() }
+        : {}),
+    })
+  }
+  if (sources.length === 0) {
+    throw new Error(`Brave 搜索没有返回结果（query: ${query}）`)
+  }
+  return {
+    answer: summarizeSourcesAsAnswer(sources),
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+  }
+}
+
+async function runExaSearch(
+  query: string,
+  options: {
+    readonly apiKey: string
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const response = await options.fetchImpl(`${options.baseURL}/search`, {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      'x-api-key': options.apiKey,
+    },
+    body: JSON.stringify({
+      query,
+      numResults: MAX_RESULTS,
+      contents: { text: { maxCharacters: 400 } },
+    }),
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `Exa 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 500)}`}`,
+    )
+  }
+  const value = (await response.json()) as unknown
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('Exa 搜索上游返回了非对象响应')
+  }
+  const rawResults = Array.isArray((value as { results?: unknown }).results)
+    ? (value as { results: unknown[] }).results
+    : []
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  for (const item of rawResults) {
+    if (typeof item !== 'object' || item === null) continue
+    const entry = item as Record<string, unknown>
+    if (typeof entry.url !== 'string' || entry.url.trim() === '') continue
+    const url = entry.url.trim()
+    if (seen.has(url)) continue
+    seen.add(url)
+    sources.push({
+      url,
+      ...(typeof entry.title === 'string' && entry.title.trim() !== ''
+        ? { title: entry.title.trim() }
+        : {}),
+      ...(typeof entry.text === 'string' && entry.text.trim() !== ''
+        ? { snippet: entry.text.trim().slice(0, 400) }
+        : {}),
+      ...(typeof entry.publishedDate === 'string' && entry.publishedDate.trim() !== ''
+        ? { publishedAt: entry.publishedDate.trim() }
+        : {}),
+    })
+  }
+  if (sources.length === 0) {
+    throw new Error(`Exa 搜索没有返回结果（query: ${query}）`)
+  }
+  return {
+    answer: summarizeSourcesAsAnswer(sources),
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+  }
+}
+
+export async function executeWebSearchQuery(
+  query: string,
+  options: WebSearchOptions,
+): Promise<WebSearchResult> {
+  const apiKey = options.apiKey?.trim() ?? ''
+  if (apiKey === '') {
+    throw new Error('尚未配置联网搜索 API Key')
+  }
+  const engine: WebSearchEngine = options.engine ?? 'deepseek'
+  const fetchImpl = options.fetchImpl ?? fetch
+  const timeoutMs = options.timeoutMs ?? 60_000
+  const customBase = options.baseURL?.trim().replace(/\/+$/, '')
+
+  if (engine === 'tavily') {
+    return runTavilySearch(query, {
+      apiKey,
+      baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_TAVILY_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+  }
+  if (engine === 'brave') {
+    return runBraveSearch(query, {
+      apiKey,
+      baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_BRAVE_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+  }
+  if (engine === 'exa') {
+    return runExaSearch(query, {
+      apiKey,
+      baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_EXA_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+  }
+  if (engine === 'anthropic') {
+    return runSearch(query, {
+      apiKey,
+      baseURL:
+        customBase !== undefined && customBase !== '' ? customBase : DEFAULT_ANTHROPIC_BASE_URL,
+      model:
+        options.model !== undefined && options.model.trim() !== ''
+          ? options.model.trim()
+          : DEFAULT_ANTHROPIC_MODEL,
+      fetchImpl,
+      timeoutMs,
+    })
+  }
+  return runSearch(query, {
+    apiKey,
+    baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_BASE_URL,
+    model:
+      options.model !== undefined && options.model.trim() !== ''
+        ? options.model.trim()
+        : DEFAULT_MODEL,
+    fetchImpl,
+    timeoutMs,
+  })
 }
 
 function isPrivateAddress(address: string): boolean {
@@ -399,8 +694,7 @@ export async function handleWebSearch(
   const apiKey = options.apiKey
   if (apiKey === undefined || apiKey === '') {
     return json(401, {
-      error:
-        '当前模型服务未配置联网搜索，如需联网检索请使用 DeepSeek / Anthropic 或在服务端配置 WEB_SEARCH_API_KEY',
+      error: '尚未配置联网搜索，请打开「设置 → 搜索」选择搜索引擎并填写 API Key',
     })
   }
   let body: unknown
@@ -413,15 +707,11 @@ export async function handleWebSearch(
   if (typeof parsed === 'string') return json(400, { error: parsed })
 
   try {
-    const resolved = {
-      apiKey,
-      baseURL: (options.baseURL ?? DEFAULT_BASE_URL).replace(/\/$/, ''),
-      model: options.model ?? DEFAULT_MODEL,
-      fetchImpl: options.fetchImpl ?? fetch,
-      timeoutMs: options.timeoutMs ?? 60_000,
-    }
+    const fetchImpl = options.fetchImpl ?? fetch
     // 多 query 并发;每个 query 独立搜索,按 query 顺序合并去重来源
-    const results = await Promise.all(parsed.map((query) => runSearch(query, resolved)))
+    const results = await Promise.all(
+      parsed.map((query) => executeWebSearchQuery(query, { ...options, apiKey, fetchImpl })),
+    )
     const seen = new Set<string>()
     const sources: WebSource[] = []
     for (const result of results) {
@@ -431,7 +721,7 @@ export async function handleWebSearch(
         sources.push(source)
       }
     }
-    const images = await extractImages(sources.slice(0, MAX_RESULTS), resolved.fetchImpl)
+    const images = await extractImages(sources.slice(0, MAX_RESULTS), fetchImpl)
     return json(200, {
       answer: results
         .map((result, index) =>

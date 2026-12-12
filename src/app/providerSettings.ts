@@ -14,7 +14,6 @@ export type ProviderPresetId =
   | 'anthropic'
   | 'deepseek'
   | 'gemini'
-  | 'qwen'
   | 'openrouter'
   | 'ollama'
   | 'custom-openai'
@@ -48,6 +47,102 @@ export interface ProviderProfileView {
   readonly updatedAt: number
 }
 
+export type WebSearchEngine = 'tavily' | 'brave' | 'exa' | 'deepseek' | 'anthropic'
+
+export interface WebSearchProviderMeta {
+  readonly id: WebSearchEngine
+  readonly label: string
+  readonly defaultBaseURL: string
+  readonly defaultModel: string
+  readonly placeholderKey: string
+  readonly hint: string
+  readonly requiresModel: boolean
+}
+
+export interface WebSearchSettingsView {
+  readonly configured: boolean
+  readonly enabled: boolean
+  readonly source: 'file' | 'env' | 'provider' | 'none'
+  readonly engine: WebSearchEngine
+  readonly baseURL: string
+  readonly model: string
+  readonly hasApiKey: boolean
+  readonly apiKeyMasked: string
+  readonly updatedAt?: number
+}
+
+export interface WebSearchSettingsUpdateInput {
+  readonly enabled?: boolean
+  readonly engine?: WebSearchEngine
+  readonly apiKey?: string
+  readonly clearApiKey?: boolean
+  readonly baseURL?: string
+  readonly model?: string
+}
+
+export interface WebSearchTestInput {
+  readonly engine?: WebSearchEngine
+  readonly apiKey?: string
+  readonly baseURL?: string
+  readonly model?: string
+}
+
+export interface WebSearchTestResult {
+  readonly ok: boolean
+  readonly latencyMs: number
+  readonly engine: WebSearchEngine
+  readonly resultCount?: number
+  readonly message: string
+}
+
+export const WEB_SEARCH_PROVIDERS: readonly WebSearchProviderMeta[] = [
+  {
+    id: 'tavily',
+    label: 'Tavily',
+    defaultBaseURL: 'https://api.tavily.com',
+    defaultModel: '',
+    placeholderKey: 'tvly-xxxxxxxxxxxxxxxx',
+    hint: '面向 AI Agent 的联网搜索接口，返回摘要与来源链接',
+    requiresModel: false,
+  },
+  {
+    id: 'brave',
+    label: 'Brave Search',
+    defaultBaseURL: 'https://api.search.brave.com/res/v1',
+    defaultModel: '',
+    placeholderKey: 'BSAxxxxxxxxxxxxxxxx',
+    hint: 'Brave 独立网页搜索索引，适合新闻、文档与资讯检索',
+    requiresModel: false,
+  },
+  {
+    id: 'exa',
+    label: 'Exa',
+    defaultBaseURL: 'https://api.exa.ai',
+    defaultModel: '',
+    placeholderKey: 'exa-xxxxxxxxxxxxxxxx',
+    hint: 'Exa 神经语义搜索引擎，适合深度资料与技术检索',
+    requiresModel: false,
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    defaultBaseURL: 'https://api.deepseek.com/anthropic/v1',
+    defaultModel: 'deepseek-chat',
+    placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
+    hint: '使用 DeepSeek 官方内置联网检索工具',
+    requiresModel: true,
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    defaultBaseURL: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-20250514',
+    placeholderKey: 'sk-ant-xxxxxxxxxxxx',
+    hint: '使用 Claude 原生 web_search 工具进行联网检索',
+    requiresModel: true,
+  },
+]
+
 export interface ProviderSettingsView {
   readonly configured: boolean
   readonly source: 'file' | 'env' | 'none'
@@ -64,6 +159,7 @@ export interface ProviderSettingsView {
   readonly updatedAt?: number
   readonly profiles?: readonly ProviderProfileView[]
   readonly presets: readonly ProviderPreset[]
+  readonly webSearch?: WebSearchSettingsView
 }
 
 export interface ProviderSettingsUpdateInput {
@@ -82,6 +178,7 @@ export interface ProviderSettingsUpdateInput {
   readonly activate?: boolean
   readonly activateProfileId?: string
   readonly deleteProfileId?: string
+  readonly webSearch?: WebSearchSettingsUpdateInput
 }
 
 export interface ProviderTestInput {
@@ -184,18 +281,6 @@ export const FALLBACK_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     requiresApiKey: true,
     placeholderKey: 'AIzaSyxxxxxxxxxxxxxx',
     docHint: 'Google Gemini 服务',
-  },
-  {
-    id: 'qwen',
-    label: '通义千问',
-    shortLabel: '通义千问',
-    protocol: 'openai-compatible',
-    defaultBaseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    defaultModel: 'qwen-plus',
-    quickModels: ['qwen-plus', 'qwen-max', 'qwq-32b'],
-    requiresApiKey: true,
-    placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
-    docHint: '阿里云百炼通义千问',
   },
   {
     id: 'openrouter',
@@ -361,6 +446,28 @@ export async function deleteProviderProfile(
   fetchImpl: typeof fetch = fetch,
 ): Promise<ProviderSettingsView> {
   return saveProviderSettings({ deleteProfileId: profileId }, fetchImpl)
+}
+
+export async function saveWebSearchSettings(
+  input: WebSearchSettingsUpdateInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderSettingsView> {
+  return saveProviderSettings({ webSearch: input }, fetchImpl)
+}
+
+export async function testWebSearchConnection(
+  input: WebSearchTestInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<WebSearchTestResult> {
+  const response = await fetchImpl('/api/settings/providers/search-test', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) {
+    throw new Error(await extractErrorMessage(response, '联网搜索测试失败'))
+  }
+  return (await response.json()) as WebSearchTestResult
 }
 
 /**

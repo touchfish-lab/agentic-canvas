@@ -197,7 +197,7 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
     expect(select.textContent).toContain('DeepSeek · deepseek-chat')
   })
 
-  it('提供 Gemini / 通义千问等主流预设，自定义模式通过接口格式切换 OpenAI API 与 Anthropic API', async () => {
+  it('提供 Gemini / OpenRouter 等主流预设，自定义模式通过接口格式切换 OpenAI API 与 Anthropic API', async () => {
     render(<App autoSyncProviderSettings={false} />)
     fireEvent.click(screen.getByTestId('landing-open-settings'))
     const card = await screen.findByTestId('provider-config-card')
@@ -210,9 +210,9 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
       'https://generativelanguage.googleapis.com/v1beta/openai',
     )
 
-    fireEvent.click(screen.getByTestId('provider-preset-qwen'))
+    fireEvent.click(screen.getByTestId('provider-preset-openrouter'))
     expect((screen.getByTestId('provider-base-url-input') as HTMLInputElement).value).toBe(
-      'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      'https://openrouter.ai/api/v1',
     )
 
     // 切到自定义后展示接口格式切换，统一在单一入口内选择协议格式

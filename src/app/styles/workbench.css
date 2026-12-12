@@ -2195,13 +2195,23 @@
 
 .settings-text-input {
   width: 100%;
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
   color: #f1f5f9;
   font-size: var(--fs-caption-lg);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    background 140ms ease;
+}
+
+.settings-text-input:focus {
+  border-color: var(--ac-accent, #7c9eff);
+  box-shadow: 0 0 0 3px var(--ac-accent-soft, rgba(124, 158, 255, 0.18));
+  outline: none;
 }
 
 .command-backdrop {
@@ -3070,14 +3080,34 @@
    ========================================================================== */
 
 .provider-config-card {
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 12px;
-  background: rgba(148, 163, 184, 0.06);
+  margin-top: 10px;
+  padding: 16px;
+  border: 1px solid var(--ac-line, rgba(148, 163, 184, 0.22));
+  border-radius: 14px;
+  background: var(--ac-panel, rgba(148, 163, 184, 0.06));
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+
+.websearch-head-actions {
+  display: inline-flex;
+  align-items: center;
   gap: 10px;
+  flex-shrink: 0;
+}
+
+.provider-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+@media (max-width: 640px) {
+  .provider-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .app-shell[data-theme='dark'] .provider-config-card {
@@ -3119,6 +3149,12 @@
   border: 1px solid rgba(16, 185, 129, 0.3);
 }
 
+.provider-status-pill.is-muted {
+  background: var(--ac-panel-2, rgba(148, 163, 184, 0.12));
+  color: var(--ac-muted, #64748b);
+  border: 1px solid var(--ac-line, rgba(148, 163, 184, 0.24));
+}
+
 .app-shell[data-theme='dark'] .provider-status-pill.is-ready {
   color: #34d399;
 }
@@ -3133,9 +3169,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 11px;
+  padding: 6px 12px;
   border: 1px solid var(--ac-line-strong, rgba(148, 163, 184, 0.28));
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   color: inherit;
   font-size: var(--fs-caption);
@@ -3174,17 +3210,19 @@
 }
 
 .provider-protocol-row {
-  display: inline-flex;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  height: 36px;
   padding: 3px;
-  border: 1px solid var(--ac-line, rgba(148, 163, 184, 0.28));
-  border-radius: 9px;
-  background: var(--ac-panel, rgba(148, 163, 184, 0.06));
+  border: 1px solid var(--ac-line-strong, rgba(148, 163, 184, 0.28));
+  border-radius: 10px;
+  background: var(--ac-elevated, rgba(148, 163, 184, 0.06));
 }
 
 .provider-protocol-btn {
-  height: 28px;
-  padding: 0 12px;
+  height: 100%;
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
@@ -3250,14 +3288,18 @@
 
 .provider-key-toggle {
   flex-shrink: 0;
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  border-radius: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ac-line-strong, rgba(148, 163, 184, 0.28));
+  border-radius: 10px;
   background: transparent;
   color: inherit;
   font-size: var(--fs-caption);
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease;
 }
 
 .provider-key-toggle:hover {
@@ -3375,23 +3417,36 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding-top: 2px;
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ac-line, rgba(148, 163, 184, 0.2));
+}
+
+.provider-actions-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .provider-btn-primary,
 .provider-btn-secondary,
+.provider-btn-danger,
 .provider-btn-ghost-danger {
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 8px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
   font-size: var(--fs-caption);
-  font-weight: 500;
+  font-weight: 550;
   cursor: pointer;
   transition:
     background 140ms ease,
     border-color 140ms ease,
-    opacity 140ms ease;
+    opacity 140ms ease,
+    filter 140ms ease;
 }
 
 .provider-btn-primary {
@@ -3405,7 +3460,7 @@
 }
 
 .provider-btn-secondary {
-  border: 1px solid rgba(148, 163, 184, 0.34);
+  border: 1px solid var(--ac-line-strong, rgba(148, 163, 184, 0.34));
   background: transparent;
   color: inherit;
 }
@@ -3414,23 +3469,32 @@
   background: rgba(148, 163, 184, 0.12);
 }
 
+.provider-btn-danger,
 .provider-btn-ghost-danger {
-  margin-left: auto;
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  border: 1px solid rgba(220, 38, 38, 0.28);
   background: transparent;
   color: #dc2626;
 }
 
-.app-shell[data-theme='dark'] .provider-btn-ghost-danger {
-  color: #f87171;
+.provider-btn-ghost-danger {
+  margin-left: auto;
 }
 
+.app-shell[data-theme='dark'] .provider-btn-danger,
+.app-shell[data-theme='dark'] .provider-btn-ghost-danger {
+  border-color: rgba(248, 113, 113, 0.32);
+  color: #fca5a5;
+}
+
+.provider-btn-danger:hover:not(:disabled),
 .provider-btn-ghost-danger:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.1);
+  background: rgba(220, 38, 38, 0.08);
+  border-color: rgba(220, 38, 38, 0.45);
 }
 
 .provider-btn-primary:disabled,
 .provider-btn-secondary:disabled,
+.provider-btn-danger:disabled,
 .provider-btn-ghost-danger:disabled {
   opacity: 0.52;
   cursor: not-allowed;
@@ -3544,9 +3608,10 @@
 }
 
 .app-shell[data-theme='light'] .settings-text-input {
-  border-color: var(--ac-line-strong, #cbd5e1);
-  background: var(--ac-panel, #ffffff);
+  border-color: rgba(28, 27, 24, 0.16);
+  background: #ffffff;
   color: var(--ac-text, #0f172a);
+  box-shadow: 0 1px 2px rgba(28, 27, 24, 0.04);
 }
 
 .app-shell[data-theme='light'] .settings-text-input::placeholder {
@@ -3583,7 +3648,7 @@
 }
 
 .app-shell[data-theme='light'] .provider-config-card {
-  background: var(--ac-panel-2, #f8fafc);
+  background: var(--ac-panel, #f8fafc);
   border-color: var(--ac-line, #e2e8f0);
   color: var(--ac-text, #0f172a);
 }
@@ -3591,8 +3656,8 @@
 .app-shell[data-theme='light'] .provider-preset-chip,
 .app-shell[data-theme='light'] .provider-key-toggle,
 .app-shell[data-theme='light'] .provider-btn-secondary {
-  border-color: var(--ac-line-strong, #cbd5e1);
-  background: var(--ac-panel, #ffffff);
+  border-color: rgba(28, 27, 24, 0.14);
+  background: #ffffff;
   color: var(--ac-text, #334155);
 }
 

@@ -623,85 +623,141 @@ export function ProviderSettingsSection({
       </div>
       <p className="provider-preset-hint">{presetHint}</p>
 
-      <div className="settings-field-block">
-        <label className="settings-field-label" htmlFor="provider-profile-name">
-          服务商名称
-        </label>
-        <input
-          id="provider-profile-name"
-          type="text"
-          className="settings-text-input"
-          data-testid="provider-name-input"
-          placeholder={`如 ${selectedPreset.shortLabel}、公司代理等`}
-          value={name}
-          disabled={controlsDisabled}
-          onChange={(event) => updateDraft({ name: event.target.value })}
-        />
-      </div>
+      {isCustomSelected ? (
+        <>
+          <div className="provider-form-grid">
+            <div className="settings-field-block">
+              <label className="settings-field-label" htmlFor="provider-profile-name">
+                服务商名称
+              </label>
+              <input
+                id="provider-profile-name"
+                type="text"
+                className="settings-text-input"
+                data-testid="provider-name-input"
+                placeholder={`如 ${selectedPreset.shortLabel}、公司代理等`}
+                value={name}
+                disabled={controlsDisabled}
+                onChange={(event) => updateDraft({ name: event.target.value })}
+              />
+            </div>
 
-      {isCustomSelected && (
-        <div className="settings-field-block">
-          <span className="settings-field-label">接口格式</span>
-          <div className="provider-protocol-row" role="radiogroup" aria-label="接口格式">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={protocol === 'openai-compatible'}
-              data-testid="provider-protocol-openai"
-              className={`provider-protocol-btn${protocol === 'openai-compatible' ? ' active' : ''}`}
+            <div className="settings-field-block">
+              <span className="settings-field-label">接口格式</span>
+              <div className="provider-protocol-row" role="radiogroup" aria-label="接口格式">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={protocol === 'openai-compatible'}
+                  data-testid="provider-protocol-openai"
+                  className={`provider-protocol-btn${protocol === 'openai-compatible' ? ' active' : ''}`}
+                  disabled={controlsDisabled}
+                  onClick={() => handleSelectCustomProtocol('openai-compatible')}
+                >
+                  OpenAI API
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={protocol === 'anthropic'}
+                  data-testid="provider-protocol-anthropic"
+                  className={`provider-protocol-btn${protocol === 'anthropic' ? ' active' : ''}`}
+                  disabled={controlsDisabled}
+                  onClick={() => handleSelectCustomProtocol('anthropic')}
+                >
+                  Anthropic API
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="settings-field-block">
+            <div className="provider-baseurl-head">
+              <label className="settings-field-label" htmlFor="provider-base-url">
+                接口地址
+              </label>
+              {isBaseUrlCustomized && (
+                <button
+                  type="button"
+                  className="provider-reset-url-btn"
+                  disabled={controlsDisabled}
+                  onClick={() => {
+                    updateDraft({ baseURL: selectedPreset.defaultBaseURL })
+                    setTestResult(null)
+                  }}
+                >
+                  恢复默认
+                </button>
+              )}
+            </div>
+            <input
+              id="provider-base-url"
+              type="url"
+              className="settings-text-input"
+              data-testid="provider-base-url-input"
+              placeholder={selectedPreset.defaultBaseURL}
+              value={baseURL}
               disabled={controlsDisabled}
-              onClick={() => handleSelectCustomProtocol('openai-compatible')}
-            >
-              OpenAI API
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={protocol === 'anthropic'}
-              data-testid="provider-protocol-anthropic"
-              className={`provider-protocol-btn${protocol === 'anthropic' ? ' active' : ''}`}
+              onChange={(event) => {
+                updateDraft({ baseURL: event.target.value })
+                setTestResult(null)
+              }}
+            />
+          </div>
+        </>
+      ) : (
+        <div className="provider-form-grid">
+          <div className="settings-field-block">
+            <label className="settings-field-label" htmlFor="provider-profile-name">
+              服务商名称
+            </label>
+            <input
+              id="provider-profile-name"
+              type="text"
+              className="settings-text-input"
+              data-testid="provider-name-input"
+              placeholder={`如 ${selectedPreset.shortLabel}、公司代理等`}
+              value={name}
               disabled={controlsDisabled}
-              onClick={() => handleSelectCustomProtocol('anthropic')}
-            >
-              Anthropic API
-            </button>
+              onChange={(event) => updateDraft({ name: event.target.value })}
+            />
+          </div>
+
+          <div className="settings-field-block">
+            <div className="provider-baseurl-head">
+              <label className="settings-field-label" htmlFor="provider-base-url">
+                接口地址
+              </label>
+              {isBaseUrlCustomized && (
+                <button
+                  type="button"
+                  className="provider-reset-url-btn"
+                  disabled={controlsDisabled}
+                  onClick={() => {
+                    updateDraft({ baseURL: selectedPreset.defaultBaseURL })
+                    setTestResult(null)
+                  }}
+                >
+                  恢复默认
+                </button>
+              )}
+            </div>
+            <input
+              id="provider-base-url"
+              type="url"
+              className="settings-text-input"
+              data-testid="provider-base-url-input"
+              placeholder={selectedPreset.defaultBaseURL}
+              value={baseURL}
+              disabled={controlsDisabled}
+              onChange={(event) => {
+                updateDraft({ baseURL: event.target.value })
+                setTestResult(null)
+              }}
+            />
           </div>
         </div>
       )}
-
-      <div className="settings-field-block">
-        <div className="provider-baseurl-head">
-          <label className="settings-field-label" htmlFor="provider-base-url">
-            接口地址
-          </label>
-          {isBaseUrlCustomized && (
-            <button
-              type="button"
-              className="provider-reset-url-btn"
-              disabled={controlsDisabled}
-              onClick={() => {
-                updateDraft({ baseURL: selectedPreset.defaultBaseURL })
-                setTestResult(null)
-              }}
-            >
-              恢复默认
-            </button>
-          )}
-        </div>
-        <input
-          id="provider-base-url"
-          type="url"
-          className="settings-text-input"
-          data-testid="provider-base-url-input"
-          placeholder={selectedPreset.defaultBaseURL}
-          value={baseURL}
-          disabled={controlsDisabled}
-          onChange={(event) => {
-            updateDraft({ baseURL: event.target.value })
-            setTestResult(null)
-          }}
-        />
-      </div>
 
       <div className="settings-field-block">
         <label className="settings-field-label" htmlFor="provider-api-key">
@@ -937,34 +993,6 @@ export function ProviderSettingsSection({
       </div>
 
       <div className="provider-actions-row">
-        <button
-          type="button"
-          className="provider-btn-secondary"
-          data-testid="provider-test-btn"
-          disabled={!canSubmit}
-          onClick={() => void handleTest()}
-        >
-          {testing ? '测试中…' : '测试连接'}
-        </button>
-        {editingProfile !== undefined && !isEditingActiveProfile && (
-          <button
-            type="button"
-            className="provider-btn-secondary"
-            data-testid="provider-activate-btn"
-            disabled={controlsDisabled}
-            onClick={() => void handleActivateEditingProfile()}
-          >
-            设为当前使用
-          </button>
-        )}
-        <button
-          type="submit"
-          className="provider-btn-primary"
-          data-testid="provider-save-btn"
-          disabled={!canSubmit}
-        >
-          {saving ? '保存中…' : '保存并启用'}
-        </button>
         {editingProfile !== undefined ? (
           <button
             type="button"
@@ -988,6 +1016,36 @@ export function ProviderSettingsSection({
             </button>
           )
         )}
+        <div className="provider-actions-right">
+          <button
+            type="button"
+            className="provider-btn-secondary"
+            data-testid="provider-test-btn"
+            disabled={!canSubmit}
+            onClick={() => void handleTest()}
+          >
+            {testing ? '测试中…' : '测试连接'}
+          </button>
+          {editingProfile !== undefined && !isEditingActiveProfile && (
+            <button
+              type="button"
+              className="provider-btn-secondary"
+              data-testid="provider-activate-btn"
+              disabled={controlsDisabled}
+              onClick={() => void handleActivateEditingProfile()}
+            >
+              设为当前使用
+            </button>
+          )}
+          <button
+            type="submit"
+            className="provider-btn-primary"
+            data-testid="provider-save-btn"
+            disabled={!canSubmit}
+          >
+            {saving ? '保存中…' : '保存并启用'}
+          </button>
+        </div>
       </div>
 
       {testResult !== null && (

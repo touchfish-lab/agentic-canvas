@@ -17,6 +17,7 @@ import {
   MonitorIcon,
   MoonIcon,
   PaletteIcon,
+  SearchIcon,
   ShareIcon,
   SlidersIcon,
   SparklesIcon,
@@ -24,8 +25,9 @@ import {
 } from './icons'
 import { ProviderSettingsSection } from './ProviderSettingsSection'
 import { ThemePresetGrid } from './ThemePickerPopover'
+import { WebSearchSettingsSection } from './WebSearchSettingsSection'
 
-export type SettingsTabId = 'models' | 'appearance' | 'behavior' | 'collab' | 'data'
+export type SettingsTabId = 'models' | 'search' | 'appearance' | 'behavior' | 'collab' | 'data'
 
 interface SettingsTabMeta {
   readonly id: SettingsTabId
@@ -42,6 +44,13 @@ const SETTINGS_TABS: readonly SettingsTabMeta[] = [
     title: '模型',
     subtitle: '管理大模型连接与思考深度',
     icon: SparklesIcon,
+  },
+  {
+    id: 'search',
+    label: '搜索',
+    title: '搜索',
+    subtitle: '配置联网搜索引擎与密钥',
+    icon: SearchIcon,
   },
   {
     id: 'appearance',
@@ -348,6 +357,18 @@ function SettingsModalContent({
                   </section>
                 )}
               </>
+            )}
+
+            {activeTab === 'search' && onProviderSettingsSaved !== undefined && (
+              <section className="settings-section">
+                <div className="settings-label">搜索引擎</div>
+                <WebSearchSettingsSection
+                  settings={providerSettings}
+                  loading={providerSettingsLoading}
+                  onSaved={onProviderSettingsSaved}
+                />
+                <p className="settings-note">搜索密钥仅保存在本地服务，不会暴露给网页。</p>
+              </section>
             )}
 
             {activeTab === 'appearance' && (

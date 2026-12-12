@@ -435,7 +435,7 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
     expect(store.getWebSearchOptions().apiKey).not.toBe('sk-openai-only-4444')
   })
 
-  it('内置主流供应商（含 Gemini / 通义千问）与自定义服务名称不含冗余兼容字样', () => {
+  it('内置主流供应商（含 Gemini / OpenRouter）与自定义服务名称不含冗余兼容字样', () => {
     const store = createProviderConfigStore({}, { configPath: makeTempConfigPath() })
     const geminiSaved = store.update({
       activePreset: 'gemini',
@@ -446,14 +446,14 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
     })
     expect(geminiSaved.providerLabel).toBe('Gemini')
 
-    const qwenSaved = store.update({
-      activePreset: 'qwen',
+    const openrouterSaved = store.update({
+      activePreset: 'openrouter',
       protocol: 'openai-compatible',
-      baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      model: 'qwen-plus',
-      apiKey: 'sk-qwen-test-1234',
+      baseURL: 'https://openrouter.ai/api/v1',
+      model: 'openai/gpt-4.1',
+      apiKey: 'sk-or-v1-test-1234',
     })
-    expect(qwenSaved.providerLabel).toBe('通义千问')
+    expect(openrouterSaved.providerLabel).toBe('OpenRouter')
 
     const customOpenAI = store.update({
       activePreset: 'custom-openai',

@@ -22,6 +22,7 @@ import {
   handleProviderModels,
   handleProviderSettings,
   handleProviderTest,
+  handleWebSearchTest,
 } from './provider-config.js'
 import { handleProviderProxy } from './provider-proxy.js'
 import { handleVision } from './vision.js'
@@ -340,6 +341,24 @@ export function createAgenticServer(
           },
         )
         await writeWebResponse(modelsRes, response)
+        return
+      }
+
+      if (url.pathname === '/api/settings/providers/search-test') {
+        const body = await readOptionalBody(request)
+        if (body !== undefined && body.byteLength > 32 * 1024) {
+          sendJson(response, 413, { error: '请求体过大' })
+          return
+        }
+        const searchTestRes = await handleWebSearchTest(
+          toWebRequest(request, url, body),
+          providerConfig,
+          {
+            remoteAddress: request.socket?.remoteAddress,
+            headers: request.headers,
+          },
+        )
+        await writeWebResponse(searchTestRes, response)
         return
       }
 

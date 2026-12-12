@@ -8,6 +8,7 @@ import {
   handleProviderModels,
   handleProviderSettings,
   handleProviderTest,
+  handleWebSearchTest,
   type ProviderConfigStore,
 } from './src/server/provider-config'
 import { handleWebSearch } from './src/server/web-search'
@@ -70,6 +71,7 @@ async function providerProxyMiddleware(
   const isProviderSettings = pathOnly === '/settings/providers'
   const isProviderTest = pathOnly === '/settings/providers/test'
   const isProviderModels = pathOnly === '/settings/providers/models'
+  const isWebSearchTest = pathOnly === '/settings/providers/search-test'
   const isWebSearch = stripped.startsWith('/web-search')
   const isEmbeddings = stripped === '/embeddings'
   const isImageProxy = stripped === '/image' || stripped.startsWith('/image?')
@@ -81,6 +83,7 @@ async function providerProxyMiddleware(
     !isProviderSettings &&
     !isProviderTest &&
     !isProviderModels &&
+    !isWebSearchTest &&
     !isWebSearch &&
     !isEmbeddings &&
     !isImageProxy &&
@@ -161,6 +164,27 @@ async function providerProxyMiddleware(
       response.statusCode = modelsResponse.status
       modelsResponse.headers.forEach((value, key) => response.setHeader(key, value))
       response.end(Buffer.from(await modelsResponse.arrayBuffer()))
+      return
+    }
+    if (isWebSearchTest) {
+      if (body !== undefined && body.byteLength > 32 * 1024) {
+        response.statusCode = 413
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ error: '请求体过大' }))
+        return
+      }
+      const searchTestResponse = await handleWebSearchTest(
+        new Request(url, {
+          method,
+          headers: toHeaders(request),
+          ...(body === undefined ? {} : { body: new Blob([body]) }),
+        }),
+        providerConfig,
+        { remoteAddress: request.socket?.remoteAddress, headers: request.headers },
+      )
+      response.statusCode = searchTestResponse.status
+      searchTestResponse.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await searchTestResponse.arrayBuffer()))
       return
     }
     if (isEmbeddings) {
