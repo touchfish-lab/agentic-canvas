@@ -1,0 +1,17 @@
+node_modules
+dist
+build
+.git
+.jj
+.data
+.env
+.env.*
+!.env.example
+coverage
+playwright-report
+test-results
+evals/reports
+scratch
+docs
+e2e
+openspec

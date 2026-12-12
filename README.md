@@ -68,6 +68,20 @@ cp .env.example .env
 # 填入 OPENAI_API_KEY / OPENAI_BASE_URL（或 ANTHROPIC_API_KEY）与 VITE_AGENT_PROVIDER 后运行 npm start
 ```
 
+### 方式四：Docker-Compose 一键部署（自包含运行）
+
+内置多阶段 [Dockerfile](Dockerfile) 与 [docker-compose.yml](docker-compose.yml)，同源启动前端工作台、Node 服务端、SQLite 持久化卷（`./.data:/app/.data`）与智能体缓存（默认开启 `ENABLE_LLM_CACHE=1`），内置规则体检引擎与 `MockAgentRuntime` 可在零外部依赖下直接运行：
+
+```bash
+docker compose up -d --build
+```
+
+启动后访问 `http://localhost:8787`；如需在容器内联调本地开源大模型（Ollama），可开启可选 `local-llm` profile：
+
+```bash
+docker compose --profile local-llm up -d --build
+```
+
 #### 多人协同演示
 
 - **本机双标签页**：访问 `http://localhost:5173`（或 `http://127.0.0.1:8787`）→ 点击画布顶栏「协同」切换开启并复制房间链接 → 在新标签页或无痕窗口打开带 `?room=...` 的链接即可实时联动（两标签页自动通过 `sessionStorage` 分配独立 `actorId`）。
