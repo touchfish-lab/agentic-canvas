@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { openBlankCanvasWorkspace, ensureRightDrawerOpen } from '../helpers/workbench'
 test('检查器逐位输入只产生一次可撤销的修改，支持取消和清空', async ({ page }) => {
   await openBlankCanvasWorkspace(page)
-  await page.getByTestId('toolbar-create-rectangle').click()
+  await page.getByTestId('toolbar-create-rectangle').dblclick()
   await page.locator('.canvas-frame svg g[data-element-id]').first().click()
   await ensureRightDrawerOpen(page)
   await page.getByTestId('right-tab-inspector').click()
