@@ -250,14 +250,14 @@ test.describe('快捷键帮助、平台化文案与保存快捷键（issue #157�
     // 浅色主题下的可读性：对比度与字号
     await expectHelpPanelReadable(page, '浅色')
 
-    // 5. Tab 只在面板内移动；面板里只有关闭按钮可顺序聚焦，继续 Tab / Shift+Tab 焦点也不离开面板
+    // 5. Tab 只在面板内移动；关闭按钮与搜索框都可顺序聚焦，继续 Tab / Shift+Tab 焦点也不离开面板
     await page.keyboard.press('Tab')
     await expect.poll(() => focusedTestId(page)).toBe('shortcuts-help-close')
-    for (const key of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) {
+    for (const [index, key] of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab'].entries()) {
       await page.keyboard.press(key)
       await expect
         .poll(() => focusedTestId(page), `按 ${key} 后焦点仍在面板内`)
-        .toBe('shortcuts-help-close')
+        .toBe(index % 2 === 0 ? 'shortcuts-search' : 'shortcuts-help-close')
     }
 
     await page.keyboard.press('Escape')

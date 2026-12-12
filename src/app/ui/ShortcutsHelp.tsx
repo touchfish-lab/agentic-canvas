@@ -10,7 +10,7 @@
  * - 打开期间登记为模态层,面板以外的界面被标记为 inert,画布 / 全局快捷键随之被屏蔽。
  */
 
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   canReceiveFocus,
   getTabbableElements,
@@ -25,7 +25,7 @@ import {
   type KeyboardPlatform,
 } from '../shortcutLabel'
 import { SHORTCUT_GROUPS } from '../shortcutCatalog'
-import { CloseIcon } from './icons'
+import { CloseIcon, SearchIcon } from './icons'
 
 export interface ShortcutsHelpProps {
   /** 标题节点 id,供 aria-labelledby 引用 */
@@ -66,6 +66,16 @@ export function ShortcutsHelp({
   returnFocusTo,
   platform = detectKeyboardPlatform(),
 }: ShortcutsHelpProps) {
+  const [query, setQuery] = useState('')
+  const keyword = query.trim().toLowerCase()
+  const groups = SHORTCUT_GROUPS.map((group) => ({
+    ...group,
+    rows: group.rows.filter((row) =>
+      [group.title, row.action, ...row.keys.map((tokens) => formatShortcut(tokens, platform))].some(
+        (text) => text.toLowerCase().includes(keyword),
+      ),
+    ),
+  })).filter((group) => group.rows.length > 0)
   const backdropRef = useRef<HTMLDivElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   // 回调与归还目标每次渲染后同步到 ref:模态生命周期副作用只执行一次,不随父组件重渲染而重置
@@ -87,7 +97,11 @@ export function ShortcutsHelp({
     const onKeyDown = (event: KeyboardEvent) => {
       // 叠加多个模态层时只有栈顶响应,避免下层抢先关闭
       if (!isTopModalLayer(backdrop) || event.defaultPrevented) return
-      if (event.key === 'Escape' || event.key === '?') {
+      if (event.isComposing || event.keyCode === 229) return
+      if (
+        event.key === 'Escape' ||
+        (event.key === '?' && !(event.target instanceof HTMLInputElement))
+      ) {
         // 阻止传播:一是免得压在下面的界面自己的 Esc 监听(如画布「取消选中」)一并触发,
         // 二是再按一次 `?` 关闭时,同一个按键事件不会再被全局快捷键处理成「打开」
         event.preventDefault()
@@ -162,8 +176,21 @@ export function ShortcutsHelp({
         <p id={`${titleId}-platform`} className="shortcuts-platform-note">
           键位按 {keyboardPlatformName(platform)} 显示
         </p>
-        <div className="shortcuts-groups">
-          {SHORTCUT_GROUPS.map((group) => (
+        <label className="shortcuts-search">
+          <SearchIcon size={16} />
+          <input
+            type="search"
+            data-testid="shortcuts-search"
+            aria-label="搜索操作或快捷键"
+            placeholder="搜索操作或快捷键，如「缩放」或 Shift"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <span role="status">{groups.reduce((total, g) => total + g.rows.length, 0)} 项</span>
+        </label>
+        {groups.length === 0 && <p>未找到快捷键，试试操作名称或单个按键。</p>}
+        <div className="shortcuts-groups" data-full={groups.length === 3}>
+          {groups.map((group) => (
             <section
               key={group.id}
               className="shortcuts-group"
