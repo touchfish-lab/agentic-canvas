@@ -33,9 +33,25 @@ export interface ProviderPreset {
   readonly docHint: string
 }
 
+export interface ProviderProfileView {
+  readonly id: string
+  readonly name: string
+  readonly preset: ProviderPresetId
+  readonly protocol: ProviderProtocol
+  readonly baseURL: string
+  readonly model: string
+  readonly models: readonly string[]
+  readonly hasApiKey: boolean
+  readonly apiKeyMasked: string
+  readonly reuseForSearch: boolean
+  readonly reuseForVision: boolean
+  readonly updatedAt: number
+}
+
 export interface ProviderSettingsView {
   readonly configured: boolean
   readonly source: 'file' | 'env' | 'none'
+  readonly activeProfileId?: string
   readonly activePreset: ProviderPresetId
   readonly providerLabel: string
   readonly protocol: ProviderProtocol
@@ -46,22 +62,30 @@ export interface ProviderSettingsView {
   readonly reuseForSearch: boolean
   readonly reuseForVision: boolean
   readonly updatedAt?: number
+  readonly profiles?: readonly ProviderProfileView[]
   readonly presets: readonly ProviderPreset[]
 }
 
 export interface ProviderSettingsUpdateInput {
-  readonly activePreset: ProviderPresetId
-  readonly protocol: ProviderProtocol
-  readonly baseURL: string
-  readonly model: string
+  readonly profileId?: string
+  readonly name?: string
+  readonly activePreset?: ProviderPresetId
+  readonly protocol?: ProviderProtocol
+  readonly baseURL?: string
+  readonly model?: string
+  readonly models?: readonly string[]
   readonly apiKey?: string
   readonly clearApiKey?: boolean
   readonly resetToEnv?: boolean
-  readonly reuseForSearch: boolean
-  readonly reuseForVision: boolean
+  readonly reuseForSearch?: boolean
+  readonly reuseForVision?: boolean
+  readonly activate?: boolean
+  readonly activateProfileId?: string
+  readonly deleteProfileId?: string
 }
 
 export interface ProviderTestInput {
+  readonly profileId?: string
   readonly activePreset: ProviderPresetId
   readonly protocol: ProviderProtocol
   readonly baseURL: string
@@ -74,6 +98,28 @@ export interface ProviderTestResult {
   readonly status?: number
   readonly latencyMs: number
   readonly model: string
+  readonly message: string
+}
+
+export interface ProviderModelsInput {
+  readonly profileId?: string
+  readonly activePreset: ProviderPresetId
+  readonly protocol: ProviderProtocol
+  readonly baseURL: string
+  readonly apiKey?: string
+}
+
+export interface RemoteModelItem {
+  readonly id: string
+  readonly label?: string
+  readonly ownedBy?: string
+}
+
+export interface ProviderModelsResult {
+  readonly ok: boolean
+  readonly status?: number
+  readonly latencyMs: number
+  readonly models: readonly RemoteModelItem[]
   readonly message: string
 }
 
@@ -279,6 +325,42 @@ export async function testProviderConnection(
     throw new Error(await extractErrorMessage(response, '连通性检测失败'))
   }
   return (await response.json()) as ProviderTestResult
+}
+
+export async function fetchProviderModels(
+  input: ProviderModelsInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderModelsResult> {
+  const response = await fetchImpl('/api/settings/providers/models', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) {
+    throw new Error(await extractErrorMessage(response, '获取模型列表失败'))
+  }
+  return (await response.json()) as ProviderModelsResult
+}
+
+export async function activateProviderProfile(
+  profileId: string,
+  model?: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderSettingsView> {
+  return saveProviderSettings(
+    {
+      activateProfileId: profileId,
+      ...(model !== undefined && model.trim() !== '' ? { model: model.trim() } : {}),
+    },
+    fetchImpl,
+  )
+}
+
+export async function deleteProviderProfile(
+  profileId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderSettingsView> {
+  return saveProviderSettings({ deleteProfileId: profileId }, fetchImpl)
 }
 
 /**

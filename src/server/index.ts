@@ -19,6 +19,7 @@ import { handleImageGeneration, type ImageGenerationConfig } from './image-gener
 import { handleImageProxy } from './image-proxy.js'
 import {
   createProviderConfigStore,
+  handleProviderModels,
   handleProviderSettings,
   handleProviderTest,
 } from './provider-config.js'
@@ -321,6 +322,24 @@ export function createAgenticServer(
           headers: request.headers,
         })
         await writeWebResponse(testRes, response)
+        return
+      }
+
+      if (url.pathname === '/api/settings/providers/models') {
+        const body = await readOptionalBody(request)
+        if (body !== undefined && body.byteLength > 32 * 1024) {
+          sendJson(response, 413, { error: '请求体过大' })
+          return
+        }
+        const modelsRes = await handleProviderModels(
+          toWebRequest(request, url, body),
+          providerConfig,
+          {
+            remoteAddress: request.socket?.remoteAddress,
+            headers: request.headers,
+          },
+        )
+        await writeWebResponse(modelsRes, response)
         return
       }
 

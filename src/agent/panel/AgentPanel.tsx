@@ -28,6 +28,7 @@ import {
   ModelConfigSelect,
   ThinkingEffortSelect,
   type ComposerMenuKind,
+  type ModelOptionGroup,
 } from './ComposerControls'
 import { ExecutionLog, RecordCard, formatToolDisplayName } from './ExecutionLog'
 import { MarkdownText } from './MarkdownText'
@@ -139,6 +140,9 @@ export interface AgentPanelProps {
   readonly providerLabel?: string
   /** 用户当前已配置的模型列表 */
   readonly configuredModels?: readonly string[]
+  /** 多服务商模型分组清单（支持跨服务商一键切换） */
+  readonly modelGroups?: readonly ModelOptionGroup[]
+  readonly onSelectProviderModel?: (profileId: string, modelId: string) => void
   /** 会话级模型选择与回调 */
   readonly customModel?: string
   readonly onCustomModelChange?: (model: string) => void
@@ -521,6 +525,8 @@ function AgentPanelView({
   defaultModelName,
   providerLabel,
   configuredModels,
+  modelGroups,
+  onSelectProviderModel,
   customModel = '',
   onCustomModelChange,
   previewMode = false,
@@ -1413,6 +1419,8 @@ function AgentPanelView({
                 defaultModelName={defaultModelName}
                 providerLabel={providerLabel}
                 configuredModels={configuredModels}
+                modelGroups={modelGroups}
+                onSelectProviderModel={onSelectProviderModel}
                 customModel={customModel}
                 onCustomModelChange={onCustomModelChange}
                 modeOptions={modeOptions}

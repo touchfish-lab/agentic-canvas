@@ -5,6 +5,7 @@ import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ViteDevSer
 import { handleProviderProxy } from './src/server/provider-proxy'
 import {
   createProviderConfigStore,
+  handleProviderModels,
   handleProviderSettings,
   handleProviderTest,
   type ProviderConfigStore,
@@ -68,6 +69,7 @@ async function providerProxyMiddleware(
   const pathOnly = stripped.split('?')[0] ?? ''
   const isProviderSettings = pathOnly === '/settings/providers'
   const isProviderTest = pathOnly === '/settings/providers/test'
+  const isProviderModels = pathOnly === '/settings/providers/models'
   const isWebSearch = stripped.startsWith('/web-search')
   const isEmbeddings = stripped === '/embeddings'
   const isImageProxy = stripped === '/image' || stripped.startsWith('/image?')
@@ -78,6 +80,7 @@ async function providerProxyMiddleware(
   if (
     !isProviderSettings &&
     !isProviderTest &&
+    !isProviderModels &&
     !isWebSearch &&
     !isEmbeddings &&
     !isImageProxy &&
@@ -137,6 +140,27 @@ async function providerProxyMiddleware(
       response.statusCode = testResponse.status
       testResponse.headers.forEach((value, key) => response.setHeader(key, value))
       response.end(Buffer.from(await testResponse.arrayBuffer()))
+      return
+    }
+    if (isProviderModels) {
+      if (body !== undefined && body.byteLength > 32 * 1024) {
+        response.statusCode = 413
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ error: '请求体过大' }))
+        return
+      }
+      const modelsResponse = await handleProviderModels(
+        new Request(url, {
+          method,
+          headers: toHeaders(request),
+          ...(body === undefined ? {} : { body: new Blob([body]) }),
+        }),
+        providerConfig,
+        { remoteAddress: request.socket?.remoteAddress, headers: request.headers },
+      )
+      response.statusCode = modelsResponse.status
+      modelsResponse.headers.forEach((value, key) => response.setHeader(key, value))
+      response.end(Buffer.from(await modelsResponse.arrayBuffer()))
       return
     }
     if (isEmbeddings) {

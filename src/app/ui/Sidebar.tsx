@@ -16,8 +16,6 @@ import {
   CopyIcon,
   EditIcon,
   FolderIcon,
-  GridIcon,
-  HistoryIcon,
   MoreHorizontalIcon,
   PlusIcon,
   SearchIcon,
@@ -26,14 +24,7 @@ import {
   SparklesIcon,
   TrashIcon,
 } from './icons'
-import {
-  NAV_LABELS,
-  resolveActiveNav,
-  type NavId,
-  type NavSurface,
-  type RightTab,
-  type WorkbenchView,
-} from './navSemantics'
+import type { NavSurface, RightTab, WorkbenchView } from './navSemantics'
 
 import { formatCanvasUpdatedClock, formatCanvasUpdatedTime } from '../canvasSessions'
 import { formatShortcut, withShortcutHint } from '../shortcutLabel'
@@ -92,16 +83,9 @@ export interface SidebarProps {
 }
 
 export function Sidebar({
-  onFocusAgent,
   onNewCanvas,
   onClearAllCanvas,
-  onShowCanvas,
-  onShowHistory,
   onOpenCommandPalette,
-  activeView,
-  rightTab = 'agent',
-  rightCollapsed = false,
-  navSurface = 'canvas',
   workspaceStarted,
   canvases,
   onSwitchCanvas,
@@ -252,14 +236,6 @@ export function Sidebar({
     items[nextIndex]?.focus()
   }
 
-  // 高亮完全由视图状态推导(见 navSemantics),点哪个导航项、在哪里操作,高亮就如实跟到哪里
-  const activeNav =
-    activeView === null
-      ? null
-      : resolveActiveNav({ view: activeView, rightTab, rightCollapsed, surface: navSurface })
-  const navItemClass = (id: NavId) => `nav-item${activeNav === id ? ' active' : ''}`
-  const navCurrent = (id: NavId) => (activeNav === id ? 'page' : undefined)
-
   return (
     <aside
       className={`sidebar${collapsed ? ' is-collapsed' : ''}`}
@@ -305,42 +281,6 @@ export function Sidebar({
           <kbd>{formatShortcut(['mod', 'k'])}</kbd>
         </button>
       )}
-
-      <nav className="sidebar-nav" aria-label="主导航">
-        <button
-          type="button"
-          className={navItemClass('canvas')}
-          aria-current={navCurrent('canvas')}
-          data-testid="nav-canvas"
-          title="画布工作区"
-          onClick={onShowCanvas}
-        >
-          <GridIcon size={16} />
-          {!collapsed && <span>{NAV_LABELS.canvas}</span>}
-        </button>
-        <button
-          type="button"
-          className={navItemClass('agent')}
-          aria-current={navCurrent('agent')}
-          data-testid="nav-agent"
-          title={NAV_LABELS.agent}
-          onClick={onFocusAgent}
-        >
-          <SparklesIcon size={16} />
-          {!collapsed && <span>{NAV_LABELS.agent}</span>}
-        </button>
-        <button
-          type="button"
-          className={navItemClass('history')}
-          aria-current={navCurrent('history')}
-          data-testid="nav-history"
-          title="画布改动轨迹"
-          onClick={onShowHistory}
-        >
-          <HistoryIcon size={16} />
-          {!collapsed && <span>{NAV_LABELS.history}</span>}
-        </button>
-      </nav>
 
       {!collapsed && canvases.length > 0 && (
         <div className="sidebar-section sidebar-recent" ref={sectionRef}>

@@ -287,12 +287,22 @@ export function ApplyModeSelect({
   )
 }
 
+export interface ModelOptionGroup {
+  readonly profileId?: string
+  readonly providerLabel: string
+  readonly defaultModel?: string
+  readonly models: readonly string[]
+  readonly isActiveProvider?: boolean
+}
+
 export interface ModelConfigSelectProps {
   readonly isMock: boolean
   readonly activeModelName?: string
   readonly defaultModelName?: string
   readonly providerLabel?: string
   readonly configuredModels?: readonly string[]
+  readonly modelGroups?: readonly ModelOptionGroup[]
+  readonly onSelectProviderModel?: (profileId: string, modelId: string) => void
   readonly customModel: string
   readonly onCustomModelChange: (model: string) => void
   readonly modeOptions?: readonly ModeOption[]
@@ -314,6 +324,8 @@ export function ModelConfigSelect({
   defaultModelName,
   providerLabel,
   configuredModels = [],
+  modelGroups,
+  onSelectProviderModel,
   customModel,
   onCustomModelChange,
   modeOptions,
@@ -338,7 +350,21 @@ export function ModelConfigSelect({
     : effectiveActiveModel !== ''
       ? shortModelName(effectiveActiveModel)
       : fallbackLabel
-  const hasConfiguredModels = configuredModels.length > 0
+  const resolvedGroups: readonly ModelOptionGroup[] =
+    modelGroups !== undefined && modelGroups.length > 0
+      ? modelGroups.filter((group) => group.models.length > 0)
+      : configuredModels.length > 0
+        ? [
+            {
+              providerLabel: providerLabel ?? '已配置模型',
+              defaultModel: defaultModelName,
+              models: configuredModels,
+              isActiveProvider: true,
+            },
+          ]
+        : []
+  const hasConfiguredModels = resolvedGroups.length > 0
+  const showGroupHeaders = resolvedGroups.length > 1
   const hasMockOption =
     !hasConfiguredModels ||
     (onModeChange !== undefined &&
@@ -381,42 +407,65 @@ export function ModelConfigSelect({
           data-testid="model-config-popover"
         >
           <div className="composer-select-head">模型</div>
-          {configuredModels.map((modelId) => {
-            const shortName = shortModelName(modelId)
-            const selected = !isMock && effectiveActiveModel === modelId
-            const subtitle =
-              shortName !== modelId
-                ? providerLabel
-                  ? `${providerLabel} · ${modelId}`
-                  : modelId
-                : (providerLabel ?? '已配置模型')
-            return (
-              <button
-                key={modelId}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                className={`composer-select-option${selected ? ' selected' : ''}`}
-                onClick={() => {
-                  if (isMock) onModeChange?.('real')
-                  onCustomModelChange(
-                    defaultModelName !== undefined && modelId === defaultModelName ? '' : modelId,
-                  )
-                  onClose()
-                }}
+          <div className="model-select-scroll">
+            {resolvedGroups.map((group, groupIndex) => (
+              <div
+                key={group.profileId ?? `${group.providerLabel}-${groupIndex}`}
+                className="model-select-group"
               >
-                <span className="composer-select-option-text">
-                  <strong>{shortName}</strong>
-                  <span>{subtitle}</span>
-                </span>
-                {selected && (
-                  <span className="composer-select-check">
-                    <MiniCheck />
-                  </span>
-                )}
-              </button>
-            )
-          })}
+                {showGroupHeaders && <div className="model-group-label">{group.providerLabel}</div>}
+                {group.models.map((modelId) => {
+                  const shortName = shortModelName(modelId)
+                  const selected =
+                    !isMock && (group.isActiveProvider ?? true) && effectiveActiveModel === modelId
+                  const subtitle =
+                    shortName !== modelId
+                      ? showGroupHeaders
+                        ? modelId
+                        : `${group.providerLabel} · ${modelId}`
+                      : showGroupHeaders
+                        ? undefined
+                        : group.providerLabel
+                  return (
+                    <button
+                      key={`${group.profileId ?? groupIndex}:${modelId}`}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      className={`composer-select-option${selected ? ' selected' : ''}`}
+                      onClick={() => {
+                        if (
+                          group.profileId !== undefined &&
+                          !group.isActiveProvider &&
+                          onSelectProviderModel !== undefined
+                        ) {
+                          onSelectProviderModel(group.profileId, modelId)
+                          onClose()
+                          return
+                        }
+                        if (isMock) onModeChange?.('real')
+                        const groupDefault = group.defaultModel ?? defaultModelName
+                        onCustomModelChange(
+                          groupDefault !== undefined && modelId === groupDefault ? '' : modelId,
+                        )
+                        onClose()
+                      }}
+                    >
+                      <span className="composer-select-option-text">
+                        <strong>{shortName}</strong>
+                        {subtitle !== undefined && <span>{subtitle}</span>}
+                      </span>
+                      {selected && (
+                        <span className="composer-select-check">
+                          <MiniCheck />
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
+          </div>
 
           {hasConfiguredModels && hasMockOption && (
             <div className="composer-select-divider" role="separator" />
@@ -460,7 +509,7 @@ export function ModelConfigSelect({
                   onOpenSettings()
                 }}
               >
-                {hasConfiguredModels ? '模型与供应商设置…' : '前往配置模型与供应商…'}
+                {hasConfiguredModels ? '管理服务商与模型…' : '前往配置服务商与模型…'}
               </button>
             </>
           )}

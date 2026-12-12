@@ -11,6 +11,7 @@ import {
   ModelConfigSelect,
   ThinkingEffortSelect,
   type ComposerMenuKind,
+  type ModelOptionGroup,
 } from '../../agent/panel/ComposerControls'
 import type { ThinkingEffort } from '../../agent/runtime'
 import {
@@ -52,6 +53,8 @@ export interface LandingHeroProps {
   readonly defaultModelName?: string
   readonly providerLabel?: string
   readonly configuredModels?: readonly string[]
+  readonly modelGroups?: readonly ModelOptionGroup[]
+  readonly onSelectProviderModel?: (profileId: string, modelId: string) => void
   readonly customModel?: string
   readonly onCustomModelChange?: (model: string) => void
   readonly thinkingEffort?: ThinkingEffort
@@ -73,6 +76,8 @@ export function LandingHero({
   defaultModelName,
   providerLabel,
   configuredModels,
+  modelGroups,
+  onSelectProviderModel,
   customModel = '',
   onCustomModelChange,
   thinkingEffort = 'none',
@@ -310,6 +315,8 @@ export function LandingHero({
                       defaultModelName={defaultModelName}
                       providerLabel={providerLabel}
                       configuredModels={configuredModels}
+                      modelGroups={modelGroups}
+                      onSelectProviderModel={onSelectProviderModel}
                       customModel={customModel}
                       onCustomModelChange={onCustomModelChange}
                       modeOptions={modeOptions}

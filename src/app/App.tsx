@@ -90,10 +90,12 @@ import {
 } from './canvasPromptQueue'
 import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
 import {
+  activateProviderProfile,
   buildRuntimeFromServerSettings,
   fetchProviderSettings,
   type ProviderSettingsView,
 } from './providerSettings'
+import type { ModelOptionGroup } from '../agent/panel/ComposerControls'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo, type EpisodeRevertPreview } from './useCanvasUndo'
 import {
@@ -957,12 +959,51 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   )
   const configuredModels = useMemo(() => {
     if (activeRuntime.runtimeProvider === undefined) return [] as readonly string[]
+    const activeProfile = serverProviderSettings?.profiles?.find(
+      (item) => item.id === serverProviderSettings.activeProfileId,
+    )
     const extra = workbenchPrefs.extraModelsByProvider[providerModelScopeKey] ?? []
-    return sanitizeModelList([activeRuntime.model, ...extra])
+    return sanitizeModelList([activeRuntime.model, ...(activeProfile?.models ?? []), ...extra])
   }, [
     activeRuntime.model,
     activeRuntime.runtimeProvider,
     providerModelScopeKey,
+    serverProviderSettings,
+    workbenchPrefs.extraModelsByProvider,
+  ])
+  const modelGroups = useMemo<readonly ModelOptionGroup[]>(() => {
+    const profiles = serverProviderSettings?.profiles ?? []
+    if (profiles.length > 0) {
+      return profiles
+        .map((profile) => {
+          const isActive = profile.id === serverProviderSettings?.activeProfileId
+          const scopeKey = buildProviderModelScopeKey(profile.preset, profile.baseURL)
+          const extra = workbenchPrefs.extraModelsByProvider[scopeKey] ?? []
+          const models = sanitizeModelList([profile.model, ...profile.models, ...extra])
+          return {
+            profileId: profile.id,
+            providerLabel: profile.name,
+            defaultModel: profile.model,
+            models,
+            isActiveProvider: isActive,
+          }
+        })
+        .filter((group) => group.models.length > 0)
+    }
+    if (configuredModels.length === 0) return []
+    return [
+      {
+        providerLabel: activeRuntime.runtimeLabel,
+        defaultModel: activeRuntime.model,
+        models: configuredModels,
+        isActiveProvider: true,
+      },
+    ]
+  }, [
+    activeRuntime.model,
+    activeRuntime.runtimeLabel,
+    configuredModels,
+    serverProviderSettings,
     workbenchPrefs.extraModelsByProvider,
   ])
   const effectiveModel =
@@ -1045,6 +1086,23 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       }
     },
     [handleModeChange, serverProviderSettings, updateWorkbenchPrefs, workbenchPrefs.customModel],
+  )
+
+  const handleSelectProviderModel = useCallback(
+    (profileId: string, modelId: string) => {
+      void activateProviderProfile(profileId, modelId)
+        .then((updated) => {
+          handleProviderSettingsSaved(updated)
+          updateWorkbenchPrefs({ customModel: '' })
+        })
+        .catch((error) => {
+          setAppToast({
+            kind: 'error',
+            text: error instanceof Error ? error.message : '切换服务商模型失败',
+          })
+        })
+    },
+    [handleProviderSettingsSaved, updateWorkbenchPrefs],
   )
 
   const [sessionsLoad] = useState(loadCanvasSessions)
@@ -1686,6 +1744,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             defaultModelName={activeRuntime.model}
             providerLabel={activeRuntime.runtimeLabel}
             configuredModels={configuredModels}
+            modelGroups={modelGroups}
+            onSelectProviderModel={handleSelectProviderModel}
             customModel={workbenchPrefs.customModel}
             onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
             thinkingEffort={workbenchPrefs.thinkingEffort}
@@ -1712,6 +1772,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             defaultModelName={activeRuntime.model}
             providerLabel={activeRuntime.runtimeLabel}
             configuredModels={configuredModels}
+            modelGroups={modelGroups}
+            onSelectProviderModel={handleSelectProviderModel}
             modeOptions={modeOptions}
             agentMode={agentMode}
             onModeChange={handleModeChange}
@@ -1875,6 +1937,8 @@ interface WorkspaceShellProps {
   readonly defaultModelName?: string
   readonly providerLabel?: string
   readonly configuredModels?: readonly string[]
+  readonly modelGroups?: readonly ModelOptionGroup[]
+  readonly onSelectProviderModel?: (profileId: string, modelId: string) => void
   readonly modeOptions: readonly { readonly value: string; readonly label: string }[]
   readonly agentMode: AgentMode
   readonly onModeChange: (next: string) => void
@@ -1950,6 +2014,8 @@ function WorkspaceShell({
   defaultModelName,
   providerLabel,
   configuredModels,
+  modelGroups,
+  onSelectProviderModel,
   modeOptions,
   agentMode,
   onModeChange,
@@ -4771,6 +4837,8 @@ function WorkspaceShell({
               defaultModelName={defaultModelName}
               providerLabel={providerLabel}
               configuredModels={configuredModels}
+              modelGroups={modelGroups}
+              onSelectProviderModel={onSelectProviderModel}
               customModel={workbenchPrefs.customModel}
               onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
               previewMode={workbenchPrefs.dryRunPreview}
@@ -5457,6 +5525,8 @@ function WorkspaceShell({
                         defaultModelName={defaultModelName}
                         providerLabel={providerLabel}
                         configuredModels={configuredModels}
+                        modelGroups={modelGroups}
+                        onSelectProviderModel={onSelectProviderModel}
                         customModel={workbenchPrefs.customModel}
                         onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
                         previewMode={workbenchPrefs.dryRunPreview}
