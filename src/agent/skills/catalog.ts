@@ -27,7 +27,7 @@ export const CANVAS_SKILLS: readonly CanvasSkill[] = [
     id: 'structured-scene',
     command: 'scene',
     label: '结构化场景生成',
-    description: '生成时间线、方案横评对比表、思维导图或主题海报',
+    description: '生成时间线、方案横评对比表或思维导图',
     defaultPrompt: '画一条智能协作画布季度产品发布时间线',
     promptPrefix: '请使用结构化场景模板生成：',
     recommendedTools: ['create_scene'],
