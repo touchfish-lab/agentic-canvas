@@ -8,7 +8,7 @@
 
 ### Requirement: 结构化请求必须路由到场景模板
 
-当用户明确要求时间线、横评、产品海报或结构图，且 `create_elements` 一次创建 ≥ 8 个元素时，系统必须（MUST）拒绝该工具执行，并返回可重试错误，要求使用 `create_scene` 对应模板。
+当用户明确要求时间线、横评或结构图，且 `create_elements` 一次创建 ≥ 8 个元素时，系统必须（MUST）拒绝该工具执行，并返回可重试错误，要求使用 `create_scene` 对应模板（`timeline`、`comparison-table`、`product-mindmap`）；海报类请求不再路由到场景模板。
 
 #### Scenario: 时间线
 
