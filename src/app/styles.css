@@ -5600,3 +5600,47 @@ summary:focus-visible {
   z-index: 36;
   max-width: calc(100% - 88px);
 }
+
+.recent-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 2px 0;
+  padding: 0 8px;
+  min-height: 32px;
+  border: 1px solid var(--ac-line-strong);
+  border-radius: 8px;
+  color: var(--ac-muted);
+  background: var(--ac-elevated);
+}
+.recent-filter input {
+  min-width: 0;
+  flex: 1;
+  font-size: var(--fs-caption-lg);
+  background: transparent;
+  border: 0;
+  color: var(--ac-text);
+  outline: none;
+}
+.recent-filter button {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  font-size: 18px;
+  width: 24px;
+  height: 26px;
+}
+.recent-feedback {
+  margin: 7px 4px 0;
+  color: var(--ac-muted);
+  font-size: var(--fs-caption);
+}
+.recent-filter:focus-within,
+.recent-item[data-candidate='true'] {
+  outline: 2px solid var(--ac-accent);
+  outline-offset: -2px;
+}
+.sidebar-recent .clear-all-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

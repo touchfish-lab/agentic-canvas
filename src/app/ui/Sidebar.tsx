@@ -134,6 +134,21 @@ export function Sidebar({
 
   const hasRelativeTime = canvases.some((canvas) => canvas.updatedAt !== undefined)
   const activeCanvasId = canvases.find((canvas) => canvas.active)?.id
+  const [query, setQuery] = useState('')
+  const [cursor, setCursor] = useState(0)
+  const keyword = query.trim().toLowerCase()
+  const matches = canvases.filter((canvas) => canvas.title.toLowerCase().includes(keyword))
+  const index = cursor < matches.length ? cursor : 0
+  const candidate = keyword ? matches[index] : undefined
+  const searchRef = useRef<HTMLInputElement>(null)
+  function resetFilter() {
+    setQuery('')
+    setCursor(0)
+  }
+  function chooseCanvas(id: string) {
+    resetFilter()
+    onSwitchCanvas(id)
+  }
   // 画布被删除或复制后,展开中的菜单与重命名框如果已没有对应画布,随之收起
   const menuCanvas =
     menuCanvasId === null ? undefined : canvases.find((canvas) => canvas.id === menuCanvasId)
@@ -151,16 +166,16 @@ export function Sidebar({
 
   // 画布多了以后列表可滚动:当前画布换了、或列表重新排序后,把它滚回可见范围。
   // 只滚动列表自身(scrollTop),不惊动侧栏与页面。
-  const listOrderKey = canvases.map((canvas) => canvas.id).join('\u0000')
+  const listOrderKey = matches.map((canvas) => canvas.id).join('\u0000')
   useLayoutEffect(() => {
     const list = listRef.current
-    const item = activeItemRef.current
-    if (list === null || item === null || list.clientHeight === 0) return
+    const item = candidate ? list?.children.item(index) : activeItemRef.current
+    if (list === null || !item || list.clientHeight === 0) return
     const listRect = list.getBoundingClientRect()
     const itemRect = item.getBoundingClientRect()
     if (itemRect.top < listRect.top) list.scrollTop += itemRect.top - listRect.top
     else if (itemRect.bottom > listRect.bottom) list.scrollTop += itemRect.bottom - listRect.bottom
-  }, [activeCanvasId, listOrderKey])
+  }, [activeCanvasId, listOrderKey, candidate?.id, index])
 
   // 菜单挂在列表外、贴着对应的画布定位:列表自身滚动时不会把它裁掉;
   // 下方放不下(列表末尾的画布)且上方放得下时改为向上展开
@@ -287,7 +302,10 @@ export function Sidebar({
             className="sidebar-collapse-btn"
             aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
             title={collapsed ? '展开侧栏' : '收起侧栏'}
-            onClick={onToggleCollapse}
+            onClick={() => {
+              resetFilter()
+              onToggleCollapse()
+            }}
           >
             <SidebarToggleIcon size={15} />
           </button>
@@ -385,8 +403,67 @@ export function Sidebar({
       {!collapsed && (
         <div className="sidebar-section sidebar-recent" ref={sectionRef}>
           <div className="sidebar-label">最近画布</div>
+          {(canvases.length > 1 || query) && (
+            <div className="recent-filter">
+              <SearchIcon size={14} />
+              <input
+                ref={searchRef}
+                aria-label="筛选最近画布"
+                placeholder="按名称查找"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setCursor(0)
+                }}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    resetFilter()
+                  } else if (candidate && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+                    event.preventDefault()
+                    setCursor(
+                      (index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) %
+                        matches.length,
+                    )
+                  } else if (candidate && event.key === 'Enter') {
+                    event.preventDefault()
+                    event.currentTarget.blur()
+                    chooseCanvas(candidate.id)
+                  }
+                }}
+              />
+              {query && (
+                <button
+                  type="button"
+                  aria-label="清除画布筛选"
+                  onClick={() => {
+                    resetFilter()
+                    searchRef.current?.focus()
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          )}
+          {keyword && (
+            <span className="recent-feedback" role="status">
+              {candidate ? (
+                <>
+                  {index + 1} / {matches.length} · ↑↓ 选择 · 回车打开
+                  <span style={{ position: 'absolute', clipPath: 'inset(50%)' }}>
+                    {candidate.title}
+                  </span>
+                </>
+              ) : (
+                '没有匹配的画布，试试更短的名称'
+              )}
+            </span>
+          )}
           <div className="recent-list" ref={listRef}>
-            {canvases.map((canvas) => {
+            {matches.map((canvas) => {
               const meta = canvas.active
                 ? '当前'
                 : canvas.elementCount !== undefined
@@ -401,9 +478,10 @@ export function Sidebar({
                   key={canvas.id}
                   ref={canvas.active ? activeItemRef : undefined}
                   data-canvas-id={canvas.id}
+                  data-candidate={candidate?.id === canvas.id}
                   className={`recent-item${canvas.active ? ' active' : ''}`}
                   data-testid="recent-canvas-item"
-                  onClick={() => onSwitchCanvas(canvas.id)}
+                  onClick={() => chooseCanvas(canvas.id)}
                 >
                   {renaming === canvas.id ? (
                     <input
@@ -544,7 +622,12 @@ export function Sidebar({
               )}
             </div>
           )}
-          <button type="button" className="clear-all-btn" onClick={onClearAllCanvas}>
+          <button
+            type="button"
+            className="clear-all-btn"
+            disabled={!!keyword}
+            onClick={onClearAllCanvas}
+          >
             清空所有画布
           </button>
         </div>
