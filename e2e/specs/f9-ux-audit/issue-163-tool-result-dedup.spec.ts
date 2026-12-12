@@ -4,7 +4,7 @@
  *    标签默认可见、可点击定位，排在折叠入口之前；
  * 2) Agent 回复与某条工具结果原文完全相同时只显示一处；回复「包含」原文时只保留其余内容；
  * 3) 右侧协作舱与全屏专注对话视图（复用同一消息流组件）行为一致；
- * 4) 「撤回本轮 AI 改动」「撤回此轮」「查看元素操作日志」入口在折叠后仍然可见可用；
+ * 4) 「撤回本轮 AI 改动」「撤回此轮」「查看元素轨迹」入口在折叠后仍然可见可用；
  * 5) 8 套主题预设下新增文字（「查看结果」入口与展开后的结果正文）对比度不低于 4.5:1、字号不小于 12px。
  *
  * 断言的都是行为结果：折叠状态、元素数量、文本出现次数、boundingBox、实测对比度与字号。
@@ -53,7 +53,9 @@ function lastTurn(page: Page): Locator {
 /** 等本轮结束：发送按钮换回来 */
 async function waitTurnIdle(page: Page): Promise<void> {
   await expect(
-    page.locator('.canvas-command-bar').getByRole('button', { name: '发送', exact: true }),
+    page
+      .locator('.agent-composer, .canvas-command-bar')
+      .getByRole('button', { name: '发送', exact: true }),
   ).toBeVisible()
 }
 
@@ -68,7 +70,7 @@ async function expectNoEchoedReply(scope: Locator, report: string): Promise<void
 
 /** 在统一画布指令栏用 `/brief` 技能发送它的默认指令（选中技能后输入框为空，再按回车即发送） */
 async function sendBriefSkill(page: Page): Promise<void> {
-  const commandBar = page.locator('.canvas-command-bar')
+  const commandBar = page.locator('.agent-composer, .canvas-command-bar')
   const input = commandBar.getByLabel('指令输入')
   await input.fill('/brief')
   const picker = commandBar.getByTestId('skills-picker')
@@ -85,7 +87,7 @@ async function sendBriefSkill(page: Page): Promise<void> {
 /** 切到全屏专注对话视图 */
 async function openFeedView(page: Page): Promise<Locator> {
   await page.getByTestId('canvas-more-btn').click()
-  await page.getByRole('menuitem', { name: /^AI 协作/ }).click()
+  await page.getByRole('menuitem', { name: /^AI 助手/ }).click()
   const feed = page.locator('.agent-feed')
   await expect(feed).toBeVisible()
   return feed
@@ -276,7 +278,7 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await expect(feedRecords.getByTestId('exec-result-body')).toHaveText(report)
 
     // 5. 回到画布工作区，右侧协作舱仍是同一条记录（展开后验证）
-    await page.locator('.sidebar-nav button[title="画布工作区"]').click()
+    await page.getByTestId('feed-back-to-canvas').click()
     await expect(rightWorkbench(page)).toBeVisible()
     await lastTurn(page).getByTestId('exec-episode-summary').click()
     await expect(lastTurn(page).locator('.exec-card')).toHaveCount(1)
@@ -363,7 +365,7 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     expect(countOccurrences((await rightWorkbench(page).textContent()) ?? '', report)).toBe(1)
   })
 
-  test('@F9.21 折叠后「撤回此轮」与「查看元素操作日志」入口仍然可见可用', async ({ page }) => {
+  test('@F9.21 折叠后「撤回此轮」与「查看元素轨迹」入口仍然可见可用', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(canvasElements(page)).toHaveCount(6)
@@ -408,14 +410,14 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await expect(firstTurn.locator('.exec-card')).toHaveCount(1)
     await expect(firstTurn.getByTestId('exec-result-body')).toBeVisible()
 
-    // 4. 「查看元素操作日志」：选中画布元素后从浮动工具条进入，右侧切到操作日志
+    // 4. 「查看元素轨迹」：选中画布元素后从浮动工具条进入，右侧切到轨迹
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(canvasElements(page)).toHaveCount(6)
     await waitTurnIdle(page)
     await page.locator('.canvas-frame svg g[data-type="shape"]').first().click()
     const toolbar = page.getByTestId('selection-toolbar')
     await expect(toolbar).toBeVisible()
-    const historyEntry = toolbar.getByRole('button', { name: '查看元素操作日志' })
+    const historyEntry = toolbar.getByRole('button', { name: '查看元素轨迹' })
     await expect(historyEntry).toBeVisible()
     const [historyBox, toolbarBox] = await Promise.all([
       historyEntry.boundingBox(),
@@ -447,7 +449,7 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await expect(dialog).toHaveCount(0)
 
     // 6. 回到画布工作区：取消撤回后画布元素原样保留
-    await page.locator('.sidebar-nav button[title="画布工作区"]').click()
+    await page.getByTestId('feed-back-to-canvas').click()
     await expect(rightWorkbench(page)).toBeVisible()
     await expect(canvasElements(page)).toHaveCount(6)
   })

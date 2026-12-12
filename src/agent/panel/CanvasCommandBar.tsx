@@ -1,3 +1,4 @@
+import { useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 /**
  * 统一画布指令栏（issue #192）：全应用唯一的画布主 Agent 输入入口，挂载于 `WorkbenchShell.commandBar` 插槽。
@@ -36,7 +37,7 @@ import {
   type ComposerPopupMode,
 } from './ContextComposerBar'
 import { detectInlineTrigger, inlineTriggerKey, stripInlineTrigger } from './contextTrigger'
-import { PaperclipIcon, SendIcon, SparklesIcon, StopIcon } from './icons'
+import { ChevronIcon, PaperclipIcon, SendIcon, SparklesIcon, StopIcon } from './icons'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import { LAUNCHER_PASTE_PROMPT_PREFIX } from './commandBarPrompt'
 import { LiveExecutionStatusRow } from './ExecutionLog'
@@ -47,6 +48,7 @@ const LAUNCHER_PLACEHOLDER = '粘贴一段 PRD / OpenSpec / 会议纪要，或�
 const DOCKED_PLACEHOLDER = '描述修改或继续创作，键入 @ 提及元素，或 / 选用画布技能…'
 
 function formatTokenCount(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
 }
 
@@ -149,6 +151,8 @@ export interface CanvasCommandBarProps {
    * 抽屉展开时指令栏上方仍镜像显示同一进度，但改用 `command-bar-live-status` 避免 DOM 重复。
    */
   readonly liveStatusMirroredInDrawer?: boolean
+  readonly collapsed?: boolean
+  readonly onCollapsedChange?: (collapsed: boolean) => void
 }
 
 export function CanvasCommandBar({
@@ -172,6 +176,8 @@ export function CanvasCommandBar({
   modelControls,
   quickActionHint,
   liveStatusMirroredInDrawer = false,
+  collapsed: collapsedProp,
+  onCollapsedChange,
 }: CanvasCommandBarProps) {
   const {
     entries,
@@ -188,15 +194,30 @@ export function CanvasCommandBar({
     locked,
   } = harness
 
-  const [input, setInput] = useState('')
-  const [images, setImages] = useState<readonly AgentImage[]>([])
+  const {
+    input,
+    setInput,
+    images,
+    setImages,
+    activeSkill,
+    setActiveSkill,
+    mentionedElementIds: manualMentionIds,
+    setMentionedElementIds: setManualMentionIds,
+  } = useComposerDraft()
   const [imageError, setImageError] = useState<string | null>(null)
   const [launcherHint, setLauncherHint] = useState<string | null>(null)
+  const [internalCollapsed, setInternalCollapsed] = useState(false)
+  const effectiveCollapsed = collapsedProp ?? internalCollapsed
+  const setCollapsed = useCallback(
+    (next: boolean) => {
+      if (collapsedProp === undefined) setInternalCollapsed(next)
+      onCollapsedChange?.(next)
+    },
+    [collapsedProp, onCollapsedChange],
+  )
   const [multilineExpanded, setMultilineExpanded] = useState(false)
   const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
-  const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
-  const [manualMentionIds, setManualMentionIds] = useState<readonly string[]>([])
   const [dismissedSelection, setDismissedSelection] = useState<{
     readonly key: string
     readonly ids: readonly string[]
@@ -255,24 +276,28 @@ export function CanvasCommandBar({
         setImageError(error instanceof Error ? error.message : String(error))
       }
     },
-    [images],
+    [images, setImages],
   )
 
   // 画布任意位置粘贴图片时交给统一指令栏；运行中或只读时不拦截
   useEffect(() => {
     if (busy || locked) return
     const onPaste = (event: ClipboardEvent) => {
-      if (event.target instanceof Element && event.target.closest('.canvas-command-bar') !== null) {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('.canvas-command-bar, .agent-composer, .composer-shell') !== null
+      ) {
         return
       }
       const files = imageFilesFromTransfer(event.clipboardData)
       if (files.length === 0) return
       event.preventDefault()
+      setCollapsed(false)
       void addImages(files)
     }
     document.addEventListener('paste', onPaste)
     return () => document.removeEventListener('paste', onPaste)
-  }, [addImages, busy, locked])
+  }, [addImages, busy, locked, setCollapsed])
 
   const elementById = useMemo(
     () => new Map(canvasElements.map((item) => [item.id, item])),
@@ -376,7 +401,7 @@ export function CanvasCommandBar({
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger, popupMode],
+    [inlineActive, inlineTrigger, popupMode, setInput, setManualMentionIds],
   )
 
   const handleSelectSkill = useCallback(
@@ -389,7 +414,7 @@ export function CanvasCommandBar({
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger],
+    [inlineActive, inlineTrigger, setInput, setActiveSkill],
   )
 
   const handleHoverElement = useCallback(
@@ -435,17 +460,27 @@ export function CanvasCommandBar({
         }
       })
     },
-    [mentionTurnTracker, onMentionedIdsChange, send],
+    [
+      mentionTurnTracker,
+      onMentionedIdsChange,
+      send,
+      setImages,
+      setInput,
+      setActiveSkill,
+      setManualMentionIds,
+    ],
   )
 
   useImperativeHandle(
     ref,
     () => ({
       focus: () => {
-        composerInputRef.current?.focus()
+        setCollapsed(false)
+        window.requestAnimationFrame(() => composerInputRef.current?.focus())
       },
       addMentionIds: (ids: readonly string[]) => {
         if (ids.length === 0) return
+        setCollapsed(false)
         setManualMentionIds((current) => {
           const next = [...current]
           let changed = false
@@ -480,7 +515,7 @@ export function CanvasCommandBar({
         dispatchPrompt(composed, [], refs)
       },
     }),
-    [composerBlocked, dispatchPrompt, elementById],
+    [composerBlocked, dispatchPrompt, elementById, setCollapsed, setManualMentionIds],
   )
 
   const handleSubmit = () => {
@@ -579,6 +614,7 @@ export function CanvasCommandBar({
     effectiveReferencedElements.length > 0 &&
     selectedIds.length > 0
 
+  const isCollapsed = !isEmptyCanvas && effectiveCollapsed
   const isMultiline = isEmptyCanvas || multilineExpanded || input.includes('\n')
   const canSend =
     !locked &&
@@ -586,6 +622,41 @@ export function CanvasCommandBar({
       images.length > 0 ||
       activeSkill !== null ||
       (!isEmptyCanvas && effectiveReferencedElements.length > 0))
+
+  if (isCollapsed) {
+    const selectedBadge =
+      effectiveReferencedElements.length > 0
+        ? ` · 已选 ${effectiveReferencedElements.length} 项`
+        : ''
+    return (
+      <div
+        className="canvas-command-bar is-collapsed"
+        data-testid="command-bar-collapsed"
+        data-context-drop="command-bar"
+        aria-label="已折叠的画布 AI 指令栏"
+        onPointerDown={(event) => event.stopPropagation()}
+      >
+        <button
+          type="button"
+          className="command-bar-collapsed-pill"
+          data-testid="command-bar-expand-pill"
+          aria-label="展开底部 AI 指令栏"
+          title="展开底部 AI 指令栏"
+          onClick={() => {
+            setCollapsed(false)
+            window.requestAnimationFrame(() => composerInputRef.current?.focus())
+          }}
+        >
+          <SparklesIcon size={14} />
+          <span>
+            {busy ? 'AI 运行中…' : 'AI 指令'}
+            {selectedBadge}
+          </span>
+          <ChevronIcon size={13} className="command-bar-chevron is-up" />
+        </button>
+      </div>
+    )
+  }
 
   return (
     <div
@@ -802,7 +873,7 @@ export function CanvasCommandBar({
                 title={multilineExpanded ? '收起为单行输入' : '展开为多行输入'}
                 onClick={() => setMultilineExpanded((prev) => !prev)}
               >
-                {multilineExpanded ? '收起' : '多行'}
+                {multilineExpanded ? '单行' : '多行'}
               </button>
             )}
             <input
@@ -831,6 +902,19 @@ export function CanvasCommandBar({
               }}
             />
             <span className="composer-spacer" />
+            {!isEmptyCanvas && (
+              <button
+                type="button"
+                className="composer-btn command-bar-collapse-btn"
+                data-testid="command-bar-collapse-btn"
+                aria-label="收起底部 AI 指令栏"
+                title="收起底部 AI 指令栏"
+                onClick={() => setCollapsed(true)}
+              >
+                <ChevronIcon size={13} className="command-bar-chevron is-down" />
+                <span>收起</span>
+              </button>
+            )}
             {busy ? (
               <div className="composer-busy-actions">
                 {pendingApproval === null && input.trim() !== '' && (
@@ -878,7 +962,9 @@ export function CanvasCommandBar({
             <span data-testid="composer-shortcut-hint">{composerShortcutHint}</span>
           ) : null}
           <span className="composer-diagnostics-readout">
-            <span>{modeLabel}</span>
+            <span className="composer-model-readout" title={modeLabel}>
+              {modeLabel}
+            </span>
             {diagnostics.request !== undefined && (
               <TokenRing
                 used={diagnostics.request.estimatedTokens}

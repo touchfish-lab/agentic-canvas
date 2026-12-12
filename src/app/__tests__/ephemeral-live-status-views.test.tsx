@@ -99,7 +99,7 @@ describe('#197 真实 App 多视图切换 exec-live-status 唯一性', () => {
     fireEvent.click(screen.getByTestId('right-tab-agent'))
     await waitFor(() => {
       expect(screen.getAllByTestId('exec-live-status')).toHaveLength(1)
-      expect(screen.getByTestId('command-bar-live-status')).toBeTruthy()
+      expect(screen.getByTestId('command-bar-collapsed')).toHaveTextContent('运行中')
     })
 
     // 3. 切到「属性与结构」标签：抽屉不渲染 AgentPanel，指令栏接管唯一 exec-live-status

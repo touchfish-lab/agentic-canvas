@@ -72,7 +72,7 @@ test.describe('字号下限与可读性 · issue #148', () => {
     for (const preset of THEME_PRESETS) {
       await switchThemePreset(page, preset.id as ThemePresetId)
       // 三个标签逐个打开
-      for (const tab of ['属性与结构', '操作日志', 'AI 协作']) {
+      for (const tab of ['属性', '轨迹', 'AI 助手']) {
         await page.getByRole('tab', { name: tab }).click()
         await page.waitForTimeout(150)
         await expectUiTextFloor(page, '.app-shell', `工作区 · ${tab}（${preset.name}）`)
@@ -88,7 +88,7 @@ test.describe('字号下限与可读性 · issue #148', () => {
 
     // 全屏对话页
     await page.getByTestId('canvas-more-btn').click()
-    await page.getByRole('menuitem', { name: /^AI 协作/ }).click()
+    await page.getByRole('menuitem', { name: /^AI 助手/ }).click()
     await page.locator('.agent-feed').waitFor()
     await expectUiTextFloor(page, '.agent-feed', '全屏对话页')
     // 正文（消息气泡与执行记录说明）不小于 14px

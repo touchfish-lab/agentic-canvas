@@ -34,6 +34,7 @@ import {
 import type { CanvasStore } from '../../shared/store'
 import type { AttributionKind, ElementAttribution } from '../attribution'
 import { transientHighlightColor, type TransientHighlight } from '../attributionHighlight'
+import { DEFAULT_SHAPE_SIZE, DEFAULT_TEXT_SIZE } from '../interactions/userTransactions'
 import { hasOpenModal } from '../interactions/modalGuard'
 import { connectorBoundingBoxFromPoints, roundedPolylinePath } from './connectorPath'
 import { ElementView } from './ElementView'
@@ -61,6 +62,9 @@ const CANVAS_DEFAULT_WIDTH = 1600
 const CANVAS_DEFAULT_HEIGHT = 1000
 const SNAP_THRESHOLD_PX = 5
 const MARQUEE_MIN_DRAG_PX = 3
+/** 允许元素向画板外延展的自由空间边界，消除撞上固定画板边缘空气墙的束缚感 */
+const WORLD_OVERFLOW_X = 2400
+const WORLD_OVERFLOW_Y = 1600
 
 export interface CanvasConnection {
   readonly fromId: string
@@ -267,7 +271,10 @@ function computeSmartSnap(
         const absDiff = Math.abs(diff)
         if (absDiff <= SNAP_THRESHOLD_PX && (bestDx === null || absDiff < Math.abs(bestDx))) {
           const candidateX = movingBox.x + diff
-          if (candidateX >= 0 && candidateX + movingBox.width <= canvasWidth) {
+          if (
+            candidateX >= -WORLD_OVERFLOW_X &&
+            candidateX + movingBox.width <= canvasWidth + WORLD_OVERFLOW_X
+          ) {
             bestDx = diff
             bestGuideX = {
               axis: 'x',
@@ -286,7 +293,10 @@ function computeSmartSnap(
         const absDiff = Math.abs(diff)
         if (absDiff <= SNAP_THRESHOLD_PX && (bestDy === null || absDiff < Math.abs(bestDy))) {
           const candidateY = movingBox.y + diff
-          if (candidateY >= 0 && candidateY + movingBox.height <= canvasHeight) {
+          if (
+            candidateY >= -WORLD_OVERFLOW_Y &&
+            candidateY + movingBox.height <= canvasHeight + WORLD_OVERFLOW_Y
+          ) {
             bestDy = diff
             bestGuideY = {
               axis: 'y',
@@ -313,6 +323,63 @@ function computeSmartSnap(
   }
 }
 
+/** 渲染文本或几何形状的虚线轮廓，供流式虚影与点击放置预览共用 */
+function renderElementOutline(
+  elementType: string,
+  shapeKind: ShapeKind | undefined,
+  box: {
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+  },
+  props: {
+    readonly fill: string
+    readonly stroke: string
+    readonly strokeWidth: number
+    readonly strokeDasharray?: string
+  },
+): ReactNode {
+  const { x, y, width: w, height: h } = box
+  const cx = x + w / 2
+  const cy = y + h / 2
+  if (elementType === 'shape' && shapeKind === 'circle') {
+    return <ellipse cx={cx} cy={cy} rx={w / 2} ry={h / 2} {...props} />
+  }
+  if (elementType === 'shape' && shapeKind === 'diamond') {
+    const points = `${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}`
+    return <polygon points={points} {...props} />
+  }
+  if (elementType === 'shape' && shapeKind === 'triangle') {
+    const points = `${cx},${y} ${x + w},${y + h} ${x},${y + h}`
+    return <polygon points={points} {...props} />
+  }
+  if (elementType === 'shape' && shapeKind === 'hexagon') {
+    const inset = w * 0.22
+    const points = [
+      `${x + inset},${y}`,
+      `${x + w - inset},${y}`,
+      `${x + w},${cy}`,
+      `${x + w - inset},${y + h}`,
+      `${x + inset},${y + h}`,
+      `${x},${cy}`,
+    ].join(' ')
+    return <polygon points={points} {...props} />
+  }
+  if (elementType === 'shape' && shapeKind === 'star') {
+    const outer = Math.min(w, h) / 2
+    const inner = outer * 0.45
+    const starPoints: string[] = []
+    for (let index = 0; index < 10; index += 1) {
+      const angle = -Math.PI / 2 + (index * Math.PI) / 5
+      const radius = index % 2 === 0 ? outer : inner
+      starPoints.push(`${cx + Math.cos(angle) * radius},${cy + Math.sin(angle) * radius}`)
+    }
+    return <polygon points={starPoints.join(' ')} {...props} />
+  }
+  return <rect x={x} y={y} width={w} height={h} rx={elementType === 'text' ? 4 : 8} {...props} />
+}
+
 /** 渲染单个流式生长节点虚影（40% 透明度虚线轮廓，绝不使用 data-element-id） */
 function renderStreamingGhostNode(
   ghost: StreamingGhostNode,
@@ -323,55 +390,17 @@ function renderStreamingGhostNode(
   const { width: w, height: h } = ghost.size
   const cx = x + w / 2
   const cy = y + h / 2
-  const commonProps = {
-    fill: 'none',
-    stroke,
-    strokeWidth: 1.75,
-    strokeDasharray: '6 4',
-  }
-
-  let outline: ReactNode
-  if (ghost.elementType === 'shape' && ghost.shapeKind === 'circle') {
-    outline = <ellipse cx={cx} cy={cy} rx={w / 2} ry={h / 2} {...commonProps} />
-  } else if (ghost.elementType === 'shape' && ghost.shapeKind === 'diamond') {
-    const points = `${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}`
-    outline = <polygon points={points} {...commonProps} />
-  } else if (ghost.elementType === 'shape' && ghost.shapeKind === 'triangle') {
-    const points = `${cx},${y} ${x + w},${y + h} ${x},${y + h}`
-    outline = <polygon points={points} {...commonProps} />
-  } else if (ghost.elementType === 'shape' && ghost.shapeKind === 'hexagon') {
-    const inset = w * 0.22
-    const points = [
-      `${x + inset},${y}`,
-      `${x + w - inset},${y}`,
-      `${x + w},${cy}`,
-      `${x + w - inset},${y + h}`,
-      `${x + inset},${y + h}`,
-      `${x},${cy}`,
-    ].join(' ')
-    outline = <polygon points={points} {...commonProps} />
-  } else if (ghost.elementType === 'shape' && ghost.shapeKind === 'star') {
-    const outer = Math.min(w, h) / 2
-    const inner = outer * 0.45
-    const starPoints: string[] = []
-    for (let index = 0; index < 10; index += 1) {
-      const angle = -Math.PI / 2 + (index * Math.PI) / 5
-      const radius = index % 2 === 0 ? outer : inner
-      starPoints.push(`${cx + Math.cos(angle) * radius},${cy + Math.sin(angle) * radius}`)
-    }
-    outline = <polygon points={starPoints.join(' ')} {...commonProps} />
-  } else {
-    outline = (
-      <rect
-        x={x}
-        y={y}
-        width={w}
-        height={h}
-        rx={ghost.elementType === 'text' ? 4 : 8}
-        {...commonProps}
-      />
-    )
-  }
+  const outline = renderElementOutline(
+    ghost.elementType,
+    ghost.shapeKind,
+    { x, y, width: w, height: h },
+    {
+      fill: 'none',
+      stroke,
+      strokeWidth: 1.75,
+      strokeDasharray: '6 4',
+    },
+  )
 
   const label = ghost.text?.trim()
   return (
@@ -475,7 +504,16 @@ export function CanvasView({
     readonly groupPeers?: Readonly<
       Record<string, { readonly original: CanvasElement; readonly position: Point }>
     >
+    /** 拖拽开始时缓存的静止节点，避免每像素移动反复遍历全表 */
+    readonly staticNodes?: readonly CanvasElement[]
   } | null>(null)
+
+  // pointerup 可能早于下一帧。刷新合帧回调后立即读取最新几何，避免提交上一帧的位置。
+  const dragRef = useRef<typeof drag>(null)
+  const setPreview = useCallback((next: typeof drag) => {
+    dragRef.current = next
+    setDrag(next)
+  }, [])
 
   const [frameDrag, setFrameDrag] = useState<{
     readonly sceneId: string
@@ -516,6 +554,41 @@ export function CanvasView({
   } | null>(null)
 
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
+  const [placementCursor, setPlacementCursor] = useState<Point | null>(null)
+  // 指针移动经 rAF 合帧提交，避免高频触发重排
+  const moveRafRef = useRef<number | null>(null)
+  const pendingMoveActionRef = useRef<(() => void) | null>(null)
+
+  const schedulePointerUpdate = useCallback((action: () => void) => {
+    pendingMoveActionRef.current = action
+    if (moveRafRef.current === null) {
+      moveRafRef.current = window.requestAnimationFrame(() => {
+        moveRafRef.current = null
+        const run = pendingMoveActionRef.current
+        pendingMoveActionRef.current = null
+        run?.()
+      })
+    }
+  }, [])
+
+  const flushPendingPointerUpdate = useCallback(() => {
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current)
+      moveRafRef.current = null
+    }
+    const run = pendingMoveActionRef.current
+    pendingMoveActionRef.current = null
+    run?.()
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (moveRafRef.current !== null) {
+        window.cancelAnimationFrame(moveRafRef.current)
+      }
+    },
+    [],
+  )
 
   const setSvgNode = useCallback(
     (node: SVGSVGElement | null) => {
@@ -641,8 +714,11 @@ export function CanvasView({
     })
   }
 
+  const isCreateMode =
+    activeCreateTool !== 'select' && activeCreateTool !== 'pan' && onCreateAtPoint !== undefined
+
   const beginDrag = (event: ReactPointerEvent<SVGGElement>, element: CanvasElement) => {
-    if (interactionDisabled) return
+    if (interactionDisabled || isCreateMode) return
     // Shift+Click 交给 click 事件执行多选加减切换, 不启动拖拽或重置已有多选
     if (event.shiftKey) return
 
@@ -676,6 +752,14 @@ export function CanvasView({
 
     const svg = event.currentTarget.ownerSVGElement
     svg?.setPointerCapture?.(event.pointerId)
+    const movingIds = new Set(
+      groupPeers !== undefined && Object.keys(groupPeers).length > 1
+        ? Object.keys(groupPeers)
+        : [element.id],
+    )
+    const staticNodes = Object.values(snapshot.document.elements).filter(
+      (el) => el.type !== 'connector' && el.type !== 'scene' && !movingIds.has(el.id),
+    )
     setAlignmentGuides([])
     setDrag({
       id: element.id,
@@ -683,6 +767,7 @@ export function CanvasView({
       start: toCanvasPoint(event, svg),
       original: element,
       preview: { position: element.position, size: element.size },
+      staticNodes,
       ...(groupPeers !== undefined && Object.keys(groupPeers).length > 1 ? { groupPeers } : {}),
     })
   }
@@ -692,7 +777,7 @@ export function CanvasView({
     element: CanvasElement,
     corner: ResizeCorner,
   ) => {
-    if (!onElementResize || interactionDisabled) return
+    if (!onElementResize || interactionDisabled || isCreateMode) return
     event.stopPropagation()
     event.preventDefault()
     applySelection([element.id])
@@ -708,9 +793,6 @@ export function CanvasView({
       preview: { position: element.position, size: element.size },
     })
   }
-
-  const isCreateMode =
-    activeCreateTool !== 'select' && activeCreateTool !== 'pan' && onCreateAtPoint !== undefined
 
   /** Frame 标题栏整体平移:独立手势,不污染既有 drag.preview 语义 */
   const beginFrameDrag = (event: ReactPointerEvent<SVGGElement>, sceneId: string) => {
@@ -803,10 +885,10 @@ export function CanvasView({
     })
   }
 
-  // 元素必须留在画布内:拖出去之后既看不见也选不中,只能靠撤销救回来
+  // 允许元素自由延展到画板外宽广区域，同时防止坐标飞出可寻回范围
   const clampPosition = (position: Point, size: Size): Point => ({
-    x: Math.min(Math.max(0, position.x), Math.max(0, width - size.width)),
-    y: Math.min(Math.max(0, position.y), Math.max(0, height - size.height)),
+    x: Math.min(Math.max(-WORLD_OVERFLOW_X, position.x), width + WORLD_OVERFLOW_X - size.width),
+    y: Math.min(Math.max(-WORLD_OVERFLOW_Y, position.y), height + WORLD_OVERFLOW_Y - size.height),
   })
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -852,110 +934,114 @@ export function CanvasView({
       return
     }
 
+    if (isCreateMode) {
+      setPlacementCursor(toCanvasPoint(event, event.currentTarget))
+      return
+    }
+
     if (drag === null) return
     const point = toCanvasPoint(event, event.currentTarget)
     const rawDx = point.x - drag.start.x
     const rawDy = point.y - drag.start.y
 
     if (drag.mode === 'move') {
-      // 检测指针是否移到带 data-context-drop 属性的目标（统一指令栏，#198）上方
-      const dropTarget =
-        onContextDrop !== undefined ? findContextDropTarget(event.clientX, event.clientY) : null
+      const altKey = event.altKey
+      // 引用目标的进入与离开需即时反馈，重排和吸附计算仍逐帧执行。
+      const dropTarget = onContextDrop ? findContextDropTarget(event.clientX, event.clientY) : null
       setActiveDropTarget(dropTarget)
-      if (dropTarget !== null) {
-        setAlignmentGuides([])
-      }
+      schedulePointerUpdate(() => {
+        if (dropTarget !== null) setAlignmentGuides([])
+        if (drag.groupPeers !== undefined) {
+          const peerEntries = Object.values(drag.groupPeers)
+          const minX = Math.min(...peerEntries.map((item) => item.original.position.x))
+          const minY = Math.min(...peerEntries.map((item) => item.original.position.y))
+          const maxX = Math.max(
+            ...peerEntries.map((item) => item.original.position.x + item.original.size.width),
+          )
+          const maxY = Math.max(
+            ...peerEntries.map((item) => item.original.position.y + item.original.size.height),
+          )
 
-      if (drag.groupPeers !== undefined) {
-        const peerEntries = Object.values(drag.groupPeers)
-        const minX = Math.min(...peerEntries.map((item) => item.original.position.x))
-        const minY = Math.min(...peerEntries.map((item) => item.original.position.y))
-        const maxX = Math.max(
-          ...peerEntries.map((item) => item.original.position.x + item.original.size.width),
-        )
-        const maxY = Math.max(
-          ...peerEntries.map((item) => item.original.position.y + item.original.size.height),
-        )
+          let clampedDx = Math.min(
+            Math.max(-WORLD_OVERFLOW_X - minX, rawDx),
+            width + WORLD_OVERFLOW_X - maxX,
+          )
+          let clampedDy = Math.min(
+            Math.max(-WORLD_OVERFLOW_Y - minY, rawDy),
+            height + WORLD_OVERFLOW_Y - maxY,
+          )
 
-        let clampedDx = Math.min(Math.max(-minX, rawDx), Math.max(0, width - maxX))
-        let clampedDy = Math.min(Math.max(-minY, rawDy), Math.max(0, height - maxY))
-
-        const movingSet = new Set(Object.keys(drag.groupPeers))
-        const staticNodes = Object.values(snapshot.document.elements).filter(
-          (el) => el.type !== 'connector' && el.type !== 'scene' && !movingSet.has(el.id),
-        )
-
-        if (!event.altKey && staticNodes.length > 0) {
-          const groupBox = {
-            x: minX + clampedDx,
-            y: minY + clampedDy,
-            width: maxX - minX,
-            height: maxY - minY,
+          const staticNodes = drag.staticNodes ?? []
+          if (!altKey && staticNodes.length > 0) {
+            const groupBox = {
+              x: minX + clampedDx,
+              y: minY + clampedDy,
+              width: maxX - minX,
+              height: maxY - minY,
+            }
+            const snap = computeSmartSnap(groupBox, staticNodes, width, height)
+            clampedDx = snap.snappedPosition.x - minX
+            clampedDy = snap.snappedPosition.y - minY
+            setAlignmentGuides(snap.guides)
+          } else {
+            setAlignmentGuides([])
           }
-          const snap = computeSmartSnap(groupBox, staticNodes, width, height)
-          clampedDx = snap.snappedPosition.x - minX
-          clampedDy = snap.snappedPosition.y - minY
+
+          const nextGroupPeers: Record<
+            string,
+            { readonly original: CanvasElement; readonly position: Point }
+          > = {}
+          for (const [peerId, entry] of Object.entries(drag.groupPeers)) {
+            nextGroupPeers[peerId] = {
+              original: entry.original,
+              position: {
+                x: entry.original.position.x + clampedDx,
+                y: entry.original.position.y + clampedDy,
+              },
+            }
+          }
+          setPreview({
+            ...drag,
+            preview: {
+              position: nextGroupPeers[drag.id]?.position ?? drag.original.position,
+              size: drag.original.size,
+            },
+            groupPeers: nextGroupPeers,
+          })
+          return
+        }
+
+        let nextPos = clampPosition(
+          { x: drag.original.position.x + rawDx, y: drag.original.position.y + rawDy },
+          drag.original.size,
+        )
+
+        const staticNodes = drag.staticNodes ?? []
+        if (!altKey && staticNodes.length > 0) {
+          const snap = computeSmartSnap(
+            {
+              x: nextPos.x,
+              y: nextPos.y,
+              width: drag.original.size.width,
+              height: drag.original.size.height,
+            },
+            staticNodes,
+            width,
+            height,
+          )
+          nextPos = snap.snappedPosition
           setAlignmentGuides(snap.guides)
         } else {
           setAlignmentGuides([])
         }
 
-        const nextGroupPeers: Record<
-          string,
-          { readonly original: CanvasElement; readonly position: Point }
-        > = {}
-        for (const [peerId, entry] of Object.entries(drag.groupPeers)) {
-          nextGroupPeers[peerId] = {
-            original: entry.original,
-            position: {
-              x: entry.original.position.x + clampedDx,
-              y: entry.original.position.y + clampedDy,
-            },
-          }
-        }
-        setDrag({
+        setPreview({
           ...drag,
           preview: {
-            position: nextGroupPeers[drag.id]?.position ?? drag.original.position,
+            position: nextPos,
             size: drag.original.size,
           },
-          groupPeers: nextGroupPeers,
         })
-        return
-      }
-
-      let nextPos = clampPosition(
-        { x: drag.original.position.x + rawDx, y: drag.original.position.y + rawDy },
-        drag.original.size,
-      )
-
-      const staticNodes = Object.values(snapshot.document.elements).filter(
-        (el) => el.type !== 'connector' && el.type !== 'scene' && el.id !== drag.id,
-      )
-      if (!event.altKey && staticNodes.length > 0) {
-        const snap = computeSmartSnap(
-          {
-            x: nextPos.x,
-            y: nextPos.y,
-            width: drag.original.size.width,
-            height: drag.original.size.height,
-          },
-          staticNodes,
-          width,
-          height,
-        )
-        nextPos = snap.snappedPosition
-        setAlignmentGuides(snap.guides)
-      } else {
-        setAlignmentGuides([])
-      }
-
-      setDrag({
-        ...drag,
-        preview: {
-          position: nextPos,
-          size: drag.original.size,
-        },
       })
       return
     }
@@ -978,15 +1064,16 @@ export function CanvasView({
     } else {
       nextHeight = Math.max(minSize, original.size.height + rawDy)
     }
-    // 缩放同样夹在画布内:左上角不能出界,右下角不能越过画布边
-    x = Math.min(Math.max(0, x), Math.max(0, width - minSize))
-    y = Math.min(Math.max(0, y), Math.max(0, height - minSize))
-    nextWidth = Math.min(nextWidth, width - x)
-    nextHeight = Math.min(nextHeight, height - y)
+    x = Math.min(Math.max(-WORLD_OVERFLOW_X, x), width + WORLD_OVERFLOW_X - minSize)
+    y = Math.min(Math.max(-WORLD_OVERFLOW_Y, y), height + WORLD_OVERFLOW_Y - minSize)
+    nextWidth = Math.min(nextWidth, width + WORLD_OVERFLOW_X - x)
+    nextHeight = Math.min(nextHeight, height + WORLD_OVERFLOW_Y - y)
 
-    setDrag({
-      ...drag,
-      preview: { position: { x, y }, size: { width: nextWidth, height: nextHeight } },
+    schedulePointerUpdate(() => {
+      setPreview({
+        ...drag,
+        preview: { position: { x, y }, size: { width: nextWidth, height: nextHeight } },
+      })
     })
   }
 
@@ -1074,6 +1161,7 @@ export function CanvasView({
       setConnect(null)
       return
     }
+    flushPendingPointerUpdate()
     finishFrameDrag()
     const dropTarget =
       drag !== null && drag.mode === 'move' && onContextDrop !== undefined
@@ -1082,6 +1170,7 @@ export function CanvasView({
     setActiveDropTarget(null)
     if (dropTarget !== null && drag !== null && drag.mode === 'move') {
       // 松手位于上下文放置目标上方：元素回弹至原位置、零 Store 事务，回调上层追加引用 Chip（#198）
+      dragRef.current = null
       const draggedIds = drag.groupPeers !== undefined ? Object.keys(drag.groupPeers) : [drag.id]
       setAlignmentGuides([])
       setDrag(null)
@@ -1096,6 +1185,7 @@ export function CanvasView({
   }
 
   const handlePointerCancel = () => {
+    flushPendingPointerUpdate()
     setActiveDropTarget(null)
     if (marqueeRef.current !== null) {
       updateMarquee(null)
@@ -1110,14 +1200,16 @@ export function CanvasView({
   }
 
   const finishDrag = () => {
+    const latest = dragRef.current ?? drag
+    dragRef.current = null
     setAlignmentGuides([])
-    if (drag === null) return
+    if (latest === null) return
     // 真实浏览器中 setPointerCapture 会把抬手后的合成 click 重定向到 <svg>，抑制空白分支误清空刚选中的节点
     suppressNextBlankClickRef.current = true
 
-    if (drag.mode === 'move' && drag.groupPeers !== undefined) {
+    if (latest.mode === 'move' && latest.groupPeers !== undefined) {
       const moves: ElementMoveItem[] = []
-      for (const [peerId, entry] of Object.entries(drag.groupPeers)) {
+      for (const [peerId, entry] of Object.entries(latest.groupPeers)) {
         const current = snapshot.document.elements[peerId]
         const stale =
           current === undefined ||
@@ -1138,22 +1230,22 @@ export function CanvasView({
     }
 
     const changed =
-      drag.preview.position.x !== drag.original.position.x ||
-      drag.preview.position.y !== drag.original.position.y ||
-      drag.preview.size.width !== drag.original.size.width ||
-      drag.preview.size.height !== drag.original.size.height
+      latest.preview.position.x !== latest.original.position.x ||
+      latest.preview.position.y !== latest.original.position.y ||
+      latest.preview.size.width !== latest.original.size.width ||
+      latest.preview.size.height !== latest.original.size.height
     // 拖拽期间元素可能已被撤销或 Agent 改过:此时不能拿拖拽开始时的几何覆盖新状态
-    const current = snapshot.document.elements[drag.id]
+    const current = snapshot.document.elements[latest.id]
     const stale =
       current === undefined ||
-      current.position.x !== drag.original.position.x ||
-      current.position.y !== drag.original.position.y ||
-      current.size.width !== drag.original.size.width ||
-      current.size.height !== drag.original.size.height
+      current.position.x !== latest.original.position.x ||
+      current.position.y !== latest.original.position.y ||
+      current.size.width !== latest.original.size.width ||
+      current.size.height !== latest.original.size.height
 
     if (changed && !stale) {
-      if (drag.mode === 'move') {
-        const sceneId = drag.original.sceneId
+      if (latest.mode === 'move') {
+        const sceneId = latest.original.sceneId
         const frame =
           sceneId === undefined
             ? undefined
@@ -1161,8 +1253,8 @@ export function CanvasView({
                 (item) => item.scene.id === sceneId,
               )
         const movedBox = {
-          ...drag.preview.position,
-          ...drag.preview.size,
+          ...latest.preview.position,
+          ...latest.preview.size,
         }
         // 判定必须用落库快照:displayMap 会随被拖节点一起扩张,永远判不出「拖出」
         if (
@@ -1171,12 +1263,12 @@ export function CanvasView({
           frame !== undefined &&
           !isInsideFrame(frame.box, movedBox)
         ) {
-          onSceneDetach({ id: drag.id, position: drag.preview.position, sceneId })
+          onSceneDetach({ id: latest.id, position: latest.preview.position, sceneId })
         } else {
-          onElementMove?.(drag.id, drag.preview.position)
+          onElementMove?.(latest.id, latest.preview.position)
         }
       } else {
-        onElementResize?.(drag.id, drag.preview)
+        onElementResize?.(latest.id, latest.preview)
       }
     }
     setDrag(null)
@@ -1379,19 +1471,15 @@ export function CanvasView({
   const handleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
     if (interactionDisabled) return
     if (isCreateMode) {
-      const target = event.target as Element
-      const isBackground =
-        target === event.currentTarget || target.getAttribute('data-role') === 'canvas-background'
-      if (isBackground) {
-        const rect = svgRef.current?.getBoundingClientRect()
-        const scaleX = rect && rect.width > 0 ? width / rect.width : 1
-        const scaleY = rect && rect.height > 0 ? height / rect.height : 1
-        onCreateAtPoint?.({
-          x: Math.round((event.clientX - (rect?.left ?? 0)) * scaleX),
-          y: Math.round((event.clientY - (rect?.top ?? 0)) * scaleY),
-        })
-        return
-      }
+      const rect = svgRef.current?.getBoundingClientRect()
+      const scaleX = rect && rect.width > 0 ? width / rect.width : 1
+      const scaleY = rect && rect.height > 0 ? height / rect.height : 1
+      setPlacementCursor(null)
+      onCreateAtPoint?.({
+        x: Math.round((event.clientX - (rect?.left ?? 0)) * scaleX),
+        y: Math.round((event.clientY - (rect?.top ?? 0)) * scaleY),
+      })
+      return
     }
     if (!onElementSelect && !onSelectionChange) return
     const target = event.target as Element
@@ -1491,7 +1579,14 @@ export function CanvasView({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
-        style={{ display: 'block', userSelect: 'none' }}
+        onPointerLeave={() => {
+          if (placementCursor !== null) setPlacementCursor(null)
+        }}
+        style={{
+          display: 'block',
+          userSelect: 'none',
+          cursor: isCreateMode ? 'crosshair' : undefined,
+        }}
       >
         <defs>
           {canvasTheme.pattern === 'dots' && (
@@ -2060,6 +2155,50 @@ export function CanvasView({
                   strokeWidth={2}
                   strokeDasharray="6 4"
                 />
+              </g>
+            )
+          })()}
+        {isCreateMode &&
+          placementCursor !== null &&
+          (() => {
+            const previewSize = activeCreateTool === 'text' ? DEFAULT_TEXT_SIZE : DEFAULT_SHAPE_SIZE
+            const previewOrigin = {
+              x: Math.max(
+                0,
+                Math.min(
+                  width - previewSize.width,
+                  Math.round(placementCursor.x - previewSize.width / 2),
+                ),
+              ),
+              y: Math.max(
+                0,
+                Math.min(
+                  height - previewSize.height,
+                  Math.round(placementCursor.y - previewSize.height / 2),
+                ),
+              ),
+            }
+            const outlineType = activeCreateTool === 'text' ? 'text' : 'shape'
+            const outlineKind = activeCreateTool === 'text' ? undefined : activeCreateTool
+            const focusStroke = canvasTheme.focusStroke ?? '#2563eb'
+            return (
+              <g data-layer="create-placement-preview" pointerEvents="none" opacity={0.75}>
+                {renderElementOutline(
+                  outlineType,
+                  outlineKind,
+                  {
+                    x: previewOrigin.x,
+                    y: previewOrigin.y,
+                    width: previewSize.width,
+                    height: previewSize.height,
+                  },
+                  {
+                    fill: `${focusStroke}18`,
+                    stroke: focusStroke,
+                    strokeWidth: 1.75,
+                    strokeDasharray: '6 4',
+                  },
+                )}
               </g>
             )
           })()}

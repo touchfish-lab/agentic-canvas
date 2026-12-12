@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import type { CanvasElement, ConnectorElement, ShapeElement } from '../../shared/element'
 import { type AttributedTransaction, createHlc } from '../../shared/transaction'
 import { deriveElementAttributions } from '../attribution'
@@ -188,7 +188,7 @@ describe('CanvasView M2 交互打磨与视觉修复', () => {
     ])
   })
 
-  it('拖拽接近其他节点边缘 5px 内触发智能对齐参考线与自动吸附', () => {
+  it('拖拽接近其他节点边缘 5px 内触发智能对齐参考线与自动吸附', async () => {
     const store = seedStore([makeShape('ref', 200, 80), makeShape('moving', 50, 260)])
     store.setSelection(['moving'])
     const onElementMove = vi.fn()
@@ -202,7 +202,11 @@ describe('CanvasView M2 交互打磨与视觉修复', () => {
     // 从 x=50 拖到 x=197 (距 ref.x=200 仅差 3px <= 5px), 应自动吸附到 x=200 并渲染对齐参考线
     fireEvent.pointerDown(moving, { clientX: 50, clientY: 260, pointerId: 9 })
     fireEvent.pointerMove(svg, { clientX: 197, clientY: 260, pointerId: 9 })
-    expect(container.querySelector('[data-role="alignment-guide"][data-axis="x"]')).not.toBeNull()
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-role="alignment-guide"][data-axis="x"]'),
+      ).not.toBeNull(),
+    )
 
     fireEvent.pointerUp(svg, { clientX: 197, clientY: 260, pointerId: 9 })
     expect(onElementMove).toHaveBeenCalledWith('moving', { x: 200, y: 260 })

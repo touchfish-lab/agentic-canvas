@@ -86,7 +86,7 @@ test.describe('右下角静默体检胶囊（#196）', () => {
     await expect(capsule).toHaveCount(0)
 
     // 新建一个孤立图形并写文字以跳过草稿宽限（立即定稿并改变问题签名）
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     const createdRect = page
       .locator('.canvas-frame svg g[data-element-id^="el-id-"][data-type="shape"]')
       .last()

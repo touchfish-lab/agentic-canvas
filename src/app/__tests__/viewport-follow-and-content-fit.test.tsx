@@ -136,7 +136,11 @@ function sendPrompt(prompt: string): void {
 async function waitForTurnEnd(): Promise<void> {
   await waitFor(() => {
     const ph = composerInput().placeholder
-    expect(ph === IDLE_PLACEHOLDER || ph === LAUNCHER_IDLE_PLACEHOLDER).toBe(true)
+    expect(
+      ph === '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…' ||
+        ph === IDLE_PLACEHOLDER ||
+        ph === LAUNCHER_IDLE_PLACEHOLDER,
+    ).toBe(true)
   })
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 40))
@@ -202,7 +206,7 @@ describe('视图跟随(#146)', () => {
     await openWorkspace()
     const stage = document.querySelector<HTMLElement>('.canvas-stage')!
 
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     expect(elementGroups()).toHaveLength(1)
     await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
 
