@@ -17,9 +17,13 @@ export function isSubstantiveCanvasSession(session: CanvasSession): boolean {
   )
 }
 
+export interface RemoteSessionsState extends CanvasSessionState {
+  readonly autoHydrate?: boolean
+}
+
 export async function fetchRemoteSessionsState(
   fetchImpl: typeof fetch = fetch,
-): Promise<CanvasSessionState | null> {
+): Promise<RemoteSessionsState | null> {
   try {
     const response = await fetchImpl('/api/db/sessions', {
       method: 'GET',
@@ -29,6 +33,7 @@ export async function fetchRemoteSessionsState(
     const data = (await response.json()) as {
       sessions?: unknown
       activeId?: unknown
+      autoHydrate?: unknown
     }
     if (!data || !Array.isArray(data.sessions)) return null
     const sessions = data.sessions.filter(
@@ -44,9 +49,42 @@ export async function fetchRemoteSessionsState(
       typeof data.activeId === 'string' && sessions.some((s) => s.id === data.activeId)
         ? data.activeId
         : (sessions[0]?.id ?? '')
-    return { sessions, activeId }
+    return {
+      sessions,
+      activeId,
+      ...(typeof data.autoHydrate === 'boolean' ? { autoHydrate: data.autoHydrate } : {}),
+    }
   } catch {
     return null
+  }
+}
+
+export async function deleteRemoteSession(
+  sessionId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  if (sessionId.trim() === '') return false
+  try {
+    const response = await fetchImpl(`/api/db/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+      headers: { accept: 'application/json' },
+    })
+    return response.ok || response.status === 404
+  } catch {
+    return false
+  }
+}
+
+export function shouldAutoHydrateRemoteSessions(
+  remoteState: RemoteSessionsState | null,
+  search: string = typeof window !== 'undefined' ? window.location.search : '',
+): boolean {
+  if (remoteState === null) return false
+  if (remoteState.autoHydrate !== false) return true
+  try {
+    return new URLSearchParams(search).get('hydrateDb') === '1'
+  } catch {
+    return false
   }
 }
 

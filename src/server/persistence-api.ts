@@ -31,16 +31,23 @@ function decodeSegment(raw: string): string {
   }
 }
 
+export interface PersistenceApiOptions {
+  /** 是否允许前端空本地存储时自动从服务端合并恢复会话（默认 true；E2E 并发隔离可设为 false） */
+  readonly autoHydrate?: boolean
+}
+
 /**
  * 统一分发 `/api/db/*` 请求。
  */
 export async function handlePersistenceApi(
   request: Request,
   service: PersistenceService,
+  options?: PersistenceApiOptions,
 ): Promise<Response> {
   const url = new URL(request.url)
   const pathname = url.pathname
   const method = request.method.toUpperCase()
+  const autoHydrate = options?.autoHydrate ?? true
 
   try {
     if (pathname === '/api/db/health') {
@@ -50,7 +57,10 @@ export async function handlePersistenceApi(
 
     if (pathname === '/api/db/sessions') {
       if (method === 'GET') {
-        return jsonResponse(200, service.loadSessionsState())
+        return jsonResponse(200, {
+          ...service.loadSessionsState(),
+          autoHydrate,
+        })
       }
       if (method === 'PUT') {
         const body = await readJsonBody(request)

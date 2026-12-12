@@ -39,6 +39,7 @@ export default defineConfig({
       STATIC_DIR: 'dist',
       AGENTIC_PROVIDER_CONFIG_PATH: '.data/e2e-provider-config.json',
       AGENTIC_DB_PATH: '.data/e2e-agentic-canvas.db',
+      AGENTIC_DB_AUTO_HYDRATE: '0',
     },
   },
 })

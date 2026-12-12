@@ -1,12 +1,18 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AgentSession } from '../../agent/session/session'
-import { fetchRemoteAgentEvents, syncRemoteAgentEvents } from '../../agent/session/remote'
+import {
+  copyRemoteAgentEvents,
+  fetchRemoteAgentEvents,
+  syncRemoteAgentEvents,
+} from '../../agent/session/remote'
 import { createEmptyCanvasDocument } from '../../shared/element'
 import { createCanvasSession, type CanvasSessionState } from '../canvasSessions'
 import {
+  deleteRemoteSession,
   fetchRemoteSessionsState,
   isSubstantiveCanvasSession,
   reconcileSessionsOnStartup,
+  shouldAutoHydrateRemoteSessions,
   syncRemoteSessionsState,
 } from '../remotePersistence'
 
@@ -124,17 +130,48 @@ describe('remotePersistence 与 AgentSession 远程同步', () => {
     session.clear()
     expect(onClear).toHaveBeenCalledWith('canvas-sync-1')
 
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          canvasId: 'canvas-sync-1',
-          events: [{ id: 'e1', turnId: 't1', kind: 'user', at: 1000, text: '远端历史' }],
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            canvasId: 'canvas-sync-1',
+            events: [{ id: 'e1', turnId: 't1', kind: 'user', at: 1000, text: '远端历史' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
     )
     const remoteEvents = await fetchRemoteAgentEvents('canvas-sync-1', fetchMock)
     expect(remoteEvents).toHaveLength(1)
     expect(await syncRemoteAgentEvents('canvas-sync-1', remoteEvents ?? [], fetchMock)).toBe(true)
+
+    expect(await copyRemoteAgentEvents('canvas-sync-1', 'canvas-copy-1', fetchMock)).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/db/agent-sessions/canvas-copy-1',
+      expect.objectContaining({ method: 'PUT' }),
+    )
+  })
+
+  it('shouldAutoHydrateRemoteSessions 与 deleteRemoteSession 正确处理隔离开关和删除', async () => {
+    expect(
+      shouldAutoHydrateRemoteSessions({ sessions: [], activeId: '', autoHydrate: true }, ''),
+    ).toBe(true)
+    expect(
+      shouldAutoHydrateRemoteSessions({ sessions: [], activeId: '', autoHydrate: false }, ''),
+    ).toBe(false)
+    expect(
+      shouldAutoHydrateRemoteSessions(
+        { sessions: [], activeId: '', autoHydrate: false },
+        '?hydrateDb=1',
+      ),
+    ).toBe(true)
+
+    const okDelete = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}', { status: 200 }))
+    const notFoundDelete = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('{}', { status: 404 }))
+    const errDelete = vi.fn<typeof fetch>().mockRejectedValue(new Error('offline'))
+    expect(await deleteRemoteSession('s-1', okDelete)).toBe(true)
+    expect(await deleteRemoteSession('s-2', notFoundDelete)).toBe(true)
+    expect(await deleteRemoteSession('s-3', errDelete)).toBe(false)
   })
 })

@@ -271,7 +271,9 @@ export function createAgenticServer(
           sendJson(response, 413, { error: '数据库请求体过大' })
           return
         }
-        const dbRes = await handlePersistenceApi(toWebRequest(request, url, body), persistence)
+        const dbRes = await handlePersistenceApi(toWebRequest(request, url, body), persistence, {
+          autoHydrate: env.AGENTIC_DB_AUTO_HYDRATE !== '0',
+        })
         await writeWebResponse(dbRes, response)
         return
       }

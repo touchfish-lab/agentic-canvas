@@ -189,4 +189,19 @@ describe('PersistenceService 与 /api/db/* 处理器', () => {
     )
     expect(await clearRes.json()).toEqual({ ok: true, cleared: 1 })
   })
+
+  it('GET /api/db/sessions 透传 autoHydrate 隔离开关', async () => {
+    const defaultRes = await handlePersistenceApi(
+      new Request('http://127.0.0.1/api/db/sessions'),
+      service,
+    )
+    expect(((await defaultRes.json()) as { autoHydrate: boolean }).autoHydrate).toBe(true)
+
+    const disabledRes = await handlePersistenceApi(
+      new Request('http://127.0.0.1/api/db/sessions'),
+      service,
+      { autoHydrate: false },
+    )
+    expect(((await disabledRes.json()) as { autoHydrate: boolean }).autoHydrate).toBe(false)
+  })
 })

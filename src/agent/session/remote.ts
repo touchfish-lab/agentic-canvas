@@ -58,3 +58,14 @@ export async function clearRemoteAgentEvents(
     return false
   }
 }
+
+export async function copyRemoteAgentEvents(
+  sourceCanvasId: string,
+  targetCanvasId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  if (sourceCanvasId.trim() === '' || targetCanvasId.trim() === '') return false
+  const events = await fetchRemoteAgentEvents(sourceCanvasId, fetchImpl)
+  if (events === null || events.length === 0) return false
+  return syncRemoteAgentEvents(targetCanvasId, events, fetchImpl)
+}

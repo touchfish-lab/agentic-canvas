@@ -116,6 +116,7 @@ async function providerProxyMiddleware(
           ...(body === undefined ? {} : { body: new Blob([body]) }),
         }),
         persistence,
+        { autoHydrate: env.AGENTIC_DB_AUTO_HYDRATE !== '0' },
       )
       response.statusCode = dbResponse.status
       dbResponse.headers.forEach((value, key) => response.setHeader(key, value))

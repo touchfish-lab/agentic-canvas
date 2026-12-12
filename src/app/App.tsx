@@ -112,11 +112,14 @@ import {
   type ProviderSettingsView,
 } from './providerSettings'
 import {
+  deleteRemoteSession,
   fetchRemoteSessionsState,
   isSubstantiveCanvasSession,
   reconcileSessionsOnStartup,
+  shouldAutoHydrateRemoteSessions,
   syncRemoteSessionsState,
 } from './remotePersistence'
+import { copyRemoteAgentEvents } from '../agent/session/remote'
 import { createAppAssembly as createPanelAssembly } from './assembly'
 import { useCanvasUndo, type EpisodeRevertPreview } from './useCanvasUndo'
 import {
@@ -288,12 +291,15 @@ interface AppToast {
  * 删除画布时一并清掉它的待发送指令与对话记录(issue #154 起首页列表也能删除画布)。
  * 对话记录延后删除:让对话面板卸载时的落盘先完成,避免刚删掉又被写回来。
  */
-function removeCanvasRecords(canvasId: string): void {
+function removeCanvasRecords(canvasId: string, syncRemote: boolean = false): void {
   window.setTimeout(() => {
     try {
       window.localStorage.removeItem(`ac::agent::session::v1::${canvasId}`)
     } catch {
       // 忽略本地存储删除异常
+    }
+    if (syncRemote) {
+      void deleteRemoteSession(canvasId)
     }
   }, 0)
   clearCanvasPromptQueue(canvasId)
@@ -1394,6 +1400,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       remoteSyncReadyRef.current = true
       const action = reconcileSessionsOnStartup(sessionsLoad, remoteState)
       if (action.kind === 'merge-remote') {
+        if (!shouldAutoHydrateRemoteSessions(remoteState)) return
         skipNextRemoteSyncRef.current = true
         setSessionState((prev) => {
           const existingIds = new Set(prev.sessions.map((s) => s.id))
@@ -1724,6 +1731,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onRetrySave={retrySave}
             onSavePromptQueue={savePromptQueue}
             onOpenProviderSettings={openProviderSettings}
+            autoSyncRemotePersistence={autoSyncProviderSettings}
             contextWindow={
               resolveAgentMode(agentMode, activeRuntime.runtimeProvider !== undefined) === 'real'
                 ? activeRuntime.contextWindow
@@ -1886,6 +1894,8 @@ interface WorkspaceShellProps {
   readonly onOpenProviderSettings?: () => void
   /** 当前真实模型上下文窗口大小（Mock 模式为 undefined），供画布上下文光圈与 Harness 同源计算（#198） */
   readonly contextWindow?: number
+  /** 是否允许与服务端 SQLite 同步删除与复制操作（单测默认关闭） */
+  readonly autoSyncRemotePersistence?: boolean
 }
 
 function WorkspaceShell({
@@ -1949,6 +1959,7 @@ function WorkspaceShell({
   onSavePromptQueue,
   onOpenProviderSettings,
   contextWindow,
+  autoSyncRemotePersistence = false,
 }: WorkspaceShellProps) {
   const harness = useContext(HarnessContext)!
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
@@ -3411,7 +3422,7 @@ function WorkspaceShell({
       canvasId === undefined ? activeSession : sessions.find((session) => session.id === canvasId)
     if (closing === undefined) return
     setConfirmCloseCanvasOpen(false)
-    removeCanvasRecords(closing.id)
+    removeCanvasRecords(closing.id, autoSyncRemotePersistence)
     if (closing.id !== activeId) {
       setSessionState((prev) => ({
         ...prev,
@@ -3466,7 +3477,10 @@ function WorkspaceShell({
         : source
     const copy = duplicateCanvasSession(origin, sessions)
     // 只带走已落盘的对话记录;待发送的指令不带过去,副本一打开就替用户把指令发出去
-    copyCanvasAgentSession(origin.id, copy.id)
+    const copiedLocally = copyCanvasAgentSession(origin.id, copy.id)
+    if (!copiedLocally && autoSyncRemotePersistence) {
+      void copyRemoteAgentEvents(origin.id, copy.id)
+    }
     setConversationKey((key) => key + 1)
     saveCanvasPromptQueue(activeId, canvasPrompts)
     setCanvasPrompts([])
