@@ -3134,7 +3134,7 @@ summary:focus-visible {
 .shortcuts-dialog {
   display: flex;
   flex-direction: column;
-  width: min(880px, 100%);
+  width: min(980px, 100%);
   max-height: calc(100vh - 48px);
   padding: 20px 22px 18px;
   border: 1px solid var(--ac-line-strong, var(--line));
@@ -3189,13 +3189,52 @@ summary:focus-visible {
   font-size: var(--fs-caption);
 }
 
+.shortcuts-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  margin: 0 0 16px;
+  border-radius: 9px;
+  border: 1px solid var(--ac-line-strong);
+  color: var(--ac-muted);
+  font-size: var(--fs-caption-lg);
+}
+.shortcuts-search:focus-within {
+  outline: 2px solid var(--ac-accent);
+  outline-offset: -2px;
+}
+.shortcuts-search input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--ac-text);
+  font: inherit;
+}
 .shortcuts-groups {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 18px 24px;
+  gap: 18px 28px;
   overflow-y: auto;
+  align-items: start;
 }
-
+@media (min-width: 940px) {
+  .shortcuts-groups:has(> :nth-child(2)) {
+    grid-template-columns: 1.2fr 1fr;
+  }
+  .shortcuts-groups[data-full='true'] > :first-child {
+    grid-row: span 2;
+  }
+}
+.shortcuts-table th:last-child,
+.shortcuts-table tbody td {
+  text-align: right;
+}
+.shortcuts-table .shortcut-key-slot {
+  white-space: nowrap;
+  display: inline-block;
+}
 .shortcuts-group h3 {
   margin: 0 0 6px;
   color: var(--ac-muted, var(--muted));
@@ -3233,7 +3272,8 @@ summary:focus-visible {
 
 .shortcuts-table tbody td {
   color: var(--ac-text, var(--text));
-  white-space: nowrap;
+  width: 48%;
+  white-space: normal;
 }
 
 .shortcut-key {

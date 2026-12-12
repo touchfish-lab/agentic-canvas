@@ -189,14 +189,14 @@ describe('ShortcutsHelp', () => {
     fireEvent.keyDown(dialog(), { key: 'Tab' })
     expect(closeButton()).toHaveFocus()
     fireEvent.keyDown(closeButton(), { key: 'Tab' })
-    expect(closeButton()).toHaveFocus()
-    fireEvent.keyDown(closeButton(), { key: 'Tab', shiftKey: true })
+    expect(screen.getByRole('searchbox')).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Tab', shiftKey: true })
     expect(closeButton()).toHaveFocus()
 
     // 焦点回到面板容器(例如脚本移入)后,反向遍历仍落在面板内
     dialog().focus()
     fireEvent.keyDown(dialog(), { key: 'Tab', shiftKey: true })
-    expect(closeButton()).toHaveFocus()
+    expect(screen.getByRole('searchbox')).toHaveFocus()
 
     // 事件目标落到页面主体时(例如点击遮罩后)同样留在面板内
     blurToBody()
@@ -204,7 +204,7 @@ describe('ShortcutsHelp', () => {
     expect(closeButton()).toHaveFocus()
     blurToBody()
     fireEvent.keyDown(document.body, { key: 'Tab', shiftKey: true })
-    expect(closeButton()).toHaveFocus()
+    expect(screen.getByRole('searchbox')).toHaveFocus()
   })
 
   it('按 Esc 关闭面板,且不会连带触发挂在 window 上的其它 Esc 监听', () => {
