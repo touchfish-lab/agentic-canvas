@@ -628,6 +628,28 @@ function collectStageOccluders(stage: HTMLElement): BoundingBox[] {
   })
 }
 
+const STAGE_HUD_SELECTOR =
+  '.zoom-pill, .floating-toolbar, .selection-toolbar, .canvas-minimap, .minimap-collapsed-btn, .attribution-legend, .template-card, .shortcuts-hint-toast'
+
+function isStageHudTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(STAGE_HUD_SELECTOR) !== null
+}
+
+/** 统一不同鼠标驱动与浏览器的 wheel 位移量纲（像素 / 行 / 页） */
+function normalizeWheelDelta(delta: number, deltaMode: number): number {
+  if (deltaMode === 1) return delta * 24
+  if (deltaMode === 2) return delta * 240
+  return delta
+}
+
+/** 单向边界夹取：阻止继续向界外滑动，且不把已越界位置在反向或轻触时瞬移弹回 */
+function clampDeltaTowardsRange(current: number, delta: number, min: number, max: number): number {
+  const next = current + delta
+  if (delta < 0) return Math.min(current, Math.max(min, next))
+  if (delta > 0) return Math.max(current, Math.min(max, next))
+  return current
+}
+
 /** 读取舞台实时布局, 计算让全部元素完整进入视野的「适应」视图; 无布局时返回 null */
 function measureContentFit(
   stage: HTMLElement,
@@ -2939,22 +2961,50 @@ function WorkspaceShell({
   })
 
   // 非被动原生 wheel 监听：Ctrl/Cmd+滚轮（含触控板捏合）阻止浏览器缩放并以光标为锚点平滑缩放；
-  // 普通滚轮与双指滑动直接 1:1 跟手平移，彻底消除被动事件警告与过渡迟滞
+  // 普通滚轮、双指滑动与 Shift+滚轮通过帧内合并 rAF 批处理，消除连续重渲染卡顿与边界弹跳
   useEffect(() => {
     const stage = stageRef.current
     if (stage === null || view !== 'canvas') return
+    let wheelRafId: number | null = null
+    let pendingPan: Point | null = null
+    let pendingScale: number | null = null
+    let cachedLimits: ReturnType<typeof measureWheelPanLimits> | null = null
+
+    const flushWheel = () => {
+      wheelRafId = null
+      const nextPan = pendingPan
+      const nextScale = pendingScale
+      pendingPan = null
+      pendingScale = null
+      cachedLimits = null
+      if (nextPan !== null) setPanOffset(nextPan)
+      if (nextScale !== null) setManualScale(nextScale)
+    }
+
+    const scheduleFlush = () => {
+      if (wheelRafId === null) {
+        wheelRafId = window.requestAnimationFrame(flushWheel)
+      }
+    }
+
     const onNativeWheel = (event: WheelEvent) => {
+      if (isStageHudTarget(event.target)) return
       const {
-        effectiveScale: scaleNow,
-        panOffset: panNow,
+        effectiveScale: renderedScale,
+        panOffset: renderedPan,
         viewportRegion: regionNow,
         leaveContentFit: exitFit,
       } = viewportStateRef.current
+      const scaleNow = pendingScale ?? renderedScale
+      const panNow = pendingPan ?? renderedPan
+      const rawDx = normalizeWheelDelta(event.deltaX, event.deltaMode)
+      const rawDy = normalizeWheelDelta(event.deltaY, event.deltaMode)
+
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault()
         setSmoothViewport(false)
         // 按滚轮位移指数倍乘缩放，触控板微捏合与鼠标滚轮均平滑顺手
-        const clampedDelta = Math.max(-120, Math.min(120, event.deltaY))
+        const clampedDelta = Math.max(-120, Math.min(120, rawDy))
         const factor = Math.exp(-clampedDelta * 0.0025)
         const nextScale = Math.min(
           MAX_VIEWPORT_SCALE,
@@ -2964,34 +3014,49 @@ function WorkspaceShell({
         const frame = frameRef.current
         if (frame !== null) {
           const rect = frame.getBoundingClientRect()
-          const anchorX = rect.left + rect.width / 2
-          const anchorY = rect.top
+          const anchorX = rect.left + rect.width / 2 + (panNow.x - renderedPan.x)
+          const anchorY = rect.top + (panNow.y - renderedPan.y)
           const ratio = nextScale / scaleNow - 1
-          setPanOffset({
+          pendingPan = {
             x: panNow.x - (event.clientX - anchorX) * ratio,
             y: panNow.y - (event.clientY - anchorY) * ratio,
-          })
+          }
         }
+        pendingScale = nextScale
+        cachedLimits = null
         exitFit()
-        setManualScale(nextScale)
+        scheduleFlush()
         return
       }
-      if (event.deltaX !== 0 || event.deltaY !== 0) {
+
+      const dx = event.shiftKey && rawDx === 0 ? rawDy : rawDx
+      const dy = event.shiftKey && rawDx === 0 ? 0 : rawDy
+      if (dx !== 0 || dy !== 0) {
         event.preventDefault()
         setSmoothViewport(false)
-        const limits = measureWheelPanLimits(stage, scaleNow, regionNow)
-        setPanOffset((prev) => ({
-          x: Math.max(limits.x.min, Math.min(limits.x.max, prev.x - event.deltaX * 0.85)),
-          y: Math.max(limits.y.min, Math.min(limits.y.max, prev.y - event.deltaY * 0.85)),
-        }))
+        if (cachedLimits === null) {
+          cachedLimits = measureWheelPanLimits(stage, scaleNow, regionNow)
+        }
+        pendingPan = {
+          x: clampDeltaTowardsRange(panNow.x, -dx, cachedLimits.x.min, cachedLimits.x.max),
+          y: clampDeltaTowardsRange(panNow.y, -dy, cachedLimits.y.min, cachedLimits.y.max),
+        }
         exitFit()
+        scheduleFlush()
       }
     }
+
     stage.addEventListener('wheel', onNativeWheel, { passive: false })
-    return () => stage.removeEventListener('wheel', onNativeWheel)
+    return () => {
+      stage.removeEventListener('wheel', onNativeWheel)
+      if (wheelRafId !== null) {
+        window.cancelAnimationFrame(wheelRafId)
+      }
+    }
   }, [view])
 
   const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (isStageHudTarget(event.target)) return
     const isMiddleButton = event.button === 1
     const panGesture = spacePressed || isMiddleButton || activeCreateTool === 'pan'
     if (!panGesture) return
@@ -3011,9 +3076,14 @@ function WorkspaceShell({
     if (!isPanning || panStartRef.current === null) return
     const dx = event.clientX - panStartRef.current.clientX
     const dy = event.clientY - panStartRef.current.clientY
-    pendingPanRef.current = {
+    const nextPan = {
       x: panStartRef.current.origin.x + dx,
       y: panStartRef.current.origin.y + dy,
+    }
+    pendingPanRef.current = nextPan
+    viewportStateRef.current = {
+      ...viewportStateRef.current,
+      panOffset: nextPan,
     }
     if (panRafRef.current === null) {
       panRafRef.current = window.requestAnimationFrame(() => {
@@ -3032,6 +3102,10 @@ function WorkspaceShell({
       panRafRef.current = null
     }
     if (pendingPanRef.current !== null) {
+      viewportStateRef.current = {
+        ...viewportStateRef.current,
+        panOffset: pendingPanRef.current,
+      }
       setPanOffset(pendingPanRef.current)
       pendingPanRef.current = null
     }
@@ -4826,33 +4900,32 @@ function WorkspaceShell({
                       />
                     )}
                   </CanvasView>
+                  {elementCount === 0 && (
+                    <div className="canvas-empty">
+                      <span className="canvas-empty-kicker">空白画布</span>
+                      <strong>从一个想法开始</strong>
+                      <p>选择一个模板快速开始，或点击右侧「AI 协作」同屏生成结构图。</p>
+                      <div className="template-grid">
+                        {TEMPLATES.map((template) => (
+                          <button
+                            key={template.id}
+                            type="button"
+                            className="template-card"
+                            data-testid={`template-${template.id}`}
+                            onClick={() => handleUseTemplate(template.id)}
+                          >
+                            <span className="template-preview">
+                              <TemplatePreview template={template.id} />
+                            </span>
+                            <strong>{template.title}</strong>
+                            <span>{template.description}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
-
-              {elementCount === 0 && (
-                <div className="canvas-empty">
-                  <span className="canvas-empty-kicker">空白画布</span>
-                  <strong>从一个想法开始</strong>
-                  <p>选择一个模板快速开始，或点击右侧「AI 协作」同屏生成结构图。</p>
-                  <div className="template-grid">
-                    {TEMPLATES.map((template) => (
-                      <button
-                        key={template.id}
-                        type="button"
-                        className="template-card"
-                        data-testid={`template-${template.id}`}
-                        onClick={() => handleUseTemplate(template.id)}
-                      >
-                        <span className="template-preview">
-                          <TemplatePreview template={template.id} />
-                        </span>
-                        <strong>{template.title}</strong>
-                        <span>{template.description}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
 
               {/* 左上角可交互视口缩放与归因工具条。
                   第一行是缩放 / 适应 / 归因; 缩放低于可读下限时, 第二行出现「恢复可读缩放」(issue #153):
