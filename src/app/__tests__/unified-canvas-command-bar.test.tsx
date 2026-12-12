@@ -111,6 +111,45 @@ describe('统一画布指令栏（#192）', () => {
     expect(agentTextareas()).toHaveLength(1)
   })
 
+  it.each(['仅图片', '粘贴转图', '思维导图'])('%s 首轮发送由抽屉接管输入', async (entry) => {
+    render(<App autoSyncProviderSettings={false} />)
+    const launcher = within(screen.getByTestId('command-bar-launcher'))
+    const title = screen.getByTestId('canvas-title').textContent
+    if (entry === '仅图片') {
+      const file = new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' })
+      fireEvent.change(launcher.getByTestId('agent-image-input'), { target: { files: [file] } })
+      await launcher.findByAltText('shot.png')
+      fireEvent.click(launcher.getByRole('button', { name: '发送' }))
+    } else if (entry === '粘贴转图') {
+      const pill = launcher.getByTestId('launcher-pill-paste-to-diagram')
+      fireEvent.click(pill)
+      expect(screen.queryByTestId('right-workbench')).toBeNull()
+      fireEvent.change(launcher.getByLabelText('指令输入'), { target: { value: '订单流' } })
+      fireEvent.click(pill)
+    } else {
+      fireEvent.click(launcher.getByTestId('launcher-pill-mindmap'))
+    }
+    expect(screen.getByTestId('canvas-title').textContent).toBe(
+      entry === '粘贴转图' ? '订单流' : title,
+    )
+    expect(screen.getByTestId('command-bar-collapsed')).toBeVisible()
+    expect(agentTextareas()).toHaveLength(1)
+    expect(screen.getByTestId('right-workbench')).toContainElement(agentTextareas()[0])
+    await waitFor(() => expect(screen.queryByTestId('exec-live-status')).toBeNull())
+  })
+
+  it('专注模式首轮发送保持抽屉关闭', async () => {
+    render(<App autoSyncProviderSettings={false} />)
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true, shiftKey: true })
+    expect(screen.getByTestId('exit-zen-mode-btn')).toBeTruthy()
+    const launcher = within(screen.getByTestId('command-bar-launcher'))
+    fireEvent.change(launcher.getByLabelText('指令输入'), { target: { value: '你能搜索了吗' } })
+    fireEvent.click(launcher.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(screen.queryByTestId('exec-live-status')).toBeNull())
+    expect(screen.queryByTestId('right-workbench')).toBeNull()
+    expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
+  })
+
   it('破冰卡粘贴文本提交拼接指定前缀并在 Mock 模式下走完一轮建图', async () => {
     const { container } = render(<App autoSyncProviderSettings={false} />)
 
@@ -132,8 +171,7 @@ describe('统一画布指令栏（#192）', () => {
     const nodesLayer = container.querySelector<SVGGElement>('g[data-layer="nodes"]')!
     expect(nodesLayer.querySelectorAll('g[data-element-id]').length).toBeGreaterThanOrEqual(1)
     expect(nodesLayer.querySelector('g[data-element-id][data-type="shape"]')).not.toBeNull()
-    expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
-    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    expect(screen.getByTestId('command-bar-collapsed')).toBeTruthy()
     const drawer = await screen.findByTestId('right-workbench')
     expect(drawer.textContent).toContain(LAUNCHER_PASTE_PROMPT_PREFIX)
   })
@@ -372,7 +410,7 @@ describe('统一画布指令栏（#192）', () => {
     fireEvent.paste(input, { clipboardData: { files: [], items: [] } })
     fireEvent.change(input, { target: { value: '步骤A -> 步骤B' } })
     fireEvent.click(within(launcher).getByRole('button', { name: '发送' }))
-    expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
+    expect(screen.getByTestId('command-bar-collapsed')).toBeTruthy()
     expect(screen.queryByTestId('template-flow')).toBeNull()
 
     expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
@@ -423,7 +461,7 @@ describe('统一画布指令栏（#192）', () => {
 
     fireEvent.change(input, { target: { value: '请等待流完成' } })
     fireEvent.click(within(launcher).getByRole('button', { name: '发送' }))
-    expect(screen.getByTestId('command-bar-docked')).toBeTruthy()
+    expect(screen.getByTestId('command-bar-collapsed')).toBeTruthy()
 
     expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
 
@@ -443,12 +481,7 @@ describe('统一画布指令栏（#192）', () => {
 
     await waitFor(() => expect(resolveStream).toBeTypeOf('function'))
     resolveStream()
-    await waitFor(() => {
-      expect(screen.getByLabelText('指令输入')).not.toHaveAttribute(
-        'placeholder',
-        expect.stringContaining('运行中'),
-      )
-    })
+    expect(await within(screen.getByTestId('right-workbench')).findByText('已完成。')).toBeVisible()
   })
 
   it('粘贴后不提交、切到常驻形态再重新输入的短单行指令不会误加转图前缀', async () => {

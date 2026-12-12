@@ -115,8 +115,9 @@ export interface ActiveContextRefsSnapshot {
 
 export interface CanvasCommandBarProps {
   readonly ref?: Ref<CanvasCommandBarHandle>
-  /** 画布是否为 0 个元素：true 显示居中破冰卡，false 显示底部常驻指令栏 */
+  /** 破冰卡实际发送时提供原始文本，纯图片或无输入的胶囊传空串。 */
   readonly onFirstPrompt?: (text: string) => void
+  /** 是否处于破冰态：true 显示居中破冰卡，false 显示底部常驻指令栏 */
   readonly isEmptyCanvas: boolean
   readonly harness: UseAgentHarnessResult
   /** 当前画布选中元素 ID 列表，用于自动同步选区 Chip 与快捷动作胶囊 */
@@ -441,6 +442,7 @@ export function CanvasCommandBar({
       attachedImages: readonly AgentImage[],
       referencedElements: readonly MentionedElementRef[],
     ) => {
+      if (isEmptyCanvas) onFirstPrompt?.(input.trim())
       const activeIds = referencedElements.map((item) => item.id)
       const { token } = mentionTurnTracker.begin(activeIds)
       onMentionedIdsChange?.(activeIds)
@@ -461,6 +463,9 @@ export function CanvasCommandBar({
       })
     },
     [
+      isEmptyCanvas,
+      input,
+      onFirstPrompt,
       mentionTurnTracker,
       onMentionedIdsChange,
       send,
@@ -543,7 +548,6 @@ export function CanvasCommandBar({
       mentionedElements: effectiveReferencedElements,
     })
     if (composed === '' && images.length === 0) return
-    if (isEmptyCanvas && trimmed) onFirstPrompt?.(trimmed)
     dispatchPrompt(composed, images, effectiveReferencedElements)
   }
 
