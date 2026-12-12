@@ -23,4 +23,4 @@
 
 - 代码：`e2e/specs/f9-ux-audit/issue-148-typography-floor.spec.ts`
 - 规格：`openspec/changes/fix-issue-148-stop-wait/specs/review-hardening-and-qa-eval/spec.md`
-- 门禁：全套非真机门禁 + `npx playwright test e2e/specs/f9-ux-audit/issue-148-typography-floor.spec.ts --repeat-each=3` + 全量 `npm run test:e2e`。
+- 门禁：本地跑全套非真机门禁（`format:check`、`lint`、`typecheck`、`npm test`、`build`、`build:server`、`eval:mock`、`test:matrix`、`openspec validate`）；真机 E2E 门禁由 PR 的同 SHA `event=pull_request` CI（含 `issue-148-typography-floor.spec.ts`）执行。
