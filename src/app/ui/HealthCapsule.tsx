@@ -5,7 +5,7 @@
  * 出现时显示「检出 N 处问题」与非零分类计数，支持悬停高亮问题节点、点击「交给 AI 修复」或关闭本签名。
  */
 
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { CanvasHealthIssue, CanvasHealthIssueKind } from '../../tools/insights/diagnostics'
 
 export interface HealthCapsuleProps {
@@ -54,6 +54,14 @@ export function HealthCapsule({
       breakdownText: parts.join(' · '),
     }
   }, [issues])
+
+  // 胶囊被空闲状态/运行状态卸载时不会触发 mouseleave：卸载时主动清空高亮，
+  // 避免画布上残留 amber 高亮与 data-focused（与归因透镜的瞬态高亮约定一致）
+  const hoverHandlerRef = useRef(onHoverIssues)
+  useEffect(() => {
+    hoverHandlerRef.current = onHoverIssues
+  })
+  useEffect(() => () => hoverHandlerRef.current([]), [])
 
   if (
     issues.length === 0 ||

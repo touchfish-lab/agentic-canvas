@@ -2511,6 +2511,7 @@ function WorkspaceShell({
     view !== 'canvas' ||
     healthReport.issues.length === 0 ||
     harness.busy ||
+    harness.locked ||
     harness.pendingApproval !== null ||
     isPanning ||
     stagePointerActive ||

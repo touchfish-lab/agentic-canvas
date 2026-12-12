@@ -58,6 +58,9 @@ export function useIdle(ms = 2500, options: UseIdleOptions = {}): boolean {
     }
 
     const markActive = (event: Event) => {
+      // Tab / Shift+Tab 是键盘用户把焦点移入胶囊的唯一途径；若按活动处理，
+      // 胶囊会在焦点落到内部按钮之前被卸载，按钮永远无法键盘到达
+      if (event instanceof KeyboardEvent && event.key === 'Tab') return
       if (isIgnoredTarget(event.target)) return
       setIdleState((prev) =>
         !prev.idle && prev.signal === activitySignal

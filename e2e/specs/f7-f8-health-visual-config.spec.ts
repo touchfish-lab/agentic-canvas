@@ -9,7 +9,7 @@ import {
 } from '../helpers/workbench'
 
 test.describe('F7 & F8 主动健康体检自愈、视觉图片附件、模型切换与检索总结', () => {
-  test('@F7.1 @F7.2 顶栏检出全部五类结构病灶，支持定位高亮与一键交由 AI 原位修复', async ({
+  test('@F7.1 @F7.2 静默体检胶囊检出全部五类结构病灶，支持定位高亮与一键交由 AI 原位修复', async ({
     page,
   }) => {
     const unhealthyDoc = {

@@ -123,4 +123,24 @@ describe('useIdle 空闲检测 hook（#196）', () => {
     })
     expect(probe()).toHaveAttribute('data-idle', 'true')
   })
+
+  it('Tab / Shift+Tab 不重置空闲态，键盘用户才能把焦点移入胶囊按钮', () => {
+    render(<IdleProbe />)
+    act(() => {
+      vi.advanceTimersByTime(2500)
+    })
+    expect(screen.getByTestId('idle-probe')).toHaveAttribute('data-idle', 'true')
+
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Tab' })
+      fireEvent.keyDown(window, { key: 'Tab', shiftKey: true })
+    })
+    expect(screen.getByTestId('idle-probe')).toHaveAttribute('data-idle', 'true')
+
+    // 其它按键仍然是活动信号
+    act(() => {
+      fireEvent.keyDown(window, { key: 'a' })
+    })
+    expect(screen.getByTestId('idle-probe')).toHaveAttribute('data-idle', 'false')
+  })
 })

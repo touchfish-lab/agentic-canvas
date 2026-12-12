@@ -133,7 +133,7 @@ function readZoomPercent(page: Page): Promise<number> {
 }
 
 test.describe('F9 体验巡查修复回归 · issue #153 窄窗口适配', () => {
-  test('@F9.11 1024×768 首次进入：右侧面板默认收起、画布舞台 ≥ 60% 视口、缩放 ≥ 50%，四个动作都能从「更多画布操作」打开', async ({
+  test('@F9.11 1024×768 首次进入：右侧面板默认收起、画布舞台 ≥ 60% 视口、缩放 ≥ 50%，三个动作都能从「更多画布操作」打开', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1024, height: 768 })

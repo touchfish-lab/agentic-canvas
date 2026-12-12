@@ -157,4 +157,24 @@ describe('HealthCapsule 单元测试（#196）', () => {
     )
     expect(screen.getByTestId('health-capsule').textContent).toContain('检出 6 处问题')
   })
+
+  it('卸载时清空悬停高亮，避免画布残留高亮或 data-focused', () => {
+    const onHoverIssues = vi.fn()
+    const { unmount } = render(
+      <HealthCapsule
+        issues={SAMPLE_ISSUES}
+        visible
+        dismissedSignature={null}
+        onHoverIssues={onHoverIssues}
+        onFixIssues={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    )
+
+    fireEvent.mouseEnter(screen.getByTestId('health-capsule'))
+    expect(onHoverIssues).toHaveBeenLastCalledWith(['el-a', 'el-b', 'el-c', 'el-d', 'el-e'])
+
+    unmount()
+    expect(onHoverIssues).toHaveBeenLastCalledWith([])
+  })
 })
