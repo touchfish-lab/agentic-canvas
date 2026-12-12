@@ -1,7 +1,7 @@
 # review-hardening-and-qa-eval Specification
 
 ## Purpose
-沉淀对抗性自审加固后的质量保障能力基线：以 36 项 100% 追踪的功能矩阵 E2E、36 题无头 AI 评测（含 108 题扰动压测）与 8 项定向变异探针构成三层质量底座，约束统一上下文输入键盘导航、安全画布导入、批量删除保护等关键交互与守卫行为，防止回归。
+沉淀对抗性自审加固后的质量保障能力基线：以 69 项 100% 追踪的功能矩阵 E2E、35 题无头 AI 评测（含 105 题扰动压测）与 8 项定向变异探针构成三层质量底座，约束统一上下文输入键盘导航、安全画布导入、批量删除保护等关键交互与守卫行为，防止回归。
 
 ## Requirements
 
@@ -39,16 +39,9 @@
 - **WHEN** Agent 发起 `delete_elements` 删除 1 个场景（含多个子元素）或 1 个连接 3 条以上连线的枢纽节点，或同 step 并行多个工具调用中途触发 `loop_detected`
 - **THEN** 前端先执行含场景子元素与连线级联统计的 `dryRunTool`，当实际删除元素数 `>= 3` 时强制弹出「批量删除保护」确认卡片；并行熔断时为剩余未执行工具补齐 `resume` 配对后再结束本轮。
 
-### Requirement: E2E 功能追踪矩阵（36 项）、无头评测（36 题）与变异探针（8 个）闭环
-项目测试与评测基建 SHALL 全量覆盖 PR-A / PR-B / PR-C 新增能力并验证核心安全守卫可被测试断言击杀。
-
-#### Scenario: 全量矩阵核验、无头评测与变异探针通过
-- **WHEN** 运行 `npm run test:matrix`、`npm run test:e2e`、`npm run eval:mock`、`npm run eval:perturb` 与 `npx tsx scripts/audit-test-gaps.ts --mutate`
-- **THEN** 功能矩阵覆盖达到 36/36（100%）、Chromium E2E 全部通过、36 题 Golden 与扰动评测全绿且零误伤率 100%、8 个变异探针 100% 击杀。
-
 ### Requirement: 8 套主题、炫彩展示页、专注无界模式与就地 AI 微调的真机 E2E 回归覆盖
 
-真机 Playwright E2E 功能追踪矩阵（`e2e/helpers/feature-matrix.ts`）SHALL 覆盖 40 项用户可见核心能力（在原有 36 项基础上新增 `F2.8`、`F2.9`、`F2.10` 与 `F4.8`），并通过 `npm run test:matrix` 强制校验 40/40（100%）映射绑定。
+真机 Playwright E2E 功能追踪矩阵（`e2e/helpers/feature-matrix.ts`）SHALL 覆盖 69 项用户可见核心能力，并通过 `npm run test:matrix` 强制校验 69/69（100%）映射绑定。
 
 #### Scenario: 真机校验 8 套主题切换与导出保真、Showcase 往返与专注无界模式恢复
 
@@ -81,3 +74,19 @@
 
 - **WHEN** 检查 `e2e/specs/f4-f5-agent-preview-audit-undo.spec.ts` 中 `@F4.1 @F4.2 @F4.4` 用例的纵向排列步骤
 - **THEN** 不存在对整个 `right-workbench` 的 `toContainText('column')` 断言，也不存在 `waitForTimeout`；断言定位到具体卡片、折叠区与画布坐标
+
+### Requirement: 统一画布指令栏架构下的 E2E 轮次收敛等待
+
+真机 Playwright E2E 用例在画布视图发送指令并等待本轮结束时，MUST 等待 `.canvas-command-bar` 中的「停止」状态归零及助手回复正文（`.agent-text`）实际渲染就绪，不得（MUST NOT）仅等待 `right-workbench` 内不存在的「停止」按钮或依赖固定 `waitForTimeout` 掩盖渲染时序。
+
+#### Scenario: @F9.6 全屏对话页字号检查稳定采到助手正文
+
+- **WHEN** 在画布工作台发送「生成示例流程图」后切换到全屏「AI 协作」视图并执行 `expectBodyTextAtLeast14(page, '.agent-feed')`
+- **THEN** 用例先确认 `right-workbench` 内 `.agent-text` 数量大于 0 且 `.canvas-command-bar` 无「停止」按钮，切换视图后 `.agent-feed` 稳定存在至少一段正文文字并通过 14px 字号下限断言
+
+### Requirement: E2E 功能追踪矩阵、无头评测与变异探针闭环
+项目测试与评测基建 SHALL 全量覆盖 PR-A / PR-B / PR-C 新增能力并验证核心安全守卫可被测试断言击杀。
+
+#### Scenario: 全量矩阵核验、无头评测与变异探针通过
+- **WHEN** 运行 `npm run test:matrix`、`npm run test:e2e`、`npm run eval:mock`、`npm run eval:perturb` 与 `npx tsx scripts/audit-test-gaps.ts --mutate`
+- **THEN** 功能矩阵覆盖达到 69/69（100%）、Chromium E2E 全部通过、35 题 Golden 与扰动评测全绿且零误伤率 100%、8 个变异探针 100% 击杀。

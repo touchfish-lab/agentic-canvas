@@ -133,7 +133,7 @@ flowchart LR
     Doc["CanvasDocument"] --> Engine["inspectCanvasDocument (单源规则引擎)"]
     Engine -->|"sceneId === undefined"| Rules["五类规则检测 (隔离受控场景子元素与连线)"]
     Rules --> Tool["inspect_canvas (只读工具)"]
-    Rules --> Adapter["analyzeCanvasHealth (工作台顶栏体检适配)"]
+    Rules --> Adapter["analyzeCanvasHealth (工作台静默体检胶囊适配)"]
     Adapter --> UI["定位高亮 / 一键交由 AI 修复"]
 ```
 

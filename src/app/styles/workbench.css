@@ -1219,6 +1219,96 @@
 .workbench-slot-health-capsule {
   right: calc(20px + var(--workbench-drawer-inset, 0px));
   bottom: 20px;
+  pointer-events: none;
+  z-index: 32;
+}
+
+.health-capsule {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(460px, calc(100vw - 48px));
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 158, 11, 0.48);
+  background: rgba(24, 27, 34, 0.94);
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(12px);
+}
+
+.app-shell[data-theme='light'] .health-capsule {
+  background: rgba(255, 255, 255, 0.96);
+  color: #111827;
+  border-color: rgba(217, 119, 6, 0.45);
+  box-shadow: 0 10px 28px rgba(17, 24, 39, 0.14);
+}
+
+.health-capsule-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+
+.health-capsule-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.health-capsule-title {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.health-capsule-breakdown {
+  font-size: 12px;
+  color: #fbbf24;
+  white-space: nowrap;
+}
+
+.app-shell[data-theme='light'] .health-capsule-breakdown {
+  color: #b45309;
+}
+
+.health-capsule-fix-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--ac-accent, #2563eb);
+  color: var(--ac-accent-text, #ffffff);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.health-capsule-fix-btn:hover {
+  filter: brightness(1.08);
+}
+
+.health-capsule-dismiss-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  color: var(--shell-muted, #94a3b8);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.health-capsule-dismiss-btn:hover {
+  background: rgba(148, 163, 184, 0.18);
+  color: inherit;
 }
 
 /* --------------------------------------------------------------------------
@@ -2069,102 +2159,8 @@
 }
 
 /* --------------------------------------------------------------------------
-   画布体检弹层、设置主题按钮组与全局命令面板
+   设置主题按钮组与全局命令面板
    -------------------------------------------------------------------------- */
-
-.health-badge {
-  padding: 0 5px;
-  border-radius: 999px;
-  background: rgba(245, 158, 11, 0.22);
-  color: #fbbf24;
-  font-size: var(--fs-caption);
-  font-variant-numeric: tabular-nums;
-}
-
-.health-popover {
-  min-width: 310px;
-  max-width: 360px;
-  padding: 12px;
-}
-
-.health-popover-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: var(--fs-caption-lg);
-}
-
-.health-empty {
-  padding: 10px;
-  border-radius: 8px;
-  background: rgba(16, 185, 129, 0.1);
-  color: #34d399;
-  font-size: var(--fs-caption);
-}
-
-.health-issue-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 280px;
-  overflow-y: auto;
-}
-
-.health-issue-item {
-  padding: 9px;
-  border: 1px solid var(--shell-line, var(--line));
-  border-radius: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.health-issue-item strong {
-  font-size: var(--fs-caption);
-}
-
-.health-issue-item p {
-  margin: 0;
-  font-size: var(--fs-caption);
-  line-height: 1.5;
-  color: var(--shell-muted, var(--muted));
-}
-
-.health-issue-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-top: 4px;
-}
-
-.health-issue-actions button {
-  padding: 3px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--shell-line, var(--line));
-  font-size: var(--fs-caption);
-}
-
-.health-issue-actions button.primary {
-  background: #6366f1;
-  border-color: transparent;
-  color: #ffffff;
-}
-
-/* 「定位高亮」是核对问题元素的主入口：用主题强调色描边并加粗，比旁边的次要按钮更醒目 */
-.health-issue-actions .health-locate-btn {
-  padding: 4px 10px;
-  font-size: var(--fs-caption);
-  font-weight: 600;
-  border-color: var(--ac-accent);
-  background: var(--ac-accent-soft);
-  color: var(--ac-text);
-  box-shadow: inset 0 0 0 1px var(--ac-accent);
-}
-
-.health-issue-actions .health-locate-btn:hover {
-  background: var(--ac-accent);
-  color: var(--ac-accent-text);
-}
 
 .settings-theme-row {
   display: grid;
