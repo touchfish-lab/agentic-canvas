@@ -34,10 +34,10 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 30_000,
     env: {
+      AGENTIC_PROVIDER_CONFIG_PATH: `.data/e2e-provider-config-${process.pid}.json`,
       HOST: '127.0.0.1',
       PORT: String(PORT),
       STATIC_DIR: 'dist',
-      AGENTIC_PROVIDER_CONFIG_PATH: `.data/e2e-provider-config-${process.pid}.json`,
     },
   },
 })

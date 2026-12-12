@@ -1660,84 +1660,86 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       data-preset={activePreset.id}
       data-theme-pref={workbenchPrefs.theme}
     >
-      <ActiveHarnessProvider
-        key={`${activeSession?.id ?? 'default'}-${conversationKey}-${agentMode}`}
-        deps={basePanelDeps}
-        canvasId={activeSession?.id}
-        imageMode={imageMode}
-        mentionHolder={mentionHolder}
-      >
-        <WorkspaceShell
-          store={store}
-          restoreWarning={restoreWarning}
-          sessionsWarning={sessionsWarning}
-          modeWarning={modePreference.warning}
-          runtimeLabel={runtimeLabel}
-          runtimeModel={runtimeModel}
-          defaultModelName={activeRuntime.model}
-          providerLabel={activeRuntime.runtimeLabel}
-          configuredModels={configuredModels}
-          modelGroups={modelGroups}
-          onSelectProviderModel={handleSelectProviderModel}
-          modeOptions={modeOptions}
-          agentMode={agentMode}
-          onModeChange={handleModeChange}
-          basePanelDeps={basePanelDeps}
-          sessions={sessions}
-          activeId={activeId}
-          activeIdRef={activeIdRef}
-          setSessionState={setSessionState}
-          view={view}
-          setView={setView}
-          canvasPrompts={canvasPrompts}
-          setCanvasPrompts={setCanvasPrompts}
+      {activeSession !== undefined && (
+        <ActiveHarnessProvider
+          key={`${activeSession?.id ?? 'default'}-${conversationKey}-${agentMode}`}
+          deps={basePanelDeps}
+          canvasId={activeSession?.id}
           imageMode={imageMode}
-          setConversationKey={setConversationKey}
-          settingsOpen={settingsOpen}
-          setSettingsOpen={setSettingsOpen}
-          attributionEnabled={attributionEnabled}
-          setAttributionEnabled={setAttributionEnabled}
-          attributionFilter={attributionFilter}
-          setAttributionFilter={setAttributionFilter}
-          workbenchPrefs={workbenchPrefs}
-          effectiveTheme={effectiveTheme}
-          activePreset={activePreset}
-          onSelectPreset={handleSelectPreset}
-          updateWorkbenchPrefs={updateWorkbenchPrefs}
-          collabClientRef={collabClientRef}
-          collabStatus={collabStatus}
-          selfPeer={selfPeer}
-          effectiveRoomId={effectiveRoomId}
-          onCollabModeChange={handleCollabModeChange}
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
-          rightCollapsed={rightCollapsed}
-          setRightCollapsed={setRightCollapsed}
-          narrowViewport={narrowViewport}
-          rightTab={rightTab}
-          openRightTab={openRightTab}
-          navSurface={navSurface}
-          setNavSurface={setNavSurface}
-          zenMode={zenMode}
-          onToggleZenMode={handleToggleZenMode}
-          onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
-          onMentionedIdsChange={handleMentionedIdsChange}
-          onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
-          onNotify={setAppToast}
-          viewportFitRequest={viewportFitRequest}
-          onRequestViewportFit={handleRequestViewportFit}
-          onViewportFitHandled={handleViewportFitHandled}
-          saveStatus={saveStatus}
-          onRetrySave={retrySave}
-          onSavePromptQueue={savePromptQueue}
-          onOpenProviderSettings={openProviderSettings}
-          contextWindow={
-            resolveAgentMode(agentMode, activeRuntime.runtimeProvider !== undefined) === 'real'
-              ? activeRuntime.contextWindow
-              : undefined
-          }
-        />
-      </ActiveHarnessProvider>
+          mentionHolder={mentionHolder}
+        >
+          <WorkspaceShell
+            store={store}
+            restoreWarning={restoreWarning}
+            sessionsWarning={sessionsWarning}
+            modeWarning={modePreference.warning}
+            runtimeLabel={runtimeLabel}
+            runtimeModel={runtimeModel}
+            defaultModelName={activeRuntime.model}
+            providerLabel={activeRuntime.runtimeLabel}
+            configuredModels={configuredModels}
+            modelGroups={modelGroups}
+            onSelectProviderModel={handleSelectProviderModel}
+            modeOptions={modeOptions}
+            agentMode={agentMode}
+            onModeChange={handleModeChange}
+            basePanelDeps={basePanelDeps}
+            sessions={sessions}
+            activeId={activeId}
+            activeIdRef={activeIdRef}
+            setSessionState={setSessionState}
+            view={view}
+            setView={setView}
+            canvasPrompts={canvasPrompts}
+            setCanvasPrompts={setCanvasPrompts}
+            imageMode={imageMode}
+            setConversationKey={setConversationKey}
+            settingsOpen={settingsOpen}
+            setSettingsOpen={setSettingsOpen}
+            attributionEnabled={attributionEnabled}
+            setAttributionEnabled={setAttributionEnabled}
+            attributionFilter={attributionFilter}
+            setAttributionFilter={setAttributionFilter}
+            workbenchPrefs={workbenchPrefs}
+            effectiveTheme={effectiveTheme}
+            activePreset={activePreset}
+            onSelectPreset={handleSelectPreset}
+            updateWorkbenchPrefs={updateWorkbenchPrefs}
+            collabClientRef={collabClientRef}
+            collabStatus={collabStatus}
+            selfPeer={selfPeer}
+            effectiveRoomId={effectiveRoomId}
+            onCollabModeChange={handleCollabModeChange}
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
+            rightCollapsed={rightCollapsed}
+            setRightCollapsed={setRightCollapsed}
+            narrowViewport={narrowViewport}
+            rightTab={rightTab}
+            openRightTab={openRightTab}
+            navSurface={navSurface}
+            setNavSurface={setNavSurface}
+            zenMode={zenMode}
+            onToggleZenMode={handleToggleZenMode}
+            onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
+            onMentionedIdsChange={handleMentionedIdsChange}
+            onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
+            onNotify={setAppToast}
+            viewportFitRequest={viewportFitRequest}
+            onRequestViewportFit={handleRequestViewportFit}
+            onViewportFitHandled={handleViewportFitHandled}
+            saveStatus={saveStatus}
+            onRetrySave={retrySave}
+            onSavePromptQueue={savePromptQueue}
+            onOpenProviderSettings={openProviderSettings}
+            contextWindow={
+              resolveAgentMode(agentMode, activeRuntime.runtimeProvider !== undefined) === 'real'
+                ? activeRuntime.contextWindow
+                : undefined
+            }
+          />
+        </ActiveHarnessProvider>
+      )}
 
       <SettingsDrawer
         open={settingsOpen}
