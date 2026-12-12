@@ -278,7 +278,7 @@ describe('SelectionToolbar 宽度不足时按优先级收纳', () => {
     expect(within(toolbar).getByTestId('selection-ask-ai')).toBeInTheDocument()
     expect(toolbar.querySelectorAll('.selbar-swatch')).toHaveLength(6)
     expect(within(toolbar).getByRole('button', { name: '复制选中元素' })).toBeInTheDocument()
-    expect(within(toolbar).getByRole('button', { name: '查看元素操作日志' })).toBeInTheDocument()
+    expect(within(toolbar).getByRole('button', { name: '查看元素轨迹' })).toBeInTheDocument()
     expect(within(toolbar).getByRole('button', { name: '删除选中元素' })).toBeInTheDocument()
     expect(screen.queryByTestId('selection-more-toggle')).toBeNull()
     expect(screen.queryByTestId('selection-more-popover')).toBeNull()
@@ -328,7 +328,7 @@ describe('SelectionToolbar 宽度不足时按优先级收纳', () => {
     expect(toolbar.querySelector('.selbar-count')?.textContent).toBe('已选 2')
     expect(within(toolbar).queryByRole('button', { name: '水平居中排布' })).toBeNull()
     expect(within(toolbar).queryByRole('button', { name: '复制选中元素' })).toBeNull()
-    expect(within(toolbar).queryByRole('button', { name: '查看元素操作日志' })).toBeNull()
+    expect(within(toolbar).queryByRole('button', { name: '查看元素轨迹' })).toBeNull()
     expect(within(toolbar).getByRole('button', { name: '删除选中元素' })).toBeInTheDocument()
     expect(within(toolbar).getByTestId('selection-ask-ai')).toBeInTheDocument()
 

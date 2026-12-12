@@ -4,7 +4,7 @@
  * 2) 多选 3 个元素拖入生成 3 个 Chip；再次拖入其中 1 个不重复添加；
  * 3) 拖到画布内其他位置时仍是正常移动（位置改变且撤销可用）；
  * 4) Chip 存在时画布渲染淡虚线上下文光圈（pointer-events="none"），Chip 清空后光圈消失；
- * 5) 协同房间中，端 A 拖拽引用不向端 B 广播任何操作，端 B 文档与坐标保持完全不变。
+ * 5) 协作房间中，端 A 拖拽引用不向端 B 广播任何操作，端 B 文档与坐标保持完全不变。
  */
 
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -134,7 +134,7 @@ test.describe('画布元素拖入指令栏引用 + 上下文光圈（#198）', (
     await expect(undoBtn).toBeEnabled()
   })
 
-  test('@F4.11 协同房间中拖拽引用不向对端广播任何操作，对端画布文档与坐标完全不变', async ({
+  test('@F4.11 协作房间中拖拽引用不向对端广播任何操作，对端画布文档与坐标完全不变', async ({
     browser,
   }) => {
     const roomId = `e2e-drag-ref-collab-${Date.now()}`
@@ -147,12 +147,12 @@ test.describe('画布元素拖入指令栏引用 + 上下文光圈（#198）', (
 
       await pageA.goto(`/?room=${roomId}`)
       await pageB.goto(`/?room=${roomId}`)
-      await expect(pageA.getByTestId('collab-menu-btn')).toContainText('协同 · 2')
-      await expect(pageB.getByTestId('collab-menu-btn')).toContainText('协同 · 2')
+      await expect(pageA.getByTestId('collab-menu-btn')).toContainText('协作 · 2')
+      await expect(pageB.getByTestId('collab-menu-btn')).toContainText('协作 · 2')
 
       // 端 A 创建 2 个图形并等待端 B 同步
-      await pageA.getByTestId('toolbar-create-rectangle').click()
-      await pageA.getByTestId('toolbar-create-diamond').click()
+      await pageA.getByTestId('toolbar-create-rectangle').dblclick()
+      await pageA.getByTestId('toolbar-create-diamond').dblclick()
       await expect(pageA.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(2)
       await expect(pageB.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(2)
 
@@ -199,7 +199,7 @@ test.describe('画布元素拖入指令栏引用 + 上下文光圈（#198）', (
       await pageA.mouse.up()
 
       await expect(commandBarA.getByTestId(`mention-chip-${firstId}`)).toBeVisible()
-      // 验证端 B 文档坐标、操作日志总数与条目数均无任何新增协同事务
+      // 验证端 B 文档坐标、操作日志总数与条目数均无任何新增协作事务
       await expect
         .poll(async () => ({
           snapshot: await readPeerSnapshot(pageB),

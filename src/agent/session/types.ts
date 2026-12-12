@@ -17,7 +17,7 @@ export type AgentSessionEvent =
       /** 标记为运行中实时 Steering 纠偏消息，避免被当作整轮重试的原始输入 */
       readonly isSteer?: true
     })
-  | (BaseEvent & { readonly kind: 'thinking'; readonly text: string })
+  | (BaseEvent & { readonly kind: 'thinking'; readonly text: string; readonly durationMs?: number })
   | (BaseEvent & { readonly kind: 'assistant'; readonly text: string })
   | (BaseEvent & {
       readonly kind: 'tool-call'
@@ -93,7 +93,12 @@ export type AgentSessionEventInput =
       readonly images?: readonly AgentImage[]
       readonly isSteer?: true
     }
-  | { readonly kind: 'thinking'; readonly turnId: string; readonly text: string }
+  | {
+      readonly kind: 'thinking'
+      readonly turnId: string
+      readonly text: string
+      readonly durationMs?: number
+    }
   | { readonly kind: 'assistant'; readonly turnId: string; readonly text: string }
   | {
       readonly kind: 'tool-call'

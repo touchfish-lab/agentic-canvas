@@ -1762,10 +1762,18 @@ summary:focus-visible {
   display: flex;
   align-items: flex-start;
   gap: 6px;
+  min-width: 0;
   margin: 6px 0 0;
   color: var(--danger);
   font-size: var(--fs-caption);
   line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.exec-error span {
+  min-width: 0;
+  flex: 1;
 }
 
 .exec-error svg {

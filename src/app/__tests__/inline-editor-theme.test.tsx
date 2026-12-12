@@ -76,7 +76,7 @@ describe('就地编辑器主题接线(issue #164)', () => {
     mockPrefersColorScheme(true)
     await enterBlankWorkspace()
     const graphite = getThemePreset('linear-graphite')
-    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
 
     const editor = openInlineEditorForFirstElement()
     expect(normalizeColor('backgroundColor', editor.style.backgroundColor)).toBe(
@@ -95,7 +95,7 @@ describe('就地编辑器主题接线(issue #164)', () => {
   it('浅色主题下双击文本进入就地编辑: 保持白底深字, 取消后节点文字不变', async () => {
     await enterBlankWorkspace()
     const daylight = getThemePreset('swiss-daylight')
-    fireEvent.click(screen.getByTestId('toolbar-create-text'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-text'))
     const originalText = readFirstElementLabel()
 
     const editor = openInlineEditorForFirstElement()

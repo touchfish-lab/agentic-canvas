@@ -1,10 +1,10 @@
 /**
- * issue #161 回归：导出成败反馈与「包含归因角标」开关。
+ * issue #161 回归：导出成败反馈与「包含来源标记」开关。
  * 1) SVG / PNG / JSON / 故障复现包导出成功后都弹出「已导出 <文件名>」，文件名与实际下载一致；
  *    PNG 生成失败时弹出说明原因的失败提示，且不产生下载；
- * 2) 开关默认关闭：关闭时下载的 SVG 与 PNG 不含归因角标且连线、文字位置不变，打开后保留；
+ * 2) 开关默认关闭：关闭时下载的 SVG 与 PNG 不含来源标记且连线、文字位置不变，打开后保留；
  *    偏好写入本地存储并在刷新后保持；开关只影响导出，不改动画布上的归因显示；
- * 3) 画布未显示归因角标时开关打开后给出提示；开关文字字号不小于 12px、对比度不低于 4.5:1；
+ * 3) 画布未显示来源标记时开关打开后给出提示；开关文字字号不小于 12px、对比度不低于 4.5:1；
  * 4) 深色主题下导出的 SVG 与 PNG 背景与画布一致。
  *
  * PNG 的像素断言在真实浏览器里解码下载到的文件完成，不依赖任何图像库。
@@ -226,7 +226,7 @@ async function elementBadgeRegion(page: Page): Promise<{
   }
 }
 
-/** 打开导出菜单把「包含归因角标」开关设为目标状态，然后关闭菜单 */
+/** 打开导出菜单把「包含来源标记」开关设为目标状态，然后关闭菜单 */
 async function setIncludeBadge(page: Page, include: boolean): Promise<void> {
   await openExportMenu(page)
   const toggle = page.getByTestId('export-attribution-switch')
@@ -254,19 +254,20 @@ function annotate(testInfo: TestInfo, label: string, detail: string): void {
   testInfo.annotations.push({ type: '实测', description: `${label}：${detail}` })
 }
 
-/** 画布上显示的归因角标数量 */
+/** 画布上显示的来源标记数量 */
 function canvasBadges(page: Page) {
   return page.locator(`.canvas-frame svg [${BADGE_MARK}]`)
 }
 
-test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与「包含归因角标」开关', () => {
+test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与「包含来源标记」开关', () => {
   test('@F9.19 四种导出成功后都弹出「已导出 <文件名>」且与下载文件名一致', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await openBlankCanvasWorkspace(page)
-    await enableAttributionLens(page)
+
     await sendPromptInRightAgent(page, '生成示例流程图')
     const canvasNodes = page.locator('.canvas-frame svg g[data-element-id]')
     await expect(canvasNodes).toHaveCount(6)
+    await enableAttributionLens(page)
     const toast = page.getByTestId('app-global-toast')
 
     // 1. SVG
@@ -333,8 +334,8 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     })
 
     await openBlankCanvasWorkspace(page)
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await enableAttributionLens(page)
-    await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 
     await openExportMenu(page)
@@ -355,13 +356,13 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     expect(downloadCount).toBe(1)
   })
 
-  test('@F9.19 「包含归因角标」默认关闭：关闭时导出不含角标且几何不变，打开后保留，偏好刷新后保持', async ({
+  test('@F9.19 「包含来源标记」默认关闭：关闭时导出不含角标且几何不变，打开后保留，偏好刷新后保持', async ({
     page,
   }) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await openBlankCanvasWorkspace(page)
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await enableAttributionLens(page)
-    await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
     // 前置：显式开启透镜后画布显示归因，元素右上角确实有「我」角标
     await expect(canvasBadges(page)).toHaveCount(1)
@@ -464,8 +465,8 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
   }, testInfo) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await openBlankCanvasWorkspace(page)
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await enableAttributionLens(page)
-    await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 
     // 1. 位置与结构：默认视图仍只有 3 个常规导出项，开关在 JSON 项之后、开发者分组之前
@@ -491,7 +492,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
       page,
       '[data-testid="export-attribution-option"]',
       12,
-      '导出菜单「包含归因角标」开关',
+      '导出菜单「包含来源标记」开关',
     )
     annotate(
       testInfo,
@@ -499,27 +500,27 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
       `${Math.min(...switchTextSizes.map((sample) => sample.fontSize))}px（共 ${switchTextSizes.length} 处可见文字）`,
     )
     const titleContrast = await expectTextContrastAtLeast(option.locator('strong'), 4.5, {
-      label: '「包含归因角标」标题',
+      label: '「包含来源标记」标题',
     })
     annotate(
       testInfo,
-      '「包含归因角标」标题对比度',
+      '「包含来源标记」标题对比度',
       `${titleContrast.ratio.toFixed(2)}:1（前景 ${titleContrast.fg} / 背景 ${titleContrast.bg}）`,
     )
     const descriptionContrast = await expectTextContrastAtLeast(
       option.locator('.export-option-text > span'),
       4.5,
       {
-        label: '「包含归因角标」说明文字',
+        label: '「包含来源标记」说明文字',
       },
     )
     annotate(
       testInfo,
-      '「包含归因角标」说明文字对比度',
+      '「包含来源标记」说明文字对比度',
       `${descriptionContrast.ratio.toFixed(2)}:1（前景 ${descriptionContrast.fg} / 背景 ${descriptionContrast.bg}）`,
     )
 
-    // 3. 顶栏关闭「归因透镜」：画布上不再显示角标，此时打开开关会提示导出结果同样不含角标
+    // 3. 顶栏关闭「来源」：画布上不再显示角标，此时打开开关会提示导出结果同样不含角标
     await page.keyboard.press('Escape')
     await page.getByTestId('attribution-toggle-btn').click()
     await expect(canvasBadges(page)).toHaveCount(0)
@@ -527,7 +528,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     await page.getByTestId('export-attribution-switch').click()
     const hint = page.getByTestId('export-attribution-hint')
     await expect(hint).toHaveText(
-      '画布当前未显示归因角标，导出结果也不会包含；可在顶栏点「归因透镜」打开',
+      '画布当前未显示来源标记，导出结果也不会包含；可在顶栏点「来源」打开',
     )
     const hintTextSizes = await expectMinVisibleFontSize(
       page,
@@ -541,11 +542,11 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
       `${Math.min(...hintTextSizes.map((sample) => sample.fontSize))}px（共 ${hintTextSizes.length} 处可见文字）`,
     )
     const hintContrast = await expectTextContrastAtLeast(hint, 4.5, {
-      label: '「画布当前未显示归因角标」提示',
+      label: '「画布当前未显示来源标记」提示',
     })
     annotate(
       testInfo,
-      '「画布当前未显示归因角标」提示对比度',
+      '「画布当前未显示来源标记」提示对比度',
       `${hintContrast.ratio.toFixed(2)}:1（前景 ${hintContrast.fg} / 背景 ${hintContrast.bg}）`,
     )
     // 开关打开而画布未显示角标：导出结果确实不含角标
@@ -567,8 +568,8 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await enableAttributionLens(page)
-    await page.getByTestId('toolbar-create-rectangle').click()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
     const canvasBackground = page.locator('.canvas-frame svg [data-role="canvas-background"]')
 

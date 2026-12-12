@@ -228,7 +228,7 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
       const appShell = page.locator('.app-shell')
       await expect(appShell).toHaveAttribute('data-theme', preset.polarity)
 
-      // 1. 空白画布：破冰卡模板入口与两处头像首字
+      // 1. 空白画布：破冰卡模板入口与顶栏头像首字
       const templateLabels = page.locator(
         '[data-testid="command-bar-launcher"] .command-bar-template-link',
       )
@@ -242,7 +242,7 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
       }
 
       const avatars = appShell.locator('.avatar')
-      await expect(avatars).toHaveCount(2)
+      await expect(avatars).toHaveCount(1)
       for (const avatar of await avatars.all()) {
         await measure(avatar, GRAPHIC_MIN, `${preset.name} 头像首字`)
       }

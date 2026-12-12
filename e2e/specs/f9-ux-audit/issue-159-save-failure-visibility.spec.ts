@@ -165,7 +165,7 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
 
     // 1. 让写入失败，再编辑画布：下一次保存即显示保存失败与原因
     await setWritesFailing(page, true)
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(canvasNodes(page)).toHaveCount(1)
     await expect(status).toHaveAttribute('data-save-state', 'failed')
     await expect(status).toContainText('保存失败：浏览器本地存储空间已满')
@@ -211,11 +211,11 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
     await setWritesFailing(page, true)
 
     // 失败后继续编辑两次：都不报错，元素都还在内存里
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(saveStatus(page)).toHaveAttribute('data-save-state', 'failed')
-    await page.getByTestId('toolbar-create-star').click()
+    await page.getByTestId('toolbar-create-star').dblclick()
     await expect(canvasNodes(page)).toHaveCount(2)
-    await page.getByTestId('toolbar-create-text').click()
+    await page.getByTestId('toolbar-create-text').dblclick()
     await expect(saveStatus(page)).toContainText('元素 3')
     expect(pageErrors).toEqual([])
 
@@ -246,7 +246,7 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
     await installWriteFailureSwitch(page)
     await openBlankCanvasWorkspace(page)
     await setWritesFailing(page, true)
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(saveStatus(page)).toHaveAttribute('data-save-state', 'failed')
 
     // 保存失败：Ctrl+S 先重试，仍然失败就如实报失败，不说已自动保存
@@ -287,7 +287,7 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
     await expect(page.getByTestId('save-export-backup-btn')).toBeVisible()
 
     // 照常手工编辑，也能照常让 AI 改动画布：提示一直在
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(canvasNodes(page)).toHaveCount(1)
     // 取消新矩形选中，避免选区 Chip 路由到针对单节点改写分支
     await page.keyboard.press('Escape')
@@ -315,7 +315,7 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
     await expect(canvasNodes(page)).toHaveCount(0)
     await expect(status).toHaveAttribute('data-save-state', 'unavailable')
     await expect(status).toContainText('当前不会保存')
-    await expect(status).toContainText('元素 0')
+    await expect(status).not.toContainText('元素 0')
   })
 
   test('@F9.17 把 localStorage 真正写满时同样显示「保存失败」，腾出空间后重试成功', async ({
@@ -327,7 +327,7 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
     await openBlankCanvasWorkspace(page)
     const status = saveStatus(page)
 
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(canvasNodes(page)).toHaveCount(1)
     // 真实浏览器的配额错误被如实上报，原因指向空间已满
     await expect(status).toHaveAttribute('data-save-state', 'failed')
@@ -352,7 +352,7 @@ test.describe('F9 体验巡查修复回归 · issue #159 自动保存失败可�
     await installWriteFailureSwitch(page)
     await openBlankCanvasWorkspace(page)
     await setWritesFailing(page, true)
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(saveStatus(page)).toHaveAttribute('data-save-state', 'failed')
 
     // 字号：状态文字、原因与两个入口都不小于 12px

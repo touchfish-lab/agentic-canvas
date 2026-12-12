@@ -27,13 +27,14 @@ test.describe('归因透镜与瞬态高亮（#195）', () => {
   }) => {
     await openBlankCanvasWorkspace(page)
     const toggle = page.getByTestId('attribution-toggle-btn')
-    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await expect(toggle).toHaveCount(0)
     await expect(page.getByTestId('attribution-legend')).toHaveCount(0)
 
     // 1. AI 生成流程图与手工新增节点构成混合归因画布，透镜仍保持关闭
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
-    await page.getByTestId('toolbar-create-rectangle').click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(7)
     await expect(page.locator('[data-role="attribution-badge"]')).toHaveCount(0)
     await expect(page.getByTestId('attribution-legend')).toHaveCount(0)

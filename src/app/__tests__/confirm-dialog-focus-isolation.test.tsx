@@ -132,7 +132,7 @@ function expectDialogClosed(
 /** 在工作区里制造「可撤销 + 可重做」的历史并选中一个节点 */
 async function seedUndoableHistoryAndSelect(container: HTMLElement): Promise<void> {
   for (const testId of ['toolbar-create-text', 'toolbar-create-rectangle', 'toolbar-create-star']) {
-    fireEvent.click(screen.getByTestId(testId))
+    fireEvent.doubleClick(screen.getByTestId(testId))
   }
   await waitFor(() => expect(undoButton().disabled).toBe(false))
   fireEvent.click(undoButton())
@@ -186,6 +186,7 @@ describe('确认弹窗模态隔离(issue #144)', () => {
     await seedUndoableHistoryAndSelect(container)
     const moreBtn = screen.getByTestId('canvas-more-btn')
 
+    moreBtn.focus()
     fireEvent.click(moreBtn)
     fireEvent.click(screen.getByTestId('close-canvas-menu-item'))
     await screen.findByTestId('confirm-dialog-close-canvas')
@@ -335,7 +336,7 @@ describe('确认弹窗模态隔离(issue #144)', () => {
 
   it('「确认撤回本轮操作？」打开时隔离快捷键,Esc 关闭不执行撤回并把焦点还给「撤回此轮」按钮', async () => {
     const { container } = await enterBlankWorkspace()
-    const commandBar = screen.getByTestId('command-bar-launcher')
+    const commandBar = screen.getByTestId('right-workbench')
     const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '请绘制三步工作流' } })
     fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))

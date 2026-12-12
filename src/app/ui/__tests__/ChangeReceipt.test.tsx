@@ -174,10 +174,10 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
     expect(container.querySelector('g[data-layer="change-receipt-glow"]')).toBeNull()
 
     // 第二轮局部排布后通过检查器人工改一张卡片文字，再点击回执「撤回此轮」，人工修改保留
-    const dockedInput = within(screen.getByTestId('command-bar-docked')).getByLabelText('指令输入')
+    const dockedInput = within(screen.getByTestId('right-workbench')).getByLabelText('指令输入')
     fireEvent.change(dockedInput, { target: { value: '把元素纵向排列整理' } })
     fireEvent.click(
-      within(screen.getByTestId('command-bar-docked')).getByRole('button', { name: '发送' }),
+      within(screen.getByTestId('right-workbench')).getByRole('button', { name: '发送' }),
     )
 
     await waitFor(() => {

@@ -74,6 +74,8 @@ export type ChatEntry =
       readonly turnId?: string
       readonly text: string
       readonly done: boolean
+      readonly startedAt?: number
+      readonly durationMs?: number
     }
   | {
       readonly kind: 'agent-text'

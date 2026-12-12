@@ -26,6 +26,7 @@ const SHAPE: ShapeElement = {
 async function enterBlankWorkspace() {
   const rendered = render(<App autoSyncProviderSettings={false} />)
   fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+  fireEvent.click(screen.getByTestId('right-tab-inspector'))
   await screen.findByTestId('right-workbench')
   return rendered
 }
@@ -116,7 +117,7 @@ describe('离线演示下的工作区', () => {
     const input = within(commandBar).getByLabelText('指令输入')
     fireEvent.change(input, { target: { value: '帮我把画布换成深色背景' } })
     fireEvent.click(within(commandBar).getByRole('button', { name: '发送' }))
-
+    fireEvent.click(screen.getByTestId('right-tab-agent'))
     await waitFor(() => expect(workbench.textContent).toContain('离线演示不支持这条指令'))
     expect(workbench.textContent).toContain('画布没有改动')
     expect(container.querySelectorAll('[data-element-id]')).toHaveLength(countBefore)
@@ -150,6 +151,7 @@ describe('离线演示下的工作区', () => {
     const fillBefore = shapeBefore?.getAttribute('fill') ?? shapeBefore?.style.fill ?? null
 
     fireEvent.click(unifyBtn)
+    fireEvent.click(screen.getByTestId('right-tab-agent'))
 
     const workbench = screen.getByTestId('right-workbench')
     await waitFor(() => expect(workbench.textContent).toContain('已统一 1 个元素的排版风格'), {

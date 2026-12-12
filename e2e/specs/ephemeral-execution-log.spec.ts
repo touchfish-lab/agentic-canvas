@@ -233,11 +233,12 @@ test.describe('抽屉内执行记录瞬态化（#197）', () => {
     )
     await expect(workbench.getByTestId('exec-episode-summary').nth(1)).toHaveAttribute(
       'data-expanded',
-      'true',
+      'false',
     )
+    await workbench.getByTestId('exec-episode-summary').nth(1).click()
     await expect(workbench.locator('.exec-error').first()).toContainText('execution_failed')
 
-    // 刷新页面恢复：成功轮次保持默认折叠，失败轮次保持默认展开
+    // 刷新页面恢复：成功轮次保持默认折叠，失败轮次保持默认折叠
     await page.reload()
     await expect(workbench).toBeVisible()
     await page.getByTestId('right-tab-agent').click()
@@ -248,8 +249,9 @@ test.describe('抽屉内执行记录瞬态化（#197）', () => {
     )
     await expect(workbench.getByTestId('exec-episode-summary').nth(1)).toHaveAttribute(
       'data-expanded',
-      'true',
+      'false',
     )
+    await workbench.getByTestId('exec-episode-summary').nth(1).click()
     await expect(workbench.locator('.exec-error').first()).toContainText('execution_failed')
   })
 })

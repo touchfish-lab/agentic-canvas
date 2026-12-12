@@ -150,7 +150,7 @@ test.describe('F9 体验巡查修复回归 · issue #150 内部代号与术语�
     // 1. 用底部工具条创建 3 个无标题矩形
     const canvasNodes = page.locator('.canvas-frame svg g[data-element-id]')
     for (let index = 0; index < 3; index += 1) {
-      await page.getByTestId('toolbar-create-rectangle').click()
+      await page.getByTestId('toolbar-create-rectangle').dblclick()
     }
     await expect(canvasNodes).toHaveCount(3)
     const ids = await canvasNodes.evaluateAll((groups) =>
