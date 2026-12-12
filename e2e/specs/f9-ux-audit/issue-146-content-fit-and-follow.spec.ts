@@ -9,7 +9,11 @@
  */
 
 import { expect, test, type Page } from '@playwright/test'
-import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/workbench'
+import {
+  ensureRightDrawerOpen,
+  openBlankCanvasWorkspace,
+  sendPromptInRightAgent,
+} from '../../helpers/workbench'
 
 /** 画布上的全部元素分组 */
 const ALL_GROUPS = '.canvas-frame svg g[data-element-id]'
@@ -227,8 +231,8 @@ async function generateOnce(page: Page, expectedTotal: number): Promise<string[]
 }
 
 /**
- * Mock 一轮在毫秒内结束，无法在它运行期间插入操作；开启「改动前先预览」后，
- * 工具调用会停在确认卡片上直到批准，这就得到一个确定的「Agent 正在生成」的时间窗。
+ * 前两次生成的内容都在画板内；第三次会追加到画板之外，需要视图跟随。
+ * 在指令栏填入待发指令但不提交，等测试进入输入 / 按住指针状态后再不抢焦点地触发发送。
  * 返回这一轮开始前已有的元素 ID。
  */
 async function armPendingGeneration(
@@ -236,32 +240,21 @@ async function armPendingGeneration(
 ): Promise<{ before: Set<string>; baselineViewport: Viewport }> {
   await openBlankCanvasWorkspace(page)
   await waitForCanvasSettled(page)
-  // 前两次生成的内容都在画板内（抽屉展开后第一次会自动水平让开抽屉）；第三次会追加到画板之外，需要视图跟随
   await generateOnce(page, 6)
   await generateOnce(page, 12)
   const baselineViewport = await readViewport(page)
   expect(baselineViewport.panY).toBe(0)
   const before = new Set((await readElementKinds(page)).keys())
-  // 切的是统一画布指令栏里的应用方式开关
-  await page.getByTestId('preview-mode-toggle').click()
-  await expect(page.getByTestId('preview-mode-toggle')).toHaveAttribute('aria-pressed', 'true')
-  await sendPromptInRightAgent(page, '生成示例流程图')
-  await expect(page.getByTestId('dryrun-approval-card')).toBeVisible()
-  // 回合停在确认卡片上，尚未产生新元素，视图保持基线不变
+  await page.locator('textarea[data-agent-input]').fill('生成示例流程图')
   await expect(page.locator(ALL_GROUPS)).toHaveCount(12)
   expect(await readViewport(page)).toEqual(baselineViewport)
   return { before, baselineViewport }
 }
 
-/** 右侧「对话与审计」抽屉 */
-function rightWorkbench(page: Page) {
-  return page.getByTestId('right-workbench')
-}
-
-/** 不改变焦点地批准待执行的改动（真实点击会把焦点移到按钮上），然后等这一轮结束 */
+/** 不改变焦点地触发发送（真实点击会把焦点移到按钮上），然后等这一轮自动应用结束 */
 async function approveWithoutMovingFocus(page: Page): Promise<void> {
   await page
-    .getByTestId('dryrun-approve-btn')
+    .getByRole('button', { name: '发送' })
     .evaluate((button) => (button as HTMLButtonElement).click())
   await expect(page.locator(ALL_GROUPS)).toHaveCount(18)
   // 留出视图跟随本该发生的时间（过渡 220ms）再等画板稳定
@@ -517,12 +510,14 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     const targetId = newest[newest.length - 1]!
     const scaleBefore = (await readViewport(page)).scale
 
-    // #197 执行记录按轮默认折叠：展开最后一轮摘要行后再点击受影响元素引用
-    const lastSummary = rightWorkbench(page).getByTestId('exec-episode-summary').last()
+    // #197 执行记录按轮默认折叠：展开抽屉与最后一轮摘要行后再点击受影响元素引用
+    await ensureRightDrawerOpen(page)
+    const drawerPanel = page.getByTestId('right-workbench')
+    const lastSummary = drawerPanel.getByTestId('exec-episode-summary').last()
     if ((await lastSummary.count()) > 0) {
       await lastSummary.click()
     }
-    await rightWorkbench(page).locator(`button.exec-ref[title="${targetId}"]`).click()
+    await drawerPanel.locator(`button.exec-ref[title="${targetId}"]`).click()
     await expect(page.locator(`${NODE_GROUPS}[data-element-id="${targetId}"]`)).toHaveAttribute(
       'data-highlighted',
       'true',

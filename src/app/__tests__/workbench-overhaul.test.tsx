@@ -239,7 +239,6 @@ describe('前端工作台全面改造集成测试', () => {
       JSON.stringify({
         theme: 'dark',
         thinkingEffort: 'off',
-        previewMode: false,
         customModel: '',
         userName: 'Alice',
       }),

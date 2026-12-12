@@ -83,6 +83,21 @@ export interface AlignmentGuide {
   readonly to: number
 }
 
+export interface ChangeReceiptGlowBox {
+  readonly id: string
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+export interface ChangeReceiptGlowState {
+  readonly createdIds: readonly string[]
+  readonly updatedIds: readonly string[]
+  readonly deletedBoxes: readonly ChangeReceiptGlowBox[]
+  readonly active: boolean
+}
+
 export interface CanvasViewProps {
   /** 画布 store 实例 */
   readonly store: CanvasStore
@@ -122,8 +137,10 @@ export interface CanvasViewProps {
   readonly activeCreateTool?: 'select' | 'pan' | 'text' | ShapeKind
   /** 处于创建工具模式时点击空白画布坐标的回调 */
   readonly onCreateAtPoint?: (point: Point) => void
-  /** Dry-Run 预览计划变更(在用户确认前以半透明叠加层展示) */
+  /** 批量删除保护计划(在用户确认前以并集红色虚线框展示) */
   readonly plannedPreview?: PlannedChanges | null
+  /** 原地改动回执描边发光层状态（新增绿 / 修改橙 / 删除红，约 3s 淡出） */
+  readonly changeReceiptGlow?: ChangeReceiptGlowState | null
   /** 工具参数流式生成期间的乐观虚影列表（只读预览，不写入 store、不拦截交互） */
   readonly streamingGhosts?: readonly StreamingGhostElement[]
   /** 画布视觉主题配置（缺省时使用默认亮色主题） */
@@ -404,6 +421,7 @@ export function CanvasView({
   activeCreateTool = 'select',
   onCreateAtPoint,
   plannedPreview = null,
+  changeReceiptGlow = null,
   streamingGhosts = [],
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
   lod = 'near',
@@ -1944,71 +1962,107 @@ export function CanvasView({
             })}
           </g>
         )}
-        {plannedPreview !== null && (
-          <g data-layer="dry-run-preview" pointerEvents="none">
-            {plannedPreview.creates.map((item) => {
-              const pos = (item.data?.position as Point | undefined) ?? { x: 80, y: 80 }
-              const sz = (item.data?.size as Size | undefined) ?? { width: 140, height: 68 }
-              const label = typeof item.data?.text === 'string' ? item.data.text : item.type
-              return (
-                <g key={`dry-create-${item.id}`}>
-                  <rect
-                    x={pos.x}
-                    y={pos.y}
-                    width={sz.width}
-                    height={sz.height}
-                    rx={8}
-                    fill="rgba(16, 185, 129, 0.14)"
-                    stroke="#10b981"
-                    strokeWidth={2}
-                    strokeDasharray="6 4"
-                  />
-                  <text x={pos.x + 8} y={pos.y + 18} fontSize={11} fontWeight={600} fill="#047857">
-                    + {label}
-                  </text>
-                </g>
-              )
-            })}
-            {plannedPreview.updates.map((item) => {
-              const existing = elementMap[item.id]
-              const pos = (item.data?.position as Point | undefined) ?? existing?.position
-              const sz = (item.data?.size as Size | undefined) ?? existing?.size
-              if (!pos || !sz) return null
+        {changeReceiptGlow !== null && changeReceiptGlow.active && (
+          <g data-layer="change-receipt-glow" pointerEvents="none">
+            {changeReceiptGlow.createdIds.map((id) => {
+              const elem = elementMap[id]
+              if (!elem || elem.type === 'connector' || elem.type === 'scene') return null
               return (
                 <rect
-                  key={`dry-update-${item.id}`}
-                  x={pos.x - 3}
-                  y={pos.y - 3}
-                  width={sz.width + 6}
-                  height={sz.height + 6}
+                  key={`glow-create-${id}`}
+                  className="change-receipt-glow-rect is-created"
+                  data-glow-kind="created"
+                  data-element-target={id}
+                  x={elem.position.x - 4}
+                  y={elem.position.y - 4}
+                  width={elem.size.width + 8}
+                  height={elem.size.height + 8}
                   rx={8}
-                  fill="rgba(245, 158, 11, 0.12)"
+                  fill="none"
+                  stroke="#10b981"
+                  strokeWidth={2.5}
+                />
+              )
+            })}
+            {changeReceiptGlow.updatedIds.map((id) => {
+              const elem = elementMap[id]
+              if (!elem || elem.type === 'connector' || elem.type === 'scene') return null
+              return (
+                <rect
+                  key={`glow-update-${id}`}
+                  className="change-receipt-glow-rect is-updated"
+                  data-glow-kind="updated"
+                  data-element-target={id}
+                  x={elem.position.x - 4}
+                  y={elem.position.y - 4}
+                  width={elem.size.width + 8}
+                  height={elem.size.height + 8}
+                  rx={8}
+                  fill="none"
                   stroke="#f59e0b"
-                  strokeWidth={2}
-                  strokeDasharray="5 3"
+                  strokeWidth={2.5}
                 />
               )
             })}
-            {plannedPreview.deletes.map((item) => {
-              const existing = elementMap[item.id]
-              if (!existing || existing.type === 'connector') return null
-              return (
-                <rect
-                  key={`dry-delete-${item.id}`}
-                  x={existing.position.x - 3}
-                  y={existing.position.y - 3}
-                  width={existing.size.width + 6}
-                  height={existing.size.height + 6}
-                  rx={8}
-                  fill="rgba(239, 68, 68, 0.14)"
-                  stroke="#ef4444"
-                  strokeWidth={2}
-                  strokeDasharray="4 3"
-                />
-              )
-            })}
+            {changeReceiptGlow.deletedBoxes.map((box) => (
+              <rect
+                key={`glow-delete-${box.id}`}
+                className="change-receipt-glow-rect is-deleted"
+                data-glow-kind="deleted"
+                data-element-target={box.id}
+                x={box.x - 4}
+                y={box.y - 4}
+                width={box.width + 8}
+                height={box.height + 8}
+                rx={8}
+                fill="rgba(239, 68, 68, 0.08)"
+                stroke="#ef4444"
+                strokeWidth={2}
+                strokeDasharray="6 4"
+              />
+            ))}
           </g>
         )}
+        {plannedPreview !== null &&
+          plannedPreview.deletes.length > 0 &&
+          (() => {
+            const deleteTargets = plannedPreview.deletes
+              .filter((item) => item.type !== 'connector')
+              .map((item) => elementMap[item.id])
+              .filter(
+                (elem): elem is CanvasElement => elem !== undefined && elem.type !== 'connector',
+              )
+            const nonSceneTargets = deleteTargets.filter((elem) => elem.type !== 'scene')
+            const boxTargets = nonSceneTargets.length > 0 ? nonSceneTargets : deleteTargets
+            if (boxTargets.length === 0) return null
+            let minX = Infinity
+            let minY = Infinity
+            let maxX = -Infinity
+            let maxY = -Infinity
+            for (const elem of boxTargets) {
+              minX = Math.min(minX, elem.position.x)
+              minY = Math.min(minY, elem.position.y)
+              maxX = Math.max(maxX, elem.position.x + elem.size.width)
+              maxY = Math.max(maxY, elem.position.y + elem.size.height)
+            }
+            const pad = 8
+            return (
+              <g data-layer="dry-run-preview" pointerEvents="none">
+                <rect
+                  data-testid="delete-guard-union-box"
+                  x={minX - pad}
+                  y={minY - pad}
+                  width={maxX - minX + pad * 2}
+                  height={maxY - minY + pad * 2}
+                  rx={10}
+                  fill="rgba(239, 68, 68, 0.08)"
+                  stroke="#ef4444"
+                  strokeWidth={2}
+                  strokeDasharray="6 4"
+                />
+              </g>
+            )
+          })()}
       </svg>
       {children}
     </div>

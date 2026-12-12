@@ -163,7 +163,7 @@ describe('useAgentHarness 租约接线', () => {
     expect(result.current.notice).toBeNull()
   })
 
-  it('previewMode 开启时对 summarize_canvas_history 与 inspect_canvas 跳过 dryRun 确认直接执行', async () => {
+  it('自动应用模式下对 summarize_canvas_history 与 inspect_canvas 跳过 dryRun 确认直接执行', async () => {
     const resumed: { callId: string; result: ToolExecutionResult }[] = []
     const runtime: AgentRuntime = {
       async *converse() {
@@ -212,9 +212,7 @@ describe('useAgentHarness 租约接线', () => {
       onHighlight: () => {},
     }
 
-    const { result } = renderHook(() =>
-      useAgentHarness(deps, CANVAS_ID, { previewMode: true, imageMode: 'native' }),
-    )
+    const { result } = renderHook(() => useAgentHarness(deps, CANVAS_ID, { imageMode: 'native' }))
 
     await act(async () => {
       await result.current.send('总结改动并体检画布')

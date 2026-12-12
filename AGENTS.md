@@ -74,16 +74,16 @@ issue 必须具体到验收细节,不接受「优化一下 XX」「完善相关�
 
 提交 PR 前先在本地跑一遍 CI 会执行的全部检查:
 
-| 命令                                                         | 作用                                                                                                         |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `npm run lint`                                               | ESLint 检查,零错误为通过标准                                                                                 |
-| `npm run format:check`                                       | Prettier 格式检查(`npm run format` 直接改写,`openspec/`、`docs/`、`.claude/` 已在 `.prettierignore` 中排除)  |
-| `npm run typecheck`                                          | 前端、服务端与 QA（`tsconfig.qa.json`）全量类型检查                                                          |
-| `npm test`                                                   | vitest 单次运行（含 `fast-check` 混沌属性测试,`npm run test:watch` 为监听模式）                              |
-| `npm run build` / `npm run build:server`                     | 前端类型检查与生产构建 / 独立 Node 服务端编译                                                                |
-| `npm run eval:mock` / `npm run test:matrix`                  | 36 题离线无头 AI 评测门禁 / 70 项 E2E 功能追踪矩阵覆盖校验（含 `F4.12` 流式生长虚影 / #201，均为 CI 必过项） |
-| `npm run test:e2e` / `npm run test:gaps`                     | 真机 Playwright Chromium E2E 全量回归 / 覆盖率与 8 项定向变异探针审计                                        |
-| `npx -y @fission-ai/openspec@1.14.0 validate --all --strict` | OpenSpec 全量规格与变更严格校验                                                                              |
+| 命令                                                         | 作用                                                                                                                              |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run lint`                                               | ESLint 检查,零错误为通过标准                                                                                                      |
+| `npm run format:check`                                       | Prettier 格式检查(`npm run format` 直接改写,`openspec/`、`docs/`、`.claude/` 已在 `.prettierignore` 中排除)                       |
+| `npm run typecheck`                                          | 前端、服务端与 QA（`tsconfig.qa.json`）全量类型检查                                                                               |
+| `npm test`                                                   | vitest 单次运行（含 `fast-check` 混沌属性测试,`npm run test:watch` 为监听模式）                                                   |
+| `npm run build` / `npm run build:server`                     | 前端类型检查与生产构建 / 独立 Node 服务端编译                                                                                     |
+| `npm run eval:mock` / `npm run test:matrix`                  | 36 题离线无头 AI 评测门禁 / 69 项 E2E 功能追踪矩阵覆盖校验（`#193` 下线 `F9.16`，含 `F4.12` 流式生长虚影 / #201，均为 CI 必过项） |
+| `npm run test:e2e` / `npm run test:gaps`                     | 真机 Playwright Chromium E2E 全量回归 / 覆盖率与 8 项定向变异探针审计                                                             |
+| `npx -y @fission-ai/openspec@1.14.0 validate --all --strict` | OpenSpec 全量规格与变更严格校验                                                                                                   |
 
 CI 还会执行 `eval:mock`、`build:server`、`test:matrix` 与 Playwright E2E(完整顺序见 `.github/workflows/ci.yml`)。若平台 `pull_request` 事件异常导致 PR 没有 CI 记录,可用 `gh workflow run CI --ref <分支>` 手动补跑,run 的 `head_branch` 即目标分支。
 
@@ -94,7 +94,7 @@ Node 版本要求见 `package.json` 的 `engines`。
 M0 ~ M4 核心里程碑及后续全部体验、安全与质量工程增强均已完成并合入 `main`，对应 OpenSpec 规格均已归档至 `openspec/specs/`：
 
 - **M0 ~ M4 基础与协同里程碑**：仓库脚手架、自研画布与归因事务引擎、多供应商 Runtime 与上下文压缩、结构化场景与离线规则体检、轻量多人协同与独立 Node 服务端同源托管；
-- **全功能测试与无头 AI 评测体系（`#112` / `#113` / `#126` / `#141`）**：70/70 真机 Playwright E2E 功能追踪矩阵（新增 `F4.12` / #201 流式生长虚影）、`fast-check` 混沌测试、36 题 Golden / 108 题抗饱和扰动无头评测与 8 项定向变异探针（详见 [docs/QA-AND-EVAL-FRAMEWORK.md](docs/QA-AND-EVAL-FRAMEWORK.md)）；
+- **全功能测试与无头 AI 评测体系（`#112` / `#113` / `#126` / `#141`）**：69/69 真机 Playwright E2E 功能追踪矩阵（`#193` 下线 `F9.16`，含 `F4.12` / #201 流式生长虚影）、`fast-check` 混沌测试、36 题 Golden / 108 题抗饱和扰动无头评测与 8 项定向变异探针（详见 [docs/QA-AND-EVAL-FRAMEWORK.md](docs/QA-AND-EVAL-FRAMEWORK.md)）；
 - **UX、主题系统、应用内配置与 Harness 加固（`#120` ~ `#139`）**：8 套声明式耐看主题系统（默认 2A/2B）与画布渲染联动、独立炫彩产品展示页（`?view=showcase`）、专注无界模式（`Ctrl/Cmd+Shift+F`）与节点就地 AI 微调气泡、可折叠右侧协作舱、统一 `+` / `@` / `/` 上下文输入闭环、应用内供应商热配置与安全护栏、DSH 风格中间件/步数死循环熔断/运行中实时 Steering/批量删除自动保护。
 
 验收核查与彩排流程见 [docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)。

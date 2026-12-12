@@ -10,7 +10,7 @@ import {
   sendPromptInRightAgent,
 } from '../helpers/workbench'
 
-test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志与人机混编撤销', () => {
+test.describe('F4 & F5 Agent 对话、原地回执与保护、中断恢复、审计日志与人机混编撤销', () => {
   test('@F4.1 @F4.2 @F4.4 自然语言建图与场景生成、选中询问 AI 及引用 chip 点击聚焦高亮', async ({
     page,
   }) => {
@@ -94,31 +94,6 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     const ys = positions.map((p) => p.y).sort((a, b) => a - b)
     expect(new Set(ys).size).toBe(4)
     for (let i = 1; i < ys.length; i += 1) expect(ys[i]!).toBeGreaterThan(ys[i - 1]!)
-  })
-
-  test('@F4.3 开启执行前预览触发 dryRun 卡片：拒绝保持零写库，批准原子落库', async ({ page }) => {
-    await openBlankCanvasWorkspace(page)
-    await ensureRightDrawerOpen(page)
-    await page.getByTestId('right-tab-agent').click()
-
-    // 开启执行前预览开关（统一画布指令栏）
-    await page.getByTestId('preview-mode-toggle').click()
-
-    // 第一轮：触发 dryRun 后点击「拒绝」，画布必须保持 0 元素
-    await sendPromptInRightAgent(page, '生成示例流程图')
-    const approvalCard = page.getByTestId('dryrun-approval-card')
-    await expect(approvalCard).toBeVisible()
-    await expect(page.locator('g[data-layer="dry-run-preview"]')).toBeVisible()
-
-    await page.getByTestId('dryrun-reject-btn').click()
-    await expect(approvalCard).toHaveCount(0)
-    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
-
-    // 第二轮：再次触发 dryRun 后点击「批准」，6 个元素原子写入画布
-    await sendPromptInRightAgent(page, '生成示例流程图')
-    await expect(approvalCard).toBeVisible()
-    await page.getByTestId('dryrun-approve-btn').click()
-    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
   })
 
   test('@F4.5 未闭合中断轮次在刷新后自动收口恢复且面板可继续正常对话', async ({ page }) => {
@@ -217,37 +192,34 @@ test.describe('F4 & F5 Agent 对话、预览审批、中断恢复、审计日志
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
   })
 
-  test('@F4.7 非预览模式下批量删除 >= 3 元素自动弹出批量删除保护，拒绝零删库、批准原子清空', async ({
+  test('@F4.7 自动应用下批量删除 >= 3 元素弹出画布原地红框与确认条，取消零删库、确认原子清空', async ({
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
     await ensureRightDrawerOpen(page)
 
-    // 确认默认处于「自动应用」（非全局预览）模式
-    await expect(page.getByTestId('preview-mode-toggle')).toHaveAttribute('aria-pressed', 'false')
-
     // 先生成 6 元素流程图
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
 
-    // 发起批量清空指令：虽未开启预览模式，但删除 >= 3 个元素仍必须强制弹出批量删除保护卡片
+    // 发起批量清空指令：删除 >= 3 个元素在画布原地弹出并集红框与 delete-guard
     await sendPromptInRightAgent(page, '请清空全部元素')
-    const card = page.getByTestId('dryrun-approval-card')
-    await expect(card).toBeVisible()
-    await expect(card).toHaveAttribute('data-approval-reason', 'destructive-delete')
-    await expect(card).toContainText('批量删除保护')
+    const guard = page.getByTestId('delete-guard')
+    await expect(guard).toBeVisible()
+    await expect(page.locator('g[data-layer="dry-run-preview"]')).toBeVisible()
+    await expect(guard).toContainText('将删除 4 个元素 · 级联 2 条连线')
     await expect(page.locator('textarea[data-agent-input]')).toBeDisabled()
 
-    // 点击「拒绝并调整」后画布 6 元素零删库
-    await page.getByTestId('dryrun-reject-btn').click()
-    await expect(card).toHaveCount(0)
+    // 点击「取消」后画布 6 元素零删库
+    await page.getByTestId('delete-guard-cancel').click()
+    await expect(guard).toHaveCount(0)
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
 
-    // 再次发起清空并点击「确认应用到画布」，所有元素原子清空
+    // 再次发起清空并点击「确认删除」，所有元素原子清空
     await sendPromptInRightAgent(page, '请清空全部元素')
-    await expect(card).toBeVisible()
-    await page.getByTestId('dryrun-approve-btn').click()
-    await expect(card).toHaveCount(0)
+    await expect(guard).toBeVisible()
+    await page.getByTestId('delete-guard-confirm').click()
+    await expect(guard).toHaveCount(0)
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
   })
 

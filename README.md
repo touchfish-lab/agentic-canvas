@@ -17,9 +17,9 @@
 | **流式虚影、原地回执与批量删除拦截**    | AI 生成期间先呈现无副作用的 SVG **流式生长虚影**；非高危改动自动落库并给出 3s 三色发光与「AI 改了 N 处 · 撤回此轮 · 详情」原地胶囊（视口外贴边带方向箭头）；仅 `dryRun` 级联删除 `>= 3` 个元素时就地弹出红色并集框与确认条（捕获阶段保护编辑区 `Enter`）                                                           |
 | **应用内供应商与密钥配置**              | 内置 DeepSeek / OpenAI / Anthropic / OpenRouter / Ollama / 自定义预设；支持**测试连接**、**保存并启用**、**清除本地密钥**；密钥仅由服务端以 `0600` 权限落盘 `.data/provider-config.json`、浏览器 `localStorage` 零明文留存、跨预设切换自动隔离密钥                                                                 |
 | **可控 Agent Harness**                  | 洋葱圈中间件管道（`beforeModel` / `beforeTool` / `afterTool` / `onError` / `onComplete`）、步数与死循环熔断、**运行中实时 Steering 插话纠偏**、批量删除守卫与结构化场景路由校验                                                                                                                                    |
-| **结构化场景、静默体检与海报下线**      | 确定性排版引擎专注思维导图、时间线与对比表三种拓扑/结构场景（`create_scene` / `reflow_scene`；海报场景界与工具入口已下线）；纯规则引擎 `inspect_canvas` + **右下角静默体检胶囊**（停手 `2.5s` 且有问题才浮现，悬停全选高亮，一键 `audit-and-fix` 修复，按问题签名暂不提示）                                        |
+| **结构化场景、静默体检与海报下线**      | 确定性排版引擎专注思维导图、时间线与对比表三种拓扑/结构场景（`create_scene` / `reflow_scene`；海报场景界面与工具入口已下线）；纯规则引擎 `inspect_canvas` + **右下角静默体检胶囊**（停手 `2.5s` 且有问题才浮现，悬停全选高亮，一键 `audit-and-fix` 修复，按问题签名暂不提示）                                      |
 | **按需归因透镜与多人协同**              | 所有人工与 AI 改写统一封装为 `AttributedTransaction`；归因染色改为顶栏「归因透镜」按需开关，并在抽屉内支持悬停轮次 / 协作者临时高亮；自研 `/ws/collab` 房间中继 + `(HLC, actorId)` 元素级 LWW 强最终一致收敛，断网自动降级单机                                                                                     |
-| **全链路质量与 AI 评测**                | 三层测试防线（Vitest 单元集成 + `fast-check` 混沌属性测试 + 真机 Playwright 功能追踪矩阵）+ Golden / 抗饱和扰动无头 AI 评测 + 8 项定向变异探针                                                                                                                                                                     |
+| **全链路质量与 AI 评测**                | 三层测试防线（Vitest 单元集成 + `fast-check` 混沌属性测试 + **69/69** 真机 Playwright 功能追踪矩阵（`#193` 下线 `F9.16`，含 `F4.12` 流式生长虚影 / #201））+ **36 题 Golden / 108 题抗饱和扰动**无头 AI 评测 + **8 项定向变异探针**                                                                                |
 
 ---
 
@@ -123,7 +123,7 @@ flowchart TB
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | **L1 · 单元/集成 + 覆盖率** | Vitest（`node` + `jsdom` 双环境）+ V8 内核分支覆盖率                                                                                                                                   | `npm test` / `npm run test:coverage`                          |
 | **L2 · 混沌属性测试**       | `fast-check` 随机混编创建/修改/连线/按轮次撤回不变量验证 & 多副本乱序协同 LWW 收敛验证（含反例种子固化）                                                                               | 随 `npm test` 自动执行                                        |
-| **L3 · 真机 Chromium E2E**  | 连接真实独立生产宿主运行 F1 ~ F9 共 **70/70（100%）** 功能追踪矩阵 + Repro 回归回放                                                                                                    | `npm run test:matrix` / `npm run test:e2e`                    |
+| **L3 · 真机 Chromium E2E**  | 连接真实独立生产宿主运行 F1 ~ F9 共 **69/69（100%）** 功能追踪矩阵 + Repro 回归回放                                                                                                    | `npm run test:matrix` / `npm run test:e2e`                    |
 | **无头 AI 工作流评测**      | 纯 Node 组装真实 Store + ToolRegistry + Harness，四层评分器（G1 执行自纠 / G2 规则健康分 / G3 轨迹与零误伤 / G4 可选 Rubric），覆盖 W1~W6 **36 道 Golden** 与 **108 道抗饱和扰动压测** | `npm run eval:mock` / `npm run eval:perturb` / `npm run eval` |
 | **定向变异探针审计**        | 对 8 项核心安全与算法守卫（`M1`~`M8`）实施定向变异，验证断言 **8/8（100%）击杀**                                                                                                       | `npm run test:gaps`                                           |
 
@@ -162,7 +162,7 @@ flowchart TB
 agentic-canvas/
 ├─ docs/                      # 架构、安全、QA/评测、验收演示与协作文档
 ├─ openspec/                  # OpenSpec 主规格库（specs/）与归档记录（changes/archive/）
-├─ e2e/                       # Playwright 真机 E2E 规格、70 项功能追踪矩阵与 Repro 回归包
+├─ e2e/                       # Playwright 真机 E2E 规格、69 项功能追踪矩阵与 Repro 回归包
 ├─ evals/                     # 无头 AI 工作流评测框架、36 题 Golden、扰动引擎与四层评分器
 ├─ scripts/                   # 功能矩阵校验与定向变异探针审计脚本
 ├─ src/
@@ -194,7 +194,7 @@ CI 门禁实际执行顺序：`lint` → `format:check` → `typecheck` → `tes
 | `npm run typecheck`                                       | 前端（`tsconfig.json`）、服务端（`tsconfig.server.json`）与 QA（`tsconfig.qa.json`）全量类型检查 |
 | `npm test`                                                | Vitest 单次全量测试（含 `fast-check` 混沌属性测试）                                              |
 | `npm run test:coverage`                                   | 采集核心模块 V8 分支覆盖率                                                                       |
-| `npm run test:matrix`                                     | 校验真机 E2E 70/70 功能追踪矩阵 100% 绑定                                                        |
+| `npm run test:matrix`                                     | 校验真机 E2E 69/69 功能追踪矩阵 100% 绑定                                                        |
 | `npm run test:e2e`                                        | 构建生产宿主并运行完整 Playwright 真机 Chromium E2E                                              |
 | `npm run test:gaps`                                       | 运行覆盖率缺口分析与 8 项定向变异探针击杀审计                                                    |
 | `npm run eval:mock` / `npm run eval:perturb`              | 运行 36 题离线无头 AI 评测 / 108 题抗饱和扰动压测                                                |

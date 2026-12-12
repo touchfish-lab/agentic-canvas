@@ -59,33 +59,6 @@ const MODEL_PRESETS = [
   'claude-sonnet-4-20250514',
 ]
 
-interface ApplyModeOption {
-  readonly preview: boolean
-  readonly label: string
-  readonly description: string
-  readonly testId: string
-}
-
-const APPLY_MODE_GROUP_LABEL = 'Agent 改动画布的应用方式'
-const APPLY_MODE_OPTIONS: readonly ApplyModeOption[] = [
-  {
-    preview: false,
-    label: '自动应用',
-    description: 'Agent 的改动直接写入画布',
-    testId: 'auto-apply-mode-toggle',
-  },
-  {
-    preview: true,
-    label: '改动前先预览',
-    description: 'Agent 修改画布前会先展示半透明预览并等待确认',
-    testId: 'preview-mode-toggle',
-  },
-]
-
-function applyModeTitle(option: ApplyModeOption, active: boolean): string {
-  return `${active ? '当前为' : '点击后切换为'}「${option.label}」：${option.description}`
-}
-
 function formatTokenCount(value: number): string {
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
 }
@@ -177,8 +150,6 @@ export interface CanvasCommandBarProps {
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
   readonly customModel?: string
   readonly onCustomModelChange?: (model: string) => void
-  readonly previewMode?: boolean
-  readonly onPreviewModeChange?: (enabled: boolean) => void
   /** 离线演示模式下选区快捷动作的补充说明（仅用于悬停 title，不额外占高） */
   readonly quickActionHint?: string
   /**
@@ -208,8 +179,6 @@ export function CanvasCommandBar({
   onThinkingEffortChange,
   customModel = '',
   onCustomModelChange,
-  previewMode = false,
-  onPreviewModeChange,
   quickActionHint,
   liveStatusMirroredInDrawer = false,
 }: CanvasCommandBarProps) {
@@ -225,8 +194,6 @@ export function CanvasCommandBar({
     notice,
     diagnostics,
     pendingApproval,
-    approvePendingTool,
-    rejectPendingTool,
     locked,
   } = harness
 
@@ -243,7 +210,6 @@ export function CanvasCommandBar({
     readonly key: string
     readonly ids: readonly string[]
   }>({ key: '', ids: [] })
-  const [rejectReason, setRejectReason] = useState('')
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false)
   const [draftCustomModel, setDraftCustomModel] = useState(customModel)
 
@@ -635,78 +601,6 @@ export function CanvasCommandBar({
         />
       )}
 
-      {pendingApproval !== null && (
-        <div
-          className={`dryrun-approval-card command-bar-approval${pendingApproval.reason === 'destructive-delete' ? ' is-destructive' : ''}`}
-          data-testid="dryrun-approval-card"
-          data-approval-reason={pendingApproval.reason ?? 'preview'}
-          role="region"
-          aria-label={
-            pendingApproval.reason === 'destructive-delete' ? '批量删除保护确认' : '执行前预览确认'
-          }
-        >
-          <div className="dryrun-approval-head">
-            <strong>
-              {pendingApproval.reasonLabel ?? `待确认画布变更：${pendingApproval.call.toolName}`}
-            </strong>
-            <span>
-              {pendingApproval.reason === 'destructive-delete'
-                ? '涉及 3 个及以上元素，已自动拦截待确认'
-                : '预览已叠加在画布上'}
-            </span>
-          </div>
-          <div className="dryrun-approval-stats">
-            {pendingApproval.plan.creates.length > 0 && (
-              <span className="dryrun-badge kind-create">
-                新增 {pendingApproval.plan.creates.length}
-              </span>
-            )}
-            {pendingApproval.plan.updates.length > 0 && (
-              <span className="dryrun-badge kind-update">
-                修改 {pendingApproval.plan.updates.length}
-              </span>
-            )}
-            {pendingApproval.plan.deletes.length > 0 && (
-              <span className="dryrun-badge kind-delete">
-                删除 {pendingApproval.plan.deletes.length}
-              </span>
-            )}
-          </div>
-          <input
-            type="text"
-            className="dryrun-reject-input"
-            placeholder="如需拒绝，可输入调整说明（可选）…"
-            value={rejectReason}
-            onChange={(event) => setRejectReason(event.target.value)}
-          />
-          <div className="dryrun-approval-actions">
-            <button
-              type="button"
-              className="dryrun-btn reject"
-              data-testid="dryrun-reject-btn"
-              onClick={() => {
-                const reason = rejectReason
-                setRejectReason('')
-                rejectPendingTool(reason)
-              }}
-            >
-              拒绝并调整
-            </button>
-            <button
-              type="button"
-              className="dryrun-btn approve"
-              data-testid="dryrun-approve-btn"
-              onClick={() => {
-                setRejectReason('')
-                approvePendingTool()
-              }}
-            >
-              确认应用到画布
-            </button>
-          </div>
-        </div>
-      )}
-
       {isEmptyCanvas && (
         <div className="command-bar-launcher-head">
           <span className="command-bar-launcher-kicker">
@@ -853,7 +747,7 @@ export function CanvasCommandBar({
             }}
             placeholder={
               pendingApproval !== null
-                ? '请先在上方确认卡片中批准或拒绝待执行改动…'
+                ? '请在画布待删红框旁确认或取消批量删除…'
                 : busy
                   ? 'Agent 运行中：输入补充要求可实时纠偏（Enter 发送纠偏）…'
                   : (activeSkill?.placeholder ??
@@ -963,9 +857,7 @@ export function CanvasCommandBar({
           </div>
         </div>
 
-        {(onThinkingEffortChange !== undefined ||
-          onCustomModelChange !== undefined ||
-          onPreviewModeChange !== undefined) && (
+        {(onThinkingEffortChange !== undefined || onCustomModelChange !== undefined) && (
           <div className="composer-controls-bar command-bar-controls">
             {onThinkingEffortChange !== undefined && (
               <div className="thinking-effort-group" role="group" aria-label="思考强度">
@@ -983,34 +875,6 @@ export function CanvasCommandBar({
                     {item.label}
                   </button>
                 ))}
-              </div>
-            )}
-            {onPreviewModeChange !== undefined && (
-              <div
-                className="composer-mode-switch"
-                role="group"
-                aria-label={APPLY_MODE_GROUP_LABEL}
-                data-testid="apply-mode-switch"
-              >
-                {APPLY_MODE_OPTIONS.map((option) => {
-                  const active = option.preview === previewMode
-                  return (
-                    <button
-                      key={option.testId}
-                      type="button"
-                      className={`composer-mode-option${active ? ' active' : ''}`}
-                      aria-pressed={active}
-                      data-testid={option.testId}
-                      title={applyModeTitle(option, active)}
-                      onClick={() => {
-                        if (active) return
-                        onPreviewModeChange(option.preview)
-                      }}
-                    >
-                      {option.label}
-                    </button>
-                  )
-                })}
               </div>
             )}
             {onCustomModelChange !== undefined && (

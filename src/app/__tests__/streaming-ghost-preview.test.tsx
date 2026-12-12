@@ -13,6 +13,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createAppAssembly } from '../assembly'
 import { createCanvasStore } from '../../canvas/store'
+import { buildUserCreateTransaction } from '../../canvas/interactions/userTransactions'
 import { CanvasView } from '../../canvas/renderer/CanvasView'
 import { serializeCanvasSvg } from '../../canvas/export'
 import { createMockRuntimeProvider, type MockToolArgsStreamOptions } from '../../agent/runtime'
@@ -74,15 +75,13 @@ interface HarnessProbeHandle {
 function StreamingCanvasHarness({
   store,
   deps,
-  previewMode = false,
   onReady,
 }: {
   readonly store: CanvasStore
   readonly deps: AgentPanelDeps
-  readonly previewMode?: boolean
   readonly onReady: (handle: HarnessProbeHandle) => void
 }) {
-  const harness = useAgentHarness(deps, 'streaming-ghost-test', { previewMode })
+  const harness = useAgentHarness(deps, 'streaming-ghost-test')
   const pendingRef = React.useRef(harness.pendingApproval)
   React.useEffect(() => {
     pendingRef.current = harness.pendingApproval
@@ -380,8 +379,39 @@ describe('#201 流式生长虚影端到端渲染与收敛', () => {
     })
     cleanup()
 
-    // 3. Dry-Run 预览模式下用户拒绝审批，虚影清零且文档零写入
+    // 3. 批量删除保护模式下用户拒绝审批，虚影清零且文档零写入
     const store3 = createCanvasStore()
+    store3.applyTransaction(
+      buildUserCreateTransaction([
+        {
+          id: 'del-1',
+          type: 'shape',
+          shapeKind: 'rectangle',
+          position: { x: 80, y: 80 },
+          size: { width: 120, height: 60 },
+          text: '节点一',
+          style: {},
+        },
+        {
+          id: 'del-2',
+          type: 'shape',
+          shapeKind: 'rectangle',
+          position: { x: 240, y: 80 },
+          size: { width: 120, height: 60 },
+          text: '节点二',
+          style: {},
+        },
+        {
+          id: 'del-3',
+          type: 'shape',
+          shapeKind: 'rectangle',
+          position: { x: 400, y: 80 },
+          size: { width: 120, height: 60 },
+          text: '节点三',
+          style: {},
+        },
+      ]),
+    )
     const assembly3 = createAppAssembly(store3, {
       runtimeProvider: createMockRuntimeProvider({ streamToolArgs: { delayMs: 0 } }),
     })
@@ -390,8 +420,8 @@ describe('#201 流式生长虚影端到端渲染与收敛', () => {
         kind: 'call',
         call: {
           callId: 'call-reject',
-          toolName: 'create_elements' as const,
-          input: { elements: [FIVE_NODES[0], FIVE_NODES[1]] },
+          toolName: 'delete_elements' as const,
+          input: { elementIds: ['del-1', 'del-2', 'del-3'] },
         },
       },
     ])
@@ -400,14 +430,13 @@ describe('#201 流式生长虚影端到端渲染与收敛', () => {
       <StreamingCanvasHarness
         store={store3}
         deps={assembly3.panelDeps}
-        previewMode
         onReady={(h) => {
           handle3 = h
         }}
       />,
     )
     await waitFor(() => expect(handle3).not.toBeNull())
-    const rejectRun = handle3!.send('预览并拒绝')
+    const rejectRun = handle3!.send('批量删除并拒绝')
     await waitFor(() => expect(handle3!.hasPendingApproval()).toBe(true))
     act(() => {
       handle3!.rejectPendingApproval('测试拒绝')
@@ -416,7 +445,7 @@ describe('#201 流式生长虚影端到端渲染与收敛', () => {
     await waitFor(() => {
       expect(document.querySelectorAll('[data-role="streaming-ghost"]')).toHaveLength(0)
     })
-    expect(Object.keys(store3.getDocument().elements)).toHaveLength(0)
+    expect(Object.keys(store3.getDocument().elements)).toHaveLength(3)
     cleanup()
 
     // 4. 流式过程中调用 stop()，虚影立即清零
