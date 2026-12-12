@@ -1,3 +1,4 @@
+import { GlassLayer } from '../../ui/Glass'
 import { useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 import { MarkdownText } from './MarkdownText'
@@ -1099,6 +1100,7 @@ function AgentPanelView({
           void addImages(files)
         }}
       >
+        {(isFeed || isSidebar) && <GlassLayer />}
         {!isSidebar && (
           <div className="composer-head">
             <div className="agent-orb">

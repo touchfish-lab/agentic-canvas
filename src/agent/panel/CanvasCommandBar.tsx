@@ -1,3 +1,4 @@
+import { GlassButton, GlassLayer } from '../../ui/Glass'
 import { useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 /**
@@ -636,7 +637,7 @@ export function CanvasCommandBar({
         aria-label="已折叠的画布 AI 指令栏"
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <button
+        <GlassButton
           type="button"
           className="command-bar-collapsed-pill"
           data-testid="command-bar-expand-pill"
@@ -653,7 +654,7 @@ export function CanvasCommandBar({
             {selectedBadge}
           </span>
           <ChevronIcon size={13} className="command-bar-chevron is-up" />
-        </button>
+        </GlassButton>
       </div>
     )
   }
@@ -731,6 +732,7 @@ export function CanvasCommandBar({
           void addImages(files)
         }}
       >
+        {isEmptyCanvas && <GlassLayer />}
         <div className="composer-shell command-bar-shell">
           <ContextChipsRail
             activeSkill={activeSkill}
@@ -983,7 +985,7 @@ export function CanvasCommandBar({
       {isEmptyCanvas && (
         <div className="command-bar-launcher-extras">
           <div className="command-bar-launcher-pills" role="group" aria-label="快捷破冰入口">
-            <button
+            <GlassButton
               type="button"
               className="command-bar-launcher-pill"
               title="粘贴文本转流程/架构图"
@@ -1005,8 +1007,8 @@ export function CanvasCommandBar({
                 <path d="M8 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8M8 3h8v5H8zM16 5h2a2 2 0 0 1 2 2v3M8 12h5M8 16h3M18 13v8m-4-4h8" />
               </svg>
               粘贴文本转图
-            </button>
-            <button
+            </GlassButton>
+            <GlassButton
               type="button"
               className="command-bar-launcher-pill"
               title="一句话发散思维导图"
@@ -1028,8 +1030,8 @@ export function CanvasCommandBar({
                 <path d="M2 9h6v6H2zM16 3h6v6h-6zM16 15h6v6h-6zM8 12h4M16 6h-4v12h4" />
               </svg>
               生成思维导图
-            </button>
-            <button
+            </GlassButton>
+            <GlassButton
               type="button"
               className="command-bar-launcher-pill is-highlight"
               title="打开示例：含逻辑漏洞的订单状态流"
@@ -1051,7 +1053,7 @@ export function CanvasCommandBar({
                 <path d="M4 3h16v18H4zM10 8l6 4-6 4z" />
               </svg>
               试用订单示例
-            </button>
+            </GlassButton>
           </div>
           {templates.length > 0 && (
             <div className="command-bar-template-row" data-testid="command-bar-template-row">

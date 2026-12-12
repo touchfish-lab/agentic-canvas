@@ -343,24 +343,16 @@
     padding: 10px;
     gap: 4px;
   }
-  & .right-tabs::before {
-    content: '';
-    grid-area: 1/1;
-    height: 32px;
-    border-radius: 99px;
+  & [data-lens='drawer'] {
     background: var(--glass-fill);
     box-shadow: var(--glass-depth);
-    transition: translate 330ms var(--glass-spring);
-    pointer-events: none;
   }
-  & .right-tabs:has(.right-tab-btn:nth-child(2).active)::before {
-    translate: calc(100% + 4px) 0;
+  & [data-lens='settings'] {
+    background: var(--glass-tint);
   }
-  & .right-tabs:has(.right-tab-btn:nth-child(3).active)::before {
-    translate: calc(200% + 8px) 0;
-  }
-  & .right-tab-btn:first-child {
-    grid-area: 1/1;
+  & :is(.ftool-btn, .right-tab-btn, .settings-nav-item) {
+    position: relative;
+    isolation: isolate;
   }
   & .right-tab-btn {
     position: relative;
@@ -398,21 +390,11 @@
     position: relative;
     border-radius: 24px;
   }
-  & .floating-toolbar::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 50%;
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
+  & [data-lens='tool'] {
     background: linear-gradient(150deg, #3aa7ff, #0063eb);
     box-shadow:
       inset 0 1px #ffffff80,
       0 2px 6px #036cff40;
-    transform: translate(-50%, var(--tool-offset, 6px));
-    transition: transform 320ms var(--glass-spring);
-    pointer-events: none;
   }
   & .floating-toolbar .ftool-btn {
     position: relative;
@@ -602,12 +584,6 @@
     border-radius: 10px;
     font-family: inherit;
     color: inherit;
-  }
-  & .sidebar-actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 12px;
-    flex-shrink: 0;
   }
   & .sidebar-actions :is(.new-canvas-btn, .sidebar-import-btn) {
     justify-content: center;
@@ -1016,6 +992,62 @@
     translate: 0 6px;
   }
 }
+/* 由组件库负责折射和高光，宿主只提供定位、语义和主题色。 */
+.app-shell.is-workspace[data-preset] {
+  &
+    :is(
+      .sidebar,
+      .settings-sidebar,
+      .command-bar-form,
+      .agent-composer,
+      .right-workbench-inner
+    ):has(> .glass-layer) {
+    position: relative;
+  }
+  &
+    :is(
+      .sidebar,
+      .settings-sidebar,
+      .command-bar-form,
+      .agent-composer,
+      .right-workbench-inner,
+      .floating-toolbar,
+      .zoom-pill
+    ):has(> .glass-layer) {
+    isolation: isolate;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background-color: transparent;
+  }
+  & .glass-layer {
+    border-radius: inherit;
+    --lg-shadow: none;
+    --lg-inner-shadow: inset 0 1px var(--glass-lip);
+  }
+  & .glass-button {
+    background: transparent;
+    --lg-inner-shadow: inset 0 1px var(--glass-lip);
+  }
+  & .glass-button > .lg__content {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: inherit;
+    height: auto;
+  }
+  & .glass-button > .lg__tint,
+  & .glass-button > .lg__specular,
+  & .glass-button > .lg__glow {
+    display: block;
+  }
+  & .glass-button > .lg__defs {
+    width: 0;
+    height: 0;
+  }
+  & .settings-nav-item.active {
+    background: transparent;
+  }
+}
 @supports not (backdrop-filter: blur(1px)) {
   .app-shell.is-workspace[data-preset] {
     --glass-veil: var(--glass-base);
@@ -1053,8 +1085,6 @@
         .command-bar-collapsed-pill
       ),
     & .canvas-stage::before,
-    & .floating-toolbar::before,
-    & .right-tabs::before,
     & button,
     & .canvas-command-bar.is-launcher .command-bar-form,
     & .workbench-drawer .right-workbench-inner,

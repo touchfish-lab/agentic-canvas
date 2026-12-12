@@ -147,7 +147,7 @@ export function useAgentHarness(
   )
 
   useEffect(() => {
-    if (import.meta.env.MODE === 'test') return
+    if (process.env.NODE_ENV === 'test') return
     const targetCanvasId = canvasId ?? 'default'
     session.setPersistenceHooks({
       onFlush: (id, events) => {

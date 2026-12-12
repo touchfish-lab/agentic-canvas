@@ -7,3 +7,7 @@ openspec
 docs
 .claude
 scratch
+
+.next
+next-env.d.ts
+*.tsbuildinfo

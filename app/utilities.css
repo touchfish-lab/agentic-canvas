@@ -1,0 +1,8 @@
+/* 保留画布现有的排版基线，仅在组件层引入带前缀的工具类。 */
+@layer theme, utilities;
+@import 'tailwindcss/theme.css' layer(theme) prefix(tw);
+@import 'tailwindcss/utilities.css' layer(utilities) prefix(tw) source(none);
+@source "./";
+@source "../src/app";
+@source "../src/agent/panel";
+@source "../src/ui";

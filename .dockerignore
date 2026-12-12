@@ -15,3 +15,7 @@ scratch
 docs
 e2e
 openspec
+
+.next
+next-env.d.ts
+*.tsbuildinfo

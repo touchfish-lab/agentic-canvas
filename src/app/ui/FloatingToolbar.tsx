@@ -1,8 +1,8 @@
+import { GlassTool, GlassToolbar, SelectionLens } from '../../ui/Glass'
 /**
  * 底部悬浮创作工具岛:承接选择、抓手平移与 7 类元素快速创建。
  */
 
-import { useLayoutEffect, useRef } from 'react'
 import type { ShapeKind } from '../../shared/element'
 import {
   CircleIcon,
@@ -48,18 +48,9 @@ export function FloatingToolbar({
   onCreateText,
   onCreateShape,
 }: FloatingToolbarProps) {
-  const toolbar = useRef<HTMLDivElement>(null)
-  // 指示器独立于按钮，切换时只移动高光，不改变命中区域或焦点。
-  useLayoutEffect(() => {
-    const root = toolbar.current
-    const button = root?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
-    if (!root || !button) return
-    root.style.setProperty('--tool-offset', `${button.offsetTop}px`)
-  }, [activeTool])
-
   return (
-    <div ref={toolbar} className="floating-toolbar" role="toolbar" aria-label="画布创作工具岛">
-      <button
+    <GlassToolbar label="画布创作工具岛">
+      <GlassTool
         type="button"
         className={`ftool-btn${activeTool === 'select' ? ' active' : ''}`}
         title={withShortcutHint('选择模式', ['v'])}
@@ -67,9 +58,10 @@ export function FloatingToolbar({
         aria-pressed={activeTool === 'select'}
         onClick={() => onToolChange('select')}
       >
+        {activeTool === 'select' && <SelectionLens group="tool" />}
         <MousePointerIcon size={15} />
-      </button>
-      <button
+      </GlassTool>
+      <GlassTool
         type="button"
         className={`ftool-btn${activeTool === 'pan' ? ' active' : ''}`}
         title={`抓手平移视口 (${formatShortcut(['h'])} / 按住 ${formatShortcut(['space'])} 拖拽)`}
@@ -77,8 +69,9 @@ export function FloatingToolbar({
         aria-pressed={activeTool === 'pan'}
         onClick={() => onToolChange(activeTool === 'pan' ? 'select' : 'pan')}
       >
+        {activeTool === 'pan' && <SelectionLens group="tool" />}
         <HandIcon size={15} />
-      </button>
+      </GlassTool>
 
       <span className="ftool-divider" aria-hidden="true" />
 
@@ -86,7 +79,7 @@ export function FloatingToolbar({
         const ItemIcon = item.icon
         const isActive = activeTool === item.id
         return (
-          <button
+          <GlassTool
             key={item.id}
             type="button"
             className={`ftool-btn with-label${isActive ? ' active' : ''}`}
@@ -100,11 +93,12 @@ export function FloatingToolbar({
               else onCreateShape(item.id)
             }}
           >
+            {isActive && <SelectionLens group="tool" />}
             <ItemIcon size={15} />
             <span className="ftool-label">{item.label}</span>
-          </button>
+          </GlassTool>
         )
       })}
-    </div>
+    </GlassToolbar>
   )
 }

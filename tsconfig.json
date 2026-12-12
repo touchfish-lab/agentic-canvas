@@ -15,15 +15,31 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["vite/client"],
+    "types": ["node"],
     "paths": {
       "@shared/*": ["./src/shared/*"],
       "@canvas/*": ["./src/canvas/*"],
       "@agent/*": ["./src/agent/*"],
       "@tools/*": ["./src/tools/*"],
       "@app/*": ["./src/app/*"]
-    }
+    },
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "allowJs": true,
+    "incremental": true
   },
-  "include": ["src", "vite.config.ts", "vitest.config.ts"],
+  "include": [
+    "src",
+    "app/**/*.tsx",
+    "next-env.d.ts",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts",
+    "vitest.config.ts"
+  ],
   "exclude": ["src/server"]
 }

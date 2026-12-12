@@ -14,12 +14,17 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await launcher.getByTestId('model-config-trigger').click()
     await expect(page.getByTestId('model-config-popover')).toBeVisible()
     await page.keyboard.press('Escape')
-    const indicator = () => tools.evaluate((el) => getComputedStyle(el, '::before').transform)
-    const before = await indicator()
+    const indicator = tools.locator('[data-lens="tool"]')
+    await expect(indicator).toBeVisible()
+    const before = (await indicator.boundingBox())!.y
     const circle = tools.getByTestId('toolbar-create-circle')
     await circle.click()
     await expect(circle).toHaveAttribute('aria-pressed', 'true')
-    await expect.poll(indicator).not.toBe(before)
+    await expect(circle.locator('[data-lens="tool"]')).toBeVisible()
+    await expect
+      .poll(async () => Math.round((await indicator.boundingBox())!.y))
+      .toBe(Math.round((await circle.boundingBox())!.y))
+    expect((await indicator.boundingBox())!.y).toBeGreaterThan(before)
     await expect(page.getByTestId('command-bar-docked')).toBeVisible()
     await expect
       .poll(() =>
@@ -36,9 +41,7 @@ test('@F2.11 减少动态效果时工具切换和对话抽屉即时响应', asyn
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await openBlankCanvasWorkspace(page)
   const toolbar = page.locator('.floating-toolbar')
-  expect(await toolbar.evaluate((el) => getComputedStyle(el, '::before').transitionDuration)).toBe(
-    '0s',
-  )
+  await expect(toolbar.locator('[data-lens="tool"]')).toHaveCSS('transform', 'none')
   await page.getByTestId('toggle-right-workbench-btn').click()
   const drawer = page.getByTestId('right-workbench')
   await expect(drawer).toHaveCSS('animation-name', 'none')
@@ -135,4 +138,22 @@ test('@F2.11 导航与画布上下对齐，圆角只裁画纸底纹，工具选�
   await aligned()
   await page.setViewportSize({ width: 660, height: 700 })
   await aligned()
+})
+
+test('@F2.11 玻璃组件在导航和输入区生效，竖向工具栏支持方向键和键盘选中', async ({ page }) => {
+  await openBlankCanvasWorkspace(page)
+  const toolbar = page.getByRole('toolbar', { name: '画布创作工具岛' })
+  for (const root of ['.sidebar', '.command-bar-form', '.floating-toolbar', '.viewport-bar']) {
+    const glass = page.locator(root + ' > .glass-layer')
+    await expect(glass).toHaveAttribute('aria-hidden', 'true')
+    await expect(glass).toHaveCSS('pointer-events', 'none')
+    await expect(glass.locator('.lg__specular')).toHaveCount(1)
+  }
+  await toolbar.getByRole('button', { name: '选择模式', exact: true }).focus()
+  await page.keyboard.press('ArrowDown')
+  const hand = toolbar.getByRole('button', { name: '平移模式', exact: true })
+  await expect(hand).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(hand).toHaveAttribute('aria-pressed', 'true')
+  await expect(hand.locator('[data-lens="tool"]')).toBeVisible()
 })

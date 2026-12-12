@@ -1,3 +1,4 @@
+import { GlassButton, GlassLayer } from '../ui/Glass'
 import { ComposerDraftContext, useComposerDraft } from '../agent/panel/useComposerDraft'
 import { buildProviderModelScopeKey, sanitizeModelList } from './modelConfigPreference'
 import type { ModelOptionGroup } from '../agent/panel/ComposerControls'
@@ -433,18 +434,18 @@ function configuredRuntime(): {
   contextWindow?: number
   outputTokens?: number
 } {
-  const providerId = import.meta.env.VITE_AGENT_PROVIDER
-  const rawModel = import.meta.env.VITE_AGENT_MODEL
+  const providerId = process.env.VITE_AGENT_PROVIDER
+  const rawModel = process.env.VITE_AGENT_MODEL
   const model = rawModel === undefined || rawModel.trim() === '' ? undefined : rawModel.trim()
-  const configuredBaseURL = import.meta.env.VITE_AGENT_BASE_URL
-  const contextWindow = positiveNumber(import.meta.env.VITE_AGENT_CONTEXT_WINDOW)
-  const outputTokens = positiveNumber(import.meta.env.VITE_AGENT_OUTPUT_TOKENS)
+  const configuredBaseURL = process.env.VITE_AGENT_BASE_URL
+  const contextWindow = positiveNumber(process.env.VITE_AGENT_CONTEXT_WINDOW)
+  const outputTokens = positiveNumber(process.env.VITE_AGENT_OUTPUT_TOKENS)
   if (providerId === 'openai-compatible') {
     const baseURL = configuredBaseURL ?? '/api/openai'
     return {
       runtimeProvider: createOpenAICompatibleProvider({
         baseURL,
-        imageSupport: import.meta.env.VITE_AGENT_IMAGE_MODE !== 'local',
+        imageSupport: process.env.VITE_AGENT_IMAGE_MODE !== 'local',
       }),
       runtimeLabel: 'OpenAI',
       ...(model === undefined ? {} : { model }),
@@ -458,7 +459,7 @@ function configuredRuntime(): {
     return {
       runtimeProvider: createAnthropicProvider({
         baseURL,
-        imageSupport: import.meta.env.VITE_AGENT_IMAGE_MODE !== 'local',
+        imageSupport: process.env.VITE_AGENT_IMAGE_MODE !== 'local',
       }),
       runtimeLabel: 'Anthropic',
       ...(model === undefined ? {} : { model }),
@@ -538,7 +539,7 @@ function resolveBrowserMockStreamToolArgs(): { readonly delayMs: number } | unde
       return { delayMs: Math.min(1000, Math.floor(parsed)) }
     }
   }
-  const mode = (import.meta as { env?: { MODE?: string } }).env?.MODE
+  const mode = process.env.NODE_ENV
   // 浏览器默认离线演示自动开启轻延迟流式虚影；jsdom 单元测试保持零延迟以免引入异步计时开销
   return { delayMs: mode === 'test' ? 0 : 45 }
 }
@@ -968,7 +969,7 @@ export interface AppProps {
   readonly autoSyncProviderSettings?: boolean
 }
 
-export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test' }: AppProps = {}) {
+export function App({ autoSyncProviderSettings = process.env.NODE_ENV !== 'test' }: AppProps = {}) {
   const [{ store, storage, storageUnavailableReason, restoreWarning, runtime, sharedRoomParam }] =
     useState(createAppShell)
   const [modePreference, setModePreference] = useState(loadAgentMode)
@@ -1046,7 +1047,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   )
 
   const imageMode: 'native' | 'local' =
-    import.meta.env.VITE_AGENT_IMAGE_MODE === 'local' ? 'local' : 'native'
+    process.env.VITE_AGENT_IMAGE_MODE === 'local' ? 'local' : 'native'
   const [serverProviderSettings, setServerProviderSettings] = useState<ProviderSettingsView | null>(
     null,
   )
@@ -5108,7 +5109,7 @@ function WorkspaceShell({
                     </p>
                   </div>
                   <span>{elements.length} 个元素</span>
-                  <button
+                  <GlassButton
                     type="button"
                     className="feed-back-btn"
                     data-testid="feed-back-to-canvas"
@@ -5117,7 +5118,7 @@ function WorkspaceShell({
                   >
                     <GridIcon size={15} />
                     回到画布
-                  </button>
+                  </GlassButton>
                 </header>
                 <AgentPanel
                   onFirstPrompt={handleFirstPrompt}
@@ -5510,6 +5511,7 @@ function WorkspaceShell({
                   第一行是缩放 / 适应 / 归因透镜; 缩放低于可读下限时, 第二行出现「恢复可读缩放」(issue #153):
                   独占一行、不加宽缩放条——窄舞台下加宽会压到右上角的归因图例 */}
               <div className="zoom-pill viewport-bar" data-testid="viewport-bar">
+                <GlassLayer />
                 <div className="viewport-bar-row">
                   <button
                     type="button"

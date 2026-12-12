@@ -1,3 +1,4 @@
+import { GlassButton, GlassLayer } from '../../ui/Glass'
 /**
  * 左侧工作区导航:品牌、全局搜索入口、主导航、最近画布会话列表与协作者身份。
  *
@@ -149,16 +150,17 @@ export function Sidebar({
 
   // 画布多了以后列表可滚动:当前画布换了、或列表重新排序后,把它滚回可见范围。
   // 只滚动列表自身(scrollTop),不惊动侧栏与页面。
+  const candidateId = candidate?.id
   const listOrderKey = matches.map((canvas) => canvas.id).join('\u0000')
   useLayoutEffect(() => {
     const list = listRef.current
-    const item = candidate ? list?.children.item(index) : activeItemRef.current
+    const item = candidateId !== undefined ? list?.children.item(index) : activeItemRef.current
     if (list === null || !item || list.clientHeight === 0) return
     const listRect = list.getBoundingClientRect()
     const itemRect = item.getBoundingClientRect()
     if (itemRect.top < listRect.top) list.scrollTop += itemRect.top - listRect.top
     else if (itemRect.bottom > listRect.bottom) list.scrollTop += itemRect.bottom - listRect.bottom
-  }, [activeCanvasId, listOrderKey, candidate?.id, index])
+  }, [activeCanvasId, listOrderKey, candidateId, index])
 
   // 菜单挂在列表外、贴着对应的画布定位:列表自身滚动时不会把它裁掉;
   // 下方放不下(列表末尾的画布)且上方放得下时改为向上展开
@@ -259,7 +261,8 @@ export function Sidebar({
       aria-label="工作区导航"
       data-collapsed={collapsed ? 'true' : undefined}
     >
-      <div className="sidebar-brand">
+      <GlassLayer />
+      <div className="sidebar-brand tw:flex tw:items-center tw:gap-2">
         <div className="brand-mark" aria-hidden="true">
           <SparklesIcon size={14} />
         </div>
@@ -295,7 +298,7 @@ export function Sidebar({
           <kbd>{formatShortcut(['mod', 'k'])}</kbd>
         </button>
       )}
-      <div className="sidebar-actions">
+      <div className="sidebar-actions tw:flex tw:shrink-0 tw:gap-2 tw:mt-3">
         {' '}
         <button type="button" className="new-canvas-btn" onClick={onNewCanvas} title="新建画布">
           <PlusIcon size={17} />
@@ -303,7 +306,7 @@ export function Sidebar({
         </button>
         {onImportCanvasFile !== undefined && (
           <>
-            <button
+            <GlassButton
               type="button"
               className="sidebar-import-btn"
               data-testid="sidebar-import-canvas-btn"
@@ -313,7 +316,7 @@ export function Sidebar({
             >
               <UploadIcon size={17} />
               {!collapsed && <span>导入</span>}
-            </button>
+            </GlassButton>
             <input
               ref={importInputRef}
               type="file"

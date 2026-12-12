@@ -1,6 +1,5 @@
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import { App } from './App'
+import type { Metadata, Viewport } from 'next'
+import type { ReactNode } from 'react'
 import '@fontsource/plus-jakarta-sans/400.css'
 import '@fontsource/plus-jakarta-sans/500.css'
 import '@fontsource/plus-jakarta-sans/600.css'
@@ -20,13 +19,22 @@ import '@fontsource/zcool-qingke-huangyou/chinese-simplified-400.css'
 import '@fontsource/zcool-qingke-huangyou/latin-400.css'
 import '@fontsource/noto-serif-sc/chinese-simplified-700.css'
 import '@fontsource/noto-serif-sc/chinese-simplified-900.css'
-import './styles.css'
-import './styles/workbench.css'
-import './styles/themes.css'
-import './styles/glass.css'
+import '@vepando/liquid-glass-react/style.css'
+import './utilities.css'
+import '../src/app/styles.css'
+import '../src/app/styles/workbench.css'
+import '../src/app/styles/themes.css'
+import '../src/app/styles/glass.css'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+export const metadata: Metadata = { title: 'Canvas AI · 智能画布' }
+export const viewport: Viewport = { themeColor: '#080a0f' }
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="zh-CN">
+      <body>
+        <div id="root">{children}</div>
+      </body>
+    </html>
+  )
+}
