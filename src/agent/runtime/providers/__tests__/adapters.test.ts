@@ -61,6 +61,51 @@ describe('provider adapters', () => {
     }
   })
 
+  it('混合内容只输出文本，工具帧中的 null 不进入回复且不丢工具调用', async () => {
+    const deltas = [
+      {
+        content: null,
+        tool_calls: [
+          { index: 0, id: 'call_null', function: { name: 'get_canvas', arguments: '{}' } },
+        ],
+      },
+      { content: { text: '无效' } },
+      {
+        content: [
+          { type: 'text', text: '订单' },
+          { type: 'image_url' },
+          { type: 'text', text: 42 },
+          { type: 'text', text: ' 流程' },
+        ],
+        reasoning_content: '分析',
+      },
+      { content: ' ' },
+      { content: [] },
+    ]
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: async () =>
+        responseFrom([
+          ...deltas.map((delta) => 'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n'),
+          'data: [DONE]\n\n',
+        ]),
+    })
+    const events = []
+    for await (const event of adapter.stream({ model: 'test', messages: [], tools: [] }))
+      events.push(event)
+    expect(events.filter((e) => e.kind === 'text-delta')).toEqual([
+      { kind: 'text-delta', text: '订单 流程' },
+      { kind: 'text-delta', text: ' ' },
+    ])
+    expect(events).toContainEqual({ kind: 'thinking-delta', text: '分析' })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: 'tool-call',
+        call: expect.objectContaining({ callId: 'call_null' }),
+      }),
+    )
+  })
+
   it('OpenAI-compatible 把 system context 放到 messages 首位', async () => {
     let body: Record<string, unknown> | undefined
     const adapter = new OpenAICompatibleAdapter({

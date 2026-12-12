@@ -229,7 +229,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       }
       const delta = choice.delta as
         | {
-            content?: string
+            content?: unknown
             reasoning_content?: string
             reasoning?: string
             tool_calls?: Array<{
@@ -249,9 +249,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         accumulatedReasoning += reasoningText
         yield { kind: 'thinking-delta', text: reasoningText }
       }
-      if (delta?.content !== undefined && delta.content !== '') {
-        yield { kind: 'text-delta', text: delta.content }
-      }
+      const content = streamText(delta?.content)
+      if (content !== '') yield { kind: 'text-delta', text: content }
       for (const toolCall of delta?.tool_calls ?? []) {
         const rawId =
           typeof toolCall.id === 'string' && toolCall.id !== '' ? toolCall.id : undefined
@@ -362,4 +361,17 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
     yield { kind: 'done' }
   }
+}
+
+// 兼容网关可能在工具帧传 null，或把文本放在内容块中。只取文本，不能跳过同帧工具调用。
+function streamText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((block: unknown) => {
+      if (!block || typeof block !== 'object' || !('type' in block) || block.type !== 'text')
+        return ''
+      return 'text' in block && typeof block.text === 'string' ? block.text : ''
+    })
+    .join('')
 }
