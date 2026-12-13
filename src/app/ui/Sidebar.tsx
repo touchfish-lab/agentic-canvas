@@ -1,4 +1,3 @@
-import { GlassButton, GlassLayer } from '../../ui/Glass'
 /**
  * 左侧工作区导航:品牌、全局搜索入口、主导航、最近画布会话列表与协作者身份。
  *
@@ -150,17 +149,16 @@ export function Sidebar({
 
   // 画布多了以后列表可滚动:当前画布换了、或列表重新排序后,把它滚回可见范围。
   // 只滚动列表自身(scrollTop),不惊动侧栏与页面。
-  const candidateId = candidate?.id
   const listOrderKey = matches.map((canvas) => canvas.id).join('\u0000')
   useLayoutEffect(() => {
     const list = listRef.current
-    const item = candidateId !== undefined ? list?.children.item(index) : activeItemRef.current
+    const item = candidate ? list?.children.item(index) : activeItemRef.current
     if (list === null || !item || list.clientHeight === 0) return
     const listRect = list.getBoundingClientRect()
     const itemRect = item.getBoundingClientRect()
     if (itemRect.top < listRect.top) list.scrollTop += itemRect.top - listRect.top
     else if (itemRect.bottom > listRect.bottom) list.scrollTop += itemRect.bottom - listRect.bottom
-  }, [activeCanvasId, listOrderKey, candidateId, index])
+  }, [activeCanvasId, listOrderKey, candidate?.id, index])
 
   // 菜单挂在列表外、贴着对应的画布定位:列表自身滚动时不会把它裁掉;
   // 下方放不下(列表末尾的画布)且上方放得下时改为向上展开
@@ -261,8 +259,7 @@ export function Sidebar({
       aria-label="工作区导航"
       data-collapsed={collapsed ? 'true' : undefined}
     >
-      <GlassLayer />
-      <div className="sidebar-brand tw:flex tw:items-center tw:gap-2">
+      <div className="sidebar-brand">
         <div className="brand-mark" aria-hidden="true">
           <SparklesIcon size={14} />
         </div>
@@ -286,6 +283,41 @@ export function Sidebar({
           </button>
         )}
       </div>
+
+      <button type="button" className="new-canvas-btn" onClick={onNewCanvas} title="新建画布">
+        <PlusIcon size={17} />
+        {!collapsed && <span>新建画布</span>}
+      </button>
+
+      {onImportCanvasFile !== undefined && (
+        <>
+          <button
+            type="button"
+            className="sidebar-import-btn"
+            data-testid="sidebar-import-canvas-btn"
+            title="导入画布文件（.json / .repro.json）"
+            aria-label="导入画布文件"
+            onClick={() => importInputRef.current?.click()}
+          >
+            <UploadIcon size={14} />
+            {!collapsed && <span>导入画布文件</span>}
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            hidden
+            accept=".json,.repro.json,application/json"
+            data-testid="sidebar-import-canvas-input"
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              // 清空取值:同一个文件再次选择时仍会触发 change
+              event.target.value = ''
+              if (file !== undefined) onImportCanvasFile(file)
+            }}
+          />
+        </>
+      )}
+
       {!collapsed && onOpenCommandPalette !== undefined && (
         <button
           type="button"
@@ -298,61 +330,10 @@ export function Sidebar({
           <kbd>{formatShortcut(['mod', 'k'])}</kbd>
         </button>
       )}
-      <div className="sidebar-actions tw:flex tw:shrink-0 tw:gap-2 tw:mt-3">
-        <GlassButton
-          tone="primary"
-          type="button"
-          className="new-canvas-btn"
-          onClick={onNewCanvas}
-          title="新建画布"
-        >
-          <PlusIcon size={17} />
-          {!collapsed && <span>新建画布</span>}
-        </GlassButton>
-        {onImportCanvasFile !== undefined && (
-          <>
-            <GlassButton
-              type="button"
-              className="sidebar-import-btn"
-              data-testid="sidebar-import-canvas-btn"
-              title="导入画布文件（.json / .repro.json）"
-              aria-label="导入画布文件"
-              onClick={() => importInputRef.current?.click()}
-            >
-              <UploadIcon size={17} />
-              {!collapsed && <span>导入</span>}
-            </GlassButton>
-            <input
-              ref={importInputRef}
-              type="file"
-              hidden
-              accept=".json,.repro.json,application/json"
-              data-testid="sidebar-import-canvas-input"
-              onChange={(event) => {
-                const file = event.target.files?.[0]
-                // 清空取值:同一个文件再次选择时仍会触发 change
-                event.target.value = ''
-                if (file !== undefined) onImportCanvasFile(file)
-              }}
-            />
-          </>
-        )}
-      </div>{' '}
+
       {!collapsed && canvases.length > 0 && (
         <div className="sidebar-section sidebar-recent" ref={sectionRef}>
-          <div className="sidebar-label">
-            最近画布{' '}
-            <button
-              type="button"
-              className="clear-all-btn"
-              aria-label="清空所有画布"
-              title="清空所有画布"
-              disabled={!!keyword}
-              onClick={onClearAllCanvas}
-            >
-              <TrashIcon size={15} />
-            </button>
-          </div>
+          <div className="sidebar-label">最近画布</div>
           {(canvases.length > 1 || query) && (
             <div className="recent-filter">
               <SearchIcon size={14} />
@@ -464,7 +445,7 @@ export function Sidebar({
                         aria-current={canvas.active ? 'page' : undefined}
                       >
                         <span className="recent-icon">
-                          <FolderIcon size={17} />
+                          <FolderIcon size={14} />
                         </span>
                         <span className="recent-text">
                           <span className="recent-name">{canvas.title}</span>
@@ -574,11 +555,21 @@ export function Sidebar({
               )}
             </div>
           )}
+          <button
+            type="button"
+            className="clear-all-btn"
+            disabled={!!keyword}
+            onClick={onClearAllCanvas}
+          >
+            清空所有画布
+          </button>
         </div>
       )}
+
       <div className="sidebar-spacer" />
+
       <div className="sidebar-footer">
-        <GlassButton
+        <button
           type="button"
           className={`sidebar-settings-btn${settingsOpen ? ' active' : ''}`}
           aria-label="设置"
@@ -591,7 +582,7 @@ export function Sidebar({
           {!collapsed && showCollabBadge && (
             <span className="sidebar-settings-badge">{collabSummary}</span>
           )}
-        </GlassButton>
+        </button>
       </div>
     </aside>
   )

@@ -1,4 +1,3 @@
-import { GlassButton } from '../../ui/Glass'
 /**
  * 应用内多服务商与模型管理面板（参考 DSH / Cherry Studio / Pi 交互）：
  * - 支持保存多个独立服务商档案（各自保存名称、接口地址、API Key 与启用模型清单），互不覆盖；
@@ -993,8 +992,7 @@ export function ProviderSettingsSection({
 
       <div className="provider-actions-row">
         {editingProfile !== undefined ? (
-          <GlassButton
-            tone="danger"
+          <button
             type="button"
             className="provider-btn-danger"
             data-testid="provider-delete-btn"
@@ -1002,12 +1000,11 @@ export function ProviderSettingsSection({
             onClick={() => void handleDeleteEditingProfile()}
           >
             {resetting ? '删除中…' : '删除此服务商'}
-          </GlassButton>
+          </button>
         ) : (
           settings?.source === 'file' &&
           savedProfiles.length === 0 && (
-            <GlassButton
-              tone="danger"
+            <button
               type="button"
               className="provider-btn-danger"
               data-testid="provider-reset-btn"
@@ -1015,11 +1012,11 @@ export function ProviderSettingsSection({
               onClick={() => void handleReset()}
             >
               {resetting ? '清除中…' : '清除配置'}
-            </GlassButton>
+            </button>
           )
         )}
         <div className="provider-actions-right">
-          <GlassButton
+          <button
             type="button"
             className="provider-btn-secondary"
             data-testid="provider-test-btn"
@@ -1027,9 +1024,9 @@ export function ProviderSettingsSection({
             onClick={() => void handleTest()}
           >
             {testing ? '测试中…' : '测试连接'}
-          </GlassButton>
+          </button>
           {editingProfile !== undefined && !isEditingActiveProfile && (
-            <GlassButton
+            <button
               type="button"
               className="provider-btn-secondary"
               data-testid="provider-activate-btn"
@@ -1037,17 +1034,16 @@ export function ProviderSettingsSection({
               onClick={() => void handleActivateEditingProfile()}
             >
               设为当前使用
-            </GlassButton>
+            </button>
           )}
-          <GlassButton
-            tone="primary"
+          <button
             type="submit"
             className="provider-btn-primary"
             data-testid="provider-save-btn"
             disabled={!canSubmit}
           >
             {saving ? '保存中…' : '保存并启用'}
-          </GlassButton>
+          </button>
         </div>
       </div>
 

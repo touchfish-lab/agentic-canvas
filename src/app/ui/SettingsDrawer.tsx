@@ -1,4 +1,3 @@
-import { GlassButton, SelectionLens, GlassLayer } from '../../ui/Glass'
 /**
  * 独立居中设置页（参考桌面应用与主流 Agent 设置架构）：
  * 左侧分类子页导航 + 右侧独立配置面板，不遮挡工作台结构且支持快速在各子页间切换。
@@ -206,7 +205,6 @@ function SettingsModalContent({
         data-testid="settings-drawer"
       >
         <aside className="settings-sidebar" aria-label="设置分类导航">
-          <GlassLayer />
           <div className="settings-sidebar-head">
             <strong>设置</strong>
           </div>
@@ -232,7 +230,6 @@ function SettingsModalContent({
                   className={`settings-nav-item${selected ? ' active' : ''}`}
                   onClick={() => setActiveTab(tab.id)}
                 >
-                  {selected && <SelectionLens group="settings" />}
                   <Icon size={15} />
                   <span>{tab.label}</span>
                 </button>
@@ -495,14 +492,9 @@ function SettingsModalContent({
                     <strong>重置工作台数据</strong>
                     <span>将删除本机所有画布、对话记录与历史事务，该操作不可撤销。</span>
                   </div>
-                  <GlassButton
-                    tone="danger"
-                    type="button"
-                    className="settings-danger"
-                    onClick={onClearAllCanvas}
-                  >
+                  <button type="button" className="settings-danger" onClick={onClearAllCanvas}>
                     清空所有画布与对话记录
-                  </GlassButton>
+                  </button>
                 </div>
               </section>
             )}

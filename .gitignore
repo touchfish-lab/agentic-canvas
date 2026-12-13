@@ -22,7 +22,3 @@ scratch/
 *.swp
 .DS_Store
 Thumbs.db
-
-.next/
-next-env.d.ts
-*.tsbuildinfo

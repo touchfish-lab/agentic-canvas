@@ -78,9 +78,9 @@ function readEnvWorkerOptions(): Partial<Tesseract.WorkerOptions> {
   const options: Partial<Tesseract.WorkerOptions> = {
     logger: () => undefined,
   }
-  const workerPath = process.env.VITE_AGENT_OCR_WORKER_PATH?.trim()
-  const langPath = process.env.VITE_AGENT_OCR_LANG_PATH?.trim()
-  const corePath = process.env.VITE_AGENT_OCR_CORE_PATH?.trim()
+  const workerPath = import.meta.env.VITE_AGENT_OCR_WORKER_PATH?.trim()
+  const langPath = import.meta.env.VITE_AGENT_OCR_LANG_PATH?.trim()
+  const corePath = import.meta.env.VITE_AGENT_OCR_CORE_PATH?.trim()
   if (workerPath !== undefined && workerPath !== '') options.workerPath = workerPath
   if (langPath !== undefined && langPath !== '') options.langPath = langPath
   if (corePath !== undefined && corePath !== '') options.corePath = corePath
@@ -110,7 +110,7 @@ export class TesseractOcrProvider implements OcrProvider {
   private activeJobs = 0
 
   constructor(options: TesseractOcrProviderOptions = {}) {
-    this.lang = options.lang || process.env.VITE_AGENT_OCR_LANG || 'eng+chi_sim'
+    this.lang = options.lang || import.meta.env.VITE_AGENT_OCR_LANG || 'eng+chi_sim'
     this.initTimeoutMs = options.initTimeoutMs ?? OCR_INIT_TIMEOUT_MS
     this.recognizeTimeoutMs = options.recognizeTimeoutMs ?? OCR_RECOGNIZE_TIMEOUT_MS
     this.idleReleaseMs = options.idleReleaseMs ?? OCR_IDLE_RELEASE_MS
@@ -214,23 +214,23 @@ let sharedEntry: { readonly key: string; readonly provider: TesseractOcrProvider
 
 function sharedConfigKey(): string {
   return [
-    process.env.VITE_AGENT_OCR_LANG ?? '',
-    process.env.VITE_AGENT_OCR_WORKER_PATH ?? '',
-    process.env.VITE_AGENT_OCR_LANG_PATH ?? '',
-    process.env.VITE_AGENT_OCR_CORE_PATH ?? '',
+    import.meta.env.VITE_AGENT_OCR_LANG ?? '',
+    import.meta.env.VITE_AGENT_OCR_WORKER_PATH ?? '',
+    import.meta.env.VITE_AGENT_OCR_LANG_PATH ?? '',
+    import.meta.env.VITE_AGENT_OCR_CORE_PATH ?? '',
   ].join('|')
 }
 
 export function createOcrProvider(
   options?: TesseractOcrProviderOptions,
 ): TesseractOcrProvider | null {
-  if (process.env.VITE_AGENT_OCR === 'off') return null
+  if (import.meta.env.VITE_AGENT_OCR === 'off') return null
   return new TesseractOcrProvider(options)
 }
 
 /** 获取模块级共享 OCR provider 单例，避免连续消息重复拉起 WASM Worker。 */
 export function getSharedOcrProvider(): TesseractOcrProvider | null {
-  if (process.env.VITE_AGENT_OCR === 'off') {
+  if (import.meta.env.VITE_AGENT_OCR === 'off') {
     if (sharedEntry !== null) {
       const prev = sharedEntry.provider
       sharedEntry = null

@@ -1,4 +1,3 @@
-import { GlassTool, GlassToolbar, SelectionLens } from '../../ui/Glass'
 /**
  * 底部悬浮创作工具岛:承接选择、抓手平移与 7 类元素快速创建。
  */
@@ -49,8 +48,8 @@ export function FloatingToolbar({
   onCreateShape,
 }: FloatingToolbarProps) {
   return (
-    <GlassToolbar label="画布创作工具岛">
-      <GlassTool
+    <div className="floating-toolbar" role="toolbar" aria-label="画布创作工具岛">
+      <button
         type="button"
         className={`ftool-btn${activeTool === 'select' ? ' active' : ''}`}
         title={withShortcutHint('选择模式', ['v'])}
@@ -58,10 +57,9 @@ export function FloatingToolbar({
         aria-pressed={activeTool === 'select'}
         onClick={() => onToolChange('select')}
       >
-        {activeTool === 'select' && <SelectionLens group="tool" />}
         <MousePointerIcon size={15} />
-      </GlassTool>
-      <GlassTool
+      </button>
+      <button
         type="button"
         className={`ftool-btn${activeTool === 'pan' ? ' active' : ''}`}
         title={`抓手平移视口 (${formatShortcut(['h'])} / 按住 ${formatShortcut(['space'])} 拖拽)`}
@@ -69,9 +67,8 @@ export function FloatingToolbar({
         aria-pressed={activeTool === 'pan'}
         onClick={() => onToolChange(activeTool === 'pan' ? 'select' : 'pan')}
       >
-        {activeTool === 'pan' && <SelectionLens group="tool" />}
         <HandIcon size={15} />
-      </GlassTool>
+      </button>
 
       <span className="ftool-divider" aria-hidden="true" />
 
@@ -79,7 +76,7 @@ export function FloatingToolbar({
         const ItemIcon = item.icon
         const isActive = activeTool === item.id
         return (
-          <GlassTool
+          <button
             key={item.id}
             type="button"
             className={`ftool-btn with-label${isActive ? ' active' : ''}`}
@@ -93,12 +90,11 @@ export function FloatingToolbar({
               else onCreateShape(item.id)
             }}
           >
-            {isActive && <SelectionLens group="tool" />}
             <ItemIcon size={15} />
             <span className="ftool-label">{item.label}</span>
-          </GlassTool>
+          </button>
         )
       })}
-    </GlassToolbar>
+    </div>
   )
 }

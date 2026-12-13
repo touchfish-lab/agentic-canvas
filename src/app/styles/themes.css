@@ -248,6 +248,7 @@
 
 .app-shell.is-landing[data-preset] .landing-send:hover:not(:disabled) {
   filter: brightness(1.06);
+  transform: translateY(-1px);
 }
 
 .app-shell.is-landing[data-preset] .landing-send:disabled {
@@ -279,6 +280,7 @@
   background: var(--ac-elevated);
   border-color: var(--ac-line-strong);
   color: var(--ac-text);
+  transform: translateY(-1px);
 }
 
 .app-shell.is-landing[data-preset] .landing-model-setup-btn {
