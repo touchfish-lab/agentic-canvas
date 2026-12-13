@@ -162,7 +162,7 @@ export function EpisodeExecutionGroup({
           <span className="exec-episode-summary-text">
             {summary.toolCount} 次工具调用 · 影响 {summary.affectedCount} 个元素
           </span>
-          {summary.totalDurationMs > 0 && (
+          {summary.totalDurationMs > 0 && summary.toolCount > 1 && (
             <span className="exec-episode-duration-pill" data-testid="exec-episode-duration">
               {summary.totalDurationMs} ms
             </span>
@@ -191,6 +191,18 @@ export function EpisodeExecutionGroup({
         <div
           className="exec-episode-cards has-timeline"
           data-testid="exec-episode-cards"
+          onMouseEnter={(event) => {
+            // 点击展开摘要后焦点仍停在摘要按钮上（持有整轮 focus 聚光）；鼠标移入时间轴明细时自动释放摘要焦点，让单步/单胶囊聚光即时生效
+            const active = document.activeElement
+            const groupEl = event.currentTarget.closest('.exec-group')
+            if (
+              active instanceof HTMLElement &&
+              active.classList.contains('exec-episode-summary-toggle') &&
+              (groupEl === null || groupEl.contains(active))
+            ) {
+              active.blur()
+            }
+          }}
           onMouseLeave={() => onTransientHighlight?.({ ids: [], origin: episodeHighlight.origin })}
         >
           {records.map((record, idx) => (
