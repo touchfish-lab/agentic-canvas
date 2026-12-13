@@ -365,79 +365,160 @@ function detectUnnamedShapes(
   }
 }
 
+/** 规则检测共享只读上下文：已剔除受控 scene 子元素与尚未定稿的草稿图形。 */
+export interface RuleInspectionContext {
+  readonly document: CanvasDocument
+  readonly settledNodes: readonly CanvasElement[]
+  readonly settledConnectors: readonly ConnectorElement[]
+  readonly overlapRatioThreshold: number
+}
+
+/** 面向对象规则策略接口：每类画布结构体检规则独立封装检测逻辑，满足开闭原则。 */
+export interface CanvasInspectionRule {
+  readonly category: CanvasRuleCategory
+  detect(ctx: RuleInspectionContext): CanvasRuleFinding | undefined
+}
+
+/** 规则策略 1：检测未接入任何自由连线的孤立图形节点。 */
+export class IsolatedNodeRule implements CanvasInspectionRule {
+  public readonly category: CanvasRuleCategory = 'isolated-node'
+
+  public detect(ctx: RuleInspectionContext): CanvasRuleFinding | undefined {
+    return detectIsolatedNodes(ctx.document, ctx.settledNodes, ctx.settledConnectors)
+  }
+}
+
+/** 规则策略 2：检测包围盒交集面积超过阈值的重叠遮挡元素。 */
+export class OverlappingElementsRule implements CanvasInspectionRule {
+  public readonly category: CanvasRuleCategory = 'overlapping-elements'
+
+  public detect(ctx: RuleInspectionContext): CanvasRuleFinding | undefined {
+    return detectOverlappingElements(ctx.document, ctx.settledNodes, ctx.overlapRatioThreshold)
+  }
+}
+
+/** 规则策略 3：检测双向互连环路与主轴流向逆序折返连线。 */
+export class HierarchyDisorderRule implements CanvasInspectionRule {
+  public readonly category: CanvasRuleCategory = 'hierarchy-disorder'
+
+  public detect(ctx: RuleInspectionContext): CanvasRuleFinding | undefined {
+    return detectHierarchyDisorder(ctx.document, ctx.settledConnectors)
+  }
+}
+
+/** 规则策略 4：检测相同类型自由节点的重复文案。 */
+export class DuplicateContentRule implements CanvasInspectionRule {
+  public readonly category: CanvasRuleCategory = 'duplicate-content'
+
+  public detect(ctx: RuleInspectionContext): CanvasRuleFinding | undefined {
+    return detectDuplicateContent(ctx.document, ctx.settledNodes)
+  }
+}
+
+/** 规则策略 5：检测尚未填写说明标题的空白自由图形节点。 */
+export class UnnamedShapeRule implements CanvasInspectionRule {
+  public readonly category: CanvasRuleCategory = 'unnamed-shape'
+
+  public detect(ctx: RuleInspectionContext): CanvasRuleFinding | undefined {
+    return detectUnnamedShapes(ctx.document, ctx.settledNodes)
+  }
+}
+
+/** 默认规则策略注册顺序：优先输出 warning 级别拓扑/几何风险，再输出 info 级别语义建议。 */
+export const DEFAULT_CANVAS_INSPECTION_RULES: readonly CanvasInspectionRule[] = [
+  new IsolatedNodeRule(),
+  new OverlappingElementsRule(),
+  new HierarchyDisorderRule(),
+  new DuplicateContentRule(),
+  new UnnamedShapeRule(),
+]
+
+/** 画布结构健康体检规则引擎：聚合多条 CanvasInspectionRule 策略并汇总健康评分。 */
+export class CanvasRuleEngine {
+  private readonly rules: readonly CanvasInspectionRule[]
+
+  constructor(rules: readonly CanvasInspectionRule[] = DEFAULT_CANVAS_INSPECTION_RULES) {
+    this.rules = [...rules]
+  }
+
+  public getRules(): readonly CanvasInspectionRule[] {
+    return [...this.rules]
+  }
+
+  public inspect(document: CanvasDocument, options: InspectCanvasOptions = {}): CanvasInspectionReport {
+    const activeCategories = new Set<CanvasRuleCategory>(
+      options.categories ?? ALL_CANVAS_RULE_CATEGORIES,
+    )
+    const overlapThreshold = options.overlapRatioThreshold ?? DEFAULT_OVERLAP_RATIO_THRESHOLD
+    const draftIds = options.draftElementIds ?? []
+
+    const allElements = Object.values(document.elements)
+    const visibleNodes = allElements.filter(
+      (element) => element.type !== 'connector' && element.type !== 'scene',
+    )
+    // 排除隶属 scene 的受控模板子元素与连线，防止对海报叠加背景与表格单元格误报
+    const freeNodes = visibleNodes.filter((element) => element.sceneId === undefined)
+    const connectors = allElements.filter(
+      (element): element is ConnectorElement => element.type === 'connector',
+    )
+    const freeConnectors = connectors.filter((connector) => connector.sceneId === undefined)
+    const scenes = allElements.filter((element) => element.type === 'scene')
+
+    // 尚未定稿的元素视同尚未参与构图：自身与两端连着它的连线都不参与规则检出
+    let settledNodes = freeNodes
+    let settledConnectors = freeConnectors
+    if (draftIds.length > 0) {
+      const draftSet = new Set(draftIds)
+      settledNodes = freeNodes.filter((node) => !draftSet.has(node.id))
+      settledConnectors = freeConnectors.filter(
+        (connector) => !draftSet.has(connector.fromId) && !draftSet.has(connector.toId),
+      )
+    }
+
+    const context: RuleInspectionContext = {
+      document,
+      settledNodes,
+      settledConnectors,
+      overlapRatioThreshold: overlapThreshold,
+    }
+
+    const findings: CanvasRuleFinding[] = []
+    for (const rule of this.rules) {
+      if (!activeCategories.has(rule.category)) continue
+      const finding = rule.detect(context)
+      if (finding !== undefined) {
+        findings.push(finding)
+      }
+    }
+
+    const penalty = findings.reduce((sum, item) => sum + (item.severity === 'warning' ? 18 : 8), 0)
+    const score = Math.max(0, 100 - penalty)
+    const summary =
+      findings.length === 0
+        ? `画布健康评分 100 分（共 ${visibleNodes.length} 个可见元素、${connectors.length} 条连线），未发现结构异常。`
+        : `画布健康评分 ${score} 分，检出 ${findings.length} 项结构建议：${findings.map((item) => item.title).join('；')}。`
+
+    return {
+      score,
+      summary,
+      counts: {
+        totalVisibleNodes: visibleNodes.length,
+        freeVisibleNodes: freeNodes.length,
+        connectors: connectors.length,
+        scenes: scenes.length,
+        findings: findings.length,
+      },
+      findings,
+    }
+  }
+}
+
+const defaultCanvasRuleEngine = new CanvasRuleEngine()
+
 /** 对画布文档执行离线纯规则结构健康检测，产出结构化体检报告。 */
 export function inspectCanvasDocument(
   document: CanvasDocument,
   options: InspectCanvasOptions = {},
 ): CanvasInspectionReport {
-  const activeCategories = new Set<CanvasRuleCategory>(
-    options.categories ?? ALL_CANVAS_RULE_CATEGORIES,
-  )
-  const overlapThreshold = options.overlapRatioThreshold ?? DEFAULT_OVERLAP_RATIO_THRESHOLD
-  const draftIds = options.draftElementIds ?? []
-
-  const allElements = Object.values(document.elements)
-  const visibleNodes = allElements.filter(
-    (element) => element.type !== 'connector' && element.type !== 'scene',
-  )
-  // 排除隶属 scene 的受控模板子元素与连线，防止对海报叠加背景与表格单元格误报
-  const freeNodes = visibleNodes.filter((element) => element.sceneId === undefined)
-  const connectors = allElements.filter(
-    (element): element is ConnectorElement => element.type === 'connector',
-  )
-  const freeConnectors = connectors.filter((connector) => connector.sceneId === undefined)
-  const scenes = allElements.filter((element) => element.type === 'scene')
-
-  // 尚未定稿的元素视同尚未参与构图：自身与两端连着它的连线都不参与规则检出
-  let settledNodes = freeNodes
-  let settledConnectors = freeConnectors
-  if (draftIds.length > 0) {
-    const draftSet = new Set(draftIds)
-    settledNodes = freeNodes.filter((node) => !draftSet.has(node.id))
-    settledConnectors = freeConnectors.filter(
-      (connector) => !draftSet.has(connector.fromId) && !draftSet.has(connector.toId),
-    )
-  }
-
-  const findings: CanvasRuleFinding[] = []
-  if (activeCategories.has('isolated-node')) {
-    const finding = detectIsolatedNodes(document, settledNodes, settledConnectors)
-    if (finding !== undefined) findings.push(finding)
-  }
-  if (activeCategories.has('overlapping-elements')) {
-    const finding = detectOverlappingElements(document, settledNodes, overlapThreshold)
-    if (finding !== undefined) findings.push(finding)
-  }
-  if (activeCategories.has('hierarchy-disorder')) {
-    const finding = detectHierarchyDisorder(document, settledConnectors)
-    if (finding !== undefined) findings.push(finding)
-  }
-  if (activeCategories.has('duplicate-content')) {
-    const finding = detectDuplicateContent(document, settledNodes)
-    if (finding !== undefined) findings.push(finding)
-  }
-  if (activeCategories.has('unnamed-shape')) {
-    const finding = detectUnnamedShapes(document, settledNodes)
-    if (finding !== undefined) findings.push(finding)
-  }
-
-  const penalty = findings.reduce((sum, item) => sum + (item.severity === 'warning' ? 18 : 8), 0)
-  const score = Math.max(0, 100 - penalty)
-  const summary =
-    findings.length === 0
-      ? `画布健康评分 100 分（共 ${visibleNodes.length} 个可见元素、${connectors.length} 条连线），未发现结构异常。`
-      : `画布健康评分 ${score} 分，检出 ${findings.length} 项结构建议：${findings.map((item) => item.title).join('；')}。`
-
-  return {
-    score,
-    summary,
-    counts: {
-      totalVisibleNodes: visibleNodes.length,
-      freeVisibleNodes: freeNodes.length,
-      connectors: connectors.length,
-      scenes: scenes.length,
-      findings: findings.length,
-    },
-    findings,
-  }
+  return defaultCanvasRuleEngine.inspect(document, options)
 }

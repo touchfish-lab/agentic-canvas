@@ -76,7 +76,7 @@ export function clearCanvasPromptQueue(
   try {
     storage?.removeItem(key(canvasId))
   } catch {
-    // ignore
+    // 忽略存储移除异常
   }
 }
 

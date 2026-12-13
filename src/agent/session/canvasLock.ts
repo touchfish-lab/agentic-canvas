@@ -119,7 +119,7 @@ export class CanvasAgentLock {
     try {
       this.storage.removeItem(this.key)
     } catch {
-      // ignore
+      // 忽略存储移除异常
     }
   }
 }

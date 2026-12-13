@@ -151,7 +151,7 @@ interface ConversationSession {
   readonly awaitingCallIds: Set<string>
 }
 
-class MockRuntimeImpl implements ScriptedRuntime {
+export class MockAgentRuntime implements ScriptedRuntime {
   private readonly deps: RuntimeDeps
   private readonly planTurn?: MockTurnPlanner
   private readonly streamToolArgs?: MockToolArgsStreamOptions
@@ -419,6 +419,6 @@ export function createMockRuntimeProvider(
 ): AgentRuntimeProvider {
   return {
     id: 'mock',
-    createRuntime: (deps) => new MockRuntimeImpl(deps, options),
+    createRuntime: (deps) => new MockAgentRuntime(deps, options),
   }
 }

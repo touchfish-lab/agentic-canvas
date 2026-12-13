@@ -133,7 +133,7 @@ function abortToFailure(call: ToolCall, error: unknown): ToolExecutionFailure {
 }
 
 /**
- * 创建 Tool Registry 实例(任务 1.1)。
+ * Tool Registry 默认面向对象实现（任务 1.1）。
  *
  * 行为约定:
  * - register 重名注册**抛错**而非返回错误——注册发生在装配期,重名属于编程错误,
@@ -145,14 +145,14 @@ function abortToFailure(call: ToolCall, error: unknown): ToolExecutionFailure {
  * - dryRun 与 execute 共享同一查表与结构校验,函数形态 handler 无 dry-run 路径,
  *   对其调用 dryRun 返回 internal_error 错误结果。
  */
-export function createToolRegistry(): BuiltinToolRegistry {
-  const entries = new Map<string, RegistryEntry>()
+export class DefaultToolRegistry implements BuiltinToolRegistry {
+  private readonly entries = new Map<string, RegistryEntry>()
 
-  const register = (def: ToolDefinition, handler: RegisterableToolHandler): void => {
+  public register(def: ToolDefinition, handler: RegisterableToolHandler): void {
     if (typeof def.name !== 'string' || def.name === '') {
       throw new Error('工具注册失败: name 必须是非空字符串')
     }
-    if (entries.has(def.name)) {
+    if (this.entries.has(def.name)) {
       throw new Error(`工具重名注册被拒绝: '${def.name}' 已注册`)
     }
     const isFunctionForm = typeof handler === 'function'
@@ -167,100 +167,110 @@ export function createToolRegistry(): BuiltinToolRegistry {
         `工具 '${def.name}' 注册失败: handler 必须是函数形态(ToolHandler)或含 execute/dryRun 的对象形态(BuiltinToolHandler)`,
       )
     }
-    entries.set(def.name, { def, handler })
+    this.entries.set(def.name, { def, handler })
   }
 
-  const lookup = (call: ToolCall): RegistryEntry | undefined => entries.get(call.toolName)
+  public unregister(name: string): boolean {
+    return this.entries.delete(name)
+  }
 
-  const structurallyValidate = (
+  public has(name: string): boolean {
+    return this.entries.has(name)
+  }
+
+  /** 深拷贝返回：调用方（Runtime 翻译层）拿到的定义不可反向影响注册表内的校验 schema。 */
+  public list(): readonly ToolDefinition[] {
+    return [...this.entries.values()].map(
+      (entry) => JSON.parse(JSON.stringify(entry.def)) as ToolDefinition,
+    )
+  }
+
+  public async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
+    const entry = this.lookup(call)
+    if (entry === undefined) {
+      const known = [...this.entries.keys()].join(', ') || '(空)'
+      return failureOf(
+        call,
+        'unknown_tool',
+        `未知工具 '${call.toolName}':请从已注册工具中选择(${known})`,
+      )
+    }
+    const invalid = this.structurallyValidate(call, entry)
+    if (invalid !== undefined) {
+      return invalid
+    }
+    try {
+      const result =
+        typeof entry.handler === 'function'
+          ? await entry.handler(call.input, ctx)
+          : await entry.handler.execute(call, ctx)
+      return { ...result, toolName: entry.def.name, callId: call.callId }
+    } catch (error) {
+      return abortToFailure(call, error)
+    }
+  }
+
+  public async dryRun(call: ToolCall, ctx: ToolExecutionContext): Promise<DryRunResult> {
+    const entry = this.lookup(call)
+    if (entry === undefined) {
+      const known = [...this.entries.keys()].join(', ') || '(空)'
+      return {
+        kind: 'error',
+        error: failureOf(
+          call,
+          'unknown_tool',
+          `未知工具 '${call.toolName}':请从已注册工具中选择(${known})`,
+        ),
+      }
+    }
+    const invalid = this.structurallyValidate(call, entry)
+    if (invalid !== undefined) {
+      return { kind: 'error', error: invalid }
+    }
+    if (typeof entry.handler === 'function') {
+      return {
+        kind: 'error',
+        error: failureOf(
+          call,
+          'internal_error',
+          `工具 '${call.toolName}' 不支持 dry-run:函数形态 handler 未提供计划路径`,
+        ),
+      }
+    }
+    try {
+      const outcome = await entry.handler.dryRun(call, ctx)
+      if (outcome.kind === 'plan') {
+        return {
+          kind: 'plan',
+          plan: { ...outcome.plan, toolName: entry.def.name, callId: call.callId },
+        }
+      }
+      return {
+        kind: 'error',
+        error: { ...outcome.error, toolName: entry.def.name, callId: call.callId },
+      }
+    } catch (error) {
+      return { kind: 'error', error: abortToFailure(call, error) }
+    }
+  }
+
+  private lookup(call: ToolCall): RegistryEntry | undefined {
+    return this.entries.get(call.toolName)
+  }
+
+  private structurallyValidate(
     call: ToolCall,
     entry: RegistryEntry,
-  ): ToolExecutionFailure | undefined => {
+  ): ToolExecutionFailure | undefined {
     const issues = validateSchema(call.input, entry.def.inputSchema)
     const first = issues[0]
     return first === undefined
       ? undefined
       : failureOf(call, 'invalid_params', first.message, first.path)
   }
+}
 
-  return {
-    register,
-
-    unregister: (name: string): boolean => entries.delete(name),
-
-    has: (name: string): boolean => entries.has(name),
-
-    // 深拷贝返回:调用方(Runtime 翻译层)拿到的定义不可反向影响注册表内的校验 schema
-    list: (): readonly ToolDefinition[] =>
-      [...entries.values()].map((entry) => JSON.parse(JSON.stringify(entry.def)) as ToolDefinition),
-
-    async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
-      const entry = lookup(call)
-      if (entry === undefined) {
-        const known = [...entries.keys()].join(', ') || '(空)'
-        return failureOf(
-          call,
-          'unknown_tool',
-          `未知工具 '${call.toolName}':请从已注册工具中选择(${known})`,
-        )
-      }
-      const invalid = structurallyValidate(call, entry)
-      if (invalid !== undefined) {
-        return invalid
-      }
-      try {
-        const result =
-          typeof entry.handler === 'function'
-            ? await entry.handler(call.input, ctx)
-            : await entry.handler.execute(call, ctx)
-        return { ...result, toolName: entry.def.name, callId: call.callId }
-      } catch (error) {
-        return abortToFailure(call, error)
-      }
-    },
-
-    async dryRun(call: ToolCall, ctx: ToolExecutionContext): Promise<DryRunResult> {
-      const entry = lookup(call)
-      if (entry === undefined) {
-        const known = [...entries.keys()].join(', ') || '(空)'
-        return {
-          kind: 'error',
-          error: failureOf(
-            call,
-            'unknown_tool',
-            `未知工具 '${call.toolName}':请从已注册工具中选择(${known})`,
-          ),
-        }
-      }
-      const invalid = structurallyValidate(call, entry)
-      if (invalid !== undefined) {
-        return { kind: 'error', error: invalid }
-      }
-      if (typeof entry.handler === 'function') {
-        return {
-          kind: 'error',
-          error: failureOf(
-            call,
-            'internal_error',
-            `工具 '${call.toolName}' 不支持 dry-run:函数形态 handler 未提供计划路径`,
-          ),
-        }
-      }
-      try {
-        const outcome = await entry.handler.dryRun(call, ctx)
-        if (outcome.kind === 'plan') {
-          return {
-            kind: 'plan',
-            plan: { ...outcome.plan, toolName: entry.def.name, callId: call.callId },
-          }
-        }
-        return {
-          kind: 'error',
-          error: { ...outcome.error, toolName: entry.def.name, callId: call.callId },
-        }
-      } catch (error) {
-        return { kind: 'error', error: abortToFailure(call, error) }
-      }
-    },
-  }
+/** 创建 Tool Registry 实例（工厂包装，向后兼容既有调用方）。 */
+export function createToolRegistry(): BuiltinToolRegistry {
+  return new DefaultToolRegistry()
 }

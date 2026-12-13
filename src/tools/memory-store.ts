@@ -27,124 +27,135 @@ export interface MemoryStore extends ToolStorePort {
   getTransactions(): readonly AttributedTransaction[]
 }
 
-/** 创建内存版 store。 */
-export function createMemoryStore(): MemoryStore {
-  const elements = new Map<string, MemoryElement>()
-  const transactions: AttributedTransaction[] = []
-  const createdAt = Date.now()
+/** 内存版工具存储适配器类：基于暂存副本预演保证事务原子性与连线不变量。 */
+export class InMemoryToolStore implements MemoryStore {
+  private readonly elements = new Map<string, MemoryElement>()
+  private readonly transactions: AttributedTransaction[] = []
+  private readonly createdAt = Date.now()
+
+  public apply(transaction: AttributedTransaction): {
+    transactionId: string
+    affectedIds: readonly string[]
+  } {
+    if (typeof transaction.id !== 'string' || transaction.id === '') {
+      throw new ToolExecutionAbort('事务缺少有效 id')
+    }
+    if (!Array.isArray(transaction.operations)) {
+      throw new ToolExecutionAbort(`事务 '${transaction.id}' 的 operations 必须是数组`)
+    }
+
+    // 暂存副本上预演全部操作:任一不变量被破坏即整体拒绝;同时追踪受影响元素
+    const staged = new Map(this.elements)
+    const affected = new Set<string>()
+    for (const operation of transaction.operations) {
+      if (typeof operation !== 'object' || operation === null || !('kind' in operation)) {
+        throw new ToolExecutionAbort(`事务 '${transaction.id}' 包含非法操作`)
+      }
+      if (operation.kind === 'create') {
+        const element = operation.element
+        if (typeof element !== 'object' || element === null || Array.isArray(element)) {
+          throw new ToolExecutionAbort(`事务 '${transaction.id}' 的 create 操作缺少元素负载`)
+        }
+        const id = element.id
+        if (typeof id !== 'string' || id === '') {
+          throw new ToolExecutionAbort(`事务 '${transaction.id}' 的 create 操作缺少有效元素 id`)
+        }
+        if (staged.has(id)) {
+          throw new ToolExecutionAbort(`create 操作被拒绝: 元素 id '${id}' 已存在(重复 ID)`)
+        }
+        // connector 不变量:两端引用必须已存在(含同事务内先创建的元素)
+        if (element.type === 'connector') {
+          for (const endpoint of ['fromId', 'toId'] as const) {
+            const ref = element[endpoint]
+            if (typeof ref !== 'string' || ref === '') {
+              throw new ToolExecutionAbort(
+                `connector '${id}' 缺少有效 ${endpoint}: 连线两端必须指向已存在的元素`,
+              )
+            }
+            if (!staged.has(ref)) {
+              throw new ToolExecutionAbort(
+                `connector '${id}' 的 ${endpoint} '${ref}' 引用的元素不存在(悬挂引用)`,
+              )
+            }
+          }
+        }
+        staged.set(id, { ...element })
+        affected.add(id)
+      } else if (operation.kind === 'update') {
+        if (!staged.has(operation.elementId)) {
+          throw new ToolExecutionAbort(
+            `update 操作被拒绝: 目标元素 '${operation.elementId}' 不存在`,
+          )
+        }
+        if (
+          typeof operation.patch !== 'object' ||
+          operation.patch === null ||
+          Array.isArray(operation.patch)
+        ) {
+          throw new ToolExecutionAbort(
+            `update 操作被拒绝: 元素 '${operation.elementId}' 的 patch 必须是对象`,
+          )
+        }
+        staged.set(operation.elementId, {
+          ...this.mustGet(staged, operation.elementId),
+          ...operation.patch,
+        })
+        affected.add(operation.elementId)
+      } else if (operation.kind === 'delete') {
+        if (!staged.has(operation.elementId)) {
+          throw new ToolExecutionAbort(
+            `delete 操作被拒绝: 目标元素 '${operation.elementId}' 不存在`,
+          )
+        }
+        staged.delete(operation.elementId)
+        affected.add(operation.elementId)
+      } else {
+        throw new ToolExecutionAbort(`事务 '${transaction.id}' 包含未知操作 kind`)
+      }
+    }
+
+    // 预演全部通过,一次性提交(事务原子性)
+    this.elements.clear()
+    for (const [id, element] of staged) {
+      this.elements.set(id, element)
+    }
+    this.transactions.push(transaction)
+    return { transactionId: transaction.id, affectedIds: [...affected] }
+  }
+
+  public getDocument(): CanvasDocument {
+    return {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      id: 'memory-document',
+      title: '内存测试画布',
+      // 宽形状负载投影为 CanvasElement:内存版只承载测试数据,字段合法性由写入侧校验
+      elements: Object.fromEntries(this.elements) as unknown as Readonly<
+        Record<string, CanvasElement>
+      >,
+      createdAt: this.createdAt,
+      updatedAt: this.transactions.at(-1)?.hlc.physical ?? this.createdAt,
+    }
+  }
+
+  public getElements(): ReadonlyMap<string, MemoryElement> {
+    return new Map(this.elements)
+  }
+
+  public getTransactions(): readonly AttributedTransaction[] {
+    return [...this.transactions]
+  }
 
   /** 读取元素,不存在视为内部错误(前置检查已保证存在)。 */
-  const mustGet = (staged: Map<string, MemoryElement>, id: string): MemoryElement => {
+  private mustGet(staged: Map<string, MemoryElement>, id: string): MemoryElement {
     const existing = staged.get(id)
     if (existing === undefined) {
       throw new Error(`内部错误: 元素 '${id}' 应已存在`)
     }
     return existing
   }
+}
 
-  return {
-    apply(transaction: AttributedTransaction): {
-      transactionId: string
-      affectedIds: readonly string[]
-    } {
-      if (typeof transaction.id !== 'string' || transaction.id === '') {
-        throw new ToolExecutionAbort('事务缺少有效 id')
-      }
-      if (!Array.isArray(transaction.operations)) {
-        throw new ToolExecutionAbort(`事务 '${transaction.id}' 的 operations 必须是数组`)
-      }
-
-      // 暂存副本上预演全部操作:任一不变量被破坏即整体拒绝;同时追踪受影响元素
-      const staged = new Map(elements)
-      const affected = new Set<string>()
-      for (const operation of transaction.operations) {
-        if (typeof operation !== 'object' || operation === null || !('kind' in operation)) {
-          throw new ToolExecutionAbort(`事务 '${transaction.id}' 包含非法操作`)
-        }
-        if (operation.kind === 'create') {
-          const element = operation.element
-          if (typeof element !== 'object' || element === null || Array.isArray(element)) {
-            throw new ToolExecutionAbort(`事务 '${transaction.id}' 的 create 操作缺少元素负载`)
-          }
-          const id = element.id
-          if (typeof id !== 'string' || id === '') {
-            throw new ToolExecutionAbort(`事务 '${transaction.id}' 的 create 操作缺少有效元素 id`)
-          }
-          if (staged.has(id)) {
-            throw new ToolExecutionAbort(`create 操作被拒绝: 元素 id '${id}' 已存在(重复 ID)`)
-          }
-          // connector 不变量:两端引用必须已存在(含同事务内先创建的元素)
-          if (element.type === 'connector') {
-            for (const endpoint of ['fromId', 'toId'] as const) {
-              const ref = element[endpoint]
-              if (typeof ref !== 'string' || ref === '') {
-                throw new ToolExecutionAbort(
-                  `connector '${id}' 缺少有效 ${endpoint}: 连线两端必须指向已存在的元素`,
-                )
-              }
-              if (!staged.has(ref)) {
-                throw new ToolExecutionAbort(
-                  `connector '${id}' 的 ${endpoint} '${ref}' 引用的元素不存在(悬挂引用)`,
-                )
-              }
-            }
-          }
-          staged.set(id, { ...element })
-          affected.add(id)
-        } else if (operation.kind === 'update') {
-          if (!staged.has(operation.elementId)) {
-            throw new ToolExecutionAbort(
-              `update 操作被拒绝: 目标元素 '${operation.elementId}' 不存在`,
-            )
-          }
-          if (
-            typeof operation.patch !== 'object' ||
-            operation.patch === null ||
-            Array.isArray(operation.patch)
-          ) {
-            throw new ToolExecutionAbort(
-              `update 操作被拒绝: 元素 '${operation.elementId}' 的 patch 必须是对象`,
-            )
-          }
-          staged.set(operation.elementId, {
-            ...mustGet(staged, operation.elementId),
-            ...operation.patch,
-          })
-          affected.add(operation.elementId)
-        } else if (operation.kind === 'delete') {
-          if (!staged.has(operation.elementId)) {
-            throw new ToolExecutionAbort(
-              `delete 操作被拒绝: 目标元素 '${operation.elementId}' 不存在`,
-            )
-          }
-          staged.delete(operation.elementId)
-          affected.add(operation.elementId)
-        } else {
-          throw new ToolExecutionAbort(`事务 '${transaction.id}' 包含未知操作 kind`)
-        }
-      }
-
-      // 预演全部通过,一次性提交(事务原子性)
-      elements.clear()
-      for (const [id, element] of staged) {
-        elements.set(id, element)
-      }
-      transactions.push(transaction)
-      return { transactionId: transaction.id, affectedIds: [...affected] }
-    },
-
-    getDocument: (): CanvasDocument => ({
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      id: 'memory-document',
-      title: '内存测试画布',
-      // 宽形状负载投影为 CanvasElement:内存版只承载测试数据,字段合法性由写入侧校验
-      elements: Object.fromEntries(elements) as unknown as Readonly<Record<string, CanvasElement>>,
-      createdAt,
-      updatedAt: transactions.at(-1)?.hlc.physical ?? createdAt,
-    }),
-
-    getElements: (): ReadonlyMap<string, MemoryElement> => new Map(elements),
-
-    getTransactions: (): readonly AttributedTransaction[] => [...transactions],
-  }
+/** 创建内存版 store。 */
+export function createMemoryStore(): MemoryStore {
+  return new InMemoryToolStore()
 }

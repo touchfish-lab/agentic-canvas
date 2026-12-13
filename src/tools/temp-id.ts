@@ -25,39 +25,52 @@ export function isTempId(ref: string): boolean {
   return ref.startsWith(TEMP_ID_PREFIX)
 }
 
-/** 绑定非法时抛出,错误信息面向开发者(面向模型的错误由校验器产出)。 */
-export function createTempIdScope(allocateRealId: RealIdAllocator): TempIdMapper {
-  const map = new Map<string, string>()
+/** episode 级临时引用映射器类：封装 tempId 与真实元素 ID 的单次绑定与解析。 */
+export class EpisodeTempIdMapper implements TempIdMapper {
+  private readonly map = new Map<string, string>()
+  private readonly allocator: RealIdAllocator
 
-  const allocate = (): string => {
-    const id = allocateRealId()
+  constructor(allocateRealId: RealIdAllocator) {
+    this.allocator = allocateRealId
+  }
+
+  public allocateRealId(): string {
+    const id = this.allocator()
     if (isTempId(id)) {
       throw new Error(`真实 ID 不得以 '${TEMP_ID_PREFIX}' 开头: ${id}`)
     }
     return id
   }
 
-  return {
-    allocateRealId: allocate,
-    bind(tempId, realId) {
-      if (!isTempId(tempId)) {
-        throw new Error(`tempId 必须以 '${TEMP_ID_PREFIX}' 开头: ${tempId}`)
-      }
-      if (map.has(tempId)) {
-        throw new Error(`tempId 重复绑定: ${tempId}`)
-      }
-      if (isTempId(realId)) {
-        throw new Error(`真实 ID 不得以 '${TEMP_ID_PREFIX}' 开头: ${realId}`)
-      }
-      map.set(tempId, realId)
-    },
-    resolve(ref) {
-      if (!isTempId(ref)) {
-        return { kind: 'real', id: ref }
-      }
-      const bound = map.get(ref)
-      return bound !== undefined ? { kind: 'real', id: bound } : { kind: 'unbound', tempId: ref }
-    },
-    bindings: () => new Map(map),
+  public bind(tempId: string, realId: string): void {
+    if (!isTempId(tempId)) {
+      throw new Error(`tempId 必须以 '${TEMP_ID_PREFIX}' 开头: ${tempId}`)
+    }
+    if (this.map.has(tempId)) {
+      throw new Error(`tempId 重复绑定: ${tempId}`)
+    }
+    if (isTempId(realId)) {
+      throw new Error(`真实 ID 不得以 '${TEMP_ID_PREFIX}' 开头: ${realId}`)
+    }
+    this.map.set(tempId, realId)
   }
+
+  public resolve(
+    ref: string,
+  ): { readonly kind: 'real'; readonly id: string } | { readonly kind: 'unbound'; readonly tempId: string } {
+    if (!isTempId(ref)) {
+      return { kind: 'real', id: ref }
+    }
+    const bound = this.map.get(ref)
+    return bound !== undefined ? { kind: 'real', id: bound } : { kind: 'unbound', tempId: ref }
+  }
+
+  public bindings(): ReadonlyMap<string, string> {
+    return new Map(this.map)
+  }
+}
+
+/** 绑定非法时抛出,错误信息面向开发者(面向模型的错误由校验器产出)。 */
+export function createTempIdScope(allocateRealId: RealIdAllocator): TempIdMapper {
+  return new EpisodeTempIdMapper(allocateRealId)
 }
