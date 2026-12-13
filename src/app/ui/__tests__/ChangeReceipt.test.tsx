@@ -214,6 +214,7 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
       expect(container.querySelectorAll('[data-element-id]')).toHaveLength(6)
     })
 
+    fireEvent.click(screen.getByTestId('drawer-close-btn'))
     const docked = screen.getByTestId('command-bar-docked')
     const dockedInput = within(docked).getByLabelText('指令输入') as HTMLTextAreaElement
     fireEvent.change(dockedInput, { target: { value: '请清空全部元素' } })

@@ -11,7 +11,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
 import { WORKBENCH_PREFS_KEY } from '../modelConfigPreference'
 
@@ -88,7 +88,11 @@ describe('#197 真实 App 多视图切换 exec-live-status 唯一性', () => {
     fireEvent.change(input, { target: { value: '检查当前画布' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
-    // 1. 默认抽屉收起态：由统一指令栏承载唯一 exec-live-status
+    // 1. 首轮自动展开，手动收起后由统一指令栏承载唯一 exec-live-status
+    expect(
+      await within(screen.getByTestId('right-workbench')).findByTestId('exec-live-status'),
+    ).toBeVisible()
+    fireEvent.click(screen.getByTestId('drawer-close-btn'))
     await waitFor(() => {
       expect(screen.getAllByTestId('exec-live-status')).toHaveLength(1)
     })

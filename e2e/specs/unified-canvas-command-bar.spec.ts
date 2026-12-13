@@ -50,8 +50,8 @@ test.describe('统一画布指令栏（#192）', () => {
     await expect(
       page.locator('.canvas-frame svg g[data-layer="nodes"] g[data-element-id]').first(),
     ).toBeVisible()
-    await expect(page.getByTestId('command-bar-docked')).toBeVisible()
-    await ensureRightDrawerOpen(page)
+    await expect(page.getByTestId('command-bar-collapsed')).toBeVisible()
+    await expect(page.locator('textarea[data-agent-input]')).toHaveCount(1)
     await expect(
       page.getByTestId('right-workbench').getByTestId('exec-episode-summary').first(),
     ).toContainText('1 次工具调用 · 影响 6 个元素')
@@ -220,5 +220,27 @@ test.describe('统一画布指令栏（#192）', () => {
     await expect(input).toBeFocused()
     await page.getByTestId('shortcuts-hint-close').click()
     await expect(hint).toHaveCount(0)
+  })
+  test('@F4.9 首轮问答自动显示回复，收起后继续发送不再展开', async ({ page }) => {
+    await openBlankCanvasWorkspace(page)
+    const launcher = page.getByTestId('command-bar-launcher')
+    const input = launcher.getByLabel('指令输入')
+    await input.fill('你能搜索了吗')
+    await input.press('Enter')
+    const drawer = page.getByTestId('right-workbench')
+    await expect(launcher).toHaveCount(0)
+    await expect(page.getByTestId('canvas-title')).toHaveText('你能搜索了吗')
+    await expect(page.getByTestId('command-bar-collapsed')).toBeVisible()
+    await expect(page.locator('textarea[data-agent-input]')).toHaveCount(1)
+    await expect(drawer.locator('textarea[data-agent-input]')).toBeVisible()
+    await expect(drawer.getByText('没有找到与「你能搜索了吗」匹配的元素。')).toBeVisible()
+
+    await page.getByTestId('drawer-close-btn').click()
+    const docked = page.getByTestId('command-bar-docked').getByLabel('指令输入')
+    await docked.fill('生成示例流程图')
+    await docked.press('Enter')
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
+    await expect(drawer).toBeHidden()
+    await expect(docked).toBeVisible()
   })
 })

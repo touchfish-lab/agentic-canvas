@@ -4055,6 +4055,7 @@ function WorkspaceShell({
   const handleFirstPrompt = (text: string) => {
     dismissLauncher()
     if (
+      text &&
       activeSession &&
       isDefaultUntitledTitle(activeSession.title) &&
       !activeSession.transactions?.length &&
@@ -5191,7 +5192,12 @@ function WorkspaceShell({
         commandBar={
           view === 'canvas' ? (
             <CanvasCommandBar
-              onFirstPrompt={handleFirstPrompt}
+              onFirstPrompt={(text) => {
+                handleFirstPrompt(text)
+                if (zenMode) return
+                setRightCollapsed(false)
+                openRightTab('agent')
+              }}
               modelControls={modelControls}
               ref={commandBarRef}
               isEmptyCanvas={showCenterLauncher}
