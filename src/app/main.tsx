@@ -22,6 +22,7 @@ import '@fontsource/noto-serif-sc/chinese-simplified-700.css'
 import '@fontsource/noto-serif-sc/chinese-simplified-900.css'
 import './styles.css'
 import './styles/workbench.css'
+import './styles/smart-arrange.css'
 import './styles/themes.css'
 
 createRoot(document.getElementById('root')!).render(
