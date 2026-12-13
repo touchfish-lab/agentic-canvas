@@ -1,20 +1,20 @@
-/* 文字操作、紧凑工具和菜单共用四种语义色，嵌套在玻璃上的工具无需再次折射。 */
+/* 玻璃按钮通过边缘高光区分层次，嵌套在玻璃上的工具无需再次折射。 */
 .app-shell.is-workspace[data-preset] {
-  --control-accent: #0759bb;
   --control-danger: #ad2032;
-  --control-hover: color-mix(in srgb, var(--glass-blue) 10%, transparent);
-  --control-down: color-mix(in srgb, var(--glass-blue) 17%, transparent);
+  --control-hover: light-dark(#ffffff45, #ffffff12);
+  --control-down: var(--glass-tint);
   --control-rim: inset 0 1px 0 var(--glass-lip), inset 0 -1px 0 var(--glass-glint);
   --control-shadow:
     0 1px 3px var(--glass-edge), 0 4px 12px color-mix(in srgb, var(--glass-drop) 48%, transparent);
   &[data-theme='dark'] {
-    --control-accent: #abd5ff;
     --control-danger: #ffabb1;
   }
-  & button[data-tone] {
-    --button-wash: color-mix(in srgb, var(--glass-base) 42%, transparent);
+  & button.glass-button[data-tone] {
+    --lg-solid-contrast: var(--glass-base);
     --lg-inner-shadow: var(--control-rim);
-    --lg-specular-opacity: 0.55;
+    --lg-specular-opacity: 0.38;
+    --lg-brightness: 1;
+    --lg-saturation: 1;
     --lg-solid: var(--glass-base);
     background: transparent;
     border: 1px solid var(--glass-edge);
@@ -27,29 +27,21 @@
     transform: none;
   }
   & button[data-tone='primary'] {
-    --button-wash: color-mix(in srgb, var(--glass-blue) 16%, transparent);
-    background: var(--glass-row);
-    border-color: color-mix(in srgb, var(--glass-blue) 22%, transparent);
-    color: var(--control-accent);
     font-weight: 600;
-  }
-  & button[data-tone='danger'] {
-    --button-wash: color-mix(in srgb, var(--control-danger) 9%, transparent);
-    border-color: color-mix(in srgb, var(--control-danger) 22%, transparent);
-    color: var(--control-danger);
+    border-color: var(--glass-glint);
   }
   & button[data-tone]:is(:hover, :focus-visible):enabled {
     background-color: var(--control-hover);
     border-color: color-mix(in srgb, currentColor 22%, transparent);
     box-shadow: var(--control-rim), var(--control-shadow);
-    color: var(--control-accent);
+    color: var(--glass-ink);
   }
   & button[data-tone]:enabled:active {
     background-color: var(--control-down);
     box-shadow: inset 0 1px 3px var(--glass-edge);
   }
+  & button[data-tone='danger'],
   & button[data-tone='danger']:is(:hover, :focus-visible, :active):enabled {
-    background-color: var(--button-wash);
     color: var(--control-danger);
   }
   & button[data-tone] > .lg__content {
@@ -62,8 +54,8 @@
   & .sidebar.is-collapsed .sidebar-settings-btn[data-tone] > .lg__content {
     justify-content: center;
   }
-  & :is(.sidebar-import-btn, .sidebar-settings-btn)[data-tone] svg {
-    color: var(--control-accent);
+  & button[data-tone] svg {
+    color: inherit;
   }
   &
     :is(
@@ -147,7 +139,7 @@
       .selbar-icon-btn,
       .agent-copy-btn
     ):hover:enabled:not(.active):not([aria-pressed='true']) {
-    color: var(--control-accent);
+    color: var(--glass-ink);
     background-color: var(--control-hover);
   }
   &
@@ -162,17 +154,17 @@
     ) {
     border: 1px solid var(--glass-edge);
     border-radius: 999px;
-    background: var(--glass-row);
+    background: transparent;
     color: var(--glass-ink);
     box-shadow: var(--control-rim);
     font-weight: 500;
     &:hover:enabled {
       background: var(--control-hover);
-      color: var(--control-accent);
+      color: var(--glass-ink);
     }
     &:is(.selected, .active, [aria-checked='true']) {
       background: var(--glass-tint);
-      color: var(--control-accent);
+      color: var(--glass-ink);
       border-color: transparent;
       font-weight: 600;
     }
@@ -199,7 +191,7 @@
     }
   }
   @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-    & button[data-tone] {
+    & button.glass-button[data-tone] {
       background: var(--glass-base);
     }
   }

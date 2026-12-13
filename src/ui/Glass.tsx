@@ -41,11 +41,11 @@ export function GlassButton({
       className={`glass-button ${className ?? ''}`}
       data-tone={tone}
       radius="auto"
-      blur={5}
+      variant="clear"
       bezel={6}
       refraction={0.8}
       dispersion={0}
-      tint="var(--button-wash)"
+      tint="transparent"
     >
       {children}
     </LiquidGlass>

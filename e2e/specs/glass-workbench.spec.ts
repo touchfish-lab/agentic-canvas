@@ -200,3 +200,42 @@ for (const colorScheme of ['light', 'dark'] as const) {
     }
   })
 }
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`@F2.11 ${colorScheme} 玻璃按钮无染色，选中层仅用中性明暗，减少透明度时恢复实底`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme })
+    await openBlankCanvasWorkspace(page)
+    const clear = 'rgba(0, 0, 0, 0)'
+    const buttons = page.locator('.sidebar [data-tone],.command-bar-launcher-pill')
+    await expect(buttons).toHaveCount(6)
+    for (const button of await buttons.all()) {
+      await expect(button).toHaveClass(/lg--clear/)
+      await expect(button).toHaveCSS('background-color', clear)
+      await expect(button).toHaveCSS('background-image', 'none')
+      await expect(button.locator('.lg__tint')).toHaveCSS('background-color', clear)
+    }
+    const send = page.locator('.command-bar-shell .send-btn')
+    await expect(send).toHaveCSS('background-color', clear)
+    await expect(send).toHaveCSS('background-image', 'none')
+    for (const selector of ['[data-lens="tool"]', '.viewport-btn.active']) {
+      const lens = page.locator(selector)
+      await expect(lens).toHaveCSS('background-image', 'none')
+      await expect(lens).toHaveCSS('background-color', /^rgba\((\d+), \1, \1, 0\.\d+\)$/)
+    }
+    const create = page.locator('.new-canvas-btn')
+    await page.keyboard.press('Tab')
+    await create.focus()
+    await expect(create).toHaveCSS('outline-style', 'solid')
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setEmulatedMedia', {
+      features: [
+        { name: 'prefers-reduced-transparency', value: 'reduce' },
+        { name: 'prefers-color-scheme', value: colorScheme },
+      ],
+    })
+    await expect(create.locator('.lg__tint')).toHaveCSS('background-color', /^rgb\(/)
+    await expect(create.locator('.lg__specular')).toBeHidden()
+  })
+}
