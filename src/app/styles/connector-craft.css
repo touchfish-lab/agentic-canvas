@@ -1,0 +1,102 @@
+/* ==========================================================================
+   连线浮动精修工具条样式（issue #238）
+   所有可见文本字号 >= 12px，浅色 / 深色主题对比度满足 WCAG AA (>= 4.5:1)
+   ========================================================================== */
+
+.connector-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.connector-stroke-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.connector-stroke-swatch {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.22);
+  transition: transform 120ms ease;
+}
+
+.connector-stroke-swatch:hover,
+.connector-stroke-swatch:focus-visible {
+  transform: scale(1.12);
+}
+
+.connector-stroke-swatch.is-active {
+  box-shadow:
+    0 0 0 2px var(--surface, #ffffff),
+    0 0 0 3.5px var(--accent, #0f766e);
+}
+
+.app-shell[data-theme='dark'] .connector-stroke-swatch {
+  border-color: rgba(15, 23, 42, 0.9);
+  box-shadow: 0 0 0 1px rgba(248, 250, 252, 0.25);
+}
+
+.app-shell[data-theme='dark'] .connector-stroke-swatch.is-active {
+  box-shadow:
+    0 0 0 2px #111827,
+    0 0 0 3.5px #34d399;
+}
+
+.connector-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-3, #eef0f3);
+}
+
+.app-shell[data-theme='dark'] .connector-seg {
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.connector-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--muted, #475569);
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.connector-seg-btn:hover {
+  color: var(--text, #0f172a);
+}
+
+.connector-seg-btn.is-active {
+  background: var(--surface, #ffffff);
+  color: var(--text, #0f172a);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.app-shell[data-theme='dark'] .connector-seg-btn {
+  color: #cbd5e1;
+}
+
+.app-shell[data-theme='dark'] .connector-seg-btn:hover {
+  color: #f8fafc;
+}
+
+.app-shell[data-theme='dark'] .connector-seg-btn.is-active {
+  background: #1e293b;
+  color: #f8fafc;
+  box-shadow: 0 1px 3px rgba(2, 6, 23, 0.35);
+}

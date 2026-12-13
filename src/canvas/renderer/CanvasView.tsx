@@ -1925,32 +1925,31 @@ export function CanvasView({
         </g>
         {(connect !== null || reconnect !== null) &&
           (() => {
-            const activeOp = connect !== null
-              ? {
-                  start: connect.start,
-                  current: connect.current,
-                  targetId: connect.targetId,
-                  targetAnchor: connect.targetAnchor ?? oppositeSide(connect.fromAnchor),
-                  snappedPort: connect.snappedPort ?? false,
-                  validOrigin: elementMap[connect.fromId] !== undefined,
-                }
-              : reconnect !== null
+            const activeOp =
+              connect !== null
                 ? {
-                    start: reconnect.fixedPoint,
-                    current: reconnect.current,
-                    targetId: reconnect.targetId,
-                    targetAnchor: reconnect.targetAnchor ?? oppositeSide(reconnect.fixedAnchor),
-                    snappedPort: reconnect.snappedPort ?? false,
-                    validOrigin: elementMap[reconnect.fixedNodeId] !== undefined,
+                    start: connect.start,
+                    current: connect.current,
+                    targetId: connect.targetId,
+                    targetAnchor: connect.targetAnchor ?? oppositeSide(connect.fromAnchor),
+                    snappedPort: connect.snappedPort ?? false,
+                    validOrigin: elementMap[connect.fromId] !== undefined,
                   }
-                : null
+                : reconnect !== null
+                  ? {
+                      start: reconnect.fixedPoint,
+                      current: reconnect.current,
+                      targetId: reconnect.targetId,
+                      targetAnchor: reconnect.targetAnchor ?? oppositeSide(reconnect.fixedAnchor),
+                      snappedPort: reconnect.snappedPort ?? false,
+                      validOrigin: elementMap[reconnect.fixedNodeId] !== undefined,
+                    }
+                  : null
             if (activeOp === null || !activeOp.validOrigin) return null
             const target =
               activeOp.targetId === undefined ? undefined : elementMap[activeOp.targetId]
             const end =
-              target === undefined
-                ? activeOp.current
-                : sidePoint(target, activeOp.targetAnchor)
+              target === undefined ? activeOp.current : sidePoint(target, activeOp.targetAnchor)
             return (
               <g data-role="connection-preview" pointerEvents="none">
                 <line
@@ -2240,9 +2239,7 @@ export function CanvasView({
                           stroke="#2563eb"
                           strokeWidth={2}
                           style={{ cursor: 'grab' }}
-                          onPointerDown={(event) =>
-                            beginReconnect(event, element, 'from', startPt)
-                          }
+                          onPointerDown={(event) => beginReconnect(event, element, 'from', startPt)}
                           onClick={(event) => event.stopPropagation()}
                         />
                         <circle

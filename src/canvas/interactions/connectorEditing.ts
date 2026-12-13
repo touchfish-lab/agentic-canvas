@@ -6,12 +6,7 @@
  * - 连线端点重连与方向反转的原子更新补丁构造
  */
 
-import type {
-  AnchorPosition,
-  CanvasElement,
-  ConnectorElement,
-  Point,
-} from '../../shared/element'
+import type { AnchorPosition, CanvasElement, ConnectorElement, Point } from '../../shared/element'
 import {
   computeConnectorEndpoints,
   computeConnectorPathPoints,
