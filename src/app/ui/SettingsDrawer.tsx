@@ -125,7 +125,7 @@ export interface SettingsDrawerProps {
 
 export function SettingsDrawer(props: SettingsDrawerProps) {
   if (!props.open) return null
-  return <SettingsModalContent {...props} />
+  return <SettingsModalContent key={props.locate ?? 'default'} {...props} />
 }
 
 function SettingsModalContent({

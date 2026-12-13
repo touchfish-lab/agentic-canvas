@@ -268,7 +268,7 @@ classDiagram
     }
 
     class MemoryStorageAdapter {
-        -data: Map~string, string~
+        -store: Map~string, string~
         +getRawItem(namespace: string, key: string): string | null
         +setRawItem(namespace: string, key: string, raw: string): void
         +clearNamespace(namespace: string): void
@@ -283,13 +283,15 @@ classDiagram
     }
 
     class ElementLwwTracker {
-        +recordLocalTransaction(docBefore: CanvasDocument, tx: AttributedTransaction): void
-        +applyRemoteTransaction(store: CanvasStore, tx: AttributedTransaction, clock: LocalHlcClock): boolean
+        +recordTransaction(tx: AttributedTransaction): void
+        +hydrateFromTransactions(transactions: AttributedTransaction[]): void
+        +applyRemoteTransaction(store: CanvasStore, tx: AttributedTransaction, clock: LocalHlcClock): LwwApplyOutcome
     }
 
     class LocalHlcClock {
-        +now(): HlcTimestamp
-        +observe(remote: HlcTimestamp): HlcTimestamp
+        +next(nowMs?: number): HlcTimestamp
+        +receive(remote: HlcTimestamp, nowMs?: number): HlcTimestamp
+        +current(): HlcTimestamp
     }
 
     class CanvasCollabClient {
@@ -340,7 +342,8 @@ classDiagram
 
     class ProviderAdapter {
         <<interface>>
-        +streamTurn(req: AdapterRequest): AsyncIterable~ProviderStreamChunk~
+        +id: AgentRuntimeProviderId
+        +stream(request: ProviderStreamRequest): AsyncIterable~ProviderStreamEvent~
     }
     class OpenAICompatibleAdapter
     class AnthropicAdapter
@@ -364,8 +367,9 @@ classDiagram
 
     class HarnessPlugin {
         <<interface>>
-        +beforeToolCall(call: ToolCall, step: number): Promise~ToolCall~
-        +afterToolCall(call: ToolCall, result: ToolExecutionResult): Promise~void~
+        +name: string
+        +beforeToolCall(ctx: BeforeToolCallContext): Promise~BeforeToolCallDecision | void~
+        +afterToolCall(ctx: AfterToolCallContext): Promise~ToolExecutionResult | void~
         +onEvent(event: HarnessEvent): void
     }
 
@@ -456,7 +460,7 @@ sequenceDiagram
     User->>+UI: 输入自然语言指令 + @提及元素
     UI->>+Harness: send(raw, { images })
     Harness->>Store: getSnapshot() 构造预算裁剪 <canvas_context>
-    Harness->>Session: onEvent(user-turn)
+    Harness->>Session: onEvent(turn-started)
 
     loop 多步工具推理循环 (step <= maxSteps, 连续同类错 < 3)
         Harness->>+Runtime: converse(input) / resume(callId, result)
@@ -566,9 +570,9 @@ sequenceDiagram
     alt 远端 (HLC_A, actorId_A) 水位胜出
         LwwB->>+StoreB: applyTransaction(convergedTx)
         StoreB-->>-LwwB: 更新画布并保留协作者归因色标
-        LwwB-->>ClientB: true
+        LwwB-->>ClientB: { applied: true }
     else 本地已有更高 HLC 水位或删除墓碑
         Note over StoreB: 压制过期写操作，确保多副本强最终一致
-        LwwB-->>-ClientB: false
+        LwwB-->>-ClientB: { applied: false }
     end
 ```

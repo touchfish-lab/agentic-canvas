@@ -29,7 +29,7 @@
   - `CREATE INDEX IF NOT EXISTS idx_llm_cache_created_at ON llm_cache(created_at DESC)`；
   - `CREATE INDEX IF NOT EXISTS idx_llm_cache_expires_at ON llm_cache(expires_at)`；
   - `CREATE TABLE IF NOT EXISTS runtime_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at INTEGER NOT NULL)`。
-- `PersistenceService` 通过 `RuntimeSettingsRepository` 持久化 `llm_cache_enabled`、`llm_cache_hits`、`llm_cache_misses`：
+- `PersistenceService` 通过 `RuntimeSettingsRepository` 持久化 `llm_cache_enabled`、`llm_cache_req_hits`、`llm_cache_req_misses`：
   - 默认值判定：若 `runtime_settings` 已有显式配置则优先采用；否则读取 `ENABLE_LLM_CACHE`（`'1'` 开启，`'0'` 关闭）；若环境变量未显式指定，在非测试环境（`VITEST !== 'true' && NODE_ENV !== 'test'`）默认启用。
   - Playwright `webServer.env` 显式注入 `ENABLE_LLM_CACHE: '0'`，保证 E2E 错误重试用例每次真实穿透代理。
 
