@@ -1,0 +1,239 @@
+/* ==========================================================================
+   AI 执行时间轴轨道、步骤节点、耗时占比条与画布聚光态（issue #238）
+   严格保留 .exec-card 实底与 .exec-ref 既有对比度契约，所有可见字号 >= 12px
+   ========================================================================== */
+
+.exec-episode-duration-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(15, 118, 110, 0.1);
+  color: #0f766e;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.app-shell[data-theme='dark'] .exec-episode-duration-pill {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+}
+
+.exec-episode-cards.has-timeline {
+  position: relative;
+  padding-left: 28px;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.exec-episode-cards.has-timeline::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: 12px;
+  bottom: 12px;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--line-strong, #cbd5e1);
+}
+
+.app-shell[data-theme='dark'] .exec-episode-cards.has-timeline::before {
+  background: rgba(148, 163, 184, 0.3);
+}
+
+.exec-group.is-reverted .exec-episode-cards.has-timeline::before {
+  background: transparent;
+  border-left: 2px dashed var(--line-strong, #94a3b8);
+}
+
+.exec-episode-cards.has-timeline .exec-card + .exec-card {
+  margin-top: 0;
+}
+
+.exec-episode-cards.has-timeline .exec-card {
+  position: relative;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.exec-card.is-spotlighting {
+  border-color: var(--accent, #0f766e);
+  box-shadow: 0 4px 14px rgba(15, 118, 110, 0.12);
+}
+
+.app-shell[data-theme='dark'] .exec-card.is-spotlighting {
+  border-color: #34d399;
+  box-shadow: 0 4px 16px rgba(16, 185, 129, 0.18);
+}
+
+.exec-group.is-reverted .exec-card {
+  border-style: dashed;
+  opacity: 0.84;
+}
+
+/* 左侧时间轴步骤序号圆点 */
+.exec-timeline-node {
+  position: absolute;
+  left: -28px;
+  top: 10px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: #ffffff;
+  border: 2px solid #0f766e;
+  color: #065f46;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+  z-index: 1;
+}
+
+.exec-timeline-node.is-failure {
+  border-color: #dc2626;
+  color: #991b1b;
+  background: #fef2f2;
+}
+
+.exec-timeline-node.is-running {
+  border-color: #d97706;
+  color: #92400e;
+  background: #fffbeb;
+}
+
+.app-shell[data-theme='dark'] .exec-timeline-node {
+  background: #0f172a;
+  border-color: #34d399;
+  color: #6ee7b7;
+}
+
+.app-shell[data-theme='dark'] .exec-timeline-node.is-failure {
+  background: #1f1215;
+  border-color: #f87171;
+  color: #fca5a5;
+}
+
+.app-shell[data-theme='dark'] .exec-timeline-node.is-running {
+  background: #1c160c;
+  border-color: #fbbf24;
+  color: #fcd34d;
+}
+
+.exec-group.is-reverted .exec-timeline-node {
+  border-color: #94a3b8;
+  color: #475569;
+}
+
+.app-shell[data-theme='dark'] .exec-group.is-reverted .exec-timeline-node {
+  border-color: #64748b;
+  color: #cbd5e1;
+}
+
+/* 工具动作语义分类徽章（字号 12px，WCAG AA >= 4.5:1） */
+.exec-tool-category {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.exec-tool-category.is-create {
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.exec-tool-category.is-update,
+.exec-tool-category.is-arrange {
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.exec-tool-category.is-delete {
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.exec-tool-category.is-connect {
+  background: #eff6ff;
+  color: #1e40af;
+}
+
+.exec-tool-category.is-query,
+.exec-tool-category.is-media {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.app-shell[data-theme='dark'] .exec-tool-category.is-create {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+.app-shell[data-theme='dark'] .exec-tool-category.is-update,
+.app-shell[data-theme='dark'] .exec-tool-category.is-arrange {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+}
+
+.app-shell[data-theme='dark'] .exec-tool-category.is-delete {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+.app-shell[data-theme='dark'] .exec-tool-category.is-connect {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+}
+
+.app-shell[data-theme='dark'] .exec-tool-category.is-query,
+.app-shell[data-theme='dark'] .exec-tool-category.is-media {
+  background: rgba(148, 163, 184, 0.2);
+  color: #e2e8f0;
+}
+
+/* 步骤耗时占比微条 */
+.exec-duration-bar-track {
+  width: 100%;
+  height: 3px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.exec-duration-bar-fill {
+  height: 100%;
+  min-width: 8%;
+  border-radius: 999px;
+  background: #0d9488;
+  transition: width 180ms ease;
+}
+
+.exec-duration-bar-fill.is-failure {
+  background: #dc2626;
+}
+
+.exec-duration-bar-fill.is-running {
+  background: #d97706;
+}
+
+.app-shell[data-theme='dark'] .exec-duration-bar-fill {
+  background: #34d399;
+}
+
+.app-shell[data-theme='dark'] .exec-duration-bar-fill.is-failure {
+  background: #f87171;
+}

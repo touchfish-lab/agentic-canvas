@@ -26,6 +26,40 @@ export interface EpisodeExecutionSummary {
   readonly hasMutation: boolean
   /** 本轮是否仍有运行中的工具调用 */
   readonly hasRunning: boolean
+  /** 本轮所有记录的累计执行耗时（ms） */
+  readonly totalDurationMs: number
+  /** 本轮单步最大耗时（ms，供时间轴耗时占比条归一化） */
+  readonly maxStepDurationMs: number
+}
+
+export type ToolActionCategoryTone =
+  'create' | 'update' | 'delete' | 'connect' | 'arrange' | 'query' | 'media'
+
+export interface ToolActionCategoryBadge {
+  readonly label: string
+  readonly tone: ToolActionCategoryTone
+}
+
+export function resolveToolCategoryBadge(toolName: string): ToolActionCategoryBadge {
+  switch (toolName) {
+    case 'create_elements':
+    case 'create_scene':
+      return { label: '创建', tone: 'create' }
+    case 'update_elements':
+    case 'reflow_scene':
+      return { label: '更新', tone: 'update' }
+    case 'delete_elements':
+      return { label: '删除', tone: 'delete' }
+    case 'connect_elements':
+      return { label: '连线', tone: 'connect' }
+    case 'arrange_elements':
+      return { label: '排版', tone: 'arrange' }
+    case 'generate_image':
+    case 'analyze_reference':
+      return { label: '视觉', tone: 'media' }
+    default:
+      return { label: '洞察', tone: 'query' }
+  }
 }
 
 /** 运行中瞬态单行状态的派生结果（issue #197）。 */
@@ -45,8 +79,14 @@ export function summarizeEpisodeRecords(
   let hasFailure = false
   let hasMutation = false
   let hasRunning = false
+  let totalDurationMs = 0
+  let maxStepDurationMs = 0
 
   for (const record of records) {
+    if (typeof record.durationMs === 'number' && record.durationMs > 0) {
+      totalDurationMs += record.durationMs
+      maxStepDurationMs = Math.max(maxStepDurationMs, record.durationMs)
+    }
     if (record.status === 'running') {
       hasRunning = true
     } else if (record.status === 'failure' || (record.result !== undefined && !record.result.ok)) {
@@ -69,6 +109,8 @@ export function summarizeEpisodeRecords(
     hasFailure,
     hasMutation,
     hasRunning,
+    totalDurationMs,
+    maxStepDurationMs,
   }
 }
 

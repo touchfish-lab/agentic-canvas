@@ -20,11 +20,13 @@ import {
   findLatestLiveFailure,
   formatLiveExecutionStatus,
   formatToolDisplayName,
+  resolveToolCategoryBadge,
   summarizeEpisodeRecords,
   type LiveExecutionFailureSummary,
   type LiveExecutionStatus,
 } from './sessionView'
 import { AlertIcon, CheckIcon, ChevronIcon, LoaderIcon } from './icons'
+import '../../app/styles/execution-timeline.css'
 
 export function LiveExecutionStatusRow({
   status,
@@ -124,9 +126,12 @@ export function EpisodeExecutionGroup({
 
   return (
     <article
-      className={inline ? 'exec-group inline-exec' : 'exec-group'}
+      className={['exec-group', inline ? 'inline-exec' : '', isReverted ? 'is-reverted' : '']
+        .filter(Boolean)
+        .join(' ')}
       data-episode={episode}
       data-has-failure={summary.hasFailure ? 'true' : 'false'}
+      data-reverted={isReverted ? 'true' : 'false'}
     >
       <div
         className={`exec-episode-summary${expanded ? ' is-expanded' : ''}${summary.hasFailure ? ' has-failure' : ''}`}
@@ -157,6 +162,11 @@ export function EpisodeExecutionGroup({
           <span className="exec-episode-summary-text">
             {summary.toolCount} 次工具调用 · 影响 {summary.affectedCount} 个元素
           </span>
+          {summary.totalDurationMs > 0 && (
+            <span className="exec-episode-duration-pill" data-testid="exec-episode-duration">
+              {summary.totalDurationMs} ms
+            </span>
+          )}
           {summary.hasFailure && <span className="exec-episode-fail-badge">含失败</span>}
           {isReverted && <span className="exec-reverted-badge">已撤回</span>}
         </button>
@@ -178,13 +188,23 @@ export function EpisodeExecutionGroup({
       </div>
 
       {expanded && (
-        <div className="exec-episode-cards" data-testid="exec-episode-cards">
-          {records.map((record) => (
+        <div
+          className="exec-episode-cards has-timeline"
+          data-testid="exec-episode-cards"
+          onMouseLeave={() => onTransientHighlight?.({ ids: [], origin: episodeHighlight.origin })}
+        >
+          {records.map((record, idx) => (
             <RecordCard
               key={record.callId}
               record={record}
+              stepNumber={record.step ?? idx + 1}
+              maxDurationMs={summary.maxStepDurationMs}
+              highlightOrigin={episodeHighlight.origin}
               onHighlight={onHighlight}
               elementLabels={elementLabels}
+              onTransientHighlight={onTransientHighlight}
+              onTransientFocus={onTransientFocus}
+              onTransientBlur={onTransientBlur}
             />
           ))}
         </div>
@@ -285,22 +305,78 @@ export function ExecutionLog({
 
 export function RecordCard({
   record,
+  stepNumber,
+  maxDurationMs = 0,
+  highlightOrigin = 'agent',
   onHighlight,
   elementLabels,
+  onTransientHighlight,
+  onTransientFocus,
+  onTransientBlur,
 }: {
   readonly record: ExecutionRecordEntry
+  readonly stepNumber?: number
+  readonly maxDurationMs?: number
+  readonly highlightOrigin?: AttributionKind
   readonly onHighlight: AgentPanelDeps['onHighlight']
   readonly elementLabels?: Readonly<Record<string, string>>
+  readonly onTransientHighlight?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
+  readonly onTransientFocus?: (highlight: {
+    readonly ids: readonly string[]
+    readonly origin: AttributionKind
+  }) => void
+  readonly onTransientBlur?: () => void
 }) {
+  const [spotlighting, setSpotlighting] = useState(false)
   const success = record.status === 'success' && record.result?.ok === true ? record.result : null
   const failure =
     record.status === 'failure' && record.result !== undefined && !record.result.ok
       ? record.result
       : null
+  const stepAffectedIds = success?.affectedIds ?? []
+  const category = resolveToolCategoryBadge(record.toolName)
+  const resolvedStep = stepNumber ?? record.step
+  const showDurationBar = typeof record.durationMs === 'number' && record.durationMs > 0
+  const durationPercent =
+    showDurationBar && maxDurationMs > 0
+      ? Math.min(100, Math.max(10, Math.round((record.durationMs! / maxDurationMs) * 100)))
+      : 100
 
   return (
-    <div className="exec-card" data-call-id={record.callId}>
+    <div
+      className={`exec-card${spotlighting ? ' is-spotlighting' : ''}`}
+      data-call-id={record.callId}
+      onMouseEnter={() => {
+        setSpotlighting(true)
+        if (stepAffectedIds.length > 0) {
+          onTransientHighlight?.({ ids: stepAffectedIds, origin: highlightOrigin })
+        }
+      }}
+      onMouseLeave={() => {
+        setSpotlighting(false)
+        onTransientHighlight?.({ ids: [], origin: highlightOrigin })
+      }}
+    >
+      {resolvedStep !== undefined && (
+        <span
+          className={`exec-timeline-node is-${record.status}`}
+          data-testid="exec-timeline-node"
+          aria-hidden="true"
+        >
+          {resolvedStep}
+        </span>
+      )}
       <div className="exec-card-top">
+        <span
+          className={`exec-tool-category is-${category.tone}`}
+          data-testid="exec-tool-category"
+          aria-hidden="true"
+        >
+          {category.label}
+        </span>
         <span className="exec-tool" title={record.toolName}>
           {formatToolDisplayName(record.toolName)}
           {record.step !== undefined && <em className="exec-step">第 {record.step} 步</em>}
@@ -328,15 +404,38 @@ export function RecordCard({
         )}
       </div>
 
-      {success !== null && (success.affectedIds?.length ?? 0) > 0 && (
+      {showDurationBar && (
+        <div className="exec-duration-bar-track" data-testid="exec-duration-bar" aria-hidden="true">
+          <div
+            className={`exec-duration-bar-fill is-${record.status}`}
+            style={{ width: `${durationPercent}%` }}
+          />
+        </div>
+      )}
+
+      {success !== null && stepAffectedIds.length > 0 && (
         <div className="exec-refs" aria-label="受影响元素">
-          {(success.affectedIds ?? []).map((id) => (
+          {stepAffectedIds.map((id) => (
             <button
               key={id}
               type="button"
               className="exec-ref"
-              // 点击引用 → 定位高亮该元素(D13 瞬态,经组装层注入)
+              // 点击引用 → 定位高亮该元素(D13 瞬态,经组装层注入);悬停 → 单元素画布聚光
               onClick={() => onHighlight([id])}
+              onMouseEnter={() => onTransientHighlight?.({ ids: [id], origin: highlightOrigin })}
+              onMouseLeave={(event) => {
+                const cardEl = event.currentTarget.closest('.exec-card')
+                if (
+                  cardEl !== null &&
+                  event.relatedTarget instanceof Node &&
+                  cardEl.contains(event.relatedTarget) &&
+                  stepAffectedIds.length > 0
+                ) {
+                  onTransientHighlight?.({ ids: stepAffectedIds, origin: highlightOrigin })
+                }
+              }}
+              onFocus={() => onTransientFocus?.({ ids: [id], origin: highlightOrigin })}
+              onBlur={() => onTransientBlur?.()}
               title={id}
             >
               {elementLabels?.[id] ?? id}
