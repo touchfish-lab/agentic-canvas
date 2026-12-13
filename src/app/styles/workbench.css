@@ -3805,17 +3805,19 @@
   background: #e2e8f0;
 }
 
-.app-shell[data-theme='light'] .settings-switch::after {
+.app-shell[data-theme='light'] .settings-switch [data-slot='switch-thumb'] {
   background: #ffffff;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
 }
 
-.app-shell[data-theme='light'] .settings-switch:checked {
+.app-shell[data-theme='light'] .settings-switch:checked,
+.app-shell[data-theme='light'] .settings-switch[data-state='checked'] {
   border-color: var(--ac-accent, #0f766e);
   background: var(--ac-accent, #0f766e);
 }
 
-.app-shell[data-theme='light'] .settings-switch:checked::after {
+.app-shell[data-theme='light'] .settings-switch:checked [data-slot='switch-thumb'],
+.app-shell[data-theme='light'] .settings-switch[data-state='checked'] [data-slot='switch-thumb'] {
   background: var(--ac-accent-text, #ffffff);
 }
 
@@ -5173,4 +5175,27 @@
 .inspector-geometry-grid .inspector-num-field:focus-within {
   outline: 2px solid var(--ac-accent);
   outline-offset: 1px;
+}
+
+/* Radix Tabs 容器与 WAI-ARIA tablist 结构适配（不改变原视觉网格与标签栏排版） */
+.settings-tabs-root {
+  display: contents;
+}
+
+.right-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 8px;
+  border-bottom: 1px solid var(--ac-line, var(--shell-line, var(--line)));
+}
+
+.right-tabs-bar > .right-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border-bottom: 0;
 }

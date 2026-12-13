@@ -40,11 +40,7 @@ import { polylineMidpoint } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import { hasOpenModal } from '../canvas/interactions/modalGuard'
-import {
-  ATTRIBUTION_PALETTE,
-  type AttributionKind,
-  deriveElementAttributions,
-} from '../canvas/attribution'
+import { type AttributionKind, deriveElementAttributions } from '../canvas/attribution'
 import {
   affectedIdsForAuditEntry,
   elementIdsForActor,
@@ -92,13 +88,9 @@ import { MOCK_INLINE_AI_HINT, describeMode } from './modeLabel'
 import {
   SAVE_RECOVERED_NOTICE,
   SaveStatusTracker,
-  canExportBackup,
-  canRetrySave,
   needsLeaveConfirmation,
   saveBrokenNotice,
   saveShortcutToast,
-  saveStatusText,
-  saveStatusTitle,
   unavailableSaveStatus,
   type SaveStatus,
 } from './saveStatus'
@@ -173,11 +165,7 @@ import {
   type StageLayout,
   type PanLimits,
 } from './viewportFit'
-import {
-  READABLE_SCALE_FLOOR,
-  READABLE_SCALE_PERCENT,
-  isBelowReadableScale,
-} from './viewportLayout'
+import { READABLE_SCALE_FLOOR } from './viewportLayout'
 import { loadDrawerOpen, saveDrawerOpen } from './drawerPreference'
 import { useNarrowViewport } from './useNarrowViewport'
 import type { MentionedElementRef } from '../agent/skills/catalog'
@@ -185,8 +173,8 @@ import { Sidebar } from './ui/Sidebar'
 import { WorkbenchShell } from './ui/WorkbenchShell'
 import { WorkbenchDrawer } from './ui/WorkbenchDrawer'
 import { ChangeReceipt, type ChangeReceiptData, type StageViewportBox } from './ui/ChangeReceipt'
-import { AI_COLLAB_LABEL, DRAWER_LABEL, type NavSurface, type RightTab } from './ui/navSemantics'
-import { formatShortcut, withShortcutHint } from './shortcutLabel'
+import { type NavSurface, type RightTab } from './ui/navSemantics'
+import { formatShortcut } from './shortcutLabel'
 import { loadShortcutsHintSeen, saveShortcutsHintSeen } from './shortcutsHintPreference'
 import {
   readSystemPrefersDark,
@@ -204,8 +192,20 @@ import {
   type ThemePreset,
   type ThemePresetId,
 } from './themePresets'
+import { TooltipProvider } from '@components/ui/tooltip'
 import { SettingsDrawer } from './ui/SettingsDrawer'
-import { ThemePickerPopover } from './ui/ThemePickerPopover'
+import { ExportPopover } from './ui/ExportPopover'
+import { CollabPopover } from './ui/CollabPopover'
+import { WorkspaceTopbar } from './ui/WorkspaceTopbar'
+import {
+  AttributionLegend,
+  CanvasContextMenu,
+  DeleteGuardCard,
+  ShortcutsHintToast,
+  ViewportZoomBar,
+  ZenModeHud,
+} from './ui/CanvasStageOverlays'
+import { FullscreenFeedView } from './ui/FullscreenFeedView'
 import {
   TEMPLATES,
   createFlawedOrderFlowSample,
@@ -251,18 +251,6 @@ import {
   type WorkbenchPreferences,
 } from './modelConfigPreference'
 import type { ElementPatchUpdate } from './ui/layoutHelpers'
-import {
-  EditIcon,
-  GridIcon,
-  HelpIcon,
-  MinimizeIcon,
-  MoreHorizontalIcon,
-  PanelRightIcon,
-  RedoIcon,
-  SearchIcon,
-  ShareIcon,
-  UndoIcon,
-} from './ui/icons'
 
 const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
@@ -1719,169 +1707,171 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   }
 
   return (
-    <div
-      ref={appRef}
-      className={`app-shell is-workspace${sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${view === 'canvas' && zenMode ? ' is-zen-mode' : ''}${effectiveTheme === 'dark' ? ' is-dark-workspace is-dark-theme' : ''}`}
-      data-theme={effectiveTheme}
-      data-preset={activePreset.id}
-      data-theme-pref={workbenchPrefs.theme}
-    >
-      {activeSession !== undefined && (
-        <ActiveHarnessProvider
-          key={`${activeSession?.id ?? 'default'}-${conversationKey}-${agentMode}`}
-          deps={basePanelDeps}
-          canvasId={activeSession?.id}
-          imageMode={imageMode}
-          mentionHolder={mentionHolder}
-        >
-          <WorkspaceShell
-            store={store}
-            restoreWarning={restoreWarning}
-            sessionsWarning={sessionsWarning}
-            modeWarning={modePreference.warning}
-            runtimeLabel={runtimeLabel}
-            runtimeModel={runtimeModel}
-            defaultModelName={activeRuntime.model}
-            providerLabel={activeRuntime.runtimeLabel}
-            configuredModels={configuredModels}
-            modelGroups={modelGroups}
-            onSelectProviderModel={handleSelectProviderModel}
-            modeOptions={modeOptions}
-            agentMode={agentMode}
-            onModeChange={handleModeChange}
-            basePanelDeps={basePanelDeps}
-            sessions={sessions}
-            activeId={activeId}
-            activeIdRef={activeIdRef}
-            setSessionState={setSessionState}
-            view={view}
-            setView={setView}
-            canvasPrompts={canvasPrompts}
-            setCanvasPrompts={setCanvasPrompts}
+    <TooltipProvider delayDuration={350}>
+      <div
+        ref={appRef}
+        className={`app-shell is-workspace${sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${view === 'canvas' && zenMode ? ' is-zen-mode' : ''}${effectiveTheme === 'dark' ? ' is-dark-workspace is-dark-theme' : ''}`}
+        data-theme={effectiveTheme}
+        data-preset={activePreset.id}
+        data-theme-pref={workbenchPrefs.theme}
+      >
+        {activeSession !== undefined && (
+          <ActiveHarnessProvider
+            key={`${activeSession?.id ?? 'default'}-${conversationKey}-${agentMode}`}
+            deps={basePanelDeps}
+            canvasId={activeSession?.id}
             imageMode={imageMode}
-            setConversationKey={setConversationKey}
-            settingsOpen={settingsOpen}
-            setSettingsOpen={setSettingsOpen}
-            attributionEnabled={attributionEnabled}
-            setAttributionEnabled={setAttributionEnabled}
-            attributionFilter={attributionFilter}
-            setAttributionFilter={setAttributionFilter}
-            workbenchPrefs={workbenchPrefs}
-            effectiveTheme={effectiveTheme}
-            activePreset={activePreset}
-            onSelectPreset={handleSelectPreset}
-            updateWorkbenchPrefs={updateWorkbenchPrefs}
-            collabClientRef={collabClientRef}
-            collabStatus={collabStatus}
-            selfPeer={selfPeer}
-            effectiveRoomId={effectiveRoomId}
-            onCollabModeChange={handleCollabModeChange}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
-            rightCollapsed={rightCollapsed}
-            setRightCollapsed={setRightCollapsed}
-            narrowViewport={narrowViewport}
-            rightTab={rightTab}
-            openRightTab={openRightTab}
-            navSurface={navSurface}
-            setNavSurface={setNavSurface}
-            zenMode={zenMode}
-            onToggleZenMode={handleToggleZenMode}
-            onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
-            onMentionedIdsChange={handleMentionedIdsChange}
-            onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
-            onNotify={setAppToast}
-            viewportFitRequest={viewportFitRequest}
-            onRequestViewportFit={handleRequestViewportFit}
-            onViewportFitHandled={handleViewportFitHandled}
-            saveStatus={saveStatus}
-            onRetrySave={retrySave}
-            onSavePromptQueue={savePromptQueue}
-            onOpenProviderSettings={openProviderSettings}
-            autoSyncRemotePersistence={autoSyncProviderSettings}
-            contextWindow={
-              resolveAgentMode(agentMode, activeRuntime.runtimeProvider !== undefined) === 'real'
-                ? activeRuntime.contextWindow
-                : undefined
-            }
-          />
-        </ActiveHarnessProvider>
-      )}
+            mentionHolder={mentionHolder}
+          >
+            <WorkspaceShell
+              store={store}
+              restoreWarning={restoreWarning}
+              sessionsWarning={sessionsWarning}
+              modeWarning={modePreference.warning}
+              runtimeLabel={runtimeLabel}
+              runtimeModel={runtimeModel}
+              defaultModelName={activeRuntime.model}
+              providerLabel={activeRuntime.runtimeLabel}
+              configuredModels={configuredModels}
+              modelGroups={modelGroups}
+              onSelectProviderModel={handleSelectProviderModel}
+              modeOptions={modeOptions}
+              agentMode={agentMode}
+              onModeChange={handleModeChange}
+              basePanelDeps={basePanelDeps}
+              sessions={sessions}
+              activeId={activeId}
+              activeIdRef={activeIdRef}
+              setSessionState={setSessionState}
+              view={view}
+              setView={setView}
+              canvasPrompts={canvasPrompts}
+              setCanvasPrompts={setCanvasPrompts}
+              imageMode={imageMode}
+              setConversationKey={setConversationKey}
+              settingsOpen={settingsOpen}
+              setSettingsOpen={setSettingsOpen}
+              attributionEnabled={attributionEnabled}
+              setAttributionEnabled={setAttributionEnabled}
+              attributionFilter={attributionFilter}
+              setAttributionFilter={setAttributionFilter}
+              workbenchPrefs={workbenchPrefs}
+              effectiveTheme={effectiveTheme}
+              activePreset={activePreset}
+              onSelectPreset={handleSelectPreset}
+              updateWorkbenchPrefs={updateWorkbenchPrefs}
+              collabClientRef={collabClientRef}
+              collabStatus={collabStatus}
+              selfPeer={selfPeer}
+              effectiveRoomId={effectiveRoomId}
+              onCollabModeChange={handleCollabModeChange}
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
+              rightCollapsed={rightCollapsed}
+              setRightCollapsed={setRightCollapsed}
+              narrowViewport={narrowViewport}
+              rightTab={rightTab}
+              openRightTab={openRightTab}
+              navSurface={navSurface}
+              setNavSurface={setNavSurface}
+              zenMode={zenMode}
+              onToggleZenMode={handleToggleZenMode}
+              onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
+              onMentionedIdsChange={handleMentionedIdsChange}
+              onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
+              onNotify={setAppToast}
+              viewportFitRequest={viewportFitRequest}
+              onRequestViewportFit={handleRequestViewportFit}
+              onViewportFitHandled={handleViewportFitHandled}
+              saveStatus={saveStatus}
+              onRetrySave={retrySave}
+              onSavePromptQueue={savePromptQueue}
+              onOpenProviderSettings={openProviderSettings}
+              autoSyncRemotePersistence={autoSyncProviderSettings}
+              contextWindow={
+                resolveAgentMode(agentMode, activeRuntime.runtimeProvider !== undefined) === 'real'
+                  ? activeRuntime.contextWindow
+                  : undefined
+              }
+            />
+          </ActiveHarnessProvider>
+        )}
 
-      <SettingsDrawer
-        open={settingsOpen}
-        onClose={closeSettings}
-        locate={settingsLocate ?? undefined}
-        modeOptions={modeOptions}
-        activeMode={agentMode}
-        onModeChange={handleModeChange}
-        modeLabel={describeMode(runtimeLabel, runtimeModel)}
-        runtimeLabel={runtimeLabel}
-        runtimeModel={runtimeModel}
-        providerSettings={serverProviderSettings}
-        providerSettingsLoading={providerSettingsLoading}
-        onProviderSettingsSaved={handleProviderSettingsSaved}
-        attributionEnabled={attributionEnabled}
-        onAttributionToggle={(enabled) => {
-          setAttributionEnabled(enabled)
-          saveAttributionEnabled(enabled)
-          if (!enabled) setAttributionFilter(null)
-        }}
-        collabEnabled={collabStatus.mode === 'collab'}
-        onCollabToggle={(enabled) => handleCollabModeChange(enabled ? 'collab' : 'standalone')}
-        collabStatusText={
-          collabStatus.mode === 'standalone'
-            ? '当前为单机模式；开启后可通过房间链接多人实时同步画布'
-            : collabStatus.state === 'connected'
-              ? `房间已连接 · 当前 ${collabStatus.peers.length} 人在线`
-              : collabStatus.state === 'connecting'
-                ? '正在连接协同中继服务…'
-                : (collabStatus.lastError ?? '协同连接未就绪，已自动降级单机编辑')
-        }
-        theme={workbenchPrefs.theme}
-        onThemeChange={(theme) => updateWorkbenchPrefs({ theme })}
-        activePresetId={activePreset.id}
-        onSelectPreset={handleSelectPreset}
-        thinkingEffort={workbenchPrefs.thinkingEffort}
-        onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
-        extraModelsByProvider={workbenchPrefs.extraModelsByProvider}
-        onExtraModelsChange={handleExtraModelsChange}
-        customModel={workbenchPrefs.customModel}
-        onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
-        userName={workbenchPrefs.userName}
-        onUserNameChange={(userName) => updateWorkbenchPrefs({ userName })}
-        onClearAllCanvas={() => setConfirmClearAllOpen(true)}
-        canvasCount={sessions.length}
-      />
+        <SettingsDrawer
+          open={settingsOpen}
+          onClose={closeSettings}
+          locate={settingsLocate ?? undefined}
+          modeOptions={modeOptions}
+          activeMode={agentMode}
+          onModeChange={handleModeChange}
+          modeLabel={describeMode(runtimeLabel, runtimeModel)}
+          runtimeLabel={runtimeLabel}
+          runtimeModel={runtimeModel}
+          providerSettings={serverProviderSettings}
+          providerSettingsLoading={providerSettingsLoading}
+          onProviderSettingsSaved={handleProviderSettingsSaved}
+          attributionEnabled={attributionEnabled}
+          onAttributionToggle={(enabled) => {
+            setAttributionEnabled(enabled)
+            saveAttributionEnabled(enabled)
+            if (!enabled) setAttributionFilter(null)
+          }}
+          collabEnabled={collabStatus.mode === 'collab'}
+          onCollabToggle={(enabled) => handleCollabModeChange(enabled ? 'collab' : 'standalone')}
+          collabStatusText={
+            collabStatus.mode === 'standalone'
+              ? '当前为单机模式；开启后可通过房间链接多人实时同步画布'
+              : collabStatus.state === 'connected'
+                ? `房间已连接 · 当前 ${collabStatus.peers.length} 人在线`
+                : collabStatus.state === 'connecting'
+                  ? '正在连接协同中继服务…'
+                  : (collabStatus.lastError ?? '协同连接未就绪，已自动降级单机编辑')
+          }
+          theme={workbenchPrefs.theme}
+          onThemeChange={(theme) => updateWorkbenchPrefs({ theme })}
+          activePresetId={activePreset.id}
+          onSelectPreset={handleSelectPreset}
+          thinkingEffort={workbenchPrefs.thinkingEffort}
+          onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
+          extraModelsByProvider={workbenchPrefs.extraModelsByProvider}
+          onExtraModelsChange={handleExtraModelsChange}
+          customModel={workbenchPrefs.customModel}
+          onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
+          userName={workbenchPrefs.userName}
+          onUserNameChange={(userName) => updateWorkbenchPrefs({ userName })}
+          onClearAllCanvas={() => setConfirmClearAllOpen(true)}
+          canvasCount={sessions.length}
+        />
 
-      {appToast !== null && (
-        <div
-          className={`workbench-toast app-global-toast${appToast.kind === 'error' ? ' is-error' : ''}`}
-          role={appToast.kind === 'error' ? 'alert' : 'status'}
-          data-testid="app-global-toast"
-        >
-          {appToast.text}
-        </div>
-      )}
+        {appToast !== null && (
+          <div
+            className={`workbench-toast app-global-toast${appToast.kind === 'error' ? ' is-error' : ''}`}
+            role={appToast.kind === 'error' ? 'alert' : 'status'}
+            data-testid="app-global-toast"
+          >
+            {appToast.text}
+          </div>
+        )}
 
-      {confirmClearAllOpen && (
-        <ConfirmDialog
-          titleId="confirm-clear-all-title"
-          title="清空所有画布？"
-          testId="confirm-dialog-clear-all"
-          confirmLabel="清空所有画布"
-          confirmTestId="confirm-dialog-clear-all-confirm"
-          cancelTestId="confirm-dialog-clear-all-cancel"
-          onConfirm={doClearAllCanvas}
-          onCancel={() => setConfirmClearAllOpen(false)}
-        >
-          <p>
-            列表中的所有画布、对话记录和 Agent
-            历史都会从本机及已连接的数据库删除，这个操作不能撤销。
-          </p>
-        </ConfirmDialog>
-      )}
-    </div>
+        {confirmClearAllOpen && (
+          <ConfirmDialog
+            titleId="confirm-clear-all-title"
+            title="清空所有画布？"
+            testId="confirm-dialog-clear-all"
+            confirmLabel="清空所有画布"
+            confirmTestId="confirm-dialog-clear-all-confirm"
+            cancelTestId="confirm-dialog-clear-all-cancel"
+            onConfirm={doClearAllCanvas}
+            onCancel={() => setConfirmClearAllOpen(false)}
+          >
+            <p>
+              列表中的所有画布、对话记录和 Agent
+              历史都会从本机及已连接的数据库删除，这个操作不能撤销。
+            </p>
+          </ConfirmDialog>
+        )}
+      </div>
+    </TooltipProvider>
   )
 }
 
@@ -4293,161 +4283,37 @@ function WorkspaceShell({
   )
 
   const exportPopover = exportMenuOpen && (
-    <div className="topbar-popover export-popover" data-testid="export-popover">
-      <button
-        type="button"
-        className="popover-action-item"
-        data-testid="export-svg-btn"
-        onClick={handleExportSvg}
-      >
-        <strong>导出 SVG 矢量图</strong>
-        <span>纯净画布矢量文件，支持浏览器与设计工具打开</span>
-      </button>
-      <button
-        type="button"
-        className="popover-action-item"
-        data-testid="export-png-btn"
-        onClick={handleExportPng}
-      >
-        <strong>导出高清 PNG 位图 (2x)</strong>
-        <span>高分辨率位图截图，适合文档插入与汇报演示</span>
-      </button>
-      <button
-        type="button"
-        className="popover-action-item"
-        data-testid="export-json-btn"
-        onClick={handleExportJson}
-      >
-        <strong>导出 JSON 数据</strong>
-        <span>保存画布全部内容，可用于备份或再次导入</span>
-      </button>
-      {/* 「包含归因角标」开关：导出内容默认不带角标；位于常规导出项之后、「开发者」分组之前，
-                    不使用 popover-action-item，因此不计入常规导出项 */}
-      <div className="export-option-block" data-testid="export-attribution-option">
-        <label className="export-option">
-          <span className="export-option-text">
-            <strong>包含来源标记</strong>
-            <span>导出 SVG 与 PNG 时保留元素上的「我 / AI」标记</span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            className="settings-switch"
-            data-testid="export-attribution-switch"
-            checked={exportIncludeBadge}
-            aria-checked={exportIncludeBadge}
-            onChange={(event) => {
-              const next = event.target.checked
-              setExportIncludeBadge(next)
-              saveExportIncludeBadge(next)
-            }}
-          />
-        </label>
-        {/* 角标只在画布显示来源时才渲染：画布未显示时开关打开也带不出角标，如实提示 */}
-        {exportIncludeBadge && !attributionEnabled && (
-          <p className="export-option-hint" data-testid="export-attribution-hint">
-            画布当前未显示来源标记，导出结果也不会包含；可在顶栏点「来源」打开
-          </p>
-        )}
-      </div>
-      {/* 「开发者」分组默认收起：故障复现包面向开发回归，不与常规导出项混排 */}
-      <div className="export-developer-group" data-testid="export-developer-group">
-        <button
-          type="button"
-          className="export-developer-toggle"
-          data-testid="export-developer-toggle"
-          aria-expanded={exportDeveloperOpen}
-          aria-controls="export-developer-items"
-          onClick={() => setExportDeveloperOpen((prev) => !prev)}
-        >
-          <span>开发者</span>
-          <span className="export-developer-hint">{exportDeveloperOpen ? '收起' : '展开'}</span>
-        </button>
-        {exportDeveloperOpen && (
-          <div className="export-developer-items" id="export-developer-items">
-            <button
-              type="button"
-              className="popover-action-item"
-              data-testid="export-repro-btn"
-              onClick={handleExportRepro}
-            >
-              <strong>导出故障复现包</strong>
-              <span>含文档、归因事务与会话轨迹，可直接投入回归集</span>
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
+    <ExportPopover
+      exportIncludeBadge={exportIncludeBadge}
+      attributionEnabled={attributionEnabled}
+      exportDeveloperOpen={exportDeveloperOpen}
+      onExportSvg={handleExportSvg}
+      onExportPng={handleExportPng}
+      onExportJson={handleExportJson}
+      onExportRepro={handleExportRepro}
+      onToggleIncludeBadge={(next) => {
+        setExportIncludeBadge(next)
+        saveExportIncludeBadge(next)
+      }}
+      onToggleDeveloperOpen={() => setExportDeveloperOpen((prev) => !prev)}
+    />
   )
 
   const collabPopover = collabMenuOpen && (
-    <div className="topbar-popover collab-popover" data-testid="collab-popover">
-      <div className="collab-popover-head">
-        <div>
-          <strong>多人实时协作</strong>
-          <span>{collabSummaryText}</span>
-        </div>
-        <button
-          type="button"
-          className={`collab-mode-switch${collabStatus.mode === 'collab' ? ' is-on' : ''}`}
-          data-testid="collab-toggle-btn"
-          onClick={() =>
-            onCollabModeChange(collabStatus.mode === 'collab' ? 'standalone' : 'collab')
-          }
-        >
-          {collabStatus.mode === 'collab' ? '已开启' : '单机'}
-        </button>
-      </div>
-
-      {collabStatus.state === 'degraded' && (
-        <div className="collab-degraded-banner" data-testid="collab-degraded-banner">
-          <span>{collabStatus.lastError ?? '连接异常，当前本地单机编辑不受影响'}</span>
-          <button type="button" onClick={() => collabClientRef.current?.reconnect()}>
-            重连
-          </button>
-        </div>
-      )}
-
-      <div className="collab-room-box">
-        <span className="collab-room-label">房间 ID：{effectiveRoomId.slice(0, 18)}</span>
-        <button
-          type="button"
-          className="collab-copy-btn"
-          data-testid="collab-copy-link-btn"
-          onClick={handleCopyShareLink}
-        >
-          {copiedShareLink ? '已复制链接' : '复制协作链接'}
-        </button>
-      </div>
-
-      {collabStatus.mode === 'collab' && (
-        <div className="collab-peer-list" data-testid="collab-peer-list">
-          {collabStatus.peers.map((peer) => (
-            <div
-              key={peer.actorId}
-              className="collab-peer-row"
-              data-testid="collab-peer-row"
-              onMouseEnter={() => handlePeerTransientHighlight(peer.actorId)}
-              onMouseLeave={clearHoverHighlight}
-              onFocus={() => handlePeerTransientFocus(peer.actorId)}
-              onBlur={clearFocusHighlight}
-              tabIndex={0}
-            >
-              <span
-                className="collab-peer-dot"
-                style={{ background: peer.color }}
-                aria-hidden="true"
-              />
-              <span className="collab-peer-name">
-                {peer.name}
-                {peer.actorId === selfPeer.actorId ? '（我）' : ''}
-              </span>
-              <span className="collab-peer-id">{peer.actorId}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    <CollabPopover
+      collabStatus={collabStatus}
+      collabSummaryText={collabSummaryText}
+      effectiveRoomId={effectiveRoomId}
+      selfActorId={selfPeer.actorId}
+      copiedShareLink={copiedShareLink}
+      onCollabModeChange={onCollabModeChange}
+      onReconnect={() => collabClientRef.current?.reconnect()}
+      onCopyShareLink={handleCopyShareLink}
+      onPeerHover={handlePeerTransientHighlight}
+      onPeerHoverEnd={clearHoverHighlight}
+      onPeerFocus={handlePeerTransientFocus}
+      onPeerBlur={clearFocusHighlight}
+    />
   )
 
   return (
@@ -4671,496 +4537,151 @@ function WorkspaceShell({
           ) : undefined
         }
         topbar={
-          <header className="topbar">
-            <div className="doc-meta">
-              <div className="doc-title-row">
-                {editingTitle ? (
-                  <input
-                    type="text"
-                    className="doc-title-input"
-                    aria-label="重命名画布"
-                    autoFocus
-                    value={titleDraft}
-                    onChange={(event) => setTitleDraft(event.target.value)}
-                    onBlur={() => commitRenameTitle(false)}
-                    onKeyDown={(event) => {
-                      // 输入法组词过程中的回车是在选词,不是提交
-                      if (event.nativeEvent.isComposing) return
-                      if (event.key === 'Enter') commitRenameTitle(true)
-                      if (event.key === 'Escape') setEditingTitle(false)
-                    }}
-                  />
-                ) : (
-                  <div className="doc-title-edit">
-                    <h1
-                      data-testid="canvas-title"
-                      aria-describedby="canvas-title-edit-hint"
-                      onClick={() => {
-                        setTitleDraft(activeSession?.title ?? '未命名画布')
-                        setEditingTitle(true)
-                      }}
-                    >
-                      {activeSession?.title ?? '未命名画布'}
-                      {/* 标题旁常驻的编辑图标:一眼看得出这里可以改名(issue #154) */}
-                      <EditIcon size={13} className="doc-title-edit-icon" />
-                    </h1>
-                    <span
-                      className="doc-title-edit-hint"
-                      role="tooltip"
-                      id="canvas-title-edit-hint"
-                      data-testid="canvas-title-edit-hint"
-                    >
-                      点击重命名画布
-                    </span>
-                  </div>
-                )}
-                {/* 真实的保存状态(issue #159): 存不进去时说明原因, 并给出「重试」「导出备份」两个入口 */}
-                <span
-                  className={`autosave${saveStatus.kind === 'saved' ? '' : ` is-${saveStatus.kind}`}`}
-                  data-testid="save-status"
-                  data-save-state={saveStatus.kind}
-                >
-                  <span className="autosave-dot" />
-                  <span
-                    className="autosave-state"
-                    aria-live="polite"
-                    title={saveStatusTitle(saveStatus)}
-                  >
-                    {saveStatusText(saveStatus)}
-                  </span>
-                  {elementCount > 0 && (
-                    <>
-                      <span className="autosave-sep" aria-hidden="true">
-                        ·
-                      </span>
-                      <span className="autosave-count">元素 {elementCount}</span>
-                    </>
-                  )}
-                  {canRetrySave(saveStatus) && (
-                    <button
-                      type="button"
-                      className="autosave-action"
-                      data-testid="save-retry-btn"
-                      onClick={() => onRetrySave()}
-                    >
-                      重试
-                    </button>
-                  )}
-                  {canExportBackup(saveStatus) && (
-                    <button
-                      type="button"
-                      className="autosave-action"
-                      data-testid="save-export-backup-btn"
-                      onClick={handleExportBackup}
-                    >
-                      导出备份
-                    </button>
-                  )}
-                </span>
-              </div>
-            </div>
-
-            <div className="topbar-actions">
-              {modeWarning !== undefined && (
-                <span role="alert" data-testid="mode-warning" className="restore-warning">
-                  {modeWarning}
-                </span>
-              )}
-              {restoreWarning && (
-                <span role="alert" data-testid="restore-warning" className="restore-warning">
-                  本地数据已损坏, 已恢复为空画布
-                </span>
-              )}
-              {sessionsWarning && (
-                <span
-                  role="alert"
-                  data-testid="sessions-warning"
-                  className="restore-warning"
-                  title={sessionsWarning}
-                >
-                  {sessionsWarning}
-                </span>
-              )}
-              {view === 'feed' && (
-                <button
-                  type="button"
-                  className="topbar-text-btn view-toggle"
-                  onClick={backToCanvas}
-                >
-                  <GridIcon size={16} />
-                  打开画布
-                </button>
-              )}
-
-              <div className="icon-group">
-                <button
-                  type="button"
-                  className="icon-btn"
-                  disabled={!canUndo}
-                  title={withShortcutHint('撤销', ['mod', 'z'])}
-                  aria-label="撤销"
-                  onClick={undo}
-                >
-                  <UndoIcon size={17} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  disabled={!canRedo}
-                  title={withShortcutHint('重做', ['mod', 'shift', 'z'])}
-                  aria-label="重做"
-                  onClick={redo}
-                >
-                  <RedoIcon size={17} />
-                </button>
-              </div>
-
-              {/* 来源开关：画布有元素后展示，按需区分我 / AI / 协作者创建的元素 */}
-              {view === 'canvas' && elementCount > 0 && (
-                <button
-                  type="button"
-                  className={`topbar-text-btn attribution-lens-btn${attributionEnabled ? ' active' : ''}`}
-                  data-testid="attribution-toggle-btn"
-                  aria-pressed={attributionEnabled}
-                  title="显示或隐藏每个元素的创建来源标记（我 / AI / 协作者）"
-                  onClick={() => {
-                    const next = !attributionEnabled
-                    setAttributionEnabled(next)
-                    saveAttributionEnabled(next)
-                    if (!next) setAttributionFilter(null)
-                  }}
-                >
-                  来源
-                </button>
-              )}
-
-              {/* 协同与房间分享菜单。窄窗口下按钮同样收进「更多画布操作」, 命令面板也有一条固定入口(issue #153) */}
-              {narrowViewport ? null : (
-                <div className="topbar-popover-wrap">
-                  <button
-                    type="button"
-                    className={`topbar-text-btn collab-btn state-${collabStatus.state}${collabMenuOpen ? ' active' : ''}`}
-                    data-testid="collab-menu-btn"
-                    onClick={() => {
-                      setExportMenuOpen(false)
-                      setThemePickerOpen(false)
-                      setCanvasMoreOpen(false)
-                      setCollabMenuOpen((prev) => !prev)
-                    }}
-                  >
-                    <span className={`collab-dot state-${collabStatus.state}`} aria-hidden="true" />
-                    <ShareIcon size={15} />
-                    {collabButtonLabel}
-                  </button>
-                  {collabPopover}
-                </div>
-              )}
-
-              {/* 「对话与审计」抽屉开关(issue #191):抽屉默认收起,以浮层覆盖在画布右侧 */}
-              {view === 'canvas' && (
-                <button
-                  type="button"
-                  className={`icon-btn${!rightCollapsed ? ' active' : ''}`}
-                  data-testid="toggle-right-workbench-btn"
-                  title={rightCollapsed ? `展开${DRAWER_LABEL}` : `收起${DRAWER_LABEL}`}
-                  aria-label={rightCollapsed ? `展开${DRAWER_LABEL}` : `收起${DRAWER_LABEL}`}
-                  aria-pressed={!rightCollapsed}
-                  onClick={() => {
-                    // 展开抽屉即进入抽屉所在的面,主导航高亮随之切到该标签对应的导航项
-                    if (rightCollapsed) {
-                      setNavSurface('panel')
-                      focusDrawerOnOpen.current = rightTab === 'agent' && elementCount === 0
-                    }
-                    setRightCollapsed(!rightCollapsed)
-                    if (!rightCollapsed) clearTransientHighlight()
-                  }}
-                >
-                  <PanelRightIcon size={16} />
-                </button>
-              )}
-
-              <button
-                ref={commandPaletteBtnRef}
-                type="button"
-                className="icon-btn"
-                data-testid="command-palette-btn"
-                title={withShortcutHint('全局命令面板', ['mod', 'k'])}
-                aria-label="全局命令面板"
-                onClick={() => setCommandOpen(true)}
-              >
-                <SearchIcon size={16} />
-              </button>
-
-              <div className="topbar-popover-wrap">
-                <button
-                  ref={canvasMoreBtnRef}
-                  type="button"
-                  className={`icon-btn${canvasMoreOpen || detachedPopoverOpen ? ' active' : ''}`}
-                  data-testid="canvas-more-btn"
-                  title="更多画布操作"
-                  aria-label="更多画布操作"
-                  aria-haspopup="menu"
-                  aria-expanded={canvasMoreOpen}
-                  onClick={() => {
-                    setExportMenuOpen(false)
-                    setCollabMenuOpen(false)
-                    setThemePickerOpen(false)
-                    setCanvasMoreOpen((prev) => !prev)
-                  }}
-                >
-                  <MoreHorizontalIcon size={16} />
-                </button>
-                {canvasMoreOpen && (
-                  <div
-                    className="topbar-popover canvas-more-popover has-collapsed-actions"
-                    role="menu"
-                    aria-label="更多画布操作"
-                    data-testid="canvas-more-popover"
-                  >
-                    {/* 窄窗口下顶栏放不下的协同入口(issue #153): 与顶栏按钮打开同一个浮层 */}
-                    {narrowViewport && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="canvas-more-action-item"
-                        data-testid="canvas-more-collab-item"
-                        onClick={() => openDetachedPopover(() => setCollabMenuOpen(true))}
-                      >
-                        <strong>协作</strong>
-                        <span className="canvas-more-action-hint">{collabMenuHint}</span>
-                      </button>
-                    )}
-                    {/* 画布即主界面(issue #191): 导出、主题与专注在任何宽度下都收在「更多」里, 顶栏只留高频入口 */}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="canvas-more-action-item"
-                      data-testid="canvas-more-export-item"
-                      onClick={() =>
-                        openDetachedPopover(() => {
-                          if (view !== 'canvas') backToCanvas()
-                          // 每次打开导出菜单都回到默认视图：「开发者」分组保持收起
-                          setExportDeveloperOpen(false)
-                          setExportMenuOpen(true)
-                        })
-                      }
-                    >
-                      <strong>导出</strong>
-                      <span className="canvas-more-action-hint">SVG / PNG / JSON</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="canvas-more-action-item"
-                      data-testid="canvas-more-theme-item"
-                      onClick={() => openDetachedPopover(() => setThemePickerOpen(true))}
-                    >
-                      <strong>主题与外观</strong>
-                      <span className="canvas-more-action-hint">{activePreset.name}</span>
-                    </button>
-                    {view === 'canvas' && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="canvas-more-action-item"
-                        data-testid="canvas-more-zen-item"
-                        onClick={() => {
-                          setCanvasMoreOpen(false)
-                          onToggleZenMode()
-                        }}
-                      >
-                        <strong>专注</strong>
-                        <span className="canvas-more-action-hint">
-                          {formatShortcut(['mod', 'shift', 'f'])}
-                        </span>
-                      </button>
-                    )}
-                    <div className="canvas-more-divider" role="separator" />
-                    {view === 'canvas' && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="popover-action-item"
-                        data-testid="open-feed-view-menu-item"
-                        onClick={() => {
-                          setCanvasMoreOpen(false)
-                          setView('feed')
-                        }}
-                      >
-                        <strong>{AI_COLLAB_LABEL}</strong>
-                        <span>切至全屏对话视图，完整查看对话内容与工具执行过程</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="popover-action-item is-danger"
-                      data-testid="close-canvas-menu-item"
-                      onClick={() => {
-                        setCanvasMoreOpen(false)
-                        setConfirmCloseCanvasOpen(true)
-                      }}
-                    >
-                      <strong>关闭画布</strong>
-                      <span data-testid="close-canvas-menu-item-description">
-                        {describeCloseCanvasMenuAction(recentSessions, activeSession?.id ?? '')}
-                      </span>
-                    </button>
-                  </div>
-                )}
-                {/* 收在「更多」里的动作的浮层: 挂在「更多」按钮下方 */}
-                {exportPopover}
-                {narrowViewport && collabPopover}
-                {themePickerOpen && (
-                  <ThemePickerPopover
-                    themeMode={workbenchPrefs.theme}
-                    onThemeModeChange={(theme) => updateWorkbenchPrefs({ theme })}
-                    activePresetId={activePreset.id}
-                    onSelectPreset={(id) => {
-                      onSelectPreset(id)
-                      setThemePickerOpen(false)
-                    }}
-                  />
-                )}
-              </div>
-
-              {/* 快捷键帮助入口(issue #157) */}
-              <button
-                ref={shortcutsHelpBtnRef}
-                type="button"
-                className="icon-btn"
-                data-testid="shortcuts-help-btn"
-                title={withShortcutHint('查看键盘快捷键', ['?'])}
-                aria-label="查看键盘快捷键"
-                aria-haspopup="dialog"
-                onClick={openShortcutsHelp}
-              >
-                <HelpIcon size={16} />
-              </button>
-
-              {collabStatus.mode === 'collab' && collabStatus.peers.length > 0 ? (
-                <div
-                  className="peer-avatar-stack"
-                  title={`在线协作者 (${collabStatus.peers.length})`}
-                >
-                  {collabStatus.peers.slice(0, 3).map((peer) => (
-                    <div
-                      key={peer.actorId}
-                      className="avatar peer-avatar"
-                      data-testid="peer-avatar"
-                      style={{ background: peer.color, borderColor: 'rgba(255,255,255,0.25)' }}
-                      // 悬停只显示协作者的名字: actorId 是内部会话标识, 不该出现在界面上(issue #150 的收尾)
-                      title={peer.name}
-                      tabIndex={0}
-                      onMouseEnter={() => handlePeerTransientHighlight(peer.actorId)}
-                      onMouseLeave={clearHoverHighlight}
-                      onFocus={() => handlePeerTransientFocus(peer.actorId)}
-                      onBlur={clearFocusHighlight}
-                    >
-                      {peer.name.slice(-1)}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="avatar" title={workbenchPrefs.userName}>
-                  {workbenchPrefs.userName.slice(0, 1).toUpperCase() || 'U'}
-                </div>
-              )}
-            </div>
-          </header>
+          <WorkspaceTopbar
+            view={view}
+            title={activeSession?.title ?? '未命名画布'}
+            editingTitle={editingTitle}
+            titleDraft={titleDraft}
+            onTitleDraftChange={setTitleDraft}
+            onStartRenameTitle={() => {
+              setTitleDraft(activeSession?.title ?? '未命名画布')
+              setEditingTitle(true)
+            }}
+            onCommitRenameTitle={commitRenameTitle}
+            onCancelRenameTitle={() => setEditingTitle(false)}
+            saveStatus={saveStatus}
+            elementCount={elementCount}
+            onRetrySave={() => onRetrySave()}
+            onExportBackup={handleExportBackup}
+            modeWarning={modeWarning}
+            restoreWarning={restoreWarning}
+            sessionsWarning={sessionsWarning}
+            onBackToCanvas={backToCanvas}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onUndo={undo}
+            onRedo={redo}
+            attributionEnabled={attributionEnabled}
+            onToggleAttribution={() => {
+              const next = !attributionEnabled
+              setAttributionEnabled(next)
+              saveAttributionEnabled(next)
+              if (!next) setAttributionFilter(null)
+            }}
+            narrowViewport={narrowViewport}
+            collabStatus={collabStatus}
+            collabButtonLabel={collabButtonLabel}
+            collabMenuHint={collabMenuHint}
+            collabMenuOpen={collabMenuOpen}
+            onToggleCollabMenu={() => {
+              setExportMenuOpen(false)
+              setThemePickerOpen(false)
+              setCanvasMoreOpen(false)
+              setCollabMenuOpen((prev) => !prev)
+            }}
+            collabPopover={collabPopover}
+            rightCollapsed={rightCollapsed}
+            onToggleRightDrawer={() => {
+              if (rightCollapsed) {
+                setNavSurface('panel')
+                focusDrawerOnOpen.current = rightTab === 'agent' && elementCount === 0
+              }
+              setRightCollapsed(!rightCollapsed)
+              if (!rightCollapsed) clearTransientHighlight()
+            }}
+            commandPaletteBtnRef={commandPaletteBtnRef}
+            onOpenCommandPalette={() => setCommandOpen(true)}
+            canvasMoreBtnRef={canvasMoreBtnRef}
+            canvasMoreOpen={canvasMoreOpen}
+            detachedPopoverOpen={detachedPopoverOpen}
+            onToggleCanvasMore={() => {
+              setExportMenuOpen(false)
+              setCollabMenuOpen(false)
+              setThemePickerOpen(false)
+              setCanvasMoreOpen((prev) => !prev)
+            }}
+            onOpenCollabFromMore={() => openDetachedPopover(() => setCollabMenuOpen(true))}
+            onOpenExportFromMore={() =>
+              openDetachedPopover(() => {
+                if (view !== 'canvas') backToCanvas()
+                setExportDeveloperOpen(false)
+                setExportMenuOpen(true)
+              })
+            }
+            onOpenThemeFromMore={() => openDetachedPopover(() => setThemePickerOpen(true))}
+            onTriggerZenFromMore={() => {
+              setCanvasMoreOpen(false)
+              onToggleZenMode()
+            }}
+            onOpenFeedFromMore={() => {
+              setCanvasMoreOpen(false)
+              setView('feed')
+            }}
+            onCloseCanvasFromMore={() => {
+              setCanvasMoreOpen(false)
+              setConfirmCloseCanvasOpen(true)
+            }}
+            closeCanvasDescription={describeCloseCanvasMenuAction(
+              recentSessions,
+              activeSession?.id ?? '',
+            )}
+            exportPopover={exportPopover}
+            themePickerOpen={themePickerOpen}
+            themeMode={workbenchPrefs.theme}
+            onThemeModeChange={(theme) => updateWorkbenchPrefs({ theme })}
+            activePreset={activePreset}
+            onSelectPreset={(id) => {
+              onSelectPreset(id)
+              setThemePickerOpen(false)
+            }}
+            shortcutsHelpBtnRef={shortcutsHelpBtnRef}
+            onOpenShortcutsHelp={openShortcutsHelp}
+            userName={workbenchPrefs.userName}
+            onPeerHover={handlePeerTransientHighlight}
+            onPeerHoverEnd={clearHoverHighlight}
+            onPeerFocus={handlePeerTransientFocus}
+            onPeerBlur={clearFocusHighlight}
+          />
         }
         // 宽屏专注对话流视图 (feed),仅在激活时挂载，保证全应用任意时刻仅存在 1 个 Agent 文本输入框（issue #192）
         secondaryView={
           view === 'feed' ? (
-            <div className="feed-shell">
-              <div className="feed-main">
-                <header className="feed-heading">
-                  <div>
-                    {/* 页面标题与左侧导航、右侧标签、顶栏入口菜单共用同一名称(issue #155) */}
-                    <h2>{AI_COLLAB_LABEL}</h2>
-                    <p>
-                      全屏对话视图 · {activeSession?.title ?? '未命名画布'} · {runtimeLabel}
-                    </p>
-                  </div>
-                  <span>{elements.length} 个元素</span>
-                  <button
-                    type="button"
-                    className="feed-back-btn"
-                    data-testid="feed-back-to-canvas"
-                    title="回到画布工作区"
-                    onClick={backToCanvas}
-                  >
-                    <GridIcon size={15} />
-                    回到画布
-                  </button>
-                </header>
-                <AgentPanel
-                  onFirstPrompt={handleFirstPrompt}
-                  modelControls={modelControls}
-                  composerShortcutHint={describeComposerShortcuts()}
-                  canvasId={activeSession?.id}
-                  imageMode={imageMode}
-                  deps={panelDepsWithFocus}
-                  controller={harness}
-                  variant="feed"
-                  externalPrompt={canvasPrompts[0] ?? null}
-                  onExternalPromptConsumed={() => setCanvasPrompts(consumeFirstCanvasPrompt)}
-                  modeLabel={describeMode(runtimeLabel, runtimeModel)}
-                  modeOptions={modeOptions}
-                  activeMode={agentMode}
-                  onModeChange={onModeChange}
-                  showModeSelect={true}
-                  thinkingEffort={workbenchPrefs.thinkingEffort}
-                  onThinkingEffortChange={(thinkingEffort) =>
-                    updateWorkbenchPrefs({ thinkingEffort })
-                  }
-                  customModel={workbenchPrefs.customModel}
-                  onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
-                  selectedCount={snapshot.selectedIds.length}
-                  canvasElements={mentionableElements}
-                  onMentionedIdsChange={onMentionedIdsChange}
-                  onImportCanvasFile={onImportCanvasFile}
-                  onOpenProviderSettings={onOpenProviderSettings}
-                  elementLabels={elementLabels}
-                  revertedEpisodes={revertedEpisodes}
-                  onRevertEpisode={handleRequestRevertEpisode}
-                  canvasSlot={
-                    <div className="result-card">
-                      <header className="result-header">
-                        <div>
-                          <span className="result-kicker">Canvas result</span>
-                          <strong>{elementCount} 个元素</strong>
-                        </div>
-                        <button type="button" className="result-open" onClick={backToCanvas}>
-                          打开画布
-                          <span aria-hidden="true">→</span>
-                        </button>
-                      </header>
-                      <div className="result-canvas">
-                        <div className="result-canvas-view">
-                          <CanvasView
-                            store={store}
-                            width={CANVAS_WIDTH}
-                            height={CANVAS_HEIGHT}
-                            canvasTheme={activePreset.canvas}
-                            streamingGhosts={harness.streamingGhosts}
-                          />
-                        </div>
-                      </div>
-                      <footer className="result-footer">
-                        <span>
-                          <span className="result-dot" />
-                          {runtimeLabel}
-                        </span>
-                        <span>
-                          {elements.filter((element) => element.type === 'connector').length} 条连线
-                        </span>
-                      </footer>
-                    </div>
-                  }
-                />
-              </div>
-            </div>
+            <FullscreenFeedView
+              title={activeSession?.title ?? '未命名画布'}
+              runtimeLabel={runtimeLabel}
+              modeLabel={describeMode(runtimeLabel, runtimeModel)}
+              elementCount={elements.length}
+              connectorCount={elements.filter((element) => element.type === 'connector').length}
+              selectedCount={snapshot.selectedIds.length}
+              canvasId={activeSession?.id}
+              canvasWidth={CANVAS_WIDTH}
+              canvasHeight={CANVAS_HEIGHT}
+              canvasTheme={activePreset.canvas}
+              store={store}
+              harness={harness}
+              panelDeps={panelDepsWithFocus}
+              imageMode={imageMode}
+              modelControls={modelControls}
+              composerShortcutHint={describeComposerShortcuts()}
+              externalPrompt={canvasPrompts[0] ?? null}
+              onExternalPromptConsumed={() => setCanvasPrompts(consumeFirstCanvasPrompt)}
+              onFirstPrompt={handleFirstPrompt}
+              modeOptions={modeOptions}
+              activeMode={agentMode}
+              onModeChange={onModeChange}
+              thinkingEffort={workbenchPrefs.thinkingEffort}
+              onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
+              customModel={workbenchPrefs.customModel}
+              onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
+              mentionableElements={mentionableElements}
+              onMentionedIdsChange={onMentionedIdsChange}
+              onImportCanvasFile={onImportCanvasFile}
+              onOpenProviderSettings={onOpenProviderSettings}
+              elementLabels={elementLabels}
+              revertedEpisodes={revertedEpisodes}
+              onRevertEpisode={handleRequestRevertEpisode}
+              onBackToCanvas={backToCanvas}
+            />
           ) : undefined
         }
         commandBar={
@@ -5452,125 +4973,42 @@ function WorkspaceShell({
                         })()
                       : { top: 84, left: '50%', transform: 'translateX(-50%)' }
                   return (
-                    <div
-                      className="delete-guard-card"
-                      data-testid="delete-guard"
-                      role="alertdialog"
-                      aria-label="批量删除保护确认"
+                    <DeleteGuardCard
+                      nodesCount={deleteNodesCount}
+                      connectorsCount={deleteConnectorsCount}
                       style={guardStyle}
-                      onPointerDown={(event) => event.stopPropagation()}
-                    >
-                      <span className="delete-guard-label">
-                        将删除 {deleteNodesCount} 个元素 · 级联 {deleteConnectorsCount} 条连线
-                      </span>
-                      <div className="delete-guard-actions">
-                        <button
-                          type="button"
-                          className="delete-guard-btn confirm"
-                          data-testid="delete-guard-confirm"
-                          onClick={() => harness.approvePendingTool()}
-                        >
-                          确认删除
-                        </button>
-                        <button
-                          type="button"
-                          className="delete-guard-btn cancel"
-                          data-testid="delete-guard-cancel"
-                          onClick={() => harness.rejectPendingTool('用户取消批量删除')}
-                        >
-                          取消
-                        </button>
-                      </div>
-                    </div>
+                      onConfirm={() => harness.approvePendingTool()}
+                      onCancel={() => harness.rejectPendingTool('用户取消批量删除')}
+                    />
                   )
                 })()}
 
-              {/* 左上角可交互视口缩放与归因工具条。
-                  第一行是缩放 / 适应 / 归因透镜; 缩放低于可读下限时, 第二行出现「恢复可读缩放」(issue #153):
-                  独占一行、不加宽缩放条——窄舞台下加宽会压到右上角的归因图例 */}
-              <div className="zoom-pill viewport-bar" data-testid="viewport-bar">
-                <div className="viewport-bar-row">
-                  <button
-                    type="button"
-                    className="viewport-btn"
-                    data-testid="zoom-out-btn"
-                    aria-label="缩小画布"
-                    title={withShortcutHint('缩小', ['mod', 'wheel'])}
-                    onClick={() => adjustZoom(-0.1)}
-                  >
-                    −
-                  </button>
-                  <button
-                    type="button"
-                    className="viewport-btn viewport-scale-readout"
-                    data-testid="zoom-reset-btn"
-                    aria-label="重置为 100%"
-                    title="点击重置为 100% 原始比例"
-                    onClick={handleResetHundred}
-                  >
-                    {Math.round(effectiveScale * 100)}%
-                  </button>
-                  <button
-                    type="button"
-                    className="viewport-btn"
-                    data-testid="zoom-in-btn"
-                    aria-label="放大画布"
-                    title={withShortcutHint('放大', ['mod', 'wheel'])}
-                    onClick={() => adjustZoom(0.1)}
-                  >
-                    +
-                  </button>
-                  <span className="viewport-divider" aria-hidden="true" />
-                  <button
-                    type="button"
-                    className={`viewport-btn viewport-text-btn${fitContentBox !== null || (manualScale === null && panOffset.x === 0 && panOffset.y === 0) ? ' active' : ''}`}
-                    data-testid="zoom-fit-btn"
-                    title="缩放至完整显示画布与全部元素并居中"
-                    onClick={handleFitViewport}
-                  >
-                    适应
-                  </button>
-                </div>
-                {isBelowReadableScale(effectiveScale) && (
-                  <button
-                    type="button"
-                    className="viewport-btn viewport-restore-btn"
-                    data-testid="zoom-restore-readable-btn"
-                    title={`画布当前缩放低于 ${READABLE_SCALE_PERCENT}%，文字可能看不清；点击恢复到可读的缩放比例`}
-                    onClick={handleRestoreReadableZoom}
-                  >
-                    恢复可读缩放
-                  </button>
-                )}
-              </div>
+              {/* 左上角可交互视口缩放与归因工具条 */}
+              <ViewportZoomBar
+                effectiveScale={effectiveScale}
+                isFitActive={
+                  fitContentBox !== null ||
+                  (manualScale === null && panOffset.x === 0 && panOffset.y === 0)
+                }
+                onZoomOut={() => adjustZoom(-0.1)}
+                onResetHundred={handleResetHundred}
+                onZoomIn={() => adjustZoom(0.1)}
+                onFitViewport={handleFitViewport}
+                onRestoreReadableZoom={handleRestoreReadableZoom}
+              />
 
               {/* 专注无界模式轻量悬浮 HUD */}
               {zenMode && view === 'canvas' && (
-                <div className="zen-hud" data-testid="zen-hud">
-                  <span className="zen-hud-title">{activeSession?.title ?? '未命名画布'}</span>
-                  <span className="zen-hud-count">{elementCount} 元素</span>
-                  <button
-                    type="button"
-                    className="zen-hud-btn"
-                    data-testid="zen-open-agent-btn"
-                    onClick={() => {
-                      onToggleZenMode(false)
-                      setRightCollapsed(false)
-                      openRightTab('agent')
-                    }}
-                  >
-                    展开 AI
-                  </button>
-                  <button
-                    type="button"
-                    className="zen-hud-btn is-primary"
-                    data-testid="exit-zen-mode-btn"
-                    onClick={() => onToggleZenMode(false)}
-                  >
-                    <MinimizeIcon size={13} />
-                    退出专注
-                  </button>
-                </div>
+                <ZenModeHud
+                  title={activeSession?.title ?? '未命名画布'}
+                  elementCount={elementCount}
+                  onOpenAgent={() => {
+                    onToggleZenMode(false)
+                    setRightCollapsed(false)
+                    openRightTab('agent')
+                  }}
+                  onExitZen={() => onToggleZenMode(false)}
+                />
               )}
 
               {/* 选中元素浮动操作条 */}
@@ -5591,161 +5029,73 @@ function WorkspaceShell({
               )}
 
               {contextMenu !== null && (
-                <div
-                  className="canvas-context-menu"
-                  role="menu"
-                  aria-label="画布快捷菜单"
-                  data-testid="canvas-context-menu"
-                  style={{ left: contextMenu.x, top: contextMenu.y }}
-                >
-                  {contextMenu.targetElementId !== null ? (
-                    <>
-                      {(() => {
-                        const targetEl = store.getDocument().elements[contextMenu.targetElementId]
-                        const canEditText =
-                          targetEl !== undefined &&
-                          (targetEl.type === 'text' ||
-                            targetEl.type === 'shape' ||
-                            targetEl.type === 'connector')
-                        return canEditText ? (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="canvas-context-item"
-                            onClick={() => {
-                              const id = contextMenu.targetElementId
-                              setContextMenu(null)
-                              if (id !== null) openElementEditor(id)
-                            }}
-                          >
-                            编辑文字
-                          </button>
-                        ) : null
-                      })()}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="canvas-context-item"
-                        onClick={() => {
-                          const ids =
-                            snapshot.selectedIds.length > 0
-                              ? snapshot.selectedIds
-                              : [contextMenu.targetElementId!]
-                          setContextMenu(null)
-                          cloneElementsBatch(ids)
-                        }}
-                      >
-                        <span>复制一份</span>
-                        <kbd>{formatShortcut(['mod', 'd'])}</kbd>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="canvas-context-item"
-                        onClick={() => {
-                          setContextMenu(null)
-                          void harness.send('请优化当前选中元素的排版、配色与文字表达。', [])
-                        }}
-                      >
-                        交由 AI 优化
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="canvas-context-item"
-                        onClick={() => {
-                          const id = contextMenu.targetElementId
-                          setContextMenu(null)
-                          if (zenMode) onToggleZenMode(false)
-                          setAuditElementFilter(id)
-                          setRightCollapsed(false)
-                          openRightTab('audit')
-                        }}
-                      >
-                        查看轨迹
-                      </button>
-                      <div className="canvas-context-divider" role="separator" />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="canvas-context-item is-danger"
-                        onClick={() => {
-                          const ids =
-                            snapshot.selectedIds.length > 0
-                              ? snapshot.selectedIds
-                              : [contextMenu.targetElementId!]
-                          setContextMenu(null)
-                          handleDeleteSelected(ids)
-                        }}
-                      >
-                        <span>删除</span>
-                        <kbd>Del</kbd>
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="canvas-context-item"
-                        onClick={() => {
-                          const pt = contextMenu.canvasPoint
-                          setContextMenu(null)
-                          setEditorTargetId(null)
-                          setEditorInitialText('')
-                          setEditorSize(undefined)
-                          setEditorAlign('left')
-                          setEditorFontSize(14)
-                          setEditorAllowEmpty(false)
-                          setEditorPoint(clampSpawnOrigin(pt, DEFAULT_TEXT_SIZE, CANVAS_SIZE))
-                        }}
-                      >
-                        在此处添加文本
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="canvas-context-item"
-                        onClick={() => {
-                          const pt = contextMenu.canvasPoint
-                          setContextMenu(null)
-                          spawnElementAtPoint(
-                            (position) => buildShapeElement(position, 'rectangle'),
-                            DEFAULT_SHAPE_SIZE,
-                            pt,
-                          )
-                        }}
-                      >
-                        在此处添加矩形
-                      </button>
-                      <div className="canvas-context-divider" role="separator" />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="canvas-context-item"
-                        onClick={() => {
-                          setContextMenu(null)
-                          handleFitViewport()
-                        }}
-                      >
-                        <span>适应画布</span>
-                        <kbd>Shift+1</kbd>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="canvas-context-item"
-                        onClick={() => {
-                          setContextMenu(null)
-                          handleResetHundred()
-                        }}
-                      >
-                        <span>重置为 100%</span>
-                        <kbd>{formatShortcut(['mod', '0'])}</kbd>
-                      </button>
-                    </>
-                  )}
-                </div>
+                <CanvasContextMenu
+                  x={contextMenu.x}
+                  y={contextMenu.y}
+                  targetElementId={contextMenu.targetElementId}
+                  canEditTargetText={(() => {
+                    if (contextMenu.targetElementId === null) return false
+                    const targetEl = store.getDocument().elements[contextMenu.targetElementId]
+                    return (
+                      targetEl !== undefined &&
+                      (targetEl.type === 'text' ||
+                        targetEl.type === 'shape' ||
+                        targetEl.type === 'connector')
+                    )
+                  })()}
+                  canvasPoint={contextMenu.canvasPoint}
+                  onEditText={(id) => {
+                    setContextMenu(null)
+                    openElementEditor(id)
+                  }}
+                  onDuplicateTarget={(id) => {
+                    const ids = snapshot.selectedIds.length > 0 ? snapshot.selectedIds : [id]
+                    setContextMenu(null)
+                    cloneElementsBatch(ids)
+                  }}
+                  onOptimizeWithAi={() => {
+                    setContextMenu(null)
+                    void harness.send('请优化当前选中元素的排版、配色与文字表达。', [])
+                  }}
+                  onViewAudit={(id) => {
+                    setContextMenu(null)
+                    if (zenMode) onToggleZenMode(false)
+                    setAuditElementFilter(id)
+                    setRightCollapsed(false)
+                    openRightTab('audit')
+                  }}
+                  onDeleteTarget={(id) => {
+                    const ids = snapshot.selectedIds.length > 0 ? snapshot.selectedIds : [id]
+                    setContextMenu(null)
+                    handleDeleteSelected(ids)
+                  }}
+                  onCreateTextAt={(pt) => {
+                    setContextMenu(null)
+                    setEditorTargetId(null)
+                    setEditorInitialText('')
+                    setEditorSize(undefined)
+                    setEditorAlign('left')
+                    setEditorFontSize(14)
+                    setEditorAllowEmpty(false)
+                    setEditorPoint(clampSpawnOrigin(pt, DEFAULT_TEXT_SIZE, CANVAS_SIZE))
+                  }}
+                  onCreateRectAt={(pt) => {
+                    setContextMenu(null)
+                    spawnElementAtPoint(
+                      (position) => buildShapeElement(position, 'rectangle'),
+                      DEFAULT_SHAPE_SIZE,
+                      pt,
+                    )
+                  }}
+                  onFitViewport={() => {
+                    setContextMenu(null)
+                    handleFitViewport()
+                  }}
+                  onResetHundred={() => {
+                    setContextMenu(null)
+                    handleResetHundred()
+                  }}
+                />
               )}
               {/* 右下角画布缩略小地图 */}
               {visibleElements.length > 0 && (
@@ -5777,69 +5127,22 @@ function WorkspaceShell({
 
               {/* 右上角归因图例与点击聚光筛选条 */}
               {attributionEnabled && visibleElements.length > 0 && (
-                <div className="attribution-legend" data-testid="attribution-legend">
-                  {(['user', 'agent', 'remote'] as const).map((kind) => {
-                    const count = attributionSummary.counts[kind]
-                    if (kind === 'remote' && count === 0 && collabStatus.mode === 'standalone') {
-                      return null
-                    }
-                    const palette = ATTRIBUTION_PALETTE[kind]
-                    const isFiltered = attributionFilter === kind
-                    return (
-                      <button
-                        key={kind}
-                        type="button"
-                        className={`attribution-chip${isFiltered ? ' active' : ''}`}
-                        data-testid={`attribution-filter-${kind}`}
-                        aria-pressed={isFiltered}
-                        title={`点击聚焦筛选「${palette.fullLabel}」创建或修改的元素`}
-                        onClick={() =>
-                          setAttributionFilter((prev) => (prev === kind ? null : kind))
-                        }
-                      >
-                        <span
-                          className="attribution-chip-dot"
-                          style={{ background: palette.accent }}
-                          aria-hidden="true"
-                        />
-                        <span>{palette.shortLabel}</span>
-                        <strong>{count}</strong>
-                      </button>
-                    )
-                  })}
-                </div>
+                <AttributionLegend
+                  counts={attributionSummary.counts}
+                  isStandaloneCollab={collabStatus.mode === 'standalone'}
+                  activeFilter={attributionFilter}
+                  onToggleFilter={(kind) =>
+                    setAttributionFilter((prev) => (prev === kind ? null : kind))
+                  }
+                />
               )}
 
               {/* 首次进入工作台的一次性提示(issue #157):指向顶栏「?」快捷键帮助入口 */}
               {shortcutsHintVisible && view === 'canvas' && (
-                <div
-                  className="shortcuts-hint-toast"
-                  role="status"
-                  data-testid="shortcuts-hint-toast"
-                  onPointerDown={(event) => event.stopPropagation()}
-                >
-                  <span>
-                    按 <kbd className="shortcut-key">{formatShortcut(['?'])}</kbd>
-                    或点击右上角「?」查看全部快捷键
-                  </span>
-                  <button
-                    type="button"
-                    className="shortcuts-hint-open"
-                    data-testid="shortcuts-hint-open"
-                    onClick={openShortcutsHelp}
-                  >
-                    查看快捷键
-                  </button>
-                  <button
-                    type="button"
-                    className="shortcuts-hint-close"
-                    aria-label="关闭快捷键提示"
-                    data-testid="shortcuts-hint-close"
-                    onClick={dismissShortcutsHint}
-                  >
-                    ×
-                  </button>
-                </div>
+                <ShortcutsHintToast
+                  onOpenHelp={openShortcutsHelp}
+                  onDismiss={dismissShortcutsHint}
+                />
               )}
 
               <div className="stage-bottom-stack">

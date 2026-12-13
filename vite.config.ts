@@ -1,6 +1,7 @@
 import { URL, fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
 import { handleProviderProxy } from './src/server/provider-proxy'
 import {
@@ -29,6 +30,8 @@ const aliases = {
   '@agent': fileURLToPath(new URL('./src/agent', import.meta.url)),
   '@tools': fileURLToPath(new URL('./src/tools', import.meta.url)),
   '@app': fileURLToPath(new URL('./src/app', import.meta.url)),
+  '@components': fileURLToPath(new URL('./src/components', import.meta.url)),
+  '@lib': fileURLToPath(new URL('./src/lib', import.meta.url)),
 }
 
 async function readRequestBody(request: IncomingMessage): Promise<ArrayBuffer | undefined> {
@@ -394,7 +397,7 @@ function providerProxyPlugin(env: Readonly<Record<string, string>>): Plugin {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
-    plugins: [react(), providerProxyPlugin(env)],
+    plugins: [tailwindcss(), react(), providerProxyPlugin(env)],
     resolve: { alias: aliases },
   }
 })
