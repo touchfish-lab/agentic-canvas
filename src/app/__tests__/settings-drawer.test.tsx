@@ -155,4 +155,120 @@ describe('独立多子页设置窗口', () => {
     })
     expect(window.localStorage.getItem(SESSIONS_KEY)).not.toBeNull()
   })
+
+  it('存储子页展示 SQLite 数据库持久化统计、会话明细与模型响应缓存热开关', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/db/health')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            schemaVersion: 3,
+            counts: {
+              sessions: 2,
+              transactions: 14,
+              agentEvents: 9,
+              llmCacheEntries: 4,
+              llmCacheHits: 6,
+            },
+            engine: {
+              storageMode: 'disk',
+              displayPath: '.data/agentic-canvas.db',
+              journalMode: 'wal',
+              foreignKeys: true,
+              pageSizeBytes: 4096,
+              pageCount: 16,
+              fileSizeBytes: 65536,
+            },
+            cache: {
+              enabled: true,
+              entryCount: 4,
+              expiredCount: 1,
+              maxEntries: 500,
+              totalHits: 6,
+              totalMisses: 2,
+              hitRate: 0.75,
+              totalBytes: 4096,
+            },
+            sessionSummaries: [
+              {
+                id: 'canvas-secret-uuid-1',
+                title: '软件工程架构总览',
+                isActive: true,
+                elementCount: 12,
+                transactionCount: 10,
+                agentEventCount: 6,
+                updatedAt: 1700000000000,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/api/db/cache/config') && method === 'PUT') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            cache: {
+              enabled: false,
+              entryCount: 4,
+              expiredCount: 1,
+              maxEntries: 500,
+              totalHits: 6,
+              totalMisses: 2,
+              hitRate: 0.75,
+              totalBytes: 4096,
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404 })
+    })
+
+    const onSyncSessionsNow = vi.fn().mockResolvedValue(true)
+    render(
+      <SettingsDrawer
+        open
+        locate="data"
+        onClose={() => {}}
+        modeOptions={[{ value: 'mock', label: 'Mock（离线演示）' }]}
+        activeMode="mock"
+        onModeChange={() => {}}
+        modeLabel="Mock（离线演示）"
+        runtimeLabel="Mock"
+        onClearAllCanvas={() => {}}
+        canvasCount={2}
+        onSyncSessionsNow={onSyncSessionsNow}
+      />,
+    )
+
+    expect(screen.getByTestId('settings-page-data')).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.getByTestId('sqlite-status-pill').textContent).toContain('已连接')
+    })
+    expect(screen.getByTestId('sqlite-count-sessions').textContent).toBe('2')
+    expect(screen.getByTestId('sqlite-count-transactions').textContent).toBe('14')
+    expect(screen.getByTestId('sqlite-count-events').textContent).toBe('9')
+    expect(screen.getByTestId('sqlite-storage-size').textContent).toBe('64.0 KB')
+    expect(screen.getByTestId('sqlite-session-list').textContent).toContain('软件工程架构总览')
+    // 会话列表严禁外露内部会话 UUID
+    expect(screen.getByTestId('sqlite-session-list').textContent).not.toContain(
+      'canvas-secret-uuid-1',
+    )
+
+    expect(screen.getByTestId('llm-cache-hit-rate').textContent).toBe('75.0%')
+    fireEvent.click(screen.getByTestId('llm-cache-enabled-switch'))
+    await waitFor(() => {
+      expect(screen.getByTestId('llm-cache-status-pill').textContent).toBe('已关闭')
+    })
+
+    fireEvent.click(screen.getByTestId('sqlite-sync-now-btn'))
+    await waitFor(() => {
+      expect(onSyncSessionsNow).toHaveBeenCalledTimes(1)
+    })
+
+    fetchSpy.mockRestore()
+  })
 })

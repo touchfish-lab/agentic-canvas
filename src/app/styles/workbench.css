@@ -5174,3 +5174,93 @@
   outline: 2px solid var(--ac-accent);
   outline-offset: 1px;
 }
+
+/* 设置 → 存储：SQLite 数据库持久化与模型响应缓存监控卡片 */
+.db-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+@media (max-width: 640px) {
+  .db-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.db-metric-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-panel-2, var(--ac-elevated));
+}
+.db-metric-tile > span {
+  font-size: var(--fs-caption);
+  color: var(--ac-muted);
+}
+.db-metric-tile > strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ac-text);
+  font-variant-numeric: tabular-nums;
+}
+.db-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ac-line);
+  background: var(--ac-panel-2, var(--ac-elevated));
+}
+.db-session-list-head {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--ac-muted);
+  margin-bottom: 2px;
+}
+.db-session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--ac-line);
+  font-size: var(--fs-caption);
+}
+.db-session-row:first-of-type {
+  border-top: none;
+  padding-top: 2px;
+}
+.db-session-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ac-text);
+}
+.db-session-title > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.db-session-active-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ac-line);
+  color: var(--ac-muted);
+  font-size: var(--fs-caption);
+}
+.db-session-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  color: var(--ac-muted);
+  font-variant-numeric: tabular-nums;
+}

@@ -8,12 +8,17 @@ import {
 import { createEmptyCanvasDocument } from '../../shared/element'
 import { createCanvasSession, type CanvasSessionState } from '../canvasSessions'
 import {
+  clearAllRemoteSessions,
+  clearRemoteLlmCache,
   deleteRemoteSession,
+  fetchDatabaseHealth,
   fetchRemoteSessionsState,
   isSubstantiveCanvasSession,
+  purgeRemoteExpiredLlmCache,
   reconcileSessionsOnStartup,
   shouldAutoHydrateRemoteSessions,
   syncRemoteSessionsState,
+  updateRemoteLlmCacheConfig,
 } from '../remotePersistence'
 
 class MemoryStorage implements Storage {
@@ -80,6 +85,24 @@ describe('remotePersistence 与 AgentSession 远程同步', () => {
       ...createEmptyCanvasDocument({ id: 'd-local', title: '本地项目' }),
     })
     expect(isSubstantiveCanvasSession(localSession)).toBe(true)
+    const blankNumbered = createCanvasSession('未命名画布 2', {
+      ...createEmptyCanvasDocument({ id: 'd-blank-2', title: '未命名画布 2' }),
+    })
+    expect(isSubstantiveCanvasSession(blankNumbered)).toBe(false)
+
+    // 4. 同一 ID 远端快照更新时间更晚时应返回 sessionsToUpdate
+    const olderLocal = { ...remoteSession, title: '旧标题', updatedAt: 100 }
+    const newerRemote = { ...remoteSession, title: '新标题', updatedAt: 500 }
+    expect(
+      reconcileSessionsOnStartup(
+        { state: { sessions: [olderLocal], activeId: olderLocal.id } },
+        { sessions: [newerRemote], activeId: newerRemote.id },
+      ),
+    ).toEqual({
+      kind: 'merge-remote',
+      sessionsToAppend: [],
+      sessionsToUpdate: [newerRemote],
+    })
     expect(
       reconcileSessionsOnStartup(
         { state: { sessions: [localSession], activeId: localSession.id } },
@@ -173,5 +196,52 @@ describe('remotePersistence 与 AgentSession 远程同步', () => {
     expect(await deleteRemoteSession('s-1', okDelete)).toBe(true)
     expect(await deleteRemoteSession('s-2', notFoundDelete)).toBe(true)
     expect(await deleteRemoteSession('s-3', errDelete)).toBe(false)
+    expect(await clearAllRemoteSessions(okDelete)).toBe(true)
+
+    const apiMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+      if (url === '/api/db/health') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            schemaVersion: 3,
+            counts: {
+              sessions: 2,
+              transactions: 8,
+              agentEvents: 12,
+              llmCacheEntries: 3,
+              llmCacheHits: 5,
+            },
+          }),
+          { status: 200 },
+        )
+      }
+      if (url === '/api/db/cache/config') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            cache: {
+              enabled: true,
+              entryCount: 3,
+              expiredCount: 0,
+              maxEntries: 500,
+              totalHits: 5,
+              totalMisses: 2,
+              hitRate: 5 / 7,
+              totalBytes: 2048,
+            },
+          }),
+          { status: 200 },
+        )
+      }
+      if (url === '/api/db/cache/purge') {
+        return new Response(JSON.stringify({ ok: true, purged: 1 }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, cleared: 3 }), { status: 200 })
+    })
+    expect((await fetchDatabaseHealth(apiMock))?.counts.sessions).toBe(2)
+    expect((await updateRemoteLlmCacheConfig(true, apiMock))?.enabled).toBe(true)
+    expect((await purgeRemoteExpiredLlmCache(apiMock))?.purged).toBe(1)
+    expect((await clearRemoteLlmCache(apiMock))?.cleared).toBe(3)
   })
 })

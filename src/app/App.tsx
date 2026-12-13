@@ -117,6 +117,7 @@ import {
   type ProviderSettingsView,
 } from './providerSettings'
 import {
+  clearAllRemoteSessions,
   deleteRemoteSession,
   fetchRemoteSessionsState,
   isSubstantiveCanvasSession,
@@ -1311,7 +1312,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
   // 设置抽屉打开后要定位到的区域(issue #165):从错误气泡「打开设置」进来时定位到供应商配置,关闭后清空
-  const [settingsLocate, setSettingsLocate] = useState<'provider' | null>(null)
+  const [settingsLocate, setSettingsLocate] = useState<'provider' | 'data' | null>(null)
   // 稳定的关闭回调:设置抽屉的焦点与 Esc 副作用以它为依赖,引用一旦变化就会在 App 重渲染时
   // 把焦点抢回抽屉面板,导致压在抽屉上的确认弹窗关闭后焦点无法归还给触发按钮
   const closeSettings = useCallback(() => {
@@ -1321,6 +1322,11 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
   /** 错误气泡「打开设置」(issue #165):打开设置抽屉并直接定位到供应商配置 */
   const openProviderSettings = useCallback(() => {
     setSettingsLocate('provider')
+    setSettingsOpen(true)
+  }, [])
+  /** 命令面板「查看存储与数据库状态」:打开设置弹窗并直接定位到「存储」子页 */
+  const openStorageSettings = useCallback(() => {
+    setSettingsLocate('data')
     setSettingsOpen(true)
   }, [])
   useEffect(() => {
@@ -1529,17 +1535,54 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       if (cancelled) return
       setRemoteSyncReady(true)
       const action = reconcileSessionsOnStartup(sessionsLoad, remoteState)
-      if (action.kind === 'merge-remote') {
+      if (action.kind === 'merge-remote' && remoteState !== null) {
         if (!shouldAutoHydrateRemoteSessions(remoteState)) return
         setSessionState((prev) => {
-          const existingIds = new Set(prev.sessions.map((s) => s.id))
+          const onlyInitialBlank =
+            sessionsLoad.state === null &&
+            prev.sessions.length === 1 &&
+            !isSubstantiveCanvasSession(prev.sessions[0]!) &&
+            Object.keys(store.getDocument().elements).length === 0 &&
+            store.getSnapshot().transactions.length === 0
+
+          if (onlyInitialBlank && remoteState.sessions.length > 0) {
+            const targetActiveId = remoteState.sessions.some((s) => s.id === remoteState.activeId)
+              ? remoteState.activeId
+              : remoteState.sessions[0]!.id
+            const activeTarget =
+              remoteState.sessions.find((s) => s.id === targetActiveId) ?? remoteState.sessions[0]!
+            activeIdRef.current = targetActiveId
+            store.reset(activeTarget.document)
+            hydrateStoreTransactions(store, activeTarget.transactions ?? [])
+            setConversationKey((k) => k + 1)
+            return {
+              sessions: [...remoteState.sessions],
+              activeId: targetActiveId,
+            }
+          }
+
+          const updatesById = new Map((action.sessionsToUpdate ?? []).map((s) => [s.id, s]))
+          let changed = false
+          const nextSessions = prev.sessions.map((existing) => {
+            const newer = updatesById.get(existing.id)
+            if (newer === undefined) return existing
+            changed = true
+            if (newer.id === prev.activeId) {
+              store.reset(newer.document)
+              hydrateStoreTransactions(store, newer.transactions ?? [])
+            }
+            return newer
+          })
+          const existingIds = new Set(nextSessions.map((s) => s.id))
           const appended = action.sessionsToAppend.filter((s) => !existingIds.has(s.id))
-          if (appended.length === 0) return prev
+          if (!changed && appended.length === 0) return prev
           return {
             ...prev,
-            sessions: [...prev.sessions, ...appended],
+            sessions: [...nextSessions, ...appended],
           }
         })
+      } else if (action.kind === 'push-local' && sessionsLoad.state !== null) {
+        void syncRemoteSessionsState(sessionsLoad.state)
       }
     })
     return () => {
@@ -1708,7 +1751,12 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     }
     if (autoSyncProviderSettings) {
       clearingSessions.current = true
-      void Promise.all(sessions.map(({ id }) => deleteRemoteSession(id)))
+      void clearAllRemoteSessions()
+        .then(async (clearedAll) => {
+          if (!clearedAll) {
+            await Promise.all(sessions.map(({ id }) => deleteRemoteSession(id)))
+          }
+        })
         .catch(() => false)
         .finally(() => {
           window.location.reload()
@@ -1798,6 +1846,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
             onRetrySave={retrySave}
             onSavePromptQueue={savePromptQueue}
             onOpenProviderSettings={openProviderSettings}
+            onOpenStorageSettings={openStorageSettings}
             autoSyncRemotePersistence={autoSyncProviderSettings}
             contextWindow={
               resolveAgentMode(agentMode, activeRuntime.runtimeProvider !== undefined) === 'real'
@@ -1852,6 +1901,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         onUserNameChange={(userName) => updateWorkbenchPrefs({ userName })}
         onClearAllCanvas={() => setConfirmClearAllOpen(true)}
         canvasCount={sessions.length}
+        onSyncSessionsNow={() => syncRemoteSessionsState(sessionState)}
       />
 
       {appToast !== null && (
@@ -1962,6 +2012,8 @@ interface WorkspaceShellProps {
   readonly onSavePromptQueue: (canvasId: string, prompts: readonly CanvasPrompt[]) => void
   /** 错误气泡「打开设置」:打开设置抽屉并定位到供应商配置(issue #165) */
   readonly onOpenProviderSettings?: () => void
+  /** 命令面板快捷打开「设置 → 存储」子页 */
+  readonly onOpenStorageSettings?: () => void
   /** 当前真实模型上下文窗口大小（Mock 模式为 undefined），供画布上下文光圈与 Harness 同源计算（#198） */
   readonly contextWindow?: number
   /** 是否允许与服务端 SQLite 同步删除与复制操作（单测默认关闭） */
@@ -2032,6 +2084,7 @@ function WorkspaceShell({
   onRetrySave,
   onSavePromptQueue,
   onOpenProviderSettings,
+  onOpenStorageSettings,
   contextWindow,
   autoSyncRemotePersistence = false,
 }: WorkspaceShellProps) {
@@ -4278,6 +4331,15 @@ function WorkspaceShell({
         hint: preset.polarity === 'dark' ? '深色主题' : '浅色主题',
         run: () => onSelectPreset(preset.id),
       })),
+      {
+        id: 'cmd-open-storage-settings',
+        label: '查看存储与数据库状态',
+        hint: '设置',
+        run: () => {
+          if (onOpenStorageSettings) onOpenStorageSettings()
+          else setSettingsOpen(true)
+        },
+      },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [

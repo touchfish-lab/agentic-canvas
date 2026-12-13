@@ -24,6 +24,7 @@ import {
   SunIcon,
 } from './icons'
 import { ProviderSettingsSection } from './ProviderSettingsSection'
+import { DatabaseStorageSection } from './DatabaseStorageSection'
 import { ThemePresetGrid } from './ThemePickerPopover'
 import { WebSearchSettingsSection } from './WebSearchSettingsSection'
 
@@ -77,7 +78,7 @@ const SETTINGS_TABS: readonly SettingsTabMeta[] = [
     id: 'data',
     label: '存储',
     title: '存储',
-    subtitle: '本地画布数据与重置',
+    subtitle: '数据库持久化、响应缓存与重置',
     icon: FolderIcon,
   },
 ]
@@ -115,11 +116,11 @@ export interface SettingsDrawerProps {
   readonly onUserNameChange?: (name: string) => void
   readonly onClearAllCanvas: () => void
   readonly canvasCount: number
+  readonly onSyncSessionsNow?: () => Promise<boolean>
   /**
-   * 打开后要定位到的区域(issue #165):`provider` 表示停留在「模型与供应商」子页，
-   * 滚动到供应商配置并把键盘焦点移到 API Key 输入框。
+   * 打开后要定位到的区域(issue #165):`provider` 定位到供应商配置，`data` 直接打开「存储」子页。
    */
-  readonly locate?: 'provider'
+  readonly locate?: 'provider' | 'data'
 }
 
 export function SettingsDrawer(props: SettingsDrawerProps) {
@@ -154,9 +155,12 @@ function SettingsModalContent({
   onUserNameChange,
   onClearAllCanvas,
   canvasCount,
+  onSyncSessionsNow,
   locate,
 }: SettingsDrawerProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>('models')
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(
+    locate === 'data' ? 'data' : 'models',
+  )
   const panelRef = useRef<HTMLDivElement>(null)
   const latestOnCloseRef = useRef(onClose)
 
@@ -481,22 +485,25 @@ function SettingsModalContent({
             )}
 
             {activeTab === 'data' && (
-              <section className="settings-section">
-                <div className="settings-label">本地数据管理</div>
-                <p className="settings-hint">
-                  本机共 <strong>{canvasCount}</strong>{' '}
-                  张画布，画布文档与对话记录均保存在当前浏览器本地存储中。
-                </p>
-                <div className="settings-danger-box">
-                  <div className="settings-danger-copy">
-                    <strong>重置工作台数据</strong>
-                    <span>将删除本机所有画布、对话记录与历史事务，该操作不可撤销。</span>
+              <>
+                <DatabaseStorageSection onSyncSessionsNow={onSyncSessionsNow} />
+                <section className="settings-section">
+                  <div className="settings-label">工作台数据重置</div>
+                  <p className="settings-hint">
+                    本机当前打开 <strong>{canvasCount}</strong>{' '}
+                    张画布，采用浏览器本地存储与服务端 SQLite 数据库双写同步，刷新或跨浏览器访问均可恢复。
+                  </p>
+                  <div className="settings-danger-box">
+                    <div className="settings-danger-copy">
+                      <strong>重置工作台数据</strong>
+                      <span>将删除所有画布、对话记录与数据库持久化历史事务，该操作不可撤销。</span>
+                    </div>
+                    <button type="button" className="settings-danger" onClick={onClearAllCanvas}>
+                      清空所有画布与对话记录
+                    </button>
                   </div>
-                  <button type="button" className="settings-danger" onClick={onClearAllCanvas}>
-                    清空所有画布与对话记录
-                  </button>
-                </div>
-              </section>
+                </section>
+              </>
             )}
           </div>
         </div>
