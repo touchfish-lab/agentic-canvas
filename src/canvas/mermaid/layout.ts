@@ -99,9 +99,10 @@ function mapVisualKindToShape(kind: MermaidNodeVisualKind): {
   }
 }
 
-function computeOriginAvoidingExisting(
-  existingElements?: readonly CanvasElement[],
-): { readonly x: number; readonly y: number } {
+function computeOriginAvoidingExisting(existingElements?: readonly CanvasElement[]): {
+  readonly x: number
+  readonly y: number
+} {
   const visible = (existingElements ?? []).filter(
     (el) => el.type !== 'scene' && el.type !== 'connector',
   )

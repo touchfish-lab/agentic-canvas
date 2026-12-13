@@ -198,6 +198,8 @@ export interface AgentPanelProps {
   readonly onTransientBlur?: () => void
   /** 从 `+` 菜单导入画布 JSON 或故障复现包 */
   readonly onImportCanvasFile?: (file: File) => void
+  /** 从 `+` 菜单打开 Mermaid 双向转换工作台 */
+  readonly onOpenMermaidStudio?: () => void
   /** 画布元素可读标签映射,供引用胶囊显示可读标题 */
   readonly elementLabels?: Readonly<Record<string, string>>
   /** 已被撤销的 episode 集合与定向撤回回调 */
@@ -498,6 +500,7 @@ function AgentPanelView({
   onTransientFocus,
   onTransientBlur,
   onImportCanvasFile,
+  onOpenMermaidStudio,
   elementLabels,
   revertedEpisodes,
   onRevertEpisode,
@@ -1269,6 +1272,7 @@ function AgentPanelView({
               {...(onImportCanvasFile !== undefined
                 ? { onImportCanvasFile: () => importInputRef.current?.click() }
                 : {})}
+              {...(onOpenMermaidStudio !== undefined ? { onOpenMermaidStudio } : {})}
               {...(inlineActive && inlineTrigger !== null && popupMode === 'closed'
                 ? { inlineQuery: inlineTrigger.query }
                 : {})}
@@ -1300,7 +1304,7 @@ function AgentPanelView({
             <input
               ref={importInputRef}
               type="file"
-              accept=".json,.repro.json,application/json"
+              accept=".json,.repro.json,.mmd,.mermaid,application/json,text/plain"
               data-testid="agent-import-input"
               style={{ display: 'none' }}
               onChange={(event) => {

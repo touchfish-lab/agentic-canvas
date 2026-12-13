@@ -14,13 +14,7 @@
 
 export type MermaidDirection = 'TD' | 'TB' | 'BT' | 'LR' | 'RL'
 
-export type MermaidNodeVisualKind =
-  | 'box'
-  | 'rounded'
-  | 'stadium'
-  | 'circle'
-  | 'diamond'
-  | 'hexagon'
+export type MermaidNodeVisualKind = 'box' | 'rounded' | 'stadium' | 'circle' | 'diamond' | 'hexagon'
 
 export interface MermaidParsedNode {
   readonly id: string
@@ -89,8 +83,7 @@ const UNSUPPORTED_DIAGRAM_HEADERS: ReadonlyArray<{
   { pattern: /^mindmap\b/i, name: '思维导图（mindmap）' },
 ]
 
-const DECORATION_DIRECTIVE_RE =
-  /^(?:classDef|class|style|linkStyle|click|direction)\b/i
+const DECORATION_DIRECTIVE_RE = /^(?:classDef|class|style|linkStyle|click|direction)\b/i
 
 function cleanTextLabel(raw: string): string {
   let text = raw.trim()
@@ -299,9 +292,7 @@ function splitAmpersandGroup(segment: string): string[] {
   return parts
 }
 
-function parseSingleNodeToken(
-  rawToken: string,
-): {
+function parseSingleNodeToken(rawToken: string): {
   readonly id: string
   readonly label: string
   readonly kind: MermaidNodeVisualKind
@@ -552,7 +543,14 @@ export function parseMermaidFlowchart(rawSource: string): MermaidParseResult {
 
   // 剔除与 subgraph 同名且从未显式定义文本的伪节点
   const finalNodes = Array.from(nodeMap.values())
-    .filter((n) => !(subgraphIds.has(n.id) && !n.explicitLabel && !edges.some((e) => e.from === n.id || e.to === n.id)))
+    .filter(
+      (n) =>
+        !(
+          subgraphIds.has(n.id) &&
+          !n.explicitLabel &&
+          !edges.some((e) => e.from === n.id || e.to === n.id)
+        ),
+    )
     .map<MermaidParsedNode>((n) => ({
       id: n.id,
       label: n.label,

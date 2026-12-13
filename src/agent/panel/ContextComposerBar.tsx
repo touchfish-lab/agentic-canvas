@@ -169,6 +169,7 @@ export interface AddContextPopoverProps {
   readonly activeSkillId?: string | null
   readonly onSelectSkill: (skill: CanvasSkill) => void
   readonly onImportCanvasFile?: () => void
+  readonly onOpenMermaidStudio?: () => void
   /** 外部由键盘键入 `@query` 或 `/query` 驱动的搜索词 */
   readonly inlineQuery?: string
   readonly placement?: 'up' | 'down'
@@ -189,6 +190,7 @@ export function AddContextControl({
   activeSkillId = null,
   onSelectSkill,
   onImportCanvasFile,
+  onOpenMermaidStudio,
   inlineQuery,
   placement = 'up',
 }: AddContextPopoverProps) {
@@ -471,6 +473,25 @@ export function AddContextControl({
               </span>
               <span className="ctx-menu-label">导入画布 / 复现包</span>
               <span className="ctx-menu-meta">.json</span>
+            </button>
+          )}
+
+          {onOpenMermaidStudio !== undefined && (
+            <button
+              type="button"
+              role="menuitem"
+              className="ctx-menu-item"
+              data-testid="ctx-action-mermaid"
+              onClick={() => {
+                onModeChange('closed')
+                onOpenMermaidStudio()
+              }}
+            >
+              <span className="ctx-menu-icon" aria-hidden="true">
+                ⇄
+              </span>
+              <span className="ctx-menu-label">Mermaid 双向转换</span>
+              <span className="ctx-menu-meta">.mmd</span>
             </button>
           )}
         </div>

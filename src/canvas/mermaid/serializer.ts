@@ -29,10 +29,7 @@ export interface MermaidSerializeResult {
 }
 
 function escapeMermaidText(raw: string): string {
-  const normalized = raw
-    .replace(/\r?\n/g, '<br/>')
-    .replace(/"/g, '#quot;')
-    .trim()
+  const normalized = raw.replace(/\r?\n/g, '<br/>').replace(/"/g, '#quot;').trim()
   return normalized.length > 0 ? normalized : '未命名节点'
 }
 
