@@ -43,6 +43,12 @@ npm run dev
 
 启动后访问 `http://localhost:5173` 直达全幅画布工作台。默认使用内置 `MockAgentRuntime`，无需任何 API 密钥即可通过破冰卡开启画布创作、模板与结构化场景生成、拖拽/选区/@ 上下文引用、流式虚影与原地回执、停手 2.5s 静默体检、批量删除红框保护、按轮次撤销与双标签页协同。
 
+### 前端开发
+
+工作台使用 Next.js App Router、React、TypeScript 与 Zustand。浏览器端按需加载画布，生产构建将应用导出到 `dist/`。本地预览运行 `npm run build && npm run preview`，默认访问 `http://127.0.0.1:8787`。开发时可用 `npm run dev -- --port 5300` 指定其他端口。开发入口会在回环地址上为 Node 服务分配临时端口，并转发 `/api/*` 和 `/ws/collab`。继续沿用已有的公开 `VITE_*` 配置，允许进入客户端的键见 `next.config.mjs`。
+
+玻璃表面使用 [Liquid Glass React](https://github.com/LeonardSEO/liquid-glass-react)，按钮和工具栏组合 Base UI，选中反馈使用 Motion。Tailwind CSS 4 工具类使用 `tw:` 前缀，保留画布与主题的专用 CSS。支持 SVG 背景折射的浏览器可见透镜效果，其他浏览器使用磨砂降级。
+
 ### 方式二：应用内 30 秒接入真实大模型（推荐）
 
 启动 `npm run dev` 或 `npm start` 后，**无需编辑 `.env` 文件，也无需重启服务**：
@@ -103,7 +109,7 @@ flowchart TB
     Harness["AgentHarness（洋葱圈中间件 / 熔断 / 实时 Steering / 路由门禁）"]
     Runtime["AgentRuntime（Mock / OpenAI-compatible / Anthropic）"]
     Registry["ToolRegistry（双阶段 Schema + 语义校验 / dryRun / tempId）"]
-    Server["同源 Node 服务端 & Vite 中间件（/api/* 代理 / 供应商热配置 / /ws/collab）"]
+    Server["同源 Node 服务端与 Next.js 开发代理（/api/* 代理 / 供应商热配置 / /ws/collab）"]
     Store["CanvasStore（归因事务流唯一写入口 / 结构不变量 / 冻结快照）"]
     Renderer["CanvasView（原生 SVG + 正交避让连线 + 归因着色）"]
     Collab["CanvasCollabClient（Kulkarni HLC + 元素级 LWW 收敛）"]
@@ -195,7 +201,10 @@ agentic-canvas/
 ├─ .env.example               # 环境变量配置模板
 ├─ AGENTS.md                  # 团队与 AI Agent 协作工作指引
 ├─ playwright.config.ts       # Playwright 真机 E2E 配置
-├─ vite.config.ts             # 开发/预览服务（与独立服务端同源挂载全部 /api/* 与 /ws/collab）
+├─ app/                       # Next.js App Router 入口、元数据与 Tailwind 主题
+├─ src/ui/                    # Liquid Glass React、Base UI、Motion 共享控件
+├─ next.config.mjs            # 开发代理与生产静态导出
+├─ scripts/dev.mjs            # 启动 Next 与同源 Node API、WebSocket
 └─ package.json
 ```
 

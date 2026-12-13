@@ -130,7 +130,7 @@ export async function searchWeb(
     throw new Error(
       response.ok
         ? '联网搜索返回格式错误'
-        : `联网搜索服务不可用(HTTP ${response.status});该端点只挂载在 Vite dev/preview`,
+        : `联网搜索服务不可用(HTTP ${response.status})，请确认同源 Node 服务已启动`,
     )
   }
   if (!response.ok) {

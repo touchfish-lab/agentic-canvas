@@ -120,7 +120,7 @@ export function saveCollabModePreference(mode: CollabMode): void {
  */
 export function resolveCollabWsUrl(
   explicitWsUrl?: string,
-  envWsUrl: string | undefined = import.meta.env.VITE_COLLAB_WS_URL,
+  envWsUrl: string | undefined = process.env.VITE_COLLAB_WS_URL,
 ): string {
   if (explicitWsUrl !== undefined && explicitWsUrl.trim() !== '') {
     return explicitWsUrl.trim()

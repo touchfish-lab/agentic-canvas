@@ -1,3 +1,4 @@
+import { GlassButton } from '../../ui/Glass'
 /**
  * 联网搜索服务配置面板：
  * 支持自动免密钥回退（DuckDuckGo / Bing）、SearXNG 自建实例及 Tavily / Brave Search / Exa / DeepSeek / Anthropic，
@@ -394,7 +395,8 @@ export function WebSearchSettingsSection({
 
       <div className="provider-actions-row">
         {savedSearch?.source === 'file' && savedSearch.hasApiKey && (
-          <button
+          <GlassButton
+            tone="danger"
             type="button"
             className="provider-btn-danger"
             data-testid="websearch-clear-btn"
@@ -402,10 +404,10 @@ export function WebSearchSettingsSection({
             onClick={() => void handleClearKey()}
           >
             {clearing ? '清除中…' : '清除密钥'}
-          </button>
+          </GlassButton>
         )}
         <div className="provider-actions-right">
-          <button
+          <GlassButton
             type="button"
             className="provider-btn-secondary"
             data-testid="websearch-test-btn"
@@ -413,15 +415,16 @@ export function WebSearchSettingsSection({
             onClick={() => void handleTest()}
           >
             {testing ? '测试中…' : '测试搜索'}
-          </button>
-          <button
+          </GlassButton>
+          <GlassButton
+            tone="primary"
             type="submit"
             className="provider-btn-primary"
             data-testid="websearch-save-btn"
             disabled={controlsDisabled}
           >
             {saving ? '保存中…' : '保存设置'}
-          </button>
+          </GlassButton>
         </div>
       </div>
 

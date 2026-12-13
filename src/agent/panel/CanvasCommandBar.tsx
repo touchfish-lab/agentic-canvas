@@ -1,3 +1,4 @@
+import { GlassButton, GlassLayer } from '../../ui/Glass'
 import { useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 /**
@@ -6,7 +7,7 @@ import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
  * 三种工作形态：
  * 1. 空画布破冰卡（`isEmptyCanvas === true`，`command-bar-launcher`）：居中放大，含多行粘贴框、
  *    3 个破冰胶囊（「粘贴文本转流程/架构图」「一句话发散思维导图」「打开示例：含逻辑漏洞的订单状态流」）
- *    及底部一行模板快捷入口（「或从模板开始：流程图 · 架构图 · 思维导图」）；
+ *    及底部一行模板快捷入口（「从模板开始：流程图 · 架构图 · 思维导图」）；
  * 2. 底部常驻形态（`isEmptyCanvas === false`，`command-bar-docked`）：底部居中单行输入，可展开为多行；
  * 3. 选区跟随：画布存在选中元素时自动生成选区 Chip 并展示 `INLINE_QUICK_ACTIONS` 快捷胶囊；
  *    取消选择时自动移除选区 Chip，保留用户通过 `@` 手动添加的 Chip。
@@ -638,7 +639,7 @@ export function CanvasCommandBar({
         aria-label="已折叠的画布 AI 指令栏"
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <button
+        <GlassButton
           type="button"
           className="command-bar-collapsed-pill"
           data-testid="command-bar-expand-pill"
@@ -655,10 +656,18 @@ export function CanvasCommandBar({
             {selectedBadge}
           </span>
           <ChevronIcon size={13} className="command-bar-chevron is-up" />
-        </button>
+        </GlassButton>
       </div>
     )
   }
+
+  const controls = (
+    <WorkbenchControls
+      model={modelControls}
+      effort={thinkingEffort}
+      onEffort={onThinkingEffortChange}
+    />
+  )
 
   return (
     <div
@@ -680,11 +689,8 @@ export function CanvasCommandBar({
 
       {isEmptyCanvas && (
         <div className="command-bar-launcher-head">
-          <span className="command-bar-launcher-kicker">
-            <SparklesIcon size={13} />
-            空间优先画布
-          </span>
-          <h2>把一段文字直接变成结构图，或从示例开始</h2>
+          <span aria-hidden="true" className="launcher-glass-mark" />
+          <h2>今天想画点什么？</h2>
         </div>
       )}
 
@@ -728,6 +734,7 @@ export function CanvasCommandBar({
           void addImages(files)
         }}
       >
+        {isEmptyCanvas && <GlassLayer />}
         <div className="composer-shell command-bar-shell">
           <ContextChipsRail
             activeSkill={activeSkill}
@@ -903,6 +910,7 @@ export function CanvasCommandBar({
                 if (file) onImportCanvasFile?.(file)
               }}
             />
+            {isEmptyCanvas && controls}
             <span className="composer-spacer" />
             {!isEmptyCanvas && (
               <button
@@ -947,11 +955,7 @@ export function CanvasCommandBar({
           </div>
         </div>
 
-        <WorkbenchControls
-          model={modelControls}
-          effort={thinkingEffort}
-          onEffort={onThinkingEffortChange}
-        />
+        {!isEmptyCanvas && controls}
 
         <div className="composer-hint command-bar-footer">
           {locked ? (
@@ -980,37 +984,79 @@ export function CanvasCommandBar({
       {isEmptyCanvas && (
         <div className="command-bar-launcher-extras">
           <div className="command-bar-launcher-pills" role="group" aria-label="快捷破冰入口">
-            <button
+            <GlassButton
               type="button"
               className="command-bar-launcher-pill"
+              title="粘贴文本转流程/架构图"
               data-testid="launcher-pill-paste-to-diagram"
               disabled={composerBlocked}
               onClick={handleLauncherPastePill}
             >
-              粘贴文本转流程/架构图
-            </button>
-            <button
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              >
+                <path d="M8 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8M8 3h8v5H8zM16 5h2a2 2 0 0 1 2 2v3M8 12h5M8 16h3M18 13v8m-4-4h8" />
+              </svg>
+              粘贴文本转图
+            </GlassButton>
+            <GlassButton
               type="button"
               className="command-bar-launcher-pill"
+              title="一句话发散思维导图"
               data-testid="launcher-pill-mindmap"
               disabled={composerBlocked}
               onClick={handleLauncherMindmapPill}
             >
-              一句话发散思维导图
-            </button>
-            <button
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              >
+                <path d="M2 9h6v6H2zM16 3h6v6h-6zM16 15h6v6h-6zM8 12h4M16 6h-4v12h4" />
+              </svg>
+              生成思维导图
+            </GlassButton>
+            <GlassButton
               type="button"
               className="command-bar-launcher-pill is-highlight"
+              title="打开示例：含逻辑漏洞的订单状态流"
               data-testid="launcher-pill-flawed-order"
               disabled={composerBlocked}
               onClick={onOpenFlawedOrderSample}
             >
-              打开示例：含逻辑漏洞的订单状态流
-            </button>
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              >
+                <path d="M4 3h16v18H4zM10 8l6 4-6 4z" />
+              </svg>
+              试用订单示例
+            </GlassButton>
           </div>
           {templates.length > 0 && (
             <div className="command-bar-template-row" data-testid="command-bar-template-row">
-              <span className="command-bar-template-label">或从模板开始：</span>
+              <span className="command-bar-template-label">从模板开始</span>
               {templates.map((template, index) => (
                 <span key={template.id} className="command-bar-template-item">
                   {index > 0 && (
