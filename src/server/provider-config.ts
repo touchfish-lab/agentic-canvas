@@ -1104,8 +1104,15 @@ export function createProviderConfigStore(
     const envSearchModel = nonEmpty(env.WEB_SEARCH_MODEL)
     const envEngineRaw = nonEmpty(env.WEB_SEARCH_ENGINE)
     const envEngine: WebSearchEngine = isWebSearchEngine(envEngineRaw) ? envEngineRaw : 'deepseek'
+    const canReuseEnvKeyForDeepSeek =
+      effective.source === 'env' && effective.activePreset === 'deepseek'
     if (envSearchKey !== undefined || envSearchBase !== undefined) {
-      const key = envSearchKey ?? nonEmpty(env.OPENAI_API_KEY) ?? ''
+      const key =
+        envSearchKey ??
+        (envEngine === 'deepseek' && canReuseEnvKeyForDeepSeek
+          ? nonEmpty(env.OPENAI_API_KEY)
+          : undefined) ??
+        ''
       const keyless = isKeylessSearchEngine(envEngine)
       return {
         configured: keyless || key !== '',
@@ -1141,7 +1148,7 @@ export function createProviderConfigStore(
       }
     }
 
-    if (effective.source !== 'file') {
+    if (canReuseEnvKeyForDeepSeek) {
       const envOpenAIKey = nonEmpty(env.OPENAI_API_KEY)
       if (envOpenAIKey !== undefined) {
         return {
@@ -1931,11 +1938,18 @@ export function createProviderConfigStore(
     const envEngineRaw = nonEmpty(env.WEB_SEARCH_ENGINE)
     const envEngine =
       isWebSearchEngine(envEngineRaw) && envEngineRaw !== 'auto' ? envEngineRaw : undefined
+    const canReuseEnvKeyForDeepSeek =
+      effective.source === 'env' && effective.activePreset === 'deepseek'
 
     if (envSearchKey !== undefined || envSearchBase !== undefined) {
-      const apiKey = envSearchKey ?? nonEmpty(env.OPENAI_API_KEY)
+      const targetEngine = envEngine ?? 'deepseek'
+      const apiKey =
+        envSearchKey ??
+        (targetEngine === 'deepseek' && canReuseEnvKeyForDeepSeek
+          ? nonEmpty(env.OPENAI_API_KEY)
+          : undefined)
       return {
-        primaryEngine: envEngine ?? 'deepseek',
+        primaryEngine: targetEngine,
         ...(apiKey ? { apiKey } : {}),
         ...(envSearchBase ? { baseURL: envSearchBase } : {}),
         ...(envSearchModel ? { model: envSearchModel } : {}),
@@ -1963,12 +1977,14 @@ export function createProviderConfigStore(
       return {}
     }
 
-    const envOpenAIKey = nonEmpty(env.OPENAI_API_KEY)
-    if (envOpenAIKey !== undefined) {
-      return {
-        primaryEngine: 'deepseek',
-        apiKey: envOpenAIKey,
-        ...(envSearchModel ? { model: envSearchModel } : {}),
+    if (canReuseEnvKeyForDeepSeek) {
+      const envOpenAIKey = nonEmpty(env.OPENAI_API_KEY)
+      if (envOpenAIKey !== undefined) {
+        return {
+          primaryEngine: 'deepseek',
+          apiKey: envOpenAIKey,
+          ...(envSearchModel ? { model: envSearchModel } : {}),
+        }
       }
     }
     return {}

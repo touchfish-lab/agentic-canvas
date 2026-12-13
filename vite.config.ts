@@ -329,7 +329,8 @@ async function providerProxyMiddleware(
     const proxyResponse = await handleProviderProxy(webRequest, {
       ...providerConfig.getProxyOptions(),
       llmCache: persistence.getLlmCacheRepository(),
-      cacheEnabled: env.ENABLE_LLM_CACHE === '1',
+      cacheEnabled: () => persistence.isLlmCacheEnabled(),
+      onCacheOutcome: (hit) => persistence.recordLlmCacheRequest(hit),
     })
     response.statusCode = proxyResponse.status
     proxyResponse.headers.forEach((value, key) => response.setHeader(key, value))

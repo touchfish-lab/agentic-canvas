@@ -39,6 +39,7 @@ export default defineConfig({
       PORT: String(PORT),
       AGENTIC_DB_PATH: ':memory:',
       AGENTIC_DB_AUTO_HYDRATE: '0',
+      ENABLE_LLM_CACHE: '0',
       STATIC_DIR: 'dist',
     },
   },

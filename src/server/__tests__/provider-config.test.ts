@@ -651,6 +651,26 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
       { configPath: makeTempConfigPath() },
     )
     expect(customOpenAiEnv.getPublicView().activePreset).toBe('custom-openai')
+    // 第三方兼容网关环境变量密钥绝不隐式外发至 DeepSeek 官方搜索端点，且公开视图保持自动免密钥模式
+    expect(customOpenAiEnv.getWebSearchOptions()).toEqual({ engine: 'auto' })
+    expect(customOpenAiEnv.getPublicView().webSearch).toMatchObject({
+      source: 'builtin',
+      engine: 'auto',
+      hasApiKey: false,
+    })
+
+    const deepseekEnv = createProviderConfigStore(
+      {
+        OPENAI_API_KEY: 'sk-deepseek-official-1234',
+        OPENAI_BASE_URL: 'https://api.deepseek.com/v1',
+      },
+      { configPath: makeTempConfigPath() },
+    )
+    expect(deepseekEnv.getWebSearchOptions()).toMatchObject({
+      engine: 'auto',
+      primaryEngine: 'deepseek',
+      apiKey: 'sk-deepseek-official-1234',
+    })
   })
 
   it('update 参数校验与 clearApiKey/resetToEnv、专用环境变量原子覆盖子服务选项', () => {

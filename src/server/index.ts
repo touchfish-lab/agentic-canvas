@@ -444,7 +444,8 @@ export function createAgenticServer(
         const proxyRes = await handleProviderProxy(toWebRequest(request, url, body), {
           ...providerConfig.getProxyOptions(),
           llmCache: persistence.getLlmCacheRepository(),
-          cacheEnabled: env.ENABLE_LLM_CACHE === '1',
+          cacheEnabled: () => persistence.isLlmCacheEnabled(),
+          onCacheOutcome: (hit) => persistence.recordLlmCacheRequest(hit),
         })
         await writeWebResponse(proxyRes, response, true)
         return

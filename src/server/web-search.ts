@@ -180,8 +180,13 @@ async function runSearch(
   })
   if (!response.ok) {
     const body = await response.text().catch(() => '')
+    const authHint =
+      (response.status === 401 || response.status === 403) &&
+      (options.baseURL.includes('deepseek.com') || options.baseURL.includes('anthropic.com'))
+        ? '（提示：DeepSeek/Anthropic 原生联网搜索仅支持官方直连密钥，不支持第三方兼容网关密钥；可在「设置 → 搜索」切换为「自动」免密钥模式或配置独立搜索密钥）'
+        : ''
     throw new Error(
-      `搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 500)}`}`,
+      `搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 500)}`}${authHint}`,
     )
   }
   return mapSearchResponse(await response.json(), query)
