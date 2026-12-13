@@ -241,17 +241,11 @@ export class SqliteDatabaseManager {
     const conn = this.getConnection()
     const inMemory = isInMemoryPath(this.dbPath)
     const journalRow = conn.prepare('PRAGMA journal_mode').get() as
-      | { journal_mode?: string }
-      | undefined
-    const fkRow = conn.prepare('PRAGMA foreign_keys').get() as
-      | { foreign_keys?: number }
-      | undefined
-    const pageSizeRow = conn.prepare('PRAGMA page_size').get() as
-      | { page_size?: number }
-      | undefined
+      { journal_mode?: string } | undefined
+    const fkRow = conn.prepare('PRAGMA foreign_keys').get() as { foreign_keys?: number } | undefined
+    const pageSizeRow = conn.prepare('PRAGMA page_size').get() as { page_size?: number } | undefined
     const pageCountRow = conn.prepare('PRAGMA page_count').get() as
-      | { page_count?: number }
-      | undefined
+      { page_count?: number } | undefined
 
     let displayPath = ':memory:'
     let fileSizeBytes: number | null = null

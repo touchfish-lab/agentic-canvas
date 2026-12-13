@@ -445,7 +445,10 @@ export class CanvasRuleEngine {
     return [...this.rules]
   }
 
-  public inspect(document: CanvasDocument, options: InspectCanvasOptions = {}): CanvasInspectionReport {
+  public inspect(
+    document: CanvasDocument,
+    options: InspectCanvasOptions = {},
+  ): CanvasInspectionReport {
     const activeCategories = new Set<CanvasRuleCategory>(
       options.categories ?? ALL_CANVAS_RULE_CATEGORIES,
     )

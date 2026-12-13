@@ -57,7 +57,9 @@ export class EpisodeTempIdMapper implements TempIdMapper {
 
   public resolve(
     ref: string,
-  ): { readonly kind: 'real'; readonly id: string } | { readonly kind: 'unbound'; readonly tempId: string } {
+  ):
+    | { readonly kind: 'real'; readonly id: string }
+    | { readonly kind: 'unbound'; readonly tempId: string } {
     if (!isTempId(ref)) {
       return { kind: 'real', id: ref }
     }

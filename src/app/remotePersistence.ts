@@ -127,9 +127,7 @@ export async function deleteRemoteSession(
   }
 }
 
-export async function clearAllRemoteSessions(
-  fetchImpl: typeof fetch = fetch,
-): Promise<boolean> {
+export async function clearAllRemoteSessions(fetchImpl: typeof fetch = fetch): Promise<boolean> {
   try {
     const response = await fetchImpl('/api/db/sessions', {
       method: 'DELETE',

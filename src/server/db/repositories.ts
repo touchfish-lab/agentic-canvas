@@ -367,10 +367,7 @@ interface RawTransactionRow {
 /**
  * 归因事务仓储。
  */
-export class TransactionRepository extends BaseRepository<
-  CanvasTransactionRecord,
-  HistoryKey
-> {
+export class TransactionRepository extends BaseRepository<CanvasTransactionRecord, HistoryKey> {
   constructor(dbManager: SqliteDatabaseManager) {
     super(dbManager, 'canvas_transactions')
   }
@@ -540,10 +537,7 @@ interface RawAgentEventRow {
 /**
  * Agent 会话事件仓储（支持按画布 ID 持久化与 1000 条上限裁剪）。
  */
-export class AgentEventRepository extends BaseRepository<
-  AgentEventRecord,
-  HistoryKey
-> {
+export class AgentEventRepository extends BaseRepository<AgentEventRecord, HistoryKey> {
   constructor(dbManager: SqliteDatabaseManager) {
     super(dbManager, 'agent_session_events')
   }

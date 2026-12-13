@@ -168,7 +168,12 @@ export class PersistencePayloadValidator {
       if (rawElement.type === 'connector') {
         const fromId = rawElement.fromId
         const toId = rawElement.toId
-        if (typeof fromId !== 'string' || typeof toId !== 'string' || fromId === '' || toId === '') {
+        if (
+          typeof fromId !== 'string' ||
+          typeof toId !== 'string' ||
+          fromId === '' ||
+          toId === ''
+        ) {
           throw new PersistenceValidationError(`连线 ${key} 缺少有效的端点引用`)
         }
         if (fromId === toId) {

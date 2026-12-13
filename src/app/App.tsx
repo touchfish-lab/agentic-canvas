@@ -1588,7 +1588,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     return () => {
       cancelled = true
     }
-  }, [autoSyncProviderSettings, sessionsLoad])
+  }, [autoSyncProviderSettings, sessionsLoad, store])
 
   useEffect(() => {
     saveTracker.run('sessions', sessionState, () => saveCanvasSessions(sessionState))

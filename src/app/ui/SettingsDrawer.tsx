@@ -158,9 +158,7 @@ function SettingsModalContent({
   onSyncSessionsNow,
   locate,
 }: SettingsDrawerProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>(
-    locate === 'data' ? 'data' : 'models',
-  )
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(locate === 'data' ? 'data' : 'models')
   const panelRef = useRef<HTMLDivElement>(null)
   const latestOnCloseRef = useRef(onClose)
 
@@ -490,8 +488,8 @@ function SettingsModalContent({
                 <section className="settings-section">
                   <div className="settings-label">工作台数据重置</div>
                   <p className="settings-hint">
-                    本机当前打开 <strong>{canvasCount}</strong>{' '}
-                    张画布，采用浏览器本地存储与服务端 SQLite 数据库双写同步，刷新或跨浏览器访问均可恢复。
+                    本机当前打开 <strong>{canvasCount}</strong> 张画布，采用浏览器本地存储与服务端
+                    SQLite 数据库双写同步，刷新或跨浏览器访问均可恢复。
                   </p>
                   <div className="settings-danger-box">
                     <div className="settings-danger-copy">
