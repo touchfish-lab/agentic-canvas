@@ -168,23 +168,15 @@ test.describe('F9 体验巡查修复回归 · issue #164 细节一致性', () =>
     })
 
     await page.goto('/')
-    const select = page.getByRole('combobox', { name: 'Agent 模式' })
-    await expect(select).toBeVisible()
-
-    // 无障碍语义层的两个候选：Mock 使用全角括号，且任何候选都不含半角括号
-    const optionLabels = await select.locator('option').allTextContents()
-    expect(optionLabels).toEqual(['Mock（离线演示）', 'OpenAI · gpt-4o-mini'])
-    expect(optionLabels.some((label) => /[()]/.test(label))).toBe(false)
-
-    // 视觉层：触发器显示同一模式名，展开弹层后可见的选项文字一致
-    const modeSelect = page.locator('.mode-select.mode-pill')
-    await expect(modeSelect.locator('.mode-trigger-label')).toHaveText('Mock（离线演示）')
-    await modeSelect.locator('.mode-trigger').click()
-    const menu = modeSelect.locator('.mode-menu')
-    await expect(menu).toBeVisible()
-    await expect(menu.locator('.mode-item-text strong')).toHaveText([
-      'Mock（离线演示）',
-      'OpenAI · gpt-4o-mini',
-    ])
+    const trigger = page.getByTestId('model-config-trigger')
+    await expect(trigger).toHaveText('Mock（离线演示）')
+    await trigger.click()
+    const menu = page.getByTestId('model-config-popover')
+    await expect(menu.getByRole('option')).toHaveCount(2)
+    await expect(menu.getByRole('option', { name: /Mock/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await expect(menu.locator('strong')).toHaveText(['gpt-4o-mini', 'Mock（离线演示）'])
   })
 })

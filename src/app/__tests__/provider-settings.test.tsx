@@ -154,8 +154,7 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
     expect(keyInput.value).toBe('')
     expect(screen.getByTestId('provider-config-source').textContent).toContain('sk-d***9988')
     await waitFor(() => {
-      const modeSelect = screen.getByRole('combobox', { name: 'Agent 模式' }) as HTMLSelectElement
-      expect(modeSelect.value).toBe('real')
+      expect(screen.getByTestId('model-config-trigger')).toHaveTextContent('deepseek-reasoner')
     })
 
     // 严格核查浏览器本地存储不包含任何明文 API Key
@@ -168,7 +167,7 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
     fireEvent.click(screen.getByTestId('provider-reset-btn'))
     expect((await screen.findByTestId('provider-status-message')).textContent).toContain('离线演示')
     await waitFor(() => {
-      expect(screen.queryByRole('combobox', { name: 'Agent 模式' })).toBeNull()
+      expect(screen.getByTestId('model-config-trigger')).toHaveTextContent('Mock（离线演示）')
     })
 
     expect(fetchSpy).toHaveBeenCalled()
@@ -194,8 +193,10 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
 
     render(<App autoSyncProviderSettings />)
 
-    const select = await screen.findByRole('combobox', { name: 'Agent 模式' })
-    expect(select.textContent).toContain('DeepSeek · deepseek-chat')
+    fireEvent.click(screen.getByTestId('model-config-trigger'))
+    expect(await screen.findByRole('option', { name: /deepseek-chat/ })).toHaveTextContent(
+      'DeepSeek',
+    )
   })
 
   it('提供 Gemini / OpenRouter 等主流预设，自定义模式通过接口格式切换 OpenAI API 与 Anthropic API', async () => {

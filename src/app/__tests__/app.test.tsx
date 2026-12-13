@@ -45,30 +45,33 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     })
   })
 
-  it('工作台顶栏: 未配置真实 provider 时不渲染选择器, 只显示 Mock', () => {
+  it('未配置时仅当前输入区显示 Mock 选择器', () => {
     // 开发者本地可能已有 .env(vitest 会加载),必须显式置空才能锁定「未配置」分支
     vi.stubEnv('VITE_AGENT_PROVIDER', 'mock')
     vi.stubEnv('VITE_AGENT_MODEL', '')
     render(<App />)
 
     expect(screen.queryByRole('combobox', { name: 'Agent 模式' })).toBeNull()
-    expect(screen.getByTestId('topbar-model-setup-btn').textContent).toBe('Mock')
+    expect(screen.queryByTestId('topbar-model-setup-btn')).toBeNull()
+    expect(screen.getByTestId('model-config-trigger')).toHaveTextContent('Mock（离线演示）')
+    expect(document.querySelector('.composer-model-readout')).toBeNull()
+    openDrawer()
+    expect(within(screen.getByTestId('right-workbench')).getByTestId('model-config-trigger')).toBe(
+      screen.getByTestId('model-config-trigger'),
+    )
+    expect(document.querySelector('.composer-model-readout')).toBeNull()
   })
 
-  it('画布视图: 顶栏胶囊可切换模式, Inspector 同步更新', () => {
+  it('画布视图: 输入区可切换模式, Inspector 同步更新', () => {
     vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
     vi.stubEnv('VITE_AGENT_MODEL', 'gpt-4o-mini')
     const { container } = render(<App />)
     enterWorkspace()
 
-    // 顶栏胶囊现在是自定义下拉:视觉层是 .mode-pill 触发器,语义层是内部的隐藏 select
-    const pills = container.querySelectorAll('.mode-select.mode-pill')
-    expect(pills.length).toBe(1)
-    const native = pills[0]?.querySelector('select') as HTMLSelectElement
-    fireEvent.change(native, { target: { value: 'real' } })
-
+    fireEvent.click(screen.getByTestId('model-config-trigger'))
+    fireEvent.click(screen.getByRole('option', { name: /gpt-4o-mini/ }))
     expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
-    // 展开抽屉切到检查器:模式标签与顶栏取自同一 runtimeLabel,切换后应同步为 OpenAI
+    // 展开抽屉切到检查器:模式标签与输入区取自同一 runtimeLabel,切换后应同步为 OpenAI
     openDrawer()
     fireEvent.click(screen.getByTestId('right-tab-inspector'))
     const inspector = container.querySelector('.inspector')
@@ -81,14 +84,12 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     render(<App />)
     enterWorkspace()
 
-    const select = screen.getByRole('combobox', { name: 'Agent 模式' })
-    expect((select as HTMLSelectElement).value).toBe('mock')
-
-    fireEvent.change(select, { target: { value: 'real' } })
-
-    await waitFor(() => {
-      expect(screen.getAllByText(/OpenAI · gpt-4o-mini/).length).toBeGreaterThan(0)
-    })
+    expect(screen.getByTestId('model-config-trigger')).toHaveTextContent('Mock（离线演示）')
+    fireEvent.click(screen.getByTestId('model-config-trigger'))
+    fireEvent.click(screen.getByRole('option', { name: /gpt-4o-mini/ }))
+    await waitFor(() =>
+      expect(screen.getByTestId('model-config-trigger')).toHaveTextContent('gpt-4o-mini'),
+    )
     expect(window.localStorage.getItem(AGENT_MODE_KEY)).toBe('real')
   })
 

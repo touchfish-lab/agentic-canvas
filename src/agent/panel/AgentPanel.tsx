@@ -1361,9 +1361,11 @@ function AgentPanelView({
             <span data-testid="composer-shortcut-hint">{composerShortcutHint}</span>
           ) : null}
           <span className="composer-diagnostics-readout">
-            <span className="composer-model-readout" title={modeLabel}>
-              {modeLabel}
-            </span>
+            {(!isSidebar || !modelControls) && (
+              <span className="composer-model-readout" title={modeLabel}>
+                {modeLabel}
+              </span>
+            )}
             {diagnostics.request !== undefined && (
               <TokenRing
                 used={diagnostics.request.estimatedTokens}

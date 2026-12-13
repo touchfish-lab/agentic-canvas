@@ -2,7 +2,7 @@
  * issue #143 回归：深色主题下关键文字必须可读。
  *
  * 用真实 Chromium 按 WCAG 公式在页面内实测对比度（口径见 e2e/helpers/a11y.ts）：
- * - 4 套深色预设：确认弹窗标题与正文、起始页模式下拉选项与勾号、执行记录元素标签、
+ * - 4 套深色预设：确认弹窗标题与正文、全屏对话模式下拉选项与勾号、执行记录元素标签、
  *   模板卡片分类标签、头像首字、Mock 标题节点全部达标（正文 ≥ 4.5:1，头像与勾号 ≥ 3:1）；
  * - 4 套浅色预设：同样的位置逐一实测，不出现新的低于 4.5:1 的项。
  * 每处实测值都会写进 Playwright 报告的用例注解，便于评审核对具体数值。
@@ -162,17 +162,31 @@ function createMeasureText(testInfo: TestInfo): MeasureText {
 
 test.describe('issue #143 深色主题关键文字对比度', () => {
   for (const preset of [...DARK_THEME_PRESETS, ...LIGHT_THEME_PRESETS]) {
-    test(`@F9.1 ${preset.name}：起始页模式下拉选项与清空弹窗`, async ({ page }, testInfo) => {
+    test(`@F9.1 ${preset.name}：全屏对话模式下拉选项与清空弹窗`, async ({ page }, testInfo) => {
       const measure = createMeasureText(testInfo)
       await stubConfiguredProvider(page)
       const appShell = await openLandingWithPreset(page, preset)
       await expect(appShell).toHaveAttribute('data-preset', preset.id)
 
-      // 1. 模型模式下拉：两个选项
+      // 1. 在保留 ModeSelect 的全屏对话中验证菜单定位和对比度
+      await page.getByTestId('canvas-more-btn').click()
+      await page.getByTestId('open-feed-view-menu-item').click()
       await page.locator('.mode-trigger').first().click()
       const menu = page.locator('.mode-menu')
       await expect(menu).toBeVisible()
       await expect(menu.locator('.mode-item')).toHaveCount(2)
+      await expect
+        .poll(async () =>
+          menu.evaluate((el) => {
+            const anchor = el.closest('.mode-select')!.getBoundingClientRect()
+            const box = el.getBoundingClientRect()
+            return Math.max(
+              Math.abs(box.right - anchor.right),
+              Math.abs(box.top - anchor.bottom - 8),
+            )
+          }),
+        )
+        .toBeLessThan(2)
       await expect(menu.locator('.mode-item-text strong')).toHaveText([
         // 模式名的括号写法由 #164 统一为全角
         'Mock（离线演示）',
@@ -206,9 +220,12 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
           `${preset.name} 模式下拉选中勾号`,
         )
       }
+      // 命中测试会触发悬停过渡，在对比度采样后执行。
+      await menu.getByRole('option').last().click({ trial: true })
       await page.keyboard.press('Escape')
       await expect(menu).toHaveCount(0)
 
+      await page.getByTestId('feed-back-to-canvas').click()
       // 2. 起始页可达的确认弹窗
       await page.locator('.sidebar .clear-all-btn').click()
       const dialogSample = await expectConfirmDialogContrast(page, '清空所有画布？', measure)

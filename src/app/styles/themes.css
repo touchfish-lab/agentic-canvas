@@ -333,8 +333,7 @@
 
 .app-shell.is-workspace[data-preset] .topbar-text-btn,
 .app-shell.is-workspace[data-preset] .icon-group,
-.app-shell.is-workspace[data-preset] .count-pill,
-.app-shell.is-workspace[data-preset] .mode-pill-wrap {
+.app-shell.is-workspace[data-preset] .count-pill {
   border-radius: 10px;
   background: transparent;
   border-color: transparent;
@@ -343,14 +342,6 @@
 
 .app-shell.is-workspace[data-preset] .icon-btn {
   border-radius: 9px;
-}
-
-.app-shell.is-workspace[data-preset] .mode-pill-wrap {
-  color: var(--ac-text);
-}
-
-.app-shell.is-workspace[data-preset] .mode-pill-wrap:hover {
-  background: var(--ac-panel-2);
 }
 
 .app-shell.is-workspace[data-preset] .topbar-text-btn:hover:not(:disabled),

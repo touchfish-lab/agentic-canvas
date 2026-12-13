@@ -266,12 +266,6 @@
   color: #0f172a;
 }
 
-.app-shell.is-workspace[data-theme='light'] .mode-pill-wrap {
-  background: #e6f4f1;
-  border-color: #b7ded6;
-  color: #0f766e;
-}
-
 .app-shell.is-workspace[data-theme='light'] .canvas-stage {
   background:
     radial-gradient(600px 400px at 50% 0%, rgba(15, 118, 110, 0.05), transparent 70%), #e8edf4;
@@ -2804,18 +2798,6 @@
   }
 }
 
-.mode-setup-pill {
-  cursor: pointer;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  transition:
-    background 140ms ease,
-    border-color 140ms ease;
-}
-
-.mode-setup-pill:hover {
-  border-color: rgba(124, 158, 255, 0.5);
-}
-
 .right-collapse-inline-btn {
   display: inline-flex;
   align-items: center;
@@ -4083,10 +4065,6 @@
   position: relative;
 }
 
-.agent-sidebar-panel .model-override-wrap {
-  position: static;
-}
-
 .agent-sidebar-panel .model-override-popover {
   left: 0;
   right: 0;
@@ -4427,6 +4405,10 @@
 .composer-select-trigger:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.composer-model-trigger {
+  max-width: 150px;
 }
 
 .composer-model-label {
@@ -5137,13 +5119,6 @@
   font-size: 11px;
   font-weight: 600;
   color: var(--ac-dim, var(--shell-dim, #8e8a80));
-}
-
-/* 在窄抽屉中，优先展示输入提示与用量，长模型名可悬停查看。 */
-.app-shell.is-workspace .mode-pill .mode-trigger-label {
-  display: inline-block;
-  max-width: min(20vw, 190px);
-  vertical-align: middle;
 }
 
 .app-shell.is-workspace .mode-menu .mode-item-text {

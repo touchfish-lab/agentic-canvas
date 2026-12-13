@@ -219,8 +219,10 @@ export function ModelConfigSelect({
       : !isMock && customModel !== ''
         ? customModel
         : ''
+  const mockLabel =
+    modeOptions?.find((option) => option.value === 'mock')?.label ?? 'Mock（离线演示）'
   const displayModel = isMock
-    ? '离线演示'
+    ? mockLabel
     : effectiveActiveModel !== ''
       ? shortModelName(effectiveActiveModel)
       : fallbackLabel
@@ -258,6 +260,7 @@ export function ModelConfigSelect({
         type="button"
         className={`composer-select-trigger composer-model-trigger${open ? ' is-open' : ''}`}
         data-testid="model-config-trigger"
+        aria-label={effectiveActiveModel ? `当前模型：${effectiveActiveModel}` : displayModel}
         aria-haspopup="listbox"
         aria-expanded={open}
         disabled={disabled}
@@ -357,7 +360,7 @@ export function ModelConfigSelect({
               }}
             >
               <span className="composer-select-option-text">
-                <strong>离线演示</strong>
+                <strong>{mockLabel}</strong>
                 <span>
                   {hasConfiguredModels
                     ? '内置本地示例，不调用外部接口'
