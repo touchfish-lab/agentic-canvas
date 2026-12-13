@@ -184,7 +184,13 @@ import type { MentionedElementRef } from '../agent/skills/catalog'
 import { Sidebar } from './ui/Sidebar'
 import { WorkbenchShell } from './ui/WorkbenchShell'
 import { WorkbenchDrawer } from './ui/WorkbenchDrawer'
-import { ChangeReceipt, type ChangeReceiptData, type StageViewportBox } from './ui/ChangeReceipt'
+import {
+  ChangeReceipt,
+  type ChangeReceiptData,
+  type ChangeReceiptReviewItem,
+  type DeletedElementBox,
+  type StageViewportBox,
+} from './ui/ChangeReceipt'
 import { AI_COLLAB_LABEL, DRAWER_LABEL, type NavSurface, type RightTab } from './ui/navSemantics'
 import { formatShortcut, withShortcutHint } from './shortcutLabel'
 import { loadShortcutsHintSeen, saveShortcutsHintSeen } from './shortcutsHintPreference'
@@ -2070,13 +2076,15 @@ function WorkspaceShell({
   const [docActivityVersion, setDocActivityVersion] = useState(0)
   const [dismissedHealthSignature, setDismissedHealthSignature] = useState<string | null>(null)
 
-  // 原地改动回执状态（issue #193）：每轮完成后展示，3s 描边淡出，下次画布操作或新轮次收起
+  // 原地改动回执状态（issue #193 / #235 / #238）：每轮完成后展示，3s 描边淡出，下次画布操作或新轮次收起
   const [activeReceipt, setActiveReceipt] = useState<ChangeReceiptData | null>(null)
+  const [hoveredReceiptDeletedBox, setHoveredReceiptDeletedBox] =
+    useState<DeletedElementBox | null>(null)
   const [focusedEpisode, setFocusedEpisode] = useState<{
     readonly episode: string
     readonly nonce: number
   } | null>(null)
-  const preTurnElementsRef = useRef<Readonly<Record<string, CanvasElement>> | null>(null)
+  const preTurnDocumentRef = useRef<CanvasDocument | null>(null)
   const prevBusyRef = useRef(false)
   const glowTimerRef = useRef<number | null>(null)
   const receiptTimerRef = useRef<number | null>(null)
@@ -2121,6 +2129,7 @@ function WorkspaceShell({
         draftLedger.clear()
         clearGlowTimer()
         clearReceiptTimer()
+        setHoveredReceiptDeletedBox(null)
         setActiveReceipt(null)
         setDismissedHealthSignature(null)
         setDocActivityVersion((v) => v + 1)
@@ -2242,12 +2251,13 @@ function WorkspaceShell({
     const wasBusy = prevBusyRef.current
     prevBusyRef.current = harness.busy
     if (!wasBusy && harness.busy) {
-      preTurnElementsRef.current = store.getDocument().elements
+      preTurnDocumentRef.current = store.getDocument()
       clearGlowTimer()
       clearReceiptTimer()
       receiptTimerRef.current = window.setTimeout(() => {
         receiptTimerRef.current = null
         if (prevBusyRef.current) {
+          setHoveredReceiptDeletedBox(null)
           setActiveReceipt(null)
         }
       }, 0)
@@ -2264,7 +2274,7 @@ function WorkspaceShell({
         lastCompletedTurn?.episode ??
         [...records].reverse().find((r) => r.status === 'success' && r.result?.ok)?.episode
       if (completedEpisode === undefined) {
-        preTurnElementsRef.current = null
+        preTurnDocumentRef.current = null
         return
       }
 
@@ -2274,20 +2284,18 @@ function WorkspaceShell({
       const affectedIds = [
         ...new Set(epRecords.flatMap((r) => (r.result?.ok ? r.result.affectedIds : []))),
       ]
-      const preElements = preTurnElementsRef.current ?? {}
-      preTurnElementsRef.current = null
+      const preDoc = preTurnDocumentRef.current
+      const preElements = preDoc?.elements ?? {}
+      preTurnDocumentRef.current = null
       if (affectedIds.length === 0) return
 
-      const liveElements = store.getDocument().elements
+      const liveDoc = store.getDocument()
+      const liveElements = liveDoc.elements
       const createdIds: string[] = []
       const updatedIds: string[] = []
-      const deletedBoxes: Array<{
-        readonly id: string
-        readonly x: number
-        readonly y: number
-        readonly width: number
-        readonly height: number
-      }> = []
+      const deletedIds: string[] = []
+      const deletedBoxes: DeletedElementBox[] = []
+      const deletedBoxMap = new Map<string, DeletedElementBox>()
       const boxes: BoundingBox[] = []
 
       for (const id of affectedIds) {
@@ -2297,21 +2305,20 @@ function WorkspaceShell({
           createdIds.push(id)
         } else if (before !== undefined && after !== undefined) {
           updatedIds.push(id)
-        } else if (
-          before !== undefined &&
-          after === undefined &&
-          before.type !== 'connector' &&
-          before.type !== 'scene'
-        ) {
-          const box = {
-            id,
-            x: before.position.x,
-            y: before.position.y,
-            width: before.size.width,
-            height: before.size.height,
+        } else if (before !== undefined && after === undefined) {
+          deletedIds.push(id)
+          if (before.type !== 'connector' && before.type !== 'scene') {
+            const box: DeletedElementBox = {
+              id,
+              x: before.position.x,
+              y: before.position.y,
+              width: before.size.width,
+              height: before.size.height,
+            }
+            deletedBoxes.push(box)
+            deletedBoxMap.set(id, box)
+            boxes.push(box)
           }
-          deletedBoxes.push(box)
-          boxes.push(box)
         }
         if (after !== undefined && after.type !== 'connector' && after.type !== 'scene') {
           boxes.push({
@@ -2323,14 +2330,47 @@ function WorkspaceShell({
         }
       }
 
+      const liveIds = [...createdIds, ...updatedIds]
+      const liveLabels = liveIds.length > 0 ? describeElements(liveDoc, liveIds) : []
+      const liveLabelMap = new Map(liveIds.map((id, idx) => [id, liveLabels[idx]!]))
+      const deletedLabels =
+        deletedIds.length > 0 && preDoc !== null
+          ? describeElements(preDoc, deletedIds)
+          : deletedIds.map((_, idx) => `已删除元素 ${idx + 1}`)
+      const deletedLabelMap = new Map(deletedIds.map((id, idx) => [id, deletedLabels[idx]!]))
+
+      const reviewItems: ChangeReceiptReviewItem[] = [
+        ...createdIds.map((id, idx) => ({
+          id,
+          label: liveLabelMap.get(id) ?? `新增元素 ${idx + 1}`,
+          kind: 'created' as const,
+        })),
+        ...updatedIds.map((id, idx) => ({
+          id,
+          label: liveLabelMap.get(id) ?? `修改元素 ${idx + 1}`,
+          kind: 'updated' as const,
+        })),
+        ...deletedIds.map((id, idx) => {
+          const deletedBox = deletedBoxMap.get(id)
+          return {
+            id,
+            label: deletedLabelMap.get(id) ?? `已删除元素 ${idx + 1}`,
+            kind: 'deleted' as const,
+            ...(deletedBox !== undefined ? { deletedBox } : {}),
+          }
+        }),
+      ]
+
       const unionBox = boxes.length > 0 ? unionBoxes(boxes) : null
       clearGlowTimer()
+      setHoveredReceiptDeletedBox(null)
       setActiveReceipt({
         episode: completedEpisode,
         affectedIds,
         createdIds,
         updatedIds,
         deletedBoxes,
+        reviewItems,
         unionBox,
         glowActive: true,
       })
@@ -2734,6 +2774,24 @@ function WorkspaceShell({
       setPanOffset(pan)
     },
     [effectiveScale, leaveContentFit, store],
+  )
+
+  const centerViewportOnCanvasBox = useCallback(
+    (target: BoundingBox) => {
+      const stage = stageRef.current
+      if (stage === null) return
+      const layout = measureStageLayout(stage)
+      if (layout === null) return
+      const pan = centerViewportOnBox({
+        source: { ...layout, pan: { x: 0, y: 0 }, scale: effectiveScale },
+        target,
+        occluders: collectStageOccluders(stage),
+      })
+      if (pan === null) return
+      leaveContentFit()
+      setPanOffset(pan)
+    },
+    [effectiveScale, leaveContentFit],
   )
 
   const focusElements = useCallback(
@@ -3758,6 +3816,8 @@ function WorkspaceShell({
   const handleReceiptRevert = useCallback(
     (episode: string) => {
       clearGlowTimer()
+      setHoveredReceiptDeletedBox(null)
+      setHoverHighlight(null)
       setActiveReceipt(null)
       const result = revertEpisode(episode)
       if (!result.ok) {
@@ -3766,7 +3826,47 @@ function WorkspaceShell({
       }
       setWorkbenchToast(result.message ?? '已撤回本轮改写')
     },
-    [clearGlowTimer, revertEpisode],
+    [clearGlowTimer, revertEpisode, setHoverHighlight],
+  )
+
+  const handleReceiptDismiss = useCallback(() => {
+    clearGlowTimer()
+    setHoveredReceiptDeletedBox(null)
+    setHoverHighlight(null)
+    setActiveReceipt(null)
+  }, [clearGlowTimer, setHoverHighlight])
+
+  const handleReceiptHoverItem = useCallback(
+    (item: ChangeReceiptReviewItem | null) => {
+      if (item === null) {
+        setHoveredReceiptDeletedBox(null)
+        setHoverHighlight(null)
+        return
+      }
+      if (item.kind === 'deleted') {
+        setHoverHighlight(null)
+        setHoveredReceiptDeletedBox(item.deletedBox ?? null)
+        return
+      }
+      setHoveredReceiptDeletedBox(null)
+      setHoverHighlight({ ids: [item.id], origin: 'agent' })
+    },
+    [setHoverHighlight],
+  )
+
+  const handleReceiptSelectItem = useCallback(
+    (item: ChangeReceiptReviewItem) => {
+      if (item.kind === 'deleted') {
+        if (item.deletedBox !== undefined) {
+          centerViewportOnCanvasBox(item.deletedBox)
+        }
+        return
+      }
+      if (store.getDocument().elements[item.id] !== undefined) {
+        focusElements([item.id])
+      }
+    },
+    [centerViewportOnCanvasBox, focusElements, store],
   )
 
   const handleReceiptDetails = useCallback(
@@ -4660,13 +4760,27 @@ function WorkspaceShell({
         changeReceipt={
           showReceipt && activeReceipt !== null && receiptProjection !== null ? (
             <ChangeReceipt
+              key={activeReceipt.episode}
               receipt={activeReceipt}
               anchorRect={receiptProjection.rect}
               stageSize={receiptProjection.stageSize}
               drawerInset={!rightCollapsed ? rightWidth : 0}
+              bottomClearance={!commandBarCollapsed ? 192 : 96}
               onRevert={handleReceiptRevert}
               onOpenDetails={handleReceiptDetails}
-              onPanToChanges={() => focusElements(activeReceipt.affectedIds)}
+              onPanToChanges={() => {
+                const liveAffectedIds = activeReceipt.affectedIds.filter(
+                  (id) => store.getDocument().elements[id] !== undefined,
+                )
+                if (liveAffectedIds.length > 0) {
+                  focusElements(liveAffectedIds)
+                } else if (activeReceipt.unionBox !== null) {
+                  centerViewportOnCanvasBox(activeReceipt.unionBox)
+                }
+              }}
+              onHoverItem={handleReceiptHoverItem}
+              onSelectItem={handleReceiptSelectItem}
+              onDismiss={handleReceiptDismiss}
             />
           ) : undefined
         }
@@ -5215,6 +5329,8 @@ function WorkspaceShell({
                   active.blur()
                 markStagePointerActive(true)
                 clearGlowTimer()
+                setHoveredReceiptDeletedBox(null)
+                setHoverHighlight(null)
                 setActiveReceipt(null)
               }}
               onPointerMove={handleStagePointerMove}
@@ -5252,7 +5368,14 @@ function WorkspaceShell({
                             deletedBoxes: activeReceipt.deletedBoxes,
                             active: true,
                           } satisfies ChangeReceiptGlowState)
-                        : null
+                        : hoveredReceiptDeletedBox !== null
+                          ? ({
+                              createdIds: [],
+                              updatedIds: [],
+                              deletedBoxes: [hoveredReceiptDeletedBox],
+                              active: true,
+                            } satisfies ChangeReceiptGlowState)
+                          : null
                     }
                     onContextDrop={handleContextDrop}
                     contextHaloIds={contextHaloIds}

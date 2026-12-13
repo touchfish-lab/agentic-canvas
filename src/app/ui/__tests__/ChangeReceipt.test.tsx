@@ -11,7 +11,7 @@ import {
 } from '../../../canvas/interactions/userTransactions'
 import { App } from '../../App'
 import { ChangeReceipt, type ChangeReceiptData } from '../ChangeReceipt'
-import { computeChangeReceiptPlacement } from '../changeReceiptPlacement'
+import { DEFAULT_BOTTOM_CLEARANCE, computeChangeReceiptPlacement } from '../changeReceiptPlacement'
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -86,6 +86,84 @@ describe('ChangeReceipt 单元测试（#193）', () => {
     expect(fallback.arrow).toBeNull()
   })
 
+  it('底部停靠指令栏展开时保持 >= 192px 底部避让净空并向上弹出分组审阅卡片（#235 / #238）', () => {
+    const bottomPlacement = computeChangeReceiptPlacement(
+      { left: 420, top: 610, width: 320, height: 140 },
+      { width: 1280, height: 800 },
+      0,
+    )
+    expect(DEFAULT_BOTTOM_CLEARANCE).toBe(192)
+    expect(Number(bottomPlacement.style.top)).toBeLessThanOrEqual(800 - 192 - 42)
+    expect(bottomPlacement.dropUp).toBe(true)
+
+    const receipt: ChangeReceiptData = {
+      episode: 'ep-review-1',
+      affectedIds: ['el-id-c1', 'el-id-u1', 'el-id-d1'],
+      createdIds: ['el-id-c1'],
+      updatedIds: ['el-id-u1'],
+      deletedBoxes: [{ id: 'el-id-d1', x: 780, y: 520, width: 140, height: 64 }],
+      reviewItems: [
+        { id: 'el-id-c1', label: '椭圆「产品规划」', kind: 'created' },
+        { id: 'el-id-u1', label: '矩形「核心输入」', kind: 'updated' },
+        {
+          id: 'el-id-d1',
+          label: '矩形「旧草稿卡片」',
+          kind: 'deleted',
+          deletedBox: { id: 'el-id-d1', x: 780, y: 520, width: 140, height: 64 },
+        },
+      ],
+      unionBox: { x: 420, y: 520, width: 500, height: 180 },
+      glowActive: false,
+    }
+    const onHoverItem = vi.fn()
+    const onSelectItem = vi.fn()
+    const onDismiss = vi.fn()
+
+    render(
+      <ChangeReceipt
+        receipt={receipt}
+        anchorRect={{ left: 420, top: 610, width: 320, height: 140 }}
+        stageSize={{ width: 1280, height: 800 }}
+        onRevert={vi.fn()}
+        onOpenDetails={vi.fn()}
+        onHoverItem={onHoverItem}
+        onSelectItem={onSelectItem}
+        onDismiss={onDismiss}
+      />,
+    )
+
+    expect(screen.queryByTestId('change-receipt-review-panel')).toBeNull()
+    fireEvent.click(screen.getByTestId('change-receipt-review-toggle'))
+
+    const panel = screen.getByTestId('change-receipt-review-panel')
+    expect(panel).toHaveClass('is-drop-up')
+    expect(panel.textContent).toContain('新增 1')
+    expect(panel.textContent).toContain('修改 1')
+    expect(panel.textContent).toContain('删除 1')
+    expect(panel.textContent).toContain('椭圆「产品规划」')
+    expect(panel.textContent).toContain('矩形「核心输入」')
+    expect(panel.textContent).toContain('矩形「旧草稿卡片」')
+    expect(panel.textContent).not.toMatch(/el-id-/)
+
+    const items = screen.getAllByTestId('change-receipt-item')
+    expect(items).toHaveLength(3)
+
+    fireEvent.mouseEnter(items[0]!)
+    expect(onHoverItem).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'el-id-c1', kind: 'created' }),
+    )
+    fireEvent.click(items[0]!)
+    expect(onSelectItem).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'el-id-c1', kind: 'created' }),
+    )
+
+    fireEvent.mouseLeave(panel)
+    expect(onHoverItem).toHaveBeenLastCalledWith(null)
+
+    fireEvent.click(screen.getByTestId('change-receipt-dismiss'))
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
   it('CanvasView 渲染三色改动发光层与并集删除红框，且导出 SVG 剔除发光层', () => {
     const store = createCanvasStore()
     const s1 = buildShapeElement({ x: 100, y: 120 }, 'rectangle', '新增卡片')
@@ -158,6 +236,22 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
     const receipt = await screen.findByTestId('change-receipt')
     expect(receipt.textContent).toContain('AI 改了 6 处')
     expect(container.querySelectorAll('[data-glow-kind="created"]')).toHaveLength(4)
+
+    // 原地展开分组审阅卡片：不强开抽屉即可查看零 ID 人类可读名称并悬停聚光定位
+    fireEvent.click(screen.getByTestId('drawer-close-btn'))
+    expect(screen.queryByTestId('right-workbench')).toBeNull()
+    fireEvent.click(screen.getByTestId('change-receipt-review-toggle'))
+    const reviewPanel = screen.getByTestId('change-receipt-review-panel')
+    expect(reviewPanel.textContent).toContain('新增 6')
+    expect(reviewPanel.textContent).not.toMatch(/el-id-/)
+    expect(screen.queryByTestId('right-workbench')).toBeNull()
+
+    const firstReviewItem = within(reviewPanel).getAllByTestId('change-receipt-item')[0]!
+    fireEvent.mouseEnter(firstReviewItem)
+    expect(container.querySelector('g[data-layer="transient-highlight"]')).not.toBeNull()
+    fireEvent.click(firstReviewItem)
+    fireEvent.mouseLeave(reviewPanel)
+    expect(container.querySelector('g[data-layer="transient-highlight"]')).toBeNull()
 
     // 点击「详情」展开右侧抽屉并定位执行记录
     fireEvent.click(screen.getByTestId('change-receipt-details'))
