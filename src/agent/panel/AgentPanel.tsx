@@ -1,4 +1,3 @@
-import { GlassButton, GlassLayer } from '../../ui/Glass'
 import { useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 import { MarkdownText } from './MarkdownText'
@@ -872,21 +871,18 @@ function AgentPanelView({
       className={isFeed ? 'agent-feed' : isSidebar ? 'agent-sidebar-panel' : 'agent-dock'}
       aria-label="Agent 面板"
     >
-      {isEmpty && (isSidebar || isFeed) && (
-        <div
-          className="sidebar-agent-empty"
-          data-testid={isFeed ? 'feed-agent-empty' : 'drawer-agent-empty'}
-        >
+      {isEmpty && isSidebar && (
+        <div className="sidebar-agent-empty" data-testid="drawer-agent-empty">
           <div className="sidebar-agent-empty-orb">
             <SparklesIcon size={20} />
           </div>
-          <strong>{isFeed ? '想在画布上做点什么？' : 'AI 助手'}</strong>
+          <strong>AI 助手</strong>
           <p>在这里直接描述你想生成的图形、流程或修改要求，画布会实时响应。</p>
           <div className="sidebar-agent-chips">
             {SUGGESTIONS.map((suggestion) => {
               const SuggestionIcon = suggestion.icon
               return (
-                <GlassButton
+                <button
                   key={suggestion.title}
                   type="button"
                   className="dock-suggestion"
@@ -898,7 +894,7 @@ function AgentPanelView({
                 >
                   <SuggestionIcon size={13} />
                   {suggestion.title}
-                </GlassButton>
+                </button>
               )
             })}
           </div>
@@ -1100,7 +1096,6 @@ function AgentPanelView({
           void addImages(files)
         }}
       >
-        {(isFeed || isSidebar) && <GlassLayer />}
         {!isSidebar && (
           <div className="composer-head">
             <div className="agent-orb">
@@ -1139,7 +1134,7 @@ function AgentPanelView({
             {SUGGESTIONS.map((suggestion) => {
               const SuggestionIcon = suggestion.icon
               return (
-                <GlassButton
+                <button
                   key={suggestion.title}
                   type="button"
                   className="dock-suggestion"
@@ -1151,7 +1146,7 @@ function AgentPanelView({
                 >
                   <SuggestionIcon size={13} />
                   {suggestion.title}
-                </GlassButton>
+                </button>
               )
             })}
           </div>

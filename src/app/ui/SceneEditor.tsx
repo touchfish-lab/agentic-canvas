@@ -1,4 +1,3 @@
-import { GlassButton } from '../../ui/Glass'
 /** 场景内容编辑器:直接修改持久化 SceneSpec,保存后由 reflow_scene 一条事务重排。 */
 
 import { useEffect, useState } from 'react'
@@ -219,24 +218,23 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
 
         <footer className="scene-editor-footer">
           {retiredTemplate ? (
-            <GlassButton type="button" className="scene-editor-cancel" onClick={onClose}>
+            <button type="button" className="scene-editor-cancel" onClick={onClose}>
               关闭
-            </GlassButton>
+            </button>
           ) : (
             <>
               <span className="scene-editor-hint">保存后会替换场景子元素并重新布局</span>
-              <GlassButton type="button" className="scene-editor-cancel" onClick={onClose}>
+              <button type="button" className="scene-editor-cancel" onClick={onClose}>
                 取消
-              </GlassButton>
-              <GlassButton
-                tone="primary"
+              </button>
+              <button
                 type="button"
                 className="scene-editor-save"
                 onClick={() => void save()}
                 disabled={saving}
               >
                 {saving ? '保存中…' : '保存并重排'}
-              </GlassButton>
+              </button>
             </>
           )}
         </footer>

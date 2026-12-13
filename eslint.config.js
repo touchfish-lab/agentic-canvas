@@ -10,8 +10,6 @@ import { globalIgnores } from 'eslint/config'
 export default tseslint.config([
   globalIgnores([
     'dist',
-    '.next',
-    'next-env.d.ts',
     'build',
     'coverage',
     'playwright-report',
@@ -30,7 +28,7 @@ export default tseslint.config([
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
-      // 构建与测试配置文件(Next/Vitest/ESLint config)运行在 node 环境,源码运行在浏览器
+      // 构建与测试配置文件(vite/vitest/eslint config)运行在 node 环境,源码运行在浏览器
       globals: { ...globals.browser, ...globals.node },
     },
     rules: {
@@ -38,5 +36,4 @@ export default tseslint.config([
       'react-refresh/only-export-components': 'warn',
     },
   },
-  { files: ['app/**/*.tsx'], rules: reactRefresh.configs.next.rules },
 ])

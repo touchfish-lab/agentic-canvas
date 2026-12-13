@@ -67,11 +67,13 @@ describe('统一画布指令栏（#192）', () => {
       within(launcher).getByPlaceholderText('粘贴一段 PRD / OpenSpec / 会议纪要，或输入主题…'),
     ).toBeTruthy()
     expect(within(launcher).getByTestId('launcher-pill-paste-to-diagram')).toHaveTextContent(
-      '粘贴文本转图',
+      '粘贴文本转流程/架构图',
     )
-    expect(within(launcher).getByTestId('launcher-pill-mindmap')).toHaveTextContent('生成思维导图')
+    expect(within(launcher).getByTestId('launcher-pill-mindmap')).toHaveTextContent(
+      '一句话发散思维导图',
+    )
     expect(within(launcher).getByTestId('launcher-pill-flawed-order')).toHaveTextContent(
-      '试用订单示例',
+      '打开示例：含逻辑漏洞的订单状态流',
     )
     expect(within(launcher).getByTestId('template-flow')).toHaveTextContent('流程图')
     expect(within(launcher).getByTestId('template-architecture')).toHaveTextContent('架构图')

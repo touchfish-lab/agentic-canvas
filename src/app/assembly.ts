@@ -55,7 +55,8 @@ export interface AppAssemblyOptions {
 
 function resolveDefaultSearchMode(explicit?: SearchMode): SearchMode {
   if (explicit !== undefined) return explicit
-  const raw = process.env.VITE_AGENT_SEARCH_MODE
+  const raw = (import.meta as { env?: Record<string, string | undefined> }).env
+    ?.VITE_AGENT_SEARCH_MODE
   if (raw === 'semantic' || raw === 'hybrid' || raw === 'keyword') return raw
   return 'keyword'
 }

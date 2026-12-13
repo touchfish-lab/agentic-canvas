@@ -6,8 +6,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
-COPY tsconfig.json tsconfig.server.json tsconfig.server.build.json vitest.config.ts next.config.mjs postcss.config.mjs ./
-COPY app ./app
+COPY index.html tsconfig.json tsconfig.server.json tsconfig.server.build.json vitest.config.ts vite.config.ts ./
 COPY src ./src
 
 RUN npm run build && npm run build:server && npm prune --omit=dev

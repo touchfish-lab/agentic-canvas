@@ -4,7 +4,7 @@ schema: spec-driven
 # This is shown to AI when creating artifacts.
 # Add your tech stack, conventions, style guides, domain knowledge, etc.
 context: |
-  技术选型:Next.js App Router + React + Tailwind CSS + Motion + Liquid Glass React + TypeScript + Zustand + 原生 SVG 渲染 + localStorage(仓库单包,server 为 Node + ws,独立 tsconfig,模型调用经 server 中转;详见 m0-foundation change 的 design D3/D5/D6/D7)
+  技术选型:React + Vite + TypeScript + Zustand + 原生 SVG 渲染 + localStorage(仓库单包,server 为 Node + ws,独立 tsconfig,模型调用经 server 中转;详见 m0-foundation change 的 design D3/D5/D6/D7)
   课题硬约束:
   - 画布核心逻辑自研,禁止 tldraw、Excalidraw、react-flow、konva 等完整画布库;允许基础渲染库、LLM SDK、向量检索等局部能力
   - 必须接入真实大模型 API;Mock Agent 用于本地开发、自动化测试与无网络兜底

@@ -112,12 +112,12 @@ async function stackingAt(page: Page, target: Locator): Promise<string[]> {
     ([px, py]) => {
       const scrim = document.querySelector('.settings-scrim')
       scrim?.removeAttribute('inert')
-      const stack = document.elementsFromPoint(px, py).map((node) => {
-        // 只认实际命中的元素，玻璃组件附加的类名顺序不影响层叠关系。
-        if (node.matches('button.confirm-cancel')) return 'button.confirm-cancel'
-        if (node.matches('div.settings-scrim')) return 'div.settings-scrim'
-        return node.tagName.toLowerCase()
-      })
+      const stack = document
+        .elementsFromPoint(px, py)
+        .map(
+          (node) =>
+            `${node.tagName.toLowerCase()}.${node.getAttribute('class')?.split(' ')[0] ?? ''}`,
+        )
       scrim?.setAttribute('inert', '')
       return stack
     },

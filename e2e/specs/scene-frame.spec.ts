@@ -151,8 +151,7 @@ test.describe('Scene Frame 容器与归属边界（#199）', () => {
     expect(afterReflow.a).toBe(detached.a)
 
     // 4. 普通撤销:先撤销重排事务,再撤销解绑事务,Frame 重新包住 a
-    // 工作区舞台左上角已收圆，在顶边内侧空白处点击，避开圆角与缩放按钮。
-    await page.locator('.canvas-stage').click({ position: { x: 32, y: 5 } })
+    await page.locator('.canvas-stage').click({ position: { x: 5, y: 5 } })
     await page.keyboard.press('Control+z')
     await page.keyboard.press('Control+z')
     await expect(page.locator(ALL)).toHaveCount(2)
