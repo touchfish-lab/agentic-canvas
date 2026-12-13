@@ -1,3 +1,4 @@
+import { GlassLayer, SelectionLens } from '../../ui/Glass'
 /**
  * 「对话与审计」抽屉(issue #191):原右侧三标签协作舱降级而来。
  *
@@ -50,6 +51,7 @@ export function WorkbenchDrawer({
         onPointerDown={onResizeStart}
       />
       <div className="right-workbench-inner">
+        <GlassLayer />
         <div className="right-tabs" role="tablist" aria-label={`${DRAWER_LABEL}标签`}>
           <button
             type="button"
@@ -59,6 +61,7 @@ export function WorkbenchDrawer({
             className={`right-tab-btn${tab === 'agent' ? ' active' : ''}`}
             onClick={() => onTabChange('agent')}
           >
+            {tab === 'agent' && <SelectionLens group="drawer" />}
             <SparklesIcon size={13} />
             <span>{AI_COLLAB_LABEL}</span>
           </button>
@@ -70,6 +73,7 @@ export function WorkbenchDrawer({
             className={`right-tab-btn${tab === 'inspector' ? ' active' : ''}`}
             onClick={() => onTabChange('inspector')}
           >
+            {tab === 'inspector' && <SelectionLens group="drawer" />}
             <SlidersIcon size={13} />
             <span>属性</span>
           </button>
@@ -81,6 +85,7 @@ export function WorkbenchDrawer({
             className={`right-tab-btn${tab === 'audit' ? ' active' : ''}`}
             onClick={() => onTabChange('audit')}
           >
+            {tab === 'audit' && <SelectionLens group="drawer" />}
             <ActivityIcon size={13} />
             <span>轨迹</span>
             {auditCount > 0 && <span className="right-tab-count">{auditCount}</span>}

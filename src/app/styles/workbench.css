@@ -36,7 +36,7 @@
 }
 
 .sidebar.is-collapsed .sidebar-search-btn span,
-.sidebar.is-collapsed .sidebar-import-btn span,
+.sidebar.is-collapsed .sidebar-import-btn span:not([class]),
 .sidebar.is-collapsed .sidebar-search-btn kbd {
   display: none;
 }
@@ -51,7 +51,7 @@
   }
 
   .sidebar-search-btn span,
-  .sidebar-import-btn span,
+  .sidebar-import-btn span:not([class]),
   .sidebar-search-btn kbd {
     display: none;
   }
@@ -505,7 +505,7 @@
 }
 
 .selbar-swatch:hover {
-  transform: scale(1.18);
+  box-shadow: 0 0 0 2px var(--glass-blue);
 }
 
 .selbar-btn,
@@ -879,7 +879,6 @@
 
 .command-bar-collapsed-pill:hover {
   border-color: var(--ac-accent, var(--accent));
-  transform: translateY(-1px);
 }
 
 .app-shell.is-workspace[data-theme='light'] .command-bar-collapsed-pill {
@@ -1525,7 +1524,7 @@
 }
 
 .inspector-swatch-btn:hover {
-  transform: scale(1.12);
+  box-shadow: 0 0 0 2px var(--glass-blue);
 }
 
 .inspector-swatch-btn.active {

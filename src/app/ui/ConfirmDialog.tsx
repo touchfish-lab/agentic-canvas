@@ -1,3 +1,4 @@
+import { GlassButton } from '../../ui/Glass'
 /**
  * 公共确认弹窗(issue #144):破坏性操作的二次确认。
  *
@@ -159,7 +160,7 @@ export function ConfirmDialog({
         <h2 id={titleId}>{title}</h2>
         {children}
         <div className="confirm-actions">
-          <button
+          <GlassButton
             ref={cancelButtonRef}
             type="button"
             className="confirm-cancel"
@@ -167,15 +168,16 @@ export function ConfirmDialog({
             onClick={onCancel}
           >
             {cancelLabel}
-          </button>
-          <button
+          </GlassButton>
+          <GlassButton
+            tone="danger"
             type="button"
             className="confirm-danger"
             data-testid={confirmTestId}
             onClick={onConfirm}
           >
             {confirmLabel}
-          </button>
+          </GlassButton>
         </div>
       </div>
     </div>
