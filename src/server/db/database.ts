@@ -7,12 +7,22 @@
  * - 提供嵌套安全的事务包装 `runInTransaction`，保证多表写入原子性。
  */
 
-import { mkdirSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
+import { basename, dirname, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 export const DEFAULT_SQLITE_DB_REL_PATH = '.data/agentic-canvas.db'
-export const CURRENT_DB_SCHEMA_VERSION = 2
+export const CURRENT_DB_SCHEMA_VERSION = 3
+
+export interface SqliteEngineDiagnostics {
+  readonly storageMode: 'disk' | 'memory'
+  readonly displayPath: string
+  readonly journalMode: string
+  readonly foreignKeys: boolean
+  readonly pageSizeBytes: number
+  readonly pageCount: number
+  readonly fileSizeBytes: number | null
+}
 
 export interface SqliteDatabaseOptions {
   /** 显式指定数据库文件路径或 `:memory:` */
@@ -105,6 +115,21 @@ const MIGRATIONS: readonly SchemaMigration[] = [
         ...initialSchema.statements.filter((sql) => sql.includes('ON ' + table + '(')),
       ]
     }),
+  },
+  {
+    version: 3,
+    name: 'cache_indexes_and_runtime_settings',
+    statements: [
+      `CREATE INDEX IF NOT EXISTS idx_llm_cache_created_at
+         ON llm_cache(created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_llm_cache_expires_at
+         ON llm_cache(expires_at)`,
+      `CREATE TABLE IF NOT EXISTS runtime_settings (
+         key TEXT PRIMARY KEY,
+         value_json TEXT NOT NULL,
+         updated_at INTEGER NOT NULL
+       )`,
+    ],
   },
 ]
 
@@ -209,6 +234,52 @@ export class SqliteDatabaseManager {
       .prepare('SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations')
       .get() as { version: number } | undefined
     return row?.version ?? 0
+  }
+
+  /** 读取 SQLite 引擎运行参数与物理文件占用，供健康检查与存储面板展示。 */
+  public getEngineDiagnostics(): SqliteEngineDiagnostics {
+    const conn = this.getConnection()
+    const inMemory = isInMemoryPath(this.dbPath)
+    const journalRow = conn.prepare('PRAGMA journal_mode').get() as
+      | { journal_mode?: string }
+      | undefined
+    const fkRow = conn.prepare('PRAGMA foreign_keys').get() as
+      | { foreign_keys?: number }
+      | undefined
+    const pageSizeRow = conn.prepare('PRAGMA page_size').get() as
+      | { page_size?: number }
+      | undefined
+    const pageCountRow = conn.prepare('PRAGMA page_count').get() as
+      | { page_count?: number }
+      | undefined
+
+    let displayPath = ':memory:'
+    let fileSizeBytes: number | null = null
+    if (!inMemory) {
+      const rel = relative(process.cwd(), this.dbPath).replace(/\\/g, '/')
+      displayPath = rel !== '' && !rel.startsWith('..') ? rel : basename(this.dbPath)
+      let bytes = 0
+      for (const candidate of [this.dbPath, `${this.dbPath}-wal`]) {
+        try {
+          if (existsSync(candidate)) {
+            bytes += statSync(candidate).size
+          }
+        } catch {
+          // 忽略并发清理临时 WAL 文件的竞态
+        }
+      }
+      fileSizeBytes = bytes
+    }
+
+    return {
+      storageMode: inMemory ? 'memory' : 'disk',
+      displayPath,
+      journalMode: String(journalRow?.journal_mode ?? (inMemory ? 'memory' : 'wal')).toLowerCase(),
+      foreignKeys: (fkRow?.foreign_keys ?? 0) === 1,
+      pageSizeBytes: pageSizeRow?.page_size ?? 4096,
+      pageCount: pageCountRow?.page_count ?? 0,
+      fileSizeBytes,
+    }
   }
 
   /** 判断数据库连接是否已关闭。 */

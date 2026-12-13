@@ -88,10 +88,42 @@ export interface LlmCacheStats {
   readonly totalHits: number
 }
 
+export interface LlmCacheDetailedStats extends LlmCacheStats {
+  readonly expiredCount: number
+  readonly maxEntries: number
+  readonly totalBytes: number
+}
+
+export interface CanvasSessionDiagnosticSummary {
+  readonly id: string
+  readonly title: string
+  readonly isActive: boolean
+  readonly elementCount: number
+  readonly transactionCount: number
+  readonly agentEventCount: number
+  readonly updatedAt: number
+}
+
+export interface RuntimeSettingRecord {
+  readonly key: string
+  readonly valueJson: string
+  readonly updatedAt: number
+}
+
+/** 作用域历史记录联合主键（画布会话 ID + 事务或事件 ID）。 */
+export type HistoryKey = readonly [sessionId: string, id: string]
+
+/** 顶层泛型仓储契约，统一约束实体计数、主键查询与主键删除操作。 */
+export interface Repository<TEntity, TKey = string> {
+  count(): number
+  findById(id: TKey): TEntity | null
+  deleteById(id: TKey): boolean
+}
+
 /**
  * 抽象仓储基类，封装共享数据库连接与公共表操作。
  */
-export abstract class BaseRepository<TEntity, TKey = string> {
+export abstract class BaseRepository<TEntity, TKey = string> implements Repository<TEntity, TKey> {
   protected readonly dbManager: SqliteDatabaseManager
   protected readonly tableName: string
 
@@ -265,6 +297,63 @@ export class CanvasSessionRepository extends BaseRepository<CanvasSessionRecord,
     const result = this.connection.prepare('DELETE FROM canvas_sessions WHERE id = ?').run(id)
     return result.changes > 0
   }
+
+  /** 单事务清空全部画布会话（依赖外键级联自动清理关联事务与 Agent 事件）。 */
+  public clearAll(): number {
+    const result = this.connection.prepare('DELETE FROM canvas_sessions').run()
+    return Number(result.changes)
+  }
+
+  /** 跨三表关联聚合每张画布的元素规模、归因事务数与 Agent 审计事件数。 */
+  public listSessionDiagnostics(limit: number = 20): CanvasSessionDiagnosticSummary[] {
+    const rows = this.connection
+      .prepare(
+        `SELECT
+           s.id,
+           s.title,
+           s.is_active,
+           s.updated_at,
+           s.document_json,
+           COUNT(DISTINCT t.id) AS tx_count,
+           COUNT(DISTINCT e.id) AS event_count
+         FROM canvas_sessions s
+         LEFT JOIN canvas_transactions t ON t.session_id = s.id
+         LEFT JOIN agent_session_events e ON e.session_id = s.id
+         GROUP BY s.id
+         ORDER BY s.is_active DESC, s.updated_at DESC
+         LIMIT ?`,
+      )
+      .all(limit) as Array<{
+      id: string
+      title: string
+      is_active: number
+      updated_at: number
+      document_json: string
+      tx_count: number
+      event_count: number
+    }>
+
+    return rows.map((row) => {
+      let elementCount = 0
+      try {
+        const parsed = JSON.parse(row.document_json) as { elements?: Record<string, unknown> }
+        if (parsed.elements && typeof parsed.elements === 'object') {
+          elementCount = Object.keys(parsed.elements).length
+        }
+      } catch {
+        elementCount = 0
+      }
+      return {
+        id: row.id,
+        title: row.title,
+        isActive: row.is_active === 1,
+        elementCount,
+        transactionCount: row.tx_count ?? 0,
+        agentEventCount: row.event_count ?? 0,
+        updatedAt: row.updated_at,
+      }
+    })
+  }
 }
 
 interface RawTransactionRow {
@@ -280,7 +369,7 @@ interface RawTransactionRow {
  */
 export class TransactionRepository extends BaseRepository<
   CanvasTransactionRecord,
-  readonly [string, string]
+  HistoryKey
 > {
   constructor(dbManager: SqliteDatabaseManager) {
     super(dbManager, 'canvas_transactions')
@@ -296,7 +385,7 @@ export class TransactionRepository extends BaseRepository<
     }
   }
 
-  public findById([sessionId, id]: readonly [string, string]): CanvasTransactionRecord | null {
+  public findById([sessionId, id]: HistoryKey): CanvasTransactionRecord | null {
     const row = this.connection
       .prepare(
         `SELECT id, session_id, seq, payload_json, created_at
@@ -423,7 +512,7 @@ export class TransactionRepository extends BaseRepository<
     })
   }
 
-  public deleteById([sessionId, id]: readonly [string, string]): boolean {
+  public deleteById([sessionId, id]: HistoryKey): boolean {
     const result = this.connection
       .prepare('DELETE FROM canvas_transactions WHERE session_id = ? AND id = ?')
       .run(sessionId, id)
@@ -453,7 +542,7 @@ interface RawAgentEventRow {
  */
 export class AgentEventRepository extends BaseRepository<
   AgentEventRecord,
-  readonly [string, string]
+  HistoryKey
 > {
   constructor(dbManager: SqliteDatabaseManager) {
     super(dbManager, 'agent_session_events')
@@ -471,7 +560,7 @@ export class AgentEventRepository extends BaseRepository<
     }
   }
 
-  public findById([sessionId, id]: readonly [string, string]): AgentEventRecord | null {
+  public findById([sessionId, id]: HistoryKey): AgentEventRecord | null {
     const row = this.connection
       .prepare(
         `SELECT id, session_id, turn_id, kind, seq, payload_json, created_at
@@ -534,7 +623,7 @@ export class AgentEventRepository extends BaseRepository<
     })
   }
 
-  public deleteById([sessionId, id]: readonly [string, string]): boolean {
+  public deleteById([sessionId, id]: HistoryKey): boolean {
     const result = this.connection
       .prepare('DELETE FROM agent_session_events WHERE session_id = ? AND id = ?')
       .run(sessionId, id)
@@ -669,6 +758,14 @@ export class LlmCacheRepository extends BaseRepository<LlmCacheEntry, string> {
     return Number(result.changes)
   }
 
+  /** 主动清理已过期缓存条目，返回清理条数。 */
+  public purgeExpired(nowMs: number = Date.now()): number {
+    const result = this.connection
+      .prepare('DELETE FROM llm_cache WHERE expires_at IS NOT NULL AND expires_at <= ?')
+      .run(nowMs)
+    return Number(result.changes)
+  }
+
   public getStats(): LlmCacheStats {
     const row = this.connection
       .prepare(
@@ -680,5 +777,89 @@ export class LlmCacheRepository extends BaseRepository<LlmCacheEntry, string> {
       entryCount: row?.entry_count ?? 0,
       totalHits: row?.total_hits ?? 0,
     }
+  }
+
+  public getDetailedStats(
+    nowMs: number = Date.now(),
+    maxEntries: number = DEFAULT_MAX_LLM_CACHE_ENTRIES,
+  ): LlmCacheDetailedStats {
+    const row = this.connection
+      .prepare(
+        `SELECT
+           COUNT(*) AS entry_count,
+           COALESCE(SUM(CASE WHEN expires_at IS NOT NULL AND expires_at <= ? THEN 1 ELSE 0 END), 0) AS expired_count,
+           COALESCE(SUM(hit_count), 0) AS total_hits,
+           COALESCE(SUM(LENGTH(response_json)), 0) AS total_bytes
+         FROM llm_cache`,
+      )
+      .get(nowMs) as
+      | {
+          entry_count: number
+          expired_count: number
+          total_hits: number
+          total_bytes: number
+        }
+      | undefined
+    return {
+      entryCount: row?.entry_count ?? 0,
+      expiredCount: row?.expired_count ?? 0,
+      maxEntries,
+      totalHits: row?.total_hits ?? 0,
+      totalBytes: row?.total_bytes ?? 0,
+    }
+  }
+}
+
+interface RawRuntimeSettingRow {
+  key: string
+  value_json: string
+  updated_at: number
+}
+
+/**
+ * 运行时轻量配置仓储（持久化推理缓存热开关与累计请求命中指标）。
+ */
+export class RuntimeSettingsRepository extends BaseRepository<RuntimeSettingRecord, string> {
+  constructor(dbManager: SqliteDatabaseManager) {
+    super(dbManager, 'runtime_settings')
+  }
+
+  public findById(key: string): RuntimeSettingRecord | null {
+    const row = this.connection
+      .prepare('SELECT key, value_json, updated_at FROM runtime_settings WHERE key = ?')
+      .get(key) as RawRuntimeSettingRow | undefined
+    if (row === undefined) return null
+    return {
+      key: row.key,
+      valueJson: row.value_json,
+      updatedAt: row.updated_at,
+    }
+  }
+
+  public getJson<TValue>(key: string): TValue | undefined {
+    const record = this.findById(key)
+    if (record === null) return undefined
+    try {
+      return JSON.parse(record.valueJson) as TValue
+    } catch {
+      return undefined
+    }
+  }
+
+  public setJson<TValue>(key: string, value: TValue, updatedAt: number = Date.now()): void {
+    this.connection
+      .prepare(
+        `INSERT INTO runtime_settings (key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           value_json = excluded.value_json,
+           updated_at = excluded.updated_at`,
+      )
+      .run(key, JSON.stringify(value), updatedAt)
+  }
+
+  public deleteById(key: string): boolean {
+    const result = this.connection.prepare('DELETE FROM runtime_settings WHERE key = ?').run(key)
+    return result.changes > 0
   }
 }

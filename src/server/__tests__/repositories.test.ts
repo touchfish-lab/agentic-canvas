@@ -7,6 +7,7 @@ import {
   BaseRepository,
   CanvasSessionRepository,
   LlmCacheRepository,
+  RuntimeSettingsRepository,
   TransactionRepository,
 } from '../db/repositories.js'
 
@@ -184,5 +185,83 @@ describe('SQLite OOP Repositories', () => {
     expect(llmCache.getStats()).toEqual({ entryCount: 1, totalHits: 2 })
     expect(llmCache.clearAll()).toBe(1)
     expect(llmCache.getStats()).toEqual({ entryCount: 0, totalHits: 0 })
+  })
+
+  it('支持跨三表会话聚合统计、过期缓存主动清理与运行时配置持久化', () => {
+    const runtimeSettings = new RuntimeSettingsRepository(dbManager)
+    expect(runtimeSettings).toBeInstanceOf(BaseRepository)
+    runtimeSettings.setJson('llm_cache_enabled', true, 1200)
+    expect(runtimeSettings.getJson<boolean>('llm_cache_enabled')).toBe(true)
+
+    const doc = {
+      ...createEmptyCanvasDocument({ id: 'doc-join', title: '关联统计画布' }),
+      elements: {
+        e1: {
+          id: 'e1',
+          type: 'shape' as const,
+          shapeKind: 'rectangle' as const,
+          position: { x: 10, y: 10 },
+          size: { width: 120, height: 60 },
+          text: '节点一',
+          style: {},
+        },
+      },
+    }
+    sessions.upsert({
+      id: 's-join',
+      title: '关联统计画布',
+      document: doc,
+      isActive: true,
+      updatedAt: 3000,
+    })
+    transactions.append('s-join', makeTransaction('tx-j1', 'ep-1', 3001))
+    agentEvents.replaceSessionEvents('s-join', [
+      { id: 'ev-j1', turnId: 't-1', kind: 'user', at: 3002, text: '测试' },
+      { id: 'ev-j2', turnId: 't-1', kind: 'assistant', at: 3003, text: '完成' },
+    ])
+
+    const diagnostics = sessions.listSessionDiagnostics()
+    expect(diagnostics).toEqual([
+      {
+        id: 's-join',
+        title: '关联统计画布',
+        isActive: true,
+        elementCount: 1,
+        transactionCount: 1,
+        agentEventCount: 2,
+        updatedAt: 3000,
+      },
+    ])
+
+    llmCache.setEntry({
+      cacheKey: 'k-exp-1',
+      provider: 'openai-compatible',
+      model: 'm1',
+      requestHash: 'rh1',
+      responseJson: '{"a":1}',
+      createdAt: 1000,
+      expiresAt: 2000,
+    })
+    llmCache.setEntry({
+      cacheKey: 'k-live-1',
+      provider: 'openai-compatible',
+      model: 'm1',
+      requestHash: 'rh2',
+      responseJson: '{"a":2}',
+      createdAt: 1000,
+      expiresAt: 9000,
+    })
+    expect(llmCache.getDetailedStats(3000)).toMatchObject({
+      entryCount: 2,
+      expiredCount: 1,
+    })
+    expect(llmCache.purgeExpired(3000)).toBe(1)
+    expect(llmCache.getDetailedStats(3000)).toMatchObject({
+      entryCount: 1,
+      expiredCount: 0,
+    })
+    expect(sessions.clearAll()).toBe(1)
+    expect(transactions.count()).toBe(0)
+    expect(agentEvents.count()).toBe(0)
   })
 })

@@ -44,8 +44,15 @@ describe('SqliteDatabaseManager', () => {
       'canvas_sessions',
       'canvas_transactions',
       'llm_cache',
+      'runtime_settings',
       'schema_migrations',
     ])
+
+    const diag = manager.getEngineDiagnostics()
+    expect(diag.storageMode).toBe('memory')
+    expect(diag.displayPath).toBe(':memory:')
+    expect(diag.foreignKeys).toBe(true)
+    expect(diag.fileSizeBytes).toBeNull()
 
     manager.close()
     expect(manager.isClosed()).toBe(true)
@@ -62,6 +69,10 @@ describe('SqliteDatabaseManager', () => {
       foreign_keys: number
     }
     expect(fkRow.foreign_keys).toBe(1)
+    const diskDiag = first.getEngineDiagnostics()
+    expect(diskDiag.storageMode).toBe('disk')
+    expect(diskDiag.journalMode).toBe('wal')
+    expect(diskDiag.fileSizeBytes).toBeGreaterThan(0)
     first.close()
 
     const second = new SqliteDatabaseManager({ dbPath })

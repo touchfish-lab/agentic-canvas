@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createEmptyCanvasDocument } from '../../shared/element.js'
 import { createHlc } from '../../shared/transaction.js'
 import { PersistenceService } from '../db/persistence-service.js'
-import { handlePersistenceApi } from '../persistence-api.js'
+import { PersistenceApiController, handlePersistenceApi } from '../persistence-api.js'
 
 describe('PersistenceService 与 /api/db/* 处理器', () => {
   let service: PersistenceService
@@ -221,5 +221,71 @@ describe('PersistenceService 与 /api/db/* 处理器', () => {
       { autoHydrate: false },
     )
     expect(((await disabledRes.json()) as { autoHydrate: boolean }).autoHydrate).toBe(false)
+  })
+
+  it('PersistenceApiController 支持运行时缓存热开关、过期缓存清理、健康明细与全量清空会话', async () => {
+    const controller = new PersistenceApiController(service)
+
+    const toggleRes = await controller.handle(
+      new Request('http://127.0.0.1/api/db/cache/config', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: true }),
+      }),
+    )
+    expect(toggleRes.status).toBe(200)
+    expect(service.isLlmCacheEnabled()).toBe(true)
+
+    service.getLlmCacheRepository().setEntry({
+      cacheKey: 'ck-exp',
+      provider: 'openai-compatible',
+      model: 'deepseek-chat',
+      requestHash: 'rh-exp',
+      responseJson: '{"expired":true}',
+      createdAt: 100,
+      expiresAt: 200,
+    })
+    service.recordLlmCacheRequest(false)
+    service.recordLlmCacheRequest(true)
+
+    const purgeRes = await controller.handle(
+      new Request('http://127.0.0.1/api/db/cache/purge', { method: 'POST' }),
+    )
+    expect(purgeRes.status).toBe(200)
+    const purgeBody = (await purgeRes.json()) as {
+      ok: boolean
+      purged: number
+      cache: { hitRate: number | null; enabled: boolean }
+    }
+    expect(purgeBody.purged).toBe(1)
+    expect(purgeBody.cache.enabled).toBe(true)
+    expect(purgeBody.cache.hitRate).toBeCloseTo(0.5)
+
+    service.upsertSession(
+      's-clear',
+      {
+        id: 's-clear',
+        title: '待清空画布',
+        document: createEmptyCanvasDocument({ id: 's-clear', title: '待清空画布' }),
+      },
+      true,
+    )
+    const healthRes = await controller.handle(new Request('http://127.0.0.1/api/db/health'))
+    const healthBody = (await healthRes.json()) as {
+      schemaVersion: number
+      engine: { storageMode: string }
+      sessionSummaries: Array<{ title: string; isActive: boolean }>
+    }
+    expect(healthBody.schemaVersion).toBe(3)
+    expect(healthBody.engine.storageMode).toBe('memory')
+    expect(healthBody.sessionSummaries).toHaveLength(1)
+    expect(healthBody.sessionSummaries[0]?.title).toBe('待清空画布')
+
+    const clearSessionsRes = await controller.handle(
+      new Request('http://127.0.0.1/api/db/sessions', { method: 'DELETE' }),
+    )
+    expect(clearSessionsRes.status).toBe(200)
+    expect(await clearSessionsRes.json()).toEqual({ ok: true, cleared: 1 })
+    expect(service.loadSessionsState().sessions).toHaveLength(0)
   })
 })
