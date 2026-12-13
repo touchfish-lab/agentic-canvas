@@ -16,3 +16,6 @@
 
 ## Impact
 涉及依赖与构建配置、`src/components/ui/*`、`src/lib/utils.ts`、`src/app/App.tsx`、`src/app/ui/*`、`src/app/styles.css`、`src/app/styles/workbench.css` 及 `src/test/setup.ts`；不涉及 `src/shared/`、`src/server/`、Agent Runtime 或工具协议变更。
+
+## 评审补充
+按 #259 验收条件补充无样式原语、独立提示、开关、嵌套关闭和主题令牌的可重复验证。

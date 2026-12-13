@@ -13,3 +13,6 @@
 
 ## Risks / Trade-offs
 - 若后续新组件混用 Tailwind 工具类与旧 CSS 类，需注意保持既有 CSS 类在非分层或规范分层下的优先级；可通过逐步给新组件使用 Tailwind 令牌平滑演进。
+
+## 回归边界
+在组件测试中直接使用原语，分别向焦点元素和 window 派发 Escape。逐套核对主题变量与 Tailwind 映射。DOM 验证不能替代像素级视觉验收。

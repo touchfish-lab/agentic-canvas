@@ -6,3 +6,7 @@
 - [x] 2.1 从 `App.tsx` 拆分 `WorkspaceTopbar`、`ExportPopover`、`CollabPopover`、`CanvasStageOverlays`、`FullscreenFeedView` 并迁移弹窗/标签/开关/按键/分隔线/命令面板至 Radix 原语
 - [x] 2.2 在完整保留原有 CSS 与 8 套主题预设的前提下接入 Tailwind CSS v4 分层导入、@layer base 与 Radix Switch / Tabs 样式适配
 - [x] 2.3 运行 `format:check`、`typecheck`、`eslint src e2e scripts evals`、`npm test`、`eval:mock`、`build` / `build:server`、`test:matrix` 与 `test:e2e` 验证通过
+
+## 3. 评审回归
+- [x] 3.1 直接测试无样式原语、独立 Tooltip 和 Switch
+- [x] 3.2 覆盖嵌套 Escape 两条派发路径与八套主题令牌
