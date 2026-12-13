@@ -5,9 +5,9 @@ services:
       dockerfile: Dockerfile
     container_name: agentic-canvas
     ports:
-      - '${PORT:-8787}:8787'
+      - '${HOST_BIND:-127.0.0.1}:${PORT:-8787}:8787'
     volumes:
-      - ./.data:/app/.data
+      - agentic_data:/app/.data
     environment:
       HOST: 0.0.0.0
       PORT: 8787
@@ -21,7 +21,8 @@ services:
       WEB_SEARCH_API_KEY: ${WEB_SEARCH_API_KEY:-}
       WEB_SEARCH_BASE_URL: ${WEB_SEARCH_BASE_URL:-https://api.deepseek.com/anthropic/v1}
       WEB_SEARCH_MODEL: ${WEB_SEARCH_MODEL:-deepseek-chat}
-      ALLOW_REMOTE_PROVIDER_CONFIG: ${ALLOW_REMOTE_PROVIDER_CONFIG:-0}
+      # 宿主机端口默认仅绑定 127.0.0.1 回环，放行 Docker 网桥 NAT 来源以支持页面内热配置模型
+      ALLOW_REMOTE_PROVIDER_CONFIG: ${ALLOW_REMOTE_PROVIDER_CONFIG:-1}
     restart: unless-stopped
     healthcheck:
       test:
@@ -41,10 +42,11 @@ services:
     container_name: agentic-canvas-ollama
     profiles: ['local-llm']
     ports:
-      - '11434:11434'
+      - '127.0.0.1:11434:11434'
     volumes:
       - ollama_data:/root/.ollama
     restart: unless-stopped
 
 volumes:
+  agentic_data:
   ollama_data:

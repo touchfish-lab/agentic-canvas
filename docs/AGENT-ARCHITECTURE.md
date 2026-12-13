@@ -181,7 +181,7 @@ flowchart LR
    - 同源服务端代理隔离全部模型与搜索密钥；
    - `web_search` 与 `image-proxy` 执行严格 SSRF 防护（拒绝非 HTTP/HTTPS、拒绝带认证凭据 URL、拦截内网/环回/云元数据网段、DNS 解析校验与逐跳重定向校验、拒绝携带脚本的 SVG 返回及响应大小上限截断）；
    - 外部搜索与网页提取文本显式包裹为不可信数据标记，防止外部页面注入指令误导模型执行工具；
-   - `guardSceneRouting` 在用户明确请求思维导图、时间线、对比表或海报类结构化产物且单次 `create_elements` 数量过多时拦截并引导改用 `create_scene`。
+   - `guardSceneRouting` 在用户明确请求思维导图、时间线或对比表等结构化产物且单次 `create_elements` 数量过多时拦截并引导改用 `create_scene`。
 
 ---
 

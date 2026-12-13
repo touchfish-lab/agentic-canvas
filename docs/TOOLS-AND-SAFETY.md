@@ -61,7 +61,7 @@ flowchart TD
 | `delete_elements` | 写入 | 按真实 `elementId` 删除元素，级联清理相连连线，拒绝直接删除受控 `scene` 子元素 | [delete-elements.ts](../src/tools/builtin/delete-elements.ts) |
 | `connect_elements` | 写入 | 连接已有可见节点（`text` / `shape` / `image`），自动推导正交锚点，拒绝自环与重复连线 | [connect-elements.ts](../src/tools/builtin/connect-elements.ts) |
 | `arrange_elements` | 写入 | 按 `grid` / `row` / `column` 自动整理指定节点坐标，限制落在画布安全区且互不重叠 | [arrange-elements.ts](../src/tools/builtin/arrange-elements.ts) |
-| `create_scene` | 写入 | 创建结构化模板场景（思维导图、产品海报、横评表格、时间线、编辑海报）及受控子元素 | [create-scene.ts](../src/tools/builtin/create-scene.ts) |
+| `create_scene` | 写入 | 创建结构化模板场景（思维导图、横评表格、时间线；海报场景入口已随 `#194` 下线）及受控子元素 | [create-scene.ts](../src/tools/builtin/create-scene.ts) |
 | `reflow_scene` | 写入 | 按 `SceneSpec` 单事务原子更新并重排场景子元素，保留 `sceneId` 与已有视觉方向 | [reflow-scene.ts](../src/tools/builtin/reflow-scene.ts) |
 | `search_elements` | 只读 | 按关键词检索文本、场景配置、图片描述与连线标签，返回真实 ID | [search-elements.ts](../src/tools/builtin/search-elements.ts) |
 | `inspect_canvas` | 只读 | 调用纯规则画布健康检测引擎，输出评分、问题元素列表与推荐修复工具 | [inspect-canvas.ts](../src/tools/builtin/inspect-canvas.ts) |

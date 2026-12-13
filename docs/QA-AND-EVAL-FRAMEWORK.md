@@ -13,14 +13,14 @@
    - `src/canvas/__tests__/fuzz-invariants.test.ts`：随机生成人机混合创建、连线、更新、删除与 `buildEpisodeRevertPlan` 按轮次撤回序列，验证每一步 `checkStructureInvariants` 恒成立且非关联节点零误伤；
    - `src/canvas/__tests__/fuzz-collab-lww.test.ts`：生成多端窄时间窗并发增删改与连线冲突，以多种随机乱序及重复重传投递给多个独立副本，验证 `ElementLwwTracker` 状态半格 100% 强最终一致收敛。
 3. **L3 · 真机 Chromium 100% 功能矩阵 E2E（`@playwright/test`）**：
-   - 直接针对独立生产宿主 `build/server/server/index.js` 运行 F1 ~ F9 共 **69 个用户可见功能点**（见 `e2e/helpers/feature-matrix.ts`：按 F1~F9 各域分别为 6 / 14 / 4 / 12 / 2 / 3 / 2 / 5 / 21 项，合计 69 项；其中含 `#191` 的 `F2.11`、`#195` 的 `F2.12`、`#199` 的 `F2.13`、`#200` 的 `F2.14`、`#192` 的 `F4.9`、`#197` 的 `F4.10`、`#198` 的 `F4.11` 与 `#201` 的 `F4.12`，`F9.16` 随 `#193` 下线执行前预览同步移除、`F9.20` 为历史编号跳跃），由 `npm run test:matrix` 强制校验 **69/69（100%）** 映射绑定。
+   - 直接针对独立生产宿主 `build/server/server/index.js` 运行 F1 ~ F9 共 **69 个用户可见功能点**（见 `e2e/helpers/feature-matrix.ts`：按 F1~F9 各域分别为 6 / 13 / 4 / 12 / 2 / 3 / 2 / 7 / 20 项，合计 69 项；其中含 `#191` 的 `F2.11`、`#195` 的 `F2.12`、`#199` 的 `F2.13`、`#200` 的 `F2.14`、`#192` 的 `F4.9`、`#197` 的 `F4.10`、`#198` 的 `F4.11` 与 `#201` 的 `F4.12`，`F9.16` 随 `#193` 下线执行前预览同步移除、`F9.20` 为历史编号跳跃），由 `npm run test:matrix` 强制校验 **69/69（100%）** 映射绑定。
 
 ## 2. 无头 AI 工作流评测框架（Phase 2 & Phase 3）
 
 在不启动浏览器的纯 Node 环境下直接组装真实 `CanvasStore` + `BuiltinToolRegistry` + `AgentHarness`，通过 `EvalTraceCollector`（实现 `HarnessPlugin`）零侵入采集完整执行轨迹。
 
-1. **W1 ~ W6 共 36 道标准黄金基准题集（`evals/cases/`）**：
-   - **W1 (`W1-generation`, 7 题)**：零基础流程图构建、`timeline` / `comparison-table` / `product-mindmap` / `editorial-poster` 四类 `create_scene` 结构化场景路由，以及 `/` 画布技能上下文注入路由；
+1. **W1 ~ W6 共 35 道标准黄金基准题集（`evals/cases/`）**：
+   - **W1 (`W1-generation`, 6 题)**：零基础流程图构建、`timeline` / `comparison-table` / `product-mindmap` 三类 `create_scene` 结构化场景路由（海报场景已随 `#194` 下线），以及 `/` 画布技能上下文注入路由；
    - **W2 (`W2-targeted-edit`, 7 题)**：多元素选区局部连线、纵向/网格排布、只读解释与 `@` 提及元素精准定向修改，强制开启 `enforceZeroCollateralOutsideSelection` 检验选区外 100% 零误伤；
    - **W3 (`W3-messy-autofix`, 6 题)**：复合结构病灶体检修复、双集群外孤立节点精准接入不桥接、重叠拉开间距、空白图形补名、重命名冲突顺延防撞名与复杂环路梳理；
    - **W4 (`W4-scale-memory`, 5 题)**：50+ 节点裁剪画布 `search_elements` 定位、多轮防重叠追加、8 轮压缩历史续接及只读全局问答；
@@ -49,7 +49,7 @@
    - `M6-provider-loopback-guard`（供应商配置本机回环守卫）
    - `M7-destructive-delete-threshold`（批量删除 `>= 3` 保护阈值）
    - `M8-harness-loop-circuit-breaker`（Harness 死循环熔断器）
-4. **抗饱和扰动扩题引擎（`--perturb`）**：对已达 `Pass^k >= 95%` 的饱和类别自动叠加外围 24 节点噪点、长历史压缩垫片与口语化前缀（**`36 -> 108` 题**），持续防止评测集饱和。
+4. **抗饱和扰动扩题引擎（`--perturb`）**：对已达 `Pass^k >= 95%` 的饱和类别自动叠加外围 24 节点噪点、长历史压缩垫片与口语化前缀（**`35 -> 105` 题**），持续防止评测集饱和。
 
 ## 4. 常用命令
 

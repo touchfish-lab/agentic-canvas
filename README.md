@@ -75,13 +75,13 @@ cp .env.example .env
 
 ### 方式四：Docker-Compose 一键部署（自包含运行）
 
-内置多阶段 [Dockerfile](Dockerfile) 与 [docker-compose.yml](docker-compose.yml)，同源启动前端工作台、Node 服务端、SQLite 持久化卷（`./.data:/app/.data`）与智能体缓存（默认开启 `ENABLE_LLM_CACHE=1`），内置规则体检引擎与 `MockAgentRuntime` 可在零外部依赖下直接运行：
+内置多阶段 [Dockerfile](Dockerfile) 与 [docker-compose.yml](docker-compose.yml)，同源启动前端工作台、Node 服务端、SQLite 命名持久化卷（`agentic_data:/app/.data`，自动继承非 root `node` 写权限）与智能体缓存（默认开启 `ENABLE_LLM_CACHE=1`），内置规则体检引擎与 `MockAgentRuntime` 可在零外部依赖下直接运行：
 
 ```bash
 docker compose up -d --build
 ```
 
-启动后访问 `http://localhost:8787`；如需在容器内联调本地开源大模型（Ollama），可开启可选 `local-llm` profile：
+启动后访问 `http://127.0.0.1:8787`（如需局域网共享可设置 `HOST_BIND=0.0.0.0`）；如需在容器内联调本地开源大模型（Ollama），可开启可选 `local-llm` profile（容器内服务商地址填 `http://ollama:11434/v1`，首次启动执行 `docker exec agentic-canvas-ollama ollama pull qwen2.5:7b`）：
 
 ```bash
 docker compose --profile local-llm up -d --build
@@ -142,7 +142,7 @@ flowchart TB
 | **L1 · 单元/集成 + 覆盖率** | Vitest（`node` + `jsdom` 双环境）+ V8 内核分支覆盖率                                                                                                                                   | `npm test` / `npm run test:coverage`                          |
 | **L2 · 混沌属性测试**       | `fast-check` 随机混编创建/修改/连线/按轮次撤回不变量验证 & 多副本乱序协同 LWW 收敛验证（含反例种子固化）                                                                               | 随 `npm test` 自动执行                                        |
 | **L3 · 真机 Chromium E2E**  | 连接真实独立生产宿主运行 F1 ~ F9 共 **69/69（100%）** 功能追踪矩阵 + Repro 回归回放                                                                                                    | `npm run test:matrix` / `npm run test:e2e`                    |
-| **无头 AI 工作流评测**      | 纯 Node 组装真实 Store + ToolRegistry + Harness，四层评分器（G1 执行自纠 / G2 规则健康分 / G3 轨迹与零误伤 / G4 可选 Rubric），覆盖 W1~W6 **36 道 Golden** 与 **108 道抗饱和扰动压测** | `npm run eval:mock` / `npm run eval:perturb` / `npm run eval` |
+| **无头 AI 工作流评测**      | 纯 Node 组装真实 Store + ToolRegistry + Harness，四层评分器（G1 执行自纠 / G2 规则健康分 / G3 轨迹与零误伤 / G4 可选 Rubric），覆盖 W1~W6 **35 道 Golden** 与 **105 道抗饱和扰动压测** | `npm run eval:mock` / `npm run eval:perturb` / `npm run eval` |
 | **定向变异探针审计**        | 对 8 项核心安全与算法守卫（`M1`~`M8`）实施定向变异，验证断言 **8/8（100%）击杀**                                                                                                       | `npm run test:gaps`                                           |
 
 ---

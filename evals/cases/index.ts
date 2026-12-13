@@ -1,5 +1,5 @@
 /**
- * W1 ~ W6 共 36 道工作流评测黄金基准题集聚合入口与 Repro Bundle 回归适配器。
+ * W1 ~ W6 共 35 道工作流评测黄金基准题集聚合入口与 Repro Bundle 回归适配器。
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'

@@ -4,7 +4,7 @@ FROM node:24-alpine AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --allow-remote=all
 
 COPY index.html tsconfig.json tsconfig.server.json tsconfig.server.build.json vitest.config.ts vite.config.ts ./
 COPY src ./src
