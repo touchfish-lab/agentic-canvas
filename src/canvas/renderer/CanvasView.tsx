@@ -23,7 +23,14 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
-import type { AnchorPosition, CanvasElement, Point, ShapeKind, Size } from '../../shared/element'
+import type {
+  AnchorPosition,
+  CanvasElement,
+  ConnectorElement,
+  Point,
+  ShapeKind,
+  Size,
+} from '../../shared/element'
 import type { PlannedChanges } from '../../shared/tool-protocol'
 import {
   computeAnchorPoint,
@@ -35,8 +42,18 @@ import type { CanvasStore } from '../../shared/store'
 import type { AttributionKind, ElementAttribution } from '../attribution'
 import { transientHighlightColor, type TransientHighlight } from '../attributionHighlight'
 import { DEFAULT_SHAPE_SIZE, DEFAULT_TEXT_SIZE } from '../interactions/userTransactions'
+import {
+  CONNECT_SIDES,
+  findConnectTargetWithSnap,
+  findConnectorAtPoint,
+  type ConnectorReconnectPayload,
+} from '../interactions/connectorEditing'
 import { hasOpenModal } from '../interactions/modalGuard'
-import { connectorBoundingBoxFromPoints, roundedPolylinePath } from './connectorPath'
+import {
+  connectorBoundingBoxFromPoints,
+  polylineMidpoint,
+  roundedPolylinePath,
+} from './connectorPath'
 import { ElementView } from './ElementView'
 import { type CanvasLod } from './lod'
 import { SceneFrameLayer } from './SceneFrameLayer'
@@ -52,6 +69,7 @@ import type { StreamingGhostElement, StreamingGhostNode } from './streamingGhost
 import { DEFAULT_CANVAS_VISUAL_THEME, HIGHLIGHT_PADDING, type CanvasVisualTheme } from './theme'
 import { useCanvasSnapshot } from './useCanvasSnapshot'
 
+export type { ConnectorReconnectPayload }
 export type {
   StreamingGhostConnector,
   StreamingGhostElement,
@@ -127,6 +145,8 @@ export interface CanvasViewProps {
   readonly onDeleteSelected?: (ids: readonly string[]) => void
   /** 从已有元素拖出连接后创建 connector */
   readonly onConnect?: (connection: CanvasConnection) => void
+  /** 拖拽已有连线端点重连至其他节点或锚点 */
+  readonly onReconnect?: (payload: ConnectorReconnectPayload) => void
   /** 是否开启归因着色角标 */
   readonly showAttribution?: boolean
   /** 元素归因字典(开启归因着色时传入) */
@@ -442,6 +462,7 @@ export function CanvasView({
   onElementDoubleClick,
   onDeleteSelected,
   onConnect,
+  onReconnect,
   showAttribution = false,
   attributions,
   attributionFilter = null,
@@ -551,6 +572,20 @@ export function CanvasView({
     readonly start: Point
     readonly current: Point
     readonly targetId?: string
+    readonly targetAnchor?: ConnectSide
+    readonly snappedPort?: boolean
+  } | null>(null)
+
+  const [reconnect, setReconnect] = useState<{
+    readonly connectorId: string
+    readonly endpoint: 'from' | 'to'
+    readonly fixedNodeId: string
+    readonly fixedAnchor: ConnectSide
+    readonly fixedPoint: Point
+    readonly current: Point
+    readonly targetId?: string
+    readonly targetAnchor?: ConnectSide
+    readonly snappedPort?: boolean
   } | null>(null)
 
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
@@ -711,6 +746,53 @@ export function CanvasView({
       fromAnchor: side,
       start,
       current: start,
+    })
+  }
+
+  const beginReconnect = (
+    event: ReactPointerEvent<SVGCircleElement>,
+    connector: ConnectorElement,
+    endpoint: 'from' | 'to',
+    handlePoint: Point,
+  ) => {
+    if (onReconnect === undefined || interactionDisabled) return
+    const docMap = snapshot.document.elements
+    const fixedNodeId = endpoint === 'to' ? connector.fromId : connector.toId
+    const movingNodeId = endpoint === 'to' ? connector.toId : connector.fromId
+    const fixedNode = docMap[fixedNodeId]
+    const movingNode = docMap[movingNodeId]
+    if (!fixedNode || fixedNode.type === 'connector' || fixedNode.type === 'scene') return
+
+    event.stopPropagation()
+    event.preventDefault()
+    applySelection([connector.id])
+    const svg = event.currentTarget.ownerSVGElement
+    svg?.setPointerCapture?.(event.pointerId)
+
+    const rawFixedAnchor = endpoint === 'to' ? connector.fromAnchor : connector.toAnchor
+    const movingCenter =
+      movingNode !== undefined
+        ? {
+            x: movingNode.position.x + movingNode.size.width / 2,
+            y: movingNode.position.y + movingNode.size.height / 2,
+          }
+        : handlePoint
+    const fixedAnchor: ConnectSide =
+      rawFixedAnchor === 'top' ||
+      rawFixedAnchor === 'right' ||
+      rawFixedAnchor === 'bottom' ||
+      rawFixedAnchor === 'left'
+        ? rawFixedAnchor
+        : resolveConnectorSide(fixedNode, 'auto', movingCenter)
+    const fixedPoint = sidePoint(fixedNode, fixedAnchor)
+
+    setReconnect({
+      connectorId: connector.id,
+      endpoint,
+      fixedNodeId,
+      fixedAnchor,
+      fixedPoint,
+      current: handlePoint,
     })
   }
 
@@ -904,11 +986,78 @@ export function CanvasView({
 
     if (connect !== null) {
       const point = toCanvasPoint(event, event.currentTarget)
-      const target = nodeAtPoint(point, connect.fromId)
+      const docElements = snapshot.document.elements
+      const source = docElements[connect.fromId]
+      const sourceCenter =
+        source === undefined
+          ? undefined
+          : {
+              x: source.position.x + source.size.width / 2,
+              y: source.position.y + source.size.height / 2,
+            }
+      const orderedNodes = Object.values(docElements).filter(
+        (el) => el.type !== 'connector' && el.type !== 'scene',
+      )
+      const match = findConnectTargetWithSnap(
+        orderedNodes,
+        point,
+        connect.fromId,
+        sourceCenter,
+        oppositeSide(connect.fromAnchor),
+      )
       setConnect({
         ...connect,
         current: point,
-        targetId: target?.id,
+        ...(match !== null
+          ? {
+              targetId: match.target.id,
+              targetAnchor: match.anchor,
+              snappedPort: match.snappedPort,
+            }
+          : {
+              targetId: undefined,
+              targetAnchor: undefined,
+              snappedPort: undefined,
+            }),
+      })
+      return
+    }
+
+    if (reconnect !== null) {
+      const point = toCanvasPoint(event, event.currentTarget)
+      const docElements = snapshot.document.elements
+      const fixedNode = docElements[reconnect.fixedNodeId]
+      const fixedCenter =
+        fixedNode === undefined
+          ? undefined
+          : {
+              x: fixedNode.position.x + fixedNode.size.width / 2,
+              y: fixedNode.position.y + fixedNode.size.height / 2,
+            }
+      const orderedNodes = Object.values(docElements).filter(
+        (el) => el.type !== 'connector' && el.type !== 'scene',
+      )
+      const match = findConnectTargetWithSnap(
+        orderedNodes,
+        point,
+        reconnect.fixedNodeId,
+        fixedCenter,
+        oppositeSide(reconnect.fixedAnchor),
+      )
+      setReconnect({
+        ...reconnect,
+        current: point,
+        ...(match !== null
+          ? {
+              targetId: match.target.id,
+              targetAnchor: match.anchor,
+              snappedPort: match.snappedPort,
+            }
+          : {
+              targetId: undefined,
+              targetAnchor: undefined,
+              snappedPort: undefined,
+            }),
       })
       return
     }
@@ -1137,28 +1286,69 @@ export function CanvasView({
 
     if (connect !== null) {
       const point = toCanvasPoint(event, event.currentTarget)
-      const target = nodeAtPoint(point, connect.fromId)
-      if (target !== undefined) {
-        const source = snapshot.document.elements[connect.fromId]
-        const sourceCenter =
-          source === undefined
-            ? undefined
-            : {
-                x: source.position.x + source.size.width / 2,
-                y: source.position.y + source.size.height / 2,
-              }
+      const docElements = snapshot.document.elements
+      const source = docElements[connect.fromId]
+      const sourceCenter =
+        source === undefined
+          ? undefined
+          : {
+              x: source.position.x + source.size.width / 2,
+              y: source.position.y + source.size.height / 2,
+            }
+      const orderedNodes = Object.values(docElements).filter(
+        (el) => el.type !== 'connector' && el.type !== 'scene',
+      )
+      const match = findConnectTargetWithSnap(
+        orderedNodes,
+        point,
+        connect.fromId,
+        sourceCenter,
+        oppositeSide(connect.fromAnchor),
+      )
+      if (match !== null) {
         onConnect?.({
           fromId: connect.fromId,
-          toId: target.id,
+          toId: match.target.id,
           fromAnchor: connect.fromAnchor,
-          toAnchor:
-            sourceCenter === undefined
-              ? oppositeSide(connect.fromAnchor)
-              : resolveConnectorSide(target, 'auto', sourceCenter),
+          toAnchor: match.anchor,
         })
       }
       suppressNextBlankClickRef.current = true
       setConnect(null)
+      return
+    }
+
+    if (reconnect !== null) {
+      const point = toCanvasPoint(event, event.currentTarget)
+      const docElements = snapshot.document.elements
+      const fixedNode = docElements[reconnect.fixedNodeId]
+      const fixedCenter =
+        fixedNode === undefined
+          ? undefined
+          : {
+              x: fixedNode.position.x + fixedNode.size.width / 2,
+              y: fixedNode.position.y + fixedNode.size.height / 2,
+            }
+      const orderedNodes = Object.values(docElements).filter(
+        (el) => el.type !== 'connector' && el.type !== 'scene',
+      )
+      const match = findConnectTargetWithSnap(
+        orderedNodes,
+        point,
+        reconnect.fixedNodeId,
+        fixedCenter,
+        oppositeSide(reconnect.fixedAnchor),
+      )
+      if (match !== null) {
+        onReconnect?.({
+          connectorId: reconnect.connectorId,
+          endpoint: reconnect.endpoint,
+          targetId: match.target.id,
+          targetAnchor: match.anchor,
+        })
+      }
+      suppressNextBlankClickRef.current = true
+      setReconnect(null)
       return
     }
     flushPendingPointerUpdate()
@@ -1193,6 +1383,10 @@ export function CanvasView({
     }
     if (connect !== null) {
       setConnect(null)
+      return
+    }
+    if (reconnect !== null) {
+      setReconnect(null)
       return
     }
     setFrameDrag(null)
@@ -1275,9 +1469,12 @@ export function CanvasView({
   }
 
   useEffect(() => {
-    if (connect === null) return
+    if (connect === null && reconnect === null) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setConnect(null)
+      if (event.key === 'Escape') {
+        setConnect(null)
+        setReconnect(null)
+      }
     }
     const onWindowPointerUp = (event: PointerEvent) => {
       // SVG 内的 pointerup 已有完整目标命中逻辑;这里只兜底 capture 失败/点在画布外
@@ -1288,6 +1485,7 @@ export function CanvasView({
         return
       }
       setConnect(null)
+      setReconnect(null)
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('pointerup', onWindowPointerUp)
@@ -1295,7 +1493,7 @@ export function CanvasView({
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('pointerup', onWindowPointerUp)
     }
-  }, [connect])
+  }, [connect, reconnect])
 
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
@@ -1534,7 +1732,11 @@ export function CanvasView({
     // 真实浏览器中指针捕获可能将第二次点击后的合成 dblclick 重定向到 <svg> (event.currentTarget)，此时回退用几何坐标命中节点
     const hitId =
       group?.getAttribute('data-element-id') ??
-      (target === event.currentTarget ? (nodeAtPoint(point, '')?.id ?? null) : null)
+      (target === event.currentTarget
+        ? (nodeAtPoint(point, '')?.id ??
+          findConnectorAtPoint(elementMap, connectors, point, 10)?.id ??
+          null)
+        : null)
     if (hitId !== null) {
       onElementDoubleClick?.(hitId)
       return
@@ -1691,10 +1893,18 @@ export function CanvasView({
             return (
               <g
                 key={element.id}
+                data-hover-node-id={element.id}
                 onPointerEnter={() => setHoveredNodeId(element.id)}
-                onPointerLeave={() =>
+                onPointerLeave={(event) => {
+                  const related = event.relatedTarget
+                  if (
+                    related instanceof Element &&
+                    related.closest(`[data-hover-node-id="${element.id}"]`) !== null
+                  ) {
+                    return
+                  }
                   setHoveredNodeId((prev) => (prev === element.id ? null : prev))
-                }
+                }}
               >
                 <ElementView
                   element={element}
@@ -1713,20 +1923,39 @@ export function CanvasView({
             )
           })}
         </g>
-        {connect !== null &&
+        {(connect !== null || reconnect !== null) &&
           (() => {
-            const source = elementMap[connect.fromId]
-            if (source === undefined) return null
-            const target = connect.targetId === undefined ? undefined : elementMap[connect.targetId]
+            const activeOp = connect !== null
+              ? {
+                  start: connect.start,
+                  current: connect.current,
+                  targetId: connect.targetId,
+                  targetAnchor: connect.targetAnchor ?? oppositeSide(connect.fromAnchor),
+                  snappedPort: connect.snappedPort ?? false,
+                  validOrigin: elementMap[connect.fromId] !== undefined,
+                }
+              : reconnect !== null
+                ? {
+                    start: reconnect.fixedPoint,
+                    current: reconnect.current,
+                    targetId: reconnect.targetId,
+                    targetAnchor: reconnect.targetAnchor ?? oppositeSide(reconnect.fixedAnchor),
+                    snappedPort: reconnect.snappedPort ?? false,
+                    validOrigin: elementMap[reconnect.fixedNodeId] !== undefined,
+                  }
+                : null
+            if (activeOp === null || !activeOp.validOrigin) return null
+            const target =
+              activeOp.targetId === undefined ? undefined : elementMap[activeOp.targetId]
             const end =
               target === undefined
-                ? connect.current
-                : sidePoint(target, oppositeSide(connect.fromAnchor))
+                ? activeOp.current
+                : sidePoint(target, activeOp.targetAnchor)
             return (
               <g data-role="connection-preview" pointerEvents="none">
                 <line
-                  x1={connect.start.x}
-                  y1={connect.start.y}
+                  x1={activeOp.start.x}
+                  y1={activeOp.start.y}
                   x2={end.x}
                   y2={end.y}
                   stroke="#2563eb"
@@ -1734,19 +1963,51 @@ export function CanvasView({
                   strokeDasharray="5 4"
                 />
                 {target !== undefined && (
-                  <rect
-                    x={target.position.x - 4}
-                    y={target.position.y - 4}
-                    width={target.size.width + 8}
-                    height={target.size.height + 8}
-                    rx={8}
-                    fill="none"
-                    stroke="#2563eb"
-                    strokeWidth={1.75}
-                    strokeDasharray="4 3"
-                  />
+                  <>
+                    <rect
+                      x={target.position.x - 4}
+                      y={target.position.y - 4}
+                      width={target.size.width + 8}
+                      height={target.size.height + 8}
+                      rx={8}
+                      fill="none"
+                      stroke="#2563eb"
+                      strokeWidth={1.75}
+                      strokeDasharray="4 3"
+                    />
+                    {CONNECT_SIDES.map((side) => {
+                      const pt = sidePoint(target, side)
+                      const isActive = side === activeOp.targetAnchor
+                      return (
+                        <circle
+                          key={`target-port-${side}`}
+                          data-role="target-connection-port"
+                          data-anchor={side}
+                          data-active={isActive ? 'true' : 'false'}
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={isActive ? 6 : 4}
+                          fill={isActive ? '#2563eb' : '#ffffff'}
+                          stroke="#2563eb"
+                          strokeWidth={1.5}
+                          opacity={isActive ? 1 : 0.72}
+                        />
+                      )
+                    })}
+                    <circle
+                      data-role="target-anchor-snap"
+                      data-anchor={activeOp.targetAnchor}
+                      data-snapped={activeOp.snappedPort ? 'true' : 'false'}
+                      cx={end.x}
+                      cy={end.y}
+                      r={10}
+                      fill="rgba(37, 99, 235, 0.14)"
+                      stroke="#2563eb"
+                      strokeWidth={1.5}
+                    />
+                  </>
                 )}
-                <circle cx={connect.start.x} cy={connect.start.y} r={3.5} fill="#2563eb" />
+                <circle cx={activeOp.start.x} cy={activeOp.start.y} r={3.5} fill="#2563eb" />
               </g>
             )
           })()}
@@ -1861,24 +2122,62 @@ export function CanvasView({
           {hoveredNodeId !== null &&
             drag === null &&
             marquee === null &&
+            connect === null &&
+            reconnect === null &&
             !selectedSet.has(hoveredNodeId) &&
             (() => {
               const hovered = elementMap[hoveredNodeId]
               if (!hovered || hovered.type === 'connector' || hovered.type === 'scene') return null
               return (
-                <rect
-                  data-role="hover-outline"
-                  x={hovered.position.x - 1}
-                  y={hovered.position.y - 1}
-                  width={hovered.size.width + 2}
-                  height={hovered.size.height + 2}
-                  rx={8}
-                  fill="none"
-                  stroke="#60a5fa"
-                  strokeWidth={1.25}
-                  strokeOpacity={0.75}
-                  pointerEvents="none"
-                />
+                <g key={`hover-${hovered.id}`} data-hover-node-id={hovered.id}>
+                  <rect
+                    data-role="hover-outline"
+                    x={hovered.position.x - 1}
+                    y={hovered.position.y - 1}
+                    width={hovered.size.width + 2}
+                    height={hovered.size.height + 2}
+                    rx={8}
+                    fill="none"
+                    stroke="#60a5fa"
+                    strokeWidth={1.25}
+                    strokeOpacity={0.75}
+                    pointerEvents="none"
+                  />
+                  {onConnect !== undefined &&
+                    !isCreateMode &&
+                    !interactionDisabled &&
+                    CONNECT_SIDES.map((side) => {
+                      const pt = sidePoint(hovered, side)
+                      return (
+                        <circle
+                          key={`hover-port-${side}`}
+                          data-role="hover-connection-port"
+                          data-anchor={side}
+                          data-hover-node-id={hovered.id}
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={5}
+                          fill="#ffffff"
+                          stroke="#3b82f6"
+                          strokeWidth={1.75}
+                          style={{ cursor: 'crosshair' }}
+                          onPointerEnter={() => setHoveredNodeId(hovered.id)}
+                          onPointerLeave={(event) => {
+                            const related = event.relatedTarget
+                            if (
+                              related instanceof Element &&
+                              related.closest(`[data-hover-node-id="${hovered.id}"]`) !== null
+                            ) {
+                              return
+                            }
+                            setHoveredNodeId((prev) => (prev === hovered.id ? null : prev))
+                          }}
+                          onPointerDown={(event) => beginConnect(event, hovered, side)}
+                          onClick={(event) => event.stopPropagation()}
+                        />
+                      )
+                    })}
+                </g>
               )
             })()}
           {[...selectedSet].map((id) => {
@@ -1898,8 +2197,16 @@ export function CanvasView({
               const d = roundedPolylinePath(pts)
               const startPt = pts[0]
               const endPt = pts.at(-1)
+              const singleConnectorSelected = selectedSet.size === 1
+              const canReconnect = singleConnectorSelected && onReconnect !== undefined
+              const showAddLabelPill =
+                singleConnectorSelected &&
+                !(element.text ?? '').trim() &&
+                onElementDoubleClick !== undefined &&
+                reconnect === null
+              const midPt = showAddLabelPill ? polylineMidpoint(pts) : null
               return (
-                <g key={id} data-role="connector-selection-overlay" pointerEvents="none">
+                <g key={id} data-role="connector-selection-overlay">
                   <path
                     d={d}
                     fill="none"
@@ -1908,6 +2215,7 @@ export function CanvasView({
                     strokeOpacity={0.22}
                     strokeLinecap="round"
                     strokeLinejoin="round"
+                    pointerEvents="none"
                   />
                   <path
                     d={d}
@@ -1917,26 +2225,113 @@ export function CanvasView({
                     strokeDasharray="5 4"
                     strokeLinecap="round"
                     strokeLinejoin="round"
+                    pointerEvents="none"
                   />
-                  {startPt !== undefined && (
-                    <circle
-                      cx={startPt.x}
-                      cy={startPt.y}
-                      r={4.5}
-                      fill="#ffffff"
-                      stroke="#2563eb"
-                      strokeWidth={2}
-                    />
-                  )}
-                  {endPt !== undefined && (
-                    <circle
-                      cx={endPt.x}
-                      cy={endPt.y}
-                      r={4.5}
-                      fill="#ffffff"
-                      stroke="#2563eb"
-                      strokeWidth={2}
-                    />
+                  {startPt !== undefined &&
+                    (canReconnect ? (
+                      <g>
+                        <circle
+                          data-role="connector-reconnect-handle"
+                          data-endpoint="from"
+                          cx={startPt.x}
+                          cy={startPt.y}
+                          r={6.5}
+                          fill="#ffffff"
+                          stroke="#2563eb"
+                          strokeWidth={2}
+                          style={{ cursor: 'grab' }}
+                          onPointerDown={(event) =>
+                            beginReconnect(event, element, 'from', startPt)
+                          }
+                          onClick={(event) => event.stopPropagation()}
+                        />
+                        <circle
+                          cx={startPt.x}
+                          cy={startPt.y}
+                          r={2.2}
+                          fill="#2563eb"
+                          pointerEvents="none"
+                        />
+                      </g>
+                    ) : (
+                      <circle
+                        cx={startPt.x}
+                        cy={startPt.y}
+                        r={4.5}
+                        fill="#ffffff"
+                        stroke="#2563eb"
+                        strokeWidth={2}
+                        pointerEvents="none"
+                      />
+                    ))}
+                  {endPt !== undefined &&
+                    (canReconnect ? (
+                      <g>
+                        <circle
+                          data-role="connector-reconnect-handle"
+                          data-endpoint="to"
+                          cx={endPt.x}
+                          cy={endPt.y}
+                          r={6.5}
+                          fill="#ffffff"
+                          stroke="#2563eb"
+                          strokeWidth={2}
+                          style={{ cursor: 'grab' }}
+                          onPointerDown={(event) => beginReconnect(event, element, 'to', endPt)}
+                          onClick={(event) => event.stopPropagation()}
+                        />
+                        <circle
+                          cx={endPt.x}
+                          cy={endPt.y}
+                          r={2.2}
+                          fill="#2563eb"
+                          pointerEvents="none"
+                        />
+                      </g>
+                    ) : (
+                      <circle
+                        cx={endPt.x}
+                        cy={endPt.y}
+                        r={4.5}
+                        fill="#ffffff"
+                        stroke="#2563eb"
+                        strokeWidth={2}
+                        pointerEvents="none"
+                      />
+                    ))}
+                  {midPt !== null && (
+                    <g
+                      data-role="connector-add-label"
+                      data-testid="connector-add-label-btn"
+                      transform={`translate(${midPt.x}, ${midPt.y})`}
+                      style={{ cursor: 'pointer' }}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onElementDoubleClick?.(element.id)
+                      }}
+                    >
+                      <rect
+                        x={-28}
+                        y={-11}
+                        width={56}
+                        height={22}
+                        rx={11}
+                        fill="#ffffff"
+                        stroke="#2563eb"
+                        strokeWidth={1.4}
+                      />
+                      <text
+                        x={0}
+                        y={4}
+                        textAnchor="middle"
+                        fontSize={12}
+                        fontWeight={600}
+                        fill="#1d4ed8"
+                      >
+                        + 标签
+                      </text>
+                    </g>
                   )}
                 </g>
               )
