@@ -48,6 +48,7 @@ import {
   findConnectorAtPoint,
   type ConnectorReconnectPayload,
 } from '../interactions/connectorEditing'
+import { computeEqualSpacingSnap, type SpacingGuideSegment } from '../interactions/equalSpacingSnap'
 import { hasOpenModal } from '../interactions/modalGuard'
 import {
   connectorBoundingBoxFromPoints,
@@ -55,6 +56,7 @@ import {
   roundedPolylinePath,
 } from './connectorPath'
 import { ElementView } from './ElementView'
+import { SpacingGuidesLayer } from './SpacingGuidesLayer'
 import { type CanvasLod } from './lod'
 import { SceneFrameLayer } from './SceneFrameLayer'
 import {
@@ -551,6 +553,7 @@ export function CanvasView({
   } | null>(null)
 
   const [alignmentGuides, setAlignmentGuides] = useState<readonly AlignmentGuide[]>([])
+  const [spacingGuides, setSpacingGuides] = useState<readonly SpacingGuideSegment[]>([])
 
   interface MarqueeState {
     readonly start: Point
@@ -843,6 +846,7 @@ export function CanvasView({
       (el) => el.type !== 'connector' && el.type !== 'scene' && !movingIds.has(el.id),
     )
     setAlignmentGuides([])
+    setSpacingGuides([])
     setDrag({
       id: element.id,
       mode: 'move',
@@ -866,6 +870,7 @@ export function CanvasView({
     const svg = event.currentTarget.ownerSVGElement
     svg?.setPointerCapture?.(event.pointerId)
     setAlignmentGuides([])
+    setSpacingGuides([])
     setDrag({
       id: element.id,
       mode: 'resize',
@@ -1099,7 +1104,10 @@ export function CanvasView({
       const dropTarget = onContextDrop ? findContextDropTarget(event.clientX, event.clientY) : null
       setActiveDropTarget(dropTarget)
       schedulePointerUpdate(() => {
-        if (dropTarget !== null) setAlignmentGuides([])
+        if (dropTarget !== null) {
+          setAlignmentGuides([])
+          setSpacingGuides([])
+        }
         if (drag.groupPeers !== undefined) {
           const peerEntries = Object.values(drag.groupPeers)
           const minX = Math.min(...peerEntries.map((item) => item.original.position.x))
@@ -1129,11 +1137,40 @@ export function CanvasView({
               height: maxY - minY,
             }
             const snap = computeSmartSnap(groupBox, staticNodes, width, height)
-            clampedDx = snap.snappedPosition.x - minX
-            clampedDy = snap.snappedPosition.y - minY
-            setAlignmentGuides(snap.guides)
+            const equalSnap = computeEqualSpacingSnap(groupBox, staticNodes, SNAP_THRESHOLD_PX)
+            const alignDx = snap.guides.some((g) => g.axis === 'x')
+              ? snap.snappedPosition.x - groupBox.x
+              : null
+            const alignDy = snap.guides.some((g) => g.axis === 'y')
+              ? snap.snappedPosition.y - groupBox.y
+              : null
+            const useEqualX =
+              equalSnap.dx !== null &&
+              (alignDx === null || Math.abs(equalSnap.dx) <= Math.abs(alignDx))
+            const useEqualY =
+              equalSnap.dy !== null &&
+              (alignDy === null || Math.abs(equalSnap.dy) <= Math.abs(alignDy))
+
+            const snappedX = groupBox.x + (useEqualX ? equalSnap.dx! : (alignDx ?? 0))
+            const snappedY = groupBox.y + (useEqualY ? equalSnap.dy! : (alignDy ?? 0))
+            clampedDx = snappedX - minX
+            clampedDy = snappedY - minY
+
+            setAlignmentGuides(
+              snap.guides.filter(
+                (g) =>
+                  (g.axis === 'x' && (!useEqualX || equalSnap.dx === alignDx)) ||
+                  (g.axis === 'y' && (!useEqualY || equalSnap.dy === alignDy)),
+              ),
+            )
+            setSpacingGuides(
+              equalSnap.guides.filter(
+                (g) => (g.axis === 'x' && useEqualX) || (g.axis === 'y' && useEqualY),
+              ),
+            )
           } else {
             setAlignmentGuides([])
+            setSpacingGuides([])
           }
 
           const nextGroupPeers: Record<
@@ -1167,21 +1204,46 @@ export function CanvasView({
 
         const staticNodes = drag.staticNodes ?? []
         if (!altKey && staticNodes.length > 0) {
-          const snap = computeSmartSnap(
-            {
-              x: nextPos.x,
-              y: nextPos.y,
-              width: drag.original.size.width,
-              height: drag.original.size.height,
-            },
-            staticNodes,
-            width,
-            height,
+          const movingBox = {
+            x: nextPos.x,
+            y: nextPos.y,
+            width: drag.original.size.width,
+            height: drag.original.size.height,
+          }
+          const snap = computeSmartSnap(movingBox, staticNodes, width, height)
+          const equalSnap = computeEqualSpacingSnap(movingBox, staticNodes, SNAP_THRESHOLD_PX)
+          const alignDx = snap.guides.some((g) => g.axis === 'x')
+            ? snap.snappedPosition.x - movingBox.x
+            : null
+          const alignDy = snap.guides.some((g) => g.axis === 'y')
+            ? snap.snappedPosition.y - movingBox.y
+            : null
+          const useEqualX =
+            equalSnap.dx !== null &&
+            (alignDx === null || Math.abs(equalSnap.dx) <= Math.abs(alignDx))
+          const useEqualY =
+            equalSnap.dy !== null &&
+            (alignDy === null || Math.abs(equalSnap.dy) <= Math.abs(alignDy))
+
+          nextPos = {
+            x: movingBox.x + (useEqualX ? equalSnap.dx! : (alignDx ?? 0)),
+            y: movingBox.y + (useEqualY ? equalSnap.dy! : (alignDy ?? 0)),
+          }
+          setAlignmentGuides(
+            snap.guides.filter(
+              (g) =>
+                (g.axis === 'x' && (!useEqualX || equalSnap.dx === alignDx)) ||
+                (g.axis === 'y' && (!useEqualY || equalSnap.dy === alignDy)),
+            ),
           )
-          nextPos = snap.snappedPosition
-          setAlignmentGuides(snap.guides)
+          setSpacingGuides(
+            equalSnap.guides.filter(
+              (g) => (g.axis === 'x' && useEqualX) || (g.axis === 'y' && useEqualY),
+            ),
+          )
         } else {
           setAlignmentGuides([])
+          setSpacingGuides([])
         }
 
         setPreview({
@@ -1363,6 +1425,7 @@ export function CanvasView({
       dragRef.current = null
       const draggedIds = drag.groupPeers !== undefined ? Object.keys(drag.groupPeers) : [drag.id]
       setAlignmentGuides([])
+      setSpacingGuides([])
       setDrag(null)
       suppressNextBlankClickRef.current = true
       window.setTimeout(() => {
@@ -1397,6 +1460,7 @@ export function CanvasView({
     const latest = dragRef.current ?? drag
     dragRef.current = null
     setAlignmentGuides([])
+    setSpacingGuides([])
     if (latest === null) return
     // 真实浏览器中 setPointerCapture 会把抬手后的合成 click 重定向到 <svg>，抑制空白分支误清空刚选中的节点
     suppressNextBlankClickRef.current = true
@@ -2040,6 +2104,7 @@ export function CanvasView({
               />
             ),
           )}
+          <SpacingGuidesLayer guides={spacingGuides} />
         </g>
         <g data-layer="context-halo" pointerEvents="none">
           {contextHaloIds !== undefined &&

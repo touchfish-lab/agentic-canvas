@@ -25,6 +25,7 @@ import './styles/workbench.css'
 import './styles/execution-timeline.css'
 import './styles/change-receipt.css'
 import './styles/connector-craft.css'
+import './styles/smart-arrange.css'
 import './styles/themes.css'
 
 createRoot(document.getElementById('root')!).render(

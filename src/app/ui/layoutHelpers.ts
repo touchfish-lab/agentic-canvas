@@ -1,12 +1,16 @@
 /**
- * 画布多选节点排布与等距分布计算辅助模块。
- * 检查器与选中态浮动工具条共用同一套几何计算，输出可直接提交给用户的批量更新补丁。
+ * 画布多选节点对齐、等距分布、尺寸统一与一键智能整理几何计算模块（issue #238）。
+ * 检查器与选中态浮动工具条共用同一套几何计算，输出可直接提交给用户的原子批量更新补丁。
  */
 
 import type { CanvasElement } from '../../shared/element'
 
 export type MultiAlignMode =
   'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom' | 'dist-x' | 'dist-y'
+
+export type SizeMatchMode = 'match-width' | 'match-height' | 'match-size'
+
+export type TidyArrangeMode = 'tidy-row' | 'tidy-column' | 'tidy-grid'
 
 export interface ElementPatchUpdate {
   readonly elementId: string
@@ -16,8 +20,8 @@ export interface ElementPatchUpdate {
 export function computeMultiAlignUpdates(
   nodes: readonly CanvasElement[],
   mode: MultiAlignMode,
-  canvasWidth = 1200,
-  canvasHeight = 800,
+  canvasWidth = 1600,
+  canvasHeight = 1000,
 ): ElementPatchUpdate[] {
   const movable = nodes.filter((el) => el.type !== 'connector' && el.type !== 'scene')
   if (movable.length < 2) return []
@@ -38,7 +42,7 @@ export function computeMultiAlignUpdates(
     const sorted = [...movable].sort((a, b) => a.position.x - b.position.x)
     const totalWidths = sorted.reduce((sum, el) => sum + el.size.width, 0)
     const span = maxX - minX
-    const gap = (span - totalWidths) / (sorted.length - 1)
+    const gap = Math.max(12, (span - totalWidths) / (sorted.length - 1))
     let cursor = sorted[0]!.position.x
     const updates: ElementPatchUpdate[] = []
     for (const el of sorted) {
@@ -55,7 +59,7 @@ export function computeMultiAlignUpdates(
     const sorted = [...movable].sort((a, b) => a.position.y - b.position.y)
     const totalHeights = sorted.reduce((sum, el) => sum + el.size.height, 0)
     const span = maxY - minY
-    const gap = (span - totalHeights) / (sorted.length - 1)
+    const gap = Math.max(12, (span - totalHeights) / (sorted.length - 1))
     let cursor = sorted[0]!.position.y
     const updates: ElementPatchUpdate[] = []
     for (const el of sorted) {
@@ -85,5 +89,166 @@ export function computeMultiAlignUpdates(
       updates.push({ elementId: el.id, patch: { position: { x: nextX, y: nextY } } })
     }
   }
+  return updates
+}
+
+/**
+ * 将多选节点统一为等宽、等高或等尺寸（取当前选区内最大宽/高，避免较长文案被裁切）。
+ */
+export function computeSizeMatchUpdates(
+  nodes: readonly CanvasElement[],
+  mode: SizeMatchMode,
+): ElementPatchUpdate[] {
+  const resizable = nodes.filter((el) => el.type !== 'connector' && el.type !== 'scene')
+  if (resizable.length < 2) return []
+
+  const targetWidth = Math.round(Math.max(...resizable.map((el) => el.size.width)))
+  const targetHeight = Math.round(Math.max(...resizable.map((el) => el.size.height)))
+
+  const updates: ElementPatchUpdate[] = []
+  for (const el of resizable) {
+    const nextWidth = mode === 'match-height' ? el.size.width : targetWidth
+    const nextHeight = mode === 'match-width' ? el.size.height : targetHeight
+    if (nextWidth !== el.size.width || nextHeight !== el.size.height) {
+      updates.push({
+        elementId: el.id,
+        patch: {
+          size: { width: nextWidth, height: nextHeight },
+        },
+      })
+    }
+  }
+  return updates
+}
+
+/**
+ * 一键智能整齐排布：
+ * - tidy-row：按当前阅读序横向等距（36px）排列并沿水平中线对齐
+ * - tidy-column：按当前阅读序纵向等距（28px）排列并沿垂直中线对齐
+ * - tidy-grid：按均衡列数（ceil(sqrt(N))）整理为紧凑对齐网格
+ */
+export function computeTidyArrangeUpdates(
+  nodes: readonly CanvasElement[],
+  mode: TidyArrangeMode,
+  options?: {
+    readonly gapX?: number
+    readonly gapY?: number
+    readonly columns?: number
+  },
+): ElementPatchUpdate[] {
+  const movable = nodes.filter((el) => el.type !== 'connector' && el.type !== 'scene')
+  if (movable.length < 2) return []
+
+  const gapX = options?.gapX ?? 36
+  const gapY = options?.gapY ?? 32
+  const minX = Math.round(Math.min(...movable.map((el) => el.position.x)))
+  const minY = Math.round(Math.min(...movable.map((el) => el.position.y)))
+
+  if (mode === 'tidy-row') {
+    const sorted = [...movable].sort((a, b) =>
+      Math.abs(a.position.x - b.position.x) > 12
+        ? a.position.x - b.position.x
+        : a.position.y - b.position.y,
+    )
+    const avgCenterY =
+      sorted.reduce((sum, el) => sum + el.position.y + el.size.height / 2, 0) / sorted.length
+    let cursorX = minX
+    const updates: ElementPatchUpdate[] = []
+    for (const el of sorted) {
+      const nextX = Math.round(cursorX)
+      const nextY = Math.max(16, Math.round(avgCenterY - el.size.height / 2))
+      if (nextX !== el.position.x || nextY !== el.position.y) {
+        updates.push({
+          elementId: el.id,
+          patch: { position: { x: nextX, y: nextY } },
+        })
+      }
+      cursorX += el.size.width + gapX
+    }
+    return updates
+  }
+
+  if (mode === 'tidy-column') {
+    const sorted = [...movable].sort((a, b) =>
+      Math.abs(a.position.y - b.position.y) > 12
+        ? a.position.y - b.position.y
+        : a.position.x - b.position.x,
+    )
+    const avgCenterX =
+      sorted.reduce((sum, el) => sum + el.position.x + el.size.width / 2, 0) / sorted.length
+    let cursorY = minY
+    const updates: ElementPatchUpdate[] = []
+    for (const el of sorted) {
+      const nextX = Math.max(16, Math.round(avgCenterX - el.size.width / 2))
+      const nextY = Math.round(cursorY)
+      if (nextX !== el.position.x || nextY !== el.position.y) {
+        updates.push({
+          elementId: el.id,
+          patch: { position: { x: nextX, y: nextY } },
+        })
+      }
+      cursorY += el.size.height + gapY
+    }
+    return updates
+  }
+
+  // tidy-grid：按阅读顺序（先行后列）排序并排成整齐网格
+  const sorted = [...movable].sort((a, b) => {
+    if (Math.abs(a.position.y - b.position.y) > 48) return a.position.y - b.position.y
+    return a.position.x - b.position.x
+  })
+  const cols = Math.max(2, options?.columns ?? Math.ceil(Math.sqrt(sorted.length)))
+  const rows = Math.ceil(sorted.length / cols)
+
+  const colWidths = Array.from({ length: cols }, (_, col) => {
+    let maxW = 0
+    for (let row = 0; row < rows; row += 1) {
+      const item = sorted[row * cols + col]
+      if (item !== undefined) maxW = Math.max(maxW, item.size.width)
+    }
+    return maxW
+  })
+
+  const rowHeights = Array.from({ length: rows }, (_, row) => {
+    let maxH = 0
+    for (let col = 0; col < cols; col += 1) {
+      const item = sorted[row * cols + col]
+      if (item !== undefined) maxH = Math.max(maxH, item.size.height)
+    }
+    return maxH
+  })
+
+  const colOffsets: number[] = []
+  let accX = minX
+  for (let c = 0; c < cols; c += 1) {
+    colOffsets.push(accX)
+    accX += (colWidths[c] ?? 0) + gapX
+  }
+
+  const rowOffsets: number[] = []
+  let accY = minY
+  for (let r = 0; r < rows; r += 1) {
+    rowOffsets.push(accY)
+    accY += (rowHeights[r] ?? 0) + gapY
+  }
+
+  const updates: ElementPatchUpdate[] = []
+  sorted.forEach((el, index) => {
+    const row = Math.floor(index / cols)
+    const col = index % cols
+    const cellX = colOffsets[col] ?? minX
+    const cellY = rowOffsets[row] ?? minY
+    const cellW = colWidths[col] ?? el.size.width
+    const cellH = rowHeights[row] ?? el.size.height
+    const nextX = Math.round(cellX + (cellW - el.size.width) / 2)
+    const nextY = Math.round(cellY + (cellH - el.size.height) / 2)
+    if (nextX !== el.position.x || nextY !== el.position.y) {
+      updates.push({
+        elementId: el.id,
+        patch: { position: { x: nextX, y: nextY } },
+      })
+    }
+  })
+
   return updates
 }

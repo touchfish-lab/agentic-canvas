@@ -22,9 +22,14 @@ import { CopyIcon, HistoryIcon, MoreHorizontalIcon, SparklesIcon, TrashIcon } fr
 import { withShortcutHint } from '../shortcutLabel'
 import {
   computeMultiAlignUpdates,
+  computeSizeMatchUpdates,
+  computeTidyArrangeUpdates,
   type ElementPatchUpdate,
   type MultiAlignMode,
+  type SizeMatchMode,
+  type TidyArrangeMode,
 } from './layoutHelpers'
+import { MultiLayoutPopover } from './MultiLayoutPopover'
 import {
   MAX_SELECTION_COLLAPSE_LEVEL,
   SELECTION_COLLAPSE,
@@ -74,6 +79,7 @@ function SelectionToolbarContent({
   onEditConnectorLabel,
 }: SelectionToolbarProps) {
   const [moreOpen, setMoreOpen] = useState(false)
+  const [layoutOpen, setLayoutOpen] = useState(false)
   const [collapseLevel, setCollapseLevel] = useState<number>(SELECTION_COLLAPSE.none)
   // 每次重新适配自增,让收纳等级已经是 0 时也能再实测一轮
   const [fitNonce, setFitNonce] = useState(0)
@@ -82,6 +88,7 @@ function SelectionToolbarContent({
   const wrapRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const moreToggleRef = useRef<HTMLButtonElement>(null)
+  const layoutToggleRef = useRef<HTMLButtonElement>(null)
   const shapeSelection = selectedElements.filter((el) => el.type === 'shape')
   const connectorSelection = selectedElements.filter(
     (el): el is ConnectorElement => el.type === 'connector',
@@ -113,11 +120,22 @@ function SelectionToolbarContent({
     if (updates.length > 0) onUpdateElements(updates)
   }
 
+  const matchSelectionSize = (mode: SizeMatchMode) => {
+    const updates = computeSizeMatchUpdates(nodeSelection, mode)
+    if (updates.length > 0) onUpdateElements(updates)
+  }
+
+  const tidySelection = (mode: TidyArrangeMode) => {
+    const updates = computeTidyArrangeUpdates(nodeSelection, mode)
+    if (updates.length > 0) onUpdateElements(updates)
+  }
+
   // 从全部内联开始重新适配。在 ResizeObserver 回调里同步完成,中间状态不会画到屏幕上
   const refit = useCallback(() => {
     flushSync(() => {
       setCollapseLevel(SELECTION_COLLAPSE.none)
       setMoreOpen(false)
+      setLayoutOpen(false)
       setFitNonce((nonce) => nonce + 1)
     })
   }, [])
@@ -201,16 +219,17 @@ function SelectionToolbarContent({
     }
   }, [refit])
 
-  // 点击工具条与弹层之外的位置时收起「更多」
+  // 点击工具条与弹层之外的位置时收起「更多」与「排版」浮层
   useEffect(() => {
-    if (!moreOpen) return
+    if (!moreOpen && !layoutOpen) return
     const onPointerDown = (event: PointerEvent) => {
       if (event.target instanceof Element && event.target.closest('.selection-toolbar-wrap')) return
       setMoreOpen(false)
+      setLayoutOpen(false)
     }
     window.addEventListener('pointerdown', onPointerDown)
     return () => window.removeEventListener('pointerdown', onPointerDown)
-  }, [moreOpen])
+  }, [layoutOpen, moreOpen])
 
   // 焦点只落在工具条内的控件上,这些控件本来就在屏幕内,所以一律不滚动祖先容器
   // (画布舞台是可被程序滚动的裁切容器,跟随焦点的默认滚动会把整条工具条顶出可见区)
@@ -243,10 +262,15 @@ function SelectionToolbarContent({
     run()
   }
 
-  // Esc 只收起「更多」并焦点回到入口;不冒泡,避免画布把 Esc 当成清空选中
+  // Esc 只收起打开的浮层并把焦点归还对应入口;不冒泡,避免画布把 Esc 当成清空选中
   const handleWrapKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!moreOpen || event.key !== 'Escape') return
+    if (event.key !== 'Escape' || (!moreOpen && !layoutOpen)) return
     event.stopPropagation()
+    if (layoutOpen) {
+      setLayoutOpen(false)
+      focusWithoutScroll(layoutToggleRef.current)
+      return
+    }
     setMoreOpen(false)
     focusWithoutScroll(moreToggleRef.current)
   }
@@ -402,6 +426,21 @@ function SelectionToolbarContent({
             >
               垂直居中
             </button>
+            <button
+              type="button"
+              className={`selbar-btn selbar-layout-btn${layoutOpen ? ' is-active' : ''}`}
+              data-testid="selection-layout-toggle"
+              title="多选智能排版（六向对齐 · 等距分布 · 尺寸统一 · 一键整理）"
+              aria-haspopup="dialog"
+              aria-expanded={layoutOpen}
+              ref={layoutToggleRef}
+              onClick={() => {
+                setMoreOpen(false)
+                setLayoutOpen((prev) => !prev)
+              }}
+            >
+              排版 ▾
+            </button>
           </>
         )}
 
@@ -459,13 +498,25 @@ function SelectionToolbarContent({
             aria-haspopup="menu"
             aria-expanded={moreOpen}
             ref={moreToggleRef}
-            onClick={() => setMoreOpen((prev) => !prev)}
+            onClick={() => {
+              setLayoutOpen(false)
+              setMoreOpen((prev) => !prev)
+            }}
             onKeyDown={handleMoreToggleKeyDown}
           >
             <MoreHorizontalIcon size={14} />
           </button>
         )}
       </div>
+
+      {visibility.secondaryInline && nodeSelection.length >= 2 && layoutOpen && (
+        <MultiLayoutPopover
+          nodeCount={nodeSelection.length}
+          onAlign={alignSelection}
+          onMatchSize={matchSelectionSize}
+          onTidyArrange={tidySelection}
+        />
+      )}
 
       {visibility.moreVisible && moreOpen && (
         <div
