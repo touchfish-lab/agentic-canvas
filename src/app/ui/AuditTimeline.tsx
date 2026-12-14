@@ -170,8 +170,17 @@ export function AuditTimeline({
       <div className="audit-list">
         {filteredEntries.length === 0 ? (
           <div className="audit-empty">
-            <strong>暂无修改记录</strong>
-            <p>你和 AI 在画布上的每一次修改都会记录在这里，方便随时回看或撤回。</p>
+            {keyword.trim() || sourceFilter !== 'all' || filterElementId !== null ? (
+              <>
+                <strong>没有匹配的修改记录</strong>
+                <p>请更换关键词或清除筛选条件。</p>
+              </>
+            ) : (
+              <>
+                <strong>暂无修改记录</strong>
+                <p>你和 AI 在画布上的每一次修改都会记录在这里，方便随时回看或撤回。</p>
+              </>
+            )}
           </div>
         ) : (
           filteredEntries.map((entry) => {
