@@ -6,7 +6,13 @@
  * 悬停聚光定位元素、一键撤回此轮或跳转右侧执行记录详情。
  */
 
-import { useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import {
   computeChangeReceiptPlacement,
   resolveChangeReceiptReviewItems,
@@ -77,13 +83,68 @@ export function ChangeReceipt({
 }: ChangeReceiptProps) {
   const [reviewOpen, setReviewOpen] = useState(false)
   const reviewToggleRef = useRef<HTMLButtonElement>(null)
+  const capsuleRef = useRef<HTMLDivElement>(null)
+  const [bounds, setBounds] = useState({ width: 0, height: 0, top: 72 })
+  useLayoutEffect(() => {
+    const capsule = capsuleRef.current
+    const body = capsule?.closest('.workspace-body') ?? capsule?.parentElement
+    if (!capsule || !body) return
+    const measure = () => {
+      const toolbar = body.querySelector<HTMLElement>('.selection-toolbar')
+      const top = toolbar
+        ? Math.max(
+            72,
+            Math.ceil(toolbar.getBoundingClientRect().bottom - body.getBoundingClientRect().top) +
+              10,
+          )
+        : 72
+      const width = capsule.offsetWidth
+      const height = capsule.offsetHeight
+      setBounds((prev) =>
+        prev.width === width && prev.height === height && prev.top === top
+          ? prev
+          : { width, height, top },
+      )
+    }
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    const observe = () => {
+      resize?.disconnect()
+      resize?.observe(capsule)
+      const toolbar = body.querySelector('.selection-toolbar')
+      if (toolbar) resize?.observe(toolbar)
+      measure()
+    }
+    observe()
+    const mutation = new MutationObserver((changes) => {
+      if (
+        changes.some(
+          (change) =>
+            change.target instanceof Element &&
+            (change.target.matches('.canvas-stage,.selection-toolbar-wrap') ||
+              Array.from([...change.addedNodes, ...change.removedNodes]).some(
+                (node) => node instanceof Element && node.matches('.selection-toolbar-wrap'),
+              )),
+        )
+      )
+        observe()
+    })
+    mutation.observe(body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['style'],
+    })
+    return () => {
+      resize?.disconnect()
+      mutation.disconnect()
+    }
+  }, [receipt, drawerInset])
   const count = receipt.affectedIds.length
-  const placement = computeChangeReceiptPlacement(
-    anchorRect,
-    stageSize,
-    drawerInset,
-    bottomClearance !== undefined ? { bottomClearance } : undefined,
-  )
+  const placement = computeChangeReceiptPlacement(anchorRect, stageSize, drawerInset, {
+    ...(bottomClearance !== undefined ? { bottomClearance } : {}),
+    topClearance: bounds.top,
+    ...(bounds.width ? { estimatedWidth: bounds.width, estimatedHeight: bounds.height } : {}),
+  })
 
   const reviewItems = useMemo(() => resolveChangeReceiptReviewItems(receipt), [receipt])
   const groupedItems = useMemo(
@@ -121,6 +182,7 @@ export function ChangeReceipt({
       ]
         .filter(Boolean)
         .join(' ')}
+      ref={capsuleRef}
       data-testid="change-receipt"
       data-episode={receipt.episode}
       data-count={count}
@@ -128,7 +190,7 @@ export function ChangeReceipt({
       data-review-open={reviewOpen ? 'true' : 'false'}
       role="status"
       aria-live="polite"
-      style={placement.style}
+      style={{ ...placement.style, maxWidth: `calc(100% - ${drawerInset + 32}px)` }}
       onKeyDown={handleKeyDown}
       onPointerDown={(event) => event.stopPropagation()}
     >

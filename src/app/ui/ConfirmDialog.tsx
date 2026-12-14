@@ -188,3 +188,63 @@ export function ConfirmDialog({
     </Dialog>
   )
 }
+
+/** 编辑弹窗独立管理焦点，保留子菜单先处理 Escape 的机会。 */
+export function EditorFocusScope({
+  children,
+  onClose,
+  initialFocus,
+}: {
+  children: ReactNode
+  onClose: () => void
+  initialFocus?: string
+}) {
+  const layerRef = useRef<HTMLDivElement>(null)
+  const latest = useRef(onClose)
+  useLayoutEffect(() => {
+    latest.current = onClose
+  })
+  useLayoutEffect(() => {
+    const layer = layerRef.current
+    const dialog = layer?.closest<HTMLDivElement>('[role="dialog"]')
+    if (!layer || !dialog) return
+    const previous = document.activeElement
+    const unregister = registerModalLayer(layer)
+    const focus = () =>
+      (initialFocus ? (dialog.querySelector<HTMLElement>(initialFocus) ?? dialog) : dialog).focus({
+        preventScroll: true,
+      })
+    focus()
+    const key = (event: KeyboardEvent) => {
+      if (
+        !isTopModalLayer(layer) ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229
+      )
+        return
+      if (event.key === 'Tab') moveFocusWithinDialog(event, dialog)
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        latest.current()
+      }
+    }
+    const guard = (event: FocusEvent) => {
+      if (isTopModalLayer(layer) && event.target instanceof Node && !dialog.contains(event.target))
+        focus()
+    }
+    window.addEventListener('keydown', key)
+    window.addEventListener('focusin', guard)
+    return () => {
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('focusin', guard)
+      unregister()
+      if (canReceiveFocus(previous)) previous.focus({ preventScroll: true })
+    }
+  }, [initialFocus])
+  return (
+    <div ref={layerRef} style={{ display: 'contents' }}>
+      {children}
+    </div>
+  )
+}

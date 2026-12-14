@@ -1,6 +1,7 @@
 /** 场景内容编辑器:直接修改持久化 SceneSpec,保存后由 reflow_scene 一条事务重排。 */
 
-import { useEffect, useState } from 'react'
+import { EditorFocusScope } from './ConfirmDialog'
+import { useState } from 'react'
 import type { SceneElement } from '../../shared/element'
 import type {
   ComparisonTableSpec,
@@ -87,14 +88,6 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   const update = (patch: Record<string, unknown>) =>
     setSpec((current) => ({ ...current, ...patch }) as SceneSpec)
 
@@ -118,127 +111,143 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
   }
 
   return (
-    <div className="scene-editor-backdrop" role="dialog" aria-modal="true">
-      <div className="scene-editor">
-        <header className="scene-editor-header">
-          <div>
-            <div className="scene-editor-kicker">场景内容</div>
-            <h2>{retiredTemplate ? `只读查看 · ${scene.title}` : `编辑 · ${spec.title}`}</h2>
-          </div>
-          <button type="button" className="scene-editor-close" onClick={onClose} aria-label="关闭">
-            ×
-          </button>
-        </header>
-
-        <div className="scene-editor-body">
-          {retiredTemplate ? (
-            <div className="scene-editor-error" data-testid="scene-editor-retired-notice">
-              该场景模板已下线，当前仅支持只读查看，无法通过编辑器保存或重排。
+    <div
+      className="scene-editor-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="场景内容"
+      tabIndex={-1}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <EditorFocusScope onClose={onClose} initialFocus=".scene-editor-close">
+        <div className="scene-editor">
+          <header className="scene-editor-header">
+            <div>
+              <div className="scene-editor-kicker">场景内容</div>
+              <h2>{retiredTemplate ? `只读查看 · ${scene.title}` : `编辑 · ${spec.title}`}</h2>
             </div>
-          ) : (
-            <>
-              <section className="scene-editor-grid">
-                <TextField
-                  label="标题"
-                  value={spec.title}
-                  onChange={(title) => update({ title })}
-                />
-                {'subtitle' in spec ? (
+            <button
+              type="button"
+              className="scene-editor-close"
+              onClick={onClose}
+              aria-label="关闭"
+            >
+              ×
+            </button>
+          </header>
+
+          <div className="scene-editor-body">
+            {retiredTemplate ? (
+              <div className="scene-editor-error" data-testid="scene-editor-retired-notice">
+                该场景模板已下线，当前仅支持只读查看，无法通过编辑器保存或重排。
+              </div>
+            ) : (
+              <>
+                <section className="scene-editor-grid">
                   <TextField
-                    label="副标题"
-                    value={spec.subtitle ?? ''}
-                    onChange={(subtitle) => update({ subtitle })}
+                    label="标题"
+                    value={spec.title}
+                    onChange={(title) => update({ title })}
                   />
-                ) : null}
+                  {'subtitle' in spec ? (
+                    <TextField
+                      label="副标题"
+                      value={spec.subtitle ?? ''}
+                      onChange={(subtitle) => update({ subtitle })}
+                    />
+                  ) : null}
+                  {spec.template === 'timeline' ? (
+                    <TextField
+                      label="徽标"
+                      value={spec.badge ?? ''}
+                      onChange={(badge) => update({ badge })}
+                    />
+                  ) : null}
+                  {'timelineLabel' in spec ? (
+                    <TextField
+                      label="时间轴标题"
+                      value={spec.timelineLabel ?? ''}
+                      onChange={(timelineLabel) => update({ timelineLabel })}
+                    />
+                  ) : null}
+                  {'intro' in spec ? (
+                    <TextAreaField
+                      label="简介"
+                      value={spec.intro ?? ''}
+                      onChange={(intro) => update({ intro })}
+                    />
+                  ) : null}
+                  {spec.template === 'product-mindmap' ? (
+                    <TextField
+                      label="根节点"
+                      value={spec.root ?? ''}
+                      onChange={(root) => update({ root })}
+                    />
+                  ) : null}
+                  {'suitableFor' in spec ? (
+                    <TextField
+                      label="适合人群"
+                      value={spec.suitableFor ?? ''}
+                      onChange={(suitableFor) => update({ suitableFor })}
+                    />
+                  ) : null}
+                  {'conclusion' in spec ? (
+                    <TextField
+                      label="结论"
+                      value={spec.conclusion ?? ''}
+                      onChange={(conclusion) => update({ conclusion })}
+                    />
+                  ) : null}
+                  {'note' in spec ? (
+                    <TextField
+                      label="备注"
+                      value={spec.note ?? ''}
+                      onChange={(note) => update({ note })}
+                    />
+                  ) : null}
+                </section>
+
                 {spec.template === 'timeline' ? (
-                  <TextField
-                    label="徽标"
-                    value={spec.badge ?? ''}
-                    onChange={(badge) => update({ badge })}
-                  />
+                  <TimelineFields spec={spec} onChange={setSpec} />
                 ) : null}
-                {'timelineLabel' in spec ? (
-                  <TextField
-                    label="时间轴标题"
-                    value={spec.timelineLabel ?? ''}
-                    onChange={(timelineLabel) => update({ timelineLabel })}
-                  />
-                ) : null}
-                {'intro' in spec ? (
-                  <TextAreaField
-                    label="简介"
-                    value={spec.intro ?? ''}
-                    onChange={(intro) => update({ intro })}
-                  />
+                {spec.template === 'comparison-table' ? (
+                  <ComparisonFields spec={spec} onChange={setSpec} />
                 ) : null}
                 {spec.template === 'product-mindmap' ? (
-                  <TextField
-                    label="根节点"
-                    value={spec.root ?? ''}
-                    onChange={(root) => update({ root })}
-                  />
+                  <BranchFields spec={spec} onChange={setSpec} />
                 ) : null}
-                {'suitableFor' in spec ? (
-                  <TextField
-                    label="适合人群"
-                    value={spec.suitableFor ?? ''}
-                    onChange={(suitableFor) => update({ suitableFor })}
-                  />
-                ) : null}
-                {'conclusion' in spec ? (
-                  <TextField
-                    label="结论"
-                    value={spec.conclusion ?? ''}
-                    onChange={(conclusion) => update({ conclusion })}
-                  />
-                ) : null}
-                {'note' in spec ? (
-                  <TextField
-                    label="备注"
-                    value={spec.note ?? ''}
-                    onChange={(note) => update({ note })}
-                  />
-                ) : null}
-              </section>
 
-              {spec.template === 'timeline' ? (
-                <TimelineFields spec={spec} onChange={setSpec} />
-              ) : null}
-              {spec.template === 'comparison-table' ? (
-                <ComparisonFields spec={spec} onChange={setSpec} />
-              ) : null}
-              {spec.template === 'product-mindmap' ? (
-                <BranchFields spec={spec} onChange={setSpec} />
-              ) : null}
+                {error !== null ? <div className="scene-editor-error">{error}</div> : null}
+              </>
+            )}
+          </div>
 
-              {error !== null ? <div className="scene-editor-error">{error}</div> : null}
-            </>
-          )}
-        </div>
-
-        <footer className="scene-editor-footer">
-          {retiredTemplate ? (
-            <button type="button" className="scene-editor-cancel" onClick={onClose}>
-              关闭
-            </button>
-          ) : (
-            <>
-              <span className="scene-editor-hint">保存后会替换场景子元素并重新布局</span>
+          <footer className="scene-editor-footer">
+            {retiredTemplate ? (
               <button type="button" className="scene-editor-cancel" onClick={onClose}>
-                取消
+                关闭
               </button>
-              <button
-                type="button"
-                className="scene-editor-save"
-                onClick={() => void save()}
-                disabled={saving}
-              >
-                {saving ? '保存中…' : '保存并重排'}
-              </button>
-            </>
-          )}
-        </footer>
-      </div>
+            ) : (
+              <>
+                <span className="scene-editor-hint">保存后会替换场景子元素并重新布局</span>
+                <button type="button" className="scene-editor-cancel" onClick={onClose}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="scene-editor-save"
+                  onClick={() => void save()}
+                  disabled={saving}
+                >
+                  {saving ? '保存中…' : '保存并重排'}
+                </button>
+              </>
+            )}
+          </footer>
+        </div>
+      </EditorFocusScope>
     </div>
   )
 }

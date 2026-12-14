@@ -356,3 +356,36 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
     })
   })
 })
+it('依据胶囊实测宽度与工具条底边避让', () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(410)
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(46)
+  const view = render(
+    <div className="workspace-body">
+      <div className="selection-toolbar" />
+      <ChangeReceipt
+        receipt={{
+          episode: 'ep',
+          affectedIds: ['a'],
+          createdIds: ['a'],
+          updatedIds: [],
+          deletedBoxes: [],
+          unionBox: null,
+          glowActive: false,
+        }}
+        anchorRect={{ left: 1190, top: 0, width: 20, height: 20 }}
+        stageSize={{ width: 1200, height: 800 }}
+        drawerInset={300}
+        onRevert={vi.fn()}
+        onOpenDetails={vi.fn()}
+        onPanToChanges={vi.fn()}
+      />
+    </div>,
+  )
+  const toolbar = view.container.querySelector('.selection-toolbar')!
+  vi.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 80, 500, 40))
+  toolbar.parentElement!.classList.add('canvas-stage')
+  toolbar.parentElement!.style.width = '1200px'
+  const capsule = screen.getByTestId('change-receipt')
+  expect(capsule.style.left).toBe('474px')
+  return waitFor(() => expect(capsule.style.top).toBe('130px'))
+})
