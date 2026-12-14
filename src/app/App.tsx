@@ -39,6 +39,10 @@ import { sceneChildrenBox } from '../canvas/renderer/sceneFrame'
 import { polylineMidpoint } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
+import {
+  buildConnectorEndpointPatch,
+  buildReverseConnectorPatch,
+} from '../canvas/interactions/connectorEditing'
 import { hasOpenModal } from '../canvas/interactions/modalGuard'
 import {
   ATTRIBUTION_PALETTE,
@@ -5439,7 +5443,31 @@ function WorkspaceShell({
                           element.toId === toId,
                       )
                       if (duplicate) return
-                      commitCreate([buildConnectorElement(from, to, fromAnchor, toAnchor)])
+                      const created = buildConnectorElement(from, to, fromAnchor, toAnchor)
+                      commitCreate([created])
+                      store.setSelection([created.id])
+                    }}
+                    onReconnect={({ connectorId, endpoint, targetId, targetAnchor }) => {
+                      const docElements = store.getDocument().elements
+                      const connector = docElements[connectorId]
+                      if (!connector || connector.type !== 'connector') return
+                      const nextEndpoints =
+                        endpoint === 'to'
+                          ? {
+                              fromId: connector.fromId,
+                              toId: targetId,
+                              fromAnchor: connector.fromAnchor ?? 'auto',
+                              toAnchor: targetAnchor,
+                            }
+                          : {
+                              fromId: targetId,
+                              toId: connector.toId,
+                              fromAnchor: targetAnchor,
+                              toAnchor: connector.toAnchor ?? 'auto',
+                            }
+                      const patch = buildConnectorEndpointPatch(docElements, nextEndpoints)
+                      if (patch === null) return
+                      commitBatchUpdates([{ elementId: connectorId, patch }])
                     }}
                     onElementDoubleClick={(id) => {
                       const docElements = store.getDocument().elements
@@ -5710,6 +5738,48 @@ function WorkspaceShell({
                     openRightTab('audit')
                   }}
                   onFocusCommandBar={focusCommandBar}
+                  onReverseConnectors={(targetConnectors) => {
+                    const docElements = store.getDocument().elements
+                    const updates = targetConnectors
+                      .map((conn) => {
+                        const patch = buildReverseConnectorPatch(conn, docElements)
+                        return patch === null ? null : { elementId: conn.id, patch }
+                      })
+                      .filter(
+                        (
+                          item,
+                        ): item is {
+                          readonly elementId: string
+                          readonly patch: Record<string, unknown>
+                        } => item !== null,
+                      )
+                    if (updates.length > 0) commitBatchUpdates(updates)
+                  }}
+                  onEditConnectorLabel={(connectorId) => {
+                    const docElements = store.getDocument().elements
+                    const element = docElements[connectorId]
+                    if (!element || element.type !== 'connector') return
+                    const fromEl = docElements[element.fromId]
+                    const toEl = docElements[element.toId]
+                    if (!fromEl || !toEl) return
+                    const pts = computeConnectorPathPoints(
+                      fromEl,
+                      toEl,
+                      element.fromAnchor ?? 'auto',
+                      element.toAnchor ?? 'auto',
+                    )
+                    const mid = polylineMidpoint(pts)
+                    setEditorPoint({
+                      x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
+                      y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
+                    })
+                    setEditorTargetId(connectorId)
+                    setEditorInitialText(element.text ?? '')
+                    setEditorSize({ width: 160, height: 38 })
+                    setEditorAlign('center')
+                    setEditorFontSize(12)
+                    setEditorAllowEmpty(true)
+                  }}
                 />
               )}
 

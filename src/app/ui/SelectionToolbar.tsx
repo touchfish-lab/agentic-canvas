@@ -16,7 +16,8 @@ import {
 } from 'react'
 import { flushSync } from 'react-dom'
 import { CANVAS_COLOR_PRESETS, type CanvasColorPreset } from '../../canvas/renderer/theme'
-import type { CanvasElement } from '../../shared/element'
+import type { CanvasElement, ConnectorElement } from '../../shared/element'
+import { ConnectorToolbarSection } from './ConnectorToolbarSection'
 import { CopyIcon, HistoryIcon, MoreHorizontalIcon, SparklesIcon, TrashIcon } from './icons'
 import { withShortcutHint } from '../shortcutLabel'
 import {
@@ -41,6 +42,10 @@ export interface SelectionToolbarProps {
   readonly onViewHistory: (id: string) => void
   /** 点击 AI 按钮时聚焦底部统一画布指令栏（issue #192） */
   readonly onFocusCommandBar: () => void
+  /** 一键反转选中连线方向 */
+  readonly onReverseConnectors?: (connectors: readonly ConnectorElement[]) => void
+  /** 打开单选连线行内文字标签编辑 */
+  readonly onEditConnectorLabel?: (connectorId: string) => void
 }
 
 /** 工具条与「更多」弹层共用的色板（前 6 个预设色） */
@@ -65,6 +70,8 @@ function SelectionToolbarContent({
   onDeleteSelected,
   onViewHistory,
   onFocusCommandBar,
+  onReverseConnectors,
+  onEditConnectorLabel,
 }: SelectionToolbarProps) {
   const [moreOpen, setMoreOpen] = useState(false)
   const [collapseLevel, setCollapseLevel] = useState<number>(SELECTION_COLLAPSE.none)
@@ -76,6 +83,9 @@ function SelectionToolbarContent({
   const toolbarRef = useRef<HTMLDivElement>(null)
   const moreToggleRef = useRef<HTMLButtonElement>(null)
   const shapeSelection = selectedElements.filter((el) => el.type === 'shape')
+  const connectorSelection = selectedElements.filter(
+    (el): el is ConnectorElement => el.type === 'connector',
+  )
   const nodeSelection = selectedElements.filter(
     (el) => el.type !== 'connector' && el.type !== 'scene',
   )
@@ -342,6 +352,17 @@ function SelectionToolbarContent({
         ref={toolbarRef}
       >
         <span className="selbar-count">已选 {selectedElements.length}</span>
+
+        {connectorSelection.length > 0 && nodeSelection.length === 0 && (
+          <ConnectorToolbarSection
+            connectors={connectorSelection}
+            showSwatches={visibility.swatchesInline}
+            showControls={visibility.secondaryInline}
+            onUpdateElements={onUpdateElements}
+            onReverseConnectors={onReverseConnectors}
+            onEditConnectorLabel={onEditConnectorLabel}
+          />
+        )}
 
         {visibility.swatchesInline && shapeSelection.length > 0 && (
           <>
