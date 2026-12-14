@@ -105,21 +105,16 @@ test.describe('F2 视口控制、工作台交互与多画布会话管理', () =>
     const canvas1Count = await page.locator('.canvas-frame svg g[data-element-id]').count()
     expect(canvas1Count).toBeGreaterThan(1)
 
-    // 通过命令面板触发新建第二张画布（非空画布会弹出新建确认框）
+    // 通过命令面板触发新建第二张画布（免确认直达新空白画布，保留画布一在左侧列表）
     await page.getByTestId('command-palette-btn').click()
     const palette = page.getByTestId('command-palette')
     await palette.locator('input').fill('新建画布')
     await palette.locator('input').press('Enter')
 
-    const confirmDialogBtn = page.locator('.confirm-dialog .confirm-danger')
-    await expect(confirmDialogBtn).toBeVisible()
-    await confirmDialogBtn.click()
+    await expect(page.locator('.confirm-dialog')).toHaveCount(0)
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
 
-    // 进入新空白画布并只创建 1 个星形节点（若停在起始页，则经唯一的「从空白画布开始」入口进入）
-    const startBlankBtn = page.getByRole('button', { name: '从空白画布开始' })
-    if (await startBlankBtn.isVisible()) {
-      await startBlankBtn.click()
-    }
+    // 在新空白画布创建 1 个星形节点
     await page.getByTestId('toolbar-create-star').dblclick()
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 

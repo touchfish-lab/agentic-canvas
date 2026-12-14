@@ -38,8 +38,8 @@ const LAYOUT: StageLayout = {
 const ARTBOARD_SCALE = 764 / 1200
 
 /** 统一指令栏底部常驻态空闲时的占位文案; Agent 运行中与等待确认时都会换成别的提示 */
-const IDLE_PLACEHOLDER = '描述修改或继续创作，键入 @ 提及元素，或 / 选用画布技能…'
-const LAUNCHER_IDLE_PLACEHOLDER = '粘贴一段 PRD / OpenSpec / 会议纪要，或输入主题…'
+const IDLE_PLACEHOLDER = '输入修改要求或继续添加内容，输入 @ 引用元素，/ 选择技能…'
+const LAUNCHER_IDLE_PLACEHOLDER = '描述想画的流程图、架构图或思维导图，也可直接粘贴文档内容…'
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -137,7 +137,7 @@ async function waitForTurnEnd(): Promise<void> {
   await waitFor(() => {
     const ph = composerInput().placeholder
     expect(
-      ph === '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…' ||
+      ph === '输入指令，输入 @ 引用画布元素，或 / 选择技能…' ||
         ph === IDLE_PLACEHOLDER ||
         ph === LAUNCHER_IDLE_PLACEHOLDER,
     ).toBe(true)

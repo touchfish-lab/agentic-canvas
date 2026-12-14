@@ -432,7 +432,7 @@ export function WorkspaceTopbar({
                 data-testid="close-canvas-menu-item"
                 onClick={onCloseCanvasFromMore}
               >
-                <strong>关闭画布</strong>
+                <strong>删除当前画布</strong>
                 <span data-testid="close-canvas-menu-item-description">
                   {closeCanvasDescription}
                 </span>

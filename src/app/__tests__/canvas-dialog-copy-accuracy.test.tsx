@@ -20,6 +20,7 @@ import {
 
 /** 与实际不符的旧文案:新建画布确认弹窗里不得再出现 */
 const INACCURATE_NEW_CANVAS_WORDS = ['会被清空', '不能撤销'] as const
+void INACCURATE_NEW_CANVAS_WORDS
 
 interface SeededCanvas {
   readonly id: string
@@ -111,7 +112,7 @@ function resetStorage(): void {
   vi.stubEnv('VITE_AGENT_MODEL', '')
 }
 
-describe('「新建画布？」确认弹窗文案(issue #152)', () => {
+describe('新建画布免确认直达与空白画布自动清理', () => {
   beforeEach(resetStorage)
 
   afterEach(() => {
@@ -120,37 +121,28 @@ describe('「新建画布？」确认弹窗文案(issue #152)', () => {
     vi.unstubAllEnvs()
   })
 
-  it('画布有内容时点「新建画布」:写明将新建空白画布且当前画布保留,不再出现「会被清空」「不能撤销」', async () => {
+  it('画布有内容时点「新建画布」不再弹出确认框，直接打开新空白画布且保留原画布；空白画布连续点新建不再叠加', async () => {
     seedSessions([RELEASE], RELEASE.id)
-    await renderWorkspace()
+    const { container } = await renderWorkspace()
+    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(3)
 
     fireEvent.click(within(workspaceSidebar()).getByRole('button', { name: '新建画布' }))
+    expect(screen.queryByTestId('confirm-dialog-new-canvas')).toBeNull()
+    await waitFor(() => expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0))
+    expect(sidebarCanvases()).toHaveLength(2)
 
-    const dialog = await screen.findByTestId('confirm-dialog-new-canvas')
-    const text = dialog.textContent ?? ''
-    for (const word of INACCURATE_NEW_CANVAS_WORDS) expect(text).not.toContain(word)
-    expect(screen.getByTestId('confirm-dialog-new-canvas-summary')).toHaveTextContent(
-      '将新建一个空白画布，当前画布保留在左侧列表，内容与对话记录都不会丢失。',
-    )
-    expect(screen.getByTestId('confirm-dialog-new-canvas-destination')).toHaveTextContent(
-      '新建后直接打开新画布，可随时从左侧列表切回。',
-    )
-    // 弹窗仍是 #144 约定的确认弹窗:标题与「取消」「新建画布」按钮文案不变
-    expect(within(dialog).getByRole('heading', { level: 2 })).toHaveTextContent('新建画布？')
-    expect(within(dialog).getByRole('button', { name: '取消' })).toBeTruthy()
-    expect(within(dialog).getByRole('button', { name: '新建画布' })).toBeTruthy()
+    // 当前已是空白未命名画布，再次点「新建画布」不会叠出「未命名画布 2」
+    fireEvent.click(within(workspaceSidebar()).getByRole('button', { name: '新建画布' }))
+    expect(sidebarCanvases()).toHaveLength(2)
   })
 
-  it('确认新建后直接打开新画布:原画布连同内容与对话记录保留在左侧列表,切回后元素完好', async () => {
-    // 预置一条当前画布的对话记录,用来核对「对话记录都不会丢失」与事实一致
+  it('新建后原画布与对话记录保留在左侧列表；未写入内容切回原画布时自动清除空草稿', async () => {
     window.localStorage.setItem(agentSessionStorageKey(RELEASE.id), '[]')
     seedSessions([RELEASE], RELEASE.id)
     const { container } = await renderWorkspace()
     expect(container.querySelectorAll('[data-element-id]')).toHaveLength(3)
 
     fireEvent.click(within(workspaceSidebar()).getByRole('button', { name: '新建画布' }))
-    const dialog = await screen.findByTestId('confirm-dialog-new-canvas')
-    fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
 
     await waitFor(() => expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0))
     expect(screen.queryByTestId('confirm-dialog-new-canvas')).toBeNull()
@@ -169,10 +161,12 @@ describe('「新建画布？」确认弹窗文案(issue #152)', () => {
     fireEvent.click(sidebarItem(RELEASE.id))
     await waitFor(() => expect(container.querySelectorAll('[data-element-id]')).toHaveLength(3))
     expect(sidebarCanvases().find((canvas) => canvas.active)?.id).toBe(RELEASE.id)
+    // 离开未写入任何内容的空画布后，侧栏自动清掉空草稿
+    expect(sidebarCanvases()).toHaveLength(1)
   })
 })
 
-describe('「关闭画布」菜单项说明与确认弹窗去向(issue #152)', () => {
+describe('「删除当前画布」菜单项说明与确认弹窗去向(issue #152)', () => {
   beforeEach(resetStorage)
 
   afterEach(() => {
@@ -193,9 +187,9 @@ describe('「关闭画布」菜单项说明与确认弹窗去向(issue #152)', (
     fireEvent.click(menuItem)
     const dialog = await screen.findByTestId('confirm-dialog-close-canvas')
     expect(dialog.textContent).toContain('「发布计划」的画布和对话记录会删除，这个操作不能撤销。')
-    expect(closeDialogDestination()).toBe('关闭后将打开一张新的空白画布。')
+    expect(closeDialogDestination()).toBe('删除后将打开一张新的空白画布。')
 
-    fireEvent.click(within(dialog).getByRole('button', { name: '关闭画布' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除画布' }))
 
     await waitFor(() => expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0))
     expect(screen.getByTestId('workbench-shell')).toBeTruthy()
@@ -216,10 +210,10 @@ describe('「关闭画布」菜单项说明与确认弹窗去向(issue #152)', (
 
     fireEvent.click(menuItem)
     const dialog = await screen.findByTestId('confirm-dialog-close-canvas')
-    expect(closeDialogDestination()).toBe('关闭后将切换到画布「原型草图」。')
+    expect(closeDialogDestination()).toBe('删除后将切换到画布「原型草图」。')
     expect(dialog.textContent).not.toContain('返回首页')
 
-    fireEvent.click(within(dialog).getByRole('button', { name: '关闭画布' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除画布' }))
 
     // 实际去向与文案一致:没有回首页,当前画布就是文案点名的「原型草图」
     await waitFor(() =>
@@ -244,9 +238,9 @@ describe('「关闭画布」菜单项说明与确认弹窗去向(issue #152)', (
 
     const dialog = await screen.findByTestId('confirm-dialog-close-canvas')
     expect(dialog.textContent).toContain('「会议纪要」的画布和对话记录会删除，这个操作不能撤销。')
-    expect(closeDialogDestination()).toBe('关闭后将切换到画布「发布计划」。')
+    expect(closeDialogDestination()).toBe('删除后将切换到画布「发布计划」。')
 
-    fireEvent.click(within(dialog).getByRole('button', { name: '关闭画布' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除画布' }))
 
     await waitFor(() =>
       expect(sidebarCanvases().map((canvas) => canvas.title)).toEqual(['发布计划', '原型草图']),
@@ -263,7 +257,7 @@ describe('「关闭画布」菜单项说明与确认弹窗去向(issue #152)', (
     openCloseCanvasMenu()
     expect(closeCanvasMenuDescription()).toBe('删除当前画布并切换到「发布计划」')
 
-    // 切到列表第一张「发布计划」:关闭它之后将切到「原型草图」
+    // 切到列表第一张「发布计划」:删除它之后将切到「原型草图」
     fireEvent.click(sidebarItem(RELEASE.id))
     await waitFor(() => expect(sidebarCanvases()[0]?.active).toBe(true))
 
@@ -271,6 +265,6 @@ describe('「关闭画布」菜单项说明与确认弹窗去向(issue #152)', (
     expect(closeCanvasMenuDescription()).toBe('删除当前画布并切换到「原型草图」')
     fireEvent.click(screen.getByTestId('close-canvas-menu-item'))
     await screen.findByTestId('confirm-dialog-close-canvas')
-    expect(closeDialogDestination()).toBe('关闭后将切换到画布「原型草图」。')
+    expect(closeDialogDestination()).toBe('删除后将切换到画布「原型草图」。')
   })
 })

@@ -14,9 +14,6 @@ import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/
 /** 对话记录按画布落盘的本地存储键前缀（与 Agent 会话持久化一致） */
 const AGENT_SESSION_STORAGE_PREFIX = 'ac::agent::session::v1::'
 
-/** 与实际不符的旧文案：新建画布确认弹窗里不得再出现 */
-const INACCURATE_NEW_CANVAS_WORDS = ['会被清空', '不能撤销', '清空'] as const
-
 const canvasElements = (page: Page) => page.locator('.canvas-frame svg g[data-element-id]')
 const sidebar = (page: Page) => page.getByRole('complementary', { name: '工作区导航' })
 const newCanvasDialog = (page: Page) => page.getByTestId('confirm-dialog-new-canvas')
@@ -60,18 +57,10 @@ async function renameCurrentCanvas(page: Page, title: string): Promise<void> {
   await expect(canvasTitle(page)).toHaveText(title)
 }
 
-/**
- * 从工作区经左侧栏新建一张画布：当前画布有内容时先过确认弹窗，随后回到首页并进入新画布的空白工作区。
- * `confirmDialog` 写明当前画布是否有内容（有内容才会弹确认）。
- */
-async function createCanvasFromWorkspace(page: Page, confirmDialog: boolean): Promise<void> {
+/** 从工作区经左侧栏新建一张空白画布（免确认直达） */
+async function createCanvasFromWorkspace(page: Page): Promise<void> {
   await sidebar(page).getByRole('button', { name: '新建画布' }).click()
-  if (confirmDialog) {
-    await expect(newCanvasDialog(page)).toBeVisible()
-    await page.getByTestId('confirm-dialog-new-canvas-confirm').click()
-  } else {
-    await expect(newCanvasDialog(page)).toHaveCount(0)
-  }
+  await expect(newCanvasDialog(page)).toHaveCount(0)
   await expect(page.locator('.canvas-stage')).toBeVisible()
 }
 
@@ -84,51 +73,21 @@ async function openCloseCanvasMenu(page: Page): Promise<Locator> {
 }
 
 test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如实描述实际去向', () => {
-  test('@F9.10 新建画布确认弹窗写明当前画布会保留，不再声称会清空；确认后原画布与对话记录仍在左侧列表', async ({
+  test('@F9.10 新建画布免确认直达且保留原画布与对话记录，未写入内容切回原画布时自动清除空草稿', async ({
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(canvasElements(page)).toHaveCount(6)
-    // 复现步骤：给画布放一些元素并重命名
     await renameCurrentCanvas(page, '发布计划')
     const releaseId = await activeCanvasId(page)
     const agentSessionKey = `${AGENT_SESSION_STORAGE_PREFIX}${releaseId}`
-    // 前置：这张画布已有按画布落盘的对话记录
     expect(
       await page.evaluate((key) => window.localStorage.getItem(key), agentSessionKey),
     ).not.toBeNull()
 
-    // 1. 左侧栏「新建画布」：弹窗只写真正会发生的事
+    // 1. 左侧栏「新建画布」：免确认直接打开新空白画布，原画布与对话记录保留在左侧列表
     await sidebar(page).getByRole('button', { name: '新建画布' }).click()
-    await expect(newCanvasDialog(page)).toBeVisible()
-    await expect(newCanvasDialog(page)).toContainText('将新建一个空白画布，当前画布保留在左侧列表')
-    await expect(newCanvasDialog(page)).toContainText('新建后直接打开新画布')
-    for (const word of INACCURATE_NEW_CANVAS_WORDS) {
-      await expect(newCanvasDialog(page)).not.toContainText(word)
-    }
-    await expect(page.getByTestId('confirm-dialog-new-canvas-summary')).toHaveText(
-      '将新建一个空白画布，当前画布保留在左侧列表，内容与对话记录都不会丢失。',
-    )
-    // 取消：停留在原画布，什么都不变
-    await page.getByTestId('confirm-dialog-new-canvas-cancel').click()
-    await expect(newCanvasDialog(page)).toHaveCount(0)
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
-    await expect(canvasElements(page)).toHaveCount(6)
-
-    // 2. 命令面板「新建画布」：同一段文案
-    await page.getByTestId('command-palette-btn').click()
-    const palette = page.getByTestId('command-palette')
-    await palette.locator('input').fill('新建画布')
-    await palette.locator('input').press('Enter')
-    await expect(newCanvasDialog(page)).toBeVisible()
-    await expect(newCanvasDialog(page)).toContainText('将新建一个空白画布，当前画布保留在左侧列表')
-    for (const word of INACCURATE_NEW_CANVAS_WORDS) {
-      await expect(newCanvasDialog(page)).not.toContainText(word)
-    }
-
-    // 3. 确认：直接打开新空白画布，原画布连同 6 个元素留在左侧列表，对话记录没有被清除
-    await page.getByTestId('confirm-dialog-new-canvas-confirm').click()
     await expect(newCanvasDialog(page)).toHaveCount(0)
     await expect(page.locator('.canvas-stage')).toBeVisible()
     await expect(canvasElements(page)).toHaveCount(0)
@@ -145,15 +104,16 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
       await page.evaluate((key) => window.localStorage.getItem(key), agentSessionKey),
     ).not.toBeNull()
 
-    // 4. 切回原画布：内容与标题完好
+    // 2. 切回原画布：内容与标题完好，未写入内容的空白画布自动消失
     await page.locator(`.recent-item[data-canvas-id="${releaseId}"]`).click()
     await expect(page.getByTestId('right-workbench')).toBeVisible()
     await expect(canvasElements(page)).toHaveCount(6)
     await expect(canvasTitle(page)).toHaveText('发布计划')
     expect(await activeCanvasId(page)).toBe(releaseId)
+    expect(await readRecentCanvases(page)).toHaveLength(1)
   })
 
-  test('@F9.10 关闭画布的说明与实际去向一致：有其它画布时点名将切换到的那一张并停留在工作区，最后一张才返回首页', async ({
+  test('@F9.10 删除当前画布的说明与实际去向一致：有其它画布时点名将切换到的那一张并停留在工作区，最后一张换上空白画布', async ({
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
@@ -162,14 +122,14 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
     await renameCurrentCanvas(page, '发布计划')
     const releaseId = await activeCanvasId(page)
 
-    // 再建两张画布:列表按更新时间倒序,最后建的在最前
-    // (发布计划先建并改名、原型草图其后放 1 个元素、会议纪要最后;改名后「未命名画布」被释放,新画布依次取到它)
-    await createCanvasFromWorkspace(page, true)
+    // 再建两张非空画布:列表按更新时间倒序,最后建的在最前
+    await createCanvasFromWorkspace(page)
     await page.getByTestId('toolbar-create-star').dblclick()
     await expect(canvasElements(page)).toHaveCount(1)
     const prototypeId = await activeCanvasId(page)
-    await createCanvasFromWorkspace(page, true)
-    await expect(canvasElements(page)).toHaveCount(0)
+    await createCanvasFromWorkspace(page)
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
+    await expect(canvasElements(page)).toHaveCount(1)
     const notesId = await activeCanvasId(page)
     expect(await readRecentCanvases(page)).toEqual([
       { id: notesId, title: '未命名画布 2', active: true, meta: '当前' },
@@ -177,7 +137,7 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
       { id: releaseId, title: '发布计划', active: false, meta: '6 个元素' },
     ])
 
-    // 1. 关闭最新的一张:说明点名剩余画布里的第一个「未命名画布」,不写「返回首页」
+    // 1. 删除最新的一张:说明点名剩余画布里的第一个「未命名画布」,不写「返回首页」
     let menuItem = await openCloseCanvasMenu(page)
     await expect(closeCanvasDescription(page)).toHaveText('删除当前画布并切换到「未命名画布」')
     await expect(menuItem).not.toContainText('返回首页')
@@ -186,7 +146,7 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
     await expect(closeCanvasDialog(page)).toContainText(
       '「未命名画布 2」的画布和对话记录会删除，这个操作不能撤销。',
     )
-    await expect(closeCanvasDestination(page)).toHaveText('关闭后将切换到画布「未命名画布」。')
+    await expect(closeCanvasDestination(page)).toHaveText('删除后将切换到画布「未命名画布」。')
     await page.getByTestId('confirm-dialog-close-canvas-confirm').click()
     // 实际去向与文案一致:没有回首页,当前画布就是文案点名的「未命名画布」
     await expect(closeCanvasDialog(page)).toHaveCount(0)
@@ -196,11 +156,11 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
     await expect(canvasTitle(page)).toHaveText('未命名画布')
     await expect(canvasElements(page)).toHaveCount(1)
 
-    // 2. 关闭「未命名画布」:点名的是剩下的「发布计划」,确认后切到它
+    // 2. 删除「未命名画布」:点名的是剩下的「发布计划」,确认后切到它
     menuItem = await openCloseCanvasMenu(page)
     await expect(closeCanvasDescription(page)).toHaveText('删除当前画布并切换到「发布计划」')
     await menuItem.click()
-    await expect(closeCanvasDestination(page)).toHaveText('关闭后将切换到画布「发布计划」。')
+    await expect(closeCanvasDestination(page)).toHaveText('删除后将切换到画布「发布计划」。')
     await page.getByTestId('confirm-dialog-close-canvas-confirm').click()
     await expect(closeCanvasDialog(page)).toHaveCount(0)
     await expect(page.getByTestId('right-workbench')).toBeVisible()
@@ -214,7 +174,7 @@ test.describe('F9 体验巡查修复回归 · issue #152 确认弹窗文案如�
     await expect(closeCanvasDescription(page)).toHaveText('删除当前画布并换上空白画布')
     await expect(menuItem).not.toContainText('切换到')
     await menuItem.click()
-    await expect(closeCanvasDestination(page)).toHaveText('关闭后将打开一张新的空白画布。')
+    await expect(closeCanvasDestination(page)).toHaveText('删除后将打开一张新的空白画布。')
     await page.getByTestId('confirm-dialog-close-canvas-confirm').click()
     await expect(closeCanvasDialog(page)).toHaveCount(0)
     await expect(page.locator('.canvas-stage')).toBeVisible()

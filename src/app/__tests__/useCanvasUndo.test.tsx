@@ -262,6 +262,11 @@ describe('useCanvasUndo(M2)', () => {
     const afterElement = hydratedStore.getDocument().elements[card.id]
     expect(afterElement).toBeDefined()
     expect(afterElement?.position).toEqual({ x: 250, y: 60 })
+    // 按轮撤回后支持通过 redo 一键恢复刚被撤回的改写
+    expect(view.result.current.canRedo).toBe(true)
+    act(() => view.result.current.redo())
+    expect(hydratedStore.getDocument().elements[card.id]?.position).toEqual({ x: 999, y: 300 })
+    expect(view.result.current.revertedEpisodes.has('ep-edit-pos')).toBe(false)
   })
 
   it('窗口截断且被修改字段无已知早期基准时, 不误删元素并返回不可回退说明', () => {

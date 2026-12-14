@@ -102,7 +102,7 @@ export function ExportPopover({
               onClick={onExportRepro}
             >
               <strong>导出故障复现包</strong>
-              <span>含文档、归因事务与会话轨迹，可直接投入回归集</span>
+              <span>包含当前画布数据、操作历史与对话记录，便于排查问题</span>
             </button>
           </div>
         )}

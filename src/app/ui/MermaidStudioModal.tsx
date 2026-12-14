@@ -109,8 +109,8 @@ function renderPreviewShapePath(shape: ShapeElement): React.ReactNode {
         cy={y + height / 2}
         rx={width / 2}
         ry={height / 2}
-        fill="rgba(16, 185, 129, 0.12)"
-        stroke="#0d9488"
+        fill="rgba(58, 107, 92, 0.12)"
+        stroke="#3a6b5c"
         strokeWidth={2}
       />
     )
@@ -148,8 +148,8 @@ function renderPreviewShapePath(shape: ShapeElement): React.ReactNode {
       width={width}
       height={height}
       rx={rx}
-      fill="rgba(14, 165, 233, 0.1)"
-      stroke="#0284c7"
+      fill="rgba(45, 74, 94, 0.1)"
+      stroke="#2d4a5e"
       strokeWidth={2}
     />
   )

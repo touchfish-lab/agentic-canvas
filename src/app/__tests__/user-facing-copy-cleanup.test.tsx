@@ -347,7 +347,7 @@ describe('故障复现包入口收进「开发者」分组', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     const reproBtn = within(popover).getByTestId('export-repro-btn')
     expect(reproBtn.textContent).toContain('导出故障复现包')
-    expect(reproBtn.textContent).toContain('回归集')
+    expect(reproBtn.textContent).toContain('便于排查问题')
 
     // 关闭后重新打开：分组回到默认收起状态
     fireEvent.keyDown(window, { key: 'Escape' })
@@ -373,7 +373,11 @@ describe('故障复现包入口收进「开发者」分组', () => {
 describe('用户可见文案检索：界面各处不再出现元素 ID', () => {
   it('走查工作台、图层列表、@ 提及、命令面板、导出菜单、设置抽屉与展示页，均检索不到 el-id-', async () => {
     await enterBlankWorkspace()
-    expect(collectUserVisibleCopy()).not.toContain('el-id-')
+    const initialCopy = collectUserVisibleCopy()
+    expect(initialCopy).not.toContain('el-id-')
+    expect(initialCopy).not.toContain('OpenSpec')
+    expect(initialCopy).not.toContain('空间优先画布')
+    expect(initialCopy).not.toContain('含逻辑漏洞')
 
     const ids = createRectangles(3)
     expect(ids.every((id) => id.startsWith('el-id-'))).toBe(true)

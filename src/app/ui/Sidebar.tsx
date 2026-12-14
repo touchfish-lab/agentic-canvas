@@ -16,6 +16,7 @@ import {
 import { Kbd } from '@components/ui/kbd'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@components/ui/tooltip'
 import {
+  BrandLogoIcon,
   CopyIcon,
   EditIcon,
   FolderIcon,
@@ -24,7 +25,6 @@ import {
   SearchIcon,
   SettingsIcon,
   SidebarToggleIcon,
-  SparklesIcon,
   TrashIcon,
   UploadIcon,
 } from './icons'
@@ -263,7 +263,7 @@ export function Sidebar({
     >
       <div className="sidebar-brand">
         <div className="brand-mark" aria-hidden="true">
-          <SparklesIcon size={14} />
+          <BrandLogoIcon size={16} />
         </div>
         {!collapsed && (
           <div className="brand-text">
@@ -297,8 +297,8 @@ export function Sidebar({
             type="button"
             className="sidebar-import-btn"
             data-testid="sidebar-import-canvas-btn"
-            title="导入画布文件（.json / .repro.json）"
-            aria-label="导入画布文件"
+            title="导入画布、复现包或 Mermaid 文件（.json / .repro.json / .mmd）"
+            aria-label="导入画布、复现包或 Mermaid 文件"
             onClick={() => importInputRef.current?.click()}
           >
             <UploadIcon size={14} />
@@ -308,7 +308,7 @@ export function Sidebar({
             ref={importInputRef}
             type="file"
             hidden
-            accept=".json,.repro.json,application/json"
+            accept=".json,.repro.json,.mmd,.mermaid,application/json"
             data-testid="sidebar-import-canvas-input"
             onChange={(event) => {
               const file = event.target.files?.[0]

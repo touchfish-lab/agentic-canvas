@@ -63,15 +63,10 @@ async function openItemMenu(page: Page, canvasId: string): Promise<Locator> {
   return menu
 }
 
-/** 从工作区经左侧栏新建一张空白画布：当前画布有内容时先过确认弹窗 */
-async function createBlankCanvas(page: Page, hasContent: boolean): Promise<void> {
+/** 从工作区经左侧栏新建一张空白画布（免确认直达） */
+async function createBlankCanvas(page: Page, _hasContent?: boolean): Promise<void> {
+  void _hasContent
   await sidebar(page).getByRole('button', { name: '新建画布' }).click()
-  if (hasContent) {
-    const dialog = page.getByTestId('confirm-dialog-new-canvas')
-    await expect(dialog).toBeVisible()
-    await page.getByTestId('confirm-dialog-new-canvas-confirm').click()
-    await expect(dialog).toHaveCount(0)
-  }
   await expect(page.locator('.canvas-stage')).toBeVisible()
 }
 
@@ -135,12 +130,8 @@ test.describe('F9 体验巡查修复回归 · issue #154 最近画布列表可�
     expect(await activeCanvasId(page)).toBe(thirdId)
     await expect(canvasTitle(page)).toHaveText('未命名画布 2')
 
-    // 删除当前画布：文案点名剩余里的第一个，确认后切过去
+    // 删除当前空白未命名草稿：与顶栏一致免确认直接移除，并切到剩余里的第一张
     await (await openItemMenu(page, thirdId)).getByTestId('recent-canvas-delete').click()
-    await expect(page.getByTestId('confirm-dialog-delete-canvas-destination')).toHaveText(
-      '删除后将切换到画布「未命名画布」。',
-    )
-    await page.getByTestId('confirm-dialog-delete-canvas-confirm').click()
     await expect(deleteDialog(page)).toHaveCount(0)
     await expect(page.getByTestId('right-workbench')).toBeVisible()
     expect(await activeCanvasId(page)).toBe(secondId)
@@ -213,12 +204,16 @@ test.describe('F9 体验巡查修复回归 · issue #154 最近画布列表可�
     await page.locator('.doc-title-edit').hover()
     await expect(hint).toBeVisible()
 
-    // 建两张画布：B 放了 1 个元素，C 为空白
-    await createBlankCanvas(page, false)
+    // 给第一张画布放入 1 个元素使其成为非空画布，再建 B（1 个元素）与 C（1 个元素）验证命名去重
+    await page.getByTestId('toolbar-create-text').dblclick()
+    await expect(canvasNodes(page)).toHaveCount(1)
+    await createBlankCanvas(page)
     const secondId = await activeCanvasId(page)
     await page.getByTestId('toolbar-create-rectangle').dblclick()
     await expect(canvasNodes(page)).toHaveCount(1)
-    await createBlankCanvas(page, true)
+    await createBlankCanvas(page)
+    await page.getByTestId('toolbar-create-star').dblclick()
+    await expect(canvasNodes(page)).toHaveCount(1)
     const thirdId = await activeCanvasId(page)
     expect(new Set([firstId, secondId, thirdId]).size).toBe(3)
 

@@ -502,6 +502,14 @@ export class AgentEventRepository extends BaseRepository<
     return rows.map((row) => JSON.parse(row.payload_json) as StoredAgentEventInput)
   }
 
+  /** 返回当前包含至少一条 Agent 事件的全部画布会话 ID，供启动清理与列表标注使用 */
+  public findSessionIdsWithEvents(): Set<string> {
+    const rows = this.connection
+      .prepare('SELECT DISTINCT session_id FROM agent_session_events')
+      .all() as Array<{ session_id: string }>
+    return new Set(rows.map((row) => row.session_id))
+  }
+
   public replaceSessionEvents(
     sessionId: string,
     events: readonly StoredAgentEventInput[],

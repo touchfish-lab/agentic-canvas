@@ -8,8 +8,10 @@ import {
 import { createEmptyCanvasDocument } from '../../shared/element'
 import { createCanvasSession, type CanvasSessionState } from '../canvasSessions'
 import {
+  deleteRemoteEmptyDraft,
   deleteRemoteSession,
   fetchRemoteSessionsState,
+  findDisposableRemoteSessionIds,
   isSubstantiveCanvasSession,
   reconcileSessionsOnStartup,
   shouldAutoHydrateRemoteSessions,
@@ -80,6 +82,26 @@ describe('remotePersistence 与 AgentSession 远程同步', () => {
       ...createEmptyCanvasDocument({ id: 'd-local', title: '本地项目' }),
     })
     expect(isSubstantiveCanvasSession(localSession)).toBe(true)
+    const emptyUntitledNumbered = createCanvasSession(
+      '未命名画布 2',
+      createEmptyCanvasDocument({ id: 'd-empty-2', title: '未命名画布 2' }),
+    )
+    expect(isSubstantiveCanvasSession(emptyUntitledNumbered)).toBe(false)
+    expect(
+      findDisposableRemoteSessionIds({
+        sessions: [remoteSession, emptyUntitledNumbered],
+        activeId: remoteSession.id,
+      }),
+    ).toEqual([emptyUntitledNumbered.id])
+    expect(
+      reconcileSessionsOnStartup(
+        { state: null },
+        { sessions: [remoteSession, emptyUntitledNumbered], activeId: emptyUntitledNumbered.id },
+      ),
+    ).toEqual({
+      kind: 'merge-remote',
+      sessionsToAppend: [remoteSession],
+    })
     expect(
       reconcileSessionsOnStartup(
         { state: { sessions: [localSession], activeId: localSession.id } },
@@ -173,5 +195,60 @@ describe('remotePersistence 与 AgentSession 远程同步', () => {
     expect(await deleteRemoteSession('s-1', okDelete)).toBe(true)
     expect(await deleteRemoteSession('s-2', notFoundDelete)).toBe(true)
     expect(await deleteRemoteSession('s-3', errDelete)).toBe(false)
+
+    const conditionalDelete = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ ok: true, deleted: false }), { status: 200 }),
+      )
+    expect(await deleteRemoteEmptyDraft('s-draft', conditionalDelete)).toBe(true)
+    expect(conditionalDelete).toHaveBeenCalledWith(
+      '/api/db/sessions/s-draft?ifEmptyDraft=1',
+      expect.objectContaining({ method: 'DELETE' }),
+    )
+  })
+
+  it('纯对话远端会话（hasAgentEvents=true）视为实质会话且不会被误删，未落盘草稿同步不覆盖远端 activeId', async () => {
+    const chatOnly = {
+      ...createCanvasSession('未命名画布', createEmptyCanvasDocument({ id: 'chat-1' })),
+      id: 'chat-1',
+      hasAgentEvents: true,
+    }
+    const pureEmpty = {
+      ...createCanvasSession('未命名画布 2', createEmptyCanvasDocument({ id: 'empty-2' })),
+      id: 'empty-2',
+    }
+    expect(isSubstantiveCanvasSession(chatOnly, null)).toBe(true)
+    expect(
+      findDisposableRemoteSessionIds({ sessions: [chatOnly, pureEmpty], activeId: 'chat-1' }),
+    ).toEqual(['empty-2'])
+
+    const action = reconcileSessionsOnStartup(
+      { state: null },
+      { sessions: [chatOnly, pureEmpty], activeId: 'chat-1' },
+    )
+    expect(action.kind).toBe('merge-remote')
+    if (action.kind === 'merge-remote') {
+      expect(action.sessionsToAppend.map((s) => s.id)).toEqual(['chat-1'])
+    }
+
+    // 当本地当前活跃画布是刚新建的空白草稿时，PUT merge 的 activeId 传空串，不覆盖远端原有活跃画布
+    const putMock = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}', { status: 200 }))
+    const named = {
+      ...createCanvasSession(
+        '架构设计',
+        createEmptyCanvasDocument({ id: 'named-1', title: '架构设计' }),
+      ),
+      id: 'named-1',
+    }
+    await syncRemoteSessionsState({ sessions: [named, pureEmpty], activeId: 'empty-2' }, putMock)
+    const sentBody = JSON.parse(String(putMock.mock.calls[0]?.[1]?.body ?? '{}')) as {
+      sessions: Array<{ id: string }>
+      activeId: string
+      merge: boolean
+    }
+    expect(sentBody.sessions.map((s) => s.id)).toEqual(['named-1'])
+    expect(sentBody.activeId).toBe('')
+    expect(sentBody.merge).toBe(true)
   })
 })

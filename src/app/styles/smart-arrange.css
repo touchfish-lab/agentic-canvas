@@ -4,8 +4,8 @@
    ========================================================================== */
 
 .selbar-layout-btn.is-active {
-  background: var(--accent-soft, #e6f2f0);
-  color: var(--accent, #0f766e);
+  background: var(--ac-accent-soft, #edf2f5);
+  color: var(--ac-accent, #2d4a5e);
 }
 
 .app-shell[data-theme='dark'] .selbar-layout-btn.is-active {
@@ -107,9 +107,9 @@
 
 .selbar-layout-action:hover:not(:disabled),
 .selbar-layout-action:focus-visible:not(:disabled) {
-  background: #ecfdf5;
-  border-color: #0d9488;
-  color: #065f46;
+  background: var(--ac-accent-soft, #edf2f5);
+  border-color: var(--ac-accent, #2d4a5e);
+  color: var(--ac-text, #1c1b18);
 }
 
 .selbar-layout-action:disabled {
@@ -118,9 +118,9 @@
 }
 
 .selbar-layout-action.is-highlight {
-  background: #f0fdfa;
-  border-color: rgba(13, 148, 136, 0.36);
-  color: #0f766e;
+  background: var(--ac-accent-soft, #edf2f5);
+  border-color: color-mix(in srgb, var(--ac-accent, #2d4a5e) 36%, transparent);
+  color: var(--ac-accent, #2d4a5e);
 }
 
 .app-shell[data-theme='dark'] .selbar-layout-action {

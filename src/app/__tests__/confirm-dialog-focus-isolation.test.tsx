@@ -90,7 +90,7 @@ function expectDialogIsolation(container: HTMLElement, dialogTestId: string): vo
   const dialog = screen.getByTestId(dialogTestId)
   const cancel = within(dialog).getByRole('button', { name: '取消' })
   const confirm = within(dialog).getByRole('button', {
-    name: /清空所有画布|关闭画布|新建画布|确认撤回/,
+    name: /清空所有画布|删除画布/,
   })
   const layer = dialog.closest('.confirm-backdrop')!
 
@@ -219,29 +219,16 @@ describe('确认弹窗模态隔离(issue #144)', () => {
     expect(container.querySelectorAll('[data-element-id]')).toHaveLength(countAfterDelete + 1)
   })
 
-  it('「新建画布？」(左侧栏)打开时隔离快捷键,Esc 关闭不执行动作并把焦点还给「新建画布」按钮', async () => {
+  it('「新建画布」直接打开新空白画布而不弹出确认弹窗，且保留原画布内容', async () => {
     const { container } = await enterBlankWorkspace()
     await seedUndoableHistoryAndSelect(container)
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
     const newCanvasBtn = within(sidebar).getByRole('button', { name: '新建画布' })
-    newCanvasBtn.focus()
     fireEvent.click(newCanvasBtn)
 
-    await screen.findByTestId('confirm-dialog-new-canvas')
-    expectDialogIsolation(container, 'confirm-dialog-new-canvas')
-
-    const before = readWorkspaceState(container)
-    pressBlockedKeysOutsideDialog()
-    expect(readWorkspaceState(container)).toEqual(before)
-
-    fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByTestId('confirm-dialog-new-canvas')).toBeNull())
-
-    // 新建画布的动作没有执行:没有回到首页,画布内容原样保留
-    expectDialogClosed(container, 'confirm-dialog-new-canvas', newCanvasBtn)
-    expect(screen.getByTestId('right-workbench')).toBeTruthy()
-    expect(screen.queryByText('画成一张图')).toBeNull()
-    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(2)
+    expect(screen.queryByTestId('confirm-dialog-new-canvas')).toBeNull()
+    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
+    expect(container.querySelectorAll('[inert]')).toHaveLength(0)
   })
 
   it('「清空所有画布？」(左侧栏)打开时隔离快捷键,Esc 关闭不删除本地数据', async () => {
@@ -334,7 +321,7 @@ describe('确认弹窗模态隔离(issue #144)', () => {
     expect(screen.getByTestId('right-workbench')).toBeTruthy()
   })
 
-  it('「确认撤回本轮操作？」打开时隔离快捷键,Esc 关闭不执行撤回并把焦点还给「撤回此轮」按钮', async () => {
+  it('操作日志点击「撤回此轮」直接撤回本轮改动而不弹出确认弹窗', async () => {
     const { container } = await enterBlankWorkspace()
     const commandBar = screen.getByTestId('right-workbench')
     const input = within(commandBar).getByLabelText('指令输入')
@@ -348,31 +335,11 @@ describe('确认弹窗模态隔离(issue #144)', () => {
     fireEvent.click(screen.getByTestId('right-tab-audit'))
     const timeline = await screen.findByTestId('audit-timeline')
     const revertBtn = within(timeline).getAllByTestId(/^audit-revert-/)[0]!
-    const agentElementCount = container.querySelectorAll('[data-element-id]').length
-    revertBtn.focus()
     fireEvent.click(revertBtn)
 
-    await screen.findByTestId('confirm-revert-episode-dialog')
-    expectDialogIsolation(container, 'confirm-revert-episode-dialog')
-    // 保留既有 data-testid
-    const revertDialog = screen.getByTestId('confirm-revert-episode-dialog')
-    expect(within(revertDialog).getByTestId('confirm-revert-episode-btn')).toBeTruthy()
-
-    const before = readWorkspaceState(container)
-    pressBlockedKeysOutsideDialog()
-    expect(readWorkspaceState(container)).toEqual(before)
-
-    fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByTestId('confirm-revert-episode-dialog')).toBeNull())
-
-    // 撤回的动作没有执行:AI 创建的元素原样保留,撤回入口仍在
-    expectDialogClosed(container, 'confirm-revert-episode-dialog', revertBtn)
-    expect(container.querySelectorAll('[data-element-id]')).toHaveLength(agentElementCount)
-    expect(screen.queryByText('已撤回')).toBeNull()
-    expect(screen.queryByTestId('workbench-toast')).toBeNull()
-    expect(
-      within(screen.getByTestId('audit-timeline')).getAllByTestId(/^audit-revert-/),
-    ).toHaveLength(1)
+    expect(screen.queryByTestId('confirm-revert-episode-dialog')).toBeNull()
+    await waitFor(() => expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0))
+    expect(await screen.findByTestId('workbench-toast')).toBeTruthy()
   })
 
   it('确认弹窗打开时 Ctrl+K 不再叠开命令面板;命令面板自身打开时 Ctrl+K 仍可关闭它', async () => {

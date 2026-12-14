@@ -24,6 +24,8 @@ export interface CanvasSession {
   readonly document: CanvasDocument
   readonly transactions?: readonly AttributedTransaction[]
   readonly updatedAt: number
+  /** 服务端标记该画布存在已落盘的 Agent 对话事件（纯问答画布不可视为空草稿） */
+  readonly hasAgentEvents?: boolean
 }
 
 export interface CanvasSessionState {
@@ -191,11 +193,12 @@ export function isDefaultUntitledTitle(title: string): boolean {
   return DEFAULT_UNTITLED_PATTERN.test(title.trim())
 }
 
-/** 判断会话是否为可自动丢弃的空草稿（无元素、无事务且未被用户手动重命名） */
+/** 判断会话是否为可自动丢弃的空草稿（无元素、无事务、无对话记录且未被用户手动重命名） */
 export function isDisposableEmptySession(
   session: CanvasSession,
   storage: Storage | null = getLocalStorageOrNull(),
 ): boolean {
+  if (session.hasAgentEvents === true) return false
   if (!storage) return false
   if (!(
     Object.keys(session.document.elements).length === 0 &&

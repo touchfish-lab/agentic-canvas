@@ -121,33 +121,23 @@ async function cancelConfirmDialog(page: Page): Promise<void> {
   await expect(page.locator('.confirm-dialog')).toHaveCount(0)
 }
 
-/** 逐个打开工作区的四类确认弹窗并实测标题与正文，返回各弹窗标题的实测样本 */
+/** 逐个打开工作区的破坏性确认弹窗并实测标题与正文，返回各弹窗标题的实测样本 */
 async function openWorkspaceDialogsAndMeasure(
   page: Page,
   measure: MeasureText,
 ): Promise<ContrastSample[]> {
   const samples: ContrastSample[] = []
 
-  await page.locator('.sidebar .new-canvas-btn').click()
-  samples.push(await expectConfirmDialogContrast(page, '新建画布？', measure))
-  await cancelConfirmDialog(page)
-
   await page.getByTestId('canvas-more-btn').click()
   await page.getByTestId('close-canvas-menu-item').click()
-  samples.push(await expectConfirmDialogContrast(page, '关闭当前画布？', measure))
+  samples.push(await expectConfirmDialogContrast(page, '删除当前画布？', measure))
   await cancelConfirmDialog(page)
 
   await page.locator('.sidebar .clear-all-btn').click()
   samples.push(await expectConfirmDialogContrast(page, '清空所有画布？', measure))
   await cancelConfirmDialog(page)
 
-  await page.getByTestId('right-tab-audit').click()
-  await expect(page.getByTestId('audit-timeline')).toBeVisible()
-  await page.getByTestId('audit-timeline').locator('[data-testid^="audit-revert-"]').first().click()
-  samples.push(await expectConfirmDialogContrast(page, '确认撤回本轮操作？', measure))
-  await cancelConfirmDialog(page)
-
-  expect(samples).toHaveLength(4)
+  expect(samples).toHaveLength(2)
   return samples
 }
 
@@ -295,7 +285,7 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
         await page.mouse.move(0, 0)
       }
 
-      // 3. 四类确认弹窗
+      // 3. 破坏性确认弹窗
       await page.getByTestId('right-tab-agent').click()
       const dialogSamples = await openWorkspaceDialogsAndMeasure(page, measure)
       if (preset.polarity === 'dark') {

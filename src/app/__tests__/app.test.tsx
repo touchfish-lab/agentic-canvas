@@ -222,13 +222,13 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     fireEvent.click(screen.getByTestId('canvas-more-btn'))
     fireEvent.click(screen.getByTestId('close-canvas-menu-item'))
     const dialog = await screen.findByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: '关闭画布' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除画布' }))
 
     expect(screen.getByTestId('workbench-shell')).toBeTruthy()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
   })
 
-  it('新建画布直接打开新空白画布', async () => {
+  it('新建画布免确认直接打开新空白画布', async () => {
     const { getByTestId, getByText } = render(<App />)
     enterWorkspace()
     fireEvent.doubleClick(getByTestId('toolbar-create-text'))
@@ -236,31 +236,29 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
 
     fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
 
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
-
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByTestId('workbench-shell')).toBeTruthy()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
   })
 
-  it('新建画布后, 左侧仍保留旧画布入口', async () => {
+  it('新建画布后保留旧画布入口，未写入内容切回旧画布时自动清除空草稿', async () => {
     const { getByTestId } = render(<App />)
     enterWorkspace()
     fireEvent.doubleClick(getByTestId('toolbar-create-text'))
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
 
     expect(screen.getByTestId('workbench-shell')).toBeTruthy()
-    expect(document.querySelectorAll('.recent-item').length).toBeGreaterThanOrEqual(2)
+    expect(document.querySelectorAll('.recent-item')).toHaveLength(2)
     // 列表按更新时间倒序,当前项不一定在首位:挑旧画布(非当前项)切回去
     const oldCanvas = Array.from(document.querySelectorAll<HTMLElement>('.recent-item')).find(
       (item) => !item.classList.contains('active'),
     ) as HTMLElement
     fireEvent.click(oldCanvas)
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(1)
+    // 切回后未写入内容的空白画布自动从左侧列表清除
+    expect(document.querySelectorAll('.recent-item')).toHaveLength(1)
   })
 
   it('最近画布列表可以切换回上一张画布', () => {
@@ -269,8 +267,6 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     fireEvent.doubleClick(getByTestId('toolbar-create-text'))
 
     fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
-    const dialog = screen.getByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
     enterWorkspace()
     expect(screen.queryByText('元素 0')).toBeNull()
     expect(document.querySelectorAll('[data-element-id]')).toHaveLength(0)
@@ -302,7 +298,6 @@ describe('App 组装冒烟(M1 任务 5.3/6.3/6.4 & #191 画布即主界面)', ()
     fireEvent.doubleClick(getByTestId('toolbar-create-text'))
 
     fireEvent.click(screen.getByRole('button', { name: '新建画布' }))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '新建画布' }))
     enterWorkspace()
 
     const background = document.querySelector('[data-role="canvas-background"]') as Element

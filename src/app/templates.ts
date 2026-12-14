@@ -165,7 +165,7 @@ export function createTemplateElements(
  */
 export function createFlawedOrderFlowSample(canvasTheme?: CanvasVisualTheme): CanvasElement[] {
   const themed = canvasTheme !== undefined
-  const title = textElement(320, 72, 560, '订单状态流（含逻辑漏洞示例）', themed)
+  const title = textElement(320, 72, 560, '电商订单状态流转图', themed)
   const pendingPay = shapeElement(110, 210, 160, 76, '待支付', 'rectangle', themed)
   const paid = shapeElement(340, 210, 160, 76, '已支付', 'rectangle', themed)
   const shipped = shapeElement(570, 210, 160, 76, '已发货', 'rectangle', themed)

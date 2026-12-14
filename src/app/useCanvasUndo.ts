@@ -648,6 +648,7 @@ export function useCanvasUndo(
         operations: plan.operations,
         reverts: plan.targetTxIds,
       }
+      const beforeDoc = store.getDocument()
       applying.current = true
       try {
         store.applyTransaction(transaction)
@@ -659,8 +660,20 @@ export function useCanvasUndo(
       } finally {
         applying.current = false
       }
-      lastDocument.current = store.getDocument()
+      const afterDoc = store.getDocument()
+      const appliedFrame = makeFrame(transaction, beforeDoc, afterDoc)
+      lastDocument.current = afterDoc
       undoStack.current = undoStack.current.filter((frame) => frame.episode !== targetEpisode)
+      // 将本次按轮撤回的逆向帧压入重做栈，支持通过 Toast「恢复」按钮或 Ctrl/Cmd+Shift+Z 一键还原
+      if (appliedFrame !== undefined && appliedFrame.inverse.length > 0) {
+        redoStack.current.push({
+          episode: targetEpisode,
+          transactionIds: [...plan.targetTxIds],
+          inverse: [...plan.operations],
+          forward: [...appliedFrame.inverse],
+          undoTransactionId: transaction.id,
+        })
+      }
       if (canvasId !== undefined) {
         emitCanvasObservation({
           type: 'undo',

@@ -197,10 +197,9 @@ test.describe('抽屉内执行记录瞬态化（#197）', () => {
     await page.keyboard.press('Enter')
     await expect(summary).toHaveAttribute('data-expanded', 'false')
 
-    // 4. 折叠态下直接点击「撤回此轮」并确认，撤回后摘要显示「已撤回」且不展开卡片
+    // 4. 折叠态下直接点击「撤回此轮」一键生效，撤回后摘要显示「已撤回」且不展开卡片
     await summary.getByRole('button', { name: '撤回此轮' }).click()
-    await expect(page.getByTestId('confirm-revert-episode-dialog')).toBeVisible()
-    await page.getByTestId('confirm-revert-episode-btn').click()
+    await expect(page.getByTestId('confirm-revert-episode-dialog')).toHaveCount(0)
     await expect(summary).toContainText('已撤回')
     await expect(summary).toHaveAttribute('data-expanded', 'false')
   })

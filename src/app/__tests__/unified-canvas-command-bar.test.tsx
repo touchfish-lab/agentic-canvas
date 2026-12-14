@@ -64,7 +64,9 @@ describe('统一画布指令栏（#192）', () => {
     // 1. 0 元素：破冰卡形态 + 唯一 Agent textarea
     const launcher = screen.getByTestId('command-bar-launcher')
     expect(
-      within(launcher).getByPlaceholderText('粘贴一段 PRD / OpenSpec / 会议纪要，或输入主题…'),
+      within(launcher).getByPlaceholderText(
+        '描述想画的流程图、架构图或思维导图，也可直接粘贴文档内容…',
+      ),
     ).toBeTruthy()
     expect(within(launcher).getByTestId('launcher-pill-paste-to-diagram')).toHaveTextContent(
       '粘贴文本转流程/架构图',
@@ -73,7 +75,7 @@ describe('统一画布指令栏（#192）', () => {
       '一句话发散思维导图',
     )
     expect(within(launcher).getByTestId('launcher-pill-flawed-order')).toHaveTextContent(
-      '打开示例：含逻辑漏洞的订单状态流',
+      '试用示例：电商订单流转图',
     )
     expect(within(launcher).getByTestId('template-flow')).toHaveTextContent('流程图')
     expect(within(launcher).getByTestId('template-architecture')).toHaveTextContent('架构图')
@@ -537,5 +539,52 @@ describe('统一画布指令栏（#192）', () => {
     expect(capturedBodies[0]).toContain(plainPrompt)
     expect(capturedBodies[0]).not.toContain(LAUNCHER_PASTE_PROMPT_PREFIX)
     expect(container.querySelectorAll('[data-element-id]')).toHaveLength(1)
+  })
+
+  it('底部指令栏点击「侧边打开」可展开右侧 AI 助手抽屉、收起底栏、退出专注模式并保留草稿', async () => {
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+
+    // 先创建一个节点，切到底部常驻指令栏形态
+    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
+    const docked = await screen.findByTestId('command-bar-docked')
+
+    // 输入草稿并点击「侧边打开」
+    const draftText = '把订单超时分支补全为异步重试节点'
+    fireEvent.change(within(docked).getByLabelText('指令输入'), { target: { value: draftText } })
+    fireEvent.click(within(docked).getByTestId('command-bar-open-sidebar-btn'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('command-bar-collapsed')).toBeTruthy()
+    })
+    const rightWorkbench = screen.getByTestId('right-workbench')
+    expect(rightWorkbench).toBeTruthy()
+    expect((within(rightWorkbench).getByLabelText('指令输入') as HTMLTextAreaElement).value).toBe(
+      draftText,
+    )
+
+    // 进入专注无界模式后再从底部指令栏点击「侧边打开」，应自动退出专注、展开右侧栏并保持左侧导航收起
+    const drawerPrefBeforeZen = window.localStorage.getItem('ac::workbench::drawer-open::v1')
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true, shiftKey: true })
+    const appShell = container.querySelector('.app-shell') as HTMLElement
+    await waitFor(() => {
+      expect(appShell.classList.contains('is-zen-mode')).toBe(true)
+    })
+    const dockedInZen = await screen.findByTestId('command-bar-docked')
+    fireEvent.click(within(dockedInZen).getByTestId('command-bar-open-sidebar-btn'))
+
+    await waitFor(() => {
+      expect(appShell.classList.contains('is-zen-mode')).toBe(false)
+      expect(screen.getByTestId('command-bar-collapsed')).toBeTruthy()
+    })
+    expect(appShell.classList.contains('has-collapsed-sidebar')).toBe(true)
+    expect(window.localStorage.getItem('ac::workbench::drawer-open::v1')).toBe(drawerPrefBeforeZen)
+    expect(
+      (
+        within(screen.getByTestId('right-workbench')).getByLabelText(
+          '指令输入',
+        ) as HTMLTextAreaElement
+      ).value,
+    ).toBe(draftText)
   })
 })
