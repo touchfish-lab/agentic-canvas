@@ -400,3 +400,15 @@ export function HelpIcon(props: AppIconProps) {
     </Icon>
   )
 }
+
+/** Canvas AI 专属品牌图形标：两个空间节点卡片与连线构成的画布微缩符号 */
+export function BrandLogoIcon(props: AppIconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="3.5" y="3.5" width="7.5" height="7.5" rx="2.2" fill="currentColor" stroke="none" />
+      <rect x="13" y="13" width="7.5" height="7.5" rx="2.2" strokeWidth={2} />
+      <path d="M11 7.25h3.25a2.5 2.5 0 012.5 2.5V13" strokeWidth={2} />
+      <circle cx="7.25" cy="16.75" r="2" fill="currentColor" opacity="0.55" stroke="none" />
+    </Icon>
+  )
+}

@@ -179,14 +179,11 @@ test.describe('F4 & F5 Agent 对话、原地回执与保护、中断恢复、审
     await page.getByTestId('audit-filter-agent').click()
     await expect(timeline.locator('[data-testid^="audit-entry-"]')).toHaveCount(1)
 
-    // 4. 点击 AI 轮次的「撤回此轮」并在二次确认弹窗确认 (@F5.2)
+    // 4. 点击 AI 轮次的「撤回此轮」一键撤回 (@F5.2)
     const revertBtn = timeline.locator('[data-testid^="audit-revert-"]').first()
     await expect(revertBtn).toBeVisible()
     await revertBtn.click()
-
-    const confirmDialog = page.getByTestId('confirm-revert-episode-dialog')
-    await expect(confirmDialog).toBeVisible()
-    await page.getByTestId('confirm-revert-episode-btn').click()
+    await expect(page.getByTestId('confirm-revert-episode-dialog')).toHaveCount(0)
 
     // AI 创建的 6 个元素被撤回移除，人工独立新增的 1 个六边形完好保留
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)

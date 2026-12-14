@@ -78,17 +78,8 @@ describe('前端工作台全面改造集成测试', () => {
     expect(revertButtons.length).toBe(1)
     fireEvent.click(revertButtons[0]!)
 
-    // 先验证二次确认弹窗出现且取消时不改动元素
-    const confirmDialog = await screen.findByTestId('confirm-revert-episode-dialog')
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: '取消' }))
+    // 一键直接撤回，不再弹出确认弹窗
     expect(screen.queryByTestId('confirm-revert-episode-dialog')).toBeNull()
-    expect(container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
-
-    // 再次点击并确认撤回
-    fireEvent.click(revertButtons[0]!)
-    const confirmBtn = await screen.findByTestId('confirm-revert-episode-btn')
-    fireEvent.click(confirmBtn)
-
     await waitFor(() => {
       expect(container.querySelectorAll('[data-element-id]').length).toBe(0)
     })
@@ -106,11 +97,9 @@ describe('前端工作台全面改造集成测试', () => {
       expect(firstRender.container.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
     })
 
-    // 新建第二个画布（有元素时经由确认弹窗完成创建）并切换回首个画布
+    // 新建第二个画布（免确认直达）并切换回首个画布
     const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
     fireEvent.click(within(sidebar).getByRole('button', { name: /新建画布/ }))
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: '新建画布' }))
     await waitFor(() => {
       expect(firstRender.container.querySelectorAll('[data-element-id]').length).toBe(0)
     })

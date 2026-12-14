@@ -60,8 +60,8 @@
 }
 
 .app-shell[data-theme='light'] .change-receipt-dot {
-  background: #0d9488;
-  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.18);
+  background: var(--ac-ai, #3a6b5c);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ac-ai, #3a6b5c) 20%, transparent);
 }
 
 .change-receipt-pan-btn {
@@ -140,12 +140,12 @@
 }
 
 .app-shell[data-theme='light'] .change-receipt-action.is-review {
-  color: #0f766e;
+  color: var(--ac-accent, #2d4a5e);
 }
 
 .app-shell[data-theme='light'] .change-receipt-action.is-review.is-active,
 .app-shell[data-theme='light'] .change-receipt-action.is-review:hover {
-  background: rgba(15, 118, 110, 0.11);
+  background: var(--ac-accent-soft, #edf2f5);
 }
 
 .app-shell[data-theme='light'] .change-receipt-action.is-revert {

@@ -120,3 +120,21 @@ export function StopIcon(props: PanelIconProps) {
     </Icon>
   )
 }
+
+export function PanelRightIcon(props: PanelIconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M15 4v16" />
+      <path d="M8.5 10L11 12l-2.5 2" />
+    </Icon>
+  )
+}
+
+export function ExpandLinesIcon(props: PanelIconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M8 5l4-3 4 3M16 19l-4 3-4-3M4 12h16" />
+    </Icon>
+  )
+}

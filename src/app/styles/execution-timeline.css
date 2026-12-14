@@ -8,8 +8,8 @@
   align-items: center;
   padding: 1px 7px;
   border-radius: 999px;
-  background: rgba(15, 118, 110, 0.1);
-  color: #0f766e;
+  background: var(--ac-accent-soft, #edf2f5);
+  color: var(--ac-accent, #2d4a5e);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -62,8 +62,8 @@
 }
 
 .exec-card.is-spotlighting {
-  border-color: var(--accent, #0f766e);
-  box-shadow: 0 4px 14px rgba(15, 118, 110, 0.12);
+  border-color: var(--ac-accent, #2d4a5e);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ac-accent, #2d4a5e) 14%, transparent);
 }
 
 .app-shell[data-theme='dark'] .exec-card.is-spotlighting {
@@ -91,9 +91,9 @@
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  background: #ffffff;
-  border: 2px solid #0f766e;
-  color: #065f46;
+  background: var(--ac-elevated, #ffffff);
+  border: 2px solid var(--ac-accent, #2d4a5e);
+  color: var(--ac-accent, #2d4a5e);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
   z-index: 1;
 }
@@ -218,7 +218,7 @@
   height: 100%;
   min-width: 8%;
   border-radius: 999px;
-  background: #0d9488;
+  background: var(--ac-accent, #2d4a5e);
   transition: width 180ms ease;
 }
 

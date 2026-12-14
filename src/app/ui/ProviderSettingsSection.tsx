@@ -799,7 +799,7 @@ export function ProviderSettingsSection({
 
       {/* 模型管理：一键从接口拉取勾选 + 默认主模型 + 手动添加 */}
       <div className="settings-field-block">
-        <div className="provider-baseurl-head">
+        <div className="provider-baseurl-head provider-models-head">
           <label className="settings-field-label" htmlFor="provider-model-name">
             模型列表
           </label>
@@ -870,42 +870,6 @@ export function ProviderSettingsSection({
           </div>
         )}
 
-        <div className="provider-extra-models-row">
-          <input
-            id="provider-model-name"
-            type="text"
-            className="settings-text-input"
-            data-testid="provider-model-input"
-            placeholder={
-              model.trim() !== ''
-                ? `默认模型：${model}（可输入其他模型名回车添加）`
-                : '输入模型名称后按回车或点击添加'
-            }
-            value={manualModelDraft}
-            disabled={controlsDisabled}
-            onChange={(event) => {
-              setManualModelDraft(event.target.value)
-              if (model.trim() === '') {
-                updateDraft({ model: event.target.value })
-              }
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                handleAddManualModel()
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="provider-key-toggle"
-            disabled={controlsDisabled || manualModelDraft.trim() === ''}
-            onClick={handleAddManualModel}
-          >
-            添加
-          </button>
-        </div>
-
         {enabledModels.length > 0 && (
           <div className="provider-extra-model-list" aria-label="已启用的模型">
             {enabledModels.map((item) => {
@@ -941,6 +905,42 @@ export function ProviderSettingsSection({
             })}
           </div>
         )}
+
+        <div className="provider-extra-models-row">
+          <input
+            id="provider-model-name"
+            type="text"
+            className="settings-text-input"
+            data-testid="provider-model-input"
+            placeholder={
+              model.trim() !== ''
+                ? `输入其他模型名回车添加（默认：${model}）`
+                : '输入模型名称后按回车或点击添加'
+            }
+            value={manualModelDraft}
+            disabled={controlsDisabled}
+            onChange={(event) => {
+              setManualModelDraft(event.target.value)
+              if (model.trim() === '') {
+                updateDraft({ model: event.target.value })
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                handleAddManualModel()
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="provider-key-toggle"
+            disabled={controlsDisabled || manualModelDraft.trim() === ''}
+            onClick={handleAddManualModel}
+          >
+            添加
+          </button>
+        </div>
 
         {!isCustomSelected && selectedPreset.quickModels.length > 0 && (
           <div className="provider-quick-models" aria-label="官方常用模型">

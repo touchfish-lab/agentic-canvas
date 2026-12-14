@@ -10,6 +10,7 @@ import { createCanvasSession, type CanvasSessionState } from '../canvasSessions'
 import {
   deleteRemoteSession,
   fetchRemoteSessionsState,
+  findDisposableRemoteSessionIds,
   isSubstantiveCanvasSession,
   reconcileSessionsOnStartup,
   shouldAutoHydrateRemoteSessions,
@@ -80,6 +81,26 @@ describe('remotePersistence 与 AgentSession 远程同步', () => {
       ...createEmptyCanvasDocument({ id: 'd-local', title: '本地项目' }),
     })
     expect(isSubstantiveCanvasSession(localSession)).toBe(true)
+    const emptyUntitledNumbered = createCanvasSession(
+      '未命名画布 2',
+      createEmptyCanvasDocument({ id: 'd-empty-2', title: '未命名画布 2' }),
+    )
+    expect(isSubstantiveCanvasSession(emptyUntitledNumbered)).toBe(false)
+    expect(
+      findDisposableRemoteSessionIds({
+        sessions: [remoteSession, emptyUntitledNumbered],
+        activeId: remoteSession.id,
+      }),
+    ).toEqual([emptyUntitledNumbered.id])
+    expect(
+      reconcileSessionsOnStartup(
+        { state: null },
+        { sessions: [remoteSession, emptyUntitledNumbered], activeId: emptyUntitledNumbered.id },
+      ),
+    ).toEqual({
+      kind: 'merge-remote',
+      sessionsToAppend: [remoteSession],
+    })
     expect(
       reconcileSessionsOnStartup(
         { state: { sessions: [localSession], activeId: localSession.id } },

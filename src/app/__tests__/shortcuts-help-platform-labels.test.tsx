@@ -325,6 +325,7 @@ describe('保存快捷键(issue #157)', () => {
     expect(fireEvent.keyDown(input, { key: 's', ctrlKey: true })).toBe(false)
     expect(input).toHaveValue('')
 
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     fireEvent.click(screen.getByTestId('canvas-more-btn'))
     fireEvent.click(screen.getByTestId('close-canvas-menu-item'))
     await screen.findByTestId('confirm-dialog-close-canvas')

@@ -92,14 +92,12 @@ function ThinkingEntry({
 
   return (
     <li className="message-row agent thinking-row">
-      <div className="agent-avatar thinking-avatar">
-        <SparklesIcon size={12} />
-      </div>
-      <div className="message-body">
+      <div className="message-body thinking-message-body">
         <details className="thinking-block" data-testid="thinking-block">
           <summary className="thinking-summary">
             <span className={`thinking-dot${entry.done ? ' is-done' : ''}`} aria-hidden="true" />
-            <span>{label}</span>
+            <span className="thinking-label">{label}</span>
+            <ChevronIcon size={12} className="thinking-chevron" />
           </summary>
           <div className="thinking-body">{entry.text}</div>
         </details>
@@ -1243,11 +1241,11 @@ function AgentPanelView({
               pendingApproval !== null
                 ? '请先在上方确认卡片中批准或拒绝待执行改动…'
                 : busy
-                  ? 'Agent 运行中：输入补充要求可实时纠偏（Enter 发送纠偏）…'
+                  ? 'AI 正在生成，输入补充要求可实时调整（Enter 发送）…'
                   : (activeSkill?.placeholder ??
                     (isSidebar
-                      ? '输入指令，键入 @ 提及画布元素，或键入 / 选用画布技能…'
-                      : '描述你想创建的画布内容，键入 / 选用技能或粘贴图片…'))
+                      ? '输入指令，输入 @ 引用画布元素，或 / 选择技能…'
+                      : '描述想创建的画布内容，输入 / 选择技能或粘贴图片…'))
             }
             disabled={locked || pendingApproval !== null}
           />

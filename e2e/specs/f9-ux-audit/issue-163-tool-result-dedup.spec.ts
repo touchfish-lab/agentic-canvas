@@ -390,20 +390,9 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
       '撤回入口不应被收进折叠区',
     ).toBe(true)
 
-    // 2. 点击撤回先弹出二次确认；取消后画布不变，入口仍在
+    // 2. 点击撤回一键直接撤回，无需二次确认弹窗：AI 创建的 6 个元素被移除，摘要标注「已撤回」，展开的卡片与结果仍在
     const dialog = page.getByTestId('confirm-revert-episode-dialog')
     await revert.click()
-    await expect(dialog).toBeVisible()
-    await expect(dialog).toContainText('确认撤回本轮操作？')
-    await page.getByTestId('confirm-revert-episode-cancel').click()
-    await expect(dialog).toHaveCount(0)
-    await expect(canvasElements(page)).toHaveCount(6)
-    await expect(revert).toBeVisible()
-
-    // 3. 再次撤回并确认：AI 创建的 6 个元素被移除，摘要标注「已撤回」，展开的卡片与结果仍在
-    await revert.click()
-    await expect(dialog).toBeVisible()
-    await page.getByTestId('confirm-revert-episode-btn').click()
     await expect(dialog).toHaveCount(0)
     await expect(canvasElements(page)).toHaveCount(0)
     await expect(summary.getByText('已撤回')).toBeVisible()
@@ -433,7 +422,7 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await expect(page.getByTestId('right-tab-audit')).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByTestId('audit-timeline')).toBeVisible()
 
-    // 5. 全屏专注对话视图里执行记录分组上的「撤回此轮」同样可见可用：点击弹出同一个确认框
+    // 5. 全屏专注对话视图里执行记录分组上的「撤回此轮」同样可见可用：一键直接撤回
     //    （已撤回的那一轮显示「已撤回」标记，不再提供按钮）
     await page.getByTestId('right-tab-agent').click()
     const feed = await openFeedView(page)
@@ -444,14 +433,12 @@ test.describe('F9 体验巡查修复回归 · issue #163 工具结果只出现�
     await feed.locator('.execution-log').getByTestId('exec-result-toggle').last().click()
     await expect(feedRevert).toBeVisible()
     await feedRevert.click()
-    await expect(dialog).toBeVisible()
-    await page.getByTestId('confirm-revert-episode-cancel').click()
     await expect(dialog).toHaveCount(0)
 
-    // 6. 回到画布工作区：取消撤回后画布元素原样保留
+    // 6. 回到画布工作区：一键撤回后本轮创建的画布元素已移除
     await page.getByTestId('feed-back-to-canvas').click()
     await expect(rightWorkbench(page)).toBeVisible()
-    await expect(canvasElements(page)).toHaveCount(6)
+    await expect(canvasElements(page)).toHaveCount(0)
   })
 
   test('@F9.21 8 套主题预设下「查看结果」入口、结果正文与「入参」入口对比度不低于 4.5:1 且字号不小于 12px', async ({

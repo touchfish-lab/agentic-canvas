@@ -37,33 +37,51 @@ import {
   type ComposerPopupMode,
 } from './ContextComposerBar'
 import { detectInlineTrigger, inlineTriggerKey, stripInlineTrigger } from './contextTrigger'
-import { ChevronIcon, PaperclipIcon, SendIcon, SparklesIcon, StopIcon } from './icons'
+import {
+  ChevronIcon,
+  ExpandLinesIcon,
+  PanelRightIcon,
+  PaperclipIcon,
+  SendIcon,
+  SparklesIcon,
+  StopIcon,
+} from './icons'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import { LAUNCHER_PASTE_PROMPT_PREFIX } from './commandBarPrompt'
 import { LiveExecutionStatusRow } from './ExecutionLog'
 import { deriveActiveTurnId, deriveLiveExecutionStatus, findLatestLiveFailure } from './sessionView'
 import type { UseAgentHarnessResult } from './useAgentHarness'
 
-const LAUNCHER_PLACEHOLDER = '粘贴一段 PRD / OpenSpec / 会议纪要，或输入主题…'
-const DOCKED_PLACEHOLDER = '描述修改或继续创作，键入 @ 提及元素，或 / 选用画布技能…'
+const LAUNCHER_PLACEHOLDER = '描述想画的流程图、架构图或思维导图，也可直接粘贴文档内容…'
+const DOCKED_PLACEHOLDER = '输入修改要求或继续添加内容，输入 @ 引用元素，/ 选择技能…'
 
 function formatTokenCount(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value)
 }
 
-function TokenRing({ used, limit }: { readonly used: number; readonly limit: number }) {
+function TokenRing({
+  used,
+  limit,
+  compactionCount = 0,
+  compact = true,
+}: {
+  readonly used: number
+  readonly limit: number
+  readonly compactionCount?: number
+  readonly compact?: boolean
+}) {
   const ratio = limit > 0 ? Math.min(1, Math.max(0, used / limit)) : 0
-  const radius = 6
+  const radius = 5.5
   const circumference = 2 * Math.PI * radius
   const dashOffset = circumference * (1 - ratio)
   const tone = ratio > 0.85 ? '#ef4444' : ratio > 0.6 ? '#f59e0b' : 'currentColor'
+  const detailTitle = `上下文已用 ${formatTokenCount(used)} / ${formatTokenCount(limit)} (${Math.round(ratio * 100)}%)${
+    compactionCount > 0 ? ` · 已压缩 ${compactionCount} 次` : ''
+  }`
   return (
-    <span
-      className="token-ring-wrap"
-      title={`上下文已用 ${used} / ${limit} tokens (${Math.round(ratio * 100)}%)`}
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+    <span className={`token-ring-wrap${compact ? ' is-compact' : ''}`} title={detailTitle}>
+      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
         <circle
           cx="8"
           cy="8"
@@ -86,9 +104,11 @@ function TokenRing({ used, limit }: { readonly used: number; readonly limit: num
           transform="rotate(-90 8 8)"
         />
       </svg>
-      <span>
-        {formatTokenCount(used)} / {formatTokenCount(limit)}
-      </span>
+      {!compact && (
+        <span>
+          {formatTokenCount(used)} / {formatTokenCount(limit)}
+        </span>
+      )}
     </span>
   )
 }
@@ -155,6 +175,8 @@ export interface CanvasCommandBarProps {
   readonly liveStatusMirroredInDrawer?: boolean
   readonly collapsed?: boolean
   readonly onCollapsedChange?: (collapsed: boolean) => void
+  /** 在右侧协作栏打开完整对话视图并无缝保留当前草稿 */
+  readonly onOpenSidebar?: () => void
 }
 
 export function CanvasCommandBar({
@@ -172,7 +194,6 @@ export function CanvasCommandBar({
   templates,
   onUseTemplate,
   onOpenFlawedOrderSample,
-  composerShortcutHint,
   thinkingEffort = 'none',
   onThinkingEffortChange,
   modelControls,
@@ -180,6 +201,7 @@ export function CanvasCommandBar({
   liveStatusMirroredInDrawer = false,
   collapsed: collapsedProp,
   onCollapsedChange,
+  onOpenSidebar,
 }: CanvasCommandBarProps) {
   const {
     entries,
@@ -573,7 +595,7 @@ export function CanvasCommandBar({
       dispatchPrompt(composed, images, effectiveReferencedElements)
       return
     }
-    setLauncherHint('请在上方粘贴一段 PRD / OpenSpec / 会议纪要，按 Enter 立即生成结构图')
+    setLauncherHint('请在上方粘贴需求说明、技术文档或会议纪要，按 Enter 立即生成图表')
     composerInputRef.current?.focus()
   }
 
@@ -683,11 +705,7 @@ export function CanvasCommandBar({
 
       {isEmptyCanvas && (
         <div className="command-bar-launcher-head">
-          <span className="command-bar-launcher-kicker">
-            <SparklesIcon size={13} />
-            空间优先画布
-          </span>
-          <h2>把一段文字直接变成结构图，或从示例开始</h2>
+          <h2>输入想法或粘贴文档，快速生成可编辑图表</h2>
         </div>
       )}
 
@@ -867,20 +885,17 @@ export function CanvasCommandBar({
               disabled={busy || locked || images.length >= MAX_IMAGES}
               onClick={() => fileInputRef.current?.click()}
             >
-              <PaperclipIcon size={15} />
+              <PaperclipIcon size={14} />
             </button>
-            {!isEmptyCanvas && (
-              <button
-                type="button"
-                className={`composer-btn command-bar-expand-btn${multilineExpanded ? ' active' : ''}`}
-                data-testid="command-bar-expand-btn"
-                aria-label={multilineExpanded ? '收起为单行输入' : '展开为多行输入'}
-                aria-pressed={multilineExpanded}
-                title={multilineExpanded ? '收起为单行输入' : '展开为多行输入'}
-                onClick={() => setMultilineExpanded((prev) => !prev)}
-              >
-                {multilineExpanded ? '单行' : '多行'}
-              </button>
+            {(modelControls !== undefined || onThinkingEffortChange !== undefined) && (
+              <>
+                <span className="command-bar-divider" aria-hidden="true" />
+                <WorkbenchControls
+                  model={modelControls}
+                  effort={thinkingEffort}
+                  onEffort={onThinkingEffortChange}
+                />
+              </>
             )}
             <input
               ref={fileInputRef}
@@ -908,6 +923,40 @@ export function CanvasCommandBar({
               }}
             />
             <span className="composer-spacer" />
+            {diagnostics.request !== undefined && (
+              <TokenRing
+                used={diagnostics.request.estimatedTokens}
+                limit={diagnostics.request.contextWindow}
+                compactionCount={diagnostics.compactionCount}
+                compact
+              />
+            )}
+            {!isEmptyCanvas && (
+              <button
+                type="button"
+                className={`composer-btn command-bar-expand-btn${multilineExpanded ? ' active' : ''}`}
+                data-testid="command-bar-expand-btn"
+                aria-label={multilineExpanded ? '收起为单行输入' : '展开为多行输入'}
+                aria-pressed={multilineExpanded}
+                title={multilineExpanded ? '收起为单行输入' : '展开为多行输入'}
+                onClick={() => setMultilineExpanded((prev) => !prev)}
+              >
+                <ExpandLinesIcon size={13} />
+              </button>
+            )}
+            {onOpenSidebar !== undefined && (
+              <button
+                type="button"
+                className="composer-btn command-bar-open-sidebar-btn"
+                data-testid="command-bar-open-sidebar-btn"
+                aria-label="在侧边打开"
+                title="在右侧栏打开完整对话与思考过程"
+                onClick={onOpenSidebar}
+              >
+                <PanelRightIcon size={13} />
+                <span>侧边</span>
+              </button>
+            )}
             {!isEmptyCanvas && (
               <button
                 type="button"
@@ -918,7 +967,6 @@ export function CanvasCommandBar({
                 onClick={() => setCollapsed(true)}
               >
                 <ChevronIcon size={13} className="command-bar-chevron is-down" />
-                <span>收起</span>
               </button>
             )}
             {busy ? (
@@ -951,34 +999,17 @@ export function CanvasCommandBar({
           </div>
         </div>
 
-        <WorkbenchControls
-          model={modelControls}
-          effort={thinkingEffort}
-          onEffort={onThinkingEffortChange}
-        />
-
-        <div className="composer-hint command-bar-footer">
-          {locked ? (
-            <span className="composer-notice">另一个标签页正在使用当前画布，当前页为只读</span>
-          ) : notice !== null ? (
-            <span className="composer-notice" role="status">
-              {notice}
-            </span>
-          ) : composerShortcutHint !== undefined ? (
-            <span data-testid="composer-shortcut-hint">{composerShortcutHint}</span>
-          ) : null}
-          <span className="composer-diagnostics-readout">
-            {diagnostics.request !== undefined && (
-              <TokenRing
-                used={diagnostics.request.estimatedTokens}
-                limit={diagnostics.request.contextWindow}
-              />
+        {(locked || notice !== null) && (
+          <div className="composer-hint command-bar-footer">
+            {locked ? (
+              <span className="composer-notice">另一个标签页正在使用当前画布，当前页为只读</span>
+            ) : (
+              <span className="composer-notice" role="status">
+                {notice}
+              </span>
             )}
-            {diagnostics.compactionCount > 0 && (
-              <span>· 已压缩 {diagnostics.compactionCount} 次</span>
-            )}
-          </span>
-        </div>
+          </div>
+        )}
       </form>
 
       {isEmptyCanvas && (
@@ -1009,7 +1040,7 @@ export function CanvasCommandBar({
               disabled={composerBlocked}
               onClick={onOpenFlawedOrderSample}
             >
-              打开示例：含逻辑漏洞的订单状态流
+              试用示例：电商订单流转图
             </button>
           </div>
           {templates.length > 0 && (

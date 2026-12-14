@@ -40,8 +40,8 @@
   --muted: #66707d;
   --dim: #98a1ad;
   --ink: #1d232b;
-  --accent: #0f766e;
-  --accent-soft: #e6f2f0;
+  --accent: #2d4a5e;
+  --accent-soft: #edf2f5;
   --success: #0f766e;
   --success-soft: #e9f4f2;
   --danger: #b4483f;
@@ -118,7 +118,7 @@
   input:focus-visible,
   textarea:focus-visible,
   summary:focus-visible {
-    outline: 2px solid rgba(15, 118, 110, 0.35);
+    outline: 2px solid color-mix(in srgb, var(--ac-accent, #2d4a5e) 42%, transparent);
     outline-offset: 2px;
   }
 
@@ -132,7 +132,7 @@
   }
 
   ::selection {
-    background: rgba(15, 118, 110, 0.18);
+    background: color-mix(in srgb, var(--ac-accent, #2d4a5e) 20%, transparent);
   }
 }
 
@@ -141,23 +141,21 @@
    -------------------------------------------------------------------------- */
 
 .app-shell {
-  --accent: #0f766e;
-  --accent-2: #0284c7;
-  --accent-3: #7c3aed;
-  --accent-soft: #e6f2f0;
-  --accent-gradient: linear-gradient(135deg, #0f766e 0%, #0284c7 100%);
-  --heading-gradient: linear-gradient(100deg, #0f766e 0%, #0284c7 48%, #7c3aed 100%);
-  --glow-a: 45, 212, 191;
-  --glow-b: 56, 189, 248;
-  --glow-c: 129, 140, 248;
+  --accent: #2d4a5e;
+  --accent-2: #3a6b5c;
+  --accent-3: #4b5563;
+  --accent-soft: #edf2f5;
+  --accent-gradient: var(--ac-accent, #2d4a5e);
+  --heading-gradient: var(--ac-text, #1c1b18);
+  --glow-a: 45, 74, 94;
+  --glow-b: 58, 107, 92;
+  --glow-c: 100, 116, 139;
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
-  background:
-    radial-gradient(900px 600px at 12% 0%, rgba(var(--glow-a), 0.06), transparent 62%),
-    radial-gradient(720px 520px at 92% 6%, rgba(var(--glow-b), 0.05), transparent 60%), var(--bg);
+  background: var(--ac-bg, var(--bg));
 }
 
 .app-shell.is-workspace {
@@ -204,13 +202,13 @@
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   flex: 0 0 auto;
   border-radius: 8px;
-  background: var(--ac-accent-soft, rgba(45, 74, 94, 0.1));
-  color: var(--ac-accent, #2d4a5e);
-  box-shadow: none;
+  background: var(--ac-accent, #2d4a5e);
+  color: var(--ac-accent-text, #ffffff);
+  box-shadow: 0 1px 2px rgba(28, 27, 24, 0.12);
 }
 
 .brand-text {
@@ -1111,10 +1109,10 @@
 .composer-mode {
   margin-left: auto;
   padding: 2px 6px;
-  border: 1px solid #d3e2dd;
+  border: 1px solid var(--ac-line, rgba(148, 163, 184, 0.26));
   border-radius: 6px;
-  background: #fff;
-  color: var(--accent);
+  background: var(--ac-elevated, #fff);
+  color: var(--ac-accent, var(--accent));
   font-size: var(--fs-caption);
 }
 
@@ -1125,10 +1123,10 @@
 
 .composer-badge {
   padding: 2px 6px;
-  border: 1px solid #d3e2dd;
+  border: 1px solid var(--ac-line, rgba(148, 163, 184, 0.26));
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--ac-accent-soft, var(--accent-soft));
+  color: var(--ac-accent, var(--accent));
   font-size: var(--fs-caption);
   letter-spacing: 0.06em;
 }
@@ -1312,9 +1310,9 @@
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  color: #fff;
-  background: var(--accent-gradient);
-  box-shadow: 0 4px 10px rgba(29, 35, 43, 0.16);
+  color: var(--ac-accent-text, #ffffff);
+  background: var(--ac-accent, var(--accent));
+  box-shadow: 0 3px 10px rgba(28, 27, 24, 0.12);
   transition:
     transform 150ms ease,
     background 150ms ease,
@@ -1381,10 +1379,10 @@
   height: 24px;
   flex: 0 0 auto;
   margin-top: 1px;
-  border: 1px solid #d3e2dd;
+  border: 1px solid var(--ac-line, rgba(148, 163, 184, 0.26));
   border-radius: 7px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--ac-panel-2, var(--accent-soft));
+  color: var(--ac-accent, var(--accent));
 }
 
 .message-body {
@@ -1410,12 +1408,12 @@
 .user-bubble {
   padding: 9px 12px;
   border-radius: 13px 13px 3px 13px;
-  background: var(--accent-gradient);
-  color: #fff;
+  background: var(--ac-accent, var(--accent));
+  color: var(--ac-accent-text, #ffffff);
   /* 消息正文:按正文阶梯(≥ 14px),不随次要说明一起落在 12px(issue #148) */
   font-size: var(--fs-body);
   line-height: 1.65;
-  box-shadow: 0 5px 14px rgba(29, 35, 43, 0.12);
+  box-shadow: 0 3px 10px rgba(28, 27, 24, 0.1);
 }
 
 .agent-text {
@@ -2262,9 +2260,9 @@
   height: 32px;
   flex: 0 0 auto;
   border-radius: 50%;
-  color: #fff;
-  background: var(--accent-gradient);
-  box-shadow: 0 8px 18px rgba(2, 132, 199, 0.18);
+  color: var(--ac-accent-text, #ffffff);
+  background: var(--ac-accent, var(--accent));
+  box-shadow: 0 4px 12px rgba(28, 27, 24, 0.14);
   transition:
     transform 150ms ease,
     filter 150ms ease,
@@ -2486,10 +2484,10 @@
 
 .inspector-badge {
   padding: 3px 7px;
-  border: 1px solid #d3e2dd;
+  border: 1px solid var(--ac-line, rgba(148, 163, 184, 0.26));
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--ac-accent-soft, var(--accent-soft));
+  color: var(--ac-accent, var(--accent));
   font-size: var(--fs-caption);
   letter-spacing: 0.06em;
 }
@@ -3079,9 +3077,18 @@
 }
 
 .confirm-danger {
-  border: 1px solid transparent;
-  background: var(--accent-gradient);
-  color: #fff;
+  border: 1px solid #dc2626;
+  background: #dc2626;
+  color: #ffffff;
+  font-weight: 550;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.confirm-danger:hover {
+  border-color: #b91c1c;
+  background: #b91c1c;
 }
 
 /*
@@ -3434,9 +3441,9 @@
 }
 
 .app-shell.is-workspace.is-dark-workspace .brand-mark {
-  background: var(--ac-accent-soft, rgba(138, 173, 200, 0.14));
-  color: var(--ac-accent, #8aadc8);
-  box-shadow: none;
+  background: var(--ac-accent, #8aadc8);
+  color: var(--ac-accent-text, #0f1419);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
 }
 
 .app-shell.is-workspace.is-dark-workspace .brand-text strong {
@@ -3761,8 +3768,9 @@
 }
 
 .app-shell.is-workspace.is-dark-workspace .agent-avatar {
-  background: linear-gradient(140deg, rgba(var(--shell-glow), 0.9), rgba(var(--shell-glow-2), 0.7));
-  color: #0a0b0f;
+  border-color: var(--ac-line, rgba(148, 163, 184, 0.26));
+  background: var(--ac-panel-2, var(--accent-soft));
+  color: var(--ac-accent, var(--accent));
 }
 
 .app-shell.is-workspace.is-dark-workspace .typing-row {
@@ -4632,13 +4640,13 @@
 }
 
 .mode-item.selected {
-  background: linear-gradient(135deg, rgba(124, 158, 255, 0.16), rgba(201, 162, 255, 0.09));
-  border-color: rgba(124, 158, 255, 0.32);
+  background: var(--ac-accent-soft, #edf2f5);
+  border-color: color-mix(in srgb, var(--ac-accent, #2d4a5e) 30%, transparent);
 }
 
 .app-shell.is-landing .mode-item.selected {
-  background: linear-gradient(135deg, rgba(15, 118, 110, 0.1), rgba(2, 132, 199, 0.07));
-  border-color: rgba(15, 118, 110, 0.24);
+  background: var(--ac-accent-soft, #edf2f5);
+  border-color: color-mix(in srgb, var(--ac-accent, #2d4a5e) 26%, transparent);
 }
 
 .mode-item-text {
@@ -4671,13 +4679,13 @@
 }
 
 .mode-item-check {
-  color: #7c9eff;
+  color: var(--ac-accent, #2d4a5e);
   font-size: var(--fs-caption);
   font-weight: 700;
 }
 
 .app-shell.is-landing .mode-item-check {
-  color: #0f766e;
+  color: var(--ac-accent, #2d4a5e);
 }
 
 /* 落地页触发器的浅色皮肤 */
@@ -4691,11 +4699,11 @@
 }
 
 .app-shell.is-landing .landing-model .mode-trigger:hover {
-  color: #0f766e;
+  color: var(--ac-accent, #2d4a5e);
 }
 
 .app-shell.is-landing .landing-model .mode-trigger:focus-visible {
-  outline: 2px solid rgba(15, 118, 110, 0.45);
+  outline: 2px solid color-mix(in srgb, var(--ac-accent, #2d4a5e) 45%, transparent);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -4756,12 +4764,12 @@
   color: #d8dbe4;
 }
 
-/* 用户气泡:渐变底 + 深色字,保证对比度 */
+/* 用户气泡:跟随当前预设强调色与对应文字色,保证明暗对比度 */
 .app-shell.is-workspace.is-dark-workspace .user-bubble {
-  background: linear-gradient(135deg, var(--shell-accent), var(--shell-accent-2));
-  color: #0a0b0f;
+  background: var(--ac-accent, #e8eaef);
+  color: var(--ac-accent-text, #111215);
   font-weight: 500;
-  box-shadow: 0 5px 18px rgba(var(--shell-glow), 0.24);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.24);
 }
 
 .app-shell.is-workspace.is-dark-workspace .message-row {
@@ -4828,13 +4836,13 @@
 }
 
 .viewport-btn.active {
-  background: rgba(15, 118, 110, 0.12);
-  color: #0f766e;
+  background: var(--ac-accent-soft, #edf2f5);
+  color: var(--ac-text, #1c1b18);
 }
 
 .app-shell.is-workspace.is-dark-workspace .viewport-btn.active {
-  background: rgba(124, 158, 255, 0.18);
-  color: #dbe4ff;
+  background: var(--ac-accent-soft, rgba(232, 234, 239, 0.14));
+  color: var(--ac-text, #f0f1f4);
 }
 
 .viewport-scale-readout {
@@ -4946,9 +4954,9 @@
 }
 
 .inspector-attr-tag.kind-agent {
-  background: rgba(139, 92, 246, 0.18);
-  color: #c4b5fd;
-  border: 1px solid rgba(139, 92, 246, 0.34);
+  background: var(--ac-ai-soft, var(--ac-accent-soft));
+  color: var(--ac-ai-color, var(--ac-accent));
+  border: 1px solid var(--ac-line-strong, rgba(148, 163, 184, 0.3));
 }
 
 .inspector-attr-tag.kind-remote {
@@ -5510,9 +5518,9 @@
 }
 
 .scene-editor-save {
-  border-color: #0f766e !important;
-  background: #0f766e;
-  color: #fff;
+  border-color: var(--ac-accent, #2d4a5e) !important;
+  background: var(--ac-accent, #2d4a5e);
+  color: var(--ac-accent-text, #ffffff);
 }
 
 .scene-editor-save:disabled {

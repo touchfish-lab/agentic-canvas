@@ -150,14 +150,14 @@
 
 .mermaid-chip-btn:hover:not(:disabled),
 .mermaid-chip-btn:focus-visible:not(:disabled) {
-  background: var(--surface-3, #eef2f6);
-  border-color: var(--accent, #0f766e);
+  background: var(--ac-panel-2, var(--surface-3, #eef2f6));
+  border-color: var(--ac-accent, #2d4a5e);
 }
 
 .mermaid-chip-btn.is-active {
-  background: #ecfdf5;
-  border-color: #0d9488;
-  color: #065f46;
+  background: var(--ac-accent-soft, #edf2f5);
+  border-color: var(--ac-accent, #2d4a5e);
+  color: var(--ac-text, #1c1b18);
 }
 
 .mermaid-chip-btn:disabled {
@@ -404,16 +404,18 @@
 .mermaid-btn-primary {
   padding: 8px 16px;
   border-radius: 9px;
-  border: 1px solid transparent;
-  background: #0f766e;
-  color: #ffffff;
+  border: 1px solid var(--ac-accent, #2d4a5e);
+  background: var(--ac-accent, #2d4a5e);
+  color: var(--ac-accent-text, #ffffff);
   font-size: 13px;
   font-weight: 600;
-  transition: background-color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    filter 140ms ease;
 }
 
 .mermaid-btn-primary:hover:not(:disabled) {
-  background: #0d9488;
+  filter: brightness(1.08);
 }
 
 .mermaid-btn-primary:disabled {

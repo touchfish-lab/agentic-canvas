@@ -241,9 +241,17 @@ export function ModelConfigSelect({
         : []
   const hasConfiguredModels = resolvedGroups.length > 0
   const showGroupHeaders = resolvedGroups.length > 1
+  const shortNameCounts = new Map<string, number>()
+  for (const group of resolvedGroups) {
+    for (const modelId of group.models) {
+      const key = shortModelName(modelId)
+      shortNameCounts.set(key, (shortNameCounts.get(key) ?? 0) + 1)
+    }
+  }
   const hasMockOption =
     !hasConfiguredModels ||
-    (onModeChange !== undefined &&
+    (isMock &&
+      onModeChange !== undefined &&
       (modeOptions === undefined || modeOptions.some((option) => option.value === 'mock')))
   const popoverClass = [
     'composer-select-popover',
@@ -293,10 +301,12 @@ export function ModelConfigSelect({
                 {showGroupHeaders && <div className="model-group-label">{group.providerLabel}</div>}
                 {group.models.map((modelId) => {
                   const shortName = shortModelName(modelId)
+                  const hasShortCollision = (shortNameCounts.get(shortName) ?? 0) > 1
+                  const primaryLabel = hasShortCollision ? modelId : shortName
                   const selected =
                     !isMock && (group.isActiveProvider ?? true) && effectiveActiveModel === modelId
                   const subtitle =
-                    shortName !== modelId
+                    !hasShortCollision && shortName !== modelId
                       ? showGroupHeaders
                         ? modelId
                         : `${group.providerLabel} · ${modelId}`
@@ -329,7 +339,7 @@ export function ModelConfigSelect({
                       }}
                     >
                       <span className="composer-select-option-text">
-                        <strong>{shortName}</strong>
+                        <strong>{primaryLabel}</strong>
                         {subtitle !== undefined && <span>{subtitle}</span>}
                       </span>
                       {selected && (

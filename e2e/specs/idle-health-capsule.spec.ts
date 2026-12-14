@@ -58,10 +58,6 @@ test.describe('右下角静默体检胶囊（#196）', () => {
 
     // 切换到一张无结构问题的新画布（示例流程图）：停手超过 2.5s 仍不渲染任何体检胶囊 DOM
     await page.locator('.new-canvas-btn').click()
-    const confirmNew = page.getByTestId('confirm-dialog-new-canvas-confirm')
-    if (await confirmNew.isVisible()) {
-      await confirmNew.click()
-    }
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
     await page.waitForTimeout(2700)

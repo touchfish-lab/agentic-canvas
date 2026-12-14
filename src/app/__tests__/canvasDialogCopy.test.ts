@@ -76,13 +76,13 @@ describe('describeCloseCanvasDestination', () => {
       const destination = describeCloseCanvasDestination(sessions, closing.id)
       const expected = actualDestination(sessions, closing.id)!.title
       expect(menu).toContain(`「${expected}」`)
-      expect(destination).toBe(`关闭后将切换到画布「${expected}」。`)
+      expect(destination).toBe(`删除后将切换到画布「${expected}」。`)
     }
   })
 
-  it('只剩当前一张画布时写「关闭后将打开一张新的空白画布。」', () => {
+  it('只剩当前一张画布时写「删除后将打开一张新的空白画布。」', () => {
     expect(describeCloseCanvasDestination([RELEASE], RELEASE.id)).toBe(
-      '关闭后将打开一张新的空白画布。',
+      '删除后将打开一张新的空白画布。',
     )
     expect(describeCloseCanvasDestination([RELEASE], RELEASE.id)).not.toContain('切换到')
   })
@@ -115,7 +115,7 @@ describe('过长的画布标题', () => {
       `删除当前画布并切换到「${title}」`,
     )
     expect(describeCloseCanvasDestination(briefs, RELEASE.id)).toBe(
-      `关闭后将切换到画布「${title}」。`,
+      `删除后将切换到画布「${title}」。`,
     )
   })
 

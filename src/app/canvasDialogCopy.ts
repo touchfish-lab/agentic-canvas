@@ -64,8 +64,8 @@ export function describeCloseCanvasDestination(
   closingId: string,
 ): string {
   const next = findCanvasAfterClose(sessions, closingId)
-  if (next === null) return '关闭后将打开一张新的空白画布。'
-  return `关闭后将切换到画布「${abbreviateTitle(next.title)}」。`
+  if (next === null) return '删除后将打开一张新的空白画布。'
+  return `删除后将切换到画布「${abbreviateTitle(next.title)}」。`
 }
 
 /**

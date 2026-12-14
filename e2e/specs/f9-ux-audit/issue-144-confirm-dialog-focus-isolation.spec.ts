@@ -6,7 +6,7 @@
  * 2. 弹窗打开期间，Delete / Backspace / 方向键 / Ctrl+Z / Ctrl+Shift+Z / Ctrl+D / V / H 等快捷键
  *    以及真实鼠标点击都作用不到背后的画布、侧栏与右侧面板；
  * 3. Esc 关闭弹窗且不执行任何动作，关闭后焦点回到打开弹窗的按钮，快捷键随即恢复生效；
- * 4. 「清空所有画布？」「关闭当前画布？」「新建画布？」「撤回此轮？」四个弹窗逐一成立；
+ * 4. 「清空所有画布？」「删除当前画布？」破坏性确认弹窗逐一成立，新建画布与撤回此轮免弹窗直接生效；
  * 5. 从设置抽屉打开清空确认时弹窗位于抽屉之上，同一次 Esc 只关闭最上层的确认弹窗。
  */
 
@@ -58,11 +58,6 @@ function readShortcutState(page: Page) {
         ?.getAttribute('aria-selected'),
     }
   }, DOC_STORAGE_KEY)
-}
-
-/** 当前画布文档快照（每次事务后同步落盘，可直接反映 store 文档是否变化） */
-function readStoredDocument(page: Page): Promise<string | null> {
-  return page.evaluate((key) => window.localStorage.getItem(key), DOC_STORAGE_KEY)
 }
 
 /** 弹窗所在层（.app-shell 的直接子节点）的 inert 标记情况 */
@@ -265,7 +260,7 @@ test.describe('确认弹窗模态隔离（issue #144）', () => {
     await expect(canvasElements(page)).toHaveCount(6)
   })
 
-  test('@F9.2 清空所有画布、新建画布、撤回本轮三个确认弹窗同样隔离键盘与鼠标，Esc 关闭不执行动作并归还焦点', async ({
+  test('@F9.2 清空所有画布确认弹窗同样隔离键盘与鼠标，新建画布与撤回本轮免确认直接生效', async ({
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
@@ -304,54 +299,23 @@ test.describe('确认弹窗模态隔离（issue #144）', () => {
     await expect(canvasElements(page)).toHaveCount(6)
     expect(await readShortcutState(page)).toEqual(before)
 
-    // 2. 「新建画布？」—— 左侧栏
+    // 2. 新建画布免确认直接打开空白画布，不弹模态确认层
     const newCanvasBtn = sidebar.getByRole('button', { name: '新建画布' })
     await newCanvasBtn.click()
-    await expectModalOpenState(
-      page,
-      'confirm-dialog-new-canvas',
-      'confirm-dialog-new-canvas-cancel',
-      'confirm-dialog-new-canvas-confirm',
-    )
-    await pressBlockedKeys(page)
-    await clickBehindModal(page, clearAllBtn)
-    await pressBlockedKeys(page)
-    expect(await readShortcutState(page)).toEqual(before)
-    await expect(page.locator('.confirm-backdrop')).toHaveCount(1)
-    await expect(page.getByTestId('confirm-dialog-new-canvas')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expectDialogClosed(page, 'confirm-dialog-new-canvas')
-    await expect(newCanvasBtn).toBeFocused()
-    // 未执行新建：仍停留在当前画布工作区
-    await expect(page.getByTestId('right-workbench')).toBeVisible()
-    await expect(page.getByText('画成一张图')).toHaveCount(0)
+    await expect(page.getByTestId('confirm-dialog-new-canvas')).toHaveCount(0)
+    await expect(canvasElements(page)).toHaveCount(0)
+    // 切回原画布，未写入内容的空白画布自动移除，原画布 6 个元素完好
+    await sidebar.locator('.recent-item:not(.active)').first().click()
     await expect(canvasElements(page)).toHaveCount(6)
 
-    // 3. 「确认撤回本轮操作？」—— 操作日志的「撤回此轮」
+    // 3. 操作日志「撤回此轮」一键直接撤回，不弹模态确认层
     await page.getByTestId('right-tab-audit').click()
     const timeline = page.getByTestId('audit-timeline')
     const revertBtn = timeline.locator('[data-testid^="audit-revert-"]').first()
     await revertBtn.click()
-    await expectModalOpenState(
-      page,
-      'confirm-revert-episode-dialog',
-      'confirm-revert-episode-cancel',
-      'confirm-revert-episode-btn',
-    )
-    const auditBefore = await readShortcutState(page)
-    await pressBlockedKeys(page)
-    await clickBehindModal(page, firstShape(page))
-    await clickBehindModal(page, page.getByTestId('right-tab-agent'))
-    await pressBlockedKeys(page)
-    expect(await readShortcutState(page)).toEqual(auditBefore)
-    await page.keyboard.press('Escape')
-    await expectDialogClosed(page, 'confirm-revert-episode-dialog')
-    await expect(revertBtn).toBeFocused()
-    // 未执行撤回：AI 创建的元素原样保留，撤回入口仍在
-    await expect(canvasElements(page)).toHaveCount(6)
-    await expect(revertBtn).toBeVisible()
-    await expect(timeline.getByText('已撤回')).toHaveCount(0)
-    expect(await readStoredDocument(page)).toBe(before.doc)
+    await expect(page.getByTestId('confirm-revert-episode-dialog')).toHaveCount(0)
+    await expect(canvasElements(page)).toHaveCount(0)
+    await expect(timeline.getByText('已撤回')).toBeVisible()
   })
 
   test('@F9.2 从设置抽屉打开清空确认时弹窗位于抽屉之上，Esc 只关闭弹窗并把焦点还给抽屉里的触发按钮', async ({
@@ -415,7 +379,9 @@ test.describe('确认弹窗模态隔离（issue #144）', () => {
     await page.keyboard.press('Control+k')
     await expect(page.getByTestId('command-palette')).toHaveCount(0)
 
-    // 确认弹窗打开期间，Ctrl+K 不得在其上再叠开命令面板
+    // 确认弹窗打开期间，Ctrl+K 不得在其上再叠开命令面板（先创建一个元素使当前画布非空）
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
+    await expect(canvasElements(page)).toHaveCount(1)
     await page.getByTestId('canvas-more-btn').click()
     await page.getByTestId('close-canvas-menu-item').click()
     await expect(page.getByTestId('confirm-dialog-close-canvas')).toBeVisible()

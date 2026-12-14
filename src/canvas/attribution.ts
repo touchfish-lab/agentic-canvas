@@ -44,9 +44,9 @@ export const ATTRIBUTION_PALETTE: Readonly<
   >
 > = {
   user: {
-    badgeBg: '#0f766e',
+    badgeBg: '#2d4a5e',
     badgeText: '#ffffff',
-    accent: '#14b8a6',
+    accent: '#4a6b82',
     shortLabel: '我',
     fullLabel: '本地用户',
   },

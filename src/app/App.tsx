@@ -115,6 +115,7 @@ import {
 import {
   deleteRemoteSession,
   fetchRemoteSessionsState,
+  findDisposableRemoteSessionIds,
   isSubstantiveCanvasSession,
   reconcileSessionsOnStartup,
   shouldAutoHydrateRemoteSessions,
@@ -122,7 +123,7 @@ import {
 } from './remotePersistence'
 import { copyRemoteAgentEvents } from '../agent/session/remote'
 import { createAppAssembly as createPanelAssembly } from './assembly'
-import { useCanvasUndo, type EpisodeRevertPreview } from './useCanvasUndo'
+import { useCanvasUndo } from './useCanvasUndo'
 import {
   DEFAULT_SHAPE_SIZE,
   DEFAULT_TEXT_SIZE,
@@ -231,8 +232,10 @@ import {
   duplicateCanvasSession,
   deriveCanvasTitleFromPrompt,
   isDefaultUntitledTitle,
+  isDisposableEmptySession,
   loadCanvasSessions,
   nextUntitledCanvasTitle,
+  pruneEmptyCanvasSessions,
   renameCanvasSession,
   saveCanvasSessions,
   sortCanvasSessionsByRecency,
@@ -240,8 +243,6 @@ import {
   type CanvasSessionState,
 } from './canvasSessions'
 import {
-  NEW_CANVAS_CONFIRM_DESTINATION,
-  NEW_CANVAS_CONFIRM_SUMMARY,
   describeCloseCanvasDestination,
   describeCloseCanvasMenuAction,
   describeDeleteCanvasDestination,
@@ -304,6 +305,19 @@ function removeCanvasRecords(canvasId: string, syncRemote: boolean = false): voi
     }
   }, 0)
   clearCanvasPromptQueue(canvasId)
+}
+
+/** 清理除保留项外的所有无内容空草稿，并返回被裁掉的会话 ID 供同步清除记录 */
+function pruneAndCollectRemovedEmptySessions(
+  state: CanvasSessionState,
+  keepId: string,
+): { readonly nextState: CanvasSessionState; readonly removedIds: readonly string[] } {
+  const nextState = pruneEmptyCanvasSessions(state, keepId)
+  const keptIds = new Set(nextState.sessions.map((session) => session.id))
+  const removedIds = state.sessions
+    .filter((session) => !keptIds.has(session.id))
+    .map((session) => session.id)
+  return { nextState, removedIds }
 }
 
 interface AppShell {
@@ -1528,6 +1542,10 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     void fetchRemoteSessionsState().then((remoteState) => {
       if (cancelled) return
       setRemoteSyncReady(true)
+      // 启动期自动清理 SQLite 中历史残留的空白未命名草稿，避免刷回左侧列表
+      for (const staleId of findDisposableRemoteSessionIds(remoteState)) {
+        void deleteRemoteSession(staleId)
+      }
       const action = reconcileSessionsOnStartup(sessionsLoad, remoteState)
       if (action.kind === 'merge-remote') {
         if (!shouldAutoHydrateRemoteSessions(remoteState)) return
@@ -1535,17 +1553,36 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
           const existingIds = new Set(prev.sessions.map((s) => s.id))
           const appended = action.sessionsToAppend.filter((s) => !existingIds.has(s.id))
           if (appended.length === 0) return prev
-          return {
-            ...prev,
-            sessions: [...prev.sessions, ...appended],
+          const combined = [...prev.sessions, ...appended]
+          const currentActive = prev.sessions.find((s) => s.id === prev.activeId)
+          const switchToRemote =
+            currentActive !== undefined && isDisposableEmptySession(currentActive)
+          const nextActiveId = switchToRemote
+            ? sortCanvasSessionsByRecency(appended)[0]!.id
+            : prev.activeId
+          const { nextState, removedIds } = pruneAndCollectRemovedEmptySessions(
+            { sessions: combined, activeId: nextActiveId },
+            nextActiveId,
+          )
+          for (const removedId of removedIds) {
+            removeCanvasRecords(removedId, false)
           }
+          if (switchToRemote) {
+            const target = nextState.sessions.find((s) => s.id === nextActiveId)
+            if (target !== undefined) {
+              activeIdRef.current = target.id
+              store.reset(target.document)
+              hydrateStoreTransactions(store, target.transactions ?? [])
+            }
+          }
+          return nextState
         })
       }
     })
     return () => {
       cancelled = true
     }
-  }, [autoSyncProviderSettings, sessionsLoad])
+  }, [autoSyncProviderSettings, sessionsLoad, store])
 
   useEffect(() => {
     saveTracker.run('sessions', sessionState, () => saveCanvasSessions(sessionState))
@@ -1668,6 +1705,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
           const built = buildCanvasElementsFromMermaid(parsed, { origin: { x: 160, y: 120 } })
           const nextTitle = file.name.replace(/\.(mmd|mermaid)$/i, '').trim() || 'Mermaid 架构图'
           const prevId = activeIdRef.current
+          const prevSnap = store.getSnapshot()
           savePromptQueue(prevId, canvasPrompts)
 
           const session = createCanvasSession(nextTitle)
@@ -1684,10 +1722,25 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
           setCanvasPrompts([])
           clearCanvasPromptQueue(hydratedSession.id)
           activeIdRef.current = hydratedSession.id
-          setSessionState((prev) => ({
-            sessions: [...prev.sessions, hydratedSession],
-            activeId: hydratedSession.id,
-          }))
+          setSessionState((prev) => {
+            const flushed = prev.sessions.map((item) =>
+              item.id === prev.activeId
+                ? {
+                    ...item,
+                    document: withDocumentTitle(prevSnap.document, item.title),
+                    transactions: prevSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+                  }
+                : item,
+            )
+            const { nextState, removedIds } = pruneAndCollectRemovedEmptySessions(
+              { sessions: [...flushed, hydratedSession], activeId: hydratedSession.id },
+              hydratedSession.id,
+            )
+            for (const removedId of removedIds) {
+              removeCanvasRecords(removedId, autoSyncProviderSettings)
+            }
+            return nextState
+          })
           setConversationKey((key) => key + 1)
           setView('canvas')
           setViewportFitRequest((seq) => seq + 1)
@@ -1707,6 +1760,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         } = normalizeImportedCanvasPayload(raw, fallbackTitle)
 
         const prevId = activeIdRef.current
+        const prevSnap = store.getSnapshot()
         savePromptQueue(prevId, canvasPrompts)
 
         const session = createCanvasSession(nextTitle, nextDoc)
@@ -1726,10 +1780,25 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         setCanvasPrompts([])
         clearCanvasPromptQueue(hydratedSession.id)
         activeIdRef.current = hydratedSession.id
-        setSessionState((prev) => ({
-          sessions: [...prev.sessions, hydratedSession],
-          activeId: hydratedSession.id,
-        }))
+        setSessionState((prev) => {
+          const flushed = prev.sessions.map((item) =>
+            item.id === prev.activeId
+              ? {
+                  ...item,
+                  document: withDocumentTitle(prevSnap.document, item.title),
+                  transactions: prevSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+                }
+              : item,
+          )
+          const { nextState, removedIds } = pruneAndCollectRemovedEmptySessions(
+            { sessions: [...flushed, hydratedSession], activeId: hydratedSession.id },
+            hydratedSession.id,
+          )
+          for (const removedId of removedIds) {
+            removeCanvasRecords(removedId, false)
+          }
+          return nextState
+        })
         setConversationKey((key) => key + 1)
         setView('canvas')
         setAppToast({
@@ -1743,7 +1812,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         })
       }
     },
-    [canvasPrompts, mentionHolder, savePromptQueue, store],
+    [autoSyncProviderSettings, canvasPrompts, mentionHolder, savePromptQueue, store],
   )
 
   const doClearAllCanvas = () => {
@@ -2198,14 +2267,9 @@ function WorkspaceShell({
   const [activeCreateTool, setActiveCreateTool] = useState<CanvasToolMode>('select')
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
-  const [confirmNewCanvasOpen, setConfirmNewCanvasOpen] = useState(false)
   const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
   // 左侧列表菜单里待删除的画布(issue #154):非 null 时显示删除确认弹窗
   const [deleteCanvasId, setDeleteCanvasId] = useState<string | null>(null)
-  const [pendingRevert, setPendingRevert] = useState<
-    | (EpisodeRevertPreview & { readonly episode: string; readonly canvasId: string | undefined })
-    | null
-  >(null)
   const [workbenchToast, setWorkbenchToast] = useState<string | null>(null)
   const [manualScale, setManualScale] = useState<number | null>(null)
   const [panOffset, setPanOffset] = useState<Point>({ x: 0, y: 0 })
@@ -3827,9 +3891,6 @@ function WorkspaceShell({
     return () => window.clearTimeout(timer)
   }, [workbenchToast])
 
-  const activePendingRevert =
-    pendingRevert !== null && pendingRevert.canvasId === activeSession?.id ? pendingRevert : null
-
   const handleRequestRevertEpisode = useCallback(
     (episode: string) => {
       const preview = previewEpisodeRevert(episode)
@@ -3837,22 +3898,15 @@ function WorkspaceShell({
         setWorkbenchToast(preview.message ?? '该轮次操作已撤回或不存在有效变更')
         return
       }
-      setPendingRevert({ ...preview, episode, canvasId: activeSession?.id })
+      const result = revertEpisode(episode)
+      if (!result.ok) {
+        setWorkbenchToast(result.message ?? '撤回失败')
+        return
+      }
+      setWorkbenchToast(result.message ?? `已撤回本轮改写（影响 ${preview.affectedCount} 个元素）`)
     },
-    [activeSession?.id, previewEpisodeRevert],
+    [previewEpisodeRevert, revertEpisode],
   )
-
-  const handleConfirmRevertEpisode = useCallback(() => {
-    if (activePendingRevert === null) return
-    const target = activePendingRevert
-    setPendingRevert(null)
-    const result = revertEpisode(target.episode)
-    if (!result.ok) {
-      setWorkbenchToast(result.message ?? '撤回失败')
-      return
-    }
-    setWorkbenchToast(result.message ?? `已撤回本轮改写（影响 ${target.affectedCount} 个元素）`)
-  }, [activePendingRevert, revertEpisode])
 
   const handleReceiptRevert = useCallback(
     (episode: string) => {
@@ -4004,7 +4058,25 @@ function WorkspaceShell({
     resetEditorState()
     setAuditElementFilter(null)
     activeIdRef.current = copy.id
-    setSessionState((prev) => ({ sessions: [...prev.sessions, copy], activeId: copy.id }))
+    setSessionState((prev) => {
+      const flushed = prev.sessions.map((item) =>
+        item.id === prev.activeId
+          ? {
+              ...item,
+              document: withDocumentTitle(currentSnap.document, item.title),
+              transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+            }
+          : item,
+      )
+      const { nextState, removedIds } = pruneAndCollectRemovedEmptySessions(
+        { sessions: [...flushed, copy], activeId: copy.id },
+        copy.id,
+      )
+      for (const removedId of removedIds) {
+        removeCanvasRecords(removedId, false)
+      }
+      return nextState
+    })
     store.reset(copy.document)
     hydrateStoreTransactions(store, copy.transactions ?? [])
     setView('canvas')
@@ -4012,45 +4084,78 @@ function WorkspaceShell({
   }
 
   const doNewCanvas = () => {
-    // 新名称取列表里第一个没被占用的,删除 / 新建任意组合后都不会重名(issue #154)
-    const session = createCanvasSession(nextUntitledCanvasTitle(sessions))
     const currentSnap = store.getSnapshot()
+    const flushedCurrent =
+      activeSession !== undefined
+        ? {
+            ...activeSession,
+            document: withDocumentTitle(currentSnap.document, activeSession.title),
+            transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+          }
+        : undefined
+    // 当前已处于空白未命名草稿时，不再叠加新建「未命名画布 N」，仅清掉其余空草稿并复位编辑器状态
+    if (
+      flushedCurrent !== undefined &&
+      Object.keys(currentSnap.document.elements).length === 0 &&
+      currentSnap.transactions.length === 0 &&
+      harness.entries.length === 0 &&
+      canvasPrompts.length === 0 &&
+      isDisposableEmptySession(flushedCurrent)
+    ) {
+      setSessionState((prev) => {
+        const flushed = prev.sessions.map((item) =>
+          item.id === prev.activeId ? flushedCurrent : item,
+        )
+        const { nextState, removedIds } = pruneAndCollectRemovedEmptySessions(
+          { sessions: flushed, activeId: prev.activeId },
+          prev.activeId,
+        )
+        for (const removedId of removedIds) {
+          removeCanvasRecords(removedId, autoSyncRemotePersistence)
+        }
+        return nextState
+      })
+      onMentionedIdsChange([])
+      resetEditorState()
+      setAuditElementFilter(null)
+      setView('canvas')
+      return
+    }
+
     onSavePromptQueue(activeId, canvasPrompts)
+    const flushedSessions = sessions.map((item) =>
+      item.id === activeId
+        ? {
+            ...item,
+            document: withDocumentTitle(currentSnap.document, item.title),
+            transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+          }
+        : item,
+    )
+    const { nextState: prunedBeforeCreate, removedIds: preRemovedIds } =
+      pruneAndCollectRemovedEmptySessions({ sessions: flushedSessions, activeId }, activeId)
+    for (const removedId of preRemovedIds) {
+      removeCanvasRecords(removedId, false)
+    }
+    // 新名称取列表里第一个没被占用的,删除 / 新建任意组合后都不会重名(issue #154)
+    const session = createCanvasSession(nextUntitledCanvasTitle(prunedBeforeCreate.sessions))
     clearCanvasPromptQueue(session.id)
     activeIdRef.current = session.id
-    setSessionState((prev) => ({
-      sessions: [
-        ...prev.sessions.map((item) =>
-          item.id === prev.activeId
-            ? {
-                ...item,
-                // 只把当前画布的最新内容写回,不动它的更新时间:创建新画布不算改动上一张,
-                // 新画布才是最近更新的一张(issue #154)
-                document: withDocumentTitle(currentSnap.document, item.title),
-                transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
-              }
-            : item,
-        ),
-        session,
-      ],
+    setSessionState({
+      sessions: [...prunedBeforeCreate.sessions, session],
       activeId: session.id,
-    }))
+    })
     store.reset(session.document)
     setConversationKey((key) => key + 1)
     setCanvasPrompts([])
     onMentionedIdsChange([])
     resetEditorState()
     setAuditElementFilter(null)
-    setConfirmNewCanvasOpen(false)
     // 新建后直接停在新画布上(issue #191 起不再回到首页)
     setView('canvas')
   }
 
   const handleNewCanvas = () => {
-    if (elementCount > 0) {
-      setConfirmNewCanvasOpen(true)
-      return
-    }
     doNewCanvas()
   }
 
@@ -4066,8 +4171,8 @@ function WorkspaceShell({
     setAuditElementFilter(null)
     const currentSnap = store.getSnapshot()
     activeIdRef.current = id
-    setSessionState((prev) => ({
-      sessions: prev.sessions.map((item) =>
+    setSessionState((prev) => {
+      const flushed = prev.sessions.map((item) =>
         item.id === prev.activeId
           ? {
               ...item,
@@ -4076,9 +4181,17 @@ function WorkspaceShell({
               updatedAt: Date.now(),
             }
           : item,
-      ),
-      activeId: id,
-    }))
+      )
+      // 离开新建后未写入任何内容的空白画布时自动清除，避免侧栏残留空草稿
+      const { nextState, removedIds } = pruneAndCollectRemovedEmptySessions(
+        { sessions: flushed, activeId: id },
+        id,
+      )
+      for (const removedId of removedIds) {
+        removeCanvasRecords(removedId, false)
+      }
+      return nextState
+    })
     store.reset(target.document)
     hydrateStoreTransactions(store, target.transactions ?? [])
     setView('canvas')
@@ -4227,7 +4340,7 @@ function WorkspaceShell({
       }
       setCommandBarOverride({ forRightAgentOpen: rightAgentOpen, collapsed: nextCollapsed })
     },
-    [rightAgentOpen, setRightCollapsed],
+    [rightAgentOpen, setCommandBarOverride, setRightCollapsed],
   )
 
   const focusCommandBar = useCallback(() => {
@@ -4366,21 +4479,25 @@ function WorkspaceShell({
           transactions: newSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
         }
         activeIdRef.current = hydratedNew.id
-        setSessionState((prev) => ({
-          sessions: [
-            ...prev.sessions.map((item) =>
-              item.id === prev.activeId
-                ? {
-                    ...item,
-                    document: withDocumentTitle(currentSnap.document, item.title),
-                    transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
-                  }
-                : item,
-            ),
-            hydratedNew,
-          ],
-          activeId: hydratedNew.id,
-        }))
+        setSessionState((prev) => {
+          const flushed = prev.sessions.map((item) =>
+            item.id === prev.activeId
+              ? {
+                  ...item,
+                  document: withDocumentTitle(currentSnap.document, item.title),
+                  transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+                }
+              : item,
+          )
+          const { nextState, removedIds } = pruneAndCollectRemovedEmptySessions(
+            { sessions: [...flushed, hydratedNew], activeId: hydratedNew.id },
+            hydratedNew.id,
+          )
+          for (const removedId of removedIds) {
+            removeCanvasRecords(removedId, autoSyncRemotePersistence)
+          }
+          return nextState
+        })
         setConversationKey((key) => key + 1)
         setCanvasPrompts([])
         onMentionedIdsChange([])
@@ -4403,6 +4520,7 @@ function WorkspaceShell({
       activeActorId,
       activeId,
       activeIdRef,
+      autoSyncRemotePersistence,
       canvasPrompts,
       onMentionedIdsChange,
       onNotify,
@@ -4619,7 +4737,14 @@ function WorkspaceShell({
         onSwitchCanvas={switchCanvas}
         onRenameCanvas={renameCanvas}
         onDuplicateCanvas={duplicateCanvas}
-        onDeleteCanvas={setDeleteCanvasId}
+        onDeleteCanvas={(id) => {
+          const target = sessions.find((session) => session.id === id)
+          if (target !== undefined && id !== activeId && isDisposableEmptySession(target)) {
+            doCloseCanvas(id)
+            return
+          }
+          setDeleteCanvasId(id)
+        }}
         onOpenSettings={() => setSettingsOpen(true)}
         settingsOpen={settingsOpen}
         userName={workbenchPrefs.userName}
@@ -4628,33 +4753,12 @@ function WorkspaceShell({
         onToggleCollapse={onToggleSidebarCollapse}
       />
 
-      {confirmNewCanvasOpen && (
-        <ConfirmDialog
-          titleId="confirm-new-canvas-title"
-          title="新建画布？"
-          testId="confirm-dialog-new-canvas"
-          confirmLabel="新建画布"
-          confirmTestId="confirm-dialog-new-canvas-confirm"
-          cancelTestId="confirm-dialog-new-canvas-cancel"
-          onConfirm={doNewCanvas}
-          onCancel={() => setConfirmNewCanvasOpen(false)}
-          // 经命令面板打开时面板随即关闭,取消后把焦点还给命令面板的入口按钮
-          returnFocusTo={() => commandPaletteBtnRef.current}
-        >
-          {/* 新建画布不会删除任何内容(issue #152):说明只写真正会发生的事 */}
-          <p data-testid="confirm-dialog-new-canvas-summary">{NEW_CANVAS_CONFIRM_SUMMARY}</p>
-          <p data-testid="confirm-dialog-new-canvas-destination">
-            {NEW_CANVAS_CONFIRM_DESTINATION}
-          </p>
-        </ConfirmDialog>
-      )}
-
       {confirmCloseCanvasOpen && (
         <ConfirmDialog
           titleId="confirm-close-canvas-title"
-          title="关闭当前画布？"
+          title="删除当前画布？"
           testId="confirm-dialog-close-canvas"
-          confirmLabel="关闭画布"
+          confirmLabel="删除画布"
           confirmTestId="confirm-dialog-close-canvas-confirm"
           cancelTestId="confirm-dialog-close-canvas-cancel"
           onConfirm={() => doCloseCanvas()}
@@ -4665,14 +4769,14 @@ function WorkspaceShell({
           <p>
             「{activeSession?.title ?? '未命名画布'}」的画布和对话记录会删除，这个操作不能撤销。
           </p>
-          {/* 关闭后的去向与 doCloseCanvas 的实际行为一致(issue #152):有其它画布时点名将切到哪一张 */}
+          {/* 删除后的去向与 doCloseCanvas 的实际行为一致(issue #152):有其它画布时点名将切到哪一张 */}
           <p data-testid="confirm-dialog-close-canvas-destination">
             {describeCloseCanvasDestination(recentSessions, activeSession?.id ?? '')}
           </p>
         </ConfirmDialog>
       )}
 
-      {/* 左侧列表菜单「删除」的确认弹窗(issue #154):与「关闭画布」同一个公共确认弹窗 */}
+      {/* 左侧列表菜单「删除」的确认弹窗(issue #154):与「删除当前画布」同一个公共确认弹窗 */}
       {deleteCanvasTarget !== undefined && (
         <ConfirmDialog
           titleId="confirm-delete-canvas-title"
@@ -4695,29 +4799,6 @@ function WorkspaceShell({
           <p data-testid="confirm-dialog-delete-canvas-destination">
             {describeDeleteCanvasDestination(recentSessions, deleteCanvasTarget.id, activeId)}
           </p>
-        </ConfirmDialog>
-      )}
-
-      {activePendingRevert !== null && (
-        <ConfirmDialog
-          titleId="confirm-revert-episode-title"
-          title="确认撤回本轮操作？"
-          testId="confirm-revert-episode-dialog"
-          confirmLabel="确认撤回"
-          confirmTestId="confirm-revert-episode-btn"
-          cancelTestId="confirm-revert-episode-cancel"
-          onConfirm={handleConfirmRevertEpisode}
-          onCancel={() => setPendingRevert(null)}
-        >
-          <p>
-            本次撤回将影响 {activePendingRevert.affectedCount} 个元素（恢复已删除{' '}
-            {activePendingRevert.createCount} 个、还原修改 {activePendingRevert.updateCount}{' '}
-            个、移除新建 {activePendingRevert.deleteCount} 个）
-            {activePendingRevert.deleteCount > 0 ? '，其中包含元素移除操作' : ''}。
-          </p>
-          {activePendingRevert.message !== undefined && (
-            <p className="confirm-revert-note">{activePendingRevert.message}</p>
-          )}
         </ConfirmDialog>
       )}
 
@@ -4892,6 +4973,22 @@ function WorkspaceShell({
             }}
             onCloseCanvasFromMore={() => {
               setCanvasMoreOpen(false)
+              const currentSnap = store.getSnapshot()
+              const isBlankCurrent =
+                activeSession !== undefined &&
+                Object.keys(currentSnap.document.elements).length === 0 &&
+                currentSnap.transactions.length === 0 &&
+                harness.entries.length === 0 &&
+                canvasPrompts.length === 0 &&
+                isDisposableEmptySession({
+                  ...activeSession,
+                  document: withDocumentTitle(currentSnap.document, activeSession.title),
+                  transactions: [],
+                })
+              if (isBlankCurrent) {
+                doCloseCanvas()
+                return
+              }
               setConfirmCloseCanvasOpen(true)
             }}
             closeCanvasDescription={describeCloseCanvasMenuAction(
@@ -4972,6 +5069,13 @@ function WorkspaceShell({
               isEmptyCanvas={showCenterLauncher}
               collapsed={commandBarCollapsed}
               onCollapsedChange={handleCommandBarCollapsedChange}
+              onOpenSidebar={() => {
+                if (zenMode) onToggleZenMode(false)
+                setCommandBarOverride(null)
+                focusDrawerOnOpen.current = true
+                setRightCollapsed(false)
+                openRightTab('agent')
+              }}
               harness={harness}
               selectedIds={snapshot.selectedIds}
               canvasElements={mentionableElements}

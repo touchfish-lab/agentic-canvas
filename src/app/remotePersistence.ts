@@ -8,6 +8,8 @@
  */
 
 import {
+  isDefaultUntitledTitle,
+  isDisposableEmptySession,
   isRecoverableDocument,
   type CanvasSession,
   type CanvasSessionState,
@@ -18,8 +20,18 @@ export function isSubstantiveCanvasSession(session: CanvasSession): boolean {
   return (
     Object.keys(session.document.elements).length > 0 ||
     (session.transactions?.length ?? 0) > 0 ||
-    (session.title.trim() !== '' && session.title !== '未命名画布')
+    (session.title.trim() !== '' && !isDefaultUntitledTitle(session.title))
   )
+}
+
+/** 找出远端 SQLite 会话列表中所有可安全清理的空白未命名草稿 ID */
+export function findDisposableRemoteSessionIds(
+  remoteState: CanvasSessionState | null,
+): readonly string[] {
+  if (remoteState === null) return []
+  return remoteState.sessions
+    .filter((session) => !isSubstantiveCanvasSession(session))
+    .map((session) => session.id)
 }
 
 export interface RemoteSessionsState extends CanvasSessionState {
@@ -97,11 +109,16 @@ export async function syncRemoteSessionsState(
   state: CanvasSessionState,
   fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> {
+  const substantive = state.sessions.filter((session) => !isDisposableEmptySession(session))
+  if (state.sessions.length > 0 && substantive.length === 0) return true
+  const activeId = substantive.some((session) => session.id === state.activeId)
+    ? state.activeId
+    : (substantive[0]?.id ?? '')
   try {
     const response = await fetchImpl('/api/db/sessions', {
       method: 'PUT',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ ...state, merge: true }),
+      body: JSON.stringify({ sessions: substantive, activeId, merge: true }),
     })
     return response.ok
   } catch {
@@ -131,15 +148,16 @@ export function reconcileSessionsOnStartup(
     return { kind: 'none' }
   }
 
-  const remoteIds = new Set(remoteState.sessions.map((s) => s.id))
+  const remoteSubstantive = remoteState.sessions.filter(isSubstantiveCanvasSession)
+  const remoteIds = new Set(remoteSubstantive.map((s) => s.id))
   if (localResult.state === null) {
-    return remoteState.sessions.length > 0
-      ? { kind: 'merge-remote', sessionsToAppend: remoteState.sessions }
+    return remoteSubstantive.length > 0
+      ? { kind: 'merge-remote', sessionsToAppend: remoteSubstantive }
       : { kind: 'none' }
   }
 
   const localIds = new Set(localResult.state.sessions.map((s) => s.id))
-  const missingLocally = remoteState.sessions.filter((s) => !localIds.has(s.id))
+  const missingLocally = remoteSubstantive.filter((s) => !localIds.has(s.id))
   if (missingLocally.length > 0) {
     return { kind: 'merge-remote', sessionsToAppend: missingLocally }
   }

@@ -32,8 +32,8 @@
 
 .connector-stroke-swatch.is-active {
   box-shadow:
-    0 0 0 2px var(--surface, #ffffff),
-    0 0 0 3.5px var(--accent, #0f766e);
+    0 0 0 2px var(--ac-elevated, var(--surface, #ffffff)),
+    0 0 0 3.5px var(--ac-accent, #2d4a5e);
 }
 
 .app-shell[data-theme='dark'] .connector-stroke-swatch {
