@@ -376,3 +376,13 @@ describe('useCanvasUndo(M2)', () => {
     expect((after as { text?: string } | undefined)?.text).toBe('人工微调后的标题')
   })
 })
+it('非 Mac 的 Ctrl+Y 重做，保留无关节点引用', () => {
+  const { store, create, view } = setup()
+  create('保留')
+  const first = Object.values(store.getDocument().elements)[0]!
+  create('恢复')
+  act(() => view.result.current.undo())
+  fireEvent.keyDown(window, { key: 'y', ctrlKey: true })
+  expect(Object.keys(store.getDocument().elements)).toHaveLength(2)
+  expect(store.getDocument().elements[first.id]).toBe(first)
+})
