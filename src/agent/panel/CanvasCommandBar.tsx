@@ -132,6 +132,8 @@ export interface CanvasCommandBarProps {
   readonly onHoverHighlight?: (ids: readonly string[]) => void
   /** 从 `+` 菜单导入画布文件 */
   readonly onImportCanvasFile?: (file: File) => void
+  /** 从 `+` 菜单打开 Mermaid 双向转换工作台 */
+  readonly onOpenMermaidStudio?: () => void
   /** 破冰卡底部模板列表与点击回调 */
   readonly templates: readonly CommandBarTemplateItem[]
   readonly onUseTemplate: (templateId: string) => void
@@ -166,6 +168,7 @@ export function CanvasCommandBar({
   onActiveContextRefsChange,
   onHoverHighlight,
   onImportCanvasFile,
+  onOpenMermaidStudio,
   templates,
   onUseTemplate,
   onOpenFlawedOrderSample,
@@ -850,6 +853,7 @@ export function CanvasCommandBar({
               {...(onImportCanvasFile !== undefined
                 ? { onImportCanvasFile: () => importInputRef.current?.click() }
                 : {})}
+              {...(onOpenMermaidStudio !== undefined ? { onOpenMermaidStudio } : {})}
               {...(inlineActive && inlineTrigger !== null && popupMode === 'closed'
                 ? { inlineQuery: inlineTrigger.query }
                 : {})}
@@ -894,7 +898,7 @@ export function CanvasCommandBar({
             <input
               ref={importInputRef}
               type="file"
-              accept=".json,.repro.json,application/json"
+              accept=".json,.repro.json,.mmd,.mermaid,application/json,text/plain"
               data-testid="agent-import-input"
               style={{ display: 'none' }}
               onChange={(event) => {

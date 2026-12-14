@@ -195,6 +195,8 @@ import {
   type DeletedElementBox,
   type StageViewportBox,
 } from './ui/ChangeReceipt'
+import { MermaidStudioModal, type MermaidImportTarget } from './ui/MermaidStudioModal'
+import { buildCanvasElementsFromMermaid, parseMermaidFlowchart } from '../canvas/mermaid'
 import { AI_COLLAB_LABEL, DRAWER_LABEL, type NavSurface, type RightTab } from './ui/navSemantics'
 import { formatShortcut, withShortcutHint } from './shortcutLabel'
 import { loadShortcutsHintSeen, saveShortcutsHintSeen } from './shortcutsHintPreference'
@@ -1664,6 +1666,50 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     async (file: File) => {
       try {
         const raw = await file.text()
+        const isMermaidFile =
+          /\.(mmd|mermaid)$/i.test(file.name) ||
+          (!raw.trim().startsWith('{') &&
+            /^(?:```(?:mermaid)?\s*)?(?:%%.*\r?\n\s*)*(?:flowchart|graph)\b/i.test(raw.trim()))
+
+        if (isMermaidFile) {
+          const parsed = parseMermaidFlowchart(raw)
+          if (!parsed.ok) {
+            setAppToast({ kind: 'error', text: `导入 Mermaid 失败：${parsed.error}` })
+            return
+          }
+          const built = buildCanvasElementsFromMermaid(parsed, { origin: { x: 160, y: 120 } })
+          const nextTitle = file.name.replace(/\.(mmd|mermaid)$/i, '').trim() || 'Mermaid 架构图'
+          const prevId = activeIdRef.current
+          savePromptQueue(prevId, canvasPrompts)
+
+          const session = createCanvasSession(nextTitle)
+          const txn = buildUserCreateTransaction(built.elements)
+          store.reset(session.document)
+          store.applyTransaction(txn)
+          const updatedSnap = store.getSnapshot()
+          const hydratedSession = {
+            ...session,
+            document: withDocumentTitle(updatedSnap.document, nextTitle),
+            transactions: updatedSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+          }
+          mentionHolder.set([])
+          setCanvasPrompts([])
+          clearCanvasPromptQueue(hydratedSession.id)
+          activeIdRef.current = hydratedSession.id
+          setSessionState((prev) => ({
+            sessions: [...prev.sessions, hydratedSession],
+            activeId: hydratedSession.id,
+          }))
+          setConversationKey((key) => key + 1)
+          setView('canvas')
+          setViewportFitRequest((seq) => seq + 1)
+          setAppToast({
+            kind: 'ok',
+            text: `已导入 Mermaid 架构图「${nextTitle}」（${built.nodeElements.length} 个节点，${built.connectorElements.length} 条连线）`,
+          })
+          return
+        }
+
         const fallbackTitle = file.name.replace(/\.(repro\.)?json$/i, '') || '导入画布'
         const {
           document: nextDoc,
@@ -2179,6 +2225,7 @@ function WorkspaceShell({
   const [spacePressed, setSpacePressed] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
+  const [mermaidStudioOpen, setMermaidStudioOpen] = useState(false)
   // 导出菜单底部「开发者」分组：默认收起，故障复现包等开发用入口收在这里
   const [exportDeveloperOpen, setExportDeveloperOpen] = useState(false)
   // 导出是否保留归因角标（issue #161）：独立的本地偏好，默认关闭，不与顶栏「归因透镜」显示联动
@@ -4282,6 +4329,104 @@ function WorkspaceShell({
     setCollabMenuOpen(true)
   }
 
+  const openMermaidStudio = useCallback(() => {
+    setCanvasMoreOpen(false)
+    setExportMenuOpen(false)
+    setThemePickerOpen(false)
+    setCollabMenuOpen(false)
+    setView('canvas')
+    setMermaidStudioOpen(true)
+  }, [setView])
+
+  const handleMermaidImportElements = useCallback(
+    ({
+      elements: nextElements,
+      target,
+      suggestedTitle,
+    }: {
+      readonly elements: readonly CanvasElement[]
+      readonly bounds: {
+        readonly x: number
+        readonly y: number
+        readonly width: number
+        readonly height: number
+      }
+      readonly target: MermaidImportTarget
+      readonly suggestedTitle?: string
+    }) => {
+      if (nextElements.length === 0) return
+      const createdNodeIds = nextElements
+        .filter((el) => el.type !== 'connector' && el.type !== 'scene')
+        .map((el) => el.id)
+      const createdConnectorCount = nextElements.filter((el) => el.type === 'connector').length
+
+      if (target === 'new-canvas') {
+        const nextTitle = suggestedTitle?.trim() || nextUntitledCanvasTitle(sessions)
+        const session = createCanvasSession(nextTitle)
+        const currentSnap = store.getSnapshot()
+        onSavePromptQueue(activeId, canvasPrompts)
+        clearCanvasPromptQueue(session.id)
+        store.reset(session.document)
+        store.applyTransaction(buildUserCreateTransaction(nextElements, undefined, activeActorId))
+        store.setSelection(createdNodeIds)
+        const newSnap = store.getSnapshot()
+        const hydratedNew = {
+          ...session,
+          document: withDocumentTitle(newSnap.document, nextTitle),
+          transactions: newSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+        }
+        activeIdRef.current = hydratedNew.id
+        setSessionState((prev) => ({
+          sessions: [
+            ...prev.sessions.map((item) =>
+              item.id === prev.activeId
+                ? {
+                    ...item,
+                    document: withDocumentTitle(currentSnap.document, item.title),
+                    transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+                  }
+                : item,
+            ),
+            hydratedNew,
+          ],
+          activeId: hydratedNew.id,
+        }))
+        setConversationKey((key) => key + 1)
+        setCanvasPrompts([])
+        onMentionedIdsChange([])
+        resetEditorState()
+        setAuditElementFilter(null)
+        setView('canvas')
+      } else {
+        store.applyTransaction(buildUserCreateTransaction(nextElements, undefined, activeActorId))
+        store.setSelection(createdNodeIds)
+      }
+
+      setMermaidStudioOpen(false)
+      onRequestViewportFit()
+      onNotify({
+        kind: 'ok',
+        text: `已从 Mermaid 生成 ${createdNodeIds.length} 个节点与 ${createdConnectorCount} 条连线（可按 Ctrl/Cmd+Z 单步撤销）`,
+      })
+    },
+    [
+      activeActorId,
+      activeId,
+      activeIdRef,
+      canvasPrompts,
+      onMentionedIdsChange,
+      onNotify,
+      onRequestViewportFit,
+      onSavePromptQueue,
+      sessions,
+      setCanvasPrompts,
+      setConversationKey,
+      setSessionState,
+      setView,
+      store,
+    ],
+  )
+
   const commandPaletteCommands = useMemo(
     () => [
       {
@@ -4382,6 +4527,12 @@ function WorkspaceShell({
         hint: preset.polarity === 'dark' ? '深色主题' : '浅色主题',
         run: () => onSelectPreset(preset.id),
       })),
+      {
+        id: 'cmd-mermaid-studio',
+        label: 'Mermaid 架构图双向转换 (.mmd)',
+        hint: 'Mermaid',
+        run: openMermaidStudio,
+      },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -5070,6 +5221,16 @@ function WorkspaceShell({
                       type="button"
                       role="menuitem"
                       className="canvas-more-action-item"
+                      data-testid="canvas-more-mermaid-item"
+                      onClick={openMermaidStudio}
+                    >
+                      <strong>Mermaid 双向转换</strong>
+                      <span className="canvas-more-action-hint">代码 ↔ 架构图 (.mmd)</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="canvas-more-action-item"
                       data-testid="canvas-more-theme-item"
                       onClick={() => openDetachedPopover(() => setThemePickerOpen(true))}
                     >
@@ -5238,6 +5399,7 @@ function WorkspaceShell({
                   canvasElements={mentionableElements}
                   onMentionedIdsChange={onMentionedIdsChange}
                   onImportCanvasFile={onImportCanvasFile}
+                  onOpenMermaidStudio={openMermaidStudio}
                   onOpenProviderSettings={onOpenProviderSettings}
                   elementLabels={elementLabels}
                   revertedEpisodes={revertedEpisodes}
@@ -5302,6 +5464,7 @@ function WorkspaceShell({
               onActiveContextRefsChange={setCommandBarRefs}
               onHoverHighlight={basePanelDeps.onHighlight}
               onImportCanvasFile={onImportCanvasFile}
+              onOpenMermaidStudio={openMermaidStudio}
               templates={TEMPLATES}
               onUseTemplate={(templateId) => handleUseTemplate(templateId as TemplateId)}
               onOpenFlawedOrderSample={handleOpenFlawedOrderSample}
@@ -6118,6 +6281,7 @@ function WorkspaceShell({
                 onTransientFocus={handleTransientFocus}
                 onTransientBlur={clearFocusHighlight}
                 onImportCanvasFile={onImportCanvasFile}
+                onOpenMermaidStudio={openMermaidStudio}
                 onOpenProviderSettings={onOpenProviderSettings}
                 onFocusCommandBar={focusCommandBar}
                 focusedEpisode={focusedEpisode}
@@ -6151,6 +6315,16 @@ function WorkspaceShell({
           scene={editingScene}
           onClose={() => setEditingSceneId(null)}
           onSave={(spec) => handleSaveScene(editingScene.id, spec)}
+        />
+      )}
+      {mermaidStudioOpen && (
+        <MermaidStudioModal
+          document={snapshot.document}
+          selectedIds={snapshot.selectedIds}
+          returnFocusTo={() => canvasMoreBtnRef.current}
+          onClose={() => setMermaidStudioOpen(false)}
+          onImportElements={handleMermaidImportElements}
+          onNotify={(text) => onNotify({ kind: 'ok', text })}
         />
       )}
     </>
