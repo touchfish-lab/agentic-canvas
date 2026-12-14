@@ -6,7 +6,7 @@
  * 悬停聚光定位元素、一键撤回此轮或跳转右侧执行记录详情。
  */
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   computeChangeReceiptPlacement,
   resolveChangeReceiptReviewItems,
@@ -76,6 +76,7 @@ export function ChangeReceipt({
   onDismiss,
 }: ChangeReceiptProps) {
   const [reviewOpen, setReviewOpen] = useState(false)
+  const reviewToggleRef = useRef<HTMLButtonElement>(null)
   const count = receipt.affectedIds.length
   const placement = computeChangeReceiptPlacement(
     anchorRect,
@@ -102,6 +103,15 @@ export function ChangeReceipt({
     }
   }
 
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!reviewOpen || event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    setReviewOpen(false)
+    onHoverItem?.(null)
+    reviewToggleRef.current?.focus()
+  }
+
   return (
     <div
       className={[
@@ -119,6 +129,7 @@ export function ChangeReceipt({
       role="status"
       aria-live="polite"
       style={placement.style}
+      onKeyDown={handleKeyDown}
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div className="change-receipt-bar">
@@ -143,6 +154,7 @@ export function ChangeReceipt({
           ·
         </span>
         <button
+          ref={reviewToggleRef}
           type="button"
           className={`change-receipt-action is-review${reviewOpen ? ' is-active' : ''}`}
           data-testid="change-receipt-review-toggle"

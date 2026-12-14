@@ -55,7 +55,6 @@ export function FloatingToolbar({
           <button
             type="button"
             className={`ftool-btn${activeTool === 'select' ? ' active' : ''}`}
-            title={withShortcutHint('选择模式', ['v'])}
             aria-label="选择模式"
             aria-pressed={activeTool === 'select'}
             onClick={() => onToolChange('select')}
@@ -71,7 +70,6 @@ export function FloatingToolbar({
           <button
             type="button"
             className={`ftool-btn${activeTool === 'pan' ? ' active' : ''}`}
-            title={`抓手平移视口 (${formatShortcut(['h'])} / 按住 ${formatShortcut(['space'])} 拖拽)`}
             aria-label="平移模式"
             aria-pressed={activeTool === 'pan'}
             onClick={() => onToolChange(activeTool === 'pan' ? 'select' : 'pan')}
@@ -80,7 +78,7 @@ export function FloatingToolbar({
           </button>
         </TooltipTrigger>
         <TooltipContent>
-          抓手平移 ({formatShortcut(['h'])} / {formatShortcut(['space'])})
+          抓手平移视口 ({formatShortcut(['h'])} / 按住 {formatShortcut(['space'])} 拖拽)
         </TooltipContent>
       </Tooltip>
 
@@ -96,7 +94,6 @@ export function FloatingToolbar({
                 type="button"
                 className={`ftool-btn with-label${isActive ? ' active' : ''}`}
                 data-testid={item.testId}
-                title={`选择${item.label}，点击画布放置（双击直接放置）`}
                 aria-label={`添加${item.label}`}
                 aria-pressed={isActive}
                 onClick={() => onToolChange(isActive ? 'select' : item.id)}
@@ -109,7 +106,7 @@ export function FloatingToolbar({
                 <span className="ftool-label">{item.label}</span>
               </button>
             </TooltipTrigger>
-            <TooltipContent>点击画布放置{item.label}（双击直接插入）</TooltipContent>
+            <TooltipContent>选择{item.label}，点击画布放置（双击直接放置）</TooltipContent>
           </Tooltip>
         )
       })}

@@ -160,6 +160,11 @@ describe('ChangeReceipt 单元测试（#193）', () => {
     fireEvent.mouseLeave(panel)
     expect(onHoverItem).toHaveBeenLastCalledWith(null)
 
+    // 按 Escape 关闭审阅清单并把焦点归还「审阅」按钮
+    fireEvent.keyDown(panel, { key: 'Escape' })
+    expect(screen.queryByTestId('change-receipt-review-panel')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByTestId('change-receipt-review-toggle'))
+
     fireEvent.click(screen.getByTestId('change-receipt-dismiss'))
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })

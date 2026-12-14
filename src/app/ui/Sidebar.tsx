@@ -576,7 +576,7 @@ export function Sidebar({
               className={`sidebar-settings-btn${settingsOpen ? ' active' : ''}`}
               aria-label="设置"
               aria-expanded={settingsOpen}
-              title={withShortcutHint('设置', ['mod', ','])}
+              {...(!collapsed ? { title: withShortcutHint('设置', ['mod', ',']) } : {})}
               onClick={onOpenSettings}
             >
               <SettingsIcon size={15} />

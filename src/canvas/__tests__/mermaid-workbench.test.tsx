@@ -103,6 +103,22 @@ describe('Mermaid 双向转换引擎单元测试（#238）', () => {
     expect(partial.edgeCount).toBe(1)
     expect(partial.code).not.toContain('订单落库')
     expect(partial.code).not.toMatch(/el-id-/)
+
+    // 全选包含 subgraph 分组标题文本（▸ 分组）时，导出选区应过滤掉该装饰性分组头
+    const subgraphParsed = parseMermaidFlowchart(`flowchart TD
+  subgraph 接入层
+    A["网关"] --> B["鉴权"]
+  end`)
+    expect(subgraphParsed.ok).toBe(true)
+    if (!subgraphParsed.ok) return
+    const builtSubgraph = buildCanvasElementsFromMermaid(subgraphParsed)
+    const sgStore = createCanvasStore()
+    sgStore.applyTransaction(buildUserCreateTransaction(builtSubgraph.elements))
+    const fullSelection = serializeCanvasToMermaid(sgStore.getDocument(), {
+      selectedIds: builtSubgraph.elements.map((el) => el.id),
+    })
+    expect(fullSelection.nodeCount).toBe(2)
+    expect(fullSelection.code).not.toContain('接入层')
   })
 
   it('对非流程图图头（如 sequenceDiagram）给出清晰的中文引导诊断', () => {

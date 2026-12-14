@@ -2379,8 +2379,8 @@ export function CanvasView({
                         width={56}
                         height={22}
                         rx={11}
-                        fill="#ffffff"
-                        stroke="#2563eb"
+                        fill={canvasTheme.connectorLabelBg}
+                        stroke={canvasTheme.focusStroke ?? '#2563eb'}
                         strokeWidth={1.4}
                       />
                       <text
@@ -2389,7 +2389,7 @@ export function CanvasView({
                         textAnchor="middle"
                         fontSize={12}
                         fontWeight={600}
-                        fill="#1d4ed8"
+                        fill={canvasTheme.connectorLabelText}
                       >
                         + 标签
                       </text>

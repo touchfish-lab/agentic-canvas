@@ -161,9 +161,29 @@ export function serializeCanvasToMermaid(
     connectedEndpointIds.add(conn.toId)
   }
 
+  const selectedHasShape =
+    selectedSet !== null &&
+    allElements.some(
+      (el) =>
+        el.type === 'shape' &&
+        (selectedSet.has(el.id) ||
+          allConnectors.some(
+            (conn) => selectedSet.has(conn.id) && (conn.fromId === el.id || conn.toId === el.id),
+          )),
+    )
+
   const candidateNodes = allElements.filter((el) => {
     if (el.type === 'scene' || el.type === 'connector') return false
     if (selectedSet !== null) {
+      // 全选包含图形节点时，过滤掉无连线的装饰性 subgraph 分组标题文本（▸ 标题）
+      if (
+        selectedHasShape &&
+        el.type === 'text' &&
+        el.text.startsWith('▸ ') &&
+        !connectedEndpointIds.has(el.id)
+      ) {
+        return false
+      }
       // 选区模式下：包含显式选中的非连线节点，以及选中连线所引用的两端节点
       if (selectedSet.has(el.id)) return true
       return allConnectors.some(
