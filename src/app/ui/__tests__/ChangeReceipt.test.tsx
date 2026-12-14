@@ -86,6 +86,46 @@ describe('ChangeReceipt 单元测试（#193）', () => {
     expect(fallback.arrow).toBeNull()
   })
 
+  it('审阅面板点击「新增 / 修改 / 删除」统计按钮可切换分类筛选并再次点击恢复全部 (#287)', () => {
+    const receipt: ChangeReceiptData = {
+      episode: 'ep-filter-1',
+      affectedIds: ['el-1', 'el-2', 'el-3'],
+      createdIds: ['el-1'],
+      updatedIds: ['el-2'],
+      deletedBoxes: [{ id: 'el-3', x: 900, y: 700, width: 120, height: 60 }],
+      unionBox: { x: 100, y: 100, width: 920, height: 660 },
+      glowActive: true,
+    }
+    render(
+      <ChangeReceipt
+        receipt={receipt}
+        anchorRect={{ left: 200, top: 220, width: 300, height: 140 }}
+        stageSize={{ width: 1200, height: 800 }}
+        onRevert={vi.fn()}
+        onOpenDetails={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByTestId('change-receipt-review-toggle'))
+    expect(screen.getByTestId('change-receipt-group-created')).toBeTruthy()
+    expect(screen.getByTestId('change-receipt-group-updated')).toBeTruthy()
+    expect(screen.getByTestId('change-receipt-group-deleted')).toBeTruthy()
+
+    const updatedPill = screen.getByTestId('change-receipt-stat-updated')
+    fireEvent.click(updatedPill)
+    expect(updatedPill).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('change-receipt-group-created')).toBeNull()
+    expect(screen.getByTestId('change-receipt-group-updated')).toBeTruthy()
+    expect(screen.queryByTestId('change-receipt-group-deleted')).toBeNull()
+
+    // 再次点击取消筛选，恢复全部 3 个分组
+    fireEvent.click(updatedPill)
+    expect(updatedPill).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId('change-receipt-group-created')).toBeTruthy()
+    expect(screen.getByTestId('change-receipt-group-updated')).toBeTruthy()
+    expect(screen.getByTestId('change-receipt-group-deleted')).toBeTruthy()
+  })
+
   it('底部停靠指令栏展开时保持 >= 192px 底部避让净空并向上弹出分组审阅卡片（#235 / #238）', () => {
     const bottomPlacement = computeChangeReceiptPlacement(
       { left: 420, top: 610, width: 320, height: 140 },
@@ -258,12 +298,12 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
     fireEvent.mouseLeave(reviewPanel)
     expect(container.querySelector('g[data-layer="transient-highlight"]')).toBeNull()
 
-    // 点击「详情」展开右侧抽屉并定位执行记录
+    // 点击「详情」展开右侧抽屉、定位并自动展开目标执行记录 (#287)
     fireEvent.click(screen.getByTestId('change-receipt-details'))
     await waitFor(() => {
       expect(screen.getByTestId('right-workbench')).toBeTruthy()
+      expect(screen.getByTestId('exec-episode-summary')).toHaveAttribute('data-expanded', 'true')
     })
-    expect(screen.getByTestId('exec-episode-summary')).toBeTruthy()
 
     // 点击画布舞台收起回执胶囊
     fireEvent.pointerDown(container.querySelector('.canvas-stage')!)

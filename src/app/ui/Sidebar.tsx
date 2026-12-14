@@ -320,16 +320,22 @@ export function Sidebar({
         </>
       )}
 
-      {!collapsed && onOpenCommandPalette !== undefined && (
+      {onOpenCommandPalette !== undefined && (
         <button
           type="button"
           className="sidebar-search-btn"
+          data-testid="sidebar-search-btn"
           onClick={onOpenCommandPalette}
+          aria-label="全局命令与元素搜索"
           title={withShortcutHint('全局命令与元素搜索', ['mod', 'k'])}
         >
           <SearchIcon size={13} />
-          <span>搜索元素或命令…</span>
-          <Kbd unstyled>{formatShortcut(['mod', 'k'])}</Kbd>
+          {!collapsed && (
+            <>
+              <span>搜索元素或命令…</span>
+              <Kbd unstyled>{formatShortcut(['mod', 'k'])}</Kbd>
+            </>
+          )}
         </button>
       )}
 

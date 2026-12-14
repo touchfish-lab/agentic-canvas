@@ -951,6 +951,10 @@
   line-height: 1.45;
 }
 
+.canvas-command-bar.is-docked .command-bar-input:not(.is-multiline) {
+  overflow-y: hidden;
+}
+
 .command-bar-input.is-multiline,
 .canvas-command-bar.is-docked .command-bar-input.is-multiline {
   min-height: 68px;
@@ -2169,6 +2173,8 @@
   background: rgba(148, 163, 184, 0.22);
   color: var(--shell-muted, var(--muted));
   font-size: var(--fs-caption);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .audit-card-sub {

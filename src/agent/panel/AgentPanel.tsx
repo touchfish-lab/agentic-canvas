@@ -980,6 +980,11 @@ function AgentPanelView({
                                   onTransientHighlight={onTransientHighlight}
                                   onTransientFocus={onTransientFocus}
                                   onTransientBlur={onTransientBlur}
+                                  focusNonce={
+                                    focusedEpisode?.episode === ep
+                                      ? focusedEpisode.nonce
+                                      : undefined
+                                  }
                                   inline
                                 />
                               )
