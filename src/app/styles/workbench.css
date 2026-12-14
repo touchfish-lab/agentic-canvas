@@ -889,6 +889,106 @@
   box-shadow: 0 10px 26px rgba(15, 23, 42, 0.1);
 }
 
+.command-bar-collapsed-pill.has-error {
+  border-color: rgba(239, 68, 68, 0.56);
+  color: #fecaca;
+}
+
+.app-shell.is-workspace[data-theme='light'] .command-bar-collapsed-pill.has-error {
+  border-color: rgba(220, 38, 38, 0.48);
+  color: #b91c1c;
+}
+
+.command-bar-error-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 68, 68, 0.42);
+  background: rgba(127, 29, 29, 0.24);
+  color: #fecaca;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.app-shell[data-theme='light'] .command-bar-error-banner {
+  border-color: rgba(220, 38, 38, 0.34);
+  background: rgba(254, 242, 242, 0.96);
+  color: #991b1b;
+}
+
+.command-bar-error-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: #f87171;
+}
+
+.app-shell[data-theme='light'] .command-bar-error-icon {
+  color: #dc2626;
+}
+
+.command-bar-error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-bar-error-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.command-bar-error-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.command-bar-error-btn:hover {
+  background: rgba(239, 68, 68, 0.16);
+}
+
+.command-bar-error-btn.is-primary {
+  border-color: transparent;
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.command-bar-error-btn.is-primary:hover {
+  background: #b91c1c;
+}
+
+.command-bar-error-dismiss {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  color: inherit;
+  opacity: 0.78;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.command-bar-error-dismiss:hover {
+  opacity: 1;
+  background: rgba(239, 68, 68, 0.16);
+}
+
 .command-bar-chevron.is-down {
   transform: rotate(90deg);
 }
@@ -1288,12 +1388,33 @@
   z-index: 32;
 }
 
+/* 抽屉展开或窄视口下，体检胶囊移至画布右上角空闲区，避免遮挡底部居中指令栏与折叠胶囊 */
+.workspace-body[data-drawer-open='true'] .workbench-slot-health-capsule {
+  top: 14px;
+  bottom: auto;
+  right: calc(18px + var(--workbench-drawer-inset, 0px));
+}
+
+.workspace-body[data-drawer-covers-stage='true'] .workbench-slot-health-capsule {
+  top: 14px;
+  bottom: auto;
+  right: 18px;
+}
+
+@media (max-width: 1180px) {
+  .workbench-slot-health-capsule {
+    top: 14px;
+    bottom: auto;
+    right: calc(18px + var(--workbench-drawer-inset, 0px));
+  }
+}
+
 .health-capsule {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  max-width: min(460px, calc(100vw - 48px));
+  max-width: min(460px, calc(100vw - var(--workbench-drawer-inset, 0px) - 36px));
   padding: 8px 12px;
   border-radius: 999px;
   border: 1px solid rgba(245, 158, 11, 0.48);

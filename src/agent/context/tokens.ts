@@ -11,6 +11,8 @@ export function estimateTokens(text: string): number {
 }
 
 const MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
+  'deepseek-flash': 128_000,
+  'deepseek-v4-pro': 128_000,
   'deepseek-chat': 128_000,
   'deepseek-reasoner': 128_000,
   'gpt-4o': 128_000,
