@@ -10,6 +10,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -4780,7 +4781,10 @@ function WorkspaceShell({
       onRequestViewportFit()
       onNotify({
         kind: 'ok',
-        text: `已从 Mermaid 生成 ${createdNodeIds.length} 个节点与 ${createdConnectorCount} 条连线（可按 Ctrl/Cmd+Z 单步撤销）`,
+        text:
+          target === 'new-canvas'
+            ? `已在新画布中从 Mermaid 生成 ${createdNodeIds.length} 个节点与 ${createdConnectorCount} 条连线`
+            : `已从 Mermaid 生成 ${createdNodeIds.length} 个节点与 ${createdConnectorCount} 条连线（可按 Ctrl/Cmd+Z 单步撤销）`,
       })
     },
     [
@@ -4802,6 +4806,27 @@ function WorkspaceShell({
       store,
     ],
   )
+
+  const commandActionsRef = useRef({
+    handleNewCanvas,
+    handleExportPng,
+    handleExportSvg,
+    handleExportRepro,
+    openCollabMenu,
+    openMermaidStudio,
+    updateWorkbenchPrefs,
+  })
+  useLayoutEffect(() => {
+    commandActionsRef.current = {
+      handleNewCanvas,
+      handleExportPng,
+      handleExportSvg,
+      handleExportRepro,
+      openCollabMenu,
+      openMermaidStudio,
+      updateWorkbenchPrefs,
+    }
+  })
 
   const commandPaletteCommands = useMemo(
     () => [
@@ -4842,14 +4867,17 @@ function WorkspaceShell({
         id: 'cmd-theme-toggle',
         label: effectiveTheme === 'dark' ? '切换至浅色主题' : '切换至深色主题',
         hint: '主题外观',
-        run: () => updateWorkbenchPrefs({ theme: effectiveTheme === 'dark' ? 'light' : 'dark' }),
+        run: () =>
+          commandActionsRef.current.updateWorkbenchPrefs({
+            theme: effectiveTheme === 'dark' ? 'light' : 'dark',
+          }),
       },
       {
         id: 'cmd-collab',
         label: '打开协作与房间分享',
         hint: '房间分享',
         // 窄窗口下顶栏没有协同按钮(issue #153), 命令面板是任何宽度都可达的入口
-        run: openCollabMenu,
+        run: () => commandActionsRef.current.openCollabMenu(),
       },
       {
         id: 'cmd-export-png',
@@ -4857,21 +4885,21 @@ function WorkspaceShell({
         hint: '导出',
         // PNG 生成是异步的，命令面板只负责触发，结果由全局轻提示回报
         run: () => {
-          void handleExportPng()
+          void commandActionsRef.current.handleExportPng()
         },
       },
       {
         id: 'cmd-export-svg',
         label: '导出 SVG 矢量图',
         hint: '导出',
-        run: handleExportSvg,
+        run: () => commandActionsRef.current.handleExportSvg(),
       },
       {
         id: 'cmd-export-repro',
         label: '导出故障复现包 (.repro.json)',
         // 故障复现包是给开发回归用的能力，在命令面板里以「开发者」标识与常规命令区分
         hint: '开发者',
-        run: handleExportRepro,
+        run: () => commandActionsRef.current.handleExportRepro(),
       },
       {
         id: 'cmd-zen-mode',
@@ -4895,7 +4923,7 @@ function WorkspaceShell({
         id: 'cmd-new-canvas',
         label: '新建画布',
         hint: '会话',
-        run: handleNewCanvas,
+        run: () => commandActionsRef.current.handleNewCanvas(),
       },
       ...THEME_PRESETS.map((preset) => ({
         id: `cmd-preset-${preset.id}`,
@@ -4907,7 +4935,7 @@ function WorkspaceShell({
         id: 'cmd-mermaid-studio',
         label: 'Mermaid 架构图双向转换 (.mmd)',
         hint: 'Mermaid',
-        run: openMermaidStudio,
+        run: () => commandActionsRef.current.openMermaidStudio(),
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps

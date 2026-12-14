@@ -35,8 +35,15 @@ const INTENTS: readonly { readonly pattern: RegExp; readonly intent: SceneIntent
   },
 ]
 
+/** 明确要求节点间调用链路/连线/数据流拓扑的架构图不适合强塞入单根 product-mindmap 模板 */
+const TOPOLOGY_FLOW_PATTERN = /调用关系|调用链|数据流|流向|连线|消息队列/
+
 function sceneIntent(input: string): SceneIntent | undefined {
-  return INTENTS.find((entry) => entry.pattern.test(input))?.intent
+  const matched = INTENTS.find((entry) => entry.pattern.test(input))?.intent
+  if (matched?.template === 'product-mindmap' && TOPOLOGY_FLOW_PATTERN.test(input)) {
+    return undefined
+  }
+  return matched
 }
 
 function elementCount(call: ToolCall): number {

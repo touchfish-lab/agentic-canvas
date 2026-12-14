@@ -4165,13 +4165,17 @@
   }
 }
 
-/* 5. 全局非阻塞 Toast（导入 / 导出的成功与失败通用） */
+/* 5. 全局非阻塞 Toast（导入 / 导出的成功与失败通用；常规模式位于顶栏下方避让撤销/重做按钮） */
 .app-global-toast {
   position: fixed;
-  top: 18px;
+  top: 62px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 220;
+}
+
+.app-shell.is-zen-mode .app-global-toast {
+  top: 18px;
 }
 
 .app-global-toast.is-error {
