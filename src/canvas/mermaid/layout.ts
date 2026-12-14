@@ -65,17 +65,17 @@ function estimateNodeSize(node: MermaidParsedNode): Size {
   }
   if (node.kind === 'diamond') {
     const width = Math.min(260, Math.max(156, Math.round(textWidth * 1.25)))
-    const height = Math.max(84, 54 + lineCount * 22)
+    const height = Math.max(70, 44 + lineCount * 20)
     return { width, height }
   }
   if (node.kind === 'hexagon') {
     const width = Math.min(250, Math.max(152, Math.round(textWidth * 1.15)))
-    const height = Math.max(76, 48 + lineCount * 22)
+    const height = Math.max(62, 38 + lineCount * 20)
     return { width, height }
   }
 
   const width = Math.min(256, Math.max(148, textWidth))
-  const height = Math.max(68, 44 + lineCount * 22)
+  const height = Math.max(54, 34 + lineCount * 20)
   return { width, height }
 }
 
@@ -99,6 +99,9 @@ function mapVisualKindToShape(kind: MermaidNodeVisualKind): {
   }
 }
 
+const DEFAULT_ARTBOARD_WIDTH = 1200
+const DEFAULT_ARTBOARD_HEIGHT = 800
+
 function computeOriginAvoidingExisting(existingElements?: readonly CanvasElement[]): {
   readonly x: number
   readonly y: number
@@ -106,9 +109,6 @@ function computeOriginAvoidingExisting(existingElements?: readonly CanvasElement
   const visible = (existingElements ?? []).filter(
     (el) => el.type !== 'scene' && el.type !== 'connector',
   )
-  if (visible.length === 0) {
-    return { x: 160, y: 120 }
-  }
   let minY = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
   for (const el of visible) {
@@ -117,7 +117,7 @@ function computeOriginAvoidingExisting(existingElements?: readonly CanvasElement
   }
   return {
     x: Math.round(maxX + 120),
-    y: Math.max(100, Math.round(minY)),
+    y: Math.max(80, Math.round(minY)),
   }
 }
 
@@ -209,10 +209,9 @@ export function buildCanvasElementsFromMermaid(
   parsed: MermaidParseSuccess,
   options?: MermaidCanvasBuildOptions,
 ): MermaidCanvasBuildResult {
-  const origin = options?.origin ?? computeOriginAvoidingExisting(options?.existingElements)
   const hasSubgraphs = parsed.subgraphs.length > 0
-  const rankGap = hasSubgraphs ? 118 : 94
-  const crossGap = hasSubgraphs ? 72 : 52
+  const rankGap = hasSubgraphs ? 76 : 66
+  const crossGap = hasSubgraphs ? 56 : 44
 
   const ranks = assignTopologicalRanks(parsed)
   const maxRank = Math.max(0, ...ranks.values())
@@ -269,7 +268,7 @@ export function buildCanvasElementsFromMermaid(
   const orderedLayers = isReversed ? [...layers].reverse() : layers
 
   // 为含 subgraph 的首行留出顶部标题净空
-  const topTitleReserve = hasSubgraphs ? 48 : 0
+  const topTitleReserve = hasSubgraphs ? 36 : 0
 
   // 计算每一层的厚度与总跨度，使各层沿中轴对称对齐
   const layerThicknesses = orderedLayers.map((layer) =>
@@ -291,6 +290,23 @@ export function buildCanvasElementsFromMermaid(
     return sum + crossGap * Math.max(0, layer.length - 1)
   })
   const maxSpan = Math.max(200, ...layerSpans)
+  const nonEmptyLayers = layerThicknesses.filter((t) => t > 0)
+  const totalPrimarySpan =
+    nonEmptyLayers.reduce((acc, t) => acc + t, 0) + rankGap * Math.max(0, nonEmptyLayers.length - 1)
+
+  const hasExistingNodes = (options?.existingElements ?? []).some(
+    (el) => el.type !== 'scene' && el.type !== 'connector',
+  )
+  const diagramWidth = isHorizontal ? totalPrimarySpan : maxSpan
+  const diagramHeight = (isHorizontal ? maxSpan : totalPrimarySpan) + topTitleReserve
+  const origin =
+    options?.origin ??
+    (hasExistingNodes
+      ? computeOriginAvoidingExisting(options?.existingElements)
+      : {
+          x: Math.max(64, Math.round((DEFAULT_ARTBOARD_WIDTH - diagramWidth) / 2)),
+          y: Math.max(48, Math.round((DEFAULT_ARTBOARD_HEIGHT - diagramHeight) / 2)),
+        })
 
   const shapeByTokenId = new Map<string, ShapeElement>()
   const nodeElements: ShapeElement[] = []
@@ -344,7 +360,7 @@ export function buildCanvasElementsFromMermaid(
     const maxX = Math.max(...members.map((m) => m.position.x + m.size.width))
     const minY = Math.min(...members.map((m) => m.position.y))
     const width = Math.max(160, Math.min(320, maxX - minX))
-    let headerY = minY - 38
+    let headerY = minY - 32
     for (const prev of occupiedHeaders) {
       const horizOverlap = minX < prev.x + prev.width + 12 && minX + width + 12 > prev.x
       const vertOverlap = Math.abs(headerY - prev.y) < 32

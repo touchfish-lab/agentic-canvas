@@ -1693,10 +1693,18 @@ export function CanvasView({
   // 瞬态高亮独立于归因透镜:先派生有效外环,再由有效集合决定是否弱化其余元素;
   // 仅剩 scene / 端点缺失的连线时视为无高亮,避免渲染 0 个外环却把全画布弱化为 0.25。
   const transientIds = new Set<string>()
-  const transientRings: {
-    readonly id: string
-    readonly bbox: ReturnType<typeof computeBoundingBox>
-  }[] = []
+  const transientRings: (
+    | {
+        readonly id: string
+        readonly kind: 'connector'
+        readonly pathD: string
+      }
+    | {
+        readonly id: string
+        readonly kind: 'box'
+        readonly bbox: ReturnType<typeof computeBoundingBox>
+      }
+  )[] = []
   for (const id of transientHighlight?.ids ?? []) {
     if (transientIds.has(id)) continue
     const element = elementMap[id]
@@ -1709,7 +1717,8 @@ export function CanvasView({
       transientIds.add(element.id)
       transientRings.push({
         id: element.id,
-        bbox: connectorBoundingBoxFromPoints(
+        kind: 'connector',
+        pathD: roundedPolylinePath(
           computeConnectorPathPoints(
             from,
             to,
@@ -1723,6 +1732,7 @@ export function CanvasView({
     transientIds.add(element.id)
     transientRings.push({
       id: element.id,
+      kind: 'box',
       bbox: computeBoundingBox(element.position, element.size),
     })
   }
@@ -1937,6 +1947,7 @@ export function CanvasView({
                 elements={elementMap}
                 highlighted={highlightedSet.has(element.id)}
                 focused={focusedId === element.id}
+                selected={selectedSet.has(element.id)}
                 attribution={elemAttr}
                 dimmed={dimmed}
                 transientDimmed={transientDimmed}
@@ -1975,6 +1986,7 @@ export function CanvasView({
                   elements={elementMap}
                   highlighted={highlightedSet.has(element.id)}
                   focused={focusedId === element.id}
+                  selected={selectedSet.has(element.id)}
                   attribution={elemAttr}
                   dimmed={dimmed}
                   transientDimmed={transientDimmed}
@@ -2164,22 +2176,37 @@ export function CanvasView({
         {/* 悬停轮次 / 协作者的瞬态归因高亮:只读叠加层,导出时被净化 */}
         {transientActive && transientRingColor !== null && (
           <g data-layer="transient-highlight" pointerEvents="none">
-            {transientRings.map((ring) => (
-              <rect
-                key={ring.id}
-                data-role="transient-highlight-ring"
-                data-transient-highlight-id={ring.id}
-                x={ring.bbox.x - HIGHLIGHT_PADDING}
-                y={ring.bbox.y - HIGHLIGHT_PADDING}
-                width={ring.bbox.width + HIGHLIGHT_PADDING * 2}
-                height={ring.bbox.height + HIGHLIGHT_PADDING * 2}
-                rx={6}
-                fill="none"
-                stroke={transientRingColor}
-                strokeWidth={2.5}
-                strokeOpacity={0.9}
-              />
-            ))}
+            {transientRings.map((ring) =>
+              ring.kind === 'connector' ? (
+                <path
+                  key={ring.id}
+                  data-role="transient-highlight-ring"
+                  data-transient-highlight-id={ring.id}
+                  d={ring.pathD}
+                  fill="none"
+                  stroke={transientRingColor}
+                  strokeWidth={8}
+                  strokeOpacity={0.38}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              ) : (
+                <rect
+                  key={ring.id}
+                  data-role="transient-highlight-ring"
+                  data-transient-highlight-id={ring.id}
+                  x={ring.bbox.x - HIGHLIGHT_PADDING}
+                  y={ring.bbox.y - HIGHLIGHT_PADDING}
+                  width={ring.bbox.width + HIGHLIGHT_PADDING * 2}
+                  height={ring.bbox.height + HIGHLIGHT_PADDING * 2}
+                  rx={6}
+                  fill="none"
+                  stroke={transientRingColor}
+                  strokeWidth={2.5}
+                  strokeOpacity={0.9}
+                />
+              ),
+            )}
           </g>
         )}
         <g data-layer="selection">

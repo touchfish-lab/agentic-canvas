@@ -721,32 +721,60 @@ function ElementViewBase({
           bbox={overlayBBox}
         />
       )}
-      {highlighted && !selected && (
-        <rect
-          data-role="highlight-ring"
-          x={overlayBBox.x - HIGHLIGHT_PADDING}
-          y={overlayBBox.y - HIGHLIGHT_PADDING}
-          width={overlayBBox.width + HIGHLIGHT_PADDING * 2}
-          height={overlayBBox.height + HIGHLIGHT_PADDING * 2}
-          rx={6}
-          fill="none"
-          stroke={canvasTheme.highlightStroke ?? HIGHLIGHT_STROKE}
-          strokeWidth={1.75}
-        />
-      )}
-      {focused && !selected && (
-        <rect
-          data-role="focus-ring"
-          x={overlayBBox.x - FOCUS_PADDING}
-          y={overlayBBox.y - FOCUS_PADDING}
-          width={overlayBBox.width + FOCUS_PADDING * 2}
-          height={overlayBBox.height + FOCUS_PADDING * 2}
-          rx={5}
-          fill="none"
-          stroke={canvasTheme.focusStroke ?? FOCUS_STROKE}
-          strokeWidth={2}
-        />
-      )}
+      {highlighted &&
+        !selected &&
+        (element.type === 'connector' && connectorPoints !== null ? (
+          <path
+            data-role="highlight-ring"
+            d={roundedPolylinePath(connectorPoints)}
+            fill="none"
+            stroke={canvasTheme.highlightStroke ?? HIGHLIGHT_STROKE}
+            strokeWidth={8}
+            strokeOpacity={0.35}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pointerEvents="none"
+          />
+        ) : (
+          <rect
+            data-role="highlight-ring"
+            x={overlayBBox.x - HIGHLIGHT_PADDING}
+            y={overlayBBox.y - HIGHLIGHT_PADDING}
+            width={overlayBBox.width + HIGHLIGHT_PADDING * 2}
+            height={overlayBBox.height + HIGHLIGHT_PADDING * 2}
+            rx={6}
+            fill="none"
+            stroke={canvasTheme.highlightStroke ?? HIGHLIGHT_STROKE}
+            strokeWidth={1.75}
+          />
+        ))}
+      {focused &&
+        !selected &&
+        (element.type === 'connector' && connectorPoints !== null ? (
+          <path
+            data-role="focus-ring"
+            d={roundedPolylinePath(connectorPoints)}
+            fill="none"
+            stroke={canvasTheme.focusStroke ?? FOCUS_STROKE}
+            strokeWidth={4.5}
+            strokeOpacity={0.55}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pointerEvents="none"
+          />
+        ) : (
+          <rect
+            data-role="focus-ring"
+            x={overlayBBox.x - FOCUS_PADDING}
+            y={overlayBBox.y - FOCUS_PADDING}
+            width={overlayBBox.width + FOCUS_PADDING * 2}
+            height={overlayBBox.height + FOCUS_PADDING * 2}
+            rx={5}
+            fill="none"
+            stroke={canvasTheme.focusStroke ?? FOCUS_STROKE}
+            strokeWidth={2}
+          />
+        ))}
     </g>
   )
 }

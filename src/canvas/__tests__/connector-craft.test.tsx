@@ -126,6 +126,50 @@ describe('连线悬停引线、四向磁吸、端点重连与几何双击命中�
       targetAnchor: 'left',
     })
   })
+
+  it('选中连线不叠加巨大矩形外框，悬停/聚焦连线使用贴合折线的 path 轮廓', () => {
+    const store = createCanvasStore()
+    const nodeA = { ...buildShapeElement({ x: 80, y: 360 }, 'rectangle', '左下节点'), id: 'el-a' }
+    const nodeB = { ...buildShapeElement({ x: 520, y: 80 }, 'rectangle', '右上节点'), id: 'el-b' }
+    const conn = {
+      ...buildConnectorElement(nodeA, nodeB, 'top', 'bottom', ''),
+      id: 'el-conn-l',
+    }
+    store.applyTransaction(buildUserCreateTransaction([nodeA, nodeB, conn]))
+    store.setSelection([conn.id])
+    store.setHighlight([conn.id])
+    store.setFocus(conn.id)
+
+    const { container } = render(
+      <CanvasView store={store} transientHighlight={{ ids: [conn.id], origin: 'agent' }} />,
+    )
+
+    // 选中态下不渲染多余的矩形包围盒 highlight-ring / focus-ring
+    expect(
+      container.querySelector('[data-element-id="el-conn-l"] [data-role="highlight-ring"]'),
+    ).toBeNull()
+    expect(
+      container.querySelector('[data-element-id="el-conn-l"] [data-role="focus-ring"]'),
+    ).toBeNull()
+
+    // 瞬态聚光连线采用贴合折线的 path，而非包围整块空白区的 rect
+    const transientRing = container.querySelector('[data-role="transient-highlight-ring"]')
+    expect(transientRing?.tagName.toLowerCase()).toBe('path')
+
+    // 未选中但高亮/聚焦连线时同样使用 path 轮廓
+    store.setSelection([])
+    const { container: unselected } = render(<CanvasView store={store} />)
+    expect(
+      unselected
+        .querySelector('[data-element-id="el-conn-l"] [data-role="highlight-ring"]')
+        ?.tagName.toLowerCase(),
+    ).toBe('path')
+    expect(
+      unselected
+        .querySelector('[data-element-id="el-conn-l"] [data-role="focus-ring"]')
+        ?.tagName.toLowerCase(),
+    ).toBe('path')
+  })
 })
 
 describe('选中连线浮动精修工具条与 App 原子事务闭环（#238）', () => {

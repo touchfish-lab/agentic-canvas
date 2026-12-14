@@ -56,6 +56,26 @@ describe('Mermaid 双向转换引擎单元测试（#238）', () => {
     expect(built.nodeElements).toHaveLength(6)
     expect(built.connectorElements).toHaveLength(6)
 
+    // 空画布导入默认预设规模的 5 层双分组流程图时，完整落在 1200x800 画板内部（点「适应」不误入 <50% 远景缩略）
+    const presetParsed = parseMermaidFlowchart(`flowchart TD
+  subgraph 接入与风控层
+    A(["客户端请求"]) --> B["API 网关接入"]
+    B --> C{"JWT 与风控判定"}
+  end
+  subgraph 核心业务层
+    C -->|"校验通过"| D["订单核心事务服务"]
+    D --> E[("事件总线投递")]
+  end
+  C -.->|"鉴权拒绝"| F("限流与审计拦截")`)
+    expect(presetParsed.ok).toBe(true)
+    if (presetParsed.ok) {
+      const presetBuilt = buildCanvasElementsFromMermaid(presetParsed)
+      expect(presetBuilt.bounds.x).toBeGreaterThanOrEqual(0)
+      expect(presetBuilt.bounds.y).toBeGreaterThanOrEqual(0)
+      expect(presetBuilt.bounds.x + presetBuilt.bounds.width).toBeLessThanOrEqual(1200)
+      expect(presetBuilt.bounds.y + presetBuilt.bounds.height).toBeLessThanOrEqual(800)
+    }
+
     // 单条原子事务写入 Store 零不变量错误
     const store = createCanvasStore()
     const txn = buildUserCreateTransaction(built.elements)
