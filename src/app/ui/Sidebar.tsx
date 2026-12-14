@@ -297,8 +297,8 @@ export function Sidebar({
             type="button"
             className="sidebar-import-btn"
             data-testid="sidebar-import-canvas-btn"
-            title="导入画布或 Mermaid 文件（.json / .mmd）"
-            aria-label="导入画布文件"
+            title="导入画布、复现包或 Mermaid 文件（.json / .repro.json / .mmd）"
+            aria-label="导入画布、复现包或 Mermaid 文件"
             onClick={() => importInputRef.current?.click()}
           >
             <UploadIcon size={14} />
@@ -308,7 +308,7 @@ export function Sidebar({
             ref={importInputRef}
             type="file"
             hidden
-            accept=".json,.repro.json,.mmd,.mermaid,application/json,text/plain"
+            accept=".json,.repro.json,.mmd,.mermaid,application/json"
             data-testid="sidebar-import-canvas-input"
             onChange={(event) => {
               const file = event.target.files?.[0]

@@ -7,6 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { ModelConfigSelect } from '../../agent/panel/ComposerControls'
 import { App } from '../App'
 
 const MOCK_OPTION_LABEL = 'Mock（离线演示）'
@@ -54,5 +55,55 @@ describe('模式名括号一致性(issue #164)', () => {
     fireEvent.click(screen.getByTestId('model-config-trigger'))
     expect(screen.queryByRole('option', { name: /Mock/ })).toBeNull()
     expect(screen.getByRole('option', { name: /gpt-4o-mini/ })).toBeTruthy()
+  })
+
+  it('两个服务商配置完全相同模型 ID 时，选项与收起态触发器均附加服务商前缀且回传原始 ID', () => {
+    const onSelectProviderModel = vi.fn()
+    const onCustomModelChange = vi.fn()
+    const modelGroups = [
+      {
+        profileId: 'p-openai',
+        providerLabel: 'OpenAI',
+        defaultModel: 'gpt-4o',
+        models: ['gpt-4o'],
+        isActiveProvider: true,
+      },
+      {
+        profileId: 'p-magpie',
+        providerLabel: 'Magpie',
+        defaultModel: 'gpt-4o',
+        models: ['gpt-4o'],
+        isActiveProvider: false,
+      },
+    ]
+
+    render(
+      <ModelConfigSelect
+        isMock={false}
+        activeModelName="gpt-4o"
+        defaultModelName="gpt-4o"
+        providerLabel="OpenAI"
+        modelGroups={modelGroups}
+        onSelectProviderModel={onSelectProviderModel}
+        customModel=""
+        onCustomModelChange={onCustomModelChange}
+        onOpenSettings={vi.fn()}
+        open={true}
+        onToggle={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+
+    // 收起态触发器明确标注当前所属服务商
+    expect(screen.getByTestId('model-config-trigger')).toHaveTextContent('OpenAI · gpt-4o')
+    // 下拉菜单两个同名选项分别带服务商前缀，且在线模式隐藏 Mock
+    expect(screen.getByRole('option', { name: 'OpenAI · gpt-4o' })).toBeTruthy()
+    const magpieOption = screen.getByRole('option', { name: 'Magpie · gpt-4o' })
+    expect(magpieOption).toBeTruthy()
+    expect(screen.queryByRole('option', { name: /Mock/ })).toBeNull()
+
+    // 点击跨服务商选项回传原始模型 ID 'gpt-4o'
+    fireEvent.click(magpieOption)
+    expect(onSelectProviderModel).toHaveBeenCalledWith('p-magpie', 'gpt-4o')
   })
 })

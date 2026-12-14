@@ -130,12 +130,8 @@ test.describe('F9 体验巡查修复回归 · issue #154 最近画布列表可�
     expect(await activeCanvasId(page)).toBe(thirdId)
     await expect(canvasTitle(page)).toHaveText('未命名画布 2')
 
-    // 删除当前画布：文案点名剩余里的第一个，确认后切过去
+    // 删除当前空白未命名草稿：与顶栏一致免确认直接移除，并切到剩余里的第一张
     await (await openItemMenu(page, thirdId)).getByTestId('recent-canvas-delete').click()
-    await expect(page.getByTestId('confirm-dialog-delete-canvas-destination')).toHaveText(
-      '删除后将切换到画布「未命名画布」。',
-    )
-    await page.getByTestId('confirm-dialog-delete-canvas-confirm').click()
     await expect(deleteDialog(page)).toHaveCount(0)
     await expect(page.getByTestId('right-workbench')).toBeVisible()
     expect(await activeCanvasId(page)).toBe(secondId)

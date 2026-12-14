@@ -221,11 +221,6 @@ export function ModelConfigSelect({
         : ''
   const mockLabel =
     modeOptions?.find((option) => option.value === 'mock')?.label ?? 'Mock（离线演示）'
-  const displayModel = isMock
-    ? mockLabel
-    : effectiveActiveModel !== ''
-      ? shortModelName(effectiveActiveModel)
-      : fallbackLabel
   const resolvedGroups: readonly ModelOptionGroup[] =
     modelGroups !== undefined && modelGroups.length > 0
       ? modelGroups.filter((group) => group.models.length > 0)
@@ -241,13 +236,36 @@ export function ModelConfigSelect({
         : []
   const hasConfiguredModels = resolvedGroups.length > 0
   const showGroupHeaders = resolvedGroups.length > 1
-  const shortNameCounts = new Map<string, number>()
-  for (const group of resolvedGroups) {
+  const providersByShortName = new Map<string, Set<string>>()
+  const sameGroupShortCounts = new Map<string, number>()
+  resolvedGroups.forEach((group, groupIndex) => {
+    const groupKey = group.profileId ?? `${group.providerLabel}-${groupIndex}`
     for (const modelId of group.models) {
-      const key = shortModelName(modelId)
-      shortNameCounts.set(key, (shortNameCounts.get(key) ?? 0) + 1)
+      const shortKey = shortModelName(modelId)
+      let providers = providersByShortName.get(shortKey)
+      if (providers === undefined) {
+        providers = new Set<string>()
+        providersByShortName.set(shortKey, providers)
+      }
+      providers.add(groupKey)
+      const localKey = `${groupKey}::${shortKey}`
+      sameGroupShortCounts.set(localKey, (sameGroupShortCounts.get(localKey) ?? 0) + 1)
     }
-  }
+  })
+  const activeGroup =
+    resolvedGroups.find((group) => group.isActiveProvider === true) ??
+    resolvedGroups.find((group) => group.models.includes(effectiveActiveModel))
+  const activeShortName = effectiveActiveModel !== '' ? shortModelName(effectiveActiveModel) : ''
+  const activeHasCrossProviderCollision =
+    activeShortName !== '' && (providersByShortName.get(activeShortName)?.size ?? 0) > 1
+  const activeProviderPrefix = activeGroup?.providerLabel ?? providerLabel
+  const displayModel = isMock
+    ? mockLabel
+    : effectiveActiveModel !== ''
+      ? activeHasCrossProviderCollision && activeProviderPrefix !== undefined
+        ? `${activeProviderPrefix} · ${activeShortName}`
+        : activeShortName
+      : fallbackLabel
   const hasMockOption =
     !hasConfiguredModels ||
     (isMock &&
@@ -300,19 +318,27 @@ export function ModelConfigSelect({
               >
                 {showGroupHeaders && <div className="model-group-label">{group.providerLabel}</div>}
                 {group.models.map((modelId) => {
+                  const groupKey = group.profileId ?? `${group.providerLabel}-${groupIndex}`
                   const shortName = shortModelName(modelId)
-                  const hasShortCollision = (shortNameCounts.get(shortName) ?? 0) > 1
-                  const primaryLabel = hasShortCollision ? modelId : shortName
+                  const hasCrossProviderCollision =
+                    (providersByShortName.get(shortName)?.size ?? 0) > 1
+                  const hasSameProviderCollision =
+                    (sameGroupShortCounts.get(`${groupKey}::${shortName}`) ?? 0) > 1
+                  const primaryLabel = hasCrossProviderCollision
+                    ? `${group.providerLabel} · ${hasSameProviderCollision ? modelId : shortName}`
+                    : hasSameProviderCollision
+                      ? modelId
+                      : shortName
                   const selected =
                     !isMock && (group.isActiveProvider ?? true) && effectiveActiveModel === modelId
                   const subtitle =
-                    !hasShortCollision && shortName !== modelId
-                      ? showGroupHeaders
+                    shortName !== modelId && !primaryLabel.endsWith(modelId)
+                      ? showGroupHeaders || hasCrossProviderCollision
                         ? modelId
                         : `${group.providerLabel} · ${modelId}`
-                      : showGroupHeaders
-                        ? undefined
-                        : group.providerLabel
+                      : !showGroupHeaders && !hasCrossProviderCollision
+                        ? group.providerLabel
+                        : undefined
                   return (
                     <button
                       key={`${group.profileId ?? groupIndex}:${modelId}`}

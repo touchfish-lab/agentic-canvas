@@ -2583,6 +2583,22 @@
   border-color: rgba(15, 23, 42, 0.14);
 }
 
+.workbench-toast-action {
+  padding: 2px 9px;
+  border: 1px solid var(--ac-line-strong, rgba(148, 163, 184, 0.36));
+  border-radius: 6px;
+  background: var(--ac-accent-soft, rgba(45, 74, 94, 0.14));
+  color: var(--ac-accent, #2d4a5e);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.workbench-toast-action:hover {
+  border-color: var(--ac-accent, #2d4a5e);
+}
+
 .workbench-toast-close {
   border: none;
   background: transparent;
@@ -4449,7 +4465,7 @@
 }
 
 .composer-model-trigger {
-  max-width: 150px;
+  max-width: 196px;
 }
 
 .composer-model-label {

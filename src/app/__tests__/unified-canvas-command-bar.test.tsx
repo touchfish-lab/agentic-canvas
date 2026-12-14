@@ -563,7 +563,8 @@ describe('统一画布指令栏（#192）', () => {
       draftText,
     )
 
-    // 进入专注无界模式后再从底部指令栏点击「侧边打开」，应自动退出专注并展开右侧栏
+    // 进入专注无界模式后再从底部指令栏点击「侧边打开」，应自动退出专注、展开右侧栏并保持左侧导航收起
+    const drawerPrefBeforeZen = window.localStorage.getItem('ac::workbench::drawer-open::v1')
     fireEvent.keyDown(window, { key: 'f', ctrlKey: true, shiftKey: true })
     const appShell = container.querySelector('.app-shell') as HTMLElement
     await waitFor(() => {
@@ -576,6 +577,8 @@ describe('统一画布指令栏（#192）', () => {
       expect(appShell.classList.contains('is-zen-mode')).toBe(false)
       expect(screen.getByTestId('command-bar-collapsed')).toBeTruthy()
     })
+    expect(appShell.classList.contains('has-collapsed-sidebar')).toBe(true)
+    expect(window.localStorage.getItem('ac::workbench::drawer-open::v1')).toBe(drawerPrefBeforeZen)
     expect(
       (
         within(screen.getByTestId('right-workbench')).getByLabelText(

@@ -57,6 +57,9 @@ export async function handlePersistenceApi(
 
     if (pathname === '/api/db/sessions') {
       if (method === 'GET') {
+        if (url.searchParams.get('pruneEmpty') === '1') {
+          service.pruneEmptyDraftSessions()
+        }
         return jsonResponse(200, {
           ...service.loadSessionsState(),
           autoHydrate,
@@ -85,6 +88,10 @@ export async function handlePersistenceApi(
         return jsonResponse(200, service.upsertSession(sessionId, body, isActive))
       }
       if (method === 'DELETE') {
+        if (url.searchParams.get('ifEmptyDraft') === '1') {
+          const deleted = service.deleteEmptyDraftSession(sessionId)
+          return jsonResponse(200, { ok: true, id: sessionId, deleted })
+        }
         const deleted = service.deleteSession(sessionId)
         if (!deleted) return jsonResponse(404, { error: '会话不存在' })
         return jsonResponse(200, { ok: true, id: sessionId })

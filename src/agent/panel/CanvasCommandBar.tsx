@@ -159,7 +159,6 @@ export interface CanvasCommandBarProps {
   readonly onUseTemplate: (templateId: string) => void
   /** 破冰卡「打开示例：含逻辑漏洞的订单状态流」回调 */
   readonly onOpenFlawedOrderSample: () => void
-  readonly composerShortcutHint?: string
   readonly thinkingEffort?: ThinkingEffort
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
   readonly modelControls?: WorkbenchModelProps
@@ -913,7 +912,7 @@ export function CanvasCommandBar({
             <input
               ref={importInputRef}
               type="file"
-              accept=".json,.repro.json,.mmd,.mermaid,application/json,text/plain"
+              accept=".json,.repro.json,.mmd,.mermaid,application/json"
               data-testid="agent-import-input"
               style={{ display: 'none' }}
               onChange={(event) => {

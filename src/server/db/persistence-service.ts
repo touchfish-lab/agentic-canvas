@@ -42,6 +42,8 @@ export interface PersistedCanvasSession {
   readonly document: CanvasDocument
   readonly transactions: readonly AttributedTransaction[]
   readonly updatedAt: number
+  /** 该画布在 `agent_session_events` 表中是否存在持久化的对话事件 */
+  readonly hasAgentEvents?: boolean
 }
 
 export interface PersistedSessionsState {
@@ -63,6 +65,11 @@ export interface DatabaseHealthSummary {
 }
 
 const VALID_ELEMENT_TYPES = new Set(['text', 'shape', 'image', 'connector', 'scene'])
+const DEFAULT_UNTITLED_TITLE_PATTERN = /^未命名画布(?: \d+)?$/
+
+function isDefaultUntitledTitle(title: string): boolean {
+  return DEFAULT_UNTITLED_TITLE_PATTERN.test(title.trim())
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -257,14 +264,60 @@ export class PersistenceService {
     }
   }
 
+  private isEmptyDraftRow(row: {
+    readonly id: string
+    readonly title: string
+    readonly document: CanvasDocument
+  }): boolean {
+    if (!isDefaultUntitledTitle(row.title)) return false
+    if (Object.keys(row.document.elements).length > 0) return false
+    if (this.transactionsRepo.findBySessionId(row.id, 1).length > 0) return false
+    if (this.agentEventsRepo.findBySessionId(row.id, 1).length > 0) return false
+    return true
+  }
+
+  /**
+   * 原子清理历史残留的空白未命名草稿：在同一 SQLite 事务内复核默认标题、空文档、无事务且无 Agent 事件后再删除，
+   * 绝不级联误删仅含对话记录的会话。
+   */
+  public pruneEmptyDraftSessions(): readonly string[] {
+    const removed: string[] = []
+    this.dbManager.runInTransaction(() => {
+      for (const row of this.sessionsRepo.findAll()) {
+        if (!this.isEmptyDraftRow(row)) continue
+        if (this.sessionsRepo.deleteById(row.id)) {
+          removed.push(row.id)
+        }
+      }
+    })
+    return removed
+  }
+
+  /**
+   * 条件删除单个空草稿会话：仅当事务内复核仍为空白未命名、无元素、无事务且无 Agent 事件时才删除。
+   */
+  public deleteEmptyDraftSession(sessionId: string): boolean {
+    const trimmedId = sessionId.trim()
+    if (trimmedId === '') {
+      throw new PersistenceValidationError('画布会话 ID 不能为空')
+    }
+    return this.dbManager.runInTransaction(() => {
+      const row = this.sessionsRepo.findById(trimmedId)
+      if (row === null || !this.isEmptyDraftRow(row)) return false
+      return this.sessionsRepo.deleteById(trimmedId)
+    })
+  }
+
   public loadSessionsState(): PersistedSessionsState {
     const sessionRows = this.sessionsRepo.findAll()
+    const sessionsWithEvents = this.agentEventsRepo.findSessionIdsWithEvents()
     const sessions: PersistedCanvasSession[] = sessionRows.map((row) => ({
       id: row.id,
       title: row.title,
       document: row.document,
       transactions: this.transactionsRepo.findBySessionId(row.id, DEFAULT_MAX_SESSION_TRANSACTIONS),
       updatedAt: row.updatedAt,
+      ...(sessionsWithEvents.has(row.id) ? { hasAgentEvents: true } : {}),
     }))
     return {
       sessions,

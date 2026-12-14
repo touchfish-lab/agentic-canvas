@@ -167,7 +167,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   {
     id: 'F5.2',
     domain: 'F5 审计与定向撤销',
-    title: '人机混编后按 episode 二次确认撤回 AI 轮次且保留人工独立新增',
+    title: '人机混编后按 episode 一键撤回 AI 轮次（含影响摘要与恢复入口）且保留人工独立新增',
   },
 
   // F6 · 多人实时协同与断网降级重连（3 项）

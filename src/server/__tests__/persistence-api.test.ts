@@ -222,4 +222,84 @@ describe('PersistenceService 与 /api/db/* 处理器', () => {
     )
     expect(((await disabledRes.json()) as { autoHydrate: boolean }).autoHydrate).toBe(false)
   })
+
+  it('服务端事务原子清理空草稿：保留纯对话画布与读取后新增内容的会话，仅清理真正空草稿', async () => {
+    // 1. 仅含对话记录的未命名画布占位行（saveAgentEvents 自动创建）
+    service.saveAgentEvents('chat-only', {
+      events: [{ id: 'ev-chat-1', turnId: 'turn-1', kind: 'user', at: 1000, text: '你好' }],
+    })
+    // 2. 真正的空白未命名草稿（无元素、无事务、无对话）
+    service.upsertSession('true-empty', {
+      id: 'true-empty',
+      title: '未命名画布',
+      document: createEmptyCanvasDocument({ id: 'true-empty', title: '未命名画布' }),
+      transactions: [],
+      updatedAt: 900,
+    })
+    // 3. 初始为空的草稿，但在发起条件删除前新增了内容
+    service.upsertSession('grew-later', {
+      id: 'grew-later',
+      title: '未命名画布 2',
+      document: createEmptyCanvasDocument({ id: 'grew-later', title: '未命名画布 2' }),
+      transactions: [],
+      updatedAt: 950,
+    })
+
+    // 模拟前端读取列表快照后，grew-later 在服务端新增了一条元素
+    const docWithNode = createEmptyCanvasDocument({ id: 'grew-later', title: '未命名画布 2' })
+    service.upsertSession('grew-later', {
+      id: 'grew-later',
+      title: '未命名画布 2',
+      document: {
+        ...docWithNode,
+        elements: {
+          'shape-1': {
+            id: 'shape-1',
+            type: 'shape',
+            shape: 'rectangle',
+            position: { x: 10, y: 10 },
+            size: { width: 120, height: 60 },
+            style: {},
+          },
+        },
+      },
+      transactions: [],
+      updatedAt: 1100,
+    })
+
+    // 条件删除对纯对话和新增内容的会话均应拒绝删除（返回 deleted: false）
+    const delChat = await handlePersistenceApi(
+      new Request('http://127.0.0.1/api/db/sessions/chat-only?ifEmptyDraft=1', {
+        method: 'DELETE',
+      }),
+      service,
+    )
+    expect(delChat.status).toBe(200)
+    expect(((await delChat.json()) as { deleted: boolean }).deleted).toBe(false)
+
+    const delGrew = await handlePersistenceApi(
+      new Request('http://127.0.0.1/api/db/sessions/grew-later?ifEmptyDraft=1', {
+        method: 'DELETE',
+      }),
+      service,
+    )
+    expect(delGrew.status).toBe(200)
+    expect(((await delGrew.json()) as { deleted: boolean }).deleted).toBe(false)
+
+    // GET /api/db/sessions?pruneEmpty=1 原子清理 true-empty，但保留 chat-only（带 hasAgentEvents）与 grew-later
+    const prunedRes = await handlePersistenceApi(
+      new Request('http://127.0.0.1/api/db/sessions?pruneEmpty=1'),
+      service,
+    )
+    expect(prunedRes.status).toBe(200)
+    const prunedBody = (await prunedRes.json()) as {
+      sessions: Array<{ id: string; hasAgentEvents?: boolean }>
+    }
+    const ids = prunedBody.sessions.map((s) => s.id)
+    expect(ids).toContain('chat-only')
+    expect(ids).toContain('grew-later')
+    expect(ids).not.toContain('true-empty')
+    expect(prunedBody.sessions.find((s) => s.id === 'chat-only')?.hasAgentEvents).toBe(true)
+    expect(service.loadAgentEvents('chat-only')).toHaveLength(1)
+  })
 })
