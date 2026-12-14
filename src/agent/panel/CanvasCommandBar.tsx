@@ -1,4 +1,4 @@
-import { useComposerDraft } from './useComposerDraft'
+import { useComposerInput, useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 /**
  * 统一画布指令栏（issue #192）：全应用唯一的画布主 Agent 输入入口，挂载于 `WorkbenchShell.commandBar` 插槽。
@@ -248,7 +248,13 @@ export function CanvasCommandBar({
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
-  const composerInputRef = useRef<HTMLTextAreaElement>(null)
+  const isCollapsed = !isEmptyCanvas && effectiveCollapsed
+  const isMultiline = isEmptyCanvas || multilineExpanded
+  const { composerInputRef, caret, setSelection, restoreRef } = useComposerInput(
+    input,
+    isCollapsed,
+    isMultiline,
+  )
   const contextControlRef = useRef<AddContextControlHandle>(null)
   const pastedInLauncherRef = useRef(false)
 
@@ -384,7 +390,7 @@ export function CanvasCommandBar({
   }, [effectiveReferencedIds, onActiveContextRefsChange])
 
   const composerBlocked = busy || locked || pendingApproval !== null
-  const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, true)
+  const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, true, caret)
   const triggerKey = inlineTriggerKey(inlineTrigger)
   const inlineActive = inlineTrigger !== null && dismissedTriggerKey !== triggerKey
   const effectivePopupMode: ComposerPopupMode = composerBlocked
@@ -418,26 +424,36 @@ export function CanvasCommandBar({
           : [...current, element.id]
       })
       if (inlineActive && inlineTrigger !== null) {
+        restoreRef.current = inlineTrigger.startIndex
         setInput((current) => stripInlineTrigger(current, inlineTrigger))
       }
       setDismissedTriggerKey(null)
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger, popupMode, setInput, setManualMentionIds],
+    [
+      composerInputRef,
+      restoreRef,
+      inlineActive,
+      inlineTrigger,
+      popupMode,
+      setInput,
+      setManualMentionIds,
+    ],
   )
 
   const handleSelectSkill = useCallback(
     (skill: CanvasSkill) => {
       setActiveSkill(skill)
       if (inlineActive && inlineTrigger !== null) {
+        restoreRef.current = inlineTrigger.startIndex
         setInput((current) => stripInlineTrigger(current, inlineTrigger))
       }
       setDismissedTriggerKey(null)
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger, setInput, setActiveSkill],
+    [composerInputRef, restoreRef, inlineActive, inlineTrigger, setInput, setActiveSkill],
   )
 
   const handleHoverElement = useCallback(
@@ -542,7 +558,14 @@ export function CanvasCommandBar({
         dispatchPrompt(composed, [], refs)
       },
     }),
-    [composerBlocked, dispatchPrompt, elementById, setCollapsed, setManualMentionIds],
+    [
+      composerInputRef,
+      composerBlocked,
+      dispatchPrompt,
+      elementById,
+      setCollapsed,
+      setManualMentionIds,
+    ],
   )
 
   const handleSubmit = () => {
@@ -640,8 +663,6 @@ export function CanvasCommandBar({
     effectiveReferencedElements.length > 0 &&
     selectedIds.length > 0
 
-  const isCollapsed = !isEmptyCanvas && effectiveCollapsed
-  const isMultiline = isEmptyCanvas || multilineExpanded || input.includes('\n')
   const canSend =
     !locked &&
     (input.trim() !== '' ||
@@ -738,9 +759,17 @@ export function CanvasCommandBar({
           handleSubmit()
         }}
         onDragOver={(event) => {
-          if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+          if (event.dataTransfer.types.includes('Files')) {
+            event.preventDefault()
+            if (!busy && !locked) event.currentTarget.dataset.dragging = 'true'
+          }
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+            delete event.currentTarget.dataset.dragging
         }}
         onDrop={(event) => {
+          delete event.currentTarget.dataset.dragging
           if (busy || locked) return
           const files = imageFilesFromTransfer(event.dataTransfer)
           if (files.length === 0) return
@@ -810,9 +839,19 @@ export function CanvasCommandBar({
             aria-label="指令输入"
             data-agent-input
             className={`composer-input command-bar-input${isMultiline ? ' is-multiline' : ''}`}
-            rows={isEmptyCanvas ? 3 : isMultiline ? 3 : 1}
+            rows={isMultiline ? 3 : 1}
             value={input}
+            onSelect={(event) =>
+              setSelection({
+                value: event.currentTarget.value,
+                caret: event.currentTarget.selectionStart,
+              })
+            }
             onChange={(event) => {
+              setSelection({
+                value: event.currentTarget.value,
+                caret: event.currentTarget.selectionStart,
+              })
               setDismissedTriggerKey(null)
               if (launcherHint !== null) setLauncherHint(null)
               if (event.target.value.trim() === '') {
