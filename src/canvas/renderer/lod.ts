@@ -5,7 +5,7 @@
  */
 
 /** 远景 / 近景阈值：scale < FAR 为远景，FAR ≤ scale < NEAR 为中景，≥ NEAR 为近景 */
-export const LOD_FAR_SCALE = 0.5
+export const LOD_FAR_SCALE = 0.35
 export const LOD_NEAR_SCALE = 1.0
 /** 远景标题字号补偿上限，避免 0.25 缩放下 4 倍放大溢出节点 */
 export const LOD_FAR_FONT_SIZE_MAX = 32

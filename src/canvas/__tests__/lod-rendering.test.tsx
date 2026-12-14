@@ -144,6 +144,27 @@ describe('LOD 常量驱动纯函数（#200）', () => {
     expect(lodLabelFontSize(14, 0.3, 'far')).toBe(LOD_FAR_FONT_SIZE_MAX)
     expect(lodLabelScale(14, 0.3, 'far')).toBeCloseTo(LOD_FAR_FONT_SIZE_MAX / 14, 5)
     expect(lodLabelScale(14, 0.3, 'far')).toBeGreaterThanOrEqual(1)
+    // 48% 适配缩放保留在中景，不误触发远景连线隐藏与标题裁切
+    expect(resolveLod(0.48)).toBe('mid')
+  })
+
+  it('远景约束在图形框内的标题字号按可用宽度封顶，避免 5 字短标题被撑爆截断', () => {
+    const store = seedElements([
+      {
+        ...shapeElement(),
+        id: 'req-node',
+        position: { x: 100, y: 100 },
+        size: { width: 148, height: 54 },
+        text: '客户端请求',
+      },
+    ])
+    const { container } = render(<CanvasView store={store} lod="far" viewportScale={0.3} />)
+    const labelDiv = container.querySelector(
+      '[data-element-id="req-node"] [data-role="element-label"]',
+    ) as HTMLElement
+    const fontSize = Number.parseFloat(labelDiv.style.fontSize)
+    expect(fontSize).toBeGreaterThan(14)
+    expect(fontSize * 5).toBeLessThanOrEqual(148 - 16)
   })
 })
 

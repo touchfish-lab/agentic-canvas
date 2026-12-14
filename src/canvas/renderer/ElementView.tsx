@@ -66,6 +66,26 @@ function fitFontSize(text: string, width: number, height: number, base: number):
   return Math.max(9, Math.floor((base * maxLines) / lineCount))
 }
 
+/**
+ * 远景单行图形标签字号按节点可用宽度封顶, 避免 1/scale 补偿把 5~8 字短标题撑爆截成 `...`。
+ */
+function fitConstrainedFarFontSize(
+  title: string,
+  width: number,
+  base: number,
+  compensated: number,
+): number {
+  if (title === '' || compensated <= base) return compensated
+  const usableWidth = Math.max(1, width - 16)
+  const visualEms = Math.min(
+    10,
+    Array.from(title).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.04 : 0.6), 0),
+  )
+  if (visualEms <= 0) return compensated
+  const maxWithoutChop = Math.floor(usableWidth / visualEms)
+  return Math.max(base, Math.min(compensated, maxWithoutChop))
+}
+
 function ElementLabel({
   text,
   x,
@@ -115,8 +135,11 @@ function ElementLabel({
   const isFar = lod === 'far'
   const display = lodDisplayText(text, lod)
   const singleLine = isFar && constrainToNode
+  const farCompensated = lodLabelFontSize(fontSize, viewportScale, lod)
   const labelFontSize = isFar
-    ? lodLabelFontSize(fontSize, viewportScale, lod)
+    ? singleLine
+      ? fitConstrainedFarFontSize(display, width, fontSize, farCompensated)
+      : farCompensated
     : fitFontSize(display, width, height, fontSize)
   const labelScale = singleLine ? 1 : lodLabelScale(fontSize, viewportScale, lod)
   const labelWidth = Math.max(1, width * labelScale)
