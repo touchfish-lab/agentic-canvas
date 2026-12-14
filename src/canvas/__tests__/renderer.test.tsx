@@ -537,4 +537,50 @@ describe('瞬态高亮叠加层的悬空连线守卫（issue #195 B 线 review�
       container.querySelector('[data-element-id="other"]')?.getAttribute('data-transient-dimmed'),
     ).toBe('true')
   })
+
+  it('双击落在图形坐标但 event.target 为背景/覆盖层时回退几何命中该图形，不误建独立文本 (#289)', () => {
+    const store = createCanvasStore()
+    store.applyTransaction({
+      id: 'tx-dbl-hit',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-dbl-hit',
+      hlc: createHlc(),
+      operations: [{ kind: 'create', element: shape('rect-hit', 'rectangle', 100, 100) }],
+    })
+    const onElementDoubleClick = vi.fn()
+    const onCanvasDoubleClick = vi.fn()
+    const { container } = render(
+      <CanvasView
+        store={store}
+        width={1200}
+        height={800}
+        onElementDoubleClick={onElementDoubleClick}
+        onCanvasDoubleClick={onCanvasDoubleClick}
+      />,
+    )
+
+    const svg = container.querySelector('svg')!
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1200,
+      bottom: 800,
+      width: 1200,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    const bg = container.querySelector('[data-role="canvas-background"]')!
+    // 模拟真实浏览器双击时事件 target 落在背景/选中覆盖层，但坐标处于 rect-hit (100..220, 100..160) 内
+    fireEvent.doubleClick(bg, { clientX: 140, clientY: 125 })
+    expect(onElementDoubleClick).toHaveBeenCalledTimes(1)
+    expect(onElementDoubleClick).toHaveBeenCalledWith('rect-hit')
+    expect(onCanvasDoubleClick).not.toHaveBeenCalled()
+
+    // 双击真正空白区域仍调用 onCanvasDoubleClick
+    fireEvent.doubleClick(bg, { clientX: 600, clientY: 500 })
+    expect(onCanvasDoubleClick).toHaveBeenCalledTimes(1)
+  })
 })

@@ -927,11 +927,17 @@
 }
 
 .app-shell .canvas-command-bar .command-bar-shell {
+  position: relative;
   margin: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+
+/* 让底部指令栏的 @ 提及 / / 技能 / + 菜单锚定到整个指令框顶部上方，不压住 textarea */
+.app-shell .canvas-command-bar .ctx-add-wrap {
+  position: static;
 }
 
 .app-shell .canvas-command-bar .command-bar-shell:focus-within {

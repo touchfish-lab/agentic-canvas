@@ -546,6 +546,7 @@ export function AddContextControl({
                       }}
                       onMouseMove={() => emitHover(item.id)}
                       onMouseLeave={() => emitHover(null)}
+                      onMouseDown={(event) => event.preventDefault()}
                       onClick={() => selectMentionOption(item)}
                     >
                       <span className="ctx-option-badge">
@@ -609,6 +610,7 @@ export function AddContextControl({
                     data-testid={`skill-option-${skill.id}`}
                     className={`ctx-picker-option is-skill${selected ? ' selected' : ''}${active ? ' is-active' : ''}`}
                     onMouseEnter={() => setActiveState({ key: listKey, index: idx })}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => selectSkillOption(skill)}
                   >
                     <span className="ctx-option-badge">/{skill.command}</span>
