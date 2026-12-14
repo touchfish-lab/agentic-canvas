@@ -183,6 +183,8 @@ export interface CanvasViewProps {
   readonly contextHaloIds?: readonly string[]
   /** Frame「重排」按钮:复用 reflow_scene 能力 */
   readonly onReflowScene?: (sceneId: string) => void
+  /** 点击画布场景框标题栏「编辑」按钮时直达结构化场景编辑器 */
+  readonly onEditScene?: (sceneId: string) => void
   /** 归属节点拖出 Frame:位置 + 解绑由组装层放在同一条事务 */
   readonly onSceneDetach?: (detach: {
     readonly id: string
@@ -425,6 +427,14 @@ function renderStreamingGhostNode(
   )
 
   const label = ghost.text?.trim()
+  const maxChars = Math.max(2, Math.min(24, Math.floor(Math.max(0, w - 16) / 11)))
+  const displayLabel =
+    label !== undefined && label !== ''
+      ? label.length > maxChars
+        ? `${label.slice(0, maxChars)}…`
+        : label
+      : ''
+  const clipId = `ghost-clip-${ghost.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`
   return (
     <g
       key={ghost.key}
@@ -435,17 +445,25 @@ function renderStreamingGhostNode(
       pointerEvents="none"
     >
       {outline}
-      {label !== undefined && label !== '' && (
-        <text
-          x={cx}
-          y={cy + 4}
-          textAnchor="middle"
-          fontSize={12}
-          fill={textColor}
-          pointerEvents="none"
-        >
-          {label.length > 24 ? `${label.slice(0, 24)}…` : label}
-        </text>
+      {displayLabel !== '' && w > 12 && h > 8 && (
+        <>
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={x + 4} y={y + 2} width={Math.max(1, w - 8)} height={Math.max(1, h - 4)} />
+            </clipPath>
+          </defs>
+          <text
+            x={cx}
+            y={cy + 4}
+            textAnchor="middle"
+            fontSize={12}
+            fill={textColor}
+            clipPath={`url(#${clipId})`}
+            pointerEvents="none"
+          >
+            {displayLabel}
+          </text>
+        </>
       )}
     </g>
   )
@@ -482,6 +500,7 @@ export function CanvasView({
   onContextDrop,
   contextHaloIds,
   onReflowScene,
+  onEditScene,
   onSceneDetach,
   onSceneFrameMove,
   children,
@@ -1932,6 +1951,7 @@ export function CanvasView({
           canvasTheme={canvasTheme}
           // 平移/创建手势期间禁用重排:按钮同时消失,避免误触工具事务
           onReflowScene={interactionDisabled ? undefined : onReflowScene}
+          onEditScene={interactionDisabled ? undefined : onEditScene}
           onFrameTitlePointerDown={onSceneFrameMove === undefined ? undefined : beginFrameDrag}
         />
         <g data-layer="connectors">

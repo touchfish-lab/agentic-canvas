@@ -5470,6 +5470,7 @@ function WorkspaceShell({
                     onElementMove={(id, position) => commitUpdate(id, { position })}
                     onElementsMove={commitBatchMoves}
                     onReflowScene={handleReflowScene}
+                    onEditScene={setEditingSceneId}
                     onSceneDetach={handleSceneDetach}
                     onSceneFrameMove={commitBatchMoves}
                     onElementResize={(id, geometry) =>

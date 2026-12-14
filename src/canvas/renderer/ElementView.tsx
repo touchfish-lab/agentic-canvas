@@ -282,6 +282,8 @@ function TextElementView({
         opacity={style.opacity}
         lod={lod}
         viewportScale={viewportScale}
+        // 属于结构化场景的密集文本行（如参数卡/对比表）在远景缩放下约束在自身盒内，避免放大溢出重叠
+        constrainToNode={element.sceneId !== undefined}
       />
     </>
   )
