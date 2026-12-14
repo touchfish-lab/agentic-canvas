@@ -272,7 +272,7 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
     })
     expect(container.querySelector('g[data-layer="change-receipt-glow"]')).toBeNull()
 
-    // 第二轮局部排布后通过检查器人工改一张卡片文字，再点击回执「撤回此轮」，人工修改保留
+    // 第二轮局部排布后通过检查器人工改一张卡片文字，再从操作日志「撤回此轮」，人工修改保留
     const dockedInput = within(screen.getByTestId('right-workbench')).getByLabelText('指令输入')
     fireEvent.change(dockedInput, { target: { value: '把元素纵向排列整理' } })
     fireEvent.click(
@@ -295,10 +295,11 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
     fireEvent.blur(textEditor!)
     expect(container.textContent).toContain('人工修改后的文字')
 
-    fireEvent.click(screen.getByTestId('change-receipt-revert'))
-    await waitFor(() => {
-      expect(screen.queryByTestId('change-receipt')).toBeNull()
-    })
+    expect(screen.queryByTestId('change-receipt')).toBeNull()
+    fireEvent.click(screen.getByTestId('right-tab-audit'))
+    const timeline = await screen.findByTestId('audit-timeline')
+    fireEvent.click(within(timeline).getAllByTestId(/^audit-revert-/)[0]!)
+    expect(await within(timeline).findByText('已撤回')).toBeInTheDocument()
     expect(container.textContent).toContain('人工修改后的文字')
   })
 
