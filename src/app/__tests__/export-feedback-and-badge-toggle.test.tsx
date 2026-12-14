@@ -220,8 +220,8 @@ describe('导出菜单的「包含来源标记」开关（issue #161）', () => 
     // 1. 首次打开：关闭，且没有写过偏好
     openExportMenu()
     const popover = screen.getByTestId('export-popover')
-    const toggle = within(popover).getByTestId('export-attribution-switch') as HTMLInputElement
-    expect(toggle.checked).toBe(false)
+    const toggle = within(popover).getByTestId('export-attribution-switch')
+    expect(toggle).not.toBeChecked()
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(toggle.getAttribute('role')).toBe('switch')
     expect(window.localStorage.getItem(EXPORT_INCLUDE_BADGE_KEY)).toBeNull()

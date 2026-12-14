@@ -4,6 +4,29 @@
    颜色接近中性灰白工具,强调色使用克制的墨绿。
    ========================================================================== */
 
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@theme inline {
+  --color-bg: var(--ac-bg, var(--bg));
+  --color-panel: var(--ac-panel, var(--surface));
+  --color-panel-2: var(--ac-panel-2, var(--surface-2));
+  --color-elevated: var(--ac-elevated, var(--surface));
+  --color-line: var(--ac-line, var(--line));
+  --color-line-strong: var(--ac-line-strong, var(--line-strong));
+  --color-text: var(--ac-text, var(--text));
+  --color-muted: var(--ac-muted, var(--muted));
+  --color-dim: var(--ac-dim, var(--dim));
+  --color-accent: var(--ac-accent, var(--accent));
+  --color-accent-text: var(--ac-accent-text, #ffffff);
+  --color-accent-soft: var(--ac-accent-soft, var(--accent-soft));
+  --color-ai: var(--ac-ai, #4f46e5);
+  --color-ai-soft: var(--ac-ai-soft, rgba(79, 70, 229, 0.1));
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+}
+
 :root {
   --bg: #f3f4f6;
   --bg-2: #e9ebef;
@@ -40,75 +63,77 @@
   --radius-sm: 9px;
 }
 
-* {
-  box-sizing: border-box;
-}
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
 
-html,
-body,
-#root {
-  height: 100%;
-}
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
 
-body {
-  margin: 0;
-  overflow: hidden;
-  background: var(--bg);
-  color: var(--text);
-  font-family:
-    'Plus Jakarta Sans',
-    -apple-system,
-    BlinkMacSystemFont,
-    'SF Pro Text',
-    'SF Pro Display',
-    'PingFang SC',
-    'HarmonyOS Sans',
-    'Noto Sans SC',
-    'Hiragino Sans GB',
-    sans-serif;
-  font-size: var(--fs-body);
-  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-}
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family:
+      'Plus Jakarta Sans',
+      -apple-system,
+      BlinkMacSystemFont,
+      'SF Pro Text',
+      'SF Pro Display',
+      'PingFang SC',
+      'HarmonyOS Sans',
+      'Noto Sans SC',
+      'Hiragino Sans GB',
+      sans-serif;
+    font-size: var(--fs-body);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
 
-button,
-input,
-textarea {
-  font: inherit;
-}
+  button,
+  input,
+  textarea {
+    font: inherit;
+  }
 
-button {
-  border: 0;
-  background: none;
-  color: inherit;
-  cursor: pointer;
-}
+  button {
+    border: 0;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+  }
 
-button:disabled {
-  cursor: not-allowed;
-}
+  button:disabled {
+    cursor: not-allowed;
+  }
 
-button:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-summary:focus-visible {
-  outline: 2px solid rgba(15, 118, 110, 0.35);
-  outline-offset: 2px;
-}
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible {
+    outline: 2px solid rgba(15, 118, 110, 0.35);
+    outline-offset: 2px;
+  }
 
-/* 输入/文本域不使用矩形焦点框:用 caret + 局部微光/背景表达焦点 */
-.landing-input:focus-visible,
-.canvas-agent-input:focus-visible,
-.composer-input:focus-visible {
-  outline: none;
-  outline-offset: 0;
-  box-shadow: none;
-}
+  /* 输入/文本域不使用矩形焦点框:用 caret + 局部微光/背景表达焦点 */
+  .landing-input:focus-visible,
+  .canvas-agent-input:focus-visible,
+  .composer-input:focus-visible {
+    outline: none;
+    outline-offset: 0;
+    box-shadow: none;
+  }
 
-::selection {
-  background: rgba(15, 118, 110, 0.18);
+  ::selection {
+    background: rgba(15, 118, 110, 0.18);
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -4305,6 +4330,7 @@ summary:focus-visible {
   position: relative;
   width: 38px;
   height: 21px;
+  padding: 0;
   flex: 0 0 auto;
   border: 1px solid var(--ac-line-strong, rgba(255, 255, 255, 0.16));
   border-radius: 999px;
@@ -4315,8 +4341,8 @@ summary:focus-visible {
     border-color 180ms ease;
 }
 
-.settings-switch::after {
-  content: '';
+.settings-switch [data-slot='switch-thumb'] {
+  display: block;
   position: absolute;
   top: 2px;
   left: 2px;
@@ -4324,17 +4350,20 @@ summary:focus-visible {
   height: 15px;
   border-radius: 50%;
   background: var(--ac-muted, #8b93a3);
+  pointer-events: none;
   transition:
     transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
     background 180ms ease;
 }
 
-.settings-switch:checked {
+.settings-switch:checked,
+.settings-switch[data-state='checked'] {
   border-color: var(--ac-accent, #7c9eff);
   background: var(--ac-accent, #7c9eff);
 }
 
-.settings-switch:checked::after {
+.settings-switch:checked [data-slot='switch-thumb'],
+.settings-switch[data-state='checked'] [data-slot='switch-thumb'] {
   transform: translateX(17px);
   background: var(--ac-accent-text, #ffffff);
 }

@@ -5,6 +5,7 @@
  */
 
 import { useState, type FormEvent } from 'react'
+import { Switch } from '@components/ui/switch'
 import {
   WEB_SEARCH_PROVIDERS,
   saveWebSearchSettings,
@@ -245,15 +246,15 @@ export function WebSearchSettingsSection({
           >
             {savedSearch?.configured ? `已启用 · ${activeEngineLabel}` : '未配置'}
           </span>
-          <input
-            type="checkbox"
+          <Switch
+            unstyled
             className="settings-switch"
             aria-label="启用联网搜索"
             data-testid="websearch-enabled-switch"
             checked={enabled}
             disabled={controlsDisabled}
-            onChange={(event) => {
-              updateDraft({ enabled: event.target.checked })
+            onCheckedChange={(checked) => {
+              updateDraft({ enabled: checked })
               setStatusMessage(null)
             }}
           />

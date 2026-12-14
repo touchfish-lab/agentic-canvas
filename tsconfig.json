@@ -21,7 +21,9 @@
       "@canvas/*": ["./src/canvas/*"],
       "@agent/*": ["./src/agent/*"],
       "@tools/*": ["./src/tools/*"],
-      "@app/*": ["./src/app/*"]
+      "@app/*": ["./src/app/*"],
+      "@components/*": ["./src/components/*"],
+      "@lib/*": ["./src/lib/*"]
     }
   },
   "include": ["src", "vite.config.ts", "vitest.config.ts"],

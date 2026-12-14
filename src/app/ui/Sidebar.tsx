@@ -13,6 +13,8 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
+import { Kbd } from '@components/ui/kbd'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@components/ui/tooltip'
 import {
   CopyIcon,
   EditIcon,
@@ -327,7 +329,7 @@ export function Sidebar({
         >
           <SearchIcon size={13} />
           <span>搜索元素或命令…</span>
-          <kbd>{formatShortcut(['mod', 'k'])}</kbd>
+          <Kbd unstyled>{formatShortcut(['mod', 'k'])}</Kbd>
         </button>
       )}
 
@@ -384,9 +386,7 @@ export function Sidebar({
               {candidate ? (
                 <>
                   {index + 1} / {matches.length} · ↑↓ 选择 · 回车打开
-                  <span style={{ position: 'absolute', clipPath: 'inset(50%)' }}>
-                    {candidate.title}
-                  </span>
+                  <span className="sr-only">{candidate.title}</span>
                 </>
               ) : (
                 '没有匹配的画布，试试更短的名称'
@@ -569,20 +569,27 @@ export function Sidebar({
       <div className="sidebar-spacer" />
 
       <div className="sidebar-footer">
-        <button
-          type="button"
-          className={`sidebar-settings-btn${settingsOpen ? ' active' : ''}`}
-          aria-label="设置"
-          aria-expanded={settingsOpen}
-          title={withShortcutHint('设置', ['mod', ','])}
-          onClick={onOpenSettings}
-        >
-          <SettingsIcon size={15} />
-          {!collapsed && <span>设置</span>}
-          {!collapsed && showCollabBadge && (
-            <span className="sidebar-settings-badge">{collabSummary}</span>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              className={`sidebar-settings-btn${settingsOpen ? ' active' : ''}`}
+              aria-label="设置"
+              aria-expanded={settingsOpen}
+              title={withShortcutHint('设置', ['mod', ','])}
+              onClick={onOpenSettings}
+            >
+              <SettingsIcon size={15} />
+              {!collapsed && <span>设置</span>}
+              {!collapsed && showCollabBadge && (
+                <span className="sidebar-settings-badge">{collabSummary}</span>
+              )}
+            </button>
+          </TooltipTrigger>
+          {collapsed && (
+            <TooltipContent side="right">{withShortcutHint('设置', ['mod', ','])}</TooltipContent>
           )}
-        </button>
+        </Tooltip>
       </div>
     </aside>
   )
