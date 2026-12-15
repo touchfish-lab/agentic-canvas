@@ -1,19 +1,27 @@
 import { expect, test } from '@playwright/test'
 import { openBlankCanvasWorkspace } from '../helpers/workbench'
 
-test('@F2.6 键盘筛选画廊、套用季度路线图再一次撤销', async ({ page }) => {
+test('@F2.15 键盘筛选画廊、套用季度路线图再一次撤销', async ({ page }) => {
   await openBlankCanvasWorkspace(page)
   await page.getByTestId('template-gallery-open').click()
-  const all = page.getByTestId('template-gallery-filter-all')
-  await all.focus()
-  await page.keyboard.press('ArrowLeft')
-  await expect(page.getByTestId('template-gallery-filter-mindmap')).toBeFocused()
-  await page.keyboard.press('Home')
-  await expect(all).toBeFocused()
-  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
-  const planning = page.getByTestId('template-gallery-filter-planning')
-  await expect(planning).toBeFocused()
-  await expect(planning).toHaveAttribute('aria-checked', 'true')
+  const filter = (id: string) => page.getByTestId(`template-gallery-filter-${id}`)
+  await filter('all').focus()
+  for (const [key, id] of [
+    ['End', 'mindmap'],
+    ['ArrowDown', 'all'],
+    ['ArrowUp', 'mindmap'],
+    ['ArrowLeft', 'compare'],
+    ['Home', 'all'],
+    ['ArrowRight', 'flow'],
+    ['ArrowDown', 'architecture'],
+    ['ArrowRight', 'planning'],
+  ] as const) {
+    await page.keyboard.press(key)
+    await expect(filter(id)).toBeFocused()
+    await expect(filter(id)).toHaveAttribute('aria-checked', 'true')
+    await expect(filter(id)).toHaveAttribute('tabindex', '0')
+    await expect(page.locator('.template-gallery-filter[tabindex="0"]')).toHaveCount(1)
+  }
   await expect(page.locator('.gallery-card')).toHaveCount(1)
   await page.keyboard.press('Tab')
   await expect(page.getByTestId('template-gallery-use-roadmap')).toBeFocused()

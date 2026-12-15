@@ -110,6 +110,39 @@ describe('模板画廊弹窗（#296）', () => {
     expect(onUseTemplate).toHaveBeenCalledWith('roadmap' satisfies TemplateId)
   })
 
+  it('四个方向键和首尾键同步移动唯一的 Tab 入口、选中态和模板列表', () => {
+    render(<TemplateGalleryModal onClose={vi.fn()} onUseTemplate={vi.fn()} />)
+    const radios = screen.getAllByRole('radio')
+    let current = screen.getByTestId('template-gallery-filter-all')
+    current.focus()
+    for (const [key, id, count] of [
+      ['ArrowLeft', 'mindmap', 1],
+      ['ArrowRight', 'all', 6],
+      ['End', 'mindmap', 1],
+      ['Home', 'all', 6],
+      ['ArrowDown', 'flow', 2],
+      ['ArrowUp', 'all', 6],
+    ] as const) {
+      fireEvent.keyDown(current, { key })
+      current = screen.getByTestId(`template-gallery-filter-${id}`)
+      expect(current).toHaveFocus()
+      expect(screen.getByRole('radio', { checked: true })).toBe(current)
+      expect(radios.filter((radio) => radio.tabIndex === 0)).toEqual([current])
+      expect(screen.getAllByTestId(/^template-gallery-card-/)).toHaveLength(count)
+    }
+  })
+
+  it('思维导图按真实坐标绘制椭圆中心和四个矩形分支', () => {
+    render(<TemplateGalleryModal onClose={vi.fn()} onUseTemplate={vi.fn()} />)
+    const preview = screen.getByTestId('template-preview-mindmap')
+    const center = preview.querySelector('ellipse.template-thumb-shape')
+    expect(center).toHaveAttribute('cx', '600')
+    expect(center).toHaveAttribute('cy', '385')
+    expect(center).toHaveAttribute('rx', '110')
+    expect(center).toHaveAttribute('ry', '45')
+    expect(preview.querySelectorAll('rect.template-thumb-shape')).toHaveLength(4)
+  })
+
   it('Escape 关闭，并把焦点还给入口按钮', () => {
     function Harness() {
       const [open, setOpen] = useState(false)

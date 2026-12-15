@@ -38,11 +38,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   },
   { id: 'F2.4', domain: 'F2 视口与工作台', title: '全局命令面板唤醒、关键词过滤与指令执行' },
   { id: 'F2.5', domain: 'F2 视口与工作台', title: '深浅双主题切换、归因图例开关与按来源聚光过滤' },
-  {
-    id: 'F2.6',
-    domain: 'F2 视口与工作台',
-    title: '开屏模板建图、画廊分类与套用撤销、多画布新建与会话间无损切换',
-  },
+  { id: 'F2.6', domain: 'F2 视口与工作台', title: '开屏模板建图、多画布新建与会话间无损切换' },
   {
     id: 'F2.7',
     domain: 'F2 视口与工作台',
@@ -84,6 +80,12 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
     domain: 'F2 视口与工作台',
     title:
       '三级语义缩放（#200）：远景标题与字号补偿、中景一行摘要、近景全文，远景连线收敛且导出恒定近景',
+  },
+
+  {
+    id: 'F2.15',
+    domain: 'F2 视口与工作台',
+    title: '模板画廊键盘筛选、套用指定模板和一步撤销',
   },
 
   // F3 · 持久化、真机导出与容错自愈（4 项）

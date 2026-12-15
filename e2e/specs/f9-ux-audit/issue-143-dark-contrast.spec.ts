@@ -20,6 +20,7 @@ import {
 } from '../../../src/app/themePresets'
 import {
   expectCanvasTextContrastAtLeast,
+  expectStrokeContrastAtLeast,
   expectTextContrastAtLeast,
   switchThemePreset,
   type ContrastSample,
@@ -260,8 +261,17 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
       ]) {
         await measure(card.locator(selector), TEXT_MIN, preset.name + ' 画廊 ' + selector)
       }
+      const active = page.locator('.template-gallery-filter.is-active')
+      await expect(active).toHaveAttribute('aria-checked', 'true')
+      await measure(active, TEXT_MIN, preset.name + ' 画廊选中分类')
       const preview = card.locator('svg')
       await expect(preview).toHaveCSS('background-color', toRgbString(preset.shell.panel2))
+      const shape = preview.locator('.template-thumb-shape').first()
+      const label = preset.name + ' 画廊形状描边'
+      const stroke = await expectStrokeContrastAtLeast(shape, GRAPHIC_MIN, label)
+      annotate(testInfo, label, stroke, GRAPHIC_MIN)
+      expect(stroke.fg).toBe(toRgbString(preset.shell.accent))
+      expect(stroke.bg).toBe(toRgbString(preset.shell.panel2))
       await expect(preview.locator('line').first()).toHaveCSS(
         'stroke',
         toRgbString(preset.shell.accent),

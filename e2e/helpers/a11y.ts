@@ -42,7 +42,7 @@ export interface VisibleTextSample {
  * 页面内度量函数：在浏览器上下文内执行，只引用传入的元素与参数，不引用模块作用域的任何变量。
  * mode 为 'html' 时只合成祖先链的 background-color；为 'canvas' 时额外叠加画布背景与承托文字的图形。
  */
-function measureInPage(el: Element, mode: 'html' | 'canvas'): ContrastSample {
+function measureInPage(el: Element, mode: 'html' | 'canvas' | 'stroke'): ContrastSample {
   type Tuple = [number, number, number, number]
   const parseColor = (color: string): Tuple | null => {
     if (!color || color === 'none') return null
@@ -165,7 +165,11 @@ function measureInPage(el: Element, mode: 'html' | 'canvas'): ContrastSample {
     (tag === 'text' || tag === 'tspan' || tag === 'textpath') && ownStyle.fill !== 'none'
       ? parseColor(ownStyle.fill)
       : null
-  const raw = fill ?? parseColor(ownStyle.color) ?? [0, 0, 0, 1]
+  // 缩略图描边与 SVG 预览底色比较，缺少描边等价于全透明。
+  const raw: Tuple =
+    mode === 'stroke'
+      ? (parseColor(ownStyle.stroke) ?? [0, 0, 0, 0])
+      : (fill ?? parseColor(ownStyle.color) ?? [0, 0, 0, 1])
   const fg: Tuple = raw[3] < 1 ? blend(raw, bg) : raw
   return { fg: format(fg), bg: format(bg), ratio: contrast(fg, bg), hasBackgroundImage }
 }
@@ -208,6 +212,17 @@ export async function expectTextContrastAtLeast(
 ): Promise<ContrastSample> {
   const sample = await measureTextContrast(locator)
   assertSample(sample, min, options.label ?? '文字', options.allowBackgroundImage === true)
+  return sample
+}
+
+/** 断言 SVG 描边与预览底色的对比度。 */
+export async function expectStrokeContrastAtLeast(
+  locator: Locator,
+  min: number,
+  label: string,
+): Promise<ContrastSample> {
+  const sample = await locator.evaluate(measureInPage, 'stroke' as const)
+  assertSample(sample, min, label, false)
   return sample
 }
 
