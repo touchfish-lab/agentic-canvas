@@ -376,3 +376,32 @@ describe('useCanvasUndo(M2)', () => {
     expect((after as { text?: string } | undefined)?.text).toBe('人工微调后的标题')
   })
 })
+it('非 Mac 的 Ctrl+Y 重做，保留无关节点引用', () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, 'platform')
+  const originalUserAgent = Object.getOwnPropertyDescriptor(window.navigator, 'userAgent')
+  Object.defineProperty(window.navigator, 'platform', {
+    value: 'Win32',
+    configurable: true,
+  })
+  Object.defineProperty(window.navigator, 'userAgent', {
+    value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    configurable: true,
+  })
+  try {
+    const { store, create, view } = setup()
+    create('保留')
+    const first = Object.values(store.getDocument().elements)[0]!
+    create('恢复')
+    act(() => view.result.current.undo())
+    fireEvent.keyDown(window, { key: 'y', ctrlKey: true })
+    expect(Object.keys(store.getDocument().elements)).toHaveLength(2)
+    expect(store.getDocument().elements[first.id]).toBe(first)
+  } finally {
+    if (originalPlatform !== undefined) {
+      Object.defineProperty(window.navigator, 'platform', originalPlatform)
+    }
+    if (originalUserAgent !== undefined) {
+      Object.defineProperty(window.navigator, 'userAgent', originalUserAgent)
+    }
+  }
+})

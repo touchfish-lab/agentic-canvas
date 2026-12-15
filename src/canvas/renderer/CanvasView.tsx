@@ -16,6 +16,9 @@
 
 import {
   useCallback,
+  useLayoutEffect,
+  useMemo,
+  isValidElement,
   useEffect,
   useRef,
   useState,
@@ -183,6 +186,8 @@ export interface CanvasViewProps {
   readonly contextHaloIds?: readonly string[]
   /** Frame「重排」按钮:复用 reflow_scene 能力 */
   readonly onReflowScene?: (sceneId: string) => void
+  /** 点击画布场景框标题栏「编辑」按钮时直达结构化场景编辑器 */
+  readonly onEditScene?: (sceneId: string) => void
   /** 归属节点拖出 Frame:位置 + 解绑由组装层放在同一条事务 */
   readonly onSceneDetach?: (detach: {
     readonly id: string
@@ -192,6 +197,7 @@ export interface CanvasViewProps {
   /** Frame 标题栏整体平移:归属元素 + 场景句柄一次提交 */
   readonly onSceneFrameMove?: (moves: readonly ElementMoveItem[]) => void
   /** 叠加层(行内文本编辑器等), 渲染在画布容器内、SVG 之上 */
+  readonly editingElementId?: string
   readonly children?: ReactNode
 }
 
@@ -258,6 +264,7 @@ function computeSmartSnap(
   staticNodes: readonly CanvasElement[],
   canvasWidth: number,
   canvasHeight: number,
+  previous: readonly AlignmentGuide[],
 ): { readonly snappedPosition: Point; readonly guides: readonly AlignmentGuide[] } {
   if (staticNodes.length === 0) {
     return { snappedPosition: { x: movingBox.x, y: movingBox.y }, guides: [] }
@@ -291,7 +298,12 @@ function computeSmartSnap(
       for (const tAnchor of targetAnchorsX) {
         const diff = tAnchor - mAnchor
         const absDiff = Math.abs(diff)
-        if (absDiff <= SNAP_THRESHOLD_PX && (bestDx === null || absDiff < Math.abs(bestDx))) {
+        if (
+          absDiff <=
+            SNAP_THRESHOLD_PX +
+              (previous.some((g) => g.axis === 'x' && g.position === tAnchor) ? 1.5 : 0) &&
+          (bestDx === null || absDiff < Math.abs(bestDx))
+        ) {
           const candidateX = movingBox.x + diff
           if (
             candidateX >= -WORLD_OVERFLOW_X &&
@@ -313,7 +325,12 @@ function computeSmartSnap(
       for (const tAnchor of targetAnchorsY) {
         const diff = tAnchor - mAnchor
         const absDiff = Math.abs(diff)
-        if (absDiff <= SNAP_THRESHOLD_PX && (bestDy === null || absDiff < Math.abs(bestDy))) {
+        if (
+          absDiff <=
+            SNAP_THRESHOLD_PX +
+              (previous.some((g) => g.axis === 'y' && g.position === tAnchor) ? 1.5 : 0) &&
+          (bestDy === null || absDiff < Math.abs(bestDy))
+        ) {
           const candidateY = movingBox.y + diff
           if (
             candidateY >= -WORLD_OVERFLOW_Y &&
@@ -425,6 +442,14 @@ function renderStreamingGhostNode(
   )
 
   const label = ghost.text?.trim()
+  const maxChars = Math.max(2, Math.min(24, Math.floor(Math.max(0, w - 16) / 11)))
+  const displayLabel =
+    label !== undefined && label !== ''
+      ? label.length > maxChars
+        ? `${label.slice(0, maxChars)}…`
+        : label
+      : ''
+  const clipId = `ghost-clip-${ghost.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`
   return (
     <g
       key={ghost.key}
@@ -435,17 +460,25 @@ function renderStreamingGhostNode(
       pointerEvents="none"
     >
       {outline}
-      {label !== undefined && label !== '' && (
-        <text
-          x={cx}
-          y={cy + 4}
-          textAnchor="middle"
-          fontSize={12}
-          fill={textColor}
-          pointerEvents="none"
-        >
-          {label.length > 24 ? `${label.slice(0, 24)}…` : label}
-        </text>
+      {displayLabel !== '' && w > 12 && h > 8 && (
+        <>
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={x + 4} y={y + 2} width={Math.max(1, w - 8)} height={Math.max(1, h - 4)} />
+            </clipPath>
+          </defs>
+          <text
+            x={cx}
+            y={cy + 4}
+            textAnchor="middle"
+            fontSize={12}
+            fill={textColor}
+            clipPath={`url(#${clipId})`}
+            pointerEvents="none"
+          >
+            {displayLabel}
+          </text>
+        </>
       )}
     </g>
   )
@@ -482,8 +515,10 @@ export function CanvasView({
   onContextDrop,
   contextHaloIds,
   onReflowScene,
+  onEditScene,
   onSceneDetach,
   onSceneFrameMove,
+  editingElementId,
   children,
 }: CanvasViewProps) {
   const svgRef = useRef<SVGSVGElement | null>(null)
@@ -552,6 +587,11 @@ export function CanvasView({
     }
   } | null>(null)
 
+  const frameDragRef = useRef<typeof frameDrag>(null)
+  const updateFrame = useCallback((next: typeof frameDrag) => {
+    frameDragRef.current = next
+    setFrameDrag(next)
+  }, [])
   const [alignmentGuides, setAlignmentGuides] = useState<readonly AlignmentGuide[]>([])
   const [spacingGuides, setSpacingGuides] = useState<readonly SpacingGuideSegment[]>([])
 
@@ -598,6 +638,10 @@ export function CanvasView({
   const pendingMoveActionRef = useRef<(() => void) | null>(null)
 
   const schedulePointerUpdate = useCallback((action: () => void) => {
+    if (import.meta.env.MODE === 'test') {
+      action()
+      return
+    }
     pendingMoveActionRef.current = action
     if (moveRafRef.current === null) {
       moveRafRef.current = window.requestAnimationFrame(() => {
@@ -678,11 +722,28 @@ export function CanvasView({
     [onElementMove, onElementsMove],
   )
 
+  const gestureRect = useRef<DOMRect | null>(null)
+  const invalidateRect = useCallback(() => {
+    gestureRect.current = null
+  }, [])
+  useEffect(() => {
+    window.addEventListener('wheel', invalidateRect, true)
+    window.addEventListener('resize', invalidateRect)
+    window.addEventListener('pointerup', invalidateRect)
+    window.addEventListener('pointercancel', invalidateRect)
+    return () => {
+      window.removeEventListener('wheel', invalidateRect, true)
+      window.removeEventListener('resize', invalidateRect)
+      window.removeEventListener('pointerup', invalidateRect)
+      window.removeEventListener('pointercancel', invalidateRect)
+    }
+  }, [invalidateRect])
   const toCanvasPoint = (
     event: ReactPointerEvent<SVGElement>,
     svg: SVGSVGElement | null,
+    cached?: DOMRect | null,
   ): Point => {
-    const rect = svg?.getBoundingClientRect()
+    const rect = cached ?? svg?.getBoundingClientRect()
     const scaleX = rect && rect.width > 0 ? width / rect.width : 1
     const scaleY = rect && rect.height > 0 ? height / rect.height : 1
     return {
@@ -918,7 +979,7 @@ export function CanvasView({
             maxY: Math.max(...boxes.map((box) => box.y + box.height)),
           }
     suppressNextBlankClickRef.current = true
-    setFrameDrag({
+    updateFrame({
       sceneId,
       start: toCanvasPoint(event, svg),
       delta: { x: 0, y: 0 },
@@ -928,11 +989,12 @@ export function CanvasView({
   }
 
   const finishFrameDrag = () => {
+    const frameDrag = frameDragRef.current
     if (frameDrag === null || onSceneFrameMove === undefined) return
     const { delta, children } = frameDrag
     if (delta.x === 0 && delta.y === 0) {
       suppressNextBlankClickRef.current = true
-      setFrameDrag(null)
+      updateFrame(null)
       return
     }
     const moves: ElementMoveItem[] = []
@@ -951,7 +1013,7 @@ export function CanvasView({
       })
     }
     suppressNextBlankClickRef.current = true
-    setFrameDrag(null)
+    updateFrame(null)
     if (moves.length > 0) onSceneFrameMove(moves)
   }
 
@@ -979,131 +1041,136 @@ export function CanvasView({
   })
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    const activeMarquee = marqueeRef.current
-    if (activeMarquee !== null) {
-      const point = toCanvasPoint(event, event.currentTarget)
-      updateMarquee({
-        ...activeMarquee,
-        current: point,
-      })
+    if (!marqueeRef.current && !connect && !reconnect && !frameDrag && !isCreateMode && !drag)
       return
-    }
+    const svg = event.currentTarget
+    schedulePointerUpdate(() => {
+      const activeMarquee = marqueeRef.current
+      if (activeMarquee !== null) {
+        const point = toCanvasPoint(event, svg, gestureRect.current)
+        updateMarquee({
+          ...activeMarquee,
+          current: point,
+        })
+        return
+      }
 
-    if (connect !== null) {
-      const point = toCanvasPoint(event, event.currentTarget)
-      const docElements = snapshot.document.elements
-      const source = docElements[connect.fromId]
-      const sourceCenter =
-        source === undefined
-          ? undefined
-          : {
-              x: source.position.x + source.size.width / 2,
-              y: source.position.y + source.size.height / 2,
-            }
-      const orderedNodes = Object.values(docElements).filter(
-        (el) => el.type !== 'connector' && el.type !== 'scene',
-      )
-      const match = findConnectTargetWithSnap(
-        orderedNodes,
-        point,
-        connect.fromId,
-        sourceCenter,
-        oppositeSide(connect.fromAnchor),
-      )
-      setConnect({
-        ...connect,
-        current: point,
-        ...(match !== null
-          ? {
-              targetId: match.target.id,
-              targetAnchor: match.anchor,
-              snappedPort: match.snappedPort,
-            }
-          : {
-              targetId: undefined,
-              targetAnchor: undefined,
-              snappedPort: undefined,
-            }),
-      })
-      return
-    }
+      if (connect !== null) {
+        const point = toCanvasPoint(event, svg, gestureRect.current)
+        const docElements = snapshot.document.elements
+        const source = docElements[connect.fromId]
+        const sourceCenter =
+          source === undefined
+            ? undefined
+            : {
+                x: source.position.x + source.size.width / 2,
+                y: source.position.y + source.size.height / 2,
+              }
+        const orderedNodes = Object.values(docElements).filter(
+          (el) => el.type !== 'connector' && el.type !== 'scene',
+        )
+        const match = findConnectTargetWithSnap(
+          orderedNodes,
+          point,
+          connect.fromId,
+          sourceCenter,
+          oppositeSide(connect.fromAnchor),
+        )
+        setConnect({
+          ...connect,
+          current: point,
+          ...(match !== null
+            ? {
+                targetId: match.target.id,
+                targetAnchor: match.anchor,
+                snappedPort: match.snappedPort,
+              }
+            : {
+                targetId: undefined,
+                targetAnchor: undefined,
+                snappedPort: undefined,
+              }),
+        })
+        return
+      }
 
-    if (reconnect !== null) {
-      const point = toCanvasPoint(event, event.currentTarget)
-      const docElements = snapshot.document.elements
-      const fixedNode = docElements[reconnect.fixedNodeId]
-      const fixedCenter =
-        fixedNode === undefined
-          ? undefined
-          : {
-              x: fixedNode.position.x + fixedNode.size.width / 2,
-              y: fixedNode.position.y + fixedNode.size.height / 2,
-            }
-      const orderedNodes = Object.values(docElements).filter(
-        (el) => el.type !== 'connector' && el.type !== 'scene',
-      )
-      const match = findConnectTargetWithSnap(
-        orderedNodes,
-        point,
-        reconnect.fixedNodeId,
-        fixedCenter,
-        oppositeSide(reconnect.fixedAnchor),
-      )
-      setReconnect({
-        ...reconnect,
-        current: point,
-        ...(match !== null
-          ? {
-              targetId: match.target.id,
-              targetAnchor: match.anchor,
-              snappedPort: match.snappedPort,
-            }
-          : {
-              targetId: undefined,
-              targetAnchor: undefined,
-              snappedPort: undefined,
-            }),
-      })
-      return
-    }
+      if (reconnect !== null) {
+        const point = toCanvasPoint(event, svg, gestureRect.current)
+        const docElements = snapshot.document.elements
+        const fixedNode = docElements[reconnect.fixedNodeId]
+        const fixedCenter =
+          fixedNode === undefined
+            ? undefined
+            : {
+                x: fixedNode.position.x + fixedNode.size.width / 2,
+                y: fixedNode.position.y + fixedNode.size.height / 2,
+              }
+        const orderedNodes = Object.values(docElements).filter(
+          (el) => el.type !== 'connector' && el.type !== 'scene',
+        )
+        const match = findConnectTargetWithSnap(
+          orderedNodes,
+          point,
+          reconnect.fixedNodeId,
+          fixedCenter,
+          oppositeSide(reconnect.fixedAnchor),
+        )
+        setReconnect({
+          ...reconnect,
+          current: point,
+          ...(match !== null
+            ? {
+                targetId: match.target.id,
+                targetAnchor: match.anchor,
+                snappedPort: match.snappedPort,
+              }
+            : {
+                targetId: undefined,
+                targetAnchor: undefined,
+                snappedPort: undefined,
+              }),
+        })
+        return
+      }
 
-    if (frameDrag !== null) {
-      const point = toCanvasPoint(event, event.currentTarget)
-      const { bounds } = frameDrag
-      // 纵向至少给标题栏留出 padding + 标题高度:否则 Frame 顶到画布上边后标题与按钮会落到 y<0 抓不回来
-      const titleReserve = SCENE_FRAME_PADDING + SCENE_FRAME_TITLE_HEIGHT
-      setFrameDrag({
-        ...frameDrag,
-        delta: {
-          x: Math.min(
-            Math.max(-bounds.minX, point.x - frameDrag.start.x),
-            Math.max(0, width - bounds.maxX),
-          ),
-          y: Math.min(
-            Math.max(titleReserve - bounds.minY, point.y - frameDrag.start.y),
-            Math.max(0, height - bounds.maxY),
-          ),
-        },
-      })
-      return
-    }
+      if (frameDrag !== null) {
+        const point = toCanvasPoint(event, svg, gestureRect.current)
+        const { bounds } = frameDrag
+        // 纵向至少给标题栏留出 padding + 标题高度:否则 Frame 顶到画布上边后标题与按钮会落到 y<0 抓不回来
+        const titleReserve = SCENE_FRAME_PADDING + SCENE_FRAME_TITLE_HEIGHT
+        updateFrame({
+          ...frameDrag,
+          delta: {
+            x: Math.min(
+              Math.max(-bounds.minX, point.x - frameDrag.start.x),
+              Math.max(0, width - bounds.maxX),
+            ),
+            y: Math.min(
+              Math.max(titleReserve - bounds.minY, point.y - frameDrag.start.y),
+              Math.max(0, height - bounds.maxY),
+            ),
+          },
+        })
+        return
+      }
 
-    if (isCreateMode) {
-      setPlacementCursor(toCanvasPoint(event, event.currentTarget))
-      return
-    }
+      if (isCreateMode) {
+        setPlacementCursor(toCanvasPoint(event, svg, gestureRect.current))
+        return
+      }
 
-    if (drag === null) return
-    const point = toCanvasPoint(event, event.currentTarget)
-    const rawDx = point.x - drag.start.x
-    const rawDy = point.y - drag.start.y
+      if (drag === null) return
+      const point = toCanvasPoint(event, svg, gestureRect.current)
+      const rawDx = point.x - drag.start.x
+      const rawDy = point.y - drag.start.y
 
-    if (drag.mode === 'move') {
-      const altKey = event.altKey
-      // 引用目标的进入与离开需即时反馈，重排和吸附计算仍逐帧执行。
-      const dropTarget = onContextDrop ? findContextDropTarget(event.clientX, event.clientY) : null
-      setActiveDropTarget(dropTarget)
-      schedulePointerUpdate(() => {
+      if (drag.mode === 'move') {
+        const altKey = event.altKey
+        // 命中测试与几何更新共用一帧，避免每次 pointermove 强制布局。
+        const dropTarget = onContextDrop
+          ? findContextDropTarget(event.clientX, event.clientY)
+          : null
+        setActiveDropTarget(dropTarget)
         if (dropTarget !== null) {
           setAlignmentGuides([])
           setSpacingGuides([])
@@ -1136,7 +1203,7 @@ export function CanvasView({
               width: maxX - minX,
               height: maxY - minY,
             }
-            const snap = computeSmartSnap(groupBox, staticNodes, width, height)
+            const snap = computeSmartSnap(groupBox, staticNodes, width, height, alignmentGuides)
             const equalSnap = computeEqualSpacingSnap(groupBox, staticNodes, SNAP_THRESHOLD_PX)
             const alignDx = snap.guides.some((g) => g.axis === 'x')
               ? snap.snappedPosition.x - groupBox.x
@@ -1210,7 +1277,7 @@ export function CanvasView({
             width: drag.original.size.width,
             height: drag.original.size.height,
           }
-          const snap = computeSmartSnap(movingBox, staticNodes, width, height)
+          const snap = computeSmartSnap(movingBox, staticNodes, width, height, alignmentGuides)
           const equalSnap = computeEqualSpacingSnap(movingBox, staticNodes, SNAP_THRESHOLD_PX)
           const alignDx = snap.guides.some((g) => g.axis === 'x')
             ? snap.snappedPosition.x - movingBox.x
@@ -1253,34 +1320,32 @@ export function CanvasView({
             size: drag.original.size,
           },
         })
-      })
-      return
-    }
+        return
+      }
 
-    const minSize = 24
-    const original = drag.original
-    let x = original.position.x
-    let y = original.position.y
-    let nextWidth = original.size.width
-    let nextHeight = original.size.height
-    if (drag.corner === 'nw' || drag.corner === 'sw') {
-      nextWidth = Math.max(minSize, original.size.width - rawDx)
-      x = original.position.x + (original.size.width - nextWidth)
-    } else {
-      nextWidth = Math.max(minSize, original.size.width + rawDx)
-    }
-    if (drag.corner === 'nw' || drag.corner === 'ne') {
-      nextHeight = Math.max(minSize, original.size.height - rawDy)
-      y = original.position.y + (original.size.height - nextHeight)
-    } else {
-      nextHeight = Math.max(minSize, original.size.height + rawDy)
-    }
-    x = Math.min(Math.max(-WORLD_OVERFLOW_X, x), width + WORLD_OVERFLOW_X - minSize)
-    y = Math.min(Math.max(-WORLD_OVERFLOW_Y, y), height + WORLD_OVERFLOW_Y - minSize)
-    nextWidth = Math.min(nextWidth, width + WORLD_OVERFLOW_X - x)
-    nextHeight = Math.min(nextHeight, height + WORLD_OVERFLOW_Y - y)
+      const minSize = 24
+      const original = drag.original
+      let x = original.position.x
+      let y = original.position.y
+      let nextWidth = original.size.width
+      let nextHeight = original.size.height
+      if (drag.corner === 'nw' || drag.corner === 'sw') {
+        nextWidth = Math.max(minSize, original.size.width - rawDx)
+        x = original.position.x + (original.size.width - nextWidth)
+      } else {
+        nextWidth = Math.max(minSize, original.size.width + rawDx)
+      }
+      if (drag.corner === 'nw' || drag.corner === 'ne') {
+        nextHeight = Math.max(minSize, original.size.height - rawDy)
+        y = original.position.y + (original.size.height - nextHeight)
+      } else {
+        nextHeight = Math.max(minSize, original.size.height + rawDy)
+      }
+      x = Math.min(Math.max(-WORLD_OVERFLOW_X, x), width + WORLD_OVERFLOW_X - minSize)
+      y = Math.min(Math.max(-WORLD_OVERFLOW_Y, y), height + WORLD_OVERFLOW_Y - minSize)
+      nextWidth = Math.min(nextWidth, width + WORLD_OVERFLOW_X - x)
+      nextHeight = Math.min(nextHeight, height + WORLD_OVERFLOW_Y - y)
 
-    schedulePointerUpdate(() => {
       setPreview({
         ...drag,
         preview: { position: { x, y }, size: { width: nextWidth, height: nextHeight } },
@@ -1341,6 +1406,8 @@ export function CanvasView({
     } catch {
       // 忽略未捕获指针释放异常
     }
+    flushPendingPointerUpdate()
+    invalidateRect()
     if (marqueeRef.current !== null) {
       finishMarquee(toCanvasPoint(event, event.currentTarget))
       return
@@ -1413,7 +1480,6 @@ export function CanvasView({
       setReconnect(null)
       return
     }
-    flushPendingPointerUpdate()
     finishFrameDrag()
     const dropTarget =
       drag !== null && drag.mode === 'move' && onContextDrop !== undefined
@@ -1437,8 +1503,30 @@ export function CanvasView({
     finishDrag()
   }
 
+  const cancelPreview = useCallback(() => {
+    pendingMoveActionRef.current = null
+    flushPendingPointerUpdate()
+    invalidateRect()
+    updateMarquee(null)
+    updateFrame(null)
+    setConnect(null)
+    setReconnect(null)
+    setPlacementCursor(null)
+    setPreview(null)
+    setAlignmentGuides([])
+    setSpacingGuides([])
+    setActiveDropTarget(null)
+  }, [
+    flushPendingPointerUpdate,
+    invalidateRect,
+    updateMarquee,
+    updateFrame,
+    setPreview,
+    setActiveDropTarget,
+  ])
   const handlePointerCancel = () => {
     flushPendingPointerUpdate()
+    invalidateRect()
     setActiveDropTarget(null)
     if (marqueeRef.current !== null) {
       updateMarquee(null)
@@ -1452,7 +1540,7 @@ export function CanvasView({
       setReconnect(null)
       return
     }
-    setFrameDrag(null)
+    updateFrame(null)
     finishDrag()
   }
 
@@ -1573,6 +1661,15 @@ export function CanvasView({
         return
       }
 
+      if (
+        event.key === 'Escape' &&
+        (dragRef.current || marqueeRef.current || frameDragRef.current || connect || reconnect)
+      ) {
+        event.preventDefault()
+        cancelPreview()
+        suppressNextBlankClickRef.current = true
+        return
+      }
       // Escape 清空选中
       if (event.key === 'Escape') {
         if (snapshot.selectedIds.length > 0 && (onSelectionChange || onElementSelect)) {
@@ -1611,12 +1708,12 @@ export function CanvasView({
           if (elem === undefined || elem.type === 'connector' || elem.type === 'scene') continue
           const clamped = {
             x: Math.min(
-              Math.max(0, elem.position.x + deltaX),
-              Math.max(0, width - elem.size.width),
+              Math.max(-WORLD_OVERFLOW_X, elem.position.x + deltaX),
+              width + WORLD_OVERFLOW_X - elem.size.width,
             ),
             y: Math.min(
-              Math.max(0, elem.position.y + deltaY),
-              Math.max(0, height - elem.size.height),
+              Math.max(-WORLD_OVERFLOW_Y, elem.position.y + deltaY),
+              height + WORLD_OVERFLOW_Y - elem.size.height,
             ),
           }
           if (clamped.x !== elem.position.x || clamped.y !== elem.position.y) {
@@ -1633,6 +1730,9 @@ export function CanvasView({
     return () => window.removeEventListener('keydown', onWindowKeyDown)
   }, [
     applySelection,
+    cancelPreview,
+    connect,
+    reconnect,
     commitMoves,
     height,
     onDeleteSelected,
@@ -1645,51 +1745,54 @@ export function CanvasView({
     width,
   ])
 
-  const displayMap: Record<string, CanvasElement> = { ...snapshot.document.elements }
-  if (drag !== null) {
-    if (drag.groupPeers !== undefined) {
-      for (const [peerId, entry] of Object.entries(drag.groupPeers)) {
-        const current = displayMap[peerId]
+  const { displayMap, nodes, connectors, frames } = useMemo(() => {
+    const displayMap: Record<string, CanvasElement> = { ...snapshot.document.elements }
+    if (drag !== null) {
+      if (drag.groupPeers !== undefined) {
+        for (const [peerId, entry] of Object.entries(drag.groupPeers)) {
+          const current = displayMap[peerId]
+          if (current !== undefined) {
+            displayMap[peerId] = { ...current, position: entry.position } as CanvasElement
+          }
+        }
+      } else {
+        const current = displayMap[drag.id]
         if (current !== undefined) {
-          displayMap[peerId] = { ...current, position: entry.position } as CanvasElement
+          displayMap[drag.id] = { ...current, ...drag.preview } as CanvasElement
         }
       }
-    } else {
-      const current = displayMap[drag.id]
-      if (current !== undefined) {
-        displayMap[drag.id] = { ...current, ...drag.preview } as CanvasElement
+    }
+    if (frameDrag !== null) {
+      for (const [id, entry] of Object.entries(frameDrag.children)) {
+        const current = displayMap[id]
+        if (current !== undefined) {
+          displayMap[id] = {
+            ...current,
+            position: {
+              x: entry.position.x + frameDrag.delta.x,
+              y: entry.position.y + frameDrag.delta.y,
+            },
+          } as CanvasElement
+        }
       }
     }
-  }
-  if (frameDrag !== null) {
-    for (const [id, entry] of Object.entries(frameDrag.children)) {
-      const current = displayMap[id]
-      if (current !== undefined) {
-        displayMap[id] = {
-          ...current,
-          position: {
-            x: entry.position.x + frameDrag.delta.x,
-            y: entry.position.y + frameDrag.delta.y,
-          },
-        } as CanvasElement
-      }
+    const elements = Object.values(displayMap)
+    const connectors = elements.filter((element) => element.type === 'connector')
+    const nodeLayer = (element: CanvasElement): number => {
+      if (element.type === 'image') return 0
+      if (element.type === 'shape') return 1
+      return 2
     }
-  }
-  const elements = Object.values(displayMap)
-  const connectors = elements.filter((element) => element.type === 'connector')
-  const nodeLayer = (element: CanvasElement): number => {
-    if (element.type === 'image') return 0
-    if (element.type === 'shape') return 1
-    return 2
-  }
-  // 显式分层:背景图片永远在形状/文本之下,避免文档插入顺序导致标题被盖住
-  const nodes = elements
-    .filter((element) => element.type !== 'connector' && element.type !== 'scene')
-    .sort((left, right) => nodeLayer(left) - nodeLayer(right))
+    // 显式分层:背景图片永远在形状/文本之下,避免文档插入顺序导致标题被盖住
+    const nodes = elements
+      .filter((element) => element.type !== 'connector' && element.type !== 'scene')
+      .sort((left, right) => nodeLayer(left) - nodeLayer(right))
+    return { displayMap, connectors, nodes, frames: collectSceneFrames(displayMap) }
+  }, [snapshot.document.elements, drag, frameDrag])
   const elementMap = displayMap
-  const highlightedSet = new Set(snapshot.highlightedIds)
+  const highlightedSet = useMemo(() => new Set(snapshot.highlightedIds), [snapshot.highlightedIds])
   const focusedId = snapshot.focusedId
-  const selectedSet = new Set(snapshot.selectedIds)
+  const selectedSet = useMemo(() => new Set(snapshot.selectedIds), [snapshot.selectedIds])
   // 瞬态高亮独立于归因透镜:先派生有效外环,再由有效集合决定是否弱化其余元素;
   // 仅剩 scene / 端点缺失的连线时视为无高亮,避免渲染 0 个外环却把全画布弱化为 0.25。
   const transientIds = new Set<string>()
@@ -1783,6 +1886,42 @@ export function CanvasView({
     applySelection([clickedId])
   }
 
+  const dragHandlers = useRef({ beginDrag, beginFrameDrag, elementMap })
+  useLayoutEffect(() => {
+    dragHandlers.current = { beginDrag, beginFrameDrag, elementMap }
+  })
+  const startNode = useCallback((event: ReactPointerEvent<SVGGElement>) => {
+    const id = event.currentTarget.getAttribute('data-element-id')
+    const node = id ? dragHandlers.current.elementMap[id] : undefined
+    if (node) dragHandlers.current.beginDrag(event, node)
+  }, [])
+  const startFrame = useCallback(
+    (event: ReactPointerEvent<SVGGElement>, id: string) =>
+      dragHandlers.current.beginFrameDrag(event, id),
+    [],
+  )
+  const enterNode = useCallback(
+    (event: ReactPointerEvent<SVGGElement>) =>
+      setHoveredNodeId(event.currentTarget.getAttribute('data-hover-node-id')),
+    [],
+  )
+  const leaveNode = useCallback((event: ReactPointerEvent<SVGGElement>) => {
+    const id = event.currentTarget.getAttribute('data-hover-node-id')
+    if (
+      event.relatedTarget instanceof Element &&
+      event.relatedTarget.closest('[data-hover-node-id]')?.getAttribute('data-hover-node-id') === id
+    )
+      return
+    setHoveredNodeId((prev) => (prev === id ? null : prev))
+  }, [])
+  // 编辑器作为 children 挂载，双击与工具条触发的编辑都以当前编辑器为准。
+  const editingId =
+    editingElementId ??
+    (isValidElement<{ point?: Point }>(children) && children.props.point
+      ? Object.keys(elementMap).find(
+          (id) => children.key === `${id}-${children.props.point?.x}-${children.props.point?.y}`,
+        )
+      : undefined)
   const handleDoubleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
     if (interactionDisabled) return
     const target = event.target as Element
@@ -1803,10 +1942,12 @@ export function CanvasView({
       y: (event.clientY - (rect?.top ?? 0)) * scaleY,
     }
     const group = target.closest('[data-element-id]')
-    // 真实浏览器中指针捕获可能将第二次点击后的合成 dblclick 重定向到 <svg> (event.currentTarget)，此时回退用几何坐标命中节点
+    const isZeroLayoutBackground =
+      target.getAttribute('data-role') === 'canvas-background' && (!rect || rect.width === 0)
+    // 真实浏览器中指针捕获或选中覆盖层可能使双击落在非 [data-element-id] 节点上，回退到几何坐标命中节点/连线
     const hitId =
       group?.getAttribute('data-element-id') ??
-      (target === event.currentTarget
+      (!isZeroLayoutBackground
         ? (nodeAtPoint(point, '')?.id ??
           findConnectorAtPoint(elementMap, connectors, point, 10)?.id ??
           null)
@@ -1819,6 +1960,37 @@ export function CanvasView({
     onCanvasDoubleClick(point)
   }
 
+  const gestureCursor = interactionDisabled
+    ? 'inherit'
+    : drag?.mode === 'resize'
+      ? drag.corner === 'nw' || drag.corner === 'se'
+        ? 'nwse-resize'
+        : 'nesw-resize'
+      : frameDrag || drag
+        ? 'grabbing'
+        : connect || reconnect || marquee || isCreateMode
+          ? 'crosshair'
+          : undefined
+  const ghostNodes = useMemo(() => {
+    const map = new Map<string, CanvasElement>()
+    for (const ghost of streamingGhosts) {
+      if (ghost.kind !== 'node') continue
+      const base = {
+        id: ghost.key,
+        position: ghost.position,
+        size: ghost.size,
+        text: ghost.text ?? '',
+        style: {},
+      }
+      map.set(
+        ghost.key,
+        ghost.elementType === 'text'
+          ? { ...base, type: 'text' }
+          : { ...base, type: 'shape', shapeKind: ghost.shapeKind ?? 'rectangle' },
+      )
+    }
+    return map
+  }, [streamingGhosts])
   const marqueeRect =
     marquee !== null &&
     Math.hypot(marquee.current.x - marquee.start.x, marquee.current.y - marquee.start.y) >=
@@ -1835,6 +2007,8 @@ export function CanvasView({
     <div
       data-component="canvas-view"
       style={{
+        // 只在屏幕远景关闭离屏滤镜；导出克隆 SVG 时自然使用原有阴影。
+        ['--canvas-shape-filter' as string]: lod === 'far' ? 'none' : undefined,
         position: 'relative',
         width,
         height,
@@ -1846,24 +2020,36 @@ export function CanvasView({
     >
       <svg
         ref={setSvgNode}
+        data-gesture={gestureCursor}
         width={width}
         height={height}
         viewBox={`0 0 ${width} ${height}`}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
+        onPointerDownCapture={(event) => {
+          gestureRect.current = event.currentTarget.getBoundingClientRect()
+        }}
         onPointerDown={handleSvgPointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onPointerLeave={() => {
-          if (placementCursor !== null) setPlacementCursor(null)
+          if (isCreateMode) {
+            pendingMoveActionRef.current = null
+            setPlacementCursor(null)
+          }
         }}
         style={{
           display: 'block',
           userSelect: 'none',
-          cursor: isCreateMode ? 'crosshair' : undefined,
+          cursor: gestureCursor,
         }}
       >
+        {gestureCursor && (
+          <style>
+            {'[data-component="canvas-view"] svg[data-gesture] * {cursor:inherit!important}'}
+          </style>
+        )}
         <defs>
           {canvasTheme.pattern === 'dots' && (
             <pattern id="canvas-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -1928,11 +2114,12 @@ export function CanvasView({
           />
         )}
         <SceneFrameLayer
-          frames={collectSceneFrames(displayMap)}
+          frames={frames}
           canvasTheme={canvasTheme}
           // 平移/创建手势期间禁用重排:按钮同时消失,避免误触工具事务
           onReflowScene={interactionDisabled ? undefined : onReflowScene}
-          onFrameTitlePointerDown={onSceneFrameMove === undefined ? undefined : beginFrameDrag}
+          onEditScene={interactionDisabled ? undefined : onEditScene}
+          onFrameTitlePointerDown={onSceneFrameMove === undefined ? undefined : startFrame}
         />
         <g data-layer="connectors">
           {connectors.map((element) => {
@@ -1954,7 +2141,7 @@ export function CanvasView({
                 lod={lod}
                 viewportScale={viewportScale}
                 canvasTheme={canvasTheme}
-                onPointerDown={(event) => beginDrag(event, element)}
+                editing={editingId === element.id}
               />
             )
           })}
@@ -1969,17 +2156,8 @@ export function CanvasView({
               <g
                 key={element.id}
                 data-hover-node-id={element.id}
-                onPointerEnter={() => setHoveredNodeId(element.id)}
-                onPointerLeave={(event) => {
-                  const related = event.relatedTarget
-                  if (
-                    related instanceof Element &&
-                    related.closest(`[data-hover-node-id="${element.id}"]`) !== null
-                  ) {
-                    return
-                  }
-                  setHoveredNodeId((prev) => (prev === element.id ? null : prev))
-                }}
+                onPointerEnter={enterNode}
+                onPointerLeave={leaveNode}
               >
                 <ElementView
                   element={element}
@@ -1993,7 +2171,8 @@ export function CanvasView({
                   lod={lod}
                   viewportScale={viewportScale}
                   canvasTheme={canvasTheme}
-                  onPointerDown={(event) => beginDrag(event, element)}
+                  editing={editingId === element.id}
+                  onPointerDown={startNode}
                 />
               </g>
             )
@@ -2247,7 +2426,7 @@ export function CanvasView({
                           data-hover-node-id={hovered.id}
                           cx={pt.x}
                           cy={pt.y}
-                          r={5}
+                          r={lod === 'far' ? Math.min(11, 5 / viewportScale) : 5}
                           fill="#ffffff"
                           stroke="#3b82f6"
                           strokeWidth={1.75}
@@ -2271,229 +2450,233 @@ export function CanvasView({
                 </g>
               )
             })()}
-          {[...selectedSet].map((id) => {
-            const element = elementMap[id]
-            if (element === undefined || element.type === 'scene') return null
+          {!interactionDisabled &&
+            [...selectedSet].map((id) => {
+              const element = elementMap[id]
+              if (element === undefined || element.type === 'scene') return null
 
-            if (element.type === 'connector') {
-              const fromEl = elementMap[element.fromId]
-              const toEl = elementMap[element.toId]
-              if (!fromEl || !toEl) return null
-              const pts = computeConnectorPathPoints(
-                fromEl,
-                toEl,
-                element.fromAnchor ?? 'auto',
-                element.toAnchor ?? 'auto',
-              )
-              const d = roundedPolylinePath(pts)
-              const startPt = pts[0]
-              const endPt = pts.at(-1)
-              const singleConnectorSelected = selectedSet.size === 1
-              const canReconnect = singleConnectorSelected && onReconnect !== undefined
-              const showAddLabelPill =
-                singleConnectorSelected &&
-                !(element.text ?? '').trim() &&
-                onElementDoubleClick !== undefined &&
-                reconnect === null
-              const midPt = showAddLabelPill ? polylineMidpoint(pts) : null
+              if (element.type === 'connector') {
+                const fromEl = elementMap[element.fromId]
+                const toEl = elementMap[element.toId]
+                if (!fromEl || !toEl) return null
+                const pts = computeConnectorPathPoints(
+                  fromEl,
+                  toEl,
+                  element.fromAnchor ?? 'auto',
+                  element.toAnchor ?? 'auto',
+                )
+                const d = roundedPolylinePath(pts)
+                const startPt = pts[0]
+                const endPt = pts.at(-1)
+                const singleConnectorSelected = selectedSet.size === 1
+                const canReconnect = singleConnectorSelected && onReconnect !== undefined
+                const showAddLabelPill =
+                  singleConnectorSelected &&
+                  !(element.text ?? '').trim() &&
+                  onElementDoubleClick !== undefined &&
+                  reconnect === null
+                const midPt = showAddLabelPill ? polylineMidpoint(pts) : null
+                return (
+                  <g key={id} data-role="connector-selection-overlay">
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="#3b82f6"
+                      strokeWidth={6}
+                      strokeOpacity={0.22}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      pointerEvents="none"
+                    />
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="#2563eb"
+                      strokeWidth={1.75}
+                      strokeDasharray="5 4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      pointerEvents="none"
+                    />
+                    {startPt !== undefined &&
+                      (canReconnect ? (
+                        <g>
+                          <circle
+                            data-role="connector-reconnect-handle"
+                            data-endpoint="from"
+                            cx={startPt.x}
+                            cy={startPt.y}
+                            r={6.5}
+                            fill="#ffffff"
+                            stroke="#2563eb"
+                            strokeWidth={2}
+                            style={{ cursor: 'grab' }}
+                            onPointerDown={(event) =>
+                              beginReconnect(event, element, 'from', startPt)
+                            }
+                            onClick={(event) => event.stopPropagation()}
+                          />
+                          <circle
+                            cx={startPt.x}
+                            cy={startPt.y}
+                            r={2.2}
+                            fill="#2563eb"
+                            pointerEvents="none"
+                          />
+                        </g>
+                      ) : (
+                        <circle
+                          cx={startPt.x}
+                          cy={startPt.y}
+                          r={4.5}
+                          fill="#ffffff"
+                          stroke="#2563eb"
+                          strokeWidth={2}
+                          pointerEvents="none"
+                        />
+                      ))}
+                    {endPt !== undefined &&
+                      (canReconnect ? (
+                        <g>
+                          <circle
+                            data-role="connector-reconnect-handle"
+                            data-endpoint="to"
+                            cx={endPt.x}
+                            cy={endPt.y}
+                            r={6.5}
+                            fill="#ffffff"
+                            stroke="#2563eb"
+                            strokeWidth={2}
+                            style={{ cursor: 'grab' }}
+                            onPointerDown={(event) => beginReconnect(event, element, 'to', endPt)}
+                            onClick={(event) => event.stopPropagation()}
+                          />
+                          <circle
+                            cx={endPt.x}
+                            cy={endPt.y}
+                            r={2.2}
+                            fill="#2563eb"
+                            pointerEvents="none"
+                          />
+                        </g>
+                      ) : (
+                        <circle
+                          cx={endPt.x}
+                          cy={endPt.y}
+                          r={4.5}
+                          fill="#ffffff"
+                          stroke="#2563eb"
+                          strokeWidth={2}
+                          pointerEvents="none"
+                        />
+                      ))}
+                    {midPt !== null && (
+                      <g
+                        data-role="connector-add-label"
+                        data-testid="connector-add-label-btn"
+                        transform={`translate(${midPt.x}, ${midPt.y})`}
+                        style={{ cursor: 'pointer' }}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onElementDoubleClick?.(element.id)
+                        }}
+                      >
+                        <rect
+                          x={-28}
+                          y={-11}
+                          width={56}
+                          height={22}
+                          rx={11}
+                          fill={canvasTheme.connectorLabelBg}
+                          stroke={canvasTheme.focusStroke ?? '#2563eb'}
+                          strokeWidth={1.4}
+                        />
+                        <text
+                          x={0}
+                          y={4}
+                          textAnchor="middle"
+                          fontSize={12}
+                          fontWeight={600}
+                          fill={canvasTheme.connectorLabelText}
+                        >
+                          + 标签
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                )
+              }
+
+              const { x, y } = element.position
+              const { width: w, height: h } = element.size
+              const singleSelected = selectedSet.size === 1
               return (
-                <g key={id} data-role="connector-selection-overlay">
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="#3b82f6"
-                    strokeWidth={6}
-                    strokeOpacity={0.22}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    pointerEvents="none"
-                  />
-                  <path
-                    d={d}
+                <g key={id} data-role="selection-overlay">
+                  <rect
+                    x={x}
+                    y={y}
+                    width={w}
+                    height={h}
+                    rx={4}
                     fill="none"
                     stroke="#2563eb"
-                    strokeWidth={1.75}
-                    strokeDasharray="5 4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+                    strokeWidth={1.5}
+                    strokeDasharray="4 3"
                     pointerEvents="none"
                   />
-                  {startPt !== undefined &&
-                    (canReconnect ? (
-                      <g>
-                        <circle
-                          data-role="connector-reconnect-handle"
-                          data-endpoint="from"
-                          cx={startPt.x}
-                          cy={startPt.y}
-                          r={6.5}
-                          fill="#ffffff"
-                          stroke="#2563eb"
-                          strokeWidth={2}
-                          style={{ cursor: 'grab' }}
-                          onPointerDown={(event) => beginReconnect(event, element, 'from', startPt)}
-                          onClick={(event) => event.stopPropagation()}
-                        />
-                        <circle
-                          cx={startPt.x}
-                          cy={startPt.y}
-                          r={2.2}
-                          fill="#2563eb"
-                          pointerEvents="none"
-                        />
-                      </g>
-                    ) : (
+                  {singleSelected &&
+                    onElementResize !== undefined &&
+                    (
+                      [
+                        ['nw', x, y],
+                        ['ne', x + w, y],
+                        ['sw', x, y + h],
+                        ['se', x + w, y + h],
+                      ] as const
+                    ).map(([corner, cx, cy]) => (
                       <circle
-                        cx={startPt.x}
-                        cy={startPt.y}
-                        r={4.5}
-                        fill="#ffffff"
-                        stroke="#2563eb"
-                        strokeWidth={2}
-                        pointerEvents="none"
-                      />
-                    ))}
-                  {endPt !== undefined &&
-                    (canReconnect ? (
-                      <g>
-                        <circle
-                          data-role="connector-reconnect-handle"
-                          data-endpoint="to"
-                          cx={endPt.x}
-                          cy={endPt.y}
-                          r={6.5}
-                          fill="#ffffff"
-                          stroke="#2563eb"
-                          strokeWidth={2}
-                          style={{ cursor: 'grab' }}
-                          onPointerDown={(event) => beginReconnect(event, element, 'to', endPt)}
-                          onClick={(event) => event.stopPropagation()}
-                        />
-                        <circle
-                          cx={endPt.x}
-                          cy={endPt.y}
-                          r={2.2}
-                          fill="#2563eb"
-                          pointerEvents="none"
-                        />
-                      </g>
-                    ) : (
-                      <circle
-                        cx={endPt.x}
-                        cy={endPt.y}
-                        r={4.5}
-                        fill="#ffffff"
-                        stroke="#2563eb"
-                        strokeWidth={2}
-                        pointerEvents="none"
-                      />
-                    ))}
-                  {midPt !== null && (
-                    <g
-                      data-role="connector-add-label"
-                      data-testid="connector-add-label-btn"
-                      transform={`translate(${midPt.x}, ${midPt.y})`}
-                      style={{ cursor: 'pointer' }}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        onElementDoubleClick?.(element.id)
-                      }}
-                    >
-                      <rect
-                        x={-28}
-                        y={-11}
-                        width={56}
-                        height={22}
-                        rx={11}
-                        fill={canvasTheme.connectorLabelBg}
-                        stroke={canvasTheme.focusStroke ?? '#2563eb'}
-                        strokeWidth={1.4}
-                      />
-                      <text
-                        x={0}
-                        y={4}
-                        textAnchor="middle"
-                        fontSize={12}
-                        fontWeight={600}
-                        fill={canvasTheme.connectorLabelText}
-                      >
-                        + 标签
-                      </text>
-                    </g>
-                  )}
-                </g>
-              )
-            }
-
-            const { x, y } = element.position
-            const { width: w, height: h } = element.size
-            const singleSelected = selectedSet.size === 1
-            return (
-              <g key={id} data-role="selection-overlay">
-                <rect
-                  x={x}
-                  y={y}
-                  width={w}
-                  height={h}
-                  rx={4}
-                  fill="none"
-                  stroke="#2563eb"
-                  strokeWidth={1.5}
-                  strokeDasharray="4 3"
-                  pointerEvents="none"
-                />
-                {singleSelected &&
-                  onElementResize !== undefined &&
-                  (
-                    [
-                      ['nw', x, y],
-                      ['ne', x + w, y],
-                      ['sw', x, y + h],
-                      ['se', x + w, y + h],
-                    ] as const
-                  ).map(([corner, cx, cy]) => (
-                    <circle
-                      key={corner}
-                      data-role="resize-handle"
-                      data-corner={corner}
-                      cx={cx}
-                      cy={cy}
-                      r={5}
-                      fill="#ffffff"
-                      stroke="#2563eb"
-                      strokeWidth={1.5}
-                      style={{
-                        cursor: corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize',
-                      }}
-                      onPointerDown={(event) => beginResize(event, element, corner)}
-                      onClick={(event) => event.stopPropagation()}
-                    />
-                  ))}
-                {singleSelected &&
-                  onConnect !== undefined &&
-                  (['top', 'right', 'bottom', 'left'] as const).map((side) => {
-                    const point = sidePoint(element, side)
-                    return (
-                      <circle
-                        key={side}
-                        data-role="connection-port"
-                        data-anchor={side}
-                        cx={point.x}
-                        cy={point.y}
-                        r={5}
+                        key={corner}
+                        data-role="resize-handle"
+                        data-corner={corner}
+                        cx={cx}
+                        cy={cy}
+                        r={lod === 'far' ? Math.min(11, 5 / viewportScale) : 5}
                         fill="#ffffff"
                         stroke="#2563eb"
                         strokeWidth={1.5}
-                        style={{ cursor: 'crosshair' }}
-                        onPointerDown={(event) => beginConnect(event, element, side)}
+                        style={{
+                          cursor:
+                            corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize',
+                        }}
+                        onPointerDown={(event) => beginResize(event, element, corner)}
                         onClick={(event) => event.stopPropagation()}
                       />
-                    )
-                  })}
-              </g>
-            )
-          })}
+                    ))}
+                  {singleSelected &&
+                    onConnect !== undefined &&
+                    (['top', 'right', 'bottom', 'left'] as const).map((side) => {
+                      const point = sidePoint(element, side)
+                      return (
+                        <circle
+                          key={side}
+                          data-role="connection-port"
+                          data-anchor={side}
+                          cx={point.x}
+                          cy={point.y}
+                          r={lod === 'far' ? Math.min(11, 5 / viewportScale) : 5}
+                          fill="#ffffff"
+                          stroke="#2563eb"
+                          strokeWidth={1.5}
+                          style={{ cursor: 'crosshair' }}
+                          onPointerDown={(event) => beginConnect(event, element, side)}
+                          onClick={(event) => event.stopPropagation()}
+                        />
+                      )
+                    })}
+                </g>
+              )
+            })}
           {marqueeRect !== null && (
             <rect
               data-role="marquee-box"
@@ -2516,6 +2699,22 @@ export function CanvasView({
               const stroke = canvasTheme.focusStroke ?? '#2563eb'
               const fill = canvasTheme.textColor
               if (ghost.kind === 'connector') {
+                const endpoint = (key: unknown, point: Point) => {
+                  if (typeof key === 'string') return ghostNodes.get(key) ?? elementMap[key]
+                  return Object.values(elementMap).find(
+                    (node) =>
+                      node.type !== 'connector' &&
+                      node.type !== 'scene' &&
+                      node.position.x + node.size.width / 2 === point.x &&
+                      node.position.y + node.size.height / 2 === point.y,
+                  )
+                }
+                const from = endpoint('fromKey' in ghost ? ghost.fromKey : null, ghost.fromPoint)
+                const to = endpoint('toKey' in ghost ? ghost.toKey : null, ghost.toPoint)
+                const points =
+                  from && to
+                    ? computeConnectorPathPoints(from, to)
+                    : [ghost.fromPoint, ghost.toPoint]
                 return (
                   <g
                     key={ghost.key}
@@ -2525,11 +2724,9 @@ export function CanvasView({
                     opacity={0.4}
                     pointerEvents="none"
                   >
-                    <line
-                      x1={ghost.fromPoint.x}
-                      y1={ghost.fromPoint.y}
-                      x2={ghost.toPoint.x}
-                      y2={ghost.toPoint.y}
+                    <path
+                      d={roundedPolylinePath(points)}
+                      fill="none"
                       stroke={stroke}
                       strokeWidth={1.75}
                       strokeDasharray="6 4"

@@ -451,4 +451,34 @@ describe('Scene Frame 解绑事务（#199）', () => {
     replayStore.applyTransaction(JSON.parse(JSON.stringify(effectiveTx)) as AttributedTransaction)
     expect(replayStore.getDocument().elements.a!.sceneId).toBeUndefined()
   })
+
+  it('场景框标题栏传入 onEditScene 时展示「编辑」按钮并直达回调，不误触重排与拖拽 (#285)', () => {
+    const store = seedStore()
+    const onEditScene = vi.fn<(sceneId: string) => void>()
+    const onReflowScene = vi.fn<(sceneId: string) => void>()
+    const onSceneFrameMove = vi.fn()
+    const { container } = render(
+      <CanvasView
+        store={store}
+        width={1000}
+        height={800}
+        onEditScene={onEditScene}
+        onReflowScene={onReflowScene}
+        onSceneFrameMove={onSceneFrameMove}
+      />,
+    )
+
+    const editBtn = container.querySelector('[data-testid="scene-frame-edit"]')
+    const reflowBtn = container.querySelector('[data-testid="scene-frame-reflow"]')
+    expect(editBtn).not.toBeNull()
+    expect(reflowBtn).not.toBeNull()
+    expect(editBtn?.getAttribute('aria-label')).toContain('编辑场景')
+
+    fireEvent.pointerDown(editBtn!, { button: 0, pointerId: 1 })
+    fireEvent.click(editBtn!)
+    expect(onEditScene).toHaveBeenCalledTimes(1)
+    expect(onEditScene).toHaveBeenCalledWith(SCENE_ID)
+    expect(onReflowScene).not.toHaveBeenCalled()
+    expect(onSceneFrameMove).not.toHaveBeenCalled()
+  })
 })

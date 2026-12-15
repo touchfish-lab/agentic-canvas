@@ -245,3 +245,23 @@ describe('浅色预设不因本次修复出现新的低对比度', () => {
     }
   })
 })
+
+it('八套主题的 AI 徽章与焦点、减弱动态效果、禁用态使用有效令牌', () => {
+  const workbench = readFileSync(resolve(HERE, '../styles/workbench.css'), 'utf8')
+  expect(BASE_CSS + workbench).not.toMatch(
+    /--ac-(ai-color|hover|text-soft|surface-soft)|--text-muted|font-size:\s*11px/,
+  )
+  expect(THEMES_CSS).toContain('prefers-reduced-motion: reduce')
+  expect(BASE_CSS).toContain('.clear-all-btn:hover:not(:disabled)')
+  expect(workbench).toContain('var(--ac-ai) 58%')
+  for (const { shell, id } of [...LIGHT_THEME_PRESETS, ...DARK_THEME_PRESETS]) {
+    const [r, g, b] = parseColor(shell.aiColor)
+    const text = blend([r, g, b, 0.58], parseColor(shell.text))
+    for (const surface of [shell.panel, shell.panel2, shell.elevated]) {
+      expect(
+        contrast(text, blend(parseColor(shell.aiSoft), parseColor(surface))),
+        id,
+      ).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+})

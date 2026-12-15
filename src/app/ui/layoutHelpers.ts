@@ -5,6 +5,8 @@
 
 import type { CanvasElement } from '../../shared/element'
 
+const WORLD_OVERFLOW_X = 2400
+const WORLD_OVERFLOW_Y = 1600
 export type MultiAlignMode =
   'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom' | 'dist-x' | 'dist-y'
 
@@ -34,9 +36,9 @@ export function computeMultiAlignUpdates(
   const midY = (minY + maxY) / 2
 
   const clampX = (x: number, width: number) =>
-    Math.round(Math.min(Math.max(0, x), Math.max(0, canvasWidth - width)))
+    Math.round(Math.min(Math.max(-WORLD_OVERFLOW_X, x), canvasWidth + WORLD_OVERFLOW_X - width))
   const clampY = (y: number, height: number) =>
-    Math.round(Math.min(Math.max(0, y), Math.max(0, canvasHeight - height)))
+    Math.round(Math.min(Math.max(-WORLD_OVERFLOW_Y, y), canvasHeight + WORLD_OVERFLOW_Y - height))
 
   if (mode === 'dist-x' && movable.length >= 3) {
     const sorted = [...movable].sort((a, b) => a.position.x - b.position.x)

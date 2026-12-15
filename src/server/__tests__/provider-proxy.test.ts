@@ -35,6 +35,35 @@ describe('provider proxy', () => {
     expect(headers.get('authorization')).not.toBe('Bearer browser-leak')
   })
 
+  it('转发上游前规范 accept-encoding 为 identity 并剔除本地 hop-by-hop 请求头', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const request = new Request('http://localhost:5173/api/openai/chat/completions', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'accept-encoding': 'gzip, deflate, br, zstd',
+        host: 'localhost:5173',
+        connection: 'keep-alive',
+        'content-length': '42',
+      },
+      body: JSON.stringify({ model: 'deepseek-flash', stream: true }),
+    })
+
+    const response = await handleProviderProxy(request, {
+      openaiKey: 'server-deepseek-key',
+      openaiBaseURL: 'https://api.deepseek.com',
+      fetchImpl: fakeFetch(calls),
+    })
+
+    expect(response.status).toBe(200)
+    expect(calls[0]?.url).toBe('https://api.deepseek.com/chat/completions')
+    const forwardedHeaders = new Headers(calls[0]?.init.headers)
+    expect(forwardedHeaders.get('accept-encoding')).toBe('identity')
+    expect(forwardedHeaders.has('host')).toBe(false)
+    expect(forwardedHeaders.has('connection')).toBe(false)
+    expect(forwardedHeaders.has('content-length')).toBe(false)
+  })
+
   it('Anthropic 请求注入 x-api-key', async () => {
     const calls: Array<{ url: string; init: RequestInit }> = []
     const request = new Request('http://localhost/api/anthropic/messages', {

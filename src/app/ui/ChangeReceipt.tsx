@@ -6,7 +6,13 @@
  * 悬停聚光定位元素、一键撤回此轮或跳转右侧执行记录详情。
  */
 
-import { useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import {
   computeChangeReceiptPlacement,
   resolveChangeReceiptReviewItems,
@@ -76,14 +82,97 @@ export function ChangeReceipt({
   onDismiss,
 }: ChangeReceiptProps) {
   const [reviewOpen, setReviewOpen] = useState(false)
+  const [activeFilter, setActiveFilter] = useState<ChangeReceiptItemKind | null>(null)
+  const [lastEpisode, setLastEpisode] = useState(receipt.episode)
+  if (lastEpisode !== receipt.episode) {
+    setLastEpisode(receipt.episode)
+    setActiveFilter(null)
+  }
   const reviewToggleRef = useRef<HTMLButtonElement>(null)
+  const capsuleRef = useRef<HTMLDivElement>(null)
+  const [bounds, setBounds] = useState<{
+    width: number
+    height: number
+    top: number
+    leftObstacle?: StageViewportBox
+  }>({ width: 0, height: 0, top: 72 })
+  useLayoutEffect(() => {
+    const capsule = capsuleRef.current
+    const body = capsule?.closest('.workspace-body') ?? capsule?.parentElement
+    if (!capsule || !body) return
+    const measure = () => {
+      const bodyRect = body.getBoundingClientRect()
+      const toolbar = body.querySelector<HTMLElement>('.selection-toolbar')
+      const top = toolbar
+        ? Math.max(72, Math.ceil(toolbar.getBoundingClientRect().bottom - bodyRect.top) + 10)
+        : 72
+      const floatingToolbar = body.querySelector<HTMLElement>('.floating-toolbar')
+      const ftRect = floatingToolbar?.getBoundingClientRect()
+      const leftObstacle: StageViewportBox | undefined =
+        ftRect && ftRect.width > 0 && ftRect.height > 0
+          ? {
+              left: Math.round(ftRect.left - bodyRect.left),
+              top: Math.round(ftRect.top - bodyRect.top),
+              width: Math.ceil(ftRect.width),
+              height: Math.ceil(ftRect.height),
+            }
+          : undefined
+      const width = capsule.offsetWidth
+      const height = capsule.offsetHeight
+      setBounds((prev) =>
+        prev.width === width &&
+        prev.height === height &&
+        prev.top === top &&
+        prev.leftObstacle?.left === leftObstacle?.left &&
+        prev.leftObstacle?.top === leftObstacle?.top &&
+        prev.leftObstacle?.width === leftObstacle?.width &&
+        prev.leftObstacle?.height === leftObstacle?.height
+          ? prev
+          : { width, height, top, ...(leftObstacle !== undefined ? { leftObstacle } : {}) },
+      )
+    }
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    const observe = () => {
+      resize?.disconnect()
+      resize?.observe(capsule)
+      const toolbar = body.querySelector('.selection-toolbar')
+      if (toolbar) resize?.observe(toolbar)
+      const floatingToolbar = body.querySelector('.floating-toolbar')
+      if (floatingToolbar) resize?.observe(floatingToolbar)
+      measure()
+    }
+    observe()
+    const mutation = new MutationObserver((changes) => {
+      if (
+        changes.some(
+          (change) =>
+            change.target instanceof Element &&
+            (change.target.matches('.canvas-stage,.selection-toolbar-wrap') ||
+              Array.from([...change.addedNodes, ...change.removedNodes]).some(
+                (node) => node instanceof Element && node.matches('.selection-toolbar-wrap'),
+              )),
+        )
+      )
+        observe()
+    })
+    mutation.observe(body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['style'],
+    })
+    return () => {
+      resize?.disconnect()
+      mutation.disconnect()
+    }
+  }, [receipt, drawerInset])
   const count = receipt.affectedIds.length
-  const placement = computeChangeReceiptPlacement(
-    anchorRect,
-    stageSize,
-    drawerInset,
-    bottomClearance !== undefined ? { bottomClearance } : undefined,
-  )
+  const placement = computeChangeReceiptPlacement(anchorRect, stageSize, drawerInset, {
+    ...(bottomClearance !== undefined ? { bottomClearance } : {}),
+    topClearance: bounds.top,
+    ...(bounds.width ? { estimatedWidth: bounds.width, estimatedHeight: bounds.height } : {}),
+    ...(bounds.leftObstacle !== undefined ? { leftObstacle: bounds.leftObstacle } : {}),
+  })
 
   const reviewItems = useMemo(() => resolveChangeReceiptReviewItems(receipt), [receipt])
   const groupedItems = useMemo(
@@ -99,9 +188,15 @@ export function ChangeReceipt({
     const nextOpen = !reviewOpen
     setReviewOpen(nextOpen)
     if (!nextOpen) {
+      setActiveFilter(null)
       onHoverItem?.(null)
     }
   }
+
+  const visibleGroups =
+    activeFilter === null
+      ? groupedItems
+      : groupedItems.filter((group) => group.kind === activeFilter)
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!reviewOpen || event.key !== 'Escape') return
@@ -121,6 +216,7 @@ export function ChangeReceipt({
       ]
         .filter(Boolean)
         .join(' ')}
+      ref={capsuleRef}
       data-testid="change-receipt"
       data-episode={receipt.episode}
       data-count={count}
@@ -128,7 +224,7 @@ export function ChangeReceipt({
       data-review-open={reviewOpen ? 'true' : 'false'}
       role="status"
       aria-live="polite"
-      style={placement.style}
+      style={{ ...placement.style, maxWidth: `calc(100% - ${drawerInset + 32}px)` }}
       onKeyDown={handleKeyDown}
       onPointerDown={(event) => event.stopPropagation()}
     >
@@ -224,22 +320,31 @@ export function ChangeReceipt({
           onMouseLeave={() => onHoverItem?.(null)}
         >
           <div className="change-receipt-review-header">
-            <div className="change-receipt-stat-pills">
-              {groupedItems.map((group) => (
-                <span
-                  key={group.kind}
-                  className={`change-receipt-stat-pill is-${group.kind}`}
-                  data-testid={`change-receipt-stat-${group.kind}`}
-                >
-                  {group.title} {group.items.length}
-                </span>
-              ))}
+            <div className="change-receipt-stat-pills" role="group" aria-label="按改动类型筛选">
+              {groupedItems.map((group) => {
+                const selected = activeFilter === group.kind
+                return (
+                  <button
+                    key={group.kind}
+                    type="button"
+                    className={`change-receipt-stat-pill is-${group.kind}${selected ? ' is-selected' : ''}${activeFilter !== null && !selected ? ' is-muted' : ''}`}
+                    data-testid={`change-receipt-stat-${group.kind}`}
+                    aria-pressed={selected}
+                    title={selected ? `取消筛选「${group.title}」` : `仅查看「${group.title}」`}
+                    onClick={() =>
+                      setActiveFilter((current) => (current === group.kind ? null : group.kind))
+                    }
+                  >
+                    {group.title} {group.items.length}
+                  </button>
+                )
+              })}
             </div>
             <span className="change-receipt-review-hint">悬停聚光 · 点击定位</span>
           </div>
 
           <div className="change-receipt-review-list">
-            {groupedItems.map((group) => (
+            {visibleGroups.map((group) => (
               <div
                 key={group.kind}
                 className="change-receipt-group"
