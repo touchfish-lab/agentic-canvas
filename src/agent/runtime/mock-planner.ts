@@ -24,7 +24,7 @@ export interface SmartMockPlannerDeps {
   readonly getMentionedIds?: () => readonly string[] | undefined
 }
 
-type SceneTemplateChoice = 'product-mindmap' | 'comparison-table' | 'timeline'
+type SceneTemplateChoice = 'mindmap' | 'product-mindmap' | 'comparison-table' | 'timeline'
 
 const MAX_SAFE_ROW_WIDTH = 960
 
@@ -326,7 +326,8 @@ function buildFlowElementsPayload(
 function detectSceneTemplate(message: string): SceneTemplateChoice | undefined {
   if (/对比表|横评|参数对比|多产品对比/.test(message)) return 'comparison-table'
   if (/时间线|时间轴|路线图|里程碑|发展史/.test(message)) return 'timeline'
-  if (/思维导图|脑图|信息架构/.test(message)) return 'product-mindmap'
+  if (/思维导图|脑图|信息架构|知识图谱/.test(message)) return 'mindmap'
+  if (/产品结构|规格说明/.test(message)) return 'product-mindmap'
   return undefined
 }
 
@@ -358,6 +359,33 @@ function buildSceneInput(
         { year: '阶段一', title: '基础构建', detail: '确立数据结构与核心渲染引擎' },
         { year: '阶段二', title: '协议打通', detail: '接入统一工具调用与事务归因' },
         { year: '阶段三', title: '智能协同', detail: '实现上下文压缩、检索与多端联动' },
+      ],
+    }
+  }
+  if (template === 'mindmap') {
+    return {
+      template: 'mindmap',
+      title: `${topic}思维导图`,
+      subtitle: '核心模块与关键脉络拆解',
+      root: topic,
+      layout: 'balanced',
+      branches: [
+        {
+          label: '核心目标',
+          children: [{ label: '问题界定与业务边界' }, { label: '关键指标与验收标准' }],
+        },
+        {
+          label: '架构设计',
+          children: [{ label: '模块职责与数据流转' }, { label: '协议约束与异常兜底' }],
+        },
+        {
+          label: '交互体验',
+          children: [{ label: '上下文感知与快捷操作' }, { label: '视觉层级与反馈闭环' }],
+        },
+        {
+          label: '质量与协同',
+          children: [{ label: '多端同步与归因追溯' }, { label: '自动化测试与持续演进' }],
+        },
       ],
     }
   }

@@ -53,11 +53,7 @@ import {
 } from '../interactions/connectorEditing'
 import { computeEqualSpacingSnap, type SpacingGuideSegment } from '../interactions/equalSpacingSnap'
 import { hasOpenModal } from '../interactions/modalGuard'
-import {
-  connectorBoundingBoxFromPoints,
-  polylineMidpoint,
-  roundedPolylinePath,
-} from './connectorPath'
+import { resolveConnectorPath, roundedPolylinePath } from './connectorPath'
 import { ElementView } from './ElementView'
 import { SpacingGuidesLayer } from './SpacingGuidesLayer'
 import { type CanvasLod } from './lod'
@@ -1381,7 +1377,7 @@ export function CanvasView({
             elem.fromAnchor ?? 'auto',
             elem.toAnchor ?? 'auto',
           )
-          if (boxesIntersect(box, connectorBoundingBoxFromPoints(pts))) {
+          if (boxesIntersect(box, resolveConnectorPath(elem, pts).bbox)) {
             hitIds.push(elem.id)
           }
         } else if (boxesIntersect(box, computeBoundingBox(elem.position, elem.size))) {
@@ -1818,17 +1814,16 @@ export function CanvasView({
       // 两端缺失时 ElementView 不渲染连线,叠加层同样跳过,避免出现悬空高亮环
       if (from === undefined || to === undefined) continue
       transientIds.add(element.id)
+      const transientPts = computeConnectorPathPoints(
+        from,
+        to,
+        element.fromAnchor ?? 'auto',
+        element.toAnchor ?? 'auto',
+      )
       transientRings.push({
         id: element.id,
         kind: 'connector',
-        pathD: roundedPolylinePath(
-          computeConnectorPathPoints(
-            from,
-            to,
-            element.fromAnchor ?? 'auto',
-            element.toAnchor ?? 'auto',
-          ),
-        ),
+        pathD: resolveConnectorPath(element, transientPts).d,
       })
       continue
     }
@@ -2319,7 +2314,7 @@ export function CanvasView({
                     key={`halo-${id}`}
                     data-role="context-halo"
                     data-halo-element-id={id}
-                    d={roundedPolylinePath(pts)}
+                    d={resolveConnectorPath(element, pts).d}
                     fill="none"
                     stroke={haloStroke}
                     strokeWidth={3}
@@ -2465,7 +2460,8 @@ export function CanvasView({
                   element.fromAnchor ?? 'auto',
                   element.toAnchor ?? 'auto',
                 )
-                const d = roundedPolylinePath(pts)
+                const geom = resolveConnectorPath(element, pts)
+                const d = geom.d
                 const startPt = pts[0]
                 const endPt = pts.at(-1)
                 const singleConnectorSelected = selectedSet.size === 1
@@ -2475,7 +2471,7 @@ export function CanvasView({
                   !(element.text ?? '').trim() &&
                   onElementDoubleClick !== undefined &&
                   reconnect === null
-                const midPt = showAddLabelPill ? polylineMidpoint(pts) : null
+                const midPt = showAddLabelPill ? geom.mid : null
                 return (
                   <g key={id} data-role="connector-selection-overlay">
                     <path
