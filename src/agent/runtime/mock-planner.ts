@@ -17,7 +17,7 @@ import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { CanvasInspectionReport } from '../../tools/insights/rule-engine'
 import { matchInlineQuickAction } from '../skills/inlineQuickActions'
 import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mock'
-import { connectorDeletionScope } from './mock-connector-delete'
+import { connectorDeletionScope, elementDeletionScope } from './mock-connector-delete'
 
 export interface SmartMockPlannerDeps {
   readonly getSnapshot: () => CanvasStoreSnapshot
@@ -902,13 +902,17 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       const snapshot = deps.getSnapshot()
       const elements = snapshot.document.elements
       // 先固定操作范围再按类型过滤。提及失效、选区只有节点时都不能扩大到整图。
-      const hasMention =
-        mentionedIds.length > 0 || (connectorScope !== undefined && message !== intentMessage)
+      const hasMention = mentionedIds.length > 0 || message !== intentMessage
       const scopedIds = hasMention ? mentionedIds : snapshot.selectedIds
-      const allowAll = connectorScope
-        ? connectorScope === 'all'
-        : /清空|全部|所有/.test(intentMessage)
-      const wholeCanvas = !hasMention && scopedIds.length === 0 && allowAll
+      const scope = connectorScope ?? elementDeletionScope(intentMessage)
+      if (scope === 'unclear') {
+        yield {
+          kind: 'say',
+          text: '无法确定删除范围，画布没有改动。请先选中或 @ 提及要删除的元素。',
+        }
+        return
+      }
+      const wholeCanvas = !hasMention && scopedIds.length === 0 && scope === 'all'
       const candidates = wholeCanvas ? Object.keys(elements) : [...new Set(scopedIds)]
       const deleteIds = candidates.filter((id) => {
         const el = elements[id]

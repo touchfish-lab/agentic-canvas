@@ -163,6 +163,72 @@ describe('离线删除连线（#331）', () => {
     expect(result.text).toContain('连线')
   })
 
+  it.each([
+    '删除所有红线',
+    '移除所有指向终点的边',
+    '清空两张卡片之间的线',
+    '请删除选中的曲线吗？',
+    '清除所有蓝色的边，其他保持不变',
+    '删除全部 links',
+    '移除所有 arrows',
+    '清空所有 connections',
+    '清空画布中所有折线，不要删节点',
+  ])('%s 不能退回为普通删除', async (instruction) => {
+    const { cards, edges } = flow(2)
+    const items = [...cards, ...edges]
+    for (const selected of [[], ['card0', 'edge0']]) {
+      const result = await run(instruction, items, selected)
+      expect(result.calls).toEqual([])
+      expect(result.transactions).toEqual([])
+      expect(result.elements).toEqual(byId(items))
+      expect(result.text).toContain('连线')
+    }
+  })
+
+  it.each([
+    '清空所有路径',
+    '删除所有指向终点的关系',
+    '删除全部元素吗？',
+    '清空选中内容',
+    '删除全部元素，保留右侧的两张卡片',
+    '针对元素 矩形「附件」：清空全部元素',
+  ])('%s 在缺少目标时不根据关键词清空全图', async (instruction) => {
+    const { cards, edges } = flow(2)
+    const items = [...cards, ...edges]
+    const result = await run(instruction, items)
+    expect(result.calls).toEqual([])
+    expect(result.transactions).toEqual([])
+    expect(result.elements).toEqual(byId(items))
+  })
+
+  it.each([
+    '清空画布',
+    '清空全部画布元素',
+    '请清空整个画布',
+    '请删除所有元素。',
+    '清空当前画布上的所有元素',
+    '请帮我清空全部元素！',
+    '清空',
+  ])('%s 仍允许明确地清空整图', async (instruction) => {
+    const { cards, edges } = flow(2)
+    const result = await run(instruction, [...cards, ...edges])
+    expect(result.calls).toMatchObject([
+      { toolName: 'delete_elements', input: { elementIds: ['card0', 'card1'] } },
+    ])
+    expect(result.elements).toEqual({})
+  })
+
+  it('时间线标题的「取消」不误判为删除线', async () => {
+    const result = await run('生成订单取消的处理时间线', [])
+    expect(result.calls.map((c) => c.toolName)).toEqual(['create_scene'])
+  })
+
+  it('按提及删除左边的节点不被边的简称拦截', async () => {
+    const { cards, edges } = flow(2)
+    const result = await run('请删除左边的节点', [...cards, ...edges], [], ['card0'])
+    expect(result.elements).toEqual(byId([cards[1]!]))
+  })
+
   it('保留明确的建图指令，步骤中可出现删除连线字样', async () => {
     const result = await run('流程图：创建图形 → 删除连线', [])
     expect(result.calls.map((c) => c.toolName)).toEqual(['create_elements'])
