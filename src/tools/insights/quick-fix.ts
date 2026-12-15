@@ -35,8 +35,6 @@ interface Box {
 }
 
 const DEFAULT_GAP = 16
-const GRID_STEP = 24
-const GRID_RADIUS = 720
 
 function boxOf(element: CanvasElement): Box {
   return {
@@ -91,7 +89,9 @@ export function resolveOverlaps(
   }
 
   const obstacles: Box[] = all
-    .filter((element) => isObstacle(element) && !flaggedSet.has(element.id))
+    .filter(
+      (element) => isObstacle(element) && (element.type === 'scene' || !flaggedSet.has(element.id)),
+    )
     .map(boxOf)
 
   // 可用范围：画板与现有内容包围盒的并集，既不丢掉画板外的既有内容，也不把元素甩到远处
@@ -117,7 +117,7 @@ export function resolveOverlaps(
       obstacles.push(origin)
       continue
     }
-    const placed = findNearestSlot(origin, obstacles, gap, fits)
+    const placed = findNearestSlot(origin, obstacles, gap, fits, bounds)
     if (placed === null) {
       return {
         ok: false,
@@ -127,7 +127,7 @@ export function resolveOverlaps(
     obstacles.push(placed)
     moves.push({
       elementId: element.id,
-      position: { x: Math.round(placed.x), y: Math.round(placed.y) },
+      position: { x: placed.x, y: placed.y },
     })
   }
   return { ok: true, moves }
@@ -135,13 +135,14 @@ export function resolveOverlaps(
 
 /**
  * 就近寻位：先尝试「紧贴某个障碍物四边」的候选点（位移最小、视觉上最整齐），
- * 都不行再按固定步长的网格由近及远扫描。候选点统一按位移距离排序，距离相同按坐标排序保证确定性。
+ * 都不行再按障碍边界扫描整个可用区。候选点统一按位移距离排序，距离相同按坐标排序保证确定性。
  */
 function findNearestSlot(
   origin: Box,
   obstacles: readonly Box[],
   gap: number,
   fits: (box: Box) => boolean,
+  bounds: { left: number; top: number; right: number; bottom: number },
 ): Box | null {
   const candidates: Point[] = []
   for (const other of obstacles) {
@@ -170,17 +171,19 @@ function findNearestSlot(
     if (fits(box)) return box
   }
 
-  const grid: Point[] = []
-  for (let dy = -GRID_RADIUS; dy <= GRID_RADIUS; dy += GRID_STEP) {
-    for (let dx = -GRID_RADIUS; dx <= GRID_RADIUS; dx += GRID_STEP) {
-      if (dx === 0 && dy === 0) continue
-      grid.push({ x: origin.x + dx, y: origin.y + dy })
+  // 任一可行位置都能向上、向左挪至接触障碍或边界。只需检查这些行，
+  // 每行按 x 顺序跳过冲突区间，开销取决于障碍数量而非画布像素面积。
+  const rows = new Set([bounds.top, ...obstacles.map((box) => box.y + box.height + gap)])
+  const ordered = [...obstacles].sort((a, b) => a.x - b.x)
+  let best: Box | null = null
+  for (const y of rows) {
+    if (y + origin.height > bounds.bottom) continue
+    const slot = { ...origin, x: bounds.left, y }
+    for (const other of ordered) {
+      if (conflicts(slot, other, gap)) slot.x = other.x + other.width + gap
+      if (slot.x + slot.width > bounds.right) break
     }
+    if (fits(slot) && (best === null || byDistance(slot, best) < 0)) best = slot
   }
-  grid.sort(byDistance)
-  for (const point of grid) {
-    const box = { ...origin, x: point.x, y: point.y }
-    if (fits(box)) return box
-  }
-  return null
+  return best
 }

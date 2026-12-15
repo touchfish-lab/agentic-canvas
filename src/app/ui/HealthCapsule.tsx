@@ -76,6 +76,7 @@ export function HealthCapsule({
     readonly text: string
   } | null>(null)
   const panelId = useId()
+  const toggleRef = useRef<HTMLButtonElement>(null)
 
   const { problemIds, signature, breakdownText } = useMemo(() => {
     const idSet = new Set<string>()
@@ -116,6 +117,10 @@ export function HealthCapsule({
   }
 
   const toggleExpanded = () => {
+    if (expanded) {
+      toggleRef.current?.focus({ preventScroll: true })
+      onHoverIssues([])
+    }
     setExpanded((prev) => !prev)
     setConfirmClearId(null)
     setFailure(null)
@@ -140,7 +145,8 @@ export function HealthCapsule({
       onKeyDown={(event) => {
         if (event.key === 'Escape' && expanded) {
           event.stopPropagation()
-          setExpanded(false)
+          event.preventDefault()
+          toggleExpanded()
         }
       }}
     >
@@ -157,7 +163,8 @@ export function HealthCapsule({
           className="health-capsule-expand-btn"
           data-testid="health-capsule-expand"
           aria-expanded={expanded}
-          aria-controls={panelId}
+          ref={toggleRef}
+          aria-controls={expanded ? panelId : undefined}
           onClick={toggleExpanded}
         >
           {expanded ? '收起' : '详情'}

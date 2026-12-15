@@ -5580,10 +5580,22 @@ function WorkspaceShell({
               }}
               onClearEmptyShapes={(ids) => {
                 basePanelDeps.onHighlight([])
-                handleDeleteSelected(ids)
+                // 协同编辑期间可能已被删除或补上文字，确认时只清理仍为空白的图形。
+                const before = store.getDocument().elements
+                const emptyIds = ids.filter((id) => {
+                  const item = before[id]
+                  return item?.type === 'shape' && !item.sceneId && item.text.trim() === ''
+                })
+                handleDeleteSelected(emptyIds)
+                const after = store.getDocument().elements
+                const deleted = emptyIds.filter((id) => after[id] === undefined).length
+                if (!deleted) {
+                  onNotify({ kind: 'error', text: '空白图形已变化，本次未删除' })
+                  return
+                }
                 onNotify({
                   kind: 'ok',
-                  text: `已删除 ${ids.length} 个空白图形，可按 ${formatShortcut(['mod', 'z'])} 撤销`,
+                  text: `已删除 ${deleted} 个空白图形，可按 ${formatShortcut(['mod', 'z'])} 撤销`,
                 })
               }}
             />

@@ -125,15 +125,40 @@ describe('resolveOverlaps 本地一键错开（#293）', () => {
       template: 'timeline',
       spec: {},
       title: '时间线',
-      position: { x: 500, y: 280 },
+      position: { x: 290, y: 392 },
       size: { width: 400, height: 300 },
       style: {},
     }
-    const document = doc(scene, shape('a', 300, 300), shape('b', 320, 310))
+    const a = shape('a', 300, 300)
+    const b = shape('b', 320, 310)
+    const baseline = resolveOverlaps(doc(a, b), ['a', 'b'])
+    expect(
+      baseline.ok && boxesOverlap(apply(doc(a, b), baseline.moves).elements['b']!, scene),
+    ).toBe(true)
+    const document = doc(scene, a, b)
     const result = resolveOverlaps(document, ['a', 'b'])
     expect(result.ok).toBe(true)
     if (!result.ok) return
     const fixed = apply(document, result.moves)
     expect(boxesOverlap(fixed.elements['b']!, scene)).toBe(false)
+  })
+})
+
+it('提交位置与校验位置一致，保留小数障碍旁的 16px 间距', () => {
+  const result = resolveOverlaps(doc(shape('a', 0, 0, 90.25, 200), shape('b', 0, 0, 80, 200)), [
+    'b',
+  ])
+  expect(result).toEqual({ ok: true, moves: [{ elementId: 'b', position: { x: 106.25, y: 0 } }] })
+})
+it('障碍交错时可用远处的角落，无需扫描整张画布的像素', () => {
+  const document = doc(
+    shape('a', 0, 0, 950, 800),
+    shape('b', 0, 0, 1200, 650),
+    shape('target', 100, 100, 100, 80),
+  )
+  const result = resolveOverlaps(document, ['target'])
+  expect(result).toEqual({
+    ok: true,
+    moves: [{ elementId: 'target', position: { x: 966, y: 666 } }],
   })
 })
