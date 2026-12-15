@@ -130,10 +130,6 @@ export function Sidebar({
     setQuery('')
     setCursor(0)
   }
-  function chooseCanvas(id: string) {
-    resetFilter()
-    onSwitchCanvas(id)
-  }
   // 画布被删除或复制后,展开中的菜单与重命名框如果已没有对应画布,随之收起
   const menuCanvas =
     menuCanvasId === null ? undefined : canvases.find((canvas) => canvas.id === menuCanvasId)
@@ -398,7 +394,7 @@ export function Sidebar({
                   } else if (candidate && event.key === 'Enter') {
                     event.preventDefault()
                     event.currentTarget.blur()
-                    chooseCanvas(candidate.id)
+                    onSwitchCanvas(candidate.id)
                   }
                 }}
               />
@@ -449,7 +445,7 @@ export function Sidebar({
                   data-candidate={candidate?.id === canvas.id}
                   className={`recent-item${canvas.active ? ' active' : ''}`}
                   data-testid="recent-canvas-item"
-                  onClick={() => chooseCanvas(canvas.id)}
+                  onClick={() => onSwitchCanvas(canvas.id)}
                 >
                   {renaming === canvas.id ? (
                     <input
