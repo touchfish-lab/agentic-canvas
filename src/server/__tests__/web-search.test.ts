@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   executeWebSearchQuery,
+  extractQueryTerms,
   handleWebSearch,
   hasRelevantSearchResults,
   isKeylessSearchEngine,
@@ -416,4 +417,389 @@ describe('keyless web search engines and relevance guard', () => {
       'www.sogou.com',
     ])
   })
+
+  it('Exa MCP 支持直接 JSON 成功响应、多行 SSE data、多事件挑选与 isError 拦截，且透传可选 Bearer 密钥', async () => {
+    const jsonPayload = {
+      jsonrpc: '2.0',
+      id: 1,
+      result: {
+        content: [
+          {
+            type: 'text',
+            text: 'Title: Direct JSON Result\nURL: https://example.org/direct\nHighlights:\nDirect JSON works.',
+          },
+        ],
+      },
+    }
+    const authHeaders: Array<string | null> = []
+    const jsonFetch = vi.fn<typeof fetch>(async (_input, init) => {
+      authHeaders.push(new Headers(init?.headers).get('authorization'))
+      return new Response(JSON.stringify(jsonPayload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    const directRes = await executeWebSearchQuery('direct json', {
+      engine: 'exa-mcp',
+      apiKey: 'exa-secret-key',
+      fetchImpl: jsonFetch,
+    })
+    expect(directRes.sources[0]?.url).toBe('https://example.org/direct')
+    expect(authHeaders).toEqual(['Bearer exa-secret-key'])
+
+    // 多行格式化 SSE data 与尾部空事件/通知帧不丢弃有效结果
+    const prettyJsonLines = JSON.stringify(jsonPayload, null, 2)
+      .split('\n')
+      .map((line) => `data: ${line}`)
+      .join('\n')
+    const multiEventSse = [
+      'event: message',
+      'data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}',
+      '',
+      'event: message',
+      prettyJsonLines,
+      '',
+      'event: message',
+      'data: {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":""}]}}',
+    ].join('\n')
+    const sseRes = await executeWebSearchQuery('multiline sse', {
+      engine: 'exa-mcp',
+      fetchImpl: vi.fn<typeof fetch>(
+        async () =>
+          new Response(multiEventSse, {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+          }),
+      ),
+    })
+    expect(sseRes.sources[0]?.url).toBe('https://example.org/direct')
+
+    // isError: true 应抛出错误并脱敏密钥
+    const isErrFetch = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            result: {
+              isError: true,
+              content: [{ type: 'text', text: 'failed with exa-secret-key' }],
+            },
+          }),
+          { status: 200 },
+        ),
+    )
+    await expect(
+      executeWebSearchQuery('err', {
+        engine: 'exa-mcp',
+        apiKey: 'exa-secret-key',
+        fetchImpl: isErrFetch,
+      }),
+    ).rejects.toThrow(/\[REDACTED\]/)
+  })
+
+  it('Exa MCP 429 遵循 Retry-After 冷却窗口，且到期后自动恢复；全员冷却时仍覆盖 cn.bing.com 与全部引擎', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-15T00:00:00Z'))
+      const cnBingHtml =
+        '<li class="b_algo"><h2><a href="https://example.org/cn-ok">画布架构指南</a></h2><div class="b_caption"><p>画布架构指南详述</p></div></li>'
+      let exaCalls = 0
+      let cnBingAvailable = false
+      const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+        const host = new URL(String(input)).hostname
+        if (host === 'mcp.exa.ai') {
+          exaCalls += 1
+          return new Response('rate limit', {
+            status: 429,
+            headers: { 'retry-after': '3600' },
+          })
+        }
+        if (host === 'cn.bing.com' && cnBingAvailable) {
+          return new Response(cnBingHtml, { status: 200 })
+        }
+        return new Response('', { status: 503 })
+      })
+
+      // 第一轮全部失败，抛出聚合错误并冷却全部 6 个候选
+      await expect(executeWebSearchQuery('画布', { engine: 'auto', fetchImpl })).rejects.toThrow(
+        '全部搜索引擎均失败',
+      )
+      expect(exaCalls).toBe(1)
+
+      // 10 分钟后（> 默认 5 分钟，但 < Retry-After 3600s）：exa-mcp 仍在冷却中，cn.bing.com 恢复后可被命中
+      vi.advanceTimersByTime(10 * 60_000)
+      cnBingAvailable = true
+      const second = await executeWebSearchQuery('画布', { engine: 'auto', fetchImpl })
+      expect(second.provider).toBe('bing')
+      expect(exaCalls).toBe(1)
+
+      // 回到全员冷却窗口内（立即再次全 503 后仅让 cn.bing.com 恢复），验证不再 slice(0,3) 丢弃 Bing
+      cnBingAvailable = false
+      await expect(executeWebSearchQuery('画布', { engine: 'auto', fetchImpl })).rejects.toThrow(
+        '全部搜索引擎均失败',
+      )
+      cnBingAvailable = true
+      const allCooledRecovery = await executeWebSearchQuery('画布', { engine: 'auto', fetchImpl })
+      expect(allCooledRecovery.provider).toBe('bing')
+
+      // 超过 3600s 后 exa-mcp 冷却到期自动恢复尝试
+      vi.advanceTimersByTime(3601 * 1000)
+      cnBingAvailable = true
+      await executeWebSearchQuery('画布', { engine: 'auto', fetchImpl })
+      expect(exaCalls).toBeGreaterThanOrEqual(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('相关性守卫拦截 URL 回声与单条无关页、不误杀跨语言结果、且分词不产生噪声词', async () => {
+    const terms = extractQueryTerms('2026 英雄联盟全球总决赛赛程')
+    expect(terms).not.toContain('赛赛')
+    expect(terms).toContain('2026')
+    expect(terms).toContain('赛程')
+
+    // 1) URL 含查询词但标题摘要无关 -> 必须拦截
+    expect(
+      hasRelevantSearchResults('iPhone 17 Pro 价格 参数', [
+        {
+          url: 'https://iphone-17.example.com/pro-%E4%BB%B7%E6%A0%BC',
+          title: '远大阀门集团有限公司',
+          snippet: '主营阀门制造',
+        },
+      ]),
+    ).toBe(false)
+
+    // 2) Bing 搜索页查询回声 + 2 条无关投毒结果 -> 必须拦截
+    expect(
+      hasRelevantSearchResults('英雄联盟 S16 2026 赛程', [
+        {
+          url: 'https://www.bing.com/search?q=%E8%8B%B1%E9%9B%84%E8%81%94%E7%9B%9F+S16+2026+%E8%B5%9B%E7%A8%8B',
+          title: '英雄联盟 S16 2026 赛程 - 必应搜索',
+          snippet: '相关搜索',
+        },
+        {
+          url: 'https://example.org/movie',
+          title: '英雄（电影）',
+          snippet: '张艺谋武侠电影',
+        },
+        {
+          url: 'https://example.org/valve',
+          title: '远大阀门集团',
+          snippet: '高中低压阀门',
+        },
+      ]),
+    ).toBe(false)
+
+    // 3) 单词项 + 单条完全无关结果 -> 不再无条件放行
+    expect(
+      hasRelevantSearchResults('英雄', [
+        {
+          url: 'https://example.org/valve',
+          title: '远大阀门集团有限公司',
+          snippet: '高中低压阀门制造',
+        },
+      ]),
+    ).toBe(false)
+
+    // 4) 合法跨语言英文结果 & 两词查询单条命中 -> 放行
+    expect(
+      hasRelevantSearchResults('英雄联盟 S16 2026 赛程', [
+        {
+          url: 'https://lolesports.com/news/dev/worlds-2026-format',
+          title: 'Dev: Worlds 2026',
+          snippet: 'A look at the updated competitive calendar.',
+        },
+      ]),
+    ).toBe(true)
+    expect(
+      hasRelevantSearchResults('S16 赛程', [
+        {
+          url: 'https://weibo.com/x',
+          title: '2026全球总决赛赛程日历',
+          snippet: '入围赛10月16日，总决赛11月15日。',
+        },
+      ]),
+    ).toBe(true)
+
+    // 5) 相关性守卫拒绝不把引擎拉入 5 分钟全站冷却
+    const decoyBaiduHtml = `
+      <div id="content_left">
+        <div class="c-container" mu="https://example.org/valve">
+          <h3><a href="http://www.baidu.com/link?url=v">远大阀门集团</a></h3>
+          <div class="content-right">阀门制造</div>
+        </div>
+      </div>
+    `
+    const goodBaiduHtml = `
+      <div id="content_left">
+        <div class="c-container" mu="https://example.org/canvas-guide">
+          <h3><a href="http://www.baidu.com/link?url=ok">Agentic Canvas 画布架构指南</a></h3>
+          <div class="content-right">Canvas 画布架构与工具协议说明</div>
+        </div>
+      </div>
+    `
+    const sogouOkHtml = `
+      <div class="results">
+        <div class="vrwrap">
+          <h3><a href="https://example.org/sogou-ok">iPhone 17 Pro 价格参数一览</a></h3>
+          <div class="space-txt">iPhone 17 Pro 价格与核心参数</div>
+        </div>
+      </div>
+    `
+    let baiduHitCount = 0
+    const guardFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.includes('mcp.exa.ai')) return new Response('', { status: 503 })
+      if (url.includes('baidu.com')) {
+        baiduHitCount += 1
+        return new Response(url.includes('Canvas') ? goodBaiduHtml : decoyBaiduHtml, {
+          status: 200,
+        })
+      }
+      if (url.includes('sogou.com')) return new Response(sogouOkHtml, { status: 200 })
+      return new Response('', { status: 503 })
+    })
+
+    const first = await executeWebSearchQuery('iPhone 17 Pro 价格 参数', {
+      engine: 'auto',
+      fetchImpl: guardFetch,
+    })
+    expect(first.provider).toBe('sogou')
+    const second = await executeWebSearchQuery('Canvas 画布架构', {
+      engine: 'auto',
+      fetchImpl: guardFetch,
+    })
+    expect(second.provider).toBe('baidu')
+    expect(baiduHitCount).toBe(2)
+  })
+
+  it('过滤搜狗/百度 /link 跳转链接、拦截内网/云元数据来源 URL，且风控检测不误杀正文含“百度安全验证”的合法结果', async () => {
+    // 1) 搜狗相对 /link?url= 被跳过，优先采用 data-url 真实链接
+    const sogouHtml = `
+      <div class="results">
+        <div class="vrwrap">
+          <h3><a href="/link?url=jump-only">OpenAI API documentation 跳转包装</a></h3>
+          <div class="space-txt">OpenAI API documentation</div>
+        </div>
+        <div class="vrwrap">
+          <h3><a data-url="https://platform.openai.com/docs" href="/link?url=wrapped">OpenAI API documentation</a></h3>
+          <div class="space-txt">Official OpenAI API documentation guide</div>
+        </div>
+      </div>
+    `
+    const sogouRes = await executeWebSearchQuery('OpenAI API documentation', {
+      engine: 'sogou',
+      fetchImpl: vi.fn<typeof fetch>(async () => new Response(sogouHtml, { status: 200 })),
+    })
+    expect(sogouRes.sources.map((s) => s.url)).toEqual(['https://platform.openai.com/docs'])
+
+    // 2) 百度正文含“百度安全验证”但页面含有效 c-container 时不误杀，且过滤云元数据 URL
+    const baiduHtml = `
+      <html><head><title>百度安全验证 怎么解决_百度搜索</title></head><body>
+      <div id="content_left">
+        <div class="c-container" mu="http://169.254.169.254/latest/meta-data/">
+          <h3><a href="http://169.254.169.254/latest/meta-data/">百度安全验证 云元数据</a></h3>
+          <div class="content-right">不应该进入结果</div>
+        </div>
+        <div class="c-container" mu="https://help.example.org/baidu-verify">
+          <h3><a href="http://www.baidu.com/link?url=ok">百度安全验证 怎么解决 官方说明</a></h3>
+          <div class="content-right">百度安全验证怎么解决的完整操作步骤与原因说明</div>
+        </div>
+      </div>
+      </body></html>
+    `
+    const baiduRes = await executeWebSearchQuery('百度安全验证 怎么解决', {
+      engine: 'baidu',
+      fetchImpl: vi.fn<typeof fetch>(async () => new Response(baiduHtml, { status: 200 })),
+    })
+    expect(baiduRes.sources.map((s) => s.url)).toEqual(['https://help.example.org/baidu-verify'])
+
+    // 3) Exa MCP 返回云元数据与内网 URL 时一律过滤
+    const ssrfExa = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      result: {
+        content: [
+          {
+            type: 'text',
+            text: [
+              'Title: Meta',
+              'URL: http://169.254.169.254/latest/meta-data/',
+              'Highlights: secret',
+              '',
+              'Title: Google Meta',
+              'URL: http://metadata.google.internal/computeMetadata/v1/',
+              'Highlights: secret',
+              '',
+              'Title: Public',
+              'URL: https://example.org/safe-doc',
+              'Highlights: safe content',
+            ].join('\n'),
+          },
+        ],
+      },
+    })
+    const exaRes = await executeWebSearchQuery('safe doc', {
+      engine: 'exa-mcp',
+      fetchImpl: vi.fn<typeof fetch>(async () => new Response(ssrfExa, { status: 200 })),
+    })
+    expect(exaRes.sources.map((s) => s.url)).toEqual(['https://example.org/safe-doc'])
+  })
+
+  it('auto 链严格遵守总 timeoutMs 预算，且多 query 不会重复并发撞满限流引擎', async () => {
+    // 1) 总超时预算：传入 200ms 时不会累加放大
+    const slowFetch = vi.fn<typeof fetch>(async (_input, init) => {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 150)
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer)
+            reject(new Error('aborted'))
+          },
+          { once: true },
+        )
+      })
+      return new Response('', { status: 503 })
+    })
+    const started = Date.now()
+    await expect(
+      executeWebSearchQuery('timeout test', {
+        engine: 'auto',
+        timeoutMs: 250,
+        fetchImpl: slowFetch,
+      }),
+    ).rejects.toThrow('全部搜索引擎均失败')
+    expect(Date.now() - started).toBeLessThan(1_000)
+
+    // 2) handleWebSearch 多 query 在 auto 模式下首个 query 触发 exa-mcp 429 冷却后，后续 3 个 query 不再重复请求 exa-mcp
+    resetWebSearchCooldowns()
+    let exaHits = 0
+    const multiFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.includes('mcp.exa.ai')) {
+        exaHits += 1
+        return new Response('rate limit', { status: 429 })
+      }
+      if (url.includes('baidu.com')) {
+        const q = decodeURIComponent(new URL(url).searchParams.get('wd') ?? '')
+        return new Response(
+          `<div id="content_left"><div class="c-container" mu="https://example.org/${encodeURIComponent(q)}"><h3><a href="https://example.org/ok">${q} 指南</a></h3><div class="content-right">${q} 官方说明</div></div></div>`,
+          { status: 200 },
+        )
+      }
+      return new Response('', { status: 404 })
+    })
+    const multiRes = await handleWebSearch(
+      request({ queries: ['查询甲', '查询乙', '查询丙', '查询丁'] }),
+      { engine: 'auto', fetchImpl: multiFetch },
+    )
+    expect(multiRes.status).toBe(200)
+    expect(exaHits).toBe(1)
+  })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })

@@ -110,7 +110,8 @@ export function WebSearchSettingsSection({
             ? `当前复用模型服务商（${activeEngineLabel}）密钥`
             : `来自服务端环境变量（${activeEngineLabel}）`
 
-  const showApiKeyField = selectedMeta.requiresApiKey || engine === 'searxng'
+  const showApiKeyField =
+    selectedMeta.requiresApiKey || engine === 'searxng' || engine === 'exa-mcp'
 
   const updateDraft = (patch: Partial<WebSearchFormDraft>) => {
     setDraft((prev) => ({ ...(prev ?? baseValues), ...patch }))
@@ -134,7 +135,7 @@ export function WebSearchSettingsSection({
       const result = await testWebSearchConnection({
         engine,
         ...(apiKeyDraft.trim() !== '' ? { apiKey: apiKeyDraft.trim() } : {}),
-        ...(baseURL.trim() !== '' ? { baseURL: baseURL.trim() } : {}),
+        ...(selectedMeta.supportsBaseURL && isBaseUrlCustomized ? { baseURL: baseURL.trim() } : {}),
         ...(selectedMeta.requiresModel && model.trim() !== '' ? { model: model.trim() } : {}),
       })
       setTestResult(result)

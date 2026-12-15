@@ -1064,18 +1064,25 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
         <div class="b_caption"><p>高中低压阀门制造企业</p></div>
       </li>
     `
-    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+    const observedQueries: string[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input)
       if (url.includes('mcp.exa.ai')) {
+        const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+          params?: { arguments?: { query?: string } }
+        }
+        observedQueries.push(parsedBody.params?.arguments?.query ?? '')
         return new Response(exaMcpBody, {
           status: 200,
           headers: { 'content-type': 'text/event-stream' },
         })
       }
       if (url.includes('baidu.com')) {
+        observedQueries.push(new URL(url).searchParams.get('wd') ?? '')
         return new Response(baiduHtml, { status: 200 })
       }
       if (url.includes('bing.com')) {
+        observedQueries.push(new URL(url).searchParams.get('q') ?? '')
         return new Response(bingDecoyHtml, { status: 200 })
       }
       return new Response('', { status: 503 })
@@ -1130,5 +1137,12 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
     const bingProbe = await store.testWebSearch({ engine: 'bing' })
     expect(bingProbe.ok).toBe(false)
     expect(bingProbe.message).toContain('无关的页面')
+
+    // 锁定 testWebSearch 实际发出的多词探测查询串，防止回退成单词热词
+    expect(observedQueries).toEqual([
+      'OpenAI API documentation',
+      'OpenAI API documentation',
+      'OpenAI API documentation',
+    ])
   })
 })

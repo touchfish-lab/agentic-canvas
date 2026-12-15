@@ -126,7 +126,7 @@ export const WEB_SEARCH_PROVIDERS: readonly WebSearchProviderMeta[] = [
     label: 'Exa 免费检索',
     defaultBaseURL: 'https://mcp.exa.ai/mcp',
     defaultModel: '',
-    placeholderKey: '',
+    placeholderKey: '可选，匿名免费额度耗尽时可填 Exa API Key',
     hint: 'Exa 官方公开免密钥 MCP 语义检索（同 OpenCode / omp 方案），直接返回正文高亮摘要，无网页反爬冲突',
     requiresApiKey: false,
     supportsBaseURL: true,

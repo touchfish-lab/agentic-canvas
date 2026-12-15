@@ -229,4 +229,43 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
       'https://api.anthropic.com/v1',
     )
   })
+
+  it('搜索设置页展示 Exa 免费检索/百度/搜狗选项，且未自定义地址时测试请求不携带默认 baseURL', async () => {
+    const testPayloads: Array<Record<string, unknown>> = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/settings/providers/search-test') && init?.method === 'POST') {
+        testPayloads.push(JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>)
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            latencyMs: 120,
+            engine: 'baidu',
+            resultCount: 2,
+            message: '百度网页搜索可用（2 条结果）',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify(makeSettingsResponse()), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
+    fireEvent.click(await screen.findByRole('tab', { name: '搜索' }))
+
+    expect(await screen.findByTestId('websearch-auto-note')).toHaveTextContent('Exa 公开 MCP')
+    expect(screen.getByTestId('websearch-engine-exa-mcp')).toHaveTextContent('Exa 免费检索')
+    expect(screen.getByTestId('websearch-engine-baidu')).toHaveTextContent('百度网页')
+    expect(screen.getByTestId('websearch-engine-sogou')).toHaveTextContent('搜狗网页')
+
+    // 切换至百度网页且不改地址 -> 点击测试搜索不应冗余透传默认 baseURL
+    fireEvent.click(screen.getByTestId('websearch-engine-baidu'))
+    fireEvent.click(screen.getByTestId('websearch-test-btn'))
+    expect((await screen.findByTestId('websearch-test-result')).textContent).toContain('百度网页')
+    expect(testPayloads).toEqual([{ engine: 'baidu' }])
+  })
 })

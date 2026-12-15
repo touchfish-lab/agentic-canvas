@@ -93,8 +93,28 @@ const DEFAULT_SEARXNG_BASE_URL = 'http://127.0.0.1:8080'
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 const KEYLESS_COOLDOWN_MS = 5 * 60_000
+const MAX_RATE_LIMIT_COOLDOWN_MS = 24 * 60 * 60_000
+const MAX_SEARCH_RESPONSE_BYTES = 512 * 1024
+const MAX_ERROR_BODY_BYTES = 4 * 1024
 const MAX_QUERIES = 4
 const MAX_RESULTS = 8
+
+class WebSearchEngineError extends Error {
+  readonly shouldCooldown: boolean
+  readonly cooldownMs?: number
+
+  constructor(
+    message: string,
+    options?: { readonly shouldCooldown?: boolean; readonly cooldownMs?: number },
+  ) {
+    super(message)
+    this.name = 'WebSearchEngineError'
+    this.shouldCooldown = options?.shouldCooldown ?? true
+    if (options?.cooldownMs !== undefined) {
+      this.cooldownMs = options.cooldownMs
+    }
+  }
+}
 
 const keylessCooldownUntil = new Map<string, number>()
 
@@ -103,13 +123,97 @@ export function resetWebSearchCooldowns(): void {
   keylessCooldownUntil.clear()
 }
 
+function getEngineCooldownUntil(key: string): number {
+  return keylessCooldownUntil.get(key) ?? 0
+}
+
 function isEngineCoolingDown(key: string): boolean {
   const until = keylessCooldownUntil.get(key)
   return until !== undefined && Date.now() < until
 }
 
-function markEngineCooldown(key: string): void {
-  keylessCooldownUntil.set(key, Date.now() + KEYLESS_COOLDOWN_MS)
+function markEngineCooldown(key: string, durationMs = KEYLESS_COOLDOWN_MS): void {
+  const effectiveMs = Math.max(1_000, Math.min(durationMs, MAX_RATE_LIMIT_COOLDOWN_MS))
+  const nextUntil = Date.now() + effectiveMs
+  const existing = keylessCooldownUntil.get(key) ?? 0
+  if (nextUntil > existing) {
+    keylessCooldownUntil.set(key, nextUntil)
+  }
+}
+
+function clearEngineCooldown(key: string): void {
+  keylessCooldownUntil.delete(key)
+}
+
+function parseRetryAfterMs(headers: Headers): number | undefined {
+  const retryAfter = headers.get('retry-after')?.trim()
+  if (retryAfter !== undefined && retryAfter !== '') {
+    const seconds = Number(retryAfter)
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.min(Math.max(seconds * 1000, KEYLESS_COOLDOWN_MS), MAX_RATE_LIMIT_COOLDOWN_MS)
+    }
+    const parsedDate = Date.parse(retryAfter)
+    if (Number.isFinite(parsedDate)) {
+      const delta = parsedDate - Date.now()
+      if (delta > 0) {
+        return Math.min(Math.max(delta, KEYLESS_COOLDOWN_MS), MAX_RATE_LIMIT_COOLDOWN_MS)
+      }
+    }
+  }
+  const resetHeader = headers.get('x-ratelimit-reset')?.trim()
+  if (resetHeader !== undefined && resetHeader !== '') {
+    const num = Number(resetHeader)
+    if (Number.isFinite(num) && num > 0) {
+      const targetMs = num > 1e12 ? num : num * 1000
+      const delta = targetMs - Date.now()
+      if (delta > 0) {
+        return Math.min(Math.max(delta, KEYLESS_COOLDOWN_MS), MAX_RATE_LIMIT_COOLDOWN_MS)
+      }
+    }
+  }
+  return undefined
+}
+
+function scrubSecretText(text: string, secret?: string): string {
+  if (secret === undefined || secret === '') return text
+  return text.split(secret).join('[REDACTED]')
+}
+
+function sanitizeUpstreamErrorSnippet(raw: string, secret?: string): string {
+  const stripped = raw
+    .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return scrubSecretText(stripped, secret).slice(0, 200)
+}
+
+async function readResponseTextCapped(response: Response, limit: number): Promise<string> {
+  const reader = response.body?.getReader()
+  if (reader === undefined) {
+    const fallback = await response.text().catch(() => '')
+    return fallback.slice(0, limit)
+  }
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (total < limit) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const remaining = limit - total
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining))
+        total += remaining
+        break
+      }
+      chunks.push(value)
+      total += value.byteLength
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks))
 }
 
 function json(status: number, body: unknown): Response {
@@ -451,8 +555,9 @@ async function runExaSearch(
 function normalizePublicHttpUrl(raw: string, baseURL?: string): string | null {
   try {
     const parsed = baseURL !== undefined ? new URL(raw, baseURL) : new URL(raw)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-    return parsed.toString()
+    const normalized = parsed.toString()
+    if (!isSafeHttpUrl(normalized)) return null
+    return normalized
   } catch {
     return null
   }
@@ -539,12 +644,76 @@ const LATIN_QUERY_STOPWORDS = new Set([
   'do',
 ])
 
-function decodeUrlSafely(url: string): string {
+const ZH_QUERY_FILLERS = new Set([
+  '的',
+  '了',
+  '在',
+  '和',
+  '与',
+  '及',
+  '或',
+  '是',
+  '为',
+  '对',
+  '把',
+  '被',
+  '给',
+  '从',
+  '到',
+  '年',
+  '月',
+  '日',
+  '中',
+  '上',
+  '下',
+  '新',
+  '最',
+  '全',
+  '大',
+  '小',
+  '吗',
+  '呢',
+  '啊',
+  '吧',
+  '呀',
+])
+
+const zhWordSegmenter =
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter('zh-CN', { granularity: 'word' })
+    : null
+
+function isSearchEngineEchoSource(source: WebSource): boolean {
   try {
-    return decodeURIComponent(url)
+    const parsed = new URL(source.url)
+    const host = parsed.hostname.toLowerCase()
+    const path = parsed.pathname.toLowerCase()
+    if (
+      (host === 'www.bing.com' || host === 'cn.bing.com' || host === 'bing.com') &&
+      (path === '/search' || path.startsWith('/ck/'))
+    ) {
+      return true
+    }
+    if ((host === 'www.baidu.com' || host === 'baidu.com') && (path === '/s' || path === '/link')) {
+      return true
+    }
+    if (
+      (host === 'www.sogou.com' || host === 'sogou.com') &&
+      (path === '/web' || path === '/sogou' || path === '/link')
+    ) {
+      return true
+    }
+    if (
+      (host === 'duckduckgo.com' || host === 'html.duckduckgo.com') &&
+      (path === '/' || path.startsWith('/html') || path.startsWith('/l/'))
+    ) {
+      return true
+    }
   } catch {
-    return url
+    return true
   }
+  const title = (source.title ?? '').trim()
+  return /(?:-|\||_)\s*(?:必应搜索|百度搜索|搜狗搜索|Bing|DuckDuckGo)\s*$/i.test(title)
 }
 
 /** 从查询词提取有区分度的拉丁/数字与中文词项，用于识别免密钥引擎返回的反爬无关页面 */
@@ -569,13 +738,36 @@ export function extractQueryTerms(query: string): string[] {
     if (run.length < 2) continue
     if (run.length <= 4) {
       pushTerm(run)
+      continue
+    }
+    if (zhWordSegmenter !== null) {
+      let pendingSingle = ''
+      const flushSingle = (): void => {
+        if (pendingSingle.length >= 2) {
+          pushTerm(pendingSingle)
+        }
+        pendingSingle = ''
+      }
+      for (const part of zhWordSegmenter.segment(run)) {
+        const seg = part.segment
+        if (seg.length >= 2) {
+          flushSingle()
+          pushTerm(seg)
+        } else if (seg.length === 1 && !ZH_QUERY_FILLERS.has(seg)) {
+          pendingSingle += seg
+          if (pendingSingle.length >= 2) {
+            pushTerm(pendingSingle)
+            pendingSingle = ''
+          }
+        } else {
+          flushSingle()
+        }
+      }
+      flushSingle()
     } else {
-      // 长连续中文按 2 字切分并保留尾段，避免长短语因中间插词无法命中
+      // 兜底：无 Intl.Segmenter 时使用滑动 2 字切分避免跨词错位
       for (let i = 0; i + 1 < run.length; i += 2) {
         pushTerm(run.slice(i, i + 2))
-      }
-      if (run.length % 2 === 1) {
-        pushTerm(run.slice(run.length - 2))
       }
     }
   }
@@ -593,31 +785,65 @@ export function hasRelevantSearchResults(query: string, sources: readonly WebSou
   if (terms.length === 0) return true
 
   const sample = sources.slice(0, MAX_RESULTS)
+  const latinTerms = terms.filter((term) => /^[a-z0-9]/.test(term))
+  const cjkTerms = terms.filter((term) => /[\u4e00-\u9fff]/.test(term))
+  const isCrossLanguageQuery = latinTerms.length > 0 && cjkTerms.length > 0
+
   const matchedUnion = new Set<string>()
   let maxSingleHits = 0
   let sourcesWithAnyHit = 0
+  let validSampleCount = 0
+  let crossLangMatch = false
 
   for (const source of sample) {
-    const haystack =
-      `${source.title ?? ''} ${source.snippet ?? ''} ${decodeUrlSafely(source.url)}`.toLowerCase()
+    // 排除搜索引擎自身“查询回声”页面，防止单条回声放行整组无关投毒结果
+    if (isSearchEngineEchoSource(source)) continue
+    validSampleCount += 1
+
+    // 仅以标题与摘要文本作为相关性证据，避免 URL 查询串被投毒页面利用绕过守卫
+    const textHaystack = `${source.title ?? ''} ${source.snippet ?? ''}`.toLowerCase()
     let hits = 0
     for (const term of terms) {
-      if (haystack.includes(term)) {
+      if (textHaystack.includes(term)) {
         hits += 1
         matchedUnion.add(term)
       }
+    }
+    if (
+      isCrossLanguageQuery &&
+      hits >= 1 &&
+      !/[\u4e00-\u9fff]/.test(textHaystack) &&
+      latinTerms.some((term) => textHaystack.includes(term))
+    ) {
+      crossLangMatch = true
     }
     if (hits > maxSingleHits) maxSingleHits = hits
     if (hits > 0) sourcesWithAnyHit += 1
   }
 
+  if (validSampleCount === 0) return false
+
+  // 单词查询：要求至少有 1 条有效结果在标题/摘要中真实命中该词项，取消单结果无条件放行
   if (terms.length === 1) {
-    // 单词查询若返回多条结果却全无命中，多半为反爬假结果；单条精简结果放行
-    return sample.length < 2 || matchedUnion.size >= 1
+    return matchedUnion.size >= 1
   }
 
-  // 多词查询：要求至少有 1 条结果命中 >= 2 个独立词项，或至少 2 条结果合计覆盖 >= 2 个词项
-  return maxSingleHits >= 2 || (matchedUnion.size >= 2 && sourcesWithAnyHit >= 2)
+  // 单条有效结果：若为跨语言（中英混合查询命中英文结果中的数字/拉丁词）或两词查询命中其一，视为有效
+  if (validSampleCount === 1) {
+    if (maxSingleHits >= 2) return true
+    if (crossLangMatch) return true
+    if (terms.length === 2 && maxSingleHits >= 1) return true
+    return false
+  }
+
+  // 多条结果：既要满足词项覆盖（单条命中 >=2 或多条联合覆盖 >=2），也要满足非垃圾占比（避免 1 条相关混入大量无关页）
+  const hasCoverage =
+    maxSingleHits >= 2 || (matchedUnion.size >= 2 && sourcesWithAnyHit >= 2) || crossLangMatch
+  if (!hasCoverage) return false
+  if (validSampleCount >= 3 && sourcesWithAnyHit * 2 < validSampleCount) {
+    return false
+  }
+  return true
 }
 
 function cleanWebSnippet(raw: string): string {
@@ -641,6 +867,7 @@ function isBaiduInternalUrl(url: string): boolean {
     if (
       (host === 'www.baidu.com' || host === 'baidu.com') &&
       (parsed.pathname === '/s' ||
+        parsed.pathname === '/link' ||
         parsed.pathname.startsWith('/baidu.php') ||
         parsed.pathname.startsWith('/cache/'))
     ) {
@@ -658,7 +885,23 @@ function isSogouInternalUrl(url: string): boolean {
     const host = parsed.hostname.toLowerCase()
     if (
       (host === 'www.sogou.com' || host === 'sogou.com') &&
-      (parsed.pathname === '/sogou' || parsed.pathname === '/web')
+      (parsed.pathname === '/sogou' || parsed.pathname === '/web' || parsed.pathname === '/link')
+    ) {
+      return true
+    }
+    return false
+  } catch {
+    return true
+  }
+}
+
+function isBingInternalUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    const host = parsed.hostname.toLowerCase()
+    if (
+      (host === 'www.bing.com' || host === 'cn.bing.com' || host === 'bing.com') &&
+      (parsed.pathname === '/search' || parsed.pathname.startsWith('/ck/'))
     ) {
       return true
     }
@@ -675,7 +918,43 @@ const BAIDU_SKIP_TPLS = new Set([
   'rel_base_realtime',
 ])
 
-function parseExaMcpPayload(rawText: string): Record<string, unknown> {
+function extractMcpTextLength(payload: Record<string, unknown>): number {
+  const result = payload.result as { content?: unknown } | undefined
+  if (!Array.isArray(result?.content)) return 0
+  let total = 0
+  for (const item of result.content) {
+    if (typeof item === 'object' && item !== null) {
+      const text = (item as { text?: unknown }).text
+      if (typeof text === 'string') total += text.trim().length
+    }
+  }
+  return total
+}
+
+function selectMcpJsonRpcPayload(
+  candidates: readonly Record<string, unknown>[],
+  expectedId: number,
+): Record<string, unknown> | null {
+  const matchingResponses = candidates.filter(
+    (item) => item.id === expectedId && ('error' in item || 'result' in item),
+  )
+  const pool =
+    matchingResponses.length > 0
+      ? matchingResponses
+      : candidates.filter((item) => 'error' in item || 'result' in item)
+  if (pool.length === 0) return null
+  // 若存在 JSON-RPC error 帧，优先暴露错误，避免被前置部分结果掩盖
+  const errorFrame = pool.find(
+    (item) => 'error' in item && item.error !== undefined && item.error !== null,
+  )
+  if (errorFrame !== undefined) return errorFrame
+  // 多个 result 帧时优先选择携带正文内容的帧（防止尾部空保活/结束帧覆盖有效结果）
+  const richFrames = pool.filter((item) => extractMcpTextLength(item) > 0)
+  if (richFrames.length > 0) return richFrames[0]!
+  return pool[pool.length - 1]!
+}
+
+function parseExaMcpPayload(rawText: string, expectedId = 1): Record<string, unknown> {
   const trimmed = rawText.trim()
   if (trimmed.startsWith('{')) {
     const parsed = JSON.parse(trimmed) as unknown
@@ -685,21 +964,43 @@ function parseExaMcpPayload(rawText: string): Record<string, unknown> {
     throw new Error('Exa MCP 返回了非对象 JSON')
   }
 
-  let lastPayload: Record<string, unknown> | null = null
-  for (const line of trimmed.split(/\r?\n/)) {
-    if (!line.startsWith('data:')) continue
-    const data = line.slice(5).trim()
-    if (data === '' || data === '[DONE]') continue
+  // 按 SSE 规范以空行分隔事件块，合并同一事件内连续的 data: 行后再 JSON.parse
+  const candidates: Record<string, unknown>[] = []
+  const eventBlocks = trimmed.split(/\r?\n\r?\n/)
+  for (const block of eventBlocks) {
+    const dataLines: string[] = []
+    for (const line of block.split(/\r?\n/)) {
+      if (!line.startsWith('data:')) continue
+      const content = line.startsWith('data: ') ? line.slice(6) : line.slice(5)
+      dataLines.push(content)
+    }
+    if (dataLines.length === 0) continue
+    const joined = dataLines.join('\n').trim()
+    if (joined === '' || joined === '[DONE]') continue
     try {
-      const parsed = JSON.parse(data) as unknown
-      if (typeof parsed === 'object' && parsed !== null) {
-        lastPayload = parsed as Record<string, unknown>
+      const parsed = JSON.parse(joined) as unknown
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        candidates.push(parsed as Record<string, unknown>)
       }
     } catch {
-      // 忽略非 JSON SSE 注释或保活行
+      // 兼容非空行分隔的单行多帧 SSE 流：逐行尝试解析
+      for (const single of dataLines) {
+        const piece = single.trim()
+        if (piece === '' || piece === '[DONE]') continue
+        try {
+          const parsed = JSON.parse(piece) as unknown
+          if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+            candidates.push(parsed as Record<string, unknown>)
+          }
+        } catch {
+          // 忽略非 JSON SSE 注释或保活行
+        }
+      }
     }
   }
-  if (lastPayload !== null) return lastPayload
+
+  const selected = selectMcpJsonRpcPayload(candidates, expectedId)
+  if (selected !== null) return selected
   throw new Error('Exa MCP 响应中未找到有效 JSON-RPC 数据')
 }
 
@@ -728,7 +1029,7 @@ function parseExaMcpTextBlocks(rawContent: string): WebSource[] {
 
     sources.push({
       url,
-      ...(title !== '' ? { title } : {}),
+      ...(title !== '' ? { title: title.slice(0, 300) } : {}),
       ...(snippet !== '' ? { snippet: snippet.slice(0, 600) } : {}),
       ...(publishedAt !== undefined ? { publishedAt } : {}),
     })
@@ -739,18 +1040,23 @@ function parseExaMcpTextBlocks(rawContent: string): WebSource[] {
 async function runExaMcpSearch(
   query: string,
   options: {
+    readonly apiKey?: string
     readonly baseURL: string
     readonly fetchImpl: typeof fetch
     readonly timeoutMs: number
   },
 ): Promise<WebSearchResult> {
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+  }
+  if (options.apiKey !== undefined && options.apiKey !== '') {
+    headers.authorization = `Bearer ${options.apiKey}`
+  }
   const response = await options.fetchImpl(options.baseURL, {
     method: 'POST',
     redirect: 'error',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-    },
+    headers,
     body: JSON.stringify({
       jsonrpc: '2.0',
       id: 1,
@@ -766,40 +1072,55 @@ async function runExaMcpSearch(
     signal: AbortSignal.timeout(options.timeoutMs),
   })
   if (!response.ok) {
-    const body = await response.text().catch(() => '')
-    throw new Error(
-      `Exa MCP 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 300)}`}`,
+    const rawBody = await readResponseTextCapped(response, MAX_ERROR_BODY_BYTES).catch(() => '')
+    const snippet = sanitizeUpstreamErrorSnippet(rawBody, options.apiKey)
+    const cooldownMs = parseRetryAfterMs(response.headers)
+    throw new WebSearchEngineError(
+      `Exa MCP 搜索上游 HTTP ${response.status}${snippet === '' ? '' : `: ${snippet}`}`,
+      { shouldCooldown: true, ...(cooldownMs !== undefined ? { cooldownMs } : {}) },
     )
   }
 
-  const payload = parseExaMcpPayload(await response.text())
+  const rawText = await readResponseTextCapped(response, MAX_SEARCH_RESPONSE_BYTES)
+  const payload = parseExaMcpPayload(rawText, 1)
   const rpcError = payload.error as { message?: unknown } | undefined
   if (rpcError !== undefined && rpcError !== null) {
     const errMsg =
       typeof rpcError.message === 'string' && rpcError.message !== ''
-        ? rpcError.message
+        ? sanitizeUpstreamErrorSnippet(rpcError.message, options.apiKey)
         : '未知 JSON-RPC 错误'
-    throw new Error(`Exa MCP 搜索错误：${errMsg}`)
+    throw new WebSearchEngineError(`Exa MCP 搜索错误：${errMsg}`, { shouldCooldown: true })
   }
 
   const resultObj = payload.result as { isError?: unknown; content?: unknown } | undefined
   const contentBlocks = Array.isArray(resultObj?.content) ? resultObj.content : []
   const textParts: string[] = []
+  let totalChars = 0
   for (const item of contentBlocks) {
     if (typeof item !== 'object' || item === null) continue
     const rec = item as Record<string, unknown>
     if (rec.type === 'text' && typeof rec.text === 'string' && rec.text.trim() !== '') {
-      textParts.push(rec.text.trim())
+      const trimmed = rec.text.trim()
+      const remain = MAX_SEARCH_RESPONSE_BYTES - totalChars
+      if (remain <= 0) break
+      const slice = trimmed.slice(0, remain)
+      textParts.push(slice)
+      totalChars += slice.length
     }
   }
   if (resultObj?.isError === true) {
-    throw new Error(`Exa MCP 搜索返回错误：${textParts.join(' ').slice(0, 300) || '未知错误'}`)
+    const errDetail = sanitizeUpstreamErrorSnippet(textParts.join(' '), options.apiKey)
+    throw new WebSearchEngineError(`Exa MCP 搜索返回错误：${errDetail || '未知错误'}`, {
+      shouldCooldown: true,
+    })
   }
 
   const combinedText = textParts.join('\n\n')
   const sources = parseExaMcpTextBlocks(combinedText)
   if (sources.length === 0) {
-    throw new Error(`Exa MCP 搜索没有返回结果（query: ${query}）`)
+    throw new WebSearchEngineError(`Exa MCP 搜索没有返回结果（query: ${query}）`, {
+      shouldCooldown: false,
+    })
   }
   return {
     answer: summarizeSourcesAsAnswer(sources),
@@ -830,23 +1151,33 @@ async function runBaiduSearch(
     signal: AbortSignal.timeout(options.timeoutMs),
   })
   if (!response.ok) {
-    const body = await response.text().catch(() => '')
-    throw new Error(
-      `百度搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 300)}`}`,
+    const rawBody = await readResponseTextCapped(response, MAX_ERROR_BODY_BYTES).catch(() => '')
+    const snippet = sanitizeUpstreamErrorSnippet(rawBody)
+    throw new WebSearchEngineError(
+      `百度搜索上游 HTTP ${response.status}${snippet === '' ? '' : `: ${snippet}`}`,
+      { shouldCooldown: true },
     )
   }
   const finalUrl = response.url ?? ''
-  const html = await response.text()
-  if (
-    finalUrl.includes('wappass.baidu.com') ||
-    /百度安全验证|wappass\.baidu\.com|网络不给力，请稍后重试|请输入验证码/i.test(html)
-  ) {
-    throw new Error('百度搜索触发安全验证，请稍后重试或切换其他引擎')
-  }
-
+  const html = await readResponseTextCapped(response, MAX_SEARCH_RESPONSE_BYTES)
   const $ = loadHtml(html)
+  const pageTitle = $('title').first().text().trim()
   const containers =
     $('#content_left .c-container').length > 0 ? $('#content_left .c-container') : $('.c-container')
+  const hasCaptchaContainer =
+    $('form[action*="wappass"], #vcode, .pass-captcha, .vcode-body').length > 0
+  const isBaiduBlocked =
+    finalUrl.includes('wappass.baidu.com') ||
+    (containers.length === 0 &&
+      (hasCaptchaContainer ||
+        /百度安全验证|网络不给力，请稍后重试|请输入验证码/i.test(pageTitle) ||
+        /百度安全验证|wappass\.baidu\.com|网络不给力，请稍后重试|请输入验证码/i.test(html)))
+  if (isBaiduBlocked) {
+    throw new WebSearchEngineError('百度搜索触发安全验证，请稍后重试或切换其他引擎', {
+      shouldCooldown: true,
+    })
+  }
+
   const sources: WebSource[] = []
   const seen = new Set<string>()
   containers.each((_, element) => {
@@ -860,7 +1191,7 @@ async function runBaiduSearch(
       return
     }
     const link = $el.find('h3 a').first()
-    const title = link.text().replace(/\s+/g, ' ').trim()
+    const title = link.text().replace(/\s+/g, ' ').trim().slice(0, 300)
     if (title === '') return
 
     const rawMu = $el.attr('mu')?.trim() ?? ''
@@ -894,10 +1225,14 @@ async function runBaiduSearch(
     })
   })
   if (sources.length === 0) {
-    throw new Error(`百度搜索没有返回结果（query: ${query}）`)
+    throw new WebSearchEngineError(`百度搜索没有返回结果（query: ${query}）`, {
+      shouldCooldown: false,
+    })
   }
   if (!hasRelevantSearchResults(query, sources)) {
-    throw new Error('百度搜索返回与查询无关的页面，疑似触发反爬限制')
+    throw new WebSearchEngineError('百度搜索返回与查询无关的页面，疑似触发反爬限制', {
+      shouldCooldown: false,
+    })
   }
   return {
     answer: summarizeSourcesAsAnswer(sources),
@@ -928,34 +1263,48 @@ async function runSogouSearch(
     signal: AbortSignal.timeout(options.timeoutMs),
   })
   if (!response.ok) {
-    const body = await response.text().catch(() => '')
-    throw new Error(
-      `搜狗搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 300)}`}`,
+    const rawBody = await readResponseTextCapped(response, MAX_ERROR_BODY_BYTES).catch(() => '')
+    const snippet = sanitizeUpstreamErrorSnippet(rawBody)
+    throw new WebSearchEngineError(
+      `搜狗搜索上游 HTTP ${response.status}${snippet === '' ? '' : `: ${snippet}`}`,
+      { shouldCooldown: true },
     )
   }
   const finalUrl = response.url ?? ''
-  const html = await response.text()
-  if (
-    finalUrl.includes('antispider') ||
-    /antispider|请输入验证码|搜狗安全验证|您的访问过于频繁/i.test(html)
-  ) {
-    throw new Error('搜狗搜索触发安全验证，请稍后重试或切换其他引擎')
-  }
-
+  const html = await readResponseTextCapped(response, MAX_SEARCH_RESPONSE_BYTES)
   const $ = loadHtml(html)
+  const pageTitle = $('title').first().text().trim()
   const items =
     $('.results .vrwrap, .results .rb').length > 0
       ? $('.results .vrwrap, .results .rb')
       : $('.vrwrap, .rb')
+  const hasCaptchaContainer =
+    $('form[action*="antispider"], #seccodeForm, #seccodeInput').length > 0
+  const isSogouBlocked =
+    finalUrl.includes('antispider') ||
+    (items.length === 0 &&
+      (hasCaptchaContainer ||
+        /antispider|请输入验证码|搜狗安全验证|您的访问过于频繁/i.test(pageTitle) ||
+        /antispider|请输入验证码|搜狗安全验证|您的访问过于频繁/i.test(html)))
+  if (isSogouBlocked) {
+    throw new WebSearchEngineError('搜狗搜索触发安全验证，请稍后重试或切换其他引擎', {
+      shouldCooldown: true,
+    })
+  }
+
   const sources: WebSource[] = []
   const seen = new Set<string>()
   items.each((_, element) => {
     const $el = $(element)
     const link = $el.find('h3 a').first()
-    const title = link.text().replace(/\s+/g, ' ').trim()
+    const title = link.text().replace(/\s+/g, ' ').trim().slice(0, 300)
     if (title === '') return
 
-    const rawUrl = link.attr('data-url')?.trim() || link.attr('href')?.trim() || ''
+    const rawUrl =
+      link.attr('data-url')?.trim() ||
+      link.attr('data-shareurl')?.trim() ||
+      link.attr('href')?.trim() ||
+      ''
     if (rawUrl === '') return
     const url = normalizePublicHttpUrl(rawUrl, options.baseURL)
     if (url === null || isSogouInternalUrl(url) || seen.has(url)) return
@@ -978,10 +1327,14 @@ async function runSogouSearch(
     })
   })
   if (sources.length === 0) {
-    throw new Error(`搜狗搜索没有返回结果（query: ${query}）`)
+    throw new WebSearchEngineError(`搜狗搜索没有返回结果（query: ${query}）`, {
+      shouldCooldown: false,
+    })
   }
   if (!hasRelevantSearchResults(query, sources)) {
-    throw new Error('搜狗搜索返回与查询无关的页面，疑似触发反爬限制')
+    throw new WebSearchEngineError('搜狗搜索返回与查询无关的页面，疑似触发反爬限制', {
+      shouldCooldown: false,
+    })
   }
   return {
     answer: summarizeSourcesAsAnswer(sources),
@@ -1012,17 +1365,25 @@ async function runDuckDuckGoSearch(
     signal: AbortSignal.timeout(options.timeoutMs),
   })
   if (response.status === 202) {
-    throw new Error('DuckDuckGo 触发频率限制或人机校验，请切换其他引擎或配置 API Key')
-  }
-  if (!response.ok) {
-    const body = await response.text().catch(() => '')
-    throw new Error(
-      `DuckDuckGo 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 300)}`}`,
+    throw new WebSearchEngineError(
+      'DuckDuckGo 触发频率限制或人机校验，请切换其他引擎或配置 API Key',
+      { shouldCooldown: true },
     )
   }
-  const html = await response.text()
+  if (!response.ok) {
+    const rawBody = await readResponseTextCapped(response, MAX_ERROR_BODY_BYTES).catch(() => '')
+    const snippet = sanitizeUpstreamErrorSnippet(rawBody)
+    throw new WebSearchEngineError(
+      `DuckDuckGo 搜索上游 HTTP ${response.status}${snippet === '' ? '' : `: ${snippet}`}`,
+      { shouldCooldown: true },
+    )
+  }
+  const html = await readResponseTextCapped(response, MAX_SEARCH_RESPONSE_BYTES)
   if (/anomaly-modal|bots use DuckDuckGo|Unfortunately, bots use DuckDuckGo/i.test(html)) {
-    throw new Error('DuckDuckGo 触发频率限制或人机校验，请切换其他引擎或配置 API Key')
+    throw new WebSearchEngineError(
+      'DuckDuckGo 触发频率限制或人机校验，请切换其他引擎或配置 API Key',
+      { shouldCooldown: true },
+    )
   }
   const $ = loadHtml(html)
   const sources: WebSource[] = []
@@ -1034,7 +1395,7 @@ async function runDuckDuckGoSearch(
     const url = unwrapDuckDuckGoHref(rawHref, options.baseURL)
     if (url === null || seen.has(url)) return
     seen.add(url)
-    const title = link.text().replace(/\s+/g, ' ').trim()
+    const title = link.text().replace(/\s+/g, ' ').trim().slice(0, 300)
     const snippet = $(element).find('.result__snippet').first().text().replace(/\s+/g, ' ').trim()
     sources.push({
       url,
@@ -1043,10 +1404,14 @@ async function runDuckDuckGoSearch(
     })
   })
   if (sources.length === 0) {
-    throw new Error(`DuckDuckGo 搜索没有返回结果（query: ${query}）`)
+    throw new WebSearchEngineError(`DuckDuckGo 搜索没有返回结果（query: ${query}）`, {
+      shouldCooldown: false,
+    })
   }
   if (!hasRelevantSearchResults(query, sources)) {
-    throw new Error('DuckDuckGo 搜索返回与查询无关的页面，疑似触发反爬限制')
+    throw new WebSearchEngineError('DuckDuckGo 搜索返回与查询无关的页面，疑似触发反爬限制', {
+      shouldCooldown: false,
+    })
   }
   return {
     answer: summarizeSourcesAsAnswer(sources),
@@ -1077,12 +1442,14 @@ async function runBingSearch(
     signal: AbortSignal.timeout(options.timeoutMs),
   })
   if (!response.ok) {
-    const body = await response.text().catch(() => '')
-    throw new Error(
-      `Bing 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 300)}`}`,
+    const rawBody = await readResponseTextCapped(response, MAX_ERROR_BODY_BYTES).catch(() => '')
+    const snippet = sanitizeUpstreamErrorSnippet(rawBody)
+    throw new WebSearchEngineError(
+      `Bing 搜索上游 HTTP ${response.status}${snippet === '' ? '' : `: ${snippet}`}`,
+      { shouldCooldown: true },
     )
   }
-  const html = await response.text()
+  const html = await readResponseTextCapped(response, MAX_SEARCH_RESPONSE_BYTES)
   const $ = loadHtml(html)
   const sources: WebSource[] = []
   const seen = new Set<string>()
@@ -1091,9 +1458,9 @@ async function runBingSearch(
     const rawHref = link.attr('href')?.trim() ?? ''
     if (rawHref === '') return
     const url = unwrapBingHref(rawHref, options.baseURL)
-    if (url === null || seen.has(url)) return
+    if (url === null || isBingInternalUrl(url) || seen.has(url)) return
     seen.add(url)
-    const title = link.text().replace(/\s+/g, ' ').trim()
+    const title = link.text().replace(/\s+/g, ' ').trim().slice(0, 300)
     const rawSnippet = $(element)
       .find('.b_caption p, .b_algoSlug')
       .first()
@@ -1108,10 +1475,14 @@ async function runBingSearch(
     })
   })
   if (sources.length === 0) {
-    throw new Error(`Bing 搜索没有返回结果（query: ${query}）`)
+    throw new WebSearchEngineError(`Bing 搜索没有返回结果（query: ${query}）`, {
+      shouldCooldown: false,
+    })
   }
   if (!hasRelevantSearchResults(query, sources)) {
-    throw new Error('Bing 搜索返回与查询无关的页面，疑似触发反爬限制')
+    throw new WebSearchEngineError('Bing 搜索返回与查询无关的页面，疑似触发反爬限制', {
+      shouldCooldown: false,
+    })
   }
   return {
     answer: summarizeSourcesAsAnswer(sources),
@@ -1205,6 +1576,7 @@ async function runSingleEngineSearch(
   const { apiKey, customBase, model, fetchImpl, timeoutMs } = options
   if (engine === 'exa-mcp') {
     return runExaMcpSearch(query, {
+      ...(apiKey !== '' ? { apiKey } : {}),
       baseURL:
         customBase !== undefined && customBase !== '' ? customBase : DEFAULT_EXA_MCP_BASE_URL,
       fetchImpl,
@@ -1312,109 +1684,147 @@ async function runAutoSearch(
   },
 ): Promise<WebSearchResult> {
   const errors: string[] = []
+  const skippedCooldown: string[] = []
   const { primaryEngine, apiKey, customBase, model, fetchImpl, timeoutMs } = options
+  const deadline = Date.now() + Math.max(100, timeoutMs)
+
+  const getRemainingMs = (capMs: number): number => {
+    const remaining = deadline - Date.now()
+    return Math.min(remaining, capMs)
+  }
 
   if (primaryEngine !== undefined && (isKeylessSearchEngine(primaryEngine) || apiKey !== '')) {
-    try {
-      return await runSingleEngineSearch(query, primaryEngine, {
-        apiKey,
-        ...(customBase !== undefined ? { customBase } : {}),
-        ...(model !== undefined ? { model } : {}),
-        fetchImpl,
-        timeoutMs,
-      })
-    } catch (error) {
-      errors.push(`${primaryEngine}: ${error instanceof Error ? error.message : String(error)}`)
+    const budget = getRemainingMs(timeoutMs)
+    if (budget > 0) {
+      try {
+        return await runSingleEngineSearch(query, primaryEngine, {
+          apiKey,
+          ...(customBase !== undefined ? { customBase } : {}),
+          ...(model !== undefined ? { model } : {}),
+          fetchImpl,
+          timeoutMs: budget,
+        })
+      } catch (error) {
+        errors.push(
+          `${primaryEngine}: ${scrubSecretText(error instanceof Error ? error.message : String(error), apiKey)}`,
+        )
+      }
     }
   }
 
   // 免密钥回退链：优先尝试 Exa 公开免密钥 MCP（免抓取、带正文高亮），
   // 限流或跨境不可达时依次回退百度、搜狗、DuckDuckGo 与 Bing 国际/国内站点；
-  // 任一免密钥引擎触发风控或返回无关假结果后进入短暂冷却，避免重复放大延迟
+  // 所有候选共享总 deadline 预算，按实时冷却状态跳过风控/限流中的引擎
   const keylessCandidates: ReadonlyArray<{
     readonly key: string
     readonly label: string
-    readonly run: () => Promise<WebSearchResult>
+    readonly capMs: number
+    readonly run: (budgetMs: number) => Promise<WebSearchResult>
   }> = [
     {
       key: 'exa-mcp',
       label: 'exa-mcp',
-      run: () =>
+      capMs: 8_000,
+      run: (budgetMs) =>
         runExaMcpSearch(query, {
           baseURL: DEFAULT_EXA_MCP_BASE_URL,
           fetchImpl,
-          timeoutMs: Math.min(timeoutMs, 8_000),
+          timeoutMs: budgetMs,
         }),
     },
     {
       key: 'baidu',
       label: 'baidu',
-      run: () =>
+      capMs: 8_000,
+      run: (budgetMs) =>
         runBaiduSearch(query, {
           baseURL: DEFAULT_BAIDU_BASE_URL,
           fetchImpl,
-          timeoutMs: Math.min(timeoutMs, 8_000),
+          timeoutMs: budgetMs,
         }),
     },
     {
       key: 'sogou',
       label: 'sogou',
-      run: () =>
+      capMs: 8_000,
+      run: (budgetMs) =>
         runSogouSearch(query, {
           baseURL: DEFAULT_SOGOU_BASE_URL,
           fetchImpl,
-          timeoutMs: Math.min(timeoutMs, 8_000),
+          timeoutMs: budgetMs,
         }),
     },
     {
       key: 'duckduckgo',
       label: 'duckduckgo',
-      run: () =>
+      capMs: 4_500,
+      run: (budgetMs) =>
         runDuckDuckGoSearch(query, {
           baseURL: DEFAULT_DUCKDUCKGO_BASE_URL,
           fetchImpl,
-          timeoutMs: Math.min(timeoutMs, 4_500),
+          timeoutMs: budgetMs,
         }),
     },
     {
       key: `bing:${DEFAULT_BING_BASE_URL}`,
       label: `bing(${DEFAULT_BING_BASE_URL})`,
-      run: () =>
+      capMs: 10_000,
+      run: (budgetMs) =>
         runBingSearch(query, {
           baseURL: DEFAULT_BING_BASE_URL,
           fetchImpl,
-          timeoutMs: Math.min(timeoutMs, 10_000),
+          timeoutMs: budgetMs,
         }),
     },
     {
       key: `bing:${DEFAULT_BING_CN_BASE_URL}`,
       label: `bing(${DEFAULT_BING_CN_BASE_URL})`,
-      run: () =>
+      capMs: 10_000,
+      run: (budgetMs) =>
         runBingSearch(query, {
           baseURL: DEFAULT_BING_CN_BASE_URL,
           fetchImpl,
-          timeoutMs: Math.min(timeoutMs, 10_000),
+          timeoutMs: budgetMs,
         }),
     },
   ]
 
-  const activeCandidates = keylessCandidates.filter(
-    (candidate) => !isEngineCoolingDown(candidate.key),
-  )
-  // 若所有免密钥引擎均在冷却窗口内，放行前三个主力引擎兜底重试，避免完全无尝试就报错
-  const candidatesToTry =
-    activeCandidates.length > 0 ? activeCandidates : keylessCandidates.slice(0, 3)
+  const allCoolingDown = keylessCandidates.every((candidate) => isEngineCoolingDown(candidate.key))
+  // 全员冷却时按冷却到期时间升序重试全部候选，避免截断丢弃 DuckDuckGo / Bing
+  const orderedCandidates = allCoolingDown
+    ? [...keylessCandidates].sort(
+        (a, b) => getEngineCooldownUntil(a.key) - getEngineCooldownUntil(b.key),
+      )
+    : keylessCandidates
 
-  for (const candidate of candidatesToTry) {
+  for (const candidate of orderedCandidates) {
+    if (!allCoolingDown && isEngineCoolingDown(candidate.key)) {
+      skippedCooldown.push(candidate.label)
+      continue
+    }
+    const budget = getRemainingMs(candidate.capMs)
+    if (budget <= 0) {
+      errors.push(`${candidate.label}: 超出总超时预算（${timeoutMs}ms）`)
+      break
+    }
     try {
-      return await candidate.run()
+      const result = await candidate.run(budget)
+      clearEngineCooldown(candidate.key)
+      return result
     } catch (error) {
-      markEngineCooldown(candidate.key)
-      errors.push(`${candidate.label}: ${error instanceof Error ? error.message : String(error)}`)
+      if (!(error instanceof WebSearchEngineError) || error.shouldCooldown) {
+        const cooldownMs = error instanceof WebSearchEngineError ? error.cooldownMs : undefined
+        markEngineCooldown(candidate.key, cooldownMs)
+      }
+      errors.push(
+        `${candidate.label}: ${scrubSecretText(error instanceof Error ? error.message : String(error), apiKey)}`,
+      )
     }
   }
 
-  throw new Error(`全部搜索引擎均失败：${errors.join('；')}`)
+  const skippedSuffix =
+    skippedCooldown.length > 0 ? `；本轮跳过（冷却中）：${skippedCooldown.join('、')}` : ''
+  throw new Error(`全部搜索引擎均失败：${errors.join('；')}${skippedSuffix}`)
 }
 
 export async function executeWebSearchQuery(
@@ -1475,7 +1885,10 @@ function isPrivateAddress(address: string): boolean {
       normalized.startsWith('feb') ||
       normalized.startsWith('::ffff:127.') ||
       normalized.startsWith('::ffff:10.') ||
-      normalized.startsWith('::ffff:192.168.')
+      normalized.startsWith('::ffff:169.254.') ||
+      normalized.startsWith('::ffff:192.168.') ||
+      normalized.startsWith('::ffff:0.') ||
+      /^::ffff:172\.(1[6-9]|2\d|3[01])\./.test(normalized)
     )
   }
   return true
@@ -1492,6 +1905,7 @@ export function isSafeHttpUrl(value: string): boolean {
     if (
       host === 'localhost' ||
       host.endsWith('.local') ||
+      host.endsWith('.internal') ||
       host === 'localtest.me' ||
       host.endsWith('.localtest.me') ||
       host.endsWith('.nip.io')
@@ -1701,16 +2115,21 @@ export async function handleWebSearch(
 
   try {
     const fetchImpl = options.fetchImpl ?? fetch
-    // 多 query 并发;每个 query 独立搜索,按 query 顺序合并去重来源
-    const results = await Promise.all(
-      parsed.map((query) =>
-        executeWebSearchQuery(query, {
-          ...options,
-          ...(apiKey !== undefined ? { apiKey } : {}),
-          fetchImpl,
-        }),
-      ),
-    )
+    const runOne = (query: string) =>
+      executeWebSearchQuery(query, {
+        ...options,
+        ...(apiKey !== undefined ? { apiKey } : {}),
+        fetchImpl,
+      })
+    // auto 模式多 query 时先执行首个 query 以实时刷新引擎冷却态，再并发其余 query，避免 4 路并发同时撞满限流引擎
+    let results: WebSearchResult[]
+    if ((options.engine ?? 'deepseek') === 'auto' && parsed.length > 1) {
+      const first = await runOne(parsed[0]!)
+      const rest = await Promise.all(parsed.slice(1).map((query) => runOne(query)))
+      results = [first, ...rest]
+    } else {
+      results = await Promise.all(parsed.map((query) => runOne(query)))
+    }
     const seen = new Set<string>()
     const sources: WebSource[] = []
     for (const result of results) {
@@ -1738,8 +2157,9 @@ export async function handleWebSearch(
       })),
     })
   } catch (error) {
+    const rawMsg = error instanceof Error ? error.message : String(error)
     return json(502, {
-      error: error instanceof Error ? error.message : String(error),
+      error: scrubSecretText(rawMsg, apiKey),
     })
   }
 }

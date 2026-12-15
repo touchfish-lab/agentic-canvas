@@ -20,32 +20,32 @@
 ## Decisions
 
 ### 1. Exa 公开免密钥 MCP 检索（`runExaMcpSearch`）
-- 向 `https://mcp.exa.ai/mcp`（允许自定义 `baseURL`）发送标准 MCP JSON-RPC 2.0 `POST` 请求（`method: 'tools/call'`, `params: { name: 'web_search_exa', arguments: { query, numResults } }`），设置 `accept: application/json, text/event-stream`。
+- 向 `https://mcp.exa.ai/mcp`（允许自定义 `baseURL`，支持可选 `apiKey` 通过 `Authorization: Bearer` 透传）发送标准 MCP JSON-RPC 2.0 `POST` 请求（`method: 'tools/call'`, `params: { name: 'web_search_exa', arguments: { query, numResults } }`），设置 `accept: application/json, text/event-stream`。
 - 兼容两种 MCP HTTP 响应形态：
-  - `text/event-stream` SSE 响应：提取 `data: ` 行的 JSON-RPC 负载；
+  - `text/event-stream` SSE 响应：按空行分事件块并拼接同事件连续 `data:` 行，按 JSON-RPC `id` 挑选 `error` 或含内容的 `result` 响应帧，忽略 `notifications/*` 与保活帧；
   - `application/json` 直接 JSON-RPC 响应。
-- 解析 `result.content[].text` 中的结构化文本块（`Title:`、`URL:`、`Published:`、`Highlights:` / `Text:`），规范化 URL 并去重，提取较长高亮摘要（最多 600 字符）与发布时间。若返回 JSON-RPC `error` 或 `isError: true` 或 HTTP 429/5xx，抛出明确错误并触发短暂冷却以自动回退到百度/搜狗。
+- 读取响应体受 512KB 上限保护；解析 `result.content[].text` 中的结构化文本块（`Title:`、`URL:`、`Published:`、`Highlights:` / `Text:`），使用 `isSafeHttpUrl` 过滤内网/云元数据/含凭据 URL 并去重，提取高亮摘要（最多 600 字符）与发布时间。遇到 HTTP 429 时解析 `Retry-After` / `x-ratelimit-reset` 动态设定冷却时长（最长 24 小时），避免对额度耗尽的公开端点每 5 分钟重复撞 429。
 
 ### 2. 百度网页解析（`runBaiduSearch`）
-- 请求 `https://www.baidu.com/s?wd=<query>&rn=10`（允许自定义 `baseURL`）。
-- 命中 `wappass.baidu.com` / `百度安全验证` / `安全验证` 时立即判定为风控拦截并抛出明确错误。
-- 仅遍历 `#content_left .c-container`（排除无 `c-container` 类的商业推广广告块），优先取容器属性 `mu` 作为真实目标 URL，过滤百度内部占位与聚合链接（`nourl.ubs.baidu.com`、`*.recommend_list.baidu.com`、`www.baidu.com/s?`、`www.baidu.com/baidu.php` 等），保留真实内容站与百科/百家号内容页。
+- 请求 `https://www.baidu.com/s?wd=<query>&rn=10`（允许自定义 `baseURL`，响应体受 512KB 上限保护）。
+- 基于最终跳转 URL（`wappass.baidu.com`）、`<title>` 标题及验证码容器判定风控，当页面包含有效 `c-container` 自然结果时不因摘要出现“百度安全验证”字样而误杀。
+- 仅遍历 `#content_left .c-container`（排除商业推广广告块），优先取容器属性 `mu` 作为真实目标 URL，过滤百度内部占位、`/link` 跳转包装与聚合链接（`nourl.ubs.baidu.com`、`*.recommend_list.baidu.com`、`www.baidu.com/s`、`www.baidu.com/link`、`www.baidu.com/baidu.php` 等）以及非公网/私网 URL。
 
 ### 3. 搜狗网页解析（`runSogouSearch`）
-- 请求 `https://www.sogou.com/web?query=<query>`（允许自定义 `baseURL`）。
-- 命中 `antispider` / `请输入验证码` / `安全验证` 时判定风控并抛出错误。
-- 遍历 `.results .vrwrap, .results .rb`，取 `h3 a` 标题与链接，跳过站内搜索聚合链（`sogou.com/sogou?` / `sogou.com/web?`）。
+- 请求 `https://www.sogou.com/web?query=<query>`（允许自定义 `baseURL`，响应体受 512KB 上限保护）。
+- 基于最终跳转 URL（`antispider`）、`<title>` 及验证码表单判定风控，避免结果摘要含相关字样时误杀。
+- 遍历 `.results .vrwrap, .results .rb`，优先读取 `data-url` / `data-shareurl` 再回退 `href`，跳过站内搜索聚合链与 `/link` 跳转链接（`sogou.com/sogou` / `sogou.com/web` / `sogou.com/link`）。
 
 ### 4. 反爬假结果相关性守卫（`hasRelevantSearchResults`）
-- 提取中英文查询词项校验免密钥 HTML 抓取结果与查询词的语义重叠度，拒收 Bing 等引擎返回的 HTTP 200 反爬无关页面。
-- 仅对免密钥 HTML 抓取引擎（`baidu` / `sogou` / `duckduckgo` / `bing`）启用该守卫，不影响 Exa MCP 与带密钥商业 API / SearXNG 的原始语义检索返回。
+- 使用 `Intl.Segmenter('zh-CN', { granularity: 'word' })` 提取中英文词项（避免长中文硬切噪声词），仅以标题与摘要文本作为相关性证据（排除 URL 查询串回声与搜索引擎自身回声条目），取消单条/单词查询的无条件放行，同时放行跨语言（中英混合查询命中英文结果）与两词单结果场景。
+- 相关性守卫拒绝仅针对当前 query 触发下一引擎回退，不将对应引擎拉入 5 分钟全站冷却；仅对免密钥 HTML 抓取引擎（`baidu` / `sogou` / `duckduckgo` / `bing`）启用该守卫。
 
-### 5. `auto` 回退顺序与单引擎冷却
-- 保留已配置密钥的 `primaryEngine` 最优先地位。
-- 无密钥或主引擎失败时，依次尝试 `exa-mcp` → `baidu` → `sogou` → `duckduckgo` → `bing`（`www.bing.com` 与 `cn.bing.com`）。
-- 维护按引擎隔离的 5 分钟冷却时间戳映射，并提供 `resetWebSearchCooldowns()` 供单元测试重置状态。
+### 5. `auto` 回退顺序、总预算与冷却管理
+- 保留已配置密钥的 `primaryEngine` 最优先地位；所有候选共享调用方传入的总 `timeoutMs` 截止时间（避免 10s 连通测试被多引擎串行放大至 46s）。
+- 无密钥或主引擎失败时，依次尝试 `exa-mcp` → `baidu` → `sogou` → `duckduckgo` → `bing`（`www.bing.com` 与 `cn.bing.com`），多 query 在 `auto` 模式下由首个 query 实时探测刷新冷却态后再并发其余 query。
+- 引擎成功时立即清除冷却；全部免密钥引擎均在冷却中时按到期时间升序尝试全部候选（不再截断丢弃 DDG/Bing），最终失败摘要明确列出失败原因与冷却跳过项。
 
 ## Risks / Trade-offs
 
-- **公开端点限流与跨境网络差异**：`mcp.exa.ai` 对匿名 IP 有速率限制且位于海外，因此将其超时控制在 8s，失败或 429 后立即冷却 5 分钟并无缝回退至国内可直连的 `baidu` → `sogou`。
+- **公开端点限流与跨境网络差异**：`mcp.exa.ai` 免费匿名池存在全局日额度限流（实测在高峰期可能返回 HTTP 429 与 `retry-after` 约十余小时），因此实现解析 `Retry-After` / `x-ratelimit-reset` 动态冷却并无缝回退至国内可直连的 `baidu` → `sogou` → `duckduckgo` → `bing`，同时支持用户为 `exa-mcp` 填入自有 Exa API Key。
 - **HTML 结构漂移风险**：百度/搜狗/DDG/Bing 网页回退层依赖页面 DOM，通过五级回退与相关性守卫降低单点失效风险，高稳定性需求仍推荐配置带密钥的 Tavily / Brave / Exa / SearXNG。
