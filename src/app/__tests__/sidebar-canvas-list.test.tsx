@@ -246,8 +246,17 @@ describe('最近画布列表项(issue #154)', () => {
       onOpenCommandPalette,
     })
     const searchBtn = screen.getByTestId('sidebar-search-btn')
-    expect(searchBtn.getAttribute('aria-label')).toBe('全局命令与元素搜索')
+    expect(searchBtn.getAttribute('aria-label')).toBe('搜索元素或命令…')
     fireEvent.click(searchBtn)
     expect(onOpenCommandPalette).toHaveBeenCalledTimes(1)
   })
+})
+
+it('折叠后可通过带提示的搜索按钮打开命令面板', () => {
+  const open = vi.fn()
+  renderSidebar({ collapsed: true, onOpenCommandPalette: open })
+  const button = screen.getByRole('button', { name: /搜索元素或命令/ })
+  expect(button).toHaveAttribute('data-state', 'closed')
+  fireEvent.click(button)
+  expect(open).toHaveBeenCalledOnce()
 })

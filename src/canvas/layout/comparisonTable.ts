@@ -74,7 +74,6 @@ export function layoutComparisonTable(spec: ComparisonTableSpec): SceneLayout {
     text(MARGIN + 22, 34, WIDTH - MARGIN * 2 - 22, 44, spec.title, {
       fontSize: 30,
       fontWeight: 700,
-      color: '#0f172a',
       textAlign: 'left',
     }),
   )
@@ -82,7 +81,7 @@ export function layoutComparisonTable(spec: ComparisonTableSpec): SceneLayout {
     elements.push(
       text(MARGIN + 22, 84, WIDTH - MARGIN * 2 - 22, 26, spec.subtitle, {
         fontSize: 14,
-        color: '#64748b',
+        opacity: 0.76,
         textAlign: 'left',
       }),
     )

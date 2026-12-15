@@ -3,6 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      ;(() => {
+        let theme
+        try {
+          theme = localStorage.getItem('ac::canvas::workspace-theme::v1')
+        } catch {}
+        const dark =
+          theme === 'dark' ||
+          (theme !== 'light' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
+        const root = document.documentElement
+        root.dataset.theme = root.style.colorScheme = dark ? 'dark' : 'light'
+        root.style.backgroundColor = dark ? '#0f1419' : '#f7f6f2'
+      })()
+    </script>
     <title>Canvas AI · 智能画布</title>
     <link
       rel="icon"

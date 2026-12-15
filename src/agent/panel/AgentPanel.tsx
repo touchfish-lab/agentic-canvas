@@ -1,4 +1,4 @@
-import { useComposerDraft } from './useComposerDraft'
+import { useComposerInput, useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 import { MarkdownText } from './MarkdownText'
 /**
@@ -11,7 +11,7 @@ import { MarkdownText } from './MarkdownText'
  *   思考强度四档调节、自定义模型覆盖、Token 环形指示器与引用定位高亮。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAgentHarness, type UseAgentHarnessResult } from './useAgentHarness'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import type { AgentImage } from '../../shared/agent-runtime'
@@ -65,7 +65,7 @@ function formatThinkingDuration(ms: number): string {
   return `${mins}m ${secs}s`
 }
 
-function ThinkingEntry({
+const ThinkingEntry = memo(function ThinkingEntry({
   entry,
 }: {
   readonly entry: Extract<ChatEntry, { readonly kind: 'agent-thinking' }>
@@ -104,7 +104,7 @@ function ThinkingEntry({
       </div>
     </li>
   )
-}
+})
 
 interface Suggestion {
   readonly title: string
@@ -301,7 +301,12 @@ interface ErrorEntryProps {
  * 并提供「打开设置」(仅 401 / 403)、「复制错误详情」;其它 Runtime 错误仍按原文展示。
  * 「重试」按钮的出现条件与行为保持不变。
  */
-function ErrorEntry({ entry, retry, canRetry, onOpenProviderSettings }: ErrorEntryProps) {
+const ErrorEntry = memo(function ErrorEntry({
+  entry,
+  retry,
+  canRetry,
+  onOpenProviderSettings,
+}: ErrorEntryProps) {
   const [copyState, setCopyState] = useState<CopyState>('idle')
   const failure = parseProviderFailureMessage(entry.message)
 
@@ -377,7 +382,30 @@ function ErrorEntry({ entry, retry, canRetry, onOpenProviderSettings }: ErrorEnt
       )}
     </>
   )
-}
+})
+
+const AgentReply = memo(function AgentReply({
+  displayText,
+  done,
+}: {
+  displayText: string
+  done: boolean
+}) {
+  return (
+    <li className="message-row agent">
+      <div className="agent-avatar">
+        <BotIcon size={13} />
+      </div>
+      <div className="message-body">
+        <div className="message-meta">Agent</div>
+        <div className="agent-text">
+          <MarkdownText content={displayText} />
+          {!done && <span className="streaming-cursor" aria-hidden="true" />}
+        </div>
+      </div>
+    </li>
+  )
+})
 
 /**
  * 渲染消息流里的一条条目。
@@ -422,20 +450,7 @@ function renderEntryNode(
     const text = replyTexts?.get(entry.id) ?? entry.text
     // 整条回复都是工具结果原文的重复:执行记录卡片里已有,不再渲染
     if (text === '') return null
-    return (
-      <li key={entry.id} className="message-row agent">
-        <div className="agent-avatar">
-          <BotIcon size={13} />
-        </div>
-        <div className="message-body">
-          <div className="message-meta">Agent</div>
-          <div className="agent-text">
-            <MarkdownText content={text} />
-            {!entry.done && <span className="streaming-cursor" aria-hidden="true" />}
-          </div>
-        </div>
-      </li>
-    )
+    return <AgentReply key={entry.id} displayText={text} done={entry.done} />
   }
 
   return (
@@ -540,7 +555,7 @@ function AgentPanelView({
   const panelRootRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
-  const composerInputRef = useRef<HTMLTextAreaElement>(null)
+  const { composerInputRef, caret, setSelection, restoreRef } = useComposerInput(input)
   const contextControlRef = useRef<AddContextControlHandle>(null)
   const [mentionTurnTracker] = useState(() => {
     let lastIds: readonly string[] = []
@@ -558,39 +573,59 @@ function AgentPanelView({
   })
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
-  const lastUserId = entries.reduce((id, entry) => (entry.kind === 'user' ? entry.id : id), '')
-  const [pausedForMessage, setPausedForMessage] = useState<string | null>(null)
-  const showScrollToBottom = pausedForMessage === lastUserId
+  const lastUserTurn = entries.reduce(
+    (id, entry) => (entry.kind === 'user' ? (entry.turnId ?? entry.id) : id),
+    '',
+  )
+  const [pausedForTurn, setPausedForTurn] = useState<string | null>(null)
+  const showScrollToBottom = pausedForTurn === lastUserTurn
   const threadScrollRef = useRef<HTMLDivElement>(null)
+  const lastTop = useRef(0)
+  const smoothTarget = useRef<number | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const handleThreadScroll = useCallback(() => {
     const el = threadScrollRef.current
     if (el === null) return
     const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    if (distanceToBottom > 48) {
-      setPausedForMessage(lastUserId)
-    } else if (distanceToBottom <= 28) {
-      setPausedForMessage(null)
+    const upward = el.scrollTop < lastTop.current
+    lastTop.current = el.scrollTop
+    if (smoothTarget.current !== null) {
+      if (!upward && el.scrollTop < smoothTarget.current - 1 && distanceToBottom > 1) return
+      smoothTarget.current = null
+      if (!upward && distanceToBottom > 1) el.scrollTop = el.scrollHeight
     }
-  }, [lastUserId])
+    if (upward && distanceToBottom > 48) {
+      setPausedForTurn(lastUserTurn)
+    } else if (distanceToBottom <= 28) {
+      setPausedForTurn(null)
+    }
+  }, [lastUserTurn])
 
   const scrollToBottom = useCallback((smooth: boolean) => {
-    setPausedForMessage(null)
+    setPausedForTurn(null)
     const el = threadScrollRef.current
     if (el === null) return
-    if (smooth && typeof el.scrollTo === 'function') {
+    if (
+      smooth &&
+      typeof el.scrollTo === 'function' &&
+      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      lastTop.current = el.scrollTop
+      smoothTarget.current = el.scrollHeight - el.clientHeight
       el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     } else {
       el.scrollTop = el.scrollHeight
+      lastTop.current = el.scrollTop
     }
   }, [])
 
   // 仅当用户停留在底部时跟随新内容自动滚动；用户向上翻看历史时绝不强行拽回底部
   useEffect(() => {
-    if (!threadOpen || isFeed || showScrollToBottom) return
+    if (!threadOpen || smoothTarget.current !== null || showScrollToBottom) return
     const el = threadScrollRef.current
     if (el !== null) {
       el.scrollTop = el.scrollHeight
+      lastTop.current = el.scrollTop
     } else {
       endRef.current?.scrollIntoView?.({ block: 'end' })
     }
@@ -639,7 +674,7 @@ function AgentPanelView({
 
   const supportsMentions = canvasElements !== undefined
   const composerBlocked = busy || locked || pendingApproval !== null
-  const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, supportsMentions)
+  const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, supportsMentions, caret)
   const triggerKey = inlineTriggerKey(inlineTrigger)
   const inlineActive = inlineTrigger !== null && dismissedTriggerKey !== triggerKey
   const effectivePopupMode: ComposerPopupMode = composerBlocked
@@ -691,26 +726,36 @@ function AgentPanelView({
           : [...current, element.id]
       })
       if (inlineActive && inlineTrigger !== null) {
+        restoreRef.current = inlineTrigger.startIndex
         setInput((current) => stripInlineTrigger(current, inlineTrigger))
       }
       setDismissedTriggerKey(null)
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger, popupMode, setInput, setMentionedElementIds],
+    [
+      composerInputRef,
+      restoreRef,
+      inlineActive,
+      inlineTrigger,
+      popupMode,
+      setInput,
+      setMentionedElementIds,
+    ],
   )
 
   const handleSelectSkill = useCallback(
     (skill: CanvasSkill) => {
       setActiveSkill(skill)
       if (inlineActive && inlineTrigger !== null) {
+        restoreRef.current = inlineTrigger.startIndex
         setInput((current) => stripInlineTrigger(current, inlineTrigger))
       }
       setDismissedTriggerKey(null)
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger, setInput, setActiveSkill],
+    [composerInputRef, restoreRef, inlineActive, inlineTrigger, setInput, setActiveSkill],
   )
 
   const handleHoverMention = useCallback(
@@ -722,6 +767,7 @@ function AgentPanelView({
   )
 
   const handleRetryWithMentions = useCallback(async () => {
+    setPausedForTurn(null)
     const { token, ids: prevMentions } = mentionTurnTracker.begin()
     if (prevMentions.length > 0) {
       onMentionedIdsChange?.(prevMentions)
@@ -796,6 +842,18 @@ function AgentPanelView({
   }, [externalPrompt, busy, locked, send, onExternalPromptConsumed])
 
   // sidebar 模式下将消息与工具执行按 turn 交错编排,模拟 Cursor/Claude Code 流式步骤卡
+  const recordsByEpisode = useMemo(() => {
+    const grouped = new Map<string, Map<string, ExecutionRecordEntry[]>>()
+    for (const record of records) {
+      const key = record.turnId ?? `__ep__${record.episode}`
+      const episodes = grouped.get(key) ?? new Map<string, ExecutionRecordEntry[]>()
+      grouped.set(key, episodes)
+      const group = episodes.get(record.episode)
+      if (group) group.push(record)
+      else episodes.set(record.episode, [record])
+    }
+    return grouped
+  }, [records])
   const sidebarTurns = useMemo(() => {
     if (!isSidebar) return []
     interface TurnBucket {
@@ -904,8 +962,8 @@ function AgentPanelView({
 
       {!isEmpty && (isFeed || isSidebar || threadOpen) && (
         <div
-          ref={isSidebar ? threadScrollRef : undefined}
-          onScroll={isSidebar ? handleThreadScroll : undefined}
+          ref={isSidebar || isFeed ? threadScrollRef : undefined}
+          onScroll={isSidebar || isFeed ? handleThreadScroll : undefined}
           className={isFeed ? 'feed-thread' : isSidebar ? 'sidebar-thread' : 'agent-thread'}
         >
           <div
@@ -961,7 +1019,7 @@ function AgentPanelView({
                             />
                           ) : (
                             turn.episodes.map((ep) => {
-                              const epRecords = turn.records.filter((r) => r.episode === ep)
+                              const epRecords = recordsByEpisode.get(turn.key)?.get(ep) ?? []
                               // 编号按全局 episode 顺序,而非单 turn 内索引(每轮通常仅 1 个 episode);
                               // 未登记的 episode 回落到本轮顺序,避免显示「指令 0」。
                               const globalIndex = episodes.indexOf(ep)
@@ -1072,19 +1130,6 @@ function AgentPanelView({
         </div>
       )}
 
-      {showScrollToBottom && !isEmpty && !isFeed && (
-        <div className="scroll-to-bottom-wrap">
-          <button
-            type="button"
-            className="scroll-to-bottom-btn"
-            data-testid="scroll-to-bottom-btn"
-            onClick={() => scrollToBottom(true)}
-          >
-            回到底部 ↓
-          </button>
-        </div>
-      )}
-
       <form
         className="agent-composer"
         onSubmit={(event) => {
@@ -1092,9 +1137,17 @@ function AgentPanelView({
           handleSubmit()
         }}
         onDragOver={(event) => {
-          if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+          if (event.dataTransfer.types.includes('Files')) {
+            event.preventDefault()
+            if (!busy && !locked) event.currentTarget.dataset.dragging = 'true'
+          }
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+            delete event.currentTarget.dataset.dragging
         }}
         onDrop={(event) => {
+          delete event.currentTarget.dataset.dragging
           if (busy || locked) return
           const files = imageFilesFromTransfer(event.dataTransfer)
           if (files.length === 0) return
@@ -1102,6 +1155,19 @@ function AgentPanelView({
           void addImages(files)
         }}
       >
+        {showScrollToBottom && !isEmpty && threadOpen && (
+          <div className="scroll-to-bottom-wrap">
+            <button
+              type="button"
+              className="scroll-to-bottom-btn"
+              data-testid="scroll-to-bottom-btn"
+              onClick={() => scrollToBottom(true)}
+            >
+              回到底部 ↓
+            </button>
+          </div>
+        )}
+
         {!isSidebar && (
           <div className="composer-head">
             <div className="agent-orb">
@@ -1219,9 +1285,19 @@ function AgentPanelView({
             aria-label="指令输入"
             data-agent-input
             className="composer-input"
-            rows={isSidebar ? 2 : 1}
+            rows={1}
             value={input}
+            onSelect={(event) =>
+              setSelection({
+                value: event.currentTarget.value,
+                caret: event.currentTarget.selectionStart,
+              })
+            }
             onChange={(event) => {
+              setSelection({
+                value: event.currentTarget.value,
+                caret: event.currentTarget.selectionStart,
+              })
               setDismissedTriggerKey(null)
               setInput(event.target.value)
             }}

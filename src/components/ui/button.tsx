@@ -3,7 +3,7 @@ import type { ButtonHTMLAttributes, Ref } from 'react'
 import { cn } from '@lib/utils'
 
 export const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] font-medium text-[12px] leading-none transition-[background-color,border-color,color,box-shadow] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ac-accent)] disabled:pointer-events-none disabled:opacity-45 cursor-pointer select-none',
+  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] font-medium text-[12px] leading-none transition-[background-color,border-color,color,box-shadow,transform,scale,filter] active:enabled:scale-[0.98] motion-reduce:transition-none duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ac-accent)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer select-none',
   {
     variants: {
       variant: {

@@ -65,6 +65,7 @@ export function DialogContent({
         !unstyled &&
           'relative w-full rounded-[10px] border border-[var(--ac-line-strong)] bg-[var(--ac-elevated)] text-[var(--ac-text)] shadow-[var(--ac-shadow)] outline-none',
         className,
+        'overlay-surface motion-reduce:transition-none motion-reduce:animate-none',
       )}
       {...props}
     >

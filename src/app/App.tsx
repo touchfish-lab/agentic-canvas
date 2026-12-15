@@ -6,10 +6,12 @@ import type { ModelOptionGroup } from '../agent/panel/ComposerControls'
  */
 
 import {
+  memo,
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -158,6 +160,7 @@ import {
 } from '../shared/element'
 import type { AttributedTransaction } from '../shared/transaction'
 import {
+  resolveSafeArea,
   centerViewportOnBox,
   collectContentBox,
   fitArtboardScale,
@@ -449,10 +452,10 @@ function ActiveHarnessProvider({
   )
 
   // 让输入更新只通知编辑器，避免每次按键都重绘整个画布。
-  const draft = useComposerDraft()
+
   return (
     <HarnessContext.Provider value={harness}>
-      <ComposerDraftContext.Provider value={draft}>{children}</ComposerDraftContext.Provider>
+      <ComposerDraftProvider>{children}</ComposerDraftProvider>
     </HarnessContext.Provider>
   )
 }
@@ -649,7 +652,7 @@ function useCanvasScale(
 ): number {
   const [scale, setScale] = useState(1)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return
     const element = stageRef.current
     if (element === null) return
@@ -801,6 +804,34 @@ function projectCanvasBoxFromLayout(
 }
 
 /** 在舞台尺寸或浮层定位条件变化时异步刷新舞台布局快照，避免渲染阶段读取 ref */
+function ComposerDraftProvider({ children }: { children: ReactNode }) {
+  const draft = useComposerDraft()
+  return <ComposerDraftContext.Provider value={draft}>{children}</ComposerDraftContext.Provider>
+}
+
+// 侧栏保留在会话 key 外，当前工作台只负责提供菜单内容和操作。
+const SidebarSlot = createContext<React.Dispatch<React.SetStateAction<ReactNode>> | null>(null)
+function PersistentSidebarLayout({ children }: { children: ReactNode }) {
+  const [sidebar, setSidebar] = useState<ReactNode>(null)
+  return (
+    <SidebarSlot.Provider value={setSidebar}>
+      {sidebar}
+      {children}
+    </SidebarSlot.Provider>
+  )
+}
+
+const MemoCanvasView = memo(CanvasView)
+function useCanvasHandler<K extends keyof React.ComponentProps<typeof CanvasView>>(
+  handler: NonNullable<React.ComponentProps<typeof CanvasView>[K]> & ((...args: never[]) => void),
+) {
+  const latest = useRef(handler)
+  useLayoutEffect(() => {
+    latest.current = handler
+  })
+  return useCallback((...args: never[]) => latest.current(...args), []) as typeof handler
+}
+
 function useStageLayoutSnapshot(
   stageRef: RefObject<HTMLDivElement | null>,
   enabled: boolean,
@@ -808,19 +839,18 @@ function useStageLayoutSnapshot(
 ): StageLayout | null {
   const [layout, setLayout] = useState<StageLayout | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return
     const element = stageRef.current
     if (element === null) return
     const update = () => {
       setLayout(measureStageLayout(element))
     }
-    const rafId = window.requestAnimationFrame(update)
+    update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
     observer?.observe(element)
     window.addEventListener('resize', update)
     return () => {
-      window.cancelAnimationFrame(rafId)
       observer?.disconnect()
       window.removeEventListener('resize', update)
     }
@@ -1572,7 +1602,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
 
   const appRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    document.documentElement.style.removeProperty('background-color')
     document.documentElement.dataset.theme = effectiveTheme
     document.documentElement.dataset.preset = activePreset.id
     document.documentElement.style.colorScheme = effectiveTheme
@@ -1934,89 +1965,92 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         data-theme-pref={workbenchPrefs.theme}
       >
         {activeSession !== undefined && (
-          <ActiveHarnessProvider
-            key={`${activeSession?.id ?? 'default'}-${conversationKey}-${agentMode}`}
-            deps={basePanelDeps}
-            canvasId={activeSession?.id}
-            imageMode={imageMode}
-            mentionHolder={mentionHolder}
-          >
-            <WorkspaceShell
-              store={store}
-              restoreWarning={restoreWarning}
-              sessionsWarning={sessionsWarning}
-              modeWarning={modePreference.warning}
-              runtimeLabel={runtimeLabel}
-              runtimeModel={runtimeModel}
-              defaultModelName={activeRuntime.model}
-              providerLabel={activeRuntime.runtimeLabel}
-              configuredModels={configuredModels}
-              modelGroups={modelGroups}
-              onSelectProviderModel={handleSelectProviderModel}
-              modeOptions={modeOptions}
-              agentMode={agentMode}
-              onModeChange={handleModeChange}
-              basePanelDeps={basePanelDeps}
-              sessions={sessions}
-              activeId={activeId}
-              activeIdRef={activeIdRef}
-              setSessionState={setSessionState}
-              view={view}
-              setView={setView}
-              canvasPrompts={canvasPrompts}
-              setCanvasPrompts={setCanvasPrompts}
+          <PersistentSidebarLayout>
+            <ActiveHarnessProvider
+              key={`${activeSession.id}-${conversationKey}`}
+              deps={basePanelDeps}
+              canvasId={activeSession?.id}
               imageMode={imageMode}
-              setConversationKey={setConversationKey}
-              settingsOpen={settingsOpen}
-              setSettingsOpen={setSettingsOpen}
-              attributionEnabled={attributionEnabled}
-              setAttributionEnabled={setAttributionEnabled}
-              attributionFilter={attributionFilter}
-              setAttributionFilter={setAttributionFilter}
-              workbenchPrefs={workbenchPrefs}
-              effectiveTheme={effectiveTheme}
-              activePreset={activePreset}
-              onSelectPreset={handleSelectPreset}
-              updateWorkbenchPrefs={updateWorkbenchPrefs}
-              collabClientRef={collabClientRef}
-              collabStatus={collabStatus}
-              selfPeer={selfPeer}
-              effectiveRoomId={effectiveRoomId}
-              onCollabModeChange={handleCollabModeChange}
-              sidebarCollapsed={sidebarCollapsed}
-              onToggleSidebarCollapse={() => {
-                zenRestoreRef.current = null
-                setSidebarCollapsed((prev) => !prev)
-              }}
-              rightCollapsed={rightCollapsed}
-              setRightCollapsed={setRightCollapsed}
-              narrowViewport={narrowViewport}
-              rightTab={rightTab}
-              openRightTab={openRightTab}
-              navSurface={navSurface}
-              setNavSurface={setNavSurface}
-              zenMode={zenMode}
-              onToggleZenMode={handleToggleZenMode}
-              onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
-              onMentionedIdsChange={handleMentionedIdsChange}
-              onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
-              onNotify={setAppToast}
-              viewportFitRequest={viewportFitRequest}
-              onRequestViewportFit={handleRequestViewportFit}
-              onViewportFitHandled={handleViewportFitHandled}
-              saveStatus={saveStatus}
-              onRetrySave={retrySave}
-              onSavePromptQueue={savePromptQueue}
-              onOpenProviderSettings={openProviderSettings}
-              autoSyncRemotePersistence={autoSyncProviderSettings}
-              remoteKnownIdsRef={remoteKnownIdsRef}
-              contextWindow={
-                resolveAgentMode(agentMode, activeRuntime.runtimeProvider !== undefined) === 'real'
-                  ? activeRuntime.contextWindow
-                  : undefined
-              }
-            />
-          </ActiveHarnessProvider>
+              mentionHolder={mentionHolder}
+            >
+              <WorkspaceShell
+                store={store}
+                restoreWarning={restoreWarning}
+                sessionsWarning={sessionsWarning}
+                modeWarning={modePreference.warning}
+                runtimeLabel={runtimeLabel}
+                runtimeModel={runtimeModel}
+                defaultModelName={activeRuntime.model}
+                providerLabel={activeRuntime.runtimeLabel}
+                configuredModels={configuredModels}
+                modelGroups={modelGroups}
+                onSelectProviderModel={handleSelectProviderModel}
+                modeOptions={modeOptions}
+                agentMode={agentMode}
+                onModeChange={handleModeChange}
+                basePanelDeps={basePanelDeps}
+                sessions={sessions}
+                activeId={activeId}
+                activeIdRef={activeIdRef}
+                setSessionState={setSessionState}
+                view={view}
+                setView={setView}
+                canvasPrompts={canvasPrompts}
+                setCanvasPrompts={setCanvasPrompts}
+                imageMode={imageMode}
+                setConversationKey={setConversationKey}
+                settingsOpen={settingsOpen}
+                setSettingsOpen={setSettingsOpen}
+                attributionEnabled={attributionEnabled}
+                setAttributionEnabled={setAttributionEnabled}
+                attributionFilter={attributionFilter}
+                setAttributionFilter={setAttributionFilter}
+                workbenchPrefs={workbenchPrefs}
+                effectiveTheme={effectiveTheme}
+                activePreset={activePreset}
+                onSelectPreset={handleSelectPreset}
+                updateWorkbenchPrefs={updateWorkbenchPrefs}
+                collabClientRef={collabClientRef}
+                collabStatus={collabStatus}
+                selfPeer={selfPeer}
+                effectiveRoomId={effectiveRoomId}
+                onCollabModeChange={handleCollabModeChange}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebarCollapse={() => {
+                  zenRestoreRef.current = null
+                  setSidebarCollapsed((prev) => !prev)
+                }}
+                rightCollapsed={rightCollapsed}
+                setRightCollapsed={setRightCollapsed}
+                narrowViewport={narrowViewport}
+                rightTab={rightTab}
+                openRightTab={openRightTab}
+                navSurface={navSurface}
+                setNavSurface={setNavSurface}
+                zenMode={zenMode}
+                onToggleZenMode={handleToggleZenMode}
+                onOpenClearAllConfirm={() => setConfirmClearAllOpen(true)}
+                onMentionedIdsChange={handleMentionedIdsChange}
+                onImportCanvasFile={(file) => void handleImportCanvasFile(file)}
+                onNotify={setAppToast}
+                viewportFitRequest={viewportFitRequest}
+                onRequestViewportFit={handleRequestViewportFit}
+                onViewportFitHandled={handleViewportFitHandled}
+                saveStatus={saveStatus}
+                onRetrySave={retrySave}
+                onSavePromptQueue={savePromptQueue}
+                onOpenProviderSettings={openProviderSettings}
+                autoSyncRemotePersistence={autoSyncProviderSettings}
+                remoteKnownIdsRef={remoteKnownIdsRef}
+                contextWindow={
+                  resolveAgentMode(agentMode, activeRuntime.runtimeProvider !== undefined) ===
+                  'real'
+                    ? activeRuntime.contextWindow
+                    : undefined
+                }
+              />
+            </ActiveHarnessProvider>
+          </PersistentSidebarLayout>
         )}
 
         <SettingsDrawer
@@ -2267,6 +2301,44 @@ function WorkspaceShell({
     )
   }, [activeCanvasId])
   const rightAgentOpen = view === 'canvas' && !rightCollapsed && rightTab === 'agent'
+  // 在按钮抢走焦点前保存选区，仅在输入面板发生切换时迁移。
+  const selection = useRef<{ node: HTMLTextAreaElement; start: number; end: number } | null>(null)
+  useLayoutEffect(() => {
+    const remember = (event: Event) => {
+      const node = document.activeElement
+      if (node instanceof HTMLTextAreaElement && node.matches('[data-agent-input]')) {
+        selection.current = { node, start: node.selectionStart, end: node.selectionEnd }
+        return
+      }
+      // 全屏对话需要先打开「更多」再选择菜单项，保留中间一步的选区。
+      if (
+        event.type === 'selectionchange' ||
+        (event.target instanceof Element && event.target.closest('.canvas-more-popover'))
+      )
+        return
+      selection.current = null
+    }
+    document.addEventListener('pointerdown', remember, true)
+    document.addEventListener('keydown', remember, true)
+    document.addEventListener('selectionchange', remember)
+    return () => {
+      document.removeEventListener('pointerdown', remember, true)
+      document.removeEventListener('keydown', remember, true)
+      document.removeEventListener('selectionchange', remember)
+    }
+  }, [])
+  useLayoutEffect(() => {
+    const saved = selection.current
+    selection.current = null
+    if (!saved || hasOpenModal()) return
+    const input = document.querySelector<HTMLTextAreaElement>(
+      rightAgentOpen ? '.agent-sidebar-panel [data-agent-input]' : 'textarea[data-agent-input]',
+    )
+    if (input && input !== saved.node) {
+      input.focus({ preventScroll: true })
+      input.setSelectionRange(saved.start, saved.end)
+    }
+  }, [view, rightAgentOpen])
   const focusDrawerOnOpen = useRef(false)
   useEffect(() => {
     if (rightAgentOpen && focusDrawerOnOpen.current) {
@@ -2346,6 +2418,12 @@ function WorkspaceShell({
         setDismissedHealthSignature(null)
         setDocActivityVersion((v) => v + 1)
       } else if (event.type === 'transaction_applied' && event.transaction !== undefined) {
+        if (event.transaction.origin === 'user') {
+          clearReceiptTimer()
+          clearGlowTimer()
+          setHoveredReceiptDeletedBox(null)
+          setActiveReceipt(null)
+        }
         draftLedger.applyTransaction(event.transaction, snap.document)
         setDocActivityVersion((v) => v + 1)
       } else {
@@ -2416,6 +2494,18 @@ function WorkspaceShell({
     readonly targetElementId: string | null
   } | null>(null)
   const frameRef = useRef<HTMLDivElement>(null)
+  const motionTimer = useRef<number | undefined>(undefined)
+  const stopMotion = useCallback(() => {
+    window.clearTimeout(motionTimer.current)
+    frameRef.current?.classList.remove('is-smooth-zoom')
+  }, [])
+  const startMotion = useCallback(() => {
+    stopMotion()
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    frameRef.current?.classList.add('is-smooth-zoom')
+    motionTimer.current = window.setTimeout(stopMotion, 180)
+  }, [stopMotion])
+  useEffect(() => stopMotion, [stopMotion, view])
   const panRafRef = useRef<number | null>(null)
   const pendingPanRef = useRef<Point | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
@@ -2425,7 +2515,12 @@ function WorkspaceShell({
   // 快捷键帮助面板关闭后的焦点归还目标:经命令面板或按 `?` 打开时,原焦点元素已不在文档中
   const shortcutsHelpBtnRef = useRef<HTMLButtonElement>(null)
   const canvasSvgRef = useRef<SVGSVGElement | null>(null)
-  const panStartRef = useRef<{ clientX: number; clientY: number; origin: Point } | null>(null)
+  const panStartRef = useRef<{
+    clientX: number
+    clientY: number
+    origin: Point
+    limits: PanLimits
+  } | null>(null)
   const clipboardRef = useRef<{
     readonly nodes: readonly CanvasElement[]
     readonly connectors: readonly ConnectorElement[]
@@ -2442,7 +2537,7 @@ function WorkspaceShell({
   const stageLayout = useStageLayoutSnapshot(
     stageRef,
     needsStageLayout,
-    `${rightCollapsed}-${rightWidth}-${effectiveScale}-${activeReceipt?.episode ?? ''}-${harness.pendingApproval?.call.callId ?? ''}`,
+    `${rightCollapsed}-${rightWidth}-${activeReceipt?.episode ?? ''}-${harness.pendingApproval?.call.callId ?? ''}`,
   )
   const mapViewport =
     stageLayout && buildSpawnViewport({ ...stageLayout, pan: panOffset, scale: effectiveScale })
@@ -2692,6 +2787,7 @@ function WorkspaceShell({
     })
     if (next === null) return false
     leaveContentFit()
+    startMotion()
     if (next.scale !== effectiveScale) setManualScale(next.scale)
     setPanOffset(next.pan)
     return true
@@ -2930,8 +3026,9 @@ function WorkspaceShell({
 
   // 体检只对「已成形」的内容下结论：尚未定稿的手工新建元素暂不参与判定
   const healthReport = useMemo(
-    () => analyzeCanvasHealth(snapshot.document, { draftElementIds }),
-    [snapshot.document, draftElementIds],
+    () =>
+      harness.busy ? { issues: [] } : analyzeCanvasHealth(snapshot.document, { draftElementIds }),
+    [snapshot.document, draftElementIds, harness.busy],
   )
   const healthProblemIds = useMemo(
     () => [...new Set(healthReport.issues.flatMap((issue) => issue.elementIds))].sort(),
@@ -2983,9 +3080,10 @@ function WorkspaceShell({
       })
       if (pan === null) return
       leaveContentFit()
+      startMotion()
       setPanOffset(pan)
     },
-    [effectiveScale, leaveContentFit, store],
+    [effectiveScale, leaveContentFit, store, startMotion],
   )
 
   const centerViewportOnCanvasBox = useCallback(
@@ -3001,9 +3099,10 @@ function WorkspaceShell({
       })
       if (pan === null) return
       leaveContentFit()
+      startMotion()
       setPanOffset(pan)
     },
-    [effectiveScale, leaveContentFit],
+    [effectiveScale, leaveContentFit, startMotion],
   )
 
   const focusElements = useCallback(
@@ -3107,7 +3206,8 @@ function WorkspaceShell({
       // 页面存在打开的模态弹窗时不处理画布快捷键(只看页面状态,不依赖焦点位置)
       if (hasOpenModal()) return
       if (event.code === 'Space' && !isEditable(event.target)) {
-        setSpacePressed(true)
+        event.preventDefault()
+        if (!event.repeat) setSpacePressed(true)
       }
     }
     const onKeyUp = (event: KeyboardEvent) => {
@@ -3310,12 +3410,16 @@ function WorkspaceShell({
         openShortcutsHelp()
         return
       }
-      if (view !== 'canvas' || isEditable(event.target)) return
-      if (mod && event.shiftKey && key === 'f') {
+      if (view !== 'canvas') return
+      // 抽屉收起会把焦点还给指令栏，仍允许切换专注模式，其余编辑快捷键交给输入框。
+      const inComposer =
+        event.target instanceof HTMLTextAreaElement && event.target.matches('[data-agent-input]')
+      if (mod && event.shiftKey && key === 'f' && (inComposer || !isEditable(event.target))) {
         event.preventDefault()
         onToggleZenMode()
         return
       }
+      if (isEditable(event.target)) return
       if (mod && key === 'c') {
         const docElements = store.getDocument().elements
         const selected = store.getSnapshot().selectedIds
@@ -3423,6 +3527,7 @@ function WorkspaceShell({
     selectCreatedElement(element.id)
     if (spawn.panDelta.x !== 0 || spawn.panDelta.y !== 0) {
       leaveContentFit()
+      startMotion()
       setPanOffset((prev) => ({
         x: Math.round(prev.x + spawn.panDelta.x),
         y: Math.round(prev.y + spawn.panDelta.y),
@@ -3518,11 +3623,39 @@ function WorkspaceShell({
       Math.max(MIN_VIEWPORT_SCALE, Math.round((effectiveScale + delta) * 20) / 20),
     )
     leaveContentFit()
+    startMotion()
+    const stage = stageRef.current
+    if (stage && (panOffset.x !== 0 || panOffset.y !== 0)) {
+      const layout = measureStageLayout(stage)
+      if (layout) {
+        const safe = resolveSafeArea(layout, collectStageOccluders(stage))
+        const ratio = next / effectiveScale - 1
+        setPanOffset({
+          x:
+            panOffset.x -
+            (safe.x +
+              safe.width / 2 -
+              layout.canvasOrigin.x -
+              layout.transformOrigin.x -
+              panOffset.x) *
+              ratio,
+          y:
+            panOffset.y -
+            (safe.y +
+              safe.height / 2 -
+              layout.canvasOrigin.y -
+              layout.transformOrigin.y -
+              panOffset.y) *
+              ratio,
+        })
+      }
+    }
     setManualScale(next)
   }
 
   const handleResetHundred = () => {
     leaveContentFit()
+    startMotion()
     setManualScale(1)
     setPanOffset({ x: 0, y: 0 })
   }
@@ -3532,6 +3665,7 @@ function WorkspaceShell({
    * 清掉手动缩放与平移、退出内容适配态, 回到不低于 50% 的自动适配缩放。
    */
   const handleRestoreReadableZoom = () => {
+    startMotion()
     leaveContentFit()
     setManualScale(null)
     setPanOffset({ x: 0, y: 0 })
@@ -3558,6 +3692,7 @@ function WorkspaceShell({
     const fit = stage === null ? null : measureContentFit(stage, contentBox)
     const fitsContent = fit !== null && fit.exceedsArtboard
     setFitContentBox(fitsContent ? contentBox : null)
+    startMotion()
     setManualScale(fitsContent ? fit.scale : null)
     setPanOffset(fitsContent ? fit.pan : { x: 0, y: 0 })
   }
@@ -3662,6 +3797,7 @@ function WorkspaceShell({
     }
 
     const onNativeWheel = (event: WheelEvent) => {
+      stopMotion()
       if (isStageHudTarget(event.target)) return
       setContextMenu(null)
       const {
@@ -3680,17 +3816,18 @@ function WorkspaceShell({
 
         // 按滚轮位移指数倍乘缩放，触控板微捏合与鼠标滚轮均平滑顺手
         const clampedDelta = Math.max(-120, Math.min(120, rawDy))
-        const factor = Math.exp(-clampedDelta * 0.0025)
+        const factor = Math.exp(
+          -clampedDelta * (0.0025 + 0.0075 * Math.exp(-Math.abs(clampedDelta) / 4)),
+        )
         const nextScale = Math.min(
           MAX_VIEWPORT_SCALE,
-          Math.max(MIN_VIEWPORT_SCALE, Number((scaleNow * factor).toFixed(3))),
+          Math.max(MIN_VIEWPORT_SCALE, Number((scaleNow * factor).toFixed(4))),
         )
         if (nextScale === scaleNow) return
-        const frame = frameRef.current
-        if (frame !== null) {
-          const rect = frame.getBoundingClientRect()
-          const anchorX = rect.left + rect.width / 2 + (panNow.x - renderedPan.x)
-          const anchorY = rect.top + (panNow.y - renderedPan.y)
+        const layout = measureStageLayout(stage)
+        if (layout) {
+          const anchorX = layout.canvasOrigin.x + layout.transformOrigin.x + panNow.x
+          const anchorY = layout.canvasOrigin.y + layout.transformOrigin.y + panNow.y
           const ratio = nextScale / scaleNow - 1
           pendingPan = {
             x: panNow.x - (event.clientX - anchorX) * ratio,
@@ -3721,14 +3858,19 @@ function WorkspaceShell({
       }
     }
 
+    const preventGesture = (event: Event) => event.preventDefault()
+    stage.addEventListener('gesturestart', preventGesture, { passive: false })
+    stage.addEventListener('gesturechange', preventGesture, { passive: false })
     stage.addEventListener('wheel', onNativeWheel, { passive: false })
     return () => {
+      stage.removeEventListener('gesturestart', preventGesture)
+      stage.removeEventListener('gesturechange', preventGesture)
       stage.removeEventListener('wheel', onNativeWheel)
       if (wheelRafId !== null) {
         window.cancelAnimationFrame(wheelRafId)
       }
     }
-  }, [view])
+  }, [view, stopMotion])
 
   useEffect(() => {
     if (contextMenu === null) return
@@ -3838,8 +3980,10 @@ function WorkspaceShell({
     event.currentTarget.setPointerCapture?.(event.pointerId)
 
     leaveContentFit()
+    stopMotion()
     setIsPanning(true)
     panStartRef.current = {
+      limits: measureWheelPanLimits(stageRef.current, effectiveScale, viewportRegion),
       clientX: event.clientX,
       clientY: event.clientY,
       origin: panOffset,
@@ -3850,9 +3994,10 @@ function WorkspaceShell({
     if (!isPanning || panStartRef.current === null) return
     const dx = event.clientX - panStartRef.current.clientX
     const dy = event.clientY - panStartRef.current.clientY
+    const { origin, limits } = panStartRef.current
     const nextPan = {
-      x: panStartRef.current.origin.x + dx,
-      y: panStartRef.current.origin.y + dy,
+      x: clampDeltaTowardsRange(origin.x, dx, limits.x.min, limits.x.max),
+      y: clampDeltaTowardsRange(origin.y, dy, limits.y.min, limits.y.max),
     }
     pendingPanRef.current = nextPan
     viewportStateRef.current = {
@@ -4528,25 +4673,50 @@ function WorkspaceShell({
       })
   }
 
+  const endResize = useRef<(() => void) | null>(null)
+  useLayoutEffect(() => () => endResize.current?.(), [view, rightCollapsed])
   const beginRightResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
     event.preventDefault()
-    const startX = event.clientX
-    const startWidth = rightWidth
-    const onMove = (moveEvent: PointerEvent) => {
-      const next = Math.min(
-        MAX_RIGHT_WIDTH,
-        Math.max(MIN_RIGHT_WIDTH, startWidth + (startX - moveEvent.clientX)),
-      )
-      setRightWidth(next)
+    endResize.current?.()
+    const { currentTarget: handle, pointerId, clientX } = event
+    const body = handle.closest<HTMLElement>('.workspace-body') ?? document.body
+    const oldCursor = document.body.style.cursor
+    body.dataset.resizing = 'true'
+    document.body.style.cursor = 'col-resize'
+    handle.setPointerCapture?.(pointerId)
+    let frame: number | null = null
+    let width = rightWidth
+    const flush = () => {
+      frame = null
+      setRightWidth(width)
     }
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return
+      width = Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, rightWidth + clientX - e.clientX))
+      if (frame === null) frame = requestAnimationFrame(flush)
     }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
+    const end = (e?: PointerEvent) => {
+      if (e && e.pointerId !== pointerId) return
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      handle.removeEventListener('lostpointercapture', end)
+      if (frame !== null) {
+        cancelAnimationFrame(frame)
+        if (e) flush()
+      }
+      if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture(pointerId)
+      document.body.style.cursor = oldCursor
+      delete body.dataset.resizing
+      endResize.current = null
+    }
+    endResize.current = end
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    handle.addEventListener('lostpointercapture', end)
   }
-
   const selectedElements = visibleElements.filter((el) => snapshot.selectedIds.includes(el.id))
   const modelControls = {
     isMock: agentMode === 'mock',
@@ -4568,6 +4738,15 @@ function WorkspaceShell({
     hasChips: false,
     mentionedIds: [],
   })
+  const updateRefs = useCallback((next: ActiveContextRefsSnapshot) => {
+    setCommandBarRefs((prev) =>
+      prev.hasChips === next.hasChips &&
+      prev.mentionedIds.length === next.mentionedIds.length &&
+      prev.mentionedIds.every((id, i) => id === next.mentionedIds[i])
+        ? prev
+        : next,
+    )
+  }, [])
   const handleFirstPrompt = (text: string) => {
     dismissLauncher()
     if (
@@ -4780,7 +4959,10 @@ function WorkspaceShell({
       onRequestViewportFit()
       onNotify({
         kind: 'ok',
-        text: `已从 Mermaid 生成 ${createdNodeIds.length} 个节点与 ${createdConnectorCount} 条连线（可按 Ctrl/Cmd+Z 单步撤销）`,
+        text:
+          target === 'new-canvas'
+            ? `已在新画布中从 Mermaid 生成 ${createdNodeIds.length} 个节点与 ${createdConnectorCount} 条连线`
+            : `已从 Mermaid 生成 ${createdNodeIds.length} 个节点与 ${createdConnectorCount} 条连线（可按 Ctrl/Cmd+Z 单步撤销）`,
       })
     },
     [
@@ -4802,6 +4984,27 @@ function WorkspaceShell({
       store,
     ],
   )
+
+  const commandActionsRef = useRef({
+    handleNewCanvas,
+    handleExportPng,
+    handleExportSvg,
+    handleExportRepro,
+    openCollabMenu,
+    openMermaidStudio,
+    updateWorkbenchPrefs,
+  })
+  useLayoutEffect(() => {
+    commandActionsRef.current = {
+      handleNewCanvas,
+      handleExportPng,
+      handleExportSvg,
+      handleExportRepro,
+      openCollabMenu,
+      openMermaidStudio,
+      updateWorkbenchPrefs,
+    }
+  })
 
   const commandPaletteCommands = useMemo(
     () => [
@@ -4842,14 +5045,17 @@ function WorkspaceShell({
         id: 'cmd-theme-toggle',
         label: effectiveTheme === 'dark' ? '切换至浅色主题' : '切换至深色主题',
         hint: '主题外观',
-        run: () => updateWorkbenchPrefs({ theme: effectiveTheme === 'dark' ? 'light' : 'dark' }),
+        run: () =>
+          commandActionsRef.current.updateWorkbenchPrefs({
+            theme: effectiveTheme === 'dark' ? 'light' : 'dark',
+          }),
       },
       {
         id: 'cmd-collab',
         label: '打开协作与房间分享',
         hint: '房间分享',
         // 窄窗口下顶栏没有协同按钮(issue #153), 命令面板是任何宽度都可达的入口
-        run: openCollabMenu,
+        run: () => commandActionsRef.current.openCollabMenu(),
       },
       {
         id: 'cmd-export-png',
@@ -4857,21 +5063,21 @@ function WorkspaceShell({
         hint: '导出',
         // PNG 生成是异步的，命令面板只负责触发，结果由全局轻提示回报
         run: () => {
-          void handleExportPng()
+          void commandActionsRef.current.handleExportPng()
         },
       },
       {
         id: 'cmd-export-svg',
         label: '导出 SVG 矢量图',
         hint: '导出',
-        run: handleExportSvg,
+        run: () => commandActionsRef.current.handleExportSvg(),
       },
       {
         id: 'cmd-export-repro',
         label: '导出故障复现包 (.repro.json)',
         // 故障复现包是给开发回归用的能力，在命令面板里以「开发者」标识与常规命令区分
         hint: '开发者',
-        run: handleExportRepro,
+        run: () => commandActionsRef.current.handleExportRepro(),
       },
       {
         id: 'cmd-zen-mode',
@@ -4895,7 +5101,7 @@ function WorkspaceShell({
         id: 'cmd-new-canvas',
         label: '新建画布',
         hint: '会话',
-        run: handleNewCanvas,
+        run: () => commandActionsRef.current.handleNewCanvas(),
       },
       ...THEME_PRESETS.map((preset) => ({
         id: `cmd-preset-${preset.id}`,
@@ -4907,7 +5113,7 @@ function WorkspaceShell({
         id: 'cmd-mermaid-studio',
         label: 'Mermaid 架构图双向转换 (.mmd)',
         hint: 'Mermaid',
-        run: openMermaidStudio,
+        run: () => commandActionsRef.current.openMermaidStudio(),
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4957,69 +5163,206 @@ function WorkspaceShell({
     />
   )
 
+  const canvas_svgRefCallback = useCanvasHandler<'svgRefCallback'>((node) => {
+    canvasSvgRef.current = node
+  })
+  const canvas_onCreateAtPoint = useCanvasHandler<'onCreateAtPoint'>(handleCreateAtPoint)
+  const canvas_onContextDrop = useCanvasHandler<'onContextDrop'>(handleContextDrop)
+  const canvas_onCanvasDoubleClick = useCanvasHandler<'onCanvasDoubleClick'>((point) => {
+    setEditorTargetId(null)
+    setEditorInitialText('')
+    setEditorSize(undefined)
+    setEditorAlign('left')
+    setEditorFontSize(14)
+    setEditorAllowEmpty(false)
+    // 贴近画板边缘时夹取到画板内, 行内编辑器与最终文本框位置一致
+    setEditorPoint(clampSpawnOrigin(point, DEFAULT_TEXT_SIZE, CANVAS_SIZE))
+  })
+  const canvas_onSelectionChange = useCanvasHandler<'onSelectionChange'>((ids) => {
+    store.setSelection(ids)
+    store.setHighlight(ids)
+    store.setFocus(ids.length === 1 ? (ids[0] ?? null) : null)
+  })
+  const canvas_onElementSelect = useCanvasHandler<'onElementSelect'>((id) => {
+    store.setSelection(id === null ? [] : [id])
+    store.setHighlight(id === null ? [] : [id])
+    store.setFocus(id)
+  })
+  const canvas_onElementMove = useCanvasHandler<'onElementMove'>((id, position) =>
+    commitUpdate(id, { position }),
+  )
+  const canvas_onElementsMove = useCanvasHandler<'onElementsMove'>(commitBatchMoves)
+  const canvas_onReflowScene = useCanvasHandler<'onReflowScene'>(handleReflowScene)
+  const canvas_onSceneDetach = useCanvasHandler<'onSceneDetach'>(handleSceneDetach)
+  const canvas_onSceneFrameMove = useCanvasHandler<'onSceneFrameMove'>(commitBatchMoves)
+  const canvas_onElementResize = useCanvasHandler<'onElementResize'>((id, geometry) =>
+    commitUpdate(id, {
+      position: geometry.position,
+      size: geometry.size,
+    }),
+  )
+  const canvas_onConnect = useCanvasHandler<'onConnect'>(
+    ({ fromId, toId, fromAnchor, toAnchor }) => {
+      const docElements = store.getDocument().elements
+      const from = docElements[fromId]
+      const to = docElements[toId]
+      if (from === undefined || to === undefined) return
+      if (fromId === toId) return
+      if (
+        from.type === 'connector' ||
+        from.type === 'scene' ||
+        to.type === 'connector' ||
+        to.type === 'scene'
+      ) {
+        return
+      }
+      const duplicate = Object.values(docElements).some(
+        (element) =>
+          element.type === 'connector' && element.fromId === fromId && element.toId === toId,
+      )
+      if (duplicate) return
+      const created = buildConnectorElement(from, to, fromAnchor, toAnchor)
+      commitCreate([created])
+      store.setSelection([created.id])
+    },
+  )
+  const canvas_onReconnect = useCanvasHandler<'onReconnect'>(
+    ({ connectorId, endpoint, targetId, targetAnchor }) => {
+      const docElements = store.getDocument().elements
+      const connector = docElements[connectorId]
+      if (!connector || connector.type !== 'connector') return
+      const nextEndpoints =
+        endpoint === 'to'
+          ? {
+              fromId: connector.fromId,
+              toId: targetId,
+              fromAnchor: connector.fromAnchor ?? 'auto',
+              toAnchor: targetAnchor,
+            }
+          : {
+              fromId: targetId,
+              toId: connector.toId,
+              fromAnchor: targetAnchor,
+              toAnchor: connector.toAnchor ?? 'auto',
+            }
+      const patch = buildConnectorEndpointPatch(docElements, nextEndpoints)
+      if (patch === null) return
+      commitBatchUpdates([{ elementId: connectorId, patch }])
+    },
+  )
+  const canvas_onElementDoubleClick = useCanvasHandler<'onElementDoubleClick'>((id) => {
+    const docElements = store.getDocument().elements
+    const element = docElements[id]
+    if (element === undefined || element.type === 'image' || element.type === 'scene') {
+      return
+    }
+    if (element.type === 'connector') {
+      const fromEl = docElements[element.fromId]
+      const toEl = docElements[element.toId]
+      if (!fromEl || !toEl) return
+      const pts = computeConnectorPathPoints(
+        fromEl,
+        toEl,
+        element.fromAnchor ?? 'auto',
+        element.toAnchor ?? 'auto',
+      )
+      const mid = polylineMidpoint(pts)
+      setEditorPoint({
+        x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
+        y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
+      })
+      setEditorTargetId(id)
+      setEditorInitialText(element.text ?? '')
+      setEditorSize({ width: 160, height: 38 })
+      setEditorAlign('center')
+      setEditorFontSize(12)
+      setEditorAllowEmpty(true)
+      return
+    }
+    const isShape = element.type === 'shape'
+    setEditorPoint({
+      x: element.position.x + (isShape ? 4 : 0),
+      y: element.position.y + (isShape ? 4 : 0),
+    })
+    setEditorTargetId(id)
+    setEditorInitialText(element.text)
+    setEditorSize({
+      width: Math.max(40, element.size.width - (isShape ? 8 : 0)),
+      height: Math.max(30, element.size.height - (isShape ? 8 : 0)),
+    })
+    setEditorAlign(element.type === 'shape' ? 'center' : (element.style.textAlign ?? 'left'))
+    setEditorFontSize(element.style.fontSize ?? 14)
+    setEditorAllowEmpty(isShape)
+  })
+  const canvas_onDeleteSelected = useCanvasHandler<'onDeleteSelected'>(handleDeleteSelected)
+  const publishSidebar = useContext(SidebarSlot)
+  const sidebar = (
+    <Sidebar
+      onFocusAgent={() => {
+        if (view === 'canvas') {
+          setRightCollapsed(false)
+          openRightTab('agent')
+          window.requestAnimationFrame(() => {
+            document
+              .querySelector<HTMLTextAreaElement>('.agent-sidebar-panel [data-agent-input]')
+              ?.focus()
+          })
+          return
+        }
+        setView('feed')
+        window.setTimeout(() => {
+          document
+            .querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')
+            ?.focus()
+        }, 0)
+      }}
+      onNewCanvas={handleNewCanvas}
+      onClearAllCanvas={onOpenClearAllConfirm}
+      onShowCanvas={backToCanvas}
+      onShowHistory={() => {
+        // 「执行历史」的唯一落点是右侧「操作日志」标签页:回到画布同屏视图、展开面板并切到该标签,
+        // 操作日志列表随即可见,无需再滚动或切换标签
+        if (zenMode) onToggleZenMode(false)
+        backToCanvas()
+        setRightCollapsed(false)
+        openRightTab('audit')
+      }}
+      onOpenCommandPalette={() => setCommandOpen(true)}
+      onImportCanvasFile={onImportCanvasFile}
+      activeView={view}
+      rightTab={rightTab}
+      rightCollapsed={rightCollapsed}
+      navSurface={navSurface}
+      canvases={recentSessions.map((session) => ({
+        id: session.id,
+        title: session.title,
+        active: session.id === activeId,
+        elementCount: Object.keys(session.document.elements).length,
+        updatedAt: session.updatedAt,
+      }))}
+      onSwitchCanvas={switchCanvas}
+      onRenameCanvas={renameCanvas}
+      onDuplicateCanvas={duplicateCanvas}
+      onDeleteCanvas={(id) => {
+        if (isLiveDisposableBlankSession(id)) {
+          discardBlankCanvas(id)
+          return
+        }
+        setDeleteCanvasId(id)
+      }}
+      onOpenSettings={() => setSettingsOpen(true)}
+      settingsOpen={settingsOpen}
+      userName={workbenchPrefs.userName}
+      collabSummary={collabStatus.mode === 'collab' ? collabButtonLabel : '单机工作台'}
+      collapsed={sidebarCollapsed}
+      onToggleCollapse={onToggleSidebarCollapse}
+    />
+  )
+  useLayoutEffect(() => {
+    publishSidebar?.(sidebar)
+  })
   return (
     <>
-      <Sidebar
-        onFocusAgent={() => {
-          if (view === 'canvas') {
-            setRightCollapsed(false)
-            openRightTab('agent')
-            window.requestAnimationFrame(() => {
-              document
-                .querySelector<HTMLTextAreaElement>('.agent-sidebar-panel [data-agent-input]')
-                ?.focus()
-            })
-            return
-          }
-          setView('feed')
-          window.setTimeout(() => {
-            document
-              .querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-agent-input]')
-              ?.focus()
-          }, 0)
-        }}
-        onNewCanvas={handleNewCanvas}
-        onClearAllCanvas={onOpenClearAllConfirm}
-        onShowCanvas={backToCanvas}
-        onShowHistory={() => {
-          // 「执行历史」的唯一落点是右侧「操作日志」标签页:回到画布同屏视图、展开面板并切到该标签,
-          // 操作日志列表随即可见,无需再滚动或切换标签
-          if (zenMode) onToggleZenMode(false)
-          backToCanvas()
-          setRightCollapsed(false)
-          openRightTab('audit')
-        }}
-        onOpenCommandPalette={() => setCommandOpen(true)}
-        onImportCanvasFile={onImportCanvasFile}
-        activeView={view}
-        rightTab={rightTab}
-        rightCollapsed={rightCollapsed}
-        navSurface={navSurface}
-        canvases={recentSessions.map((session) => ({
-          id: session.id,
-          title: session.title,
-          active: session.id === activeId,
-          elementCount: Object.keys(session.document.elements).length,
-          updatedAt: session.updatedAt,
-        }))}
-        onSwitchCanvas={switchCanvas}
-        onRenameCanvas={renameCanvas}
-        onDuplicateCanvas={duplicateCanvas}
-        onDeleteCanvas={(id) => {
-          if (isLiveDisposableBlankSession(id)) {
-            discardBlankCanvas(id)
-            return
-          }
-          setDeleteCanvasId(id)
-        }}
-        onOpenSettings={() => setSettingsOpen(true)}
-        settingsOpen={settingsOpen}
-        userName={workbenchPrefs.userName}
-        collabSummary={collabStatus.mode === 'collab' ? collabButtonLabel : '单机工作台'}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={onToggleSidebarCollapse}
-      />
-
       {confirmCloseCanvasOpen && (
         <ConfirmDialog
           titleId="confirm-close-canvas-title"
@@ -5355,7 +5698,7 @@ function WorkspaceShell({
               selectedIds={snapshot.selectedIds}
               canvasElements={mentionableElements}
               onMentionedIdsChange={onMentionedIdsChange}
-              onActiveContextRefsChange={setCommandBarRefs}
+              onActiveContextRefsChange={updateRefs}
               onHoverHighlight={basePanelDeps.onHighlight}
               onImportCanvasFile={onImportCanvasFile}
               onOpenMermaidStudio={openMermaidStudio}
@@ -5408,17 +5751,15 @@ function WorkspaceShell({
                     transition: isPanning ? 'none' : undefined,
                   }}
                 >
-                  <CanvasView
+                  <MemoCanvasView
                     store={store}
                     width={CANVAS_WIDTH}
                     height={CANVAS_HEIGHT}
                     canvasTheme={activePreset.canvas}
-                    svgRefCallback={(node) => {
-                      canvasSvgRef.current = node
-                    }}
+                    svgRefCallback={canvas_svgRefCallback}
                     interactionDisabled={spacePressed || isPanning || activeCreateTool === 'pan'}
                     activeCreateTool={activeCreateTool}
-                    onCreateAtPoint={handleCreateAtPoint}
+                    onCreateAtPoint={canvas_onCreateAtPoint}
                     plannedPreview={harness.pendingApproval?.plan ?? null}
                     changeReceiptGlow={
                       activeReceipt !== null && activeReceipt.glowActive
@@ -5437,7 +5778,7 @@ function WorkspaceShell({
                             } satisfies ChangeReceiptGlowState)
                           : null
                     }
-                    onContextDrop={handleContextDrop}
+                    onContextDrop={canvas_onContextDrop}
                     contextHaloIds={contextHaloIds}
                     lod={canvasLod}
                     // 只有远景消费连续 scale 做字号补偿; 中/近景传常量避免无谓的 props 变化
@@ -5447,135 +5788,20 @@ function WorkspaceShell({
                     attributions={attributionSummary.byElementId}
                     attributionFilter={attributionFilter}
                     transientHighlight={transientHighlight}
-                    onCanvasDoubleClick={(point) => {
-                      setEditorTargetId(null)
-                      setEditorInitialText('')
-                      setEditorSize(undefined)
-                      setEditorAlign('left')
-                      setEditorFontSize(14)
-                      setEditorAllowEmpty(false)
-                      // 贴近画板边缘时夹取到画板内, 行内编辑器与最终文本框位置一致
-                      setEditorPoint(clampSpawnOrigin(point, DEFAULT_TEXT_SIZE, CANVAS_SIZE))
-                    }}
-                    onSelectionChange={(ids) => {
-                      store.setSelection(ids)
-                      store.setHighlight(ids)
-                      store.setFocus(ids.length === 1 ? (ids[0] ?? null) : null)
-                    }}
-                    onElementSelect={(id) => {
-                      store.setSelection(id === null ? [] : [id])
-                      store.setHighlight(id === null ? [] : [id])
-                      store.setFocus(id)
-                    }}
-                    onElementMove={(id, position) => commitUpdate(id, { position })}
-                    onElementsMove={commitBatchMoves}
-                    onReflowScene={handleReflowScene}
-                    onSceneDetach={handleSceneDetach}
-                    onSceneFrameMove={commitBatchMoves}
-                    onElementResize={(id, geometry) =>
-                      commitUpdate(id, {
-                        position: geometry.position,
-                        size: geometry.size,
-                      })
-                    }
-                    onConnect={({ fromId, toId, fromAnchor, toAnchor }) => {
-                      const docElements = store.getDocument().elements
-                      const from = docElements[fromId]
-                      const to = docElements[toId]
-                      if (from === undefined || to === undefined) return
-                      if (fromId === toId) return
-                      if (
-                        from.type === 'connector' ||
-                        from.type === 'scene' ||
-                        to.type === 'connector' ||
-                        to.type === 'scene'
-                      ) {
-                        return
-                      }
-                      const duplicate = Object.values(docElements).some(
-                        (element) =>
-                          element.type === 'connector' &&
-                          element.fromId === fromId &&
-                          element.toId === toId,
-                      )
-                      if (duplicate) return
-                      const created = buildConnectorElement(from, to, fromAnchor, toAnchor)
-                      commitCreate([created])
-                      store.setSelection([created.id])
-                    }}
-                    onReconnect={({ connectorId, endpoint, targetId, targetAnchor }) => {
-                      const docElements = store.getDocument().elements
-                      const connector = docElements[connectorId]
-                      if (!connector || connector.type !== 'connector') return
-                      const nextEndpoints =
-                        endpoint === 'to'
-                          ? {
-                              fromId: connector.fromId,
-                              toId: targetId,
-                              fromAnchor: connector.fromAnchor ?? 'auto',
-                              toAnchor: targetAnchor,
-                            }
-                          : {
-                              fromId: targetId,
-                              toId: connector.toId,
-                              fromAnchor: targetAnchor,
-                              toAnchor: connector.toAnchor ?? 'auto',
-                            }
-                      const patch = buildConnectorEndpointPatch(docElements, nextEndpoints)
-                      if (patch === null) return
-                      commitBatchUpdates([{ elementId: connectorId, patch }])
-                    }}
-                    onElementDoubleClick={(id) => {
-                      const docElements = store.getDocument().elements
-                      const element = docElements[id]
-                      if (
-                        element === undefined ||
-                        element.type === 'image' ||
-                        element.type === 'scene'
-                      ) {
-                        return
-                      }
-                      if (element.type === 'connector') {
-                        const fromEl = docElements[element.fromId]
-                        const toEl = docElements[element.toId]
-                        if (!fromEl || !toEl) return
-                        const pts = computeConnectorPathPoints(
-                          fromEl,
-                          toEl,
-                          element.fromAnchor ?? 'auto',
-                          element.toAnchor ?? 'auto',
-                        )
-                        const mid = polylineMidpoint(pts)
-                        setEditorPoint({
-                          x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
-                          y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
-                        })
-                        setEditorTargetId(id)
-                        setEditorInitialText(element.text ?? '')
-                        setEditorSize({ width: 160, height: 38 })
-                        setEditorAlign('center')
-                        setEditorFontSize(12)
-                        setEditorAllowEmpty(true)
-                        return
-                      }
-                      const isShape = element.type === 'shape'
-                      setEditorPoint({
-                        x: element.position.x + (isShape ? 4 : 0),
-                        y: element.position.y + (isShape ? 4 : 0),
-                      })
-                      setEditorTargetId(id)
-                      setEditorInitialText(element.text)
-                      setEditorSize({
-                        width: Math.max(40, element.size.width - (isShape ? 8 : 0)),
-                        height: Math.max(30, element.size.height - (isShape ? 8 : 0)),
-                      })
-                      setEditorAlign(
-                        element.type === 'shape' ? 'center' : (element.style.textAlign ?? 'left'),
-                      )
-                      setEditorFontSize(element.style.fontSize ?? 14)
-                      setEditorAllowEmpty(isShape)
-                    }}
-                    onDeleteSelected={handleDeleteSelected}
+                    onCanvasDoubleClick={canvas_onCanvasDoubleClick}
+                    onSelectionChange={canvas_onSelectionChange}
+                    onElementSelect={canvas_onElementSelect}
+                    onElementMove={canvas_onElementMove}
+                    onElementsMove={canvas_onElementsMove}
+                    onReflowScene={canvas_onReflowScene}
+                    onEditScene={setEditingSceneId}
+                    onSceneDetach={canvas_onSceneDetach}
+                    onSceneFrameMove={canvas_onSceneFrameMove}
+                    onElementResize={canvas_onElementResize}
+                    onConnect={canvas_onConnect}
+                    onReconnect={canvas_onReconnect}
+                    onElementDoubleClick={canvas_onElementDoubleClick}
+                    onDeleteSelected={canvas_onDeleteSelected}
                   >
                     {editorPoint && (
                       <InlineTextEditor
@@ -5593,7 +5819,7 @@ function WorkspaceShell({
                         onCancel={resetEditorState}
                       />
                     )}
-                  </CanvasView>
+                  </MemoCanvasView>
                 </div>
               </div>
 
@@ -5829,11 +6055,12 @@ function WorkspaceShell({
               {visibleElements.length > 0 && (
                 <Minimap
                   elements={elements}
-                  canvasWidth={CANVAS_WIDTH}
-                  canvasHeight={CANVAS_HEIGHT}
+                  region={viewportRegion}
                   viewport={mapViewport}
                   drawerWidth={rightCollapsed ? 0 : rightWidth}
-                  onPanToCanvasPoint={(pt) => {
+                  onPanToCanvasPoint={(pt, dragging) => {
+                    if (dragging) stopMotion()
+                    else startMotion()
                     if (!mapViewport) return
                     leaveContentFit()
                     const { origin, visible, scale } = mapViewport

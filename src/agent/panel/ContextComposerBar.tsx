@@ -283,6 +283,12 @@ export function AddContextControl({
         ? Math.min(activeState.index, optionCount - 1)
         : 0
 
+  const previewId = effectiveMode === 'mentions' ? (visibleElements[activeIndex]?.id ?? null) : null
+  useEffect(() => {
+    emitHover(previewId)
+    wrapRef.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [previewId, listKey, activeIndex])
+
   const selectMentionOption = (item: MentionedElementRef): void => {
     emitHover(null)
     onToggleMention?.(item)
@@ -344,7 +350,22 @@ export function AddContextControl({
   }))
 
   return (
-    <div className="ctx-add-wrap" ref={wrapRef}>
+    <div
+      className="ctx-add-wrap"
+      ref={wrapRef}
+      onKeyDown={(event) => {
+        if (effectiveMode !== 'context' || !['ArrowDown', 'ArrowUp'].includes(event.key)) return
+        const items = Array.from(
+          event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled'),
+        )
+        if (!items.length) return
+        event.preventDefault()
+        const index = items.findIndex((item) => item === document.activeElement)
+        const next =
+          event.key === 'ArrowDown' ? index + 1 : index <= 0 ? items.length - 1 : index - 1
+        items[next % items.length]?.focus()
+      }}
+    >
       <button
         type="button"
         className={`ctx-plus-btn${effectiveMode !== 'closed' ? ' active' : ''}`}
