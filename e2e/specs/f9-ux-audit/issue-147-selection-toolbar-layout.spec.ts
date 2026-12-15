@@ -84,7 +84,7 @@ const STAGE_SIDE_MARGIN = 12
 /** 工具条放不进顶行两块控件之间时，下移到整行控件下方并留出的间距范围 */
 const TOP_ROW_GAP_MIN = 8
 const TOP_ROW_GAP_MAX = 12
-/** 舞台顶行的范围：上缘在舞台顶部这么多像素以内的控件算顶行（专注模式下缩放条在底部，不算） */
+/** 舞台顶行的范围：上缘在舞台顶部这么多像素以内的控件算顶行 */
 const STAGE_TOP_ROW_MAX_Y = 100
 /** 单行工具条（含内边距与边框）高 38px */
 const SINGLE_ROW_TOOLBAR_MAX_HEIGHT = 40
@@ -249,7 +249,7 @@ function readToolbarLayout(page: Page): Promise<ToolbarLayout> {
 }
 
 /**
- * 舞台顶行控件：上缘在舞台顶部这一带之内的控件（专注模式下缩放条移到舞台底部，不算顶行）。
+ * 舞台顶行控件：上缘在舞台顶部这一带之内的控件。
  * 返回整行的范围 [上缘, 下缘]，没有控件时为 null。
  */
 function stageTopRowBand(
@@ -768,7 +768,7 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
     }
   })
 
-  test('@F9.5 专注模式下让开左上角浮岛，舞台底部的缩放条不算顶行', async ({ page }) => {
+  test('@F9.5 专注模式下让开左上角浮岛和右上角缩放条', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 })
     await openSeededCanvasWorkspace(page, { document: seedTwelveShapes() })
     const toolbar = page.getByTestId('selection-toolbar')
@@ -781,14 +781,14 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
     await setRightPanel(page, true)
     await waitForStableBox(toolbar)
 
-    // 进入专注模式：左上角出现浮岛，缩放条移到舞台底部
+    // 进入专注模式：左上角出现浮岛，缩放条移到舞台右上角
     await page.getByTestId('canvas-more-btn').click()
     await page.getByTestId('canvas-more-zen-item').click()
     await expect(page.locator('.app-shell')).toHaveClass(/is-zen-mode/)
     await waitForStableBox(hud)
     await waitForStableBox(toolbar)
 
-    // 1366 宽：工具条放得下 → 留在顶行（与浮岛同一高度带），底部的缩放条在它下方
+    // 1366 宽：工具条放得下 → 留在顶行（与浮岛和缩放条同一高度带）
     let layout = await readToolbarLayout(page)
     expect(topRowIds(layout)).toEqual(expect.arrayContaining(['zen-hud', 'viewport-bar']))
     expectSingleRowToolbar(layout, {
@@ -797,14 +797,22 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
       label: '专注 1366 多选',
     })
     expectToolbarPlacement(layout, '顶行', '专注 1366 多选')
-    const bottomZoomBar = layout.topRow.find((control) => control.testId === 'viewport-bar')!.box
-    expect(bottomZoomBar.y, '专注模式下缩放条在舞台底部').toBeGreaterThan(layout.stage.height / 2)
+    const expectZoomAtTopRight = (current: ToolbarLayout) => {
+      const zoom = current.topRow.find((control) => control.testId === 'viewport-bar')!.box
+      const rightInset = current.stage.width - zoom.x - zoom.width
+      expect(zoom.y).toBeGreaterThanOrEqual(0)
+      expect(zoom.y).toBeLessThan(STAGE_TOP_ROW_MAX_Y)
+      expect(rightInset).toBeGreaterThanOrEqual(0)
+      expect(rightInset).toBeLessThanOrEqual(32)
+      expect(gapBetween(current.toolbar, zoom)).toBeGreaterThanOrEqual(0)
+    }
+    expectZoomAtTopRight(layout)
     expect(
       Math.abs(layout.toolbar.x + layout.toolbar.width / 2 - layout.stage.width / 2),
       '专注 1366 多选：工具条仍按整个舞台居中',
     ).toBeLessThanOrEqual(1)
 
-    // 缩到 1024 宽：工具条压到浮岛 → 下移到浮岛与归因开关下方；底部的缩放条不参与
+    // 缩到 1024 宽：工具条压到浮岛 → 下移到浮岛与缩放条下方
     await page.setViewportSize({ width: 1024, height: 700 })
     await waitForStableBox(hud)
     await waitForStableBox(toolbar)
@@ -815,6 +823,7 @@ test.describe('F9 体验巡查修复回归 · issue #147 选中工具条布局',
       label: '专注 1024 多选',
     })
     expectToolbarPlacement(layout, '顶行下方', '专注 1024 多选')
+    expectZoomAtTopRight(layout)
     const hudBox = layout.topRow.find((control) => control.testId === 'zen-hud')!.box
     expect(layout.toolbar.y, '专注 1024 多选：下移到浮岛下方').toBeGreaterThanOrEqual(
       hudBox.y + hudBox.height + TOP_ROW_GAP_MIN - 0.5,

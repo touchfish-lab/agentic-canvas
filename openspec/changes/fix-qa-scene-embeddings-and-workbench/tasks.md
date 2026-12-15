@@ -16,3 +16,5 @@
 ## 4. 全量验证
 
 - [x] 4.1 通过全量本地校验（`eslint` / `prettier` / `typecheck` / `test` / `build` / `build:server` / `eval:mock` / `test:matrix` / `openspec validate`）
+
+- [x] 4.2 更新 F9.5 专注模式缩放条定位与顶行避让回归测试 (#283)
