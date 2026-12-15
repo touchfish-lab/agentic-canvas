@@ -1,7 +1,7 @@
 # flow-creation-motion Specification
 
 ## Purpose
-TBD - created by archiving change animate-flow-creation. Update Purpose after archive.
+在 AI 建图过程中显示节点与连线进度，同时保持正式图元和导出内容不变。用户停止生成、快速提交或启用减弱动态效果时均能立即获得可编辑的稳定画布。
 
 ## Requirements
 

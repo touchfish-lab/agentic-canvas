@@ -1,7 +1,7 @@
 # dialog-motion Specification
 
 ## Purpose
-TBD - created by archiving change adopt-dialog-motion. Update Purpose after archive.
+统一工作台弹窗与遮罩的入场、清理和减弱动态效果行为。确保键盘操作、系统减弱动态效果偏好和重复打开时的行为一致且可由浏览器测试验证。
 
 ## Requirements
 

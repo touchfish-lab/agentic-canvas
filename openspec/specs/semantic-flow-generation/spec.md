@@ -1,7 +1,7 @@
 # semantic-flow-generation Specification
 
 ## Purpose
-TBD - created by archiving change semantic-flow-generation. Update Purpose after archive.
+按节点角色和有向关系生成可编辑流程图，支持省略坐标的增量预览。由本地布局引擎负责文字测量和节点分层，保留用户指定的形状、颜色和分支条件。
 
 ## Requirements
 
