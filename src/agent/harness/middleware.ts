@@ -7,11 +7,31 @@
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { AfterToolCallContext, BeforeToolCallContext, HarnessPlugin } from './types'
 
-/** 单轮默认最大步数上限，防止模型陷入无限工具循环。 */
-export const DEFAULT_MAX_STEPS = 12
+/** 默认不限制单轮步数（改由 DEFAULT_MAX_TURN_DURATION_MS 兜底）；仅在显式传入有限 maxSteps 时生效。 */
+export const DEFAULT_MAX_STEPS = Number.POSITIVE_INFINITY
+
+/** 单轮默认最大运行时长上限（10 分钟），防止模型或上游请求无限挂起。 */
+export const DEFAULT_MAX_TURN_DURATION_MS = 10 * 60 * 1000
 
 /** 同一工具连续触发相同错误的默认熔断阈值。 */
 export const DEFAULT_MAX_CONSECUTIVE_TOOL_ERRORS = 3
+
+/** 把单轮时长上限格式化为人类可读中文文案（如 10 分钟 / 30 秒 / 500 毫秒）。 */
+export function formatTurnDurationLabel(durationMs: number): string {
+  if (durationMs >= 60_000 && durationMs % 60_000 === 0) {
+    return `${durationMs / 60_000} 分钟`
+  }
+  if (durationMs >= 1_000 && durationMs % 1_000 === 0) {
+    return `${durationMs / 1_000} 秒`
+  }
+  if (durationMs >= 60_000) {
+    return `${(durationMs / 60_000).toFixed(1)} 分钟`
+  }
+  if (durationMs >= 1_000) {
+    return `${(durationMs / 1_000).toFixed(1)} 秒`
+  }
+  return `${Math.max(1, Math.round(durationMs))} 毫秒`
+}
 
 /** 未开启全局 Dry-Run 预览时，批量删除自动触发轻量确认的元素数量阈值。 */
 export const DESTRUCTIVE_DELETE_THRESHOLD = 3

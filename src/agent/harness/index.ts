@@ -2,9 +2,11 @@ export { AgentHarness } from './harness'
 export {
   DEFAULT_MAX_CONSECUTIVE_TOOL_ERRORS,
   DEFAULT_MAX_STEPS,
+  DEFAULT_MAX_TURN_DURATION_MS,
   DESTRUCTIVE_DELETE_THRESHOLD,
   countDeleteTargets,
   extractDeleteTargetIds,
+  formatTurnDurationLabel,
   runAfterToolCallWaterfall,
   runBeforeToolCallWaterfall,
   shouldRequireDestructiveDeleteConfirm,

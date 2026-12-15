@@ -108,7 +108,7 @@ export interface UseAgentHarnessResult {
   readonly steer: (text: string) => boolean
   /** 当前等待在下一步生效的实时纠偏队列 */
   readonly pendingSteers: readonly string[]
-  /** 最近一次 turn 的结束原因（completed / aborted / max_steps / loop_detected / error） */
+  /** 最近一次 turn 的结束原因（completed / aborted / max_steps / max_duration / loop_detected / error） */
   readonly lastStopReason: HarnessStopReason | null
   readonly retry: () => Promise<void>
   readonly stop: () => void
@@ -354,6 +354,9 @@ export function useAgentHarness(
       history: () => buildSessionHistory(session.surfaceEvents()),
       ...(currentDeps.context === undefined ? {} : { context: currentDeps.context }),
       ...(currentDeps.maxSteps === undefined ? {} : { maxSteps: currentDeps.maxSteps }),
+      ...(currentDeps.maxTurnDurationMs === undefined
+        ? {}
+        : { maxTurnDurationMs: currentDeps.maxTurnDurationMs }),
       ...(currentDeps.maxConsecutiveToolErrors === undefined
         ? {}
         : { maxConsecutiveToolErrors: currentDeps.maxConsecutiveToolErrors }),
@@ -703,6 +706,11 @@ export function useAgentHarness(
         case 'turn-finished': {
           setActiveTurnId(null)
           clearAllStreamingGhosts()
+          if (event.stopReason === 'max_duration') {
+            setRecords((prev) =>
+              closeRunningRecords(prev, '本轮已达到运行时长上限，该工具调用未完成'),
+            )
+          }
           setLastStopReason(event.stopReason ?? 'completed')
           const finishedEp = episodeByTurnRef.current.get(event.turnId)
           if (finishedEp !== undefined) {
