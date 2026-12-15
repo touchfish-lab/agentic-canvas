@@ -1,3 +1,4 @@
+import { normalizeUserInput } from '../userInput'
 import { turnConvergence } from './middleware'
 /**
  * AgentHarness(M2 任务 1.1~1.4 + PR-C DSH 架构升级)。
@@ -338,7 +339,7 @@ export class AgentHarness {
   steer(raw: string): boolean {
     if (this.activeTurn === null || this.activeTurn.controller.signal.aborted) return false
     if (!this.supportsSteering()) return false
-    const text = raw.trim()
+    const text = normalizeUserInput(raw)
     if (text === '') return false
     this.steerQueue.push(text)
     this.emit({ kind: 'steer-queued', turnId: this.activeTurn.id, text })
@@ -377,7 +378,7 @@ export class AgentHarness {
     options: { readonly retry?: boolean; readonly images?: readonly AgentImage[] } = {},
   ): AsyncIterable<HarnessEvent> {
     const images = options.images ?? []
-    const input = raw.trim()
+    const input = normalizeUserInput(raw)
     if (input === '' && images.length === 0) return emptyEvents()
     if (this.activeTurn !== null) {
       throw new Error('上一轮 Agent 仍在执行,不能并发发起新 turn')

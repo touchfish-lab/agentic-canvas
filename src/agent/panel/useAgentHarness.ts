@@ -5,6 +5,7 @@
  * 并负责 busy 状态、流式条目(含思考增量)、Dry-Run 确认挂起和 running 记录的收尾。
  */
 
+import { normalizeUserInput } from '../userInput'
 import { useCallback, useEffect, useRef, useMemo, useState } from 'react'
 import {
   AgentHarness,
@@ -495,7 +496,7 @@ export function useAgentHarness(
           setActiveTurnId(event.turnId)
           setLastCompletedTurn(null)
           if (event.input.trim() !== '') {
-            promptByTurnRef.current.set(event.turnId, event.input.trim())
+            promptByTurnRef.current.set(event.turnId, event.input)
           }
           // 重试沿用上一轮输入:视图里已有这条用户消息,不再追加(与 SessionRecorder 一致)
           if (event.retry === true) break
@@ -823,7 +824,7 @@ export function useAgentHarness(
         return
       }
       if (!sessionActive.current || !ensureSendLock()) return
-      const text = raw.trim()
+      const text = normalizeUserInput(raw)
       if (text === '' && images.length === 0) return
       if (preparingRef.current) {
         setNotice('上一轮附件仍在处理，请稍候')
@@ -877,11 +878,11 @@ export function useAgentHarness(
   }, [consume, lock])
 
   const steer = useCallback((raw: string): boolean => {
-    const trimmed = raw.trim()
-    if (trimmed === '' || !busyRef.current) return false
-    const accepted = harnessRef.current?.steer(trimmed) ?? false
+    const text = normalizeUserInput(raw)
+    if (text === '' || !busyRef.current) return false
+    const accepted = harnessRef.current?.steer(text) ?? false
     if (accepted) {
-      setPendingSteers((prev) => [...prev, trimmed])
+      setPendingSteers((prev) => [...prev, text])
       setNotice('已加入实时纠偏队列，将在下一步推理前生效')
     } else {
       setNotice('当前运行模式暂不支持运行中实时纠偏，可等待本轮结束或点击停止')

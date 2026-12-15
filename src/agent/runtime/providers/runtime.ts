@@ -1,5 +1,6 @@
 /** 通用 provider Runtime:在 adapter 之上实现 tool-call ↔ resume 循环和多轮消息。 */
 
+import { normalizeUserInput } from '../../userInput'
 import type {
   AgentEvent,
   AgentRuntime,
@@ -135,9 +136,9 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
 
   /** 将用户运行中发送的实时纠偏指令追加到当前轮消息流，下一步 prepareStep 生效。 */
   injectSteer(text: string): void {
-    const trimmed = text.trim()
-    if (!this.active || trimmed === '') return
-    const formatted = `${LIVE_STEER_PREFIX} ${trimmed}`
+    const content = normalizeUserInput(text)
+    if (!this.active || content === '') return
+    const formatted = `${LIVE_STEER_PREFIX} ${content}`
     // 连续多条实时纠偏合并为单条 user 消息，避免严格交替协议（如 deepseek-reasoner / Anthropic）报 400
     const last = this.messages.at(-1)
     if (last?.role === 'user') {

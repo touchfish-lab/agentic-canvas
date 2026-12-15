@@ -217,6 +217,32 @@ describe('useAgentHarness 租约接线', () => {
     expect(result.current.entries.filter((entry) => entry.kind === 'user')).toHaveLength(1)
   })
 
+  it('多行输入发送与重试保留首行缩进和末尾换行，恢复的历史不重复用户正文', async () => {
+    const raw = '    const stage = {\n\tready: true,\n\n    }  \n'
+    const runtime = createRuntime([{ kind: 'turn-done' }])
+    const converse = vi.spyOn(runtime, 'converse')
+    const deps = createDeps(runtime, neverCalledTool())
+    const first = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    await act(async () => {
+      await first.result.current.send(' \n\t\n')
+      await first.result.current.send(raw)
+      await first.result.current.retry()
+    })
+    expect(converse.mock.calls.map(([input]) => input.message)).toEqual([raw, raw])
+    expect(first.result.current.entries.filter((e) => e.kind === 'user')).toEqual([
+      expect.objectContaining({ text: raw }),
+    ])
+    first.unmount()
+    const next = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    expect(next.result.current.entries.filter((e) => e.kind === 'user')).toEqual([
+      expect.objectContaining({ text: raw }),
+    ])
+    await act(async () => {
+      await next.result.current.retry()
+    })
+    expect(converse.mock.calls.map(([input]) => input.message)).toEqual([raw, raw, raw])
+  })
+
   it('读图期间离开画布不重新抢锁或在卸载后发送', async () => {
     vi.stubEnv('VITE_AGENT_OCR', 'off')
     const runtime = createRuntime([{ kind: 'turn-done' }])

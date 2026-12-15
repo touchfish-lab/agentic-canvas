@@ -1,3 +1,4 @@
+import { normalizeUserInput } from '../userInput'
 import { useTextAttachment } from './TextAttachment'
 import { useComposerInput, useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
@@ -589,21 +590,20 @@ export function CanvasCommandBar({
   const handleSubmit = () => {
     if (pendingApproval !== null || locked || harness.preparing || attachment.reading) return
     if (busy) {
-      const steerText = input.trim()
-      if (steerText === '') return
-      if (steer(steerText)) {
+      if (input.trim() === '') return
+      if (steer(input)) {
         setInput('')
         setPopupMode('closed')
       }
       return
     }
-    const trimmed = input.trim()
+    const text = normalizeUserInput(input)
     // 仅当用户在破冰卡内粘贴文本或输入多行结构化文本时自动拼接转图前缀；
     // 短单行普通指令原样发送，且统一经 composePromptWithContext 保留技能前缀与元素提及头（issue #192 / #165）
     const shouldPrependLauncherPaste =
-      isEmptyCanvas && trimmed !== '' && (pastedInLauncherRef.current || input.includes('\n'))
+      isEmptyCanvas && text !== '' && (pastedInLauncherRef.current || input.includes('\n'))
     const effectiveText = shouldPrependLauncherPaste
-      ? `${LAUNCHER_PASTE_PROMPT_PREFIX}${trimmed}`
+      ? `${LAUNCHER_PASTE_PROMPT_PREFIX}${text}`
       : input
     const composed = composePromptWithContext({
       text: effectiveText,
@@ -625,10 +625,10 @@ export function CanvasCommandBar({
 
   const handleLauncherPastePill = () => {
     if (composerBlocked) return
-    const trimmed = input.trim()
-    if (trimmed !== '' || attachment.file) {
+    const text = normalizeUserInput(input)
+    if (text !== '' || attachment.file) {
       const composed = composePromptWithContext({
-        text: `${LAUNCHER_PASTE_PROMPT_PREFIX}${trimmed}`,
+        text: `${LAUNCHER_PASTE_PROMPT_PREFIX}${text}`,
         skill: activeSkill,
         mentionedElements: effectiveReferencedElements,
       })
@@ -641,10 +641,10 @@ export function CanvasCommandBar({
 
   const handleLauncherMindmapPill = () => {
     if (composerBlocked) return
-    const trimmed = input.trim()
+    const text = normalizeUserInput(input)
     const basePrompt =
-      trimmed !== ''
-        ? `请围绕以下主题发散一张思维导图：${trimmed}`
+      text !== ''
+        ? `请围绕以下主题发散一张思维导图：${text}`
         : attachment.file
           ? '请根据附件内容生成一张思维导图'
           : '请围绕「智能协作画布核心功能」发散一张思维导图'

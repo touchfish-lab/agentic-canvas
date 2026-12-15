@@ -790,9 +790,8 @@ function AgentPanelView({
   const handleSubmit = (suggestion?: string) => {
     if (pendingApproval !== null || locked || harness.preparing || attachment.reading) return
     if (busy) {
-      const steerText = input.trim()
-      if (steerText === '') return
-      if (steer(steerText)) {
+      if (input.trim() === '') return
+      if (steer(input)) {
         setInput('')
         setPopupMode('closed')
       }
