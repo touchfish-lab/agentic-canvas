@@ -186,11 +186,7 @@
     pointer-events: none;
   }
   .scene-editor-backdrop,
-  .mermaid-studio-backdrop,
-  .shortcuts-backdrop,
-  .command-backdrop,
-  .confirm-backdrop,
-  .settings-scrim {
+  .mermaid-studio-backdrop {
     animation: scrim-in 150ms ease;
   }
   .has-drawer-motion:not([data-resizing='true']):not(:has([data-resizing='true']))
