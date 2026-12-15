@@ -14,7 +14,7 @@ import { createId } from '../../shared/id'
 import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasElement, SceneElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
-import { validateSceneSpec } from '../../canvas/layout/validate'
+import { validateSceneLayout, validateSceneSpec } from '../../canvas/layout/validate'
 import type { SceneSpec } from '../../canvas/layout/types'
 
 export const reflowSceneTool: ToolDefinition = {
@@ -83,6 +83,10 @@ function plan(
     )
   }
   const layout = layoutScene(parsed.spec)
+  const layoutValidation = validateSceneLayout(layout)
+  if (!layoutValidation.ok) {
+    return invalid(call, '/spec', layoutValidation.issue.message)
+  }
   const children = attachSceneId(layout.elements, scene.id)
   const sceneElement = buildSceneElement(parsed.spec, scene.id, children)
   const oldChildren = Object.values(document).filter(

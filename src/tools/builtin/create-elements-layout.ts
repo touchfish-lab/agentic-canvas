@@ -364,35 +364,37 @@ function layoutLayered(
     }
 
     const colWidths = layers.map((layer) => Math.max(...layer.map((n) => n.size.width)))
-    const minGapX = hasEdgeLabels ? 64 : 36
-    const minTotalGaps = minGapX * Math.max(0, layers.length - 1)
-    const maxWidthBudget = Math.max(200, availW - minTotalGaps)
-    const sumW = colWidths.reduce((s, w) => s + w, 0)
-    const scaleX = sumW > maxWidthBudget ? maxWidthBudget / sumW : 1
-    const scaledWidths = colWidths.map((w) => Math.max(88, Math.floor(w * scaleX)))
+    const preferredGapX = hasEdgeLabels ? 64 : 36
+    const packedCols = packAxisSpans(colWidths, availW, preferredGapX, 12, 88)
+    const scaledWidths = packedCols.sizes
     const sumScaledW = scaledWidths.reduce((s, w) => s + w, 0)
     const effGapX =
       layers.length <= 1
         ? 0
-        : clamp(Math.floor((availW - sumScaledW) / (layers.length - 1)), 24, 110)
+        : Math.min(
+            110,
+            Math.max(packedCols.gap, Math.floor((availW - sumScaledW) / (layers.length - 1))),
+          )
 
     const totalW = sumScaledW + effGapX * Math.max(0, layers.length - 1)
     let cursorX = SAFE.left + Math.max(0, Math.floor((availW - totalW) / 2))
 
     layers.forEach((layer, colIdx) => {
       const colW = scaledWidths[colIdx]!
-      const sumH = layer.reduce((s, n) => s + n.size.height, 0)
-      const baseGapY = 20
-      const neededH = sumH + baseGapY * Math.max(0, layer.length - 1)
-      const scaleY = neededH > availH ? availH / neededH : 1
-      const effGapY = Math.max(10, Math.floor(baseGapY * scaleY))
-
-      const heights = layer.map((n) => Math.max(34, Math.floor(n.size.height * scaleY)))
+      const packedH = packAxisSpans(
+        layer.map((n) => n.size.height),
+        availH,
+        20,
+        8,
+        34,
+      )
+      const heights = packedH.sizes
+      const effGapY = packedH.gap
       const totalH = heights.reduce((s, h) => s + h, 0) + effGapY * Math.max(0, layer.length - 1)
       let cursorY = topY + Math.max(0, Math.floor((availH - totalH) / 2))
 
       layer.forEach((node, rowIdx) => {
-        const w = Math.min(colW, Math.max(88, Math.floor(node.size.width * scaleX)))
+        const w = Math.min(colW, Math.max(Math.min(88, colW), Math.floor(node.size.width)))
         const h = heights[rowIdx]!
         node.size = { width: w, height: h }
         node.position = { x: Math.round(cursorX + (colW - w) / 2), y: Math.round(cursorY) }
@@ -419,34 +421,38 @@ function layoutLayered(
     return
   }
 
-  // layered-tb
+  // layered-tb：使用确定性一维槽位压缩保证纵横双向均不越出安全区且零重叠
   const rowHeights = layers.map((layer) => Math.max(...layer.map((n) => n.size.height)))
-  const sumH = rowHeights.reduce((s, h) => s + h, 0)
-  const gapY =
-    layers.length <= 1 ? 0 : clamp(Math.floor((availH - sumH) / (layers.length - 1)), 28, 76)
-  const neededH = sumH + gapY * Math.max(0, layers.length - 1)
-  const scaleY = neededH > availH ? availH / neededH : 1
-  const effGapY = Math.max(18, Math.floor(gapY * scaleY))
-
-  const scaledHeights = rowHeights.map((h) => Math.max(36, Math.floor(h * scaleY)))
-  const totalH = scaledHeights.reduce((s, h) => s + h, 0) + effGapY * Math.max(0, layers.length - 1)
+  const packedRows = packAxisSpans(rowHeights, availH, 36, 10, 34)
+  const scaledHeights = packedRows.sizes
+  const sumScaledH = scaledHeights.reduce((s, h) => s + h, 0)
+  const effGapY =
+    layers.length <= 1
+      ? 0
+      : Math.min(
+          76,
+          Math.max(packedRows.gap, Math.floor((availH - sumScaledH) / (layers.length - 1))),
+        )
+  const totalH = sumScaledH + effGapY * Math.max(0, layers.length - 1)
   let cursorY = topY + Math.max(0, Math.floor((availH - totalH) / 2))
 
   layers.forEach((layer, rowIdx) => {
     const rowH = scaledHeights[rowIdx]!
-    const sumW = layer.reduce((s, n) => s + n.size.width, 0)
-    const baseGapX = 24
-    const neededW = sumW + baseGapX * Math.max(0, layer.length - 1)
-    const scaleX = neededW > availW ? availW / neededW : 1
-    const effGapX = Math.max(12, Math.floor(baseGapX * scaleX))
-
-    const widths = layer.map((n) => Math.max(96, Math.floor(n.size.width * scaleX)))
+    const packedW = packAxisSpans(
+      layer.map((n) => n.size.width),
+      availW,
+      24,
+      8,
+      72,
+    )
+    const widths = packedW.sizes
+    const effGapX = packedW.gap
     const totalW = widths.reduce((s, w) => s + w, 0) + effGapX * Math.max(0, layer.length - 1)
     let cursorX = SAFE.left + Math.max(0, Math.floor((availW - totalW) / 2))
 
     layer.forEach((node, colIdx) => {
       const w = widths[colIdx]!
-      const h = Math.min(rowH, Math.max(36, Math.floor(node.size.height * scaleY)))
+      const h = Math.min(rowH, Math.max(Math.min(34, rowH), Math.floor(node.size.height)))
       node.size = { width: w, height: h }
       node.position = { x: Math.round(cursorX), y: Math.round(cursorY + (rowH - h) / 2) }
       cursorX += w + effGapX
@@ -468,6 +474,79 @@ function layoutLayered(
       conn.toAnchor ??= 'bottom'
     }
   }
+}
+
+export interface CreateElementsLayoutIssue {
+  readonly path: string
+  readonly message: string
+}
+
+/**
+ * 确定性一维槽位压缩：保证 sum(sizes) + gap * (n - 1) <= maxTotal 严格成立，
+ * 避免硬编码 Math.max 下限在中大型图（14~50 节点）上撑破安全区造成截断反撞重叠。
+ */
+function packAxisSpans(
+  naturalSizes: readonly number[],
+  maxTotal: number,
+  preferredGap: number,
+  minPreferredGap: number,
+  minPreferredSize: number,
+): { readonly sizes: number[]; readonly gap: number } {
+  const n = naturalSizes.length
+  if (n === 0) return { sizes: [], gap: 0 }
+  if (n === 1) {
+    return {
+      sizes: [Math.max(12, Math.min(naturalSizes[0]!, Math.floor(maxTotal)))],
+      gap: 0,
+    }
+  }
+  const sumNatural = naturalSizes.reduce((s, v) => s + v, 0)
+  const needed = sumNatural + preferredGap * (n - 1)
+  if (needed <= maxTotal) {
+    return { sizes: naturalSizes.map((v) => Math.floor(v)), gap: preferredGap }
+  }
+
+  // 动态选择间距，确保每个元素至少保留合理空间
+  let gap = Math.min(
+    preferredGap,
+    Math.max(minPreferredGap, Math.floor((maxTotal * 0.14) / (n - 1))),
+  )
+  const minSlotFloor = 12
+  while (gap > 1 && maxTotal - gap * (n - 1) < n * minSlotFloor) {
+    gap = Math.max(1, Math.floor(gap / 2))
+  }
+  if (maxTotal - gap * (n - 1) < n * 4) {
+    gap = 1
+  }
+
+  const availForItems = Math.max(n * 4, Math.floor(maxTotal - gap * (n - 1)))
+  const adaptiveMinSize = Math.min(minPreferredSize, Math.max(4, Math.floor(availForItems / n)))
+  const scale = sumNatural > 0 ? availForItems / sumNatural : 1
+  const sizes = naturalSizes.map((v) => Math.max(adaptiveMinSize, Math.floor(v * scale)))
+
+  // 若因 adaptiveMinSize 下限导致总和仍超 availForItems，按超出比例从大到小精准回收
+  let total = sizes.reduce((s, v) => s + v, 0)
+  if (total > availForItems) {
+    const hardCap = Math.max(4, Math.floor(availForItems / n))
+    for (let i = 0; i < n; i += 1) {
+      if (sizes[i]! > hardCap) {
+        sizes[i] = hardCap
+      }
+    }
+    total = sizes.reduce((s, v) => s + v, 0)
+    // 极端情况下逐项微减 1px 直至严格 <= availForItems
+    let cursor = n - 1
+    while (total > availForItems && cursor >= 0) {
+      if (sizes[cursor]! > 4) {
+        sizes[cursor] = sizes[cursor]! - 1
+        total -= 1
+      }
+      cursor -= 1
+      if (cursor < 0 && total > availForItems) cursor = n - 1
+    }
+  }
+
+  return { sizes, gap }
 }
 
 /** 自由双翼放射布局：适合自由思维导图、概念发散与含跨分支连线的知识图谱 */
@@ -583,10 +662,10 @@ function layoutRadial(
     const totalNat =
       blocks.reduce((s, b) => s + b.blockH, 0) + Math.max(0, blocks.length - 1) * branchGap
     const scale = totalNat > availH ? availH / totalNat : 1
-    const effBranchGap = Math.max(12, Math.floor(branchGap * scale))
-    const effLeafGap = Math.max(4, Math.floor(leafGap * scale))
+    let effBranchGap = Math.max(12, Math.floor(branchGap * scale))
+    let effLeafGap = Math.max(4, Math.floor(leafGap * scale))
 
-    const scaled = blocks.map((b) => {
+    let scaled = blocks.map((b) => {
       const leafHeights = b.leaves.map((l) => Math.max(30, Math.floor(l.size.height * scale)))
       const leafSum =
         leafHeights.reduce((s, h) => s + h, 0) + Math.max(0, leafHeights.length - 1) * effLeafGap
@@ -597,8 +676,44 @@ function layoutRadial(
       return { ...b, leafHeights, bH, blockH: Math.max(bH, leafSum) }
     })
 
-    const usedH =
+    // 二次确定性压紧：确保 40~50 节点放射星图严格 <= availH 且零重叠
+    let usedH =
       scaled.reduce((s, b) => s + b.blockH, 0) + Math.max(0, scaled.length - 1) * effBranchGap
+    if (usedH > availH) {
+      const totalSlots = scaled.reduce((s, b) => s + Math.max(1, b.leaves.length), 0)
+      const totalLeafGaps = scaled.reduce((s, b) => s + Math.max(0, b.leaves.length - 1), 0)
+      const gapProfiles: ReadonlyArray<readonly [number, number]> = [
+        [10, 4],
+        [6, 3],
+        [3, 2],
+        [2, 1],
+      ]
+      effBranchGap = 2
+      effLeafGap = 1
+      for (const [bGap, lGap] of gapProfiles) {
+        const fixed = Math.max(0, scaled.length - 1) * bGap + totalLeafGaps * lGap
+        if (availH - fixed >= totalSlots * 14) {
+          effBranchGap = bGap
+          effLeafGap = lGap
+          break
+        }
+      }
+      const fixedGaps = Math.max(0, scaled.length - 1) * effBranchGap + totalLeafGaps * effLeafGap
+      const maxSlotH = Math.max(10, Math.floor((availH - fixedGaps) / Math.max(1, totalSlots)))
+      scaled = scaled.map((b) => {
+        if (b.leaves.length === 0) {
+          const h = Math.min(b.bH, maxSlotH)
+          return { ...b, bH: h, blockH: h }
+        }
+        const leafHeights = b.leafHeights.map((h) => Math.min(h, maxSlotH))
+        const leafSum =
+          leafHeights.reduce((s, h) => s + h, 0) + Math.max(0, leafHeights.length - 1) * effLeafGap
+        const bH = Math.min(b.bH, leafSum)
+        return { ...b, leafHeights, bH, blockH: Math.max(bH, leafSum) }
+      })
+      usedH =
+        scaled.reduce((s, b) => s + b.blockH, 0) + Math.max(0, scaled.length - 1) * effBranchGap
+    }
     let cursorY = topY + Math.max(0, Math.floor((availH - usedH) / 2))
 
     for (const block of scaled) {
@@ -624,13 +739,12 @@ function layoutRadial(
   placeSide('right', rightBranches)
   placeSide('left', leftBranches)
 
-  // 自动补齐平滑贝塞尔曲线与翼向锚点
+  // 自动补齐平滑贝塞尔曲线与几何一致的方向锚点（跨分支回连按真实相对坐标取向，杜绝反向锚点回折）
   for (const conn of connectors) {
     const from = byId.get(conn.fromTempId ?? '')
     const to = byId.get(conn.toTempId ?? '')
     if (from === undefined || to === undefined) continue
     const toSide = sideOf.get(to.tempId)
-    const fromSide = sideOf.get(from.tempId)
     if (conn.fromAnchor === undefined && conn.toAnchor === undefined) {
       if (from.tempId === root.tempId && toSide === 'left') {
         conn.fromAnchor = 'left'
@@ -638,12 +752,18 @@ function layoutRadial(
       } else if (from.tempId === root.tempId && toSide === 'right') {
         conn.fromAnchor = 'right'
         conn.toAnchor = 'left'
-      } else if (fromSide === 'left' && toSide === 'left') {
-        conn.fromAnchor = 'left'
-        conn.toAnchor = 'right'
-      } else if (fromSide === 'right' && toSide === 'right') {
+      } else if (to.position.x >= from.position.x + from.size.width * 0.5) {
         conn.fromAnchor = 'right'
         conn.toAnchor = 'left'
+      } else if (from.position.x >= to.position.x + to.size.width * 0.5) {
+        conn.fromAnchor = 'left'
+        conn.toAnchor = 'right'
+      } else if (to.position.y >= from.position.y) {
+        conn.fromAnchor = 'bottom'
+        conn.toAnchor = 'top'
+      } else {
+        conn.fromAnchor = 'top'
+        conn.toAnchor = 'bottom'
       }
     }
     if (conn.style.pathStyle === undefined) {
@@ -659,17 +779,18 @@ function layoutGrid(nodes: readonly MutableLayoutDraft[], topY: number): void {
   const availH = SAFE.bottom - topY
   const cellW = Math.min(280, Math.max(...nodes.map((n) => n.size.width)))
   const cellH = Math.min(140, Math.max(...nodes.map((n) => n.size.height)))
-  const gapX = cols <= 1 ? 0 : clamp(Math.floor((availW - cellW * cols) / (cols - 1)), 16, 48)
-  const gapY = rows <= 1 ? 0 : clamp(Math.floor((availH - cellH * rows) / (rows - 1)), 16, 40)
-
-  const totalW = cellW * cols + gapX * Math.max(0, cols - 1)
-  const totalH = cellH * rows + gapY * Math.max(0, rows - 1)
-  const scaleX = totalW > availW ? availW / totalW : 1
-  const scaleY = totalH > availH ? availH / totalH : 1
-  const effW = Math.max(96, Math.floor(cellW * scaleX))
-  const effH = Math.max(36, Math.floor(cellH * scaleY))
-  const effGapX = Math.max(12, Math.floor(gapX * scaleX))
-  const effGapY = Math.max(12, Math.floor(gapY * scaleY))
+  const packedW = packAxisSpans(Array<number>(cols).fill(cellW), availW, 24, 8, 64)
+  const packedH = packAxisSpans(Array<number>(rows).fill(cellH), availH, 20, 8, 28)
+  const effW = packedW.sizes[0] ?? cellW
+  const effH = packedH.sizes[0] ?? cellH
+  const effGapX =
+    cols <= 1
+      ? 0
+      : Math.min(48, Math.max(packedW.gap, Math.floor((availW - effW * cols) / (cols - 1))))
+  const effGapY =
+    rows <= 1
+      ? 0
+      : Math.min(40, Math.max(packedH.gap, Math.floor((availH - effH * rows) / (rows - 1))))
 
   const finalW = effW * cols + effGapX * Math.max(0, cols - 1)
   const finalH = effH * rows + effGapY * Math.max(0, rows - 1)
@@ -715,20 +836,92 @@ function strictlyContains(outer: Box, inner: Box): boolean {
   )
 }
 
-/** 批内与存量元素防重叠避让：保留刻意作为分组底框包裹子节点的容器，推开非包含的重叠节点 */
+function isBoxInsideSafe(box: Box): boolean {
+  return (
+    box.x >= MARGIN &&
+    box.y >= MARGIN &&
+    box.x + box.width <= CANVAS_W - MARGIN &&
+    box.y + box.height <= CANVAS_H - MARGIN
+  )
+}
+
+function hasAnyNodeOverlap(
+  nodes: readonly MutableLayoutDraft[],
+  existingBoxes: readonly Box[],
+): boolean {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const a = nodes[i]!
+    const boxA: Box = { ...a.position, ...a.size }
+    for (let j = i + 1; j < nodes.length; j += 1) {
+      const b = nodes[j]!
+      const boxB: Box = { ...b.position, ...b.size }
+      if (strictlyContains(boxA, boxB) || strictlyContains(boxB, boxA)) continue
+      if (boxesOverlapWithPad(boxA, boxB, 0)) return true
+    }
+    for (const ex of existingBoxes) {
+      if (boxesOverlapWithPad(boxA, ex, 0)) return true
+    }
+  }
+  return false
+}
+
+function findFreeSlotForBox(
+  width: number,
+  height: number,
+  obstacles: readonly Box[],
+  step = 16,
+): { readonly x: number; readonly y: number } | null {
+  const maxX = CANVAS_W - MARGIN - width
+  const maxY = CANVAS_H - MARGIN - height
+  if (maxX < MARGIN || maxY < MARGIN) return null
+
+  const candidateYs: number[] = [MARGIN]
+  const candidateXs: number[] = [MARGIN]
+  for (const obs of obstacles) {
+    const afterY = Math.ceil(obs.y + obs.height + 12)
+    if (afterY >= MARGIN && afterY <= maxY) candidateYs.push(afterY)
+    const beforeY = Math.floor(obs.y - height - 12)
+    if (beforeY >= MARGIN && beforeY <= maxY) candidateYs.push(beforeY)
+    const afterX = Math.ceil(obs.x + obs.width + 12)
+    if (afterX >= MARGIN && afterX <= maxX) candidateXs.push(afterX)
+    const beforeX = Math.floor(obs.x - width - 12)
+    if (beforeX >= MARGIN && beforeX <= maxX) candidateXs.push(beforeX)
+  }
+  for (let y = MARGIN; y <= maxY; y += step) candidateYs.push(y)
+  for (let x = MARGIN; x <= maxX; x += step) candidateXs.push(x)
+  const uniqYs = [...new Set(candidateYs)].sort((a, b) => a - b)
+  const uniqXs = [...new Set(candidateXs)].sort((a, b) => a - b)
+
+  for (const y of uniqYs) {
+    for (const x of uniqXs) {
+      const candidate: Box = { x, y, width, height }
+      if (!obstacles.some((obs) => boxesOverlapWithPad(candidate, obs, 4))) {
+        return { x: Math.round(x), y: Math.round(y) }
+      }
+    }
+  }
+  return null
+}
+
+/** 批内与存量元素防重叠避让：保留刻意作为分组底框包裹子节点的容器，推开非包含的重叠节点并复检零重叠 */
 export function resolveOverlaps(
   drafts: readonly MutableLayoutDraft[],
   existingElements: Readonly<Record<string, CanvasElement>>,
-): void {
+): boolean {
   const nodes = drafts.filter((d) => d.kind !== 'connector')
-  if (nodes.length === 0) return
+  if (nodes.length === 0) return true
 
-  const existingNodes = Object.values(existingElements).filter(
-    (el) => el.type !== 'connector' && el.type !== 'scene',
-  )
+  const existingBoxes: Box[] = Object.values(existingElements)
+    .filter((el) => el.type !== 'connector' && el.type !== 'scene')
+    .map((el) => ({
+      x: el.position.x,
+      y: el.position.y,
+      width: el.size.width,
+      height: el.size.height,
+    }))
 
   // 1. 先做批内两两去重（跳过刻意包含其他节点的容器背景框），定型批次内部几何
-  for (let iter = 0; iter < 24; iter += 1) {
+  for (let iter = 0; iter < 48; iter += 1) {
     let moved = false
     for (let i = 0; i < nodes.length; i += 1) {
       for (let j = i + 1; j < nodes.length; j += 1) {
@@ -762,32 +955,89 @@ export function resolveOverlaps(
     if (!moved) break
   }
 
-  // 2. 若存量画布非空且定型后的批次与存量元素重叠，整体平移到存量下方或右侧空白区
-  if (existingNodes.length > 0) {
-    const batchMinX = Math.min(...nodes.map((n) => n.position.x))
-    const batchMinY = Math.min(...nodes.map((n) => n.position.y))
-    const batchMaxX = Math.max(...nodes.map((n) => n.position.x + n.size.width))
-    const batchMaxY = Math.max(...nodes.map((n) => n.position.y + n.size.height))
-    const batchW = batchMaxX - batchMinX
-    const batchH = batchMaxY - batchMinY
+  // 2. 若存量画布非空且批次与存量冲突，尝试四向整批平移 + 空白区域扫描 + 逐节点找空位
+  if (existingBoxes.length > 0) {
     const hitsExisting = nodes.some((n) =>
-      existingNodes.some((ex) =>
+      existingBoxes.some((ex) =>
         boxesOverlapWithPad(
           { x: n.position.x, y: n.position.y, width: n.size.width, height: n.size.height },
-          { x: ex.position.x, y: ex.position.y, width: ex.size.width, height: ex.size.height },
+          ex,
           4,
         ),
       ),
     )
     if (hitsExisting) {
-      const exMaxY = Math.max(...existingNodes.map((e) => e.position.y + e.size.height))
-      const exMaxX = Math.max(...existingNodes.map((e) => e.position.x + e.size.width))
-      if (exMaxY + 28 + batchH <= CANVAS_H - MARGIN) {
-        const dy = Math.round(exMaxY + 28 - batchMinY)
-        for (const n of nodes) n.position = { x: n.position.x, y: n.position.y + dy }
-      } else if (exMaxX + 28 + batchW <= CANVAS_W - MARGIN) {
-        const dx = Math.round(exMaxX + 28 - batchMinX)
-        for (const n of nodes) n.position = { x: n.position.x + dx, y: n.position.y }
+      const batchMinX = Math.min(...nodes.map((n) => n.position.x))
+      const batchMinY = Math.min(...nodes.map((n) => n.position.y))
+      const batchMaxX = Math.max(...nodes.map((n) => n.position.x + n.size.width))
+      const batchMaxY = Math.max(...nodes.map((n) => n.position.y + n.size.height))
+      const batchW = batchMaxX - batchMinX
+      const batchH = batchMaxY - batchMinY
+      const exMinX = Math.min(...existingBoxes.map((e) => e.x))
+      const exMinY = Math.min(...existingBoxes.map((e) => e.y))
+      const exMaxX = Math.max(...existingBoxes.map((e) => e.x + e.width))
+      const exMaxY = Math.max(...existingBoxes.map((e) => e.y + e.height))
+
+      const tryBatchShift = (dx: number, dy: number): boolean => {
+        const shifted = nodes.map((n) => ({
+          x: Math.round(n.position.x + dx),
+          y: Math.round(n.position.y + dy),
+          width: n.size.width,
+          height: n.size.height,
+        }))
+        if (!shifted.every((box) => isBoxInsideSafe(box))) return false
+        if (shifted.some((box) => existingBoxes.some((ex) => boxesOverlapWithPad(box, ex, 4)))) {
+          return false
+        }
+        nodes.forEach((n, idx) => {
+          n.position = { x: shifted[idx]!.x, y: shifted[idx]!.y }
+        })
+        return true
+      }
+
+      const candidateOffsets: ReadonlyArray<readonly [number, number]> = [
+        [0, exMaxY + 28 - batchMinY],
+        [exMaxX + 28 - batchMinX, 0],
+        [0, exMinY - 28 - batchH - batchMinY],
+        [exMinX - 28 - batchW - batchMinX, 0],
+      ]
+      let placed = false
+      for (const [dx, dy] of candidateOffsets) {
+        if (tryBatchShift(dx, dy)) {
+          placed = true
+          break
+        }
+      }
+      if (!placed) {
+        const wholeSlot = findFreeSlotForBox(batchW, batchH, existingBoxes, 24)
+        if (wholeSlot !== null) {
+          placed = tryBatchShift(wholeSlot.x - batchMinX, wholeSlot.y - batchMinY)
+        }
+      }
+      if (!placed) {
+        // 整批找不到连续空地时，逐节点在存量空隙中搜寻不重叠槽位
+        const occupied: Box[] = [...existingBoxes]
+        const planned: Array<{ readonly x: number; readonly y: number }> = []
+        let allPlaced = true
+        for (const node of nodes) {
+          const slot = findFreeSlotForBox(node.size.width, node.size.height, occupied, 16)
+          if (slot === null) {
+            allPlaced = false
+            break
+          }
+          planned.push(slot)
+          occupied.push({
+            x: slot.x,
+            y: slot.y,
+            width: node.size.width,
+            height: node.size.height,
+          })
+        }
+        if (allPlaced) {
+          nodes.forEach((n, idx) => {
+            n.position = planned[idx]!
+          })
+        }
       }
     }
   }
@@ -803,6 +1053,40 @@ export function resolveOverlaps(
       ),
     }
   }
+
+  // 4. 夹紧后复检：若因夹紧产生新冲突，再做一次逐节点空位重排并最终校验
+  if (
+    !nodes.every((n) => isBoxInsideSafe({ ...n.position, ...n.size })) ||
+    hasAnyNodeOverlap(nodes, existingBoxes)
+  ) {
+    const occupied: Box[] = [...existingBoxes]
+    const planned: Array<{ readonly x: number; readonly y: number }> = []
+    let allPlaced = true
+    for (const node of nodes) {
+      const slot = findFreeSlotForBox(node.size.width, node.size.height, occupied, 16)
+      if (slot === null) {
+        allPlaced = false
+        break
+      }
+      planned.push(slot)
+      occupied.push({
+        x: slot.x,
+        y: slot.y,
+        width: node.size.width,
+        height: node.size.height,
+      })
+    }
+    if (allPlaced) {
+      nodes.forEach((n, idx) => {
+        n.position = planned[idx]!
+      })
+    }
+  }
+
+  return (
+    nodes.every((n) => isBoxInsideSafe({ ...n.position, ...n.size })) &&
+    !hasAnyNodeOverlap(nodes, existingBoxes)
+  )
 }
 
 /** 统一入口：根据 layout / autoSize / avoidOverlap 为自由建图补全尺寸、坐标与防重叠 */
@@ -814,28 +1098,49 @@ export function applyCreateElementsLayout(
     readonly avoidOverlap: boolean
     readonly existingElements: Readonly<Record<string, CanvasElement>>
   },
-): void {
+): CreateElementsLayoutIssue | null {
   const nonConnectors = drafts.filter((d) => d.kind !== 'connector')
   const connectors = drafts.filter((d) => d.kind === 'connector')
+  const maxSafeW = CANVAS_W - MARGIN * 2
+  const maxSafeH = CANVAS_H - MARGIN * 2
+
+  // 0. 显式尺寸超画布安全区时直接返回错误（防止 avoidOverlap/autoSize 写入越界元素）
+  if (options.avoidOverlap || options.layout !== 'none') {
+    for (let i = 0; i < drafts.length; i += 1) {
+      const draft = drafts[i]!
+      if (draft.kind === 'connector') continue
+      if (draft.hasExplicitSize && (draft.size.width > maxSafeW || draft.size.height > maxSafeH)) {
+        return {
+          path: `/elements/${i}/size`,
+          message: `元素 '${draft.tempId}' 尺寸（${draft.size.width}×${draft.size.height}）超出安全画布区（${maxSafeW}×${maxSafeH}），无法在安全区内避让排布`,
+        }
+      }
+    }
+  }
 
   // 1. 自适应尺寸测算
   if (options.autoSize || options.layout !== 'none') {
     for (const node of nonConnectors) {
       if (node.kind === 'connector') continue
-      node.size = measureAutoSize(
+      const measured = measureAutoSize(
         node.kind,
         node.text ?? '',
         node.shapeKind,
         node.style,
         node.hasExplicitSize ? node.size : undefined,
       )
+      node.size = {
+        width: Math.min(maxSafeW, measured.width),
+        height: Math.min(maxSafeH, measured.height),
+      }
     }
   }
 
   // 2. 声明式图布局
+  let topY = SAFE.top
   if (options.layout !== 'none' && nonConnectors.length > 0) {
     const { headers, graphNodes } = splitHeaderTexts(nonConnectors, connectors)
-    const topY = placeHeaders(headers)
+    topY = placeHeaders(headers)
     if (options.layout === 'layered-lr') {
       layoutLayered(graphNodes, connectors, 'lr', topY)
     } else if (options.layout === 'layered-tb') {
@@ -845,10 +1150,36 @@ export function applyCreateElementsLayout(
     } else if (options.layout === 'grid') {
       layoutGrid(graphNodes, topY)
     }
+
+    // 若超大规模声明式布局仍存在批内重叠，退化为确定性网格以保证零重叠
+    if (hasAnyNodeOverlap(graphNodes, [])) {
+      layoutGrid(graphNodes, topY)
+    }
   }
 
-  // 3. 防重叠推开
+  // 3. 防重叠推开与安全区复检
   if (options.avoidOverlap) {
-    resolveOverlaps(drafts, options.existingElements)
+    const ok = resolveOverlaps(drafts, options.existingElements)
+    if (!ok) {
+      return {
+        path: '/elements',
+        message:
+          '当前画布安全区剩余空间不足，无法在不重叠且不越界的前提下放置全部元素；请清空/移动现有元素或缩减本批节点规模',
+      }
+    }
+  } else if (options.autoSize) {
+    // 仅开启 autoSize 时也要把撑大后的节点夹回安全区内，避免右下角越出 1200×800
+    for (const node of nonConnectors) {
+      node.position = {
+        x: Math.round(
+          clamp(node.position.x, MARGIN, Math.max(MARGIN, CANVAS_W - MARGIN - node.size.width)),
+        ),
+        y: Math.round(
+          clamp(node.position.y, MARGIN, Math.max(MARGIN, CANVAS_H - MARGIN - node.size.height)),
+        ),
+      }
+    }
   }
+
+  return null
 }

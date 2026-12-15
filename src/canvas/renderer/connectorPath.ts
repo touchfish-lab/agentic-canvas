@@ -4,7 +4,8 @@
  * 独立于 React 组件导出, 保证 Vite Fast Refresh 零警告并供 ElementView / CanvasView / App 共用
  */
 
-import type { AnchorPosition, Point } from '../../shared/element'
+import type { AnchorPosition, ConnectorElement, Point } from '../../shared/element'
+import type { BoundingBox } from '../../shared/geometry'
 
 interface CubicBezierPoints {
   readonly start: Point
@@ -37,8 +38,10 @@ function anchorNormal(
 /**
  * 计算连线起止端点之间的三次贝塞尔曲线控制点。
  *
- * 关键几何不变量：控制点沿锚点轴向仅延伸主轴距离的 50%（而非斜边 hypot），
- * 确保曲线在主轴方向严格单调、绝不回折越界，且同源发散的多条树连线互不交叉。
+ * 关键几何不变量：
+ * 1. 当起止锚点法向沿同一主轴且与端点位移方向一致时，沿该主轴延伸 50%（上限 120px）；
+ * 2. 当锚点反向、正交混用或主轴距离为 0 时，自动按实际位移主轴向内收敛，
+ *    保证控制点严格落在起止端点包围盒内、沿主轴单调无回折，绝不越界或画出回环。
  */
 function computeCubicBezierPoints(
   from: Point,
@@ -50,13 +53,48 @@ function computeCubicBezierPoints(
   const dy = to.y - from.y
   const n1 = anchorNormal(fromAnchor, dx, dy)
   const n2 = anchorNormal(toAnchor, -dx, -dy)
-  const horizontal = n1.x !== 0 || n2.x !== 0
-  const axisDistance = horizontal ? Math.abs(dx) : Math.abs(dy)
-  const handle = axisDistance > 0 ? Math.min(120, axisDistance * 0.5) : 16
+
+  const horizontalAligned =
+    n1.y === 0 && n2.y === 0 && n1.x === -n2.x && Math.abs(dx) > 0 && Math.sign(dx) === n1.x
+  const verticalAligned =
+    n1.x === 0 && n2.x === 0 && n1.y === -n2.y && Math.abs(dy) > 0 && Math.sign(dy) === n1.y
+
+  if (horizontalAligned) {
+    const handle = Math.min(120, Math.abs(dx) * 0.5)
+    return {
+      start: from,
+      c1: { x: from.x + n1.x * handle, y: from.y },
+      c2: { x: to.x + n2.x * handle, y: to.y },
+      end: to,
+    }
+  }
+  if (verticalAligned) {
+    const handle = Math.min(120, Math.abs(dy) * 0.5)
+    return {
+      start: from,
+      c1: { x: from.x, y: from.y + n1.y * handle },
+      c2: { x: to.x, y: to.y + n2.y * handle },
+      end: to,
+    }
+  }
+
+  // 非共线/反向/零主轴距退化：按实际位移主轴向内取控制点，严格保持单调且不超出端点包围盒
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    const dir = dx >= 0 ? 1 : -1
+    const handle = Math.abs(dx) > 0 ? Math.min(120, Math.abs(dx) * 0.5) : 0
+    return {
+      start: from,
+      c1: { x: from.x + dir * handle, y: from.y },
+      c2: { x: to.x - dir * handle, y: to.y },
+      end: to,
+    }
+  }
+  const dir = dy >= 0 ? 1 : -1
+  const handle = Math.abs(dy) > 0 ? Math.min(120, Math.abs(dy) * 0.5) : 0
   return {
     start: from,
-    c1: { x: from.x + n1.x * handle, y: from.y + n1.y * handle },
-    c2: { x: to.x + n2.x * handle, y: to.y + n2.y * handle },
+    c1: { x: from.x, y: from.y + dir * handle },
+    c2: { x: to.x, y: to.y - dir * handle },
     end: to,
   }
 }
@@ -83,6 +121,46 @@ export function cubicBezierMidpoint(
   return {
     x: 0.125 * start.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * end.x,
     y: 0.125 * start.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * end.y,
+  }
+}
+
+export interface ResolvedConnectorGeometry {
+  readonly isBezier: boolean
+  readonly d: string
+  readonly mid: Point
+  readonly bbox: BoundingBox
+}
+
+/**
+ * 统一解析连线的最终 SVG 路径、精确中点与包围盒（兼顾正交圆角折线与三次贝塞尔曲线），
+ * 供主连线、点击热区、高亮环、聚焦环、选中框、语境光圈、归因角标与就地标签编辑器共用。
+ */
+export function resolveConnectorPath(
+  element: Pick<ConnectorElement, 'fromAnchor' | 'toAnchor' | 'style'>,
+  points: readonly Point[],
+): ResolvedConnectorGeometry {
+  const startPoint = points[0]
+  const endPoint = points.at(-1)
+  if (element.style.pathStyle === 'bezier' && points.length >= 2 && startPoint && endPoint) {
+    const bezier = computeCubicBezierPoints(
+      startPoint,
+      endPoint,
+      element.fromAnchor,
+      element.toAnchor,
+    )
+    const d = `M ${bezier.start.x} ${bezier.start.y} C ${bezier.c1.x} ${bezier.c1.y} ${bezier.c2.x} ${bezier.c2.y} ${bezier.end.x} ${bezier.end.y}`
+    const mid: Point = {
+      x: 0.125 * bezier.start.x + 0.375 * bezier.c1.x + 0.375 * bezier.c2.x + 0.125 * bezier.end.x,
+      y: 0.125 * bezier.start.y + 0.375 * bezier.c1.y + 0.375 * bezier.c2.y + 0.125 * bezier.end.y,
+    }
+    const bbox = connectorBoundingBoxFromPoints([bezier.start, bezier.c1, bezier.c2, bezier.end])
+    return { isBezier: true, d, mid, bbox }
+  }
+  return {
+    isBezier: false,
+    d: roundedPolylinePath(points),
+    mid: polylineMidpoint(points),
+    bbox: connectorBoundingBoxFromPoints(points),
   }
 }
 

@@ -205,4 +205,82 @@ describe('mindmap 通用思维导图布局', () => {
     expect(mid.x).toBeCloseTo(704, 5)
     expect(mid.y).toBeCloseTo(260, 5)
   })
+
+  it('right 版式在 2..7 分支 × 2..6 子节点全矩阵（含 6×6 = 42 节点）均严格落在安全区且零重叠，且分支卡片不硬编码浅色底适配深色主题', () => {
+    for (let b = 2; b <= 7; b += 1) {
+      for (let c = 2; c <= 6; c += 1) {
+        if (b * (1 + c) > 48) continue
+        const dense: MindmapSpec = {
+          template: 'mindmap',
+          title: `高密度 ${b}×${c}`,
+          root: '核心主题',
+          layout: 'right',
+          branches: Array.from({ length: b }, (_, i) => ({
+            label: `一级分支 ${i + 1}`,
+            children: Array.from({ length: c }, (_, j) => ({ label: `子节点 ${i + 1}-${j + 1}` })),
+          })),
+        }
+        expect(validateSceneSpec(dense).ok).toBe(true)
+        const layout = layoutMindmap(dense)
+        expect(validateSceneLayout(layout)).toEqual({ ok: true })
+        // 非根分支/叶子卡片不硬编码浅底深墨色，自动适配 8 套浅深主题
+        const nonRootShapes = layout.elements.filter(
+          (el) => el.type === 'shape' && el.text !== dense.root,
+        )
+        expect(
+          nonRootShapes.every((el) => el.style.fill === undefined && el.style.color === undefined),
+        ).toBe(true)
+      }
+    }
+  })
+
+  it('贝塞尔曲线在全部 25 种锚点组合与正/反/零距离方向下控制点均严格落在起止包围盒内，绝不回折越界', () => {
+    const anchors = ['left', 'right', 'top', 'bottom', 'auto'] as const
+    const pairs = [
+      [
+        { x: 100, y: 100 },
+        { x: 600, y: 500 },
+      ],
+      [
+        { x: 850, y: 220 },
+        { x: 150, y: 440 },
+      ],
+      [
+        { x: 100, y: 100 },
+        { x: 100, y: 300 },
+      ],
+      [
+        { x: 500, y: 500 },
+        { x: 120, y: 120 },
+      ],
+    ] as const
+    for (const [from, to] of pairs) {
+      const minX = Math.min(from.x, to.x)
+      const maxX = Math.max(from.x, to.x)
+      const minY = Math.min(from.y, to.y)
+      const maxY = Math.max(from.y, to.y)
+      for (const a1 of anchors) {
+        for (const a2 of anchors) {
+          const d = cubicBezierConnectorPath(from, to, a1, a2)
+          const match =
+            /^M\s+([\d.-]+)\s+([\d.-]+)\s+C\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)$/.exec(
+              d,
+            )
+          expect(match).not.toBeNull()
+          const c1x = Number(match![3])
+          const c1y = Number(match![4])
+          const c2x = Number(match![5])
+          const c2y = Number(match![6])
+          expect(c1x).toBeGreaterThanOrEqual(minX)
+          expect(c1x).toBeLessThanOrEqual(maxX)
+          expect(c2x).toBeGreaterThanOrEqual(minX)
+          expect(c2x).toBeLessThanOrEqual(maxX)
+          expect(c1y).toBeGreaterThanOrEqual(minY)
+          expect(c1y).toBeLessThanOrEqual(maxY)
+          expect(c2y).toBeGreaterThanOrEqual(minY)
+          expect(c2y).toBeLessThanOrEqual(maxY)
+        }
+      }
+    }
+  })
 })

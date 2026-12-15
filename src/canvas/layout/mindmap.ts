@@ -25,50 +25,17 @@ const SAFE_X = 30
 const SAFE_BOTTOM = 770
 
 /**
- * 统一克制的瑞士编辑风中性色体系（Swiss Slate）：
- * - 中心主题：深石板色锚点（#0f172a + 白字）
- * - 一级分支：柔和雾灰蓝面（#f1f5f9 + 细灰蓝边框 #94a3b8 + 深墨标题 #0f172a）
- * - 二级叶子：纯净白卡（#ffffff + 极细浅灰边框 #e2e8f0 + 中深正文 #334155）
- * - 树连线：统一中性灰蓝平滑曲线（Root→L1 #94a3b8，L1→L2 #cbd5e1），彻底杜绝多色杂乱
+ * 思维导图视觉层级（自适应浅色/深色 8 套主题）：
+ * - 中心主题：深石板锚点（#1e293b + 亮白字 #f8fafc + 柔和描边 #475569），在浅色/深色画布下均具备强焦点对比
+ * - 一级/二级/三级分支卡：不硬编码浅底深墨色，自动继承画布主题的 shapeDefaultFill / shapeDefaultStroke / textColor，
+ *   通过边框粗细（1.5 / 1.1 / 1.0）、圆角（10 / 7）与字重（600 / 400）区分层级
+ * - 树连线：不硬编码浅灰，自动跟随主题连线色（canvasTheme.connectorStroke）
  */
 const MINDMAP_THEME = {
-  rootFill: '#0f172a',
-  rootStroke: '#0f172a',
-  rootText: '#ffffff',
-  branchFill: '#f1f5f9',
-  branchStroke: '#94a3b8',
-  branchText: '#0f172a',
-  leafFill: '#ffffff',
-  leafStroke: '#e2e8f0',
-  leafText: '#334155',
-  l3Fill: '#f8fafc',
-  l3Stroke: '#e2e8f0',
-  l3Text: '#475569',
-  primaryLine: '#94a3b8',
-  secondaryLine: '#cbd5e1',
+  rootFill: '#1e293b',
+  rootStroke: '#475569',
+  rootText: '#f8fafc',
 } as const
-
-interface BranchAccent {
-  readonly fill: string
-  readonly stroke: string
-  readonly text: string
-  readonly leafFill: string
-  readonly leafStroke: string
-  readonly leafText: string
-  readonly primaryLine: string
-  readonly secondaryLine: string
-}
-
-const UNIFIED_ACCENT: BranchAccent = {
-  fill: MINDMAP_THEME.branchFill,
-  stroke: MINDMAP_THEME.branchStroke,
-  text: MINDMAP_THEME.branchText,
-  leafFill: MINDMAP_THEME.leafFill,
-  leafStroke: MINDMAP_THEME.leafStroke,
-  leafText: MINDMAP_THEME.leafText,
-  primaryLine: MINDMAP_THEME.primaryLine,
-  secondaryLine: MINDMAP_THEME.secondaryLine,
-}
 
 function id(prefix: string): string {
   return createId(`scene-${prefix}`)
@@ -116,7 +83,7 @@ function bezierConnector(
   to: CanvasElement,
   fromAnchor: AnchorPosition,
   toAnchor: AnchorPosition,
-  stroke: string,
+  stroke: string | undefined,
   strokeWidth: number,
 ): ConnectorElement {
   const endpoints = computeConnectorEndpoints(from, to, fromAnchor, toAnchor)
@@ -137,7 +104,7 @@ function bezierConnector(
     },
     text: '',
     style: {
-      stroke,
+      ...(stroke !== undefined ? { stroke } : {}),
       strokeWidth,
       arrowEnd: false,
       pathStyle: 'bezier',
@@ -209,7 +176,6 @@ function maxBranchDepth(nodes: readonly MindmapNode[]): number {
 
 interface BranchEntry {
   readonly branch: MindmapNode
-  readonly accent: BranchAccent
   readonly weight: number
 }
 
@@ -345,26 +311,45 @@ function layoutWing(
     }
   })
 
-  // 二次安全压紧（防止 Math.max 下限导致总和略超 graphHeight）
+  // 二次安全压紧（保证总高度严格 <= graphHeight，杜绝 6×6 等高密度 right 版式越出 y>800）
   let usedHeight =
     scaledBlocks.reduce((sum, item) => sum + item.blockHeight, 0) +
     Math.max(0, scaledBlocks.length - 1) * branchGap
   let effectiveBranchGap = branchGap
   let effectiveLeafGap = leafGap
   if (usedHeight > graphHeight) {
-    effectiveBranchGap = 14
-    effectiveLeafGap = 4
     const totalLeafSlots = scaledBlocks.reduce(
       (sum, item) => sum + Math.max(1, item.children.length),
       0,
     )
+    const branchCount = scaledBlocks.length
+    const totalLeafGaps = scaledBlocks.reduce(
+      (sum, item) => sum + Math.max(0, item.children.length - 1),
+      0,
+    )
+    // 优先保证卡片至少留出可读高度，按总槽位数动态收紧组间距与叶间距
+    const gapProfiles: ReadonlyArray<readonly [number, number]> = [
+      [12, 4],
+      [8, 3],
+      [4, 2],
+      [2, 1],
+    ]
+    effectiveBranchGap = 2
+    effectiveLeafGap = 1
+    for (const [bGap, lGap] of gapProfiles) {
+      const candidateFixedGaps = Math.max(0, branchCount - 1) * bGap + totalLeafGaps * lGap
+      if (graphHeight - candidateFixedGaps >= totalLeafSlots * 14) {
+        effectiveBranchGap = bGap
+        effectiveLeafGap = lGap
+        break
+      }
+    }
     const fixedGaps =
-      Math.max(0, scaledBlocks.length - 1) * effectiveBranchGap +
-      scaledBlocks.reduce(
-        (sum, item) => sum + Math.max(0, item.children.length - 1) * effectiveLeafGap,
-        0,
-      )
-    const maxPerSlot = Math.max(20, Math.floor((graphHeight - fixedGaps) / totalLeafSlots))
+      Math.max(0, branchCount - 1) * effectiveBranchGap + totalLeafGaps * effectiveLeafGap
+    const maxPerSlot = Math.max(
+      10,
+      Math.floor((graphHeight - fixedGaps) / Math.max(1, totalLeafSlots)),
+    )
     for (let i = 0; i < scaledBlocks.length; i += 1) {
       const block = scaledBlocks[i]!
       if (block.children.length === 0) {
@@ -395,17 +380,13 @@ function layoutWing(
   let cursorY = graphTop + Math.max(0, (graphHeight - usedHeight) / 2)
 
   for (const block of scaledBlocks) {
-    const accent = block.entry.accent
     const l1Y = cursorY + (block.blockHeight - block.l1Height) / 2
     const isFlatWide = block.children.length === 0 && !metrics.hasChildren
     const l1El = shapeEl(metrics.l1X, l1Y, metrics.l1Width, block.l1Height, block.l1Text, {
-      fill: accent.fill,
-      stroke: accent.stroke,
-      strokeWidth: 1.2,
+      strokeWidth: 1.5,
       borderRadius: 10,
       fontSize: 13.5,
       fontWeight: 600,
-      color: accent.text,
       textAlign: isFlatWide ? 'left' : 'center',
     })
     elements.push(l1El)
@@ -415,7 +396,7 @@ function layoutWing(
         l1El,
         side === 'right' ? 'right' : 'left',
         side === 'right' ? 'left' : 'right',
-        accent.primaryLine,
+        undefined,
         1.6,
       ),
     )
@@ -427,13 +408,10 @@ function layoutWing(
       let childY = cursorY + (block.blockHeight - childSum) / 2
       for (const child of block.children) {
         const childEl = shapeEl(metrics.l2X, childY, metrics.l2Width, child.height, child.text, {
-          fill: accent.leafFill,
-          stroke: accent.leafStroke,
           strokeWidth: 1,
           borderRadius: 7,
           fontSize: 11.5,
           fontWeight: 400,
-          color: accent.leafText,
           textAlign: 'left',
         })
         elements.push(childEl)
@@ -443,7 +421,7 @@ function layoutWing(
             childEl,
             side === 'right' ? 'right' : 'left',
             side === 'right' ? 'left' : 'right',
-            accent.secondaryLine,
+            undefined,
             1.2,
           ),
         )
@@ -585,8 +563,6 @@ function layoutRightTree(
   let usedHeight =
     scaled.reduce((sum, b) => sum + b.height, 0) + Math.max(0, scaled.length - 1) * effBranchGap
   if (usedHeight > graphHeight) {
-    effBranchGap = 4
-    effLeafGap = 3
     const leafCount = scaled.reduce(
       (sum, b) =>
         sum +
@@ -595,16 +571,18 @@ function layoutRightTree(
           : b.l2Blocks.reduce((s, l2) => s + Math.max(1, l2.l3Items.length), 0)),
       0,
     )
-    const gapTotal =
-      Math.max(0, scaled.length - 1) * effBranchGap +
-      scaled.reduce(
-        (sum, b) =>
-          sum +
-          Math.max(0, b.l2Blocks.length - 1) * effLeafGap +
-          b.l2Blocks.reduce((s, l2) => s + Math.max(0, l2.l3Items.length - 1) * effLeafGap, 0),
-        0,
-      )
-    const slotH = Math.max(16, Math.floor((graphHeight - gapTotal) / Math.max(1, leafCount)))
+    const l2Gaps = scaled.reduce(
+      (sum, b) =>
+        sum +
+        Math.max(0, b.l2Blocks.length - 1) +
+        b.l2Blocks.reduce((s, l2) => s + Math.max(0, l2.l3Items.length - 1), 0),
+      0,
+    )
+    effBranchGap =
+      graphHeight - Math.max(0, scaled.length - 1) * 4 - l2Gaps * 3 >= leafCount * 14 ? 4 : 2
+    effLeafGap = effBranchGap === 4 ? 3 : 1
+    const gapTotal = Math.max(0, scaled.length - 1) * effBranchGap + l2Gaps * effLeafGap
+    const slotH = Math.max(10, Math.floor((graphHeight - gapTotal) / Math.max(1, leafCount)))
     scaled = scaled.map((b) => {
       if (b.l2Blocks.length === 0) {
         const h = Math.min(b.l1Height, slotH)
@@ -634,51 +612,41 @@ function layoutRightTree(
   let cursorY = graphTop + Math.max(0, (graphHeight - usedHeight) / 2)
 
   for (const b of scaled) {
-    const accent = b.entry.accent
     const l1Y = cursorY + (b.height - b.l1Height) / 2
     const l1El = shapeEl(l1X, l1Y, l1Width, b.l1Height, b.l1Text, {
-      fill: accent.fill,
-      stroke: accent.stroke,
-      strokeWidth: 1.2,
+      strokeWidth: 1.5,
       borderRadius: 10,
       fontSize: 13.5,
       fontWeight: 600,
-      color: accent.text,
       textAlign: 'center',
     })
     elements.push(l1El)
-    elements.push(bezierConnector(root, l1El, 'right', 'left', accent.primaryLine, 1.6))
+    elements.push(bezierConnector(root, l1El, 'right', 'left', undefined, 1.6))
 
     let l2CursorY = cursorY
     for (const l2 of b.l2Blocks) {
       const l2Y = l2CursorY + (l2.height - l2.l2Height) / 2
       const l2El = shapeEl(l2X, l2Y, l2Width, l2.l2Height, l2.text, {
-        fill: accent.leafFill,
-        stroke: accent.leafStroke,
-        strokeWidth: 1,
+        strokeWidth: 1.1,
         borderRadius: 7,
         fontSize: 12,
         fontWeight: 400,
-        color: accent.leafText,
         textAlign: 'left',
       })
       elements.push(l2El)
-      elements.push(bezierConnector(l1El, l2El, 'right', 'left', accent.secondaryLine, 1.2))
+      elements.push(bezierConnector(l1El, l2El, 'right', 'left', undefined, 1.2))
 
       let l3CursorY = l2CursorY
       for (const l3 of l2.l3Items) {
         const l3El = shapeEl(l3X, l3CursorY, l3Width, l3.height, l3.text, {
-          fill: MINDMAP_THEME.l3Fill,
-          stroke: MINDMAP_THEME.l3Stroke,
           strokeWidth: 1,
           borderRadius: 7,
           fontSize: 11.5,
           fontWeight: 400,
-          color: MINDMAP_THEME.l3Text,
           textAlign: 'left',
         })
         elements.push(l3El)
-        elements.push(bezierConnector(l2El, l3El, 'right', 'left', accent.secondaryLine, 1.1))
+        elements.push(bezierConnector(l2El, l3El, 'right', 'left', undefined, 1.1))
         l3CursorY += l3.height + effLeafGap
       }
       l2CursorY += l2.height + effLeafGap
@@ -717,7 +685,6 @@ export function layoutMindmap(spec: MindmapSpec): SceneLayout {
 
   const entries: BranchEntry[] = spec.branches.map((branch) => ({
     branch,
-    accent: UNIFIED_ACCENT,
     weight: branchLeafWeight(branch),
   }))
 

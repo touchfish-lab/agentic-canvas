@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 import type {
   CanvasElement,
   TextElement,
@@ -20,12 +20,15 @@ import {
   LOD_NEAR_SCALE,
   LOD_FAR_FONT_SIZE_MAX,
   LOD_FAR_CONNECTOR_STROKE_WIDTH,
+  LOD_SUMMARY_MAX_CHARS,
   lodDisplayText,
   lodLabelFontSize,
   lodLabelScale,
   lodTitle,
   resolveLod,
 } from '../renderer/lod'
+import { cubicBezierMidpoint } from '../renderer/connectorPath'
+import { computeConnectorPathPoints } from '../../shared/geometry'
 import { exportCanvasAsPng, serializeCanvasSvg } from '../export'
 import { createCanvasStore } from '../store'
 
@@ -413,5 +416,105 @@ describe('LOD 渲染与导出（#200）', () => {
     ) as SVGForeignObjectElement
     expect(Number(freeFo.getAttribute('data-lod-scale'))).toBeGreaterThan(1)
     expect(Number(freeFo.getAttribute('width'))).toBeGreaterThan(150)
+  })
+
+  it('贝塞尔连线的主线、点击热区、选中框、高亮环、聚焦环与语境光圈路径一致，且 LOD_SUMMARY_MAX_CHARS 截断与多行中文字号可读', () => {
+    // 1) LOD_SUMMARY_MAX_CHARS = 36 精确边界
+    expect(LOD_SUMMARY_MAX_CHARS).toBe(36)
+    const exactSummary = '甲'.repeat(LOD_SUMMARY_MAX_CHARS)
+    const overSummary = '甲'.repeat(LOD_SUMMARY_MAX_CHARS + 5)
+    expect(lodDisplayText(`标题\n${exactSummary}`, 'mid')).toBe(`标题\n${exactSummary}`)
+    expect(lodDisplayText(`标题\n${overSummary}`, 'mid')).toBe(
+      `标题\n${'甲'.repeat(LOD_SUMMARY_MAX_CHARS)}…`,
+    )
+
+    // 2) 多行中文卡片不因线性公式被过度缩至 9.5px
+    const cnShape: ShapeElement = {
+      ...shapeElement(),
+      id: 'cn-shape',
+      position: { x: 100, y: 100 },
+      size: { width: 200, height: 80 },
+      text: '中文'.repeat(20),
+      style: { fontSize: 14 },
+    }
+    const targetShape: ShapeElement = {
+      ...shapeElement(),
+      id: 'target-shape',
+      position: { x: 700, y: 420 },
+      size: { width: 160, height: 60 },
+      text: '目标节点',
+      style: { fontSize: 14 },
+    }
+    const bezierConn: ConnectorElement = {
+      id: 'bez-1',
+      type: 'connector',
+      fromId: 'cn-shape',
+      toId: 'target-shape',
+      fromAnchor: 'right',
+      toAnchor: 'left',
+      position: { x: 300, y: 140 },
+      size: { width: 400, height: 310 },
+      text: '曲线标签',
+      style: { pathStyle: 'bezier', strokeWidth: 2 },
+    }
+    const store = seedElements([cnShape, targetShape, bezierConn])
+    store.setSelection(['bez-1'])
+
+    const { container, rerender } = render(
+      <CanvasView
+        store={store}
+        lod="near"
+        viewportScale={1}
+        contextHaloIds={['bez-1']}
+        showAttribution
+      />,
+    )
+
+    // 多行中文 200×80 渲染字号保持可读（>= 12px）
+    const cnLabel = container.querySelector(
+      '[data-element-id="cn-shape"] [data-role="element-label"]',
+    ) as HTMLElement
+    expect(parseFloat(cnLabel.style.fontSize)).toBeGreaterThanOrEqual(12)
+
+    // 主线、点击热区、选中叠加层与语境光圈共享同一条 C 贝塞尔路径
+    const lineD = container
+      .querySelector('[data-element-id="bez-1"] [data-role="connector-line"]')
+      ?.getAttribute('d')
+    const hitD = container
+      .querySelector('[data-element-id="bez-1"] [data-role="connector-hit"]')
+      ?.getAttribute('d')
+    const selD = container
+      .querySelector('[data-role="connector-selection-overlay"] path')
+      ?.getAttribute('d')
+    const haloD = container
+      .querySelector('[data-role="context-halo"][data-halo-element-id="bez-1"]')
+      ?.getAttribute('d')
+    expect(lineD).toContain(' C ')
+    expect(hitD).toBe(lineD)
+    expect(selD).toBe(lineD)
+    expect(haloD).toBe(lineD)
+
+    // 取消选中后验证 highlight-ring 与 focus-ring 同样沿贝塞尔曲线渲染，且归因中点对齐贝塞尔 t=0.5
+    act(() => {
+      store.setSelection([])
+      store.setHighlight(['bez-1'])
+      store.setFocus('bez-1')
+    })
+    rerender(<CanvasView store={store} lod="near" viewportScale={1} />)
+    const highlightD = container
+      .querySelector('[data-element-id="bez-1"] [data-role="highlight-ring"]')
+      ?.getAttribute('d')
+    const focusD = container
+      .querySelector('[data-element-id="bez-1"] [data-role="focus-ring"]')
+      ?.getAttribute('d')
+    expect(highlightD).toBe(lineD)
+    expect(focusD).toBe(lineD)
+
+    const pts = computeConnectorPathPoints(cnShape, targetShape, 'right', 'left')
+    const expectedMid = cubicBezierMidpoint(pts[0]!, pts.at(-1)!, 'right', 'left')
+    const labelGroup = container.querySelector(
+      '[data-element-id="bez-1"] [data-role="connector-label-group"] text',
+    )
+    expect(Number(labelGroup?.getAttribute('x'))).toBeCloseTo(expectedMid.x, 2)
   })
 })

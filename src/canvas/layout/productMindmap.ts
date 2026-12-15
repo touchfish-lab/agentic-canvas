@@ -182,10 +182,10 @@ export function layoutProductMindmap(spec: ProductMindmapSpec): SceneLayout {
   const headerHeight = 28
   const introText = spec.intro
   const introHeight =
-    introText === undefined ? 0 : measureTextHeight(introText, innerWidth, 13, 38, 72)
+    introText === undefined ? 0 : measureTextHeight(introText, innerWidth, 13, 38, 120)
   const suitableText = spec.suitableFor === undefined ? undefined : `适合人群：${spec.suitableFor}`
   const suitableHeight =
-    suitableText === undefined ? 0 : measureTextHeight(suitableText, innerWidth, 13, 34, 58)
+    suitableText === undefined ? 0 : measureTextHeight(suitableText, innerWidth, 13, 34, 86)
   const conclusionHeight =
     spec.conclusion === undefined ? 0 : measureTextHeight(spec.conclusion, innerWidth, 13, 64, 78)
 
@@ -208,15 +208,12 @@ export function layoutProductMindmap(spec: ProductMindmapSpec): SceneLayout {
 
   elements.push(
     shape(cardX, cardY, cardWidth, cardHeight, '', {
-      fill: '#f8fafc',
-      stroke: '#cbd5e1',
       strokeWidth: 1.4,
       borderRadius: 16,
     }),
     text(innerX, cardY + 20, innerWidth, headerHeight, '参数速览', {
       fontSize: 16,
       fontWeight: 700,
-      color: '#0f172a',
       textAlign: 'left',
     }),
   )
@@ -226,7 +223,7 @@ export function layoutProductMindmap(spec: ProductMindmapSpec): SceneLayout {
     elements.push(
       text(innerX, cursorY, innerWidth, introHeight, introText, {
         fontSize: 13,
-        color: '#475569',
+        opacity: 0.78,
         textAlign: 'left',
       }),
     )
@@ -239,13 +236,12 @@ export function layoutProductMindmap(spec: ProductMindmapSpec): SceneLayout {
     elements.push(
       text(innerX, y, 148, rowHeight, item.label, {
         fontSize: 13,
-        color: '#64748b',
+        opacity: 0.72,
         textAlign: 'left',
       }),
       text(innerX + 150, y, innerWidth - 150, rowHeight, item.value, {
         fontSize: 13,
         fontWeight: 600,
-        color: '#0f172a',
         textAlign: 'right',
       }),
     )
@@ -257,7 +253,7 @@ export function layoutProductMindmap(spec: ProductMindmapSpec): SceneLayout {
     elements.push(
       text(innerX, cursorY, innerWidth, suitableHeight, suitableText, {
         fontSize: 13,
-        color: '#475569',
+        opacity: 0.78,
         textAlign: 'left',
       }),
     )

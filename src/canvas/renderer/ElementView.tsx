@@ -37,13 +37,7 @@ import {
   type ElementAttribution,
   formatAttributionBadge,
 } from '../attribution'
-import {
-  connectorBoundingBoxFromPoints,
-  cubicBezierConnectorPath,
-  cubicBezierMidpoint,
-  polylineMidpoint,
-  roundedPolylinePath,
-} from './connectorPath'
+import { resolveConnectorPath } from './connectorPath'
 import {
   DEFAULT_CANVAS_VISUAL_THEME,
   FOCUS_PADDING,
@@ -53,16 +47,11 @@ import {
   type CanvasVisualTheme,
 } from './theme'
 
-/**
- * 按换行符与中英文视觉宽估算可用字号:文本超过框内可容纳行数时按比例缩小,再配合裁剪兜底。
- * 不依赖 DOM 测量,保证 jsdom/SSR 渲染稳定。
- */
-function fitFontSize(text: string, width: number, height: number, base: number): number {
-  if (text === '') return base
-  const padY = height <= 42 ? 4 : 10
-  const usableWidth = Math.max(1, width - 16)
-  const usableHeight = Math.max(1, height - padY)
-  const paragraphs = text.split(/\r?\n/)
+function estimateTextLines(
+  paragraphs: readonly string[],
+  usableWidth: number,
+  size: number,
+): number {
   let lineCount = 0
   for (const para of paragraphs) {
     if (para === '') {
@@ -73,11 +62,32 @@ function fitFontSize(text: string, width: number, height: number, base: number):
     for (const ch of para) {
       ems += ch.charCodeAt(0) > 255 ? 1.0 : 0.58
     }
-    lineCount += Math.max(1, Math.ceil((ems * base) / usableWidth))
+    lineCount += Math.max(1, Math.ceil((ems * size) / usableWidth))
   }
-  const maxLines = Math.max(1, Math.floor((usableHeight + 2) / (base * 1.32)))
-  if (lineCount <= maxLines) return base
-  return Math.max(9.5, Math.floor(((base * maxLines) / lineCount) * 2) / 2)
+  return lineCount
+}
+
+/**
+ * 按换行符与中英文视觉宽寻找能够容纳于框内的最大可用字号（以 0.5px 步进向下收敛），
+ * 避免线性比例公式在缩字同时减少折行数时造成过度缩字。不依赖 DOM 测量，保证 jsdom/SSR 稳定。
+ */
+function fitFontSize(text: string, width: number, height: number, base: number): number {
+  if (text === '') return base
+  const padY = height <= 42 ? 4 : 10
+  const usableWidth = Math.max(1, width - 16)
+  const usableHeight = Math.max(1, height - padY)
+  const paragraphs = text.split(/\r?\n/)
+  const minFont = Math.min(base, 11)
+  for (
+    let candidate = base;
+    candidate >= minFont;
+    candidate = Math.round((candidate - 0.5) * 2) / 2
+  ) {
+    const lines = estimateTextLines(paragraphs, usableWidth, candidate)
+    const maxLines = Math.max(1, Math.floor((usableHeight + 2) / (candidate * 1.28)))
+    if (lines <= maxLines) return candidate
+  }
+  return minFont
 }
 
 /**
@@ -501,17 +511,7 @@ function ConnectorElementView({
   const style = element.style
   const stroke = style.stroke ?? canvasTheme.connectorStroke
   const strokeWidth = lod === 'far' ? LOD_FAR_CONNECTOR_STROKE_WIDTH : (style.strokeWidth ?? 2)
-  const isBezier = style.pathStyle === 'bezier' && points.length >= 2
-  const startPoint = points[0]
-  const endPoint = points.at(-1)
-  const d =
-    isBezier && startPoint !== undefined && endPoint !== undefined
-      ? cubicBezierConnectorPath(startPoint, endPoint, element.fromAnchor, element.toAnchor)
-      : roundedPolylinePath(points)
-  const mid =
-    isBezier && startPoint !== undefined && endPoint !== undefined
-      ? cubicBezierMidpoint(startPoint, endPoint, element.fromAnchor, element.toAnchor)
-      : polylineMidpoint(points)
+  const { d, mid } = resolveConnectorPath(element, points)
   // 审查整改 5.6: 为每条连线生成独立描边色 marker, 不依赖 Safari 兼容性存疑的 context-stroke
   const startMarkerId = `connector-arrow-start-${element.id}`
   const endMarkerId = `connector-arrow-end-${element.id}`
@@ -754,12 +754,15 @@ function ElementViewBase({
     }
   }
 
-  const overlayBBox =
+  const connectorGeom =
     element.type === 'connector' && connectorPoints !== null
-      ? connectorBoundingBoxFromPoints(connectorPoints)
-      : computeBoundingBox(element.position, element.size)
+      ? resolveConnectorPath(element, connectorPoints)
+      : null
 
-  const connectorMid = connectorPoints !== null ? polylineMidpoint(connectorPoints) : overlayBBox
+  const overlayBBox =
+    connectorGeom !== null ? connectorGeom.bbox : computeBoundingBox(element.position, element.size)
+
+  const connectorMid = connectorGeom !== null ? connectorGeom.mid : overlayBBox
 
   return (
     <g
@@ -785,10 +788,10 @@ function ElementViewBase({
       )}
       {highlighted &&
         !selected &&
-        (element.type === 'connector' && connectorPoints !== null ? (
+        (connectorGeom !== null ? (
           <path
             data-role="highlight-ring"
-            d={roundedPolylinePath(connectorPoints)}
+            d={connectorGeom.d}
             fill="none"
             stroke={canvasTheme.highlightStroke ?? HIGHLIGHT_STROKE}
             strokeWidth={8}
@@ -812,10 +815,10 @@ function ElementViewBase({
         ))}
       {focused &&
         !selected &&
-        (element.type === 'connector' && connectorPoints !== null ? (
+        (connectorGeom !== null ? (
           <path
             data-role="focus-ring"
-            d={roundedPolylinePath(connectorPoints)}
+            d={connectorGeom.d}
             fill="none"
             stroke={canvasTheme.focusStroke ?? FOCUS_STROKE}
             strokeWidth={4.5}

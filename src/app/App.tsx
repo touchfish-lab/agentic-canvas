@@ -38,7 +38,7 @@ import {
 } from '../canvas/renderer/CanvasView'
 import { resolveLod } from '../canvas/renderer/lod'
 import { sceneChildrenBox } from '../canvas/renderer/sceneFrame'
-import { polylineMidpoint } from '../canvas/renderer/connectorPath'
+import { resolveConnectorPath } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import {
@@ -3924,7 +3924,7 @@ function WorkspaceShell({
         element.fromAnchor ?? 'auto',
         element.toAnchor ?? 'auto',
       )
-      const mid = polylineMidpoint(pts)
+      const mid = resolveConnectorPath(element, pts).mid
       setEditorPoint({
         x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
         y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
@@ -5305,7 +5305,7 @@ function WorkspaceShell({
         element.fromAnchor ?? 'auto',
         element.toAnchor ?? 'auto',
       )
-      const mid = polylineMidpoint(pts)
+      const mid = resolveConnectorPath(element, pts).mid
       setEditorPoint({
         x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
         y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
@@ -6006,7 +6006,7 @@ function WorkspaceShell({
                       element.fromAnchor ?? 'auto',
                       element.toAnchor ?? 'auto',
                     )
-                    const mid = polylineMidpoint(pts)
+                    const mid = resolveConnectorPath(element, pts).mid
                     setEditorPoint({
                       x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
                       y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),

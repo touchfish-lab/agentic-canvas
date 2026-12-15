@@ -551,12 +551,15 @@ export const createElementsHandler: BuiltinToolHandler = {
 
     // 自由建图护航：自动测算尺寸、声明式图布局与防重叠避让
     if (layout !== 'none' || autoSize || avoidOverlap) {
-      applyCreateElementsLayout(drafts, {
+      const layoutIssue = applyCreateElementsLayout(drafts, {
         layout,
         autoSize,
         avoidOverlap,
         existingElements: ctx.store.getDocument().elements,
       })
+      if (layoutIssue !== null) {
+        return invalidParams(call, layoutIssue)
+      }
     }
 
     // 语义校验通过后才分配真实 ID(不 bind):失败路径不产生任何绑定
@@ -634,12 +637,15 @@ export const createElementsHandler: BuiltinToolHandler = {
     }
 
     if (layout !== 'none' || autoSize || avoidOverlap) {
-      applyCreateElementsLayout(drafts, {
+      const layoutIssue = applyCreateElementsLayout(drafts, {
         layout,
         autoSize,
         avoidOverlap,
         existingElements: ctx.store.getDocument().elements,
       })
+      if (layoutIssue !== null) {
+        return { kind: 'error', error: invalidParams(call, layoutIssue) }
+      }
     }
 
     // 同执行路径的 ID 预分配,但不 bind、不构造事务、不写 store(dry-run 不产生任何副作用)

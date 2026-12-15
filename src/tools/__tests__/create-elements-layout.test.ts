@@ -330,4 +330,219 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
     if (!res.ok) expect(res.path).toBe('/layout')
     expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
   })
+
+  it('中大规模声明式图（layered-tb 14 链/40 节点、layered-lr 40 节点、radial 50 节点）与连续 3 批 grid 均零重叠且落在安全区，并单事务原子落库', async () => {
+    // 1) layered-tb 14 节点长链
+    {
+      const { store, registry, ctx } = setup()
+      const nodes = Array.from({ length: 14 }, (_, i) => ({
+        kind: 'shape',
+        tempId: `tmp-c-${i}`,
+        text: `步骤 ${i + 1}`,
+      }))
+      const edges = Array.from({ length: 13 }, (_, i) => ({
+        kind: 'connector',
+        tempId: `tmp-e-${i}`,
+        fromTempId: `tmp-c-${i}`,
+        toTempId: `tmp-c-${i + 1}`,
+      }))
+      const res = await registry.execute(
+        call({ layout: 'layered-tb', elements: [...nodes, ...edges] }),
+        ctx,
+      )
+      expect(res.ok).toBe(true)
+      if (res.ok) {
+        expect(res.transaction).toBeDefined()
+        expect(res.transaction!.origin).toBe('agent')
+        expect(res.transaction!.operations.every((op) => op.kind === 'create')).toBe(true)
+      }
+      const els = Object.values(store.getDocument().elements)
+      expect(hasAnyOverlap(els)).toBe(false)
+      expect(allInSafeBounds(els)).toBe(true)
+    }
+
+    // 2) layered-tb 40 节点树 + layered-lr 40 节点树
+    for (const layoutMode of ['layered-tb', 'layered-lr'] as const) {
+      const { store, registry, ctx } = setup()
+      const nodes = Array.from({ length: 40 }, (_, i) => ({
+        kind: 'shape',
+        tempId: `tmp-n-${i}`,
+        text: `节点 ${i + 1}`,
+      }))
+      const edges = Array.from({ length: 39 }, (_, i) => ({
+        kind: 'connector',
+        tempId: `tmp-ce-${i}`,
+        fromTempId: `tmp-n-${Math.floor(i / 3)}`,
+        toTempId: `tmp-n-${i + 1}`,
+      }))
+      const res = await registry.execute(
+        call({ layout: layoutMode, elements: [...nodes, ...edges] }),
+        ctx,
+      )
+      expect(res.ok).toBe(true)
+      const els = Object.values(store.getDocument().elements)
+      expect(hasAnyOverlap(els)).toBe(false)
+      expect(allInSafeBounds(els)).toBe(true)
+    }
+
+    // 3) radial 50 节点星形图
+    {
+      const { store, registry, ctx } = setup()
+      const nodes = Array.from({ length: 50 }, (_, i) => ({
+        kind: 'shape',
+        tempId: `tmp-r-${i}`,
+        text: i === 0 ? '核心' : `星点 ${i}`,
+      }))
+      const edges = Array.from({ length: 49 }, (_, i) => ({
+        kind: 'connector',
+        tempId: `tmp-re-${i}`,
+        fromTempId: 'tmp-r-0',
+        toTempId: `tmp-r-${i + 1}`,
+      }))
+      const res = await registry.execute(
+        call({ layout: 'radial', elements: [...nodes, ...edges] }),
+        ctx,
+      )
+      expect(res.ok).toBe(true)
+      const els = Object.values(store.getDocument().elements)
+      expect(hasAnyOverlap(els)).toBe(false)
+      expect(allInSafeBounds(els)).toBe(true)
+    }
+
+    // 4) 连续 3 批 layout:'grid' 各 5 节点 -> 零跨批重叠
+    {
+      const { store, registry, ctx } = setup()
+      for (let batch = 0; batch < 3; batch += 1) {
+        const res = await registry.execute(
+          call(
+            {
+              layout: 'grid',
+              elements: Array.from({ length: 5 }, (_, i) => ({
+                kind: 'shape',
+                tempId: `tmp-b${batch}-${i}`,
+                text: `批${batch + 1}-${i + 1}`,
+              })),
+            },
+            `call-grid-${batch}`,
+          ),
+          ctx,
+        )
+        expect(res.ok).toBe(true)
+      }
+      const els = Object.values(store.getDocument().elements)
+      expect(els).toHaveLength(15)
+      expect(hasAnyOverlap(els)).toBe(false)
+      expect(allInSafeBounds(els)).toBe(true)
+    }
+  })
+
+  it('avoidOverlap 拒绝超画布显式尺寸与画布已满时的重叠写入，且 reflow_scene 对 mindmap right 6×6 执行布局校验', async () => {
+    // 1) 超画布显式尺寸被拒绝，不落库
+    {
+      const { store, registry, ctx } = setup()
+      const oversized = await registry.execute(
+        call({
+          avoidOverlap: true,
+          elements: [
+            {
+              kind: 'shape',
+              tempId: 'tmp-huge',
+              position: { x: 100, y: 100 },
+              size: { width: 1400, height: 900 },
+              text: '超大节点',
+            },
+          ],
+        }),
+        ctx,
+      )
+      expect(oversized.ok).toBe(false)
+      expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
+    }
+
+    // 2) 存量画布几乎被单元素占满时，avoidOverlap 返回明确错误而不是静默重叠落库
+    {
+      const { store, registry, ctx } = setup()
+      await registry.execute(
+        call(
+          {
+            elements: [
+              {
+                kind: 'shape',
+                tempId: 'tmp-full',
+                position: { x: 40, y: 40 },
+                size: { width: 1120, height: 700 },
+                text: '占满画布',
+              },
+            ],
+          },
+          'call-full',
+        ),
+        ctx,
+      )
+      const blocked = await registry.execute(
+        call(
+          {
+            avoidOverlap: true,
+            elements: [
+              {
+                kind: 'shape',
+                tempId: 'tmp-n1',
+                position: { x: 100, y: 100 },
+                size: { width: 200, height: 80 },
+                text: '节点 1',
+              },
+            ],
+          },
+          'call-blocked',
+        ),
+        ctx,
+      )
+      expect(blocked.ok).toBe(false)
+      expect(Object.keys(store.getDocument().elements)).toHaveLength(1)
+    }
+
+    // 3) create_scene + reflow_scene 切换 layout:'right'（6×6）安全重排且全部元素在 1200×800 内
+    {
+      const { store, registry, ctx } = setup()
+      const created = await registry.execute(
+        {
+          callId: 'call-cs',
+          toolName: 'create_scene',
+          input: {
+            template: 'mindmap',
+            title: '初始导图',
+            root: '根',
+            layout: 'balanced',
+            branches: [{ label: 'A' }, { label: 'B' }],
+          },
+        },
+        ctx,
+      )
+      expect(created.ok).toBe(true)
+      const sceneEl = Object.values(store.getDocument().elements).find((el) => el.type === 'scene')!
+      const reflowed = await registry.execute(
+        {
+          callId: 'call-rf',
+          toolName: 'reflow_scene',
+          input: {
+            sceneId: sceneEl.id,
+            spec: {
+              template: 'mindmap',
+              title: '展开导图',
+              root: '根',
+              layout: 'right',
+              branches: Array.from({ length: 6 }, (_, i) => ({
+                label: `分支 ${i + 1}`,
+                children: Array.from({ length: 6 }, (_, j) => ({ label: `子 ${i + 1}-${j + 1}` })),
+              })),
+            },
+          },
+        },
+        ctx,
+      )
+      expect(reflowed.ok).toBe(true)
+      const all = Object.values(store.getDocument().elements)
+      expect(allInSafeBounds(all)).toBe(true)
+    }
+  })
 })
