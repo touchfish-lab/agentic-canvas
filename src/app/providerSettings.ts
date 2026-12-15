@@ -48,7 +48,60 @@ export interface ProviderProfileView {
 }
 
 export type WebSearchEngine =
-  'auto' | 'duckduckgo' | 'bing' | 'searxng' | 'tavily' | 'brave' | 'exa' | 'deepseek' | 'anthropic'
+  | 'auto'
+  | 'magpie'
+  | 'exa-mcp'
+  | 'baidu'
+  | 'sogou'
+  | 'duckduckgo'
+  | 'bing'
+  | 'searxng'
+  | 'tavily'
+  | 'brave'
+  | 'exa'
+  | 'deepseek'
+  | 'anthropic'
+
+/** 识别服务商地址是否指向 Magpie 网关（严格基于 URL 特征：路径含 `/mcp/magpie` 或本机默认端口 3425）。 */
+export function isLikelyMagpieProvider(baseURL: string): boolean {
+  const trimmed = baseURL.trim()
+  if (trimmed === '') return false
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    if (parsed.pathname.toLowerCase().includes('/mcp/magpie')) return true
+    const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    if (
+      (host === '127.0.0.1' || host === 'localhost' || host === '::1') &&
+      parsed.port === '3425'
+    ) {
+      return true
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+export function normalizeMagpieGatewayBaseURL(baseURL: string): string {
+  const trimmed = baseURL.trim()
+  if (trimmed === '') return 'http://127.0.0.1:3425'
+  try {
+    const parsed = new URL(trimmed)
+    const stripped = parsed.pathname
+      .replace(/\/+$/, '')
+      .replace(
+        /(?:\/anthropic\/v1|\/v1\/chat\/completions|\/v1\/responses|\/v1\/messages|\/v1)$/i,
+        '',
+      )
+    parsed.pathname = stripped
+    parsed.search = ''
+    parsed.hash = ''
+    return parsed.toString().replace(/\/+$/, '')
+  } catch {
+    return trimmed.replace(/\/+$/, '')
+  }
+}
 
 export interface WebSearchProviderMeta {
   readonly id: WebSearchEngine
@@ -105,9 +158,53 @@ export const WEB_SEARCH_PROVIDERS: readonly WebSearchProviderMeta[] = [
     defaultBaseURL: '',
     defaultModel: '',
     placeholderKey: '',
-    hint: '优先使用已配置搜索服务，未配置或失败时自动回退 DuckDuckGo / Bing 免密钥搜索',
+    hint: '优先使用已配置搜索服务或已开启复用的 Magpie 网关，未配置或失败时按 Exa 免费检索 / 百度 / 搜狗 / DuckDuckGo / Bing 自动回退并校验结果相关性',
     requiresApiKey: false,
     supportsBaseURL: false,
+    requiresModel: false,
+  },
+  {
+    id: 'magpie',
+    label: 'Magpie 网关',
+    defaultBaseURL: 'http://127.0.0.1:3425',
+    defaultModel: '',
+    placeholderKey: '可选，本机可留空；远程网关填写 gateway-key',
+    hint: '通过本机或自建 Magpie 网关的 /mcp/magpie/web-search 执行联网搜索，复用网关内已配置的搜索服务',
+    requiresApiKey: false,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'exa-mcp',
+    label: 'Exa 免费检索',
+    defaultBaseURL: 'https://mcp.exa.ai/mcp',
+    defaultModel: '',
+    placeholderKey: '可选，匿名免费额度耗尽时可填 Exa API Key',
+    hint: 'Exa 官方公开免密钥 MCP 语义检索（同 OpenCode / omp 方案），直接返回正文高亮摘要，无网页反爬冲突',
+    requiresApiKey: false,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'baidu',
+    label: '百度网页',
+    defaultBaseURL: 'https://www.baidu.com',
+    defaultModel: '',
+    placeholderKey: '',
+    hint: '免 API Key 中文及通用网页检索，直连稳定且返回真实目标链接',
+    requiresApiKey: false,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'sogou',
+    label: '搜狗网页',
+    defaultBaseURL: 'https://www.sogou.com',
+    defaultModel: '',
+    placeholderKey: '',
+    hint: '免 API Key 网页检索，适合中文资讯与百科资料查询',
+    requiresApiKey: false,
+    supportsBaseURL: true,
     requiresModel: false,
   },
   {

@@ -13,8 +13,11 @@ import { ProviderRuntime } from '../../runtime/providers/runtime'
 import type { ProviderAdapter, ProviderMessage } from '../../runtime/providers/types'
 import {
   AgentHarness,
+  DEFAULT_MAX_STEPS,
+  DEFAULT_MAX_TURN_DURATION_MS,
   countDeleteTargets,
   extractDeleteTargetIds,
+  formatTurnDurationLabel,
   runAfterToolCallWaterfall,
   runBeforeToolCallWaterfall,
   shouldRequireDestructiveDeleteConfirm,
@@ -196,6 +199,107 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
       step: 2,
     })
     expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'max_steps' })
+  })
+
+  it('默认不限制 12 步上限（连续 15 步正常完成），默认时长上限为 10 分钟（#319）', async () => {
+    expect(DEFAULT_MAX_STEPS).toBe(Number.POSITIVE_INFINITY)
+    expect(DEFAULT_MAX_TURN_DURATION_MS).toBe(10 * 60 * 1000)
+    expect(formatTurnDurationLabel(10 * 60 * 1000)).toBe('10 分钟')
+    expect(formatTurnDurationLabel(30 * 1000)).toBe('30 秒')
+
+    let seq = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        seq += 1
+        if (seq <= 15) {
+          yield { kind: 'tool-call' as const, call: makeCall(`step-${seq}`) }
+          yield { kind: 'done' as const }
+          return
+        }
+        yield { kind: 'text-delta' as const, text: '全部 15 步已完成' }
+        yield { kind: 'done' as const }
+      },
+    }
+
+    const executeTool = vi.fn(async (toolCall: ToolCall) => makeOk(toolCall))
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool,
+    })
+
+    const events = await collect(harness.send('执行复杂多步建图'))
+
+    expect(executeTool).toHaveBeenCalledTimes(15)
+    expect(events.some((e) => e.kind === 'guard-triggered')).toBe(false)
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'completed' })
+  })
+
+  it('超过 maxTurnDurationMs 时长上限时自动中止并产出 stopReason: max_duration（#319）', async () => {
+    let seq = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        seq += 1
+        yield { kind: 'tool-call' as const, call: makeCall(`slow-${seq}`) }
+        yield { kind: 'done' as const }
+      },
+    }
+
+    const executeTool = vi.fn(async (toolCall: ToolCall) => {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      return makeOk(toolCall)
+    })
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool,
+      maxTurnDurationMs: 40,
+    })
+
+    const events = await collect(harness.send('持续慢速执行'))
+
+    const guardEvent = events.find((e) => e.kind === 'guard-triggered')
+    expect(guardEvent).toMatchObject({
+      kind: 'guard-triggered',
+      reason: 'max_duration',
+    })
+    expect(guardEvent?.kind === 'guard-triggered' ? guardEvent.message : '').toContain('时长上限')
+    expect(events.some((e) => e.kind === 'turn-aborted')).toBe(false)
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'max_duration' })
+  })
+
+  it('单次上游请求挂起超过 maxTurnDurationMs 时立即中断并产出 max_duration（#319）', async () => {
+    let signalAborted = false
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        await new Promise<void>((_resolve, reject) => {
+          request.signal?.addEventListener('abort', () => {
+            signalAborted = true
+            const err = new Error('aborted by timeout')
+            err.name = 'AbortError'
+            reject(err)
+          })
+        })
+        yield { kind: 'done' as const }
+      },
+    }
+
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool: vi.fn(async (toolCall: ToolCall) => makeOk(toolCall)),
+      maxTurnDurationMs: 35,
+    })
+
+    const events = await collect(harness.send('请求一直卡住'))
+
+    expect(signalAborted).toBe(true)
+    expect(events.some((e) => e.kind === 'turn-aborted')).toBe(false)
+    expect(events.find((e) => e.kind === 'guard-triggered')).toMatchObject({
+      kind: 'guard-triggered',
+      reason: 'max_duration',
+    })
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'max_duration' })
   })
 
   it('连续 3 次触发相同工具报错自动熔断并发出 stopReason: loop_detected', async () => {

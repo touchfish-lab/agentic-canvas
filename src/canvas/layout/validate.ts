@@ -4,6 +4,9 @@ import type { CanvasElement } from '../../shared/element'
 import { computeBoundingBox } from '../../shared/geometry'
 import type {
   ComparisonTableSpec,
+  MindmapLayoutMode,
+  MindmapNode,
+  MindmapSpec,
   ProductMindmapSpec,
   SceneLayout,
   EditorialArtDirection,
@@ -458,6 +461,132 @@ function validateComparisonTable(raw: Record<string, unknown>): SceneSpecValidat
   return { ok: true, spec }
 }
 
+const MAX_MINDMAP_DEPTH = 3
+const MAX_MINDMAP_CHILDREN = 6
+const MAX_MINDMAP_TOTAL_NODES = 48
+
+function validateMindmapNodes(
+  rawList: unknown,
+  basePath: string,
+  depth: number,
+  counter: { count: number },
+  minCount: number,
+  maxCount: number,
+): SceneValidationIssue | MindmapNode[] {
+  if (!Array.isArray(rawList) || rawList.length < minCount || rawList.length > maxCount) {
+    return {
+      path: basePath,
+      message:
+        minCount > 0
+          ? `branches 必须是 ${minCount} 到 ${maxCount} 项数组`
+          : `children 最多包含 ${maxCount} 项`,
+    }
+  }
+  const parsed: MindmapNode[] = []
+  const siblingLabels = new Set<string>()
+  for (let index = 0; index < rawList.length; index += 1) {
+    const item = rawList[index]
+    const itemPath = `${basePath}/${index}`
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      return { path: itemPath, message: '分支节点必须是对象' }
+    }
+    const record = item as Record<string, unknown>
+    const label = nonEmpty(record.label, `${itemPath}/label`, '分支名称', 40)
+    if (isIssue(label)) return label
+    if (siblingLabels.has(label)) {
+      return { path: `${itemPath}/label`, message: `同层分支名称 '${label}' 重复` }
+    }
+    siblingLabels.add(label)
+    counter.count += 1
+    if (counter.count > MAX_MINDMAP_TOTAL_NODES) {
+      return {
+        path: itemPath,
+        message: `思维导图节点总数不能超过 ${MAX_MINDMAP_TOTAL_NODES} 个`,
+      }
+    }
+
+    let detail: string | undefined
+    if (record.detail !== undefined && record.detail !== '') {
+      const parsedDetail = nonEmpty(record.detail, `${itemPath}/detail`, '分支说明', 120)
+      if (isIssue(parsedDetail)) return parsedDetail
+      detail = parsedDetail
+    }
+
+    let children: MindmapNode[] | undefined
+    if (record.children !== undefined) {
+      if (!Array.isArray(record.children)) {
+        return { path: `${itemPath}/children`, message: 'children 必须是数组' }
+      }
+      if (record.children.length > 0) {
+        if (depth >= MAX_MINDMAP_DEPTH) {
+          return {
+            path: `${itemPath}/children`,
+            message: `思维导图最多支持 ${MAX_MINDMAP_DEPTH} 级分支`,
+          }
+        }
+        const parsedChildren = validateMindmapNodes(
+          record.children,
+          `${itemPath}/children`,
+          depth + 1,
+          counter,
+          0,
+          MAX_MINDMAP_CHILDREN,
+        )
+        if (isIssue(parsedChildren)) return parsedChildren
+        children = parsedChildren
+      }
+    }
+
+    parsed.push({
+      label,
+      ...(detail === undefined ? {} : { detail }),
+      ...(children === undefined ? {} : { children }),
+    })
+  }
+  return parsed
+}
+
+/** mindmap:通用多层级思维导图校验（不强制 specs 参数卡）。 */
+function validateMindmap(raw: Record<string, unknown>): SceneSpecValidation {
+  const title = nonEmpty(raw.title, '/title', '标题', 80)
+  if (isIssue(title)) return { ok: false, issue: title }
+  const subtitle =
+    raw.subtitle === undefined || raw.subtitle === ''
+      ? undefined
+      : nonEmpty(raw.subtitle, '/subtitle', '副标题', 100)
+  if (isIssue(subtitle)) return { ok: false, issue: subtitle }
+  const root =
+    raw.root === undefined || raw.root === ''
+      ? title.slice(0, 40)
+      : nonEmpty(raw.root, '/root', '根节点', 40)
+  if (isIssue(root)) return { ok: false, issue: root }
+
+  let layout: MindmapLayoutMode | undefined
+  if (raw.layout !== undefined && raw.layout !== '') {
+    if (raw.layout !== 'balanced' && raw.layout !== 'right') {
+      return {
+        ok: false,
+        issue: { path: '/layout', message: "layout 只支持 'balanced' 或 'right'" },
+      }
+    }
+    layout = raw.layout
+  }
+
+  const counter = { count: 0 }
+  const branches = validateMindmapNodes(raw.branches, '/branches', 1, counter, 2, 10)
+  if (isIssue(branches)) return { ok: false, issue: branches }
+
+  const spec: MindmapSpec = {
+    template: 'mindmap',
+    title,
+    root,
+    ...(subtitle === undefined ? {} : { subtitle }),
+    ...(layout === undefined ? {} : { layout }),
+    branches,
+  }
+  return { ok: true, spec }
+}
+
 /** 只接受当前支持的模板;未知模板明确拒绝,不做静默降级。 */
 export function validateSceneSpec(input: unknown): SceneSpecValidation {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
@@ -465,6 +594,7 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
   }
   const raw = input as Record<string, unknown>
   if (
+    raw.template !== 'mindmap' &&
     raw.template !== 'product-mindmap' &&
     raw.template !== 'product-poster' &&
     raw.template !== 'comparison-table' &&
@@ -476,11 +606,14 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
       issue: {
         path: '/template',
         message:
-          "template 只支持 'product-mindmap' / 'product-poster' / 'comparison-table' / 'timeline' / 'editorial-poster'",
+          "template 只支持 'mindmap' / 'product-mindmap' / 'product-poster' / 'comparison-table' / 'timeline' / 'editorial-poster'",
       },
     }
   }
   const template = raw.template
+  if (template === 'mindmap') {
+    return validateMindmap(raw)
+  }
   if (template === 'comparison-table') {
     return validateComparisonTable(raw)
   }

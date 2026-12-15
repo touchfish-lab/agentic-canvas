@@ -171,4 +171,46 @@ describe('product-mindmap 布局', () => {
     expect(subtitleEl?.style.color).toBeUndefined()
     expect(conclusionEl?.size.height).toBeGreaterThanOrEqual(60)
   })
+
+  it('右侧参数卡高度贴合实际内容无大片空白，且长适合人群留足多行高度', () => {
+    const longSuitable: ProductMindmapSpec = {
+      ...spec,
+      suitableFor: '计算机专业本科生、考研复试备考者、后端开发工程师与网络运维从业人员',
+    }
+    const layout = layoutProductMindmap(longSuitable)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+    const suitableEl = layout.elements.find(
+      (el) => el.type === 'text' && el.text.startsWith('适合人群：'),
+    )
+    const conclusionEl = layout.elements.find(
+      (el) => el.type === 'shape' && el.text === longSuitable.conclusion,
+    )
+    expect(suitableEl).toBeDefined()
+    expect(conclusionEl).toBeDefined()
+    expect(suitableEl!.size.height).toBeGreaterThanOrEqual(40)
+    // 适合人群底部到结论胶囊顶部的间距紧凑，不出现 150px+ 空白洞
+    const gap = conclusionEl!.position.y - (suitableEl!.position.y + suitableEl!.size.height)
+    expect(gap).toBeGreaterThanOrEqual(8)
+    expect(gap).toBeLessThan(60)
+  })
+
+  it('2 分支重排保持左上角 (8..128, 120..180) 空白以兼容 Scene Frame 拖出重排', () => {
+    const twoBranch: ProductMindmapSpec = {
+      ...spec,
+      branches: spec.branches.slice(0, 2),
+      specs: spec.specs.slice(0, 1),
+    }
+    const layout = layoutProductMindmap(twoBranch)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+    const overlapsTopLeft = layout.elements.some((el) => {
+      if (el.type === 'connector') return false
+      return (
+        el.position.x < 128 &&
+        el.position.x + el.size.width > 8 &&
+        el.position.y < 180 &&
+        el.position.y + el.size.height > 120
+      )
+    })
+    expect(overlapsTopLeft).toBe(false)
+  })
 })

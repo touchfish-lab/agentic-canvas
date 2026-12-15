@@ -4,7 +4,7 @@
  * 职责边界:
  * - 拥有一次 turn 的完整 Runtime 消费与 tool-call/resume 循环;
  * - 支持 DSH 风格 beforeToolCall / afterToolCall 插件中间件瀑布流;
- * - 内置单轮 maxSteps 步数预算与连续相同工具报错死循环熔断器，明确产出 stopReason;
+ * - 内置单轮默认 10 分钟运行时长上限（maxTurnDurationMs）、可选 maxSteps 步数上限与连续相同工具报错死循环熔断器，明确产出 stopReason;
  * - 支持运行中实时 Steering（harness.steer），无需强行中止即可在下一步注入纠偏指令;
  * - UI 只消费 HarnessEvent,不直接 for-await Runtime;
  * - session/记忆由插件观察事件后写入,harness 本身不持有 UI 状态。
@@ -17,7 +17,8 @@ import { planStep, type StepPlanner } from '../runtime/step-planner'
 import type { SteppableRuntime } from '../runtime/step-runtime'
 import {
   DEFAULT_MAX_CONSECUTIVE_TOOL_ERRORS,
-  DEFAULT_MAX_STEPS,
+  DEFAULT_MAX_TURN_DURATION_MS,
+  formatTurnDurationLabel,
   runAfterToolCallWaterfall,
   runBeforeToolCallWaterfall,
   toolErrorSignature,
@@ -72,6 +73,13 @@ function abortedToolResult(call: ToolCall): ToolExecutionResult {
   }
 }
 
+interface ActiveTurn {
+  readonly id: string
+  readonly controller: AbortController
+  readonly startedAt: number
+  timedOut: boolean
+}
+
 export class AgentHarness {
   private readonly runtime: AgentHarnessDeps['runtime']
   private readonly executeTool: AgentHarnessDeps['executeTool']
@@ -80,7 +88,8 @@ export class AgentHarness {
   private readonly history?: () => readonly AgentHistoryMessage[]
   private readonly context?: () => ContextSnapshot | undefined
   private readonly stepPlanner: StepPlanner
-  private readonly maxSteps: number
+  private readonly maxSteps: number | null
+  private readonly maxTurnDurationMs: number | null
   private readonly maxConsecutiveToolErrors: number
   /** Runtime 若支持注入取消信号,stop() 才能中断卡住的上游请求。 */
   private readonly abortable:
@@ -89,7 +98,7 @@ export class AgentHarness {
         clearAbortSignal?(signal: AbortSignal | undefined): void
       }
     | undefined
-  private activeTurn: { id: string; controller: AbortController } | null = null
+  private activeTurn: ActiveTurn | null = null
   private lastInput: { readonly text: string; readonly images?: readonly AgentImage[] } | null =
     null
   /** 本轮 create_elements 已尝试创建的散元素数(含被门禁拒绝的调用)。 */
@@ -108,14 +117,21 @@ export class AgentHarness {
     this.context = deps.context
     this.lastInput = deps.initialLastInput ?? null
     this.stepPlanner = deps.stepPlanner ?? planStep
-    this.maxSteps = Math.max(
-      1,
-      Math.floor(
-        typeof deps.maxSteps === 'number' && Number.isFinite(deps.maxSteps)
-          ? deps.maxSteps
-          : DEFAULT_MAX_STEPS,
-      ),
-    )
+    this.maxSteps =
+      typeof deps.maxSteps === 'number' && Number.isFinite(deps.maxSteps)
+        ? Math.max(1, Math.floor(deps.maxSteps))
+        : null
+    this.maxTurnDurationMs =
+      deps.maxTurnDurationMs === Number.POSITIVE_INFINITY
+        ? null
+        : Math.max(
+            1,
+            Math.floor(
+              typeof deps.maxTurnDurationMs === 'number' && Number.isFinite(deps.maxTurnDurationMs)
+                ? deps.maxTurnDurationMs
+                : DEFAULT_MAX_TURN_DURATION_MS,
+            ),
+          )
     this.maxConsecutiveToolErrors = Math.max(
       1,
       Math.floor(
@@ -261,11 +277,39 @@ export class AgentHarness {
 
   private flushDroppedSteers(
     turnId: string,
-    reason: 'max_steps' | 'loop_detected' | 'error' | 'aborted' | 'turn_ended',
+    reason: 'max_steps' | 'max_duration' | 'loop_detected' | 'error' | 'aborted' | 'turn_ended',
   ): HarnessEvent | null {
     if (this.steerQueue.length === 0) return null
     const texts = this.steerQueue.splice(0)
     return this.emit({ kind: 'steer-dropped', turnId, texts, reason })
+  }
+
+  private hasTurnTimedOut(turn: ActiveTurn): boolean {
+    if (turn.timedOut) return true
+    if (this.maxTurnDurationMs !== null && Date.now() - turn.startedAt >= this.maxTurnDurationMs) {
+      turn.timedOut = true
+      return true
+    }
+    return false
+  }
+
+  private *finishWithTimeout(turn: ActiveTurn, step: number): Iterable<HarnessEvent> {
+    const label =
+      this.maxTurnDurationMs === null
+        ? formatTurnDurationLabel(DEFAULT_MAX_TURN_DURATION_MS)
+        : formatTurnDurationLabel(this.maxTurnDurationMs)
+    const reasonMsg = `已达到单轮最大运行时长上限（${label}），已安全停止`
+    yield this.emit({
+      kind: 'guard-triggered',
+      turnId: turn.id,
+      reason: 'max_duration',
+      message: reasonMsg,
+      step,
+    })
+    const dropped = this.flushDroppedSteers(turn.id, 'max_duration')
+    if (dropped !== null) yield dropped
+    if (!turn.controller.signal.aborted) turn.controller.abort()
+    yield this.emit({ kind: 'turn-finished', turnId: turn.id, stopReason: 'max_duration' })
   }
 
   private emit(event: HarnessEvent): HarnessEvent {
@@ -340,22 +384,23 @@ export class AgentHarness {
 
     const turnId = createTurnId()
     const controller = new AbortController()
+    const turn: ActiveTurn = { id: turnId, controller, startedAt: Date.now(), timedOut: false }
     this.createdElementsInTurn = 0
     this.currentStep = 0
     this.steerQueue = []
-    this.activeTurn = { id: turnId, controller }
+    this.activeTurn = turn
     this.lastInput = { text: input, ...(images.length === 0 ? {} : { images }) }
     this.abortable?.setAbortSignal(controller.signal)
-    return this.runTurn(turnId, input, images, controller, options.retry === true)
+    return this.runTurn(turn, input, images, options.retry === true)
   }
 
   private async *runTurn(
-    turnId: string,
+    turn: ActiveTurn,
     input: string,
     images: readonly AgentImage[],
-    controller: AbortController,
     isRetry: boolean,
   ): AsyncIterable<HarnessEvent> {
+    const { id: turnId, controller } = turn
     // 必须在 turn-started 之前取历史:SessionRecorder 会在 turn-started 时写入当前 user
     let priorHistory: readonly AgentHistoryMessage[] | undefined
     let turnContext: ContextSnapshot | undefined
@@ -383,9 +428,19 @@ export class AgentHarness {
       yield this.emit({ kind: 'context-snapshot', turnId, context: turnContext })
     }
 
+    const timeoutHandle =
+      this.maxTurnDurationMs === null
+        ? null
+        : setTimeout(() => {
+            if (!controller.signal.aborted) {
+              turn.timedOut = true
+              controller.abort()
+            }
+          }, this.maxTurnDurationMs)
+
     try {
       if (isSteppableRuntime(this.runtime)) {
-        yield* this.runStepTurn(turnId, input, images, priorHistory, turnContext, controller)
+        yield* this.runStepTurn(turn, input, images, priorHistory, turnContext)
         return
       }
       this.currentStep = 1
@@ -402,7 +457,11 @@ export class AgentHarness {
         ...(turnContext === undefined ? {} : { context: turnContext.text }),
         ...(turnContext === undefined ? {} : { contextHash: turnContext.hash }),
       })) {
-        if (controller.signal.aborted) {
+        if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
+          if (this.hasTurnTimedOut(turn)) {
+            yield* this.finishWithTimeout(turn, this.currentStep)
+            return
+          }
           const dropped = this.flushDroppedSteers(turnId, 'aborted')
           if (dropped !== null) yield dropped
           yield this.emit({ kind: 'turn-aborted', turnId })
@@ -448,8 +507,13 @@ export class AgentHarness {
             const effectiveStep = requestSteps > 0 ? requestSteps : toolCallsCount
             this.currentStep = effectiveStep
 
-            // 在第 (maxSteps + 1) 步工具真正执行前拦截，避免第 maxSteps 步的最终回复被误杀
-            if (effectiveStep > this.maxSteps) {
+            if (this.hasTurnTimedOut(turn)) {
+              yield* this.finishWithTimeout(turn, effectiveStep)
+              return
+            }
+
+            // 仅在显式配置 maxSteps 时，于第 (maxSteps + 1) 步工具真正执行前拦截
+            if (this.maxSteps !== null && effectiveStep > this.maxSteps) {
               const reasonMsg = `已达到单轮最大步数上限（${this.maxSteps} 步），已安全停止以避免无限循环`
               yield this.emit({
                 kind: 'guard-triggered',
@@ -473,9 +537,8 @@ export class AgentHarness {
               step: this.currentStep,
             })
 
-            // 工具执行前再检查一次:await 期间用户可能已 stop 或切换画布,
-            // 此时执行工具会写进别的画布/已关闭的文档。
-            if (controller.signal.aborted) {
+            // 工具执行前再检查一次:await 期间用户可能已 stop、切换画布或单轮超时
+            if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
               yield this.emit({
                 kind: 'tool-finished',
                 turnId,
@@ -484,6 +547,10 @@ export class AgentHarness {
                 step: this.currentStep,
                 durationMs: 0,
               })
+              if (this.hasTurnTimedOut(turn)) {
+                yield* this.finishWithTimeout(turn, this.currentStep)
+                return
+              }
               const dropped = this.flushDroppedSteers(turnId, 'aborted')
               if (dropped !== null) yield dropped
               yield this.emit({ kind: 'turn-aborted', turnId })
@@ -507,7 +574,11 @@ export class AgentHarness {
               durationMs,
             })
 
-            if (controller.signal.aborted) {
+            if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
+              if (this.hasTurnTimedOut(turn)) {
+                yield* this.finishWithTimeout(turn, this.currentStep)
+                return
+              }
               const dropped = this.flushDroppedSteers(turnId, 'aborted')
               if (dropped !== null) yield dropped
               yield this.emit({ kind: 'turn-aborted', turnId })
@@ -611,6 +682,10 @@ export class AgentHarness {
       }
 
       // Runtime 流没有显式 turn-done 时的兜底
+      if (this.hasTurnTimedOut(turn)) {
+        yield* this.finishWithTimeout(turn, this.currentStep)
+        return
+      }
       const dropped = this.flushDroppedSteers(
         turnId,
         controller.signal.aborted ? 'aborted' : converseHadError ? 'error' : 'turn_ended',
@@ -622,9 +697,14 @@ export class AgentHarness {
           : { kind: 'turn-finished', turnId, stopReason: converseHadError ? 'error' : 'completed' },
       )
     } catch (error) {
+      if (this.hasTurnTimedOut(turn)) {
+        yield* this.finishWithTimeout(turn, this.currentStep)
+        return
+      }
       const message = error instanceof Error ? error.message : String(error)
       yield this.emit({ kind: 'turn-failed', turnId, message })
     } finally {
+      if (timeoutHandle !== null) clearTimeout(timeoutHandle)
       this.steerQueue = []
       if (this.activeTurn?.id === turnId) this.activeTurn = null
       // 优先按 identity 清理,避免抹掉后一轮刚注入的信号
@@ -637,13 +717,13 @@ export class AgentHarness {
   }
 
   private async *runStepTurn(
-    turnId: string,
+    turn: ActiveTurn,
     input: string,
     images: readonly AgentImage[],
     priorHistory: readonly AgentHistoryMessage[] | undefined,
     turnContext: ContextSnapshot | undefined,
-    controller: AbortController,
   ): AsyncIterable<HarnessEvent> {
+    const { id: turnId, controller } = turn
     const runtime = this.runtime as AgentHarnessDeps['runtime'] & SteppableRuntime
     const episode = runtime.beginTurn({
       message: input,
@@ -662,6 +742,10 @@ export class AgentHarness {
       let latestContext = turnContext
 
       while (true) {
+        if (this.hasTurnTimedOut(turn)) {
+          yield* this.finishWithTimeout(turn, step)
+          return
+        }
         step += 1
         this.currentStep = step
 
@@ -671,6 +755,16 @@ export class AgentHarness {
         }
 
         const prepared = await runtime.prepareStep(this.stepPlanner)
+        if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
+          if (this.hasTurnTimedOut(turn)) {
+            yield* this.finishWithTimeout(turn, step)
+            return
+          }
+          const dropped = this.flushDroppedSteers(turnId, 'aborted')
+          if (dropped !== null) yield dropped
+          yield this.emit({ kind: 'turn-aborted', turnId })
+          return
+        }
         const prefix =
           prepared.compaction.summary === undefined
             ? undefined
@@ -722,7 +816,11 @@ export class AgentHarness {
         let stepHadError = false
         let loopDetectedMessage: string | null = null
         for await (const event of runtime.streamStep()) {
-          if (controller.signal.aborted) {
+          if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
+            if (this.hasTurnTimedOut(turn)) {
+              yield* this.finishWithTimeout(turn, step)
+              return
+            }
             const dropped = this.flushDroppedSteers(turnId, 'aborted')
             if (dropped !== null) yield dropped
             yield this.emit({ kind: 'turn-aborted', turnId })
@@ -819,7 +917,7 @@ export class AgentHarness {
                 episode: event.episode,
                 step,
               })
-              if (controller.signal.aborted) {
+              if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
                 yield this.emit({
                   kind: 'tool-finished',
                   turnId,
@@ -828,6 +926,10 @@ export class AgentHarness {
                   step,
                   durationMs: 0,
                 })
+                if (this.hasTurnTimedOut(turn)) {
+                  yield* this.finishWithTimeout(turn, step)
+                  return
+                }
                 const dropped = this.flushDroppedSteers(turnId, 'aborted')
                 if (dropped !== null) yield dropped
                 yield this.emit({ kind: 'turn-aborted', turnId })
@@ -851,7 +953,11 @@ export class AgentHarness {
                 durationMs,
               })
 
-              if (controller.signal.aborted) {
+              if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
+                if (this.hasTurnTimedOut(turn)) {
+                  yield* this.finishWithTimeout(turn, step)
+                  return
+                }
                 const dropped = this.flushDroppedSteers(turnId, 'aborted')
                 if (dropped !== null) yield dropped
                 yield this.emit({ kind: 'turn-aborted', turnId })
@@ -887,7 +993,11 @@ export class AgentHarness {
               break
           }
         }
-        if (controller.signal.aborted) {
+        if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
+          if (this.hasTurnTimedOut(turn)) {
+            yield* this.finishWithTimeout(turn, step)
+            return
+          }
           const dropped = this.flushDroppedSteers(turnId, 'aborted')
           if (dropped !== null) yield dropped
           yield this.emit({ kind: 'turn-aborted', turnId })
@@ -912,20 +1022,29 @@ export class AgentHarness {
           yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'error' })
           return
         }
+        const reachedMaxSteps = this.maxSteps !== null && step >= this.maxSteps
         if (!hasTools) {
-          // 若在纯文本输出期间收到了用户的实时 Steering 且仍在步数预算内，则继续下一步响应纠偏
-          if (this.steerQueue.length > 0 && step < this.maxSteps) {
+          // 若在纯文本输出期间收到了用户的实时 Steering 且仍在预算内，则继续下一步响应纠偏
+          if (this.steerQueue.length > 0 && !reachedMaxSteps && !this.hasTurnTimedOut(turn)) {
             continue
           }
           const dropped = this.flushDroppedSteers(
             turnId,
-            step >= this.maxSteps ? 'max_steps' : 'turn_ended',
+            this.hasTurnTimedOut(turn)
+              ? 'max_duration'
+              : reachedMaxSteps
+                ? 'max_steps'
+                : 'turn_ended',
           )
           if (dropped !== null) yield dropped
           yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'completed' })
           return
         }
-        if (step >= this.maxSteps) {
+        if (this.hasTurnTimedOut(turn)) {
+          yield* this.finishWithTimeout(turn, step)
+          return
+        }
+        if (this.maxSteps !== null && step >= this.maxSteps) {
           const reasonMsg = `已达到单轮最大步数上限（${this.maxSteps} 步），已安全停止以避免无限循环`
           yield this.emit({
             kind: 'guard-triggered',

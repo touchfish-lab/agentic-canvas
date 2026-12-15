@@ -229,4 +229,118 @@ describe('PR-B 应用内供应商配置与热切换集成测试', () => {
       'https://api.anthropic.com/v1',
     )
   })
+
+  it('搜索设置页展示 Exa 免费检索/百度/搜狗选项，且未自定义地址时测试请求不携带默认 baseURL', async () => {
+    const testPayloads: Array<Record<string, unknown>> = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/settings/providers/search-test') && init?.method === 'POST') {
+        testPayloads.push(JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>)
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            latencyMs: 120,
+            engine: 'baidu',
+            resultCount: 2,
+            message: '百度网页搜索可用（2 条结果）',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify(makeSettingsResponse()), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
+    fireEvent.click(await screen.findByRole('tab', { name: '搜索' }))
+
+    expect(await screen.findByTestId('websearch-auto-note')).toHaveTextContent('Exa 公开 MCP')
+    expect(screen.getByTestId('websearch-engine-exa-mcp')).toHaveTextContent('Exa 免费检索')
+    expect(screen.getByTestId('websearch-engine-baidu')).toHaveTextContent('百度网页')
+    expect(screen.getByTestId('websearch-engine-sogou')).toHaveTextContent('搜狗网页')
+
+    // 切换至百度网页且不改地址 -> 点击测试搜索不应冗余透传默认 baseURL
+    fireEvent.click(screen.getByTestId('websearch-engine-baidu'))
+    fireEvent.click(screen.getByTestId('websearch-test-btn'))
+    expect((await screen.findByTestId('websearch-test-result')).textContent).toContain('百度网页')
+    expect(testPayloads).toEqual([{ engine: 'baidu' }])
+  })
+
+  it('模型页仅对命中 Magpie URL 的自定义服务商展示复用开关，搜索页支持配置并提交 Magpie 网关', async () => {
+    const savedWebSearchPayloads: Array<Record<string, unknown>> = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/settings/providers') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body ?? '{}')) as {
+          webSearch?: Record<string, unknown>
+        }
+        if (body.webSearch !== undefined) {
+          savedWebSearchPayloads.push(body.webSearch)
+        }
+        return new Response(
+          JSON.stringify(
+            makeSettingsResponse({
+              webSearch: {
+                configured: true,
+                enabled: true,
+                source: 'file',
+                engine: 'magpie',
+                baseURL: 'https://gw.example.com',
+                model: '',
+                hasApiKey: false,
+                apiKeyMasked: '',
+              },
+            }),
+          ),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response(
+        JSON.stringify(
+          makeSettingsResponse({
+            activePreset: 'custom-openai',
+            baseURL: 'http://127.0.0.1:3425/v1',
+          }),
+        ),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
+
+    // 自定义服务商：名称写 Magpie 但地址为第三方域名时不出现复用开关；改为 127.0.0.1:3425 时出现
+    fireEvent.click(await screen.findByTestId('provider-preset-custom'))
+    fireEvent.change(screen.getByTestId('provider-base-url-input'), {
+      target: { value: 'https://thirdparty.example.com/v1' },
+    })
+    expect(screen.queryByText('联网搜索复用此 Magpie 网关')).toBeNull()
+
+    fireEvent.change(screen.getByTestId('provider-base-url-input'), {
+      target: { value: 'http://127.0.0.1:3425/v1' },
+    })
+    expect(screen.getByText('联网搜索复用此 Magpie 网关')).toBeTruthy()
+
+    // 切换到搜索 tab 选择 Magpie 网关、填写远程网关地址并保存
+    fireEvent.click(screen.getByRole('tab', { name: '搜索' }))
+    fireEvent.click(await screen.findByTestId('websearch-engine-magpie'))
+    fireEvent.change(screen.getByTestId('websearch-base-url-input'), {
+      target: { value: 'https://gw.example.com/v1' },
+    })
+    fireEvent.click(screen.getByTestId('websearch-save-btn'))
+
+    await waitFor(() => {
+      expect(savedWebSearchPayloads).toEqual([
+        {
+          enabled: true,
+          engine: 'magpie',
+          baseURL: 'https://gw.example.com/v1',
+          model: '',
+        },
+      ])
+    })
+  })
 })

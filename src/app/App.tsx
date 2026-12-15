@@ -22,6 +22,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { createCanvasStore, deriveAuditTrail, hydrateStoreTransactions } from '../canvas'
+import { computeCanvasSurfaceBounds } from '../canvas/canvasBounds'
 import type { AuditLogEntry } from '../canvas/auditTrail'
 import { describeElements } from '../canvas/elementDisplayName'
 import {
@@ -38,7 +39,7 @@ import {
 } from '../canvas/renderer/CanvasView'
 import { resolveLod } from '../canvas/renderer/lod'
 import { sceneChildrenBox } from '../canvas/renderer/sceneFrame'
-import { polylineMidpoint } from '../canvas/renderer/connectorPath'
+import { resolveConnectorPath } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import {
@@ -755,10 +756,16 @@ function measureStageLayout(stage: HTMLElement | null): StageLayout | null {
 
   const stageStyle = window.getComputedStyle(stage)
   const canvasInset = { x: frame.clientLeft, y: frame.clientTop }
-  const transformOrigin = resolveCanvasTransformOrigin(frame, canvasInset) ?? {
+  const originX = Number(frame.dataset.originX ?? '0') || 0
+  const originY = Number(frame.dataset.originY ?? '0') || 0
+  const rawTransformOrigin = resolveCanvasTransformOrigin(frame, canvasInset) ?? {
     // 样式里画板以顶部中点为变换原点; 读不到计算样式时按同一规则兜底
-    x: CANVAS_WIDTH / 2,
+    x: (frame.offsetWidth || CANVAS_WIDTH) / 2,
     y: 0,
+  }
+  const transformOrigin = {
+    x: rawTransformOrigin.x + originX,
+    y: rawTransformOrigin.y + originY,
   }
   return {
     stageRect: {
@@ -771,8 +778,8 @@ function measureStageLayout(stage: HTMLElement | null): StageLayout | null {
     paddingTop: Number.parseFloat(stageStyle.paddingTop),
     paddingBottom: Number.parseFloat(stageStyle.paddingBottom),
     canvasOrigin: {
-      x: stageRect.left + stage.clientLeft + layout.x + canvasInset.x,
-      y: stageRect.top + stage.clientTop + layout.y + canvasInset.y,
+      x: stageRect.left + stage.clientLeft + layout.x + canvasInset.x - originX,
+      y: stageRect.top + stage.clientTop + layout.y + canvasInset.y - originY,
     },
     transformOrigin,
   }
@@ -2545,9 +2552,15 @@ function WorkspaceShell({
     readonly connectors: readonly ConnectorElement[]
   } | null>(null)
 
+  const elements = Object.values(snapshot.document.elements)
+  // 画布表面随内容四向自动扩张（默认保底 1200×800，超出边界与负坐标自动延展，永不裁切）
+  const canvasSurface = useMemo(
+    () => computeCanvasSurfaceBounds(Object.values(snapshot.document.elements)),
+    [snapshot.document],
+  )
+  // 默认自动缩放始终以标准首屏画幅为基准：画布表面向外扩张时不突然改变当前缩放比例，由「适应」或视野跟随平滑响应
   const autoFitScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, view === 'canvas')
   const effectiveScale = manualScale ?? autoFitScale
-  const elements = Object.values(snapshot.document.elements)
   const needsStageLayout =
     view === 'canvas' &&
     (elements.length > 0 ||
@@ -2556,7 +2569,7 @@ function WorkspaceShell({
   const stageLayout = useStageLayoutSnapshot(
     stageRef,
     needsStageLayout,
-    `${rightCollapsed}-${rightWidth}-${activeReceipt?.episode ?? ''}-${harness.pendingApproval?.call.callId ?? ''}`,
+    `${rightCollapsed}-${rightWidth}-${activeReceipt?.episode ?? ''}-${harness.pendingApproval?.call.callId ?? ''}-${canvasSurface.x}-${canvasSurface.y}-${canvasSurface.width}-${canvasSurface.height}`,
   )
   const mapViewport =
     stageLayout && buildSpawnViewport({ ...stageLayout, pan: panOffset, scale: effectiveScale })
@@ -2741,7 +2754,7 @@ function WorkspaceShell({
     () => collectContentBox(Object.values(snapshot.document.elements)),
     [snapshot.document],
   )
-  // 允许到达的内容区域: 画板与全部元素的并集(画板坐标)
+  // 允许到达的内容区域: 默认画板与全部真实元素的并集(用于滚轮平移边界，到头时不把内容整块移丢)
   const viewportRegion = useMemo<BoundingBox>(() => {
     const box = contentBox
     const x = Math.min(0, box?.x ?? 0)
@@ -3359,8 +3372,8 @@ function WorkspaceShell({
           ...el,
           id: newId,
           position: {
-            x: Math.min(CANVAS_WIDTH - el.size.width, el.position.x + 24),
-            y: Math.min(CANVAS_HEIGHT - el.size.height, el.position.y + 24),
+            x: el.position.x + 24,
+            y: el.position.y + 24,
           },
         } as CanvasElement)
       }
@@ -3472,8 +3485,8 @@ function WorkspaceShell({
             ...el,
             id: newId,
             position: {
-              x: Math.min(CANVAS_WIDTH - el.size.width, el.position.x + 24),
-              y: Math.min(CANVAS_HEIGHT - el.size.height, el.position.y + 24),
+              x: el.position.x + 24,
+              y: el.position.y + 24,
             },
           } as CanvasElement)
         }
@@ -3536,9 +3549,13 @@ function WorkspaceShell({
   const spawnElementFromViewport = (build: (position: Point) => CanvasElement, size: Size) => {
     setView('canvas')
     const docElements = Object.values(store.getDocument().elements)
+    const surfaceSize: Size = {
+      width: Math.max(CANVAS_WIDTH, canvasSurface.x + canvasSurface.width),
+      height: Math.max(CANVAS_HEIGHT, canvasSurface.y + canvasSurface.height),
+    }
     const spawn = resolveElementSpawn({
       viewport: measureSpawnViewport(stageRef.current, panOffset, effectiveScale),
-      canvasSize: CANVAS_SIZE,
+      canvasSize: surfaceSize,
       size,
       obstacles: collectSpawnObstacles(docElements),
       anchor: resolveSpawnAnchor(store.getSnapshot().selectedIds, docElements),
@@ -3562,7 +3579,14 @@ function WorkspaceShell({
     size: Size,
     point: Point,
   ) => {
-    const element = build(clampSpawnOrigin(point, size, CANVAS_SIZE))
+    const clamped =
+      point.x < 0 || point.y < 0
+        ? { x: Math.round(point.x), y: Math.round(point.y) }
+        : clampSpawnOrigin(point, size, {
+            width: Math.max(CANVAS_WIDTH, canvasSurface.x + canvasSurface.width),
+            height: Math.max(CANVAS_HEIGHT, canvasSurface.y + canvasSurface.height),
+          })
+    const element = build(clamped)
     commitDraftCreate([element])
     selectCreatedElement(element.id)
   }
@@ -3927,7 +3951,7 @@ function WorkspaceShell({
         element.fromAnchor ?? 'auto',
         element.toAnchor ?? 'auto',
       )
-      const mid = polylineMidpoint(pts)
+      const mid = resolveConnectorPath(element, pts).mid
       setEditorPoint({
         x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
         y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
@@ -5214,7 +5238,14 @@ function WorkspaceShell({
     setEditorFontSize(14)
     setEditorAllowEmpty(false)
     // 贴近画板边缘时夹取到画板内, 行内编辑器与最终文本框位置一致
-    setEditorPoint(clampSpawnOrigin(point, DEFAULT_TEXT_SIZE, CANVAS_SIZE))
+    setEditorPoint(
+      point.x < 0 || point.y < 0
+        ? { x: Math.round(point.x), y: Math.round(point.y) }
+        : clampSpawnOrigin(point, DEFAULT_TEXT_SIZE, {
+            width: Math.max(CANVAS_WIDTH, canvasSurface.x + canvasSurface.width),
+            height: Math.max(CANVAS_HEIGHT, canvasSurface.y + canvasSurface.height),
+          }),
+    )
   })
   const canvas_onSelectionChange = useCanvasHandler<'onSelectionChange'>((ids) => {
     store.setSelection(ids)
@@ -5308,7 +5339,7 @@ function WorkspaceShell({
         element.fromAnchor ?? 'auto',
         element.toAnchor ?? 'auto',
       )
-      const mid = polylineMidpoint(pts)
+      const mid = resolveConnectorPath(element, pts).mid
       setEditorPoint({
         x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
         y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
@@ -5711,8 +5742,8 @@ function WorkspaceShell({
               connectorCount={elements.filter((element) => element.type === 'connector').length}
               selectedCount={snapshot.selectedIds.length}
               canvasId={activeSession?.id}
-              canvasWidth={CANVAS_WIDTH}
-              canvasHeight={CANVAS_HEIGHT}
+              canvasWidth={canvasSurface.width}
+              canvasHeight={canvasSurface.height}
               canvasTheme={activePreset.canvas}
               store={store}
               harness={harness}
@@ -5816,17 +5847,21 @@ function WorkspaceShell({
                 <div
                   ref={frameRef}
                   className="canvas-frame"
+                  data-origin-x={canvasSurface.x}
+                  data-origin-y={canvasSurface.y}
                   style={{
-                    width: CANVAS_WIDTH,
-                    height: CANVAS_HEIGHT,
+                    width: canvasSurface.width,
+                    height: canvasSurface.height,
                     transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${effectiveScale})`,
                     transition: isPanning ? 'none' : undefined,
                   }}
                 >
                   <MemoCanvasView
                     store={store}
-                    width={CANVAS_WIDTH}
-                    height={CANVAS_HEIGHT}
+                    originX={canvasSurface.x}
+                    originY={canvasSurface.y}
+                    width={canvasSurface.width}
+                    height={canvasSurface.height}
                     canvasTheme={activePreset.canvas}
                     svgRefCallback={canvas_svgRefCallback}
                     interactionDisabled={spacePressed || isPanning || activeCreateTool === 'pan'}
@@ -6039,7 +6074,7 @@ function WorkspaceShell({
                       element.fromAnchor ?? 'auto',
                       element.toAnchor ?? 'auto',
                     )
-                    const mid = polylineMidpoint(pts)
+                    const mid = resolveConnectorPath(element, pts).mid
                     setEditorPoint({
                       x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
                       y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
@@ -6103,7 +6138,14 @@ function WorkspaceShell({
                     setEditorAlign('left')
                     setEditorFontSize(14)
                     setEditorAllowEmpty(false)
-                    setEditorPoint(clampSpawnOrigin(pt, DEFAULT_TEXT_SIZE, CANVAS_SIZE))
+                    setEditorPoint(
+                      pt.x < 0 || pt.y < 0
+                        ? { x: Math.round(pt.x), y: Math.round(pt.y) }
+                        : clampSpawnOrigin(pt, DEFAULT_TEXT_SIZE, {
+                            width: Math.max(CANVAS_WIDTH, canvasSurface.x + canvasSurface.width),
+                            height: Math.max(CANVAS_HEIGHT, canvasSurface.y + canvasSurface.height),
+                          }),
+                    )
                   }}
                   onCreateRectAt={(pt) => {
                     setContextMenu(null)
@@ -6221,8 +6263,8 @@ function WorkspaceShell({
                   setAuditElementFilter(id)
                   openRightTab('audit')
                 }}
-                canvasWidth={CANVAS_WIDTH}
-                canvasHeight={CANVAS_HEIGHT}
+                canvasWidth={canvasSurface.width}
+                canvasHeight={canvasSurface.height}
               />
             )}
 
