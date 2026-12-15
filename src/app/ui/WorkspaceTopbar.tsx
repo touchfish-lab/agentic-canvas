@@ -169,6 +169,7 @@ export function WorkspaceTopbar({
             <div className="doc-title-edit">
               <h1
                 data-testid="canvas-title"
+                title={title}
                 aria-describedby="canvas-title-edit-hint"
                 onClick={onStartRenameTitle}
               >

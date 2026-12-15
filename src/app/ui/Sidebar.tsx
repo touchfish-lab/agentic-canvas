@@ -271,39 +271,64 @@ export function Sidebar({
           </div>
         )}
         {onToggleCollapse !== undefined && (
-          <button
-            type="button"
-            className="sidebar-collapse-btn"
-            aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
-            title={collapsed ? '展开侧栏' : '收起侧栏'}
-            onClick={() => {
-              resetFilter()
-              onToggleCollapse()
-            }}
-          >
-            <SidebarToggleIcon size={15} />
-          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className="sidebar-collapse-btn"
+                aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
+                title={collapsed ? undefined : collapsed ? '展开侧栏' : '收起侧栏'}
+                onClick={() => {
+                  resetFilter()
+                  onToggleCollapse()
+                }}
+              >
+                <SidebarToggleIcon size={15} />
+              </button>
+            </TooltipTrigger>
+            {collapsed && <TooltipContent side="right">展开侧栏</TooltipContent>}
+          </Tooltip>
         )}
       </div>
 
-      <button type="button" className="new-canvas-btn" onClick={onNewCanvas} title="新建画布">
-        <PlusIcon size={17} />
-        {!collapsed && <span>新建画布</span>}
-      </button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            aria-label={collapsed ? '新建画布' : undefined}
+            type="button"
+            className="new-canvas-btn"
+            onClick={onNewCanvas}
+            title={collapsed ? undefined : '新建画布'}
+          >
+            <PlusIcon size={17} />
+            {!collapsed && <span>新建画布</span>}
+          </button>
+        </TooltipTrigger>
+        {collapsed && <TooltipContent side="right">新建画布</TooltipContent>}
+      </Tooltip>
 
       {onImportCanvasFile !== undefined && (
         <>
-          <button
-            type="button"
-            className="sidebar-import-btn"
-            data-testid="sidebar-import-canvas-btn"
-            title="导入画布、复现包或 Mermaid 文件（.json / .repro.json / .mmd）"
-            aria-label="导入画布、复现包或 Mermaid 文件"
-            onClick={() => importInputRef.current?.click()}
-          >
-            <UploadIcon size={14} />
-            {!collapsed && <span>导入画布文件</span>}
-          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className="sidebar-import-btn"
+                data-testid="sidebar-import-canvas-btn"
+                title={
+                  collapsed
+                    ? undefined
+                    : '导入画布、复现包或 Mermaid 文件（.json / .repro.json / .mmd）'
+                }
+                aria-label="导入画布、复现包或 Mermaid 文件"
+                onClick={() => importInputRef.current?.click()}
+              >
+                <UploadIcon size={14} />
+                {!collapsed && <span>导入画布文件</span>}
+              </button>
+            </TooltipTrigger>
+            {collapsed && <TooltipContent side="right">导入画布文件</TooltipContent>}
+          </Tooltip>
           <input
             ref={importInputRef}
             type="file"
@@ -320,17 +345,27 @@ export function Sidebar({
         </>
       )}
 
-      {!collapsed && onOpenCommandPalette !== undefined && (
-        <button
-          type="button"
-          className="sidebar-search-btn"
-          onClick={onOpenCommandPalette}
-          title={withShortcutHint('全局命令与元素搜索', ['mod', 'k'])}
-        >
-          <SearchIcon size={13} />
-          <span>搜索元素或命令…</span>
-          <Kbd unstyled>{formatShortcut(['mod', 'k'])}</Kbd>
-        </button>
+      {onOpenCommandPalette !== undefined && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              aria-label={collapsed ? '搜索元素或命令…' : undefined}
+              type="button"
+              className="sidebar-search-btn"
+              onClick={onOpenCommandPalette}
+              title={collapsed ? undefined : withShortcutHint('全局命令与元素搜索', ['mod', 'k'])}
+            >
+              <SearchIcon size={13} />
+              {!collapsed && (
+                <>
+                  <span>搜索元素或命令…</span>
+                  <Kbd unstyled>{formatShortcut(['mod', 'k'])}</Kbd>
+                </>
+              )}
+            </button>
+          </TooltipTrigger>
+          {collapsed && <TooltipContent side="right">搜索元素或命令…</TooltipContent>}
+        </Tooltip>
       )}
 
       {!collapsed && canvases.length > 0 && (
@@ -448,7 +483,9 @@ export function Sidebar({
                           <FolderIcon size={14} />
                         </span>
                         <span className="recent-text">
-                          <span className="recent-name">{canvas.title}</span>
+                          <span className="recent-name" title={canvas.title}>
+                            {canvas.title}
+                          </span>
                           <span className="recent-sub">
                             <span className="recent-meta">{meta}</span>
                             {timeLabel !== null && (
