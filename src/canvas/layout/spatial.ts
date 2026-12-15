@@ -37,14 +37,19 @@ export function layoutCards(nodes: readonly CanvasElement[]) {
   const shapes = cards.filter((n) => n.type === 'shape')
   const widths = (shapes.length ? shapes : cards).map((n) => n.size.width).sort((a, b) => a - b)
   const median = widths[Math.floor((widths.length - 1) / 2)] ?? 0
-  return cards.filter(
-    (n) =>
-      !(
-        cards.length >= 3 &&
-        n.size.width > median * 2 &&
-        (n.type === 'text' || n.size.height <= 80)
-      ),
-  )
+  return cards.filter((n) => {
+    if (cards.length < 3 || n.size.width <= median * 2) return true
+    if (n.type === 'text') return false
+    if (n.type !== 'shape' || n.size.height > 80) return true
+    // 和普通卡片并排的宽列仍参与推移；不要把整列误判成独立标题。
+    return shapes.some(
+      (other) =>
+        other !== n &&
+        (right(other) <= n.position.x || right(n) <= other.position.x) &&
+        other.position.y < bottom(n) &&
+        n.position.y < bottom(other),
+    )
+  })
 }
 export function overlaps(a: Box, b: Box, gap = 0) {
   return (
@@ -85,50 +90,61 @@ export function pushDownstream(all: readonly CanvasElement[], changes: Map<strin
     if (dy)
       changes.set(leaf.id, { ...leaf, position: { ...leaf.position, y: leaf.position.y + dy } })
   }
-  const queue = nodes.filter((n) => changes.has(n.id))
-  const moved = new Set(queue.map((n) => n.id))
-  const headers = all.filter((n) => n.type === 'text' && !n.sceneId && !nodes.includes(n))
-  for (const seed of queue) {
-    let a = current(seed)
-    for (const header of headers)
-      if (overlaps(a, header)) {
-        a = { ...a, position: { x: a.position.x, y: bottom(header) + 24 } }
-        changes.set(a.id, a)
+  // 按原布局排序，先推列再推行。同批扩容不是固定坐标，下游列要能接收前一列的位移。
+  const headers = all
+    .filter((n) => n.type === 'text' && !n.sceneId && !indexed.has(n.id))
+    .map(current)
+    .sort((a, b) => a.position.y - b.position.y)
+  for (const axis of ['x', 'y'] as const) {
+    const end = axis === 'x' ? right : bottom
+    const across = axis === 'x' ? 'y' : 'x'
+    const far = axis === 'x' ? bottom : right
+    const ordered = [...nodes].sort((a, b) => a.position[axis] - b.position[axis])
+    const relocated = new Set(nodes.filter((n) => current(n).position[axis] !== n.position[axis]))
+    const advancing: typeof nodes = []
+    for (let start = 0; start < ordered.length;) {
+      const origin = ordered[start]!.position[axis]
+      let stop = start + 1
+      while (stop < ordered.length && ordered[stop]!.position[axis] - origin <= 3) stop++
+      const group = ordered.slice(start, stop)
+      start = stop
+      let delta = 0
+      for (const node of group) {
+        const next = current(node)
+        // 主动重定位的节点保留指定坐标，不因同列兄弟的变化而再平移一次。
+        if (relocated.has(node)) continue
+        for (const prior of advancing) {
+          if (end(prior) > node.position[axis]) continue
+          const placed = current(prior)
+          // 主动跨到别处的卡片不应把途经的列一起带走；自动推移的列则必须保持原顺序。
+          if (relocated.has(prior) && placed.position[axis] >= end(next) + 16) continue
+          if (
+            far(placed) + 16 <= next.position[across] ||
+            far(next) + 16 <= placed.position[across]
+          )
+            continue
+          if (end(placed) + 16 <= next.position[axis]) continue
+          delta = Math.max(delta, end(placed) + 24 - next.position[axis])
+        }
       }
-    // 从近到远处理原有行列，让后面的列能看到前一列的新边界。
-    const downstream = nodes
-      .filter((n) => !moved.has(n.id) && overlaps(a, n, 16))
-      .sort((l, r) => {
-        const distance = (n: CanvasElement) =>
-          n.position.x >= right(seed) ? n.position.x - right(seed) : n.position.y - bottom(seed)
-        return distance(l) - distance(r)
-      })
-    for (const next of downstream) {
-      const b = current(next)
-      if (moved.has(b.id) || !overlaps(a, b, 16) || overlaps(seed, next, 0)) continue
-      const horizontal = next.position.x >= right(seed)
-      if (!horizontal && next.position.y < bottom(seed)) continue
-      const axis = horizontal ? 'x' : 'y'
-      const end = horizontal ? right : bottom
-      let delta = end(a) + 24 - b.position[axis]
-      // 同一次扩宽可能覆盖多列，不能将每列都推到相同的边界。
-      for (const prior of nodes) {
-        if (!moved.has(prior.id) || end(prior) > next.position[axis]) continue
-        const placed = current(prior)
-        const aligned = { ...b, position: { ...b.position, [axis]: placed.position[axis] } }
-        if (overlaps(aligned, placed, 16))
-          delta = Math.max(delta, end(placed) + 24 - b.position[axis])
-      }
-      if (delta <= 0) continue
-      for (const sibling of nodes) {
-        if (moved.has(sibling.id) || Math.abs(sibling.position[axis] - b.position[axis]) > 3)
-          continue
-        moved.add(sibling.id)
-        changes.set(sibling.id, {
-          ...sibling,
-          position: { ...sibling.position, [axis]: sibling.position[axis] + delta },
-        })
-        queue.push(sibling)
+      for (const node of group) {
+        let placed = current(node)
+        if (delta > 0 && !relocated.has(node)) {
+          placed = {
+            ...placed,
+            position: { ...placed.position, [axis]: placed.position[axis] + delta },
+          }
+          changes.set(node.id, placed)
+        }
+        if (axis === 'y' && changes.has(node.id)) {
+          for (const header of headers) {
+            if (!overlaps(placed, header)) continue
+            placed = { ...placed, position: { ...placed.position, y: bottom(header) + 24 } }
+            changes.set(node.id, placed)
+          }
+        }
+        // 只向下游传播本次新增的占用，原有空隙足够时不改动未涉及的行列。
+        if (end(placed) > end(node)) advancing.push(node)
       }
     }
   }
