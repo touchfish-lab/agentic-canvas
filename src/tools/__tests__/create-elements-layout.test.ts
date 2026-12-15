@@ -1,3 +1,7 @@
+import {
+  createIncrementalStreamingGhostParser,
+  parseStreamingToolGhosts,
+} from '../../agent/harness/streamingGhostParser'
 import { describe, expect, it } from 'vitest'
 import type { CanvasElement, ConnectorElement } from '../../shared/element'
 import type { ToolCall } from '../protocol'
@@ -552,4 +556,67 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
       expect(hasAnyOverlap(all)).toBe(false)
     }
   })
+})
+
+it.each(['layered-lr', 'layered-tb'])('语义分支 %s · 无坐标虚影和提交几何一致', async (layout) => {
+  const { store, registry, ctx } = setup()
+  const elements = [
+    {
+      kind: 'connector',
+      tempId: 'tmp-yes',
+      fromTempId: 'tmp-check',
+      toTempId: 'tmp-pass',
+      text: '是',
+    },
+    { kind: 'shape', tempId: 'tmp-check', text: '库存充足？', flowRole: 'decision' },
+    {
+      kind: 'shape',
+      tempId: 'tmp-pass',
+      text: '发货',
+      flowRole: 'end',
+      style: { fill: '#123456' },
+    },
+    { kind: 'shape', tempId: 'tmp-fail', text: '补货', flowRole: 'process' },
+    {
+      kind: 'connector',
+      tempId: 'tmp-no',
+      fromTempId: 'tmp-check',
+      toTempId: 'tmp-fail',
+      text: '否',
+      style: { arrowEnd: false },
+    },
+  ]
+  const parser = createIncrementalStreamingGhostParser()
+  const update = (json: string) => parser.update('flow', 'create_elements', json).ghosts
+  const full = JSON.stringify({ layout, elements })
+  const partial = JSON.stringify({ layout, elements: elements.slice(0, 2) }).slice(0, -2)
+  expect(update(partial)).toMatchObject([{ kind: 'node', shapeKind: 'diamond' }])
+  const ghosts = update(full)
+  expect(ghosts).toHaveLength(5)
+  expect(ghosts).toEqual(parseStreamingToolGhosts('create_elements', full, 'flow'))
+  const late = JSON.stringify({ elements, layout })
+  const second = createIncrementalStreamingGhostParser()
+  second.update('flow', 'create_elements', late.slice(0, late.indexOf(',"layout"')))
+  expect(second.update('flow', 'create_elements', late).ghosts).toEqual(ghosts)
+  expect((await registry.execute(call({ layout, elements }), ctx)).ok).toBe(true)
+  const all = Object.values(store.getDocument().elements)
+  const nodes = all.filter((el) => el.type === 'shape')
+  expect(hasAnyOverlap(nodes)).toBe(false)
+  expect(nodes[1]!.style.fill).toBe('#123456')
+  for (const node of nodes) {
+    expect(ghosts).toContainEqual(
+      expect.objectContaining({
+        text: node.text,
+        position: node.position,
+        size: node.size,
+        shapeKind: node.shapeKind,
+      }),
+    )
+  }
+  expect(
+    all.filter((el) => el.type === 'connector').map((el) => [el.text, el.style.arrowEnd]),
+  ).toEqual([
+    ['是', true],
+    ['否', false],
+  ])
 })

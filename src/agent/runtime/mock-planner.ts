@@ -499,6 +499,42 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       return { callId: `mock-${prefix}-${callSeq}`, toolName, input }
     }
 
+    // 仅识别明确的流程图指令与箭头分隔的步骤，不猜测未给出的条件。
+    const chain =
+      /^(?:请)?(?:画|生成|绘制)?(?:一个|一张)?(纵向|横向|竖向)?流程图[：:]\s*(.+)$/u.exec(
+        intentMessage,
+      )
+    const stepsInOrder = chain?.[2]?.split(/→|->/u).map((step) => step.trim())
+    if (stepsInOrder && stepsInOrder.length >= 2 && stepsInOrder.every(Boolean)) {
+      const nodes = stepsInOrder.map((text, index) => ({
+        tempId: `tmp-step-${index}`,
+        kind: 'shape',
+        text,
+        flowRole: index === 0 ? 'start' : index === stepsInOrder.length - 1 ? 'end' : 'process',
+      }))
+      const edges = nodes.slice(1).map((node, index) => ({
+        tempId: `tmp-edge-${index}`,
+        kind: 'connector',
+        fromTempId: nodes[index]!.tempId,
+        toTempId: node.tempId,
+      }))
+      const result = await ctx.callTool(
+        nextCall('create_elements', {
+          layout: chain?.[1] === '纵向' || chain?.[1] === '竖向' ? 'layered-tb' : 'layered-lr',
+          // 先发边再发目标节点，目标闭合时已有入边，避免孤立节点先挤到首列再跳走。
+          elements: nodes.flatMap((node, index) =>
+            index === 0 ? [node] : [edges[index - 1]!, node],
+          ),
+        }),
+      )
+      yield {
+        kind: 'say',
+        text: result.ok
+          ? `已按箭头顺序连接 ${nodes.length} 个步骤。`
+          : `创建未成功：${result.message}`,
+      }
+      return
+    }
     const sceneTemplate = detectSceneTemplate(intentMessage)
 
     /** 一批元素的用户可读名称，拼成一句话；回复里一律用它指代元素，不输出元素 ID */

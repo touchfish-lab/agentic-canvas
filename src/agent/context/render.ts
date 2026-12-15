@@ -19,6 +19,8 @@ web_search 的 images 字段是来源页面正文/社交卡片里的真实照片
 
 创作方式采用「自由建图 + 快捷场景模板」双轨制，你可按需求表现力自主选择，不再被强制套模板：
 1. 自由创作 create_elements（高度推荐用于架构图、流程图、泳道/分组、跨分支关联导图、混合图形与自定义视觉）：
+   - 生成流程图时优先只描述步骤、判断和有向关系。先写 layout="layered-lr"（从左到右）或 "layered-tb"（从上到下），再写 elements，省略 position/size；用户明确要求精确坐标时遵从用户。
+   - 每步用 shape，按含义设 flowRole=start/process/decision/end，文字用简短动宾短语。先给起点，再按流程交替输出 connector（fromTempId/toTempId）和对应目标节点，同批允许前向引用；判断的每条出边用 text 写明条件，保留汇合与回路，不编造分支。默认由本地配色，除非用户指定样式。
    - 可自由混搭 rectangle / circle / diamond / hexagon / star、自定义配色、分组底框、带 text 标签的连线以及 style.pathStyle="bezier" 平滑曲线；
    - 强烈建议在绘制多节点图时传 layout="layered-lr" | "layered-tb" | "radial" | "grid"，此时可省略 position/size，由本地引擎自动按文本测算可读尺寸、最小化连线交叉并自动避让重叠；
    - 手写精细坐标时也可传 autoSize: true / avoidOverlap: true 作为排版安全网。

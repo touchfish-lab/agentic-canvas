@@ -56,6 +56,14 @@ const ANCHOR_POSITIONS: readonly AnchorPosition[] = [
   'auto',
 ]
 
+// 流程角色仅用于生成默认外观，不增加画布存储字段。
+const FLOW_STYLES = {
+  start: { fill: '#183B56', stroke: '#183B56', color: '#FFFFFF', borderRadius: 32 },
+  process: { fill: '#F1F6FD', stroke: '#7798BD', color: '#173858', borderRadius: 10 },
+  decision: { fill: '#FFF4D9', stroke: '#CA8A24', color: '#71430C' },
+  end: { fill: '#DDF6EB', stroke: '#369878', color: '#115642', borderRadius: 32 },
+}
+
 /** create_elements 工具定义:入参 schema 即结构校验依据(registry 消费)。 */
 export const createElementsTool: ToolDefinition = {
   name: 'create_elements',
@@ -93,6 +101,12 @@ export const createElementsTool: ToolDefinition = {
               type: 'string',
               enum: ['text', 'shape', 'connector'],
               description: '元素种类:文本 / 图形 / 连线',
+            },
+            flowRole: {
+              type: 'string',
+              enum: Object.keys(FLOW_STYLES),
+              description:
+                '流程图 shape 的语义角色，自动提供形状与样式。显式 shapeKind 和 style 优先。',
             },
             shapeKind: {
               type: 'string',
@@ -246,12 +260,25 @@ function parseAndValidate(
       }
     }
 
+    const role = element.flowRole
+    if (
+      role !== undefined &&
+      (kind !== 'shape' || typeof role !== 'string' || !Object.hasOwn(FLOW_STYLES, role))
+    ) {
+      return {
+        ok: false,
+        issue: {
+          path: `${base}/flowRole`,
+          message: 'flowRole 仅支持图形的 start、process、decision 或 end',
+        },
+      }
+    }
     // shapeKind:仅 shape 使用;缺省 rectangle,非法值拒绝(不能靠渲染层兜底)
     let shapeKind: ShapeKind | undefined
     if (kind === 'shape') {
       const rawShapeKind = element.shapeKind
       if (rawShapeKind === undefined) {
-        shapeKind = DEFAULT_SHAPE_KIND
+        shapeKind = role === 'decision' ? 'diamond' : DEFAULT_SHAPE_KIND
       } else if (
         typeof rawShapeKind === 'string' &&
         (SHAPE_KINDS as readonly string[]).includes(rawShapeKind)
@@ -406,6 +433,14 @@ function parseAndValidate(
       ? { ...(element.style as Record<string, unknown>) }
       : {}
 
+    const defaults =
+      role === undefined
+        ? {}
+        : {
+            fontWeight: 600,
+            fontSize: 15,
+            ...FLOW_STYLES[role as keyof typeof FLOW_STYLES],
+          }
     drafts.push({
       kind,
       tempId,
@@ -413,7 +448,7 @@ function parseAndValidate(
       size: { width: size.width, height: size.height },
       hasExplicitPosition,
       hasExplicitSize,
-      style,
+      style: { ...defaults, ...style },
       ...(kind === 'text' || kind === 'shape'
         ? { text: text as string }
         : typeof text === 'string' && text.trim() !== ''
@@ -431,11 +466,16 @@ function parseAndValidate(
     })
   }
 
+  const isFlow = rawElements.some((item) => isPlainObject(item) && item.flowRole !== undefined)
   // 连线端点引用:同批存在且指向非连线元素(顺序无关,允许引用同批中更晚出现的元素)
   for (let index = 0; index < drafts.length; index += 1) {
     const draft = drafts[index]
     if (draft.kind !== 'connector') {
       continue
+    }
+    if (isFlow) {
+      draft.style.arrowEnd ??= true
+      draft.style.stroke ??= '#607D99'
     }
     for (const field of ['fromTempId', 'toTempId'] as const) {
       const ref = draft[field]
@@ -465,6 +505,26 @@ function parseAndValidate(
   }
 
   return { ok: true, data: { drafts, layout, autoSize, avoidOverlap } }
+}
+
+/** 只对已闭合的节点和两端均就绪的边做预排版，不分配 ID 或写入画布。 */
+export function previewLayeredElements(
+  items: readonly unknown[],
+  layout: string | undefined,
+): readonly unknown[] {
+  if (layout !== 'layered-lr' && layout !== 'layered-tb') return items
+  const records = items.filter(isPlainObject)
+  const nodes = new Set(
+    records.filter((item) => item.kind !== 'connector').map((item) => item.tempId),
+  )
+  const elements = records.filter(
+    (item) => item.kind !== 'connector' || (nodes.has(item.fromTempId) && nodes.has(item.toTempId)),
+  )
+  const parsed = parseAndValidate({ layout, elements })
+  if (!parsed.ok) return items
+  const { drafts, autoSize, avoidOverlap } = parsed.data
+  applyCreateElementsLayout(drafts, { layout, autoSize, avoidOverlap, existingElements: {} })
+  return drafts
 }
 
 /** 构造落库元素负载(id 由执行层分配;字段形状对齐 A 线 CanvasElement)。 */
