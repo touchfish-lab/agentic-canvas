@@ -4003,16 +4003,6 @@
   z-index: 210;
   background: rgba(4, 6, 12, 0.56);
   backdrop-filter: blur(6px);
-  animation: settings-fade 160ms ease;
-}
-
-@keyframes settings-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 
 .settings-drawer {
@@ -4031,18 +4021,6 @@
   color: var(--ac-text, #eceef2);
   box-shadow: 0 28px 90px -20px rgba(0, 0, 0, 0.55);
   outline: none;
-  animation: settings-pop 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes settings-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
 }
 
 .settings-sidebar {
