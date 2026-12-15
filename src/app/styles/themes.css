@@ -1174,7 +1174,7 @@
 }
 @media (max-width: 900px) {
   .app-shell
-    .sidebar
+    .sidebar.is-collapsed
     :is(.new-canvas-btn, .sidebar-import-btn, .sidebar-search-btn, .sidebar-settings-btn) {
     display: flex;
     justify-content: center;
@@ -1184,7 +1184,7 @@
     height: 38px;
   }
   .app-shell
-    .sidebar
+    .sidebar.is-collapsed
     :is(.new-canvas-btn, .sidebar-import-btn, .sidebar-search-btn, .sidebar-settings-btn)
     :is(span, kbd) {
     display: none;

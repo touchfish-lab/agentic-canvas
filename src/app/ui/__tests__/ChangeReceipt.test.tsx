@@ -430,3 +430,24 @@ it('依据胶囊实测宽度与工具条底边避让', () => {
   expect(capsule.style.left).toBe('474px')
   return waitFor(() => expect(capsule.style.top).toBe('130px'))
 })
+
+it('改动回执与左侧浮动工具岛纵向重叠时向右避让，不重叠时保持原位', () => {
+  const leftObstacle = { left: 16, top: 220, width: 44, height: 320 }
+  // 胶囊落点 y=300..342 与工具岛纵向重叠，应避让至 left >= 16 + 44 + 10 = 70
+  const overlapping = computeChangeReceiptPlacement(
+    { left: 20, top: 354, width: 120, height: 100 },
+    { width: 900, height: 800 },
+    320,
+    { leftObstacle },
+  )
+  expect(Number(overlapping.style.left)).toBeGreaterThanOrEqual(70)
+
+  // 胶囊落点 y=72..114 在工具岛上方，不纵向重叠，保持贴近左安全边距
+  const above = computeChangeReceiptPlacement(
+    { left: 20, top: 126, width: 120, height: 80 },
+    { width: 900, height: 800 },
+    320,
+    { leftObstacle },
+  )
+  expect(Number(above.style.left)).toBe(16)
+})

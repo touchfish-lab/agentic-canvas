@@ -98,10 +98,18 @@ export const SceneFrameLayer = memo(function SceneFrameLayer({
                 data-role="scene-frame-edit"
                 data-testid="scene-frame-edit"
                 role="button"
+                tabIndex={0}
                 aria-label={`编辑场景 ${scene.title}`}
                 style={{ cursor: 'pointer' }}
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
+                  event.stopPropagation()
+                  event.currentTarget.focus({ preventScroll: true })
+                  onEditScene(scene.id)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
                   event.stopPropagation()
                   onEditScene(scene.id)
                 }}
@@ -146,11 +154,19 @@ export const SceneFrameLayer = memo(function SceneFrameLayer({
                 data-role="scene-frame-reflow"
                 data-testid="scene-frame-reflow"
                 role="button"
+                tabIndex={0}
                 aria-label={`重排场景 ${scene.title}`}
                 style={{ cursor: 'pointer' }}
                 // 按钮自己消化指针事件：平移/创建模式下点重排不应同时带动舞台手势
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
+                  event.stopPropagation()
+                  event.currentTarget.focus({ preventScroll: true })
+                  onReflowScene(scene.id)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
                   event.stopPropagation()
                   onReflowScene(scene.id)
                 }}

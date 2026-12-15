@@ -357,6 +357,7 @@
 
 .recent-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   margin-top: 7px;
 }
@@ -366,6 +367,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
   padding: 7px 10px;
   border: 0;
   border-radius: 7px;
@@ -1856,8 +1858,9 @@
     display: none;
   }
 
-  /* 窄屏展开侧栏时以浮层抽屉呈现完整画布管理与搜索列表，不锁死在 64px */
-  .sidebar:not(.is-collapsed) {
+  /* 窄屏展开侧栏时以浮层抽屉呈现完整画布管理与搜索列表，不锁死在 64px（权重高于深色工作台 .sidebar） */
+  .app-shell .sidebar:not(.is-collapsed),
+  .app-shell.is-workspace.is-dark-workspace .sidebar:not(.is-collapsed) {
     position: fixed;
     top: 0;
     bottom: 0;

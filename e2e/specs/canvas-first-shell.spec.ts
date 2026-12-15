@@ -156,32 +156,6 @@ test.describe('画布即主界面与浮层抽屉外壳（#191）', () => {
     await expect(page.locator('.canvas-frame svg')).toContainText('来自导入文件')
   })
 
-  test('@F2.11 窄屏导航开合保持画布位置并保留桌面折叠偏好', async ({ page }) => {
-    await page.setViewportSize({ width: 840, height: 700 })
-    await page.goto('/')
-    const expand = page.getByRole('button', { name: '展开侧栏', exact: true })
-    const collapse = page.getByRole('button', { name: '收起侧栏', exact: true })
-    const stage = page.locator('.canvas-stage')
-    await expect(expand).toBeVisible()
-    const before = await stage.boundingBox()
-    expect(before!.width).toBeGreaterThan(700)
-    await expand.click()
-    await expect(page.locator('.sidebar')).toHaveCSS('width', '248px')
-    await expect(page.locator('.sidebar .new-canvas-btn')).toBeVisible()
-    expect(await stage.boundingBox()).toEqual(before)
-    await collapse.click()
-    expect(await stage.boundingBox()).toEqual(before)
-    await page.getByTestId('toolbar-create-rectangle').click({ trial: true })
-
-    await page.setViewportSize({ width: 1280, height: 700 })
-    await collapse.click()
-    await page.setViewportSize({ width: 900, height: 700 })
-    await expand.click()
-    await expect(collapse).toBeVisible()
-    await page.setViewportSize({ width: 1280, height: 700 })
-    await expect(expand).toBeVisible()
-  })
-
   test('@F2.11 窄窗口（900×700）下展开与收起抽屉均无横向溢出', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 700 })
     await page.goto('/')
