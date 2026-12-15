@@ -1,7 +1,7 @@
 /**
  * 画布体检本地快速修复（issue #293，成员 C · 组 4 主动发现画布问题并提出建议）。
  *
- * 只处理「重叠遮挡」一类可以确定性求解的问题：为被体检标记的重叠元素就近寻找互不重叠的安全坐标。
+ * 复核空白图形清理范围，并为被体检标记的重叠元素就近寻找互不重叠的安全坐标。
  * - 纯函数、离线、毫秒级，不依赖大模型；
  * - 只移动被标记的元素，其余自由节点与场景框都视为不可移动的障碍；
  * - 搜索范围限定在「画板 ∪ 当前全部内容包围盒」内，不会把元素甩出画面；
@@ -9,6 +9,14 @@
  */
 
 import type { CanvasDocument, CanvasElement, Point } from '../../shared/element'
+
+/** 打开确认区和提交前共用同一条件，跳过已删除、已填写或已归入场景的图形。 */
+export function clearableEmptyShapeIds(document: CanvasDocument, ids: readonly string[]): string[] {
+  return ids.filter((id) => {
+    const item = document.elements[id]
+    return item?.type === 'shape' && item.sceneId === undefined && item.text.trim() === ''
+  })
+}
 
 export interface OverlapResolutionMove {
   readonly elementId: string

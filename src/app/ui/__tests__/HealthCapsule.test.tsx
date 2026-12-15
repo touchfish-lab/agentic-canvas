@@ -273,6 +273,36 @@ describe('HealthCapsule 可展开诊断面板（#293）', () => {
     expect(props.onClearEmptyShapes).toHaveBeenCalledWith(['el-e'])
   })
 
+  it('确认只包含发起清理时复核通过且仍在问题中的元素，不追加新空白图形', () => {
+    const onClear = vi.fn()
+    const panel = (ids: string[]) => (
+      <HealthCapsule
+        issues={[{ ...SAMPLE_ISSUES[4]!, elementIds: ids }]}
+        visible
+        dismissedSignature={null}
+        onHoverIssues={vi.fn()}
+        onFixIssues={vi.fn()}
+        onDismiss={vi.fn()}
+        reviewEmptyShapes={(candidates) => candidates.filter((id) => id !== 'edited')}
+        onClearEmptyShapes={onClear}
+      />
+    )
+    const { rerender } = render(panel(['edited', 'removed', 'blank']))
+    fireEvent.click(screen.getByTestId('health-capsule-expand'))
+    fireEvent.click(screen.getByTestId('health-issue-clear'))
+    expect(screen.getByTestId('health-issue-clear-confirm')).toHaveTextContent('删除 2 个')
+    rerender(panel(['edited', 'blank', 'new']))
+    expect(screen.getByTestId('health-issue-clear-confirm')).toHaveTextContent('删除 1 个')
+    fireEvent.click(screen.getByTestId('health-issue-clear-confirm-btn'))
+    expect(onClear).toHaveBeenCalledWith(['blank'])
+
+    fireEvent.click(screen.getByTestId('health-issue-clear'))
+    rerender(panel(['another']))
+    expect(screen.getByTestId('health-issue-clear-confirm')).toHaveTextContent('本次未删除')
+    expect(screen.queryByTestId('health-issue-clear-confirm-btn')).toBeNull()
+    expect(onClear).toHaveBeenCalledTimes(1)
+  })
+
   it('未传入可选回调时不渲染对应按钮（向后兼容）', () => {
     render(
       <HealthCapsule

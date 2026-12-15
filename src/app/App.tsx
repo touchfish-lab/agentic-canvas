@@ -88,7 +88,7 @@ import {
   type ThinkingEffort,
 } from '../agent/runtime'
 import { analyzeCanvasHealth } from '../tools/insights/diagnostics'
-import { resolveOverlaps } from '../tools/insights/quick-fix'
+import { clearableEmptyShapeIds, resolveOverlaps } from '../tools/insights/quick-fix'
 import { DraftElementLedger } from './draftElementLedger'
 import { HealthCapsule } from './ui/HealthCapsule'
 import { useIdle } from './ui/useIdle'
@@ -5578,14 +5578,11 @@ function WorkspaceShell({
                 })
                 return { ok: true }
               }}
+              reviewEmptyShapes={(ids) => clearableEmptyShapeIds(store.getDocument(), ids)}
               onClearEmptyShapes={(ids) => {
                 basePanelDeps.onHighlight([])
                 // 协同编辑期间可能已被删除或补上文字，确认时只清理仍为空白的图形。
-                const before = store.getDocument().elements
-                const emptyIds = ids.filter((id) => {
-                  const item = before[id]
-                  return item?.type === 'shape' && !item.sceneId && item.text.trim() === ''
-                })
+                const emptyIds = clearableEmptyShapeIds(store.getDocument(), ids)
                 handleDeleteSelected(emptyIds)
                 const after = store.getDocument().elements
                 const deleted = emptyIds.filter((id) => after[id] === undefined).length

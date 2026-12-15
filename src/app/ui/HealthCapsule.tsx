@@ -35,6 +35,8 @@ export interface HealthCapsuleProps {
   readonly onLocateIssue?: (elementIds: readonly string[]) => void
   /** 本地一键错开重叠元素 */
   readonly onResolveOverlaps?: (elementIds: readonly string[]) => HealthQuickFixOutcome
+  /** 发起清理时按当前文档复核候选范围 */
+  readonly reviewEmptyShapes?: (elementIds: readonly string[]) => readonly string[]
   /** 二次确认后清理空白图形 */
   readonly onClearEmptyShapes?: (elementIds: readonly string[]) => void
 }
@@ -67,10 +69,14 @@ export function HealthCapsule({
   score,
   onLocateIssue,
   onResolveOverlaps,
+  reviewEmptyShapes,
   onClearEmptyShapes,
 }: HealthCapsuleProps) {
   const [expanded, setExpanded] = useState(false)
-  const [confirmClearId, setConfirmClearId] = useState<string | null>(null)
+  const [pendingClear, setPendingClear] = useState<{
+    readonly issueId: string
+    readonly ids: ReadonlySet<string>
+  } | null>(null)
   const [failure, setFailure] = useState<{
     readonly issueId: string
     readonly text: string
@@ -122,7 +128,7 @@ export function HealthCapsule({
       onHoverIssues([])
     }
     setExpanded((prev) => !prev)
-    setConfirmClearId(null)
+    setPendingClear(null)
     setFailure(null)
   }
 
@@ -205,7 +211,11 @@ export function HealthCapsule({
           <ul className="health-panel-list">
             {issues.map((issue) => {
               const issueIds = [...issue.elementIds].sort()
-              const confirming = confirmClearId === issue.id
+              // 同一类问题的 ID 不变，协作中新出现的空白图形需要另行确认。
+              const confirmedIds =
+                pendingClear?.issueId === issue.id
+                  ? issue.elementIds.filter((id) => pendingClear.ids.has(id))
+                  : null
               const failureText = failure?.issueId === issue.id ? failure.text : null
               return (
                 <li
@@ -233,27 +243,31 @@ export function HealthCapsule({
                       {failureText}
                     </p>
                   )}
-                  {confirming ? (
+                  {confirmedIds !== null ? (
                     <div className="health-issue-actions" data-testid="health-issue-clear-confirm">
                       <span className="health-issue-confirm-text">
-                        删除 {issue.elementIds.length} 个空白图形？可按撤销恢复
+                        {confirmedIds.length === 0
+                          ? '空白图形已变化，本次未删除'
+                          : `删除 ${confirmedIds.length} 个空白图形？可按撤销恢复`}
                       </span>
-                      <button
-                        type="button"
-                        className="health-issue-btn is-danger"
-                        data-testid="health-issue-clear-confirm-btn"
-                        onClick={() => {
-                          setConfirmClearId(null)
-                          onClearEmptyShapes?.(issue.elementIds)
-                        }}
-                      >
-                        确认删除
-                      </button>
+                      {confirmedIds.length > 0 && (
+                        <button
+                          type="button"
+                          className="health-issue-btn is-danger"
+                          data-testid="health-issue-clear-confirm-btn"
+                          onClick={() => {
+                            setPendingClear(null)
+                            onClearEmptyShapes?.(confirmedIds)
+                          }}
+                        >
+                          确认删除
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="health-issue-btn"
                         data-testid="health-issue-clear-cancel-btn"
-                        onClick={() => setConfirmClearId(null)}
+                        onClick={() => setPendingClear(null)}
                       >
                         取消
                       </button>
@@ -293,7 +307,10 @@ export function HealthCapsule({
                           type="button"
                           className="health-issue-btn"
                           data-testid="health-issue-clear"
-                          onClick={() => setConfirmClearId(issue.id)}
+                          onClick={() => {
+                            const ids = reviewEmptyShapes?.(issue.elementIds) ?? issue.elementIds
+                            setPendingClear({ issueId: issue.id, ids: new Set(ids) })
+                          }}
                         >
                           清理空白
                         </button>

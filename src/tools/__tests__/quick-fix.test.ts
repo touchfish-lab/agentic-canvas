@@ -118,29 +118,28 @@ describe('resolveOverlaps 本地一键错开（#293）', () => {
     expect(second).toEqual(first)
   })
 
-  it('场景框视为障碍，元素不会被挪进场景内部', () => {
+  it.each([
+    { label: '普通场景', ids: ['target'] },
+    { label: '场景也在标记列表中', ids: ['scene-1', 'target'] },
+  ])('$label：场景框固定，唯一空位必须留出 16px 间距', ({ ids }) => {
     const scene: CanvasElement = {
       id: 'scene-1',
       type: 'scene',
       template: 'timeline',
       spec: {},
       title: '时间线',
-      position: { x: 290, y: 392 },
-      size: { width: 400, height: 300 },
+      position: { x: 0, y: 0 },
+      size: { width: 200, height: 100 },
       style: {},
     }
-    const a = shape('a', 300, 300)
-    const b = shape('b', 320, 310)
-    const baseline = resolveOverlaps(doc(a, b), ['a', 'b'])
-    expect(
-      baseline.ok && boxesOverlap(apply(doc(a, b), baseline.moves).elements['b']!, scene),
-    ).toBe(true)
-    const document = doc(scene, a, b)
-    const result = resolveOverlaps(document, ['a', 'b'])
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    const fixed = apply(document, result.moves)
-    expect(boxesOverlap(fixed.elements['b']!, scene)).toBe(false)
+    const document = doc(scene, shape('target', 100, 0, 80, 100))
+    const board = { canvasWidth: 296, canvasHeight: 100 }
+    expect(resolveOverlaps(document, ids, board)).toEqual({
+      ok: true,
+      moves: [{ elementId: 'target', position: { x: 216, y: 0 } }],
+    })
+    // 少一像素就不能安全放置。若漏掉场景障碍，原位会被误判为可用。
+    expect(resolveOverlaps(document, ids, { ...board, canvasWidth: 295 }).ok).toBe(false)
   })
 })
 
