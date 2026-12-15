@@ -350,25 +350,64 @@ export function routeEdge(edge: ConnectorElement, map: Readonly<Record<string, C
   return path
 }
 
-// 在已有列内插入详情时，按整行预留空间。显式关闭避让时保持原坐标。
-export function reserveRows(all: readonly CanvasElement[], added: readonly Box[]) {
+type InsertedShape = { position: Point; readonly size: Box['size']; readonly shapeKind?: string }
+
+// 大矩形一次框选多张旧卡片时，底框本身不占据新行。
+export function groupsExistingCards(box: InsertedShape, cards: readonly CanvasElement[]) {
+  if (box.shapeKind !== undefined && box.shapeKind !== 'rectangle') return false
+  let children = 0
+  for (const n of cards) {
+    if (n.type !== 'connector' && n.type !== 'scene' && encloses(box, n) && ++children >= 2)
+      return true
+  }
+  return false
+}
+
+// 在已有列内插入详情时，从第一张受阻的卡片开始整行顺延。显式关闭避让时不走此分支。
+export function reserveRows(all: readonly CanvasElement[], added: readonly InsertedShape[]) {
+  if (!added.length) return []
   const cards = layoutCards(all.filter((n) => !n.sceneId))
-  const aligned = added.filter((box) =>
-    cards.some((n) => Math.abs(box.position.x - n.position.x) <= 3 && bottom(n) <= box.position.y),
-  )
-  if (!aligned.length || cards.length < 3) return []
-  const first = Math.min(...aligned.map((n) => n.position.y))
-  const row = cards.filter(
-    (n) => n.position.y >= first - 16 && aligned.some((a) => overlaps(a, n, 16)),
-  )
-  if (!row.length) return []
-  const start = Math.min(...row.map((n) => n.position.y))
-  const offset = Math.max(...aligned.map(bottom)) + 24 - start
-  return cards
-    .filter((n) => n.position.y >= start - 3)
-    .map((n) => ({
-      id: n.id,
-      type: n.type,
-      data: { position: { ...n.position, y: n.position.y + offset } },
-    }))
+  // 仅修改本批新建草稿，旧节点位置通过同一事务提交。自动测量后详情之间也可能不再有足够的间距。
+  const aligned: InsertedShape[] = []
+  for (const box of [...added].sort((a, b) => a.position.y - b.position.y)) {
+    if (groupsExistingCards(box, all)) continue
+    const sameColumn = (n: Box) => Math.abs(n.position.x - box.position.x) <= 3
+    const anchors = cards.filter((n) => sameColumn(n) && bottom(n) <= box.position.y)
+    if (!anchors.length) continue
+    let lastBottom = Math.min(...anchors.map(bottom))
+    for (const earlier of aligned)
+      if (sameColumn(earlier)) lastBottom = Math.max(lastBottom, bottom(earlier))
+    if (box.position.y < lastBottom + 16) box.position = { ...box.position, y: lastBottom + 24 }
+    aligned.push(box)
+  }
+  if (!aligned.length) return []
+  const rows = [...cards].sort((a, b) => a.position.y - b.position.y)
+  const updates = []
+  let offset = 0
+  for (let start = 0, stop = 0; start < rows.length; start = stop) {
+    const y = rows[start]!.position.y
+    while (stop < rows.length && rows[stop]!.position.y - y <= 3) stop++
+    const row = rows.slice(start, stop)
+    // 详情可能从旧行中部开始。每次推移后再检查新位置，不用远处无关卡片的底边计算位移。
+    for (const box of aligned) {
+      if (
+        row.some((n) =>
+          overlaps(
+            { position: { x: n.position.x, y: n.position.y + offset }, size: n.size },
+            box,
+            16,
+          ),
+        )
+      )
+        offset = bottom(box) + 24 - y
+    }
+    if (offset)
+      for (const n of row)
+        updates.push({
+          id: n.id,
+          type: n.type,
+          data: { position: { ...n.position, y: n.position.y + offset } },
+        })
+  }
+  return updates
 }

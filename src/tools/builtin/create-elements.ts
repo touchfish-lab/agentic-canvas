@@ -1,4 +1,4 @@
-import { reserveRows } from '../../canvas/layout/spatial'
+import { groupsExistingCards, reserveRows } from '../../canvas/layout/spatial'
 import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 /**
@@ -32,6 +32,7 @@ import { createId } from '../../shared/id'
 import type { AnchorPosition, ShapeKind } from '../../shared/element'
 import {
   applyCreateElementsLayout,
+  resolveOverlaps,
   CREATE_ELEMENTS_LAYOUT_MODES,
   type CreateElementsLayoutMode,
   type MutableLayoutDraft,
@@ -638,25 +639,26 @@ function prepareBatch(
   ctx: ToolExecutionContext,
 ) {
   const existing = ctx.store.getDocument().elements
+  // 手写坐标先测量再为旧行预留空间，最后才做显式请求的整批避让。
+  const issue = applyCreateElementsLayout(drafts, {
+    layout,
+    autoSize,
+    avoidOverlap: layout !== 'none' && avoidOverlap,
+    existingElements: existing,
+  })
+  if (issue || layout !== 'none' || call.input.avoidOverlap === false) return { issue, updates: [] }
+  const nodes = Object.values(existing)
   const added = drafts.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
-  const updates =
-    layout === 'none' && call.input.avoidOverlap !== false
-      ? reserveRows(Object.values(existing), added)
-      : []
-  const positioned = { ...existing }
-  for (const u of updates) positioned[u.id] = { ...existing[u.id]!, position: u.data.position }
-  if (layout !== 'none' || autoSize || avoidOverlap) {
-    const layoutIssue = applyCreateElementsLayout(drafts, {
-      layout,
-      autoSize,
-      avoidOverlap,
-      existingElements: positioned,
-    })
-    if (layoutIssue !== null) {
-      return { issue: layoutIssue, updates }
-    }
+  const updates = reserveRows(nodes, added)
+  if (avoidOverlap) {
+    const positioned = { ...existing }
+    for (const u of updates) positioned[u.id] = { ...existing[u.id]!, position: u.data.position }
+    // 主动添加的分区覆盖旧卡片属于预期包含关系，不能把底框整体搬到画布下方。
+    resolveOverlaps(
+      drafts.filter((d) => d.kind !== 'shape' || !groupsExistingCards(d, nodes)),
+      positioned,
+    )
   }
-
   return { issue: null, updates }
 }
 /** create_elements 处理器:execute 写 store,dryRun 只产出计划(M1-C 流程)。 */

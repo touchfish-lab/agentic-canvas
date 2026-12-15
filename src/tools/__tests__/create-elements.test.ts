@@ -411,3 +411,108 @@ it('同轮连续创建路线图，自动边避开已绑定 ID，试算不占用�
   }
   expect(store.getElements().size).toBe(6)
 })
+
+describe('泳道内的增量插入', () => {
+  const card = (tempId: string, x: number, y: number) => ({
+    kind: 'shape',
+    tempId,
+    text: '详情',
+    position: { x, y },
+    size: { width: 140, height: 80 },
+  })
+  async function lanes() {
+    const registry = createBuiltinToolRegistry()
+    const { ctx, store } = setup()
+    const seed = await registry.execute(
+      call(
+        {
+          elements: Array.from({ length: 15 }, (_, i) =>
+            card('tmp-step-' + i, 180 * (i % 5), Math.floor(i / 5) * 120),
+          ),
+        },
+        'three-lanes',
+      ),
+      ctx,
+    )
+    if (!seed.ok) throw new Error(seed.message)
+    const rows = () => seed.affectedIds.map((id) => store.getDocument().elements[id]!.position.y)
+    return { registry, ctx, store, rows }
+  }
+  it.each([false, true])(
+    '从行中部插入三张卡片，新增远端卡片不扩大推距，逆序 %s',
+    async (reverse) => {
+      const { registry, ctx, store, rows } = await lanes()
+      const details = [138, 234, 330, 2400].map((y, i) => card('tmp-detail-' + i, 540, y))
+      const input = call({ elements: reverse ? details.reverse() : details }, 'insert-details')
+      const preview = await registry.dryRun(input, ctx)
+      if (preview.kind !== 'plan') throw new Error('未收到试算计划')
+      expect(rows()).toEqual([0, 120, 240].flatMap((y) => Array(5).fill(y)))
+      expect(preview.plan.updates).toHaveLength(10)
+      const result = await registry.execute(input, ctx)
+      if (!result.ok) throw new Error(result.message)
+      expect(rows()).toEqual([0, 434, 554].flatMap((y) => Array(5).fill(y)))
+      for (const u of preview.plan.updates)
+        expect(store.getDocument().elements[u.id]!.position).toEqual(u.data?.position)
+      expect(store.getTransactions()).toHaveLength(2)
+      expect(result.transaction?.operations).toHaveLength(14)
+    },
+  )
+  it.each([undefined, true])(
+    '后加同列底框保留框内子卡和其他泳道，avoidOverlap=%s',
+    async (avoidOverlap) => {
+      const { registry, ctx, store, rows } = await lanes()
+      const frame = {
+        ...card('tmp-frame', 540, 96),
+        size: { width: 160, height: 260 },
+        text: '风险处置',
+      }
+      const input = call(
+        { ...(avoidOverlap === undefined ? {} : { avoidOverlap }), elements: [frame] },
+        'add-frame',
+      )
+      const result = await registry.execute(input, ctx)
+      if (!result.ok) throw new Error(result.message)
+      expect(rows()).toEqual([0, 120, 240].flatMap((y) => Array(5).fill(y)))
+      expect(result.transaction?.operations).toHaveLength(1)
+      expect(store.getDocument().elements[result.affectedIds[0]!]!.position).toEqual(frame.position)
+    },
+  )
+  it.each([undefined, true, false])(
+    '新增三张自动撑高的详情时同时保留新旧卡片净空，avoidOverlap=%s',
+    async (avoidOverlap) => {
+      const { registry, ctx, store, rows } = await lanes()
+      const elements = [104, 208, 312].map((y, i) => ({
+        kind: 'shape',
+        tempId: 'tmp-detail-' + i,
+        text: '校验材料\n查看风控\n二次确认\n提交审批',
+        position: { x: 540, y },
+      }))
+      const input = call(
+        {
+          autoSize: true,
+          ...(avoidOverlap === undefined ? {} : { avoidOverlap }),
+          elements,
+        },
+        'insert-sized',
+      )
+      const preview = await registry.dryRun(input, ctx)
+      if (preview.kind !== 'plan') throw new Error('未收到试算计划')
+      expect(elements.map((n) => n.position.y)).toEqual([104, 208, 312])
+      const result = await registry.execute(input, ctx)
+      if (!result.ok) throw new Error(result.message)
+      const added = result.affectedIds.slice(0, 3).map((id) => store.getDocument().elements[id]!)
+      expect(added.map((n) => n.position)).toEqual(
+        preview.plan.creates.map((n) => n.data?.position),
+      )
+      if (avoidOverlap === false) {
+        expect(rows()[5]).toBe(120)
+        expect(added.map((n) => n.position.y)).toEqual([104, 208, 312])
+        return
+      }
+      const top = [...added.map((n) => n.position.y), rows()[5]!]
+      added.forEach((n, i) =>
+        expect(top[i + 1]! - n.position.y - n.size.height).toBeGreaterThanOrEqual(16),
+      )
+    },
+  )
+})
