@@ -140,6 +140,17 @@ function SelectionToolbarContent({
     })
   }, [])
 
+  const selectionKey = JSON.stringify(selectedElements.map((element) => element.id))
+  const previousSelection = useRef(selectionKey)
+  useLayoutEffect(() => {
+    if (previousSelection.current === selectionKey) return
+    previousSelection.current = selectionKey
+    setMoreOpen(false)
+    setLayoutOpen(false)
+    setCollapseLevel(SELECTION_COLLAPSE.none)
+    setFitNonce((n) => n + 1)
+  }, [selectionKey])
+
   // 每次渲染后做两步实测(布局副作用里同步重渲染,不会闪现中间状态):
   // 1) 内容仍放不下就再收一级;2) 收纳定下来后看能否留在舞台顶行两块控件之间,放不下就整体下移
   useLayoutEffect(() => {
@@ -550,6 +561,5 @@ function SelectionToolbarContent({
 
 export function SelectionToolbar(props: SelectionToolbarProps) {
   if (props.selectedElements.length === 0) return null
-  const selectionKey = props.selectedElements.map((el) => el.id).join(',')
-  return <SelectionToolbarContent key={selectionKey} {...props} />
+  return <SelectionToolbarContent {...props} />
 }

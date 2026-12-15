@@ -225,4 +225,31 @@ describe('命令面板键盘操作(issue #156)', () => {
     expect(helpKeyFor('切换专注模式')).toBe('⇧⌘F')
     expect(helpKeyFor('查看快捷键')).toBe('?')
   })
+
+  it('有内容的画布通过命令面板点击「新建画布」立即创建并切换到空白新画布 (#283)', async () => {
+    await enterBlankWorkspace()
+    // 先在当前画布创建元素，使其成为非空白会话
+    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-element-id]').length).toBeGreaterThan(0)
+    })
+
+    // 打开命令面板执行「新建画布」
+    const palette = await openPalette()
+    const newCanvasItem = options(palette).find(
+      (node) => node.querySelector('.command-item-label')?.textContent === '新建画布',
+    )
+    expect(newCanvasItem).toBeTruthy()
+    fireEvent.click(newCanvasItem!)
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('command-palette')).toBeNull()
+      expect(document.querySelectorAll('[data-element-id]').length).toBe(0)
+    })
+    // 新建后应切到「未命名画布 2」，原画布仍保留在左侧列表中
+    const sidebar = screen.getByLabelText('工作区导航')
+    expect(within(sidebar).getByText('未命名画布')).toBeTruthy()
+    expect(within(sidebar).getByText('未命名画布 2')).toBeTruthy()
+  })
 })

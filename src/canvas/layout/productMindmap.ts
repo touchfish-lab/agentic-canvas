@@ -90,12 +90,11 @@ function connector(from: CanvasElement, to: CanvasElement): ConnectorElement {
 export function layoutProductMindmap(spec: ProductMindmapSpec): SceneLayout {
   const elements: CanvasElement[] = []
 
-  // 标题区
+  // 标题区（省略 color 以便自适应浅/深画布主题色）
   elements.push(
     text(56, 40, 1088, 42, spec.title, {
       fontSize: 34,
       fontWeight: 700,
-      color: '#0f172a',
       textAlign: 'center',
     }),
   )
@@ -103,7 +102,7 @@ export function layoutProductMindmap(spec: ProductMindmapSpec): SceneLayout {
     elements.push(
       text(56, 88, 1088, 26, spec.subtitle, {
         fontSize: 15,
-        color: '#64748b',
+        opacity: 0.76,
         textAlign: 'center',
       }),
     )
@@ -225,14 +224,14 @@ export function layoutProductMindmap(spec: ProductMindmapSpec): SceneLayout {
   }
 
   if (spec.conclusion !== undefined) {
-    const pillY = cardY + cardHeight - 74
+    const pillY = cardY + cardHeight - 84
     elements.push(
-      shape(innerX, pillY, innerWidth, 48, spec.conclusion, {
+      shape(innerX, pillY, innerWidth, 64, spec.conclusion, {
         fill: '#fef3c7',
         stroke: '#f59e0b',
         strokeWidth: 1.5,
         borderRadius: 12,
-        fontSize: 14,
+        fontSize: 13,
         fontWeight: 600,
         color: '#92400e',
         textAlign: 'center',

@@ -593,6 +593,11 @@ export function Inspector({
             </p>
           ) : (
             <div className="inspector-elements">
+              {filteredLayers.length === 0 && (
+                <p className="inspector-empty" role="status">
+                  没有匹配的图层，请换个关键词。
+                </p>
+              )}
               {filteredLayers.map((element) => {
                 const ElementIcon = elementIcon(element)
                 const attr = attributions?.[element.id]

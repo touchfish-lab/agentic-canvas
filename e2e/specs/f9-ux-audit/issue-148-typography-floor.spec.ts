@@ -104,6 +104,8 @@ test.describe('字号下限与可读性 · issue #148', () => {
     await expect(page.getByTestId('command-palette')).toHaveCount(0)
 
     // 快捷键帮助面板
+    // 从全屏对话回来会恢复指令栏焦点，先离开输入框，避免将问号作为正文输入。
+    await page.getByTestId('canvas-more-btn').focus()
     await page.keyboard.press('?')
     await page.getByTestId('shortcuts-help-dialog').waitFor()
     await expectUiTextFloor(page, '[data-testid="shortcuts-help-dialog"]', '快捷键帮助面板')

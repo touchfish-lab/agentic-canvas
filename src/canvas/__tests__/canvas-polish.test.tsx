@@ -346,3 +346,99 @@ describe('CanvasView M2 交互打磨与视觉修复', () => {
     expect(JSON.parse(exportedJson).elements['agent-node']).toBeDefined()
   })
 })
+
+import { buildUserDeleteTransaction } from '../interactions/userTransactions'
+import { InlineTextEditor } from '../interactions/InlineTextEditor'
+import { computeMultiAlignUpdates } from '../../app/ui/layoutHelpers'
+import { parseStreamingToolGhosts } from '../../agent/harness/streamingGhostParser'
+import { computeConnectorPathPoints } from '../../shared/geometry'
+import { roundedPolylinePath } from '../renderer/connectorPath'
+
+it('重复瞬态不广播，删除后清理无效的焦点和选区', () => {
+  const store = seedStore([makeShape('a', 10, 20), makeShape('b', 80, 90)])
+  const listener = vi.fn()
+  store.subscribe(listener)
+  for (let i = 0; i < 2; i++) {
+    store.setSelection(['a', 'b'])
+    store.setHighlight(['a'])
+    store.setFocus('a')
+  }
+  expect(listener).toHaveBeenCalledTimes(3)
+  expect(store.getSnapshot()).toBe(store.getSnapshot())
+  store.applyTransaction(buildUserDeleteTransaction(['a']))
+  expect(store.getSnapshot()).toMatchObject({
+    selectedIds: ['b'],
+    highlightedIds: [],
+    focusedId: null,
+  })
+})
+it('画板外微调和对齐不跳回画板，Escape 丢弃预览', () => {
+  const a = makeShape('a', -230, 100),
+    b = makeShape('b', 30, 100)
+  expect(computeMultiAlignUpdates([a, b], 'left')).toContainEqual({
+    elementId: 'b',
+    patch: { position: { x: -230, y: 100 } },
+  })
+  const store = seedStore([a, b])
+  store.setSelection(['a'])
+  const move = vi.fn(),
+    select = vi.fn()
+  const { container } = render(
+    <CanvasView store={store} onElementMove={move} onSelectionChange={select} />,
+  )
+  fireEvent.keyDown(window, { key: 'ArrowRight' })
+  expect(move).toHaveBeenCalledWith('a', { x: -229, y: 100 })
+  move.mockClear()
+  const svg = container.querySelector('svg')!
+  fireEvent.pointerDown(container.querySelector('[data-element-id="a"]')!, {
+    button: 0,
+    clientX: 10,
+    clientY: 10,
+  })
+  fireEvent.pointerMove(svg, { clientX: 50, clientY: 50 })
+  fireEvent.keyDown(window, { key: 'Escape' })
+  fireEvent.pointerUp(svg, { clientX: 50, clientY: 50 })
+  expect(move).not.toHaveBeenCalled()
+  expect(select).not.toHaveBeenCalledWith([])
+})
+it('悬停时不重新读取另一个节点的标签', () => {
+  const read = vi.fn(() => '乙')
+  const store = seedStore([
+    makeShape('a', 10, 20),
+    {
+      ...makeShape('b', 200, 80),
+      get text() {
+        return read()
+      },
+    },
+  ])
+  const { container } = render(<CanvasView store={store} />)
+  expect(read).toHaveBeenCalled()
+  read.mockClear()
+  fireEvent.pointerOver(container.querySelector('[data-element-id="a"]')!)
+  expect(container.querySelector('[data-role="hover-outline"]')).toBeTruthy()
+  expect(read).not.toHaveBeenCalled()
+})
+it('多行行内输入增高且左对齐文字初始居中', () => {
+  const { getByTestId } = render(
+    <InlineTextEditor point={{ x: 0, y: 0 }} height={60} onCommit={vi.fn()} onCancel={vi.fn()} />,
+  )
+  const input = getByTestId('inline-text-editor')
+  expect(parseFloat(input.style.paddingBlock)).toBeGreaterThan(16)
+  Object.defineProperty(input, 'scrollHeight', { value: 90 })
+  fireEvent.input(input, { target: { value: '甲\n乙\n丙' } })
+  expect(input.style.height).toBe('94px')
+})
+it('流式连线与正式连线使用同样的圆角路径', () => {
+  const a = makeShape('a', 0, 0),
+    b = makeShape('b', 260, 180)
+  const elements = [
+    ...[a, b].map((node) => ({ ...node, kind: 'shape', tempId: node.id })),
+    { kind: 'connector', fromTempId: 'a', toTempId: 'b' },
+  ]
+  const ghosts = parseStreamingToolGhosts('create_elements', JSON.stringify({ elements }), 'c')
+  const { container } = render(<CanvasView store={createCanvasStore()} streamingGhosts={ghosts} />)
+  expect(container.querySelector('[data-ghost-kind="connector"] path')?.getAttribute('d')).toBe(
+    roundedPolylinePath(computeConnectorPathPoints(a, b)),
+  )
+})

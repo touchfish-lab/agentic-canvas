@@ -86,6 +86,46 @@ describe('ChangeReceipt 单元测试（#193）', () => {
     expect(fallback.arrow).toBeNull()
   })
 
+  it('审阅面板点击「新增 / 修改 / 删除」统计按钮可切换分类筛选并再次点击恢复全部 (#287)', () => {
+    const receipt: ChangeReceiptData = {
+      episode: 'ep-filter-1',
+      affectedIds: ['el-1', 'el-2', 'el-3'],
+      createdIds: ['el-1'],
+      updatedIds: ['el-2'],
+      deletedBoxes: [{ id: 'el-3', x: 900, y: 700, width: 120, height: 60 }],
+      unionBox: { x: 100, y: 100, width: 920, height: 660 },
+      glowActive: true,
+    }
+    render(
+      <ChangeReceipt
+        receipt={receipt}
+        anchorRect={{ left: 200, top: 220, width: 300, height: 140 }}
+        stageSize={{ width: 1200, height: 800 }}
+        onRevert={vi.fn()}
+        onOpenDetails={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByTestId('change-receipt-review-toggle'))
+    expect(screen.getByTestId('change-receipt-group-created')).toBeTruthy()
+    expect(screen.getByTestId('change-receipt-group-updated')).toBeTruthy()
+    expect(screen.getByTestId('change-receipt-group-deleted')).toBeTruthy()
+
+    const updatedPill = screen.getByTestId('change-receipt-stat-updated')
+    fireEvent.click(updatedPill)
+    expect(updatedPill).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('change-receipt-group-created')).toBeNull()
+    expect(screen.getByTestId('change-receipt-group-updated')).toBeTruthy()
+    expect(screen.queryByTestId('change-receipt-group-deleted')).toBeNull()
+
+    // 再次点击取消筛选，恢复全部 3 个分组
+    fireEvent.click(updatedPill)
+    expect(updatedPill).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId('change-receipt-group-created')).toBeTruthy()
+    expect(screen.getByTestId('change-receipt-group-updated')).toBeTruthy()
+    expect(screen.getByTestId('change-receipt-group-deleted')).toBeTruthy()
+  })
+
   it('底部停靠指令栏展开时保持 >= 192px 底部避让净空并向上弹出分组审阅卡片（#235 / #238）', () => {
     const bottomPlacement = computeChangeReceiptPlacement(
       { left: 420, top: 610, width: 320, height: 140 },
@@ -258,12 +298,12 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
     fireEvent.mouseLeave(reviewPanel)
     expect(container.querySelector('g[data-layer="transient-highlight"]')).toBeNull()
 
-    // 点击「详情」展开右侧抽屉并定位执行记录
+    // 点击「详情」展开右侧抽屉、定位并自动展开目标执行记录 (#287)
     fireEvent.click(screen.getByTestId('change-receipt-details'))
     await waitFor(() => {
       expect(screen.getByTestId('right-workbench')).toBeTruthy()
+      expect(screen.getByTestId('exec-episode-summary')).toHaveAttribute('data-expanded', 'true')
     })
-    expect(screen.getByTestId('exec-episode-summary')).toBeTruthy()
 
     // 点击画布舞台收起回执胶囊
     fireEvent.pointerDown(container.querySelector('.canvas-stage')!)
@@ -272,7 +312,7 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
     })
     expect(container.querySelector('g[data-layer="change-receipt-glow"]')).toBeNull()
 
-    // 第二轮局部排布后通过检查器人工改一张卡片文字，再点击回执「撤回此轮」，人工修改保留
+    // 第二轮局部排布后通过检查器人工改一张卡片文字，再从操作日志「撤回此轮」，人工修改保留
     const dockedInput = within(screen.getByTestId('right-workbench')).getByLabelText('指令输入')
     fireEvent.change(dockedInput, { target: { value: '把元素纵向排列整理' } })
     fireEvent.click(
@@ -295,10 +335,11 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
     fireEvent.blur(textEditor!)
     expect(container.textContent).toContain('人工修改后的文字')
 
-    fireEvent.click(screen.getByTestId('change-receipt-revert'))
-    await waitFor(() => {
-      expect(screen.queryByTestId('change-receipt')).toBeNull()
-    })
+    expect(screen.queryByTestId('change-receipt')).toBeNull()
+    fireEvent.click(screen.getByTestId('right-tab-audit'))
+    const timeline = await screen.findByTestId('audit-timeline')
+    fireEvent.click(within(timeline).getAllByTestId(/^audit-revert-/)[0]!)
+    expect(await within(timeline).findByText('已撤回')).toBeInTheDocument()
     expect(container.textContent).toContain('人工修改后的文字')
   })
 
@@ -355,4 +396,58 @@ describe('自动应用 + 原地改动回执 + 原地批量删除拦截集成（#
       expect(container.querySelectorAll('[data-element-id]')).toHaveLength(0)
     })
   })
+})
+it('依据胶囊实测宽度与工具条底边避让', () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(410)
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(46)
+  const view = render(
+    <div className="workspace-body">
+      <div className="selection-toolbar" />
+      <ChangeReceipt
+        receipt={{
+          episode: 'ep',
+          affectedIds: ['a'],
+          createdIds: ['a'],
+          updatedIds: [],
+          deletedBoxes: [],
+          unionBox: null,
+          glowActive: false,
+        }}
+        anchorRect={{ left: 1190, top: 0, width: 20, height: 20 }}
+        stageSize={{ width: 1200, height: 800 }}
+        drawerInset={300}
+        onRevert={vi.fn()}
+        onOpenDetails={vi.fn()}
+        onPanToChanges={vi.fn()}
+      />
+    </div>,
+  )
+  const toolbar = view.container.querySelector('.selection-toolbar')!
+  vi.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 80, 500, 40))
+  toolbar.parentElement!.classList.add('canvas-stage')
+  toolbar.parentElement!.style.width = '1200px'
+  const capsule = screen.getByTestId('change-receipt')
+  expect(capsule.style.left).toBe('474px')
+  return waitFor(() => expect(capsule.style.top).toBe('130px'))
+})
+
+it('改动回执与左侧浮动工具岛纵向重叠时向右避让，不重叠时保持原位', () => {
+  const leftObstacle = { left: 16, top: 220, width: 44, height: 320 }
+  // 胶囊落点 y=300..342 与工具岛纵向重叠，应避让至 left >= 16 + 44 + 10 = 70
+  const overlapping = computeChangeReceiptPlacement(
+    { left: 20, top: 354, width: 120, height: 100 },
+    { width: 900, height: 800 },
+    320,
+    { leftObstacle },
+  )
+  expect(Number(overlapping.style.left)).toBeGreaterThanOrEqual(70)
+
+  // 胶囊落点 y=72..114 在工具岛上方，不纵向重叠，保持贴近左安全边距
+  const above = computeChangeReceiptPlacement(
+    { left: 20, top: 126, width: 120, height: 80 },
+    { width: 900, height: 800 },
+    320,
+    { leftObstacle },
+  )
+  expect(Number(above.style.left)).toBe(16)
 })
