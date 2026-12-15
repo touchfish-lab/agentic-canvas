@@ -21,6 +21,7 @@ import {
   type AgentPanelDeps,
   type ExecutionRecordEntry,
 } from '..'
+import { formatToolDisplayName } from '../sessionView'
 import { createMockRuntimeProvider } from '../../runtime'
 import type {
   MockScript,
@@ -270,7 +271,7 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
         const liveNodes = screen.getAllByTestId('exec-live-status')
         expect(liveNodes).toHaveLength(1)
         expect(liveNodes[0]).toHaveTextContent(
-          `正在调用 ${['inspect_canvas', '添加元素', '连接元素', '整理排版'][idx]}…（第 ${idx + 1} 步）`,
+          `正在调用 ${['检查画布', '添加元素', '连接元素', '整理排版'][idx]}…（第 ${idx + 1} 步）`,
         )
       })
 
@@ -675,5 +676,11 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
 
     releaseRetryGate()
     await screen.findByText('重试成功')
+  })
+
+  it('formatToolDisplayName 覆盖 inspect_canvas / research_brief / environment_image 中文名 (#291)', () => {
+    expect(formatToolDisplayName('inspect_canvas')).toBe('检查画布')
+    expect(formatToolDisplayName('research_brief')).toBe('生成调研简报')
+    expect(formatToolDisplayName('environment_image')).toBe('生成场景背景图')
   })
 })

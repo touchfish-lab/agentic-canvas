@@ -1,7 +1,31 @@
 /** 结构化场景描述:模型只负责内容,不负责坐标。 */
 
 export type SceneTemplate =
-  'product-mindmap' | 'product-poster' | 'comparison-table' | 'timeline' | 'editorial-poster'
+  | 'mindmap'
+  | 'product-mindmap'
+  | 'product-poster'
+  | 'comparison-table'
+  | 'timeline'
+  | 'editorial-poster'
+
+export type MindmapLayoutMode = 'balanced' | 'right'
+
+export interface MindmapNode {
+  readonly label: string
+  readonly detail?: string
+  readonly children?: readonly MindmapNode[]
+}
+
+export interface MindmapSpec {
+  readonly template: 'mindmap'
+  readonly title: string
+  readonly subtitle?: string
+  /** 中心主题节点文案 */
+  readonly root: string
+  /** 布局方向：balanced（左右双翼放射，默认）或 right（向右层级展开） */
+  readonly layout?: MindmapLayoutMode
+  readonly branches: readonly MindmapNode[]
+}
 
 export interface SceneBranch {
   readonly label: string
@@ -111,7 +135,12 @@ export interface EditorialPosterSpec {
 }
 
 export type SceneSpec =
-  ProductMindmapSpec | ProductPosterSpec | ComparisonTableSpec | TimelineSpec | EditorialPosterSpec
+  | MindmapSpec
+  | ProductMindmapSpec
+  | ProductPosterSpec
+  | ComparisonTableSpec
+  | TimelineSpec
+  | EditorialPosterSpec
 
 export interface SceneLayout {
   readonly elements: readonly import('../../shared/element').CanvasElement[]

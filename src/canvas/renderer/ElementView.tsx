@@ -37,11 +37,7 @@ import {
   type ElementAttribution,
   formatAttributionBadge,
 } from '../attribution'
-import {
-  connectorBoundingBoxFromPoints,
-  polylineMidpoint,
-  roundedPolylinePath,
-} from './connectorPath'
+import { resolveConnectorPath } from './connectorPath'
 import {
   DEFAULT_CANVAS_VISUAL_THEME,
   FOCUS_PADDING,
@@ -51,19 +47,47 @@ import {
   type CanvasVisualTheme,
 } from './theme'
 
+function estimateTextLines(
+  paragraphs: readonly string[],
+  usableWidth: number,
+  size: number,
+): number {
+  let lineCount = 0
+  for (const para of paragraphs) {
+    if (para === '') {
+      lineCount += 1
+      continue
+    }
+    let ems = 0
+    for (const ch of para) {
+      ems += ch.charCodeAt(0) > 255 ? 1.0 : 0.58
+    }
+    lineCount += Math.max(1, Math.ceil((ems * size) / usableWidth))
+  }
+  return lineCount
+}
+
 /**
- * 粗略估算可用字号:文本超过框内可容纳行数时按比例缩小,再配合裁剪兜底。
- * 不依赖 DOM 测量,保证 jsdom/SSR 渲染稳定。
+ * 按换行符与中英文视觉宽寻找能够容纳于框内的最大可用字号（以 0.5px 步进向下收敛），
+ * 避免线性比例公式在缩字同时减少折行数时造成过度缩字。不依赖 DOM 测量，保证 jsdom/SSR 稳定。
  */
 function fitFontSize(text: string, width: number, height: number, base: number): number {
   if (text === '') return base
+  const padY = height <= 42 ? 4 : 10
   const usableWidth = Math.max(1, width - 16)
-  const usableHeight = Math.max(1, height - 12)
-  const charsPerLine = Math.max(1, Math.floor(usableWidth / (base * 0.72)))
-  const lineCount = Math.ceil(text.length / charsPerLine)
-  const maxLines = Math.max(1, Math.ceil(usableHeight / (base * 1.35)))
-  if (lineCount <= maxLines) return base
-  return Math.max(9, Math.floor((base * maxLines) / lineCount))
+  const usableHeight = Math.max(1, height - padY)
+  const paragraphs = text.split(/\r?\n/)
+  const minFont = Math.min(base, 11)
+  for (
+    let candidate = base;
+    candidate >= minFont;
+    candidate = Math.round((candidate - 0.5) * 2) / 2
+  ) {
+    const lines = estimateTextLines(paragraphs, usableWidth, candidate)
+    const maxLines = Math.max(1, Math.floor((usableHeight + 2) / (candidate * 1.28)))
+    if (lines <= maxLines) return candidate
+  }
+  return minFont
 }
 
 /**
@@ -170,7 +194,7 @@ function ElementLabel({
           width: '100%',
           height: '100%',
           boxSizing: 'border-box',
-          padding: '6px 8px',
+          padding: height <= 42 ? '2px 8px' : '6px 8px',
           display: 'flex',
           alignItems: 'center',
           justifyContent:
@@ -282,6 +306,8 @@ function TextElementView({
         opacity={style.opacity}
         lod={lod}
         viewportScale={viewportScale}
+        // 属于结构化场景的密集文本行（如参数卡/对比表）在远景缩放下约束在自身盒内，避免放大溢出重叠
+        constrainToNode={element.sceneId !== undefined}
       />
     </>
   )
@@ -400,8 +426,19 @@ function ShapeElementView({
   const shapeShadowStyle =
     canvasTheme.shapeShadow === 'none'
       ? undefined
-      : { filter: canvasTheme.shapeShadow ?? 'drop-shadow(0 2px 6px rgba(15, 23, 42, 0.06))' }
+      : {
+          filter: `var(--canvas-shape-filter, ${canvasTheme.shapeShadow ?? 'drop-shadow(0 2px 6px rgba(15, 23, 42, 0.06))'})`,
+        }
 
+  const insetY = height <= 42 ? 2 : 4
+  const shapeAlign =
+    style.textAlign === 'left' || style.textAlign === 'right' || style.textAlign === 'center'
+      ? style.textAlign
+      : 'center'
+  const shapeWeight =
+    typeof style.fontWeight === 'number' || typeof style.fontWeight === 'string'
+      ? style.fontWeight
+      : undefined
   return (
     <g>
       <g style={shapeShadowStyle}>{shapeNode}</g>
@@ -409,13 +446,14 @@ function ShapeElementView({
         <ElementLabel
           text={element.text}
           x={x + 4}
-          y={y + 4}
+          y={y + insetY}
           width={width - 8}
-          height={height - 8}
+          height={height - insetY * 2}
           fontSize={style.fontSize ?? 14}
+          fontWeight={shapeWeight}
           color={textColor}
           textShadow="none"
-          align="center"
+          align={shapeAlign}
           lod={lod}
           viewportScale={viewportScale}
           constrainToNode={lod === 'far'}
@@ -473,8 +511,7 @@ function ConnectorElementView({
   const style = element.style
   const stroke = style.stroke ?? canvasTheme.connectorStroke
   const strokeWidth = lod === 'far' ? LOD_FAR_CONNECTOR_STROKE_WIDTH : (style.strokeWidth ?? 2)
-  const d = roundedPolylinePath(points)
-  const mid = polylineMidpoint(points)
+  const { d, mid } = resolveConnectorPath(element, points)
   // 审查整改 5.6: 为每条连线生成独立描边色 marker, 不依赖 Safari 兼容性存疑的 context-stroke
   const startMarkerId = `connector-arrow-start-${element.id}`
   const endMarkerId = `connector-arrow-end-${element.id}`
@@ -647,6 +684,7 @@ export interface ElementViewProps {
   readonly lod?: CanvasLod
   readonly viewportScale?: number
   readonly canvasTheme?: CanvasVisualTheme
+  readonly editing?: boolean
   readonly onPointerDown?: (event: ReactPointerEvent<SVGGElement>) => void
 }
 
@@ -665,6 +703,7 @@ function ElementViewBase({
   lod = 'near',
   viewportScale = 1,
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
+  editing = false,
   onPointerDown,
 }: ElementViewProps) {
   let content: ReactNode = null
@@ -673,7 +712,7 @@ function ElementViewBase({
   if (element.type === 'text') {
     content = (
       <TextElementView
-        element={element}
+        element={editing ? { ...element, text: '' } : element}
         canvasTheme={canvasTheme}
         lod={lod}
         viewportScale={viewportScale}
@@ -682,7 +721,7 @@ function ElementViewBase({
   } else if (element.type === 'shape') {
     content = (
       <ShapeElementView
-        element={element}
+        element={editing ? { ...element, text: '' } : element}
         canvasTheme={canvasTheme}
         lod={lod}
         viewportScale={viewportScale}
@@ -706,7 +745,7 @@ function ElementViewBase({
       )
       content = (
         <ConnectorElementView
-          element={element}
+          element={editing ? { ...element, text: '' } : element}
           points={connectorPoints}
           canvasTheme={canvasTheme}
           lod={lod}
@@ -715,12 +754,15 @@ function ElementViewBase({
     }
   }
 
-  const overlayBBox =
+  const connectorGeom =
     element.type === 'connector' && connectorPoints !== null
-      ? connectorBoundingBoxFromPoints(connectorPoints)
-      : computeBoundingBox(element.position, element.size)
+      ? resolveConnectorPath(element, connectorPoints)
+      : null
 
-  const connectorMid = connectorPoints !== null ? polylineMidpoint(connectorPoints) : overlayBBox
+  const overlayBBox =
+    connectorGeom !== null ? connectorGeom.bbox : computeBoundingBox(element.position, element.size)
+
+  const connectorMid = connectorGeom !== null ? connectorGeom.mid : overlayBBox
 
   return (
     <g
@@ -746,10 +788,10 @@ function ElementViewBase({
       )}
       {highlighted &&
         !selected &&
-        (element.type === 'connector' && connectorPoints !== null ? (
+        (connectorGeom !== null ? (
           <path
             data-role="highlight-ring"
-            d={roundedPolylinePath(connectorPoints)}
+            d={connectorGeom.d}
             fill="none"
             stroke={canvasTheme.highlightStroke ?? HIGHLIGHT_STROKE}
             strokeWidth={8}
@@ -773,10 +815,10 @@ function ElementViewBase({
         ))}
       {focused &&
         !selected &&
-        (element.type === 'connector' && connectorPoints !== null ? (
+        (connectorGeom !== null ? (
           <path
             data-role="focus-ring"
-            d={roundedPolylinePath(connectorPoints)}
+            d={connectorGeom.d}
             fill="none"
             stroke={canvasTheme.focusStroke ?? FOCUS_STROKE}
             strokeWidth={4.5}
@@ -808,6 +850,7 @@ function areElementViewPropsEqual(prev: ElementViewProps, next: ElementViewProps
     prev.lod !== next.lod ||
     prev.viewportScale !== next.viewportScale ||
     prev.transientDimmed !== next.transientDimmed ||
+    prev.editing !== next.editing ||
     prev.onPointerDown !== next.onPointerDown ||
     prev.highlighted !== next.highlighted ||
     prev.focused !== next.focused ||

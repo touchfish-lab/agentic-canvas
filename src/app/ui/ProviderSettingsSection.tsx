@@ -14,6 +14,7 @@ import {
   activateProviderProfile,
   deleteProviderProfile,
   fetchProviderModels,
+  isLikelyMagpieProvider,
   resetProviderSettings,
   saveProviderSettings,
   testProviderConnection,
@@ -195,7 +196,11 @@ export function ProviderSettingsSection({
   const presetHint =
     FALLBACK_PROVIDER_PRESETS.find((item) => item.id === selectedPreset.id)?.docHint ??
     selectedPreset.docHint
-  const supportsSearchReuse = activePreset === 'deepseek' || activePreset === 'anthropic'
+  const isMagpieGateway =
+    (activePreset === 'custom-openai' || activePreset === 'custom-anthropic') &&
+    isLikelyMagpieProvider(baseURL)
+  const supportsSearchReuse =
+    activePreset === 'deepseek' || activePreset === 'anthropic' || isMagpieGateway
 
   const enabledModels = sanitizeModelList([model, ...models])
   const filteredRemoteModels = useMemo(() => {
@@ -1045,7 +1050,7 @@ export function ProviderSettingsSection({
               disabled={controlsDisabled}
               onChange={(event) => updateDraft({ reuseForSearch: event.target.checked })}
             />
-            <span>联网搜索复用此密钥</span>
+            <span>{isMagpieGateway ? '联网搜索复用此 Magpie 网关' : '联网搜索复用此密钥'}</span>
           </label>
         )}
         <label className="provider-reuse-item">

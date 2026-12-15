@@ -1,6 +1,6 @@
 /**
  * 三级语义缩放（issue #200）真机 E2E 冒烟：
- * 1) scale 0.3 / 0.7 / 1.2 三档文本层级与远景字号补偿；
+ * 1) scale 0.3 / 0.5 / 0.7 / 1.0 文本层级与远景字号补偿（>= 65% 即显示全文）；
  * 2) 远景连线标签隐藏且线宽变细；
  * 3) 远景放大标签不劫持空白区与相邻节点点击；
  * 4) 远景状态导出 SVG / PNG 仍为全文。
@@ -187,17 +187,24 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
       true,
     )
 
-    // 70% 中景:标题 + 一行摘要,不含完整第二句;连线标签恢复
-    for (let i = 0; i < 4; i += 1) {
+    // 50% 中景:标题 + 一行摘要,不含完整第二句;连线标签恢复
+    for (let i = 0; i < 2; i += 1) {
       await page.getByTestId('zoom-in-btn').click()
     }
-    await expect(readout).toHaveText('70%')
+    await expect(readout).toHaveText('50%')
     await expect(targetLabel).toContainText('架构总览')
     await expect(targetLabel).toContainText('第一步梳理模块边界')
     await expect(targetLabel).not.toContainText('第二步确认协同协议与归因事务流')
     await expect(page.locator('[data-role="connector-label"]')).toHaveText('审批通过')
 
-    // 回到 100%:近景全文(含第二句)与连线标签恢复
+    // 70% 与 100%: 均 >= LOD_NEAR_SCALE (65%), 近景全文(含第二句)与连线标签恢复
+    for (let i = 0; i < 2; i += 1) {
+      await page.getByTestId('zoom-in-btn').click()
+    }
+    await expect(readout).toHaveText('70%')
+    await expect(targetLabel).toContainText('第一步梳理模块边界')
+    await expect(targetLabel).toContainText('第二步确认协同协议与归因事务流')
+
     await readout.click()
     await expect(readout).toHaveText('100%')
     await expect(targetLabel).toContainText('第一步梳理模块边界')

@@ -9,6 +9,7 @@
  * - 提供按 callId 维护游标的增量解析器，避免每个 delta 全量重扫已闭合元素（消除 O(n²)）。
  */
 
+import { previewLayeredElements } from '../../tools/builtin/create-elements'
 import type { Point, ShapeKind, Size } from '../../shared/element'
 import type {
   StreamingGhostConnector,
@@ -395,7 +396,10 @@ function buildCreateElementsGhosts(
     const fromNode = nodesByTempId.get(fromTempId)
     const toNode = nodesByTempId.get(toTempId)
     if (fromNode === undefined || toNode === undefined) continue
-    const connector: StreamingGhostConnector = {
+    // 保留引用键以消除坐标相同的端点歧义，中心点兼容旧预览。
+    const connector: StreamingGhostConnector & { fromKey: string; toKey: string } = {
+      fromKey: `${callId}:el:${fromTempId}`,
+      toKey: `${callId}:el:${toTempId}`,
       kind: 'connector',
       key: `${callId}:conn:${tempId ?? index}`,
       callId,
@@ -409,7 +413,7 @@ function buildCreateElementsGhosts(
   return ghosts
 }
 
-const ELEMENTS_KEY_SET = new Set<string>(['elements'])
+const ELEMENTS_KEY_SET = new Set<string>(['elements', 'layout'])
 
 function parseCreateElementsGhosts(partialJson: string, callId: string): StreamingGhostElement[] {
   const props = scanTopLevelProperties(partialJson, ELEMENTS_KEY_SET)
@@ -417,7 +421,10 @@ function parseCreateElementsGhosts(partialJson: string, callId: string): Streami
   if (arrayStart === undefined) return []
   // 留出一定余量给可能包含连线的数组项，再由 buildCreateElementsGhosts 严格截断至 MAX_STREAMING_GHOSTS
   const items = extractCompleteArrayItems(partialJson, arrayStart, MAX_STREAMING_GHOSTS * 2)
-  return buildCreateElementsGhosts(items, callId)
+  return buildCreateElementsGhosts(
+    previewLayeredElements(items, extractStringAt(partialJson, props.get('layout'))),
+    callId,
+  )
 }
 
 function summarizeSceneCardLabel(raw: unknown): string | null {
@@ -560,6 +567,7 @@ export function parseStreamingToolGhosts(
 interface IncrementalElementsSession {
   readonly toolName: 'create_elements'
   lastLength: number
+  layout?: string
   arrayStart: number
   arrayState: ArrayScanState | null
   ghosts: readonly StreamingGhostElement[]
@@ -711,6 +719,7 @@ export function createIncrementalStreamingGhostParser(): IncrementalStreamingGho
           if (start === undefined || bounded[start] !== '[') {
             return { ghosts: session.ghosts, changed: false }
           }
+          session.layout = extractStringAt(bounded, props.get('layout'))
           session.arrayStart = start
           session.arrayState = {
             nextCursor: start + 1,
@@ -724,10 +733,22 @@ export function createIncrementalStreamingGhostParser(): IncrementalStreamingGho
           session.arrayState!,
           MAX_STREAMING_GHOSTS * 2,
         )
-        if (!added) {
+        // 部分供应商将 layout 放到数组后面，收齐顶层对象时再补算一次。
+        const lateLayout =
+          !session.layout && session.arrayState!.closed && bounded.trimEnd().endsWith('}')
+            ? extractStringAt(
+                bounded,
+                scanTopLevelProperties(bounded, ELEMENTS_KEY_SET).get('layout'),
+              )
+            : undefined
+        if (!added && !lateLayout) {
           return { ghosts: session.ghosts, changed: false }
         }
-        session.ghosts = buildCreateElementsGhosts(session.arrayState!.items, callId)
+        session.layout ??= lateLayout
+        session.ghosts = buildCreateElementsGhosts(
+          previewLayeredElements(session.arrayState!.items, session.layout),
+          callId,
+        )
         return { ghosts: session.ghosts, changed: true }
       }
 

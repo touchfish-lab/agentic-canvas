@@ -90,7 +90,7 @@ export function WorkbenchShell({
       {stageShown && (
         <div
           ref={bodyRef}
-          className="workspace-body"
+          className="workspace-body has-drawer-motion"
           data-testid="workspace-body"
           data-drawer-open={drawerShown ? 'true' : 'false'}
           data-drawer-covers-stage={drawerCoversStage ? 'true' : 'false'}

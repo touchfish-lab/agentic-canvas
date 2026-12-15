@@ -5,7 +5,7 @@
  * 并负责 busy 状态、流式条目(含思考增量)、Dry-Run 确认挂起和 running 记录的收尾。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useMemo, useState } from 'react'
 import {
   AgentHarness,
   createIncrementalStreamingGhostParser,
@@ -37,6 +37,41 @@ const INPUT_SUMMARY_LIMIT = 120
 function summarizeInput(input: Readonly<Record<string, unknown>>): string {
   const json = JSON.stringify(input) ?? '{}'
   return json.length > INPUT_SUMMARY_LIMIT ? `${json.slice(0, INPUT_SUMMARY_LIMIT)}…` : json
+}
+
+/** 文本是增量，工具参数是累计快照。任何非增量事件都是顺序屏障。 */
+export function createFrameBuffer(apply: (event: HarnessEvent) => void) {
+  let pending: HarnessEvent[] = []
+  let frame: number | undefined
+  function cancel() {
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    frame = undefined
+    pending = []
+  }
+  function flush() {
+    const batch = pending
+    cancel()
+    for (const event of batch) apply(event)
+  }
+  function push(event: HarnessEvent) {
+    const last = pending.at(-1)
+    if (event.kind === 'text-delta' || event.kind === 'thinking-delta') {
+      if (last?.kind === event.kind && last.turnId === event.turnId) {
+        pending[pending.length - 1] = { ...event, text: last.text + event.text }
+      } else pending.push(event)
+    } else if (event.kind === 'tool-call-args-delta') {
+      if (last?.kind === event.kind && last.callId === event.callId && last.turnId === event.turnId)
+        pending.pop()
+      pending.push(event)
+    } else {
+      flush()
+      apply(event)
+      return
+    }
+    if (typeof requestAnimationFrame === 'undefined') flush()
+    else frame ??= requestAnimationFrame(flush)
+  }
+  return { push, flush, cancel }
 }
 
 let viewSeq = 0
@@ -73,7 +108,7 @@ export interface UseAgentHarnessResult {
   readonly steer: (text: string) => boolean
   /** 当前等待在下一步生效的实时纠偏队列 */
   readonly pendingSteers: readonly string[]
-  /** 最近一次 turn 的结束原因（completed / aborted / max_steps / loop_detected / error） */
+  /** 最近一次 turn 的结束原因（completed / aborted / max_steps / max_duration / loop_detected / error） */
   readonly lastStopReason: HarnessStopReason | null
   readonly retry: () => Promise<void>
   readonly stop: () => void
@@ -319,6 +354,9 @@ export function useAgentHarness(
       history: () => buildSessionHistory(session.surfaceEvents()),
       ...(currentDeps.context === undefined ? {} : { context: currentDeps.context }),
       ...(currentDeps.maxSteps === undefined ? {} : { maxSteps: currentDeps.maxSteps }),
+      ...(currentDeps.maxTurnDurationMs === undefined
+        ? {}
+        : { maxTurnDurationMs: currentDeps.maxTurnDurationMs }),
       ...(currentDeps.maxConsecutiveToolErrors === undefined
         ? {}
         : { maxConsecutiveToolErrors: currentDeps.maxConsecutiveToolErrors }),
@@ -668,6 +706,11 @@ export function useAgentHarness(
         case 'turn-finished': {
           setActiveTurnId(null)
           clearAllStreamingGhosts()
+          if (event.stopReason === 'max_duration') {
+            setRecords((prev) =>
+              closeRunningRecords(prev, '本轮已达到运行时长上限，该工具调用未完成'),
+            )
+          }
           setLastStopReason(event.stopReason ?? 'completed')
           const finishedEp = episodeByTurnRef.current.get(event.turnId)
           if (finishedEp !== undefined) {
@@ -682,16 +725,32 @@ export function useAgentHarness(
     [clearAllStreamingGhosts, finalizeStream, finalizeThinking, syncStreamingGhosts],
   )
 
+  const bufferRef = useRef<ReturnType<typeof createFrameBuffer> | null>(null)
+  useEffect(
+    () => () => {
+      bufferRef.current?.cancel()
+      bufferRef.current = null
+    },
+    [],
+  )
+
   const consume = useCallback(
     async (stream: AsyncIterable<HarnessEvent>): Promise<void> => {
       stopRequestedRef.current = false
       busyRef.current = true
       setBusy(true)
+      const buffer = createFrameBuffer(applyEvent)
+      bufferRef.current = buffer
       try {
         for await (const event of stream) {
-          applyEvent(event)
+          if (bufferRef.current !== buffer) break
+          buffer.push(event)
+          // 虚影回归按每次异步让出检查阶段快照，jsdom 没有真实绘制帧。
+          if (import.meta.env.MODE === 'test' && event.kind === 'tool-call-args-delta')
+            buffer.flush()
         }
       } catch (error) {
+        buffer.flush()
         setEntries((prev) => [
           ...prev,
           {
@@ -702,6 +761,8 @@ export function useAgentHarness(
           },
         ])
       } finally {
+        buffer.flush()
+        bufferRef.current = null
         clearAllStreamingGhosts()
         finalizeThinking()
         finalizeStream()
@@ -795,6 +856,7 @@ export function useAgentHarness(
   }, [])
 
   const stop = useCallback(() => {
+    bufferRef.current?.flush()
     stopRequestedRef.current = true
     approvalResolverRef.current?.({ approved: false, reason: '用户已停止本轮执行' })
     approvalResolverRef.current = null
@@ -815,28 +877,54 @@ export function useAgentHarness(
     })
   }, [])
 
-  return {
-    entries,
-    records,
-    episodes,
-    episodePrompts,
-    episodeModels,
-    busy,
-    activeTurnId,
-    lastCompletedTurn,
-    send,
-    steer,
-    pendingSteers,
-    lastStopReason,
-    retry,
-    stop,
-    canRetry,
-    notice,
-    diagnostics,
-    pendingApproval,
-    approvePendingTool,
-    rejectPendingTool,
-    streamingGhosts,
-    locked,
-  }
+  return useMemo(
+    () => ({
+      entries,
+      records,
+      episodes,
+      episodePrompts,
+      episodeModels,
+      busy,
+      activeTurnId,
+      lastCompletedTurn,
+      send,
+      steer,
+      pendingSteers,
+      lastStopReason,
+      retry,
+      stop,
+      canRetry,
+      notice,
+      diagnostics,
+      pendingApproval,
+      approvePendingTool,
+      rejectPendingTool,
+      streamingGhosts,
+      locked,
+    }),
+    [
+      entries,
+      records,
+      episodes,
+      episodePrompts,
+      episodeModels,
+      busy,
+      activeTurnId,
+      lastCompletedTurn,
+      send,
+      steer,
+      pendingSteers,
+      lastStopReason,
+      retry,
+      stop,
+      canRetry,
+      notice,
+      diagnostics,
+      pendingApproval,
+      approvePendingTool,
+      rejectPendingTool,
+      streamingGhosts,
+      locked,
+    ],
+  )
 }

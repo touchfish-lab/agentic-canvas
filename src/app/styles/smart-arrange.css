@@ -141,3 +141,62 @@
   border-color: rgba(52, 211, 153, 0.36);
   color: #6ee7b7;
 }
+
+/* 使用独立 scale，避免覆盖排版菜单和设置窗口的居中 transform。 */
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+@keyframes overlay-out {
+  to {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    translate: 12px 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .overlay-surface:is(
+    [data-state='open'],
+    [data-state='delayed-open'],
+    [data-state='instant-open']
+  ),
+  .selbar-layout-popover,
+  .scene-editor,
+  .mermaid-studio-dialog {
+    animation: overlay-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .overlay-surface[data-state='closed'] {
+    animation: overlay-out 140ms ease-in forwards;
+    pointer-events: none;
+  }
+  .scene-editor-backdrop,
+  .mermaid-studio-backdrop {
+    animation: scrim-in 150ms ease;
+  }
+  .has-drawer-motion:not([data-resizing='true']):not(:has([data-resizing='true']))
+    > .workbench-drawer {
+    animation: drawer-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .has-drawer-motion:not([data-resizing='true']):not(:has([data-resizing='true']))
+    :is(.workbench-slot-command-bar, .workbench-slot-health-capsule, .canvas-minimap) {
+    transition-property: left, right, width, max-width;
+    transition-duration: 180ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
