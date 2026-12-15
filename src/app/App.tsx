@@ -5794,6 +5794,7 @@ function WorkspaceShell({
                     onElementMove={canvas_onElementMove}
                     onElementsMove={canvas_onElementsMove}
                     onReflowScene={canvas_onReflowScene}
+                    onEditScene={setEditingSceneId}
                     onSceneDetach={canvas_onSceneDetach}
                     onSceneFrameMove={canvas_onSceneFrameMove}
                     onElementResize={canvas_onElementResize}
