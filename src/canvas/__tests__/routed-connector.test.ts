@@ -150,3 +150,28 @@ it('交叉分支按图元顺序避让标签，反向读取和移动后的新快�
   expect(geom(v, shifted).mid).toEqual({ x: 390, y: 240 })
   expect(geom(v).d).toEqual(geom(v, shifted).d)
 })
+
+it.each([false, true])('相向锚点在短引线后绕开中间卡，原直线空白段不命中，纵向=%s', (vertical) => {
+  const nodes = [0, 260, 520].map((n, i) => card('n' + i, vertical ? 100 : n, vertical ? n : 100))
+  const e = buildConnectorElement(
+    nodes[0]!,
+    nodes[2]!,
+    vertical ? 'bottom' : 'right',
+    vertical ? 'top' : 'left',
+    '通过',
+  )
+  const map = Object.fromEntries([...nodes, e].map((n) => [n.id, n]))
+  const points = routeEdge(e, map)
+  const axis = vertical ? 'y' : 'x'
+  const normal = vertical ? 'x' : 'y'
+  for (const [a, b, sign] of [
+    [points[0]!, points[1]!, 1],
+    [points.at(-1)!, points.at(-2)!, -1],
+  ] as const) {
+    expect((b[axis] - a[axis]) * sign).toBe(24)
+    expect(b[normal]).toBe(a[normal])
+    expect(findConnectorAtPoint(map, [e], { ...a, [axis]: a[axis] + sign * 56 })).toBeNull()
+  }
+  const { mid } = resolveConnectorPath(e, points)
+  expect(findConnectorAtPoint(map, [e], mid)).toBe(e)
+})

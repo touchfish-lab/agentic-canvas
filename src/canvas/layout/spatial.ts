@@ -380,24 +380,28 @@ function computeRoute(edge: ConnectorElement, map: ElementMap) {
     return points
   // 折返时从原始锚点的外扩点开始搜索。直接从端点折弯会让箭头贴着卡片边界横切。
   const boxes = [...endpoints, ...obstacles]
-  if (
+  const exit = base[1]!,
+    entry = base.at(-2)!
+  const anchored =
     !offset &&
     base.length >= 4 &&
     edge.fromAnchor &&
     edge.toAnchor &&
     edge.fromAnchor !== 'auto' &&
     edge.toAnchor !== 'auto' &&
-    (blocked.length > 0 || endpoints.some((n) => intersects(base, n)))
-  ) {
-    const exit = base[1]!,
-      entry = base.at(-2)!
-    if (!boxes.some((n) => crosses(a, exit, n) || crosses(entry, b, n))) {
-      const middle = gapRoute(exit, entry, boxes, blocked, horizontal ? 'y' : 'x', 0, 0)
-      if (middle) {
-        const path = [a, ...middle, b]
-        detours.add(path)
-        return path
-      }
+    !boxes.some((n) => crosses(a, exit, n) || crosses(entry, b, n))
+  const foldsBack = endpoints.some((n) => intersects(base, n))
+  const straight =
+    anchored &&
+    !foldsBack &&
+    blocked.length > 0 &&
+    base.every((p) => (horizontal ? p.y === a.y : p.x === a.x))
+  if (anchored && !straight && (blocked.length > 0 || foldsBack)) {
+    const middle = gapRoute(exit, entry, boxes, blocked, horizontal ? 'y' : 'x', 0, 0)
+    if (middle) {
+      const path = [a, ...middle, b]
+      detours.add(path)
+      return path
     }
   }
   const width = Math.max(
@@ -407,10 +411,21 @@ function computeRoute(edge: ConnectorElement, map: ElementMap) {
   const candidates: Point[][] = []
   // 首选两端主轴的近端走廊。端点错位时，另一方向可能是唯一不会切入卡片的路线。
   for (const alongX of [horizontal, !horizontal]) {
-    const lane = (v: number) =>
-      alongX
-        ? [a, { x: a.x, y: v }, { x: b.x, y: v }, b]
-        : [a, { x: v, y: a.y }, { x: v, y: b.y }, b]
+    const lane = (v: number) => {
+      // 同行或同列受阻时在两端引线后立即转弯，保持原直线中段的空白可交互。
+      const first = straight ? exit : a
+      const last = straight ? entry : b
+      const bends = alongX
+        ? [
+            { x: first.x, y: v },
+            { x: last.x, y: v },
+          ]
+        : [
+            { x: v, y: first.y },
+            { x: v, y: last.y },
+          ]
+      return straight ? [a, first, ...bends, last, b] : [a, ...bends, b]
+    }
     const spacing = alongX ? 32 : Math.max(32, width + 8)
     const shift = offset * spacing
     if (offset && alongX === horizontal)
