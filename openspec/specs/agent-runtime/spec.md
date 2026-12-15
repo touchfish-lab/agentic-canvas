@@ -237,3 +237,25 @@ Anthropic 适配器、OpenAI 兼容适配器与 `ProviderRuntime` 必须（MUST�
 #### Scenario: Mock Runtime 分段吐出工具参数
 - **WHEN** 脚本化 Mock Runtime 为某次工具调用配置了多个参数分片并执行该轮对话
 - **THEN** Runtime 按序发出对应次数的 `tool-call-args-delta` 事件，随后发出包含完整解析入参的 `tool-call` 事件
+
+### Requirement: 兼容流式增量的文本边界
+OpenAI 兼容适配器 SHALL 仅将非空字符串及文本块中的字符串传给文本流。
+
+#### Scenario: 工具帧无文本
+- **WHEN** 增量的 content 为 null 或非文本对象且携带合法工具调用
+- **THEN** 不发送文本增量，工具调用仍然保留
+
+#### Scenario: 混合内容块
+- **WHEN** 增量包含按顺序排列的文本与非文本块
+- **THEN** 只按原序输出文本，保留空格，不丢弃同帧推理信息
+
+### Requirement: DeepSeek V4.1 思考模式与多步推理回传
+OpenAI 兼容适配器在调用 DeepSeek V4.1 系列模型（如 `deepseek-flash`、`deepseek-v4-pro`）时，SHALL 在开启思考强度时同时注入 `thinking: { type: 'enabled' }` 与 `reasoning_effort`，并在多步工具调用的后续 `assistant` 消息中回传上一轮累积的 `reasoning_content`。
+
+#### Scenario: DeepSeek V4.1 开启思考并执行多步工具调用
+- **WHEN** 使用 `deepseek-flash` 且 `thinkingEffort` 为 `high` 执行多步工具调用
+- **THEN** 首轮请求体包含 `thinking: { type: 'enabled' }` 与 `reasoning_effort: 'high'`，且次轮请求中的 `assistant` 工具调用消息携带首轮捕获的 `reasoning_content`
+
+#### Scenario: DeepSeek V4.1 关闭思考模式
+- **WHEN** 使用 `deepseek-flash` 且 `thinkingEffort` 为 `none`
+- **THEN** 请求体省略 `thinking` 与 `reasoning_effort` 字段

@@ -92,3 +92,17 @@
 
 - **WHEN** 在开启 `ENABLE_LLM_CACHE=1` 条件下连续两次向 `/api/openai/chat/completions` 发送完全相同的对话请求
 - **THEN** 首次请求转发上游并标记 `X-Agentic-Cache: MISS`，第二次请求直接命中 SQLite 缓存、标记 `X-Agentic-Cache: HIT` 且不再触发重复上游请求，缓存统计命中次数加 1
+
+### Requirement: 同源代理规范上游编码与转发头
+服务端同源 AI 代理在转发浏览器请求至上游供应商接口时，SHALL 移除 `host`、`connection`、`content-length` 等本地转发头，并将 `accept-encoding` 规范为 `identity`，防止上游返回 Node 无法自动解压的 `zstd` 响应流导致 SSE 解析中断。
+
+#### Scenario: 浏览器携带 zstd 编码头请求 SSE
+- **WHEN** 浏览器请求 `/api/openai/chat/completions` 且请求头包含 `accept-encoding: gzip, deflate, br, zstd` 与 `host: localhost:5173`
+- **THEN** 代理向上游发送的请求头中 `accept-encoding` 为 `identity`，且不包含浏览器原始 `host`、`connection` 与 `content-length` 头
+
+### Requirement: 不支持向量接口的服务商不自动复用 Embeddings 配置
+当未显式配置 `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` 时，`ProviderConfigStore.getEmbeddingsOptions` SHALL 不自动复用已知不支持 OpenAI `/embeddings` 端点的服务商（如 `deepseek` 预设或 `*.deepseek.com` 域名），避免产生 502 错误噪声。
+
+#### Scenario: DeepSeek 配置下调用 getEmbeddingsOptions
+- **WHEN** 本地配置激活为 `deepseek` 预设且未设置 `EMBEDDING_*` 环境变量
+- **THEN** `getEmbeddingsOptions()` 不返回 DeepSeek 的 `apiKey` 与 `baseURL`
