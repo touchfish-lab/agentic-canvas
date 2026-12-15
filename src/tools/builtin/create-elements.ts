@@ -523,7 +523,14 @@ export function previewLayeredElements(
   const parsed = parseAndValidate({ layout, elements })
   if (!parsed.ok) return items
   const { drafts, autoSize, avoidOverlap } = parsed.data
-  applyCreateElementsLayout(drafts, { layout, autoSize, avoidOverlap, existingElements: {} })
+  // 与 execute/dryRun 同口径：布局报告问题时提交会被拒绝，预览不展示这份几何，回退原始条目。
+  const layoutIssue = applyCreateElementsLayout(drafts, {
+    layout,
+    autoSize,
+    avoidOverlap,
+    existingElements: {},
+  })
+  if (layoutIssue !== null) return items
   return drafts
 }
 
