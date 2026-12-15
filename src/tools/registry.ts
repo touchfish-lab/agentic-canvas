@@ -216,11 +216,18 @@ export function createToolRegistry(): BuiltinToolRegistry {
             : await entry.handler.execute(call, ctx)
         if (
           result.ok &&
-          ['create_elements', 'update_elements', 'arrange_elements', 'inspect_canvas'].includes(
-            entry.def.name,
-          )
+          [
+            'create_elements',
+            'update_elements',
+            'arrange_elements',
+            'connect_elements',
+            'inspect_canvas',
+          ].includes(entry.def.name)
         ) {
-          const layoutWarnings = spatialWarnings(ctx.store.getDocument())
+          const layoutWarnings = spatialWarnings(
+            ctx.store.getDocument(),
+            entry.def.name === 'inspect_canvas' ? undefined : result.affectedIds,
+          )
           return {
             ...result,
             output: { ...(typeof result.output === 'object' ? result.output : {}), layoutWarnings },

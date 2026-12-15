@@ -92,13 +92,30 @@ export function pushDownstream(all: readonly CanvasElement[], changes: Map<strin
         a = { ...a, position: { x: a.position.x, y: bottom(header) + 24 } }
         changes.set(a.id, a)
       }
-    for (const next of nodes) {
+    // 从近到远处理原有行列，让后面的列能看到前一列的新边界。
+    const downstream = nodes
+      .filter((n) => !moved.has(n.id) && overlaps(a, n, 16))
+      .sort((l, r) => {
+        const distance = (n: CanvasElement) =>
+          n.position.x >= right(seed) ? n.position.x - right(seed) : n.position.y - bottom(seed)
+        return distance(l) - distance(r)
+      })
+    for (const next of downstream) {
       const b = current(next)
       if (moved.has(b.id) || !overlaps(a, b, 16) || overlaps(seed, next, 0)) continue
       const horizontal = next.position.x >= right(seed)
       if (!horizontal && next.position.y < bottom(seed)) continue
       const axis = horizontal ? 'x' : 'y'
-      const delta = (horizontal ? right(a) : bottom(a)) + 24 - b.position[axis]
+      const end = horizontal ? right : bottom
+      let delta = end(a) + 24 - b.position[axis]
+      // 同一次扩宽可能覆盖多列，不能将每列都推到相同的边界。
+      for (const prior of nodes) {
+        if (!moved.has(prior.id) || end(prior) > next.position[axis]) continue
+        const placed = current(prior)
+        const aligned = { ...b, position: { ...b.position, [axis]: placed.position[axis] } }
+        if (overlaps(aligned, placed, 16))
+          delta = Math.max(delta, end(placed) + 24 - b.position[axis])
+      }
       if (delta <= 0) continue
       for (const sibling of nodes) {
         if (moved.has(sibling.id) || Math.abs(sibling.position[axis] - b.position[axis]) > 3)

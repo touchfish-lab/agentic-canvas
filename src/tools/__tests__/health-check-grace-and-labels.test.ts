@@ -411,6 +411,17 @@ describe('增量建图的几何约束', () => {
       ca = link('ca', c, a)
     const path = routeEdge(ac, { a, b, c, ac })
     expect(path.slice(1).some((p, i) => crosses(path[i]!, p, b))).toBe(false)
+    expect(spatialWarnings(makeDoc([a, b, c, ac]))).toEqual([])
+    const withOldConflict = makeDoc([
+      a,
+      b,
+      c,
+      ac,
+      makeShape('x', '旧', 800, 0),
+      makeShape('y', '旧', 820, 0),
+    ])
+    expect(spatialWarnings(withOldConflict, ['ac'])).toEqual([])
+    expect(spatialWarnings(withOldConflict)).toHaveLength(1)
     const map = { a, c, ac, ca }
     expect(Math.abs(routeEdge(ac, map)[1]!.y - routeEdge(ca, map)[1]!.y)).toBeGreaterThanOrEqual(16)
   })
@@ -427,4 +438,30 @@ it('12 像素同层重叠和空白矩形同时检出', () => {
   expect(report.findings.map((f) => f.kind)).toEqual(
     expect.arrayContaining(['overlapping-elements', 'unnamed-shape']),
   )
+})
+
+it('扩宽覆盖两列时保持原顺序和净空，与文档顺序无关', () => {
+  const a = makeShape('a', 'A', 0, 84),
+    b = makeShape('b', 'B', 164, 84),
+    c = makeShape('c', 'C', 328, 84)
+  for (const nodes of [
+    [a, b, c],
+    [c, b, a],
+  ]) {
+    const changes = new Map<string, CanvasElement>([
+      ['a', { ...a, size: { width: 400, height: 80 } }],
+    ])
+    pushDownstream(nodes, changes)
+    expect(changes.get('b')?.position.x).toBe(424)
+    expect(changes.get('c')!.position.x).toBeGreaterThanOrEqual(424 + 140 + 16)
+  }
+})
+
+it('一次扩宽跨过三列，按原列序逐列推开', () => {
+  const cards = [0, 1, 2, 3].map((i) => makeShape(String(i), String(i), i * 164, 84))
+  const changes = new Map<string, CanvasElement>([
+    ['0', { ...cards[0]!, size: { width: 600, height: 80 } }],
+  ])
+  pushDownstream(cards.reverse(), changes)
+  expect(['1', '2', '3'].map((id) => changes.get(id)?.position.x)).toEqual([624, 788, 952])
 })
