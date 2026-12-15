@@ -8,7 +8,8 @@
  * - 首次进入工作台的快捷键引导轻提示 (ShortcutsHintToast)
  */
 
-import { useContext, type CSSProperties } from 'react'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
+import { computeChangeReceiptPlacement, type StageViewportBox } from './changeReceiptPlacement'
 import { ComposerDraftContext } from '../../agent/panel/useComposerDraft'
 import type { Point } from '../../shared/element'
 import { ATTRIBUTION_PALETTE, type AttributionKind } from '../../canvas/attribution'
@@ -19,7 +20,9 @@ import { MinimizeIcon } from './icons'
 export interface DeleteGuardCardProps {
   readonly nodesCount: number
   readonly connectorsCount: number
-  readonly style: CSSProperties
+  readonly anchorRect: StageViewportBox | null
+  readonly stageSize: { readonly width: number; readonly height: number } | null
+  readonly drawerInset: number
   readonly onConfirm: () => void
   readonly onCancel: () => void
 }
@@ -27,17 +30,67 @@ export interface DeleteGuardCardProps {
 export function DeleteGuardCard({
   nodesCount,
   connectorsCount,
-  style,
+  anchorRect,
+  stageSize,
+  drawerInset,
   onConfirm,
   onCancel,
 }: DeleteGuardCardProps) {
+  const card = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  useLayoutEffect(() => {
+    const el = card.current
+    if (!el) return
+    const measure = () => {
+      const width = el.offsetWidth
+      const height = el.offsetHeight
+      setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  // 空间不足时在抽屉标签和正文之间给确认条留一行，不遮住发起本次操作的指令。
+  const margin = 12
+  const toolbar = 72
+  const minActionsWidth = 148
+  const freeWidth = (stageSize?.width ?? 0) - drawerInset
+  const overDrawer = drawerInset > 0 && freeWidth < toolbar + minActionsWidth + margin
+  const inset = overDrawer ? 0 : drawerInset
+  const leftInset = overDrawer ? Math.max(toolbar, freeWidth + margin) : toolbar
+  const maxWidth = `calc(100% - ${inset + leftInset + margin}px)`
+  const { style } = computeChangeReceiptPlacement(
+    overDrawer ? null : anchorRect,
+    stageSize,
+    inset,
+    {
+      estimatedWidth: size.width,
+      estimatedHeight: size.height,
+    },
+  )
+  const left =
+    typeof style.left === 'number'
+      ? Math.max(leftInset, style.left)
+      : `calc((100% - ${inset}px + ${leftInset - margin}px) / 2)`
   return (
     <div
+      ref={card}
       className="delete-guard-card"
+      data-over-drawer={overDrawer}
       data-testid="delete-guard"
       role="alertdialog"
       aria-label="批量删除保护确认"
-      style={style}
+      style={{
+        ...style,
+        left,
+        maxWidth,
+        top: overDrawer
+          ? 'var(--hint-top, 72px)'
+          : `clamp(var(--hint-top, 72px), ${style.top}px, calc(var(--guard-limit, 100%) - ${size.height}px))`,
+      }}
       onPointerDown={(event) => event.stopPropagation()}
     >
       <span className="delete-guard-label">
@@ -48,19 +101,19 @@ export function DeleteGuardCard({
       <div className="delete-guard-actions">
         <button
           type="button"
-          className="delete-guard-btn confirm"
-          data-testid="delete-guard-confirm"
-          onClick={onConfirm}
-        >
-          确认删除
-        </button>
-        <button
-          type="button"
           className="delete-guard-btn cancel"
           data-testid="delete-guard-cancel"
           onClick={onCancel}
         >
           取消
+        </button>
+        <button
+          type="button"
+          className="delete-guard-btn confirm"
+          data-testid="delete-guard-confirm"
+          onClick={onConfirm}
+        >
+          确认删除
         </button>
       </div>
     </div>

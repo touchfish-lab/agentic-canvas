@@ -1346,6 +1346,9 @@
   z-index: 26;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  width: max-content;
   gap: 10px;
   padding: 8px 12px;
   border-radius: 12px;
@@ -1353,9 +1356,17 @@
   background: rgba(24, 15, 19, 0.94);
   color: #fee2e2;
   font-size: 13px;
-  white-space: nowrap;
+  text-align: center;
   box-shadow: 0 12px 30px rgba(239, 68, 68, 0.24);
   backdrop-filter: blur(14px);
+}
+
+.delete-guard-card[data-over-drawer='true'] {
+  z-index: 36;
+}
+
+.workspace-body:has(.delete-guard-card[data-over-drawer='true']) .right-tab-body {
+  margin-top: var(--guard-drawer-gap, 0px);
 }
 
 .app-shell[data-theme='light'] .delete-guard-card {
@@ -1366,10 +1377,12 @@
 
 .delete-guard-label {
   font-weight: 600;
+  text-wrap: balance;
 }
 
 .delete-guard-actions {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 6px;
 }

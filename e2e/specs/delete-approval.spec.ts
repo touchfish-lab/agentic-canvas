@@ -82,7 +82,14 @@ test('@F4.7 在抽屉操作其他按钮不批准，非控件的单次 Enter 仍�
   await expect(rendered).toHaveCount(7)
   await page.evaluate(() => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    for (const data of [{ repeat: true }, { isComposing: true }]) {
+    for (const data of [
+      { repeat: true },
+      { isComposing: true },
+      { ctrlKey: true },
+      { metaKey: true },
+      { altKey: true },
+      { shiftKey: true },
+    ]) {
       document.body.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...data }),
       )
@@ -94,6 +101,21 @@ test('@F4.7 在抽屉操作其他按钮不批准，非控件的单次 Enter 仍�
   await expect(rendered).toHaveCount(0)
 })
 
+test('@F4.7 查看轨迹时激活记录不批准，返回抽屉仍可取消', async ({ page }) => {
+  const { card, drawer, rendered } = await requestApproval(page)
+  await page.getByTestId('right-tab-audit').click()
+  await expect(drawer).toHaveCount(0)
+  const entry = page.getByTestId('audit-timeline').locator('[data-testid^="audit-entry-"]').first()
+  await entry.focus()
+  await expect(entry).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(card).toBeVisible()
+  await page.getByTestId('right-tab-agent').click()
+  await drawer.getByRole('button', { name: '取消' }).click()
+  await expect(card).toHaveCount(0)
+  await expect(rendered).toHaveCount(7)
+})
+
 test('@F4.7 选中三条连线后按抽屉批准按钮，只删除连线', async ({ page }) => {
   const { card, drawer, rendered } = await requestApproval(page, true)
   await expect(drawer).toContainText('将删除 3 条连线')
@@ -102,3 +124,67 @@ test('@F4.7 选中三条连线后按抽屉批准按钮，只删除连线', async
   await expect(drawer).toHaveCount(0)
   await expect(rendered).toHaveCount(4)
 })
+
+for (const onlyEdges of [false, true]) {
+  test(
+    '@F4.7 @F9.11 ' + (onlyEdges ? '纯连线' : '整图') + '确认条随抽屉和窗口变化，两处操作均可命中',
+    async ({ page }) => {
+      const { card, drawer, rendered } = await requestApproval(page, onlyEdges)
+      const check = async (width: number, height = 700) => {
+        await page.setViewportSize({ width, height })
+        await expect
+          .poll(() =>
+            card.evaluate((guard) => {
+              const g = guard.getBoundingClientRect()
+              const issues: string[] = []
+              if (g.left < 0 || g.right > innerWidth || g.bottom > innerHeight || g.top < 0)
+                issues.push('超出视口')
+              const inline = document.querySelector('.inline-delete')
+              for (const root of [guard, inline]) {
+                if (!root) continue
+                for (const b of root.querySelectorAll('button')) {
+                  const r = b.getBoundingClientRect()
+                  if (!b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)))
+                    issues.push('无法点击' + b.textContent)
+                }
+              }
+              const controls =
+                '.shortcuts-hint-toast,.viewport-bar,.canvas-minimap,.minimap-collapsed-btn,.selection-toolbar,.floating-toolbar,.canvas-command-bar,.inline-delete,.right-tabs-bar,.right-tab-body'
+              for (const el of document.querySelectorAll(controls)) {
+                const r = el.getBoundingClientRect()
+                if (
+                  Math.min(g.right, r.right) > Math.max(g.left, r.left) &&
+                  Math.min(g.bottom, r.bottom) > Math.max(g.top, r.top)
+                )
+                  issues.push(el.className)
+              }
+              return issues
+            }),
+          )
+          .toEqual([])
+      }
+      for (const w of [1440, 1024, 820, 660]) await check(w)
+      const handle = await page.locator('.right-resize-handle').boundingBox()
+      expect(handle).not.toBeNull()
+      const y = handle!.y + handle!.height / 2
+      await page.mouse.move(handle!.x + handle!.width / 2, y)
+      await page.mouse.down()
+      await page.mouse.move(handle!.x - 240, y, { steps: 8 })
+      await page.mouse.up()
+      await expect
+        .poll(async () => (await page.locator('.right-resize-handle').boundingBox())!.x)
+        .toBeLessThan(handle!.x)
+      await check(660)
+      await check(390)
+      await check(320, 568)
+      await page.getByTestId('drawer-close-btn').click()
+      await expect(drawer).toHaveCount(0)
+      await check(390)
+      await page.getByTestId('minimap-toggle-btn').click()
+      await check(390)
+      await card.getByRole('button', { name: '取消' }).click()
+      await expect(card).toHaveCount(0)
+      await expect(rendered).toHaveCount(7)
+    },
+  )
+}

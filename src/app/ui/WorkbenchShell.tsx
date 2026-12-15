@@ -87,6 +87,10 @@ export function WorkbenchShell({
     const canvas = body?.querySelector('.canvas-stage')
     if (!body || !canvas) return
     const controls = '.viewport-bar, .selection-toolbar-wrap, .shortcuts-hint-toast'
+    let guard: HTMLElement | null = null
+    let tabs: HTMLElement | null = null
+    let map: HTMLElement | null = null
+    let bar: HTMLElement | null = null
     const place = () => {
       const bottom = (selector: string) => {
         const el = canvas.querySelector<HTMLElement>(selector)
@@ -95,18 +99,35 @@ export function WorkbenchShell({
       const hintTop =
         Math.ceil(Math.max(bottom('.viewport-bar'), bottom('.selection-toolbar-wrap'))) + 10
       body.style.setProperty('--hint-top', hintTop + 'px')
+      // 小地图会随多行指令栏上移，删除确认条必须留在两者上方。
+      if (map || bar) {
+        const limit = Math.min(map?.offsetTop ?? Infinity, bar?.offsetTop ?? Infinity)
+        body.style.setProperty('--guard-limit', limit - 10 + 'px')
+      } else body.style.removeProperty('--guard-limit')
+      if (guard && tabs) {
+        const gap = hintTop + guard.offsetHeight + 10 - tabs.offsetHeight
+        body.style.setProperty('--guard-drawer-gap', Math.max(0, gap) + 'px')
+      } else body.style.removeProperty('--guard-drawer-gap')
       const hint = canvas.querySelector<HTMLElement>('.shortcuts-hint-toast')
       body.style.setProperty('--health-top', hintTop + (hint ? hint.offsetHeight + 10 : 0) + 'px')
     }
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
-    // 选区条可能只改变上边距，尺寸观察器不会收到该变化。
+    // 选区条和小地图可能只改变位置，尺寸观察器不会收到该变化。
     const shift = new MutationObserver(place)
     const track = () => {
       shift.disconnect()
-      const selection = canvas.querySelector('.selection-toolbar-wrap')
-      if (selection) shift.observe(selection, { attributes: true, attributeFilter: ['style'] })
+      guard = canvas.querySelector<HTMLElement>('.delete-guard-card')
+      tabs = guard && body.querySelector<HTMLElement>('.right-tabs-bar')
+      map = guard && canvas.querySelector<HTMLElement>('.canvas-minimap, .minimap-collapsed-btn')
+      bar = guard && body.querySelector<HTMLElement>('.workbench-slot-command-bar')
+      for (const el of [canvas.querySelector('.selection-toolbar-wrap'), map]) {
+        if (el) shift.observe(el, { attributes: true, attributeFilter: ['style'] })
+      }
       resize?.disconnect()
       resize?.observe(body)
+      for (const el of [guard, tabs, map, bar]) {
+        if (el) resize?.observe(el)
+      }
       canvas.querySelectorAll(controls).forEach((el) => resize?.observe(el))
       place()
     }

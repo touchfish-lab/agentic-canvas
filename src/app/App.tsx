@@ -998,6 +998,7 @@ function clampDeltaTowardsRange(current: number, delta: number, min: number, max
 
 /** 按钮、链接等控件自行处理激活键，避免全局删除确认和平移手势抢先触发。 */
 function hasKeyboardAction(target: EventTarget | null): boolean {
+  if (target instanceof HTMLElement && target.tabIndex >= 0) return true
   return (
     target instanceof Element &&
     !!target.closest(
@@ -2819,7 +2820,14 @@ function WorkspaceShell({
       }
       if (event.isComposing || event.keyCode === 229) return
       if (event.key === 'Enter') {
-        if (hasKeyboardAction(event.target)) return
+        if (
+          hasKeyboardAction(event.target) ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        )
+          return
         event.preventDefault()
         event.stopPropagation()
         harness.approvePendingTool()
@@ -3310,10 +3318,10 @@ function WorkspaceShell({
 
   // 首次提示只在画布视图里出现;出现后到时自动消失,并同样记为已看过
   useEffect(() => {
-    if (!shortcutsHintVisible || view !== 'canvas') return
+    if (!shortcutsHintVisible || view !== 'canvas' || harness.pendingApproval !== null) return
     const timer = window.setTimeout(dismissShortcutsHint, SHORTCUTS_HINT_DURATION_MS)
     return () => window.clearTimeout(timer)
-  }, [dismissShortcutsHint, shortcutsHintVisible, view])
+  }, [dismissShortcutsHint, shortcutsHintVisible, view, harness.pendingApproval])
 
   // Space 按住平移视口支持
   useEffect(() => {
@@ -6023,37 +6031,13 @@ function WorkspaceShell({
                     effectiveScale,
                     unionBox,
                   )
-                  const guardStyle: React.CSSProperties =
-                    projected.rect && projected.stageSize && projected.stageSize.width > 0
-                      ? (() => {
-                          const drawerInset = !rightCollapsed ? rightWidth : 0
-                          const cardWidth = 310
-                          const cardHeight = 46
-                          const maxLeft = Math.max(
-                            16,
-                            projected.stageSize.width - drawerInset - cardWidth - 16,
-                          )
-                          const left = Math.min(
-                            Math.max(
-                              16,
-                              projected.rect.left + projected.rect.width / 2 - cardWidth / 2,
-                            ),
-                            maxLeft,
-                          )
-                          const preferBottom = projected.rect.top + projected.rect.height + 16
-                          const maxTop = Math.max(72, projected.stageSize.height - cardHeight - 92)
-                          const top =
-                            preferBottom <= maxTop
-                              ? preferBottom
-                              : Math.max(72, projected.rect.top - cardHeight - 16)
-                          return { left: Math.round(left), top: Math.round(top) }
-                        })()
-                      : { top: 84, left: '50%', transform: 'translateX(-50%)' }
                   return (
                     <DeleteGuardCard
                       nodesCount={deleteNodesCount}
                       connectorsCount={deleteConnectorsCount}
-                      style={guardStyle}
+                      anchorRect={projected.rect}
+                      stageSize={projected.stageSize}
+                      drawerInset={rightCollapsed ? 0 : rightWidth}
                       onConfirm={() => harness.approvePendingTool()}
                       onCancel={() => harness.rejectPendingTool('用户取消批量删除')}
                     />
@@ -6253,7 +6237,7 @@ function WorkspaceShell({
               )}
 
               {/* 首次进入工作台的一次性提示(issue #157):指向顶栏「?」快捷键帮助入口 */}
-              {shortcutsHintVisible && view === 'canvas' && (
+              {shortcutsHintVisible && view === 'canvas' && harness.pendingApproval === null && (
                 <ShortcutsHintToast
                   onOpenHelp={openShortcutsHelp}
                   onDismiss={dismissShortcutsHint}
