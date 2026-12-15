@@ -2456,6 +2456,8 @@
 }
 
 .workspace-body .canvas-stage {
+  /* 画布由相机平移。阻止焦点切换和拖拽靠近边缘时浏览器再次滚动整个舞台。 */
+  overflow: clip;
   min-width: 0;
 }
 
@@ -3305,7 +3307,7 @@
 .shortcuts-hint-toast {
   position: absolute;
   left: 72px;
-  top: 62px;
+  top: var(--hint-top, 62px);
   z-index: 32;
   display: inline-flex;
   align-items: center;
@@ -5689,11 +5691,4 @@
   flex-wrap: nowrap;
   overflow-x: auto;
   max-height: 44px;
-}
-.canvas-stage:has([data-testid='zoom-restore-readable-btn']) .shortcuts-hint-toast {
-  top: 112px;
-}
-.workspace-body:has(.selection-toolbar) .workbench-slot-health-capsule {
-  top: auto;
-  bottom: 94px;
 }

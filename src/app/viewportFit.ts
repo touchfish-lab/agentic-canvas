@@ -239,15 +239,16 @@ export interface ContentFitRequest extends ViewportScaleLimits {
 }
 
 export interface ContentFitResult extends ViewportTransform {
-  /** 实际被适配的包围盒(画板坐标): 画板, 或画板与内容的并集 */
+  /** 实际被适配的包围盒(画板坐标): 内容、画板或两者并集 */
   readonly fitBox: BoundingBox
-  /** 内容是否超出画板: false 表示与原先「按画板适配」完全一致 */
+  /** 内容是否超出画板，与是否采用安全区适配无关 */
   readonly exceedsArtboard: boolean
 }
 
 /**
  * 「适应」: 让全部元素完整进入安全区。
  *
+ * - 传入实测安全区时，非空画布直接按内容适配。以下为未传入时的兼容行为。
  * - 没有元素, 或元素都在画板内: 按画板适配, 缩放与平移与原先一致(平移归零), 不放大视图;
  * - 有元素超出画板: 按「画板 ∪ 内容」的并集缩放(留边距)并居中, 画板与全部内容一起可见;
  *   缩放夹取在 [minScale, maxScale] 内, 夹取后仍放不下时以内容居中为准。
@@ -302,7 +303,7 @@ export function fitViewportToContent(request: ContentFitRequest): ContentFitResu
     scale,
     pan: panToPlace(layout, scale, boxCenter(fitBox), boxCenter(safe)),
     fitBox,
-    exceedsArtboard: true,
+    exceedsArtboard,
   }
 }
 

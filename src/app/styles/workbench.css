@@ -770,7 +770,8 @@
   top: 50%;
   bottom: auto;
   transform: translate(-50%, -50%);
-  width: clamp(280px, calc(var(--workbench-command-bar-area) - 76px), 620px);
+  /* 左侧工具岛宽约 44px，外边距 16px，两侧对称留出 72px。 */
+  width: clamp(280px, calc(var(--workbench-command-bar-area) - 144px), 620px);
 }
 
 .workspace-body[data-drawer-covers-stage='true'] .workbench-slot-command-bar {
@@ -1391,32 +1392,20 @@
   color: inherit;
 }
 
+/* 依次避开缩放条、选区和快捷键提示，给左侧工具栏留出空间。 */
 .workbench-slot-health-capsule {
-  right: calc(20px + var(--workbench-drawer-inset, 0px));
-  bottom: 20px;
+  right: calc(18px + var(--workbench-drawer-inset, 0px));
+  top: var(--health-top, 84px);
+  max-width: calc(100% - var(--workbench-drawer-inset, 0px) - 88px);
   pointer-events: none;
   z-index: 32;
 }
 
-/* 抽屉展开或窄视口下，体检胶囊移至画布右上角空闲区，避免遮挡底部居中指令栏与折叠胶囊 */
-.workspace-body[data-drawer-open='true'] .workbench-slot-health-capsule {
-  top: 14px;
-  bottom: auto;
-  right: calc(18px + var(--workbench-drawer-inset, 0px));
-}
-
+/* 抽屉覆盖舞台时沿用快捷键提示的完整工作区宽度。 */
 .workspace-body[data-drawer-covers-stage='true'] .workbench-slot-health-capsule {
-  top: 14px;
-  bottom: auto;
   right: 18px;
-}
-
-@media (max-width: 1180px) {
-  .workbench-slot-health-capsule {
-    top: 14px;
-    bottom: auto;
-    right: calc(18px + var(--workbench-drawer-inset, 0px));
-  }
+  max-width: calc(100% - 88px);
+  z-index: 36;
 }
 
 .health-capsule {
@@ -1424,7 +1413,7 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  max-width: min(460px, calc(100vw - var(--workbench-drawer-inset, 0px) - 36px));
+  max-width: min(460px, 100%);
   padding: 8px 12px;
   border-radius: 999px;
   border: 1px solid rgba(245, 158, 11, 0.48);
@@ -1465,6 +1454,8 @@
 }
 
 .health-capsule-breakdown {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   color: #fbbf24;
   white-space: nowrap;

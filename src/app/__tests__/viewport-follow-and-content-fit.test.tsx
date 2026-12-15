@@ -3,7 +3,7 @@
  * - Agent 一轮结束且新增元素不在视野内时视图才移动; 新增元素本来可见时不动
  * - 生成过程中正在输入 / 按住指针时, 跟随延迟到操作结束
  * - 手工新建、拖动元素不触发视图跳变
- * - 「适应」: 元素超出画板时按内容缩放并随舞台尺寸重算; 画布为空或元素都在画板内时与原先一致
+ * - 「适应」: 非空画布按内容缩放并随舞台尺寸重算，空画布按画板适配
  *
  * jsdom 没有布局, 这里给舞台与画板装上与 1440×900 窗口实测一致的布局(1440×900 下的真机回归见
  * e2e/specs/f9-ux-audit/issue-146-content-fit-and-follow.spec.ts):
@@ -15,12 +15,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
-import {
-  centerViewportOnBox,
-  fitViewportToContent,
-  type StageLayout,
-  type ViewportCenterRequest,
-} from '../viewportFit'
+import { centerViewportOnBox, type StageLayout, type ViewportCenterRequest } from '../viewportFit'
 
 type StageBox = NonNullable<ViewportCenterRequest['target']>
 
@@ -318,16 +313,9 @@ describe('「适应」按内容缩放(#146)', () => {
     await generateOnce(12)
 
     fireEvent.click(screen.getByTestId('zoom-fit-btn'))
-    const expected = fitViewportToContent({
-      layout: LAYOUT,
-      safeArea: { ...STAGE, y: 126, height: 690 },
-      margin: 14,
-      contentBox: { x: 160, y: 70, width: 880, height: 524 },
-      canvasSize: { width: 1200, height: 800 },
-      minScale: 0.01,
-      maxScale: 1,
-    })!
-    await expectView({ ...expected.pan, scale: expected.scale })
+    // 画板中心横坐标为 666，安全区中心为 (666,471)，内容中心为 (600,332)。
+    const scale = (836 - 28) / 880
+    await expectView({ x: Math.round(-scale), y: Math.round(471 - 130 - 333 * scale), scale })
   })
 
   it('元素超出画板时按内容缩放并居中, 舞台尺寸变化后重新适配', async () => {
@@ -335,43 +323,24 @@ describe('「适应」按内容缩放(#146)', () => {
     for (let round = 1; round <= 4; round += 1) await generateOnce(round * 6)
 
     // 全部元素的包围盒: x 160..1040, y 70..1420(第 3、4 组在画板之下)
-    const contentBox = { x: 160, y: 70, width: 880, height: 1350 }
-    const expected = fitViewportToContent({
-      layout: LAYOUT,
-      safeArea: { ...STAGE, y: 126, height: 690 },
-      margin: 14,
-      contentBox,
-      canvasSize: { width: 1200, height: 800 },
-      minScale: 0.25,
-      maxScale: 2.5,
-    })!
-    expect(expected.exceedsArtboard).toBe(true)
-    // 受高度约束: 安全区高 690，扣除两侧留边后装下 1350 高
-    expect(expected.scale).toBeCloseTo((690 - 28) / 1350, 10)
-    expect(expected.pan.y).toBeLessThan(0)
-
+    // 逐边计算目标投影，取整误差由平移量吸收。内容中心 y=745。
+    const expected = (height: number) => {
+      const scale = (height - 28) / 1350
+      return { x: 0, y: Math.round(126 + height / 2 - 130 - 746 * scale), scale }
+    }
     fireEvent.click(screen.getByTestId('zoom-fit-btn'))
-    await expectView({ x: expected.pan.x, y: expected.pan.y, scale: expected.scale })
+    await expectView(expected(690))
     expect(screen.getByTestId('zoom-fit-btn').className).toContain('active')
 
     // 窗口变矮(浏览器窗口缩小等): 内容适配态下随之重新适配
     const stage = document.querySelector<HTMLElement>('.canvas-stage')!
     const shorter = { ...STAGE, height: 700 }
     stage.getBoundingClientRect = () => rectOf(shorter)
-    const resized = fitViewportToContent({
-      layout: { ...LAYOUT, stageRect: shorter },
-      safeArea: { ...shorter, y: 126, height: 554 },
-      margin: 14,
-      contentBox,
-      canvasSize: { width: 1200, height: 800 },
-      minScale: 0.25,
-      maxScale: 2.5,
-    })!
-    expect(resized.scale).toBeLessThan(expected.scale)
+    const resized = expected(554)
     await act(async () => {
       fireEvent(window, new Event('resize'))
     })
-    await expectView({ x: resized.pan.x, y: resized.pan.y, scale: resized.scale })
+    await expectView(resized)
 
     // 用户主动缩放后退出内容适配态: 从当前视图出发, 不会跳回按画板适配
     fireEvent.click(screen.getByTestId('zoom-in-btn'))
@@ -387,7 +356,7 @@ describe('「适应」按内容缩放(#146)', () => {
       LAYOUT.canvasOrigin.y -
       LAYOUT.transformOrigin.y
     expect((anchor - readView().y) / readView().scale).toBeCloseTo(
-      (anchor - resized.pan.y) / resized.scale,
+      (anchor - resized.y) / resized.scale,
       8,
     )
   })

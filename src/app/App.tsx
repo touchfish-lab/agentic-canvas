@@ -683,7 +683,7 @@ function useCanvasScale(
 }
 
 /**
- * 「适应」进入内容适配态(有元素超出画板)后, 随舞台尺寸变化重新计算缩放与平移并经 applyFit 写回视图,
+ * 「适应」进入内容适配态(画布非空)后, 随舞台尺寸变化重新计算缩放与平移并经 applyFit 写回视图,
  * 与原先按画板自适应跟随舞台尺寸的行为一致(窗口缩放、右侧舱折叠等)。
  * 适配目标只在点击「适应」时确定, 之后元素增删不会自行改变视图。
  */
@@ -692,6 +692,7 @@ function useContentFit(
   contentBox: BoundingBox | null,
   enabled: boolean,
   applyFit: (fit: ContentFitResult) => void,
+  overlayKey: string,
 ): void {
   useEffect(() => {
     if (!enabled || contentBox === null) return
@@ -704,12 +705,27 @@ function useContentFit(
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
     observer?.observe(element)
+    const shell = element.closest('.workspace-body') ?? element
+    shell
+      .querySelectorAll(
+        '.viewport-bar,.canvas-command-bar,.workbench-drawer,.canvas-minimap,.shortcuts-hint-toast',
+      )
+      .forEach((el) => observer?.observe(el))
+    // 抽屉入场时视觉坐标仍在变化，结束后按最终布局复核。
+    const settle = (e: Event) => {
+      if (e.target instanceof Element && e.target.matches('.workbench-drawer,.canvas-command-bar'))
+        update()
+    }
+    shell.addEventListener('transitionend', settle)
+    shell.addEventListener('animationend', settle)
     window.addEventListener('resize', update)
     return () => {
       observer?.disconnect()
+      shell.removeEventListener('transitionend', settle)
+      shell.removeEventListener('animationend', settle)
       window.removeEventListener('resize', update)
     }
-  }, [stageRef, contentBox, enabled, applyFit])
+  }, [stageRef, contentBox, enabled, applyFit, overlayKey])
 }
 
 /** 自下而上累加 offsetLeft / offsetTop, 得到元素相对祖先的未变换布局位置; 链路不通时返回 null */
@@ -2819,7 +2835,13 @@ function WorkspaceShell({
     setManualScale(fit.scale)
     setPanOffset(fit.pan)
   }, [])
-  useContentFit(stageRef, fitContentBox, view === 'canvas', applyContentFit)
+  useContentFit(
+    stageRef,
+    fitContentBox,
+    view === 'canvas',
+    applyContentFit,
+    `${rightCollapsed}-${rightWidth}-${shortcutsHintVisible}-${showReceipt}`,
+  )
 
   /** 用户主动缩放 / 平移视图后退出内容适配态(缩放与平移已是当前值, 视图不会跳动) */
   const leaveContentFit = useCallback(() => {
@@ -3803,7 +3825,7 @@ function WorkspaceShell({
   const handleFitViewport = () => {
     const stage = stageRef.current
     const fit = stage === null ? null : measureContentFit(stage, contentBox)
-    const fitsContent = fit !== null && fit.exceedsArtboard
+    const fitsContent = fit !== null && contentBox !== null
     setFitContentBox(fitsContent ? contentBox : null)
     startMotion()
     setManualScale(fitsContent ? fit.scale : null)

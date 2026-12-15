@@ -26,7 +26,7 @@ export interface WorkbenchShellProps {
   readonly commandBar?: ReactNode
   /** 原地改动回执(#193):悬浮在舞台顶部居中 */
   readonly changeReceipt?: ReactNode
-  /** 静默体检胶囊(#196):悬浮在舞台右下角 */
+  /** 静默体检胶囊(#196):悬浮在舞台右侧可用区域 */
   readonly healthCapsule?: ReactNode
   /** 「对话与审计」抽屉内容;仅在 drawerOpen 为真时渲染 */
   readonly drawer?: ReactNode
@@ -80,6 +80,46 @@ export function WorkbenchShell({
     drawerShown &&
     bodyWidth > 0 &&
     bodyWidth - effectiveDrawerWidth < MIN_STAGE_WIDTH_FOR_SIDE_BY_SIDE
+  // 浮层实际高度会随缩放档、选区收纳和字体变化，按布局后的边界依次避让。
+  const showHealth = hasSlot(healthCapsule)
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    const canvas = body?.querySelector('.canvas-stage')
+    if (!body || !canvas) return
+    const controls = '.viewport-bar, .selection-toolbar-wrap, .shortcuts-hint-toast'
+    const place = () => {
+      const bottom = (selector: string) => {
+        const el = canvas.querySelector<HTMLElement>(selector)
+        return el ? el.offsetTop + el.offsetHeight : 0
+      }
+      const hintTop =
+        Math.ceil(Math.max(bottom('.viewport-bar'), bottom('.selection-toolbar-wrap'))) + 10
+      body.style.setProperty('--hint-top', hintTop + 'px')
+      const hint = canvas.querySelector<HTMLElement>('.shortcuts-hint-toast')
+      body.style.setProperty('--health-top', hintTop + (hint ? hint.offsetHeight + 10 : 0) + 'px')
+    }
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    // 选区条可能只改变上边距，尺寸观察器不会收到该变化。
+    const shift = new MutationObserver(place)
+    const track = () => {
+      shift.disconnect()
+      const selection = canvas.querySelector('.selection-toolbar-wrap')
+      if (selection) shift.observe(selection, { attributes: true, attributeFilter: ['style'] })
+      resize?.disconnect()
+      resize?.observe(body)
+      canvas.querySelectorAll(controls).forEach((el) => resize?.observe(el))
+      place()
+    }
+    track()
+    const changes = new MutationObserver(track)
+    changes.observe(canvas, { childList: true })
+    return () => {
+      resize?.disconnect()
+      changes.disconnect()
+      shift.disconnect()
+    }
+  }, [stageShown, drawerShown, drawerWidth, showHealth])
+
   const bodyStyle = {
     '--workbench-drawer-inset': `${drawerShown ? drawerWidth : 0}px`,
   } as CSSProperties

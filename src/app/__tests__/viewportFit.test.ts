@@ -87,6 +87,21 @@ describe('按内容适配: fitViewportToContent', () => {
     expect(result!.exceedsArtboard).toBe(false)
   })
 
+  it('画板内内容按实测安全区适配，不误标为越界', () => {
+    const contentBox = { x: 160, y: 70, width: 880, height: 214 }
+    const result = fitViewportToContent({
+      ...LIMITS,
+      layout: LAYOUT,
+      canvasSize: CANVAS,
+      contentBox,
+      safeArea: { x: 60, y: 60, width: 720, height: 550 },
+      margin: 14,
+    })!
+    expect(result.exceedsArtboard).toBe(false)
+    expect(result.fitBox).toEqual(contentBox)
+    expect(result.scale).toBeCloseTo(692 / 880)
+  })
+
   it('元素都在画板内时行为与原先完全一致, 不把视图放大到内容', () => {
     const result = fit({ x: 160, y: 70, width: 880, height: 214 })
     expect(result!.scale).toBeCloseTo(928 / 1200, 10)

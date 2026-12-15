@@ -69,3 +69,148 @@ test('@F4.9 破冰卡附件随草稿进入抽屉，发送后不会带入下一�
   await expect(bubble).toContainText('继续说明')
   await expect(bubble).not.toContainText('sample-329')
 })
+
+for (const width of [1440, 1024, 660]) {
+  test(
+    '@F9.11 ' + width + 'px 缩放、选区、提示与体检按钮在抽屉开合后互不遮挡',
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto('/')
+      await page.getByTestId('launcher-pill-flawed-order').click()
+      for (let i = 0; i < 4; i++) await page.getByTestId('zoom-out-btn').click()
+      await page.keyboard.press('Control+a')
+      await expect(page.getByTestId('shortcuts-hint-toast')).toBeVisible()
+      for (const drawer of [false, true]) {
+        if (drawer) await ensureRightDrawerOpen(page)
+        const capsule = page.getByTestId('health-capsule')
+        await expect(capsule).toBeVisible()
+        await expect(page.getByTestId('selection-toolbar')).toBeVisible()
+        await expect(page.getByTestId('zoom-restore-readable-btn')).toBeVisible()
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              const ids = [
+                'viewport-bar',
+                'selection-toolbar',
+                'shortcuts-hint-toast',
+                'health-capsule',
+              ]
+              const boxes = ids.flatMap((id) => {
+                const el = document.querySelector('[data-testid="' + id + '"]')
+                return el ? [el.getBoundingClientRect()] : []
+              })
+              return boxes.every((box, i) =>
+                boxes
+                  .slice(i + 1)
+                  .every(
+                    (other) =>
+                      box.bottom <= other.top ||
+                      other.bottom <= box.top ||
+                      box.right <= other.left ||
+                      other.right <= box.left,
+                  ),
+              )
+            }),
+          )
+          .toBe(true)
+        for (const name of [
+          'health-capsule-fix',
+          'health-capsule-dismiss',
+          'zoom-restore-readable-btn',
+        ]) {
+          await page.getByTestId(name).click({ trial: true, timeout: 3000 })
+        }
+      }
+    },
+  )
+}
+
+for (const [name, count] of [
+  ['路线图', 11],
+  ['赛程图', 30],
+] as const) {
+  test('@F9.4 ' + name + '适应后所有元素随抽屉开合保持 12px 净空', async ({ page }) => {
+    await page.goto('/')
+    await page.getByTestId('shortcuts-hint-close').click()
+    await sendPromptInRightAgent(page, '生成' + name)
+    const nodes = page.locator('.canvas-frame svg g[data-element-id]')
+    await expect(nodes).toHaveCount(count)
+    await page.getByTestId('zoom-fit-btn').click()
+    for (const open of [true, false, true]) {
+      if (!open) await page.getByTestId('drawer-close-btn').click()
+      else await ensureRightDrawerOpen(page)
+      // 等待真实抽屉及画布过渡完成，避免在进场第一帧误判。
+      await page.getByTestId('workspace-body').evaluate(async (body) => {
+        const animations = body
+          .getAnimations({ subtree: true })
+          .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+        await Promise.allSettled(animations.map((a) => a.finished))
+      })
+      await expect
+        .poll(() =>
+          nodes.evaluateAll((elements) => {
+            const rect = (s: string) => document.querySelector(s)?.getBoundingClientRect()
+            const boxes = elements
+              .map((e) => e.getBoundingClientRect())
+              .filter((r) => r.width || r.height)
+            const left = rect('.floating-toolbar')!.right,
+              top = rect('.viewport-bar')!.bottom
+            const right = rect('.workbench-drawer')?.left ?? innerWidth
+            const bottom = rect('.canvas-command-bar')!.top
+            return Math.min(
+              ...boxes.flatMap((b) => [
+                b.left - left,
+                b.top - top,
+                right - b.right,
+                bottom - b.bottom,
+              ]),
+            )
+          }),
+        )
+        .toBeGreaterThanOrEqual(12)
+    }
+    const restore = page.getByTestId('zoom-restore-readable-btn')
+    if (name === '赛程图') {
+      for (let i = 0; i < 6 && !(await restore.isVisible()); i++)
+        await page.getByTestId('zoom-out-btn').click()
+      await restore.click()
+      await expect(restore).toHaveCount(0)
+      await expect
+        .poll(() =>
+          nodes.evaluateAll((els) => {
+            const left = document.querySelector('.floating-toolbar')!.getBoundingClientRect().right
+            const right = document.querySelector('.workbench-drawer')!.getBoundingClientRect().left
+            return els.filter((e) => {
+              const b = e.getBoundingClientRect()
+              return (
+                e.getAttribute('data-type') === 'shape' &&
+                b.left >= left &&
+                b.right <= right &&
+                b.top >= 140 &&
+                b.bottom <= innerHeight - 100
+              )
+            }).length
+          }),
+        )
+        .toBeGreaterThan(0)
+    }
+  })
+}
+
+test('@F4.9 59 项全选只占一行', async ({ page }) => {
+  await page.goto('/')
+  for (const [prompt, count] of [
+    ['生成赛程图', 30],
+    ['生成泳道图', 53],
+    ['生成示例流程图', 59],
+  ] as const) {
+    await sendPromptInRightAgent(page, prompt)
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(count)
+  }
+  await page.getByTestId('drawer-close-btn').click()
+  await page.getByTestId('zoom-fit-btn').click()
+  await page.keyboard.press('Control+a')
+  const rail = page.getByTestId('command-bar-docked').getByTestId('composer-context-chips')
+  await expect(rail).toContainText('已选 59 项')
+  expect(await rail.evaluate((e) => e.getBoundingClientRect().height)).toBeLessThanOrEqual(44)
+})
