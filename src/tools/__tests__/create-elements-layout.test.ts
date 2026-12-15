@@ -141,6 +141,38 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
     expect(httpsConn?.toAnchor).toBe('left')
   })
 
+  it('10 层带边标签的长链路在 layered-lr 下自动蛇形折行，零重叠且为边标签留出水平间距', async () => {
+    const { store, registry, ctx } = setup()
+    const nodeDefs = Array.from({ length: 10 }, (_, i) => ({
+      kind: 'shape' as const,
+      shapeKind: i === 3 ? ('diamond' as const) : ('rectangle' as const),
+      tempId: `tmp-s-${i}`,
+      text: `阶段 ${i + 1}\n核心处理节点`,
+    }))
+    const edgeDefs = Array.from({ length: 9 }, (_, i) => ({
+      kind: 'connector' as const,
+      tempId: `tmp-e-${i}`,
+      fromTempId: `tmp-s-${i}`,
+      toTempId: `tmp-s-${i + 1}`,
+      text: `步骤 ${i + 1}`,
+    }))
+    const res = await registry.execute(
+      call({ layout: 'layered-lr', elements: [...nodeDefs, ...edgeDefs] }),
+      ctx,
+    )
+    expect(res.ok).toBe(true)
+    const elements = Object.values(store.getDocument().elements)
+    expect(hasAnyOverlap(elements)).toBe(false)
+    expect(allInSafeBounds(elements)).toBe(true)
+    // 确认已自动折成两行（前段在上、后段在下），而非挤成单行
+    const first = elements.find((el) => (el as { text?: string }).text?.startsWith('阶段 1'))!
+    const last = elements.find((el) => (el as { text?: string }).text?.startsWith('阶段 10'))!
+    expect(last.position.y).toBeGreaterThan(first.position.y + 100)
+    // 同行相邻节点之间水平间隙 >= 48px，保证边标签不被遮挡
+    const second = elements.find((el) => (el as { text?: string }).text?.startsWith('阶段 2'))!
+    expect(second.position.x - (first.position.x + first.size.width)).toBeGreaterThanOrEqual(48)
+  })
+
   it('radial 自由放射布局支持跨分支虚线关联并自动启用贝塞尔曲线', async () => {
     const { store, registry, ctx } = setup()
     const res = await registry.execute(

@@ -90,8 +90,9 @@ export function measureAutoSize(
     const baseH = clamp(Math.ceil(lines * fontSize * 1.42 + 22), 46, 156)
 
     if (shapeKind === 'diamond') {
-      width = clamp(Math.ceil(baseW * 1.28), 132, 260)
-      height = clamp(Math.ceil(baseH * 1.32), 72, 150)
+      // 菱形内接矩形在上下 1/4 处宽度减半，需留足外扩比例避免文字贴边
+      width = clamp(Math.ceil(baseW * 1.52), 148, 280)
+      height = clamp(Math.ceil(baseH * 1.46), 82, 160)
     } else if (shapeKind === 'circle') {
       width = clamp(Math.ceil(baseW * 1.12), 112, 230)
       height = clamp(Math.ceil(baseH * 1.18), 64, 150)
@@ -274,20 +275,108 @@ function layoutLayered(
   const layers = computeLayeredRanks(nodes, connectors)
   const availW = SAFE.right - SAFE.left
   const availH = SAFE.bottom - topY
+  const hasEdgeLabels = connectors.some((c) => c.text !== undefined && c.text.trim() !== '')
 
   if (direction === 'lr') {
-    const colWidths = layers.map((layer) => Math.max(...layer.map((n) => n.size.width)))
-    const sumW = colWidths.reduce((s, w) => s + w, 0)
-    const minGapX = 28
-    const gapX =
-      layers.length <= 1 ? 0 : clamp(Math.floor((availW - sumW) / (layers.length - 1)), minGapX, 88)
-    const neededW = sumW + gapX * Math.max(0, layers.length - 1)
-    const scaleX = neededW > availW ? availW / neededW : 1
-    const effGapX = Math.max(20, Math.floor(gapX * scaleX))
+    // 超过 5 层的长链路自动采用 S 形蛇形折行（最多 2~3 行），释放画布纵深并为连线标签留足水平间距
+    const maxColsPerRow = hasEdgeLabels ? 5 : 6
+    if (layers.length > maxColsPerRow) {
+      const rowBands = Math.ceil(layers.length / maxColsPerRow)
+      const colsPerBand = Math.ceil(layers.length / rowBands)
+      const bandGapY = hasEdgeLabels ? 72 : 54
+      const bandH = Math.floor((availH - bandGapY * (rowBands - 1)) / rowBands)
+      const rankPos = new Map<string, { band: number; col: number; reversed: boolean }>()
 
-    const scaledWidths = colWidths.map((w) => Math.max(96, Math.floor(w * scaleX)))
-    const totalW =
-      scaledWidths.reduce((s, w) => s + w, 0) + effGapX * Math.max(0, layers.length - 1)
+      for (let band = 0; band < rowBands; band += 1) {
+        const slice = layers.slice(band * colsPerBand, (band + 1) * colsPerBand)
+        const reversed = band % 2 === 1
+        const visualLayers = reversed ? [...slice].reverse() : slice
+        const bandTop = topY + band * (bandH + bandGapY)
+
+        const rawColWidths = visualLayers.map((layer) =>
+          Math.max(...layer.map((n) => n.size.width)),
+        )
+        const minGapX = hasEdgeLabels ? 64 : 40
+        const minTotalGaps = minGapX * Math.max(0, visualLayers.length - 1)
+        const maxWidthBudget = Math.max(200, availW - minTotalGaps)
+        const sumRawW = rawColWidths.reduce((s, w) => s + w, 0)
+        const scaleX = sumRawW > maxWidthBudget ? maxWidthBudget / sumRawW : 1
+        const colWidths = rawColWidths.map((w) => Math.max(88, Math.floor(w * scaleX)))
+        const sumScaledW = colWidths.reduce((s, w) => s + w, 0)
+        const gapX =
+          visualLayers.length <= 1
+            ? 0
+            : clamp(
+                Math.floor((availW - sumScaledW) / (visualLayers.length - 1)),
+                Math.min(
+                  minGapX,
+                  Math.max(20, Math.floor((availW - sumScaledW) / (visualLayers.length - 1))),
+                ),
+                110,
+              )
+        const totalW = sumScaledW + gapX * Math.max(0, visualLayers.length - 1)
+        let cursorX = SAFE.left + Math.max(0, Math.floor((availW - totalW) / 2))
+
+        visualLayers.forEach((layer, vCol) => {
+          const colW = colWidths[vCol]!
+          const sumH = layer.reduce((s, n) => s + n.size.height, 0)
+          const baseGapY = 18
+          const neededH = sumH + baseGapY * Math.max(0, layer.length - 1)
+          const scaleY = neededH > bandH ? bandH / neededH : 1
+          const effGapY = Math.max(10, Math.floor(baseGapY * scaleY))
+          const heights = layer.map((n) => Math.max(34, Math.floor(n.size.height * scaleY)))
+          const totalH =
+            heights.reduce((s, h) => s + h, 0) + effGapY * Math.max(0, layer.length - 1)
+          let cursorY = bandTop + Math.max(0, Math.floor((bandH - totalH) / 2))
+
+          layer.forEach((node, rowIdx) => {
+            const w = Math.min(colW, Math.max(88, Math.floor(node.size.width * scaleX)))
+            const h = heights[rowIdx]!
+            node.size = { width: w, height: h }
+            node.position = { x: Math.round(cursorX + (colW - w) / 2), y: Math.round(cursorY) }
+            rankPos.set(node.tempId, { band, col: vCol, reversed })
+            cursorY += h + effGapY
+          })
+          cursorX += colW + gapX
+        })
+      }
+
+      const byId = new Map(nodes.map((n) => [n.tempId, n]))
+      for (const conn of connectors) {
+        if (conn.fromAnchor !== undefined && conn.toAnchor !== undefined) continue
+        const from = byId.get(conn.fromTempId ?? '')
+        const to = byId.get(conn.toTempId ?? '')
+        if (from === undefined || to === undefined) continue
+        const fp = rankPos.get(from.tempId)
+        const tp = rankPos.get(to.tempId)
+        if (fp !== undefined && tp !== undefined && fp.band !== tp.band) {
+          conn.fromAnchor ??= tp.band > fp.band ? 'bottom' : 'top'
+          conn.toAnchor ??= tp.band > fp.band ? 'top' : 'bottom'
+        } else if (to.position.x >= from.position.x + from.size.width * 0.5) {
+          conn.fromAnchor ??= 'right'
+          conn.toAnchor ??= 'left'
+        } else if (from.position.x >= to.position.x + to.size.width * 0.5) {
+          conn.fromAnchor ??= 'left'
+          conn.toAnchor ??= 'right'
+        }
+      }
+      return
+    }
+
+    const colWidths = layers.map((layer) => Math.max(...layer.map((n) => n.size.width)))
+    const minGapX = hasEdgeLabels ? 64 : 36
+    const minTotalGaps = minGapX * Math.max(0, layers.length - 1)
+    const maxWidthBudget = Math.max(200, availW - minTotalGaps)
+    const sumW = colWidths.reduce((s, w) => s + w, 0)
+    const scaleX = sumW > maxWidthBudget ? maxWidthBudget / sumW : 1
+    const scaledWidths = colWidths.map((w) => Math.max(88, Math.floor(w * scaleX)))
+    const sumScaledW = scaledWidths.reduce((s, w) => s + w, 0)
+    const effGapX =
+      layers.length <= 1
+        ? 0
+        : clamp(Math.floor((availW - sumScaledW) / (layers.length - 1)), 24, 110)
+
+    const totalW = sumScaledW + effGapX * Math.max(0, layers.length - 1)
     let cursorX = SAFE.left + Math.max(0, Math.floor((availW - totalW) / 2))
 
     layers.forEach((layer, colIdx) => {
@@ -298,12 +387,12 @@ function layoutLayered(
       const scaleY = neededH > availH ? availH / neededH : 1
       const effGapY = Math.max(10, Math.floor(baseGapY * scaleY))
 
-      const heights = layer.map((n) => Math.max(32, Math.floor(n.size.height * scaleY)))
+      const heights = layer.map((n) => Math.max(34, Math.floor(n.size.height * scaleY)))
       const totalH = heights.reduce((s, h) => s + h, 0) + effGapY * Math.max(0, layer.length - 1)
       let cursorY = topY + Math.max(0, Math.floor((availH - totalH) / 2))
 
       layer.forEach((node, rowIdx) => {
-        const w = Math.min(colW, Math.max(96, Math.floor(node.size.width * scaleX)))
+        const w = Math.min(colW, Math.max(88, Math.floor(node.size.width * scaleX)))
         const h = heights[rowIdx]!
         node.size = { width: w, height: h }
         node.position = { x: Math.round(cursorX + (colW - w) / 2), y: Math.round(cursorY) }
