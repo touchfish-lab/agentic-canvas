@@ -102,7 +102,7 @@ test('@F4.7 颜色与方向限定不应删除两个端点或生成审批，刷�
   await expect.poll(stored).toEqual(elements)
 })
 
-test('@F4.7 混选端点和线时，边的括号限定与标签请求不应删除选区', async ({ page }) => {
+test('@F4.7 混选端点和线时，括号限定、关系与属性请求都不应删除选区', async ({ page }) => {
   const { rendered, stored, elements } = await openFlow(page, 2)
   const drawer = page.getByTestId('right-workbench')
   // 水平线的路径包围盒高度为零，全选后取消一个端点，得到一张卡片加一条线。
@@ -111,9 +111,16 @@ test('@F4.7 混选端点和线时，边的括号限定与标签请求不应删�
   await page.locator('.canvas-frame svg g[data-element-id="card1"]').click({ modifiers: ['Shift'] })
   await expect(page.locator('.selbar-count')).toContainText('已选 2')
   await expect(page.locator('[data-role="connector-selection-overlay"]')).toHaveCount(1)
-  for (const [index, request] of ['删除选中的边（只删一条）', '删除线的标签'].entries()) {
+  for (const [index, request] of [
+    '删除选中的边（只删一条）',
+    '删除线的标签',
+    '请删除选中节点之间的关系',
+    '删除选中图形的文字',
+  ].entries()) {
+    await expect(page.locator('.selbar-count')).toContainText('已选 2')
+    await expect(page.locator('[data-role="connector-selection-overlay"]')).toHaveCount(1)
     await sendPromptInRightAgent(page, request)
-    await expect(drawer.getByText(/无法确定要删除哪些连线/)).toHaveCount(index + 1)
+    await expect(drawer.getByText(/无法确定要删除哪些连线|无法确定删除范围/)).toHaveCount(index + 1)
     await expect(page.getByTestId('delete-guard')).toHaveCount(0)
     await expect(page.getByTestId('exec-episode-summary')).toHaveCount(0)
     await expect(rendered).toHaveCount(3)
@@ -122,6 +129,30 @@ test('@F4.7 混选端点和线时，边的括号限定与标签请求不应删�
   await page.reload()
   await expect(rendered).toHaveCount(3)
   await expect.poll(stored).toEqual(elements)
+})
+
+test('@F4.7 否定建图不写入，方位与序号仅作用于已选中的一个节点', async ({ page }) => {
+  const { rendered, elements, stored } = await openFlow(page, 3)
+  const drawer = page.getByTestId('right-workbench')
+  for (const [index, request] of ['请不要生成路线图', '请不要生成账号删除的路线图'].entries()) {
+    await sendPromptInRightAgent(page, request)
+    await expect(drawer.getByText(/没有生成示例/)).toHaveCount(index + 1)
+    await expect(page.getByTestId('exec-episode-summary')).toHaveCount(0)
+    await expect.poll(stored).toEqual(elements)
+  }
+  await page.getByTestId('drawer-close-btn').click()
+  await page.locator('.canvas-frame svg g[data-element-id="card1"]').click()
+  await sendPromptInRightAgent(page, '删除左边第二个节点')
+  const guard = page.getByTestId('delete-guard')
+  await expect(guard).toContainText('将删除 1 个元素')
+  await expect(guard).toContainText('2 条连线')
+  await page.getByTestId('delete-guard-confirm').click()
+  await expect(rendered).toHaveCount(2)
+  const remaining = { card0: elements.card0, card2: elements.card2 }
+  await expect.poll(stored).toEqual(remaining)
+  await page.reload()
+  await expect(rendered).toHaveCount(2)
+  await expect.poll(stored).toEqual(remaining)
 })
 
 test('@F4.7 明确清空元素和连线保留审批，附带补线时只删除选中节点与级联边', async ({ page }) => {

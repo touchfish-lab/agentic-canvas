@@ -3,6 +3,7 @@ import { createAppAssembly } from '../../../app/assembly'
 import {
   buildConnectorElement,
   buildShapeElement,
+  buildTextElement,
 } from '../../../canvas/interactions/userTransactions'
 import { createCanvasStore } from '../../../canvas/store'
 import { createEmptyCanvasDocument, type CanvasElement } from '../../../shared/element'
@@ -223,19 +224,90 @@ describe('离线删除连线（#331）', () => {
     '生成账号删除的处理时间线示例',
     '绘制数据清除的时间线示例',
     '生成订单删除的处理时间线',
+    '请做一份账号删除的处理时间线示例',
+    '麻烦给我做一份数据清除的时间线',
   ])('建图时「时间线」不当成删线指令 %s', async (message) => {
     const result = await run(message, [])
     expect(result.calls.map((c) => c.toolName)).toEqual(['create_scene'])
   })
 
-  it.each(['请删除左边的节点', '删除右边那张卡片', '清除上边的便签', '移除旁边的矩形'])(
-    '方位词不影响按提及删除 %s',
+  it.each(['请不要生成路线图', '请不要生成账号删除的路线图', '先别画数据清除的时间线'])(
+    '明确拒绝建图既不写入，也不误报删线 %s',
     async (message) => {
       const { cards, edges } = flow(2)
-      const result = await run(message, [...cards, ...edges], [], ['card0'])
-      expect(result.elements).toEqual(byId([cards[1]!]))
+      const items = [...cards, ...edges]
+      const result = await run(message, items, ['card0', 'edge0'])
+      expect(result.calls).toEqual([])
+      expect(result.transactions).toEqual([])
+      expect(result.elements).toEqual(byId(items))
+      expect(result.text).toContain('没有生成')
+      expect(result.text).not.toContain('删除哪些连线')
     },
   )
+
+  it.each([
+    '请删除左边的节点',
+    '删除右边那张卡片',
+    '清除上边的便签',
+    '移除旁边的矩形',
+    '删除左边第二个节点',
+    '删除左边第二个卡片',
+    '移除右边的第 2 张卡片',
+  ])('方位词不影响按提及删除 %s', async (message) => {
+    const { cards, edges } = flow(2)
+    const result = await run(message, [...cards, ...edges], [], ['card0'])
+    expect(result.elements).toEqual(byId([cards[1]!]))
+  })
+
+  it.each([
+    ['rectangle', '矩形'],
+    ['circle', '椭圆'],
+    ['diamond', '菱形'],
+    ['triangle', '三角形'],
+    ['hexagon', '六边形'],
+    ['star', '星形'],
+  ] as const)('画布上的 %s 名称不被当作连线', async (kind, label) => {
+    const { cards, edges } = flow(2)
+    const shape = buildShapeElement({ x: -180, y: 20 }, kind, '独立图形')
+    const result = await run('删除左边的' + label, [...cards, ...edges, shape], [shape.id])
+    expect(result.calls).toMatchObject([
+      { toolName: 'delete_elements', input: { elementIds: [shape.id] } },
+    ])
+    expect(result.elements).toEqual(byId([...cards, ...edges]))
+  })
+
+  it('图片和文本框可按提及删除，序数不用于猜测多个选中项中的目标', async () => {
+    const { cards, edges } = flow(2)
+    const image: CanvasElement = {
+      type: 'image',
+      id: 'photo',
+      src: 'data:image/png;base64,AA==',
+      position: { x: -220, y: 60 },
+      size: { width: 64, height: 48 },
+      style: {},
+    }
+    const text = buildTextElement({ x: -100, y: 60 }, '文本')
+    const items = [...cards, ...edges, image, text]
+    for (const [message, id] of [
+      ['删除左边的图片', image.id],
+      ['删除左边第二个文本框', text.id],
+    ] as const) {
+      const result = await run(message, items, ['card0'], [id])
+      expect(result.calls).toMatchObject([
+        { toolName: 'delete_elements', input: { elementIds: [id] } },
+      ])
+      expect(result.elements).toEqual(byId(items.filter((el) => el.id !== id)))
+    }
+    for (const [message, selected] of [
+      ['删除左边第二个节点', ['card0', 'card1']],
+      ['删除左边的图片', ['card0']],
+    ] as const) {
+      const result = await run(message, items, selected)
+      expect(result.calls).toEqual([])
+      expect(result.transactions).toEqual([])
+      expect(result.elements).toEqual(byId(items))
+    }
+  })
 
   it.each([
     '删除选中的边（只删一条）',
@@ -250,6 +322,8 @@ describe('离线删除连线（#331）', () => {
     '清空选区里的边后再整理',
     '删除选中节点的时间线标签',
     '删除左边的节点和右边的红线之一',
+    '删除左边第二条边',
+    '删除六边形旁边的边（只删一条）',
     '请删除选中卡片的红线并重新排版',
   ])('混合选区与提及中简称出现在句中也不提交端点 %s', async (message) => {
     const { cards, edges } = flow(3)
@@ -271,6 +345,75 @@ describe('离线删除连线（#331）', () => {
     ])
     expect(result.elements).toEqual(byId([...cards, edges[1]!]))
   })
+
+  it.each([
+    '请删除选中节点之间的关系',
+    '清除选中的路径',
+    '删除选中节点之间的指向',
+    '清空选中的关联',
+    '删除选中元素间的依赖',
+    '移除选中节点的备注',
+    '删除选中图形的文字',
+    '删除选中节点的内容会怎样',
+    '删除选中的标签',
+    '请移除选中的关系，留下节点',
+  ])('无法识别的对象不等于选区中的所有元素 %s', async (instruction) => {
+    const { cards, edges } = flow(2)
+    const items = [...cards, ...edges]
+    for (const mentioned of [[], ['card1']]) {
+      for (const selected of [['card0'], ['card0', 'edge0']]) {
+        const result = await run(instruction, items, selected, mentioned)
+        expect(result.calls).toEqual([])
+        expect(result.transactions).toEqual([])
+        expect(result.elements).toEqual(byId(items))
+        expect(result.text).toContain('无法确定删除范围')
+      }
+    }
+  })
+
+  it('明确指代这些卡片时可按选区删除，指定数量和名称时核对提及目标', async () => {
+    const { cards, edges } = flow(3)
+    const items = [
+      { ...cards[0]!, text: '废弃草稿 A' },
+      { ...cards[1]!, text: '废弃草稿 B' },
+      cards[2]!,
+      ...edges,
+    ]
+    const selected = ['card0', 'card1']
+    const plain = await run('请帮我删除选中的这些卡片', items, selected)
+    expect(plain.elements).toEqual(byId([cards[2]!]))
+    const mentioned = await run('请删除这两个废弃草稿节点', items, ['card2'], selected)
+    expect(mentioned.calls).toMatchObject([
+      { toolName: 'delete_elements', input: { elementIds: selected } },
+    ])
+    expect(mentioned.elements).toEqual(plain.elements)
+    for (const message of [
+      '请删除这三个废弃草稿节点',
+      '删除这两个草稿 A 节点',
+      '删除这两个生产节点',
+    ]) {
+      const result = await run(message, items, ['card2'], selected)
+      expect(result.calls).toEqual([])
+      expect(result.transactions).toEqual([])
+      expect(result.elements).toEqual(byId(items))
+    }
+  })
+
+  it.each(['删除它', '请删除这个', '删除选中的那个', '请删除右边那张卡片'])(
+    '单数指代「%s」不能直接删除多个对象',
+    async (instruction) => {
+      const { cards, edges } = flow(3)
+      const items = [...cards, ...edges]
+      const result = await run(instruction, items, ['card0', 'edge0'])
+      expect(result.calls).toEqual([])
+      expect(result.transactions).toEqual([])
+      expect(result.elements).toEqual(byId(items))
+      const explicit = await run(instruction, items, ['card0', 'edge0'], ['card2'])
+      expect(explicit.calls).toMatchObject([
+        { toolName: 'delete_elements', input: { elementIds: ['card2'] } },
+      ])
+    },
+  )
 
   it('保留明确的建图指令，步骤中可出现删除连线字样', async () => {
     const result = await run('流程图：创建图形 → 删除连线', [])
@@ -302,24 +445,28 @@ describe('删除指令中提及补线或明确并列的连线（#332）', () => 
     },
   )
 
-  it.each(['请删除选中的元素，并补齐连线', '清除所选节点并补充连线。', '请清空全部元素和连线'])(
-    '%s 不扩大到选区外，提及优先',
-    async (message) => {
-      const { cards, edges } = flow(4)
-      const items = [...cards, ...edges]
-      const selected = await run(message, items, ['card0'])
-      expect(selected.calls).toMatchObject([
-        { toolName: 'delete_elements', input: { elementIds: ['card0'] } },
-      ])
-      expect(selected.elements).toEqual(byId([...cards.slice(1), ...edges.slice(1)]))
-      const mentioned = await run('针对元素 矩形「步骤3」：' + message, items, ['card0'], ['card3'])
-      expect(mentioned.calls).toMatchObject([
-        { toolName: 'delete_elements', input: { elementIds: ['card3'] } },
-      ])
-      expect(mentioned.elements).toEqual(byId([...cards.slice(0, 3), ...edges.slice(0, 2)]))
-      if (message.includes('补')) expect(selected.text).toContain('未执行补线')
-    },
-  )
+  it.each([
+    '请删除选中的元素，并补齐连线',
+    '清除所选节点并补充连线。',
+    '请清空全部元素和连线',
+    '请删除所选的卡片，并补齐连线',
+    '请删除选中的元素，接着补齐连线',
+    '移除当前选中的节点随后补充连线',
+  ])('%s 不扩大到选区外，提及优先', async (message) => {
+    const { cards, edges } = flow(4)
+    const items = [...cards, ...edges]
+    const selected = await run(message, items, ['card0'])
+    expect(selected.calls).toMatchObject([
+      { toolName: 'delete_elements', input: { elementIds: ['card0'] } },
+    ])
+    expect(selected.elements).toEqual(byId([...cards.slice(1), ...edges.slice(1)]))
+    const mentioned = await run('针对元素 矩形「步骤3」：' + message, items, ['card0'], ['card3'])
+    expect(mentioned.calls).toMatchObject([
+      { toolName: 'delete_elements', input: { elementIds: ['card3'] } },
+    ])
+    expect(mentioned.elements).toEqual(byId([...cards.slice(0, 3), ...edges.slice(0, 2)]))
+    if (message.includes('补')) expect(selected.text).toContain('未执行补线')
+  })
 
   it('没有选区时要求用户选中目标，不顺带补线', async () => {
     const { cards } = flow(3)

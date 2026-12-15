@@ -19,6 +19,7 @@ import { matchInlineQuickAction } from '../skills/inlineQuickActions'
 import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mock'
 import {
   allowsContextDeletion,
+  contextDeletionSubject,
   parseDeletionRequest,
   type DeletionRequest,
 } from './mock-connector-delete'
@@ -514,6 +515,10 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     // 流程图的步骤名称不参与删除意图判断。遇到无法确定范围的请求，先于其他写入分支返回。
     const validChain = stepsInOrder && stepsInOrder.length >= 2 && stepsInOrder.every(Boolean)
     const deletion = validChain ? undefined : parseDeletionRequest(intentMessage)
+    if (deletion === 'skip-drawing') {
+      yield { kind: 'say', text: '没有生成示例，画布保持不变。' }
+      return
+    }
     if (deletion === 'unclear') {
       yield {
         kind: 'say',
@@ -533,6 +538,15 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       const scopedIds = hasMention ? mentionedIds : snapshot.selectedIds
       const wholeCanvas = !hasMention && scopedIds.length === 0 && request.scope === 'all'
       const candidates = wholeCanvas ? Object.keys(elements) : [...new Set(scopedIds)]
+      if (
+        request.subject !== undefined &&
+        !allowsContextDeletion(
+          request.subject,
+          candidates.map((id) => elements[id]),
+        )
+      ) {
+        return '无法确定删除范围，画布没有改动。请选中或 @ 提及目标后发送「删除选中的元素」或「删除选中的连线」。'
+      }
       const deleteIds = candidates.filter((id) => {
         const el = elements[id]
         if (!el || el.sceneId !== undefined) return false
@@ -845,10 +859,8 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     }
 
     // 兼容旧的按选区删除，也只读剥离提及后的指令，不能再次把标题里的冒号当作分隔符。
-    const isExplicitDeleteIntent =
-      /^(?:(?:嗨[^，,。]*[，,]?)?(?:请|帮我|麻烦)?\s*)?(?:请|帮我|麻烦)?\s*(?:批量)?(?:删除|移除|清除|清空)/u.test(
-        intentMessage,
-      )
+    const subject = contextDeletionSubject(intentMessage)
+    const isExplicitDeleteIntent = subject !== undefined
 
     const hasExplicitToolIntent =
       sceneTemplate !== undefined ||
@@ -937,9 +949,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
 
     // 3.5 兼容「删除左边的节点」等依赖提及或选区的表述，禁止扩大到整图。
     if (isExplicitDeleteIntent) {
-      const text = allowsContextDeletion(intentMessage)
-        ? await deleteReply({ target: 'elements', scope: 'context' })
-        : '无法确定删除范围，画布没有改动。请先选中或 @ 提及要删除的元素。'
+      const text = await deleteReply({ target: 'elements', scope: 'context', subject })
       yield { kind: 'say', text }
       return
     }
