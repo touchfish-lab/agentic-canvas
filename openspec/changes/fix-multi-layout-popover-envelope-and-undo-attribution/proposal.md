@@ -1,6 +1,6 @@
 ## Why
 
-#324 保护标题与分区并改进多选排版。
+#324 全选后直接排版会把标题和分区混入内容网格，破坏原有层次。撤销操作还需要还原编辑前的贡献归属，方便协作成员核对结果。
 
 ## What Changes
 
@@ -11,6 +11,10 @@
 ### New Capabilities
 
 - workbench-selection-layout: 保护标题与分区并改进多选排版
+
+### Modified Capabilities
+
+- workbench-ui
 
 ## Impact
 

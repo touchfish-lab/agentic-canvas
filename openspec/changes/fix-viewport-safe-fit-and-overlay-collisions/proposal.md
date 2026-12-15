@@ -1,6 +1,6 @@
 ## Why
 
-#326 按实际可见区域适配内容。
+#326 工具条和协作舱占据了画布的一部分。在完整窗口范围内计算缩放会让图表被遮住，缩放与选区变化还可能让浮层按钮无法点击。
 
 ## What Changes
 
@@ -11,6 +11,12 @@
 ### New Capabilities
 
 - workbench-safe-area: 按实际可见区域适配内容
+
+### Modified Capabilities
+
+- canvas-interactions
+- workbench-ui
+- canvas-insights
 
 ## Impact
 

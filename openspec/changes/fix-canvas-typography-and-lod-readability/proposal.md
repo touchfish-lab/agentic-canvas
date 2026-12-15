@@ -1,6 +1,6 @@
 ## Why
 
-#321 修复多行文字与中远景阅读。
+#321 转义换行、中文孤字和菱形尖角会让流程判断难以阅读。缩小查看全图时如果只剩单行标题，用户还会失去分支的上下文。
 
 ## What Changes
 
@@ -11,6 +11,10 @@
 ### New Capabilities
 
 - workbench-typography: 修复多行文字与中远景阅读
+
+### Modified Capabilities
+
+- canvas-rendering
 
 ## Impact
 

@@ -1,6 +1,6 @@
 ## Why
 
-#328 增加赛程、泳道与路线图布局。
+#328 同一种纵向排版无法同时表达晋级关系、跨阶段责任和里程碑。用户需要按轮次、泳道和时间分别阅读这些图表，并能在同一轮继续添加另一张图。
 
 ## What Changes
 
@@ -11,6 +11,10 @@
 ### New Capabilities
 
 - workbench-domain-layout: 增加赛程、泳道与路线图布局
+
+### Modified Capabilities
+
+- tool-calling-protocol
 
 ## Impact
 

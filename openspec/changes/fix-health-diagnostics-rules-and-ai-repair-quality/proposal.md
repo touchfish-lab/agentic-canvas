@@ -1,6 +1,6 @@
 ## Why
 
-#325 改善便签墙体检与修复布局。
+#325 便签墙无需强行补线，分区底框也不应被视为遮挡。普通流程节点夹杂大量旁注时，用户仍需要得到可靠的重叠与孤立诊断。
 
 ## What Changes
 
@@ -11,6 +11,10 @@
 ### New Capabilities
 
 - workbench-diagnostics: 改善便签墙体检与修复布局
+
+### Modified Capabilities
+
+- canvas-rule-engine
 
 ## Impact
 
