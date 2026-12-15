@@ -1409,7 +1409,20 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [closeSettings, settingsOpen])
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  // 窄屏抽屉不覆盖桌面折叠偏好。仅在跨过断点时重置，窄屏内调整宽度仍保持手动开合状态。
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false)
+  const [sidebarMedia] = useState(() => window.matchMedia?.('(max-width: 900px)'))
+  const [overlaySidebar, setOverlaySidebar] = useState<'desktop' | 'closed' | 'open'>(() =>
+    sidebarMedia?.matches ? 'closed' : 'desktop',
+  )
+  useEffect(() => {
+    if (!sidebarMedia) return
+    const sync = () => setOverlaySidebar(sidebarMedia.matches ? 'closed' : 'desktop')
+    sidebarMedia.addEventListener('change', sync)
+    return () => sidebarMedia.removeEventListener('change', sync)
+  }, [sidebarMedia])
+  const sidebarCollapsed =
+    overlaySidebar === 'desktop' ? desktopSidebarCollapsed : overlaySidebar === 'closed'
   // 顶栏带文字的动作在窄窗口下收进「更多画布操作」(issue #153)
   const narrowViewport = useNarrowViewport()
   // 「对话与审计」抽屉(issue #191):默认收起,记住用户的展开 / 收起选择,刷新后保持。
@@ -1449,9 +1462,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       if (next === zenMode) return
       if (next) {
         if (zenRestoreRef.current === null) {
-          zenRestoreRef.current = { sidebarCollapsed, rightCollapsed }
+          zenRestoreRef.current = { sidebarCollapsed: desktopSidebarCollapsed, rightCollapsed }
         }
-        setSidebarCollapsed(true)
+        setDesktopSidebarCollapsed(true)
         setDrawerOpen(false)
         setZenMode(true)
       } else if (options?.openRightDrawerOnly === true) {
@@ -1462,13 +1475,13 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         const restored = zenRestoreRef.current
         zenRestoreRef.current = null
         if (restored !== null) {
-          setSidebarCollapsed(restored.sidebarCollapsed)
+          setDesktopSidebarCollapsed(restored.sidebarCollapsed)
           setDrawerOpen(!restored.rightCollapsed)
         }
         setZenMode(false)
       }
     },
-    [rightCollapsed, sidebarCollapsed, zenMode],
+    [desktopSidebarCollapsed, rightCollapsed, zenMode],
   )
 
   useEffect(() => {
@@ -1986,7 +1999,11 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
               sidebarCollapsed={sidebarCollapsed}
               onToggleSidebarCollapse={() => {
                 zenRestoreRef.current = null
-                setSidebarCollapsed((prev) => !prev)
+                if (overlaySidebar === 'desktop') {
+                  setDesktopSidebarCollapsed((prev) => !prev)
+                } else {
+                  setOverlaySidebar(overlaySidebar === 'open' ? 'closed' : 'open')
+                }
               }}
               rightCollapsed={rightCollapsed}
               setRightCollapsed={setRightCollapsed}

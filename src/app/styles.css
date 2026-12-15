@@ -1833,6 +1833,17 @@
   }
 }
 
+/* 浮层侧栏脱离网格后保留折叠轨道，避免工作区自动排进第一列。 */
+@media (560px < width <= 900px) {
+  .app-shell.is-workspace:not(.is-zen-mode) {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+
+  .app-shell.is-workspace:not(.is-zen-mode) > .workspace {
+    grid-column: 2;
+  }
+}
+
 @media (max-width: 900px) {
   .app-shell {
     grid-template-columns: 64px minmax(0, 1fr);

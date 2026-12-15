@@ -9,6 +9,7 @@
 6. 未配置 Embeddings 时 `createHttpEmbeddingProvider` 每次检索都重复发送 `POST /api/embeddings` 触发 503 网络噪声。
 
 ## What Changes
+- `src/app/App.tsx` 和 `e2e/specs/canvas-first-shell.spec.ts`：进入窄屏默认收起导航，验证浮层开合保持画布宽度。
 
 - `src/app/styles.css`：优化 `@media (max-width: 900px)` 使未折叠侧栏可作为浮层抽屉完整展开且收起态不折行；`.recent-list` 禁止横向滚动、`.recent-name` 单行省略、激活项 `...` 保持可见；`.collab-copy-btn` / `.collab-room-label` 防折行。
 - `src/app/ui/SceneEditor.tsx`：「结论」与「备注」升级为全宽多行 `TextAreaField`。

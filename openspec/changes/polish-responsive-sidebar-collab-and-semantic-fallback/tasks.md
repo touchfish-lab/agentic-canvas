@@ -7,3 +7,7 @@
 
 - [x] 2.1 `src/agent/panel/sessionView.ts` 补齐 `inspect_canvas`、`summarize_canvas_history`、`research_brief`、`environment_image` 中文名
 - [x] 2.2 `src/agent/search/semantic.ts` 实现 501/503 实例级熔断降级，补充单测并全量通过本地校验
+
+## 3. 窄屏导航回归 (#291)
+
+- [x] 3.1 隔离窄屏导航状态，固定工作区网格列，补齐开合与跨断点 E2E
