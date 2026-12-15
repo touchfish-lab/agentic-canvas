@@ -2,6 +2,7 @@ import { UserBubble } from './UserBubble'
 import { useTextAttachment } from './TextAttachment'
 import { visibleReply } from './sessionView'
 import { useComposerInput, useComposerDraft } from './useComposerDraft'
+import { countDeletions, formatDeletionCounts } from './deleteApproval'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 import { MarkdownText } from './MarkdownText'
 /**
@@ -1135,9 +1136,8 @@ function AgentPanelView({
 
       {pendingApproval && (
         <div className="inline-delete" role="group" aria-label="待执行改动">
-          {pendingApproval.plan.deletes.length > 0 &&
-          pendingApproval.plan.deletes.every((item) => item.type === 'connector')
-            ? `将删除 ${pendingApproval.plan.deletes.length} 条连线`
+          {pendingApproval.plan.deletes.length > 0
+            ? formatDeletionCounts(countDeletions(pendingApproval.plan.deletes))
             : (pendingApproval.reasonLabel ?? '请确认待执行的改动')}
           <button type="button" onClick={() => harness.rejectPendingTool()}>
             取消

@@ -11,6 +11,7 @@
 import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { computeChangeReceiptPlacement, type StageViewportBox } from './changeReceiptPlacement'
 import { ComposerDraftContext } from '../../agent/panel/useComposerDraft'
+import { formatDeletionCounts } from '../../agent/panel/deleteApproval'
 import type { Point } from '../../shared/element'
 import { ATTRIBUTION_PALETTE, type AttributionKind } from '../../canvas/attribution'
 import { formatShortcut, withShortcutHint } from '../shortcutLabel'
@@ -94,9 +95,7 @@ export function DeleteGuardCard({
       onPointerDown={(event) => event.stopPropagation()}
     >
       <span className="delete-guard-label">
-        {nodesCount === 0
-          ? `将删除 ${connectorsCount} 条连线`
-          : `将删除 ${nodesCount} 个元素 · 级联 ${connectorsCount} 条连线`}
+        {formatDeletionCounts({ nodesCount, connectorsCount })}
       </span>
       <div className="delete-guard-actions">
         <button

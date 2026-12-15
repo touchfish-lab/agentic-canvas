@@ -11,7 +11,7 @@ import {
   sendPromptInRightAgent,
 } from '../helpers/workbench'
 
-async function requestApproval(page: Page, onlyEdges = false) {
+async function requestApproval(page: Page, target: 'all' | 'edges' | 'middle' = 'all') {
   const cards = Array.from({ length: 4 }, (_, i) => ({
     ...buildShapeElement({ x: 90 + i * 265, y: 320 }, 'rectangle', '阶段' + i),
     id: 'card' + i,
@@ -29,7 +29,10 @@ async function requestApproval(page: Page, onlyEdges = false) {
   })
   await ensureRightDrawerOpen(page)
   await page.getByTestId('zoom-fit-btn').click()
-  if (onlyEdges) {
+  if (target === 'middle') {
+    await page.locator('.canvas-frame [data-element-id="card1"]').click()
+  }
+  if (target === 'edges') {
     // 显式选中三条连线，独立于离线规划器对全图指令的识别。
     await page.keyboard.down('Shift')
     for (const edge of edges) {
@@ -44,11 +47,18 @@ async function requestApproval(page: Page, onlyEdges = false) {
     }
     await page.keyboard.up('Shift')
   }
-  await sendPromptInRightAgent(page, onlyEdges ? '请删除选中的元素' : '请清空全部元素')
+  await sendPromptInRightAgent(page, target === 'all' ? '请清空全部元素' : '请删除选中的元素')
   const card = page.getByTestId('delete-guard')
   const drawer = page.getByRole('group', { name: '待执行改动' })
-  await expect(card).toContainText(onlyEdges ? '将删除 3 条连线' : '将删除 4 个元素')
-  await expect(drawer).toBeVisible()
+  const label = {
+    all: '将删除 4 个元素 · 级联 3 条连线',
+    edges: '将删除 3 条连线',
+    middle: '将删除 1 个元素 · 级联 2 条连线',
+  }[target]
+  for (const entry of [card, drawer]) {
+    await expect(entry).toBeVisible()
+    await expect(entry).toContainText(label)
+  }
   const rendered = page.locator('.canvas-frame [data-element-id]')
   return { card, drawer, rendered }
 }
@@ -116,8 +126,25 @@ test('@F4.7 查看轨迹时激活记录不批准，返回抽屉仍可取消', as
   await expect(rendered).toHaveCount(7)
 })
 
+test('@F4.7 删除中间节点时画布与抽屉都区分节点和两条级联边', async ({ page }) => {
+  const { card, drawer, rendered } = await requestApproval(page, 'middle')
+  await drawer.getByRole('button', { name: '批准' }).click()
+  await expect(card).toHaveCount(0)
+  await expect(drawer).toHaveCount(0)
+  await expect(rendered).toHaveCount(4)
+  const expected = ['card0', 'card2', 'card3', 'edge2']
+  const ids = () =>
+    rendered.evaluateAll((items) =>
+      items.map((item) => item.getAttribute('data-element-id')).sort(),
+    )
+  expect(await ids()).toEqual(expected)
+  await page.reload()
+  await expect(rendered).toHaveCount(4)
+  expect(await ids()).toEqual(expected)
+})
+
 test('@F4.7 选中三条连线后按抽屉批准按钮，只删除连线', async ({ page }) => {
-  const { card, drawer, rendered } = await requestApproval(page, true)
+  const { card, drawer, rendered } = await requestApproval(page, 'edges')
   await expect(drawer).toContainText('将删除 3 条连线')
   await drawer.getByRole('button', { name: '批准' }).press('Enter')
   await expect(card).toHaveCount(0)
@@ -129,7 +156,7 @@ for (const onlyEdges of [false, true]) {
   test(
     '@F4.7 @F9.11 ' + (onlyEdges ? '纯连线' : '整图') + '确认条随抽屉和窗口变化，两处操作均可命中',
     async ({ page }) => {
-      const { card, drawer, rendered } = await requestApproval(page, onlyEdges)
+      const { card, drawer, rendered } = await requestApproval(page, onlyEdges ? 'edges' : 'all')
       const check = async (width: number, height = 700) => {
         await page.setViewportSize({ width, height })
         await expect

@@ -1,4 +1,5 @@
 import { ComposerDraftContext, useComposerDraft } from '../agent/panel/useComposerDraft'
+import { countDeletions } from '../agent/panel/deleteApproval'
 import { buildProviderModelScopeKey, sanitizeModelList } from './modelConfigPreference'
 import type { ModelOptionGroup } from '../agent/panel/ComposerControls'
 /**
@@ -5999,12 +6000,6 @@ function WorkspaceShell({
               {harness.pendingApproval !== null &&
                 (() => {
                   const plan = harness.pendingApproval.plan
-                  const deleteConnectorsCount = plan.deletes.filter(
-                    (item) => item.type === 'connector',
-                  ).length
-                  const deleteNodesCount = plan.deletes.filter(
-                    (item) => item.type !== 'connector',
-                  ).length
                   const docElements = snapshot.document.elements
                   const deleteTargets = plan.deletes
                     .filter((item) => item.type !== 'connector')
@@ -6033,8 +6028,7 @@ function WorkspaceShell({
                   )
                   return (
                     <DeleteGuardCard
-                      nodesCount={deleteNodesCount}
-                      connectorsCount={deleteConnectorsCount}
+                      {...countDeletions(plan.deletes)}
                       anchorRect={projected.rect}
                       stageSize={projected.stageSize}
                       drawerInset={rightCollapsed ? 0 : rightWidth}
