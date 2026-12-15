@@ -1,8 +1,10 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
+import { contrastRatio, parseColor } from '../../src/canvas/interactions/placeholderColor'
 import { createBuiltinToolRegistry } from '../../src/tools/builtin'
 import { createMemoryStore } from '../../src/tools/memory-store'
 import { createTempIdScope } from '../../src/tools/temp-id'
-import { openSeededCanvasWorkspace } from '../helpers/workbench'
+import { openExportMenu, openSeededCanvasWorkspace } from '../helpers/workbench'
 
 test('@F4.1 建图后短公式、矩阵维度和中英混排在矩形与菱形内完整显示', async ({ page }) => {
   const store = createMemoryStore()
@@ -91,4 +93,112 @@ test('@F4.1 建图后短公式、矩阵维度和中英混排在矩形与菱形�
   for (const token of ['softmax(QKᵀ/√d_k)·V', '[seq_len,d_k]', 'getRequestCoordinator']) {
     expect(measured.filter((r) => r.lines.some((line) => line.includes(token)))).toHaveLength(2)
   }
+})
+
+test('@F4.1 @F3.3 命名色与 HSL 在 35% 和导出时保持文字对比度', async ({ page }) => {
+  const samples = [
+    ['white', '#eee'],
+    ['#fff', 'whitesmoke'],
+    ['hsl(0 0% 100%)', 'hsl(0 0% 88%)'],
+    ['hsl(220 60% 14%)', '#222'],
+    ['black', 'black'],
+    ['rebeccapurple', 'purple'],
+    ['white', 'hsla(0 0% 0% / 20%)'],
+    ['#000', 'hsl(0 0% 100% / 25%)'],
+    ['white', 'navy'],
+    ['transparent', 'whitesmoke'],
+    ['hsl(0 0% 100% / 50%)', 'whitesmoke'],
+    ['black', 'transparent'],
+    ['white', 'var(--custom-ink)'],
+  ] as const
+  const store = createMemoryStore()
+  let serial = 0
+  const result = await createBuiltinToolRegistry().execute(
+    {
+      callId: 'ink',
+      toolName: 'create_elements',
+      input: {
+        elements: samples.map(([fill, color], i) => ({
+          tempId: 'tmp-ink-' + i,
+          kind: 'shape',
+          shapeKind: 'rectangle',
+          text: 'Deps 注入 ' + i,
+          position: { x: 40 + (i % 4) * 220, y: 40 + Math.floor(i / 4) * 120 },
+          size: { width: 180, height: 76 },
+          style: { fill, color },
+        })),
+      },
+    },
+    {
+      actorId: 'agent',
+      episode: 'contrast',
+      store,
+      tempIds: createTempIdScope(() => 'ink-' + ++serial),
+    },
+  )
+  if (!result.ok) throw new Error(result.message)
+  await openSeededCanvasWorkspace(page, {
+    document: store.getDocument(),
+    transactions: result.transaction ? [result.transaction] : [],
+  })
+  const zoom = page.getByTestId('zoom-reset-btn')
+  await zoom.click()
+  await expect(zoom).toHaveText('100%')
+  await page.locator('.canvas-frame').evaluate((frame) => {
+    const b = frame.getBoundingClientRect()
+    for (let i = 0; i < 4; i++)
+      frame.dispatchEvent(
+        new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          deltaY: 105,
+          clientX: b.left + b.width / 2,
+          clientY: b.top + b.height / 2,
+        }),
+      )
+  })
+  await expect(zoom).toHaveText('35%')
+  const cards = page.locator('.canvas-frame [data-type="shape"]')
+  await expect(cards).toHaveCount(samples.length)
+  const rendered = await cards.evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const label = node.querySelector<HTMLElement>('[data-role="element-label"]')!
+      return {
+        fill: getComputedStyle(node.querySelector('rect')!).fill,
+        color: getComputedStyle(label).color,
+        ink: label.style.color,
+      }
+    }),
+  )
+  // 独立按浏览器的实际值计算，需修正的半透明文字也应变为实色。
+  for (const { fill, color } of rendered.slice(0, 9)) {
+    expect(color).toMatch(/^rgb\(/)
+    expect(
+      contrastRatio(parseColor(fill)!, parseColor(color)!),
+      fill + ' / ' + color,
+    ).toBeGreaterThanOrEqual(4.5)
+  }
+  expect(rendered.slice(8).map((r) => r.ink)).toEqual([
+    'navy',
+    'whitesmoke',
+    'whitesmoke',
+    'transparent',
+    'var(--custom-ink)',
+  ])
+  await openExportMenu(page)
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByTestId('export-svg-btn').click(),
+  ])
+  const exported = await page.evaluate(
+    (source) => {
+      const doc = new DOMParser().parseFromString(source, 'image/svg+xml')
+      return [
+        ...doc.querySelectorAll<HTMLElement>('[data-type="shape"] [data-role="element-label"]'),
+      ].map((label) => label.style.color)
+    },
+    await readFile((await file.path())!, 'utf8'),
+  )
+  expect(exported).toEqual(rendered.map((r) => r.ink))
 })

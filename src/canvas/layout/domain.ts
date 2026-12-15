@@ -9,9 +9,59 @@ export const palette = {
 }
 export const emphasis = { stroke: '#147560', strokeWidth: 2.5 }
 
-function parseInk(value: string) {
+interface Ink {
+  readonly rgb: number[]
+  readonly alpha: number
+}
+
+let colorContext: CanvasRenderingContext2D | null | undefined
+const resolvedColors = new Map<string, Ink>()
+
+/** 命名色和 HSL 等由浏览器解析，动态颜色不应在脱离原元素时固化。 */
+function staticCssInk(text: string): Ink | undefined {
+  if (
+    typeof document === 'undefined' ||
+    typeof CanvasRenderingContext2D === 'undefined' ||
+    !/^(?:[a-z]+|(?:hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\))$/i.test(text) ||
+    /currentcolor|\bfrom\b|^(?:inherit|initial|unset|revert|none)$/i.test(text)
+  )
+    return
+  const cached = resolvedColors.get(text)
+  if (cached) return cached
+  if (colorContext === undefined) {
+    const pixel = document.createElement('canvas')
+    pixel.width = pixel.height = 1
+    colorContext = pixel.getContext('2d', { willReadFrequently: true })
+  }
+  if (!colorContext) return
+  // 无效值不会更新 fillStyle。先复位为透明，避免沿用上一个节点的颜色。
+  colorContext.fillStyle = 'transparent'
+  colorContext.fillStyle = text
+  // 常见颜色直接读取浏览器规范化的值，避免像素回读和半透明通道的量化误差。
+  let ink = parseSrgb(colorContext.fillStyle)
+  if (!ink) {
+    try {
+      colorContext.clearRect(0, 0, 1, 1)
+      colorContext.fillRect(0, 0, 1, 1)
+      const pixel = colorContext.getImageData(0, 0, 1, 1).data
+      ink = { rgb: [pixel[0]!, pixel[1]!, pixel[2]!], alpha: pixel[3]! / 255 }
+    } catch {
+      // 限制画布回读的浏览器保留原样式。
+      return
+    }
+  }
+  if (resolvedColors.size >= 128) resolvedColors.clear()
+  resolvedColors.set(text, ink)
+  return ink
+}
+
+function parseInk(value: string): Ink | undefined {
   if (typeof value !== 'string') return
   const text = value.trim()
+  return parseSrgb(text) ?? staticCssInk(text)
+}
+
+function parseSrgb(text: string): Ink | undefined {
   const hex = text.match(/^#([a-f\d]{3,4}|[a-f\d]{6}|[a-f\d]{8})$/i)?.[1]
   if (hex) {
     const full = hex.length <= 4 ? hex.replace(/./g, '$&$&') : hex
