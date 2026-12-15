@@ -817,9 +817,10 @@
 }
 
 .app-shell.is-workspace.is-zen-mode .zoom-pill.viewport-bar {
-  top: auto;
-  bottom: 18px;
-  left: 18px;
+  top: 14px;
+  right: 18px;
+  bottom: auto;
+  left: auto;
 }
 
 .zen-hud {

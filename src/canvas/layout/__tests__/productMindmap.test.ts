@@ -157,4 +157,18 @@ describe('product-mindmap 布局', () => {
       }).ok,
     ).toBe(false)
   })
+
+  it('无底板标题与副标题不硬编码深墨色以适配深色主题，结论胶囊留足多行高度 (#281)', () => {
+    const layout = layoutProductMindmap(spec)
+    const titleEl = layout.elements.find((el) => (el as { text?: string }).text === spec.title)
+    const subtitleEl = layout.elements.find(
+      (el) => (el as { text?: string }).text === spec.subtitle,
+    )
+    const conclusionEl = layout.elements.find(
+      (el) => (el as { text?: string }).text === spec.conclusion,
+    )
+    expect(titleEl?.style.color).toBeUndefined()
+    expect(subtitleEl?.style.color).toBeUndefined()
+    expect(conclusionEl?.size.height).toBeGreaterThanOrEqual(60)
+  })
 })
