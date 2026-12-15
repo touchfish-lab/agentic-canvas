@@ -3941,14 +3941,6 @@ function WorkspaceShell({
     const stage = stageRef.current
     const stageRect = stage?.getBoundingClientRect()
     if (stageRect === undefined) return
-    const targetGroup =
-      event.target instanceof Element ? event.target.closest('[data-element-id]') : null
-    const targetElementId = targetGroup?.getAttribute('data-element-id') ?? null
-    if (targetElementId !== null && !snapshot.selectedIds.includes(targetElementId)) {
-      store.setSelection([targetElementId])
-      store.setHighlight([])
-      store.setFocus(null)
-    }
     const frameRect = frameRef.current?.getBoundingClientRect()
     const canvasPoint: Point =
       frameRect !== undefined && effectiveScale > 0
@@ -3957,6 +3949,31 @@ function WorkspaceShell({
             y: Math.round((event.clientY - frameRect.top) / effectiveScale),
           }
         : { x: Math.round(CANVAS_WIDTH / 2), y: Math.round(CANVAS_HEIGHT / 2) }
+    const targetGroup =
+      event.target instanceof Element ? event.target.closest('[data-element-id]') : null
+    let targetElementId = targetGroup?.getAttribute('data-element-id') ?? null
+    if (targetElementId === null && frameRect !== undefined && effectiveScale > 0) {
+      // 覆盖层或选中外框挡住目标节点时，回退用画布几何坐标倒序命中顶层可见图形/文本/图片
+      const candidates = Object.values(snapshot.document.elements)
+      for (let idx = candidates.length - 1; idx >= 0; idx -= 1) {
+        const el = candidates[idx]!
+        if (el.type === 'scene' || el.type === 'connector') continue
+        if (
+          canvasPoint.x >= el.position.x &&
+          canvasPoint.x <= el.position.x + el.size.width &&
+          canvasPoint.y >= el.position.y &&
+          canvasPoint.y <= el.position.y + el.size.height
+        ) {
+          targetElementId = el.id
+          break
+        }
+      }
+    }
+    if (targetElementId !== null && !snapshot.selectedIds.includes(targetElementId)) {
+      store.setSelection([targetElementId])
+      store.setHighlight([])
+      store.setFocus(null)
+    }
     const menuWidth = 188
     const menuHeight = targetElementId !== null ? 228 : 176
     const x = Math.max(
@@ -5188,10 +5205,14 @@ function WorkspaceShell({
     store.setHighlight(id === null ? [] : [id])
     store.setFocus(id)
   })
-  const canvas_onElementMove = useCanvasHandler<'onElementMove'>((id, position) =>
-    commitUpdate(id, { position }),
-  )
-  const canvas_onElementsMove = useCanvasHandler<'onElementsMove'>(commitBatchMoves)
+  const canvas_onElementMove = useCanvasHandler<'onElementMove'>((id, position) => {
+    if (editorPoint !== null) resetEditorState()
+    commitUpdate(id, { position })
+  })
+  const canvas_onElementsMove = useCanvasHandler<'onElementsMove'>((moves) => {
+    if (editorPoint !== null) resetEditorState()
+    commitBatchMoves(moves)
+  })
   const canvas_onReflowScene = useCanvasHandler<'onReflowScene'>(handleReflowScene)
   const canvas_onSceneDetach = useCanvasHandler<'onSceneDetach'>(handleSceneDetach)
   const canvas_onSceneFrameMove = useCanvasHandler<'onSceneFrameMove'>(commitBatchMoves)

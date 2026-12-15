@@ -1942,10 +1942,12 @@ export function CanvasView({
       y: (event.clientY - (rect?.top ?? 0)) * scaleY,
     }
     const group = target.closest('[data-element-id]')
-    // 真实浏览器中指针捕获可能将第二次点击后的合成 dblclick 重定向到 <svg> (event.currentTarget)，此时回退用几何坐标命中节点
+    const isZeroLayoutBackground =
+      target.getAttribute('data-role') === 'canvas-background' && (!rect || rect.width === 0)
+    // 真实浏览器中指针捕获或选中覆盖层可能使双击落在非 [data-element-id] 节点上，回退到几何坐标命中节点/连线
     const hitId =
       group?.getAttribute('data-element-id') ??
-      (target === event.currentTarget
+      (!isZeroLayoutBackground
         ? (nodeAtPoint(point, '')?.id ??
           findConnectorAtPoint(elementMap, connectors, point, 10)?.id ??
           null)

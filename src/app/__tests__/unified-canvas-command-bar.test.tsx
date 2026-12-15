@@ -661,4 +661,30 @@ describe('统一画布指令栏（#192）', () => {
       expect(screen.queryByTestId('command-bar-error-banner')).toBeNull()
     })
   })
+
+  it('底部指令栏输入 @ 并点击提及选项时稳定挂载引用 Chip 并清除 @ 触发词 (#289)', async () => {
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    // 创建矩形后取消选中，确保测试的是手动 @ 引用挂载
+    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBe(1)
+    })
+    const createdId = container.querySelector('[data-element-id]')!.getAttribute('data-element-id')!
+    fireEvent.click(container.querySelector('[data-role="canvas-background"]')!)
+
+    const docked = await screen.findByTestId('command-bar-docked')
+    const input = within(docked).getByLabelText('指令输入') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '@' } })
+
+    const picker = await within(docked).findByTestId('mention-picker')
+    const option = within(picker).getByTestId(`mention-option-${createdId}`)
+    fireEvent.mouseDown(option)
+    fireEvent.click(option)
+
+    await waitFor(() => {
+      expect(within(docked).getByTestId(`mention-chip-${createdId}`)).toBeTruthy()
+      expect(input.value).toBe('')
+    })
+  })
 })
