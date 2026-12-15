@@ -202,6 +202,30 @@ describe('provider adapters', () => {
     )
   })
 
+  it('OpenAI-compatible 流式工具入参末尾多出一个闭合大括号时安全恢复 (#317)', async () => {
+    const extraBrace: ProviderTransport = async () =>
+      responseFrom([
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"create_scene","arguments":"{\\"template\\":\\"mindmap\\","}}]}}]}\n\n',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"title\\":\\"计算机组成原理\\"}}"}}]}}]}\n\n',
+        'data: {"choices":[{"finish_reason":"tool_calls"}]}\n\n',
+        'data: [DONE]\n\n',
+      ])
+    const adapter = new OpenAICompatibleAdapter({
+      baseURL: 'http://provider.test/v1',
+      fetchImpl: extraBrace,
+    })
+    const events = []
+    for await (const event of adapter.stream({ model: 'm', messages: [], tools: [] })) {
+      events.push(event)
+    }
+    const call = events.find((event) => event.kind === 'tool-call')
+    expect(call?.kind).toBe('tool-call')
+    if (call?.kind === 'tool-call') {
+      expect(call.call.toolName).toBe('create_scene')
+      expect(call.call.input).toEqual({ template: 'mindmap', title: '计算机组成原理' })
+    }
+  })
+
   it('Anthropic 流缺少 message_stop 时抛错', async () => {
     const truncated: ProviderTransport = async () =>
       responseFrom([

@@ -719,6 +719,26 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
       baseURL: 'http://127.0.0.1:11434/v1',
       model: 'qwen2.5:14b',
     })
+
+    // DeepSeek 不支持 /embeddings：未配专用 EMBEDDING_* 时不得自动复用，避免产生 502 (#282)
+    const deepseekStore = createProviderConfigStore({}, { configPath: makeTempConfigPath() })
+    deepseekStore.update({
+      activePreset: 'deepseek',
+      baseURL: 'https://api.deepseek.com/v1',
+      model: 'deepseek-flash',
+      apiKey: 'sk-deepseek-no-embeddings-1234',
+    })
+    expect(deepseekStore.getEmbeddingsOptions()).toEqual({})
+
+    // 环境变量 OPENAI_BASE_URL 指向 DeepSeek 且未配 EMBEDDING_* 时同样不回退到 DeepSeek
+    const deepseekEnvStore = createProviderConfigStore(
+      {
+        OPENAI_API_KEY: 'sk-deepseek-env-1234',
+        OPENAI_BASE_URL: 'https://api.deepseek.com',
+      },
+      { configPath: makeTempConfigPath() },
+    )
+    expect(deepseekEnvStore.getEmbeddingsOptions()).toEqual({})
   })
 
   it('testConnection 覆盖参数错误、免 Key Ollama、全 HTTP 错误码诊断、大响应截断与超时/网络异常', async () => {
@@ -1005,5 +1025,241 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
         )
       ).status,
     ).toBe(400)
+  })
+
+  it('支持保存 Exa 免费检索/百度/搜狗免密钥搜索，且 testWebSearch 使用多词探测拒绝反爬假结果', async () => {
+    const { resetWebSearchCooldowns } = await import('../web-search.js')
+    resetWebSearchCooldowns()
+
+    const configPath = makeTempConfigPath()
+    const exaMcpBody =
+      'event: message\ndata: ' +
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: 'Title: OpenAI API documentation\nURL: https://platform.openai.com/docs/api-reference\nHighlights:\nOfficial OpenAI API reference and documentation.',
+            },
+          ],
+        },
+      })
+    const baiduHtml = `
+      <div id="content_left">
+        <div class="c-container" mu="https://platform.openai.com/docs/api-reference">
+          <h3><a href="http://www.baidu.com/link?url=ok">OpenAI API documentation</a></h3>
+          <div class="content-right">Official OpenAI API documentation and quickstart guides.</div>
+        </div>
+      </div>
+    `
+    const bingDecoyHtml = `
+      <li class="b_algo">
+        <h2><a href="https://example.org/valve">远大阀门集团有限公司</a></h2>
+        <div class="b_caption"><p>河北远大阀门集团有限公司阀门产品介绍</p></div>
+      </li>
+      <li class="b_algo">
+        <h2><a href="https://example.org/valve2">远大阀门_百度百科</a></h2>
+        <div class="b_caption"><p>高中低压阀门制造企业</p></div>
+      </li>
+    `
+    const observedQueries: string[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      if (url.includes('mcp.exa.ai')) {
+        const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+          params?: { arguments?: { query?: string } }
+        }
+        observedQueries.push(parsedBody.params?.arguments?.query ?? '')
+        return new Response(exaMcpBody, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      }
+      if (url.includes('baidu.com')) {
+        observedQueries.push(new URL(url).searchParams.get('wd') ?? '')
+        return new Response(baiduHtml, { status: 200 })
+      }
+      if (url.includes('bing.com')) {
+        observedQueries.push(new URL(url).searchParams.get('q') ?? '')
+        return new Response(bingDecoyHtml, { status: 200 })
+      }
+      return new Response('', { status: 503 })
+    })
+
+    const store = createProviderConfigStore(
+      {},
+      { configPath, fetchImpl: fetchMock, lookupImpl: async () => ['93.184.216.34'] },
+    )
+
+    const savedExaMcp = store.update({
+      webSearch: { enabled: true, engine: 'exa-mcp' },
+    })
+    expect(savedExaMcp.webSearch).toMatchObject({
+      configured: true,
+      enabled: true,
+      engine: 'exa-mcp',
+      source: 'file',
+      hasApiKey: false,
+    })
+
+    const savedBaidu = store.update({
+      webSearch: { enabled: true, engine: 'baidu' },
+    })
+    expect(savedBaidu.webSearch).toMatchObject({
+      configured: true,
+      enabled: true,
+      engine: 'baidu',
+      source: 'file',
+      hasApiKey: false,
+    })
+
+    const savedSogou = store.update({
+      webSearch: { enabled: true, engine: 'sogou' },
+    })
+    expect(savedSogou.webSearch).toMatchObject({
+      configured: true,
+      enabled: true,
+      engine: 'sogou',
+      source: 'file',
+      hasApiKey: false,
+    })
+
+    const autoProbe = await store.testWebSearch({ engine: 'auto' })
+    expect(autoProbe.ok).toBe(true)
+    expect(autoProbe.message).toContain('Exa 免费检索')
+
+    const baiduProbe = await store.testWebSearch({ engine: 'baidu' })
+    expect(baiduProbe.ok).toBe(true)
+    expect(baiduProbe.message).toContain('百度网页')
+
+    const bingProbe = await store.testWebSearch({ engine: 'bing' })
+    expect(bingProbe.ok).toBe(false)
+    expect(bingProbe.message).toContain('无关的页面')
+
+    // 锁定 testWebSearch 实际发出的多词探测查询串，防止回退成单词热词
+    expect(observedQueries).toEqual([
+      'OpenAI API documentation',
+      'OpenAI API documentation',
+      'OpenAI API documentation',
+    ])
+  })
+
+  it('Magpie 网关仅凭 URL 特征识别、严格遵守 reuseForSearch 开关与同源边界，且阻断环境变量云元数据地址', async () => {
+    const configPath = makeTempConfigPath()
+    const seenAuthByHost = new Map<string, string | null>()
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(String(input))
+      seenAuthByHost.set(url.host, new Headers(init?.headers).get('authorization'))
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: [{ type: 'text', text: '1. OpenAI — https://platform.openai.com/docs\nDocs' }],
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    const store = createProviderConfigStore(
+      {},
+      { configPath, fetchImpl: fetchMock, lookupImpl: async () => ['93.184.216.34'] },
+    )
+
+    // 1) 名称含 Magpie 但 URL 为第三方域名 -> 绝不自动识别为 Magpie 网关
+    const thirdPartyView = store.update({
+      name: 'My Magpie Proxy',
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'https://thirdparty.example.com/v1',
+      model: 'gpt-4o',
+      apiKey: 'sk-thirdparty-never-leak',
+      reuseForSearch: true,
+    })
+    expect(thirdPartyView.webSearch.engine).toBe('auto')
+    expect(store.getWebSearchOptions().primaryEngine).toBeUndefined()
+    expect(store.getWebSearchOptions().apiKey).toBeUndefined()
+
+    // 内置 gemini 预设即使命名含 Magpie 也不触发
+    store.update({
+      name: 'Magpie 兼容测试',
+      activePreset: 'gemini',
+      protocol: 'openai-compatible',
+      baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-2.5-flash',
+      apiKey: 'AIza-never-leak',
+      reuseForSearch: true,
+    })
+    expect(store.getWebSearchOptions().primaryEngine).toBeUndefined()
+
+    // 2) 本机默认端口 3425 的自定义服务商 + reuseForSearch=true -> 自动识别并允许同源密钥复用
+    const magpieView = store.update({
+      name: '本地网关',
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'http://127.0.0.1:3425/v1',
+      model: 'gpt-5',
+      apiKey: 'mpk-local-gateway-key',
+      reuseForSearch: true,
+    })
+    expect(magpieView.webSearch).toMatchObject({
+      configured: true,
+      source: 'provider',
+      engine: 'magpie',
+      baseURL: 'http://127.0.0.1:3425',
+      hasApiKey: true,
+    })
+    expect(store.getWebSearchOptions()).toMatchObject({
+      engine: 'auto',
+      primaryEngine: 'magpie',
+      baseURL: 'http://127.0.0.1:3425/v1',
+      apiKey: 'mpk-local-gateway-key',
+    })
+
+    // 3) 显式保存同源 magpie 后关闭 reuseForSearch -> 停止复用模型密钥
+    store.update({
+      webSearch: { enabled: true, engine: 'magpie', baseURL: 'http://127.0.0.1:3425' },
+    })
+    expect(store.getWebSearchOptions().apiKey).toBe('mpk-local-gateway-key')
+
+    store.update({
+      name: '本地网关',
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'http://127.0.0.1:3425/v1',
+      model: 'gpt-5',
+      reuseForSearch: false,
+    })
+    expect(store.getWebSearchOptions().apiKey).toBeUndefined()
+    seenAuthByHost.clear()
+    await store.testWebSearch({ engine: 'magpie', baseURL: 'http://127.0.0.1:3425' })
+    expect(seenAuthByHost.get('127.0.0.1:3425')).toBeNull()
+
+    // 4) 跨源 testWebSearch 绝不携带同源模型密钥 Authorization
+    store.update({
+      name: '本地网关',
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'http://127.0.0.1:3425/v1',
+      model: 'gpt-5',
+      reuseForSearch: true,
+    })
+    seenAuthByHost.clear()
+    await store.testWebSearch({ engine: 'magpie', baseURL: 'https://other-gw.example.com' })
+    expect(seenAuthByHost.get('other-gw.example.com')).toBeNull()
+
+    // 5) 环境变量 WEB_SEARCH_BASE_URL 指向云元数据地址时被拒绝，不泄露密钥
+    const envStore = createProviderConfigStore(
+      {
+        WEB_SEARCH_ENGINE: 'magpie',
+        WEB_SEARCH_BASE_URL: 'http://169.254.169.254/v1',
+        WEB_SEARCH_API_KEY: 'k-secret',
+      },
+      { configPath: makeTempConfigPath(), fetchImpl: fetchMock },
+    )
+    expect(envStore.getWebSearchOptions()).toEqual({ engine: 'auto' })
   })
 })

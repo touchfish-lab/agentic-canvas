@@ -233,4 +233,22 @@ describe('agent/search 可插拔元素检索', () => {
       expect(badMode.path).toBe('/mode')
     }
   })
+
+  it('createHttpEmbeddingProvider 收到 503 未配置后实例内熔断，不再重复发失败请求 (#291)', async () => {
+    let calls = 0
+    const provider = createHttpEmbeddingProvider({
+      endpoint: 'http://127.0.0.1/api/embeddings',
+      fetchImpl: async () => {
+        calls += 1
+        return new Response(JSON.stringify({ error: '未配置 EMBEDDING_API_KEY' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        })
+      },
+    })
+
+    await expect(provider.embed(['限流'])).rejects.toThrow('未配置 EMBEDDING_API_KEY')
+    await expect(provider.embed(['支付'])).rejects.toThrow('未配置 EMBEDDING_API_KEY')
+    expect(calls).toBe(1)
+  })
 })

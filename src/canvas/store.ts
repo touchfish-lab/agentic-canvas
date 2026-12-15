@@ -48,6 +48,10 @@ const ALLOWED_PATCH_KEYS: Readonly<Record<CanvasElement['type'], ReadonlySet<str
   scene: new Set([...BASE_PATCH_KEYS, 'template', 'spec', 'title']),
 }
 
+function retainExisting(ids: readonly string[], doc: CanvasDocument) {
+  const exists = (id: string) => Object.hasOwn(doc.elements, id)
+  return ids.every(exists) ? ids : ids.filter(exists)
+}
 /** Store 内部状态 */
 interface InternalStoreState {
   document: CanvasDocument
@@ -106,14 +110,8 @@ export class CanvasStoreImpl implements CanvasStore {
 
   /** 获取当前不可变快照 (5.4) */
   getSnapshot(): CanvasStoreSnapshot {
-    const state = this.zustandStore.getState()
-    return {
-      document: state.document,
-      selectedIds: state.selectedIds,
-      highlightedIds: state.highlightedIds,
-      focusedId: state.focusedId,
-      transactions: state.transactions,
-    }
+    // Zustand 每次 setState 都创建新状态，直接复用同一版本的只读快照。
+    return Object.freeze(this.zustandStore.getState())
   }
 
   /** 获取当前文档 */
@@ -145,10 +143,35 @@ export class CanvasStoreImpl implements CanvasStore {
     const affectedIds = new Set<string>()
     // 审查整改 3.3: 记录本事务内已删除(显式或级联)的元素 ID, 供后续删除操作幂等判定
     const removedInTx = new Set<string>()
+    // 记录本事务内发生子元素删除的场景 ID：事务全部操作结束后若该场景已无任何子元素，则自动清理空场景框
+    const touchedSceneIds = new Set<string>()
 
     // 2. 批次执行操作 (草稿态执行, 遇到任何异常直接抛出, 状态不变保证原子性 5.2)
     for (const op of tx.operations) {
-      this.applyOperation(op, draftElements, affectedIds, removedInTx)
+      this.applyOperation(op, draftElements, affectedIds, removedInTx, touchedSceneIds)
+    }
+
+    // 2.5 清理因全部子元素被删而变成空壳的 scene（同事务先删后建的 reflow_scene 仍有子元素，不会误删）
+    if (touchedSceneIds.size > 0) {
+      const remainingChildScenes = new Set<string>()
+      for (const elem of Object.values(draftElements)) {
+        const sid = (elem as { sceneId?: string }).sceneId
+        if (typeof sid === 'string' && sid !== '') remainingChildScenes.add(sid)
+      }
+      for (const sceneId of touchedSceneIds) {
+        if (draftElements[sceneId]?.type === 'scene' && !remainingChildScenes.has(sceneId)) {
+          delete draftElements[sceneId]
+          removedInTx.add(sceneId)
+          affectedIds.add(sceneId)
+          for (const [key, elem] of Object.entries(draftElements)) {
+            if (isConnectorElement(elem) && (elem.fromId === sceneId || elem.toId === sceneId)) {
+              delete draftElements[key]
+              removedInTx.add(key)
+              affectedIds.add(key)
+            }
+          }
+        }
+      }
     }
 
     // 3. 结构不变量严格校验 (5.3)
@@ -166,6 +189,12 @@ export class CanvasStoreImpl implements CanvasStore {
     this.zustandStore.setState({
       document: nextDoc,
       transactions: nextTransactions,
+      selectedIds: retainExisting(currentState.selectedIds, nextDoc),
+      highlightedIds: retainExisting(currentState.highlightedIds, nextDoc),
+      focusedId:
+        currentState.focusedId !== null && Object.hasOwn(nextDoc.elements, currentState.focusedId)
+          ? currentState.focusedId
+          : null,
     })
 
     const snapshot = this.getSnapshot()
@@ -199,6 +228,7 @@ export class CanvasStoreImpl implements CanvasStore {
     draft: Record<string, CanvasElement>,
     affected: Set<string>,
     removedInTx: Set<string>,
+    touchedSceneIds: Set<string>,
   ): void {
     switch (op.kind) {
       case 'create': {
@@ -326,6 +356,10 @@ export class CanvasStoreImpl implements CanvasStore {
         removedInTx.add(op.elementId)
         affected.add(op.elementId)
         const removedIds = new Set<string>([op.elementId])
+        const removedParentSceneId = (removed as { sceneId?: string }).sceneId
+        if (typeof removedParentSceneId === 'string' && removedParentSceneId !== '') {
+          touchedSceneIds.add(removedParentSceneId)
+        }
 
         // 删除 scene 时级联删除其子元素;子元素上的 connector 随后统一清理
         if (removed.type === 'scene') {
@@ -370,7 +404,9 @@ export class CanvasStoreImpl implements CanvasStore {
 
   /** 设置高亮瞬态状态 (D13) */
   setHighlight(ids: readonly string[]): void {
-    this.zustandStore.setState({ highlightedIds: [...ids] })
+    const current = this.zustandStore.getState().highlightedIds
+    if (current.length === ids.length && ids.every((id, index) => id === current[index])) return
+    this.zustandStore.setState({ highlightedIds: Object.freeze([...ids]) })
     const snapshot = this.getSnapshot()
     this.emitEvent(snapshot, {
       type: 'transient_changed',
@@ -381,6 +417,7 @@ export class CanvasStoreImpl implements CanvasStore {
 
   /** 设置聚焦瞬态状态 (D13) */
   setFocus(id: string | null): void {
+    if (this.zustandStore.getState().focusedId === id) return
     this.zustandStore.setState({ focusedId: id })
     const snapshot = this.getSnapshot()
     this.emitEvent(snapshot, {
@@ -392,7 +429,9 @@ export class CanvasStoreImpl implements CanvasStore {
 
   /** 设置选中元素集合 */
   setSelection(ids: readonly string[]): void {
-    this.zustandStore.setState({ selectedIds: [...ids] })
+    const current = this.zustandStore.getState().selectedIds
+    if (current.length === ids.length && ids.every((id, index) => id === current[index])) return
+    this.zustandStore.setState({ selectedIds: Object.freeze([...ids]) })
     const snapshot = this.getSnapshot()
     this.emitEvent(snapshot, {
       type: 'transient_changed',

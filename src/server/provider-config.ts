@@ -91,7 +91,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     protocol: 'openai-compatible',
     defaultBaseURL: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
-    quickModels: ['deepseek-chat', 'deepseek-reasoner'],
+    quickModels: ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-chat', 'deepseek-reasoner'],
     requiresApiKey: true,
     placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
     docHint: 'DeepSeek 官方服务',
@@ -174,6 +174,10 @@ export interface StoredProviderProfile {
 
 export const WEB_SEARCH_ENGINES: readonly WebSearchEngine[] = [
   'auto',
+  'magpie',
+  'exa-mcp',
+  'baidu',
+  'sogou',
   'duckduckgo',
   'bing',
   'searxng',
@@ -186,6 +190,10 @@ export const WEB_SEARCH_ENGINES: readonly WebSearchEngine[] = [
 
 const DEFAULT_WEB_SEARCH_BASE_URLS: Readonly<Record<WebSearchEngine, string>> = {
   auto: '',
+  magpie: 'http://127.0.0.1:3425',
+  'exa-mcp': 'https://mcp.exa.ai/mcp',
+  baidu: 'https://www.baidu.com',
+  sogou: 'https://www.sogou.com',
   duckduckgo: 'https://html.duckduckgo.com',
   bing: 'https://www.bing.com',
   searxng: 'http://127.0.0.1:8080',
@@ -198,6 +206,10 @@ const DEFAULT_WEB_SEARCH_BASE_URLS: Readonly<Record<WebSearchEngine, string>> = 
 
 const DEFAULT_WEB_SEARCH_MODELS: Readonly<Record<WebSearchEngine, string>> = {
   auto: '',
+  magpie: '',
+  'exa-mcp': '',
+  baidu: '',
+  sogou: '',
   duckduckgo: '',
   bing: '',
   searxng: '',
@@ -210,6 +222,10 @@ const DEFAULT_WEB_SEARCH_MODELS: Readonly<Record<WebSearchEngine, string>> = {
 
 const WEB_SEARCH_ENGINE_LABELS: Readonly<Record<string, string>> = {
   auto: '自动',
+  magpie: 'Magpie 网关',
+  'exa-mcp': 'Exa 免费检索',
+  baidu: '百度网页',
+  sogou: '搜狗网页',
   duckduckgo: 'DuckDuckGo',
   bing: 'Bing',
   searxng: 'SearXNG',
@@ -220,8 +236,52 @@ const WEB_SEARCH_ENGINE_LABELS: Readonly<Record<string, string>> = {
   anthropic: 'Anthropic',
 }
 
+const WEB_SEARCH_TEST_QUERY = 'OpenAI API documentation'
+
 export function isWebSearchEngine(value: unknown): value is WebSearchEngine {
   return typeof value === 'string' && (WEB_SEARCH_ENGINES as readonly string[]).includes(value)
+}
+
+/**
+ * 识别服务商地址是否指向 Magpie 网关（严格基于 URL 特征：路径含 `/mcp/magpie` 或本机默认端口 3425）。
+ * 绝不因用户自定义档位名称含 "magpie" 而向任意第三方域名发送 MCP 请求或复用模型密钥。
+ */
+export function isLikelyMagpieProvider(baseURL: string): boolean {
+  const trimmed = baseURL.trim()
+  if (trimmed === '') return false
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    if (parsed.pathname.toLowerCase().includes('/mcp/magpie')) return true
+    if (isLoopbackHostname(parsed.hostname) && parsed.port === '3425') return true
+  } catch {
+    return false
+  }
+  return false
+}
+
+function isCustomProviderPreset(preset: ProviderPresetId): boolean {
+  return preset === 'custom-openai' || preset === 'custom-anthropic'
+}
+
+function normalizeMagpieDisplayBaseURL(baseURL: string): string {
+  const trimmed = baseURL.trim()
+  if (trimmed === '') return DEFAULT_WEB_SEARCH_BASE_URLS.magpie
+  try {
+    const parsed = new URL(trimmed)
+    const stripped = parsed.pathname
+      .replace(/\/+$/, '')
+      .replace(
+        /(?:\/anthropic\/v1|\/v1\/chat\/completions|\/v1\/responses|\/v1\/messages|\/v1)$/i,
+        '',
+      )
+    parsed.pathname = stripped
+    parsed.search = ''
+    parsed.hash = ''
+    return parsed.toString().replace(/\/+$/, '')
+  } catch {
+    return trimmed.replace(/\/+$/, '')
+  }
 }
 
 export interface StoredWebSearchConfig {
@@ -1141,6 +1201,24 @@ export function createProviderConfigStore(
       }
     }
 
+    if (
+      effective.source === 'file' &&
+      effective.reuseForSearch &&
+      isCustomProviderPreset(effective.activePreset) &&
+      isLikelyMagpieProvider(effective.baseURL)
+    ) {
+      return {
+        configured: true,
+        enabled: true,
+        source: 'provider',
+        engine: 'magpie',
+        baseURL: normalizeMagpieDisplayBaseURL(effective.baseURL),
+        model: '',
+        hasApiKey: effective.apiKey !== '',
+        apiKeyMasked: maskApiKey(effective.apiKey),
+      }
+    }
+
     if (effective.source !== 'file') {
       const envOpenAIKey = nonEmpty(env.OPENAI_API_KEY)
       if (envOpenAIKey !== undefined) {
@@ -1918,6 +1996,18 @@ export function createProviderConfigStore(
     }
   }
 
+  const canReuseActiveProfileKeyForMagpie = (
+    effective: EffectiveProviderConfig,
+    targetBaseURL: string,
+  ): boolean =>
+    effective.source === 'file' &&
+    effective.reuseForSearch &&
+    effective.apiKey !== '' &&
+    isCustomProviderPreset(effective.activePreset) &&
+    isLikelyMagpieProvider(effective.baseURL) &&
+    safeOriginOf(effective.baseURL) !== null &&
+    safeOriginOf(effective.baseURL) === safeOriginOf(targetBaseURL)
+
   const resolveImplicitKeyedSearch = (): {
     readonly primaryEngine?: Exclude<WebSearchEngine, 'auto'>
     readonly apiKey?: string
@@ -1926,13 +2016,25 @@ export function createProviderConfigStore(
   } => {
     const effective = resolveEffective()
     const envSearchKey = nonEmpty(env.WEB_SEARCH_API_KEY)
-    const envSearchBase = nonEmpty(env.WEB_SEARCH_BASE_URL)
+    const rawEnvSearchBase = nonEmpty(env.WEB_SEARCH_BASE_URL)
+    let envSearchBase: string | undefined
+    if (rawEnvSearchBase !== undefined) {
+      try {
+        envSearchBase = normalizeBaseURL(rawEnvSearchBase)
+      } catch {
+        // 忽略指向受禁主机/非法协议的环境变量地址，避免绕过 SSRF 护栏
+        envSearchBase = undefined
+      }
+    }
     const envSearchModel = nonEmpty(env.WEB_SEARCH_MODEL)
     const envEngineRaw = nonEmpty(env.WEB_SEARCH_ENGINE)
     const envEngine =
       isWebSearchEngine(envEngineRaw) && envEngineRaw !== 'auto' ? envEngineRaw : undefined
 
     if (envSearchKey !== undefined || envSearchBase !== undefined) {
+      if (rawEnvSearchBase !== undefined && envSearchBase === undefined) {
+        return {}
+      }
       const apiKey = envSearchKey ?? nonEmpty(env.OPENAI_API_KEY)
       return {
         primaryEngine: envEngine ?? 'deepseek',
@@ -1943,20 +2045,30 @@ export function createProviderConfigStore(
     }
 
     if (effective.source === 'file') {
-      if (effective.reuseForSearch && effective.apiKey !== '') {
-        if (effective.activePreset === 'deepseek') {
+      if (effective.reuseForSearch) {
+        if (effective.apiKey !== '' && effective.activePreset === 'deepseek') {
           return {
             primaryEngine: 'deepseek',
             apiKey: effective.apiKey,
             ...(envSearchModel ? { model: envSearchModel } : {}),
           }
         }
-        if (effective.activePreset === 'anthropic') {
+        if (effective.apiKey !== '' && effective.activePreset === 'anthropic') {
           return {
             primaryEngine: 'anthropic',
             apiKey: effective.apiKey,
             baseURL: effective.baseURL,
             model: envSearchModel ?? effective.model,
+          }
+        }
+        if (
+          isCustomProviderPreset(effective.activePreset) &&
+          isLikelyMagpieProvider(effective.baseURL)
+        ) {
+          return {
+            primaryEngine: 'magpie',
+            baseURL: effective.baseURL,
+            ...(effective.apiKey !== '' ? { apiKey: effective.apiKey } : {}),
           }
         }
       }
@@ -1993,7 +2105,7 @@ export function createProviderConfigStore(
       const implicit = resolveImplicitKeyedSearch()
       const startedAt = Date.now()
       try {
-        const result = await executeWebSearchQuery('OpenAI', {
+        const result = await executeWebSearchQuery(WEB_SEARCH_TEST_QUERY, {
           engine: 'auto',
           ...implicit,
           fetchImpl,
@@ -2071,6 +2183,11 @@ export function createProviderConfigStore(
         safeOriginOf(currentBase) === safeOriginOf(baseURL)
       ) {
         resolvedKey = currentOptions.apiKey
+      } else if (engine === 'magpie') {
+        const effective = resolveEffective()
+        if (canReuseActiveProfileKeyForMagpie(effective, baseURL)) {
+          resolvedKey = effective.apiKey
+        }
       }
     }
 
@@ -2111,7 +2228,7 @@ export function createProviderConfigStore(
 
     const startedAt = Date.now()
     try {
-      const result = await executeWebSearchQuery('OpenAI', {
+      const result = await executeWebSearchQuery(WEB_SEARCH_TEST_QUERY, {
         engine,
         ...(resolvedKey !== '' ? { apiKey: resolvedKey } : {}),
         baseURL,
@@ -2157,9 +2274,17 @@ export function createProviderConfigStore(
         }
       }
       if (isKeylessSearchEngine(savedSearch.engine)) {
+        let resolvedApiKey = savedSearch.apiKey
+        if (savedSearch.engine === 'magpie' && resolvedApiKey === '') {
+          const effective = resolveEffective()
+          const targetBase = savedSearch.baseURL ?? DEFAULT_WEB_SEARCH_BASE_URLS.magpie
+          if (canReuseActiveProfileKeyForMagpie(effective, targetBase)) {
+            resolvedApiKey = effective.apiKey
+          }
+        }
         return {
           engine: savedSearch.engine,
-          ...(savedSearch.apiKey !== '' ? { apiKey: savedSearch.apiKey } : {}),
+          ...(resolvedApiKey !== '' ? { apiKey: resolvedApiKey } : {}),
           ...(savedSearch.baseURL !== undefined ? { baseURL: savedSearch.baseURL } : {}),
         }
       }
@@ -2217,6 +2342,19 @@ export function createProviderConfigStore(
     }
   }
 
+  function supportsOpenAIEmbeddings(preset: string, baseURL: string): boolean {
+    if (preset === 'deepseek') return false
+    try {
+      const hostname = new URL(baseURL).hostname.toLowerCase()
+      if (hostname === 'api.deepseek.com' || hostname.endsWith('.deepseek.com')) {
+        return false
+      }
+    } catch {
+      // 非法 URL 不按域名拦截
+    }
+    return true
+  }
+
   const getEmbeddingsOptions = (): EmbeddingsProxyOptions => {
     const effective = resolveEffective()
     const envEmbKey = nonEmpty(env.EMBEDDING_API_KEY)
@@ -2236,11 +2374,19 @@ export function createProviderConfigStore(
     const canReuse =
       effective.source === 'file' &&
       effective.protocol === 'openai-compatible' &&
-      effective.configured
+      effective.configured &&
+      supportsOpenAIEmbeddings(effective.activePreset, effective.baseURL)
     const fallbackKey = effective.apiKey || 'ollama'
 
-    const apiKey = canReuse ? fallbackKey : nonEmpty(env.OPENAI_API_KEY)
-    const baseURL = canReuse ? effective.baseURL : nonEmpty(env.OPENAI_BASE_URL)
+    const envOpenAIBase = nonEmpty(env.OPENAI_BASE_URL)
+    const canFallbackEnv =
+      envOpenAIBase === undefined || supportsOpenAIEmbeddings('', envOpenAIBase)
+    const apiKey = canReuse
+      ? fallbackKey
+      : canFallbackEnv
+        ? nonEmpty(env.OPENAI_API_KEY)
+        : undefined
+    const baseURL = canReuse ? effective.baseURL : canFallbackEnv ? envOpenAIBase : undefined
 
     return {
       ...(apiKey ? { apiKey } : {}),

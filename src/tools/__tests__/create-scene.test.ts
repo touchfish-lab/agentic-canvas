@@ -116,13 +116,18 @@ describe('create_scene × 真实 CanvasStore', () => {
     expect(store.getDocument()).toBe(before)
   })
 
-  it('create_scene 入参 schema 的 template enum 严格为三类结构模板且拒绝海报入参', async () => {
+  it('create_scene 入参 schema 的 template enum 包含四类结构模板且拒绝海报入参', async () => {
     const { registry, store, ctx } = setup()
     const toolDef = registry.list().find((tool) => tool.name === 'create_scene')
     const templateProp = (
       toolDef?.inputSchema.properties as Record<string, { enum?: readonly string[] }> | undefined
     )?.template
-    expect(templateProp?.enum).toEqual(['product-mindmap', 'timeline', 'comparison-table'])
+    expect(templateProp?.enum).toEqual([
+      'mindmap',
+      'product-mindmap',
+      'timeline',
+      'comparison-table',
+    ])
 
     const before = store.getDocument()
     for (const retiredTemplate of ['product-poster', 'editorial-poster'] as const) {
@@ -133,6 +138,29 @@ describe('create_scene × 真实 CanvasStore', () => {
       }
       expect(store.getDocument()).toBe(before)
     }
+  })
+
+  it('mindmap 模板无需 specs 参数卡，一条事务写入多层级思维导图', async () => {
+    const { registry, store, ctx } = setup()
+    const mindmapInput = {
+      template: 'mindmap',
+      title: '计算机网络思维导图',
+      root: '计算机网络',
+      branches: [
+        { label: '物理与链路层', children: [{ label: '以太网帧' }, { label: 'MAC 地址' }] },
+        { label: '网络层', children: [{ label: 'IPv4/IPv6' }, { label: '路由转发' }] },
+        { label: '传输层', children: [{ label: 'TCP 可靠传输' }, { label: 'UDP 轻量传输' }] },
+        { label: '应用层', children: [{ label: 'HTTP/HTTPS' }, { label: 'DNS 解析' }] },
+      ],
+    }
+    const result = await registry.execute(call(mindmapInput), ctx)
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
+    const elements = Object.values(store.getDocument().elements)
+    const scene = elements.find((el) => el.type === 'scene')
+    expect(scene?.type === 'scene' ? scene.template : null).toBe('mindmap')
+    expect(elements.some((el) => (el as { text?: string }).text === '参数速览')).toBe(false)
+    expect(elements.filter((el) => el.type === 'connector')).toHaveLength(12)
   })
 
   it('comparison-table 不需要 root/branches/specs, 一条事务写入表格', async () => {

@@ -1,3 +1,5 @@
+import { useComposedRefs } from '@radix-ui/react-compose-refs'
+import { animate } from 'motion/mini'
 import { Dialog as RadixDialog } from 'radix-ui'
 import type {
   ComponentPropsWithoutRef,
@@ -6,12 +8,28 @@ import type {
   ReactNode,
   Ref,
 } from 'react'
+import { playOnMount } from '@lib/motion'
 import { cn } from '@lib/utils'
 
 /** 基于 Radix UI Dialog 的 Linear 模态弹窗原语（纯不透明表面 + 实体遮罩） */
 export const Dialog = RadixDialog.Root
 export const DialogTrigger = RadixDialog.Trigger
 export const DialogClose = RadixDialog.Close
+
+// 只在节点挂载时播放一次（StrictMode 与 ref 重绑不重播），关闭时交给 Radix 立即释放焦点。
+function enterDialog(element: HTMLDivElement | null, surface: boolean) {
+  return playOnMount(element, (node) => {
+    const animation = animate(
+      node,
+      surface ? { opacity: [0, 1], scale: [0.97, 1] } : { opacity: [0, 1] },
+      { duration: 0.15, ease: [0.22, 1, 0.36, 1] },
+    )
+    return () => animation.cancel()
+  })
+}
+
+const enterBackdrop = (element: HTMLDivElement | null) => enterDialog(element, false)
+const enterSurface = (element: HTMLDivElement | null) => enterDialog(element, true)
 
 export interface DialogBackdropProps extends HTMLAttributes<HTMLDivElement> {
   readonly ref?: Ref<HTMLDivElement>
@@ -29,7 +47,7 @@ export function DialogBackdrop({
 }: DialogBackdropProps) {
   return (
     <div
-      ref={ref}
+      ref={useComposedRefs(ref, enterBackdrop)}
       role="presentation"
       className={cn(
         !unstyled && 'fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4',
@@ -59,7 +77,7 @@ export function DialogContent({
 }: DialogContentProps) {
   return (
     <RadixDialog.Content
-      ref={ref}
+      ref={useComposedRefs(ref, enterSurface)}
       aria-modal="true"
       className={cn(
         !unstyled &&

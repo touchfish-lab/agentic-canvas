@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 import type {
   CanvasElement,
   TextElement,
@@ -20,12 +20,15 @@ import {
   LOD_NEAR_SCALE,
   LOD_FAR_FONT_SIZE_MAX,
   LOD_FAR_CONNECTOR_STROKE_WIDTH,
+  LOD_SUMMARY_MAX_CHARS,
   lodDisplayText,
   lodLabelFontSize,
   lodLabelScale,
   lodTitle,
   resolveLod,
 } from '../renderer/lod'
+import { cubicBezierMidpoint } from '../renderer/connectorPath'
+import { computeConnectorPathPoints } from '../../shared/geometry'
 import { exportCanvasAsPng, serializeCanvasSvg } from '../export'
 import { createCanvasStore } from '../store'
 
@@ -169,11 +172,16 @@ describe('LOD 常量驱动纯函数（#200）', () => {
 })
 
 describe('LOD 渲染与导出（#200）', () => {
-  it('scale 0.3 / 0.7 / 1.2 三档文本与远景连线收敛', () => {
+  it('scale 0.3 / 0.5 / 0.74 / 1.2 文本层级：74% 自动适配显示全文，50% 中景摘要，30% 远景标题', () => {
+    expect(LOD_NEAR_SCALE).toBeLessThanOrEqual(0.65)
+    expect(resolveLod(0.74)).toBe('near')
+    expect(resolveLod(0.5)).toBe('mid')
+    expect(resolveLod(0.3)).toBe('far')
     const store = seedStore()
     const cases = [
       { lod: 'far' as const, scale: 0.3, expected: '架构总览' },
-      { lod: 'mid' as const, scale: 0.7, expected: '架构总览\n第一步梳理模块边界' },
+      { lod: 'mid' as const, scale: 0.5, expected: '架构总览\n第一步梳理模块边界' },
+      { lod: 'near' as const, scale: 0.74, expected: FULL_TEXT },
       { lod: 'near' as const, scale: 1.2, expected: FULL_TEXT },
     ]
     for (const item of cases) {
@@ -362,5 +370,151 @@ describe('LOD 渲染与导出（#200）', () => {
     expect(serialized).toContain('data-role="connector-label-group"')
     expect(serialized).toContain('审批通过')
     expect(downloads).toEqual(['LOD-远景画布.png'])
+  })
+
+  it('低缩放 (27%) 下属于场景的 TextElement 约束在自身盒内不放大重叠，自由文本仍保留放大补偿 (#285)', () => {
+    const store = seedElements([
+      {
+        id: 'scene-demo',
+        type: 'scene',
+        template: 'product-mindmap',
+        title: '参数卡',
+        spec: { template: 'product-mindmap', title: '参数卡' },
+        position: { x: 0, y: 0 },
+        size: { width: 1200, height: 800 },
+        style: {},
+      },
+      {
+        id: 'scene-row',
+        type: 'text',
+        sceneId: 'scene-demo',
+        position: { x: 680, y: 200 },
+        size: { width: 150, height: 28 },
+        text: '调用链路 · 业务参数',
+        style: { fontSize: 13 },
+      },
+      {
+        id: 'free-text',
+        type: 'text',
+        position: { x: 100, y: 200 },
+        size: { width: 150, height: 28 },
+        text: '独立自由标题',
+        style: { fontSize: 13 },
+      },
+    ])
+    const { container } = render(<CanvasView store={store} lod="far" viewportScale={0.27} />)
+
+    const sceneFo = container.querySelector(
+      '[data-element-id="scene-row"] foreignObject',
+    ) as SVGForeignObjectElement
+    expect(sceneFo.getAttribute('data-lod-scale')).toBe('1')
+    expect(Number(sceneFo.getAttribute('width'))).toBe(150)
+    expect(Number(sceneFo.getAttribute('height'))).toBe(28)
+
+    const freeFo = container.querySelector(
+      '[data-element-id="free-text"] foreignObject',
+    ) as SVGForeignObjectElement
+    expect(Number(freeFo.getAttribute('data-lod-scale'))).toBeGreaterThan(1)
+    expect(Number(freeFo.getAttribute('width'))).toBeGreaterThan(150)
+  })
+
+  it('贝塞尔连线的主线、点击热区、选中框、高亮环、聚焦环与语境光圈路径一致，且 LOD_SUMMARY_MAX_CHARS 截断与多行中文字号可读', () => {
+    // 1) LOD_SUMMARY_MAX_CHARS = 36 精确边界
+    expect(LOD_SUMMARY_MAX_CHARS).toBe(36)
+    const exactSummary = '甲'.repeat(LOD_SUMMARY_MAX_CHARS)
+    const overSummary = '甲'.repeat(LOD_SUMMARY_MAX_CHARS + 5)
+    expect(lodDisplayText(`标题\n${exactSummary}`, 'mid')).toBe(`标题\n${exactSummary}`)
+    expect(lodDisplayText(`标题\n${overSummary}`, 'mid')).toBe(
+      `标题\n${'甲'.repeat(LOD_SUMMARY_MAX_CHARS)}…`,
+    )
+
+    // 2) 多行中文卡片不因线性公式被过度缩至 9.5px
+    const cnShape: ShapeElement = {
+      ...shapeElement(),
+      id: 'cn-shape',
+      position: { x: 100, y: 100 },
+      size: { width: 200, height: 80 },
+      text: '中文'.repeat(20),
+      style: { fontSize: 14 },
+    }
+    const targetShape: ShapeElement = {
+      ...shapeElement(),
+      id: 'target-shape',
+      position: { x: 700, y: 420 },
+      size: { width: 160, height: 60 },
+      text: '目标节点',
+      style: { fontSize: 14 },
+    }
+    const bezierConn: ConnectorElement = {
+      id: 'bez-1',
+      type: 'connector',
+      fromId: 'cn-shape',
+      toId: 'target-shape',
+      fromAnchor: 'right',
+      toAnchor: 'left',
+      position: { x: 300, y: 140 },
+      size: { width: 400, height: 310 },
+      text: '曲线标签',
+      style: { pathStyle: 'bezier', strokeWidth: 2 },
+    }
+    const store = seedElements([cnShape, targetShape, bezierConn])
+    store.setSelection(['bez-1'])
+
+    const { container, rerender } = render(
+      <CanvasView
+        store={store}
+        lod="near"
+        viewportScale={1}
+        contextHaloIds={['bez-1']}
+        showAttribution
+      />,
+    )
+
+    // 多行中文 200×80 渲染字号保持可读（>= 12px）
+    const cnLabel = container.querySelector(
+      '[data-element-id="cn-shape"] [data-role="element-label"]',
+    ) as HTMLElement
+    expect(parseFloat(cnLabel.style.fontSize)).toBeGreaterThanOrEqual(12)
+
+    // 主线、点击热区、选中叠加层与语境光圈共享同一条 C 贝塞尔路径
+    const lineD = container
+      .querySelector('[data-element-id="bez-1"] [data-role="connector-line"]')
+      ?.getAttribute('d')
+    const hitD = container
+      .querySelector('[data-element-id="bez-1"] [data-role="connector-hit"]')
+      ?.getAttribute('d')
+    const selD = container
+      .querySelector('[data-role="connector-selection-overlay"] path')
+      ?.getAttribute('d')
+    const haloD = container
+      .querySelector('[data-role="context-halo"][data-halo-element-id="bez-1"]')
+      ?.getAttribute('d')
+    expect(lineD).toContain(' C ')
+    expect(hitD).toBe(lineD)
+    expect(selD).toBe(lineD)
+    expect(haloD).toBe(lineD)
+
+    // 取消选中后验证 highlight-ring 与 focus-ring 同样沿贝塞尔曲线渲染，且归因中点对齐贝塞尔 t=0.5
+    act(() => {
+      store.setSelection([])
+      store.setHighlight(['bez-1'])
+      store.setFocus('bez-1')
+    })
+    rerender(<CanvasView store={store} lod="near" viewportScale={1} />)
+    const highlightD = container
+      .querySelector('[data-element-id="bez-1"] [data-role="highlight-ring"]')
+      ?.getAttribute('d')
+    const focusD = container
+      .querySelector('[data-element-id="bez-1"] [data-role="focus-ring"]')
+      ?.getAttribute('d')
+    expect(highlightD).toBe(lineD)
+    expect(focusD).toBe(lineD)
+
+    const pts = computeConnectorPathPoints(cnShape, targetShape, 'right', 'left')
+    const expectedMid = cubicBezierMidpoint(pts[0]!, pts.at(-1)!, 'right', 'left')
+    const labelGroup = container.querySelector(
+      '[data-element-id="bez-1"] [data-role="connector-label-group"] text',
+    )
+    expect(Number(labelGroup?.getAttribute('x'))).toBeCloseTo(expectedMid.x, 2)
   })
 })

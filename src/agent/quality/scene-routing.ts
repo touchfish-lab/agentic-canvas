@@ -1,9 +1,10 @@
 /**
- * 结构化场景路由门禁。
+ * 结构化场景路由门禁（创意自由 + 快捷模板双轨模式）。
  *
- * 模型有时会绕过 create_scene,用 create_elements 拼时间线/横评/结构图。
- * 这里在工具执行前拦截:结构化意图 + 批量元素 => 明确要求改用 create_scene。
- * 纯函数,便于在 harness 层复用与单测。
+ * 历史版本会在命中结构关键词时硬拦截 create_elements；现已解除硬拦截，
+ * 把版式与创意选择权交还模型：模型既可自由使用 create_elements（配合内置
+ * layout / autoSize / avoidOverlap 护航），也可按需选用 create_scene 快捷模板。
+ * 保留纯函数签名与意图探测函数，便于审计、提示与平滑兼容既有装配。
  */
 
 import type { ToolCall } from '../../shared/tool-protocol'
@@ -12,11 +13,11 @@ export type ToolGuardResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly message: string; readonly code: 'invalid_params' }
 
-/** 批量阈值:低于这个数量允许作为局部补充,不拦截。 */
+/** 兼容导出常量：历史批量阈值 */
 export const STRUCTURED_ELEMENT_THRESHOLD = 8
 
-interface SceneIntent {
-  readonly template: 'timeline' | 'comparison-table' | 'product-mindmap'
+export interface SceneIntent {
+  readonly template: 'timeline' | 'comparison-table' | 'mindmap' | 'product-mindmap'
   readonly label: string
 }
 
@@ -30,41 +31,38 @@ const INTENTS: readonly { readonly pattern: RegExp; readonly intent: SceneIntent
     intent: { template: 'comparison-table', label: '横评对比' },
   },
   {
-    pattern: /结构图|架构图|思维导图|脑图|信息架构|分层|模块图/,
+    pattern: /思维导图|脑图|知识图谱|知识体系|知识框架|信息架构|导图/,
+    intent: { template: 'mindmap', label: '思维导图' },
+  },
+  {
+    pattern: /结构图|架构图|分层|模块图/,
     intent: { template: 'product-mindmap', label: '结构图' },
   },
 ]
 
-function sceneIntent(input: string): SceneIntent | undefined {
-  return INTENTS.find((entry) => entry.pattern.test(input))?.intent
-}
+const TOPOLOGY_FLOW_PATTERN = /调用关系|调用链|数据流|流向|连线|消息队列/
 
-function elementCount(call: ToolCall): number {
-  const raw = call.input.elements
-  return Array.isArray(raw) ? raw.length : 0
+/** 软意图探测：可供规划器或推荐系统参考，但不用于硬拦截自由建图 */
+export function detectSuggestedSceneIntent(input: string): SceneIntent | undefined {
+  const matched = INTENTS.find((entry) => entry.pattern.test(input))?.intent
+  if (
+    (matched?.template === 'product-mindmap' || matched?.template === 'mindmap') &&
+    TOPOLOGY_FLOW_PATTERN.test(input)
+  ) {
+    return undefined
+  }
+  return matched
 }
 
 /**
- * create_elements 的结构化路由门禁。
- * 只在「用户本轮明确要求结构化场景」且「一次创建 >= 8 个元素」时拒绝;
- * 小范围补充仍允许走 create_elements。
+ * 双轨放行门禁：不再强制拒绝 create_elements 自由创作。
+ * 保留既有调用签名以兼容 Harness 装配与单测。
  */
 export function guardSceneRouting(
-  call: ToolCall,
-  input: string,
+  _call: ToolCall,
+  _input: string,
   createdBefore = 0,
 ): ToolGuardResult {
-  if (call.toolName !== 'create_elements') return { ok: true }
-  const intent = sceneIntent(input)
-  if (intent === undefined) return { ok: true }
-  const count = elementCount(call)
-  if (createdBefore + count < STRUCTURED_ELEMENT_THRESHOLD) return { ok: true }
-  return {
-    ok: false,
-    code: 'invalid_params',
-    message:
-      `检测到「${intent.label}」结构化请求,但 create_elements 本轮累计要创建 ` +
-      `${createdBefore + count} 个散元素;已拦截以避免布局不可控。` +
-      `请改用 create_scene,template=${intent.template},只提供标题/事件/行列/图片等语义内容,不要手写坐标。`,
-  }
+  void createdBefore
+  return { ok: true }
 }

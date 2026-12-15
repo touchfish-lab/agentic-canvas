@@ -64,4 +64,81 @@ describe('SceneEditor', () => {
     expect(screen.getByTestId('scene-editor-retired-notice').textContent).toContain('已下线')
     expect(screen.queryByText('保存并重排')).toBeNull()
   })
+
+  it('mindmap 场景支持切换向右展开版式、编辑分支并保存完整 spec', async () => {
+    const mindmapScene: SceneElement = {
+      id: 'scene-mm',
+      type: 'scene',
+      template: 'mindmap',
+      title: '系统设计',
+      spec: {
+        template: 'mindmap',
+        title: '系统设计',
+        root: '系统设计',
+        layout: 'balanced',
+        branches: [
+          {
+            label: '存储层',
+            children: [{ label: '关系型数据库' }, { label: '缓存集群' }],
+          },
+          {
+            label: '计算层',
+            children: [{ label: '无状态服务' }],
+          },
+        ],
+      },
+      position: { x: 0, y: 0 },
+      size: { width: 1200, height: 800 },
+      style: {},
+    }
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const onClose = vi.fn()
+    render(<SceneEditor scene={mindmapScene} onSave={onSave} onClose={onClose} />)
+
+    fireEvent.change(screen.getByLabelText('布局方向'), { target: { value: 'right' } })
+    fireEvent.change(screen.getByLabelText('根节点'), { target: { value: '分布式系统设计' } })
+    fireEvent.click(screen.getByText('保存并重排'))
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          template: 'mindmap',
+          root: '分布式系统设计',
+          layout: 'right',
+        }),
+      ),
+    )
+    expect(onClose).toHaveBeenCalled()
+  })
+})
+it('场景编辑锁定 Tab，遮罩可关闭，卸载后恢复焦点', () => {
+  const trigger = document.createElement('button')
+  document.body.append(trigger)
+  trigger.focus()
+  const onClose = vi.fn()
+  const view = render(<SceneEditor scene={scene} onSave={vi.fn()} onClose={onClose} />)
+  const dialog = screen.getByRole('dialog')
+  expect(dialog.contains(document.activeElement)).toBe(true)
+  fireEvent.keyDown(window, { key: 'Tab', shiftKey: true })
+  expect(dialog.contains(document.activeElement)).toBe(true)
+  fireEvent.click(dialog)
+  expect(onClose).toHaveBeenCalledOnce()
+  view.unmount()
+  expect(trigger).toHaveFocus()
+  trigger.remove()
+})
+
+it('从带 tabindex 的 SVG 场景框头按钮打开后，卸载时焦点归还该 SVG 按钮', () => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  const trigger = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+  trigger.setAttribute('tabindex', '0')
+  trigger.setAttribute('role', 'button')
+  svg.append(trigger)
+  document.body.append(svg)
+  trigger.focus()
+  const view = render(<SceneEditor scene={scene} onSave={vi.fn()} onClose={vi.fn()} />)
+  expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+  view.unmount()
+  expect(document.activeElement).toBe(trigger)
+  svg.remove()
 })

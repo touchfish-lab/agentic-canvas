@@ -66,10 +66,11 @@ export function getTabbableElements(container: HTMLElement): HTMLElement[] {
   return result
 }
 
-/** 元素当前是否可以接收焦点:仍在文档中、不是页面主体、未被禁用,且不在 inert / hidden 子树内 */
-export function canReceiveFocus(element: Element | null): element is HTMLElement {
+/** 元素当前是否可以接收焦点:仍在文档中、不是页面主体、未被禁用,且不在 inert / hidden 子树内（含显式声明 tabindex 的 SVG 控件） */
+export function canReceiveFocus(element: Element | null): element is HTMLElement | SVGElement {
   return (
-    element instanceof HTMLElement &&
+    (element instanceof HTMLElement ||
+      (element instanceof SVGElement && element.getAttribute('tabindex') !== null)) &&
     element !== document.body &&
     element.isConnected &&
     typeof element.focus === 'function' &&

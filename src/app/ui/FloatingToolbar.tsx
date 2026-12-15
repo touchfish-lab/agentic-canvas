@@ -62,7 +62,9 @@ export function FloatingToolbar({
             <MousePointerIcon size={15} />
           </button>
         </TooltipTrigger>
-        <TooltipContent>{withShortcutHint('选择模式', ['v'])}</TooltipContent>
+        <TooltipContent side="right" sideOffset={10}>
+          {withShortcutHint('选择模式', ['v'])}
+        </TooltipContent>
       </Tooltip>
 
       <Tooltip>
@@ -77,7 +79,7 @@ export function FloatingToolbar({
             <HandIcon size={15} />
           </button>
         </TooltipTrigger>
-        <TooltipContent>
+        <TooltipContent side="right" sideOffset={10}>
           抓手平移视口 ({formatShortcut(['h'])} / 按住 {formatShortcut(['space'])} 拖拽)
         </TooltipContent>
       </Tooltip>
@@ -106,7 +108,9 @@ export function FloatingToolbar({
                 <span className="ftool-label">{item.label}</span>
               </button>
             </TooltipTrigger>
-            <TooltipContent>选择{item.label}，点击画布放置（双击直接放置）</TooltipContent>
+            <TooltipContent side="right" sideOffset={10}>
+              选择{item.label}，点击画布放置（双击直接放置）
+            </TooltipContent>
           </Tooltip>
         )
       })}

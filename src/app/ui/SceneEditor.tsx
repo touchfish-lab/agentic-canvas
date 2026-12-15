@@ -1,16 +1,24 @@
 /** 场景内容编辑器:直接修改持久化 SceneSpec,保存后由 reflow_scene 一条事务重排。 */
 
-import { useEffect, useState } from 'react'
+import { EditorFocusScope } from './ConfirmDialog'
+import { useState } from 'react'
 import type { SceneElement } from '../../shared/element'
 import type {
   ComparisonTableSpec,
+  MindmapLayoutMode,
+  MindmapSpec,
   ProductMindmapSpec,
   SceneSpec,
   TimelineSpec,
 } from '../../canvas/layout/types'
 import { validateSceneSpec } from '../../canvas/layout/validate'
 
-const SUPPORTED_SCENE_TEMPLATES = new Set(['product-mindmap', 'timeline', 'comparison-table'])
+const SUPPORTED_SCENE_TEMPLATES = new Set([
+  'mindmap',
+  'product-mindmap',
+  'timeline',
+  'comparison-table',
+])
 
 interface SceneEditorProps {
   readonly scene: SceneElement
@@ -87,14 +95,6 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   const update = (patch: Record<string, unknown>) =>
     setSpec((current) => ({ ...current, ...patch }) as SceneSpec)
 
@@ -118,127 +118,161 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
   }
 
   return (
-    <div className="scene-editor-backdrop" role="dialog" aria-modal="true">
-      <div className="scene-editor">
-        <header className="scene-editor-header">
-          <div>
-            <div className="scene-editor-kicker">场景内容</div>
-            <h2>{retiredTemplate ? `只读查看 · ${scene.title}` : `编辑 · ${spec.title}`}</h2>
-          </div>
-          <button type="button" className="scene-editor-close" onClick={onClose} aria-label="关闭">
-            ×
-          </button>
-        </header>
-
-        <div className="scene-editor-body">
-          {retiredTemplate ? (
-            <div className="scene-editor-error" data-testid="scene-editor-retired-notice">
-              该场景模板已下线，当前仅支持只读查看，无法通过编辑器保存或重排。
+    <div
+      className="scene-editor-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="场景内容"
+      tabIndex={-1}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <EditorFocusScope onClose={onClose} initialFocus=".scene-editor-close">
+        <div className="scene-editor">
+          <header className="scene-editor-header">
+            <div>
+              <div className="scene-editor-kicker">场景内容</div>
+              <h2>{retiredTemplate ? `只读查看 · ${scene.title}` : `编辑 · ${spec.title}`}</h2>
             </div>
-          ) : (
-            <>
-              <section className="scene-editor-grid">
-                <TextField
-                  label="标题"
-                  value={spec.title}
-                  onChange={(title) => update({ title })}
-                />
-                {'subtitle' in spec ? (
+            <button
+              type="button"
+              className="scene-editor-close"
+              onClick={onClose}
+              aria-label="关闭"
+            >
+              ×
+            </button>
+          </header>
+
+          <div className="scene-editor-body">
+            {retiredTemplate ? (
+              <div className="scene-editor-error" data-testid="scene-editor-retired-notice">
+                该场景模板已下线，当前仅支持只读查看，无法通过编辑器保存或重排。
+              </div>
+            ) : (
+              <>
+                <section className="scene-editor-grid">
                   <TextField
-                    label="副标题"
-                    value={spec.subtitle ?? ''}
-                    onChange={(subtitle) => update({ subtitle })}
+                    label="标题"
+                    value={spec.title}
+                    onChange={(title) => update({ title })}
                   />
-                ) : null}
+                  {'subtitle' in spec ? (
+                    <TextField
+                      label="副标题"
+                      value={spec.subtitle ?? ''}
+                      onChange={(subtitle) => update({ subtitle })}
+                    />
+                  ) : null}
+                  {spec.template === 'timeline' ? (
+                    <TextField
+                      label="徽标"
+                      value={spec.badge ?? ''}
+                      onChange={(badge) => update({ badge })}
+                    />
+                  ) : null}
+                  {'timelineLabel' in spec ? (
+                    <TextField
+                      label="时间轴标题"
+                      value={spec.timelineLabel ?? ''}
+                      onChange={(timelineLabel) => update({ timelineLabel })}
+                    />
+                  ) : null}
+                  {'intro' in spec ? (
+                    <TextAreaField
+                      label="简介"
+                      value={spec.intro ?? ''}
+                      onChange={(intro) => update({ intro })}
+                    />
+                  ) : null}
+                  {spec.template === 'mindmap' || spec.template === 'product-mindmap' ? (
+                    <TextField
+                      label="根节点"
+                      value={spec.root ?? ''}
+                      onChange={(root) => update({ root })}
+                    />
+                  ) : null}
+                  {spec.template === 'mindmap' ? (
+                    <label className="scene-editor-field">
+                      <span>布局方向</span>
+                      <select
+                        className={inputClass}
+                        value={spec.layout ?? 'balanced'}
+                        onChange={(event) =>
+                          update({ layout: event.target.value as MindmapLayoutMode })
+                        }
+                      >
+                        <option value="balanced">左右双翼放射</option>
+                        <option value="right">向右层级展开</option>
+                      </select>
+                    </label>
+                  ) : null}
+                  {'suitableFor' in spec ? (
+                    <TextField
+                      label="适合人群"
+                      value={spec.suitableFor ?? ''}
+                      onChange={(suitableFor) => update({ suitableFor })}
+                    />
+                  ) : null}
+                  {'conclusion' in spec ? (
+                    <TextAreaField
+                      label="结论"
+                      value={spec.conclusion ?? ''}
+                      onChange={(conclusion) => update({ conclusion })}
+                    />
+                  ) : null}
+                  {'note' in spec ? (
+                    <TextAreaField
+                      label="备注"
+                      value={spec.note ?? ''}
+                      onChange={(note) => update({ note })}
+                    />
+                  ) : null}
+                </section>
+
                 {spec.template === 'timeline' ? (
-                  <TextField
-                    label="徽标"
-                    value={spec.badge ?? ''}
-                    onChange={(badge) => update({ badge })}
-                  />
+                  <TimelineFields spec={spec} onChange={setSpec} />
                 ) : null}
-                {'timelineLabel' in spec ? (
-                  <TextField
-                    label="时间轴标题"
-                    value={spec.timelineLabel ?? ''}
-                    onChange={(timelineLabel) => update({ timelineLabel })}
-                  />
+                {spec.template === 'comparison-table' ? (
+                  <ComparisonFields spec={spec} onChange={setSpec} />
                 ) : null}
-                {'intro' in spec ? (
-                  <TextAreaField
-                    label="简介"
-                    value={spec.intro ?? ''}
-                    onChange={(intro) => update({ intro })}
-                  />
+                {spec.template === 'mindmap' ? (
+                  <MindmapFields spec={spec} onChange={setSpec} />
                 ) : null}
                 {spec.template === 'product-mindmap' ? (
-                  <TextField
-                    label="根节点"
-                    value={spec.root ?? ''}
-                    onChange={(root) => update({ root })}
-                  />
+                  <BranchFields spec={spec} onChange={setSpec} />
                 ) : null}
-                {'suitableFor' in spec ? (
-                  <TextField
-                    label="适合人群"
-                    value={spec.suitableFor ?? ''}
-                    onChange={(suitableFor) => update({ suitableFor })}
-                  />
-                ) : null}
-                {'conclusion' in spec ? (
-                  <TextField
-                    label="结论"
-                    value={spec.conclusion ?? ''}
-                    onChange={(conclusion) => update({ conclusion })}
-                  />
-                ) : null}
-                {'note' in spec ? (
-                  <TextField
-                    label="备注"
-                    value={spec.note ?? ''}
-                    onChange={(note) => update({ note })}
-                  />
-                ) : null}
-              </section>
 
-              {spec.template === 'timeline' ? (
-                <TimelineFields spec={spec} onChange={setSpec} />
-              ) : null}
-              {spec.template === 'comparison-table' ? (
-                <ComparisonFields spec={spec} onChange={setSpec} />
-              ) : null}
-              {spec.template === 'product-mindmap' ? (
-                <BranchFields spec={spec} onChange={setSpec} />
-              ) : null}
+                {error !== null ? <div className="scene-editor-error">{error}</div> : null}
+              </>
+            )}
+          </div>
 
-              {error !== null ? <div className="scene-editor-error">{error}</div> : null}
-            </>
-          )}
-        </div>
-
-        <footer className="scene-editor-footer">
-          {retiredTemplate ? (
-            <button type="button" className="scene-editor-cancel" onClick={onClose}>
-              关闭
-            </button>
-          ) : (
-            <>
-              <span className="scene-editor-hint">保存后会替换场景子元素并重新布局</span>
+          <footer className="scene-editor-footer">
+            {retiredTemplate ? (
               <button type="button" className="scene-editor-cancel" onClick={onClose}>
-                取消
+                关闭
               </button>
-              <button
-                type="button"
-                className="scene-editor-save"
-                onClick={() => void save()}
-                disabled={saving}
-              >
-                {saving ? '保存中…' : '保存并重排'}
-              </button>
-            </>
-          )}
-        </footer>
-      </div>
+            ) : (
+              <>
+                <span className="scene-editor-hint">保存后会替换场景子元素并重新布局</span>
+                <button type="button" className="scene-editor-cancel" onClick={onClose}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="scene-editor-save"
+                  onClick={() => void save()}
+                  disabled={saving}
+                >
+                  {saving ? '保存中…' : '保存并重排'}
+                </button>
+              </>
+            )}
+          </footer>
+        </div>
+      </EditorFocusScope>
     </div>
   )
 }
@@ -410,6 +444,138 @@ function ComparisonFields({
       >
         + 添加行
       </button>
+    </section>
+  )
+}
+
+function MindmapFields({
+  spec,
+  onChange,
+}: {
+  readonly spec: MindmapSpec
+  readonly onChange: (spec: SceneSpec) => void
+}) {
+  return (
+    <section className="scene-editor-section">
+      <div className="scene-editor-section-head">
+        <strong>一级分支</strong>
+        <button
+          type="button"
+          onClick={() => onChange({ ...spec, branches: [...spec.branches, { label: '' }] })}
+        >
+          + 添加分支
+        </button>
+      </div>
+      <div className="scene-editor-events">
+        {spec.branches.map((branch, index) => (
+          <div className="scene-editor-event" key={`mindmap-branch-${index}`}>
+            <div className="scene-editor-event-head">
+              <span>分支 {index + 1}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({ ...spec, branches: spec.branches.filter((_, i) => i !== index) })
+                }
+                disabled={spec.branches.length <= 2}
+              >
+                删除
+              </button>
+            </div>
+            <div className="scene-editor-list-row">
+              <input
+                className={inputClass}
+                value={branch.label}
+                placeholder="分支名称"
+                onChange={(event) => {
+                  const branches = spec.branches.map((current, branchIndex) =>
+                    branchIndex === index ? { ...current, label: event.target.value } : current,
+                  )
+                  onChange({ ...spec, branches })
+                }}
+              />
+              <input
+                className={inputClass}
+                value={branch.detail ?? ''}
+                placeholder="简短说明（可选）"
+                onChange={(event) => {
+                  const detail = event.target.value
+                  const branches = spec.branches.map((current, branchIndex) => {
+                    if (branchIndex !== index) return current
+                    const next = { ...current }
+                    if (detail === '') {
+                      delete (next as { detail?: string }).detail
+                    } else {
+                      ;(next as { detail?: string }).detail = detail
+                    }
+                    return next
+                  })
+                  onChange({ ...spec, branches })
+                }}
+              />
+            </div>
+            <div className="scene-editor-section-head">
+              <span>子节点</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const branches = spec.branches.map((current, branchIndex) =>
+                    branchIndex === index
+                      ? { ...current, children: [...(current.children ?? []), { label: '' }] }
+                      : current,
+                  )
+                  onChange({ ...spec, branches })
+                }}
+              >
+                + 添加子节点
+              </button>
+            </div>
+            {(branch.children ?? []).length > 0 ? (
+              <div className="scene-editor-list">
+                {(branch.children ?? []).map((child, childIndex) => (
+                  <div className="scene-editor-list-row" key={`child-${index}-${childIndex}`}>
+                    <input
+                      className={inputClass}
+                      value={child.label}
+                      placeholder="子节点名称"
+                      onChange={(event) => {
+                        const branches = spec.branches.map((current, branchIndex) => {
+                          if (branchIndex !== index) return current
+                          const children = (current.children ?? []).map((c, ci) =>
+                            ci === childIndex ? { ...c, label: event.target.value } : c,
+                          )
+                          return { ...current, children }
+                        })
+                        onChange({ ...spec, branches })
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const branches = spec.branches.map((current, branchIndex) => {
+                          if (branchIndex !== index) return current
+                          const remaining = (current.children ?? []).filter(
+                            (_, ci) => ci !== childIndex,
+                          )
+                          const next = { ...current }
+                          if (remaining.length === 0) {
+                            delete (next as { children?: typeof remaining }).children
+                          } else {
+                            ;(next as { children?: typeof remaining }).children = remaining
+                          }
+                          return next
+                        })
+                        onChange({ ...spec, branches })
+                      }}
+                    >
+                      删除
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
     </section>
   )
 }

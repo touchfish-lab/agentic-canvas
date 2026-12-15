@@ -1,3 +1,4 @@
+import { detectKeyboardPlatform } from './shortcutLabel'
 /**
  * 画布撤销/重做与按轮次定向回退:以事务为粒度生成逆向与重放事务,完整保留增量历史。
  *
@@ -54,10 +55,12 @@ export interface CanvasUndoControls {
 
 function sameElement(left: CanvasElement | undefined, right: CanvasElement | undefined): boolean {
   if (left === undefined || right === undefined) return left === right
+  if (left === right) return true
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
 function sameValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
@@ -691,13 +694,21 @@ export function useCanvasUndo(
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return
+      const redoY =
+        event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'y' &&
+        detectKeyboardPlatform() !== 'mac'
+      if (!redoY && (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z')) return
       // 页面存在打开的模态弹窗时不处理撤销 / 重做快捷键(只看页面状态,不依赖焦点位置)
       if (hasOpenModal()) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, [contenteditable="true"]')) return
+      if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]'))
+        return
       event.preventDefault()
-      if (event.shiftKey) redo()
+      if (event.shiftKey || redoY) redo()
       else undo()
     }
     window.addEventListener('keydown', handleKeyDown)

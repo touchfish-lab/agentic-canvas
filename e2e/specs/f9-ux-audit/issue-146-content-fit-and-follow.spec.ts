@@ -269,6 +269,8 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     await openBlankCanvasWorkspace(page)
     await waitForCanvasSettled(page)
     const initial = await readViewport(page)
+    const initialFrame = await readBox(page, '.canvas-frame')
+    expect(initialFrame).not.toBeNull()
     let afterFirst: Viewport | null = null
 
     for (let round = 1; round <= 4; round += 1) {
@@ -287,14 +289,16 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
         // 第二次生成的内容仍在原视图的可视区内：视图不动
         expect(viewport).toEqual(afterFirst)
       } else {
-        // 之后的内容追加到更下方（已在画板之外）：视图向下滚动把它带进视野，缩放不变
+        // 之后的内容追加到更下方（超出首屏 800px 高度）：视图向下滚动把它带进视野，缩放不变
         expect(viewport.panY).toBeLessThan(afterFirst!.panY)
         expect(viewport.panX).toBe(afterFirst!.panX)
         expect(viewport.scale).toBeCloseTo(afterFirst!.scale, 5)
-        // 这一组整体落在 1200×800 画板的下边缘之外，仍然真实可见
+        // 无限扩张画布（#310）随内容向下自动延展：画板高度大于首屏默认高度且完整包裹新生成节点
         const frame = await readBox(page, '.canvas-frame')
         expect(frame).not.toBeNull()
-        expect(union.y).toBeGreaterThanOrEqual(frame!.y + frame!.height - 1)
+        expect(frame!.height).toBeGreaterThan(initialFrame!.height + 1)
+        expect(union.y).toBeGreaterThanOrEqual(frame!.y + 800 * viewport.scale - 1)
+        expect(union.y + union.height).toBeLessThanOrEqual(frame!.y + frame!.height + 1)
       }
     }
 
@@ -331,12 +335,14 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
       (await readBox(page, '.canvas-stage'))!,
     )
 
-    // 画板外的节点不只是看得见: 双击能就地进入编辑, 编辑框出现在该节点上(画板之外)
+    // 扩张区域（超出默认 800px 高度）的节点不仅完整位于扩张后的画板内可见，双击也能就地进入编辑且编辑框精确对齐
     const outsideNode = page.locator(`${NODE_GROUPS}[data-element-id="${newest[1]}"]`)
     const nodeBox = await outsideNode.boundingBox()
     const frameBox = await readBox(page, '.canvas-frame')
     expect(nodeBox).not.toBeNull()
-    expect(nodeBox!.y).toBeGreaterThanOrEqual(frameBox!.y + frameBox!.height)
+    expect(frameBox).not.toBeNull()
+    expect(nodeBox!.y).toBeGreaterThanOrEqual(frameBox!.y + 800 * after.scale - 1)
+    expect(nodeBox!.y + nodeBox!.height).toBeLessThanOrEqual(frameBox!.y + frameBox!.height + 1)
     await outsideNode.dblclick()
     const editor = page.getByTestId('inline-text-editor')
     await expect(editor).toBeVisible()

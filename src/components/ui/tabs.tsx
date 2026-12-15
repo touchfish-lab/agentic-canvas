@@ -35,7 +35,7 @@ export function TabsTrigger({ className, unstyled = false, ref, ...props }: Tabs
       ref={ref}
       className={cn(
         !unstyled &&
-          'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[5px] px-2.5 py-1 text-[12px] font-medium text-[var(--ac-muted)] transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ac-accent)] disabled:pointer-events-none disabled:opacity-50 hover:text-[var(--ac-text)] data-[state=active]:bg-[var(--ac-elevated)] data-[state=active]:text-[var(--ac-text)] data-[state=active]:shadow-[0_1px_2px_rgba(0,0,0,0.08)] cursor-pointer',
+          'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[5px] px-2.5 py-1 text-[12px] font-medium text-[var(--ac-muted)] transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ac-accent)] disabled:cursor-not-allowed disabled:opacity-50 hover:text-[var(--ac-text)] data-[state=active]:bg-[var(--ac-elevated)] data-[state=active]:text-[var(--ac-text)] data-[state=active]:shadow-[0_1px_2px_rgba(0,0,0,0.08)] cursor-pointer',
         className,
       )}
       {...props}

@@ -8,7 +8,7 @@
  * 深色主题下不再突兀变成白底深字;未传主题时回落到默认浅色画布主题,与此前一致。
  */
 
-import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useEffect, useRef, type KeyboardEvent } from 'react'
 import type { Point } from '../../shared/element'
 import { DEFAULT_CANVAS_VISUAL_THEME, type CanvasVisualTheme } from '../renderer/theme'
 import { placeholderColorFor } from './placeholderColor'
@@ -95,13 +95,24 @@ export function InlineTextEditor({
   const editorColor = color ?? canvasTheme.textColor
   // 占位提示色(issue #148): 浏览器默认的灰色在浅色 / 深色纸面上都不到 4.5:1, 按主题现算一个达标的
   const placeholderColor = placeholderColorFor(editorColor, editorBackground)
-  const paddingTop =
-    align === 'center' && height !== undefined
-      ? Math.max(4, (resolvedHeight - fontSize * 1.35) / 2)
-      : 6
+  const editorRef = useRef<HTMLTextAreaElement>(null)
+  const resizeEditor = (editor: HTMLTextAreaElement) => {
+    // 先去掉垂直留白测量实际折行，再扣除边框居中。
+    editor.style.height = '0px'
+    editor.style.paddingBlock = '0px'
+    const contentHeight = editor.scrollHeight || fontSize * 1.35
+    const padding = height === undefined ? 6 : Math.max(0, (resolvedHeight - 4 - contentHeight) / 2)
+    editor.style.paddingBlock = padding + 'px'
+    editor.style.height = Math.max(resolvedHeight, contentHeight + padding * 2 + 4) + 'px'
+  }
+  useLayoutEffect(() => {
+    if (editorRef.current) resizeEditor(editorRef.current)
+  })
 
   return (
     <textarea
+      ref={editorRef}
+      onInput={(event) => resizeEditor(event.currentTarget)}
       data-testid="inline-text-editor"
       className="inline-text-editor"
       autoFocus
@@ -122,7 +133,7 @@ export function InlineTextEditor({
         width,
         height: resolvedHeight,
         boxSizing: 'border-box',
-        padding: `${paddingTop}px 8px 6px`,
+        padding: '0 6px',
         resize: 'none',
         overflow: 'hidden',
         fontSize,
