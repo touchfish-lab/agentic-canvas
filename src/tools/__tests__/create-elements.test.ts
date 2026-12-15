@@ -516,3 +516,64 @@ describe('泳道内的增量插入', () => {
     },
   )
 })
+
+it('高亮路径误用缺失节点或连线时定位下标，试算和执行均不消耗 ID，更正后可重试', async () => {
+  const { ctx, store, tempIds } = setup()
+  const registry = createBuiltinToolRegistry()
+  const roadmap = {
+    layout: 'roadmap',
+    elements: ['申请', '审核', '归档'].map((text, i) => ({
+      kind: 'shape',
+      text,
+      tempId: 'tmp-' + i,
+    })),
+  }
+  const error = { code: 'invalid_params', path: '/highlightPath/1' }
+  for (const bad of [
+    { ...roadmap, highlightPath: ['tmp-0', 'tmp-missing', 'tmp-2'] },
+    { ...roadmap, highlightPath: ['tmp-0', 'tmp-domain-0'] },
+    { ...validInput, highlightPath: ['tmp-title', 'tmp-link'] },
+  ]) {
+    expect(await registry.dryRun(call(bad), ctx)).toMatchObject({ kind: 'error', error })
+    expect(await registry.execute(call(bad), ctx)).toMatchObject({ ok: false, ...error })
+  }
+  expect(store.getTransactions()).toHaveLength(0)
+  expect(tempIds.bindings().size).toBe(0)
+  const result = await registry.execute(
+    call({ ...roadmap, highlightPath: ['tmp-0', 'tmp-1', 'tmp-2'] }),
+    ctx,
+  )
+  if (!result.ok) throw new Error(result.message)
+  expect(result.affectedIds).toEqual(['elem-1', 'elem-2', 'elem-3', 'elem-4', 'elem-5'])
+  expect(store.getTransactions()).toHaveLength(1)
+  for (const n of store.getElements().values())
+    expect(n.style).toMatchObject({ stroke: '#147560', strokeWidth: 2.5 })
+})
+
+it('路径引用错误时同批文字修改不生效，更新使用文档中的真实节点 ID', async () => {
+  const { ctx, store } = setup()
+  const registry = createBuiltinToolRegistry()
+  const created = await registry.execute(call(validInput), ctx)
+  if (!created.ok) throw new Error(created.message)
+  const [title, box, link] = created.affectedIds
+  const before = store.getDocument()
+  const update = (id: string) => ({
+    toolName: 'update_elements',
+    callId: 'path-edit',
+    input: { updates: [{ elementId: title, text: '新标题' }], highlightPath: [title, id] },
+  })
+  const error = { code: 'invalid_params', path: '/highlightPath/1' }
+  for (const id of ['tmp-box', link!, 'missing', 'toString']) {
+    expect(await registry.dryRun(update(id), ctx)).toMatchObject({ kind: 'error', error })
+    expect(await registry.execute(update(id), ctx)).toMatchObject({ ok: false, ...error })
+  }
+  expect(store.getDocument()).toEqual(before)
+  expect(store.getTransactions()).toHaveLength(1)
+  const result = await registry.execute(update(box!), ctx)
+  expect(result.ok).toBe(true)
+  expect(store.getElements().get(title!)).toMatchObject({
+    text: '新标题',
+    style: { strokeWidth: 2.5 },
+  })
+  expect(store.getElements().get(link!)).toMatchObject({ style: { strokeWidth: 2.5 } })
+})

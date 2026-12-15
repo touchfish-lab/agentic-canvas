@@ -20,3 +20,7 @@ Tool Registry 必须(MUST)提供内置工具 `create_elements`:按入参批量�
 
 - **WHEN** 使用 bracket、roadmap 或 swimlane 布局创建结构化图表
 - **THEN** 试算与执行必须（MUST）遵守相同校验。晋级树和路线图缺省连线时自动补边并避开本轮已绑定的临时 ID，泳道各行对齐阶段列头。
+
+#### Scenario: 推荐路径中的节点引用无效
+- **WHEN** `highlightPath` 的某一项引用本批未创建的临时 ID、显式连线或自动生成的连线
+- **THEN** 试算和执行均必须（MUST）在分配真实 ID 前拒绝调用，返回出错的 `/highlightPath/N`，原画布和临时映射保持不变。更正引用后可用原临时 ID 重试。

@@ -52,7 +52,7 @@ export const updateElementsTool: ToolDefinition = {
       },
       updates: {
         type: 'array',
-        description: '待修改元素清单,不能为空',
+        description: '待修改元素清单，仅在提供非空 highlightPath 时可传空数组',
         items: {
           type: 'object',
           properties: {
@@ -120,16 +120,15 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
   let rawUpdates = call.input.updates
   if (Array.isArray(path) && Array.isArray(rawUpdates)) {
     const nodes = ctx.store.getDocument().elements
-    if (
-      path.some(
-        (id) =>
-          typeof id !== 'string' ||
-          !nodes[id] ||
-          nodes[id].type === 'connector' ||
-          nodes[id].type === 'scene',
-      )
-    )
-      return invalid(call, { path: '/highlightPath', message: '请提供已有节点 ID' })
+    const index = path.findIndex((id) => {
+      const node = typeof id === 'string' ? nodes[id] : undefined
+      return node?.type !== 'shape' && node?.type !== 'text'
+    })
+    if (index !== -1)
+      return invalid(call, {
+        path: '/highlightPath/' + index,
+        message: '高亮路径只能引用已有文本或图形的真实 ID，请更正第 ' + (index + 1) + ' 项',
+      })
     const updates = [...rawUpdates]
     for (const n of Object.values(nodes)) {
       const matched =

@@ -90,7 +90,7 @@ export const createElementsTool: ToolDefinition = {
       highlightPath: {
         type: 'array',
         items: { type: 'string' },
-        description: '高亮路径，按先后顺序传入节点 tempId，自动同步加粗相连边',
+        description: '按顺序传入本批文本或图形的 tempId，自动同步加粗路径上的相连边，不要传连线 ID',
       },
       autoSize: {
         type: 'boolean',
@@ -527,7 +527,17 @@ function parseAndValidate(
     if (issue) return { ok: false, issue: { path: '/elements', message: issue } }
   }
   const path = input.highlightPath
-  if (Array.isArray(path))
+  if (Array.isArray(path) && path.length) {
+    const nodes = new Set(drafts.filter((d) => d.kind !== 'connector').map((d) => d.tempId))
+    const index = path.findIndex((id) => !nodes.has(id))
+    if (index !== -1)
+      return {
+        ok: false,
+        issue: {
+          path: '/highlightPath/' + index,
+          message: '高亮路径只能引用本批文本或图形的 tempId，请更正第 ' + (index + 1) + ' 项',
+        },
+      }
     for (const d of drafts) {
       if (
         d.kind === 'connector'
@@ -536,6 +546,7 @@ function parseAndValidate(
       )
         Object.assign(d.style, emphasis)
     }
+  }
   return { ok: true, data: { drafts, layout, autoSize, avoidOverlap } }
 }
 
