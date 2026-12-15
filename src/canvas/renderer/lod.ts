@@ -8,11 +8,11 @@ import { normalizeLabel } from '../layout/measure'
 /** 远景 / 近景阈值：scale < FAR 为远景，FAR ≤ scale < NEAR 为中景，≥ NEAR 为近景（常规 70%–95% 适配视角直出全文） */
 export const LOD_FAR_SCALE = 0.22
 export const LOD_NEAR_SCALE = 0.5
-/** 远景标题字号补偿上限，避免 0.25 缩放下 4 倍放大溢出节点 */
+/** 远景标题字号补偿上限，避免 20% 缩放下 5 倍放大溢出节点 */
 export const LOD_FAR_FONT_SIZE_MAX = 32
 /** 远景连线描边宽度 */
 export const LOD_FAR_CONNECTOR_STROKE_WIDTH = 1
-/** 中景单行摘要最大码点数（超出追加省略号） */
+/** 中景摘要和多行正文共用的每行码点上限 */
 export const LOD_SUMMARY_MAX_CHARS = 36
 
 export type CanvasLod = 'far' | 'mid' | 'near'
@@ -66,7 +66,7 @@ export function lodDisplayText(text: string, lod: CanvasLod): string {
   if (lines.length >= 3)
     return lines
       .slice(0, 3)
-      .map((line) => Array.from(line).slice(0, 36).join(''))
+      .map((line) => Array.from(line).slice(0, LOD_SUMMARY_MAX_CHARS).join(''))
       .join('\n')
   const summary = lodSummary(text)
   return summary === '' || summary === title ? title : `${title}\n${summary}`

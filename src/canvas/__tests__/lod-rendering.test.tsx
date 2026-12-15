@@ -1,7 +1,7 @@
 /**
  * 三级语义缩放（issue #200）单元测试：
  * 1) 常量驱动的阈值、文本层级与字号补偿；
- * 2) scale 0.3 / 0.7 / 1.2 三档渲染差异与远景连线收敛；
+ * 2) 按视口缩放比例检查三档渲染差异与远景连线收敛；
  * 3) 远景状态导出恒定近景全文。
  */
 
@@ -131,22 +131,29 @@ describe('LOD 常量驱动纯函数（#200）', () => {
     )
   })
 
+  it('三行以上逐行截断到摘要上限，不拆开非 BMP 字符或保留空行', () => {
+    const limit = '𠮷'.repeat(LOD_SUMMARY_MAX_CHARS)
+    const source = [limit + '甲', '', '第二行', limit + '乙', '第四行'].join('\n')
+    expect(lodDisplayText(source, resolveLod(0.27))).toBe([limit, '第二行', limit].join('\n'))
+    expect(lodDisplayText(source, resolveLod(0.5))).toBe(source)
+  })
+
   it('远景字号按 1/scale 补偿并夹到上限', () => {
-    expect(lodLabelFontSize(14, 0.3, 'far')).toBeGreaterThan(14)
-    expect(lodLabelFontSize(14, 0.25, 'far')).toBe(LOD_FAR_FONT_SIZE_MAX)
-    expect(lodLabelFontSize(14, 0.7, 'mid')).toBe(14)
+    expect(lodLabelFontSize(14, 0.2, 'far')).toBeGreaterThan(14)
+    expect(lodLabelFontSize(14, 0.15, 'far')).toBe(LOD_FAR_FONT_SIZE_MAX)
+    expect(lodLabelFontSize(14, 0.4, 'mid')).toBe(14)
     expect(lodLabelFontSize(14, 1.2, 'near')).toBe(14)
   })
 
   it('大标题在远景不缩小，foreignObject 不压缩到原尺寸以下', () => {
-    expect(lodLabelFontSize(88, 0.3, 'far')).toBe(88)
-    expect(lodLabelScale(88, 0.3, 'far')).toBe(1)
-    expect(lodLabelFontSize(34, 0.3, 'far')).toBe(34)
-    expect(lodLabelScale(34, 0.3, 'far')).toBe(1)
+    expect(lodLabelFontSize(88, 0.2, 'far')).toBe(88)
+    expect(lodLabelScale(88, 0.2, 'far')).toBe(1)
+    expect(lodLabelFontSize(34, 0.2, 'far')).toBe(34)
+    expect(lodLabelScale(34, 0.2, 'far')).toBe(1)
     // 小字号仍按 1/scale 补偿，放大倍数与字号补偿同源
-    expect(lodLabelFontSize(14, 0.3, 'far')).toBe(LOD_FAR_FONT_SIZE_MAX)
-    expect(lodLabelScale(14, 0.3, 'far')).toBeCloseTo(LOD_FAR_FONT_SIZE_MAX / 14, 5)
-    expect(lodLabelScale(14, 0.3, 'far')).toBeGreaterThanOrEqual(1)
+    expect(lodLabelFontSize(14, 0.2, 'far')).toBe(LOD_FAR_FONT_SIZE_MAX)
+    expect(lodLabelScale(14, 0.2, 'far')).toBeCloseTo(LOD_FAR_FONT_SIZE_MAX / 14, 5)
+    expect(lodLabelScale(14, 0.2, 'far')).toBeGreaterThanOrEqual(1)
     // 48% 适配缩放保留在中景，不误触发远景连线隐藏与标题裁切
     expect(resolveLod(0.48)).toBe('mid')
   })
@@ -161,7 +168,9 @@ describe('LOD 常量驱动纯函数（#200）', () => {
         text: '客户端请求',
       },
     ])
-    const { container } = render(<CanvasView store={store} lod="far" viewportScale={0.3} />)
+    const { container } = render(
+      <CanvasView store={store} lod={resolveLod(0.2)} viewportScale={0.2} />,
+    )
     const labelDiv = container.querySelector(
       '[data-element-id="req-node"] [data-role="element-label"]',
     ) as HTMLElement
@@ -173,7 +182,8 @@ describe('LOD 常量驱动纯函数（#200）', () => {
 
 describe('LOD 渲染与导出（#200）', () => {
   it('scale 0.2 / 0.4 / 0.74 / 1.2 文本层级：74% 自动适配显示全文，40% 中景摘要，20% 远景标题', () => {
-    expect(LOD_NEAR_SCALE).toBeLessThanOrEqual(0.65)
+    expect(LOD_FAR_SCALE).toBe(0.22)
+    expect(LOD_NEAR_SCALE).toBe(0.5)
     expect(resolveLod(0.74)).toBe('near')
     expect(resolveLod(0.4)).toBe('mid')
     expect(resolveLod(0.2)).toBe('far')
@@ -185,8 +195,10 @@ describe('LOD 渲染与导出（#200）', () => {
       { lod: 'near' as const, scale: 1.2, expected: FULL_TEXT },
     ]
     for (const item of cases) {
+      const lod = resolveLod(item.scale)
+      expect(lod).toBe(item.lod)
       const { container, unmount } = render(
-        <CanvasView store={store} lod={item.lod} viewportScale={item.scale} />,
+        <CanvasView store={store} lod={lod} viewportScale={item.scale} />,
       )
       const labels = [...container.querySelectorAll('[data-role="element-label"]')]
       expect(labels).toHaveLength(2)
@@ -208,7 +220,9 @@ describe('LOD 渲染与导出（#200）', () => {
 
   it('远景标签不接管指针事件，文本按真实尺寸保留命中层，图形标签约束在节点内', () => {
     const store = seedStore()
-    const { container } = render(<CanvasView store={store} lod="far" viewportScale={0.3} />)
+    const { container } = render(
+      <CanvasView store={store} lod={resolveLod(0.2)} viewportScale={0.2} />,
+    )
 
     const textForeignObject = container.querySelector(
       '[data-element-id="t1"] foreignObject',
@@ -243,7 +257,9 @@ describe('LOD 渲染与导出（#200）', () => {
       alignedTextElement('left', 100, 'left'),
       alignedTextElement('right', 500, 'right'),
     ])
-    const { container } = render(<CanvasView store={store} lod="far" viewportScale={0.3} />)
+    const { container } = render(
+      <CanvasView store={store} lod={resolveLod(0.2)} viewportScale={0.2} />,
+    )
 
     const left = container.querySelector(
       '[data-element-id="left"] foreignObject',
@@ -264,16 +280,12 @@ describe('LOD 渲染与导出（#200）', () => {
     expect(rightX).toBeLessThan(500)
   })
 
-  function exportAt(
-    store: ReturnType<typeof createCanvasStore>,
-    lod: 'far' | 'mid' | 'near',
-    scale: number,
-  ): string {
+  function exportAt(store: ReturnType<typeof createCanvasStore>, scale: number): string {
     let svg: SVGSVGElement | null = null
     const view = render(
       <CanvasView
         store={store}
-        lod={lod}
+        lod={resolveLod(scale)}
         viewportScale={scale}
         svgRefCallback={(node) => {
           svg = node
@@ -304,28 +316,29 @@ describe('LOD 渲染与导出（#200）', () => {
       { ...connectorElement(), id: 'h', fromId: 'n0', toId: 'n1', text: '需要审批' },
       { ...connectorElement(), id: 'v', fromId: 'n2', toId: 'n3', text: '再次校验' },
     ])
-    const near = exportAt(store, 'near', 1)
+    const near = exportAt(store, 1)
     // jsdom 的 XMLSerializer 对显式命名空间会重复输出，实际 XML 解码在 Chromium 中验证。
     expect(near).toContain('需要审批')
     expect(near).toContain('再次校验')
-    expect(exportAt(store, 'far', 0.25)).toBe(near)
+    expect(exportAt(store, 0.2)).toBe(near)
+    expect(exportAt(store, 0.25)).toBe(near)
   })
 
   it('短公式行内盒和旧文档的转义换行不影响三档 SVG 纯文本导出', () => {
     const text = '维度为 [seq_len, d_k] 的张量\\n计算 softmax(QKᵀ/√d_k)·V'
     const store = seedElements([{ ...shapeElement(), text }])
-    const near = exportAt(store, 'near', 1)
+    const near = exportAt(store, 1)
     expect(near).toContain(text.replace('\\n', '\n'))
     expect(near).not.toContain('data-lod-full-text')
-    expect(exportAt(store, 'mid', 0.35)).toBe(near)
-    expect(exportAt(store, 'far', 0.15)).toBe(near)
+    expect(exportAt(store, 0.35)).toBe(near)
+    expect(exportAt(store, 0.15)).toBe(near)
   })
 
   it('far / mid 导出均回填全文、还原近景连线并与近景导出逐字节一致', () => {
     const store = seedStore()
-    const far = exportAt(store, 'far', 0.3)
-    const mid = exportAt(store, 'mid', 0.7)
-    const near = exportAt(store, 'near', 1.2)
+    const far = exportAt(store, 0.2)
+    const mid = exportAt(store, 0.4)
+    const near = exportAt(store, 1.2)
 
     for (const content of [far, mid]) {
       expect(content).toContain(FULL_TEXT)
@@ -347,8 +360,8 @@ describe('LOD 渲染与导出（#200）', () => {
       { ...textElement(), id: 'big', text: '海报大标题', style: { fontSize: 88 } },
       { ...shapeElement(), id: 'bigShape', text: '海报大标题', style: { fontSize: 88 } },
     ])
-    const bigFar = exportAt(bigStore, 'far', 0.3)
-    const bigNear = exportAt(bigStore, 'near', 1.2)
+    const bigFar = exportAt(bigStore, 0.2)
+    const bigNear = exportAt(bigStore, 1.2)
     expect(bigFar).toBe(bigNear)
   })
 
@@ -358,8 +371,8 @@ describe('LOD 渲染与导出（#200）', () => {
     render(
       <CanvasView
         store={store}
-        lod="far"
-        viewportScale={0.3}
+        lod={resolveLod(0.2)}
+        viewportScale={0.2}
         svgRefCallback={(node) => {
           svg = node
         }}
@@ -408,7 +421,7 @@ describe('LOD 渲染与导出（#200）', () => {
     expect(downloads).toEqual(['LOD-远景画布.png'])
   })
 
-  it('低缩放 (27%) 下属于场景的 TextElement 约束在自身盒内不放大重叠，自由文本仍保留放大补偿 (#285)', () => {
+  it('场景文字始终留在原框，自由文字仅在 22% 以下享受远景补偿 (#285、#321)', () => {
     const store = seedElements([
       {
         id: 'scene-demo',
@@ -438,20 +451,35 @@ describe('LOD 渲染与导出（#200）', () => {
         style: { fontSize: 13 },
       },
     ])
-    const { container } = render(<CanvasView store={store} lod="far" viewportScale={0.27} />)
+    const at = (scale: number) => (
+      <CanvasView store={store} lod={resolveLod(scale)} viewportScale={scale} />
+    )
+    const { container, rerender } = render(at(0.2))
+    const box = (id: string) =>
+      container.querySelector<SVGForeignObjectElement>(`[data-element-id="${id}"] foreignObject`)!
+    const expectOriginalSize = (id: string) => {
+      expect(box(id).getAttribute('width')).toBe('150')
+      expect(box(id).getAttribute('height')).toBe('28')
+    }
 
-    const sceneFo = container.querySelector(
-      '[data-element-id="scene-row"] foreignObject',
-    ) as SVGForeignObjectElement
-    expect(sceneFo.getAttribute('data-lod-scale')).toBe('1')
-    expect(Number(sceneFo.getAttribute('width'))).toBe(150)
-    expect(Number(sceneFo.getAttribute('height'))).toBe(28)
-
-    const freeFo = container.querySelector(
-      '[data-element-id="free-text"] foreignObject',
-    ) as SVGForeignObjectElement
-    expect(Number(freeFo.getAttribute('data-lod-scale'))).toBeGreaterThan(1)
-    expect(Number(freeFo.getAttribute('width'))).toBeGreaterThan(150)
+    // 来回缩放同一画布，防止从远景回到中景后仍残留放大属性。
+    for (const scale of [0.2, 0.22, 0.27, 0.5, 0.2]) {
+      rerender(at(scale))
+      expectOriginalSize('scene-row')
+      if (scale === 0.2) {
+        expect(resolveLod(scale)).toBe('far')
+        expect(box('scene-row').getAttribute('data-lod-scale')).toBe('1')
+        expect(Number(box('free-text').getAttribute('data-lod-scale'))).toBeGreaterThan(1)
+        expect(Number(box('free-text').getAttribute('width'))).toBeGreaterThan(150)
+      } else {
+        expect(resolveLod(scale)).toBe(scale === 0.5 ? 'near' : 'mid')
+        expectOriginalSize('free-text')
+        for (const id of ['scene-row', 'free-text']) {
+          expect(box(id).hasAttribute('data-lod-scale')).toBe(false)
+          expect(box(id).hasAttribute('data-lod-near-width')).toBe(false)
+        }
+      }
+    }
   })
 
   it('贝塞尔连线的主线、点击热区、选中框、高亮环、聚焦环与语境光圈路径一致，且 LOD_SUMMARY_MAX_CHARS 截断与多行中文字号可读', () => {
