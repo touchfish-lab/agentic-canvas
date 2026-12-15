@@ -208,7 +208,7 @@ describe('computeFlowLayoutUpdates 流向分层（#295）', () => {
     expect(computeFlowLayoutUpdates(nodes, edges, 'LR')).toEqual(first)
     const moved = nodes.map((node) => {
       const update = first.find((item) => item.elementId === node.id)
-      if (update === undefined || node.type === 'connector' || node.type === 'scene') return node
+      if (update === undefined) return node
       return { ...node, position: update.patch.position }
     })
     expect(computeFlowLayoutUpdates(moved, edges, 'LR')).toEqual([])
