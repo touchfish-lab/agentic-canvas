@@ -7,7 +7,7 @@
  * 执行记录出现与 episode 分组、引用 chip 点击触发 onHighlight、错误事件展示。
  */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentPanel } from '../AgentPanel'
@@ -404,4 +404,62 @@ describe('M2 任务 6.3:取消与失败重试', () => {
     ) as Array<{ kind: string }>
     expect(events.filter((event) => event.kind === 'user')).toHaveLength(1)
   })
+})
+
+it('读取中的附件阻止推荐动作，读取完成后点击推荐只发送一次', async () => {
+  await renderPanel([{ kind: 'say', text: '第一轮完成' }])
+  let finish!: (value: string) => void
+  const content = new Promise<string>((resolve) => {
+    finish = resolve
+  })
+  const file = Object.assign(new File(['test'], 'slow.ts'), { text: () => content })
+  fireEvent.change(screen.getByTestId('code-attachment'), { target: { files: [file] } })
+  const suggestion = screen.getByRole('button', { name: '生成示例流程图' })
+  expect(suggestion).toBeDisabled()
+  fireEvent.click(suggestion)
+  expect(screen.getByText('正在读取附件…')).toBeInTheDocument()
+  finish('const attachmentOnce = 42')
+  await screen.findByTitle('移除附件')
+  expect(suggestion).toBeEnabled()
+  fireEvent.click(suggestion)
+  await screen.findByText('第一轮完成')
+  expect(screen.queryByTitle('移除附件')).toBeNull()
+  expect(screen.getAllByText(/attachmentOnce/)).toHaveLength(1)
+})
+
+it.each(['初始', '排队'])('%s指令不抢占或带出尚未提交的附件', async (source) => {
+  const runtime = createMockRuntimeProvider().createRuntime(runtimeDeps) as ScriptedRuntime
+  runtime.load([{ kind: 'say', text: '旧指令已完成' }])
+  const deps: AgentPanelDeps = { runtime, executeTool: vi.fn(), onHighlight: vi.fn() }
+  const consumed = vi.fn()
+  const view = render(<AgentPanel deps={deps} />)
+  const file = Object.assign(new File(['test'], 'draft.ts'), {
+    text: async () => 'private-draft-329',
+  })
+  fireEvent.change(screen.getByTestId('code-attachment'), { target: { files: [file] } })
+  const remove = await screen.findByTitle('移除附件')
+  const request =
+    source === '初始'
+      ? { initialPrompt: '原始内容', onPromptConsumed: consumed }
+      : {
+          externalPrompt: { id: 1, text: '原始内容' },
+          onExternalPromptConsumed: () => {
+            consumed()
+            view.rerender(<AgentPanel deps={deps} />)
+          },
+        }
+  view.rerender(<AgentPanel deps={deps} {...request} />)
+  // 外部队列在下一拍触发；跨过调度点，确保等待期间没有消费。
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+  expect(consumed).not.toHaveBeenCalled()
+  expect(remove).toBeInTheDocument()
+  fireEvent.click(remove)
+  await screen.findByText('旧指令已完成')
+  expect(consumed).toHaveBeenCalledTimes(1)
+  expect(screen.getByText('原始内容')).toBeInTheDocument()
+  expect(window.localStorage.getItem(agentSessionStorageKey('default'))).not.toContain(
+    'private-draft-329',
+  )
 })

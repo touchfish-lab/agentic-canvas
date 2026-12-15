@@ -5,7 +5,8 @@
  * 出现时显示「检出 N 处问题」与非零分类计数，支持悬停高亮问题节点、点击「交给 AI 修复」或关闭本签名。
  */
 
-import { useEffect, useMemo, useRef } from 'react'
+import { useContext, useEffect, useMemo, useRef } from 'react'
+import { ComposerDraftContext } from '../../agent/panel/useComposerDraft'
 import type { CanvasHealthIssue, CanvasHealthIssueKind } from '../../tools/insights/diagnostics'
 
 export interface HealthCapsuleProps {
@@ -33,6 +34,7 @@ export function HealthCapsule({
   onFixIssues,
   onDismiss,
 }: HealthCapsuleProps) {
+  const draft = useContext(ComposerDraftContext)
   const { problemIds, signature, breakdownText } = useMemo(() => {
     const idSet = new Set<string>()
     const counts = new Map<CanvasHealthIssueKind, number>()
@@ -97,6 +99,12 @@ export function HealthCapsule({
         type="button"
         className="health-capsule-fix-btn"
         data-testid="health-capsule-fix"
+        disabled={draft?.textAttachment.reading}
+        title={
+          draft?.textAttachment.file
+            ? '本次修复将附带 ' + draft.textAttachment.file.name
+            : undefined
+        }
         onClick={() => onFixIssues(problemIds)}
       >
         交给 AI 修复

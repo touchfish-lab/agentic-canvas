@@ -16,6 +16,7 @@ import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasStoreSnapshot } from '../../shared/store'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { CanvasInspectionReport } from '../../tools/insights/rule-engine'
+import { instructionWithoutReference } from '../referenceAttachment'
 import { matchInlineQuickAction } from '../skills/inlineQuickActions'
 import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mock'
 
@@ -489,7 +490,14 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
   return async function* smartMockPlan(
     ctx: MockTurnPlanContext,
   ): AsyncGenerator<MockDynamicStep, void, void> {
-    const message = ctx.input.message.trim()
+    const message = instructionWithoutReference(ctx.input.message)
+    if (!message && ctx.input.message.trim()) {
+      yield {
+        kind: 'say',
+        text: '离线演示不会解析附件内容。请补充画布操作指令，或切换到已配置的模型分析文件。',
+      }
+      return
+    }
     // 剥离 composePromptWithContext 自动拼接的「针对元素 …：」前缀，避免元素可读名（如「左上角的连线」）
     // 命中连线/排布/只读问答等意图正则而误判用户真实指令
     const intentMessage = message.replace(/^针对元素[^：:]+[：:]\s*/, '')

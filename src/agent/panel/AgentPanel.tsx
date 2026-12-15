@@ -786,8 +786,8 @@ function AgentPanelView({
     }
   }, [mentionTurnTracker, onMentionedIdsChange, retry])
 
-  const handleSubmit = () => {
-    if (pendingApproval !== null) return
+  const handleSubmit = (suggestion?: string) => {
+    if (pendingApproval !== null || locked || attachment.reading) return
     if (busy) {
       const steerText = input.trim()
       if (steerText === '') return
@@ -798,14 +798,15 @@ function AgentPanelView({
       return
     }
     const composed = composePromptWithContext({
-      text: input,
+      text: suggestion ?? input,
       skill: activeSkill,
       mentionedElements,
     })
-    if (attachment.reading) return
     if (composed === '' && images.length === 0 && !attachment.file) return
-    if (input.trim() && !entries.some((entry) => entry.kind === 'user'))
-      onFirstPrompt?.(input.trim())
+    const outgoing = textAttachment.takePrompt(composed)
+    if (outgoing === null) return
+    const title = suggestion ?? input.trim()
+    if (title && !entries.some((entry) => entry.kind === 'user')) onFirstPrompt?.(title)
     const attached = images
     const activeMentionIds = mentionedElements.map((item) => item.id)
     const { token } = mentionTurnTracker.begin(activeMentionIds)
@@ -818,27 +819,28 @@ function AgentPanelView({
     setPopupMode('closed')
     setImageError(null)
     setThreadOpen(true)
-    attachment.clear()
-    void send(attachment.compose(composed), attached).finally(() => {
+    void send(outgoing, attached).finally(() => {
       if (mentionTurnTracker.isCurrent(token)) {
         onMentionedIdsChange?.([])
       }
     })
   }
 
+  // 旧指令已在其他入口提交，不能把正在编辑的本轮文件自动附在旧指令上。
+  const queueBlocked = composerBlocked || attachment.reading || attachment.file !== null
   // 首页命令行提交后把 prompt 带入 dock:仅在挂载后自动执行一次
   const initialConsumed = useRef(false)
   useEffect(() => {
-    if (initialPrompt === undefined || initialConsumed.current || locked) return
+    if (initialPrompt === undefined || initialConsumed.current || queueBlocked) return
     initialConsumed.current = true
     setThreadOpen(true)
     void send(initialPrompt, initialImages)
     onPromptConsumed?.()
-  }, [initialPrompt, initialImages, locked, send, onPromptConsumed])
+  }, [initialPrompt, initialImages, queueBlocked, send, onPromptConsumed])
 
   // 编辑器底部 composer 的指令:面板已在 feed 中挂载,直接复用同一套对话状态
   useEffect(() => {
-    if (!externalPrompt || busy || locked) return
+    if (!externalPrompt || queueBlocked) return
     // 放到下一拍,避免在 effect 同步 setState 触发级联渲染
     const timer = window.setTimeout(() => {
       setThreadOpen(true)
@@ -846,7 +848,7 @@ function AgentPanelView({
       onExternalPromptConsumed?.()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [externalPrompt, busy, locked, send, onExternalPromptConsumed])
+  }, [externalPrompt, queueBlocked, send, onExternalPromptConsumed])
 
   // sidebar 模式下将消息与工具执行按 turn 交错编排,模拟 Cursor/Claude Code 流式步骤卡
   const recordsByEpisode = useMemo(() => {
@@ -952,11 +954,8 @@ function AgentPanelView({
                   key={suggestion.title}
                   type="button"
                   className="dock-suggestion"
-                  disabled={busy || locked}
-                  onClick={() => {
-                    setThreadOpen(true)
-                    void send(suggestion.prompt)
-                  }}
+                  disabled={composerBlocked || attachment.reading}
+                  onClick={() => handleSubmit(suggestion.prompt)}
                 >
                   <SuggestionIcon size={13} />
                   {suggestion.title}
@@ -1231,11 +1230,8 @@ function AgentPanelView({
                   key={suggestion.title}
                   type="button"
                   className="dock-suggestion"
-                  disabled={busy || locked}
-                  onClick={() => {
-                    setThreadOpen(true)
-                    void send(suggestion.prompt)
-                  }}
+                  disabled={composerBlocked || attachment.reading}
+                  onClick={() => handleSubmit(suggestion.prompt)}
                 >
                   <SuggestionIcon size={13} />
                   {suggestion.title}

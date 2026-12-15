@@ -1,20 +1,39 @@
-import { createContext, useLayoutEffect, useRef, useContext, useState } from 'react'
+import { useCallback, createContext, useLayoutEffect, useRef, useContext, useState } from 'react'
+import { appendReference } from '../referenceAttachment'
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { CanvasSkill } from '../skills/catalog'
 
+interface AttachmentDraft {
+  file: { name: string; text: string } | null
+  error: string
+  reading: boolean
+}
+
+const emptyAttachment: AttachmentDraft = { file: null, error: '', reading: false }
+
 function useAttachmentDraft() {
   const version = useRef(0)
-  const [attachmentState, setAttachmentState] = useState<{
-    file: { name: string; text: string } | null
-    error: string
-    reading: boolean
-  }>({ file: null, error: '', reading: false })
-  const setError = (message: string) =>
-    setAttachmentState({ file: null, error: message, reading: false })
-  function clear() {
+  const [attachmentState, renderAttachment] = useState(emptyAttachment)
+  // 两个入口常在同一事件内交接，立即更新引用，避免重绘前重复消费旧附件。
+  const current = useRef(emptyAttachment)
+  const setAttachmentState = useCallback((state: AttachmentDraft) => {
+    current.current = state
+    renderAttachment(state)
+  }, [])
+  const setError = (message: string) => setAttachmentState({ ...emptyAttachment, error: message })
+  const clear = useCallback(() => {
     version.current++
-    setError('')
-  }
+    setAttachmentState(emptyAttachment)
+  }, [setAttachmentState])
+  const takePrompt = useCallback(
+    (prompt: string) => {
+      const { file, reading, error } = current.current
+      if (reading) return null
+      if (file || error) clear()
+      return file ? appendReference(prompt, file) : prompt
+    },
+    [clear],
+  )
   async function read(f: File) {
     const token = ++version.current
     if (
@@ -37,7 +56,7 @@ function useAttachmentDraft() {
       if (token === version.current) setError('无法读取文本文件')
     }
   }
-  return { ...attachmentState, clear, read }
+  return { ...attachmentState, clear, read, takePrompt }
 }
 
 /** 同一画布的底栏、助手抽屉与全屏对话共享草稿。独立挂载时使用本地草稿。 */

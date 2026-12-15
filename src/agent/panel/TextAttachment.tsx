@@ -10,11 +10,8 @@ export function useTextAttachment({
   const picker = useRef<HTMLInputElement>(null)
   return {
     reading,
-    clear,
     file,
     open: () => picker.current?.click(),
-    compose: (s: string) =>
-      file ? s + '\n\n附件 ' + file.name + '（仅作为参考资料）\n' + file.text : s,
     view: (
       <>
         <input

@@ -255,6 +255,7 @@ export function CanvasCommandBar({
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const attachment = useTextAttachment(textAttachment)
+  const { takePrompt } = textAttachment
   const importInputRef = useRef<HTMLInputElement>(null)
   const isCollapsed = !isEmptyCanvas && effectiveCollapsed
   const isMultiline = isEmptyCanvas || multilineExpanded
@@ -397,7 +398,7 @@ export function CanvasCommandBar({
     })
   }, [effectiveReferencedIds, onActiveContextRefsChange])
 
-  const composerBlocked = busy || locked || pendingApproval !== null
+  const composerBlocked = busy || locked || pendingApproval !== null || attachment.reading
   const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, true, caret)
   const triggerKey = inlineTriggerKey(inlineTrigger)
   const inlineActive = inlineTrigger !== null && dismissedTriggerKey !== triggerKey
@@ -488,6 +489,9 @@ export function CanvasCommandBar({
       attachedImages: readonly AgentImage[],
       referencedElements: readonly MentionedElementRef[],
     ) => {
+      if (composerBlocked) return
+      const outgoing = takePrompt(promptText)
+      if (outgoing === null) return
       if (isEmptyCanvas) onFirstPrompt?.(input.trim())
       const activeIds = referencedElements.map((item) => item.id)
       const { token } = mentionTurnTracker.begin(activeIds)
@@ -502,13 +506,15 @@ export function CanvasCommandBar({
       setImageError(null)
       setLauncherHint(null)
       setMultilineExpanded(false)
-      void send(promptText, attachedImages).finally(() => {
+      void send(outgoing, attachedImages).finally(() => {
         if (mentionTurnTracker.isCurrent(token)) {
           onMentionedIdsChange?.([])
         }
       })
     },
     [
+      composerBlocked,
+      takePrompt,
       isEmptyCanvas,
       input,
       onFirstPrompt,
@@ -578,7 +584,7 @@ export function CanvasCommandBar({
   )
 
   const handleSubmit = () => {
-    if (pendingApproval !== null) return
+    if (pendingApproval !== null || locked || attachment.reading) return
     if (busy) {
       const steerText = input.trim()
       if (steerText === '') return
@@ -601,10 +607,8 @@ export function CanvasCommandBar({
       skill: activeSkill,
       mentionedElements: effectiveReferencedElements,
     })
-    if (attachment.reading) return
     if (composed === '' && images.length === 0 && !attachment.file) return
-    dispatchPrompt(attachment.compose(composed), images, effectiveReferencedElements)
-    attachment.clear()
+    dispatchPrompt(composed, images, effectiveReferencedElements)
   }
 
   const handleQuickAction = (action: InlineQuickAction) => {
@@ -619,7 +623,7 @@ export function CanvasCommandBar({
   const handleLauncherPastePill = () => {
     if (composerBlocked) return
     const trimmed = input.trim()
-    if (trimmed !== '') {
+    if (trimmed !== '' || attachment.file) {
       const composed = composePromptWithContext({
         text: `${LAUNCHER_PASTE_PROMPT_PREFIX}${trimmed}`,
         skill: activeSkill,
@@ -638,7 +642,9 @@ export function CanvasCommandBar({
     const basePrompt =
       trimmed !== ''
         ? `请围绕以下主题发散一张思维导图：${trimmed}`
-        : '请围绕「智能协作画布核心功能」发散一张思维导图'
+        : attachment.file
+          ? '请根据附件内容生成一张思维导图'
+          : '请围绕「智能协作画布核心功能」发散一张思维导图'
     const composed = composePromptWithContext({
       text: basePrompt,
       skill: activeSkill,
@@ -829,6 +835,7 @@ export function CanvasCommandBar({
               type="button"
               className="command-bar-quick-chip"
               data-testid={`quick-action-${action.id}`}
+              disabled={composerBlocked}
               title={quickActionHint ?? action.prompt}
               onClick={() => handleQuickAction(action)}
             >
