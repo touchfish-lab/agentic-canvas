@@ -43,7 +43,8 @@ export function useComposerDraft() {
 function resizeInput(node: HTMLTextAreaElement) {
   node.style.height = 'auto'
   if (node.value) node.style.height = node.scrollHeight + 'px'
-  node.style.overflowY = node.scrollHeight > node.clientHeight ? 'auto' : 'hidden'
+  // 空输入时 placeholder 在窄宽下可能折行撑大 scrollHeight，保持 hidden 消除多余微型滚动条
+  node.style.overflowY = node.value && node.scrollHeight > node.clientHeight ? 'auto' : 'hidden'
 }
 
 /** 让软换行也能撑高输入框，保留 CSS 对破冰卡、手动展开和最大高度的约束。 */

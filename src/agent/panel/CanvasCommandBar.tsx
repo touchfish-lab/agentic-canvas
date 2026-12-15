@@ -524,6 +524,7 @@ export function CanvasCommandBar({
     () => ({
       focus: () => {
         setCollapsed(false)
+        composerInputRef.current?.focus()
         window.requestAnimationFrame(() => composerInputRef.current?.focus())
       },
       addMentionIds: (ids: readonly string[]) => {

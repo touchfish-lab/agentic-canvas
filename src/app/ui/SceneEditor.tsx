@@ -194,14 +194,14 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
                     />
                   ) : null}
                   {'conclusion' in spec ? (
-                    <TextField
+                    <TextAreaField
                       label="结论"
                       value={spec.conclusion ?? ''}
                       onChange={(conclusion) => update({ conclusion })}
                     />
                   ) : null}
                   {'note' in spec ? (
-                    <TextField
+                    <TextAreaField
                       label="备注"
                       value={spec.note ?? ''}
                       onChange={(note) => update({ note })}

@@ -357,6 +357,7 @@
 
 .recent-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   margin-top: 7px;
 }
@@ -366,6 +367,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
   padding: 7px 10px;
   border: 0;
   border-radius: 7px;
@@ -424,6 +426,7 @@
 /* 画布多了以后列表自身滚动（侧栏其余部分保持不动），当前画布由组件滚回可见范围 */
 .recent-list {
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -461,6 +464,9 @@
 }
 
 .recent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--fs-caption-lg);
   font-weight: 520;
   line-height: 1.35;
@@ -502,6 +508,10 @@
     opacity 130ms ease,
     background 130ms ease,
     color 130ms ease;
+}
+
+.recent-item.active .recent-item-menu-btn {
+  opacity: 0.72;
 }
 
 .recent-item:hover .recent-item-menu-btn,
@@ -1828,31 +1838,46 @@
     grid-template-columns: 64px minmax(0, 1fr);
   }
 
-  .sidebar {
+  .sidebar.is-collapsed {
     padding: 14px 8px;
     align-items: center;
     overflow: hidden;
   }
 
-  .sidebar-brand {
+  .sidebar.is-collapsed .sidebar-brand {
     padding: 0;
   }
 
-  .brand-text,
-  .sidebar-collapse-btn,
-  .sidebar-label,
-  .sidebar-nav,
-  .sidebar-section,
-  .user-meta,
-  .user-settings {
+  .sidebar.is-collapsed .brand-text,
+  .sidebar.is-collapsed .sidebar-label,
+  .sidebar.is-collapsed .sidebar-nav,
+  .sidebar.is-collapsed .sidebar-section,
+  .sidebar.is-collapsed .sidebar-settings-btn span,
+  .sidebar.is-collapsed .user-meta,
+  .sidebar.is-collapsed .user-settings {
     display: none;
+  }
+
+  /* 窄屏展开侧栏时以浮层抽屉呈现完整画布管理与搜索列表，不锁死在 64px（权重高于深色工作台 .sidebar） */
+  .app-shell .sidebar:not(.is-collapsed),
+  .app-shell.is-workspace.is-dark-workspace .sidebar:not(.is-collapsed) {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 60;
+    width: 248px;
+    padding: 14px 12px;
+    align-items: stretch;
+    overflow-y: auto;
+    box-shadow: 12px 0 36px rgba(15, 23, 42, 0.28);
   }
 
   .sidebar-spacer {
     flex: 1;
   }
 
-  .sidebar-footer {
+  .sidebar.is-collapsed .sidebar-footer {
     border-top: 0;
   }
 
@@ -5228,12 +5253,18 @@
 }
 
 .collab-room-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: #94a3b8;
   font-size: var(--fs-caption);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .collab-copy-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 3px 8px;
   border: 1px solid rgba(124, 158, 255, 0.3);
   border-radius: 6px;

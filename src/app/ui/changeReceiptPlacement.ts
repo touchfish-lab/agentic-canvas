@@ -62,6 +62,8 @@ export interface PlacementOptions {
   readonly estimatedWidth?: number
   /** 胶囊预估高度（默认 42px） */
   readonly estimatedHeight?: number
+  /** 舞台左侧障碍区（如竖排浮动工具岛），当纵向重叠时将胶囊向右避让 */
+  readonly leftObstacle?: StageViewportBox
 }
 
 export interface PlacementResult {
@@ -195,6 +197,16 @@ export function computeChangeReceiptPlacement(
     return { dropUp, alignEnd }
   }
 
+  const avoidLeftObstacle = (left: number, top: number): number => {
+    const obstacle = options?.leftObstacle
+    if (!obstacle || obstacle.width <= 0 || obstacle.height <= 0) return left
+    const overlapsVertically =
+      top + capsuleHeight > obstacle.top - 8 && top < obstacle.top + obstacle.height + 8
+    if (!overlapsVertically) return left
+    const safeLeft = Math.ceil(obstacle.left + obstacle.width + 10)
+    return Math.max(left, Math.min(Math.round(maxX - capsuleWidth), safeLeft))
+  }
+
   if (overlapsHoriz && overlapsVert) {
     // 视口内：优先贴近并集框上方；上方空间不足则放在下方并严格避让底部停靠栏
     const clampedLeft = Math.min(
@@ -206,8 +218,8 @@ export function computeChangeReceiptPlacement(
       preferTop >= minY
         ? Math.min(preferTop, maxY - capsuleHeight)
         : Math.min(maxY - capsuleHeight, Math.max(minY, anchorBottom + 12))
-    const roundedLeft = Math.round(clampedLeft)
     const roundedTop = Math.round(top)
+    const roundedLeft = avoidLeftObstacle(Math.round(clampedLeft), roundedTop)
     const { dropUp, alignEnd } = computePopoverDirections(roundedLeft, roundedTop)
     return {
       offscreen: false,
@@ -232,8 +244,8 @@ export function computeChangeReceiptPlacement(
   )
   const dx = anchorCenterX < minX ? -1 : anchorCenterX > maxX ? 1 : 0
   const dy = anchorCenterY < minY ? -1 : anchorCenterY > maxY ? 1 : 0
-  const roundedLeft = Math.round(clampedCenterX - capsuleWidth / 2)
   const roundedTop = Math.round(clampedCenterY - capsuleHeight / 2)
+  const roundedLeft = avoidLeftObstacle(Math.round(clampedCenterX - capsuleWidth / 2), roundedTop)
   const { dropUp, alignEnd } = computePopoverDirections(roundedLeft, roundedTop)
 
   return {

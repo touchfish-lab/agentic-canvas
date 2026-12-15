@@ -687,4 +687,27 @@ describe('统一画布指令栏（#192）', () => {
       expect(input.value).toBe('')
     })
   })
+
+  it('窄视口（<= 900px）初始化默认折叠侧栏，点击切换按钮后可展开浮层抽屉', () => {
+    const originalInnerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', {
+      value: 820,
+      configurable: true,
+      writable: true,
+    })
+    try {
+      const { container } = render(<App autoSyncProviderSettings={false} />)
+      const appShell = container.querySelector('.app-shell')!
+      expect(appShell.classList.contains('has-collapsed-sidebar')).toBe(true)
+
+      fireEvent.click(screen.getByRole('button', { name: '展开侧栏' }))
+      expect(appShell.classList.contains('has-collapsed-sidebar')).toBe(false)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        value: originalInnerWidth,
+        configurable: true,
+        writable: true,
+      })
+    }
+  })
 })

@@ -90,26 +90,45 @@ export function ChangeReceipt({
   }
   const reviewToggleRef = useRef<HTMLButtonElement>(null)
   const capsuleRef = useRef<HTMLDivElement>(null)
-  const [bounds, setBounds] = useState({ width: 0, height: 0, top: 72 })
+  const [bounds, setBounds] = useState<{
+    width: number
+    height: number
+    top: number
+    leftObstacle?: StageViewportBox
+  }>({ width: 0, height: 0, top: 72 })
   useLayoutEffect(() => {
     const capsule = capsuleRef.current
     const body = capsule?.closest('.workspace-body') ?? capsule?.parentElement
     if (!capsule || !body) return
     const measure = () => {
+      const bodyRect = body.getBoundingClientRect()
       const toolbar = body.querySelector<HTMLElement>('.selection-toolbar')
       const top = toolbar
-        ? Math.max(
-            72,
-            Math.ceil(toolbar.getBoundingClientRect().bottom - body.getBoundingClientRect().top) +
-              10,
-          )
+        ? Math.max(72, Math.ceil(toolbar.getBoundingClientRect().bottom - bodyRect.top) + 10)
         : 72
+      const floatingToolbar = body.querySelector<HTMLElement>('.floating-toolbar')
+      const ftRect = floatingToolbar?.getBoundingClientRect()
+      const leftObstacle: StageViewportBox | undefined =
+        ftRect && ftRect.width > 0 && ftRect.height > 0
+          ? {
+              left: Math.round(ftRect.left - bodyRect.left),
+              top: Math.round(ftRect.top - bodyRect.top),
+              width: Math.ceil(ftRect.width),
+              height: Math.ceil(ftRect.height),
+            }
+          : undefined
       const width = capsule.offsetWidth
       const height = capsule.offsetHeight
       setBounds((prev) =>
-        prev.width === width && prev.height === height && prev.top === top
+        prev.width === width &&
+        prev.height === height &&
+        prev.top === top &&
+        prev.leftObstacle?.left === leftObstacle?.left &&
+        prev.leftObstacle?.top === leftObstacle?.top &&
+        prev.leftObstacle?.width === leftObstacle?.width &&
+        prev.leftObstacle?.height === leftObstacle?.height
           ? prev
-          : { width, height, top },
+          : { width, height, top, ...(leftObstacle !== undefined ? { leftObstacle } : {}) },
       )
     }
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
@@ -118,6 +137,8 @@ export function ChangeReceipt({
       resize?.observe(capsule)
       const toolbar = body.querySelector('.selection-toolbar')
       if (toolbar) resize?.observe(toolbar)
+      const floatingToolbar = body.querySelector('.floating-toolbar')
+      if (floatingToolbar) resize?.observe(floatingToolbar)
       measure()
     }
     observe()
@@ -150,6 +171,7 @@ export function ChangeReceipt({
     ...(bottomClearance !== undefined ? { bottomClearance } : {}),
     topClearance: bounds.top,
     ...(bounds.width ? { estimatedWidth: bounds.width, estimatedHeight: bounds.height } : {}),
+    ...(bounds.leftObstacle !== undefined ? { leftObstacle: bounds.leftObstacle } : {}),
   })
 
   const reviewItems = useMemo(() => resolveChangeReceiptReviewItems(receipt), [receipt])

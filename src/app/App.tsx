@@ -1439,7 +1439,25 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [closeSettings, settingsOpen])
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 900,
+  )
+  const wasNarrowSidebarViewportRef = useRef(
+    typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 900,
+  )
+  useEffect(() => {
+    // 视口跨入 <= 900px 窄屏时自动收起左侧栏为精简轨道，避免 248px 浮层抽屉遮挡舞台与工具条；
+    // 用户仍可通过展开按钮按需滑出完整抽屉。
+    const onResize = () => {
+      const isNarrow = window.innerWidth > 0 && window.innerWidth <= 900
+      if (isNarrow && !wasNarrowSidebarViewportRef.current) {
+        setSidebarCollapsed(true)
+      }
+      wasNarrowSidebarViewportRef.current = isNarrow
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
   // 顶栏带文字的动作在窄窗口下收进「更多画布操作」(issue #153)
   const narrowViewport = useNarrowViewport()
   // 「对话与审计」抽屉(issue #191):默认收起,记住用户的展开 / 收起选择,刷新后保持。
