@@ -14,6 +14,7 @@
  * 5. 键盘快捷键: Delete/Backspace 删除、Arrow 方向键微调(1px / Shift+10px)、Ctrl/Cmd+A 全选、Escape 取消选中
  */
 
+import { drawGhostEdge, enterGhostNode, useCreationTrace } from './flowMotion'
 import {
   useCallback,
   useLayoutEffect,
@@ -454,6 +455,7 @@ function renderStreamingGhostNode(
     <g
       key={ghost.key}
       data-role="streaming-ghost"
+      ref={enterGhostNode}
       data-ghost-kind={ghost.elementType}
       data-ghost-key={ghost.key}
       opacity={0.4}
@@ -521,6 +523,7 @@ export function CanvasView({
   editingElementId,
   children,
 }: CanvasViewProps) {
+  const creationTraceRef = useCreationTrace(changeReceiptGlow?.createdIds)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const suppressNextBlankClickRef = useRef(false)
   const activeDropTargetRef = useRef<HTMLElement | null>(null)
@@ -2729,7 +2732,9 @@ export function CanvasView({
                       fill="none"
                       stroke={stroke}
                       strokeWidth={1.75}
-                      strokeDasharray="6 4"
+                      ref={drawGhostEdge}
+                      pathLength={1}
+                      strokeDasharray="1"
                     />
                   </g>
                 )
@@ -2740,6 +2745,14 @@ export function CanvasView({
         )}
         {changeReceiptGlow !== null && changeReceiptGlow.active && (
           <g data-layer="change-receipt-glow" pointerEvents="none">
+            <g
+              ref={creationTraceRef}
+              data-role="creation-traces"
+              fill="none"
+              stroke={canvasTheme.focusStroke ?? '#2563eb'}
+              strokeWidth={3}
+              strokeLinecap="round"
+            />
             {changeReceiptGlow.createdIds.map((id) => {
               const elem = elementMap[id]
               if (!elem || elem.type === 'connector' || elem.type === 'scene') return null
