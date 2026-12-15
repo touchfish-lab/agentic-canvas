@@ -153,10 +153,6 @@ export function ProviderSettingsSection({
     readonly text: string
   } | null>(null)
   const [testResult, setTestResult] = useState<ProviderTestResult | null>(null)
-  const [pingingId, setPingingId] = useState<string | null>(null)
-  const [pingByProfile, setPingByProfile] = useState<
-    Readonly<Record<string, { readonly ok: boolean; readonly text: string }>>
-  >({})
   const [statusMessage, setStatusMessage] = useState<{
     readonly kind: 'ok' | 'error'
     readonly text: string
@@ -353,36 +349,6 @@ export function ProviderSettingsSection({
       })
     } finally {
       setFetchingModels(false)
-    }
-  }
-
-  const handlePingProfile = async (profile: ProviderProfileView) => {
-    setPingingId(profile.id)
-    try {
-      const result = await testProviderConnection({
-        profileId: profile.id,
-        activePreset: profile.preset,
-        protocol: profile.protocol,
-        baseURL: profile.baseURL,
-        model: profile.model,
-      })
-      setPingByProfile((prev) => ({
-        ...prev,
-        [profile.id]: {
-          ok: result.ok,
-          text: result.ok ? `${result.latencyMs} ms` : result.message,
-        },
-      }))
-    } catch (error) {
-      setPingByProfile((prev) => ({
-        ...prev,
-        [profile.id]: {
-          ok: false,
-          text: error instanceof Error ? error.message : '连通性检测失败',
-        },
-      }))
-    } finally {
-      setPingingId((current) => (current === profile.id ? null : current))
     }
   }
 
@@ -598,7 +564,6 @@ export function ProviderSettingsSection({
         {savedProfiles.map((profile) => {
           const isActive = profile.id === settings?.activeProfileId
           const isSelected = !isNewProfile && profile.id === profileId
-          const ping = pingByProfile[profile.id]
           return (
             <div key={profile.id} className="provider-saved-entry">
               <button
@@ -612,23 +577,17 @@ export function ProviderSettingsSection({
                 <span>{profile.name}</span>
                 <span className="provider-saved-count">{profile.models.length}</span>
               </button>
-              <button
-                type="button"
-                className="provider-ping-btn"
-                data-testid={`saved-provider-ping-${profile.id}`}
-                disabled={controlsDisabled || pingingId !== null}
-                onClick={() => void handlePingProfile(profile)}
-              >
-                {pingingId === profile.id ? '测速中…' : '测速'}
-              </button>
-              {ping !== undefined && (
-                <span
-                  className={`provider-ping-badge${ping.ok ? ' is-ok' : ' is-error'}`}
-                  data-testid={`saved-provider-ping-result-${profile.id}`}
-                >
-                  {ping.text}
-                </span>
-              )}
+              <ProfilePing
+                key={JSON.stringify([
+                  profile.updatedAt,
+                  profile.baseURL,
+                  profile.model,
+                  profile.protocol,
+                  profile.preset,
+                ])}
+                profile={profile}
+                disabled={controlsDisabled}
+              />
             </div>
           )
         })}
@@ -750,7 +709,11 @@ export function ProviderSettingsSection({
             </div>
             <input
               id="provider-base-url"
-              type="url"
+              type="text"
+              inputMode="url"
+              ref={(field) => validateAddressField(field)}
+              autoCapitalize="none"
+              spellCheck={false}
               className="settings-text-input"
               data-testid="provider-base-url-input"
               placeholder={selectedPreset.defaultBaseURL}
@@ -810,7 +773,11 @@ export function ProviderSettingsSection({
             </div>
             <input
               id="provider-base-url"
-              type="url"
+              type="text"
+              inputMode="url"
+              ref={(field) => validateAddressField(field)}
+              autoCapitalize="none"
+              spellCheck={false}
               className="settings-text-input"
               data-testid="provider-base-url-input"
               placeholder={selectedPreset.defaultBaseURL}
@@ -1174,4 +1141,61 @@ function BaseUrlHint({
       )}
     </div>
   )
+}
+
+/** 每个档案版本独立管理请求。保存后重新挂载，旧响应无法覆盖新配置。 */
+function ProfilePing({ profile, disabled }: { profile: ProviderProfileView; disabled: boolean }) {
+  const [testing, setTesting] = useState(false)
+  const [ping, setPing] = useState<{ ok: boolean; text: string } | null>(null)
+  const test = async () => {
+    setTesting(true)
+    setPing(null)
+    try {
+      const result = await testProviderConnection({
+        profileId: profile.id,
+        activePreset: profile.preset,
+        protocol: profile.protocol,
+        baseURL: profile.baseURL,
+        model: profile.model,
+      })
+      setPing({ ok: result.ok, text: result.ok ? `${result.latencyMs} ms` : result.message })
+    } catch (error) {
+      setPing({ ok: false, text: error instanceof Error ? error.message : '连通性检测失败' })
+    } finally {
+      setTesting(false)
+    }
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="provider-ping-btn"
+        data-testid={`saved-provider-ping-${profile.id}`}
+        aria-label={`测速：${profile.name}（${profile.model}）`}
+        disabled={disabled || testing}
+        onClick={() => void test()}
+      >
+        {testing ? '测速中…' : '测速'}
+      </button>
+      <span role="status" aria-live="polite" aria-label={`${profile.name} 测速结果`}>
+        {ping !== null && (
+          <span
+            className={`provider-ping-badge${ping.ok ? ' is-ok' : ' is-error'}`}
+            data-testid={`saved-provider-ping-result-${profile.id}`}
+          >
+            {ping.text}
+          </span>
+        )}
+      </span>
+    </>
+  )
+}
+
+/** text 保留用户粘贴的空白；提交时沿用浏览器原有的 URL 合法性约束。 */
+function validateAddressField(field: HTMLInputElement | null) {
+  if (!field) return
+  const url = document.createElement('input')
+  url.type = 'url'
+  url.value = field.value
+  field.setCustomValidity(url.validationMessage)
 }

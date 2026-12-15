@@ -12,3 +12,7 @@
 
 - [x] 3.1 纯函数分支与组件测试
 - [x] 3.2 OpenSpec change `add-provider-config-diagnostics`
+
+## 评审回归
+
+- [x] 4.1 分档并行测速、作废旧结果、补无障碍播报与真实地址输入测试。

@@ -2,7 +2,7 @@
  * 服务商地址检测与档案测速（issue #297）。
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { diagnoseBaseUrl } from '../providerDiagnostics'
 import {
@@ -144,7 +144,13 @@ describe('服务商设置里的地址提示与测速（#297）', () => {
   it('已保存档案测速成功或失败都不改当前表单', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
       const body = JSON.parse(String(init?.body ?? '{}')) as { profileId?: string }
-      expect(body.profileId).toBe('p1')
+      expect(body).toMatchObject({
+        profileId: 'p1',
+        baseURL: profile.baseURL,
+        model: profile.model,
+        activePreset: profile.preset,
+        protocol: profile.protocol,
+      })
       expect(body).not.toHaveProperty('apiKey')
       return new Response(
         JSON.stringify({
@@ -160,6 +166,9 @@ describe('服务商设置里的地址提示与测速（#297）', () => {
     render(<ProviderSettingsSection settings={settings()} onSaved={vi.fn()} />)
     const baseUrl = screen.getByTestId('provider-base-url-input') as HTMLInputElement
     fireEvent.change(baseUrl, { target: { value: 'https://draft.example.com/v1' } })
+    fireEvent.change(screen.getByTestId('provider-model-input'), {
+      target: { value: 'draft-model' },
+    })
     fireEvent.click(screen.getByTestId('saved-provider-ping-p1'))
     expect(await screen.findByTestId('saved-provider-ping-result-p1')).toHaveTextContent('86 ms')
     expect(baseUrl.value).toBe('https://draft.example.com/v1')
@@ -207,4 +216,59 @@ describe('服务商设置里的地址提示与测速（#297）', () => {
       expect(button).not.toBeDisabled()
     })
   })
+})
+
+it('地址控件保留首尾空白，点击纠正后才写回', () => {
+  render(<ProviderSettingsSection settings={settings()} onSaved={vi.fn()} />)
+  const input = screen.getByTestId('provider-base-url-input')
+  const spaced = '  https://api.example.com/v1  '
+  fireEvent.change(input, { target: { value: spaced } })
+  expect(input).toHaveValue(spaced)
+  expect(screen.getByTestId('provider-base-url-diagnosis')).toHaveTextContent('首尾有空白')
+  fireEvent.click(screen.getByTestId('provider-base-url-correct'))
+  expect(input).toHaveValue(spaced.trim())
+  expect(input).toBeValid()
+  fireEvent.change(input, { target: { value: 'not a url' } })
+  expect(input).toBeInvalid()
+  fireEvent.change(input, { target: { value: 'https://api.example.com/v1/chat/completions' } })
+  expect(input).toBeValid()
+})
+
+it('两份档案独立测速，保存新版本后旧响应和旧徽标不再显示', async () => {
+  const p2 = { ...profile, id: 'p2', name: '备用网关' }
+  const load = (updatedAt: number) => (
+    <ProviderSettingsSection
+      settings={{ ...settings(), profiles: [{ ...profile, updatedAt }, p2] }}
+      onSaved={vi.fn()}
+    />
+  )
+  let finish!: (r: Response) => void
+  const success = (ms: number) => new Response(JSON.stringify({ ok: true, latencyMs: ms }))
+  vi.spyOn(globalThis, 'fetch')
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    .mockResolvedValueOnce(success(52))
+    .mockResolvedValueOnce(success(21))
+  const { rerender } = render(load(1))
+  fireEvent.click(screen.getByRole('button', { name: /测速：公司网关/ }))
+  const second = screen.getByRole('button', { name: /测速：备用网关/ })
+  expect(second).toBeEnabled()
+  fireEvent.click(second)
+  expect(await screen.findByTestId('saved-provider-ping-result-p2')).toHaveTextContent('52 ms')
+  expect(screen.getByTestId('saved-provider-ping-p1')).toBeDisabled()
+  rerender(load(2))
+  fireEvent.click(screen.getByTestId('saved-provider-ping-p1'))
+  const badge = await screen.findByTestId('saved-provider-ping-result-p1')
+  expect(badge.closest('[role="status"]')).toHaveTextContent('21 ms')
+  await act(async () => {
+    finish(success(99))
+  })
+  expect(screen.getByTestId('saved-provider-ping-result-p1')).toHaveTextContent('21 ms')
+  rerender(load(3))
+  expect(screen.queryByTestId('saved-provider-ping-result-p1')).toBeNull()
+  expect(screen.getByTestId('saved-provider-ping-result-p2')).toHaveTextContent('52 ms')
 })
