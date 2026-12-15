@@ -44,3 +44,31 @@ it('旧轮次开始时不清除等待期间新输入的文字、图片、技能�
   expect(result.current.activeSkill).toBeNull()
   expect(result.current.textAttachment.file).toBeNull()
 })
+
+it.each([
+  ['字符数恰好到上限', 'a'.repeat(64_000)],
+  ['多字节文件恰好 128 KiB', '📎'.repeat(32_768)],
+])('允许完整读入%s的文本', async (_, text) => {
+  const { result } = renderHook(useComposerDraft)
+  await act(async () => {
+    await result.current.textAttachment.read(codeFile(text))
+  })
+  expect(result.current.textAttachment.error).toBe('')
+  expect(result.current.textAttachment.file?.text === text).toBe(true)
+})
+
+it.each([
+  ['超出字符上限', 'x'.repeat(64_001), '64000'],
+  ['超出字节上限', '📎'.repeat(32_768) + 'x', '128'],
+  ['空白', '  \n\t', '纯文本'],
+  ['含 NUL', 'ab\0cd', '纯文本'],
+])('%s的文件不截断也不误用旧附件', async (_, text, error) => {
+  const { result } = renderHook(useComposerDraft)
+  await act(async () => {
+    await result.current.textAttachment.read(codeFile('先前附件'))
+    await result.current.textAttachment.read(codeFile(text))
+  })
+  expect(result.current.textAttachment.error).toContain(error)
+  expect(result.current.textAttachment.file).toBeNull()
+  expect(result.current.prepareSubmission('提问')?.text).toBe('提问')
+})

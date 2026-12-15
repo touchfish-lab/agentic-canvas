@@ -604,6 +604,7 @@ export function useAgentHarness(
               toolName: event.call.toolName,
               episode: event.episode,
               turnId: event.turnId,
+              input: event.call.input,
               inputSummary: summarizeInput(event.call.input),
               status: 'running',
               ...(event.step === undefined ? {} : { step: event.step }),

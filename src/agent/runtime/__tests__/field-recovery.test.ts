@@ -131,3 +131,44 @@ it('相同内容更换临时 ID 仍收敛，不同内容受编辑总量限制，
     }
   }
 })
+
+it.each([
+  ['web_search', { queries: ['  ', '"LOL S16"\n 赛程', '另一项'] }, '"LOL S16" 赛程'],
+  ['web_search', { queries: ['a'.repeat(47) + '🔎详情'] }, 'a'.repeat(47) + '🔎'],
+  ['research_web', { style: 'cinematic', topic: '「产品」 "发布会"' }, '「产品」 "发布会"'],
+  ['research_web', { topic: '  ' }, undefined],
+  ['search_elements', { query: '本地搜索' }, undefined],
+] as const)('搜索状态优先读取 %s 的完整入参 %j', (toolName, input, expected) => {
+  expect(
+    deriveLiveExecutionStatus([
+      {
+        toolName,
+        input,
+        status: 'running',
+        episode: 'e',
+        callId: 'w',
+        inputSummary: '{"queries":["被截断…',
+      },
+    ])?.query,
+  ).toBe(expected)
+})
+
+it.each([
+  [JSON.stringify({ query: '搜索 "时间表"' }), '搜索 "时间表"'],
+  [JSON.stringify({ keyword: '  第一天\n赛程  ' }), '第一天 赛程'],
+  ['{"queries":["未闭合…', undefined],
+  ['null', undefined],
+  ['{"queries":[123,{}]}', undefined],
+])('缺少原始搜索入参时只使用可解析的摘要 %s', (inputSummary, expected) => {
+  expect(
+    deriveLiveExecutionStatus([
+      {
+        toolName: 'web_search',
+        inputSummary,
+        status: 'running',
+        episode: 'e',
+        callId: 'w',
+      },
+    ])?.query,
+  ).toBe(expected)
+})

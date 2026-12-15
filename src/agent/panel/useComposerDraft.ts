@@ -1,5 +1,10 @@
 import { useCallback, createContext, useLayoutEffect, useRef, useContext, useState } from 'react'
-import { appendReference } from '../referenceAttachment'
+import {
+  appendReference,
+  REFERENCE_LIMIT_HINT,
+  REFERENCE_MAX_BYTES,
+  REFERENCE_MAX_CHARS,
+} from '../referenceAttachment'
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { CanvasSkill } from '../skills/catalog'
 
@@ -43,17 +48,21 @@ function useAttachmentDraft() {
     const token = ++version.current
     if (
       !/\.(?:[jt]sx?|py|go|rs|java|md|txt|json|ya?ml|sql|css|html|csv|c|cpp|sh)$/i.test(f.name) ||
-      f.size > 128 * 1024
+      f.size > REFERENCE_MAX_BYTES
     ) {
-      setError('请选择 128 KB 以内的代码或文本文件')
+      setError('请选择代码或文本文件，' + REFERENCE_LIMIT_HINT)
       return
     }
     setAttachmentState({ file: null, error: '', reading: true })
     try {
       const text = await f.text()
       if (token !== version.current) return
-      if (!text.trim() || text.includes('\0') || text.length > 32000) {
-        setError('请使用非空纯文本，最多 32000 字符')
+      if (!text.trim() || text.includes('\0')) {
+        setError('请使用非空纯文本文件')
+        return
+      }
+      if (text.length > REFERENCE_MAX_CHARS && Array.from(text).length > REFERENCE_MAX_CHARS) {
+        setError(REFERENCE_LIMIT_HINT)
         return
       }
       setAttachmentState({ file: { name: f.name, text }, error: '', reading: false })

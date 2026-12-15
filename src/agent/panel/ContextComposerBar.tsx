@@ -19,6 +19,7 @@ import {
   type CanvasSkill,
   type MentionedElementRef,
 } from '../skills/catalog'
+import { REFERENCE_LIMIT_HINT } from '../referenceAttachment'
 
 export type ComposerPopupMode = 'closed' | 'context' | 'mentions' | 'skills'
 
@@ -480,7 +481,7 @@ export function AddContextControl({
               type="button"
               role="menuitem"
               className="ctx-menu-item"
-              title="单文件最大 128 KB、32000 字符"
+              title={REFERENCE_LIMIT_HINT}
               onClick={() => {
                 onModeChange('closed')
                 onAttachText()

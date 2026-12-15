@@ -1,3 +1,8 @@
+/** 浏览器先检查字节数，读入后再按 Unicode 码点检查文本长度。 */
+export const REFERENCE_MAX_BYTES = 128 * 1024
+export const REFERENCE_MAX_CHARS = 64_000
+export const REFERENCE_LIMIT_HINT = `单文件最大 ${REFERENCE_MAX_BYTES / 1024} KiB、${REFERENCE_MAX_CHARS} 字符`
+
 /** 当前消息附带的参考文件。文件名保持单行，防止破坏正文与附件的边界。 */
 export function appendReference(prompt: string, file: { name: string; text: string }) {
   const name = file.name.replace(/[\r\n]/g, ' ')

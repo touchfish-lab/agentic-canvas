@@ -145,6 +145,26 @@ export function deriveActiveTurnId(
   return undefined
 }
 
+/** 搜索词可能含引号或反斜线，不能从截到一半的 JSON 用正则截取。 */
+function searchQuery(record: ExecutionRecordEntry): string | undefined {
+  if (record.toolName !== 'web_search' && record.toolName !== 'research_web') return
+  let input = record.input
+  if (!input) {
+    try {
+      const parsed: unknown = JSON.parse(record.inputSummary)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      input = parsed as Record<string, unknown>
+    } catch {
+      return
+    }
+  }
+  const queries = Array.isArray(input.queries) ? input.queries : []
+  const query = [...queries, input.query, input.keyword, input.topic].find(
+    (item): item is string => typeof item === 'string' && item.trim() !== '',
+  )
+  if (query) return Array.from(query.trim().replace(/\s+/gu, ' ')).slice(0, 48).join('')
+}
+
 /**
  * 推导运行中单行瞬态状态（issue #197）。
  *
@@ -195,14 +215,9 @@ export function deriveLiveExecutionStatus(
     step = Math.max(1, count)
   }
 
+  const query = searchQuery(target)
   return {
-    ...(['web_search', 'research_web'].includes(target.toolName)
-      ? {
-          query: target.inputSummary
-            .match(/(?:"(?:query|keyword|topic)"\s*:|"queries"\s*:\s*\[)\s*"([^"]+)/)?.[1]
-            ?.slice(0, 48),
-        }
-      : {}),
+    ...(query === undefined ? {} : { query }),
     toolName: target.toolName,
     step,
     episode: target.episode,

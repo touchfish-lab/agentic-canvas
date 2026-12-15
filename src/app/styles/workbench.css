@@ -862,6 +862,7 @@
 
 .command-bar-collapsed-pill {
   display: inline-flex;
+  max-width: min(100%, 24em);
   align-items: center;
   gap: 7px;
   height: 36px;
@@ -879,6 +880,12 @@
     border-color 140ms ease,
     background 140ms ease,
     transform 140ms ease;
+}
+
+.command-bar-collapsed-pill > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .command-bar-collapsed-pill:hover {

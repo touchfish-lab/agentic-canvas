@@ -53,7 +53,12 @@ import { parseProviderFailureMessage } from '../runtime/providerErrors'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import { LAUNCHER_PASTE_PROMPT_PREFIX } from './commandBarPrompt'
 import { LiveExecutionStatusRow } from './ExecutionLog'
-import { deriveActiveTurnId, deriveLiveExecutionStatus, findLatestLiveFailure } from './sessionView'
+import {
+  deriveActiveTurnId,
+  deriveLiveExecutionStatus,
+  findLatestLiveFailure,
+  formatLiveExecutionStatus,
+} from './sessionView'
 import type { UseAgentHarnessResult } from './useAgentHarness'
 
 const LAUNCHER_PLACEHOLDER = '描述想画的流程图、架构图或思维导图，也可直接粘贴文档内容…'
@@ -712,6 +717,8 @@ export function CanvasCommandBar({
         ? ` · 已选 ${effectiveReferencedElements.length} 项`
         : ''
     const hasCollapsedError = !busy && activeError !== null
+    const searchStatus =
+      busy && liveStatus?.query ? formatLiveExecutionStatus(liveStatus) : undefined
     return (
       <div
         className="canvas-command-bar is-collapsed"
@@ -725,10 +732,11 @@ export function CanvasCommandBar({
           className={`command-bar-collapsed-pill${hasCollapsedError ? ' has-error' : ''}`}
           data-testid="command-bar-expand-pill"
           aria-label="展开底部 AI 指令栏"
+          aria-description={searchStatus}
           title={
             hasCollapsedError
               ? (activeErrorFailure?.headline ?? activeError.message)
-              : '展开底部 AI 指令栏'
+              : (searchStatus ?? '展开底部 AI 指令栏')
           }
           onClick={() => {
             setCollapsed(false)
@@ -737,7 +745,11 @@ export function CanvasCommandBar({
         >
           {hasCollapsedError ? <AlertIcon size={14} /> : <SparklesIcon size={14} />}
           <span>
-            {busy ? 'AI 运行中…' : hasCollapsedError ? 'AI 指令 · 执行失败' : 'AI 指令'}
+            {busy
+              ? (searchStatus ?? 'AI 运行中…')
+              : hasCollapsedError
+                ? 'AI 指令 · 执行失败'
+                : 'AI 指令'}
             {selectedBadge}
           </span>
           <ChevronIcon size={13} className="command-bar-chevron is-up" />
