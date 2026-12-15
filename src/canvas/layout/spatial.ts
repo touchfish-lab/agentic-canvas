@@ -1,6 +1,7 @@
 import type { CanvasElement, ConnectorElement, Point } from '../../shared/element'
 import { computeConnectorPathPoints } from '../../shared/geometry'
 import {
+  connectorFontReady,
   connectorLabelBox,
   nearestLabelPoint,
   polylineMidpoint,
@@ -279,6 +280,7 @@ export function isDetour(points: readonly Point[]) {
 }
 type ElementMap = Readonly<Record<string, CanvasElement>>
 interface RoutedLayout {
+  readonly fontReady: boolean
   readonly paths: Map<ConnectorElement, readonly Point[]>
   readonly foreground: Set<ConnectorElement>
 }
@@ -296,14 +298,18 @@ export function routeEdge(edge: ConnectorElement, map: ElementMap) {
 
 function routedLayout(map: ElementMap) {
   const cached = layouts.get(map)
-  if (cached) return cached
+  if (cached && (cached.fontReady || !connectorFontReady())) return cached
   const paths = new Map<ConnectorElement, readonly Point[]>()
   const all = Object.values(map)
   for (const item of all) {
     if (item.type !== 'connector' || !map[item.fromId] || !map[item.toId]) continue
     paths.set(item, computeRoute(item, map))
   }
-  const layout = { paths, foreground: placeLabels(map, all, paths) }
+  const layout = {
+    paths,
+    fontReady: connectorFontReady(),
+    foreground: placeLabels(map, all, paths),
+  }
   layouts.set(map, layout)
   return layout
 }
@@ -343,10 +349,12 @@ function placeLabels(
     const obstacles = nodes.filter(
       (n) => n === from || n === to || (!encloses(n, from) && !encloses(n, to)),
     )
-    const labelAt = (p: Point) => {
-      const { x, y, width, height } = connectorLabelBox(p, edge.text!)
-      return { position: { x, y }, size: { width, height } }
-    }
+    // 同一条边的字形只需测量一次，沿折线试探位置时仅平移包围盒。
+    const { x, y, width, height } = connectorLabelBox({ x: 0, y: 0 }, edge.text!)
+    const labelAt = (p: Point) => ({
+      position: { x: p.x + x, y: p.y + y },
+      size: { width, height },
+    })
     const mid =
       edge.style.pathStyle === 'bezier' && !isDetour(path) && path.length > 2
         ? path[(path.length - 1) / 2]!
@@ -354,7 +362,6 @@ function placeLabels(
     const free = (box: Box) =>
       !obstacles.some((n) => overlaps(box, n, 2)) && !reserved.some((n) => overlaps(box, n, 4))
     // 后画的线与透明热区会盖住先画的标签，优先避开它们。没有位置时优先保住文字和节点净空。
-    const width = labelAt(mid).size.width
     const crossed = (box: Box, start = 0) => {
       for (let j = start; j < lines.length; j++) {
         if (j === index) continue

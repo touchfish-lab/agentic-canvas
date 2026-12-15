@@ -40,6 +40,8 @@ import {
 } from '../canvas/renderer/CanvasView'
 import { resolveLod } from '../canvas/renderer/lod'
 import { sceneChildrenBox } from '../canvas/renderer/sceneFrame'
+import { useLayoutElements } from '../canvas/renderer/useLayoutElements'
+import { connectorLabelFont } from '../canvas/layout/connectorGeometry'
 import { connectorLabelBox, resolveConnectorPath } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
@@ -2622,9 +2624,10 @@ function WorkspaceShell({
 
   const elements = Object.values(snapshot.document.elements)
   // 画布扩张、视口适应与滚轮平移共享同一份内容范围（含绕行连线及标签）。
+  const layoutElements = useLayoutElements(snapshot.document.elements)
   const contentBox = useMemo(
-    () => collectContentBox(Object.values(snapshot.document.elements)),
-    [snapshot.document],
+    () => collectContentBox(Object.values(layoutElements)),
+    [layoutElements],
   )
   const canvasSurface = useMemo(() => canvasSurfaceFromBox(contentBox), [contentBox])
   // 默认自动缩放始终以标准首屏画幅为基准：画布表面向外扩张时不突然改变当前缩放比例，由「适应」或视野跟随平滑响应
@@ -5953,6 +5956,10 @@ function WorkspaceShell({
                         initialValue={editorInitialText}
                         align={editorAlign}
                         fontSize={editorFontSize}
+                        {...(editorTargetId &&
+                        snapshot.document.elements[editorTargetId]?.type === 'connector'
+                          ? connectorLabelFont
+                          : {})}
                         allowEmpty={editorAllowEmpty}
                         canvasTheme={activePreset.canvas}
                         {...(editorSize === undefined

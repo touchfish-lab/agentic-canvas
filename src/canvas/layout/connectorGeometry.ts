@@ -1,5 +1,6 @@
 import type { AnchorPosition, Point } from '../../shared/element'
 import type { BoundingBox } from '../../shared/geometry'
+import { estimateTextWidth } from './measure'
 
 interface CubicBezierPoints {
   readonly start: Point
@@ -142,9 +143,39 @@ export function polylineMidpoint(points: readonly Point[]): Point {
   return points.at(-1) ?? { x: 0, y: 0 }
 }
 
+export const connectorLabelFont = {
+  fontSize: 12,
+  fontFamily: "'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+  fontWeight: 500,
+} as const
+
+const { fontFamily, fontSize, fontWeight } = connectorLabelFont
+const labelFont = fontWeight + ' ' + fontSize + 'px ' + fontFamily
+let labelContext: CanvasRenderingContext2D | null | undefined
+
+export function connectorFontReady() {
+  return typeof document === 'undefined' || !document.fonts || document.fonts.check(labelFont)
+}
+
+/** SVG 默认折叠空白。浏览器按实际字体测量，离线评测和无布局环境按中英文字宽估算。 */
+function measureLabel(text: string) {
+  if (!text) return 0
+  if (
+    labelContext === undefined &&
+    typeof CanvasRenderingContext2D !== 'undefined' &&
+    typeof document !== 'undefined'
+  ) {
+    labelContext = document.createElement('canvas').getContext('2d')
+    if (labelContext) labelContext.font = labelFont
+  }
+  const line = text.replace(/[ \t\n\r]+/g, ' ').trim()
+  const width = labelContext?.measureText(line).width ?? estimateTextWidth(line, fontSize)
+  return Math.max(36, Math.ceil(width) + 16)
+}
+
 /** 标签位于连线中点上方，渲染与视口适配共用同一包围盒。 */
 export function connectorLabelBox(mid: Point, text: string): BoundingBox {
-  const width = text === '' ? 0 : Math.min(220, Math.max(36, Array.from(text).length * 12 + 16))
+  const width = measureLabel(text)
   return { x: mid.x - width / 2, y: mid.y - 20, width, height: 20 }
 }
 

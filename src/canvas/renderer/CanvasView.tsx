@@ -1,3 +1,4 @@
+import { useLayoutElements } from './useLayoutElements'
 import { routeEdge, containers, connectorPaintOrder } from '../layout/spatial'
 /**
  * 画布 SVG 视图(任务 6.1, M1-F, M2 交互增强与视觉打磨)
@@ -1746,8 +1747,9 @@ export function CanvasView({
     width,
   ])
 
+  const layoutElements = useLayoutElements(snapshot.document.elements)
   const { displayMap, nodes, connectors, backgrounds, frames } = useMemo(() => {
-    const displayMap: Record<string, CanvasElement> = { ...snapshot.document.elements }
+    const displayMap: Record<string, CanvasElement> = { ...layoutElements }
     if (drag !== null) {
       if (drag.groupPeers !== undefined) {
         for (const [peerId, entry] of Object.entries(drag.groupPeers)) {
@@ -1793,7 +1795,7 @@ export function CanvasView({
       .filter((element) => element.type !== 'connector' && element.type !== 'scene')
       .sort((left, right) => nodeLayer(left) - nodeLayer(right))
     return { displayMap, connectors, nodes, backgrounds, frames: collectSceneFrames(displayMap) }
-  }, [snapshot.document.elements, drag, frameDrag])
+  }, [layoutElements, drag, frameDrag])
   const elementMap = displayMap
   const highlightedSet = useMemo(() => new Set(snapshot.highlightedIds), [snapshot.highlightedIds])
   const focusedId = snapshot.focusedId
@@ -1948,7 +1950,7 @@ export function CanvasView({
       group?.getAttribute('data-element-id') ??
       (!isZeroLayoutBackground
         ? (nodeAtPoint(point, '')?.id ??
-          findConnectorAtPoint(elementMap, connectors, point, 10)?.id ??
+          findConnectorAtPoint(elementMap, connectors, point, 10, lod !== 'far')?.id ??
           null)
         : null)
     if (hitId !== null) {

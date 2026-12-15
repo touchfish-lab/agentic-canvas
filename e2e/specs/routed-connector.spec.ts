@@ -166,3 +166,123 @@ for (const distance of [640, 212])
       expect(Math.abs(center - Number(horizontal[1]))).toBeLessThan(2)
     },
   )
+
+for (const [kind, value] of [
+  ['中文', '需要申请人重新上传个人身份证件与授权文件后进行人工审核'],
+  ['英文', 'REQUEST_STATUS_WAITING_FOR_ACCOUNT_VERIFICATION'],
+  ['中英混排', '重新提交申请并验证 ID 和 Authorization 令牌才能发布'],
+] as const) {
+  test(
+    '@F1.5 @F3.3 长' + kind + '标签按可见字形避开旁边卡片，适配、导出和编辑保持一致',
+    async ({ page }) => {
+      const a = buildShapeElement({ x: -170, y: 80 }, 'rectangle', '申请')
+      const b = buildShapeElement({ x: -170, y: 450 }, 'rectangle', '审核')
+      // 原标签宽度上限为 220，旧右边缘在 x=10，旁边的卡片不会触发旧避让。
+      const near = buildShapeElement({ x: 17, y: 265 }, 'rectangle', '已归档')
+      const line = buildConnectorElement(a, b, 'bottom', 'top', value)
+      const all = [a, b, near, line]
+      const group = page.locator('.canvas-frame [data-role="connector-label-group"]')
+      // 在备用字体已绘制一帧之后才放行字体请求，不能依靠手动适应或重新选中触发重算。
+      let delayed = false
+      if (kind === '英文') {
+        await page.route('**/noto-sans-sc-chinese-simplified-500-normal-*.woff2', async (route) => {
+          await group.waitFor({ state: 'attached' })
+          delayed = await group.evaluate(() => !document.fonts.check('500 12px "Noto Sans SC"'))
+          await route.continue()
+        })
+      }
+      await openSeededCanvasWorkspace(page, {
+        document: {
+          ...createEmptyCanvasDocument({ id: 'long-connector' }),
+          elements: Object.fromEntries(all.map((n) => [n.id, n])),
+        },
+        transactions: [buildUserCreateTransaction(all)],
+      })
+      await page.evaluate(async () => {
+        await document.fonts.ready
+      })
+      if (kind === '英文') expect(delayed).toBe(true)
+      await expect
+        .poll(() =>
+          group.evaluate(
+            (node) =>
+              node.querySelector('rect')!.getBBox().width -
+              node.querySelector('text')!.getBBox().width,
+          ),
+        )
+        .toBeGreaterThanOrEqual(12)
+      await page.getByTestId('zoom-fit-btn').click()
+      await expect(group).toBeInViewport({ ratio: 1 })
+      const geometry = await group.evaluate((node) => {
+        const bg = node.querySelector('rect')!
+        const text = node.querySelector('text')!
+        const box = bg.getBBox()
+        const ink = text.getBBox()
+        const frame = bg.ownerSVGElement!.viewBox.baseVal
+        const rect = bg.getBoundingClientRect()
+        const intersects = [...document.querySelectorAll('.canvas-frame [data-type="shape"]')].some(
+          (shape) => {
+            const card = shape.getBoundingClientRect()
+            return (
+              rect.left < card.right &&
+              rect.right > card.left &&
+              rect.top < card.bottom &&
+              rect.bottom > card.top
+            )
+          },
+        )
+        return {
+          x: box.x,
+          y: box.y,
+          width: box.width,
+          left: ink.x - box.x,
+          right: box.x + box.width - ink.x - ink.width,
+          surface: [box.x - frame.x, frame.x + frame.width - box.x - box.width],
+          intersects,
+          attributes: ['x', 'y', 'width', 'height'].map((key) => bg.getAttribute(key)),
+        }
+      })
+      expect(geometry.intersects).toBe(false)
+      expect(geometry.width).toBeGreaterThan(220)
+      for (const padding of [geometry.left, geometry.right]) {
+        expect(padding).toBeGreaterThanOrEqual(5)
+        expect(padding).toBeLessThan(13)
+      }
+      expect(Math.min(...geometry.surface)).toBeGreaterThan(0)
+      await openExportMenu(page)
+      const [file] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByTestId('export-svg-btn').click(),
+      ])
+      const downloaded = await page.evaluate(
+        (svg) => {
+          const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+          const rect = doc.querySelector('[data-role="connector-label-bg"]')!
+          return {
+            value: doc.querySelector('[data-role="connector-label"]')?.textContent,
+            attributes: ['x', 'y', 'width', 'height'].map((key) => rect.getAttribute(key)),
+          }
+        },
+        await readFile((await file.path())!, 'utf8'),
+      )
+      expect(downloaded).toEqual({ value, attributes: geometry.attributes })
+      await group.locator('text').dblclick()
+      const editor = page.getByTestId('inline-text-editor')
+      await expect(editor).toHaveValue(value)
+      const actual = await editor.evaluate((node) => {
+        const rect = node.getBoundingClientRect()
+        const inverse = node
+          .closest('.canvas-frame')!
+          .querySelector('svg')!
+          .getScreenCTM()!
+          .inverse()
+        const start = new DOMPoint(rect.left, rect.top).matrixTransform(inverse)
+        const end = new DOMPoint(rect.right, rect.bottom).matrixTransform(inverse)
+        return { x: start.x, y: (start.y + end.y) / 2, width: end.x - start.x }
+      })
+      expect(Math.abs(actual.x - geometry.x)).toBeLessThan(2)
+      expect(Math.abs(actual.y - geometry.y - 10)).toBeLessThan(2)
+      expect(Math.abs(actual.width - geometry.width)).toBeLessThan(2)
+    },
+  )
+}

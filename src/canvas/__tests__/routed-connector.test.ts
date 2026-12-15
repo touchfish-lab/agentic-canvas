@@ -1,3 +1,4 @@
+import { collectContentBox, computeCanvasSurfaceBounds } from '../canvasBounds'
 import { spatialWarnings } from '../../tools/insights/spatialWarnings'
 import { createEmptyCanvasDocument } from '../../shared/element'
 import { expect, it } from 'vitest'
@@ -260,4 +261,28 @@ it('先为短分支留位置，再沿长线调整标签，避免夹在卡片之�
   })
   expect(overlaps(boxes[0]!, boxes[1]!)).toBe(false)
   for (const box of boxes) for (const n of [a, b, c, d]) expect(overlaps(box, n)).toBe(false)
+})
+
+it('超长条件标签的内容范围、画板和远近景几何命中保持一致', () => {
+  const a = card('a', 0, 40)
+  const b = card('b', 0, 420)
+  const text = '需要申请人重新上传个人身份证件与授权文件后进行人工审核'
+  const line = edge('ab', a, b, text)
+  const map = { a, b, line }
+  const { mid } = resolveConnectorPath(line, routeEdge(line, map))
+  const box = connectorLabelBox(mid, text)
+  expect(box.width).toBe(text.length * 12 + 16)
+  expect(connectorLabelBox(mid, 'a'.repeat(text.length)).width).toBeLessThan(box.width)
+  const elements = [a, b, line]
+  const surface = computeCanvasSurfaceBounds(elements)
+  const content = collectContentBox(elements)!
+  expect(content.x).toBe(box.x)
+  expect(content.width).toBe(box.width)
+  expect(surface.x).toBeLessThan(box.x)
+  expect(surface.x + surface.width).toBeGreaterThan(box.x + box.width)
+  for (const x of [box.x + 4, box.x + box.width - 4]) {
+    const point = { x, y: box.y + box.height / 2 }
+    expect(findConnectorAtPoint(map, [line], point)?.id).toBe('ab')
+    expect(findConnectorAtPoint(map, [line], point, 10, false)).toBeNull()
+  }
 })

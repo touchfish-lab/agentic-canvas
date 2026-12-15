@@ -1,4 +1,5 @@
 import { splitLabelExpressions } from '../layout/measure'
+import { connectorLabelFont } from '../layout/connectorGeometry'
 import { readableInk } from '../layout/domain'
 import { routeEdge } from '../layout/spatial'
 /**
@@ -640,9 +641,7 @@ function ConnectorElementView({
             x={mid.x}
             y={mid.y - 6}
             textAnchor="middle"
-            fontSize={12}
-            fontFamily="'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
-            fontWeight={500}
+            {...connectorLabelFont}
             fill={canvasTheme.connectorLabelText}
           >
             {element.text}
