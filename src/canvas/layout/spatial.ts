@@ -1,5 +1,6 @@
 import type { CanvasElement, ConnectorElement, Point } from '../../shared/element'
 import { computeConnectorPathPoints } from '../../shared/geometry'
+import { connectorLabelBox, polylineMidpoint, sampleCubicBezier } from './connectorGeometry'
 
 type Box = Pick<CanvasElement, 'position' | 'size'>
 const right = (a: Box) => a.position.x + a.size.width
@@ -138,8 +139,9 @@ export function crosses(a: Point, b: Point, n: Box) {
   let lo = 0,
     hi = 1
   for (const axis of ['x', 'y'] as const) {
-    const min = n.position[axis],
-      max = axis === 'x' ? right(n) : bottom(n),
+    // 自动锚点的浮点误差可能让沿边线段落入框内约 1e-14px。
+    const min = n.position[axis] + 1e-7,
+      max = (axis === 'x' ? right(n) : bottom(n)) - 1e-7,
       d = b[axis] - a[axis]
     if (!d) {
       if (a[axis] <= min || a[axis] >= max) return false
@@ -153,47 +155,79 @@ export function crosses(a: Point, b: Point, n: Box) {
   return lo < hi
 }
 // 仅在直接绕行都受阻时使用。按障碍物边界之间的缝隙建网格，与画布像素尺寸无关。
-function gapRoute(start: Point, end: Point, boxes: readonly Box[]): Point[] | undefined {
-  function lanes(axis: 'x' | 'y') {
-    const extent = axis === 'x' ? right : bottom
-    const edges = [...new Set(boxes.flatMap((box) => [box.position[axis], extent(box)]))].sort(
-      (a, b) => a - b,
+function gapRoute(
+  start: Point,
+  end: Point,
+  boxes: readonly Box[],
+  blocked: readonly Box[],
+  normal: 'x' | 'y',
+  offset: number,
+  clearance: number,
+): Point[] | undefined {
+  // 拐入多折通道时优先在分配侧寻找可容纳标签的路线。仅为挡住原路线的卡片
+  // 增加横向或纵向留白，不能封死端点附近原本狭窄的进出口。
+  let remaining = 4096
+  if (blocked.length && (offset || clearance)) {
+    const dimension = normal === 'x' ? 'width' : 'height'
+    const padded = boxes.map((n) =>
+      !blocked.includes(n)
+        ? n
+        : {
+            position: { ...n.position, [normal]: n.position[normal] - clearance },
+            size: { ...n.size, [dimension]: n.size[dimension] + 2 * clearance },
+          },
     )
-    const values = new Set([start[axis], end[axis], edges[0]! - 24, edges.at(-1)! + 24])
-    for (let i = 1; i < edges.length; i++) values.add((edges[i - 1]! + edges[i]!) / 2)
-    return [...values].sort((a, b) => a - b)
+    const preferred = search(padded, offset)
+    if (preferred) return preferred
   }
-  const xs = lanes('x'),
-    ys = lanes('y')
-  const index = (point: Point) => ys.indexOf(point.y) * xs.length + xs.indexOf(point.x)
-  const point = (id: number) => ({ x: xs[id % xs.length]!, y: ys[Math.floor(id / xs.length)]! })
-  const first = index(start),
-    last = index(end)
-  const queue = [first]
-  const previous = new Map([[first, -1]])
-  // 限制密集画布上单条边的搜索开销，不可达时保留原候选及冲突回执。
-  for (let i = 0; i < queue.length && i < 4096; i++) {
-    const id = queue[i]!
-    const a = point(id)
-    if (id === last) {
-      const path: Point[] = []
-      for (let cursor = last; cursor !== -1; cursor = previous.get(cursor)!) {
-        const p = point(cursor)
-        const q = path.at(-1),
-          r = path.at(-2)
-        if (q && r && ((p.x === q.x && q.x === r.x) || (p.y === q.y && q.y === r.y))) path.pop()
-        path.push(p)
-      }
-      return path.reverse()
+  return search(boxes, 0)
+
+  function search(obstacles: readonly Box[], side: number) {
+    function lanes(axis: 'x' | 'y') {
+      const extent = axis === 'x' ? right : bottom
+      const edges = [
+        ...new Set(obstacles.flatMap((box) => [box.position[axis], extent(box)])),
+      ].sort((a, b) => a - b)
+      const values = new Set([start[axis], end[axis], edges[0]! - 24, edges.at(-1)! + 24])
+      for (let i = 1; i < edges.length; i++) values.add((edges[i - 1]! + edges[i]!) / 2)
+      const lanes = [...values].sort((a, b) => a - b)
+      if (axis !== normal || !side) return lanes
+      return lanes.filter((v) =>
+        side < 0 ? v <= Math.max(start[axis], end[axis]) : v >= Math.min(start[axis], end[axis]),
+      )
     }
-    const col = id % xs.length
-    for (const next of [id - 1, id + 1, id - xs.length, id + xs.length]) {
-      if (next < 0 || next >= xs.length * ys.length || previous.has(next)) continue
-      if (Math.abs((next % xs.length) - col) > 1) continue
-      const b = point(next)
-      if (boxes.some((box) => crosses(a, b, box))) continue
-      previous.set(next, id)
-      queue.push(next)
+    const xs = lanes('x'),
+      ys = lanes('y')
+    const index = (point: Point) => ys.indexOf(point.y) * xs.length + xs.indexOf(point.x)
+    const point = (id: number) => ({ x: xs[id % xs.length]!, y: ys[Math.floor(id / xs.length)]! })
+    const first = index(start),
+      last = index(end)
+    const queue = [first]
+    const previous = new Map([[first, -1]])
+    // 限制密集画布上单条边的搜索开销，不可达时保留原候选及冲突回执。
+    for (let i = 0; i < queue.length && remaining > 0; i++, remaining--) {
+      const id = queue[i]!
+      const a = point(id)
+      if (id === last) {
+        const path: Point[] = []
+        for (let cursor = last; cursor !== -1; cursor = previous.get(cursor)!) {
+          const p = point(cursor)
+          const q = path.at(-1),
+            r = path.at(-2)
+          if (q && r && ((p.x === q.x && q.x === r.x) || (p.y === q.y && q.y === r.y))) path.pop()
+          path.push(p)
+        }
+        return path.reverse()
+      }
+      const col = id % xs.length
+      for (const next of [id - 1, id + 1, id - xs.length, id + xs.length]) {
+        if (next < 0 || next >= xs.length * ys.length || previous.has(next)) continue
+        if (Math.abs((next % xs.length) - col) > 1) continue
+        const b = point(next)
+        if (obstacles.some((box) => crosses(a, b, box))) continue
+        previous.set(next, id)
+        queue.push(next)
+      }
     }
   }
 }
@@ -205,17 +239,21 @@ export function isDetour(points: readonly Point[]) {
 export function routeEdge(edge: ConnectorElement, map: Readonly<Record<string, CanvasElement>>) {
   const from = map[edge.fromId]!,
     to = map[edge.toId]!
-  const points = computeConnectorPathPoints(from, to, edge.fromAnchor, edge.toAnchor)
+  const base = computeConnectorPathPoints(from, to, edge.fromAnchor, edge.toAnchor)
+  const a = base[0]!,
+    b = base.at(-1)!
+  const points =
+    edge.style.pathStyle === 'bezier'
+      ? sampleCubicBezier(a, b, edge.fromAnchor, edge.toAnchor)
+      : base
   const all = Object.values(map)
   const peers = all.filter(
-    (n) =>
+    (n): n is ConnectorElement =>
       n.type === 'connector' &&
       ((n.fromId === from.id && n.toId === to.id) || (n.toId === from.id && n.fromId === to.id)),
   )
-  const offset =
-    peers.length > 1 ? (peers.findIndex((n) => n.id === edge.id) - (peers.length - 1) / 2) * 32 : 0
-  const a = points[0]!,
-    b = points.at(-1)!
+  const index = peers.findIndex((n) => n.id === edge.id)
+  const offset = index > -1 ? index - (peers.length - 1) / 2 : 0
   const horizontal = Math.abs(a.x - b.x) >= Math.abs(a.y - b.y)
   const obstacles = all.filter(
     (n) =>
@@ -227,32 +265,70 @@ export function routeEdge(edge: ConnectorElement, map: Readonly<Record<string, C
       !encloses(n, from) &&
       !encloses(n, to),
   )
-  const hits = (path: readonly Point[]) =>
-    obstacles.filter((n) => path.some((p, i) => i > 0 && crosses(path[i - 1]!, p, n)))
-  const blocked = hits(points)
-  const short = edge.text && Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < edge.text.length * 12 + 24
-  if (!blocked.length && !offset && !short) return points
-  const candidates: Point[][] = []
-  const lane = (v: number) =>
-    horizontal
-      ? [a, { x: a.x, y: v }, { x: b.x, y: v }, b]
-      : [a, { x: v, y: a.y }, { x: v, y: b.y }, b]
-  if (offset && !short) candidates.push(lane((horizontal ? a.y + b.y : a.x + b.x) / 2 + offset))
-  for (const boxes of [
-    [from, to, ...blocked],
-    [from, to, ...obstacles],
-  ]) {
-    const low =
-      Math.min(...boxes.map((n) => (horizontal ? n.position.y : n.position.x))) -
-      24 -
-      Math.abs(offset)
-    const high =
-      Math.max(...boxes.map((n) => (horizontal ? bottom(n) : right(n)))) + 24 + Math.abs(offset)
-    candidates.push(...(offset > 0 ? [lane(high), lane(low)] : [lane(low), lane(high)]))
+  const intersects = (path: readonly Point[], box: Box) =>
+    path.some((p, i) => i > 0 && crosses(path[i - 1]!, p, box))
+  // 菱形、圆形与显式中心锚点可能位于外接矩形内部，不能用该矩形封死出入口。
+  const endpoints = [from, to].filter((box, i) => {
+    const point = i === 0 ? a : b
+    return !crosses(point, point, box)
+  })
+  const blocked = obstacles.filter((n) => intersects(points, n))
+  const labelFits = (path: readonly Point[]) => {
+    if (!edge.text) return true
+    const { x, y, width, height } = connectorLabelBox(polylineMidpoint(path), edge.text)
+    const label = { position: { x, y }, size: { width, height } }
+    return ![from, to, ...obstacles].some((n) => overlaps(label, n, 2))
   }
+  if (
+    !blocked.length &&
+    !offset &&
+    labelFits(points) &&
+    !endpoints.some((n) => intersects(points, n))
+  )
+    return points
+  const width = Math.max(
+    connectorLabelBox(a, edge.text ?? '').width,
+    ...peers.map((n) => connectorLabelBox(a, n.text ?? '').width),
+  )
+  const candidates: Point[][] = []
+  // 首选两端主轴的近端走廊。端点错位时，另一方向可能是唯一不会切入卡片的路线。
+  for (const alongX of [horizontal, !horizontal]) {
+    const lane = (v: number) =>
+      alongX
+        ? [a, { x: a.x, y: v }, { x: b.x, y: v }, b]
+        : [a, { x: v, y: a.y }, { x: v, y: b.y }, b]
+    const spacing = alongX ? 32 : Math.max(32, width + 8)
+    const shift = offset * spacing
+    if (offset && alongX === horizontal)
+      candidates.push(lane((alongX ? a.y + b.y : a.x + b.x) / 2 + shift))
+    const clearance = (alongX ? 24 : Math.max(24, width / 2 + 8)) + Math.abs(shift)
+    for (const boxes of [
+      [from, to, ...blocked],
+      [from, to, ...obstacles],
+    ]) {
+      const low = Math.min(...boxes.map((n) => (alongX ? n.position.y : n.position.x))) - clearance
+      const high = Math.max(...boxes.map((n) => (alongX ? bottom(n) : right(n)))) + clearance
+      // 若一侧被端点挡住，反向边在同侧使用更外层的走廊，避免再次重合。
+      const extra = offset ? spacing * Math.ceil(peers.length / 2) : 0
+      if (offset > 0) candidates.push(lane(high), lane(low - extra))
+      else candidates.push(lane(low), lane(high + extra))
+      if (blocked.length === obstacles.length) break
+    }
+  }
+  const boxes = [...endpoints, ...obstacles]
+  let fallback: Point[] | undefined
+  for (const candidate of candidates) {
+    if (boxes.some((n) => intersects(candidate, n))) continue
+    fallback ??= candidate
+    if (labelFits(candidate)) {
+      detours.add(candidate)
+      return candidate
+    }
+  }
+  const clearance = width || offset ? (horizontal ? 24 : Math.max(24, width / 2 + 8)) : 0
   const path =
-    candidates.find((p) => !hits(p).length) ??
-    gapRoute(a, b, [from, to, ...obstacles]) ??
+    fallback ??
+    gapRoute(a, b, boxes, blocked, horizontal ? 'y' : 'x', offset, clearance) ??
     candidates[0]!
   detours.add(path)
   return path

@@ -1,0 +1,126 @@
+import { spatialWarnings } from '../../tools/insights/spatialWarnings'
+import { createEmptyCanvasDocument } from '../../shared/element'
+import { expect, it } from 'vitest'
+import type { ShapeElement, ConnectorElement } from '../../shared/element'
+import { buildShapeElement, buildConnectorElement } from '../interactions/userTransactions'
+import { findConnectorAtPoint } from '../interactions/connectorEditing'
+import { routeEdge, crosses, overlaps } from '../layout/spatial'
+import { connectorLabelBox, resolveConnectorPath } from '../renderer/connectorPath'
+
+function card(id: string, x: number, y: number): ShapeElement {
+  return { ...buildShapeElement({ x, y }, 'rectangle', id), id }
+}
+function edge(id: string, from: ShapeElement, to: ShapeElement, text: string): ConnectorElement {
+  return { ...buildConnectorElement(from, to, 'auto', 'auto', text), id }
+}
+
+it('短边与斜向错位时，单向及双向线均避开卡片并为标签留出独立空间', () => {
+  const a = card('a', 100, 100)
+  for (const vertical of [true, false]) {
+    for (const gap of [16, 24, 40, 80, 120, 192, 256]) {
+      for (const offset of [0, 12, 36, 50, 80, 130, 200, 300]) {
+        const b = card(
+          'b',
+          100 + (vertical ? offset : 140 + gap),
+          100 + (vertical ? 80 + gap : offset),
+        )
+        const e = edge('e', a, b, '批准后继续处理')
+        const f = edge('f', b, a, '驳回后退回审批处')
+        for (const edges of [[e], [e, f]]) {
+          const labels: Pick<ShapeElement, 'position' | 'size'>[] = []
+          const map = { a, b, ...Object.fromEntries(edges.map((c) => [c.id, c])) }
+          for (const c of edges) {
+            const ctx = JSON.stringify({ vertical, gap, offset, edge: c.id, count: edges.length })
+            const points = routeEdge(c, map)
+            const { mid } = resolveConnectorPath(c, points)
+            const { x, y, width, height } = connectorLabelBox(mid, c.text!)
+            const label = { position: { x, y }, size: { width, height } }
+            for (const node of [a, b]) {
+              expect(
+                points.slice(1).some((p, i) => crosses(points[i]!, p, node)),
+                ctx,
+              ).toBe(false)
+              expect(overlaps(label, node), ctx).toBe(false)
+            }
+            expect(
+              labels.some((p) => overlaps(label, p)),
+              ctx,
+            ).toBe(false)
+            labels.push(label)
+          }
+        }
+      }
+    }
+  }
+})
+
+it('平滑线只因真实曲线受阻而绕行，空白处双击回退区与曲线一致', () => {
+  const a = card('a', 0, 0)
+  const b = card('b', 740, 400)
+  const c = {
+    ...buildConnectorElement(a, b, 'right', 'left'),
+    id: 'c',
+    style: { pathStyle: 'bezier' as const },
+  }
+  // 两端 (140,40) 与 (740,440)，控制点为 (260,40)、(620,440)。
+  // t=0.25 处为 (267.5,102.5)，正交路径此处仍在 y=40。
+  const point = { x: 267.5, y: 102.5 }
+  const obstacle = { ...card('n', 247, 82), size: { width: 40, height: 40 } }
+  const obstructed = { a, b, c, n: obstacle }
+  const clear = { a, b, c, n: { ...obstacle, position: { x: 247, y: 20 } } }
+  const path = routeEdge(c, obstructed)
+  expect(resolveConnectorPath(c, path).isBezier).toBe(false)
+  expect(path.slice(1).some((p, i) => crosses(path[i]!, p, obstacle))).toBe(false)
+  expect(resolveConnectorPath(c, routeEdge(c, clear)).isBezier).toBe(true)
+  expect(findConnectorAtPoint(clear, [c], point)?.id).toBe('c')
+  expect(findConnectorAtPoint({ a, b, c }, [c], { x: 267.5, y: 40 })).toBeNull()
+})
+
+it('错位卡片只剩同侧走廊时，反向边另选外层，长短标签不会叠在一起', () => {
+  const a = { ...card('a', 80, 120), size: { width: 178, height: 165 } }
+  const b = { ...card('b', 279, 38), size: { width: 107, height: 65 } }
+  const e = edge('e', a, b, '是')
+  const f = edge('f', b, a, '审批失败后退回上级重新核验资料')
+  const map = { a, b, e, f }
+  const positions = [e, f].map((c) => resolveConnectorPath(c, routeEdge(c, map)).mid)
+  expect(Math.abs(positions[0]!.y - positions[1]!.y)).toBeGreaterThanOrEqual(20)
+})
+
+it('贴着卡片外沿的浮点误差不算穿过，真实穿过仍检出', () => {
+  const n = { ...card('n', 260, -107), size: { width: 143, height: 116 } }
+  const start = { x: 125, y: 9 - Number.EPSILON * 32 }
+  expect(crosses(start, { x: 281, y: start.y }, n)).toBe(false)
+  expect(crosses(start, { x: 281, y: 8.9 }, n)).toBe(true)
+})
+
+it.each([false, true])('多折路径延续双向分道，转置=%s', (transpose) => {
+  function node(id: string, x: number, y: number) {
+    const result = card(id, x, y)
+    return transpose
+      ? { ...result, position: { x: y, y: x }, size: { width: 80, height: 140 } }
+      : result
+  }
+  const a = node('a', 0, 160)
+  const c = node('c', 600, 160)
+  const obstacles = [node('middle', 300, 160), node('up', 40, 72), node('down', 40, 248)]
+  const ac = edge('ac', a, c, '写入')
+  const ca = edge('ca', c, a, '读出')
+  const nodes = [a, c, ...obstacles]
+  const map = Object.fromEntries([...nodes, ac, ca].map((n) => [n.id, n]))
+  const axis = transpose ? 'x' : 'y'
+  const centers = [ac, ca].map((line) => {
+    const path = routeEdge(line, map)
+    expect(path.length).toBeGreaterThan(4)
+    const { mid } = resolveConnectorPath(line, path)
+    const { x, y, width, height } = connectorLabelBox(mid, line.text!)
+    const label = { position: { x, y }, size: { width, height } }
+    for (const n of nodes) {
+      expect(path.slice(1).some((p, i) => crosses(path[i]!, p, n))).toBe(false)
+      expect(overlaps(label, n)).toBe(false)
+    }
+    return mid[axis]
+  })
+  expect(Math.min(...centers)).toBeLessThan(160)
+  expect(Math.max(...centers)).toBeGreaterThan(240)
+  expect(spatialWarnings({ ...createEmptyCanvasDocument(), elements: map })).toEqual([])
+})
