@@ -244,3 +244,137 @@ describe('离线删除连线（#331）', () => {
     expect(mentioned.elements).toEqual(selection.elements)
   })
 })
+
+describe('删除指令中提及补线或明确并列的连线（#332）', () => {
+  it.each(['请清空全部元素和连线', '删除所有节点及连线。', '请移除所有画布元素与连接线'])(
+    '%s 沿用节点和级联删除',
+    async (message) => {
+      const { cards, edges } = flow(3)
+      const result = await run(message, [...cards, ...edges])
+      expect(result.calls).toMatchObject([
+        { toolName: 'delete_elements', input: { elementIds: cards.map((c) => c.id) } },
+      ])
+      expect(result.elements).toEqual({})
+      expect(result.transactions).toHaveLength(1)
+    },
+  )
+
+  it.each(['请删除选中的元素，并补齐连线', '清除所选节点并补充连线。', '请清空全部元素和连线'])(
+    '%s 不扩大到选区外，提及优先',
+    async (message) => {
+      const { cards, edges } = flow(4)
+      const items = [...cards, ...edges]
+      const selected = await run(message, items, ['card0'])
+      expect(selected.calls).toMatchObject([
+        { toolName: 'delete_elements', input: { elementIds: ['card0'] } },
+      ])
+      expect(selected.elements).toEqual(byId([...cards.slice(1), ...edges.slice(1)]))
+      const mentioned = await run('针对元素 矩形「步骤3」：' + message, items, ['card0'], ['card3'])
+      expect(mentioned.calls).toMatchObject([
+        { toolName: 'delete_elements', input: { elementIds: ['card3'] } },
+      ])
+      expect(mentioned.elements).toEqual(byId([...cards.slice(0, 3), ...edges.slice(0, 2)]))
+      if (message.includes('补')) expect(selected.text).toContain('未执行补线')
+    },
+  )
+
+  it('没有选区时要求用户选中目标，不顺带补线', async () => {
+    const { cards } = flow(3)
+    const result = await run('请删除选中的元素，并补齐连线', cards)
+    expect(result.calls).toEqual([])
+    expect(result.text).toContain('待删除元素')
+    expect(result.transactions).toHaveLength(0)
+    expect(result.elements).toEqual(byId(cards))
+  })
+
+  it('清除重复节点并补充连线仍由体检流程处理', async () => {
+    const { cards, edges } = flow(4)
+    const items = [...cards.map((card) => ({ ...card, text: '相同的步骤' })), edges[0]!]
+    const result = await run('清除重复节点并补充连线', items)
+    const names = result.calls.map((c) => c.toolName)
+    expect(names[0]).toBe('inspect_canvas')
+    expect(names).toContain('connect_elements')
+    expect(names).toContain('update_elements')
+    expect(names).not.toContain('delete_elements')
+    const nodes = Object.values(result.elements).filter((item) => item.type === 'shape')
+    expect(nodes).toHaveLength(4)
+    expect(new Set(nodes.map((item) => item.text)).size).toBe(4)
+  })
+
+  it.each([
+    '请删除选中的元素，并补齐连线吗？',
+    '请不要删除选中的元素，并补齐连线',
+    '删除选中的红色连线，并补齐连线',
+    '删除两条连线，并补齐连线',
+    '清除重复节点并补充连线，保留最后一条',
+    '不要清除重复节点并补充连线',
+    '清空全部元素和连线吗？',
+    '清空全部元素和两条连线',
+    '删除所有节点和连线，保留第一张卡片',
+    '只删除所有节点之间的连线',
+    '删除选中的元素对应的连线，并补齐连线',
+  ])('%s 不执行删除、补线或自动修复', async (message) => {
+    const { cards, edges } = flow(3)
+    const items = [...cards, edges[0]!]
+    for (const scope of [[], ['card0', 'edge0']]) {
+      const result = await run(message, items, scope)
+      expect(result.calls).toEqual([])
+      expect(result.elements).toEqual(byId(items))
+      expect(result.transactions).toHaveLength(0)
+    }
+  })
+})
+
+it.each([
+  ['重复节点', '请删除选中的元素，并补齐连线', 'card0'],
+  ['变更汇报', '请清空全部元素和连线', 'card0'],
+  ['体检', '清空连线', 'edge0'],
+  ['汇报', '清空连线', 'edge0'],
+  ['体检', '删除选中的元素', 'card0'],
+])('提及名称「%s」不会把「%s」改成体检或历史总结', async (label, instruction, target) => {
+  const { cards, edges } = flow(4)
+  const result = await run(
+    '针对元素 「' + label + '」：' + instruction,
+    [...cards, ...edges],
+    ['card2'],
+    [target],
+  )
+  expect(result.calls).toMatchObject([
+    { toolName: 'delete_elements', input: { elementIds: [target] } },
+  ])
+  expect(result.elements).toEqual(
+    byId([...(target === 'card0' ? cards.slice(1) : cards), ...edges.slice(1)]),
+  )
+})
+
+it.each([
+  '针对元素 矩形「风险：等待复查」：',
+  '针对元素 矩形「TODO: 体检」：',
+  '针对元素 矩形「重复：删除连线」、矩形「处理: 变更」：',
+])('标题内冒号不改变指令边界 %s', async (prefix) => {
+  const { cards, edges } = flow(4)
+  const result = await run(
+    prefix + '请删除选中的元素，并补齐连线',
+    [...cards, ...edges],
+    ['card0'],
+    ['card1'],
+  )
+  expect(result.calls).toMatchObject([
+    { toolName: 'delete_elements', input: { elementIds: ['card1'] } },
+  ])
+  expect(result.elements).toEqual(byId([cards[0]!, ...cards.slice(2), edges[2]!]))
+})
+
+it('含有冒号和清空意图的标题不触发删除', async () => {
+  const { cards, edges } = flow(3)
+  const items = [...cards, ...edges]
+  const result = await run(
+    '针对元素 矩形「操作：清空全部元素和连线」：请介绍这些元素',
+    items,
+    ['card1'],
+    ['card0'],
+  )
+  expect(result.calls.filter((c) => c.toolName === 'delete_elements')).toHaveLength(0)
+  expect(result.transactions).toHaveLength(0)
+  expect(result.elements).toEqual(byId(items))
+})

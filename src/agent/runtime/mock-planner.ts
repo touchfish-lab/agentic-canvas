@@ -17,7 +17,11 @@ import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { CanvasInspectionReport } from '../../tools/insights/rule-engine'
 import { matchInlineQuickAction } from '../skills/inlineQuickActions'
 import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mock'
-import { connectorDeletionScope, elementDeletionScope } from './mock-connector-delete'
+import {
+  allowsContextDeletion,
+  parseDeletionRequest,
+  type DeletionRequest,
+} from './mock-connector-delete'
 
 export interface SmartMockPlannerDeps {
   readonly getSnapshot: () => CanvasStoreSnapshot
@@ -492,7 +496,8 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     const message = ctx.input.message.trim()
     // 剥离 composePromptWithContext 自动拼接的「针对元素 …：」前缀，避免元素可读名（如「左上角的连线」）
     // 命中连线/排布/只读问答等意图正则而误判用户真实指令
-    const intentMessage = message.replace(/^针对元素[^：:]+[：:]\s*/, '')
+    // 标题「风险：待确认」内部也有冒号，仅引号外的冒号结束提及前缀。
+    const intentMessage = message.replace(/^针对元素(?:[^「：:\r\n]|「[^」\r\n]*」)+[：:]\s*/u, '')
     let callSeq = 0
     const nextCall = (toolName: string, input: Readonly<Record<string, unknown>>): ToolCall => {
       callSeq += 1
@@ -508,12 +513,49 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     const stepsInOrder = chain?.[2]?.split(/→|->/u).map((step) => step.trim())
     // 流程图的步骤名称不参与删除意图判断。遇到无法确定范围的请求，先于其他写入分支返回。
     const validChain = stepsInOrder && stepsInOrder.length >= 2 && stepsInOrder.every(Boolean)
-    const connectorScope = validChain ? undefined : connectorDeletionScope(intentMessage)
-    if (connectorScope === 'unclear') {
+    const deletion = validChain ? undefined : parseDeletionRequest(intentMessage)
+    if (deletion === 'unclear') {
       yield {
         kind: 'say',
         text: '无法确定要删除哪些连线，画布没有改动。请选中目标后发送「删除选中的连线」，或明确发送「清空连线」。',
       }
+      return
+    }
+    const mentionedIds = (deps.getMentionedIds?.() ?? []).filter(
+      (id) => typeof id === 'string' && id.trim() !== '',
+    )
+
+    async function deleteReply(request: DeletionRequest): Promise<string> {
+      const snapshot = deps.getSnapshot()
+      const { elements } = snapshot.document
+      // 先固定范围再过滤类型。提及失效或选区中没有连线时不能回退全图。
+      const hasMention = mentionedIds.length > 0 || message !== intentMessage
+      const scopedIds = hasMention ? mentionedIds : snapshot.selectedIds
+      const wholeCanvas = !hasMention && scopedIds.length === 0 && request.scope === 'all'
+      const candidates = wholeCanvas ? Object.keys(elements) : [...new Set(scopedIds)]
+      const deleteIds = candidates.filter((id) => {
+        const el = elements[id]
+        if (!el || el.sceneId !== undefined) return false
+        if (request.target === 'connectors') return el.type === 'connector'
+        return !wholeCanvas || el.type !== 'connector'
+      })
+      if (deleteIds.length === 0) {
+        return request.target === 'connectors'
+          ? '当前范围内没有可单独删除的连线。请选中或 @ 提及目标连线，或明确发送「清空连线」。'
+          : '请先选中、@ 提及待删除元素，或明确说明「清空全部元素」。'
+      }
+      const removedNames = elementNames(snapshot.document, deleteIds)
+      const result = await ctx.callTool(nextCall('delete_elements', { elementIds: deleteIds }))
+      if (!result.ok) return `删除未执行：${result.message}`
+      const followUp = request.pendingLinks
+        ? '。本轮未执行补线，请选中需连接的节点后发送「补齐连线」。'
+        : ''
+      return `${result.summary ?? `已删除 ${deleteIds.length} 个元素`}。移除元素：${removedNames}${followUp}`
+    }
+
+    // 明确删除按剥离了提及名称的指令处理，元素名称中的「体检」「汇报」不能劫持这一轮。
+    if (deletion) {
+      yield { kind: 'say', text: await deleteReply(deletion) }
       return
     }
     if (validChain) {
@@ -802,14 +844,10 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       return
     }
 
-    const mentionedIds = (deps.getMentionedIds?.() ?? []).filter(
-      (id) => typeof id === 'string' && id.trim() !== '',
-    )
-
+    // 兼容旧的按选区删除，也只读剥离提及后的指令，不能再次把标题里的冒号当作分隔符。
     const isExplicitDeleteIntent =
-      connectorScope !== undefined ||
-      /^(?:(?:嗨[^，,。]*[，,]?)?(?:请|帮我|麻烦)?\s*)?(?:针对元素[^：:]+[：:]\s*)?(?:请|帮我|麻烦)?\s*(?:批量)?(?:删除|移除|清除|清空)/.test(
-        message,
+      /^(?:(?:嗨[^，,。]*[，,]?)?(?:请|帮我|麻烦)?\s*)?(?:请|帮我|麻烦)?\s*(?:批量)?(?:删除|移除|清除|清空)/u.test(
+        intentMessage,
       )
 
     const hasExplicitToolIntent =
@@ -897,47 +935,12 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       return
     }
 
-    // 3.5 显式删除指令（支持 @ 提及、选区或显式清空画布，触发真实 delete_elements 工具与批量删除保护）
+    // 3.5 兼容「删除左边的节点」等依赖提及或选区的表述，禁止扩大到整图。
     if (isExplicitDeleteIntent) {
-      const snapshot = deps.getSnapshot()
-      const elements = snapshot.document.elements
-      // 先固定操作范围再按类型过滤。提及失效、选区只有节点时都不能扩大到整图。
-      const hasMention = mentionedIds.length > 0 || message !== intentMessage
-      const scopedIds = hasMention ? mentionedIds : snapshot.selectedIds
-      const scope = connectorScope ?? elementDeletionScope(intentMessage)
-      if (scope === 'unclear') {
-        yield {
-          kind: 'say',
-          text: '无法确定删除范围，画布没有改动。请先选中或 @ 提及要删除的元素。',
-        }
-        return
-      }
-      const wholeCanvas = !hasMention && scopedIds.length === 0 && scope === 'all'
-      const candidates = wholeCanvas ? Object.keys(elements) : [...new Set(scopedIds)]
-      const deleteIds = candidates.filter((id) => {
-        const el = elements[id]
-        if (!el || el.sceneId !== undefined) return false
-        if (connectorScope) return el.type === 'connector'
-        return !wholeCanvas || el.type !== 'connector'
-      })
-      if (deleteIds.length === 0) {
-        yield {
-          kind: 'say',
-          text: connectorScope
-            ? '当前范围内没有可单独删除的连线。请选中或 @ 提及目标连线，或明确发送「清空连线」。'
-            : '请先选中、@ 提及待删除元素，或明确说明「清空全部元素」。',
-        }
-        return
-      }
-      // 元素删除后无法再取名称：先记下，回复里用名称指代
-      const removedNames = elementNames(snapshot.document, deleteIds)
-      const result = await ctx.callTool(nextCall('delete_elements', { elementIds: deleteIds }))
-      yield {
-        kind: 'say',
-        text: result.ok
-          ? `${result.summary ?? `已删除 ${deleteIds.length} 个元素`}。移除元素：${removedNames}`
-          : `删除未执行：${result.message}`,
-      }
+      const text = allowsContextDeletion(intentMessage)
+        ? await deleteReply({ target: 'elements', scope: 'context' })
+        : '无法确定删除范围，画布没有改动。请先选中或 @ 提及要删除的元素。'
+      yield { kind: 'say', text }
       return
     }
 

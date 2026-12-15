@@ -12,12 +12,12 @@ import {
   SESSIONS_STORAGE_KEY,
 } from '../helpers/workbench'
 
-async function openFlow(page: Page, count: number) {
+async function openFlow(page: Page, count: number, secondTitle = '阶段1') {
   const cards = Array.from({ length: count }, (_, i) => ({
     ...buildShapeElement(
       { x: 80 + (i % 4) * 220, y: 60 + Math.floor(i / 4) * 156 },
       'rectangle',
-      '阶段' + i,
+      i === 1 ? secondTitle : '阶段' + i,
     ),
     id: 'card' + i,
   }))
@@ -100,4 +100,63 @@ test('@F4.7 颜色与方向限定不应删除两个端点或生成审批，刷�
   await page.reload()
   await expect(rendered).toHaveCount(3)
   await expect.poll(stored).toEqual(elements)
+})
+
+test('@F4.7 明确清空元素和连线保留审批，附带补线时只删除选中节点与级联边', async ({ page }) => {
+  const { rendered, elements, stored } = await openFlow(page, 4)
+  const guard = page.getByTestId('delete-guard')
+  await sendPromptInRightAgent(page, '请清空全部元素和连线')
+  await expect(guard).toContainText('将删除 4 个元素')
+  await expect(guard).toContainText('3 条连线')
+  await page.getByTestId('delete-guard-cancel').click()
+  await expect(guard).toHaveCount(0)
+  await expect(page.getByTestId('right-workbench')).toContainText(/用户取消批量删除|拒绝/)
+  await expect.poll(stored).toEqual(elements)
+
+  // 选择中间的一个节点，只有它和两条关联边进入确认，其他端点不参与。
+  await page.getByTestId('drawer-close-btn').click()
+  await page.locator('.canvas-frame svg g[data-element-id="card1"]').click()
+  await sendPromptInRightAgent(page, '请删除选中的元素，并补齐连线')
+  await expect(guard).toContainText('将删除 1 个元素')
+  await expect(guard).toContainText('2 条连线')
+  await page.getByTestId('delete-guard-confirm').click()
+  await expect(page.getByTestId('right-workbench')).toContainText('未执行补线')
+  const expected = Object.fromEntries(
+    Object.entries(elements).filter(([id]) => !['card1', 'edge0', 'edge1'].includes(id)),
+  )
+  await expect(rendered).toHaveCount(4)
+  await expect.poll(stored).toEqual(expected)
+  await page.reload()
+  await expect(rendered).toHaveCount(4)
+  await expect.poll(stored).toEqual(expected)
+})
+
+test('@F4.7 提及名称里的冒号与清空命令不触发删除，显式删除只影响提及的节点', async ({ page }) => {
+  const { rendered, elements, stored } = await openFlow(page, 4, '操作：清空全部元素和连线')
+  await page.locator('.canvas-frame svg g[data-element-id="card0"]').click()
+  await ensureRightDrawerOpen(page)
+  const drawer = page.getByTestId('right-workbench')
+  const guard = page.getByTestId('delete-guard')
+  const mention = async () => {
+    await drawer.locator('textarea[data-agent-input]').fill('@')
+    await drawer.getByTestId('mention-option-card1').click()
+    await expect(drawer.getByTestId('mention-chip-card1')).toContainText('操作：清空全部元素和连线')
+  }
+  await mention()
+  await sendPromptInRightAgent(page, '请介绍这些元素')
+  await expect(drawer).toContainText('针对提及的 1 个画布元素')
+  await expect(guard).toHaveCount(0)
+  await expect(page.getByTestId('exec-episode-summary')).toHaveCount(0)
+  await expect.poll(stored).toEqual(elements)
+  await mention()
+  await sendPromptInRightAgent(page, '请删除选中的元素，并补齐连线')
+  await expect(guard).toContainText('将删除 1 个元素 · 级联 2 条连线')
+  await page.getByTestId('delete-guard-confirm').click()
+  await expect(rendered).toHaveCount(4)
+  await expect.poll(stored).toEqual({
+    card0: elements.card0,
+    card2: elements.card2,
+    card3: elements.card3,
+    edge2: elements.edge2,
+  })
 })
