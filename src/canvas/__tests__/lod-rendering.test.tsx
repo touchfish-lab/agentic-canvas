@@ -145,12 +145,20 @@ describe('LOD 常量驱动纯函数（#200）', () => {
     expect(lodLabelFontSize(14, 1.2, 'near')).toBe(14)
   })
 
+  it('远景未封顶时，字号和标签尺寸共同按视口比例的倒数放大', () => {
+    const base = 6
+    const lod = resolveLod(0.2)
+    const fontSize = lodLabelFontSize(base, 0.2, lod)
+    expect(fontSize).toBe(30)
+    expect(lodLabelScale(base, 0.2, lod)).toBe(fontSize / base)
+  })
+
   it('大标题在远景不缩小，foreignObject 不压缩到原尺寸以下', () => {
     expect(lodLabelFontSize(88, 0.2, 'far')).toBe(88)
     expect(lodLabelScale(88, 0.2, 'far')).toBe(1)
     expect(lodLabelFontSize(34, 0.2, 'far')).toBe(34)
     expect(lodLabelScale(34, 0.2, 'far')).toBe(1)
-    // 小字号仍按 1/scale 补偿，放大倍数与字号补偿同源
+    // 14px 在 20% 下已触及上限，标签放大倍数也受同一个上限约束。
     expect(lodLabelFontSize(14, 0.2, 'far')).toBe(LOD_FAR_FONT_SIZE_MAX)
     expect(lodLabelScale(14, 0.2, 'far')).toBeCloseTo(LOD_FAR_FONT_SIZE_MAX / 14, 5)
     expect(lodLabelScale(14, 0.2, 'far')).toBeGreaterThanOrEqual(1)
@@ -181,6 +189,25 @@ describe('LOD 常量驱动纯函数（#200）', () => {
 })
 
 describe('LOD 渲染与导出（#200）', () => {
+  it('远景小字号保留一位小数，外框按未舍入的倍率补偿', () => {
+    const store = seedElements([
+      { ...textElement(), size: { width: 210, height: 84 }, style: { fontSize: 6 } },
+    ])
+    for (const [scale, size, width] of [
+      [0.2, '30px', 1050],
+      [0.21, '28.6px', 1000],
+    ] as const) {
+      const { container, unmount } = render(
+        <CanvasView store={store} lod={resolveLod(scale)} viewportScale={scale} />,
+      )
+      const box = container.querySelector('[data-element-id="t1"] foreignObject')
+      const label = box?.querySelector<HTMLElement>('[data-role="element-label"]')
+      expect(label?.style.fontSize).toBe(size)
+      expect(Number(box?.getAttribute('width'))).toBeCloseTo(width, 8)
+      unmount()
+    }
+  })
+
   it('scale 0.2 / 0.4 / 0.74 / 1.2 文本层级：74% 自动适配显示全文，40% 中景摘要，20% 远景标题', () => {
     expect(LOD_FAR_SCALE).toBe(0.22)
     expect(LOD_NEAR_SCALE).toBe(0.5)

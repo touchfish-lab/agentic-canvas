@@ -7,7 +7,7 @@
  */
 
 import { readFileSync } from 'node:fs'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { createEmptyCanvasDocument } from '../../src/shared/element'
 import { createHlc } from '../../src/shared/transaction'
 import { openSeededCanvasWorkspace, openExportMenu } from '../helpers/workbench'
@@ -51,7 +51,51 @@ function seededDocument() {
   }
 }
 
+async function zoomToFar(page: Page) {
+  const readout = page.getByTestId('zoom-reset-btn')
+  await readout.click()
+  await expect(readout).toHaveText('100%')
+  for (let i = 0; i < 9; i += 1) {
+    await page.getByTestId('zoom-out-btn').click()
+  }
+  await expect(readout).toHaveText('20%')
+  return readout
+}
+
 test.describe('三级语义缩放与导出近景化（#200）', () => {
+  test('@F2.14 四行长文本在 25% 和 40% 逐行保留 36 个码点，50% 恢复全文', async ({ page }) => {
+    // 独立按规格构造预期。第 36 个码点占两个 UTF-16 码元，第 37 个码点应被截掉。
+    const prefixes = ['甲', '乙', '丙'].map((char) => char.repeat(35) + '𠮷')
+    const lines = [...prefixes.map((prefix) => prefix + '尾'), '第四行应在近景完整显示']
+    const fullText = lines.join('\n')
+    const doc = seededDocument()
+    const t1 = { ...doc.elements.t1, text: fullText, size: { width: 640, height: 160 } }
+    await openSeededCanvasWorkspace(page, { document: { ...doc, elements: { t1 } } })
+
+    const readout = await zoomToFar(page)
+    const label = page.locator('[data-element-id="t1"] [data-role="element-label"]')
+    await expect(label).toHaveJSProperty('textContent', lines[0])
+    await openExportMenu(page)
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('export-svg-btn').click(),
+    ])
+    expect(readFileSync(await download.path(), 'utf8')).toContain(fullText)
+
+    // 比较原始换行，避免文本匹配器合并空白后掩盖多行回退。
+    const zoomIn = page.getByTestId('zoom-in-btn')
+    await zoomIn.click()
+    await expect(readout).toHaveText('25%')
+    await expect(label).toHaveJSProperty('textContent', prefixes.join('\n'))
+    await zoomIn.click()
+    await zoomIn.click()
+    await expect(readout).toHaveText('40%')
+    await expect(label).toHaveJSProperty('textContent', prefixes.join('\n'))
+    await zoomIn.click()
+    await expect(readout).toHaveText('50%')
+    await expect(label).toHaveJSProperty('textContent', fullText)
+  })
+
   test('@F2.14 远景/中景/近景文本层级、连线收敛与远景导出全文', async ({ page }) => {
     const seedDocument = seededDocument()
     await openSeededCanvasWorkspace(page, {
@@ -78,14 +122,7 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
         Promise.all(element.getAnimations().map((animation) => animation.finished)),
       )
 
-    // 经缩放按钮把 scale 设为 20%（途经 25%）
-    const readout = page.getByTestId('zoom-reset-btn')
-    await readout.click()
-    await expect(readout).toHaveText('100%')
-    for (let i = 0; i < 9; i += 1) {
-      await page.getByTestId('zoom-out-btn').click()
-    }
-    await expect(readout).toHaveText('20%')
+    const readout = await zoomToFar(page)
     // 等 .canvas-frame 的 220ms 缩放过渡结束, 保证点击坐标与最终几何一致
     await page.waitForTimeout(400)
     const targetLabel = page.locator('[data-element-id="t1"] [data-role="element-label"]')
