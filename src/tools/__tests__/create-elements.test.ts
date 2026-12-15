@@ -392,3 +392,22 @@ it('路线图高亮联动边与节点，试算不改变画布', async () => {
       style: { stroke: '#147560', strokeWidth: 2.5 },
     })
 })
+
+it('同轮连续创建路线图，自动边避开已绑定 ID，试算不占用绑定', async () => {
+  const { ctx, store, tempIds } = setup()
+  const registry = createBuiltinToolRegistry()
+  for (const batch of [1, 2]) {
+    const request = call({
+      layout: 'roadmap',
+      elements: ['a', 'b'].map((text) => ({ kind: 'shape', text, tempId: 'tmp-' + text + batch })),
+    })
+    const dry = await registry.dryRun(request, ctx)
+    expect(dry.kind).toBe('plan')
+    expect(tempIds.bindings().size).toBe((batch - 1) * 3)
+    const result = await registry.execute(request, ctx)
+    if (!result.ok) throw new Error(result.message)
+    const [fromId, toId, edge] = result.affectedIds
+    expect(store.getElements().get(edge!)).toMatchObject({ fromId, toId })
+  }
+  expect(store.getElements().size).toBe(6)
+})

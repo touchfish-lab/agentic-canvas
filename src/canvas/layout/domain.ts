@@ -118,7 +118,11 @@ export function domainLayout(mode: DomainLayout, drafts: readonly MutableLayoutD
 }
 
 // 仅为未提供边的完整晋级树或时间轴补齐确定的结构关系。
-export function domainLinks(mode: DomainLayout, drafts: MutableLayoutDraft[]) {
+export function domainLinks(
+  mode: DomainLayout,
+  drafts: MutableLayoutDraft[],
+  reserved: Iterable<string> = [],
+) {
   const cards = drafts.filter((d) => d.kind === 'shape')
   const notes = drafts.filter((d) => d.kind === 'text')
   const n = cards.length
@@ -131,7 +135,7 @@ export function domainLinks(mode: DomainLayout, drafts: MutableLayoutDraft[]) {
     return '请按轮次提供完整对阵树，例如 8+4+2+1 个节点'
   if (mode === 'roadmap' && notes.length > n) return '每个里程碑至多提供一个批注'
   if (drafts.some((d) => d.kind === 'connector')) return null
-  const used = new Set(drafts.map((d) => d.tempId))
+  const used = new Set([...reserved, ...drafts.map((d) => d.tempId)])
   for (let i = 0; i < n - 1; i++) {
     const target = mode === 'roadmap' ? i + 1 : (n + 1) / 2 + Math.floor(i / 2)
     let tempId = 'tmp-domain-' + i

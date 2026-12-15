@@ -214,6 +214,7 @@ interface ParsedCreateElements {
 
 function parseAndValidate(
   input: Readonly<Record<string, unknown>>,
+  reserved?: Iterable<string>,
 ): { ok: true; data: ParsedCreateElements } | { ok: false; issue: SchemaIssue } {
   const rawLayout = input.layout
   let layout: CreateElementsLayoutMode = 'none'
@@ -520,7 +521,7 @@ function parseAndValidate(
   }
 
   if (isDomain(layout)) {
-    const issue = domainLinks(layout, drafts)
+    const issue = domainLinks(layout, drafts, reserved)
     if (issue) return { ok: false, issue: { path: '/elements', message: issue } }
   }
   const path = input.highlightPath
@@ -660,7 +661,7 @@ function prepareBatch(
 /** create_elements 处理器:execute 写 store,dryRun 只产出计划(M1-C 流程)。 */
 export const createElementsHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
-    const parsed = parseAndValidate(call.input)
+    const parsed = parseAndValidate(call.input, ctx.tempIds.bindings().keys())
     if (!parsed.ok) {
       return invalidParams(call, parsed.issue)
     }
@@ -743,7 +744,7 @@ export const createElementsHandler: BuiltinToolHandler = {
   },
 
   async dryRun(call: ToolCall, ctx: ToolExecutionContext): Promise<DryRunResult> {
-    const parsed = parseAndValidate(call.input)
+    const parsed = parseAndValidate(call.input, ctx.tempIds.bindings().keys())
     if (!parsed.ok) {
       return { kind: 'error', error: invalidParams(call, parsed.issue) }
     }
