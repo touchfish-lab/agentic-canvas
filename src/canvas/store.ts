@@ -48,6 +48,10 @@ const ALLOWED_PATCH_KEYS: Readonly<Record<CanvasElement['type'], ReadonlySet<str
   scene: new Set([...BASE_PATCH_KEYS, 'template', 'spec', 'title']),
 }
 
+function retainExisting(ids: readonly string[], doc: CanvasDocument) {
+  const exists = (id: string) => Object.hasOwn(doc.elements, id)
+  return ids.every(exists) ? ids : ids.filter(exists)
+}
 /** Store 内部状态 */
 interface InternalStoreState {
   document: CanvasDocument
@@ -106,14 +110,8 @@ export class CanvasStoreImpl implements CanvasStore {
 
   /** 获取当前不可变快照 (5.4) */
   getSnapshot(): CanvasStoreSnapshot {
-    const state = this.zustandStore.getState()
-    return {
-      document: state.document,
-      selectedIds: state.selectedIds,
-      highlightedIds: state.highlightedIds,
-      focusedId: state.focusedId,
-      transactions: state.transactions,
-    }
+    // Zustand 每次 setState 都创建新状态，直接复用同一版本的只读快照。
+    return Object.freeze(this.zustandStore.getState())
   }
 
   /** 获取当前文档 */
@@ -191,6 +189,12 @@ export class CanvasStoreImpl implements CanvasStore {
     this.zustandStore.setState({
       document: nextDoc,
       transactions: nextTransactions,
+      selectedIds: retainExisting(currentState.selectedIds, nextDoc),
+      highlightedIds: retainExisting(currentState.highlightedIds, nextDoc),
+      focusedId:
+        currentState.focusedId !== null && Object.hasOwn(nextDoc.elements, currentState.focusedId)
+          ? currentState.focusedId
+          : null,
     })
 
     const snapshot = this.getSnapshot()
@@ -400,7 +404,9 @@ export class CanvasStoreImpl implements CanvasStore {
 
   /** 设置高亮瞬态状态 (D13) */
   setHighlight(ids: readonly string[]): void {
-    this.zustandStore.setState({ highlightedIds: [...ids] })
+    const current = this.zustandStore.getState().highlightedIds
+    if (current.length === ids.length && ids.every((id, index) => id === current[index])) return
+    this.zustandStore.setState({ highlightedIds: Object.freeze([...ids]) })
     const snapshot = this.getSnapshot()
     this.emitEvent(snapshot, {
       type: 'transient_changed',
@@ -411,6 +417,7 @@ export class CanvasStoreImpl implements CanvasStore {
 
   /** 设置聚焦瞬态状态 (D13) */
   setFocus(id: string | null): void {
+    if (this.zustandStore.getState().focusedId === id) return
     this.zustandStore.setState({ focusedId: id })
     const snapshot = this.getSnapshot()
     this.emitEvent(snapshot, {
@@ -422,7 +429,9 @@ export class CanvasStoreImpl implements CanvasStore {
 
   /** 设置选中元素集合 */
   setSelection(ids: readonly string[]): void {
-    this.zustandStore.setState({ selectedIds: [...ids] })
+    const current = this.zustandStore.getState().selectedIds
+    if (current.length === ids.length && ids.every((id, index) => id === current[index])) return
+    this.zustandStore.setState({ selectedIds: Object.freeze([...ids]) })
     const snapshot = this.getSnapshot()
     this.emitEvent(snapshot, {
       type: 'transient_changed',

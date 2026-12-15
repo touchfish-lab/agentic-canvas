@@ -55,6 +55,7 @@ export interface ChangeReceiptData {
 }
 
 export interface PlacementOptions {
+  readonly topClearance?: number
   /** 底部停靠指令栏与安全间距的总避让高度（默认 192px，确保不被底部输入框遮挡） */
   readonly bottomClearance?: number
   /** 胶囊预估宽度（默认 336px） */
@@ -165,7 +166,7 @@ export function computeChangeReceiptPlacement(
       dropUp: false,
       alignEnd: false,
       style: {
-        top: TOP_CLEARANCE,
+        top: options?.topClearance ?? TOP_CLEARANCE,
         left: `calc((100% - ${drawerInset}px) / 2)`,
         transform: 'translateX(-50%)',
       },
@@ -175,7 +176,7 @@ export function computeChangeReceiptPlacement(
   const usableRight = stageSize.width - drawerInset - EDGE_PADDING
   const minX = EDGE_PADDING
   const maxX = Math.max(minX + capsuleWidth, usableRight)
-  const minY = TOP_CLEARANCE
+  const minY = options?.topClearance ?? TOP_CLEARANCE
   const maxY = Math.max(minY + capsuleHeight, stageSize.height - bottomClearance)
 
   const anchorRight = anchorRect.left + anchorRect.width

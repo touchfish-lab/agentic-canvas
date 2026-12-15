@@ -1139,3 +1139,63 @@
   border-color: var(--ac-accent, #b3d3c8);
   background: var(--ac-elevated, #e0efea);
 }
+.app-shell .autosave-dot {
+  transition: background-color 150ms ease;
+}
+.app-shell .autosave:is(.is-saving, [data-save-state='saved']) .autosave-state {
+  min-width: 5em;
+  font-weight: 400;
+}
+.app-shell
+  :is(
+    .icon-btn,
+    .topbar-text-btn,
+    .ftool-btn,
+    .selbar-btn,
+    .selbar-swatch,
+    .viewport-btn,
+    .send-btn
+  ) {
+  transition-property: background-color, border-color, color, box-shadow, filter, scale;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+.app-shell
+  :is(
+    .icon-btn,
+    .topbar-text-btn,
+    .ftool-btn,
+    .selbar-btn,
+    .selbar-swatch,
+    .viewport-btn,
+    .send-btn
+  ):active:not(:disabled) {
+  scale: 0.97;
+}
+@media (max-width: 900px) {
+  .app-shell
+    .sidebar
+    :is(.new-canvas-btn, .sidebar-import-btn, .sidebar-search-btn, .sidebar-settings-btn) {
+    display: flex;
+    justify-content: center;
+    width: 40px;
+    min-width: 0;
+    padding: 0;
+    height: 38px;
+  }
+  .app-shell
+    .sidebar
+    :is(.new-canvas-btn, .sidebar-import-btn, .sidebar-search-btn, .sidebar-settings-btn)
+    :is(span, kbd) {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

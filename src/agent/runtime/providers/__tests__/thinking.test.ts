@@ -346,4 +346,78 @@ describe('thinkingEffort 参数透传与 thinking-delta 解析', () => {
     const assistantMsg = secondMessages.find((item) => item.role === 'assistant')
     expect(assistantMsg?.reasoning_content).toBe('梳理模块依赖')
   })
+
+  it('DeepSeek V4.1 (deepseek-flash) 开启思考注入 thinking 与 reasoning_effort，关闭时省略，多步工具调用回传 reasoning_content', async () => {
+    const sentBodies: Array<Record<string, unknown>> = []
+    let turn = 0
+    const adapter = new OpenAICompatibleAdapter({
+      fetchImpl: async (_url, init) => {
+        turn += 1
+        sentBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        if (turn === 1) {
+          return sseResponse([
+            'data: {"choices":[{"delta":{"content":"非思考响应"},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ])
+        }
+        if (turn === 2) {
+          return sseResponse([
+            'data: {"choices":[{"delta":{"reasoning_content":"先检查画布节点"}}]}\n\n',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"ds_v4_call_1","function":{"name":"search_elements","arguments":"{\\"query\\":\\"订单\\"}"}}]}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+            'data: [DONE]\n\n',
+          ])
+        }
+        return sseResponse([
+          'data: {"choices":[{"delta":{"content":"已完成架构更新"},"finish_reason":"stop"}]}\n\n',
+          'data: [DONE]\n\n',
+        ])
+      },
+    })
+
+    // 1. thinkingEffort='none' 省略 thinking 和 reasoning_effort
+    await collectEvents(
+      adapter.stream({
+        ...BASE_REQUEST,
+        model: 'deepseek-flash',
+        thinkingEffort: 'none',
+      }),
+    )
+    expect('thinking' in sentBodies[0]!).toBe(false)
+    expect('reasoning_effort' in sentBodies[0]!).toBe(false)
+
+    // 2. thinkingEffort='high' 同时注入 thinking 与 reasoning_effort
+    await collectEvents(
+      adapter.stream({
+        ...BASE_REQUEST,
+        model: 'deepseek-flash',
+        thinkingEffort: 'high',
+      }),
+    )
+    expect(sentBodies[1]?.thinking).toEqual({ type: 'enabled' })
+    expect(sentBodies[1]?.reasoning_effort).toBe('high')
+
+    // 3. 多步工具调用后续轮次自动在 assistant 消息回传 reasoning_content
+    await collectEvents(
+      adapter.stream({
+        model: 'deepseek-flash',
+        thinkingEffort: 'high',
+        tools: [],
+        messages: [
+          { role: 'user', content: '规划架构图' },
+          {
+            role: 'assistant',
+            content: '',
+            toolCalls: [
+              { callId: 'ds_v4_call_1', toolName: 'search_elements', input: { query: '订单' } },
+            ],
+          },
+          { role: 'tool', toolCallId: 'ds_v4_call_1', content: '[]' },
+        ],
+      }),
+    )
+    const thirdMessages = sentBodies[2]?.messages as Array<Record<string, unknown>>
+    const assistantMsg = thirdMessages.find((item) => item.role === 'assistant')
+    expect(assistantMsg?.reasoning_content).toBe('先检查画布节点')
+  })
 })

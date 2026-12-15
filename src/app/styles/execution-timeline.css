@@ -219,7 +219,8 @@
   min-width: 8%;
   border-radius: 999px;
   background: var(--ac-accent, #2d4a5e);
-  transition: width 180ms ease;
+  transform-origin: left;
+  transition: transform 180ms ease;
 }
 
 .exec-duration-bar-fill.is-failure {
@@ -236,4 +237,84 @@
 
 .app-shell[data-theme='dark'] .exec-duration-bar-fill.is-failure {
   background: #f87171;
+}
+
+/* 以输入区为锚点，避免回底按钮挤压对话列表。 */
+.agent-composer {
+  position: relative;
+}
+.scroll-to-bottom-wrap {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  inset-inline: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 2;
+}
+.scroll-to-bottom-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: var(--fs-caption);
+  background: var(--ac-panel);
+  color: var(--ac-text);
+  border: 1px solid var(--ac-line-strong);
+  box-shadow: 0 3px 14px rgb(0 0 0 / 16%);
+}
+.scroll-to-bottom-btn:hover {
+  background: var(--ac-panel-2);
+}
+@keyframes shell-pulse {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+@keyframes panel-appear {
+  from {
+    opacity: 0;
+    translate: 0 3px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scroll-to-bottom-btn,
+  .ctx-popover,
+  .exec-episode-cards {
+    animation: panel-appear 150ms ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-summary .thinking-dot {
+    animation: none;
+  }
+}
+.agent-composer[data-dragging],
+form[data-dragging] .command-bar-shell {
+  outline: 2px dashed var(--ac-accent);
+  outline-offset: 2px;
+}
+.app-shell[data-theme='dark'] .composer-image-remove {
+  background: #18181b;
+  color: white;
+  border: 1px solid #ffffff80;
+}
+.composer-image-remove {
+  transition:
+    background-color 150ms,
+    scale 150ms;
+}
+.composer-image-remove:hover {
+  scale: 1.08;
+}
+.app-shell .thinking-block {
+  display: block;
+  width: fit-content;
+}
+.app-shell .thinking-block[open] {
+  width: 100%;
+}
+.thinking-summary {
+  font-variant-numeric: tabular-nums;
 }

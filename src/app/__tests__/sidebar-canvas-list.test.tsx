@@ -239,3 +239,12 @@ describe('最近画布列表项(issue #154)', () => {
     expect(document.querySelectorAll('[data-testid="recent-canvas-menu-button"]')).toHaveLength(0)
   })
 })
+
+it('折叠后可通过带提示的搜索按钮打开命令面板', () => {
+  const open = vi.fn()
+  renderSidebar({ collapsed: true, onOpenCommandPalette: open })
+  const button = screen.getByRole('button', { name: /搜索元素或命令/ })
+  expect(button).toHaveAttribute('data-state', 'closed')
+  fireEvent.click(button)
+  expect(open).toHaveBeenCalledOnce()
+})

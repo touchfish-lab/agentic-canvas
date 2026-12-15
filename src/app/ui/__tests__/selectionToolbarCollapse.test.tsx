@@ -638,3 +638,15 @@ describe('SelectionToolbar 让开舞台顶行控件', () => {
     expect(stageObserver!.disconnect).toHaveBeenCalled()
   })
 })
+
+it('切换节点保留工具条实例并收起二级菜单', () => {
+  availableWidth = 260
+  const props = makeProps()
+  const view = render(<SelectionToolbar {...props} />)
+  const original = screen.getByTestId('selection-toolbar')
+  fireEvent.click(screen.getByTestId('selection-more-toggle'))
+  expect(screen.getByTestId('selection-more-popover')).toBeInTheDocument()
+  view.rerender(<SelectionToolbar {...props} selectedElements={[shapeB]} />)
+  expect(screen.getByTestId('selection-toolbar')).toBe(original)
+  expect(screen.queryByTestId('selection-more-popover')).toBeNull()
+})

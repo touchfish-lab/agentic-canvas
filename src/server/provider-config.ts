@@ -91,7 +91,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     protocol: 'openai-compatible',
     defaultBaseURL: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
-    quickModels: ['deepseek-chat', 'deepseek-reasoner'],
+    quickModels: ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-chat', 'deepseek-reasoner'],
     requiresApiKey: true,
     placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
     docHint: 'DeepSeek 官方服务',

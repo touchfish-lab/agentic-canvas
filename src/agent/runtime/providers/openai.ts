@@ -51,15 +51,25 @@ export function supportsOpenAIReasoningEffort(model: string): boolean {
   return true
 }
 
-function isDeepSeekReasoner(model: string): boolean {
+function isDeepSeekReasoningModel(model: string): boolean {
   const normalized = model.trim().toLowerCase()
-  return normalized.includes('reasoner') || normalized.includes('deepseek-r1')
+  return (
+    normalized.includes('reasoner') ||
+    normalized.includes('deepseek-r1') ||
+    normalized.includes('deepseek-flash') ||
+    normalized.includes('deepseek-v4')
+  )
+}
+
+function isDeepSeekThinkingToggleModel(model: string): boolean {
+  const normalized = model.trim().toLowerCase()
+  return normalized.includes('deepseek-flash') || normalized.includes('deepseek-v4')
 }
 
 function isUnsupportedReasoningError(status: number, bodyText: string): boolean {
   return (
     status === 400 &&
-    /reasoning_effort|unrecognized|unknown parameter|extra_forbidden|invalid_request/i.test(
+    /reasoning_effort|thinking|unrecognized|unknown parameter|extra_forbidden|invalid_request/i.test(
       bodyText,
     )
   )
@@ -72,7 +82,7 @@ function toOpenAIMessages(
   model: string,
   reasoningByToolCallId: ReadonlyMap<string, string>,
 ) {
-  const attachReasoning = isDeepSeekReasoner(model)
+  const attachReasoning = isDeepSeekReasoningModel(model)
   const converted = messages.map((message) => {
     if (message.role === 'user') {
       if (message.images === undefined || message.images.length === 0 || !imageSupport) {
@@ -175,7 +185,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         ),
         ...(request.tools.length === 0 ? {} : { tools: toOpenAITools(request.tools) }),
         ...(this.maxTokens === undefined ? {} : { max_tokens: this.maxTokens }),
-        ...(includeReasoningEffort ? { reasoning_effort: request.thinkingEffort } : {}),
+        ...(includeReasoningEffort
+          ? {
+              ...(isDeepSeekThinkingToggleModel(request.model)
+                ? { thinking: { type: 'enabled' } }
+                : {}),
+              reasoning_effort: request.thinkingEffort,
+            }
+          : {}),
       }),
       signal: request.signal,
     })
