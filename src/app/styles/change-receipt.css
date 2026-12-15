@@ -389,3 +389,18 @@
 .app-shell[data-theme='light'] .change-receipt-item-locate {
   color: #0369a1;
 }
+
+.change-receipt {
+  width: max-content;
+  max-width: calc(100% - 32px);
+}
+.change-receipt-bar {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .change-receipt-bar,
+  .change-receipt-review-panel {
+    animation: overlay-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}

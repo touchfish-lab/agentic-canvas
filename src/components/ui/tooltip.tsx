@@ -46,6 +46,7 @@ export function TooltipContent({ className, sideOffset = 6, ref, ...props }: Too
         className={cn(
           'z-50 overflow-hidden rounded-[6px] border border-[var(--ac-line-strong)] bg-[var(--ac-elevated)] px-2 py-1 text-[12px] font-medium text-[var(--ac-text)] shadow-[var(--ac-shadow)] select-none',
           className,
+          'overlay-surface motion-reduce:transition-none motion-reduce:animate-none',
         )}
         {...props}
       />
