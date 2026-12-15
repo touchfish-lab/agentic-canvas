@@ -5,7 +5,7 @@
  * 边框与文字不接管指针，标题栏与按钮由 CanvasView 注入手势回调。
  */
 
-import type { PointerEvent as ReactPointerEvent } from 'react'
+import { memo, type PointerEvent as ReactPointerEvent } from 'react'
 import type { CanvasVisualTheme } from './theme'
 import { SCENE_FRAME_TITLE_HEIGHT, type SceneFrameBox, type SceneFrameItem } from './sceneFrame'
 
@@ -33,7 +33,7 @@ function titleBar(box: SceneFrameBox) {
   }
 }
 
-export function SceneFrameLayer({
+export const SceneFrameLayer = memo(function SceneFrameLayer({
   frames,
   canvasTheme,
   onReflowScene,
@@ -132,4 +132,4 @@ export function SceneFrameLayer({
       })}
     </g>
   )
-}
+})

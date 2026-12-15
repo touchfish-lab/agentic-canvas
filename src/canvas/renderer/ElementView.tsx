@@ -400,7 +400,9 @@ function ShapeElementView({
   const shapeShadowStyle =
     canvasTheme.shapeShadow === 'none'
       ? undefined
-      : { filter: canvasTheme.shapeShadow ?? 'drop-shadow(0 2px 6px rgba(15, 23, 42, 0.06))' }
+      : {
+          filter: `var(--canvas-shape-filter, ${canvasTheme.shapeShadow ?? 'drop-shadow(0 2px 6px rgba(15, 23, 42, 0.06))'})`,
+        }
 
   return (
     <g>
@@ -647,6 +649,7 @@ export interface ElementViewProps {
   readonly lod?: CanvasLod
   readonly viewportScale?: number
   readonly canvasTheme?: CanvasVisualTheme
+  readonly editing?: boolean
   readonly onPointerDown?: (event: ReactPointerEvent<SVGGElement>) => void
 }
 
@@ -665,6 +668,7 @@ function ElementViewBase({
   lod = 'near',
   viewportScale = 1,
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
+  editing = false,
   onPointerDown,
 }: ElementViewProps) {
   let content: ReactNode = null
@@ -673,7 +677,7 @@ function ElementViewBase({
   if (element.type === 'text') {
     content = (
       <TextElementView
-        element={element}
+        element={editing ? { ...element, text: '' } : element}
         canvasTheme={canvasTheme}
         lod={lod}
         viewportScale={viewportScale}
@@ -682,7 +686,7 @@ function ElementViewBase({
   } else if (element.type === 'shape') {
     content = (
       <ShapeElementView
-        element={element}
+        element={editing ? { ...element, text: '' } : element}
         canvasTheme={canvasTheme}
         lod={lod}
         viewportScale={viewportScale}
@@ -706,7 +710,7 @@ function ElementViewBase({
       )
       content = (
         <ConnectorElementView
-          element={element}
+          element={editing ? { ...element, text: '' } : element}
           points={connectorPoints}
           canvasTheme={canvasTheme}
           lod={lod}
@@ -808,6 +812,7 @@ function areElementViewPropsEqual(prev: ElementViewProps, next: ElementViewProps
     prev.lod !== next.lod ||
     prev.viewportScale !== next.viewportScale ||
     prev.transientDimmed !== next.transientDimmed ||
+    prev.editing !== next.editing ||
     prev.onPointerDown !== next.onPointerDown ||
     prev.highlighted !== next.highlighted ||
     prev.focused !== next.focused ||
