@@ -996,6 +996,16 @@ function clampDeltaTowardsRange(current: number, delta: number, min: number, max
   return current
 }
 
+/** 按钮、链接等控件自行处理激活键，避免全局删除确认和平移手势抢先触发。 */
+function hasKeyboardAction(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    !!target.closest(
+      'button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="switch"], [role="option"]',
+    )
+  )
+}
+
 function measureWheelPanLimits(
   stage: HTMLElement | null,
   scale: number,
@@ -2792,7 +2802,7 @@ function WorkspaceShell({
     }, 0)
   }, [clearGlowTimer, clearReceiptTimer, harness.busy, store])
 
-  // 批量删除原地确认挂起时，捕获阶段监听 Enter / Esc（焦点在可编辑控件内时不拦截）
+  // 批量删除挂起时仅接管空白区域的 Enter，不能把「取消」按钮的键盘操作变成批准。
   useEffect(() => {
     if (view !== 'canvas' || harness.pendingApproval === null) return
     const isEditableTarget = (target: EventTarget | null): boolean =>
@@ -2802,9 +2812,14 @@ function WorkspaceShell({
         (target as HTMLElement).isContentEditable,
       )
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || hasOpenModal() || isEditableTarget(event.target)) return
+      if (event.key === 'Enter' && (event.repeat || event.isComposing || event.keyCode === 229)) {
+        event.preventDefault()
+        return
+      }
       if (event.isComposing || event.keyCode === 229) return
-      if (isEditableTarget(event.target)) return
       if (event.key === 'Enter') {
+        if (hasKeyboardAction(event.target)) return
         event.preventDefault()
         event.stopPropagation()
         harness.approvePendingTool()
@@ -3310,7 +3325,7 @@ function WorkspaceShell({
     const onKeyDown = (event: KeyboardEvent) => {
       // 页面存在打开的模态弹窗时不处理画布快捷键(只看页面状态,不依赖焦点位置)
       if (hasOpenModal()) return
-      if (event.code === 'Space' && !isEditable(event.target)) {
+      if (event.code === 'Space' && !isEditable(event.target) && !hasKeyboardAction(event.target)) {
         event.preventDefault()
         if (!event.repeat) setSpacePressed(true)
       }

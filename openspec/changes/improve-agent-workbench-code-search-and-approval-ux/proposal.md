@@ -6,6 +6,8 @@
 
 两个输入入口共享文件、读取状态与清除操作。发送时把文本拼接为参考资料，历史中折叠长消息。未设置偏好且服务端已配置时选择在线模型。
 
+批量审批挂起时，按键激活用户当前聚焦的按钮。确认条按画布和抽屉的实际可视范围放置，避免快捷键提示或抽屉遮住操作。
+
 ## Capabilities
 
 ### New Capabilities
@@ -15,6 +17,7 @@
 ### Modified Capabilities
 
 - workbench-settings
+- agent-panel
 
 ## Impact
 
