@@ -17,6 +17,7 @@ import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { CanvasInspectionReport } from '../../tools/insights/rule-engine'
 import { matchInlineQuickAction } from '../skills/inlineQuickActions'
 import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mock'
+import { connectorDeletionScope } from './mock-connector-delete'
 
 export interface SmartMockPlannerDeps {
   readonly getSnapshot: () => CanvasStoreSnapshot
@@ -505,7 +506,17 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         intentMessage,
       )
     const stepsInOrder = chain?.[2]?.split(/→|->/u).map((step) => step.trim())
-    if (stepsInOrder && stepsInOrder.length >= 2 && stepsInOrder.every(Boolean)) {
+    // 流程图的步骤名称不参与删除意图判断。遇到无法确定范围的请求，先于其他写入分支返回。
+    const validChain = stepsInOrder && stepsInOrder.length >= 2 && stepsInOrder.every(Boolean)
+    const connectorScope = validChain ? undefined : connectorDeletionScope(intentMessage)
+    if (connectorScope === 'unclear') {
+      yield {
+        kind: 'say',
+        text: '无法确定要删除哪些连线，画布没有改动。请选中目标后发送「删除选中的连线」，或明确发送「清空连线」。',
+      }
+      return
+    }
+    if (validChain) {
       const nodes = stepsInOrder.map((text, index) => ({
         tempId: `tmp-step-${index}`,
         kind: 'shape',
@@ -796,6 +807,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     )
 
     const isExplicitDeleteIntent =
+      connectorScope !== undefined ||
       /^(?:(?:嗨[^，,。]*[，,]?)?(?:请|帮我|麻烦)?\s*)?(?:针对元素[^：:]+[：:]\s*)?(?:请|帮我|麻烦)?\s*(?:批量)?(?:删除|移除|清除|清空)/.test(
         message,
       )
@@ -889,24 +901,27 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     if (isExplicitDeleteIntent) {
       const snapshot = deps.getSnapshot()
       const elements = snapshot.document.elements
-      const explicitPool =
-        mentionedIds.length > 0
-          ? mentionedIds
-          : snapshot.selectedIds.length > 0
-            ? snapshot.selectedIds
-            : /清空|全部|所有/.test(message)
-              ? Object.values(elements)
-                  .filter((el) => el.sceneId === undefined && el.type !== 'connector')
-                  .map((el) => el.id)
-              : []
-      const deleteIds = explicitPool.filter((id) => {
+      // 先固定操作范围再按类型过滤。提及失效、选区只有节点时都不能扩大到整图。
+      const hasMention =
+        mentionedIds.length > 0 || (connectorScope !== undefined && message !== intentMessage)
+      const scopedIds = hasMention ? mentionedIds : snapshot.selectedIds
+      const allowAll = connectorScope
+        ? connectorScope === 'all'
+        : /清空|全部|所有/.test(intentMessage)
+      const wholeCanvas = !hasMention && scopedIds.length === 0 && allowAll
+      const candidates = wholeCanvas ? Object.keys(elements) : [...new Set(scopedIds)]
+      const deleteIds = candidates.filter((id) => {
         const el = elements[id]
-        return el !== undefined && el.sceneId === undefined
+        if (!el || el.sceneId !== undefined) return false
+        if (connectorScope) return el.type === 'connector'
+        return !wholeCanvas || el.type !== 'connector'
       })
       if (deleteIds.length === 0) {
         yield {
           kind: 'say',
-          text: '请先选中、@ 提及待删除元素，或明确说明「清空全部元素」。',
+          text: connectorScope
+            ? '当前范围内没有可单独删除的连线。请选中或 @ 提及目标连线，或明确发送「清空连线」。'
+            : '请先选中、@ 提及待删除元素，或明确说明「清空全部元素」。',
         }
         return
       }
