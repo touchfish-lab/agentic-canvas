@@ -44,8 +44,10 @@ export interface AgentPanelDeps {
   readonly context?: () => ContextSnapshot | undefined
   /** 可选附加 Harness 插件（含 beforeToolCall / afterToolCall 中间件）。 */
   readonly plugins?: readonly HarnessPlugin[]
-  /** 可选单轮最大步数上限覆盖。 */
+  /** 可选单轮最大步数上限覆盖（默认不限制）。 */
   readonly maxSteps?: number
+  /** 可选单轮最大运行时长上限覆盖（毫秒，默认 10 分钟）。 */
+  readonly maxTurnDurationMs?: number
   /** 可选连续相同工具报错熔断阈值覆盖。 */
   readonly maxConsecutiveToolErrors?: number
 }
