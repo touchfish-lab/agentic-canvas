@@ -141,57 +141,51 @@ describe('服务商设置里的地址提示与测速（#297）', () => {
     expect(screen.queryByTestId('provider-base-url-correct')).toBeNull()
   })
 
-  it('已保存档案测速成功或失败都不改当前表单', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
-      const body = JSON.parse(String(init?.body ?? '{}')) as { profileId?: string }
+  it.each([
+    { ok: true, status: 200, message: '连接成功', expected: '86 ms' },
+    { ok: false, status: 401, message: '密钥无效', expected: '密钥无效' },
+  ])(
+    '已保存档案测速返回 $status 时只使用档案配置，保留草稿地址和默认模型',
+    async ({ ok, status, message, expected }) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(
+          new Response(
+            JSON.stringify({ ok, status, latencyMs: 86, model: profile.model, message }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        )
+      render(<ProviderSettingsSection settings={settings()} onSaved={vi.fn()} />)
+      const baseUrl = screen.getByTestId('provider-base-url-input')
+      const modelInput = screen.getByTestId('provider-model-input')
+      const draftUrl = 'https://draft.example.com/v1'
+      fireEvent.change(baseUrl, { target: { value: draftUrl } })
+      // 手动输入只会暂存名称，需要添加后再选为默认模型，才能改变草稿的主模型。
+      fireEvent.change(modelInput, { target: { value: 'draft-model' } })
+      fireEvent.keyDown(modelInput, { key: 'Enter' })
+      fireEvent.click(screen.getByRole('button', { name: 'draft-model' }))
+      const expectDraft = () => {
+        expect(baseUrl).toHaveValue(draftUrl)
+        expect(screen.getByTitle('当前为该服务商默认模型')).toHaveTextContent('draft-model')
+      }
+      expectDraft()
+
+      fireEvent.click(screen.getByTestId('saved-provider-ping-p1'))
+      expect(await screen.findByTestId('saved-provider-ping-result-p1')).toHaveTextContent(expected)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      const body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
       expect(body).toMatchObject({
-        profileId: 'p1',
+        profileId: profile.id,
         baseURL: profile.baseURL,
         model: profile.model,
         activePreset: profile.preset,
         protocol: profile.protocol,
       })
       expect(body).not.toHaveProperty('apiKey')
-      return new Response(
-        JSON.stringify({
-          ok: true,
-          status: 200,
-          latencyMs: 86,
-          model: 'gpt-4o',
-          message: '连接成功',
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      )
-    })
-    render(<ProviderSettingsSection settings={settings()} onSaved={vi.fn()} />)
-    const baseUrl = screen.getByTestId('provider-base-url-input') as HTMLInputElement
-    fireEvent.change(baseUrl, { target: { value: 'https://draft.example.com/v1' } })
-    fireEvent.change(screen.getByTestId('provider-model-input'), {
-      target: { value: 'draft-model' },
-    })
-    fireEvent.click(screen.getByTestId('saved-provider-ping-p1'))
-    expect(await screen.findByTestId('saved-provider-ping-result-p1')).toHaveTextContent('86 ms')
-    expect(baseUrl.value).toBe('https://draft.example.com/v1')
-    expect(screen.getByText('gpt-4o')).toBeTruthy()
-    expect(screen.queryByTestId('provider-test-result')).toBeNull()
-    fetchSpy.mockRestore()
-
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          ok: false,
-          status: 401,
-          latencyMs: 40,
-          model: 'gpt-4o',
-          message: '密钥无效',
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-    )
-    fireEvent.click(screen.getByTestId('saved-provider-ping-p1'))
-    expect(await screen.findByTestId('saved-provider-ping-result-p1')).toHaveTextContent('密钥无效')
-    expect(baseUrl.value).toBe('https://draft.example.com/v1')
-  })
+      expectDraft()
+      expect(screen.queryByTestId('provider-test-result')).toBeNull()
+    },
+  )
 
   it('测速进行中按钮禁用', async () => {
     let release: (response: Response) => void = () => {}
