@@ -40,4 +40,14 @@ describe('guardSceneRouting', () => {
     expect(guardSceneRouting(call(20), '把画布上的元素整体向右移动').ok).toBe(true)
     expect(guardSceneRouting(call(20, 'update_elements'), '时间线').ok).toBe(true)
   })
+
+  it('明确要求调用关系/连线/数据流拓扑的架构图放行自由 create_elements (#281)', () => {
+    expect(
+      guardSceneRouting(
+        call(10),
+        '帮我画一个微服务电商系统的架构图，包含用户端、API网关、订单服务和数据库，用连线标明调用关系',
+      ).ok,
+    ).toBe(true)
+    expect(guardSceneRouting(call(10), '画一个支付系统数据流架构图并加入消息队列').ok).toBe(true)
+  })
 })

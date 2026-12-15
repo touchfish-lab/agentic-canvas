@@ -363,4 +363,50 @@ describe('LOD 渲染与导出（#200）', () => {
     expect(serialized).toContain('审批通过')
     expect(downloads).toEqual(['LOD-远景画布.png'])
   })
+
+  it('低缩放 (27%) 下属于场景的 TextElement 约束在自身盒内不放大重叠，自由文本仍保留放大补偿 (#285)', () => {
+    const store = seedElements([
+      {
+        id: 'scene-demo',
+        type: 'scene',
+        template: 'product-mindmap',
+        title: '参数卡',
+        spec: { template: 'product-mindmap', title: '参数卡' },
+        position: { x: 0, y: 0 },
+        size: { width: 1200, height: 800 },
+        style: {},
+      },
+      {
+        id: 'scene-row',
+        type: 'text',
+        sceneId: 'scene-demo',
+        position: { x: 680, y: 200 },
+        size: { width: 150, height: 28 },
+        text: '调用链路 · 业务参数',
+        style: { fontSize: 13 },
+      },
+      {
+        id: 'free-text',
+        type: 'text',
+        position: { x: 100, y: 200 },
+        size: { width: 150, height: 28 },
+        text: '独立自由标题',
+        style: { fontSize: 13 },
+      },
+    ])
+    const { container } = render(<CanvasView store={store} lod="far" viewportScale={0.27} />)
+
+    const sceneFo = container.querySelector(
+      '[data-element-id="scene-row"] foreignObject',
+    ) as SVGForeignObjectElement
+    expect(sceneFo.getAttribute('data-lod-scale')).toBe('1')
+    expect(Number(sceneFo.getAttribute('width'))).toBe(150)
+    expect(Number(sceneFo.getAttribute('height'))).toBe(28)
+
+    const freeFo = container.querySelector(
+      '[data-element-id="free-text"] foreignObject',
+    ) as SVGForeignObjectElement
+    expect(Number(freeFo.getAttribute('data-lod-scale'))).toBeGreaterThan(1)
+    expect(Number(freeFo.getAttribute('width'))).toBeGreaterThan(150)
+  })
 })

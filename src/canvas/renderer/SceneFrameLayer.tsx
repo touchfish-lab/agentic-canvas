@@ -5,18 +5,20 @@
  * 边框与文字不接管指针，标题栏与按钮由 CanvasView 注入手势回调。
  */
 
-import type { PointerEvent as ReactPointerEvent } from 'react'
+import { memo, type PointerEvent as ReactPointerEvent } from 'react'
 import type { CanvasVisualTheme } from './theme'
 import { SCENE_FRAME_TITLE_HEIGHT, type SceneFrameBox, type SceneFrameItem } from './sceneFrame'
 
-/** 「重排」按钮的宽高，画在标题栏右侧 */
+/** 「重排」与「编辑」按钮的宽高，画在标题栏右侧 */
 const REFLOW_BUTTON_WIDTH = 48
 const REFLOW_BUTTON_HEIGHT = 18
+const HEADER_BUTTON_GAP = 6
 
 export interface SceneFrameLayerProps {
   readonly frames: readonly SceneFrameItem[]
   readonly canvasTheme: CanvasVisualTheme
   readonly onReflowScene?: (sceneId: string) => void
+  readonly onEditScene?: (sceneId: string) => void
   readonly onFrameTitlePointerDown?: (
     event: ReactPointerEvent<SVGGElement>,
     sceneId: string,
@@ -33,10 +35,11 @@ function titleBar(box: SceneFrameBox) {
   }
 }
 
-export function SceneFrameLayer({
+export const SceneFrameLayer = memo(function SceneFrameLayer({
   frames,
   canvasTheme,
   onReflowScene,
+  onEditScene,
   onFrameTitlePointerDown,
 }: SceneFrameLayerProps) {
   if (frames.length === 0) return null
@@ -90,6 +93,54 @@ export function SceneFrameLayer({
                 {scene.title}
               </text>
             </g>
+            {onEditScene !== undefined && (
+              <g
+                data-role="scene-frame-edit"
+                data-testid="scene-frame-edit"
+                role="button"
+                aria-label={`编辑场景 ${scene.title}`}
+                style={{ cursor: 'pointer' }}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onEditScene(scene.id)
+                }}
+              >
+                <rect
+                  x={
+                    bar.x +
+                    bar.width -
+                    REFLOW_BUTTON_WIDTH -
+                    HEADER_BUTTON_GAP -
+                    (onReflowScene !== undefined ? REFLOW_BUTTON_WIDTH + HEADER_BUTTON_GAP : 0)
+                  }
+                  y={bar.y + (SCENE_FRAME_TITLE_HEIGHT - REFLOW_BUTTON_HEIGHT) / 2}
+                  width={REFLOW_BUTTON_WIDTH}
+                  height={REFLOW_BUTTON_HEIGHT}
+                  rx={4}
+                  fill={canvasTheme.background}
+                  stroke={canvasTheme.borderColor}
+                  strokeWidth={1}
+                />
+                <text
+                  x={
+                    bar.x +
+                    bar.width -
+                    REFLOW_BUTTON_WIDTH / 2 -
+                    HEADER_BUTTON_GAP -
+                    (onReflowScene !== undefined ? REFLOW_BUTTON_WIDTH + HEADER_BUTTON_GAP : 0)
+                  }
+                  y={bar.y + 16}
+                  textAnchor="middle"
+                  fontSize={12}
+                  fontFamily="sans-serif"
+                  fill={canvasTheme.textColor}
+                  pointerEvents="none"
+                >
+                  编辑
+                </text>
+              </g>
+            )}
             {onReflowScene !== undefined && (
               <g
                 data-role="scene-frame-reflow"
@@ -132,4 +183,4 @@ export function SceneFrameLayer({
       })}
     </g>
   )
-}
+})

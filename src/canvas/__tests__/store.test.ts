@@ -8,6 +8,7 @@ import {
 import type {
   AttributedTransaction,
   CanvasDocument,
+  CanvasElement,
   CanvasStoreEvent,
   ConnectorElement,
   ShapeElement,
@@ -1010,5 +1011,63 @@ describe('审查整改 5.2: 元素级字段完整性不变量', () => {
     ).toThrow(StoreOperationError)
 
     expect(store.getDocument()).toBe(beforeDoc)
+  })
+
+  it('事务删光 scene 全部子元素后自动清理空 scene，同事务先删后建（reflow_scene）则保留 (#283)', () => {
+    const store = createCanvasStore()
+    const sceneEl: CanvasElement = {
+      id: 'scene-1',
+      type: 'scene',
+      template: 'product-mindmap',
+      title: '架构图',
+      spec: { template: 'product-mindmap', title: '架构图' },
+      position: { x: 0, y: 0 },
+      size: { width: 1200, height: 800 },
+      style: {},
+    }
+    const childA: TextElement = { ...validText, id: 'sc-a', sceneId: 'scene-1' }
+    const childB: ShapeElement = { ...validShape, id: 'sc-b', sceneId: 'scene-1' }
+    store.applyTransaction({
+      id: 'tx-create-scene',
+      origin: 'agent',
+      actorId: 'agent-1',
+      episode: 'ep-scene',
+      hlc: createHlc(),
+      operations: [
+        { kind: 'create', element: sceneEl },
+        { kind: 'create', element: childA },
+        { kind: 'create', element: childB },
+      ],
+    })
+
+    // 1. 同事务先删全部旧子元素再建新子元素（模拟 reflow_scene）：scene-1 必须保留
+    const childC: TextElement = { ...validText, id: 'sc-c', sceneId: 'scene-1' }
+    store.applyTransaction({
+      id: 'tx-reflow-scene',
+      origin: 'agent',
+      actorId: 'agent-1',
+      episode: 'ep-reflow',
+      hlc: createHlc(),
+      operations: [
+        { kind: 'delete', elementId: 'sc-a' },
+        { kind: 'delete', elementId: 'sc-b' },
+        { kind: 'create', element: childC },
+      ],
+    })
+    expect(store.getDocument().elements['scene-1']).toBeDefined()
+    expect(store.getDocument().elements['sc-c']).toBeDefined()
+
+    // 2. 删除最后一个子元素（模拟 Ctrl+A + Delete）：scene-1 自动级联清理，不留空壳
+    const res = store.applyTransaction({
+      id: 'tx-delete-all-children',
+      origin: 'user',
+      actorId: 'user-1',
+      episode: 'ep-del',
+      hlc: createHlc(),
+      operations: [{ kind: 'delete', elementId: 'sc-c' }],
+    })
+    expect(store.getDocument().elements['sc-c']).toBeUndefined()
+    expect(store.getDocument().elements['scene-1']).toBeUndefined()
+    expect(res.affectedIds).toContain('scene-1')
   })
 })
