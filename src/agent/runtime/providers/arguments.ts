@@ -2,17 +2,75 @@
 
 import { ProviderRequestError } from './errors'
 
+/**
+ * 兼容部分模型（如 DeepSeek V4.1 Flash）在长嵌套工具入参末尾偶发多吐出多余闭合大括号 `}` 的场景（#317）：
+ * 按 JSON 字符串/转义规则扫描根对象首次平衡闭合位置，仅当闭合位置之后只剩空白与 `}` 时才返回剥离后的根对象前缀；
+ * 对真正截断、内部语法错误或拼接多个 JSON 对象（如 `{"a":1}{"b":2}`）一律返回 null 交由调用方报错。
+ */
+function extractBalancedRootWithTrailingBraces(raw: string): string | null {
+  if (!raw.startsWith('{') || !raw.endsWith('}')) return null
+  let depth = 0
+  let inString = false
+  let escaped = false
+  let closeIndex = -1
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        inString = false
+      }
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+    } else if (ch === '{') {
+      depth += 1
+    } else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) {
+        closeIndex = i
+        break
+      }
+      if (depth < 0) return null
+    }
+  }
+
+  if (closeIndex < 0 || closeIndex >= raw.length - 1) return null
+  const tail = raw.slice(closeIndex + 1)
+  if (!/^[\s}]+$/.test(tail)) return null
+  return raw.slice(0, closeIndex + 1)
+}
+
 export function parseToolArguments(value: string, label: string): Record<string, unknown> {
-  if (value.trim() === '') return {}
+  const trimmed = value.trim()
+  if (trimmed === '') return {}
   let parsed: unknown
   try {
-    parsed = JSON.parse(value)
+    parsed = JSON.parse(trimmed)
   } catch {
-    throw new ProviderRequestError(
-      `${label} 返回的工具入参不是合法 JSON(可能被截断)`,
-      502,
-      value.slice(0, 500),
-    )
+    const recovered = extractBalancedRootWithTrailingBraces(trimmed)
+    if (recovered !== null) {
+      try {
+        parsed = JSON.parse(recovered)
+      } catch {
+        throw new ProviderRequestError(
+          `${label} 返回的工具入参不是合法 JSON(可能被截断)`,
+          502,
+          value.slice(0, 500),
+        )
+      }
+    } else {
+      throw new ProviderRequestError(
+        `${label} 返回的工具入参不是合法 JSON(可能被截断)`,
+        502,
+        value.slice(0, 500),
+      )
+    }
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new ProviderRequestError(`${label} 返回的工具入参不是对象`, 502, value.slice(0, 500))
