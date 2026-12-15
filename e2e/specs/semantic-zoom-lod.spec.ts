@@ -78,14 +78,14 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
         Promise.all(element.getAnimations().map((animation) => animation.finished)),
       )
 
-    // 经缩放按钮把 scale 设为 30%(每次 -0.1,下限 0.25)
+    // 经缩放按钮把 scale 设为 20%（途经 25%）
     const readout = page.getByTestId('zoom-reset-btn')
     await readout.click()
     await expect(readout).toHaveText('100%')
-    for (let i = 0; i < 7; i += 1) {
+    for (let i = 0; i < 9; i += 1) {
       await page.getByTestId('zoom-out-btn').click()
     }
-    await expect(readout).toHaveText('30%')
+    await expect(readout).toHaveText('20%')
     // 等 .canvas-frame 的 220ms 缩放过渡结束, 保证点击坐标与最终几何一致
     await page.waitForTimeout(400)
     const targetLabel = page.locator('[data-element-id="t1"] [data-role="element-label"]')
@@ -123,13 +123,13 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
     expect(textHitBox).not.toBeNull()
     expect(textLabelBox).not.toBeNull()
     // 放大标签在真实包围盒上方仍有可视区域; 该区域内点击应落到画布空白
-    expect(textLabelBox!.y).toBeLessThan(textHitBox!.y - 12)
+    expect(textLabelBox!.y).toBeLessThan(textHitBox!.y - 8)
     await page.mouse.click(
       textHitBox!.x + textHitBox!.width / 2,
       textHitBox!.y + textHitBox!.height / 2,
     )
     await expect(page.locator('[data-element-id="t1"]')).toHaveAttribute('data-highlighted', 'true')
-    const blankPoint = { x: textHitBox!.x + textHitBox!.width / 2, y: textHitBox!.y - 12 }
+    const blankPoint = { x: textHitBox!.x + textHitBox!.width / 2, y: textHitBox!.y - 8 }
     // 点击前确认该点当前命中的是画布背景而非任何元素
     await expect
       .poll(() =>
@@ -187,21 +187,24 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
       true,
     )
 
-    // 50% 中景:标题 + 一行摘要,不含完整第二句;连线标签恢复
+    await page.getByTestId('zoom-in-btn').click()
+    await expect(readout).toHaveText('25%')
+    await expect(page.locator('[data-role="connector-label"]')).toHaveText('审批通过')
+    // 40% 中景:标题 + 一行摘要,不含完整第二句;连线标签恢复
     for (let i = 0; i < 2; i += 1) {
       await page.getByTestId('zoom-in-btn').click()
     }
-    await expect(readout).toHaveText('50%')
+    await expect(readout).toHaveText('40%')
     await expect(targetLabel).toContainText('架构总览')
     await expect(targetLabel).toContainText('第一步梳理模块边界')
     await expect(targetLabel).not.toContainText('第二步确认协同协议与归因事务流')
     await expect(page.locator('[data-role="connector-label"]')).toHaveText('审批通过')
 
-    // 70% 与 100%: 均 >= LOD_NEAR_SCALE (65%), 近景全文(含第二句)与连线标签恢复
+    // 60% 与 100%: 均 >= LOD_NEAR_SCALE (50%), 近景全文(含第二句)与连线标签恢复
     for (let i = 0; i < 2; i += 1) {
       await page.getByTestId('zoom-in-btn').click()
     }
-    await expect(readout).toHaveText('70%')
+    await expect(readout).toHaveText('60%')
     await expect(targetLabel).toContainText('第一步梳理模块边界')
     await expect(targetLabel).toContainText('第二步确认协同协议与归因事务流')
 

@@ -1,3 +1,5 @@
+import { readableInk } from '../layout/domain'
+import { routeEdge } from '../layout/spatial'
 /**
  * 画布元素的 SVG 渲染组件(任务 6.1, M1-F, M2 交互与归因增强)
  *
@@ -23,7 +25,7 @@ import type {
   TextElement,
   TextElementStyle,
 } from '../../shared/element'
-import { computeBoundingBox, computeConnectorPathPoints } from '../../shared/geometry'
+import { computeBoundingBox } from '../../shared/geometry'
 import { displayImageSrc } from './imageSrc'
 import {
   lodDisplayText,
@@ -234,7 +236,9 @@ function ElementLabel({
           lineHeight: 1.35,
           overflow: 'hidden',
           overflowWrap: 'break-word',
-          wordBreak: 'break-word',
+          wordBreak: 'normal',
+          textWrap: 'balance',
+          lineBreak: 'strict',
           whiteSpace: 'pre-wrap',
         }}
       >
@@ -315,11 +319,13 @@ function TextElementView({
 
 /** 图形元素: 按 shapeKind 渲染矩形/椭圆/菱形/三角形/六边形/星形, 标签居中 */
 function ShapeElementView({
+  backdrop,
   element,
   canvasTheme,
   lod,
   viewportScale,
 }: {
+  readonly backdrop?: boolean
   readonly element: ShapeElement
   readonly canvasTheme: CanvasVisualTheme
   readonly lod: CanvasLod
@@ -337,7 +343,7 @@ function ShapeElementView({
   const fill =
     style.fill ??
     (canvasTheme.wireframe ? 'transparent' : (kindTheme.fill ?? canvasTheme.shapeDefaultFill))
-  const textColor = style.color ?? kindTheme.color ?? canvasTheme.textColor
+  const textColor = readableInk(fill, style.color ?? kindTheme.color ?? canvasTheme.textColor)
 
   let shapeNode: ReactNode
   switch (element.shapeKind) {
@@ -430,7 +436,8 @@ function ShapeElementView({
           filter: `var(--canvas-shape-filter, ${canvasTheme.shapeShadow ?? 'drop-shadow(0 2px 6px rgba(15, 23, 42, 0.06))'})`,
         }
 
-  const insetY = height <= 42 ? 2 : 4
+  const diamond = element.shapeKind === 'diamond'
+  const insetY = diamond ? height * 0.25 : height <= 42 ? 2 : 4
   const shapeAlign =
     style.textAlign === 'left' || style.textAlign === 'right' || style.textAlign === 'center'
       ? style.textAlign
@@ -445,10 +452,10 @@ function ShapeElementView({
       {element.text !== '' && (
         <ElementLabel
           text={element.text}
-          x={x + 4}
+          x={x + (diamond ? width * 0.25 : 4)}
           y={y + insetY}
-          width={width - 8}
-          height={height - insetY * 2}
+          width={diamond ? width * 0.5 : width - 8}
+          height={backdrop ? Math.min(32, height - 8) : height - insetY * 2}
           fontSize={style.fontSize ?? 14}
           fontWeight={shapeWeight}
           color={textColor}
@@ -672,6 +679,7 @@ function AttributionBadgeView({
 }
 
 export interface ElementViewProps {
+  readonly backdrop?: boolean
   readonly element: CanvasElement
   readonly elements: Readonly<Record<string, CanvasElement>>
   readonly highlighted: boolean
@@ -692,6 +700,7 @@ export interface ElementViewProps {
  * 单个元素的渲染入口(含高亮/聚焦瞬态视觉与可选归因角标)，按元素级 memo 避免拖拽单节点时全画布重绘
  */
 function ElementViewBase({
+  backdrop,
   element,
   elements,
   highlighted,
@@ -721,6 +730,7 @@ function ElementViewBase({
   } else if (element.type === 'shape') {
     content = (
       <ShapeElementView
+        backdrop={backdrop}
         element={editing ? { ...element, text: '' } : element}
         canvasTheme={canvasTheme}
         lod={lod}
@@ -737,12 +747,7 @@ function ElementViewBase({
     // 结构不变量保证两端存在;渲染层遇到缺口时跳过该连线, 不崩溃
     if (fromElement && toElement) {
       // 审查整改 5.7: 单次计算折线路径点列并复用于视图与包围盒
-      connectorPoints = computeConnectorPathPoints(
-        fromElement,
-        toElement,
-        element.fromAnchor ?? 'auto',
-        element.toAnchor ?? 'auto',
-      )
+      connectorPoints = routeEdge(element, elements)
       content = (
         <ConnectorElementView
           element={editing ? { ...element, text: '' } : element}
@@ -846,6 +851,7 @@ function ElementViewBase({
 
 function areElementViewPropsEqual(prev: ElementViewProps, next: ElementViewProps): boolean {
   if (
+    prev.backdrop !== next.backdrop ||
     prev.element !== next.element ||
     prev.lod !== next.lod ||
     prev.viewportScale !== next.viewportScale ||
@@ -864,7 +870,7 @@ function areElementViewPropsEqual(prev: ElementViewProps, next: ElementViewProps
   }
   if (prev.element.type === 'connector' && next.element.type === 'connector') {
     return (
-      prev.elements[prev.element.fromId] === next.elements[next.element.fromId] &&
+      prev.elements === next.elements &&
       prev.elements[prev.element.toId] === next.elements[next.element.toId]
     )
   }

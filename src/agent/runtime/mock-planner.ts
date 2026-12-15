@@ -1,3 +1,4 @@
+import { layoutCards } from '../../canvas/layout/spatial'
 /**
  * 离线智能动态规划器：为默认 Mock Runtime 提供真实画布感知、工具联动与避让排布能力。
  *
@@ -535,6 +536,71 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
       return
     }
+    const domain = /晋级树|对阵图|赛程图/.test(intentMessage)
+      ? 'bracket'
+      : /泳道图|旅程图/.test(intentMessage)
+        ? 'swimlane'
+        : /路线图|roadmap|排期时间线/i.test(intentMessage)
+          ? 'roadmap'
+          : null
+    if (
+      domain &&
+      /^(?:请|帮我|生成|绘制|画|创建|新建)/.test(intentMessage) &&
+      !/修改|更新|删除/.test(intentMessage)
+    ) {
+      const labels =
+        domain === 'bracket'
+          ? [
+              ...Array.from({ length: 8 }, (_, i) => '参赛席位 ' + (i + 1)),
+              ...Array.from({ length: 4 }, (_, i) => '八强赛 ' + (i + 1)),
+              '半决赛 A',
+              '半决赛 B',
+              '决赛',
+            ]
+          : domain === 'roadmap'
+            ? [
+                '第 1–3 周 · 需求验证',
+                '第 4–6 周 · 原型验证',
+                '第 7–9 周 · 小范围试点',
+                '第 10–12 周 · 上线复盘',
+              ]
+            : [
+                '用户行为',
+                '了解产品',
+                '创建账号',
+                '首次操作',
+                '完成目标',
+                '再次使用',
+                '前台触点',
+                '介绍页',
+                '注册页',
+                '引导提示',
+                '结果页',
+                '消息中心',
+                '后台支持',
+                '渠道统计',
+                '身份认证',
+                '示例数据',
+                '任务记录',
+                '回访服务',
+              ]
+      const notes =
+        domain === 'bracket'
+          ? ['八强赛  /  半决赛  /  决赛 · 对阵示例，席位待确认']
+          : domain === 'roadmap'
+            ? ['交付 · 用户访谈报告', '风险 · 范围变更', '交付 · 试点数据', '风险 · 上线回滚']
+            : ['发现', '注册', '体验', '转化', '留存']
+      const elements = [
+        ...notes.map((text, i) => ({ kind: 'text', tempId: 'tmp-header-' + i, text })),
+        ...labels.map((text, i) => ({ kind: 'shape', tempId: 'tmp-card-' + i, text })),
+      ]
+      const result = await ctx.callTool(nextCall('create_elements', { layout: domain, elements }))
+      yield {
+        kind: 'say',
+        text: result.ok ? '已创建可编辑的离线示例，内容为演示占位。' : result.message,
+      }
+      return
+    }
     const sceneTemplate = detectSceneTemplate(intentMessage)
 
     /** 一批元素的用户可读名称，拼成一句话；回复里一律用它指代元素，不输出元素 ID */
@@ -680,9 +746,9 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
 
       if (findingKinds.has('overlapping-elements') || findingKinds.has('hierarchy-disorder')) {
-        const targets = visibleFreeNodes(deps.getSnapshot()).slice(0, 50)
+        const targets = layoutCards(visibleFreeNodes(deps.getSnapshot())).slice(0, 50)
         if (targets.length >= 2) {
-          const layout = pickArrangeLayout(intentMessage, targets)
+          const layout = targets.length >= 5 ? 'grid' : pickArrangeLayout(intentMessage, targets)
           const arrangeRes = await ctx.callTool(
             nextCall('arrange_elements', {
               elementIds: targets.map((item) => item.id),

@@ -12,6 +12,8 @@ import type { MultiAlignMode, SizeMatchMode, TidyArrangeMode } from './layoutHel
 import '../styles/smart-arrange.css'
 
 export interface MultiLayoutPopoverProps {
+  readonly total?: number
+  readonly onClose?: () => void
   readonly nodeCount: number
   readonly onAlign: (mode: MultiAlignMode) => void
   readonly onMatchSize: (mode: SizeMatchMode) => void
@@ -19,6 +21,8 @@ export interface MultiLayoutPopoverProps {
 }
 
 export function MultiLayoutPopover({
+  total,
+  onClose,
   nodeCount,
   onAlign,
   onMatchSize,
@@ -29,15 +33,26 @@ export function MultiLayoutPopover({
   return (
     <div
       className="selbar-layout-popover"
+      onClick={(event) => {
+        if (!event.shiftKey && (event.target as Element).closest('button')) onClose?.()
+      }}
       data-testid="selection-layout-popover"
       role="dialog"
       aria-label="多选智能排版面板"
+      title={
+        total && total > nodeCount
+          ? '选区含连线或标题，排成单行可能改变分支结构，建议按流向整理'
+          : undefined
+      }
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div className="selbar-layout-section">
         <div className="selbar-layout-section-head">
           <span>六向对齐</span>
-          <span className="selbar-layout-hint">{nodeCount} 个节点</span>
+          <span className="selbar-layout-hint">
+            {nodeCount} 个节点
+            {total !== undefined && total !== nodeCount ? ` / 共 ${total} 项` : ''}
+          </span>
         </div>
         <div className="selbar-layout-grid-3">
           <button

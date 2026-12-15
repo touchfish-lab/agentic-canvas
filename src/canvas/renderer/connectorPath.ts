@@ -1,3 +1,4 @@
+import { isDetour } from '../layout/spatial'
 /**
  * 连线路径折线圆角化、弧长中点与运行时包围盒纯函数工具
  *
@@ -141,7 +142,13 @@ export function resolveConnectorPath(
 ): ResolvedConnectorGeometry {
   const startPoint = points[0]
   const endPoint = points.at(-1)
-  if (element.style.pathStyle === 'bezier' && points.length >= 2 && startPoint && endPoint) {
+  if (
+    !isDetour(points) &&
+    element.style.pathStyle === 'bezier' &&
+    points.length >= 2 &&
+    startPoint &&
+    endPoint
+  ) {
     const bezier = computeCubicBezierPoints(
       startPoint,
       endPoint,

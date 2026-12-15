@@ -360,3 +360,35 @@ describe('create_elements · dry-run(任务 2.3,spec:dry-run 不落库)', () => 
     expect(store.getElements().size).toBe(0)
   })
 })
+
+it('路线图高亮联动边与节点，试算不改变画布', async () => {
+  const { ctx, store } = setup()
+  const registry = createBuiltinToolRegistry()
+  const result = await registry.execute(
+    call({
+      layout: 'roadmap',
+      elements: ['启动', '交付', '复盘'].map((text, i) => ({
+        kind: 'shape',
+        tempId: 'tmp-' + i,
+        text,
+      })),
+    }),
+    ctx,
+  )
+  if (!result.ok) throw new Error(result.message)
+  const ids = result.affectedIds
+  const update = {
+    toolName: 'update_elements',
+    callId: 'path',
+    input: { updates: [], highlightPath: ids.slice(0, 2) },
+  }
+  const dry = await registry.dryRun(update, ctx)
+  expect(dry.kind === 'plan' && dry.plan.updates.length).toBe(3)
+  expect(store.getTransactions()).toHaveLength(1)
+  const applied = await registry.execute(update, ctx)
+  expect(applied.ok).toBe(true)
+  for (const index of [0, 1, 3])
+    expect(store.getElements().get(ids[index]!)).toMatchObject({
+      style: { stroke: '#147560', strokeWidth: 2.5 },
+    })
+})

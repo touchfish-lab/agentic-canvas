@@ -1,3 +1,4 @@
+import { layoutCards } from '../../canvas/layout/spatial'
 /**
  * 选中元素上下文浮动工具条:快速换色、多选排布、复制、删除、溯源日志与「聚焦统一指令栏」入口。
  * 宽度不足时不压缩文字,而是按优先级把动作收进「更多」弹层(见 selectionToolbarLayout.ts):
@@ -40,6 +41,7 @@ import {
 } from './selectionToolbarLayout'
 
 export interface SelectionToolbarProps {
+  readonly onAfterLayout?: () => void
   readonly selectedElements: readonly CanvasElement[]
   readonly onUpdateElements: (updates: readonly ElementPatchUpdate[]) => void
   readonly onDuplicateSelected: () => void
@@ -70,6 +72,7 @@ interface OverflowMenuItem {
 
 function SelectionToolbarContent({
   selectedElements,
+  onAfterLayout,
   onUpdateElements,
   onDuplicateSelected,
   onDeleteSelected,
@@ -93,9 +96,7 @@ function SelectionToolbarContent({
   const connectorSelection = selectedElements.filter(
     (el): el is ConnectorElement => el.type === 'connector',
   )
-  const nodeSelection = selectedElements.filter(
-    (el) => el.type !== 'connector' && el.type !== 'scene',
-  )
+  const nodeSelection = layoutCards(selectedElements)
   const firstId = selectedElements[0]!.id
   const visibility = resolveToolbarVisibility(collapseLevel)
 
@@ -117,17 +118,26 @@ function SelectionToolbarContent({
 
   const alignSelection = (mode: MultiAlignMode) => {
     const updates = computeMultiAlignUpdates(nodeSelection, mode)
-    if (updates.length > 0) onUpdateElements(updates)
+    if (updates.length > 0) {
+      onUpdateElements(updates)
+      onAfterLayout?.()
+    }
   }
 
   const matchSelectionSize = (mode: SizeMatchMode) => {
     const updates = computeSizeMatchUpdates(nodeSelection, mode)
-    if (updates.length > 0) onUpdateElements(updates)
+    if (updates.length > 0) {
+      onUpdateElements(updates)
+      onAfterLayout?.()
+    }
   }
 
   const tidySelection = (mode: TidyArrangeMode) => {
     const updates = computeTidyArrangeUpdates(nodeSelection, mode)
-    if (updates.length > 0) onUpdateElements(updates)
+    if (updates.length > 0) {
+      onUpdateElements(updates)
+      onAfterLayout?.()
+    }
   }
 
   // 从全部内联开始重新适配。在 ResizeObserver 回调里同步完成,中间状态不会画到屏幕上
@@ -386,7 +396,12 @@ function SelectionToolbarContent({
         aria-label="选中元素快捷操作"
         ref={toolbarRef}
       >
-        <span className="selbar-count">已选 {selectedElements.length}</span>
+        <span className="selbar-count">
+          已选 {selectedElements.length}
+          {nodeSelection.length >= 2 && nodeSelection.length !== selectedElements.length
+            ? ` · 可排版 ${nodeSelection.length}`
+            : ''}
+        </span>
 
         {connectorSelection.length > 0 && nodeSelection.length === 0 && (
           <ConnectorToolbarSection
@@ -522,6 +537,8 @@ function SelectionToolbarContent({
 
       {visibility.secondaryInline && nodeSelection.length >= 2 && layoutOpen && (
         <MultiLayoutPopover
+          total={selectedElements.length}
+          onClose={() => setLayoutOpen(false)}
           nodeCount={nodeSelection.length}
           onAlign={alignSelection}
           onMatchSize={matchSelectionSize}

@@ -1,3 +1,4 @@
+import { routeEdge } from '../canvas/layout/spatial'
 /**
  * 视口与内容的几何计算: 「适应」按内容缩放、新增内容的视图跟随、高亮居中与滚轮平移范围。
  *
@@ -114,21 +115,17 @@ export function containsBox(outer: BoundingBox, inner: BoundingBox): boolean {
   )
 }
 
-/** 场景容器只是元数据、不渲染, 不参与包围盒; 文本 / 图形 / 图片 / 连线全部参与 */
-function isContentElement(element: CanvasElement): boolean {
-  return element.type !== 'scene'
-}
-
-/** 全部元素(不含场景容器)的包围盒并集(画板坐标); 没有元素时返回 null */
+/** 连线的存储位置可能只是原点占位。按实际路径计入绕行区域，避免镜头被拉向空白角。 */
 export function collectContentBox(elements: readonly CanvasElement[]): BoundingBox | null {
-  return unionBoxes(
-    elements.filter(isContentElement).map((element) => ({
-      x: element.position.x,
-      y: element.position.y,
-      width: element.size.width,
-      height: element.size.height,
-    })),
-  )
+  const map = Object.fromEntries(elements.map((n) => [n.id, n]))
+  const boxes: BoundingBox[] = []
+  for (const n of elements) {
+    if (n.type === 'scene') continue
+    if (n.type === 'connector' && map[n.fromId] && map[n.toId]) {
+      for (const point of routeEdge(n, map)) boxes.push({ ...point, width: 0, height: 0 })
+    } else boxes.push({ ...n.position, ...n.size })
+  }
+  return unionBoxes(boxes)
 }
 
 /** 当前视图状态下画板点的页面坐标 */
@@ -228,6 +225,7 @@ export function fitArtboardScale(
 }
 
 export interface ContentFitRequest extends ViewportScaleLimits {
+  readonly safeArea?: BoundingBox
   /** 舞台实时布局 */
   readonly layout: StageLayout
   /** 全部元素的包围盒(画板坐标); 没有元素时为 null */
@@ -281,7 +279,7 @@ export function fitViewportToContent(request: ContentFitRequest): ContentFitResu
   const exceedsArtboard = contentBox !== null && !containsBox(artboard, contentBox)
 
   // 没有需要带进来的画板外内容: 与原先一致, 按画板适配、平移归零
-  if (!exceedsArtboard || contentBox === null) {
+  if ((!exceedsArtboard && !request.safeArea) || contentBox === null) {
     return {
       scale: fitArtboardScale(layout.stageRect, canvasSize),
       pan: { x: 0, y: 0 },
@@ -290,8 +288,8 @@ export function fitViewportToContent(request: ContentFitRequest): ContentFitResu
     }
   }
 
-  const fitBox = unionBoxes([artboard, contentBox]) ?? artboard
-  const safe = resolveSafeArea(layout, request.occluders)
+  const fitBox = request.safeArea ? contentBox : (unionBoxes([artboard, contentBox]) ?? artboard)
+  const safe = request.safeArea ?? resolveSafeArea(layout, request.occluders)
   const margin = request.margin ?? VIEWPORT_CONTENT_MARGIN
   const fitWidth = Math.max(1, safe.width - margin * 2)
   const fitHeight = Math.max(1, safe.height - margin * 2)

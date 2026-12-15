@@ -1,3 +1,4 @@
+import { spatialWarnings } from './insights/spatialWarnings'
 /**
  * Tool Registry · 接口(任务 3.2)+ 实现(任务 1.1,design M1-C/M1-D)。
  *
@@ -213,6 +214,20 @@ export function createToolRegistry(): BuiltinToolRegistry {
           typeof entry.handler === 'function'
             ? await entry.handler(call.input, ctx)
             : await entry.handler.execute(call, ctx)
+        if (
+          result.ok &&
+          ['create_elements', 'update_elements', 'arrange_elements', 'inspect_canvas'].includes(
+            entry.def.name,
+          )
+        ) {
+          const layoutWarnings = spatialWarnings(ctx.store.getDocument())
+          return {
+            ...result,
+            output: { ...(typeof result.output === 'object' ? result.output : {}), layoutWarnings },
+            toolName: entry.def.name,
+            callId: call.callId,
+          }
+        }
         return { ...result, toolName: entry.def.name, callId: call.callId }
       } catch (error) {
         return abortToFailure(call, error)

@@ -1,3 +1,4 @@
+import { layoutCards } from '../../canvas/layout/spatial'
 /**
  * 画布多选节点对齐、等距分布、尺寸统一与一键智能整理几何计算模块（issue #238）。
  * 检查器与选中态浮动工具条共用同一套几何计算，输出可直接提交给用户的原子批量更新补丁。
@@ -25,7 +26,7 @@ export function computeMultiAlignUpdates(
   canvasWidth = 1600,
   canvasHeight = 1000,
 ): ElementPatchUpdate[] {
-  const movable = nodes.filter((el) => el.type !== 'connector' && el.type !== 'scene')
+  const movable = layoutCards(nodes)
   if (movable.length < 2) return []
 
   const minX = Math.min(...movable.map((el) => el.position.x))
@@ -101,7 +102,7 @@ export function computeSizeMatchUpdates(
   nodes: readonly CanvasElement[],
   mode: SizeMatchMode,
 ): ElementPatchUpdate[] {
-  const resizable = nodes.filter((el) => el.type !== 'connector' && el.type !== 'scene')
+  const resizable = layoutCards(nodes)
   if (resizable.length < 2) return []
 
   const targetWidth = Math.round(Math.max(...resizable.map((el) => el.size.width)))
@@ -138,7 +139,7 @@ export function computeTidyArrangeUpdates(
     readonly columns?: number
   },
 ): ElementPatchUpdate[] {
-  const movable = nodes.filter((el) => el.type !== 'connector' && el.type !== 'scene')
+  const movable = layoutCards(nodes)
   if (movable.length < 2) return []
 
   const gapX = options?.gapX ?? 36

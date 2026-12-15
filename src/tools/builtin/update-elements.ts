@@ -1,3 +1,6 @@
+import { emphasis } from '../../canvas/layout/domain'
+import { pushDownstream } from '../../canvas/layout/spatial'
+import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 /** 内置工具 update_elements:按真实元素 ID 修改已有元素,避免重复创建。 */
 
 import { createHlc } from '../../shared/transaction'
@@ -42,6 +45,11 @@ export const updateElementsTool: ToolDefinition = {
   inputSchema: {
     type: 'object',
     properties: {
+      highlightPath: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '按顺序传入已有节点 ID，同步强调沿途节点及连线。仅高亮时传 updates: []。',
+      },
       updates: {
         type: 'array',
         description: '待修改元素清单,不能为空',
@@ -108,7 +116,34 @@ function invalid(call: ToolCall, issue: SchemaIssue): ToolExecutionFailure {
 }
 
 function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | ToolExecutionFailure {
-  const rawUpdates = call.input.updates
+  const path = call.input.highlightPath
+  let rawUpdates = call.input.updates
+  if (Array.isArray(path) && Array.isArray(rawUpdates)) {
+    const nodes = ctx.store.getDocument().elements
+    if (
+      path.some(
+        (id) =>
+          typeof id !== 'string' ||
+          !nodes[id] ||
+          nodes[id].type === 'connector' ||
+          nodes[id].type === 'scene',
+      )
+    )
+      return invalid(call, { path: '/highlightPath', message: '请提供已有节点 ID' })
+    const updates = [...rawUpdates]
+    for (const n of Object.values(nodes)) {
+      const matched =
+        n.type === 'connector'
+          ? path.some((id, i) => id === n.fromId && path[i + 1] === n.toId)
+          : path.includes(n.id)
+      if (!matched) continue
+      const entry = updates.find((u) => u?.elementId === n.id)
+      if (!entry) updates.push({ elementId: n.id, style: emphasis })
+      else if (entry.style === undefined || isPlainObject(entry.style))
+        updates[updates.indexOf(entry)] = { ...entry, style: { ...entry.style, ...emphasis } }
+    }
+    rawUpdates = updates
+  }
   if (!Array.isArray(rawUpdates) || rawUpdates.length === 0) {
     return invalid(call, {
       path: '/updates',
@@ -175,7 +210,7 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
       }
       const issue = requireNonBlankText(raw.text, `${base}/text`, 'text')
       if (issue !== undefined) return invalid(call, issue)
-      patch.text = raw.text
+      patch.text = normalizeLabel(raw.text as string)
     }
     if (raw.spec !== undefined) {
       if (element.type !== 'scene') {
@@ -231,7 +266,24 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
         message: '每个 update 至少提供一个要修改的字段(position/size/text/shapeKind/style)',
       })
     }
+    if (element.type === 'shape' && (patch.text || patch.size || patch.shapeKind)) {
+      const card = { ...element, ...patch } as typeof element
+      const size = fitCard(card.size, card.text, card.shapeKind === 'diamond', card.style.fontSize)
+      if (size.width !== card.size.width || size.height !== card.size.height) patch.size = size
+    }
     drafts.push({ element, patch })
+  }
+  const changed = new Map<string, CanvasElement>()
+  for (const { element, patch } of drafts)
+    if (!element.sceneId && (patch.position || patch.size))
+      changed.set(element.id, { ...element, ...patch } as CanvasElement)
+  if (changed.size) {
+    pushDownstream(Object.values(document.elements), changed)
+    for (const [id, n] of changed) {
+      const existing = drafts.find((d) => d.element.id === id)
+      if (existing) existing.patch.position = n.position
+      else drafts.push({ element: document.elements[id]!, patch: { position: n.position } })
+    }
   }
   return drafts
 }

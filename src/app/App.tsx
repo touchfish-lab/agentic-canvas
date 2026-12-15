@@ -108,7 +108,13 @@ import {
   saveCanvasPromptQueue,
   type CanvasPrompt,
 } from './canvasPromptQueue'
-import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
+import {
+  AGENT_MODE_KEY,
+  loadAgentMode,
+  resolveAgentMode,
+  saveAgentMode,
+  type AgentMode,
+} from './modePreference'
 import {
   buildRuntimeFromServerSettings,
   activateProviderProfile,
@@ -277,7 +283,7 @@ const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
 const VIEWPORT_FIT_MAX_ATTEMPTS = 30
 /** 首次进入工作台的快捷键提示自动消失的时长(毫秒) */
 const SHORTCUTS_HINT_DURATION_MS = 10_000
-const MIN_VIEWPORT_SCALE = 0.25
+const MIN_VIEWPORT_SCALE = 0.1
 const MAX_VIEWPORT_SCALE = 2.5
 const MIN_RIGHT_WIDTH = 300
 const MAX_RIGHT_WIDTH = 520
@@ -894,19 +900,51 @@ function collectStageOccluders(stage: HTMLElement): BoundingBox[] {
 }
 
 /** 读取舞台实时布局, 计算让全部元素完整进入视野的「适应」视图; 无布局时返回 null */
+function measureFitArea(stage: HTMLElement): BoundingBox {
+  const rect = stage.getBoundingClientRect()
+  let { left, right, top, bottom } = rect
+  const style = window.getComputedStyle(stage)
+  top += Number.parseFloat(style.paddingTop) || 0
+  bottom -= Number.parseFloat(style.paddingBottom) || 0
+  const shell = stage.closest('.workspace-body') ?? stage
+  for (const node of shell.querySelectorAll(
+    '.shortcuts-hint-toast,.viewport-restore-btn,.canvas-minimap,.floating-toolbar,.zoom-pill,.workbench-drawer,.canvas-command-bar,.change-receipt-bar,.selection-toolbar',
+  )) {
+    const box = node.getBoundingClientRect()
+    if (
+      !box.width ||
+      !box.height ||
+      box.left >= rect.right ||
+      box.right <= rect.left ||
+      box.top >= rect.bottom ||
+      box.bottom <= rect.top
+    )
+      continue
+    if (node.matches('.floating-toolbar')) left = Math.max(left, box.right)
+    else if (node.matches('.workbench-drawer')) right = Math.min(right, box.left)
+    else if (node.matches('.canvas-command-bar') || box.top > rect.top + rect.height / 2)
+      bottom = Math.min(bottom, box.top)
+    else top = Math.max(top, box.bottom)
+  }
+  return { x: left, y: top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) }
+}
+
 function measureContentFit(
   stage: HTMLElement,
   contentBox: BoundingBox | null,
 ): ContentFitResult | null {
   const layout = measureStageLayout(stage)
   if (layout === null) return null
+  const safeArea = measureFitArea(stage)
   return fitViewportToContent({
     layout,
+    safeArea,
+    margin: 14,
     contentBox,
     canvasSize: CANVAS_SIZE,
     occluders: collectStageOccluders(stage),
-    minScale: MIN_VIEWPORT_SCALE,
-    maxScale: MAX_VIEWPORT_SCALE,
+    minScale: 0.01,
+    maxScale: 1,
   })
 }
 
@@ -1187,6 +1225,14 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       .then((next) => {
         if (!cancelled && settingsReqSeqRef.current === reqSeq && next !== null) {
           setServerProviderSettings(next)
+          if (next.configured) {
+            try {
+              if (window.localStorage.getItem(AGENT_MODE_KEY) === null)
+                setModePreference({ mode: 'real' })
+            } catch {
+              /* 偏好不可读时保持离线 */
+            }
+          }
         }
       })
       .finally(() => {
@@ -1984,6 +2030,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     <TooltipProvider delayDuration={350}>
       <div
         ref={appRef}
+        data-search-ready={
+          serverProviderSettings?.webSearch?.enabled && serverProviderSettings.webSearch.configured
+        }
         className={`app-shell is-workspace${sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${view === 'canvas' && zenMode ? ' is-zen-mode' : ''}${effectiveTheme === 'dark' ? ' is-dark-workspace is-dark-theme' : ''}`}
         data-theme={effectiveTheme}
         data-preset={activePreset.id}
@@ -3660,6 +3709,13 @@ function WorkspaceShell({
   }
 
   const adjustZoom = (delta: number) => {
+    // 在远景与中景之间保留常用的 25% 档。
+    if (
+      (effectiveScale === 0.3 && delta < 0) ||
+      (effectiveScale === 0.2 && delta > 0) ||
+      effectiveScale === 0.25
+    )
+      delta /= 2
     const next = Math.min(
       MAX_VIEWPORT_SCALE,
       Math.max(MIN_VIEWPORT_SCALE, Math.round((effectiveScale + delta) * 20) / 20),
@@ -3709,6 +3765,24 @@ function WorkspaceShell({
   const handleRestoreReadableZoom = () => {
     startMotion()
     leaveContentFit()
+    const stage = stageRef.current
+    const layout = measureStageLayout(stage)
+    if (layout && stage && contentBox) {
+      const scale = Math.max(autoFitScale, READABLE_SCALE_FLOOR)
+      const fit = fitViewportToContent({
+        layout,
+        contentBox,
+        canvasSize: CANVAS_SIZE,
+        minScale: scale,
+        maxScale: scale,
+        safeArea: measureFitArea(stage),
+      })
+      if (fit) {
+        setManualScale(scale)
+        setPanOffset(fit.pan)
+        return
+      }
+    }
     setManualScale(null)
     setPanOffset({ x: 0, y: 0 })
   }
@@ -3725,10 +3799,7 @@ function WorkspaceShell({
     open()
   }
 
-  /**
-   * 「适应」= 看到全部内容: 没有元素或元素都在画板内时与原先一致(按画板适配、平移归零, 不放大视图);
-   * 有元素超出画板时按「画板 ∪ 内容」缩放并居中, 同时进入内容适配态, 舞台尺寸变化时重新适配。
-   */
+  // 空画布按画板适配，其余按可用区域居中显示全部内容。
   const handleFitViewport = () => {
     const stage = stageRef.current
     const fit = stage === null ? null : measureContentFit(stage, contentBox)
@@ -6001,6 +6072,26 @@ function WorkspaceShell({
               {!editorPoint && (
                 <SelectionToolbar
                   selectedElements={selectedElements}
+                  onAfterLayout={() =>
+                    requestAnimationFrame(() => {
+                      const stage = stageRef.current
+                      if (!stage) return
+                      const safe = measureFitArea(stage)
+                      const outside = Array.from(stage.querySelectorAll('[data-element-id]')).some(
+                        (el) => {
+                          const b = el.getBoundingClientRect()
+                          return (
+                            b.width > 0 &&
+                            (b.left < safe.x ||
+                              b.right > safe.x + safe.width ||
+                              b.top < safe.y ||
+                              b.bottom > safe.y + safe.height)
+                          )
+                        },
+                      )
+                      if (outside) fitViewportRef.current()
+                    })
+                  }
                   onUpdateElements={commitBatchUpdates}
                   onDuplicateSelected={() => cloneElementsBatch(snapshot.selectedIds)}
                   onDeleteSelected={() => handleDeleteSelected(snapshot.selectedIds)}

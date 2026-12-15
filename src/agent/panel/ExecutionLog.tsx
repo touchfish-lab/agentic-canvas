@@ -176,6 +176,9 @@ export const EpisodeExecutionGroup = memo(function EpisodeExecutionGroup({
             </span>
           )}
           {summary.hasFailure && <span className="exec-episode-fail-badge">含失败</span>}
+          {!summary.hasFailure && records.some((record) => record.status === 'failure') && (
+            <span>已自动重试调整</span>
+          )}
           {isReverted && <span className="exec-reverted-badge">已撤回</span>}
         </button>
 

@@ -45,7 +45,14 @@ function isAbortError(error: unknown): boolean {
 }
 
 function toolResultContent(result: ToolExecutionResult): string {
-  return result.ok ? (result.summary ?? '已完成') : `${result.code}: ${result.message}`
+  if (!result.ok) return `${result.code}: ${result.message}`
+  const output = result.output
+  return (
+    (result.summary ?? '已完成') +
+    (output && typeof output === 'object' && 'layoutWarnings' in output
+      ? '\n' + JSON.stringify({ layoutWarnings: output.layoutWarnings })
+      : '')
+  )
 }
 
 export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
@@ -200,6 +207,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   }
 
   async *streamStep(): AsyncIterable<StepStreamEvent> {
+    let retried = false
     while (true) {
       const prepared = this.preparedStep
       this.preparedStep = undefined
@@ -267,6 +275,29 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           }
           yield { kind: 'step-done', hasToolCalls: false }
           return
+        }
+        // 调用仍在本地缓冲，未执行写入。已输出正文时不重放，避免重复回复。
+        const detail = error instanceof Error ? error.message : String(error)
+        const invalid = /invalid JSON|truncated|不是合法 JSON|截断/i.test(detail)
+        const transient =
+          /中断|interrupted|\b50[234]\b/i.test(detail) ||
+          [502, 503, 504].includes(Number((error as { status?: number })?.status))
+        if (!retried && !textChunks.length && !this.signal?.aborted && (invalid || transient)) {
+          retried = true
+          if (thinkingOpen) yield { kind: 'thinking-done' }
+          await new Promise((resolve) => setTimeout(resolve, 250))
+          this.preparedStep = invalid
+            ? {
+                ...prepared,
+                request: {
+                  ...prepared.request,
+                  system:
+                    (prepared.request.system ?? '') +
+                    '\n上次工具参数 JSON 不完整，请拆分成较小批次，确保每次调用参数完整。',
+                },
+              }
+            : prepared
+          continue
         }
         if (this.isContextOverflow(error) && !this.overflowSummaryAttempted) {
           this.overflowSummaryAttempted = true

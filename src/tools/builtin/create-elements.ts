@@ -1,3 +1,6 @@
+import { reserveRows } from '../../canvas/layout/spatial'
+import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
+import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 /**
  * 内置工具 create_elements(任务 2.1~2.3,m1 spec「内置工具 create_elements」)。
  *
@@ -81,7 +84,12 @@ export const createElementsTool: ToolDefinition = {
         type: 'string',
         enum: [...CREATE_ELEMENTS_LAYOUT_MODES],
         description:
-          '可选声明式自动布局：none(手写坐标，默认) / layered-lr(左到右分层流程与架构) / layered-tb(上到下分层架构) / radial(中心放射自由导图) / grid(卡片网格)；非 none 时可省略元素 position/size',
+          '可选声明式自动布局：none(手写坐标，默认) / layered-lr(左到右分层流程与架构) / layered-tb(上到下分层架构) / radial(中心放射自由导图) / grid(卡片网格) / bracket(按轮次列出 8+4+2+1 个 shape) / roadmap(按时间给 shape，text 为对应批注) / swimlane(text 为阶段列头，shape 每行先给行头再给各列卡片)；非 none 时可省略元素 position/size',
+      },
+      highlightPath: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '高亮路径，按先后顺序传入节点 tempId，自动同步加粗相连边',
       },
       autoSize: {
         type: 'boolean',
@@ -388,7 +396,7 @@ function parseAndValidate(
     }
 
     // 文本/图形:文本必填且非空白;连线:可选文本标签 + 必填端点字段
-    const text = element.text
+    const text = typeof element.text === 'string' ? normalizeLabel(element.text) : element.text
     if (kind === 'text' || kind === 'shape') {
       const issue = requireNonBlankText(text, `${base}/text`, `${label} 的 text`)
       if (issue !== undefined) {
@@ -441,6 +449,13 @@ function parseAndValidate(
             fontSize: 15,
             ...FLOW_STYLES[role as keyof typeof FLOW_STYLES],
           }
+    if (kind === 'shape' && hasExplicitSize && typeof text === 'string')
+      size = fitCard(
+        size,
+        text,
+        shapeKind === 'diamond',
+        typeof style.fontSize === 'number' ? style.fontSize : 14,
+      )
     drafts.push({
       kind,
       tempId,
@@ -504,6 +519,20 @@ function parseAndValidate(
     }
   }
 
+  if (isDomain(layout)) {
+    const issue = domainLinks(layout, drafts)
+    if (issue) return { ok: false, issue: { path: '/elements', message: issue } }
+  }
+  const path = input.highlightPath
+  if (Array.isArray(path))
+    for (const d of drafts) {
+      if (
+        d.kind === 'connector'
+          ? path.some((id, i) => id === d.fromTempId && path[i + 1] === d.toTempId)
+          : path.includes(d.tempId)
+      )
+        Object.assign(d.style, emphasis)
+    }
   return { ok: true, data: { drafts, layout, autoSize, avoidOverlap } }
 }
 
@@ -600,6 +629,34 @@ function allocateRealIds(
   return realIdOf
 }
 
+// 试算和提交共享同一份插入、推挤与布局计划。
+function prepareBatch(
+  { drafts, layout, autoSize, avoidOverlap }: ParsedCreateElements,
+  call: ToolCall,
+  ctx: ToolExecutionContext,
+) {
+  const existing = ctx.store.getDocument().elements
+  const added = drafts.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
+  const updates =
+    layout === 'none' && call.input.avoidOverlap !== false
+      ? reserveRows(Object.values(existing), added)
+      : []
+  const positioned = { ...existing }
+  for (const u of updates) positioned[u.id] = { ...existing[u.id]!, position: u.data.position }
+  if (layout !== 'none' || autoSize || avoidOverlap) {
+    const layoutIssue = applyCreateElementsLayout(drafts, {
+      layout,
+      autoSize,
+      avoidOverlap,
+      existingElements: positioned,
+    })
+    if (layoutIssue !== null) {
+      return { issue: layoutIssue, updates }
+    }
+  }
+
+  return { issue: null, updates }
+}
 /** create_elements 处理器:execute 写 store,dryRun 只产出计划(M1-C 流程)。 */
 export const createElementsHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
@@ -608,7 +665,7 @@ export const createElementsHandler: BuiltinToolHandler = {
       return invalidParams(call, parsed.issue)
     }
 
-    const { drafts, layout, autoSize, avoidOverlap } = parsed.data
+    const { drafts } = parsed.data
 
     // 先拒绝本 episode 内已使用过的 tempId,再做任何分配/写入。
     const reusedTempId = findReusedTempId(drafts, ctx)
@@ -617,17 +674,8 @@ export const createElementsHandler: BuiltinToolHandler = {
     }
 
     // 自由建图护航：自动测算尺寸、声明式图布局与防重叠避让
-    if (layout !== 'none' || autoSize || avoidOverlap) {
-      const layoutIssue = applyCreateElementsLayout(drafts, {
-        layout,
-        autoSize,
-        avoidOverlap,
-        existingElements: ctx.store.getDocument().elements,
-      })
-      if (layoutIssue !== null) {
-        return invalidParams(call, layoutIssue)
-      }
-    }
+    const { issue, updates } = prepareBatch(parsed.data, call, ctx)
+    if (issue) return invalidParams(call, issue)
 
     // 语义校验通过后才分配真实 ID(不 bind):失败路径不产生任何绑定
     const realIdOf = allocateRealIds(drafts, ctx)
@@ -636,7 +684,11 @@ export const createElementsHandler: BuiltinToolHandler = {
       ...drafts.filter((draft) => draft.kind !== 'connector'),
       ...drafts.filter((draft) => draft.kind === 'connector'),
     ]
-    const operations: CanvasOperation[] = []
+    const operations: CanvasOperation[] = updates.map((u) => ({
+      kind: 'update',
+      elementId: u.id,
+      patch: u.data,
+    }))
     for (const draft of orderedDrafts) {
       const realId = realIdOf.get(draft.tempId)
       if (realId === undefined) {
@@ -659,6 +711,7 @@ export const createElementsHandler: BuiltinToolHandler = {
     // affectedIds 按模型输入顺序返回全部新建真实 ID(含连线),供面板引用定位
     const affectedIds = drafts.map((draft) => realIdOf.get(draft.tempId) ?? '')
 
+    affectedIds.push(...updates.map((u) => u.id))
     // 单条归因事务:整批元素一个撤销单元(spec),store 侧不变量为最终防线
     const transaction: AttributedTransaction = {
       id: createId('txn'),
@@ -695,7 +748,7 @@ export const createElementsHandler: BuiltinToolHandler = {
       return { kind: 'error', error: invalidParams(call, parsed.issue) }
     }
 
-    const { drafts, layout, autoSize, avoidOverlap } = parsed.data
+    const { drafts } = parsed.data
 
     // 与 execute 共用 tempId 复用检查:dry-run 也不能给一个必然失败的调用出计划
     const reusedTempId = findReusedTempId(drafts, ctx)
@@ -703,17 +756,8 @@ export const createElementsHandler: BuiltinToolHandler = {
       return { kind: 'error', error: invalidParams(call, reusedTempId) }
     }
 
-    if (layout !== 'none' || autoSize || avoidOverlap) {
-      const layoutIssue = applyCreateElementsLayout(drafts, {
-        layout,
-        autoSize,
-        avoidOverlap,
-        existingElements: ctx.store.getDocument().elements,
-      })
-      if (layoutIssue !== null) {
-        return { kind: 'error', error: invalidParams(call, layoutIssue) }
-      }
-    }
+    const { issue, updates } = prepareBatch(parsed.data, call, ctx)
+    if (issue) return { kind: 'error', error: invalidParams(call, issue) }
 
     // 同执行路径的 ID 预分配,但不 bind、不构造事务、不写 store(dry-run 不产生任何副作用)
     const realIdOf = allocateRealIds(drafts, ctx)
@@ -749,7 +793,7 @@ export const createElementsHandler: BuiltinToolHandler = {
         toolName: createElementsTool.name,
         callId: call.callId,
         creates,
-        updates: [],
+        updates,
         deletes: [],
       },
     }

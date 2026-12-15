@@ -1,3 +1,6 @@
+import { UserBubble } from './UserBubble'
+import { useTextAttachment } from './TextAttachment'
+import { visibleReply } from './sessionView'
 import { useComposerInput, useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 import { MarkdownText } from './MarkdownText'
@@ -99,7 +102,7 @@ const ThinkingEntry = memo(function ThinkingEntry({
             <span className="thinking-label">{label}</span>
             <ChevronIcon size={12} className="thinking-chevron" />
           </summary>
-          <div className="thinking-body">{entry.text}</div>
+          <div className="thinking-body">{visibleReply(entry.text)}</div>
         </details>
       </div>
     </li>
@@ -436,7 +439,7 @@ function renderEntryNode(
               ))}
             </div>
           )}
-          {entry.text !== '' && <div className="user-bubble">{entry.text}</div>}
+          {entry.text !== '' && <UserBubble text={entry.text} />}
         </div>
       </li>
     )
@@ -447,7 +450,7 @@ function renderEntryNode(
   }
 
   if (entry.kind === 'agent-text') {
-    const text = replyTexts?.get(entry.id) ?? entry.text
+    const text = visibleReply(replyTexts?.get(entry.id) ?? entry.text)
     // 整条回复都是工具结果原文的重复:执行记录卡片里已有,不再渲染
     if (text === '') return null
     return <AgentReply key={entry.id} displayText={text} done={entry.done} />
@@ -554,6 +557,7 @@ function AgentPanelView({
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
   const panelRootRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const attachment = useTextAttachment()
   const importInputRef = useRef<HTMLInputElement>(null)
   const { composerInputRef, caret, setSelection, restoreRef } = useComposerInput(input)
   const contextControlRef = useRef<AddContextControlHandle>(null)
@@ -797,7 +801,7 @@ function AgentPanelView({
       skill: activeSkill,
       mentionedElements,
     })
-    if (composed === '' && images.length === 0) return
+    if (composed === '' && images.length === 0 && !attachment.file) return
     if (input.trim() && !entries.some((entry) => entry.kind === 'user'))
       onFirstPrompt?.(input.trim())
     const attached = images
@@ -812,7 +816,8 @@ function AgentPanelView({
     setPopupMode('closed')
     setImageError(null)
     setThreadOpen(true)
-    void send(composed, attached).finally(() => {
+    attachment.clear()
+    void send(attachment.compose(composed), attached).finally(() => {
       if (mentionTurnTracker.isCurrent(token)) {
         onMentionedIdsChange?.([])
       }
@@ -1130,6 +1135,20 @@ function AgentPanelView({
         </div>
       )}
 
+      {pendingApproval && (
+        <div className="inline-delete" role="group" aria-label="待执行改动">
+          {pendingApproval.plan.deletes.length > 0 &&
+          pendingApproval.plan.deletes.every((item) => item.type === 'connector')
+            ? `将删除 ${pendingApproval.plan.deletes.length} 条连线`
+            : (pendingApproval.reasonLabel ?? '请确认待执行的改动')}
+          <button type="button" onClick={() => harness.rejectPendingTool()}>
+            取消
+          </button>
+          <button type="button" onClick={() => harness.approvePendingTool()}>
+            批准
+          </button>
+        </div>
+      )}
       <form
         className="agent-composer"
         onSubmit={(event) => {
@@ -1231,6 +1250,7 @@ function AgentPanelView({
         />
 
         <div className="composer-shell">
+          {attachment.view}
           <ContextChipsRail
             activeSkill={activeSkill}
             onRemoveSkill={() => setActiveSkill(null)}
@@ -1320,9 +1340,9 @@ function AgentPanelView({
             }}
             placeholder={
               pendingApproval !== null
-                ? '请先在上方确认卡片中批准或拒绝待执行改动…'
+                ? '请先确认或取消删除'
                 : busy
-                  ? 'AI 正在生成，输入补充要求可实时调整（Enter 发送）…'
+                  ? '生成中，可补充要求…'
                   : (activeSkill?.placeholder ??
                     (isSidebar
                       ? '输入指令，输入 @ 引用画布元素，或 / 选择技能…'
@@ -1332,6 +1352,7 @@ function AgentPanelView({
           />
           <div className="composer-actions">
             <AddContextControl
+              onAttachText={attachment.open}
               ref={contextControlRef}
               mode={effectivePopupMode}
               onModeChange={handlePopupModeChange}
@@ -1423,6 +1444,7 @@ function AgentPanelView({
                 disabled={
                   locked ||
                   (input.trim() === '' &&
+                    !attachment.file &&
                     images.length === 0 &&
                     activeSkill === null &&
                     mentionedElements.length === 0)

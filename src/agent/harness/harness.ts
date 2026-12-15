@@ -1,3 +1,4 @@
+import { turnConvergence } from './middleware'
 /**
  * AgentHarness(M2 任务 1.1~1.4 + PR-C DSH 架构升级)。
  *
@@ -449,6 +450,7 @@ export class AgentHarness {
       let converseHadError = false
       let consecutiveErrorSig: string | null = null
       let consecutiveErrorCount = 0
+      const convergence = turnConvergence()
 
       for await (const event of this.runtime.converse({
         message: input,
@@ -585,6 +587,7 @@ export class AgentHarness {
               return
             }
 
+            const decision = convergence(effectiveCall, result)
             const errorSig = toolErrorSignature(effectiveCall, result)
             if (errorSig === null) {
               consecutiveErrorSig = null
@@ -596,9 +599,11 @@ export class AgentHarness {
               consecutiveErrorCount = 1
             }
 
-            if (consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
+            if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
               const errMessage = result.ok ? '' : result.message
-              const reasonMsg = `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
+              const reasonMsg = decision.stop
+                ? '反复修改同一批元素，已停止本轮，请确认后继续。'
+                : `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
               yield this.emit({
                 kind: 'guard-triggered',
                 turnId,
@@ -628,7 +633,7 @@ export class AgentHarness {
               yield steerEvent
             }
 
-            this.runtime.resume(event.call.callId, result)
+            this.runtime.resume(event.call.callId, decision.result)
             break
           }
 
@@ -739,6 +744,7 @@ export class AgentHarness {
       let step = 0
       let consecutiveErrorSig: string | null = null
       let consecutiveErrorCount = 0
+      const convergence = turnConvergence()
       let latestContext = turnContext
 
       while (true) {
@@ -964,6 +970,7 @@ export class AgentHarness {
                 return
               }
 
+              const decision = convergence(effectiveCall, result)
               const errorSig = toolErrorSignature(effectiveCall, result)
               if (errorSig === null) {
                 consecutiveErrorSig = null
@@ -981,11 +988,13 @@ export class AgentHarness {
                 yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })
                 this.runtime.updateContext?.(nextContext.text, nextContext.hash)
               }
-              runtime.resume(event.call.callId, result)
+              runtime.resume(event.call.callId, decision.result)
 
-              if (consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
+              if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
                 const errMessage = result.ok ? '' : result.message
-                loopDetectedMessage = `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
+                loopDetectedMessage = decision.stop
+                  ? '反复修改同一批元素，已停止本轮，请确认后继续。'
+                  : `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
               }
               break
             }

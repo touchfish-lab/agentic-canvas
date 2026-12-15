@@ -1,3 +1,4 @@
+import { routeEdge, containers } from '../layout/spatial'
 /**
  * 画布 SVG 视图(任务 6.1, M1-F, M2 交互增强与视觉打磨)
  *
@@ -1380,12 +1381,7 @@ export function CanvasView({
           const fromEl = docElements[elem.fromId]
           const toEl = docElements[elem.toId]
           if (!fromEl || !toEl) continue
-          const pts = computeConnectorPathPoints(
-            fromEl,
-            toEl,
-            elem.fromAnchor ?? 'auto',
-            elem.toAnchor ?? 'auto',
-          )
+          const pts = routeEdge(elem, docElements)
           if (boxesIntersect(box, resolveConnectorPath(elem, pts).bbox)) {
             hitIds.push(elem.id)
           }
@@ -1750,7 +1746,7 @@ export function CanvasView({
     width,
   ])
 
-  const { displayMap, nodes, connectors, frames } = useMemo(() => {
+  const { displayMap, nodes, connectors, backgrounds, frames } = useMemo(() => {
     const displayMap: Record<string, CanvasElement> = { ...snapshot.document.elements }
     if (drag !== null) {
       if (drag.groupPeers !== undefined) {
@@ -1783,16 +1779,17 @@ export function CanvasView({
     }
     const elements = Object.values(displayMap)
     const connectors = elements.filter((element) => element.type === 'connector')
+    const backgrounds = containers(elements)
     const nodeLayer = (element: CanvasElement): number => {
       if (element.type === 'image') return 0
-      if (element.type === 'shape') return 1
+      if (element.type === 'shape') return backgrounds.has(element.id) ? 0.5 : 1
       return 2
     }
     // 显式分层:背景图片永远在形状/文本之下,避免文档插入顺序导致标题被盖住
     const nodes = elements
       .filter((element) => element.type !== 'connector' && element.type !== 'scene')
       .sort((left, right) => nodeLayer(left) - nodeLayer(right))
-    return { displayMap, connectors, nodes, frames: collectSceneFrames(displayMap) }
+    return { displayMap, connectors, nodes, backgrounds, frames: collectSceneFrames(displayMap) }
   }, [snapshot.document.elements, drag, frameDrag])
   const elementMap = displayMap
   const highlightedSet = useMemo(() => new Set(snapshot.highlightedIds), [snapshot.highlightedIds])
@@ -1823,12 +1820,7 @@ export function CanvasView({
       // 两端缺失时 ElementView 不渲染连线,叠加层同样跳过,避免出现悬空高亮环
       if (from === undefined || to === undefined) continue
       transientIds.add(element.id)
-      const transientPts = computeConnectorPathPoints(
-        from,
-        to,
-        element.fromAnchor ?? 'auto',
-        element.toAnchor ?? 'auto',
-      )
+      const transientPts = routeEdge(element, elementMap)
       transientRings.push({
         id: element.id,
         kind: 'connector',
@@ -2007,6 +1999,39 @@ export function CanvasView({
         }
       : null
 
+  // 分区底框先于连线绘制，内部节点与连线都不会被不透明填充遮住。
+  const renderNode = (element: CanvasElement) => {
+    const elemAttr = showAttribution ? attributions?.[element.id] : undefined
+    const dimmed =
+      showAttribution && attributionFilter !== null && elemAttr?.kind !== attributionFilter
+    const transientDimmed = transientActive && !transientIds.has(element.id) && !dimmed
+    return (
+      <g
+        key={element.id}
+        data-hover-node-id={element.id}
+        onPointerEnter={enterNode}
+        onPointerLeave={leaveNode}
+      >
+        <ElementView
+          backdrop={backgrounds.has(element.id)}
+          element={element}
+          elements={elementMap}
+          highlighted={highlightedSet.has(element.id)}
+          focused={focusedId === element.id}
+          selected={selectedSet.has(element.id)}
+          attribution={elemAttr}
+          dimmed={dimmed}
+          transientDimmed={transientDimmed}
+          lod={lod}
+          viewportScale={viewportScale}
+          canvasTheme={canvasTheme}
+          editing={editingId === element.id}
+          onPointerDown={startNode}
+        />
+      </g>
+    )
+  }
+
   return (
     <div
       data-component="canvas-view"
@@ -2125,6 +2150,11 @@ export function CanvasView({
           onEditScene={interactionDisabled ? undefined : onEditScene}
           onFrameTitlePointerDown={onSceneFrameMove === undefined ? undefined : startFrame}
         />
+        {backgrounds.size > 0 && (
+          <g data-layer="backgrounds">
+            {nodes.filter((n) => backgrounds.has(n.id)).map(renderNode)}
+          </g>
+        )}
         <g data-layer="connectors">
           {connectors.map((element) => {
             const elemAttr = showAttribution ? attributions?.[element.id] : undefined
@@ -2150,38 +2180,7 @@ export function CanvasView({
             )
           })}
         </g>
-        <g data-layer="nodes">
-          {nodes.map((element) => {
-            const elemAttr = showAttribution ? attributions?.[element.id] : undefined
-            const dimmed =
-              showAttribution && attributionFilter !== null && elemAttr?.kind !== attributionFilter
-            const transientDimmed = transientActive && !transientIds.has(element.id) && !dimmed
-            return (
-              <g
-                key={element.id}
-                data-hover-node-id={element.id}
-                onPointerEnter={enterNode}
-                onPointerLeave={leaveNode}
-              >
-                <ElementView
-                  element={element}
-                  elements={elementMap}
-                  highlighted={highlightedSet.has(element.id)}
-                  focused={focusedId === element.id}
-                  selected={selectedSet.has(element.id)}
-                  attribution={elemAttr}
-                  dimmed={dimmed}
-                  transientDimmed={transientDimmed}
-                  lod={lod}
-                  viewportScale={viewportScale}
-                  canvasTheme={canvasTheme}
-                  editing={editingId === element.id}
-                  onPointerDown={startNode}
-                />
-              </g>
-            )
-          })}
-        </g>
+        <g data-layer="nodes">{nodes.filter((n) => !backgrounds.has(n.id)).map(renderNode)}</g>
         {(connect !== null || reconnect !== null) &&
           (() => {
             const activeOp =
@@ -2312,12 +2311,7 @@ export function CanvasView({
                 const fromEl = elementMap[element.fromId]
                 const toEl = elementMap[element.toId]
                 if (fromEl === undefined || toEl === undefined) return null
-                const pts = computeConnectorPathPoints(
-                  fromEl,
-                  toEl,
-                  element.fromAnchor ?? 'auto',
-                  element.toAnchor ?? 'auto',
-                )
+                const pts = routeEdge(element, elementMap)
                 return (
                   <path
                     key={`halo-${id}`}
@@ -2463,12 +2457,7 @@ export function CanvasView({
                 const fromEl = elementMap[element.fromId]
                 const toEl = elementMap[element.toId]
                 if (!fromEl || !toEl) return null
-                const pts = computeConnectorPathPoints(
-                  fromEl,
-                  toEl,
-                  element.fromAnchor ?? 'auto',
-                  element.toAnchor ?? 'auto',
-                )
+                const pts = routeEdge(element, elementMap)
                 const geom = resolveConnectorPath(element, pts)
                 const d = geom.d
                 const startPt = pts[0]

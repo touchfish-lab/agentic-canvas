@@ -1,3 +1,5 @@
+import { domainLayout, isDomain, type DomainLayout } from '../../canvas/layout/domain'
+import { fitCard } from '../../canvas/layout/measure'
 /**
  * create_elements 自由建图护航引擎：
  * 1. 按文本与图形种类自动测算可读节点尺寸（autoSize）；
@@ -7,10 +9,14 @@
 
 import type { AnchorPosition, CanvasElement, ShapeKind } from '../../shared/element'
 
-export type CreateElementsLayoutMode = 'none' | 'layered-lr' | 'layered-tb' | 'radial' | 'grid'
+export type CreateElementsLayoutMode =
+  DomainLayout | 'none' | 'layered-lr' | 'layered-tb' | 'radial' | 'grid'
 
 export const CREATE_ELEMENTS_LAYOUT_MODES: readonly CreateElementsLayoutMode[] = [
   'none',
+  'bracket',
+  'swimlane',
+  'roadmap',
   'layered-lr',
   'layered-tb',
   'radial',
@@ -840,11 +846,19 @@ export function applyCreateElementsLayout(
         node.style,
         node.hasExplicitSize ? node.size : undefined,
       )
+      if (node.kind === 'shape')
+        node.size = fitCard(
+          node.size,
+          node.text ?? '',
+          node.shapeKind === 'diamond',
+          typeof node.style.fontSize === 'number' ? node.style.fontSize : 14,
+        )
     }
   }
 
   // 2. 声明式图布局
-  if (options.layout !== 'none' && nonConnectors.length > 0) {
+  if (isDomain(options.layout)) domainLayout(options.layout, drafts)
+  else if (options.layout !== 'none' && nonConnectors.length > 0) {
     const { headers, graphNodes } = splitHeaderTexts(nonConnectors, connectors)
     const topY =
       headers.length > 0 ? 36 + headers.reduce((s, h) => s + h.size.height + 8, 0) + 12 : SAFE.top

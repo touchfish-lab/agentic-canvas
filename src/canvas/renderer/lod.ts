@@ -1,3 +1,4 @@
+import { normalizeLabel } from '../layout/measure'
 /**
  * 三级语义缩放常量与纯函数（issue #200）。
  *
@@ -5,8 +6,8 @@
  */
 
 /** 远景 / 近景阈值：scale < FAR 为远景，FAR ≤ scale < NEAR 为中景，≥ NEAR 为近景（常规 70%–95% 适配视角直出全文） */
-export const LOD_FAR_SCALE = 0.35
-export const LOD_NEAR_SCALE = 0.65
+export const LOD_FAR_SCALE = 0.22
+export const LOD_NEAR_SCALE = 0.5
 /** 远景标题字号补偿上限，避免 0.25 缩放下 4 倍放大溢出节点 */
 export const LOD_FAR_FONT_SIZE_MAX = 32
 /** 远景连线描边宽度 */
@@ -57,9 +58,16 @@ export function lodSummary(text: string): string {
 
 /** 按 LOD 层级生成节点展示文本 */
 export function lodDisplayText(text: string, lod: CanvasLod): string {
+  text = normalizeLabel(text)
   if (lod === 'near') return text
   const title = lodTitle(text)
   if (lod === 'far') return title
+  const lines = text.split(/\r?\n/).filter((line) => line.trim())
+  if (lines.length >= 3)
+    return lines
+      .slice(0, 3)
+      .map((line) => Array.from(line).slice(0, 36).join(''))
+      .join('\n')
   const summary = lodSummary(text)
   return summary === '' || summary === title ? title : `${title}\n${summary}`
 }

@@ -312,16 +312,25 @@ describe('「适应」按内容缩放(#146)', () => {
     expect(screen.getByTestId('zoom-fit-btn').className).toContain('active')
   })
 
-  it('元素都在画板内时不放大视图, 仍按画板适配', async () => {
+  it('画板内的内容按可用宽度居中', async () => {
     await openWorkspace()
     await generateOnce(6)
     await generateOnce(12)
 
     fireEvent.click(screen.getByTestId('zoom-fit-btn'))
-    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+    const expected = fitViewportToContent({
+      layout: LAYOUT,
+      safeArea: { ...STAGE, y: 126, height: 690 },
+      margin: 14,
+      contentBox: { x: 160, y: 70, width: 880, height: 524 },
+      canvasSize: { width: 1200, height: 800 },
+      minScale: 0.01,
+      maxScale: 1,
+    })!
+    await expectView({ ...expected.pan, scale: expected.scale })
   })
 
-  it('元素超出画板时按「画板 ∪ 内容」缩放并居中, 舞台尺寸变化后重新适配', async () => {
+  it('元素超出画板时按内容缩放并居中, 舞台尺寸变化后重新适配', async () => {
     await openWorkspace()
     for (let round = 1; round <= 4; round += 1) await generateOnce(round * 6)
 
@@ -329,15 +338,17 @@ describe('「适应」按内容缩放(#146)', () => {
     const contentBox = { x: 160, y: 70, width: 880, height: 1350 }
     const expected = fitViewportToContent({
       layout: LAYOUT,
+      safeArea: { ...STAGE, y: 126, height: 690 },
+      margin: 14,
       contentBox,
       canvasSize: { width: 1200, height: 800 },
       minScale: 0.25,
       maxScale: 2.5,
     })!
     expect(expected.exceedsArtboard).toBe(true)
-    // 受高度约束: 安全区高 690, 扣除两侧留边 32 后要装下 1420 高
-    expect(expected.scale).toBeCloseTo((690 - 64) / 1420, 10)
-    expect(expected.pan).toEqual({ x: 0, y: 28 })
+    // 受高度约束: 安全区高 690，扣除两侧留边后装下 1350 高
+    expect(expected.scale).toBeCloseTo((690 - 28) / 1350, 10)
+    expect(expected.pan.y).toBeLessThan(0)
 
     fireEvent.click(screen.getByTestId('zoom-fit-btn'))
     await expectView({ x: expected.pan.x, y: expected.pan.y, scale: expected.scale })
@@ -349,6 +360,8 @@ describe('「适应」按内容缩放(#146)', () => {
     stage.getBoundingClientRect = () => rectOf(shorter)
     const resized = fitViewportToContent({
       layout: { ...LAYOUT, stageRect: shorter },
+      safeArea: { ...shorter, y: 126, height: 554 },
+      margin: 14,
       contentBox,
       canvasSize: { width: 1200, height: 800 },
       minScale: 0.25,

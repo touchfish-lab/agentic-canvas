@@ -172,15 +172,15 @@ describe('LOD 常量驱动纯函数（#200）', () => {
 })
 
 describe('LOD 渲染与导出（#200）', () => {
-  it('scale 0.3 / 0.5 / 0.74 / 1.2 文本层级：74% 自动适配显示全文，50% 中景摘要，30% 远景标题', () => {
+  it('scale 0.2 / 0.4 / 0.74 / 1.2 文本层级：74% 自动适配显示全文，40% 中景摘要，20% 远景标题', () => {
     expect(LOD_NEAR_SCALE).toBeLessThanOrEqual(0.65)
     expect(resolveLod(0.74)).toBe('near')
-    expect(resolveLod(0.5)).toBe('mid')
-    expect(resolveLod(0.3)).toBe('far')
+    expect(resolveLod(0.4)).toBe('mid')
+    expect(resolveLod(0.2)).toBe('far')
     const store = seedStore()
     const cases = [
-      { lod: 'far' as const, scale: 0.3, expected: '架构总览' },
-      { lod: 'mid' as const, scale: 0.5, expected: '架构总览\n第一步梳理模块边界' },
+      { lod: 'far' as const, scale: 0.2, expected: '架构总览' },
+      { lod: 'mid' as const, scale: 0.4, expected: '架构总览\n第一步梳理模块边界' },
       { lod: 'near' as const, scale: 0.74, expected: FULL_TEXT },
       { lod: 'near' as const, scale: 1.2, expected: FULL_TEXT },
     ]
@@ -517,4 +517,24 @@ describe('LOD 渲染与导出（#200）', () => {
     )
     expect(Number(labelGroup?.getAttribute('x'))).toBeCloseTo(expectedMid.x, 2)
   })
+})
+it('后创建的不透明分区底框绘制在内部连线与卡片之前', () => {
+  const store = seedElements([
+    textElement(),
+    shapeElement(),
+    connectorElement(),
+    {
+      ...shapeElement(),
+      id: 'frame',
+      position: { x: 50, y: 30 },
+      size: { width: 600, height: 200 },
+      style: { fill: '#fff' },
+    },
+  ])
+  const { container } = render(<CanvasView store={store} />)
+  expect(
+    [...container.querySelectorAll('g[data-element-id]')].map((g) =>
+      g.getAttribute('data-element-id'),
+    ),
+  ).toEqual(['frame', 'c1', 's1', 't1'])
 })

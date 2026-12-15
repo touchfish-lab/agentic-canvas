@@ -40,7 +40,9 @@ export function DeleteGuardCard({
       onPointerDown={(event) => event.stopPropagation()}
     >
       <span className="delete-guard-label">
-        将删除 {nodesCount} 个元素 · 级联 {connectorsCount} 条连线
+        {nodesCount === 0
+          ? `将删除 ${connectorsCount} 条连线`
+          : `将删除 ${nodesCount} 个元素 · 级联 ${connectorsCount} 条连线`}
       </span>
       <div className="delete-guard-actions">
         <button

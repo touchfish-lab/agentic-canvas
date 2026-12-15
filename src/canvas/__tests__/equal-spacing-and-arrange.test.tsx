@@ -139,8 +139,8 @@ describe('CanvasView 拖拽间距标尺渲染与 SelectionToolbar 智能排版�
     expect(popover).toBeTruthy()
     expect(screen.getByTestId('layout-dist-x')).not.toBeDisabled()
 
-    fireEvent.click(screen.getByTestId('layout-match-size'))
-    fireEvent.click(screen.getByTestId('layout-tidy-row'))
+    fireEvent.click(screen.getByTestId('layout-match-size'), { shiftKey: true })
+    fireEvent.click(screen.getByTestId('layout-tidy-row'), { shiftKey: true })
 
     // 按 Escape 仅收起排版浮层，不清空当前 3 个节点的选区
     fireEvent.keyDown(popover, { key: 'Escape', bubbles: true })

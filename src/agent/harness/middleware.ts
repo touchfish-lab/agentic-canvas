@@ -124,3 +124,36 @@ export function shouldRequireDestructiveDeleteConfirm(
     plannedDeleteCount !== undefined ? plannedDeleteCount : countDeleteTargets(call)
   return effectiveCount >= DESTRUCTIVE_DELETE_THRESHOLD
 }
+
+// 仅统计同一轮的编辑目标，独立查询和长链路生成仍受原有时限管理。
+export function turnConvergence() {
+  const repeats = new Map<string, number>()
+  let total = 0
+  return (call: ToolCall, result: ToolExecutionResult) => {
+    total++
+    const raw =
+      call.toolName === 'update_elements'
+        ? call.input.updates
+        : call.toolName === 'delete_elements'
+          ? call.input.elementIds
+          : null
+    const ids = Array.isArray(raw)
+      ? raw
+          .map((item) => (typeof item === 'string' ? item : item?.elementId))
+          .filter(Boolean)
+          .sort()
+      : []
+    const key = JSON.stringify(ids)
+    const count = ids.length ? (repeats.get(key) ?? 0) + 1 : 0
+    if (count) repeats.set(key, count)
+    const stop = count >= 8
+    const hint = '相同目标已多次调整，请合并修改，用一次批量更新或整理收尾，并说明仍存在的问题。'
+    return {
+      stop,
+      result:
+        result.ok && (count >= 6 || total === 20)
+          ? { ...result, summary: (result.summary ?? '') + ' ' + hint }
+          : result,
+    }
+  }
+}

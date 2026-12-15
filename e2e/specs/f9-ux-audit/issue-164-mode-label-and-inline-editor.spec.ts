@@ -169,14 +169,17 @@ test.describe('F9 体验巡查修复回归 · issue #164 细节一致性', () =>
 
     await page.goto('/')
     const trigger = page.getByTestId('model-config-trigger')
-    await expect(trigger).toHaveText('Mock（离线演示）')
+    await expect(trigger).toHaveText('gpt-4o-mini')
     await trigger.click()
     const menu = page.getByTestId('model-config-popover')
     await expect(menu.getByRole('option')).toHaveCount(2)
     await expect(menu.getByRole('option', { name: /Mock/ })).toHaveAttribute(
       'aria-selected',
-      'true',
+      'false',
     )
     await expect(menu.locator('strong')).toHaveText(['gpt-4o-mini', 'Mock（离线演示）'])
+    await menu.getByRole('option', { name: /Mock/ }).click()
+    await page.reload()
+    await expect(trigger).toHaveText('Mock（离线演示）')
   })
 })

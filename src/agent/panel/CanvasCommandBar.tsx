@@ -1,3 +1,4 @@
+import { useTextAttachment } from './TextAttachment'
 import { useComposerInput, useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 /**
@@ -252,6 +253,7 @@ export function CanvasCommandBar({
   }>({ key: '', ids: [] })
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const attachment = useTextAttachment()
   const importInputRef = useRef<HTMLInputElement>(null)
   const isCollapsed = !isEmptyCanvas && effectiveCollapsed
   const isMultiline = isEmptyCanvas || multilineExpanded
@@ -598,8 +600,9 @@ export function CanvasCommandBar({
       skill: activeSkill,
       mentionedElements: effectiveReferencedElements,
     })
-    if (composed === '' && images.length === 0) return
-    dispatchPrompt(composed, images, effectiveReferencedElements)
+    if (composed === '' && images.length === 0 && !attachment.file) return
+    dispatchPrompt(attachment.compose(composed), images, effectiveReferencedElements)
+    attachment.clear()
   }
 
   const handleQuickAction = (action: InlineQuickAction) => {
@@ -684,7 +687,8 @@ export function CanvasCommandBar({
 
   const canSend =
     !locked &&
-    (input.trim() !== '' ||
+    (attachment.file !== null ||
+      input.trim() !== '' ||
       images.length > 0 ||
       activeSkill !== null ||
       (!isEmptyCanvas && effectiveReferencedElements.length > 0))
@@ -858,6 +862,7 @@ export function CanvasCommandBar({
         }}
       >
         <div className="composer-shell command-bar-shell">
+          {attachment.view}
           <ContextChipsRail
             activeSkill={activeSkill}
             onRemoveSkill={() => setActiveSkill(null)}
@@ -965,7 +970,7 @@ export function CanvasCommandBar({
               pendingApproval !== null
                 ? '请在画布待删红框旁确认或取消批量删除…'
                 : busy
-                  ? 'Agent 运行中：输入补充要求可实时纠偏（Enter 发送纠偏）…'
+                  ? '生成中，可补充要求…'
                   : (activeSkill?.placeholder ??
                     (isEmptyCanvas ? LAUNCHER_PLACEHOLDER : DOCKED_PLACEHOLDER))
             }
@@ -974,6 +979,7 @@ export function CanvasCommandBar({
 
           <div className="composer-actions command-bar-actions">
             <AddContextControl
+              onAttachText={attachment.open}
               ref={contextControlRef}
               mode={effectivePopupMode}
               onModeChange={handlePopupModeChange}

@@ -64,6 +64,7 @@ export function resolveToolCategoryBadge(toolName: string): ToolActionCategoryBa
 
 /** 运行中瞬态单行状态的派生结果（issue #197）。 */
 export interface LiveExecutionStatus {
+  readonly query?: string
   readonly toolName: string
   /** 当前所处步骤序号（1-based） */
   readonly step: number
@@ -76,7 +77,7 @@ export function summarizeEpisodeRecords(
   records: readonly ExecutionRecordEntry[],
 ): EpisodeExecutionSummary {
   const affectedSet = new Set<string>()
-  let hasFailure = false
+  const failed = new Set<string>()
   let hasMutation = false
   let hasRunning = false
   let totalDurationMs = 0
@@ -90,8 +91,9 @@ export function summarizeEpisodeRecords(
     if (record.status === 'running') {
       hasRunning = true
     } else if (record.status === 'failure' || (record.result !== undefined && !record.result.ok)) {
-      hasFailure = true
+      failed.add(record.toolName)
     } else if (record.status === 'success' && record.result?.ok === true) {
+      failed.delete(record.toolName)
       if (record.result.transaction !== undefined) {
         hasMutation = true
       }
@@ -106,7 +108,7 @@ export function summarizeEpisodeRecords(
     toolCount: records.length,
     affectedCount: affectedIds.length,
     affectedIds,
-    hasFailure,
+    hasFailure: failed.size > 0,
     hasMutation,
     hasRunning,
     totalDurationMs,
@@ -183,6 +185,13 @@ export function deriveLiveExecutionStatus(
   }
 
   return {
+    ...(['web_search', 'research_web'].includes(target.toolName)
+      ? {
+          query: target.inputSummary
+            .match(/"(?:query|keyword|topic)"\s*:\s*"([^"]+)/)?.[1]
+            ?.slice(0, 48),
+        }
+      : {}),
     toolName: target.toolName,
     step,
     episode: target.episode,
@@ -246,6 +255,7 @@ export function formatToolDisplayName(toolName: string): string {
 
 /** 格式化运行中瞬态单行文案：「正在调用 {toolName}…（第 k 步）」。 */
 export function formatLiveExecutionStatus(status: LiveExecutionStatus): string {
+  if (status.query) return `正在联网搜索：${status.query}…`
   return `正在调用 ${formatToolDisplayName(status.toolName)}…（第 ${status.step} 步）`
 }
 
@@ -402,4 +412,23 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
   }
 
   return { entries, records, episodes, episodePrompts, episodeModels }
+}
+
+// 只处理助手自然语言，保留用户请求与代码块。
+export function visibleReply(text: string) {
+  return text
+    .split(/(```[\s\S]*?```)/g)
+    .map((s, i) =>
+      i % 2
+        ? s
+        : s
+            .replace(/\[System: Empty message content sanitised to satisfy protocol\]/gi, '')
+            .replace(
+              /\b(?:strokeStyle|shapeKind|pathStyle|strokeWidth)\s*[:=]\s*["']?[\w.-]+["']?/g,
+              '',
+            )
+            .replace(/\b[xy]\s*[:=]\s*-?\d+(?:\.\d+)?(?:px)?/gi, ''),
+    )
+    .join('')
+    .trim()
 }
