@@ -1026,4 +1026,74 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
       ).status,
     ).toBe(400)
   })
+
+  it('支持保存百度/搜狗免密钥搜索，且 testWebSearch 使用多词探测拒绝反爬假结果', async () => {
+    const { resetWebSearchCooldowns } = await import('../web-search.js')
+    resetWebSearchCooldowns()
+
+    const configPath = makeTempConfigPath()
+    const baiduHtml = `
+      <div id="content_left">
+        <div class="c-container" mu="https://platform.openai.com/docs/api-reference">
+          <h3><a href="http://www.baidu.com/link?url=ok">OpenAI API documentation</a></h3>
+          <div class="content-right">Official OpenAI API documentation and quickstart guides.</div>
+        </div>
+      </div>
+    `
+    const bingDecoyHtml = `
+      <li class="b_algo">
+        <h2><a href="https://example.org/valve">远大阀门集团有限公司</a></h2>
+        <div class="b_caption"><p>河北远大阀门集团有限公司阀门产品介绍</p></div>
+      </li>
+      <li class="b_algo">
+        <h2><a href="https://example.org/valve2">远大阀门_百度百科</a></h2>
+        <div class="b_caption"><p>高中低压阀门制造企业</p></div>
+      </li>
+    `
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.includes('baidu.com')) {
+        return new Response(baiduHtml, { status: 200 })
+      }
+      if (url.includes('bing.com')) {
+        return new Response(bingDecoyHtml, { status: 200 })
+      }
+      return new Response('', { status: 503 })
+    })
+
+    const store = createProviderConfigStore(
+      {},
+      { configPath, fetchImpl: fetchMock, lookupImpl: async () => ['93.184.216.34'] },
+    )
+
+    const savedBaidu = store.update({
+      webSearch: { enabled: true, engine: 'baidu' },
+    })
+    expect(savedBaidu.webSearch).toMatchObject({
+      configured: true,
+      enabled: true,
+      engine: 'baidu',
+      source: 'file',
+      hasApiKey: false,
+    })
+
+    const savedSogou = store.update({
+      webSearch: { enabled: true, engine: 'sogou' },
+    })
+    expect(savedSogou.webSearch).toMatchObject({
+      configured: true,
+      enabled: true,
+      engine: 'sogou',
+      source: 'file',
+      hasApiKey: false,
+    })
+
+    const autoProbe = await store.testWebSearch({ engine: 'auto' })
+    expect(autoProbe.ok).toBe(true)
+    expect(autoProbe.message).toContain('百度网页')
+
+    const bingProbe = await store.testWebSearch({ engine: 'bing' })
+    expect(bingProbe.ok).toBe(false)
+    expect(bingProbe.message).toContain('无关的页面')
+  })
 })

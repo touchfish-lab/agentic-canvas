@@ -1,5 +1,5 @@
 /**
- * 服务端联网搜索代理：支持自动回退（DuckDuckGo / Bing 免密钥）、SearXNG、
+ * 服务端联网搜索代理：支持自动回退（百度 / 搜狗 / DuckDuckGo / Bing 免密钥）、SearXNG、
  * Tavily、Brave Search、Exa、DeepSeek 与 Anthropic 原生搜索。
  * 浏览器只发 query，密钥仅保存在服务端配置或环境变量中。
  */
@@ -9,10 +9,27 @@ import { lookup } from 'node:dns/promises'
 import { load as loadHtml } from 'cheerio'
 
 export type WebSearchEngine =
-  'auto' | 'duckduckgo' | 'bing' | 'searxng' | 'tavily' | 'brave' | 'exa' | 'deepseek' | 'anthropic'
+  | 'auto'
+  | 'baidu'
+  | 'sogou'
+  | 'duckduckgo'
+  | 'bing'
+  | 'searxng'
+  | 'tavily'
+  | 'brave'
+  | 'exa'
+  | 'deepseek'
+  | 'anthropic'
 
 export function isKeylessSearchEngine(engine: WebSearchEngine): boolean {
-  return engine === 'auto' || engine === 'duckduckgo' || engine === 'bing' || engine === 'searxng'
+  return (
+    engine === 'auto' ||
+    engine === 'baidu' ||
+    engine === 'sogou' ||
+    engine === 'duckduckgo' ||
+    engine === 'bing' ||
+    engine === 'searxng'
+  )
 }
 
 export interface WebSearchOptions {
@@ -64,17 +81,33 @@ const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-20250514'
 const DEFAULT_TAVILY_BASE_URL = 'https://api.tavily.com'
 const DEFAULT_BRAVE_BASE_URL = 'https://api.search.brave.com/res/v1'
 const DEFAULT_EXA_BASE_URL = 'https://api.exa.ai'
+const DEFAULT_BAIDU_BASE_URL = 'https://www.baidu.com'
+const DEFAULT_SOGOU_BASE_URL = 'https://www.sogou.com'
 const DEFAULT_DUCKDUCKGO_BASE_URL = 'https://html.duckduckgo.com'
 const DEFAULT_BING_BASE_URL = 'https://www.bing.com'
 const DEFAULT_BING_CN_BASE_URL = 'https://cn.bing.com'
 const DEFAULT_SEARXNG_BASE_URL = 'http://127.0.0.1:8080'
 const BROWSER_USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-const DDG_COOLDOWN_MS = 5 * 60_000
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+const KEYLESS_COOLDOWN_MS = 5 * 60_000
 const MAX_QUERIES = 4
 const MAX_RESULTS = 8
 
-let ddgCooldownUntil = 0
+const keylessCooldownUntil = new Map<string, number>()
+
+/** 供测试隔离清理免密钥搜索引擎的冷却状态 */
+export function resetWebSearchCooldowns(): void {
+  keylessCooldownUntil.clear()
+}
+
+function isEngineCoolingDown(key: string): boolean {
+  const until = keylessCooldownUntil.get(key)
+  return until !== undefined && Date.now() < until
+}
+
+function markEngineCooldown(key: string): void {
+  keylessCooldownUntil.set(key, Date.now() + KEYLESS_COOLDOWN_MS)
+}
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -456,6 +489,371 @@ function unwrapBingHref(rawHref: string, baseURL: string): string | null {
   }
 }
 
+const LATIN_QUERY_STOPWORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'that',
+  'this',
+  'what',
+  'when',
+  'where',
+  'which',
+  'how',
+  'who',
+  'are',
+  'was',
+  'were',
+  'has',
+  'have',
+  'had',
+  'not',
+  'but',
+  'you',
+  'your',
+  'about',
+  'into',
+  'over',
+  'after',
+  'new',
+  'latest',
+  'official',
+  'vs',
+  'of',
+  'in',
+  'to',
+  'on',
+  'at',
+  'by',
+  'or',
+  'is',
+  'it',
+  'as',
+  'be',
+  'an',
+  'do',
+])
+
+function decodeUrlSafely(url: string): string {
+  try {
+    return decodeURIComponent(url)
+  } catch {
+    return url
+  }
+}
+
+/** 从查询词提取有区分度的拉丁/数字与中文词项，用于识别免密钥引擎返回的反爬无关页面 */
+export function extractQueryTerms(query: string): string[] {
+  const lower = query.toLowerCase()
+  const terms: string[] = []
+  const seen = new Set<string>()
+  const pushTerm = (term: string): void => {
+    if (term === '' || seen.has(term)) return
+    seen.add(term)
+    terms.push(term)
+  }
+
+  for (const match of lower.matchAll(/[a-z0-9][a-z0-9._+-]*/g)) {
+    const token = match[0].replace(/^[._+-]+|[._+-]+$/g, '')
+    if (token.length < 2 || LATIN_QUERY_STOPWORDS.has(token)) continue
+    pushTerm(token)
+  }
+
+  for (const match of lower.matchAll(/[\u4e00-\u9fff]+/g)) {
+    const run = match[0]
+    if (run.length < 2) continue
+    if (run.length <= 4) {
+      pushTerm(run)
+    } else {
+      // 长连续中文按 2 字切分并保留尾段，避免长短语因中间插词无法命中
+      for (let i = 0; i + 1 < run.length; i += 2) {
+        pushTerm(run.slice(i, i + 2))
+      }
+      if (run.length % 2 === 1) {
+        pushTerm(run.slice(run.length - 2))
+      }
+    }
+  }
+
+  return terms
+}
+
+/**
+ * 校验免密钥网页引擎返回的结果是否与 query 基本相关，
+ * 用于拦截 Bing 等引擎在反爬触发时返回 HTTP 200 无关页面的“投毒”假结果。
+ */
+export function hasRelevantSearchResults(query: string, sources: readonly WebSource[]): boolean {
+  if (sources.length === 0) return false
+  const terms = extractQueryTerms(query)
+  if (terms.length === 0) return true
+
+  const sample = sources.slice(0, MAX_RESULTS)
+  const matchedUnion = new Set<string>()
+  let maxSingleHits = 0
+  let sourcesWithAnyHit = 0
+
+  for (const source of sample) {
+    const haystack =
+      `${source.title ?? ''} ${source.snippet ?? ''} ${decodeUrlSafely(source.url)}`.toLowerCase()
+    let hits = 0
+    for (const term of terms) {
+      if (haystack.includes(term)) {
+        hits += 1
+        matchedUnion.add(term)
+      }
+    }
+    if (hits > maxSingleHits) maxSingleHits = hits
+    if (hits > 0) sourcesWithAnyHit += 1
+  }
+
+  if (terms.length === 1) {
+    // 单词查询若返回多条结果却全无命中，多半为反爬假结果；单条精简结果放行
+    return sample.length < 2 || matchedUnion.size >= 1
+  }
+
+  // 多词查询：要求至少有 1 条结果命中 >= 2 个独立词项，或至少 2 条结果合计覆盖 >= 2 个词项
+  return maxSingleHits >= 2 || (matchedUnion.size >= 2 && sourcesWithAnyHit >= 2)
+}
+
+function cleanWebSnippet(raw: string): string {
+  return raw
+    .replace(/[\uE000-\uF8FF]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*(?:播报|暂停|百度快照|举报|查看全部)\s*/g, ' ')
+    .replace(/\s*推荐您搜索.*$/, '')
+    .replace(/\s*…?\s*阅读更多\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function isBaiduInternalUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    const host = parsed.hostname.toLowerCase()
+    if (host === 'nourl.ubs.baidu.com' || host.endsWith('.recommend_list.baidu.com')) {
+      return true
+    }
+    if (
+      (host === 'www.baidu.com' || host === 'baidu.com') &&
+      (parsed.pathname === '/s' ||
+        parsed.pathname.startsWith('/baidu.php') ||
+        parsed.pathname.startsWith('/cache/'))
+    ) {
+      return true
+    }
+    return false
+  } catch {
+    return true
+  }
+}
+
+function isSogouInternalUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    const host = parsed.hostname.toLowerCase()
+    if (
+      (host === 'www.sogou.com' || host === 'sogou.com') &&
+      (parsed.pathname === '/sogou' || parsed.pathname === '/web')
+    ) {
+      return true
+    }
+    return false
+  } catch {
+    return true
+  }
+}
+
+const BAIDU_SKIP_TPLS = new Set([
+  'wenda_generate',
+  'recommend_list',
+  'new_baikan_index',
+  'rel_base_realtime',
+])
+
+async function runBaiduSearch(
+  query: string,
+  options: {
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const endpoint = `${options.baseURL}/s?wd=${encodeURIComponent(query)}&rn=10`
+  const response = await options.fetchImpl(endpoint, {
+    method: 'GET',
+    redirect: 'follow',
+    headers: {
+      accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      'user-agent': BROWSER_USER_AGENT,
+    },
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `百度搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 300)}`}`,
+    )
+  }
+  const finalUrl = response.url ?? ''
+  const html = await response.text()
+  if (
+    finalUrl.includes('wappass.baidu.com') ||
+    /百度安全验证|wappass\.baidu\.com|网络不给力，请稍后重试|请输入验证码/i.test(html)
+  ) {
+    throw new Error('百度搜索触发安全验证，请稍后重试或切换其他引擎')
+  }
+
+  const $ = loadHtml(html)
+  const containers =
+    $('#content_left .c-container').length > 0 ? $('#content_left .c-container') : $('.c-container')
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  containers.each((_, element) => {
+    const $el = $(element)
+    const tpl = $el.attr('tpl')?.trim() ?? ''
+    if (tpl !== '' && BAIDU_SKIP_TPLS.has(tpl)) return
+    if (
+      $el.attr('data-cmatchid') !== undefined ||
+      $el.find('.ec_tuiguang_pplink, [data-tuiguang]').length > 0
+    ) {
+      return
+    }
+    const link = $el.find('h3 a').first()
+    const title = link.text().replace(/\s+/g, ' ').trim()
+    if (title === '') return
+
+    const rawMu = $el.attr('mu')?.trim() ?? ''
+    const rawHref = link.attr('href')?.trim() ?? ''
+    const candidateUrl = rawMu !== '' ? rawMu : rawHref
+    if (candidateUrl === '') return
+    const url = normalizePublicHttpUrl(candidateUrl, options.baseURL)
+    if (url === null || isBaiduInternalUrl(url) || seen.has(url)) return
+    seen.add(url)
+
+    const targetedSnippet = $el
+      .find(
+        '[class*="content-right"], [class*="summary"], .c-abstract, .c-span-last p, .c-font-normal',
+      )
+      .first()
+      .text()
+    let snippet = cleanWebSnippet(targetedSnippet)
+    if (snippet === '') {
+      const clone = $el.clone()
+      clone
+        .find(
+          'h3, script, style, .c-tools, [class*="source"], [class*="footer"], [class*="tts"], [class*="audio"]',
+        )
+        .remove()
+      snippet = cleanWebSnippet(clone.text())
+    }
+    sources.push({
+      url,
+      title,
+      ...(snippet !== '' ? { snippet: snippet.slice(0, 400) } : {}),
+    })
+  })
+  if (sources.length === 0) {
+    throw new Error(`百度搜索没有返回结果（query: ${query}）`)
+  }
+  if (!hasRelevantSearchResults(query, sources)) {
+    throw new Error('百度搜索返回与查询无关的页面，疑似触发反爬限制')
+  }
+  return {
+    answer: summarizeSourcesAsAnswer(sources),
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+    provider: 'baidu',
+  }
+}
+
+async function runSogouSearch(
+  query: string,
+  options: {
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const endpoint = `${options.baseURL}/web?query=${encodeURIComponent(query)}`
+  const response = await options.fetchImpl(endpoint, {
+    method: 'GET',
+    redirect: 'follow',
+    headers: {
+      accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      'user-agent': BROWSER_USER_AGENT,
+    },
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `搜狗搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 300)}`}`,
+    )
+  }
+  const finalUrl = response.url ?? ''
+  const html = await response.text()
+  if (
+    finalUrl.includes('antispider') ||
+    /antispider|请输入验证码|搜狗安全验证|您的访问过于频繁/i.test(html)
+  ) {
+    throw new Error('搜狗搜索触发安全验证，请稍后重试或切换其他引擎')
+  }
+
+  const $ = loadHtml(html)
+  const items =
+    $('.results .vrwrap, .results .rb').length > 0
+      ? $('.results .vrwrap, .results .rb')
+      : $('.vrwrap, .rb')
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  items.each((_, element) => {
+    const $el = $(element)
+    const link = $el.find('h3 a').first()
+    const title = link.text().replace(/\s+/g, ' ').trim()
+    if (title === '') return
+
+    const rawUrl = link.attr('data-url')?.trim() || link.attr('href')?.trim() || ''
+    if (rawUrl === '') return
+    const url = normalizePublicHttpUrl(rawUrl, options.baseURL)
+    if (url === null || isSogouInternalUrl(url) || seen.has(url)) return
+    seen.add(url)
+
+    const targetedSnippet = $el
+      .find('.space-txt, .str-text-info, .text-layout, .ft, .star-wiki, .fz-mid, .txt-box, p')
+      .first()
+      .text()
+    let snippet = cleanWebSnippet(targetedSnippet)
+    if (snippet === '') {
+      const clone = $el.clone()
+      clone.find('h3, script, style, .citeurl, cite').remove()
+      snippet = cleanWebSnippet(clone.text())
+    }
+    sources.push({
+      url,
+      title,
+      ...(snippet !== '' ? { snippet: snippet.slice(0, 400) } : {}),
+    })
+  })
+  if (sources.length === 0) {
+    throw new Error(`搜狗搜索没有返回结果（query: ${query}）`)
+  }
+  if (!hasRelevantSearchResults(query, sources)) {
+    throw new Error('搜狗搜索返回与查询无关的页面，疑似触发反爬限制')
+  }
+  return {
+    answer: summarizeSourcesAsAnswer(sources),
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+    provider: 'sogou',
+  }
+}
+
 async function runDuckDuckGoSearch(
   query: string,
   options: {
@@ -508,6 +906,9 @@ async function runDuckDuckGoSearch(
   })
   if (sources.length === 0) {
     throw new Error(`DuckDuckGo 搜索没有返回结果（query: ${query}）`)
+  }
+  if (!hasRelevantSearchResults(query, sources)) {
+    throw new Error('DuckDuckGo 搜索返回与查询无关的页面，疑似触发反爬限制')
   }
   return {
     answer: summarizeSourcesAsAnswer(sources),
@@ -570,6 +971,9 @@ async function runBingSearch(
   })
   if (sources.length === 0) {
     throw new Error(`Bing 搜索没有返回结果（query: ${query}）`)
+  }
+  if (!hasRelevantSearchResults(query, sources)) {
+    throw new Error('Bing 搜索返回与查询无关的页面，疑似触发反爬限制')
   }
   return {
     answer: summarizeSourcesAsAnswer(sources),
@@ -661,6 +1065,20 @@ async function runSingleEngineSearch(
   },
 ): Promise<WebSearchResult> {
   const { apiKey, customBase, model, fetchImpl, timeoutMs } = options
+  if (engine === 'baidu') {
+    return runBaiduSearch(query, {
+      baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_BAIDU_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+  }
+  if (engine === 'sogou') {
+    return runSogouSearch(query, {
+      baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_SOGOU_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+  }
   if (engine === 'duckduckgo') {
     return runDuckDuckGoSearch(query, {
       baseURL:
@@ -764,29 +1182,78 @@ async function runAutoSearch(
     }
   }
 
-  // 免密钥回退链：优先尝试 DuckDuckGo（触发超时或人机校验后进入短暂冷却），再回退 Bing 国际/国内站点
-  if (Date.now() >= ddgCooldownUntil) {
-    try {
-      return await runDuckDuckGoSearch(query, {
-        baseURL: DEFAULT_DUCKDUCKGO_BASE_URL,
-        fetchImpl,
-        timeoutMs: Math.min(timeoutMs, 4500),
-      })
-    } catch (error) {
-      ddgCooldownUntil = Date.now() + DDG_COOLDOWN_MS
-      errors.push(`duckduckgo: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
+  // 免密钥回退链：优先尝试百度、搜狗，再回退 DuckDuckGo 与 Bing 国际/国内站点；
+  // 任一免密钥引擎触发风控或返回无关假结果后进入短暂冷却，避免重复放大延迟
+  const keylessCandidates: ReadonlyArray<{
+    readonly key: string
+    readonly label: string
+    readonly run: () => Promise<WebSearchResult>
+  }> = [
+    {
+      key: 'baidu',
+      label: 'baidu',
+      run: () =>
+        runBaiduSearch(query, {
+          baseURL: DEFAULT_BAIDU_BASE_URL,
+          fetchImpl,
+          timeoutMs: Math.min(timeoutMs, 8_000),
+        }),
+    },
+    {
+      key: 'sogou',
+      label: 'sogou',
+      run: () =>
+        runSogouSearch(query, {
+          baseURL: DEFAULT_SOGOU_BASE_URL,
+          fetchImpl,
+          timeoutMs: Math.min(timeoutMs, 8_000),
+        }),
+    },
+    {
+      key: 'duckduckgo',
+      label: 'duckduckgo',
+      run: () =>
+        runDuckDuckGoSearch(query, {
+          baseURL: DEFAULT_DUCKDUCKGO_BASE_URL,
+          fetchImpl,
+          timeoutMs: Math.min(timeoutMs, 4_500),
+        }),
+    },
+    {
+      key: `bing:${DEFAULT_BING_BASE_URL}`,
+      label: `bing(${DEFAULT_BING_BASE_URL})`,
+      run: () =>
+        runBingSearch(query, {
+          baseURL: DEFAULT_BING_BASE_URL,
+          fetchImpl,
+          timeoutMs: Math.min(timeoutMs, 10_000),
+        }),
+    },
+    {
+      key: `bing:${DEFAULT_BING_CN_BASE_URL}`,
+      label: `bing(${DEFAULT_BING_CN_BASE_URL})`,
+      run: () =>
+        runBingSearch(query, {
+          baseURL: DEFAULT_BING_CN_BASE_URL,
+          fetchImpl,
+          timeoutMs: Math.min(timeoutMs, 10_000),
+        }),
+    },
+  ]
 
-  for (const bingBase of [DEFAULT_BING_BASE_URL, DEFAULT_BING_CN_BASE_URL]) {
+  const activeCandidates = keylessCandidates.filter(
+    (candidate) => !isEngineCoolingDown(candidate.key),
+  )
+  // 若所有免密钥引擎均在冷却窗口内，放行前两个主力引擎兜底重试，避免完全无尝试就报错
+  const candidatesToTry =
+    activeCandidates.length > 0 ? activeCandidates : keylessCandidates.slice(0, 2)
+
+  for (const candidate of candidatesToTry) {
     try {
-      return await runBingSearch(query, {
-        baseURL: bingBase,
-        fetchImpl,
-        timeoutMs: Math.min(timeoutMs, 12_000),
-      })
+      return await candidate.run()
     } catch (error) {
-      errors.push(`bing(${bingBase}): ${error instanceof Error ? error.message : String(error)}`)
+      markEngineCooldown(candidate.key)
+      errors.push(`${candidate.label}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 

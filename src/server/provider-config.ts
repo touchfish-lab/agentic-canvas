@@ -174,6 +174,8 @@ export interface StoredProviderProfile {
 
 export const WEB_SEARCH_ENGINES: readonly WebSearchEngine[] = [
   'auto',
+  'baidu',
+  'sogou',
   'duckduckgo',
   'bing',
   'searxng',
@@ -186,6 +188,8 @@ export const WEB_SEARCH_ENGINES: readonly WebSearchEngine[] = [
 
 const DEFAULT_WEB_SEARCH_BASE_URLS: Readonly<Record<WebSearchEngine, string>> = {
   auto: '',
+  baidu: 'https://www.baidu.com',
+  sogou: 'https://www.sogou.com',
   duckduckgo: 'https://html.duckduckgo.com',
   bing: 'https://www.bing.com',
   searxng: 'http://127.0.0.1:8080',
@@ -198,6 +202,8 @@ const DEFAULT_WEB_SEARCH_BASE_URLS: Readonly<Record<WebSearchEngine, string>> = 
 
 const DEFAULT_WEB_SEARCH_MODELS: Readonly<Record<WebSearchEngine, string>> = {
   auto: '',
+  baidu: '',
+  sogou: '',
   duckduckgo: '',
   bing: '',
   searxng: '',
@@ -210,6 +216,8 @@ const DEFAULT_WEB_SEARCH_MODELS: Readonly<Record<WebSearchEngine, string>> = {
 
 const WEB_SEARCH_ENGINE_LABELS: Readonly<Record<string, string>> = {
   auto: '自动',
+  baidu: '百度网页',
+  sogou: '搜狗网页',
   duckduckgo: 'DuckDuckGo',
   bing: 'Bing',
   searxng: 'SearXNG',
@@ -219,6 +227,8 @@ const WEB_SEARCH_ENGINE_LABELS: Readonly<Record<string, string>> = {
   deepseek: 'DeepSeek',
   anthropic: 'Anthropic',
 }
+
+const WEB_SEARCH_TEST_QUERY = 'OpenAI API documentation'
 
 export function isWebSearchEngine(value: unknown): value is WebSearchEngine {
   return typeof value === 'string' && (WEB_SEARCH_ENGINES as readonly string[]).includes(value)
@@ -1993,7 +2003,7 @@ export function createProviderConfigStore(
       const implicit = resolveImplicitKeyedSearch()
       const startedAt = Date.now()
       try {
-        const result = await executeWebSearchQuery('OpenAI', {
+        const result = await executeWebSearchQuery(WEB_SEARCH_TEST_QUERY, {
           engine: 'auto',
           ...implicit,
           fetchImpl,
@@ -2111,7 +2121,7 @@ export function createProviderConfigStore(
 
     const startedAt = Date.now()
     try {
-      const result = await executeWebSearchQuery('OpenAI', {
+      const result = await executeWebSearchQuery(WEB_SEARCH_TEST_QUERY, {
         engine,
         ...(resolvedKey !== '' ? { apiKey: resolvedKey } : {}),
         baseURL,

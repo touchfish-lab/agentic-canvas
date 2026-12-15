@@ -48,7 +48,17 @@ export interface ProviderProfileView {
 }
 
 export type WebSearchEngine =
-  'auto' | 'duckduckgo' | 'bing' | 'searxng' | 'tavily' | 'brave' | 'exa' | 'deepseek' | 'anthropic'
+  | 'auto'
+  | 'baidu'
+  | 'sogou'
+  | 'duckduckgo'
+  | 'bing'
+  | 'searxng'
+  | 'tavily'
+  | 'brave'
+  | 'exa'
+  | 'deepseek'
+  | 'anthropic'
 
 export interface WebSearchProviderMeta {
   readonly id: WebSearchEngine
@@ -105,9 +115,31 @@ export const WEB_SEARCH_PROVIDERS: readonly WebSearchProviderMeta[] = [
     defaultBaseURL: '',
     defaultModel: '',
     placeholderKey: '',
-    hint: '优先使用已配置搜索服务，未配置或失败时自动回退 DuckDuckGo / Bing 免密钥搜索',
+    hint: '优先使用已配置搜索服务，未配置或失败时按百度 / 搜狗 / DuckDuckGo / Bing 自动回退并校验结果相关性',
     requiresApiKey: false,
     supportsBaseURL: false,
+    requiresModel: false,
+  },
+  {
+    id: 'baidu',
+    label: '百度网页',
+    defaultBaseURL: 'https://www.baidu.com',
+    defaultModel: '',
+    placeholderKey: '',
+    hint: '免 API Key 中文及通用网页检索，直连稳定且返回真实目标链接',
+    requiresApiKey: false,
+    supportsBaseURL: true,
+    requiresModel: false,
+  },
+  {
+    id: 'sogou',
+    label: '搜狗网页',
+    defaultBaseURL: 'https://www.sogou.com',
+    defaultModel: '',
+    placeholderKey: '',
+    hint: '免 API Key 网页检索，适合中文资讯与百科资料查询',
+    requiresApiKey: false,
+    supportsBaseURL: true,
     requiresModel: false,
   },
   {

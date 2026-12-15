@@ -1,6 +1,6 @@
 /**
  * 联网搜索服务配置面板：
- * 支持自动免密钥回退（DuckDuckGo / Bing）、SearXNG 自建实例及 Tavily / Brave Search / Exa / DeepSeek / Anthropic，
+ * 支持自动免密钥回退（百度 / 搜狗 / DuckDuckGo / Bing）、SearXNG 自建实例及 Tavily / Brave Search / Exa / DeepSeek / Anthropic，
  * 免密钥引擎开箱即用，带密钥引擎支持脱敏保存与连通测试。
  */
 
@@ -97,7 +97,7 @@ export function WebSearchSettingsSection({
 
   const sourceHint =
     savedSearch === undefined || savedSearch.source === 'builtin'
-      ? '内置自动回退（未填密钥时自动使用 DuckDuckGo / Bing）'
+      ? '内置自动回退（未填密钥时自动使用 百度 / 搜狗 / DuckDuckGo / Bing）'
       : savedSearch.source === 'none'
         ? '尚未开启，启用后 Agent 可联网检索最新资料'
         : savedSearch.source === 'file'
@@ -288,8 +288,8 @@ export function WebSearchSettingsSection({
       {engine === 'auto' ? (
         <div className="websearch-auto-note" data-testid="websearch-auto-note">
           无需填写任何 API Key
-          即可使用联网搜索：优先复用已配置的搜索密钥，未配置或接口失败时自动回退至 DuckDuckGo 与
-          Bing 免密钥网页搜索。
+          即可使用联网搜索：优先复用已配置的搜索密钥，未配置或接口失败时按百度、搜狗、DuckDuckGo 与
+          Bing 顺序自动回退，并自动过滤反爬无关页面。
         </div>
       ) : (
         <div className={showApiKeyField ? 'provider-form-grid' : undefined}>
