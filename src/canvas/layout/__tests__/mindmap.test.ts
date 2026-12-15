@@ -206,7 +206,7 @@ describe('mindmap 通用思维导图布局', () => {
     expect(mid.y).toBeCloseTo(260, 5)
   })
 
-  it('right 版式在 2..7 分支 × 2..6 子节点全矩阵（含 6×6 = 42 节点）均严格落在安全区且零重叠，且分支卡片不硬编码浅色底适配深色主题', () => {
+  it('right 版式在 2..7 分支 × 2..6 子节点全矩阵（含 6×6 = 42 节点）均通过布局校验且零重叠，且分支卡片不硬编码浅色底适配深色主题', () => {
     for (let b = 2; b <= 7; b += 1) {
       for (let c = 2; c <= 6; c += 1) {
         if (b * (1 + c) > 48) continue
@@ -282,5 +282,31 @@ describe('mindmap 通用思维导图布局', () => {
         }
       }
     }
+  })
+
+  it('8 分支 32 叶高密度思维导图自动扩张画幅宽高，保证所有叶子保持舒展可读高度且零重叠', () => {
+    const dense: MindmapSpec = {
+      template: 'mindmap',
+      title: '计算机网络完整知识体系',
+      subtitle: '分层模型 / 核心协议 / 安全与运维',
+      root: '计算机网络',
+      branches: Array.from({ length: 8 }, (_, bIdx) => ({
+        label: `主题分支 ${bIdx + 1}`,
+        detail: '核心机制概述',
+        children: Array.from({ length: 4 }, (_, cIdx) => ({
+          label: `知识点 ${bIdx + 1}.${cIdx + 1}`,
+          detail: '关键协议与实践要点',
+        })),
+      })),
+    }
+    const layout = layoutMindmap(dense)
+    expect(layout.width).toBeGreaterThan(1200)
+    expect(layout.height).toBeGreaterThan(800)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+    const leaves = layout.elements.filter(
+      (el) => el.type === 'shape' && el.text.startsWith('知识点'),
+    )
+    expect(leaves).toHaveLength(32)
+    expect(leaves.every((el) => el.size.height >= 40)).toBe(true)
   })
 })

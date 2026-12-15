@@ -98,7 +98,7 @@ describe('arrange_elements', () => {
     expect(new Set(ys).size).toBe(1)
   })
 
-  it('元素尺寸超过可用区域时拒绝而不是溢出画布', async () => {
+  it('超大或大批量元素突破 1200×800 限制时随无限画布自然向外延展排布而不报错拒绝', async () => {
     const { registry, store, ctx } = setup()
     const huge = { ...shape('huge', 0, 0), size: { width: 1200, height: 800 } }
     store.applyTransaction({
@@ -116,12 +116,14 @@ describe('arrange_elements', () => {
       {
         callId: 'arrange-huge',
         toolName: 'arrange_elements',
-        input: { elementIds: ['huge', 'other'], layout: 'row' },
+        input: { elementIds: ['huge', 'other'], layout: 'row', gap: 28 },
       },
       ctx,
     )
-    expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.message).toContain('放不下')
+    expect(result.ok).toBe(true)
+    const doc = store.getDocument().elements
+    expect(doc.huge!.position.x).toBe(64)
+    expect(doc.other!.position.x).toBe(64 + 1200 + 28)
   })
 
   it('connector/scene 或缺失 ID 被拒绝', async () => {

@@ -22,7 +22,6 @@ import type { MindmapNode, MindmapSpec, SceneLayout } from './types'
 const CANVAS_WIDTH = 1200
 const CANVAS_HEIGHT = 800
 const SAFE_X = 30
-const SAFE_BOTTOM = 770
 
 /**
  * 思维导图视觉层级（自适应浅色/深色 8 套主题）：
@@ -284,7 +283,7 @@ function layoutWing(
     measured.reduce((sum, item) => sum + item.blockHeight, 0) +
     Math.max(0, measured.length - 1) * branchGapBase
 
-  // 若自然高度超过可用纵高，优先微缩叶子高度，保留清晰的分组间隔避免 16 行粘成一整堵墙
+  // 若画幅已自动扩张或自然高度未超出，完全保留舒适节点高度；仅在超出目标高度时温和收敛
   const scale = totalNatural > graphHeight ? graphHeight / totalNatural : 1
   const branchGap = Math.max(16, Math.floor(branchGapBase * scale))
   const leafGap = Math.max(4, Math.floor(leafGapBase * scale))
@@ -655,32 +654,41 @@ function layoutRightTree(
   }
 }
 
+/** 预估单翼在自然舒展高度下的纵向占用，供动态扩张画布高度使用 */
+function estimateWingNaturalHeight(
+  entries: readonly BranchEntry[],
+  l1Width: number,
+  l2Width: number,
+): number {
+  if (entries.length === 0) return 0
+  const leafGap = 6
+  const branchGap = entries.length >= 4 ? 22 : 26
+  let total = 0
+  entries.forEach((entry, idx) => {
+    const children = entry.branch.children ?? []
+    if (children.length === 0) {
+      total += measureBoxHeight(formatNodeText(entry.branch), l1Width, 13.5, 44, 118)
+    } else {
+      const l1H = measureBoxHeight(formatNodeText(entry.branch), l1Width, 13.5, 44, 86)
+      const childSum =
+        children.reduce(
+          (sum, child) => sum + measureBoxHeight(formatNodeText(child, true), l2Width, 12, 38, 72),
+          0,
+        ) +
+        Math.max(0, children.length - 1) * leafGap
+      total += Math.max(l1H, childSum)
+    }
+    if (idx > 0) total += branchGap
+  })
+  return total
+}
+
 export function layoutMindmap(spec: MindmapSpec): SceneLayout {
   const elements: CanvasElement[] = []
 
-  // 顶部标题区（不硬编码文字颜色，自动适配浅色/深色主题）
-  elements.push(
-    textEl(48, 28, CANVAS_WIDTH - 96, 38, spec.title, {
-      fontSize: 26,
-      fontWeight: 700,
-      textAlign: 'center',
-    }),
-  )
   const hasSubtitle = spec.subtitle !== undefined && spec.subtitle !== ''
-  if (hasSubtitle) {
-    elements.push(
-      textEl(48, 68, CANVAS_WIDTH - 96, 24, spec.subtitle!, {
-        fontSize: 13.5,
-        opacity: 0.72,
-        textAlign: 'center',
-      }),
-    )
-  }
-
   const graphTop = hasSubtitle ? 104 : 80
-  const graphHeight = SAFE_BOTTOM - graphTop
   const depth = maxBranchDepth(spec.branches)
-  // 若未显式指定 layout：存在 3 级深度时默认向右展开获得充足横向列宽，否则默认左右双翼对称放射
   const effectiveLayout = spec.layout ?? (depth >= 3 ? 'right' : 'balanced')
 
   const entries: BranchEntry[] = spec.branches.map((branch) => ({
@@ -688,12 +696,36 @@ export function layoutMindmap(spec: MindmapSpec): SceneLayout {
     weight: branchLeafWeight(branch),
   }))
 
-  // 中心主题节点：深石板胶囊卡，简洁建立核心视觉锚点
+  const totalLeafCount = spec.branches.reduce(
+    (sum, b) => sum + Math.max(1, b.children?.length ?? 0),
+    0,
+  )
+  // 动态画幅：常规中小型导图保持 1200×800；高密度多分支多叶导图随内容自动舒展扩张
+  const canvasWidth = effectiveLayout === 'balanced' && totalLeafCount > 20 ? 1440 : CANVAS_WIDTH
   const rootWidth = Math.max(134, Math.min(168, Math.ceil(visualEmWidth(spec.root) * 16.5 + 32)))
   const rootHeight = measureBoxHeight(spec.root, rootWidth, 16, 52, 68)
-  const rootY = graphTop + (graphHeight - rootHeight) / 2
 
   if (effectiveLayout === 'right') {
+    const naturalH = estimateWingNaturalHeight(entries, 210, 420)
+    const canvasHeight = Math.max(CANVAS_HEIGHT, Math.ceil((graphTop + naturalH + 44) / 40) * 40)
+    const graphHeight = canvasHeight - 32 - graphTop
+    elements.push(
+      textEl(48, 28, canvasWidth - 96, 38, spec.title, {
+        fontSize: 26,
+        fontWeight: 700,
+        textAlign: 'center',
+      }),
+    )
+    if (hasSubtitle) {
+      elements.push(
+        textEl(48, 68, canvasWidth - 96, 24, spec.subtitle!, {
+          fontSize: 13.5,
+          opacity: 0.72,
+          textAlign: 'center',
+        }),
+      )
+    }
+    const rootY = graphTop + (graphHeight - rootHeight) / 2
     const rootX = SAFE_X + 10
     const root = shapeEl(rootX, rootY, rootWidth, rootHeight, spec.root, {
       fill: MINDMAP_THEME.rootFill,
@@ -707,11 +739,59 @@ export function layoutMindmap(spec: MindmapSpec): SceneLayout {
     })
     elements.push(root)
     layoutRightTree(entries, root, graphTop, graphHeight, depth, elements)
-    return { elements, width: CANVAS_WIDTH, height: CANVAS_HEIGHT }
+    return { elements, width: canvasWidth, height: canvasHeight }
   }
 
-  // balanced：左右双翼放射，留出充裕的横向曲线走廊（48px / 38px）
-  const rootX = (CANVAS_WIDTH - rootWidth) / 2
+  // balanced：左右双翼放射，按两翼自然总高动态扩张画幅高度
+  const { right, left } = partitionBalancedWings(entries)
+  const rightHasChildren = right.some((e) => (e.branch.children?.length ?? 0) > 0)
+  const leftHasChildren = left.some((e) => (e.branch.children?.length ?? 0) > 0)
+
+  const rootX = (canvasWidth - rootWidth) / 2
+  const rootToL1Gap = canvasWidth > CANVAS_WIDTH ? 56 : 48
+  const l1ToL2Gap = canvasWidth > CANVAS_WIDTH ? 44 : 38
+  const rightStart = rootX + rootWidth + rootToL1Gap
+  const rightAvail = canvasWidth - SAFE_X - rightStart
+  const leftEnd = rootX - rootToL1Gap
+  const leftAvail = leftEnd - SAFE_X
+
+  const rightL1Width = rightHasChildren
+    ? Math.min(canvasWidth > CANVAS_WIDTH ? 196 : 168, Math.floor(rightAvail * 0.39))
+    : rightAvail
+  const rightL2Width = rightHasChildren ? Math.max(150, rightAvail - rightL1Width - l1ToL2Gap) : 0
+  const leftL1Width = leftHasChildren
+    ? Math.min(canvasWidth > CANVAS_WIDTH ? 196 : 168, Math.floor(leftAvail * 0.39))
+    : leftAvail
+  const leftL2Width = leftHasChildren ? Math.max(150, leftAvail - leftL1Width - l1ToL2Gap) : 0
+
+  const rightNaturalH = estimateWingNaturalHeight(right, rightL1Width, rightL2Width)
+  const leftNaturalH = estimateWingNaturalHeight(left, leftL1Width, leftL2Width)
+  const maxNaturalH = Math.max(rightNaturalH, leftNaturalH)
+  const canvasHeight =
+    totalLeafCount > 20 && graphTop + maxNaturalH + 40 > CANVAS_HEIGHT
+      ? Math.ceil((graphTop + maxNaturalH + 44) / 40) * 40
+      : CANVAS_HEIGHT
+  const graphHeight = canvasHeight - 30 - graphTop
+
+  // 顶部标题区（不硬编码文字颜色，自动适配浅色/深色主题）
+  elements.push(
+    textEl(48, 28, canvasWidth - 96, 38, spec.title, {
+      fontSize: 26,
+      fontWeight: 700,
+      textAlign: 'center',
+    }),
+  )
+  if (hasSubtitle) {
+    elements.push(
+      textEl(48, 68, canvasWidth - 96, 24, spec.subtitle!, {
+        fontSize: 13.5,
+        opacity: 0.72,
+        textAlign: 'center',
+      }),
+    )
+  }
+
+  const rootY = graphTop + (graphHeight - rootHeight) / 2
   const root = shapeEl(rootX, rootY, rootWidth, rootHeight, spec.root, {
     fill: MINDMAP_THEME.rootFill,
     stroke: MINDMAP_THEME.rootStroke,
@@ -724,19 +804,6 @@ export function layoutMindmap(spec: MindmapSpec): SceneLayout {
   })
   elements.push(root)
 
-  const { right, left } = partitionBalancedWings(entries)
-  const rightHasChildren = right.some((e) => (e.branch.children?.length ?? 0) > 0)
-  const leftHasChildren = left.some((e) => (e.branch.children?.length ?? 0) > 0)
-
-  const rootToL1Gap = 48
-  const l1ToL2Gap = 38
-  const rightStart = rootX + rootWidth + rootToL1Gap
-  const rightAvail = CANVAS_WIDTH - SAFE_X - rightStart
-  const leftEnd = rootX - rootToL1Gap
-  const leftAvail = leftEnd - SAFE_X
-
-  const rightL1Width = rightHasChildren ? Math.min(168, Math.floor(rightAvail * 0.39)) : rightAvail
-  const rightL2Width = rightHasChildren ? Math.max(150, rightAvail - rightL1Width - l1ToL2Gap) : 0
   const rightMetrics: WingMetrics = {
     hasChildren: rightHasChildren,
     l1X: rightStart,
@@ -744,9 +811,6 @@ export function layoutMindmap(spec: MindmapSpec): SceneLayout {
     l2X: rightStart + rightL1Width + l1ToL2Gap,
     l2Width: rightL2Width,
   }
-
-  const leftL1Width = leftHasChildren ? Math.min(168, Math.floor(leftAvail * 0.39)) : leftAvail
-  const leftL2Width = leftHasChildren ? Math.max(150, leftAvail - leftL1Width - l1ToL2Gap) : 0
   const leftMetrics: WingMetrics = {
     hasChildren: leftHasChildren,
     l1X: leftEnd - leftL1Width,
@@ -758,5 +822,5 @@ export function layoutMindmap(spec: MindmapSpec): SceneLayout {
   layoutWing('right', right, root, rightMetrics, graphTop, graphHeight, elements)
   layoutWing('left', left, root, leftMetrics, graphTop, graphHeight, elements)
 
-  return { elements, width: CANVAS_WIDTH, height: CANVAS_HEIGHT }
+  return { elements, width: canvasWidth, height: canvasHeight }
 }

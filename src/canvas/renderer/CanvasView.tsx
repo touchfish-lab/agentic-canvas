@@ -124,6 +124,10 @@ export interface ChangeReceiptGlowState {
 export interface CanvasViewProps {
   /** 画布 store 实例 */
   readonly store: CanvasStore
+  /** 画布逻辑原点 X（默认 0；向负方向扩张时为负值） */
+  readonly originX?: number
+  /** 画布逻辑原点 Y（默认 0；向负方向扩张时为负值） */
+  readonly originY?: number
   /** 逻辑坐标宽度 */
   readonly width?: number
   /** 逻辑坐标高度 */
@@ -482,6 +486,8 @@ function renderStreamingGhostNode(
 
 export function CanvasView({
   store,
+  originX = 0,
+  originY = 0,
   width = CANVAS_DEFAULT_WIDTH,
   height = CANVAS_DEFAULT_HEIGHT,
   onCanvasDoubleClick,
@@ -743,8 +749,8 @@ export function CanvasView({
     const scaleX = rect && rect.width > 0 ? width / rect.width : 1
     const scaleY = rect && rect.height > 0 ? height / rect.height : 1
     return {
-      x: (event.clientX - (rect?.left ?? 0)) * scaleX,
-      y: (event.clientY - (rect?.top ?? 0)) * scaleY,
+      x: originX + (event.clientX - (rect?.left ?? 0)) * scaleX,
+      y: originY + (event.clientY - (rect?.top ?? 0)) * scaleY,
     }
   }
 
@@ -1846,8 +1852,8 @@ export function CanvasView({
       const scaleY = rect && rect.height > 0 ? height / rect.height : 1
       setPlacementCursor(null)
       onCreateAtPoint?.({
-        x: Math.round((event.clientX - (rect?.left ?? 0)) * scaleX),
-        y: Math.round((event.clientY - (rect?.top ?? 0)) * scaleY),
+        x: Math.round(originX + (event.clientX - (rect?.left ?? 0)) * scaleX),
+        y: Math.round(originY + (event.clientY - (rect?.top ?? 0)) * scaleY),
       })
       return
     }
@@ -1933,8 +1939,8 @@ export function CanvasView({
     const scaleX = rect && rect.width > 0 ? width / rect.width : 1
     const scaleY = rect && rect.height > 0 ? height / rect.height : 1
     const point: Point = {
-      x: (event.clientX - (rect?.left ?? 0)) * scaleX,
-      y: (event.clientY - (rect?.top ?? 0)) * scaleY,
+      x: originX + (event.clientX - (rect?.left ?? 0)) * scaleX,
+      y: originY + (event.clientY - (rect?.top ?? 0)) * scaleY,
     }
     const group = target.closest('[data-element-id]')
     const isZeroLayoutBackground =
@@ -2018,7 +2024,7 @@ export function CanvasView({
         data-gesture={gestureCursor}
         width={width}
         height={height}
-        viewBox={`0 0 ${width} ${height}`}
+        viewBox={`${originX} ${originY} ${width} ${height}`}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         onPointerDownCapture={(event) => {
@@ -2092,16 +2098,16 @@ export function CanvasView({
         </defs>
         <rect
           data-role="canvas-background"
-          x={0}
-          y={0}
+          x={originX}
+          y={originY}
           width={width}
           height={height}
           fill={canvasTheme.background}
         />
         {canvasTheme.pattern !== 'none' && (
           <rect
-            x={0}
-            y={0}
+            x={originX}
+            y={originY}
             width={width}
             height={height}
             fill="url(#canvas-dot-grid)"
@@ -2841,16 +2847,16 @@ export function CanvasView({
             const previewSize = activeCreateTool === 'text' ? DEFAULT_TEXT_SIZE : DEFAULT_SHAPE_SIZE
             const previewOrigin = {
               x: Math.max(
-                0,
+                originX,
                 Math.min(
-                  width - previewSize.width,
+                  originX + width - previewSize.width,
                   Math.round(placementCursor.x - previewSize.width / 2),
                 ),
               ),
               y: Math.max(
-                0,
+                originY,
                 Math.min(
-                  height - previewSize.height,
+                  originY + height - previewSize.height,
                   Math.round(placementCursor.y - previewSize.height / 2),
                 ),
               ),
@@ -2880,7 +2886,21 @@ export function CanvasView({
             )
           })()}
       </svg>
-      {children}
+      {originX === 0 && originY === 0 ? (
+        children
+      ) : (
+        <div
+          style={{
+            position: 'absolute',
+            left: -originX,
+            top: -originY,
+            width: 0,
+            height: 0,
+          }}
+        >
+          {children}
+        </div>
+      )}
     </div>
   )
 }

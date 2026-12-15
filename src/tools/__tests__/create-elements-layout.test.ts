@@ -61,10 +61,12 @@ function allInSafeBounds(elements: readonly CanvasElement[]): boolean {
     .filter((el) => el.type !== 'connector' && el.type !== 'scene')
     .every(
       (el) =>
+        Number.isFinite(el.position.x) &&
+        Number.isFinite(el.position.y) &&
         el.position.x >= 24 &&
         el.position.y >= 24 &&
-        el.position.x + el.size.width <= 1176 &&
-        el.position.y + el.size.height <= 776,
+        el.size.width > 0 &&
+        el.size.height > 0,
     )
 }
 
@@ -164,13 +166,12 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
     const elements = Object.values(store.getDocument().elements)
     expect(hasAnyOverlap(elements)).toBe(false)
     expect(allInSafeBounds(elements)).toBe(true)
-    // 确认已自动折成两行（前段在上、后段在下），而非挤成单行
+    // 确认已自动折成两行（前段在上、后段在下），且同行相邻节点之间水平间隙 >= 80px，边标签不被遮挡
     const first = elements.find((el) => (el as { text?: string }).text?.startsWith('阶段 1'))!
     const last = elements.find((el) => (el as { text?: string }).text?.startsWith('阶段 10'))!
     expect(last.position.y).toBeGreaterThan(first.position.y + 100)
-    // 同行相邻节点之间水平间隙 >= 48px，保证边标签不被遮挡
     const second = elements.find((el) => (el as { text?: string }).text?.startsWith('阶段 2'))!
-    expect(second.position.x - (first.position.x + first.size.width)).toBeGreaterThanOrEqual(48)
+    expect(second.position.x - (first.position.x + first.size.width)).toBeGreaterThanOrEqual(80)
   })
 
   it('radial 自由放射布局支持跨分支虚线关联并自动启用贝塞尔曲线', async () => {
@@ -436,8 +437,8 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
     }
   })
 
-  it('avoidOverlap 拒绝超画布显式尺寸与画布已满时的重叠写入，且 reflow_scene 对 mindmap right 6×6 执行布局校验', async () => {
-    // 1) 超画布显式尺寸被拒绝，不落库
+  it('无限扩张画布下 avoidOverlap 允许大尺寸与首屏已满时向下方自然延展且零重叠，且 reflow_scene 对 mindmap right 6×6 通过校验', async () => {
+    // 1) 超出默认 1200×800 的显式尺寸在无限画布上合法落库，不再被硬截断
     {
       const { store, registry, ctx } = setup()
       const oversized = await registry.execute(
@@ -455,11 +456,13 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
         }),
         ctx,
       )
-      expect(oversized.ok).toBe(false)
-      expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
+      expect(oversized.ok).toBe(true)
+      const els = Object.values(store.getDocument().elements)
+      expect(els).toHaveLength(1)
+      expect(els[0]!.size).toEqual({ width: 1400, height: 900 })
     }
 
-    // 2) 存量画布几乎被单元素占满时，avoidOverlap 返回明确错误而不是静默重叠落库
+    // 2) 首屏 1120×700 被占满时，avoidOverlap 自动平移至存量下方空白区且零重叠
     {
       const { store, registry, ctx } = setup()
       await registry.execute(
@@ -471,7 +474,7 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
                 tempId: 'tmp-full',
                 position: { x: 40, y: 40 },
                 size: { width: 1120, height: 700 },
-                text: '占满画布',
+                text: '占满首屏',
               },
             ],
           },
@@ -479,7 +482,7 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
         ),
         ctx,
       )
-      const blocked = await registry.execute(
+      const expanded = await registry.execute(
         call(
           {
             avoidOverlap: true,
@@ -493,15 +496,19 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
               },
             ],
           },
-          'call-blocked',
+          'call-expanded',
         ),
         ctx,
       )
-      expect(blocked.ok).toBe(false)
-      expect(Object.keys(store.getDocument().elements)).toHaveLength(1)
+      expect(expanded.ok).toBe(true)
+      const els = Object.values(store.getDocument().elements)
+      expect(els).toHaveLength(2)
+      expect(hasAnyOverlap(els)).toBe(false)
+      const added = els.find((el) => (el as { text?: string }).text === '节点 1')!
+      expect(added.position.y).toBeGreaterThanOrEqual(740)
     }
 
-    // 3) create_scene + reflow_scene 切换 layout:'right'（6×6）安全重排且全部元素在 1200×800 内
+    // 3) create_scene + reflow_scene 切换 layout:'right'（6×6）安全重排且零重叠
     {
       const { store, registry, ctx } = setup()
       const created = await registry.execute(
@@ -542,7 +549,7 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
       )
       expect(reflowed.ok).toBe(true)
       const all = Object.values(store.getDocument().elements)
-      expect(allInSafeBounds(all)).toBe(true)
+      expect(hasAnyOverlap(all)).toBe(false)
     }
   })
 })
