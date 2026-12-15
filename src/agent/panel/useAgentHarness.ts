@@ -241,6 +241,8 @@ export function useAgentHarness(
   const harnessRef = useRef<AgentHarness | null>(null)
   const depsRef = useRef(deps)
   const preparingRef = useRef(false)
+  const sessionActive = useRef(true)
+  const onStartedRef = useRef<(() => void) | undefined>(undefined)
   const cleanupTimerRef = useRef<number | null>(null)
   const promptByTurnRef = useRef(new Map<string, string>())
   const modelByTurnRef = useRef(new Map<string, string>())
@@ -364,7 +366,20 @@ export function useAgentHarness(
       ...(currentDeps.maxConsecutiveToolErrors === undefined
         ? {}
         : { maxConsecutiveToolErrors: currentDeps.maxConsecutiveToolErrors }),
-      plugins: [new SessionRecorder(session), ...(currentDeps.plugins ?? [])],
+      plugins: [
+        new SessionRecorder(session),
+        {
+          name: 'composer-submission',
+          onEvent(event) {
+            // 与用户消息写入同步，避免首轮抽屉晚于画布进入运行态才接管输入。
+            if (event.kind !== 'turn-started' || event.retry) return
+            const started = onStartedRef.current
+            onStartedRef.current = undefined
+            started?.()
+          },
+        },
+        ...(currentDeps.plugins ?? []),
+      ],
     })
   }, [lock, session])
 
@@ -380,6 +395,7 @@ export function useAgentHarness(
 
   // 组件卸载/切换画布时停止旧 turn,避免不可见会话继续写 memory。
   useEffect(() => {
+    sessionActive.current = true
     if (cleanupTimerRef.current !== null) {
       window.clearTimeout(cleanupTimerRef.current)
       cleanupTimerRef.current = null
@@ -387,6 +403,7 @@ export function useAgentHarness(
     const ghostsByCall = ghostsByCallRef.current
     const ghostParser = ghostParserRef.current
     return () => {
+      sessionActive.current = false
       session.flush()
       cleanupTimerRef.current = window.setTimeout(() => {
         approvalResolverRef.current?.({ approved: false, reason: '已停止当前会话' })
@@ -740,7 +757,7 @@ export function useAgentHarness(
   )
 
   const consume = useCallback(
-    async (stream: AsyncIterable<HarnessEvent>, onStarted?: () => void): Promise<void> => {
+    async (stream: AsyncIterable<HarnessEvent>): Promise<void> => {
       stopRequestedRef.current = false
       busyRef.current = true
       setBusy(true)
@@ -750,7 +767,6 @@ export function useAgentHarness(
         for await (const event of stream) {
           if (bufferRef.current !== buffer) break
           buffer.push(event)
-          if (event.kind === 'turn-started' && !event.retry) onStarted?.()
           // 虚影回归按每次异步让出检查阶段快照，jsdom 没有真实绘制帧。
           if (import.meta.env.MODE === 'test' && event.kind === 'tool-call-args-delta')
             buffer.flush()
@@ -806,7 +822,7 @@ export function useAgentHarness(
         setNotice('上一轮仍在执行，本轮输入未发送')
         return
       }
-      if (!ensureSendLock()) return
+      if (!sessionActive.current || !ensureSendLock()) return
       const text = raw.trim()
       if (text === '' && images.length === 0) return
       if (preparingRef.current) {
@@ -823,16 +839,18 @@ export function useAgentHarness(
           setNotice('正在本地解析图片与提取文字…')
           const context = await describeAgentImages(images)
           // 读图耗时可能长于一次租约，开始写会话前再次确认所有权。
-          if (!ensureSendLock()) return
+          if (!sessionActive.current || !ensureSendLock()) return
           setPreparing(false)
           outboundText = [text, context].filter((part) => part !== '').join('\n\n')
         }
         setNotice(null)
         const harness = harnessRef.current ?? (harnessRef.current = buildHarnessInstance())
-        await consume(harness.send(outboundText, { images }), onStarted)
+        onStartedRef.current = onStarted
+        await consume(harness.send(outboundText, { images }))
       } catch (error) {
         setNotice(error instanceof Error ? error.message : String(error))
       } finally {
+        onStartedRef.current = undefined
         preparingRef.current = false
         setPreparing(false)
       }

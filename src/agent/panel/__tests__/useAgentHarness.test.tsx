@@ -8,9 +8,10 @@
  */
 
 import { StrictMode, type ReactNode } from 'react'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentSession } from '../../session/session'
+import { agentSessionStorageKey } from '../../session/storage'
 import {
   CANVAS_AGENT_LOCK_PREFIX,
   CANVAS_AGENT_LOCK_TTL_MS,
@@ -56,6 +57,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
 })
@@ -195,6 +197,47 @@ describe('useAgentHarness 租约接线', () => {
     })
     expect(onStarted).toHaveBeenCalledTimes(1)
     expect(result.current.entries.filter((entry) => entry.kind === 'user')).toHaveLength(1)
+  })
+
+  it('确认回调与本地用户记录同步，重复点击和重试都不能重复消费草稿', async () => {
+    const deps = createDeps(createRuntime([{ kind: 'turn-done' }]), neverCalledTool())
+    const { result } = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    const recorded: string[] = []
+    const onStarted = () =>
+      recorded.push(window.localStorage.getItem(agentSessionStorageKey(CANVAS_ID)) ?? '')
+    await act(async () => {
+      const pending = result.current.send('首次已确认', [], onStarted)
+      expect(recorded).toHaveLength(1)
+      expect(recorded[0]).toContain('首次已确认')
+      await result.current.send('重复输入', [], onStarted)
+      await pending
+      await result.current.retry()
+    })
+    expect(recorded).toHaveLength(1)
+    expect(result.current.entries.filter((entry) => entry.kind === 'user')).toHaveLength(1)
+  })
+
+  it('读图期间离开画布不重新抢锁或在卸载后发送', async () => {
+    vi.stubEnv('VITE_AGENT_OCR', 'off')
+    const runtime = createRuntime([{ kind: 'turn-done' }])
+    const converse = vi.spyOn(runtime, 'converse')
+    const deps = createDeps(runtime, neverCalledTool())
+    const { result, unmount } = renderHook(() => useAgentHarness(deps, CANVAS_ID, 'local'))
+    const started = vi.fn()
+    let pending: Promise<void> | undefined
+    act(() => {
+      pending = result.current.send(
+        '尚未处理完成',
+        [{ mediaType: 'image/png', data: 'AAAA', name: 'clip.png' }],
+        started,
+      )
+    })
+    expect(result.current.preparing).toBe(true)
+    unmount()
+    await pending
+    expect(converse).not.toHaveBeenCalled()
+    expect(started).not.toHaveBeenCalled()
+    expect(window.localStorage.getItem(lockKey())).toBeNull()
   })
 
   it('自动应用模式下对 summarize_canvas_history 与 inspect_canvas 跳过 dryRun 确认直接执行', async () => {
