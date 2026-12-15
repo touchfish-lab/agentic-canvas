@@ -152,11 +152,86 @@ describe('keyless web search engines and relevance guard', () => {
     resetWebSearchCooldowns()
   })
 
-  it('识别 baidu 与 sogou 为免密钥搜索引擎', () => {
+  it('识别 exa-mcp、baidu 与 sogou 为免密钥搜索引擎', () => {
+    expect(isKeylessSearchEngine('exa-mcp')).toBe(true)
     expect(isKeylessSearchEngine('baidu')).toBe(true)
     expect(isKeylessSearchEngine('sogou')).toBe(true)
     expect(isKeylessSearchEngine('auto')).toBe(true)
     expect(isKeylessSearchEngine('tavily')).toBe(false)
+  })
+
+  it('解析 Exa 公开 MCP SSE 响应中的 Title / URL / Published / Highlights 并拦截错误', async () => {
+    const sseBody = [
+      'event: message',
+      'data: ' +
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: [
+                  'Title: LoL Esports | Worlds 2026 Primer',
+                  'URL: https://lolesports.com/en-US/news/worlds-2026-primer',
+                  'Published: 2026-10-05T00:00:00.000Z',
+                  'Author: N/A',
+                  'Highlights:',
+                  'Worlds has three stages: Play-In Stage (October 15-18), Swiss Stage (October 23-31) and Knockout Stage (November 3-14).',
+                  '',
+                  '---',
+                  '',
+                  'Title: 2026全球总决赛赛程日历',
+                  'URL: https://weibo.com/5756404150/Rljtztvht',
+                  'Published: N/A',
+                  'Highlights:',
+                  '入围赛：10月16日-10月19日，总决赛：11月15日。',
+                ].join('\n'),
+              },
+            ],
+          },
+        }),
+    ].join('\n')
+
+    const fetchImpl = vi.fn<typeof fetch>(
+      async () =>
+        new Response(sseBody, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+    )
+    const result = await executeWebSearchQuery('英雄联盟 S16 2026 赛程', {
+      engine: 'exa-mcp',
+      fetchImpl,
+    })
+    expect(result.provider).toBe('exa-mcp')
+    expect(result.sources).toEqual([
+      {
+        url: 'https://lolesports.com/en-US/news/worlds-2026-primer',
+        title: 'LoL Esports | Worlds 2026 Primer',
+        publishedAt: '2026-10-05T00:00:00.000Z',
+        snippet:
+          'Worlds has three stages: Play-In Stage (October 15-18), Swiss Stage (October 23-31) and Knockout Stage (November 3-14).',
+      },
+      {
+        url: 'https://weibo.com/5756404150/Rljtztvht',
+        title: '2026全球总决赛赛程日历',
+        snippet: '入围赛：10月16日-10月19日，总决赛：11月15日。',
+      },
+    ])
+
+    const errFetch = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({ jsonrpc: '2.0', id: 1, error: { message: 'rate limited' } }),
+          {
+            status: 200,
+          },
+        ),
+    )
+    await expect(
+      executeWebSearchQuery('test query', { engine: 'exa-mcp', fetchImpl: errFetch }),
+    ).rejects.toThrow('rate limited')
   })
 
   it('解析百度网页自然结果真实 mu 链接并过滤广告、站内占位与 UI 杂项', async () => {
@@ -269,7 +344,7 @@ describe('keyless web search engines and relevance guard', () => {
     ).rejects.toThrow('无关的页面')
   })
 
-  it('自动检索按 primary -> baidu -> sogou -> duckduckgo -> bing 顺序回退并去重', async () => {
+  it('自动检索按 primary -> exa-mcp -> baidu -> sogou -> duckduckgo -> bing 顺序回退并去重', async () => {
     const html =
       '<li class="b_algo"><h2><a href="https://example.org/post">画布工作台</a></h2><div class="b_caption"><p>画布检索摘要</p></div></li>'
     const fetchImpl = vi.fn<typeof fetch>(async (input) =>
@@ -289,6 +364,7 @@ describe('keyless web search engines and relevance guard', () => {
     ])
     expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).hostname)).toEqual([
       'api.search.brave.com',
+      'mcp.exa.ai',
       'www.baidu.com',
       'www.sogou.com',
       'html.duckduckgo.com',
@@ -296,7 +372,7 @@ describe('keyless web search engines and relevance guard', () => {
     ])
   })
 
-  it('百度失败后自动切到搜狗，并在冷却窗口内跳过百度直接命中搜狗', async () => {
+  it('Exa MCP 与百度失败后自动切到搜狗，并在冷却窗口内跳过失败引擎直接命中搜狗', async () => {
     const sogouHtml = `
       <div class="results">
         <div class="vrwrap">
@@ -307,6 +383,9 @@ describe('keyless web search engines and relevance guard', () => {
     `
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const host = new URL(String(input)).hostname
+      if (host === 'mcp.exa.ai') {
+        return new Response('rate limit', { status: 429 })
+      }
       if (host === 'www.baidu.com') {
         return new Response('<title>百度安全验证</title>', { status: 200 })
       }
@@ -322,6 +401,7 @@ describe('keyless web search engines and relevance guard', () => {
     })
     expect(first.provider).toBe('sogou')
     expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).hostname)).toEqual([
+      'mcp.exa.ai',
       'www.baidu.com',
       'www.sogou.com',
     ])

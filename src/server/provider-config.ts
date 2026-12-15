@@ -174,6 +174,7 @@ export interface StoredProviderProfile {
 
 export const WEB_SEARCH_ENGINES: readonly WebSearchEngine[] = [
   'auto',
+  'exa-mcp',
   'baidu',
   'sogou',
   'duckduckgo',
@@ -188,6 +189,7 @@ export const WEB_SEARCH_ENGINES: readonly WebSearchEngine[] = [
 
 const DEFAULT_WEB_SEARCH_BASE_URLS: Readonly<Record<WebSearchEngine, string>> = {
   auto: '',
+  'exa-mcp': 'https://mcp.exa.ai/mcp',
   baidu: 'https://www.baidu.com',
   sogou: 'https://www.sogou.com',
   duckduckgo: 'https://html.duckduckgo.com',
@@ -202,6 +204,7 @@ const DEFAULT_WEB_SEARCH_BASE_URLS: Readonly<Record<WebSearchEngine, string>> = 
 
 const DEFAULT_WEB_SEARCH_MODELS: Readonly<Record<WebSearchEngine, string>> = {
   auto: '',
+  'exa-mcp': '',
   baidu: '',
   sogou: '',
   duckduckgo: '',
@@ -216,6 +219,7 @@ const DEFAULT_WEB_SEARCH_MODELS: Readonly<Record<WebSearchEngine, string>> = {
 
 const WEB_SEARCH_ENGINE_LABELS: Readonly<Record<string, string>> = {
   auto: '自动',
+  'exa-mcp': 'Exa 免费检索',
   baidu: '百度网页',
   sogou: '搜狗网页',
   duckduckgo: 'DuckDuckGo',

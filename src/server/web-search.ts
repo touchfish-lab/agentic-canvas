@@ -1,6 +1,6 @@
 /**
- * 服务端联网搜索代理：支持自动回退（百度 / 搜狗 / DuckDuckGo / Bing 免密钥）、SearXNG、
- * Tavily、Brave Search、Exa、DeepSeek 与 Anthropic 原生搜索。
+ * 服务端联网搜索代理：支持自动回退（Exa 公开 MCP / 百度 / 搜狗 / DuckDuckGo / Bing 免密钥）、
+ * SearXNG、Tavily、Brave Search、Exa、DeepSeek 与 Anthropic 原生搜索。
  * 浏览器只发 query，密钥仅保存在服务端配置或环境变量中。
  */
 
@@ -10,6 +10,7 @@ import { load as loadHtml } from 'cheerio'
 
 export type WebSearchEngine =
   | 'auto'
+  | 'exa-mcp'
   | 'baidu'
   | 'sogou'
   | 'duckduckgo'
@@ -24,6 +25,7 @@ export type WebSearchEngine =
 export function isKeylessSearchEngine(engine: WebSearchEngine): boolean {
   return (
     engine === 'auto' ||
+    engine === 'exa-mcp' ||
     engine === 'baidu' ||
     engine === 'sogou' ||
     engine === 'duckduckgo' ||
@@ -81,6 +83,7 @@ const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-20250514'
 const DEFAULT_TAVILY_BASE_URL = 'https://api.tavily.com'
 const DEFAULT_BRAVE_BASE_URL = 'https://api.search.brave.com/res/v1'
 const DEFAULT_EXA_BASE_URL = 'https://api.exa.ai'
+const DEFAULT_EXA_MCP_BASE_URL = 'https://mcp.exa.ai/mcp'
 const DEFAULT_BAIDU_BASE_URL = 'https://www.baidu.com'
 const DEFAULT_SOGOU_BASE_URL = 'https://www.sogou.com'
 const DEFAULT_DUCKDUCKGO_BASE_URL = 'https://html.duckduckgo.com'
@@ -672,6 +675,141 @@ const BAIDU_SKIP_TPLS = new Set([
   'rel_base_realtime',
 ])
 
+function parseExaMcpPayload(rawText: string): Record<string, unknown> {
+  const trimmed = rawText.trim()
+  if (trimmed.startsWith('{')) {
+    const parsed = JSON.parse(trimmed) as unknown
+    if (typeof parsed === 'object' && parsed !== null) {
+      return parsed as Record<string, unknown>
+    }
+    throw new Error('Exa MCP 返回了非对象 JSON')
+  }
+
+  let lastPayload: Record<string, unknown> | null = null
+  for (const line of trimmed.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue
+    const data = line.slice(5).trim()
+    if (data === '' || data === '[DONE]') continue
+    try {
+      const parsed = JSON.parse(data) as unknown
+      if (typeof parsed === 'object' && parsed !== null) {
+        lastPayload = parsed as Record<string, unknown>
+      }
+    } catch {
+      // 忽略非 JSON SSE 注释或保活行
+    }
+  }
+  if (lastPayload !== null) return lastPayload
+  throw new Error('Exa MCP 响应中未找到有效 JSON-RPC 数据')
+}
+
+function parseExaMcpTextBlocks(rawContent: string): WebSource[] {
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  const blocks = rawContent.split(/\n+(?=Title:\s)/g)
+  for (const rawBlock of blocks) {
+    const block = rawBlock.replace(/\n+---\s*$/g, '').trim()
+    if (block === '') continue
+    const urlMatch = /(?:^|\n)URL:\s*(\S+)/i.exec(block)
+    const rawUrl = urlMatch?.[1]?.trim() ?? ''
+    if (rawUrl === '') continue
+    const url = normalizePublicHttpUrl(rawUrl)
+    if (url === null || seen.has(url)) continue
+    seen.add(url)
+
+    const titleMatch = /^Title:\s*([\s\S]*?)(?=\nURL:\s)/i.exec(block)
+    const title = titleMatch?.[1]?.replace(/\s+/g, ' ').trim() ?? ''
+    const publishedMatch = /\nPublished:\s*([^\n]+)/i.exec(block)
+    const publishedRaw = publishedMatch?.[1]?.trim() ?? ''
+    const publishedAt =
+      publishedRaw !== '' && publishedRaw.toLowerCase() !== 'n/a' ? publishedRaw : undefined
+    const bodyMatch = /\n(?:Highlights|Text|Summary):\s*([\s\S]*)$/i.exec(block)
+    const snippet = bodyMatch?.[1]?.replace(/\s+/g, ' ').trim() ?? ''
+
+    sources.push({
+      url,
+      ...(title !== '' ? { title } : {}),
+      ...(snippet !== '' ? { snippet: snippet.slice(0, 600) } : {}),
+      ...(publishedAt !== undefined ? { publishedAt } : {}),
+    })
+  }
+  return sources
+}
+
+async function runExaMcpSearch(
+  query: string,
+  options: {
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const response = await options.fetchImpl(options.baseURL, {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'web_search_exa',
+        arguments: {
+          query,
+          numResults: MAX_RESULTS,
+        },
+      },
+    }),
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `Exa MCP 搜索上游 HTTP ${response.status}${body === '' ? '' : `: ${body.slice(0, 300)}`}`,
+    )
+  }
+
+  const payload = parseExaMcpPayload(await response.text())
+  const rpcError = payload.error as { message?: unknown } | undefined
+  if (rpcError !== undefined && rpcError !== null) {
+    const errMsg =
+      typeof rpcError.message === 'string' && rpcError.message !== ''
+        ? rpcError.message
+        : '未知 JSON-RPC 错误'
+    throw new Error(`Exa MCP 搜索错误：${errMsg}`)
+  }
+
+  const resultObj = payload.result as { isError?: unknown; content?: unknown } | undefined
+  const contentBlocks = Array.isArray(resultObj?.content) ? resultObj.content : []
+  const textParts: string[] = []
+  for (const item of contentBlocks) {
+    if (typeof item !== 'object' || item === null) continue
+    const rec = item as Record<string, unknown>
+    if (rec.type === 'text' && typeof rec.text === 'string' && rec.text.trim() !== '') {
+      textParts.push(rec.text.trim())
+    }
+  }
+  if (resultObj?.isError === true) {
+    throw new Error(`Exa MCP 搜索返回错误：${textParts.join(' ').slice(0, 300) || '未知错误'}`)
+  }
+
+  const combinedText = textParts.join('\n\n')
+  const sources = parseExaMcpTextBlocks(combinedText)
+  if (sources.length === 0) {
+    throw new Error(`Exa MCP 搜索没有返回结果（query: ${query}）`)
+  }
+  return {
+    answer: summarizeSourcesAsAnswer(sources),
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+    provider: 'exa-mcp',
+  }
+}
+
 async function runBaiduSearch(
   query: string,
   options: {
@@ -1065,6 +1203,14 @@ async function runSingleEngineSearch(
   },
 ): Promise<WebSearchResult> {
   const { apiKey, customBase, model, fetchImpl, timeoutMs } = options
+  if (engine === 'exa-mcp') {
+    return runExaMcpSearch(query, {
+      baseURL:
+        customBase !== undefined && customBase !== '' ? customBase : DEFAULT_EXA_MCP_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+  }
   if (engine === 'baidu') {
     return runBaiduSearch(query, {
       baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_BAIDU_BASE_URL,
@@ -1182,13 +1328,24 @@ async function runAutoSearch(
     }
   }
 
-  // 免密钥回退链：优先尝试百度、搜狗，再回退 DuckDuckGo 与 Bing 国际/国内站点；
+  // 免密钥回退链：优先尝试 Exa 公开免密钥 MCP（免抓取、带正文高亮），
+  // 限流或跨境不可达时依次回退百度、搜狗、DuckDuckGo 与 Bing 国际/国内站点；
   // 任一免密钥引擎触发风控或返回无关假结果后进入短暂冷却，避免重复放大延迟
   const keylessCandidates: ReadonlyArray<{
     readonly key: string
     readonly label: string
     readonly run: () => Promise<WebSearchResult>
   }> = [
+    {
+      key: 'exa-mcp',
+      label: 'exa-mcp',
+      run: () =>
+        runExaMcpSearch(query, {
+          baseURL: DEFAULT_EXA_MCP_BASE_URL,
+          fetchImpl,
+          timeoutMs: Math.min(timeoutMs, 8_000),
+        }),
+    },
     {
       key: 'baidu',
       label: 'baidu',
@@ -1244,9 +1401,9 @@ async function runAutoSearch(
   const activeCandidates = keylessCandidates.filter(
     (candidate) => !isEngineCoolingDown(candidate.key),
   )
-  // 若所有免密钥引擎均在冷却窗口内，放行前两个主力引擎兜底重试，避免完全无尝试就报错
+  // 若所有免密钥引擎均在冷却窗口内，放行前三个主力引擎兜底重试，避免完全无尝试就报错
   const candidatesToTry =
-    activeCandidates.length > 0 ? activeCandidates : keylessCandidates.slice(0, 2)
+    activeCandidates.length > 0 ? activeCandidates : keylessCandidates.slice(0, 3)
 
   for (const candidate of candidatesToTry) {
     try {

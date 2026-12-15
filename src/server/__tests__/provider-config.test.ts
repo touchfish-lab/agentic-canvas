@@ -1027,11 +1027,25 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
     ).toBe(400)
   })
 
-  it('支持保存百度/搜狗免密钥搜索，且 testWebSearch 使用多词探测拒绝反爬假结果', async () => {
+  it('支持保存 Exa 免费检索/百度/搜狗免密钥搜索，且 testWebSearch 使用多词探测拒绝反爬假结果', async () => {
     const { resetWebSearchCooldowns } = await import('../web-search.js')
     resetWebSearchCooldowns()
 
     const configPath = makeTempConfigPath()
+    const exaMcpBody =
+      'event: message\ndata: ' +
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: 'Title: OpenAI API documentation\nURL: https://platform.openai.com/docs/api-reference\nHighlights:\nOfficial OpenAI API reference and documentation.',
+            },
+          ],
+        },
+      })
     const baiduHtml = `
       <div id="content_left">
         <div class="c-container" mu="https://platform.openai.com/docs/api-reference">
@@ -1052,6 +1066,12 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
     `
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = String(input)
+      if (url.includes('mcp.exa.ai')) {
+        return new Response(exaMcpBody, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      }
       if (url.includes('baidu.com')) {
         return new Response(baiduHtml, { status: 200 })
       }
@@ -1065,6 +1085,17 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
       {},
       { configPath, fetchImpl: fetchMock, lookupImpl: async () => ['93.184.216.34'] },
     )
+
+    const savedExaMcp = store.update({
+      webSearch: { enabled: true, engine: 'exa-mcp' },
+    })
+    expect(savedExaMcp.webSearch).toMatchObject({
+      configured: true,
+      enabled: true,
+      engine: 'exa-mcp',
+      source: 'file',
+      hasApiKey: false,
+    })
 
     const savedBaidu = store.update({
       webSearch: { enabled: true, engine: 'baidu' },
@@ -1090,7 +1121,11 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
 
     const autoProbe = await store.testWebSearch({ engine: 'auto' })
     expect(autoProbe.ok).toBe(true)
-    expect(autoProbe.message).toContain('百度网页')
+    expect(autoProbe.message).toContain('Exa 免费检索')
+
+    const baiduProbe = await store.testWebSearch({ engine: 'baidu' })
+    expect(baiduProbe.ok).toBe(true)
+    expect(baiduProbe.message).toContain('百度网页')
 
     const bingProbe = await store.testWebSearch({ engine: 'bing' })
     expect(bingProbe.ok).toBe(false)

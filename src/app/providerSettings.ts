@@ -49,6 +49,7 @@ export interface ProviderProfileView {
 
 export type WebSearchEngine =
   | 'auto'
+  | 'exa-mcp'
   | 'baidu'
   | 'sogou'
   | 'duckduckgo'
@@ -115,9 +116,20 @@ export const WEB_SEARCH_PROVIDERS: readonly WebSearchProviderMeta[] = [
     defaultBaseURL: '',
     defaultModel: '',
     placeholderKey: '',
-    hint: '优先使用已配置搜索服务，未配置或失败时按百度 / 搜狗 / DuckDuckGo / Bing 自动回退并校验结果相关性',
+    hint: '优先使用已配置搜索服务，未配置或失败时按 Exa 免费检索 / 百度 / 搜狗 / DuckDuckGo / Bing 自动回退并校验结果相关性',
     requiresApiKey: false,
     supportsBaseURL: false,
+    requiresModel: false,
+  },
+  {
+    id: 'exa-mcp',
+    label: 'Exa 免费检索',
+    defaultBaseURL: 'https://mcp.exa.ai/mcp',
+    defaultModel: '',
+    placeholderKey: '',
+    hint: 'Exa 官方公开免密钥 MCP 语义检索（同 OpenCode / omp 方案），直接返回正文高亮摘要，无网页反爬冲突',
+    requiresApiKey: false,
+    supportsBaseURL: true,
     requiresModel: false,
   },
   {
