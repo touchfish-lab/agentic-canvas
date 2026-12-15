@@ -42,3 +42,14 @@ it('泳道列头对齐，低对比颜色校正', () => {
   expect(readableInk('#111', '#222')).toBe('#ffffff')
   expect(readableInk('#eee', '#fff')).toBe('#000000')
 })
+
+it('按实际合成色校正文字，保留达标样式和不可推断的背景', () => {
+  expect(readableInk('#ffffffff', 'rgba(0, 0, 0, 0.2)')).toBe('#000000')
+  expect(readableInk('rgba(0,0,0,1)', '#fff3')).toBe('#ffffff')
+  expect(readableInk('#000f', 'rgb(100% 100% 100% / 20%)')).toBe('#ffffff')
+  expect(readableInk('#fff', '#00000033')).toBe('#000000')
+  expect(readableInk('#fff', 'rgba(0,0,0,.8)')).toBe('rgba(0,0,0,.8)')
+  expect(readableInk('#fff8', '#eee')).toBe('#eee')
+  expect(readableInk('var(--surface)', '#eee')).toBe('#eee')
+  expect(readableInk('#fff', '#0000')).toBe('#0000')
+})

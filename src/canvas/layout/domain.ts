@@ -9,24 +9,33 @@ export const palette = {
 }
 export const emphasis = { stroke: '#147560', strokeWidth: 2.5 }
 
-function luminance(value: string) {
+function parseInk(value: string) {
   if (typeof value !== 'string') return
-  const hex = value.match(/^#([a-f\d]{3}|[a-f\d]{6})$/i)?.[1]
-  const rgb = hex
-    ? (hex.length === 3
-        ? hex
-            .split('')
-            .map((x) => x + x)
-            .join('')
-        : hex
-      )
-        .match(/../g)
-        ?.map((p) => parseInt(p, 16))
-    : value
-        .match(/^rgb\(\s*(\d+)[, ]+\s*(\d+)[, ]+\s*(\d+)\s*\)$/i)
-        ?.slice(1)
-        .map(Number)
-  if (!rgb) return
+  const text = value.trim()
+  const hex = text.match(/^#([a-f\d]{3,4}|[a-f\d]{6}|[a-f\d]{8})$/i)?.[1]
+  if (hex) {
+    const full = hex.length <= 4 ? hex.replace(/./g, '$&$&') : hex
+    const rgb = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16))
+    return { rgb, alpha: full.length === 8 ? parseInt(full.slice(6), 16) / 255 : 1 }
+  }
+  const body = text.match(/^rgba?\(([^()]*)\)$/i)?.[1]
+  if (!body) return
+  const [channels, opacity, ...extra] = body.split('/')
+  if (!channels || extra.length) return
+  const legacy = channels.includes(',')
+  const parts = channels
+    .trim()
+    .split(legacy ? ',' : /\s+/)
+    .map((v) => v.trim())
+  if (legacy && opacity !== undefined) return
+  const alpha = legacy && parts.length === 4 ? parts.pop()! : (opacity?.trim() ?? '1')
+  if (parts.length !== 3 || ![...parts, alpha].every((v) => /^(?:\d+|\d*\.\d+)%?$/.test(v))) return
+  const channel = (v: string, max: number) =>
+    Math.min(max, parseFloat(v) * (v.endsWith('%') ? max / 100 : 1))
+  return { rgb: parts.map((v) => channel(v, 255)), alpha: channel(alpha, 1) }
+}
+
+function luminance(rgb: number[]) {
   return rgb.reduce((acc, x, i) => {
     const v = x / 255
     return (
@@ -35,14 +44,14 @@ function luminance(value: string) {
   }, 0)
 }
 export function readableInk(fill: string, color: string) {
-  const bg = luminance(fill),
-    fg = luminance(color)
-  if (
-    bg === undefined ||
-    fg === undefined ||
-    (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05) >= 4.5
-  )
-    return color
+  const base = parseInk(fill)
+  if (!base || base.alpha !== 1) return color
+  const ink = parseInk(color)
+  if (!ink || ink.alpha === 0) return color
+  // 先在实色背景上合成文字，再将 sRGB 转为线性亮度。保留已达标的原始样式。
+  const bg = luminance(base.rgb)
+  const fg = luminance(ink.rgb.map((v, i) => v * ink.alpha + base.rgb[i]! * (1 - ink.alpha)))
+  if ((Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05) >= 4.5) return color
   return bg > 0.179 ? '#000000' : '#ffffff'
 }
 
