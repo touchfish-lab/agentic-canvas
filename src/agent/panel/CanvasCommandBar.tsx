@@ -38,6 +38,7 @@ import {
 } from './ContextComposerBar'
 import { detectInlineTrigger, inlineTriggerKey, stripInlineTrigger } from './contextTrigger'
 import {
+  AlertIcon,
   ChevronIcon,
   ExpandLinesIcon,
   PanelRightIcon,
@@ -46,6 +47,7 @@ import {
   SparklesIcon,
   StopIcon,
 } from './icons'
+import { parseProviderFailureMessage } from '../runtime/providerErrors'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import { LAUNCHER_PASTE_PROMPT_PREFIX } from './commandBarPrompt'
 import { LiveExecutionStatusRow } from './ExecutionLog'
@@ -210,6 +212,8 @@ export function CanvasCommandBar({
     send,
     steer,
     pendingSteers,
+    retry,
+    canRetry,
     stop,
     notice,
     diagnostics,
@@ -229,6 +233,7 @@ export function CanvasCommandBar({
   } = useComposerDraft()
   const [imageError, setImageError] = useState<string | null>(null)
   const [launcherHint, setLauncherHint] = useState<string | null>(null)
+  const [dismissedErrorId, setDismissedErrorId] = useState<string | null>(null)
   const [internalCollapsed, setInternalCollapsed] = useState(false)
   const effectiveCollapsed = collapsedProp ?? internalCollapsed
   const setCollapsed = useCallback(
@@ -655,6 +660,19 @@ export function CanvasCommandBar({
     [liveStatus, records],
   )
 
+  const latestError = useMemo(() => {
+    if (busy || liveStatusMirroredInDrawer || entries.length === 0) return null
+    const last = entries[entries.length - 1]
+    return last?.kind === 'error' ? last : null
+  }, [busy, entries, liveStatusMirroredInDrawer])
+
+  const activeError =
+    latestError !== null && dismissedErrorId !== latestError.id ? latestError : null
+  const activeErrorFailure = useMemo(
+    () => (activeError === null ? null : parseProviderFailureMessage(activeError.message)),
+    [activeError],
+  )
+
   const showQuickActions =
     !isEmptyCanvas &&
     !busy &&
@@ -675,6 +693,7 @@ export function CanvasCommandBar({
       effectiveReferencedElements.length > 0
         ? ` · 已选 ${effectiveReferencedElements.length} 项`
         : ''
+    const hasCollapsedError = !busy && activeError !== null
     return (
       <div
         className="canvas-command-bar is-collapsed"
@@ -685,18 +704,22 @@ export function CanvasCommandBar({
       >
         <button
           type="button"
-          className="command-bar-collapsed-pill"
+          className={`command-bar-collapsed-pill${hasCollapsedError ? ' has-error' : ''}`}
           data-testid="command-bar-expand-pill"
           aria-label="展开底部 AI 指令栏"
-          title="展开底部 AI 指令栏"
+          title={
+            hasCollapsedError
+              ? (activeErrorFailure?.headline ?? activeError.message)
+              : '展开底部 AI 指令栏'
+          }
           onClick={() => {
             setCollapsed(false)
             window.requestAnimationFrame(() => composerInputRef.current?.focus())
           }}
         >
-          <SparklesIcon size={14} />
+          {hasCollapsedError ? <AlertIcon size={14} /> : <SparklesIcon size={14} />}
           <span>
-            {busy ? 'AI 运行中…' : 'AI 指令'}
+            {busy ? 'AI 运行中…' : hasCollapsedError ? 'AI 指令 · 执行失败' : 'AI 指令'}
             {selectedBadge}
           </span>
           <ChevronIcon size={13} className="command-bar-chevron is-up" />
@@ -721,6 +744,62 @@ export function CanvasCommandBar({
           className="command-bar-live-status"
           announceFailure={!liveStatusMirroredInDrawer}
         />
+      )}
+
+      {activeError !== null && (
+        <div
+          className="command-bar-error-banner"
+          data-testid="command-bar-error-banner"
+          role="alert"
+        >
+          <span className="command-bar-error-icon" aria-hidden="true">
+            <AlertIcon size={14} />
+          </span>
+          <span
+            className="command-bar-error-text"
+            title={activeErrorFailure?.detailLine ?? activeError.message}
+          >
+            {activeErrorFailure?.headline ?? activeError.message}
+            {activeErrorFailure?.suggestion !== undefined && activeErrorFailure.suggestion !== ''
+              ? ` · ${activeErrorFailure.suggestion}`
+              : ''}
+          </span>
+          <div className="command-bar-error-actions">
+            {activeError.retryable && canRetry && (
+              <button
+                type="button"
+                className="command-bar-error-btn is-primary"
+                data-testid="command-bar-error-retry"
+                onClick={() => {
+                  setDismissedErrorId(activeError.id)
+                  void retry()
+                }}
+              >
+                重试
+              </button>
+            )}
+            {onOpenSidebar !== undefined && (
+              <button
+                type="button"
+                className="command-bar-error-btn"
+                data-testid="command-bar-error-details"
+                onClick={onOpenSidebar}
+              >
+                查看详情
+              </button>
+            )}
+            <button
+              type="button"
+              className="command-bar-error-dismiss"
+              data-testid="command-bar-error-dismiss"
+              aria-label="关闭错误提示"
+              title="关闭错误提示"
+              onClick={() => setDismissedErrorId(activeError.id)}
+            >
+              ×
+            </button>
+          </div>
+        </div>
       )}
 
       {isEmptyCanvas && (
