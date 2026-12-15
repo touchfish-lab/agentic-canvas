@@ -19,7 +19,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   {
     id: 'F1.4',
     domain: 'F1 画布手工创作',
-    title: '空白拖拽框选多选、批量移动与多元素对齐等距分布',
+    title: '空白拖拽框选多选、批量移动与多元素对齐等距分布、流向排版与一步撤销',
   },
   {
     id: 'F1.5',

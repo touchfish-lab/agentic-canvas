@@ -214,7 +214,7 @@ describe('computeFlowLayoutUpdates 流向分层（#295）', () => {
     expect(computeFlowLayoutUpdates(moved, edges, 'LR')).toEqual([])
   })
 
-  it('靠近画板边缘时整组夹进画板，元素仍不重叠', () => {
+  it('靠近画板边缘时按原中心向外扩张，元素仍不重叠', () => {
     const nodes = [
       shape('a', 1000, 40, 100, 40),
       shape('b', 1080, 80, 100, 40),
@@ -222,9 +222,33 @@ describe('computeFlowLayoutUpdates 流向分层（#295）', () => {
     ]
     const edges = [connector('a', 'b'), connector('b', 'c')]
     const { placed } = layout(nodes, edges, 'LR')
-    expect(placed.get('c')!.x).toBeGreaterThan(placed.get('b')!.x)
-    expect(placed.get('b')!.x).toBeGreaterThan(placed.get('a')!.x)
     expectNoOverlap(placed)
-    expectInsideBoard(placed)
+    expect(placed.get('c')!.x + 100).toBeGreaterThan(1200)
+    expect((placed.get('a')!.x + placed.get('c')!.x + 100) / 2).toBe(1100)
+  })
+
+  it.each(['LR', 'TB'] as const)('%s 长链允许负坐标并保留小数间隔，再次排版无补丁', (direction) => {
+    const nodes = Array.from({ length: 32 }, (_, i) =>
+      shape(String(i), -500, -710, 80.5 + (i % 2), 45.25),
+    )
+    const edges = nodes.slice(1).map((node, i) => connector(String(i), node.id))
+    const { placed } = layout(nodes, edges, direction)
+    expectNoOverlap(placed)
+    const axis = direction === 'LR' ? 'x' : 'y'
+    const size = direction === 'LR' ? 'width' : 'height'
+    expect(placed.get('0')![axis]).toBeLessThan(-500)
+    for (const edge of edges) {
+      const from = placed.get(edge.fromId)!
+      expect(placed.get(edge.toId)![axis] - from[axis] - from[size]).toBe(FLOW_LAYER_GAP)
+    }
+    const moved = nodes.map((node) => ({ ...node, position: placed.get(node.id)! }))
+    expect(computeFlowLayoutUpdates(moved, edges, direction)).toEqual([])
+  })
+
+  it('万层深链带回边不溢栈', () => {
+    const nodes = Array.from({ length: 10000 }, (_, i) => shape(String(i), 0, 0))
+    const edges = nodes.map((node, i) => connector(node.id, String((i + 1) % nodes.length)))
+    const { placed } = layout(nodes, edges, 'LR')
+    expect(placed.get('9999')!.x - placed.get('0')!.x).toBe(9999 * (80 + FLOW_LAYER_GAP))
   })
 })
