@@ -285,6 +285,32 @@ describe('LOD 渲染与导出（#200）', () => {
     return content
   }
 
+  it('交叉连线导出保留避让后的标签落点，缩放不改变 SVG', () => {
+    const cards = (
+      [
+        [0, 200],
+        [640, 200],
+        [320, 0],
+        [320, 400],
+      ] as const
+    ).map(([x, y], i) => ({
+      ...shapeElement(),
+      id: 'n' + i,
+      position: { x, y },
+      text: '节点' + i,
+    }))
+    const store = seedElements([
+      ...cards,
+      { ...connectorElement(), id: 'h', fromId: 'n0', toId: 'n1', text: '需要审批' },
+      { ...connectorElement(), id: 'v', fromId: 'n2', toId: 'n3', text: '再次校验' },
+    ])
+    const near = exportAt(store, 'near', 1)
+    // jsdom 的 XMLSerializer 对显式命名空间会重复输出，实际 XML 解码在 Chromium 中验证。
+    expect(near).toContain('需要审批')
+    expect(near).toContain('再次校验')
+    expect(exportAt(store, 'far', 0.25)).toBe(near)
+  })
+
   it('短公式行内盒和旧文档的转义换行不影响三档 SVG 纯文本导出', () => {
     const text = '维度为 [seq_len, d_k] 的张量\\n计算 softmax(QKᵀ/√d_k)·V'
     const store = seedElements([{ ...shapeElement(), text }])

@@ -124,3 +124,29 @@ it.each([false, true])('多折路径延续双向分道，转置=%s', (transpose)
   expect(Math.max(...centers)).toBeGreaterThan(240)
   expect(spatialWarnings({ ...createEmptyCanvasDocument(), elements: map })).toEqual([])
 })
+
+it('交叉分支按图元顺序避让标签，反向读取和移动后的新快照均使用真实路径', () => {
+  const a = card('a', 0, 200)
+  const b = card('b', 640, 200)
+  const c = card('c', 320, 0)
+  const d = card('d', 320, 400)
+  const h = edge('h', a, b, '需要审批')
+  const v = edge('v', c, d, '再次校验')
+  const map = { a, b, c, d, h, v }
+  const geom = (conn: ConnectorElement, doc = map) =>
+    resolveConnectorPath(conn, routeEdge(conn, doc))
+  const vertical = geom(v)
+  const horizontal = geom(h)
+  expect(horizontal.mid.y).toBe(240)
+  expect(vertical.mid.x).toBe(390)
+  expect(Math.abs(vertical.mid.x - horizontal.mid.x)).toBeGreaterThanOrEqual(32)
+  const labels = [horizontal, vertical].map((g) => {
+    const { x, y, width, height } = connectorLabelBox(g.mid, '再次校验')
+    return { position: { x, y }, size: { width, height } }
+  })
+  expect(overlaps(labels[0]!, labels[1]!)).toBe(false)
+  expect(geom(v, { ...map })).toEqual(vertical)
+  const shifted = { ...map, a: card('a', 0, 300), b: card('b', 640, 300) }
+  expect(geom(v, shifted).mid).toEqual({ x: 390, y: 240 })
+  expect(geom(v).d).toEqual(geom(v, shifted).d)
+})

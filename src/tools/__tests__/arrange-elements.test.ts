@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { buildConnectorElement } from '../../canvas/interactions/userTransactions'
 import { createCanvasStore } from '../../canvas/store'
 import { createBuiltinToolRegistry } from '../builtin'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
@@ -83,6 +84,32 @@ describe('arrange_elements', () => {
         expect(overlap).toBe(false)
       }
     }
+  })
+
+  it.each([
+    [300, 84],
+    [180, 100],
+    [84, 240],
+  ] as const)('按真实尺寸为 8 张 %i×%i 流程卡选择默认网格，保持显式列数', async (width, height) => {
+    const nodes = Array.from({ length: 8 }, (_, i) => ({
+      ...shape('s' + i, i * 10, i * 10),
+      size: { width, height },
+    }))
+    const edges = nodes.slice(1).map((n, i) => buildConnectorElement(nodes[i]!, n, 'auto', 'auto'))
+    const { registry, store, ctx } = setup([...nodes, ...edges])
+    const elementIds = nodes.map((n) => n.id)
+    const result = await registry.execute(call('grid', { elementIds, gap: 36 }), ctx)
+    expect(result.ok).toBe(true)
+    const positions = () => elementIds.map((id) => store.getDocument().elements[id]!.position)
+    const span = (key: 'x' | 'y') => {
+      const coords = positions().map((p) => p[key])
+      return Math.max(...coords) - Math.min(...coords)
+    }
+    const ratio = (span('x') + width) / (span('y') + height)
+    expect(ratio).toBeGreaterThanOrEqual(0.6)
+    expect(ratio).toBeLessThanOrEqual(2.4)
+    await registry.execute(call('grid', { elementIds, columns: 4 }), ctx)
+    expect(new Set(positions().map((p) => p.x)).size).toBe(4)
   })
 
   it('row 排列保持 y 对齐; dryRun 不写 store', async () => {

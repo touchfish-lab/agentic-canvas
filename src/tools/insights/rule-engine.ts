@@ -176,10 +176,36 @@ function detectDuplicateContent(
   }
 }
 
+// 只有明确表达重试且确实构成回环的边可豁免，普通逆向边仍参加主轴判断。
+function withoutBusinessReturns(edges: readonly ConnectorElement[]) {
+  const outgoing = new Map<string, string[]>()
+  for (const edge of edges) {
+    const next = outgoing.get(edge.fromId) ?? []
+    next.push(edge.toId)
+    outgoing.set(edge.fromId, next)
+  }
+  return edges.filter((edge) => {
+    if (
+      !/(?:重新|再次)(?:提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|重试|重审|返工|退回补充|回到上一步|\b(?:retry|resubmit|reapply|recheck)\b/i.test(
+        edge.text ?? '',
+      )
+    )
+      return true
+    const reachable = new Set([edge.toId])
+    for (const id of reachable) {
+      if (id === edge.fromId) return false
+      for (const next of outgoing.get(id) ?? []) reachable.add(next)
+    }
+    return true
+  })
+}
+
 function detectHierarchyDisorder(
   document: CanvasDocument,
-  freeConnectors: readonly ConnectorElement[],
+  connectors: readonly ConnectorElement[],
 ): CanvasRuleFinding | undefined {
+  if (connectors.length < 2) return undefined
+  const freeConnectors = withoutBusinessReturns(connectors)
   if (freeConnectors.length < 2) return undefined
   const elements = document.elements
 

@@ -147,3 +147,37 @@ export function connectorLabelBox(mid: Point, text: string): BoundingBox {
   const width = text === '' ? 0 : Math.min(220, Math.max(36, Array.from(text).length * 12 + 16))
   return { x: mid.x - width / 2, y: mid.y - 20, width, height: 20 }
 }
+
+/** 优先在原中点放标签，冲突时沿实际路径取就近的空位。狭窄走廊还允许将药丸居中压在线上。 */
+export function nearestLabelPoint(
+  points: readonly Point[],
+  mid: Point,
+  fits: (point: Point) => boolean,
+) {
+  if (fits(mid)) return mid
+  let best: Point | undefined
+  let cost = Infinity
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!
+    const b = points[i]!
+    const dx = b.x - a.x,
+      dy = b.y - a.y
+    const steps = Math.min(64, Math.ceil(Math.hypot(dx, dy) / 8))
+    if (!steps) continue
+    for (let j = 0; j <= steps; j++) {
+      const x = a.x + (dx * j) / steps,
+        y = a.y + (dy * j) / steps
+      const distance = Math.hypot(x - mid.x, y - mid.y)
+      if (distance >= cost) continue
+      for (const offset of [0, 10]) {
+        const candidate = { x, y: y + offset }
+        if (distance + offset < cost && fits(candidate)) {
+          cost = distance + offset
+          best = candidate
+          break
+        }
+      }
+    }
+  }
+  return best
+}

@@ -1,6 +1,11 @@
 import type { CanvasElement, ConnectorElement, Point } from '../../shared/element'
 import { computeConnectorPathPoints } from '../../shared/geometry'
-import { connectorLabelBox, polylineMidpoint, sampleCubicBezier } from './connectorGeometry'
+import {
+  connectorLabelBox,
+  nearestLabelPoint,
+  polylineMidpoint,
+  sampleCubicBezier,
+} from './connectorGeometry'
 
 type Box = Pick<CanvasElement, 'position' | 'size'>
 const right = (a: Box) => a.position.x + a.size.width
@@ -252,7 +257,77 @@ const detours = new WeakSet<readonly Point[]>()
 export function isDetour(points: readonly Point[]) {
   return detours.has(points)
 }
-export function routeEdge(edge: ConnectorElement, map: Readonly<Record<string, CanvasElement>>) {
+type ElementMap = Readonly<Record<string, CanvasElement>>
+const labelledPaths = new WeakMap<ElementMap, Map<ConnectorElement, readonly Point[]>>()
+const labelPositions = new WeakMap<readonly Point[], Point>()
+export function routedLabelPosition(path: readonly Point[]) {
+  return labelPositions.get(path)
+}
+
+/** 相交的边可能共享一个中点。以不可变画布快照为单位排一次标签，避免绘制顺序影响编辑器落点。 */
+export function routeEdge(edge: ConnectorElement, map: ElementMap) {
+  if (map[edge.id] !== edge) return computeRoute(edge, map)
+  let routes = labelledPaths.get(map)
+  if (!routes) {
+    if (!edge.text) return computeRoute(edge, map)
+    routes = new Map()
+    const all = Object.values(map)
+    for (const item of all) {
+      if (item.type !== 'connector' || !map[item.fromId] || !map[item.toId]) continue
+      routes.set(item, computeRoute(item, map))
+    }
+    placeLabels(map, all, routes)
+    labelledPaths.set(map, routes)
+  }
+  return routes.get(edge) ?? computeRoute(edge, map)
+}
+
+function placeLabels(
+  map: ElementMap,
+  all: CanvasElement[],
+  routes: Map<ConnectorElement, readonly Point[]>,
+) {
+  const reserved: Box[] = []
+  const lines = [...routes.values()]
+  const nodes = all.filter((n) => n.type !== 'connector' && n.type !== 'scene' && !n.sceneId)
+  let index = 0
+  for (const [edge, path] of routes) {
+    index++
+    if (!edge.text) continue
+    const from = map[edge.fromId]!,
+      to = map[edge.toId]!
+    const obstacles = nodes.filter(
+      (n) => n === from || n === to || (!encloses(n, from) && !encloses(n, to)),
+    )
+    const labelAt = (p: Point) => {
+      const { x, y, width, height } = connectorLabelBox(p, edge.text!)
+      return { position: { x, y }, size: { width, height } }
+    }
+    const mid =
+      edge.style.pathStyle === 'bezier' && !isDetour(path) && path.length > 2
+        ? path[(path.length - 1) / 2]!
+        : polylineMidpoint(path)
+    const free = (box: Box) =>
+      !obstacles.some((n) => overlaps(box, n, 2)) && !reserved.some((n) => overlaps(box, n, 4))
+    // 后画的线与透明热区会盖住先画的标签，优先避开它们。没有位置时优先保住文字和节点净空。
+    const anchor =
+      nearestLabelPoint(path, mid, (p) => {
+        const box = labelAt(p)
+        if (!free(box)) return false
+        for (let j = index; j < lines.length; j++) {
+          const line = lines[j]!
+          if (line.some((v, k) => k > 0 && crosses(line[k - 1]!, v, box))) return false
+        }
+        return true
+      }) ??
+      nearestLabelPoint(path, mid, (p) => free(labelAt(p))) ??
+      mid
+    if (anchor !== mid) labelPositions.set(path, anchor)
+    reserved.push(labelAt(anchor))
+  }
+}
+
+function computeRoute(edge: ConnectorElement, map: ElementMap) {
   const from = map[edge.fromId]!,
     to = map[edge.toId]!
   const base = computeConnectorPathPoints(from, to, edge.fromAnchor, edge.toAnchor)
@@ -289,11 +364,12 @@ export function routeEdge(edge: ConnectorElement, map: Readonly<Record<string, C
     return !crosses(point, point, box)
   })
   const blocked = obstacles.filter((n) => intersects(points, n))
+  const nodes = [from, to, ...obstacles]
   const labelFits = (path: readonly Point[]) => {
     if (!edge.text) return true
     const { x, y, width, height } = connectorLabelBox(polylineMidpoint(path), edge.text)
     const label = { position: { x, y }, size: { width, height } }
-    return ![from, to, ...obstacles].some((n) => overlaps(label, n, 2))
+    return !nodes.some((n) => overlaps(label, n, 2))
   }
   if (
     !blocked.length &&
@@ -302,6 +378,28 @@ export function routeEdge(edge: ConnectorElement, map: Readonly<Record<string, C
     !endpoints.some((n) => intersects(points, n))
   )
     return points
+  // 折返时从原始锚点的外扩点开始搜索。直接从端点折弯会让箭头贴着卡片边界横切。
+  const boxes = [...endpoints, ...obstacles]
+  if (
+    !offset &&
+    base.length >= 4 &&
+    edge.fromAnchor &&
+    edge.toAnchor &&
+    edge.fromAnchor !== 'auto' &&
+    edge.toAnchor !== 'auto' &&
+    (blocked.length > 0 || endpoints.some((n) => intersects(base, n)))
+  ) {
+    const exit = base[1]!,
+      entry = base.at(-2)!
+    if (!boxes.some((n) => crosses(a, exit, n) || crosses(entry, b, n))) {
+      const middle = gapRoute(exit, entry, boxes, blocked, horizontal ? 'y' : 'x', 0, 0)
+      if (middle) {
+        const path = [a, ...middle, b]
+        detours.add(path)
+        return path
+      }
+    }
+  }
   const width = Math.max(
     connectorLabelBox(a, edge.text ?? '').width,
     ...peers.map((n) => connectorLabelBox(a, n.text ?? '').width),
@@ -331,7 +429,6 @@ export function routeEdge(edge: ConnectorElement, map: Readonly<Record<string, C
       if (blocked.length === obstacles.length) break
     }
   }
-  const boxes = [...endpoints, ...obstacles]
   let fallback: Point[] | undefined
   for (const candidate of candidates) {
     if (boxes.some((n) => intersects(candidate, n))) continue

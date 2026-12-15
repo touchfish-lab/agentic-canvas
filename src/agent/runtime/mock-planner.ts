@@ -765,11 +765,18 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
           .slice(0, 50)
         if (targets.length >= 2) {
           const layout = targets.length >= 5 ? 'grid' : pickArrangeLayout(intentMessage, targets)
+          const ids = new Set(targets.map((n) => n.id))
+          const hasBranches =
+            layout === 'grid' &&
+            Object.values(deps.getSnapshot().document.elements).some(
+              (n) => n.type === 'connector' && n.text && ids.has(n.fromId) && ids.has(n.toId),
+            )
           const arrangeRes = await ctx.callTool(
             nextCall('arrange_elements', {
-              elementIds: targets.map((item) => item.id),
+              elementIds: [...ids],
               layout,
-              gap: 36,
+              // 带条件的分支要能放下四个汉字的标签，并在两侧留出净空。
+              gap: hasBranches ? 72 : 36,
             }),
           )
           if (arrangeRes.ok && arrangeRes.affectedIds.length > 0) {

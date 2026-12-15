@@ -1,4 +1,4 @@
-import { isDetour } from '../layout/spatial'
+import { isDetour, routedLabelPosition } from '../layout/spatial'
 /**
  * 连线路径折线圆角化、弧长中点与运行时包围盒纯函数工具
  *
@@ -72,12 +72,12 @@ export function resolveConnectorPath(
       y: 0.125 * bezier.start.y + 0.375 * bezier.c1.y + 0.375 * bezier.c2.y + 0.125 * bezier.end.y,
     }
     const bbox = connectorBoundingBoxFromPoints([bezier.start, bezier.c1, bezier.c2, bezier.end])
-    return { isBezier: true, d, mid, bbox }
+    return { isBezier: true, d, mid: routedLabelPosition(points) ?? mid, bbox }
   }
   return {
     isBezier: false,
     d: roundedPolylinePath(points),
-    mid: polylineMidpoint(points),
+    mid: routedLabelPosition(points) ?? polylineMidpoint(points),
     bbox: connectorBoundingBoxFromPoints(points),
   }
 }
