@@ -426,21 +426,4 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
   return { entries, records, episodes, episodePrompts, episodeModels }
 }
 
-// 只处理助手自然语言，保留用户请求与代码块。
-export function visibleReply(text: string) {
-  return text
-    .split(/(```[\s\S]*?```|`[^`\n]+`)/g)
-    .map((s, i) =>
-      i % 2
-        ? s
-        : s
-            .replace(/\[System: Empty message content sanitised to satisfy protocol\]/gi, '')
-            .replace(
-              /\b(?:strokeStyle|shapeKind|pathStyle|strokeWidth)\s*[:=]\s*["']?[\w.-]+["']?/g,
-              '',
-            )
-            .replace(/\b[xy]\s*[:=]\s*-?\d+(?:\.\d+)?(?:px)?/gi, ''),
-    )
-    .join('')
-    .trim()
-}
+export { visibleReply } from '../session/visibleReply'

@@ -36,6 +36,29 @@ describe('AgentSession', () => {
     storage = new TestStorage()
   })
 
+  it('跨片段过滤助手内部回执，刷新后不重现且保留用户原文和技术示例', () => {
+    const session = new AgentSession('clean', storage)
+    const recorder = new SessionRecorder(session)
+    const turnId = 't1'
+    recorder.onEvent({ kind: 'turn-started', turnId, input: '解释 x=12 y=20' })
+    for (const text of [
+      '[System: Empty message content ',
+      'sanitised to satisfy protocol]',
+      '已完成 strokeStyle: dashed x=120 y=240',
+      '\n变量 x=42，代码 `x=1 y=2`',
+    ]) {
+      recorder.onEvent({ kind: 'text-delta', turnId, text })
+    }
+    recorder.onEvent({ kind: 'text-done', turnId })
+    const messages = new AgentSession('clean', storage).events()
+    expect(messages[0]).toMatchObject({ kind: 'user', text: '解释 x=12 y=20' })
+    expect(messages[1]).toMatchObject({
+      kind: 'assistant',
+      text: expect.stringContaining('变量 x=42，代码 `x=1 y=2`'),
+    })
+    expect(JSON.stringify(messages)).not.toMatch(/sanitised|strokeStyle|x=120|y=240/)
+  })
+
   it('思考耗时从第一段开始累计，刷新后保留，并兼容旧记录', () => {
     const session = new AgentSession('timing', storage)
     const recorder = new SessionRecorder(session)
