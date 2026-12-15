@@ -111,4 +111,53 @@ describe('组 4 主动发现画布体检与 AI 修复工作台闭环', () => {
       { timeout: 6000 },
     )
   })
+
+  it('诊断面板一键错开重叠节点：单条事务移动后零重叠，Ctrl+Z 一步还原（#293）', async () => {
+    const initialDoc: CanvasDocument = {
+      ...createEmptyCanvasDocument(),
+      elements: {
+        a: makeShape('a', '风控复核', 420, 300),
+        b: makeShape('b', '异常人工介入', 470, 325),
+        c: makeShape('c', '订单完成', 760, 300),
+        c1: makeConnector('c1', 'a', 'b'),
+        c2: makeConnector('c2', 'b', 'c'),
+      },
+    }
+    saveDocumentToStorage(
+      new LocalStorageNamespaceAdapter(),
+      initialDoc,
+      DEFAULT_DOCUMENT_STORAGE_KEY,
+    )
+
+    const { container } = render(<App />)
+    const capsule = await screen.findByTestId('health-capsule', {}, { timeout: 5000 })
+    expect(capsule.textContent).toContain('重叠 1')
+
+    const rectOf = (id: string) => {
+      const rect = container.querySelector(`[data-element-id="${id}"] rect`)!
+      return { x: Number(rect.getAttribute('x')), y: Number(rect.getAttribute('y')) }
+    }
+    const before = { a: rectOf('a'), b: rectOf('b') }
+
+    fireEvent.click(screen.getByTestId('health-capsule-expand'))
+    fireEvent.click(screen.getByTestId('health-issue-quickfix'))
+
+    await waitFor(() => expect(rectOf('b')).not.toEqual(before.b))
+    // 阅读序靠前的节点保持原位，被挪动的节点与其余节点互不重叠
+    expect(rectOf('a')).toEqual(before.a)
+    const moved = rectOf('b')
+    for (const other of ['a', 'c']) {
+      const box = rectOf(other)
+      const overlap =
+        moved.x < box.x + 160 &&
+        box.x < moved.x + 160 &&
+        moved.y < box.y + 80 &&
+        box.y < moved.y + 80
+      expect(overlap, `b × ${other}`).toBe(false)
+    }
+    expect(await screen.findByText(/已错开 1 个重叠元素/)).toBeTruthy()
+
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, metaKey: true })
+    await waitFor(() => expect(rectOf('b')).toEqual(before.b))
+  })
 })

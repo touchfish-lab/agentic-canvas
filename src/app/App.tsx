@@ -85,6 +85,7 @@ import {
   type ThinkingEffort,
 } from '../agent/runtime'
 import { analyzeCanvasHealth } from '../tools/insights/diagnostics'
+import { resolveOverlaps } from '../tools/insights/quick-fix'
 import { DraftElementLedger } from './draftElementLedger'
 import { HealthCapsule } from './ui/HealthCapsule'
 import { useIdle } from './ui/useIdle'
@@ -5139,6 +5140,36 @@ function WorkspaceShell({
               onDismiss={(sig) => {
                 basePanelDeps.onHighlight([])
                 setDismissedHealthSignature(sig)
+              }}
+              score={healthReport.score}
+              onLocateIssue={(ids) => focusElements(ids)}
+              onResolveOverlaps={(ids) => {
+                const resolution = resolveOverlaps(store.getDocument(), ids, {
+                  canvasWidth: CANVAS_WIDTH,
+                  canvasHeight: CANVAS_HEIGHT,
+                })
+                if (!resolution.ok) return { ok: false, message: resolution.reason }
+                if (resolution.moves.length === 0) return { ok: true }
+                basePanelDeps.onHighlight([])
+                commitBatchUpdates(
+                  resolution.moves.map((move) => ({
+                    elementId: move.elementId,
+                    patch: { position: move.position },
+                  })),
+                )
+                onNotify({
+                  kind: 'ok',
+                  text: `已错开 ${resolution.moves.length} 个重叠元素，可按 ${formatShortcut(['mod', 'z'])} 撤销`,
+                })
+                return { ok: true }
+              }}
+              onClearEmptyShapes={(ids) => {
+                basePanelDeps.onHighlight([])
+                handleDeleteSelected(ids)
+                onNotify({
+                  kind: 'ok',
+                  text: `已删除 ${ids.length} 个空白图形，可按 ${formatShortcut(['mod', 'z'])} 撤销`,
+                })
               }}
             />
           ) : undefined

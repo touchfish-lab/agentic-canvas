@@ -15,3 +15,10 @@ export {
   type CanvasHealthIssueKind,
   type CanvasHealthReport,
 } from './diagnostics'
+
+export {
+  resolveOverlaps,
+  type OverlapResolution,
+  type OverlapResolutionMove,
+  type ResolveOverlapsOptions,
+} from './quick-fix'
