@@ -238,6 +238,18 @@ describe('最近画布列表项(issue #154)', () => {
     })
     expect(document.querySelectorAll('[data-testid="recent-canvas-menu-button"]')).toHaveLength(0)
   })
+
+  it('侧栏折叠态保留图标化全局搜索按钮并可打开命令面板 (#287)', () => {
+    const onOpenCommandPalette = vi.fn()
+    renderSidebar({
+      collapsed: true,
+      onOpenCommandPalette,
+    })
+    const searchBtn = screen.getByTestId('sidebar-search-btn')
+    expect(searchBtn.getAttribute('aria-label')).toBe('搜索元素或命令…')
+    fireEvent.click(searchBtn)
+    expect(onOpenCommandPalette).toHaveBeenCalledTimes(1)
+  })
 })
 
 it('折叠后可通过带提示的搜索按钮打开命令面板', () => {

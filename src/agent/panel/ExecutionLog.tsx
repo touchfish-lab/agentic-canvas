@@ -81,6 +81,7 @@ export const EpisodeExecutionGroup = memo(function EpisodeExecutionGroup({
   onTransientFocus,
   onTransientBlur,
   inline = false,
+  focusNonce,
 }: {
   readonly episode: string
   readonly episodeNumber?: number
@@ -101,6 +102,8 @@ export const EpisodeExecutionGroup = memo(function EpisodeExecutionGroup({
   }) => void
   readonly onTransientBlur?: () => void
   readonly inline?: boolean
+  /** 改动回执点击「详情」时传入递增序号，触发该轮次自动展开 */
+  readonly focusNonce?: number
 }) {
   const summary = summarizeEpisodeRecords(records)
   const episodeHighlight = {
@@ -109,6 +112,11 @@ export const EpisodeExecutionGroup = memo(function EpisodeExecutionGroup({
   }
   // 每轮工具调用默认折叠为摘要行，点击后展开逐条明细（含失败卡片）
   const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null)
+  const [lastFocusNonce, setLastFocusNonce] = useState<number | undefined>(undefined)
+  if (focusNonce !== undefined && focusNonce !== lastFocusNonce) {
+    setLastFocusNonce(focusNonce)
+    setExpandedOverride(true)
+  }
   const expanded = expandedOverride ?? false
   const toggle = () => {
     setExpandedOverride(!expanded)

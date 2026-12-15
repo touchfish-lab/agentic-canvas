@@ -82,6 +82,12 @@ export function ChangeReceipt({
   onDismiss,
 }: ChangeReceiptProps) {
   const [reviewOpen, setReviewOpen] = useState(false)
+  const [activeFilter, setActiveFilter] = useState<ChangeReceiptItemKind | null>(null)
+  const [lastEpisode, setLastEpisode] = useState(receipt.episode)
+  if (lastEpisode !== receipt.episode) {
+    setLastEpisode(receipt.episode)
+    setActiveFilter(null)
+  }
   const reviewToggleRef = useRef<HTMLButtonElement>(null)
   const capsuleRef = useRef<HTMLDivElement>(null)
   const [bounds, setBounds] = useState({ width: 0, height: 0, top: 72 })
@@ -160,9 +166,15 @@ export function ChangeReceipt({
     const nextOpen = !reviewOpen
     setReviewOpen(nextOpen)
     if (!nextOpen) {
+      setActiveFilter(null)
       onHoverItem?.(null)
     }
   }
+
+  const visibleGroups =
+    activeFilter === null
+      ? groupedItems
+      : groupedItems.filter((group) => group.kind === activeFilter)
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!reviewOpen || event.key !== 'Escape') return
@@ -286,22 +298,31 @@ export function ChangeReceipt({
           onMouseLeave={() => onHoverItem?.(null)}
         >
           <div className="change-receipt-review-header">
-            <div className="change-receipt-stat-pills">
-              {groupedItems.map((group) => (
-                <span
-                  key={group.kind}
-                  className={`change-receipt-stat-pill is-${group.kind}`}
-                  data-testid={`change-receipt-stat-${group.kind}`}
-                >
-                  {group.title} {group.items.length}
-                </span>
-              ))}
+            <div className="change-receipt-stat-pills" role="group" aria-label="按改动类型筛选">
+              {groupedItems.map((group) => {
+                const selected = activeFilter === group.kind
+                return (
+                  <button
+                    key={group.kind}
+                    type="button"
+                    className={`change-receipt-stat-pill is-${group.kind}${selected ? ' is-selected' : ''}${activeFilter !== null && !selected ? ' is-muted' : ''}`}
+                    data-testid={`change-receipt-stat-${group.kind}`}
+                    aria-pressed={selected}
+                    title={selected ? `取消筛选「${group.title}」` : `仅查看「${group.title}」`}
+                    onClick={() =>
+                      setActiveFilter((current) => (current === group.kind ? null : group.kind))
+                    }
+                  >
+                    {group.title} {group.items.length}
+                  </button>
+                )
+              })}
             </div>
             <span className="change-receipt-review-hint">悬停聚光 · 点击定位</span>
           </div>
 
           <div className="change-receipt-review-list">
-            {groupedItems.map((group) => (
+            {visibleGroups.map((group) => (
               <div
                 key={group.kind}
                 className="change-receipt-group"

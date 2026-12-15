@@ -346,6 +346,7 @@ export function Sidebar({
           <TooltipTrigger asChild>
             <button
               aria-label={collapsed ? '搜索元素或命令…' : undefined}
+              data-testid="sidebar-search-btn"
               type="button"
               className="sidebar-search-btn"
               onClick={onOpenCommandPalette}

@@ -258,9 +258,27 @@
   align-items: center;
   padding: 2px 8px;
   border-radius: 999px;
+  border: 1px solid transparent;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.35;
+  cursor: pointer;
+  transition:
+    opacity 120ms ease,
+    border-color 120ms ease,
+    transform 120ms ease;
+}
+
+.change-receipt-stat-pill:hover {
+  transform: translateY(-0.5px);
+}
+
+.change-receipt-stat-pill.is-selected {
+  border-color: currentColor;
+}
+
+.change-receipt-stat-pill.is-muted {
+  opacity: 0.48;
 }
 
 .change-receipt-stat-pill.is-created,
