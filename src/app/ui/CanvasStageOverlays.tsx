@@ -8,7 +8,8 @@
  * - 首次进入工作台的快捷键引导轻提示 (ShortcutsHintToast)
  */
 
-import type { CSSProperties } from 'react'
+import { useContext, type CSSProperties } from 'react'
+import { ComposerDraftContext } from '../../agent/panel/useComposerDraft'
 import type { Point } from '../../shared/element'
 import { ATTRIBUTION_PALETTE, type AttributionKind } from '../../canvas/attribution'
 import { formatShortcut, withShortcutHint } from '../shortcutLabel'
@@ -185,6 +186,7 @@ export interface CanvasContextMenuProps {
   readonly canvasPoint: Point
   readonly onEditText: (id: string) => void
   readonly onDuplicateTarget: (id: string) => void
+  readonly optimizeDisabled?: boolean
   readonly onOptimizeWithAi: () => void
   readonly onViewAudit: (id: string) => void
   readonly onDeleteTarget: (id: string) => void
@@ -202,6 +204,7 @@ export function CanvasContextMenu({
   canvasPoint,
   onEditText,
   onDuplicateTarget,
+  optimizeDisabled,
   onOptimizeWithAi,
   onViewAudit,
   onDeleteTarget,
@@ -210,6 +213,7 @@ export function CanvasContextMenu({
   onFitViewport,
   onResetHundred,
 }: CanvasContextMenuProps) {
+  const attachment = useContext(ComposerDraftContext)?.textAttachment
   return (
     <div
       className="canvas-context-menu"
@@ -243,6 +247,9 @@ export function CanvasContextMenu({
             type="button"
             role="menuitem"
             className="canvas-context-item"
+            data-testid="canvas-context-optimize"
+            disabled={optimizeDisabled || attachment?.reading}
+            title={attachment?.file ? '本次优化将附带 ' + attachment.file.name : undefined}
             onClick={onOptimizeWithAi}
           >
             交由 AI 优化

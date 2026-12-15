@@ -25,12 +25,17 @@ function useAttachmentDraft() {
     version.current++
     setAttachmentState(emptyAttachment)
   }, [setAttachmentState])
-  const takePrompt = useCallback(
+  const preparePrompt = useCallback(
     (prompt: string) => {
       const { file, reading, error } = current.current
       if (reading) return null
-      if (file || error) clear()
-      return file ? appendReference(prompt, file) : prompt
+      const token = version.current
+      return {
+        text: file ? appendReference(prompt, file) : prompt,
+        consume() {
+          if (version.current === token && (file || error)) clear()
+        },
+      }
     },
     [clear],
   )
@@ -56,7 +61,7 @@ function useAttachmentDraft() {
       if (token === version.current) setError('无法读取文本文件')
     }
   }
-  return { ...attachmentState, clear, read, takePrompt }
+  return { ...attachmentState, clear, read, preparePrompt }
 }
 
 /** 同一画布的底栏、助手抽屉与全屏对话共享草稿。独立挂载时使用本地草稿。 */
@@ -66,8 +71,28 @@ function useLocalDraft() {
   const [images, setImages] = useState<readonly AgentImage[]>([])
   const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
   const [mentionedElementIds, setMentionedElementIds] = useState<readonly string[]>([])
+  const { preparePrompt } = textAttachment
+  // 本地读图与上下文构建可能被打断。开始新轮次时只清理实际提交的版本。
+  const prepareSubmission = useCallback(
+    (prompt: string) => {
+      const prepared = preparePrompt(prompt)
+      if (!prepared) return null
+      return {
+        text: prepared.text,
+        consume() {
+          prepared.consume()
+          setInput((value) => (value === input ? '' : value))
+          setImages((value) => (value === images ? [] : value))
+          setActiveSkill((value) => (value === activeSkill ? null : value))
+          setMentionedElementIds((value) => (value === mentionedElementIds ? [] : value))
+        },
+      }
+    },
+    [preparePrompt, input, images, activeSkill, mentionedElementIds],
+  )
   return {
     textAttachment,
+    prepareSubmission,
     input,
     setInput,
     images,

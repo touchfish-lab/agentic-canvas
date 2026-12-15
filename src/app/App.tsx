@@ -429,9 +429,12 @@ function ActiveHarnessProvider({
   })
 
   const sendWithMentionMemory = useCallback<UseAgentHarnessResult['send']>(
-    (text, images) => {
-      retryTracker.recordSend(mentionHolder.get())
-      return rawHarness.send(text, images)
+    (text, images, onStarted) => {
+      const ids = mentionHolder.get()
+      return rawHarness.send(text, images, () => {
+        retryTracker.recordSend(ids)
+        onStarted?.()
+      })
     },
     [mentionHolder, rawHarness, retryTracker],
   )
@@ -6125,9 +6128,19 @@ function WorkspaceShell({
                     setContextMenu(null)
                     cloneElementsBatch(ids)
                   }}
+                  optimizeDisabled={
+                    harness.busy ||
+                    harness.preparing ||
+                    harness.locked ||
+                    harness.pendingApproval !== null
+                  }
                   onOptimizeWithAi={() => {
                     setContextMenu(null)
-                    void harness.send('请优化当前选中元素的排版、配色与文字表达。', [])
+                    commandBarRef.current?.submitWithSkillAndMentions(
+                      null,
+                      snapshot.selectedIds,
+                      '请优化当前选中元素的排版、配色与文字表达。',
+                    )
                   }}
                   onViewAudit={(id) => {
                     setContextMenu(null)

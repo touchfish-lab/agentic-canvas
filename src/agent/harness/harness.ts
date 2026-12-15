@@ -390,7 +390,6 @@ export class AgentHarness {
     this.currentStep = 0
     this.steerQueue = []
     this.activeTurn = turn
-    this.lastInput = { text: input, ...(images.length === 0 ? {} : { images }) }
     this.abortable?.setAbortSignal(controller.signal)
     return this.runTurn(turn, input, images, options.retry === true)
   }
@@ -410,6 +409,8 @@ export class AgentHarness {
       turnContext = this.context?.()
     } catch (error) {
       this.activeTurn = null
+      // 当前输入尚未入会话，用户可直接从保留的草稿重发，不能把它当作既有消息重试。
+      if (!isRetry) this.lastInput = null
       yield this.emit({
         kind: 'turn-failed',
         turnId,
@@ -418,6 +419,7 @@ export class AgentHarness {
       return
     }
 
+    this.lastInput = { text: input, ...(images.length === 0 ? {} : { images }) }
     yield this.emit({
       kind: 'turn-started',
       turnId,

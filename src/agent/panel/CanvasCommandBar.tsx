@@ -127,7 +127,11 @@ export interface CanvasCommandBarHandle {
   /** 将画布拖入的元素 ID 去重追加为手动 `@` 引用 Chip（issue #198） */
   addMentionIds(ids: readonly string[]): void
   /** 以指定画布技能与精确问题元素集合提交指令（issue #196） */
-  submitWithSkillAndMentions(skillId: string, elementIds: readonly string[]): void
+  submitWithSkillAndMentions(
+    skillId: string | null,
+    elementIds: readonly string[],
+    text?: string,
+  ): void
 }
 
 /** 指令栏当前有效引用 Chip 集合变化快照，供画布计算同源上下文光圈（issue #198） */
@@ -232,6 +236,7 @@ export function CanvasCommandBar({
     mentionedElementIds: manualMentionIds,
     setMentionedElementIds: setManualMentionIds,
     textAttachment,
+    prepareSubmission,
   } = useComposerDraft()
   const [imageError, setImageError] = useState<string | null>(null)
   const [launcherHint, setLauncherHint] = useState<string | null>(null)
@@ -255,7 +260,6 @@ export function CanvasCommandBar({
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const attachment = useTextAttachment(textAttachment)
-  const { takePrompt } = textAttachment
   const importInputRef = useRef<HTMLInputElement>(null)
   const isCollapsed = !isEmptyCanvas && effectiveCollapsed
   const isMultiline = isEmptyCanvas || multilineExpanded
@@ -398,7 +402,8 @@ export function CanvasCommandBar({
     })
   }, [effectiveReferencedIds, onActiveContextRefsChange])
 
-  const composerBlocked = busy || locked || pendingApproval !== null || attachment.reading
+  const composerBlocked =
+    busy || harness.preparing || locked || pendingApproval !== null || attachment.reading
   const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, true, caret)
   const triggerKey = inlineTriggerKey(inlineTrigger)
   const inlineActive = inlineTrigger !== null && dismissedTriggerKey !== triggerKey
@@ -490,23 +495,21 @@ export function CanvasCommandBar({
       referencedElements: readonly MentionedElementRef[],
     ) => {
       if (composerBlocked) return
-      const outgoing = takePrompt(promptText)
+      const outgoing = prepareSubmission(promptText)
       if (outgoing === null) return
-      if (isEmptyCanvas) onFirstPrompt?.(input.trim())
       const activeIds = referencedElements.map((item) => item.id)
       const { token } = mentionTurnTracker.begin(activeIds)
       onMentionedIdsChange?.(activeIds)
-      setInput('')
-      pastedInLauncherRef.current = false
-      setImages([])
-      setActiveSkill(null)
-      setManualMentionIds([])
-      setDismissedTriggerKey(null)
-      setPopupMode('closed')
-      setImageError(null)
-      setLauncherHint(null)
-      setMultilineExpanded(false)
-      void send(outgoing, attachedImages).finally(() => {
+      void send(outgoing.text, attachedImages, () => {
+        outgoing.consume()
+        if (isEmptyCanvas) onFirstPrompt?.(input.trim())
+        pastedInLauncherRef.current = false
+        setDismissedTriggerKey(null)
+        setPopupMode('closed')
+        setImageError(null)
+        setLauncherHint(null)
+        setMultilineExpanded(false)
+      }).finally(() => {
         if (mentionTurnTracker.isCurrent(token)) {
           onMentionedIdsChange?.([])
         }
@@ -514,17 +517,13 @@ export function CanvasCommandBar({
     },
     [
       composerBlocked,
-      takePrompt,
+      prepareSubmission,
       isEmptyCanvas,
       input,
       onFirstPrompt,
       mentionTurnTracker,
       onMentionedIdsChange,
       send,
-      setImages,
-      setInput,
-      setActiveSkill,
-      setManualMentionIds,
     ],
   )
 
@@ -551,9 +550,13 @@ export function CanvasCommandBar({
           return changed ? next : current
         })
       },
-      submitWithSkillAndMentions: (skillId: string, elementIds: readonly string[]) => {
+      submitWithSkillAndMentions: (
+        skillId: string | null,
+        elementIds: readonly string[],
+        text = '',
+      ) => {
         if (composerBlocked) return
-        const skill = findCanvasSkill(skillId) ?? null
+        const skill = skillId === null ? null : (findCanvasSkill(skillId) ?? null)
         const refs: MentionedElementRef[] = []
         const seen = new Set<string>()
         for (const id of elementIds) {
@@ -565,7 +568,7 @@ export function CanvasCommandBar({
           }
         }
         const composed = composePromptWithContext({
-          text: '',
+          text,
           skill,
           mentionedElements: refs,
         })
@@ -584,7 +587,7 @@ export function CanvasCommandBar({
   )
 
   const handleSubmit = () => {
-    if (pendingApproval !== null || locked || attachment.reading) return
+    if (pendingApproval !== null || locked || harness.preparing || attachment.reading) return
     if (busy) {
       const steerText = input.trim()
       if (steerText === '') return
@@ -694,6 +697,7 @@ export function CanvasCommandBar({
     selectedIds.length > 0
 
   const canSend =
+    !harness.preparing &&
     !attachment.reading &&
     !locked &&
     (attachment.file !== null ||

@@ -96,6 +96,7 @@ export interface UseAgentHarnessResult {
   readonly episodePrompts: Readonly<Record<string, string>>
   readonly episodeModels: Readonly<Record<string, string>>
   readonly busy: boolean
+  readonly preparing?: boolean
   /** 当前正在执行中的轮次 ID（由 turn-started 写入、轮次结束时清空；重试轮不追加 user 消息时据此精确识别活跃轮） */
   readonly activeTurnId?: string | null
   /** 最近一次正常结束的 turn 与对应 episode（用于触发原地改动回执） */
@@ -103,6 +104,8 @@ export interface UseAgentHarnessResult {
   readonly send: (
     text: string,
     images?: readonly import('../../shared/agent-runtime').AgentImage[],
+    /** 首条用户消息已写入会话。未取得租约、准备失败或重试时不触发。 */
+    onStarted?: () => void,
   ) => Promise<void>
   /** 运行中实时插话纠偏：将补充指令排队注入当前轮次的下一步推理 */
   readonly steer: (text: string) => boolean
@@ -217,6 +220,7 @@ export function useAgentHarness(
     }
   }, [canvasId, lock, session])
   const [busy, setBusy] = useState(false)
+  const [preparing, setPreparing] = useState(false)
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null)
   const [lastCompletedTurn, setLastCompletedTurn] = useState<CompletedTurnInfo | null>(null)
   const [canRetry, setCanRetry] = useState(false)
@@ -736,7 +740,7 @@ export function useAgentHarness(
   )
 
   const consume = useCallback(
-    async (stream: AsyncIterable<HarnessEvent>): Promise<void> => {
+    async (stream: AsyncIterable<HarnessEvent>, onStarted?: () => void): Promise<void> => {
       stopRequestedRef.current = false
       busyRef.current = true
       setBusy(true)
@@ -746,6 +750,7 @@ export function useAgentHarness(
         for await (const event of stream) {
           if (bufferRef.current !== buffer) break
           buffer.push(event)
+          if (event.kind === 'turn-started' && !event.retry) onStarted?.()
           // 虚影回归按每次异步让出检查阶段快照，jsdom 没有真实绘制帧。
           if (import.meta.env.MODE === 'test' && event.kind === 'tool-call-args-delta')
             buffer.flush()
@@ -784,19 +789,24 @@ export function useAgentHarness(
     [applyEvent, buildHarnessInstance, clearAllStreamingGhosts, finalizeStream, finalizeThinking],
   )
 
+  const ensureSendLock = useCallback(() => {
+    const owned = lock.snapshot().owned || lock.tryAcquire()
+    setLocked(!owned)
+    if (!owned) setNotice('另一个标签页正在使用当前画布,本轮输入未发送')
+    return owned
+  }, [lock])
+
   const send = useCallback(
     async (
       raw: string,
       images: readonly import('../../shared/agent-runtime').AgentImage[] = [],
+      onStarted?: () => void,
     ): Promise<void> => {
-      if (busyRef.current) return
-      const harness = harnessRef.current ?? (harnessRef.current = buildHarnessInstance())
-      if (!lock.snapshot().owned && !lock.tryAcquire()) {
-        setLocked(true)
-        setNotice('另一个标签页正在使用当前画布,本轮输入未发送')
+      if (busyRef.current) {
+        setNotice('上一轮仍在执行，本轮输入未发送')
         return
       }
-      setLocked(false)
+      if (!ensureSendLock()) return
       const text = raw.trim()
       if (text === '' && images.length === 0) return
       if (preparingRef.current) {
@@ -809,25 +819,30 @@ export function useAgentHarness(
         if (imageMode === 'local' && images.length > 0) {
           // 文本模型读图:本地转成 image_context;图片仍保留给 UI/session,
           // provider adapter 根据 imageSupport=false 不发送 image block。
+          setPreparing(true)
           setNotice('正在本地解析图片与提取文字…')
           const context = await describeAgentImages(images)
+          // 读图耗时可能长于一次租约，开始写会话前再次确认所有权。
+          if (!ensureSendLock()) return
+          setPreparing(false)
           outboundText = [text, context].filter((part) => part !== '').join('\n\n')
         }
         setNotice(null)
-        await consume(harness.send(outboundText, { images }))
+        const harness = harnessRef.current ?? (harnessRef.current = buildHarnessInstance())
+        await consume(harness.send(outboundText, { images }), onStarted)
       } catch (error) {
         setNotice(error instanceof Error ? error.message : String(error))
-        throw error
       } finally {
         preparingRef.current = false
+        setPreparing(false)
       }
     },
-    [buildHarnessInstance, consume, imageMode, lock],
+    [buildHarnessInstance, consume, ensureSendLock, imageMode],
   )
 
   const retry = useCallback(async (): Promise<void> => {
     const harness = harnessRef.current
-    if (harness === null || busyRef.current) return
+    if (harness === null || busyRef.current || preparingRef.current) return
     if (!lock.snapshot().owned && !lock.tryAcquire()) {
       setLocked(true)
       setNotice('另一个标签页正在使用当前画布,无法重试')
@@ -886,6 +901,7 @@ export function useAgentHarness(
       episodePrompts,
       episodeModels,
       busy,
+      preparing,
       activeTurnId,
       lastCompletedTurn,
       send,
@@ -910,6 +926,7 @@ export function useAgentHarness(
       episodePrompts,
       episodeModels,
       busy,
+      preparing,
       activeTurnId,
       lastCompletedTurn,
       send,

@@ -138,17 +138,21 @@ describe('useAgentHarness 租约接线', () => {
       name: 'clip.png',
     }
 
+    const firstStarted = vi.fn()
+    const duplicateStarted = vi.fn()
     let firstPromise: Promise<void> | undefined
     act(() => {
-      firstPromise = result.current.send('请根据图片整理要点', [sampleImage])
+      firstPromise = result.current.send('请根据图片整理要点', [sampleImage], firstStarted)
     })
 
     await waitFor(() => {
       expect(result.current.notice).toBe('正在本地解析图片与提取文字…')
     })
 
+    expect(result.current.preparing).toBe(true)
+    expect(firstStarted).not.toHaveBeenCalled()
     await act(async () => {
-      await result.current.send('重复发送')
+      await result.current.send('重复发送', [], duplicateStarted)
     })
     expect(result.current.notice).toBe('上一轮附件仍在处理，请稍候')
 
@@ -159,8 +163,38 @@ describe('useAgentHarness 租约接线', () => {
     await waitFor(() => {
       expect(sentInputs).toHaveLength(1)
     })
+    expect(firstStarted).toHaveBeenCalledTimes(1)
+    expect(duplicateStarted).not.toHaveBeenCalled()
+    expect(result.current.preparing).toBe(false)
     expect(sentInputs[0]).toContain('[local_image_context]')
     expect(result.current.notice).toBeNull()
+  })
+
+  it('本地读图期间失去租约，发送回调和用户消息都等待下一次有效提交', async () => {
+    vi.stubEnv('VITE_AGENT_OCR', 'off')
+    const deps = createDeps(createRuntime([{ kind: 'turn-done' }]), neverCalledTool())
+    const { result } = renderHook(() => useAgentHarness(deps, CANVAS_ID, 'local'))
+    const onStarted = vi.fn()
+    const images = [{ mediaType: 'image/png' as const, data: 'AAAA', name: 'clip.png' }]
+    await act(async () => {
+      const pending = result.current.send('读这张图', images, onStarted)
+      window.localStorage.setItem(
+        lockKey(),
+        JSON.stringify({ owner: 'other-tab', expiresAt: Date.now() + CANVAS_AGENT_LOCK_TTL_MS }),
+      )
+      await pending
+    })
+    expect(result.current.locked).toBe(true)
+    expect(result.current.notice).toContain('本轮输入未发送')
+    expect(result.current.preparing).toBe(false)
+    expect(result.current.entries).toHaveLength(0)
+    expect(onStarted).not.toHaveBeenCalled()
+    window.localStorage.removeItem(lockKey())
+    await act(async () => {
+      await result.current.send('读这张图', images, onStarted)
+    })
+    expect(onStarted).toHaveBeenCalledTimes(1)
+    expect(result.current.entries.filter((entry) => entry.kind === 'user')).toHaveLength(1)
   })
 
   it('自动应用模式下对 summarize_canvas_history 与 inspect_canvas 跳过 dryRun 确认直接执行', async () => {

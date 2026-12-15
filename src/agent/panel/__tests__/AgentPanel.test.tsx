@@ -11,6 +11,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentPanel } from '../AgentPanel'
+import { CANVAS_AGENT_LOCK_PREFIX, CANVAS_AGENT_LOCK_TTL_MS } from '../../session/canvasLock'
 import { agentSessionStorageKey } from '../../session/storage'
 import type { AgentPanelDeps } from '../types'
 import { createMockRuntimeProvider } from '../../runtime'
@@ -463,3 +464,59 @@ it.each(['初始', '排队'])('%s指令不抢占或带出尚未提交的附件',
     'private-draft-329',
   )
 })
+
+it.each(['租约丢失', '上下文失败'])(
+  '%s时保留助手的文字和附件，重新发送后才命名会话和清空草稿',
+  async (cause) => {
+    const runtime = createMockRuntimeProvider().createRuntime(runtimeDeps) as ScriptedRuntime
+    runtime.load([{ kind: 'say', text: '已成功发送' }])
+    const onFirstPrompt = vi.fn()
+    let contextFails = cause === '上下文失败'
+    const deps: AgentPanelDeps = {
+      runtime,
+      executeTool: vi.fn(),
+      onHighlight: vi.fn(),
+      context: () => {
+        if (contextFails) throw new Error('无法构建测试上下文')
+        return undefined
+      },
+    }
+    render(<AgentPanel deps={deps} onFirstPrompt={onFirstPrompt} />)
+    const file = Object.assign(new File(['test'], 'retry.ts'), {
+      text: async () => 'test-retry-327',
+    })
+    const input = screen.getByRole('textbox', { name: '指令输入' })
+    fireEvent.change(input, { target: { value: '核对这段代码' } })
+    fireEvent.change(screen.getByTestId('code-attachment'), { target: { files: [file] } })
+    const remove = await screen.findByTitle('移除附件')
+    const key = CANVAS_AGENT_LOCK_PREFIX + 'default'
+    const send = screen.getByRole('button', { name: '发送' })
+    if (cause === '租约丢失') {
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({ owner: 'other-tab', expiresAt: Date.now() + CANVAS_AGENT_LOCK_TTL_MS }),
+      )
+    }
+    fireEvent.click(send)
+    if (cause === '租约丢失') {
+      await waitFor(() => expect(send).toBeDisabled())
+      window.localStorage.removeItem(key)
+    } else {
+      await screen.findByText(/无法构建测试上下文/)
+      expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+      contextFails = false
+    }
+    expect(onFirstPrompt).not.toHaveBeenCalled()
+    expect(input).toHaveValue('核对这段代码')
+    expect(remove).toBeInTheDocument()
+    expect(screen.queryByText(/test-retry-327/)).toBeNull()
+    const again = await screen.findByRole('button', { name: '发送' })
+    await waitFor(() => expect(again).toBeEnabled(), { timeout: 2500 })
+    fireEvent.click(again)
+    await screen.findByText('已成功发送')
+    expect(onFirstPrompt).toHaveBeenCalledExactlyOnceWith('核对这段代码')
+    expect(input).toHaveValue('')
+    expect(screen.queryByTitle('移除附件')).toBeNull()
+    expect(screen.getAllByText(/test-retry-327/)).toHaveLength(1)
+  },
+)

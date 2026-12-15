@@ -552,6 +552,7 @@ function AgentPanelView({
     mentionedElementIds,
     setMentionedElementIds,
     textAttachment,
+    prepareSubmission,
   } = useComposerDraft()
   const [imageError, setImageError] = useState<string | null>(null)
   const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
@@ -678,7 +679,7 @@ function AgentPanelView({
   }, [addImages, busy, isSidebar, locked])
 
   const supportsMentions = canvasElements !== undefined
-  const composerBlocked = busy || locked || pendingApproval !== null
+  const composerBlocked = busy || harness.preparing || locked || pendingApproval !== null
   const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, supportsMentions, caret)
   const triggerKey = inlineTriggerKey(inlineTrigger)
   const inlineActive = inlineTrigger !== null && dismissedTriggerKey !== triggerKey
@@ -787,7 +788,7 @@ function AgentPanelView({
   }, [mentionTurnTracker, onMentionedIdsChange, retry])
 
   const handleSubmit = (suggestion?: string) => {
-    if (pendingApproval !== null || locked || attachment.reading) return
+    if (pendingApproval !== null || locked || harness.preparing || attachment.reading) return
     if (busy) {
       const steerText = input.trim()
       if (steerText === '') return
@@ -803,23 +804,20 @@ function AgentPanelView({
       mentionedElements,
     })
     if (composed === '' && images.length === 0 && !attachment.file) return
-    const outgoing = textAttachment.takePrompt(composed)
+    const outgoing = prepareSubmission(composed)
     if (outgoing === null) return
     const title = suggestion ?? input.trim()
-    if (title && !entries.some((entry) => entry.kind === 'user')) onFirstPrompt?.(title)
-    const attached = images
     const activeMentionIds = mentionedElements.map((item) => item.id)
     const { token } = mentionTurnTracker.begin(activeMentionIds)
     onMentionedIdsChange?.(activeMentionIds)
-    setInput('')
-    setImages([])
-    setActiveSkill(null)
-    setMentionedElementIds([])
-    setDismissedTriggerKey(null)
-    setPopupMode('closed')
-    setImageError(null)
-    setThreadOpen(true)
-    void send(outgoing, attached).finally(() => {
+    void send(outgoing.text, images, () => {
+      outgoing.consume()
+      if (title && !entries.some((entry) => entry.kind === 'user')) onFirstPrompt?.(title)
+      setDismissedTriggerKey(null)
+      setPopupMode('closed')
+      setImageError(null)
+      setThreadOpen(true)
+    }).finally(() => {
       if (mentionTurnTracker.isCurrent(token)) {
         onMentionedIdsChange?.([])
       }
@@ -1441,6 +1439,7 @@ function AgentPanelView({
                 aria-label="发送"
                 disabled={
                   locked ||
+                  harness.preparing ||
                   attachment.reading ||
                   (input.trim() === '' &&
                     !attachment.file &&
