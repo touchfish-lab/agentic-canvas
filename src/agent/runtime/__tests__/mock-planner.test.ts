@@ -790,3 +790,71 @@ it.each([920, 400])(
     expect(turn.text).toContain('复检健康评分：100 分')
   },
 )
+
+describe('领域图只响应明确绘图指令（#328）', () => {
+  it.each([
+    ['生成 LOL S16 赛程晋级图', 30],
+    ['帮我画一个 8 强到决赛的晋级图', 30],
+    ['请绘制一张八强对阵图', 30],
+    ['请给我一张八强赛程晋级图', 30],
+    ['麻烦帮我做一张项目 Roadmap', 11],
+    ['能否帮我绘制一张 12 周产品商业化路线图？', 11],
+    ['请创建一张排期时间线', 11],
+    ['请生成三层五阶段新用户旅程泳道图', 23],
+  ] as const)('%s 使用对应的离线示例', async (prompt, count) => {
+    const { store, harness } = makeHarnessSetup()
+    const turn = await runTurn(harness, prompt)
+    expect(turn.tools).toEqual(['create_elements'])
+    expect(turn.text).toContain('离线示例')
+    expect(Object.keys(store.getDocument().elements)).toHaveLength(count)
+  })
+
+  it.each([
+    '请解释这张路线图',
+    '请问怎样画赛程图？',
+    '帮我看看这张旅程图',
+    '请不要生成泳道图',
+    '暂时不需要生成路线图',
+    '请先别创建路线图，解释一下含义',
+    '请不要画示例流程图和赛程晋级图',
+    '如何在路线图里连线？',
+    '这张路线图有哪些风险',
+    '我刚打开一张路线图示例',
+    '请不要生成示例路线图',
+    '请说明如何修复这张泳道图里的重叠',
+    '如何在赛程图中整理混乱的连线？',
+    '生成一张路线图会修改原有数据吗？',
+    '可以生成这张泳道图吗？',
+  ])('%s 不写入示例或触发其他改图工具', async (prompt) => {
+    const { store, harness } = makeHarnessSetup()
+    await runTurn(harness, '生成示例流程图')
+    const before = store.getSnapshot()
+    const turn = await runTurn(harness, prompt)
+    expect(turn.tools).toEqual([])
+    expect(turn.text).not.toBe('')
+    expect(store.getDocument()).toEqual(before.document)
+    expect(store.getSnapshot().transactions).toEqual(before.transactions)
+  })
+
+  it.each(['请查找路线图中的风险', '请搜索赛程图', '帮我定位泳道图', '请查找路线图中的连线'])(
+    '%s 只调用只读检索',
+    async (prompt) => {
+      const { store, harness } = makeHarnessSetup()
+      const result = await runTurn(harness, prompt)
+      expect(result.tools).toEqual(['search_elements'])
+      expect(store.getSnapshot().transactions).toHaveLength(0)
+    },
+  )
+})
+
+it('查找路线图中的风险会返回两条现有批注，不再新建图或改写文档', async () => {
+  const { store, harness } = makeHarnessSetup()
+  await runTurn(harness, '生成一张 12 周产品路线图')
+  const before = store.getSnapshot()
+  const search = await runTurn(harness, '请查找路线图中的风险')
+  expect(search.tools).toEqual(['search_elements'])
+  expect(search.text).toContain('范围变更')
+  expect(search.text).toContain('上线回滚')
+  expect(store.getSnapshot().transactions).toEqual(before.transactions)
+  expect(store.getDocument()).toEqual(before.document)
+})

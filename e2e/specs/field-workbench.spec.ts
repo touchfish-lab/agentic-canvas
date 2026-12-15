@@ -20,19 +20,85 @@ test('@F4.9 附加代码文件后可在对话展开全部 115 行', async ({ pag
   expect(await bubble.textContent()).toContain(text)
 })
 
-for (const [name, total] of [
-  ['赛程图', 30],
-  ['路线图', 11],
-  ['泳道图', 23],
+for (const [name, prompt, total] of [
+  ['赛程图', '生成 LOL S16 赛程晋级图', 30],
+  ['路线图', '能否帮我绘制一张 12 周产品商业化路线图？', 11],
+  ['泳道图', '请生成三层五阶段新用户旅程泳道图', 23],
 ] as const) {
   test('@F2.1 ' + name + '离线建图与适配', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('/')
-    await sendPromptInRightAgent(page, '生成' + name)
+    await sendPromptInRightAgent(page, prompt)
     const elements = page.locator('.canvas-frame svg g[data-element-id]')
     await expect(elements).toHaveCount(total)
     await page.getByTestId('drawer-close-btn').click()
     await page.getByTestId('zoom-fit-btn').click()
-    if (name !== '路线图') return
+    // 用最终屏幕上的中心坐标验收各列，不能依赖 SVG 绘制顺序或只数元素。
+    const boxes = await elements.evaluateAll((els) =>
+      els
+        .map((el) => {
+          const r = el.getBoundingClientRect()
+          return {
+            kind: el.getAttribute('data-type'),
+            x: r.x + r.width / 2,
+            y: r.y + r.height / 2,
+            left: r.left,
+            right: r.right,
+            top: r.top,
+            bottom: r.bottom,
+          }
+        })
+        .sort((a, b) => a.x - b.x || a.y - b.y),
+    )
+    const cards = boxes.filter((b) => b.kind === 'shape')
+    const notes = boxes.filter((b) => b.kind === 'text')
+    const visible = [...cards, ...notes]
+    expect(visible.every((b) => b.right > b.left && b.bottom > b.top)).toBe(true)
+    const overlaps = visible.flatMap((first, index) =>
+      visible
+        .slice(index + 1)
+        .filter(
+          (other) =>
+            first.right > other.left &&
+            other.right > first.left &&
+            first.bottom > other.top &&
+            other.bottom > first.top,
+        )
+        .map((other) => [first, other]),
+    )
+    expect(overlaps).toEqual([])
+    if (name === '赛程图') {
+      expect(cards).toHaveLength(15)
+      expect(boxes.filter((b) => b.kind === 'connector')).toHaveLength(14)
+      for (let i = 0; i < 7; i++) {
+        const upper = cards[2 * i]!,
+          lower = cards[2 * i + 1]!,
+          next = cards[8 + i]!
+        expect(Math.abs(upper.x - lower.x)).toBeLessThanOrEqual(2)
+        expect(next.left).toBeGreaterThan(upper.right)
+        expect(Math.abs(next.y - (upper.y + lower.y) / 2)).toBeLessThanOrEqual(2)
+      }
+      return
+    }
+    if (name === '泳道图') {
+      expect(cards).toHaveLength(18)
+      expect(notes).toHaveLength(5)
+      for (const [col, heading] of notes.entries()) {
+        for (let row = 0; row < 3; row++) {
+          const cell = cards[(col + 1) * 3 + row]!
+          expect(Math.abs(cell.x - heading.x)).toBeLessThanOrEqual(2)
+          expect(Math.abs(cell.y - cards[row]!.y)).toBeLessThanOrEqual(2)
+        }
+      }
+      return
+    }
+    expect(cards).toHaveLength(4)
+    expect(notes).toHaveLength(4)
+    for (const [i, mark] of cards.entries()) {
+      expect(Math.abs(mark.y - cards[0]!.y)).toBeLessThanOrEqual(2)
+      expect(Math.abs(notes[i]!.x - mark.x)).toBeLessThanOrEqual(2)
+      expect(notes[i]!.y < mark.y).toBe(i % 2 === 0)
+    }
     await page.getByTestId('attribution-toggle-btn').click()
     const ai = page.getByTestId('attribution-filter-agent')
     await expect(ai).toContainText('11')
@@ -45,6 +111,29 @@ for (const [name, total] of [
     await expect(ai).toContainText('11')
   })
 }
+
+test('@F4.1 提及图名的解释、否定和查找均不写入新示例', async ({ page }) => {
+  await page.goto('/')
+  await sendPromptInRightAgent(page, '生成路线图')
+  const items = page.locator('.canvas-frame svg g[data-element-id]')
+  await expect(items).toHaveCount(11)
+  const ids = () =>
+    items.evaluateAll((els) => els.map((el) => el.getAttribute('data-element-id')).sort())
+  const original = await ids()
+  const drawer = page.getByTestId('right-workbench')
+  for (const [prompt, response] of [
+    ['请解释这张路线图', /当前画布共有|针对.*选中|针对提及/],
+    ['请不要生成泳道图', /没有生成示例/],
+    ['请查找路线图中的风险', /在当前画布中找到 2 个匹配「风险」的元素/],
+  ] as const) {
+    await sendPromptInRightAgent(page, prompt)
+    await expect(drawer).toContainText(response)
+    expect(await ids()).toEqual(original)
+  }
+  await page.reload()
+  await expect(items).toHaveCount(11)
+  expect(await ids()).toEqual(original)
+})
 
 test('@F4.9 破冰卡附件随草稿进入抽屉，发送后不会带入下一轮', async ({ page }) => {
   await page.goto('/')

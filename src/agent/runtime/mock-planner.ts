@@ -325,9 +325,41 @@ function buildFlowElementsPayload(
   }
 }
 
+/** 图名仅用于选择示例类型。礼貌用语本身不是创建动作，查找和说明也可能提到连线、排版。 */
+function matchDomainRequest(message: string) {
+  const chart =
+    /(?<bracket>晋级树|晋级图|对阵图|赛程图)|(?<swimlane>泳道图|旅程图)|路线图|roadmap|排期时间线/iu.exec(
+      message,
+    )
+  if (!chart?.groups) return
+  const layout = chart.groups.bracket ? 'bracket' : chart.groups.swimlane ? 'swimlane' : 'roadmap'
+
+  const request = message.replace(/^(?:请|麻烦|能否|能不能|可以|能)?\s*(?:帮我|给我|为我)?\s*/u, '')
+  if (/^(?:暂时|先)?(?:不要|不必|不需要|暂不|无需|别|禁止)/u.test(request)) {
+    return { action: 'skip' } as const
+  }
+  if (/^(?:按关键词|用语义|混合)?(?:搜索|查找|定位|找一下|找出)/u.test(request)) {
+    const query = extractSearchQuery(request)
+    const suffix = query.slice(query.indexOf(chart[0]) + chart[0].length)
+    const target = suffix.match(/^\s*[中里上]的\s*(.+)$/u)?.[1]
+    return { action: 'search', query: target ?? query } as const
+  }
+  const draw =
+    /^(?:生成|绘制|制作|创建|新建|画(?!布)|做(?!什么))/u.test(request) ||
+    /^(?:请|麻烦)?\s*(?:给我|来)\s*一?[张份个]/u.test(message)
+  const politeRequest = /^(?:能否|能不能|可以|能)\s*(?:帮我|给我|为我)/u.test(message)
+  if (
+    (!politeRequest && /[吗呢？?][？?]?$/u.test(request)) ||
+    (!draw && /怎么|如何|是否|为什么|为何|解释|看看|介绍|有哪些|请问/u.test(message))
+  )
+    return { action: 'read' } as const
+  if (draw && !/修改|更新|删除/.test(request)) return { action: 'create', layout } as const
+  return { action: 'other' } as const
+}
+
 function detectSceneTemplate(message: string): SceneTemplateChoice | undefined {
   if (/对比表|横评|参数对比|多产品对比/.test(message)) return 'comparison-table'
-  if (/时间线|时间轴|路线图|里程碑|发展史/.test(message)) return 'timeline'
+  if (/时间线|时间轴|里程碑|发展史/.test(message)) return 'timeline'
   if (/思维导图|脑图|信息架构|知识图谱/.test(message)) return 'mindmap'
   if (/产品结构|规格说明/.test(message)) return 'product-mindmap'
   return undefined
@@ -544,18 +576,30 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
       return
     }
-    const domain = /晋级树|对阵图|赛程图/.test(intentMessage)
-      ? 'bracket'
-      : /泳道图|旅程图/.test(intentMessage)
-        ? 'swimlane'
-        : /路线图|roadmap|排期时间线/i.test(intentMessage)
-          ? 'roadmap'
-          : null
-    if (
-      domain &&
-      /^(?:请|帮我|生成|绘制|画|创建|新建)/.test(intentMessage) &&
-      !/修改|更新|删除/.test(intentMessage)
-    ) {
+    /** 一批元素的用户可读名称，拼成一句话；回复里一律用它指代元素，不输出元素 ID */
+    const namesOf = (ids: readonly string[], limit = 6): string =>
+      elementNames(deps.getSnapshot().document, ids, limit)
+
+    const searchReply = async (query: string) => {
+      const result = await ctx.callTool(nextCall('search_elements', { query, limit: 8 }))
+      if (!result.ok) return `检索未完成：${result.message}`
+      // 检索结果按名称指代，不照搬含有元素 ID 的工具原文。
+      const refs = namesOf(result.affectedIds)
+      return refs === ''
+        ? `没有找到与「${query}」匹配的元素。`
+        : `找到 ${result.affectedIds.length} 个匹配「${query}」的元素：${refs}。可在执行记录中点击名称定位到画布。`
+    }
+    const domainRequest = matchDomainRequest(intentMessage)
+    if (domainRequest?.action === 'skip') {
+      yield { kind: 'say', text: '没有生成示例，画布保持不变。' }
+      return
+    }
+    if (domainRequest?.action === 'search') {
+      yield { kind: 'say', text: `在当前画布中${await searchReply(domainRequest.query)}` }
+      return
+    }
+    if (domainRequest?.action === 'create') {
+      const domain = domainRequest.layout
       const labels =
         domain === 'bracket'
           ? [
@@ -609,11 +653,9 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
       return
     }
-    const sceneTemplate = detectSceneTemplate(intentMessage)
-
-    /** 一批元素的用户可读名称，拼成一句话；回复里一律用它指代元素，不输出元素 ID */
-    const namesOf = (ids: readonly string[], limit = 6): string =>
-      elementNames(deps.getSnapshot().document, ids, limit)
+    // 仅提到路线图时，不能回落到通用时间线并写入额外场景。
+    const sceneTemplate = domainRequest ? undefined : detectSceneTemplate(intentMessage)
+    const readDomain = domainRequest?.action === 'read'
 
     // 0. 就地微调快捷项（选中工具条的三个快捷项）：离线演示下各有确定的效果，或如实说明做不到
     const quickAction = matchInlineQuickAction(message)
@@ -693,10 +735,11 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     // 2. 结构体检与可选一键修复（兼容单源规则引擎五类建议提示词，不劫持普通连线/排布选区指令）
     const isRuleSuggestion = RULE_ENGINE_SUGGESTION_RE.test(message)
     if (
-      isRuleSuggestion ||
-      /体检|诊断|健康|孤立|重叠|遮挡|层级混乱|流向混乱|双向.*环路|重复文案|重复文本|重复节点|空白图形/.test(
-        message,
-      )
+      !readDomain &&
+      (isRuleSuggestion ||
+        /体检|诊断|健康|孤立|重叠|遮挡|层级混乱|流向混乱|双向.*环路|重复文案|重复文本|重复节点|空白图形/.test(
+          message,
+        ))
     ) {
       const inspectResult = await ctx.callTool(nextCall('inspect_canvas', {}))
       if (!inspectResult.ok) {
@@ -916,6 +959,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
 
     // 3. 画布现状与选区/@ 提及问答（显式只读提问优先，避免误触发写工具改写画布）
     if (
+      readDomain ||
       isExplicitReadOnlyInquiry ||
       (!hasExplicitToolIntent && /当前画布|选中.*(内容|元素)|针对元素/.test(message))
     ) {
@@ -1087,21 +1131,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
 
     // 6. 元素搜索定位意图
     if (/搜索|查找|定位|找一下/.test(message)) {
-      const query = extractSearchQuery(message)
-      const result = await ctx.callTool(nextCall('search_elements', { query, limit: 8 }))
-      if (!result.ok) {
-        yield { kind: 'say', text: `检索未完成：${result.message}` }
-        return
-      }
-      // 检索结果原文按元素 ID 逐条列出，这里不照搬，改用元素名称
-      const refs = namesOf(result.affectedIds)
-      yield {
-        kind: 'say',
-        text:
-          refs === ''
-            ? `没有找到与「${query}」匹配的元素。`
-            : `找到 ${result.affectedIds.length} 个匹配「${query}」的元素：${refs}。可在执行记录中点击名称定位到画布。`,
-      }
+      yield { kind: 'say', text: await searchReply(extractSearchQuery(message)) }
       return
     }
 
@@ -1143,7 +1173,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
 
     // 8. 流程类请求：离线演示的示例能力，标题取自输入主题；空白画布首轮仍是 6 元素流程，
     //    非空画布按既有内容下方追加（追加落点见 computeNextVerticalBaseY）
-    const asksFlow = FLOW_REQUEST_RE.test(message) || /示例/.test(message)
+    const asksFlow = !domainRequest && (FLOW_REQUEST_RE.test(message) || /示例/.test(message))
     const snapshot = deps.getSnapshot()
     if (!asksFlow) {
       // 未命中任何规则：不再写入与输入无关的固定流程，如实说明离线演示的范围与切换入口
