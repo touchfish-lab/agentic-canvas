@@ -7,11 +7,8 @@
  */
 
 import type { AnchorPosition, CanvasElement, ConnectorElement, Point } from '../../shared/element'
-import {
-  computeConnectorEndpoints,
-  computeConnectorPathPoints,
-  resolveConnectorSide,
-} from '../../shared/geometry'
+import { computeConnectorEndpoints, resolveConnectorSide } from '../../shared/geometry'
+import { routeEdge } from '../layout/spatial'
 
 export const CONNECT_SIDES = ['top', 'right', 'bottom', 'left'] as const
 export type ConnectSide = (typeof CONNECT_SIDES)[number]
@@ -161,12 +158,7 @@ export function findConnectorAtPoint(
     const fromEl = elementMap[conn.fromId]
     const toEl = elementMap[conn.toId]
     if (!fromEl || !toEl) continue
-    const pts = computeConnectorPathPoints(
-      fromEl,
-      toEl,
-      conn.fromAnchor ?? 'auto',
-      conn.toAnchor ?? 'auto',
-    )
+    const pts = routeEdge(conn, elementMap)
     for (let seg = 0; seg < pts.length - 1; seg += 1) {
       const dist = distancePointToSegment(point, pts[seg]!, pts[seg + 1]!)
       if (dist <= threshold && (best === null || dist < best.dist)) {

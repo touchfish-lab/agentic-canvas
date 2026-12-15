@@ -1,4 +1,3 @@
-import { routeEdge } from '../canvas/layout/spatial'
 /**
  * 视口与内容的几何计算: 「适应」按内容缩放、新增内容的视图跟随、高亮居中与滚轮平移范围。
  *
@@ -11,7 +10,7 @@ import { routeEdge } from '../canvas/layout/spatial'
  *   = 画板原点(未平移缩放) + pan + scale * p + (1 - scale) * 变换原点
  */
 
-import type { CanvasElement, Point, Size } from '../shared/element'
+import type { Point, Size } from '../shared/element'
 import type { BoundingBox } from '../shared/geometry'
 import { buildSpawnViewport, type SpawnViewportSource } from './elementSpawn'
 
@@ -115,18 +114,7 @@ export function containsBox(outer: BoundingBox, inner: BoundingBox): boolean {
   )
 }
 
-/** 连线的存储位置可能只是原点占位。按实际路径计入绕行区域，避免镜头被拉向空白角。 */
-export function collectContentBox(elements: readonly CanvasElement[]): BoundingBox | null {
-  const map = Object.fromEntries(elements.map((n) => [n.id, n]))
-  const boxes: BoundingBox[] = []
-  for (const n of elements) {
-    if (n.type === 'scene') continue
-    if (n.type === 'connector' && map[n.fromId] && map[n.toId]) {
-      for (const point of routeEdge(n, map)) boxes.push({ ...point, width: 0, height: 0 })
-    } else boxes.push({ ...n.position, ...n.size })
-  }
-  return unionBoxes(boxes)
-}
+export { collectContentBox } from '../canvas/canvasBounds'
 
 /** 当前视图状态下画板点的页面坐标 */
 function canvasToPage(layout: StageLayout, transform: ViewportTransform, point: Point): Point {

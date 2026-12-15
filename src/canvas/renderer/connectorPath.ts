@@ -253,3 +253,9 @@ export function connectorBoundingBoxFromPoints(points: readonly Point[]) {
     height: Math.max(maxY - minY, 1),
   }
 }
+
+/** 标签位于连线中点上方，渲染与视口适配共用同一包围盒。 */
+export function connectorLabelBox(mid: Point, text: string): BoundingBox {
+  const width = text === '' ? 0 : Math.min(220, Math.max(36, Array.from(text).length * 12 + 16))
+  return { x: mid.x - width / 2, y: mid.y - 20, width, height: 20 }
+}

@@ -22,7 +22,8 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { createCanvasStore, deriveAuditTrail, hydrateStoreTransactions } from '../canvas'
-import { computeCanvasSurfaceBounds } from '../canvas/canvasBounds'
+import { canvasSurfaceFromBox } from '../canvas/canvasBounds'
+import { routeEdge } from '../canvas/layout/spatial'
 import type { AuditLogEntry } from '../canvas/auditTrail'
 import { describeElements } from '../canvas/elementDisplayName'
 import {
@@ -39,7 +40,7 @@ import {
 } from '../canvas/renderer/CanvasView'
 import { resolveLod } from '../canvas/renderer/lod'
 import { sceneChildrenBox } from '../canvas/renderer/sceneFrame'
-import { resolveConnectorPath } from '../canvas/renderer/connectorPath'
+import { connectorLabelBox, resolveConnectorPath } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import {
@@ -152,7 +153,7 @@ import {
   resolveSpawnAnchor,
   type SpawnViewport,
 } from './elementSpawn'
-import { computeConnectorPathPoints, type BoundingBox } from '../shared/geometry'
+import type { BoundingBox } from '../shared/geometry'
 import { createId } from '../shared/id'
 import { DEFAULT_DOCUMENT_STORAGE_KEY, LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
@@ -2617,11 +2618,12 @@ function WorkspaceShell({
   } | null>(null)
 
   const elements = Object.values(snapshot.document.elements)
-  // 画布表面随内容四向自动扩张（默认保底 1200×800，超出边界与负坐标自动延展，永不裁切）
-  const canvasSurface = useMemo(
-    () => computeCanvasSurfaceBounds(Object.values(snapshot.document.elements)),
+  // 画布扩张、视口适应与滚轮平移共享同一份内容范围（含绕行连线及标签）。
+  const contentBox = useMemo(
+    () => collectContentBox(Object.values(snapshot.document.elements)),
     [snapshot.document],
   )
+  const canvasSurface = useMemo(() => canvasSurfaceFromBox(contentBox), [contentBox])
   // 默认自动缩放始终以标准首屏画幅为基准：画布表面向外扩张时不突然改变当前缩放比例，由「适应」或视野跟随平滑响应
   const autoFitScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, view === 'canvas')
   const effectiveScale = manualScale ?? autoFitScale
@@ -2813,11 +2815,6 @@ function WorkspaceShell({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [harness, view])
 
-  // 全部元素的包围盒(画板坐标): 「适应」与滚轮平移范围的依据
-  const contentBox = useMemo(
-    () => collectContentBox(Object.values(snapshot.document.elements)),
-    [snapshot.document],
-  )
   // 允许到达的内容区域: 默认画板与全部真实元素的并集(用于滚轮平移边界，到头时不把内容整块移丢)
   const viewportRegion = useMemo<BoundingBox>(() => {
     const box = contentBox
@@ -4032,23 +4029,20 @@ function WorkspaceShell({
       return
     }
     if (element.type === 'connector') {
-      const fromEl = docElements[element.fromId]
-      const toEl = docElements[element.toId]
-      if (!fromEl || !toEl) return
-      const pts = computeConnectorPathPoints(
-        fromEl,
-        toEl,
-        element.fromAnchor ?? 'auto',
-        element.toAnchor ?? 'auto',
-      )
-      const mid = resolveConnectorPath(element, pts).mid
+      if (!docElements[element.fromId] || !docElements[element.toId]) return
+      const { mid } = resolveConnectorPath(element, routeEdge(element, docElements))
+      // 与已绘制的标签对齐。画板可向四周扩张，不能钳回初始 1200×800。
+      const { x, y, width, height } = canvasSurface
+      const label = element.text && connectorLabelBox(mid, element.text)
+      const centerY = label ? label.y + label.height / 2 : mid.y
+      const size = { width: Math.max(160, label ? label.width : 0), height: 38 }
       setEditorPoint({
-        x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
-        y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
+        x: Math.min(Math.max(x + 8, mid.x - size.width / 2), x + width - size.width - 8),
+        y: Math.min(Math.max(y + 8, centerY - size.height / 2), y + height - size.height - 8),
       })
       setEditorTargetId(id)
       setEditorInitialText(element.text ?? '')
-      setEditorSize({ width: 160, height: 38 })
+      setEditorSize(size)
       setEditorAlign('center')
       setEditorFontSize(12)
       setEditorAllowEmpty(true)
@@ -4080,8 +4074,8 @@ function WorkspaceShell({
     const canvasPoint: Point =
       frameRect !== undefined && effectiveScale > 0
         ? {
-            x: Math.round((event.clientX - frameRect.left) / effectiveScale),
-            y: Math.round((event.clientY - frameRect.top) / effectiveScale),
+            x: canvasSurface.x + Math.round((event.clientX - frameRect.left) / effectiveScale),
+            y: canvasSurface.y + Math.round((event.clientY - frameRect.top) / effectiveScale),
           }
         : { x: Math.round(CANVAS_WIDTH / 2), y: Math.round(CANVAS_HEIGHT / 2) }
     const targetGroup =
@@ -5413,50 +5407,7 @@ function WorkspaceShell({
       commitBatchUpdates([{ elementId: connectorId, patch }])
     },
   )
-  const canvas_onElementDoubleClick = useCanvasHandler<'onElementDoubleClick'>((id) => {
-    const docElements = store.getDocument().elements
-    const element = docElements[id]
-    if (element === undefined || element.type === 'image' || element.type === 'scene') {
-      return
-    }
-    if (element.type === 'connector') {
-      const fromEl = docElements[element.fromId]
-      const toEl = docElements[element.toId]
-      if (!fromEl || !toEl) return
-      const pts = computeConnectorPathPoints(
-        fromEl,
-        toEl,
-        element.fromAnchor ?? 'auto',
-        element.toAnchor ?? 'auto',
-      )
-      const mid = resolveConnectorPath(element, pts).mid
-      setEditorPoint({
-        x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
-        y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
-      })
-      setEditorTargetId(id)
-      setEditorInitialText(element.text ?? '')
-      setEditorSize({ width: 160, height: 38 })
-      setEditorAlign('center')
-      setEditorFontSize(12)
-      setEditorAllowEmpty(true)
-      return
-    }
-    const isShape = element.type === 'shape'
-    setEditorPoint({
-      x: element.position.x + (isShape ? 4 : 0),
-      y: element.position.y + (isShape ? 4 : 0),
-    })
-    setEditorTargetId(id)
-    setEditorInitialText(element.text)
-    setEditorSize({
-      width: Math.max(40, element.size.width - (isShape ? 8 : 0)),
-      height: Math.max(30, element.size.height - (isShape ? 8 : 0)),
-    })
-    setEditorAlign(element.type === 'shape' ? 'center' : (element.style.textAlign ?? 'left'))
-    setEditorFontSize(element.style.fontSize ?? 14)
-    setEditorAllowEmpty(isShape)
-  })
+  const canvas_onElementDoubleClick = useCanvasHandler<'onElementDoubleClick'>(openElementEditor)
   const canvas_onDeleteSelected = useCanvasHandler<'onDeleteSelected'>(handleDeleteSelected)
   const publishSidebar = useContext(SidebarSlot)
   const sidebar = (
@@ -6141,31 +6092,7 @@ function WorkspaceShell({
                       )
                     if (updates.length > 0) commitBatchUpdates(updates)
                   }}
-                  onEditConnectorLabel={(connectorId) => {
-                    const docElements = store.getDocument().elements
-                    const element = docElements[connectorId]
-                    if (!element || element.type !== 'connector') return
-                    const fromEl = docElements[element.fromId]
-                    const toEl = docElements[element.toId]
-                    if (!fromEl || !toEl) return
-                    const pts = computeConnectorPathPoints(
-                      fromEl,
-                      toEl,
-                      element.fromAnchor ?? 'auto',
-                      element.toAnchor ?? 'auto',
-                    )
-                    const mid = resolveConnectorPath(element, pts).mid
-                    setEditorPoint({
-                      x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
-                      y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
-                    })
-                    setEditorTargetId(connectorId)
-                    setEditorInitialText(element.text ?? '')
-                    setEditorSize({ width: 160, height: 38 })
-                    setEditorAlign('center')
-                    setEditorFontSize(12)
-                    setEditorAllowEmpty(true)
-                  }}
+                  onEditConnectorLabel={openElementEditor}
                 />
               )}
 

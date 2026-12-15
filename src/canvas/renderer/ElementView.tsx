@@ -39,7 +39,7 @@ import {
   type ElementAttribution,
   formatAttributionBadge,
 } from '../attribution'
-import { resolveConnectorPath } from './connectorPath'
+import { connectorLabelBox, resolveConnectorPath } from './connectorPath'
 import {
   DEFAULT_CANVAS_VISUAL_THEME,
   FOCUS_PADDING,
@@ -524,7 +524,7 @@ function ConnectorElementView({
   const endMarkerId = `connector-arrow-end-${element.id}`
   const hasLabel = lod !== 'far' && element.text !== undefined && element.text !== ''
   const labelText = element.text ?? ''
-  const labelWidth = labelText === '' ? 0 : Math.min(220, Math.max(36, labelText.length * 11 + 16))
+  const labelBox = connectorLabelBox(mid, labelText)
   // 远景导出近景化元数据:连线自身记录线宽与标签几何 / 主题色,标签组不渲染但仍可重建
   const farConnectorMetadata =
     lod === 'far'
@@ -533,7 +533,7 @@ function ConnectorElementView({
           'data-lod-connector-label': labelText,
           'data-lod-connector-mid-x': String(mid.x),
           'data-lod-connector-mid-y': String(mid.y),
-          'data-lod-connector-label-width': String(labelWidth),
+          'data-lod-connector-label-width': String(labelBox.width),
           'data-lod-connector-label-bg': canvasTheme.connectorLabelBg,
           'data-lod-connector-label-border': canvasTheme.connectorLabelBorder,
           'data-lod-connector-label-text': canvasTheme.connectorLabelText,
@@ -601,10 +601,7 @@ function ConnectorElementView({
         <g data-role="connector-label-group" style={{ cursor: 'pointer' }}>
           <rect
             data-role="connector-label-bg"
-            x={mid.x - labelWidth / 2}
-            y={mid.y - 20}
-            width={labelWidth}
-            height={20}
+            {...labelBox}
             rx={6}
             fill={canvasTheme.connectorLabelBg}
             stroke={canvasTheme.connectorLabelBorder}
