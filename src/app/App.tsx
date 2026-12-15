@@ -208,6 +208,7 @@ import {
 import { TooltipProvider } from '@components/ui/tooltip'
 import { SettingsDrawer } from './ui/SettingsDrawer'
 import { ExportPopover } from './ui/ExportPopover'
+import { TemplateGalleryModal } from './ui/TemplateGalleryModal'
 import { CollabPopover } from './ui/CollabPopover'
 import { WorkspaceTopbar } from './ui/WorkspaceTopbar'
 import {
@@ -2387,6 +2388,7 @@ function WorkspaceShell({
   const [isPanning, setIsPanning] = useState(false)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [mermaidStudioOpen, setMermaidStudioOpen] = useState(false)
+  const [templateGalleryOpen, setTemplateGalleryOpen] = useState(false)
   // 导出菜单底部「开发者」分组：默认收起，故障复现包等开发用入口收在这里
   const [exportDeveloperOpen, setExportDeveloperOpen] = useState(false)
   // 导出是否保留归因角标（issue #161）：独立的本地偏好，默认关闭，不与顶栏「归因透镜」显示联动
@@ -5361,6 +5363,7 @@ function WorkspaceShell({
               onOpenMermaidStudio={openMermaidStudio}
               templates={TEMPLATES}
               onUseTemplate={(templateId) => handleUseTemplate(templateId as TemplateId)}
+              onOpenTemplateGallery={() => setTemplateGalleryOpen(true)}
               onOpenFlawedOrderSample={handleOpenFlawedOrderSample}
               thinkingEffort={workbenchPrefs.thinkingEffort}
               onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
@@ -5990,6 +5993,18 @@ function WorkspaceShell({
           scene={editingScene}
           onClose={() => setEditingSceneId(null)}
           onSave={(spec) => handleSaveScene(editingScene.id, spec)}
+        />
+      )}
+      {templateGalleryOpen && (
+        <TemplateGalleryModal
+          returnFocusTo={() =>
+            document.querySelector<HTMLElement>('[data-testid="template-gallery-open"]')
+          }
+          onClose={() => setTemplateGalleryOpen(false)}
+          onUseTemplate={(templateId) => {
+            setTemplateGalleryOpen(false)
+            handleUseTemplate(templateId)
+          }}
         />
       )}
       {mermaidStudioOpen && (

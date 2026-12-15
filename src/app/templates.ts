@@ -13,7 +13,49 @@ import type {
   TextElement,
 } from '../shared/element'
 
-export type TemplateId = 'flow' | 'architecture' | 'mindmap'
+export type TemplateId = 'flow' | 'architecture' | 'mindmap' | 'approval' | 'roadmap' | 'comparison'
+
+export type TemplateCategory = 'flow' | 'architecture' | 'planning' | 'compare' | 'mindmap'
+
+export const TEMPLATE_CATEGORY_LABEL: Record<TemplateCategory, string> = {
+  flow: '流程',
+  architecture: '架构',
+  planning: '规划',
+  compare: '对比',
+  mindmap: '脑图',
+}
+
+export interface TemplateGalleryEntry {
+  readonly id: TemplateId
+  readonly title: string
+  readonly description: string
+  readonly category: TemplateCategory
+}
+
+/** 画廊展示的全部模板。内联三项仍以 TEMPLATES 为准，这里只多提供分类与新蓝图。 */
+export const TEMPLATE_GALLERY: readonly TemplateGalleryEntry[] = [
+  { id: 'flow', title: '流程图', description: '三步流程与连线', category: 'flow' },
+  { id: 'architecture', title: '架构图', description: '分层系统结构', category: 'architecture' },
+  { id: 'mindmap', title: '思维导图', description: '中心主题与分支', category: 'mindmap' },
+  {
+    id: 'approval',
+    title: '审批流程',
+    description: '申请、补充材料、财务复核到付款',
+    category: 'flow',
+  },
+  {
+    id: 'roadmap',
+    title: '季度路线图',
+    description: '四个季度的目标与对应交付',
+    category: 'planning',
+  },
+  {
+    id: 'comparison',
+    title: '技术选型对比',
+    description: '自研、开源与托管并排比较',
+    category: 'compare',
+  },
+]
 
 export interface CanvasTemplate {
   readonly id: TemplateId
@@ -124,6 +166,97 @@ function architectureTemplate(themed: boolean): CanvasElement[] {
   ]
 }
 
+/** 审批流：所有连线从左向右，避免一创建就被判成流向逆序。 */
+function approvalTemplate(themed: boolean): CanvasElement[] {
+  const title = textElement(360, 48, 480, '一笔申请要过哪些人', themed)
+  const start = shapeElement(80, 300, 180, 80, '发起申请', 'rectangle', themed)
+  const lead = shapeElement(340, 180, 180, 80, '部门审批', 'rectangle', themed)
+  const extra = shapeElement(340, 440, 180, 80, '补充材料', 'rectangle', themed)
+  const finance = shapeElement(620, 300, 180, 80, '财务复核', 'rectangle', themed)
+  const pay = shapeElement(900, 300, 180, 80, '出纳付款', 'rectangle', themed)
+  return [
+    title,
+    start,
+    lead,
+    extra,
+    finance,
+    pay,
+    connectorElement(start.id, lead.id, themed),
+    connectorElement(start.id, extra.id, themed),
+    connectorElement(lead.id, finance.id, themed),
+    connectorElement(extra.id, finance.id, themed),
+    connectorElement(finance.id, pay.id, themed),
+  ]
+}
+
+/** 季度路线图：季度从左到右推进，每季再向下挂一条交付。 */
+function roadmapTemplate(themed: boolean): CanvasElement[] {
+  const title = textElement(360, 56, 480, '今年四个季度怎么推进', themed)
+  const q1 = shapeElement(80, 200, 220, 84, 'Q1 发现问题', 'rectangle', themed)
+  const q2 = shapeElement(360, 200, 220, 84, 'Q2 做出原型', 'rectangle', themed)
+  const q3 = shapeElement(640, 200, 220, 84, 'Q3 小范围试用', 'rectangle', themed)
+  const q4 = shapeElement(920, 200, 220, 84, 'Q4 正式铺开', 'rectangle', themed)
+  const d1 = shapeElement(80, 420, 220, 72, '访谈纪要', 'rectangle', themed)
+  const d2 = shapeElement(360, 420, 220, 72, '可点击原型', 'rectangle', themed)
+  const d3 = shapeElement(640, 420, 220, 72, '试点复盘', 'rectangle', themed)
+  const d4 = shapeElement(920, 420, 220, 72, '上线清单', 'rectangle', themed)
+  return [
+    title,
+    q1,
+    q2,
+    q3,
+    q4,
+    d1,
+    d2,
+    d3,
+    d4,
+    connectorElement(q1.id, q2.id, themed),
+    connectorElement(q2.id, q3.id, themed),
+    connectorElement(q3.id, q4.id, themed),
+    connectorElement(q1.id, d1.id, themed),
+    connectorElement(q2.id, d2.id, themed),
+    connectorElement(q3.id, d3.id, themed),
+    connectorElement(q4.id, d4.id, themed),
+  ]
+}
+
+/** 技术选型：三列从左到右，标准从上到下，结论挂在中间列下方。 */
+function comparisonTemplate(themed: boolean): CanvasElement[] {
+  const title = textElement(360, 48, 480, '三种做法怎么选', themed)
+  const own = shapeElement(80, 160, 240, 72, '自研', 'rectangle', themed)
+  const oss = shapeElement(440, 160, 240, 72, '开源', 'rectangle', themed)
+  const hosted = shapeElement(800, 160, 240, 72, '托管', 'rectangle', themed)
+  const ownData = shapeElement(80, 300, 240, 64, '数据留在自己手里', 'rectangle', themed)
+  const ownPace = shapeElement(80, 420, 240, 64, '节奏自己排', 'rectangle', themed)
+  const ossPlugin = shapeElement(440, 300, 240, 64, '插件可以直接用', 'rectangle', themed)
+  const ossOps = shapeElement(440, 420, 240, 64, '运维要自己扛', 'rectangle', themed)
+  const hostReady = shapeElement(800, 300, 240, 64, '当天就能开通', 'rectangle', themed)
+  const hostBill = shapeElement(800, 420, 240, 64, '按用量付费', 'rectangle', themed)
+  const decision = shapeElement(440, 580, 240, 72, '先用托管把价值跑通', 'rectangle', themed)
+  return [
+    title,
+    own,
+    oss,
+    hosted,
+    ownData,
+    ownPace,
+    ossPlugin,
+    ossOps,
+    hostReady,
+    hostBill,
+    decision,
+    connectorElement(own.id, oss.id, themed),
+    connectorElement(oss.id, hosted.id, themed),
+    connectorElement(own.id, ownData.id, themed),
+    connectorElement(own.id, ownPace.id, themed),
+    connectorElement(oss.id, ossPlugin.id, themed),
+    connectorElement(oss.id, ossOps.id, themed),
+    connectorElement(hosted.id, hostReady.id, themed),
+    connectorElement(hosted.id, hostBill.id, themed),
+    connectorElement(oss.id, decision.id, themed),
+  ]
+}
+
 function mindmapTemplate(themed: boolean): CanvasElement[] {
   const center = shapeElement(490, 340, 220, 90, '画布 Agent', 'circle', themed)
   const branches = [
@@ -152,6 +285,12 @@ export function createTemplateElements(
       return architectureTemplate(themed)
     case 'mindmap':
       return mindmapTemplate(themed)
+    case 'approval':
+      return approvalTemplate(themed)
+    case 'roadmap':
+      return roadmapTemplate(themed)
+    case 'comparison':
+      return comparisonTemplate(themed)
   }
 }
 
