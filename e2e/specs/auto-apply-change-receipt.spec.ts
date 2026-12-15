@@ -39,7 +39,7 @@ test.describe('自动应用 + 原地改动回执 + 批量删除原地红框拦�
       page.locator('g[data-layer="change-receipt-glow"] [data-glow-kind="updated"]'),
     ).toHaveCount(4)
 
-    // 4. 在检查器人工修改一张卡片文字后再点回执「撤回此轮」，人工修改保留
+    // 4. 在检查器人工修改一张卡片文字后从操作日志「撤回此轮」，人工修改保留
     await page.getByTestId('right-tab-inspector').click()
     const shapeEntry = workbench.locator('.inspector-element').first()
     await shapeEntry.click()
@@ -48,8 +48,14 @@ test.describe('自动应用 + 原地改动回执 + 批量删除原地红框拦�
     await inspectorText.blur()
     await expect(page.locator('.canvas-frame svg')).toContainText('人工保留文案')
 
-    await page.getByTestId('change-receipt-revert').click()
     await expect(receipt).toHaveCount(0)
+    await page.getByTestId('right-tab-audit').click()
+    const timeline = page.getByTestId('audit-timeline')
+    await timeline
+      .getByTestId(/^audit-revert-/)
+      .first()
+      .click()
+    await expect(timeline.getByText('已撤回')).toBeVisible()
     await expect(page.locator('.canvas-frame svg')).toContainText('人工保留文案')
   })
 

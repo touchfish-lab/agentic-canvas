@@ -395,7 +395,10 @@ function buildCreateElementsGhosts(
     const fromNode = nodesByTempId.get(fromTempId)
     const toNode = nodesByTempId.get(toTempId)
     if (fromNode === undefined || toNode === undefined) continue
-    const connector: StreamingGhostConnector = {
+    // 保留引用键以消除坐标相同的端点歧义，中心点兼容旧预览。
+    const connector: StreamingGhostConnector & { fromKey: string; toKey: string } = {
+      fromKey: `${callId}:el:${fromTempId}`,
+      toKey: `${callId}:el:${toTempId}`,
       kind: 'connector',
       key: `${callId}:conn:${tempId ?? index}`,
       callId,

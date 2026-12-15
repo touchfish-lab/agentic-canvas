@@ -468,7 +468,10 @@ export function MermaidStudioModal({
                         markerHeight="6"
                         orient="auto-start-reverse"
                       >
-                        <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#64748b" />
+                        <path
+                          d="M 0 1.5 L 9 5 L 0 8.5 z"
+                          fill="var(--mermaid-edge-stroke, #64748b)"
+                        />
                       </marker>
                     </defs>
 
@@ -507,7 +510,7 @@ export function MermaidStudioModal({
                           <polyline
                             points={pointsAttr}
                             fill="none"
-                            stroke="#64748b"
+                            stroke="var(--mermaid-edge-stroke, #64748b)"
                             strokeWidth={1.9}
                             strokeDasharray={
                               conn.style.strokeStyle === 'dashed' ? '6 4' : undefined

@@ -719,6 +719,26 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
       baseURL: 'http://127.0.0.1:11434/v1',
       model: 'qwen2.5:14b',
     })
+
+    // DeepSeek 不支持 /embeddings：未配专用 EMBEDDING_* 时不得自动复用，避免产生 502 (#282)
+    const deepseekStore = createProviderConfigStore({}, { configPath: makeTempConfigPath() })
+    deepseekStore.update({
+      activePreset: 'deepseek',
+      baseURL: 'https://api.deepseek.com/v1',
+      model: 'deepseek-flash',
+      apiKey: 'sk-deepseek-no-embeddings-1234',
+    })
+    expect(deepseekStore.getEmbeddingsOptions()).toEqual({})
+
+    // 环境变量 OPENAI_BASE_URL 指向 DeepSeek 且未配 EMBEDDING_* 时同样不回退到 DeepSeek
+    const deepseekEnvStore = createProviderConfigStore(
+      {
+        OPENAI_API_KEY: 'sk-deepseek-env-1234',
+        OPENAI_BASE_URL: 'https://api.deepseek.com',
+      },
+      { configPath: makeTempConfigPath() },
+    )
+    expect(deepseekEnvStore.getEmbeddingsOptions()).toEqual({})
   })
 
   it('testConnection 覆盖参数错误、免 Key Ollama、全 HTTP 错误码诊断、大响应截断与超时/网络异常', async () => {

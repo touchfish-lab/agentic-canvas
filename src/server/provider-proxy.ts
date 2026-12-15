@@ -126,6 +126,12 @@ export async function handleProviderProxy(
   const headers = new Headers(request.headers)
   headers.delete('authorization')
   headers.delete('x-api-key')
+  // 剔除本地转发头并显式禁用上游压缩：Node fetch（undici）无法自动解压 zstd，
+  // 透传浏览器的 accept-encoding: ..., zstd 会导致上游下发原始 zstd 流并被当作 SSE 文本截断
+  headers.delete('host')
+  headers.delete('connection')
+  headers.delete('content-length')
+  headers.set('accept-encoding', 'identity')
   if (isOpenAI) headers.set('authorization', `Bearer ${key}`)
   else headers.set('x-api-key', key)
 

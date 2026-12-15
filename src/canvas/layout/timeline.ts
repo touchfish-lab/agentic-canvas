@@ -173,14 +173,15 @@ export function layoutTimeline(spec: TimelineSpec): SceneLayout {
     cursor += eventHeight + gap
   })
 
-  // 右侧标题
+  // 右侧标题（有背景图浅色遮罩时固定深墨色，无背景图时省略 color 自适应浅/深画布主题）
+  const hasLightBackdrop = spec.image !== undefined
   let right = 604
   elements.push(
     shape(604, 96, 8, 46, '', { fill: '#0f766e', stroke: '#0f766e', borderRadius: 4 }),
     text(628, 88, 520, 58, spec.title, {
       fontSize: 36,
       fontWeight: 700,
-      color: '#0f172a',
+      ...(hasLightBackdrop ? { color: '#0f172a' } : {}),
       textAlign: 'left',
     }),
   )
@@ -188,7 +189,7 @@ export function layoutTimeline(spec: TimelineSpec): SceneLayout {
     elements.push(
       text(628, 148, 520, 28, spec.subtitle, {
         fontSize: 15,
-        color: '#64748b',
+        ...(hasLightBackdrop ? { color: '#64748b' } : { opacity: 0.76 }),
         textAlign: 'left',
       }),
     )
@@ -216,7 +217,7 @@ export function layoutTimeline(spec: TimelineSpec): SceneLayout {
     elements.push(
       text(628, right, 520, introHeight, spec.intro, {
         fontSize: 12,
-        color: '#475569',
+        ...(hasLightBackdrop ? { color: '#475569' } : { opacity: 0.82 }),
         textAlign: 'left',
       }),
     )
@@ -291,7 +292,7 @@ export function layoutTimeline(spec: TimelineSpec): SceneLayout {
     elements.push(
       text(628, right, 520, height, `适合人群：${spec.suitableFor}`, {
         fontSize: 12,
-        color: '#475569',
+        ...(hasLightBackdrop ? { color: '#475569' } : { opacity: 0.82 }),
         textAlign: 'left',
       }),
     )

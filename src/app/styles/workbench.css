@@ -3,7 +3,7 @@
    ========================================================================== */
 
 .app-shell.is-workspace {
-  transition: background 240ms ease;
+  transition: grid-template-columns 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .app-shell.is-workspace.has-collapsed-sidebar {
@@ -42,17 +42,17 @@
 }
 
 @media (max-width: 900px) {
-  .sidebar-search-btn,
-  .sidebar-import-btn {
+  .sidebar.is-collapsed .sidebar-search-btn,
+  .sidebar.is-collapsed .sidebar-import-btn {
     justify-content: center;
     width: 36px;
     height: 36px;
     padding: 0;
   }
 
-  .sidebar-search-btn span,
-  .sidebar-import-btn span,
-  .sidebar-search-btn kbd {
+  .sidebar.is-collapsed .sidebar-search-btn span,
+  .sidebar.is-collapsed .sidebar-import-btn span,
+  .sidebar.is-collapsed .sidebar-search-btn kbd {
     display: none;
   }
 }
@@ -742,8 +742,8 @@
 
 /*
  * 抽屉并排展开时（未覆盖舞台）可用区为 `100% - inset`（>= 320px），指令栏在未被抽屉遮挡的舞台区居中并
- * 维持 280px 下界；窄视口抽屉几乎覆盖舞台（`data-drawer-covers-stage='true'`）时，指令栏浮于抽屉之上
- * （z-index: 36，仍低于顶栏 40）按整个工作区居中排版，避免宽算成负值后被压成竖排或挤入左侧导航。
+ * 维持 280px 下界；窄视口抽屉几乎覆盖舞台（`data-drawer-covers-stage='true'`）时，指令栏置于抽屉下方
+ * （z-index: 34，低于抽屉 35）按整个工作区居中排版，避免宽算成负值后被压成竖排或挤入左侧导航。
  */
 .workbench-slot-command-bar {
   --workbench-command-bar-area: calc(100% - var(--workbench-drawer-inset, 0px));
@@ -774,7 +774,7 @@
 }
 
 .workspace-body[data-drawer-covers-stage='true'] .workbench-slot-command-bar {
-  z-index: 36;
+  z-index: 34;
   left: 50%;
   width: clamp(min(280px, calc(100% - 24px)), calc(100% - 32px), 540px);
   max-width: calc(100% - 24px);
@@ -889,6 +889,106 @@
   box-shadow: 0 10px 26px rgba(15, 23, 42, 0.1);
 }
 
+.command-bar-collapsed-pill.has-error {
+  border-color: rgba(239, 68, 68, 0.56);
+  color: #fecaca;
+}
+
+.app-shell.is-workspace[data-theme='light'] .command-bar-collapsed-pill.has-error {
+  border-color: rgba(220, 38, 38, 0.48);
+  color: #b91c1c;
+}
+
+.command-bar-error-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 68, 68, 0.42);
+  background: rgba(127, 29, 29, 0.24);
+  color: #fecaca;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.app-shell[data-theme='light'] .command-bar-error-banner {
+  border-color: rgba(220, 38, 38, 0.34);
+  background: rgba(254, 242, 242, 0.96);
+  color: #991b1b;
+}
+
+.command-bar-error-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: #f87171;
+}
+
+.app-shell[data-theme='light'] .command-bar-error-icon {
+  color: #dc2626;
+}
+
+.command-bar-error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-bar-error-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.command-bar-error-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.command-bar-error-btn:hover {
+  background: rgba(239, 68, 68, 0.16);
+}
+
+.command-bar-error-btn.is-primary {
+  border-color: transparent;
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.command-bar-error-btn.is-primary:hover {
+  background: #b91c1c;
+}
+
+.command-bar-error-dismiss {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  color: inherit;
+  opacity: 0.78;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.command-bar-error-dismiss:hover {
+  opacity: 1;
+  background: rgba(239, 68, 68, 0.16);
+}
+
 .command-bar-chevron.is-down {
   transform: rotate(90deg);
 }
@@ -927,11 +1027,17 @@
 }
 
 .app-shell .canvas-command-bar .command-bar-shell {
+  position: relative;
   margin: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+
+/* 让底部指令栏的 @ 提及 / / 技能 / + 菜单锚定到整个指令框顶部上方，不压住 textarea */
+.app-shell .canvas-command-bar .ctx-add-wrap {
+  position: static;
 }
 
 .app-shell .canvas-command-bar .command-bar-shell:focus-within {
@@ -949,6 +1055,10 @@
   min-height: 28px;
   padding: 5px 6px 3px;
   line-height: 1.45;
+}
+
+.canvas-command-bar.is-docked .command-bar-input:not(.is-multiline) {
+  overflow-y: hidden;
 }
 
 .command-bar-input.is-multiline,
@@ -1036,7 +1146,7 @@
   padding: 6px 10px;
   border-radius: 8px;
   background: rgba(124, 158, 255, 0.1);
-  color: var(--ac-text-soft, var(--text-muted));
+  color: var(--ac-muted);
   font-size: var(--fs-caption);
 }
 
@@ -1060,7 +1170,7 @@
   padding: 7px 12px;
   border: 1px solid var(--ac-line-strong, var(--line));
   border-radius: 999px;
-  background: var(--ac-surface-soft, rgba(148, 163, 184, 0.08));
+  background: var(--ac-accent-soft);
   color: var(--ac-text, var(--text));
   font-size: var(--fs-caption);
   font-weight: 500;
@@ -1092,7 +1202,7 @@
   align-items: center;
   gap: 4px;
   font-size: var(--fs-caption);
-  color: var(--ac-text-soft, var(--text-muted));
+  color: var(--ac-muted);
 }
 
 .command-bar-template-item {
@@ -1146,7 +1256,7 @@
   padding: 4px 10px;
   border: 1px solid var(--ac-line-strong, var(--line));
   border-radius: 999px;
-  background: var(--ac-surface-soft, rgba(148, 163, 184, 0.1));
+  background: var(--ac-accent-soft);
   color: var(--ac-text, var(--text));
   font-size: var(--fs-caption);
   font-weight: 500;
@@ -1288,12 +1398,33 @@
   z-index: 32;
 }
 
+/* 抽屉展开或窄视口下，体检胶囊移至画布右上角空闲区，避免遮挡底部居中指令栏与折叠胶囊 */
+.workspace-body[data-drawer-open='true'] .workbench-slot-health-capsule {
+  top: 14px;
+  bottom: auto;
+  right: calc(18px + var(--workbench-drawer-inset, 0px));
+}
+
+.workspace-body[data-drawer-covers-stage='true'] .workbench-slot-health-capsule {
+  top: 14px;
+  bottom: auto;
+  right: 18px;
+}
+
+@media (max-width: 1180px) {
+  .workbench-slot-health-capsule {
+    top: 14px;
+    bottom: auto;
+    right: calc(18px + var(--workbench-drawer-inset, 0px));
+  }
+}
+
 .health-capsule {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  max-width: min(460px, calc(100vw - 48px));
+  max-width: min(460px, calc(100vw - var(--workbench-drawer-inset, 0px) - 36px));
   padding: 8px 12px;
   border-radius: 999px;
   border: 1px solid rgba(245, 158, 11, 0.48);
@@ -1692,7 +1823,7 @@
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--ac-panel-2, rgba(148, 163, 184, 0.16));
-  font-size: 11px;
+  font-size: var(--fs-micro);
   color: var(--ac-muted, #64748b);
 }
 
@@ -2133,8 +2264,9 @@
 }
 
 .audit-actor-badge.kind-agent {
-  background: var(--ac-ai-color, var(--ac-accent, #3a6b5c));
-  color: #ffffff;
+  background: var(--ac-ai-soft);
+  color: color-mix(in srgb, var(--ac-ai) 58%, var(--ac-text));
+  border: 1px solid color-mix(in srgb, var(--ac-ai) 35%, transparent);
 }
 
 .audit-actor-badge.kind-user {
@@ -2169,6 +2301,8 @@
   background: rgba(148, 163, 184, 0.22);
   color: var(--shell-muted, var(--muted));
   font-size: var(--fs-caption);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .audit-card-sub {
@@ -2784,7 +2918,7 @@
 /* 4.1 真实的保存状态(issue #159)
    保存正常时沿用上面 10px 的原样; 存不进去时整行放大到 12px 并换成警示色,
    状态文字后跟「重试」「导出备份」两个入口。选择器多带一层, 用来盖过深色工作台与主题预设对 .autosave 的弱化色。 */
-.app-shell.is-workspace .doc-title-row .autosave.is-saving,
+
 .app-shell.is-workspace .doc-title-row .autosave.is-failed,
 .app-shell.is-workspace .doc-title-row .autosave.is-unavailable {
   font-size: var(--fs-caption);
@@ -3822,7 +3956,7 @@
 }
 
 .app-shell[data-theme='light'] .settings-close:hover {
-  background: var(--ac-hover, #e2e8f0);
+  background: var(--ac-accent-soft);
   color: var(--ac-text, #0f172a);
 }
 
@@ -3909,7 +4043,7 @@
 .app-shell[data-theme='light'] .provider-preset-chip:hover:not(:disabled),
 .app-shell[data-theme='light'] .provider-key-toggle:hover,
 .app-shell[data-theme='light'] .provider-btn-secondary:hover:not(:disabled) {
-  background: var(--ac-hover, #f1f5f9);
+  background: var(--ac-accent-soft);
   color: var(--ac-text, #0f172a);
 }
 
@@ -4055,7 +4189,7 @@
   color: #fca5a5;
 }
 
-.app-shell.is-landing[data-theme='dark'] .clear-all-btn:hover {
+.app-shell.is-landing[data-theme='dark'] .clear-all-btn:hover:not(:disabled) {
   background: rgba(239, 68, 68, 0.2);
 }
 
@@ -4165,13 +4299,17 @@
   }
 }
 
-/* 5. 全局非阻塞 Toast（导入 / 导出的成功与失败通用） */
+/* 5. 全局非阻塞 Toast（导入 / 导出的成功与失败通用；常规模式位于顶栏下方避让撤销/重做按钮） */
 .app-global-toast {
   position: fixed;
-  top: 18px;
+  top: 62px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 220;
+}
+
+.app-shell.is-zen-mode .app-global-toast {
+  top: 18px;
 }
 
 .app-global-toast.is-error {
@@ -4918,7 +5056,7 @@
 
 .canvas-context-item kbd {
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--fs-micro);
   color: var(--ac-dim, var(--shell-dim, #8e8a80));
 }
 
@@ -5179,7 +5317,7 @@
 
 .model-group-label {
   padding: 4px 8px 2px;
-  font-size: 11px;
+  font-size: var(--fs-micro);
   font-weight: 600;
   color: var(--ac-dim, var(--shell-dim, #8e8a80));
 }
@@ -5259,4 +5397,27 @@
   gap: 3px;
   padding: 0;
   border-bottom: 0;
+}
+
+/* 窄屏下为可编辑的停靠栏预留独立一行，舞台仍铺满两行。 */
+.workspace-body[data-drawer-covers-stage='true']:has(.canvas-command-bar.is-docked) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  & > .canvas-stage {
+    grid-area: 1/1/-1/-1;
+  }
+  & > .workbench-drawer {
+    grid-area: 1/1/2/-1;
+  }
+  & > .workbench-slot-command-bar {
+    grid-area: 2/1/3/-1;
+    position: relative;
+    inset: auto;
+    transform: none;
+    justify-self: center;
+    margin: 10px 0 16px;
+    max-height: 40vh;
+    overflow: auto;
+  }
 }

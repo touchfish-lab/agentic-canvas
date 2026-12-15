@@ -258,9 +258,27 @@
   align-items: center;
   padding: 2px 8px;
   border-radius: 999px;
+  border: 1px solid transparent;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.35;
+  cursor: pointer;
+  transition:
+    opacity 120ms ease,
+    border-color 120ms ease,
+    transform 120ms ease;
+}
+
+.change-receipt-stat-pill:hover {
+  transform: translateY(-0.5px);
+}
+
+.change-receipt-stat-pill.is-selected {
+  border-color: currentColor;
+}
+
+.change-receipt-stat-pill.is-muted {
+  opacity: 0.48;
 }
 
 .change-receipt-stat-pill.is-created,
@@ -388,4 +406,19 @@
 
 .app-shell[data-theme='light'] .change-receipt-item-locate {
   color: #0369a1;
+}
+
+.change-receipt {
+  width: max-content;
+  max-width: calc(100% - 32px);
+}
+.change-receipt-bar {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .change-receipt-bar,
+  .change-receipt-review-panel {
+    animation: overlay-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }

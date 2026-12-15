@@ -155,6 +155,9 @@ export function stripToolResultEcho(
   return text
 }
 
+// 按不可变条目弱引用缓存，工具结果变化时仅重算对应轮次。
+const completed = new WeakMap<ChatEntry, { results: readonly string[]; display: string }>()
+
 /**
  * 算出消息流里每条 Agent 回复应当显示的文本（条目 id → 文本，空串表示不渲染）。
  * 右侧协作舱与全屏对话视图共用同一份 entries / records，因此两处结果一致。
@@ -168,7 +171,18 @@ export function replyDisplayTexts(
   for (const entry of entries) {
     if (entry.kind !== 'agent-text') continue
     const resultTexts = entry.turnId === undefined ? [] : (byTurn.get(entry.turnId) ?? [])
-    display.set(entry.id, stripToolResultEcho(entry.text, resultTexts, !entry.done))
+    const cached = entry.done ? completed.get(entry) : undefined
+    if (
+      cached &&
+      cached.results.length === resultTexts.length &&
+      resultTexts.every((text, i) => text === cached.results[i])
+    ) {
+      display.set(entry.id, cached.display)
+      continue
+    }
+    const text = stripToolResultEcho(entry.text, resultTexts, !entry.done)
+    if (entry.done) completed.set(entry, { results: resultTexts, display: text })
+    display.set(entry.id, text)
   }
   return display
 }

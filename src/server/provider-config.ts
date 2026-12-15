@@ -91,7 +91,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     protocol: 'openai-compatible',
     defaultBaseURL: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
-    quickModels: ['deepseek-chat', 'deepseek-reasoner'],
+    quickModels: ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-chat', 'deepseek-reasoner'],
     requiresApiKey: true,
     placeholderKey: 'sk-xxxxxxxxxxxxxxxx',
     docHint: 'DeepSeek 官方服务',
@@ -2217,6 +2217,19 @@ export function createProviderConfigStore(
     }
   }
 
+  function supportsOpenAIEmbeddings(preset: string, baseURL: string): boolean {
+    if (preset === 'deepseek') return false
+    try {
+      const hostname = new URL(baseURL).hostname.toLowerCase()
+      if (hostname === 'api.deepseek.com' || hostname.endsWith('.deepseek.com')) {
+        return false
+      }
+    } catch {
+      // 非法 URL 不按域名拦截
+    }
+    return true
+  }
+
   const getEmbeddingsOptions = (): EmbeddingsProxyOptions => {
     const effective = resolveEffective()
     const envEmbKey = nonEmpty(env.EMBEDDING_API_KEY)
@@ -2236,11 +2249,19 @@ export function createProviderConfigStore(
     const canReuse =
       effective.source === 'file' &&
       effective.protocol === 'openai-compatible' &&
-      effective.configured
+      effective.configured &&
+      supportsOpenAIEmbeddings(effective.activePreset, effective.baseURL)
     const fallbackKey = effective.apiKey || 'ollama'
 
-    const apiKey = canReuse ? fallbackKey : nonEmpty(env.OPENAI_API_KEY)
-    const baseURL = canReuse ? effective.baseURL : nonEmpty(env.OPENAI_BASE_URL)
+    const envOpenAIBase = nonEmpty(env.OPENAI_BASE_URL)
+    const canFallbackEnv =
+      envOpenAIBase === undefined || supportsOpenAIEmbeddings('', envOpenAIBase)
+    const apiKey = canReuse
+      ? fallbackKey
+      : canFallbackEnv
+        ? nonEmpty(env.OPENAI_API_KEY)
+        : undefined
+    const baseURL = canReuse ? effective.baseURL : canFallbackEnv ? envOpenAIBase : undefined
 
     return {
       ...(apiKey ? { apiKey } : {}),

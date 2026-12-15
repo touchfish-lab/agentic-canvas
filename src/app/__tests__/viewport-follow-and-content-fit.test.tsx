@@ -366,7 +366,17 @@ describe('「适应」按内容缩放(#146)', () => {
       expect(readView().scale).toBeCloseTo(Math.round((resized.scale + 0.1) * 20) / 20, 10),
     )
     expect(screen.getByTestId('zoom-fit-btn').className).not.toContain('active')
-    expect(readView().y).toBe(resized.pan.y)
+    // 主动缩放保持安全区中心下方的内容坐标不变。
+    const anchor =
+      shorter.y +
+      LAYOUT.paddingTop +
+      (shorter.height - LAYOUT.paddingTop - LAYOUT.paddingBottom) / 2 -
+      LAYOUT.canvasOrigin.y -
+      LAYOUT.transformOrigin.y
+    expect((anchor - readView().y) / readView().scale).toBeCloseTo(
+      (anchor - resized.pan.y) / resized.scale,
+      8,
+    )
   })
 })
 
@@ -434,5 +444,33 @@ describe('画板外的内容可达(#146)', () => {
     expect(
       document.querySelector(`g[data-element-id="${target.id}"]`)!.getAttribute('data-highlighted'),
     ).toBe('true')
+  })
+})
+
+describe('工作台操作连续性 #270', () => {
+  it('程序缩放自动停止过渡，滚轮立即接管，减弱动态效果时跳过', async () => {
+    await openWorkspace()
+    const zoom = () => fireEvent.click(screen.getByTestId('zoom-in-btn'))
+    zoom()
+    expect(frameElement()).toHaveClass('is-smooth-zoom')
+    await waitFor(() => expect(frameElement()).not.toHaveClass('is-smooth-zoom'))
+    zoom()
+    expect(frameElement()).toHaveClass('is-smooth-zoom')
+    fireEvent.wheel(document.querySelector('.canvas-stage')!, { deltaY: 5 })
+    expect(frameElement()).not.toHaveClass('is-smooth-zoom')
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    try {
+      zoom()
+      expect(frameElement()).not.toHaveClass('is-smooth-zoom')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+  it('撤销上一轮后收起原地回执', async () => {
+    await openWorkspace()
+    sendPrompt('生成示例流程图')
+    await screen.findByTestId('change-receipt')
+    fireEvent.keyDown(document.body, { ctrlKey: true, key: 'z', code: 'KeyZ' })
+    await waitFor(() => expect(screen.queryByTestId('change-receipt')).toBeNull())
   })
 })

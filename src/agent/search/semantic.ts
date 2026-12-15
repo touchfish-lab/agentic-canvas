@@ -65,12 +65,17 @@ export function createHttpEmbeddingProvider(
   const endpoint = options.endpoint ?? DEFAULT_ENDPOINT
   const model = options.model ?? DEFAULT_MODEL
   const fetchImpl = options.fetchImpl ?? fetch
+  // 服务端明确返回 501/503（未配置向量密钥）时在实例内熔断，避免每轮检索重复产生 503 网络噪声
+  let latchedUnavailable: { readonly status: number; readonly message: string } | null = null
 
   return {
     id: 'http-embeddings',
     model,
     async embed(texts, signal) {
       if (texts.length === 0) return []
+      if (latchedUnavailable !== null) {
+        throw new EmbeddingUnavailableError(latchedUnavailable.message, latchedUnavailable.status)
+      }
       let response: Response
       try {
         response = await fetchImpl(endpoint, {
@@ -97,6 +102,9 @@ export function createHttpEmbeddingProvider(
           }
         } catch {
           // 忽略非 JSON 错误体
+        }
+        if (response.status === 501 || response.status === 503) {
+          latchedUnavailable = { status: response.status, message }
         }
         throw new EmbeddingUnavailableError(message, response.status)
       }
