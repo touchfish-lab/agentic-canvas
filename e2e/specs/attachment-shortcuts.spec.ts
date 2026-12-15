@@ -10,7 +10,7 @@ for (const [action, button] of [
   ['抽屉推荐', 'suggestion'],
 ] as const) {
   test('@F4.9 ' + action + ' 只把共享草稿附件发进本轮', async ({ page }) => {
-    if (action === '右键优化') {
+    if (action === '右键优化' || action === '体检修复') {
       await page.addInitScript(() => {
         const read = File.prototype.text
         File.prototype.text = async function () {
@@ -47,6 +47,14 @@ for (const [action, button] of [
       await page.evaluate(() => window.dispatchEvent(new Event('release-test-file')))
       await expect(optimize).toBeEnabled()
       await expect(optimize).toHaveAttribute('title', /reference.ts/)
+    }
+    if (action === '体检修复') {
+      const fix = page.getByTestId(button)
+      await expect(fix).toBeDisabled()
+      await expect(page.getByTestId('health-capsule-dismiss')).toBeEnabled()
+      await page.evaluate(() => window.dispatchEvent(new Event('release-test-file')))
+      await expect(fix).toBeEnabled()
+      await expect(fix).toHaveAttribute('title', /reference.ts/)
     }
     await expect(bar.getByTitle('移除附件')).toContainText('reference.ts')
     const drawer = page.getByTestId('right-workbench')

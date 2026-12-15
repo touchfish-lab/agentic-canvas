@@ -5,9 +5,10 @@
  * 出现时显示「检出 N 处问题」与非零分类计数，支持悬停高亮问题节点、点击「交给 AI 修复」或关闭本签名。
  */
 
-import { useContext, useEffect, useMemo, useRef } from 'react'
-import { ComposerDraftContext } from '../../agent/panel/useComposerDraft'
+import { useEffect, useMemo, useRef } from 'react'
 import type { CanvasHealthIssue, CanvasHealthIssueKind } from '../../tools/insights/diagnostics'
+
+import { useHealthFixButtons } from './useHealthFixButtons'
 
 export interface HealthCapsuleProps {
   readonly issues: readonly CanvasHealthIssue[]
@@ -34,7 +35,6 @@ export function HealthCapsule({
   onFixIssues,
   onDismiss,
 }: HealthCapsuleProps) {
-  const draft = useContext(ComposerDraftContext)
   const { problemIds, signature, breakdownText } = useMemo(() => {
     const idSet = new Set<string>()
     const counts = new Map<CanvasHealthIssueKind, number>()
@@ -56,6 +56,8 @@ export function HealthCapsule({
       breakdownText: parts.join(' · '),
     }
   }, [issues])
+
+  const fixButtons = useHealthFixButtons()
 
   // 胶囊被空闲状态/运行状态卸载时不会触发 mouseleave：卸载时主动清空高亮，
   // 避免画布上残留 amber 高亮与 data-focused（与归因透镜的瞬态高亮约定一致）
@@ -79,6 +81,7 @@ export function HealthCapsule({
       data-testid="health-capsule"
       data-issue-count={issues.length}
       data-signature={signature}
+      ref={fixButtons}
       role="status"
       aria-live="polite"
       onPointerDown={(event) => event.stopPropagation()}
@@ -99,12 +102,6 @@ export function HealthCapsule({
         type="button"
         className="health-capsule-fix-btn"
         data-testid="health-capsule-fix"
-        disabled={draft?.textAttachment.reading}
-        title={
-          draft?.textAttachment.file
-            ? '本次修复将附带 ' + draft.textAttachment.file.name
-            : undefined
-        }
         onClick={() => onFixIssues(problemIds)}
       >
         交给 AI 修复
