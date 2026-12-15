@@ -12,7 +12,8 @@ for (const mode of ['抽屉', '粘贴转图', '仅文件'] as const) {
   test(
     '@F4.9 ' + mode + '逐字保留代码的首行缩进、内部空行和末尾换行，展开、收起和刷新一致',
     async ({ page }) => {
-      const doc = createEmptyCanvasDocument({ id: 'code-roundtrip' })
+      // 并行用例共用服务端数据库，给每个会话独立的画布 ID，避免刷新时串入另一轮。
+      const doc = createEmptyCanvasDocument({ id: 'code-roundtrip-' + crypto.randomUUID() })
       await openSeededCanvasWorkspace(page, { document: doc })
       if (mode !== '粘贴转图') await ensureRightDrawerOpen(page)
       const input = page.locator('textarea[data-agent-input]')
@@ -52,7 +53,7 @@ for (const mode of ['抽屉', '粘贴转图', '仅文件'] as const) {
 }
 
 test('@F4.9 窄抽屉中单换行分行，宽表格和代码独立滚动，长标识符不拆行', async ({ page }) => {
-  const doc = createEmptyCanvasDocument({ id: 'markdown-reply' })
+  const doc = createEmptyCanvasDocument({ id: 'markdown-reply-' + crypto.randomUUID() })
   const text = [
     '第一条',
     '第二条',
