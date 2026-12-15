@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@components/ui/button'
-import { Dialog, DialogContent, DialogTitle } from '@components/ui/dialog'
+import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@components/ui/dialog'
 import { Input } from '@components/ui/input'
 import { Switch } from '@components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@components/ui/tabs'
@@ -181,7 +181,7 @@ function SettingsModalContent({
 
   return (
     <Dialog open modal={false} onOpenChange={(next) => !next && onClose()}>
-      <div className="settings-scrim" onClick={onClose} aria-hidden="true" />
+      <DialogBackdrop unstyled className="settings-scrim" onClick={onClose} aria-hidden="true" />
       <DialogContent
         unstyled
         ref={panelRef}

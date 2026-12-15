@@ -1,3 +1,5 @@
+import { useComposedRefs } from '@radix-ui/react-compose-refs'
+import { animate } from 'motion/mini'
 import { Dialog as RadixDialog } from 'radix-ui'
 import type {
   ComponentPropsWithoutRef,
@@ -12,6 +14,21 @@ import { cn } from '@lib/utils'
 export const Dialog = RadixDialog.Root
 export const DialogTrigger = RadixDialog.Trigger
 export const DialogClose = RadixDialog.Close
+
+// 只在节点挂载时播放，关闭时交给 Radix 立即释放焦点。
+function enterDialog(element: HTMLDivElement | null, surface: boolean) {
+  if (!element?.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+
+  const animation = animate(
+    element,
+    surface ? { opacity: [0, 1], scale: [0.97, 1] } : { opacity: [0, 1] },
+    { duration: 0.15, ease: [0.22, 1, 0.36, 1] },
+  )
+  return () => animation.cancel()
+}
+
+const enterBackdrop = (element: HTMLDivElement | null) => enterDialog(element, false)
+const enterSurface = (element: HTMLDivElement | null) => enterDialog(element, true)
 
 export interface DialogBackdropProps extends HTMLAttributes<HTMLDivElement> {
   readonly ref?: Ref<HTMLDivElement>
@@ -29,7 +46,7 @@ export function DialogBackdrop({
 }: DialogBackdropProps) {
   return (
     <div
-      ref={ref}
+      ref={useComposedRefs(ref, enterBackdrop)}
       role="presentation"
       className={cn(
         !unstyled && 'fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4',
@@ -59,13 +76,12 @@ export function DialogContent({
 }: DialogContentProps) {
   return (
     <RadixDialog.Content
-      ref={ref}
+      ref={useComposedRefs(ref, enterSurface)}
       aria-modal="true"
       className={cn(
         !unstyled &&
           'relative w-full rounded-[10px] border border-[var(--ac-line-strong)] bg-[var(--ac-elevated)] text-[var(--ac-text)] shadow-[var(--ac-shadow)] outline-none',
         className,
-        'overlay-surface motion-reduce:transition-none motion-reduce:animate-none',
       )}
       {...props}
     >
