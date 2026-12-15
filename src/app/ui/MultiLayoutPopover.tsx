@@ -8,6 +8,7 @@
  * - 一键智能整理（横向成行 / 纵向成列 / 紧凑网格）
  */
 
+import type { FlowArrangeDirection } from '../../canvas/layout/dagArrange'
 import type { MultiAlignMode, SizeMatchMode, TidyArrangeMode } from './layoutHelpers'
 import '../styles/smart-arrange.css'
 
@@ -16,6 +17,10 @@ export interface MultiLayoutPopoverProps {
   readonly onAlign: (mode: MultiAlignMode) => void
   readonly onMatchSize: (mode: SizeMatchMode) => void
   readonly onTidyArrange: (mode: TidyArrangeMode) => void
+  /** 按选区内连线做分层排版；不传则不展示流向分组 */
+  readonly onFlowArrange?: (direction: FlowArrangeDirection) => void
+  /** 选区内是否有可用连线。没有时两个流向按钮禁用 */
+  readonly flowAvailable?: boolean
 }
 
 export function MultiLayoutPopover({
@@ -23,6 +28,8 @@ export function MultiLayoutPopover({
   onAlign,
   onMatchSize,
   onTidyArrange,
+  onFlowArrange,
+  flowAvailable = false,
 }: MultiLayoutPopoverProps) {
   const canDistribute = nodeCount >= 3
 
@@ -183,6 +190,39 @@ export function MultiLayoutPopover({
           </button>
         </div>
       </div>
+
+      {onFlowArrange !== undefined && (
+        <div className="selbar-layout-section">
+          <div className="selbar-layout-section-head">
+            <span>流向排版</span>
+            <span className="selbar-layout-hint">
+              {flowAvailable ? '按连线分层' : '选区内需要有连线'}
+            </span>
+          </div>
+          <div className="selbar-layout-grid-2">
+            <button
+              type="button"
+              className="selbar-layout-action is-highlight"
+              data-testid="layout-flow-lr"
+              disabled={!flowAvailable}
+              title={flowAvailable ? '按连线从左到右分层' : '选区内需要有连线'}
+              onClick={() => onFlowArrange('LR')}
+            >
+              横向流向
+            </button>
+            <button
+              type="button"
+              className="selbar-layout-action is-highlight"
+              data-testid="layout-flow-tb"
+              disabled={!flowAvailable}
+              title={flowAvailable ? '按连线从上到下分层' : '选区内需要有连线'}
+              onClick={() => onFlowArrange('TB')}
+            >
+              纵向流向
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

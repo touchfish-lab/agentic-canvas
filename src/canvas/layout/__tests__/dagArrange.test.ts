@@ -1,0 +1,230 @@
+/**
+ * 流向分层排版（issue #295）：链、分叉、汇合、菱形、环、孤立点、
+ * 多连通分量、画板边界与确定性。
+ */
+
+import { describe, expect, it } from 'vitest'
+import type {
+  CanvasElement,
+  ConnectorElement,
+  SceneElement,
+  ShapeElement,
+} from '../../../shared/element'
+import {
+  FLOW_LAYER_GAP,
+  FLOW_NODE_GAP,
+  computeFlowLayoutUpdates,
+  type FlowArrangeDirection,
+  type FlowLayoutUpdate,
+} from '../dagArrange'
+
+function shape(id: string, x: number, y: number, width = 80, height = 40): ShapeElement {
+  return {
+    id,
+    type: 'shape',
+    shapeKind: 'rectangle',
+    position: { x, y },
+    size: { width, height },
+    text: id,
+    style: {},
+  }
+}
+
+function connector(fromId: string, toId: string): ConnectorElement {
+  return {
+    id: `${fromId}-${toId}`,
+    type: 'connector',
+    fromId,
+    toId,
+    position: { x: 0, y: 0 },
+    size: { width: 0, height: 0 },
+    style: {},
+  }
+}
+
+function scene(): SceneElement {
+  return {
+    id: 'scene-1',
+    type: 'scene',
+    template: 'timeline',
+    spec: {},
+    title: '场景',
+    position: { x: 10, y: 10 },
+    size: { width: 200, height: 120 },
+    style: {},
+  }
+}
+
+function apply(
+  nodes: readonly CanvasElement[],
+  updates: readonly FlowLayoutUpdate[],
+): Map<string, { x: number; y: number; width: number; height: number }> {
+  const positions = new Map(
+    nodes
+      .filter((node) => node.type !== 'connector' && node.type !== 'scene')
+      .map((node) => [
+        node.id,
+        {
+          x: node.position.x,
+          y: node.position.y,
+          width: node.size.width,
+          height: node.size.height,
+        },
+      ]),
+  )
+  for (const update of updates) {
+    const current = positions.get(update.elementId)
+    if (current === undefined) continue
+    positions.set(update.elementId, { ...current, ...update.patch.position })
+  }
+  return positions
+}
+
+function layout(
+  nodes: readonly CanvasElement[],
+  edges: readonly ConnectorElement[],
+  direction: FlowArrangeDirection,
+) {
+  const updates = computeFlowLayoutUpdates(nodes, edges, direction)
+  return { updates, placed: apply(nodes, updates) }
+}
+
+function overlaps(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+function expectNoOverlap(
+  placed: Map<string, { x: number; y: number; width: number; height: number }>,
+) {
+  const boxes = [...placed.values()]
+  for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      expect(overlaps(boxes[i]!, boxes[j]!)).toBe(false)
+    }
+  }
+}
+
+function expectInsideBoard(
+  placed: Map<string, { x: number; y: number; width: number; height: number }>,
+  width = 1200,
+  height = 800,
+) {
+  for (const box of placed.values()) {
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.y).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(width)
+    expect(box.y + box.height).toBeLessThanOrEqual(height)
+  }
+}
+
+describe('computeFlowLayoutUpdates 流向分层（#295）', () => {
+  it('横向链：终点在起点右侧，同层间距固定，且不移动连线与场景', () => {
+    const nodes = [
+      shape('a', 400, 200),
+      shape('b', 80, 360),
+      shape('c', 220, 40),
+      connector('a', 'b'),
+      connector('b', 'c'),
+      scene(),
+    ]
+    const { updates, placed } = layout(nodes, [connector('a', 'b'), connector('b', 'c')], 'LR')
+    expect(placed.get('b')!.x).toBeGreaterThan(placed.get('a')!.x + placed.get('a')!.width)
+    expect(placed.get('c')!.x).toBeGreaterThan(placed.get('b')!.x + placed.get('b')!.width)
+    expect(placed.get('b')!.x - (placed.get('a')!.x + placed.get('a')!.width)).toBe(FLOW_LAYER_GAP)
+    expect(updates.map((update) => update.elementId)).not.toContain('a-b')
+    expect(updates.map((update) => update.elementId)).not.toContain('scene-1')
+    expectNoOverlap(placed)
+    expectInsideBoard(placed)
+  })
+
+  it('纵向链：终点在起点下方', () => {
+    const nodes = [shape('a', 100, 400), shape('b', 500, 40), shape('c', 40, 200)]
+    const edges = [connector('a', 'b'), connector('b', 'c')]
+    const { placed } = layout(nodes, edges, 'TB')
+    expect(placed.get('b')!.y).toBeGreaterThan(placed.get('a')!.y + placed.get('a')!.height)
+    expect(placed.get('c')!.y).toBeGreaterThan(placed.get('b')!.y + placed.get('b')!.height)
+    expect(placed.get('b')!.y - (placed.get('a')!.y + placed.get('a')!.height)).toBe(FLOW_LAYER_GAP)
+  })
+
+  it('分叉与汇合：同层元素等距，菱形终点在最后一层', () => {
+    const nodes = [
+      shape('a', 40, 40),
+      shape('b', 300, 20),
+      shape('c', 20, 300),
+      shape('d', 400, 400),
+    ]
+    const edges = [
+      connector('a', 'b'),
+      connector('a', 'c'),
+      connector('b', 'd'),
+      connector('c', 'd'),
+    ]
+    const { placed } = layout(nodes, edges, 'LR')
+    const b = placed.get('b')!
+    const c = placed.get('c')!
+    expect(b.x).toBe(c.x)
+    expect(b.x).toBeGreaterThan(placed.get('a')!.x)
+    expect(placed.get('d')!.x).toBeGreaterThan(b.x)
+    const upper = b.y <= c.y ? b : c
+    const lower = b.y <= c.y ? c : b
+    expect(lower.y - (upper.y + upper.height)).toBe(FLOW_NODE_GAP)
+    expectNoOverlap(placed)
+  })
+
+  it('环路给出确定性结果且不抛错', () => {
+    const nodes = [shape('a', 100, 100), shape('b', 240, 180), shape('c', 80, 260)]
+    const edges = [connector('a', 'b'), connector('b', 'c'), connector('c', 'a')]
+    const first = computeFlowLayoutUpdates(nodes, edges, 'LR')
+    const second = computeFlowLayoutUpdates(nodes, edges, 'LR')
+    expect(second).toEqual(first)
+    expect(first.length).toBeGreaterThan(0)
+    expectNoOverlap(apply(nodes, first))
+  })
+
+  it('孤立点与另一个连通分量一起排开，且不互相重叠', () => {
+    const nodes = [
+      shape('a', 100, 100),
+      shape('b', 260, 100),
+      shape('lone', 400, 300),
+      shape('p', 80, 420),
+      shape('q', 200, 420),
+    ]
+    const edges = [connector('a', 'b'), connector('p', 'q')]
+    const { placed } = layout(nodes, edges, 'LR')
+    expect(placed.get('b')!.x).toBeGreaterThan(placed.get('a')!.x)
+    expect(placed.get('q')!.x).toBeGreaterThan(placed.get('p')!.x)
+    expect(placed.has('lone')).toBe(true)
+    expectNoOverlap(placed)
+    expectInsideBoard(placed)
+  })
+
+  it('同一输入多次计算结果完全一致，位置不变的元素不产生补丁', () => {
+    const nodes = [shape('a', 120, 160), shape('b', 280, 160)]
+    const edges = [connector('a', 'b')]
+    const first = computeFlowLayoutUpdates(nodes, edges, 'LR')
+    expect(computeFlowLayoutUpdates(nodes, edges, 'LR')).toEqual(first)
+    const moved = nodes.map((node) => {
+      const update = first.find((item) => item.elementId === node.id)
+      if (update === undefined || node.type === 'connector' || node.type === 'scene') return node
+      return { ...node, position: update.patch.position }
+    })
+    expect(computeFlowLayoutUpdates(moved, edges, 'LR')).toEqual([])
+  })
+
+  it('靠近画板边缘时整组夹进画板，元素仍不重叠', () => {
+    const nodes = [
+      shape('a', 1000, 40, 100, 40),
+      shape('b', 1080, 80, 100, 40),
+      shape('c', 1100, 200, 100, 40),
+    ]
+    const edges = [connector('a', 'b'), connector('b', 'c')]
+    const { placed } = layout(nodes, edges, 'LR')
+    expect(placed.get('c')!.x).toBeGreaterThan(placed.get('b')!.x)
+    expect(placed.get('b')!.x).toBeGreaterThan(placed.get('a')!.x)
+    expectNoOverlap(placed)
+    expectInsideBoard(placed)
+  })
+})

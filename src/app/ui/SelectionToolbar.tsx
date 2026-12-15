@@ -16,6 +16,7 @@ import {
 } from 'react'
 import { flushSync } from 'react-dom'
 import { CANVAS_COLOR_PRESETS, type CanvasColorPreset } from '../../canvas/renderer/theme'
+import { computeFlowLayoutUpdates, type FlowArrangeDirection } from '../../canvas/layout/dagArrange'
 import type { CanvasElement, ConnectorElement } from '../../shared/element'
 import { ConnectorToolbarSection } from './ConnectorToolbarSection'
 import { CopyIcon, HistoryIcon, MoreHorizontalIcon, SparklesIcon, TrashIcon } from './icons'
@@ -51,6 +52,8 @@ export interface SelectionToolbarProps {
   readonly onReverseConnectors?: (connectors: readonly ConnectorElement[]) => void
   /** 打开单选连线行内文字标签编辑 */
   readonly onEditConnectorLabel?: (connectorId: string) => void
+  /** 两端都落在当前选区内的连线，供流向分层排版使用 */
+  readonly flowConnectors?: readonly ConnectorElement[]
 }
 
 /** 工具条与「更多」弹层共用的色板（前 6 个预设色） */
@@ -77,6 +80,7 @@ function SelectionToolbarContent({
   onFocusCommandBar,
   onReverseConnectors,
   onEditConnectorLabel,
+  flowConnectors,
 }: SelectionToolbarProps) {
   const [moreOpen, setMoreOpen] = useState(false)
   const [layoutOpen, setLayoutOpen] = useState(false)
@@ -127,6 +131,15 @@ function SelectionToolbarContent({
 
   const tidySelection = (mode: TidyArrangeMode) => {
     const updates = computeTidyArrangeUpdates(nodeSelection, mode)
+    if (updates.length > 0) onUpdateElements(updates)
+  }
+
+  const nodeIds = new Set(nodeSelection.map((element) => element.id))
+  const flowAvailable = (flowConnectors ?? []).some(
+    (connector) => nodeIds.has(connector.fromId) && nodeIds.has(connector.toId),
+  )
+  const flowArrange = (direction: FlowArrangeDirection) => {
+    const updates = computeFlowLayoutUpdates(nodeSelection, flowConnectors ?? [], direction)
     if (updates.length > 0) onUpdateElements(updates)
   }
 
@@ -515,6 +528,8 @@ function SelectionToolbarContent({
           onAlign={alignSelection}
           onMatchSize={matchSelectionSize}
           onTidyArrange={tidySelection}
+          onFlowArrange={flowArrange}
+          flowAvailable={flowAvailable}
         />
       )}
 
