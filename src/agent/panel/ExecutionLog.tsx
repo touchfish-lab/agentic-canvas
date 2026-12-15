@@ -10,7 +10,7 @@
  * - 展开后的卡片保留「受影响元素」可点击高亮 Chip、默认折叠的「查看结果」与「入参」明细。
  */
 
-import { useState, type MouseEvent } from 'react'
+import { memo, useState, type MouseEvent } from 'react'
 import { affectedIdsForEpisode, attributionKindForEpisode } from '../../canvas/attributionHighlight'
 import type { AttributionKind } from '../../canvas/attribution'
 import type { AgentPanelDeps, ExecutionRecordEntry } from './types'
@@ -69,7 +69,7 @@ export function LiveExecutionStatusRow({
   )
 }
 
-export function EpisodeExecutionGroup({
+export const EpisodeExecutionGroup = memo(function EpisodeExecutionGroup({
   episode,
   episodeNumber,
   records,
@@ -223,9 +223,9 @@ export function EpisodeExecutionGroup({
       )}
     </article>
   )
-}
+})
 
-export function ExecutionLog({
+export const ExecutionLog = memo(function ExecutionLog({
   records,
   episodes,
   onHighlight,
@@ -313,9 +313,9 @@ export function ExecutionLog({
       })}
     </section>
   )
-}
+})
 
-export function RecordCard({
+export const RecordCard = memo(function RecordCard({
   record,
   stepNumber,
   maxDurationMs = 0,
@@ -420,7 +420,7 @@ export function RecordCard({
         <div className="exec-duration-bar-track" data-testid="exec-duration-bar" aria-hidden="true">
           <div
             className={`exec-duration-bar-fill is-${record.status}`}
-            style={{ width: `${durationPercent}%` }}
+            style={{ transform: `scaleX(${durationPercent / 100})` }}
           />
         </div>
       )}
@@ -483,4 +483,4 @@ export function RecordCard({
       </details>
     </div>
   )
-}
+})
