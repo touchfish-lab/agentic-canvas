@@ -7,7 +7,6 @@ import type { ModelOptionGroup } from '../agent/panel/ComposerControls'
 
 import {
   memo,
-  useLayoutEffect,
   createContext,
   useCallback,
   useContext,
