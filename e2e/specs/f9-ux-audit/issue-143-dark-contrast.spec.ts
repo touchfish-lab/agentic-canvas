@@ -239,7 +239,7 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
       const templateLabels = page.locator(
         '[data-testid="command-bar-launcher"] .command-bar-template-link',
       )
-      await expect(templateLabels).toHaveText(['流程图', '架构图', '思维导图'])
+      await expect(templateLabels).toHaveText(['流程图', '架构图', '思维导图', '更多模板…'])
       for (const label of await templateLabels.all()) {
         await measure(
           label,
