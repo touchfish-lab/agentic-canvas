@@ -78,6 +78,17 @@ export function summarizeEpisodeRecords(
 ): EpisodeExecutionSummary {
   const affectedSet = new Set<string>()
   const failed = new Set<string>()
+  // 同名工具可能修改另一批元素，不能仅按工具名抵消此前的失败。
+  const retryKey = (record: ExecutionRecordEntry) =>
+    JSON.stringify([
+      record.episode,
+      record.toolName,
+      record.input
+        ? JSON.stringify(record.input)
+        : record.inputSummary.length < 120
+          ? record.inputSummary
+          : record.callId,
+    ])
   let hasMutation = false
   let hasRunning = false
   let totalDurationMs = 0
@@ -91,9 +102,9 @@ export function summarizeEpisodeRecords(
     if (record.status === 'running') {
       hasRunning = true
     } else if (record.status === 'failure' || (record.result !== undefined && !record.result.ok)) {
-      failed.add(record.toolName)
+      failed.add(retryKey(record))
     } else if (record.status === 'success' && record.result?.ok === true) {
-      failed.delete(record.toolName)
+      if (failed.size) failed.delete(retryKey(record))
       if (record.result.transaction !== undefined) {
         hasMutation = true
       }
@@ -188,7 +199,7 @@ export function deriveLiveExecutionStatus(
     ...(['web_search', 'research_web'].includes(target.toolName)
       ? {
           query: target.inputSummary
-            .match(/"(?:query|keyword|topic)"\s*:\s*"([^"]+)/)?.[1]
+            .match(/(?:"(?:query|keyword|topic)"\s*:|"queries"\s*:\s*\[)\s*"([^"]+)/)?.[1]
             ?.slice(0, 48),
         }
       : {}),
@@ -361,6 +372,7 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
             ...records[index]!,
             toolName: event.call.toolName,
             inputSummary: JSON.stringify(event.call.input).slice(0, 120),
+            input: event.call.input,
             status: event.result.ok ? 'success' : 'failure',
             result: event.result,
             ...(event.step === undefined ? {} : { step: event.step }),
@@ -417,7 +429,7 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
 // 只处理助手自然语言，保留用户请求与代码块。
 export function visibleReply(text: string) {
   return text
-    .split(/(```[\s\S]*?```)/g)
+    .split(/(```[\s\S]*?```|`[^`\n]+`)/g)
     .map((s, i) =>
       i % 2
         ? s

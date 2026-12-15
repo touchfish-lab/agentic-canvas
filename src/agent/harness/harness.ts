@@ -567,11 +567,12 @@ export class AgentHarness {
               input,
             )
 
+            const decision = convergence(effectiveCall, result)
             yield this.emit({
               kind: 'tool-finished',
               turnId,
               call: effectiveCall,
-              result,
+              result: decision.result,
               step: this.currentStep,
               durationMs,
             })
@@ -587,7 +588,6 @@ export class AgentHarness {
               return
             }
 
-            const decision = convergence(effectiveCall, result)
             const errorSig = toolErrorSignature(effectiveCall, result)
             if (errorSig === null) {
               consecutiveErrorSig = null
@@ -602,7 +602,7 @@ export class AgentHarness {
             if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
               const errMessage = result.ok ? '' : result.message
               const reasonMsg = decision.stop
-                ? '反复修改同一批元素，已停止本轮，请确认后继续。'
+                ? decision.reason
                 : `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
               yield this.emit({
                 kind: 'guard-triggered',
@@ -950,11 +950,12 @@ export class AgentHarness {
                 input,
               )
 
+              const decision = convergence(effectiveCall, result)
               yield this.emit({
                 kind: 'tool-finished',
                 turnId,
                 call: effectiveCall,
-                result,
+                result: decision.result,
                 step,
                 durationMs,
               })
@@ -970,7 +971,6 @@ export class AgentHarness {
                 return
               }
 
-              const decision = convergence(effectiveCall, result)
               const errorSig = toolErrorSignature(effectiveCall, result)
               if (errorSig === null) {
                 consecutiveErrorSig = null
@@ -993,7 +993,7 @@ export class AgentHarness {
               if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
                 const errMessage = result.ok ? '' : result.message
                 loopDetectedMessage = decision.stop
-                  ? '反复修改同一批元素，已停止本轮，请确认后继续。'
+                  ? decision.reason
                   : `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
               }
               break

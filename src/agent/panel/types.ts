@@ -101,6 +101,8 @@ export interface ExecutionRecordEntry {
   readonly toolName: string
   readonly episode: string
   readonly turnId?: string
+  /** 仅用于同轮重试比对，保留原始引用，不显示完整参数。 */
+  readonly input?: Readonly<Record<string, unknown>>
   /** 入参摘要(JSON 截断展示) */
   readonly inputSummary: string
   readonly status: 'running' | 'success' | 'failure'

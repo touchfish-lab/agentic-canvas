@@ -68,6 +68,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private planner: StepPlanner = planStep
   private generatedSummary: string | undefined
   private overflowSummaryAttempted = false
+  private recoveryUsed = false
   private overflowDropUsed = false
   private forceCompaction = false
   private systemContext: string | undefined
@@ -167,6 +168,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     this.active = true
     this.stepMode = true
     const episode = createEpisodeId()
+    this.recoveryUsed = false
     this.turnEpisode = episode
     this.systemContext = input.context
     this.contextHash = input.contextHash
@@ -207,7 +209,6 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   }
 
   async *streamStep(): AsyncIterable<StepStreamEvent> {
-    let retried = false
     while (true) {
       const prepared = this.preparedStep
       this.preparedStep = undefined
@@ -222,6 +223,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
 
       const textChunks: string[] = []
       const calls: ToolCall[] = []
+      let emittedArgs = false
       let thinkingOpen = false
       try {
         for await (const event of this.adapter.stream({
@@ -243,6 +245,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
             textChunks.push(event.text)
             yield { kind: 'text-delta', text: event.text }
           } else if (event.kind === 'tool-call-args-delta') {
+            emittedArgs = true
             if (thinkingOpen) {
               thinkingOpen = false
               yield { kind: 'thinking-done' }
@@ -282,8 +285,15 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         const transient =
           /中断|interrupted|\b50[234]\b/i.test(detail) ||
           [502, 503, 504].includes(Number((error as { status?: number })?.status))
-        if (!retried && !textChunks.length && !this.signal?.aborted && (invalid || transient)) {
-          retried = true
+        if (
+          !this.recoveryUsed &&
+          !textChunks.length &&
+          !calls.length &&
+          !emittedArgs &&
+          !this.signal?.aborted &&
+          (invalid || transient)
+        ) {
+          this.recoveryUsed = true
           if (thinkingOpen) yield { kind: 'thinking-done' }
           await new Promise((resolve) => setTimeout(resolve, 250))
           this.preparedStep = invalid
@@ -297,6 +307,8 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
                 },
               }
             : prepared
+          // 交回 Harness 检查整轮超时和取消，再发起重试。
+          yield { kind: 'request', request: this.preparedStep.request }
           continue
         }
         if (this.isContextOverflow(error) && !this.overflowSummaryAttempted) {

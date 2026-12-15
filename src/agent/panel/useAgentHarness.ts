@@ -600,6 +600,7 @@ export function useAgentHarness(
                     ...record,
                     toolName: event.call.toolName,
                     inputSummary: summarizeInput(event.call.input),
+                    input: event.call.input,
                     status: event.result.ok ? 'success' : 'failure',
                     result: event.result,
                     ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
