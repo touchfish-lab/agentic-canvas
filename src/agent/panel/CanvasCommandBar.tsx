@@ -231,6 +231,7 @@ export function CanvasCommandBar({
     setActiveSkill,
     mentionedElementIds: manualMentionIds,
     setMentionedElementIds: setManualMentionIds,
+    textAttachment,
   } = useComposerDraft()
   const [imageError, setImageError] = useState<string | null>(null)
   const [launcherHint, setLauncherHint] = useState<string | null>(null)
@@ -253,7 +254,7 @@ export function CanvasCommandBar({
   }>({ key: '', ids: [] })
 
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const attachment = useTextAttachment()
+  const attachment = useTextAttachment(textAttachment)
   const importInputRef = useRef<HTMLInputElement>(null)
   const isCollapsed = !isEmptyCanvas && effectiveCollapsed
   const isMultiline = isEmptyCanvas || multilineExpanded
@@ -600,6 +601,7 @@ export function CanvasCommandBar({
       skill: activeSkill,
       mentionedElements: effectiveReferencedElements,
     })
+    if (attachment.reading) return
     if (composed === '' && images.length === 0 && !attachment.file) return
     dispatchPrompt(attachment.compose(composed), images, effectiveReferencedElements)
     attachment.clear()
@@ -686,6 +688,7 @@ export function CanvasCommandBar({
     selectedIds.length > 0
 
   const canSend =
+    !attachment.reading &&
     !locked &&
     (attachment.file !== null ||
       input.trim() !== '' ||

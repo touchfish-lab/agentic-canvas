@@ -551,13 +551,14 @@ function AgentPanelView({
     setActiveSkill,
     mentionedElementIds,
     setMentionedElementIds,
+    textAttachment,
   } = useComposerDraft()
   const [imageError, setImageError] = useState<string | null>(null)
   const [popupMode, setPopupMode] = useState<ComposerPopupMode>('closed')
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null)
   const panelRootRef = useRef<HTMLElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const attachment = useTextAttachment()
+  const attachment = useTextAttachment(textAttachment)
   const importInputRef = useRef<HTMLInputElement>(null)
   const { composerInputRef, caret, setSelection, restoreRef } = useComposerInput(input)
   const contextControlRef = useRef<AddContextControlHandle>(null)
@@ -801,6 +802,7 @@ function AgentPanelView({
       skill: activeSkill,
       mentionedElements,
     })
+    if (attachment.reading) return
     if (composed === '' && images.length === 0 && !attachment.file) return
     if (input.trim() && !entries.some((entry) => entry.kind === 'user'))
       onFirstPrompt?.(input.trim())
@@ -1443,6 +1445,7 @@ function AgentPanelView({
                 aria-label="发送"
                 disabled={
                   locked ||
+                  attachment.reading ||
                   (input.trim() === '' &&
                     !attachment.file &&
                     images.length === 0 &&

@@ -1,35 +1,63 @@
-import { createContext, useLayoutEffect, useRef, useContext, useMemo, useState } from 'react'
+import { createContext, useLayoutEffect, useRef, useContext, useState } from 'react'
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { CanvasSkill } from '../skills/catalog'
 
+function useAttachmentDraft() {
+  const version = useRef(0)
+  const [attachmentState, setAttachmentState] = useState<{
+    file: { name: string; text: string } | null
+    error: string
+    reading: boolean
+  }>({ file: null, error: '', reading: false })
+  const setError = (message: string) =>
+    setAttachmentState({ file: null, error: message, reading: false })
+  function clear() {
+    version.current++
+    setError('')
+  }
+  async function read(f: File) {
+    const token = ++version.current
+    if (
+      !/\.(?:[jt]sx?|py|go|rs|java|md|txt|json|ya?ml|sql|css|html|csv|c|cpp|sh)$/i.test(f.name) ||
+      f.size > 128 * 1024
+    ) {
+      setError('请选择 128 KB 以内的代码或文本文件')
+      return
+    }
+    setAttachmentState({ file: null, error: '', reading: true })
+    try {
+      const text = await f.text()
+      if (token !== version.current) return
+      if (!text.trim() || text.includes('\0') || text.length > 32000) {
+        setError('请使用非空纯文本，最多 32000 字符')
+        return
+      }
+      setAttachmentState({ file: { name: f.name, text }, error: '', reading: false })
+    } catch {
+      if (token === version.current) setError('无法读取文本文件')
+    }
+  }
+  return { ...attachmentState, clear, read }
+}
+
 /** 同一画布的底栏、助手抽屉与全屏对话共享草稿。独立挂载时使用本地草稿。 */
 function useLocalDraft() {
+  const textAttachment = useAttachmentDraft()
   const [input, setInput] = useState('')
   const [images, setImages] = useState<readonly AgentImage[]>([])
   const [activeSkill, setActiveSkill] = useState<CanvasSkill | null>(null)
   const [mentionedElementIds, setMentionedElementIds] = useState<readonly string[]>([])
-  return useMemo(
-    () => ({
-      input,
-      setInput,
-      images,
-      setImages,
-      activeSkill,
-      setActiveSkill,
-      mentionedElementIds,
-      setMentionedElementIds,
-    }),
-    [
-      input,
-      setInput,
-      images,
-      setImages,
-      activeSkill,
-      setActiveSkill,
-      mentionedElementIds,
-      setMentionedElementIds,
-    ],
-  )
+  return {
+    textAttachment,
+    input,
+    setInput,
+    images,
+    setImages,
+    activeSkill,
+    setActiveSkill,
+    mentionedElementIds,
+    setMentionedElementIds,
+  }
 }
 
 export const ComposerDraftContext = createContext<ReturnType<typeof useLocalDraft> | null>(null)

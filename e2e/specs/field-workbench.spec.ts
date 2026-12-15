@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { ensureRightDrawerOpen, sendPromptInRightAgent } from '../helpers/workbench'
 
-test('附加代码文件后可在对话展开全部 115 行', async ({ page }) => {
+test('@F4.9 附加代码文件后可在对话展开全部 115 行', async ({ page }) => {
   await page.goto('/')
   await ensureRightDrawerOpen(page)
   const drawer = page.getByTestId('right-workbench')
@@ -25,7 +25,7 @@ for (const [name, total] of [
   ['路线图', 11],
   ['泳道图', 23],
 ] as const) {
-  test(name + '离线建图与适配', async ({ page }) => {
+  test('@F2.1 ' + name + '离线建图与适配', async ({ page }) => {
     await page.goto('/')
     await sendPromptInRightAgent(page, '生成' + name)
     const elements = page.locator('.canvas-frame svg g[data-element-id]')
@@ -45,3 +45,27 @@ for (const [name, total] of [
     await expect(ai).toContainText('11')
   })
 }
+
+test('@F4.9 破冰卡附件随草稿进入抽屉，发送后不会带入下一轮', async ({ page }) => {
+  await page.goto('/')
+  const launcher = page.getByTestId('command-bar-launcher')
+  await launcher.locator('textarea').fill('请解释文件')
+  await launcher.getByTestId('code-attachment').setInputFiles({
+    name: 'demo.ts',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('// sample-329'),
+  })
+  await expect(launcher.getByTitle('移除附件')).toContainText('demo.ts')
+  await ensureRightDrawerOpen(page)
+  const drawer = page.getByTestId('right-workbench')
+  await expect(drawer.getByTitle('移除附件')).toContainText('demo.ts')
+  const input = drawer.locator('textarea[data-agent-input]')
+  await expect(input).toHaveValue('请解释文件')
+  await input.press('Enter')
+  const bubble = drawer.locator('.user-bubble').last()
+  await expect(bubble).toContainText('sample-329')
+  await expect(page.getByTitle('移除附件')).toHaveCount(0)
+  await sendPromptInRightAgent(page, '继续说明')
+  await expect(bubble).toContainText('继续说明')
+  await expect(bubble).not.toContainText('sample-329')
+})
