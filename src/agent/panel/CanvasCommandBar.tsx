@@ -1,4 +1,4 @@
-import { useComposerDraft } from './useComposerDraft'
+import { useComposerInput, useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 /**
  * 统一画布指令栏（issue #192）：全应用唯一的画布主 Agent 输入入口，挂载于 `WorkbenchShell.commandBar` 插槽。
@@ -38,6 +38,7 @@ import {
 } from './ContextComposerBar'
 import { detectInlineTrigger, inlineTriggerKey, stripInlineTrigger } from './contextTrigger'
 import {
+  AlertIcon,
   ChevronIcon,
   ExpandLinesIcon,
   PanelRightIcon,
@@ -46,6 +47,7 @@ import {
   SparklesIcon,
   StopIcon,
 } from './icons'
+import { parseProviderFailureMessage } from '../runtime/providerErrors'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import { LAUNCHER_PASTE_PROMPT_PREFIX } from './commandBarPrompt'
 import { LiveExecutionStatusRow } from './ExecutionLog'
@@ -210,6 +212,8 @@ export function CanvasCommandBar({
     send,
     steer,
     pendingSteers,
+    retry,
+    canRetry,
     stop,
     notice,
     diagnostics,
@@ -229,6 +233,7 @@ export function CanvasCommandBar({
   } = useComposerDraft()
   const [imageError, setImageError] = useState<string | null>(null)
   const [launcherHint, setLauncherHint] = useState<string | null>(null)
+  const [dismissedErrorId, setDismissedErrorId] = useState<string | null>(null)
   const [internalCollapsed, setInternalCollapsed] = useState(false)
   const effectiveCollapsed = collapsedProp ?? internalCollapsed
   const setCollapsed = useCallback(
@@ -248,7 +253,13 @@ export function CanvasCommandBar({
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
-  const composerInputRef = useRef<HTMLTextAreaElement>(null)
+  const isCollapsed = !isEmptyCanvas && effectiveCollapsed
+  const isMultiline = isEmptyCanvas || multilineExpanded
+  const { composerInputRef, caret, setSelection, restoreRef } = useComposerInput(
+    input,
+    isCollapsed,
+    isMultiline,
+  )
   const contextControlRef = useRef<AddContextControlHandle>(null)
   const pastedInLauncherRef = useRef(false)
 
@@ -384,7 +395,7 @@ export function CanvasCommandBar({
   }, [effectiveReferencedIds, onActiveContextRefsChange])
 
   const composerBlocked = busy || locked || pendingApproval !== null
-  const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, true)
+  const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, true, caret)
   const triggerKey = inlineTriggerKey(inlineTrigger)
   const inlineActive = inlineTrigger !== null && dismissedTriggerKey !== triggerKey
   const effectivePopupMode: ComposerPopupMode = composerBlocked
@@ -418,26 +429,36 @@ export function CanvasCommandBar({
           : [...current, element.id]
       })
       if (inlineActive && inlineTrigger !== null) {
+        restoreRef.current = inlineTrigger.startIndex
         setInput((current) => stripInlineTrigger(current, inlineTrigger))
       }
       setDismissedTriggerKey(null)
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger, popupMode, setInput, setManualMentionIds],
+    [
+      composerInputRef,
+      restoreRef,
+      inlineActive,
+      inlineTrigger,
+      popupMode,
+      setInput,
+      setManualMentionIds,
+    ],
   )
 
   const handleSelectSkill = useCallback(
     (skill: CanvasSkill) => {
       setActiveSkill(skill)
       if (inlineActive && inlineTrigger !== null) {
+        restoreRef.current = inlineTrigger.startIndex
         setInput((current) => stripInlineTrigger(current, inlineTrigger))
       }
       setDismissedTriggerKey(null)
       setPopupMode('closed')
       composerInputRef.current?.focus()
     },
-    [inlineActive, inlineTrigger, setInput, setActiveSkill],
+    [composerInputRef, restoreRef, inlineActive, inlineTrigger, setInput, setActiveSkill],
   )
 
   const handleHoverElement = useCallback(
@@ -542,7 +563,14 @@ export function CanvasCommandBar({
         dispatchPrompt(composed, [], refs)
       },
     }),
-    [composerBlocked, dispatchPrompt, elementById, setCollapsed, setManualMentionIds],
+    [
+      composerInputRef,
+      composerBlocked,
+      dispatchPrompt,
+      elementById,
+      setCollapsed,
+      setManualMentionIds,
+    ],
   )
 
   const handleSubmit = () => {
@@ -632,6 +660,19 @@ export function CanvasCommandBar({
     [liveStatus, records],
   )
 
+  const latestError = useMemo(() => {
+    if (busy || liveStatusMirroredInDrawer || entries.length === 0) return null
+    const last = entries[entries.length - 1]
+    return last?.kind === 'error' ? last : null
+  }, [busy, entries, liveStatusMirroredInDrawer])
+
+  const activeError =
+    latestError !== null && dismissedErrorId !== latestError.id ? latestError : null
+  const activeErrorFailure = useMemo(
+    () => (activeError === null ? null : parseProviderFailureMessage(activeError.message)),
+    [activeError],
+  )
+
   const showQuickActions =
     !isEmptyCanvas &&
     !busy &&
@@ -640,8 +681,6 @@ export function CanvasCommandBar({
     effectiveReferencedElements.length > 0 &&
     selectedIds.length > 0
 
-  const isCollapsed = !isEmptyCanvas && effectiveCollapsed
-  const isMultiline = isEmptyCanvas || multilineExpanded || input.includes('\n')
   const canSend =
     !locked &&
     (input.trim() !== '' ||
@@ -654,6 +693,7 @@ export function CanvasCommandBar({
       effectiveReferencedElements.length > 0
         ? ` · 已选 ${effectiveReferencedElements.length} 项`
         : ''
+    const hasCollapsedError = !busy && activeError !== null
     return (
       <div
         className="canvas-command-bar is-collapsed"
@@ -664,18 +704,22 @@ export function CanvasCommandBar({
       >
         <button
           type="button"
-          className="command-bar-collapsed-pill"
+          className={`command-bar-collapsed-pill${hasCollapsedError ? ' has-error' : ''}`}
           data-testid="command-bar-expand-pill"
           aria-label="展开底部 AI 指令栏"
-          title="展开底部 AI 指令栏"
+          title={
+            hasCollapsedError
+              ? (activeErrorFailure?.headline ?? activeError.message)
+              : '展开底部 AI 指令栏'
+          }
           onClick={() => {
             setCollapsed(false)
             window.requestAnimationFrame(() => composerInputRef.current?.focus())
           }}
         >
-          <SparklesIcon size={14} />
+          {hasCollapsedError ? <AlertIcon size={14} /> : <SparklesIcon size={14} />}
           <span>
-            {busy ? 'AI 运行中…' : 'AI 指令'}
+            {busy ? 'AI 运行中…' : hasCollapsedError ? 'AI 指令 · 执行失败' : 'AI 指令'}
             {selectedBadge}
           </span>
           <ChevronIcon size={13} className="command-bar-chevron is-up" />
@@ -700,6 +744,62 @@ export function CanvasCommandBar({
           className="command-bar-live-status"
           announceFailure={!liveStatusMirroredInDrawer}
         />
+      )}
+
+      {activeError !== null && (
+        <div
+          className="command-bar-error-banner"
+          data-testid="command-bar-error-banner"
+          role="alert"
+        >
+          <span className="command-bar-error-icon" aria-hidden="true">
+            <AlertIcon size={14} />
+          </span>
+          <span
+            className="command-bar-error-text"
+            title={activeErrorFailure?.detailLine ?? activeError.message}
+          >
+            {activeErrorFailure?.headline ?? activeError.message}
+            {activeErrorFailure?.suggestion !== undefined && activeErrorFailure.suggestion !== ''
+              ? ` · ${activeErrorFailure.suggestion}`
+              : ''}
+          </span>
+          <div className="command-bar-error-actions">
+            {activeError.retryable && canRetry && (
+              <button
+                type="button"
+                className="command-bar-error-btn is-primary"
+                data-testid="command-bar-error-retry"
+                onClick={() => {
+                  setDismissedErrorId(activeError.id)
+                  void retry()
+                }}
+              >
+                重试
+              </button>
+            )}
+            {onOpenSidebar !== undefined && (
+              <button
+                type="button"
+                className="command-bar-error-btn"
+                data-testid="command-bar-error-details"
+                onClick={onOpenSidebar}
+              >
+                查看详情
+              </button>
+            )}
+            <button
+              type="button"
+              className="command-bar-error-dismiss"
+              data-testid="command-bar-error-dismiss"
+              aria-label="关闭错误提示"
+              title="关闭错误提示"
+              onClick={() => setDismissedErrorId(activeError.id)}
+            >
+              ×
+            </button>
+          </div>
+        </div>
       )}
 
       {isEmptyCanvas && (
@@ -738,9 +838,17 @@ export function CanvasCommandBar({
           handleSubmit()
         }}
         onDragOver={(event) => {
-          if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+          if (event.dataTransfer.types.includes('Files')) {
+            event.preventDefault()
+            if (!busy && !locked) event.currentTarget.dataset.dragging = 'true'
+          }
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+            delete event.currentTarget.dataset.dragging
         }}
         onDrop={(event) => {
+          delete event.currentTarget.dataset.dragging
           if (busy || locked) return
           const files = imageFilesFromTransfer(event.dataTransfer)
           if (files.length === 0) return
@@ -810,9 +918,19 @@ export function CanvasCommandBar({
             aria-label="指令输入"
             data-agent-input
             className={`composer-input command-bar-input${isMultiline ? ' is-multiline' : ''}`}
-            rows={isEmptyCanvas ? 3 : isMultiline ? 3 : 1}
+            rows={isMultiline ? 3 : 1}
             value={input}
+            onSelect={(event) =>
+              setSelection({
+                value: event.currentTarget.value,
+                caret: event.currentTarget.selectionStart,
+              })
+            }
             onChange={(event) => {
+              setSelection({
+                value: event.currentTarget.value,
+                caret: event.currentTarget.selectionStart,
+              })
               setDismissedTriggerKey(null)
               if (launcherHint !== null) setLauncherHint(null)
               if (event.target.value.trim() === '') {

@@ -588,6 +588,80 @@ describe('统一画布指令栏（#192）', () => {
     ).toBe(draftText)
   })
 
+  it('抽屉关闭状态下 AI 请求失败时在底部指令栏显示错误条并支持重试与展开详情，抽屉展开后自动隐藏', async () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
+    vi.stubEnv('VITE_AGENT_MODEL', 'deepseek-flash')
+    window.localStorage.setItem('ac::agent::mode::v1', 'real')
+    window.localStorage.setItem(
+      WORKBENCH_PREFS_KEY,
+      JSON.stringify({
+        theme: 'dark',
+        thinkingEffort: 'off',
+        customModel: '',
+        userName: 'Tester',
+      }),
+    )
+
+    let attempts = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      attempts += 1
+      if (attempts === 1) {
+        return new Response(JSON.stringify({ error: { message: 'upstream interrupted' } }), {
+          status: 502,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      const body =
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '重试成功。' }, finish_reason: 'stop' }] })}\n\n` +
+        'data: [DONE]\n\n'
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+
+    render(<App autoSyncProviderSettings={false} />)
+    // 先创建一个节点，确保处于底部常驻指令栏形态且右侧抽屉关闭
+    fireEvent.click(screen.getByTestId('toolbar-create-rectangle'))
+    fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
+    const docked = await screen.findByTestId('command-bar-docked')
+
+    fireEvent.change(within(docked).getByLabelText('指令输入'), {
+      target: { value: '帮我补全架构图' },
+    })
+    fireEvent.click(within(docked).getByRole('button', { name: '发送' }))
+
+    // 抽屉未打开时，底部指令栏应直接展示错误条与重试/详情按钮
+    const errorBanner = await screen.findByTestId('command-bar-error-banner')
+    expect(errorBanner.getAttribute('role')).toBe('alert')
+    expect(within(errorBanner).getByTestId('command-bar-error-retry')).toBeTruthy()
+    expect(within(errorBanner).getByTestId('command-bar-error-details')).toBeTruthy()
+
+    // 折叠指令栏时胶囊亦显示失败状态，展开后错误条仍在
+    fireEvent.click(within(docked).getByTestId('command-bar-collapse-btn'))
+    const collapsedPill = await screen.findByTestId('command-bar-expand-pill')
+    expect(collapsedPill.textContent).toContain('执行失败')
+    fireEvent.click(collapsedPill)
+    expect(await screen.findByTestId('command-bar-error-banner')).toBeTruthy()
+
+    // 点击「查看详情」展开右侧抽屉后，底部错误条不再与抽屉内错误气泡重复渲染
+    fireEvent.click(screen.getByTestId('command-bar-error-details'))
+    await waitFor(() => {
+      expect(screen.getByTestId('right-workbench')).toBeTruthy()
+      expect(screen.queryByTestId('command-bar-error-banner')).toBeNull()
+    })
+
+    // 关掉抽屉后在底部错误条直接点击「重试」，二次请求成功并消除错误条
+    fireEvent.click(screen.getByTestId('toggle-right-workbench-btn'))
+    const retryBtn = await screen.findByTestId('command-bar-error-retry')
+    fireEvent.click(retryBtn)
+
+    await waitFor(() => {
+      expect(attempts).toBe(2)
+      expect(screen.queryByTestId('command-bar-error-banner')).toBeNull()
+    })
+  })
+
   it('底部指令栏输入 @ 并点击提及选项时稳定挂载引用 Chip 并清除 @ 触发词 (#289)', async () => {
     const { container } = render(<App autoSyncProviderSettings={false} />)
     // 创建矩形后取消选中，确保测试的是手动 @ 引用挂载

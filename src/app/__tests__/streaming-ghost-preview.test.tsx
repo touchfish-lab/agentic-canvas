@@ -569,4 +569,28 @@ describe('#201 流式生长虚影端到端渲染与收敛', () => {
       expect(Object.keys(sceneStore.getDocument().elements).length).toBeGreaterThan(0)
     })
   })
+
+  it('窄流式虚影框按框宽动态截断文字并挂载 SVG clipPath 防止水平溢出 (#285)', () => {
+    const store = createCanvasStore()
+    const narrowGhost = {
+      kind: 'node' as const,
+      key: 'narrow-cell:1',
+      callId: 'call-narrow',
+      toolName: 'create_scene' as const,
+      elementType: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x: 40, y: 80 },
+      size: { width: 100, height: 36 },
+      text: '这是一段很长的单元格占位预览文案用于验证裁剪行为',
+    }
+    render(<CanvasView store={store} streamingGhosts={[narrowGhost]} />)
+    const ghostGroup = document.querySelector('[data-ghost-key="narrow-cell:1"]')
+    expect(ghostGroup).not.toBeNull()
+    const clipPath = ghostGroup?.querySelector('clipPath')
+    const textEl = ghostGroup?.querySelector('text')
+    expect(clipPath?.getAttribute('id')).toBeTruthy()
+    expect(textEl?.getAttribute('clip-path')).toBe(`url(#${clipPath?.getAttribute('id')})`)
+    expect(textEl?.textContent?.length).toBeLessThan(narrowGhost.text!.length)
+    expect(textEl?.textContent?.endsWith('…')).toBe(true)
+  })
 })
