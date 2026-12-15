@@ -666,3 +666,23 @@ describe('离线智能动态规划 Mock Runtime', () => {
     expect(spoken).toBe('静态脚本接管成功')
   })
 })
+
+it.each([
+  ['流程图：下单→付款→发货', 'x'],
+  ['生成纵向流程图: 下单 -> 付款 -> 发货', 'y'],
+] as const)('离线按原文建图 %s', async (prompt, axis) => {
+  const { store, harness } = makeHarnessSetup()
+  const turn = await runTurn(harness, prompt)
+  expect(turn.tools).toEqual(['create_elements'])
+  const all = Object.values(store.getDocument().elements)
+  const nodes = all.filter((el) => el.type === 'shape')
+  expect(nodes.map((node) => node.text)).toEqual(['下单', '付款', '发货'])
+  const edges = all.filter((el) => el.type === 'connector')
+  expect(edges).toHaveLength(2)
+  edges.forEach((edge, i) => {
+    expect(edge.fromId).toBe(nodes[i]!.id)
+    expect(edge.toId).toBe(nodes[i + 1]!.id)
+    expect(edge.style.arrowEnd).toBe(true)
+    expect(nodes[i + 1]!.position[axis]).toBeGreaterThan(nodes[i]!.position[axis])
+  })
+})

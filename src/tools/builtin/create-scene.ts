@@ -25,8 +25,9 @@ import type { SceneSpec } from '../../canvas/layout/types'
 export const createSceneTool: ToolDefinition = {
   name: 'create_scene',
   description:
-    '用固定版式创建结构化场景。product-mindmap 适合结构说明与思维导图;' +
-    'comparison-table 适合多产品横评/参数对比;timeline 适合历史、赛事、人物或产品演进时间线。' +
+    '用确定性版式创建结构化场景。mindmap 适合通用思维导图/脑图/知识图谱/信息架构（支持多层级 children 分支与左右双翼放射布局，无需 specs 参数卡）；' +
+    'product-mindmap 适合带硬件/产品规格参数卡的产品结构说明；' +
+    'comparison-table 适合多产品横评/参数对比；timeline 适合历史、赛事、人物或产品演进时间线。' +
     '不要自己计算坐标,也不要传 position/size;只提供标题、根节点、分支、参数、图片和结论。' +
     '适合人群/参数必须来自用户提供或可靠上下文,不确定的数值不要编造。' +
     '创建前先看 elementIndex;已有内容请用 update_elements,不要重复创建同一场景。',
@@ -35,21 +36,57 @@ export const createSceneTool: ToolDefinition = {
     properties: {
       template: {
         type: 'string',
-        enum: ['product-mindmap', 'timeline', 'comparison-table'],
-        description: '场景模板:结构说明 product-mindmap;时间线 timeline;对比表 comparison-table',
+        enum: ['mindmap', 'product-mindmap', 'timeline', 'comparison-table'],
+        description:
+          '场景模板:通用思维导图 mindmap;产品结构+参数卡 product-mindmap;时间线 timeline;对比表 comparison-table',
       },
       title: { type: 'string', description: '标题,不超过 80 字' },
       subtitle: { type: 'string', description: '副标题,可选' },
-      intro: { type: 'string', description: '一句简介,可选,不超过 240 字' },
-      root: { type: 'string', description: '结构树根节点,如「智能画布」' },
+      intro: {
+        type: 'string',
+        description: '一句简介,可选,不超过 240 字（product-mindmap / timeline）',
+      },
+      root: { type: 'string', description: '中心主题/根节点,如「计算机网络」或「智能画布」' },
+      layout: {
+        type: 'string',
+        enum: ['balanced', 'right'],
+        description: 'mindmap 布局方向:balanced（默认，左右双翼放射）或 right（向右层级展开）',
+      },
       branches: {
         type: 'array',
-        description: '结构说明 2-8 个分支',
+        description:
+          'mindmap 支持 2-10 个一级分支（推荐附带 children 二级子节点，最多 3 级）; product-mindmap 支持 2-8 个分支',
         items: {
           type: 'object',
           properties: {
             label: { type: 'string', description: '分支名称' },
-            detail: { type: 'string', description: '可选说明' },
+            detail: { type: 'string', description: '可选简短说明' },
+            children: {
+              type: 'array',
+              description: 'mindmap 可选二级子节点（每节点最多 6 项）',
+              items: {
+                type: 'object',
+                properties: {
+                  label: { type: 'string', description: '子节点名称' },
+                  detail: { type: 'string', description: '可选简短说明' },
+                  children: {
+                    type: 'array',
+                    description: 'mindmap 可选三级子节点（每节点最多 6 项）',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        label: { type: 'string', description: '三级节点名称' },
+                        detail: { type: 'string', description: '可选简短说明' },
+                      },
+                      required: ['label'],
+                      additionalProperties: false,
+                    },
+                  },
+                },
+                required: ['label'],
+                additionalProperties: false,
+              },
+            },
           },
           required: ['label'],
           additionalProperties: false,
@@ -57,7 +94,7 @@ export const createSceneTool: ToolDefinition = {
       },
       specs: {
         type: 'array',
-        description: '结构说明 1-8 个参数行,不要重复分支内容',
+        description: '仅 product-mindmap / timeline 使用：1-8 个参数行，通用 mindmap 不要传',
         items: {
           type: 'object',
           properties: {
@@ -176,7 +213,7 @@ function buildScene(
     return invalid(
       call,
       '/template',
-      '海报场景模板已下线，请改用 product-mindmap / timeline / comparison-table',
+      '海报场景模板已下线，请改用 mindmap / product-mindmap / timeline / comparison-table',
     )
   }
   const layout = layoutScene(spec)

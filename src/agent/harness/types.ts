@@ -11,8 +11,9 @@ import type { ContextSnapshot } from '../context/types'
 import type { ToolGuardResult } from '../quality/scene-routing'
 import type { StepPlanner } from '../runtime/step-planner'
 
-/** Turn 结束原因（参考 DeepSeek Harness 明确区分正常结束、上限停止与死循环熔断）。 */
-export type HarnessStopReason = 'completed' | 'aborted' | 'max_steps' | 'loop_detected' | 'error'
+/** Turn 结束原因（参考 DeepSeek Harness 明确区分正常结束、时长/步数上限停止与死循环熔断）。 */
+export type HarnessStopReason =
+  'completed' | 'aborted' | 'max_steps' | 'max_duration' | 'loop_detected' | 'error'
 
 /** beforeToolCall 中间件入参。 */
 export interface BeforeToolCallContext {
@@ -81,7 +82,7 @@ export type HarnessEvent =
   | {
       readonly kind: 'guard-triggered'
       readonly turnId: string
-      readonly reason: 'max_steps' | 'loop_detected'
+      readonly reason: 'max_steps' | 'max_duration' | 'loop_detected'
       readonly message: string
       readonly step: number
     }
@@ -100,7 +101,8 @@ export type HarnessEvent =
       readonly kind: 'steer-dropped'
       readonly turnId: string
       readonly texts: readonly string[]
-      readonly reason: 'max_steps' | 'loop_detected' | 'error' | 'aborted' | 'turn_ended'
+      readonly reason:
+        'max_steps' | 'max_duration' | 'loop_detected' | 'error' | 'aborted' | 'turn_ended'
     }
   | { readonly kind: 'error'; readonly turnId: string; readonly error: AgentError }
   | {
@@ -173,8 +175,10 @@ export interface AgentHarnessDeps {
   readonly stepPlanner?: StepPlanner
   /** M2/PR-C 扩展点:telemetry、memory recorder、工具前后中间件。 */
   readonly plugins?: readonly HarnessPlugin[]
-  /** 单轮允许的最大模型推理/工具步数上限，默认 12。 */
+  /** 可选单轮最大模型推理/工具步数上限；默认不限制，仅在显式传入有限正整数时生效。 */
   readonly maxSteps?: number
+  /** 单轮最大运行时长上限（毫秒），默认 10 分钟（600000ms）；传入 Infinity 可关闭。 */
+  readonly maxTurnDurationMs?: number
   /** 同一工具连续返回相同错误时的熔断阈值，默认 3。 */
   readonly maxConsecutiveToolErrors?: number
 }

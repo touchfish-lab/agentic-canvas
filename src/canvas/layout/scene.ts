@@ -3,6 +3,7 @@
 import type { CanvasDocument, CanvasElement, SceneElement } from '../../shared/element'
 import { computeBoundingBox } from '../../shared/geometry'
 import { layoutComparisonTable } from './comparisonTable'
+import { layoutMindmap } from './mindmap'
 import { layoutProductMindmap } from './productMindmap'
 import { layoutProductPoster } from './productPoster'
 import { layoutTimeline } from './timeline'
@@ -20,6 +21,8 @@ export function layoutScene(spec: SceneSpec): SceneLayout {
       return layoutTimeline(spec)
     case 'editorial-poster':
       return layoutEditorialPoster(spec)
+    case 'mindmap':
+      return layoutMindmap(spec)
     case 'product-mindmap':
       return layoutProductMindmap(spec)
   }

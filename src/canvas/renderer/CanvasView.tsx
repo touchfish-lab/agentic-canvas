@@ -14,6 +14,7 @@
  * 5. 键盘快捷键: Delete/Backspace 删除、Arrow 方向键微调(1px / Shift+10px)、Ctrl/Cmd+A 全选、Escape 取消选中
  */
 
+import { drawGhostEdge, enterGhostNode, useCreationTrace } from './flowMotion'
 import {
   useCallback,
   useLayoutEffect,
@@ -53,11 +54,7 @@ import {
 } from '../interactions/connectorEditing'
 import { computeEqualSpacingSnap, type SpacingGuideSegment } from '../interactions/equalSpacingSnap'
 import { hasOpenModal } from '../interactions/modalGuard'
-import {
-  connectorBoundingBoxFromPoints,
-  polylineMidpoint,
-  roundedPolylinePath,
-} from './connectorPath'
+import { resolveConnectorPath, roundedPolylinePath } from './connectorPath'
 import { ElementView } from './ElementView'
 import { SpacingGuidesLayer } from './SpacingGuidesLayer'
 import { type CanvasLod } from './lod'
@@ -128,6 +125,10 @@ export interface ChangeReceiptGlowState {
 export interface CanvasViewProps {
   /** 画布 store 实例 */
   readonly store: CanvasStore
+  /** 画布逻辑原点 X（默认 0；向负方向扩张时为负值） */
+  readonly originX?: number
+  /** 画布逻辑原点 Y（默认 0；向负方向扩张时为负值） */
+  readonly originY?: number
   /** 逻辑坐标宽度 */
   readonly width?: number
   /** 逻辑坐标高度 */
@@ -454,6 +455,7 @@ function renderStreamingGhostNode(
     <g
       key={ghost.key}
       data-role="streaming-ghost"
+      ref={enterGhostNode}
       data-ghost-kind={ghost.elementType}
       data-ghost-key={ghost.key}
       opacity={0.4}
@@ -486,6 +488,8 @@ function renderStreamingGhostNode(
 
 export function CanvasView({
   store,
+  originX = 0,
+  originY = 0,
   width = CANVAS_DEFAULT_WIDTH,
   height = CANVAS_DEFAULT_HEIGHT,
   onCanvasDoubleClick,
@@ -521,6 +525,7 @@ export function CanvasView({
   editingElementId,
   children,
 }: CanvasViewProps) {
+  const creationTraceRef = useCreationTrace(changeReceiptGlow?.createdIds)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const suppressNextBlankClickRef = useRef(false)
   const activeDropTargetRef = useRef<HTMLElement | null>(null)
@@ -747,8 +752,8 @@ export function CanvasView({
     const scaleX = rect && rect.width > 0 ? width / rect.width : 1
     const scaleY = rect && rect.height > 0 ? height / rect.height : 1
     return {
-      x: (event.clientX - (rect?.left ?? 0)) * scaleX,
-      y: (event.clientY - (rect?.top ?? 0)) * scaleY,
+      x: originX + (event.clientX - (rect?.left ?? 0)) * scaleX,
+      y: originY + (event.clientY - (rect?.top ?? 0)) * scaleY,
     }
   }
 
@@ -1381,7 +1386,7 @@ export function CanvasView({
             elem.fromAnchor ?? 'auto',
             elem.toAnchor ?? 'auto',
           )
-          if (boxesIntersect(box, connectorBoundingBoxFromPoints(pts))) {
+          if (boxesIntersect(box, resolveConnectorPath(elem, pts).bbox)) {
             hitIds.push(elem.id)
           }
         } else if (boxesIntersect(box, computeBoundingBox(elem.position, elem.size))) {
@@ -1818,17 +1823,16 @@ export function CanvasView({
       // 两端缺失时 ElementView 不渲染连线,叠加层同样跳过,避免出现悬空高亮环
       if (from === undefined || to === undefined) continue
       transientIds.add(element.id)
+      const transientPts = computeConnectorPathPoints(
+        from,
+        to,
+        element.fromAnchor ?? 'auto',
+        element.toAnchor ?? 'auto',
+      )
       transientRings.push({
         id: element.id,
         kind: 'connector',
-        pathD: roundedPolylinePath(
-          computeConnectorPathPoints(
-            from,
-            to,
-            element.fromAnchor ?? 'auto',
-            element.toAnchor ?? 'auto',
-          ),
-        ),
+        pathD: resolveConnectorPath(element, transientPts).d,
       })
       continue
     }
@@ -1851,8 +1855,8 @@ export function CanvasView({
       const scaleY = rect && rect.height > 0 ? height / rect.height : 1
       setPlacementCursor(null)
       onCreateAtPoint?.({
-        x: Math.round((event.clientX - (rect?.left ?? 0)) * scaleX),
-        y: Math.round((event.clientY - (rect?.top ?? 0)) * scaleY),
+        x: Math.round(originX + (event.clientX - (rect?.left ?? 0)) * scaleX),
+        y: Math.round(originY + (event.clientY - (rect?.top ?? 0)) * scaleY),
       })
       return
     }
@@ -1938,8 +1942,8 @@ export function CanvasView({
     const scaleX = rect && rect.width > 0 ? width / rect.width : 1
     const scaleY = rect && rect.height > 0 ? height / rect.height : 1
     const point: Point = {
-      x: (event.clientX - (rect?.left ?? 0)) * scaleX,
-      y: (event.clientY - (rect?.top ?? 0)) * scaleY,
+      x: originX + (event.clientX - (rect?.left ?? 0)) * scaleX,
+      y: originY + (event.clientY - (rect?.top ?? 0)) * scaleY,
     }
     const group = target.closest('[data-element-id]')
     const isZeroLayoutBackground =
@@ -2023,7 +2027,7 @@ export function CanvasView({
         data-gesture={gestureCursor}
         width={width}
         height={height}
-        viewBox={`0 0 ${width} ${height}`}
+        viewBox={`${originX} ${originY} ${width} ${height}`}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         onPointerDownCapture={(event) => {
@@ -2097,16 +2101,16 @@ export function CanvasView({
         </defs>
         <rect
           data-role="canvas-background"
-          x={0}
-          y={0}
+          x={originX}
+          y={originY}
           width={width}
           height={height}
           fill={canvasTheme.background}
         />
         {canvasTheme.pattern !== 'none' && (
           <rect
-            x={0}
-            y={0}
+            x={originX}
+            y={originY}
             width={width}
             height={height}
             fill="url(#canvas-dot-grid)"
@@ -2319,7 +2323,7 @@ export function CanvasView({
                     key={`halo-${id}`}
                     data-role="context-halo"
                     data-halo-element-id={id}
-                    d={roundedPolylinePath(pts)}
+                    d={resolveConnectorPath(element, pts).d}
                     fill="none"
                     stroke={haloStroke}
                     strokeWidth={3}
@@ -2465,7 +2469,8 @@ export function CanvasView({
                   element.fromAnchor ?? 'auto',
                   element.toAnchor ?? 'auto',
                 )
-                const d = roundedPolylinePath(pts)
+                const geom = resolveConnectorPath(element, pts)
+                const d = geom.d
                 const startPt = pts[0]
                 const endPt = pts.at(-1)
                 const singleConnectorSelected = selectedSet.size === 1
@@ -2475,7 +2480,7 @@ export function CanvasView({
                   !(element.text ?? '').trim() &&
                   onElementDoubleClick !== undefined &&
                   reconnect === null
-                const midPt = showAddLabelPill ? polylineMidpoint(pts) : null
+                const midPt = showAddLabelPill ? geom.mid : null
                 return (
                   <g key={id} data-role="connector-selection-overlay">
                     <path
@@ -2729,7 +2734,9 @@ export function CanvasView({
                       fill="none"
                       stroke={stroke}
                       strokeWidth={1.75}
-                      strokeDasharray="6 4"
+                      ref={drawGhostEdge}
+                      pathLength={1}
+                      strokeDasharray="1"
                     />
                   </g>
                 )
@@ -2740,6 +2747,14 @@ export function CanvasView({
         )}
         {changeReceiptGlow !== null && changeReceiptGlow.active && (
           <g data-layer="change-receipt-glow" pointerEvents="none">
+            <g
+              ref={creationTraceRef}
+              data-role="creation-traces"
+              fill="none"
+              stroke={canvasTheme.focusStroke ?? '#2563eb'}
+              strokeWidth={3}
+              strokeLinecap="round"
+            />
             {changeReceiptGlow.createdIds.map((id) => {
               const elem = elementMap[id]
               if (!elem || elem.type === 'connector' || elem.type === 'scene') return null
@@ -2845,16 +2860,16 @@ export function CanvasView({
             const previewSize = activeCreateTool === 'text' ? DEFAULT_TEXT_SIZE : DEFAULT_SHAPE_SIZE
             const previewOrigin = {
               x: Math.max(
-                0,
+                originX,
                 Math.min(
-                  width - previewSize.width,
+                  originX + width - previewSize.width,
                   Math.round(placementCursor.x - previewSize.width / 2),
                 ),
               ),
               y: Math.max(
-                0,
+                originY,
                 Math.min(
-                  height - previewSize.height,
+                  originY + height - previewSize.height,
                   Math.round(placementCursor.y - previewSize.height / 2),
                 ),
               ),
@@ -2884,7 +2899,21 @@ export function CanvasView({
             )
           })()}
       </svg>
-      {children}
+      {originX === 0 && originY === 0 ? (
+        children
+      ) : (
+        <div
+          style={{
+            position: 'absolute',
+            left: -originX,
+            top: -originY,
+            width: 0,
+            height: 0,
+          }}
+        >
+          {children}
+        </div>
+      )}
     </div>
   )
 }
