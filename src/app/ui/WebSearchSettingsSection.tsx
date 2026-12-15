@@ -8,6 +8,8 @@ import { useState, type FormEvent } from 'react'
 import { Switch } from '@components/ui/switch'
 import {
   WEB_SEARCH_PROVIDERS,
+  isLikelyMagpieProvider,
+  normalizeMagpieGatewayBaseURL,
   saveWebSearchSettings,
   testWebSearchConnection,
   type ProviderSettingsView,
@@ -111,16 +113,23 @@ export function WebSearchSettingsSection({
             : `来自服务端环境变量（${activeEngineLabel}）`
 
   const showApiKeyField =
-    selectedMeta.requiresApiKey || engine === 'searxng' || engine === 'exa-mcp'
+    selectedMeta.requiresApiKey ||
+    engine === 'searxng' ||
+    engine === 'exa-mcp' ||
+    engine === 'magpie'
 
   const updateDraft = (patch: Partial<WebSearchFormDraft>) => {
     setDraft((prev) => ({ ...(prev ?? baseValues), ...patch }))
   }
 
   const handleSelectEngine = (meta: WebSearchProviderMeta) => {
+    let nextBaseURL = meta.defaultBaseURL
+    if (meta.id === 'magpie' && settings !== null && isLikelyMagpieProvider(settings.baseURL)) {
+      nextBaseURL = normalizeMagpieGatewayBaseURL(settings.baseURL)
+    }
     updateDraft({
       engine: meta.id,
-      baseURL: meta.defaultBaseURL,
+      baseURL: nextBaseURL,
       model: meta.defaultModel,
     })
     setTestResult(null)
@@ -288,8 +297,9 @@ export function WebSearchSettingsSection({
 
       {engine === 'auto' ? (
         <div className="websearch-auto-note" data-testid="websearch-auto-note">
-          无需填写任何 API Key 即可使用联网搜索：优先复用已配置的搜索密钥，未配置或接口失败时按 Exa
-          公开 MCP、百度、搜狗、DuckDuckGo 与 Bing 顺序自动回退，并自动过滤反爬无关页面。
+          无需填写任何 API Key 即可使用联网搜索：优先复用已配置的搜索密钥或已开启复用的 Magpie
+          网关，未配置或接口失败时按 Exa 公开 MCP、百度、搜狗、DuckDuckGo 与 Bing
+          顺序自动回退，并自动过滤反爬无关页面。
         </div>
       ) : (
         <div className={showApiKeyField ? 'provider-form-grid' : undefined}>
@@ -338,7 +348,11 @@ export function WebSearchSettingsSection({
             <div className="settings-field-block">
               <div className="provider-baseurl-head">
                 <label className="settings-field-label" htmlFor="websearch-base-url">
-                  {engine === 'searxng' ? '实例地址' : '接口地址（可选）'}
+                  {engine === 'searxng'
+                    ? '实例地址'
+                    : engine === 'magpie'
+                      ? '网关地址'
+                      : '接口地址（可选）'}
                 </label>
                 {isBaseUrlCustomized && (
                   <button
