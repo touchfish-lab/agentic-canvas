@@ -772,8 +772,8 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
               gap: 36,
             }),
           )
-          if (arrangeRes.ok) {
-            fixNotes.push(`已按 ${layout} 重新排布 ${targets.length} 个元素`)
+          if (arrangeRes.ok && arrangeRes.affectedIds.length > 0) {
+            fixNotes.push(`已按 ${layout} 重新排布 ${arrangeRes.affectedIds.length} 个元素`)
             fixedIds.push(...arrangeRes.affectedIds)
           }
         }
@@ -1070,7 +1070,9 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       yield {
         kind: 'say',
         text: result.ok
-          ? `${result.summary ?? '已完成元素整理'}。调整元素：${namesOf(result.affectedIds)}`
+          ? result.affectedIds.length > 0
+            ? `${result.summary ?? '已完成元素整理'}。调整元素：${namesOf(result.affectedIds)}`
+            : (result.summary ?? '元素位置没有变化。')
           : `版面整理未成功：${result.message}`,
       }
       return

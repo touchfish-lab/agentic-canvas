@@ -17,13 +17,13 @@ function shape(id: string, x: number, y: number): CanvasElement {
   }
 }
 
-function setup(): {
+function setup(seed?: CanvasElement[]): {
   registry: ReturnType<typeof createBuiltinToolRegistry>
   store: ReturnType<typeof createCanvasStore>
   ctx: ToolExecutionContext
 } {
   const store = createCanvasStore()
-  const elements = [
+  const elements = seed ?? [
     shape('a', 20, 20),
     shape('b', 400, 20),
     shape('c', 20, 300),
@@ -125,6 +125,41 @@ describe('arrange_elements', () => {
     expect(doc.huge!.position.x).toBe(64)
     expect(doc.other!.position.x).toBe(64 + 1200 + 28)
   })
+
+  it.each(['空间不足', '未选中便签占位'])(
+    '分区%s时预览与执行都保留原位，不写空事务',
+    async (reason) => {
+      const frame = {
+        ...shape('frame', 0, 0),
+        size: {
+          width: reason === '空间不足' ? 140 : 300,
+          height: reason === '空间不足' ? 120 : 400,
+        },
+      }
+      const { registry, store, ctx } = setup([
+        frame,
+        shape('a', 20, 20),
+        shape('b', 36, 56),
+        ...(reason === '空间不足' ? [] : [shape('fixed', 40, 44)]),
+      ])
+      const before = store.getDocument()
+      const grid = call('grid', { elementIds: ['a', 'b'] })
+      const dry = await registry.dryRun(grid, ctx)
+      expect(dry).toMatchObject({ kind: 'plan', plan: { updates: [] } })
+      const result = await registry.execute(grid, ctx)
+      expect(result).toMatchObject({ ok: true, affectedIds: [] })
+      expect(store.getDocument()).toBe(before)
+
+      const explicit = await registry.execute(
+        call('grid', { elementIds: ['a', 'b'], columns: 1 }),
+        ctx,
+      )
+      expect(explicit).toMatchObject({ ok: true, affectedIds: ['a', 'b'] })
+      const { a, b } = store.getDocument().elements
+      expect(a!.position.x).toBe(b!.position.x)
+      expect(a!.position.y + a!.size.height).toBeLessThan(b!.position.y)
+    },
+  )
 
   it('connector/scene 或缺失 ID 被拒绝', async () => {
     const { registry, ctx } = setup()

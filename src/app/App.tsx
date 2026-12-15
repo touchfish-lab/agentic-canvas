@@ -3835,6 +3835,28 @@ function WorkspaceShell({
     fitViewportRef.current = handleFitViewport
   })
 
+  // 等待选区和工具条完成本次排版。已在安全区内时保留当前缩放与平移。
+  const fitAfterLayout = () => {
+    requestAnimationFrame(() => {
+      const stage = stageRef.current
+      if (!stage) return
+      const safe = measureFitArea(stage)
+      const outside = Array.from(stage.querySelectorAll('.canvas-frame [data-element-id]')).some(
+        (el) => {
+          const b = el.getBoundingClientRect()
+          return (
+            b.width > 0 &&
+            (b.left < safe.x ||
+              b.right > safe.x + safe.width ||
+              b.top < safe.y ||
+              b.bottom > safe.y + safe.height)
+          )
+        },
+      )
+      if (outside) fitViewportRef.current()
+    })
+  }
+
   /**
    * 演示画布加载后按内容适配一次(issue #151)。展示页打开期间工作台没有挂载,请求由 App 层记下、
    * 工作台挂载后再执行;舞台布局尚未就绪时逐帧重试,超过上限就放弃,不让这次请求留到之后突然生效。
@@ -6045,29 +6067,11 @@ function WorkspaceShell({
               {!editorPoint && (
                 <SelectionToolbar
                   selectedElements={selectedElements}
-                  onAfterLayout={() =>
-                    requestAnimationFrame(() => {
-                      const stage = stageRef.current
-                      if (!stage) return
-                      const safe = measureFitArea(stage)
-                      const outside = Array.from(stage.querySelectorAll('[data-element-id]')).some(
-                        (el) => {
-                          const b = el.getBoundingClientRect()
-                          return (
-                            b.width > 0 &&
-                            (b.left < safe.x ||
-                              b.right > safe.x + safe.width ||
-                              b.top < safe.y ||
-                              b.bottom > safe.y + safe.height)
-                          )
-                        },
-                      )
-                      if (outside) fitViewportRef.current()
-                    })
-                  }
                   onUpdateElements={commitBatchUpdates}
                   onDuplicateSelected={() => cloneElementsBatch(snapshot.selectedIds)}
                   onDeleteSelected={() => handleDeleteSelected(snapshot.selectedIds)}
+                  onAfterLayout={fitAfterLayout}
+                  visibleElements={visibleElements}
                   onViewHistory={(id) => {
                     if (zenMode) onToggleZenMode(false)
                     setAuditElementFilter(id)

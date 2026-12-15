@@ -1,4 +1,3 @@
-import { layoutCards } from '../../canvas/layout/spatial'
 /**
  * 选中元素上下文浮动工具条:快速换色、多选排布、复制、删除、溯源日志与「聚焦统一指令栏」入口。
  * 宽度不足时不压缩文字,而是按优先级把动作收进「更多」弹层(见 selectionToolbarLayout.ts):
@@ -23,6 +22,7 @@ import { CopyIcon, HistoryIcon, MoreHorizontalIcon, SparklesIcon, TrashIcon } fr
 import { withShortcutHint } from '../shortcutLabel'
 import {
   computeMultiAlignUpdates,
+  layoutSelection,
   computeSizeMatchUpdates,
   computeTidyArrangeUpdates,
   type ElementPatchUpdate,
@@ -42,6 +42,7 @@ import {
 
 export interface SelectionToolbarProps {
   readonly onAfterLayout?: () => void
+  readonly visibleElements?: readonly CanvasElement[]
   readonly selectedElements: readonly CanvasElement[]
   readonly onUpdateElements: (updates: readonly ElementPatchUpdate[]) => void
   readonly onDuplicateSelected: () => void
@@ -73,6 +74,7 @@ interface OverflowMenuItem {
 function SelectionToolbarContent({
   selectedElements,
   onAfterLayout,
+  visibleElements = selectedElements,
   onUpdateElements,
   onDuplicateSelected,
   onDeleteSelected,
@@ -96,7 +98,7 @@ function SelectionToolbarContent({
   const connectorSelection = selectedElements.filter(
     (el): el is ConnectorElement => el.type === 'connector',
   )
-  const nodeSelection = layoutCards(selectedElements)
+  const nodeSelection = layoutSelection(selectedElements)
   const firstId = selectedElements[0]!.id
   const visibility = resolveToolbarVisibility(collapseLevel)
 
@@ -116,28 +118,19 @@ function SelectionToolbarContent({
     )
   }
 
+  // 即使当前已经对齐，也可能只有部分选区在视口内。空排版不写事务，照常检查视野。
+  const commitLayout = (updates: readonly ElementPatchUpdate[]) => {
+    if (updates.length > 0) onUpdateElements(updates)
+    onAfterLayout?.()
+  }
   const alignSelection = (mode: MultiAlignMode) => {
-    const updates = computeMultiAlignUpdates(nodeSelection, mode)
-    if (updates.length > 0) {
-      onUpdateElements(updates)
-      onAfterLayout?.()
-    }
+    commitLayout(computeMultiAlignUpdates(nodeSelection, mode))
   }
-
   const matchSelectionSize = (mode: SizeMatchMode) => {
-    const updates = computeSizeMatchUpdates(nodeSelection, mode)
-    if (updates.length > 0) {
-      onUpdateElements(updates)
-      onAfterLayout?.()
-    }
+    commitLayout(computeSizeMatchUpdates(nodeSelection, mode))
   }
-
   const tidySelection = (mode: TidyArrangeMode) => {
-    const updates = computeTidyArrangeUpdates(nodeSelection, mode)
-    if (updates.length > 0) {
-      onUpdateElements(updates)
-      onAfterLayout?.()
-    }
+    commitLayout(computeTidyArrangeUpdates(selectedElements, mode, { visibleElements }))
   }
 
   // 从全部内联开始重新适配。在 ResizeObserver 回调里同步完成,中间状态不会画到屏幕上

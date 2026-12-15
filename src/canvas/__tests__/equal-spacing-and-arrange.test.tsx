@@ -29,6 +29,24 @@ afterEach(() => {
 })
 
 describe('等距磁吸与多选几何排版算法（#238）', () => {
+  it('只选择分区内的部分卡片时不遮挡未选中的便签', () => {
+    const frame = {
+      ...buildShapeElement({ x: 0, y: 0 }, 'rectangle', '分区'),
+      size: { width: 360, height: 480 },
+    }
+    const cards = [
+      buildShapeElement({ x: 20, y: 186 }, 'rectangle', 'A'),
+      buildShapeElement({ x: 40, y: 336 }, 'rectangle', 'B'),
+    ]
+    const fixed = buildShapeElement({ x: 40, y: 44 }, 'rectangle', '保留')
+    const grid = (others: typeof cards) =>
+      computeTidyArrangeUpdates(cards, 'tidy-grid', {
+        visibleElements: [...cards, frame, ...others],
+      })
+    expect(grid([])).toHaveLength(2)
+    expect(grid([fixed])).toEqual([])
+  })
+
   it('支持右侧顺延、左侧顺延与中间插入等距磁吸及像素间距标尺', () => {
     const nodeA = { ...buildShapeElement({ x: 100, y: 160 }, 'rectangle', 'A'), id: 'el-a' } // x: 100..240
     const nodeB = { ...buildShapeElement({ x: 300, y: 160 }, 'rectangle', 'B'), id: 'el-b' } // x: 300..440 (gap = 60)
@@ -149,4 +167,21 @@ describe('CanvasView 拖拽间距标尺渲染与 SelectionToolbar 智能排版�
     })
     expect(container.querySelector('.selbar-count')?.textContent).toBe('已选 3')
   })
+})
+
+it('仅选 2 至 3 个文本元素仍允许统一至选区的实际最大尺寸', () => {
+  const labels = [120, 140, 510].map((width, i) => ({
+    id: 'text-' + i,
+    type: 'text' as const,
+    text: '注释' + i,
+    style: {},
+    size: { width, height: 40 },
+    position: { x: 80, y: 80 * i },
+  }))
+  for (const count of [2, 3]) {
+    const selection = labels.slice(-count)
+    const updates = computeSizeMatchUpdates(selection, 'match-size')
+    expect(updates).toHaveLength(count - 1)
+    for (const item of updates) expect(item.patch.size).toEqual({ width: 510, height: 40 })
+  }
 })

@@ -1,5 +1,6 @@
 /** arrange_elements:把指定元素整理成网格/行/列,一条事务只改位置。 */
 
+import { keepGridInFrames } from '../../canvas/layout/partitionGrid'
 import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
 import type { CanvasElement } from '../../shared/element'
@@ -135,6 +136,15 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
       y: Math.round(startY + row * (cellHeight + effectiveGapY)),
     })
   })
+  if (layout === 'grid' && columnsInput === undefined) {
+    keepGridInFrames(Object.values(document.elements), targets, positions, gap, gap)
+    // 未移动的分区不应被标为 AI 改动。预览与写入使用同一份实际目标。
+    const moved = targets.filter(({ id, position }) => {
+      const next = positions.get(id)!
+      return next.x !== position.x || next.y !== position.y
+    })
+    return { targets: moved, positions, layout }
+  }
   return { targets, positions, layout }
 }
 
@@ -158,6 +168,14 @@ export const arrangeElementsHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
     const result = arrange(call, ctx)
     if ('ok' in result) return result
+    if (result.targets.length === 0)
+      return {
+        ok: true,
+        toolName: arrangeElementsTool.name,
+        callId: call.callId,
+        affectedIds: [],
+        summary: '网格整理未移动任何元素，已保留原位置',
+      }
     const transaction = transactionFor(ctx, result)
     ctx.store.apply(transaction)
     return {

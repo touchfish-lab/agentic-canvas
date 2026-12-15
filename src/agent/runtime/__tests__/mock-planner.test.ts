@@ -733,3 +733,60 @@ it('文件内容和文件名只作为参考，不改变离线指令或触发额�
   expect(withFile.tools).toEqual(['create_elements'])
   expect(Object.keys(store.getDocument().elements)).toHaveLength(11)
 })
+
+it.each([920, 400])(
+  '在 %ipx 高的原分区内修复交叠便签，不移动底框、增加连线或触发删除',
+  async (height) => {
+    const { store, harness } = makeHarnessSetup()
+    const frames = Array.from({ length: 4 }, (_, i) => ({
+      id: 'frame-' + i,
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      text: '分区' + i,
+      style: {},
+      position: { x: 24 + 360 * i, y: 136 },
+      size: { width: 290, height },
+    }))
+    const cards = Array.from({ length: 15 }, (_, i) => ({
+      id: 'note-' + i,
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      text: '主题' + i,
+      style: {},
+      position: { x: 54 + 360 * (i % 4), y: 202 + 60 * Math.floor(i / 4) },
+      size: { width: 220, height: 140 },
+    }))
+    store.applyTransaction({
+      id: 'brainstorm',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'board',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [...cards, ...frames].map((element) => ({ kind: 'create', element })),
+    })
+    const before = store.getDocument()
+    const turn = await runTurn(harness, '帮我体检画布并自动修复问题')
+    if (height === 400) {
+      expect(turn.tools).toEqual(['inspect_canvas', 'arrange_elements'])
+      expect(turn.text).not.toContain('已完成体检并执行自动修复')
+      expect(store.getDocument()).toBe(before)
+      return
+    }
+    expect(turn.tools).toEqual(['inspect_canvas', 'arrange_elements', 'inspect_canvas'])
+    const elements = store.getDocument().elements
+    for (const frame of frames) expect(elements[frame.id]?.position).toEqual(frame.position)
+    const bottomByFrame = new Map<string, number>()
+    cards.forEach((card, i) => {
+      const { position, size } = elements[card.id]!
+      const frame = frames[i % 4]!
+      expect(position.x).toBeGreaterThanOrEqual(frame.position.x)
+      expect(position.x + size.width).toBeLessThanOrEqual(frame.position.x + frame.size.width)
+      expect(position.y).toBeGreaterThanOrEqual(
+        bottomByFrame.get(frame.id) ?? frame.position.y + 40,
+      )
+      expect(position.y + size.height).toBeLessThanOrEqual(frame.position.y + frame.size.height)
+      bottomByFrame.set(frame.id, position.y + size.height + 16)
+    })
+    expect(turn.text).toContain('复检健康评分：100 分')
+  },
+)

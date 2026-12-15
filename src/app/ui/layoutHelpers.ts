@@ -1,10 +1,11 @@
-import { layoutCards } from '../../canvas/layout/spatial'
 /**
  * 画布多选节点对齐、等距分布、尺寸统一与一键智能整理几何计算模块（issue #238）。
  * 检查器与选中态浮动工具条共用同一套几何计算，输出可直接提交给用户的原子批量更新补丁。
  */
 
-import type { CanvasElement } from '../../shared/element'
+import { layoutCards } from '../../canvas/layout/spatial'
+import { keepGridInFrames } from '../../canvas/layout/partitionGrid'
+import type { CanvasElement, Point } from '../../shared/element'
 
 const WORLD_OVERFLOW_X = 2400
 const WORLD_OVERFLOW_Y = 1600
@@ -20,13 +21,19 @@ export interface ElementPatchUpdate {
   readonly patch: Record<string, unknown>
 }
 
+export function layoutSelection(nodes: readonly CanvasElement[]) {
+  // 少量纯文本是用户明确选中的比较对象，不能因其中一行较长就将它当作标题。
+  if (nodes.length <= 3 && nodes.every((n) => n.type === 'text')) return nodes
+  return layoutCards(nodes)
+}
+
 export function computeMultiAlignUpdates(
   nodes: readonly CanvasElement[],
   mode: MultiAlignMode,
   canvasWidth = 1600,
   canvasHeight = 1000,
 ): ElementPatchUpdate[] {
-  const movable = layoutCards(nodes)
+  const movable = layoutSelection(nodes)
   if (movable.length < 2) return []
 
   const minX = Math.min(...movable.map((el) => el.position.x))
@@ -102,7 +109,7 @@ export function computeSizeMatchUpdates(
   nodes: readonly CanvasElement[],
   mode: SizeMatchMode,
 ): ElementPatchUpdate[] {
-  const resizable = layoutCards(nodes)
+  const resizable = layoutSelection(nodes)
   if (resizable.length < 2) return []
 
   const targetWidth = Math.round(Math.max(...resizable.map((el) => el.size.width)))
@@ -137,9 +144,10 @@ export function computeTidyArrangeUpdates(
     readonly gapX?: number
     readonly gapY?: number
     readonly columns?: number
+    readonly visibleElements?: readonly CanvasElement[]
   },
 ): ElementPatchUpdate[] {
-  const movable = layoutCards(nodes)
+  const movable = layoutSelection(nodes)
   if (movable.length < 2) return []
 
   const gapX = options?.gapX ?? 36
@@ -235,7 +243,7 @@ export function computeTidyArrangeUpdates(
     accY += (rowHeights[r] ?? 0) + gapY
   }
 
-  const updates: ElementPatchUpdate[] = []
+  const positions = new Map<string, Point>()
   sorted.forEach((el, index) => {
     const row = Math.floor(index / cols)
     const col = index % cols
@@ -245,13 +253,15 @@ export function computeTidyArrangeUpdates(
     const cellH = rowHeights[row] ?? el.size.height
     const nextX = Math.round(cellX + (cellW - el.size.width) / 2)
     const nextY = Math.round(cellY + (cellH - el.size.height) / 2)
-    if (nextX !== el.position.x || nextY !== el.position.y) {
-      updates.push({
-        elementId: el.id,
-        patch: { position: { x: nextX, y: nextY } },
-      })
-    }
+    positions.set(el.id, { x: nextX, y: nextY })
   })
-
+  if (options?.columns === undefined)
+    keepGridInFrames(options?.visibleElements ?? nodes, movable, positions, gapX, gapY)
+  const updates: ElementPatchUpdate[] = []
+  for (const n of sorted) {
+    const position = positions.get(n.id)!
+    if (position.x !== n.position.x || position.y !== n.position.y)
+      updates.push({ elementId: n.id, patch: { position } })
+  }
   return updates
 }
