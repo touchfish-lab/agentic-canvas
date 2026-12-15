@@ -59,11 +59,16 @@ interface Arrangement {
 }
 
 // 普通方阵可读时沿用原有列数。多节点流程过扁或过长时，以改动最少的列数回到可读范围。
-function flowColumns(count: number, width: number, height: number, gap: number) {
+function flowColumns(cards: readonly CanvasElement[], width: number, height: number, gap: number) {
+  const count = cards.length
   const preferred = Math.ceil(Math.sqrt(count))
   const penalty = (cols: number) => {
-    const rows = Math.ceil(count / cols)
-    const ratio = ((width + gap) * cols - gap) / ((height + gap) * rows - gap)
+    // 网格的末行或末列未必有最大卡片，空白单元格不能算进最终内容包围盒。
+    const right = Math.max(...cards.map((card, i) => (i % cols) * (width + gap) + card.size.width))
+    const bottom = Math.max(
+      ...cards.map((card, i) => Math.floor(i / cols) * (height + gap) + card.size.height),
+    )
+    const ratio = right / bottom
     return Math.max(0, 0.6 - ratio, ratio - 2.4)
   }
   let best = preferred
@@ -129,7 +134,7 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
         (n) => n.type === 'connector' && seen.has(n.fromId) && seen.has(n.toId),
       )
     columns = flowGrid
-      ? flowColumns(targets.length, cellWidth, cellHeight, gap)
+      ? flowColumns(targets, cellWidth, cellHeight, gap)
       : Math.ceil(Math.sqrt(targets.length))
   }
   if (!Number.isInteger(columns) || columns < 1 || columns > targets.length) {

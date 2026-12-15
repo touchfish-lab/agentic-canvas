@@ -1,4 +1,4 @@
-import { routeEdge, containers } from '../layout/spatial'
+import { routeEdge, containers, connectorPaintOrder } from '../layout/spatial'
 /**
  * 画布 SVG 视图(任务 6.1, M1-F, M2 交互增强与视觉打磨)
  *
@@ -1778,7 +1778,10 @@ export function CanvasView({
       }
     }
     const elements = Object.values(displayMap)
-    const connectors = elements.filter((element) => element.type === 'connector')
+    const connectors = connectorPaintOrder(
+      elements.filter((element) => element.type === 'connector'),
+      displayMap,
+    )
     const backgrounds = containers(elements)
     const nodeLayer = (element: CanvasElement): number => {
       if (element.type === 'image') return 0

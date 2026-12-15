@@ -175,3 +175,20 @@ it.each([false, true])('相向锚点在短引线后绕开中间卡，原直线�
   const { mid } = resolveConnectorPath(e, points)
   expect(findConnectorAtPoint(map, [e], mid)).toBe(e)
 })
+
+it('先为短分支留位置，再沿长线调整标签，避免夹在卡片之间的文字叠压', () => {
+  const a = card('a', 0, 180),
+    b = card('b', 240, 180)
+  const c = card('c', 120, 0),
+    d = card('d', 120, 348)
+  const v = edge('v', c, d, '无效')
+  const h = edge('h', a, b, '低风险')
+  const map = { a, b, c, d, v, h }
+  const boxes = [v, h].map((line) => {
+    const { mid } = resolveConnectorPath(line, routeEdge(line, map))
+    const { x, y, width, height } = connectorLabelBox(mid, line.text!)
+    return { position: { x, y }, size: { width, height } }
+  })
+  expect(overlaps(boxes[0]!, boxes[1]!)).toBe(false)
+  for (const box of boxes) for (const n of [a, b, c, d]) expect(overlaps(box, n)).toBe(false)
+})

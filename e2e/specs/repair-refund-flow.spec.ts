@@ -82,7 +82,12 @@ for (const [axis, width, height] of [
         const errors: string[] = []
         const inside = (p: DOMPoint, r: DOMRect) =>
           p.x > r.x + 2 && p.x < r.x + r.width - 2 && p.y > r.y + 2 && p.y < r.y + r.height - 2
-        for (const [i, edge] of edges.entries()) {
+        const order = Array.from(
+          canvas.querySelectorAll('[data-layer="connectors"] > [data-element-id]'),
+          (el) => el.getAttribute('data-element-id'),
+        )
+        for (const [i, id] of order.entries()) {
+          const edge = edges.find((n) => n.id === id)!
           const group = item(edge.id)
           const line = group.querySelector<SVGPathElement>('[data-role="connector-line"]')!
           const length = line.getTotalLength()
@@ -125,7 +130,7 @@ for (const [axis, width, height] of [
           )
             errors.push('遮挡 ' + i)
         })
-        return { ratio, errors }
+        return { ratio, errors, lines: order.length }
       },
       {
         cards: cards.map((c) => c.id),
@@ -133,6 +138,7 @@ for (const [axis, width, height] of [
         axis,
       },
     )
+    expect(result.lines).toBe(edges.length)
     expect(result.ratio).toBeGreaterThanOrEqual(0.6)
     expect(result.ratio).toBeLessThanOrEqual(2.4)
     expect(result.errors).toEqual([])

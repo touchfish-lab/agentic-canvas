@@ -112,6 +112,34 @@ describe('arrange_elements', () => {
     expect(new Set(positions().map((p) => p.x)).size).toBe(4)
   })
 
+  it('末行卡片比最高的卡片矮时按实际外沿判断比例', async () => {
+    const sizes = [
+      [208, 99],
+      [285, 100],
+      [213, 90],
+      [243, 84],
+      [258, 89],
+      [300, 88],
+      [228, 87],
+      [207, 89],
+    ] as const
+    const nodes = sizes.map(([width, height], i) => ({
+      ...shape('s' + i, 0, i * 10),
+      size: { width, height },
+    }))
+    const edges = nodes.slice(1).map((n, i) => buildConnectorElement(nodes[i]!, n, 'auto', 'auto'))
+    const { registry, store, ctx } = setup([...nodes, ...edges])
+    const elementIds = nodes.map((n) => n.id)
+    await registry.execute(call('grid', { elementIds, gap: 72 }), ctx)
+    const arranged = elementIds.map((id) => store.getDocument().elements[id]!)
+    const extent = (key: 'x' | 'y', size: 'width' | 'height') =>
+      Math.max(...arranged.map((n) => n.position[key] + n.size[size])) -
+      Math.min(...arranged.map((n) => n.position[key]))
+    const ratio = extent('x', 'width') / extent('y', 'height')
+    expect(ratio).toBeGreaterThanOrEqual(0.6)
+    expect(ratio).toBeLessThanOrEqual(2.4)
+  })
+
   it('row 排列保持 y 对齐; dryRun 不写 store', async () => {
     const { registry, store, ctx } = setup()
     const before = store.getDocument()

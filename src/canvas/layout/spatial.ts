@@ -258,7 +258,11 @@ export function isDetour(points: readonly Point[]) {
   return detours.has(points)
 }
 type ElementMap = Readonly<Record<string, CanvasElement>>
-const labelledPaths = new WeakMap<ElementMap, Map<ConnectorElement, readonly Point[]>>()
+interface RoutedLayout {
+  readonly paths: Map<ConnectorElement, readonly Point[]>
+  readonly foreground: Set<ConnectorElement>
+}
+const layouts = new WeakMap<ElementMap, RoutedLayout>()
 const labelPositions = new WeakMap<readonly Point[], Point>()
 export function routedLabelPosition(path: readonly Point[]) {
   return labelPositions.get(path)
@@ -266,20 +270,30 @@ export function routedLabelPosition(path: readonly Point[]) {
 
 /** 相交的边可能共享一个中点。以不可变画布快照为单位排一次标签，避免绘制顺序影响编辑器落点。 */
 export function routeEdge(edge: ConnectorElement, map: ElementMap) {
-  if (map[edge.id] !== edge) return computeRoute(edge, map)
-  let routes = labelledPaths.get(map)
-  if (!routes) {
-    if (!edge.text) return computeRoute(edge, map)
-    routes = new Map()
-    const all = Object.values(map)
-    for (const item of all) {
-      if (item.type !== 'connector' || !map[item.fromId] || !map[item.toId]) continue
-      routes.set(item, computeRoute(item, map))
-    }
-    placeLabels(map, all, routes)
-    labelledPaths.set(map, routes)
+  if (!edge.text && !layouts.has(map)) return computeRoute(edge, map)
+  return routedLayout(map).paths.get(edge) ?? computeRoute(edge, map)
+}
+
+function routedLayout(map: ElementMap) {
+  const cached = layouts.get(map)
+  if (cached) return cached
+  const paths = new Map<ConnectorElement, readonly Point[]>()
+  const all = Object.values(map)
+  for (const item of all) {
+    if (item.type !== 'connector' || !map[item.fromId] || !map[item.toId]) continue
+    paths.set(item, computeRoute(item, map))
   }
-  return routes.get(edge) ?? computeRoute(edge, map)
+  const layout = { paths, foreground: placeLabels(map, all, paths) }
+  layouts.set(map, layout)
+  return layout
+}
+
+/** 只有标签在所有落点均会被后画的连线盖住时才将其提到上层，不更改文档顺序。 */
+export function connectorPaintOrder(edges: readonly ConnectorElement[], map: ElementMap) {
+  if (!edges.some((n) => n.text)) return edges
+  const { foreground } = routedLayout(map)
+  if (!foreground.size) return edges
+  return [...edges].sort((a, b) => Number(foreground.has(a)) - Number(foreground.has(b)))
 }
 
 function placeLabels(
@@ -288,12 +302,22 @@ function placeLabels(
   routes: Map<ConnectorElement, readonly Point[]>,
 ) {
   const reserved: Box[] = []
+  const foreground = new Set<ConnectorElement>()
   const lines = [...routes.values()]
   const nodes = all.filter((n) => n.type !== 'connector' && n.type !== 'scene' && !n.sceneId)
-  let index = 0
-  for (const [edge, path] of routes) {
-    index++
-    if (!edge.text) continue
+  // 卡片夹缝中的短边可选位置最少，先为它留空。遮挡检查仍按真实绘制顺序。
+  const pending = Array.from(routes, ([edge, path], index) => ({
+    edge,
+    path,
+    index,
+    length: path.reduce(
+      (sum, p, i) => (i ? sum + Math.hypot(p.x - path[i - 1]!.x, p.y - path[i - 1]!.y) : 0),
+      0,
+    ),
+  }))
+    .filter(({ edge }) => edge.text)
+    .sort((a, b) => a.length - b.length)
+  for (const { edge, path, index } of pending) {
     const from = map[edge.fromId]!,
       to = map[edge.toId]!
     const obstacles = nodes.filter(
@@ -310,21 +334,26 @@ function placeLabels(
     const free = (box: Box) =>
       !obstacles.some((n) => overlaps(box, n, 2)) && !reserved.some((n) => overlaps(box, n, 4))
     // 后画的线与透明热区会盖住先画的标签，优先避开它们。没有位置时优先保住文字和节点净空。
-    const anchor =
-      nearestLabelPoint(path, mid, (p) => {
-        const box = labelAt(p)
-        if (!free(box)) return false
-        for (let j = index; j < lines.length; j++) {
-          const line = lines[j]!
-          if (line.some((v, k) => k > 0 && crosses(line[k - 1]!, v, box))) return false
-        }
-        return true
-      }) ??
-      nearestLabelPoint(path, mid, (p) => free(labelAt(p))) ??
-      mid
+    const width = labelAt(mid).size.width
+    const crossed = (box: Box, start = 0) => {
+      for (let j = start; j < lines.length; j++) {
+        if (j === index) continue
+        const line = lines[j]!
+        if (line.some((v, k) => k > 0 && crosses(line[k - 1]!, v, box))) return true
+      }
+      return false
+    }
+    const clear = nearestLabelPoint(path, mid, width, (p) => {
+      const box = labelAt(p)
+      return free(box) && !crossed(box)
+    })
+    const anchor = clear ?? nearestLabelPoint(path, mid, width, (p) => free(labelAt(p))) ?? mid
+    const box = labelAt(anchor)
+    if (!clear && crossed(box, index + 1)) foreground.add(edge)
     if (anchor !== mid) labelPositions.set(path, anchor)
-    reserved.push(labelAt(anchor))
+    reserved.push(box)
   }
+  return foreground
 }
 
 function computeRoute(edge: ConnectorElement, map: ElementMap) {

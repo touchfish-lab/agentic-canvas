@@ -101,62 +101,68 @@ test('@F1.5 竖排短间距双向边的文字和底色都不被卡片遮挡', as
   expect(collision).toBe(false)
 })
 
-test('@F1.5 @F3.3 交叉分支的可见标签、SVG 下载和双击编辑使用同一避让位置', async ({ page }) => {
-  const cards = (
-    [
-      [0, 200],
-      [640, 200],
-      [320, 0],
-      [320, 400],
-    ] as const
-  ).map(([x, y], i) => buildShapeElement({ x, y }, 'rectangle', '节点 ' + i))
-  const all = [
-    ...cards,
-    buildConnectorElement(cards[0]!, cards[1]!, 'auto', 'auto', '需要审批'),
-    buildConnectorElement(cards[2]!, cards[3]!, 'auto', 'auto', '再次校验'),
-  ]
-  await openSeededCanvasWorkspace(page, {
-    document: {
-      ...createEmptyCanvasDocument({ id: 'export-labels' }),
-      elements: Object.fromEntries(all.map((n) => [n.id, n])),
+for (const distance of [640, 212])
+  test(
+    '@F1.5 @F3.3 交叉分支的可见标签、SVG 下载和双击编辑使用同一避让位置，横向间距 ' + distance,
+    async ({ page }) => {
+      const cards = (
+        [
+          [0, 200],
+          [distance, 200],
+          [distance / 2, 0],
+          [distance / 2, 400],
+        ] as const
+      ).map(([x, y], i) => buildShapeElement({ x, y }, 'rectangle', '节点 ' + i))
+      const all = [
+        ...cards,
+        buildConnectorElement(cards[0]!, cards[1]!, 'auto', 'auto', '需要审批'),
+        buildConnectorElement(cards[2]!, cards[3]!, 'auto', 'auto', '再次校验'),
+      ]
+      await openSeededCanvasWorkspace(page, {
+        document: {
+          ...createEmptyCanvasDocument({ id: 'export-labels' }),
+          elements: Object.fromEntries(all.map((n) => [n.id, n])),
+        },
+        transactions: [buildUserCreateTransaction(all)],
+      })
+      await page.getByTestId('zoom-fit-btn').click()
+      const text = page.locator('.canvas-frame [data-role="connector-label"]')
+      await expect(text).toHaveCount(2)
+      const coords = await text.evaluateAll((nodes) =>
+        nodes.map((n) => [n.textContent, n.getAttribute('x'), n.getAttribute('y')]),
+      )
+      const horizontal = coords.find(([name]) => name === '需要审批')!
+      // 线段较长时平移标签；两卡之间仅有 72px 时，把仅有一个落点的短边绘制在竖线上方。
+      if (distance === 640) expect(Math.abs(Number(horizontal[1]) - 390)).toBeGreaterThanOrEqual(32)
+      else expect(coords.at(-1)).toEqual(horizontal)
+      await openExportMenu(page)
+      const [file] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByTestId('export-svg-btn').click(),
+      ])
+      const svg = await readFile((await file.path())!, 'utf8')
+      const exported = await page.evaluate((source) => {
+        const doc = new DOMParser().parseFromString(source, 'image/svg+xml')
+        return {
+          error: doc.querySelector('parsererror')?.textContent ?? null,
+          coords: Array.from(doc.querySelectorAll('[data-role="connector-label"]'), (n) => [
+            n.textContent,
+            n.getAttribute('x'),
+            n.getAttribute('y'),
+          ]),
+        }
+      }, svg)
+      expect(exported).toEqual({ error: null, coords })
+      await text.filter({ hasText: '需要审批' }).dblclick()
+      const editor = page.getByTestId('inline-text-editor')
+      await expect(editor).toHaveValue('需要审批')
+      const center = await editor.evaluate((node) => {
+        const rect = node.getBoundingClientRect()
+        const svg = node.closest('.canvas-frame')!.querySelector('svg')!
+        return new DOMPoint(rect.left + rect.width / 2, rect.top + rect.height / 2).matrixTransform(
+          svg.getScreenCTM()!.inverse(),
+        ).x
+      })
+      expect(Math.abs(center - Number(horizontal[1]))).toBeLessThan(2)
     },
-    transactions: [buildUserCreateTransaction(all)],
-  })
-  await page.getByTestId('zoom-fit-btn').click()
-  const text = page.locator('.canvas-frame [data-role="connector-label"]')
-  await expect(text).toHaveCount(2)
-  const coords = await text.evaluateAll((nodes) =>
-    nodes.map((n) => [n.textContent, n.getAttribute('x'), n.getAttribute('y')]),
   )
-  // 两条连线的弧长中点均为 (390, 240)。横线标签要避开后绘制的竖线。
-  expect(Math.abs(Number(coords[0]![1]) - 390)).toBeGreaterThanOrEqual(32)
-  await openExportMenu(page)
-  const [file] = await Promise.all([
-    page.waitForEvent('download'),
-    page.getByTestId('export-svg-btn').click(),
-  ])
-  const svg = await readFile((await file.path())!, 'utf8')
-  const exported = await page.evaluate((source) => {
-    const doc = new DOMParser().parseFromString(source, 'image/svg+xml')
-    return {
-      error: doc.querySelector('parsererror')?.textContent ?? null,
-      coords: Array.from(doc.querySelectorAll('[data-role="connector-label"]'), (n) => [
-        n.textContent,
-        n.getAttribute('x'),
-        n.getAttribute('y'),
-      ]),
-    }
-  }, svg)
-  expect(exported).toEqual({ error: null, coords })
-  await text.filter({ hasText: '需要审批' }).dblclick()
-  const editor = page.getByTestId('inline-text-editor')
-  await expect(editor).toHaveValue('需要审批')
-  const center = await editor.evaluate((node) => {
-    const rect = node.getBoundingClientRect()
-    const svg = node.closest('.canvas-frame')!.querySelector('svg')!
-    return new DOMPoint(rect.left + rect.width / 2, rect.top + rect.height / 2).matrixTransform(
-      svg.getScreenCTM()!.inverse(),
-    ).x
-  })
-  expect(Math.abs(center - Number(coords[0]![1]))).toBeLessThan(2)
-})

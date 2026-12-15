@@ -152,6 +152,7 @@ export function connectorLabelBox(mid: Point, text: string): BoundingBox {
 export function nearestLabelPoint(
   points: readonly Point[],
   mid: Point,
+  width: number,
   fits: (point: Point) => boolean,
 ) {
   if (fits(mid)) return mid
@@ -164,15 +165,30 @@ export function nearestLabelPoint(
       dy = b.y - a.y
     const steps = Math.min(64, Math.ceil(Math.hypot(dx, dy) / 8))
     if (!steps) continue
+    // 必要时让标签的上沿或左右边缘贴线，文字仍与自己的分支相连。
+    const offsets =
+      Math.abs(dx) >= Math.abs(dy)
+        ? ([
+            [0, 0],
+            [0, 10],
+            [0, 20],
+          ] as const)
+        : ([
+            [0, 0],
+            [0, 10],
+            [-width / 2, 10],
+            [width / 2, 10],
+          ] as const)
     for (let j = 0; j <= steps; j++) {
       const x = a.x + (dx * j) / steps,
         y = a.y + (dy * j) / steps
       const distance = Math.hypot(x - mid.x, y - mid.y)
       if (distance >= cost) continue
-      for (const offset of [0, 10]) {
-        const candidate = { x, y: y + offset }
-        if (distance + offset < cost && fits(candidate)) {
-          cost = distance + offset
+      for (const [sx, sy] of offsets) {
+        const candidate = { x: x + sx, y: y + sy }
+        const score = distance + Math.abs(sx) + sy
+        if (score < cost && fits(candidate)) {
+          cost = score
           best = candidate
           break
         }
