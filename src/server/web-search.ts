@@ -1,6 +1,6 @@
 /**
  * 服务端联网搜索代理：支持自动回退（Exa 公开 MCP / 百度 / 搜狗 / DuckDuckGo / Bing 免密钥）、
- * SearXNG、Tavily、Brave Search、Exa、DeepSeek 与 Anthropic 原生搜索。
+ * Magpie 网关 MCP、SearXNG、Tavily、Brave Search、Exa、DeepSeek 与 Anthropic 原生搜索。
  * 浏览器只发 query，密钥仅保存在服务端配置或环境变量中。
  */
 
@@ -10,6 +10,7 @@ import { load as loadHtml } from 'cheerio'
 
 export type WebSearchEngine =
   | 'auto'
+  | 'magpie'
   | 'exa-mcp'
   | 'baidu'
   | 'sogou'
@@ -25,6 +26,7 @@ export type WebSearchEngine =
 export function isKeylessSearchEngine(engine: WebSearchEngine): boolean {
   return (
     engine === 'auto' ||
+    engine === 'magpie' ||
     engine === 'exa-mcp' ||
     engine === 'baidu' ||
     engine === 'sogou' ||
@@ -90,6 +92,8 @@ const DEFAULT_DUCKDUCKGO_BASE_URL = 'https://html.duckduckgo.com'
 const DEFAULT_BING_BASE_URL = 'https://www.bing.com'
 const DEFAULT_BING_CN_BASE_URL = 'https://cn.bing.com'
 const DEFAULT_SEARXNG_BASE_URL = 'http://127.0.0.1:8080'
+const DEFAULT_MAGPIE_BASE_URL = 'http://127.0.0.1:3425'
+const MAGPIE_WEB_SEARCH_MCP_PATH = '/mcp/magpie/web-search'
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 const KEYLESS_COOLDOWN_MS = 5 * 60_000
@@ -1562,6 +1566,259 @@ async function runSearXNGSearch(
   }
 }
 
+function isBlockedGatewayHost(hostname: string): boolean {
+  const normalized = hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (normalized === 'metadata.google.internal' || normalized.endsWith('.internal')) return true
+  if (isIP(normalized) === 4) {
+    const parts = normalized.split('.').map((part) => Number(part))
+    const [a, b] = parts
+    return a === 0 || (a === 169 && b === 254) || a >= 224
+  }
+  if (isIP(normalized) === 6) {
+    return (
+      normalized === '::' ||
+      normalized.startsWith('fe8') ||
+      normalized.startsWith('fe9') ||
+      normalized.startsWith('fea') ||
+      normalized.startsWith('feb') ||
+      normalized.startsWith('::ffff:169.254.') ||
+      normalized.startsWith('::ffff:0.')
+    )
+  }
+  return false
+}
+
+/**
+ * 将 Magpie 网关根地址、模型 `/v1` 地址、子路径代理或完整 MCP 路径统一归一为 `/mcp/magpie/web-search`。
+ * 同时强制校验协议（仅 http/https）、禁止内嵌凭据、禁止云元数据/链路本地地址（允许本机 loopback）。
+ */
+export function resolveMagpieSearchEndpoint(baseURL: string): string {
+  const trimmed = baseURL.trim()
+  const raw = trimmed !== '' ? trimmed : DEFAULT_MAGPIE_BASE_URL
+  const parsed = new URL(raw)
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Magpie 网关地址仅支持 http 或 https 协议')
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new Error('Magpie 网关地址不允许包含内嵌账号密码')
+  }
+  if (isBlockedGatewayHost(parsed.hostname)) {
+    throw new Error('Magpie 网关地址指向受禁主机或云元数据地址，已拒绝请求')
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, '')
+  const lowerPath = cleanPath.toLowerCase()
+  if (lowerPath.endsWith(MAGPIE_WEB_SEARCH_MCP_PATH)) {
+    const prefix = cleanPath.slice(0, cleanPath.length - MAGPIE_WEB_SEARCH_MCP_PATH.length)
+    parsed.pathname = `${prefix}${MAGPIE_WEB_SEARCH_MCP_PATH}`
+    parsed.search = ''
+    parsed.hash = ''
+    return parsed.toString()
+  }
+  const strippedPrefix = cleanPath.replace(
+    /(?:\/anthropic\/v1|\/v1\/chat\/completions|\/v1\/responses|\/v1\/messages|\/v1)$/i,
+    '',
+  )
+  parsed.pathname =
+    strippedPrefix.toLowerCase() === '/mcp'
+      ? MAGPIE_WEB_SEARCH_MCP_PATH
+      : `${strippedPrefix}${MAGPIE_WEB_SEARCH_MCP_PATH}`
+  parsed.search = ''
+  parsed.hash = ''
+  return parsed.toString()
+}
+
+function cleanMagpieSnippet(lines: readonly string[]): string {
+  return lines.join(' ').replace(/\s+/g, ' ').trim().slice(0, 500)
+}
+
+function parseMagpieHeaderLine(line: string): { title?: string; url: string } | null {
+  // 标准格式：1. 标题 — https://example.com/...（兼容 — / – / -）
+  const numbered = /^\s*\d+\.\s+(.+?)\s+[—–-]\s+(https?:\/\/\S+)\s*$/.exec(line)
+  if (numbered?.[2] !== undefined) {
+    const url = normalizePublicHttpUrl(numbered[2].replace(/[)>.,;]+$/, ''))
+    if (url !== null) {
+      const title = numbered[1]?.trim().slice(0, 300)
+      return { url, ...(title !== undefined && title !== '' ? { title } : {}) }
+    }
+  }
+  // Markdown 链接格式：1. [标题](https://example.com/...)
+  const markdown = /^\s*(?:\d+\.|[-*])\s+\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/.exec(line)
+  if (markdown?.[2] !== undefined) {
+    const url = normalizePublicHttpUrl(markdown[2])
+    if (url !== null) {
+      const title = markdown[1]?.trim().slice(0, 300)
+      return { url, ...(title !== undefined && title !== '' ? { title } : {}) }
+    }
+  }
+  // 编号裸链接格式：1. https://example.com/...
+  const numberedBare = /^\s*\d+\.\s+(https?:\/\/\S+)\s*$/.exec(line)
+  if (numberedBare?.[1] !== undefined) {
+    const url = normalizePublicHttpUrl(numberedBare[1].replace(/[)>.,;]+$/, ''))
+    if (url !== null) return { url }
+  }
+  return null
+}
+
+const MAX_PARSED_MAGPIE_SOURCES = 64
+
+/** 将 Magpie `web_search` MCP 工具返回的文本块解析为去重后的结构化来源（过滤非公网 URL）。 */
+export function parseMagpieSearchText(text: string): WebSource[] {
+  const sources: WebSource[] = []
+  const seen = new Set<string>()
+  const lines = text.split(/\r?\n/)
+  let current: { title?: string; url: string; snippetLines: string[] } | null = null
+
+  const flushCurrent = (): void => {
+    if (current === null) return
+    if (sources.length < MAX_PARSED_MAGPIE_SOURCES) {
+      const snippet = cleanMagpieSnippet(current.snippetLines)
+      sources.push({
+        url: current.url,
+        ...(current.title !== undefined ? { title: current.title } : {}),
+        ...(snippet !== '' ? { snippet } : {}),
+      })
+    }
+    current = null
+  }
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (line === '') {
+      continue
+    }
+    const header = parseMagpieHeaderLine(line)
+    if (header !== null) {
+      flushCurrent()
+      if (!seen.has(header.url) && sources.length < MAX_PARSED_MAGPIE_SOURCES) {
+        seen.add(header.url)
+        current = {
+          ...(header.title !== undefined ? { title: header.title } : {}),
+          url: header.url,
+          snippetLines: [],
+        }
+      }
+      continue
+    }
+    if (current !== null) {
+      current.snippetLines.push(line)
+    }
+  }
+  flushCurrent()
+
+  if (sources.length > 0) return sources
+
+  // 兜底：若 Magpie 上游格式变更，提取正文中的公开 HTTP(S) 链接
+  for (const match of text.matchAll(/https?:\/\/[^\s)>"']+/g)) {
+    if (sources.length >= MAX_PARSED_MAGPIE_SOURCES) break
+    const url = normalizePublicHttpUrl(match[0].replace(/[)>.,;]+$/, ''))
+    if (url === null || seen.has(url)) continue
+    seen.add(url)
+    sources.push({ url })
+  }
+  return sources
+}
+
+async function runMagpieSearch(
+  query: string,
+  options: {
+    readonly apiKey?: string
+    readonly baseURL: string
+    readonly fetchImpl: typeof fetch
+    readonly timeoutMs: number
+  },
+): Promise<WebSearchResult> {
+  const endpoint = resolveMagpieSearchEndpoint(options.baseURL)
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+  }
+  if (options.apiKey !== undefined && options.apiKey !== '') {
+    headers.authorization = `Bearer ${options.apiKey}`
+  }
+  const response = await options.fetchImpl(endpoint, {
+    method: 'POST',
+    redirect: 'error',
+    headers,
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'web_search',
+        arguments: {
+          query,
+          count: MAX_RESULTS,
+        },
+      },
+    }),
+    signal: AbortSignal.timeout(options.timeoutMs),
+  })
+  if (!response.ok) {
+    const rawBody = await readResponseTextCapped(response, MAX_ERROR_BODY_BYTES).catch(() => '')
+    const snippet = sanitizeUpstreamErrorSnippet(rawBody, options.apiKey)
+    throw new Error(
+      `Magpie 搜索上游 HTTP ${response.status}${snippet === '' ? '' : `: ${snippet}`}`,
+    )
+  }
+  const rawText = await readResponseTextCapped(response, MAX_SEARCH_RESPONSE_BYTES)
+  let record: Record<string, unknown>
+  try {
+    record = parseExaMcpPayload(rawText, 1)
+  } catch {
+    throw new Error('Magpie MCP 搜索流未返回合法 JSON-RPC 载荷')
+  }
+  if (typeof record.error === 'object' && record.error !== null) {
+    const errObj = record.error as Record<string, unknown>
+    const rawErrMsg =
+      typeof errObj.message === 'string' && errObj.message.trim() !== ''
+        ? errObj.message.trim()
+        : JSON.stringify(record.error)
+    throw new Error(
+      `Magpie 搜索返回错误：${sanitizeUpstreamErrorSnippet(rawErrMsg, options.apiKey)}`,
+    )
+  }
+  const resultObj =
+    typeof record.result === 'object' && record.result !== null
+      ? (record.result as Record<string, unknown>)
+      : null
+  if (resultObj === null) {
+    throw new Error('Magpie 搜索上游缺少 result 字段')
+  }
+  const contentBlocks = Array.isArray(resultObj.content) ? resultObj.content : []
+  const textParts: string[] = []
+  let totalChars = 0
+  for (const block of contentBlocks) {
+    if (typeof block !== 'object' || block === null) continue
+    const item = block as Record<string, unknown>
+    if (typeof item.text === 'string' && item.text.trim() !== '') {
+      const remain = MAX_SEARCH_RESPONSE_BYTES - totalChars
+      if (remain <= 0) break
+      const slice = item.text.trim().slice(0, remain)
+      textParts.push(slice)
+      totalChars += slice.length
+    }
+  }
+  const combinedText = textParts.join('\n\n')
+  if (resultObj.isError === true) {
+    const safeDetail = sanitizeUpstreamErrorSnippet(combinedText, options.apiKey)
+    throw new Error(`Magpie 搜索工具执行失败${safeDetail !== '' ? `：${safeDetail}` : ''}`)
+  }
+  const sources = parseMagpieSearchText(combinedText)
+  if (sources.length === 0) {
+    const safePreview = sanitizeUpstreamErrorSnippet(combinedText, options.apiKey).slice(0, 160)
+    throw new Error(
+      `Magpie 搜索没有返回结果（query: ${query}${safePreview !== '' ? `，响应：${safePreview}` : ''}）`,
+    )
+  }
+  return {
+    answer: summarizeSourcesAsAnswer(sources),
+    sources: sources.slice(0, MAX_RESULTS),
+    images: [],
+    truncated: sources.length > MAX_RESULTS,
+    provider: 'magpie',
+  }
+}
+
 async function runSingleEngineSearch(
   query: string,
   engine: Exclude<WebSearchEngine, 'auto'>,
@@ -1574,6 +1831,14 @@ async function runSingleEngineSearch(
   },
 ): Promise<WebSearchResult> {
   const { apiKey, customBase, model, fetchImpl, timeoutMs } = options
+  if (engine === 'magpie') {
+    return runMagpieSearch(query, {
+      ...(apiKey !== '' ? { apiKey } : {}),
+      baseURL: customBase !== undefined && customBase !== '' ? customBase : DEFAULT_MAGPIE_BASE_URL,
+      fetchImpl,
+      timeoutMs,
+    })
+  }
   if (engine === 'exa-mcp') {
     return runExaMcpSearch(query, {
       ...(apiKey !== '' ? { apiKey } : {}),

@@ -1145,4 +1145,121 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
       'OpenAI API documentation',
     ])
   })
+
+  it('Magpie 网关仅凭 URL 特征识别、严格遵守 reuseForSearch 开关与同源边界，且阻断环境变量云元数据地址', async () => {
+    const configPath = makeTempConfigPath()
+    const seenAuthByHost = new Map<string, string | null>()
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(String(input))
+      seenAuthByHost.set(url.host, new Headers(init?.headers).get('authorization'))
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: [{ type: 'text', text: '1. OpenAI — https://platform.openai.com/docs\nDocs' }],
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    const store = createProviderConfigStore(
+      {},
+      { configPath, fetchImpl: fetchMock, lookupImpl: async () => ['93.184.216.34'] },
+    )
+
+    // 1) 名称含 Magpie 但 URL 为第三方域名 -> 绝不自动识别为 Magpie 网关
+    const thirdPartyView = store.update({
+      name: 'My Magpie Proxy',
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'https://thirdparty.example.com/v1',
+      model: 'gpt-4o',
+      apiKey: 'sk-thirdparty-never-leak',
+      reuseForSearch: true,
+    })
+    expect(thirdPartyView.webSearch.engine).toBe('auto')
+    expect(store.getWebSearchOptions().primaryEngine).toBeUndefined()
+    expect(store.getWebSearchOptions().apiKey).toBeUndefined()
+
+    // 内置 gemini 预设即使命名含 Magpie 也不触发
+    store.update({
+      name: 'Magpie 兼容测试',
+      activePreset: 'gemini',
+      protocol: 'openai-compatible',
+      baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-2.5-flash',
+      apiKey: 'AIza-never-leak',
+      reuseForSearch: true,
+    })
+    expect(store.getWebSearchOptions().primaryEngine).toBeUndefined()
+
+    // 2) 本机默认端口 3425 的自定义服务商 + reuseForSearch=true -> 自动识别并允许同源密钥复用
+    const magpieView = store.update({
+      name: '本地网关',
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'http://127.0.0.1:3425/v1',
+      model: 'gpt-5',
+      apiKey: 'mpk-local-gateway-key',
+      reuseForSearch: true,
+    })
+    expect(magpieView.webSearch).toMatchObject({
+      configured: true,
+      source: 'provider',
+      engine: 'magpie',
+      baseURL: 'http://127.0.0.1:3425',
+      hasApiKey: true,
+    })
+    expect(store.getWebSearchOptions()).toMatchObject({
+      engine: 'auto',
+      primaryEngine: 'magpie',
+      baseURL: 'http://127.0.0.1:3425/v1',
+      apiKey: 'mpk-local-gateway-key',
+    })
+
+    // 3) 显式保存同源 magpie 后关闭 reuseForSearch -> 停止复用模型密钥
+    store.update({
+      webSearch: { enabled: true, engine: 'magpie', baseURL: 'http://127.0.0.1:3425' },
+    })
+    expect(store.getWebSearchOptions().apiKey).toBe('mpk-local-gateway-key')
+
+    store.update({
+      name: '本地网关',
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'http://127.0.0.1:3425/v1',
+      model: 'gpt-5',
+      reuseForSearch: false,
+    })
+    expect(store.getWebSearchOptions().apiKey).toBeUndefined()
+    seenAuthByHost.clear()
+    await store.testWebSearch({ engine: 'magpie', baseURL: 'http://127.0.0.1:3425' })
+    expect(seenAuthByHost.get('127.0.0.1:3425')).toBeNull()
+
+    // 4) 跨源 testWebSearch 绝不携带同源模型密钥 Authorization
+    store.update({
+      name: '本地网关',
+      activePreset: 'custom-openai',
+      protocol: 'openai-compatible',
+      baseURL: 'http://127.0.0.1:3425/v1',
+      model: 'gpt-5',
+      reuseForSearch: true,
+    })
+    seenAuthByHost.clear()
+    await store.testWebSearch({ engine: 'magpie', baseURL: 'https://other-gw.example.com' })
+    expect(seenAuthByHost.get('other-gw.example.com')).toBeNull()
+
+    // 5) 环境变量 WEB_SEARCH_BASE_URL 指向云元数据地址时被拒绝，不泄露密钥
+    const envStore = createProviderConfigStore(
+      {
+        WEB_SEARCH_ENGINE: 'magpie',
+        WEB_SEARCH_BASE_URL: 'http://169.254.169.254/v1',
+        WEB_SEARCH_API_KEY: 'k-secret',
+      },
+      { configPath: makeTempConfigPath(), fetchImpl: fetchMock },
+    )
+    expect(envStore.getWebSearchOptions()).toEqual({ engine: 'auto' })
+  })
 })

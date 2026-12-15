@@ -5,7 +5,9 @@ import {
   handleWebSearch,
   hasRelevantSearchResults,
   isKeylessSearchEngine,
+  parseMagpieSearchText,
   resetWebSearchCooldowns,
+  resolveMagpieSearchEndpoint,
 } from '../web-search.js'
 
 const fixture = {
@@ -797,6 +799,261 @@ describe('keyless web search engines and relevance guard', () => {
     )
     expect(multiRes.status).toBe(200)
     expect(exaHits).toBe(1)
+  })
+})
+
+describe('magpie gateway MCP web search', () => {
+  beforeEach(() => {
+    resetWebSearchCooldowns()
+  })
+
+  it('将根地址、模型 /v1、子路径代理与大小写变体统一归一为 /mcp/magpie/web-search，并拦截非 HTTP、内嵌凭据与云元数据地址', () => {
+    expect(resolveMagpieSearchEndpoint('')).toBe('http://127.0.0.1:3425/mcp/magpie/web-search')
+    expect(resolveMagpieSearchEndpoint('http://127.0.0.1:3425/v1')).toBe(
+      'http://127.0.0.1:3425/mcp/magpie/web-search',
+    )
+    expect(resolveMagpieSearchEndpoint('https://gw.example.com/proxy/v1/')).toBe(
+      'https://gw.example.com/proxy/mcp/magpie/web-search',
+    )
+    expect(resolveMagpieSearchEndpoint('http://127.0.0.1:3425/mcp/proxy/v1')).toBe(
+      'http://127.0.0.1:3425/mcp/proxy/mcp/magpie/web-search',
+    )
+    expect(resolveMagpieSearchEndpoint('https://gw.example.com/MCP/magpie/web-search')).toBe(
+      'https://gw.example.com/mcp/magpie/web-search',
+    )
+    expect(resolveMagpieSearchEndpoint('http://127.0.0.1:3425/mcp/')).toBe(
+      'http://127.0.0.1:3425/mcp/magpie/web-search',
+    )
+
+    expect(() => resolveMagpieSearchEndpoint('ftp://127.0.0.1:3425/v1')).toThrow(/http 或 https/)
+    expect(() => resolveMagpieSearchEndpoint('http://user:pw@127.0.0.1:3425/v1')).toThrow(
+      /账号密码/,
+    )
+    expect(() => resolveMagpieSearchEndpoint('http://169.254.169.254/v1')).toThrow(/受禁主机/)
+    expect(() => resolveMagpieSearchEndpoint('http://metadata.google.internal/v1')).toThrow(
+      /受禁主机/,
+    )
+  })
+
+  it('校验 count=8、本机免密不发 Authorization、SSE 多行与前置通知解析，并拒绝后置 error 帧', async () => {
+    let seenUrl = ''
+    let seenAuth: string | null = 'unset'
+    let seenCount: unknown
+    const jsonFetch = vi.fn<typeof fetch>(async (input, init) => {
+      seenUrl = String(input)
+      seenAuth = new Headers(init?.headers).get('authorization')
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        params?: { arguments?: { count?: unknown } }
+      }
+      seenCount = body.params?.arguments?.count
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: [
+                  '1. OpenAI API Docs — https://platform.openai.com/docs',
+                  'Official API documentation and quickstart.',
+                  '',
+                  '2. [Anthropic Docs](https://docs.anthropic.com/en/docs)',
+                  'Claude API reference.',
+                ].join('\n'),
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    const res = await executeWebSearchQuery('API docs', {
+      engine: 'magpie',
+      baseURL: 'http://127.0.0.1:3425/v1',
+      fetchImpl: jsonFetch,
+    })
+    expect(isKeylessSearchEngine('magpie')).toBe(true)
+    expect(seenUrl).toBe('http://127.0.0.1:3425/mcp/magpie/web-search')
+    expect(seenAuth).toBeNull()
+    expect(seenCount).toBe(8)
+    expect(res.provider).toBe('magpie')
+    expect(res.sources.map((s) => s.url)).toEqual([
+      'https://platform.openai.com/docs',
+      'https://docs.anthropic.com/en/docs',
+    ])
+
+    // SSE：通知帧在前 + 跨多行 data + 忽略非匹配 id=99 帧
+    const multiLinePayload = JSON.stringify(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          content: [{ type: 'text', text: '1. Fresh — https://example.org/fresh\nSnippet' }],
+        },
+      },
+      null,
+      2,
+    )
+      .split('\n')
+      .map((line) => `data: ${line}`)
+      .join('\n')
+    const sseStream = [
+      'event: message',
+      'data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":50}}',
+      '',
+      'event: message',
+      'data: {"jsonrpc":"2.0","id":99,"result":{"content":[{"type":"text","text":"1. Stale — https://example.org/stale"}]}}',
+      '',
+      'event: message',
+      multiLinePayload,
+    ].join('\n')
+    let sseAuth: string | null = null
+    const sseRes = await executeWebSearchQuery('fresh', {
+      engine: 'magpie',
+      baseURL: 'https://gw.example.com',
+      apiKey: 'mpk-secret-999',
+      fetchImpl: vi.fn<typeof fetch>(async (_input, init) => {
+        sseAuth = new Headers(init?.headers).get('authorization')
+        return new Response(sseStream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      }),
+    })
+    expect(sseAuth).toBe('Bearer mpk-secret-999')
+    expect(sseRes.sources.map((s) => s.url)).toEqual(['https://example.org/fresh'])
+
+    // SSE 先发部分 result 再发同 id 的 error 帧 -> 必须抛出错误而不是静默成功
+    const errAfterResultSse = [
+      'event: message',
+      'data: {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"1. Partial — https://example.org/p"}]}}',
+      '',
+      'event: message',
+      'data: {"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"gateway search failed"}}',
+    ].join('\n')
+    await expect(
+      executeWebSearchQuery('partial', {
+        engine: 'magpie',
+        baseURL: 'https://gw.example.com',
+        fetchImpl: vi.fn<typeof fetch>(
+          async () =>
+            new Response(errAfterResultSse, {
+              status: 200,
+              headers: { 'content-type': 'text/event-stream' },
+            }),
+        ),
+      }),
+    ).rejects.toThrow('gateway search failed')
+  })
+
+  it('覆盖真实 JSON-RPC error、isError=true、空结果、auto 回退、密钥脱敏、超大标题截断与来源 URL SSRF 过滤', async () => {
+    // 1) 真实 JSON-RPC error 对象 + 密钥脱敏
+    await expect(
+      executeWebSearchQuery('q', {
+        engine: 'magpie',
+        apiKey: 'mpk-leak-test-key',
+        baseURL: 'https://gw.example.com',
+        fetchImpl: vi.fn<typeof fetch>(
+          async () =>
+            new Response(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                error: { code: -32603, message: 'upstream rejected mpk-leak-test-key' },
+              }),
+              { status: 200 },
+            ),
+        ),
+      }),
+    ).rejects.toThrow(/\[REDACTED\]/)
+
+    // 2) HTTP 401 回显密钥 -> handleWebSearch 返回 502 且彻底脱敏
+    const res502 = await handleWebSearch(request({ queries: ['q'] }), {
+      engine: 'magpie',
+      apiKey: 'mpk-leak-test-key',
+      baseURL: 'https://gw.example.com',
+      fetchImpl: vi.fn<typeof fetch>(
+        async () => new Response('unauthorized Bearer mpk-leak-test-key', { status: 401 }),
+      ),
+    })
+    expect(res502.status).toBe(502)
+    const body502 = (await res502.json()) as { error: string }
+    expect(body502.error).not.toContain('mpk-leak-test-key')
+    expect(body502.error).toContain('[REDACTED]')
+
+    // 3) result.isError: true 与 result.content: [] 空结果
+    await expect(
+      executeWebSearchQuery('q', {
+        engine: 'magpie',
+        fetchImpl: vi.fn<typeof fetch>(
+          async () =>
+            new Response(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                result: { isError: true, content: [{ type: 'text', text: 'tool crashed' }] },
+              }),
+              { status: 200 },
+            ),
+        ),
+      }),
+    ).rejects.toThrow('tool crashed')
+
+    await expect(
+      executeWebSearchQuery('q', {
+        engine: 'magpie',
+        fetchImpl: vi.fn<typeof fetch>(
+          async () =>
+            new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [] } }), {
+              status: 200,
+            }),
+        ),
+      }),
+    ).rejects.toThrow('没有返回结果')
+
+    // 4) engine: 'auto' + primaryEngine: 'magpie' 失败后回退至免密钥链（baidu）
+    const fallbackHosts: string[] = []
+    const autoFallback = await executeWebSearchQuery('画布设计', {
+      engine: 'auto',
+      primaryEngine: 'magpie',
+      baseURL: 'http://127.0.0.1:3425/v1',
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        const host = new URL(String(input)).hostname
+        fallbackHosts.push(host)
+        if (host === '127.0.0.1') {
+          return new Response(
+            JSON.stringify({ jsonrpc: '2.0', id: 1, error: { message: 'magpie down' } }),
+            { status: 200 },
+          )
+        }
+        if (host === 'www.baidu.com') {
+          return new Response(
+            `<div id="content_left"><div class="c-container" mu="https://example.org/canvas"><h3><a href="https://example.org/canvas">画布设计指南</a></h3><div class="content-right">画布设计最佳实践</div></div></div>`,
+            { status: 200 },
+          )
+        }
+        return new Response('', { status: 503 })
+      }),
+    })
+    expect(autoFallback.provider).toBe('baidu')
+    expect(fallbackHosts).toEqual(['127.0.0.1', 'mcp.exa.ai', 'www.baidu.com'])
+
+    // 5) parseMagpieSearchText 截断超长标题且丢弃内网/元数据/带凭据来源 URL
+    const longTitle = 'T'.repeat(2_000)
+    const parsed = parseMagpieSearchText(
+      [
+        `1. ${longTitle} — https://example.org/safe`,
+        'body',
+        '2. Meta — http://metadata.google.internal/latest/meta-data',
+        '3. Loopback — http://127.0.0.1:3425/admin',
+        '4. Creds — https://user:pw@example.com/secret',
+      ].join('\n'),
+    )
+    expect(parsed).toHaveLength(1)
+    expect(parsed[0]?.url).toBe('https://example.org/safe')
+    expect((parsed[0]?.title ?? '').length).toBeLessThanOrEqual(300)
   })
 })
 
