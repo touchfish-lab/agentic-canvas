@@ -6312,6 +6312,10 @@ function WorkspaceShell({
           onUseTemplate={(templateId) => {
             setTemplateGalleryOpen(false)
             handleUseTemplate(templateId)
+            // 套用时入口随破冰卡卸载，等模态层释放焦点后转到常驻画布操作按钮。
+            window.requestAnimationFrame(() =>
+              canvasMoreBtnRef.current?.focus({ preventScroll: true }),
+            )
           }}
         />
       )}

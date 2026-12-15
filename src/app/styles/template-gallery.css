@@ -2,7 +2,7 @@
 
 .template-preview-svg .template-thumb-shape {
   fill: var(--ac-accent-soft, #edf2f5);
-  stroke: var(--ac-line-strong, #c5c0b5);
+  stroke: var(--ac-accent, #2d4a5e);
   stroke-width: 8;
 }
 
@@ -155,4 +155,11 @@
   color: var(--ac-accent-text, #fff);
   font-size: 13px;
   font-weight: 600;
+}
+
+/* 素纸暖墨的默认强调色配白字略低于 4.5:1，增加按钮底色对比度。 */
+[data-preset='warm-paper']
+  .template-gallery
+  :is(.gallery-card-use, .template-gallery-filter.is-active) {
+  background: #b64b26;
 }

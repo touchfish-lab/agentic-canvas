@@ -248,6 +248,26 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
         )
       }
 
+      await page.getByTestId('template-gallery-open').click()
+      const card = page.getByTestId('template-gallery-card-roadmap')
+      await expect(card).toBeVisible()
+      for (const selector of [
+        'strong',
+        '.gallery-card-category',
+        'p',
+        '.gallery-card-count',
+        'button',
+      ]) {
+        await measure(card.locator(selector), TEXT_MIN, preset.name + ' 画廊 ' + selector)
+      }
+      const preview = card.locator('svg')
+      await expect(preview).toHaveCSS('background-color', toRgbString(preset.shell.panel2))
+      await expect(preview.locator('line').first()).toHaveCSS(
+        'stroke',
+        toRgbString(preset.shell.accent),
+      )
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('template-gallery-open')).toBeFocused()
       const avatars = appShell.locator('.avatar')
       await expect(avatars).toHaveCount(1)
       for (const avatar of await avatars.all()) {

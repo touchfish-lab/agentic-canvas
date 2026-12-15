@@ -76,14 +76,13 @@ function ShapeGlyph({ element }: { element: ShapeElement }) {
       />
     )
   }
-  return (
-    <rect
-      className="template-thumb-shape"
-      x={x}
-      y={y}
-      width={width}
-      height={height}
-      rx={element.shapeKind === 'diamond' ? 2 : 10}
-    />
-  )
+  if (element.shapeKind === 'diamond') {
+    return (
+      <polygon
+        className="template-thumb-shape"
+        points={`${x + width / 2},${y} ${x + width},${y + height / 2} ${x + width / 2},${y + height} ${x},${y + height / 2}`}
+      />
+    )
+  }
+  return <rect className="template-thumb-shape" x={x} y={y} width={width} height={height} rx={10} />
 }

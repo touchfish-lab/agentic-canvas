@@ -85,7 +85,7 @@ export function TemplateGalleryModal({
       window.removeEventListener('focusin', onFocusIn, true)
       unregister()
       const fallback = latestRef.current.returnFocusTo?.() ?? null
-      const restoreTarget = canReceiveFocus(previouslyFocused) ? previouslyFocused : fallback
+      const restoreTarget = canReceiveFocus(fallback) ? fallback : previouslyFocused
       if (canReceiveFocus(restoreTarget)) restoreTarget.focus({ preventScroll: true })
     }
   }, [])
@@ -123,12 +123,43 @@ export function TemplateGalleryModal({
           </button>
         </header>
         <div className="template-gallery-filters" role="radiogroup" aria-label="模板分类">
-          {FILTERS.map((item) => (
+          {FILTERS.map((item, index) => (
             <button
               key={item.id}
               type="button"
               role="radio"
               aria-checked={filter === item.id}
+              tabIndex={filter === item.id ? 0 : -1}
+              onKeyDown={(event) => {
+                const last = FILTERS.length - 1
+                let next: number
+                switch (event.key) {
+                  case 'Home':
+                    next = 0
+                    break
+                  case 'End':
+                    next = last
+                    break
+                  case 'ArrowRight':
+                  case 'ArrowDown':
+                    next = index === last ? 0 : index + 1
+                    break
+                  case 'ArrowLeft':
+                  case 'ArrowUp':
+                    next = index === 0 ? last : index - 1
+                    break
+                  default:
+                    return
+                }
+                event.preventDefault()
+                event.stopPropagation()
+                setFilter(FILTERS[next]!.id)
+                const radios =
+                  event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                    '[role="radio"]',
+                  )
+                radios?.[next]?.focus()
+              }}
               className={`template-gallery-filter${filter === item.id ? ' is-active' : ''}`}
               data-testid={`template-gallery-filter-${item.id}`}
               onClick={() => setFilter(item.id)}

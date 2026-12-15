@@ -38,7 +38,11 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   },
   { id: 'F2.4', domain: 'F2 视口与工作台', title: '全局命令面板唤醒、关键词过滤与指令执行' },
   { id: 'F2.5', domain: 'F2 视口与工作台', title: '深浅双主题切换、归因图例开关与按来源聚光过滤' },
-  { id: 'F2.6', domain: 'F2 视口与工作台', title: '开屏模板建图、多画布新建与会话间无损切换' },
+  {
+    id: 'F2.6',
+    domain: 'F2 视口与工作台',
+    title: '开屏模板建图、画廊分类与套用撤销、多画布新建与会话间无损切换',
+  },
   {
     id: 'F2.7',
     domain: 'F2 视口与工作台',

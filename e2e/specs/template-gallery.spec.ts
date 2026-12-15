@@ -1,0 +1,28 @@
+import { expect, test } from '@playwright/test'
+import { openBlankCanvasWorkspace } from '../helpers/workbench'
+
+test('@F2.6 键盘筛选画廊、套用季度路线图再一次撤销', async ({ page }) => {
+  await openBlankCanvasWorkspace(page)
+  await page.getByTestId('template-gallery-open').click()
+  const all = page.getByTestId('template-gallery-filter-all')
+  await all.focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.getByTestId('template-gallery-filter-mindmap')).toBeFocused()
+  await page.keyboard.press('Home')
+  await expect(all).toBeFocused()
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
+  const planning = page.getByTestId('template-gallery-filter-planning')
+  await expect(planning).toBeFocused()
+  await expect(planning).toHaveAttribute('aria-checked', 'true')
+  await expect(page.locator('.gallery-card')).toHaveCount(1)
+  await page.keyboard.press('Tab')
+  await expect(page.getByTestId('template-gallery-use-roadmap')).toBeFocused()
+  await page.keyboard.press('Enter')
+  const svg = page.locator('.canvas-frame svg').first()
+  await expect(svg).toContainText('Q4 正式铺开')
+  await expect(svg.locator('[data-element-id]')).toHaveCount(16)
+  await expect(page.getByTestId('canvas-more-btn')).toBeFocused()
+  await page.keyboard.press('Control+z')
+  await expect(svg.locator('[data-element-id]')).toHaveCount(0)
+  await expect(page.getByTestId('template-gallery-open')).toBeVisible()
+})
