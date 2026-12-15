@@ -182,13 +182,13 @@ function gapRoute(
   boxes: readonly Box[],
   blocked: readonly Box[],
   normal: 'x' | 'y',
-  offset: number,
+  shift: number,
   clearance: number,
 ): Point[] | undefined {
   // 拐入多折通道时优先在分配侧寻找可容纳标签的路线。仅为挡住原路线的卡片
   // 增加横向或纵向留白，不能封死端点附近原本狭窄的进出口。
   let remaining = 4096
-  if (blocked.length && (offset || clearance)) {
+  if (shift || (blocked.length && clearance)) {
     const dimension = normal === 'x' ? 'width' : 'height'
     const padded = boxes.map((n) =>
       !blocked.includes(n)
@@ -198,8 +198,12 @@ function gapRoute(
             size: { ...n.size, [dimension]: n.size[dimension] + 2 * clearance },
           },
     )
-    const preferred = search(padded, offset)
+    const preferred = search(padded, shift)
     if (preferred) return preferred
+    if (shift && blocked.length) {
+      const tight = search(boxes, shift)
+      if (tight) return tight
+    }
   }
   return search(boxes, 0)
 
@@ -211,11 +215,27 @@ function gapRoute(
       ].sort((a, b) => a - b)
       const values = new Set([start[axis], end[axis], edges[0]! - 24, edges.at(-1)! + 24])
       for (let i = 1; i < edges.length; i++) values.add((edges[i - 1]! + edges[i]!) / 2)
-      const lanes = [...values].sort((a, b) => a - b)
-      if (axis !== normal || !side) return lanes
-      return lanes.filter((v) =>
-        side < 0 ? v <= Math.max(start[axis], end[axis]) : v >= Math.min(start[axis], end[axis]),
+      if (side && axis === along) {
+        values.add(center - radius)
+        values.add(center + radius)
+      }
+      return [...values].sort((a, b) => a - b)
+    }
+    // 两端各留至多 48px 从锚点穿过窄缝。错位时只对穿过中段的线段分侧，
+    // 不能只过滤网格点，否则两条线都会选端点之间的同一条走廊。
+    const along = normal === 'x' ? 'y' : 'x'
+    const center = (start[along] + end[along]) / 2
+    const half = Math.abs(end[along] - start[along]) / 2
+    const radius = Math.max(half - 48, half / 2)
+    const lane = (start[normal] + end[normal]) / 2 + side
+    function wrongSide(a: Point, b: Point) {
+      if (!side || a[along] === b[along]) return false
+      if (
+        Math.max(a[along], b[along]) <= center - radius ||
+        Math.min(a[along], b[along]) >= center + radius
       )
+        return false
+      return side < 0 ? a[normal] > lane : a[normal] < lane
     }
     const xs = lanes('x'),
       ys = lanes('y')
@@ -245,7 +265,7 @@ function gapRoute(
         if (next < 0 || next >= xs.length * ys.length || previous.has(next)) continue
         if (Math.abs((next % xs.length) - col) > 1) continue
         const b = point(next)
-        if (obstacles.some((box) => crosses(a, b, box))) continue
+        if (wrongSide(a, b) || obstacles.some((box) => crosses(a, b, box))) continue
         previous.set(next, id)
         queue.push(next)
       }
@@ -439,6 +459,7 @@ function computeRoute(edge: ConnectorElement, map: ElementMap) {
   )
   const candidates: Point[][] = []
   // 首选两端主轴的近端走廊。端点错位时，另一方向可能是唯一不会切入卡片的路线。
+  const laneSpacing = (alongX: boolean) => (alongX ? 32 : Math.max(32, width + 8))
   for (const alongX of [horizontal, !horizontal]) {
     const lane = (v: number) => {
       // 同行或同列受阻时在两端引线后立即转弯，保持原直线中段的空白可交互。
@@ -455,7 +476,7 @@ function computeRoute(edge: ConnectorElement, map: ElementMap) {
           ]
       return straight ? [a, first, ...bends, last, b] : [a, ...bends, b]
     }
-    const spacing = alongX ? 32 : Math.max(32, width + 8)
+    const spacing = laneSpacing(alongX)
     const shift = offset * spacing
     if (offset && alongX === horizontal)
       candidates.push(lane((alongX ? a.y + b.y : a.x + b.x) / 2 + shift))
@@ -485,7 +506,15 @@ function computeRoute(edge: ConnectorElement, map: ElementMap) {
   const clearance = width || offset ? (horizontal ? 24 : Math.max(24, width / 2 + 8)) : 0
   const path =
     fallback ??
-    gapRoute(a, b, boxes, blocked, horizontal ? 'y' : 'x', offset, clearance) ??
+    gapRoute(
+      a,
+      b,
+      boxes,
+      blocked,
+      horizontal ? 'y' : 'x',
+      offset * laneSpacing(horizontal),
+      clearance,
+    ) ??
     candidates[0]!
   detours.add(path)
   return path

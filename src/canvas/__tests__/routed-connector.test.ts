@@ -5,7 +5,11 @@ import type { ShapeElement, ConnectorElement } from '../../shared/element'
 import { buildShapeElement, buildConnectorElement } from '../interactions/userTransactions'
 import { findConnectorAtPoint } from '../interactions/connectorEditing'
 import { routeEdge, crosses, overlaps } from '../layout/spatial'
-import { connectorLabelBox, resolveConnectorPath } from '../renderer/connectorPath'
+import {
+  connectorLabelBox,
+  polylineMidpoint,
+  resolveConnectorPath,
+} from '../renderer/connectorPath'
 
 function card(id: string, x: number, y: number): ShapeElement {
   return { ...buildShapeElement({ x, y }, 'rectangle', id), id }
@@ -123,6 +127,71 @@ it.each([false, true])('多折路径延续双向分道，转置=%s', (transpose)
   expect(Math.min(...centers)).toBeLessThan(160)
   expect(Math.max(...centers)).toBeGreaterThan(240)
   expect(spatialWarnings({ ...createEmptyCanvasDocument(), elements: map })).toEqual([])
+})
+
+it.each([false, true])('两端错位时双向边不共用中段，转置=%s', (transpose) => {
+  const along = transpose ? 'y' : 'x'
+  const normal = transpose ? 'x' : 'y'
+  function node(id: string, x: number, y: number) {
+    const result = card(id, x, y)
+    return transpose
+      ? { ...result, position: { x: y, y: x }, size: { width: 80, height: 140 } }
+      : result
+  }
+  for (let end = 160; end <= 360; end += 20) {
+    for (let middle = 140; middle <= 280; middle += 20) {
+      const a = node('a', 0, 160)
+      const c = node('c', 600, end)
+      const nodes = [a, c, node('middle', 240, middle), node('up', 40, 72), node('down', 40, 248)]
+      const ac = edge('ac', a, c, '写入')
+      const ca = edge('ca', c, a, '读出')
+      for (const pair of [
+        [ac, ca],
+        [ca, ac],
+      ] as const) {
+        const ctx = JSON.stringify({ end, middle, first: pair[0].id })
+        const map = Object.fromEntries([...nodes, ...pair].map((n) => [n.id, n]))
+        function geometry(line: ConnectorElement) {
+          const path = routeEdge(line, map)
+          const { mid } = resolveConnectorPath(line, path)
+          const { x, y, width, height } = connectorLabelBox(mid, line.text!)
+          const label = { position: { x, y }, size: { width, height } }
+          expect(
+            nodes.some(
+              (n) => overlaps(label, n) || path.slice(1).some((p, i) => crosses(path[i]!, p, n)),
+            ),
+            ctx,
+          ).toBe(false)
+          // 逐段检查穿过障碍物所在区域的实际路径，不能仅靠沿线移走文字通过断言。
+          const lanes = path.slice(1).flatMap((q, i) => {
+            const p = path[i]!
+            if (p[normal] !== q[normal]) return []
+            const left = Math.max(240, Math.min(p[along], q[along]))
+            const right = Math.min(380, Math.max(p[along], q[along]))
+            return left < right ? [{ left, right, value: p[normal] }] : []
+          })
+          return { label, lanes, center: polylineMidpoint(path)[normal] }
+        }
+        const first = geometry(pair[0])
+        const second = geometry(pair[1])
+        expect(Math.abs(first.center - second.center), ctx).toBeGreaterThanOrEqual(16)
+        expect(overlaps(first.label, second.label), ctx).toBe(false)
+        expect(
+          first.lanes.some((a) =>
+            second.lanes.some((b) => a.value === b.value && a.left < b.right && b.left < a.right),
+          ),
+          ctx,
+        ).toBe(false)
+        if (end === 280 && middle === 180) {
+          expect(first.center, ctx).toBeLessThan(180)
+          expect(second.center, ctx).toBeGreaterThan(260)
+          expect(spatialWarnings({ ...createEmptyCanvasDocument(), elements: map }), ctx).toEqual(
+            [],
+          )
+        }
+      }
+    }
+  }
 })
 
 it('交叉分支按图元顺序避让标签，反向读取和移动后的新快照均使用真实路径', () => {
