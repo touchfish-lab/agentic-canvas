@@ -7,6 +7,8 @@
 
 import { useMemo, useState, type FormEvent } from 'react'
 import { buildProviderModelScopeKey, sanitizeModelList } from '../modelConfigPreference'
+import { diagnoseBaseUrl } from '../providerDiagnostics'
+import '../styles/provider-diagnostics.css'
 import {
   FALLBACK_PROVIDER_PRESETS,
   activateProviderProfile,
@@ -150,6 +152,10 @@ export function ProviderSettingsSection({
     readonly text: string
   } | null>(null)
   const [testResult, setTestResult] = useState<ProviderTestResult | null>(null)
+  const [pingingId, setPingingId] = useState<string | null>(null)
+  const [pingByProfile, setPingByProfile] = useState<
+    Readonly<Record<string, { readonly ok: boolean; readonly text: string }>>
+  >({})
   const [statusMessage, setStatusMessage] = useState<{
     readonly kind: 'ok' | 'error'
     readonly text: string
@@ -342,6 +348,36 @@ export function ProviderSettingsSection({
       })
     } finally {
       setFetchingModels(false)
+    }
+  }
+
+  const handlePingProfile = async (profile: ProviderProfileView) => {
+    setPingingId(profile.id)
+    try {
+      const result = await testProviderConnection({
+        profileId: profile.id,
+        activePreset: profile.preset,
+        protocol: profile.protocol,
+        baseURL: profile.baseURL,
+        model: profile.model,
+      })
+      setPingByProfile((prev) => ({
+        ...prev,
+        [profile.id]: {
+          ok: result.ok,
+          text: result.ok ? `${result.latencyMs} ms` : result.message,
+        },
+      }))
+    } catch (error) {
+      setPingByProfile((prev) => ({
+        ...prev,
+        [profile.id]: {
+          ok: false,
+          text: error instanceof Error ? error.message : '连通性检测失败',
+        },
+      }))
+    } finally {
+      setPingingId((current) => (current === profile.id ? null : current))
     }
   }
 
@@ -557,19 +593,38 @@ export function ProviderSettingsSection({
         {savedProfiles.map((profile) => {
           const isActive = profile.id === settings?.activeProfileId
           const isSelected = !isNewProfile && profile.id === profileId
+          const ping = pingByProfile[profile.id]
           return (
-            <button
-              key={profile.id}
-              type="button"
-              data-testid={`saved-provider-${profile.id}`}
-              className={`provider-saved-pill${isSelected ? ' selected' : ''}${isActive ? ' is-active' : ''}`}
-              disabled={controlsDisabled}
-              onClick={() => handleSelectSavedProfile(profile)}
-            >
-              {isActive && <span className="provider-configured-dot" aria-hidden="true" />}
-              <span>{profile.name}</span>
-              <span className="provider-saved-count">{profile.models.length}</span>
-            </button>
+            <div key={profile.id} className="provider-saved-entry">
+              <button
+                type="button"
+                data-testid={`saved-provider-${profile.id}`}
+                className={`provider-saved-pill${isSelected ? ' selected' : ''}${isActive ? ' is-active' : ''}`}
+                disabled={controlsDisabled}
+                onClick={() => handleSelectSavedProfile(profile)}
+              >
+                {isActive && <span className="provider-configured-dot" aria-hidden="true" />}
+                <span>{profile.name}</span>
+                <span className="provider-saved-count">{profile.models.length}</span>
+              </button>
+              <button
+                type="button"
+                className="provider-ping-btn"
+                data-testid={`saved-provider-ping-${profile.id}`}
+                disabled={controlsDisabled || pingingId !== null}
+                onClick={() => void handlePingProfile(profile)}
+              >
+                {pingingId === profile.id ? '测速中…' : '测速'}
+              </button>
+              {ping !== undefined && (
+                <span
+                  className={`provider-ping-badge${ping.ok ? ' is-ok' : ' is-error'}`}
+                  data-testid={`saved-provider-ping-result-${profile.id}`}
+                >
+                  {ping.text}
+                </span>
+              )}
+            </div>
           )
         })}
         <button
@@ -701,6 +756,14 @@ export function ProviderSettingsSection({
                 setTestResult(null)
               }}
             />
+            <BaseUrlHint
+              value={baseURL}
+              disabled={controlsDisabled}
+              onCorrect={(next) => {
+                updateDraft({ baseURL: next })
+                setTestResult(null)
+              }}
+            />
           </div>
         </>
       ) : (
@@ -750,6 +813,14 @@ export function ProviderSettingsSection({
               disabled={controlsDisabled}
               onChange={(event) => {
                 updateDraft({ baseURL: event.target.value })
+                setTestResult(null)
+              }}
+            />
+            <BaseUrlHint
+              value={baseURL}
+              disabled={controlsDisabled}
+              onCorrect={(next) => {
+                updateDraft({ baseURL: next })
                 setTestResult(null)
               }}
             />
@@ -1067,5 +1138,35 @@ export function ProviderSettingsSection({
         </div>
       )}
     </form>
+  )
+}
+
+function BaseUrlHint({
+  value,
+  disabled,
+  onCorrect,
+}: {
+  readonly value: string
+  readonly disabled: boolean
+  readonly onCorrect: (next: string) => void
+}) {
+  const diagnosis = diagnoseBaseUrl(value)
+  if (diagnosis === null) return null
+  const corrected = diagnosis.corrected
+  return (
+    <div className="provider-url-diagnosis" role="status" data-testid="provider-base-url-diagnosis">
+      <span>{diagnosis.message}</span>
+      {corrected !== undefined && (
+        <button
+          type="button"
+          className="provider-url-correct"
+          data-testid="provider-base-url-correct"
+          disabled={disabled}
+          onClick={() => onCorrect(corrected)}
+        >
+          一键纠正
+        </button>
+      )}
+    </div>
   )
 }
