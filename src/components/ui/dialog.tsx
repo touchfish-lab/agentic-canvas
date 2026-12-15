@@ -15,16 +15,29 @@ export const Dialog = RadixDialog.Root
 export const DialogTrigger = RadixDialog.Trigger
 export const DialogClose = RadixDialog.Close
 
+// 每个 DOM 节点只登记一次入场：StrictMode 开发态的 attach→cleanup→attach、
+// 以及父组件传入不稳定 ref 导致的重复绑定，都复用同一次播放而不重播。
+const entering = new WeakMap<HTMLElement, () => void>()
+
 // 只在节点挂载时播放，关闭时交给 Radix 立即释放焦点。
 function enterDialog(element: HTMLDivElement | null, surface: boolean) {
   if (!element?.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+
+  const existing = entering.get(element)
+  if (existing) return existing
 
   const animation = animate(
     element,
     surface ? { opacity: [0, 1], scale: [0.97, 1] } : { opacity: [0, 1] },
     { duration: 0.15, ease: [0.22, 1, 0.36, 1] },
   )
-  return () => animation.cancel()
+  // ref 解绑后节点若仍在文档中（StrictMode 或 ref 重绑），保留进行中的入场；真正卸载才取消。
+  const cleanup = () =>
+    queueMicrotask(() => {
+      if (!element.isConnected) animation.cancel()
+    })
+  entering.set(element, cleanup)
+  return cleanup
 }
 
 const enterBackdrop = (element: HTMLDivElement | null) => enterDialog(element, false)
