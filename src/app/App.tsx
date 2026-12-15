@@ -3046,7 +3046,9 @@ function WorkspaceShell({
   // 体检只对「已成形」的内容下结论：尚未定稿的手工新建元素暂不参与判定
   const healthReport = useMemo(
     () =>
-      harness.busy ? { issues: [] } : analyzeCanvasHealth(snapshot.document, { draftElementIds }),
+      harness.busy
+        ? { issues: [], score: 100 }
+        : analyzeCanvasHealth(snapshot.document, { draftElementIds }),
     [snapshot.document, draftElementIds, harness.busy],
   )
   const healthProblemIds = useMemo(
