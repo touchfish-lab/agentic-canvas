@@ -218,15 +218,58 @@ describe('离线删除连线（#331）', () => {
     expect(result.elements).toEqual({})
   })
 
-  it('时间线标题的「取消」不误判为删除线', async () => {
-    const result = await run('生成订单取消的处理时间线', [])
+  it.each([
+    '生成订单取消的处理时间线',
+    '生成账号删除的处理时间线示例',
+    '绘制数据清除的时间线示例',
+    '生成订单删除的处理时间线',
+  ])('建图时「时间线」不当成删线指令 %s', async (message) => {
+    const result = await run(message, [])
     expect(result.calls.map((c) => c.toolName)).toEqual(['create_scene'])
   })
 
-  it('按提及删除左边的节点不被边的简称拦截', async () => {
-    const { cards, edges } = flow(2)
-    const result = await run('请删除左边的节点', [...cards, ...edges], [], ['card0'])
-    expect(result.elements).toEqual(byId([cards[1]!]))
+  it.each(['请删除左边的节点', '删除右边那张卡片', '清除上边的便签', '移除旁边的矩形'])(
+    '方位词不影响按提及删除 %s',
+    async (message) => {
+      const { cards, edges } = flow(2)
+      const result = await run(message, [...cards, ...edges], [], ['card0'])
+      expect(result.elements).toEqual(byId([cards[1]!]))
+    },
+  )
+
+  it.each([
+    '删除选中的边（只删一条）',
+    '删除选中节点之间的边(仅红色)',
+    '删除选中的红线之一',
+    '删除线的标签',
+    '删除线上文字',
+    '删除选中边上的标签',
+    '删除选中的第一条边即可',
+    '删除那条线…',
+    '删除红线就好',
+    '清空选区里的边后再整理',
+    '删除选中节点的时间线标签',
+    '删除左边的节点和右边的红线之一',
+    '请删除选中卡片的红线并重新排版',
+  ])('混合选区与提及中简称出现在句中也不提交端点 %s', async (message) => {
+    const { cards, edges } = flow(3)
+    const items = [...cards, ...edges]
+    for (const mentions of [[], ['card1', 'edge1']]) {
+      const result = await run(message, items, ['card0', 'edge0'], mentions)
+      expect(result.calls).toEqual([])
+      expect(result.transactions).toHaveLength(0)
+      expect(result.elements).toEqual(byId(items))
+      expect(result.text).toContain('连线')
+    }
+  })
+
+  it.each(['删除选中的边', '移除所选的线'])('明确操作 %s 仅删除目标连线', async (message) => {
+    const { cards, edges } = flow(3)
+    const result = await run(message, [...cards, ...edges], ['card0', 'edge0'])
+    expect(result.calls).toMatchObject([
+      { toolName: 'delete_elements', input: { elementIds: ['edge0'] } },
+    ])
+    expect(result.elements).toEqual(byId([...cards, edges[1]!]))
   })
 
   it('保留明确的建图指令，步骤中可出现删除连线字样', async () => {

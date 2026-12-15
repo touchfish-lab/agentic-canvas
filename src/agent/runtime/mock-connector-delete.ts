@@ -16,6 +16,18 @@ export type DeletionRequest = {
   readonly pendingLinks?: true
 }
 
+function mentionsConnectorAlias(text: string): boolean {
+  // 「边（只删一条）」「线的标签」都可能出现在句中。只排除修饰节点的方位词，
+  // 不能因为出现「左边的节点」就忽略同一句里的「红线之一」。
+  const targets = text.replace(
+    /[左右上下里外旁两这那]边(?=的?(?:[这那]?[一两二三四五六七八九十\d]*[个张块枚])?(?:节点|元素|卡片|便签|图形|矩形|圆形|方块|文本))/gu,
+    '',
+  )
+  // 仅在明确建图时排除图名。「删除时间线标签」不能因此变成删除选区。
+  const drawing = /^(?:请|麻烦)?(?:帮我)?(?:生成|创建|绘制|制作|新建|画(?!布))/u.test(text)
+  return /[边线]/u.test(drawing ? targets.replace(/时间线|路线图/gu, '') : targets)
+}
+
 /** 遇到连线字样时区分删除对象与后续补线操作。未知限定词也要拦住后续的补线分支。 */
 export function parseDeletionRequest(instruction: string): DeletionRequest | 'unclear' | undefined {
   const text = instruction.replace(/[^\S\r\n]/gu, '')
@@ -30,8 +42,7 @@ export function parseDeletionRequest(instruction: string): DeletionRequest | 'un
       text,
     )
   if (!command?.groups) {
-    // 短称要落在词尾，避免误拦「左边的节点」和「生成取消订单的时间线」。
-    const shortName = deleting && /[边线](?=$|[，,。！!、？?；;\r\n]|吗|呢|吧)/u.test(text)
+    const shortName = deleting && mentionsConnectorAlias(text)
     const connector =
       /连线|连接|连边|箭头|线条|线段|虚线|实线|曲线|折线|直线|(?:connector|connection|edge|link|arrow|line)s?\b/iu.test(
         text,
