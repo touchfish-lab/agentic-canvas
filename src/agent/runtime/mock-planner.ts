@@ -24,7 +24,7 @@ export interface SmartMockPlannerDeps {
   readonly getMentionedIds?: () => readonly string[] | undefined
 }
 
-type SceneTemplateChoice = 'product-mindmap' | 'comparison-table' | 'timeline'
+type SceneTemplateChoice = 'mindmap' | 'product-mindmap' | 'comparison-table' | 'timeline'
 
 const MAX_SAFE_ROW_WIDTH = 960
 
@@ -326,7 +326,8 @@ function buildFlowElementsPayload(
 function detectSceneTemplate(message: string): SceneTemplateChoice | undefined {
   if (/对比表|横评|参数对比|多产品对比/.test(message)) return 'comparison-table'
   if (/时间线|时间轴|路线图|里程碑|发展史/.test(message)) return 'timeline'
-  if (/思维导图|脑图|信息架构/.test(message)) return 'product-mindmap'
+  if (/思维导图|脑图|信息架构|知识图谱/.test(message)) return 'mindmap'
+  if (/产品结构|规格说明/.test(message)) return 'product-mindmap'
   return undefined
 }
 
@@ -358,6 +359,33 @@ function buildSceneInput(
         { year: '阶段一', title: '基础构建', detail: '确立数据结构与核心渲染引擎' },
         { year: '阶段二', title: '协议打通', detail: '接入统一工具调用与事务归因' },
         { year: '阶段三', title: '智能协同', detail: '实现上下文压缩、检索与多端联动' },
+      ],
+    }
+  }
+  if (template === 'mindmap') {
+    return {
+      template: 'mindmap',
+      title: `${topic}思维导图`,
+      subtitle: '核心模块与关键脉络拆解',
+      root: topic,
+      layout: 'balanced',
+      branches: [
+        {
+          label: '核心目标',
+          children: [{ label: '问题界定与业务边界' }, { label: '关键指标与验收标准' }],
+        },
+        {
+          label: '架构设计',
+          children: [{ label: '模块职责与数据流转' }, { label: '协议约束与异常兜底' }],
+        },
+        {
+          label: '交互体验',
+          children: [{ label: '上下文感知与快捷操作' }, { label: '视觉层级与反馈闭环' }],
+        },
+        {
+          label: '质量与协同',
+          children: [{ label: '多端同步与归因追溯' }, { label: '自动化测试与持续演进' }],
+        },
       ],
     }
   }
@@ -471,6 +499,42 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       return { callId: `mock-${prefix}-${callSeq}`, toolName, input }
     }
 
+    // 仅识别明确的流程图指令与箭头分隔的步骤，不猜测未给出的条件。
+    const chain =
+      /^(?:请)?(?:画|生成|绘制)?(?:一个|一张)?(纵向|横向|竖向)?流程图[：:]\s*(.+)$/u.exec(
+        intentMessage,
+      )
+    const stepsInOrder = chain?.[2]?.split(/→|->/u).map((step) => step.trim())
+    if (stepsInOrder && stepsInOrder.length >= 2 && stepsInOrder.every(Boolean)) {
+      const nodes = stepsInOrder.map((text, index) => ({
+        tempId: `tmp-step-${index}`,
+        kind: 'shape',
+        text,
+        flowRole: index === 0 ? 'start' : index === stepsInOrder.length - 1 ? 'end' : 'process',
+      }))
+      const edges = nodes.slice(1).map((node, index) => ({
+        tempId: `tmp-edge-${index}`,
+        kind: 'connector',
+        fromTempId: nodes[index]!.tempId,
+        toTempId: node.tempId,
+      }))
+      const result = await ctx.callTool(
+        nextCall('create_elements', {
+          layout: chain?.[1] === '纵向' || chain?.[1] === '竖向' ? 'layered-tb' : 'layered-lr',
+          // 先发边再发目标节点，目标闭合时已有入边，避免孤立节点先挤到首列再跳走。
+          elements: nodes.flatMap((node, index) =>
+            index === 0 ? [node] : [edges[index - 1]!, node],
+          ),
+        }),
+      )
+      yield {
+        kind: 'say',
+        text: result.ok
+          ? `已按箭头顺序连接 ${nodes.length} 个步骤。`
+          : `创建未成功：${result.message}`,
+      }
+      return
+    }
     const sceneTemplate = detectSceneTemplate(intentMessage)
 
     /** 一批元素的用户可读名称，拼成一句话；回复里一律用它指代元素，不输出元素 ID */

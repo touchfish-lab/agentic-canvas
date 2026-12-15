@@ -89,7 +89,7 @@ export const W1_GENERATION_CASES: readonly EvalCaseSpec[] = [
   {
     id: 'w1-05-ia-mindmap',
     category: 'W1-generation',
-    title: '结构化场景路由：工作台核心模块思维导图（product-mindmap）',
+    title: '结构化场景路由：工作台核心模块思维导图（mindmap）',
     setup: {},
     turns: [{ prompt: '画一个云原生协同画布信息架构思维导图' }],
     expectations: {
@@ -100,13 +100,13 @@ export const W1_GENERATION_CASES: readonly EvalCaseSpec[] = [
       minFinalVisibleNodes: 4,
       customAssert: ({ finalDocument }) => {
         const hasScene = Object.values(finalDocument.elements).some(
-          (el) => el.type === 'scene' && el.template === 'product-mindmap',
+          (el) => el.type === 'scene' && el.template === 'mindmap',
         )
-        return hasScene ? [] : ['期望生成 template="product-mindmap" 的持久化 scene 句柄元素']
+        return hasScene ? [] : ['期望生成 template="mindmap" 的持久化 scene 句柄元素']
       },
     },
     semanticRubric:
-      '必须调用 create_scene(template="product-mindmap") 输出包含中心主题与分支说明的结构导图。',
+      '必须调用 create_scene(template="mindmap") 输出包含中心主题与多级分支的通用思维导图。',
   },
   {
     id: 'w1-07-skill-structured-scene',
