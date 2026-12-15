@@ -1,3 +1,4 @@
+import { splitLabelExpressions } from '../layout/measure'
 import { readableInk } from '../layout/domain'
 import { routeEdge } from '../layout/spatial'
 /**
@@ -112,6 +113,26 @@ function fitConstrainedFarFontSize(
   return Math.max(base, Math.min(compensated, maxWithoutChop))
 }
 
+// 浏览器可在逗号、斜杠之后折行。把短公式和矩阵维度作为一个行内盒，旧卡片过窄时仍可折行。
+function labelContent(text: string) {
+  if (!text.includes('[') && !text.includes('(')) return text
+  const parts = splitLabelExpressions(text)
+  if (parts.length === 1) return text
+  return (
+    <span style={{ minWidth: 0 }}>
+      {parts.map((part, index) =>
+        index % 2 ? (
+          <span key={index} style={{ display: 'inline-block', maxWidth: '100%' }}>
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
+    </span>
+  )
+}
+
 function ElementLabel({
   text,
   x,
@@ -160,7 +181,11 @@ function ElementLabel({
 }) {
   const isFar = lod === 'far'
   const display = lodDisplayText(text, lod)
+  const fullText = lod === 'near' ? display : lodDisplayText(text, 'near')
   const singleLine = isFar && constrainToNode
+  const content = singleLine ? display : labelContent(display)
+  // 近景的表达式行内盒也属于屏上排版。沿用导出器的全文还原机制，三个档位都保留原始纯文本。
+  const restoreText = lod !== 'near' || typeof content !== 'string'
   const farCompensated = lodLabelFontSize(fontSize, viewportScale, lod)
   const labelFontSize = isFar
     ? singleLine
@@ -190,8 +215,10 @@ function ElementLabel({
     >
       <div
         data-role="element-label"
-        data-lod-full-text={lod === 'near' ? undefined : text}
-        data-lod-font-size={lod === 'near' ? undefined : fitFontSize(text, width, height, fontSize)}
+        data-lod-full-text={restoreText ? fullText : undefined}
+        data-lod-font-size={
+          lod === 'near' ? undefined : fitFontSize(fullText, width, height, fontSize)
+        }
         style={{
           width: '100%',
           height: '100%',
@@ -235,9 +262,10 @@ function ElementLabel({
               : 'none',
           lineHeight: 1.35,
           overflow: 'hidden',
-          overflowWrap: 'break-word',
+          overflowWrap: 'anywhere',
           wordBreak: 'normal',
-          textWrap: 'balance',
+          // 多段文本超过浏览器的均衡折行上限时，逐段避开末行孤字。
+          textWrap: fullText.includes('\n') ? 'pretty' : 'balance',
           lineBreak: 'strict',
           whiteSpace: 'pre-wrap',
         }}
@@ -255,7 +283,7 @@ function ElementLabel({
             {display}
           </span>
         ) : (
-          display
+          content
         )}
       </div>
     </foreignObject>

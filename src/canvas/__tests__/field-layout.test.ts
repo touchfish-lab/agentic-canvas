@@ -53,3 +53,23 @@ it('按实际合成色校正文字，保留达标样式和不可推断的背景'
   expect(readableInk('var(--surface)', '#eee')).toBe('#eee')
   expect(readableInk('#fff', '#0000')).toBe('#0000')
 })
+
+it('估算窄卡片时保留短公式和标识符，长串按可用宽度折行', () => {
+  const size = { width: 108, height: 54 }
+  const matrix = '维度 [seq_len, d_k]'
+  const formula = 'softmax(QKᵀ/√d_k)·V'
+  expect(fitCard({ width: 160, height: 48 }, '终审', false, 40).height).toBeGreaterThanOrEqual(74)
+  expect(fitCard({ width: 160, height: 20 }, '', false).height).toBe(20)
+  expect(wrapText(formula, 118, 14)).toEqual([formula])
+  for (const diamond of [false, true]) {
+    for (const text of [formula, matrix, 'getRequestCoordinator']) {
+      const card = fitCard(size, text, diamond, 14)
+      expect(card.width).toBeGreaterThan(size.width)
+      expect(fitCard(card, text, diamond, 14)).toEqual(card)
+      if (diamond) expect(card.width / card.height).toBeLessThanOrEqual(2.1)
+    }
+    const long = fitCard(size, 'abcdefghijklmnop'.repeat(12), diamond, 14)
+    expect(long.width).toBeLessThan(640)
+    expect(long.height).toBeGreaterThan(90)
+  }
+})

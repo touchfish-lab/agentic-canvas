@@ -266,7 +266,15 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
         message: '每个 update 至少提供一个要修改的字段(position/size/text/shapeKind/style)',
       })
     }
-    if (element.type === 'shape' && (patch.text || patch.size || patch.shapeKind)) {
+    if (
+      element.type === 'shape' &&
+      (patch.text ||
+        patch.size ||
+        patch.shapeKind ||
+        (isPlainObject(raw.style) &&
+          raw.style.fontSize !== undefined &&
+          raw.style.fontSize !== element.style.fontSize))
+    ) {
       const card = { ...element, ...patch } as typeof element
       const size = fitCard(card.size, card.text, card.shapeKind === 'diamond', card.style.fontSize)
       if (size.width !== card.size.width || size.height !== card.size.height) patch.size = size

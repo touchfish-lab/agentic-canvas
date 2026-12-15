@@ -450,12 +450,13 @@ function parseAndValidate(
             fontSize: 15,
             ...FLOW_STYLES[role as keyof typeof FLOW_STYLES],
           }
+    const effectiveStyle: Record<string, unknown> = { ...defaults, ...style }
     if (kind === 'shape' && hasExplicitSize && typeof text === 'string')
       size = fitCard(
         size,
         text,
         shapeKind === 'diamond',
-        typeof style.fontSize === 'number' ? style.fontSize : 14,
+        typeof effectiveStyle.fontSize === 'number' ? effectiveStyle.fontSize : 14,
       )
     drafts.push({
       kind,
@@ -464,7 +465,7 @@ function parseAndValidate(
       size: { width: size.width, height: size.height },
       hasExplicitPosition,
       hasExplicitSize,
-      style: { ...defaults, ...style },
+      style: effectiveStyle,
       ...(kind === 'text' || kind === 'shape'
         ? { text: text as string }
         : typeof text === 'string' && text.trim() !== ''

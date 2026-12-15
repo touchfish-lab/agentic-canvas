@@ -285,6 +285,16 @@ describe('LOD 渲染与导出（#200）', () => {
     return content
   }
 
+  it('短公式行内盒和旧文档的转义换行不影响三档 SVG 纯文本导出', () => {
+    const text = '维度为 [seq_len, d_k] 的张量\\n计算 softmax(QKᵀ/√d_k)·V'
+    const store = seedElements([{ ...shapeElement(), text }])
+    const near = exportAt(store, 'near', 1)
+    expect(near).toContain(text.replace('\\n', '\n'))
+    expect(near).not.toContain('data-lod-full-text')
+    expect(exportAt(store, 'mid', 0.35)).toBe(near)
+    expect(exportAt(store, 'far', 0.15)).toBe(near)
+  })
+
   it('far / mid 导出均回填全文、还原近景连线并与近景导出逐字节一致', () => {
     const store = seedStore()
     const far = exportAt(store, 'far', 0.3)
