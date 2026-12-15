@@ -116,24 +116,15 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
   const cellHeight = Math.max(...targets.map((element) => element.size.height))
   const availableWidth = SAFE.right - SAFE.left
   const availableHeight = SAFE.bottom - SAFE.top
-  if (
-    cellWidth * columns + 4 * Math.max(0, columns - 1) > availableWidth ||
-    cellHeight * rowCount + 4 * Math.max(0, rowCount - 1) > availableHeight
-  ) {
-    return invalid(call, '元素尺寸过大,当前画布放不下;请先缩小元素或减少数量', '/elementIds')
-  }
-  const effectiveGapX =
-    columns === 1
-      ? 0
-      : Math.max(4, Math.min(gap, (availableWidth - cellWidth * columns) / (columns - 1)))
-  const effectiveGapY =
-    rowCount === 1
-      ? 0
-      : Math.max(4, Math.min(gap, (availableHeight - cellHeight * rowCount) / (rowCount - 1)))
+  // 画布支持随内容自动扩张：超出默认 1200×800 时保持设定间距自然向外延展，不再报错拒绝
+  const effectiveGapX = columns === 1 ? 0 : gap
+  const effectiveGapY = rowCount === 1 ? 0 : gap
   const totalWidth = cellWidth * columns + effectiveGapX * (columns - 1)
   const totalHeight = cellHeight * rowCount + effectiveGapY * (rowCount - 1)
-  const startX = Math.max(SAFE.left, SAFE.left + (availableWidth - totalWidth) / 2)
-  const startY = Math.max(SAFE.top, SAFE.top + (availableHeight - totalHeight) / 2)
+  const startX =
+    totalWidth <= availableWidth ? SAFE.left + (availableWidth - totalWidth) / 2 : SAFE.left
+  const startY =
+    totalHeight <= availableHeight ? SAFE.top + (availableHeight - totalHeight) / 2 : SAFE.top
 
   const positions = new Map<string, { x: number; y: number }>()
   targets.forEach((element, index) => {

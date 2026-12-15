@@ -36,7 +36,6 @@ export interface MutableLayoutDraft {
 const SAFE = { left: 40, top: 40, right: 1160, bottom: 760 }
 const MARGIN = 24
 const CANVAS_W = 1200
-const CANVAS_H = 800
 const OVERLAP_GAP = 16
 
 function clamp(value: number, min: number, max: number): number {
@@ -255,15 +254,15 @@ function splitHeaderTexts(
   return { headers, graphNodes }
 }
 
-function placeHeaders(headers: readonly MutableLayoutDraft[]): number {
-  let cursorY = 30
+function placeHeaders(headers: readonly MutableLayoutDraft[], centerWidth: number): number {
+  let cursorY = 36
   for (const header of headers) {
-    const w = Math.min(CANVAS_W - 96, Math.max(header.size.width, 360))
+    const w = Math.max(header.size.width, 360)
     header.size = { width: w, height: header.size.height }
-    header.position = { x: Math.round((CANVAS_W - w) / 2), y: cursorY }
-    cursorY += header.size.height + 6
+    header.position = { x: Math.round(Math.max(40, (centerWidth - w) / 2)), y: cursorY }
+    cursorY += header.size.height + 8
   }
-  return headers.length > 0 ? cursorY + 12 : SAFE.top
+  return headers.length > 0 ? cursorY + 20 : SAFE.top
 }
 
 function layoutLayered(
@@ -271,74 +270,56 @@ function layoutLayered(
   connectors: readonly MutableLayoutDraft[],
   direction: 'lr' | 'tb',
   topY: number,
-): void {
+): number {
   const layers = computeLayeredRanks(nodes, connectors)
-  const availW = SAFE.right - SAFE.left
-  const availH = SAFE.bottom - topY
   const hasEdgeLabels = connectors.some((c) => c.text !== undefined && c.text.trim() !== '')
 
   if (direction === 'lr') {
-    // 超过 5 层的长链路自动采用 S 形蛇形折行（最多 2~3 行），释放画布纵深并为连线标签留足水平间距
-    const maxColsPerRow = hasEdgeLabels ? 5 : 6
+    // 无限扩张画布：最多 8 层单行自然横向舒展（为边标签留足 92px 间距）；超长链路（> 8 层）自动折成 2 行 S 形
+    const maxColsPerRow = 8
+    const gapX = hasEdgeLabels ? 92 : 60
+    const gapY = 26
+
     if (layers.length > maxColsPerRow) {
       const rowBands = Math.ceil(layers.length / maxColsPerRow)
       const colsPerBand = Math.ceil(layers.length / rowBands)
-      const bandGapY = hasEdgeLabels ? 72 : 54
-      const bandH = Math.floor((availH - bandGapY * (rowBands - 1)) / rowBands)
+      const bandGapY = hasEdgeLabels ? 96 : 72
       const rankPos = new Map<string, { band: number; col: number; reversed: boolean }>()
 
+      let bandTop = topY
+      let maxRight = CANVAS_W
       for (let band = 0; band < rowBands; band += 1) {
         const slice = layers.slice(band * colsPerBand, (band + 1) * colsPerBand)
         const reversed = band % 2 === 1
         const visualLayers = reversed ? [...slice].reverse() : slice
-        const bandTop = topY + band * (bandH + bandGapY)
 
-        const rawColWidths = visualLayers.map((layer) =>
-          Math.max(...layer.map((n) => n.size.width)),
+        const colWidths = visualLayers.map((layer) => Math.max(...layer.map((n) => n.size.width)))
+        const layerHeights = visualLayers.map(
+          (layer) =>
+            layer.reduce((s, n) => s + n.size.height, 0) + gapY * Math.max(0, layer.length - 1),
         )
-        const minGapX = hasEdgeLabels ? 64 : 40
-        const minTotalGaps = minGapX * Math.max(0, visualLayers.length - 1)
-        const maxWidthBudget = Math.max(200, availW - minTotalGaps)
-        const sumRawW = rawColWidths.reduce((s, w) => s + w, 0)
-        const scaleX = sumRawW > maxWidthBudget ? maxWidthBudget / sumRawW : 1
-        const colWidths = rawColWidths.map((w) => Math.max(88, Math.floor(w * scaleX)))
-        const sumScaledW = colWidths.reduce((s, w) => s + w, 0)
-        const gapX =
-          visualLayers.length <= 1
-            ? 0
-            : clamp(
-                Math.floor((availW - sumScaledW) / (visualLayers.length - 1)),
-                Math.min(
-                  minGapX,
-                  Math.max(20, Math.floor((availW - sumScaledW) / (visualLayers.length - 1))),
-                ),
-                110,
-              )
-        const totalW = sumScaledW + gapX * Math.max(0, visualLayers.length - 1)
-        let cursorX = SAFE.left + Math.max(0, Math.floor((availW - totalW) / 2))
+        const bandH = Math.max(120, ...layerHeights)
+        const totalW =
+          colWidths.reduce((s, w) => s + w, 0) + gapX * Math.max(0, visualLayers.length - 1)
+        const stageW = Math.max(CANVAS_W, totalW + SAFE.left * 2)
+        let cursorX = Math.max(SAFE.left, Math.round((stageW - totalW) / 2))
 
         visualLayers.forEach((layer, vCol) => {
           const colW = colWidths[vCol]!
-          const sumH = layer.reduce((s, n) => s + n.size.height, 0)
-          const baseGapY = 18
-          const neededH = sumH + baseGapY * Math.max(0, layer.length - 1)
-          const scaleY = neededH > bandH ? bandH / neededH : 1
-          const effGapY = Math.max(10, Math.floor(baseGapY * scaleY))
-          const heights = layer.map((n) => Math.max(34, Math.floor(n.size.height * scaleY)))
-          const totalH =
-            heights.reduce((s, h) => s + h, 0) + effGapY * Math.max(0, layer.length - 1)
-          let cursorY = bandTop + Math.max(0, Math.floor((bandH - totalH) / 2))
-
-          layer.forEach((node, rowIdx) => {
-            const w = Math.min(colW, Math.max(88, Math.floor(node.size.width * scaleX)))
-            const h = heights[rowIdx]!
-            node.size = { width: w, height: h }
-            node.position = { x: Math.round(cursorX + (colW - w) / 2), y: Math.round(cursorY) }
+          const totalH = layerHeights[vCol]!
+          let cursorY = bandTop + Math.round((bandH - totalH) / 2)
+          layer.forEach((node) => {
+            node.position = {
+              x: Math.round(cursorX + (colW - node.size.width) / 2),
+              y: Math.round(cursorY),
+            }
             rankPos.set(node.tempId, { band, col: vCol, reversed })
-            cursorY += h + effGapY
+            cursorY += node.size.height + gapY
           })
           cursorX += colW + gapX
         })
+        maxRight = Math.max(maxRight, cursorX - gapX + SAFE.left)
+        bandTop += bandH + bandGapY
       }
 
       const byId = new Map(nodes.map((n) => [n.tempId, n]))
@@ -360,50 +341,35 @@ function layoutLayered(
           conn.toAnchor ??= 'right'
         }
       }
-      return
+      return maxRight
     }
 
+    // 单行自然横向展开：不压扁节点、不吞噬边标签间距，超出 1200 时画布自动向右扩张
     const colWidths = layers.map((layer) => Math.max(...layer.map((n) => n.size.width)))
-    const preferredGapX = hasEdgeLabels ? 64 : 36
-    const packedCols = packAxisSpans(colWidths, availW, preferredGapX, 12, 88)
-    const scaledWidths = packedCols.sizes
-    const sumScaledW = scaledWidths.reduce((s, w) => s + w, 0)
-    const effGapX =
-      layers.length <= 1
-        ? 0
-        : Math.min(
-            110,
-            Math.max(packedCols.gap, Math.floor((availW - sumScaledW) / (layers.length - 1))),
-          )
-
-    const totalW = sumScaledW + effGapX * Math.max(0, layers.length - 1)
-    let cursorX = SAFE.left + Math.max(0, Math.floor((availW - totalW) / 2))
+    const layerHeights = layers.map(
+      (layer) =>
+        layer.reduce((s, n) => s + n.size.height, 0) + gapY * Math.max(0, layer.length - 1),
+    )
+    const totalW = colWidths.reduce((s, w) => s + w, 0) + gapX * Math.max(0, layers.length - 1)
+    const maxLayerH = Math.max(120, ...layerHeights)
+    const stageW = Math.max(CANVAS_W, totalW + SAFE.left * 2)
+    const stageH = Math.max(SAFE.bottom - topY, maxLayerH + 40)
+    let cursorX = Math.max(SAFE.left, Math.round((stageW - totalW) / 2))
 
     layers.forEach((layer, colIdx) => {
-      const colW = scaledWidths[colIdx]!
-      const packedH = packAxisSpans(
-        layer.map((n) => n.size.height),
-        availH,
-        20,
-        8,
-        34,
-      )
-      const heights = packedH.sizes
-      const effGapY = packedH.gap
-      const totalH = heights.reduce((s, h) => s + h, 0) + effGapY * Math.max(0, layer.length - 1)
-      let cursorY = topY + Math.max(0, Math.floor((availH - totalH) / 2))
-
-      layer.forEach((node, rowIdx) => {
-        const w = Math.min(colW, Math.max(Math.min(88, colW), Math.floor(node.size.width)))
-        const h = heights[rowIdx]!
-        node.size = { width: w, height: h }
-        node.position = { x: Math.round(cursorX + (colW - w) / 2), y: Math.round(cursorY) }
-        cursorY += h + effGapY
+      const colW = colWidths[colIdx]!
+      const totalH = layerHeights[colIdx]!
+      let cursorY = topY + Math.max(0, Math.round((stageH - totalH) / 2))
+      layer.forEach((node) => {
+        node.position = {
+          x: Math.round(cursorX + (colW - node.size.width) / 2),
+          y: Math.round(cursorY),
+        }
+        cursorY += node.size.height + gapY
       })
-      cursorX += colW + effGapX
+      cursorX += colW + gapX
     })
 
-    // 自动补齐前向连线的正交锚点
     const byId = new Map(nodes.map((n) => [n.tempId, n]))
     for (const conn of connectors) {
       if (conn.fromAnchor !== undefined && conn.toAnchor !== undefined) continue
@@ -418,46 +384,34 @@ function layoutLayered(
         conn.toAnchor ??= 'right'
       }
     }
-    return
+    return stageW
   }
 
-  // layered-tb：使用确定性一维槽位压缩保证纵横双向均不越出安全区且零重叠
+  // layered-tb：自然纵向分层，超出 800/1200 时画布自动扩张
+  const gapX = 36
+  const gapY = hasEdgeLabels ? 72 : 52
   const rowHeights = layers.map((layer) => Math.max(...layer.map((n) => n.size.height)))
-  const packedRows = packAxisSpans(rowHeights, availH, 36, 10, 34)
-  const scaledHeights = packedRows.sizes
-  const sumScaledH = scaledHeights.reduce((s, h) => s + h, 0)
-  const effGapY =
-    layers.length <= 1
-      ? 0
-      : Math.min(
-          76,
-          Math.max(packedRows.gap, Math.floor((availH - sumScaledH) / (layers.length - 1))),
-        )
-  const totalH = sumScaledH + effGapY * Math.max(0, layers.length - 1)
-  let cursorY = topY + Math.max(0, Math.floor((availH - totalH) / 2))
+  const rowWidths = layers.map(
+    (layer) => layer.reduce((s, n) => s + n.size.width, 0) + gapX * Math.max(0, layer.length - 1),
+  )
+  const totalH = rowHeights.reduce((s, h) => s + h, 0) + gapY * Math.max(0, layers.length - 1)
+  const maxRowW = Math.max(120, ...rowWidths)
+  const stageW = Math.max(CANVAS_W, maxRowW + SAFE.left * 2)
+  const stageH = Math.max(SAFE.bottom - topY, totalH + 40)
+  let cursorY = topY + Math.max(0, Math.round((stageH - totalH) / 2))
 
   layers.forEach((layer, rowIdx) => {
-    const rowH = scaledHeights[rowIdx]!
-    const packedW = packAxisSpans(
-      layer.map((n) => n.size.width),
-      availW,
-      24,
-      8,
-      72,
-    )
-    const widths = packedW.sizes
-    const effGapX = packedW.gap
-    const totalW = widths.reduce((s, w) => s + w, 0) + effGapX * Math.max(0, layer.length - 1)
-    let cursorX = SAFE.left + Math.max(0, Math.floor((availW - totalW) / 2))
-
-    layer.forEach((node, colIdx) => {
-      const w = widths[colIdx]!
-      const h = Math.min(rowH, Math.max(Math.min(34, rowH), Math.floor(node.size.height)))
-      node.size = { width: w, height: h }
-      node.position = { x: Math.round(cursorX), y: Math.round(cursorY + (rowH - h) / 2) }
-      cursorX += w + effGapX
+    const rowH = rowHeights[rowIdx]!
+    const totalW = rowWidths[rowIdx]!
+    let cursorX = Math.max(SAFE.left, Math.round((stageW - totalW) / 2))
+    layer.forEach((node) => {
+      node.position = {
+        x: Math.round(cursorX),
+        y: Math.round(cursorY + (rowH - node.size.height) / 2),
+      }
+      cursorX += node.size.width + gapX
     })
-    cursorY += rowH + effGapY
+    cursorY += rowH + gapY
   })
 
   const byId = new Map(nodes.map((n) => [n.tempId, n]))
@@ -474,79 +428,12 @@ function layoutLayered(
       conn.toAnchor ??= 'bottom'
     }
   }
+  return stageW
 }
 
 export interface CreateElementsLayoutIssue {
   readonly path: string
   readonly message: string
-}
-
-/**
- * 确定性一维槽位压缩：保证 sum(sizes) + gap * (n - 1) <= maxTotal 严格成立，
- * 避免硬编码 Math.max 下限在中大型图（14~50 节点）上撑破安全区造成截断反撞重叠。
- */
-function packAxisSpans(
-  naturalSizes: readonly number[],
-  maxTotal: number,
-  preferredGap: number,
-  minPreferredGap: number,
-  minPreferredSize: number,
-): { readonly sizes: number[]; readonly gap: number } {
-  const n = naturalSizes.length
-  if (n === 0) return { sizes: [], gap: 0 }
-  if (n === 1) {
-    return {
-      sizes: [Math.max(12, Math.min(naturalSizes[0]!, Math.floor(maxTotal)))],
-      gap: 0,
-    }
-  }
-  const sumNatural = naturalSizes.reduce((s, v) => s + v, 0)
-  const needed = sumNatural + preferredGap * (n - 1)
-  if (needed <= maxTotal) {
-    return { sizes: naturalSizes.map((v) => Math.floor(v)), gap: preferredGap }
-  }
-
-  // 动态选择间距，确保每个元素至少保留合理空间
-  let gap = Math.min(
-    preferredGap,
-    Math.max(minPreferredGap, Math.floor((maxTotal * 0.14) / (n - 1))),
-  )
-  const minSlotFloor = 12
-  while (gap > 1 && maxTotal - gap * (n - 1) < n * minSlotFloor) {
-    gap = Math.max(1, Math.floor(gap / 2))
-  }
-  if (maxTotal - gap * (n - 1) < n * 4) {
-    gap = 1
-  }
-
-  const availForItems = Math.max(n * 4, Math.floor(maxTotal - gap * (n - 1)))
-  const adaptiveMinSize = Math.min(minPreferredSize, Math.max(4, Math.floor(availForItems / n)))
-  const scale = sumNatural > 0 ? availForItems / sumNatural : 1
-  const sizes = naturalSizes.map((v) => Math.max(adaptiveMinSize, Math.floor(v * scale)))
-
-  // 若因 adaptiveMinSize 下限导致总和仍超 availForItems，按超出比例从大到小精准回收
-  let total = sizes.reduce((s, v) => s + v, 0)
-  if (total > availForItems) {
-    const hardCap = Math.max(4, Math.floor(availForItems / n))
-    for (let i = 0; i < n; i += 1) {
-      if (sizes[i]! > hardCap) {
-        sizes[i] = hardCap
-      }
-    }
-    total = sizes.reduce((s, v) => s + v, 0)
-    // 极端情况下逐项微减 1px 直至严格 <= availForItems
-    let cursor = n - 1
-    while (total > availForItems && cursor >= 0) {
-      if (sizes[cursor]! > 4) {
-        sizes[cursor] = sizes[cursor]! - 1
-        total -= 1
-      }
-      cursor -= 1
-      if (cursor < 0 && total > availForItems) cursor = n - 1
-    }
-  }
-
-  return { sizes, gap }
 }
 
 /** 自由双翼放射布局：适合自由思维导图、概念发散与含跨分支连线的知识图谱 */
@@ -772,42 +659,29 @@ function layoutRadial(
   }
 }
 
-function layoutGrid(nodes: readonly MutableLayoutDraft[], topY: number): void {
+function layoutGrid(nodes: readonly MutableLayoutDraft[], topY: number): number {
   const cols = Math.max(1, Math.ceil(Math.sqrt(nodes.length)))
   const rows = Math.ceil(nodes.length / cols)
-  const availW = SAFE.right - SAFE.left
-  const availH = SAFE.bottom - topY
-  const cellW = Math.min(280, Math.max(...nodes.map((n) => n.size.width)))
-  const cellH = Math.min(140, Math.max(...nodes.map((n) => n.size.height)))
-  const packedW = packAxisSpans(Array<number>(cols).fill(cellW), availW, 24, 8, 64)
-  const packedH = packAxisSpans(Array<number>(rows).fill(cellH), availH, 20, 8, 28)
-  const effW = packedW.sizes[0] ?? cellW
-  const effH = packedH.sizes[0] ?? cellH
-  const effGapX =
-    cols <= 1
-      ? 0
-      : Math.min(48, Math.max(packedW.gap, Math.floor((availW - effW * cols) / (cols - 1))))
-  const effGapY =
-    rows <= 1
-      ? 0
-      : Math.min(40, Math.max(packedH.gap, Math.floor((availH - effH * rows) / (rows - 1))))
-
-  const finalW = effW * cols + effGapX * Math.max(0, cols - 1)
-  const finalH = effH * rows + effGapY * Math.max(0, rows - 1)
-  const startX = SAFE.left + Math.max(0, Math.floor((availW - finalW) / 2))
-  const startY = topY + Math.max(0, Math.floor((availH - finalH) / 2))
+  const cellW = Math.max(...nodes.map((n) => n.size.width))
+  const cellH = Math.max(...nodes.map((n) => n.size.height))
+  const gapX = 32
+  const gapY = 28
+  const finalW = cellW * cols + gapX * Math.max(0, cols - 1)
+  const finalH = cellH * rows + gapY * Math.max(0, rows - 1)
+  const stageW = Math.max(CANVAS_W, finalW + SAFE.left * 2)
+  const stageH = Math.max(SAFE.bottom - topY, finalH + 40)
+  const startX = Math.max(SAFE.left, Math.round((stageW - finalW) / 2))
+  const startY = topY + Math.max(0, Math.round((stageH - finalH) / 2))
 
   nodes.forEach((node, idx) => {
     const col = idx % cols
     const row = Math.floor(idx / cols)
-    const w = Math.min(effW, node.size.width)
-    const h = Math.min(effH, node.size.height)
-    node.size = { width: w, height: h }
     node.position = {
-      x: Math.round(startX + col * (effW + effGapX) + (effW - w) / 2),
-      y: Math.round(startY + row * (effH + effGapY) + (effH - h) / 2),
+      x: Math.round(startX + col * (cellW + gapX) + (cellW - node.size.width) / 2),
+      y: Math.round(startY + row * (cellH + gapY) + (cellH - node.size.height) / 2),
     }
   })
+  return stageW
 }
 
 interface Box {
@@ -836,15 +710,6 @@ function strictlyContains(outer: Box, inner: Box): boolean {
   )
 }
 
-function isBoxInsideSafe(box: Box): boolean {
-  return (
-    box.x >= MARGIN &&
-    box.y >= MARGIN &&
-    box.x + box.width <= CANVAS_W - MARGIN &&
-    box.y + box.height <= CANVAS_H - MARGIN
-  )
-}
-
 function hasAnyNodeOverlap(
   nodes: readonly MutableLayoutDraft[],
   existingBoxes: readonly Box[],
@@ -865,45 +730,7 @@ function hasAnyNodeOverlap(
   return false
 }
 
-function findFreeSlotForBox(
-  width: number,
-  height: number,
-  obstacles: readonly Box[],
-  step = 16,
-): { readonly x: number; readonly y: number } | null {
-  const maxX = CANVAS_W - MARGIN - width
-  const maxY = CANVAS_H - MARGIN - height
-  if (maxX < MARGIN || maxY < MARGIN) return null
-
-  const candidateYs: number[] = [MARGIN]
-  const candidateXs: number[] = [MARGIN]
-  for (const obs of obstacles) {
-    const afterY = Math.ceil(obs.y + obs.height + 12)
-    if (afterY >= MARGIN && afterY <= maxY) candidateYs.push(afterY)
-    const beforeY = Math.floor(obs.y - height - 12)
-    if (beforeY >= MARGIN && beforeY <= maxY) candidateYs.push(beforeY)
-    const afterX = Math.ceil(obs.x + obs.width + 12)
-    if (afterX >= MARGIN && afterX <= maxX) candidateXs.push(afterX)
-    const beforeX = Math.floor(obs.x - width - 12)
-    if (beforeX >= MARGIN && beforeX <= maxX) candidateXs.push(beforeX)
-  }
-  for (let y = MARGIN; y <= maxY; y += step) candidateYs.push(y)
-  for (let x = MARGIN; x <= maxX; x += step) candidateXs.push(x)
-  const uniqYs = [...new Set(candidateYs)].sort((a, b) => a - b)
-  const uniqXs = [...new Set(candidateXs)].sort((a, b) => a - b)
-
-  for (const y of uniqYs) {
-    for (const x of uniqXs) {
-      const candidate: Box = { x, y, width, height }
-      if (!obstacles.some((obs) => boxesOverlapWithPad(candidate, obs, 4))) {
-        return { x: Math.round(x), y: Math.round(y) }
-      }
-    }
-  }
-  return null
-}
-
-/** 批内与存量元素防重叠避让：保留刻意作为分组底框包裹子节点的容器，推开非包含的重叠节点并复检零重叠 */
+/** 批内与存量元素防重叠避让：画布支持四向自动扩张，推开非包含的重叠节点并保证零重叠 */
 export function resolveOverlaps(
   drafts: readonly MutableLayoutDraft[],
   existingElements: Readonly<Record<string, CanvasElement>>,
@@ -955,8 +782,9 @@ export function resolveOverlaps(
     if (!moved) break
   }
 
-  // 2. 若存量画布非空且批次与存量冲突，尝试四向整批平移 + 空白区域扫描 + 逐节点找空位
+  // 2. 若存量画布非空且定型后的批次与存量元素重叠，整体平移到存量下方空白区（无限画布自动扩张，不再因 800 上限放弃避让）
   if (existingBoxes.length > 0) {
+    const batchMinY = Math.min(...nodes.map((n) => n.position.y))
     const hitsExisting = nodes.some((n) =>
       existingBoxes.some((ex) =>
         boxesOverlapWithPad(
@@ -967,129 +795,28 @@ export function resolveOverlaps(
       ),
     )
     if (hitsExisting) {
-      const batchMinX = Math.min(...nodes.map((n) => n.position.x))
-      const batchMinY = Math.min(...nodes.map((n) => n.position.y))
-      const batchMaxX = Math.max(...nodes.map((n) => n.position.x + n.size.width))
-      const batchMaxY = Math.max(...nodes.map((n) => n.position.y + n.size.height))
-      const batchW = batchMaxX - batchMinX
-      const batchH = batchMaxY - batchMinY
-      const exMinX = Math.min(...existingBoxes.map((e) => e.x))
-      const exMinY = Math.min(...existingBoxes.map((e) => e.y))
-      const exMaxX = Math.max(...existingBoxes.map((e) => e.x + e.width))
       const exMaxY = Math.max(...existingBoxes.map((e) => e.y + e.height))
-
-      const tryBatchShift = (dx: number, dy: number): boolean => {
-        const shifted = nodes.map((n) => ({
-          x: Math.round(n.position.x + dx),
-          y: Math.round(n.position.y + dy),
-          width: n.size.width,
-          height: n.size.height,
-        }))
-        if (!shifted.every((box) => isBoxInsideSafe(box))) return false
-        if (shifted.some((box) => existingBoxes.some((ex) => boxesOverlapWithPad(box, ex, 4)))) {
-          return false
-        }
-        nodes.forEach((n, idx) => {
-          n.position = { x: shifted[idx]!.x, y: shifted[idx]!.y }
-        })
-        return true
-      }
-
-      const candidateOffsets: ReadonlyArray<readonly [number, number]> = [
-        [0, exMaxY + 28 - batchMinY],
-        [exMaxX + 28 - batchMinX, 0],
-        [0, exMinY - 28 - batchH - batchMinY],
-        [exMinX - 28 - batchW - batchMinX, 0],
-      ]
-      let placed = false
-      for (const [dx, dy] of candidateOffsets) {
-        if (tryBatchShift(dx, dy)) {
-          placed = true
-          break
-        }
-      }
-      if (!placed) {
-        const wholeSlot = findFreeSlotForBox(batchW, batchH, existingBoxes, 24)
-        if (wholeSlot !== null) {
-          placed = tryBatchShift(wholeSlot.x - batchMinX, wholeSlot.y - batchMinY)
-        }
-      }
-      if (!placed) {
-        // 整批找不到连续空地时，逐节点在存量空隙中搜寻不重叠槽位
-        const occupied: Box[] = [...existingBoxes]
-        const planned: Array<{ readonly x: number; readonly y: number }> = []
-        let allPlaced = true
-        for (const node of nodes) {
-          const slot = findFreeSlotForBox(node.size.width, node.size.height, occupied, 16)
-          if (slot === null) {
-            allPlaced = false
-            break
-          }
-          planned.push(slot)
-          occupied.push({
-            x: slot.x,
-            y: slot.y,
-            width: node.size.width,
-            height: node.size.height,
-          })
-        }
-        if (allPlaced) {
-          nodes.forEach((n, idx) => {
-            n.position = planned[idx]!
-          })
-        }
-      }
+      const dy = Math.round(exMaxY + 40 - batchMinY)
+      for (const n of nodes) n.position = { x: n.position.x, y: n.position.y + dy }
     }
   }
 
-  // 3. 夹紧到安全边距内
+  // 3. 仅保证坐标取整并防止空画布意外漂移到负值边缘（绝不硬夹回 1200×800 导致节点反撞重叠）
+  const minBatchX = Math.min(...nodes.map((n) => n.position.x))
+  const minBatchY = Math.min(...nodes.map((n) => n.position.y))
+  const shiftX = minBatchX < MARGIN && existingBoxes.length === 0 ? MARGIN - minBatchX : 0
+  const shiftY = minBatchY < MARGIN && existingBoxes.length === 0 ? MARGIN - minBatchY : 0
   for (const node of nodes) {
     node.position = {
-      x: Math.round(
-        clamp(node.position.x, MARGIN, Math.max(MARGIN, CANVAS_W - MARGIN - node.size.width)),
-      ),
-      y: Math.round(
-        clamp(node.position.y, MARGIN, Math.max(MARGIN, CANVAS_H - MARGIN - node.size.height)),
-      ),
+      x: Math.round(node.position.x + shiftX),
+      y: Math.round(node.position.y + shiftY),
     }
   }
 
-  // 4. 夹紧后复检：若因夹紧产生新冲突，再做一次逐节点空位重排并最终校验
-  if (
-    !nodes.every((n) => isBoxInsideSafe({ ...n.position, ...n.size })) ||
-    hasAnyNodeOverlap(nodes, existingBoxes)
-  ) {
-    const occupied: Box[] = [...existingBoxes]
-    const planned: Array<{ readonly x: number; readonly y: number }> = []
-    let allPlaced = true
-    for (const node of nodes) {
-      const slot = findFreeSlotForBox(node.size.width, node.size.height, occupied, 16)
-      if (slot === null) {
-        allPlaced = false
-        break
-      }
-      planned.push(slot)
-      occupied.push({
-        x: slot.x,
-        y: slot.y,
-        width: node.size.width,
-        height: node.size.height,
-      })
-    }
-    if (allPlaced) {
-      nodes.forEach((n, idx) => {
-        n.position = planned[idx]!
-      })
-    }
-  }
-
-  return (
-    nodes.every((n) => isBoxInsideSafe({ ...n.position, ...n.size })) &&
-    !hasAnyNodeOverlap(nodes, existingBoxes)
-  )
+  return !hasAnyNodeOverlap(nodes, existingBoxes)
 }
 
-/** 统一入口：根据 layout / autoSize / avoidOverlap 为自由建图补全尺寸、坐标与防重叠 */
+/** 统一入口：根据 layout / autoSize / avoidOverlap 为自由建图补全尺寸、坐标与防重叠（无限扩张画布零重叠） */
 export function applyCreateElementsLayout(
   drafts: readonly MutableLayoutDraft[],
   options: {
@@ -1101,84 +828,50 @@ export function applyCreateElementsLayout(
 ): CreateElementsLayoutIssue | null {
   const nonConnectors = drafts.filter((d) => d.kind !== 'connector')
   const connectors = drafts.filter((d) => d.kind === 'connector')
-  const maxSafeW = CANVAS_W - MARGIN * 2
-  const maxSafeH = CANVAS_H - MARGIN * 2
-
-  // 0. 显式尺寸超画布安全区时直接返回错误（防止 avoidOverlap/autoSize 写入越界元素）
-  if (options.avoidOverlap || options.layout !== 'none') {
-    for (let i = 0; i < drafts.length; i += 1) {
-      const draft = drafts[i]!
-      if (draft.kind === 'connector') continue
-      if (draft.hasExplicitSize && (draft.size.width > maxSafeW || draft.size.height > maxSafeH)) {
-        return {
-          path: `/elements/${i}/size`,
-          message: `元素 '${draft.tempId}' 尺寸（${draft.size.width}×${draft.size.height}）超出安全画布区（${maxSafeW}×${maxSafeH}），无法在安全区内避让排布`,
-        }
-      }
-    }
-  }
 
   // 1. 自适应尺寸测算
   if (options.autoSize || options.layout !== 'none') {
     for (const node of nonConnectors) {
       if (node.kind === 'connector') continue
-      const measured = measureAutoSize(
+      node.size = measureAutoSize(
         node.kind,
         node.text ?? '',
         node.shapeKind,
         node.style,
         node.hasExplicitSize ? node.size : undefined,
       )
-      node.size = {
-        width: Math.min(maxSafeW, measured.width),
-        height: Math.min(maxSafeH, measured.height),
-      }
     }
   }
 
   // 2. 声明式图布局
-  let topY = SAFE.top
   if (options.layout !== 'none' && nonConnectors.length > 0) {
     const { headers, graphNodes } = splitHeaderTexts(nonConnectors, connectors)
-    topY = placeHeaders(headers)
+    const topY =
+      headers.length > 0 ? 36 + headers.reduce((s, h) => s + h.size.height + 8, 0) + 12 : SAFE.top
+    let stageW = CANVAS_W
     if (options.layout === 'layered-lr') {
-      layoutLayered(graphNodes, connectors, 'lr', topY)
+      stageW = layoutLayered(graphNodes, connectors, 'lr', topY)
     } else if (options.layout === 'layered-tb') {
-      layoutLayered(graphNodes, connectors, 'tb', topY)
+      stageW = layoutLayered(graphNodes, connectors, 'tb', topY)
     } else if (options.layout === 'radial') {
       layoutRadial(graphNodes, connectors, topY)
     } else if (options.layout === 'grid') {
-      layoutGrid(graphNodes, topY)
+      stageW = layoutGrid(graphNodes, topY)
+    }
+    if (headers.length > 0) {
+      placeHeaders(headers, stageW)
     }
 
-    // 若超大规模声明式布局仍存在批内重叠，退化为确定性网格以保证零重叠
+    // 若极端拓扑仍存在批内重叠，退化为确定性舒展网格以保证零重叠
     if (hasAnyNodeOverlap(graphNodes, [])) {
-      layoutGrid(graphNodes, topY)
+      stageW = layoutGrid(graphNodes, topY)
+      if (headers.length > 0) placeHeaders(headers, stageW)
     }
   }
 
-  // 3. 防重叠推开与安全区复检
+  // 3. 防重叠推开（自然向无限画布下方/外侧舒展，绝不硬夹反撞）
   if (options.avoidOverlap) {
-    const ok = resolveOverlaps(drafts, options.existingElements)
-    if (!ok) {
-      return {
-        path: '/elements',
-        message:
-          '当前画布安全区剩余空间不足，无法在不重叠且不越界的前提下放置全部元素；请清空/移动现有元素或缩减本批节点规模',
-      }
-    }
-  } else if (options.autoSize) {
-    // 仅开启 autoSize 时也要把撑大后的节点夹回安全区内，避免右下角越出 1200×800
-    for (const node of nonConnectors) {
-      node.position = {
-        x: Math.round(
-          clamp(node.position.x, MARGIN, Math.max(MARGIN, CANVAS_W - MARGIN - node.size.width)),
-        ),
-        y: Math.round(
-          clamp(node.position.y, MARGIN, Math.max(MARGIN, CANVAS_H - MARGIN - node.size.height)),
-        ),
-      }
-    }
+    resolveOverlaps(drafts, options.existingElements)
   }
 
   return null

@@ -63,7 +63,7 @@ export const createElementsTool: ToolDefinition = {
     '自由批量创建画布元素(文本、图形、连线)，支持任意混合形状、自定义配色、跨分支关联与连线标签。' +
     '每个元素以 tempId(必须 tmp- 前缀、批内唯一)作为调用内临时引用；连线用 fromTempId/toTempId 引用同批非连线元素，并支持可选 text 边标签与 style.pathStyle="bezier" 平滑曲线。' +
     '推荐在绘制多节点流程图/架构图/自由导图/关系图时传 layout("layered-lr" | "layered-tb" | "radial" | "grid")，' +
-    '此时可省略 position/size，由本地引擎自动按文本测算尺寸、防重叠排布并落入安全区；' +
+    '此时可省略 position/size，由本地引擎自动按文本测算尺寸、留足边标签间距并防重叠排布（画布随内容无限自动扩张，无需挤在 1200×800 内）；' +
     '手写坐标时也可传 autoSize:true / avoidOverlap:true 自动撑开文字与推开重叠。' +
     '全部元素构成一条归因事务原子写入。创建前先看 elementIndex；已有元素请用 update_elements。',
   inputSchema: {
