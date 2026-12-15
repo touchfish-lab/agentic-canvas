@@ -32,7 +32,9 @@ export function layoutCards(nodes: readonly CanvasElement[]) {
   const visible = nodes.filter((n) => n.type !== 'connector' && n.type !== 'scene')
   const frames = containers(visible)
   const cards = visible.filter((n) => !frames.has(n.id))
-  const widths = cards.map((n) => n.size.width).sort((a, b) => a - b)
+  // 流程节点以同类宽度为基准，避免大量小号旁注把普通矩形误判为横幅。
+  const shapes = cards.filter((n) => n.type === 'shape')
+  const widths = (shapes.length ? shapes : cards).map((n) => n.size.width).sort((a, b) => a - b)
   const median = widths[Math.floor((widths.length - 1) / 2)] ?? 0
   return cards.filter(
     (n) =>
@@ -150,6 +152,52 @@ export function crosses(a: Point, b: Point, n: Box) {
   }
   return lo < hi
 }
+// 仅在直接绕行都受阻时使用。按障碍物边界之间的缝隙建网格，与画布像素尺寸无关。
+function gapRoute(start: Point, end: Point, boxes: readonly Box[]): Point[] | undefined {
+  function lanes(axis: 'x' | 'y') {
+    const extent = axis === 'x' ? right : bottom
+    const edges = [...new Set(boxes.flatMap((box) => [box.position[axis], extent(box)]))].sort(
+      (a, b) => a - b,
+    )
+    const values = new Set([start[axis], end[axis], edges[0]! - 24, edges.at(-1)! + 24])
+    for (let i = 1; i < edges.length; i++) values.add((edges[i - 1]! + edges[i]!) / 2)
+    return [...values].sort((a, b) => a - b)
+  }
+  const xs = lanes('x'),
+    ys = lanes('y')
+  const index = (point: Point) => ys.indexOf(point.y) * xs.length + xs.indexOf(point.x)
+  const point = (id: number) => ({ x: xs[id % xs.length]!, y: ys[Math.floor(id / xs.length)]! })
+  const first = index(start),
+    last = index(end)
+  const queue = [first]
+  const previous = new Map([[first, -1]])
+  // 限制密集画布上单条边的搜索开销，不可达时保留原候选及冲突回执。
+  for (let i = 0; i < queue.length && i < 4096; i++) {
+    const id = queue[i]!
+    const a = point(id)
+    if (id === last) {
+      const path: Point[] = []
+      for (let cursor = last; cursor !== -1; cursor = previous.get(cursor)!) {
+        const p = point(cursor)
+        const q = path.at(-1),
+          r = path.at(-2)
+        if (q && r && ((p.x === q.x && q.x === r.x) || (p.y === q.y && q.y === r.y))) path.pop()
+        path.push(p)
+      }
+      return path.reverse()
+    }
+    const col = id % xs.length
+    for (const next of [id - 1, id + 1, id - xs.length, id + xs.length]) {
+      if (next < 0 || next >= xs.length * ys.length || previous.has(next)) continue
+      if (Math.abs((next % xs.length) - col) > 1) continue
+      const b = point(next)
+      if (boxes.some((box) => crosses(a, b, box))) continue
+      previous.set(next, id)
+      queue.push(next)
+    }
+  }
+}
+
 const detours = new WeakSet<readonly Point[]>()
 export function isDetour(points: readonly Point[]) {
   return detours.has(points)
@@ -202,7 +250,10 @@ export function routeEdge(edge: ConnectorElement, map: Readonly<Record<string, C
       Math.max(...boxes.map((n) => (horizontal ? bottom(n) : right(n)))) + 24 + Math.abs(offset)
     candidates.push(...(offset > 0 ? [lane(high), lane(low)] : [lane(low), lane(high)]))
   }
-  const path = candidates.find((p) => !hits(p).length) ?? candidates[0]!
+  const path =
+    candidates.find((p) => !hits(p).length) ??
+    gapRoute(a, b, [from, to, ...obstacles]) ??
+    candidates[0]!
   detours.add(path)
   return path
 }

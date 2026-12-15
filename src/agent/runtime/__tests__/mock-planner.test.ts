@@ -172,6 +172,41 @@ describe('离线智能动态规划 Mock Runtime', () => {
     expect(summaryTurn.text).toContain('产品经理 Alice')
   })
 
+  it('外围短注释不应让流程节点被当成横幅，也不随体检修复移动', async () => {
+    const { store, harness } = makeHarnessSetup()
+    const notes = Array.from({ length: 24 }, (_, i) => ({
+      id: 'note-' + i,
+      type: 'text' as const,
+      text: '注释' + i,
+      style: {},
+      position: { x: 1300 + (i % 6) * 70, y: 80 + Math.floor(i / 6) * 40 },
+      size: { width: 56, height: 26 },
+    }))
+    const cards = [100, 120, 420].map((x, i) => ({
+      id: 'card-' + i,
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      text: '阶段' + i,
+      style: {},
+      position: { x, y: 120 },
+      size: { width: 160, height: 80 },
+    }))
+    store.applyTransaction({
+      id: 'mixed',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'mixed',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [...notes, ...cards].map((element) => ({ kind: 'create', element })),
+    })
+    const turn = await runTurn(harness, '帮我体检画布并自动修复问题')
+    expect(turn.tools).toContain('connect_elements')
+    expect(turn.tools).toContain('arrange_elements')
+    expect(turn.text).toContain('复检健康评分：100 分')
+    for (const note of notes)
+      expect(store.getDocument().elements[note.id]?.position).toEqual(note.position)
+  })
+
   it('画布体检并自动修复孤立节点、重叠位置与空白图形，且复检通过', async () => {
     const { store, harness } = makeHarnessSetup()
     store.applyTransaction({

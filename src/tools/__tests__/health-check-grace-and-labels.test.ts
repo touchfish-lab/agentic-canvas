@@ -465,3 +465,29 @@ it('一次扩宽跨过三列，按原列序逐列推开', () => {
   pushDownstream(cards.reverse(), changes)
   expect(['1', '2', '3'].map((id) => changes.get(id)?.position.x)).toEqual([624, 788, 952])
 })
+
+it('直线与起点两侧受阻时沿空隙转弯；端点被覆盖则保留告警', () => {
+  const a = makeShape('a', '起点', 0, 160),
+    c = makeShape('c', '终点', 600, 160)
+  const ac = link('ac', a, c)
+  const obstacles = [
+    makeShape('middle', '中间', 300, 160),
+    makeShape('up', '上', 40, 72),
+    makeShape('down', '下', 40, 248),
+  ]
+  const elements = [a, c, ac, ...obstacles]
+  const doc = makeDoc(elements)
+  const path = routeEdge(ac, doc.elements)
+  expect(path.length).toBeGreaterThan(4)
+  for (const [i, p] of path.entries()) {
+    if (!i) continue
+    const before = path[i - 1]!
+    expect(before.x === p.x || before.y === p.y).toBe(true)
+    expect(obstacles.some((n) => crosses(before, p, n))).toBe(false)
+  }
+  expect(spatialWarnings(doc, ['ac'])).toEqual([])
+  const stuck = makeDoc([...elements, makeShape('trap', '封口', 110, 170)])
+  expect(spatialWarnings(stuck, ['ac'])).toContainEqual(
+    expect.objectContaining({ kind: '连线需绕行' }),
+  )
+})

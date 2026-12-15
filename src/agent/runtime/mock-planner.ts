@@ -746,7 +746,15 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
 
       if (findingKinds.has('overlapping-elements') || findingKinds.has('hierarchy-disorder')) {
-        const targets = layoutCards(visibleFreeNodes(deps.getSnapshot())).slice(0, 50)
+        // 未涉及布局告警的旁注保留原位，也不占用批量排版的名额。
+        const involved = new Set(
+          report?.findings
+            .filter((f) => f.kind === 'overlapping-elements' || f.kind === 'hierarchy-disorder')
+            .flatMap((f) => f.elementIds),
+        )
+        const targets = layoutCards(visibleFreeNodes(deps.getSnapshot()))
+          .filter((item) => item.type !== 'text' || involved.has(item.id))
+          .slice(0, 50)
         if (targets.length >= 2) {
           const layout = targets.length >= 5 ? 'grid' : pickArrangeLayout(intentMessage, targets)
           const arrangeRes = await ctx.callTool(
