@@ -79,7 +79,7 @@ function plan(
     return invalid(
       call,
       '/spec/template',
-      '海报场景模板已下线，请改用 product-mindmap / timeline / comparison-table',
+      '海报场景模板已下线，请改用 mindmap / product-mindmap / timeline / comparison-table',
     )
   }
   const layout = layoutScene(parsed.spec)

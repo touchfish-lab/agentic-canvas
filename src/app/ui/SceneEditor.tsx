@@ -5,13 +5,20 @@ import { useState } from 'react'
 import type { SceneElement } from '../../shared/element'
 import type {
   ComparisonTableSpec,
+  MindmapLayoutMode,
+  MindmapSpec,
   ProductMindmapSpec,
   SceneSpec,
   TimelineSpec,
 } from '../../canvas/layout/types'
 import { validateSceneSpec } from '../../canvas/layout/validate'
 
-const SUPPORTED_SCENE_TEMPLATES = new Set(['product-mindmap', 'timeline', 'comparison-table'])
+const SUPPORTED_SCENE_TEMPLATES = new Set([
+  'mindmap',
+  'product-mindmap',
+  'timeline',
+  'comparison-table',
+])
 
 interface SceneEditorProps {
   readonly scene: SceneElement
@@ -179,12 +186,27 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
                       onChange={(intro) => update({ intro })}
                     />
                   ) : null}
-                  {spec.template === 'product-mindmap' ? (
+                  {spec.template === 'mindmap' || spec.template === 'product-mindmap' ? (
                     <TextField
                       label="根节点"
                       value={spec.root ?? ''}
                       onChange={(root) => update({ root })}
                     />
+                  ) : null}
+                  {spec.template === 'mindmap' ? (
+                    <label className="scene-editor-field">
+                      <span>布局方向</span>
+                      <select
+                        className={inputClass}
+                        value={spec.layout ?? 'balanced'}
+                        onChange={(event) =>
+                          update({ layout: event.target.value as MindmapLayoutMode })
+                        }
+                      >
+                        <option value="balanced">左右双翼放射</option>
+                        <option value="right">向右层级展开</option>
+                      </select>
+                    </label>
                   ) : null}
                   {'suitableFor' in spec ? (
                     <TextField
@@ -214,6 +236,9 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
                 ) : null}
                 {spec.template === 'comparison-table' ? (
                   <ComparisonFields spec={spec} onChange={setSpec} />
+                ) : null}
+                {spec.template === 'mindmap' ? (
+                  <MindmapFields spec={spec} onChange={setSpec} />
                 ) : null}
                 {spec.template === 'product-mindmap' ? (
                   <BranchFields spec={spec} onChange={setSpec} />
@@ -419,6 +444,138 @@ function ComparisonFields({
       >
         + 添加行
       </button>
+    </section>
+  )
+}
+
+function MindmapFields({
+  spec,
+  onChange,
+}: {
+  readonly spec: MindmapSpec
+  readonly onChange: (spec: SceneSpec) => void
+}) {
+  return (
+    <section className="scene-editor-section">
+      <div className="scene-editor-section-head">
+        <strong>一级分支</strong>
+        <button
+          type="button"
+          onClick={() => onChange({ ...spec, branches: [...spec.branches, { label: '' }] })}
+        >
+          + 添加分支
+        </button>
+      </div>
+      <div className="scene-editor-events">
+        {spec.branches.map((branch, index) => (
+          <div className="scene-editor-event" key={`mindmap-branch-${index}`}>
+            <div className="scene-editor-event-head">
+              <span>分支 {index + 1}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({ ...spec, branches: spec.branches.filter((_, i) => i !== index) })
+                }
+                disabled={spec.branches.length <= 2}
+              >
+                删除
+              </button>
+            </div>
+            <div className="scene-editor-list-row">
+              <input
+                className={inputClass}
+                value={branch.label}
+                placeholder="分支名称"
+                onChange={(event) => {
+                  const branches = spec.branches.map((current, branchIndex) =>
+                    branchIndex === index ? { ...current, label: event.target.value } : current,
+                  )
+                  onChange({ ...spec, branches })
+                }}
+              />
+              <input
+                className={inputClass}
+                value={branch.detail ?? ''}
+                placeholder="简短说明（可选）"
+                onChange={(event) => {
+                  const detail = event.target.value
+                  const branches = spec.branches.map((current, branchIndex) => {
+                    if (branchIndex !== index) return current
+                    const next = { ...current }
+                    if (detail === '') {
+                      delete (next as { detail?: string }).detail
+                    } else {
+                      ;(next as { detail?: string }).detail = detail
+                    }
+                    return next
+                  })
+                  onChange({ ...spec, branches })
+                }}
+              />
+            </div>
+            <div className="scene-editor-section-head">
+              <span>子节点</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const branches = spec.branches.map((current, branchIndex) =>
+                    branchIndex === index
+                      ? { ...current, children: [...(current.children ?? []), { label: '' }] }
+                      : current,
+                  )
+                  onChange({ ...spec, branches })
+                }}
+              >
+                + 添加子节点
+              </button>
+            </div>
+            {(branch.children ?? []).length > 0 ? (
+              <div className="scene-editor-list">
+                {(branch.children ?? []).map((child, childIndex) => (
+                  <div className="scene-editor-list-row" key={`child-${index}-${childIndex}`}>
+                    <input
+                      className={inputClass}
+                      value={child.label}
+                      placeholder="子节点名称"
+                      onChange={(event) => {
+                        const branches = spec.branches.map((current, branchIndex) => {
+                          if (branchIndex !== index) return current
+                          const children = (current.children ?? []).map((c, ci) =>
+                            ci === childIndex ? { ...c, label: event.target.value } : c,
+                          )
+                          return { ...current, children }
+                        })
+                        onChange({ ...spec, branches })
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const branches = spec.branches.map((current, branchIndex) => {
+                          if (branchIndex !== index) return current
+                          const remaining = (current.children ?? []).filter(
+                            (_, ci) => ci !== childIndex,
+                          )
+                          const next = { ...current }
+                          if (remaining.length === 0) {
+                            delete (next as { children?: typeof remaining }).children
+                          } else {
+                            ;(next as { children?: typeof remaining }).children = remaining
+                          }
+                          return next
+                        })
+                        onChange({ ...spec, branches })
+                      }}
+                    >
+                      删除
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
     </section>
   )
 }

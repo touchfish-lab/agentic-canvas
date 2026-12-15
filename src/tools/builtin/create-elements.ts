@@ -26,10 +26,13 @@ import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
 import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
-import type { ShapeKind } from '../../shared/element'
-
-/** 元素种类(m1 spec: text | shape | connector)。 */
-type ElementKind = 'text' | 'shape' | 'connector'
+import type { AnchorPosition, ShapeKind } from '../../shared/element'
+import {
+  applyCreateElementsLayout,
+  CREATE_ELEMENTS_LAYOUT_MODES,
+  type CreateElementsLayoutMode,
+  type MutableLayoutDraft,
+} from './create-elements-layout'
 
 /** 图形种类,A 线数据模型与渲染层的合法取值。 */
 const SHAPE_KINDS: readonly ShapeKind[] = [
@@ -44,37 +47,42 @@ const SHAPE_KINDS: readonly ShapeKind[] = [
 /** shape 未显式指定 shapeKind 时的默认值:保证工具输出始终满足 A 线结构不变量。 */
 const DEFAULT_SHAPE_KIND: ShapeKind = 'rectangle'
 
-/** 语义校验通过后的元素草稿:负载字段已提炼为强类型。 */
-interface ElementDraft {
-  readonly kind: ElementKind
-  readonly tempId: string
-  readonly position: { readonly x: number; readonly y: number }
-  readonly size: { readonly width: number; readonly height: number }
-  readonly text?: string
-  /** 始终存在:A 线结构不变量要求所有元素具备 object 形 style(缺省空对象) */
-  readonly style: Readonly<Record<string, unknown>>
-  /** 仅 shape:图形种类,缺省 rectangle */
-  readonly shapeKind?: ShapeKind
-  /** 仅 connector:引用同批 tempId,执行阶段解析为真实 ID */
-  readonly fromTempId?: string
-  readonly toTempId?: string
-}
+const ANCHOR_POSITIONS: readonly AnchorPosition[] = [
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'center',
+  'auto',
+]
 
 /** create_elements 工具定义:入参 schema 即结构校验依据(registry 消费)。 */
 export const createElementsTool: ToolDefinition = {
   name: 'create_elements',
   description:
-    '批量创建画布元素(文本、图形、连线)。每个元素以 tempId(必须 tmp- 前缀、批内唯一)' +
-    '作为调用内临时引用,由执行层分配真实 ID;连线用 fromTempId/toTempId 引用同批创建的' +
-    '非连线元素。图形元素用 shapeKind 指定矩形/圆/菱形/三角形/六边形/星形(缺省 rectangle);style 可选,' +
-    '缺省为空对象。全部元素构成一条事务写入,任一元素校验失败则整批拒绝。' +
-    '创建前先检查上下文的 elementIndex;已有元素请用 update_elements,不要重复创建。' +
-    '结构化产品介绍、横评表格、时间线/历史不要用本工具,改用 create_scene;' +
-    '本工具只适合非模板的临时元素或小范围补充。' +
-    '逻辑画布 1200×800,请把元素放在 (40,40)–(1160,760) 内,并预留节点间距。',
+    '自由批量创建画布元素(文本、图形、连线)，支持任意混合形状、自定义配色、跨分支关联与连线标签。' +
+    '每个元素以 tempId(必须 tmp- 前缀、批内唯一)作为调用内临时引用；连线用 fromTempId/toTempId 引用同批非连线元素，并支持可选 text 边标签与 style.pathStyle="bezier" 平滑曲线。' +
+    '推荐在绘制多节点流程图/架构图/自由导图/关系图时传 layout("layered-lr" | "layered-tb" | "radial" | "grid")，' +
+    '此时可省略 position/size，由本地引擎自动按文本测算尺寸、防重叠排布并落入安全区；' +
+    '手写坐标时也可传 autoSize:true / avoidOverlap:true 自动撑开文字与推开重叠。' +
+    '全部元素构成一条归因事务原子写入。创建前先看 elementIndex；已有元素请用 update_elements。',
   inputSchema: {
     type: 'object',
     properties: {
+      layout: {
+        type: 'string',
+        enum: [...CREATE_ELEMENTS_LAYOUT_MODES],
+        description:
+          '可选声明式自动布局：none(手写坐标，默认) / layered-lr(左到右分层流程与架构) / layered-tb(上到下分层架构) / radial(中心放射自由导图) / grid(卡片网格)；非 none 时可省略元素 position/size',
+      },
+      autoSize: {
+        type: 'boolean',
+        description: '可选：按文本自动测算最小可读尺寸，避免溢出或缩字（启用 layout 时默认开启）',
+      },
+      avoidOverlap: {
+        type: 'boolean',
+        description: '可选：写入前自动推开批内与存量元素重叠（启用 layout 时默认开启）',
+      },
       elements: {
         type: 'array',
         description: '待创建元素清单,不能为空',
@@ -97,7 +105,7 @@ export const createElementsTool: ToolDefinition = {
             },
             position: {
               type: 'object',
-              description: '画布坐标(仅 text/shape 必填;connector 端点由几何派生,无需提供)',
+              description: '画布坐标(layout=none 时 text/shape 必填；启用自动 layout 时可省略)',
               properties: {
                 x: { type: 'number', description: '横坐标' },
                 y: { type: 'number', description: '纵坐标' },
@@ -107,7 +115,8 @@ export const createElementsTool: ToolDefinition = {
             },
             size: {
               type: 'object',
-              description: '元素尺寸,宽高必须大于 0(仅 text/shape 必填)',
+              description:
+                '元素尺寸,宽高必须大于 0(layout=none 时 text/shape 必填；启用自动 layout 或 autoSize 时可省略)',
               properties: {
                 width: { type: 'number', description: '宽度(> 0)' },
                 height: { type: 'number', description: '高度(> 0)' },
@@ -117,7 +126,7 @@ export const createElementsTool: ToolDefinition = {
             },
             text: {
               type: 'string',
-              description: '文本/图形元素的展示文本(text/shape 必填,trim 后非空)',
+              description: '展示文本(text/shape 必填非空；connector 可选作连线标签)',
             },
             fromTempId: {
               type: 'string',
@@ -127,9 +136,20 @@ export const createElementsTool: ToolDefinition = {
               type: 'string',
               description: '连线终点:引用同批元素的 tempId(仅 connector)',
             },
+            fromAnchor: {
+              type: 'string',
+              enum: ['top', 'right', 'bottom', 'left', 'center', 'auto'],
+              description: '可选连线起点锚点(仅 connector)',
+            },
+            toAnchor: {
+              type: 'string',
+              enum: ['top', 'right', 'bottom', 'left', 'center', 'auto'],
+              description: '可选连线终点锚点(仅 connector)',
+            },
             style: {
               type: 'object',
-              description: '可选样式键值(任意样式键均放行;缺省为空对象)',
+              description:
+                '可选样式键值(如 fill/stroke/color/fontSize/fontWeight/borderRadius/pathStyle:"bezier"/arrowEnd 等；缺省为空对象)',
             },
           },
           required: ['kind', 'tempId'],
@@ -163,9 +183,38 @@ export const isPlainObject = (value: unknown): value is Record<string, unknown> 
  * ① elements 非空;② 逐元素:kind/tempId(tmp- 前缀 + 批内唯一)/坐标有限/尺寸为正/
  * text|shape 文本非空/connector 端点字段在;③ 连线端点引用:同批存在且指向非 connector。
  */
+interface ParsedCreateElements {
+  readonly drafts: MutableLayoutDraft[]
+  readonly layout: CreateElementsLayoutMode
+  readonly autoSize: boolean
+  readonly avoidOverlap: boolean
+}
+
 function parseAndValidate(
   input: Readonly<Record<string, unknown>>,
-): { ok: true; drafts: readonly ElementDraft[] } | { ok: false; issue: SchemaIssue } {
+): { ok: true; data: ParsedCreateElements } | { ok: false; issue: SchemaIssue } {
+  const rawLayout = input.layout
+  let layout: CreateElementsLayoutMode = 'none'
+  if (rawLayout !== undefined) {
+    if (
+      typeof rawLayout !== 'string' ||
+      !(CREATE_ELEMENTS_LAYOUT_MODES as readonly string[]).includes(rawLayout)
+    ) {
+      return {
+        ok: false,
+        issue: {
+          path: '/layout',
+          message: `layout 必须是 ${CREATE_ELEMENTS_LAYOUT_MODES.join(' / ')} 之一`,
+        },
+      }
+    }
+    layout = rawLayout as CreateElementsLayoutMode
+  }
+
+  const autoSize = typeof input.autoSize === 'boolean' ? input.autoSize : layout !== 'none'
+  const avoidOverlap =
+    typeof input.avoidOverlap === 'boolean' ? input.avoidOverlap : layout !== 'none'
+
   const rawElements = input.elements
   if (!Array.isArray(rawElements) || rawElements.length === 0) {
     return {
@@ -174,7 +223,7 @@ function parseAndValidate(
     }
   }
 
-  const drafts: ElementDraft[] = []
+  const drafts: MutableLayoutDraft[] = []
   const seenTempIds = new Set<string>()
 
   for (let index = 0; index < rawElements.length; index += 1) {
@@ -249,50 +298,69 @@ function parseAndValidate(
     }
     seenTempIds.add(tempId)
 
-    // 坐标与尺寸:仅 text/shape 必填(connector 端点由几何派生,入参不收坐标,
-    // 见审查 2.4;缺省以零值占位与数据模型兼容,渲染层不读 connector 的 position/size)
+    // 坐标与尺寸:layout=none 时 text/shape 必填;启用自动 layout 时可省略(由排版引擎填充)
     let position = { x: 0, y: 0 }
     let size = { width: 0, height: 0 }
+    let hasExplicitPosition = false
+    let hasExplicitSize = false
     if (kind === 'text' || kind === 'shape') {
-      // 坐标有限(结构层已拒绝 NaN/Infinity,此处按语义规则双保险)
       const rawPosition = element.position
-      if (!isPlainObject(rawPosition)) {
-        return {
-          ok: false,
-          issue: { path: `${base}/position`, message: `${label} 缺少 position 对象` },
+      if (rawPosition === undefined) {
+        if (layout === 'none') {
+          return {
+            ok: false,
+            issue: { path: `${base}/position`, message: `${label} 缺少 position 对象` },
+          }
         }
-      }
-      for (const axis of ['x', 'y'] as const) {
-        const issue = requireFiniteNumber(
-          rawPosition[axis],
-          `${base}/position/${axis}`,
-          `${label} 的 position.${axis}`,
-        )
-        if (issue !== undefined) {
-          return { ok: false, issue }
+      } else {
+        if (!isPlainObject(rawPosition)) {
+          return {
+            ok: false,
+            issue: { path: `${base}/position`, message: `${label} 缺少 position 对象` },
+          }
         }
+        for (const axis of ['x', 'y'] as const) {
+          const issue = requireFiniteNumber(
+            rawPosition[axis],
+            `${base}/position/${axis}`,
+            `${label} 的 position.${axis}`,
+          )
+          if (issue !== undefined) {
+            return { ok: false, issue }
+          }
+        }
+        position = { x: rawPosition.x as number, y: rawPosition.y as number }
+        hasExplicitPosition = true
       }
 
-      // 尺寸为正(0 与负数拒绝)
       const rawSize = element.size
-      if (!isPlainObject(rawSize)) {
-        return { ok: false, issue: { path: `${base}/size`, message: `${label} 缺少 size 对象` } }
-      }
-      for (const dimension of ['width', 'height'] as const) {
-        const issue = requirePositiveNumber(
-          rawSize[dimension],
-          `${base}/size/${dimension}`,
-          `${label} 的 size.${dimension}`,
-        )
-        if (issue !== undefined) {
-          return { ok: false, issue }
+      if (rawSize === undefined) {
+        if (layout === 'none' && !autoSize) {
+          return {
+            ok: false,
+            issue: { path: `${base}/size`, message: `${label} 缺少 size 对象` },
+          }
         }
+      } else {
+        if (!isPlainObject(rawSize)) {
+          return { ok: false, issue: { path: `${base}/size`, message: `${label} 缺少 size 对象` } }
+        }
+        for (const dimension of ['width', 'height'] as const) {
+          const issue = requirePositiveNumber(
+            rawSize[dimension],
+            `${base}/size/${dimension}`,
+            `${label} 的 size.${dimension}`,
+          )
+          if (issue !== undefined) {
+            return { ok: false, issue }
+          }
+        }
+        size = { width: rawSize.width as number, height: rawSize.height as number }
+        hasExplicitSize = true
       }
-      position = { x: rawPosition.x as number, y: rawPosition.y as number }
-      size = { width: rawSize.width as number, height: rawSize.height as number }
     }
 
-    // 文本/图形:文本必填且非空白;连线:端点字段必填(引用存在性在第 ③ 步统一校验)
+    // 文本/图形:文本必填且非空白;连线:可选文本标签 + 必填端点字段
     const text = element.text
     if (kind === 'text' || kind === 'shape') {
       const issue = requireNonBlankText(text, `${base}/text`, `${label} 的 text`)
@@ -302,6 +370,8 @@ function parseAndValidate(
     }
     let fromTempId: string | undefined
     let toTempId: string | undefined
+    let fromAnchor: AnchorPosition | undefined
+    let toAnchor: AnchorPosition | undefined
     if (kind === 'connector') {
       for (const field of ['fromTempId', 'toTempId'] as const) {
         const ref = element[field]
@@ -317,21 +387,47 @@ function parseAndValidate(
       }
       fromTempId = element.fromTempId as string
       toTempId = element.toTempId as string
+      if (
+        typeof element.fromAnchor === 'string' &&
+        (ANCHOR_POSITIONS as readonly string[]).includes(element.fromAnchor)
+      ) {
+        fromAnchor = element.fromAnchor as AnchorPosition
+      }
+      if (
+        typeof element.toAnchor === 'string' &&
+        (ANCHOR_POSITIONS as readonly string[]).includes(element.toAnchor)
+      ) {
+        toAnchor = element.toAnchor as AnchorPosition
+      }
     }
 
-    // A 线结构不变量要求所有元素具备 object 形 style;模型未传时补空对象,
-    // 不能依赖渲染层对 undefined 做默认值(缺失 style 会直接触发 store 拒绝)。
-    const style = isPlainObject(element.style) ? (element.style as Record<string, unknown>) : {}
+    // A 线结构不变量要求所有元素具备 object 形 style;模型未传时补空对象
+    const style = isPlainObject(element.style)
+      ? { ...(element.style as Record<string, unknown>) }
+      : {}
 
     drafts.push({
       kind,
       tempId,
-      position: { x: position.x as number, y: position.y as number },
-      size: { width: size.width as number, height: size.height as number },
+      position: { x: position.x, y: position.y },
+      size: { width: size.width, height: size.height },
+      hasExplicitPosition,
+      hasExplicitSize,
       style,
-      ...(kind === 'text' || kind === 'shape' ? { text: text as string } : {}),
+      ...(kind === 'text' || kind === 'shape'
+        ? { text: text as string }
+        : typeof text === 'string' && text.trim() !== ''
+          ? { text: text.trim() }
+          : {}),
       ...(kind === 'shape' ? { shapeKind } : {}),
-      ...(kind === 'connector' ? { fromTempId, toTempId } : {}),
+      ...(kind === 'connector'
+        ? {
+            fromTempId,
+            toTempId,
+            ...(fromAnchor === undefined ? {} : { fromAnchor }),
+            ...(toAnchor === undefined ? {} : { toAnchor }),
+          }
+        : {}),
     })
   }
 
@@ -368,12 +464,12 @@ function parseAndValidate(
     }
   }
 
-  return { ok: true, drafts }
+  return { ok: true, data: { drafts, layout, autoSize, avoidOverlap } }
 }
 
 /** 构造落库元素负载(id 由执行层分配;字段形状对齐 A 线 CanvasElement)。 */
 function buildElementPayload(
-  draft: ElementDraft,
+  draft: MutableLayoutDraft,
   realId: string,
   endpoints?: { readonly fromId: string; readonly toId: string },
 ): Record<string, unknown> {
@@ -395,6 +491,8 @@ function buildElementPayload(
   if (endpoints !== undefined) {
     element.fromId = endpoints.fromId
     element.toId = endpoints.toId
+    if (draft.fromAnchor !== undefined) element.fromAnchor = draft.fromAnchor
+    if (draft.toAnchor !== undefined) element.toAnchor = draft.toAnchor
   }
   return element
 }
@@ -404,7 +502,7 @@ function buildElementPayload(
  * execute 与 dryRun 共用同一检查,保证「dry-run 与执行校验一致」。
  */
 function findReusedTempId(
-  drafts: readonly ElementDraft[],
+  drafts: readonly MutableLayoutDraft[],
   ctx: ToolExecutionContext,
 ): SchemaIssue | undefined {
   for (let index = 0; index < drafts.length; index += 1) {
@@ -425,7 +523,7 @@ function findReusedTempId(
  * 语义校验已保证批内 tempId 唯一,分配结果一一对应。
  */
 function allocateRealIds(
-  drafts: readonly ElementDraft[],
+  drafts: readonly MutableLayoutDraft[],
   ctx: ToolExecutionContext,
 ): ReadonlyMap<string, string> {
   const realIdOf = new Map<string, string>()
@@ -443,20 +541,30 @@ export const createElementsHandler: BuiltinToolHandler = {
       return invalidParams(call, parsed.issue)
     }
 
+    const { drafts, layout, autoSize, avoidOverlap } = parsed.data
+
     // 先拒绝本 episode 内已使用过的 tempId,再做任何分配/写入。
-    // 否则 bind 在 store.apply 之前发生时,store 拒绝会留下悬空绑定,导致重试永久失败。
-    const reusedTempId = findReusedTempId(parsed.drafts, ctx)
+    const reusedTempId = findReusedTempId(drafts, ctx)
     if (reusedTempId !== undefined) {
       return invalidParams(call, reusedTempId)
     }
 
+    // 自由建图护航：自动测算尺寸、声明式图布局与防重叠避让
+    if (layout !== 'none' || autoSize || avoidOverlap) {
+      applyCreateElementsLayout(drafts, {
+        layout,
+        autoSize,
+        avoidOverlap,
+        existingElements: ctx.store.getDocument().elements,
+      })
+    }
+
     // 语义校验通过后才分配真实 ID(不 bind):失败路径不产生任何绑定
-    const realIdOf = allocateRealIds(parsed.drafts, ctx)
-    // 操作排序:非连线元素在前、连线在后——连线端点依赖同批元素先落库,
-    // store 按事务顺序校验引用存在性(结构不变量为最终防线,design M1-C ⑤)
+    const realIdOf = allocateRealIds(drafts, ctx)
+    // 操作排序:非连线元素在前、连线在后
     const orderedDrafts = [
-      ...parsed.drafts.filter((draft) => draft.kind !== 'connector'),
-      ...parsed.drafts.filter((draft) => draft.kind === 'connector'),
+      ...drafts.filter((draft) => draft.kind !== 'connector'),
+      ...drafts.filter((draft) => draft.kind === 'connector'),
     ]
     const operations: CanvasOperation[] = []
     for (const draft of orderedDrafts) {
@@ -479,7 +587,7 @@ export const createElementsHandler: BuiltinToolHandler = {
       }
     }
     // affectedIds 按模型输入顺序返回全部新建真实 ID(含连线),供面板引用定位
-    const affectedIds = parsed.drafts.map((draft) => realIdOf.get(draft.tempId) ?? '')
+    const affectedIds = drafts.map((draft) => realIdOf.get(draft.tempId) ?? '')
 
     // 单条归因事务:整批元素一个撤销单元(spec),store 侧不变量为最终防线
     const transaction: AttributedTransaction = {
@@ -493,7 +601,7 @@ export const createElementsHandler: BuiltinToolHandler = {
     ctx.store.apply(transaction)
 
     // 写 store 成功后才提交 tempId 绑定:store 拒绝时映射表保持原样,同一 episode 可安全重试。
-    for (const draft of parsed.drafts) {
+    for (const draft of drafts) {
       const realId = realIdOf.get(draft.tempId)
       if (realId === undefined) {
         throw new Error(`内部错误: tempId '${draft.tempId}' 未完成 ID 分配`)
@@ -507,7 +615,7 @@ export const createElementsHandler: BuiltinToolHandler = {
       callId: call.callId,
       affectedIds,
       transaction,
-      summary: `已创建 ${parsed.drafts.length} 个元素`,
+      summary: `已创建 ${drafts.length} 个元素`,
     }
   },
 
@@ -517,15 +625,26 @@ export const createElementsHandler: BuiltinToolHandler = {
       return { kind: 'error', error: invalidParams(call, parsed.issue) }
     }
 
+    const { drafts, layout, autoSize, avoidOverlap } = parsed.data
+
     // 与 execute 共用 tempId 复用检查:dry-run 也不能给一个必然失败的调用出计划
-    const reusedTempId = findReusedTempId(parsed.drafts, ctx)
+    const reusedTempId = findReusedTempId(drafts, ctx)
     if (reusedTempId !== undefined) {
       return { kind: 'error', error: invalidParams(call, reusedTempId) }
     }
 
+    if (layout !== 'none' || autoSize || avoidOverlap) {
+      applyCreateElementsLayout(drafts, {
+        layout,
+        autoSize,
+        avoidOverlap,
+        existingElements: ctx.store.getDocument().elements,
+      })
+    }
+
     // 同执行路径的 ID 预分配,但不 bind、不构造事务、不写 store(dry-run 不产生任何副作用)
-    const realIdOf = allocateRealIds(parsed.drafts, ctx)
-    const creates = parsed.drafts.map((draft) => {
+    const realIdOf = allocateRealIds(drafts, ctx)
+    const creates = drafts.map((draft) => {
       const realId = realIdOf.get(draft.tempId)
       if (realId === undefined) {
         throw new Error(`内部错误: tempId '${draft.tempId}' 未完成 ID 分配`)

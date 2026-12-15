@@ -169,11 +169,16 @@ describe('LOD 常量驱动纯函数（#200）', () => {
 })
 
 describe('LOD 渲染与导出（#200）', () => {
-  it('scale 0.3 / 0.7 / 1.2 三档文本与远景连线收敛', () => {
+  it('scale 0.3 / 0.5 / 0.74 / 1.2 文本层级：74% 自动适配显示全文，50% 中景摘要，30% 远景标题', () => {
+    expect(LOD_NEAR_SCALE).toBeLessThanOrEqual(0.65)
+    expect(resolveLod(0.74)).toBe('near')
+    expect(resolveLod(0.5)).toBe('mid')
+    expect(resolveLod(0.3)).toBe('far')
     const store = seedStore()
     const cases = [
       { lod: 'far' as const, scale: 0.3, expected: '架构总览' },
-      { lod: 'mid' as const, scale: 0.7, expected: '架构总览\n第一步梳理模块边界' },
+      { lod: 'mid' as const, scale: 0.5, expected: '架构总览\n第一步梳理模块边界' },
+      { lod: 'near' as const, scale: 0.74, expected: FULL_TEXT },
       { lod: 'near' as const, scale: 1.2, expected: FULL_TEXT },
     ]
     for (const item of cases) {

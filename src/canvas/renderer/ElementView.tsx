@@ -39,6 +39,8 @@ import {
 } from '../attribution'
 import {
   connectorBoundingBoxFromPoints,
+  cubicBezierConnectorPath,
+  cubicBezierMidpoint,
   polylineMidpoint,
   roundedPolylinePath,
 } from './connectorPath'
@@ -52,18 +54,30 @@ import {
 } from './theme'
 
 /**
- * 粗略估算可用字号:文本超过框内可容纳行数时按比例缩小,再配合裁剪兜底。
+ * 按换行符与中英文视觉宽估算可用字号:文本超过框内可容纳行数时按比例缩小,再配合裁剪兜底。
  * 不依赖 DOM 测量,保证 jsdom/SSR 渲染稳定。
  */
 function fitFontSize(text: string, width: number, height: number, base: number): number {
   if (text === '') return base
+  const padY = height <= 42 ? 4 : 10
   const usableWidth = Math.max(1, width - 16)
-  const usableHeight = Math.max(1, height - 12)
-  const charsPerLine = Math.max(1, Math.floor(usableWidth / (base * 0.72)))
-  const lineCount = Math.ceil(text.length / charsPerLine)
-  const maxLines = Math.max(1, Math.ceil(usableHeight / (base * 1.35)))
+  const usableHeight = Math.max(1, height - padY)
+  const paragraphs = text.split(/\r?\n/)
+  let lineCount = 0
+  for (const para of paragraphs) {
+    if (para === '') {
+      lineCount += 1
+      continue
+    }
+    let ems = 0
+    for (const ch of para) {
+      ems += ch.charCodeAt(0) > 255 ? 1.0 : 0.58
+    }
+    lineCount += Math.max(1, Math.ceil((ems * base) / usableWidth))
+  }
+  const maxLines = Math.max(1, Math.floor((usableHeight + 2) / (base * 1.32)))
   if (lineCount <= maxLines) return base
-  return Math.max(9, Math.floor((base * maxLines) / lineCount))
+  return Math.max(9.5, Math.floor(((base * maxLines) / lineCount) * 2) / 2)
 }
 
 /**
@@ -170,7 +184,7 @@ function ElementLabel({
           width: '100%',
           height: '100%',
           boxSizing: 'border-box',
-          padding: '6px 8px',
+          padding: height <= 42 ? '2px 8px' : '6px 8px',
           display: 'flex',
           alignItems: 'center',
           justifyContent:
@@ -406,6 +420,15 @@ function ShapeElementView({
           filter: `var(--canvas-shape-filter, ${canvasTheme.shapeShadow ?? 'drop-shadow(0 2px 6px rgba(15, 23, 42, 0.06))'})`,
         }
 
+  const insetY = height <= 42 ? 2 : 4
+  const shapeAlign =
+    style.textAlign === 'left' || style.textAlign === 'right' || style.textAlign === 'center'
+      ? style.textAlign
+      : 'center'
+  const shapeWeight =
+    typeof style.fontWeight === 'number' || typeof style.fontWeight === 'string'
+      ? style.fontWeight
+      : undefined
   return (
     <g>
       <g style={shapeShadowStyle}>{shapeNode}</g>
@@ -413,13 +436,14 @@ function ShapeElementView({
         <ElementLabel
           text={element.text}
           x={x + 4}
-          y={y + 4}
+          y={y + insetY}
           width={width - 8}
-          height={height - 8}
+          height={height - insetY * 2}
           fontSize={style.fontSize ?? 14}
+          fontWeight={shapeWeight}
           color={textColor}
           textShadow="none"
-          align="center"
+          align={shapeAlign}
           lod={lod}
           viewportScale={viewportScale}
           constrainToNode={lod === 'far'}
@@ -477,8 +501,17 @@ function ConnectorElementView({
   const style = element.style
   const stroke = style.stroke ?? canvasTheme.connectorStroke
   const strokeWidth = lod === 'far' ? LOD_FAR_CONNECTOR_STROKE_WIDTH : (style.strokeWidth ?? 2)
-  const d = roundedPolylinePath(points)
-  const mid = polylineMidpoint(points)
+  const isBezier = style.pathStyle === 'bezier' && points.length >= 2
+  const startPoint = points[0]
+  const endPoint = points.at(-1)
+  const d =
+    isBezier && startPoint !== undefined && endPoint !== undefined
+      ? cubicBezierConnectorPath(startPoint, endPoint, element.fromAnchor, element.toAnchor)
+      : roundedPolylinePath(points)
+  const mid =
+    isBezier && startPoint !== undefined && endPoint !== undefined
+      ? cubicBezierMidpoint(startPoint, endPoint, element.fromAnchor, element.toAnchor)
+      : polylineMidpoint(points)
   // 审查整改 5.6: 为每条连线生成独立描边色 marker, 不依赖 Safari 兼容性存疑的 context-stroke
   const startMarkerId = `connector-arrow-start-${element.id}`
   const endMarkerId = `connector-arrow-end-${element.id}`
