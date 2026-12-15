@@ -20,6 +20,7 @@ import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mo
 import {
   allowsContextDeletion,
   contextDeletionSubject,
+  matchesDeletionTarget,
   parseDeletionRequest,
   type DeletionRequest,
 } from './mock-connector-delete'
@@ -547,13 +548,14 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       ) {
         return '无法确定删除范围，画布没有改动。请选中或 @ 提及目标后发送「删除选中的元素」或「删除选中的连线」。'
       }
-      const deleteIds = candidates.filter((id) => {
-        const el = elements[id]
-        if (!el || el.sceneId !== undefined) return false
-        if (request.target === 'connectors') return el.type === 'connector'
-        return !wholeCanvas || el.type !== 'connector'
-      })
+      const deleteIds = candidates.filter((id) =>
+        matchesDeletionTarget(request, elements[id], wholeCanvas, elements),
+      )
       if (deleteIds.length === 0) {
+        if (request.target === 'nodes' || request.target === 'shapes') {
+          const name = request.target === 'nodes' ? '节点' : '图形'
+          return `当前范围内没有可单独删除的${name}，画布没有改动。请选中或 @ 提及目标后再试。`
+        }
         return request.target === 'connectors'
           ? '当前范围内没有可单独删除的连线。请选中或 @ 提及目标连线，或明确发送「清空连线」。'
           : '请先选中、@ 提及待删除元素，或明确说明「清空全部元素」。'

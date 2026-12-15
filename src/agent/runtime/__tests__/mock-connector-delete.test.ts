@@ -431,6 +431,121 @@ describe('离线删除连线（#331）', () => {
   })
 })
 
+describe('普通删除保留元素类别（#331）', () => {
+  it.each(['删除选中的节点', '清除所选节点并补充连线', '删除所有节点', '清空图形'])(
+    '%s 只命中连线时不回退到选区或整图，混选时保留无关线',
+    async (message) => {
+      const { cards, edges } = flow(4)
+      const items = [...cards, ...edges]
+      for (const [selected, mentions] of [
+        [['edge0'], []],
+        [['card0'], ['edge0']],
+      ] as const) {
+        const result = await run(message, items, selected, mentions)
+        expect(result.calls).toEqual([])
+        expect(result.transactions).toEqual([])
+        expect(result.elements).toEqual(byId(items))
+      }
+      const mixed = ['card3', 'edge0']
+      for (const [selected, mentions] of [
+        [mixed, []],
+        [['card0'], mixed],
+      ] as const) {
+        const result = await run(message, items, selected, mentions)
+        expect(result.calls).toMatchObject([
+          { toolName: 'delete_elements', input: { elementIds: ['card3'] } },
+        ])
+        expect(result.transactions).toHaveLength(1)
+        expect(result.elements).toEqual(byId([...cards.slice(0, 3), ...edges.slice(0, 2)]))
+        if (message.includes('补充')) expect(result.text).toContain('未执行补线')
+      }
+    },
+  )
+
+  it('删除图形保留独立文本、图片、场景和受控子元素，明确并列时才移除其他线', async () => {
+    const { cards, edges } = flow(2)
+    const title = buildTextElement({ x: 10, y: -80 }, '标题')
+    const image: CanvasElement = {
+      id: 'photo',
+      type: 'image',
+      src: 'data:image/png;base64,AA==',
+      position: { x: 360, y: -80 },
+      size: { width: 60, height: 60 },
+      style: {},
+    }
+    const scene: CanvasElement = {
+      id: 'scene',
+      type: 'scene',
+      title: '阶段',
+      template: 'timeline',
+      spec: {},
+      position: { x: 100, y: 350 },
+      size: { width: 750, height: 200 },
+      style: {},
+    }
+    const child = { ...cards[0]!, id: 'child', sceneId: scene.id }
+    const other = buildConnectorElement(title, image, 'auto', 'auto')
+    const rest = [title, image, scene, child]
+    const items = [...cards, ...edges, ...rest, other]
+    for (const [message, selected] of [
+      ['删除全部图形', []],
+      ['删除所选的图形', items.map((el) => el.id)],
+    ] as const) {
+      const result = await run(message, items, selected)
+      expect(result.calls).toMatchObject([
+        { toolName: 'delete_elements', input: { elementIds: ['card0', 'card1'] } },
+      ])
+      expect(result.elements).toEqual(byId([...rest, other]))
+    }
+    const both = await run('清空图形和连线', items)
+    expect(both.calls).toMatchObject([
+      { toolName: 'delete_elements', input: { elementIds: ['card0', 'card1', other.id] } },
+    ])
+    expect(both.elements).toEqual(byId(rest))
+    const nodes = await run('删除全部节点', items)
+    expect(nodes.elements).toEqual(byId([scene, child]))
+  })
+
+  it('方位不能把圆形指向矩形，方块与便签也不能指向独立标题', async () => {
+    const { cards } = flow(1)
+    const title = buildTextElement({ x: 0, y: 0 }, '标题')
+    const circle = buildShapeElement({ x: 340, y: 0 }, 'circle', '圆形')
+    const items = [...cards, title, circle]
+    for (const [message, id] of [
+      ['删除左边的圆形', 'card0'],
+      ['删除选中的方块', title.id],
+      ['删除所选的便签', title.id],
+      ['删除左边的图形', title.id],
+      ['删除所选的方块', circle.id],
+    ] as const) {
+      const result = await run(message, items, ['card0'], [id])
+      expect(result.calls).toEqual([])
+      expect(result.transactions).toEqual([])
+      expect(result.elements).toEqual(byId(items))
+    }
+    for (const [message, id] of [
+      ['删除左边的圆形', circle.id],
+      ['删除选中的方块', 'card0'],
+    ] as const) {
+      const result = await run(message, items, [id])
+      expect(result.elements).toEqual(byId(items.filter((el) => el.id !== id)))
+    }
+  })
+
+  it.each(['删除所选的元素', '删除所选的节点和连线', '删除选中的图形及连线'])(
+    '%s 仍能明确选中无关连线一并删除',
+    async (message) => {
+      const { cards, edges } = flow(4)
+      const selected = ['card3', 'edge0']
+      const result = await run(message, [...cards, ...edges], selected)
+      expect(result.calls).toMatchObject([
+        { toolName: 'delete_elements', input: { elementIds: selected } },
+      ])
+      expect(result.elements).toEqual(byId([...cards.slice(0, 3), edges[1]!]))
+    },
+  )
+})
+
 describe('删除指令中提及补线或明确并列的连线（#332）', () => {
   it.each(['请清空全部元素和连线', '删除所有节点及连线。', '请移除所有画布元素与连接线'])(
     '%s 沿用节点和级联删除',

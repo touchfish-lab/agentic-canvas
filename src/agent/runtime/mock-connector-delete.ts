@@ -1,23 +1,52 @@
 import { elementTypeName } from '../../canvas/elementDisplayName'
-import type { CanvasElement } from '../../shared/element'
+import type { CanvasDocument, CanvasElement } from '../../shared/element'
 
 /** 只有明确列出元素后才允许并列「和连线」，单独的「连线」不能匹配到这里。 */
-function explicitElementScope(text: string): 'all' | 'context' | undefined {
+function explicitElementRequest(text: string): DeletionRequest | undefined {
   const command =
-    /^(?:请|麻烦)?(?:帮我)?(?:批量)?(?<action>清空|删除|移除|清除)(?:(?:当前|整个)?画布[上中里内]?的?)?(?<selected>(?:当前)?(?:选中|所选|选区内?)的?)?(?<all>(?:全部|所有)的?)?(?:(?:画布)?(?:元素|节点|内容|对象|图形)(?:(?:和|与|及|、)(?:连线|连接线))?)?[。！!]?$/u.exec(
+    /^(?:请|麻烦)?(?:帮我)?(?:批量)?(?<action>清空|删除|移除|清除)(?:(?:当前|整个)?画布[上中里内]?的?)?(?<selected>(?:当前)?(?:选中|所选|选区内?)的?)?(?<all>(?:全部|所有)的?)?(?:(?:画布)?(?<noun>元素|节点|内容|对象|图形)(?<links>(?:和|与|及|、)(?:连线|连接线))?)?[。！!]?$/u.exec(
       text,
     )
   if (!command?.groups) return
-  const { action, selected, all } = command.groups
-  if (selected) return 'context'
-  return action === '清空' || all ? 'all' : 'context'
+  const { action, selected, all, noun, links } = command.groups
+  return {
+    target: noun === '节点' ? 'nodes' : noun === '图形' ? 'shapes' : 'elements',
+    scope: !selected && (action === '清空' || all) ? 'all' : 'context',
+    includeConnectors: Boolean(links),
+  }
 }
 
 export type DeletionRequest = {
-  readonly target: 'connectors' | 'elements'
+  readonly target: 'connectors' | 'elements' | 'nodes' | 'shapes'
   readonly scope: 'all' | 'context'
+  readonly includeConnectors?: boolean
   readonly pendingLinks?: true
   readonly subject?: string
+}
+
+function matchesNode(el: CanvasElement | undefined, target: 'nodes' | 'shapes'): boolean {
+  if (!el || el.sceneId !== undefined) return false
+  return target === 'shapes' ? el.type === 'shape' : el.type !== 'connector' && el.type !== 'scene'
+}
+
+/** 限定在已经确定的提及、选区或整图范围内。只请求节点时，关联线交由删除工具级联处理。 */
+export function matchesDeletionTarget(
+  request: DeletionRequest,
+  el: CanvasElement | undefined,
+  wholeCanvas: boolean,
+  elements: CanvasDocument['elements'],
+): boolean {
+  if (!el || el.sceneId !== undefined) return false
+  const { target } = request
+  if (target === 'connectors') return el.type === 'connector'
+  if (target === 'elements') return !wholeCanvas || el.type !== 'connector'
+  if (el.type !== 'connector') return matchesNode(el, target)
+  if (!request.includeConnectors) return false
+  // 全图并列删除时，已随端点删除的线不重复提交。局部选区外的端点不参与判断。
+  return (
+    !wholeCanvas ||
+    (!matchesNode(elements[el.fromId], target) && !matchesNode(elements[el.toId], target))
+  )
 }
 
 /** 只跳过方位和图形本身的字。同句「左边的六边形旁边的边」仍有一个真正的边。 */
@@ -39,8 +68,8 @@ export function parseDeletionRequest(
   const deleting = /删|移除|清空|清除|断开/u.test(text)
   if (!deleting && !text.includes('取消')) return undefined
 
-  const scope = explicitElementScope(text)
-  if (scope) return { target: 'elements', scope }
+  const elements = explicitElementRequest(text)
+  if (elements) return elements
 
   const command =
     /^(?:请|麻烦)?(?:帮我)?(?:仅|只)?(?:批量)?(?<action>删除|移除|清空|清除|删掉|删)(?:画布[上中]?的?)?(?<selection>(?:当前)?(?:选中|所选|选区内?)的?)?(?<all>(?:全部|所有)的?)?(?:连线|连接线?|连边|箭头|线条|边|线)[。！!]?$/u.exec(
@@ -62,8 +91,9 @@ export function parseDeletionRequest(
     )
     if (first !== text) {
       if (/^(?:请|麻烦)?(?:帮我)?清除重复(?:节点|文本|文案)$/u.test(first)) return undefined
-      if (/选中|所选|选区/u.test(first) && explicitElementScope(first) === 'context') {
-        return { target: 'elements', scope: 'context', pendingLinks: true }
+      const request = explicitElementRequest(first)
+      if (/选中|所选|选区/u.test(first) && request?.scope === 'context') {
+        return { ...request, pendingLinks: true }
       }
       const subject = contextDeletionSubject(first)
       if (subject && /^(?:当前)?(?:选中|所选|选区内?)的?卡片$/u.test(subject)) {
@@ -88,6 +118,17 @@ export function contextDeletionSubject(instruction: string): string | undefined 
   )?.[1]
 }
 
+/** 方位与数量只能描述现有目标。画布上的具体类型名在提取宾语时已与唯一目标核对。 */
+function matchesNoun(el: CanvasElement | undefined, noun: string): boolean {
+  if (!el) return false
+  if (noun === '元素') return true
+  if (noun === '节点') return matchesNode(el, 'nodes')
+  if (noun === '图形' || noun === '卡片' || noun === '便签') return matchesNode(el, 'shapes')
+  if (noun === '圆形') return el.type === 'shape' && el.shapeKind === 'circle'
+  if (noun === '方块') return el.type === 'shape' && el.shapeKind === 'rectangle'
+  return el.type !== 'connector'
+}
+
 /** 只允许指向元素本身的完整表达。「选中节点之间的关系」不能被截成「选中节点」。 */
 export function allowsContextDeletion(
   subject: string,
@@ -102,8 +143,7 @@ export function allowsContextDeletion(
     /(?:元素|节点|卡片|便签|对象|图形|圆形|方块)$/u.exec(object)?.[0] ??
     (only?.type === 'text' && object.endsWith('文本框') ? '文本框' : undefined) ??
     (type && object.endsWith(type) ? type : undefined)
-  if (!noun) return false
-  if (noun !== '元素' && targets.some((el) => el?.type === 'connector')) return false
+  if (!noun || !targets.every((el) => matchesNoun(el, noun))) return false
   const qualifier = object.slice(0, -noun.length)
   if (/^(?:这些|那些)?$/u.test(qualifier)) return true
   if (

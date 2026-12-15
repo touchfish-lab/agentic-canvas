@@ -131,6 +131,56 @@ test('@F4.7 混选端点和线时，括号限定、关系与属性请求都不�
   await expect.poll(stored).toEqual(elements)
 })
 
+test('@F4.7 只选中连线时删除节点不执行也不审批，刷新保留原图', async ({ page }) => {
+  const { rendered, elements, stored } = await openFlow(page, 2)
+  await page.keyboard.press('Control+a')
+  for (const id of ['card0', 'card1']) {
+    await page
+      .locator(`.canvas-frame svg g[data-element-id="${id}"]`)
+      .click({ modifiers: ['Shift'] })
+  }
+  await expect(page.locator('[data-role="connector-selection-overlay"]')).toHaveCount(1)
+  await sendPromptInRightAgent(page, '删除选中的节点')
+  await expect(page.getByTestId('right-workbench')).toContainText('没有可单独删除的节点')
+  await expect(page.getByTestId('delete-guard')).toHaveCount(0)
+  await expect(page.getByTestId('exec-episode-summary')).toHaveCount(0)
+  await expect.poll(stored).toEqual(elements)
+  await page.reload()
+  await expect(rendered).toHaveCount(3)
+  await expect.poll(stored).toEqual(elements)
+})
+
+test('@F4.7 混选删除节点时保留无关连线，刷新后可以撤回', async ({ page }) => {
+  const { rendered, elements, stored } = await openFlow(page, 4)
+  await page.keyboard.press('Control+a')
+  // 留下末端节点和三条线，仅最后一条与该节点相连。
+  for (const id of ['card0', 'card1', 'card2']) {
+    await page
+      .locator(`.canvas-frame svg g[data-element-id="${id}"]`)
+      .click({ modifiers: ['Shift'] })
+  }
+  await expect(page.locator('.selbar-count')).toContainText('已选 4')
+  await expect(page.locator('[data-role="connector-selection-overlay"]')).toHaveCount(3)
+  await sendPromptInRightAgent(page, '删除选中的节点，并补齐连线')
+  await expect(page.getByTestId('right-workbench')).toContainText('未执行补线')
+  await expect(page.getByTestId('delete-guard')).toHaveCount(0)
+  const remaining = Object.fromEntries(
+    Object.entries(elements).filter(([id]) => id !== 'card3' && id !== 'edge2'),
+  )
+  await expect.poll(stored).toEqual(remaining)
+  await page.reload()
+  await expect(rendered).toHaveCount(5)
+  await expect.poll(stored).toEqual(remaining)
+  await ensureRightDrawerOpen(page)
+  await page
+    .getByTestId('exec-episode-summary')
+    .last()
+    .getByRole('button', { name: '撤回此轮' })
+    .click()
+  await expect(rendered).toHaveCount(7)
+  await expect.poll(stored).toEqual(elements)
+})
+
 test('@F4.7 否定建图不写入，方位与序号仅作用于已选中的一个节点', async ({ page }) => {
   const { rendered, elements, stored } = await openFlow(page, 3)
   const drawer = page.getByTestId('right-workbench')
