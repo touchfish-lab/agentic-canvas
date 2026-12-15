@@ -334,3 +334,59 @@ describe('导出菜单的「包含来源标记」开关（issue #161）', () => 
     )
   })
 })
+
+describe('导出工作台联动（#294）', () => {
+  it('空选区禁用，预览随倍率与背景更新并记住设置', async () => {
+    await enterBlankWorkspace()
+    openExportMenu()
+    expect(screen.getByTestId('export-region-selection')).toBeDisabled()
+    await waitFor(() =>
+      expect(screen.getByTestId('export-preview-size')).toHaveTextContent('2400 × 1600'),
+    )
+    fireEvent.click(screen.getByTestId('export-scale-3'))
+    fireEvent.click(screen.getByTestId('export-bg-transparent'))
+    await waitFor(() =>
+      expect(screen.getByTestId('export-preview-size')).toHaveTextContent('3600 × 2400'),
+    )
+    await waitFor(() =>
+      expect(
+        decodeURIComponent(screen.getByTestId('export-preview-img').getAttribute('src')!),
+      ).not.toContain('canvas-background'),
+    )
+    cleanup()
+    await enterBlankWorkspace()
+    openExportMenu()
+    expect(screen.getByTestId('export-bg-transparent')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('export-scale-3')).toHaveAttribute('aria-checked', 'true')
+  })
+  it.each(['ok', 'denied', 'timeout'])('复制 PNG 给出结果反馈 %s', async (mode) => {
+    stubExportCapabilities('ok')
+    const write = vi.fn(async () => {
+      if (mode === 'denied') throw new Error('权限不足')
+    })
+    vi.stubGlobal('ClipboardItem', class {})
+    vi.stubGlobal('navigator', {
+      platform: navigator.platform,
+      userAgent: navigator.userAgent,
+      clipboard: { write },
+    })
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => {
+      if (mode !== 'timeout') callback(new Blob(['image'], { type: 'image/png' }))
+    })
+    await enterBlankWorkspace()
+    openExportMenu()
+    try {
+      if (mode === 'timeout') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      fireEvent.click(screen.getByTestId('export-copy-png-btn'))
+      if (mode === 'timeout') await vi.advanceTimersByTimeAsync(10001)
+    } finally {
+      vi.useRealTimers()
+    }
+    await waitFor(() =>
+      expect(toastText()).toContain(
+        mode === 'ok' ? '已复制 PNG' : mode === 'denied' ? '权限不足' : '生成图像时出错',
+      ),
+    )
+    expect(write).toHaveBeenCalledTimes(mode === 'timeout' ? 0 : 1)
+  })
+})

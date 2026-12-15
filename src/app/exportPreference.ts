@@ -143,10 +143,17 @@ export function resolveExportOptions(
   layout: ExportLayoutPreference,
   input: ResolveExportOptionsInput,
 ): PngExportOptions {
+  const mode = effectiveExportRegion(
+    layout,
+    input.selectedIds.some((id) => {
+      const element = input.document.elements[id]
+      return element !== undefined && element.type !== 'connector'
+    }),
+  )
   const resolved =
-    layout.region === 'board'
+    mode === 'board'
       ? null
-      : computeExportRegion(input.document, layout.region, input.selectedIds, input.board)
+      : computeExportRegion(input.document, mode, input.selectedIds, input.board)
   return {
     includeAttributionBadges: input.includeAttributionBadges,
     ...(resolved === null ? {} : { region: resolved.region }),

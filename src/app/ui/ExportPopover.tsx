@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from 'react'
 import { Switch } from '@components/ui/switch'
-import { clampPngScale, type ExportBackground, type ExportRegionMode } from '../../canvas/export'
+import { pngDimensions, type ExportBackground, type ExportRegionMode } from '../../canvas/export'
 import {
   effectiveExportRegion,
   type ExportLayoutPreference,
@@ -135,10 +135,11 @@ export function ExportPopover({
     })
     return () => window.cancelAnimationFrame(frame)
   }, [activeRegion, background, scale, renderPreview, previewKey])
-  const effectiveScale =
-    preview === null ? scale : clampPngScale(preview.width, preview.height, scale)
-  const outputWidth = preview === null ? 0 : Math.round(preview.width * effectiveScale)
-  const outputHeight = preview === null ? 0 : Math.round(preview.height * effectiveScale)
+  const {
+    scale: effectiveScale,
+    width: outputWidth,
+    height: outputHeight,
+  } = pngDimensions(preview?.width ?? 1, preview?.height ?? 1, scale)
 
   const update = (patch: Partial<ExportLayoutPreference>) => {
     if (layout === undefined) return
@@ -225,7 +226,10 @@ export function ExportPopover({
         data-testid="export-png-btn"
         onClick={onExportPng}
       >
-        <strong>导出高清 PNG 位图 ({scale}x)</strong>
+        <strong>
+          导出高清 PNG 位图{' '}
+          {effectiveScale < scale ? `(${outputWidth} × ${outputHeight} px)` : `(${scale}x)`}
+        </strong>
         <span>高分辨率位图截图，适合文档插入与汇报演示</span>
       </button>
       <button

@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   clampPngScale,
+  pngDimensions,
   computeExportRegion,
   copyCanvasPngToClipboard,
   MAX_PNG_SIDE,
@@ -301,4 +302,38 @@ describe('copyCanvasPngToClipboard（#294）', () => {
     if (outcome.ok) return
     expect(outcome.reason).toContain('不支持复制图片')
   })
+})
+
+it('扩张后保留负原点，极长画布降至 0.1x 以下', () => {
+  const board = { x: -90000, y: -500, width: 100000, height: 1 }
+  expect(computeExportRegion(doc(), 'content', [], board)?.region).toEqual(board)
+  expect(pngDimensions(board.width, board.height, 3)).toMatchObject({ width: 8192, height: 1 })
+})
+it('选中的纵向连线长标签在取景范围内，孤立选择不包含它', () => {
+  const d = doc(shape('a', 10, 100, 40), shape('b', 10, 400, 40), {
+    ...connector('edge', 'a', 'b'),
+    text: '超过节点宽度的连线标签',
+  })
+  const { region } = computeExportRegion(d, 'selection', ['a', 'b'], BOARD, 0)!
+  expect(region.x).toBeLessThanOrEqual(30 - 70)
+  expect(region.x + region.width).toBeGreaterThanOrEqual(30 + 70)
+  expect(computeExportRegion(d, 'selection', ['a'], BOARD, 0)!.region.width).toBe(64)
+})
+it('换底只增强无底色的浅字，保留深色节点文字和原画布', () => {
+  const svg = buildSvg()
+  for (const id of ['a', 'b']) {
+    const group = svg.querySelector('[data-element-id="' + id + '"]')!
+    if (id === 'b') group.querySelector('rect')!.setAttribute('fill', '#111111')
+    const label = document.createElement('div')
+    label.dataset.role = 'element-label'
+    label.style.color = '#ffffff'
+    const obj = node('foreignObject')
+    obj.append(label)
+    group.append(obj)
+  }
+  const white = serializeCanvasSvg(svg, { background: 'white' })
+  expect(white).toContain('rgb(30, 41, 59)')
+  expect(white).toContain('rgb(255, 255, 255)')
+  expect(serializeCanvasSvg(svg, { background: 'transparent' })).toContain('text-shadow')
+  expect(serializeCanvasSvg(svg)).not.toContain('rgb(30, 41, 59)')
 })

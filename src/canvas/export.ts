@@ -4,6 +4,9 @@
  * 职责归属: 成员 A (画布引擎与协同通道)
  */
 
+import { computeConnectorPathPoints } from '../shared/geometry'
+import { resolveConnectorPath } from './renderer/connectorPath'
+import { contrastRatio, parseColor } from './interactions/placeholderColor'
 import type { CanvasDocument, CanvasElement } from '../shared/element'
 import type { AttributedTransaction } from '../shared/transaction'
 
@@ -286,6 +289,20 @@ function applyExportLayout(clone: SVGSVGElement, options: SerializeCanvasSvgOpti
     patternRect?.remove()
   }
 
+  // 只处理直接落在画布上的浅色字。深色实底节点及连线标签保留原配色。
+  if (background === 'white' || background === 'transparent') {
+    for (const label of clone.querySelectorAll<HTMLElement>('[data-role="element-label"]')) {
+      const group = label.closest('[data-element-id]')
+      const fill = group?.querySelector('rect,ellipse,polygon,path')?.getAttribute('fill')
+      if (fill && fill !== 'none' && fill !== 'transparent') continue
+      const ink = parseColor(label.style.color)
+      if (!ink || contrastRatio(ink, [255, 255, 255]) >= 4.5) continue
+      // 透明图片的粘贴底色未知，保留浅色字并用深色描边增强轮廓。
+      if (background === 'white') label.style.color = '#1e293b'
+      else label.style.textShadow = '0 0 1px #0f172a, 0 0 2px #0f172a, 0 0 3px #0f172a'
+    }
+  }
+
   if (region !== undefined) {
     const x = Math.round(region.x)
     const y = Math.round(region.y)
@@ -310,6 +327,8 @@ function applyExportLayout(clone: SVGSVGElement, options: SerializeCanvasSvgOpti
 
 /** 取景计算用到的画板尺寸 */
 export interface ExportBoardSize {
+  readonly x?: number
+  readonly y?: number
   readonly width: number
   readonly height: number
 }
@@ -341,7 +360,12 @@ export function computeExportRegion(
   board: ExportBoardSize,
   padding: number = EXPORT_REGION_PADDING,
 ): ResolvedExportRegion | null {
-  const boardRegion: ExportRegion = { x: 0, y: 0, width: board.width, height: board.height }
+  const boardRegion: ExportRegion = {
+    x: board.x ?? 0,
+    y: board.y ?? 0,
+    width: board.width,
+    height: board.height,
+  }
   if (mode === 'board') return { region: boardRegion }
 
   const elements = Object.values(document.elements)
@@ -368,22 +392,44 @@ export function computeExportRegion(
     )
   }
 
-  // 连线自身的 position/size 只是占位,几何由两端节点决定,不参与包围盒
-  const boxes = included.filter((element) => element.type !== 'connector')
-  if (boxes.length === 0) return mode === 'content' ? { region: boardRegion } : null
-  const minX = Math.min(...boxes.map((element) => element.position.x))
-  const minY = Math.min(...boxes.map((element) => element.position.y))
-  const maxX = Math.max(...boxes.map((element) => element.position.x + element.size.width))
-  const maxY = Math.max(...boxes.map((element) => element.position.y + element.size.height))
-  const width = Math.max(MIN_EXPORT_SIDE, Math.ceil(maxX - minX + padding * 2))
-  const height = Math.max(MIN_EXPORT_SIDE, Math.ceil(maxY - minY + padding * 2))
-  const centerX = (minX + maxX) / 2
-  const centerY = (minY + maxY) / 2
+  // 与 ElementView 使用同一套路径、弧长中点和近景标签几何，不使用连线的占位坐标。
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity
+  const include = (x: number, y: number, width: number, height: number) => {
+    left = Math.min(left, x)
+    top = Math.min(top, y)
+    right = Math.max(right, x + width)
+    bottom = Math.max(bottom, y + height)
+  }
+  for (const el of included) {
+    if (el.type !== 'connector') {
+      include(el.position.x, el.position.y, el.size.width, el.size.height)
+      continue
+    }
+    const from = document.elements[el.fromId]
+    const to = document.elements[el.toId]
+    if (!from || !to) continue
+    const { bbox, mid } = resolveConnectorPath(
+      el,
+      computeConnectorPathPoints(from, to, el.fromAnchor, el.toAnchor),
+    )
+    include(bbox.x, bbox.y, bbox.width, bbox.height)
+    if (el.text) {
+      // 文字可超出 220px 的底框，按近景字号为长标签留足空间。
+      const width = Math.max(36, el.text.length * 12 + 16)
+      include(mid.x - width / 2, mid.y - 20, width, 20)
+    }
+  }
+  if (!Number.isFinite(left)) return mode === 'content' ? { region: boardRegion } : null
+  const x = Math.floor(left - padding)
+  const y = Math.floor(top - padding)
   const region: ExportRegion = {
-    x: Math.floor(centerX - width / 2),
-    y: Math.floor(centerY - height / 2),
-    width,
-    height,
+    x,
+    y,
+    width: Math.max(MIN_EXPORT_SIDE, Math.ceil(right + padding) - x),
+    height: Math.max(MIN_EXPORT_SIDE, Math.ceil(bottom + padding) - y),
   }
   return mode === 'content'
     ? { region }
@@ -393,7 +439,17 @@ export function computeExportRegion(
 /** 按单边上限收敛 PNG 倍率 */
 export function clampPngScale(width: number, height: number, scale: number): number {
   const longest = Math.max(1, width, height)
-  return Math.max(0.1, Math.min(scale, MAX_PNG_SIDE / longest))
+  return Math.min(scale > 0 ? scale : DEFAULT_PNG_SCALE, MAX_PNG_SIDE / longest)
+}
+
+/** 预览、下载和剪贴板共用最终像素尺寸，极窄边至少保留一个像素。 */
+export function pngDimensions(width: number, height: number, requested: number) {
+  const scale = clampPngScale(width, height, requested)
+  return {
+    scale,
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  }
 }
 
 /** 将 CanvasDocument 序列化为格式化 JSON 文本 */
@@ -537,10 +593,10 @@ async function renderCanvasPng(
 
   const widthAttr = options.region?.width ?? (Number(svgElement.getAttribute('width')) || 1200)
   const heightAttr = options.region?.height ?? (Number(svgElement.getAttribute('height')) || 800)
-  const scale = clampPngScale(widthAttr, heightAttr, options.scale ?? DEFAULT_PNG_SCALE)
+  const dimensions = pngDimensions(widthAttr, heightAttr, options.scale ?? DEFAULT_PNG_SCALE)
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(widthAttr * scale))
-  canvas.height = Math.max(1, Math.round(heightAttr * scale))
+  canvas.width = dimensions.width
+  canvas.height = dimensions.height
   const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null
   if (ctx === null) {
     return { ok: false, reason: '浏览器无法创建图像画布' }
@@ -624,10 +680,15 @@ export async function copyCanvasPngToClipboard(
   const rendered = await renderCanvasPng(svgElement, options)
   if (!rendered.ok) return rendered
   const blob = await new Promise<Blob | null>((resolve) => {
+    const timeout = setTimeout(() => resolve(null), 10000)
+    const finish = (value: Blob | null) => {
+      clearTimeout(timeout)
+      resolve(value)
+    }
     try {
-      rendered.canvas.toBlob((value) => resolve(value), 'image/png')
+      rendered.canvas.toBlob(finish, 'image/png')
     } catch {
-      resolve(null)
+      finish(null)
     }
   })
   if (blob === null) return { ok: false, reason: '生成图像时出错' }
