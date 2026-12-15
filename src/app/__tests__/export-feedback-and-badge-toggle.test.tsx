@@ -311,7 +311,9 @@ describe('导出菜单的「包含来源标记」开关（issue #161）', () => 
     openExportMenu()
     const popover = screen.getByTestId('export-popover')
 
+    // 导出工作台(#294)的预览与设置块固定在最前;其后仍是三个常规导出项、开关与开发者分组
     expect(Array.from(popover.children).map((child) => child.getAttribute('data-testid'))).toEqual([
+      'export-workbench',
       'export-svg-btn',
       'export-png-btn',
       'export-json-btn',
