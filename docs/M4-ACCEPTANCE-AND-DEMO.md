@@ -13,7 +13,7 @@
 | 全量 TypeScript 类型检查 | `npm run typecheck` | 前端 / 服务端 / QA 零报错 |
 | 单元、集成与混沌属性测试 | `npm test` | Vitest 全量通过 |
 | 无头 AI 工作流评测 | `npm run eval:mock` | 零失真、离线规划评分达标 |
-| 功能追踪矩阵校验 | `npm run test:matrix` | 69/69 功能点与 E2E 用例 100% 绑定 |
+| 功能追踪矩阵校验 | `npm run test:matrix` | 70/70 功能点与 E2E 用例 100% 绑定 |
 | 生产构建 | `npm run build && npm run build:server` | 前端与独立 Node 服务端产出零报错 |
 | 真机 Playwright Chromium E2E | `npm run test:e2e` | 全量真机端到端回归通过 |
 

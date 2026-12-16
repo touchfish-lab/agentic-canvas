@@ -24,3 +24,4 @@
 - 新增 `src/app/ui/TemplateGalleryModal.tsx`、`src/app/styles/template-gallery.css`
 - `src/agent/panel/CanvasCommandBar.tsx` 增加可选入口
 - `src/app/App.tsx` 挂载画廊并复用 `handleUseTemplate`
+- F2.15 纳入质量门禁，协作、验收文档与当前规格中的功能点总数同步为 70 项。
