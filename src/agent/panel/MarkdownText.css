@@ -1,0 +1,23 @@
+.agent-markdown .agent-table-scroll {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.agent-markdown .agent-table-scroll > table {
+  display: table;
+  max-width: none;
+  overflow: visible;
+}
+
+.agent-markdown code.agent-inline-code {
+  display: inline-block;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
+  vertical-align: baseline;
+}

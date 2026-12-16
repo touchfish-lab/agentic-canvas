@@ -60,7 +60,11 @@ test('@F4.9 窄抽屉中单换行分行，宽表格和代码独立滚动，长�
     '',
     '|Key|Name|Metric|Type|',
     '|---|---|---|---|',
-    '|maxTurnDurationMs|restoreOriginalDocument|minimumSizeForNewlyCreatedCanvas|number|',
+    '|maxTurnDurationMs<br>说明|restoreOriginalDocument|minimumSizeForNewlyCreatedCanvas|A12|',
+    '',
+    '请在接近行末的位置检查参数 `controller.signal)`',
+    '',
+    '`' + 'runBeforeToolCallWaterfall.controller_signal.'.repeat(4) + '`',
     '',
     '~~~txt',
     '    start' + '-'.repeat(104) + ' end',
@@ -99,20 +103,32 @@ test('@F4.9 窄抽屉中单换行分行，宽表格和代码独立滚动，长�
         [...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)),
       ).size
     }
+    const last = n.querySelector('td:last-child')!
+    const scroller = n.querySelector('.agent-table-scroll')!
+    const scroll = ['pre', '.agent-table-scroll'].map((q) => {
+      const box = n.querySelector(q)!
+      box.scrollLeft = box.scrollWidth
+      return (
+        box.scrollLeft > 0 &&
+        box.clientWidth <= n.clientWidth &&
+        getComputedStyle(box).overflowX === 'auto'
+      )
+    })
     return {
       lines: lineCount(n.querySelector('p')!),
       cells: [...n.querySelectorAll('td')].map(lineCount),
-      scroll: ['pre', 'table'].map((q) => {
-        const box = n.querySelector(q)!
-        box.scrollLeft = box.scrollWidth
-        return (
-          box.scrollLeft > 0 &&
-          box.clientWidth <= n.clientWidth &&
-          getComputedStyle(box).overflowX === 'auto'
-        )
-      }),
+      scroll,
+      lastVisible: last.getBoundingClientRect().right <= scroller.getBoundingClientRect().right + 1,
+      inline: [...n.querySelectorAll('p code')].map((el) => lineCount(el) === 1),
       fits: n.scrollWidth <= n.clientWidth,
     }
   })
-  expect(result).toEqual({ lines: 2, cells: [1, 1, 1, 1], scroll: [true, true], fits: true })
+  expect(result).toEqual({
+    lines: 2,
+    cells: [2, 1, 1, 1],
+    scroll: [true, true],
+    lastVisible: true,
+    inline: [true, false],
+    fits: true,
+  })
 })

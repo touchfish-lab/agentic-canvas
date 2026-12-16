@@ -2,7 +2,7 @@
 
 ## 1. 回复渲染
 
-- [ ] 1.1 在 Markdown 语法树中处理 br，提供独立滚动容器和行内代码折行，通过 MarkdownText 单测和 message-format 浏览器用例。
+- [x] 1.1 在 Markdown 语法树中处理 br，提供独立滚动容器和行内代码折行，通过 MarkdownText 单测和 message-format 浏览器用例。
 
 ## 2. 画布渲染
 
