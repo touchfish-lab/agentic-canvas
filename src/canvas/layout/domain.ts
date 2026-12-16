@@ -1,5 +1,6 @@
 import type { MutableLayoutDraft } from '../../tools/builtin/create-elements-layout'
 import { compactColumns, foldedCell } from './compactGrid'
+import { fitCard } from './measure'
 
 export const palette = {
   neutral: { fill: '#F8F8F5', color: '#273742', stroke: '#BFC9CD' },
@@ -146,9 +147,21 @@ export function domainLayout(mode: DomainLayout, drafts: readonly MutableLayoutD
   const title = mode === 'swimlane' ? swimlaneTitle(notes, cards.length) : undefined
   if (title) notes.shift()
   const cells = mode === 'bracket' ? cards : [...cards, ...notes]
-  const width = Math.max(168, ...cells.map((c) => c.size.width))
-  const height = Math.max(72, ...cells.map((c) => c.size.height))
-  const gap = mode === 'bracket' ? 96 : 40
+  // 七列以上的泳道还要给行头留一列。按紧凑列宽重新换行，避免长活动撑开整周。
+  const compactLanes = mode === 'swimlane' && notes.length >= 7
+  const minWidth = 168
+  const sizes = cells.map((cell) => {
+    if (!compactLanes || cell.hasExplicitSize || cell.size.width <= minWidth) return cell.size
+    return fitCard(
+      { width: minWidth, height: cell.size.height },
+      cell.text ?? '',
+      cell.shapeKind === 'diamond',
+      Number(cell.style.fontSize),
+    )
+  })
+  const width = Math.max(minWidth, ...sizes.map((size) => size.width))
+  const height = Math.max(compactLanes ? minWidth / 2 : 72, ...sizes.map((size) => size.height))
+  const gap = mode === 'bracket' ? 96 : compactLanes ? 16 : 40
   let top = title ? 64 + title.size.height + 24 : 64
   const place = (d: MutableLayoutDraft, col: number, row: number, tone: keyof typeof palette) => {
     d.size = { width, height }
