@@ -11,7 +11,7 @@
  */
 
 import { CanvasStoreError } from '../canvas/errors'
-import { resolveCanvasContextBudget } from '../agent/context/build'
+import { resolveCanvasContextBudget, sequenceTarget } from '../agent/context/build'
 import { createContextSnapshot } from '../agent/context/snapshot'
 import { createId } from '../shared/id'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
@@ -184,7 +184,13 @@ export function createAppAssembly(
       dryRunTool,
       onHighlight,
       context,
-      guardToolCall: guardSceneRouting,
+      guardToolCall: (call, input, createdBefore) =>
+        guardSceneRouting(
+          call,
+          input,
+          createdBefore,
+          sequenceTarget(Object.values(store.getDocument().elements)),
+        ),
     },
   }
 }

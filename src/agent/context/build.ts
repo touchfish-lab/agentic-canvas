@@ -171,6 +171,21 @@ function anchorCenter(
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
 }
 
+/** 只在目标唯一时给出默认追加入口，避免多张时序图之间误选。 */
+export function sequenceTarget(elements: readonly CanvasElement[]): CanvasSummary['sequence'] {
+  const scenes = elements.filter((el) => el.type === 'scene' && el.template === 'sequence')
+  const scene = scenes[0]
+  if (scenes.length !== 1 || scene.type !== 'scene') return undefined
+  const { participants, messages } = scene.spec
+  if (
+    !Array.isArray(participants) ||
+    !participants.every((name) => typeof name === 'string') ||
+    !Array.isArray(messages)
+  )
+    return undefined
+  return { sceneId: scene.id, participants, messageCount: messages.length }
+}
+
 function buildSummary(elements: readonly CanvasElement[]): CanvasSummary {
   let minX = Infinity
   let minY = Infinity
@@ -196,8 +211,10 @@ function buildSummary(elements: readonly CanvasElement[]): CanvasSummary {
   }
 
   const placed = text + shape
+  const sequence = sequenceTarget(elements)
 
   return {
+    ...(sequence ? { sequence } : {}),
     total: elements.length,
     text,
     shape,

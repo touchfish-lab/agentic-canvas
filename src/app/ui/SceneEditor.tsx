@@ -18,6 +18,7 @@ const SUPPORTED_SCENE_TEMPLATES = new Set([
   'product-mindmap',
   'timeline',
   'comparison-table',
+  'sequence',
 ])
 
 interface SceneEditorProps {
@@ -236,6 +237,23 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
                 ) : null}
                 {spec.template === 'comparison-table' ? (
                   <ComparisonFields spec={spec} onChange={setSpec} />
+                ) : null}
+                {spec.template === 'sequence' ? (
+                  <section className="scene-editor-section">
+                    <strong>时序消息</strong>
+                    {spec.messages.map((step, index) => (
+                      <TextField
+                        key={index}
+                        label={String(index + 1) + '. ' + step.from + ' → ' + step.to}
+                        value={step.text}
+                        onChange={(text) => {
+                          const messages = [...spec.messages]
+                          messages[index] = { ...step, text }
+                          setSpec({ ...spec, messages })
+                        }}
+                      />
+                    ))}
+                  </section>
                 ) : null}
                 {spec.template === 'mindmap' ? (
                   <MindmapFields spec={spec} onChange={setSpec} />

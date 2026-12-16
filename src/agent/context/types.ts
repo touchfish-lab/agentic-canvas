@@ -17,6 +17,12 @@ export interface ContextElement {
 }
 
 export interface CanvasSummary {
+  /** 唯一时序场景的追加入口，避免完整 spec 被上下文预算裁剪后失去场景 ID。 */
+  readonly sequence?: {
+    readonly sceneId: string
+    readonly participants: readonly string[]
+    readonly messageCount: number
+  }
   readonly total: number
   readonly text: number
   readonly shape: number
