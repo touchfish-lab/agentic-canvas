@@ -27,6 +27,7 @@ import { disposeSharedOcrProvider } from '../../canvas/visual/ocr'
 import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
+import { TurnDrafts } from './turnDrafts'
 import { deriveSessionDiagnostics, type SessionDiagnostics } from '../session/diagnostics'
 import { onCanvasObservation } from '../../canvas/events'
 import type { PlannedChanges, ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
@@ -184,6 +185,7 @@ export function useAgentHarness(
   const [episodeModels, setEpisodeModels] = useState<Readonly<Record<string, string>>>(
     initialView.episodeModels,
   )
+  const [remoteRestored, setRemoteRestored] = useState(false)
 
   useEffect(() => {
     if (import.meta.env.MODE === 'test') return
@@ -205,6 +207,7 @@ export function useAgentHarness(
         if (cancelled || remoteEvents === null || remoteEvents.length === 0) return
         if (!session.hydrateRemoteEvents(remoteEvents)) return
         if (lock.snapshot().owned) session.recoverInterruptedTurns()
+        setRemoteRestored(true)
         const restoredView = deriveSessionView(session.events())
         setEntries(restoredView.entries)
         setRecords(restoredView.records)
@@ -233,7 +236,7 @@ export function useAgentHarness(
 
   const busyRef = useRef(false)
   const stopRequestedRef = useRef(false)
-  const depsDirtyRef = useRef(false)
+  const pendingDepsRef = useRef<AgentPanelDeps | null>(null)
   const streamIdRef = useRef<string | null>(null)
   const thinkingIdRef = useRef<string | null>(null)
   const thinkingStartedAtRef = useRef<number | null>(null)
@@ -253,6 +256,7 @@ export function useAgentHarness(
   >(null)
 
   const buildHarnessInstance = useCallback(() => {
+    const drafts = new TurnDrafts()
     const executeWithDeleteGuard = async (
       call: ToolCall,
       episode: string,
@@ -270,12 +274,8 @@ export function useAgentHarness(
       }
       setLocked(false)
       const currentDeps = depsRef.current
-      // 默认且唯一的改写方式为自动应用；仅 delete_elements >= 3（含级联场景子元素与连线）在画布原地拦截确认
-      const isDeleteCall = call.toolName === 'delete_elements'
-      const rawDeleteTriggered = shouldRequireDestructiveDeleteConfirm(call)
-
-      if (isDeleteCall) {
-        let plan: PlannedChanges | null = null
+      let plan: PlannedChanges | null = null
+      if (call.toolName === 'delete_elements') {
         if (currentDeps.dryRunTool !== undefined) {
           const dry = await currentDeps.dryRunTool(call, episode)
           // await 期间用户可能已点击停止：绝不继续弹出孤立确认导致 busy 永久挂死
@@ -292,7 +292,7 @@ export function useAgentHarness(
             return dry.error
           }
           plan = dry.plan
-        } else if (rawDeleteTriggered) {
+        } else if (shouldRequireDestructiveDeleteConfirm(call)) {
           const ids = extractDeleteTargetIds(call)
           plan = {
             toolName: call.toolName,
@@ -306,16 +306,16 @@ export function useAgentHarness(
           }
         }
 
-        if (plan !== null && shouldRequireDestructiveDeleteConfirm(call, plan.deletes.length)) {
-          const deleteCount = plan.deletes.length
+        if (plan !== null && drafts.requiresApproval(currentDeps, call, episode, plan)) {
+          const approvalPlan = plan
           const decision = await new Promise<{ approved: boolean; reason?: string }>((resolve) => {
             approvalResolverRef.current = resolve
             setPendingApproval({
               call,
               episode,
-              plan,
+              plan: approvalPlan,
               reason: 'destructive-delete',
-              reasonLabel: `批量删除保护：即将删除 ${deleteCount} 个画布元素`,
+              reasonLabel: `批量删除保护：即将删除 ${approvalPlan.deletes.length} 个画布元素`,
             })
           })
           approvalResolverRef.current = null
@@ -334,7 +334,7 @@ export function useAgentHarness(
           }
         }
       }
-      return currentDeps.executeTool(call, episode)
+      return drafts.execute(currentDeps, call, episode, plan)
     }
 
     const lastUser = [...session.events()]
@@ -352,6 +352,7 @@ export function useAgentHarness(
         : {
             initialLastInput: {
               text: lastUser.text,
+              mentionedIds: lastUser.mentionedIds,
               ...(lastUser.images === undefined ? {} : { images: lastUser.images }),
             },
           }),
@@ -368,6 +369,7 @@ export function useAgentHarness(
         ? {}
         : { maxConsecutiveToolErrors: currentDeps.maxConsecutiveToolErrors }),
       plugins: [
+        drafts,
         new SessionRecorder(session),
         {
           name: 'composer-submission',
@@ -385,14 +387,15 @@ export function useAgentHarness(
   }, [lock, session])
 
   useEffect(() => {
-    depsRef.current = deps
-    if (!busyRef.current) {
-      depsDirtyRef.current = false
-      harnessRef.current = buildHarnessInstance()
-    } else {
-      depsDirtyRef.current = true
+    // 运行时、插件和工具端口共享本轮依赖，配置切换后由下一轮接管。
+    if (busyRef.current) {
+      pendingDepsRef.current = deps
+      return
     }
-  }, [deps, buildHarnessInstance])
+    depsRef.current = deps
+    harnessRef.current = buildHarnessInstance()
+    setCanRetry(harnessRef.current.canRetry())
+  }, [deps, buildHarnessInstance, remoteRestored])
 
   // 组件卸载/切换画布时停止旧 turn,避免不可见会话继续写 memory。
   useEffect(() => {
@@ -797,8 +800,9 @@ export function useAgentHarness(
         busyRef.current = false
         setBusy(false)
         setActiveTurnId(null)
-        if (depsDirtyRef.current) {
-          depsDirtyRef.current = false
+        if (pendingDepsRef.current) {
+          depsRef.current = pendingDepsRef.current
+          pendingDepsRef.current = null
           harnessRef.current = buildHarnessInstance()
         }
         setCanRetry(harnessRef.current?.canRetry() ?? false)

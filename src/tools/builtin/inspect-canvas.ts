@@ -5,8 +5,10 @@
 import {
   ALL_CANVAS_RULE_CATEGORIES,
   inspectCanvasDocument,
+  type CanvasInspectionReport,
   type CanvasRuleCategory,
 } from '../insights/rule-engine'
+import { spatialWarnings } from '../insights/spatialWarnings'
 import type {
   DryRunResult,
   ToolCall,
@@ -17,6 +19,10 @@ import type {
 import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
 
 const CATEGORY_SET: ReadonlySet<string> = new Set(ALL_CANVAS_RULE_CATEGORIES)
+
+export interface InspectCanvasOutput extends CanvasInspectionReport {
+  readonly layoutWarnings: ReturnType<typeof spatialWarnings>
+}
 
 export const inspectCanvasTool: ToolDefinition = {
   name: 'inspect_canvas',
@@ -86,23 +92,30 @@ export const inspectCanvasHandler: BuiltinToolHandler = {
     const parsed = parseCategories(call)
     if (!parsed.ok) return parsed.error
 
-    const report = inspectCanvasDocument(ctx.store.getDocument(), {
+    const doc = ctx.store.getDocument()
+    const report = inspectCanvasDocument(doc, {
       ...(parsed.categories === undefined ? {} : { categories: parsed.categories }),
     })
+    const layoutWarnings = spatialWarnings(doc)
+    // 结构评分不覆盖全部空间冲突，模型和离线回复均优先展示未解决的问题。
+    const kinds = new Set(layoutWarnings.map((item) => item.kind))
+    const overview = kinds.size
+      ? `画布仍有空间告警（${[...kinds].join('、')}），请核对后复检。`
+      : report.summary
+    const output: InspectCanvasOutput = { ...report, summary: overview, layoutWarnings }
     const affectedIds = [...new Set(report.findings.flatMap((finding) => finding.elementIds))]
     const detailLines = report.findings.map(
       (finding) =>
         `- [${finding.kind}] ${finding.title}：${finding.detail}（建议工具：${finding.recommendedTool}；元素：${finding.elementIds.join(', ')}）`,
     )
-    const summary =
-      detailLines.length === 0 ? report.summary : `${report.summary}\n${detailLines.join('\n')}`
+    const summary = [overview, ...detailLines].join('\n')
 
     return {
       ok: true,
       toolName: inspectCanvasTool.name,
       callId: call.callId,
       affectedIds,
-      output: report,
+      output,
       summary,
     }
   },

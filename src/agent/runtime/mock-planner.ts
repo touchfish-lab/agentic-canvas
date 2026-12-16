@@ -15,7 +15,7 @@ import type { CanvasDocument, CanvasElement, ShapeElement } from '../../shared/e
 import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasStoreSnapshot } from '../../shared/store'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
-import type { CanvasInspectionReport } from '../../tools/insights/rule-engine'
+import type { InspectCanvasOutput } from '../../tools/builtin/inspect-canvas'
 import { instructionWithoutReference } from '../referenceAttachment'
 import { matchInlineQuickAction } from '../skills/inlineQuickActions'
 import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mock'
@@ -835,7 +835,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
           message,
         )
       if (!wantsAutoFix) {
-        const report = inspectResult.output as CanvasInspectionReport | undefined
+        const report = inspectResult.output as InspectCanvasOutput | undefined
         const refText = namesOf(inspectResult.affectedIds)
         // 体检结果原文按「[类别] …（建议工具：…；元素：ID）」逐条列出，回复里改用体检摘要与逐条的问题明细
         const findingLines = (report?.findings ?? []).map((finding) => `- ${finding.detail}`)
@@ -849,7 +849,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         return
       }
 
-      const report = inspectResult.output as CanvasInspectionReport | undefined
+      const report = inspectResult.output as InspectCanvasOutput | undefined
       const findingKinds = new Set(report?.findings.map((finding) => finding.kind) ?? [])
       const fixNotes: string[] = []
       const fixedIds: string[] = []
@@ -992,15 +992,16 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
 
       const verifyResult = await ctx.callTool(nextCall('inspect_canvas', {}))
-      const afterScore = verifyResult.ok
-        ? (verifyResult.output as CanvasInspectionReport | undefined)?.score
+      const after = verifyResult.ok
+        ? (verifyResult.output as InspectCanvasOutput | undefined)
         : undefined
+      let verification = ''
+      if (after?.layoutWarnings?.length) verification = after.summary
+      else if (after?.score !== undefined) verification = `复检健康评分：${after.score} 分。`
       const uniqueIds = [...new Set(fixedIds)]
       yield {
         kind: 'say',
-        text: `已完成体检并执行自动修复（${fixNotes.join('；')}）。${
-          afterScore === undefined ? '' : `复检健康评分：${afterScore} 分。`
-        }\n\n受影响元素：${namesOf(uniqueIds)}`,
+        text: `已完成体检并执行自动修复（${fixNotes.join('；')}）。${verification}\n\n受影响元素：${namesOf(uniqueIds)}`,
       }
       return
     }

@@ -1,4 +1,10 @@
 import { domainLayout, isDomain, type DomainLayout } from '../../canvas/layout/domain'
+import {
+  compactColumns,
+  compactRanks,
+  foldedCell,
+  WORKSPACE_RATIO,
+} from '../../canvas/layout/compactGrid'
 import { fitCard } from '../../canvas/layout/measure'
 /**
  * create_elements 自由建图护航引擎：
@@ -253,8 +259,7 @@ function splitHeaderTexts(
       graphNodes.push(node)
     }
   }
-  // 如果全都是无连线文本，不拆出标题，直接一起参与布局
-  if (graphNodes.length === 0) {
+  if (nonConnectors.every((node) => node.kind === 'text') && !connected.size) {
     return { headers: [], graphNodes: [...nonConnectors] }
   }
   return { headers, graphNodes }
@@ -277,8 +282,46 @@ function layoutLayered(
   direction: 'lr' | 'tb',
   topY: number,
 ): number {
-  const layers = computeLayeredRanks(nodes, connectors)
+  const ranks = computeLayeredRanks(nodes, connectors)
   const hasEdgeLabels = connectors.some((c) => c.text !== undefined && c.text.trim() !== '')
+  if (nodes.length > 6 && ranks.length === 1) return layoutGrid(nodes, topY)
+
+  // 单链按拓扑次序折行，转折处两节点共享同一列或同一行。
+  if (nodes.length > 6 && ranks.length === nodes.length) {
+    const ordered = ranks.flat()
+    const width = Math.max(...nodes.map((node) => node.size.width))
+    const height = Math.max(...nodes.map((node) => node.size.height))
+    const gapX = hasEdgeLabels ? 92 : 60
+    const gapY = hasEdgeLabels ? 96 : 72
+    const cols = compactColumns(nodes.length, width, height, gapX, gapY)
+    const rows = Math.ceil(nodes.length / cols)
+    const totalW = cols * (width + gapX) - gapX
+    const stageW = Math.max(CANVAS_W, totalW + 2 * SAFE.left)
+    const cells = new Map<string, { col: number; row: number }>()
+    ordered.forEach((node, index) => {
+      const cell = foldedCell(index, direction === 'lr' ? cols : rows)
+      const { col, row } = direction === 'lr' ? cell : { col: cell.row, row: cell.col }
+      cells.set(node.tempId, { col, row })
+      node.position = {
+        x: Math.round((stageW - totalW + width - node.size.width) / 2 + col * (width + gapX)),
+        y: Math.round(topY + (height - node.size.height) / 2 + row * (height + gapY)),
+      }
+    })
+    for (const edge of connectors) {
+      const from = cells.get(edge.fromTempId ?? '')!
+      const to = cells.get(edge.toTempId ?? '')!
+      if (from.col === to.col) {
+        edge.fromAnchor ??= from.row < to.row ? 'bottom' : 'top'
+        edge.toAnchor ??= from.row < to.row ? 'top' : 'bottom'
+      } else {
+        edge.fromAnchor ??= from.col < to.col ? 'right' : 'left'
+        edge.toAnchor ??= from.col < to.col ? 'left' : 'right'
+      }
+    }
+    return stageW
+  }
+
+  const layers = compactRanks(ranks, direction, hasEdgeLabels)
 
   if (direction === 'lr') {
     // 无限扩张画布：最多 8 层单行自然横向舒展（为边标签留足 92px 间距）；超长链路（> 8 层）自动折成 2 行 S 形
@@ -442,6 +485,21 @@ export interface CreateElementsLayoutIssue {
   readonly message: string
 }
 
+/** 关系网沿圆周排列。相邻圆心的弦长至少为最大节点对角线加标签留白。 */
+function layoutRing(nodes: readonly MutableLayoutDraft[], topY: number) {
+  const diameter = Math.max(...nodes.map(({ size }) => Math.hypot(size.width, size.height)))
+  const radius = (diameter + 64) / (2 * Math.sin(Math.PI / nodes.length))
+  const centerX = Math.max(CANVAS_W / 2, SAFE.left + radius + diameter / 2)
+  const centerY = topY + Math.max((SAFE.bottom - topY) / 2, radius + diameter / 2)
+  nodes.forEach((node, index) => {
+    const angle = (index * Math.PI * 2) / nodes.length
+    node.position = {
+      x: Math.round(centerX + Math.sin(angle) * radius - node.size.width / 2),
+      y: Math.round(centerY - Math.cos(angle) * radius - node.size.height / 2),
+    }
+  })
+}
+
 /** 自由双翼放射布局：适合自由思维导图、概念发散与含跨分支连线的知识图谱 */
 function layoutRadial(
   nodes: readonly MutableLayoutDraft[],
@@ -472,9 +530,11 @@ function layoutRadial(
   for (const n of nodes) childrenOf.set(n.tempId, [])
 
   const queue: MutableLayoutDraft[] = [root]
+  let degreeSum = 0
   while (queue.length > 0) {
     const cur = queue.shift()!
-    const neighbors = [...out.get(cur.tempId)!, ...inc.get(cur.tempId)!]
+    const neighbors = new Set([...out.get(cur.tempId)!, ...inc.get(cur.tempId)!])
+    degreeSum += neighbors.size
     for (const nextId of neighbors) {
       if (visited.has(nextId)) continue
       const nextNode = byId.get(nextId)
@@ -483,6 +543,12 @@ function layoutRadial(
       childrenOf.get(cur.tempId)!.push(nextNode)
       queue.push(nextNode)
     }
+  }
+  // 双向边只计一次。连通分量的无向边数达到节点数即有环，沿圆周散布以保留跨分支关系。
+  if (degreeSum / 2 >= visited.size) {
+    layoutRing(nodes, topY)
+    for (const edge of connectors) edge.style.pathStyle ??= 'bezier'
+    return
   }
   // 孤立节点挂到中心作为一级外围节点，避免遗漏
   for (const node of nodes) {
@@ -665,13 +731,94 @@ function layoutRadial(
   }
 }
 
-function layoutGrid(nodes: readonly MutableLayoutDraft[], topY: number): number {
-  const cols = Math.max(1, Math.ceil(Math.sqrt(nodes.length)))
-  const rows = Math.ceil(nodes.length / cols)
+/** 识别重复的「标题、连续卡片」分区，保留总标题和各组内的输入顺序。 */
+function layoutSections(nodes: readonly MutableLayoutDraft[]) {
+  const firstCard = nodes.findIndex((n) => n.kind === 'shape')
+  if (firstCard < 1) return false
+  const groups: { label: MutableLayoutDraft; cards: MutableLayoutDraft[] }[] = []
+  for (const node of nodes.slice(firstCard - 1)) {
+    if (node.kind === 'text') groups.push({ label: node, cards: [] })
+    else groups.at(-1)!.cards.push(node)
+  }
+  if (groups.length < 2 || groups.some((group) => group.cards.length < 2)) return false
+
+  const cards = groups.flatMap((group) => group.cards)
+  const width = Math.max(...cards.map((n) => n.size.width))
+  const height = Math.max(...cards.map((n) => n.size.height))
+  const labelHeight = Math.max(...groups.map((group) => group.label.size.height))
+  const count = Math.max(...groups.map((group) => group.cards.length))
+  const across = groups.length === 2 ? 1 : Math.ceil(Math.sqrt(groups.length))
+  const columns = across === 1 ? Math.min(5, count) : compactColumns(count, width, height, 24, 24)
+  const sectionWidth = Math.max(
+    columns * (width + 24) - 24,
+    ...groups.map((group) => group.label.size.width),
+  )
+  const sectionHeight = labelHeight + 20 + Math.ceil(count / columns) * (height + 24) - 24
+  const totalWidth = across * (sectionWidth + 56) - 56
+  const stageWidth = Math.max(CANVAS_W, totalWidth + 2 * SAFE.left)
+  const top = placeHeaders(nodes.slice(0, firstCard - 1), stageWidth)
+  groups.forEach(({ label, cards }, index) => {
+    const x = Math.round((stageWidth - totalWidth) / 2 + (index % across) * (sectionWidth + 56))
+    const y = top + Math.floor(index / across) * (sectionHeight + 48)
+    label.position = { x, y }
+    label.size = { width: sectionWidth, height: labelHeight }
+    cards.forEach((card, i) => {
+      card.position = {
+        x: x + (i % columns) * (width + 24),
+        y: y + labelHeight + 20 + Math.floor(i / columns) * (height + 24),
+      }
+    })
+  })
+  return true
+}
+
+function gridParts(
+  nodes: readonly MutableLayoutDraft[],
+  connectors: readonly MutableLayoutDraft[],
+  columns?: number,
+) {
+  if (columns !== undefined) {
+    return {
+      headers: nodes.filter((node) => node.kind === 'text'),
+      graphNodes: nodes.filter((node) => node.kind === 'shape'),
+      columns,
+    }
+  }
+  // 兼容整行 text 列头 + 多行 shape 数据。缺少明确行列关系时保留普通网格。
+  const firstCard = nodes.findIndex((node) => node.kind === 'shape')
+  if (
+    !connectors.length &&
+    firstCard >= 3 &&
+    nodes.slice(firstCard).every((n) => n.kind === 'shape')
+  ) {
+    const count = nodes.length - firstCard
+    const first = nodes[0]!
+    const rest = nodes.slice(1, firstCard)
+    const banner =
+      first.size.width > 1.8 * Math.max(...rest.map((n) => n.size.width)) ||
+      (typeof first.style.fontSize === 'number' &&
+        first.style.fontSize >= 20 &&
+        rest.every((n) => Number(n.style.fontSize ?? 14) < 20))
+    const skip = banner || count % firstCard !== 0 ? 1 : 0
+    const cols = firstCard - skip
+    if (count >= cols * 2 && count % cols === 0) {
+      return { headers: nodes.slice(0, skip), graphNodes: nodes.slice(skip), columns: cols }
+    }
+  }
+  return { ...splitHeaderTexts(nodes, connectors), columns: undefined }
+}
+
+function layoutGrid(nodes: readonly MutableLayoutDraft[], topY: number, columns?: number): number {
   const cellW = Math.max(...nodes.map((n) => n.size.width))
   const cellH = Math.max(...nodes.map((n) => n.size.height))
   const gapX = 32
   const gapY = 28
+  const cols =
+    columns ??
+    (nodes.length > 6
+      ? compactColumns(nodes.length, cellW, cellH, gapX, gapY)
+      : Math.ceil(Math.sqrt(nodes.length)))
+  const rows = Math.ceil(nodes.length / cols)
   const finalW = cellW * cols + gapX * Math.max(0, cols - 1)
   const finalH = cellH * rows + gapY * Math.max(0, rows - 1)
   const stageW = Math.max(CANVAS_W, finalW + SAFE.left * 2)
@@ -736,10 +883,47 @@ function hasAnyNodeOverlap(
   return false
 }
 
+/** 在已有内容下方沿左右边缘对齐，或移到右侧，优先使用较短分栏下的空白。 */
+function gridOffset(
+  nodes: readonly MutableLayoutDraft[],
+  existing: readonly Box[],
+  batchTop: number,
+) {
+  const left = Math.min(...existing.map((e) => e.x))
+  const top = Math.min(...existing.map((e) => e.y))
+  const right = Math.max(...existing.map((e) => e.x + e.width))
+  const batchLeft = Math.min(...nodes.map((n) => n.position.x))
+  const width = Math.max(...nodes.map((n) => n.position.x + n.size.width)) - batchLeft
+  const height = Math.max(...nodes.map((n) => n.position.y + n.size.height)) - batchTop
+  const gap = 40
+  const below = (x: number) =>
+    Math.max(
+      ...existing
+        .filter((e) => e.x + e.width + gap > x && e.x < x + width + gap)
+        .map((e) => e.y + e.height + gap),
+    )
+  // 左对齐不会限制适应缩放时，保持从左到右的阅读顺序。
+  let x = left
+  let y = below(left)
+  if (right - left > width && y + height - top > (right - left) / WORKSPACE_RATIO) {
+    const rightY = below(right - width)
+    if (rightY < y) {
+      x = right - width
+      y = rightY
+    }
+  }
+  // 按 compactColumns 的工作区比例比较横向和纵向扩展。
+  if ((right - left + gap + width) / WORKSPACE_RATIO < y + height - top) {
+    return { dx: right + gap - batchLeft, dy: top - batchTop }
+  }
+  return { dx: x - batchLeft, dy: y - batchTop }
+}
+
 /** 批内与存量元素防重叠避让：画布支持四向自动扩张，推开非包含的重叠节点并保证零重叠 */
 export function resolveOverlaps(
   drafts: readonly MutableLayoutDraft[],
   existingElements: Readonly<Record<string, CanvasElement>>,
+  compactGrid = false,
 ): boolean {
   const nodes = drafts.filter((d) => d.kind !== 'connector')
   if (nodes.length === 0) return true
@@ -788,7 +972,7 @@ export function resolveOverlaps(
     if (!moved) break
   }
 
-  // 2. 若存量画布非空且定型后的批次与存量元素重叠，整体平移到存量下方空白区（无限画布自动扩张，不再因 800 上限放弃避让）
+  // 2. 批次冲突时整批移到空白区。自动网格同时比较下方和右侧的适应比例。
   if (existingBoxes.length > 0) {
     const batchMinY = Math.min(...nodes.map((n) => n.position.y))
     const hitsExisting = nodes.some((n) =>
@@ -801,9 +985,13 @@ export function resolveOverlaps(
       ),
     )
     if (hitsExisting) {
-      const exMaxY = Math.max(...existingBoxes.map((e) => e.y + e.height))
-      const dy = Math.round(exMaxY + 40 - batchMinY)
-      for (const n of nodes) n.position = { x: n.position.x, y: n.position.y + dy }
+      const { dx, dy } = compactGrid
+        ? gridOffset(nodes, existingBoxes, batchMinY)
+        : {
+            dx: 0,
+            dy: Math.round(Math.max(...existingBoxes.map((e) => e.y + e.height)) + 40 - batchMinY),
+          }
+      for (const n of nodes) n.position = { x: n.position.x + dx, y: n.position.y + dy }
     }
   }
 
@@ -827,6 +1015,7 @@ export function applyCreateElementsLayout(
   drafts: readonly MutableLayoutDraft[],
   options: {
     readonly layout: CreateElementsLayoutMode
+    readonly columns?: number
     readonly autoSize: boolean
     readonly avoidOverlap: boolean
     readonly existingElements: Readonly<Record<string, CanvasElement>>
@@ -857,9 +1046,15 @@ export function applyCreateElementsLayout(
   }
 
   // 2. 声明式图布局
+  const compactGrid =
+    options.layout === 'grid' && options.columns === undefined && !connectors.length
+  const grouped = compactGrid && layoutSections(nonConnectors)
   if (isDomain(options.layout)) domainLayout(options.layout, drafts)
-  else if (options.layout !== 'none' && nonConnectors.length > 0) {
-    const { headers, graphNodes } = splitHeaderTexts(nonConnectors, connectors)
+  else if (!grouped && options.layout !== 'none' && nonConnectors.length > 0) {
+    const { headers, graphNodes, columns } =
+      options.layout === 'grid'
+        ? gridParts(nonConnectors, connectors, options.columns)
+        : { ...splitHeaderTexts(nonConnectors, connectors), columns: undefined }
     const topY =
       headers.length > 0 ? 36 + headers.reduce((s, h) => s + h.size.height + 8, 0) + 12 : SAFE.top
     let stageW = CANVAS_W
@@ -870,7 +1065,7 @@ export function applyCreateElementsLayout(
     } else if (options.layout === 'radial') {
       layoutRadial(graphNodes, connectors, topY)
     } else if (options.layout === 'grid') {
-      stageW = layoutGrid(graphNodes, topY)
+      stageW = layoutGrid(graphNodes, topY, columns)
     }
     if (headers.length > 0) {
       placeHeaders(headers, stageW)
@@ -885,7 +1080,7 @@ export function applyCreateElementsLayout(
 
   // 3. 防重叠推开（自然向无限画布下方/外侧舒展，绝不硬夹反撞）
   if (options.avoidOverlap) {
-    resolveOverlaps(drafts, options.existingElements)
+    resolveOverlaps(drafts, options.existingElements, compactGrid)
   }
 
   return null

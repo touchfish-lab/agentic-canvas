@@ -24,7 +24,20 @@ export interface ElementPatchUpdate {
 export function layoutSelection(nodes: readonly CanvasElement[]) {
   // 少量纯文本是用户明确选中的比较对象，不能因其中一行较长就将它当作标题。
   if (nodes.length <= 3 && nodes.every((n) => n.type === 'text')) return nodes
-  return layoutCards(nodes)
+  const cards = layoutCards(nodes)
+  if (cards.length < 3) return cards
+  const shapes = cards.filter((n) => n.type === 'shape')
+  const peers = shapes.length >= 3 ? shapes : cards
+  const widths = peers.map((n) => n.size.width).sort((a, b) => a - b)
+  const median = widths[Math.floor((widths.length - 1) / 2)]!
+  // 多行标题也可能超过 80px 高。只保护上下独占一行的宽幅矩形，保留并排宽列。
+  return cards.filter((n) => {
+    if (n.type !== 'shape' || n.shapeKind !== 'rectangle') return true
+    if (n.size.width <= median * 2.2 || n.size.width < n.size.height * 3) return true
+    const above = peers.every((p) => p === n || p.position.y >= n.position.y + n.size.height)
+    const below = peers.every((p) => p === n || p.position.y + p.size.height <= n.position.y)
+    return !above && !below
+  })
 }
 
 export function computeMultiAlignUpdates(

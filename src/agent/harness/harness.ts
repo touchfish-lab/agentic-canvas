@@ -1,4 +1,5 @@
 import { normalizeUserInput } from '../userInput'
+import { editScope } from '../quality/edit-scope'
 import { turnConvergence } from './middleware'
 /**
  * AgentHarness(M2 任务 1.1~1.4 + PR-C DSH 架构升级)。
@@ -88,7 +89,7 @@ export class AgentHarness {
   private readonly guardToolCall: AgentHarnessDeps['guardToolCall']
   private readonly plugins: readonly HarnessPlugin[]
   private readonly history?: () => readonly AgentHistoryMessage[]
-  private readonly context?: () => ContextSnapshot | undefined
+  private readonly context: AgentHarnessDeps['context']
   private readonly stepPlanner: StepPlanner
   private readonly maxSteps: number | null
   private readonly maxTurnDurationMs: number | null
@@ -101,8 +102,7 @@ export class AgentHarness {
       }
     | undefined
   private activeTurn: ActiveTurn | null = null
-  private lastInput: { readonly text: string; readonly images?: readonly AgentImage[] } | null =
-    null
+  private lastInput: NonNullable<AgentHarnessDeps['initialLastInput']> | null = null
   /** 本轮 create_elements 已尝试创建的散元素数(含被门禁拒绝的调用)。 */
   private createdElementsInTurn = 0
   /** 当前 turn 内的第几次模型 step;用于执行记录与 DSH 风格追踪。 */
@@ -407,7 +407,12 @@ export class AgentHarness {
     let turnContext: ContextSnapshot | undefined
     try {
       priorHistory = this.history?.()
-      turnContext = this.context?.()
+      // 重试沿用原始引用，画布内容仍按最新状态读取。旧会话缺少引用时禁止扩大范围。
+      const originalIds = this.lastInput?.mentionedIds
+      if (isRetry && originalIds === undefined && editScope(input) !== 'unrestricted') {
+        throw new Error('原指令缺少引用记录，请重新 @ 目标后发送。')
+      }
+      turnContext = this.context?.(isRetry ? (originalIds ?? []) : undefined)
     } catch (error) {
       this.activeTurn = null
       // 当前输入尚未入会话，用户可直接从保留的草稿重发，不能把它当作既有消息重试。
@@ -420,11 +425,13 @@ export class AgentHarness {
       return
     }
 
-    this.lastInput = { text: input, ...(images.length === 0 ? {} : { images }) }
+    const mentionedIds = turnContext?.mentionedIds
+    this.lastInput = { text: input, mentionedIds, ...(images.length === 0 ? {} : { images }) }
     yield this.emit({
       kind: 'turn-started',
       turnId,
       input,
+      ...(mentionedIds === undefined ? {} : { mentionedIds }),
       ...(isRetry ? { retry: true } : {}),
       ...(images.length === 0 ? {} : { images }),
     })
@@ -622,7 +629,7 @@ export class AgentHarness {
             }
 
             // DSH 风格:工具执行后且确认未熔断/未中止，再刷新 context 并排空实时纠偏后 resume
-            const nextContext = this.context?.()
+            const nextContext = this.context?.(mentionedIds)
             if (nextContext !== undefined) {
               yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })
               this.runtime.updateContext?.(nextContext.text, nextContext.hash)
@@ -985,7 +992,7 @@ export class AgentHarness {
                 consecutiveErrorCount = 1
               }
 
-              const nextContext = this.context?.()
+              const nextContext = this.context?.(this.lastInput?.mentionedIds)
               if (nextContext !== undefined) {
                 latestContext = nextContext
                 yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })

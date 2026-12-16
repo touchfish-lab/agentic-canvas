@@ -41,7 +41,7 @@ export interface AgentPanelDeps {
   /** 元素引用定位:ids 为被点击引用指向的元素 ID。 */
   readonly onHighlight: (ids: readonly string[]) => void
   /** 当前画布上下文(每次 turn 取一次);找不到时返回 undefined。 */
-  readonly context?: () => ContextSnapshot | undefined
+  readonly context?: (mentionedIds?: readonly string[]) => ContextSnapshot | undefined
   /** 可选附加 Harness 插件（含 beforeToolCall / afterToolCall 中间件）。 */
   readonly plugins?: readonly HarnessPlugin[]
   /** 可选单轮最大步数上限覆盖（默认不限制）。 */

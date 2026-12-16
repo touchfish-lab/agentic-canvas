@@ -126,6 +126,33 @@ describe('AgentSession', () => {
     expect(visibleReply(partialCode)).toBe(partialCode)
   })
 
+  it('局部编辑的状态回执使用可读描述，保留剩余问题与技术示例', () => {
+    const reply = visibleReply(
+      [
+        '两条便签都以 `anchorId` 指向各自的目标节点。',
+        '`actualNonMentionedElements` 为空，左侧保持原位。',
+        'layoutWarnings 为空。原有两条告警仍在。',
+        '{"affectedIds":["item"],"actualNonMentionedElements":[],"scopeWarnings":[]}',
+        '{"affectedIds":["edge"],"roadmapLinks":[],"layoutWarnings":[]}',
+        '技术示例中 `anchorId` 表示锚点。',
+        '```txt',
+        'layoutWarnings 为空',
+        '```',
+      ].join('\n'),
+    )
+    expect(reply).toBe(
+      [
+        '两条便签都关联到各自的目标节点。',
+        '其余原有元素保持原样，左侧保持原位。',
+        '本次检查未发现布局冲突。原有两条告警仍在。',
+        '技术示例中 `anchorId` 表示锚点。',
+        '```txt',
+        'layoutWarnings 为空',
+        '```',
+      ].join('\n'),
+    )
+  })
+
   it('思考耗时从第一段开始累计，刷新后保留，并兼容旧记录', () => {
     const session = new AgentSession('timing', storage)
     const recorder = new SessionRecorder(session)

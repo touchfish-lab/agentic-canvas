@@ -90,7 +90,7 @@ export function ContextChipsRail({
         </span>
       )}
       {autoSelection.length > 4 ? (
-        <span className="ctx-chip is-selection">已选 {autoSelection.length} 项</span>
+        <span className="ctx-chip is-selection">画布已选 {autoSelection.length} 项</span>
       ) : (
         autoSelection.map((item) => (
           <span
@@ -127,13 +127,14 @@ export function ContextChipsRail({
           className="ctx-chip is-mention"
           data-testid={`mention-chip-${item.id}`}
           data-chip-source="manual"
+          title={item.label}
           onMouseEnter={() => onHoverElement?.(item.id)}
           onMouseLeave={() => onHoverElement?.(null)}
         >
           <span className="ctx-chip-icon" aria-hidden="true">
             @
           </span>
-          <span className="ctx-chip-text">{item.label}</span>
+          <span className="ctx-chip-text">{item.label.replace(/^[^「]+「(.+)」/u, '$1')}</span>
           <button
             type="button"
             className="ctx-chip-remove"
@@ -153,7 +154,7 @@ export function ContextChipsRail({
           data-testid="composer-selection-pill"
           title="画布当前选中的元素会自动优先注入给 AI"
         >
-          已选 {selectedCount} 项
+          画布已选 {selectedCount} 项
         </span>
       )}
     </div>
@@ -339,6 +340,10 @@ export function AddContextControl({
       return true
     }
     if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+      if (effectiveMode === 'skills' && optionCount === 0 && inlineQuery !== undefined) {
+        onModeChange('closed')
+        return false
+      }
       event.preventDefault()
       if (effectiveMode === 'mentions') {
         const picked = visibleElements[activeIndex]

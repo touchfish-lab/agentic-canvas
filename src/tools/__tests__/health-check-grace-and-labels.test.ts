@@ -365,7 +365,82 @@ describe('analyzeCanvasHealth 工作台体检入口', () => {
   })
 })
 
+describe('空间快检的文字边界和重复卡片', () => {
+  it('轴标签接触或跨过底框时定位双方，保留框内文字、正常留白及模板图元', () => {
+    const frame = {
+      ...makeShape('frame', '左上象限底框', 180, 250),
+      size: { width: 516, height: 620 },
+    }
+    const card = makeShape('card', '正文', 220, 350)
+    const title = makeText('title', '左上象限', 220, 270)
+    const label = { ...makeText('axis', '↑ 极致性能', 160, 220), size: { width: 500, height: 30 } }
+    const expected = [
+      {
+        kind: '文字压框',
+        elements: [
+          { id: 'axis', name: '↑ 极致性能' },
+          { id: 'frame', name: '左上象限底框' },
+        ],
+      },
+    ]
+    const doc = makeDoc([frame, card, title, label])
+    expect(spatialWarnings(doc, ['frame'])).toEqual(expected)
+    expect(spatialWarnings(doc, ['card'])).toEqual([])
+    const crossing = { ...label, position: { x: 160, y: 230 } }
+    expect(spatialWarnings(makeDoc([frame, card, title, crossing]), ['axis'])).toEqual(expected)
+    expect(
+      spatialWarnings(makeDoc([frame, card, title, { ...crossing, sceneId: 'template' }])),
+    ).toEqual([])
+    expect(
+      spatialWarnings(makeDoc([frame, card, title, { ...label, position: { x: 160, y: 214 } }])),
+    ).toEqual([])
+  })
+
+  it('重复孤立副本通过整段文案匹配，忽略换行与逗号，保留同名已连线或已分组的节点', () => {
+    const source = makeShape('start', '选型', 0, 0)
+    const connected = makeShape('connected', 'vLLM\nPagedAttention\nTP/PP/DP 跨节点', 240, 0)
+    const edge = link('edge', source, connected)
+    const copy = makeShape('copy', 'vLLM\nPagedAttention，TP/PP/DP 跨节点', 480, 0)
+    const group = { ...makeShape('group', '分区', 0, 150), size: { width: 300, height: 300 } }
+    const grouped = makeShape('grouped', connected.text, 20, 190)
+    const different = makeShape('other', 'vLLM\n本地部署', 720, 0)
+    const all = [copy, source, connected, edge, group, grouped, different]
+    const doc = makeDoc(all)
+    const expected = [
+      {
+        kind: '疑似重复孤立节点',
+        elements: [
+          { id: copy.id, name: copy.text },
+          { id: connected.id, name: connected.text },
+        ],
+      },
+    ]
+    expect(spatialWarnings(doc)).toEqual(expected)
+    expect(spatialWarnings(doc, ['copy'])).toEqual(expected)
+    expect(spatialWarnings(doc, ['edge'])).toEqual(expected)
+    expect(spatialWarnings(doc, ['grouped'])[0]?.elements.map((n) => n.id)).toEqual([
+      'copy',
+      'grouped',
+    ])
+    expect(spatialWarnings(doc, ['other'])).toEqual([])
+    expect(spatialWarnings(makeDoc([...all, link('next', connected, copy)]))).toEqual([])
+    const statuses = [0, 1, 2].map((i) => makeShape('status-' + i, '未开始', 200 * i, 0))
+    expect(spatialWarnings(makeDoc(statuses))).toEqual([])
+  })
+})
+
 describe('增量建图的几何约束', () => {
+  it('空白图形与重叠分别检出，矩形包含至少两个子元素时才豁免空白提示', () => {
+    const a = makeShape('a', '', 0, 0)
+    const b = makeShape('b', '  ', 10, 10)
+    const frame = { ...makeShape('frame', '', -20, -20), size: { width: 360, height: 220 } }
+    const issues = analyzeCanvasHealth(makeDoc([a, b, frame])).issues
+    expect(issues.find((i) => i.kind === 'empty-shape')?.elementIds).toEqual(['a', 'b'])
+    expect(issues.find((i) => i.kind === 'overlapping-nodes')?.elementIds).toEqual(['a', 'b'])
+    const single = analyzeCanvasHealth(makeDoc([a, frame])).issues
+    expect(single.find((i) => i.kind === 'empty-shape')?.elementIds).toEqual(['a', 'frame'])
+  })
+
   it('忽略容器与长标题，保留内部卡片，真实冲突能定位双方', () => {
     const cards = Array.from({ length: 15 }, (_, i) =>
       makeShape('n' + i, '便签' + i, 24 + (i % 5) * 180, 140 + Math.floor(i / 5) * 120),

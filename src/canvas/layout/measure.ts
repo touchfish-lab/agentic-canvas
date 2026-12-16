@@ -13,11 +13,14 @@ export function estimateTextWidth(text: string, fontSize: number): number {
   return Math.ceil(units * fontSize)
 }
 
-// 保留代码围栏、行内代码、路径和显式转义的反斜杠。
+// 代码围栏、行内代码、路径和字符串中的标签保留原文。
+const protectedLabelParts =
+  /(```[\s\S]*?```|~~~[\s\S]*?~~~|``[^`]*``|`[^`]*`|[A-Za-z]:\\[^\s]+|"[^"\n]*<br[ \t]*\/?>[^"\n]*"|'[^'\n]*<br[ \t]*\/?>[^'\n]*')/gi
+
 export function normalizeLabel(text: string): string {
   return text
-    .split(/(```[\s\S]*?```|`[^`]*`|[A-Za-z]:\\[^\s]+)/g)
-    .map((part, i) => (i % 2 ? part : part.replace(/(?<!\\)\\n/g, '\n')))
+    .split(protectedLabelParts)
+    .map((part, i) => (i % 2 ? part : part.replace(/(?<!\\)(?:\\n|<[bB][rR][ \t]*\/?>)/g, '\n')))
     .join('')
 }
 

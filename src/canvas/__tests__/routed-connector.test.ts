@@ -263,6 +263,103 @@ it('先为短分支留位置，再沿长线调整标签，避免夹在卡片之�
   for (const box of boxes) for (const n of [a, b, c, d]) expect(overlaps(box, n)).toBe(false)
 })
 
+it('无标签边逆序读取时优先绕开窄通道右侧的障碍', () => {
+  const a = card('a', 80, 320)
+  const b = card('b', 500, 0)
+  const c = card('c', 500, 140)
+  const block = { ...card('block', 370, 230), size: { width: 20, height: 80 } }
+  const ac = buildConnectorElement(a, c, 'right', 'left')
+  const ab = buildConnectorElement(a, b, 'right', 'left')
+  const map = { a, b, c, block, ab, ac }
+  const second = routeEdge(ac, map)
+  const first = routeEdge(ab, map)
+  expect(
+    second.some((point, index) => index > 0 && crosses(second[index - 1]!, point, block)),
+  ).toBe(false)
+  expect(first[2]!.x - second[2]!.x).toBeGreaterThanOrEqual(12)
+  expect(findConnectorAtPoint(map, [ab, ac], { x: second[2]!.x, y: 260 })?.id).toBe(ac.id)
+})
+
+it.each([false, true])('六状态十条跃迁的同侧进出线分轨，转置=%s', (transpose) => {
+  const nodes = [
+    [80, 500],
+    [360, 500],
+    [360, 700],
+    [800, 80],
+    [800, 220],
+    [800, 360],
+  ].map(([x, y], i) => {
+    const node = card('S' + (i + 1), x!, y!)
+    return transpose
+      ? { ...node, position: { x: y!, y: x! }, size: { width: 80, height: 140 } }
+      : node
+  })
+  const transitions = [
+    [1, 2],
+    [2, 3],
+    [3, 2],
+    [2, 4],
+    [4, 5],
+    [5, 6],
+    [5, 2],
+    [2, 6],
+    [3, 1],
+    [6, 3],
+  ] as const
+  const edges = transitions.map(([from, to], index) => {
+    const id = 'T' + (index + 1)
+    const link = edge(id, nodes[from - 1]!, nodes[to - 1]!, id + ' 状态跃迁')
+    if (![4, 7, 8].includes(index + 1)) return link
+    const outward = transpose ? 'bottom' : 'right'
+    const inward = transpose ? 'top' : 'left'
+    return {
+      ...link,
+      fromAnchor: from === 2 ? outward : inward,
+      toAnchor: to === 2 ? outward : inward,
+      style: { strokeStyle: 'dashed' },
+    } as ConnectorElement
+  })
+  const map = Object.fromEntries([...nodes, ...edges].map((item) => [item.id, item]))
+  const geometry = edges.map((line) => {
+    const path = routeEdge(line, map)
+    const { mid } = resolveConnectorPath(line, path)
+    const { x, y, width, height } = connectorLabelBox(mid, line.text!)
+    return { line, path, label: { position: { x, y }, size: { width, height } } }
+  })
+  const along = transpose ? 'x' : 'y'
+  const normal = transpose ? 'y' : 'x'
+  const channels = geometry
+    .filter(({ line }) => ['T4', 'T7', 'T8'].includes(line.id))
+    .map(({ path }) => {
+      // 三条线都穿过 S2 和 S6 之间的空白带，量取实际穿越该区域的平行线段。
+      const segment = path.slice(1).find((point, index) => {
+        const previous = path[index]!
+        return (
+          point[normal] === previous[normal] &&
+          Math.min(point[along], previous[along]) < 460 &&
+          Math.max(point[along], previous[along]) > 460
+        )
+      })
+      expect(segment).toBeDefined()
+      return segment![normal]
+    })
+    .sort((a, b) => a - b)
+  expect(channels[1]! - channels[0]!).toBeGreaterThanOrEqual(12)
+  expect(channels[2]! - channels[1]!).toBeGreaterThanOrEqual(12)
+  for (const [i, { path, label, line }] of geometry.entries()) {
+    for (const node of nodes) {
+      expect(
+        path.slice(1).some((point, index) => crosses(path[index]!, point, node)),
+        line.id,
+      ).toBe(false)
+      expect(overlaps(label, node), line.id).toBe(false)
+    }
+    for (const earlier of geometry.slice(0, i)) {
+      expect(overlaps(label, earlier.label), line.id + '/' + earlier.line.id).toBe(false)
+    }
+  }
+})
+
 it('超长条件标签的内容范围、画板和远近景几何命中保持一致', () => {
   const a = card('a', 0, 40)
   const b = card('b', 0, 420)
