@@ -1,3 +1,5 @@
+import { normalizeUserInput } from '../userInput'
+import { turnConvergence } from './middleware'
 /**
  * AgentHarness(M2 任务 1.1~1.4 + PR-C DSH 架构升级)。
  *
@@ -337,7 +339,7 @@ export class AgentHarness {
   steer(raw: string): boolean {
     if (this.activeTurn === null || this.activeTurn.controller.signal.aborted) return false
     if (!this.supportsSteering()) return false
-    const text = raw.trim()
+    const text = normalizeUserInput(raw)
     if (text === '') return false
     this.steerQueue.push(text)
     this.emit({ kind: 'steer-queued', turnId: this.activeTurn.id, text })
@@ -376,7 +378,7 @@ export class AgentHarness {
     options: { readonly retry?: boolean; readonly images?: readonly AgentImage[] } = {},
   ): AsyncIterable<HarnessEvent> {
     const images = options.images ?? []
-    const input = raw.trim()
+    const input = normalizeUserInput(raw)
     if (input === '' && images.length === 0) return emptyEvents()
     if (this.activeTurn !== null) {
       throw new Error('上一轮 Agent 仍在执行,不能并发发起新 turn')
@@ -389,7 +391,6 @@ export class AgentHarness {
     this.currentStep = 0
     this.steerQueue = []
     this.activeTurn = turn
-    this.lastInput = { text: input, ...(images.length === 0 ? {} : { images }) }
     this.abortable?.setAbortSignal(controller.signal)
     return this.runTurn(turn, input, images, options.retry === true)
   }
@@ -409,6 +410,8 @@ export class AgentHarness {
       turnContext = this.context?.()
     } catch (error) {
       this.activeTurn = null
+      // 当前输入尚未入会话，用户可直接从保留的草稿重发，不能把它当作既有消息重试。
+      if (!isRetry) this.lastInput = null
       yield this.emit({
         kind: 'turn-failed',
         turnId,
@@ -417,6 +420,7 @@ export class AgentHarness {
       return
     }
 
+    this.lastInput = { text: input, ...(images.length === 0 ? {} : { images }) }
     yield this.emit({
       kind: 'turn-started',
       turnId,
@@ -449,6 +453,7 @@ export class AgentHarness {
       let converseHadError = false
       let consecutiveErrorSig: string | null = null
       let consecutiveErrorCount = 0
+      const convergence = turnConvergence()
 
       for await (const event of this.runtime.converse({
         message: input,
@@ -565,11 +570,12 @@ export class AgentHarness {
               input,
             )
 
+            const decision = convergence(effectiveCall, result)
             yield this.emit({
               kind: 'tool-finished',
               turnId,
               call: effectiveCall,
-              result,
+              result: decision.result,
               step: this.currentStep,
               durationMs,
             })
@@ -596,9 +602,11 @@ export class AgentHarness {
               consecutiveErrorCount = 1
             }
 
-            if (consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
+            if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
               const errMessage = result.ok ? '' : result.message
-              const reasonMsg = `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
+              const reasonMsg = decision.stop
+                ? decision.reason
+                : `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
               yield this.emit({
                 kind: 'guard-triggered',
                 turnId,
@@ -628,7 +636,7 @@ export class AgentHarness {
               yield steerEvent
             }
 
-            this.runtime.resume(event.call.callId, result)
+            this.runtime.resume(event.call.callId, decision.result)
             break
           }
 
@@ -739,6 +747,7 @@ export class AgentHarness {
       let step = 0
       let consecutiveErrorSig: string | null = null
       let consecutiveErrorCount = 0
+      const convergence = turnConvergence()
       let latestContext = turnContext
 
       while (true) {
@@ -944,11 +953,12 @@ export class AgentHarness {
                 input,
               )
 
+              const decision = convergence(effectiveCall, result)
               yield this.emit({
                 kind: 'tool-finished',
                 turnId,
                 call: effectiveCall,
-                result,
+                result: decision.result,
                 step,
                 durationMs,
               })
@@ -981,11 +991,13 @@ export class AgentHarness {
                 yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })
                 this.runtime.updateContext?.(nextContext.text, nextContext.hash)
               }
-              runtime.resume(event.call.callId, result)
+              runtime.resume(event.call.callId, decision.result)
 
-              if (consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
+              if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
                 const errMessage = result.ok ? '' : result.message
-                loopDetectedMessage = `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
+                loopDetectedMessage = decision.stop
+                  ? decision.reason
+                  : `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
               }
               break
             }

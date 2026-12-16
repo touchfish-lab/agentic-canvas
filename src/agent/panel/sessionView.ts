@@ -64,6 +64,7 @@ export function resolveToolCategoryBadge(toolName: string): ToolActionCategoryBa
 
 /** 运行中瞬态单行状态的派生结果（issue #197）。 */
 export interface LiveExecutionStatus {
+  readonly query?: string
   readonly toolName: string
   /** 当前所处步骤序号（1-based） */
   readonly step: number
@@ -76,7 +77,18 @@ export function summarizeEpisodeRecords(
   records: readonly ExecutionRecordEntry[],
 ): EpisodeExecutionSummary {
   const affectedSet = new Set<string>()
-  let hasFailure = false
+  const failed = new Set<string>()
+  // 同名工具可能修改另一批元素，不能仅按工具名抵消此前的失败。
+  const retryKey = (record: ExecutionRecordEntry) =>
+    JSON.stringify([
+      record.episode,
+      record.toolName,
+      record.input
+        ? JSON.stringify(record.input)
+        : record.inputSummary.length < 120
+          ? record.inputSummary
+          : record.callId,
+    ])
   let hasMutation = false
   let hasRunning = false
   let totalDurationMs = 0
@@ -90,8 +102,9 @@ export function summarizeEpisodeRecords(
     if (record.status === 'running') {
       hasRunning = true
     } else if (record.status === 'failure' || (record.result !== undefined && !record.result.ok)) {
-      hasFailure = true
+      failed.add(retryKey(record))
     } else if (record.status === 'success' && record.result?.ok === true) {
+      if (failed.size) failed.delete(retryKey(record))
       if (record.result.transaction !== undefined) {
         hasMutation = true
       }
@@ -106,7 +119,7 @@ export function summarizeEpisodeRecords(
     toolCount: records.length,
     affectedCount: affectedIds.length,
     affectedIds,
-    hasFailure,
+    hasFailure: failed.size > 0,
     hasMutation,
     hasRunning,
     totalDurationMs,
@@ -130,6 +143,26 @@ export function deriveActiveTurnId(
     if (record?.status === 'running' && record.turnId !== undefined) return record.turnId
   }
   return undefined
+}
+
+/** 搜索词可能含引号或反斜线，不能从截到一半的 JSON 用正则截取。 */
+function searchQuery(record: ExecutionRecordEntry): string | undefined {
+  if (record.toolName !== 'web_search' && record.toolName !== 'research_web') return
+  let input = record.input
+  if (!input) {
+    try {
+      const parsed: unknown = JSON.parse(record.inputSummary)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      input = parsed as Record<string, unknown>
+    } catch {
+      return
+    }
+  }
+  const queries = Array.isArray(input.queries) ? input.queries : []
+  const query = [...queries, input.query, input.keyword, input.topic].find(
+    (item): item is string => typeof item === 'string' && item.trim() !== '',
+  )
+  if (query) return Array.from(query.trim().replace(/\s+/gu, ' ')).slice(0, 48).join('')
 }
 
 /**
@@ -182,7 +215,9 @@ export function deriveLiveExecutionStatus(
     step = Math.max(1, count)
   }
 
+  const query = searchQuery(target)
   return {
+    ...(query === undefined ? {} : { query }),
     toolName: target.toolName,
     step,
     episode: target.episode,
@@ -246,6 +281,7 @@ export function formatToolDisplayName(toolName: string): string {
 
 /** 格式化运行中瞬态单行文案：「正在调用 {toolName}…（第 k 步）」。 */
 export function formatLiveExecutionStatus(status: LiveExecutionStatus): string {
+  if (status.query) return `正在联网搜索：${status.query}…`
   return `正在调用 ${formatToolDisplayName(status.toolName)}…（第 ${status.step} 步）`
 }
 
@@ -351,6 +387,7 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
             ...records[index]!,
             toolName: event.call.toolName,
             inputSummary: JSON.stringify(event.call.input).slice(0, 120),
+            input: event.call.input,
             status: event.result.ok ? 'success' : 'failure',
             result: event.result,
             ...(event.step === undefined ? {} : { step: event.step }),
@@ -403,3 +440,5 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
 
   return { entries, records, episodes, episodePrompts, episodeModels }
 }
+
+export { visibleReply } from '../session/visibleReply'

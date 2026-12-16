@@ -329,12 +329,17 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     const after = await readViewport(page)
     expect(after.scale).toBeLessThan(before.scale)
     await expect(page.getByTestId('zoom-fit-btn')).toHaveClass(/active/)
-    // 画板连同画板外的内容一起可见：画板完整落在舞台内
-    expectFullyInside(
-      (await readBox(page, '.canvas-frame'))!,
-      (await readBox(page, '.canvas-stage'))!,
-    )
-
+    // #326 适应以内容为准，画板空白可以超出舞台。
+    const content = unionOf(await nodeBoxes(page, nodeIdsOf(kinds, [...kinds.keys()])))
+    for (const selector of [
+      '.zoom-pill',
+      '.floating-toolbar',
+      '.workbench-drawer',
+      '.canvas-command-bar',
+    ]) {
+      const box = await readBox(page, selector)
+      if (box) expectDisjoint(content, box)
+    }
     // 扩张区域（超出默认 800px 高度）的节点不仅完整位于扩张后的画板内可见，双击也能就地进入编辑且编辑框精确对齐
     const outsideNode = page.locator(`${NODE_GROUPS}[data-element-id="${newest[1]}"]`)
     const nodeBox = await outsideNode.boundingBox()
@@ -358,7 +363,7 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     await expect(editor).toHaveCount(0)
   })
 
-  test('@F9.4 画布为空或元素都在画板内时，「适应」的行为与原先一致', async ({ page }) => {
+  test('@F9.4 空画布适配画板，有内容时适配全部节点', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
     await waitForCanvasSettled(page)
     const initial = await readViewport(page)
@@ -382,14 +387,12 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     expect(sameBox(await readBox(page, '.canvas-frame'), initialFrame)).toBe(true)
     await expect(readout).toHaveText(initialReadout ?? '')
 
-    // 元素都在画板内：连续两次生成后收起浮层抽屉再点「适应」，仍是同一套按画板适配的缩放与平移（不会被放大）
+    // 有内容时按收起抽屉后的可用空间居中。
     await generateOnce(page, 6)
     await generateOnce(page, 12)
     await page.getByTestId('drawer-close-btn').click()
     await page.getByTestId('zoom-fit-btn').click()
     await waitForCanvasSettled(page)
-    expect(await readViewport(page)).toEqual(initial)
-    await expect(readout).toHaveText(initialReadout ?? '')
     const kinds = await readElementKinds(page)
     await expectNodesFullyVisible(page, nodeIdsOf(kinds, [...kinds.keys()]), '画板内的全部节点')
   })

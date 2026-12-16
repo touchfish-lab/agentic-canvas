@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentSession } from '../session'
 import { SessionRecorder } from '../recorder'
 import { agentSessionStorageKey, clearSessionEvents } from '../storage'
-import { deriveSessionView } from '../../panel/sessionView'
+import { deriveSessionView, visibleReply } from '../../panel/sessionView'
 import { buildSessionHistory } from '../history'
 
 class TestStorage implements Storage {
@@ -34,6 +34,96 @@ describe('AgentSession', () => {
 
   beforeEach(() => {
     storage = new TestStorage()
+  })
+
+  it('跨片段过滤助手内部回执，刷新后不重现且保留用户原文和技术示例', () => {
+    const session = new AgentSession('clean', storage)
+    const recorder = new SessionRecorder(session)
+    const turnId = 't1'
+    recorder.onEvent({ kind: 'turn-started', turnId, input: '解释 x=12 y=20' })
+    for (const text of [
+      '[System: Empty message content ',
+      'sanitised to satisfy protocol]',
+      '已完成 strokeStyle: dashed x=120 y=240',
+      '\n变量 x=42，代码 `x=1 y=2`',
+    ]) {
+      recorder.onEvent({ kind: 'text-delta', turnId, text })
+    }
+    recorder.onEvent({ kind: 'text-done', turnId })
+    const messages = new AgentSession('clean', storage).events()
+    expect(messages[0]).toMatchObject({ kind: 'user', text: '解释 x=12 y=20' })
+    expect(messages[1]).toMatchObject({
+      kind: 'assistant',
+      text: expect.stringContaining('变量 x=42，代码 `x=1 y=2`'),
+    })
+    expect(JSON.stringify(messages)).not.toMatch(/sanitised|strokeStyle|x=120|y=240/)
+  })
+
+  it('正文中的变量、坐标和样式说明在记录、恢复、展示和历史中保持一致', () => {
+    const session = new AgentSession('technical', storage)
+    const recorder = new SessionRecorder(session)
+    const turnId = 'example'
+    const expected = [
+      '节点 A 位于 x=100，节点 B 位于 y=200',
+      '变量 x=42 与 strokeStyle: dashed 的说明',
+      '变量 x=42 与 pathStyle: bezier',
+      'x=1 y=2 是合法技术示例',
+      'x=42',
+      'x=1 和 y=2 的和是 3。',
+      '用 `x=1 y=2` 与 `shapeKind: circle` 解释样式。',
+      '```txt',
+      'x=1 y=2',
+      'strokeStyle: dashed',
+      '<canvas_context>{"selected":[]}</canvas_context>',
+      '```',
+      '~~~ts',
+      'x=2 y=3',
+      '~~~',
+    ].join('\n')
+    recorder.onEvent({ kind: 'turn-started', turnId, input: '说明变量用法' })
+    for (const text of [...expected, '\n已完成 strokeStyle: dashed x=', '120 y=240']) {
+      recorder.onEvent({ kind: 'text-delta', turnId, text })
+    }
+    recorder.onEvent({ kind: 'text-done', turnId })
+    const restored = new AgentSession('technical', storage).events()
+    const reply = expected + '\n已完成'
+    expect(restored[1]).toMatchObject({ kind: 'assistant', text: reply })
+    expect(deriveSessionView(restored).entries[1]).toMatchObject({
+      kind: 'agent-text',
+      text: reply,
+    })
+    expect(visibleReply(reply)).toBe(reply)
+    expect(buildSessionHistory(restored)[1]).toMatchObject({ role: 'assistant', content: reply })
+  })
+
+  it('只清理明确的协议片段和整行回执，不误删普通 JSON 与相邻的技术说明', () => {
+    const original = [
+      '已完成',
+      'x=300、y=1240，宽380、高120',
+      '位置：x=-12.5px，y=34px',
+      '样式：strokeStyle: dashed，shapeKind: rectangle',
+      '<canvas_context>',
+      '{"selected":[{"id":"internal"}]}',
+      '</canvas_context>',
+      '{"layoutWarnings":[{"kind":"overlap"}]}',
+      'output: {"layoutWarnings":[],"affectedIds":["internal"]}',
+      '{"callId":"c1","toolName":"update_elements","ok":true,"affectedIds":[]}',
+      '虚线目前以 strokeStyle: dashed 和橙色表现。',
+      'x=3 是参数，y=4 是结果。',
+      '{"x":1,"y":2,"shapeKind":"circle"}',
+    ].join('\n')
+    const filtered = visibleReply(original)
+    expect(filtered.split('\n').filter(Boolean)).toEqual([
+      '已完成',
+      '虚线目前以橙色表现。',
+      'x=3 是参数，y=4 是结果。',
+      '{"x":1,"y":2,"shapeKind":"circle"}',
+    ])
+    expect(visibleReply(filtered)).toBe(filtered)
+    const fragment = '<canvas_context>\n{"x":1,"y":2}\n后续解释'
+    expect(visibleReply(fragment)).toBe(fragment)
+    const partialCode = '```ts\nstrokeStyle: dashed\nx=1 y=2'
+    expect(visibleReply(partialCode)).toBe(partialCode)
   })
 
   it('思考耗时从第一段开始累计，刷新后保留，并兼容旧记录', () => {

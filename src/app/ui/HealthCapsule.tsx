@@ -8,6 +8,8 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { CanvasHealthIssue, CanvasHealthIssueKind } from '../../tools/insights/diagnostics'
 
+import { useHealthFixButtons } from './useHealthFixButtons'
+
 export interface HealthCapsuleProps {
   readonly issues: readonly CanvasHealthIssue[]
   readonly visible: boolean
@@ -55,6 +57,8 @@ export function HealthCapsule({
     }
   }, [issues])
 
+  const fixButtons = useHealthFixButtons()
+
   // 胶囊被空闲状态/运行状态卸载时不会触发 mouseleave：卸载时主动清空高亮，
   // 避免画布上残留 amber 高亮与 data-focused（与归因透镜的瞬态高亮约定一致）
   const hoverHandlerRef = useRef(onHoverIssues)
@@ -77,6 +81,7 @@ export function HealthCapsule({
       data-testid="health-capsule"
       data-issue-count={issues.length}
       data-signature={signature}
+      ref={fixButtons}
       role="status"
       aria-live="polite"
       onPointerDown={(event) => event.stopPropagation()}

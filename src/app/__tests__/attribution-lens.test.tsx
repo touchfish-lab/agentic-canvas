@@ -70,13 +70,13 @@ afterEach(() => {
 })
 
 describe('来源默认关闭与显式开启（#195）', () => {
-  it('清空存储冷启动无角标 / 图例，按钮文案为「来源」', () => {
+  it('清空存储冷启动无角标 / 图例，按钮文案为「归属」', () => {
     render(<App autoSyncProviderSettings={false} />)
     expect(screen.queryByTestId('attribution-toggle-btn')).toBeNull()
     fireEvent.doubleClick(screen.getByTestId('toolbar-create-rectangle'))
     const toggle = screen.getByTestId('attribution-toggle-btn')
     expect(toggle.getAttribute('aria-pressed')).toBe('false')
-    expect(toggle.textContent).toBe('来源')
+    expect(toggle.textContent).toBe('归属')
     expect(screen.queryByTestId('attribution-legend')).toBeNull()
     expect(document.querySelector('[data-role="attribution-badge"]')).toBeNull()
     expect(document.querySelector('[data-layer="transient-highlight"]')).toBeNull()

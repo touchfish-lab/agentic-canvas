@@ -7,11 +7,9 @@
  */
 
 import type { AnchorPosition, CanvasElement, ConnectorElement, Point } from '../../shared/element'
-import {
-  computeConnectorEndpoints,
-  computeConnectorPathPoints,
-  resolveConnectorSide,
-} from '../../shared/geometry'
+import { computeConnectorEndpoints, resolveConnectorSide } from '../../shared/geometry'
+import { routeEdge } from '../layout/spatial'
+import { connectorLabelBox, resolveConnectorPath } from '../renderer/connectorPath'
 
 export const CONNECT_SIDES = ['top', 'right', 'bottom', 'left'] as const
 export type ConnectSide = (typeof CONNECT_SIDES)[number]
@@ -154,6 +152,7 @@ export function findConnectorAtPoint(
   connectors: readonly ConnectorElement[],
   point: Point,
   threshold = 10,
+  labelsVisible = true,
 ): ConnectorElement | null {
   let best: { readonly connector: ConnectorElement; readonly dist: number } | null = null
   for (let i = connectors.length - 1; i >= 0; i -= 1) {
@@ -161,12 +160,13 @@ export function findConnectorAtPoint(
     const fromEl = elementMap[conn.fromId]
     const toEl = elementMap[conn.toId]
     if (!fromEl || !toEl) continue
-    const pts = computeConnectorPathPoints(
-      fromEl,
-      toEl,
-      conn.fromAnchor ?? 'auto',
-      conn.toAnchor ?? 'auto',
-    )
+    const pts = routeEdge(conn, elementMap)
+    // 被选中外框挡住时也能点到文字边缘。远景不绘制标签，不能命中隐藏区域。
+    if (labelsVisible && conn.text) {
+      const { mid } = resolveConnectorPath(conn, pts)
+      const { x, y, width, height } = connectorLabelBox(mid, conn.text)
+      if (point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height) return conn
+    }
     for (let seg = 0; seg < pts.length - 1; seg += 1) {
       const dist = distancePointToSegment(point, pts[seg]!, pts[seg + 1]!)
       if (dist <= threshold && (best === null || dist < best.dist)) {

@@ -2,6 +2,7 @@
 
 import type { HarnessEvent, HarnessPlugin } from '../harness/types'
 import { LIVE_STEER_PREFIX } from '../runtime/providers/runtime'
+import { visibleReply } from './visibleReply'
 import type { AgentSession } from './session'
 
 export class SessionRecorder implements HarnessPlugin {
@@ -16,7 +17,7 @@ export class SessionRecorder implements HarnessPlugin {
   }
 
   private flushThinking(turnId: string): void {
-    const text = this.thinkingByTurn.get(turnId) ?? ''
+    const text = visibleReply(this.thinkingByTurn.get(turnId) ?? '')
     const startedAt = this.thinkingStartedAtByTurn.get(turnId)
     const durationMs = startedAt === undefined ? undefined : Math.max(0, Date.now() - startedAt)
     if (text !== '') {
@@ -32,7 +33,7 @@ export class SessionRecorder implements HarnessPlugin {
   }
 
   private flushText(turnId: string): void {
-    const text = this.textByTurn.get(turnId) ?? ''
+    const text = visibleReply(this.textByTurn.get(turnId) ?? '')
     if (text !== '') {
       this.session.append({ kind: 'assistant', turnId, text })
     }

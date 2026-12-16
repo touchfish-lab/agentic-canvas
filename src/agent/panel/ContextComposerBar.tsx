@@ -19,6 +19,7 @@ import {
   type CanvasSkill,
   type MentionedElementRef,
 } from '../skills/catalog'
+import { REFERENCE_LIMIT_HINT } from '../referenceAttachment'
 
 export type ComposerPopupMode = 'closed' | 'context' | 'mentions' | 'skills'
 
@@ -88,34 +89,38 @@ export function ContextChipsRail({
           </button>
         </span>
       )}
-      {autoSelection.map((item) => (
-        <span
-          key={`sel-${item.id}`}
-          className="ctx-chip is-selection-chip"
-          data-testid={`selection-chip-${item.id}`}
-          data-chip-source="selection"
-          onMouseEnter={() => onHoverElement?.(item.id)}
-          onMouseLeave={() => onHoverElement?.(null)}
-        >
-          <span className="ctx-chip-icon" aria-hidden="true">
-            ▣
+      {autoSelection.length > 4 ? (
+        <span className="ctx-chip is-selection">已选 {autoSelection.length} 项</span>
+      ) : (
+        autoSelection.map((item) => (
+          <span
+            key={`sel-${item.id}`}
+            className="ctx-chip is-selection-chip"
+            data-testid={`selection-chip-${item.id}`}
+            data-chip-source="selection"
+            onMouseEnter={() => onHoverElement?.(item.id)}
+            onMouseLeave={() => onHoverElement?.(null)}
+          >
+            <span className="ctx-chip-icon" aria-hidden="true">
+              ▣
+            </span>
+            <span className="ctx-chip-text">{item.label}</span>
+            {onDismissSelection !== undefined && (
+              <button
+                type="button"
+                className="ctx-chip-remove"
+                aria-label={`忽略选区元素 ${item.label}`}
+                onClick={() => {
+                  onHoverElement?.(null)
+                  onDismissSelection(item.id)
+                }}
+              >
+                ×
+              </button>
+            )}
           </span>
-          <span className="ctx-chip-text">{item.label}</span>
-          {onDismissSelection !== undefined && (
-            <button
-              type="button"
-              className="ctx-chip-remove"
-              aria-label={`忽略选区元素 ${item.label}`}
-              onClick={() => {
-                onHoverElement?.(null)
-                onDismissSelection(item.id)
-              }}
-            >
-              ×
-            </button>
-          )}
-        </span>
-      ))}
+        ))
+      )}
       {mentionedElements.map((item) => (
         <span
           key={item.id}
@@ -168,6 +173,7 @@ export interface AddContextPopoverProps {
   readonly onHoverElement?: (id: string | null) => void
   readonly activeSkillId?: string | null
   readonly onSelectSkill: (skill: CanvasSkill) => void
+  readonly onAttachText?: () => void
   readonly onImportCanvasFile?: () => void
   readonly onOpenMermaidStudio?: () => void
   /** 外部由键盘键入 `@query` 或 `/query` 驱动的搜索词 */
@@ -189,6 +195,7 @@ export function AddContextControl({
   onHoverElement,
   activeSkillId = null,
   onSelectSkill,
+  onAttachText,
   onImportCanvasFile,
   onOpenMermaidStudio,
   inlineQuery,
@@ -469,6 +476,20 @@ export function AddContextControl({
             <span className="ctx-menu-meta">{CANVAS_SKILLS.length} 个</span>
           </button>
 
+          {onAttachText && (
+            <button
+              type="button"
+              role="menuitem"
+              className="ctx-menu-item"
+              title={REFERENCE_LIMIT_HINT}
+              onClick={() => {
+                onModeChange('closed')
+                onAttachText()
+              }}
+            >
+              附加代码 / 文本文件
+            </button>
+          )}
           {onImportCanvasFile !== undefined && (
             <button
               type="button"
@@ -492,7 +513,7 @@ export function AddContextControl({
                   <path d="M12 15V3M7 8l5-5 5 5M4 21h16" />
                 </svg>
               </span>
-              <span className="ctx-menu-label">导入画布 / 复现包</span>
+              <span className="ctx-menu-label">导入画布文档 / 复现包（画布 JSON 或 Mermaid）</span>
               <span className="ctx-menu-meta">.json</span>
             </button>
           )}

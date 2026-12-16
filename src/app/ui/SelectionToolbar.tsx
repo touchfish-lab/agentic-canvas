@@ -22,6 +22,7 @@ import { CopyIcon, HistoryIcon, MoreHorizontalIcon, SparklesIcon, TrashIcon } fr
 import { withShortcutHint } from '../shortcutLabel'
 import {
   computeMultiAlignUpdates,
+  layoutSelection,
   computeSizeMatchUpdates,
   computeTidyArrangeUpdates,
   type ElementPatchUpdate,
@@ -40,6 +41,8 @@ import {
 } from './selectionToolbarLayout'
 
 export interface SelectionToolbarProps {
+  readonly onAfterLayout?: () => void
+  readonly visibleElements?: readonly CanvasElement[]
   readonly selectedElements: readonly CanvasElement[]
   readonly onUpdateElements: (updates: readonly ElementPatchUpdate[]) => void
   readonly onDuplicateSelected: () => void
@@ -70,6 +73,8 @@ interface OverflowMenuItem {
 
 function SelectionToolbarContent({
   selectedElements,
+  onAfterLayout,
+  visibleElements = selectedElements,
   onUpdateElements,
   onDuplicateSelected,
   onDeleteSelected,
@@ -93,9 +98,7 @@ function SelectionToolbarContent({
   const connectorSelection = selectedElements.filter(
     (el): el is ConnectorElement => el.type === 'connector',
   )
-  const nodeSelection = selectedElements.filter(
-    (el) => el.type !== 'connector' && el.type !== 'scene',
-  )
+  const nodeSelection = layoutSelection(selectedElements)
   const firstId = selectedElements[0]!.id
   const visibility = resolveToolbarVisibility(collapseLevel)
 
@@ -115,19 +118,19 @@ function SelectionToolbarContent({
     )
   }
 
+  // 即使当前已经对齐，也可能只有部分选区在视口内。空排版不写事务，照常检查视野。
+  const commitLayout = (updates: readonly ElementPatchUpdate[]) => {
+    if (updates.length > 0) onUpdateElements(updates)
+    onAfterLayout?.()
+  }
   const alignSelection = (mode: MultiAlignMode) => {
-    const updates = computeMultiAlignUpdates(nodeSelection, mode)
-    if (updates.length > 0) onUpdateElements(updates)
+    commitLayout(computeMultiAlignUpdates(nodeSelection, mode))
   }
-
   const matchSelectionSize = (mode: SizeMatchMode) => {
-    const updates = computeSizeMatchUpdates(nodeSelection, mode)
-    if (updates.length > 0) onUpdateElements(updates)
+    commitLayout(computeSizeMatchUpdates(nodeSelection, mode))
   }
-
   const tidySelection = (mode: TidyArrangeMode) => {
-    const updates = computeTidyArrangeUpdates(nodeSelection, mode)
-    if (updates.length > 0) onUpdateElements(updates)
+    commitLayout(computeTidyArrangeUpdates(selectedElements, mode, { visibleElements }))
   }
 
   // 从全部内联开始重新适配。在 ResizeObserver 回调里同步完成,中间状态不会画到屏幕上
@@ -386,7 +389,12 @@ function SelectionToolbarContent({
         aria-label="选中元素快捷操作"
         ref={toolbarRef}
       >
-        <span className="selbar-count">已选 {selectedElements.length}</span>
+        <span className="selbar-count">
+          已选 {selectedElements.length}
+          {nodeSelection.length >= 2 && nodeSelection.length !== selectedElements.length
+            ? ` · 可排版 ${nodeSelection.length}`
+            : ''}
+        </span>
 
         {connectorSelection.length > 0 && nodeSelection.length === 0 && (
           <ConnectorToolbarSection
@@ -522,6 +530,8 @@ function SelectionToolbarContent({
 
       {visibility.secondaryInline && nodeSelection.length >= 2 && layoutOpen && (
         <MultiLayoutPopover
+          total={selectedElements.length}
+          onClose={() => setLayoutOpen(false)}
           nodeCount={nodeSelection.length}
           onAlign={alignSelection}
           onMatchSize={matchSelectionSize}

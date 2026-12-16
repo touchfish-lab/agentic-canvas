@@ -8,9 +8,10 @@
  */
 
 import { StrictMode, type ReactNode } from 'react'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentSession } from '../../session/session'
+import { agentSessionStorageKey } from '../../session/storage'
 import {
   CANVAS_AGENT_LOCK_PREFIX,
   CANVAS_AGENT_LOCK_TTL_MS,
@@ -56,6 +57,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
 })
@@ -138,17 +140,21 @@ describe('useAgentHarness 租约接线', () => {
       name: 'clip.png',
     }
 
+    const firstStarted = vi.fn()
+    const duplicateStarted = vi.fn()
     let firstPromise: Promise<void> | undefined
     act(() => {
-      firstPromise = result.current.send('请根据图片整理要点', [sampleImage])
+      firstPromise = result.current.send('请根据图片整理要点', [sampleImage], firstStarted)
     })
 
     await waitFor(() => {
       expect(result.current.notice).toBe('正在本地解析图片与提取文字…')
     })
 
+    expect(result.current.preparing).toBe(true)
+    expect(firstStarted).not.toHaveBeenCalled()
     await act(async () => {
-      await result.current.send('重复发送')
+      await result.current.send('重复发送', [], duplicateStarted)
     })
     expect(result.current.notice).toBe('上一轮附件仍在处理，请稍候')
 
@@ -159,8 +165,105 @@ describe('useAgentHarness 租约接线', () => {
     await waitFor(() => {
       expect(sentInputs).toHaveLength(1)
     })
+    expect(firstStarted).toHaveBeenCalledTimes(1)
+    expect(duplicateStarted).not.toHaveBeenCalled()
+    expect(result.current.preparing).toBe(false)
     expect(sentInputs[0]).toContain('[local_image_context]')
     expect(result.current.notice).toBeNull()
+  })
+
+  it('本地读图期间失去租约，发送回调和用户消息都等待下一次有效提交', async () => {
+    vi.stubEnv('VITE_AGENT_OCR', 'off')
+    const deps = createDeps(createRuntime([{ kind: 'turn-done' }]), neverCalledTool())
+    const { result } = renderHook(() => useAgentHarness(deps, CANVAS_ID, 'local'))
+    const onStarted = vi.fn()
+    const images = [{ mediaType: 'image/png' as const, data: 'AAAA', name: 'clip.png' }]
+    await act(async () => {
+      const pending = result.current.send('读这张图', images, onStarted)
+      window.localStorage.setItem(
+        lockKey(),
+        JSON.stringify({ owner: 'other-tab', expiresAt: Date.now() + CANVAS_AGENT_LOCK_TTL_MS }),
+      )
+      await pending
+    })
+    expect(result.current.locked).toBe(true)
+    expect(result.current.notice).toContain('本轮输入未发送')
+    expect(result.current.preparing).toBe(false)
+    expect(result.current.entries).toHaveLength(0)
+    expect(onStarted).not.toHaveBeenCalled()
+    window.localStorage.removeItem(lockKey())
+    await act(async () => {
+      await result.current.send('读这张图', images, onStarted)
+    })
+    expect(onStarted).toHaveBeenCalledTimes(1)
+    expect(result.current.entries.filter((entry) => entry.kind === 'user')).toHaveLength(1)
+  })
+
+  it('确认回调与本地用户记录同步，重复点击和重试都不能重复消费草稿', async () => {
+    const deps = createDeps(createRuntime([{ kind: 'turn-done' }]), neverCalledTool())
+    const { result } = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    const recorded: string[] = []
+    const onStarted = () =>
+      recorded.push(window.localStorage.getItem(agentSessionStorageKey(CANVAS_ID)) ?? '')
+    await act(async () => {
+      const pending = result.current.send('首次已确认', [], onStarted)
+      expect(recorded).toHaveLength(1)
+      expect(recorded[0]).toContain('首次已确认')
+      await result.current.send('重复输入', [], onStarted)
+      await pending
+      await result.current.retry()
+    })
+    expect(recorded).toHaveLength(1)
+    expect(result.current.entries.filter((entry) => entry.kind === 'user')).toHaveLength(1)
+  })
+
+  it('多行输入发送与重试保留首行缩进和末尾换行，恢复的历史不重复用户正文', async () => {
+    const raw = '    const stage = {\n\tready: true,\n\n    }  \n'
+    const runtime = createRuntime([{ kind: 'turn-done' }])
+    const converse = vi.spyOn(runtime, 'converse')
+    const deps = createDeps(runtime, neverCalledTool())
+    const first = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    await act(async () => {
+      await first.result.current.send(' \n\t\n')
+      await first.result.current.send(raw)
+      await first.result.current.retry()
+    })
+    expect(converse.mock.calls.map(([input]) => input.message)).toEqual([raw, raw])
+    expect(first.result.current.entries.filter((e) => e.kind === 'user')).toEqual([
+      expect.objectContaining({ text: raw }),
+    ])
+    first.unmount()
+    const next = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    expect(next.result.current.entries.filter((e) => e.kind === 'user')).toEqual([
+      expect.objectContaining({ text: raw }),
+    ])
+    await act(async () => {
+      await next.result.current.retry()
+    })
+    expect(converse.mock.calls.map(([input]) => input.message)).toEqual([raw, raw, raw])
+  })
+
+  it('读图期间离开画布不重新抢锁或在卸载后发送', async () => {
+    vi.stubEnv('VITE_AGENT_OCR', 'off')
+    const runtime = createRuntime([{ kind: 'turn-done' }])
+    const converse = vi.spyOn(runtime, 'converse')
+    const deps = createDeps(runtime, neverCalledTool())
+    const { result, unmount } = renderHook(() => useAgentHarness(deps, CANVAS_ID, 'local'))
+    const started = vi.fn()
+    let pending: Promise<void> | undefined
+    act(() => {
+      pending = result.current.send(
+        '尚未处理完成',
+        [{ mediaType: 'image/png', data: 'AAAA', name: 'clip.png' }],
+        started,
+      )
+    })
+    expect(result.current.preparing).toBe(true)
+    unmount()
+    await pending
+    expect(converse).not.toHaveBeenCalled()
+    expect(started).not.toHaveBeenCalled()
+    expect(window.localStorage.getItem(lockKey())).toBeNull()
   })
 
   it('自动应用模式下对 summarize_canvas_history 与 inspect_canvas 跳过 dryRun 确认直接执行', async () => {

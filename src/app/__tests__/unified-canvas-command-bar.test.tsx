@@ -312,7 +312,7 @@ describe('统一画布指令栏（#192）', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
       attempt += 1
       capturedRequestBodies.push(String(init?.body ?? ''))
-      if (attempt === 1) {
+      if (attempt <= 2) {
         return new Response(JSON.stringify({ error: { message: 'temporary 503' } }), {
           status: 503,
           headers: { 'content-type': 'application/json' },
@@ -605,7 +605,7 @@ describe('统一画布指令栏（#192）', () => {
     let attempts = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       attempts += 1
-      if (attempts === 1) {
+      if (attempts <= 2) {
         return new Response(JSON.stringify({ error: { message: 'upstream interrupted' } }), {
           status: 502,
           headers: { 'content-type': 'application/json' },
@@ -657,7 +657,7 @@ describe('统一画布指令栏（#192）', () => {
     fireEvent.click(retryBtn)
 
     await waitFor(() => {
-      expect(attempts).toBe(2)
+      expect(attempts).toBe(3)
       expect(screen.queryByTestId('command-bar-error-banner')).toBeNull()
     })
   })

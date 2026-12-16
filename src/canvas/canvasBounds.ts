@@ -8,6 +8,8 @@
 
 import type { CanvasElement } from '../shared/element'
 import type { BoundingBox } from '../shared/geometry'
+import { routeEdge } from './layout/spatial'
+import { connectorLabelBox, resolveConnectorPath } from './renderer/connectorPath'
 
 export const DEFAULT_CANVAS_WIDTH = 1200
 export const DEFAULT_CANVAS_HEIGHT = 800
@@ -23,36 +25,54 @@ function snapUp(value: number): number {
   return Math.ceil(value / EXPAND_STEP) * EXPAND_STEP
 }
 
-/** 按全部可见元素（不含 scene 元数据句柄）计算画布表面包围盒 */
-export function computeCanvasSurfaceBounds(elements: readonly CanvasElement[]): BoundingBox {
+/** 连线的存储位置可能只是占位。按实际绘制路径和标签计入内容范围。 */
+export function collectContentBox(elements: readonly CanvasElement[]): BoundingBox | null {
+  const map = Object.fromEntries(elements.map((el) => [el.id, el]))
   let minX = Number.POSITIVE_INFINITY
   let minY = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
   let maxY = Number.NEGATIVE_INFINITY
 
+  function include({ x, y, width, height }: BoundingBox) {
+    const right = x + width
+    const bottom = y + height
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(right) ||
+      !Number.isFinite(bottom) ||
+      width < 0 ||
+      height < 0
+    )
+      return
+    minX = Math.min(minX, x)
+    minY = Math.min(minY, y)
+    maxX = Math.max(maxX, right)
+    maxY = Math.max(maxY, bottom)
+  }
   for (const el of elements) {
     if (el.type === 'scene') continue
-    const x1 = el.position.x
-    const y1 = el.position.y
-    const x2 = x1 + Math.max(0, el.size.width)
-    const y2 = y1 + Math.max(0, el.size.height)
-    if (
-      !Number.isFinite(x1) ||
-      !Number.isFinite(y1) ||
-      !Number.isFinite(x2) ||
-      !Number.isFinite(y2)
-    ) {
-      continue
-    }
-    if (x1 < minX) minX = x1
-    if (y1 < minY) minY = y1
-    if (x2 > maxX) maxX = x2
-    if (y2 > maxY) maxY = y2
+    if (el.type === 'connector' && map[el.fromId] && map[el.toId]) {
+      const { bbox, mid } = resolveConnectorPath(el, routeEdge(el, map))
+      include(bbox)
+      if (el.text) include(connectorLabelBox(mid, el.text))
+    } else include({ ...el.position, ...el.size })
   }
+  if (!Number.isFinite(minX)) return null
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+}
 
-  if (!Number.isFinite(minX)) {
-    return { x: 0, y: 0, width: DEFAULT_CANVAS_WIDTH, height: DEFAULT_CANVAS_HEIGHT }
-  }
+export function computeCanvasSurfaceBounds(elements: readonly CanvasElement[]): BoundingBox {
+  return canvasSurfaceFromBox(collectContentBox(elements))
+}
+
+/** 复用已计算的内容范围，避免适配与扩张重复执行连线绕行搜索。 */
+export function canvasSurfaceFromBox(content: BoundingBox | null): BoundingBox {
+  if (!content) return { x: 0, y: 0, width: DEFAULT_CANVAS_WIDTH, height: DEFAULT_CANVAS_HEIGHT }
+  const minX = content.x
+  const minY = content.y
+  const maxX = content.x + content.width
+  const maxY = content.y + content.height
 
   const left = minX < 0 ? snapDown(minX - EXPAND_PADDING) : 0
   const top = minY < 0 ? snapDown(minY - EXPAND_PADDING) : 0

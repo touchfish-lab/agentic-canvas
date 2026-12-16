@@ -1,4 +1,5 @@
 import { ComposerDraftContext, useComposerDraft } from '../agent/panel/useComposerDraft'
+import { countDeletions } from '../agent/panel/deleteApproval'
 import { buildProviderModelScopeKey, sanitizeModelList } from './modelConfigPreference'
 import type { ModelOptionGroup } from '../agent/panel/ComposerControls'
 /**
@@ -22,7 +23,8 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { createCanvasStore, deriveAuditTrail, hydrateStoreTransactions } from '../canvas'
-import { computeCanvasSurfaceBounds } from '../canvas/canvasBounds'
+import { canvasSurfaceFromBox } from '../canvas/canvasBounds'
+import { routeEdge } from '../canvas/layout/spatial'
 import type { AuditLogEntry } from '../canvas/auditTrail'
 import { describeElements } from '../canvas/elementDisplayName'
 import {
@@ -39,7 +41,9 @@ import {
 } from '../canvas/renderer/CanvasView'
 import { resolveLod } from '../canvas/renderer/lod'
 import { sceneChildrenBox } from '../canvas/renderer/sceneFrame'
-import { resolveConnectorPath } from '../canvas/renderer/connectorPath'
+import { useLayoutElements } from '../canvas/renderer/useLayoutElements'
+import { connectorLabelFont } from '../canvas/layout/connectorGeometry'
+import { connectorLabelBox, resolveConnectorPath } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
 import {
@@ -108,7 +112,13 @@ import {
   saveCanvasPromptQueue,
   type CanvasPrompt,
 } from './canvasPromptQueue'
-import { loadAgentMode, resolveAgentMode, saveAgentMode, type AgentMode } from './modePreference'
+import {
+  AGENT_MODE_KEY,
+  loadAgentMode,
+  resolveAgentMode,
+  saveAgentMode,
+  type AgentMode,
+} from './modePreference'
 import {
   buildRuntimeFromServerSettings,
   activateProviderProfile,
@@ -146,7 +156,7 @@ import {
   resolveSpawnAnchor,
   type SpawnViewport,
 } from './elementSpawn'
-import { computeConnectorPathPoints, type BoundingBox } from '../shared/geometry'
+import type { BoundingBox } from '../shared/geometry'
 import { createId } from '../shared/id'
 import { DEFAULT_DOCUMENT_STORAGE_KEY, LocalStorageNamespaceAdapter } from '../shared/persistence'
 import type { CanvasStore } from '../shared/store'
@@ -277,7 +287,7 @@ const ATTRIBUTION_PREF_KEY = 'ac::canvas::attribution::v1'
 const VIEWPORT_FIT_MAX_ATTEMPTS = 30
 /** 首次进入工作台的快捷键提示自动消失的时长(毫秒) */
 const SHORTCUTS_HINT_DURATION_MS = 10_000
-const MIN_VIEWPORT_SCALE = 0.25
+const MIN_VIEWPORT_SCALE = 0.1
 const MAX_VIEWPORT_SCALE = 2.5
 const MIN_RIGHT_WIDTH = 300
 const MAX_RIGHT_WIDTH = 520
@@ -422,9 +432,12 @@ function ActiveHarnessProvider({
   })
 
   const sendWithMentionMemory = useCallback<UseAgentHarnessResult['send']>(
-    (text, images) => {
-      retryTracker.recordSend(mentionHolder.get())
-      return rawHarness.send(text, images)
+    (text, images, onStarted) => {
+      const ids = mentionHolder.get()
+      return rawHarness.send(text, images, () => {
+        retryTracker.recordSend(ids)
+        onStarted?.()
+      })
     },
     [mentionHolder, rawHarness, retryTracker],
   )
@@ -677,7 +690,7 @@ function useCanvasScale(
 }
 
 /**
- * 「适应」进入内容适配态(有元素超出画板)后, 随舞台尺寸变化重新计算缩放与平移并经 applyFit 写回视图,
+ * 「适应」进入内容适配态(画布非空)后, 随舞台尺寸变化重新计算缩放与平移并经 applyFit 写回视图,
  * 与原先按画板自适应跟随舞台尺寸的行为一致(窗口缩放、右侧舱折叠等)。
  * 适配目标只在点击「适应」时确定, 之后元素增删不会自行改变视图。
  */
@@ -686,6 +699,7 @@ function useContentFit(
   contentBox: BoundingBox | null,
   enabled: boolean,
   applyFit: (fit: ContentFitResult) => void,
+  overlayKey: string,
 ): void {
   useEffect(() => {
     if (!enabled || contentBox === null) return
@@ -698,12 +712,27 @@ function useContentFit(
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
     observer?.observe(element)
+    const shell = element.closest('.workspace-body') ?? element
+    shell
+      .querySelectorAll(
+        '.viewport-bar,.canvas-command-bar,.workbench-drawer,.canvas-minimap,.shortcuts-hint-toast',
+      )
+      .forEach((el) => observer?.observe(el))
+    // 抽屉入场时视觉坐标仍在变化，结束后按最终布局复核。
+    const settle = (e: Event) => {
+      if (e.target instanceof Element && e.target.matches('.workbench-drawer,.canvas-command-bar'))
+        update()
+    }
+    shell.addEventListener('transitionend', settle)
+    shell.addEventListener('animationend', settle)
     window.addEventListener('resize', update)
     return () => {
       observer?.disconnect()
+      shell.removeEventListener('transitionend', settle)
+      shell.removeEventListener('animationend', settle)
       window.removeEventListener('resize', update)
     }
-  }, [stageRef, contentBox, enabled, applyFit])
+  }, [stageRef, contentBox, enabled, applyFit, overlayKey])
 }
 
 /** 自下而上累加 offsetLeft / offsetTop, 得到元素相对祖先的未变换布局位置; 链路不通时返回 null */
@@ -894,19 +923,51 @@ function collectStageOccluders(stage: HTMLElement): BoundingBox[] {
 }
 
 /** 读取舞台实时布局, 计算让全部元素完整进入视野的「适应」视图; 无布局时返回 null */
+function measureFitArea(stage: HTMLElement): BoundingBox {
+  const rect = stage.getBoundingClientRect()
+  let { left, right, top, bottom } = rect
+  const style = window.getComputedStyle(stage)
+  top += Number.parseFloat(style.paddingTop) || 0
+  bottom -= Number.parseFloat(style.paddingBottom) || 0
+  const shell = stage.closest('.workspace-body') ?? stage
+  for (const node of shell.querySelectorAll(
+    '.shortcuts-hint-toast,.viewport-restore-btn,.canvas-minimap,.floating-toolbar,.zoom-pill,.workbench-drawer,.canvas-command-bar,.change-receipt-bar,.selection-toolbar',
+  )) {
+    const box = node.getBoundingClientRect()
+    if (
+      !box.width ||
+      !box.height ||
+      box.left >= rect.right ||
+      box.right <= rect.left ||
+      box.top >= rect.bottom ||
+      box.bottom <= rect.top
+    )
+      continue
+    if (node.matches('.floating-toolbar')) left = Math.max(left, box.right)
+    else if (node.matches('.workbench-drawer')) right = Math.min(right, box.left)
+    else if (node.matches('.canvas-command-bar') || box.top > rect.top + rect.height / 2)
+      bottom = Math.min(bottom, box.top)
+    else top = Math.max(top, box.bottom)
+  }
+  return { x: left, y: top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) }
+}
+
 function measureContentFit(
   stage: HTMLElement,
   contentBox: BoundingBox | null,
 ): ContentFitResult | null {
   const layout = measureStageLayout(stage)
   if (layout === null) return null
+  const safeArea = measureFitArea(stage)
   return fitViewportToContent({
     layout,
+    safeArea,
+    margin: 14,
     contentBox,
     canvasSize: CANVAS_SIZE,
     occluders: collectStageOccluders(stage),
-    minScale: MIN_VIEWPORT_SCALE,
-    maxScale: MAX_VIEWPORT_SCALE,
+    minScale: 0.01,
+    maxScale: 1,
   })
 }
 
@@ -934,6 +995,17 @@ function clampDeltaTowardsRange(current: number, delta: number, min: number, max
   if (delta < 0) return Math.min(current, Math.max(min, next))
   if (delta > 0) return Math.max(current, Math.min(max, next))
   return current
+}
+
+/** 按钮、链接等控件自行处理激活键，避免全局删除确认和平移手势抢先触发。 */
+function hasKeyboardAction(target: EventTarget | null): boolean {
+  if (target instanceof HTMLElement && target.tabIndex >= 0) return true
+  return (
+    target instanceof Element &&
+    !!target.closest(
+      'button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="switch"], [role="option"]',
+    )
+  )
 }
 
 function measureWheelPanLimits(
@@ -1187,6 +1259,14 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       .then((next) => {
         if (!cancelled && settingsReqSeqRef.current === reqSeq && next !== null) {
           setServerProviderSettings(next)
+          if (next.configured) {
+            try {
+              if (window.localStorage.getItem(AGENT_MODE_KEY) === null)
+                setModePreference({ mode: 'real' })
+            } catch {
+              /* 偏好不可读时保持离线 */
+            }
+          }
         }
       })
       .finally(() => {
@@ -1984,6 +2064,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     <TooltipProvider delayDuration={350}>
       <div
         ref={appRef}
+        data-search-ready={
+          serverProviderSettings?.webSearch?.enabled && serverProviderSettings.webSearch.configured
+        }
         className={`app-shell is-workspace${sidebarCollapsed ? ' has-collapsed-sidebar' : ''}${view === 'canvas' && zenMode ? ' is-zen-mode' : ''}${effectiveTheme === 'dark' ? ' is-dark-workspace is-dark-theme' : ''}`}
         data-theme={effectiveTheme}
         data-preset={activePreset.id}
@@ -2552,11 +2635,13 @@ function WorkspaceShell({
   } | null>(null)
 
   const elements = Object.values(snapshot.document.elements)
-  // 画布表面随内容四向自动扩张（默认保底 1200×800，超出边界与负坐标自动延展，永不裁切）
-  const canvasSurface = useMemo(
-    () => computeCanvasSurfaceBounds(Object.values(snapshot.document.elements)),
-    [snapshot.document],
+  // 画布扩张、视口适应与滚轮平移共享同一份内容范围（含绕行连线及标签）。
+  const layoutElements = useLayoutElements(snapshot.document.elements)
+  const contentBox = useMemo(
+    () => collectContentBox(Object.values(layoutElements)),
+    [layoutElements],
   )
+  const canvasSurface = useMemo(() => canvasSurfaceFromBox(contentBox), [contentBox])
   // 默认自动缩放始终以标准首屏画幅为基准：画布表面向外扩张时不突然改变当前缩放比例，由「适应」或视野跟随平滑响应
   const autoFitScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, view === 'canvas')
   const effectiveScale = manualScale ?? autoFitScale
@@ -2719,7 +2804,7 @@ function WorkspaceShell({
     }, 0)
   }, [clearGlowTimer, clearReceiptTimer, harness.busy, store])
 
-  // 批量删除原地确认挂起时，捕获阶段监听 Enter / Esc（焦点在可编辑控件内时不拦截）
+  // 批量删除挂起时仅接管空白区域的 Enter，不能把「取消」按钮的键盘操作变成批准。
   useEffect(() => {
     if (view !== 'canvas' || harness.pendingApproval === null) return
     const isEditableTarget = (target: EventTarget | null): boolean =>
@@ -2729,9 +2814,21 @@ function WorkspaceShell({
         (target as HTMLElement).isContentEditable,
       )
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || hasOpenModal() || isEditableTarget(event.target)) return
+      if (event.key === 'Enter' && (event.repeat || event.isComposing || event.keyCode === 229)) {
+        event.preventDefault()
+        return
+      }
       if (event.isComposing || event.keyCode === 229) return
-      if (isEditableTarget(event.target)) return
       if (event.key === 'Enter') {
+        if (
+          hasKeyboardAction(event.target) ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        )
+          return
         event.preventDefault()
         event.stopPropagation()
         harness.approvePendingTool()
@@ -2748,11 +2845,6 @@ function WorkspaceShell({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [harness, view])
 
-  // 全部元素的包围盒(画板坐标): 「适应」与滚轮平移范围的依据
-  const contentBox = useMemo(
-    () => collectContentBox(Object.values(snapshot.document.elements)),
-    [snapshot.document],
-  )
   // 允许到达的内容区域: 默认画板与全部真实元素的并集(用于滚轮平移边界，到头时不把内容整块移丢)
   const viewportRegion = useMemo<BoundingBox>(() => {
     const box = contentBox
@@ -2770,7 +2862,13 @@ function WorkspaceShell({
     setManualScale(fit.scale)
     setPanOffset(fit.pan)
   }, [])
-  useContentFit(stageRef, fitContentBox, view === 'canvas', applyContentFit)
+  useContentFit(
+    stageRef,
+    fitContentBox,
+    view === 'canvas',
+    applyContentFit,
+    `${rightCollapsed}-${rightWidth}-${shortcutsHintVisible}-${showReceipt}`,
+  )
 
   /** 用户主动缩放 / 平移视图后退出内容适配态(缩放与平移已是当前值, 视图不会跳动) */
   const leaveContentFit = useCallback(() => {
@@ -3221,10 +3319,10 @@ function WorkspaceShell({
 
   // 首次提示只在画布视图里出现;出现后到时自动消失,并同样记为已看过
   useEffect(() => {
-    if (!shortcutsHintVisible || view !== 'canvas') return
+    if (!shortcutsHintVisible || view !== 'canvas' || harness.pendingApproval !== null) return
     const timer = window.setTimeout(dismissShortcutsHint, SHORTCUTS_HINT_DURATION_MS)
     return () => window.clearTimeout(timer)
-  }, [dismissShortcutsHint, shortcutsHintVisible, view])
+  }, [dismissShortcutsHint, shortcutsHintVisible, view, harness.pendingApproval])
 
   // Space 按住平移视口支持
   useEffect(() => {
@@ -3236,7 +3334,7 @@ function WorkspaceShell({
     const onKeyDown = (event: KeyboardEvent) => {
       // 页面存在打开的模态弹窗时不处理画布快捷键(只看页面状态,不依赖焦点位置)
       if (hasOpenModal()) return
-      if (event.code === 'Space' && !isEditable(event.target)) {
+      if (event.code === 'Space' && !isEditable(event.target) && !hasKeyboardAction(event.target)) {
         event.preventDefault()
         if (!event.repeat) setSpacePressed(true)
       }
@@ -3660,6 +3758,13 @@ function WorkspaceShell({
   }
 
   const adjustZoom = (delta: number) => {
+    // 在远景与中景之间保留常用的 25% 档。
+    if (
+      (effectiveScale === 0.3 && delta < 0) ||
+      (effectiveScale === 0.2 && delta > 0) ||
+      effectiveScale === 0.25
+    )
+      delta /= 2
     const next = Math.min(
       MAX_VIEWPORT_SCALE,
       Math.max(MIN_VIEWPORT_SCALE, Math.round((effectiveScale + delta) * 20) / 20),
@@ -3709,6 +3814,24 @@ function WorkspaceShell({
   const handleRestoreReadableZoom = () => {
     startMotion()
     leaveContentFit()
+    const stage = stageRef.current
+    const layout = measureStageLayout(stage)
+    if (layout && stage && contentBox) {
+      const scale = Math.max(autoFitScale, READABLE_SCALE_FLOOR)
+      const fit = fitViewportToContent({
+        layout,
+        contentBox,
+        canvasSize: CANVAS_SIZE,
+        minScale: scale,
+        maxScale: scale,
+        safeArea: measureFitArea(stage),
+      })
+      if (fit) {
+        setManualScale(scale)
+        setPanOffset(fit.pan)
+        return
+      }
+    }
     setManualScale(null)
     setPanOffset({ x: 0, y: 0 })
   }
@@ -3725,14 +3848,11 @@ function WorkspaceShell({
     open()
   }
 
-  /**
-   * 「适应」= 看到全部内容: 没有元素或元素都在画板内时与原先一致(按画板适配、平移归零, 不放大视图);
-   * 有元素超出画板时按「画板 ∪ 内容」缩放并居中, 同时进入内容适配态, 舞台尺寸变化时重新适配。
-   */
+  // 空画布按画板适配，其余按可用区域居中显示全部内容。
   const handleFitViewport = () => {
     const stage = stageRef.current
     const fit = stage === null ? null : measureContentFit(stage, contentBox)
-    const fitsContent = fit !== null && fit.exceedsArtboard
+    const fitsContent = fit !== null && contentBox !== null
     setFitContentBox(fitsContent ? contentBox : null)
     startMotion()
     setManualScale(fitsContent ? fit.scale : null)
@@ -3744,6 +3864,28 @@ function WorkspaceShell({
   useEffect(() => {
     fitViewportRef.current = handleFitViewport
   })
+
+  // 等待选区和工具条完成本次排版。已在安全区内时保留当前缩放与平移。
+  const fitAfterLayout = () => {
+    requestAnimationFrame(() => {
+      const stage = stageRef.current
+      if (!stage) return
+      const safe = measureFitArea(stage)
+      const outside = Array.from(stage.querySelectorAll('.canvas-frame [data-element-id]')).some(
+        (el) => {
+          const b = el.getBoundingClientRect()
+          return (
+            b.width > 0 &&
+            (b.left < safe.x ||
+              b.right > safe.x + safe.width ||
+              b.top < safe.y ||
+              b.bottom > safe.y + safe.height)
+          )
+        },
+      )
+      if (outside) fitViewportRef.current()
+    })
+  }
 
   /**
    * 演示画布加载后按内容适配一次(issue #151)。展示页打开期间工作台没有挂载,请求由 App 层记下、
@@ -3939,23 +4081,20 @@ function WorkspaceShell({
       return
     }
     if (element.type === 'connector') {
-      const fromEl = docElements[element.fromId]
-      const toEl = docElements[element.toId]
-      if (!fromEl || !toEl) return
-      const pts = computeConnectorPathPoints(
-        fromEl,
-        toEl,
-        element.fromAnchor ?? 'auto',
-        element.toAnchor ?? 'auto',
-      )
-      const mid = resolveConnectorPath(element, pts).mid
+      if (!docElements[element.fromId] || !docElements[element.toId]) return
+      const { mid } = resolveConnectorPath(element, routeEdge(element, docElements))
+      // 与已绘制的标签对齐。画板可向四周扩张，不能钳回初始 1200×800。
+      const { x, y, width, height } = canvasSurface
+      const label = element.text && connectorLabelBox(mid, element.text)
+      const centerY = label ? label.y + label.height / 2 : mid.y
+      const size = { width: Math.max(160, label ? label.width : 0), height: 38 }
       setEditorPoint({
-        x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
-        y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
+        x: Math.min(Math.max(x + 8, mid.x - size.width / 2), x + width - size.width - 8),
+        y: Math.min(Math.max(y + 8, centerY - size.height / 2), y + height - size.height - 8),
       })
       setEditorTargetId(id)
       setEditorInitialText(element.text ?? '')
-      setEditorSize({ width: 160, height: 38 })
+      setEditorSize(size)
       setEditorAlign('center')
       setEditorFontSize(12)
       setEditorAllowEmpty(true)
@@ -3987,8 +4126,8 @@ function WorkspaceShell({
     const canvasPoint: Point =
       frameRect !== undefined && effectiveScale > 0
         ? {
-            x: Math.round((event.clientX - frameRect.left) / effectiveScale),
-            y: Math.round((event.clientY - frameRect.top) / effectiveScale),
+            x: canvasSurface.x + Math.round((event.clientX - frameRect.left) / effectiveScale),
+            y: canvasSurface.y + Math.round((event.clientY - frameRect.top) / effectiveScale),
           }
         : { x: Math.round(CANVAS_WIDTH / 2), y: Math.round(CANVAS_HEIGHT / 2) }
     const targetGroup =
@@ -5320,50 +5459,7 @@ function WorkspaceShell({
       commitBatchUpdates([{ elementId: connectorId, patch }])
     },
   )
-  const canvas_onElementDoubleClick = useCanvasHandler<'onElementDoubleClick'>((id) => {
-    const docElements = store.getDocument().elements
-    const element = docElements[id]
-    if (element === undefined || element.type === 'image' || element.type === 'scene') {
-      return
-    }
-    if (element.type === 'connector') {
-      const fromEl = docElements[element.fromId]
-      const toEl = docElements[element.toId]
-      if (!fromEl || !toEl) return
-      const pts = computeConnectorPathPoints(
-        fromEl,
-        toEl,
-        element.fromAnchor ?? 'auto',
-        element.toAnchor ?? 'auto',
-      )
-      const mid = resolveConnectorPath(element, pts).mid
-      setEditorPoint({
-        x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
-        y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
-      })
-      setEditorTargetId(id)
-      setEditorInitialText(element.text ?? '')
-      setEditorSize({ width: 160, height: 38 })
-      setEditorAlign('center')
-      setEditorFontSize(12)
-      setEditorAllowEmpty(true)
-      return
-    }
-    const isShape = element.type === 'shape'
-    setEditorPoint({
-      x: element.position.x + (isShape ? 4 : 0),
-      y: element.position.y + (isShape ? 4 : 0),
-    })
-    setEditorTargetId(id)
-    setEditorInitialText(element.text)
-    setEditorSize({
-      width: Math.max(40, element.size.width - (isShape ? 8 : 0)),
-      height: Math.max(30, element.size.height - (isShape ? 8 : 0)),
-    })
-    setEditorAlign(element.type === 'shape' ? 'center' : (element.style.textAlign ?? 'left'))
-    setEditorFontSize(element.style.fontSize ?? 14)
-    setEditorAllowEmpty(isShape)
-  })
+  const canvas_onElementDoubleClick = useCanvasHandler<'onElementDoubleClick'>(openElementEditor)
   const canvas_onDeleteSelected = useCanvasHandler<'onDeleteSelected'>(handleDeleteSelected)
   const publishSidebar = useContext(SidebarSlot)
   const sidebar = (
@@ -5884,6 +5980,10 @@ function WorkspaceShell({
                         initialValue={editorInitialText}
                         align={editorAlign}
                         fontSize={editorFontSize}
+                        {...(editorTargetId &&
+                        snapshot.document.elements[editorTargetId]?.type === 'connector'
+                          ? connectorLabelFont
+                          : {})}
                         allowEmpty={editorAllowEmpty}
                         canvasTheme={activePreset.canvas}
                         {...(editorSize === undefined
@@ -5900,12 +6000,6 @@ function WorkspaceShell({
               {harness.pendingApproval !== null &&
                 (() => {
                   const plan = harness.pendingApproval.plan
-                  const deleteConnectorsCount = plan.deletes.filter(
-                    (item) => item.type === 'connector',
-                  ).length
-                  const deleteNodesCount = plan.deletes.filter(
-                    (item) => item.type !== 'connector',
-                  ).length
                   const docElements = snapshot.document.elements
                   const deleteTargets = plan.deletes
                     .filter((item) => item.type !== 'connector')
@@ -5932,37 +6026,12 @@ function WorkspaceShell({
                     effectiveScale,
                     unionBox,
                   )
-                  const guardStyle: React.CSSProperties =
-                    projected.rect && projected.stageSize && projected.stageSize.width > 0
-                      ? (() => {
-                          const drawerInset = !rightCollapsed ? rightWidth : 0
-                          const cardWidth = 310
-                          const cardHeight = 46
-                          const maxLeft = Math.max(
-                            16,
-                            projected.stageSize.width - drawerInset - cardWidth - 16,
-                          )
-                          const left = Math.min(
-                            Math.max(
-                              16,
-                              projected.rect.left + projected.rect.width / 2 - cardWidth / 2,
-                            ),
-                            maxLeft,
-                          )
-                          const preferBottom = projected.rect.top + projected.rect.height + 16
-                          const maxTop = Math.max(72, projected.stageSize.height - cardHeight - 92)
-                          const top =
-                            preferBottom <= maxTop
-                              ? preferBottom
-                              : Math.max(72, projected.rect.top - cardHeight - 16)
-                          return { left: Math.round(left), top: Math.round(top) }
-                        })()
-                      : { top: 84, left: '50%', transform: 'translateX(-50%)' }
                   return (
                     <DeleteGuardCard
-                      nodesCount={deleteNodesCount}
-                      connectorsCount={deleteConnectorsCount}
-                      style={guardStyle}
+                      {...countDeletions(plan.deletes)}
+                      anchorRect={projected.rect}
+                      stageSize={projected.stageSize}
+                      drawerInset={rightCollapsed ? 0 : rightWidth}
                       onConfirm={() => harness.approvePendingTool()}
                       onCancel={() => harness.rejectPendingTool('用户取消批量删除')}
                     />
@@ -6004,6 +6073,8 @@ function WorkspaceShell({
                   onUpdateElements={commitBatchUpdates}
                   onDuplicateSelected={() => cloneElementsBatch(snapshot.selectedIds)}
                   onDeleteSelected={() => handleDeleteSelected(snapshot.selectedIds)}
+                  onAfterLayout={fitAfterLayout}
+                  visibleElements={visibleElements}
                   onViewHistory={(id) => {
                     if (zenMode) onToggleZenMode(false)
                     setAuditElementFilter(id)
@@ -6028,31 +6099,7 @@ function WorkspaceShell({
                       )
                     if (updates.length > 0) commitBatchUpdates(updates)
                   }}
-                  onEditConnectorLabel={(connectorId) => {
-                    const docElements = store.getDocument().elements
-                    const element = docElements[connectorId]
-                    if (!element || element.type !== 'connector') return
-                    const fromEl = docElements[element.fromId]
-                    const toEl = docElements[element.toId]
-                    if (!fromEl || !toEl) return
-                    const pts = computeConnectorPathPoints(
-                      fromEl,
-                      toEl,
-                      element.fromAnchor ?? 'auto',
-                      element.toAnchor ?? 'auto',
-                    )
-                    const mid = resolveConnectorPath(element, pts).mid
-                    setEditorPoint({
-                      x: Math.min(Math.max(8, mid.x - 80), CANVAS_WIDTH - 168),
-                      y: Math.min(Math.max(8, mid.y - 20), CANVAS_HEIGHT - 46),
-                    })
-                    setEditorTargetId(connectorId)
-                    setEditorInitialText(element.text ?? '')
-                    setEditorSize({ width: 160, height: 38 })
-                    setEditorAlign('center')
-                    setEditorFontSize(12)
-                    setEditorAllowEmpty(true)
-                  }}
+                  onEditConnectorLabel={openElementEditor}
                 />
               )}
 
@@ -6081,9 +6128,19 @@ function WorkspaceShell({
                     setContextMenu(null)
                     cloneElementsBatch(ids)
                   }}
+                  optimizeDisabled={
+                    harness.busy ||
+                    harness.preparing ||
+                    harness.locked ||
+                    harness.pendingApproval !== null
+                  }
                   onOptimizeWithAi={() => {
                     setContextMenu(null)
-                    void harness.send('请优化当前选中元素的排版、配色与文字表达。', [])
+                    commandBarRef.current?.submitWithSkillAndMentions(
+                      null,
+                      snapshot.selectedIds,
+                      '请优化当前选中元素的排版、配色与文字表达。',
+                    )
                   }}
                   onViewAudit={(id) => {
                     setContextMenu(null)
@@ -6174,7 +6231,7 @@ function WorkspaceShell({
               )}
 
               {/* 首次进入工作台的一次性提示(issue #157):指向顶栏「?」快捷键帮助入口 */}
-              {shortcutsHintVisible && view === 'canvas' && (
+              {shortcutsHintVisible && view === 'canvas' && harness.pendingApproval === null && (
                 <ShortcutsHintToast
                   onOpenHelp={openShortcutsHelp}
                   onDismiss={dismissShortcutsHint}

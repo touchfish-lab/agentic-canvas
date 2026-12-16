@@ -2456,6 +2456,8 @@
 }
 
 .workspace-body .canvas-stage {
+  /* 画布由相机平移。阻止焦点切换和拖拽靠近边缘时浏览器再次滚动整个舞台。 */
+  overflow: clip;
   min-width: 0;
 }
 
@@ -3305,7 +3307,7 @@
 .shortcuts-hint-toast {
   position: absolute;
   left: 72px;
-  top: 62px;
+  top: var(--hint-top, 62px);
   z-index: 32;
   display: inline-flex;
   align-items: center;
@@ -5636,4 +5638,57 @@
 .inspector-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--ac-line-strong) transparent;
+}
+
+.user-bubble {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.user-bubble button {
+  display: block;
+  color: inherit;
+  text-decoration: underline;
+  margin-top: 6px;
+}
+.agent-markdown p {
+  white-space: pre-line;
+}
+.agent-markdown :is(pre, table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  word-break: normal;
+}
+.agent-markdown pre code {
+  white-space: pre;
+}
+.agent-markdown :is(td, th) {
+  word-break: normal;
+  overflow-wrap: normal;
+  min-width: 7em;
+}
+.inline-delete {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  background: var(--ac-panel);
+  color: var(--ac-text);
+}
+.inline-delete button {
+  padding: 5px 9px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.app-shell[data-search-ready='true'] .composer-actions .composer-spacer::before {
+  content: '可联网';
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ctx-chips-rail[data-testid='composer-context-chips'] {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-height: 44px;
 }

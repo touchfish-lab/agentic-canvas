@@ -1,3 +1,11 @@
+import {
+  reserveRows,
+  layoutCards,
+  pushDownstream,
+  crosses,
+  routeEdge,
+} from '../../canvas/layout/spatial'
+import { spatialWarnings } from '../insights/spatialWarnings'
 /**
  * 体检创作宽限与可定位建议文案（issue #160）：刚手工新建的空白图形不立即扣分，建议中不出现元素 ID。
  */
@@ -281,7 +289,7 @@ describe('体检建议使用可定位的元素名称', () => {
       expect.arrayContaining(['overlapping-elements', 'duplicate-content', 'hierarchy-disorder']),
     )
     expect(report.findings.find((item) => item.kind === 'overlapping-elements')?.detail).toContain(
-      '交集面积占比超过 30%',
+      '交集面积占比超过 4%',
     )
     expect(report.findings.find((item) => item.kind === 'duplicate-content')?.detail).toContain(
       '重复文本 矩形「网关服务」',
@@ -355,4 +363,188 @@ describe('analyzeCanvasHealth 工作台体检入口', () => {
       '左上角的矩形',
     )
   })
+})
+
+describe('增量建图的几何约束', () => {
+  it('忽略容器与长标题，保留内部卡片，真实冲突能定位双方', () => {
+    const cards = Array.from({ length: 15 }, (_, i) =>
+      makeShape('n' + i, '便签' + i, 24 + (i % 5) * 180, 140 + Math.floor(i / 5) * 120),
+    )
+    const header = { ...makeText('t', '主标题', 0, 0), size: { width: 900, height: 60 } }
+    const frame = { ...makeShape('frame', '分区', 0, 90), size: { width: 980, height: 500 } }
+    const all = [header, ...cards, frame]
+    expect(layoutCards(all)).toEqual(cards)
+    const findings = inspectCanvasDocument(makeDoc(all)).findings.map((f) => f.kind)
+    expect(findings).not.toContain('isolated-node')
+    expect(findings).not.toContain('overlapping-elements')
+    expect(findings).not.toContain('hierarchy-disorder')
+    const moved = reserveRows(all, [makeShape('detail', '详情', 24, 240)])
+    expect(moved).toHaveLength(10)
+    expect(moved[0]!.data.position.y).toBe(344)
+    expect(spatialWarnings(makeDoc(all))).toEqual([])
+    expect(spatialWarnings(makeDoc([...all, makeShape('x', '插入', 50, 140)]))).toEqual([
+      {
+        kind: '重叠',
+        elements: [
+          { id: 'x', name: '插入' },
+          { id: 'n0', name: '便签0' },
+        ],
+      },
+    ])
+  })
+  it('扩宽第 4 列时同步平移三行末列', () => {
+    const cards = Array.from({ length: 15 }, (_, i) =>
+      makeShape(String(i), '步骤', (i % 5) * 180, Math.floor(i / 5) * 120),
+    )
+    const changes = new Map<string, CanvasElement>([
+      ['3', { ...cards[3]!, size: { width: 400, height: 80 } }],
+    ])
+    pushDownstream(cards, changes)
+    for (const id of ['4', '9', '14'])
+      expect(changes.get(id)?.position.x).toBeGreaterThanOrEqual(956)
+  })
+  it('绕开中间障碍，双向线分道', () => {
+    const a = makeShape('a', 'A', 0, 0),
+      b = makeShape('b', 'B', 200, 0),
+      c = makeShape('c', 'C', 400, 0)
+    const ac = link('ac', a, c),
+      ca = link('ca', c, a)
+    const path = routeEdge(ac, { a, b, c, ac })
+    expect(path.slice(1).some((p, i) => crosses(path[i]!, p, b))).toBe(false)
+    expect(spatialWarnings(makeDoc([a, b, c, ac]))).toEqual([])
+    const withOldConflict = makeDoc([
+      a,
+      b,
+      c,
+      ac,
+      makeShape('x', '旧', 800, 0),
+      makeShape('y', '旧', 820, 0),
+    ])
+    expect(spatialWarnings(withOldConflict, ['ac'])).toEqual([])
+    expect(spatialWarnings(withOldConflict)).toHaveLength(1)
+    const map = { a, c, ac, ca }
+    expect(Math.abs(routeEdge(ac, map)[1]!.y - routeEdge(ca, map)[1]!.y)).toBeGreaterThanOrEqual(16)
+  })
+})
+
+it('12 像素同层重叠和空白矩形同时检出', () => {
+  const report = inspectCanvasDocument(
+    makeDoc([
+      makeShape('a', '步骤', 0, 0),
+      makeShape('b', '付款', 128, 0),
+      makeShape('c', '', 320, 0),
+    ]),
+  )
+  expect(report.findings.map((f) => f.kind)).toEqual(
+    expect.arrayContaining(['overlapping-elements', 'unnamed-shape']),
+  )
+})
+
+it('扩宽覆盖两列时保持原顺序和净空，与文档顺序无关', () => {
+  const a = makeShape('a', 'A', 0, 84),
+    b = makeShape('b', 'B', 164, 84),
+    c = makeShape('c', 'C', 328, 84)
+  for (const nodes of [
+    [a, b, c],
+    [c, b, a],
+  ]) {
+    const changes = new Map<string, CanvasElement>([
+      ['a', { ...a, size: { width: 400, height: 80 } }],
+    ])
+    pushDownstream(nodes, changes)
+    expect(changes.get('b')?.position.x).toBe(424)
+    expect(changes.get('c')!.position.x).toBeGreaterThanOrEqual(424 + 140 + 16)
+  }
+})
+
+it('一次扩宽跨过三列，按原列序逐列推开', () => {
+  const cards = [0, 1, 2, 3].map((i) => makeShape(String(i), String(i), i * 164, 84))
+  const changes = new Map<string, CanvasElement>([
+    ['0', { ...cards[0]!, size: { width: 600, height: 80 } }],
+  ])
+  pushDownstream(cards.reverse(), changes)
+  expect(['1', '2', '3'].map((id) => changes.get(id)?.position.x)).toEqual([624, 788, 952])
+})
+
+it('直线与起点两侧受阻时沿空隙转弯；端点被覆盖则保留告警', () => {
+  const a = makeShape('a', '起点', 0, 160),
+    c = makeShape('c', '终点', 600, 160)
+  const ac = link('ac', a, c)
+  const obstacles = [
+    makeShape('middle', '中间', 300, 160),
+    makeShape('up', '上', 40, 72),
+    makeShape('down', '下', 40, 248),
+  ]
+  const elements = [a, c, ac, ...obstacles]
+  const doc = makeDoc(elements)
+  const path = routeEdge(ac, doc.elements)
+  expect(path.length).toBeGreaterThan(4)
+  for (const [i, p] of path.entries()) {
+    if (!i) continue
+    const before = path[i - 1]!
+    expect(before.x === p.x || before.y === p.y).toBe(true)
+    expect(obstacles.some((n) => crosses(before, p, n))).toBe(false)
+  }
+  expect(spatialWarnings(doc, ['ac'])).toEqual([])
+  const stuck = makeDoc([...elements, makeShape('trap', '封口', 110, 170)])
+  expect(spatialWarnings(stuck, ['ac'])).toContainEqual(
+    expect.objectContaining({ kind: '连线需绕行' }),
+  )
+})
+
+it.each(['x', 'y'] as const)(
+  '不等距的多处扩容按原顺序传播，逆序输入仍保持净空和对齐 %s',
+  (axis) => {
+    const origins = [0, 287, 466, 634, 915]
+    const widths = [874, 140, 300, 140, 140]
+    const nodes = Array.from({ length: 15 }, (_, i) => {
+      const x = origins[i % 5]!
+      const y = 112 * Math.floor(i / 5)
+      const node = makeShape(String(i), '内容', x, y)
+      return axis === 'x'
+        ? node
+        : { ...node, position: { x: y, y: x }, size: { width: 80, height: 140 } }
+    })
+    for (const input of [nodes, [...nodes].reverse()]) {
+      for (const seeds of [
+        [0, 7],
+        [7, 0],
+      ]) {
+        const changes = new Map<string, CanvasElement>(
+          seeds.map((i) => {
+            const n = nodes[i]!
+            return [
+              n.id,
+              { ...n, size: { ...n.size, [axis === 'x' ? 'width' : 'height']: widths[i % 5] } },
+            ]
+          }),
+        )
+        pushDownstream(input, changes)
+        const final = nodes.map((n) => changes.get(n.id) ?? n)
+        for (let row = 0; row < 3; row++) {
+          const line = final.slice(5 * row, 5 * (row + 1))
+          expect(line.map((n) => n.position[axis])).toEqual([0, 898, 1062, 1386, 1550])
+        }
+      }
+    }
+  },
+)
+
+it('同排的宽卡片仍随列移动，主动跨到空白区时不牵动沿途节点', () => {
+  const nodes = [0, 231, 459, 586].map((x, i) => ({
+    ...makeShape(String(i), '内容', x, 80),
+    size: { width: [103, 89, 93, 194][i]!, height: 80 },
+  }))
+  expect(layoutCards(nodes)).toEqual(nodes)
+  const changes = new Map<string, CanvasElement>([
+    ['0', { ...nodes[0]!, size: { width: 564, height: 80 } }],
+    ['1', { ...nodes[1]!, size: { width: 526, height: 80 } }],
+  ])
+  pushDownstream(nodes, changes)
+  expect(changes.get('3')?.position.x).toBe(1255)
+  const move = new Map<string, CanvasElement>([
+    ['0', { ...nodes[0]!, position: { x: 2000, y: 80 } }],
+  ])
+  pushDownstream(nodes, move)
+  expect([...move.keys()]).toEqual(['0'])
 })
