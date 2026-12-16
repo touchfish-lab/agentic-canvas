@@ -430,6 +430,17 @@ describe('空间快检的文字边界和重复卡片', () => {
 })
 
 describe('增量建图的几何约束', () => {
+  it('空白图形与重叠分别检出，矩形包含至少两个子元素时才豁免空白提示', () => {
+    const a = makeShape('a', '', 0, 0)
+    const b = makeShape('b', '  ', 10, 10)
+    const frame = { ...makeShape('frame', '', -20, -20), size: { width: 360, height: 220 } }
+    const issues = analyzeCanvasHealth(makeDoc([a, b, frame])).issues
+    expect(issues.find((i) => i.kind === 'empty-shape')?.elementIds).toEqual(['a', 'b'])
+    expect(issues.find((i) => i.kind === 'overlapping-nodes')?.elementIds).toEqual(['a', 'b'])
+    const single = analyzeCanvasHealth(makeDoc([a, frame])).issues
+    expect(single.find((i) => i.kind === 'empty-shape')?.elementIds).toEqual(['a', 'frame'])
+  })
+
   it('忽略容器与长标题，保留内部卡片，真实冲突能定位双方', () => {
     const cards = Array.from({ length: 15 }, (_, i) =>
       makeShape('n' + i, '便签' + i, 24 + (i % 5) * 180, 140 + Math.floor(i / 5) * 120),

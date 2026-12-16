@@ -1,4 +1,5 @@
 import { groupsExistingCards, reserveRows } from '../../canvas/layout/spatial'
+import { duplicatePartitionTitle } from '../../canvas/layout/partitionGrid'
 import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 import { placeLocalNotes } from '../insights/localNotes'
@@ -740,8 +741,26 @@ function prepareBatch(
     avoidOverlap: layout !== 'none' && avoidOverlap,
     existingElements: existing,
   })
-  if (issue || layout !== 'none' || call.input.avoidOverlap === false) return { issue, updates: [] }
+  if (issue || layout !== 'none') return { issue, updates: [] }
   const nodes = Object.values(existing)
+  const duplicate = duplicatePartitionTitle([
+    ...nodes.filter((n) => !n.sceneId && (n.type === 'shape' || n.type === 'text')),
+    ...drafts.flatMap((draft, draftIndex) =>
+      draft.kind === 'connector'
+        ? []
+        : [{ ...draft, type: draft.kind, shapeKind: draft.shapeKind ?? 'rectangle', draftIndex }],
+    ),
+  ])
+  if (duplicate !== undefined) {
+    return {
+      issue: {
+        path: `/elements/${duplicate}/text`,
+        message: '分区底框与顶部文字标题重复，请只保留一个标题并保留说明。',
+      },
+      updates: [],
+    }
+  }
+  if (call.input.avoidOverlap === false) return { issue: null, updates: [] }
   const added = drafts.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
   const insertion = planInsertion(drafts, call.input, nodes)
   if (insertion) return insertion

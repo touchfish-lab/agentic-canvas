@@ -1,4 +1,4 @@
-import { layoutCards, containers, encloses } from '../../canvas/layout/spatial'
+import { layoutCards, containers, encloses, groupsExistingCards } from '../../canvas/layout/spatial'
 /**
  * 画布结构健康体检纯规则引擎（成员 C · 组 4 主动发现画布问题并提出建议）。
  *
@@ -380,10 +380,9 @@ function detectUnnamedShapes(
   document: CanvasDocument,
   freeNodes: readonly CanvasElement[],
 ): CanvasRuleFinding | undefined {
-  const frames = containers(freeNodes)
-  const emptyShapes = freeNodes
-    .filter((n) => !frames.has(n.id))
-    .filter((node) => node.type === 'shape' && node.text.trim() === '')
+  const emptyShapes = freeNodes.filter(
+    (node) => node.type === 'shape' && !node.text.trim() && !groupsExistingCards(node, freeNodes),
+  )
   if (emptyShapes.length === 0) return undefined
 
   const names = nameElements(

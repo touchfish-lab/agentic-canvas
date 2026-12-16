@@ -8,6 +8,7 @@
  * - 一键智能整理（横向成行 / 纵向成列 / 紧凑网格）
  */
 
+import { useLayoutEffect, useRef } from 'react'
 import type { MultiAlignMode, SizeMatchMode, TidyArrangeMode } from './layoutHelpers'
 import '../styles/smart-arrange.css'
 
@@ -29,9 +30,38 @@ export function MultiLayoutPopover({
   onTidyArrange,
 }: MultiLayoutPopoverProps) {
   const canDistribute = nodeCount >= 3
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    const wrap = panel?.parentElement
+    const stage = wrap?.parentElement
+    if (!panel || !wrap || !stage) return
+    // 工具条在扣除抽屉后的区域居中。按打开时的选框计算两侧遮挡，连续排版时保持位置。
+    const bar = wrap.getBoundingClientRect()
+    const left = stage.getBoundingClientRect().left + 12
+    const available = bar.left + bar.right - 2 * left
+    if (available <= 0) return
+    panel.style.maxWidth = `${available}px`
+    const width = panel.offsetWidth
+    const right = left + available - width
+    const top = bar.bottom + 6
+    const bottom = top + panel.offsetHeight
+    const boxes = Array.from(stage.querySelectorAll('[data-role="selection-overlay"]'), (node) =>
+      node.getBoundingClientRect(),
+    )
+    const covered = (x: number) =>
+      boxes.reduce((sum, box) => {
+        const dx = Math.min(x + width, box.right) - Math.max(x, box.left)
+        const dy = Math.min(bottom, box.bottom) - Math.max(top, box.top)
+        return sum + Math.max(0, dx) * Math.max(0, dy)
+      }, 0)
+    panel.style.left = `${(covered(left) < covered(right) ? left : right) - bar.left}px`
+  }, [])
 
   return (
     <div
+      ref={panelRef}
       className="selbar-layout-popover"
       onClick={(event) => {
         if (!event.shiftKey && (event.target as Element).closest('button')) onClose?.()
@@ -198,6 +228,7 @@ export function MultiLayoutPopover({
           </button>
         </div>
       </div>
+      <span className="selbar-layout-hint">按住 Shift 点击可连续排版不收起</span>
     </div>
   )
 }

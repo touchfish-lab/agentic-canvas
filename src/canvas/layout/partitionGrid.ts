@@ -1,6 +1,32 @@
 import type { CanvasElement, Point, ShapeElement } from '../../shared/element'
 import { encloses, overlaps } from './spatial'
 
+type PartitionNode = Pick<CanvasElement, 'position' | 'size'> & {
+  readonly type: string
+  readonly text?: string
+  readonly shapeKind?: string
+  readonly draftIndex?: number
+}
+
+/** 只检查本次新建涉及的标题，保留说明文字和分区内同名的普通卡片。 */
+export function duplicatePartitionTitle(nodes: readonly PartitionNode[]): number | undefined {
+  const labels = nodes.filter((node) => node.type === 'text' && node.text?.trim())
+  if (!labels.length) return
+  for (const frame of nodes) {
+    if (frame.type !== 'shape' || frame.shapeKind !== 'rectangle' || !frame.text) continue
+    const title = frame.text.split(/[·\n]/, 1)[0]!.trim()
+    for (const label of labels) {
+      const index = label.draftIndex ?? frame.draftIndex
+      if (index === undefined || label.text?.trim() !== title) continue
+      const dy = label.position.y - frame.position.y
+      if (dy < -label.size.height - 8 || dy > 44) continue
+      if (label.position.x < frame.position.x) continue
+      if (label.position.x + label.size.width > frame.position.x + frame.size.width) continue
+      if (nodes.some((node) => node !== label && encloses(frame, node))) return index
+    }
+  }
+}
+
 /** 在原底框内选取最接近方阵、且能容纳所有原尺寸卡片的行列数。 */
 function sectionGrid(frame: ShapeElement, cards: CanvasElement[], gapX: number, gapY: number) {
   const inset = 12

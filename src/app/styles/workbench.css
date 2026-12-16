@@ -1316,6 +1316,18 @@
   margin: 0;
 }
 
+/* 编辑器的基础样式由组件内联提供。保留主题纸面与墨色，仅在改字时突出编辑边界。 */
+[data-editing-element] .inline-text-editor {
+  caret-color: currentColor;
+  border-color: currentColor !important;
+  outline: 3px solid #14b8a6 !important;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px white,
+    0 8px 24px rgb(15 23 42 / 28%),
+    inset 0 0 0 3px rgb(255 255 255 / 18%) !important;
+}
+
 .workspace-body .selection-toolbar-wrap {
   right: var(--workbench-drawer-inset, 0px);
   max-width: calc(100% - var(--workbench-drawer-inset, 0px) - 24px);

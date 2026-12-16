@@ -83,6 +83,19 @@ function setup(initialDocument?: CanvasDocument) {
 }
 
 describe('DraftElementLedger 尚未定稿元素台账', () => {
+  it('静置只定稿已有内容画布上的空白图形，重做后重新进入宽限', () => {
+    const { ledger, store, manualCreate, apply, drafts } = setup()
+    manualCreate([makeShape('a'), makeShape('b'), makeText('note', '文本')])
+    expect(ledger.settleIdleShapes(store.getDocument())).toBe(false)
+    apply([createOp(makeShape('content', '已有内容'))], 'agent')
+    expect(ledger.settleIdleShapes(store.getDocument())).toBe(true)
+    expect(drafts()).toEqual(['note'])
+    expect(ledger.settleIdleShapes(store.getDocument())).toBe(false)
+    apply([deleteOp('a')])
+    apply([createOp(makeShape('a'))])
+    expect(drafts()).toEqual(['a'])
+  })
+
   it('刚手工新建的元素立即进入宽限，连续新建别的元素不会让它定稿', () => {
     const { manualCreate, drafts } = setup()
 

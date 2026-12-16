@@ -2540,7 +2540,6 @@ function WorkspaceShell({
 
   // 事务应用后同步台账；切换或重置画布、或本地用户新编辑时收起原地回执
   useEffect(() => {
-    let lastKey: string | null = null
     return store.subscribe((snap, event) => {
       if (event.type === 'reset') {
         draftLedger.clear()
@@ -2563,11 +2562,9 @@ function WorkspaceShell({
         return
       }
       const nextIds = draftLedger.getDraftIds(snap.document)
-      const key = nextIds.join('\u0000')
-      if (key !== lastKey) {
-        lastKey = key
-        setDraftElementIds(nextIds)
-      }
+      setDraftElementIds((prev) =>
+        prev.length === nextIds.length && prev.every((id, i) => id === nextIds[i]) ? prev : nextIds,
+      )
     })
   }, [clearGlowTimer, clearReceiptTimer, draftLedger, store])
 
@@ -3143,20 +3140,39 @@ function WorkspaceShell({
     [healthReport.issues],
   )
   const healthIssueSignature = healthProblemIds.join(',')
-  const healthCapsuleSuppressed =
+  const healthPaused =
     view !== 'canvas' ||
-    healthReport.issues.length === 0 ||
     harness.busy ||
     harness.locked ||
     harness.pendingApproval !== null ||
     isPanning ||
     stagePointerActive ||
     editorPoint !== null ||
-    elementCount === 0 ||
+    elementCount === 0
+  const healthCapsuleSuppressed =
+    healthPaused ||
+    healthReport.issues.length === 0 ||
     (dismissedHealthSignature !== null && dismissedHealthSignature === healthIssueSignature)
+  const hasBlankDraft = draftElementIds.some((id) => {
+    const node = snapshot.document.elements[id]
+    return node?.type === 'shape' && !node.text.trim()
+  })
+  const settleDrafts = useCallback(() => {
+    if (store.getDocument() !== snapshot.document) return
+    if (draftLedger.settleIdleShapes(snapshot.document)) {
+      setDraftElementIds(draftLedger.getDraftIds(snapshot.document))
+    }
+  }, [draftLedger, snapshot.document, store])
+  useIdle(3000, {
+    activitySignal: docActivityVersion,
+    paused: healthPaused || !hasBlankDraft,
+    ignoreSelector: '[data-testid="health-capsule"]',
+    onIdle: settleDrafts,
+  })
+  // 提示等待与创作宽限并行，定稿后直接显示体检结果。
   const healthIdle = useIdle(2500, {
     activitySignal: docActivityVersion,
-    paused: healthCapsuleSuppressed,
+    paused: healthPaused || (healthCapsuleSuppressed && !hasBlankDraft),
     ignoreSelector: '[data-testid="health-capsule"]',
   })
 
