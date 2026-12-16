@@ -8,12 +8,17 @@
 
 ### Requirement: 结构化请求必须路由到场景模板
 
-当用户明确要求时间线、横评或结构图，且 `create_elements` 一次创建 ≥ 8 个元素时，系统必须（MUST）拒绝该工具执行，并返回可重试错误，要求使用 `create_scene` 对应模板（`timeline`、`comparison-table`、`product-mindmap`）；海报类请求不再路由到场景模板。
+结构化场景路由门禁 `guardSceneRouting` 不得（MUST NOT）强行拦截模型通过 `create_elements` 自由创作思维导图、架构图、时间线、横评或混合图形；系统必须（MUST）以「快捷模板 `create_scene` + 自由建图 `create_elements`（含声明式自动布局与防重叠）」双轨方式把版式与表现力选择权交给模型与用户，仅保留工具入参语义校验与画布体检护航。
 
 #### Scenario: 时间线
 
 - **WHEN** 用户说“做一个林李大战时间线”，模型调用 create_elements 创建 20 个元素
-- **THEN** 工具返回 invalid_params，消息包含 create_scene 与 timeline，store 不变
+- **THEN** 路由门禁放行自由创作，不再因关键词强制拒绝
+
+#### Scenario: 思维导图允许自由建图或选用 mindmap 模板
+
+- **WHEN** 用户说“画一个计算机网络的思维导图”，模型选择调用 create_elements（配合自动布局）或 create_scene(template="mindmap")
+- **THEN** 两条路径均被路由门禁放行，模型可自由混搭图形、配色与跨分支连线
 
 #### Scenario: 小范围补充
 
