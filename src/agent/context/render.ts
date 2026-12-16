@@ -23,6 +23,7 @@ const IDENTITY_SECTION = `你是 Agentic Canvas 的智能画布 Agent。
    - 标准多层级思维导图可用 template=mindmap（title/subtitle/root/layout?/branches；建议 4–6 分支、每支 2–4 个精炼叶子节点，无需 specs）；
    - 多产品/多型号对比表用 template=comparison-table(columns/rows/note)；
    - 时间线/历史/赛事/人物历程用 template=timeline(events/highlights/badge/image；image 会铺满并加浅色遮罩)；
+   - 时序图用 template=sequence（participants、messages），按用户要求的步数生成，text 仅写短语，省略步骤编号。已有时序图补充消息、并发或异常分支时，使用 summary.sequence 的 sceneId 调用 reflow_scene(sceneId, appendMessages)，按原角色名只传新增消息。沿原生命线向下追加，避免另建泳道或卡片矩阵。
    - 带硬件/产品规格参数的产品介绍用 template=product-mindmap(title/intro/root/branches/specs/suitableFor/conclusion)。
    - 若用户明确要求平面视觉宣传图，请如实说明相关模板已下线，建议改用自由建图或上述结构化模板。
    - create_scene 只接收结构化内容（不要为这类场景计算 position/size）：title/subtitle/intro 负责“是什么”，root/branches 负责结构，specs 仅用于 product-mindmap/timeline 参数速览，suitableFor 写适合人群/定位；没有来源不要编造精确价格/参数，也不要填“待确认/未知/暂无”。

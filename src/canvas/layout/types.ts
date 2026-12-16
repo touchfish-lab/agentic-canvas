@@ -6,6 +6,7 @@ export type SceneTemplate =
   | 'product-poster'
   | 'comparison-table'
   | 'timeline'
+  | 'sequence'
   | 'editorial-poster'
 
 export type MindmapLayoutMode = 'balanced' | 'right'
@@ -84,6 +85,20 @@ export interface TimelineEvent {
   readonly detail: string
 }
 
+export interface SequenceMessage {
+  readonly from: string
+  readonly to: string
+  readonly text: string
+  readonly reply?: boolean
+}
+
+export interface SequenceSpec {
+  readonly template: 'sequence'
+  readonly title: string
+  readonly participants: readonly string[]
+  readonly messages: readonly SequenceMessage[]
+}
+
 export interface TimelineSpec {
   readonly template: 'timeline'
   readonly title: string
@@ -140,6 +155,7 @@ export type SceneSpec =
   | ProductPosterSpec
   | ComparisonTableSpec
   | TimelineSpec
+  | SequenceSpec
   | EditorialPosterSpec
 
 export interface SceneLayout {

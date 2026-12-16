@@ -12,22 +12,26 @@ import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
 import { computeBoundingBox } from '../../shared/geometry'
-import type { CanvasElement, SceneElement } from '../../shared/element'
+import type { CanvasElement, ConnectorElement, SceneElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import { validateSceneLayout, validateSceneSpec } from '../../canvas/layout/validate'
-import type { SceneSpec } from '../../canvas/layout/types'
+import type { SceneSpec, SequenceSpec } from '../../canvas/layout/types'
+import { layoutSequence, sequenceRowHeight } from '../../canvas/layout/sequence'
+import { sceneChildrenBox } from '../../canvas/renderer/sceneFrame'
+import { sequenceMessages } from './create-scene'
 
 export const reflowSceneTool: ToolDefinition = {
   name: 'reflow_scene',
   description:
     '按场景元素里持久化的 SceneSpec 重新布局整个场景,也可通过可选 spec 原子更新内容;' +
-    '用于改标题/事件/行列/分支后重新排版;' +
+    '用于改标题/事件/行列/分支后重新排版；在时序图上用 appendMessages 单独追加新消息，保留旧步骤和角色列。' +
     '只接受已存在的 sceneId(上下文 elementIndex 中 type=scene 的元素),不会触碰不属于该场景的元素。',
   inputSchema: {
     type: 'object',
     properties: {
       sceneId: { type: 'string', description: '要重排的 scene 元素 ID' },
       spec: { type: 'object', description: '可选的完整 SceneSpec;传入时先更新再重排' },
+      appendMessages: sequenceMessages,
     },
     required: ['sceneId'],
     additionalProperties: false,
@@ -56,23 +60,213 @@ function boxesOverlap(a: CanvasElement, b: CanvasElement): boolean {
   )
 }
 
+interface ScenePlan {
+  readonly spec: SceneSpec
+  readonly oldChildren: readonly CanvasElement[]
+  readonly children: readonly CanvasElement[]
+  readonly sceneElement: SceneElement
+  readonly updates?: readonly { id: string; type: string; data: Record<string, unknown> }[]
+}
+
+/** 仅追加末尾步骤。沿用旧角色、消息和生命线 ID，避免外部引用随整场重排被级联删除。 */
+function appendSequence(
+  call: ToolCall,
+  scene: SceneElement,
+  document: Readonly<Record<string, CanvasElement>>,
+): ScenePlan | ToolExecutionFailure {
+  const extra = call.input.appendMessages
+  if (call.input.spec !== undefined || !Array.isArray(extra) || !extra.length)
+    return invalid(call, '/appendMessages', '请只提供新增的时序消息，并省略 spec')
+  if (scene.template !== 'sequence' || !Array.isArray(scene.spec.messages))
+    return invalid(call, '/sceneId', '只有 sequence 时序场景可以追加消息')
+  const checked = validateSceneSpec({ ...scene.spec, messages: [...scene.spec.messages, ...extra] })
+  if (!checked.ok) return invalid(call, checked.issue.path, checked.issue.message)
+  const { spec } = checked
+  if (spec.template !== 'sequence') return invalid(call, '/sceneId', '时序场景内容无效')
+  const pitch = scene.size.width / spec.participants.length
+  const layout = layoutSequence(spec, pitch)
+  const tooWide = layout.rowPitches.findIndex(
+    (needed, index) => index >= spec.messages.length - extra.length && needed > pitch,
+  )
+  if (tooWide >= 0) {
+    const step = spec.messages[tooWide]
+    const span = Math.abs(spec.participants.indexOf(step.from) - spec.participants.indexOf(step.to))
+    const limit = Math.floor((pitch * span - 48 - 32) / 14)
+    return invalid(
+      call,
+      '/appendMessages/' + (tooWide - scene.spec.messages.length) + '/text',
+      '第 ' +
+        (tooWide + 1) +
+        ' 步超过原列间距，请缩短至约 ' +
+        limit +
+        ' 个汉字，省略序号并用 appendMessages 重试整批新增消息',
+    )
+  }
+  const valid = validateSceneLayout(layout)
+  if (!valid.ok) return invalid(call, valid.issue.path, valid.issue.message)
+  const bounds = buildSceneElement(spec, scene.id, layout.elements)
+  const all = Object.values(document)
+  const lines = all
+    .filter(
+      (el): el is ConnectorElement =>
+        el.sceneId === scene.id && el.type === 'connector' && el.fromAnchor === 'bottom',
+    )
+    .sort((a, b) => a.position.x - b.position.x)
+  if (lines.length !== layout.lanes.length)
+    return invalid(call, '/sceneId', '生命线不完整，请先重排时序图')
+  // 整框平移后按现有生命线恢复偏移，原句柄可能仍保留创建时坐标。
+  const dx = lines[0].position.x - layout.lanes[0].line.position.x
+  const dy = lines[0].position.y - layout.lanes[0].line.position.y
+  const shifted = (el: CanvasElement) => ({ x: el.position.x + dx, y: el.position.y + dy })
+  const sceneElement = { ...bounds, position: shifted(bounds) }
+  const updates = []
+  const height = extra.length * sequenceRowHeight
+  // 非整数缩放后整框拖动会产生亚像素偏移。
+  const aligned = (actual: CanvasElement, expected: CanvasElement, advance = 0) => {
+    const { x, y } = shifted(expected)
+    return (
+      Math.abs(actual.position.x - x) < 0.01 &&
+      Math.abs(actual.position.y + advance - y) < 0.01 &&
+      actual.size.width === expected.size.width &&
+      actual.size.height === expected.size.height
+    )
+  }
+  for (const [index, { head, tail, line }] of layout.lanes.entries()) {
+    const previous = lines[index]
+    const role = document[previous.fromId]
+    const end = document[previous.toId]
+    if (
+      role?.type !== 'shape' ||
+      role.text !== head.text ||
+      role.sceneId !== scene.id ||
+      end?.sceneId !== scene.id ||
+      !aligned(role, head) ||
+      !aligned(end, tail, height)
+    )
+      return invalid(call, '/sceneId', '角色列或生命线已变动，请先重排时序图')
+    updates.push(
+      { id: end.id, type: end.type, data: { position: shifted(tail) } },
+      { id: previous.id, type: previous.type, data: { size: line.size } },
+    )
+  }
+  // 首条新增消息落在原生命线尾端，标签在箭头上方，预留半行净空。
+  const clearance = sequenceRowHeight / 2
+  const region = {
+    ...sceneElement,
+    position: {
+      x: sceneElement.position.x,
+      y: sceneElement.position.y + sceneElement.size.height - height - clearance,
+    },
+    size: { ...sceneElement.size, height: height + clearance },
+  }
+  const collision = all.find(
+    (el) =>
+      el.id !== scene.id &&
+      el.sceneId !== scene.id &&
+      el.type !== 'connector' &&
+      boxesOverlap(region, el),
+  )
+  if (collision)
+    return invalid(
+      call,
+      '/appendMessages',
+      '时序图下方与已有元素重叠，请先移开冲突元素 ' + collision.id,
+    )
+  const children = layout.rows
+    .slice(-extra.length)
+    .flat()
+    .map((el) => ({ ...el, sceneId: scene.id, position: shifted(el) }))
+  return { spec, sceneElement, children, oldChildren: [], updates }
+}
+
+/** 通过角色名和消息编号识别原端点。外部连线引用端点 ID，删除再创建会触发级联删除。 */
+function sequenceEndpoints(elements: readonly CanvasElement[], spec: SequenceSpec) {
+  const byId = new Map(elements.map((el) => [el.id, el]))
+  const endpoints = new Map<string, string>()
+  for (const el of elements) {
+    if (el.type === 'text') endpoints.set('title', el.id)
+    if (el.type !== 'connector') continue
+    const from = byId.get(el.fromId)
+    const to = byId.get(el.toId)
+    if (from?.type !== 'shape' || to?.type !== 'shape') continue
+    if (el.fromAnchor === 'bottom') {
+      endpoints.set('head:' + from.text, from.id)
+      endpoints.set('tail:' + from.text, to.id)
+    } else {
+      const number = Number(el.text?.match(/^(\d+)\. /)?.[1])
+      const message = spec.messages[number - 1]
+      if (!message) continue
+      // 仅按编号匹配会在插入或换序后把用户的外部连线接到其他角色上。
+      const key = JSON.stringify([number, message.from, message.to])
+      endpoints.set('from:' + key, from.id)
+      endpoints.set('to:' + key, to.id)
+    }
+  }
+  return endpoints
+}
+
+function reflowSequence(
+  call: ToolCall,
+  scene: SceneElement,
+  document: Readonly<Record<string, CanvasElement>>,
+  plan: ScenePlan,
+): ScenePlan | ToolExecutionFailure {
+  const { position } = sceneChildrenBox(document, scene.id)
+  const sceneElement = { ...plan.sceneElement, position }
+  const dx = position.x - plan.sceneElement.position.x
+  const dy = position.y - plan.sceneElement.position.y
+  const retained = new Map<string, string>()
+  const original = validateSceneSpec(scene.spec)
+  if (original.ok && original.spec.template === 'sequence' && plan.spec.template === 'sequence') {
+    const previous = sequenceEndpoints(plan.oldChildren, original.spec)
+    for (const [key, id] of sequenceEndpoints(plan.children, plan.spec)) {
+      const oldId = previous.get(key)
+      if (oldId) retained.set(id, oldId)
+    }
+  }
+  const retainedIds = new Set(retained.values())
+  const oldChildren = plan.oldChildren.filter((el) => !retainedIds.has(el.id))
+  const removedIds = new Set(oldChildren.map((el) => el.id))
+  for (const el of Object.values(document)) {
+    if (el.id === scene.id || el.sceneId === scene.id) continue
+    if (el.type === 'connector') {
+      if (removedIds.has(el.fromId) || removedIds.has(el.toId))
+        return invalid(call, '/sceneId', '重排会移除外部连线的端点，请先调整连线 ' + el.id)
+    } else if (boxesOverlap(sceneElement, el)) {
+      return invalid(call, '/sceneId', '重排后的场景与已有元素重叠，请先移开冲突元素 ' + el.id)
+    }
+  }
+  const children: CanvasElement[] = []
+  const updates = []
+  for (const el of plan.children) {
+    const position = { x: el.position.x + dx, y: el.position.y + dy }
+    const id = retained.get(el.id)
+    if (el.type === 'connector') {
+      children.push({
+        ...el,
+        position,
+        fromId: retained.get(el.fromId) ?? el.fromId,
+        toId: retained.get(el.toId) ?? el.toId,
+      })
+    } else if (id && (el.type === 'text' || el.type === 'shape')) {
+      updates.push({ id, type: el.type, data: { position, size: el.size, text: el.text } })
+    } else {
+      children.push({ ...el, position })
+    }
+  }
+  return { spec: plan.spec, sceneElement, children, updates, oldChildren }
+}
+
 function plan(
   call: ToolCall,
   sceneId: string,
   document: Readonly<Record<string, CanvasElement>>,
-):
-  | {
-      readonly scene: SceneElement
-      readonly spec: SceneSpec
-      readonly oldChildren: readonly CanvasElement[]
-      readonly children: readonly CanvasElement[]
-      readonly sceneElement: SceneElement
-    }
-  | ToolExecutionFailure {
+): ScenePlan | ToolExecutionFailure {
   const scene = document[sceneId]
   if (scene === undefined || scene.type !== 'scene') {
     return invalid(call, '/sceneId', `sceneId '${sceneId}' 不存在或不是场景元素`)
   }
+  if (call.input.appendMessages !== undefined) return appendSequence(call, scene, document)
   const parsed = validateSceneSpec(call.input.spec ?? scene.spec)
   if (!parsed.ok) return invalid(call, parsed.issue.path, parsed.issue.message)
   if (parsed.spec.template === 'product-poster' || parsed.spec.template === 'editorial-poster') {
@@ -92,6 +286,14 @@ function plan(
   const oldChildren = Object.values(document).filter(
     (element) => element.sceneId === sceneId && element.type !== 'scene',
   )
+  if (scene.template === 'sequence' || parsed.spec.template === 'sequence') {
+    return reflowSequence(call, scene, document, {
+      spec: parsed.spec,
+      sceneElement,
+      children,
+      oldChildren,
+    })
+  }
   const unrelated = Object.values(document).filter(
     (element) => element.id !== sceneId && element.sceneId !== sceneId && element.type !== 'scene',
   )
@@ -106,23 +308,20 @@ function plan(
       }
     }
   }
-  return { scene, spec: parsed.spec, oldChildren, children, sceneElement }
+  return { spec: parsed.spec, oldChildren, children, sceneElement }
 }
 
-function transactionFor(
-  ctx: ToolExecutionContext,
-  result: {
-    readonly spec: SceneSpec
-    readonly oldChildren: readonly CanvasElement[]
-    readonly children: readonly CanvasElement[]
-    readonly sceneElement: SceneElement
-  },
-): AttributedTransaction {
+function transactionFor(ctx: ToolExecutionContext, result: ScenePlan): AttributedTransaction {
   const deletes: CanvasOperation[] = [
     ...result.oldChildren.filter((element) => element.type === 'connector'),
     ...result.oldChildren.filter((element) => element.type !== 'connector'),
   ].map((element) => ({ kind: 'delete', elementId: element.id }))
   const creates: CanvasOperation[] = result.children.map((element) => ({ kind: 'create', element }))
+  const updates: CanvasOperation[] = (result.updates ?? []).map(({ id, data }) => ({
+    kind: 'update',
+    elementId: id,
+    patch: data,
+  }))
   const update: CanvasOperation = {
     kind: 'update',
     elementId: result.sceneElement.id,
@@ -140,7 +339,7 @@ function transactionFor(
     actorId: ctx.actorId,
     episode: ctx.episode,
     hlc: createHlc(),
-    operations: [...deletes, ...creates, update],
+    operations: [...deletes, ...creates, ...updates, update],
   }
 }
 
@@ -156,9 +355,16 @@ export const reflowSceneHandler: BuiltinToolHandler = {
       ok: true,
       toolName: reflowSceneTool.name,
       callId: call.callId,
-      affectedIds: [...result.children.map((element) => element.id), result.sceneElement.id],
+      affectedIds: [
+        ...result.children.map((element) => element.id),
+        ...(result.updates ?? []).map((e) => e.id),
+        result.sceneElement.id,
+      ],
       transaction,
-      summary: `已按场景模板重排「${result.scene.title}」`,
+      summary:
+        call.input.appendMessages !== undefined
+          ? '已在「' + result.spec.title + '」末尾追加时序消息'
+          : '已按场景模板重排「' + result.spec.title + '」',
     }
   },
 
@@ -178,7 +384,10 @@ export const reflowSceneHandler: BuiltinToolHandler = {
           type: element.type,
           data: { ...element },
         })),
-        updates: [{ id: result.sceneElement.id, type: 'scene', data: { ...result.sceneElement } }],
+        updates: [
+          ...(result.updates ?? []),
+          { id: result.sceneElement.id, type: 'scene', data: { ...result.sceneElement } },
+        ],
         deletes: result.oldChildren.map((element) => ({ id: element.id, type: element.type })),
       },
     }

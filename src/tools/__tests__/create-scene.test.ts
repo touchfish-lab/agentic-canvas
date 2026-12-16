@@ -116,7 +116,7 @@ describe('create_scene × 真实 CanvasStore', () => {
     expect(store.getDocument()).toBe(before)
   })
 
-  it('create_scene 入参 schema 的 template enum 包含四类结构模板且拒绝海报入参', async () => {
+  it('create_scene 入参 schema 的 template enum 包含五类结构模板且拒绝海报入参', async () => {
     const { registry, store, ctx } = setup()
     const toolDef = registry.list().find((tool) => tool.name === 'create_scene')
     const templateProp = (
@@ -127,6 +127,7 @@ describe('create_scene × 真实 CanvasStore', () => {
       'product-mindmap',
       'timeline',
       'comparison-table',
+      'sequence',
     ])
 
     const before = store.getDocument()
