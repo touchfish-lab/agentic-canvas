@@ -243,6 +243,42 @@ it.each([0, 2.5, 5])('非法列数 %s 在试算和提交时均被拒绝', async 
   expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
 })
 
+it('场景 07：移动标题时回传原尺寸，主副标题保留 12px 间距', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  const headings = [
+    { id: 'title', text: '工作台', size: { width: 760, height: 40 }, style: { fontSize: 26 } },
+    { id: 'subtitle', text: '协作流程', size: { width: 820, height: 28 }, style: { fontSize: 15 } },
+  ]
+  store.applyTransaction({
+    id: 'headings',
+    episode: 'seed',
+    actorId: 'user',
+    origin: 'user',
+    hlc: { physical: 1, counter: 0 },
+    operations: headings.map((heading, i) => ({
+      kind: 'create',
+      element: { ...heading, type: 'text', position: { x: 100, y: 52 * i } },
+    })),
+  })
+  const updates = headings.map(({ id, ...data }, i) => ({
+    elementId: id,
+    ...data,
+    position: { x: 100, y: 800 + 52 * i },
+  }))
+  const call = { toolName: 'update_elements', callId: 'move', input: { updates } }
+  const dry = await panelDeps.dryRunTool!(call, 'ep')
+  if (dry.kind !== 'plan') throw new Error(dry.error.message)
+  expect((await panelDeps.executeTool(call, 'ep')).ok).toBe(true)
+  for (const { elementId, size, position } of updates) {
+    expect(dry.plan.updates.find((item) => item.id === elementId)?.data).toMatchObject({
+      size,
+      position,
+    })
+    expect(store.getDocument().elements[elementId]).toMatchObject({ size, position })
+  }
+})
+
 it.each(['shape', 'text'])('菜谱更新时 %s 保持窄卡片宽度并容纳全部步骤', async (kind) => {
   const size = { width: 140, height: 54 }
   const position = { x: 72, y: 86 }

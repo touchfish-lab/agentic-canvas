@@ -275,9 +275,18 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
           raw.style.fontSize !== element.style.fontSize))
     ) {
       const card = { ...element, ...patch } as typeof element
-      const diamond = card.type === 'shape' && card.shapeKind === 'diamond'
-      const size = fitCard(card.size, card.text, diamond, card.style.fontSize)
-      if (size.width !== card.size.width || size.height !== card.size.height) patch.size = size
+      // 位置更新可能同时回传原尺寸，独立标题应保留用户设置的行高。
+      if (
+        card.type === 'shape' ||
+        card.text !== element.text ||
+        card.size.width !== element.size.width ||
+        card.size.height !== element.size.height ||
+        card.style.fontSize !== element.style.fontSize
+      ) {
+        const diamond = card.type === 'shape' && card.shapeKind === 'diamond'
+        const size = fitCard(card.size, card.text, diamond, card.style.fontSize)
+        if (size.width !== card.size.width || size.height !== card.size.height) patch.size = size
+      }
     }
     drafts.push({ element, patch })
   }
