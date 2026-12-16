@@ -1,7 +1,11 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { buildShapeElement } from '../../src/canvas/interactions/userTransactions'
 import { createEmptyCanvasDocument } from '../../src/shared/element'
-import { openBlankCanvasWorkspace, openSeededCanvasWorkspace } from '../helpers/workbench'
+import {
+  openBlankCanvasWorkspace,
+  openSeededCanvasWorkspace,
+  SESSIONS_STORAGE_KEY,
+} from '../helpers/workbench'
 
 test('全选矩形标题和十五张便签，标题独立于卡片尺寸和网格', async ({ page }) => {
   const title = {
@@ -86,4 +90,79 @@ test('行内编辑聚焦、静置体检和多选连续排版', async ({ page }) 
   }
   await page.getByTestId('layout-match-width').click()
   await expect(panel).toHaveCount(0)
+})
+
+async function openDragExample(page: Page) {
+  // 场景 32 的手势在此布局中距两条参考线分别为 4 和 2 个画布单位。
+  const card = buildShapeElement({ x: 510, y: 315 }, 'rectangle', '拖动我')
+  const column = buildShapeElement({ x: 489, y: 100 }, 'rectangle', '同列')
+  const row = buildShapeElement({ x: 830, y: 337 }, 'rectangle', '同行')
+  await openSeededCanvasWorkspace(page, {
+    document: {
+      ...createEmptyCanvasDocument(),
+      elements: { [card.id]: card, [column.id]: column, [row.id]: row },
+    },
+  })
+  await page.getByTestId('zoom-reset-btn').click()
+  await expect(page.getByTestId('zoom-reset-btn')).toHaveText('100%')
+  const node = page.locator('g[data-element-id="' + card.id + '"]')
+  // 等待缩放过渡结束，确认卡片可命中后再取真实屏幕坐标。
+  await node.hover()
+  const box = (await node.boundingBox())!
+  const x = Math.round(box.x + box.width / 2)
+  const y = Math.round(box.y + box.height / 2)
+  await page.mouse.move(x, y)
+  const position = () =>
+    node.evaluate((el) => {
+      const { x, y } = (el as SVGGElement).getBBox()
+      return { x, y }
+    })
+  const saved = () =>
+    page.evaluate(
+      ({ id, key }) => {
+        const session = JSON.parse(localStorage.getItem(key)!).sessions[0]
+        return {
+          position: session.document.elements[id].position,
+          transactions: session.transactions.length,
+        }
+      },
+      { id: card.id, key: SESSIONS_STORAGE_KEY },
+    )
+  return { x, y, position, saved }
+}
+
+test('@F1.3 主键拖动 (-25, 24) 命中双轴吸附，预览与提交一致', async ({ page }) => {
+  const { x, y, position, saved } = await openDragExample(page)
+  await page.mouse.down()
+  await page.mouse.move(x - 25, y + 24)
+  await expect(page.locator('[data-role="alignment-guide"]')).toHaveCount(2)
+  const snapped = { x: 489, y: 337 }
+  await expect.poll(position).toEqual(snapped)
+  await page.mouse.up()
+  await expect.poll(saved).toEqual({ position: snapped, transactions: 1 })
+})
+
+test('@F1.3 Alt 拖动首像素即跟手，快速松手提交完整位移', async ({ page }) => {
+  const { x, y, position, saved } = await openDragExample(page)
+  await page.keyboard.down('Alt')
+  await page.mouse.down()
+  await page.mouse.move(x - 1, y + 1)
+  await expect.poll(position).toEqual({ x: 509, y: 316 })
+  await page.mouse.move(x - 25, y + 24)
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  await expect.poll(saved).toEqual({ position: { x: 485, y: 339 }, transactions: 1 })
+})
+
+test('@F1.3 从节点按中键起拖只平移视口，节点坐标和事务数不变', async ({ page }) => {
+  const { x, y, position, saved } = await openDragExample(page)
+  const frame = page.locator('.canvas-frame')
+  const before = (await frame.boundingBox())!
+  await page.mouse.down({ button: 'middle' })
+  await page.mouse.move(x - 69, y + 56, { steps: 5 })
+  await page.mouse.up({ button: 'middle' })
+  await expect.poll(() => frame.boundingBox()).toMatchObject({ x: before.x - 69, y: before.y + 56 })
+  expect(await position()).toEqual({ x: 510, y: 315 })
+  expect(await saved()).toEqual({ position: { x: 510, y: 315 }, transactions: 0 })
+  await expect(page.getByRole('button', { name: '撤销' })).toBeDisabled()
 })
