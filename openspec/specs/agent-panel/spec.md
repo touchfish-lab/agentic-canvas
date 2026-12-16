@@ -361,3 +361,19 @@ Agent 回复或执行记录引用具体元素时(affectedIds),用户点击引用
 #### Scenario: 格式化 inspect_canvas 工具名
 - **WHEN** 调用 `formatToolDisplayName('inspect_canvas')`
 - **THEN** 返回中文名称「检查画布」
+
+### Requirement: 回复中的安全换行
+
+Markdown 正文和表格必须（MUST）将无属性的 `<br>`、`<br/>`、`<br />` 及其大小写变体显示为换行，保留代码和转义文本，其他 HTML 以文本显示。
+
+#### Scenario: 同一单元格中的文字和代码
+- **WHEN** 回复的表格包含 `报复性补偿<br>说明`，并在行内代码中引用 `<BR>`，正文中包含 script 标签
+- **THEN** 说明另起一行，代码保留原文，页面没有新增脚本元素
+
+### Requirement: 窄抽屉中的表格和代码
+
+宽表格必须（MUST）在回复内独立横向滚动。普通行内代码必须（MUST）整体移至下一行；超过整行的标识符优先在点号、下划线或驼峰边界折行。
+
+#### Scenario: 表格末列及代码完整可读
+- **WHEN** 窄抽屉中显示四列表格和接近行末的 `controller.signal`
+- **THEN** 滚动表格可以看到末列最后一个字符，标识符显示在同一行，回复本身没有横向溢出

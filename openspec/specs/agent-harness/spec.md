@@ -44,11 +44,16 @@ Provider 适配层必须（MUST）区分「流正常结束」与「流被截断�
 
 #### Scenario: 流在中途断开
 - **WHEN** 上游连接在完成标记前关闭
-- **THEN** 适配层抛出可重试错误，UI 显示失败而不是「完成」
+- **THEN** 适配层抛出可重试错误，仅当本轮尚未重试且本步尚无正文、参数片段和完整调用时可重试一次。无法恢复时 UI 显示失败
 
 #### Scenario: 工具参数损坏
 - **WHEN** provider 返回的 tool-call arguments 无法解析为 JSON 对象
-- **THEN** 适配层抛出 `ProviderRequestError`，该工具不被执行，画布不产生半成品变更
+- **THEN** 适配层抛出 `ProviderRequestError`，该损坏调用不执行，画布不产生半成品变更；满足相同安全重试条件时可要求模型拆分参数后重试
+
+#### Scenario: 已经显示工具参数时中断
+
+- **WHEN** 已收到正文、工具参数片段或完整工具调用，随后上游中断
+- **THEN** 系统 MUST 停止该步并提示错误，不自动重放本步。
 
 ### Requirement: Harness 可独立测试
 
@@ -161,6 +166,11 @@ Harness 必须（MUST）在不依赖 React DOM 的情况下被驱动和断言其
 
 - **WHEN** 同一工具在同一 turn 中连续 3 次返回相同错误码与错误消息
 - **THEN** `AgentHarness` 自动触发熔断终止后续重试循环，并以 `turn-finished`（`stopReason: 'loop_detected'`）收尾
+
+#### Scenario: 同一轮反复编辑自动收尾
+
+- **WHEN** 同组目标累计编辑六次或本轮累计发起二十次元素编辑
+- **THEN** 在成功回执中提示收尾。相同目标达到八次或元素编辑达到二十四次时触发 `loop_detected`，只读工具不计入编辑次数，独立的时长和显式步数限制仍生效。
 
 ### Requirement: 运行中实时 Steering 纠偏机制
 
