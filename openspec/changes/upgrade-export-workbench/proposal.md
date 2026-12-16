@@ -24,6 +24,7 @@
 ### Modified Capabilities
 
 - `workbench-ui`: 导出菜单升级为所见即所得导出工作台，支持实时预览、取景范围、背景、倍率与复制 PNG。
+- `canvas-rendering`：限定深色背景一致性适用于默认跟随主题，显式换底优先。
 
 ## Impact
 
