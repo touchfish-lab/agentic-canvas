@@ -40,6 +40,9 @@ function isEvent(value: unknown): value is AgentSessionEvent {
     case 'user':
       return (
         typeof value.text === 'string' &&
+        (value.mentionedIds === undefined ||
+          (Array.isArray(value.mentionedIds) &&
+            value.mentionedIds.every((id) => typeof id === 'string' && id.trim() !== ''))) &&
         (value.images === undefined ||
           (Array.isArray(value.images) &&
             value.images.every(

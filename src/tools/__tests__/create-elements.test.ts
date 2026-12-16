@@ -80,6 +80,25 @@ const expectRejectedCleanly = async (input: unknown, path: string): Promise<void
 }
 
 describe('create_elements · 成功路径(任务 2.1/2.2,m1 spec 批量创建场景)', () => {
+  it('五列三行的泳道省略行头时，提示实际缺少的卡片数', async () => {
+    const { ctx } = setup()
+    const elements = Array.from({ length: 20 }, (_, i) => ({
+      kind: i < 5 ? 'text' : 'shape',
+      tempId: 'tmp-cell-' + i,
+      text: '内容' + i,
+    }))
+    const result = await createBuiltinToolRegistry().execute(
+      call({ layout: 'swimlane', elements }),
+      ctx,
+    )
+    expect(result).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(
+        /5 个阶段和 15 张卡片.*行头.*18 个 shape.*总标题.*4 个阶段.*每行/,
+      ),
+    })
+  })
+
   it('文本+图形+连线批量创建:单条归因事务、真实 ID 端点解析、affectedIds 完整', async () => {
     const registry = createBuiltinToolRegistry()
     const { ctx, store, tempIds } = setup()

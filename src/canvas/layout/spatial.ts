@@ -292,7 +292,6 @@ export function routedLabelPosition(path: readonly Point[]) {
 
 /** 相交的边可能共享一个中点。以不可变画布快照为单位排一次标签，避免绘制顺序影响编辑器落点。 */
 export function routeEdge(edge: ConnectorElement, map: ElementMap) {
-  if (!edge.text && !layouts.has(map)) return computeRoute(edge, map)
   return routedLayout(map).paths.get(edge) ?? computeRoute(edge, map)
 }
 
@@ -305,6 +304,7 @@ function routedLayout(map: ElementMap) {
     if (item.type !== 'connector' || !map[item.fromId] || !map[item.toId]) continue
     paths.set(item, computeRoute(item, map))
   }
+  separateChannels(paths, map, all)
   const layout = {
     paths,
     fontReady: connectorFontReady(),
@@ -312,6 +312,102 @@ function routedLayout(map: ElementMap) {
   }
   layouts.set(map, layout)
   return layout
+}
+
+interface Channel {
+  readonly position: number
+  readonly start: number
+  readonly end: number
+}
+
+/** 只平移两个折点。候选通道不能导致引线反向或穿过其他节点。 */
+function availableChannel(
+  points: readonly Point[],
+  index: number,
+  axis: 'x' | 'y',
+  occupied: readonly Channel[],
+  obstacles: readonly CanvasElement[],
+) {
+  const before = points[index - 1]!,
+    a = points[index]!,
+    b = points[index + 1]!,
+    after = points[index + 2]!
+  for (let slot = 1; slot <= occupied.length + 1; slot++) {
+    const delta = 14 * slot
+    for (const value of [a[axis] + delta, a[axis] - delta]) {
+      if (occupied.some((lane) => Math.abs(value - lane.position) < 12)) continue
+      if (
+        (value - before[axis]) * (a[axis] - before[axis]) <= 0 ||
+        (value - after[axis]) * (a[axis] - after[axis]) <= 0
+      )
+        continue
+      const first = { ...a, [axis]: value }
+      const second = { ...b, [axis]: value }
+      const blocked = obstacles.some(
+        (n) => crosses(before, first, n) || crosses(first, second, n) || crosses(second, after, n),
+      )
+      if (!blocked) return value
+    }
+  }
+  return a[axis]
+}
+
+/** 同一节点侧面进出的边共用短引线，折弯后的平行中段按文档顺序就近分轨。 */
+function separateChannels(
+  paths: Map<ConnectorElement, readonly Point[]>,
+  map: ElementMap,
+  all: CanvasElement[],
+) {
+  const reserved = new Map<string, Channel[]>()
+  const nodes = all.filter((n) => n.type !== 'connector' && n.type !== 'scene' && !n.sceneId)
+  for (const [edge, path] of paths) {
+    if (path.length < 4 || (edge.style.pathStyle === 'bezier' && !isDetour(path))) continue
+    const from = map[edge.fromId]!
+    const to = map[edge.toId]!
+    const points = [...path]
+    for (let i = 1; i < points.length - 2; i++) {
+      const before = points[i - 1]!,
+        a = points[i]!,
+        b = points[i + 1]!,
+        after = points[i + 2]!
+      const axis = a.x === b.x ? 'x' : 'y'
+      const along = axis === 'x' ? 'y' : 'x'
+      if (
+        a[axis] !== b[axis] ||
+        a[along] === b[along] ||
+        before[along] !== a[along] ||
+        after[along] !== b[along]
+      )
+        continue
+      const start = Math.min(a[along], b[along])
+      const end = Math.max(a[along], b[along])
+      const lanes = []
+      for (const [id, anchor, exit] of [
+        [edge.fromId, path[0]!, path[1]!],
+        [edge.toId, path.at(-1)!, path.at(-2)!],
+      ] as const) {
+        if (anchor[axis] === exit[axis]) continue
+        const key = axis + Math.sign(exit[axis] - anchor[axis]) + ':' + id
+        if (!reserved.has(key)) reserved.set(key, [])
+        lanes.push(reserved.get(key)!)
+      }
+      const occupied = lanes.flat().filter((lane) => lane.start < end && lane.end > start)
+      let position = a[axis]
+      if (occupied.some((lane) => Math.abs(position - lane.position) < 12)) {
+        const obstacles = nodes.filter(
+          (n) => n === from || n === to || (!encloses(n, from) && !encloses(n, to)),
+        )
+        position = availableChannel(points, i, axis, occupied, obstacles)
+        if (position !== a[axis]) {
+          points[i] = { ...a, [axis]: position }
+          points[i + 1] = { ...b, [axis]: position }
+          detours.add(points)
+          paths.set(edge, points)
+        }
+      }
+      for (const lane of lanes) lane.push({ position, start, end })
+    }
+  }
 }
 
 /** 只有标签在所有落点均会被后画的连线盖住时才将其提到上层，不更改文档顺序。 */
@@ -427,10 +523,15 @@ function computeRoute(edge: ConnectorElement, map: ElementMap) {
     const label = { position: { x, y }, size: { width, height } }
     return !nodes.some((n) => overlaps(label, n, 2))
   }
+  // 双向边采用相互垂直的锚点时，保留引线让分轨器平移中段，再沿线避让标签。
+  const perpendicularPair =
+    offset !== 0 &&
+    edge.style.pathStyle !== 'bezier' &&
+    base.length >= 4 &&
+    (base[1]!.x === a.x) !== (base.at(-2)!.x === b.x)
   if (
     !blocked.length &&
-    !offset &&
-    labelFits(points) &&
+    (perpendicularPair || (!offset && labelFits(points))) &&
     !endpoints.some((n) => intersects(points, n))
   )
     return points

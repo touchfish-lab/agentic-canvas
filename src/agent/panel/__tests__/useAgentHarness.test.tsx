@@ -18,6 +18,9 @@ import {
   getTabOwner,
 } from '../../session/canvasLock'
 import { useAgentHarness } from '../useAgentHarness'
+import { createAppAssembly } from '../../../app/assembly'
+import { createCanvasStore } from '../../../canvas/store'
+import { createOpenAICompatibleProvider } from '../../runtime'
 import type { AgentEvent, AgentRuntime } from '../../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
 import type { AgentPanelDeps } from '../types'
@@ -63,6 +66,154 @@ afterEach(() => {
 })
 
 describe('useAgentHarness 租约接线', () => {
+  it('请求失败后重试和重开画布都使用原始引用，保留最新卡片内容', async () => {
+    const store = createCanvasStore()
+    const ids = ['redis']
+    const { panelDeps } = createAppAssembly(store, {
+      getMentionedIds: () => ids,
+      // 端口 0 不接受连接，触发真实网络错误，不向外部服务发送测试文档。
+      runtimeProvider: createOpenAICompatibleProvider({ baseURL: 'http://127.0.0.1:0/v1' }),
+    })
+    store.applyTransaction({
+      id: 'seed',
+      episode: 'seed',
+      actorId: 'user',
+      origin: 'user',
+      hlc: { physical: 1, counter: 0 },
+      operations: ['redis', 'mysql'].map((id, index) => ({
+        kind: 'create',
+        element: {
+          id,
+          type: 'text',
+          text: id,
+          position: { x: 200 * index, y: 0 },
+          size: { width: 120, height: 60 },
+          style: {},
+        },
+      })),
+    })
+    const mount = () => renderHook(() => useAgentHarness(panelDeps, CANVAS_ID))
+    const first = mount()
+    await act(() => first.result.current.send('只针对这个节点补充说明，其他不变'))
+    expect(first.result.current.entries.some((entry) => entry.kind === 'error')).toBe(true)
+    ids.splice(0, 1, 'mysql')
+    const update = await panelDeps.executeTool(
+      {
+        toolName: 'update_elements',
+        callId: 'rename',
+        input: { updates: [{ elementId: 'redis', text: '更新后的库存' }] },
+      },
+      'rename',
+    )
+    expect(update.ok).toBe(true)
+    await act(() => first.result.current.retry())
+    first.unmount()
+    const restored = mount()
+    expect(restored.result.current.canRetry).toBe(true)
+    await act(() => restored.result.current.retry())
+    const events = new AgentSession(CANVAS_ID).events()
+    expect(events.filter((event) => event.kind === 'user')).toMatchObject([
+      { mentionedIds: ['redis'] },
+    ])
+    const contexts = events.filter((event) => event.kind === 'context')
+    expect(contexts).toHaveLength(3)
+    expect(contexts[0]!.text).not.toContain('更新后的库存')
+    for (const context of contexts.slice(1)) {
+      expect(context.text).toBe(panelDeps.context!(['redis'])!.text)
+      expect(context.text).toContain('更新后的库存')
+    }
+  })
+
+  it('旧会话缺少原始局部引用时，请求重新点名且不写画布', async () => {
+    const session = new AgentSession(CANVAS_ID)
+    session.append({ kind: 'user', turnId: 'old', text: '只针对这两个节点补充说明' })
+    session.flush()
+    const store = createCanvasStore()
+    const { panelDeps } = createAppAssembly(store, { getMentionedIds: () => ['other'] })
+    const { result } = renderHook(() => useAgentHarness(panelDeps, CANVAS_ID))
+    await act(() => result.current.retry())
+    expect(result.current.entries.at(-1)).toMatchObject({
+      kind: 'error',
+      message: expect.stringContaining('重新 @'),
+    })
+    expect(store.getSnapshot().transactions).toHaveLength(0)
+  })
+
+  it('执行中切换模型配置仍遵守原轮提及范围，下一轮按新配置执行', async () => {
+    const store = createCanvasStore()
+    const runtimeProvider = createOpenAICompatibleProvider({ baseURL: 'http://127.0.0.1:0/v1' })
+    const { panelDeps } = createAppAssembly(store, {
+      runtimeProvider,
+      getMentionedIds: () => ['redis'],
+    })
+    store.applyTransaction({
+      id: 'seed',
+      episode: 'seed',
+      actorId: 'user',
+      origin: 'user',
+      hlc: { physical: 1, counter: 0 },
+      operations: ['redis', 'mysql'].map((id, index) => ({
+        kind: 'create',
+        element: {
+          id,
+          type: 'text',
+          text: id,
+          position: { x: 200 * index, y: 0 },
+          size: { width: 120, height: 60 },
+          style: {},
+        },
+      })),
+    })
+    const next = createAppAssembly(store, {
+      runtimeProvider,
+      getMentionedIds: () => ['mysql'],
+    }).panelDeps
+    const checks: Promise<ToolExecutionResult>[] = []
+    function watch(deps: AgentPanelDeps): AgentPanelDeps {
+      return {
+        ...deps,
+        plugins: [
+          ...deps.plugins!,
+          {
+            name: 'verify-episode-scope',
+            onEvent(event) {
+              if (event.kind !== 'episode-started') return
+              checks.push(
+                deps.executeTool(
+                  {
+                    callId: 'cross',
+                    toolName: 'update_elements',
+                    input: { updates: [{ elementId: 'mysql', text: '库存说明' }] },
+                  },
+                  event.episode,
+                ),
+              )
+            },
+          },
+        ],
+      }
+    }
+    const { result, rerender } = renderHook(
+      (deps: AgentPanelDeps) => useAgentHarness(deps, CANVAS_ID),
+      { initialProps: watch(panelDeps) },
+    )
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('只改 Redis')
+    })
+    expect(result.current.busy).toBe(true)
+    rerender(watch(next))
+    await act(() => pending)
+    expect(await checks[0]).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('mysql'),
+    })
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+    await act(() => result.current.send('只改 MySQL'))
+    expect(await checks[1]).toMatchObject({ ok: true, affectedIds: ['mysql'] })
+    expect(store.getSnapshot().transactions).toHaveLength(2)
+  })
+
   it('StrictMode 双初始化后仍持有租约,并执行中断 turn 恢复', async () => {
     const recover = vi.spyOn(AgentSession.prototype, 'recoverInterruptedTurns')
     const deps = createDeps(createRuntime([{ kind: 'turn-done' }]), neverCalledTool())

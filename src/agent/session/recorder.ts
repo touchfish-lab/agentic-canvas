@@ -49,6 +49,7 @@ export class SessionRecorder implements HarnessPlugin {
             kind: 'user',
             turnId: event.turnId,
             text: event.input,
+            ...(event.mentionedIds === undefined ? {} : { mentionedIds: event.mentionedIds }),
             ...(event.images === undefined ? {} : { images: event.images }),
           })
           // durable user message:刷新后仍能看到本轮用户意图

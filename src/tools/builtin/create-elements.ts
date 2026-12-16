@@ -1,6 +1,8 @@
 import { groupsExistingCards, reserveRows } from '../../canvas/layout/spatial'
 import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
+import { placeLocalNotes } from '../insights/localNotes'
+import { planInsertion, type InsertionPlan } from './create-elements-insertion'
 /**
  * 内置工具 create_elements(任务 2.1~2.3,m1 spec「内置工具 create_elements」)。
  *
@@ -51,7 +53,7 @@ const SHAPE_KINDS: readonly ShapeKind[] = [
 /** shape 未显式指定 shapeKind 时的默认值:保证工具输出始终满足 A 线结构不变量。 */
 const DEFAULT_SHAPE_KIND: ShapeKind = 'rectangle'
 
-const ANCHOR_POSITIONS: readonly AnchorPosition[] = [
+export const ANCHOR_POSITIONS: readonly AnchorPosition[] = [
   'top',
   'right',
   'bottom',
@@ -100,6 +102,12 @@ export const createElementsTool: ToolDefinition = {
         type: 'boolean',
         description: '可选：写入前自动推开批内与存量元素重叠（启用 layout 时默认开启）',
       },
+      insertMode: {
+        type: 'string',
+        enum: ['roadmap', 'swimlane'],
+        description:
+          '在已有图上插入，省略 layout、position 和 size。roadmap 提供一个 shape 和可选的一条 text 批注，自动拆分主线并顺延后续列。swimlane 按原单元格分别向下展开详情并顺延后续行。',
+      },
       elements: {
         type: 'array',
         description: '待创建元素清单,不能为空',
@@ -126,9 +134,15 @@ export const createElementsTool: ToolDefinition = {
               type: 'string',
               description: "调用内临时引用,必须以 'tmp-' 开头且批内唯一",
             },
+            anchorId: {
+              type: 'string',
+              description:
+                '真实 ID。局部编辑指定附注所对应的 @ 节点。roadmap 在锚点右侧插入，锚点保持原位。如第 6 周结束时插单，选覆盖该周的 W5-6。swimlane 各行指定同一阶段列的原单元格，整列一次提交。',
+            },
             position: {
               type: 'object',
-              description: '画布坐标(layout=none 时 text/shape 必填；启用自动 layout 时可省略)',
+              description:
+                '画布坐标，启用自动 layout 或 insertMode 时可省略，其他 text/shape 必填。',
               properties: {
                 x: { type: 'number', description: '横坐标' },
                 y: { type: 'number', description: '纵坐标' },
@@ -139,7 +153,7 @@ export const createElementsTool: ToolDefinition = {
             size: {
               type: 'object',
               description:
-                '元素尺寸,宽高必须大于 0(layout=none 时 text/shape 必填；启用自动 layout 或 autoSize 时可省略)',
+                '元素尺寸，宽高必须大于 0。启用自动 layout、insertMode 或 autoSize 时可省略，其他 text/shape 必填。',
               properties: {
                 width: { type: 'number', description: '宽度(> 0)' },
                 height: { type: 'number', description: '高度(> 0)' },
@@ -161,12 +175,12 @@ export const createElementsTool: ToolDefinition = {
             },
             fromAnchor: {
               type: 'string',
-              enum: ['top', 'right', 'bottom', 'left', 'center', 'auto'],
+              enum: ANCHOR_POSITIONS,
               description: '可选连线起点锚点(仅 connector)',
             },
             toAnchor: {
               type: 'string',
-              enum: ['top', 'right', 'bottom', 'left', 'center', 'auto'],
+              enum: ANCHOR_POSITIONS,
               description: '可选连线终点锚点(仅 connector)',
             },
             style: {
@@ -216,6 +230,7 @@ interface ParsedCreateElements {
 function parseAndValidate(
   input: Readonly<Record<string, unknown>>,
   reserved?: Iterable<string>,
+  local = false,
 ): { ok: true; data: ParsedCreateElements } | { ok: false; issue: SchemaIssue } {
   const rawLayout = input.layout
   let layout: CreateElementsLayoutMode = 'none'
@@ -235,7 +250,18 @@ function parseAndValidate(
     layout = rawLayout as CreateElementsLayoutMode
   }
 
-  const autoSize = typeof input.autoSize === 'boolean' ? input.autoSize : layout !== 'none'
+  const inserting = input.insertMode !== undefined
+  if (inserting && (layout !== 'none' || input.avoidOverlap === false)) {
+    return {
+      ok: false,
+      issue: {
+        path: '/insertMode',
+        message: '局部插入需要自动避让，请省略 layout 和 avoidOverlap',
+      },
+    }
+  }
+  const autoSize =
+    inserting || (typeof input.autoSize === 'boolean' ? input.autoSize : layout !== 'none')
   const avoidOverlap =
     typeof input.avoidOverlap === 'boolean' ? input.avoidOverlap : layout !== 'none'
 
@@ -343,7 +369,7 @@ function parseAndValidate(
     if (kind === 'text' || kind === 'shape') {
       const rawPosition = element.position
       if (rawPosition === undefined) {
-        if (layout === 'none') {
+        if (layout === 'none' && !inserting && !local) {
           return {
             ok: false,
             issue: { path: `${base}/position`, message: `${label} 缺少 position 对象` },
@@ -372,7 +398,7 @@ function parseAndValidate(
 
       const rawSize = element.size
       if (rawSize === undefined) {
-        if (layout === 'none' && !autoSize) {
+        if (layout === 'none' && !autoSize && !local) {
           return {
             ok: false,
             issue: { path: `${base}/size`, message: `${label} 缺少 size 对象` },
@@ -524,7 +550,25 @@ function parseAndValidate(
 
   if (isDomain(layout)) {
     const issue = domainLinks(layout, drafts, reserved)
-    if (issue) return { ok: false, issue: { path: '/elements', message: issue } }
+    if (issue) {
+      const columns = drafts.filter((d) => d.kind === 'text').length
+      const count = drafts.filter((d) => d.kind === 'shape').length
+      const missingHeaders =
+        layout === 'swimlane' && columns > 1 && count > 0 && count % columns === 0
+      const message = missingHeaders
+        ? issue +
+          '。若为 ' +
+          columns +
+          ' 个阶段和 ' +
+          count +
+          ' 张卡片，请在每行第一个单元格前增加独立的行头 shape，合计 ' +
+          (count + count / columns) +
+          ' 个 shape。若首条 text 是独立总标题，其余 ' +
+          (columns - 1) +
+          ' 个阶段已有行头，请将总标题单独创建。每行依次提供行头和各阶段正文，保留全部时间段，整批重试。'
+        : issue
+      return { ok: false, issue: { path: '/elements', message } }
+    }
   }
   const path = input.highlightPath
   if (Array.isArray(path) && path.length) {
@@ -577,15 +621,12 @@ export function previewLayeredElements(
   return drafts
 }
 
-/** 构造落库元素负载(id 由执行层分配;字段形状对齐 A 线 CanvasElement)。 */
-function buildElementPayload(
+/** 试算和提交使用同一份元素数据，id 与 type 由创建计划提供。 */
+function buildElementData(
   draft: MutableLayoutDraft,
-  realId: string,
   endpoints?: { readonly fromId: string; readonly toId: string },
 ): Record<string, unknown> {
   const element: Record<string, unknown> = {
-    id: realId,
-    type: draft.kind,
     position: { ...draft.position },
     size: { ...draft.size },
     // style 必须始终存在(A 线结构不变量与渲染层均假定其为对象)
@@ -648,8 +689,29 @@ function prepareBatch(
   { drafts, layout, autoSize, avoidOverlap }: ParsedCreateElements,
   call: ToolCall,
   ctx: ToolExecutionContext,
-) {
+): InsertionPlan & { scopeWarnings?: string[]; anchors?: Map<string, string> } {
   const existing = ctx.store.getDocument().elements
+  if (ctx.mentionScope?.restricted) {
+    if (call.input.insertMode !== undefined) {
+      return {
+        issue: {
+          path: '/insertMode',
+          message: '局部编辑禁止顺延其他节点，请移除 insertMode 并仅补充附注。',
+        },
+        updates: [],
+      }
+    }
+    // 附注只需测量尺寸，位置由锚点确定，跳过全局网格和推挤。
+    const issue = applyCreateElementsLayout(drafts, {
+      layout: 'none',
+      autoSize: true,
+      avoidOverlap: false,
+      existingElements: existing,
+    })
+    if (issue) return { issue, updates: [] }
+    const placement = placeLocalNotes(drafts, call.input.elements, existing, ctx.mentionScope)
+    return { ...placement, updates: [] }
+  }
   // 手写坐标先测量再为旧行预留空间，最后才做显式请求的整批避让。
   const issue = applyCreateElementsLayout(drafts, {
     layout,
@@ -660,6 +722,8 @@ function prepareBatch(
   if (issue || layout !== 'none' || call.input.avoidOverlap === false) return { issue, updates: [] }
   const nodes = Object.values(existing)
   const added = drafts.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
+  const insertion = planInsertion(drafts, call.input, nodes)
+  if (insertion) return insertion
   const updates = reserveRows(nodes, added)
   if (avoidOverlap) {
     const positioned = { ...existing }
@@ -672,61 +736,101 @@ function prepareBatch(
   }
   return { issue: null, updates }
 }
+
+/** 试算与提交共用一份计划。拆分旧边时保留旧边 ID 及标签，追加一条无标签的后半段。 */
+function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
+  const parsed = parseAndValidate(
+    call.input,
+    ctx.tempIds.bindings().keys(),
+    ctx.mentionScope?.restricted,
+  )
+  if (!parsed.ok) return { issue: parsed.issue }
+  const { drafts } = parsed.data
+  const reused = findReusedTempId(drafts, ctx)
+  if (reused) return { issue: reused }
+  const { issue, updates, scopeWarnings, split, anchors } = prepareBatch(parsed.data, call, ctx)
+  if (issue) return { issue }
+
+  const realIdOf = allocateRealIds(drafts, ctx)
+  const creates = drafts.map((draft) => {
+    const id = realIdOf.get(draft.tempId)!
+    const endpoints =
+      draft.kind === 'connector'
+        ? { fromId: realIdOf.get(draft.fromTempId!)!, toId: realIdOf.get(draft.toTempId!)! }
+        : undefined
+    return { id, type: draft.kind, data: buildElementData(draft, endpoints) }
+  })
+  let roadmapLinks
+  if (split) {
+    const { edge, continuation, milestone, reversed, turnsDown } = split
+    const fromAnchor = reversed ? 'left' : 'right'
+    const toAnchor = reversed ? 'right' : 'left'
+    const outgoing = turnsDown
+      ? { fromAnchor: 'bottom', toAnchor: 'top' }
+      : { fromAnchor, toAnchor }
+    const insertedId = realIdOf.get(milestone.tempId)!
+    const secondId = continuation?.id ?? ctx.tempIds.allocateRealId()
+    roadmapLinks = [
+      { id: edge.id, fromId: edge.fromId, toId: insertedId, text: edge.text ?? '' },
+      { id: secondId, fromId: insertedId, toId: edge.toId, text: continuation?.text ?? '' },
+    ]
+    updates.push({
+      id: edge.id,
+      type: 'connector',
+      data: { toId: insertedId, fromAnchor, toAnchor },
+    })
+    if (continuation) {
+      updates.push({
+        id: continuation.id,
+        type: 'connector',
+        data: { fromId: insertedId, ...outgoing },
+      })
+    } else
+      creates.push({
+        id: secondId,
+        type: 'connector',
+        data: {
+          fromId: insertedId,
+          toId: edge.toId,
+          ...outgoing,
+          style: { ...edge.style },
+          position: { x: 0, y: 0 },
+          size: { width: 0, height: 0 },
+        },
+      })
+  }
+  const plan = {
+    toolName: createElementsTool.name,
+    callId: call.callId,
+    creates,
+    updates,
+    deletes: [],
+  }
+  return { issue: null, plan, realIdOf, scopeWarnings, anchors, roadmapLinks }
+}
+
 /** create_elements 处理器:execute 写 store,dryRun 只产出计划(M1-C 流程)。 */
 export const createElementsHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
-    const parsed = parseAndValidate(call.input, ctx.tempIds.bindings().keys())
-    if (!parsed.ok) {
-      return invalidParams(call, parsed.issue)
+    const batch = planBatch(call, ctx)
+    if (batch.issue) return invalidParams(call, batch.issue)
+    const {
+      plan: { creates, updates },
+      realIdOf,
+      scopeWarnings,
+      roadmapLinks,
+    } = batch
+    const operations: CanvasOperation[] = []
+    // 先创建新节点，再接入已有主线，以便事务回放时引用均已就绪。
+    for (const { id, type, data } of [...creates].sort(
+      (a, b) => Number(a.type === 'connector') - Number(b.type === 'connector'),
+    )) {
+      operations.push({ kind: 'create', element: { id, type, ...data } })
     }
-
-    const { drafts } = parsed.data
-
-    // 先拒绝本 episode 内已使用过的 tempId,再做任何分配/写入。
-    const reusedTempId = findReusedTempId(drafts, ctx)
-    if (reusedTempId !== undefined) {
-      return invalidParams(call, reusedTempId)
+    for (const update of updates) {
+      operations.push({ kind: 'update', elementId: update.id, patch: update.data })
     }
-
-    // 自由建图护航：自动测算尺寸、声明式图布局与防重叠避让
-    const { issue, updates } = prepareBatch(parsed.data, call, ctx)
-    if (issue) return invalidParams(call, issue)
-
-    // 语义校验通过后才分配真实 ID(不 bind):失败路径不产生任何绑定
-    const realIdOf = allocateRealIds(drafts, ctx)
-    // 操作排序:非连线元素在前、连线在后
-    const orderedDrafts = [
-      ...drafts.filter((draft) => draft.kind !== 'connector'),
-      ...drafts.filter((draft) => draft.kind === 'connector'),
-    ]
-    const operations: CanvasOperation[] = updates.map((u) => ({
-      kind: 'update',
-      elementId: u.id,
-      patch: u.data,
-    }))
-    for (const draft of orderedDrafts) {
-      const realId = realIdOf.get(draft.tempId)
-      if (realId === undefined) {
-        throw new Error(`内部错误: tempId '${draft.tempId}' 未完成 ID 分配`)
-      }
-      if (draft.kind === 'connector') {
-        const fromId = realIdOf.get(draft.fromTempId ?? '')
-        const toId = realIdOf.get(draft.toTempId ?? '')
-        if (fromId === undefined || toId === undefined) {
-          throw new Error(`内部错误: connector '${draft.tempId}' 端点解析失败`)
-        }
-        operations.push({
-          kind: 'create',
-          element: buildElementPayload(draft, realId, { fromId, toId }),
-        })
-      } else {
-        operations.push({ kind: 'create', element: buildElementPayload(draft, realId) })
-      }
-    }
-    // affectedIds 按模型输入顺序返回全部新建真实 ID(含连线),供面板引用定位
-    const affectedIds = drafts.map((draft) => realIdOf.get(draft.tempId) ?? '')
-
-    affectedIds.push(...updates.map((u) => u.id))
+    const affectedIds = [...creates, ...updates].map(({ id }) => id)
     // 单条归因事务:整批元素一个撤销单元(spec),store 侧不变量为最终防线
     const transaction: AttributedTransaction = {
       id: createId('txn'),
@@ -739,12 +843,10 @@ export const createElementsHandler: BuiltinToolHandler = {
     ctx.store.apply(transaction)
 
     // 写 store 成功后才提交 tempId 绑定:store 拒绝时映射表保持原样,同一 episode 可安全重试。
-    for (const draft of drafts) {
-      const realId = realIdOf.get(draft.tempId)
-      if (realId === undefined) {
-        throw new Error(`内部错误: tempId '${draft.tempId}' 未完成 ID 分配`)
-      }
-      ctx.tempIds.bind(draft.tempId, realId)
+    for (const [tempId, realId] of realIdOf) {
+      ctx.tempIds.bind(tempId, realId)
+      const anchor = batch.anchors?.get(tempId)
+      if (anchor) ctx.mentionScope?.noteAnchors.set(realId, anchor)
     }
 
     return {
@@ -753,64 +855,17 @@ export const createElementsHandler: BuiltinToolHandler = {
       callId: call.callId,
       affectedIds,
       transaction,
-      summary: `已创建 ${drafts.length} 个元素`,
+      summary: roadmapLinks
+        ? '里程碑已插入，前后两段主线均已接通'
+        : `已创建 ${creates.length} 个元素`,
+      ...(roadmapLinks && { output: { roadmapLinks } }),
+      ...(scopeWarnings && { output: { scopeWarnings } }),
     }
   },
 
   async dryRun(call: ToolCall, ctx: ToolExecutionContext): Promise<DryRunResult> {
-    const parsed = parseAndValidate(call.input, ctx.tempIds.bindings().keys())
-    if (!parsed.ok) {
-      return { kind: 'error', error: invalidParams(call, parsed.issue) }
-    }
-
-    const { drafts } = parsed.data
-
-    // 与 execute 共用 tempId 复用检查:dry-run 也不能给一个必然失败的调用出计划
-    const reusedTempId = findReusedTempId(drafts, ctx)
-    if (reusedTempId !== undefined) {
-      return { kind: 'error', error: invalidParams(call, reusedTempId) }
-    }
-
-    const { issue, updates } = prepareBatch(parsed.data, call, ctx)
-    if (issue) return { kind: 'error', error: invalidParams(call, issue) }
-
-    // 同执行路径的 ID 预分配,但不 bind、不构造事务、不写 store(dry-run 不产生任何副作用)
-    const realIdOf = allocateRealIds(drafts, ctx)
-    const creates = drafts.map((draft) => {
-      const realId = realIdOf.get(draft.tempId)
-      if (realId === undefined) {
-        throw new Error(`内部错误: tempId '${draft.tempId}' 未完成 ID 分配`)
-      }
-      let payload: Record<string, unknown>
-      if (draft.kind === 'connector') {
-        const fromId = realIdOf.get(draft.fromTempId ?? '')
-        const toId = realIdOf.get(draft.toTempId ?? '')
-        if (fromId === undefined || toId === undefined) {
-          throw new Error(`内部错误: connector '${draft.tempId}' 端点解析失败`)
-        }
-        payload = buildElementPayload(draft, realId, { fromId, toId })
-      } else {
-        payload = buildElementPayload(draft, realId)
-      }
-      // PlannedElement.data = 除 id/type 外的负载投影(位置、尺寸、文本、样式、端点)
-      const data: Record<string, unknown> = {}
-      for (const [key, value] of Object.entries(payload)) {
-        if (key !== 'id' && key !== 'type') {
-          data[key] = value
-        }
-      }
-      return { id: realId, type: draft.kind, data }
-    })
-
-    return {
-      kind: 'plan',
-      plan: {
-        toolName: createElementsTool.name,
-        callId: call.callId,
-        creates,
-        updates,
-        deletes: [],
-      },
-    }
+    const batch = planBatch(call, ctx)
+    if (batch.issue) return { kind: 'error', error: invalidParams(call, batch.issue) }
+    return { kind: 'plan', plan: batch.plan }
   },
 }

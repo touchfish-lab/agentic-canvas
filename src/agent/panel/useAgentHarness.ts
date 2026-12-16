@@ -184,6 +184,7 @@ export function useAgentHarness(
   const [episodeModels, setEpisodeModels] = useState<Readonly<Record<string, string>>>(
     initialView.episodeModels,
   )
+  const [remoteRestored, setRemoteRestored] = useState(false)
 
   useEffect(() => {
     if (import.meta.env.MODE === 'test') return
@@ -205,6 +206,7 @@ export function useAgentHarness(
         if (cancelled || remoteEvents === null || remoteEvents.length === 0) return
         if (!session.hydrateRemoteEvents(remoteEvents)) return
         if (lock.snapshot().owned) session.recoverInterruptedTurns()
+        setRemoteRestored(true)
         const restoredView = deriveSessionView(session.events())
         setEntries(restoredView.entries)
         setRecords(restoredView.records)
@@ -233,7 +235,7 @@ export function useAgentHarness(
 
   const busyRef = useRef(false)
   const stopRequestedRef = useRef(false)
-  const depsDirtyRef = useRef(false)
+  const pendingDepsRef = useRef<AgentPanelDeps | null>(null)
   const streamIdRef = useRef<string | null>(null)
   const thinkingIdRef = useRef<string | null>(null)
   const thinkingStartedAtRef = useRef<number | null>(null)
@@ -352,6 +354,7 @@ export function useAgentHarness(
         : {
             initialLastInput: {
               text: lastUser.text,
+              mentionedIds: lastUser.mentionedIds,
               ...(lastUser.images === undefined ? {} : { images: lastUser.images }),
             },
           }),
@@ -385,14 +388,15 @@ export function useAgentHarness(
   }, [lock, session])
 
   useEffect(() => {
-    depsRef.current = deps
-    if (!busyRef.current) {
-      depsDirtyRef.current = false
-      harnessRef.current = buildHarnessInstance()
-    } else {
-      depsDirtyRef.current = true
+    // 运行时、插件和工具端口共享本轮依赖，配置切换后由下一轮接管。
+    if (busyRef.current) {
+      pendingDepsRef.current = deps
+      return
     }
-  }, [deps, buildHarnessInstance])
+    depsRef.current = deps
+    harnessRef.current = buildHarnessInstance()
+    setCanRetry(harnessRef.current.canRetry())
+  }, [deps, buildHarnessInstance, remoteRestored])
 
   // 组件卸载/切换画布时停止旧 turn,避免不可见会话继续写 memory。
   useEffect(() => {
@@ -797,8 +801,9 @@ export function useAgentHarness(
         busyRef.current = false
         setBusy(false)
         setActiveTurnId(null)
-        if (depsDirtyRef.current) {
-          depsDirtyRef.current = false
+        if (pendingDepsRef.current) {
+          depsRef.current = pendingDepsRef.current
+          pendingDepsRef.current = null
           harnessRef.current = buildHarnessInstance()
         }
         setCanRetry(harnessRef.current?.canRetry() ?? false)

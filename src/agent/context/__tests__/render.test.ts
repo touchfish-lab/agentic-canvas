@@ -37,4 +37,24 @@ describe('renderCanvasContext', () => {
     expect(rendered).toContain('search_elements')
     expect(rendered).toContain('arrange_elements')
   })
+
+  it('附近列表引用目录中的真实 ID，目录被裁剪时仍包含邻居正文', () => {
+    const store = createCanvasStore()
+    const cards = Array.from({ length: 24 }, (_, i) =>
+      buildTextElement({ x: i * 100, y: 20 }, '活动卡片位次 ' + i + '，按时间顺序排列'),
+    )
+    store.applyTransaction(buildUserCreateTransaction(cards, 'itinerary'))
+    for (const maxChars of [6000, 12000]) {
+      const context = buildCanvasContext(store, { maxChars })
+      const rendered = renderCanvasContext(context)
+      expect(rendered.length).toBeLessThanOrEqual(maxChars)
+      expect(rendered.length).toBe(context.estimatedChars)
+      expect(context.nearby.length).toBeGreaterThan(0)
+      for (const item of context.nearby) {
+        expect(rendered.split(item.text)).toHaveLength(2)
+      }
+      if (maxChars === 12000) expect(context.omitted).toBe(0)
+      else expect(context.omitted).toBeGreaterThan(0)
+    }
+  })
 })

@@ -48,12 +48,16 @@ function isAbortError(error: unknown): boolean {
 function toolResultContent(result: ToolExecutionResult): string {
   if (!result.ok) return `${result.code}: ${result.message}`
   const output = result.output
-  return (
-    (result.summary ?? '已完成') +
-    (output && typeof output === 'object' && 'layoutWarnings' in output
-      ? '\n' + JSON.stringify({ layoutWarnings: output.layoutWarnings })
-      : '')
-  )
+  const summary = result.summary ?? '已完成'
+  if (!output || typeof output !== 'object') return summary
+  // 同轮下一步需要看到实际改动和纠偏结果，才能对照原指令确认范围。
+  if ('actualNonMentionedElements' in output || 'roadmapLinks' in output) {
+    return summary + '\n' + JSON.stringify({ affectedIds: result.affectedIds, ...output })
+  }
+  if ('layoutWarnings' in output) {
+    return summary + '\n' + JSON.stringify({ layoutWarnings: output.layoutWarnings })
+  }
+  return summary
 }
 
 export class ProviderRuntime implements AgentRuntime, SteppableRuntime {

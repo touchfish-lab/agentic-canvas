@@ -10,6 +10,8 @@ function isToolResult(line: string) {
   try {
     const value = JSON.parse(payload) as Record<string, unknown>
     return (
+      (Array.isArray(value.affectedIds) &&
+        (Array.isArray(value.actualNonMentionedElements) || Array.isArray(value.roadmapLinks))) ||
       (Array.isArray(value.layoutWarnings) &&
         (line !== payload || Object.keys(value).length === 1)) ||
       (typeof value.callId === 'string' &&
@@ -38,7 +40,14 @@ function cleanReceipt(line: string) {
     return trimmed.startsWith('已完成') ? '已完成' : ''
   }
   // 将画布的线型回执改为语义描述，不替换技术说明中独立出现的字段。
-  return line.replace(/^(虚线(?:目前)?以)\s*strokeStyle:\s*dashed\s*和(?=.+表现)/, '$1')
+  return line
+    .replace(/^(虚线(?:目前)?以)\s*strokeStyle:\s*dashed\s*和(?=.+表现)/, '$1')
+    .replace(/`?layoutWarnings`?\s*为空(?=[，。；！、\s]|$)/g, '本次检查未发现布局冲突')
+    .replace(
+      /`?actualNonMentioned(?:Elements|Ids)`?\s*为空(?=[，。；！、\s]|$)/g,
+      '其余原有元素保持原样',
+    )
+    .replace(/以\s*`?anchorId`?\s*指向(?=(?:各自的|对应的)?目标节点)/g, '关联到')
 }
 
 export function visibleReply(text: string) {

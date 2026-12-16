@@ -61,6 +61,7 @@ export interface ContextSnapshot {
   readonly text: string
   readonly hash: string
   readonly selectedIds: readonly string[]
+  readonly mentionedIds?: readonly string[]
   readonly elementCount: number
   readonly estimatedChars: number
   readonly estimatedTokens: number
