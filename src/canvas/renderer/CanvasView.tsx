@@ -2040,6 +2040,7 @@ export function CanvasView({
   return (
     <div
       data-component="canvas-view"
+      data-editing-element={editingId}
       style={{
         // 只在屏幕远景关闭离屏滤镜；导出克隆 SVG 时自然使用原有阴影。
         ['--canvas-shape-filter' as string]: lod === 'far' ? 'none' : undefined,
@@ -2392,7 +2393,8 @@ export function CanvasView({
           </g>
         )}
         <g data-layer="selection">
-          {hoveredNodeId !== null &&
+          {editingId === undefined &&
+            hoveredNodeId !== null &&
             drag === null &&
             marquee === null &&
             connect === null &&
@@ -2454,6 +2456,7 @@ export function CanvasView({
               )
             })()}
           {!interactionDisabled &&
+            editingId === undefined &&
             [...selectedSet].map((id) => {
               const element = elementMap[id]
               if (element === undefined || element.type === 'scene') return null
