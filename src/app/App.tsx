@@ -5913,21 +5913,16 @@ function WorkspaceShell({
                     onCreateAtPoint={canvas_onCreateAtPoint}
                     plannedPreview={harness.pendingApproval?.plan ?? null}
                     changeReceiptGlow={
-                      activeReceipt !== null && activeReceipt.glowActive
+                      showReceipt && (activeReceipt.glowActive || hoveredReceiptDeletedBox !== null)
                         ? ({
-                            createdIds: activeReceipt.createdIds,
-                            updatedIds: activeReceipt.updatedIds,
-                            deletedBoxes: activeReceipt.deletedBoxes,
+                            createdIds: activeReceipt.glowActive ? activeReceipt.createdIds : [],
+                            updatedIds: activeReceipt.glowActive ? activeReceipt.updatedIds : [],
+                            deletedBoxes: hoveredReceiptDeletedBox
+                              ? [hoveredReceiptDeletedBox]
+                              : [],
                             active: true,
                           } satisfies ChangeReceiptGlowState)
-                        : hoveredReceiptDeletedBox !== null
-                          ? ({
-                              createdIds: [],
-                              updatedIds: [],
-                              deletedBoxes: [hoveredReceiptDeletedBox],
-                              active: true,
-                            } satisfies ChangeReceiptGlowState)
-                          : null
+                        : null
                     }
                     onContextDrop={canvas_onContextDrop}
                     contextHaloIds={contextHaloIds}
