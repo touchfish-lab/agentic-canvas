@@ -151,9 +151,10 @@ function SelectionToolbarContent({
     flushSync(() => {
       setCollapseLevel(SELECTION_COLLAPSE.none)
       setMoreOpen(false)
-      setLayoutOpen(false)
       setFitNonce((nonce) => nonce + 1)
     })
+    // 首次尺寸回调可能晚于用户打开面板，只有排版入口被收纳时才随之关闭。
+    if (layoutToggleRef.current === null) setLayoutOpen(false)
   }, [])
 
   const selectionKey = JSON.stringify(selectedElements.map((element) => element.id))
@@ -543,6 +544,7 @@ function SelectionToolbarContent({
 
       {visibility.secondaryInline && nodeSelection.length >= 2 && layoutOpen && (
         <MultiLayoutPopover
+          fitNonce={fitNonce}
           total={selectedElements.length}
           onClose={() => setLayoutOpen(false)}
           nodeCount={nodeSelection.length}

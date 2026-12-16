@@ -676,6 +676,8 @@ it('流向排版后检查视野，Shift 保持面板打开，普通点击收起'
   fireEvent.click(screen.getByTestId('selection-layout-toggle'))
   const panel = screen.getByTestId('selection-layout-popover')
   expect(panel).toHaveTextContent('按住 Shift')
+  fireResize()
+  expect(panel).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('layout-flow-tb'), { shiftKey: true })
   expect(panel).toBeInTheDocument()
   expect(props.onAfterLayout).toHaveBeenCalledTimes(1)

@@ -14,6 +14,8 @@ import type { MultiAlignMode, SizeMatchMode, TidyArrangeMode } from './layoutHel
 import '../styles/smart-arrange.css'
 
 export interface MultiLayoutPopoverProps {
+  /** 工具条尺寸变化后重新计算面板避让位置。 */
+  readonly fitNonce?: number
   readonly total?: number
   readonly onClose?: () => void
   readonly nodeCount: number
@@ -27,6 +29,7 @@ export interface MultiLayoutPopoverProps {
 }
 
 export function MultiLayoutPopover({
+  fitNonce,
   total,
   onClose,
   nodeCount,
@@ -64,7 +67,7 @@ export function MultiLayoutPopover({
         return sum + Math.max(0, dx) * Math.max(0, dy)
       }, 0)
     panel.style.left = `${(covered(left) < covered(right) ? left : right) - bar.left}px`
-  }, [])
+  }, [fitNonce])
 
   return (
     <div
