@@ -1,10 +1,85 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import { contrastRatio, parseColor } from '../../src/canvas/interactions/placeholderColor'
+import { createEmptyCanvasDocument, type ShapeElement } from '../../src/shared/element'
 import { createBuiltinToolRegistry } from '../../src/tools/builtin'
 import { createMemoryStore } from '../../src/tools/memory-store'
 import { createTempIdScope } from '../../src/tools/temp-id'
 import { openExportMenu, openSeededCanvasWorkspace } from '../helpers/workbench'
+
+test('@F4.1 代码首字保留边距，远景大卡片保留正文', async ({ page }) => {
+  const warnings: string[] = []
+  page.on('console', (message) => {
+    if (/Updating a? ?style property|textWrap|whiteSpace/i.test(message.text()))
+      warnings.push(message.text())
+  })
+  const text = 'runBeforeToolCallWaterfall\nbefore.kind\nbefore.result'
+  const note = '本地开发与国产算力注记<BR>检查推理引擎版本'
+  const cards: ShapeElement[] = [text, text, note].map((value, i) => ({
+    id: 'code-' + i,
+    type: 'shape',
+    shapeKind: 'rectangle',
+    position: { x: 120, y: 90 + i * 170 },
+    size: { width: i === 2 ? 510 : 216, height: 132 },
+    text: value,
+    style: { fontSize: 16, textAlign: i === 0 ? 'left' : 'center' },
+  }))
+  await openSeededCanvasWorkspace(page, {
+    document: {
+      ...createEmptyCanvasDocument({ id: crypto.randomUUID() }),
+      elements: Object.fromEntries(cards.map((card) => [card.id, card])),
+    },
+  })
+  const frame = page.locator('.canvas-frame')
+  const zoom = page.getByTestId('zoom-reset-btn')
+  const wheel = (deltas: number[]) =>
+    frame.evaluate((el, values) => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      for (const deltaY of values)
+        el.dispatchEvent(
+          new WheelEvent('wheel', {
+            bubbles: true,
+            cancelable: true,
+            ctrlKey: true,
+            deltaY,
+            clientX: x + width / 2,
+            clientY: y + height / 2,
+          }),
+        )
+    }, deltas)
+  await zoom.click()
+  const labels = frame.locator('[data-type="shape"] [data-role="element-label"]')
+  await expect(labels).toHaveCount(3)
+  await page.evaluate(async () => {
+    await document.fonts.ready
+  })
+  for (const scale of [100, 86]) {
+    if (scale === 86) await wheel([60])
+    await expect(zoom).toHaveText(scale + '%')
+    const margins = await labels.evaluateAll((nodes) =>
+      nodes.slice(0, 2).flatMap((node) => {
+        const box = node.getBoundingClientRect()
+        const range = document.createRange()
+        return ['runBefore', 'before.kind', 'before.result'].map((token) => {
+          const start = node.textContent!.indexOf(token)
+          range.setStart(node.firstChild!, start)
+          range.setEnd(node.firstChild!, start + 1)
+          const char = range.getBoundingClientRect()
+          return char.left - box.left
+        })
+      }),
+    )
+    expect(Math.min(...margins)).toBeGreaterThanOrEqual((7 * scale) / 100)
+  }
+  await wheel([117, 117, 117, 117, 117])
+  await expect(zoom).toHaveText('20%')
+  const footer = frame.locator('[data-element-id="code-2"] [data-role="element-label"]')
+  expect(await footer.textContent()).toBe(note.replace('<BR>', '\n'))
+  expect(await footer.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true)
+  await zoom.click()
+  await expect(zoom).toHaveText('100%')
+  expect(warnings).toEqual([])
+})
 
 test('@F4.1 建图后短公式、矩阵维度和中英混排在矩形与菱形内完整显示', async ({ page }) => {
   const store = createMemoryStore()

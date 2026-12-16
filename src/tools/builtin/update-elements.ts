@@ -207,9 +207,10 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
           message: '连线元素没有文本:请不要给 connector 设置 text',
         })
       }
-      const issue = requireNonBlankText(raw.text, `${base}/text`, 'text')
+      const text = typeof raw.text === 'string' ? normalizeLabel(raw.text) : raw.text
+      const issue = requireNonBlankText(text, `${base}/text`, 'text')
       if (issue !== undefined) return invalid(call, issue)
-      patch.text = normalizeLabel(raw.text as string)
+      patch.text = text
     }
     if (raw.spec !== undefined) {
       if (element.type !== 'scene') {

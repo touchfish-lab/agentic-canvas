@@ -105,13 +105,25 @@ function fitConstrainedFarFontSize(
 ): number {
   if (title === '' || compensated <= base) return compensated
   const usableWidth = Math.max(1, width - 16)
-  const visualEms = Math.min(
-    10,
-    Array.from(title).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.04 : 0.6), 0),
+  const visualEms = Array.from(title).reduce(
+    (sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.04 : 0.6),
+    0,
   )
   if (visualEms <= 0) return compensated
   const maxWithoutChop = Math.floor(usableWidth / visualEms)
   return Math.max(base, Math.min(compensated, maxWithoutChop))
+}
+
+// 远景卡片按每行原文计算字号，确保放大后的正文仍可留在原框内。
+function farBodyFontSize(text: string, width: number, height: number, base: number, cap: number) {
+  if (!text.includes('\n')) return undefined
+  const lines = text.split(/\r?\n/)
+  let size = Math.min(cap, Math.floor((height - 12) / (lines.length * 1.35)))
+  for (const line of lines) {
+    const ems = Array.from(line).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.05 : 0.7), 0)
+    if (ems > 0) size = Math.min(size, Math.floor((width - 16) / ems))
+  }
+  return size >= Math.max(base, 18) ? size : undefined
 }
 
 // 浏览器可在逗号、斜杠之后折行。把短公式和矩阵维度作为一个行内盒，旧卡片过窄时仍可折行。
@@ -177,23 +189,27 @@ function ElementLabel({
   readonly opacity?: number
   readonly lod?: CanvasLod
   readonly viewportScale?: number
-  /** 远景图形标签约束在节点内并单行省略, 避免反色文字溢出底色块 */
+  /** 远景图形标签约束在节点内，空间不足时仅显示标题。 */
   readonly constrainToNode?: boolean
 }) {
   const isFar = lod === 'far'
-  const display = lodDisplayText(text, lod)
-  const fullText = lod === 'near' ? display : lodDisplayText(text, 'near')
-  const singleLine = isFar && constrainToNode
+  const fullText = lodDisplayText(text, 'near')
+  const farCompensated = lodLabelFontSize(fontSize, viewportScale, lod)
+  const constrained = isFar && constrainToNode
+  const bodySize = constrained
+    ? farBodyFontSize(fullText, width, height, fontSize, farCompensated)
+    : undefined
+  const singleLine = constrained && bodySize === undefined
+  const display = lod === 'near' || bodySize !== undefined ? fullText : lodDisplayText(text, lod)
   const content = singleLine ? display : labelContent(display)
   // 近景的表达式行内盒也属于屏上排版。沿用导出器的全文还原机制，三个档位都保留原始纯文本。
   const restoreText = lod !== 'near' || typeof content !== 'string'
-  const farCompensated = lodLabelFontSize(fontSize, viewportScale, lod)
   const labelFontSize = isFar
     ? singleLine
       ? fitConstrainedFarFontSize(display, width, fontSize, farCompensated)
-      : farCompensated
+      : (bodySize ?? farCompensated)
     : fitFontSize(display, width, height, fontSize)
-  const labelScale = singleLine ? 1 : lodLabelScale(fontSize, viewportScale, lod)
+  const labelScale = constrained ? 1 : lodLabelScale(fontSize, viewportScale, lod)
   const labelWidth = Math.max(1, width * labelScale)
   const labelHeight = Math.max(1, height * labelScale)
   // 远景放大以对齐边为锚点: 左对齐固定左边缘、右对齐固定右边缘, 仅居中时向两侧扩展
@@ -225,10 +241,10 @@ function ElementLabel({
           height: '100%',
           boxSizing: 'border-box',
           padding: height <= 42 ? '2px 8px' : '6px 8px',
-          display: 'flex',
+          // 固定文字列的可用宽度，避免长标识符的最小内容宽度把行首挤出内边距。
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr)',
           alignItems: 'center',
-          justifyContent:
-            align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start',
           textAlign: align,
           fontSize: labelFontSize,
           fontFamily:
@@ -266,7 +282,7 @@ function ElementLabel({
           overflowWrap: 'anywhere',
           wordBreak: 'normal',
           // 多段文本超过浏览器的均衡折行上限时，逐段避开末行孤字。
-          textWrap: fullText.includes('\n') ? 'pretty' : 'balance',
+          textWrapStyle: fullText.includes('\n') ? 'pretty' : 'balance',
           lineBreak: 'strict',
           whiteSpace: 'pre-wrap',
         }}
