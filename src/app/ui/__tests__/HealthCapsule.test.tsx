@@ -202,6 +202,21 @@ describe('HealthCapsule 可展开诊断面板（#293）', () => {
     return props
   }
 
+  it('空白按图形计数，展开后仍按类别展示并复核清理数量', () => {
+    renderPanel({
+      issues: [SAMPLE_ISSUES[1]!, { ...SAMPLE_ISSUES[4]!, elementIds: ['a', 'b'] }],
+    })
+    const capsule = screen.getByTestId('health-capsule')
+    expect(capsule).toHaveAttribute('data-issue-count', '3')
+    expect(capsule).toHaveTextContent('检出 3 处问题')
+    expect(capsule).toHaveTextContent('重叠 1 · 空白 2')
+    fireEvent.click(screen.getByTestId('health-capsule-expand'))
+    expect(capsule).toHaveTextContent('检出 3 处问题')
+    expect(screen.getAllByTestId('health-issue-card')).toHaveLength(2)
+    fireEvent.click(screen.getByTestId('health-issue-clear'))
+    expect(screen.getByTestId('health-issue-clear-confirm')).toHaveTextContent('删除 2 个')
+  })
+
   it('默认收起，点击「详情」展开逐条问题卡片与健康度，再次点击收起', () => {
     renderPanel()
     expect(screen.queryByTestId('health-panel')).toBeNull()

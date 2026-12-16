@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as canvas from '../../canvas'
+import * as transactions from '../../canvas/interactions/userTransactions'
 import { createEmptyCanvasDocument, type ShapeElement } from '../../shared/element'
 import { App } from '../App'
 
@@ -55,7 +56,7 @@ it.each([
   expect(store.getSnapshot().transactions).toHaveLength(keepBlank ? 1 : 0)
 })
 
-it('打开确认区前先复核候选，事务未实际删除时不报告成功', () => {
+it('先复核候选，删除事务因目标失效被拒时保留选区并提示未删除', () => {
   const store = canvas.createCanvasStore()
   vi.spyOn(canvas, 'createCanvasStore').mockReturnValueOnce(store)
   render(<App autoSyncProviderSettings={false} />)
@@ -71,12 +72,47 @@ it('打开确认区前先复核候选，事务未实际删除时不报告成功'
     fireEvent.click(clear)
   })
   expect(screen.getByTestId('health-issue-clear-confirm')).toHaveTextContent('删除 1 个')
-  const apply = vi.spyOn(store, 'applyTransaction').mockReturnValueOnce({
-    transactionId: 'unchanged',
-    affectedIds: [],
-  })
+  act(() => store.setSelection(['b']))
+  // 模拟提交时还附带了一个已失效的目标，由真实 store 拒绝整个事务。
+  const build = transactions.buildUserDeleteTransaction
+  const makeDelete = vi
+    .spyOn(transactions, 'buildUserDeleteTransaction')
+    .mockImplementationOnce((ids, episode, actorId) => build([...ids, 'removed'], episode, actorId))
   fireEvent.click(screen.getByTestId('health-issue-clear-confirm-btn'))
-  expect(apply).toHaveBeenCalledTimes(1)
-  expect(screen.getByTestId('app-global-toast')).toHaveTextContent('本次未删除')
+  expect(makeDelete.mock.calls[0]?.[0]).toEqual(['b'])
+  expect(screen.getByTestId('app-global-toast')).toHaveTextContent('清理失败，本次未删除')
   expect(store.getDocument().elements.b).toEqual(original.elements.b)
+  expect(store.getSnapshot().transactions).toHaveLength(0)
+  expect(store.getSnapshot().selectedIds).toEqual(['b'])
+})
+
+it('协作者把候选图形移入场景后，确认只清理剩余的自由图形', () => {
+  const store = canvas.createCanvasStore()
+  vi.spyOn(canvas, 'createCanvasStore').mockReturnValueOnce(store)
+  render(<App autoSyncProviderSettings={false} />)
+  const original = {
+    ...createEmptyCanvasDocument(),
+    elements: { a: shape('a', 100), b: shape('b', 500) },
+  }
+  act(() => store.reset(original))
+  fireEvent.click(screen.getByTestId('health-capsule-expand'))
+  fireEvent.click(screen.getByTestId('health-issue-clear'))
+  const confirm = screen.getByTestId('health-issue-clear-confirm-btn')
+  const scene = {
+    id: 'scene',
+    type: 'scene',
+    template: 'timeline',
+    title: '时间线',
+    spec: {},
+    position: { x: 50, y: 50 },
+    size: { width: 300, height: 200 },
+    style: {},
+  } as const
+  const a = { ...original.elements.a, sceneId: scene.id }
+  act(() => {
+    store.reset({ ...original, elements: { ...original.elements, scene, a } })
+    fireEvent.click(confirm)
+  })
+  expect(store.getDocument().elements).toEqual({ a, scene })
+  expect(screen.getByTestId('app-global-toast')).toHaveTextContent('已删除 1 个空白图形')
 })

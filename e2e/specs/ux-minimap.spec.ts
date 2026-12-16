@@ -7,12 +7,13 @@ test('小地图避让指令栏，拖动同步视口，释放后停止', async ({
   await page.getByTestId('zoom-reset-btn').click()
   const map = page.locator('.minimap-svg')
   const frame = page.locator('.canvas-frame')
+  // 抽屉开合会移动小地图。等目标位置稳定且可接收指针后再读拖动坐标。
+  await map.hover({ position: { x: 60, y: 50 } })
   const box = (await map.boundingBox())!
   const bar = (await page.getByTestId('workbench-slot-command-bar').boundingBox())!
   expect(bar.x + bar.width).toBeLessThan(box.x)
   const view = map.locator('rect').last()
   expect(Number(await view.getAttribute('width'))).toBeLessThan(box.width)
-  await page.mouse.move(box.x + 60, box.y + 50)
   await page.mouse.down()
   const before = await frame.getAttribute('style')
   const x = await view.getAttribute('x')

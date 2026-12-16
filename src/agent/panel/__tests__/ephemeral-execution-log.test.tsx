@@ -477,7 +477,7 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
     expect(within(summary).queryByRole('button', { name: '撤回此轮' })).toBeNull()
   })
 
-  it('重试轮首个工具调用前不复用上一轮记录；多步自纠运行中错误码即时可见', async () => {
+  it('重试轮首个工具调用前不复用上一轮记录；新步骤不展示旧参数错误', async () => {
     const failedCall: ToolCall = {
       callId: 'c-fail-step1',
       toolName: 'update_elements',
@@ -550,19 +550,15 @@ describe('执行记录瞬态化与按轮折叠组件交互（#197）', () => {
     })
     fireEvent.click(screen.getAllByRole('button', { name: '发送' })[0]!)
 
-    // 第 1 步失败、第 2 步正在执行时：exec-live-status 恒为 1 且行内直接可见结构化错误码 invalid_params
+    // 第 2 步开始时，抽屉和指令栏同步显示当前进度。
     await waitFor(() => {
       expect(screen.getAllByTestId('exec-live-status')).toHaveLength(1)
       expect(screen.getByTestId('exec-live-status')).toHaveTextContent(
         '正在调用 添加元素…（第 2 步）',
       )
-      expect(screen.getByTestId('exec-live-failure')).toHaveTextContent(
-        'invalid_params:更新列表不能为空(updates)',
-      )
-      expect(screen.getAllByTestId('exec-live-failure')).toHaveLength(1)
-      expect(
-        screen.getAllByRole('alert').filter((node) => node.classList.contains('exec-live-error')),
-      ).toHaveLength(1)
+      expect(screen.queryByTestId('exec-live-failure')).toBeNull()
+      expect(screen.queryByText(/invalid_params/)).toBeNull()
+      expect(document.querySelector('.exec-live-error')).toBeNull()
     })
 
     releaseStep2({

@@ -5,7 +5,7 @@ import {
   type CanvasElement,
   type ShapeElement,
 } from '../../shared/element'
-import { resolveOverlaps } from '../insights/quick-fix'
+import { clearableEmptyShapeIds, resolveOverlaps } from '../insights/quick-fix'
 import { inspectCanvasDocument } from '../insights/rule-engine'
 
 function shape(id: string, x: number, y: number, width = 160, height = 76): ShapeElement {
@@ -160,4 +160,21 @@ it('障碍交错时可用远处的角落，无需扫描整张画布的像素', (
     ok: true,
     moves: [{ elementId: 'target', position: { x: 966, y: 666 } }],
   })
+})
+
+it('只允许清理仍存在且未归入场景的空白自由图形', () => {
+  const blank = { ...shape('blank', 0, 0), text: '' }
+  const drawing = doc(
+    blank,
+    { ...blank, id: 'spaces', text: ' 　' },
+    { ...blank, id: 'edited', text: '已填写' },
+    { ...blank, id: 'child', sceneId: 'frame' },
+    { ...blank, type: 'text', id: 'text' },
+    { ...blank, type: 'scene', id: 'frame', template: 'timeline', title: '场景', spec: {} },
+    { ...blank, type: 'connector', id: 'line', fromId: 'blank', toId: 'edited' },
+  )
+  expect(clearableEmptyShapeIds(drawing, [...Object.keys(drawing.elements), 'deleted'])).toEqual([
+    'blank',
+    'spaces',
+  ])
 })

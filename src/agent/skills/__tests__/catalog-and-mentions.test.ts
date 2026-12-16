@@ -54,6 +54,20 @@ describe('Canvas Skills 目录与内联触发器', () => {
     ).toBe('针对元素 网关节点：请解释这些选中/提及元素的内容与结构')
   })
 
+  it('技能与引用只加前缀，多行代码保留缩进，普通单行指令仍去掉两端空白', () => {
+    const skill = findCanvasSkill('audit-and-fix')!
+    const code = '    start()\n\n\tcomplete()  \n'
+    expect(
+      composePromptWithContext({
+        text: code,
+        skill,
+        mentionedElements: [{ id: 'n', label: '网关', type: 'shape' }],
+      }),
+    ).toBe('针对元素 网关：' + skill.promptPrefix + code)
+    expect(composePromptWithContext({ text: '  普通输入  ' })).toBe('普通输入')
+    expect(composePromptWithContext({ text: ' \n\t\n', skill })).toBe(skill.defaultPrompt)
+  })
+
   it('带 @ 提及的指令不含元素 ID，界面传入的名称也不再被二次加引号', () => {
     const mentions = [
       { id: 'el-id-order', label: '矩形「用户指令」', type: 'shape' },
@@ -69,6 +83,23 @@ describe('Canvas Skills 目录与内联触发器', () => {
     // 名称里已经带「」，不再嵌套一层
     expect(composed).not.toContain('「矩形「')
     expect(composed).not.toContain('」」')
+  })
+
+  it.each(['上下级/求助关系', '周六/周日安排', 'A/B', '1/2', 'https://abc', '请，/flow'])(
+    '逐字输入 %s 时斜杠不触发技能',
+    (text) => {
+      for (let caret = 1; caret <= text.length; caret++) {
+        expect(detectInlineTrigger(text, true, caret)).toBeNull()
+      }
+    },
+  )
+
+  it.each(['', '请 ', '请\n', '请\t', '请　'])('允许在 %j 后调用技能', (prefix) => {
+    expect(detectInlineTrigger(prefix + '/audit', false)).toEqual({
+      kind: 'skills',
+      query: 'audit',
+      startIndex: prefix.length,
+    })
   })
 
   it('detectInlineTrigger 与 stripInlineTrigger 识别并清理 / 与 @ 触发词', () => {

@@ -12,6 +12,7 @@ import type {
   EditorialArtDirection,
   EditorialPosterSpec,
   SceneSpec,
+  SequenceMessage,
   TimelineSpec,
 } from './types'
 
@@ -587,12 +588,74 @@ function validateMindmap(raw: Record<string, unknown>): SceneSpecValidation {
   return { ok: true, spec }
 }
 
+/** 模型可能在引言后的第二条消息才开始编号。保留版本号、小数和正文中的普通数字。 */
+function sequenceText(value: unknown, step: number): unknown {
+  if (typeof value !== 'string') return value
+  const text = value.trim()
+  const prefix = /^(?:(\d{1,2})(?:[.．](?!\d)|[、)）])|([①-⑳㉑-㉟㊱-㊵]))\s*/u.exec(text)
+  if (!prefix) return text
+  const number = Number(prefix[1] ?? prefix[2].normalize('NFKC'))
+  const body = text.slice(prefix[0].length)
+  // 错位的连续编号有时在末条合并两步，仅移除紧跟前一序号的列表标记。
+  if (number + 1 === step) {
+    return body.replace(/\s+(\d{1,2})[.．]\s+/u, (marker, next) =>
+      Number(next) === step ? ' ' : marker,
+    )
+  }
+  return body
+}
+
+function validateSequence(raw: Record<string, unknown>): SceneSpecValidation {
+  const title = nonEmpty(raw.title, '/title', '标题', 80)
+  if (isIssue(title)) return { ok: false, issue: title }
+  const fail = (path: string, message: string) => ({ ok: false as const, issue: { path, message } })
+  if (
+    !Array.isArray(raw.participants) ||
+    raw.participants.length < 2 ||
+    raw.participants.length > 8
+  )
+    return fail('/participants', '时序图需要 2 到 8 名参与者')
+  const participants: string[] = []
+  for (const [i, name] of raw.participants.entries()) {
+    const path = '/participants/' + i
+    const role = nonEmpty(name, path, '参与者名称', 32)
+    if (isIssue(role)) return { ok: false, issue: role }
+    if (participants.includes(role)) return fail(path, '参与者名称不能重复：' + role)
+    participants.push(role)
+  }
+  if (!Array.isArray(raw.messages) || !raw.messages.length || raw.messages.length > 40)
+    return fail('/messages', '时序图需要 1 到 40 条消息')
+  const messages: SequenceMessage[] = []
+  for (const [i, message] of raw.messages.entries()) {
+    const path = '/messages/' + i
+    if (!message || typeof message !== 'object' || Array.isArray(message))
+      return fail(path, '时序消息必须包含 from、to 和 text')
+    const { from, to, reply } = message
+    if (!participants.includes(from) || !participants.includes(to))
+      return fail(path, 'from 和 to 须使用参与者原名：' + participants.join('、'))
+    if (from === to)
+      return fail(
+        path,
+        '第 ' +
+          (i + 1) +
+          ' 步出现自调用，请把内部操作并入相邻消息，from 和 to 使用不同的参与者原名，并保留用户指定的步骤总数',
+      )
+    if (reply !== undefined && typeof reply !== 'boolean')
+      return fail(path + '/reply', 'reply 必须是布尔值')
+    const text = nonEmpty(sequenceText(message.text, i + 1), path + '/text', '消息文字', 48)
+    if (isIssue(text)) return { ok: false, issue: text }
+    messages.push({ from, to, text, ...(reply === undefined ? {} : { reply }) })
+  }
+  return { ok: true, spec: { template: 'sequence', title, participants, messages } }
+}
+
 /** 只接受当前支持的模板;未知模板明确拒绝,不做静默降级。 */
 export function validateSceneSpec(input: unknown): SceneSpecValidation {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
     return { ok: false, issue: { path: '/', message: 'scene 必须是对象' } }
   }
   const raw = input as Record<string, unknown>
+  if (raw.template === 'sequence') return validateSequence(raw)
   if (
     raw.template !== 'mindmap' &&
     raw.template !== 'product-mindmap' &&
@@ -606,7 +669,7 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
       issue: {
         path: '/template',
         message:
-          "template 只支持 'mindmap' / 'product-mindmap' / 'product-poster' / 'comparison-table' / 'timeline' / 'editorial-poster'",
+          "template 只支持 'mindmap' / 'product-mindmap' / 'product-poster' / 'comparison-table' / 'timeline' / 'sequence' / 'editorial-poster'",
       },
     }
   }

@@ -20,7 +20,7 @@ export interface EpisodeExecutionSummary {
   readonly affectedCount: number
   /** 本轮受影响的去重画布元素 ID（按首次出现顺序） */
   readonly affectedIds: readonly string[]
-  /** 本轮是否包含失败的工具调用 */
+  /** 本轮是否还有未解决的工具错误 */
   readonly hasFailure: boolean
   /** 本轮是否包含产生画布事务的成功写操作（可撤回） */
   readonly hasMutation: boolean
@@ -64,6 +64,7 @@ export function resolveToolCategoryBadge(toolName: string): ToolActionCategoryBa
 
 /** 运行中瞬态单行状态的派生结果（issue #197）。 */
 export interface LiveExecutionStatus {
+  readonly query?: string
   readonly toolName: string
   /** 当前所处步骤序号（1-based） */
   readonly step: number
@@ -71,12 +72,61 @@ export interface LiveExecutionStatus {
   readonly turnId?: string
 }
 
+/** 参数修正会改变输入；仅匹配能完整识别的同一批目标。 */
+function correctionTargets({ toolName, input }: ExecutionRecordEntry, byPosition = false) {
+  if (!input) return
+  let batch: unknown
+  if (toolName === 'update_elements') batch = input.updates
+  if (toolName === 'create_elements') batch = input.elements
+  if (toolName === 'connect_elements') batch = input.connections
+  if (!Array.isArray(batch) || !batch.length || input.highlightPath !== undefined) return
+  const keys: string[] = []
+  for (const item of batch) {
+    if (!item || typeof item !== 'object') return
+    const row = item as Record<string, unknown>
+    let fields: unknown[]
+    if (toolName === 'update_elements') {
+      fields = [row.elementId]
+    } else if (toolName === 'connect_elements' || row.kind === 'connector') {
+      fields = ['connector', row.fromId ?? row.fromTempId, row.toId ?? row.toTempId]
+      if (toolName === 'connect_elements' && row.text !== undefined) fields.push(row.text)
+    } else if (byPosition) {
+      const pos = row.position as Record<string, unknown> | undefined
+      if (!Number.isFinite(pos?.x) || !Number.isFinite(pos?.y)) return
+      fields = [row.kind, row.text, JSON.stringify([pos?.x, pos?.y])]
+    } else {
+      fields = [row.kind, row.text, row.tempId]
+    }
+    if (fields.some((field) => typeof field !== 'string' || !field.trim())) return
+    keys.push(JSON.stringify(fields))
+  }
+  return JSON.stringify(keys.sort())
+}
+
 /** 从单轮工具记录数组计算折叠摘要（纯函数，供摘要行渲染与单测共用）。 */
 export function summarizeEpisodeRecords(
   records: readonly ExecutionRecordEntry[],
 ): EpisodeExecutionSummary {
   const affectedSet = new Set<string>()
-  let hasFailure = false
+  const failed = new Set<string>()
+  const retryKeys = (record: ExecutionRecordEntry) => {
+    const prefix = [record.turnId, record.episode, record.toolName]
+    const input = record.input
+      ? JSON.stringify(record.input)
+      : record.inputSummary.length < 120
+        ? record.inputSummary
+        : record.callId
+    const exact = JSON.stringify([...prefix, 'input', input])
+    const keys: string[] = []
+    const targets = correctionTargets(record)
+    if (targets) keys.push(JSON.stringify([...prefix, 'targets', targets]))
+    // 缺少 tempId 的创建请求，仅在文案、类型和坐标均匹配时认定已修正。
+    if (record.toolName === 'create_elements' && (!targets || record.result?.ok)) {
+      const positions = correctionTargets(record, true)
+      if (positions) keys.push(JSON.stringify([...prefix, 'positions', positions]))
+    }
+    return { exact, keys }
+  }
   let hasMutation = false
   let hasRunning = false
   let totalDurationMs = 0
@@ -90,8 +140,15 @@ export function summarizeEpisodeRecords(
     if (record.status === 'running') {
       hasRunning = true
     } else if (record.status === 'failure' || (record.result !== undefined && !record.result.ok)) {
-      hasFailure = true
+      const invalid = record.result?.ok === false && record.result.code === 'invalid_params'
+      const { exact, keys } = retryKeys(record)
+      failed.add(invalid ? (keys[0] ?? exact) : exact)
     } else if (record.status === 'success' && record.result?.ok === true) {
+      if (failed.size) {
+        const { exact, keys } = retryKeys(record)
+        failed.delete(exact)
+        for (const key of keys) failed.delete(key)
+      }
       if (record.result.transaction !== undefined) {
         hasMutation = true
       }
@@ -106,7 +163,7 @@ export function summarizeEpisodeRecords(
     toolCount: records.length,
     affectedCount: affectedIds.length,
     affectedIds,
-    hasFailure,
+    hasFailure: failed.size > 0,
     hasMutation,
     hasRunning,
     totalDurationMs,
@@ -130,6 +187,26 @@ export function deriveActiveTurnId(
     if (record?.status === 'running' && record.turnId !== undefined) return record.turnId
   }
   return undefined
+}
+
+/** 搜索词可能含引号或反斜线，不能从截到一半的 JSON 用正则截取。 */
+function searchQuery(record: ExecutionRecordEntry): string | undefined {
+  if (record.toolName !== 'web_search' && record.toolName !== 'research_web') return
+  let input = record.input
+  if (!input) {
+    try {
+      const parsed: unknown = JSON.parse(record.inputSummary)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      input = parsed as Record<string, unknown>
+    } catch {
+      return
+    }
+  }
+  const queries = Array.isArray(input.queries) ? input.queries : []
+  const query = [...queries, input.query, input.keyword, input.topic].find(
+    (item): item is string => typeof item === 'string' && item.trim() !== '',
+  )
+  if (query) return Array.from(query.trim().replace(/\s+/gu, ' ')).slice(0, 48).join('')
 }
 
 /**
@@ -182,7 +259,9 @@ export function deriveLiveExecutionStatus(
     step = Math.max(1, count)
   }
 
+  const query = searchQuery(target)
   return {
+    ...(query === undefined ? {} : { query }),
     toolName: target.toolName,
     step,
     episode: target.episode,
@@ -197,7 +276,7 @@ export interface LiveExecutionFailureSummary {
   readonly path?: string
 }
 
-/** 从活跃轮次或 episode 的执行记录中提取最近一次失败调用的结构化错误，供运行中自纠阶段即时展示 */
+/** 只展示当前调用的错误；参数诊断保留在展开后的执行记录中。 */
 export function findLatestLiveFailure(
   records: readonly ExecutionRecordEntry[],
   filter: { readonly turnId?: string; readonly episode?: string },
@@ -205,10 +284,10 @@ export function findLatestLiveFailure(
   for (let i = records.length - 1; i >= 0; i -= 1) {
     const record = records[i]
     if (record === undefined) continue
-    const matchesTurn = filter.turnId !== undefined && record.turnId === filter.turnId
-    const matchesEpisode = filter.episode !== undefined && record.episode === filter.episode
-    if (!matchesTurn && !matchesEpisode) continue
+    if (filter.turnId !== undefined && record.turnId !== filter.turnId) continue
+    if (filter.episode !== undefined && record.episode !== filter.episode) continue
     if (record.status === 'failure' && record.result !== undefined && !record.result.ok) {
+      if (record.result.code === 'invalid_params') return null
       return {
         toolName: record.toolName,
         code: record.result.code,
@@ -216,6 +295,7 @@ export function findLatestLiveFailure(
         ...(record.result.path === undefined ? {} : { path: record.result.path }),
       }
     }
+    return null
   }
   return null
 }
@@ -246,6 +326,7 @@ export function formatToolDisplayName(toolName: string): string {
 
 /** 格式化运行中瞬态单行文案：「正在调用 {toolName}…（第 k 步）」。 */
 export function formatLiveExecutionStatus(status: LiveExecutionStatus): string {
+  if (status.query) return `正在联网搜索：${status.query}…`
   return `正在调用 ${formatToolDisplayName(status.toolName)}…（第 ${status.step} 步）`
 }
 
@@ -351,6 +432,7 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
             ...records[index]!,
             toolName: event.call.toolName,
             inputSummary: JSON.stringify(event.call.input).slice(0, 120),
+            input: event.call.input,
             status: event.result.ok ? 'success' : 'failure',
             result: event.result,
             ...(event.step === undefined ? {} : { step: event.step }),
@@ -403,3 +485,5 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
 
   return { entries, records, episodes, episodePrompts, episodeModels }
 }
+
+export { visibleReply } from '../session/visibleReply'

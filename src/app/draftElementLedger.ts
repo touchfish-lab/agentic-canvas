@@ -8,6 +8,7 @@
  *   此后按原规则参与体检；
  * - 在它自己身上移动、缩放、调整样式不算无关改动，不会打断创作；
  * - 连续新建别的元素只会让它失焦，不会让它定稿（连续落笔记为同一段创作）；
+ * - 画布已有内容时，停止操作满 3 秒的空白图形自动定稿；
  * - 一旦给它填入文字立即定稿（已成形的内容按原规则判定）；被删除或切换画布时结束跟踪，
  *   撤销新建后重做相当于重新新建，重新进入宽限。
  *
@@ -140,6 +141,20 @@ export class DraftElementLedger {
       } else if (!entry.blurred) {
         entry.blurred = true
       }
+    }
+    return changed
+  }
+
+  /** 只有草稿的画布仍处于连续绘制阶段。定稿后记住 ID，撤销新建再重做时恢复宽限。 */
+  settleIdleShapes(document: CanvasDocument): boolean {
+    if (!Object.keys(document.elements).some((id) => !this.entries.has(id))) return false
+    let changed = false
+    for (const [id, entry] of this.entries) {
+      const node = document.elements[id]
+      if (!entry.created || node?.type !== 'shape' || node.text.trim()) continue
+      this.entries.delete(id)
+      this.rememberRetired(id)
+      changed = true
     }
     return changed
   }

@@ -13,24 +13,87 @@ export function estimateTextWidth(text: string, fontSize: number): number {
   return Math.ceil(units * fontSize)
 }
 
+// 代码围栏、行内代码、路径和字符串中的标签保留原文。
+const protectedLabelParts =
+  /(```[\s\S]*?```|~~~[\s\S]*?~~~|``[^`]*``|`[^`]*`|[A-Za-z]:\\[^\s]+|"[^"\n]*<br[ \t]*\/?>[^"\n]*"|'[^'\n]*<br[ \t]*\/?>[^'\n]*')/gi
+
+export function normalizeLabel(text: string): string {
+  return text
+    .split(protectedLabelParts)
+    .map((part, i) => (i % 2 ? part : part.replace(/(?<!\\)(?:\\n|<[bB][rR][ \t]*\/?>)/g, '\n')))
+    .join('')
+}
+
+// 方括号内的维度与短函数式优先整体换行，点乘的后缀属于同一公式。
+const expression = /(\[[^\]\n]{1,48}\]|\b\w+\([^()\n]{1,48}\)(?:·\w+)?)/gu
+const labelToken = new RegExp(expression.source + '|\\w+|.', 'gu')
+
+/** 奇数位是需要作为整体换行的表达式，偶数位保留原有空白和换行。 */
+export function splitLabelExpressions(text: string): string[] {
+  return text.split(expression)
+}
+
 export function wrapText(text: string, maxWidth: number, fontSize: number): string[] {
-  if (text === '') return ['']
-  const lines: string[] = []
-  let line = ''
-  let width = 0
-  for (const char of text) {
-    const charWidth = charWidthUnits(char) * fontSize
-    if (line !== '' && width + charWidth > maxWidth) {
-      lines.push(line)
-      line = char
-      width = charWidth
-    } else {
-      line += char
-      width += charWidth
+  return text.split(/\r?\n/).flatMap((paragraph) => {
+    const tokens = paragraph.match(labelToken) ?? []
+    const lines: string[][] = [[]]
+    let width = 0
+    for (const token of tokens) {
+      const advance = estimateTextWidth(token, fontSize)
+      if (width && width + advance > maxWidth && !/^[，。！？、；：）)\]】]/u.test(token)) {
+        lines.push([])
+        width = 0
+      }
+      lines.at(-1)!.push(token)
+      width += advance
     }
+    const last = lines.at(-1)!,
+      prev = lines.at(-2)
+    if (
+      prev &&
+      prev.length > 2 &&
+      last.join('').trim().length <= 2 &&
+      estimateTextWidth(prev.at(-1)! + last.join(''), fontSize) <= maxWidth
+    )
+      last.unshift(prev.pop()!)
+    return lines.map((line) => line.join(''))
+  })
+}
+
+export function fitCard(
+  size: { width: number; height: number },
+  text: string,
+  diamond: boolean,
+  font = 14,
+) {
+  if (!Number.isFinite(font) || font <= 0) font = 14
+  const scale = diamond ? 2 : 1
+  // 矩形两边各内缩 4px，标签另有 8px 内边距。菱形使用中央半宽、半高的内接区域。
+  const padX = diamond ? 16 : 24
+  const padY = diamond ? 12 : 20
+  let width = Math.max(size.width, diamond ? 164 : 0)
+  for (const token of text.match(labelToken) ?? []) {
+    if (token.length < 2) continue
+    // 过长的连续串由浏览器折行，不把整段代码撑成一个极宽的节点。
+    const required = Math.min(font * 16, estimateTextWidth(token, font))
+    width = Math.max(width, Math.ceil((required + padX) * scale))
   }
-  if (line !== '') lines.push(line)
-  return lines
+  const usable = Math.max(1, width / scale - padX)
+  const lines = wrapText(text, usable, font).reduce(
+    (count, line) => count + Math.max(1, Math.ceil(estimateTextWidth(line, font) / usable)),
+    0,
+  )
+  if (!diamond && lines < 2 && width === size.width) {
+    // 空形状和原本已能放下一行的紧凑标签保留手动尺寸。
+    const available = size.height - (size.height <= 42 ? 8 : padY)
+    if (!text.trim() || font * 1.35 <= available) return size
+  }
+  const height = Math.max(
+    size.height,
+    Math.ceil((lines * font * 1.35 + padY) * scale),
+    diamond ? Math.ceil(width / 2.1) : 0,
+  )
+  return { width: diamond ? Math.max(width, Math.ceil(height * 1.35)) : width, height }
 }
 
 export function estimateBlockHeight(

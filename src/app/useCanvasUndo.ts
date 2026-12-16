@@ -353,7 +353,7 @@ export function buildEpisodeRevertPlan(
 
   const createNodes: CanvasOperation[] = []
   const createConnectors: CanvasOperation[] = []
-  const updates: CanvasOperation[] = []
+  const updates: Extract<CanvasOperation, { kind: 'update' }>[] = []
   const deleteIds = new Set<string>()
   const restoredIds = new Set<string>()
   let missingBaselineCount = 0
@@ -423,9 +423,16 @@ export function buildEpisodeRevertPlan(
     }
   }
 
-  // 清理依赖待删节点的连线,保障结构不变量
+  // 插单撤回时先把原连线接回旧节点，再按还原后的端点判断哪些连线会级联删除。
+  const patches = new Map(updates.map(({ elementId, patch }) => [elementId, patch]))
   for (const elem of Object.values(liveDocument.elements)) {
-    if (elem.type === 'connector' && (deleteIds.has(elem.fromId) || deleteIds.has(elem.toId))) {
+    if (elem.type !== 'connector') continue
+    const patch = patches.get(elem.id)
+    const restored = patch ? applyPatchToElement(elem, patch) : elem
+    if (
+      restored.type === 'connector' &&
+      (deleteIds.has(restored.fromId) || deleteIds.has(restored.toId))
+    ) {
       deleteIds.add(elem.id)
     }
   }

@@ -31,3 +31,5 @@
 - `src/app/App.tsx`：仅在 `<HealthCapsule>` 挂载处补传 4 个可选回调
 - 测试：`src/tools/__tests__/quick-fix.test.ts`、`src/app/ui/__tests__/HealthCapsule.test.tsx`
 - 不改 `src/shared/`，不改规则引擎判定口径与评分
+
+联调范围包含合入 #325、#341 的空白检测与计数，验证收起、展开、确认三种状态。

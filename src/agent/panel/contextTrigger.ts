@@ -15,11 +15,8 @@ export function detectInlineTrigger(
   caret = value.length,
 ): InlineTriggerMatch | null {
   value = value.slice(0, caret)
-  // 允许中文或空白后键入 `/` 或 `/字母或中文前缀` 时触发技能面板，避免误接管 `/tmp/x`、`/^a/` 等路径或正则
-  const skillMatch =
-    /(?:^|[\s，。！？、\u4e00-\u9fa5])\/([A-Za-z\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5-]*)?$/.exec(
-      value,
-    )
+  // 技能命令独立成词，保留「周六/周日」等自然语言中的斜杠。
+  const skillMatch = /(?:^|\s)\/([A-Za-z\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5-]*)?$/.exec(value)
   if (skillMatch !== null) {
     return { kind: 'skills', query: skillMatch[1] ?? '', startIndex: value.lastIndexOf('/') }
   }

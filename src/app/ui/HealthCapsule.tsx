@@ -14,6 +14,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CanvasHealthIssue, CanvasHealthIssueKind } from '../../tools/insights/diagnostics'
+import { useHealthFixButtons } from './useHealthFixButtons'
 import '../styles/health-panel.css'
 
 /** 本地快速修复的结果：成功时由调用方负责全局提示，失败时面板内展示原因 */
@@ -84,11 +85,12 @@ export function HealthCapsule({
   const panelId = useId()
   const toggleRef = useRef<HTMLButtonElement>(null)
 
-  const { problemIds, signature, breakdownText } = useMemo(() => {
+  const { problemIds, signature, breakdownText, total } = useMemo(() => {
     const idSet = new Set<string>()
     const counts = new Map<CanvasHealthIssueKind, number>()
     for (const issue of issues) {
-      counts.set(issue.kind, (counts.get(issue.kind) ?? 0) + 1)
+      const count = issue.kind === 'empty-shape' ? issue.elementIds.length : 1
+      counts.set(issue.kind, (counts.get(issue.kind) ?? 0) + count)
       for (const id of issue.elementIds) {
         idSet.add(id)
       }
@@ -103,8 +105,11 @@ export function HealthCapsule({
       problemIds: sortedIds,
       signature: sortedIds.join(','),
       breakdownText: parts.join(' · '),
+      total: [...counts.values()].reduce((sum, count) => sum + count, 0),
     }
   }, [issues])
+
+  const fixButtons = useHealthFixButtons()
 
   // 胶囊被空闲状态/运行状态卸载时不会触发 mouseleave：卸载时主动清空高亮，
   // 避免画布上残留 amber 高亮与 data-focused（与归因透镜的瞬态高亮约定一致）
@@ -136,8 +141,9 @@ export function HealthCapsule({
     <div
       className={`health-capsule${expanded ? ' is-expanded' : ''}`}
       data-testid="health-capsule"
-      data-issue-count={issues.length}
+      data-issue-count={total}
       data-signature={signature}
+      ref={fixButtons}
       role="status"
       aria-live="polite"
       onPointerDown={(event) => event.stopPropagation()}
@@ -159,7 +165,7 @@ export function HealthCapsule({
       <div className="health-capsule-row">
         <span className="health-capsule-dot" aria-hidden="true" />
         <div className="health-capsule-text">
-          <strong className="health-capsule-title">检出 {issues.length} 处问题</strong>
+          <strong className="health-capsule-title">检出 {total} 处问题</strong>
           {breakdownText !== '' && (
             <span className="health-capsule-breakdown">{breakdownText}</span>
           )}

@@ -14,6 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { LAUNCHER_PASTE_PROMPT_PREFIX } from '../../agent/panel'
+import { AGENT_SESSION_STORAGE_PREFIX, loadSessionEvents } from '../../agent/session/storage'
 import { createEmptyCanvasDocument } from '../../shared/element'
 import { analyzeCanvasHealth } from '../../tools/insights/diagnostics'
 import { App } from '../App'
@@ -293,6 +294,53 @@ describe('统一画布指令栏（#192）', () => {
     expect(payload).toContain(textId)
   })
 
+  it.each([
+    ['只针对这两个节点补充细节，绝不要动左侧改造前区域和其他无关节点', 'pair'],
+    ['只更改这个节点的文字', 'manual'],
+    ['只改这个节点', 'pure'],
+    ['只针对提及的节点补充说明，别动选区', 'manual'],
+    ['只改 @ 的节点，选区保持不变', 'manual'],
+    ['选区仅供参考，只扩展提及的节点', 'manual'],
+    ['仅修改选中元素', 'selected'],
+    ['手动提及的节点仅供参考，只改选区', 'selected'],
+    ['仅供参考，请对齐所有元素', 'both'],
+    ['只改选区和手动提及的节点', 'both'],
+    ['只改框选的元素', 'overlap'],
+    ['只改选区', 'pure'],
+  ])('局部编辑提交准确的引用，保留选区上下文：%s', async (prompt, target) => {
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByTestId('template-flow'))
+    const bar = within(await screen.findByTestId('command-bar-docked'))
+    const input = bar.getByLabelText('指令输入')
+    const shapes = container.querySelectorAll('[data-element-id][data-type="shape"]')
+    const selected = shapes[0]!.getAttribute('data-element-id')!
+    const manual = [shapes[1]!.getAttribute('data-element-id')!]
+    if (target === 'pair') manual.push(shapes[2]!.getAttribute('data-element-id')!)
+    fireEvent.click(shapes[0]!)
+    if (target === 'overlap') {
+      fireEvent.change(input, { target: { value: '@' } })
+      fireEvent.click(await bar.findByTestId('mention-option-' + selected))
+    }
+    for (const id of target === 'pure' ? [] : manual) {
+      fireEvent.change(input, { target: { value: '@' } })
+      fireEvent.click(await bar.findByTestId('mention-option-' + id))
+    }
+    fireEvent.change(input, { target: { value: prompt } })
+    fireEvent.click(bar.getByRole('button', { name: '发送' }))
+    let expected = [selected]
+    if (target === 'both') expected = [selected, ...manual]
+    if (target === 'manual' || target === 'pair') expected = manual
+    await waitFor(() => {
+      const events = Object.keys(localStorage)
+        .filter((key) => key.startsWith(AGENT_SESSION_STORAGE_PREFIX))
+        .flatMap((key) =>
+          loadSessionEvents(key.slice(AGENT_SESSION_STORAGE_PREFIX.length), localStorage),
+        )
+      expect(events.find((event) => event.kind === 'user')?.mentionedIds).toEqual(expected)
+      expect(events.find((event) => event.kind === 'context')?.selectedIds).toEqual([selected])
+    })
+  })
+
   it('重试轮自动恢复上轮提交的引用元素，且选中连线也生成选区 Chip 并注入上下文', async () => {
     vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
     vi.stubEnv('VITE_AGENT_MODEL', 'test-model')
@@ -312,7 +360,7 @@ describe('统一画布指令栏（#192）', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
       attempt += 1
       capturedRequestBodies.push(String(init?.body ?? ''))
-      if (attempt === 1) {
+      if (attempt <= 2) {
         return new Response(JSON.stringify({ error: { message: 'temporary 503' } }), {
           status: 503,
           headers: { 'content-type': 'application/json' },
@@ -605,7 +653,7 @@ describe('统一画布指令栏（#192）', () => {
     let attempts = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       attempts += 1
-      if (attempts === 1) {
+      if (attempts <= 2) {
         return new Response(JSON.stringify({ error: { message: 'upstream interrupted' } }), {
           status: 502,
           headers: { 'content-type': 'application/json' },
@@ -657,7 +705,7 @@ describe('统一画布指令栏（#192）', () => {
     fireEvent.click(retryBtn)
 
     await waitFor(() => {
-      expect(attempts).toBe(2)
+      expect(attempts).toBe(3)
       expect(screen.queryByTestId('command-bar-error-banner')).toBeNull()
     })
   })

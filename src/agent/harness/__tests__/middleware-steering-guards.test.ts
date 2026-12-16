@@ -387,6 +387,8 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
     })
 
     expect(harness.steer('   ')).toBe(false)
+    const snippet = '    const next = value\n\treturn next  \n'
+    expect(harness.steer(snippet)).toBe(true)
     expect(harness.steer('改为横向排列并用蓝色主题')).toBe(true)
     expect(observedPluginEvents.some((e) => e.kind === 'steer-queued')).toBe(true)
 
@@ -397,6 +399,10 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
       events.some((e) => e.kind === 'steer-applied' && e.text === '改为横向排列并用蓝色主题'),
     ).toBe(true)
     expect(capturedRequests).toHaveLength(2)
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'steer-applied', text: snippet }))
+    expect(capturedRequests[1]!.some((m) => m.role === 'user' && m.content.includes(snippet))).toBe(
+      true,
+    )
     const secondStepMessages = capturedRequests[1]!
     expect(
       secondStepMessages.some(

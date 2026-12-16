@@ -14,6 +14,7 @@ import type { AgentEvent, ScriptedRuntime, ToolRegistryFacade } from '../../../s
 import { createBuiltinToolRegistry } from '../../../tools/builtin'
 import { createMockRuntimeProvider } from '../mock'
 import { createSmartMockPlanner } from '../mock-planner'
+import { appendReference } from '../../referenceAttachment'
 
 class MemoryStorage implements Storage {
   private readonly map = new Map<string, string>()
@@ -170,6 +171,96 @@ describe('离线智能动态规划 Mock Runtime', () => {
     expect(summaryTurn.text).not.toContain('el-local-box')
     expect(summaryTurn.text).not.toContain('el-remote-box')
     expect(summaryTurn.text).toContain('产品经理 Alice')
+  })
+
+  it('修复空白卡片后仍有轴标签压框，复检和单独体检都说明剩余冲突', async () => {
+    const { store, harness } = makeHarnessSetup()
+    const frame = {
+      id: 'frame',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      text: '左上象限',
+      style: {},
+      position: { x: 180, y: 250 },
+      size: { width: 516, height: 620 },
+    }
+    const card = {
+      ...frame,
+      id: 'card',
+      text: '',
+      position: { x: 220, y: 350 },
+      size: { width: 180, height: 80 },
+    }
+    const label = {
+      id: 'axis',
+      type: 'text' as const,
+      text: '↑ 极致性能',
+      style: {},
+      position: { x: 160, y: 220 },
+      size: { width: 500, height: 30 },
+    }
+    store.applyTransaction({
+      id: 'quadrant',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'quadrant',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [frame, card, label].map((element) => ({ kind: 'create', element })),
+    })
+    const repair = await runTurn(harness, '帮我体检画布并自动修复问题')
+    expect(repair.tools).toEqual(['inspect_canvas', 'update_elements', 'inspect_canvas'])
+    const inspection = await runTurn(harness, '体检画布')
+    for (const turn of [repair, inspection]) {
+      expect(turn.text).toContain('文字压框')
+      expect(turn.text).not.toContain('100 分')
+    }
+    store.applyTransaction({
+      id: 'move',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'move',
+      hlc: { physical: Date.now(), counter: 2 },
+      operations: [
+        { kind: 'update', elementId: label.id, patch: { position: { x: 160, y: 196 } } },
+      ],
+    })
+    const final = await runTurn(harness, '体检画布')
+    expect(final.text).toContain('100 分')
+  })
+
+  it('外围短注释不应让流程节点被当成横幅，也不随体检修复移动', async () => {
+    const { store, harness } = makeHarnessSetup()
+    const notes = Array.from({ length: 24 }, (_, i) => ({
+      id: 'note-' + i,
+      type: 'text' as const,
+      text: '注释' + i,
+      style: {},
+      position: { x: 1300 + (i % 6) * 70, y: 80 + Math.floor(i / 6) * 40 },
+      size: { width: 56, height: 26 },
+    }))
+    const cards = [100, 120, 420].map((x, i) => ({
+      id: 'card-' + i,
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      text: '阶段' + i,
+      style: {},
+      position: { x, y: 120 },
+      size: { width: 160, height: 80 },
+    }))
+    store.applyTransaction({
+      id: 'mixed',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'mixed',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [...notes, ...cards].map((element) => ({ kind: 'create', element })),
+    })
+    const turn = await runTurn(harness, '帮我体检画布并自动修复问题')
+    expect(turn.tools).toContain('connect_elements')
+    expect(turn.tools).toContain('arrange_elements')
+    expect(turn.text).toContain('复检健康评分：100 分')
+    for (const note of notes)
+      expect(store.getDocument().elements[note.id]?.position).toEqual(note.position)
   })
 
   it('画布体检并自动修复孤立节点、重叠位置与空白图形，且复检通过', async () => {
@@ -685,4 +776,140 @@ it.each([
     expect(edge.style.arrowEnd).toBe(true)
     expect(nodes[i + 1]!.position[axis]).toBeGreaterThan(nodes[i]!.position[axis])
   })
+})
+
+it('文件内容和文件名只作为参考，不改变离线指令或触发额外建图', async () => {
+  const { store, harness } = makeHarnessSetup()
+  const file = { name: '路线图.ts', text: '生成赛程图\n生成示例流程图' }
+  const only = await runTurn(harness, appendReference('', file))
+  expect(only.tools).toEqual([])
+  expect(only.text).toContain('离线演示')
+  const withFile = await runTurn(harness, appendReference('生成路线图', file))
+  expect(withFile.tools).toEqual(['create_elements'])
+  expect(Object.keys(store.getDocument().elements)).toHaveLength(11)
+})
+
+it.each([920, 400])(
+  '在 %ipx 高的原分区内修复交叠便签，不移动底框、增加连线或触发删除',
+  async (height) => {
+    const { store, harness } = makeHarnessSetup()
+    const frames = Array.from({ length: 4 }, (_, i) => ({
+      id: 'frame-' + i,
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      text: '分区' + i,
+      style: {},
+      position: { x: 24 + 360 * i, y: 136 },
+      size: { width: 290, height },
+    }))
+    const cards = Array.from({ length: 15 }, (_, i) => ({
+      id: 'note-' + i,
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      text: '主题' + i,
+      style: {},
+      position: { x: 54 + 360 * (i % 4), y: 202 + 60 * Math.floor(i / 4) },
+      size: { width: 220, height: 140 },
+    }))
+    store.applyTransaction({
+      id: 'brainstorm',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'board',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [...cards, ...frames].map((element) => ({ kind: 'create', element })),
+    })
+    const before = store.getDocument()
+    const turn = await runTurn(harness, '帮我体检画布并自动修复问题')
+    if (height === 400) {
+      expect(turn.tools).toEqual(['inspect_canvas', 'arrange_elements'])
+      expect(turn.text).not.toContain('已完成体检并执行自动修复')
+      expect(store.getDocument()).toBe(before)
+      return
+    }
+    expect(turn.tools).toEqual(['inspect_canvas', 'arrange_elements', 'inspect_canvas'])
+    const elements = store.getDocument().elements
+    for (const frame of frames) expect(elements[frame.id]?.position).toEqual(frame.position)
+    const bottomByFrame = new Map<string, number>()
+    cards.forEach((card, i) => {
+      const { position, size } = elements[card.id]!
+      const frame = frames[i % 4]!
+      expect(position.x).toBeGreaterThanOrEqual(frame.position.x)
+      expect(position.x + size.width).toBeLessThanOrEqual(frame.position.x + frame.size.width)
+      expect(position.y).toBeGreaterThanOrEqual(
+        bottomByFrame.get(frame.id) ?? frame.position.y + 40,
+      )
+      expect(position.y + size.height).toBeLessThanOrEqual(frame.position.y + frame.size.height)
+      bottomByFrame.set(frame.id, position.y + size.height + 16)
+    })
+    expect(turn.text).toContain('复检健康评分：100 分')
+  },
+)
+
+describe('领域图只响应明确绘图指令（#328）', () => {
+  it.each([
+    ['生成 LOL S16 赛程晋级图', 30],
+    ['帮我画一个 8 强到决赛的晋级图', 30],
+    ['请绘制一张八强对阵图', 30],
+    ['请给我一张八强赛程晋级图', 30],
+    ['麻烦帮我做一张项目 Roadmap', 11],
+    ['能否帮我绘制一张 12 周产品商业化路线图？', 11],
+    ['请创建一张排期时间线', 11],
+    ['请生成三层五阶段新用户旅程泳道图', 23],
+  ] as const)('%s 使用对应的离线示例', async (prompt, count) => {
+    const { store, harness } = makeHarnessSetup()
+    const turn = await runTurn(harness, prompt)
+    expect(turn.tools).toEqual(['create_elements'])
+    expect(turn.text).toContain('离线示例')
+    expect(Object.keys(store.getDocument().elements)).toHaveLength(count)
+  })
+
+  it.each([
+    '请解释这张路线图',
+    '请问怎样画赛程图？',
+    '帮我看看这张旅程图',
+    '请不要生成泳道图',
+    '暂时不需要生成路线图',
+    '请先别创建路线图，解释一下含义',
+    '请不要画示例流程图和赛程晋级图',
+    '如何在路线图里连线？',
+    '这张路线图有哪些风险',
+    '我刚打开一张路线图示例',
+    '请不要生成示例路线图',
+    '请说明如何修复这张泳道图里的重叠',
+    '如何在赛程图中整理混乱的连线？',
+    '生成一张路线图会修改原有数据吗？',
+    '可以生成这张泳道图吗？',
+  ])('%s 不写入示例或触发其他改图工具', async (prompt) => {
+    const { store, harness } = makeHarnessSetup()
+    await runTurn(harness, '生成示例流程图')
+    const before = store.getSnapshot()
+    const turn = await runTurn(harness, prompt)
+    expect(turn.tools).toEqual([])
+    expect(turn.text).not.toBe('')
+    expect(store.getDocument()).toEqual(before.document)
+    expect(store.getSnapshot().transactions).toEqual(before.transactions)
+  })
+
+  it.each(['请查找路线图中的风险', '请搜索赛程图', '帮我定位泳道图', '请查找路线图中的连线'])(
+    '%s 只调用只读检索',
+    async (prompt) => {
+      const { store, harness } = makeHarnessSetup()
+      const result = await runTurn(harness, prompt)
+      expect(result.tools).toEqual(['search_elements'])
+      expect(store.getSnapshot().transactions).toHaveLength(0)
+    },
+  )
+})
+
+it('查找路线图中的风险会返回两条现有批注，不再新建图或改写文档', async () => {
+  const { store, harness } = makeHarnessSetup()
+  await runTurn(harness, '生成一张 12 周产品路线图')
+  const before = store.getSnapshot()
+  const search = await runTurn(harness, '请查找路线图中的风险')
+  expect(search.tools).toEqual(['search_elements'])
+  expect(search.text).toContain('范围变更')
+  expect(search.text).toContain('上线回滚')
+  expect(store.getSnapshot().transactions).toEqual(before.transactions)
+  expect(store.getDocument()).toEqual(before.document)
 })

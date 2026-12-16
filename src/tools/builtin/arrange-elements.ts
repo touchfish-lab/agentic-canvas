@@ -1,5 +1,6 @@
 /** arrange_elements:把指定元素整理成网格/行/列,一条事务只改位置。 */
 
+import { keepGridInFrames } from '../../canvas/layout/partitionGrid'
 import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
 import type { CanvasElement } from '../../shared/element'
@@ -57,6 +58,28 @@ interface Arrangement {
   readonly layout: ArrangeLayout
 }
 
+// 普通方阵可读时沿用原有列数。多节点流程过扁或过长时，以改动最少的列数回到可读范围。
+function flowColumns(cards: readonly CanvasElement[], width: number, height: number, gap: number) {
+  const count = cards.length
+  const preferred = Math.ceil(Math.sqrt(count))
+  const penalty = (cols: number) => {
+    // 网格的末行或末列未必有最大卡片，空白单元格不能算进最终内容包围盒。
+    const right = Math.max(...cards.map((card, i) => (i % cols) * (width + gap) + card.size.width))
+    const bottom = Math.max(
+      ...cards.map((card, i) => Math.floor(i / cols) * (height + gap) + card.size.height),
+    )
+    const ratio = right / bottom
+    return Math.max(0, 0.6 - ratio, ratio - 2.4)
+  }
+  let best = preferred
+  for (let cols = 2; cols <= Math.ceil(count / 2); cols++) {
+    const delta = penalty(cols) - penalty(best)
+    if (delta < 0 || (delta === 0 && Math.abs(cols - preferred) < Math.abs(best - preferred)))
+      best = cols
+  }
+  return best
+}
+
 function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolExecutionFailure {
   const rawIds = call.input.elementIds
   if (!Array.isArray(rawIds) || rawIds.length < 2 || rawIds.length > 50) {
@@ -96,24 +119,29 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
   }
   targets.sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
 
+  const cellWidth = Math.max(...targets.map((element) => element.size.width))
+  const cellHeight = Math.max(...targets.map((element) => element.size.height))
   const columnsInput = call.input.columns
-  const columns =
-    layout === 'row'
-      ? targets.length
-      : layout === 'column'
-        ? 1
-        : columnsInput === undefined
-          ? Math.ceil(Math.sqrt(targets.length))
-          : typeof columnsInput === 'number'
-            ? columnsInput
-            : NaN
+  let columns: number
+  if (layout === 'row') columns = targets.length
+  else if (layout === 'column') columns = 1
+  else if (columnsInput !== undefined)
+    columns = typeof columnsInput === 'number' ? columnsInput : NaN
+  else {
+    const flowGrid =
+      targets.length >= 5 &&
+      Object.values(document.elements).some(
+        (n) => n.type === 'connector' && seen.has(n.fromId) && seen.has(n.toId),
+      )
+    columns = flowGrid
+      ? flowColumns(targets, cellWidth, cellHeight, gap)
+      : Math.ceil(Math.sqrt(targets.length))
+  }
   if (!Number.isInteger(columns) || columns < 1 || columns > targets.length) {
     return invalid(call, 'columns 必须是 1 到元素数量的整数', '/columns')
   }
 
   const rowCount = Math.ceil(targets.length / columns)
-  const cellWidth = Math.max(...targets.map((element) => element.size.width))
-  const cellHeight = Math.max(...targets.map((element) => element.size.height))
   const availableWidth = SAFE.right - SAFE.left
   const availableHeight = SAFE.bottom - SAFE.top
   // 画布支持随内容自动扩张：超出默认 1200×800 时保持设定间距自然向外延展，不再报错拒绝
@@ -135,6 +163,15 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
       y: Math.round(startY + row * (cellHeight + effectiveGapY)),
     })
   })
+  if (layout === 'grid' && columnsInput === undefined) {
+    keepGridInFrames(Object.values(document.elements), targets, positions, gap, gap)
+    // 未移动的分区不应被标为 AI 改动。预览与写入使用同一份实际目标。
+    const moved = targets.filter(({ id, position }) => {
+      const next = positions.get(id)!
+      return next.x !== position.x || next.y !== position.y
+    })
+    return { targets: moved, positions, layout }
+  }
   return { targets, positions, layout }
 }
 
@@ -158,6 +195,14 @@ export const arrangeElementsHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
     const result = arrange(call, ctx)
     if ('ok' in result) return result
+    if (result.targets.length === 0)
+      return {
+        ok: true,
+        toolName: arrangeElementsTool.name,
+        callId: call.callId,
+        affectedIds: [],
+        summary: '网格整理未移动任何元素，已保留原位置',
+      }
     const transaction = transactionFor(ctx, result)
     ctx.store.apply(transaction)
     return {
