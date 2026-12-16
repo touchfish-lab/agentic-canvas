@@ -7,6 +7,8 @@
 
 import { useMemo, useState, type FormEvent } from 'react'
 import { buildProviderModelScopeKey, sanitizeModelList } from '../modelConfigPreference'
+import { diagnoseBaseUrl } from '../providerDiagnostics'
+import '../styles/provider-diagnostics.css'
 import {
   FALLBACK_PROVIDER_PRESETS,
   activateProviderProfile,
@@ -563,18 +565,30 @@ export function ProviderSettingsSection({
           const isActive = profile.id === settings?.activeProfileId
           const isSelected = !isNewProfile && profile.id === profileId
           return (
-            <button
-              key={profile.id}
-              type="button"
-              data-testid={`saved-provider-${profile.id}`}
-              className={`provider-saved-pill${isSelected ? ' selected' : ''}${isActive ? ' is-active' : ''}`}
-              disabled={controlsDisabled}
-              onClick={() => handleSelectSavedProfile(profile)}
-            >
-              {isActive && <span className="provider-configured-dot" aria-hidden="true" />}
-              <span>{profile.name}</span>
-              <span className="provider-saved-count">{profile.models.length}</span>
-            </button>
+            <div key={profile.id} className="provider-saved-entry">
+              <button
+                type="button"
+                data-testid={`saved-provider-${profile.id}`}
+                className={`provider-saved-pill${isSelected ? ' selected' : ''}${isActive ? ' is-active' : ''}`}
+                disabled={controlsDisabled}
+                onClick={() => handleSelectSavedProfile(profile)}
+              >
+                {isActive && <span className="provider-configured-dot" aria-hidden="true" />}
+                <span>{profile.name}</span>
+                <span className="provider-saved-count">{profile.models.length}</span>
+              </button>
+              <ProfilePing
+                key={JSON.stringify([
+                  profile.updatedAt,
+                  profile.baseURL,
+                  profile.model,
+                  profile.protocol,
+                  profile.preset,
+                ])}
+                profile={profile}
+                disabled={controlsDisabled}
+              />
+            </div>
           )
         })}
         <button
@@ -695,7 +709,11 @@ export function ProviderSettingsSection({
             </div>
             <input
               id="provider-base-url"
-              type="url"
+              type="text"
+              inputMode="url"
+              ref={(field) => validateAddressField(field)}
+              autoCapitalize="none"
+              spellCheck={false}
               className="settings-text-input"
               data-testid="provider-base-url-input"
               placeholder={selectedPreset.defaultBaseURL}
@@ -703,6 +721,14 @@ export function ProviderSettingsSection({
               disabled={controlsDisabled}
               onChange={(event) => {
                 updateDraft({ baseURL: event.target.value })
+                setTestResult(null)
+              }}
+            />
+            <BaseUrlHint
+              value={baseURL}
+              disabled={controlsDisabled}
+              onCorrect={(next) => {
+                updateDraft({ baseURL: next })
                 setTestResult(null)
               }}
             />
@@ -747,7 +773,11 @@ export function ProviderSettingsSection({
             </div>
             <input
               id="provider-base-url"
-              type="url"
+              type="text"
+              inputMode="url"
+              ref={(field) => validateAddressField(field)}
+              autoCapitalize="none"
+              spellCheck={false}
               className="settings-text-input"
               data-testid="provider-base-url-input"
               placeholder={selectedPreset.defaultBaseURL}
@@ -755,6 +785,14 @@ export function ProviderSettingsSection({
               disabled={controlsDisabled}
               onChange={(event) => {
                 updateDraft({ baseURL: event.target.value })
+                setTestResult(null)
+              }}
+            />
+            <BaseUrlHint
+              value={baseURL}
+              disabled={controlsDisabled}
+              onCorrect={(next) => {
+                updateDraft({ baseURL: next })
                 setTestResult(null)
               }}
             />
@@ -1073,4 +1111,91 @@ export function ProviderSettingsSection({
       )}
     </form>
   )
+}
+
+function BaseUrlHint({
+  value,
+  disabled,
+  onCorrect,
+}: {
+  readonly value: string
+  readonly disabled: boolean
+  readonly onCorrect: (next: string) => void
+}) {
+  const diagnosis = diagnoseBaseUrl(value)
+  if (diagnosis === null) return null
+  const corrected = diagnosis.corrected
+  return (
+    <div className="provider-url-diagnosis" role="status" data-testid="provider-base-url-diagnosis">
+      <span>{diagnosis.message}</span>
+      {corrected !== undefined && (
+        <button
+          type="button"
+          className="provider-url-correct"
+          data-testid="provider-base-url-correct"
+          disabled={disabled}
+          onClick={() => onCorrect(corrected)}
+        >
+          一键纠正
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** 每个档案版本独立管理请求。保存后重新挂载，旧响应无法覆盖新配置。 */
+function ProfilePing({ profile, disabled }: { profile: ProviderProfileView; disabled: boolean }) {
+  const [testing, setTesting] = useState(false)
+  const [ping, setPing] = useState<{ ok: boolean; text: string } | null>(null)
+  const test = async () => {
+    setTesting(true)
+    setPing(null)
+    try {
+      const result = await testProviderConnection({
+        profileId: profile.id,
+        activePreset: profile.preset,
+        protocol: profile.protocol,
+        baseURL: profile.baseURL,
+        model: profile.model,
+      })
+      setPing({ ok: result.ok, text: result.ok ? `${result.latencyMs} ms` : result.message })
+    } catch (error) {
+      setPing({ ok: false, text: error instanceof Error ? error.message : '连通性检测失败' })
+    } finally {
+      setTesting(false)
+    }
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="provider-ping-btn"
+        data-testid={`saved-provider-ping-${profile.id}`}
+        aria-label={`测速：${profile.name}（${profile.model}）`}
+        disabled={disabled || testing}
+        onClick={() => void test()}
+      >
+        {testing ? '测速中…' : '测速'}
+      </button>
+      <span role="status" aria-live="polite" aria-label={`${profile.name} 测速结果`}>
+        {ping !== null && (
+          <span
+            className={`provider-ping-badge${ping.ok ? ' is-ok' : ' is-error'}`}
+            data-testid={`saved-provider-ping-result-${profile.id}`}
+          >
+            {ping.text}
+          </span>
+        )}
+      </span>
+    </>
+  )
+}
+
+/** text 保留用户粘贴的空白；提交时沿用浏览器原有的 URL 合法性约束。 */
+function validateAddressField(field: HTMLInputElement | null) {
+  if (!field) return
+  const url = document.createElement('input')
+  url.type = 'url'
+  url.value = field.value
+  field.setCustomValidity(url.validationMessage)
 }

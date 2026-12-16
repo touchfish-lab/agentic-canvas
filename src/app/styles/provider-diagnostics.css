@@ -1,0 +1,67 @@
+/* 服务商地址检测与档案测速（issue #297） */
+
+.provider-url-diagnosis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  color: var(--ac-text, #1c1b18);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.provider-url-correct {
+  border: 1px solid var(--ac-accent, #2d4a5e);
+  background: var(--ac-accent-soft, #edf2f5);
+  color: var(--ac-accent, #2d4a5e);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.provider-url-correct:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.provider-saved-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.provider-ping-btn {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--ac-line, rgba(148, 163, 184, 0.28));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ac-text, inherit);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.provider-ping-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.provider-ping-badge {
+  font-size: 12px;
+  color: var(--ac-muted, #64748b);
+}
+
+.provider-ping-badge.is-ok {
+  color: var(--ac-accent, #2d4a5e);
+}
+
+.provider-ping-badge.is-error {
+  color: #b91c1c;
+}
+
+.app-shell[data-theme='dark'] .provider-ping-badge.is-error {
+  color: #fca5a5;
+}
