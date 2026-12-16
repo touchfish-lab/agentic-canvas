@@ -1,4 +1,5 @@
 import type { MutableLayoutDraft } from '../../tools/builtin/create-elements-layout'
+import { compactColumns, foldedCell } from './compactGrid'
 
 export const palette = {
   neutral: { fill: '#F8F8F5', color: '#273742', stroke: '#BFC9CD' },
@@ -110,17 +111,48 @@ export function isDomain(value: unknown): value is DomainLayout {
   return value === 'bracket' || value === 'swimlane' || value === 'roadmap'
 }
 
+/** 仅在移出独立的顶部标题后恰好能组成完整的泳道行时，才从阶段中移出标题。 */
+function swimlaneTitle(notes: readonly MutableLayoutDraft[], count: number) {
+  const first = notes[0]
+  if (!first || notes.length < 3 || count % notes.length !== 0) return
+  if (count % (notes.length + 1) === 0) return
+  if (typeof first.style.fontSize === 'number' && first.style.fontSize >= 20) return first
+  if (first.hasExplicitSize && first.size.width >= 480) return first
+}
+
+/** 识别里程碑前独立的标题区。逐项批注仍按原顺序与卡片配对。 */
+function roadmapHeaders(
+  drafts: readonly MutableLayoutDraft[],
+  cards: readonly MutableLayoutDraft[],
+) {
+  const firstCard = drafts.findIndex((node) => node.kind === 'shape')
+  if (firstCard < 1) return []
+  const leading = drafts.slice(0, firstCard)
+  if (leading.some((node) => node.kind !== 'text')) return []
+  const header = (node: MutableLayoutDraft) =>
+    Number(node.style.fontSize) >= 20 || (node.hasExplicitSize && node.size.width >= 480)
+  if (!leading.some(header)) return []
+  const top = Math.min(...cards.map((card) => card.position.y))
+  if (leading.every((node) => node.hasExplicitPosition && node.position.y < top)) return leading
+  if (drafts.filter((node) => node.kind === 'text').length === cards.length) return []
+  return leading.filter(header)
+}
+
 // 输入口径：晋级树按轮列出；泳道首行是阶段，随后每行是行头和全部单元格；路线图按时间列出。
 export function domainLayout(mode: DomainLayout, drafts: readonly MutableLayoutDraft[]) {
   const cards = drafts.filter((d) => d.kind === 'shape')
-  const notes = drafts.filter((d) => d.kind === 'text')
+  const headers = mode === 'roadmap' ? roadmapHeaders(drafts, cards) : []
+  const notes = drafts.filter((d) => d.kind === 'text' && !headers.includes(d))
+  const title = mode === 'swimlane' ? swimlaneTitle(notes, cards.length) : undefined
+  if (title) notes.shift()
   const cells = mode === 'bracket' ? cards : [...cards, ...notes]
   const width = Math.max(168, ...cells.map((c) => c.size.width))
   const height = Math.max(72, ...cells.map((c) => c.size.height))
   const gap = mode === 'bracket' ? 96 : 40
+  let top = title ? 64 + title.size.height + 24 : 64
   const place = (d: MutableLayoutDraft, col: number, row: number, tone: keyof typeof palette) => {
     d.size = { width, height }
-    d.position = { x: 48 + col * (width + gap), y: 64 + row * (height + 36) }
+    d.position = { x: 48 + col * (width + gap), y: top + row * (height + 36) }
     Object.assign(d.style, {
       ...palette[tone],
       borderRadius: 10,
@@ -144,6 +176,7 @@ export function domainLayout(mode: DomainLayout, drafts: readonly MutableLayoutD
     }
   } else if (mode === 'swimlane') {
     const cols = notes.length
+    if (title) title.position = { x: 48, y: 64 }
     notes.forEach((d, i) => place(d, i + 1, 0, 'primary'))
     cards.forEach((d, i) =>
       place(
@@ -154,8 +187,26 @@ export function domainLayout(mode: DomainLayout, drafts: readonly MutableLayoutD
       ),
     )
   } else {
-    cards.forEach((d, i) => place(d, i, 1, 'primary'))
-    notes.forEach((d, i) => place(d, i, i % 2 ? 2 : 0, i % 2 ? 'risk' : 'neutral'))
+    const stride = notes.length ? 2 : 1
+    // 以 960px 可用宽度下 60% 的可读缩放为界，宽卡片较少时也按实测尺寸折行。
+    const rowWidth = cards.length * (width + gap) - gap
+    const maxRowWidth = 960 / 0.6
+    const cols =
+      cards.length > 6 || rowWidth > maxRowWidth
+        ? compactColumns(cards.length, width, (height + 36) * stride - 36, gap, 36)
+        : cards.length
+    for (const header of headers) {
+      header.position = { x: 48, y: top }
+      top += header.size.height + 16
+    }
+    const firstRow = headers.length && !notes.length ? 0 : 1
+    cards.forEach((d, i) => {
+      const { col, row } = foldedCell(i, cols)
+      place(d, col, row * stride + firstRow, 'primary')
+      const note = notes[i]
+      const noteRow = row * stride + (cols === cards.length && i % 2 ? 2 : 0)
+      if (note) place(note, col, noteRow, i % 2 ? 'risk' : 'neutral')
+    })
   }
   if (mode === 'bracket')
     notes.forEach((d, i) => {
@@ -168,9 +219,19 @@ export function domainLayout(mode: DomainLayout, drafts: readonly MutableLayoutD
   if (mode === 'bracket')
     for (const card of cards)
       card.position = { ...card.position, y: card.position.y + notes.length * 42 }
+  const byId = new Map(cells.map((cell) => [cell.tempId, cell]))
   for (const edge of drafts.filter((d) => d.kind === 'connector')) {
-    edge.fromAnchor ??= 'right'
-    edge.toAnchor ??= 'left'
+    const from = byId.get(edge.fromTempId ?? '')
+    const to = byId.get(edge.toTempId ?? '')
+    if (mode === 'roadmap' && from && to && from.position.y !== to.position.y) {
+      const down = to.position.y > from.position.y
+      edge.fromAnchor ??= down ? 'bottom' : 'top'
+      edge.toAnchor ??= down ? 'top' : 'bottom'
+    } else {
+      const reversed = mode === 'roadmap' && from && to && from.position.x > to.position.x
+      edge.fromAnchor ??= reversed ? 'left' : 'right'
+      edge.toAnchor ??= reversed ? 'right' : 'left'
+    }
     edge.style.stroke ??= '#617E8C'
     edge.style.arrowEnd ??= mode === 'roadmap'
   }
@@ -187,12 +248,13 @@ export function domainLinks(
   const n = cards.length
   if (!n) return '请提供图形节点'
   if (mode === 'swimlane')
-    return !notes.length || n % (notes.length + 1) !== 0
+    return !notes.length || (n % (notes.length + 1) !== 0 && !swimlaneTitle(notes, n))
       ? '泳道需要阶段列头，每行按行头和全部阶段提供卡片'
       : null
   if (mode === 'bracket' && (!Number.isInteger(Math.log2(n + 1)) || n < 3))
     return '请按轮次提供完整对阵树，例如 8+4+2+1 个节点'
-  if (mode === 'roadmap' && notes.length > n) return '每个里程碑至多提供一个批注'
+  if (mode === 'roadmap' && notes.length > n + roadmapHeaders(drafts, cards).length)
+    return '每个里程碑至多提供一个批注'
   if (drafts.some((d) => d.kind === 'connector')) return null
   const used = new Set([...reserved, ...drafts.map((d) => d.tempId)])
   for (let i = 0; i < n - 1; i++) {
