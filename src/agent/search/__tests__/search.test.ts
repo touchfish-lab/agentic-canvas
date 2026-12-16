@@ -169,6 +169,46 @@ describe('agent/search 可插拔元素检索', () => {
     expect(degraded.matches[0]?.id).toBe('el-rate-limit')
   })
 
+  it.each(['semantic', 'hybrid'] as const)(
+    '%s 检索遇到持续网关错误时静默回退，下一次恢复向量检索',
+    async (mode) => {
+      const statuses: number[] = []
+      let attempts = 0
+      const provider = createHttpEmbeddingProvider({
+        fetchImpl: async (_, init) => {
+          const response = await handleEmbeddings(
+            new Request('http://localhost/api/embeddings', init),
+            {
+              apiKey: 'test',
+              fetchImpl: async (_, upstream) => {
+                attempts++
+                if (attempts <= 2)
+                  return new Response('网关详情', { status: attempts === 1 ? 502 : 503 })
+                const { input } = JSON.parse(String(upstream?.body)) as { input: string[] }
+                return Response.json({
+                  data: input.map((text) => ({ embedding: encodeConceptVector(text) })),
+                })
+              },
+            },
+          )
+          statuses.push(response.status)
+          return response
+        },
+      })
+      const searcher = createHybridElementSearcher({ embeddingProvider: provider })
+      const request = { mode, query: '限流方案' }
+      const first = await searcher.search(makeElements(), request)
+      expect(attempts).toBe(2)
+      expect(first.effectiveProvider).toBe('keyword')
+      expect(first.degradedReason).toBe('向量服务暂时不可用，已使用本地检索')
+      expect(first.matches[0]?.id).toBe('el-rate-limit')
+      const second = await searcher.search(makeElements(), request)
+      expect(second.effectiveProvider).toBe(mode === 'hybrid' ? 'hybrid' : 'embedding')
+      expect(statuses).toEqual([200, 200])
+      expect(attempts).toBe(3)
+    },
+  )
+
   it('search_elements 工具接入自定义 searcher 并校验 mode 参数', async () => {
     const store = createCanvasStore()
     const elements = makeElements()

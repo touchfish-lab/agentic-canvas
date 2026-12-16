@@ -23,6 +23,13 @@ describe('renderCanvasContext', () => {
     expect(rendered).not.toContain('"schemaVersion"')
   })
 
+  it('引导已有连线原地更新，并在修复空间告警后复检', () => {
+    const rendered = renderCanvasContext(buildCanvasContext(createCanvasStore()))
+    expect(rendered).toContain('update_elements 按原连线 ID 原地修改')
+    expect(rendered).toContain('修复后用 inspect_canvas 复检')
+    expect(rendered).toContain('禁止仅凭结构评分声称满分或无重叠')
+  })
+
   it('产品结构/参数场景引导 create_scene, 不要求模型写坐标', () => {
     const rendered = renderCanvasContext(buildCanvasContext(createCanvasStore()))
     expect(rendered).toContain('优先使用 create_scene 或 create_elements')

@@ -250,7 +250,7 @@ export function providerStreamInterrupted(originalMessage: string): ProviderRequ
 /** 浏览器与 Node 在断网、跨域、连接被重置时抛出的 TypeError 文案特征 */
 const NETWORK_ERROR_PATTERN = /fetch|network|terminated|load failed|socket|connection/i
 
-function isNetworkError(error: unknown): error is Error {
+export function isNetworkError(error: unknown): error is Error {
   return error instanceof Error && NETWORK_ERROR_PATTERN.test(error.message)
 }
 
