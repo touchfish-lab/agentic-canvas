@@ -442,3 +442,15 @@ it('流式连线与正式连线使用同样的圆角路径', () => {
     roundedPolylinePath(computeConnectorPathPoints(a, b)),
   )
 })
+
+it('35% 缩放时修正图形低对比文字且不改写文档', () => {
+  const style = { fill: '#ffffffff', color: 'rgba(0, 0, 0, 0.2)' }
+  const store = seedStore([{ ...makeShape('idle', 60, 60), style }], 'agent')
+  const { container } = render(
+    <CanvasView store={store} width={800} height={600} viewportScale={0.35} lod="mid" />,
+  )
+  const label = container.querySelector<HTMLElement>('[data-role="element-label"]')
+  expect(label?.textContent).toBe('idle')
+  expect(label?.style.color).toBe('rgb(0, 0, 0)')
+  expect(store.getDocument().elements.idle?.style.color).toBe('rgba(0, 0, 0, 0.2)')
+})

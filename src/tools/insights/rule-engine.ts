@@ -1,3 +1,4 @@
+import { layoutCards, containers, encloses } from '../../canvas/layout/spatial'
 /**
  * 画布结构健康体检纯规则引擎（成员 C · 组 4 主动发现画布问题并提出建议）。
  *
@@ -76,7 +77,7 @@ export interface InspectCanvasOptions {
   readonly draftElementIds?: readonly string[]
 }
 
-const DEFAULT_OVERLAP_RATIO_THRESHOLD = 0.3
+const DEFAULT_OVERLAP_RATIO_THRESHOLD = 0.04
 
 /** 建议文案里最多点名的元素个数，超出部分折叠为「等 N 个元素」 */
 const NAMED_ELEMENT_LIMIT = 3
@@ -113,7 +114,7 @@ function detectIsolatedNodes(
   freeNodes: readonly CanvasElement[],
   connectors: readonly ConnectorElement[],
 ): CanvasRuleFinding | undefined {
-  const freeShapes = freeNodes.filter((node) => node.type === 'shape')
+  const freeShapes = layoutCards(freeNodes).filter((node) => node.type === 'shape')
   if (freeShapes.length === 0) return undefined
   const connectedIds = new Set<string>()
   for (const connector of connectors) {
@@ -121,6 +122,7 @@ function detectIsolatedNodes(
     connectedIds.add(connector.toId)
   }
   const isolated = freeShapes.filter((shape) => !connectedIds.has(shape.id))
+  if (!connectors.length && (freeShapes.length >= 6 || containers(freeNodes).size)) return undefined
   if (isolated.length === 0) return undefined
   // 若整个画布尚未创建任何连线，至少存在 3 个自由图形节点再提示缺少关联
   if (connectors.length === 0 && freeShapes.length < 3) return undefined
@@ -174,10 +176,36 @@ function detectDuplicateContent(
   }
 }
 
+// 只有明确表达重试且确实构成回环的边可豁免，普通逆向边仍参加主轴判断。
+function withoutBusinessReturns(edges: readonly ConnectorElement[]) {
+  const outgoing = new Map<string, string[]>()
+  for (const edge of edges) {
+    const next = outgoing.get(edge.fromId) ?? []
+    next.push(edge.toId)
+    outgoing.set(edge.fromId, next)
+  }
+  return edges.filter((edge) => {
+    if (
+      !/(?:重新|再次)(?:提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|重试|重审|返工|退回补充|回到上一步|\b(?:retry|resubmit|reapply|recheck)\b/i.test(
+        edge.text ?? '',
+      )
+    )
+      return true
+    const reachable = new Set([edge.toId])
+    for (const id of reachable) {
+      if (id === edge.fromId) return false
+      for (const next of outgoing.get(id) ?? []) reachable.add(next)
+    }
+    return true
+  })
+}
+
 function detectHierarchyDisorder(
   document: CanvasDocument,
-  freeConnectors: readonly ConnectorElement[],
+  connectors: readonly ConnectorElement[],
 ): CanvasRuleFinding | undefined {
+  if (connectors.length < 2) return undefined
+  const freeConnectors = withoutBusinessReturns(connectors)
   if (freeConnectors.length < 2) return undefined
   const elements = document.elements
 
@@ -292,7 +320,7 @@ function detectHierarchyDisorder(
     elementIds: [...relatedNodeIds, ...disorderedConnectorIds],
     recommendedTool: 'arrange_elements',
     suggestion:
-      '建议调用 arrange_elements 按 row/column/grid 重新梳理上下游坐标，保持层级流向一致。',
+      '建议调用 arrange_elements 优先用紧凑 grid，保护标题和分区，禁止将分支图排成长行或补造关联， 重新梳理上下游坐标，保持层级流向一致。',
   }
 }
 
@@ -307,12 +335,18 @@ function detectOverlappingElements(
     for (let j = i + 1; j < freeNodes.length; j += 1) {
       const left = freeNodes[i]!
       const right = freeNodes[j]!
+      if (encloses(left, right) || encloses(right, left)) continue
       const boxA = computeBoundingBox(left.position, left.size)
       const boxB = computeBoundingBox(right.position, right.size)
       const inter = intersectionArea(boxA, boxB)
       if (inter <= 0) continue
       const minArea = Math.max(1, Math.min(boxA.width * boxA.height, boxB.width * boxB.height))
-      if (inter / minArea > ratioThreshold) {
+      if (
+        inter / minArea >
+        (left.type === 'text' || right.type === 'text'
+          ? Math.max(0.3, ratioThreshold)
+          : ratioThreshold)
+      ) {
         overlapIds.add(left.id)
         overlapIds.add(right.id)
         if (reportedPairs.length < 2) reportedPairs.push([left.id, right.id])
@@ -346,7 +380,10 @@ function detectUnnamedShapes(
   document: CanvasDocument,
   freeNodes: readonly CanvasElement[],
 ): CanvasRuleFinding | undefined {
-  const emptyShapes = freeNodes.filter((node) => node.type === 'shape' && node.text.trim() === '')
+  const frames = containers(freeNodes)
+  const emptyShapes = freeNodes
+    .filter((n) => !frames.has(n.id))
+    .filter((node) => node.type === 'shape' && node.text.trim() === '')
   if (emptyShapes.length === 0) return undefined
 
   const names = nameElements(

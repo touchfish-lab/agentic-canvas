@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { buildConnectorElement } from '../../canvas/interactions/userTransactions'
 import { createCanvasStore } from '../../canvas/store'
 import { createBuiltinToolRegistry } from '../builtin'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
@@ -17,13 +18,13 @@ function shape(id: string, x: number, y: number): CanvasElement {
   }
 }
 
-function setup(): {
+function setup(seed?: CanvasElement[]): {
   registry: ReturnType<typeof createBuiltinToolRegistry>
   store: ReturnType<typeof createCanvasStore>
   ctx: ToolExecutionContext
 } {
   const store = createCanvasStore()
-  const elements = [
+  const elements = seed ?? [
     shape('a', 20, 20),
     shape('b', 400, 20),
     shape('c', 20, 300),
@@ -85,6 +86,60 @@ describe('arrange_elements', () => {
     }
   })
 
+  it.each([
+    [300, 84],
+    [180, 100],
+    [84, 240],
+  ] as const)('按真实尺寸为 8 张 %i×%i 流程卡选择默认网格，保持显式列数', async (width, height) => {
+    const nodes = Array.from({ length: 8 }, (_, i) => ({
+      ...shape('s' + i, i * 10, i * 10),
+      size: { width, height },
+    }))
+    const edges = nodes.slice(1).map((n, i) => buildConnectorElement(nodes[i]!, n, 'auto', 'auto'))
+    const { registry, store, ctx } = setup([...nodes, ...edges])
+    const elementIds = nodes.map((n) => n.id)
+    const result = await registry.execute(call('grid', { elementIds, gap: 36 }), ctx)
+    expect(result.ok).toBe(true)
+    const positions = () => elementIds.map((id) => store.getDocument().elements[id]!.position)
+    const span = (key: 'x' | 'y') => {
+      const coords = positions().map((p) => p[key])
+      return Math.max(...coords) - Math.min(...coords)
+    }
+    const ratio = (span('x') + width) / (span('y') + height)
+    expect(ratio).toBeGreaterThanOrEqual(0.6)
+    expect(ratio).toBeLessThanOrEqual(2.4)
+    await registry.execute(call('grid', { elementIds, columns: 4 }), ctx)
+    expect(new Set(positions().map((p) => p.x)).size).toBe(4)
+  })
+
+  it('末行卡片比最高的卡片矮时按实际外沿判断比例', async () => {
+    const sizes = [
+      [208, 99],
+      [285, 100],
+      [213, 90],
+      [243, 84],
+      [258, 89],
+      [300, 88],
+      [228, 87],
+      [207, 89],
+    ] as const
+    const nodes = sizes.map(([width, height], i) => ({
+      ...shape('s' + i, 0, i * 10),
+      size: { width, height },
+    }))
+    const edges = nodes.slice(1).map((n, i) => buildConnectorElement(nodes[i]!, n, 'auto', 'auto'))
+    const { registry, store, ctx } = setup([...nodes, ...edges])
+    const elementIds = nodes.map((n) => n.id)
+    await registry.execute(call('grid', { elementIds, gap: 72 }), ctx)
+    const arranged = elementIds.map((id) => store.getDocument().elements[id]!)
+    const extent = (key: 'x' | 'y', size: 'width' | 'height') =>
+      Math.max(...arranged.map((n) => n.position[key] + n.size[size])) -
+      Math.min(...arranged.map((n) => n.position[key]))
+    const ratio = extent('x', 'width') / extent('y', 'height')
+    expect(ratio).toBeGreaterThanOrEqual(0.6)
+    expect(ratio).toBeLessThanOrEqual(2.4)
+  })
+
   it('row 排列保持 y 对齐; dryRun 不写 store', async () => {
     const { registry, store, ctx } = setup()
     const before = store.getDocument()
@@ -125,6 +180,41 @@ describe('arrange_elements', () => {
     expect(doc.huge!.position.x).toBe(64)
     expect(doc.other!.position.x).toBe(64 + 1200 + 28)
   })
+
+  it.each(['空间不足', '未选中便签占位'])(
+    '分区%s时预览与执行都保留原位，不写空事务',
+    async (reason) => {
+      const frame = {
+        ...shape('frame', 0, 0),
+        size: {
+          width: reason === '空间不足' ? 140 : 300,
+          height: reason === '空间不足' ? 120 : 400,
+        },
+      }
+      const { registry, store, ctx } = setup([
+        frame,
+        shape('a', 20, 20),
+        shape('b', 36, 56),
+        ...(reason === '空间不足' ? [] : [shape('fixed', 40, 44)]),
+      ])
+      const before = store.getDocument()
+      const grid = call('grid', { elementIds: ['a', 'b'] })
+      const dry = await registry.dryRun(grid, ctx)
+      expect(dry).toMatchObject({ kind: 'plan', plan: { updates: [] } })
+      const result = await registry.execute(grid, ctx)
+      expect(result).toMatchObject({ ok: true, affectedIds: [] })
+      expect(store.getDocument()).toBe(before)
+
+      const explicit = await registry.execute(
+        call('grid', { elementIds: ['a', 'b'], columns: 1 }),
+        ctx,
+      )
+      expect(explicit).toMatchObject({ ok: true, affectedIds: ['a', 'b'] })
+      const { a, b } = store.getDocument().elements
+      expect(a!.position.x).toBe(b!.position.x)
+      expect(a!.position.y + a!.size.height).toBeLessThan(b!.position.y)
+    },
+  )
 
   it('connector/scene 或缺失 ID 被拒绝', async () => {
     const { registry, ctx } = setup()

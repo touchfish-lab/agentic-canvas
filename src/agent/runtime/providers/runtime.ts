@@ -1,5 +1,6 @@
 /** 通用 provider Runtime:在 adapter 之上实现 tool-call ↔ resume 循环和多轮消息。 */
 
+import { normalizeUserInput } from '../../userInput'
 import type {
   AgentEvent,
   AgentRuntime,
@@ -45,7 +46,14 @@ function isAbortError(error: unknown): boolean {
 }
 
 function toolResultContent(result: ToolExecutionResult): string {
-  return result.ok ? (result.summary ?? '已完成') : `${result.code}: ${result.message}`
+  if (!result.ok) return `${result.code}: ${result.message}`
+  const output = result.output
+  return (
+    (result.summary ?? '已完成') +
+    (output && typeof output === 'object' && 'layoutWarnings' in output
+      ? '\n' + JSON.stringify({ layoutWarnings: output.layoutWarnings })
+      : '')
+  )
 }
 
 export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
@@ -61,6 +69,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private planner: StepPlanner = planStep
   private generatedSummary: string | undefined
   private overflowSummaryAttempted = false
+  private recoveryUsed = false
   private overflowDropUsed = false
   private forceCompaction = false
   private systemContext: string | undefined
@@ -127,9 +136,9 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
 
   /** 将用户运行中发送的实时纠偏指令追加到当前轮消息流，下一步 prepareStep 生效。 */
   injectSteer(text: string): void {
-    const trimmed = text.trim()
-    if (!this.active || trimmed === '') return
-    const formatted = `${LIVE_STEER_PREFIX} ${trimmed}`
+    const content = normalizeUserInput(text)
+    if (!this.active || content === '') return
+    const formatted = `${LIVE_STEER_PREFIX} ${content}`
     // 连续多条实时纠偏合并为单条 user 消息，避免严格交替协议（如 deepseek-reasoner / Anthropic）报 400
     const last = this.messages.at(-1)
     if (last?.role === 'user') {
@@ -160,6 +169,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     this.active = true
     this.stepMode = true
     const episode = createEpisodeId()
+    this.recoveryUsed = false
     this.turnEpisode = episode
     this.systemContext = input.context
     this.contextHash = input.contextHash
@@ -214,6 +224,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
 
       const textChunks: string[] = []
       const calls: ToolCall[] = []
+      let emittedArgs = false
       let thinkingOpen = false
       try {
         for await (const event of this.adapter.stream({
@@ -235,6 +246,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
             textChunks.push(event.text)
             yield { kind: 'text-delta', text: event.text }
           } else if (event.kind === 'tool-call-args-delta') {
+            emittedArgs = true
             if (thinkingOpen) {
               thinkingOpen = false
               yield { kind: 'thinking-done' }
@@ -267,6 +279,38 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           }
           yield { kind: 'step-done', hasToolCalls: false }
           return
+        }
+        // 调用仍在本地缓冲，未执行写入。已输出正文时不重放，避免重复回复。
+        const detail = error instanceof Error ? error.message : String(error)
+        const invalid = /invalid JSON|truncated|不是合法 JSON|截断/i.test(detail)
+        const transient =
+          /中断|interrupted|\b50[234]\b/i.test(detail) ||
+          [502, 503, 504].includes(Number((error as { status?: number })?.status))
+        if (
+          !this.recoveryUsed &&
+          !textChunks.length &&
+          !calls.length &&
+          !emittedArgs &&
+          !this.signal?.aborted &&
+          (invalid || transient)
+        ) {
+          this.recoveryUsed = true
+          if (thinkingOpen) yield { kind: 'thinking-done' }
+          await new Promise((resolve) => setTimeout(resolve, 250))
+          this.preparedStep = invalid
+            ? {
+                ...prepared,
+                request: {
+                  ...prepared.request,
+                  system:
+                    (prepared.request.system ?? '') +
+                    '\n上次工具参数 JSON 不完整，请拆分成较小批次，确保每次调用参数完整。',
+                },
+              }
+            : prepared
+          // 交回 Harness 检查整轮超时和取消，再发起重试。
+          yield { kind: 'request', request: this.preparedStep.request }
+          continue
         }
         if (this.isContextOverflow(error) && !this.overflowSummaryAttempted) {
           this.overflowSummaryAttempted = true

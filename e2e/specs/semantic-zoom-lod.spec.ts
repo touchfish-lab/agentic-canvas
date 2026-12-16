@@ -1,13 +1,13 @@
 /**
  * 三级语义缩放（issue #200）真机 E2E 冒烟：
- * 1) scale 0.3 / 0.5 / 0.7 / 1.0 文本层级与远景字号补偿（>= 65% 即显示全文）；
+ * 1) 20% 远景字号补偿、25% 至 40% 中景摘要和 50% 起的近景全文；
  * 2) 远景连线标签隐藏且线宽变细；
  * 3) 远景放大标签不劫持空白区与相邻节点点击；
  * 4) 远景状态导出 SVG / PNG 仍为全文。
  */
 
 import { readFileSync } from 'node:fs'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { createEmptyCanvasDocument } from '../../src/shared/element'
 import { createHlc } from '../../src/shared/transaction'
 import { openSeededCanvasWorkspace, openExportMenu } from '../helpers/workbench'
@@ -51,7 +51,51 @@ function seededDocument() {
   }
 }
 
+async function zoomToFar(page: Page) {
+  const readout = page.getByTestId('zoom-reset-btn')
+  await readout.click()
+  await expect(readout).toHaveText('100%')
+  for (let i = 0; i < 9; i += 1) {
+    await page.getByTestId('zoom-out-btn').click()
+  }
+  await expect(readout).toHaveText('20%')
+  return readout
+}
+
 test.describe('三级语义缩放与导出近景化（#200）', () => {
+  test('@F2.14 四行长文本在 25% 和 40% 逐行保留 36 个码点，50% 恢复全文', async ({ page }) => {
+    // 独立按规格构造预期。第 36 个码点占两个 UTF-16 码元，第 37 个码点应被截掉。
+    const prefixes = ['甲', '乙', '丙'].map((char) => char.repeat(35) + '𠮷')
+    const lines = [...prefixes.map((prefix) => prefix + '尾'), '第四行应在近景完整显示']
+    const fullText = lines.join('\n')
+    const doc = seededDocument()
+    const t1 = { ...doc.elements.t1, text: fullText, size: { width: 640, height: 160 } }
+    await openSeededCanvasWorkspace(page, { document: { ...doc, elements: { t1 } } })
+
+    const readout = await zoomToFar(page)
+    const label = page.locator('[data-element-id="t1"] [data-role="element-label"]')
+    await expect(label).toHaveJSProperty('textContent', lines[0])
+    await openExportMenu(page)
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('export-svg-btn').click(),
+    ])
+    expect(readFileSync(await download.path(), 'utf8')).toContain(fullText)
+
+    // 比较原始换行，避免文本匹配器合并空白后掩盖多行回退。
+    const zoomIn = page.getByTestId('zoom-in-btn')
+    await zoomIn.click()
+    await expect(readout).toHaveText('25%')
+    await expect(label).toHaveJSProperty('textContent', prefixes.join('\n'))
+    await zoomIn.click()
+    await zoomIn.click()
+    await expect(readout).toHaveText('40%')
+    await expect(label).toHaveJSProperty('textContent', prefixes.join('\n'))
+    await zoomIn.click()
+    await expect(readout).toHaveText('50%')
+    await expect(label).toHaveJSProperty('textContent', fullText)
+  })
+
   test('@F2.14 远景/中景/近景文本层级、连线收敛与远景导出全文', async ({ page }) => {
     const seedDocument = seededDocument()
     await openSeededCanvasWorkspace(page, {
@@ -78,14 +122,7 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
         Promise.all(element.getAnimations().map((animation) => animation.finished)),
       )
 
-    // 经缩放按钮把 scale 设为 30%(每次 -0.1,下限 0.25)
-    const readout = page.getByTestId('zoom-reset-btn')
-    await readout.click()
-    await expect(readout).toHaveText('100%')
-    for (let i = 0; i < 7; i += 1) {
-      await page.getByTestId('zoom-out-btn').click()
-    }
-    await expect(readout).toHaveText('30%')
+    const readout = await zoomToFar(page)
     // 等 .canvas-frame 的 220ms 缩放过渡结束, 保证点击坐标与最终几何一致
     await page.waitForTimeout(400)
     const targetLabel = page.locator('[data-element-id="t1"] [data-role="element-label"]')
@@ -123,13 +160,13 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
     expect(textHitBox).not.toBeNull()
     expect(textLabelBox).not.toBeNull()
     // 放大标签在真实包围盒上方仍有可视区域; 该区域内点击应落到画布空白
-    expect(textLabelBox!.y).toBeLessThan(textHitBox!.y - 12)
+    expect(textLabelBox!.y).toBeLessThan(textHitBox!.y - 8)
     await page.mouse.click(
       textHitBox!.x + textHitBox!.width / 2,
       textHitBox!.y + textHitBox!.height / 2,
     )
     await expect(page.locator('[data-element-id="t1"]')).toHaveAttribute('data-highlighted', 'true')
-    const blankPoint = { x: textHitBox!.x + textHitBox!.width / 2, y: textHitBox!.y - 12 }
+    const blankPoint = { x: textHitBox!.x + textHitBox!.width / 2, y: textHitBox!.y - 8 }
     // 点击前确认该点当前命中的是画布背景而非任何元素
     await expect
       .poll(() =>
@@ -187,21 +224,33 @@ test.describe('三级语义缩放与导出近景化（#200）', () => {
       true,
     )
 
-    // 50% 中景:标题 + 一行摘要,不含完整第二句;连线标签恢复
+    await page.getByTestId('zoom-in-btn').click()
+    await expect(readout).toHaveText('25%')
+    await expect(targetLabel).toContainText('第一步梳理模块边界')
+    await expect(targetLabel).not.toContainText('第二步确认协同协议与归因事务流')
+    await expect(page.locator('[data-element-id="t1"] [data-role="lod-text-hit"]')).toHaveCount(0)
+    await expect(page.locator('[data-element-id="t1"] foreignObject')).toHaveAttribute(
+      'width',
+      '240',
+    )
+    await expect(page.locator('[data-role="connector-label"]')).toHaveText('审批通过')
+    // 40% 中景:标题 + 一行摘要,不含完整第二句;连线标签恢复
     for (let i = 0; i < 2; i += 1) {
       await page.getByTestId('zoom-in-btn').click()
     }
-    await expect(readout).toHaveText('50%')
+    await expect(readout).toHaveText('40%')
     await expect(targetLabel).toContainText('架构总览')
     await expect(targetLabel).toContainText('第一步梳理模块边界')
     await expect(targetLabel).not.toContainText('第二步确认协同协议与归因事务流')
     await expect(page.locator('[data-role="connector-label"]')).toHaveText('审批通过')
 
-    // 70% 与 100%: 均 >= LOD_NEAR_SCALE (65%), 近景全文(含第二句)与连线标签恢复
-    for (let i = 0; i < 2; i += 1) {
-      await page.getByTestId('zoom-in-btn').click()
-    }
-    await expect(readout).toHaveText('70%')
+    // 恰好到达近景阈值时就应显示全文。
+    await page.getByTestId('zoom-in-btn').click()
+    await expect(readout).toHaveText('50%')
+    await expect(targetLabel).toHaveText(FULL_TEXT)
+    await expect(page.locator('[data-role="connector-label"]')).toHaveText('审批通过')
+    await page.getByTestId('zoom-in-btn').click()
+    await expect(readout).toHaveText('60%')
     await expect(targetLabel).toContainText('第一步梳理模块边界')
     await expect(targetLabel).toContainText('第二步确认协同协议与归因事务流')
 

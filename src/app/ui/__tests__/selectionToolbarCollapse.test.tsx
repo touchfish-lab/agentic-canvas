@@ -650,3 +650,17 @@ it('切换节点保留工具条实例并收起二级菜单', () => {
   expect(screen.getByTestId('selection-toolbar')).toBe(original)
   expect(screen.queryByTestId('selection-more-popover')).toBeNull()
 })
+
+it('重复排版仍通知检查视野，未改变几何时不提交空更新', () => {
+  const props = makeProps({ selectedElements: [shapeA, shapeB], onAfterLayout: vi.fn() })
+  renderToolbar(props)
+  fireEvent.click(screen.getByTestId('selection-layout-toggle'))
+  fireEvent.click(screen.getByTestId('layout-match-size'), { shiftKey: true })
+  fireEvent.click(screen.getByTestId('layout-align-top'), { shiftKey: true })
+  expect(props.onUpdateElements).not.toHaveBeenCalled()
+  expect(props.onAfterLayout).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getByTestId('layout-tidy-grid'))
+  expect(props.onUpdateElements).toHaveBeenCalledTimes(1)
+  expect(props.onAfterLayout).toHaveBeenCalledTimes(3)
+  expect(screen.queryByTestId('selection-layout-popover')).toBeNull()
+})

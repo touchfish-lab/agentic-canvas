@@ -24,6 +24,7 @@ export interface InlineTextEditorProps {
   readonly height?: number
   readonly align?: 'left' | 'center' | 'right'
   readonly fontSize?: number
+  readonly fontFamily?: string
   readonly fontWeight?: string | number
   /** 编辑态文字色;缺省时取 `canvasTheme.textColor` */
   readonly color?: string
@@ -44,6 +45,7 @@ export function InlineTextEditor({
   height,
   align = 'left',
   fontSize = 14,
+  fontFamily = 'inherit',
   fontWeight,
   color,
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
@@ -137,7 +139,7 @@ export function InlineTextEditor({
         resize: 'none',
         overflow: 'hidden',
         fontSize,
-        fontFamily: 'inherit',
+        fontFamily,
         fontWeight,
         color: editorColor,
         lineHeight: 1.35,

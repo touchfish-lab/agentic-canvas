@@ -360,3 +360,220 @@ describe('create_elements · dry-run(任务 2.3,spec:dry-run 不落库)', () => 
     expect(store.getElements().size).toBe(0)
   })
 })
+
+it('路线图高亮联动边与节点，试算不改变画布', async () => {
+  const { ctx, store } = setup()
+  const registry = createBuiltinToolRegistry()
+  const result = await registry.execute(
+    call({
+      layout: 'roadmap',
+      elements: ['启动', '交付', '复盘'].map((text, i) => ({
+        kind: 'shape',
+        tempId: 'tmp-' + i,
+        text,
+      })),
+    }),
+    ctx,
+  )
+  if (!result.ok) throw new Error(result.message)
+  const ids = result.affectedIds
+  const update = {
+    toolName: 'update_elements',
+    callId: 'path',
+    input: { updates: [], highlightPath: ids.slice(0, 2) },
+  }
+  const dry = await registry.dryRun(update, ctx)
+  expect(dry.kind === 'plan' && dry.plan.updates.length).toBe(3)
+  expect(store.getTransactions()).toHaveLength(1)
+  const applied = await registry.execute(update, ctx)
+  expect(applied.ok).toBe(true)
+  for (const index of [0, 1, 3])
+    expect(store.getElements().get(ids[index]!)).toMatchObject({
+      style: { stroke: '#147560', strokeWidth: 2.5 },
+    })
+})
+
+it('同轮连续创建路线图，自动边避开已绑定 ID，试算不占用绑定', async () => {
+  const { ctx, store, tempIds } = setup()
+  const registry = createBuiltinToolRegistry()
+  for (const batch of [1, 2]) {
+    const request = call({
+      layout: 'roadmap',
+      elements: ['a', 'b'].map((text) => ({ kind: 'shape', text, tempId: 'tmp-' + text + batch })),
+    })
+    const dry = await registry.dryRun(request, ctx)
+    expect(dry.kind).toBe('plan')
+    expect(tempIds.bindings().size).toBe((batch - 1) * 3)
+    const result = await registry.execute(request, ctx)
+    if (!result.ok) throw new Error(result.message)
+    const [fromId, toId, edge] = result.affectedIds
+    expect(store.getElements().get(edge!)).toMatchObject({ fromId, toId })
+  }
+  expect(store.getElements().size).toBe(6)
+})
+
+describe('泳道内的增量插入', () => {
+  const card = (tempId: string, x: number, y: number) => ({
+    kind: 'shape',
+    tempId,
+    text: '详情',
+    position: { x, y },
+    size: { width: 140, height: 80 },
+  })
+  async function lanes() {
+    const registry = createBuiltinToolRegistry()
+    const { ctx, store } = setup()
+    const seed = await registry.execute(
+      call(
+        {
+          elements: Array.from({ length: 15 }, (_, i) =>
+            card('tmp-step-' + i, 180 * (i % 5), Math.floor(i / 5) * 120),
+          ),
+        },
+        'three-lanes',
+      ),
+      ctx,
+    )
+    if (!seed.ok) throw new Error(seed.message)
+    const rows = () => seed.affectedIds.map((id) => store.getDocument().elements[id]!.position.y)
+    return { registry, ctx, store, rows }
+  }
+  it.each([false, true])(
+    '从行中部插入三张卡片，新增远端卡片不扩大推距，逆序 %s',
+    async (reverse) => {
+      const { registry, ctx, store, rows } = await lanes()
+      const details = [138, 234, 330, 2400].map((y, i) => card('tmp-detail-' + i, 540, y))
+      const input = call({ elements: reverse ? details.reverse() : details }, 'insert-details')
+      const preview = await registry.dryRun(input, ctx)
+      if (preview.kind !== 'plan') throw new Error('未收到试算计划')
+      expect(rows()).toEqual([0, 120, 240].flatMap((y) => Array(5).fill(y)))
+      expect(preview.plan.updates).toHaveLength(10)
+      const result = await registry.execute(input, ctx)
+      if (!result.ok) throw new Error(result.message)
+      expect(rows()).toEqual([0, 434, 554].flatMap((y) => Array(5).fill(y)))
+      for (const u of preview.plan.updates)
+        expect(store.getDocument().elements[u.id]!.position).toEqual(u.data?.position)
+      expect(store.getTransactions()).toHaveLength(2)
+      expect(result.transaction?.operations).toHaveLength(14)
+    },
+  )
+  it.each([undefined, true])(
+    '后加同列底框保留框内子卡和其他泳道，avoidOverlap=%s',
+    async (avoidOverlap) => {
+      const { registry, ctx, store, rows } = await lanes()
+      const frame = {
+        ...card('tmp-frame', 540, 96),
+        size: { width: 160, height: 260 },
+        text: '风险处置',
+      }
+      const input = call(
+        { ...(avoidOverlap === undefined ? {} : { avoidOverlap }), elements: [frame] },
+        'add-frame',
+      )
+      const result = await registry.execute(input, ctx)
+      if (!result.ok) throw new Error(result.message)
+      expect(rows()).toEqual([0, 120, 240].flatMap((y) => Array(5).fill(y)))
+      expect(result.transaction?.operations).toHaveLength(1)
+      expect(store.getDocument().elements[result.affectedIds[0]!]!.position).toEqual(frame.position)
+    },
+  )
+  it.each([undefined, true, false])(
+    '新增三张自动撑高的详情时同时保留新旧卡片净空，avoidOverlap=%s',
+    async (avoidOverlap) => {
+      const { registry, ctx, store, rows } = await lanes()
+      const elements = [104, 208, 312].map((y, i) => ({
+        kind: 'shape',
+        tempId: 'tmp-detail-' + i,
+        text: '校验材料\n查看风控\n二次确认\n提交审批',
+        position: { x: 540, y },
+      }))
+      const input = call(
+        {
+          autoSize: true,
+          ...(avoidOverlap === undefined ? {} : { avoidOverlap }),
+          elements,
+        },
+        'insert-sized',
+      )
+      const preview = await registry.dryRun(input, ctx)
+      if (preview.kind !== 'plan') throw new Error('未收到试算计划')
+      expect(elements.map((n) => n.position.y)).toEqual([104, 208, 312])
+      const result = await registry.execute(input, ctx)
+      if (!result.ok) throw new Error(result.message)
+      const added = result.affectedIds.slice(0, 3).map((id) => store.getDocument().elements[id]!)
+      expect(added.map((n) => n.position)).toEqual(
+        preview.plan.creates.map((n) => n.data?.position),
+      )
+      if (avoidOverlap === false) {
+        expect(rows()[5]).toBe(120)
+        expect(added.map((n) => n.position.y)).toEqual([104, 208, 312])
+        return
+      }
+      const top = [...added.map((n) => n.position.y), rows()[5]!]
+      added.forEach((n, i) =>
+        expect(top[i + 1]! - n.position.y - n.size.height).toBeGreaterThanOrEqual(16),
+      )
+    },
+  )
+})
+
+it('高亮路径误用缺失节点或连线时定位下标，试算和执行均不消耗 ID，更正后可重试', async () => {
+  const { ctx, store, tempIds } = setup()
+  const registry = createBuiltinToolRegistry()
+  const roadmap = {
+    layout: 'roadmap',
+    elements: ['申请', '审核', '归档'].map((text, i) => ({
+      kind: 'shape',
+      text,
+      tempId: 'tmp-' + i,
+    })),
+  }
+  const error = { code: 'invalid_params', path: '/highlightPath/1' }
+  for (const bad of [
+    { ...roadmap, highlightPath: ['tmp-0', 'tmp-missing', 'tmp-2'] },
+    { ...roadmap, highlightPath: ['tmp-0', 'tmp-domain-0'] },
+    { ...validInput, highlightPath: ['tmp-title', 'tmp-link'] },
+  ]) {
+    expect(await registry.dryRun(call(bad), ctx)).toMatchObject({ kind: 'error', error })
+    expect(await registry.execute(call(bad), ctx)).toMatchObject({ ok: false, ...error })
+  }
+  expect(store.getTransactions()).toHaveLength(0)
+  expect(tempIds.bindings().size).toBe(0)
+  const result = await registry.execute(
+    call({ ...roadmap, highlightPath: ['tmp-0', 'tmp-1', 'tmp-2'] }),
+    ctx,
+  )
+  if (!result.ok) throw new Error(result.message)
+  expect(result.affectedIds).toEqual(['elem-1', 'elem-2', 'elem-3', 'elem-4', 'elem-5'])
+  expect(store.getTransactions()).toHaveLength(1)
+  for (const n of store.getElements().values())
+    expect(n.style).toMatchObject({ stroke: '#147560', strokeWidth: 2.5 })
+})
+
+it('路径引用错误时同批文字修改不生效，更新使用文档中的真实节点 ID', async () => {
+  const { ctx, store } = setup()
+  const registry = createBuiltinToolRegistry()
+  const created = await registry.execute(call(validInput), ctx)
+  if (!created.ok) throw new Error(created.message)
+  const [title, box, link] = created.affectedIds
+  const before = store.getDocument()
+  const update = (id: string) => ({
+    toolName: 'update_elements',
+    callId: 'path-edit',
+    input: { updates: [{ elementId: title, text: '新标题' }], highlightPath: [title, id] },
+  })
+  const error = { code: 'invalid_params', path: '/highlightPath/1' }
+  for (const id of ['tmp-box', link!, 'missing', 'toString']) {
+    expect(await registry.dryRun(update(id), ctx)).toMatchObject({ kind: 'error', error })
+    expect(await registry.execute(update(id), ctx)).toMatchObject({ ok: false, ...error })
+  }
+  expect(store.getDocument()).toEqual(before)
+  expect(store.getTransactions()).toHaveLength(1)
+  const result = await registry.execute(update(box!), ctx)
+  expect(result.ok).toBe(true)
+  expect(store.getElements().get(title!)).toMatchObject({
+    text: '新标题',
+    style: { strokeWidth: 2.5 },
+  })
+  expect(store.getElements().get(link!)).toMatchObject({ style: { strokeWidth: 2.5 } })
+})

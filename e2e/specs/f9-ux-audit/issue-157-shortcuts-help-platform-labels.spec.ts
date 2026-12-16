@@ -130,6 +130,9 @@ function readSaveKeyProbe(page: Page): Promise<{ key: string; defaultPrevented: 
 /** 断言帮助面板里的文字在当前主题下可读：对比度不低于 4.5，字号不小于 12px、表体不小于 14px */
 async function expectHelpPanelReadable(page: Page, theme: string) {
   const dialog = helpDialog(page)
+  // 遮罩和内容独立淡入。首帧已有布局尺寸，但任一层透明时字号采样仍会跳过整张表。
+  await expect(page.locator('.shortcuts-backdrop')).toHaveCSS('opacity', '1')
+  await expect(dialog).toHaveCSS('opacity', '1')
   await expectTextContrastAtLeast(dialog.locator('h2'), 4.5, {
     label: `${theme} 帮助面板标题`,
   })
