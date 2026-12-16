@@ -131,7 +131,18 @@ test.describe('统一画布指令栏（#192）', () => {
     await expect(input).toBeFocused()
 
     // 取消选择：3 个自动选区 Chip 移除，手动 @ Chip 保留
-    await page.locator('[data-role="canvas-background"]').click({ position: { x: 20, y: 20 } })
+    // 缩放条和工具条会随视口变化，选择真实可点击的画布空白区域。
+    const background = page.locator('[data-role="canvas-background"]')
+    const position = await background.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      for (let y = Math.max(0, box.top) + 16; y < Math.min(innerHeight, box.bottom); y += 32) {
+        for (let x = Math.max(0, box.left) + 16; x < Math.min(innerWidth, box.right); x += 32) {
+          if (document.elementFromPoint(x, y) === el) return { x: x - box.left, y: y - box.top }
+        }
+      }
+      throw new Error('画布没有可点击的空白区域')
+    })
+    await background.click({ position })
     await expect(commandBar.getByTestId(`selection-chip-${selId1}`)).toHaveCount(0)
     await expect(commandBar.getByTestId(`selection-chip-${selId2}`)).toHaveCount(0)
     await expect(commandBar.getByTestId(`selection-chip-${selId3}`)).toHaveCount(0)

@@ -63,11 +63,14 @@ it('历史 Markdown 文本不变时跳过解析', () => {
   expect(screen.getByText('新内容')).toBeInTheDocument()
 })
 
-it.each(['@元素', '/flow'])('句中插入 %s 保留光标后的原文', (token) => {
-  const input = '请' + token + '继续'
-  const trigger = detectInlineTrigger(input, true, 1 + token.length)
-  expect(trigger?.startIndex).toBe(1)
-  expect(stripInlineTrigger(input, trigger)).toBe('请继续')
+it.each([
+  ['请', '@元素'],
+  ['请 ', '/flow'],
+] as const)('句中插入 %s%s 保留光标后的原文', (prefix, token) => {
+  const input = prefix + token + '继续'
+  const trigger = detectInlineTrigger(input, true, prefix.length + token.length)
+  expect(trigger?.startIndex).toBe(prefix.length)
+  expect(stripInlineTrigger(input, trigger)).toBe(prefix + '继续')
 })
 
 const deps: AgentPanelDeps = {

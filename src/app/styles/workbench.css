@@ -1043,8 +1043,8 @@
   box-shadow: none;
 }
 
-/* 让底部指令栏的 @ 提及 / / 技能 / + 菜单锚定到整个指令框顶部上方，不压住 textarea */
-.app-shell .canvas-command-bar .ctx-add-wrap {
+/* 抽屉以包含模型行的 .agent-composer 为定位基准，底栏使用 .command-bar-shell。 */
+.composer-shell .ctx-add-wrap {
   position: static;
 }
 
@@ -3138,10 +3138,26 @@
 }
 
 .ctx-chip.is-mention {
+  flex: 0 0 auto;
+  max-width: min(100%, 24em);
   border-color: color-mix(in srgb, var(--ac-ai, #3a6b5c) 32%, transparent);
   background: var(--ac-ai-soft, #ebf3f0);
   color: var(--ac-ai, #3a6b5c);
   cursor: default;
+}
+
+.ctx-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ctx-chip.is-selection,
+.ctx-chip-remove,
+.ctx-chip-icon {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .app-shell[data-theme='dark'] .ctx-chip.is-skill {
