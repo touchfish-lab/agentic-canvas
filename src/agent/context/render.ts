@@ -47,8 +47,8 @@ create_scene 创建后会留下一个 type=scene 的持久化句柄;用户要求
 - search_elements:画布较大或用户问“哪些元素/在哪/找出所有…”时先检索,支持 keyword/semantic/hybrid 模式,不要凭记忆猜 ID。
 - summarize_canvas_history:用户问“谁改了什么”、协作者变更、版本总结或汇报文案时调用(history.actorRole 区分 local-user 与 remote-user)。
 - arrange_elements:用户要求排整齐/对齐/排成一行/网格时,用 elementIds 整理位置;不要手写新坐标。
-- connect_elements:连接画布已有可见元素时使用 fromId/toId。
-- inspect_canvas:需要主动体检画布孤立/重叠/重复/流向问题时调用(只读)。`
+- connect_elements:新连线用 fromId/toId。调整已有连线优先用 update_elements 按原连线 ID 原地修改，避免批量删除重建。
+- inspect_canvas:只读全图体检。写入后的 layoutWarnings 只覆盖本次改动。出现文字压框或疑似重复孤立节点时，核对位置与连接关系，修复后用 inspect_canvas 复检。复检仍有空间告警时如实列出剩余问题，禁止仅凭结构评分声称满分或无重叠。`
 
 export function renderCanvasContext(context: CanvasContext): string {
   const hasMentions = context.mentioned !== undefined && context.mentioned.length > 0

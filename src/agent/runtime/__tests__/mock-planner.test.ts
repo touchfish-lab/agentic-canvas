@@ -173,6 +173,61 @@ describe('离线智能动态规划 Mock Runtime', () => {
     expect(summaryTurn.text).toContain('产品经理 Alice')
   })
 
+  it('修复空白卡片后仍有轴标签压框，复检和单独体检都说明剩余冲突', async () => {
+    const { store, harness } = makeHarnessSetup()
+    const frame = {
+      id: 'frame',
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      text: '左上象限',
+      style: {},
+      position: { x: 180, y: 250 },
+      size: { width: 516, height: 620 },
+    }
+    const card = {
+      ...frame,
+      id: 'card',
+      text: '',
+      position: { x: 220, y: 350 },
+      size: { width: 180, height: 80 },
+    }
+    const label = {
+      id: 'axis',
+      type: 'text' as const,
+      text: '↑ 极致性能',
+      style: {},
+      position: { x: 160, y: 220 },
+      size: { width: 500, height: 30 },
+    }
+    store.applyTransaction({
+      id: 'quadrant',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'quadrant',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [frame, card, label].map((element) => ({ kind: 'create', element })),
+    })
+    const repair = await runTurn(harness, '帮我体检画布并自动修复问题')
+    expect(repair.tools).toEqual(['inspect_canvas', 'update_elements', 'inspect_canvas'])
+    const inspection = await runTurn(harness, '体检画布')
+    for (const turn of [repair, inspection]) {
+      expect(turn.text).toContain('文字压框')
+      expect(turn.text).not.toContain('100 分')
+    }
+    store.applyTransaction({
+      id: 'move',
+      origin: 'user',
+      actorId: 'local-user-1',
+      episode: 'move',
+      hlc: { physical: Date.now(), counter: 2 },
+      operations: [
+        { kind: 'update', elementId: label.id, patch: { position: { x: 160, y: 196 } } },
+      ],
+    })
+    const final = await runTurn(harness, '体检画布')
+    expect(final.text).toContain('100 分')
+  })
+
   it('外围短注释不应让流程节点被当成横幅，也不随体检修复移动', async () => {
     const { store, harness } = makeHarnessSetup()
     const notes = Array.from({ length: 24 }, (_, i) => ({

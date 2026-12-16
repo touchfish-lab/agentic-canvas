@@ -5,6 +5,8 @@
  * 未配置可用密钥时返回 503,客户端据此降级到本地检索。
  */
 
+import { setTimeout as delay } from 'node:timers/promises'
+
 export interface EmbeddingsProxyOptions {
   readonly apiKey?: string
   readonly baseURL?: string
@@ -16,6 +18,7 @@ export interface EmbeddingsProxyOptions {
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1'
 const DEFAULT_MODEL = 'text-embedding-3-small'
 const DEFAULT_TIMEOUT_MS = 20_000
+const RETRY_DELAY_MS = 150
 const MAX_INPUTS = 128
 const MAX_CHARS_PER_INPUT = 4000
 
@@ -149,20 +152,33 @@ export async function handleEmbeddings(
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
+  let retrying = false
   try {
-    const upstream = await fetchImpl(`${baseURL}/embeddings`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json',
-        authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        input: [...parsed.inputs],
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    })
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)])
+    const fetchEmbeddings = () =>
+      fetchImpl(`${baseURL}/embeddings`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          input: [...parsed.inputs],
+        }),
+        signal,
+      })
+
+    let upstream = await fetchEmbeddings()
+    while (upstream.status === 502 || upstream.status === 503) {
+      await upstream.body?.cancel().catch(() => {})
+      if (retrying) return json(200, { fallback: 'keyword' })
+      // 重试与初次请求共享超时预算。临时故障只降级本次检索，避免客户端永久熔断。
+      retrying = true
+      await delay(RETRY_DELAY_MS, undefined, { signal })
+      upstream = await fetchEmbeddings()
+    }
 
     if (!upstream.ok) {
       const detail = await upstream.text().catch(() => '')
@@ -174,6 +190,14 @@ export async function handleEmbeddings(
     const normalized = parseUpstreamEmbeddings(await upstream.json(), parsed.inputs.length, model)
     return json(200, normalized)
   } catch (error) {
+    // fetch 在连接被重置时抛出 TypeError。只对已收到网关错误的重试降级。
+    if (
+      retrying &&
+      error instanceof Error &&
+      (error instanceof TypeError || error.name === 'AbortError' || error.name === 'TimeoutError')
+    ) {
+      return json(200, { fallback: 'keyword' })
+    }
     return json(502, {
       error: `向量上游请求异常: ${error instanceof Error ? error.message : String(error)}`,
     })

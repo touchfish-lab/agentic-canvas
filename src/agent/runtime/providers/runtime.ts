@@ -12,15 +12,45 @@ import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protoco
 import { COMPACTION_INSTRUCTION, type CompactionPlan } from '../../context/compaction'
 import { resolveTokenBudget, type TokenBudgetOptions } from '../../context/tokens'
 import { planStep, type StepPlanner } from '../step-planner'
-import { describeProviderError } from '../providerErrors'
+import {
+  describeProviderError,
+  isNetworkError,
+  parseProviderFailureMessage,
+} from '../providerErrors'
+import type { RequestAssembly } from '../request-assembly'
 import type { StepPreparation, StepStreamEvent, SteppableRuntime } from '../step-runtime'
+import { ToolArgumentsJsonError } from './arguments'
 import { ProviderRequestError } from './errors'
 import { AnthropicAdapter, type AnthropicOptions } from './anthropic'
 import { OpenAICompatibleAdapter, type OpenAICompatibleOptions } from './openai'
-import type { ProviderAdapter, ProviderMessage, ProviderToolCall, ThinkingEffort } from './types'
+import type {
+  ProviderAdapter,
+  ProviderMessage,
+  ProviderStreamEvent,
+  ProviderToolCall,
+  ThinkingEffort,
+} from './types'
 
 /** 实时 Steering 纠偏消息的统一前缀（Provider 消息、Session 记录与面板展示共用） */
 export const LIVE_STEER_PREFIX = '[实时纠偏]'
+
+const SPLIT_BATCHES =
+  '本轮剩余操作请拆分为每批最多 12 个元素的小批次，每次只发一个完整调用，收到结果再继续。'
+const RETRY_TOOL_CALL =
+  '上一请求的工具参数 JSON 不完整，整批未执行。请只重发未完成的工具调用，勿重复说明或已执行的操作。'
+
+function requestEvent(request: RequestAssembly): AgentEvent {
+  return {
+    kind: 'request',
+    provider: request.provider,
+    model: request.model,
+    toolNames: request.toolNames,
+    ...(request.contextHash === undefined ? {} : { contextHash: request.contextHash }),
+    estimatedTokens: request.estimatedTokens,
+    contextWindow: request.contextWindow,
+    outputTokens: request.outputTokens,
+  }
+}
 
 export function parseThinkingEffort(value: unknown): ThinkingEffort | undefined {
   if (value === 'none' || value === 'low' || value === 'high' || value === 'max') {
@@ -69,7 +99,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private planner: StepPlanner = planStep
   private generatedSummary: string | undefined
   private overflowSummaryAttempted = false
-  private recoveryUsed = false
+  private recoveryUsed: 'transient' | 'tool-arguments' | undefined
   private overflowDropUsed = false
   private forceCompaction = false
   private systemContext: string | undefined
@@ -101,16 +131,25 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   }
 
   /** 当前 step 的 messages/system/tool 预算视图;压缩只影响请求,不删除内部完整历史。 */
-  private buildRequest(summaryOverride?: string): {
-    readonly request: import('../request-assembly').RequestAssembly
+  private buildRequest(
+    summaryOverride?: string,
+    retryToolCall = false,
+  ): {
+    readonly request: RequestAssembly
     readonly plan: CompactionPlan
   } {
+    const system =
+      this.recoveryUsed === 'tool-arguments'
+        ? [this.systemContext, retryToolCall && RETRY_TOOL_CALL, SPLIT_BATCHES]
+            .filter(Boolean)
+            .join('\n')
+        : this.systemContext
     const planned = this.planner({
       provider: this.adapter.id,
       model: this.model,
       messages: this.messages,
       tools: this.registry.list(),
-      ...(this.systemContext === undefined ? {} : { system: this.systemContext }),
+      ...(system === undefined ? {} : { system }),
       ...(this.contextHash === undefined ? {} : { contextHash: this.contextHash }),
       budget: this.budget,
       preserveFrom: this.turnStartIndex,
@@ -169,7 +208,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     this.active = true
     this.stepMode = true
     const episode = createEpisodeId()
-    this.recoveryUsed = false
+    this.recoveryUsed = undefined
     this.turnEpisode = episode
     this.systemContext = input.context
     this.contextHash = input.contextHash
@@ -209,6 +248,74 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     return { request: request.request, compaction: request.plan }
   }
 
+  /** 两种入口共用恢复逻辑。只有流完整结束后，调用方才会把缓冲的工具交给执行端。 */
+  private async *streamResponse(
+    request: RequestAssembly,
+  ): AsyncIterable<ProviderStreamEvent | { kind: 'request'; request: RequestAssembly }> {
+    let previousText: string | undefined
+    let retryingTool = false
+    while (true) {
+      let emittedArgs = false
+      let hasCalls = false
+      let text = ''
+      try {
+        for await (const event of this.adapter.stream({
+          model: request.model,
+          messages: request.messages,
+          tools: request.tools,
+          ...(request.system === undefined ? {} : { system: request.system }),
+          ...(this.signal === undefined ? {} : { signal: this.signal }),
+          ...(this.thinkingEffort === undefined ? {} : { thinkingEffort: this.thinkingEffort }),
+        })) {
+          if (event.kind === 'tool-call-args-delta') emittedArgs = true
+          if (event.kind === 'tool-call') hasCalls = true
+          if (event.kind === 'text-delta') {
+            text += event.text
+            // 已显示过说明时，先缓冲重试的前言，避免在工具执行前重复展示。
+            if (previousText) continue
+          }
+          yield event
+        }
+        if (!hasCalls && previousText !== undefined) {
+          const reply = text.startsWith(previousText) ? text.slice(previousText.length) : text
+          if (!reply.trim() || text.trim() === previousText.trim()) {
+            throw new Error('重试后仍未收到完整操作，本次修改未执行，请重试。')
+          }
+          if (previousText) yield { kind: 'text-delta', text: reply }
+          // 允许模型追问，同时明确这次重试的执行状态，避免将文字答复误作写入回执。
+          if (retryingTool) {
+            yield { kind: 'text-delta', text: '\n\n【系统提示】本次重试未执行任何画布操作。' }
+          }
+        }
+        return
+      } catch (error) {
+        if (this.recoveryUsed || this.signal?.aborted || isAbortError(error)) throw error
+        // 流正常提前结束时适配器标记中断，连接重置时浏览器直接抛出网络异常。
+        const interrupted =
+          emittedArgs &&
+          (error instanceof ProviderRequestError
+            ? parseProviderFailureMessage(error.message)?.kind === 'interrupted'
+            : text === '' && isNetworkError(error))
+        const invalid =
+          error instanceof ToolArgumentsJsonError ||
+          ((emittedArgs || (!hasCalls && text === '')) &&
+            error instanceof Error &&
+            !(error instanceof ProviderRequestError) &&
+            /invalid JSON|truncated|不是合法 JSON|截断/i.test(error.message))
+        if (!invalid && !interrupted) throw error
+        this.recoveryUsed = 'tool-arguments'
+        retryingTool = emittedArgs || error instanceof ToolArgumentsJsonError
+        previousText = text
+        const next = this.buildRequest(this.generatedSummary, true)
+        if (next.plan.overBudget) throw error
+        request = next.request
+        // 清除旧预览，交回 Harness 检查整轮超时和取消。
+        yield { kind: 'request', request }
+        this.signal?.throwIfAborted()
+      }
+    }
+  }
+
   async *streamStep(): AsyncIterable<StepStreamEvent> {
     while (true) {
       const prepared = this.preparedStep
@@ -227,15 +334,13 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
       let emittedArgs = false
       let thinkingOpen = false
       try {
-        for await (const event of this.adapter.stream({
-          model: prepared.request.model,
-          messages: prepared.request.messages,
-          tools: prepared.request.tools,
-          ...(prepared.request.system === undefined ? {} : { system: prepared.request.system }),
-          ...(this.signal === undefined ? {} : { signal: this.signal }),
-          ...(this.thinkingEffort === undefined ? {} : { thinkingEffort: this.thinkingEffort }),
-        })) {
-          if (event.kind === 'thinking-delta') {
+        for await (const event of this.streamResponse(prepared.request)) {
+          if (event.kind === 'request') {
+            calls.length = 0
+            if (thinkingOpen) yield { kind: 'thinking-done' }
+            thinkingOpen = false
+            yield event
+          } else if (event.kind === 'thinking-delta') {
             thinkingOpen = true
             yield { kind: 'thinking-delta', text: event.text }
           } else if (event.kind === 'text-delta') {
@@ -272,7 +377,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           yield { kind: 'thinking-done' }
         }
       } catch (error) {
-        if (isAbortError(error)) {
+        if (isAbortError(error) || this.signal?.aborted) {
           yield {
             kind: 'error',
             error: { code: 'aborted', message: '已取消本轮生成', retryable: false },
@@ -280,9 +385,8 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           yield { kind: 'step-done', hasToolCalls: false }
           return
         }
-        // 调用仍在本地缓冲，未执行写入。已输出正文时不重放，避免重复回复。
+        // 普通网络故障仅在尚未收到正文、工具参数或调用时重试。
         const detail = error instanceof Error ? error.message : String(error)
-        const invalid = /invalid JSON|truncated|不是合法 JSON|截断/i.test(detail)
         const transient =
           /中断|interrupted|\b50[234]\b/i.test(detail) ||
           [502, 503, 504].includes(Number((error as { status?: number })?.status))
@@ -291,23 +395,12 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           !textChunks.length &&
           !calls.length &&
           !emittedArgs &&
-          !this.signal?.aborted &&
-          (invalid || transient)
+          transient
         ) {
-          this.recoveryUsed = true
+          this.recoveryUsed = 'transient'
           if (thinkingOpen) yield { kind: 'thinking-done' }
           await new Promise((resolve) => setTimeout(resolve, 250))
-          this.preparedStep = invalid
-            ? {
-                ...prepared,
-                request: {
-                  ...prepared.request,
-                  system:
-                    (prepared.request.system ?? '') +
-                    '\n上次工具参数 JSON 不完整，请拆分成较小批次，确保每次调用参数完整。',
-                },
-              }
-            : prepared
+          this.preparedStep = prepared
           // 交回 Harness 检查整轮超时和取消，再发起重试。
           yield { kind: 'request', request: this.preparedStep.request }
           continue
@@ -486,6 +579,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     }
     this.active = true
     this.stepMode = false
+    this.recoveryUsed = undefined
     const episode = createEpisodeId()
     this.systemContext = input.context
     this.contextHash = input.contextHash
@@ -541,18 +635,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         const signature = `${episode}|${request.request.provider}|${request.request.model}|${request.request.toolNames.join(',')}|${request.request.contextHash ?? ''}|${request.request.estimatedTokens}`
         if (signature !== this.requestSignature) {
           this.requestSignature = signature
-          yield {
-            kind: 'request',
-            provider: request.request.provider,
-            model: request.request.model,
-            toolNames: request.request.toolNames,
-            ...(request.request.contextHash === undefined
-              ? {}
-              : { contextHash: request.request.contextHash }),
-            estimatedTokens: request.request.estimatedTokens,
-            contextWindow: request.request.contextWindow,
-            outputTokens: request.request.outputTokens,
-          }
+          yield requestEvent(request.request)
         }
 
         if (request.plan.overBudget) {
@@ -570,15 +653,11 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
 
         let streamError: unknown
         try {
-          for await (const event of this.adapter.stream({
-            model: this.model,
-            messages: request.request.messages,
-            tools: request.request.tools,
-            ...(request.request.system === undefined ? {} : { system: request.request.system }),
-            ...(this.signal === undefined ? {} : { signal: this.signal }),
-            ...(this.thinkingEffort === undefined ? {} : { thinkingEffort: this.thinkingEffort }),
-          })) {
-            if (event.kind === 'text-delta') {
+          for await (const event of this.streamResponse(request.request)) {
+            if (event.kind === 'request') {
+              calls.length = 0
+              yield requestEvent(event.request)
+            } else if (event.kind === 'text-delta') {
               textChunks.push(event.text)
               yield { kind: 'text-delta', text: event.text }
             } else if (event.kind === 'tool-call-args-delta') {
@@ -671,13 +750,14 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     } catch (error) {
       yield {
         kind: 'error',
-        error: isAbortError(error)
-          ? { code: 'aborted', message: '已取消本轮生成', retryable: false }
-          : {
-              code: 'provider_error',
-              message: describeProviderError(error),
-              retryable: true,
-            },
+        error:
+          isAbortError(error) || this.signal?.aborted
+            ? { code: 'aborted', message: '已取消本轮生成', retryable: false }
+            : {
+                code: 'provider_error',
+                message: describeProviderError(error),
+                retryable: true,
+              },
       }
       yield { kind: 'turn-done' }
     } finally {
