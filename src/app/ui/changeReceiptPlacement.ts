@@ -64,6 +64,7 @@ export interface PlacementOptions {
   readonly estimatedHeight?: number
   /** 舞台左侧障碍区（如竖排浮动工具岛），当纵向重叠时将胶囊向右避让 */
   readonly leftObstacle?: StageViewportBox
+  readonly minimap?: StageViewportBox
 }
 
 export interface PlacementResult {
@@ -161,14 +162,14 @@ export function computeChangeReceiptPlacement(
   const capsuleHeight = options?.estimatedHeight ?? DEFAULT_CAPSULE_HEIGHT
   const bottomClearance = options?.bottomClearance ?? DEFAULT_BOTTOM_CLEARANCE
 
-  if (!anchorRect || !stageSize || stageSize.width <= 0 || stageSize.height <= 0) {
+  if (!stageSize || stageSize.width <= 0 || stageSize.height <= 0) {
     return {
       offscreen: false,
       arrow: null,
-      dropUp: false,
+      dropUp: true,
       alignEnd: false,
       style: {
-        top: options?.topClearance ?? TOP_CLEARANCE,
+        bottom: bottomClearance,
         left: `calc((100% - ${drawerInset}px) / 2)`,
         transform: 'translateX(-50%)',
       },
@@ -176,86 +177,30 @@ export function computeChangeReceiptPlacement(
   }
 
   const usableRight = stageSize.width - drawerInset - EDGE_PADDING
-  const minX = EDGE_PADDING
-  const maxX = Math.max(minX + capsuleWidth, usableRight)
   const minY = options?.topClearance ?? TOP_CLEARANCE
   const maxY = Math.max(minY + capsuleHeight, stageSize.height - bottomClearance)
-
-  const anchorRight = anchorRect.left + anchorRect.width
-  const anchorBottom = anchorRect.top + anchorRect.height
-  const anchorCenterX = anchorRect.left + anchorRect.width / 2
-  const anchorCenterY = anchorRect.top + anchorRect.height / 2
-
-  const overlapsHoriz = anchorRight >= minX && anchorRect.left <= maxX
-  const overlapsVert = anchorBottom >= minY && anchorRect.top <= maxY
-
-  const computePopoverDirections = (left: number, top: number) => {
-    const spaceBelow = maxY - (top + capsuleHeight)
-    const spaceAbove = top - minY
-    const dropUp = spaceBelow < 250 && spaceAbove > spaceBelow
-    const alignEnd = left + 316 > usableRight
-    return { dropUp, alignEnd }
+  let top = maxY - capsuleHeight
+  let right = usableRight
+  const toolbar = options?.leftObstacle
+  const minX = toolbar ? Math.max(EDGE_PADDING, toolbar.left + toolbar.width + 10) : EDGE_PADDING
+  const map = options?.minimap
+  if (map && maxY > map.top - 8 && top < map.top + map.height + 8) {
+    if (map.left - 8 - minX >= capsuleWidth) right = Math.min(right, map.left - 8)
+    else top = Math.max(minY, map.top - 8 - capsuleHeight)
   }
+  const left = Math.round(Math.max(minX, (minX + right - capsuleWidth) / 2))
 
-  const avoidLeftObstacle = (left: number, top: number): number => {
-    const obstacle = options?.leftObstacle
-    if (!obstacle || obstacle.width <= 0 || obstacle.height <= 0) return left
-    const overlapsVertically =
-      top + capsuleHeight > obstacle.top - 8 && top < obstacle.top + obstacle.height + 8
-    if (!overlapsVertically) return left
-    const safeLeft = Math.ceil(obstacle.left + obstacle.width + 10)
-    return Math.max(left, Math.min(Math.round(maxX - capsuleWidth), safeLeft))
-  }
-
-  if (overlapsHoriz && overlapsVert) {
-    // 视口内：优先贴近并集框上方；上方空间不足则放在下方并严格避让底部停靠栏
-    const clampedLeft = Math.min(
-      Math.max(minX, anchorCenterX - capsuleWidth / 2),
-      maxX - capsuleWidth,
-    )
-    const preferTop = anchorRect.top - capsuleHeight - 12
-    const top =
-      preferTop >= minY
-        ? Math.min(preferTop, maxY - capsuleHeight)
-        : Math.min(maxY - capsuleHeight, Math.max(minY, anchorBottom + 12))
-    const roundedTop = Math.round(top)
-    const roundedLeft = avoidLeftObstacle(Math.round(clampedLeft), roundedTop)
-    const { dropUp, alignEnd } = computePopoverDirections(roundedLeft, roundedTop)
-    return {
-      offscreen: false,
-      arrow: null,
-      dropUp,
-      alignEnd,
-      style: {
-        left: roundedLeft,
-        top: roundedTop,
-      },
-    }
-  }
-
-  // 视口外：贴近对应安全可视边缘并计算指向目标的方向箭头
-  const clampedCenterX = Math.min(
-    Math.max(minX + capsuleWidth / 2, anchorCenterX),
-    maxX - capsuleWidth / 2,
-  )
-  const clampedCenterY = Math.min(
-    Math.max(minY + capsuleHeight / 2, anchorCenterY),
-    maxY - capsuleHeight / 2,
-  )
-  const dx = anchorCenterX < minX ? -1 : anchorCenterX > maxX ? 1 : 0
-  const dy = anchorCenterY < minY ? -1 : anchorCenterY > maxY ? 1 : 0
-  const roundedTop = Math.round(clampedCenterY - capsuleHeight / 2)
-  const roundedLeft = avoidLeftObstacle(Math.round(clampedCenterX - capsuleWidth / 2), roundedTop)
-  const { dropUp, alignEnd } = computePopoverDirections(roundedLeft, roundedTop)
-
+  // 改动位置仅决定方向提示；胶囊与视口适配相互独立。
+  const direction = (start: number, size: number, min: number, max: number) =>
+    start + size < min ? -1 : start > max ? 1 : 0
+  const dx = anchorRect ? direction(anchorRect.left, anchorRect.width, minX, usableRight) : 0
+  const dy = anchorRect ? direction(anchorRect.top, anchorRect.height, minY, top) : 0
+  const offscreen = dx !== 0 || dy !== 0
   return {
-    offscreen: true,
-    arrow: directionArrow(dx, dy),
-    dropUp,
-    alignEnd,
-    style: {
-      left: roundedLeft,
-      top: roundedTop,
-    },
+    offscreen,
+    arrow: offscreen ? directionArrow(dx, dy) : null,
+    dropUp: true,
+    alignEnd: left + 316 > usableRight,
+    style: { left, top: Math.floor(top), maxWidth: Math.max(0, usableRight - minX) },
   }
 }

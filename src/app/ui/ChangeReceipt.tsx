@@ -1,7 +1,7 @@
 /**
  * 原地改动回执胶囊与内联分组审阅面板（issue #193 / #235 / #238）：
  *
- * 每轮 Agent 执行完成后，在改动区域并集包围盒旁（或安全可视边缘带方向箭头）浮出：
+ * 每轮 Agent 执行完成后，在指令栏上方显示：
  * 「AI 改了 N 处 · 审阅 · 撤回此轮 · 详情 ×」，不离开画布即可展开分组改动清单、
  * 悬停聚光定位元素、一键撤回此轮或跳转右侧执行记录详情。
  */
@@ -36,7 +36,7 @@ export type {
 
 export interface ChangeReceiptProps {
   readonly receipt: ChangeReceiptData
-  /** 改动区域投影到工作台舞台（.workspace-body）内的矩形；缺失时回退顶部居中 */
+  /** 改动区域投影到工作台舞台（.workspace-body）内的矩形，决定方向提示 */
   readonly anchorRect?: StageViewportBox | null
   /** 舞台宽高（用于判定视口外贴边与方向箭头） */
   readonly stageSize?: { readonly width: number; readonly height: number } | null
@@ -91,87 +91,75 @@ export function ChangeReceipt({
   const reviewToggleRef = useRef<HTMLButtonElement>(null)
   const capsuleRef = useRef<HTMLDivElement>(null)
   const [bounds, setBounds] = useState<{
-    width: number
-    height: number
-    top: number
+    estimatedWidth: number
+    estimatedHeight: number
+    topClearance: number
+    bottomClearance?: number
     leftObstacle?: StageViewportBox
-  }>({ width: 0, height: 0, top: 72 })
+    minimap?: StageViewportBox
+  } | null>(null)
   useLayoutEffect(() => {
     const capsule = capsuleRef.current
     const body = capsule?.closest('.workspace-body') ?? capsule?.parentElement
     if (!capsule || !body) return
+    const mapSelector = '.canvas-minimap,.minimap-collapsed-btn'
     const measure = () => {
       const bodyRect = body.getBoundingClientRect()
       const toolbar = body.querySelector<HTMLElement>('.selection-toolbar')
       const top = toolbar
         ? Math.max(72, Math.ceil(toolbar.getBoundingClientRect().bottom - bodyRect.top) + 10)
         : 72
-      const floatingToolbar = body.querySelector<HTMLElement>('.floating-toolbar')
-      const ftRect = floatingToolbar?.getBoundingClientRect()
-      const leftObstacle: StageViewportBox | undefined =
-        ftRect && ftRect.width > 0 && ftRect.height > 0
-          ? {
-              left: Math.round(ftRect.left - bodyRect.left),
-              top: Math.round(ftRect.top - bodyRect.top),
-              width: Math.ceil(ftRect.width),
-              height: Math.ceil(ftRect.height),
-            }
-          : undefined
-      const width = capsule.offsetWidth
-      const height = capsule.offsetHeight
-      setBounds((prev) =>
-        prev.width === width &&
-        prev.height === height &&
-        prev.top === top &&
-        prev.leftObstacle?.left === leftObstacle?.left &&
-        prev.leftObstacle?.top === leftObstacle?.top &&
-        prev.leftObstacle?.width === leftObstacle?.width &&
-        prev.leftObstacle?.height === leftObstacle?.height
-          ? prev
-          : { width, height, top, ...(leftObstacle !== undefined ? { leftObstacle } : {}) },
-      )
+      const relativeBox = (selector: string) => {
+        const box = body.querySelector(selector)?.getBoundingClientRect()
+        if (!box?.width || !box.height) return null
+        return {
+          left: box.left - bodyRect.left,
+          top: box.top - bodyRect.top,
+          width: box.width,
+          height: box.height,
+        }
+      }
+      const leftObstacle = relativeBox('.floating-toolbar')
+      const minimap = relativeBox(mapSelector)
+      const bar = relativeBox('.workbench-slot-command-bar:not(:has(.is-launcher))')
+      if (!capsule.offsetWidth || !capsule.offsetHeight) return
+      setBounds({
+        estimatedWidth: capsule.offsetWidth,
+        estimatedHeight: capsule.offsetHeight,
+        topClearance: top,
+        ...(bar ? { bottomClearance: Math.ceil(bodyRect.height - bar.top + 10) } : {}),
+        ...(leftObstacle ? { leftObstacle } : {}),
+        ...(minimap ? { minimap } : {}),
+      })
     }
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    const movement = new MutationObserver(measure)
     const observe = () => {
       resize?.disconnect()
+      movement.disconnect()
       resize?.observe(capsule)
-      const toolbar = body.querySelector('.selection-toolbar')
-      if (toolbar) resize?.observe(toolbar)
-      const floatingToolbar = body.querySelector('.floating-toolbar')
-      if (floatingToolbar) resize?.observe(floatingToolbar)
+      resize?.observe(body)
+      const controls = '.selection-toolbar,.floating-toolbar,.workbench-slot-command-bar'
+      body.querySelectorAll(`${controls},${mapSelector}`).forEach((el) => resize?.observe(el))
+      const map = body.querySelector(mapSelector)
+      if (map) movement.observe(map, { attributes: true, attributeFilter: ['style'] })
       measure()
     }
     observe()
-    const mutation = new MutationObserver((changes) => {
-      if (
-        changes.some(
-          (change) =>
-            change.target instanceof Element &&
-            (change.target.matches('.canvas-stage,.selection-toolbar-wrap') ||
-              Array.from([...change.addedNodes, ...change.removedNodes]).some(
-                (node) => node instanceof Element && node.matches('.selection-toolbar-wrap'),
-              )),
-        )
-      )
-        observe()
-    })
-    mutation.observe(body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['style'],
-    })
+    const mutation = new MutationObserver(observe)
+    mutation.observe(body, { childList: true })
+    const stage = body.querySelector('.canvas-stage')
+    if (stage) mutation.observe(stage, { childList: true })
     return () => {
       resize?.disconnect()
+      movement.disconnect()
       mutation.disconnect()
     }
-  }, [receipt, drawerInset])
+  }, [receipt.episode, drawerInset])
   const count = receipt.affectedIds.length
   const placement = computeChangeReceiptPlacement(anchorRect, stageSize, drawerInset, {
     ...(bottomClearance !== undefined ? { bottomClearance } : {}),
-    topClearance: bounds.top,
-    ...(bounds.width ? { estimatedWidth: bounds.width, estimatedHeight: bounds.height } : {}),
-    ...(bounds.leftObstacle !== undefined ? { leftObstacle: bounds.leftObstacle } : {}),
+    ...bounds,
   })
 
   const reviewItems = useMemo(() => resolveChangeReceiptReviewItems(receipt), [receipt])
@@ -224,7 +212,7 @@ export function ChangeReceipt({
       data-review-open={reviewOpen ? 'true' : 'false'}
       role="status"
       aria-live="polite"
-      style={{ ...placement.style, maxWidth: `calc(100% - ${drawerInset + 32}px)` }}
+      style={placement.style}
       onKeyDown={handleKeyDown}
       onPointerDown={(event) => event.stopPropagation()}
     >
