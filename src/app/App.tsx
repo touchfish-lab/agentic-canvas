@@ -2891,8 +2891,13 @@ function WorkspaceShell({
       height: Math.max(CANVAS_HEIGHT, (box?.y ?? 0) + (box?.height ?? 0)) - y,
     }
   }, [contentBox])
+  const [stagePointerActive, setStagePointerActive] = useState(false)
+  const stagePointerActiveRef = useRef(false)
+
   // 内容适配态下舞台尺寸变化(窗口缩放、右侧舱折叠)时重新适配, 与原先按画板自适应一致
   const applyContentFit = useCallback((fit: ContentFitResult) => {
+    // 指针按下会收起回执，尺寸观察器可能在下一次渲染前收到通知。
+    if (stagePointerActiveRef.current || isEditableDraftActive()) return
     setManualScale(fit.scale)
     setPanOffset(fit.pan)
   }, [])
@@ -2910,9 +2915,6 @@ function WorkspaceShell({
     setPendingFit(null)
     setFitContentBox(null)
   }, [])
-
-  const [stagePointerActive, setStagePointerActive] = useState(false)
-  const stagePointerActiveRef = useRef(false)
 
   /** 舞台上按下指针(拖拽元素、平移画布、框选、拖控制点)期间记为「正在操作」 */
   const markStagePointerActive = (active: boolean) => {

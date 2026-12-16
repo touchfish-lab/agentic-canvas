@@ -212,8 +212,8 @@ async function waitForTurnSettled(page: Page): Promise<void> {
   await expect(
     page.locator('.canvas-command-bar').getByRole('button', { name: '停止' }),
   ).toHaveCount(0)
-  // 视图跟随在本轮结束时才触发，稍等片刻再等过渡稳定，避免把跟随前的状态当成最终状态
-  await page.waitForTimeout(200)
+  // 回执和待适配状态随本轮结果一起提交。
+  await expect(page.getByTestId('change-receipt')).toBeVisible()
   await waitForCanvasSettled(page)
 }
 
