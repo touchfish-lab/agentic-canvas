@@ -484,6 +484,26 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     await expectNodesFullyVisible(page, newNodes, '延迟跟随后的最新一组')
   })
 
+  test('@F9.4 等待输入结束时手动平移会取消该轮适配', async ({ page }) => {
+    const { baselineViewport } = await armPendingGeneration(page)
+    await page.locator(NODE_GROUPS).first().dblclick()
+    const editor = page.getByTestId('inline-text-editor')
+    await editor.fill('编辑中')
+    await approveWithoutMovingFocus(page)
+    const stage = (await readVisibleArea(page))!
+    await page.mouse.move(stage.x + 110, stage.y + 110)
+    await page.mouse.wheel(0, 120)
+    await expect
+      .poll(async () => (await readViewport(page)).panY)
+      .toBeLessThan(baselineViewport.panY)
+    const manual = await readViewport(page)
+    await editor.press('Escape')
+    await expect(editor).toHaveCount(0)
+    await waitForCanvasSettled(page)
+    expect(await readViewport(page)).toEqual(manual)
+    expect(manual.scale).toBe(baselineViewport.scale)
+  })
+
   test('@F9.4 Agent 生成过程中按住指针拖拽时，视图跟随延迟到松开', async ({ page }) => {
     const { before, baselineViewport } = await armPendingGeneration(page)
 
