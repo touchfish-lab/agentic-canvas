@@ -105,8 +105,9 @@ async function openDragExample(page: Page) {
   })
   await page.getByTestId('zoom-reset-btn').click()
   await expect(page.getByTestId('zoom-reset-btn')).toHaveText('100%')
+  // 百分比先显示目标值，等画框退出缩放过渡后再测量首像素位移。
+  await expect(page.locator('.canvas-frame')).not.toContainClass('is-smooth-zoom')
   const node = page.locator('g[data-element-id="' + card.id + '"]')
-  // 等待缩放过渡结束，确认卡片可命中后再取真实屏幕坐标。
   await node.hover()
   const box = (await node.boundingBox())!
   const x = Math.round(box.x + box.width / 2)
