@@ -332,3 +332,32 @@ Agent 回复或执行记录引用具体元素时(affectedIds),用户点击引用
 
 - **WHEN** 成功轮次完成且用户未展开轮次摘要与「查看结果」
 - **THEN** 抽屉内不存在展开的工具卡片与可见的结果原文，`column` 不出现在折叠摘要文本里；折叠状态由摘要的 `data-expanded` 明确标识
+
+### Requirement: 破冰卡首轮对话可见
+工作台 SHALL 在非专注模式下从居中破冰卡发起对话时立即展开 agent 抽屉并收起底栏。
+
+#### Scenario: 首轮实际发送
+- **WHEN** 用户提交普通文本、多行文本、纯图片或通过转图、思维导图胶囊发送
+- **THEN** 对话展示执行状态与回复，全应用只有一个输入框，有原始文本时沿用首轮命名规则
+
+#### Scenario: 保持用户选择
+- **WHEN** 用户处于专注模式，或收起抽屉后在停靠栏再次发送
+- **THEN** 抽屉保持关闭
+
+### Requirement: 画布统一模型选择入口
+画布工作台 SHALL 在当前输入区提供唯一模型选择器，保留用量提示与设置入口。
+
+#### Scenario: 切换输入区域
+- **WHEN** 用户在破冰卡、停靠栏或右侧对话输入区选择模型
+- **THEN** 可选择 Mock（离线演示）、已配置模型并打开设置，画布顶栏与输入提示行不再重复展示模型
+
+#### Scenario: 明暗主题菜单锚点
+- **WHEN** 用户在浅色或深色主题打开输入区选择器或保留的 ModeSelect
+- **THEN** 弹层贴近触发器，菜单可点击，且不漂移到页面边缘
+
+### Requirement: 内置工具执行记录全量中文名称映射
+`formatToolDisplayName` SHALL 为 `inspect_canvas`、`research_brief`、`environment_image` 等内置工具返回清晰中文展示名称，避免在执行记录中裸露英文标识符。
+
+#### Scenario: 格式化 inspect_canvas 工具名
+- **WHEN** 调用 `formatToolDisplayName('inspect_canvas')`
+- **THEN** 返回中文名称「检查画布」

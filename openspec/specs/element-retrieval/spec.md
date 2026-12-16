@@ -37,3 +37,10 @@
 
 - **WHEN** 服务端未设置 `EMBEDDING_API_KEY` 与 `OPENAI_API_KEY`，调用 `search_elements(query="限流 方案", mode="semantic")`
 - **THEN** 工具成功返回基于本地分词匹配的候选元素列表，`output.effectiveProvider` 为 `"keyword"` 且 `output.degradedReason` 说明回退原因
+
+### Requirement: 向量接口返回 501/503 未配置时实例级熔断
+当 `createHttpEmbeddingProvider` 收到 `/api/embeddings` 返回 HTTP `501` 或 `503` 时，SHALL 在当前实例内缓存不可用状态，后续调用直接抛出 `EmbeddingUnavailableError` 回退本地检索，不再重复发起必然失败的网络请求。
+
+#### Scenario: 连续两次语义检索遭遇 503 未配置
+- **WHEN** `/api/embeddings` 首次返回 `503 Service Unavailable`，随后同一 provider 实例再次执行 `embed()`
+- **THEN** 底层 `fetch` 仅被调用 1 次，第二次直接抛出 `EmbeddingUnavailableError`
