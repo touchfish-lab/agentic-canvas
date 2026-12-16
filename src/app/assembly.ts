@@ -71,8 +71,9 @@ export function createAppAssembly(
 ): {
   readonly panelDeps: AgentPanelDeps
 } {
-  const turns = new Map<string, { before: CanvasDocument; scope?: MentionScope }>()
-  const episodes = new Map<string, MentionScope>()
+  type EditTurn = { before: CanvasDocument; scope?: MentionScope; mentionedIds: readonly string[] }
+  const turns = new Map<string, EditTurn>()
+  const episodes = new Map<string, EditTurn>()
   const mentionPlugin: HarnessPlugin = {
     name: 'canvas-edit-scope',
     beforeToolCall({ input, turnId, call }) {
@@ -94,25 +95,26 @@ export function createAppAssembly(
     },
     onEvent(event) {
       if (event.kind === 'turn-started') {
-        const ids = event.mentionedIds ?? options.getMentionedIds?.()
-        const scope = ids?.length ? createMentionScope(event.input, ids) : undefined
-        turns.set(event.turnId, { before: store.getDocument(), scope })
+        // 重试由 Harness 恢复原提及。空快照也不能回退到正在编辑的草稿。
+        const ids = event.mentionedIds ?? [...(options.getMentionedIds?.() ?? [])]
+        const scope = ids.length ? createMentionScope(event.input, ids) : undefined
+        turns.set(event.turnId, { before: store.getDocument(), scope, mentionedIds: ids })
       } else if (event.kind === 'episode-started') {
-        const scope = turns.get(event.turnId)?.scope
-        if (scope) episodes.set(event.episode, scope)
+        const turn = turns.get(event.turnId)
+        if (turn) episodes.set(event.episode, turn)
       } else if (
         event.kind === 'turn-finished' ||
         event.kind === 'turn-aborted' ||
         event.kind === 'turn-failed'
       ) {
-        const scope = turns.get(event.turnId)?.scope
+        const turn = turns.get(event.turnId)
         turns.delete(event.turnId)
-        for (const [episode, value] of episodes) if (value === scope) episodes.delete(episode)
+        for (const [episode, value] of episodes) if (value === turn) episodes.delete(episode)
       }
     },
   }
   const registry = createBuiltinToolRegistry({
-    getMentionScope: (episode) => episodes.get(episode),
+    getMentionScope: (episode) => episodes.get(episode)?.scope,
     defaultSearchMode: resolveDefaultSearchMode(options.defaultSearchMode),
     getStoreSnapshot: () => store.getSnapshot(),
     getLocalActorIds: options.getLocalActorIds,
@@ -123,9 +125,8 @@ export function createAppAssembly(
     createMockRuntimeProvider({
       planTurn: createSmartMockPlanner({
         getSnapshot: () => store.getSnapshot(),
-        ...(options.getMentionedIds !== undefined
-          ? { getMentionedIds: options.getMentionedIds }
-          : {}),
+        getMentionedIds: (episode) =>
+          episodes.get(episode)?.mentionedIds ?? options.getMentionedIds?.(),
       }),
       ...(options.streamToolArgs === undefined ? {} : { streamToolArgs: options.streamToolArgs }),
     })

@@ -30,7 +30,7 @@ import {
 export interface SmartMockPlannerDeps {
   readonly getSnapshot: () => CanvasStoreSnapshot
   /** 当前回合用户通过 @ 显式提及的元素 ID 列表 */
-  readonly getMentionedIds?: () => readonly string[] | undefined
+  readonly getMentionedIds?: (episode: string) => readonly string[] | undefined
 }
 
 type SceneTemplateChoice = 'mindmap' | 'product-mindmap' | 'comparison-table' | 'timeline'
@@ -582,7 +582,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
       return
     }
-    const mentionedIds = (deps.getMentionedIds?.() ?? []).filter(
+    const mentionedIds = (deps.getMentionedIds?.(ctx.episode) ?? []).filter(
       (id) => typeof id === 'string' && id.trim() !== '',
     )
 

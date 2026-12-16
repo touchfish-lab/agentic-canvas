@@ -735,3 +735,42 @@ describe('图名和后续操作不扩大删除范围', () => {
     expect(result.elements).toEqual(byId(items))
   })
 })
+
+it.each(['edge2', ''])('重试时仍只删除原提及的连线，忽略新提及 %s', async (nextId) => {
+  const { cards, edges } = flow(4)
+  const store = createCanvasStore({
+    ...createEmptyCanvasDocument(),
+    elements: byId([...cards, ...edges]),
+  })
+  store.setSelection(['card0', 'edge0'])
+  let ids = ['edge1']
+  const { panelDeps } = createAppAssembly(store, { getMentionedIds: () => ids })
+  const calls: ToolCall[] = []
+  const harness = new AgentHarness({
+    ...panelDeps,
+    executeTool: async (call, ep) => {
+      calls.push(call)
+      if (calls.length === 1)
+        return {
+          ok: false,
+          code: 'execution_failed',
+          message: '模拟首次失败',
+          toolName: call.toolName,
+          callId: call.callId,
+        }
+      return panelDeps.executeTool(call, ep)
+    },
+  })
+  const started: ToolCall[] = []
+  for await (const event of harness.send('针对元素 连线：删除选中的连线')) {
+    if (event.kind === 'tool-started') started.push(event.call)
+  }
+  expect(store.getSnapshot().transactions).toHaveLength(0)
+  ids = nextId ? [nextId] : []
+  for await (const event of harness.retry()!) {
+    if (event.kind === 'tool-started') started.push(event.call)
+  }
+  expect(started).toEqual(calls)
+  expect(calls.map((c) => c.input.elementIds)).toEqual([['edge1'], ['edge1']])
+  expect(store.getDocument().elements).toEqual(byId([...cards, edges[0]!, edges[2]!]))
+})
