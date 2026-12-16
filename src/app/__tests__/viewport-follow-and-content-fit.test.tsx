@@ -1,6 +1,6 @@
 /**
  * 生成内容视野跟随与「适应」按内容缩放在工作台层面的回归(#146):
- * - Agent 一轮结束且新增元素不在视野内时视图才移动; 新增元素本来可见时不动
+ * - 首轮生成和追问越界时按全部内容适配；只读轮次保留视角
  * - 生成过程中正在输入 / 按住指针时, 跟随延迟到操作结束
  * - 手工新建、拖动元素不触发视图跳变
  * - 「适应」: 非空画布按内容缩放并随舞台尺寸重算，空画布按画板适配
@@ -160,41 +160,46 @@ async function expectView(expected: { x: number; y: number; scale: number }): Pr
   })
 }
 
+/** 示例首行在 y=70，宽度 880，安全区中心 (666,471)，各边预留 14px。 */
+function expectedFit(bottom: number) {
+  const scale = Math.min((836 - 28) / 880, (690 - 28) / (bottom - 70))
+  return {
+    x: Math.round(-scale) + 0,
+    y: Math.round(471 - 130 - ((bottom + 70) / 2 + 1) * scale),
+    scale,
+  }
+}
+
 describe('视图跟随(#146)', () => {
-  it('连续 4 轮生成: 前两轮新增元素本来可见、视图不动; 之后追加到视野下方才跟随', async () => {
+  it('连续 4 轮生成: 每次扩展内容后完整适配全部节点', async () => {
     await openWorkspace()
 
-    // 第 1 轮 y 70..284、第 2 轮 y 380..594: 都在默认视图的安全区内
     await generateOnce(6)
+    await expectView(expectedFit(284))
     await generateOnce(12)
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 30))
-    })
-    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
-
-    // 第 3 轮被放到画板之下 y 896..1110: 屏幕上底边 = 130.64 + 1110 × 0.636667 ≈ 837.3,
-    // 超出「安全区底边 816 − 留边 32」→ 向上平移 53px, 缩放不变
+    await expectView(expectedFit(594))
     await generateOnce(18)
-    await expectView({ x: 0, y: -53, scale: ARTBOARD_SCALE })
-
-    // 第 4 轮 y 1206..1420: 在当前视图下底边 ≈ 981.7 → 继续向上平移
+    await expectView(expectedFit(1110))
     await generateOnce(24)
-    await expectView({ x: 0, y: -251, scale: ARTBOARD_SCALE })
+    await expectView(expectedFit(1420))
   })
 
-  it('一轮结束没有新增元素时视图不动', async () => {
+  it('只读轮次保留手动平移后的视图', async () => {
     await openWorkspace()
     await generateOnce(6)
+    const initial = expectedFit(284)
+    await expectView(initial)
+    const manual = { ...initial, y: initial.y - 160 }
 
     // 先把视图平移到别处: 只读总结类的一轮不产生新元素, 视图不应被拉动
     fireEvent.wheel(document.querySelector('.canvas-stage')!, { deltaY: 160 })
-    await expectView({ x: 0, y: -160, scale: ARTBOARD_SCALE })
+    await expectView(manual)
 
     sendPrompt('总结一下当前谁改了什么')
     await waitForTurnEnd()
 
     expect(elementGroups()).toHaveLength(6)
-    await expectView({ x: 0, y: -160, scale: ARTBOARD_SCALE })
+    await expectView(manual)
   })
 
   it('手工新建与拖动元素不触发视图跳变', async () => {
@@ -232,6 +237,7 @@ describe('视图跟随(#146)', () => {
     await openWorkspace()
     await generateOnce(6)
     await generateOnce(12)
+    await expectView(expectedFit(594))
     fireEvent.change(composerInput(), { target: { value: '生成示例流程图' } })
     expect(elementGroups()).toHaveLength(12)
   }
@@ -260,17 +266,17 @@ describe('视图跟随(#146)', () => {
 
     await approveAndSettle()
     // 这一轮已经结束、新增元素在视野之外, 但用户还在输入: 视图不动
-    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+    await expectView(expectedFit(594))
 
     // 焦点仍在编辑框里时保持不动; 清空草稿(输入结束)后才跟随
     expect(document.activeElement).toBe(editor)
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 350))
     })
-    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+    await expectView(expectedFit(594))
 
     fireEvent.change(editor, { target: { value: '' } })
-    await expectView({ x: 0, y: -53, scale: ARTBOARD_SCALE })
+    await expectView(expectedFit(1110))
   })
 
   it('生成过程中按住指针时, 跟随延迟到松开', async () => {
@@ -281,10 +287,10 @@ describe('视图跟随(#146)', () => {
     fireEvent.pointerDown(stage, { clientX: 500, clientY: 400, pointerId: 5, button: 0 })
 
     await approveAndSettle()
-    await expectView({ x: 0, y: 0, scale: ARTBOARD_SCALE })
+    await expectView(expectedFit(594))
 
     fireEvent.pointerUp(window, { clientX: 500, clientY: 400, pointerId: 5 })
-    await expectView({ x: 0, y: -53, scale: ARTBOARD_SCALE })
+    await expectView(expectedFit(1110))
   })
 })
 
@@ -391,6 +397,7 @@ describe('画板外的内容可达(#146)', () => {
     await openWorkspace()
     // 第 3 组起每组顺延 310: 第 6 组的步骤框在 y 1956..2040
     for (let round = 1; round <= 6; round += 1) await generateOnce(round * 6)
+    fireEvent.click(screen.getByTestId('zoom-reset-btn'))
     const followed = readView()
 
     fireEvent.wheel(document.querySelector('.canvas-stage')!, { deltaY: 1600 })
@@ -398,9 +405,9 @@ describe('画板外的内容可达(#146)', () => {
     await waitFor(() => expect(readView().y).toBeLessThan(-1200))
     const scrolled = readView()
     expect(scrolled.x).toBe(followed.x)
-    expect(scrolled.scale).toBeCloseTo(ARTBOARD_SCALE, 10)
+    expect(scrolled.scale).toBe(1)
     // 到头时内容底部仍留在安全区顶边之下至少 80px
-    const contentBottomOnPage = 130.64 + 2040 * ARTBOARD_SCALE
+    const contentBottomOnPage = 131 + 2040
     expect(contentBottomOnPage + scrolled.y).toBeGreaterThanOrEqual(126 + 80 - 0.5)
   })
 
@@ -409,6 +416,7 @@ describe('画板外的内容可达(#146)', () => {
     for (let round = 1; round <= 6; round += 1) await generateOnce(round * 6)
 
     // 第 6 组的第一个步骤框远在画板之下
+    fireEvent.click(screen.getByTestId('zoom-reset-btn'))
     const target = nodeAtCanvasY(1956)
     const before = readView()
     const expected = centerViewportOnBox({

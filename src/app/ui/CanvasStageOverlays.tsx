@@ -86,6 +86,7 @@ export function DeleteGuardCard({
       aria-label="批量删除保护确认"
       style={{
         left,
+        transform: typeof left === 'string' ? 'translateX(-50%)' : undefined,
         maxWidth,
         top: overDrawer
           ? 'var(--hint-top, 72px)'
