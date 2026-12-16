@@ -7,6 +7,7 @@
  */
 
 import type { CanvasElement } from '../../shared/element'
+import { compactColumns, foldedCell } from './compactGrid'
 
 export type FlowArrangeDirection = 'LR' | 'TB'
 
@@ -47,6 +48,7 @@ export function computeFlowLayoutUpdates(
   nodes: readonly CanvasElement[],
   connectors: readonly { readonly fromId: string; readonly toId: string }[],
   direction: FlowArrangeDirection,
+  fixed: readonly CanvasElement[] = [],
 ): FlowLayoutUpdate[] {
   const movable = nodes.filter(
     (element) => element.type !== 'connector' && element.type !== 'scene',
@@ -75,7 +77,10 @@ export function computeFlowLayoutUpdates(
   )
   const ordered = reduceCrossings(layers, dagEdges)
   const placed = placeLayers(flowNodes, ordered, direction)
-  const fitted = centerGroup(placed, flowNodes)
+  // 每层一个节点且仅有相邻层的边才是单链，分叉、跨层连线和回路仍按原方向排布。
+  const singleChain = layers.length === flowNodes.length && edges.length === flowNodes.length - 1
+  const arrangement = singleChain ? foldLongChain(placed, direction) : placed
+  const fitted = centerGroup(arrangement, flowNodes, fixed)
 
   const origin = new Map(flowNodes.map((node) => [node.id, node]))
   const updates: FlowLayoutUpdate[] = []
@@ -90,6 +95,28 @@ export function computeFlowLayoutUpdates(
   }
   updates.sort((a, b) => (a.elementId < b.elementId ? -1 : a.elementId > b.elementId ? 1 : 0))
   return updates
+}
+
+/** 复用自由建图的折行顺序，按 #337 的安全区和最低可读缩放决定是否转弯。 */
+function foldLongChain(chain: FlowNode[], direction: FlowArrangeDirection): FlowNode[] {
+  const horizontal = direction === 'LR'
+  const last = chain[chain.length - 1]!
+  const span = horizontal ? last.x + last.width : last.y + last.height
+  const available = horizontal ? 1000 : 650
+  if (chain.length <= 6 || available / span >= 0.38) return chain
+
+  const width = Math.max(...chain.map((node) => node.width))
+  const height = Math.max(...chain.map((node) => node.height))
+  const columns = compactColumns(chain.length, width, height, FLOW_LAYER_GAP, FLOW_LAYER_GAP)
+  const runLength = horizontal ? columns : Math.ceil(chain.length / columns)
+  return chain.map((node, index) => {
+    const { col, row } = foldedCell(index, runLength)
+    return {
+      ...node,
+      x: (horizontal ? col : row) * (width + FLOW_LAYER_GAP) + (width - node.width) / 2,
+      y: (horizontal ? row : col) * (height + FLOW_LAYER_GAP) + (height - node.height) / 2,
+    }
+  })
 }
 
 function uniqueEdges(
@@ -286,7 +313,11 @@ function placeLayers(
 }
 
 /** 层布局从 (0,0) 起排。只对整组平移量取整，保留分数尺寸及间距。 */
-function centerGroup(placed: readonly FlowNode[], originals: readonly FlowNode[]): FlowNode[] {
+function centerGroup(
+  placed: readonly FlowNode[],
+  originals: readonly FlowNode[],
+  fixed: readonly CanvasElement[],
+): FlowNode[] {
   const center = (nodes: readonly FlowNode[], axis: 'x' | 'y', size: 'width' | 'height') => {
     let min = Infinity
     let max = -Infinity
@@ -297,7 +328,19 @@ function centerGroup(placed: readonly FlowNode[], originals: readonly FlowNode[]
     return (min + max) / 2
   }
   const dx = Math.round(center(originals, 'x', 'width') - center(placed, 'x', 'width'))
-  const dy = Math.round(center(originals, 'y', 'height') - center(placed, 'y', 'height'))
+  let dy = Math.round(center(originals, 'y', 'height') - center(placed, 'y', 'height'))
+  // 折行会改变整组高度，给原先独占首行或末行的标题留出间距。
+  const top = Math.min(...originals.map((node) => node.y))
+  const bottom = Math.max(...originals.map((node) => node.y + node.height))
+  const newTop = Math.min(...placed.map((node) => node.y))
+  const newBottom = Math.max(...placed.map((node) => node.y + node.height))
+  for (const element of fixed) {
+    if (element.type !== 'text' && element.type !== 'shape') continue
+    const y = element.position.y
+    const end = y + element.size.height
+    if (end <= top) dy = Math.max(dy, Math.ceil(end + FLOW_NODE_GAP - newTop))
+    if (y >= bottom) dy = Math.min(dy, Math.floor(y - FLOW_NODE_GAP - newBottom))
+  }
   return placed.map((node) => ({ ...node, x: node.x + dx, y: node.y + dy }))
 }
 

@@ -142,7 +142,8 @@ function SelectionToolbarContent({
     (connector) => nodeIds.has(connector.fromId) && nodeIds.has(connector.toId),
   )
   const flowArrange = (direction: FlowArrangeDirection) => {
-    commitLayout(computeFlowLayoutUpdates(nodeSelection, flowConnectors ?? [], direction))
+    const fixed = selectedElements.filter((element) => !nodeIds.has(element.id))
+    commitLayout(computeFlowLayoutUpdates(nodeSelection, flowConnectors ?? [], direction, fixed))
   }
 
   // 从全部内联开始重新适配。在 ResizeObserver 回调里同步完成,中间状态不会画到屏幕上
