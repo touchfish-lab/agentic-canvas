@@ -85,6 +85,23 @@ describe('Canvas Skills 目录与内联触发器', () => {
     expect(composed).not.toContain('」」')
   })
 
+  it.each(['上下级/求助关系', '周六/周日安排', 'A/B', '1/2', 'https://abc', '请，/flow'])(
+    '逐字输入 %s 时斜杠不触发技能',
+    (text) => {
+      for (let caret = 1; caret <= text.length; caret++) {
+        expect(detectInlineTrigger(text, true, caret)).toBeNull()
+      }
+    },
+  )
+
+  it.each(['', '请 ', '请\n', '请\t', '请　'])('允许在 %j 后调用技能', (prefix) => {
+    expect(detectInlineTrigger(prefix + '/audit', false)).toEqual({
+      kind: 'skills',
+      query: 'audit',
+      startIndex: prefix.length,
+    })
+  })
+
   it('detectInlineTrigger 与 stripInlineTrigger 识别并清理 / 与 @ 触发词', () => {
     expect(detectInlineTrigger('/aud', false)).toEqual({
       kind: 'skills',

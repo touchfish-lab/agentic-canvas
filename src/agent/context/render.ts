@@ -42,6 +42,7 @@ create_scene 创建后会留下一个 type=scene 的持久化句柄;用户要求
 使用 reflow_scene(sceneId, spec?) 更新并重排,不要删除重画。
 
 工具选择:
+- 用户粘贴内容要求转成结构图时，按原文选择流程图、架构图或思维导图，优先使用 create_scene 或 create_elements。
 - create_elements:自由绘制架构图、流程图、定制思维导图、混合图形、泳道与局部补充（支持声明式 layout 与自动避让重叠）。
 - create_scene:需要标准导图/对比表/时间线/产品规格卡且希望保留场景重排句柄时选用。
 - search_elements:画布较大或用户问“哪些元素/在哪/找出所有…”时先检索,支持 keyword/semantic/hybrid 模式,不要凭记忆猜 ID。

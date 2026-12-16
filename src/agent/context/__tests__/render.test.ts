@@ -25,6 +25,7 @@ describe('renderCanvasContext', () => {
 
   it('产品结构/参数场景引导 create_scene, 不要求模型写坐标', () => {
     const rendered = renderCanvasContext(buildCanvasContext(createCanvasStore()))
+    expect(rendered).toContain('优先使用 create_scene 或 create_elements')
     expect(rendered).toContain('create_scene')
     expect(rendered).toContain('不要为这类场景计算 position/size')
     expect(rendered).toContain('适合人群')

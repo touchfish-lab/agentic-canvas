@@ -292,7 +292,10 @@ describe('图层列表、@ 提及与命令面板不显示元素 ID', () => {
 
     fireEvent.click(screen.getByTestId(`mention-option-${ids[1]}`))
     const chip = within(commandBar).getByTestId(`mention-chip-${ids[1]}`)
-    expect(chip.textContent).toContain(subtitles[1]!)
+    expect(chip.title).toBe(subtitles[1])
+    expect(chip.querySelector('.ctx-chip-text')?.textContent).toBe(
+      subtitles[1]!.replace('矩形「待办」', '待办'),
+    )
     expect(chip.textContent).not.toContain('el-id-')
     expect(chip.textContent).not.toContain(ids[1]!)
   })

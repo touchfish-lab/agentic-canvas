@@ -713,9 +713,8 @@ export function CanvasCommandBar({
 
   if (isCollapsed) {
     const selectedBadge =
-      effectiveReferencedElements.length > 0
-        ? ` · 已选 ${effectiveReferencedElements.length} 项`
-        : ''
+      (autoSelectionElements.length ? ` · 画布已选 ${autoSelectionElements.length} 项` : '') +
+      (manualMentionedElements.length ? ` · @ 提及 ${manualMentionedElements.length} 项` : '')
     const hasCollapsedError = !busy && activeError !== null
     const searchStatus =
       busy && liveStatus?.query ? formatLiveExecutionStatus(liveStatus) : undefined
