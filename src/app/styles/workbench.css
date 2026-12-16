@@ -1043,11 +1043,7 @@
   box-shadow: none;
 }
 
-/* 选择器统一锚定在输入区上方，包含换行后的模型选择行。 */
-.composer-shell {
-  position: relative;
-}
-
+/* 抽屉以包含模型行的 .agent-composer 为定位基准，底栏使用 .command-bar-shell。 */
 .composer-shell .ctx-add-wrap {
   position: static;
 }

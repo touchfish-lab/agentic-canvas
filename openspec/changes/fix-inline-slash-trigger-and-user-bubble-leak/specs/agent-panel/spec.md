@@ -3,7 +3,7 @@
 ### Requirement: 统一画布指令栏作为全应用唯一 Agent 主输入
 画布工作台 MUST 在 `WorkbenchShell` 通过 `CanvasCommandBar` 或展开的对话抽屉 `AgentPanel` 提供唯一的 Agent 输入框。粘贴建图的工具引导 MUST 只出现在模型系统提示中，用户消息保留可读建图意图和原文。
 
-#### Scenario: 空画布显示破冰卡，创建元素后指令栏停靠
+#### Scenario: 空画布显示破冰卡，出现元素后切换到底部常驻，清空后恢复
 - **WHEN** 用户在空画布添加首个元素，再删除该元素并刷新
 - **THEN** 含多行输入、三个快捷入口和模板的 `command-bar-launcher` 切换到 `command-bar-docked`，删除后保持停靠，空画布刷新后恢复破冰卡；任一输入视图只有一个 `textarea[data-agent-input]`
 
