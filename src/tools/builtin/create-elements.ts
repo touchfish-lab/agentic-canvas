@@ -87,6 +87,11 @@ export const createElementsTool: ToolDefinition = {
         description:
           '可选声明式自动布局：none(手写坐标，默认) / layered-lr(左到右分层流程与架构) / layered-tb(上到下分层架构) / radial(中心放射自由导图) / grid(卡片网格) / bracket(按轮次列出 8+4+2+1 个 shape) / roadmap(按时间给 shape，text 为对应批注) / swimlane(text 为阶段列头，shape 每行先给行头再给各列卡片)；非 none 时可省略元素 position/size',
       },
+      columns: {
+        type: 'number',
+        description:
+          '仅 grid：指定每行 shape 的列数。表头也用 shape 并按行列出，标题和提示用独立 text，不占单元格。',
+      },
       highlightPath: {
         type: 'array',
         items: { type: 'string' },
@@ -209,6 +214,7 @@ export const isPlainObject = (value: unknown): value is Record<string, unknown> 
 interface ParsedCreateElements {
   readonly drafts: MutableLayoutDraft[]
   readonly layout: CreateElementsLayoutMode
+  readonly columns?: number
   readonly autoSize: boolean
   readonly avoidOverlap: boolean
 }
@@ -522,6 +528,20 @@ function parseAndValidate(
     }
   }
 
+  const columns = input.columns
+  if (
+    columns !== undefined &&
+    (layout !== 'grid' ||
+      typeof columns !== 'number' ||
+      !Number.isInteger(columns) ||
+      columns < 1 ||
+      columns > drafts.filter((draft) => draft.kind === 'shape').length)
+  ) {
+    return {
+      ok: false,
+      issue: { path: '/columns', message: 'columns 仅用于 grid，请提供 1 到图形数量之间的整数' },
+    }
+  }
   if (isDomain(layout)) {
     const issue = domainLinks(layout, drafts, reserved)
     if (issue) return { ok: false, issue: { path: '/elements', message: issue } }
@@ -547,7 +567,7 @@ function parseAndValidate(
         Object.assign(d.style, emphasis)
     }
   }
-  return { ok: true, data: { drafts, layout, autoSize, avoidOverlap } }
+  return { ok: true, data: { drafts, layout, autoSize, avoidOverlap, columns } }
 }
 
 /** 只对已闭合的节点和两端均就绪的边做预排版，不分配 ID 或写入画布。 */
@@ -645,7 +665,7 @@ function allocateRealIds(
 
 // 试算和提交共享同一份插入、推挤与布局计划。
 function prepareBatch(
-  { drafts, layout, autoSize, avoidOverlap }: ParsedCreateElements,
+  { drafts, layout, autoSize, avoidOverlap, columns }: ParsedCreateElements,
   call: ToolCall,
   ctx: ToolExecutionContext,
 ) {
@@ -653,6 +673,7 @@ function prepareBatch(
   // 手写坐标先测量再为旧行预留空间，最后才做显式请求的整批避让。
   const issue = applyCreateElementsLayout(drafts, {
     layout,
+    columns,
     autoSize,
     avoidOverlap: layout !== 'none' && avoidOverlap,
     existingElements: existing,

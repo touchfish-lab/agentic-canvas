@@ -1,4 +1,5 @@
 import { domainLayout, isDomain, type DomainLayout } from '../../canvas/layout/domain'
+import { compactColumns, compactRanks, foldedCell } from '../../canvas/layout/compactGrid'
 import { fitCard } from '../../canvas/layout/measure'
 /**
  * create_elements 自由建图护航引擎：
@@ -253,8 +254,7 @@ function splitHeaderTexts(
       graphNodes.push(node)
     }
   }
-  // 如果全都是无连线文本，不拆出标题，直接一起参与布局
-  if (graphNodes.length === 0) {
+  if (nonConnectors.every((node) => node.kind === 'text') && !connected.size) {
     return { headers: [], graphNodes: [...nonConnectors] }
   }
   return { headers, graphNodes }
@@ -277,8 +277,46 @@ function layoutLayered(
   direction: 'lr' | 'tb',
   topY: number,
 ): number {
-  const layers = computeLayeredRanks(nodes, connectors)
+  const ranks = computeLayeredRanks(nodes, connectors)
   const hasEdgeLabels = connectors.some((c) => c.text !== undefined && c.text.trim() !== '')
+  if (nodes.length > 6 && ranks.length === 1) return layoutGrid(nodes, topY)
+
+  // 单链按拓扑次序折行，转折处两节点共享同一列或同一行。
+  if (nodes.length > 6 && ranks.length === nodes.length) {
+    const ordered = ranks.flat()
+    const width = Math.max(...nodes.map((node) => node.size.width))
+    const height = Math.max(...nodes.map((node) => node.size.height))
+    const gapX = hasEdgeLabels ? 92 : 60
+    const gapY = hasEdgeLabels ? 96 : 72
+    const cols = compactColumns(nodes.length, width, height, gapX, gapY)
+    const rows = Math.ceil(nodes.length / cols)
+    const totalW = cols * (width + gapX) - gapX
+    const stageW = Math.max(CANVAS_W, totalW + 2 * SAFE.left)
+    const cells = new Map<string, { col: number; row: number }>()
+    ordered.forEach((node, index) => {
+      const cell = foldedCell(index, direction === 'lr' ? cols : rows)
+      const { col, row } = direction === 'lr' ? cell : { col: cell.row, row: cell.col }
+      cells.set(node.tempId, { col, row })
+      node.position = {
+        x: Math.round((stageW - totalW + width - node.size.width) / 2 + col * (width + gapX)),
+        y: Math.round(topY + (height - node.size.height) / 2 + row * (height + gapY)),
+      }
+    })
+    for (const edge of connectors) {
+      const from = cells.get(edge.fromTempId ?? '')!
+      const to = cells.get(edge.toTempId ?? '')!
+      if (from.col === to.col) {
+        edge.fromAnchor ??= from.row < to.row ? 'bottom' : 'top'
+        edge.toAnchor ??= from.row < to.row ? 'top' : 'bottom'
+      } else {
+        edge.fromAnchor ??= from.col < to.col ? 'right' : 'left'
+        edge.toAnchor ??= from.col < to.col ? 'left' : 'right'
+      }
+    }
+    return stageW
+  }
+
+  const layers = compactRanks(ranks, direction, hasEdgeLabels)
 
   if (direction === 'lr') {
     // 无限扩张画布：最多 8 层单行自然横向舒展（为边标签留足 92px 间距）；超长链路（> 8 层）自动折成 2 行 S 形
@@ -665,13 +703,53 @@ function layoutRadial(
   }
 }
 
-function layoutGrid(nodes: readonly MutableLayoutDraft[], topY: number): number {
-  const cols = Math.max(1, Math.ceil(Math.sqrt(nodes.length)))
-  const rows = Math.ceil(nodes.length / cols)
+function gridParts(
+  nodes: readonly MutableLayoutDraft[],
+  connectors: readonly MutableLayoutDraft[],
+  columns?: number,
+) {
+  if (columns !== undefined) {
+    return {
+      headers: nodes.filter((node) => node.kind === 'text'),
+      graphNodes: nodes.filter((node) => node.kind === 'shape'),
+      columns,
+    }
+  }
+  // 兼容整行 text 列头 + 多行 shape 数据。缺少明确行列关系时保留普通网格。
+  const firstCard = nodes.findIndex((node) => node.kind === 'shape')
+  if (
+    !connectors.length &&
+    firstCard >= 3 &&
+    nodes.slice(firstCard).every((n) => n.kind === 'shape')
+  ) {
+    const count = nodes.length - firstCard
+    const first = nodes[0]!
+    const rest = nodes.slice(1, firstCard)
+    const banner =
+      first.size.width > 1.8 * Math.max(...rest.map((n) => n.size.width)) ||
+      (typeof first.style.fontSize === 'number' &&
+        first.style.fontSize >= 20 &&
+        rest.every((n) => Number(n.style.fontSize ?? 14) < 20))
+    const skip = banner || count % firstCard !== 0 ? 1 : 0
+    const cols = firstCard - skip
+    if (count >= cols * 2 && count % cols === 0) {
+      return { headers: nodes.slice(0, skip), graphNodes: nodes.slice(skip), columns: cols }
+    }
+  }
+  return { ...splitHeaderTexts(nodes, connectors), columns: undefined }
+}
+
+function layoutGrid(nodes: readonly MutableLayoutDraft[], topY: number, columns?: number): number {
   const cellW = Math.max(...nodes.map((n) => n.size.width))
   const cellH = Math.max(...nodes.map((n) => n.size.height))
   const gapX = 32
   const gapY = 28
+  const cols =
+    columns ??
+    (nodes.length > 6
+      ? compactColumns(nodes.length, cellW, cellH, gapX, gapY)
+      : Math.ceil(Math.sqrt(nodes.length)))
+  const rows = Math.ceil(nodes.length / cols)
   const finalW = cellW * cols + gapX * Math.max(0, cols - 1)
   const finalH = cellH * rows + gapY * Math.max(0, rows - 1)
   const stageW = Math.max(CANVAS_W, finalW + SAFE.left * 2)
@@ -827,6 +905,7 @@ export function applyCreateElementsLayout(
   drafts: readonly MutableLayoutDraft[],
   options: {
     readonly layout: CreateElementsLayoutMode
+    readonly columns?: number
     readonly autoSize: boolean
     readonly avoidOverlap: boolean
     readonly existingElements: Readonly<Record<string, CanvasElement>>
@@ -859,7 +938,10 @@ export function applyCreateElementsLayout(
   // 2. 声明式图布局
   if (isDomain(options.layout)) domainLayout(options.layout, drafts)
   else if (options.layout !== 'none' && nonConnectors.length > 0) {
-    const { headers, graphNodes } = splitHeaderTexts(nonConnectors, connectors)
+    const { headers, graphNodes, columns } =
+      options.layout === 'grid'
+        ? gridParts(nonConnectors, connectors, options.columns)
+        : { ...splitHeaderTexts(nonConnectors, connectors), columns: undefined }
     const topY =
       headers.length > 0 ? 36 + headers.reduce((s, h) => s + h.size.height + 8, 0) + 12 : SAFE.top
     let stageW = CANVAS_W
@@ -870,7 +952,7 @@ export function applyCreateElementsLayout(
     } else if (options.layout === 'radial') {
       layoutRadial(graphNodes, connectors, topY)
     } else if (options.layout === 'grid') {
-      stageW = layoutGrid(graphNodes, topY)
+      stageW = layoutGrid(graphNodes, topY, columns)
     }
     if (headers.length > 0) {
       placeHeaders(headers, stageW)

@@ -266,7 +266,7 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
       })
     }
     if (
-      element.type === 'shape' &&
+      (element.type === 'shape' || element.type === 'text') &&
       (patch.text ||
         patch.size ||
         patch.shapeKind ||
@@ -275,7 +275,8 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
           raw.style.fontSize !== element.style.fontSize))
     ) {
       const card = { ...element, ...patch } as typeof element
-      const size = fitCard(card.size, card.text, card.shapeKind === 'diamond', card.style.fontSize)
+      const diamond = card.type === 'shape' && card.shapeKind === 'diamond'
+      const size = fitCard(card.size, card.text, diamond, card.style.fontSize)
       if (size.width !== card.size.width || size.height !== card.size.height) patch.size = size
     }
     drafts.push({ element, patch })
