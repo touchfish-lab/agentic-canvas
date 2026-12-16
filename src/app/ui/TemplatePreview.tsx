@@ -1,38 +1,80 @@
-import type { TemplateId } from '../templates'
+/**
+ * 用模板真实元素画缩略图（issue #296）。
+ * 几何来自 createTemplateElements，颜色走主题变量，所以换主题时预览一起变。
+ */
 
-/** 模板卡片里的轻量线框预览,纯 SVG,不依赖画布渲染层。 */
+import type { ConnectorElement, ShapeElement } from '../../shared/element'
+import { createTemplateElements, TEMPLATE_GALLERY, type TemplateId } from '../templates'
+import '../styles/template-gallery.css'
+
 export function TemplatePreview({ template }: { template: TemplateId }) {
-  if (template === 'flow') {
-    return (
-      <svg viewBox="0 0 160 64" className="template-preview-svg" aria-hidden="true">
-        <rect x="10" y="22" width="36" height="20" rx="4" />
-        <rect x="62" y="22" width="36" height="20" rx="4" />
-        <rect x="114" y="22" width="36" height="20" rx="4" />
-        <line x1="46" y1="32" x2="62" y2="32" />
-        <line x1="98" y1="32" x2="114" y2="32" />
-      </svg>
-    )
-  }
-  if (template === 'architecture') {
-    return (
-      <svg viewBox="0 0 160 64" className="template-preview-svg" aria-hidden="true">
-        <rect x="30" y="8" width="100" height="10" rx="3" />
-        <rect x="30" y="27" width="100" height="10" rx="3" />
-        <rect x="30" y="46" width="100" height="10" rx="3" />
-      </svg>
-    )
-  }
+  const elements = createTemplateElements(template)
+  const byId = new Map(elements.map((element) => [element.id, element]))
+  const boxes = elements.filter((element) => element.type !== 'connector')
+  const minX = Math.min(...boxes.map((element) => element.position.x)) - 28
+  const minY = Math.min(...boxes.map((element) => element.position.y)) - 28
+  const maxX = Math.max(...boxes.map((element) => element.position.x + element.size.width)) + 28
+  const maxY = Math.max(...boxes.map((element) => element.position.y + element.size.height)) + 28
+  const title = TEMPLATE_GALLERY.find((entry) => entry.id === template)?.title ?? '模板预览'
+  const connectors = elements.filter(
+    (element): element is ConnectorElement => element.type === 'connector',
+  )
+
   return (
-    <svg viewBox="0 0 160 64" className="template-preview-svg" aria-hidden="true">
-      <rect x="58" y="23" width="44" height="18" rx="7" />
-      <rect x="8" y="8" width="34" height="14" rx="4" />
-      <rect x="118" y="8" width="34" height="14" rx="4" />
-      <rect x="8" y="42" width="34" height="14" rx="4" />
-      <rect x="118" y="42" width="34" height="14" rx="4" />
-      <line x1="42" y1="20" x2="58" y2="28" />
-      <line x1="118" y1="20" x2="102" y2="28" />
-      <line x1="42" y1="44" x2="58" y2="36" />
-      <line x1="118" y1="44" x2="102" y2="36" />
+    <svg
+      className="template-preview-svg"
+      viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`}
+      role="img"
+      aria-label={`${title}预览`}
+      data-testid={`template-preview-${template}`}
+    >
+      {connectors.map((connector) => {
+        const from = byId.get(connector.fromId)
+        const to = byId.get(connector.toId)
+        if (from === undefined || to === undefined) return null
+        return (
+          <line
+            key={connector.id}
+            className="template-thumb-edge"
+            x1={from.position.x + from.size.width / 2}
+            y1={from.position.y + from.size.height / 2}
+            x2={to.position.x + to.size.width / 2}
+            y2={to.position.y + to.size.height / 2}
+          />
+        )
+      })}
+      {boxes.map((element) =>
+        element.type === 'shape' ? (
+          <ShapeGlyph key={element.id} element={element} />
+        ) : (
+          <rect
+            key={element.id}
+            className="template-thumb-text"
+            x={element.position.x}
+            y={element.position.y}
+            width={element.size.width}
+            height={element.size.height}
+            rx={8}
+          />
+        ),
+      )}
     </svg>
   )
+}
+
+function ShapeGlyph({ element }: { element: ShapeElement }) {
+  const { x, y } = element.position
+  const { width, height } = element.size
+  if (element.shapeKind === 'circle') {
+    return (
+      <ellipse
+        className="template-thumb-shape"
+        cx={x + width / 2}
+        cy={y + height / 2}
+        rx={width / 2}
+        ry={height / 2}
+      />
+    )
+  }
+  return <rect className="template-thumb-shape" x={x} y={y} width={width} height={height} rx={10} />
 }

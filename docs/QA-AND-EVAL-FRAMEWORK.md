@@ -4,7 +4,7 @@
 > Phase 2 关联 Issue：[#113](https://github.com/touchfish-lab/agentic-canvas/issues/113)（OpenSpec：`agent-workflow-eval-suite`）  
 > Phase 3 关联 Issue：[#126](https://github.com/touchfish-lab/agentic-canvas/issues/126)（PR `#127`，OpenSpec：`review-hardening-and-qa-eval-expansion`，已归档为主规格 `review-hardening-and-qa-eval`）  
 > Phase 4 关联 Issue：[#141](https://github.com/touchfish-lab/agentic-canvas/issues/141)（OpenSpec：`theme-ux-e2e-matrix-and-docs-sync`，补齐 PR `#138` 主题/展示页/专注模式/就地微调 4 项真机 E2E）
-> #234 下线独立展示页及 F2.9、F9.9。新增 F8.6 多档案模型切换、F8.7 搜索开关持久化，矩阵共 69 项。配置写入测试使用独立宿主。
+> #234 下线独立展示页及 F2.9、F9.9。后续新增 F8.6 多档案模型切换、F8.7 搜索开关持久化和 F2.15 模板画廊筛选、套用与撤销后，矩阵共 70 项。配置写入测试使用独立宿主。
 
 ## 1. 全功能测试三道防线（Phase 1 & Phase 3）
 
@@ -13,7 +13,7 @@
    - `src/canvas/__tests__/fuzz-invariants.test.ts`：随机生成人机混合创建、连线、更新、删除与 `buildEpisodeRevertPlan` 按轮次撤回序列，验证每一步 `checkStructureInvariants` 恒成立且非关联节点零误伤；
    - `src/canvas/__tests__/fuzz-collab-lww.test.ts`：生成多端窄时间窗并发增删改与连线冲突，以多种随机乱序及重复重传投递给多个独立副本，验证 `ElementLwwTracker` 状态半格 100% 强最终一致收敛。
 3. **L3 · 真机 Chromium 100% 功能矩阵 E2E（`@playwright/test`）**：
-   - 直接针对独立生产宿主 `build/server/server/index.js` 运行 F1 ~ F9 共 **69 个用户可见功能点**（见 `e2e/helpers/feature-matrix.ts`：按 F1~F9 各域分别为 6 / 14 / 4 / 12 / 2 / 3 / 2 / 5 / 21 项，合计 69 项；其中含 `#191` 的 `F2.11`、`#195` 的 `F2.12`、`#199` 的 `F2.13`、`#200` 的 `F2.14`、`#192` 的 `F4.9`、`#197` 的 `F4.10`、`#198` 的 `F4.11` 与 `#201` 的 `F4.12`，`F9.16` 随 `#193` 下线执行前预览同步移除、`F9.20` 为历史编号跳跃），由 `npm run test:matrix` 强制校验 **69/69（100%）** 映射绑定。
+   - 直接针对独立生产宿主 `build/server/server/index.js` 运行 F1 ~ F9 共 **70 个用户可见功能点**（见 `e2e/helpers/feature-matrix.ts`：按 F1~F9 各域分别为 6 / 14 / 4 / 12 / 2 / 3 / 2 / 7 / 20 项，合计 70 项；其中含 `#191` 的 `F2.11`、`#195` 的 `F2.12`、`#199` 的 `F2.13`、`#200` 的 `F2.14`、`#192` 的 `F4.9`、`#197` 的 `F4.10`、`#198` 的 `F4.11` 与 `#201` 的 `F4.12`，`F9.16` 随 `#193` 下线执行前预览同步移除、`F9.20` 为历史编号跳跃），由 `npm run test:matrix` 强制校验 **70/70（100%）** 映射绑定。
 
 ## 2. 无头 AI 工作流评测框架（Phase 2 & Phase 3）
 
@@ -55,7 +55,7 @@
 
 ```bash
 # Phase 1 & 3 · 全功能真机与混沌验证
-npm run test:matrix    # 校验 69/69 功能追踪矩阵 100% 绑定
+npm run test:matrix    # 校验 70/70 功能追踪矩阵 100% 绑定
 npm run test:e2e       # 构建生产宿主并运行全套 Playwright 真机 Chromium E2E
 npm run test:coverage  # 采集 Vitest V8 覆盖率摘要
 npm run test:gaps      # 输出内核模块未覆盖分支与 8 项定向变异探针击杀报告

@@ -171,6 +171,8 @@ export interface CanvasCommandBarProps {
   /** 破冰卡底部模板列表与点击回调 */
   readonly templates: readonly CommandBarTemplateItem[]
   readonly onUseTemplate: (templateId: string) => void
+  /** 打开模板画廊；不传则不显示「更多模板…」 */
+  readonly onOpenTemplateGallery?: () => void
   /** 破冰卡「打开示例：含逻辑漏洞的订单状态流」回调 */
   readonly onOpenFlawedOrderSample: () => void
   readonly thinkingEffort?: ThinkingEffort
@@ -206,6 +208,7 @@ export function CanvasCommandBar({
   onOpenMermaidStudio,
   templates,
   onUseTemplate,
+  onOpenTemplateGallery,
   onOpenFlawedOrderSample,
   thinkingEffort = 'none',
   onThinkingEffortChange,
@@ -1223,6 +1226,22 @@ export function CanvasCommandBar({
                   </button>
                 </span>
               ))}
+              {onOpenTemplateGallery !== undefined && (
+                <span className="command-bar-template-item">
+                  <span className="command-bar-template-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    className="command-bar-template-link"
+                    data-testid="template-gallery-open"
+                    disabled={composerBlocked}
+                    onClick={onOpenTemplateGallery}
+                  >
+                    更多模板…
+                  </button>
+                </span>
+              )}
             </div>
           )}
         </div>

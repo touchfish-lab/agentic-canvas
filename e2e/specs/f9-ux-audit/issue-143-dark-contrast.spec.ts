@@ -20,6 +20,7 @@ import {
 } from '../../../src/app/themePresets'
 import {
   expectCanvasTextContrastAtLeast,
+  expectStrokeContrastAtLeast,
   expectTextContrastAtLeast,
   switchThemePreset,
   type ContrastSample,
@@ -239,7 +240,7 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
       const templateLabels = page.locator(
         '[data-testid="command-bar-launcher"] .command-bar-template-link',
       )
-      await expect(templateLabels).toHaveText(['流程图', '架构图', '思维导图'])
+      await expect(templateLabels).toHaveText(['流程图', '架构图', '思维导图', '更多模板…'])
       for (const label of await templateLabels.all()) {
         await measure(
           label,
@@ -248,6 +249,35 @@ test.describe('issue #143 深色主题关键文字对比度', () => {
         )
       }
 
+      await page.getByTestId('template-gallery-open').click()
+      const card = page.getByTestId('template-gallery-card-roadmap')
+      await expect(card).toBeVisible()
+      for (const selector of [
+        'strong',
+        '.gallery-card-category',
+        'p',
+        '.gallery-card-count',
+        'button',
+      ]) {
+        await measure(card.locator(selector), TEXT_MIN, preset.name + ' 画廊 ' + selector)
+      }
+      const active = page.locator('.template-gallery-filter.is-active')
+      await expect(active).toHaveAttribute('aria-checked', 'true')
+      await measure(active, TEXT_MIN, preset.name + ' 画廊选中分类')
+      const preview = card.locator('svg')
+      await expect(preview).toHaveCSS('background-color', toRgbString(preset.shell.panel2))
+      const shape = preview.locator('.template-thumb-shape').first()
+      const label = preset.name + ' 画廊形状描边'
+      const stroke = await expectStrokeContrastAtLeast(shape, GRAPHIC_MIN, label)
+      annotate(testInfo, label, stroke, GRAPHIC_MIN)
+      expect(stroke.fg).toBe(toRgbString(preset.shell.accent))
+      expect(stroke.bg).toBe(toRgbString(preset.shell.panel2))
+      await expect(preview.locator('line').first()).toHaveCSS(
+        'stroke',
+        toRgbString(preset.shell.accent),
+      )
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('template-gallery-open')).toBeFocused()
       const avatars = appShell.locator('.avatar')
       await expect(avatars).toHaveCount(1)
       for (const avatar of await avatars.all()) {

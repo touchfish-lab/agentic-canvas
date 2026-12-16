@@ -1,7 +1,7 @@
 # review-hardening-and-qa-eval Specification
 
 ## Purpose
-沉淀对抗性自审加固后的质量保障能力基线：以 69 项 100% 追踪的功能矩阵 E2E、35 题无头 AI 评测（含 105 题扰动压测）与 8 项定向变异探针构成三层质量底座，约束统一上下文输入键盘导航、安全画布导入、批量删除保护等关键交互与守卫行为，防止回归。
+沉淀对抗性自审加固后的质量保障能力基线：以 70 项 100% 追踪的功能矩阵 E2E、35 题无头 AI 评测（含 105 题扰动压测）与 8 项定向变异探针构成三层质量底座，约束统一上下文输入键盘导航、安全画布导入、批量删除保护等关键交互与守卫行为，防止回归。
 
 ## Requirements
 
@@ -75,11 +75,11 @@
 
 #### Scenario: 全量矩阵核验、无头评测与变异探针通过
 - **WHEN** 运行 `npm run test:matrix`、`npm run test:e2e`、`npm run eval:mock`、`npm run eval:perturb` 与 `npx tsx scripts/audit-test-gaps.ts --mutate`
-- **THEN** 功能矩阵覆盖达到 69/69（100%）、Chromium E2E 全部通过、35 题 Golden 与扰动评测全绿且零误伤率 100%、8 个变异探针 100% 击杀。
+- **THEN** 功能矩阵覆盖达到 70/70（100%）、Chromium E2E 全部通过、35 题 Golden 与扰动评测全绿且零误伤率 100%、8 个变异探针 100% 击杀。
 
 ### Requirement: 工作台主题与服务商设置真机回归
 
-真机 Playwright E2E 功能追踪矩阵 SHALL 覆盖 69 项能力，保持 100% 映射。
+真机 Playwright E2E 功能追踪矩阵 SHALL 覆盖 70 项能力，保持 100% 映射。
 
 #### Scenario: 切换主题及专注模式
 - **WHEN** 运行 F2.8、F2.10、F4.9
