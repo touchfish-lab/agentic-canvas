@@ -5,7 +5,7 @@
  * 2) 开关默认关闭：关闭时下载的 SVG 与 PNG 不含来源标记且连线、文字位置不变，打开后保留；
  *    偏好写入本地存储并在刷新后保持；开关只影响导出，不改动画布上的归因显示；
  * 3) 画布未显示来源标记时开关打开后给出提示；开关文字字号不小于 12px、对比度不低于 4.5:1；
- * 4) 深色主题下导出的 SVG 与 PNG 背景与画布一致。
+ * 4) 深色主题下选择「跟随主题」时导出的 SVG 与 PNG 背景与画布一致。
  *
  * PNG 的像素断言在真实浏览器里解码下载到的文件完成，不依赖任何图像库。
  */
@@ -125,6 +125,7 @@ interface PngAnalysis {
   readonly height: number
   /** 左上角附近一格像素的 rgb，形如 rgb(20, 23, 29) */
   readonly corner: string
+  readonly cornerAlpha: number
   /** 区域内与给定配色一致的像素数 */
   readonly matched: number
   /** 区域内参与统计的像素总数 */
@@ -187,6 +188,7 @@ async function analyzePng(
       return {
         width: canvas.width,
         height: canvas.height,
+        cornerAlpha: data[(12 * canvas.width + 12) * 4 + 3]!,
         corner: `rgb(${r}, ${g}, ${b})`,
         matched,
         total,
@@ -564,7 +566,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     await expect(hint).toHaveCount(0)
   })
 
-  test('@F9.19 深色主题下导出的 SVG 与 PNG 背景与画布一致（开关关闭与打开各验一次）', async ({
+  test('@F9.19 深色主题下选择「跟随主题」时导出的 SVG 与 PNG 背景与画布一致（开关关闭与打开各验一次）', async ({
     page,
   }) => {
     await openBlankCanvasWorkspace(page)
@@ -598,6 +600,42 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
       const pngOn = await exportFromFileMenu(page, 'export-png-btn')
       const cornerOn = await readPngCorner(page, pngOn.bytes)
       expect(cornerOn, `${preset.id} 打开开关时的 PNG 背景`).toBe(expectedBackground)
+    }
+  })
+
+  test('@F9.19 深色主题显式换底和切回跟随主题时，SVG 和 PNG 一致且原画布不变', async ({ page }) => {
+    await openBlankCanvasWorkspace(page)
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
+    const preset = DARK_THEME_PRESETS[0]!
+    await switchThemePreset(page, preset.id)
+    for (const mode of ['white', 'transparent', 'theme'] as const) {
+      await openExportMenu(page)
+      await page.getByTestId('export-bg-' + mode).click()
+      const svg = await exportFromFileMenu(page, 'export-svg-btn')
+      const fill = await page.evaluate((source) => {
+        const doc = new DOMParser().parseFromString(source, 'image/svg+xml')
+        if (doc.querySelector('parsererror')) throw new Error('SVG 解析失败')
+        return doc.querySelector('[data-role="canvas-background"]')?.getAttribute('fill') ?? null
+      }, svg.bytes.toString('utf8'))
+      const png = await exportFromFileMenu(page, 'export-png-btn')
+      const { corner, cornerAlpha } = await analyzePng(
+        page,
+        png.bytes,
+        { x: 0, y: 0, width: 1, height: 1 },
+        [],
+      )
+      if (mode === 'transparent') {
+        expect(fill).toBeNull()
+        expect(cornerAlpha).toBe(0)
+      } else {
+        const color = mode === 'white' ? '#ffffff' : preset.canvas.background
+        expect(fill).toBe(color)
+        expect(corner).toBe(hexToRgbText(color))
+        expect(cornerAlpha).toBe(255)
+      }
+      await expect(
+        page.locator('.canvas-frame svg [data-role="canvas-background"]'),
+      ).toHaveAttribute('fill', preset.canvas.background)
     }
   })
 })

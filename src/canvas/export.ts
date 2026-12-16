@@ -4,7 +4,10 @@
  * 职责归属: 成员 A (画布引擎与协同通道)
  */
 
-import type { CanvasDocument } from '../shared/element'
+import { routeEdge } from './layout/spatial'
+import { connectorLabelBox, resolveConnectorPath } from './renderer/connectorPath'
+import { contrastRatio, parseColor } from './interactions/placeholderColor'
+import type { CanvasDocument, CanvasElement } from '../shared/element'
 import type { AttributedTransaction } from '../shared/transaction'
 import { connectorLabelFont } from './layout/connectorGeometry'
 
@@ -41,6 +44,20 @@ export function sanitizeExportFilename(
   return cleaned || fallback
 }
 
+/** 导出取景区域(画布坐标系) */
+export interface ExportRegion {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+/** 导出取景范围: 完整画板 / 自适应全部内容 / 仅选中元素 */
+export type ExportRegionMode = 'board' | 'content' | 'selection'
+
+/** 导出背景: 跟随当前主题(含网格,与画布所见一致) / 纯白 / 透明 */
+export type ExportBackground = 'theme' | 'white' | 'transparent'
+
 /** 序列化画布 SVG 时的可选设置 */
 export interface SerializeCanvasSvgOptions {
   /**
@@ -48,6 +65,12 @@ export interface SerializeCanvasSvgOptions {
    * 默认不保留: 导出内容用于文档插入与汇报演示, 角标属于画布上的协作查看态。
    */
   readonly includeAttributionBadges?: boolean
+  /** 取景区域; 缺省时沿用画布 SVG 自身的 viewBox(完整画板) */
+  readonly region?: ExportRegion
+  /** 背景; 缺省与 'theme' 等价(保持画布所见的主题底色与网格) */
+  readonly background?: ExportBackground
+  /** 只保留这些元素(用于「仅导出选中」); 缺省保留全部 */
+  readonly onlyElementIds?: readonly string[]
 }
 
 /** 导出 PNG 位图时的可选设置 */
@@ -215,6 +238,8 @@ export function serializeCanvasSvg(
     for (const attr of LOD_CONNECTOR_ATTRS) line.removeAttribute(attr)
   }
 
+  applyExportLayout(clone, options)
+
   // 独立 XML / Image 解码环境下,<foreignObject> 内部 HTML 根节点必须显式声明 XHTML 命名空间,否则文本在真机导出 SVG/PNG 中不可见
   for (const foreignObject of Array.from(clone.querySelectorAll('foreignObject'))) {
     for (const child of Array.from(foreignObject.children)) {
@@ -233,6 +258,190 @@ export function serializeCanvasSvg(
     '<foreignObject$1><div xmlns="http://www.w3.org/1999/xhtml"',
   )
   return `<?xml version="1.0" encoding="UTF-8"?>\n${withXhtml}`
+}
+
+/**
+ * 在已净化的克隆 SVG 上应用取景、背景与元素过滤(issue #294)。
+ * 三项都未指定时不做任何修改,导出结果与升级前完全一致。
+ */
+function applyExportLayout(clone: SVGSVGElement, options: SerializeCanvasSvgOptions): void {
+  const { region, background, onlyElementIds } = options
+
+  if (onlyElementIds !== undefined) {
+    const keep = new Set(onlyElementIds)
+    for (const node of Array.from(clone.querySelectorAll('[data-element-id]'))) {
+      if (keep.has(node.getAttribute('data-element-id') ?? '')) continue
+      // 节点外层还包着一层仅用于悬停的 <g data-hover-node-id>,一并移除
+      const hoverWrapper = node.parentElement?.closest('[data-hover-node-id]')
+      ;(hoverWrapper ?? node).remove()
+    }
+  }
+
+  const backgroundRect = clone.querySelector('[data-role="canvas-background"]')
+  const patternRect = clone.querySelector('rect[fill="url(#canvas-dot-grid)"]')
+  if (background === 'transparent') {
+    backgroundRect?.remove()
+    patternRect?.remove()
+  } else if (background === 'white') {
+    backgroundRect?.setAttribute('fill', '#ffffff')
+    patternRect?.remove()
+  }
+
+  // 只处理直接落在画布上的浅色字。深色实底节点及连线标签保留原配色。
+  if (background === 'white' || background === 'transparent') {
+    for (const label of clone.querySelectorAll<HTMLElement>('[data-role="element-label"]')) {
+      const group = label.closest('[data-element-id]')
+      const fill = group?.querySelector('rect,ellipse,polygon,path')?.getAttribute('fill')
+      if (fill && fill !== 'none' && fill !== 'transparent') continue
+      const ink = parseColor(label.style.color)
+      if (!ink || contrastRatio(ink, [255, 255, 255]) >= 4.5) continue
+      // 透明图片的粘贴底色未知，保留浅色字并用深色描边增强轮廓。
+      if (background === 'white') label.style.color = '#1e293b'
+      else label.style.textShadow = '0 0 1px #0f172a, 0 0 2px #0f172a, 0 0 3px #0f172a'
+    }
+  }
+
+  if (region !== undefined) {
+    const x = Math.round(region.x)
+    const y = Math.round(region.y)
+    const width = Math.max(1, Math.round(region.width))
+    const height = Math.max(1, Math.round(region.height))
+    clone.setAttribute('viewBox', `${x} ${y} ${width} ${height}`)
+    clone.setAttribute('width', String(width))
+    clone.setAttribute('height', String(height))
+    // 取景超出画板时,主题底色与网格同步铺满整个取景区域,避免画板外出现透明空洞
+    for (const rect of [
+      clone.querySelector('[data-role="canvas-background"]'),
+      clone.querySelector('rect[fill="url(#canvas-dot-grid)"]'),
+    ]) {
+      if (rect === null) continue
+      rect.setAttribute('x', String(x))
+      rect.setAttribute('y', String(y))
+      rect.setAttribute('width', String(width))
+      rect.setAttribute('height', String(height))
+    }
+  }
+}
+
+/** 取景计算用到的画板尺寸 */
+export interface ExportBoardSize {
+  readonly x?: number
+  readonly y?: number
+  readonly width: number
+  readonly height: number
+}
+
+/** 自适应 / 仅选中取景时内容四周的留白 */
+export const EXPORT_REGION_PADDING = 32
+const MIN_EXPORT_SIDE = 64
+/** PNG 单边像素上限:超过时自动降低倍率,避免浏览器创建超大位图失败 */
+export const MAX_PNG_SIDE = 8192
+
+/** 取景结果:区域与需要保留的元素(仅选中时) */
+export interface ResolvedExportRegion {
+  readonly region: ExportRegion
+  readonly onlyElementIds?: readonly string[]
+}
+
+/**
+ * 按取景范围计算导出区域:
+ * - board:完整画板;
+ * - content:全部元素包围盒 + 留白(画板外的内容不再被裁掉,内容很少时也不带大片空白);
+ *   空画布回退为完整画板;
+ * - selection:选中元素(含选中场景内的子元素、两端都在导出范围内的连线)包围盒 + 留白;
+ *   没有可导出的选中元素时返回 null。
+ */
+export function computeExportRegion(
+  document: CanvasDocument,
+  mode: ExportRegionMode,
+  selectedIds: readonly string[],
+  board: ExportBoardSize,
+  padding: number = EXPORT_REGION_PADDING,
+): ResolvedExportRegion | null {
+  const boardRegion: ExportRegion = {
+    x: board.x ?? 0,
+    y: board.y ?? 0,
+    width: board.width,
+    height: board.height,
+  }
+  if (mode === 'board') return { region: boardRegion }
+
+  const elements = Object.values(document.elements)
+  let included: CanvasElement[]
+  if (mode === 'content') {
+    included = elements
+  } else {
+    const selected = new Set(selectedIds)
+    const nodeIds = new Set(
+      elements
+        .filter(
+          (element) =>
+            element.type !== 'connector' &&
+            (selected.has(element.id) ||
+              (element.sceneId !== undefined && selected.has(element.sceneId))),
+        )
+        .map((element) => element.id),
+    )
+    if (nodeIds.size === 0) return null
+    included = elements.filter((element) =>
+      element.type === 'connector'
+        ? nodeIds.has(element.fromId) && nodeIds.has(element.toId)
+        : nodeIds.has(element.id),
+    )
+  }
+
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity
+  const include = (x: number, y: number, width: number, height: number) => {
+    left = Math.min(left, x)
+    top = Math.min(top, y)
+    right = Math.max(right, x + width)
+    bottom = Math.max(bottom, y + height)
+  }
+  for (const el of included) {
+    if (el.type !== 'connector') {
+      include(el.position.x, el.position.y, el.size.width, el.size.height)
+      continue
+    }
+    if (!document.elements[el.fromId] || !document.elements[el.toId]) continue
+    // 选区外的障碍物和其他连线也会改变原图的路径与标签落点，过滤仅用于决定输出内容。
+    const { bbox, mid } = resolveConnectorPath(el, routeEdge(el, document.elements))
+    include(bbox.x, bbox.y, bbox.width, bbox.height)
+    if (el.text) {
+      const label = connectorLabelBox(mid, el.text)
+      include(label.x, label.y, label.width, label.height)
+    }
+  }
+  if (!Number.isFinite(left)) return mode === 'content' ? { region: boardRegion } : null
+  const x = Math.floor(left - padding)
+  const y = Math.floor(top - padding)
+  const region: ExportRegion = {
+    x,
+    y,
+    width: Math.max(MIN_EXPORT_SIDE, Math.ceil(right + padding) - x),
+    height: Math.max(MIN_EXPORT_SIDE, Math.ceil(bottom + padding) - y),
+  }
+  return mode === 'content'
+    ? { region }
+    : { region, onlyElementIds: included.map((element) => element.id) }
+}
+
+/** 按单边上限收敛 PNG 倍率 */
+export function clampPngScale(width: number, height: number, scale: number): number {
+  const longest = Math.max(1, width, height)
+  return Math.min(scale > 0 ? scale : DEFAULT_PNG_SCALE, MAX_PNG_SIDE / longest)
+}
+
+/** 预览、下载和剪贴板共用最终像素尺寸，极窄边至少保留一个像素。 */
+export function pngDimensions(width: number, height: number, requested: number) {
+  const scale = clampPngScale(width, height, requested)
+  return {
+    scale,
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  }
 }
 
 /** 将 CanvasDocument 序列化为格式化 JSON 文本 */
@@ -352,6 +561,66 @@ export function exportCanvasReproBundle(
 }
 
 /**
+ * 把画布 SVG 栅格化到离屏 <canvas>(PNG 导出与复制到剪贴板共用)。
+ * 取景区域、背景与倍率由 options 决定;未指定时与升级前一致:1200 × 800 画板、白色垫底、2 倍。
+ * 失败原因文案保持不变,便于既有提示与测试沿用。
+ */
+async function renderCanvasPng(
+  svgElement: SVGSVGElement,
+  options: PngExportOptions,
+): Promise<
+  | { readonly ok: true; readonly canvas: HTMLCanvasElement }
+  | { readonly ok: false; readonly reason: string }
+> {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return { ok: false, reason: '当前环境不支持生成图像' }
+  }
+
+  let svgMarkup: string
+  try {
+    svgMarkup = serializeCanvasSvg(svgElement, options)
+  } catch (error) {
+    return { ok: false, reason: describeError(error) }
+  }
+
+  const widthAttr = options.region?.width ?? (Number(svgElement.getAttribute('width')) || 1200)
+  const heightAttr = options.region?.height ?? (Number(svgElement.getAttribute('height')) || 800)
+  const dimensions = pngDimensions(widthAttr, heightAttr, options.scale ?? DEFAULT_PNG_SCALE)
+  const canvas = document.createElement('canvas')
+  canvas.width = dimensions.width
+  canvas.height = dimensions.height
+  const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null
+  if (ctx === null) {
+    return { ok: false, reason: '浏览器无法创建图像画布' }
+  }
+
+  // Chromium 中通过 blob: URL 加载含 <foreignObject> 的 SVG 会污染 <canvas> 触发 SecurityError,
+  // 改用 UTF-8 编码的同源内联 data:image/svg+xml URL 确保 canvas.toDataURL('image/png') 正常导出
+  const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`
+
+  return await new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      try {
+        // 透明背景不垫底色;其余情况与升级前一致先铺白底,再绘制含主题底色的 SVG
+        if (options.background !== 'transparent') {
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        resolve({ ok: true, canvas })
+      } catch (error) {
+        resolve({ ok: false, reason: `生成图像时出错：${describeError(error)}` })
+      }
+    }
+    img.onerror = () => {
+      resolve({ ok: false, reason: '浏览器无法解码画布图像' })
+    }
+    img.src = dataUrl
+  })
+}
+
+/**
  * 导出高清 PNG 位图(默认 2 倍倍率)。
  * 成功时返回 PNG 数据地址; 任何一步失败(环境不支持生成图像、无法创建图像画布、
  * 画布图像解码失败、绘制或编码抛错)都返回带原因的失败结果, 不再静默回落为不下载。
@@ -363,56 +632,62 @@ export async function exportCanvasAsPng(
   options: PngExportOptions = {},
 ): Promise<ExportOutcome> {
   const filename = `${sanitizeExportFilename(title)}.png`
-  const fail = (reason: string): ExportOutcome => ({ ok: false, filename, reason })
-  if (typeof window === 'undefined' || typeof Image === 'undefined') {
-    return fail('当前环境不支持生成图像')
-  }
-
-  let svgMarkup: string
+  const rendered = await renderCanvasPng(svgElement, options)
+  if (!rendered.ok) return { ok: false, filename, reason: rendered.reason }
   try {
-    svgMarkup = serializeCanvasSvg(svgElement, options)
+    const pngUrl = rendered.canvas.toDataURL('image/png')
+    const anchor = document.createElement('a')
+    anchor.href = pngUrl
+    anchor.download = filename
+    anchor.style.display = 'none'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    return { ok: true, filename, content: pngUrl }
   } catch (error) {
-    return fail(describeError(error))
+    return { ok: false, filename, reason: `生成图像时出错：${describeError(error)}` }
   }
+}
 
-  const scale = options.scale ?? DEFAULT_PNG_SCALE
-  const widthAttr = Number(svgElement.getAttribute('width')) || 1200
-  const heightAttr = Number(svgElement.getAttribute('height')) || 800
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(widthAttr * scale))
-  canvas.height = Math.max(1, Math.round(heightAttr * scale))
-  const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null
-  if (ctx === null) {
-    return fail('浏览器无法创建图像画布')
+/** 复制到剪贴板的结果 */
+export type ClipboardCopyOutcome =
+  { readonly ok: true } | { readonly ok: false; readonly reason: string }
+
+/**
+ * 把画布按当前导出设置栅格化为 PNG 并写入系统剪贴板,可直接粘贴进文档或聊天(issue #294)。
+ * 浏览器不支持图片剪贴板、页面未获剪贴板权限或编码失败时返回带原因的失败结果。
+ */
+export async function copyCanvasPngToClipboard(
+  svgElement: SVGSVGElement,
+  options: PngExportOptions = {},
+): Promise<ClipboardCopyOutcome> {
+  const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+  if (
+    clipboard === undefined ||
+    typeof clipboard.write !== 'function' ||
+    typeof ClipboardItem === 'undefined'
+  ) {
+    return { ok: false, reason: '当前浏览器不支持复制图片，请改用「导出 PNG」' }
   }
-
-  // Chromium 中通过 blob: URL 加载含 <foreignObject> 的 SVG 会污染 <canvas> 触发 SecurityError,
-  // 改用 UTF-8 编码的同源内联 data:image/svg+xml URL 确保 canvas.toDataURL('image/png') 正常导出
-  const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`
-
-  return await new Promise<ExportOutcome>((resolve) => {
-    const img = new Image()
-    img.onload = () => {
-      try {
-        ctx.fillStyle = '#ffffff'
-        ctx.fillRect(0, 0, canvas.width, canvas.height)
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-        const pngUrl = canvas.toDataURL('image/png')
-        const anchor = document.createElement('a')
-        anchor.href = pngUrl
-        anchor.download = filename
-        anchor.style.display = 'none'
-        document.body.appendChild(anchor)
-        anchor.click()
-        anchor.remove()
-        resolve({ ok: true, filename, content: pngUrl })
-      } catch (error) {
-        resolve(fail(`生成图像时出错：${describeError(error)}`))
-      }
+  const rendered = await renderCanvasPng(svgElement, options)
+  if (!rendered.ok) return rendered
+  const blob = await new Promise<Blob | null>((resolve) => {
+    const timeout = setTimeout(() => resolve(null), 10000)
+    const finish = (value: Blob | null) => {
+      clearTimeout(timeout)
+      resolve(value)
     }
-    img.onerror = () => {
-      resolve(fail('浏览器无法解码画布图像'))
+    try {
+      rendered.canvas.toBlob(finish, 'image/png')
+    } catch {
+      finish(null)
     }
-    img.src = dataUrl
   })
+  if (blob === null) return { ok: false, reason: '生成图像时出错' }
+  try {
+    await clipboard.write([new ClipboardItem({ 'image/png': blob })])
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, reason: `浏览器拒绝写入剪贴板：${describeError(error)}` }
+  }
 }

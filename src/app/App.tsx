@@ -66,15 +66,24 @@ import {
   saveCollabModePreference,
 } from '../canvas/collab'
 import {
+  copyCanvasPngToClipboard,
   exportCanvasAsJson,
   exportCanvasAsPng,
   exportCanvasAsSvg,
   exportCanvasReproBundle,
   parseCanvasReproBundle,
+  serializeCanvasSvg,
   type ExportOutcome,
-  type SerializeCanvasSvgOptions,
+  type PngExportOptions,
 } from '../canvas/export'
-import { loadExportIncludeBadge, saveExportIncludeBadge } from './exportPreference'
+import {
+  loadExportIncludeBadge,
+  loadExportLayout,
+  saveExportIncludeBadge,
+  saveExportLayout,
+  resolveExportOptions,
+  type ExportLayoutPreference,
+} from './exportPreference'
 import { checkStructureInvariants } from '../canvas/invariants'
 import {
   AgentPanel,
@@ -2599,6 +2608,7 @@ function WorkspaceShell({
   const [exportDeveloperOpen, setExportDeveloperOpen] = useState(false)
   // 导出是否保留归因角标（issue #161）：独立的本地偏好，默认关闭，不与顶栏「归因透镜」显示联动
   const [exportIncludeBadge, setExportIncludeBadge] = useState(loadExportIncludeBadge)
+  const [exportLayout, setExportLayout] = useState(loadExportLayout)
   const [collabMenuOpen, setCollabMenuOpen] = useState(false)
   const [copiedShareLink, setCopiedShareLink] = useState(false)
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false)
@@ -4253,9 +4263,16 @@ function WorkspaceShell({
     text: `导出 ${label} 失败：画布尚未显示，请先切回画布视图`,
   })
 
-  const exportBadgeOptions: SerializeCanvasSvgOptions = {
-    includeAttributionBadges: exportIncludeBadge,
-  }
+  const resolveLayoutOptions = useCallback(
+    (layout: ExportLayoutPreference): PngExportOptions =>
+      resolveExportOptions(layout, {
+        document: snapshot.document,
+        selectedIds: snapshot.selectedIds,
+        includeAttributionBadges: exportIncludeBadge,
+        board: canvasSurface,
+      }),
+    [snapshot.document, snapshot.selectedIds, exportIncludeBadge, canvasSurface],
+  )
 
   const handleExportSvg = () => {
     setExportMenuOpen(false)
@@ -4266,7 +4283,7 @@ function WorkspaceShell({
     }
     notifyExportOutcome(
       'SVG',
-      exportCanvasAsSvg(svgElement, activeSession?.title, exportBadgeOptions),
+      exportCanvasAsSvg(svgElement, activeSession?.title, resolveLayoutOptions(exportLayout)),
     )
   }
 
@@ -4277,8 +4294,28 @@ function WorkspaceShell({
       onNotify(exportCanvasMissingToast('PNG'))
       return
     }
-    const outcome = await exportCanvasAsPng(svgElement, activeSession?.title, exportBadgeOptions)
+    const outcome = await exportCanvasAsPng(
+      svgElement,
+      activeSession?.title,
+      resolveLayoutOptions(exportLayout),
+    )
     notifyExportOutcome('PNG', outcome, '可改用「导出 SVG 矢量图」')
+  }
+
+  /** 按当前导出设置把画布复制为 PNG 图片(issue #294) */
+  const handleCopyPng = async () => {
+    setExportMenuOpen(false)
+    const svgElement = canvasSvgRef.current
+    if (svgElement === null) {
+      onNotify({ kind: 'error', text: '复制 PNG 失败：画布尚未显示，请先切回画布视图' })
+      return
+    }
+    const outcome = await copyCanvasPngToClipboard(svgElement, resolveLayoutOptions(exportLayout))
+    onNotify(
+      outcome.ok
+        ? { kind: 'ok', text: '已复制 PNG 到剪贴板，可直接粘贴' }
+        : { kind: 'error', text: `复制 PNG 失败：${outcome.reason}` },
+    )
   }
 
   const handleExportJson = () => {
@@ -5261,7 +5298,7 @@ function WorkspaceShell({
       },
       {
         id: 'cmd-export-png',
-        label: '导出高清 PNG 位图 (2x)',
+        label: '导出高清 PNG 位图',
         hint: '导出',
         // PNG 生成是异步的，命令面板只负责触发，结果由全局轻提示回报
         run: () => {
@@ -5331,6 +5368,31 @@ function WorkspaceShell({
     ],
   )
 
+  const exportHasSelection = snapshot.selectedIds.some((id) => {
+    const element = snapshot.document.elements[id]
+    return element !== undefined && element.type !== 'connector'
+  })
+
+  // 导出预览:画布内容、选区、角标开关或主题变化时换新引用,导出浮层据此刷新预览
+  const renderExportPreview = useCallback(
+    (layout: ExportLayoutPreference) => {
+      const svgElement = canvasSvgRef.current
+      if (svgElement === null) return null
+      const options = resolveLayoutOptions(layout)
+      try {
+        const markup = serializeCanvasSvg(svgElement, options)
+        return {
+          src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`,
+          width: options.region?.width ?? canvasSurface.width,
+          height: options.region?.height ?? canvasSurface.height,
+        }
+      } catch {
+        return null
+      }
+    },
+    [resolveLayoutOptions, canvasSurface],
+  )
+
   const exportPopover = exportMenuOpen && (
     <ExportPopover
       exportIncludeBadge={exportIncludeBadge}
@@ -5345,6 +5407,15 @@ function WorkspaceShell({
         saveExportIncludeBadge(next)
       }}
       onToggleDeveloperOpen={() => setExportDeveloperOpen((prev) => !prev)}
+      layout={exportLayout}
+      onLayoutChange={(next) => {
+        setExportLayout(next)
+        saveExportLayout(next)
+      }}
+      hasSelection={exportHasSelection}
+      renderPreview={renderExportPreview}
+      previewKey={activePreset.id}
+      onCopyPng={() => void handleCopyPng()}
     />
   )
 
