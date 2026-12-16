@@ -56,6 +56,10 @@ test('@F4.1 代码首字保留边距，远景大卡片保留正文', async ({ pa
   for (const scale of [100, 86]) {
     if (scale === 86) await wheel([60])
     await expect(zoom).toHaveText(scale + '%')
+    // 顶栏先显示目标比例，等画布完成缩放再测量屏幕像素。
+    await frame.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((animation) => animation.finished))
+    })
     const margins = await labels.evaluateAll((nodes) =>
       nodes.slice(0, 2).flatMap((node) => {
         const box = node.getBoundingClientRect()
