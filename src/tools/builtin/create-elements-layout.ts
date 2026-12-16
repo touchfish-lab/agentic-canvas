@@ -703,6 +703,47 @@ function layoutRadial(
   }
 }
 
+/** 识别重复的「标题、连续卡片」分区，保留总标题和各组内的输入顺序。 */
+function layoutSections(nodes: readonly MutableLayoutDraft[]) {
+  const firstCard = nodes.findIndex((n) => n.kind === 'shape')
+  if (firstCard < 1) return false
+  const groups: { label: MutableLayoutDraft; cards: MutableLayoutDraft[] }[] = []
+  for (const node of nodes.slice(firstCard - 1)) {
+    if (node.kind === 'text') groups.push({ label: node, cards: [] })
+    else groups.at(-1)!.cards.push(node)
+  }
+  if (groups.length < 2 || groups.some((group) => group.cards.length < 2)) return false
+
+  const cards = groups.flatMap((group) => group.cards)
+  const width = Math.max(...cards.map((n) => n.size.width))
+  const height = Math.max(...cards.map((n) => n.size.height))
+  const labelHeight = Math.max(...groups.map((group) => group.label.size.height))
+  const count = Math.max(...groups.map((group) => group.cards.length))
+  const across = groups.length === 2 ? 1 : Math.ceil(Math.sqrt(groups.length))
+  const columns = across === 1 ? Math.min(5, count) : compactColumns(count, width, height, 24, 24)
+  const sectionWidth = Math.max(
+    columns * (width + 24) - 24,
+    ...groups.map((group) => group.label.size.width),
+  )
+  const sectionHeight = labelHeight + 20 + Math.ceil(count / columns) * (height + 24) - 24
+  const totalWidth = across * (sectionWidth + 56) - 56
+  const stageWidth = Math.max(CANVAS_W, totalWidth + 2 * SAFE.left)
+  const top = placeHeaders(nodes.slice(0, firstCard - 1), stageWidth)
+  groups.forEach(({ label, cards }, index) => {
+    const x = Math.round((stageWidth - totalWidth) / 2 + (index % across) * (sectionWidth + 56))
+    const y = top + Math.floor(index / across) * (sectionHeight + 48)
+    label.position = { x, y }
+    label.size = { width: sectionWidth, height: labelHeight }
+    cards.forEach((card, i) => {
+      card.position = {
+        x: x + (i % columns) * (width + 24),
+        y: y + labelHeight + 20 + Math.floor(i / columns) * (height + 24),
+      }
+    })
+  })
+  return true
+}
+
 function gridParts(
   nodes: readonly MutableLayoutDraft[],
   connectors: readonly MutableLayoutDraft[],
@@ -936,8 +977,13 @@ export function applyCreateElementsLayout(
   }
 
   // 2. 声明式图布局
+  const grouped =
+    options.layout === 'grid' &&
+    options.columns === undefined &&
+    !connectors.length &&
+    layoutSections(nonConnectors)
   if (isDomain(options.layout)) domainLayout(options.layout, drafts)
-  else if (options.layout !== 'none' && nonConnectors.length > 0) {
+  else if (!grouped && options.layout !== 'none' && nonConnectors.length > 0) {
     const { headers, graphNodes, columns } =
       options.layout === 'grid'
         ? gridParts(nonConnectors, connectors, options.columns)
