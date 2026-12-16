@@ -213,6 +213,33 @@ it.each(['shape', 'text'])('周会提示独占顶部，四列 %s 表头与每行
   expect(new Set(cells.map((n) => n.position.y)).size).toBe(6)
 })
 
+it('七天四时段泳道保持星期与行头对齐，长活动换行后仍可适应视口', async () => {
+  const days = Array.from('一二三四五六日', (day) => ({
+    kind: 'text',
+    tempId: 'tmp-day-' + day,
+    text: '周' + day,
+  }))
+  const activities = Array.from({ length: 32 }, (_, index) => ({
+    kind: 'shape',
+    tempId: 'tmp-slot-' + index,
+    text:
+      index % 8 === 0
+        ? '18:30–19:30 下班与晚饭'
+        : '到家先冲澡静音 15 分钟，准备快手晚饭，留出自己的休息时间',
+  }))
+  const { nodes } = await create('swimlane', [...days, ...activities])
+  checkFit(nodes)
+  for (let row = 0; row < 4; row++) {
+    const label = nodes[7 + row * 8]!
+    for (let day = 0; day < 7; day++) {
+      const cell = nodes[8 + row * 8 + day]!
+      expect(cell.position.x).toBe(nodes[day]!.position.x)
+      expect(cell.position.y).toBe(label.position.y)
+      expect(cell.position.x - label.position.x - label.size.width).toBeGreaterThanOrEqual(16)
+    }
+  }
+})
+
 it('分镜矩阵：提示、时间、左侧行头与 25 个内容格无交叠', async () => {
   const times = Array.from({ length: 5 }, (_, i) => ({
     kind: 'text',
