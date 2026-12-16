@@ -1,6 +1,7 @@
 /** 内置工具 delete_elements:按真实元素 ID 删除元素,store 会级联删除相关连线。 */
 
 import { createHlc } from '../../shared/transaction'
+import { expandDeletedIds } from '../delete-plan'
 import { createId } from '../../shared/id'
 import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import type {
@@ -47,7 +48,7 @@ function invalid(call: ToolCall, issue: SchemaIssue): ToolExecutionFailure {
 function validate(
   call: ToolCall,
   ctx: ToolExecutionContext,
-): { elementIds: string[]; types: string[] } | ToolExecutionFailure {
+): { elementIds: string[] } | ToolExecutionFailure {
   const raw = call.input.elementIds
   if (!Array.isArray(raw) || raw.length === 0) {
     return invalid(call, {
@@ -57,7 +58,6 @@ function validate(
   }
   const document = ctx.store.getDocument()
   const seen = new Set<string>()
-  const types: string[] = []
   for (let index = 0; index < raw.length; index += 1) {
     const id = raw[index]
     if (typeof id !== 'string' || id === '') {
@@ -80,9 +80,8 @@ function validate(
         message: `元素 '${id}' 是场景子元素;请用 reflow_scene 重排,不能直接删除`,
       })
     }
-    types.push(element.type)
   }
-  return { elementIds: [...seen], types }
+  return { elementIds: [...seen] }
 }
 
 export const deleteElementsHandler: BuiltinToolHandler = {
@@ -114,30 +113,13 @@ export const deleteElementsHandler: BuiltinToolHandler = {
   async dryRun(call, ctx): Promise<DryRunResult> {
     const result = validate(call, ctx)
     if ('ok' in result) return { kind: 'error', error: result }
-    const deletes: PlannedDeletion[] = result.elementIds.map((id, index) => ({
-      id,
-      type: result.types[index] ?? 'unknown',
-    }))
-    // 与 CanvasStore 删除级联语义保持一致：先收集待删场景的子元素，再收集附着在任一待删元素上的连线
-    const allElements = Object.values(ctx.store.getDocument().elements)
-    const deleting = new Set(result.elementIds)
-    for (const element of allElements) {
-      if (
-        element.sceneId !== undefined &&
-        deleting.has(element.sceneId) &&
-        !deleting.has(element.id)
-      ) {
-        deleting.add(element.id)
-        deletes.push({ id: element.id, type: element.type })
-      }
-    }
-    for (const element of allElements) {
-      if (element.type !== 'connector') continue
-      if (deleting.has(element.id)) continue
-      if (!deleting.has(element.fromId) && !deleting.has(element.toId)) continue
-      deleting.add(element.id)
-      deletes.push({ id: element.id, type: 'connector' })
-    }
+    const { elements } = ctx.store.getDocument()
+    const deletes: PlannedDeletion[] = [...expandDeletedIds(elements, result.elementIds)].map(
+      (id) => ({
+        id,
+        type: elements[id].type,
+      }),
+    )
     return {
       kind: 'plan',
       plan: {

@@ -8,7 +8,7 @@
 import { resolveActiveTransactions } from '../../canvas/attribution'
 import type { CanvasElement } from '../../shared/element'
 import type { CanvasStore, CanvasStoreSnapshot } from '../../shared/store'
-import { renderCanvasContext, toPromptPayload } from './render'
+import { renderCanvasContext, serializeContext } from './render'
 import type { CanvasContext, CanvasSummary, ContextElement, HistorySummary } from './types'
 import { classifyTransactionRole, resolveActorLabel } from './version-summary'
 
@@ -112,8 +112,7 @@ const EMPTY_CONTEXT: CanvasContext = {
   estimatedChars: 0,
 }
 const PROMPT_OVERHEAD_CHARS =
-  renderCanvasContext(EMPTY_CONTEXT).length -
-  JSON.stringify(toPromptPayload(EMPTY_CONTEXT), null, 2).length
+  renderCanvasContext(EMPTY_CONTEXT).length - serializeContext(EMPTY_CONTEXT).length
 
 const EMPTY_MENTIONED_CONTEXT: CanvasContext = {
   ...EMPTY_CONTEXT,
@@ -129,7 +128,7 @@ const EMPTY_MENTIONED_CONTEXT: CanvasContext = {
 }
 const PROMPT_OVERHEAD_WITH_MENTIONS_CHARS =
   renderCanvasContext(EMPTY_MENTIONED_CONTEXT).length -
-  JSON.stringify(toPromptPayload(EMPTY_MENTIONED_CONTEXT), null, 2).length
+  serializeContext(EMPTY_MENTIONED_CONTEXT).length
 
 function toContextElement(element: CanvasElement): ContextElement {
   return {
@@ -139,12 +138,7 @@ function toContextElement(element: CanvasElement): ContextElement {
     ...(element.type === 'image' ? { kind: 'image' } : {}),
     ...(element.type === 'scene' ? { kind: element.template, spec: element.spec } : {}),
     ...(element.type === 'connector' ? { from: element.fromId, to: element.toId } : {}),
-    text:
-      element.type === 'text' || element.type === 'shape'
-        ? element.text
-        : element.type === 'scene'
-          ? element.title
-          : '',
+    text: element.type === 'scene' ? element.title : 'text' in element ? (element.text ?? '') : '',
     position: element.position,
     size: element.size,
   }
@@ -332,10 +326,10 @@ function buildHistory(
   return [...grouped.values()].slice(-limit)
 }
 
-function estimateChars(value: unknown, hasMentions: boolean): number {
+function estimateChars(value: Omit<CanvasContext, 'estimatedChars'>, hasMentions: boolean): number {
   // 与 renderCanvasContext 一致地按 pretty JSON 计量:预算要能对上真实请求
   const overhead = hasMentions ? PROMPT_OVERHEAD_WITH_MENTIONS_CHARS : PROMPT_OVERHEAD_CHARS
-  return overhead + JSON.stringify(value, null, 2).length
+  return overhead + serializeContext(value).length
 }
 export function buildCanvasContext(
   store: CanvasStore,
@@ -414,7 +408,8 @@ export function buildCanvasContext(
   })
 
   const hasMentions = mentioned.length > 0
-  const estimate = (): number => estimateChars(payloadOf(0), hasMentions)
+  const estimate = (): number =>
+    estimateChars(payloadOf(elements.length - visibleCount()), hasMentions)
   let estimatedChars = estimate()
   // 裁剪顺序(从代价最低到最高):历史 → 元素目录尾部 → 附近元素
   while (estimatedChars > maxChars && history.length > 0) {
@@ -432,7 +427,6 @@ export function buildCanvasContext(
 
   // 预算仍不够时,显式告知模型「目录不完整」,避免它以为没列出的元素就不存在
   const omitted = elements.length - visibleCount()
-  estimatedChars = estimateChars(payloadOf(omitted), hasMentions)
 
   return {
     summary,

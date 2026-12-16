@@ -1,4 +1,5 @@
 import { normalizeUserInput } from '../userInput'
+import { editScope } from '../quality/edit-scope'
 import { useTextAttachment } from './TextAttachment'
 import { useComposerInput, useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
@@ -390,7 +391,7 @@ export function CanvasCommandBar({
     return live
   }, [activeDismissedIds, elementById, manualMentionIdSet, selectedIds])
 
-  // 提交时实际带给 Harness 的全部引用元素（选区 Chip + 手动 `@` Chip，去重保序）
+  // 指令栏展示的全部引用元素（选区与手动 @ 去重保序）。
   const effectiveReferencedElements = useMemo<readonly MentionedElementRef[]>(
     () => [...autoSelectionElements, ...manualMentionedElements],
     [autoSelectionElements, manualMentionedElements],
@@ -610,13 +611,22 @@ export function CanvasCommandBar({
     const effectiveText = shouldPrependLauncherPaste
       ? `${LAUNCHER_PASTE_PROMPT_PREFIX}${text}`
       : input
+    // 局部编辑优先手动标签，没有标签时使用选区。其余选中元素仍随画布上下文送出。
+    const scope = editScope(effectiveText)
+    let references = effectiveReferencedElements
+    if (scope === 'mentions' && manualMentionedElements.length) references = manualMentionedElements
+    if (scope === 'selection') {
+      // 同时手动提及过的选中元素在自动选区标签里已去重，仍属于选区。
+      const selection = references.filter((element) => selectedIds.includes(element.id))
+      if (selection.length) references = selection
+    }
     const composed = composePromptWithContext({
       text: effectiveText,
       skill: activeSkill,
-      mentionedElements: effectiveReferencedElements,
+      mentionedElements: references,
     })
     if (composed === '' && images.length === 0 && !attachment.file) return
-    dispatchPrompt(composed, images, effectiveReferencedElements)
+    dispatchPrompt(composed, images, references)
   }
 
   const handleQuickAction = (action: InlineQuickAction) => {

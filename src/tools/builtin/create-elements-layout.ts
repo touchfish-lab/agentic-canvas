@@ -442,6 +442,21 @@ export interface CreateElementsLayoutIssue {
   readonly message: string
 }
 
+/** 关系网沿圆周排列。相邻圆心的弦长至少为最大节点对角线加标签留白。 */
+function layoutRing(nodes: readonly MutableLayoutDraft[], topY: number) {
+  const diameter = Math.max(...nodes.map(({ size }) => Math.hypot(size.width, size.height)))
+  const radius = (diameter + 64) / (2 * Math.sin(Math.PI / nodes.length))
+  const centerX = Math.max(CANVAS_W / 2, SAFE.left + radius + diameter / 2)
+  const centerY = topY + Math.max((SAFE.bottom - topY) / 2, radius + diameter / 2)
+  nodes.forEach((node, index) => {
+    const angle = (index * Math.PI * 2) / nodes.length
+    node.position = {
+      x: Math.round(centerX + Math.sin(angle) * radius - node.size.width / 2),
+      y: Math.round(centerY - Math.cos(angle) * radius - node.size.height / 2),
+    }
+  })
+}
+
 /** 自由双翼放射布局：适合自由思维导图、概念发散与含跨分支连线的知识图谱 */
 function layoutRadial(
   nodes: readonly MutableLayoutDraft[],
@@ -472,9 +487,11 @@ function layoutRadial(
   for (const n of nodes) childrenOf.set(n.tempId, [])
 
   const queue: MutableLayoutDraft[] = [root]
+  let degreeSum = 0
   while (queue.length > 0) {
     const cur = queue.shift()!
-    const neighbors = [...out.get(cur.tempId)!, ...inc.get(cur.tempId)!]
+    const neighbors = new Set([...out.get(cur.tempId)!, ...inc.get(cur.tempId)!])
+    degreeSum += neighbors.size
     for (const nextId of neighbors) {
       if (visited.has(nextId)) continue
       const nextNode = byId.get(nextId)
@@ -483,6 +500,12 @@ function layoutRadial(
       childrenOf.get(cur.tempId)!.push(nextNode)
       queue.push(nextNode)
     }
+  }
+  // 双向边只计一次。连通分量的无向边数达到节点数即有环，沿圆周散布以保留跨分支关系。
+  if (degreeSum / 2 >= visited.size) {
+    layoutRing(nodes, topY)
+    for (const edge of connectors) edge.style.pathStyle ??= 'bezier'
+    return
   }
   // 孤立节点挂到中心作为一级外围节点，避免遗漏
   for (const node of nodes) {
