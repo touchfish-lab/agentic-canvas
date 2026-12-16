@@ -1,5 +1,10 @@
 import { domainLayout, isDomain, type DomainLayout } from '../../canvas/layout/domain'
-import { compactColumns, compactRanks, foldedCell } from '../../canvas/layout/compactGrid'
+import {
+  compactColumns,
+  compactRanks,
+  foldedCell,
+  WORKSPACE_RATIO,
+} from '../../canvas/layout/compactGrid'
 import { fitCard } from '../../canvas/layout/measure'
 /**
  * create_elements 自由建图护航引擎：
@@ -855,10 +860,47 @@ function hasAnyNodeOverlap(
   return false
 }
 
+/** 在已有内容下方沿左右边缘对齐，或移到右侧，优先使用较短分栏下的空白。 */
+function gridOffset(
+  nodes: readonly MutableLayoutDraft[],
+  existing: readonly Box[],
+  batchTop: number,
+) {
+  const left = Math.min(...existing.map((e) => e.x))
+  const top = Math.min(...existing.map((e) => e.y))
+  const right = Math.max(...existing.map((e) => e.x + e.width))
+  const batchLeft = Math.min(...nodes.map((n) => n.position.x))
+  const width = Math.max(...nodes.map((n) => n.position.x + n.size.width)) - batchLeft
+  const height = Math.max(...nodes.map((n) => n.position.y + n.size.height)) - batchTop
+  const gap = 40
+  const below = (x: number) =>
+    Math.max(
+      ...existing
+        .filter((e) => e.x + e.width + gap > x && e.x < x + width + gap)
+        .map((e) => e.y + e.height + gap),
+    )
+  // 左对齐不会限制适应缩放时，保持从左到右的阅读顺序。
+  let x = left
+  let y = below(left)
+  if (right - left > width && y + height - top > (right - left) / WORKSPACE_RATIO) {
+    const rightY = below(right - width)
+    if (rightY < y) {
+      x = right - width
+      y = rightY
+    }
+  }
+  // 按 compactColumns 的工作区比例比较横向和纵向扩展。
+  if ((right - left + gap + width) / WORKSPACE_RATIO < y + height - top) {
+    return { dx: right + gap - batchLeft, dy: top - batchTop }
+  }
+  return { dx: x - batchLeft, dy: y - batchTop }
+}
+
 /** 批内与存量元素防重叠避让：画布支持四向自动扩张，推开非包含的重叠节点并保证零重叠 */
 export function resolveOverlaps(
   drafts: readonly MutableLayoutDraft[],
   existingElements: Readonly<Record<string, CanvasElement>>,
+  compactGrid = false,
 ): boolean {
   const nodes = drafts.filter((d) => d.kind !== 'connector')
   if (nodes.length === 0) return true
@@ -907,7 +949,7 @@ export function resolveOverlaps(
     if (!moved) break
   }
 
-  // 2. 若存量画布非空且定型后的批次与存量元素重叠，整体平移到存量下方空白区（无限画布自动扩张，不再因 800 上限放弃避让）
+  // 2. 批次冲突时整批移到空白区。自动网格同时比较下方和右侧的适应比例。
   if (existingBoxes.length > 0) {
     const batchMinY = Math.min(...nodes.map((n) => n.position.y))
     const hitsExisting = nodes.some((n) =>
@@ -920,9 +962,13 @@ export function resolveOverlaps(
       ),
     )
     if (hitsExisting) {
-      const exMaxY = Math.max(...existingBoxes.map((e) => e.y + e.height))
-      const dy = Math.round(exMaxY + 40 - batchMinY)
-      for (const n of nodes) n.position = { x: n.position.x, y: n.position.y + dy }
+      const { dx, dy } = compactGrid
+        ? gridOffset(nodes, existingBoxes, batchMinY)
+        : {
+            dx: 0,
+            dy: Math.round(Math.max(...existingBoxes.map((e) => e.y + e.height)) + 40 - batchMinY),
+          }
+      for (const n of nodes) n.position = { x: n.position.x + dx, y: n.position.y + dy }
     }
   }
 
@@ -977,11 +1023,9 @@ export function applyCreateElementsLayout(
   }
 
   // 2. 声明式图布局
-  const grouped =
-    options.layout === 'grid' &&
-    options.columns === undefined &&
-    !connectors.length &&
-    layoutSections(nonConnectors)
+  const compactGrid =
+    options.layout === 'grid' && options.columns === undefined && !connectors.length
+  const grouped = compactGrid && layoutSections(nonConnectors)
   if (isDomain(options.layout)) domainLayout(options.layout, drafts)
   else if (!grouped && options.layout !== 'none' && nonConnectors.length > 0) {
     const { headers, graphNodes, columns } =
@@ -1013,7 +1057,7 @@ export function applyCreateElementsLayout(
 
   // 3. 防重叠推开（自然向无限画布下方/外侧舒展，绝不硬夹反撞）
   if (options.avoidOverlap) {
-    resolveOverlaps(drafts, options.existingElements)
+    resolveOverlaps(drafts, options.existingElements, compactGrid)
   }
 
   return null

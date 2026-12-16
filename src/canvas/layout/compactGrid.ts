@@ -1,3 +1,5 @@
+export const WORKSPACE_RATIO = 1.6
+
 /** 以实际卡片尺寸和间距选择行列数，优先接近工作区比例，减少末行空位。 */
 export function compactColumns(
   count: number,
@@ -13,7 +15,8 @@ export function compactColumns(
     const rows = Math.ceil(count / cols)
     const width = cols * cellWidth + (cols - 1) * gapX
     const height = rows * cellHeight + (rows - 1) * gapY
-    const cost = Math.abs(Math.log(width / height / 1.6)) + (cols * rows - count) / count
+    const cost =
+      Math.abs(Math.log(width / height / WORKSPACE_RATIO)) + (cols * rows - count) / count
     if (cost < bestCost) {
       best = cols
       bestCost = cost
@@ -56,7 +59,10 @@ export function compactRanks<T extends { size: { width: number; height: number }
       )
       return across ? Math.max(...sizes) : sizes.reduce((sum, n) => sum + n + gap, -gap)
     }
-    const cost = Math.max(extent('width', gapX, vertical) / 1.6, extent('height', gapY, !vertical))
+    const cost = Math.max(
+      extent('width', gapX, vertical) / WORKSPACE_RATIO,
+      extent('height', gapY, !vertical),
+    )
     if (cost <= bestCost) {
       best = groups
       bestCost = cost

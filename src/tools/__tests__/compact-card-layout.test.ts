@@ -92,6 +92,94 @@ it.each(['roadmap', 'layered-lr', 'layered-tb'])('%s 中行程转折保持连接
   }
 })
 
+it('短路线保留逐项批注，过宽路线折行并按路径方向连接', async () => {
+  const notes = cards(5).map((card, i) => ({ ...card, kind: 'text', tempId: 'tmp-note-' + i }))
+  const short = await create('roadmap', [title, ...cards(5), ...notes])
+  const milestones = short.nodes.slice(1, 6)
+  expect(new Set(milestones.map((n) => n.position.y)).size).toBe(1)
+  milestones.forEach((node, i) => {
+    const note = short.nodes[6 + i]!
+    expect(note.position.x).toBe(node.position.x)
+    expect(note.position.y < node.position.y).toBe(i % 2 === 0)
+  })
+  const wide = cards(5).map((card) => ({ ...card, size: { width: 720, height: 110 } }))
+  const { nodes, edges } = await create('roadmap', wide)
+  expect(new Set(nodes.map((node) => node.position.y)).size).toBeGreaterThan(1)
+  expect(nodes.every((node) => node.size.width === 720)).toBe(true)
+  expect(edges).toHaveLength(4)
+  for (const [i, link] of edges.entries()) {
+    const from = nodes[i]!
+    const to = nodes[i + 1]!
+    expect(link.fromId).toBe(from.id)
+    expect(link.toId).toBe(to.id)
+    if (to.position.y > from.position.y) {
+      expect(to.position.x).toEqual(from.position.x)
+      expect(link).toMatchObject({ fromAnchor: 'bottom', toAnchor: 'top' })
+    }
+  }
+})
+
+it('宽副标题独立于五个里程碑，分批追加分区和提醒后仍能适应画布', async () => {
+  const headings = [520, 760, 300].map((width, i) => ({
+    kind: 'text',
+    tempId: 'tmp-heading-' + i,
+    text: '阶段说明' + i,
+    size: { width, height: 40 },
+    position: { x: 0, y: i * 50 },
+  }))
+  const milestones = cards(5).map((card, i) => ({
+    ...card,
+    position: { x: 0, y: 150 + i * 94 },
+    size: { width: 300, height: 74 },
+  }))
+  const { nodes, panelDeps, store } = await create('roadmap', [...headings, ...milestones])
+  expect(nodes[1]!.size.width).toBe(760)
+  for (const node of nodes.slice(3)) {
+    expect(node.size.width).toBe(300)
+    expect(node.position.y).toBeGreaterThan(nodes[2]!.position.y + nodes[2]!.size.height)
+  }
+  const sections = (groups: number, count: number) =>
+    Array.from({ length: groups }, (_, group) => [
+      { kind: 'text', tempId: 'tmp-label-' + group, text: '分区' + group },
+      ...cards(count).map((card, i) => ({
+        ...card,
+        tempId: 'tmp-item-' + group + '-' + i,
+        size: { width: 272, height: 60 },
+      })),
+    ]).flat()
+  // 模型的手写批次中仍有底部卡片，追加网格需为这些卡片保留原位。
+  const existing = [
+    {
+      kind: 'shape',
+      text: '已有事项',
+      tempId: 'tmp-old',
+      position: { x: 400, y: 1248 },
+      size: { width: 420, height: 44 },
+    },
+  ]
+  for (const [episode, input] of [
+    ['old', { layout: 'none', elements: existing }],
+    ['checklist', { layout: 'grid', elements: sections(4, 5) }],
+    ['reminders', { layout: 'grid', elements: sections(2, 3) }],
+  ] as const) {
+    const before = store.getDocument().elements
+    const call = { toolName: 'create_elements', callId: episode, input }
+    const dry = await panelDeps.dryRunTool!(call, episode)
+    if (dry.kind === 'error') throw new Error(dry.error.message)
+    const result = await panelDeps.executeTool(call, episode)
+    if (!result.ok) throw new Error(result.message)
+    const after = store.getDocument().elements
+    for (const old of Object.values(before)) expect(after[old.id]).toEqual(old)
+    expect(result.affectedIds.map((id) => after[id]!.position)).toEqual(
+      dry.plan.creates.map((n) => n.data?.position),
+    )
+    const visible = Object.values(after).filter((n) => n.type !== 'connector')
+    for (const [i, node] of visible.entries())
+      expect(visible.slice(i + 1).filter((other) => overlaps(node, other))).toEqual([])
+    if (input.layout === 'grid') checkFit(visible)
+  }
+})
+
 it('四级目标树保留父子次序和根节点空间', async () => {
   const links = Array.from({ length: 39 }, (_, i) => edge(Math.floor(i / 3), i + 1))
   const { nodes, edges } = await create('layered-tb', [...cards(40), ...links])
