@@ -26,7 +26,7 @@ export interface WorkbenchShellProps {
   readonly commandBar?: ReactNode
   /** 原地改动回执(#193):悬浮在舞台顶部居中 */
   readonly changeReceipt?: ReactNode
-  /** 静默体检胶囊(#196):悬浮在舞台右下角 */
+  /** 静默体检胶囊(#196):悬浮在舞台右侧可用区域 */
   readonly healthCapsule?: ReactNode
   /** 「对话与审计」抽屉内容;仅在 drawerOpen 为真时渲染 */
   readonly drawer?: ReactNode
@@ -80,6 +80,67 @@ export function WorkbenchShell({
     drawerShown &&
     bodyWidth > 0 &&
     bodyWidth - effectiveDrawerWidth < MIN_STAGE_WIDTH_FOR_SIDE_BY_SIDE
+  // 浮层实际高度会随缩放档、选区收纳和字体变化，按布局后的边界依次避让。
+  const showHealth = hasSlot(healthCapsule)
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    const canvas = body?.querySelector('.canvas-stage')
+    if (!body || !canvas) return
+    const controls = '.viewport-bar, .selection-toolbar-wrap, .shortcuts-hint-toast'
+    let guard: HTMLElement | null = null
+    let tabs: HTMLElement | null = null
+    let map: HTMLElement | null = null
+    let bar: HTMLElement | null = null
+    const place = () => {
+      const bottom = (selector: string) => {
+        const el = canvas.querySelector<HTMLElement>(selector)
+        return el ? el.offsetTop + el.offsetHeight : 0
+      }
+      const hintTop =
+        Math.ceil(Math.max(bottom('.viewport-bar'), bottom('.selection-toolbar-wrap'))) + 10
+      body.style.setProperty('--hint-top', hintTop + 'px')
+      // 小地图会随多行指令栏上移，删除确认条必须留在两者上方。
+      if (map || bar) {
+        const limit = Math.min(map?.offsetTop ?? Infinity, bar?.offsetTop ?? Infinity)
+        body.style.setProperty('--guard-limit', limit - 10 + 'px')
+      } else body.style.removeProperty('--guard-limit')
+      if (guard && tabs) {
+        const gap = hintTop + guard.offsetHeight + 10 - tabs.offsetHeight
+        body.style.setProperty('--guard-drawer-gap', Math.max(0, gap) + 'px')
+      } else body.style.removeProperty('--guard-drawer-gap')
+      const hint = canvas.querySelector<HTMLElement>('.shortcuts-hint-toast')
+      body.style.setProperty('--health-top', hintTop + (hint ? hint.offsetHeight + 10 : 0) + 'px')
+    }
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    // 选区条和小地图可能只改变位置，尺寸观察器不会收到该变化。
+    const shift = new MutationObserver(place)
+    const track = () => {
+      shift.disconnect()
+      guard = canvas.querySelector<HTMLElement>('.delete-guard-card')
+      tabs = guard && body.querySelector<HTMLElement>('.right-tabs-bar')
+      map = guard && canvas.querySelector<HTMLElement>('.canvas-minimap, .minimap-collapsed-btn')
+      bar = guard && body.querySelector<HTMLElement>('.workbench-slot-command-bar')
+      for (const el of [canvas.querySelector('.selection-toolbar-wrap'), map]) {
+        if (el) shift.observe(el, { attributes: true, attributeFilter: ['style'] })
+      }
+      resize?.disconnect()
+      resize?.observe(body)
+      for (const el of [guard, tabs, map, bar]) {
+        if (el) resize?.observe(el)
+      }
+      canvas.querySelectorAll(controls).forEach((el) => resize?.observe(el))
+      place()
+    }
+    track()
+    const changes = new MutationObserver(track)
+    changes.observe(canvas, { childList: true })
+    return () => {
+      resize?.disconnect()
+      changes.disconnect()
+      shift.disconnect()
+    }
+  }, [stageShown, drawerShown, drawerWidth, showHealth])
+
   const bodyStyle = {
     '--workbench-drawer-inset': `${drawerShown ? drawerWidth : 0}px`,
   } as CSSProperties

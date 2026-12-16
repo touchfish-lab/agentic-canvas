@@ -133,7 +133,12 @@ export async function runSingleTrial(
     ...(caseSpec.setup.maxStepsOverride !== undefined
       ? { maxSteps: caseSpec.setup.maxStepsOverride }
       : {}),
-    plugins: [recorder, tracer, ...(caseSpec.setup.harnessPlugins ?? [])],
+    plugins: [
+      recorder,
+      tracer,
+      ...(panelDeps.plugins ?? []),
+      ...(caseSpec.setup.harnessPlugins ?? []),
+    ],
   })
 
   for (const turn of caseSpec.turns) {

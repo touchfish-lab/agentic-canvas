@@ -22,12 +22,30 @@ import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layo
 import { validateSceneLayout, validateSceneSpec } from '../../canvas/layout/validate'
 import type { SceneSpec } from '../../canvas/layout/types'
 
+export const sequenceMessages = {
+  type: 'array',
+  description:
+    '按时间排列消息，from 和 to 填不同的参与者全名，text 仅写短语，省略序号，系统自动连续编号。相邻列建议 18 个汉字以内，单条最多 48 字符，返回消息可设 reply 为 true。全图最多 40 步。',
+  items: {
+    type: 'object',
+    properties: {
+      from: { type: 'string' },
+      to: { type: 'string' },
+      text: { type: 'string' },
+      reply: { type: 'boolean' },
+    },
+    required: ['from', 'to', 'text'],
+    additionalProperties: false,
+  },
+}
+
 export const createSceneTool: ToolDefinition = {
   name: 'create_scene',
   description:
     '用确定性版式创建结构化场景。mindmap 适合通用思维导图/脑图/知识图谱/信息架构（支持多层级 children 分支与左右双翼放射布局，无需 specs 参数卡）；' +
     'product-mindmap 适合带硬件/产品规格参数卡的产品结构说明；' +
     'comparison-table 适合多产品横评/参数对比；timeline 适合历史、赛事、人物或产品演进时间线。' +
+    'sequence 用于时序交互图，提供 participants 和 messages，自动绘制垂直生命线和横向消息箭头。' +
     '不要自己计算坐标,也不要传 position/size;只提供标题、根节点、分支、参数、图片和结论。' +
     '适合人群/参数必须来自用户提供或可靠上下文,不确定的数值不要编造。' +
     '创建前先看 elementIndex;已有内容请用 update_elements,不要重复创建同一场景。',
@@ -36,11 +54,17 @@ export const createSceneTool: ToolDefinition = {
     properties: {
       template: {
         type: 'string',
-        enum: ['mindmap', 'product-mindmap', 'timeline', 'comparison-table'],
+        enum: ['mindmap', 'product-mindmap', 'timeline', 'comparison-table', 'sequence'],
         description:
-          '场景模板:通用思维导图 mindmap;产品结构+参数卡 product-mindmap;时间线 timeline;对比表 comparison-table',
+          '场景模板:通用思维导图 mindmap;产品结构+参数卡 product-mindmap;时间线 timeline;对比表 comparison-table;时序图 sequence',
       },
       title: { type: 'string', description: '标题,不超过 80 字' },
+      participants: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'sequence 的参与者名称，按列从左到右给出 2 至 8 个不同的名称',
+      },
+      messages: sequenceMessages,
       subtitle: { type: 'string', description: '副标题,可选' },
       intro: {
         type: 'string',
@@ -223,7 +247,11 @@ function buildScene(
   }
   // 已有画布不做静默覆盖:场景矩形与现有非连线元素重叠时整场拒绝
   const existingNodes = Object.values(existing).filter((element) => element.type !== 'connector')
-  const plannedNodes = layout.elements.filter((element) => element.type !== 'connector')
+  // 时序图的消息标签和生命线位于端点之间，逐个检查角色和圆点会漏掉中间的卡片。
+  const plannedNodes =
+    spec.template === 'sequence'
+      ? [buildSceneElement(spec, '', layout.elements)]
+      : layout.elements.filter((element) => element.type !== 'connector')
   for (const planned of plannedNodes) {
     for (const current of existingNodes) {
       if (boxesOverlap(planned, current)) {

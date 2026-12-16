@@ -1,3 +1,4 @@
+import { layoutCards } from '../../canvas/layout/spatial'
 /**
  * 离线智能动态规划器：为默认 Mock Runtime 提供真实画布感知、工具联动与避让排布能力。
  *
@@ -14,7 +15,8 @@ import type { CanvasDocument, CanvasElement, ShapeElement } from '../../shared/e
 import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasStoreSnapshot } from '../../shared/store'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
-import type { CanvasInspectionReport } from '../../tools/insights/rule-engine'
+import type { InspectCanvasOutput } from '../../tools/builtin/inspect-canvas'
+import { instructionWithoutReference } from '../referenceAttachment'
 import { matchInlineQuickAction } from '../skills/inlineQuickActions'
 import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mock'
 
@@ -323,9 +325,41 @@ function buildFlowElementsPayload(
   }
 }
 
+/** 图名仅用于选择示例类型。礼貌用语本身不是创建动作，查找和说明也可能提到连线、排版。 */
+function matchDomainRequest(message: string) {
+  const chart =
+    /(?<bracket>晋级树|晋级图|对阵图|赛程图)|(?<swimlane>泳道图|旅程图)|路线图|roadmap|排期时间线/iu.exec(
+      message,
+    )
+  if (!chart?.groups) return
+  const layout = chart.groups.bracket ? 'bracket' : chart.groups.swimlane ? 'swimlane' : 'roadmap'
+
+  const request = message.replace(/^(?:请|麻烦|能否|能不能|可以|能)?\s*(?:帮我|给我|为我)?\s*/u, '')
+  if (/^(?:暂时|先)?(?:不要|不必|不需要|暂不|无需|别|禁止)/u.test(request)) {
+    return { action: 'skip' } as const
+  }
+  if (/^(?:按关键词|用语义|混合)?(?:搜索|查找|定位|找一下|找出)/u.test(request)) {
+    const query = extractSearchQuery(request)
+    const suffix = query.slice(query.indexOf(chart[0]) + chart[0].length)
+    const target = suffix.match(/^\s*[中里上]的\s*(.+)$/u)?.[1]
+    return { action: 'search', query: target ?? query } as const
+  }
+  const draw =
+    /^(?:生成|绘制|制作|创建|新建|画(?!布)|做(?!什么))/u.test(request) ||
+    /^(?:请|麻烦)?\s*(?:给我|来)\s*一?[张份个]/u.test(message)
+  const politeRequest = /^(?:能否|能不能|可以|能)\s*(?:帮我|给我|为我)/u.test(message)
+  if (
+    (!politeRequest && /[吗呢？?][？?]?$/u.test(request)) ||
+    (!draw && /怎么|如何|是否|为什么|为何|解释|看看|介绍|有哪些|请问/u.test(message))
+  )
+    return { action: 'read' } as const
+  if (draw && !/修改|更新|删除/.test(request)) return { action: 'create', layout } as const
+  return { action: 'other' } as const
+}
+
 function detectSceneTemplate(message: string): SceneTemplateChoice | undefined {
   if (/对比表|横评|参数对比|多产品对比/.test(message)) return 'comparison-table'
-  if (/时间线|时间轴|路线图|里程碑|发展史/.test(message)) return 'timeline'
+  if (/时间线|时间轴|里程碑|发展史/.test(message)) return 'timeline'
   if (/思维导图|脑图|信息架构|知识图谱/.test(message)) return 'mindmap'
   if (/产品结构|规格说明/.test(message)) return 'product-mindmap'
   return undefined
@@ -488,7 +522,14 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
   return async function* smartMockPlan(
     ctx: MockTurnPlanContext,
   ): AsyncGenerator<MockDynamicStep, void, void> {
-    const message = ctx.input.message.trim()
+    const message = instructionWithoutReference(ctx.input.message)
+    if (!message && ctx.input.message.trim()) {
+      yield {
+        kind: 'say',
+        text: '离线演示不会解析附件内容。请补充画布操作指令，或切换到已配置的模型分析文件。',
+      }
+      return
+    }
     // 剥离 composePromptWithContext 自动拼接的「针对元素 …：」前缀，避免元素可读名（如「左上角的连线」）
     // 命中连线/排布/只读问答等意图正则而误判用户真实指令
     const intentMessage = message.replace(/^针对元素[^：:]+[：:]\s*/, '')
@@ -535,11 +576,86 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
       return
     }
-    const sceneTemplate = detectSceneTemplate(intentMessage)
-
     /** 一批元素的用户可读名称，拼成一句话；回复里一律用它指代元素，不输出元素 ID */
     const namesOf = (ids: readonly string[], limit = 6): string =>
       elementNames(deps.getSnapshot().document, ids, limit)
+
+    const searchReply = async (query: string) => {
+      const result = await ctx.callTool(nextCall('search_elements', { query, limit: 8 }))
+      if (!result.ok) return `检索未完成：${result.message}`
+      // 检索结果按名称指代，不照搬含有元素 ID 的工具原文。
+      const refs = namesOf(result.affectedIds)
+      return refs === ''
+        ? `没有找到与「${query}」匹配的元素。`
+        : `找到 ${result.affectedIds.length} 个匹配「${query}」的元素：${refs}。可在执行记录中点击名称定位到画布。`
+    }
+    const domainRequest = matchDomainRequest(intentMessage)
+    if (domainRequest?.action === 'skip') {
+      yield { kind: 'say', text: '没有生成示例，画布保持不变。' }
+      return
+    }
+    if (domainRequest?.action === 'search') {
+      yield { kind: 'say', text: `在当前画布中${await searchReply(domainRequest.query)}` }
+      return
+    }
+    if (domainRequest?.action === 'create') {
+      const domain = domainRequest.layout
+      const labels =
+        domain === 'bracket'
+          ? [
+              ...Array.from({ length: 8 }, (_, i) => '参赛席位 ' + (i + 1)),
+              ...Array.from({ length: 4 }, (_, i) => '八强赛 ' + (i + 1)),
+              '半决赛 A',
+              '半决赛 B',
+              '决赛',
+            ]
+          : domain === 'roadmap'
+            ? [
+                '第 1–3 周 · 需求验证',
+                '第 4–6 周 · 原型验证',
+                '第 7–9 周 · 小范围试点',
+                '第 10–12 周 · 上线复盘',
+              ]
+            : [
+                '用户行为',
+                '了解产品',
+                '创建账号',
+                '首次操作',
+                '完成目标',
+                '再次使用',
+                '前台触点',
+                '介绍页',
+                '注册页',
+                '引导提示',
+                '结果页',
+                '消息中心',
+                '后台支持',
+                '渠道统计',
+                '身份认证',
+                '示例数据',
+                '任务记录',
+                '回访服务',
+              ]
+      const notes =
+        domain === 'bracket'
+          ? ['八强赛  /  半决赛  /  决赛 · 对阵示例，席位待确认']
+          : domain === 'roadmap'
+            ? ['交付 · 用户访谈报告', '风险 · 范围变更', '交付 · 试点数据', '风险 · 上线回滚']
+            : ['发现', '注册', '体验', '转化', '留存']
+      const elements = [
+        ...notes.map((text, i) => ({ kind: 'text', tempId: 'tmp-header-' + i, text })),
+        ...labels.map((text, i) => ({ kind: 'shape', tempId: 'tmp-card-' + i, text })),
+      ]
+      const result = await ctx.callTool(nextCall('create_elements', { layout: domain, elements }))
+      yield {
+        kind: 'say',
+        text: result.ok ? '已创建可编辑的离线示例，内容为演示占位。' : result.message,
+      }
+      return
+    }
+    // 仅提到路线图时，不能回落到通用时间线并写入额外场景。
+    const sceneTemplate = domainRequest ? undefined : detectSceneTemplate(intentMessage)
+    const readDomain = domainRequest?.action === 'read'
 
     // 0. 就地微调快捷项（选中工具条的三个快捷项）：离线演示下各有确定的效果，或如实说明做不到
     const quickAction = matchInlineQuickAction(message)
@@ -619,10 +735,11 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     // 2. 结构体检与可选一键修复（兼容单源规则引擎五类建议提示词，不劫持普通连线/排布选区指令）
     const isRuleSuggestion = RULE_ENGINE_SUGGESTION_RE.test(message)
     if (
-      isRuleSuggestion ||
-      /体检|诊断|健康|孤立|重叠|遮挡|层级混乱|流向混乱|双向.*环路|重复文案|重复文本|重复节点|空白图形/.test(
-        message,
-      )
+      !readDomain &&
+      (isRuleSuggestion ||
+        /体检|诊断|健康|孤立|重叠|遮挡|层级混乱|流向混乱|双向.*环路|重复文案|重复文本|重复节点|空白图形/.test(
+          message,
+        ))
     ) {
       const inspectResult = await ctx.callTool(nextCall('inspect_canvas', {}))
       if (!inspectResult.ok) {
@@ -636,7 +753,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
           message,
         )
       if (!wantsAutoFix) {
-        const report = inspectResult.output as CanvasInspectionReport | undefined
+        const report = inspectResult.output as InspectCanvasOutput | undefined
         const refText = namesOf(inspectResult.affectedIds)
         // 体检结果原文按「[类别] …（建议工具：…；元素：ID）」逐条列出，回复里改用体检摘要与逐条的问题明细
         const findingLines = (report?.findings ?? []).map((finding) => `- ${finding.detail}`)
@@ -650,7 +767,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         return
       }
 
-      const report = inspectResult.output as CanvasInspectionReport | undefined
+      const report = inspectResult.output as InspectCanvasOutput | undefined
       const findingKinds = new Set(report?.findings.map((finding) => finding.kind) ?? [])
       const fixNotes: string[] = []
       const fixedIds: string[] = []
@@ -680,18 +797,33 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
 
       if (findingKinds.has('overlapping-elements') || findingKinds.has('hierarchy-disorder')) {
-        const targets = visibleFreeNodes(deps.getSnapshot()).slice(0, 50)
+        // 未涉及布局告警的旁注保留原位，也不占用批量排版的名额。
+        const involved = new Set(
+          report?.findings
+            .filter((f) => f.kind === 'overlapping-elements' || f.kind === 'hierarchy-disorder')
+            .flatMap((f) => f.elementIds),
+        )
+        const targets = layoutCards(visibleFreeNodes(deps.getSnapshot()))
+          .filter((item) => item.type !== 'text' || involved.has(item.id))
+          .slice(0, 50)
         if (targets.length >= 2) {
-          const layout = pickArrangeLayout(intentMessage, targets)
+          const layout = targets.length >= 5 ? 'grid' : pickArrangeLayout(intentMessage, targets)
+          const ids = new Set(targets.map((n) => n.id))
+          const hasBranches =
+            layout === 'grid' &&
+            Object.values(deps.getSnapshot().document.elements).some(
+              (n) => n.type === 'connector' && n.text && ids.has(n.fromId) && ids.has(n.toId),
+            )
           const arrangeRes = await ctx.callTool(
             nextCall('arrange_elements', {
-              elementIds: targets.map((item) => item.id),
+              elementIds: [...ids],
               layout,
-              gap: 36,
+              // 带条件的分支要能放下四个汉字的标签，并在两侧留出净空。
+              gap: hasBranches ? 72 : 36,
             }),
           )
-          if (arrangeRes.ok) {
-            fixNotes.push(`已按 ${layout} 重新排布 ${targets.length} 个元素`)
+          if (arrangeRes.ok && arrangeRes.affectedIds.length > 0) {
+            fixNotes.push(`已按 ${layout} 重新排布 ${arrangeRes.affectedIds.length} 个元素`)
             fixedIds.push(...arrangeRes.affectedIds)
           }
         }
@@ -778,15 +910,16 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
 
       const verifyResult = await ctx.callTool(nextCall('inspect_canvas', {}))
-      const afterScore = verifyResult.ok
-        ? (verifyResult.output as CanvasInspectionReport | undefined)?.score
+      const after = verifyResult.ok
+        ? (verifyResult.output as InspectCanvasOutput | undefined)
         : undefined
+      let verification = ''
+      if (after?.layoutWarnings?.length) verification = after.summary
+      else if (after?.score !== undefined) verification = `复检健康评分：${after.score} 分。`
       const uniqueIds = [...new Set(fixedIds)]
       yield {
         kind: 'say',
-        text: `已完成体检并执行自动修复（${fixNotes.join('；')}）。${
-          afterScore === undefined ? '' : `复检健康评分：${afterScore} 分。`
-        }\n\n受影响元素：${namesOf(uniqueIds)}`,
+        text: `已完成体检并执行自动修复（${fixNotes.join('；')}）。${verification}\n\n受影响元素：${namesOf(uniqueIds)}`,
       }
       return
     }
@@ -827,6 +960,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
 
     // 3. 画布现状与选区/@ 提及问答（显式只读提问优先，避免误触发写工具改写画布）
     if (
+      readDomain ||
       isExplicitReadOnlyInquiry ||
       (!hasExplicitToolIntent && /当前画布|选中.*(内容|元素)|针对元素/.test(message))
     ) {
@@ -988,7 +1122,9 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       yield {
         kind: 'say',
         text: result.ok
-          ? `${result.summary ?? '已完成元素整理'}。调整元素：${namesOf(result.affectedIds)}`
+          ? result.affectedIds.length > 0
+            ? `${result.summary ?? '已完成元素整理'}。调整元素：${namesOf(result.affectedIds)}`
+            : (result.summary ?? '元素位置没有变化。')
           : `版面整理未成功：${result.message}`,
       }
       return
@@ -996,21 +1132,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
 
     // 6. 元素搜索定位意图
     if (/搜索|查找|定位|找一下/.test(message)) {
-      const query = extractSearchQuery(message)
-      const result = await ctx.callTool(nextCall('search_elements', { query, limit: 8 }))
-      if (!result.ok) {
-        yield { kind: 'say', text: `检索未完成：${result.message}` }
-        return
-      }
-      // 检索结果原文按元素 ID 逐条列出，这里不照搬，改用元素名称
-      const refs = namesOf(result.affectedIds)
-      yield {
-        kind: 'say',
-        text:
-          refs === ''
-            ? `没有找到与「${query}」匹配的元素。`
-            : `找到 ${result.affectedIds.length} 个匹配「${query}」的元素：${refs}。可在执行记录中点击名称定位到画布。`,
-      }
+      yield { kind: 'say', text: await searchReply(extractSearchQuery(message)) }
       return
     }
 
@@ -1052,7 +1174,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
 
     // 8. 流程类请求：离线演示的示例能力，标题取自输入主题；空白画布首轮仍是 6 元素流程，
     //    非空画布按既有内容下方追加（追加落点见 computeNextVerticalBaseY）
-    const asksFlow = FLOW_REQUEST_RE.test(message) || /示例/.test(message)
+    const asksFlow = !domainRequest && (FLOW_REQUEST_RE.test(message) || /示例/.test(message))
     const snapshot = deps.getSnapshot()
     if (!asksFlow) {
       // 未命中任何规则：不再写入与输入无关的固定流程，如实说明离线演示的范围与切换入口

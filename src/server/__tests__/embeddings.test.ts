@@ -143,6 +143,72 @@ describe('handleEmbeddings (/api/embeddings)', () => {
     expect(upstream.requests[0]?.authorization).toBe('Bearer secret-emb-key')
   })
 
+  it.each([502, 503])('上游首次 %i 时复用原请求短暂退避重试，成功后返回向量', async (status) => {
+    const upstream = await startUpstreamServer((_req, rawBody, res, record) => {
+      record(rawBody)
+      if (upstream.requests.length === 1) {
+        res.statusCode = status
+        res.end('temporary outage')
+      } else {
+        res.end(JSON.stringify({ data: [{ embedding: [1, 0] }] }))
+      }
+    })
+    cleanupServers.push(upstream)
+    const res = await handleEmbeddings(
+      new Request('http://localhost/api/embeddings', {
+        method: 'POST',
+        body: JSON.stringify({ input: '测试' }),
+      }),
+      { apiKey: 'test', baseURL: upstream.baseURL },
+    )
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ embeddings: [[1, 0]] })
+    expect(upstream.requests).toHaveLength(2)
+    expect(upstream.requests[0]).toEqual(upstream.requests[1])
+  })
+
+  it.each([true, false])('连接断开，仅网关重试请求静默降级，已重试 %s', async (retry) => {
+    let attempts = 0
+    const response = await handleEmbeddings(
+      new Request('http://localhost/api/embeddings', {
+        method: 'POST',
+        body: JSON.stringify({ input: '测试' }),
+      }),
+      {
+        apiKey: 'test',
+        fetchImpl: async () => {
+          attempts++
+          if (retry && attempts === 1) return new Response('', { status: 503 })
+          throw new TypeError('fetch failed')
+        },
+      },
+    )
+    expect(attempts).toBe(retry ? 2 : 1)
+    expect(response.status).toBe(retry ? 200 : 502)
+    if (retry) expect(await response.json()).toEqual({ fallback: 'keyword' })
+  })
+
+  it('首个网关错误后超时预算耗尽时直接降级', async () => {
+    let attempts = 0
+    const response = await handleEmbeddings(
+      new Request('http://localhost/api/embeddings', {
+        method: 'POST',
+        body: JSON.stringify({ input: '测试' }),
+      }),
+      {
+        apiKey: 'test',
+        timeoutMs: 10,
+        fetchImpl: async () => {
+          attempts++
+          return new Response('', { status: 502 })
+        },
+      },
+    )
+    expect(attempts).toBe(1)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ fallback: 'keyword' })
+  })
+
   it('上游返回异常状态码时返回 502', async () => {
     const upstream = await startUpstreamServer((_req, rawBody, res, record) => {
       record(rawBody)
@@ -159,5 +225,6 @@ describe('handleEmbeddings (/api/embeddings)', () => {
       { apiKey: 'secret-emb-key', baseURL: upstream.baseURL },
     )
     expect(res.status).toBe(502)
+    expect(upstream.requests).toHaveLength(1)
   })
 })

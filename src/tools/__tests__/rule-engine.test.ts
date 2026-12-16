@@ -75,6 +75,22 @@ describe('inspectCanvasDocument 纯规则引擎', () => {
     expect(report.counts.connectors).toBe(2)
   })
 
+  it('有前向路径的显式业务回边不报层级错误，没有回环或语义不明的逆向边仍报告', () => {
+    const nodes = ['提出申请', '上传证据', '审核', '发放退款'].map((name, i) =>
+      makeShape('s' + i, name, 40 + i * 240, 100),
+    )
+    const chain = [makeConnector('a', 's0', 's1'), makeConnector('b', 's1', 's2')]
+    const check = (source: string, text: string) =>
+      inspectCanvasDocument(
+        makeDoc([...nodes, ...chain, { ...makeConnector('ret', source, 's0'), text }]),
+      ).findings.filter((f) => f.kind === 'hierarchy-disorder')
+    expect(check('s1', '补充证据后重新申诉')).toHaveLength(0)
+    expect(check('s2', '再次校验')).toHaveLength(0)
+    expect(check('s2', '')).toHaveLength(1)
+    expect(check('s1', '继续')).toHaveLength(1)
+    expect(check('s3', '重新申诉')).toHaveLength(1)
+  })
+
   it('同时检出孤立节点、重叠遮挡、层级流向混乱、重复内容与空白图形五类问题', () => {
     const doc = makeDoc([
       makeShape('s1', '网关服务', 100, 160),

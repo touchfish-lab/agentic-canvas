@@ -1,5 +1,5 @@
 /**
- * F9.18 · issue #160 回归：体检胶囊保留新建空白图形创作宽限（停手也不扣分），定稿后按原规则计入并高亮修复。
+ * F9.18 · 体检胶囊保留创作宽限，已有内容时空白图形静置 3 秒自动定稿。
  */
 
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -115,17 +115,16 @@ test.describe('F9 体验巡查修复回归 · issue #160 体检创作宽限与�
     await page.waitForTimeout(2700)
     await expect(capsule).toHaveCount(0)
 
-    // 拖动最后一个矩形：此前新建的三个空白矩形定稿，停手 2.5s 后触发胶囊（3 个问题元素归并为 2 条建议：孤立 1 · 空白 1）
+    // 拖动最后一个矩形使前三个定稿；静置满 3 秒后最后一个也纳入空白计数。
     const lastRect = page.locator(`${ALL_ELEMENTS}[data-element-id="${lastCreatedId}"]`)
     await lastRect.click()
     await dragBy(page, lastRect, 360, 300)
     await expect(capsule).toBeVisible({ timeout: 5_000 })
-    await expect(capsule).toContainText('检出 2 处问题')
+    await expect(capsule).toContainText('检出 5 处问题')
     await expect(capsule).toContainText('孤立 1')
-    await expect(capsule).toContainText('空白 1')
-    // 被拖动的最后一个矩形仍在创作宽限中，因此签名里只包含此前 3 个矩形而不含 lastCreatedId
+    await expect(capsule).toContainText('空白 4')
     const sigIds = ((await capsule.getAttribute('data-signature')) ?? '').split(',').filter(Boolean)
-    expect(sigIds).toHaveLength(3)
-    expect(sigIds).not.toContain(lastCreatedId)
+    expect(sigIds).toHaveLength(4)
+    expect(sigIds).toContain(lastCreatedId)
   })
 })

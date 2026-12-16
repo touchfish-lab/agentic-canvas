@@ -10,7 +10,7 @@
  *   = 画板原点(未平移缩放) + pan + scale * p + (1 - scale) * 变换原点
  */
 
-import type { CanvasElement, Point, Size } from '../shared/element'
+import type { Point, Size } from '../shared/element'
 import type { BoundingBox } from '../shared/geometry'
 import { buildSpawnViewport, type SpawnViewportSource } from './elementSpawn'
 
@@ -114,22 +114,7 @@ export function containsBox(outer: BoundingBox, inner: BoundingBox): boolean {
   )
 }
 
-/** 场景容器只是元数据、不渲染, 不参与包围盒; 文本 / 图形 / 图片 / 连线全部参与 */
-function isContentElement(element: CanvasElement): boolean {
-  return element.type !== 'scene'
-}
-
-/** 全部元素(不含场景容器)的包围盒并集(画板坐标); 没有元素时返回 null */
-export function collectContentBox(elements: readonly CanvasElement[]): BoundingBox | null {
-  return unionBoxes(
-    elements.filter(isContentElement).map((element) => ({
-      x: element.position.x,
-      y: element.position.y,
-      width: element.size.width,
-      height: element.size.height,
-    })),
-  )
-}
+export { collectContentBox } from '../canvas/canvasBounds'
 
 /** 当前视图状态下画板点的页面坐标 */
 function canvasToPage(layout: StageLayout, transform: ViewportTransform, point: Point): Point {
@@ -228,6 +213,7 @@ export function fitArtboardScale(
 }
 
 export interface ContentFitRequest extends ViewportScaleLimits {
+  readonly safeArea?: BoundingBox
   /** 舞台实时布局 */
   readonly layout: StageLayout
   /** 全部元素的包围盒(画板坐标); 没有元素时为 null */
@@ -241,15 +227,16 @@ export interface ContentFitRequest extends ViewportScaleLimits {
 }
 
 export interface ContentFitResult extends ViewportTransform {
-  /** 实际被适配的包围盒(画板坐标): 画板, 或画板与内容的并集 */
+  /** 实际被适配的包围盒(画板坐标): 内容、画板或两者并集 */
   readonly fitBox: BoundingBox
-  /** 内容是否超出画板: false 表示与原先「按画板适配」完全一致 */
+  /** 内容是否超出画板，与是否采用安全区适配无关 */
   readonly exceedsArtboard: boolean
 }
 
 /**
  * 「适应」: 让全部元素完整进入安全区。
  *
+ * - 传入实测安全区时，非空画布直接按内容适配。以下为未传入时的兼容行为。
  * - 没有元素, 或元素都在画板内: 按画板适配, 缩放与平移与原先一致(平移归零), 不放大视图;
  * - 有元素超出画板: 按「画板 ∪ 内容」的并集缩放(留边距)并居中, 画板与全部内容一起可见;
  *   缩放夹取在 [minScale, maxScale] 内, 夹取后仍放不下时以内容居中为准。
@@ -281,7 +268,7 @@ export function fitViewportToContent(request: ContentFitRequest): ContentFitResu
   const exceedsArtboard = contentBox !== null && !containsBox(artboard, contentBox)
 
   // 没有需要带进来的画板外内容: 与原先一致, 按画板适配、平移归零
-  if (!exceedsArtboard || contentBox === null) {
+  if ((!exceedsArtboard && !request.safeArea) || contentBox === null) {
     return {
       scale: fitArtboardScale(layout.stageRect, canvasSize),
       pan: { x: 0, y: 0 },
@@ -290,8 +277,8 @@ export function fitViewportToContent(request: ContentFitRequest): ContentFitResu
     }
   }
 
-  const fitBox = unionBoxes([artboard, contentBox]) ?? artboard
-  const safe = resolveSafeArea(layout, request.occluders)
+  const fitBox = request.safeArea ? contentBox : (unionBoxes([artboard, contentBox]) ?? artboard)
+  const safe = request.safeArea ?? resolveSafeArea(layout, request.occluders)
   const margin = request.margin ?? VIEWPORT_CONTENT_MARGIN
   const fitWidth = Math.max(1, safe.width - margin * 2)
   const fitHeight = Math.max(1, safe.height - margin * 2)
@@ -304,7 +291,7 @@ export function fitViewportToContent(request: ContentFitRequest): ContentFitResu
     scale,
     pan: panToPlace(layout, scale, boxCenter(fitBox), boxCenter(safe)),
     fitBox,
-    exceedsArtboard: true,
+    exceedsArtboard,
   }
 }
 
@@ -316,6 +303,21 @@ function insetBox(box: BoundingBox, margin: number): BoundingBox {
     width: Math.max(0, box.width - margin * 2),
     height: Math.max(0, box.height - margin * 2),
   }
+}
+
+/** 以动画结束后的视图投影完整内容，避免读取过渡中的 SVG 边界。 */
+export function isContentVisible(
+  layout: StageLayout,
+  transform: ViewportTransform,
+  content: BoundingBox,
+  safeArea: BoundingBox,
+  margin: number,
+): boolean {
+  return containsBox(insetBox(safeArea, margin), {
+    ...canvasToPage(layout, transform, content),
+    width: content.width * transform.scale,
+    height: content.height * transform.scale,
+  })
 }
 
 /** 视图跟随只会缩小、不会放大, 所以只需要缩放下限 */
@@ -348,6 +350,7 @@ export function resolveViewportReveal(request: ViewportRevealRequest): ViewportT
   const safe = resolveSafeArea(source, request.occluders)
   const visibleArea = insetBox(safe, margin)
   const current: ViewportTransform = { pan: source.pan, scale: source.scale }
+  if (isContentVisible(source, current, request.target, safe, margin)) return null
   const screenTopLeft = canvasToPage(source, current, request.target)
   const screen: BoundingBox = {
     x: screenTopLeft.x,
@@ -355,8 +358,6 @@ export function resolveViewportReveal(request: ViewportRevealRequest): ViewportT
     width: source.scale * request.target.width,
     height: source.scale * request.target.height,
   }
-  if (containsBox(visibleArea, screen)) return null
-
   const fitsAt = (nextScale: number): boolean =>
     nextScale * request.target.width <= visibleArea.width + EPSILON &&
     nextScale * request.target.height <= visibleArea.height + EPSILON

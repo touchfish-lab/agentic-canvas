@@ -17,10 +17,12 @@ export interface UseIdleOptions {
   readonly paused?: boolean
   /** 匹配此选择器的事件目标不重置空闲态（避免交互浮层在 click 前因 pointerdown 自毁） */
   readonly ignoreSelector?: string
+  /** 每次达到空闲阈值时调用一次 */
+  readonly onIdle?: () => void
 }
 
 export function useIdle(ms = 2500, options: UseIdleOptions = {}): boolean {
-  const { activitySignal = 0, paused = false, ignoreSelector } = options
+  const { activitySignal = 0, paused = false, ignoreSelector, onIdle } = options
   const [idleState, setIdleState] = useState<{
     readonly idle: boolean
     readonly signal: number
@@ -54,6 +56,7 @@ export function useIdle(ms = 2500, options: UseIdleOptions = {}): boolean {
       timer = window.setTimeout(() => {
         timer = null
         setIdleState({ idle: true, signal: activitySignal })
+        onIdle?.()
       }, ms)
     }
 
@@ -89,7 +92,7 @@ export function useIdle(ms = 2500, options: UseIdleOptions = {}): boolean {
       window.removeEventListener('pointermove', handlePointerMove, true)
       window.removeEventListener('keydown', markActive, true)
     }
-  }, [ms, activitySignal, paused, ignoreSelector])
+  }, [ms, activitySignal, paused, ignoreSelector, onIdle])
 
   return !paused && idleState.idle && idleState.signal === activitySignal
 }

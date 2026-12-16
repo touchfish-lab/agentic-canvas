@@ -24,3 +24,5 @@
 - 新增 `src/canvas/layout/dagArrange.ts`
 - `src/app/ui/MultiLayoutPopover.tsx`、`src/app/ui/SelectionToolbar.tsx`
 - `src/app/App.tsx`：只在 `<SelectionToolbar>` 挂载处传入两端都在选区内的连线
+
+联调范围包含验证流向排版继承面板避让和 Shift 连续操作，并走统一的提交后适配。

@@ -528,7 +528,7 @@ test.describe('F9 体验巡查修复回归 · issue #161 导出成败反馈与�
     await page.getByTestId('export-attribution-switch').click()
     const hint = page.getByTestId('export-attribution-hint')
     await expect(hint).toHaveText(
-      '画布当前未显示来源标记，导出结果也不会包含；可在顶栏点「来源」打开',
+      '画布当前未显示来源标记，导出结果也不会包含；可在顶栏点「归属」打开',
     )
     const hintTextSizes = await expectMinVisibleFontSize(
       page,

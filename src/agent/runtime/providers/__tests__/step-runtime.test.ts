@@ -72,3 +72,65 @@ describe('ProviderRuntime step mode', () => {
     runtime.endTurn()
   })
 })
+
+it.each(['args', 'call', 'text'])('已收到 %s 后中断不重放', async (kind) => {
+  let attempts = 0
+  const runtime = new ProviderRuntime(
+    {
+      id: adapter.id,
+      async *stream() {
+        attempts++
+        if (kind === 'args')
+          yield {
+            kind: 'tool-call-args-delta',
+            callId: call.callId,
+            toolName: call.toolName,
+            delta: '{',
+            partialJson: '{',
+          }
+        else if (kind === 'call') yield { kind: 'tool-call', call }
+        else yield { kind: 'text-delta', text: '已开始' }
+        throw new Error('HTTP 502')
+      },
+    },
+    'test',
+    registry(),
+  )
+  runtime.beginTurn({ message: '创建' })
+  await runtime.prepareStep(planStep)
+  const events = []
+  for await (const event of runtime.streamStep()) events.push(event.kind)
+  expect(events).toContain('error')
+  expect(attempts).toBe(1)
+})
+
+it('重试额度跨步共享，新轮重置，重试前发出请求事件', async () => {
+  let attempts = 0
+  const runtime = new ProviderRuntime(
+    {
+      id: adapter.id,
+      async *stream() {
+        attempts++
+        if (attempts !== 2 && attempts !== 5) throw new Error('HTTP 502')
+        yield { kind: 'tool-call', call }
+      },
+    },
+    'test',
+    registry(),
+  )
+  async function step() {
+    await runtime.prepareStep(planStep)
+    const events = []
+    for await (const event of runtime.streamStep()) events.push(event.kind)
+    return events
+  }
+  runtime.beginTurn({ message: '创建' })
+  expect(await step()).toContain('request')
+  runtime.resume(call.callId, success(call))
+  expect(await step()).toContain('error')
+  expect(attempts).toBe(3)
+  runtime.endTurn()
+  runtime.beginTurn({ message: '继续' })
+  expect(await step()).toContain('request')
+  expect(attempts).toBe(5)
+})

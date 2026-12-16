@@ -13,6 +13,7 @@ import {
   collectContentBox,
   containsBox,
   fitViewportToContent,
+  isContentVisible,
   resolveSafeArea,
   resolveViewportReveal,
   resolveWheelPanLimits,
@@ -76,6 +77,28 @@ function fit(contentBox: BoundingBox | null, occluders?: readonly BoundingBox[])
   })
 }
 
+describe('多轮视口适配', () => {
+  const safeArea = { x: 68, y: 94, width: 576, height: 472 }
+  const contentBox = { x: -250, y: -40, width: 1320, height: 740 }
+  const request = { layout: LAYOUT, canvasSize: CANVAS, contentBox, safeArea, margin: 14 }
+
+  it('适配后不重复移动，追问扩宽或增高时检测完整包围盒', () => {
+    const fit = fitViewportToContent({ ...request, ...LIMITS })!
+    const visible = (box: BoundingBox) => isContentVisible(LAYOUT, fit, box, safeArea, 14)
+    expect(visible(contentBox)).toBe(true)
+    expect(visible({ ...contentBox, x: -340 })).toBe(false)
+    expect(visible({ ...contentBox, width: 1550 })).toBe(false)
+    expect(visible({ ...contentBox, height: 1200 })).toBe(false)
+    expect(visible({ ...contentBox, y: -400 })).toBe(false)
+  })
+
+  it('恢复 100% 后内容中心与扣除浮层后的区域中心重合', () => {
+    const fit = fitViewportToContent({ ...request, minScale: 1, maxScale: 1 })!
+    expect(fit.scale).toBe(1)
+    expect(center(screenBox(fit.scale, fit.pan, contentBox))).toEqual(center(safeArea))
+  })
+})
+
 describe('按内容适配: fitViewportToContent', () => {
   it('没有元素时退化为按画板适配: 缩放与原 useCanvasScale 一致, 平移归零', () => {
     const result = fit(null)
@@ -85,6 +108,21 @@ describe('按内容适配: fitViewportToContent', () => {
     expect(result!.pan).toEqual({ x: 0, y: 0 })
     expect(result!.fitBox).toEqual({ x: 0, y: 0, width: 1200, height: 800 })
     expect(result!.exceedsArtboard).toBe(false)
+  })
+
+  it('画板内内容按实测安全区适配，不误标为越界', () => {
+    const contentBox = { x: 160, y: 70, width: 880, height: 214 }
+    const result = fitViewportToContent({
+      ...LIMITS,
+      layout: LAYOUT,
+      canvasSize: CANVAS,
+      contentBox,
+      safeArea: { x: 60, y: 60, width: 720, height: 550 },
+      margin: 14,
+    })!
+    expect(result.exceedsArtboard).toBe(false)
+    expect(result.fitBox).toEqual(contentBox)
+    expect(result.scale).toBeCloseTo(692 / 880)
   })
 
   it('元素都在画板内时行为与原先完全一致, 不把视图放大到内容', () => {

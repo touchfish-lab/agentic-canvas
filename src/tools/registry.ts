@@ -1,3 +1,11 @@
+import { spatialWarnings } from './insights/spatialWarnings'
+import {
+  checkMentionPlan,
+  mentionReceipt,
+  planFromTransaction,
+  type MentionScope,
+  type ScopedToolExecutionContext as ToolExecutionContext,
+} from './mention-scope'
 /**
  * Tool Registry · 接口(任务 3.2)+ 实现(任务 1.1,design M1-C/M1-D)。
  *
@@ -9,20 +17,20 @@
  *
  * ToolStorePort 与 ToolExecutionContext 已上移 `src/shared/tool-protocol.ts`
  * (M1-B:B 线 Runtime 接口需要描述执行上下文,跨线交界类型统一落 shared);
- * 此处 re-export 保持 `./registry` / `@tools/registry` 导入路径零改动。
+ * 工具层在此基础上可选注入本轮提及范围，调用方沿用原导入路径。
  */
 
 import type {
   DryRunResult,
   ToolCall,
   ToolDefinition,
-  ToolExecutionContext,
   ToolExecutionFailure,
   ToolExecutionResult,
 } from '../shared/tool-protocol'
 import { validateSchema } from './validate'
 
-export type { ToolExecutionContext, ToolStorePort } from '../shared/tool-protocol'
+export type { ToolExecutionContext }
+export type { ToolStorePort } from '../shared/tool-protocol'
 
 /** 工具处理器:校验已由 registry 完成,handler 只做业务与事务产出。 */
 export type ToolHandler = (
@@ -145,7 +153,9 @@ function abortToFailure(call: ToolCall, error: unknown): ToolExecutionFailure {
  * - dryRun 与 execute 共享同一查表与结构校验,函数形态 handler 无 dry-run 路径,
  *   对其调用 dryRun 返回 internal_error 错误结果。
  */
-export function createToolRegistry(): BuiltinToolRegistry {
+export function createToolRegistry(
+  getMentionScope?: (episode: string) => MentionScope | undefined,
+): BuiltinToolRegistry {
   const entries = new Map<string, RegistryEntry>()
 
   const register = (def: ToolDefinition, handler: RegisterableToolHandler): void => {
@@ -209,10 +219,55 @@ export function createToolRegistry(): BuiltinToolRegistry {
         return invalid
       }
       try {
-        const result =
+        const mentionScope = getMentionScope?.(ctx.episode) ?? ctx.mentionScope
+        const before = mentionScope && ctx.store.getDocument()
+        const appliedIds = new Set<string>()
+        if (mentionScope) {
+          const store = ctx.store
+          ctx = {
+            ...ctx,
+            mentionScope,
+            store: {
+              getDocument: () => store.getDocument(),
+              apply(transaction) {
+                if (mentionScope.restricted) {
+                  const violation = checkMentionPlan(
+                    planFromTransaction(transaction),
+                    store.getDocument(),
+                    mentionScope,
+                  )
+                  if (violation) throw new ToolExecutionAbort(violation)
+                }
+                // 场景重排等工具只返回新节点，级联删除以画布实际提交的结果为准。
+                const applied = store.apply(transaction)
+                for (const id of applied.affectedIds) appliedIds.add(id)
+                return applied
+              },
+            },
+          }
+        }
+        const executed =
           typeof entry.handler === 'function'
             ? await entry.handler(call.input, ctx)
             : await entry.handler.execute(call, ctx)
+        const result =
+          before && mentionScope && executed.ok && executed.transaction
+            ? mentionReceipt(executed, before, mentionScope, appliedIds)
+            : executed
+        if (
+          result.ok &&
+          ['create_elements', 'update_elements', 'arrange_elements', 'connect_elements'].includes(
+            entry.def.name,
+          )
+        ) {
+          const layoutWarnings = spatialWarnings(ctx.store.getDocument(), result.affectedIds)
+          return {
+            ...result,
+            output: { ...(typeof result.output === 'object' ? result.output : {}), layoutWarnings },
+            toolName: entry.def.name,
+            callId: call.callId,
+          }
+        }
         return { ...result, toolName: entry.def.name, callId: call.callId }
       } catch (error) {
         return abortToFailure(call, error)
@@ -247,8 +302,15 @@ export function createToolRegistry(): BuiltinToolRegistry {
         }
       }
       try {
+        const mentionScope = getMentionScope?.(ctx.episode) ?? ctx.mentionScope
+        if (mentionScope) ctx = { ...ctx, mentionScope }
         const outcome = await entry.handler.dryRun(call, ctx)
         if (outcome.kind === 'plan') {
+          if (mentionScope?.restricted) {
+            const violation = checkMentionPlan(outcome.plan, ctx.store.getDocument(), mentionScope)
+            if (violation)
+              return { kind: 'error', error: failureOf(call, 'execution_failed', violation) }
+          }
           return {
             kind: 'plan',
             plan: { ...outcome.plan, toolName: entry.def.name, callId: call.callId },

@@ -239,21 +239,17 @@
   background: #f87171;
 }
 
-/* 以输入区为锚点，避免回底按钮挤压对话列表。 */
+/* 回到底部按钮在输入区占用独立一行，消息滚动区域始终可读。 */
 .agent-composer {
   position: relative;
 }
 .scroll-to-bottom-wrap {
-  position: absolute;
-  bottom: calc(100% + 10px);
-  inset-inline: 0;
   display: flex;
+  flex-shrink: 0;
   justify-content: center;
-  pointer-events: none;
-  z-index: 2;
+  padding-bottom: 6px;
 }
 .scroll-to-bottom-btn {
-  pointer-events: auto;
   cursor: pointer;
   padding: 6px 14px;
   border-radius: 999px;

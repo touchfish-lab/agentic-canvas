@@ -1,3 +1,7 @@
+import { splitLabelExpressions } from '../layout/measure'
+import { connectorLabelFont } from '../layout/connectorGeometry'
+import { readableInk } from '../layout/domain'
+import { routeEdge } from '../layout/spatial'
 /**
  * 画布元素的 SVG 渲染组件(任务 6.1, M1-F, M2 交互与归因增强)
  *
@@ -23,7 +27,7 @@ import type {
   TextElement,
   TextElementStyle,
 } from '../../shared/element'
-import { computeBoundingBox, computeConnectorPathPoints } from '../../shared/geometry'
+import { computeBoundingBox } from '../../shared/geometry'
 import { displayImageSrc } from './imageSrc'
 import {
   lodDisplayText,
@@ -37,7 +41,7 @@ import {
   type ElementAttribution,
   formatAttributionBadge,
 } from '../attribution'
-import { resolveConnectorPath } from './connectorPath'
+import { connectorLabelBox, resolveConnectorPath } from './connectorPath'
 import {
   DEFAULT_CANVAS_VISUAL_THEME,
   FOCUS_PADDING,
@@ -101,13 +105,45 @@ function fitConstrainedFarFontSize(
 ): number {
   if (title === '' || compensated <= base) return compensated
   const usableWidth = Math.max(1, width - 16)
-  const visualEms = Math.min(
-    10,
-    Array.from(title).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.04 : 0.6), 0),
+  const visualEms = Array.from(title).reduce(
+    (sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.04 : 0.6),
+    0,
   )
   if (visualEms <= 0) return compensated
   const maxWithoutChop = Math.floor(usableWidth / visualEms)
   return Math.max(base, Math.min(compensated, maxWithoutChop))
+}
+
+// 远景卡片按每行原文计算字号，确保放大后的正文仍可留在原框内。
+function farBodyFontSize(text: string, width: number, height: number, base: number, cap: number) {
+  if (!text.includes('\n')) return undefined
+  const lines = text.split(/\r?\n/)
+  let size = Math.min(cap, Math.floor((height - 12) / (lines.length * 1.35)))
+  for (const line of lines) {
+    const ems = Array.from(line).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.05 : 0.7), 0)
+    if (ems > 0) size = Math.min(size, Math.floor((width - 16) / ems))
+  }
+  return size >= Math.max(base, 18) ? size : undefined
+}
+
+// 浏览器可在逗号、斜杠之后折行。把短公式和矩阵维度作为一个行内盒，旧卡片过窄时仍可折行。
+function labelContent(text: string) {
+  if (!text.includes('[') && !text.includes('(')) return text
+  const parts = splitLabelExpressions(text)
+  if (parts.length === 1) return text
+  return (
+    <span style={{ minWidth: 0 }}>
+      {parts.map((part, index) =>
+        index % 2 ? (
+          <span key={index} style={{ display: 'inline-block', maxWidth: '100%' }}>
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
+    </span>
+  )
 }
 
 function ElementLabel({
@@ -153,19 +189,27 @@ function ElementLabel({
   readonly opacity?: number
   readonly lod?: CanvasLod
   readonly viewportScale?: number
-  /** 远景图形标签约束在节点内并单行省略, 避免反色文字溢出底色块 */
+  /** 远景图形标签约束在节点内，空间不足时仅显示标题。 */
   readonly constrainToNode?: boolean
 }) {
   const isFar = lod === 'far'
-  const display = lodDisplayText(text, lod)
-  const singleLine = isFar && constrainToNode
+  const fullText = lodDisplayText(text, 'near')
   const farCompensated = lodLabelFontSize(fontSize, viewportScale, lod)
+  const constrained = isFar && constrainToNode
+  const bodySize = constrained
+    ? farBodyFontSize(fullText, width, height, fontSize, farCompensated)
+    : undefined
+  const singleLine = constrained && bodySize === undefined
+  const display = lod === 'near' || bodySize !== undefined ? fullText : lodDisplayText(text, lod)
+  const content = singleLine ? display : labelContent(display)
+  // 近景的表达式行内盒也属于屏上排版。沿用导出器的全文还原机制，三个档位都保留原始纯文本。
+  const restoreText = lod !== 'near' || typeof content !== 'string'
   const labelFontSize = isFar
     ? singleLine
       ? fitConstrainedFarFontSize(display, width, fontSize, farCompensated)
-      : farCompensated
+      : (bodySize ?? farCompensated)
     : fitFontSize(display, width, height, fontSize)
-  const labelScale = singleLine ? 1 : lodLabelScale(fontSize, viewportScale, lod)
+  const labelScale = constrained ? 1 : lodLabelScale(fontSize, viewportScale, lod)
   const labelWidth = Math.max(1, width * labelScale)
   const labelHeight = Math.max(1, height * labelScale)
   // 远景放大以对齐边为锚点: 左对齐固定左边缘、右对齐固定右边缘, 仅居中时向两侧扩展
@@ -188,17 +232,19 @@ function ElementLabel({
     >
       <div
         data-role="element-label"
-        data-lod-full-text={lod === 'near' ? undefined : text}
-        data-lod-font-size={lod === 'near' ? undefined : fitFontSize(text, width, height, fontSize)}
+        data-lod-full-text={restoreText ? fullText : undefined}
+        data-lod-font-size={
+          lod === 'near' ? undefined : fitFontSize(fullText, width, height, fontSize)
+        }
         style={{
           width: '100%',
           height: '100%',
           boxSizing: 'border-box',
           padding: height <= 42 ? '2px 8px' : '6px 8px',
-          display: 'flex',
+          // 固定文字列的可用宽度，避免长标识符的最小内容宽度把行首挤出内边距。
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr)',
           alignItems: 'center',
-          justifyContent:
-            align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start',
           textAlign: align,
           fontSize: labelFontSize,
           fontFamily:
@@ -233,8 +279,11 @@ function ElementLabel({
               : 'none',
           lineHeight: 1.35,
           overflow: 'hidden',
-          overflowWrap: 'break-word',
-          wordBreak: 'break-word',
+          overflowWrap: 'anywhere',
+          wordBreak: 'normal',
+          // 多段文本超过浏览器的均衡折行上限时，逐段避开末行孤字。
+          textWrapStyle: fullText.includes('\n') ? 'pretty' : 'balance',
+          lineBreak: 'strict',
           whiteSpace: 'pre-wrap',
         }}
       >
@@ -251,7 +300,7 @@ function ElementLabel({
             {display}
           </span>
         ) : (
-          display
+          content
         )}
       </div>
     </foreignObject>
@@ -315,11 +364,13 @@ function TextElementView({
 
 /** 图形元素: 按 shapeKind 渲染矩形/椭圆/菱形/三角形/六边形/星形, 标签居中 */
 function ShapeElementView({
+  backdrop,
   element,
   canvasTheme,
   lod,
   viewportScale,
 }: {
+  readonly backdrop?: boolean
   readonly element: ShapeElement
   readonly canvasTheme: CanvasVisualTheme
   readonly lod: CanvasLod
@@ -337,7 +388,7 @@ function ShapeElementView({
   const fill =
     style.fill ??
     (canvasTheme.wireframe ? 'transparent' : (kindTheme.fill ?? canvasTheme.shapeDefaultFill))
-  const textColor = style.color ?? kindTheme.color ?? canvasTheme.textColor
+  const textColor = readableInk(fill, style.color ?? kindTheme.color ?? canvasTheme.textColor)
 
   let shapeNode: ReactNode
   switch (element.shapeKind) {
@@ -430,7 +481,8 @@ function ShapeElementView({
           filter: `var(--canvas-shape-filter, ${canvasTheme.shapeShadow ?? 'drop-shadow(0 2px 6px rgba(15, 23, 42, 0.06))'})`,
         }
 
-  const insetY = height <= 42 ? 2 : 4
+  const diamond = element.shapeKind === 'diamond'
+  const insetY = diamond ? height * 0.25 : height <= 42 ? 2 : 4
   const shapeAlign =
     style.textAlign === 'left' || style.textAlign === 'right' || style.textAlign === 'center'
       ? style.textAlign
@@ -445,10 +497,10 @@ function ShapeElementView({
       {element.text !== '' && (
         <ElementLabel
           text={element.text}
-          x={x + 4}
+          x={x + (diamond ? width * 0.25 : 4)}
           y={y + insetY}
-          width={width - 8}
-          height={height - insetY * 2}
+          width={diamond ? width * 0.5 : width - 8}
+          height={backdrop ? Math.min(32, height - 8) : height - insetY * 2}
           fontSize={style.fontSize ?? 14}
           fontWeight={shapeWeight}
           color={textColor}
@@ -517,7 +569,7 @@ function ConnectorElementView({
   const endMarkerId = `connector-arrow-end-${element.id}`
   const hasLabel = lod !== 'far' && element.text !== undefined && element.text !== ''
   const labelText = element.text ?? ''
-  const labelWidth = labelText === '' ? 0 : Math.min(220, Math.max(36, labelText.length * 11 + 16))
+  const labelBox = connectorLabelBox(mid, labelText)
   // 远景导出近景化元数据:连线自身记录线宽与标签几何 / 主题色,标签组不渲染但仍可重建
   const farConnectorMetadata =
     lod === 'far'
@@ -526,7 +578,7 @@ function ConnectorElementView({
           'data-lod-connector-label': labelText,
           'data-lod-connector-mid-x': String(mid.x),
           'data-lod-connector-mid-y': String(mid.y),
-          'data-lod-connector-label-width': String(labelWidth),
+          'data-lod-connector-label-width': String(labelBox.width),
           'data-lod-connector-label-bg': canvasTheme.connectorLabelBg,
           'data-lod-connector-label-border': canvasTheme.connectorLabelBorder,
           'data-lod-connector-label-text': canvasTheme.connectorLabelText,
@@ -594,10 +646,7 @@ function ConnectorElementView({
         <g data-role="connector-label-group" style={{ cursor: 'pointer' }}>
           <rect
             data-role="connector-label-bg"
-            x={mid.x - labelWidth / 2}
-            y={mid.y - 20}
-            width={labelWidth}
-            height={20}
+            {...labelBox}
             rx={6}
             fill={canvasTheme.connectorLabelBg}
             stroke={canvasTheme.connectorLabelBorder}
@@ -608,9 +657,7 @@ function ConnectorElementView({
             x={mid.x}
             y={mid.y - 6}
             textAnchor="middle"
-            fontSize={12}
-            fontFamily="'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
-            fontWeight={500}
+            {...connectorLabelFont}
             fill={canvasTheme.connectorLabelText}
           >
             {element.text}
@@ -672,6 +719,7 @@ function AttributionBadgeView({
 }
 
 export interface ElementViewProps {
+  readonly backdrop?: boolean
   readonly element: CanvasElement
   readonly elements: Readonly<Record<string, CanvasElement>>
   readonly highlighted: boolean
@@ -692,6 +740,7 @@ export interface ElementViewProps {
  * 单个元素的渲染入口(含高亮/聚焦瞬态视觉与可选归因角标)，按元素级 memo 避免拖拽单节点时全画布重绘
  */
 function ElementViewBase({
+  backdrop,
   element,
   elements,
   highlighted,
@@ -721,6 +770,7 @@ function ElementViewBase({
   } else if (element.type === 'shape') {
     content = (
       <ShapeElementView
+        backdrop={backdrop}
         element={editing ? { ...element, text: '' } : element}
         canvasTheme={canvasTheme}
         lod={lod}
@@ -737,12 +787,7 @@ function ElementViewBase({
     // 结构不变量保证两端存在;渲染层遇到缺口时跳过该连线, 不崩溃
     if (fromElement && toElement) {
       // 审查整改 5.7: 单次计算折线路径点列并复用于视图与包围盒
-      connectorPoints = computeConnectorPathPoints(
-        fromElement,
-        toElement,
-        element.fromAnchor ?? 'auto',
-        element.toAnchor ?? 'auto',
-      )
+      connectorPoints = routeEdge(element, elements)
       content = (
         <ConnectorElementView
           element={editing ? { ...element, text: '' } : element}
@@ -846,6 +891,7 @@ function ElementViewBase({
 
 function areElementViewPropsEqual(prev: ElementViewProps, next: ElementViewProps): boolean {
   if (
+    prev.backdrop !== next.backdrop ||
     prev.element !== next.element ||
     prev.lod !== next.lod ||
     prev.viewportScale !== next.viewportScale ||
@@ -864,7 +910,7 @@ function areElementViewPropsEqual(prev: ElementViewProps, next: ElementViewProps
   }
   if (prev.element.type === 'connector' && next.element.type === 'connector') {
     return (
-      prev.elements[prev.element.fromId] === next.elements[next.element.fromId] &&
+      prev.elements === next.elements &&
       prev.elements[prev.element.toId] === next.elements[next.element.toId]
     )
   }

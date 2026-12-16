@@ -196,3 +196,90 @@ describe('update_elements / delete_elements', () => {
     expect(ctx.store.getDocument().elements[sceneEl!.id]).toBeDefined()
   })
 })
+
+it('同批扩宽 0、2 列时试算与执行均按最终列边界推移，尺寸与样式同事务保留', async () => {
+  const { registry, ctx } = setup()
+  const created = await registry.execute(
+    {
+      callId: 'create-cols',
+      toolName: 'create_elements',
+      input: {
+        elements: Array.from({ length: 5 }, (_, i) => ({
+          kind: 'shape',
+          tempId: 'tmp-s' + i,
+          text: '列' + i,
+          position: { x: i * 164, y: 84 },
+          size: { width: 140, height: 80 },
+        })),
+      },
+    },
+    ctx,
+  )
+  if (!created.ok) throw new Error(created.message)
+  const ids = created.affectedIds
+  const call = {
+    toolName: 'update_elements',
+    callId: 'resize-cols',
+    input: {
+      updates: [
+        { elementId: ids[2], size: { width: 300, height: 80 }, style: { fill: '#EEEEFF' } },
+        { elementId: ids[0], size: { width: 400, height: 80 } },
+      ],
+    },
+  }
+  const dry = await registry.dryRun(call, ctx)
+  if (dry.kind !== 'plan') throw new Error('未收到试算计划')
+  const positions = () => ids.map((id) => ctx.store.getDocument().elements[id]!.position.x)
+  expect(positions()).toEqual([0, 164, 328, 492, 656])
+  const expected = [0, 424, 588, 912, 1076]
+  const planned = new Map(dry.plan.updates.map((n) => [n.id, n.data?.position]))
+  expect(ids.map((id) => planned.get(id))).toEqual(expected.map((x) => ({ x, y: 84 })))
+  const result = await registry.execute(call, ctx)
+  if (!result.ok) throw new Error(result.message)
+  expect(positions()).toEqual(expected)
+  expect(ctx.store.getDocument().elements[ids[2]!]).toMatchObject({
+    size: { width: 300 },
+    style: { fill: '#EEEEFF' },
+  })
+  expect(result.transaction?.operations).toHaveLength(5)
+  expect(new Set(result.affectedIds).size).toBe(5)
+})
+
+it('只改字号也按新行高扩容，试算和执行都为下一行留出净空', async () => {
+  const { registry, ctx } = setup()
+  const result = await registry.execute(
+    {
+      toolName: 'create_elements',
+      callId: 'font-size-create',
+      input: {
+        elements: ['校验订单\n核对金额\n发起审批', '下一步'].map((text, index) => ({
+          kind: 'shape',
+          tempId: 'tmp-card-' + index,
+          text,
+          position: { x: 0, y: index * 106 },
+          size: { width: 160, height: 82 },
+        })),
+      },
+    },
+    ctx,
+  )
+  if (!result.ok) throw new Error(result.message)
+  const [card, next] = result.affectedIds
+  const call = {
+    toolName: 'update_elements',
+    callId: 'font-size-update',
+    input: { updates: [{ elementId: card, style: { fontSize: 24 } }] },
+  }
+  const preview = await registry.dryRun(call, ctx)
+  if (preview.kind !== 'plan') throw new Error('未收到试算计划')
+  expect(ctx.store.getDocument().elements[card!]!.size.height).toBe(82)
+  const updated = await registry.execute(call, ctx)
+  if (!updated.ok) throw new Error(updated.message)
+  const el = ctx.store.getDocument().elements[card!]!
+  expect(el.size.height).toBeGreaterThanOrEqual(3 * 24 * 1.35 + 20)
+  expect(ctx.store.getDocument().elements[next!]!.position.y).toBeGreaterThanOrEqual(
+    el.size.height + 16,
+  )
+  expect(preview.plan.updates.find((u) => u.id === card)?.data?.size).toEqual(el.size)
+  expect(updated.transaction?.operations).toHaveLength(2)
+})

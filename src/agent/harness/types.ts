@@ -48,6 +48,7 @@ export type HarnessEvent =
       readonly input: string
       /** 重试发起的轮次:输入与上一轮相同,消费方不应再记一条「用户消息」 */
       readonly retry?: boolean
+      readonly mentionedIds?: readonly string[]
       readonly images?: readonly AgentImage[]
     }
   | { readonly kind: 'episode-started'; readonly turnId: string; readonly episode: string }
@@ -160,11 +161,12 @@ export interface AgentHarnessDeps {
   readonly initialLastInput?: {
     readonly text: string
     readonly images?: readonly AgentImage[]
+    readonly mentionedIds?: readonly string[]
   }
   /** 本轮开始前的 session 历史;真实 provider 用于多轮上下文。 */
   readonly history?: () => readonly AgentHistoryMessage[]
   /** 本轮画布上下文;真实 provider 作为 system 注入。 */
-  readonly context?: () => ContextSnapshot | undefined
+  readonly context?: (mentionedIds?: readonly string[]) => ContextSnapshot | undefined
   /** 工具执行前的策略门禁;返回拒绝时不会调用 executeTool,模型会看到可重试错误。 */
   readonly guardToolCall?: (
     call: ToolCall,

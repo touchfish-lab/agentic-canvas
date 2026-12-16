@@ -7,6 +7,8 @@ import type { CanvasElement, ConnectorElement } from '../../shared/element'
 import type { ToolCall } from '../protocol'
 import { createBuiltinToolRegistry } from '../builtin'
 import { createCanvasStore } from '../../canvas/store'
+import { routeEdge, overlaps } from '../../canvas/layout/spatial'
+import { resolveConnectorPath, connectorLabelBox } from '../../canvas/renderer/connectorPath'
 import { createTempIdScope } from '../temp-id'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
 
@@ -216,6 +218,77 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
     expect(allInSafeBounds(elements)).toBe(true)
     const connectors = elements.filter((el): el is ConnectorElement => el.type === 'connector')
     expect(connectors.every((c) => c.style.pathStyle === 'bezier')).toBe(true)
+  })
+
+  it('radial 遇到九角色多向关系回路时将节点散布成无重叠关系网', async () => {
+    const { store, registry, ctx } = setup()
+    const roleNames = [
+      '唐僧',
+      '孙悟空',
+      '猪八戒',
+      '沙僧',
+      '白龙马',
+      '观音',
+      '如来',
+      '二郎神',
+      '牛魔王',
+    ]
+    const relations: [number, number][] = [
+      [0, 1],
+      [0, 2],
+      [0, 3],
+      [1, 2],
+      [1, 5],
+      [1, 7],
+      [1, 8],
+      [2, 3],
+      [3, 4],
+      [5, 6],
+      [6, 7],
+      [7, 1],
+      [8, 1],
+    ]
+    const result = await registry.execute(
+      call({
+        layout: 'radial',
+        elements: [
+          ...roleNames.map((text, index) => ({ kind: 'shape', tempId: 'tmp-role-' + index, text })),
+          ...relations.map(([from, to], index) => ({
+            kind: 'connector',
+            tempId: 'tmp-relation-' + index,
+            fromTempId: 'tmp-role-' + from,
+            toTempId: 'tmp-role-' + to,
+            text: '关系' + index,
+          })),
+        ],
+      }),
+      ctx,
+    )
+    if (!result.ok) throw new Error(result.message)
+    const map = store.getDocument().elements
+    const elements = Object.values(map)
+    const nodes = elements.filter((item) => item.type === 'shape')
+    expect(nodes).toHaveLength(9)
+    expect(hasAnyOverlap(nodes)).toBe(false)
+    const centers = nodes.map((node) => ({
+      x: node.position.x + node.size.width / 2,
+      y: node.position.y + node.size.height / 2,
+    }))
+    expect(new Set(centers.map((point) => point.x)).size).toBeGreaterThanOrEqual(6)
+    expect(new Set(centers.map((point) => point.y)).size).toBeGreaterThanOrEqual(5)
+    expect(allInSafeBounds(elements)).toBe(true)
+    const labels = elements
+      .filter((item) => item.type === 'connector')
+      .map((link) => {
+        const { mid } = resolveConnectorPath(link, routeEdge(link, map))
+        const { x, y, width, height } = connectorLabelBox(mid, link.text!)
+        return { position: { x, y }, size: { width, height } }
+      })
+    expect(labels).toHaveLength(relations.length)
+    for (const [index, label] of labels.entries()) {
+      expect(nodes.some((node) => overlaps(label, node))).toBe(false)
+      expect(labels.slice(0, index).some((other) => overlaps(label, other))).toBe(false)
+    }
   })
 
   it('layered-tb 与 grid 均能在安全区内零重叠排布（含环路安全破环）', async () => {

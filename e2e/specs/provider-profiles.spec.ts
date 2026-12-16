@@ -122,7 +122,7 @@ test('@F8.6 跨服务商切换只列已启用模型，刷新后保留选择', as
   }
   await page.goto('/')
   const trigger = page.getByTestId('model-config-trigger')
-  await expect(trigger).toContainText('离线演示')
+  await expect(trigger).toContainText('local-b')
   await trigger.click()
   const menu = page.getByTestId('model-config-popover')
   await expect(menu.getByRole('option')).toHaveCount(3)

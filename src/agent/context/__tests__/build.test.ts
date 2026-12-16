@@ -134,6 +134,7 @@ describe('buildCanvasContext', () => {
     const right = buildTextElement({ x: 900, y: 100 }, '右')
     const connector: ConnectorElement = {
       id: 'conn-lr',
+      text: 'T7 取消续费',
       type: 'connector',
       fromId: left.id,
       toId: right.id,
@@ -174,6 +175,7 @@ describe('buildCanvasContext', () => {
     })
     expect(contextConnector?.from).toBe(left.id)
     expect(contextConnector?.to).toBe(right.id)
+    expect(contextConnector?.text).toBe('T7 取消续费')
     // connector 的几何是 (0,0) 投影盒,排序必须用两端中点:它正好落在线段中央
     expect(context.nearby[0]?.id).toBe(connector.id)
   })

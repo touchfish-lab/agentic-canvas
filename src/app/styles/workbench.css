@@ -770,7 +770,8 @@
   top: 50%;
   bottom: auto;
   transform: translate(-50%, -50%);
-  width: clamp(280px, calc(var(--workbench-command-bar-area) - 76px), 620px);
+  /* 左侧工具岛宽约 44px，外边距 16px，两侧对称留出 72px。 */
+  width: clamp(280px, calc(var(--workbench-command-bar-area) - 144px), 620px);
 }
 
 .workspace-body[data-drawer-covers-stage='true'] .workbench-slot-command-bar {
@@ -861,6 +862,7 @@
 
 .command-bar-collapsed-pill {
   display: inline-flex;
+  max-width: min(100%, 24em);
   align-items: center;
   gap: 7px;
   height: 36px;
@@ -878,6 +880,12 @@
     border-color 140ms ease,
     background 140ms ease,
     transform 140ms ease;
+}
+
+.command-bar-collapsed-pill > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .command-bar-collapsed-pill:hover {
@@ -1035,8 +1043,8 @@
   box-shadow: none;
 }
 
-/* 让底部指令栏的 @ 提及 / / 技能 / + 菜单锚定到整个指令框顶部上方，不压住 textarea */
-.app-shell .canvas-command-bar .ctx-add-wrap {
+/* 抽屉以包含模型行的 .agent-composer 为定位基准，底栏使用 .command-bar-shell。 */
+.composer-shell .ctx-add-wrap {
   position: static;
 }
 
@@ -1308,6 +1316,18 @@
   margin: 0;
 }
 
+/* 编辑器的基础样式由组件内联提供。保留主题纸面与墨色，仅在改字时突出编辑边界。 */
+[data-editing-element] .inline-text-editor {
+  caret-color: currentColor;
+  border-color: currentColor !important;
+  outline: 3px solid #14b8a6 !important;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px white,
+    0 8px 24px rgb(15 23 42 / 28%),
+    inset 0 0 0 3px rgb(255 255 255 / 18%) !important;
+}
+
 .workspace-body .selection-toolbar-wrap {
   right: var(--workbench-drawer-inset, 0px);
   max-width: calc(100% - var(--workbench-drawer-inset, 0px) - 24px);
@@ -1345,6 +1365,9 @@
   z-index: 26;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  width: max-content;
   gap: 10px;
   padding: 8px 12px;
   border-radius: 12px;
@@ -1352,9 +1375,17 @@
   background: rgba(24, 15, 19, 0.94);
   color: #fee2e2;
   font-size: 13px;
-  white-space: nowrap;
+  text-align: center;
   box-shadow: 0 12px 30px rgba(239, 68, 68, 0.24);
   backdrop-filter: blur(14px);
+}
+
+.delete-guard-card[data-over-drawer='true'] {
+  z-index: 36;
+}
+
+.workspace-body:has(.delete-guard-card[data-over-drawer='true']) .right-tab-body {
+  margin-top: var(--guard-drawer-gap, 0px);
 }
 
 .app-shell[data-theme='light'] .delete-guard-card {
@@ -1365,10 +1396,12 @@
 
 .delete-guard-label {
   font-weight: 600;
+  text-wrap: balance;
 }
 
 .delete-guard-actions {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 6px;
 }
@@ -1391,32 +1424,20 @@
   color: inherit;
 }
 
+/* 依次避开缩放条、选区和快捷键提示，给左侧工具栏留出空间。 */
 .workbench-slot-health-capsule {
-  right: calc(20px + var(--workbench-drawer-inset, 0px));
-  bottom: 20px;
+  right: calc(18px + var(--workbench-drawer-inset, 0px));
+  top: var(--health-top, 84px);
+  max-width: calc(100% - var(--workbench-drawer-inset, 0px) - 88px);
   pointer-events: none;
   z-index: 32;
 }
 
-/* 抽屉展开或窄视口下，体检胶囊移至画布右上角空闲区，避免遮挡底部居中指令栏与折叠胶囊 */
-.workspace-body[data-drawer-open='true'] .workbench-slot-health-capsule {
-  top: 14px;
-  bottom: auto;
-  right: calc(18px + var(--workbench-drawer-inset, 0px));
-}
-
+/* 抽屉覆盖舞台时沿用快捷键提示的完整工作区宽度。 */
 .workspace-body[data-drawer-covers-stage='true'] .workbench-slot-health-capsule {
-  top: 14px;
-  bottom: auto;
   right: 18px;
-}
-
-@media (max-width: 1180px) {
-  .workbench-slot-health-capsule {
-    top: 14px;
-    bottom: auto;
-    right: calc(18px + var(--workbench-drawer-inset, 0px));
-  }
+  max-width: calc(100% - 88px);
+  z-index: 36;
 }
 
 .health-capsule {
@@ -1424,7 +1445,7 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  max-width: min(460px, calc(100vw - var(--workbench-drawer-inset, 0px) - 36px));
+  max-width: min(460px, 100%);
   padding: 8px 12px;
   border-radius: 999px;
   border: 1px solid rgba(245, 158, 11, 0.48);
@@ -1465,6 +1486,8 @@
 }
 
 .health-capsule-breakdown {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   color: #fbbf24;
   white-space: nowrap;
@@ -3127,10 +3150,26 @@
 }
 
 .ctx-chip.is-mention {
+  flex: 0 0 auto;
+  max-width: min(100%, 24em);
   border-color: color-mix(in srgb, var(--ac-ai, #3a6b5c) 32%, transparent);
   background: var(--ac-ai-soft, #ebf3f0);
   color: var(--ac-ai, #3a6b5c);
   cursor: default;
+}
+
+.ctx-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ctx-chip.is-selection,
+.ctx-chip-remove,
+.ctx-chip-icon {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .app-shell[data-theme='dark'] .ctx-chip.is-skill {

@@ -13,6 +13,7 @@ export type AgentSessionEvent =
   | (BaseEvent & {
       readonly kind: 'user'
       readonly text: string
+      readonly mentionedIds?: readonly string[]
       readonly images?: readonly AgentImage[]
       /** 标记为运行中实时 Steering 纠偏消息，避免被当作整轮重试的原始输入 */
       readonly isSteer?: true
@@ -90,6 +91,7 @@ export type AgentSessionEventInput =
       readonly kind: 'user'
       readonly turnId: string
       readonly text: string
+      readonly mentionedIds?: readonly string[]
       readonly images?: readonly AgentImage[]
       readonly isSteer?: true
     }

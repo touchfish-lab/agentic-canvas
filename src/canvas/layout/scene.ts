@@ -7,6 +7,7 @@ import { layoutMindmap } from './mindmap'
 import { layoutProductMindmap } from './productMindmap'
 import { layoutProductPoster } from './productPoster'
 import { layoutTimeline } from './timeline'
+import { layoutSequence } from './sequence'
 import { layoutEditorialPoster } from './editorialPoster'
 import type { SceneLayout, SceneSpec } from './types'
 import { validateSceneSpec } from './validate'
@@ -19,6 +20,8 @@ export function layoutScene(spec: SceneSpec): SceneLayout {
       return layoutComparisonTable(spec)
     case 'timeline':
       return layoutTimeline(spec)
+    case 'sequence':
+      return layoutSequence(spec)
     case 'editorial-poster':
       return layoutEditorialPoster(spec)
     case 'mindmap':

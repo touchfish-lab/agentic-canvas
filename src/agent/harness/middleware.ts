@@ -124,3 +124,65 @@ export function shouldRequireDestructiveDeleteConfirm(
     plannedDeleteCount !== undefined ? plannedDeleteCount : countDeleteTargets(call)
   return effectiveCount >= DESTRUCTIVE_DELETE_THRESHOLD
 }
+
+// 用目标集合识别交替工具造成的震荡。新建元素没有稳定 ID，按内容识别重复批次。
+function editKey({ toolName, input }: ToolCall) {
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+  const field = (item: unknown, key: string) =>
+    item && typeof item === 'object' ? (item as Record<string, unknown>)[key] : undefined
+  let targets: unknown[]
+  switch (toolName) {
+    case 'create_elements': {
+      const labels = list(input.elements).map((item) => [field(item, 'kind'), field(item, 'text')])
+      return labels.some(([, text]) => text) ? JSON.stringify(['create', input.layout, labels]) : ''
+    }
+    case 'update_elements':
+      targets = [
+        ...list(input.updates).map((item) => field(item, 'elementId')),
+        ...list(input.highlightPath),
+      ]
+      break
+    case 'arrange_elements':
+    case 'delete_elements':
+      targets = list(input.elementIds)
+      break
+    case 'connect_elements':
+      targets = list(input.connections).flatMap((item) => [
+        field(item, 'fromId'),
+        field(item, 'toId'),
+      ])
+      break
+    default:
+      return null
+  }
+  const ids = [...new Set(targets.filter((v): v is string => typeof v === 'string' && !!v))].sort()
+  return ids.length ? JSON.stringify(ids) : ''
+}
+
+export function turnConvergence() {
+  const repeats = new Map<string, number>()
+  let edits = 0
+  return (call: ToolCall, result: ToolExecutionResult) => {
+    const key = editKey(call)
+    if (key === null) return { stop: false, result, reason: '' }
+    edits++
+    const count = key ? (repeats.get(key) ?? 0) + 1 : 0
+    if (count) repeats.set(key, count)
+    const stop = count >= 8 || edits >= 24
+    const reason =
+      count >= 8
+        ? '反复修改同一批元素，已停止本轮，请确认后继续。'
+        : '本轮已执行 24 次元素编辑，已停止本轮，请确认后继续。'
+    const hint =
+      (count >= 6 ? '相同目标已多次调整' : '本轮已执行多次元素编辑') +
+      '，请合并修改，用一次批量更新或整理收尾，并说明仍存在的问题。'
+    return {
+      stop,
+      reason,
+      result:
+        result.ok && (count >= 6 || edits >= 20)
+          ? { ...result, summary: (result.summary ?? '') + ' ' + (stop ? reason : hint) }
+          : result,
+    }
+  }
+}

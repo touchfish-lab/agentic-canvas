@@ -268,8 +268,7 @@ export function ModelConfigSelect({
       : fallbackLabel
   const hasMockOption =
     !hasConfiguredModels ||
-    (isMock &&
-      onModeChange !== undefined &&
+    (onModeChange !== undefined &&
       (modeOptions === undefined || modeOptions.some((option) => option.value === 'mock')))
   const popoverClass = [
     'composer-select-popover',
