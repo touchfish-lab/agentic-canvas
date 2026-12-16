@@ -152,6 +152,27 @@ describe('computeExportRegion 取景计算（#294）', () => {
     expect(single.region.width).toBeGreaterThanOrEqual(64)
   })
 
+  it('自适应和仅选中都为选区外障碍物造成的绕行长标签留白（#330）', () => {
+    const edge: ConnectorElement = {
+      ...connector('edge', 'a', 'b'),
+      fromAnchor: 'bottom',
+      toAnchor: 'top',
+      text: '需要申请人重新上传个人身份证件与授权文件后进行人工审核',
+    }
+    const drawing = doc(
+      shape('a', -170, 80, 140, 80),
+      shape('b', -170, 450, 140, 80),
+      shape('outside', 17, 265, 140, 80),
+      edge,
+    )
+    // #330 中实际下载的背景框左沿为 -518，右沿由是否导出第三张卡片决定。
+    const content = computeExportRegion(drawing, 'content', [], BOARD)!
+    const selection = computeExportRegion(drawing, 'selection', ['a', 'b'], BOARD)!
+    expect(content.region).toEqual({ x: -550, y: 48, width: 739, height: 514 })
+    expect(selection.region).toEqual({ x: -550, y: 48, width: 552, height: 514 })
+    expect(selection.onlyElementIds).toEqual(['a', 'b', 'edge'])
+  })
+
   it('仅选中但只选了连线或没有选中时返回 null', () => {
     expect(computeExportRegion(document, 'selection', [], BOARD)).toBeNull()
     expect(computeExportRegion(document, 'selection', ['link'], BOARD)).toBeNull()

@@ -4,8 +4,8 @@
  * 职责归属: 成员 A (画布引擎与协同通道)
  */
 
-import { computeConnectorPathPoints } from '../shared/geometry'
-import { resolveConnectorPath } from './renderer/connectorPath'
+import { routeEdge } from './layout/spatial'
+import { connectorLabelBox, resolveConnectorPath } from './renderer/connectorPath'
 import { contrastRatio, parseColor } from './interactions/placeholderColor'
 import type { CanvasDocument, CanvasElement } from '../shared/element'
 import type { AttributedTransaction } from '../shared/transaction'
@@ -390,7 +390,6 @@ export function computeExportRegion(
     )
   }
 
-  // 与 ElementView 使用同一套路径、弧长中点和近景标签几何，不使用连线的占位坐标。
   let left = Infinity,
     top = Infinity,
     right = -Infinity,
@@ -406,18 +405,13 @@ export function computeExportRegion(
       include(el.position.x, el.position.y, el.size.width, el.size.height)
       continue
     }
-    const from = document.elements[el.fromId]
-    const to = document.elements[el.toId]
-    if (!from || !to) continue
-    const { bbox, mid } = resolveConnectorPath(
-      el,
-      computeConnectorPathPoints(from, to, el.fromAnchor, el.toAnchor),
-    )
+    if (!document.elements[el.fromId] || !document.elements[el.toId]) continue
+    // 选区外的障碍物和其他连线也会改变原图的路径与标签落点，过滤仅用于决定输出内容。
+    const { bbox, mid } = resolveConnectorPath(el, routeEdge(el, document.elements))
     include(bbox.x, bbox.y, bbox.width, bbox.height)
     if (el.text) {
-      // 文字可超出 220px 的底框，按近景字号为长标签留足空间。
-      const width = Math.max(36, el.text.length * 12 + 16)
-      include(mid.x - width / 2, mid.y - 20, width, 20)
+      const label = connectorLabelBox(mid, el.text)
+      include(label.x, label.y, label.width, label.height)
     }
   }
   if (!Number.isFinite(left)) return mode === 'content' ? { region: boardRegion } : null
