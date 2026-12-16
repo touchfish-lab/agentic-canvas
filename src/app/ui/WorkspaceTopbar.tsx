@@ -285,10 +285,11 @@ export function WorkspaceTopbar({
             className={`topbar-text-btn attribution-lens-btn${attributionEnabled ? ' active' : ''}`}
             data-testid="attribution-toggle-btn"
             aria-pressed={attributionEnabled}
-            title="显示或隐藏每个元素的创建来源标记（我 / AI / 协作者）"
+            title="按操作者归属染色与统计（我 / AI / 协作者）"
+            aria-label="归属：按操作者归属染色与统计"
             onClick={onToggleAttribution}
           >
-            来源
+            归属
           </button>
         )}
 

@@ -225,3 +225,25 @@ describe('选中连线浮动精修工具条与 App 原子事务闭环（#238）'
     })
   })
 })
+
+it('绕行连线的双击回退只命中可见路径，不会点到原直线的空白段', () => {
+  const a = buildShapeElement({ x: 100, y: 240 }, 'rectangle', '左')
+  const b = buildShapeElement({ x: 350, y: 240 }, 'rectangle', '中')
+  const c = buildShapeElement({ x: 600, y: 240 }, 'rectangle', '右')
+  const edge = buildConnectorElement(a, c, 'right', 'left', '通过')
+  const store = createCanvasStore()
+  store.applyTransaction(buildUserCreateTransaction([a, b, c, edge]))
+  const onEdge = vi.fn()
+  const onBlank = vi.fn()
+  const { container } = render(
+    <CanvasView store={store} onElementDoubleClick={onEdge} onCanvasDoubleClick={onBlank} />,
+  )
+  const svg = container.querySelector('svg')!
+  const label = container.querySelector('[data-role="connector-label-bg"]')!
+  const y = Number(label.getAttribute('y')) + 20
+  expect(y).toBeLessThan(240)
+  fireEvent.doubleClick(svg, { clientX: 300, clientY: y })
+  expect(onEdge).toHaveBeenCalledWith(edge.id)
+  fireEvent.doubleClick(svg, { clientX: 300, clientY: 280 })
+  expect(onBlank).toHaveBeenCalledWith({ x: 300, y: 280 })
+})

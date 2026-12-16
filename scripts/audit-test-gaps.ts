@@ -119,9 +119,9 @@ const MUTATION_PROBES: readonly MutationProbe[] = [
     description: 'AgentHarness 连续相同工具错误死循环熔断器',
     file: 'src/agent/harness/harness.ts',
     target:
-      "if (consecutiveErrorCount >= this.maxConsecutiveToolErrors) {\n                const errMessage = result.ok ? '' : result.message\n                loopDetectedMessage =",
+      "if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {\n                const errMessage = result.ok ? '' : result.message\n                loopDetectedMessage =",
     replacement:
-      "if (false && consecutiveErrorCount >= this.maxConsecutiveToolErrors) {\n                const errMessage = result.ok ? '' : result.message\n                loopDetectedMessage =",
+      "if (decision.stop) {\n                const errMessage = result.ok ? '' : result.message\n                loopDetectedMessage =",
     testFiles: ['src/agent/harness/__tests__/middleware-steering-guards.test.ts'],
   },
 ]

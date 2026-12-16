@@ -3,6 +3,7 @@
  * 取代落地页重复建议词的假 Skills 按钮，为真实模型与离线规划器提供可组合的结构化技能引导。
  */
 
+import { normalizeUserInput } from '../userInput'
 export interface CanvasSkill {
   readonly id: string
   readonly command: string
@@ -102,23 +103,23 @@ export function composePromptWithContext(input: {
   readonly skill?: CanvasSkill | null
   readonly mentionedElements?: readonly MentionedElementRef[]
 }): string {
-  const trimmed = input.text.trim()
+  const text = normalizeUserInput(input.text)
   const mentionLabels = (input.mentionedElements ?? [])
     .map((item) => item.label.trim())
     .filter((label) => label !== '')
   const mentionHeader = mentionLabels.length > 0 ? `针对元素 ${mentionLabels.join('、')}：` : ''
 
   if (input.skill) {
-    if (trimmed === '') {
+    if (text === '') {
       return mentionHeader === ''
         ? input.skill.defaultPrompt
         : `${mentionHeader}${input.skill.defaultPrompt}`
     }
-    return `${mentionHeader}${input.skill.promptPrefix}${trimmed}`
+    return `${mentionHeader}${input.skill.promptPrefix}${text}`
   }
 
-  if (trimmed === '' && mentionHeader !== '') {
+  if (text === '' && mentionHeader !== '') {
     return `${mentionHeader}请解释这些选中/提及元素的内容与结构`
   }
-  return `${mentionHeader}${trimmed}`
+  return `${mentionHeader}${text}`
 }

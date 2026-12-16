@@ -13,6 +13,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { createCanvasStore } from '../../canvas/store'
+import { createId } from '../../shared/id'
 import { createBuiltinToolRegistry } from '../builtin'
 import { ToolExecutionAbort, type ToolExecutionContext, type ToolStorePort } from '../registry'
 import { createTempIdScope } from '../temp-id'
@@ -62,6 +63,51 @@ const batchInput = {
 }
 
 describe('create_elements × 真实 CanvasStore(M1 首工具契约)', () => {
+  it('试算和提交均拒绝重复分区标题，保留独立的说明文字', async () => {
+    const registry = createBuiltinToolRegistry()
+    const store = createCanvasStore()
+    const ctx: ToolExecutionContext = {
+      actorId: 'agent-main',
+      episode: 'ep-section',
+      store: createStorePort(store),
+      tempIds: createTempIdScope(() => createId('el')),
+    }
+    const frame = {
+      kind: 'shape',
+      tempId: 'tmp-frame',
+      position: { x: 50, y: 50 },
+      size: { width: 540, height: 380 },
+      text: '交互手感 · 操作反馈',
+    }
+    const label = {
+      kind: 'text',
+      tempId: 'tmp-heading',
+      position: { x: 64, y: 62 },
+      size: { width: 150, height: 32 },
+      text: '交互手感',
+    }
+    const card = {
+      kind: 'shape',
+      tempId: 'tmp-card',
+      position: { x: 80, y: 150 },
+      size: { width: 220, height: 140 },
+      text: '撤销反馈',
+    }
+    const call = makeCall({ elements: [frame, label, card], avoidOverlap: false })
+    const error = { code: 'invalid_params', path: '/elements/1/text' }
+    expect(await registry.dryRun(call, ctx)).toMatchObject({ kind: 'error', error })
+    expect(await registry.execute(call, ctx)).toMatchObject(error)
+    expect(store.getDocument().elements).toEqual({})
+    const elements = [frame, { ...label, text: '共 3 条建议' }, card]
+    expect((await registry.execute(makeCall({ elements }), ctx)).ok).toBe(true)
+    const extra = { ...label, tempId: 'tmp-extra' }
+    expect(await registry.execute(makeCall({ elements: [extra] }), ctx)).toMatchObject({
+      code: 'invalid_params',
+      path: '/elements/0/text',
+    })
+    expect(Object.keys(store.getDocument().elements)).toHaveLength(3)
+  })
+
   it('文本+图形+连线批量创建成功,默认 style/shapeKind 满足 A 线结构不变量', async () => {
     const registry = createBuiltinToolRegistry()
     const store = createCanvasStore()

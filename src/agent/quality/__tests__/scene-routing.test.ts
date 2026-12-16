@@ -15,6 +15,53 @@ function call(elements: number, toolName = 'create_elements'): ToolCall {
 }
 
 describe('guardSceneRouting（创意自由 + 快捷模板双轨模式）', () => {
+  const login = {
+    callId: 'login',
+    toolName: 'create_scene',
+    input: {
+      template: 'sequence',
+      messages: Array.from({ length: 12 }, () => ({ from: 'A', to: 'B', text: '消息' })),
+    },
+  }
+
+  it.each([
+    ['绘制五角色时序交互图，清晰标出 1~8 步挑战码生成、签名校验与 Token 签发顺序。', 8],
+    ['时序图要求严格 6 步', 6],
+    ['时序图按 1～10 步编号', 10],
+    ['按 1 到 15 步标明顺序', 15],
+  ] as const)('新建时序场景遵守明示步数 %s', (input, count) => {
+    const result = guardSceneRouting(login, input)
+    if (result.ok) throw new Error('应要求按明示数量纠正')
+    expect(result.message).toContain('恰好 ' + count + ' 条')
+    expect(result.message).toContain('不同参与者')
+    const corrected = {
+      ...login,
+      input: {
+        ...login.input,
+        messages: Array.from({ length: count }, () => login.input.messages[0]),
+      },
+    }
+    expect(guardSceneRouting(corrected, input).ok).toBe(true)
+    expect(guardSceneRouting({ ...login, toolName: 'reflow_scene' }, input).ok).toBe(true)
+    expect(
+      guardSceneRouting({ ...login, input: { ...login.input, template: 'timeline' } }, input).ok,
+    ).toBe(true)
+  })
+
+  it.each([
+    '建议 1~8 步',
+    '控制在 1~8 步之间',
+    '1 到 8 步均可',
+    '控制在 5~8 步左右',
+    '1~8 步以内',
+    '无需严格 8 步',
+    '继续追加严格 2 步',
+    '按 11-18 步编号',
+    '画一张五角色时序图',
+    '至少 8 步',
+  ])('数量或范围不适用于新图硬约束时放行 %s', (input) => {
+    expect(guardSceneRouting(login, input).ok).toBe(true)
+  })
   it('不再硬拦截 create_elements，允许模型自由创作导图、架构图、时间线与横评', () => {
     const prompts = [
       '做一个林李大战时间线',

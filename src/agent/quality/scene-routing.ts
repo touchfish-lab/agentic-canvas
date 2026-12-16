@@ -8,6 +8,7 @@
  */
 
 import type { ToolCall } from '../../shared/tool-protocol'
+import type { CanvasSummary } from '../context/types'
 
 export type ToolGuardResult =
   | { readonly ok: true }
@@ -54,15 +55,69 @@ export function detectSuggestedSceneIntent(input: string): SceneIntent | undefin
   return matched
 }
 
-/**
- * 双轨放行门禁：不再强制拒绝 create_elements 自由创作。
- * 保留既有调用签名以兼容 Harness 装配与单测。
- */
+/** 只识别明确的连续编号或总数。建议区间、局部步骤引用沿用自由生成。 */
+function requestedSequenceSteps(input: string): number | undefined {
+  for (const clause of input.normalize('NFKC').split(/[，,。；;\n]/)) {
+    if (
+      /建议|大约|大概|左右|大致|尽量|最好|可选|可用|约为?\s*\d|以内|至少|至多|最多|不少于|不超过|任选|不必|无需|不要|不要求|范围|控制在|之间|上下|均可|即可/.test(
+        clause,
+      )
+    )
+      continue
+    const count =
+      /(?:严格(?:按|限制为)?|恰好|正好|共计?|总计|限定为|固定为|必须是|只(?:能)?用|分为)\s*(\d{1,2})\s*步/.exec(
+        clause,
+      )
+    const numbered = /(?<![\d.])1\s*[~至到–—-]\s*(\d{1,2})\s*步/.exec(clause)
+    const steps = Number((count ?? numbered)?.[1])
+    if (steps >= 1 && steps <= 40) return steps
+  }
+  return undefined
+}
+
+/** 明确要求续画原有时序时，拦下会脱离原生命线的新图，向模型反馈可直接使用的追加入口。 */
 export function guardSceneRouting(
-  _call: ToolCall,
-  _input: string,
+  call: ToolCall,
+  input: string,
   createdBefore = 0,
+  sequence?: CanvasSummary['sequence'],
 ): ToolGuardResult {
   void createdBefore
+  if (call.toolName !== 'create_elements' && call.toolName !== 'create_scene') return { ok: true }
+  const append = /追加|补充|新增|添加|加上|接着|继续|补上|再加|扩展/.test(input)
+  const inSequence = /时序|生命线|角色.{0,4}(?:纵列|列对齐)|原图.{0,8}消息/.test(input)
+  const separate = /另(?:起|建|画|外)|单独|独立|泳道图|矩阵图|便签|说明卡|新建|新图|图外|旁注/.test(
+    input,
+  )
+  if (sequence && append && inSequence && !separate) {
+    return {
+      ok: false,
+      code: 'invalid_params',
+      message:
+        '请沿已有时序图追加，调用 reflow_scene，sceneId=' +
+        sequence.sceneId +
+        '，appendMessages 只传新增消息，from 和 to 使用参与者原名 ' +
+        sequence.participants.join('、') +
+        '，text 省略序号。',
+    }
+  }
+  if (!append && call.toolName === 'create_scene' && call.input.template === 'sequence') {
+    const steps = requestedSequenceSteps(input)
+    const messages = call.input.messages
+    if (steps && Array.isArray(messages) && messages.length !== steps) {
+      return {
+        ok: false,
+        code: 'invalid_params',
+        message:
+          '用户明确要求 ' +
+          steps +
+          ' 步，当前有 ' +
+          messages.length +
+          ' 条。请重新提交 create_scene，messages 恰好 ' +
+          steps +
+          ' 条，保留原角色和关键顺序。每条 from 和 to 须为不同参与者，角色内部操作并入相邻消息，text 省略序号。',
+      }
+    }
+  }
   return { ok: true }
 }

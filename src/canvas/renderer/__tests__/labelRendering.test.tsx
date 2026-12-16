@@ -1,0 +1,110 @@
+import { cleanup, render } from '@testing-library/react'
+import { afterEach, expect, it } from 'vitest'
+import type { ShapeElement } from '../../../shared/element'
+import { createBuiltinToolRegistry } from '../../../tools/builtin'
+import type { ToolExecutionContext } from '../../../tools/registry'
+import { createTempIdScope } from '../../../tools/temp-id'
+import { normalizeLabel } from '../../layout/measure'
+import { createCanvasStore } from '../../store'
+import { ElementView } from '../ElementView'
+import { resolveLod } from '../lod'
+
+afterEach(cleanup)
+
+it('画布标签保留代码、路径、转义文字和带属性的标签', () => {
+  const source = [
+    '`<br>`',
+    '``<br/>``',
+    '```html\n<Br />\n```',
+    '~~~html\n<BR>\n~~~',
+    'const line = "<br>"',
+    "value.split('<br>')",
+    'C:\\new',
+    '\\<br>',
+    '<br title="说明">',
+    '\\\\n',
+  ].join(' ')
+  expect(normalizeLabel(source)).toBe(source)
+  expect(normalizeLabel('甲<BR>乙<br/>丙<Br />丁\\n戊')).toBe('甲\n乙\n丙\n丁\n戊')
+})
+
+it('创建与更新写入真实换行，拒绝只有换行的更新', async () => {
+  const store = createCanvasStore()
+  const registry = createBuiltinToolRegistry()
+  const context: ToolExecutionContext = {
+    actorId: 'agent',
+    episode: 'labels',
+    store: {
+      apply: (tx) => store.applyTransaction(tx),
+      getDocument: () => store.getDocument(),
+    },
+    tempIds: createTempIdScope(() => crypto.randomUUID()),
+  }
+  const element = {
+    kind: 'shape',
+    tempId: 'tmp-review',
+    shapeKind: 'diamond',
+    position: { x: 100, y: 100 },
+    size: { width: 200, height: 120 },
+    text: '评审会 <BR> 通过?',
+  }
+  const created = await registry.execute(
+    { callId: 'create', toolName: 'create_elements', input: { elements: [element] } },
+    context,
+  )
+  if (!created.ok) throw new Error(created.message)
+  const elementId = created.affectedIds[0]!
+  const current = () => store.getDocument().elements[elementId]
+  expect(current()).toMatchObject({ text: '评审会 \n 通过?' })
+  const update = (text: string) =>
+    registry.execute(
+      {
+        callId: crypto.randomUUID(),
+        toolName: 'update_elements',
+        input: { updates: [{ elementId, text }] },
+      },
+      context,
+    )
+  expect((await update('甲<br />乙 `<BR>`')).ok).toBe(true)
+  expect(current()).toMatchObject({ text: '甲\n乙 `<BR>`' })
+  expect((await update('<br>')).ok).toBe(false)
+  expect(current()).toMatchObject({ text: '甲\n乙 `<BR>`' })
+})
+
+it('旧卡片切换行数和缩放时保留换行样式，远景正文按空间显示', () => {
+  const at = (text: string, scale: number, width: number) => {
+    const element: ShapeElement = {
+      type: 'shape',
+      id: 'card',
+      shapeKind: 'rectangle',
+      position: { x: 0, y: 0 },
+      size: { width, height: 126 },
+      text,
+      style: { fontSize: 14 },
+    }
+    return (
+      <svg>
+        <ElementView
+          element={element}
+          elements={{ card: element }}
+          highlighted={false}
+          focused={false}
+          lod={resolveLod(scale)}
+          viewportScale={scale}
+        />
+      </svg>
+    )
+  }
+  const { container, rerender } = render(at('标题', 1, 240))
+  const label = container.querySelector<HTMLElement>('[data-role="element-label"]')!
+  expect(label.style.textWrapStyle).toBe('balance')
+  for (const scale of [0.86, 0.2, 1]) {
+    rerender(at('标题<BR>本地开发与国产算力注记', scale, 440))
+    expect(label.textContent).toBe('标题\n本地开发与国产算力注记')
+    expect(label.style.whiteSpace).toBe('pre-wrap')
+    expect(label.style.textWrapStyle).toBe('pretty')
+    expect(label.style.textWrap).toBe('')
+  }
+  rerender(at('标题<BR>本地开发与国产算力注记', 0.2, 130))
+  expect(label.textContent).toBe('标题')
+})

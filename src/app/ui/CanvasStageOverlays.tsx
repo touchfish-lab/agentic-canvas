@@ -8,7 +8,10 @@
  * - 首次进入工作台的快捷键引导轻提示 (ShortcutsHintToast)
  */
 
-import type { CSSProperties } from 'react'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
+import type { StageViewportBox } from './changeReceiptPlacement'
+import { ComposerDraftContext } from '../../agent/panel/useComposerDraft'
+import { formatDeletionCounts } from '../../agent/panel/deleteApproval'
 import type { Point } from '../../shared/element'
 import { ATTRIBUTION_PALETTE, type AttributionKind } from '../../canvas/attribution'
 import { formatShortcut, withShortcutHint } from '../shortcutLabel'
@@ -18,7 +21,9 @@ import { MinimizeIcon } from './icons'
 export interface DeleteGuardCardProps {
   readonly nodesCount: number
   readonly connectorsCount: number
-  readonly style: CSSProperties
+  readonly anchorRect: StageViewportBox | null
+  readonly stageSize: { readonly width: number; readonly height: number } | null
+  readonly drawerInset: number
   readonly onConfirm: () => void
   readonly onCancel: () => void
 }
@@ -26,31 +31,73 @@ export interface DeleteGuardCardProps {
 export function DeleteGuardCard({
   nodesCount,
   connectorsCount,
-  style,
+  anchorRect,
+  stageSize,
+  drawerInset,
   onConfirm,
   onCancel,
 }: DeleteGuardCardProps) {
+  const card = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  useLayoutEffect(() => {
+    const el = card.current
+    if (!el) return
+    const measure = () => {
+      const width = el.offsetWidth
+      const height = el.offsetHeight
+      setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  // 空间不足时在抽屉标签和正文之间给确认条留一行，不遮住发起本次操作的指令。
+  const margin = 12
+  const toolbar = 72
+  const minActionsWidth = 148
+  const freeWidth = (stageSize?.width ?? 0) - drawerInset
+  const overDrawer = drawerInset > 0 && freeWidth < toolbar + minActionsWidth + margin
+  const inset = overDrawer ? 0 : drawerInset
+  const leftInset = overDrawer ? Math.max(toolbar, freeWidth + margin) : toolbar
+  const maxWidth = `calc(100% - ${inset + leftInset + margin}px)`
+  // 删除确认条跟随待删除区域，独立于底部停靠的改动回执。
+  const left =
+    !overDrawer && anchorRect && stageSize
+      ? Math.max(
+          leftInset,
+          Math.min(
+            anchorRect.left + (anchorRect.width - size.width) / 2,
+            freeWidth - size.width - margin,
+          ),
+        )
+      : `calc((100% - ${inset}px + ${leftInset - margin}px) / 2)`
+  const above = anchorRect ? anchorRect.top - size.height - margin : toolbar
+  const top = anchorRect && above < toolbar ? anchorRect.top + anchorRect.height + margin : above
   return (
     <div
+      ref={card}
       className="delete-guard-card"
+      data-over-drawer={overDrawer}
       data-testid="delete-guard"
       role="alertdialog"
       aria-label="批量删除保护确认"
-      style={style}
+      style={{
+        left,
+        transform: typeof left === 'string' ? 'translateX(-50%)' : undefined,
+        maxWidth,
+        top: overDrawer
+          ? 'var(--hint-top, 72px)'
+          : `clamp(var(--hint-top, 72px), ${top}px, calc(var(--guard-limit, 100%) - ${size.height}px))`,
+      }}
       onPointerDown={(event) => event.stopPropagation()}
     >
       <span className="delete-guard-label">
-        将删除 {nodesCount} 个元素 · 级联 {connectorsCount} 条连线
+        {formatDeletionCounts({ nodesCount, connectorsCount })}
       </span>
       <div className="delete-guard-actions">
-        <button
-          type="button"
-          className="delete-guard-btn confirm"
-          data-testid="delete-guard-confirm"
-          onClick={onConfirm}
-        >
-          确认删除
-        </button>
         <button
           type="button"
           className="delete-guard-btn cancel"
@@ -58,6 +105,14 @@ export function DeleteGuardCard({
           onClick={onCancel}
         >
           取消
+        </button>
+        <button
+          type="button"
+          className="delete-guard-btn confirm"
+          data-testid="delete-guard-confirm"
+          onClick={onConfirm}
+        >
+          确认删除
         </button>
       </div>
     </div>
@@ -183,6 +238,7 @@ export interface CanvasContextMenuProps {
   readonly canvasPoint: Point
   readonly onEditText: (id: string) => void
   readonly onDuplicateTarget: (id: string) => void
+  readonly optimizeDisabled?: boolean
   readonly onOptimizeWithAi: () => void
   readonly onViewAudit: (id: string) => void
   readonly onDeleteTarget: (id: string) => void
@@ -200,6 +256,7 @@ export function CanvasContextMenu({
   canvasPoint,
   onEditText,
   onDuplicateTarget,
+  optimizeDisabled,
   onOptimizeWithAi,
   onViewAudit,
   onDeleteTarget,
@@ -208,6 +265,7 @@ export function CanvasContextMenu({
   onFitViewport,
   onResetHundred,
 }: CanvasContextMenuProps) {
+  const attachment = useContext(ComposerDraftContext)?.textAttachment
   return (
     <div
       className="canvas-context-menu"
@@ -241,6 +299,9 @@ export function CanvasContextMenu({
             type="button"
             role="menuitem"
             className="canvas-context-item"
+            data-testid="canvas-context-optimize"
+            disabled={optimizeDisabled || attachment?.reading}
+            title={attachment?.file ? '本次优化将附带 ' + attachment.file.name : undefined}
             onClick={onOptimizeWithAi}
           >
             交由 AI 优化

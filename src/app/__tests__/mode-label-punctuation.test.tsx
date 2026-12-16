@@ -40,7 +40,7 @@ describe('模式名括号一致性(issue #164)', () => {
     expect(trigger.getAttribute('aria-label')).toContain(model)
   })
 
-  it('输入区和菜单使用全角括号，切到在线模型后底部快捷菜单只聚焦真实模型', async () => {
+  it('输入区和菜单使用全角括号，切到在线模型后仍可返回离线演示', async () => {
     render(<App autoSyncProviderSettings={false} />)
     const trigger = screen.getByTestId('model-config-trigger')
     expect(trigger).toHaveTextContent(MOCK_OPTION_LABEL)
@@ -53,7 +53,7 @@ describe('模式名括号一致性(issue #164)', () => {
       expect(screen.getByTestId('model-config-trigger')).toHaveTextContent('gpt-4o-mini'),
     )
     fireEvent.click(screen.getByTestId('model-config-trigger'))
-    expect(screen.queryByRole('option', { name: /Mock/ })).toBeNull()
+    expect(screen.getByRole('option', { name: /Mock/ })).toHaveAttribute('aria-selected', 'false')
     expect(screen.getByRole('option', { name: /gpt-4o-mini/ })).toBeTruthy()
   })
 

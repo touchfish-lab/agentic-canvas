@@ -41,7 +41,7 @@ export interface AgentPanelDeps {
   /** 元素引用定位:ids 为被点击引用指向的元素 ID。 */
   readonly onHighlight: (ids: readonly string[]) => void
   /** 当前画布上下文(每次 turn 取一次);找不到时返回 undefined。 */
-  readonly context?: () => ContextSnapshot | undefined
+  readonly context?: (mentionedIds?: readonly string[]) => ContextSnapshot | undefined
   /** 可选附加 Harness 插件（含 beforeToolCall / afterToolCall 中间件）。 */
   readonly plugins?: readonly HarnessPlugin[]
   /** 可选单轮最大步数上限覆盖（默认不限制）。 */
@@ -101,6 +101,8 @@ export interface ExecutionRecordEntry {
   readonly toolName: string
   readonly episode: string
   readonly turnId?: string
+  /** 同轮重试比对与搜索词提取共用原始引用，不显示完整参数。 */
+  readonly input?: Readonly<Record<string, unknown>>
   /** 入参摘要(JSON 截断展示) */
   readonly inputSummary: string
   readonly status: 'running' | 'success' | 'failure'

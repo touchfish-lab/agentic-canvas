@@ -279,15 +279,17 @@ test.describe('F9 体验巡查修复回归 · issue #165 供应商请求失败�
       },
     ]
 
+    let requests = 0
     let seen = 0
     for (const [index, testCase] of cases.entries()) {
       const where = `【${testCase.label}】`
       proxy.replyWith(testCase.reply)
       await sendPromptInRightAgent(page, `第 ${index + 1} 次请求`)
       seen += 1
+      requests += testCase.label === '服务端故障' ? 2 : 1
 
       await expect(bubbles, where).toHaveCount(seen)
-      await expect.poll(() => proxy.calls.length, where).toBe(seen)
+      await expect.poll(() => proxy.calls.length, where).toBe(requests)
       const bubble = bubbles.last()
       await expect(bubble.getByText(testCase.headline), `${where}可读文案`).toBeVisible()
       await expect(bubble.getByText(testCase.suggestion), `${where}建议动作`).toBeVisible()
@@ -298,6 +300,7 @@ test.describe('F9 体验巡查修复回归 · issue #165 供应商请求失败�
       await expect(bubble.getByRole('button', { name: '重试' }), where).toHaveCount(1)
     }
     expect(proxy.calls).toEqual([
+      'POST /api/openai/chat/completions',
       'POST /api/openai/chat/completions',
       'POST /api/openai/chat/completions',
       'POST /api/openai/chat/completions',

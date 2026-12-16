@@ -5,7 +5,7 @@
  * - 运行中：同一轮只渲染一行覆盖刷新的瞬态状态 `exec-live-status`（「正在调用 {toolName}…（第 k 步）」）；
  * - 完成后：每轮默认折叠为一行摘要 `exec-episode-summary`（「N 次工具调用 · 影响 M 个元素 · 撤回此轮」），
  *   点击或聚焦后按 Enter 展开/收起该轮全部 `RecordCard`；
- * - 含失败调用的轮次默认展开，错误码、自纠提示与出错位置直接可见；
+ * - 摘要标注尚未解决的失败或已自动修正，展开后显示原始诊断；
  * - 已撤回的轮次在摘要上标注「已撤回」，折叠态下可直接点击「撤回此轮」无需展开；
  * - 展开后的卡片保留「受影响元素」可点击高亮 Chip、默认折叠的「查看结果」与「入参」明细。
  */
@@ -176,6 +176,9 @@ export const EpisodeExecutionGroup = memo(function EpisodeExecutionGroup({
             </span>
           )}
           {summary.hasFailure && <span className="exec-episode-fail-badge">含失败</span>}
+          {!summary.hasFailure && records.some((record) => record.status === 'failure') && (
+            <span>已自动修正</span>
+          )}
           {isReverted && <span className="exec-reverted-badge">已撤回</span>}
         </button>
 

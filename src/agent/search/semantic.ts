@@ -109,7 +109,10 @@ export function createHttpEmbeddingProvider(
         throw new EmbeddingUnavailableError(message, response.status)
       }
 
-      const payload = (await response.json()) as { embeddings?: unknown }
+      const payload = (await response.json()) as { embeddings?: unknown; fallback?: unknown }
+      if (payload.fallback === 'keyword') {
+        throw new EmbeddingUnavailableError('向量服务暂时不可用，已使用本地检索')
+      }
       if (!Array.isArray(payload.embeddings) || payload.embeddings.length !== texts.length) {
         throw new EmbeddingUnavailableError('向量服务返回条目数量不匹配')
       }

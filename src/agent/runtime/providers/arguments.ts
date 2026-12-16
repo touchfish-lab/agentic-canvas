@@ -2,6 +2,13 @@
 
 import { ProviderRequestError } from './errors'
 
+/** 仅由工具参数解析抛出，区分可拆批恢复的错误与普通 HTTP 502。 */
+export class ToolArgumentsJsonError extends ProviderRequestError {
+  constructor(label: string, value: string) {
+    super(`${label} 返回的工具入参不是合法 JSON(可能被截断)`, 502, value.slice(0, 500))
+  }
+}
+
 /**
  * 兼容部分模型（如 DeepSeek V4.1 Flash）在长嵌套工具入参末尾偶发多吐出多余闭合大括号 `}` 的场景（#317）：
  * 按 JSON 字符串/转义规则扫描根对象首次平衡闭合位置，仅当闭合位置之后只剩空白与 `}` 时才返回剥离后的根对象前缀；
@@ -54,22 +61,11 @@ export function parseToolArguments(value: string, label: string): Record<string,
     parsed = JSON.parse(trimmed)
   } catch {
     const recovered = extractBalancedRootWithTrailingBraces(trimmed)
-    if (recovered !== null) {
-      try {
-        parsed = JSON.parse(recovered)
-      } catch {
-        throw new ProviderRequestError(
-          `${label} 返回的工具入参不是合法 JSON(可能被截断)`,
-          502,
-          value.slice(0, 500),
-        )
-      }
-    } else {
-      throw new ProviderRequestError(
-        `${label} 返回的工具入参不是合法 JSON(可能被截断)`,
-        502,
-        value.slice(0, 500),
-      )
+    if (recovered === null) throw new ToolArgumentsJsonError(label, value)
+    try {
+      parsed = JSON.parse(recovered)
+    } catch {
+      throw new ToolArgumentsJsonError(label, value)
     }
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {

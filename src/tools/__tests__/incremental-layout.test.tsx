@@ -1,0 +1,492 @@
+import { expect, it } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
+import { useCanvasUndo } from '../../app/useCanvasUndo'
+import { createCanvasStore } from '../../canvas/store'
+import { overlaps, routeEdge } from '../../canvas/layout/spatial'
+import { createBuiltinToolRegistry } from '../builtin'
+import { createMentionScope } from '../mention-scope'
+import { createTempIdScope } from '../temp-id'
+
+function call(input: Record<string, unknown>) {
+  return { toolName: 'create_elements', input, callId: 'insert' }
+}
+
+async function setup(input: Record<string, unknown>) {
+  const store = createCanvasStore()
+  const registry = createBuiltinToolRegistry()
+  let n = 0
+  const ctx = {
+    store: { getDocument: () => store.getDocument(), apply: store.applyTransaction.bind(store) },
+    actorId: 'agent',
+    episode: 'insert',
+    tempIds: createTempIdScope(() => 'el-' + ++n),
+  }
+  const seed = await registry.execute(call(input), { ...ctx, episode: 'first' })
+  if (!seed.ok) throw new Error(seed.message)
+  const before = store.getDocument()
+  const ids = seed.affectedIds
+  return { registry, ctx, store, ids, before }
+}
+
+async function insertAndRevert(
+  setupResult: Awaited<ReturnType<typeof setup>>,
+  input: ReturnType<typeof call>,
+) {
+  const { registry, ctx, store, before } = setupResult
+  const { result, unmount } = renderHook(() => useCanvasUndo(store))
+  const applied = await act(async () => registry.execute(input, ctx))
+  if (!applied.ok) throw new Error(applied.message)
+  expect(store.getSnapshot().transactions).toHaveLength(2)
+  const elements = store.getDocument().elements
+  act(() => result.current.undo())
+  expect(store.getDocument().elements).toEqual(before.elements)
+  act(() => result.current.redo())
+  expect(store.getDocument().elements).toEqual(elements)
+  act(() => {
+    expect(result.current.revertEpisode('insert').ok).toBe(true)
+  })
+  expect(store.getDocument().elements).toEqual(before.elements)
+  unmount()
+  return { elements, applied }
+}
+
+const weeks = ['W1-2 调研', 'W3-4 开发', 'W5-6 公开 Beta', 'W7-8 发布', 'W9-10 增长', 'W11-12 复盘']
+const roadmap = {
+  layout: 'roadmap',
+  elements: [
+    ...weeks.map((text, i) => ({ kind: 'shape', text, tempId: 'tmp-week-' + i })),
+    ...weeks.map((_, i) => ({ kind: 'text', text: '说明' + i, tempId: 'tmp-note-' + i })),
+  ],
+}
+
+it('原位修改连线标签与锚点，保留端点、旧 ID 和撤销记录', async () => {
+  const session = await setup(roadmap)
+  const { registry, ctx, before } = session
+  const edge = Object.values(before.elements).find((n) => n.type === 'connector')!
+  const change = { elementId: edge.id, text: '新标签', fromAnchor: 'bottom', toAnchor: 'top' }
+  const input = { toolName: 'update_elements', callId: 'relabel', input: { updates: [change] } }
+  const preview = await registry.dryRun(input, ctx)
+  expect(preview).toMatchObject({
+    kind: 'plan',
+    plan: { creates: [], deletes: [], updates: [{ id: edge.id }] },
+  })
+  const { elements, applied } = await insertAndRevert(session, input)
+  expect(applied.affectedIds).toEqual([edge.id])
+  expect(elements[edge.id]).toEqual({
+    ...edge,
+    text: '新标签',
+    fromAnchor: 'bottom',
+    toAnchor: 'top',
+  })
+})
+
+it.each([true, false])(
+  'W6 插单与原主线同高，旧批注随列顺延且主线改接，显式指定=%s',
+  async (explicit) => {
+    const session = await setup(roadmap)
+    const { registry, ctx, store, ids, before } = session
+    const anchor = before.elements[ids[2]!]!
+    const next = before.elements[ids[3]!]!
+    const milestone = { kind: 'shape', text: 'W6 PoC', tempId: 'tmp-poc' }
+    const input = call(
+      explicit
+        ? {
+            insertMode: 'roadmap',
+            elements: [
+              { ...milestone, anchorId: anchor.id },
+              { kind: 'text', text: '验证', tempId: 'tmp-detail' },
+            ],
+          }
+        : { elements: [{ ...milestone, position: next.position, size: next.size }] },
+    )
+    const preview = await registry.dryRun(input, ctx)
+    if (preview.kind !== 'plan') throw new Error(preview.error.message)
+    expect(store.getDocument()).toBe(before)
+    expect(ctx.tempIds.resolve('tmp-poc').kind).toBe('unbound')
+    const { elements, applied: result } = await insertAndRevert(session, input)
+    const inserted = elements[result.affectedIds[0]!]!
+    expect(inserted.position).toEqual(preview.plan.creates[0]!.data?.position)
+    expect(inserted.position.y).toBe(anchor.position.y)
+    expect(inserted.position.x).toBeGreaterThan(anchor.position.x + anchor.size.width)
+    expect(inserted.position.x + inserted.size.width).toBeLessThan(elements[next.id]!.position.x)
+    const originalEdge = ids[14]!
+    const newEdge = preview.plan.creates.find((n) => n.type === 'connector')!
+    expect(preview.plan.updates.find((u) => u.id === originalEdge)?.data?.toId).toBe(
+      preview.plan.creates[0]!.id,
+    )
+    expect(newEdge.data).toMatchObject({ fromId: preview.plan.creates[0]!.id, toId: next.id })
+    expect(elements[originalEdge]).toMatchObject({ fromId: anchor.id, toId: inserted.id })
+    expect(Object.values(elements)).toContainEqual(
+      expect.objectContaining({ fromId: inserted.id, toId: next.id }),
+    )
+    expect(result.output).toMatchObject({
+      layoutWarnings: [],
+      roadmapLinks: [
+        { id: originalEdge, fromId: anchor.id, toId: inserted.id },
+        { id: result.affectedIds[explicit ? 2 : 1], fromId: inserted.id, toId: next.id },
+      ],
+    })
+    for (const [index, id] of ids.slice(0, 6).entries()) {
+      const node = elements[id]!
+      expect(node.position.y).toBe(anchor.position.y)
+      expect(elements[ids[index + 6]!]!.position.x).toBe(node.position.x)
+      if (index <= 2) expect(node).toEqual(before.elements[id])
+      else expect(node.position.x).toBeGreaterThan(before.elements[id]!.position.x)
+    }
+  },
+)
+
+it('同向自动边与带标签的边复用为插单前后两段，撤回时恢复两条旧边', async () => {
+  const link = {
+    kind: 'connector',
+    fromTempId: 'tmp-week-2',
+    toTempId: 'tmp-week-3',
+    fromAnchor: 'right',
+    toAnchor: 'left',
+  }
+  const session = await setup({
+    layout: 'roadmap',
+    elements: [
+      ...roadmap.elements,
+      { ...link, tempId: 'tmp-default' },
+      { ...link, tempId: 'tmp-label', text: '满足放量条件' },
+      ...[3, 4].map((i) => ({
+        ...link,
+        tempId: 'tmp-tail-' + i,
+        fromTempId: 'tmp-week-' + i,
+        toTempId: 'tmp-week-' + (i + 1),
+      })),
+    ],
+  })
+  const { ids } = session
+  const input = call({
+    insertMode: 'roadmap',
+    elements: [{ kind: 'shape', text: 'W7-8 PoC', tempId: 'tmp-poc', anchorId: ids[2] }],
+  })
+  const { elements, applied } = await insertAndRevert(session, input)
+  const inserted = applied.affectedIds[0]
+  expect(elements[ids[13]!]).toMatchObject({ fromId: ids[2], toId: inserted, text: '满足放量条件' })
+  expect(elements[ids[12]!]).toMatchObject({ fromId: inserted, toId: ids[3] })
+  expect(applied.output).toMatchObject({
+    roadmapLinks: [
+      { id: ids[13], fromId: ids[2], toId: inserted, text: '满足放量条件' },
+      { id: ids[12], fromId: inserted, toId: ids[3], text: '' },
+    ],
+  })
+  const edges = Object.values(elements).filter((n) => n.type === 'connector')
+  expect(edges).toHaveLength(4)
+  for (const edge of edges) {
+    expect(new Set(routeEdge(edge, elements).map((p) => p.y)).size).toBe(1)
+  }
+})
+
+/** 复原折行工具的三列坐标，避免测试依赖创建时选择的列数。 */
+function foldedRoadmap() {
+  const steps = ['W0 立项', ...weeks].map((text, i) => {
+    const row = Math.floor(i / 3)
+    const column = row % 2 ? 2 - (i % 3) : i % 3
+    return {
+      kind: 'shape',
+      tempId: 'tmp-week-' + i,
+      text,
+      position: { x: 48 + 685 * column, y: 242 + 356 * row },
+      size: { width: 645, height: 142 },
+    }
+  })
+  const notes = steps.map((step, i) => ({
+    ...step,
+    kind: 'text',
+    tempId: 'tmp-note-' + i,
+    text: '卡点' + i,
+    position: { x: step.position.x, y: step.position.y - 178 },
+  }))
+  const edges = steps.slice(1).map((to, i) => {
+    const from = steps[i]!
+    const down = to.position.y > from.position.y
+    const reverse = to.position.x < from.position.x
+    return {
+      kind: 'connector',
+      tempId: 'tmp-edge-' + i,
+      fromTempId: from.tempId,
+      toTempId: to.tempId,
+      fromAnchor: down ? 'bottom' : reverse ? 'left' : 'right',
+      toAnchor: down ? 'top' : reverse ? 'right' : 'left',
+      style: { arrowEnd: true },
+    }
+  })
+  return setup({ elements: [...steps, ...notes, ...edges] })
+}
+
+it.each([1, 2, 3, 4, 5])(
+  '折行后按主线方向插入第 %i 段，附注随列移动且其他行原位',
+  async (index) => {
+    const session = await foldedRoadmap()
+    const { before, ids, ctx, registry } = session
+    const reverse = index >= 3
+    const anchorId = ids[index]!
+    const insert = call({
+      insertMode: 'roadmap',
+      elements: [
+        {
+          kind: 'shape',
+          text: 'W6 PoC',
+          tempId: 'tmp-poc',
+          ...(index === 4 ? {} : { anchorId }),
+        },
+        {
+          kind: 'text',
+          text: '交付风险',
+          tempId: 'tmp-detail',
+          ...(index === 4 ? { anchorId } : {}),
+        },
+      ],
+    })
+    const plan = await registry.dryRun(insert, ctx)
+    if (plan.kind !== 'plan') throw new Error(plan.error.message)
+    const { applied, elements } = await insertAndRevert(session, insert)
+    expect(applied.output).toMatchObject({ layoutWarnings: [] })
+    const inserted = elements[applied.affectedIds[0]!]!
+    expect(inserted.position).toEqual(plan.plan.creates[0]!.data?.position)
+    const source = elements[anchorId]!
+    const target = elements[ids[index + 1]!]!
+    expect(inserted.position.y).toBe(source.position.y)
+    expect(elements[applied.affectedIds[1]!]!.position).toEqual({
+      x: inserted.position.x,
+      y: inserted.position.y - 178,
+    })
+    const chain = [source, inserted]
+    if (source.position.y === target.position.y) chain.push(target)
+    if (reverse) chain.reverse()
+    for (const [i, node] of chain.entries())
+      if (i)
+        expect(node.position.x).toBeGreaterThan(chain[i - 1]!.position.x + chain[i - 1]!.size.width)
+    const edges = Object.values(elements).filter((el) => el.type === 'connector')
+    expect(edges).toHaveLength(7)
+    for (const [from, to] of [
+      [source, inserted],
+      [inserted, target],
+    ]) {
+      const edge = edges.find((el) => el.fromId === from!.id && el.toId === to!.id)!
+      if (from!.position.y === to!.position.y)
+        expect(new Set(routeEdge(edge, elements).map((p) => p.y)).size).toBe(1)
+      else expect(edge).toMatchObject({ fromAnchor: 'bottom', toAnchor: 'top' })
+    }
+    for (const [i, id] of ids.slice(0, 7).entries()) {
+      const node = elements[id]!
+      const noteId = ids[i + 7]!
+      expect(elements[noteId]!.position.x).toBe(node.position.x)
+      if (node.position.y !== source.position.y) {
+        expect(node).toEqual(before.elements[id])
+        expect(elements[noteId]).toEqual(before.elements[noteId])
+      }
+    }
+  },
+)
+
+async function setupLanes() {
+  const session = await setup({
+    layout: 'swimlane',
+    elements: [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        kind: 'text',
+        text: '阶段' + i,
+        tempId: 'tmp-title-' + i,
+      })),
+      ...Array.from({ length: 18 }, (_, i) => ({
+        kind: 'shape',
+        text: '单元格' + i,
+        tempId: 'tmp-cell-' + i,
+      })),
+    ],
+  })
+  const rows = [0, 1, 2].map((i) => session.ids.slice(5 + 6 * i, 11 + 6 * i))
+  return { ...session, rows }
+}
+
+it('泳道详情错列时标出出错位置及目标列各行的真实 ID，整批可复用原临时 ID 重试', async () => {
+  const { registry, ctx, store, before, rows } = await setupLanes()
+  const details = rows.flatMap((row, i) =>
+    [0, 1].map((j) => ({
+      kind: 'shape',
+      text: '详情' + i + '-' + j,
+      tempId: 'tmp-detail-' + i + '-' + j,
+      anchorId: row[i === 2 ? 3 : 4],
+    })),
+  )
+  const input = call({ insertMode: 'swimlane', elements: details })
+  const preview = await registry.dryRun(input, ctx)
+  const result = await registry.execute(input, ctx)
+  if (result.ok) throw new Error('错列详情写入了画布')
+  expect(result).toMatchObject({ code: 'invalid_params', path: '/elements/4/anchorId' })
+  expect(preview).toEqual({ kind: 'error', error: result })
+  expect(result.message).toContain('阶段3')
+  expect(result.message).toContain('整批重试')
+  rows.forEach((row, i) => expect(result.message).toContain('「单元格' + i * 6 + '」' + row[4]))
+  expect(store.getDocument()).toBe(before)
+  expect(store.getSnapshot().transactions).toHaveLength(1)
+  for (const detail of details) expect(ctx.tempIds.resolve(detail.tempId).kind).toBe('unbound')
+  for (const detail of details.slice(4)) detail.anchorId = rows[2]![4]
+  const retry = await registry.execute(input, ctx)
+  if (!retry.ok) throw new Error(retry.message)
+  expect(store.getSnapshot().transactions).toHaveLength(2)
+  const x = before.elements[rows[2]![4]!]!.position.x
+  for (const id of retry.affectedIds.slice(0, 6))
+    expect(store.getDocument().elements[id]!.position.x).toBe(x)
+})
+
+it('原第四列的 15 条详情随各自泳道展开，保持三层对应关系和原列间距', async () => {
+  const session = await setupLanes()
+  const { registry, ctx, store, rows, before } = session
+  const details = Array.from({ length: 15 }, (_, i) => ({
+    kind: 'shape',
+    text: '详情' + i,
+    tempId: 'tmp-detail-' + i,
+    anchorId: rows[i % 3]![4],
+  }))
+  const input = call({ insertMode: 'swimlane', elements: details })
+  const preview = await registry.dryRun(input, ctx)
+  if (preview.kind !== 'plan') throw new Error(preview.error.message)
+  expect(store.getDocument()).toBe(before)
+  expect(preview.plan.updates).toHaveLength(12)
+  const { elements, applied: result } = await insertAndRevert(session, input)
+  expect(result.output).toMatchObject({ layoutWarnings: [] })
+  for (const update of preview.plan.updates)
+    expect(elements[update.id]!.position).toEqual(update.data!.position)
+  for (const row of rows) {
+    for (const id of row) {
+      expect(elements[id]!.position.x).toBe(before.elements[id]!.position.x)
+      expect(elements[id]!.position.y).toBe(elements[row[0]!]!.position.y)
+    }
+  }
+  details.forEach((detail, i) => {
+    const target = elements[detail.anchorId!]!
+    const placed = elements[result.affectedIds[i]!]!
+    expect(placed.position).toEqual(preview.plan.creates[i]!.data?.position)
+    expect(placed.position.x).toBe(target.position.x)
+    expect(placed.position.y).toBeGreaterThan(target.position.y + target.size.height)
+    const next = rows[(i % 3) + 1]?.[0]
+    if (next)
+      expect(placed.position.y + placed.size.height).toBeLessThan(elements[next]!.position.y)
+  })
+})
+
+it('同列分批展开时从旧详情末尾追加，后续泳道带着旧详情整行顺延', async () => {
+  const { registry, ctx, store, rows, before } = await setupLanes()
+  const stacks = rows.map((row) => [row[4]!])
+  for (const [batch, indices] of [
+    [0, 1, 2],
+    [1, 1, 1],
+    [0, 1, 2],
+  ].entries()) {
+    const previous = store.getDocument().elements
+    const input = call({
+      insertMode: 'swimlane',
+      elements: indices.map((i, j) => ({
+        kind: 'shape',
+        anchorId: rows[i]![4],
+        text: '详情' + batch + '-' + j,
+        tempId: 'tmp-detail-' + batch + '-' + j,
+      })),
+    })
+    const preview = await registry.dryRun(input, ctx)
+    if (preview.kind !== 'plan') throw new Error(preview.error.message)
+    const result = await registry.execute(input, ctx)
+    if (!result.ok) throw new Error(result.message)
+    expect(result.output).toMatchObject({ layoutWarnings: [] })
+    const { elements } = store.getDocument()
+    for (const update of preview.plan.updates)
+      expect(elements[update.id]!.position).toEqual(update.data!.position)
+    if (batch === 1)
+      for (const id of [...rows[0]!, ...stacks[0]!]) expect(elements[id]).toEqual(previous[id])
+    indices.forEach((i, j) => {
+      const id = result.affectedIds[j]!
+      expect(elements[id]!.position).toEqual(preview.plan.creates[j]!.data?.position)
+      stacks[i]!.push(id)
+    })
+    for (const [i, row] of rows.entries()) {
+      const anchor = elements[row[4]!]!
+      for (const id of row)
+        expect(elements[id]!.position).toEqual({
+          x: before.elements[id]!.position.x,
+          y: anchor.position.y,
+        })
+      let end = anchor.position.y + anchor.size.height
+      for (const id of stacks[i]!.slice(1)) {
+        const card = elements[id]!
+        expect(card.position).toEqual({ x: anchor.position.x, y: end + 16 })
+        end = card.position.y + card.size.height
+      }
+      const next = rows[i + 1]?.[0]
+      if (next) expect(elements[next]!.position.y).toBeGreaterThanOrEqual(end + 24)
+    }
+  }
+})
+
+it('原行下方同列等宽卡片已有连线时保留原位，冲突时整批拒绝', async () => {
+  const { registry, ctx, store, rows } = await setupLanes()
+  const anchorId = rows[1]![4]!
+  const detail = { kind: 'shape', anchorId, text: '详情', tempId: 'tmp-detail' }
+  const first = await registry.execute(call({ insertMode: 'swimlane', elements: [detail] }), ctx)
+  if (!first.ok) throw new Error(first.message)
+  const link = await registry.execute(
+    {
+      toolName: 'connect_elements',
+      callId: 'link',
+      input: { connections: [{ fromId: anchorId, toId: first.affectedIds[0] }] },
+    },
+    ctx,
+  )
+  if (!link.ok) throw new Error(link.message)
+  const before = store.getDocument()
+  const input = call({ insertMode: 'swimlane', elements: [{ ...detail, tempId: 'tmp-next' }] })
+  const preview = await registry.dryRun(input, ctx)
+  const result = await registry.execute(input, ctx)
+  expect(result).toMatchObject({ ok: false, code: 'invalid_params' })
+  expect(preview).toEqual({ kind: 'error', error: result })
+  expect(store.getDocument()).toBe(before)
+})
+
+it('无效锚点、局部写保护或不明确的插入关系不给出计划，修正后可复用临时 ID', async () => {
+  const { registry, ctx, store, ids, before } = await setup(roadmap)
+  const shape = { kind: 'shape', text: 'W6 PoC', tempId: 'tmp-poc', anchorId: ids[2] }
+  for (const [insertMode, anchorId, restricted] of [
+    ['roadmap', 'missing', false],
+    ['swimlane', ids[1], false],
+    ['roadmap', ids[2], true],
+  ] as const) {
+    const input = call({ insertMode, elements: [{ ...shape, anchorId }] })
+    const scope = restricted ? createMentionScope('只改这里', [ids[2]!]) : undefined
+    const options = { ...ctx, mentionScope: scope }
+    const preview = await registry.dryRun(input, options)
+    const result = await registry.execute(input, options)
+    expect(result).toMatchObject({ ok: false, code: 'invalid_params' })
+    expect(preview).toEqual({ kind: 'error', error: result })
+    expect(store.getDocument()).toBe(before)
+    expect(ctx.tempIds.resolve('tmp-poc').kind).toBe('unbound')
+  }
+  const retry = await registry.execute(call({ insertMode: 'roadmap', elements: [shape] }), ctx)
+  expect(retry.ok).toBe(true)
+})
+
+it('普通自由布局插入同高的卡片不拆分已有连线', async () => {
+  const { registry, ctx, store, ids, before } = await setup(roadmap)
+  const target = before.elements[ids[3]!]!
+  const input = call({
+    avoidOverlap: true,
+    elements: [
+      {
+        kind: 'shape',
+        text: '独立说明',
+        tempId: 'tmp-free',
+        position: target.position,
+        size: target.size,
+      },
+    ],
+  })
+  const result = await registry.execute(input, ctx)
+  if (!result.ok) throw new Error(result.message)
+  const elements = store.getDocument().elements
+  expect(result.affectedIds).toHaveLength(1)
+  expect(overlaps(target, elements[result.affectedIds[0]!]!)).toBe(false)
+  for (const id of ids) expect(elements[id]).toEqual(before.elements[id])
+})

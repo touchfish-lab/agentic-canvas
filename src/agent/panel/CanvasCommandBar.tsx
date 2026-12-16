@@ -1,3 +1,6 @@
+import { normalizeUserInput } from '../userInput'
+import { editScope } from '../quality/edit-scope'
+import { useTextAttachment } from './TextAttachment'
 import { useComposerInput, useComposerDraft } from './useComposerDraft'
 import { WorkbenchControls, type WorkbenchModelProps } from './ComposerControls'
 /**
@@ -51,7 +54,12 @@ import { parseProviderFailureMessage } from '../runtime/providerErrors'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import { LAUNCHER_PASTE_PROMPT_PREFIX } from './commandBarPrompt'
 import { LiveExecutionStatusRow } from './ExecutionLog'
-import { deriveActiveTurnId, deriveLiveExecutionStatus, findLatestLiveFailure } from './sessionView'
+import {
+  deriveActiveTurnId,
+  deriveLiveExecutionStatus,
+  findLatestLiveFailure,
+  formatLiveExecutionStatus,
+} from './sessionView'
 import type { UseAgentHarnessResult } from './useAgentHarness'
 
 const LAUNCHER_PLACEHOLDER = '描述想画的流程图、架构图或思维导图，也可直接粘贴文档内容…'
@@ -126,7 +134,11 @@ export interface CanvasCommandBarHandle {
   /** 将画布拖入的元素 ID 去重追加为手动 `@` 引用 Chip（issue #198） */
   addMentionIds(ids: readonly string[]): void
   /** 以指定画布技能与精确问题元素集合提交指令（issue #196） */
-  submitWithSkillAndMentions(skillId: string, elementIds: readonly string[]): void
+  submitWithSkillAndMentions(
+    skillId: string | null,
+    elementIds: readonly string[],
+    text?: string,
+  ): void
 }
 
 /** 指令栏当前有效引用 Chip 集合变化快照，供画布计算同源上下文光圈（issue #198） */
@@ -230,6 +242,8 @@ export function CanvasCommandBar({
     setActiveSkill,
     mentionedElementIds: manualMentionIds,
     setMentionedElementIds: setManualMentionIds,
+    textAttachment,
+    prepareSubmission,
   } = useComposerDraft()
   const [imageError, setImageError] = useState<string | null>(null)
   const [launcherHint, setLauncherHint] = useState<string | null>(null)
@@ -252,6 +266,7 @@ export function CanvasCommandBar({
   }>({ key: '', ids: [] })
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const attachment = useTextAttachment(textAttachment)
   const importInputRef = useRef<HTMLInputElement>(null)
   const isCollapsed = !isEmptyCanvas && effectiveCollapsed
   const isMultiline = isEmptyCanvas || multilineExpanded
@@ -376,7 +391,7 @@ export function CanvasCommandBar({
     return live
   }, [activeDismissedIds, elementById, manualMentionIdSet, selectedIds])
 
-  // 提交时实际带给 Harness 的全部引用元素（选区 Chip + 手动 `@` Chip，去重保序）
+  // 指令栏展示的全部引用元素（选区与手动 @ 去重保序）。
   const effectiveReferencedElements = useMemo<readonly MentionedElementRef[]>(
     () => [...autoSelectionElements, ...manualMentionedElements],
     [autoSelectionElements, manualMentionedElements],
@@ -394,7 +409,8 @@ export function CanvasCommandBar({
     })
   }, [effectiveReferencedIds, onActiveContextRefsChange])
 
-  const composerBlocked = busy || locked || pendingApproval !== null
+  const composerBlocked =
+    busy || harness.preparing || locked || pendingApproval !== null || attachment.reading
   const inlineTrigger = composerBlocked ? null : detectInlineTrigger(input, true, caret)
   const triggerKey = inlineTriggerKey(inlineTrigger)
   const inlineActive = inlineTrigger !== null && dismissedTriggerKey !== triggerKey
@@ -485,37 +501,36 @@ export function CanvasCommandBar({
       attachedImages: readonly AgentImage[],
       referencedElements: readonly MentionedElementRef[],
     ) => {
-      if (isEmptyCanvas) onFirstPrompt?.(input.trim())
+      if (composerBlocked) return
+      const outgoing = prepareSubmission(promptText)
+      if (outgoing === null) return
       const activeIds = referencedElements.map((item) => item.id)
       const { token } = mentionTurnTracker.begin(activeIds)
       onMentionedIdsChange?.(activeIds)
-      setInput('')
-      pastedInLauncherRef.current = false
-      setImages([])
-      setActiveSkill(null)
-      setManualMentionIds([])
-      setDismissedTriggerKey(null)
-      setPopupMode('closed')
-      setImageError(null)
-      setLauncherHint(null)
-      setMultilineExpanded(false)
-      void send(promptText, attachedImages).finally(() => {
+      void send(outgoing.text, attachedImages, () => {
+        outgoing.consume()
+        if (isEmptyCanvas) onFirstPrompt?.(input.trim())
+        pastedInLauncherRef.current = false
+        setDismissedTriggerKey(null)
+        setPopupMode('closed')
+        setImageError(null)
+        setLauncherHint(null)
+        setMultilineExpanded(false)
+      }).finally(() => {
         if (mentionTurnTracker.isCurrent(token)) {
           onMentionedIdsChange?.([])
         }
       })
     },
     [
+      composerBlocked,
+      prepareSubmission,
       isEmptyCanvas,
       input,
       onFirstPrompt,
       mentionTurnTracker,
       onMentionedIdsChange,
       send,
-      setImages,
-      setInput,
-      setActiveSkill,
-      setManualMentionIds,
     ],
   )
 
@@ -542,9 +557,13 @@ export function CanvasCommandBar({
           return changed ? next : current
         })
       },
-      submitWithSkillAndMentions: (skillId: string, elementIds: readonly string[]) => {
+      submitWithSkillAndMentions: (
+        skillId: string | null,
+        elementIds: readonly string[],
+        text = '',
+      ) => {
         if (composerBlocked) return
-        const skill = findCanvasSkill(skillId) ?? null
+        const skill = skillId === null ? null : (findCanvasSkill(skillId) ?? null)
         const refs: MentionedElementRef[] = []
         const seen = new Set<string>()
         for (const id of elementIds) {
@@ -556,7 +575,7 @@ export function CanvasCommandBar({
           }
         }
         const composed = composePromptWithContext({
-          text: '',
+          text,
           skill,
           mentionedElements: refs,
         })
@@ -575,31 +594,39 @@ export function CanvasCommandBar({
   )
 
   const handleSubmit = () => {
-    if (pendingApproval !== null) return
+    if (pendingApproval !== null || locked || harness.preparing || attachment.reading) return
     if (busy) {
-      const steerText = input.trim()
-      if (steerText === '') return
-      if (steer(steerText)) {
+      if (input.trim() === '') return
+      if (steer(input)) {
         setInput('')
         setPopupMode('closed')
       }
       return
     }
-    const trimmed = input.trim()
+    const text = normalizeUserInput(input)
     // 仅当用户在破冰卡内粘贴文本或输入多行结构化文本时自动拼接转图前缀；
     // 短单行普通指令原样发送，且统一经 composePromptWithContext 保留技能前缀与元素提及头（issue #192 / #165）
     const shouldPrependLauncherPaste =
-      isEmptyCanvas && trimmed !== '' && (pastedInLauncherRef.current || input.includes('\n'))
+      isEmptyCanvas && text !== '' && (pastedInLauncherRef.current || input.includes('\n'))
     const effectiveText = shouldPrependLauncherPaste
-      ? `${LAUNCHER_PASTE_PROMPT_PREFIX}${trimmed}`
+      ? `${LAUNCHER_PASTE_PROMPT_PREFIX}${text}`
       : input
+    // 局部编辑优先手动标签，没有标签时使用选区。其余选中元素仍随画布上下文送出。
+    const scope = editScope(effectiveText)
+    let references = effectiveReferencedElements
+    if (scope === 'mentions' && manualMentionedElements.length) references = manualMentionedElements
+    if (scope === 'selection') {
+      // 同时手动提及过的选中元素在自动选区标签里已去重，仍属于选区。
+      const selection = references.filter((element) => selectedIds.includes(element.id))
+      if (selection.length) references = selection
+    }
     const composed = composePromptWithContext({
       text: effectiveText,
       skill: activeSkill,
-      mentionedElements: effectiveReferencedElements,
+      mentionedElements: references,
     })
-    if (composed === '' && images.length === 0) return
-    dispatchPrompt(composed, images, effectiveReferencedElements)
+    if (composed === '' && images.length === 0 && !attachment.file) return
+    dispatchPrompt(composed, images, references)
   }
 
   const handleQuickAction = (action: InlineQuickAction) => {
@@ -613,10 +640,10 @@ export function CanvasCommandBar({
 
   const handleLauncherPastePill = () => {
     if (composerBlocked) return
-    const trimmed = input.trim()
-    if (trimmed !== '') {
+    const text = normalizeUserInput(input)
+    if (text !== '' || attachment.file) {
       const composed = composePromptWithContext({
-        text: `${LAUNCHER_PASTE_PROMPT_PREFIX}${trimmed}`,
+        text: `${LAUNCHER_PASTE_PROMPT_PREFIX}${text}`,
         skill: activeSkill,
         mentionedElements: effectiveReferencedElements,
       })
@@ -629,11 +656,13 @@ export function CanvasCommandBar({
 
   const handleLauncherMindmapPill = () => {
     if (composerBlocked) return
-    const trimmed = input.trim()
+    const text = normalizeUserInput(input)
     const basePrompt =
-      trimmed !== ''
-        ? `请围绕以下主题发散一张思维导图：${trimmed}`
-        : '请围绕「智能协作画布核心功能」发散一张思维导图'
+      text !== ''
+        ? `请围绕以下主题发散一张思维导图：${text}`
+        : attachment.file
+          ? '请根据附件内容生成一张思维导图'
+          : '请围绕「智能协作画布核心功能」发散一张思维导图'
     const composed = composePromptWithContext({
       text: basePrompt,
       skill: activeSkill,
@@ -683,18 +712,22 @@ export function CanvasCommandBar({
     selectedIds.length > 0
 
   const canSend =
+    !harness.preparing &&
+    !attachment.reading &&
     !locked &&
-    (input.trim() !== '' ||
+    (attachment.file !== null ||
+      input.trim() !== '' ||
       images.length > 0 ||
       activeSkill !== null ||
       (!isEmptyCanvas && effectiveReferencedElements.length > 0))
 
   if (isCollapsed) {
     const selectedBadge =
-      effectiveReferencedElements.length > 0
-        ? ` · 已选 ${effectiveReferencedElements.length} 项`
-        : ''
+      (autoSelectionElements.length ? ` · 画布已选 ${autoSelectionElements.length} 项` : '') +
+      (manualMentionedElements.length ? ` · @ 提及 ${manualMentionedElements.length} 项` : '')
     const hasCollapsedError = !busy && activeError !== null
+    const searchStatus =
+      busy && liveStatus?.query ? formatLiveExecutionStatus(liveStatus) : undefined
     return (
       <div
         className="canvas-command-bar is-collapsed"
@@ -708,10 +741,11 @@ export function CanvasCommandBar({
           className={`command-bar-collapsed-pill${hasCollapsedError ? ' has-error' : ''}`}
           data-testid="command-bar-expand-pill"
           aria-label="展开底部 AI 指令栏"
+          aria-description={searchStatus}
           title={
             hasCollapsedError
               ? (activeErrorFailure?.headline ?? activeError.message)
-              : '展开底部 AI 指令栏'
+              : (searchStatus ?? '展开底部 AI 指令栏')
           }
           onClick={() => {
             setCollapsed(false)
@@ -720,7 +754,11 @@ export function CanvasCommandBar({
         >
           {hasCollapsedError ? <AlertIcon size={14} /> : <SparklesIcon size={14} />}
           <span>
-            {busy ? 'AI 运行中…' : hasCollapsedError ? 'AI 指令 · 执行失败' : 'AI 指令'}
+            {busy
+              ? (searchStatus ?? 'AI 运行中…')
+              : hasCollapsedError
+                ? 'AI 指令 · 执行失败'
+                : 'AI 指令'}
             {selectedBadge}
           </span>
           <ChevronIcon size={13} className="command-bar-chevron is-up" />
@@ -822,6 +860,7 @@ export function CanvasCommandBar({
               type="button"
               className="command-bar-quick-chip"
               data-testid={`quick-action-${action.id}`}
+              disabled={composerBlocked}
               title={quickActionHint ?? action.prompt}
               onClick={() => handleQuickAction(action)}
             >
@@ -858,6 +897,7 @@ export function CanvasCommandBar({
         }}
       >
         <div className="composer-shell command-bar-shell">
+          {attachment.view}
           <ContextChipsRail
             activeSkill={activeSkill}
             onRemoveSkill={() => setActiveSkill(null)}
@@ -965,7 +1005,7 @@ export function CanvasCommandBar({
               pendingApproval !== null
                 ? '请在画布待删红框旁确认或取消批量删除…'
                 : busy
-                  ? 'Agent 运行中：输入补充要求可实时纠偏（Enter 发送纠偏）…'
+                  ? '生成中，可补充要求…'
                   : (activeSkill?.placeholder ??
                     (isEmptyCanvas ? LAUNCHER_PLACEHOLDER : DOCKED_PLACEHOLDER))
             }
@@ -974,6 +1014,7 @@ export function CanvasCommandBar({
 
           <div className="composer-actions command-bar-actions">
             <AddContextControl
+              onAttachText={attachment.open}
               ref={contextControlRef}
               mode={effectivePopupMode}
               onModeChange={handlePopupModeChange}

@@ -293,7 +293,7 @@ describe('导出菜单的「包含来源标记」开关（issue #161）', () => 
     expect(screen.queryByTestId('export-attribution-hint')).toBeNull()
     fireEvent.click(screen.getByTestId('export-attribution-switch'))
     expect(screen.getByTestId('export-attribution-hint').textContent).toBe(
-      '画布当前未显示来源标记，导出结果也不会包含；可在顶栏点「来源」打开',
+      '画布当前未显示来源标记，导出结果也不会包含；可在顶栏点「归属」打开',
     )
 
     // 画布重新显示角标后提示消失，开关保持打开

@@ -1,3 +1,6 @@
+import { emphasis } from '../../canvas/layout/domain'
+import { pushDownstream } from '../../canvas/layout/spatial'
+import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 /** 内置工具 update_elements:按真实元素 ID 修改已有元素,避免重复创建。 */
 
 import { createHlc } from '../../shared/transaction'
@@ -15,7 +18,7 @@ import type {
 import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
 import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
-import { isPlainObject } from './create-elements'
+import { ANCHOR_POSITIONS, isPlainObject } from './create-elements'
 import { validateSceneSpec } from '../../canvas/layout/validate'
 
 const SHAPE_KINDS: readonly ShapeKind[] = [
@@ -42,9 +45,14 @@ export const updateElementsTool: ToolDefinition = {
   inputSchema: {
     type: 'object',
     properties: {
+      highlightPath: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '按顺序传入已有节点 ID，同步强调沿途节点及连线。仅高亮时传 updates: []。',
+      },
       updates: {
         type: 'array',
-        description: '待修改元素清单,不能为空',
+        description: '待修改元素清单，仅在提供非空 highlightPath 时可传空数组',
         items: {
           type: 'object',
           properties: {
@@ -67,7 +75,9 @@ export const updateElementsTool: ToolDefinition = {
               required: ['width', 'height'],
               additionalProperties: false,
             },
-            text: { type: 'string', description: '新的展示文本(text/shape)' },
+            text: { type: 'string', description: '展示文本或连线标签(text/shape/connector)' },
+            fromAnchor: { type: 'string', enum: ANCHOR_POSITIONS, description: '连线起点锚点' },
+            toAnchor: { type: 'string', enum: ANCHOR_POSITIONS, description: '连线终点锚点' },
             shapeKind: {
               type: 'string',
               enum: ['rectangle', 'circle', 'diamond', 'triangle', 'hexagon', 'star'],
@@ -108,7 +118,33 @@ function invalid(call: ToolCall, issue: SchemaIssue): ToolExecutionFailure {
 }
 
 function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | ToolExecutionFailure {
-  const rawUpdates = call.input.updates
+  const path = call.input.highlightPath
+  let rawUpdates = call.input.updates
+  if (Array.isArray(path) && Array.isArray(rawUpdates)) {
+    const nodes = ctx.store.getDocument().elements
+    const index = path.findIndex((id) => {
+      const node = typeof id === 'string' ? nodes[id] : undefined
+      return node?.type !== 'shape' && node?.type !== 'text'
+    })
+    if (index !== -1)
+      return invalid(call, {
+        path: '/highlightPath/' + index,
+        message: '高亮路径只能引用已有文本或图形的真实 ID，请更正第 ' + (index + 1) + ' 项',
+      })
+    const updates = [...rawUpdates]
+    for (const n of Object.values(nodes)) {
+      const matched =
+        n.type === 'connector'
+          ? path.some((id, i) => id === n.fromId && path[i + 1] === n.toId)
+          : path.includes(n.id)
+      if (!matched) continue
+      const entry = updates.find((u) => u?.elementId === n.id)
+      if (!entry) updates.push({ elementId: n.id, style: emphasis })
+      else if (entry.style === undefined || isPlainObject(entry.style))
+        updates[updates.indexOf(entry)] = { ...entry, style: { ...entry.style, ...emphasis } }
+    }
+    rawUpdates = updates
+  }
   if (!Array.isArray(rawUpdates) || rawUpdates.length === 0) {
     return invalid(call, {
       path: '/updates',
@@ -166,16 +202,25 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
       }
       patch.size = { width: raw.size.width, height: raw.size.height }
     }
+    for (const key of ['fromAnchor', 'toAnchor'] as const) {
+      const side = raw[key]
+      if (side === undefined) continue
+      if (element.type !== 'connector' || !ANCHOR_POSITIONS.some((value) => value === side)) {
+        return invalid(call, { path: base + '/' + key, message: '请仅为连线指定有效锚点' })
+      }
+      patch[key] = side
+    }
     if (raw.text !== undefined) {
-      if (element.type === 'connector') {
+      if (element.type === 'scene' || element.type === 'image') {
         return invalid(call, {
-          path: `${base}/text`,
-          message: '连线元素没有文本:请不要给 connector 设置 text',
+          path: base + '/text',
+          message: '只有图形、文字和连线可以设置 text',
         })
       }
-      const issue = requireNonBlankText(raw.text, `${base}/text`, 'text')
+      const text = typeof raw.text === 'string' ? normalizeLabel(raw.text) : raw.text
+      const issue = requireNonBlankText(text, `${base}/text`, 'text')
       if (issue !== undefined) return invalid(call, issue)
-      patch.text = raw.text
+      patch.text = text
     }
     if (raw.spec !== undefined) {
       if (element.type !== 'scene') {
@@ -228,10 +273,45 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
     if (Object.keys(patch).length === 0) {
       return invalid(call, {
         path: base,
-        message: '每个 update 至少提供一个要修改的字段(position/size/text/shapeKind/style)',
+        message: '每个 update 至少提供一个要修改的字段，如 text、style 或连线锚点',
       })
     }
+    if (
+      (element.type === 'shape' || element.type === 'text') &&
+      (patch.text ||
+        patch.size ||
+        patch.shapeKind ||
+        (isPlainObject(raw.style) &&
+          raw.style.fontSize !== undefined &&
+          raw.style.fontSize !== element.style.fontSize))
+    ) {
+      const card = { ...element, ...patch } as typeof element
+      // 位置更新可能同时回传原尺寸，独立标题应保留用户设置的行高。
+      if (
+        card.type === 'shape' ||
+        card.text !== element.text ||
+        card.size.width !== element.size.width ||
+        card.size.height !== element.size.height ||
+        card.style.fontSize !== element.style.fontSize
+      ) {
+        const diamond = card.type === 'shape' && card.shapeKind === 'diamond'
+        const size = fitCard(card.size, card.text, diamond, card.style.fontSize)
+        if (size.width !== card.size.width || size.height !== card.size.height) patch.size = size
+      }
+    }
     drafts.push({ element, patch })
+  }
+  const changed = new Map<string, CanvasElement>()
+  for (const { element, patch } of drafts)
+    if (!element.sceneId && (patch.position || patch.size))
+      changed.set(element.id, { ...element, ...patch } as CanvasElement)
+  if (changed.size && !ctx.mentionScope?.restricted) {
+    pushDownstream(Object.values(document.elements), changed)
+    for (const [id, n] of changed) {
+      const existing = drafts.find((d) => d.element.id === id)
+      if (existing) existing.patch.position = n.position
+      else drafts.push({ element: document.elements[id]!, patch: { position: n.position } })
+    }
   }
   return drafts
 }

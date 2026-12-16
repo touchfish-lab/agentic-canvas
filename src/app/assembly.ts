@@ -11,10 +11,12 @@
  */
 
 import { CanvasStoreError } from '../canvas/errors'
-import { resolveCanvasContextBudget } from '../agent/context/build'
+import { resolveCanvasContextBudget, sequenceTarget } from '../agent/context/build'
 import { createContextSnapshot } from '../agent/context/snapshot'
 import { createId } from '../shared/id'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
+import { checkFollowupEdit } from '../agent/quality/followup-edit'
+import type { CanvasDocument } from '../shared/element'
 import type { SearchMode } from '../agent/search'
 import type { AgentPanelDeps } from '../agent/panel'
 import {
@@ -23,6 +25,8 @@ import {
   type MockToolArgsStreamOptions,
 } from '../agent/runtime'
 import { createBuiltinToolRegistry } from '../tools/builtin'
+import { createMentionScope, type MentionScope } from '../tools/mention-scope'
+import type { HarnessPlugin } from '../agent/harness/types'
 import { ToolExecutionAbort, type ToolStorePort } from '../tools/registry'
 import { createTempIdScope, type TempIdMapper } from '../tools/temp-id'
 import type { CanvasStore } from '../shared/store'
@@ -67,7 +71,48 @@ export function createAppAssembly(
 ): {
   readonly panelDeps: AgentPanelDeps
 } {
+  const turns = new Map<string, { before: CanvasDocument; scope?: MentionScope }>()
+  const episodes = new Map<string, MentionScope>()
+  const mentionPlugin: HarnessPlugin = {
+    name: 'canvas-edit-scope',
+    beforeToolCall({ input, turnId, call }) {
+      const turn = turns.get(turnId)
+      if (!turn) return
+      const message = checkFollowupEdit(input, turn.before, call)
+      if (message) {
+        return {
+          kind: 'block',
+          result: {
+            ok: false,
+            toolName: call.toolName,
+            callId: call.callId,
+            code: 'invalid_params',
+            message,
+          },
+        }
+      }
+    },
+    onEvent(event) {
+      if (event.kind === 'turn-started') {
+        const ids = event.mentionedIds ?? options.getMentionedIds?.()
+        const scope = ids?.length ? createMentionScope(event.input, ids) : undefined
+        turns.set(event.turnId, { before: store.getDocument(), scope })
+      } else if (event.kind === 'episode-started') {
+        const scope = turns.get(event.turnId)?.scope
+        if (scope) episodes.set(event.episode, scope)
+      } else if (
+        event.kind === 'turn-finished' ||
+        event.kind === 'turn-aborted' ||
+        event.kind === 'turn-failed'
+      ) {
+        const scope = turns.get(event.turnId)?.scope
+        turns.delete(event.turnId)
+        for (const [episode, value] of episodes) if (value === scope) episodes.delete(episode)
+      }
+    },
+  }
   const registry = createBuiltinToolRegistry({
+    getMentionScope: (episode) => episodes.get(episode),
     defaultSearchMode: resolveDefaultSearchMode(options.defaultSearchMode),
     getStoreSnapshot: () => store.getSnapshot(),
     getLocalActorIds: options.getLocalActorIds,
@@ -169,22 +214,31 @@ export function createAppAssembly(
   // 每次 turn 从真实 store 快照构建 bounded context;不读 DOM、不塞完整文档
   // 预算参数与画布上下文光圈（#198）共用 resolveCanvasContextBudget，确保 nearby 完全同源
   const contextBudget = resolveCanvasContextBudget(options.runtimeConfig?.contextWindow)
-  const context = () =>
-    createContextSnapshot(store, {
+  const context = (mentionedIds: readonly string[] = options.getMentionedIds?.() ?? []) => ({
+    ...createContextSnapshot(store, {
       ...contextBudget,
       localActorIds: options.getLocalActorIds?.(),
       peerNames: options.getPeerNames?.(),
-      mentionedIds: options.getMentionedIds?.(),
-    })
+      mentionedIds,
+    }),
+    mentionedIds: [...mentionedIds],
+  })
 
   return {
     panelDeps: {
       runtime,
+      plugins: [mentionPlugin],
       executeTool,
       dryRunTool,
       onHighlight,
       context,
-      guardToolCall: guardSceneRouting,
+      guardToolCall: (call, input, createdBefore) =>
+        guardSceneRouting(
+          call,
+          input,
+          createdBefore,
+          sequenceTarget(Object.values(store.getDocument().elements)),
+        ),
     },
   }
 }

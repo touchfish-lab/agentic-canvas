@@ -212,8 +212,8 @@ async function waitForTurnSettled(page: Page): Promise<void> {
   await expect(
     page.locator('.canvas-command-bar').getByRole('button', { name: '停止' }),
   ).toHaveCount(0)
-  // 视图跟随在本轮结束时才触发，稍等片刻再等过渡稳定，避免把跟随前的状态当成最终状态
-  await page.waitForTimeout(200)
+  // 回执和待适配状态随本轮结果一起提交。
+  await expect(page.getByTestId('change-receipt')).toBeVisible()
   await waitForCanvasSettled(page)
 }
 
@@ -243,7 +243,8 @@ async function armPendingGeneration(
   await generateOnce(page, 6)
   await generateOnce(page, 12)
   const baselineViewport = await readViewport(page)
-  expect(baselineViewport.panY).toBe(0)
+  const kinds = await readElementKinds(page)
+  await expectNodesFullyVisible(page, nodeIdsOf(kinds, [...kinds.keys()]), '前两轮全部节点')
   const before = new Set((await readElementKinds(page)).keys())
   await page.locator('textarea[data-agent-input]').fill('生成示例流程图')
   await expect(page.locator(ALL_GROUPS)).toHaveCount(12)
@@ -263,42 +264,37 @@ async function approveWithoutMovingFocus(page: Page): Promise<void> {
 }
 
 test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（issue #146）', () => {
-  test('@F9.4 连续 4 次生成后，不手动平移即可看到最新一组元素完整位于画布可视区内', async ({
-    page,
-  }) => {
+  test('@F9.4 连续 4 次生成后，不手动平移即可看到全部节点完整位于安全区内', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
     await waitForCanvasSettled(page)
-    const initial = await readViewport(page)
-    const initialFrame = await readBox(page, '.canvas-frame')
-    expect(initialFrame).not.toBeNull()
-    let afterFirst: Viewport | null = null
+    const nodes: string[] = []
 
     for (let round = 1; round <= 4; round += 1) {
       // 最新生成的一组：3 个步骤框 + 1 个标题（2 条连线不计）
       const newNodes = await generateOnce(page, round * 6)
       expect(newNodes).toHaveLength(4)
-      const union = await expectNodesFullyVisible(page, newNodes, `第 ${round} 次生成`)
-
-      const viewport = await readViewport(page)
-      if (round === 1) {
-        // 首次生成展开右侧浮层抽屉，视图可水平让出抽屉宽度，纵向不滚动、缩放不变
-        expect(viewport.panY).toBe(initial.panY)
-        expect(viewport.scale).toBeCloseTo(initial.scale, 5)
-        afterFirst = viewport
-      } else if (round === 2) {
-        // 第二次生成的内容仍在原视图的可视区内：视图不动
-        expect(viewport).toEqual(afterFirst)
-      } else {
-        // 之后的内容追加到更下方（超出首屏 800px 高度）：视图向下滚动把它带进视野，缩放不变
-        expect(viewport.panY).toBeLessThan(afterFirst!.panY)
-        expect(viewport.panX).toBe(afterFirst!.panX)
-        expect(viewport.scale).toBeCloseTo(afterFirst!.scale, 5)
-        // 无限扩张画布（#310）随内容向下自动延展：画板高度大于首屏默认高度且完整包裹新生成节点
-        const frame = await readBox(page, '.canvas-frame')
-        expect(frame).not.toBeNull()
-        expect(frame!.height).toBeGreaterThan(initialFrame!.height + 1)
-        expect(union.y).toBeGreaterThanOrEqual(frame!.y + 800 * viewport.scale - 1)
-        expect(union.y + union.height).toBeLessThanOrEqual(frame!.y + frame!.height + 1)
+      nodes.push(...newNodes)
+      const union = await expectNodesFullyVisible(page, nodes, `第 ${round} 次生成`)
+      for (const selector of [
+        '.floating-toolbar',
+        '.zoom-pill',
+        '.workbench-drawer',
+        '.change-receipt-bar',
+        '.canvas-command-bar',
+      ]) {
+        const box = await readBox(page, selector)
+        if (box) expectDisjoint(union, box)
+      }
+      const receipt = await readBox(page, '.change-receipt-bar')
+      expect(receipt).not.toBeNull()
+      expectDisjoint(receipt!, (await readBox(page, '.canvas-minimap'))!)
+      if (round >= 3) {
+        const frame = (await readBox(page, '.canvas-frame'))!
+        const viewport = await readViewport(page)
+        expect(frame.height).toBeGreaterThan(800 * viewport.scale + 1)
+        const latest = unionOf(await nodeBoxes(page, newNodes))
+        expect(latest.y).toBeGreaterThanOrEqual(frame.y + 800 * viewport.scale - 1)
+        expectFullyInside(latest, frame)
       }
     }
 
@@ -307,17 +303,45 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     expect([...kinds.values()].filter(Boolean)).toHaveLength(16)
   })
 
+  test('@F9.4 重开画布自动适配，Ctrl+0 和 Meta+0 按内容中心恢复 100%', async ({ page }) => {
+    await openBlankCanvasWorkspace(page)
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
+    await expect(page.locator(NODE_GROUPS)).toHaveCount(1)
+    await page.reload()
+    await expect(page.locator(NODE_GROUPS)).toHaveCount(1)
+    await expect(page.locator('.shortcuts-hint-toast')).toHaveCount(0)
+    await ensureRightDrawerOpen(page)
+    await waitForCanvasSettled(page)
+    await expect(page.getByTestId('zoom-fit-btn')).toHaveClass(/active/)
+    const stage = (await readVisibleArea(page))!
+    const toolbar = (await readBox(page, '.floating-toolbar'))!
+    const controls = (await readBox(page, '.zoom-pill'))!
+    const map = (await readBox(page, '.canvas-minimap'))!
+    const bar = (await readBox(page, '.canvas-command-bar'))!
+    const bottom = Math.min(stage.y + stage.height, map.y, bar.y)
+    const top = Math.max(stage.y, controls.y + controls.height)
+    const centerX = (toolbar.x + toolbar.width + stage.x + stage.width) / 2
+    for (const key of ['Control+0', 'Meta+0']) {
+      await page.getByTestId('zoom-out-btn').click()
+      await page.keyboard.press(key)
+      await waitForCanvasSettled(page)
+      const node = (await readBox(page, NODE_GROUPS))!
+      expect((await readViewport(page)).scale).toBe(1)
+      expect(Math.abs(centerOf(node).x - centerX)).toBeLessThanOrEqual(2)
+      expect(Math.abs(centerOf(node).y - (top + bottom) / 2)).toBeLessThanOrEqual(2)
+    }
+  })
+
   test('@F9.4 点击「适应」后全部元素（含画板范围之外的）完整进入视野', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
     await waitForCanvasSettled(page)
     let newest: string[] = []
     for (let round = 1; round <= 4; round += 1) newest = await generateOnce(page, round * 6)
-    const before = await readViewport(page)
-
     // 先把视图放大移开，确认「适应」确实把内容找回来
     await page.getByTestId('zoom-in-btn').click()
     await page.getByTestId('zoom-in-btn').click()
     await waitForCanvasSettled(page)
+    const before = await readViewport(page)
     await page.getByTestId('zoom-fit-btn').click()
     await waitForCanvasSettled(page)
 
@@ -329,12 +353,17 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     const after = await readViewport(page)
     expect(after.scale).toBeLessThan(before.scale)
     await expect(page.getByTestId('zoom-fit-btn')).toHaveClass(/active/)
-    // 画板连同画板外的内容一起可见：画板完整落在舞台内
-    expectFullyInside(
-      (await readBox(page, '.canvas-frame'))!,
-      (await readBox(page, '.canvas-stage'))!,
-    )
-
+    // #326 适应以内容为准，画板空白可以超出舞台。
+    const content = unionOf(await nodeBoxes(page, nodeIdsOf(kinds, [...kinds.keys()])))
+    for (const selector of [
+      '.zoom-pill',
+      '.floating-toolbar',
+      '.workbench-drawer',
+      '.canvas-command-bar',
+    ]) {
+      const box = await readBox(page, selector)
+      if (box) expectDisjoint(content, box)
+    }
     // 扩张区域（超出默认 800px 高度）的节点不仅完整位于扩张后的画板内可见，双击也能就地进入编辑且编辑框精确对齐
     const outsideNode = page.locator(`${NODE_GROUPS}[data-element-id="${newest[1]}"]`)
     const nodeBox = await outsideNode.boundingBox()
@@ -358,7 +387,7 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     await expect(editor).toHaveCount(0)
   })
 
-  test('@F9.4 画布为空或元素都在画板内时，「适应」的行为与原先一致', async ({ page }) => {
+  test('@F9.4 空画布适配画板，有内容时适配全部节点', async ({ page }) => {
     await openBlankCanvasWorkspace(page)
     await waitForCanvasSettled(page)
     const initial = await readViewport(page)
@@ -382,14 +411,12 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     expect(sameBox(await readBox(page, '.canvas-frame'), initialFrame)).toBe(true)
     await expect(readout).toHaveText(initialReadout ?? '')
 
-    // 元素都在画板内：连续两次生成后收起浮层抽屉再点「适应」，仍是同一套按画板适配的缩放与平移（不会被放大）
+    // 有内容时按收起抽屉后的可用空间居中。
     await generateOnce(page, 6)
     await generateOnce(page, 12)
     await page.getByTestId('drawer-close-btn').click()
     await page.getByTestId('zoom-fit-btn').click()
     await waitForCanvasSettled(page)
-    expect(await readViewport(page)).toEqual(initial)
-    await expect(readout).toHaveText(initialReadout ?? '')
     const kinds = await readElementKinds(page)
     await expectNodesFullyVisible(page, nodeIdsOf(kinds, [...kinds.keys()]), '画板内的全部节点')
   })
@@ -445,8 +472,8 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     await editor.press('Escape')
     await expect(editor).toHaveCount(0)
     await expect
-      .poll(async () => (await readViewport(page)).panY, { timeout: 5_000 })
-      .toBeLessThan(baselineViewport.panY)
+      .poll(async () => (await readViewport(page)).scale, { timeout: 5_000 })
+      .toBeLessThan(baselineViewport.scale)
     await waitForCanvasSettled(page)
     const kinds = await readElementKinds(page)
     const newNodes = nodeIdsOf(
@@ -455,6 +482,26 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     )
     expect(newNodes).toHaveLength(4)
     await expectNodesFullyVisible(page, newNodes, '延迟跟随后的最新一组')
+  })
+
+  test('@F9.4 等待输入结束时手动平移会取消该轮适配', async ({ page }) => {
+    const { baselineViewport } = await armPendingGeneration(page)
+    await page.locator(NODE_GROUPS).first().dblclick()
+    const editor = page.getByTestId('inline-text-editor')
+    await editor.fill('编辑中')
+    await approveWithoutMovingFocus(page)
+    const stage = (await readVisibleArea(page))!
+    await page.mouse.move(stage.x + 110, stage.y + 110)
+    await page.mouse.wheel(0, 120)
+    await expect
+      .poll(async () => (await readViewport(page)).panY)
+      .toBeLessThan(baselineViewport.panY)
+    const manual = await readViewport(page)
+    await editor.press('Escape')
+    await expect(editor).toHaveCount(0)
+    await waitForCanvasSettled(page)
+    expect(await readViewport(page)).toEqual(manual)
+    expect(manual.scale).toBe(baselineViewport.scale)
   })
 
   test('@F9.4 Agent 生成过程中按住指针拖拽时，视图跟随延迟到松开', async ({ page }) => {
@@ -481,11 +528,11 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     expect(Math.abs(during!.x - startBox!.x - 40)).toBeLessThanOrEqual(8)
     expect(Math.abs(during!.y - startBox!.y - 20)).toBeLessThanOrEqual(8)
 
-    // 松开指针：拖拽正常落定，随后视图才跟随
+    const beforeFrame = (await readBox(page, '.canvas-frame'))!
     await page.mouse.up()
     await expect
-      .poll(async () => (await readViewport(page)).panY, { timeout: 5_000 })
-      .toBeLessThan(baselineViewport.panY)
+      .poll(async () => (await readViewport(page)).scale, { timeout: 5_000 })
+      .toBeLessThan(baselineViewport.scale)
     await waitForCanvasSettled(page)
     const kinds = await readElementKinds(page)
     const newNodes = nodeIdsOf(
@@ -495,15 +542,17 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     expect(newNodes).toHaveLength(4)
     await expectNodesFullyVisible(page, newNodes, '松开后的最新一组')
 
-    // 落点 = 拖拽预览位置 + 视图平移增量：没有因为视图移动而跳走
+    // 比较同一画板坐标在缩放前后的投影。
     const viewport = await readViewport(page)
+    const afterFrame = (await readBox(page, '.canvas-frame'))!
+    const ratio = viewport.scale / baselineViewport.scale
     const landed = await page.locator(`${NODE_GROUPS}[data-element-id="${targetId}"]`).boundingBox()
     expect(landed).not.toBeNull()
     expect(
-      Math.abs(landed!.x - (during!.x + (viewport.panX - baselineViewport.panX))),
+      Math.abs(landed!.x - (afterFrame.x + (during!.x - beforeFrame.x) * ratio)),
     ).toBeLessThanOrEqual(1.5)
     expect(
-      Math.abs(landed!.y - (during!.y + (viewport.panY - baselineViewport.panY))),
+      Math.abs(landed!.y - (afterFrame.y + (during!.y - beforeFrame.y) * ratio)),
     ).toBeLessThanOrEqual(1.5)
   })
 
@@ -514,6 +563,8 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     // 第 3 组起每组顺延 310：第 6 组的步骤框在画板之下约 y 1956..2040
     for (let round = 1; round <= 6; round += 1) newest = await generateOnce(page, round * 6)
     const targetId = newest[newest.length - 1]!
+    await page.getByTestId('zoom-reset-btn').click()
+    await waitForCanvasSettled(page)
     const scaleBefore = (await readViewport(page)).scale
 
     // #197 执行记录按轮默认折叠：展开抽屉与最后一轮摘要行后再点击受影响元素引用

@@ -260,7 +260,7 @@ export function ExportPopover({
         </label>
         {exportIncludeBadge && !attributionEnabled && (
           <p className="export-option-hint" data-testid="export-attribution-hint">
-            画布当前未显示来源标记，导出结果也不会包含；可在顶栏点「来源」打开
+            画布当前未显示来源标记，导出结果也不会包含；可在顶栏点「归属」打开
           </p>
         )}
       </div>

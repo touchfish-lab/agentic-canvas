@@ -7,6 +7,7 @@
  */
 
 import { createToolRegistry, type BuiltinToolRegistry } from '../registry'
+import type { MentionScope } from '../mention-scope'
 import type { CanvasStoreSnapshot } from '../../shared/store'
 import type { CanvasElementSearcher, SearchMode } from '../../agent/search'
 import { createElementsHandler, createElementsTool } from './create-elements'
@@ -30,6 +31,7 @@ import {
 } from './summarize-history'
 
 export interface BuiltinToolRegistryOptions {
+  readonly getMentionScope?: (episode: string) => MentionScope | undefined
   readonly searcher?: CanvasElementSearcher
   readonly defaultSearchMode?: SearchMode
   readonly getStoreSnapshot?: () => CanvasStoreSnapshot
@@ -77,7 +79,7 @@ export function registerBuiltinTools(
 export function createBuiltinToolRegistry(
   options: BuiltinToolRegistryOptions = {},
 ): BuiltinToolRegistry {
-  const registry = createToolRegistry()
+  const registry = createToolRegistry(options.getMentionScope)
   registerBuiltinTools(registry, options)
   return registry
 }

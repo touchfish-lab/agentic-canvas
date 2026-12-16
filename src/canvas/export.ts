@@ -9,6 +9,7 @@ import { resolveConnectorPath } from './renderer/connectorPath'
 import { contrastRatio, parseColor } from './interactions/placeholderColor'
 import type { CanvasDocument, CanvasElement } from '../shared/element'
 import type { AttributedTransaction } from '../shared/transaction'
+import { connectorLabelFont } from './layout/connectorGeometry'
 
 export interface CanvasReproBundle {
   readonly kind: 'agentic-canvas-repro'
@@ -226,12 +227,9 @@ export function serializeCanvasSvg(
       text.setAttribute('x', midX)
       text.setAttribute('y', String(Number(midY) - 6))
       text.setAttribute('text-anchor', 'middle')
-      text.setAttribute('font-size', '12')
-      text.setAttribute(
-        'font-family',
-        "'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-      )
-      text.setAttribute('font-weight', '500')
+      text.setAttribute('font-size', String(connectorLabelFont.fontSize))
+      text.setAttribute('font-family', connectorLabelFont.fontFamily)
+      text.setAttribute('font-weight', String(connectorLabelFont.fontWeight))
       text.setAttribute('fill', line.getAttribute('data-lod-connector-label-text') ?? '')
       text.textContent = label
       group.append(bg, text)
