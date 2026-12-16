@@ -9,7 +9,7 @@
  */
 
 import { useContext, useLayoutEffect, useRef, useState } from 'react'
-import { computeChangeReceiptPlacement, type StageViewportBox } from './changeReceiptPlacement'
+import type { StageViewportBox } from './changeReceiptPlacement'
 import { ComposerDraftContext } from '../../agent/panel/useComposerDraft'
 import { formatDeletionCounts } from '../../agent/panel/deleteApproval'
 import type { Point } from '../../shared/element'
@@ -63,19 +63,19 @@ export function DeleteGuardCard({
   const inset = overDrawer ? 0 : drawerInset
   const leftInset = overDrawer ? Math.max(toolbar, freeWidth + margin) : toolbar
   const maxWidth = `calc(100% - ${inset + leftInset + margin}px)`
-  const { style } = computeChangeReceiptPlacement(
-    overDrawer ? null : anchorRect,
-    stageSize,
-    inset,
-    {
-      estimatedWidth: size.width,
-      estimatedHeight: size.height,
-    },
-  )
+  // 删除确认条跟随待删除区域，独立于底部停靠的改动回执。
   const left =
-    typeof style.left === 'number'
-      ? Math.max(leftInset, style.left)
+    !overDrawer && anchorRect && stageSize
+      ? Math.max(
+          leftInset,
+          Math.min(
+            anchorRect.left + (anchorRect.width - size.width) / 2,
+            freeWidth - size.width - margin,
+          ),
+        )
       : `calc((100% - ${inset}px + ${leftInset - margin}px) / 2)`
+  const above = anchorRect ? anchorRect.top - size.height - margin : toolbar
+  const top = anchorRect && above < toolbar ? anchorRect.top + anchorRect.height + margin : above
   return (
     <div
       ref={card}
@@ -85,12 +85,11 @@ export function DeleteGuardCard({
       role="alertdialog"
       aria-label="批量删除保护确认"
       style={{
-        ...style,
         left,
         maxWidth,
         top: overDrawer
           ? 'var(--hint-top, 72px)'
-          : `clamp(var(--hint-top, 72px), ${style.top}px, calc(var(--guard-limit, 100%) - ${size.height}px))`,
+          : `clamp(var(--hint-top, 72px), ${top}px, calc(var(--guard-limit, 100%) - ${size.height}px))`,
       }}
       onPointerDown={(event) => event.stopPropagation()}
     >
