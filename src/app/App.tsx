@@ -92,6 +92,7 @@ import {
   type ThinkingEffort,
 } from '../agent/runtime'
 import { analyzeCanvasHealth } from '../tools/insights/diagnostics'
+import { clearableEmptyShapeIds, resolveOverlaps } from '../tools/insights/quick-fix'
 import { DraftElementLedger } from './draftElementLedger'
 import { HealthCapsule } from './ui/HealthCapsule'
 import { useIdle } from './ui/useIdle'
@@ -3132,7 +3133,9 @@ function WorkspaceShell({
   // 体检只对「已成形」的内容下结论：尚未定稿的手工新建元素暂不参与判定
   const healthReport = useMemo(
     () =>
-      harness.busy ? { issues: [] } : analyzeCanvasHealth(snapshot.document, { draftElementIds }),
+      harness.busy
+        ? { issues: [], score: 100 }
+        : analyzeCanvasHealth(snapshot.document, { draftElementIds }),
     [snapshot.document, draftElementIds, harness.busy],
   )
   const healthProblemIds = useMemo(
@@ -3423,17 +3426,19 @@ function WorkspaceShell({
 
   const handleDeleteSelected = useCallback(
     (ids: readonly string[]) => {
-      if (ids.length === 0) return
+      if (ids.length === 0) return 0
       // 新建后立即撤销再按 Delete 时, 选中项可能已不在画板上: 只删除仍存在的元素, 并清掉失效选中
       const docElements = store.getDocument().elements
       const liveIds = ids.filter((id) => docElements[id] !== undefined)
       if (liveIds.length > 0) {
+        store.applyTransaction(buildUserDeleteTransaction(liveIds, undefined, activeActorId))
         clearGlowTimer()
         setActiveReceipt(null)
-        store.applyTransaction(buildUserDeleteTransaction(liveIds, undefined, activeActorId))
       }
       store.setSelection([])
       store.clearTransientStates()
+      // 仅计入本次主动删除的目标，排除级联删除的连线。
+      return liveIds.length
     },
     [activeActorId, clearGlowTimer, store],
   )
@@ -5647,6 +5652,48 @@ function WorkspaceShell({
               onDismiss={(sig) => {
                 basePanelDeps.onHighlight([])
                 setDismissedHealthSignature(sig)
+              }}
+              score={healthReport.score}
+              onLocateIssue={(ids) => focusElements(ids)}
+              onResolveOverlaps={(ids) => {
+                const resolution = resolveOverlaps(store.getDocument(), ids, {
+                  canvasWidth: CANVAS_WIDTH,
+                  canvasHeight: CANVAS_HEIGHT,
+                })
+                if (!resolution.ok) return { ok: false, message: resolution.reason }
+                if (resolution.moves.length === 0) return { ok: true }
+                basePanelDeps.onHighlight([])
+                commitBatchUpdates(
+                  resolution.moves.map((move) => ({
+                    elementId: move.elementId,
+                    patch: { position: move.position },
+                  })),
+                )
+                onNotify({
+                  kind: 'ok',
+                  text: `已错开 ${resolution.moves.length} 个重叠元素，可按 ${formatShortcut(['mod', 'z'])} 撤销`,
+                })
+                return { ok: true }
+              }}
+              reviewEmptyShapes={(ids) => clearableEmptyShapeIds(store.getDocument(), ids)}
+              onClearEmptyShapes={(ids) => {
+                // 协同编辑期间可能已被删除或补上文字，确认时只清理仍为空白的图形。
+                const emptyIds = clearableEmptyShapeIds(store.getDocument(), ids)
+                let deleted: number
+                try {
+                  deleted = handleDeleteSelected(emptyIds)
+                } catch {
+                  onNotify({ kind: 'error', text: '空白图形清理失败，本次未删除，请重试' })
+                  return
+                }
+                if (!deleted) {
+                  onNotify({ kind: 'error', text: '空白图形已变化，本次未删除' })
+                  return
+                }
+                onNotify({
+                  kind: 'ok',
+                  text: `已删除 ${deleted} 个空白图形，可按 ${formatShortcut(['mod', 'z'])} 撤销`,
+                })
               }}
             />
           ) : undefined

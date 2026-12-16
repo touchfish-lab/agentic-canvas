@@ -1,0 +1,283 @@
+/* --------------------------------------------------------------------------
+   画布健康诊断面板（issue #293）
+   收起态沿用 workbench.css 中的 .health-capsule 胶囊样式：.health-capsule-row 使用
+   display: contents，使收起态 DOM 布局与升级前完全一致；展开后胶囊变为卡片。
+   -------------------------------------------------------------------------- */
+
+.health-capsule-row {
+  display: contents;
+}
+
+.health-capsule-expand-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.health-capsule-expand-btn:hover {
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.health-capsule-expand-btn:focus-visible,
+.health-issue-btn:focus-visible {
+  outline: 2px solid var(--ac-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.health-capsule.is-expanded {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: min(420px, calc(100vw - 48px));
+  max-width: min(420px, calc(100vw - 48px));
+  padding: 12px;
+  border-radius: 14px;
+}
+
+.health-capsule.is-expanded .health-capsule-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.health-capsule.is-expanded .health-capsule-text {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.health-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(420px, calc(100vh - 220px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.health-panel-score {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.health-panel-score-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.health-panel-score-value.tone-good {
+  color: #34d399;
+}
+
+.health-panel-score-value.tone-fair {
+  color: #fbbf24;
+}
+
+.health-panel-score-value.tone-poor {
+  color: #f87171;
+}
+
+.health-panel-score-label {
+  font-size: 12px;
+  color: var(--shell-muted, #94a3b8);
+}
+
+.health-panel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.health-issue-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.35);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.health-issue-card:hover,
+.health-issue-card:focus-within {
+  border-color: rgba(245, 158, 11, 0.6);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.health-issue-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.health-issue-kind {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+
+.health-issue-card.severity-info .health-issue-kind {
+  background: rgba(96, 165, 250, 0.18);
+  color: #93c5fd;
+}
+
+.health-issue-title {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health-issue-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--shell-muted, #cbd5e1);
+  overflow-wrap: anywhere;
+}
+
+.health-issue-meta {
+  font-size: 12px;
+  color: var(--shell-muted, #94a3b8);
+}
+
+.health-issue-failure {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+}
+
+.health-issue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.health-issue-confirm-text {
+  flex: 1 1 100%;
+  font-size: 12px;
+}
+
+.health-issue-btn {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    filter 140ms ease;
+}
+
+.health-issue-btn:hover {
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.health-issue-btn.is-primary {
+  border-color: transparent;
+  background: var(--ac-accent, #2563eb);
+  color: var(--ac-accent-text, #ffffff);
+  font-weight: 600;
+}
+
+.health-issue-btn.is-primary:hover {
+  filter: brightness(1.08);
+}
+
+.health-issue-btn.is-danger {
+  border-color: transparent;
+  background: #dc2626;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* 浅色主题 */
+.app-shell[data-theme='light'] .health-issue-card {
+  background: rgba(248, 250, 252, 0.9);
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.app-shell[data-theme='light'] .health-issue-card:hover,
+.app-shell[data-theme='light'] .health-issue-card:focus-within {
+  border-color: rgba(217, 119, 6, 0.55);
+  background: rgba(254, 243, 199, 0.55);
+}
+
+.app-shell[data-theme='light'] .health-issue-kind {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+
+.app-shell[data-theme='light'] .health-issue-card.severity-info .health-issue-kind {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+}
+
+.app-shell[data-theme='light'] .health-issue-desc,
+.app-shell[data-theme='light'] .health-issue-meta,
+.app-shell[data-theme='light'] .health-panel-score-label {
+  color: #475569;
+}
+
+.app-shell[data-theme='light'] .health-issue-failure {
+  background: rgba(254, 226, 226, 0.9);
+  color: #b91c1c;
+}
+
+.app-shell[data-theme='light'] .health-panel-score-value.tone-good {
+  color: #047857;
+}
+
+.app-shell[data-theme='light'] .health-panel-score-value.tone-fair {
+  color: #b45309;
+}
+
+.app-shell[data-theme='light'] .health-panel-score-value.tone-poor {
+  color: #b91c1c;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .health-capsule-expand-btn,
+  .health-issue-card,
+  .health-issue-btn {
+    transition: none;
+  }
+}

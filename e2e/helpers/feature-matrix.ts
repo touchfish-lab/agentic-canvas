@@ -196,7 +196,8 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   {
     id: 'F7.2',
     domain: 'F7 主动健康体检',
-    title: '体检胶囊支持悬停统一高亮问题节点、按签名暂不提示及一键交给 AI 修复并出回执（#196）',
+    title:
+      '体检胶囊支持悬停统一高亮问题节点、按签名暂不提示、逐条定位、错开、清理及交给 AI 修复并出回执（#196）',
   },
 
   // F8 · 视觉附件与模型配置切换（5 项）
