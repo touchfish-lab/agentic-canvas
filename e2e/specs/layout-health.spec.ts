@@ -1,5 +1,51 @@
 import { expect, test } from '@playwright/test'
-import { openBlankCanvasWorkspace } from '../helpers/workbench'
+import { buildShapeElement } from '../../src/canvas/interactions/userTransactions'
+import { createEmptyCanvasDocument } from '../../src/shared/element'
+import { openBlankCanvasWorkspace, openSeededCanvasWorkspace } from '../helpers/workbench'
+
+test('全选矩形标题和十五张便签，标题独立于卡片尺寸和网格', async ({ page }) => {
+  const title = {
+    ...buildShapeElement({ x: 60, y: 20 }, 'rectangle', '下一代 AI 白板 · 15 个惊艳创意'),
+    size: { width: 600, height: 110 },
+  }
+  const cards = Array.from({ length: 15 }, (_, i) => ({
+    ...buildShapeElement(
+      { x: (i % 5) * 240, y: 160 + Math.floor(i / 5) * 160 },
+      'rectangle',
+      `${i}`,
+    ),
+    size: { width: 220, height: 140 },
+  }))
+  await openSeededCanvasWorkspace(page, {
+    document: {
+      ...createEmptyCanvasDocument(),
+      elements: Object.fromEntries([title, ...cards].map((node) => [node.id, node])),
+    },
+  })
+  await page.keyboard.press('ControlOrMeta+a')
+  for (const action of ['layout-match-width', 'layout-match-size', 'layout-tidy-grid']) {
+    await page.getByTestId('selection-layout-toggle').click()
+    await expect(page.getByTestId('selection-layout-popover')).toContainText('15 个节点 / 共 16 项')
+    await page.getByTestId(action).click()
+    const geometry = await page.locator('.canvas-frame g[data-element-id]').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { x, y, width, height } = (node as SVGGElement).getBBox()
+        return { id: node.getAttribute('data-element-id'), x, y, width, height }
+      }),
+    )
+    expect(geometry.find((n) => n.id === title.id)).toMatchObject({
+      ...title.position,
+      ...title.size,
+    })
+    const arranged = geometry.filter((n) => n.id !== title.id)
+    expect(arranged).toHaveLength(15)
+    for (const node of arranged) {
+      expect(node).toMatchObject({ width: 220, height: 140 })
+      expect(node.y).toBeGreaterThan(130)
+    }
+    expect(new Set(arranged.map((n) => n.x)).size).toBe(action === 'layout-tidy-grid' ? 4 : 5)
+  }
+})
 
 test('行内编辑聚焦、静置体检和多选连续排版', async ({ page }) => {
   await openBlankCanvasWorkspace(page)
