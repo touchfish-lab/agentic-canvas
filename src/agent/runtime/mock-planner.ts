@@ -529,8 +529,8 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
   return async function* smartMockPlan(
     ctx: MockTurnPlanContext,
   ): AsyncGenerator<MockDynamicStep, void, void> {
-    const message = instructionWithoutReference(ctx.input.message)
-    if (!message && ctx.input.message.trim()) {
+    const original = instructionWithoutReference(ctx.input.message)
+    if (!original && ctx.input.message.trim()) {
       yield {
         kind: 'say',
         text: '离线演示不会解析附件内容。请补充画布操作指令，或切换到已配置的模型分析文件。',
@@ -540,7 +540,23 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     // 剥离 composePromptWithContext 自动拼接的「针对元素 …：」前缀，避免元素可读名（如「左上角的连线」）
     // 命中连线/排布/只读问答等意图正则而误判用户真实指令
     // 标题「风险：待确认」内部也有冒号，仅引号外的冒号结束提及前缀。
-    const intentMessage = message.replace(/^针对元素(?:[^「：:\r\n]|「[^」\r\n]*」)+[：:]\s*/u, '')
+    const instruction = original.replace(/^针对元素(?:[^「：:\r\n]|「[^」\r\n]*」)+[：:]\s*/u, '')
+    // 只拆分有明确动作的独立后句。保留未拆分的原始提及范围，避免把后句当成失效提及。
+    const negativeDrawing =
+      /^(?:请|麻烦|能否|能不能|可以|能)?\s*(?:帮我|给我|为我)?\s*(?:暂时|先)?(?:不要|不必|不需要|暂不|无需|别|禁止)\s*(?:帮我|给我|为我)?(?:生成|创建|绘制|制作|新建|画(?!布)|做(?!什么))[^，,；;。]*(?:时间线|路线图)/u.exec(
+        instruction,
+      )
+    const next =
+      negativeDrawing &&
+      /^[，,；;。]\s*((?:请|麻烦)?(?:帮我)?(?:删除|移除|整理|搜索|查找|解释|介绍).+)$/u.exec(
+        instruction.slice(negativeDrawing[0].length).trim(),
+      )?.[1]
+    if (negativeDrawing && !next) {
+      yield { kind: 'say', text: '没有生成示例，画布保持不变。' }
+      return
+    }
+    const message = next || original
+    const intentMessage = next || instruction
     let callSeq = 0
     const nextCall = (toolName: string, input: Readonly<Record<string, unknown>>): ToolCall => {
       callSeq += 1
@@ -556,11 +572,9 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     const stepsInOrder = chain?.[2]?.split(/→|->/u).map((step) => step.trim())
     // 流程图的步骤名称不参与删除意图判断。遇到无法确定范围的请求，先于其他写入分支返回。
     const validChain = stepsInOrder && stepsInOrder.length >= 2 && stepsInOrder.every(Boolean)
-    const deletion = validChain ? undefined : parseDeletionRequest(intentMessage)
-    if (deletion === 'skip-drawing') {
-      yield { kind: 'say', text: '没有生成示例，画布保持不变。' }
-      return
-    }
+    const domainRequest = matchDomainRequest(intentMessage)
+    const readOnly = domainRequest?.action === 'search' || domainRequest?.action === 'read'
+    const deletion = validChain || readOnly ? undefined : parseDeletionRequest(intentMessage)
     if (deletion === 'unclear') {
       yield {
         kind: 'say',
@@ -576,7 +590,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       const snapshot = deps.getSnapshot()
       const { elements } = snapshot.document
       // 先固定范围再过滤类型。提及失效或选区中没有连线时不能回退全图。
-      const hasMention = mentionedIds.length > 0 || message !== intentMessage
+      const hasMention = mentionedIds.length > 0 || original !== instruction
       const scopedIds = hasMention ? mentionedIds : snapshot.selectedIds
       const wholeCanvas = !hasMention && scopedIds.length === 0 && request.scope === 'all'
       const candidates = wholeCanvas ? Object.keys(elements) : [...new Set(scopedIds)]
@@ -658,7 +672,6 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         ? `没有找到与「${query}」匹配的元素。`
         : `找到 ${result.affectedIds.length} 个匹配「${query}」的元素：${refs}。可在执行记录中点击名称定位到画布。`
     }
-    const domainRequest = matchDomainRequest(intentMessage)
     if (domainRequest?.action === 'skip') {
       yield { kind: 'say', text: '没有生成示例，画布保持不变。' }
       return

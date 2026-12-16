@@ -120,7 +120,9 @@ test('@F4.7 混选端点和线时，括号限定、关系与属性请求都不�
     await expect(page.locator('.selbar-count')).toContainText('已选 2')
     await expect(page.locator('[data-role="connector-selection-overlay"]')).toHaveCount(1)
     await sendPromptInRightAgent(page, request)
-    await expect(drawer.getByText(/无法确定要删除哪些连线|无法确定删除范围/)).toHaveCount(index + 1)
+    await expect(
+      drawer.getByText(index < 2 ? /无法确定要删除哪些连线/ : /无法确定删除范围/),
+    ).toHaveCount((index % 2) + 1)
     await expect(page.getByTestId('delete-guard')).toHaveCount(0)
     await expect(page.getByTestId('exec-episode-summary')).toHaveCount(0)
     await expect(rendered).toHaveCount(3)
@@ -192,7 +194,7 @@ test('@F4.7 否定建图不写入，方位与序号仅作用于已选中的一�
   }
   await page.getByTestId('drawer-close-btn').click()
   await page.locator('.canvas-frame svg g[data-element-id="card1"]').click()
-  await sendPromptInRightAgent(page, '删除左边第二个节点')
+  await sendPromptInRightAgent(page, '先别画数据清除的时间线，删除左边第二个节点')
   const guard = page.getByTestId('delete-guard')
   await expect(guard).toContainText('将删除 1 个元素')
   await expect(guard).toContainText('2 条连线')

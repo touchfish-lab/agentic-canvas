@@ -683,3 +683,55 @@ it('含有冒号和清空意图的标题不触发删除', async () => {
   expect(result.transactions).toHaveLength(0)
   expect(result.elements).toEqual(byId(items))
 })
+
+describe('图名和后续操作不扩大删除范围', () => {
+  const { cards, edges } = flow(3)
+  const items = [...cards, ...edges]
+  it.each([
+    ['请查找账号删除的路线图中的风险', '风险'],
+    ['请查找订单取消的路线图中的连线', '连线'],
+    ['请不要生成路线图，搜索 步骤三', '步骤三'],
+  ])('%s 仅检索', async (message, query) => {
+    const result = await run(message, items, ['card0'])
+    expect(result.calls).toMatchObject([{ toolName: 'search_elements', input: { query } }])
+    expect(result.transactions).toHaveLength(0)
+  })
+  it.each(['请解释账号删除的路线图', '请不要生成路线图，请解释这些元素'])(
+    '%s 只读',
+    async (message) => {
+      const result = await run(message, items, ['card0'])
+      expect(result.text).toContain('步骤0')
+      expect(result.calls).toEqual([])
+    },
+  )
+  it.each([
+    '先别画数据清除的时间线，删除左边第二个节点',
+    '请不要生成路线图，删除选中的节点',
+    '删除前边第二个节点；',
+    '删除左上角的节点.',
+    '删除中间的节点，',
+    '删除所选的这些卡片，接着补齐连线',
+  ])('%s 仅提交选中节点', async (message) => {
+    const result = await run(message, items, ['card0'])
+    expect(result.calls).toMatchObject([
+      { toolName: 'delete_elements', input: { elementIds: ['card0'] } },
+    ])
+    expect(result.elements).toEqual(byId([cards[1]!, cards[2]!, edges[1]!]))
+  })
+  it.each([
+    '做一下删除时间线标签',
+    '做删除时间线的标签',
+    '删除所选的图片，接着补齐连线',
+    '请不要生成路线图，不要删除选中的节点',
+  ])('%s 不写入', async (message) => {
+    const result = await run(message, items, ['card0'])
+    expect(result.calls).toEqual([])
+    expect(result.elements).toEqual(byId(items))
+  })
+  it('所选文本框与补线分开处理', async () => {
+    const title = buildTextElement({ x: 0, y: 0 }, '标题')
+    const result = await run('请删除所选的文本框，随后补充连线', [...items, title], [title.id])
+    expect(result.text).toContain('未执行补线')
+    expect(result.elements).toEqual(byId(items))
+  })
+})
