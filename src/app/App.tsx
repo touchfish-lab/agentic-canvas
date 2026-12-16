@@ -176,7 +176,7 @@ import {
   collectContentBox,
   fitArtboardScale,
   fitViewportToContent,
-  resolveViewportReveal,
+  isContentVisible,
   resolveWheelPanLimits,
   unionBoxes,
   WHEEL_PAN_FLOOR,
@@ -692,7 +692,7 @@ function useCanvasScale(
 /**
  * 「适应」进入内容适配态(画布非空)后, 随舞台尺寸变化重新计算缩放与平移并经 applyFit 写回视图,
  * 与原先按画板自适应跟随舞台尺寸的行为一致(窗口缩放、右侧舱折叠等)。
- * 适配目标只在点击「适应」时确定, 之后元素增删不会自行改变视图。
+ * 仅在打开画布、轮次完成或主动适配时确定目标，手动编辑不跟随。
  */
 function useContentFit(
   stageRef: RefObject<HTMLDivElement | null>,
@@ -701,7 +701,7 @@ function useContentFit(
   applyFit: (fit: ContentFitResult) => void,
   overlayKey: string,
 ): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled || contentBox === null) return
     const element = stageRef.current
     if (element === null) return
@@ -711,13 +711,32 @@ function useContentFit(
     }
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
-    observer?.observe(element)
     const shell = element.closest('.workspace-body') ?? element
-    shell
-      .querySelectorAll(
-        '.viewport-bar,.canvas-command-bar,.workbench-drawer,.canvas-minimap,.shortcuts-hint-toast',
-      )
-      .forEach((el) => observer?.observe(el))
+    // 位置变化不一定改变尺寸，例如小地图上移、回执停靠位置变化。
+    const movement = new MutationObserver(update)
+    const observe = () => {
+      observer?.disconnect()
+      movement.disconnect()
+      observer?.observe(element)
+      shell.querySelectorAll(FIT_OVERLAYS).forEach((el) => observer?.observe(el))
+      const movable = '.change-receipt,.canvas-minimap,.minimap-collapsed-btn'
+      shell.querySelectorAll(movable).forEach((el) => {
+        movement.observe(el, { attributes: true, attributeFilter: ['style'] })
+      })
+    }
+    observe()
+    const mapChange = new MutationObserver((changes) => {
+      for (const change of changes) {
+        for (const node of change.addedNodes) {
+          if (node instanceof Element && node.matches('.canvas-minimap,.minimap-collapsed-btn')) {
+            observe()
+            update()
+            return
+          }
+        }
+      }
+    })
+    mapChange.observe(element, { childList: true })
     // 抽屉入场时视觉坐标仍在变化，结束后按最终布局复核。
     const settle = (e: Event) => {
       if (e.target instanceof Element && e.target.matches('.workbench-drawer,.canvas-command-bar'))
@@ -728,6 +747,8 @@ function useContentFit(
     window.addEventListener('resize', update)
     return () => {
       observer?.disconnect()
+      movement.disconnect()
+      mapChange.disconnect()
       shell.removeEventListener('transitionend', settle)
       shell.removeEventListener('animationend', settle)
       window.removeEventListener('resize', update)
@@ -922,7 +943,10 @@ function collectStageOccluders(stage: HTMLElement): BoundingBox[] {
   })
 }
 
-/** 读取舞台实时布局, 计算让全部元素完整进入视野的「适应」视图; 无布局时返回 null */
+const FIT_OVERLAYS =
+  '.shortcuts-hint-toast,.canvas-minimap,.minimap-collapsed-btn,.floating-toolbar,.zoom-pill,.workbench-drawer,.canvas-command-bar,.change-receipt-bar,.selection-toolbar'
+const FIT_MARGIN = 14
+
 function measureFitArea(stage: HTMLElement): BoundingBox {
   const rect = stage.getBoundingClientRect()
   let { left, right, top, bottom } = rect
@@ -930,9 +954,7 @@ function measureFitArea(stage: HTMLElement): BoundingBox {
   top += Number.parseFloat(style.paddingTop) || 0
   bottom -= Number.parseFloat(style.paddingBottom) || 0
   const shell = stage.closest('.workspace-body') ?? stage
-  for (const node of shell.querySelectorAll(
-    '.shortcuts-hint-toast,.viewport-restore-btn,.canvas-minimap,.floating-toolbar,.zoom-pill,.workbench-drawer,.canvas-command-bar,.change-receipt-bar,.selection-toolbar',
-  )) {
+  for (const node of shell.querySelectorAll(FIT_OVERLAYS)) {
     const box = node.getBoundingClientRect()
     if (
       !box.width ||
@@ -944,8 +966,11 @@ function measureFitArea(stage: HTMLElement): BoundingBox {
     )
       continue
     if (node.matches('.floating-toolbar')) left = Math.max(left, box.right)
-    else if (node.matches('.workbench-drawer')) right = Math.min(right, box.left)
-    else if (node.matches('.canvas-command-bar') || box.top > rect.top + rect.height / 2)
+    else if (node.matches('.workbench-drawer'))
+      right = Math.min(right, box.left, rect.right - box.width)
+    else if (
+      node.matches('.canvas-command-bar,.canvas-minimap,.minimap-collapsed-btn,.change-receipt-bar')
+    )
       bottom = Math.min(bottom, box.top)
     else top = Math.max(top, box.bottom)
   }
@@ -955,6 +980,7 @@ function measureFitArea(stage: HTMLElement): BoundingBox {
 function measureContentFit(
   stage: HTMLElement,
   contentBox: BoundingBox | null,
+  fixedScale?: number,
 ): ContentFitResult | null {
   const layout = measureStageLayout(stage)
   if (layout === null) return null
@@ -962,12 +988,11 @@ function measureContentFit(
   return fitViewportToContent({
     layout,
     safeArea,
-    margin: 14,
+    margin: FIT_MARGIN,
     contentBox,
     canvasSize: CANVAS_SIZE,
-    occluders: collectStageOccluders(stage),
-    minScale: 0.01,
-    maxScale: 1,
+    minScale: fixedScale ?? 0.01,
+    maxScale: fixedScale ?? 1,
   })
 }
 
@@ -2566,9 +2591,8 @@ function WorkspaceShell({
   } | null>(null)
   const [manualScale, setManualScale] = useState<number | null>(null)
   const [panOffset, setPanOffset] = useState<Point>({ x: 0, y: 0 })
-  // 「适应」的内容适配目标: 非 null 表示视图正处于「连同画板外内容一起适配」的状态,
-  // 舞台尺寸变化时随之重算; 用户主动缩放 / 平移后置回 null
-  const [fitContentBox, setFitContentBox] = useState<BoundingBox | null>(null)
+  const manualViewRef = useRef(false)
+  const [pendingFit, setPendingFit] = useState<'first' | 'check' | null>(null)
   const [spacePressed, setSpacePressed] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
@@ -2581,7 +2605,9 @@ function WorkspaceShell({
   const [copiedShareLink, setCopiedShareLink] = useState(false)
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false)
   // 指向帮助入口的一次性提示:本地偏好里没有「已看过」记录时才出现(issue #157)
-  const [shortcutsHintVisible, setShortcutsHintVisible] = useState(() => !loadShortcutsHintSeen())
+  const [shortcutsHintVisible, setShortcutsHintVisible] = useState(
+    () => Object.keys(snapshot.document.elements).length === 0 && !loadShortcutsHintSeen(),
+  )
   // 「最近画布」列表按更新时间由新到旧展示;关闭 / 删除后的去向也按这个顺序取「剩余画布里的第一个」
   const recentSessions = sortCanvasSessionsByRecency(sessions)
   const deleteCanvasTarget =
@@ -2641,6 +2667,8 @@ function WorkspaceShell({
     () => collectContentBox(Object.values(layoutElements)),
     [layoutElements],
   )
+  // 切换会话时工作台按会话重新挂载，初始内容只在挂载时取一次。
+  const [fitContentBox, setFitContentBox] = useState(contentBox)
   const canvasSurface = useMemo(() => canvasSurfaceFromBox(contentBox), [contentBox])
   // 默认自动缩放始终以标准首屏画幅为基准：画布表面向外扩张时不突然改变当前缩放比例，由「适应」或视野跟随平滑响应
   const autoFitScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, view === 'canvas')
@@ -2674,12 +2702,15 @@ function WorkspaceShell({
     const wasBusy = prevBusyRef.current
     prevBusyRef.current = harness.busy
     if (!wasBusy && harness.busy) {
+      manualViewRef.current = panStartRef.current !== null
       preTurnDocumentRef.current = store.getDocument()
       clearGlowTimer()
       clearReceiptTimer()
       receiptTimerRef.current = window.setTimeout(() => {
         receiptTimerRef.current = null
         if (prevBusyRef.current) {
+          setPendingFit(null)
+          setFitContentBox(null)
           setHoveredReceiptDeletedBox(null)
           setActiveReceipt(null)
         }
@@ -2785,6 +2816,9 @@ function WorkspaceShell({
       ]
 
       const unionBox = boxes.length > 0 ? unionBoxes(boxes) : null
+      if (!manualViewRef.current && liveIds.length > 0) {
+        setPendingFit(Object.keys(preElements).length === 0 ? 'first' : 'check')
+      }
       clearGlowTimer()
       setHoveredReceiptDeletedBox(null)
       setActiveReceipt({
@@ -2865,78 +2899,20 @@ function WorkspaceShell({
   useContentFit(
     stageRef,
     fitContentBox,
-    view === 'canvas',
+    view === 'canvas' && !harness.busy && pendingFit === null,
     applyContentFit,
-    `${rightCollapsed}-${rightWidth}-${shortcutsHintVisible}-${showReceipt}`,
+    `${rightCollapsed}-${rightWidth}-${shortcutsHintVisible}`,
   )
 
   /** 用户主动缩放 / 平移视图后退出内容适配态(缩放与平移已是当前值, 视图不会跳动) */
   const leaveContentFit = useCallback(() => {
+    manualViewRef.current = true
+    setPendingFit(null)
     setFitContentBox(null)
   }, [])
 
-  // —— 视图跟随: Agent 一轮执行结束且产生新增元素时, 若有新增元素不在视野内, 平滑移动视图使其进入视野 ——
   const [stagePointerActive, setStagePointerActive] = useState(false)
-  const [pendingRevealIds, setPendingRevealIds] = useState<readonly string[] | null>(null)
   const stagePointerActiveRef = useRef(false)
-  const agentTurnElementIdsRef = useRef<ReadonlySet<string> | null>(null)
-  const revealElementsRef = useRef<(ids: readonly string[]) => boolean>(() => false)
-  const followNewElementsRef = useRef<(ids: readonly string[]) => void>(() => {})
-
-  /**
-   * 让指定元素完整进入视野; 已完整可见或无法测量布局时不做任何事并返回 false。
-   * 画板的 transform 过渡让移动呈平滑滚动; 只调整缩放与平移, 不触碰选中、高亮与「尚未定稿」台账。
-   */
-  const revealElements = (ids: readonly string[]): boolean => {
-    const stage = stageRef.current
-    const layout = measureStageLayout(stage)
-    if (stage === null || layout === null) return false
-    const docElements = store.getDocument().elements
-    // 连线跟随两端节点、不单独计入; 场景容器不渲染
-    const target = unionBoxes(
-      ids
-        .map((id) => docElements[id])
-        .filter(
-          (el): el is CanvasElement =>
-            el !== undefined && el.type !== 'connector' && el.type !== 'scene',
-        )
-        .map((el) => ({
-          x: el.position.x,
-          y: el.position.y,
-          width: el.size.width,
-          height: el.size.height,
-        })),
-    )
-    if (target === null) return false
-    const next = resolveViewportReveal({
-      source: { ...layout, pan: panOffset, scale: effectiveScale },
-      target,
-      occluders: collectStageOccluders(stage),
-      minScale: MIN_VIEWPORT_SCALE,
-    })
-    if (next === null) return false
-    leaveContentFit()
-    startMotion()
-    if (next.scale !== effectiveScale) setManualScale(next.scale)
-    setPanOffset(next.pan)
-    return true
-  }
-
-  const followNewElements = (ids: readonly string[]) => {
-    setPendingRevealIds(null)
-    // 用户正按住指针(拖拽元素 / 平移画布 / 框选)或正在输入: 延迟到操作结束再跟随, 不打断当前操作
-    if (stagePointerActiveRef.current || isEditableDraftActive()) {
-      setPendingRevealIds(ids)
-      return
-    }
-    revealElements(ids)
-  }
-
-  // 提交后把最新闭包交给各 effect 使用
-  useEffect(() => {
-    revealElementsRef.current = revealElements
-    followNewElementsRef.current = followNewElements
-  })
 
   /** 舞台上按下指针(拖拽元素、平移画布、框选、拖控制点)期间记为「正在操作」 */
   const markStagePointerActive = (active: boolean) => {
@@ -2959,47 +2935,48 @@ function WorkspaceShell({
     }
   }, [])
 
-  // 回合开始时记下当时的元素, 回合结束时据此找出本轮新增的元素
-  const agentBusy = harness.busy
+  // 在回执挂载后检查全部节点和连线。拖动或正在编辑时，等操作结束再读取最新内容。
   useEffect(() => {
-    if (agentBusy) {
-      if (agentTurnElementIdsRef.current === null) {
-        agentTurnElementIdsRef.current = new Set(Object.keys(store.getDocument().elements))
-      }
-      return
-    }
-    const startIds = agentTurnElementIdsRef.current
-    agentTurnElementIdsRef.current = null
-    if (startIds === null) return
-    followNewElementsRef.current(
-      Object.keys(store.getDocument().elements).filter((id) => !startIds.has(id)),
-    )
-  }, [agentBusy, store])
-
-  // 延迟的跟随: 指针松开、输入结束(草稿提交 / 清空 / 焦点离开)后立即执行
-  useEffect(() => {
-    if (pendingRevealIds === null || stagePointerActive) return
+    if (!pendingFit || harness.busy || stagePointerActive || view !== 'canvas') return
     const apply = () => {
-      if (stagePointerActiveRef.current || isEditableDraftActive()) return
-      setPendingRevealIds(null)
-      revealElementsRef.current(pendingRevealIds)
+      if (manualViewRef.current || stagePointerActiveRef.current || isEditableDraftActive()) return
+      const stage = stageRef.current
+      const layout = measureStageLayout(stage)
+      if (!stage || !layout) return
+      setPendingFit(null)
+      if (!contentBox) return
+      const transform = { pan: panOffset, scale: effectiveScale }
+      if (
+        pendingFit === 'first' ||
+        !isContentVisible(layout, transform, contentBox, measureFitArea(stage), FIT_MARGIN)
+      ) {
+        startMotion()
+        setFitContentBox(contentBox)
+      }
     }
-    if (!isEditableDraftActive()) {
-      apply()
-      return
-    }
+    const frame = window.requestAnimationFrame(apply)
     // React 受控输入被程序清空时不派发 input 事件(如按 Enter 提交), 所以同时轮询草稿状态
     document.addEventListener('input', apply, true)
     document.addEventListener('change', apply, true)
     document.addEventListener('focusout', apply, true)
     const timer = window.setInterval(apply, 250)
     return () => {
+      window.cancelAnimationFrame(frame)
       document.removeEventListener('input', apply, true)
       document.removeEventListener('change', apply, true)
       document.removeEventListener('focusout', apply, true)
       window.clearInterval(timer)
     }
-  }, [pendingRevealIds, stagePointerActive])
+  }, [
+    pendingFit,
+    harness.busy,
+    stagePointerActive,
+    view,
+    contentBox,
+    effectiveScale,
+    panOffset,
+    startMotion,
+  ])
 
   // 元素的用户可读名称（元素 ID → 名称）：类型 + 名称，同名或无标题时以画布方位与序号区分。
   // 图层列表、@ 提及选择器、命令面板与操作日志统一用它指代元素，界面不再出现元素 ID。
@@ -3803,8 +3780,10 @@ function WorkspaceShell({
   const handleResetHundred = () => {
     leaveContentFit()
     startMotion()
+    const stage = stageRef.current
+    const fit = stage && contentBox && measureContentFit(stage, contentBox, 1)
     setManualScale(1)
-    setPanOffset({ x: 0, y: 0 })
+    setPanOffset(fit?.pan ?? { x: 0, y: 0 })
   }
 
   /**
@@ -3850,6 +3829,8 @@ function WorkspaceShell({
 
   // 空画布按画板适配，其余按可用区域居中显示全部内容。
   const handleFitViewport = () => {
+    manualViewRef.current = true
+    setPendingFit(null)
     const stage = stageRef.current
     const fit = stage === null ? null : measureContentFit(stage, contentBox)
     const fitsContent = fit !== null && contentBox !== null

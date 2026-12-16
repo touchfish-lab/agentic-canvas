@@ -305,6 +305,21 @@ function insetBox(box: BoundingBox, margin: number): BoundingBox {
   }
 }
 
+/** 以动画结束后的视图投影完整内容，避免读取过渡中的 SVG 边界。 */
+export function isContentVisible(
+  layout: StageLayout,
+  transform: ViewportTransform,
+  content: BoundingBox,
+  safeArea: BoundingBox,
+  margin: number,
+): boolean {
+  return containsBox(insetBox(safeArea, margin), {
+    ...canvasToPage(layout, transform, content),
+    width: content.width * transform.scale,
+    height: content.height * transform.scale,
+  })
+}
+
 /** 视图跟随只会缩小、不会放大, 所以只需要缩放下限 */
 export interface ViewportRevealRequest {
   /** 缩放下限(MIN_VIEWPORT_SCALE) */
@@ -335,6 +350,7 @@ export function resolveViewportReveal(request: ViewportRevealRequest): ViewportT
   const safe = resolveSafeArea(source, request.occluders)
   const visibleArea = insetBox(safe, margin)
   const current: ViewportTransform = { pan: source.pan, scale: source.scale }
+  if (isContentVisible(source, current, request.target, safe, margin)) return null
   const screenTopLeft = canvasToPage(source, current, request.target)
   const screen: BoundingBox = {
     x: screenTopLeft.x,
@@ -342,8 +358,6 @@ export function resolveViewportReveal(request: ViewportRevealRequest): ViewportT
     width: source.scale * request.target.width,
     height: source.scale * request.target.height,
   }
-  if (containsBox(visibleArea, screen)) return null
-
   const fitsAt = (nextScale: number): boolean =>
     nextScale * request.target.width <= visibleArea.width + EPSILON &&
     nextScale * request.target.height <= visibleArea.height + EPSILON

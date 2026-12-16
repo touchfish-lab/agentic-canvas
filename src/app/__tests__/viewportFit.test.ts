@@ -13,6 +13,7 @@ import {
   collectContentBox,
   containsBox,
   fitViewportToContent,
+  isContentVisible,
   resolveSafeArea,
   resolveViewportReveal,
   resolveWheelPanLimits,
@@ -75,6 +76,28 @@ function fit(contentBox: BoundingBox | null, occluders?: readonly BoundingBox[])
     ...(occluders === undefined ? {} : { occluders }),
   })
 }
+
+describe('多轮视口适配', () => {
+  const safeArea = { x: 68, y: 94, width: 576, height: 472 }
+  const contentBox = { x: -250, y: -40, width: 1320, height: 740 }
+  const request = { layout: LAYOUT, canvasSize: CANVAS, contentBox, safeArea, margin: 14 }
+
+  it('适配后不重复移动，追问扩宽或增高时检测完整包围盒', () => {
+    const fit = fitViewportToContent({ ...request, ...LIMITS })!
+    const visible = (box: BoundingBox) => isContentVisible(LAYOUT, fit, box, safeArea, 14)
+    expect(visible(contentBox)).toBe(true)
+    expect(visible({ ...contentBox, x: -340 })).toBe(false)
+    expect(visible({ ...contentBox, width: 1550 })).toBe(false)
+    expect(visible({ ...contentBox, height: 1200 })).toBe(false)
+    expect(visible({ ...contentBox, y: -400 })).toBe(false)
+  })
+
+  it('恢复 100% 后内容中心与扣除浮层后的区域中心重合', () => {
+    const fit = fitViewportToContent({ ...request, minScale: 1, maxScale: 1 })!
+    expect(fit.scale).toBe(1)
+    expect(center(screenBox(fit.scale, fit.pan, contentBox))).toEqual(center(safeArea))
+  })
+})
 
 describe('按内容适配: fitViewportToContent', () => {
   it('没有元素时退化为按画板适配: 缩放与原 useCanvasScale 一致, 平移归零', () => {
