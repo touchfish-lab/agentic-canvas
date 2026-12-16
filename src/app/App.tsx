@@ -6185,6 +6185,12 @@ function WorkspaceShell({
               {!editorPoint && (
                 <SelectionToolbar
                   selectedElements={selectedElements}
+                  flowConnectors={elements.filter(
+                    (element): element is ConnectorElement =>
+                      element.type === 'connector' &&
+                      snapshot.selectedIds.includes(element.fromId) &&
+                      snapshot.selectedIds.includes(element.toId),
+                  )}
                   onUpdateElements={commitBatchUpdates}
                   onDuplicateSelected={() => cloneElementsBatch(snapshot.selectedIds)}
                   onDeleteSelected={() => handleDeleteSelected(snapshot.selectedIds)}

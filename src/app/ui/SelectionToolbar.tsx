@@ -16,6 +16,7 @@ import {
 } from 'react'
 import { flushSync } from 'react-dom'
 import { CANVAS_COLOR_PRESETS, type CanvasColorPreset } from '../../canvas/renderer/theme'
+import { computeFlowLayoutUpdates, type FlowArrangeDirection } from '../../canvas/layout/dagArrange'
 import type { CanvasElement, ConnectorElement } from '../../shared/element'
 import { ConnectorToolbarSection } from './ConnectorToolbarSection'
 import { CopyIcon, HistoryIcon, MoreHorizontalIcon, SparklesIcon, TrashIcon } from './icons'
@@ -54,6 +55,8 @@ export interface SelectionToolbarProps {
   readonly onReverseConnectors?: (connectors: readonly ConnectorElement[]) => void
   /** 打开单选连线行内文字标签编辑 */
   readonly onEditConnectorLabel?: (connectorId: string) => void
+  /** 两端都落在当前选区内的连线，供流向分层排版使用 */
+  readonly flowConnectors?: readonly ConnectorElement[]
 }
 
 /** 工具条与「更多」弹层共用的色板（前 6 个预设色） */
@@ -82,6 +85,7 @@ function SelectionToolbarContent({
   onFocusCommandBar,
   onReverseConnectors,
   onEditConnectorLabel,
+  flowConnectors,
 }: SelectionToolbarProps) {
   const [moreOpen, setMoreOpen] = useState(false)
   const [layoutOpen, setLayoutOpen] = useState(false)
@@ -133,14 +137,24 @@ function SelectionToolbarContent({
     commitLayout(computeTidyArrangeUpdates(selectedElements, mode, { visibleElements }))
   }
 
+  const nodeIds = new Set(nodeSelection.map((element) => element.id))
+  const flowAvailable = (flowConnectors ?? []).some(
+    (connector) => nodeIds.has(connector.fromId) && nodeIds.has(connector.toId),
+  )
+  const flowArrange = (direction: FlowArrangeDirection) => {
+    const fixed = selectedElements.filter((element) => !nodeIds.has(element.id))
+    commitLayout(computeFlowLayoutUpdates(nodeSelection, flowConnectors ?? [], direction, fixed))
+  }
+
   // 从全部内联开始重新适配。在 ResizeObserver 回调里同步完成,中间状态不会画到屏幕上
   const refit = useCallback(() => {
     flushSync(() => {
       setCollapseLevel(SELECTION_COLLAPSE.none)
       setMoreOpen(false)
-      setLayoutOpen(false)
       setFitNonce((nonce) => nonce + 1)
     })
+    // 首次尺寸回调可能晚于用户打开面板，只有排版入口被收纳时才随之关闭。
+    if (layoutToggleRef.current === null) setLayoutOpen(false)
   }, [])
 
   const selectionKey = JSON.stringify(selectedElements.map((element) => element.id))
@@ -530,12 +544,15 @@ function SelectionToolbarContent({
 
       {visibility.secondaryInline && nodeSelection.length >= 2 && layoutOpen && (
         <MultiLayoutPopover
+          fitNonce={fitNonce}
           total={selectedElements.length}
           onClose={() => setLayoutOpen(false)}
           nodeCount={nodeSelection.length}
           onAlign={alignSelection}
           onMatchSize={matchSelectionSize}
           onTidyArrange={tidySelection}
+          onFlowArrange={flowArrange}
+          flowAvailable={flowAvailable}
         />
       )}
 

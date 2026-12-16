@@ -17,6 +17,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { buildConnectorElement } from '../../../canvas/interactions/userTransactions'
 import type { CanvasElement } from '../../../shared/element'
 import { SelectionToolbar, type SelectionToolbarProps } from '../SelectionToolbar'
 import { MAX_SELECTION_COLLAPSE_LEVEL, measureToolbarOverflowPx } from '../selectionToolbarLayout'
@@ -662,5 +663,26 @@ it('重复排版仍通知检查视野，未改变几何时不提交空更新', (
   fireEvent.click(screen.getByTestId('layout-tidy-grid'))
   expect(props.onUpdateElements).toHaveBeenCalledTimes(1)
   expect(props.onAfterLayout).toHaveBeenCalledTimes(3)
+  expect(screen.queryByTestId('selection-layout-popover')).toBeNull()
+})
+
+it('流向排版后检查视野，Shift 保持面板打开，普通点击收起', () => {
+  const props = makeProps({
+    selectedElements: [shapeA, shapeB],
+    flowConnectors: [buildConnectorElement(shapeA, shapeB, 'bottom', 'top')],
+    onAfterLayout: vi.fn(),
+  })
+  renderToolbar(props)
+  fireEvent.click(screen.getByTestId('selection-layout-toggle'))
+  const panel = screen.getByTestId('selection-layout-popover')
+  expect(panel).toHaveTextContent('按住 Shift')
+  fireResize()
+  expect(panel).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('layout-flow-tb'), { shiftKey: true })
+  expect(panel).toBeInTheDocument()
+  expect(props.onAfterLayout).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByTestId('layout-flow-lr'))
+  expect(props.onUpdateElements).toHaveBeenCalledTimes(2)
+  expect(props.onAfterLayout).toHaveBeenCalledTimes(2)
   expect(screen.queryByTestId('selection-layout-popover')).toBeNull()
 })
