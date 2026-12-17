@@ -124,9 +124,17 @@ test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 �
       await expect(card).toBeVisible()
     }
     await sendPromptInRightAgent(page, prompt)
-    await expect(
-      page.getByTestId('right-workbench').getByText('本地检索结束 ' + (i + 1)),
-    ).toBeVisible()
+    // 以当前会话的持久化终态为准，核验回执可替换未经核实的模型原文。
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const events = JSON.parse(
+            localStorage.getItem('ac::agent::session::v1::embedding-test') ?? '[]',
+          ) as { kind: string; status?: string }[]
+          return events.filter((e) => e.kind === 'turn').map((e) => e.status)
+        }),
+      )
+      .toEqual(Array(i + 1).fill('finished'))
     expect(results[i]).toContain('已回退 keyword')
     expect(results[i]).toContain('fixture')
     expect(results[i]).not.toContain('private upstream')
