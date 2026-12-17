@@ -80,7 +80,7 @@ export function createHttpEmbeddingProvider(
       try {
         response = await fetchImpl(endpoint, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'x-embedding-fallback': 'keyword' },
           body: JSON.stringify({ model, input: [...texts] }),
           signal,
         })
@@ -88,29 +88,36 @@ export function createHttpEmbeddingProvider(
         if (error instanceof DOMException && error.name === 'AbortError') {
           throw error
         }
-        throw new EmbeddingUnavailableError(
-          `向量请求失败: ${error instanceof Error ? error.message : String(error)}`,
-        )
+        throw new EmbeddingUnavailableError('向量请求失败，已使用本地检索')
       }
 
-      if (!response.ok) {
-        let message = `HTTP ${response.status}`
-        try {
-          const payload = (await response.json()) as { error?: unknown }
-          if (typeof payload.error === 'string' && payload.error.trim() !== '') {
-            message = payload.error.trim()
-          }
-        } catch {
-          // 忽略非 JSON 错误体
-        }
-        if (response.status === 501 || response.status === 503) {
-          latchedUnavailable = { status: response.status, message }
-        }
-        throw new EmbeddingUnavailableError(message, response.status)
+      const payload = (await response.json().catch(() => null)) as {
+        embeddings?: unknown
+        fallback?: unknown
+        reason?: unknown
+        error?: unknown
+      } | null
+      // 老代理用 503 表示缺少密钥，网关返回的普通 503 仍需允许恢复。
+      const missing =
+        response.status === 503 &&
+        typeof payload?.error === 'string' &&
+        payload.error.includes('EMBEDDING_API_KEY')
+      const reason = response.ok && payload?.fallback === 'keyword' ? payload.reason : undefined
+      if (
+        missing ||
+        reason === 'unconfigured' ||
+        reason === 'unsupported' ||
+        response.status === 501
+      ) {
+        latchedUnavailable =
+          missing || reason === 'unconfigured'
+            ? { status: 503, message: '未配置 EMBEDDING_API_KEY，已使用本地检索' }
+            : { status: 501, message: '服务商不支持向量接口，已使用本地检索' }
+        throw new EmbeddingUnavailableError(latchedUnavailable.message, latchedUnavailable.status)
       }
-
-      const payload = (await response.json()) as { embeddings?: unknown; fallback?: unknown }
-      if (payload.fallback === 'keyword') {
+      if (!response.ok)
+        throw new EmbeddingUnavailableError(`向量服务 HTTP ${response.status}`, response.status)
+      if (!payload || payload.fallback === 'keyword') {
         throw new EmbeddingUnavailableError('向量服务暂时不可用，已使用本地检索')
       }
       if (!Array.isArray(payload.embeddings) || payload.embeddings.length !== texts.length) {

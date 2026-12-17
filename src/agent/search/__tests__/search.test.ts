@@ -292,3 +292,51 @@ describe('agent/search 可插拔元素检索', () => {
     expect(calls).toBe(1)
   })
 })
+
+it.each([
+  [0, '未配置', 1],
+  [404, '不支持', 1],
+  [405, '不支持', 1],
+  [501, '不支持', 1],
+  [500, '暂时不可用', 2],
+  [429, '暂时不可用', 2],
+  [404, '暂时不可用', 2],
+  [-1, '暂时不可用', 2],
+] as const)('分类降级 %i %s 并限制失败请求次数', async (status, message, count) => {
+  let calls = 0
+  const fetchImpl: typeof fetch = async (_, init) => {
+    calls++
+    const response = await handleEmbeddings(new Request('http://localhost/api/embeddings', init), {
+      apiKey: status === 0 ? '' : 'test',
+      fetchImpl: async () => {
+        if (status <= 0) throw new TypeError('private-detail')
+        return Response.json(
+          {
+            error: {
+              message: 'private-detail',
+              code: count === 2 ? 'model_not_found' : 'unsupported',
+            },
+          },
+          { status },
+        )
+      },
+    })
+    expect(response.status).toBe(200)
+    expect(await response.clone().text()).not.toContain('private-detail')
+    return response
+  }
+  const searcher = createHybridElementSearcher({
+    embeddingProvider: createHttpEmbeddingProvider({ fetchImpl }),
+  })
+  for (let i = 0; i < 2; i++) {
+    const result = await searcher.search(makeElements(), { mode: 'hybrid', query: '限流方案' })
+    expect(result.effectiveProvider).toBe('keyword')
+    expect(result.degradedReason).toContain(message)
+    expect(result.matches[0]?.id).toBe('el-rate-limit')
+  }
+  expect(calls).toBe(count)
+  await expect(createHttpEmbeddingProvider({ fetchImpl }).embed(['新实例'])).rejects.toThrow(
+    message,
+  )
+  expect(calls).toBe(count + 1)
+})

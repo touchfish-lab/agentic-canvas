@@ -142,8 +142,15 @@ export async function handleEmbeddings(
     return json(400, { error: parsed })
   }
 
+  // 浏览器显式支持分类回退，旧调用方仍按原 HTTP 状态处理。
+  const classified = request.headers.get('x-embedding-fallback') === 'keyword'
+  const fallback = (
+    reason: 'unconfigured' | 'unsupported' | 'temporary',
+    upstreamStatus?: number,
+  ) => json(200, { fallback: 'keyword', reason, upstreamStatus })
   const apiKey = options.apiKey?.trim() ?? ''
   if (apiKey === '') {
+    if (classified) return fallback('unconfigured')
     return json(503, { error: '未配置 EMBEDDING_API_KEY 或 OPENAI_API_KEY,无法调用远程向量接口' })
   }
 
@@ -173,7 +180,10 @@ export async function handleEmbeddings(
     let upstream = await fetchEmbeddings()
     while (upstream.status === 502 || upstream.status === 503) {
       await upstream.body?.cancel().catch(() => {})
-      if (retrying) return json(200, { fallback: 'keyword' })
+      if (retrying)
+        return classified
+          ? fallback('temporary', upstream.status)
+          : json(200, { fallback: 'keyword' })
       // 重试与初次请求共享超时预算。临时故障只降级本次检索，避免客户端永久熔断。
       retrying = true
       await delay(RETRY_DELAY_MS, undefined, { signal })
@@ -181,15 +191,26 @@ export async function handleEmbeddings(
     }
 
     if (!upstream.ok) {
-      const detail = await upstream.text().catch(() => '')
-      return json(502, {
-        error: `向量上游请求失败: HTTP ${upstream.status}${detail === '' ? '' : ` (${detail.slice(0, 300)})`}`,
-      })
+      if (classified) {
+        let unsupported = upstream.status === 405 || upstream.status === 501
+        if (upstream.status === 404) {
+          const body = (await upstream.json().catch(() => null)) as {
+            error?: { code?: unknown }
+          } | null
+          unsupported = body?.error?.code !== 'model_not_found'
+        } else {
+          await upstream.body?.cancel().catch(() => {})
+        }
+        return fallback(unsupported ? 'unsupported' : 'temporary', upstream.status)
+      }
+      await upstream.body?.cancel().catch(() => {})
+      return json(502, { error: `向量上游请求失败 HTTP ${upstream.status}` })
     }
 
     const normalized = parseUpstreamEmbeddings(await upstream.json(), parsed.inputs.length, model)
     return json(200, normalized)
   } catch (error) {
+    if (classified) return fallback('temporary')
     // fetch 在连接被重置时抛出 TypeError。只对已收到网关错误的重试降级。
     if (
       retrying &&
@@ -199,7 +220,7 @@ export async function handleEmbeddings(
       return json(200, { fallback: 'keyword' })
     }
     return json(502, {
-      error: `向量上游请求异常: ${error instanceof Error ? error.message : String(error)}`,
+      error: '向量服务暂时不可用',
     })
   }
 }
