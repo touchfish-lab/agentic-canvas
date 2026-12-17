@@ -11,6 +11,8 @@
  */
 
 import { selectedFlow } from '../agent/runtime/selectedFlow'
+import { buildEpisodeRevertPlan } from './useCanvasUndo'
+import { createHlc } from '../shared/transaction'
 import { CanvasStoreError } from '../canvas/errors'
 import { resolveCanvasContextBudget, sequenceTarget } from '../agent/context/build'
 import { createContextSnapshot } from '../agent/context/snapshot'
@@ -229,8 +231,27 @@ export function createAppAssembly(
   return {
     panelDeps: {
       runtime,
-      localPlan(input) {
-        const planTurn = selectedFlow(store, input)
+      deletionFingerprint(ids) {
+        const doc = store.getDocument()
+        return JSON.stringify([doc.id, ids.map((id) => doc.elements[id])])
+      },
+      localPlan(input, retryIds) {
+        const refs = retryIds ?? options.getMentionedIds?.() ?? []
+        const planTurn = selectedFlow(store, input, refs, (episode) => {
+          const snap = store.getSnapshot()
+          const plan = buildEpisodeRevertPlan(snap.transactions, snap.document, episode)
+          if (!plan.preview.canRevert || !plan.operations.length) return false
+          store.applyTransaction({
+            id: createId('txn'),
+            origin: 'agent',
+            actorId: AGENT_ACTOR_ID,
+            hlc: createHlc(),
+            episode: 'rollback:' + episode,
+            operations: plan.operations,
+            reverts: plan.targetTxIds,
+          })
+          return true
+        })
         if (planTurn)
           return createMockRuntimeProvider({ planTurn }).createRuntime({ registry, config: {} })
       },

@@ -65,6 +65,62 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
+it.each(['timeout', 'changed', 'cancel'])('选区与级联边审批 %s 不执行删除', async (mode) => {
+  let fingerprint = 'before'
+  const executeTool = neverCalledTool()
+  const deps: AgentPanelDeps = {
+    ...createDeps(
+      createRuntime([
+        { kind: 'episode-started', episode: 'ep' },
+        {
+          kind: 'tool-call',
+          episode: 'ep',
+          call: { toolName: 'delete_elements', callId: 'c', input: { elementIds: ['node'] } },
+        },
+        { kind: 'turn-done' },
+      ]),
+      executeTool,
+    ),
+    selectionLabels: () => new Map([['node', '选中原件']]),
+    deletionFingerprint: () => fingerprint,
+    dryRunTool: async () => ({
+      kind: 'plan',
+      plan: {
+        callId: 'c',
+        toolName: 'delete_elements',
+        creates: [],
+        updates: [],
+        deletes: [
+          { id: 'node', type: 'shape' },
+          { id: 'edge', type: 'connector' },
+        ],
+      },
+    }),
+  }
+  const { result } = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  vi.useFakeTimers()
+  try {
+    let promise!: Promise<void>
+    await act(async () => {
+      promise = result.current.send('删除选中框')
+    })
+    expect(result.current.pendingApproval?.selectionWarning).toContain('选中原件')
+    await act(async () => {
+      if (mode === 'timeout') await vi.advanceTimersByTimeAsync(30001)
+      else if (mode === 'cancel') result.current.rejectPendingTool()
+      else {
+        fingerprint = 'after'
+        result.current.approvePendingTool()
+      }
+      await promise
+    })
+    expect(result.current.busy).toBe(false)
+    expect(executeTool).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 describe('useAgentHarness 租约接线', () => {
   it('请求失败后重试和重开画布都使用原始引用，保留最新卡片内容', async () => {
     const store = createCanvasStore()

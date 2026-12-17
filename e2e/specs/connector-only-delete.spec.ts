@@ -316,3 +316,86 @@ test('@F4.7 手绘框按原 ID 补全、整轮撤回和单框取消', async ({ p
   await expect(page.getByTestId('right-workbench')).toContainText('请保留原件', { timeout: 2000 })
   await expect.poll(stored).toEqual(elements)
 })
+
+async function stubProviderAsConfigured(page: Page): Promise<void> {
+  await page.route('**/api/settings/providers', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue()
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        configured: true,
+        source: 'file',
+        activePreset: 'openai',
+        providerLabel: 'OpenAI',
+        protocol: 'openai-compatible',
+        baseURL: '/api/openai',
+        model: 'gpt-4o-mini',
+        hasApiKey: true,
+        apiKeyMasked: 'sk-***',
+        reuseForSearch: false,
+        reuseForVision: false,
+        presets: [],
+      }),
+    })
+  })
+}
+
+async function switchToRealModel(page: Page): Promise<void> {
+  const trigger = page.getByTestId('model-config-trigger')
+  await expect(trigger).toHaveCount(1)
+  await trigger.click()
+  await page
+    .getByTestId('model-config-popover')
+    .getByRole('option', { name: /OpenAI/ })
+    .click()
+  await expect(trigger).toContainText('gpt-4o-mini')
+}
+
+test('@F4.7 真实服务商装配下从指令栏引用芯片连接手绘框', async ({ page }) => {
+  await stubProviderAsConfigured(page)
+  let requests = 0
+  await page.route('**/api/openai/**', async (route) => {
+    requests++
+    await route.abort()
+  })
+  const cards = ['设计', '开发', '需求'].map((title, i) => ({
+    ...buildShapeElement({ x: i * 240 + 100, y: 180 }, 'rectangle', title),
+    id: 'manual' + i,
+  }))
+  const elements = Object.fromEntries(cards.map((c) => [c.id, c]))
+  await openSeededCanvasWorkspace(page, {
+    document: { ...createEmptyCanvasDocument({ id: 'manual-' + crypto.randomUUID() }), elements },
+    transactions: [buildUserCreateTransaction(cards)],
+  })
+  const stored = () =>
+    page.evaluate((key) => {
+      const state = JSON.parse(localStorage.getItem(key)!) as {
+        activeId: string
+        sessions: { id: string; document: CanvasDocument }[]
+      }
+      return state.sessions.find((s) => s.id === state.activeId)?.document.elements
+    }, SESSIONS_STORAGE_KEY)
+  const rendered = page.locator('.canvas-frame svg g[data-element-id]')
+  await expect(rendered).toHaveCount(3)
+  await switchToRealModel(page)
+  await page.keyboard.press('Control+a')
+  await expect(page.locator('.selbar-count')).toContainText('已选 3')
+  await expect(page.getByRole('button', { name: /忽略选区元素/ })).toHaveCount(3)
+  const input = page.locator('textarea[data-agent-input]')
+  await input.fill(
+    '把我画的这三个框按『需求 → 设计 → 开发』的顺序连起来，统一成同一种样式，并在前后各补一个『开始』『上线』节点',
+  )
+  await input.press('Enter')
+  await ensureRightDrawerOpen(page)
+  await expect(rendered).toHaveCount(9)
+  await expect(page.getByTestId('right-workbench')).toContainText('原位保留 3 个原框')
+  await expect(page.getByTestId('delete-guard')).toHaveCount(0)
+  const current = await stored()
+  for (const card of cards)
+    expect(current?.[card.id]).toMatchObject({ position: card.position, text: card.text })
+  expect(requests).toBe(0)
+})

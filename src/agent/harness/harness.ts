@@ -76,7 +76,13 @@ function abortedToolResult(call: ToolCall): ToolExecutionResult {
   }
 }
 
+type TurnRuntime = AgentHarnessDeps['runtime'] & {
+  setAbortSignal?(signal: AbortSignal | undefined): void
+  clearAbortSignal?(signal: AbortSignal | undefined): void
+  setStepPlanner?(planner: StepPlanner): void
+}
 interface ActiveTurn {
+  readonly runtime: TurnRuntime
   readonly id: string
   readonly controller: AbortController
   readonly startedAt: number
@@ -85,7 +91,10 @@ interface ActiveTurn {
 
 export class AgentHarness {
   private readonly localPlan: AgentHarnessDeps['localPlan']
-  private readonly runtime: AgentHarnessDeps['runtime']
+  private readonly baseRuntime: TurnRuntime
+  private get runtime() {
+    return this.activeTurn?.runtime ?? this.baseRuntime
+  }
   private readonly executeTool: AgentHarnessDeps['executeTool']
   private readonly guardToolCall: AgentHarnessDeps['guardToolCall']
   private readonly plugins: readonly HarnessPlugin[]
@@ -95,13 +104,6 @@ export class AgentHarness {
   private readonly maxSteps: number | null
   private readonly maxTurnDurationMs: number | null
   private readonly maxConsecutiveToolErrors: number
-  /** Runtime 若支持注入取消信号,stop() 才能中断卡住的上游请求。 */
-  private readonly abortable:
-    | {
-        setAbortSignal(signal: AbortSignal | undefined): void
-        clearAbortSignal?(signal: AbortSignal | undefined): void
-      }
-    | undefined
   private activeTurn: ActiveTurn | null = null
   private lastInput: NonNullable<AgentHarnessDeps['initialLastInput']> | null = null
   /** 本轮 create_elements 已尝试创建的散元素数(含被门禁拒绝的调用)。 */
@@ -112,7 +114,7 @@ export class AgentHarness {
   private steerQueue: string[] = []
 
   constructor(deps: AgentHarnessDeps) {
-    this.runtime = deps.runtime
+    this.baseRuntime = deps.runtime
     this.localPlan = deps.localPlan
     this.executeTool = deps.executeTool
     this.guardToolCall = deps.guardToolCall
@@ -145,26 +147,7 @@ export class AgentHarness {
           : DEFAULT_MAX_CONSECUTIVE_TOOL_ERRORS,
       ),
     )
-    const abortHost = this.runtime as unknown as {
-      setAbortSignal?: (signal: AbortSignal | undefined) => void
-      clearAbortSignal?: (signal: AbortSignal | undefined) => void
-    }
-    this.abortable =
-      typeof abortHost.setAbortSignal === 'function'
-        ? {
-            setAbortSignal: (signal) => abortHost.setAbortSignal?.(signal),
-            ...(typeof abortHost.clearAbortSignal === 'function'
-              ? {
-                  clearAbortSignal: (signal: AbortSignal | undefined) =>
-                    abortHost.clearAbortSignal?.(signal),
-                }
-              : {}),
-          }
-        : undefined
-    const plannerHost = this.runtime as unknown as {
-      setStepPlanner?: (planner: StepPlanner) => void
-    }
-    plannerHost.setStepPlanner?.(this.stepPlanner)
+    this.baseRuntime.setStepPlanner?.(this.stepPlanner)
   }
 
   private guardResult(call: ToolCall, input: string): ToolExecutionResult | null {
@@ -388,12 +371,26 @@ export class AgentHarness {
 
     const turnId = createTurnId()
     const controller = new AbortController()
-    const turn: ActiveTurn = { id: turnId, controller, startedAt: Date.now(), timedOut: false }
+    const runtime: TurnRuntime =
+      (!images.length &&
+        this.localPlan?.(
+          input,
+          options.retry ? (this.lastInput?.mentionedIds ?? []) : undefined,
+        )) ||
+      this.baseRuntime
+    if (runtime !== this.baseRuntime) runtime.setStepPlanner?.(this.stepPlanner)
+    const turn: ActiveTurn = {
+      runtime,
+      id: turnId,
+      controller,
+      startedAt: Date.now(),
+      timedOut: false,
+    }
     this.createdElementsInTurn = 0
     this.currentStep = 0
     this.steerQueue = []
     this.activeTurn = turn
-    this.abortable?.setAbortSignal(controller.signal)
+    runtime.setAbortSignal?.(controller.signal)
     return this.runTurn(turn, input, images, options.retry === true)
   }
 
@@ -416,6 +413,7 @@ export class AgentHarness {
       }
       turnContext = this.context?.(isRetry ? (originalIds ?? []) : undefined)
     } catch (error) {
+      turn.runtime.setAbortSignal?.(undefined)
       this.activeTurn = null
       // 当前输入尚未入会话，用户可直接从保留的草稿重发，不能把它当作既有消息重试。
       if (!isRetry) this.lastInput = null
@@ -453,12 +451,9 @@ export class AgentHarness {
 
     try {
       // 选区顺序明确时复用相同工具执行、事务和回执路径，不交给模型重新造框。
-      const runtime =
-        !images.length && !mentionedIds?.length
-          ? (this.localPlan?.(input) ?? this.runtime)
-          : this.runtime
+      const { runtime } = turn
       if (isSteppableRuntime(runtime)) {
-        yield* this.runStepTurn(turn, input, images, priorHistory, turnContext)
+        yield* this.runStepTurn(runtime, turn, input, images, priorHistory, turnContext)
         return
       }
       this.currentStep = 1
@@ -730,15 +725,16 @@ export class AgentHarness {
       this.steerQueue = []
       if (this.activeTurn?.id === turnId) this.activeTurn = null
       // 优先按 identity 清理,避免抹掉后一轮刚注入的信号
-      if (this.abortable?.clearAbortSignal !== undefined) {
-        this.abortable.clearAbortSignal(controller.signal)
+      if (turn.runtime.clearAbortSignal !== undefined) {
+        turn.runtime.clearAbortSignal(controller.signal)
       } else if (this.activeTurn === null) {
-        this.abortable?.setAbortSignal(undefined)
+        turn.runtime.setAbortSignal?.(undefined)
       }
     }
   }
 
   private async *runStepTurn(
+    runtime: TurnRuntime & SteppableRuntime,
     turn: ActiveTurn,
     input: string,
     images: readonly AgentImage[],
@@ -746,7 +742,6 @@ export class AgentHarness {
     turnContext: ContextSnapshot | undefined,
   ): AsyncIterable<HarnessEvent> {
     const { id: turnId, controller } = turn
-    const runtime = this.runtime as AgentHarnessDeps['runtime'] & SteppableRuntime
     const episode = runtime.beginTurn({
       message: input,
       ...(images.length === 0 ? {} : { images }),
@@ -1003,7 +998,7 @@ export class AgentHarness {
               if (nextContext !== undefined) {
                 latestContext = nextContext
                 yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })
-                this.runtime.updateContext?.(nextContext.text, nextContext.hash)
+                runtime.updateContext?.(nextContext.text, nextContext.hash)
               }
               runtime.resume(event.call.callId, decision.result)
 

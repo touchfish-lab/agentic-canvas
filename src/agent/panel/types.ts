@@ -25,7 +25,8 @@ import type { HarnessPlugin } from '../harness/types'
 /** 对话面板的装配依赖(组装层注入,面板自身零实现知识)。 */
 export interface AgentPanelDeps {
   readonly runtime: AgentRuntime
-  readonly localPlan?: (input: string) => AgentRuntime | undefined
+  readonly localPlan?: (input: string, retryIds?: readonly string[]) => AgentRuntime | undefined
+  readonly deletionFingerprint?: (ids: readonly string[]) => string
   readonly selectionLabels?: () => ReadonlyMap<string, string>
   /**
    * 执行一次工具调用。episode 由面板从 tool-call 事件透传

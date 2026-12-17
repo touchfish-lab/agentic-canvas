@@ -155,7 +155,7 @@ export interface HarnessPlugin {
 
 export interface AgentHarnessDeps {
   readonly runtime: AgentRuntime
-  readonly localPlan?: (input: string) => AgentRuntime | undefined
+  readonly localPlan?: (input: string, retryIds?: readonly string[]) => AgentRuntime | undefined
   /** 工具执行桥接:与现有 AgentPanelDeps 同形,由组装层注入。 */
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
   /** 刷新/重挂载后恢复上一轮输入,让错误气泡的重试仍然可用。 */

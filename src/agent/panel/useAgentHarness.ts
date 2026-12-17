@@ -314,12 +314,14 @@ export function useAgentHarness(
           (names.length > 0 || drafts.requiresApproval(currentDeps, call, episode, plan))
         ) {
           const approvalPlan = plan
+          const targets = approvalPlan.deletes.map((item) => item.id)
+          const fingerprint = currentDeps.deletionFingerprint?.(targets)
           const decision = await new Promise<{ approved: boolean; reason?: string }>((resolve) => {
             const timer = window.setTimeout(
               () =>
                 resolve({
                   approved: false,
-                  reason: '等待确认超时，已保留原件。可重新发送“保留原框，只补缺失的连线”',
+                  reason: '等待确认超时，已取消删除',
                 }),
               30000,
             )
@@ -350,6 +352,8 @@ export function useAgentHarness(
             const ids = new Set(approvalPlan.deletes.map((item) => item.id))
             if (
               stopRequestedRef.current ||
+              !sessionActive.current ||
+              currentDeps.deletionFingerprint?.(targets) !== fingerprint ||
               !lock.snapshot().owned ||
               fresh.plan.deletes.length !== ids.size ||
               fresh.plan.deletes.some((item) => !ids.has(item.id))
@@ -370,8 +374,7 @@ export function useAgentHarness(
               callId: call.callId,
               code: 'execution_failed',
               message: names.length
-                ? '用户拒绝执行该画布改动。' +
-                  (decision.reason ?? '已取消删除') +
+                ? (decision.reason?.trim().replace(/[。！]+$/u, '') || '已取消删除') +
                   '。请保留原件，仅补缺少的节点和连线。'
                 : decision.reason && decision.reason.trim() !== ''
                   ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
@@ -457,10 +460,10 @@ export function useAgentHarness(
     const ghostParser = ghostParserRef.current
     return () => {
       sessionActive.current = false
+      approvalResolverRef.current?.({ approved: false, reason: '已停止当前会话' })
+      approvalResolverRef.current = null
       session.flush()
       cleanupTimerRef.current = window.setTimeout(() => {
-        approvalResolverRef.current?.({ approved: false, reason: '已停止当前会话' })
-        approvalResolverRef.current = null
         setPendingApproval(null)
         ghostsByCall.clear()
         ghostParser.clear()
