@@ -493,8 +493,13 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
 
       let text = textChunks.join('')
       // 已知是工具混排步骤后，保留原有分片、正文与历史配对。
-      if (verification && calls.length)
-        for (const chunk of textChunks) yield { kind: 'text-delta', text: chunk }
+      if (verification && calls.length) {
+        const progress = verification.progress(text)
+        for (const chunk of progress === text ? textChunks : [progress]) {
+          if (chunk) yield { kind: 'text-delta', text: chunk }
+        }
+        text = progress
+      }
       this.repair = undefined
       if (calls.length === 0) {
         if (verification) {
@@ -509,7 +514,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
             return
           }
           text = verdict.text
-          yield { kind: 'text-delta', text }
+          if (text) yield { kind: 'text-delta', text }
         }
         if (text !== '') {
           this.messages.push({ role: 'assistant', content: text })

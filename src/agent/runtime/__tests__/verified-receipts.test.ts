@@ -531,3 +531,64 @@ it('即使意图词未命中，失败的写入也需核实', async () => {
   expect(out.text).toContain('有工具未成功')
   expect(out.text).not.toContain('已全部完成')
 })
+
+it('含“具体”的陈述不能阻止一次补做，也不能成为回执里的追问', async () => {
+  const result = await run('在图上改预算', [
+    '已完成，具体修改见画布。',
+    '已经改好，具体金额已调整。',
+  ])
+  expect(result.calls).toBe(2)
+  expect(result.text).toContain('本轮未改变画布')
+  expect(result.text).not.toMatch(/具体|改好|已完成/u)
+})
+it.each([
+  '已完成，具体位置已调整。请给出金额？',
+  '全部完成了，请提供预算金额。',
+  '已修改了预算。要改哪一组金额？',
+])('只复述具体追问 %s', async (reply) => {
+  const result = await run('在图上改预算', [reply])
+  expect(result.calls).toBe(1)
+  expect(result.text).toContain('金额')
+  expect(result.text).not.toMatch(/位置|已修改|完成了|已完成/u)
+})
+it.each(['无事务', '空操作', '跨轮', '用户事务', '撤销', '只读'])(
+  '不凭%s的 affectedIds 认领用户改动',
+  (mode) => {
+    let doc = createEmptyCanvasDocument()
+    const receipt = new EditReceipt('在图上改预算', () => doc, 'now')
+    const item = card('foreign', '外部写入')
+    doc = { ...doc, elements: elements([item]) }
+    receipt.record({
+      ok: true,
+      callId: 'c',
+      toolName: mode === '只读' ? 'inspect_canvas' : 'create_elements',
+      affectedIds: ['foreign'],
+      transaction:
+        mode === '无事务' || mode === '只读'
+          ? undefined
+          : {
+              id: 't',
+              origin: mode === '用户事务' ? 'user' : 'agent',
+              actorId: 'a',
+              episode: mode === '跨轮' ? 'earlier' : 'now',
+              hlc: { physical: 1, counter: 1 },
+              reverts: mode === '撤销' ? ['t0'] : undefined,
+              operations: mode === '空操作' ? [] : [{ kind: 'create', element: item }],
+            },
+    })
+    const result = receipt.finish('已完成修改')
+    expect(result.text).toContain('本轮未改变画布')
+    expect(result.text).not.toContain('外部写入')
+    if (mode !== '只读') expect(result.repair).toBeUndefined()
+  },
+)
+it('局部人数证据不足时仍核查本轮时段之间的缺口', () => {
+  const original = [card('team', '研发 5 人')]
+  const out = verify('更新组织架构和晚间时段', original, [
+    ...original,
+    card('a', '20:30–21:30 讨论'),
+    card('b', '22:30–23:00 收尾'),
+  ])
+  expect(out).not.toContain('人数不符')
+  expect(out).toContain('21:30–22:30')
+})

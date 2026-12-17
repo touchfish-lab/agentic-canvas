@@ -36,97 +36,13 @@ function differences(before: CanvasDocument, after: CanvasDocument, ids: Set<str
   return changes
 }
 
-function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument, ids: Set<string>) {
+function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>) {
   const all = Object.values(doc.elements)
   const touched = all.filter((el) => ids.has(el.id))
   const texts = touched.flatMap((el) =>
     el.type === 'shape' || el.type === 'text' ? [el.text] : [],
   )
   const gaps: string[] = []
-  if (/插入|right before|insert .*before/iu.test(input)) {
-    const edges = all.filter((e) => e.type === 'connector')
-    const original = Object.values(before.elements).filter((e) => e.type === 'connector')
-    const has = (from: string, to: string) => edges.some((e) => e.fromId === from && e.toId === to)
-    for (const node of all) {
-      if (!ids.has(node.id) || before.elements[node.id] || node.type !== 'shape') continue
-      for (const next of edges.filter((e) => e.fromId === node.id)) {
-        for (const old of original.filter((e) => e.toId === next.toId)) {
-          if (
-            has(old.fromId, next.toId) &&
-            (!has(old.fromId, node.id) || /依赖|before/iu.test(input))
-          ) {
-            gaps.push('原连线仍绕过插入节点（' + name(doc, old) + '）')
-          }
-        }
-      }
-    }
-  }
-  // 仅校验明确声明的表关联，不推断任意图的边方向。
-  const link = input.match(
-    /\b([a-z][\w]*)\s*[^，。]{0,14}表关联\s*([a-z][\w]*)\s*(?:与|和|、)\s*([a-z][\w]*)/iu,
-  )
-  if (link) {
-    const table = (key: string) =>
-      all.filter(
-        (el) => el.type !== 'connector' && new RegExp('\\b' + key + '\\b', 'i').test(label(el)),
-      )
-    const targets = table(link[1]!)
-    for (const source of link.slice(2)) {
-      const origins = table(source)
-      if (
-        !all.some(
-          (e) =>
-            e.type === 'connector' &&
-            origins.some((o) => o.id === e.fromId) &&
-            targets.some((t) => t.id === e.toId),
-        )
-      )
-        gaps.push(source + ' → ' + link[1] + ' 关联')
-    }
-  }
-  if (
-    /例句/u.test(input) &&
-    ['一般过去时', '现在完成时', '过去完成时'].every(
-      (tense) => texts.some((t) => t.includes(tense)) || input.includes(tense),
-    )
-  ) {
-    // 同一时态的标题和例句可能分卡。连线本身不表示例句归属，只接受同列紧贴的唯一例句正文。
-    const groups = touched.flatMap((node) => {
-      if (node.type !== 'shape' && node.type !== 'text') return []
-      const below = touched.flatMap((el) => {
-        if ((el.type !== 'shape' && el.type !== 'text') || el.id === node.id) return []
-        const gap = el.position.y - node.position.y - node.size.height
-        return Math.abs(el.position.x - node.position.x) <= 1 &&
-          Math.abs(el.size.width - node.size.width) <= 1 &&
-          gap >= -1 &&
-          gap <= 4 &&
-          /例句[：:]/u.test(el.text)
-          ? [el.text]
-          : []
-      })
-      return [[node.text, ...(below.length === 1 ? below : [])].join('\n')]
-    })
-    for (const tense of ['一般过去时', '现在完成时', '过去完成时']) {
-      if (
-        !groups.some(
-          (t) =>
-            t.includes(tense) &&
-            /\b[A-Za-z]+(?:[ ,']+[A-Za-z]+){2,}[.!?]/u.test(t) &&
-            /[\u4e00-\u9fff]{3}/u.test(t.replace(tense, '')),
-        )
-      )
-        gaps.push(tense + '的中英短例句')
-    }
-    const note = groups.find((t) => /口诀|一句话记/u.test(t))
-    if (
-      (note || input.includes('口诀')) &&
-      !['一般过去', '现在完成', '过去完成'].every((t) => note?.includes(t)) &&
-      ![/\bdid\b/iu, /\bhave done\b/iu, /\bhad done\b/iu].every((pattern) =>
-        pattern.test(note ?? ''),
-      )
-    )
-      gaps.push('三时态口诀')
-  }
   if (/组织架构|汇报线|团队人数|团队.{0,25}调到/u.test(input)) {
     // 公司总数可以与 CEO 自身人数同卡。部门小计不能作为公司总数。
     // 不用局部更新形成的诱导子图推算总人数。整图中仍有未核对的人数卡时保守跳过。
@@ -209,7 +125,161 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
       if (sum !== count) gaps.push('人数不符，标题 ' + count + ' 人，卡片合计 ' + sum + ' 人')
     }
   }
+  return gaps
+}
+
+function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument, ids: Set<string>) {
+  const all = Object.values(doc.elements)
+  const touched = all.filter((el) => ids.has(el.id))
+  const texts = touched.flatMap((el) =>
+    el.type === 'shape' || el.type === 'text' ? [el.text] : [],
+  )
+  const gaps: string[] = []
+  if (/插入|right before|insert .*before/iu.test(input)) {
+    const edges = all.filter((e) => e.type === 'connector')
+    const original = Object.values(before.elements).filter((e) => e.type === 'connector')
+    const has = (from: string, to: string) => edges.some((e) => e.fromId === from && e.toId === to)
+    for (const node of all) {
+      if (!ids.has(node.id) || before.elements[node.id] || node.type !== 'shape') continue
+      for (const next of edges.filter((e) => e.fromId === node.id)) {
+        for (const old of original.filter((e) => e.toId === next.toId)) {
+          if (
+            has(old.fromId, next.toId) &&
+            (!has(old.fromId, node.id) || /依赖|before/iu.test(input))
+          ) {
+            gaps.push('原连线仍绕过插入节点（' + name(doc, old) + '）')
+          }
+        }
+      }
+    }
+  }
+  // 仅校验明确声明的表关联，不推断任意图的边方向。
+  const link = input.match(
+    /\b([a-z][\w]*)\s*[^，。]{0,14}表关联\s*([a-z][\w]*)\s*(?:与|和|、)\s*([a-z][\w]*)/iu,
+  )
+  if (link) {
+    const table = (key: string) =>
+      all.filter(
+        (el) => el.type !== 'connector' && new RegExp('\\b' + key + '\\b', 'i').test(label(el)),
+      )
+    const targets = table(link[1]!)
+    for (const source of link.slice(2)) {
+      const origins = table(source)
+      if (
+        !all.some(
+          (e) =>
+            e.type === 'connector' &&
+            origins.some((o) => o.id === e.fromId) &&
+            targets.some((t) => t.id === e.toId),
+        )
+      )
+        gaps.push(source + ' → ' + link[1] + ' 关联')
+    }
+  }
+  const cards = all.filter((el) => el.type === 'text' || el.type === 'shape')
+  const tenses = ['一般过去时', '现在完成时', '过去完成时']
+  const notePattern = /口诀|一句话记|记一句/u
+  if (
+    /例句/u.test(input) &&
+    tenses.every((t) => input.includes(t) || cards.some((c) => c.text.includes(t)))
+  ) {
+    for (const tense of tenses) {
+      const valid = cards.some((header) => {
+        if (
+          !header.text.includes(tense) ||
+          tenses.some((other) => other !== tense && header.text.includes(other))
+        )
+          return false
+        // 只用当前标题里的例句或紧贴其下的唯一同列正文。公式和标题不属于译文。
+        const bodies = /例句[：:]/u.test(header.text)
+          ? [header]
+          : cards.filter((el) => {
+              const gap = el.position.y - header.position.y - header.size.height
+              return (
+                el.id !== header.id &&
+                Math.abs(el.position.x - header.position.x) <= 1 &&
+                Math.abs(el.size.width - header.size.width) <= 1 &&
+                gap >= -1 &&
+                gap <= 4 &&
+                /例句[：:]/u.test(el.text)
+              )
+            })
+        return (
+          bodies.length === 1 &&
+          /例句[：:]\s*[A-Za-z]+(?:[ ,']+[A-Za-z]+){2,}[.!?]\s*[（(]?(?:译文[：:])?[\u4e00-\u9fff]{3}/u.test(
+            bodies[0]!.text,
+          )
+        )
+      })
+      if (!valid) gaps.push(tense + '的中英短例句')
+    }
+    const notes = cards.filter((c) => notePattern.test(c.text))
+    const expectsNote =
+      notes.length ||
+      notePattern.test(input) ||
+      /对比图/u.test(input) ||
+      Object.values(before.elements).some((c) => 'text' in c && notePattern.test(c.text ?? ''))
+    if (
+      expectsNote &&
+      !notes.some(
+        ({ text }) =>
+          ['一般过去', '现在完成', '过去完成'].every((t) => text.includes(t)) ||
+          [/\bdid\b/iu, /\bhave done\b/iu, /\bhad done\b/iu].every((re) => re.test(text)),
+      )
+    )
+      gaps.push('三时态口诀')
+  }
+  gaps.push(...peopleGaps(input, doc, ids))
   if (/晚间|早睡|健身|时段/u.test(input)) {
+    // 周表内各卡的文字可能换行，按中心线而非左上角核对行列。
+    const cells = cards.map((c) => ({
+      x: c.position.x + c.size.width / 2,
+      y: c.position.y + c.size.height / 2,
+      tolerance: c.size.height / 3,
+      text: c.text.trim(),
+      id: c.id,
+    }))
+    const axis = cells.find((c) => /^时段/u.test(c.text))
+    if (axis) {
+      const days = cells.filter(
+        (c) => Math.abs(c.y - axis.y) < 5 && /^周[一二三四五六日天]/u.test(c.text),
+      )
+      const rows = cells
+        .filter((c) => Math.abs(c.x - axis.x) < 5 && c.y > axis.y)
+        .sort((a, b) => a.y - b.y)
+      const entries = cells.filter(
+        (c) => c.y > axis.y + 5 && days.some((d) => Math.abs(c.x - d.x) < 5),
+      )
+      if (days.length >= 5 && [...days, ...rows, ...entries].some((c) => ids.has(c.id))) {
+        if (days.length !== 7 || new Set(days.map((d) => d.text.slice(0, 2))).size !== 7)
+          gaps.push('星期列缺失或重复')
+        if (
+          !rows.length ||
+          entries.some((c) => !rows.some((r) => Math.abs(c.y - r.y) < r.tolerance))
+        )
+          gaps.push('时间段缺失')
+        let last = ''
+        for (const row of rows) {
+          const time = row.text
+            .match(/^(?:[01]?\d|2[0-3])[:：][0-5]\d/u)?.[0]
+            ?.replace('：', ':')
+            .padStart(5, '0')
+          if (!time) {
+            gaps.push('时间段缺失')
+            continue
+          }
+          if (time <= last) gaps.push('时间段顺序异常 ' + time)
+          last = time
+          for (const day of days) {
+            const matches = entries.filter(
+              (c) => Math.abs(c.x - day.x) < 5 && Math.abs(c.y - row.y) < row.tolerance,
+            )
+            if (matches.length !== 1 || !matches[0]?.text)
+              gaps.push(day.text.slice(0, 2) + ' ' + time + ' 活动缺失或重复')
+          }
+        }
+      }
+    }
     const intervals = texts
       .flatMap((t) =>
         Array.from(
@@ -228,7 +298,21 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
   return gaps
 }
 
+function claimsEdit(text: string) {
+  return /已(?:经)?(?:全部|成功|为你|帮你)?(?:完成|修改|改好|改为|改成|更新|删除|添加|画好|连接|调整|落实|创建|新增|插入|补齐)|全部完成|(?:修改|调整|更新|绘制|编辑)完毕|^(?:完成了?|搞定|done)[！!。.]?$|\b(?:added|updated|deleted|edited|created)\b/iu.test(
+    text.trim(),
+  )
+}
+
 export class EditReceipt {
+  private readonly readOnly: boolean
+  private unverified = false
+  progress(text: string) {
+    return text
+      .split(/(?<=[。！？?])|(?<=\n)/u)
+      .filter((s) => !claimsEdit(s))
+      .join('')
+  }
   private readonly ids = new Set<string>()
   private failed = false
   private writeFailed = false
@@ -251,20 +335,27 @@ export class EditReceipt {
       '',
     )
     const question =
-      /如何|怎么(?:样)?在|教程|能否|可以吗|只(?:说|分析|解释|建议)|不要(?:改|画|操作|动)|无需(?:改|画|操作)|别改|do not|how (?:to|can|do)/iu.test(
+      /^(?:请问|请|帮我)?(?:如何|怎么(?:样)?在|能否|解释|分析|查找|查询|汇总|等待|只(?:说|分析|解释|建议)|不要(?:改|画|操作|动)|无需(?:改|画|操作)|别改|do not|how (?:to|can|do))/iu.test(
+        intent.trim(),
+      )
+    this.readOnly =
+      question ||
+      /(?:不要|无需|别)(?:在(?:画布|图)上)?(?:改|画|操作)(?:图|画布|动|写|出)|可以吗[?？]?$/u.test(
         intent,
       )
     this.editing =
-      !question &&
+      !this.readOnly &&
       /添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|标成重点|标出|调到|连起来|统一成同一种样式|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
         intent,
       )
     this.explicit =
-      !question &&
+      !this.readOnly &&
       /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图|落实到(?:画布|图)上/u.test(intent)
   }
   get verify() {
-    return this.writeFailed || this.explicit || this.editing || this.ids.size > 0 || this.replayed
+    return (
+      !this.readOnly || this.unverified || this.writeFailed || this.ids.size > 0 || this.replayed
+    )
   }
   record(result: ToolExecutionResult) {
     if (!result.ok) {
@@ -285,14 +376,18 @@ export class EditReceipt {
     }
     const tx = result.transaction
     if (
-      tx &&
-      (tx.origin !== 'agent' || tx.reverts || (this.episode && tx.episode !== this.episode))
-    )
+      !tx?.id ||
+      !tx.operations.length ||
+      tx.origin !== 'agent' ||
+      tx.reverts ||
+      (this.episode && tx.episode !== this.episode)
+    ) {
+      if (tx || /^(?:create|update|delete|connect|arrange|reflow|move)_/u.test(result.toolName))
+        this.unverified = true
       return
-    if (!tx && !/^(?:create|update|delete|connect|arrange|reflow|move)_/u.test(result.toolName))
-      return
+    }
     const affected = new Set(result.affectedIds)
-    for (const op of result.transaction?.operations ?? []) {
+    for (const op of tx.operations) {
       const id = op.kind === 'create' ? op.element.id : op.elementId
       if (typeof id === 'string') affected.add(id)
     }
@@ -303,6 +398,16 @@ export class EditReceipt {
     }
   }
   finish(reply: string) {
+    if (
+      !this.explicit &&
+      !this.editing &&
+      !this.ids.size &&
+      !this.replayed &&
+      !this.unverified &&
+      !this.writeFailed &&
+      !claimsEdit(reply)
+    )
+      return { text: reply }
     const after = this.read()
     if (after.id !== this.before.id) return { text: '画布已切换，未核实本轮改动。' }
     // 外部改写、撤回后不再归功于本轮。没有净改动时不从整张画布猜测内容缺口。
@@ -314,20 +419,24 @@ export class EditReceipt {
     if (live.size < this.ids.size) gaps.push('部分对象随后发生变化')
     if (this.ids.size && !changes.length) gaps.push('没有保留可核实的净改动')
     const detail = reply
-      .split(/(?<=[。！？?])|\n/u)
+      .split(/(?<=[。！？?，,])|\n/u)
+      .map((s) => s.trim())
       .find(
         (s) =>
-          /(?:哪一|哪个|哪些|多少|具体|请给出|请告诉|请补充|请提供|请指定|缺少|请明确|which|what amount)/iu.test(
-            s,
-          ) && !/已(?:经|完成|修改|添加|删除|更新|调整)/u.test(s),
+          !claimsEdit(s) &&
+          (/请(?:给出|告诉|补充|提供|指定|明确).{2,}/u.test(s) ||
+            /(?:哪一|哪个|哪些|多少|which|what amount).*[？?]/iu.test(s)),
       )
-    if (!changes.length && !this.replayed && (this.explicit || this.editing))
+    if (!changes.length && !this.replayed && (this.explicit || this.editing || claimsEdit(reply)))
       gaps.push('尚未在画布上落实修改')
+    if (this.unverified) gaps.push('缺少本轮有效写入凭据')
     if (this.failed) gaps.push('有工具未成功，详见执行记录')
     let repair: string | undefined
     if (
       !this.corrected &&
       !this.failed &&
+      !this.unverified &&
+      !this.readOnly &&
       !this.replayed &&
       !detail &&
       live.size === this.ids.size &&
