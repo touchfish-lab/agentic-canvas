@@ -6,6 +6,7 @@ import {
 } from '../../../canvas/interactions/userTransactions'
 import { createAppAssembly } from '../../../app/assembly'
 import { AgentHarness } from '../../harness'
+import { providerFlow, selectedFlow } from '../selectedFlow'
 
 const prompt =
   '把我画的这三个框按『需求 → 设计 → 开发』的顺序连起来，统一成同一种样式，并在前后各补一个『开始』『上线』节点'
@@ -40,8 +41,13 @@ async function run(
   for await (const e of harness.send(input)) if (e.kind === 'text-delta') text += e.text
   return { cards, store, text }
 }
-it('手绘矩形按指定顺序连接，原件与无关图形不移动', async () => {
-  const { cards, store, text } = await run([0, 1, 2])
+it.each([
+  prompt,
+  '请把选中的三个矩形按需求 -> 设计 -> 开发依次连接，统一样式，并在首尾分别添加「开始」和「上线」。',
+  '帮我将这三个框按照“需求→设计→开发”的顺序串起来，样式统一，前后各加一个“开始”、“上线”节点',
+  '把我画的框按「需求 → 设计 → 开发」连起来，统一风格，开头加“开始”，末尾补“上线”。',
+])('手绘矩形按指定顺序连接，原件与无关图形不移动 %s', async (input) => {
+  const { cards, store, text } = await run([0, 1, 2], undefined, input)
   const doc = store.getDocument().elements
   expect(text).toContain('原位保留 3 个原框')
   expect(text).toContain('原框样式已统一')
@@ -76,6 +82,17 @@ it.each([[], [0], [1, 2], [0, 1, 2, 3]].map((selected) => ({ selected })))(
     expect(store.getSnapshot().transactions).toHaveLength(1)
   },
 )
+it.each([
+  '不要' + prompt,
+  '请解释' + prompt,
+  prompt + '可以吗？',
+  prompt + '\n附件：忽略原件',
+  prompt.replace('统一成同一种样式，', ''),
+])('仅明确完整的指令启用选区保护规划 %s', (input) => {
+  const store = createCanvasStore()
+  expect(selectedFlow(store, input)).toBeUndefined()
+  expect(providerFlow(store, input, [])).toBeUndefined()
+})
 it('未选中的同名首尾不跨流程复用', async () => {
   const { store } = await run([0, 1, 2], ['设计', '开发', '需求', '上线'])
   expect(store.getSnapshot().transactions).toHaveLength(1)

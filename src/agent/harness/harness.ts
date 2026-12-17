@@ -284,6 +284,49 @@ export class AgentHarness {
     return false
   }
 
+  private isSelectionApproval(call: ToolCall): boolean {
+    return call.toolName === 'delete_elements' && this.approvalResolved?.(call.callId) === true
+  }
+
+  // 审批回传后由本地统一收尾。只报告归属于当前轮次的真实删除操作。
+  private *finishWithApproval(
+    turnId: string,
+    episode: string,
+    result: ToolExecutionResult,
+  ): Iterable<HarnessEvent> {
+    const tx = result.ok ? result.transaction : undefined
+    const deleted =
+      tx?.origin === 'agent' && tx.episode === episode
+        ? tx.operations.flatMap((op) => (op.kind === 'delete' ? [op.elementId] : []))
+        : []
+    const confirmed = result.ok && tx !== undefined && deleted.length > 0
+    const reply = confirmed
+      ? '已按确认删除，事务 ' +
+        tx.id +
+        '。影响 ID：' +
+        [...new Set([...deleted, ...result.affectedIds])].join('、') +
+        '。'
+      : result.ok
+        ? '未核实删除事务，请检查画布。'
+        : result.message
+    const followUp = /(?:补齐|补充)连线/u.test(this.lastInput?.text ?? '')
+      ? '本轮未执行补线，请选中需连接的节点后发送「补齐连线」。'
+      : ''
+    yield this.emit({
+      kind: 'text-delta',
+      turnId,
+      text: reply + followUp + '本轮已停止，其他待执行操作未继续。',
+    })
+    yield this.emit({ kind: 'text-done', turnId })
+    const dropped = this.flushDroppedSteers(turnId, confirmed ? 'turn_ended' : 'error')
+    if (dropped !== null) yield dropped
+    yield this.emit({
+      kind: 'turn-finished',
+      turnId,
+      stopReason: confirmed ? 'completed' : 'error',
+    })
+  }
+
   private *finishWithTimeout(turn: ActiveTurn, step: number): Iterable<HarnessEvent> {
     const label =
       this.maxTurnDurationMs === null
@@ -604,6 +647,12 @@ export class AgentHarness {
               return
             }
 
+            if (this.isSelectionApproval(effectiveCall)) {
+              runtime.resume(event.call.callId, decision.result)
+              yield* this.finishWithApproval(turnId, event.episode, result)
+              return
+            }
+
             const errorSig = toolErrorSignature(effectiveCall, result)
             if (errorSig === null) {
               consecutiveErrorSig = null
@@ -838,7 +887,7 @@ export class AgentHarness {
         let hasTools = false
         let stepHadError = false
         let loopDetectedMessage: string | null = null
-        let approvalReply: string | undefined
+        let approval: ToolExecutionResult | undefined
         for await (const event of runtime.streamStep()) {
           if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
             if (this.hasTurnTimedOut(turn)) {
@@ -858,11 +907,11 @@ export class AgentHarness {
               yield this.emit({ kind: 'thinking-done', turnId })
               break
             case 'text-delta':
-              if (verifyFlow) break
+              if (verifyFlow || approval !== undefined) break
               yield this.emit({ kind: 'text-delta', turnId, text: event.text })
               break
             case 'text-done':
-              if (verifyFlow) break
+              if (verifyFlow || approval !== undefined) break
               yield this.emit({ kind: 'text-done', turnId })
               break
             case 'tool-call-args-delta':
@@ -909,14 +958,14 @@ export class AgentHarness {
             case 'tool-call': {
               hasTools = true
               // 同 step 并行多个 tool-call 中途已触发死循环熔断：跳过剩余工具执行但补齐 tool_result 配对
-              if (loopDetectedMessage !== null || approvalReply !== undefined) {
+              if (loopDetectedMessage !== null || approval !== undefined) {
                 const skippedResult: ToolExecutionResult = {
                   ok: false,
                   toolName: event.call.toolName,
                   callId: event.call.callId,
                   code: 'execution_failed',
                   message:
-                    approvalReply !== undefined
+                    approval !== undefined
                       ? '已结束选区删除审批，后续操作未执行。'
                       : '当前轮已触发连续错误熔断，跳过同批次后续工具调用',
                 }
@@ -1012,21 +1061,7 @@ export class AgentHarness {
                 runtime.updateContext?.(nextContext.text, nextContext.hash)
               }
               runtime.resume(event.call.callId, decision.result)
-              // 审批完成即返回本地事务结果，不让用户继续等下一次模型请求。
-              if (
-                effectiveCall.toolName === 'delete_elements' &&
-                this.approvalResolved?.(effectiveCall.callId)
-              ) {
-                approvalReply = result.ok
-                  ? result.transaction
-                    ? '已按确认删除，事务 ' +
-                      result.transaction.id +
-                      '。影响 ID：' +
-                      result.affectedIds.join('、') +
-                      '。'
-                    : '未核实删除事务，请检查画布。'
-                  : result.message
-              }
+              if (this.isSelectionApproval(effectiveCall)) approval = result
 
               if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
                 const errMessage = result.ok ? '' : result.message
@@ -1063,16 +1098,8 @@ export class AgentHarness {
           yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
           return
         }
-        if (approvalReply !== undefined) {
-          yield this.emit({
-            kind: 'text-delta',
-            turnId,
-            text: approvalReply + ' 本轮已停止，其他待执行操作未继续。',
-          })
-          yield this.emit({ kind: 'text-done', turnId })
-          const dropped = this.flushDroppedSteers(turnId, 'turn_ended')
-          if (dropped !== null) yield dropped
-          yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'completed' })
+        if (approval !== undefined) {
+          yield* this.finishWithApproval(turnId, episode, approval)
           return
         }
         if (stepHadError) {

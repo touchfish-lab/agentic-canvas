@@ -185,20 +185,39 @@ export function selectedFlow(
 }
 
 function flowNames(input: string) {
-  const request =
-    /^(?:请)?(?:把|将)(?:我画的|选中的?|这些)(?:这?[一二两三四五六七八九十\d]+个)?(?:矩形|框|节点)按[『「“]([^』」”]+)[』」”]的?顺序(?:连起来|连接起来|连接)[，,]统一(?:成同一种)?样式[，,](?:并)?在前后各(?:补|加)一个[『「“]([^』」”]+)[』」”][、和与]?[『「“]([^』」”]+)[』」”]节点[。！!]?$/u.exec(
-      input
-        .trim()
-        .replace(/^针对元素 [^：\n]+：/u, '')
-        .trim(),
-    )
-  if (!request) return
-  const labels = request[1]!.split(/→|->/u).map((s) => s.trim())
-  const first = request[2]!.trim(),
-    last = request[3]!.trim()
-  const names = [first, ...labels, last]
+  const text = input
+    .trim()
+    .replace(/^针对元素 [^：\n]+：/u, '')
+    .trim()
+    .replace(/[。！!]$/u, '')
+  if (/[\r\n？?]|不要|不用|无需|禁止|别再|不必/u.test(text)) return
 
-  return { labels, first, last, names }
+  // 分别核对动作、样式和首尾，不能只靠一串箭头接管普通问答。
+  const parts = text.split(/\s*[，,；;]\s*/u)
+  const [connect, style, ...tail] = parts
+  if (!connect || !style || !/^(?:统一(?:成同一种)?(?:样式|风格)|样式统一)$/u.test(style)) return
+  const order =
+    /^(?:请|请?帮我)?(?:把|将)(?:我画的|选中的?|这(?:些)?)(?:这?[一二两三四五六七八九十\d]+个)?(?:矩形框?|框|节点)按(?:照)?\s*(.+?)(?:的?顺序|依次)?(?:连起来|连接起来|连接|串起来|连线)$/u.exec(
+      connect,
+    )
+  if (!order) return
+  const sequence = order[1]!.trim().replace(/^[『「“"]([^』」”"]+)[』」”"]$/u, '$1')
+  if (/[『「“"』」”]/u.test(sequence)) return
+  const labels = sequence.split(/→|->|⇒/u).map((s) => s.trim())
+  if (labels.length < 2) return
+
+  const endpoints = tail.join('，')
+  const pair =
+    /^(?:并)?(?:在)?(?:前后|首尾)(?:各|分别)(?:补上?|添加|加上?)(?:一个)?[『「“"]([^』」”"]+)[』」”"][、，和与]?[『「“"]([^』」”"]+)[』」”"](?:节点)?$/u.exec(
+      endpoints,
+    ) ??
+    /^(?:并)?(?:在)?(?:开头|前面)(?:补上?|添加|加上?)[『「“"]([^』」”"]+)[』」”"]，(?:在)?(?:末尾|后面)(?:补上?|添加|加上?)[『「“"]([^』」”"]+)[』」”"](?:节点)?$/u.exec(
+      endpoints,
+    )
+  if (!pair) return
+  const first = pair[1]!.trim()
+  const last = pair[2]!.trim()
+  return { labels, first, last, names: [first, ...labels, last] }
 }
 
 // 真实供应商保留原生分步推理。只用原始选区限制写入，最终对照事务与真实节点。

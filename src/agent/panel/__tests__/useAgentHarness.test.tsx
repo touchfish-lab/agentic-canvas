@@ -65,68 +65,146 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-it.each(['timeout', 'changed', 'cancel'])('选区与级联边审批 %s 不执行删除', async (mode) => {
-  let fingerprint = 'before'
-  const resume = vi.fn()
-  const executeTool = neverCalledTool()
-  const deps: AgentPanelDeps = {
-    ...createDeps(
-      createRuntime([
-        { kind: 'episode-started', episode: 'ep' },
-        {
-          kind: 'tool-call',
-          episode: 'ep',
-          call: { toolName: 'delete_elements', callId: 'c', input: { elementIds: ['node'] } },
-        },
-        { kind: 'turn-done' },
-      ]),
-      executeTool,
-    ),
-    selectionLabels: () => new Map([['node', '选中原件']]),
-    deletionFingerprint: () => fingerprint,
-    dryRunTool: async () => ({
-      kind: 'plan',
-      plan: {
-        callId: 'c',
+describe.each(['converse', 'step'])('%s 选区审批结束', (kind) => {
+  it.each(['timeout', 'late', 'changed', 'cancel', 'approved', 'unverified'])(
+    '%s 在决定后立即返回且不继续后续写入',
+    async (mode) => {
+      let fingerprint = 'before'
+      const call = { toolName: 'delete_elements', callId: 'c', input: { elementIds: ['node'] } }
+      const later = {
         toolName: 'delete_elements',
-        creates: [],
-        updates: [],
-        deletes: [
-          { id: 'node', type: 'shape' },
-          { id: 'edge', type: 'connector' },
-        ],
-      },
-    }),
-  }
-  const { result } = renderHook(() =>
-    useAgentHarness({ ...deps, runtime: { ...deps.runtime, resume } }, CANVAS_ID),
-  )
-  vi.useFakeTimers()
-  try {
-    let promise!: Promise<void>
-    await act(async () => {
-      promise = result.current.send('删除选中框')
-    })
-    expect(result.current.pendingApproval?.selectionWarning).toContain('选中原件')
-    await act(async () => {
-      if (mode === 'timeout') await vi.advanceTimersByTimeAsync(30001)
-      else if (mode === 'cancel') result.current.rejectPendingTool()
-      else {
-        fingerprint = 'after'
-        result.current.approvePendingTool()
+        callId: 'later',
+        input: { elementIds: ['other'] },
       }
-      await promise
-    })
-    expect(result.current.busy).toBe(false)
-    expect(executeTool).not.toHaveBeenCalled()
-    if (mode === 'timeout')
-      expect(resume).toHaveBeenCalledWith(
-        'c',
-        expect.objectContaining({ message: '等待确认超时，未执行本次删除。' }),
-      )
-  } finally {
-    vi.useRealTimers()
-  }
+      const fetchImpl = vi.fn(async () => {
+        const tool_calls = [call, later].map((c, index) => ({
+          index,
+          id: c.callId,
+          type: 'function',
+          function: { name: c.toolName, arguments: JSON.stringify(c.input) },
+        }))
+        const data = { choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] }
+        return new Response('data: ' + JSON.stringify(data) + '\n\ndata: [DONE]\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      })
+      const runtime =
+        kind === 'converse'
+          ? createRuntime([
+              { kind: 'episode-started', episode: 'ep' },
+              { kind: 'tool-call', episode: 'ep', call },
+              { kind: 'tool-call', episode: 'ep', call: later },
+              { kind: 'text-delta', text: '不应出现的后续回复' },
+              { kind: 'turn-done' },
+            ])
+          : createAppAssembly(createCanvasStore(), {
+              runtimeProvider: createOpenAICompatibleProvider({ fetchImpl }),
+            }).panelDeps.runtime
+      const resume = vi.spyOn(runtime, 'resume')
+      const executeTool = neverCalledTool()
+      if (mode === 'approved' || mode === 'unverified') {
+        executeTool.mockImplementationOnce(async (c, episode) => ({
+          ok: true,
+          toolName: c.toolName,
+          callId: c.callId,
+          affectedIds: ['node', 'edge'],
+          ...(mode === 'approved'
+            ? {
+                transaction: {
+                  id: 'tx-delete',
+                  actorId: 'agent',
+                  origin: 'agent' as const,
+                  episode,
+                  hlc: { physical: 1, counter: 0 },
+                  operations: [
+                    { kind: 'delete' as const, elementId: 'node' },
+                    { kind: 'delete' as const, elementId: 'edge' },
+                  ],
+                },
+              }
+            : {}),
+        }))
+      }
+      const stops: string[] = []
+      let reply = ''
+      const deps: AgentPanelDeps = {
+        ...createDeps(runtime, executeTool),
+        plugins: [
+          {
+            name: 'observe-approval',
+            onEvent(event) {
+              if (event.kind === 'turn-finished') stops.push(event.stopReason ?? '')
+              if (event.kind === 'text-delta') reply += event.text
+            },
+          },
+        ],
+        selectionLabels: () => new Map([['node', '选中原件']]),
+        deletionFingerprint: () => fingerprint,
+        dryRunTool: async () => ({
+          kind: 'plan',
+          plan: {
+            callId: 'c',
+            toolName: 'delete_elements',
+            creates: [],
+            updates: [],
+            deletes: [
+              { id: 'node', type: 'shape' },
+              { id: 'edge', type: 'connector' },
+            ],
+          },
+        }),
+      }
+      const { result } = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+      vi.useFakeTimers()
+      try {
+        let promise!: Promise<void>
+        await act(async () => {
+          promise = result.current.send('删除选中框')
+        })
+        expect(result.current.pendingApproval?.selectionWarning).toContain('选中原件')
+        await act(async () => {
+          if (mode === 'timeout') {
+            await vi.advanceTimersByTimeAsync(29999)
+            expect(resume).not.toHaveBeenCalled()
+            await vi.advanceTimersByTimeAsync(1)
+          } else if (mode === 'late') {
+            vi.setSystemTime(Date.now() + 30_001)
+            result.current.approvePendingTool()
+          } else if (mode === 'cancel') result.current.rejectPendingTool()
+          else {
+            if (mode === 'changed') fingerprint = 'after'
+            result.current.approvePendingTool()
+          }
+          await promise
+        })
+        expect(result.current.busy).toBe(false)
+        const approved = mode === 'approved'
+        expect(result.current.pendingApproval).toBeNull()
+        expect(stops).toEqual([approved ? 'completed' : 'error'])
+        expect(result.current.lastStopReason).toBe(stops[0])
+        expect(executeTool).toHaveBeenCalledTimes(approved || mode === 'unverified' ? 1 : 0)
+        expect(resume).toHaveBeenCalledWith(
+          'c',
+          expect.objectContaining({ ok: approved || mode === 'unverified' }),
+        )
+        expect(fetchImpl).toHaveBeenCalledTimes(kind === 'step' ? 1 : 0)
+        expect(reply).not.toContain('不应出现')
+        expect(reply).toContain('本轮已停止')
+        if (approved) expect(reply).toContain('tx-delete')
+        else expect(reply).not.toContain('已按确认删除')
+        if (mode === 'timeout' || mode === 'late') expect(reply).toContain('等待确认超时')
+        const terminal = new AgentSession(CANVAS_ID).events().filter((e) => e.kind === 'turn')
+        expect(terminal).toEqual([
+          expect.objectContaining({ status: approved ? 'finished' : 'failed' }),
+        ])
+        if (!approved) expect(result.current.lastCompletedTurn).toBeNull()
+        if (mode === 'cancel') expect(reply).toContain('保留原件')
+        if (mode === 'changed') expect(reply).toContain('状态已改变')
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
 })
 
 describe('useAgentHarness 租约接线', () => {

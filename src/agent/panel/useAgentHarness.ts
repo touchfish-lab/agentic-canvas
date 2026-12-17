@@ -323,18 +323,15 @@ export function useAgentHarness(
           const approvalPlan = plan
           const targets = approvalPlan.deletes.map((item) => item.id)
           const fingerprint = currentDeps.deletionFingerprint?.(targets)
+          const timeout = { approved: false, reason: '等待确认超时，已取消删除' }
           const decision = await new Promise<{ approved: boolean; reason?: string }>((resolve) => {
-            const timer = window.setTimeout(
-              () =>
-                resolve({
-                  approved: false,
-                  reason: '等待确认超时，已取消删除',
-                }),
-              30000,
-            )
+            const wait = 30_000
+            const deadline = Date.now() + wait
+            const timer = window.setTimeout(() => resolve(timeout), wait)
             approvalResolverRef.current = (decision) => {
               window.clearTimeout(timer)
-              resolve(decision)
+              // 标签页暂停会延后定时器，逾期点击也必须拒绝。
+              resolve(Date.now() >= deadline ? timeout : decision)
             }
             setPendingApproval({
               call,
@@ -389,8 +386,8 @@ export function useAgentHarness(
               callId: call.callId,
               code: 'execution_failed',
               message:
-                decision.reason === '等待确认超时，已取消删除'
-                  ? '等待确认超时，未执行本次删除。'
+                decision === timeout
+                  ? '等待确认超时，未执行本次删除。请重新核对选区后重试。'
                   : protectedTargets
                     ? (decision.reason?.trim().replace(/[。！]+$/u, '') || '已取消删除') +
                       '。请保留原件，仅补缺少的节点和连线。'
@@ -523,8 +520,10 @@ export function useAgentHarness(
         if (!lock.renew()) setLocked(true)
         return
       }
+      // 休眠后续租和审批到期可能同时触发，不把活跃轮次误当成崩溃遗留。
+      approvalResolverRef.current?.({ approved: false, reason: '画布租约已失效，未执行删除' })
       if (lock.tryAcquire()) {
-        session.recoverInterruptedTurns()
+        if (!busyRef.current) session.recoverInterruptedTurns()
         setLocked(false)
       } else {
         setLocked(true)
@@ -814,7 +813,11 @@ export function useAgentHarness(
           }
           setLastStopReason(event.stopReason ?? 'completed')
           const finishedEp = episodeByTurnRef.current.get(event.turnId)
-          if (finishedEp !== undefined) {
+          if (
+            finishedEp !== undefined &&
+            event.stopReason !== 'max_duration' &&
+            event.stopReason !== 'error'
+          ) {
             setLastCompletedTurn({ turnId: event.turnId, episode: finishedEp })
           }
 
