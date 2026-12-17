@@ -11,13 +11,20 @@ function signature(call: ToolCall): string {
       if (typeof id === 'string' && id.startsWith('tmp-')) refs.set(id, index)
     }
   }
-  return JSON.stringify([call.toolName, call.input], (key, value: unknown) => {
+  const path = call.input.highlightPath
+  const input = Array.isArray(path)
+    ? {
+        ...call.input,
+        highlightPath: path.map((id) => (refs.has(id) ? { ref: refs.get(id) } : id)),
+      }
+    : call.input
+  return JSON.stringify([call.toolName, input], (key, value: unknown) => {
     if (
       typeof value === 'string' &&
       refs.has(value) &&
       ['tempId', 'fromTempId', 'toTempId'].includes(key)
     )
-      return refs.get(value)
+      return { ref: refs.get(value) }
     return value && typeof value === 'object' && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
       : value
@@ -34,24 +41,80 @@ export function stopMessage(events: readonly AgentSessionEvent[], turnId: string
   return reason + '，本轮已应用 ' + ids.size + ' 个事务。'
 }
 
-// 仅从最近一条原始输入起算。已提交的调用只返回结果，不能将旧事务再次计入本轮。
-export function retryOutputs(events: readonly AgentSessionEvent[]) {
-  const completed = new Map<string, ToolExecutionSuccess>()
-  for (const event of events) {
-    if (event.kind === 'user' && !event.isSteer) completed.clear()
-    if (event.kind === 'tool-result' && event.result.ok && event.result.transaction?.id) {
-      completed.set(signature(event.call), event.result)
-    }
+// 无依赖的创建和更新可按项复用；连线、场景、路径或带布局选项的批次保留原子性。
+function items(call: ToolCall) {
+  const key =
+    call.toolName === 'create_elements'
+      ? 'elements'
+      : call.toolName === 'update_elements'
+        ? 'updates'
+        : undefined
+  if (!key || Object.keys(call.input).some((k) => k !== key && k !== 'autoSize')) return
+  const list = call.input[key]
+  if (
+    !Array.isArray(list) ||
+    !list.length ||
+    list.some((item) => !item || item.kind === 'connector' || item.anchorId)
+  )
+    return
+  return {
+    key,
+    list,
+    keys: list.map((item) => signature({ ...call, input: { ...call.input, [key]: [item] } })),
   }
-  return (call: ToolCall): ToolExecutionSuccess | undefined => {
-    const old = completed.get(signature(call))
-    if (!old) return
+}
+
+type Reuse = ToolExecutionSuccess & { remaining?: ToolCall }
+
+export function retryOutputs(events: readonly AgentSessionEvent[]) {
+  let index = events.length - 1
+  while (index >= 0) {
+    const e = events[index]
+    if (e?.kind === 'user' && !e.isSteer) break
+    index--
+  }
+  const saved = events.slice(Math.max(0, index)).flatMap((event) => {
+    if (event.kind !== 'tool-result' || !event.result.ok || !event.result.transaction?.id) return []
+    const result = event.result
+    const output = result.output as { remaining?: ToolCall } | undefined
+    const committed = output?.remaining ?? event.call
+    const batch = items(committed)
+    return [{ key: signature(committed), result, batch, used: new Set<number>() }]
+  })
+  return (call: ToolCall): Reuse | undefined => {
+    const exact = saved.find((row) => row.key === signature(call) && !row.used.size)
+    const ids: string[] = []
+    let remaining: ToolCall | undefined
+    if (exact) {
+      exact.used.add(-1)
+      ids.push(...exact.result.affectedIds)
+    } else {
+      const batch = items(call)
+      if (!batch) return
+      const rest = batch.list.filter((_, i) => {
+        for (const row of saved) {
+          if (!row.batch || row.used.has(-1)) continue
+          const pos = row.batch.keys.findIndex(
+            (key, j) => key === batch.keys[i] && !row.used.has(j),
+          )
+          const id = row.result.affectedIds[pos]
+          if (pos < 0 || !id) continue
+          row.used.add(pos)
+          ids.push(id)
+          return false
+        }
+        return true
+      })
+      if (!ids.length) return
+      if (rest.length) remaining = { ...call, input: { ...call.input, [batch.key]: rest } }
+    }
     return {
       ok: true,
       toolName: call.toolName,
       callId: call.callId,
-      affectedIds: old.affectedIds,
-      output: old.output,
+      affectedIds: ids,
+      output: { replayedIds: ids, ...(remaining ? { remaining } : {}) },
+      ...(remaining ? { remaining } : {}),
       summary: '此操作已在上次执行时提交，本次未重复写入。',
     }
   }

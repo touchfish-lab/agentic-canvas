@@ -219,3 +219,55 @@ it('重试不重复创建时，新 episode 可用已提交结果的真实 ID更�
     { id: first.affectedIds[0], text: '已接续' },
   ])
 })
+
+it('切换后拒绝旧轮首个工具与只读试算，新画布没有事务', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  for (const plugin of panelDeps.plugins ?? []) {
+    plugin.onEvent?.({ kind: 'turn-started', turnId: 'old', input: '创建元素' })
+    plugin.onEvent?.({ kind: 'episode-started', turnId: 'old', episode: 'late' })
+  }
+  store.reset()
+  expect(await panelDeps.executeTool(call, 'late')).toMatchObject({ ok: false })
+  expect(await panelDeps.dryRunTool?.(call, 'late')).toMatchObject({ kind: 'error' })
+  expect(
+    await panelDeps.executeTool(
+      { toolName: 'search_elements', callId: 'read', input: { query: 'x' } },
+      'late',
+    ),
+  ).toMatchObject({ ok: false })
+  expect(store.getSnapshot().transactions).toHaveLength(0)
+  expect(store.getDocument().elements).toEqual({})
+})
+
+it('路径和连线临时引用换名只复用一次，保留真实 ID', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  const original = {
+    ...call,
+    input: {
+      elements: ['a', 'b'].map((name, i) => ({
+        tempId: 'tmp-' + name,
+        kind: 'text',
+        text: name,
+        position: { x: i * 200, y: 0 },
+        size: { width: 150, height: 50 },
+      })) as unknown[],
+      highlightPath: ['tmp-a', 'tmp-b'],
+    },
+  }
+  original.input.elements.push({
+    kind: 'connector',
+    tempId: 'tmp-edge',
+    fromTempId: 'tmp-a',
+    toTempId: 'tmp-b',
+  })
+  const result = await panelDeps.executeTool(original, 'first')
+  if (!result.ok) throw new Error(result.message)
+  const replay = retryOutputs([
+    { id: 'entry', at: 1, kind: 'tool-result', turnId: 'old', call: original, result },
+  ])
+  const next = JSON.parse(JSON.stringify(original).replaceAll('tmp-', 'tmp-new-')) as ToolCall
+  expect(replay(next)?.output).toEqual({ replayedIds: result.affectedIds })
+  expect(replay(next)).toBeUndefined()
+})

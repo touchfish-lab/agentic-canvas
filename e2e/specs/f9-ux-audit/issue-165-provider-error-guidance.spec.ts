@@ -360,7 +360,7 @@ test.describe('F9 体验巡查修复回归 · issue #165 供应商请求失败�
   })
 })
 
-test('@F9.23 #363 请求开始 5 秒后切换画布，切回后可重试且目标无写入', async ({ page }) => {
+test('#363 请求开始 5 秒后切换画布，切回后可重试且目标无写入', async ({ page }) => {
   await stubProviderAsConfigured(page)
   let requests = 0
   let release!: () => void
@@ -370,7 +370,17 @@ test('@F9.23 #363 请求开始 5 秒后切换画布，切回后可重试且目�
   await page.route('**/api/openai/**', async (route) => {
     requests++
     if (requests === 1) await paused
-    await route.fulfill({ status: 503, json: { error: '暂时不可用' } }).catch(() => {})
+    await route
+      .fulfill({
+        contentType: 'text/event-stream',
+        body:
+          'data: ' +
+          JSON.stringify({
+            choices: [{ delta: { content: requests === 1 ? '过期响应' : '重试请求已恢复' } }],
+          }) +
+          '\n\ndata: [DONE]\n\n',
+      })
+      .catch(() => {})
   })
   await openBlankCanvasWorkspace(page)
   await page.locator('.topbar .doc-title-row h1').click()
@@ -399,11 +409,23 @@ test('@F9.23 #363 请求开始 5 秒后切换画布，切回后可重试且目�
   const bubble = page.getByTestId('right-workbench').getByTestId('agent-error-bubble')
   await expect(bubble).toContainText('切换画布，生成已中断，本轮已应用 0 个事务')
   await bubble.getByRole('button', { name: '重试' }).click()
-  await expect.poll(() => requests).toBeGreaterThan(1)
+  await expect(page.getByTestId('right-workbench')).toContainText('重试请求已恢复')
+  await expect(page.getByTestId('right-workbench')).not.toContainText('过期响应')
+  expect(requests).toBe(2)
   const saved = await page.evaluate(
     (key) =>
-      JSON.parse(localStorage.getItem(key)!).sessions as { id: string; transactions?: unknown[] }[],
+      JSON.parse(localStorage.getItem(key)!).sessions as {
+        id: string
+        document: { elements: unknown }
+        transactions: unknown[]
+      }[],
     SESSIONS_STORAGE_KEY,
   )
-  expect(saved.find((s) => s.id === target)?.transactions ?? []).toEqual([])
+  for (const id of [source, target]) {
+    expect(saved.find((s) => s.id === id)).toMatchObject({
+      document: { elements: {} },
+      transactions: [],
+    })
+    expect(saved.find((s) => s.id === id)?.document.elements).toEqual({})
+  }
 })

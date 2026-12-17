@@ -288,6 +288,18 @@ export function useAgentHarness(
       setLocked(false)
       const currentDeps = depsRef.current
       const prior = replay?.(call)
+      if (prior?.remaining) {
+        const fresh = await drafts.execute(currentDeps, prior.remaining, episode, null)
+        if (!fresh.ok) return fresh
+        return {
+          ...fresh,
+          output: {
+            ...(typeof fresh.output === 'object' ? fresh.output : {}),
+            replayedIds: prior.affectedIds,
+            remaining: prior.remaining,
+          },
+        }
+      }
       if (prior) return prior
       let plan: PlannedChanges | null = null
       if (call.toolName === 'delete_elements') {
@@ -924,7 +936,8 @@ export function useAgentHarness(
 
   const retry = useCallback(async (): Promise<void> => {
     const harness = harnessRef.current
-    if (harness === null || busyRef.current || preparingRef.current) return
+    if (!sessionActive.current || harness === null || busyRef.current || preparingRef.current)
+      return
     if (!lock.snapshot().owned && !lock.tryAcquire()) {
       setLocked(true)
       setNotice('另一个标签页正在使用当前画布,无法重试')

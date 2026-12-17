@@ -842,8 +842,7 @@ function AgentPanelView({
     // 放到下一拍,避免在 effect 同步 setState 触发级联渲染
     const timer = window.setTimeout(() => {
       setThreadOpen(true)
-      void send(externalPrompt.text, externalPrompt.images ?? [])
-      onExternalPromptConsumed?.()
+      void send(externalPrompt.text, externalPrompt.images ?? [], onExternalPromptConsumed)
     }, 0)
     return () => window.clearTimeout(timer)
   }, [externalPrompt, queueBlocked, send, onExternalPromptConsumed])

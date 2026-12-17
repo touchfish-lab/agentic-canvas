@@ -565,6 +565,7 @@ describe('#363 中止后的恢复', () => {
     expect(execute).toHaveBeenCalledTimes(4)
   })
   it.each(['请求中止', '主动取消', '超时'])('%s 后终态可重开', async (reason) => {
+    if (reason === '超时') vi.useFakeTimers()
     let release!: () => void
     const block = new Promise<void>((r) => {
       release = r
@@ -589,7 +590,10 @@ describe('#363 中止后的恢复', () => {
       pending = view.result.current.send('继续画图')
     })
     if (reason === '主动取消') act(() => view.result.current.stop())
-    if (reason === '超时') await new Promise((r) => setTimeout(r, 40))
+    if (reason === '超时') {
+      await vi.advanceTimersByTimeAsync(11)
+      vi.useRealTimers()
+    }
     await act(async () => {
       release()
       await pending
@@ -603,4 +607,50 @@ describe('#363 中止后的恢复', () => {
     })
     expect(restored.result.current.canRetry).toBe(true)
   })
+})
+
+it('部分重发 A+B 中的 A 并新增 C，真实 store 只增加一笔创建 C 的事务', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  let attempt = 0
+  const runtime: AgentRuntime = {
+    async *converse() {
+      const n = ++attempt
+      const episode = 'episode' + n
+      yield { kind: 'episode-started', episode }
+      yield {
+        kind: 'tool-call',
+        episode,
+        call: {
+          toolName: 'create_elements',
+          callId: 'call' + n,
+          input: {
+            elements: (n === 1 ? ['A', 'B'] : ['A', 'C']).map((text, i) => ({
+              tempId: 'tmp-' + n + '-' + i,
+              text,
+              kind: 'text',
+              size: { width: 100, height: 60 },
+              position: { x: text === 'A' ? 0 : 200 * n, y: 100 },
+            })),
+          },
+        },
+      }
+      if (n === 1) throw new Error('连接中断')
+      yield { kind: 'turn-done' }
+    },
+    resume: () => {},
+    tools: () => [],
+  }
+  const deps = { ...panelDeps, runtime }
+  const view = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  await act(() => view.result.current.send('补充卡片'))
+  expect(store.getSnapshot().transactions).toHaveLength(1)
+  await act(() => view.result.current.retry())
+  expect(store.getSnapshot().transactions).toHaveLength(2)
+  expect(store.getSnapshot().transactions[1]?.operations).toHaveLength(1)
+  expect(
+    Object.values(store.getDocument().elements)
+      .map((el) => ('text' in el ? el.text : ''))
+      .sort(),
+  ).toEqual(['A', 'B', 'C'])
 })
