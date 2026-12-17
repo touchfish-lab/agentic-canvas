@@ -68,11 +68,17 @@ export function createHttpEmbeddingProvider(
   // 服务端明确返回 501/503（未配置向量密钥）时在实例内熔断，避免每轮检索重复产生 503 网络噪声
   let latchedUnavailable: { readonly status: number; readonly message: string } | null = null
 
+  // 单次 404 可能是瞬态路由故障；同一实例连续复现才短暂退避。
+  let misses = 0
+  let retryAt = 0
   return {
     id: 'http-embeddings',
     model,
     async embed(texts, signal) {
       if (texts.length === 0) return []
+      signal?.throwIfAborted()
+      if (Date.now() < retryAt)
+        throw new EmbeddingUnavailableError('向量服务暂时不可用，已使用本地检索', 404)
       if (latchedUnavailable !== null) {
         throw new EmbeddingUnavailableError(latchedUnavailable.message, latchedUnavailable.status)
       }
@@ -85,6 +91,8 @@ export function createHttpEmbeddingProvider(
           signal,
         })
       } catch (error) {
+        signal?.throwIfAborted()
+        misses = 0
         if (error instanceof DOMException && error.name === 'AbortError') {
           throw error
         }
@@ -107,6 +115,17 @@ export function createHttpEmbeddingProvider(
         typeof payload?.error === 'string' &&
         payload.error.includes('EMBEDDING_API_KEY')
       const reason = response.ok && payload?.fallback === 'keyword' ? payload.reason : undefined
+      const bare404 = reason === 'temporary' && status === 404
+      misses = bare404 ? misses + 1 : 0
+      if (misses >= 2) retryAt = Date.now() + 60_000
+      // 只记录白名单分类与数值状态，不输出输入、地址或上游正文。
+      if (reason === 'temporary' || reason === 'unconfigured' || reason === 'unsupported') {
+        console.info('[embeddings]', {
+          reason,
+          upstreamStatus: status,
+          backoffMs: misses >= 2 ? 60_000 : 0,
+        })
+      }
       if (
         missing ||
         reason === 'unconfigured' ||

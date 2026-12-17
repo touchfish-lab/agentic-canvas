@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCanvasStore } from '../../../canvas/store'
 import type { CanvasElement } from '../../../shared/element'
 import { createBuiltinToolRegistry } from '../../../tools/builtin'
@@ -391,4 +391,40 @@ it.each([
   expect(next.effectiveProvider).toBe('hybrid')
   expect(next.degradedReason).toBeUndefined()
   expect(count).toBe(2)
+})
+
+it('连续两次裸 404 后抑制第三次请求，退避期间可取消，到期探测恢复', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(100)
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+  try {
+    let calls = 0
+    const provider = createHttpEmbeddingProvider({
+      fetchImpl: async (_, init) =>
+        handleEmbeddings(new Request('http://localhost/api/embeddings', init), {
+          apiKey: 'test',
+          fetchImpl: async () =>
+            ++calls <= 2
+              ? new Response('private upstream', { status: 404 })
+              : Response.json({ data: [{ embedding: [1, 0] }] }),
+        }),
+    })
+    for (let i = 0; i < 3; i++)
+      await expect(provider.embed(['private prompt'])).rejects.toThrow('暂时不可用')
+    expect(calls).toBe(2)
+    expect(info.mock.calls).toEqual(
+      [0, 60000].map((backoffMs) => [
+        '[embeddings]',
+        { reason: 'temporary', upstreamStatus: 404, backoffMs },
+      ]),
+    )
+    await expect(provider.embed(['取消'], AbortSignal.abort())).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    now.mockReturnValue(60100)
+    await expect(provider.embed(['恢复'])).resolves.toEqual([[1, 0]])
+    expect(calls).toBe(3)
+  } finally {
+    now.mockRestore()
+    info.mockRestore()
+  }
 })
