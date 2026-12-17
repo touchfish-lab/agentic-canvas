@@ -25,3 +25,7 @@
 运行 `npx vitest run src/agent/runtime/__tests__/verified-receipts.test.ts` 可复核稳定的边界样本，包括两次空口完成、部分失败、同名重建、分层与同卡人数、分卡例句和跨列隔离。运行 `npx playwright test e2e/specs/verified-edit.spec.ts` 可复核受控流式回复、实际事务及刷新后显示。
 
 本次按 #358 验证方式列出的重点场景抽验，未复跑整个 20 场景关联集或历史 94 轮批次，未接入历史私人网关。原始在线样本跨越本轮修订，数据复算与重新生成分开记录，仍需独立评审。
+
+## 采集样本复算
+
+在仓库根目录运行 `node openspec/changes/verify-canvas-edit-receipts/check-samples.mjs`。samples 目录按场景与轮次保留 16 次在线生成与 1 次本地规划的原话、当时的最终回复、文档 elements、当轮事务 ID 与操作，以及工具的影响列表。手绘样本另附提交前的初始元素。未收录内部推理或服务商配置。脚本输出场景、轮次、元素数、事务数和净变化 ID 数，检查工具和实际事务的 ID 顺序及所有净变化 ID 的来源。内容是否满足用户意图仍需对照原文和回复检查，历史采集的误报没有事后改写。

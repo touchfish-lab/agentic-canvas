@@ -431,3 +431,103 @@ it('CEO 自身与公司总人数共用一张卡时，不把主管的 1 人当成
     '主管及下属合计 28 人',
   )
 })
+
+it('真实工具只更新 CEO 和一个部门时不会触发人数补做', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  const create = await panelDeps.executeTool(
+    {
+      callId: 'seed',
+      toolName: 'create_elements',
+      input: {
+        elements: ['CEO · 1 人（全公司 40 人）', '产品 16 人', '研发 23 人'].map((text, i) => ({
+          kind: 'text',
+          tempId: 'tmp-' + i,
+          text,
+          position: { x: 280 * i, y: 0 },
+          size: { width: 220, height: 70 },
+        })),
+      },
+    },
+    'seed',
+  )
+  if (!create.ok) throw new Error(create.message)
+  const [a, b, c] = create.affectedIds
+  const links = await panelDeps.executeTool(
+    {
+      callId: 'links',
+      toolName: 'connect_elements',
+      input: {
+        connections: [
+          { fromId: a, toId: b },
+          { fromId: a, toId: c },
+        ],
+      },
+    },
+    'seed',
+  )
+  expect(links.ok).toBe(true)
+  const receipt = new EditReceipt('组织架构调整', () => store.getDocument(), 'edit')
+  const update = await panelDeps.executeTool(
+    {
+      callId: 'u',
+      toolName: 'update_elements',
+      input: {
+        updates: [
+          { elementId: a, text: '全公司 40 人\nCEO · 1 人' },
+          { elementId: b, text: '产品部 16 人' },
+        ],
+      },
+    },
+    'edit',
+  )
+  if (!update.ok) throw new Error(update.message)
+  receipt.record(update)
+  expect(store.getSnapshot().transactions).toHaveLength(3)
+  const out = receipt.finish('已调整')
+  expect(out.text).toContain('产品部')
+  expect(out.text).not.toContain('人数不符')
+  expect(out.repair).toBeUndefined()
+})
+it.each(['全公司 40 人\nCEO 1 人', '全公司 40 人\n首席执行官 1 人'])(
+  '同卡总数在主管之前 %s',
+  (chief) => {
+    const nodes = [
+      card('boss', chief),
+      card('dep', '团队合计 39 人，部门经理 1 人'),
+      card('team', '一组 38 人'),
+      edge('a', 'boss', 'dep'),
+      edge('b', 'dep', 'team'),
+    ]
+    expect(verify('组织架构', [], nodes)).not.toContain('人数不符')
+    expect(
+      verify('组织架构', [], [...nodes, card('extra', '二组 2 人'), edge('e', 'dep', 'extra')]),
+    ).toContain('人数不符')
+  },
+)
+it('例句不能经跨列连线借给另一时态', () => {
+  const nodes = [
+    card('a', '一般过去时'),
+    card('b', '现在完成时 例句：I have arrived. 我已到达。'),
+    edge('ab', 'a', 'b'),
+  ]
+  expect(verify('一般过去时、现在完成时、过去完成时例句', [], nodes)).toContain(
+    '一般过去时的中英短例句',
+  )
+})
+it('具体金额追问完整保留，不再补做', async () => {
+  const out = await run('在图上改预算', ['请给出金额？'])
+  expect(out.calls).toBe(1)
+  expect(out.text).toContain('请给出金额？')
+})
+it.each(['权重调高标成重点', '把增长团队调到 CPO 下面', '把三个框连起来，统一成同一种样式'])(
+  '禁止把缺少实际写入的指令报为完成 %s',
+  async (input) => {
+    expect((await run(input, ['已全部完成'])).text).toContain('未改变画布')
+  },
+)
+it('即使意图词未命中，失败的写入也需核实', async () => {
+  const out = await run('来张图', [{ elements: [{ kind: 'invalid' }] }, '已全部完成'])
+  expect(out.text).toContain('有工具未成功')
+  expect(out.text).not.toContain('已全部完成')
+})

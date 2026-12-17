@@ -90,17 +90,9 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
       (tense) => texts.some((t) => t.includes(tense)) || input.includes(tense),
     )
   ) {
-    // 同一时态的标题和例句可能分卡。除显式连线外，只接受同列紧贴的唯一例句正文。
+    // 同一时态的标题和例句可能分卡。连线本身不表示例句归属，只接受同列紧贴的唯一例句正文。
     const groups = touched.flatMap((node) => {
       if (node.type !== 'shape' && node.type !== 'text') return []
-      const nearby = all.flatMap((edge) => {
-        if (edge.type !== 'connector') return []
-        const other =
-          doc.elements[
-            edge.fromId === node.id ? edge.toId : edge.toId === node.id ? edge.fromId : ''
-          ]
-        return other?.type === 'shape' || other?.type === 'text' ? [other.text] : []
-      })
       const below = touched.flatMap((el) => {
         if ((el.type !== 'shape' && el.type !== 'text') || el.id === node.id) return []
         const gap = el.position.y - node.position.y - node.size.height
@@ -112,7 +104,7 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
           ? [el.text]
           : []
       })
-      return [[node.text, ...nearby, ...(below.length === 1 ? below : [])].join('\n')]
+      return [[node.text, ...(below.length === 1 ? below : [])].join('\n')]
     })
     for (const tense of ['一般过去时', '现在完成时', '过去完成时']) {
       if (
@@ -135,8 +127,18 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
     )
       gaps.push('三时态口诀')
   }
-  if (/组织架构|汇报线|团队人数/u.test(input)) {
+  if (/组织架构|汇报线|团队人数|团队.{0,25}调到/u.test(input)) {
     // 公司总数可以与 CEO 自身人数同卡。部门小计不能作为公司总数。
+    // 不用局部更新形成的诱导子图推算总人数。整图中仍有未核对的人数卡时保守跳过。
+    if (
+      all.some(
+        (el) =>
+          !ids.has(el.id) &&
+          (el.type === 'shape' || el.type === 'text') &&
+          /\d+\s*人/u.test(el.text),
+      )
+    )
+      return gaps
     const company = texts
       .map((t) => t.match(/(?:全公司|公司总计|公司共计)\s*(\d+)\s*人/u)?.[1])
       .find(Boolean)
@@ -151,10 +153,14 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
     const people = new Map<string, number>()
     for (const el of touched) {
       if ((el.type !== 'shape' && el.type !== 'text') || el.text === total) continue
-      const n = el.text.match(/(\d+)\s*人/u)
+      const individual = el.text.replace(
+        /(?:全公司|公司总计|公司共计)\s*\d+\s*人|团队合计\s*\d+\s*人/gu,
+        '',
+      )
+      const n = individual.match(/(\d+)\s*人/u)
       if (n) people.set(el.id, Number(n[1]))
       const subtotal = el.text.match(/团队合计\s*(\d+)\s*人/u)
-      if (subtotal && n && n.index! < subtotal.index!) declared.set(el.id, Number(subtotal[1]))
+      if (subtotal && n) declared.set(el.id, Number(subtotal[1]))
     }
     if (count && people.size >= 2) {
       // CEO 单列一人，部门卡片已含下属。只有整棵树的层级可确认时才采用该口径。
@@ -164,13 +170,18 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
       const children = new Set(links.map((e) => e.toId))
       const roots = [...people.keys()].filter((id) => !children.has(id))
       const root = roots[0]
+      const leader = root ? doc.elements[root] : undefined
+      const isChief =
+        leader &&
+        (leader.type === 'shape' || leader.type === 'text') &&
+        /\bCEO\b|首席执行官/iu.test(leader.text)
       let sum = [...people.values()].reduce((a, b) => a + b, 0)
       if (
         root &&
         roots.length === 1 &&
         people.get(root) === 1 &&
         children.size === links.length &&
-        /\bCEO\b|首席执行官/iu.test(label(doc.elements[root]!))
+        isChief
       ) {
         const reports = new Map<string, string[]>()
         for (const edge of links) {
@@ -180,22 +191,21 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
         }
         const visited = new Set([root])
         for (const id of visited) for (const child of reports.get(id) ?? []) visited.add(child)
-        if (visited.size === people.size) {
-          const totals = new Map(people)
-          // 从叶子往上汇总。单人主管加其直属团队；部门小计已含下属，不重复累加。
-          for (const id of [...visited].reverse()) {
-            const n = (reports.get(id) ?? []).reduce((acc, child) => acc + totals.get(child)!, 0)
-            const head = people.get(id)!
-            if (head === 1) {
-              totals.set(id, n + 1)
-              if (declared.has(id) && declared.get(id) !== n + 1)
-                gaps.push(label(doc.elements[id]!) + '与主管及下属合计 ' + (n + 1) + ' 人不符')
-            } else if (n > head)
-              gaps.push(label(doc.elements[id]!) + '的下属合计 ' + n + ' 人，超过部门人数')
-          }
-          sum = totals.get(root)!
+        if (visited.size !== people.size) return gaps
+        const totals = new Map(people)
+        // 从叶子往上汇总。单人主管加其直属团队；部门小计已含下属，不重复累加。
+        for (const id of [...visited].reverse()) {
+          const n = (reports.get(id) ?? []).reduce((acc, child) => acc + totals.get(child)!, 0)
+          const head = people.get(id)!
+          if (head === 1) {
+            totals.set(id, n + 1)
+            if (declared.has(id) && declared.get(id) !== n + 1)
+              gaps.push(label(doc.elements[id]!) + '与主管及下属合计 ' + (n + 1) + ' 人不符')
+          } else if (n > head)
+            gaps.push(label(doc.elements[id]!) + '的下属合计 ' + n + ' 人，超过部门人数')
         }
-      }
+        sum = totals.get(root)!
+      } else if (links.length) return gaps
       if (sum !== count) gaps.push('人数不符，标题 ' + count + ' 人，卡片合计 ' + sum + ' 人')
     }
   }
@@ -221,6 +231,7 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
 export class EditReceipt {
   private readonly ids = new Set<string>()
   private failed = false
+  private writeFailed = false
   private replayed = false
   private readonly committed = new Map<string, CanvasElement | undefined>()
   private corrected = false
@@ -245,7 +256,7 @@ export class EditReceipt {
       )
     this.editing =
       !question &&
-      /添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
+      /添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|标成重点|标出|调到|连起来|统一成同一种样式|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
         intent,
       )
     this.explicit =
@@ -253,11 +264,13 @@ export class EditReceipt {
       /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图|落实到(?:画布|图)上/u.test(intent)
   }
   get verify() {
-    return this.explicit || this.editing || this.ids.size > 0 || this.replayed
+    return this.writeFailed || this.explicit || this.editing || this.ids.size > 0 || this.replayed
   }
   record(result: ToolExecutionResult) {
     if (!result.ok) {
       this.failed = true
+      if (/^(?:create|update|delete|connect|arrange|reflow|move)_/u.test(result.toolName))
+        this.writeFailed = true
       return
     }
     const output = result.output
@@ -304,8 +317,9 @@ export class EditReceipt {
       .split(/(?<=[。！？?])|\n/u)
       .find(
         (s) =>
-          /(?:哪一|哪个|哪些|多少|具体|请提供|请指定|缺少|请明确|which|what amount)/iu.test(s) &&
-          !/已(?:经|完成|修改|添加|删除|更新|调整)/u.test(s),
+          /(?:哪一|哪个|哪些|多少|具体|请给出|请告诉|请补充|请提供|请指定|缺少|请明确|which|what amount)/iu.test(
+            s,
+          ) && !/已(?:经|完成|修改|添加|删除|更新|调整)/u.test(s),
       )
     if (!changes.length && !this.replayed && (this.explicit || this.editing))
       gaps.push('尚未在画布上落实修改')
