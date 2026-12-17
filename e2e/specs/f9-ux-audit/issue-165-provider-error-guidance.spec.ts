@@ -9,6 +9,12 @@
  */
 
 import { expect, test, type Page } from '@playwright/test'
+import {
+  buildShapeElement,
+  buildUserCreateTransaction,
+} from '../../../src/canvas/interactions/userTransactions'
+import { createEmptyCanvasDocument } from '../../../src/shared/element'
+import { agentSessionStorageKey } from '../../../src/agent/session/storage'
 import { THEME_PRESETS } from '../../../src/app/themePresets'
 import {
   expectMinVisibleFontSize,
@@ -18,6 +24,7 @@ import {
 import {
   ensureRightDrawerOpen,
   openBlankCanvasWorkspace,
+  openSeededCanvasWorkspace,
   sendPromptInRightAgent,
   SESSIONS_STORAGE_KEY,
 } from '../../helpers/workbench'
@@ -382,7 +389,16 @@ test('#363 请求开始 5 秒后切换画布，切回后可重试且目标无写
       })
       .catch(() => {})
   })
-  await openBlankCanvasWorkspace(page)
+  const cards = Array.from({ length: 32 }, (_, i) => ({
+    ...buildShapeElement({ x: (i % 8) * 180, y: Math.floor(i / 8) * 120 }, 'rectangle', '团队' + i),
+    id: 'team-' + i,
+  }))
+  const elements = Object.fromEntries(cards.map((card) => [card.id, card]))
+  const transactions = [buildUserCreateTransaction(cards)]
+  await openSeededCanvasWorkspace(page, {
+    document: { ...createEmptyCanvasDocument({ id: 'org-' + crypto.randomUUID() }), elements },
+    transactions,
+  })
   await page.locator('.topbar .doc-title-row h1').click()
   const title = page.getByLabel('重命名画布')
   await title.fill('已有目标画布')
@@ -396,18 +412,30 @@ test('#363 请求开始 5 秒后切换画布，切回后可重试且目标无写
   await expect(active).not.toHaveAttribute('data-canvas-id', target!)
   const source = await active.getAttribute('data-canvas-id')
   await switchToRealModel(page)
-  await sendPromptInRightAgent(page, '画一个两层流程图')
+  await sendPromptInRightAgent(page, '画一张 10 个节点的双十一大促备战流程图，带 2 个判断分支')
   await expect.poll(() => requests).toBe(1)
   // 复现 V3新增15 指定时序，保持首个请求未返回。
   await page.waitForTimeout(5000)
   await page.locator(`.recent-item[data-canvas-id="${target}"] .recent-name`).click()
   await expect(active).toHaveAttribute('data-canvas-id', target!)
   release()
-  await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
+  const rendered = page.locator('.canvas-frame svg g[data-element-id]')
+  await expect(rendered).toHaveCount(32)
+  // 对应原复现记录中切换后的 10 秒观察窗口。
+  await page.waitForTimeout(10_000)
+  await expect(rendered).toHaveCount(32)
   await page.locator(`.recent-item[data-canvas-id="${source}"] .recent-name`).click()
   await ensureRightDrawerOpen(page)
   const bubble = page.getByTestId('right-workbench').getByTestId('agent-error-bubble')
   await expect(bubble).toContainText('切换画布，生成已中断，本轮已应用 0 个事务')
+  await page.reload()
+  await ensureRightDrawerOpen(page)
+  await page.getByTestId('right-tab-agent').click()
+  await expect(bubble).toContainText('切换画布，生成已中断，本轮已应用 0 个事务')
+  await expect(page.getByTestId('exec-live-status')).toHaveCount(0)
+  await expect(page.locator('.agent-text')).toHaveCount(0)
+  await expect(rendered).toHaveCount(0)
+  expect(await turnStatus(page, source!)).toBe('interrupted')
   await bubble.getByRole('button', { name: '重试' }).click()
   await expect(page.getByTestId('right-workbench')).toContainText('重试请求已恢复')
   await expect(page.getByTestId('right-workbench')).not.toContainText('过期响应')
@@ -421,11 +449,118 @@ test('#363 请求开始 5 秒后切换画布，切回后可重试且目标无写
       }[],
     SESSIONS_STORAGE_KEY,
   )
-  for (const id of [source, target]) {
-    expect(saved.find((s) => s.id === id)).toMatchObject({
-      document: { elements: {} },
-      transactions: [],
+  expect(saved.find((item) => item.id === source)).toMatchObject({ transactions: [] })
+  expect(saved.find((item) => item.id === source)?.document.elements).toEqual({})
+  const other = saved.find((item) => item.id === target)
+  expect(other?.document.elements).toEqual(elements)
+  expect(other?.transactions).toEqual(transactions)
+})
+
+async function turnStatus(page: Page, id: string) {
+  return page.evaluate((key) => {
+    const events = JSON.parse(localStorage.getItem(key) ?? '[]') as {
+      kind: string
+      status?: string
+    }[]
+    return events.filter((e) => e.kind === 'turn').at(-1)?.status
+  }, agentSessionStorageKey(id))
+}
+
+for (const mode of ['网络中止', '服务端超时', '主动取消'] as const) {
+  test('#363 ' + mode + ' 后退出运行并保留重试', async ({ page }) => {
+    await stubProviderAsConfigured(page)
+    let release!: () => void
+    const hold = new Promise<void>((resolve) => {
+      release = resolve
     })
-    expect(saved.find((s) => s.id === id)?.document.elements).toEqual({})
-  }
+    await page.route('**/api/openai/**', async (route) => {
+      if (mode === '服务端超时') return route.fulfill({ status: 504, body: 'Gateway Timeout' })
+      if (mode === '主动取消') await hold
+      await route.abort('aborted').catch(() => {})
+    })
+    await openBlankCanvasWorkspace(page)
+    await switchToRealModel(page)
+    const id = await page.locator('.recent-item.active').getAttribute('data-canvas-id')
+    const started = page.waitForRequest('**/api/openai/**')
+    await sendPromptInRightAgent(page, '画一张流程图')
+    await started
+    if (mode === '主动取消') {
+      await page.getByRole('button', { name: '停止', exact: true }).first().click()
+      release()
+    }
+    await expect
+      .poll(() => turnStatus(page, id!), { timeout: 15000 })
+      .toBe(mode === '主动取消' ? 'aborted' : 'failed')
+    await expect(page.getByTestId('exec-live-status')).toHaveCount(0)
+    await expect(
+      page.getByTestId('agent-error-bubble').getByRole('button', { name: '重试' }),
+    ).toBeVisible()
+    await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
+  })
+}
+
+test('#363 部分写入后断网，重试复用真实 ID 且只提交新元素', async ({ page }) => {
+  await stubProviderAsConfigured(page)
+  let step = 0
+  let replay = ''
+  await page.route('**/api/openai/**', async (route) => {
+    const n = ++step
+    if (n === 2) return route.abort('connectionfailed')
+    if (n === 4) replay = JSON.stringify(route.request().postDataJSON().messages)
+    const delta =
+      n > 4
+        ? { content: '重试结束' }
+        : {
+            tool_calls: [
+              {
+                index: 0,
+                id: 'step' + n,
+                type: 'function',
+                function: {
+                  name: 'create_elements',
+                  arguments: JSON.stringify({
+                    elements: [
+                      {
+                        tempId: 'tmp-' + n,
+                        kind: 'text',
+                        text: n === 4 ? '新增阶段' : '保留阶段',
+                        position: { x: n === 4 ? 240 : 0, y: 0 },
+                        size: { width: 160, height: 60 },
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }
+    await route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\ndata: [DONE]\n\n',
+    })
+  })
+  await openBlankCanvasWorkspace(page)
+  await switchToRealModel(page)
+  await sendPromptInRightAgent(page, '画出保留阶段和新增阶段')
+  const rendered = page.locator('.canvas-frame svg g[data-element-id]')
+  const retry = page.getByTestId('agent-error-bubble').getByRole('button', { name: '重试' })
+  await expect(retry).toBeVisible()
+  await expect(rendered).toHaveCount(1)
+  const id = await rendered.getAttribute('data-element-id')
+  expect(id).toBeTruthy()
+  await retry.click()
+  await expect(page.getByTestId('right-workbench')).toContainText('重试结束')
+  expect(replay).toContain('replayedIds')
+  expect(replay).toContain(id!)
+  await expect(rendered).toHaveCount(2)
+  await expect(page.locator('[data-element-id="' + id + '"]').first()).toContainText('保留阶段')
+  await expect(rendered.filter({ hasText: '新增阶段' })).toHaveCount(1)
+  await expect
+    .poll(() =>
+      page.evaluate((key) => {
+        const state = JSON.parse(localStorage.getItem(key)!)
+        return state.sessions.find((s: { id: string }) => s.id === state.activeId).transactions
+          .length
+      }, SESSIONS_STORAGE_KEY),
+    )
+    .toBe(2)
 })
