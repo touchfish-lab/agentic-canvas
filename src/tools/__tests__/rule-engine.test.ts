@@ -88,7 +88,69 @@ describe('inspectCanvasDocument 纯规则引擎', () => {
     expect(check('s2', '再次校验')).toHaveLength(0)
     expect(check('s2', '')).toHaveLength(1)
     expect(check('s1', '继续')).toHaveLength(1)
+    expect(check('s1', '支付成功')).toHaveLength(1)
+    expect(check('s2', '验证码错误后重试')).toHaveLength(0)
     expect(check('s3', '重新申诉')).toHaveLength(1)
+  })
+
+  it('识别带补扣/解冻语义的状态机回环，同时保留普通逆序边告警', () => {
+    const nodes = ['已生效', '扣款宽限期', '已冻结', '退款吊销'].map((name, index) =>
+      makeShape(`state-${index}`, name, 80 + index * 220, 120),
+    )
+    const edges = [
+      makeConnector('active-grace', 'state-0', 'state-1'),
+      makeConnector('grace-active', 'state-1', 'state-0'),
+      makeConnector('grace-frozen', 'state-1', 'state-2'),
+      makeConnector('frozen-active', 'state-2', 'state-0'),
+    ].map((edge, index) => ({
+      ...edge,
+      text: ['扣款失败', '补扣成功', '宽限期到期', '续费解冻成功'][index],
+    }))
+    const report = inspectCanvasDocument(makeDoc([...nodes, ...edges]))
+    expect(report.findings.some((finding) => finding.kind === 'hierarchy-disorder')).toBe(false)
+
+    const reverse = makeConnector('ordinary-reverse', 'state-3', 'state-0')
+    expect(
+      inspectCanvasDocument(makeDoc([...nodes, ...edges.slice(0, 3), reverse])).findings.some(
+        (finding) => finding.kind === 'hierarchy-disorder',
+      ),
+    ).toBe(true)
+  })
+
+  it('将两行两列尺寸一致的自由图形网格识别为表格，不报孤立节点', () => {
+    const cells = [
+      makeShape('cell-1', '阶段', 100, 100),
+      makeShape('cell-2', '负责人', 280, 100),
+      makeShape('cell-3', '设计', 100, 196),
+      makeShape('cell-4', '小王', 280, 196),
+    ]
+    const extra = makeShape('extra', '未接入流程', 520, 100)
+    const mixed = inspectCanvasDocument(makeDoc([...cells, extra]))
+    expect(mixed.findings.find((f) => f.kind === 'isolated-node')?.elementIds).toEqual(['extra'])
+    const report = inspectCanvasDocument(makeDoc(cells))
+    expect(report.findings.some((finding) => finding.kind === 'isolated-node')).toBe(false)
+  })
+
+  it('大小文本相互遮挡仍然告警', () => {
+    const title = { ...makeText('t1', '阶段标题', 10, 10), size: { width: 660, height: 130 } }
+    const caption = makeText('t2', '阶段说明', 30, 20)
+    const report = inspectCanvasDocument(makeDoc([title, caption]))
+    expect(report.findings.some((f) => f.kind === 'overlapping-elements')).toBe(true)
+  })
+
+  it('忽略包含在自由背景容器中的卡片重叠', () => {
+    const background = {
+      ...makeShape('phase-background', '连接主义阶段', 80, 80),
+      size: { width: 560, height: 360 },
+    }
+    const cards = [
+      makeShape('phase-card-1', '深度学习', 100, 120),
+      makeShape('phase-card-2', '视觉识别', 300, 120),
+      makeShape('phase-card-3', '语音识别', 100, 240),
+      makeShape('phase-card-4', '机器翻译', 300, 240),
+    ]
+    const report = inspectCanvasDocument(makeDoc([background, ...cards]))
+    expect(report.findings.some((finding) => finding.kind === 'overlapping-elements')).toBe(false)
   })
 
   it('同时检出孤立节点、重叠遮挡、层级流向混乱、重复内容与空白图形五类问题', () => {

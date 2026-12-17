@@ -54,6 +54,29 @@ const call = (value: unknown): ToolCall => ({
   input: value as Record<string, unknown>,
 })
 
+function makeMindmap(nodeCount: number) {
+  let remainingChildren = nodeCount - 10
+  return {
+    template: 'mindmap',
+    title: '节点预算测试',
+    root: '主题',
+    branches: Array.from({ length: 10 }, (_, branchIndex) => {
+      const childCount = Math.min(6, Math.max(0, remainingChildren))
+      remainingChildren -= childCount
+      return {
+        label: `分支${branchIndex + 1}`,
+        ...(childCount === 0
+          ? {}
+          : {
+              children: Array.from({ length: childCount }, (_, childIndex) => ({
+                label: `分支${branchIndex + 1}子项${childIndex + 1}`,
+              })),
+            }),
+      }
+    }),
+  }
+}
+
 describe('create_scene × 真实 CanvasStore', () => {
   it('dryRun 不写 store, execute 一条事务写入完整场景', async () => {
     const { registry, store, ctx } = setup()
@@ -223,6 +246,28 @@ describe('create_scene × 真实 CanvasStore', () => {
     const invalid = { ...input, branches: [] }
     const result = await registry.execute(call(invalid), ctx)
     expect(result.ok).toBe(false)
+    expect(store.getDocument().elements).toEqual({})
+    expect(store.getSnapshot().transactions).toHaveLength(0)
+  })
+
+  it.each([47, 48])('mindmap 请求 %i 个节点时一次写入完整导图', async (nodeCount) => {
+    const { registry, store, ctx } = setup()
+    const result = await registry.execute(call(makeMindmap(nodeCount)), ctx)
+    if (!result.ok) throw new Error(result.message)
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+    expect(
+      Object.values(store.getDocument().elements).filter((e) => e.type === 'connector'),
+    ).toHaveLength(nodeCount)
+  })
+
+  it.each([49, 51])('mindmap 请求 %i 个节点时说明上限且不写入', async (nodeCount) => {
+    const { registry, store, ctx } = setup()
+    const result = await registry.execute(call(makeMindmap(nodeCount)), ctx)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.message).toContain(`${nodeCount} 个`)
+    expect(result.message).toContain('48 个上限')
+    expect(result.message).toContain('分批创建')
     expect(store.getDocument().elements).toEqual({})
     expect(store.getSnapshot().transactions).toHaveLength(0)
   })

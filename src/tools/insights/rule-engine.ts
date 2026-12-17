@@ -121,8 +121,29 @@ function detectIsolatedNodes(
     connectedIds.add(connector.fromId)
     connectedIds.add(connector.toId)
   }
-  const isolated = freeShapes.filter((shape) => !connectedIds.has(shape.id))
   if (!connectors.length && (freeShapes.length >= 6 || containers(freeNodes).size)) return undefined
+  // 同行和同列还需有对角单元格，避免 L 型流程或散落卡片被当成表格。
+  const cells = freeShapes.filter((shape) => !connectedIds.has(shape.id))
+  const isolated = cells.filter((cell) => {
+    const peers = cells.filter(
+      (other) =>
+        Math.abs(other.size.width - cell.size.width) <= 16 &&
+        Math.abs(other.size.height - cell.size.height) <= 12,
+    )
+    const dx = (other: typeof cell) => Math.abs(other.position.x - cell.position.x)
+    const dy = (other: typeof cell) => Math.abs(other.position.y - cell.position.y)
+    const row = peers.filter(
+      (other) => dy(other) <= 12 && dx(other) >= cell.size.width - 12 && dx(other) > 24,
+    )
+    const column = peers.filter(
+      (other) => dx(other) <= 12 && dy(other) >= cell.size.height - 12 && dy(other) > 24,
+    )
+    return !peers.some(
+      (other) =>
+        row.some((r) => Math.abs(r.position.x - other.position.x) <= 12) &&
+        column.some((c) => Math.abs(c.position.y - other.position.y) <= 12),
+    )
+  })
   if (isolated.length === 0) return undefined
   // 若整个画布尚未创建任何连线，至少存在 3 个自由图形节点再提示缺少关联
   if (connectors.length === 0 && freeShapes.length < 3) return undefined
@@ -139,7 +160,7 @@ function detectIsolatedNodes(
     detail: `${names} 尚未与其余节点建立连线，流程结构可能存在断点。`,
     elementIds: isolated.map((item) => item.id),
     recommendedTool: 'connect_elements',
-    suggestion: `请结合业务前后关系调用 connect_elements 为 ${names} 补充连线，或确认是否需清理冗余节点。`,
+    suggestion: `请结合业务前后关系调用 connect_elements 为 ${names} 补充连线，保留表头、注释和背景，不要仅为消除告警删除元素。`,
   }
 }
 
@@ -186,7 +207,7 @@ function withoutBusinessReturns(edges: readonly ConnectorElement[]) {
   }
   return edges.filter((edge) => {
     if (
-      !/(?:重新|再次)(?:提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|重试|重审|返工|退回补充|回到上一步|\b(?:retry|resubmit|reapply|recheck)\b/i.test(
+      !/(?:重新|再次)(?:提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|(?:补扣|解冻|恢复|退款|审批|复核)成功|重试|重审|返工|退回(?:补充|修改|上一步)?|申诉|回滚|恢复|回到(?:上一步|初始|前一状态)|\b(?:retry|resubmit|reapply|recheck|rollback|appeal)\b/i.test(
         edge.text ?? '',
       )
     )
@@ -335,7 +356,11 @@ function detectOverlappingElements(
     for (let j = i + 1; j < freeNodes.length; j += 1) {
       const left = freeNodes[i]!
       const right = freeNodes[j]!
-      if (encloses(left, right) || encloses(right, left)) continue
+      if (
+        (left.type === 'shape' && encloses(left, right)) ||
+        (right.type === 'shape' && encloses(right, left))
+      )
+        continue
       const boxA = computeBoundingBox(left.position, left.size)
       const boxB = computeBoundingBox(right.position, right.size)
       const inter = intersectionArea(boxA, boxB)

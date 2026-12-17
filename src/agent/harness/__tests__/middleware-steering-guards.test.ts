@@ -337,6 +337,111 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
     expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'loop_detected' })
   })
 
+  it('相同的超预算导图只允许纠正一次，停止时保留降级建议', async () => {
+    let seq = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        seq++
+        yield {
+          kind: 'tool-call' as const,
+          call: makeCall('map-' + seq, 'create_scene', {
+            template: 'mindmap',
+            branches: [{ label: '分支' }],
+          }),
+        }
+        yield { kind: 'done' as const }
+      },
+    }
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool: async (call) => ({
+        ok: false,
+        toolName: call.toolName,
+        callId: call.callId,
+        code: 'invalid_params',
+        path: '/branches',
+        message: '超过 48 个上限，请精简',
+      }),
+    })
+    const events = await collect(harness.send('创建思维导图'))
+    expect(seq).toBe(2)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: 'guard-triggered',
+        message: expect.stringContaining('请精简'),
+      }),
+    )
+  })
+
+  it('不同 invalid_params 错误累计到预算后停止，避免无效自纠长期循环', async () => {
+    let seq = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        seq += 1
+        yield {
+          kind: 'tool-call' as const,
+          call: makeCall(`invalid-${seq}`, 'create_elements', { index: seq }),
+        }
+        yield { kind: 'done' as const }
+      },
+    }
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool: async (toolCall) => ({
+        ok: false,
+        toolName: toolCall.toolName,
+        callId: toolCall.callId,
+        code: 'invalid_params',
+        message: `第 ${seq} 次参数校验失败`,
+      }),
+      maxConsecutiveToolErrors: 20,
+    })
+
+    const events = await collect(harness.send('创建流程图'))
+    expect(seq).toBe(8)
+    expect(
+      events.some(
+        (event) => event.kind === 'guard-triggered' && /8 次工具参数无效/.test(event.message),
+      ),
+    ).toBe(true)
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'loop_detected' })
+  })
+
+  it('成功工具调用会清除此前的参数错误预算', async () => {
+    let seq = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        seq += 1
+        yield {
+          kind: 'tool-call' as const,
+          call: makeCall(`reset-${seq}`, 'create_elements', { index: seq }),
+        }
+        yield { kind: 'done' as const }
+      },
+    }
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool: async (toolCall) =>
+        seq === 8
+          ? makeOk(toolCall)
+          : {
+              ok: false,
+              toolName: toolCall.toolName,
+              callId: toolCall.callId,
+              code: 'invalid_params',
+              message: `第 ${seq} 次参数校验失败`,
+            },
+      maxConsecutiveToolErrors: 20,
+    })
+
+    const events = await collect(harness.send('创建流程图'))
+    expect(seq).toBe(16)
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'loop_detected' })
+  })
+
   it('运行中调用 harness.steer() 实时注入下一步 ProviderRuntime 消息流', async () => {
     const capturedRequests: (readonly ProviderMessage[])[] = []
     let stepCount = 0

@@ -19,7 +19,11 @@ import { createId } from '../../shared/id'
 import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
-import { validateSceneLayout, validateSceneSpec } from '../../canvas/layout/validate'
+import {
+  MAX_MINDMAP_TOTAL_NODES,
+  validateSceneLayout,
+  validateSceneSpec,
+} from '../../canvas/layout/validate'
 import type { SceneSpec } from '../../canvas/layout/types'
 
 export const sequenceMessages = {
@@ -78,8 +82,7 @@ export const createSceneTool: ToolDefinition = {
       },
       branches: {
         type: 'array',
-        description:
-          'mindmap 支持 2-10 个一级分支（推荐附带 children 二级子节点，最多 3 级）; product-mindmap 支持 2-8 个分支',
+        description: `mindmap 支持 2-10 个一级分支、最多 3 级且分支节点总数不超过 ${MAX_MINDMAP_TOTAL_NODES}（不含根节点，每个分支最多 6 个子节点，超限先询问用户是否精简或拆到不同画布）。 product-mindmap 支持 2-8 个分支`,
         items: {
           type: 'object',
           properties: {

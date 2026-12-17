@@ -159,10 +159,39 @@ function editKey({ toolName, input }: ToolCall) {
   return ids.length ? JSON.stringify(ids) : ''
 }
 
+const MAX_INVALID_PARAMETER_ERRORS = 8
+
 export function turnConvergence() {
+  let invalidParams = 0
+  const rejectedMindmaps = new Set<string>()
   const repeats = new Map<string, number>()
   let edits = 0
   return (call: ToolCall, result: ToolExecutionResult) => {
+    if (result.ok) {
+      invalidParams = 0
+      rejectedMindmaps.clear()
+    } else if (result.code === 'invalid_params') {
+      invalidParams++
+      // 给模型一次纠正机会。相同导图仍超出分支约束时，保留原始建议并交还用户决定。
+      if (
+        call.toolName === 'create_scene' &&
+        call.input.template === 'mindmap' &&
+        result.path === '/branches'
+      ) {
+        const key = JSON.stringify(call.input.branches)
+        if (rejectedMindmaps.has(key)) {
+          return { stop: true, result, reason: '未创建思维导图。' + result.message }
+        }
+        rejectedMindmaps.add(key)
+      }
+      if (invalidParams >= MAX_INVALID_PARAMETER_ERRORS) {
+        return {
+          stop: true,
+          result,
+          reason: `本轮已有 ${invalidParams} 次工具参数无效，已停止重复尝试。请检查 ${call.toolName}${result.path ?? ''} 后重试。${result.message}`,
+        }
+      }
+    }
     const key = editKey(call)
     if (key === null) return { stop: false, result, reason: '' }
     edits++

@@ -29,7 +29,7 @@ export const arrangeElementsTool: ToolDefinition = {
     properties: {
       elementIds: {
         type: 'array',
-        description: '要整理的元素 ID,2-50 个;不能包含 connector/scene',
+        description: '要整理的真实元素 ID，先去重，2-50 个;不能包含 connector/scene',
         items: { type: 'string' },
       },
       layout: { type: 'string', enum: ['grid', 'row', 'column'], description: '排列方式' },
