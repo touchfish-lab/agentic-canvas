@@ -6,7 +6,6 @@ import {
 } from '../../../canvas/interactions/userTransactions'
 import { createAppAssembly } from '../../../app/assembly'
 import { AgentHarness } from '../../harness'
-import { createOpenAICompatibleProvider } from '../../runtime'
 
 const prompt =
   '把我画的这三个框按『需求 → 设计 → 开发』的顺序连起来，统一成同一种样式，并在前后各补一个『开始』『上线』节点'
@@ -23,7 +22,6 @@ async function run(
   store.setSelection(selected.map((i) => cards[i]!.id))
   const { panelDeps } = createAppAssembly(store, {
     getMentionedIds: () => selected.map((i) => cards[i]!.id),
-    runtimeProvider: createOpenAICompatibleProvider({ baseURL: 'http://127.0.0.1:0/v1' }),
   })
   const harness = new AgentHarness({
     ...panelDeps,

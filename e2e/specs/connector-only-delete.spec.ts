@@ -366,10 +366,6 @@ async function switchToRealModel(page: Page): Promise<void> {
 test('@F4.7 真实服务商装配下从指令栏引用芯片连接手绘框', async ({ page }) => {
   await stubProviderAsConfigured(page)
   let requests = 0
-  await page.route('**/api/openai/**', async (route) => {
-    requests++
-    await route.abort()
-  })
   await openBlankCanvasWorkspace(page)
   const rendered = page.locator('.canvas-frame svg g[data-element-id]')
   for (const [index, label] of ['设计', '开发', '需求'].entries()) {
@@ -409,6 +405,40 @@ test('@F4.7 真实服务商装配下从指令栏引用芯片连接手绘框', as
   await input.fill(
     '把我画的这三个框按『需求 → 设计 → 开发』的顺序连起来，统一成同一种样式，并在前后各补一个『开始』『上线』节点',
   )
+  await page.route('**/api/openai/**', async (route) => {
+    requests++
+    const nodes = Object.values((await stored())!)
+    const ids = ['开始', '需求', '设计', '开发', '上线'].map(
+      (label) => nodes.find((n) => 'text' in n && n.text === label)?.id,
+    )
+    const style = { fill: '#e3efff', stroke: '#426896' }
+    const steps = [
+      [
+        'create_elements',
+        {
+          elements: ['开始', '上线'].map((text, i) => ({
+            kind: 'shape',
+            shapeKind: 'rectangle',
+            text,
+            style,
+            tempId: 'tmp-' + i,
+            position: { x: i ? 1200 : -300, y: 150 },
+            size: { width: 160, height: 70 },
+          })),
+        },
+      ],
+      ['update_elements', { updates: cards.map((n) => ({ elementId: n.id, style })) }],
+      [
+        'connect_elements',
+        { connections: ids.slice(1).map((toId, i) => ({ fromId: ids[i], toId })) },
+      ],
+    ] as const
+    const step = steps[requests - 1]
+    await route.fulfill({
+      contentType: 'text/event-stream',
+      body: sse(step ? tool('call' + requests, step[0], step[1]) : { content: '已删除原框' }),
+    })
+  })
   await input.press('Enter')
   await ensureRightDrawerOpen(page)
   await expect(rendered).toHaveCount(9)
@@ -438,5 +468,68 @@ test('@F4.7 真实服务商装配下从指令栏引用芯片连接手绘框', as
   }, SESSIONS_STORAGE_KEY)
   expect(operations.filter((kind: string) => kind === 'create')).toHaveLength(6)
   expect(operations).not.toContain('delete')
-  expect(requests).toBe(0)
+  expect(requests).toBe(4)
+  const reply = page.getByTestId('right-workbench').locator('.agent-text').last()
+  await expect(reply).not.toContainText('已删除原框')
+  for (const card of cards) await expect(reply).toContainText(card.id)
+  await expect(reply).toContainText('本轮事务 3 笔')
 })
+
+function sse(delta: object) {
+  return 'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\ndata: [DONE]\n\n'
+}
+function tool(id: string, name: string, args: object) {
+  return {
+    tool_calls: [
+      { index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } },
+    ],
+  }
+}
+
+for (const approve of [true, false]) {
+  test(
+    '#364 真实供应商仅删除选区旁的一条连线需审批 ' + (approve ? '确认' : '取消'),
+    async ({ page }) => {
+      await stubProviderAsConfigured(page)
+      const { stored, elements } = await openFlow(page, 3)
+      await switchToRealModel(page)
+      let calls = 0
+      await page.route('**/api/openai/**', async (route) => {
+        const delta =
+          ++calls === 1
+            ? tool('cut', 'delete_elements', { elementIds: ['edge0'] })
+            : { content: '处理完毕' }
+        await route.fulfill({ contentType: 'text/event-stream', body: sse(delta) })
+      })
+      await page.locator('.canvas-frame svg g[data-element-id="card1"]').click()
+      await sendPromptInRightAgent(page, '请移除这个节点左侧的入边')
+      const guard = page.getByTestId('delete-guard')
+      await expect(guard).toContainText('涉及选区关联线 1 条')
+      await expect(guard).toContainText('阶段0 → 阶段1')
+      await expect(guard).not.toContainText('阶段1 → 阶段2')
+      expect(await stored()).toEqual(elements)
+      const start = Date.now()
+      await page.getByTestId(approve ? 'delete-guard-confirm' : 'delete-guard-cancel').click()
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const events = Object.keys(localStorage)
+                .filter((k) => k.startsWith('ac::agent::session::'))
+                .flatMap((k) => JSON.parse(localStorage.getItem(k)!))
+              return events.find((e) => e.kind === 'turn')?.status
+            }),
+          { intervals: [30, 60, 100], timeout: 2000 },
+        )
+        .toBe('finished')
+      await expect(page.getByRole('button', { name: '停止', exact: true })).toHaveCount(0)
+      await expect(page.locator('textarea[data-agent-input]')).toBeEditable()
+      expect(Date.now() - start).toBeLessThanOrEqual(2000)
+      expect(calls).toBe(1)
+      const expected = Object.fromEntries(
+        Object.entries(elements).filter(([id]) => !approve || id !== 'edge0'),
+      )
+      await expect.poll(stored).toEqual(expected)
+    },
+  )
+}

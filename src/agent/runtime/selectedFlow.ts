@@ -1,4 +1,5 @@
 import type { CanvasStore } from '../../shared/store'
+import type { ToolCall } from '../../shared/tool-protocol'
 import type { ShapeElement } from '../../shared/element'
 import type { MockTurnPlanner } from './mock'
 
@@ -9,18 +10,9 @@ export function selectedFlow(
   refs: readonly string[] = [],
   rollback?: (episode: string) => boolean,
 ): MockTurnPlanner | undefined {
-  const request =
-    /^(?:请)?(?:把|将)(?:我画的|选中的?|这些)(?:这?[一二两三四五六七八九十\d]+个)?(?:矩形|框|节点)按[『「“]([^』」”]+)[』」”]的?顺序(?:连起来|连接起来|连接)[，,]统一(?:成同一种)?样式[，,](?:并)?在前后各(?:补|加)一个[『「“]([^』」”]+)[』」”][、和与]?[『「“]([^』」”]+)[』」”]节点[。！!]?$/u.exec(
-      input
-        .trim()
-        .replace(/^针对元素 [^：\n]+：/u, '')
-        .trim(),
-    )
-  if (!request) return
-  const labels = request[1]!.split(/→|->/u).map((s) => s.trim())
-  const first = request[2]!.trim(),
-    last = request[3]!.trim()
-  const names = [first, ...labels, last]
+  const parsed = flowNames(input)
+  if (!parsed) return
+  const { labels, first, last, names } = parsed
   const snapshot = store.getSnapshot()
   const targets = refs.length ? refs : snapshot.selectedIds
   const selected = targets
@@ -150,7 +142,11 @@ export function selectedFlow(
       yield { kind: 'say', text: failure('连线失败') }
       return
     }
-    const doc = store.getDocument().elements
+    const final = store.getSnapshot()
+    const ledger = final.transactions.filter(
+      (tx) => tx.episode === ctx.episode && tx.origin === 'agent',
+    )
+    const doc = final.document.elements
     const preserved = nodes.filter((node) => {
       const el = doc[node.id]
       return (
@@ -179,7 +175,183 @@ export function selectedFlow(
         preserved.length +
         ' 个原框。已连接 ' +
         names.join(' → ') +
-        '。原框样式已统一。',
+        '。原框样式已统一。原件 ID：' +
+        nodes.map((n) => n.id).join('、') +
+        '。本轮事务 ' +
+        ledger.length +
+        ' 笔。',
     }
   }
+}
+
+function flowNames(input: string) {
+  const request =
+    /^(?:请)?(?:把|将)(?:我画的|选中的?|这些)(?:这?[一二两三四五六七八九十\d]+个)?(?:矩形|框|节点)按[『「“]([^』」”]+)[』」”]的?顺序(?:连起来|连接起来|连接)[，,]统一(?:成同一种)?样式[，,](?:并)?在前后各(?:补|加)一个[『「“]([^』」”]+)[』」”][、和与]?[『「“]([^』」”]+)[』」”]节点[。！!]?$/u.exec(
+      input
+        .trim()
+        .replace(/^针对元素 [^：\n]+：/u, '')
+        .trim(),
+    )
+  if (!request) return
+  const labels = request[1]!.split(/→|->/u).map((s) => s.trim())
+  const first = request[2]!.trim(),
+    last = request[3]!.trim()
+  const names = [first, ...labels, last]
+
+  return { labels, first, last, names }
+}
+
+// 真实供应商保留原生分步推理。只用原始选区限制写入，最终对照事务与真实节点。
+export function providerFlow(store: CanvasStore, input: string, ids: readonly string[]) {
+  const parsed = flowNames(input)
+  if (!parsed) return
+  const { labels, first, last, names } = parsed
+  const before = store.getDocument()
+  const originals = labels.map((label) =>
+    ids
+      .map((id) => before.elements[id])
+      .filter(
+        (e): e is ShapeElement =>
+          e?.type === 'shape' &&
+          e.shapeKind === 'rectangle' &&
+          !e.sceneId &&
+          e.text.trim() === label,
+      ),
+  )
+  const nodes = originals.flat()
+  const unrelated = [first, last].some((text, i) => {
+    const candidates = Object.values(before.elements).filter(
+      (el) => el.type === 'shape' && el.text.trim() === text,
+    )
+    const end = candidates[0]
+    return (
+      candidates.length > 1 ||
+      (!!end &&
+        !ids.includes(end.id) &&
+        !Object.values(before.elements).some(
+          (el) =>
+            el.type === 'connector' &&
+            (i
+              ? el.fromId === nodes.at(-1)?.id && el.toId === end.id
+              : el.fromId === end.id && el.toId === nodes[0]?.id),
+        ))
+    )
+  })
+  const invalid =
+    unrelated ||
+    names.some((n) => !n) ||
+    originals.some((group) => group.length !== 1) ||
+    new Set(names).size !== names.length ||
+    labels.length < 2
+  const idList = nodes.map((n) => n.text + '=' + n.id).join('、')
+  const instruction =
+    '保留选中矩形的 ID、位置与文字，只用 update_elements 改样式。先 create_elements 补缺少的首尾矩形，再用 connect_elements 和真实 ID 依次连接。禁止重建、删除或移动原件。原件：' +
+    idList
+  const shapes = (label: string) =>
+    Object.values(store.getDocument().elements).filter(
+      (el): el is ShapeElement => el.type === 'shape' && el.text.trim() === label,
+    )
+  function guard(call: ToolCall) {
+    if (invalid) return '选区与顺序不唯一，请先核实原件。'
+    const { toolName, input } = call
+    if (toolName === 'create_elements' && Array.isArray(input.elements)) {
+      const seen = new Set<string>()
+      for (const item of input.elements) {
+        const label = typeof item?.text === 'string' ? item.text.trim() : ''
+        if (
+          ![first, last].includes(label) ||
+          seen.has(label) ||
+          shapes(label).length ||
+          item.kind !== 'shape'
+        )
+          return instruction
+        seen.add(label)
+      }
+    } else if (toolName === 'update_elements' && Array.isArray(input.updates)) {
+      if (
+        input.updates.some(
+          (u) =>
+            !u ||
+            Object.keys(u).some((k) => !['elementId', 'style'].includes(k)) ||
+            !nodes.some((n) => n.id === u.elementId),
+        )
+      )
+        return instruction
+    } else if (toolName === 'connect_elements' && Array.isArray(input.connections)) {
+      const chain = [shapes(first)[0], ...nodes, shapes(last)[0]]
+      const pairs = new Set(
+        Object.values(store.getDocument().elements)
+          .filter((el) => el.type === 'connector')
+          .map((el) => JSON.stringify([el.fromId, el.toId])),
+      )
+      for (const connection of input.connections) {
+        const key = JSON.stringify([connection?.fromId, connection?.toId])
+        if (pairs.has(key)) return '已有相同连线，请只添加缺失的连线。'
+        pairs.add(key)
+      }
+      if (
+        input.connections.some(
+          (c) =>
+            !c ||
+            !chain.some((node, i) => node && node.id === c.fromId && chain[i + 1]?.id === c.toId),
+        )
+      )
+        return instruction
+    } else if (/^(create|delete|update|move|reflow|arrange|connect)_/u.test(toolName))
+      return instruction
+  }
+  function receipt(episode: string) {
+    const { document, transactions } = store.getSnapshot()
+    const ledger = transactions.filter((tx) => tx.episode === episode && tx.origin === 'agent')
+    const changed = new Set(
+      ledger.flatMap((tx) =>
+        tx.operations.map((op) => (op.kind === 'create' ? op.element.id : op.elementId)),
+      ),
+    )
+    const kept = nodes.filter((n) => {
+      const el = document.elements[n.id]
+      return (
+        el?.type === 'shape' &&
+        el.text === n.text &&
+        el.position.x === n.position.x &&
+        el.position.y === n.position.y
+      )
+    })
+    const chain = [shapes(first)[0], ...nodes, shapes(last)[0]]
+    const edges = Object.values(document.elements).filter((el) => el.type === 'connector')
+    const styles = nodes.map((n) => JSON.stringify(document.elements[n.id]?.style))
+    const complete =
+      !invalid &&
+      ledger.length > 0 &&
+      document.id === before.id &&
+      kept.length === nodes.length &&
+      new Set(styles).size === 1 &&
+      shapes(first).length === 1 &&
+      shapes(last).length === 1 &&
+      chain.every(
+        (n, i) =>
+          n &&
+          (before.elements[n.id] || changed.has(n.id)) &&
+          (!i ||
+            edges.some(
+              (e) =>
+                e.fromId === chain[i - 1]?.id &&
+                e.toId === n.id &&
+                (before.elements[e.id] || changed.has(e.id)),
+            )),
+      )
+    return (
+      (complete
+        ? '已连接 ' + names.join(' → ') + '，原框样式已统一。'
+        : '未核实全部节点、样式与连线，请检查画布。') +
+      '原位保留 ' +
+      kept.length +
+      ' 个原框。原件 ID：' +
+      kept.map((n) => n.id).join('、') +
+      '。本轮事务 ' +
+      ledger.length +
+      ' 笔。'
+    )
+  }
+  return { guard, receipt }
 }

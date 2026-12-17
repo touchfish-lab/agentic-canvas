@@ -90,6 +90,8 @@ interface ActiveTurn {
 }
 
 export class AgentHarness {
+  private readonly approvalResolved: AgentHarnessDeps['approvalResolved']
+  private readonly flowReceipt: AgentHarnessDeps['flowReceipt']
   private readonly localPlan: AgentHarnessDeps['localPlan']
   private readonly baseRuntime: TurnRuntime
   private get runtime() {
@@ -115,6 +117,8 @@ export class AgentHarness {
 
   constructor(deps: AgentHarnessDeps) {
     this.baseRuntime = deps.runtime
+    this.approvalResolved = deps.approvalResolved
+    this.flowReceipt = deps.flowReceipt
     this.localPlan = deps.localPlan
     this.executeTool = deps.executeTool
     this.guardToolCall = deps.guardToolCall
@@ -752,6 +756,7 @@ export class AgentHarness {
     })
     try {
       yield this.emit({ kind: 'episode-started', turnId, episode })
+      const verifyFlow = this.flowReceipt?.(episode) !== undefined
       let compactionSignature: string | undefined
       let step = 0
       let consecutiveErrorSig: string | null = null
@@ -833,6 +838,7 @@ export class AgentHarness {
         let hasTools = false
         let stepHadError = false
         let loopDetectedMessage: string | null = null
+        let approvalReply: string | undefined
         for await (const event of runtime.streamStep()) {
           if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
             if (this.hasTurnTimedOut(turn)) {
@@ -852,9 +858,11 @@ export class AgentHarness {
               yield this.emit({ kind: 'thinking-done', turnId })
               break
             case 'text-delta':
+              if (verifyFlow) break
               yield this.emit({ kind: 'text-delta', turnId, text: event.text })
               break
             case 'text-done':
+              if (verifyFlow) break
               yield this.emit({ kind: 'text-done', turnId })
               break
             case 'tool-call-args-delta':
@@ -901,13 +909,16 @@ export class AgentHarness {
             case 'tool-call': {
               hasTools = true
               // 同 step 并行多个 tool-call 中途已触发死循环熔断：跳过剩余工具执行但补齐 tool_result 配对
-              if (loopDetectedMessage !== null) {
+              if (loopDetectedMessage !== null || approvalReply !== undefined) {
                 const skippedResult: ToolExecutionResult = {
                   ok: false,
                   toolName: event.call.toolName,
                   callId: event.call.callId,
                   code: 'execution_failed',
-                  message: '当前轮已触发连续错误熔断，跳过同批次后续工具调用',
+                  message:
+                    approvalReply !== undefined
+                      ? '已结束选区删除审批，后续操作未执行。'
+                      : '当前轮已触发连续错误熔断，跳过同批次后续工具调用',
                 }
                 yield this.emit({
                   kind: 'tool-started',
@@ -1001,6 +1012,21 @@ export class AgentHarness {
                 runtime.updateContext?.(nextContext.text, nextContext.hash)
               }
               runtime.resume(event.call.callId, decision.result)
+              // 审批完成即返回本地事务结果，不让用户继续等下一次模型请求。
+              if (
+                effectiveCall.toolName === 'delete_elements' &&
+                this.approvalResolved?.(effectiveCall.callId)
+              ) {
+                approvalReply = result.ok
+                  ? result.transaction
+                    ? '已按确认删除，事务 ' +
+                      result.transaction.id +
+                      '。影响 ID：' +
+                      result.affectedIds.join('、') +
+                      '。'
+                    : '未核实删除事务，请检查画布。'
+                  : result.message
+              }
 
               if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
                 const errMessage = result.ok ? '' : result.message
@@ -1037,6 +1063,18 @@ export class AgentHarness {
           yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
           return
         }
+        if (approvalReply !== undefined) {
+          yield this.emit({
+            kind: 'text-delta',
+            turnId,
+            text: approvalReply + ' 本轮已停止，其他待执行操作未继续。',
+          })
+          yield this.emit({ kind: 'text-done', turnId })
+          const dropped = this.flushDroppedSteers(turnId, 'turn_ended')
+          if (dropped !== null) yield dropped
+          yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'completed' })
+          return
+        }
         if (stepHadError) {
           const dropped = this.flushDroppedSteers(turnId, 'error')
           if (dropped !== null) yield dropped
@@ -1048,6 +1086,14 @@ export class AgentHarness {
           // 若在纯文本输出期间收到了用户的实时 Steering 且仍在预算内，则继续下一步响应纠偏
           if (this.steerQueue.length > 0 && !reachedMaxSteps && !this.hasTurnTimedOut(turn)) {
             continue
+          }
+          if (verifyFlow) {
+            yield this.emit({
+              kind: 'text-delta',
+              turnId,
+              text: this.flowReceipt?.(episode) ?? '未核实本轮画布。',
+            })
+            yield this.emit({ kind: 'text-done', turnId })
           }
           const dropped = this.flushDroppedSteers(
             turnId,

@@ -67,6 +67,7 @@ afterEach(() => {
 
 it.each(['timeout', 'changed', 'cancel'])('选区与级联边审批 %s 不执行删除', async (mode) => {
   let fingerprint = 'before'
+  const resume = vi.fn()
   const executeTool = neverCalledTool()
   const deps: AgentPanelDeps = {
     ...createDeps(
@@ -97,7 +98,9 @@ it.each(['timeout', 'changed', 'cancel'])('选区与级联边审批 %s 不执行
       },
     }),
   }
-  const { result } = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  const { result } = renderHook(() =>
+    useAgentHarness({ ...deps, runtime: { ...deps.runtime, resume } }, CANVAS_ID),
+  )
   vi.useFakeTimers()
   try {
     let promise!: Promise<void>
@@ -116,6 +119,11 @@ it.each(['timeout', 'changed', 'cancel'])('选区与级联边审批 %s 不执行
     })
     expect(result.current.busy).toBe(false)
     expect(executeTool).not.toHaveBeenCalled()
+    if (mode === 'timeout')
+      expect(resume).toHaveBeenCalledWith(
+        'c',
+        expect.objectContaining({ message: '等待确认超时，未执行本次删除。' }),
+      )
   } finally {
     vi.useRealTimers()
   }

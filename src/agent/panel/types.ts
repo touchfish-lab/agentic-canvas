@@ -27,6 +27,8 @@ export interface AgentPanelDeps {
   readonly runtime: AgentRuntime
   readonly localPlan?: (input: string, retryIds?: readonly string[]) => AgentRuntime | undefined
   readonly deletionFingerprint?: (ids: readonly string[]) => string
+  readonly selectionEdges?: () => ReadonlyMap<string, string>
+  readonly flowReceipt?: (episode: string) => string | undefined
   readonly selectionLabels?: () => ReadonlyMap<string, string>
   /**
    * 执行一次工具调用。episode 由面板从 tool-call 事件透传

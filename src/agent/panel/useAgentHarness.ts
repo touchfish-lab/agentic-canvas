@@ -257,6 +257,8 @@ export function useAgentHarness(
 
   const buildHarnessInstance = useCallback(() => {
     const drafts = new TurnDrafts()
+    let decidedCall: string | undefined
+    let selectedEdges: ReadonlyMap<string, string> = new Map()
     let selected: ReadonlyMap<string, string> = new Map()
     const executeWithDeleteGuard = async (
       call: ToolCall,
@@ -309,9 +311,14 @@ export function useAgentHarness(
 
         const names =
           plan?.deletes.flatMap(({ id }) => (selected.has(id) ? [selected.get(id)!] : [])) ?? []
+        const edges =
+          plan?.deletes.flatMap(({ id }) =>
+            selectedEdges.has(id) ? [selectedEdges.get(id)!] : [],
+          ) ?? []
+        const protectedTargets = names.length > 0 || edges.length > 0
         if (
           plan !== null &&
-          (names.length > 0 || drafts.requiresApproval(currentDeps, call, episode, plan))
+          (protectedTargets || drafts.requiresApproval(currentDeps, call, episode, plan))
         ) {
           const approvalPlan = plan
           const targets = approvalPlan.deletes.map((item) => item.id)
@@ -335,18 +342,22 @@ export function useAgentHarness(
               plan: approvalPlan,
               reason: 'destructive-delete',
               reasonLabel: `批量删除保护：即将删除 ${approvalPlan.deletes.length} 个画布元素`,
-              selectionWarning: names.length
-                ? '涉及已选原件：' +
-                  names.slice(0, 3).join('、') +
-                  (names.length > 3 ? '等' : '') +
-                  '。当前删除计划会移除这些原件' +
-                  (approvalPlan.deletes.some((item) => item.type === 'connector')
-                    ? '及相关连线'
+              selectionWarning: protectedTargets
+                ? (names.length
+                    ? '涉及已选原件：' +
+                      names.join('、') +
+                      '。当前删除计划会移除这些原件' +
+                      (edges.length ? '及相关连线' : '') +
+                      '。'
                     : '') +
-                  '，请确认是否允许删除。30 秒未确认将取消'
+                  (edges.length
+                    ? '涉及选区关联线 ' + edges.length + ' 条：' + edges.join('、') + '。'
+                    : '') +
+                  '删除会改变原选区或断开已有连接，需先确认。30 秒未确认将取消'
                 : undefined,
             })
           })
+          if (protectedTargets) decidedCall = call.callId
           approvalResolverRef.current = null
           setPendingApproval(null)
           if (decision.approved && currentDeps.dryRunTool) {
@@ -377,12 +388,15 @@ export function useAgentHarness(
               toolName: call.toolName,
               callId: call.callId,
               code: 'execution_failed',
-              message: names.length
-                ? (decision.reason?.trim().replace(/[。！]+$/u, '') || '已取消删除') +
-                  '。请保留原件，仅补缺少的节点和连线。'
-                : decision.reason && decision.reason.trim() !== ''
-                  ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
-                  : '用户拒绝执行该画布改动，请重新规划方案',
+              message:
+                decision.reason === '等待确认超时，已取消删除'
+                  ? '等待确认超时，未执行本次删除。'
+                  : protectedTargets
+                    ? (decision.reason?.trim().replace(/[。！]+$/u, '') || '已取消删除') +
+                      '。请保留原件，仅补缺少的节点和连线。'
+                    : decision.reason && decision.reason.trim() !== ''
+                      ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
+                      : '用户拒绝执行该画布改动，请重新规划方案',
             }
           }
         }
@@ -400,6 +414,8 @@ export function useAgentHarness(
     return new AgentHarness({
       runtime: currentDeps.runtime,
       localPlan: currentDeps.localPlan,
+      flowReceipt: currentDeps.flowReceipt,
+      approvalResolved: (callId) => decidedCall === callId,
       executeTool: executeWithDeleteGuard,
       ...(lastUser === undefined
         ? {}
@@ -430,6 +446,8 @@ export function useAgentHarness(
           onEvent(event) {
             // 与用户消息写入同步，避免首轮抽屉晚于画布进入运行态才接管输入。
             if (event.kind !== 'turn-started') return
+            decidedCall = undefined
+            selectedEdges = currentDeps.selectionEdges?.() ?? new Map()
             selected = currentDeps.selectionLabels?.() ?? new Map()
             if (event.retry) return
             const started = onStartedRef.current
