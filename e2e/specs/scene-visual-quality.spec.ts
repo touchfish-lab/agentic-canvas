@@ -14,6 +14,7 @@ async function render(
   revised?:
     | Record<string, unknown>
     | ((ids: readonly string[]) => { toolName: string; input: Record<string, unknown> }),
+  options: { keepHint?: boolean; returnEdge?: string } = {},
 ) {
   const store = createCanvasStore()
   const registry = createBuiltinToolRegistry()
@@ -43,8 +44,11 @@ async function render(
   const map = store.getDocument().elements
   const nodes = Object.values(map)
   const edges = nodes.filter((el) => el.type === 'connector')
-  if (input.layout === 'layered-lr' || input.layout === 'layered-tb') {
-    const axis = input.layout === 'layered-lr' ? 'x' : 'y'
+  const layered = input.layout === 'layered-lr' || input.layout === 'layered-tb'
+  const flowEdges = new Set<string>()
+  const returnId = options.returnEdge && ctx.tempIds.bindings().get(options.returnEdge)
+  if (options.returnEdge) expect(returnId).toBeDefined()
+  if (layered) {
     const supplied = (
       input.elements as { kind: string; fromTempId: string; toTempId: string }[]
     ).filter((el) => el.kind === 'connector')
@@ -52,15 +56,15 @@ async function render(
     for (const link of supplied) {
       const fromId = bindings.get(link.fromTempId)!
       const toId = bindings.get(link.toTempId)!
-      expect(edges.some((edge) => edge.fromId === fromId && edge.toId === toId)).toBe(true)
-      expect(map[toId]!.position[axis]).toBeGreaterThan(map[fromId]!.position[axis])
+      const edge = edges.find((edge) => edge.fromId === fromId && edge.toId === toId)
+      if (!edge) throw new Error('缺少数据流连线 ' + fromId + ' → ' + toId)
+      flowEdges.add(edge.id)
     }
   }
   if (
     input.layout === 'fishbone' ||
     input.layout === 'tree' ||
-    input.layout === 'layered-lr' ||
-    input.layout === 'layered-tb' ||
+    layered ||
     (input.autoSize && edges.length)
   ) {
     const cards = nodes.filter((el) => el.type !== 'connector' && el.type !== 'scene')
@@ -85,20 +89,15 @@ async function render(
     if (input.layout === 'fishbone') expect(diagonals).toBeGreaterThanOrEqual(6)
   }
   await openSeededCanvasWorkspace(page, store.getSnapshot())
-  await page.getByTestId('shortcuts-hint-close').click()
+  if (!options.keepHint) await page.getByTestId('shortcuts-hint-close').click()
   await page.getByTestId('zoom-fit-btn').click()
   await page.evaluate(() => document.fonts.ready.then(() => {}))
-  if (
-    input.layout === 'tree' ||
-    input.layout === 'fishbone' ||
-    input.layout === 'layered-lr' ||
-    input.layout === 'layered-tb'
-  ) {
+  if (input.layout === 'tree' || input.layout === 'fishbone' || layered) {
     await expect(page.locator('.canvas-frame [data-role="connector-line"]')).toHaveCount(
       edges.length,
     )
     const issues = await page.evaluate(
-      (links) => {
+      ({ links, layout, returnId }) => {
         const cards = Array.from(
           document.querySelectorAll('.canvas-frame [data-layer="nodes"] [data-element-id]'),
           (el) => ({ id: el.getAttribute('data-element-id'), box: el.getBoundingClientRect() }),
@@ -112,6 +111,12 @@ async function render(
           const length = line.getTotalLength()
           const start = line.getPointAtLength(0).matrixTransform(matrix)
           const end = line.getPointAtLength(length).matrixTransform(matrix)
+          if (edge.checkDirection) {
+            const axis = layout === 'layered-lr' ? 'x' : 'y'
+            const delta = end[axis] - start[axis]
+            if (edge.id === returnId ? delta >= 0 : delta <= 0)
+              errors.push(edge.id + ' 主轴方向错误')
+          }
           for (const { id, box } of cards) {
             if (id === edge.fromId || id === edge.toId) {
               const point = id === edge.fromId ? start : end
@@ -140,7 +145,16 @@ async function render(
         }
         return errors
       },
-      edges.map(({ id, fromId, toId }) => ({ id, fromId, toId })),
+      {
+        links: edges.map(({ id, fromId, toId }) => ({
+          id,
+          fromId,
+          toId,
+          checkDirection: flowEdges.has(id),
+        })),
+        layout: input.layout,
+        returnId,
+      },
     )
     expect(issues).toEqual([])
   }
@@ -218,6 +232,47 @@ test('V3新增07 七周五泳道甘特图在延期后保留周刻度、泳道和
   })
   expect(wrapped.font).toBe('13px')
   expect(wrapped.lines).toBeGreaterThan(1)
+  const boxes = await labels.evaluateAll((items) =>
+    Object.fromEntries(
+      items.map((item) => {
+        const box = item.closest('[data-element-id]')!.getBoundingClientRect()
+        return [
+          item.textContent,
+          {
+            left: box.left,
+            right: box.right,
+            x: box.left + box.width / 2,
+            y: box.top + box.height / 2,
+          },
+        ]
+      }),
+    ),
+  )
+  const diamonds = await page
+    .locator('.canvas-frame [data-element-id] polygon')
+    .evaluateAll((items) =>
+      items.map((item) => {
+        const box = item.getBoundingClientRect()
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+      }),
+    )
+  expect(diamonds).toHaveLength(3)
+  const week = (n: number) => boxes['W0' + n]!.x
+  let milestone = 0
+  for (const lane of ganttFixture.lanes) {
+    const header = boxes[lane.label]!
+    for (const task of lane.tasks) {
+      const label = boxes[task.label]!
+      expect(header.right, task.label).toBeLessThan(label.left)
+      const center = task.milestone ? week(task.end) : (week(task.start) + week(task.end)) / 2
+      expect(Math.abs(label.x - center), task.label).toBeLessThanOrEqual(4)
+      if (task.milestone) {
+        const diamond = diamonds[milestone++]!
+        expect(Math.abs(diamond.x - center), task.label).toBeLessThanOrEqual(4)
+        expect(diamond.y).toBeLessThan(label.y)
+      }
+    }
+  }
   await inspect(page, info, 'gantt')
 })
 
@@ -364,7 +419,7 @@ async function expectUnobstructed(page: Page) {
       page.evaluate(() => {
         const overlays = Array.from(
           document.querySelectorAll(
-            '.health-capsule,.canvas-minimap,.minimap-collapsed-btn,.workbench-drawer,.floating-toolbar,.zoom-pill,.canvas-command-bar,.selection-toolbar,.change-receipt-bar',
+            '.shortcuts-hint-toast,.health-capsule,.canvas-minimap,.minimap-collapsed-btn,.workbench-drawer,.floating-toolbar,.zoom-pill,.canvas-command-bar,.selection-toolbar,.change-receipt-bar',
           ),
           (node) => node.getBoundingClientRect(),
         )
@@ -388,39 +443,47 @@ async function expectUnobstructed(page: Page) {
 
 test('V3新增12 登录回环适应后避开延迟出现、展开和关闭的体检胶囊', async ({ page }, info) => {
   await page.setViewportSize({ width: 1024, height: 800 })
-  const labels = await render(page, {
-    elements: [
-      ...['打开 App', '已登录？', '输入手机号', '输入验证码', '校验通过？', '进入首页'].map(
-        (text, i) => ({
-          kind: 'shape',
-          tempId: 'tmp-' + i,
-          text,
-          shapeKind: [1, 4].includes(i) ? 'diamond' : 'rectangle',
-          position: { x: i === 5 ? 460 : 140, y: i === 5 ? 340 : 40 + i * 150 },
-          size: { width: 180, height: 90 },
-        }),
-      ),
-      ...[
-        [0, 1],
-        [1, 5],
-        [1, 2],
-        [2, 3],
-        [3, 4],
-        [4, 5],
-        [4, 3],
-      ].map(([from, to], i) => ({
-        kind: 'connector',
-        tempId: 'tmp-edge-' + i,
-        fromTempId: 'tmp-' + from,
-        toTempId: 'tmp-' + to,
-        text: ['', '是', '否', '', '', '是', '否 · 最多重试 5 次'][i],
-        style: { arrowEnd: true, strokeStyle: i === 6 ? 'dashed' : 'solid' },
-      })),
-    ],
-  })
+  const labels = await render(
+    page,
+    {
+      elements: [
+        ...['打开 App', '已登录？', '输入手机号', '输入验证码', '校验通过？', '进入首页'].map(
+          (text, i) => ({
+            kind: 'shape',
+            tempId: 'tmp-' + i,
+            text,
+            shapeKind: [1, 4].includes(i) ? 'diamond' : 'rectangle',
+            position: { x: i === 5 ? 460 : 140, y: i === 5 ? 340 : 40 + i * 150 },
+            size: { width: 180, height: 90 },
+          }),
+        ),
+        ...[
+          [0, 1],
+          [1, 5],
+          [1, 2],
+          [2, 3],
+          [3, 4],
+          [4, 5],
+          [4, 3],
+        ].map(([from, to], i) => ({
+          kind: 'connector',
+          tempId: 'tmp-edge-' + i,
+          fromTempId: 'tmp-' + from,
+          toTempId: 'tmp-' + to,
+          text: ['', '是', '否', '', '', '是', '否 · 最多重试 5 次'][i],
+          style: { arrowEnd: true, strokeStyle: i === 6 ? 'dashed' : 'solid' },
+        })),
+      ],
+    },
+    undefined,
+    { keepHint: true },
+  )
   await expect(labels.filter({ hasText: '打开 App' })).toBeVisible()
   const capsule = page.getByTestId('health-capsule')
   await expect(capsule).toBeHidden()
+  await expect(page.getByTestId('shortcuts-hint-toast')).toBeVisible()
+  await expectUnobstructed(page)
+  await page.getByTestId('shortcuts-hint-close').click()
   await expect(capsule).toBeVisible()
   await expectUnobstructed(page)
   await page.getByTestId('health-capsule-expand').click()
@@ -743,7 +806,7 @@ const flows = [
       '改造后 · 网关',
       '单体服务',
       '限流与缓存',
-      '主库直写 · 峰值写入 &gt; 容量上限',
+      '主库直写 · 峰值写入 &gt; 容量上限（代码 `&gt;`）',
       '消息队列削峰 · 异步批量写入',
     ],
     links: [
@@ -779,26 +842,37 @@ const flows = [
       [6, 7],
       [7, 8, 'healthy'],
       [7, 9, 'degrade'],
+      [9, 4, 'rebuild'],
     ],
+    returnEdge: 'tmp-link-10',
   },
 ]
 for (const flow of flows) {
   test(flow.name, async ({ page }, info) => {
-    const labels = await render(page, {
-      layout: flow.layout,
-      elements: [
-        ...flow.nodes.map((text, i) => ({ kind: 'shape', text, tempId: 'tmp-step-' + i })),
-        ...flow.links.map(([from, to, text], i) => ({
-          kind: 'connector',
-          tempId: 'tmp-link-' + i,
-          fromTempId: 'tmp-step-' + from,
-          toTempId: 'tmp-step-' + to,
-          ...(text && { text }),
-          style: { arrowEnd: true },
-        })),
-      ],
-    })
+    const labels = await render(
+      page,
+      {
+        layout: flow.layout,
+        elements: [
+          ...flow.nodes.map((text, i) => ({ kind: 'shape', text, tempId: 'tmp-step-' + i })),
+          ...flow.links.map(([from, to, text], i) => ({
+            kind: 'connector',
+            tempId: 'tmp-link-' + i,
+            fromTempId: 'tmp-step-' + from,
+            toTempId: 'tmp-step-' + to,
+            ...(text && { text }),
+            style: { arrowEnd: true },
+          })),
+        ],
+      },
+      undefined,
+      { returnEdge: flow.returnEdge },
+    )
     await expect(labels).toHaveCount(flow.nodes.length)
+    if (flow.name.startsWith('V2拓展16'))
+      await expect(labels.filter({ hasText: '主库直写' })).toHaveText(
+        '主库直写 · 峰值写入 > 容量上限（代码 `&gt;`）',
+      )
     await inspect(page, info, flow.name.slice(0, 6))
   })
 }

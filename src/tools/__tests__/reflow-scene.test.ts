@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { createCanvasStore } from '../../canvas/store'
 import { createBuiltinToolRegistry } from '../builtin'
+import { sceneConflict } from '../builtin/create-scene'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
 import { createTempIdScope } from '../temp-id'
 import type { ToolCall } from '../protocol'
 import {
   buildConnectorElement,
   buildShapeElement,
+  buildUserCreateTransaction,
 } from '../../canvas/interactions/userTransactions'
 
 const sceneInput = {
@@ -184,6 +186,56 @@ describe('reflow_scene', () => {
         (element) => element.type === 'connector' && element.fromId === child.id,
       ),
     ).toBe(true)
+  })
+
+  it('跨场景路径畅通但标签与卡片重叠时指出冲突连线', () => {
+    const frame = buildShapeElement({ x: 0, y: 0 }, 'rectangle')
+    const from = { ...buildShapeElement(frame.position, 'rectangle'), sceneId: frame.id }
+    const to = buildShapeElement({ x: 600, y: 0 }, 'rectangle')
+    const edge = buildConnectorElement(from, to, 'right', 'left')
+    const card = {
+      ...from,
+      id: 'card',
+      position: { x: (600 + from.size.width) / 2 - 20, y: from.size.height / 2 - 18 },
+      size: { width: 40, height: 12 },
+    }
+    const document = { [from.id]: from, [to.id]: to, card, [edge.id]: edge }
+    expect(sceneConflict(frame, document)).toBeUndefined()
+    const labeled = { ...edge, text: '关联' }
+    expect(sceneConflict(frame, { ...document, [edge.id]: labeled })).toBe(labeled)
+  })
+
+  it('分期时间线保留具名端点，重排后外部路径穿过新增阶段则拒绝', async () => {
+    const { registry, store, ctx } = setup()
+    const events = [
+      { phase: '设计', year: '2024', detail: '草图' },
+      { phase: '交付', year: '2025', detail: '投产' },
+    ]
+    const spec = { template: 'timeline', title: '计划', events }
+    const created = await registry.execute(call('create_scene', spec), ctx)
+    if (!created.ok) throw new Error(created.message)
+    const child = Object.values(store.getDocument().elements).find(
+      (el) => el.type === 'shape' && el.text === '交付',
+    )
+    if (!child) throw new Error('缺少交付阶段')
+    const outside = buildShapeElement({ x: 1650, y: child.position.y }, 'rectangle', '外部')
+    const edge = buildConnectorElement(child, outside, 'right', 'left', '相关任务')
+    store.applyTransaction(buildUserCreateTransaction([outside, edge]))
+    const reflow = (next: typeof events) =>
+      call('reflow_scene', { sceneId: child.sceneId, spec: { ...spec, events: next } })
+    const revised = [{ phase: '评审', year: '2023', detail: '立项' }, ...events]
+    expect((await registry.dryRun(reflow(revised), ctx)).kind).toBe('plan')
+    expect((await registry.execute(reflow(revised), ctx)).ok).toBe(true)
+    const before = store.getDocument()
+    expect(before.elements[edge.id]).toEqual(edge)
+    expect(before.elements[child.id]?.position).not.toEqual(child.position)
+    const conflict = reflow([...events, { phase: '验收', year: '2026', detail: '回访' }])
+    expect((await registry.dryRun(conflict, ctx)).kind).toBe('error')
+    expect(await registry.execute(conflict, ctx)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining(edge.id),
+    })
+    expect(store.getDocument()).toBe(before)
   })
 
   it('组织树调岗保留原外部端点，重名与移除都整笔拒绝', async () => {

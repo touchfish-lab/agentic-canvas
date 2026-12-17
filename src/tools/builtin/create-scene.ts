@@ -17,7 +17,7 @@ import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
 import { collectContentBox } from '../../canvas/canvasBounds'
-import { crosses, overlaps, routeEdge } from '../../canvas/layout/spatial'
+import { crosses, encloses, overlaps, routeEdge } from '../../canvas/layout/spatial'
 import { connectorLabelBox, resolveConnectorPath } from '../../canvas/renderer/connectorPath'
 import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
@@ -238,18 +238,25 @@ export function sceneConflict(
   frame: CanvasElement,
   document: Readonly<Record<string, CanvasElement>>,
 ) {
-  return Object.values(document).find((el) => {
+  const elements = Object.values(document)
+  return elements.find((el) => {
     if (el.type === 'scene' || el.sceneId === frame.id) return false
     if (el.type !== 'connector') return overlaps(frame, el)
     const from = document[el.fromId]
     const to = document[el.toId]
-    if (!from || !to || from.sceneId === frame.id || to.sceneId === frame.id) return false
+    if (!from || !to) return true
     const points = routeEdge(el, document)
-    if (points.some((point, i) => i > 0 && crosses(points[i - 1]!, point, frame))) return true
-    if (!el.text) return false
-    const { mid } = resolveConnectorPath(el, points)
-    const { x, y, width, height } = connectorLabelBox(mid, el.text)
-    return overlaps(frame, { position: { x, y }, size: { width, height } })
+    const label = el.text ? connectorLabelBox(resolveConnectorPath(el, points).mid, el.text) : null
+    // 跨场景的线必须能进出端点所在的框，只检查实际卡片。无关的线仍需避开整个场景。
+    const connected = from.sceneId === frame.id || to.sceneId === frame.id
+    const obstacles = connected ? elements : [frame]
+    return obstacles.some((node) => {
+      if (connected && (node.type === 'scene' || node.type === 'connector')) return false
+      const endpoint = node === from || node === to
+      if (connected && !endpoint && (encloses(node, from) || encloses(node, to))) return false
+      if (label && overlaps(node, { position: label, size: label })) return true
+      return !endpoint && points.some((point, i) => i > 0 && crosses(points[i - 1]!, point, node))
+    })
   })
 }
 

@@ -209,8 +209,10 @@ function sequenceEndpoints(elements: readonly CanvasElement[], spec: SequenceSpe
 function uniqueEndpoints(elements: readonly CanvasElement[]) {
   const ids = new Map<string, string | null>()
   for (const el of elements) {
-    if ((el.type !== 'text' && el.type !== 'shape') || !el.text.trim()) continue
-    const key = JSON.stringify([el.type, el.type === 'shape' ? el.shapeKind : null, el.text])
+    if (el.type === 'scene' || el.type === 'connector') continue
+    const name = el.type === 'image' ? el.src : el.text
+    if (!name.trim()) continue
+    const key = JSON.stringify([el.type, el.type === 'shape' ? el.shapeKind : null, name])
     ids.set(key, ids.has(key) ? null : el.id)
   }
   return ids
@@ -233,12 +235,7 @@ function reflowAtCurrentPosition(
       const oldId = previous.get(key)
       if (oldId) retained.set(id, oldId)
     }
-  }
-  if (
-    original.ok &&
-    original.spec.template === plan.spec.template &&
-    (plan.spec.template === 'mindmap' || plan.spec.template === 'gantt')
-  ) {
+  } else if (original.ok && original.spec.template === plan.spec.template) {
     const referenced = new Set<string>()
     for (const el of Object.values(document)) {
       if (el.type === 'connector' && el.sceneId !== scene.id) {
@@ -267,31 +264,32 @@ function reflowAtCurrentPosition(
         return invalid(call, '/sceneId', '重排会移除外部连线的端点，请先调整连线 ' + el.id)
     }
   }
-  const conflict = sceneConflict(sceneElement, document)
-  if (conflict)
-    return invalid(call, '/sceneId', '重排后的场景与已有元素重叠，请先移开冲突元素 ' + conflict.id)
+  // 用事务落地后的快照路由，避免旧节点和旧端点位置参与避障。
+  const projected = { ...document, [scene.id]: sceneElement }
+  for (const id of removedIds) delete projected[id]
   const children: CanvasElement[] = []
   const updates = []
   for (const el of translated) {
-    const { position } = el
     const id = retained.get(el.id)
     if (el.type === 'connector') {
       children.push({
         ...el,
-        position,
         fromId: retained.get(el.fromId) ?? el.fromId,
         toId: retained.get(el.toId) ?? el.toId,
       })
-    } else if (id && (el.type === 'text' || el.type === 'shape')) {
-      updates.push({
-        id,
-        type: el.type,
-        data: { position, size: el.size, text: el.text, style: el.style },
-      })
+    } else if (id && el.type !== 'scene') {
+      const { position, size, style } = el
+      const content = el.type === 'image' ? { alt: el.alt } : { text: el.text }
+      updates.push({ id, type: el.type, data: { position, size, style, ...content } })
+      projected[id] = { ...el, id }
     } else {
-      children.push({ ...el, position })
+      children.push(el)
     }
   }
+  for (const el of children) projected[el.id] = el
+  const conflict = sceneConflict(sceneElement, projected)
+  if (conflict)
+    return invalid(call, '/sceneId', '重排后的场景与已有元素重叠，请先移开冲突元素 ' + conflict.id)
   return { spec: plan.spec, sceneElement, children, updates, oldChildren }
 }
 

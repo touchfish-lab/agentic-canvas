@@ -193,17 +193,14 @@ function ElementLabel({
   readonly constrainToNode?: boolean
 }) {
   const isFar = lod === 'far'
-  const fullText = decodeHtmlEntities(lodDisplayText(text, 'near'))
+  const fullText = lodDisplayText(text, 'near')
   const farCompensated = lodLabelFontSize(fontSize, viewportScale, lod)
   const constrained = isFar && constrainToNode
   const bodySize = constrained
     ? farBodyFontSize(fullText, width, height, fontSize, farCompensated)
     : undefined
   const singleLine = constrained && bodySize === undefined
-  const display =
-    lod === 'near' || bodySize !== undefined
-      ? fullText
-      : decodeHtmlEntities(lodDisplayText(text, lod))
+  const display = lod === 'near' || bodySize !== undefined ? fullText : lodDisplayText(text, lod)
   const content = singleLine ? display : labelContent(display)
   // 近景的表达式行内盒也属于屏上排版。沿用导出器的全文还原机制，三个档位都保留原始纯文本。
   const restoreText = lod !== 'near' || typeof content !== 'string'

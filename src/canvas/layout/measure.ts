@@ -17,17 +17,25 @@ export function estimateTextWidth(text: string, fontSize: number): number {
 const protectedLabelParts =
   /(```[\s\S]*?```|~~~[\s\S]*?~~~|``[^`]*``|`[^`]*`|[A-Za-z]:\\[^\s]+|"[^"\n]*<br[ \t]*\/?>[^"\n]*"|'[^'\n]*<br[ \t]*\/?>[^'\n]*')/gi
 
-export function normalizeLabel(text: string): string {
+function transformLabel(text: string, transform: (part: string) => string): string {
   return text
     .split(protectedLabelParts)
-    .map((part, i) =>
-      i % 2 ? part : decodeHtmlEntities(part.replace(/(?<!\\)(?:\\n|<[bB][rR][ \t]*\/?>)/g, '\n')),
-    )
+    .map((part, i) => (i % 2 ? part : transform(part)))
     .join('')
+}
+
+export function normalizeLabel(text: string): string {
+  return transformLabel(text, (part) =>
+    decodeEntities(part.replace(/(?<!\\)(?:\\n|<[bB][rR][ \t]*\/?>)/g, '\n')),
+  )
 }
 
 /** 将用户提供的 HTML 字符引用还原为画布中应显示的文字。 */
 export function decodeHtmlEntities(text: string): string {
+  return transformLabel(text, decodeEntities)
+}
+
+function decodeEntities(text: string): string {
   return text.replace(/&(?:amp|lt|gt|quot|apos|nbsp|#(?:x[\da-f]+|\d+));/gi, (entity) => {
     const named: Readonly<Record<string, string>> = {
       '&amp;': '&',

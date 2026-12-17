@@ -4,7 +4,7 @@ import type { ShapeElement } from '../../../shared/element'
 import { createBuiltinToolRegistry } from '../../../tools/builtin'
 import type { ToolExecutionContext } from '../../../tools/registry'
 import { createTempIdScope } from '../../../tools/temp-id'
-import { normalizeLabel } from '../../layout/measure'
+import { decodeHtmlEntities, normalizeLabel } from '../../layout/measure'
 import { createCanvasStore } from '../../store'
 import { ElementView } from '../ElementView'
 import { resolveLod } from '../lod'
@@ -25,6 +25,9 @@ it('画布标签保留代码、路径、转义文字和带属性的标签', () =
     '\\\\n',
   ].join(' ')
   expect(normalizeLabel(source)).toBe(source)
+  const literal = '```html\n&gt;\n``` C:\\new\\&gt;'
+  expect(decodeHtmlEntities(literal)).toBe(literal)
+  expect(normalizeLabel(literal)).toBe(literal)
   expect(normalizeLabel('甲<BR>乙<br/>丙<Br />丁\\n戊')).toBe('甲\n乙\n丙\n丁\n戊')
 })
 
@@ -117,7 +120,7 @@ it('来源与象限标签中的 HTML 字符引用按文字语义渲染', () => {
       shapeKind: 'rectangle',
       position: { x: 0, y: 0 },
       size: { width: 260, height: 52 },
-      text: '资料来源 A &gt; B',
+      text: '来源 A &gt; B `&gt;`',
       style: { fontSize: 14 },
     }
     return (
@@ -135,9 +138,9 @@ it('来源与象限标签中的 HTML 字符引用按文字语义渲染', () => {
   }
   const { container, rerender } = render(make(1))
   const label = container.querySelector<HTMLElement>('[data-role="element-label"]')!
-  expect(label.textContent).toBe('资料来源 A > B')
+  expect(label.textContent).toBe('来源 A > B `&gt;`')
   for (const scale of [0.4, 0.2]) {
     rerender(make(scale))
-    expect(label.textContent).toBe('资料来源 A > B')
+    expect(label.textContent).toBe('来源 A > B `&gt;`')
   }
 })
