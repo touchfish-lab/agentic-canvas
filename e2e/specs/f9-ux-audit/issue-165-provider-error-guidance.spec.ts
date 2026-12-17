@@ -15,7 +15,12 @@ import {
   expectTextContrastAtLeast,
   switchThemePreset,
 } from '../../helpers/a11y'
-import { openBlankCanvasWorkspace, sendPromptInRightAgent } from '../../helpers/workbench'
+import {
+  ensureRightDrawerOpen,
+  openBlankCanvasWorkspace,
+  sendPromptInRightAgent,
+  SESSIONS_STORAGE_KEY,
+} from '../../helpers/workbench'
 
 const AUTH_HEADLINE = 'API Key 未配置或无效，请到设置 → 连接大模型供应商填写'
 const AUTH_SUGGESTION =
@@ -353,4 +358,52 @@ test.describe('F9 体验巡查修复回归 · issue #165 供应商请求失败�
       '错误气泡',
     )
   })
+})
+
+test('@F9.23 #363 请求开始 5 秒后切换画布，切回后可重试且目标无写入', async ({ page }) => {
+  await stubProviderAsConfigured(page)
+  let requests = 0
+  let release!: () => void
+  const paused = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/openai/**', async (route) => {
+    requests++
+    if (requests === 1) await paused
+    await route.fulfill({ status: 503, json: { error: '暂时不可用' } }).catch(() => {})
+  })
+  await openBlankCanvasWorkspace(page)
+  await page.locator('.topbar .doc-title-row h1').click()
+  const title = page.getByLabel('重命名画布')
+  await title.fill('已有目标画布')
+  await title.press('Enter')
+  const active = page.locator('.recent-item.active')
+  const target = await active.getAttribute('data-canvas-id')
+  await page
+    .getByRole('complementary', { name: '工作区导航' })
+    .getByRole('button', { name: '新建画布' })
+    .click()
+  await expect(active).not.toHaveAttribute('data-canvas-id', target!)
+  const source = await active.getAttribute('data-canvas-id')
+  await switchToRealModel(page)
+  await sendPromptInRightAgent(page, '画一个两层流程图')
+  await expect.poll(() => requests).toBe(1)
+  // 复现 V3新增15 指定时序，保持首个请求未返回。
+  await page.waitForTimeout(5000)
+  await page.locator(`.recent-item[data-canvas-id="${target}"] .recent-name`).click()
+  await expect(active).toHaveAttribute('data-canvas-id', target!)
+  release()
+  await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
+  await page.locator(`.recent-item[data-canvas-id="${source}"] .recent-name`).click()
+  await ensureRightDrawerOpen(page)
+  const bubble = page.getByTestId('right-workbench').getByTestId('agent-error-bubble')
+  await expect(bubble).toContainText('切换画布，生成已中断，本轮已应用 0 个事务')
+  await bubble.getByRole('button', { name: '重试' }).click()
+  await expect.poll(() => requests).toBeGreaterThan(1)
+  const saved = await page.evaluate(
+    (key) =>
+      JSON.parse(localStorage.getItem(key)!).sessions as { id: string; transactions?: unknown[] }[],
+    SESSIONS_STORAGE_KEY,
+  )
+  expect(saved.find((s) => s.id === target)?.transactions ?? []).toEqual([])
 })

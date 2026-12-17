@@ -2,6 +2,7 @@
 
 import type { HarnessEvent, HarnessPlugin } from '../harness/types'
 import { LIVE_STEER_PREFIX } from '../runtime/providers/runtime'
+import { stopMessage } from './interruption'
 import { visibleReply } from './visibleReply'
 import type { AgentSession } from './session'
 
@@ -40,7 +41,38 @@ export class SessionRecorder implements HarnessPlugin {
     this.textByTurn.delete(turnId)
   }
 
+  private active?: string
+  private detached = false
+
+  // 切走画布时不能等待上游响应，也不能让迟到的取消/成功事件覆盖已落盘的终态。
+  detach(): void {
+    const turnId = this.active
+    if (!turnId) return
+    this.detached = true
+    this.active = undefined
+    this.endEarly(turnId, '切换画布，生成已中断', 'interrupted')
+  }
+
+  private endEarly(turnId: string, reason: string, status: 'aborted' | 'interrupted' | 'failed') {
+    this.session.append({
+      kind: 'error',
+      turnId,
+      message: stopMessage(this.session.events(), turnId, reason),
+      retryable: true,
+    })
+    this.session.append({ kind: 'turn', turnId, status })
+    this.session.flush()
+  }
+
   onEvent(event: HarnessEvent): void {
+    if (this.detached) return
+    if (event.kind === 'turn-started') this.active = event.turnId
+    if (
+      event.kind === 'turn-aborted' ||
+      event.kind === 'turn-finished' ||
+      event.kind === 'turn-failed'
+    )
+      this.active = undefined
     switch (event.kind) {
       case 'turn-started':
         // 重试沿用上一轮输入:再写一条 user 会让界面与 provider 历史都出现重复用户消息
@@ -177,7 +209,15 @@ export class SessionRecorder implements HarnessPlugin {
       case 'turn-finished':
         this.flushThinking(event.turnId)
         this.flushText(event.turnId)
-        this.session.append({ kind: 'turn', turnId: event.turnId, status: 'finished' })
+        if (event.stopReason === 'max_duration') {
+          this.endEarly(event.turnId, '生成超时，已停止', 'failed')
+          break
+        }
+        this.session.append({
+          kind: 'turn',
+          turnId: event.turnId,
+          status: event.stopReason === 'error' ? 'failed' : 'finished',
+        })
         this.session.flush()
         break
       case 'turn-failed':
@@ -195,8 +235,7 @@ export class SessionRecorder implements HarnessPlugin {
       case 'turn-aborted':
         this.flushThinking(event.turnId)
         this.flushText(event.turnId)
-        this.session.append({ kind: 'turn', turnId: event.turnId, status: 'aborted' })
-        this.session.flush()
+        this.endEarly(event.turnId, '本轮已取消', 'aborted')
         break
       case 'steer-applied':
         this.session.append({

@@ -6,6 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { retryOutputs } from '../../agent/session/interruption'
 import { createAppAssembly } from '../assembly'
 import { createCanvasStore } from '../../canvas/store'
 import { StoreInvariantError } from '../../canvas/errors'
@@ -186,4 +187,35 @@ describe('createAppAssembly(#27)', () => {
       expect(result.affectedIds).toContain('bob-node')
     }
   })
+})
+
+it('重试不重复创建时，新 episode 可用已提交结果的真实 ID更新同一元素', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  const first = await panelDeps.executeTool(call, 'before')
+  if (!first.ok) throw new Error(first.message)
+  const replay = retryOutputs([
+    { id: 'result', at: 1, turnId: 'first', kind: 'tool-result', call, result: first },
+  ])
+  const prior = replay({
+    ...call,
+    callId: 'retried',
+    input: JSON.parse(
+      JSON.stringify(call.input).replace('tmp-assembly-retry', 'tmp-new'),
+    ) as ToolCall['input'],
+  })
+  expect(prior?.transaction).toBeUndefined()
+  expect(prior?.affectedIds).toEqual(first.affectedIds)
+  const second = await panelDeps.executeTool(
+    {
+      toolName: 'update_elements',
+      callId: 'edit',
+      input: { updates: [{ elementId: prior?.affectedIds[0], text: '已接续' }] },
+    },
+    'after',
+  )
+  expect(second.ok).toBe(true)
+  expect(Object.values(store.getDocument().elements)).toMatchObject([
+    { id: first.affectedIds[0], text: '已接续' },
+  ])
 })

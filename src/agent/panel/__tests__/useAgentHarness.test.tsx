@@ -483,3 +483,124 @@ describe('useAgentHarness 租约接线', () => {
     expect(resumed[1]?.result).toMatchObject({ ok: true, summary: 'inspect_canvas 已执行' })
   })
 })
+
+describe('#363 中止后的恢复', () => {
+  it('切换时同步保存一笔事务，旧响应不能继续写，重新打开重试只补缺失操作', async () => {
+    let release!: () => void
+    const block = new Promise<void>((r) => {
+      release = r
+    })
+    let attempts = 0
+    const runtime: AgentRuntime = {
+      async *converse() {
+        const n = ++attempts
+        const episode = 'ep' + n
+        yield { kind: 'episode-started', episode }
+        yield {
+          kind: 'tool-call',
+          episode,
+          call: {
+            toolName: 'create_elements',
+            callId: 'first' + n,
+            input: n === 1 ? { a: 1, b: 2 } : { b: 2, a: 1 },
+          },
+        }
+        if (n === 1) await block
+        yield {
+          kind: 'tool-call',
+          episode,
+          call: { toolName: 'create_elements', callId: 'next' + n, input: { a: 3 } },
+        }
+        yield { kind: 'turn-done' }
+      },
+      resume: () => {},
+      tools: () => [],
+    }
+    const execute = vi.fn(
+      async (call: ToolCall, episode: string): Promise<ToolExecutionResult> => ({
+        ok: true,
+        toolName: call.toolName,
+        callId: call.callId,
+        affectedIds: [call.callId],
+        transaction: {
+          id: 'tx' + call.callId,
+          episode,
+          origin: 'agent',
+          actorId: 'agent',
+          hlc: { physical: 1, counter: 0 },
+          operations: [{ kind: 'delete', elementId: call.callId }],
+        },
+      }),
+    )
+    const deps = createDeps(runtime, execute)
+    const first = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    let running!: Promise<void>
+    await act(async () => {
+      running = first.result.current.send('接着画图')
+    })
+    await waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
+    first.unmount()
+    const view = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    expect(view.result.current.entries.at(-1)).toMatchObject({
+      kind: 'error',
+      message: expect.stringContaining('已应用 1 个事务'),
+      retryable: true,
+    })
+    expect(view.result.current.canRetry).toBe(true)
+    await act(async () => {
+      release()
+      await running
+      await view.result.current.retry()
+    })
+    expect(execute.mock.calls.map(([call]) => call.callId)).toEqual(['first1', 'next2'])
+    const events = new AgentSession(CANVAS_ID).events()
+    expect(events.filter((e) => e.kind === 'turn').map((e) => e.status)).toEqual([
+      'interrupted',
+      'finished',
+    ])
+    expect(
+      events.filter((e) => e.kind === 'tool-result' && e.result.ok && e.result.transaction),
+    ).toHaveLength(2)
+    await act(() => view.result.current.send('新要求'))
+    expect(execute).toHaveBeenCalledTimes(4)
+  })
+  it.each(['请求中止', '主动取消', '超时'])('%s 后终态可重开', async (reason) => {
+    let release!: () => void
+    const block = new Promise<void>((r) => {
+      release = r
+    })
+    const runtime: AgentRuntime = {
+      async *converse() {
+        yield { kind: 'episode-started', episode: 'e' }
+        if (reason === '请求中止') throw new DOMException('请求中止', 'AbortError')
+        await block
+        yield { kind: 'turn-done' }
+      },
+      resume: () => {},
+      tools: () => [],
+    }
+    const deps = {
+      ...createDeps(runtime, neverCalledTool()),
+      maxTurnDurationMs: reason === '超时' ? 10 : 10000,
+    }
+    const view = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    let pending!: Promise<void>
+    await act(async () => {
+      pending = view.result.current.send('继续画图')
+    })
+    if (reason === '主动取消') act(() => view.result.current.stop())
+    if (reason === '超时') await new Promise((r) => setTimeout(r, 40))
+    await act(async () => {
+      release()
+      await pending
+    })
+    view.unmount()
+    const restored = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    expect(restored.result.current.entries.at(-1)).toMatchObject({
+      kind: 'error',
+      retryable: true,
+      message: expect.stringContaining(reason === '主动取消' ? '已取消' : reason),
+    })
+    expect(restored.result.current.canRetry).toBe(true)
+  })
+})

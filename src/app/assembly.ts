@@ -144,11 +144,11 @@ export function createAppAssembly(
    * (切换/关闭画布、撤销),后续工具调用直接中止——否则会把 A 画布的工具事务写进 B。
    */
   const episodeDocuments = new Map<string, ReturnType<CanvasStore['getDocument']>>()
-  const storePortFor = (episode: string): ToolStorePort => ({
+  const storePortFor = (episode: string, initial = store.getDocument()): ToolStorePort => ({
     apply: (transaction) => {
       const current = store.getDocument()
       const anchor = episodeDocuments.get(episode)
-      if (anchor !== undefined && anchor !== current) {
+      if ((anchor ?? initial) !== current) {
         throw new ToolExecutionAbort('画布已切换或已被重置,本轮工具执行已中止')
       }
       if (anchor === undefined) episodeDocuments.set(episode, current)

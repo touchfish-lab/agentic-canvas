@@ -6,7 +6,7 @@
  */
 
 import { normalizeUserInput } from '../userInput'
-import { useCallback, useEffect, useRef, useMemo, useState } from 'react'
+import { useLayoutEffect, useCallback, useEffect, useRef, useMemo, useState } from 'react'
 import {
   AgentHarness,
   createIncrementalStreamingGhostParser,
@@ -24,6 +24,7 @@ import {
 import { CanvasAgentLock, getTabOwner } from '../session/canvasLock'
 import { describeAgentImages } from '../../canvas/visual/attachments'
 import { disposeSharedOcrProvider } from '../../canvas/visual/ocr'
+import { retryOutputs, stopMessage } from '../session/interruption'
 import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
@@ -255,12 +256,24 @@ export function useAgentHarness(
     ((decision: { approved: boolean; reason?: string }) => void) | null
   >(null)
 
+  const recorderRef = useRef<SessionRecorder | null>(null)
   const buildHarnessInstance = useCallback(() => {
+    const recorder = new SessionRecorder(session)
+    recorderRef.current = recorder
+    let replay: ReturnType<typeof retryOutputs> | undefined
     const drafts = new TurnDrafts()
     const executeWithDeleteGuard = async (
       call: ToolCall,
       episode: string,
     ): Promise<ToolExecutionResult> => {
+      const cancelled = (): ToolExecutionResult => ({
+        ok: false,
+        toolName: call.toolName,
+        callId: call.callId,
+        code: 'execution_failed',
+        message: '本轮已停止，未执行工具',
+      })
+      if (!sessionActive.current || stopRequestedRef.current) return cancelled()
       // 后台标签页 timer 被节流时 lease 可能已过期;每次工具写入前再验一次。
       // StrictMode cleanup 也会短暂释放 lease,所以无其他 owner 时先尝试重取。
       if (!lock.snapshot().owned && !lock.tryAcquire()) {
@@ -274,6 +287,8 @@ export function useAgentHarness(
       }
       setLocked(false)
       const currentDeps = depsRef.current
+      const prior = replay?.(call)
+      if (prior) return prior
       let plan: PlannedChanges | null = null
       if (call.toolName === 'delete_elements') {
         if (currentDeps.dryRunTool !== undefined) {
@@ -334,6 +349,7 @@ export function useAgentHarness(
           }
         }
       }
+      if (!sessionActive.current || stopRequestedRef.current) return cancelled()
       return drafts.execute(currentDeps, call, episode, plan)
     }
 
@@ -370,12 +386,14 @@ export function useAgentHarness(
         : { maxConsecutiveToolErrors: currentDeps.maxConsecutiveToolErrors }),
       plugins: [
         drafts,
-        new SessionRecorder(session),
+        recorder,
         {
           name: 'composer-submission',
           onEvent(event) {
             // 与用户消息写入同步，避免首轮抽屉晚于画布进入运行态才接管输入。
-            if (event.kind !== 'turn-started' || event.retry) return
+            if (event.kind !== 'turn-started') return
+            replay = event.retry ? retryOutputs(session.events()) : undefined
+            if (event.retry) return
             const started = onStartedRef.current
             onStartedRef.current = undefined
             started?.()
@@ -396,6 +414,17 @@ export function useAgentHarness(
     harnessRef.current = buildHarnessInstance()
     setCanRetry(harnessRef.current.canRetry())
   }, [deps, buildHarnessInstance, remoteRestored])
+
+  // 在持久化钩子和锁释放前同步结束旧会话，防止快速切回时加载到悬空轮次。
+  useLayoutEffect(() => {
+    sessionActive.current = true
+    return () => {
+      sessionActive.current = false
+      if (!busyRef.current) return
+      recorderRef.current?.detach()
+      harnessRef.current?.stop()
+    }
+  }, [session])
 
   // 组件卸载/切换画布时停止旧 turn,避免不可见会话继续写 memory。
   useEffect(() => {
@@ -669,6 +698,16 @@ export function useAgentHarness(
           setActiveTurnId(null)
           clearAllStreamingGhosts()
           setRecords((prev) => closeRunningRecords(prev, '用户已停止,该工具调用的结果未完成'))
+          setEntries((prev) => [
+            ...prev,
+            {
+              kind: 'error',
+              id: nextViewId('error'),
+              turnId: event.turnId,
+              message: stopMessage(session.events(), event.turnId, '本轮已取消'),
+              retryable: true,
+            },
+          ])
           setNotice('本轮已停止,可以重新输入或点重试')
           setLastStopReason('aborted')
           setPendingSteers([])
@@ -734,13 +773,27 @@ export function useAgentHarness(
           setActiveTurnId(null)
           clearAllStreamingGhosts()
           if (event.stopReason === 'max_duration') {
+            setEntries((prev) => [
+              ...prev,
+              {
+                kind: 'error',
+                id: nextViewId('error'),
+                turnId: event.turnId,
+                message: stopMessage(session.events(), event.turnId, '生成超时，已停止'),
+                retryable: true,
+              },
+            ])
             setRecords((prev) =>
               closeRunningRecords(prev, '本轮已达到运行时长上限，该工具调用未完成'),
             )
           }
           setLastStopReason(event.stopReason ?? 'completed')
           const finishedEp = episodeByTurnRef.current.get(event.turnId)
-          if (finishedEp !== undefined) {
+          if (
+            finishedEp !== undefined &&
+            event.stopReason !== 'max_duration' &&
+            event.stopReason !== 'error'
+          ) {
             setLastCompletedTurn({ turnId: event.turnId, episode: finishedEp })
           }
 
@@ -749,7 +802,7 @@ export function useAgentHarness(
         }
       }
     },
-    [clearAllStreamingGhosts, finalizeStream, finalizeThinking, syncStreamingGhosts],
+    [clearAllStreamingGhosts, finalizeStream, finalizeThinking, syncStreamingGhosts, session],
   )
 
   const bufferRef = useRef<ReturnType<typeof createFrameBuffer> | null>(null)
