@@ -14,6 +14,7 @@ import { CanvasStoreError } from '../canvas/errors'
 import { resolveCanvasContextBudget, sequenceTarget } from '../agent/context/build'
 import { createContextSnapshot } from '../agent/context/snapshot'
 import { createId } from '../shared/id'
+import { ProviderRuntime } from '../agent/runtime/providers/runtime'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
 import { checkFollowupEdit } from '../agent/quality/followup-edit'
 import type { CanvasDocument } from '../shared/element'
@@ -134,6 +135,8 @@ export function createAppAssembly(
     config: options.runtimeConfig ?? {},
     registry,
   })
+
+  if (runtime instanceof ProviderRuntime) runtime.setCanvasReader(() => store.getDocument())
 
   /**
    * A 的 CanvasStore → C 的 ToolStorePort。

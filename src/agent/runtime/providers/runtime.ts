@@ -1,5 +1,7 @@
 /** 通用 provider Runtime:在 adapter 之上实现 tool-call ↔ resume 循环和多轮消息。 */
 
+import { EditReceipt } from '../../quality/edit-receipt'
+import type { CanvasDocument } from '../../../shared/element'
 import { normalizeUserInput } from '../../userInput'
 import type {
   AgentEvent,
@@ -207,10 +209,17 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     if (this.signal === signal) this.signal = undefined
   }
 
+  private readCanvas?: () => CanvasDocument
+  private receipt?: EditReceipt
+  setCanvasReader(read: () => CanvasDocument) {
+    this.readCanvas = read
+  }
+
   beginTurn(input: ConversationInput): string {
     if (this.active) throw new Error('上一轮 Agent 仍在执行')
     this.active = true
     this.stepMode = true
+    this.receipt = this.readCanvas ? new EditReceipt(input.message, this.readCanvas) : undefined
     const episode = createEpisodeId()
     this.recoveryUsed = undefined
     this.turnEpisode = episode
@@ -333,6 +342,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         return
       }
 
+      const verification = this.receipt?.verify ? this.receipt : undefined
       const textChunks: string[] = []
       const calls: ToolCall[] = []
       let emittedArgs = false
@@ -353,7 +363,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
               yield { kind: 'thinking-done' }
             }
             textChunks.push(event.text)
-            yield { kind: 'text-delta', text: event.text }
+            if (!verification) yield { kind: 'text-delta', text: event.text }
           } else if (event.kind === 'tool-call-args-delta') {
             emittedArgs = true
             if (thinkingOpen) {
@@ -475,8 +485,23 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         return
       }
 
-      const text = textChunks.join('')
+      let text = verification ? '' : textChunks.join('')
       if (calls.length === 0) {
+        if (verification) {
+          const verdict = verification.finish(textChunks.join(''))
+          if (verdict.repair) {
+            // 只允许一次补做，沿用正常的上下文预算、审批和工具执行路径。
+            this.messages.push({ role: 'user', content: verdict.repair })
+            const next = await this.prepareStep(this.planner)
+            if (!next.compaction.overBudget) {
+              yield { kind: 'request', request: next.request }
+              this.signal?.throwIfAborted()
+              continue
+            }
+            text = verification.finish('').text ?? '本轮未完成。'
+          } else text = verdict.text ?? '本轮未完成。'
+          yield { kind: 'text-delta', text }
+        }
         if (text !== '') {
           this.messages.push({ role: 'assistant', content: text })
           yield { kind: 'text-done' }
@@ -506,12 +531,14 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   endTurn(): void {
     this.active = false
     this.stepMode = false
+    this.receipt = undefined
     this.preparedStep = undefined
     this.buffered.clear()
   }
 
   resume(callId: string, result: ToolExecutionResult): void {
     if (this.stepMode) {
+      this.receipt?.record(result)
       // step 模式下由 Harness 在工具执行后同步回填,不做 Promise 等待
       this.messages.push({
         role: 'tool',
