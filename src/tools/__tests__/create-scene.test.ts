@@ -86,7 +86,68 @@ describe('create_scene × 真实 CanvasStore', () => {
     expect(registry.list().map((tool) => tool.name)).toContain('create_scene')
   })
 
-  it('已有元素占用默认区域时将完整场景放到旧内容下方', async () => {
+  it('显式续画按已有内容底边放置，预览和落盘一致', async () => {
+    const { registry, store, ctx } = setup()
+    expect((await registry.execute(call(input), ctx)).ok).toBe(true)
+    const first = Object.values(store.getDocument().elements).find((el) => el.type === 'scene')!
+    const next = call({ ...input, title: '第二张', placement: 'below' })
+    const preview = await registry.dryRun(next, ctx)
+    if (preview.kind !== 'plan') throw new Error('预览失败')
+    const position = preview.plan.creates.find((el) => el.type === 'scene')!.data!.position
+    expect((await registry.execute(next, ctx)).ok).toBe(true)
+    const second = Object.values(store.getDocument().elements).find(
+      (el) => el.type === 'scene' && el.id !== first.id,
+    )!
+    expect(second.position).toEqual(position)
+    expect(second.position.y).toBeGreaterThanOrEqual(first.position.y + first.size.height + 80)
+    expect((await registry.execute(call({ ...input, placement: 'invalid' }), ctx)).ok).toBe(false)
+    expect(store.getSnapshot().transactions).toHaveLength(2)
+  })
+
+  it('外部连线跨过默认区域时拒绝，显式续画同时避开负坐标节点和下方标签', async () => {
+    const { registry, store, ctx } = setup()
+    const result = await registry.execute(
+      {
+        callId: 'line',
+        toolName: 'create_elements',
+        input: {
+          elements: [
+            ...[-400, 1800].map((x, i) => ({
+              kind: 'shape',
+              tempId: 'tmp-' + i,
+              text: '端点' + i,
+              position: { x, y: 180 },
+              size: { width: 140, height: 80 },
+            })),
+            {
+              kind: 'connector',
+              tempId: 'tmp-line',
+              fromTempId: 'tmp-0',
+              toTempId: 'tmp-1',
+              text: '跨区连接',
+            },
+            {
+              kind: 'shape',
+              tempId: 'tmp-low',
+              text: '底部',
+              position: { x: -300, y: 900 },
+              size: { width: 120, height: 60 },
+            },
+          ],
+        },
+      },
+      ctx,
+    )
+    expect(result.ok).toBe(true)
+    const before = store.getDocument()
+    expect((await registry.execute(call(input), ctx)).ok).toBe(false)
+    expect(store.getDocument()).toBe(before)
+    expect((await registry.execute(call({ ...input, placement: 'below' }), ctx)).ok).toBe(true)
+    const frame = Object.values(store.getDocument().elements).find((el) => el.type === 'scene')!
+    expect(frame.position.y).toBeGreaterThanOrEqual(1040)
+  })
+
+  it('已有元素与场景重叠时拒绝整场且不写入 store', async () => {
     const { registry, store, ctx } = setup()
     const create = await registry.execute(
       {
@@ -110,21 +171,14 @@ describe('create_scene × 真实 CanvasStore', () => {
     const before = store.getDocument()
 
     const preview = await registry.dryRun(call(input), ctx)
-    expect(preview.kind).toBe('plan')
+    expect(preview.kind).toBe('error')
     const result = await registry.execute(call(input), ctx)
-    expect(result.ok).toBe(true)
-    if (!result.ok) throw new Error(result.message)
+    expect(result).toMatchObject({ ok: false, code: 'invalid_params' })
     const after = store.getDocument()
     const oldElement = after.elements[Object.keys(before.elements)[0]!]!
-    const scene = Object.values(after.elements).find((element) => element.type === 'scene')!
     expect(oldElement).toEqual(before.elements[oldElement.id])
-    expect(scene.position.y).toBeGreaterThan(oldElement.position.y + oldElement.size.height)
-    for (const childId of result.affectedIds) {
-      const child = after.elements[childId]!
-      if (child.type === 'connector') continue
-      expect(child.position.y).toBeGreaterThan(oldElement.position.y + oldElement.size.height)
-    }
-    expect(store.getSnapshot().transactions).toHaveLength(2)
+    expect(Object.keys(after.elements)).toEqual(Object.keys(before.elements))
+    expect(store.getSnapshot().transactions).toHaveLength(1)
   })
 
   it('create_scene 入参 schema 声明支持的结构模板且拒绝海报入参', async () => {

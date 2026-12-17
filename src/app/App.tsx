@@ -976,15 +976,17 @@ function measureFitArea(stage: HTMLElement): BoundingBox {
       box.bottom <= rect.top
     )
       continue
-    const edge: ViewportFitOverlayEdge = node.matches('.floating-toolbar')
-      ? 'left'
-      : node.matches('.workbench-drawer')
-        ? 'right'
-        : node.matches(
-              '.canvas-command-bar,.canvas-minimap,.minimap-collapsed-btn,.change-receipt-bar',
-            )
-          ? 'bottom'
-          : 'top'
+    const edge: ViewportFitOverlayEdge = node.matches('.health-capsule')
+      ? 'top-right'
+      : node.matches('.floating-toolbar')
+        ? 'left'
+        : node.matches('.workbench-drawer')
+          ? 'right'
+          : node.matches(
+                '.canvas-command-bar,.canvas-minimap,.minimap-collapsed-btn,.change-receipt-bar',
+              )
+            ? 'bottom'
+            : 'top'
     overlays.push({
       bounds: { x: box.left, y: box.top, width: box.width, height: box.height },
       edge,
@@ -2921,13 +2923,6 @@ function WorkspaceShell({
     setManualScale(fit.scale)
     setPanOffset(fit.pan)
   }, [])
-  useContentFit(
-    stageRef,
-    fitContentBox,
-    view === 'canvas' && !harness.busy && pendingFit === null,
-    applyContentFit,
-    `${rightCollapsed}-${rightWidth}-${shortcutsHintVisible}`,
-  )
 
   /** 用户主动缩放 / 平移视图后退出内容适配态(缩放与平移已是当前值, 视图不会跳动) */
   const leaveContentFit = useCallback(() => {
@@ -3200,6 +3195,15 @@ function WorkspaceShell({
     paused: healthPaused || (healthCapsuleSuppressed && !hasBlankDraft),
     ignoreSelector: '[data-testid="health-capsule"]',
   })
+
+  const healthCapsuleVisible = !healthCapsuleSuppressed && healthIdle
+  useContentFit(
+    stageRef,
+    fitContentBox,
+    view === 'canvas' && !harness.busy && pendingFit === null,
+    applyContentFit,
+    `${rightCollapsed}-${rightWidth}-${shortcutsHintVisible}-${healthCapsuleVisible}`,
+  )
 
   const centerViewportOnElements = useCallback(
     (ids: readonly string[]) => {
@@ -5721,10 +5725,10 @@ function WorkspaceShell({
         drawerOpen={view === 'canvas' && !rightCollapsed}
         drawerWidth={rightWidth}
         healthCapsule={
-          !healthCapsuleSuppressed && healthIdle ? (
+          healthCapsuleVisible ? (
             <HealthCapsule
               issues={healthReport.issues}
-              visible={!healthCapsuleSuppressed && healthIdle}
+              visible={healthCapsuleVisible}
               dismissedSignature={dismissedHealthSignature}
               onHoverIssues={(ids) => basePanelDeps.onHighlight(ids)}
               onFixIssues={(ids) => {

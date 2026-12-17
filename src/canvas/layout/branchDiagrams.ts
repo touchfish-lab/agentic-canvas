@@ -217,7 +217,10 @@ function fishbone(spec: MindmapSpec): SceneLayout {
       const highlighted = cause.style.stroke === palette.highlight.stroke
       const card = {
         ...cause,
-        position: { x: rowX - 28 - cause.size.width, y: rowY - cause.size.height / 2 },
+        position: {
+          x: x - Math.ceil((126 * (distance + pitch)) / reach) - 28 - cause.size.width,
+          y: rowY - cause.size.height / 2,
+        },
       }
       elements.push(
         card,

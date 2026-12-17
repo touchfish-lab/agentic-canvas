@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { validateSceneLayout } from '../validate'
 import { layoutGantt } from '../gantt'
-import { wrapText } from '../measure'
 import { ganttFixture } from './ganttFixture'
 import type { ShapeElement, TextElement } from '../../../shared/element'
 
@@ -31,20 +30,16 @@ describe('layoutGantt', () => {
             element.type === 'text' && element.text === task.label,
         )!
         if (task.milestone) {
+          const header = weekLabels[task.end - 1]!
+          const expectedCenter = header.position.x + header.size.width / 2
           const marker = layout.elements.find(
             (element): element is ShapeElement =>
               element.type === 'shape' &&
               element.shapeKind === 'diamond' &&
-              Math.abs(element.position.y - label.position.y) < 48 &&
-              Math.abs(
-                element.position.x +
-                  element.size.width / 2 -
-                  label.position.x -
-                  label.size.width / 2,
-              ) < 44,
+              Math.abs(element.position.x + element.size.width / 2 - expectedCenter) <= 4 &&
+              element.position.y + 30 === label.position.y,
           )!
           const markerCenter = marker.position.x + marker.size.width / 2
-          const expectedCenter = weekStart + ((task.start + task.end) / 2 - 0.5) * weekWidth
           expect(Math.abs(markerCenter - expectedCenter)).toBeLessThanOrEqual(4)
         } else {
           const bar = layout.elements.find(
@@ -90,14 +85,23 @@ describe('layoutGantt', () => {
     expect(
       Math.abs(longTaskLabel.position.y - parallelTaskLabel.position.y),
     ).toBeGreaterThanOrEqual(40)
-    const longLabel = layout.elements.find(
-      (element): element is TextElement =>
-        element.type === 'text' && element.text.startsWith('跨多个'),
-    )!
-    expect(longLabel.size.height).toBeGreaterThan(28)
-    expect(longLabel.size.height).toBeGreaterThanOrEqual(
-      wrapText(longLabel.text, longLabel.size.width, 11).length * 11 * 1.35,
-    )
+    expect(longTaskLabel.style.fontSize).toBe(13)
+    expect(longTaskLabel.size.height).toBeGreaterThan(28)
+  })
+
+  it('跨周里程碑与说明对齐结束周的列头', () => {
+    const { elements } = layoutGantt({
+      ...ganttFixture,
+      lanes: [{ label: '上线', tasks: [{ label: '发布', start: 2, end: 3, milestone: true }] }],
+    })
+    const header = elements.find((el) => el.type === 'text' && el.text === 'W03')!
+    const label = elements.find((el) => el.type === 'text' && el.text === '发布')!
+    const marker = elements.find((el) => el.type === 'shape' && el.shapeKind === 'diamond')!
+    expect(marker.position.y + 30).toBe(label.position.y)
+    for (const el of [marker, label])
+      expect(
+        Math.abs(el.position.x + el.size.width / 2 - header.position.x - header.size.width / 2),
+      ).toBeLessThanOrEqual(4)
   })
 
   it('宽图范围随周数增长，泳道底部和标题均留在安全边距内', () => {

@@ -91,7 +91,7 @@ function phaseTimeline(spec: TimelineSpec): SceneLayout | undefined {
     if (event.phase !== groups.at(-1)?.phase) groups.push({ phase: event.phase, events: [] })
     groups.at(-1)!.events.push(event)
   }
-  if (groups.length < 2 || groups.length > 4) return
+  if (groups.length < 2) return
   const width = Math.max(WIDTH, groups.length * 370 + 80)
   const contentWidth = width - 96
   const column = (contentWidth + 20) / groups.length - 20
@@ -121,7 +121,7 @@ function phaseTimeline(spec: TimelineSpec): SceneLayout | undefined {
   let bottom = top
   groups.forEach(({ phase, events }, i) => {
     const x = 48 + i * (column + 20)
-    const color = colors[i]!
+    const color = colors[i % colors.length]!
     elements.push(
       shape(x, top, column, heading, phase, {
         fill: color,

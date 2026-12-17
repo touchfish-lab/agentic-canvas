@@ -1,3 +1,4 @@
+import { duplicatePartitionTitle } from '../../canvas/layout/partitionGrid'
 import { domainLayout, isDomain, type DomainLayout } from '../../canvas/layout/domain'
 import {
   compactColumns,
@@ -289,7 +290,7 @@ function layoutLayered(
   if (nodes.length > 6 && ranks.length === 1) return layoutGrid(nodes, topY)
 
   // 单链按拓扑次序折行，转折处两节点共享同一列或同一行。
-  if (nodes.length > 6 && ranks.length === nodes.length) {
+  if (nodes.length > 6 && ranks.length === nodes.length && connectors.length === nodes.length - 1) {
     const ordered = ranks.flat()
     const width = Math.max(...nodes.map((node) => node.size.width))
     const height = Math.max(...nodes.map((node) => node.size.height))
@@ -985,7 +986,8 @@ export function resolveOverlaps(
   const nodes = drafts.filter((d) => d.kind !== 'connector')
   if (nodes.length === 0) return true
 
-  const existingBoxes: Box[] = Object.values(existingElements)
+  const existing = Object.values(existingElements)
+  const existingBoxes: Box[] = existing
     .filter((el) => el.type !== 'connector' && el.type !== 'scene')
     .map((el) => ({
       x: el.position.x,
@@ -1033,12 +1035,23 @@ export function resolveOverlaps(
   if (existingBoxes.length > 0) {
     const batchMinY = Math.min(...nodes.map((n) => n.position.y))
     const hitsExisting = nodes.some((n) =>
-      existingBoxes.some((ex) =>
-        boxesOverlapWithPad(
-          { x: n.position.x, y: n.position.y, width: n.size.width, height: n.size.height },
-          ex,
-          4,
-        ),
+      existingBoxes.some(
+        (ex) =>
+          !(
+            n.hasExplicitPosition &&
+            strictlyContains(ex, { ...n.position, ...n.size }) &&
+            existing.some(
+              (child) =>
+                child.type !== 'connector' &&
+                child.type !== 'scene' &&
+                strictlyContains(ex, { ...child.position, ...child.size }),
+            )
+          ) &&
+          boxesOverlapWithPad(
+            { x: n.position.x, y: n.position.y, width: n.size.width, height: n.size.height },
+            ex,
+            4,
+          ),
       ),
     )
     if (hitsExisting) {
@@ -1135,7 +1148,63 @@ export function applyCreateElementsLayout(
     }
   }
 
+  const existing = Object.values(options.existingElements)
+  const duplicate = duplicatePartitionTitle([
+    ...existing.filter((n) => !n.sceneId && (n.type === 'shape' || n.type === 'text')),
+    ...drafts.flatMap((draft, draftIndex) =>
+      draft.kind === 'connector'
+        ? []
+        : [
+            {
+              ...draft,
+              type: draft.kind,
+              shapeKind: draft.shapeKind ?? 'rectangle',
+              draftIndex,
+            },
+          ],
+    ),
+  ])
+  if (duplicate !== undefined)
+    return {
+      path: '/elements/' + duplicate + '/text',
+      message: '分区底框与顶部文字标题重复，请只保留一个标题并保留说明。',
+    }
   layoutContainerTitles(nonConnectors)
+  if (options.layout === 'none') {
+    const containers = existing
+      .filter(
+        (el) =>
+          el.type === 'shape' && el.shapeKind === 'rectangle' && !el.sceneId && el.text.trim(),
+      )
+      .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)
+    for (const child of nonConnectors) {
+      if (!child.hasExplicitPosition) continue
+      const frame = containers.find((el) =>
+        strictlyContains({ ...el.position, ...el.size }, { ...child.position, ...child.size }),
+      )
+      if (frame?.type !== 'shape') continue
+      const top =
+        frame.position.y +
+        12 +
+        containerTitleHeight(frame.style.fontSize ?? 14, frame.text, frame.size.width)
+      if (child.position.y >= top) continue
+      const box = { x: child.position.x, y: top, ...child.size }
+      const occupied = existing.some(
+        (el) =>
+          el !== frame &&
+          el.type !== 'scene' &&
+          el.type !== 'connector' &&
+          !strictlyContains({ ...el.position, ...el.size }, { ...frame.position, ...frame.size }) &&
+          boxesOverlapWithPad(box, { ...el.position, ...el.size }, 0),
+      )
+      if (occupied || top + child.size.height > frame.position.y + frame.size.height)
+        return {
+          path: '/elements/' + drafts.indexOf(child),
+          message: '已有容器标题下方空间不足，请先扩大容器或调整子卡位置。',
+        }
+      child.position = { x: box.x, y: top }
+    }
+  }
 
   // 3. 防重叠推开（自然向无限画布下方/外侧舒展，绝不硬夹反撞）
   if (options.avoidOverlap) {

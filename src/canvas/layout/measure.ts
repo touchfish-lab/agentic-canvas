@@ -20,7 +20,9 @@ const protectedLabelParts =
 export function normalizeLabel(text: string): string {
   return text
     .split(protectedLabelParts)
-    .map((part, i) => (i % 2 ? part : part.replace(/(?<!\\)(?:\\n|<[bB][rR][ \t]*\/?>)/g, '\n')))
+    .map((part, i) =>
+      i % 2 ? part : decodeHtmlEntities(part.replace(/(?<!\\)(?:\\n|<[bB][rR][ \t]*\/?>)/g, '\n')),
+    )
     .join('')
 }
 
@@ -42,7 +44,10 @@ export function decodeHtmlEntities(text: string): string {
       numeric[0]?.toLowerCase() === 'x'
         ? Number.parseInt(numeric.slice(1), 16)
         : Number.parseInt(numeric, 10)
-    return Number.isFinite(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+    return Number.isFinite(codePoint) &&
+      codePoint > 0 &&
+      codePoint <= 0x10ffff &&
+      !(codePoint >= 0xd800 && codePoint <= 0xdfff)
       ? String.fromCodePoint(codePoint)
       : entity
   })
@@ -122,7 +127,10 @@ export function fitCard(
 
 export function containerTitleHeight(fontSize: number, text: string, width: number): number {
   const size = Number.isFinite(fontSize) && fontSize > 0 ? fontSize : 14
-  return Math.max(32, Math.ceil(estimateBlockHeight(text, width - 24, size, 1.5) + 12))
+  return Math.max(
+    32,
+    Math.ceil(estimateBlockHeight(text, Math.max(size, width - 24), size, 1.5) + 12),
+  )
 }
 
 export function estimateBlockHeight(

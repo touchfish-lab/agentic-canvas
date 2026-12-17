@@ -1,5 +1,4 @@
 import { groupsExistingCards, reserveRows } from '../../canvas/layout/spatial'
-import { duplicatePartitionTitle } from '../../canvas/layout/partitionGrid'
 import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 import { placeLocalNotes } from '../insights/localNotes'
@@ -697,10 +696,11 @@ function findReusedTempId(
 function allocateRealIds(
   drafts: readonly MutableLayoutDraft[],
   ctx: ToolExecutionContext,
+  reserved?: readonly string[],
 ): ReadonlyMap<string, string> {
   const realIdOf = new Map<string, string>()
   for (const draft of drafts) {
-    realIdOf.set(draft.tempId, ctx.tempIds.allocateRealId())
+    realIdOf.set(draft.tempId, reserved?.[realIdOf.size] ?? ctx.tempIds.allocateRealId())
   }
   return realIdOf
 }
@@ -734,33 +734,6 @@ function prepareBatch(
     return { ...placement, updates: [] }
   }
   const nodes = Object.values(existing)
-  const duplicate =
-    layout === 'none'
-      ? duplicatePartitionTitle([
-          ...nodes.filter((n) => !n.sceneId && (n.type === 'shape' || n.type === 'text')),
-          ...drafts.flatMap((draft, draftIndex) =>
-            draft.kind === 'connector'
-              ? []
-              : [
-                  {
-                    ...draft,
-                    type: draft.kind,
-                    shapeKind: draft.shapeKind ?? 'rectangle',
-                    draftIndex,
-                  },
-                ],
-          ),
-        ])
-      : undefined
-  if (duplicate !== undefined) {
-    return {
-      issue: {
-        path: `/elements/${duplicate}/text`,
-        message: '分区底框与顶部文字标题重复，请只保留一个标题并保留说明。',
-      },
-      updates: [],
-    }
-  }
   // 手写坐标先测量再为旧行预留空间，最后才做显式请求的整批避让。
   const issue = applyCreateElementsLayout(drafts, {
     layout,
@@ -769,7 +742,8 @@ function prepareBatch(
     avoidOverlap: layout !== 'none' && avoidOverlap,
     existingElements: existing,
   })
-  if (issue || layout !== 'none') return { issue, updates: [] }
+  if (issue) return { issue, updates: [] }
+  if (layout !== 'none') return { issue: null, updates: [] }
   if (call.input.avoidOverlap === false) return { issue: null, updates: [] }
   const added = drafts.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
   const insertion = planInsertion(drafts, call.input, nodes)
@@ -788,7 +762,8 @@ function prepareBatch(
 }
 
 /** 试算与提交共用一份计划。拆分旧边时保留旧边 ID 及标签，追加一条无标签的后半段。 */
-function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
+const branchPreviews = new WeakMap<ToolExecutionContext['tempIds'], Map<string, string[]>>()
+function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
   const parsed = parseAndValidate(
     call.input,
     ctx.tempIds.bindings().keys(),
@@ -805,7 +780,18 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
   )
   if (issue) return { issue }
 
-  const realIdOf = allocateRealIds(drafts, ctx)
+  // 分支试算只预留 ID，不提前绑定临时引用。提交时仍重新检查当前文档、锚点和碰撞。
+  const key = branches ? JSON.stringify([call.callId, call.input]) : ''
+  const previews = branchPreviews.get(ctx.tempIds) ?? new Map<string, string[]>()
+  const reserved = branches ? previews.get(key) : undefined
+  const existing = ctx.store.getDocument().elements
+  const ids =
+    branches &&
+    reserved?.length === drafts.length + branches.length &&
+    reserved.every((id) => !existing[id])
+      ? reserved
+      : undefined
+  const realIdOf = allocateRealIds(drafts, ctx, ids)
   const creates = drafts.map((draft) => {
     const id = realIdOf.get(draft.tempId)!
     const endpoints =
@@ -816,7 +802,7 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
   })
   for (const { fromId, target } of branches ?? []) {
     creates.push({
-      id: ctx.tempIds.allocateRealId(),
+      id: ids?.[creates.length] ?? ctx.tempIds.allocateRealId(),
       type: 'connector',
       data: {
         fromId,
@@ -828,6 +814,15 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
         size: { width: 0, height: 0 },
       },
     })
+  }
+  if (branches) {
+    if (preview) {
+      previews.set(
+        key,
+        creates.map((el) => el.id),
+      )
+      branchPreviews.set(ctx.tempIds, previews)
+    } else previews.delete(key)
   }
   let roadmapLinks
   if (split) {
@@ -933,7 +928,7 @@ export const createElementsHandler: BuiltinToolHandler = {
   },
 
   async dryRun(call: ToolCall, ctx: ToolExecutionContext): Promise<DryRunResult> {
-    const batch = planBatch(call, ctx)
+    const batch = planBatch(call, ctx, true)
     if (batch.issue) return { kind: 'error', error: invalidParams(call, batch.issue) }
     return { kind: 'plan', plan: batch.plan }
   },

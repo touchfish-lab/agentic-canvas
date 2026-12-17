@@ -18,7 +18,7 @@ import { validateSceneLayout, validateSceneSpec } from '../../canvas/layout/vali
 import type { SceneSpec, SequenceSpec } from '../../canvas/layout/types'
 import { layoutSequence, sequenceRowHeight } from '../../canvas/layout/sequence'
 import { sceneChildrenBox } from '../../canvas/renderer/sceneFrame'
-import { sequenceMessages } from './create-scene'
+import { sceneConflict, sequenceMessages } from './create-scene'
 
 export const reflowSceneTool: ToolDefinition = {
   name: 'reflow_scene',
@@ -205,6 +205,17 @@ function sequenceEndpoints(elements: readonly CanvasElement[], spec: SequenceSpe
   return endpoints
 }
 
+/** 同一模板内仅复用前后均唯一的具名端点，重名或删除时由外部引用检查拒绝整笔操作。 */
+function uniqueEndpoints(elements: readonly CanvasElement[]) {
+  const ids = new Map<string, string | null>()
+  for (const el of elements) {
+    if ((el.type !== 'text' && el.type !== 'shape') || !el.text.trim()) continue
+    const key = JSON.stringify([el.type, el.type === 'shape' ? el.shapeKind : null, el.text])
+    ids.set(key, ids.has(key) ? null : el.id)
+  }
+  return ids
+}
+
 function reflowAtCurrentPosition(
   call: ToolCall,
   scene: SceneElement,
@@ -212,7 +223,6 @@ function reflowAtCurrentPosition(
   plan: ScenePlan,
 ): ScenePlan | ToolExecutionFailure {
   const { position } = sceneChildrenBox(document, scene.id)
-  const sceneElement = { ...plan.sceneElement, position }
   const dx = position.x - plan.sceneElement.position.x
   const dy = position.y - plan.sceneElement.position.y
   const retained = new Map<string, string>()
@@ -224,24 +234,46 @@ function reflowAtCurrentPosition(
       if (oldId) retained.set(id, oldId)
     }
   }
+  if (
+    original.ok &&
+    original.spec.template === plan.spec.template &&
+    (plan.spec.template === 'mindmap' || plan.spec.template === 'gantt')
+  ) {
+    const referenced = new Set<string>()
+    for (const el of Object.values(document)) {
+      if (el.type === 'connector' && el.sceneId !== scene.id) {
+        referenced.add(el.fromId)
+        referenced.add(el.toId)
+      }
+    }
+    const previous = uniqueEndpoints(plan.oldChildren)
+    for (const [key, id] of uniqueEndpoints(plan.children)) {
+      const oldId = previous.get(key)
+      if (id && oldId && referenced.has(oldId)) retained.set(id, oldId)
+    }
+  }
+  const translated = plan.children.map((el) => ({
+    ...el,
+    position: { x: el.position.x + dx, y: el.position.y + dy },
+  }))
+  const sceneElement = buildSceneElement(plan.spec, scene.id, translated)
   const retainedIds = new Set(retained.values())
   const oldChildren = plan.oldChildren.filter((el) => !retainedIds.has(el.id))
-  // 时序图按角色和消息保留端点。其他场景沿用事务级联删除与提及范围检查。
-  const sequence = scene.template === 'sequence' || plan.spec.template === 'sequence'
   const removedIds = new Set(oldChildren.map((el) => el.id))
   for (const el of Object.values(document)) {
     if (el.id === scene.id || el.sceneId === scene.id) continue
     if (el.type === 'connector') {
-      if (sequence && (removedIds.has(el.fromId) || removedIds.has(el.toId)))
+      if (removedIds.has(el.fromId) || removedIds.has(el.toId))
         return invalid(call, '/sceneId', '重排会移除外部连线的端点，请先调整连线 ' + el.id)
-    } else if (boxesOverlap(sceneElement, el)) {
-      return invalid(call, '/sceneId', '重排后的场景与已有元素重叠，请先移开冲突元素 ' + el.id)
     }
   }
+  const conflict = sceneConflict(sceneElement, document)
+  if (conflict)
+    return invalid(call, '/sceneId', '重排后的场景与已有元素重叠，请先移开冲突元素 ' + conflict.id)
   const children: CanvasElement[] = []
   const updates = []
-  for (const el of plan.children) {
-    const position = { x: el.position.x + dx, y: el.position.y + dy }
+  for (const el of translated) {
+    const { position } = el
     const id = retained.get(el.id)
     if (el.type === 'connector') {
       children.push({
@@ -251,7 +283,11 @@ function reflowAtCurrentPosition(
         toId: retained.get(el.toId) ?? el.toId,
       })
     } else if (id && (el.type === 'text' || el.type === 'shape')) {
-      updates.push({ id, type: el.type, data: { position, size: el.size, text: el.text } })
+      updates.push({
+        id,
+        type: el.type,
+        data: { position, size: el.size, text: el.text, style: el.style },
+      })
     } else {
       children.push({ ...el, position })
     }

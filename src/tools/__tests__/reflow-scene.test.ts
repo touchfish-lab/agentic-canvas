@@ -4,6 +4,10 @@ import { createBuiltinToolRegistry } from '../builtin'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
 import { createTempIdScope } from '../temp-id'
 import type { ToolCall } from '../protocol'
+import {
+  buildConnectorElement,
+  buildShapeElement,
+} from '../../canvas/interactions/userTransactions'
 
 const sceneInput = {
   template: 'timeline',
@@ -138,6 +142,102 @@ describe('reflow_scene', () => {
       .map((element) => (element as { text: string }).text)
     expect(texts).toContain('林李大战 · 新版')
     expect(texts).toContain('2018')
+  })
+
+  it('重排不会级联删除引用场景子节点的外部连线', async () => {
+    const { registry, store, ctx } = setup()
+    const created = await registry.execute(call('create_scene', sceneInput), ctx)
+    expect(created.ok).toBe(true)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+    const child = Object.values(store.getDocument().elements).find(
+      (element) => element.sceneId === scene.id && element.type === 'shape',
+    )
+    if (!child || child.type !== 'shape') throw new Error('missing scene child')
+    const outside = buildShapeElement({ x: 2200, y: 400 }, 'rectangle', 'outside-node')
+    const externalEdge = {
+      ...buildConnectorElement(child, outside, 'auto', 'auto'),
+      id: 'external-edge',
+    }
+    store.applyTransaction({
+      id: 'external-link',
+      origin: 'user',
+      actorId: 'user',
+      episode: 'external-link',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [
+        { kind: 'create', element: outside },
+        { kind: 'create', element: externalEdge },
+      ],
+    })
+    const before = store.getDocument()
+    const result = await registry.execute(
+      call('reflow_scene', { sceneId: scene.id }, 'guard-external-edge'),
+      ctx,
+    )
+    expect(result).toMatchObject({ ok: false, code: 'invalid_params' })
+    expect(store.getDocument()).toBe(before)
+    expect(
+      Object.values(before.elements).some(
+        (element) => element.type === 'connector' && element.fromId === child.id,
+      ),
+    ).toBe(true)
+  })
+
+  it('组织树调岗保留原外部端点，重名与移除都整笔拒绝', async () => {
+    const { registry, store, ctx } = setup()
+    const team = { label: '增长团队' }
+    const tree = {
+      template: 'mindmap',
+      layout: 'tree',
+      title: '组织',
+      root: 'CEO',
+      branches: [{ label: 'CTO', children: [team] }, { label: 'CPO' }],
+    }
+    const created = await registry.execute(call('create_scene', tree), ctx)
+    expect(created.ok).toBe(true)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene',
+    )
+    if (scene?.type !== 'scene') throw new Error('missing scene')
+    const child = Object.values(store.getDocument().elements).find(
+      (element) =>
+        element.sceneId === scene.id && element.type === 'shape' && element.text === team.label,
+    )
+    if (!child || child.type !== 'shape') throw new Error('missing scene child')
+    const outside = buildShapeElement({ x: 2200, y: 400 }, 'rectangle', 'outside-node')
+    const externalEdge = {
+      ...buildConnectorElement(child, outside, 'auto', 'auto'),
+      id: 'external-edge',
+    }
+    store.applyTransaction({
+      id: 'external-link',
+      origin: 'user',
+      actorId: 'user',
+      episode: 'external-link',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: [
+        { kind: 'create', element: outside },
+        { kind: 'create', element: externalEdge },
+      ],
+    })
+    const moved = { ...tree, branches: [{ label: 'CTO' }, { label: 'CPO', children: [team] }] }
+    const reflow = (spec: typeof moved) => call('reflow_scene', { sceneId: scene.id, spec }, 'move')
+    expect((await registry.execute(reflow(moved), ctx)).ok).toBe(true)
+    const before = store.getDocument()
+    expect(before.elements[externalEdge.id]).toEqual(externalEdge)
+    expect(before.elements[child.id]?.position).not.toEqual(child.position)
+    for (const branches of [
+      [{ label: 'CTO' }, { label: 'CPO' }],
+      [team, team],
+    ]) {
+      const request = reflow({ ...tree, branches })
+      expect((await registry.dryRun(request, ctx)).kind).toBe('error')
+      expect((await registry.execute(request, ctx)).ok).toBe(false)
+      expect(store.getDocument()).toBe(before)
+    }
   })
 
   it('reflow_scene 可直接带 spec 原子更新并重排', async () => {

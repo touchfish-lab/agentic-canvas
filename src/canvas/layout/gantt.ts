@@ -82,7 +82,7 @@ function measureLane(lane: GanttLane) {
       row = { end: 0, height: 0, tasks: [] }
       rows.push(row)
     }
-    const width = (task.end - task.start + 1) * WEEK_WIDTH - 14
+    const width = (task.milestone ? 1 : task.end - task.start + 1) * WEEK_WIDTH - 14
     const labelHeight = wrappedHeight(task.label, task.milestone ? width : width - 16, 13, 24)
     row.tasks.push({ task, width, labelHeight })
     row.height = Math.max(row.height, labelHeight + (task.milestone ? 30 : 12))
@@ -175,7 +175,7 @@ export function layoutGantt(spec: GanttSpec): SceneLayout {
     let top = laneY + (height - contentHeight) / 2
     for (const row of rows) {
       for (const { task, width, labelHeight } of row.tasks) {
-        const x = weekStart + (task.start - 1) * WEEK_WIDTH + 7
+        const x = weekStart + ((task.milestone ? task.end : task.start) - 1) * WEEK_WIDTH + 7
         const style = {
           fontSize: 13,
           fontWeight: 600,
@@ -186,7 +186,7 @@ export function layoutGantt(spec: GanttSpec): SceneLayout {
           const y = top + (row.height - labelHeight - 30) / 2
           elements.push(
             shape(
-              x + width / 2 - 11,
+              weekStart + (task.end - 0.5) * WEEK_WIDTH - 11,
               y,
               22,
               22,

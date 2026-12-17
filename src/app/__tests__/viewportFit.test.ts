@@ -226,6 +226,20 @@ describe('安全区: resolveSafeArea', () => {
 })
 
 describe('适应区域: resolveViewportFitArea', () => {
+  it('展开胶囊优先保留左侧可用区，抽屉已避开胶囊时不再扣减', () => {
+    const stage = { x: 0, y: 0, width: 1000, height: 800 }
+    const corner = {
+      edge: 'top-right' as const,
+      bounds: { x: 740, y: 40, width: 240, height: 430 },
+    }
+    expect(resolveViewportFitArea(stage, 0, 0, [corner])).toEqual({ ...stage, width: 740 })
+    expect(
+      resolveViewportFitArea(stage, 0, 0, [
+        corner,
+        { edge: 'right', bounds: { ...stage, x: 700, width: 300 } },
+      ]),
+    ).toEqual({ ...stage, width: 700 })
+  })
   it('顶部健康胶囊出现时把整张图表移入未遮挡区域', () => {
     const capsule = { x: 780, y: 72, width: 190, height: 44 }
     const area = resolveViewportFitArea(LAYOUT.stageRect, 60, 80, [

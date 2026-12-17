@@ -168,33 +168,57 @@ function rescheduleWeeks(
   const updates: InsertionPlan['updates'] = []
   for (const [i, node] of tail.entries()) {
     moves.set(node, { x: left, y })
-    const attached =
-      above(node) ??
-      annotations.find(
-        (n) =>
-          aligned(n.position.x, node.position.x) &&
-          n.position.y >= bottom(node) &&
-          n.position.y - bottom(node) <= 64 &&
-          !tail.some((other) => above(other) === n),
-      )
-    if (attached) moves.set(attached, { x: left, y: y + attached.position.y - node.position.y })
+    const attached = annotations.filter(
+      (n) =>
+        aligned(n.position.x, node.position.x) &&
+        ((bottom(n) <= node.position.y && node.position.y - bottom(n) <= 64) ||
+          (n.position.y >= bottom(node) &&
+            n.position.y - bottom(node) <= 64 &&
+            !tail.some((other) => above(other) === n))),
+    )
+    for (const item of attached)
+      moves.set(item, { x: left, y: y + item.position.y - node.position.y })
     const edges = links.filter((e) => e.fromId === node.id && e.toId === tail[i + 1]?.id)
     for (const e of edges)
       updates.push({ id: e.id, type: 'connector', data: { fromAnchor: 'right', toAnchor: 'left' } })
     left +=
-      Math.max(node.size.width, attached?.size.width ?? 0) +
+      Math.max(node.size.width, ...attached.map((item) => item.size.width)) +
       Math.max(40, ...edges.map((e) => gap(e.text)))
   }
   const plan = finish(all, drafts, moves, split)
   if (plan.issue) return plan
-  for (const update of plan.updates) {
-    const node = tail.find((n) => n.id === update.id)
-    if (node)
-      update.data.text = node.text.replace(
-        weekRange,
-        (_, prefix, start, sep, end) =>
-          prefix + (Number(start) + shift) + (end ? sep + (Number(end) + shift) : ''),
-      )
+  const shiftLabel = (text: string) =>
+    text.replace(
+      weekRange,
+      (_, prefix, start, sep, end) =>
+        prefix + (Number(start) + shift) + (end ? sep + (Number(end) + shift) : ''),
+    )
+  for (const update of [...plan.updates, ...updates]) {
+    const node = all.find((n) => n.id === update.id)
+    if (node && 'text' in node && node.text && weekRange.test(node.text))
+      update.data.text = shiftLabel(node.text)
+  }
+  const last = tail.at(-1)!.text.match(weekRange)!
+  const total = Number(last[4] ?? last[2])
+  const heading = /(?<!\d)(\d+)(?=\s*周.*路线图)/u
+  const titles = all
+    .filter((n) => n.type === 'text')
+    .filter((n) => !n.sceneId && !moves.has(n))
+    .filter(
+      (n) =>
+        Number(n.text.match(heading)?.[1]) === total &&
+        bottom(n) <= anchor.position.y &&
+        anchor.position.y - bottom(n) <= 240 &&
+        n.position.x <= right(anchor) &&
+        right(n) >= Math.min(...tail.map((card) => card.position.x)),
+    )
+  if (titles.length === 1 && titles[0]?.type === 'text') {
+    const title = titles[0]
+    updates.push({
+      id: title.id,
+      type: 'text',
+      data: { text: title.text.replace(heading, String(total + shift)) },
+    })
   }
   plan.updates.push(...updates)
   return plan

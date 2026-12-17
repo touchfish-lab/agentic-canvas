@@ -7,6 +7,7 @@
  * - 未显式指定锚点时自动推导四向正交锚点，单条归因事务写入，dryRun 零副作用。
  */
 
+import { normalizeLabel } from '../../canvas/layout/measure'
 import type {
   AnchorPosition,
   CanvasElement,
@@ -319,7 +320,7 @@ function validateAndPlan(
       if (issue !== undefined) {
         return { ok: false, error: invalid(call, issue) }
       }
-      text = (item.text as string).trim()
+      text = normalizeLabel(item.text as string).trim()
     }
 
     const signature = connectionSignature(fromId, toId, text)

@@ -16,7 +16,9 @@ import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
 import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
-import { computeBoundingBox } from '../../shared/geometry'
+import { collectContentBox } from '../../canvas/canvasBounds'
+import { crosses, overlaps, routeEdge } from '../../canvas/layout/spatial'
+import { connectorLabelBox, resolveConnectorPath } from '../../canvas/renderer/connectorPath'
 import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import { validateSceneLayout, validateSceneSpec } from '../../canvas/layout/validate'
@@ -60,6 +62,11 @@ export const createSceneTool: ToolDefinition = {
           '场景模板:思维导图 mindmap;甘特排期 gantt;产品结构 product-mindmap;时间线 timeline;对比表 comparison-table;时序图 sequence',
       },
       title: { type: 'string', description: '标题,不超过 80 字' },
+      placement: {
+        type: 'string',
+        enum: ['below'],
+        description: '仅当用户明确要求在已有内容下方续画时传 below，时序图不支持',
+      },
       participants: {
         type: 'array',
         items: { type: 'string' },
@@ -226,15 +233,24 @@ function invalid(call: ToolCall, path: string, message: string): ToolExecutionFa
   }
 }
 
-function boxesOverlap(a: CanvasElement, b: CanvasElement): boolean {
-  const boxA = computeBoundingBox(a.position, a.size)
-  const boxB = computeBoundingBox(b.position, b.size)
-  return (
-    boxA.x < boxB.x + boxB.width &&
-    boxA.x + boxA.width > boxB.x &&
-    boxA.y < boxB.y + boxB.height &&
-    boxA.y + boxA.height > boxB.y
-  )
+/** 以实际路径和标签检测穿过场景留白的外部连线，忽略隐藏句柄及场景自身的连接。 */
+export function sceneConflict(
+  frame: CanvasElement,
+  document: Readonly<Record<string, CanvasElement>>,
+) {
+  return Object.values(document).find((el) => {
+    if (el.type === 'scene' || el.sceneId === frame.id) return false
+    if (el.type !== 'connector') return overlaps(frame, el)
+    const from = document[el.fromId]
+    const to = document[el.toId]
+    if (!from || !to || from.sceneId === frame.id || to.sceneId === frame.id) return false
+    const points = routeEdge(el, document)
+    if (points.some((point, i) => i > 0 && crosses(points[i - 1]!, point, frame))) return true
+    if (!el.text) return false
+    const { mid } = resolveConnectorPath(el, points)
+    const { x, y, width, height } = connectorLabelBox(mid, el.text)
+    return overlaps(frame, { position: { x, y }, size: { width, height } })
+  })
 }
 
 /** 场景子元素 ID 统一交给 tempIds 分配,避免 layout 内部 ID 与工具 ID 体系分裂。 */
@@ -276,27 +292,37 @@ function buildScene(
       '海报场景模板已下线，请改用 mindmap / product-mindmap / timeline / comparison-table',
     )
   }
-  const layout = layoutScene(spec)
+  const { placement } = call.input
+  if (placement !== undefined && (placement !== 'below' || spec.template === 'sequence')) {
+    return invalid(call, '/placement', '仅非时序图支持 placement=below 续画')
+  }
+  const current = Object.values(existing)
+  let layout = layoutScene(spec)
+  const bounds = placement === 'below' ? collectContentBox(current) : null
+  if (bounds) {
+    const frame = buildSceneElement(spec, '', layout.elements)
+    const dy = Math.max(0, bounds.y + bounds.height + 80 - frame.position.y)
+    layout = {
+      ...layout,
+      height: layout.height + dy,
+      elements: layout.elements.map((element) => ({
+        ...element,
+        position: { ...element.position, y: element.position.y + dy },
+      })),
+    }
+  }
   const validation = validateSceneLayout(layout)
   if (!validation.ok) {
     return invalid(call, validation.issue.path, validation.issue.message)
   }
   // 用整框检测，包含消息标签、连线及场景内留白。
   const frame = buildSceneElement(spec, '', layout.elements)
-  const nodes = Object.values(existing).filter((element) => element.type !== 'connector')
-  const conflict = nodes.find((current) => boxesOverlap(frame, current))
+  const conflict = sceneConflict(frame, existing)
   if (!conflict) return { elements: layout.elements }
   if (spec.template === 'sequence') {
     return invalid(call, '/scene', '时序图区域与已有元素重叠，请移开元素 ' + conflict.id)
   }
-  const bottom = nodes.reduce((y, node) => Math.max(y, node.position.y + node.size.height), 0)
-  const offsetY = bottom + 80 - frame.position.y
-  return {
-    elements: layout.elements.map((element) => ({
-      ...element,
-      position: { ...element.position, y: element.position.y + offsetY },
-    })),
-  }
+  return invalid(call, '/scene', '场景区域与已有元素重叠，请移开冲突元素 ' + conflict.id)
 }
 
 function transactionFor(

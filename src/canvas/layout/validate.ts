@@ -1,5 +1,6 @@
 /** SceneSpec 与布局结果校验:内容失败/布局失败都在写入 store 前拒绝。 */
 
+import { normalizeLabel } from './measure'
 import type { CanvasElement } from '../../shared/element'
 import { computeBoundingBox } from '../../shared/geometry'
 import type {
@@ -38,10 +39,12 @@ function nonEmpty(
   if (typeof value !== 'string' || value.trim() === '') {
     return { path, message: `${label}不能为空` }
   }
-  if (value.length > max) {
+  const normalized = normalizeLabel(value).trim()
+  if (!normalized) return { path, message: label + '不能为空' }
+  if (normalized.length > max) {
     return { path, message: `${label}不能超过 ${max} 个字符` }
   }
-  return value.trim()
+  return normalized
 }
 
 function isIssue(value: unknown): value is SceneValidationIssue {

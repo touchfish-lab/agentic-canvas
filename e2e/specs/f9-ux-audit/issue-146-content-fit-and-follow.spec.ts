@@ -239,6 +239,8 @@ async function armPendingGeneration(
   page: Page,
 ): Promise<{ before: Set<string>; baselineViewport: Viewport }> {
   await openBlankCanvasWorkspace(page)
+  // 固定测量基准，避免首次使用提示在两次视口读数之间定时收起并触发重新适配。
+  await page.getByTestId('shortcuts-hint-close').click()
   await waitForCanvasSettled(page)
   await generateOnce(page, 6)
   await generateOnce(page, 12)

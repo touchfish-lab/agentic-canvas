@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { crosses, routeEdge, encloses } from '../../src/canvas/layout/spatial'
 import { createCanvasStore } from '../../src/canvas/store'
 import { createBuiltinToolRegistry } from '../../src/tools/builtin'
 import { createTempIdScope } from '../../src/tools/temp-id'
@@ -39,16 +40,119 @@ async function render(
     const update = await registry.execute({ callId: 'revise', ...revision }, ctx)
     if (!update.ok) throw new Error(update.message)
   }
+  const map = store.getDocument().elements
+  const nodes = Object.values(map)
+  const edges = nodes.filter((el) => el.type === 'connector')
+  if (input.layout === 'layered-lr' || input.layout === 'layered-tb') {
+    const axis = input.layout === 'layered-lr' ? 'x' : 'y'
+    const supplied = (
+      input.elements as { kind: string; fromTempId: string; toTempId: string }[]
+    ).filter((el) => el.kind === 'connector')
+    const bindings = ctx.tempIds.bindings()
+    for (const link of supplied) {
+      const fromId = bindings.get(link.fromTempId)!
+      const toId = bindings.get(link.toTempId)!
+      expect(edges.some((edge) => edge.fromId === fromId && edge.toId === toId)).toBe(true)
+      expect(map[toId]!.position[axis]).toBeGreaterThan(map[fromId]!.position[axis])
+    }
+  }
+  if (
+    input.layout === 'fishbone' ||
+    input.layout === 'tree' ||
+    input.layout === 'layered-lr' ||
+    input.layout === 'layered-tb' ||
+    (input.autoSize && edges.length)
+  ) {
+    const cards = nodes.filter((el) => el.type !== 'connector' && el.type !== 'scene')
+    let diagonals = 0
+    for (const edge of edges) {
+      const from = map[edge.fromId]!
+      const to = map[edge.toId]!
+      expect(from).toBeDefined()
+      expect(to).toBeDefined()
+      const path = routeEdge(edge, map)
+      if (path.length === 2 && path[0]!.x !== path[1]!.x && path[0]!.y !== path[1]!.y) diagonals++
+      const blocked = cards.filter(
+        (n) =>
+          n !== from &&
+          n !== to &&
+          !encloses(n, from) &&
+          !encloses(n, to) &&
+          path.some((p, i) => i > 0 && crosses(path[i - 1]!, p, n)),
+      )
+      expect(blocked, '穿过非端点卡片 ' + edge.id).toEqual([])
+    }
+    if (input.layout === 'fishbone') expect(diagonals).toBeGreaterThanOrEqual(6)
+  }
   await openSeededCanvasWorkspace(page, store.getSnapshot())
   await page.getByTestId('shortcuts-hint-close').click()
   await page.getByTestId('zoom-fit-btn').click()
   await page.evaluate(() => document.fonts.ready.then(() => {}))
+  if (
+    input.layout === 'tree' ||
+    input.layout === 'fishbone' ||
+    input.layout === 'layered-lr' ||
+    input.layout === 'layered-tb'
+  ) {
+    await expect(page.locator('.canvas-frame [data-role="connector-line"]')).toHaveCount(
+      edges.length,
+    )
+    const issues = await page.evaluate(
+      (links) => {
+        const cards = Array.from(
+          document.querySelectorAll('.canvas-frame [data-layer="nodes"] [data-element-id]'),
+          (el) => ({ id: el.getAttribute('data-element-id'), box: el.getBoundingClientRect() }),
+        )
+        const errors: string[] = []
+        for (const edge of links) {
+          const line = document.querySelector<SVGPathElement>(
+            '[data-element-id="' + edge.id + '"] [data-role="connector-line"]',
+          )!
+          const matrix = line.getScreenCTM()!
+          const length = line.getTotalLength()
+          const start = line.getPointAtLength(0).matrixTransform(matrix)
+          const end = line.getPointAtLength(length).matrixTransform(matrix)
+          for (const { id, box } of cards) {
+            if (id === edge.fromId || id === edge.toId) {
+              const point = id === edge.fromId ? start : end
+              if (
+                point.x < box.left - 1 ||
+                point.x > box.right + 1 ||
+                point.y < box.top - 1 ||
+                point.y > box.bottom + 1
+              )
+                errors.push(edge.id + ' 端点错位 ' + id)
+              continue
+            }
+            for (let i = 0; i <= length; i += 2) {
+              const p = line.getPointAtLength(i).matrixTransform(matrix)
+              if (
+                p.x > box.left + 1 &&
+                p.x < box.right - 1 &&
+                p.y > box.top + 1 &&
+                p.y < box.bottom - 1
+              ) {
+                errors.push(edge.id + ' 穿过 ' + id)
+                break
+              }
+            }
+          }
+        }
+        return errors
+      },
+      edges.map(({ id, fromId, toId }) => ({ id, fromId, toId })),
+    )
+    expect(issues).toEqual([])
+  }
   return page.locator('.canvas-frame [data-role="element-label"]')
 }
 
 async function inspect(page: Page, info: TestInfo, name: string) {
   for (const mode of ['fit', '100', '50', '25']) {
-    if (mode === '100') await page.getByTestId('zoom-reset-btn').click()
+    if (mode === '100') {
+      await page.getByTestId('zoom-reset-btn').click()
+      await expect(page.getByTestId('zoom-reset-btn')).toHaveText('100%')
+    }
     if (mode === '50' || mode === '25') {
       const clicks = mode === '50' ? 5 : 3
       for (let i = 0; i < clicks; i++) await page.getByTestId('zoom-out-btn').click()
@@ -86,7 +190,7 @@ async function inspect(page: Page, info: TestInfo, name: string) {
   }
 }
 
-test('@F2.13 七周五泳道甘特图在延期后保留周刻度、泳道和里程碑', async ({ page }, info) => {
+test('V3新增07 七周五泳道甘特图在延期后保留周刻度、泳道和里程碑', async ({ page }, info) => {
   const initial = {
     ...ganttFixture,
     title: '移动端 App 改版 · 6 周交付计划',
@@ -104,10 +208,20 @@ test('@F2.13 七周五泳道甘特图在延期后保留周刻度、泳道和里�
   await expect(labels).toHaveCount(33)
   for (const value of ['W07', '全量发布', '服务端与数据'])
     await expect(labels.filter({ hasText: value })).toBeVisible()
+  const wrapped = await labels.filter({ hasText: '灰度发布与关键指标观察' }).evaluate((label) => {
+    const range = document.createRange()
+    range.selectNodeContents(label)
+    return {
+      font: getComputedStyle(label).fontSize,
+      lines: new Set(Array.from(range.getClientRects(), (r) => r.top)).size,
+    }
+  })
+  expect(wrapped.font).toBe('13px')
+  expect(wrapped.lines).toBeGreaterThan(1)
   await inspect(page, info, 'gantt')
 })
 
-test('@F2.13 鱼骨图分六组，保留两个根因与独立验证便签', async ({ page }, info) => {
+test('V3新增06 鱼骨图分六组，保留两个根因与独立验证便签', async ({ page }, info) => {
   const labels = await render(page, {
     template: 'mindmap',
     layout: 'fishbone',
@@ -148,7 +262,7 @@ test('@F2.13 鱼骨图分六组，保留两个根因与独立验证便签', asyn
   await expect(page.locator('.canvas-frame [data-role="connector-line"]')).toHaveCount(34)
   await inspect(page, info, 'fishbone')
 })
-test('@F2.13 调岗后增长团队只归属 CPO，同级节点对齐', async ({ page }, info) => {
+test('V3新增08 调岗后增长团队只归属 CPO，同级节点对齐', async ({ page }, info) => {
   function org(moved: boolean) {
     const growth = { label: '增长团队 · 4 人' }
     return {
@@ -197,7 +311,7 @@ test('@F2.13 调岗后增长团队只归属 CPO，同级节点对齐', async ({ 
   await inspect(page, info, 'tree')
 })
 
-test('@F2.13 十二个事件按实际阶段分栏，脚注与标题不相交', async ({ page }, info) => {
+test('V3新增11 十二个事件按实际阶段分栏，脚注与标题不相交', async ({ page }, info) => {
   const events = [
     ['1956', '达特茅斯会议提出人工智能研究议程'],
     ['1958', 'LISP 语言诞生'],
@@ -237,47 +351,93 @@ test('@F2.13 十二个事件按实际阶段分栏，脚注与标题不相交', a
     expect(bounds[year!]!.left).toBeGreaterThan(bounds[phase!]!.left)
     expect(bounds[year!]!.right).toBeLessThan(bounds[phase!]!.right)
   }
+  await expectUnobstructed(page)
+  await page.setViewportSize({ width: 1024, height: 800 })
+  await ensureRightDrawerOpen(page)
+  await expectUnobstructed(page)
   await inspect(page, info, 'timeline')
 })
 
-test('@F9.11 窄屏展开抽屉后适应视图避开体检胶囊和工具浮层', async ({ page }, info) => {
-  await page.setViewportSize({ width: 1024, height: 800 })
-  await page.goto('/')
-  await page.getByTestId('launcher-pill-flawed-order').click()
-  await ensureRightDrawerOpen(page)
-  await expect(page.getByTestId('health-capsule')).toBeVisible()
-  await page.getByTestId('zoom-fit-btn').click()
-  await expect(page.getByTestId('health-capsule')).toBeVisible()
-  await page.screenshot({ path: info.outputPath('narrow.png') })
+async function expectUnobstructed(page: Page) {
   await expect
     .poll(() =>
       page.evaluate(() => {
         const overlays = Array.from(
           document.querySelectorAll(
-            '.health-capsule,.canvas-minimap,.workbench-drawer,.floating-toolbar,.zoom-pill,.canvas-command-bar',
+            '.health-capsule,.canvas-minimap,.minimap-collapsed-btn,.workbench-drawer,.floating-toolbar,.zoom-pill,.canvas-command-bar,.selection-toolbar,.change-receipt-bar',
           ),
           (node) => node.getBoundingClientRect(),
         )
-        return Array.from(
-          document.querySelectorAll('.canvas-frame [data-layer="nodes"] [data-element-id]'),
-        ).filter((node) => {
+        const content = document.querySelectorAll(
+          '.canvas-frame [data-element-id],.canvas-frame [data-role="connector-label-group"],.canvas-frame [data-role="connector-line"]',
+        )
+        if (!content.length) return -1
+        let area = 0
+        for (const node of content) {
           const a = node.getBoundingClientRect()
-          return overlays.some(
-            (b) =>
-              b.width &&
-              b.height &&
-              a.right > b.left &&
-              b.right > a.left &&
-              a.bottom > b.top &&
-              b.bottom > a.top,
-          )
-        }).length
+          for (const b of overlays)
+            area +=
+              Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
+              Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
+        }
+        return area
       }),
     )
     .toBe(0)
+}
+
+test('V3新增12 登录回环适应后避开延迟出现、展开和关闭的体检胶囊', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1024, height: 800 })
+  const labels = await render(page, {
+    elements: [
+      ...['打开 App', '已登录？', '输入手机号', '输入验证码', '校验通过？', '进入首页'].map(
+        (text, i) => ({
+          kind: 'shape',
+          tempId: 'tmp-' + i,
+          text,
+          shapeKind: [1, 4].includes(i) ? 'diamond' : 'rectangle',
+          position: { x: i === 5 ? 460 : 140, y: i === 5 ? 340 : 40 + i * 150 },
+          size: { width: 180, height: 90 },
+        }),
+      ),
+      ...[
+        [0, 1],
+        [1, 5],
+        [1, 2],
+        [2, 3],
+        [3, 4],
+        [4, 5],
+        [4, 3],
+      ].map(([from, to], i) => ({
+        kind: 'connector',
+        tempId: 'tmp-edge-' + i,
+        fromTempId: 'tmp-' + from,
+        toTempId: 'tmp-' + to,
+        text: ['', '是', '否', '', '', '是', '否 · 最多重试 5 次'][i],
+        style: { arrowEnd: true, strokeStyle: i === 6 ? 'dashed' : 'solid' },
+      })),
+    ],
+  })
+  await expect(labels.filter({ hasText: '打开 App' })).toBeVisible()
+  const capsule = page.getByTestId('health-capsule')
+  await expect(capsule).toBeHidden()
+  await expect(capsule).toBeVisible()
+  await expectUnobstructed(page)
+  await page.getByTestId('health-capsule-expand').click()
+  await expect(page.getByTestId('health-panel')).toBeVisible()
+  await expectUnobstructed(page)
+  await page.screenshot({ path: info.outputPath('capsule-expanded.png') })
+  await page.getByTestId('health-capsule-expand').click()
+  await ensureRightDrawerOpen(page)
+  await expect(capsule).toBeVisible()
+  await expectUnobstructed(page)
+  await page.getByTestId('health-capsule-dismiss').click()
+  await expect(capsule).toBeHidden()
+  await expectUnobstructed(page)
+  await inspect(page, info, 'login')
 })
 
-test('@F2.13 长二级节点保留多行行动与首月指标', async ({ page }, info) => {
+test('V2回归01 长二级节点保留多行行动与首月指标', async ({ page }, info) => {
   const detail =
     '邀请播客主内测\n整理 Whisper 转录样例\n发布 FFmpeg 自动去气口对比\n回访 WebSocket 协作用户\n首月目标 30 位创作者'
   const labels = await render(page, {
@@ -295,7 +455,7 @@ test('@F2.13 长二级节点保留多行行动与首月指标', async ({ page },
   await inspect(page, info, 'podcast')
 })
 
-test('@F4.1 嵌套读书卡片给多行标题保留独立空间', async ({ page }, info) => {
+test('V2日常27 嵌套读书卡片给多行标题保留独立空间', async ({ page }, info) => {
   const labels = await render(page, {
     autoSize: true,
     elements: [
@@ -331,7 +491,7 @@ test('@F4.1 嵌套读书卡片给多行标题保留独立空间', async ({ page 
   await inspect(page, info, 'nested')
 })
 
-test('@F4.1 架构图长标识符与来源脚注在缩放后保留边界', async ({ page }, info) => {
+test('V2回归05 架构图长标识符与来源脚注在缩放后保留边界', async ({ page }, info) => {
   const labels = await render(page, {
     autoSize: true,
     layout: 'grid',
@@ -351,7 +511,7 @@ test('@F4.1 架构图长标识符与来源脚注在缩放后保留边界', async
   await inspect(page, info, 'transaction')
 })
 
-test('@F4.1 咖啡店 SWOT 与策略矩阵各自保留四个象限', async ({ page }, info) => {
+test('V3新增09 咖啡店 SWOT 与策略矩阵各自保留四个象限', async ({ page }, info) => {
   const cards = [
     '优势 · S\n社区熟客\n自家烘焙\n服务灵活\n交通便利',
     '劣势 · W\n座位有限\n早高峰排队\n菜单单一\n外卖成本高',
@@ -380,7 +540,7 @@ test('@F4.1 咖啡店 SWOT 与策略矩阵各自保留四个象限', async ({ pa
   await inspect(page, info, 'swot')
 })
 
-test('@F4.1 路线图插入 W7 后下游阶段按主线顺延', async ({ page }, info) => {
+test('V2回归08 路线图插入 W7 后下游阶段按主线顺延', async ({ page }, info) => {
   const weeks = [
     'W1-2 调研',
     'W3-4 开发',
@@ -410,7 +570,7 @@ test('@F4.1 路线图插入 W7 后下游阶段按主线顺延', async ({ page },
   await inspect(page, info, 'roadmap')
 })
 
-test('@F4.1 P0 排障分支靠近所属模块', async ({ page }, info) => {
+test('V2拓展11 P0 排障分支靠近所属模块', async ({ page }, info) => {
   const labels = await render(
     page,
     {
@@ -438,7 +598,7 @@ test('@F4.1 P0 排障分支靠近所属模块', async ({ page }, info) => {
   await inspect(page, info, 'sop')
 })
 
-test('@F2.13 在网络导图下续画组成原理，两张场景框分离', async ({ page }, info) => {
+test('V3新增01 在网络导图下续画组成原理，两张场景框分离', async ({ page }, info) => {
   const input = {
     template: 'mindmap',
     title: '计算机网络',
@@ -449,6 +609,7 @@ test('@F2.13 在网络导图下续画组成原理，两张场景框分离', asyn
     input: {
       template: 'mindmap',
       title: '计算机组成原理',
+      placement: 'below',
       branches: [{ label: '处理器' }, { label: '存储器' }],
     },
   }))
@@ -462,7 +623,7 @@ test('@F2.13 在网络导图下续画组成原理，两张场景框分离', asyn
   await inspect(page, info, 'continuation')
 })
 
-test('@F4.1 五个子域的标题和三十张服务卡片分别归位', async ({ page }, info) => {
+test('V3新增02 五个子域的标题和三十张服务卡片分别归位', async ({ page }, info) => {
   const elements = ['用户', '商品', '交易', '支付', '履约'].flatMap((name, i) => {
     const x = 48 + (i % 3) * 500
     const y = 48 + Math.floor(i / 3) * 400
@@ -484,12 +645,35 @@ test('@F4.1 五个子域的标题和三十张服务卡片分别归位', async ({
       })),
     ]
   })
-  const labels = await render(page, { elements, autoSize: true })
+  const links = [0, 1, 3].map((i) => ({
+    kind: 'connector',
+    tempId: 'tmp-link-' + i,
+    fromTempId: 'tmp-service-' + i + '-1',
+    toTempId: 'tmp-service-' + (i + 1) + '-0',
+  }))
+  const labels = await render(page, { elements: [...elements, ...links], autoSize: true })
   await expect(labels).toHaveCount(35)
+  const contained = await labels.evaluateAll((items) =>
+    items.every((item) => {
+      if (item.textContent!.endsWith('域')) return true
+      const box = item.closest('[data-element-id]')!.getBoundingClientRect()
+      const parent = items
+        .find((el) => el.textContent === item.textContent!.slice(0, 2) + '域')!
+        .closest('[data-element-id]')!
+        .getBoundingClientRect()
+      return (
+        box.x >= parent.x &&
+        box.y >= parent.y &&
+        box.right <= parent.right &&
+        box.bottom <= parent.bottom
+      )
+    }),
+  )
+  expect(contained).toBe(true)
   await inspect(page, info, 'domains')
 })
 
-test('@F4.1 横向分镜保留五个镜头的首尾文字', async ({ page }, info) => {
+test('V2日常30 横向分镜保留五个镜头的首尾文字', async ({ page }, info) => {
   const labels = await render(page, {
     layout: 'roadmap',
     elements: [
@@ -507,7 +691,7 @@ test('@F4.1 横向分镜保留五个镜头的首尾文字', async ({ page }, inf
   await inspect(page, info, 'storyboard')
 })
 
-test('@F4.1 赛程的标题、副标题与各阶段说明互不相交', async ({ page }, info) => {
+test('V2回归06 赛程的标题、副标题与各阶段说明互不相交', async ({ page }, info) => {
   const labels = await render(page, {
     layout: 'swimlane',
     elements: [
@@ -526,4 +710,134 @@ test('@F4.1 赛程的标题、副标题与各阶段说明互不相交', async ({
   })
   await expect(labels).toHaveCount(12)
   await inspect(page, info, 'tournament')
+})
+
+const flows = [
+  {
+    name: 'V2回归02 Transformer 的 KV 写入与历史缓存读取',
+    layout: 'layered-lr',
+    nodes: [
+      'Embedding + 位置编码',
+      '线性投影 Q/K/V',
+      'KV Cache',
+      '缩放点积注意力',
+      '多头拼接',
+      '残差与 LayerNorm',
+      'FFN',
+    ],
+    links: [
+      [0, 1],
+      [1, 2, '写入 K/V'],
+      [2, 3, '读取历史'],
+      [1, 3, 'Q'],
+      [3, 4],
+      [4, 5],
+      [5, 6],
+    ],
+  },
+  {
+    name: 'V2拓展16 大促改造前后双栏数据流',
+    layout: 'layered-tb',
+    nodes: [
+      '改造前 · 网关',
+      '改造后 · 网关',
+      '单体服务',
+      '限流与缓存',
+      '主库直写 · 峰值写入 &gt; 容量上限',
+      '消息队列削峰 · 异步批量写入',
+    ],
+    links: [
+      [0, 2],
+      [1, 3],
+      [2, 4],
+      [3, 5],
+    ],
+  },
+  {
+    name: 'V3新增05 CI/CD 并行检查汇入扫描后构建，金丝雀失败回滚',
+    layout: 'layered-tb',
+    nodes: [
+      'Commit',
+      'Lint',
+      'Unit tests',
+      'Container security scan',
+      'Build Docker image',
+      'Staging',
+      'Manual approval',
+      'Canary 10%',
+      'Full rollout',
+      'Rollback',
+    ],
+    links: [
+      [0, 1],
+      [0, 2],
+      [1, 3],
+      [2, 3],
+      [3, 4],
+      [4, 5],
+      [5, 6],
+      [6, 7],
+      [7, 8, 'healthy'],
+      [7, 9, 'degrade'],
+    ],
+  },
+]
+for (const flow of flows) {
+  test(flow.name, async ({ page }, info) => {
+    const labels = await render(page, {
+      layout: flow.layout,
+      elements: [
+        ...flow.nodes.map((text, i) => ({ kind: 'shape', text, tempId: 'tmp-step-' + i })),
+        ...flow.links.map(([from, to, text], i) => ({
+          kind: 'connector',
+          tempId: 'tmp-link-' + i,
+          fromTempId: 'tmp-step-' + from,
+          toTempId: 'tmp-step-' + to,
+          ...(text && { text }),
+          style: { arrowEnd: true },
+        })),
+      ],
+    })
+    await expect(labels).toHaveCount(flow.nodes.length)
+    await inspect(page, info, flow.name.slice(0, 6))
+  })
+}
+
+test('V2回归04 Harness 异常分支连回所属钩子', async ({ page }, info) => {
+  const labels = await render(
+    page,
+    {
+      layout: 'layered-lr',
+      elements: [
+        { kind: 'shape', tempId: 'tmp-before', text: 'runBeforeToolCallWaterfall' },
+        { kind: 'shape', tempId: 'tmp-exec', text: 'executeTool' },
+        { kind: 'connector', tempId: 'tmp-hook', fromTempId: 'tmp-before', toTempId: 'tmp-exec' },
+      ],
+    },
+    (ids) => ({
+      toolName: 'create_elements',
+      input: {
+        insertMode: 'branch',
+        elements: [
+          { kind: 'shape', tempId: 'tmp-catch', text: '钩子异常 · 进入失败汇合', anchorId: ids[0] },
+        ],
+      },
+    }),
+  )
+  await expect(labels).toHaveCount(3)
+  await inspect(page, info, 'harness')
+})
+
+test('V2回归07 向量数据库选型与来源脚注', async ({ page }, info) => {
+  const labels = await render(page, {
+    layout: 'grid',
+    columns: 2,
+    elements: [
+      'Milvus · 分布式向量检索',
+      'Qdrant · 向量过滤',
+      '来源 · milvus.io/docs 与 qdrant.tech/documentation，召回阈值 &gt; 0',
+    ].map((text, i) => ({ kind: i === 2 ? 'text' : 'shape', tempId: 'tmp-db-' + i, text })),
+  })
+  await expect(labels.filter({ hasText: '召回阈值 > 0' })).toHaveCount(1)
+  await inspect(page, info, 'sources')
 })

@@ -1,5 +1,6 @@
 /** 关键词元素检索器:精确多词 AND 匹配 + 语义回退分词相关性匹配。 */
 
+import { decodeHtmlEntities } from '../../canvas/layout/measure'
 import type { CanvasElement } from '../../shared/element'
 import type { CanvasElementSearcher, ElementSearchMatch, ElementSearchResponse } from './types'
 
@@ -14,21 +15,22 @@ const DEFAULT_LIMIT = 8
 
 /** 提取单个画布元素的可读文本、摘要与检索文档。 */
 export function extractSearchableElementText(element: CanvasElement): ExtractedElementText {
+  const text = decodeHtmlEntities('text' in element ? (element.text ?? '') : '')
   switch (element.type) {
     case 'text':
     case 'shape':
       return {
-        text: element.text,
-        snippet: element.text.slice(0, 160),
+        text,
+        snippet: text.slice(0, 160),
         kind: element.type,
-        searchDocument: `${element.type} ${element.text} ${element.id}`,
+        searchDocument: `${element.type} ${text} ${element.id}`,
       }
     case 'connector':
       return {
-        text: element.text ?? '',
+        text,
         snippet: 'connector',
         kind: 'connector',
-        searchDocument: `connector ${element.text ?? ''} ${element.fromId} ${element.toId} ${element.id}`,
+        searchDocument: `connector ${text} ${element.fromId} ${element.toId} ${element.id}`,
       }
     case 'image':
       return {

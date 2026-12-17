@@ -1,3 +1,5 @@
+import { extractSearchableElementText } from '../../agent/search/keyword'
+import { serializeCanvasDocumentJson } from '../../canvas/export'
 import {
   createIncrementalStreamingGhostParser,
   parseStreamingToolGhosts,
@@ -834,4 +836,53 @@ it.each(['layered-lr', 'layered-tb'])('语义分支 %s · 无坐标虚影和提�
     ['是', true],
     ['否', false],
   ])
+})
+
+it('跨批次新增子卡避开已有容器标题，空间不足时整批拒绝', async () => {
+  const { registry, ctx, store } = setup()
+  const frame = {
+    kind: 'shape',
+    tempId: 'tmp-box',
+    text: '系统架构',
+    position: { x: 20, y: 20 },
+    size: { width: 400, height: 250 },
+  }
+  expect((await registry.execute(call({ elements: [frame] }), ctx)).ok).toBe(true)
+  const child = {
+    kind: 'shape',
+    tempId: 'tmp-inner',
+    text: '客户端',
+    position: { x: 32, y: 25 },
+    size: { width: 150, height: 80 },
+  }
+  const result = await registry.execute(call({ elements: [child] }), ctx)
+  if (!result.ok) throw new Error(result.message)
+  const before = store.getDocument()
+  const card = before.elements[result.affectedIds[0]!]!
+  expect(card.position.y).toBeGreaterThanOrEqual(64)
+  expect(card.position.y + card.size.height).toBeLessThanOrEqual(270)
+  const oversized = {
+    ...child,
+    tempId: 'tmp-too-tall',
+    position: { x: 210, y: 25 },
+    size: { width: 140, height: 230 },
+  }
+  expect((await registry.execute(call({ elements: [oversized] }), ctx)).ok).toBe(false)
+  expect(store.getDocument()).toBe(before)
+})
+
+it('HTML 引用在工具写入、旧文档检索和 JSON 导出中与显示文字一致', async () => {
+  const { registry, ctx, store } = setup()
+  const text = 'A &gt; B &amp; &#x4e2d;文'
+  const result = await registry.execute(
+    call({ layout: 'grid', elements: [{ kind: 'shape', tempId: 'tmp-text', text }] }),
+    ctx,
+  )
+  if (!result.ok) throw new Error(result.message)
+  const doc = store.getDocument()
+  const node = doc.elements[result.affectedIds[0]!]!
+  if (node.type !== 'shape') throw new Error('缺少形状')
+  expect(node.text).toBe('A > B & 中文')
+  expect(extractSearchableElementText({ ...node, text }).searchDocument).toContain(node.text)
+  expect(serializeCanvasDocumentJson(doc)).toContain(node.text)
 })

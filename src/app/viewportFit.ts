@@ -195,7 +195,7 @@ export function resolveSafeArea(
   }
 }
 
-export type ViewportFitOverlayEdge = 'left' | 'right' | 'top' | 'bottom'
+export type ViewportFitOverlayEdge = 'left' | 'right' | 'top' | 'bottom' | 'top-right'
 
 export interface ViewportFitOverlay {
   readonly bounds: BoundingBox
@@ -215,6 +215,7 @@ export function resolveViewportFitArea(
   let bottom =
     boxBottom(stageRect) - (Number.isFinite(paddingBottom) ? Math.max(0, paddingBottom) : 0)
 
+  const corners: BoundingBox[] = []
   for (const overlay of overlays) {
     const box = overlay.bounds
     if (
@@ -231,7 +232,17 @@ export function resolveViewportFitArea(
     if (overlay.edge === 'left') left = Math.max(left, boxRight(box))
     else if (overlay.edge === 'right') right = Math.min(right, box.x)
     else if (overlay.edge === 'top') top = Math.max(top, boxBottom(box))
+    else if (overlay.edge === 'top-right') corners.push(box)
     else bottom = Math.min(bottom, box.y)
+  }
+  // 抽屉和工具栏先确定可用边界，右上角胶囊只避让与剩余区域相交的部分。
+  for (const box of corners) {
+    if (box.x >= right || boxRight(box) <= left || box.y >= bottom || boxBottom(box) <= top)
+      continue
+    const leftArea = (box.x - left) * (bottom - top)
+    const lowerArea = (right - left) * (bottom - boxBottom(box))
+    if (leftArea > lowerArea) right = box.x
+    else top = boxBottom(box)
   }
 
   return {

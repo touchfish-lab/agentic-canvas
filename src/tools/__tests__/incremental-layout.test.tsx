@@ -568,9 +568,13 @@ it('branch 插入将新增分支放在父节点附近，不移动原图并验证
       },
     ],
   })
+  const restricted = { ...ctx, mentionScope: createMentionScope('只改这里', [ids[1]!]) }
+  expect((await registry.dryRun(input, restricted)).kind).toBe('error')
+  expect((await registry.execute(input, restricted)).ok).toBe(false)
   const preview = await registry.dryRun(input, ctx)
   if (preview.kind !== 'plan') throw new Error(preview.error.message)
   const { elements, applied } = await insertAndRevert(session, input)
+  expect(applied.affectedIds).toEqual(preview.plan.creates.map((n) => n.id))
   const inserted = elements[applied.affectedIds[0]!]!
   const parent = elements[ids[0]!]!
   expect(elements[applied.affectedIds[1]!]).toMatchObject({
@@ -588,4 +592,52 @@ it('branch 插入将新增分支放在父节点附近，不移动原图并验证
   }
   expect(elements[ids[1]!]).toEqual(before.elements[ids[1]!])
   expect(inserted.position).toEqual(preview.plan.creates[0]!.data?.position)
+})
+
+it('插入双周阶段时同步总周数、上下批注和依赖边周次', async () => {
+  const cards = weeks.map((text, i) => ({
+    kind: 'shape',
+    text,
+    tempId: 'tmp-stage-' + i,
+    position: { x: i * 300, y: 220 },
+    size: { width: 180, height: 80 },
+  }))
+  const edges = cards.slice(1).map((card, i) => ({
+    kind: 'connector',
+    tempId: 'tmp-dep-' + i,
+    fromTempId: cards[i]!.tempId,
+    toTempId: card.tempId,
+    text: i === 3 ? 'W9 验收' : '',
+  }))
+  const session = await setup({
+    elements: [
+      ...cards,
+      ...edges,
+      {
+        kind: 'text',
+        tempId: 'tmp-title',
+        text: '商业化 12 周路线图',
+        position: { x: 0, y: 40 },
+        size: { width: 1650, height: 60 },
+      },
+      ...[150, 330].map((y, i) => ({
+        kind: 'text',
+        tempId: 'tmp-label-' + i,
+        text: 'W7 批注' + i,
+        position: { x: 900, y },
+        size: { width: 170, height: 44 },
+      })),
+    ],
+  })
+  const { elements } = await insertAndRevert(
+    session,
+    call({
+      insertMode: 'roadmap',
+      elements: [{ kind: 'shape', tempId: 'tmp-new', text: 'W7-8 PoC', anchorId: session.ids[2] }],
+    }),
+  )
+  const labels = Object.values(elements).map((el) => ('text' in el ? el.text : ''))
+  expect(labels).toEqual(
+    expect.arrayContaining(['商业化 14 周路线图', 'W9 批注0', 'W9 批注1', 'W11 验收', 'W7-8 PoC']),
+  )
 })

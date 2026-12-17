@@ -108,15 +108,36 @@ describe('timeline 布局', () => {
     const eventCard = layout.elements.find(
       (element) => element.type === 'shape' && element.text === '' && element.size.width === 500,
     )!
-    const lastDetail = layout.elements.find(
+    const details = layout.elements.filter(
       (element) => element.type === 'text' && element.text.includes('技术进展推动'),
-    )!
+    )
+    expect(details).toHaveLength(long.events.length)
+    const lastDetail = details.at(-1)!
     expect(subtitle.position.y).toBeGreaterThanOrEqual(title.position.y + title.size.height + 8)
     expect(lastDetail.position.y + lastDetail.size.height).toBeLessThanOrEqual(
       eventCard.position.y + eventCard.size.height - 16,
     )
     expect(layout.height).toBeGreaterThan(800)
     expect(validateSceneLayout(layout)).toEqual({ ok: true })
+  })
+
+  it.each([1, 2, 7, 24, 25])('校验 %i 个独立阶段的事件数与色带', (length) => {
+    const events = Array.from({ length }, (_, i) => ({
+      year: String(2000 + i),
+      phase: '阶段' + i,
+      detail: '进展',
+    }))
+    const timeline = { template: 'timeline' as const, title: '历史', events }
+    const valid = length >= 2 && length <= 24
+    expect(validateSceneSpec(timeline).ok).toBe(valid)
+    if (!valid) return
+    const layout = layoutTimeline(timeline)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+    expect(
+      layout.elements.filter(
+        (el) => el.type === 'shape' && el.text?.startsWith('阶段') && el.style.fill,
+      ),
+    ).toHaveLength(length)
   })
 
   it('timeline 校验事件数与占位参数', () => {

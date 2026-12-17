@@ -359,7 +359,10 @@ function separateChannels(
   all: CanvasElement[],
 ) {
   const reserved = new Map<string, Channel[]>()
-  const nodes = all.filter((n) => n.type !== 'connector' && n.type !== 'scene' && !n.sceneId)
+  const nodes = all.filter(
+    (n) =>
+      n.type !== 'connector' && n.type !== 'scene' && (!n.sceneId || isBranchScene(map[n.sceneId])),
+  )
   for (const [edge, path] of paths) {
     if (path.length < 4 || (edge.style.pathStyle === 'bezier' && !isDetour(path))) continue
     const from = map[edge.fromId]!
@@ -479,28 +482,29 @@ function placeLabels(
   return foreground
 }
 
+function isBranchScene(frame: CanvasElement | undefined) {
+  return (
+    frame?.type === 'scene' &&
+    frame.spec.template === 'mindmap' &&
+    (frame.spec.layout === 'fishbone' || frame.spec.layout === 'tree')
+  )
+}
+
 function computeRoute(edge: ConnectorElement, map: ElementMap) {
   const from = map[edge.fromId]!,
     to = map[edge.toId]!
   const base = computeConnectorPathPoints(from, to, edge.fromAnchor, edge.toAnchor)
-  // 结构化分支图使用经布局保证避障的直斜骨架线，其它场景仍走常规避障路由。
-  const frame = edge.sceneId && map[edge.sceneId]
-  if (
-    frame &&
-    frame.type === 'scene' &&
-    frame.spec.layout === 'fishbone' &&
-    edge.style.pathStyle === 'straight'
-  ) {
-    const fromPoint = base[0]!
-    const toPoint = base.at(-1)!
-    return [fromPoint, toPoint]
-  }
   const a = base[0]!,
     b = base.at(-1)!
+  const frame = edge.sceneId ? map[edge.sceneId] : undefined
   const points =
-    edge.style.pathStyle === 'bezier'
-      ? sampleCubicBezier(a, b, edge.fromAnchor, edge.toAnchor)
-      : base
+    frame?.type === 'scene' &&
+    frame.spec.layout === 'fishbone' &&
+    edge.style.pathStyle === 'straight'
+      ? [a, b]
+      : edge.style.pathStyle === 'bezier'
+        ? sampleCubicBezier(a, b, edge.fromAnchor, edge.toAnchor)
+        : base
   const all = Object.values(map)
   const peers = all.filter(
     (n): n is ConnectorElement =>
@@ -516,7 +520,7 @@ function computeRoute(edge: ConnectorElement, map: ElementMap) {
       n !== to &&
       n.type !== 'connector' &&
       n.type !== 'scene' &&
-      !n.sceneId &&
+      (!n.sceneId || isBranchScene(map[n.sceneId])) &&
       !encloses(n, from) &&
       !encloses(n, to),
   )
