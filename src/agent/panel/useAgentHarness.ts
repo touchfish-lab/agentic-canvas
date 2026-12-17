@@ -388,12 +388,17 @@ export function useAgentHarness(
         drafts,
         recorder,
         {
+          name: 'retry-output-cache',
+          onEvent(event) {
+            if (event.kind === 'turn-started')
+              replay = event.retry ? retryOutputs(session.events()) : undefined
+          },
+        },
+        {
           name: 'composer-submission',
           onEvent(event) {
             // 与用户消息写入同步，避免首轮抽屉晚于画布进入运行态才接管输入。
-            if (event.kind !== 'turn-started') return
-            replay = event.retry ? retryOutputs(session.events()) : undefined
-            if (event.retry) return
+            if (event.kind !== 'turn-started' || event.retry) return
             const started = onStartedRef.current
             onStartedRef.current = undefined
             started?.()
