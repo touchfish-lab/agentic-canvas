@@ -339,7 +339,11 @@ export function useAgentHarness(
                 ? '涉及已选原件：' +
                   names.slice(0, 3).join('、') +
                   (names.length > 3 ? '等' : '') +
-                  '，30 秒未确认将取消'
+                  '。当前删除计划会移除这些原件' +
+                  (approvalPlan.deletes.some((item) => item.type === 'connector')
+                    ? '及相关连线'
+                    : '') +
+                  '，请确认是否允许删除。30 秒未确认将取消'
                 : undefined,
             })
           })

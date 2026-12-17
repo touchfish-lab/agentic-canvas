@@ -8,6 +8,7 @@ import { createEmptyCanvasDocument, type CanvasDocument } from '../../src/shared
 import {
   ensureRightDrawerOpen,
   openSeededCanvasWorkspace,
+  openBlankCanvasWorkspace,
   sendPromptInRightAgent,
   SESSIONS_STORAGE_KEY,
 } from '../helpers/workbench'
@@ -215,9 +216,12 @@ test('@F4.7 明确清空元素和连线保留审批，附带补线时只删除�
   await sendPromptInRightAgent(page, '请清空全部元素和连线')
   await expect(guard).toContainText('将删除 4 个元素')
   await expect(guard).toContainText('3 条连线')
+  const cancelStart = Date.now()
   await page.getByTestId('delete-guard-cancel').click()
   await expect(guard).toHaveCount(0)
   await expect(page.getByTestId('right-workbench')).toContainText(/用户取消批量删除|拒绝/)
+  await expect(page.getByTestId('exec-live-status')).toHaveCount(0)
+  expect(Date.now() - cancelStart).toBeLessThanOrEqual(2000)
   await expect.poll(stored).toEqual(elements)
 
   // 选择中间的一个节点，只有它和两条关联边进入确认，其他端点不参与。
@@ -226,8 +230,12 @@ test('@F4.7 明确清空元素和连线保留审批，附带补线时只删除�
   await sendPromptInRightAgent(page, '请删除选中的元素，并补齐连线')
   await expect(guard).toContainText('将删除 1 个元素')
   await expect(guard).toContainText('2 条连线')
+  await expect(guard).toContainText('当前删除计划会移除这些原件及相关连线')
+  const confirmStart = Date.now()
   await page.getByTestId('delete-guard-confirm').click()
   await expect(page.getByTestId('right-workbench')).toContainText('未执行补线')
+  await expect(page.getByTestId('exec-live-status')).toHaveCount(0)
+  expect(Date.now() - confirmStart).toBeLessThanOrEqual(2000)
   const expected = Object.fromEntries(
     Object.entries(elements).filter(([id]) => !['card1', 'edge0', 'edge1'].includes(id)),
   )
@@ -362,15 +370,18 @@ test('@F4.7 真实服务商装配下从指令栏引用芯片连接手绘框', as
     requests++
     await route.abort()
   })
-  const cards = ['设计', '开发', '需求'].map((title, i) => ({
-    ...buildShapeElement({ x: i * 240 + 100, y: 180 }, 'rectangle', title),
-    id: 'manual' + i,
-  }))
-  const elements = Object.fromEntries(cards.map((c) => [c.id, c]))
-  await openSeededCanvasWorkspace(page, {
-    document: { ...createEmptyCanvasDocument({ id: 'manual-' + crypto.randomUUID() }), elements },
-    transactions: [buildUserCreateTransaction(cards)],
-  })
+  await openBlankCanvasWorkspace(page)
+  const rendered = page.locator('.canvas-frame svg g[data-element-id]')
+  for (const [index, label] of ['设计', '开发', '需求'].entries()) {
+    await page.getByTestId('toolbar-create-rectangle').dblclick()
+    await expect(rendered).toHaveCount(index + 1)
+    const node = rendered.last()
+    await node.dblclick()
+    const editor = page.getByTestId('inline-text-editor')
+    await editor.fill(label)
+    await editor.press('Enter')
+    await expect(node).toContainText(label)
+  }
   const stored = () =>
     page.evaluate((key) => {
       const state = JSON.parse(localStorage.getItem(key)!) as {
@@ -379,10 +390,19 @@ test('@F4.7 真实服务商装配下从指令栏引用芯片连接手绘框', as
       }
       return state.sessions.find((s) => s.id === state.activeId)?.document.elements
     }, SESSIONS_STORAGE_KEY)
-  const rendered = page.locator('.canvas-frame svg g[data-element-id]')
-  await expect(rendered).toHaveCount(3)
+  await expect.poll(async () => Object.keys((await stored()) ?? {})).toHaveLength(3)
+  const cards = Object.values((await stored())!)
+  expect(cards.map((card) => ('text' in card ? card.text : '')).sort()).toEqual([
+    '开发',
+    '设计',
+    '需求',
+  ])
   await switchToRealModel(page)
-  await page.keyboard.press('Control+a')
+  await page
+    .locator('.canvas-frame svg')
+    .first()
+    .click({ position: { x: 80, y: 120 } })
+  await page.keyboard.press('Meta+a')
   await expect(page.locator('.selbar-count')).toContainText('已选 3')
   await expect(page.getByRole('button', { name: /忽略选区元素/ })).toHaveCount(3)
   const input = page.locator('textarea[data-agent-input]')
@@ -396,6 +416,27 @@ test('@F4.7 真实服务商装配下从指令栏引用芯片连接手绘框', as
   await expect(page.getByTestId('delete-guard')).toHaveCount(0)
   const current = await stored()
   for (const card of cards)
-    expect(current?.[card.id]).toMatchObject({ position: card.position, text: card.text })
+    expect(current?.[card.id]).toMatchObject({
+      position: card.position,
+      text: 'text' in card ? card.text : '',
+    })
+  const all = Object.values(current!)
+  const chain = ['开始', '需求', '设计', '开发', '上线'].map(
+    (label) => all.find((node) => 'text' in node && node.text === label)?.id,
+  )
+  expect(new Set(chain.filter(Boolean)).size).toBe(5)
+  const edges = all.filter((node) => node.type === 'connector')
+  expect(edges).toHaveLength(4)
+  for (let i = 1; i < chain.length; i++)
+    expect(edges).toContainEqual(expect.objectContaining({ fromId: chain[i - 1], toId: chain[i] }))
+  const operations = await page.evaluate((key) => {
+    const state = JSON.parse(localStorage.getItem(key)!)
+    const session = state.sessions.find((s: { id: string }) => s.id === state.activeId)
+    return session.transactions
+      .filter((tx: { origin: string }) => tx.origin === 'agent')
+      .flatMap((tx: { operations: { kind: string }[] }) => tx.operations.map((op) => op.kind))
+  }, SESSIONS_STORAGE_KEY)
+  expect(operations.filter((kind: string) => kind === 'create')).toHaveLength(6)
+  expect(operations).not.toContain('delete')
   expect(requests).toBe(0)
 })
