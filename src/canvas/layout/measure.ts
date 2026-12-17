@@ -24,6 +24,30 @@ export function normalizeLabel(text: string): string {
     .join('')
 }
 
+/** 将用户提供的 HTML 字符引用还原为画布中应显示的文字。 */
+export function decodeHtmlEntities(text: string): string {
+  return text.replace(/&(?:amp|lt|gt|quot|apos|nbsp|#(?:x[\da-f]+|\d+));/gi, (entity) => {
+    const named: Readonly<Record<string, string>> = {
+      '&amp;': '&',
+      '&lt;': '<',
+      '&gt;': '>',
+      '&quot;': '"',
+      '&apos;': "'",
+      '&nbsp;': '\u00a0',
+    }
+    const value = named[entity.toLowerCase()]
+    if (value !== undefined) return value
+    const numeric = entity.slice(2, -1)
+    const codePoint =
+      numeric[0]?.toLowerCase() === 'x'
+        ? Number.parseInt(numeric.slice(1), 16)
+        : Number.parseInt(numeric, 10)
+    return Number.isFinite(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+      ? String.fromCodePoint(codePoint)
+      : entity
+  })
+}
+
 // 方括号内的维度与短函数式优先整体换行，点乘的后缀属于同一公式。
 const expression = /(\[[^\]\n]{1,48}\]|\b\w+\([^()\n]{1,48}\)(?:·\w+)?)/gu
 const labelToken = new RegExp(expression.source + '|\\w+|.', 'gu')
@@ -96,11 +120,21 @@ export function fitCard(
   return { width: diamond ? Math.max(width, Math.ceil(height * 1.35)) : width, height }
 }
 
+export function containerTitleHeight(fontSize: number, text: string, width: number): number {
+  const size = Number.isFinite(fontSize) && fontSize > 0 ? fontSize : 14
+  return Math.max(32, Math.ceil(estimateBlockHeight(text, width - 24, size, 1.5) + 12))
+}
+
 export function estimateBlockHeight(
   text: string,
   maxWidth: number,
   fontSize: number,
   lineHeight = 1.35,
 ): number {
-  return Math.max(1, wrapText(text, maxWidth, fontSize).length) * fontSize * lineHeight
+  const lines = wrapText(normalizeLabel(text), maxWidth, fontSize).reduce(
+    (count, line) =>
+      count + Math.max(1, Math.ceil(estimateTextWidth(line, fontSize) / Math.max(1, maxWidth))),
+    0,
+  )
+  return lines * fontSize * lineHeight
 }

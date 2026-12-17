@@ -1,4 +1,4 @@
-import { splitLabelExpressions } from '../layout/measure'
+import { containerTitleHeight, decodeHtmlEntities, splitLabelExpressions } from '../layout/measure'
 import { connectorLabelFont } from '../layout/connectorGeometry'
 import { readableInk } from '../layout/domain'
 import { routeEdge } from '../layout/spatial'
@@ -193,14 +193,17 @@ function ElementLabel({
   readonly constrainToNode?: boolean
 }) {
   const isFar = lod === 'far'
-  const fullText = lodDisplayText(text, 'near')
+  const fullText = decodeHtmlEntities(lodDisplayText(text, 'near'))
   const farCompensated = lodLabelFontSize(fontSize, viewportScale, lod)
   const constrained = isFar && constrainToNode
   const bodySize = constrained
     ? farBodyFontSize(fullText, width, height, fontSize, farCompensated)
     : undefined
   const singleLine = constrained && bodySize === undefined
-  const display = lod === 'near' || bodySize !== undefined ? fullText : lodDisplayText(text, lod)
+  const display =
+    lod === 'near' || bodySize !== undefined
+      ? fullText
+      : decodeHtmlEntities(lodDisplayText(text, lod))
   const content = singleLine ? display : labelContent(display)
   // 近景的表达式行内盒也属于屏上排版。沿用导出器的全文还原机制，三个档位都保留原始纯文本。
   const restoreText = lod !== 'near' || typeof content !== 'string'
@@ -500,7 +503,14 @@ function ShapeElementView({
           x={x + (diamond ? width * 0.25 : 4)}
           y={y + insetY}
           width={diamond ? width * 0.5 : width - 8}
-          height={backdrop ? Math.min(32, height - 8) : height - insetY * 2}
+          height={
+            backdrop
+              ? Math.min(
+                  containerTitleHeight(style.fontSize ?? 14, element.text, width),
+                  height - 8,
+                )
+              : height - insetY * 2
+          }
           fontSize={style.fontSize ?? 14}
           fontWeight={shapeWeight}
           color={textColor}
@@ -568,7 +578,7 @@ function ConnectorElementView({
   const startMarkerId = `connector-arrow-start-${element.id}`
   const endMarkerId = `connector-arrow-end-${element.id}`
   const hasLabel = lod !== 'far' && element.text !== undefined && element.text !== ''
-  const labelText = element.text ?? ''
+  const labelText = decodeHtmlEntities(element.text ?? '')
   const labelBox = connectorLabelBox(mid, labelText)
   // 远景导出近景化元数据:连线自身记录线宽与标签几何 / 主题色,标签组不渲染但仍可重建
   const farConnectorMetadata =
@@ -660,7 +670,7 @@ function ConnectorElementView({
             {...connectorLabelFont}
             fill={canvasTheme.connectorLabelText}
           >
-            {element.text}
+            {labelText}
           </text>
         </g>
       )}

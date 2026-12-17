@@ -205,7 +205,7 @@ function sequenceEndpoints(elements: readonly CanvasElement[], spec: SequenceSpe
   return endpoints
 }
 
-function reflowSequence(
+function reflowAtCurrentPosition(
   call: ToolCall,
   scene: SceneElement,
   document: Readonly<Record<string, CanvasElement>>,
@@ -226,11 +226,13 @@ function reflowSequence(
   }
   const retainedIds = new Set(retained.values())
   const oldChildren = plan.oldChildren.filter((el) => !retainedIds.has(el.id))
+  // 时序图按角色和消息保留端点。其他场景沿用事务级联删除与提及范围检查。
+  const sequence = scene.template === 'sequence' || plan.spec.template === 'sequence'
   const removedIds = new Set(oldChildren.map((el) => el.id))
   for (const el of Object.values(document)) {
     if (el.id === scene.id || el.sceneId === scene.id) continue
     if (el.type === 'connector') {
-      if (removedIds.has(el.fromId) || removedIds.has(el.toId))
+      if (sequence && (removedIds.has(el.fromId) || removedIds.has(el.toId)))
         return invalid(call, '/sceneId', '重排会移除外部连线的端点，请先调整连线 ' + el.id)
     } else if (boxesOverlap(sceneElement, el)) {
       return invalid(call, '/sceneId', '重排后的场景与已有元素重叠，请先移开冲突元素 ' + el.id)
@@ -286,29 +288,12 @@ function plan(
   const oldChildren = Object.values(document).filter(
     (element) => element.sceneId === sceneId && element.type !== 'scene',
   )
-  if (scene.template === 'sequence' || parsed.spec.template === 'sequence') {
-    return reflowSequence(call, scene, document, {
-      spec: parsed.spec,
-      sceneElement,
-      children,
-      oldChildren,
-    })
-  }
-  const unrelated = Object.values(document).filter(
-    (element) => element.id !== sceneId && element.sceneId !== sceneId && element.type !== 'scene',
-  )
-  for (const child of children) {
-    for (const other of unrelated) {
-      if (boxesOverlap(child, other)) {
-        return invalid(
-          call,
-          '/sceneId',
-          `重排后的场景与现有元素 '${other.id}' 重叠;请先移动或删除冲突元素`,
-        )
-      }
-    }
-  }
-  return { spec: parsed.spec, oldChildren, children, sceneElement }
+  return reflowAtCurrentPosition(call, scene, document, {
+    spec: parsed.spec,
+    sceneElement,
+    children,
+    oldChildren,
+  })
 }
 
 function transactionFor(ctx: ToolExecutionContext, result: ScenePlan): AttributedTransaction {

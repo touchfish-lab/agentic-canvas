@@ -17,6 +17,7 @@ const SUPPORTED_SCENE_TEMPLATES = new Set([
   'mindmap',
   'product-mindmap',
   'timeline',
+  'gantt',
   'comparison-table',
   'sequence',
 ])
@@ -206,6 +207,8 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
                       >
                         <option value="balanced">左右双翼放射</option>
                         <option value="right">向右层级展开</option>
+                        <option value="tree">组织架构</option>
+                        <option value="fishbone">鱼骨归因</option>
                       </select>
                     </label>
                   ) : null}
@@ -237,6 +240,51 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
                 ) : null}
                 {spec.template === 'comparison-table' ? (
                   <ComparisonFields spec={spec} onChange={setSpec} />
+                ) : null}
+                {spec.template === 'gantt' ? (
+                  <section className="scene-editor-section">
+                    <TextField
+                      label="计划总周数"
+                      value={String(spec.weeks)}
+                      onChange={(value) => update({ weeks: Number(value) })}
+                    />
+                    {spec.lanes.map((lane, index) => (
+                      <div className="scene-editor-event" key={index}>
+                        <strong>{lane.label}</strong>
+                        {lane.tasks.map((task, t) => {
+                          const revise = (patch: Partial<typeof task>) => {
+                            const tasks = lane.tasks.map((item, i) =>
+                              i === t ? { ...item, ...patch } : item,
+                            )
+                            update({
+                              lanes: spec.lanes.map((item, i) =>
+                                i === index ? { ...item, tasks } : item,
+                              ),
+                            })
+                          }
+                          return (
+                            <div key={t} className="scene-editor-list-row">
+                              <TextField
+                                label={task.milestone ? '里程碑' : '任务'}
+                                value={task.label}
+                                onChange={(label) => revise({ label })}
+                              />
+                              <TextField
+                                label="开始周"
+                                value={String(task.start)}
+                                onChange={(v) => revise({ start: Number(v) })}
+                              />
+                              <TextField
+                                label="结束周"
+                                value={String(task.end)}
+                                onChange={(v) => revise({ end: Number(v) })}
+                              />
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ))}
+                  </section>
                 ) : null}
                 {spec.template === 'sequence' ? (
                   <section className="scene-editor-section">
@@ -346,6 +394,11 @@ function TimelineFields({
                 onChange={(title) => updateEvent(index, { title })}
               />
             </div>
+            <TextField
+              label="所属阶段（可选）"
+              value={event.phase ?? ''}
+              onChange={(phase) => updateEvent(index, { phase })}
+            />
             <TextAreaField
               label="详情"
               value={event.detail}

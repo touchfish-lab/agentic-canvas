@@ -483,6 +483,18 @@ function computeRoute(edge: ConnectorElement, map: ElementMap) {
   const from = map[edge.fromId]!,
     to = map[edge.toId]!
   const base = computeConnectorPathPoints(from, to, edge.fromAnchor, edge.toAnchor)
+  // 结构化分支图使用经布局保证避障的直斜骨架线，其它场景仍走常规避障路由。
+  const frame = edge.sceneId && map[edge.sceneId]
+  if (
+    frame &&
+    frame.type === 'scene' &&
+    frame.spec.layout === 'fishbone' &&
+    edge.style.pathStyle === 'straight'
+  ) {
+    const fromPoint = base[0]!
+    const toPoint = base.at(-1)!
+    return [fromPoint, toPoint]
+  }
   const a = base[0]!,
     b = base.at(-1)!
   const points =

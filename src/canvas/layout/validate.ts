@@ -14,6 +14,7 @@ import type {
   SceneSpec,
   SequenceMessage,
   TimelineSpec,
+  GanttSpec,
 } from './types'
 
 export interface SceneValidationIssue {
@@ -86,8 +87,8 @@ function validateTimeline(raw: Record<string, unknown>): SceneSpecValidation {
   if (isIssue(note)) return { ok: false, issue: note }
 
   const events = raw.events
-  if (!Array.isArray(events) || events.length < 2 || events.length > 6) {
-    return { ok: false, issue: { path: '/events', message: 'events 必须是 2 到 6 项数组' } }
+  if (!Array.isArray(events) || events.length < 2 || events.length > 24) {
+    return { ok: false, issue: { path: '/events', message: 'events 必须是 2 到 24 项数组' } }
   }
   const parsedEvents: TimelineSpec['events'][number][] = []
   for (let index = 0; index < events.length; index += 1) {
@@ -105,7 +106,13 @@ function validateTimeline(raw: Record<string, unknown>): SceneSpecValidation {
         ? undefined
         : nonEmpty(event.title, `/events/${index}/title`, '事件标题', 40)
     if (isIssue(eventTitle)) return { ok: false, issue: eventTitle }
+    const phase =
+      event.phase === undefined || event.phase === ''
+        ? undefined
+        : nonEmpty(event.phase, '/events/' + index + '/phase', '阶段', 40)
+    if (isIssue(phase)) return { ok: false, issue: phase }
     parsedEvents.push({
+      ...(phase ? { phase } : {}),
       year,
       detail,
       ...(eventTitle === undefined ? {} : { title: eventTitle }),
@@ -537,11 +544,15 @@ function validateMindmapNodes(
         children = parsedChildren
       }
     }
+    if (record.highlight !== undefined && typeof record.highlight !== 'boolean') {
+      return { path: `${itemPath}/highlight`, message: 'highlight 必须是布尔值' }
+    }
 
     parsed.push({
       label,
       ...(detail === undefined ? {} : { detail }),
       ...(children === undefined ? {} : { children }),
+      ...(record.highlight === undefined ? {} : { highlight: record.highlight }),
     })
   }
   return parsed
@@ -564,13 +575,19 @@ function validateMindmap(raw: Record<string, unknown>): SceneSpecValidation {
 
   let layout: MindmapLayoutMode | undefined
   if (raw.layout !== undefined && raw.layout !== '') {
-    if (raw.layout !== 'balanced' && raw.layout !== 'right') {
+    if (
+      typeof raw.layout !== 'string' ||
+      !['balanced', 'right', 'fishbone', 'tree'].includes(raw.layout)
+    ) {
       return {
         ok: false,
-        issue: { path: '/layout', message: "layout 只支持 'balanced' 或 'right'" },
+        issue: {
+          path: '/layout',
+          message: "layout 只支持 'balanced'、'right'、'fishbone' 或 'tree'",
+        },
       }
     }
-    layout = raw.layout
+    layout = raw.layout as MindmapLayoutMode
   }
 
   const counter = { count: 0 }
@@ -586,6 +603,89 @@ function validateMindmap(raw: Record<string, unknown>): SceneSpecValidation {
     branches,
   }
   return { ok: true, spec }
+}
+
+function validateGantt(raw: Record<string, unknown>): SceneSpecValidation {
+  const title = nonEmpty(raw.title, '/title', '标题', 80)
+  if (isIssue(title)) return { ok: false, issue: title }
+  const subtitle =
+    raw.subtitle === undefined || raw.subtitle === ''
+      ? undefined
+      : nonEmpty(raw.subtitle, '/subtitle', '副标题', 120)
+  if (isIssue(subtitle)) return { ok: false, issue: subtitle }
+  if (!Number.isInteger(raw.weeks) || Number(raw.weeks) < 1 || Number(raw.weeks) > 24) {
+    return { ok: false, issue: { path: '/weeks', message: 'weeks 必须是 1 到 24 的整数' } }
+  }
+  if (!Array.isArray(raw.lanes) || raw.lanes.length < 1 || raw.lanes.length > 12) {
+    return { ok: false, issue: { path: '/lanes', message: 'lanes 必须是 1 到 12 项数组' } }
+  }
+  const lanes: GanttSpec['lanes'][number][] = []
+  let taskCount = 0
+  for (let laneIndex = 0; laneIndex < raw.lanes.length; laneIndex += 1) {
+    const lane = raw.lanes[laneIndex]
+    if (typeof lane !== 'object' || lane === null || Array.isArray(lane)) {
+      return { ok: false, issue: { path: `/lanes/${laneIndex}`, message: '泳道必须是对象' } }
+    }
+    const record = lane as Record<string, unknown>
+    const label = nonEmpty(record.label, `/lanes/${laneIndex}/label`, '泳道名称', 40)
+    if (isIssue(label)) return { ok: false, issue: label }
+    if (!Array.isArray(record.tasks) || record.tasks.length < 1 || record.tasks.length > 24) {
+      return {
+        ok: false,
+        issue: { path: `/lanes/${laneIndex}/tasks`, message: '每条泳道须有 1 到 24 个任务' },
+      }
+    }
+    const tasks: GanttSpec['lanes'][number]['tasks'][number][] = []
+    for (let taskIndex = 0; taskIndex < record.tasks.length; taskIndex += 1) {
+      const task = record.tasks[taskIndex]
+      const path = `/lanes/${laneIndex}/tasks/${taskIndex}`
+      if (typeof task !== 'object' || task === null || Array.isArray(task)) {
+        return { ok: false, issue: { path, message: '任务必须是对象' } }
+      }
+      const item = task as Record<string, unknown>
+      const taskLabel = nonEmpty(item.label, `${path}/label`, '任务名称', 80)
+      if (isIssue(taskLabel)) return { ok: false, issue: taskLabel }
+      if (
+        !Number.isInteger(item.start) ||
+        !Number.isInteger(item.end) ||
+        Number(item.start) < 1 ||
+        Number(item.end) < Number(item.start) ||
+        Number(item.end) > Number(raw.weeks)
+      ) {
+        return {
+          ok: false,
+          issue: { path, message: '任务 start/end 必须是范围内的有效周次，且 start 不得大于 end' },
+        }
+      }
+      if (item.milestone !== undefined && typeof item.milestone !== 'boolean') {
+        return {
+          ok: false,
+          issue: { path: `${path}/milestone`, message: 'milestone 必须是布尔值' },
+        }
+      }
+      tasks.push({
+        label: taskLabel,
+        start: Number(item.start),
+        end: Number(item.end),
+        ...(item.milestone === true ? { milestone: true } : {}),
+      })
+      taskCount += 1
+    }
+    lanes.push({ label, tasks })
+  }
+  if (taskCount > 96) {
+    return { ok: false, issue: { path: '/lanes', message: '甘特图总任务数不能超过 96 项' } }
+  }
+  return {
+    ok: true,
+    spec: {
+      template: 'gantt',
+      title,
+      weeks: Number(raw.weeks),
+      lanes,
+      ...(subtitle ? { subtitle } : {}),
+    },
+  }
 }
 
 /** 模型可能在引言后的第二条消息才开始编号。保留版本号、小数和正文中的普通数字。 */
@@ -655,6 +755,7 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
     return { ok: false, issue: { path: '/', message: 'scene 必须是对象' } }
   }
   const raw = input as Record<string, unknown>
+  if (raw.template === 'gantt') return validateGantt(raw)
   if (raw.template === 'sequence') return validateSequence(raw)
   if (
     raw.template !== 'mindmap' &&
@@ -669,7 +770,7 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
       issue: {
         path: '/template',
         message:
-          "template 只支持 'mindmap' / 'product-mindmap' / 'product-poster' / 'comparison-table' / 'timeline' / 'sequence' / 'editorial-poster'",
+          "template 只支持 'mindmap' / 'product-mindmap' / 'product-poster' / 'comparison-table' / 'timeline' / 'gantt' / 'sequence' / 'editorial-poster'",
       },
     }
   }

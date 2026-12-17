@@ -11,6 +11,7 @@ import { routeEdge, overlaps } from '../../canvas/layout/spatial'
 import { resolveConnectorPath, connectorLabelBox } from '../../canvas/renderer/connectorPath'
 import { createTempIdScope } from '../temp-id'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
+import { measureAutoSize } from '../builtin/create-elements-layout'
 
 function setup() {
   const store = createCanvasStore()
@@ -77,6 +78,147 @@ function allInSafeBounds(elements: readonly CanvasElement[]): boolean {
 }
 
 describe('create_elements · 自由创作声明式布局、自适应尺寸与防重叠', () => {
+  it('长文本按自然行数增长，不因固定高度上限裁切', () => {
+    const body = '阶段目标与检查动作：验证上线后每一轮反馈都完整进入复盘清单。'.repeat(48)
+    const text = measureAutoSize(
+      'text',
+      body,
+      undefined,
+      { fontSize: 16 },
+      { width: 220, height: 48 },
+    )
+    const shape = measureAutoSize(
+      'shape',
+      body,
+      'rectangle',
+      { fontSize: 16 },
+      { width: 220, height: 48 },
+    )
+    expect(text.width).toBe(380)
+    expect(text.height).toBeGreaterThan(200)
+    expect(shape.width).toBeGreaterThanOrEqual(220)
+    expect(shape.height).toBeGreaterThan(200)
+  })
+
+  it('纯文本元素创建后尺寸能容纳显式多行正文', async () => {
+    const { store, registry, ctx } = setup()
+    const body = '节点说明包含执行动作、完成标准与风险回退。'.repeat(18)
+    const result = await registry.execute(
+      call({
+        autoSize: true,
+        elements: [
+          {
+            kind: 'text',
+            tempId: 'tmp-long-note',
+            position: { x: 80, y: 100 },
+            size: { width: 220, height: 48 },
+            text: `${body}\n复核记录：逐项确认输出与约束。`,
+            style: { fontSize: 16, textAlign: 'left' },
+          },
+        ],
+      }),
+      ctx,
+    )
+
+    expect(result.ok).toBe(true)
+    const note = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'text' && element.text.includes('节点说明'),
+    )
+    expect(note?.type).toBe('text')
+    if (note?.type === 'text') {
+      expect(note.size.width).toBeGreaterThanOrEqual(220)
+      expect(note.size.height).toBeGreaterThan(200)
+      expect(note.text.endsWith('复核记录：逐项确认输出与约束。')).toBe(true)
+    }
+  })
+
+  it('带标题的背景容器把内部卡片放在标题带下方并包住全部内容', async () => {
+    const { store, registry, ctx } = setup()
+    const result = await registry.execute(
+      call({
+        autoSize: true,
+        avoidOverlap: false,
+        elements: [
+          {
+            kind: 'shape',
+            shapeKind: 'rectangle',
+            tempId: 'tmp-container',
+            position: { x: 100, y: 100 },
+            size: { width: 500, height: 140 },
+            text: '今晚就能落地 · 对应环境设计分支',
+            style: { fill: '#e8f2ec', stroke: '#49765d' },
+          },
+          {
+            kind: 'shape',
+            tempId: 'tmp-card-a',
+            position: { x: 112, y: 110 },
+            size: { width: 220, height: 58 },
+            text: '睡前开启手机灰阶',
+          },
+          {
+            kind: 'shape',
+            tempId: 'tmp-card-b',
+            position: { x: 344, y: 110 },
+            size: { width: 220, height: 58 },
+            text: '手机放在卧室门外',
+          },
+        ],
+      }),
+      ctx,
+    )
+    expect(result.ok).toBe(true)
+    const elements = Object.values(store.getDocument().elements)
+    const frame = elements.find(
+      (element) =>
+        element.id.startsWith('el-') && element.type === 'shape' && element.text.includes('今晚'),
+    )!
+    const children = elements.filter((element) => element !== frame)
+    expect(children.every((child) => child.position.y >= frame.position.y + 44)).toBe(true)
+    expect(
+      children.every(
+        (child) => child.position.y + child.size.height <= frame.position.y + frame.size.height - 8,
+      ),
+    ).toBe(true)
+  })
+
+  it('update_elements 改成长正文时同步扩展节点高度', async () => {
+    const { store, registry, ctx } = setup()
+    const created = await registry.execute(
+      call({
+        elements: [
+          {
+            kind: 'shape',
+            tempId: 'tmp-growing-card',
+            position: { x: 100, y: 100 },
+            size: { width: 180, height: 68 },
+            text: '阶段一',
+            style: { fontSize: 14 },
+          },
+        ],
+      }),
+      ctx,
+    )
+    expect(created.ok).toBe(true)
+    const card = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'shape' && element.text === '阶段一',
+    )!
+    const originalHeight = card.size.height
+    const body = '阶段目标、执行动作与上线检查：完整记录每一轮反馈，避免信息遗漏。'.repeat(24)
+    const updated = await registry.execute(
+      {
+        callId: 'call-update-long-text',
+        toolName: 'update_elements',
+        input: { updates: [{ elementId: card.id, text: body }] },
+      },
+      ctx,
+    )
+    expect(updated.ok).toBe(true)
+    const next = store.getDocument().elements[card.id]!
+    expect(next.size.height).toBeGreaterThan(originalHeight)
+    expect(next.size.height).toBeGreaterThan(200)
+    if (next.type === 'shape' || next.type === 'text') expect(next.text).toBe(body)
+  })
+
   it('layered-lr 支持省略 position/size、混合图形与连线标签，自动分层且零重叠', async () => {
     const { store, registry, ctx } = setup()
     const input = {

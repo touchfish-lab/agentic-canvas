@@ -110,9 +110,9 @@ export const createElementsTool: ToolDefinition = {
       },
       insertMode: {
         type: 'string',
-        enum: ['roadmap', 'swimlane'],
+        enum: ['roadmap', 'swimlane', 'branch'],
         description:
-          '在已有图上插入，省略 layout、position 和 size。roadmap 提供一个 shape 和可选的一条 text 批注，自动拆分主线并顺延后续列。swimlane 按原单元格分别向下展开详情并顺延后续行。',
+          '在已有图上插入，省略 layout、position 和 size。roadmap 提供一个 shape 和可选的一条 text 批注，自动拆分主线，插入周与后继起始周相同时按插入区间顺延后续周次，单周标记沿用后继周期。swimlane 按原单元格分别向下展开详情并顺延后续行。branch 为每个节点提供所属父节点 anchorId，系统在父节点附近寻找无碰撞位置。',
       },
       elements: {
         type: 'array',
@@ -143,7 +143,7 @@ export const createElementsTool: ToolDefinition = {
             anchorId: {
               type: 'string',
               description:
-                '真实 ID。局部编辑指定附注所对应的 @ 节点。roadmap 在锚点右侧插入，锚点保持原位。如第 6 周结束时插单，选覆盖该周的 W5-6。swimlane 各行指定同一阶段列的原单元格，整列一次提交。',
+                '真实 ID。局部编辑指定附注所对应的 @ 节点。roadmap 在锚点右侧插入，锚点保持原位。如第 6 周结束时插单，选覆盖该周的 W5-6。swimlane 各行指定同一阶段列的原单元格，整列一次提交。branch 指定新增分支的所属父节点。',
             },
             position: {
               type: 'object',
@@ -485,7 +485,7 @@ function parseAndValidate(
             ...FLOW_STYLES[role as keyof typeof FLOW_STYLES],
           }
     const effectiveStyle: Record<string, unknown> = { ...defaults, ...style }
-    if (kind === 'shape' && hasExplicitSize && typeof text === 'string')
+    if (kind !== 'connector' && hasExplicitSize && typeof text === 'string')
       size = fitCard(
         size,
         text,
@@ -733,24 +733,25 @@ function prepareBatch(
     const placement = placeLocalNotes(drafts, call.input.elements, existing, ctx.mentionScope)
     return { ...placement, updates: [] }
   }
-  // 手写坐标先测量再为旧行预留空间，最后才做显式请求的整批避让。
-  const issue = applyCreateElementsLayout(drafts, {
-    layout,
-    columns,
-    autoSize,
-    avoidOverlap: layout !== 'none' && avoidOverlap,
-    existingElements: existing,
-  })
-  if (issue || layout !== 'none') return { issue, updates: [] }
   const nodes = Object.values(existing)
-  const duplicate = duplicatePartitionTitle([
-    ...nodes.filter((n) => !n.sceneId && (n.type === 'shape' || n.type === 'text')),
-    ...drafts.flatMap((draft, draftIndex) =>
-      draft.kind === 'connector'
-        ? []
-        : [{ ...draft, type: draft.kind, shapeKind: draft.shapeKind ?? 'rectangle', draftIndex }],
-    ),
-  ])
+  const duplicate =
+    layout === 'none'
+      ? duplicatePartitionTitle([
+          ...nodes.filter((n) => !n.sceneId && (n.type === 'shape' || n.type === 'text')),
+          ...drafts.flatMap((draft, draftIndex) =>
+            draft.kind === 'connector'
+              ? []
+              : [
+                  {
+                    ...draft,
+                    type: draft.kind,
+                    shapeKind: draft.shapeKind ?? 'rectangle',
+                    draftIndex,
+                  },
+                ],
+          ),
+        ])
+      : undefined
   if (duplicate !== undefined) {
     return {
       issue: {
@@ -760,6 +761,15 @@ function prepareBatch(
       updates: [],
     }
   }
+  // 手写坐标先测量再为旧行预留空间，最后才做显式请求的整批避让。
+  const issue = applyCreateElementsLayout(drafts, {
+    layout,
+    columns,
+    autoSize,
+    avoidOverlap: layout !== 'none' && avoidOverlap,
+    existingElements: existing,
+  })
+  if (issue || layout !== 'none') return { issue, updates: [] }
   if (call.input.avoidOverlap === false) return { issue: null, updates: [] }
   const added = drafts.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
   const insertion = planInsertion(drafts, call.input, nodes)

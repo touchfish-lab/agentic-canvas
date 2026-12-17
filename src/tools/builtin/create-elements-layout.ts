@@ -5,7 +5,7 @@ import {
   foldedCell,
   WORKSPACE_RATIO,
 } from '../../canvas/layout/compactGrid'
-import { fitCard } from '../../canvas/layout/measure'
+import { containerTitleHeight, fitCard } from '../../canvas/layout/measure'
 /**
  * create_elements 自由建图护航引擎：
  * 1. 按文本与图形种类自动测算可读节点尺寸（autoSize）；
@@ -85,33 +85,35 @@ export function measureAutoSize(
     width = isHeader
       ? clamp(Math.ceil(maxParagraphPx + 36), 160, 960)
       : clamp(Math.ceil(maxParagraphPx + 28), 110, 380)
+    if (explicitSize !== undefined) width = Math.max(width, explicitSize.width)
     const usable = Math.max(40, width - 16)
     const lines = paragraphs.reduce(
       (sum, line) => sum + Math.max(1, Math.ceil((visualEmWidth(line) * fontSize) / usable)),
       0,
     )
-    height = clamp(Math.ceil(lines * fontSize * 1.45 + 14), 30, 200)
+    height = Math.max(30, Math.ceil(lines * fontSize * 1.45 + 14))
   } else {
-    const baseW = clamp(Math.ceil(maxParagraphPx + 36), 124, 272)
-    const usable = Math.max(40, baseW - 20)
+    const measuredWidth = clamp(Math.ceil(maxParagraphPx + 36), 124, 272)
+    width = Math.max(measuredWidth, explicitSize?.width ?? 0)
+    const usable = Math.max(40, width - 20)
     const lines = paragraphs.reduce(
       (sum, line) => sum + Math.max(1, Math.ceil((visualEmWidth(line) * fontSize) / usable)),
       0,
     )
-    const baseH = clamp(Math.ceil(lines * fontSize * 1.42 + 22), 46, 156)
+    const baseH = Math.max(46, Math.ceil(lines * fontSize * 1.42 + 22))
 
     if (shapeKind === 'diamond') {
       // 菱形内接矩形在上下 1/4 处宽度减半，需留足外扩比例避免文字贴边
-      width = clamp(Math.ceil(baseW * 1.52), 148, 280)
-      height = clamp(Math.ceil(baseH * 1.46), 82, 160)
+      width = Math.max(clamp(Math.ceil(measuredWidth * 1.52), 148, 280), width)
+      height = Math.max(82, Math.ceil(baseH * 1.46))
     } else if (shapeKind === 'circle') {
-      width = clamp(Math.ceil(baseW * 1.12), 112, 230)
-      height = clamp(Math.ceil(baseH * 1.18), 64, 150)
+      width = Math.max(clamp(Math.ceil(measuredWidth * 1.12), 112, 230), width)
+      height = Math.max(64, Math.ceil(baseH * 1.18))
     } else if (shapeKind === 'triangle' || shapeKind === 'star') {
-      width = clamp(Math.ceil(baseW * 1.22), 124, 240)
-      height = clamp(Math.ceil(baseH * 1.25), 72, 150)
+      width = Math.max(clamp(Math.ceil(measuredWidth * 1.22), 124, 240), width)
+      height = Math.max(72, Math.ceil(baseH * 1.25))
     } else {
-      width = baseW
+      width = Math.max(measuredWidth, width)
       height = baseH
     }
   }
@@ -863,6 +865,61 @@ function strictlyContains(outer: Box, inner: Box): boolean {
   )
 }
 
+/** 把带标题的背景容器与内部内容分层，避免子卡覆盖容器标题。 */
+function layoutContainerTitles(nodes: readonly MutableLayoutDraft[]): void {
+  const candidates = nodes.filter(
+    (node) =>
+      node.kind === 'shape' &&
+      node.shapeKind === 'rectangle' &&
+      Boolean(node.text?.trim()) &&
+      nodes.some(
+        (child) =>
+          child !== node &&
+          child.kind !== 'connector' &&
+          strictlyContains(
+            { ...node.position, ...node.size },
+            { ...child.position, ...child.size },
+          ),
+      ),
+  )
+  const directChildren = new Map<MutableLayoutDraft, MutableLayoutDraft[]>()
+  for (const child of nodes) {
+    if (child.kind === 'connector') continue
+    const parent = candidates
+      .filter(
+        (candidate) =>
+          candidate !== child &&
+          strictlyContains(
+            { ...candidate.position, ...candidate.size },
+            { ...child.position, ...child.size },
+          ),
+      )
+      .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)[0]
+    if (parent) directChildren.set(parent, [...(directChildren.get(parent) ?? []), child])
+  }
+  function shiftGroup(node: MutableLayoutDraft, dy: number) {
+    node.position = { ...node.position, y: node.position.y + dy }
+    for (const child of directChildren.get(node) ?? []) shiftGroup(child, dy)
+  }
+  // 先扩内层，再把同一容器内的内容一起下移，保留原来的行间距。
+  const frames = [...directChildren.keys()].sort(
+    (a, b) => a.size.width * a.size.height - b.size.width * b.size.height,
+  )
+  for (const frame of frames) {
+    const fontSize = Number(frame.style.fontSize) || 14
+    const contentTop =
+      frame.position.y + 12 + containerTitleHeight(fontSize, frame.text ?? '', frame.size.width)
+    const children = directChildren.get(frame)!
+    const dy = contentTop - Math.min(...children.map((child) => child.position.y))
+    if (dy > 0) for (const child of children) shiftGroup(child, dy)
+    const contentBottom = Math.max(
+      frame.position.y + frame.size.height,
+      ...children.map((child) => child.position.y + child.size.height + 12),
+    )
+    frame.size = { ...frame.size, height: contentBottom - frame.position.y }
+  }
+}
+
 function hasAnyNodeOverlap(
   nodes: readonly MutableLayoutDraft[],
   existingBoxes: readonly Box[],
@@ -1077,6 +1134,8 @@ export function applyCreateElementsLayout(
       if (headers.length > 0) placeHeaders(headers, stageW)
     }
   }
+
+  layoutContainerTitles(nonConnectors)
 
   // 3. 防重叠推开（自然向无限画布下方/外侧舒展，绝不硬夹反撞）
   if (options.avoidOverlap) {

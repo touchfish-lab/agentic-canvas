@@ -22,6 +22,11 @@ export interface InsertionPlan {
 const aligned = (a: number, b: number) => Math.abs(a - b) <= 3
 const right = (node: Node) => node.position.x + node.size.width
 const bottom = (node: Node) => node.position.y + node.size.height
+const boxCenterDistance = (a: Node, b: Node) =>
+  Math.hypot(
+    a.position.x + a.size.width / 2 - (b.position.x + b.size.width / 2),
+    a.position.y + a.size.height / 2 - (b.position.y + b.size.height / 2),
+  )
 const timed = (node: { text?: string }) =>
   /^(?:W\s*\d+|第\s*\d+\s*周|Q[1-4]|\d{4}年)/i.test(node.text?.trim() ?? '')
 
@@ -51,6 +56,144 @@ function finish(
     occupied.push(box)
   }
   return { issue: null, updates, split }
+}
+
+/** 将追加分支放在锚点附近最先可用的方向，保留已有图元坐标。 */
+function insertBranches(all: CanvasElement[], drafts: Draft[], anchors: unknown[]): InsertionPlan {
+  if (drafts.some((draft) => draft.kind === 'connector'))
+    return reject('分支插入只放置节点，连线请在创建后用 connect_elements 建立。')
+  const nodes = all.filter(
+    (node): node is ShapeElement | Extract<CanvasElement, { type: 'text' }> =>
+      node.type === 'shape' || node.type === 'text',
+  )
+  if (anchors.length !== drafts.length || anchors.some((anchor) => typeof anchor !== 'string'))
+    return reject('每个追加节点都需用 anchorId 指定所属父节点。', '/elements')
+
+  const moves: Moves = new Map()
+  const placements: Draft[] = []
+  for (const [index, draft] of drafts.entries()) {
+    const anchor = nodes.find((node) => node.id === anchors[index])
+    if (!anchor)
+      return reject(
+        '未找到追加分支的 anchorId，请使用现有父节点真实 ID。',
+        '/elements/' + index + '/anchorId',
+      )
+    if (!draft.hasExplicitSize)
+      draft.size = fitCard(
+        { width: Math.max(180, anchor.size.width), height: draft.size.height },
+        draft.text ?? '',
+        draft.shapeKind === 'diamond',
+        typeof draft.style.fontSize === 'number' ? draft.style.fontSize : 14,
+      )
+    const candidates = [
+      { x: right(anchor) + 48, y: anchor.position.y },
+      { x: anchor.position.x, y: bottom(anchor) + 36 },
+      { x: anchor.position.x - draft.size.width - 48, y: anchor.position.y },
+      { x: anchor.position.x, y: anchor.position.y - draft.size.height - 36 },
+    ]
+    const occupied: Node[] = [...nodes.filter((node) => node !== anchor), ...placements]
+    const position = candidates
+      .sort(
+        (a, b) =>
+          boxCenterDistance({ position: a, size: draft.size }, anchor) -
+          boxCenterDistance({ position: b, size: draft.size }, anchor),
+      )
+      .find((candidate) =>
+        occupied.every((node) => !overlaps(node, { position: candidate, size: draft.size })),
+      )
+    if (!position)
+      return reject(
+        '父节点四周均被占用，未写入分支。请先整理父节点附近空间后重试。',
+        '/elements/' + index + '/anchorId',
+      )
+    draft.position = position
+    placements.push(draft)
+  }
+  return finish(all, placements, moves)
+}
+
+// 仅改写开头的周次，保留交付说明、版本号与原有分隔符。
+const weekRange = /^(W\s*)(\d+)(?:([ \t]*[-–—~至][ \t]*W?)(\d+))?(?!\d)/i
+
+/** 插单占用原后继的周次时，把有向主线展开成单行，避免下游阶段折回。 */
+function rescheduleWeeks(
+  all: CanvasElement[],
+  cards: CanvasElement[],
+  drafts: Draft[],
+  anchor: ShapeElement,
+  next: ShapeElement,
+  split: NonNullable<InsertionPlan['split']>,
+  shift: number,
+) {
+  const { milestone, edge } = split
+  const note = drafts.find((d) => d.kind === 'text')
+  const links = all.filter((n): n is ConnectorElement => n.type === 'connector' && !n.sceneId)
+  const tail: ShapeElement[] = []
+  const seen = new Set([anchor.id])
+  let current: ShapeElement | undefined = next
+  while (current) {
+    if (seen.has(current.id)) return reject('路线图存在回环，请确认主线方向。')
+    seen.add(current.id)
+    tail.push(current)
+    const currentId: string = current.id
+    const targets = new Set(links.filter((e) => e.fromId === currentId).map((e) => e.toId))
+    const following: ShapeElement[] = cards.filter(
+      (n): n is ShapeElement => n.type === 'shape' && targets.has(n.id) && weekRange.test(n.text),
+    )
+    if (following.length > 1) return reject('下游有多条周次分支，请确认主线。')
+    current = following[0]
+  }
+  const moves: Moves = new Map()
+  const gap = (label?: string) =>
+    Math.max(40, connectorLabelBox(anchor.position, label ?? '').width + 16)
+  const x = right(anchor) + gap(edge.text)
+  const y = anchor.position.y
+  milestone.position = { x, y }
+  const annotations = cards.filter((n) => n.type === 'text')
+  const above = (node: ShapeElement) =>
+    annotations.find(
+      (n) =>
+        aligned(n.position.x, node.position.x) &&
+        bottom(n) <= node.position.y &&
+        node.position.y - bottom(n) <= 64,
+    )
+  const upper = above(anchor)
+  if (note)
+    note.position = { x, y: upper ? bottom(upper) - note.size.height : bottom(milestone) + 24 }
+  let left = x + Math.max(milestone.size.width, note?.size.width ?? 0) + 40
+  const updates: InsertionPlan['updates'] = []
+  for (const [i, node] of tail.entries()) {
+    moves.set(node, { x: left, y })
+    const attached =
+      above(node) ??
+      annotations.find(
+        (n) =>
+          aligned(n.position.x, node.position.x) &&
+          n.position.y >= bottom(node) &&
+          n.position.y - bottom(node) <= 64 &&
+          !tail.some((other) => above(other) === n),
+      )
+    if (attached) moves.set(attached, { x: left, y: y + attached.position.y - node.position.y })
+    const edges = links.filter((e) => e.fromId === node.id && e.toId === tail[i + 1]?.id)
+    for (const e of edges)
+      updates.push({ id: e.id, type: 'connector', data: { fromAnchor: 'right', toAnchor: 'left' } })
+    left +=
+      Math.max(node.size.width, attached?.size.width ?? 0) +
+      Math.max(40, ...edges.map((e) => gap(e.text)))
+  }
+  const plan = finish(all, drafts, moves, split)
+  if (plan.issue) return plan
+  for (const update of plan.updates) {
+    const node = tail.find((n) => n.id === update.id)
+    if (node)
+      update.data.text = node.text.replace(
+        weekRange,
+        (_, prefix, start, sep, end) =>
+          prefix + (Number(start) + shift) + (end ? sep + (Number(end) + shift) : ''),
+      )
+  }
+  plan.updates.push(...updates)
+  return plan
 }
 
 /** 从主线出边确定行进方向，只在当前行向右腾出一列。 */
@@ -85,7 +228,15 @@ function insertMilestone(
     .filter((n) => aligned(n.position.y, anchor.position.y))
     .sort((a, b) => a.position.x - b.position.x)
   const outgoing = links.filter((e) => e.fromId === anchor.id)
-  const successors = explicit ? row.filter((n) => outgoing.some((e) => e.toId === n.id)) : []
+  const weekTargets = shapes.filter(
+    (n) => weekRange.test(n.text) && outgoing.some((e) => e.toId === n.id),
+  )
+  const successors =
+    explicit && weekTargets.length
+      ? weekTargets
+      : explicit
+        ? row.filter((n) => outgoing.some((e) => e.toId === n.id))
+        : []
   if (explicit && !successors.length) {
     // 没有同行出边时，才允许沿明确向下的折返边继续。
     const downward = outgoing.filter((e) => e.fromAnchor === 'bottom' && e.toAnchor === 'top')
@@ -108,6 +259,35 @@ function insertMilestone(
   const continuation = edges.find((e) => e !== edge && !e.text)
   if (edges.length > 2 || (edges.length === 2 && !continuation) || linked(next, anchor).length)
     return reject('里程碑间存在多条或反向连线，请先确认主线方向。')
+  if (!milestone.hasExplicitSize)
+    milestone.size = fitCard(
+      { width: Math.max(anchor.size.width, milestone.size.width), height: anchor.size.height },
+      milestone.text!,
+      milestone.shapeKind === 'diamond',
+      typeof milestone.style.fontSize === 'number' ? milestone.style.fontSize : 14,
+    )
+  const insertedWeek = milestone.text?.match(weekRange)
+  const nextWeek = next.text.match(weekRange)
+  if (
+    explicit &&
+    edge &&
+    insertedWeek &&
+    nextWeek &&
+    Number(insertedWeek[2]) === Number(nextWeek[2])
+  ) {
+    const end = insertedWeek[4] ?? nextWeek[4] ?? nextWeek[2]
+    const shift = Number(end) - Number(insertedWeek[2]) + 1
+    if (shift < 1) return reject('插单的结束周不能早于起始周。')
+    return rescheduleWeeks(
+      all,
+      cards,
+      drafts,
+      anchor,
+      next,
+      { edge, continuation, milestone, reversed: false, turnsDown: false },
+      shift,
+    )
+  }
   // 折返点先沿本行的来向插入，再从新增节点向下连到原有下一行。
   const turnsDown = !row.includes(next)
   const incoming = turnsDown ? row.filter((n) => linked(n, anchor).length) : []
@@ -121,13 +301,6 @@ function insertMilestone(
   const labeledGap = Math.max(gap, label.width + 16)
   const x = turnsDown && reversed ? anchor.position.x : right(left) + (reversed ? gap : labeledGap)
   milestone.position = { x, y: anchor.position.y }
-  if (!milestone.hasExplicitSize)
-    milestone.size = fitCard(
-      { width: Math.max(anchor.size.width, milestone.size.width), height: anchor.size.height },
-      milestone.text!,
-      milestone.shapeKind === 'diamond',
-      typeof milestone.style.fontSize === 'number' ? milestone.style.fontSize : 14,
-    )
   // 折行图批注统一放在里程碑上方。行间上下等距时，下方文字属于下一行。
   const above = (node: ShapeElement) =>
     cards.find(
@@ -312,6 +485,7 @@ export function planInsertion(
   if (!mode && (drafts.length !== 1 || drafts[0]!.kind !== 'shape' || !timed(drafts[0]!))) return
   const cards = layoutCards(all.filter((n) => !n.sceneId))
   const anchors = Array.isArray(input.elements) ? input.elements.map((item) => item.anchorId) : []
+  if (mode === 'branch') return insertBranches(all, drafts, anchors)
   if (mode === 'swimlane') return expandLanes(all, cards, drafts, anchors)
   // 一对里程碑和附注共用一个前驱，允许提供在任一项上。
   const anchor = anchors.find((id) => id !== undefined)

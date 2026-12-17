@@ -1,3 +1,4 @@
+import { layoutBranchDiagram } from './branchDiagrams'
 /**
  * mindmap: 通用多层级思维导图确定性布局引擎。
  *
@@ -142,11 +143,10 @@ function measureBoxHeight(
   boxWidth: number,
   fontSize: number,
   minHeight: number,
-  maxHeight: number,
 ): number {
   const lines = estimateLines(text, boxWidth, fontSize)
   const needed = Math.ceil(lines * fontSize * 1.42 + 16)
-  return Math.max(minHeight, Math.min(maxHeight, needed))
+  return Math.max(minHeight, needed)
 }
 
 function formatNodeText(node: MindmapNode, includeChildrenInline = false): string {
@@ -249,7 +249,7 @@ function layoutWing(
     if (rawChildren.length === 0) {
       const text = formatNodeText(entry.branch)
       const width = metrics.hasChildren ? metrics.l1Width : metrics.l1Width
-      const height = measureBoxHeight(text, width, 13.5, 44, 118)
+      const height = measureBoxHeight(text, width, 13.5, 44)
       return {
         entry,
         l1Text: text,
@@ -262,11 +262,11 @@ function layoutWing(
     const childMetrics = rawChildren.map((child) => {
       // 双翼模式下若存在三级节点，将其精炼折入二级卡正文中避免横向越界
       const text = formatNodeText(child, true)
-      const height = measureBoxHeight(text, metrics.l2Width, 12, 34, 68)
+      const height = measureBoxHeight(text, metrics.l2Width, 12, 34)
       return { node: child, text, height }
     })
     const l1Text = formatNodeText(entry.branch)
-    const l1Height = measureBoxHeight(l1Text, metrics.l1Width, 13.5, 44, 86)
+    const l1Height = measureBoxHeight(l1Text, metrics.l1Width, 13.5, 44)
     const childrenTotal =
       childMetrics.reduce((sum, item) => sum + item.height, 0) +
       Math.max(0, childMetrics.length - 1) * leafGapBase
@@ -490,21 +490,21 @@ function layoutRightTree(
 
   const blocks: L1Block[] = entries.map((entry) => {
     const l1Text = formatNodeText(entry.branch)
-    const l1Height = measureBoxHeight(l1Text, l1Width, 14, 40, 64)
+    const l1Height = measureBoxHeight(l1Text, l1Width, 14, 40)
     const l2Raw = entry.branch.children ?? []
     if (l2Raw.length === 0) {
       return { entry, l1Text, l1Height, l2Blocks: [], height: l1Height }
     }
     const l2Blocks: L2Block[] = l2Raw.map((l2) => {
       const l2Text = formatNodeText(l2)
-      const l2Height = measureBoxHeight(l2Text, l2Width, 13, 34, 56)
+      const l2Height = measureBoxHeight(l2Text, l2Width, 13, 34)
       const l3Raw = l2.children ?? []
       if (l3Raw.length === 0) {
         return { node: l2, text: l2Text, l2Height, l3Items: [], height: l2Height }
       }
       const l3Items = l3Raw.map((l3) => {
         const l3Text = formatNodeText(l3)
-        return { text: l3Text, height: measureBoxHeight(l3Text, l3Width, 12, 28, 46) }
+        return { text: l3Text, height: measureBoxHeight(l3Text, l3Width, 12, 28) }
       })
       const l3Sum =
         l3Items.reduce((sum, item) => sum + item.height, 0) +
@@ -667,12 +667,12 @@ function estimateWingNaturalHeight(
   entries.forEach((entry, idx) => {
     const children = entry.branch.children ?? []
     if (children.length === 0) {
-      total += measureBoxHeight(formatNodeText(entry.branch), l1Width, 13.5, 44, 118)
+      total += measureBoxHeight(formatNodeText(entry.branch), l1Width, 13.5, 44)
     } else {
-      const l1H = measureBoxHeight(formatNodeText(entry.branch), l1Width, 13.5, 44, 86)
+      const l1H = measureBoxHeight(formatNodeText(entry.branch), l1Width, 13.5, 44)
       const childSum =
         children.reduce(
-          (sum, child) => sum + measureBoxHeight(formatNodeText(child, true), l2Width, 12, 38, 72),
+          (sum, child) => sum + measureBoxHeight(formatNodeText(child, true), l2Width, 12, 38),
           0,
         ) +
         Math.max(0, children.length - 1) * leafGap
@@ -684,6 +684,7 @@ function estimateWingNaturalHeight(
 }
 
 export function layoutMindmap(spec: MindmapSpec): SceneLayout {
+  if (spec.layout === 'fishbone' || spec.layout === 'tree') return layoutBranchDiagram(spec)
   const elements: CanvasElement[] = []
 
   const hasSubtitle = spec.subtitle !== undefined && spec.subtitle !== ''
@@ -703,7 +704,7 @@ export function layoutMindmap(spec: MindmapSpec): SceneLayout {
   // 动态画幅：常规中小型导图保持 1200×800；高密度多分支多叶导图随内容自动舒展扩张
   const canvasWidth = effectiveLayout === 'balanced' && totalLeafCount > 20 ? 1440 : CANVAS_WIDTH
   const rootWidth = Math.max(134, Math.min(168, Math.ceil(visualEmWidth(spec.root) * 16.5 + 32)))
-  const rootHeight = measureBoxHeight(spec.root, rootWidth, 16, 52, 68)
+  const rootHeight = measureBoxHeight(spec.root, rootWidth, 16, 52)
 
   if (effectiveLayout === 'right') {
     const naturalH = estimateWingNaturalHeight(entries, 210, 420)
@@ -768,7 +769,7 @@ export function layoutMindmap(spec: MindmapSpec): SceneLayout {
   const leftNaturalH = estimateWingNaturalHeight(left, leftL1Width, leftL2Width)
   const maxNaturalH = Math.max(rightNaturalH, leftNaturalH)
   const canvasHeight =
-    totalLeafCount > 20 && graphTop + maxNaturalH + 40 > CANVAS_HEIGHT
+    graphTop + maxNaturalH + 40 > CANVAS_HEIGHT
       ? Math.ceil((graphTop + maxNaturalH + 44) / 40) * 40
       : CANVAS_HEIGHT
   const graphHeight = canvasHeight - 30 - graphTop

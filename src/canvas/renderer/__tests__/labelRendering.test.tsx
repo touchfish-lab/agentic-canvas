@@ -108,3 +108,36 @@ it('旧卡片切换行数和缩放时保留换行样式，远景正文按空间�
   rerender(at('标题<BR>本地开发与国产算力注记', 0.2, 130))
   expect(label.textContent).toBe('标题')
 })
+
+it('来源与象限标签中的 HTML 字符引用按文字语义渲染', () => {
+  const make = (scale: number) => {
+    const element: ShapeElement = {
+      type: 'shape',
+      id: 'entity-label',
+      shapeKind: 'rectangle',
+      position: { x: 0, y: 0 },
+      size: { width: 260, height: 52 },
+      text: '资料来源 A &gt; B',
+      style: { fontSize: 14 },
+    }
+    return (
+      <svg>
+        <ElementView
+          element={element}
+          elements={{ 'entity-label': element }}
+          highlighted={false}
+          focused={false}
+          lod={resolveLod(scale)}
+          viewportScale={scale}
+        />
+      </svg>
+    )
+  }
+  const { container, rerender } = render(make(1))
+  const label = container.querySelector<HTMLElement>('[data-role="element-label"]')!
+  expect(label.textContent).toBe('资料来源 A > B')
+  for (const scale of [0.4, 0.2]) {
+    rerender(make(scale))
+    expect(label.textContent).toBe('资料来源 A > B')
+  }
+})

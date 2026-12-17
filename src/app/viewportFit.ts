@@ -195,6 +195,53 @@ export function resolveSafeArea(
   }
 }
 
+export type ViewportFitOverlayEdge = 'left' | 'right' | 'top' | 'bottom'
+
+export interface ViewportFitOverlay {
+  readonly bounds: BoundingBox
+  readonly edge: ViewportFitOverlayEdge
+}
+
+/** 从适应视口区域中扣除遮挡图表的舞台浮层。 */
+export function resolveViewportFitArea(
+  stageRect: BoundingBox,
+  paddingTop: number,
+  paddingBottom: number,
+  overlays: readonly ViewportFitOverlay[],
+): BoundingBox {
+  let left = stageRect.x
+  let right = boxRight(stageRect)
+  let top = stageRect.y + (Number.isFinite(paddingTop) ? Math.max(0, paddingTop) : 0)
+  let bottom =
+    boxBottom(stageRect) - (Number.isFinite(paddingBottom) ? Math.max(0, paddingBottom) : 0)
+
+  for (const overlay of overlays) {
+    const box = overlay.bounds
+    if (
+      !isValidBox(box) ||
+      box.width <= 0 ||
+      box.height <= 0 ||
+      box.x >= boxRight(stageRect) ||
+      boxRight(box) <= stageRect.x ||
+      box.y >= boxBottom(stageRect) ||
+      boxBottom(box) <= stageRect.y
+    )
+      continue
+
+    if (overlay.edge === 'left') left = Math.max(left, boxRight(box))
+    else if (overlay.edge === 'right') right = Math.min(right, box.x)
+    else if (overlay.edge === 'top') top = Math.max(top, boxBottom(box))
+    else bottom = Math.min(bottom, box.y)
+  }
+
+  return {
+    x: left,
+    y: top,
+    width: Math.max(1, right - left),
+    height: Math.max(1, bottom - top),
+  }
+}
+
 /** 按画板适配的缩放下限保底值，与原 useCanvasScale 实现一致 */
 const ARTBOARD_FIT_MIN_SCALE = 0.1
 

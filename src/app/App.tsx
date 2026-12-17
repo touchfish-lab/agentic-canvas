@@ -182,6 +182,7 @@ import {
 import type { AttributedTransaction } from '../shared/transaction'
 import {
   resolveSafeArea,
+  resolveViewportFitArea,
   centerViewportOnBox,
   collectContentBox,
   fitArtboardScale,
@@ -193,6 +194,7 @@ import {
   type ContentFitResult,
   type StageLayout,
   type PanLimits,
+  type ViewportFitOverlayEdge,
 } from './viewportFit'
 import { READABLE_SCALE_FLOOR } from './viewportLayout'
 import { loadDrawerOpen, saveDrawerOpen } from './drawerPreference'
@@ -955,16 +957,14 @@ function collectStageOccluders(stage: HTMLElement): BoundingBox[] {
 }
 
 const FIT_OVERLAYS =
-  '.shortcuts-hint-toast,.canvas-minimap,.minimap-collapsed-btn,.floating-toolbar,.zoom-pill,.workbench-drawer,.canvas-command-bar,.change-receipt-bar,.selection-toolbar'
+  '.shortcuts-hint-toast,.canvas-minimap,.minimap-collapsed-btn,.floating-toolbar,.zoom-pill,.workbench-drawer,.canvas-command-bar,.change-receipt-bar,.selection-toolbar,.health-capsule'
 const FIT_MARGIN = 14
 
 function measureFitArea(stage: HTMLElement): BoundingBox {
   const rect = stage.getBoundingClientRect()
-  let { left, right, top, bottom } = rect
   const style = window.getComputedStyle(stage)
-  top += Number.parseFloat(style.paddingTop) || 0
-  bottom -= Number.parseFloat(style.paddingBottom) || 0
   const shell = stage.closest('.workspace-body') ?? stage
+  const overlays: { readonly bounds: BoundingBox; readonly edge: ViewportFitOverlayEdge }[] = []
   for (const node of shell.querySelectorAll(FIT_OVERLAYS)) {
     const box = node.getBoundingClientRect()
     if (
@@ -976,16 +976,26 @@ function measureFitArea(stage: HTMLElement): BoundingBox {
       box.bottom <= rect.top
     )
       continue
-    if (node.matches('.floating-toolbar')) left = Math.max(left, box.right)
-    else if (node.matches('.workbench-drawer'))
-      right = Math.min(right, box.left, rect.right - box.width)
-    else if (
-      node.matches('.canvas-command-bar,.canvas-minimap,.minimap-collapsed-btn,.change-receipt-bar')
-    )
-      bottom = Math.min(bottom, box.top)
-    else top = Math.max(top, box.bottom)
+    const edge: ViewportFitOverlayEdge = node.matches('.floating-toolbar')
+      ? 'left'
+      : node.matches('.workbench-drawer')
+        ? 'right'
+        : node.matches(
+              '.canvas-command-bar,.canvas-minimap,.minimap-collapsed-btn,.change-receipt-bar',
+            )
+          ? 'bottom'
+          : 'top'
+    overlays.push({
+      bounds: { x: box.left, y: box.top, width: box.width, height: box.height },
+      edge,
+    })
   }
-  return { x: left, y: top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) }
+  return resolveViewportFitArea(
+    { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+    Number.parseFloat(style.paddingTop),
+    Number.parseFloat(style.paddingBottom),
+    overlays,
+  )
 }
 
 function measureContentFit(

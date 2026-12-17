@@ -86,7 +86,7 @@ describe('create_scene × 真实 CanvasStore', () => {
     expect(registry.list().map((tool) => tool.name)).toContain('create_scene')
   })
 
-  it('已有元素与场景区域重叠时拒绝, 不覆盖旧内容', async () => {
+  it('已有元素占用默认区域时将完整场景放到旧内容下方', async () => {
     const { registry, store, ctx } = setup()
     const create = await registry.execute(
       {
@@ -109,14 +109,25 @@ describe('create_scene × 真实 CanvasStore', () => {
     expect(create.ok).toBe(true)
     const before = store.getDocument()
 
+    const preview = await registry.dryRun(call(input), ctx)
+    expect(preview.kind).toBe('plan')
     const result = await registry.execute(call(input), ctx)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.message).toContain('重叠')
-    expect(store.getDocument()).toBe(before)
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
+    const after = store.getDocument()
+    const oldElement = after.elements[Object.keys(before.elements)[0]!]!
+    const scene = Object.values(after.elements).find((element) => element.type === 'scene')!
+    expect(oldElement).toEqual(before.elements[oldElement.id])
+    expect(scene.position.y).toBeGreaterThan(oldElement.position.y + oldElement.size.height)
+    for (const childId of result.affectedIds) {
+      const child = after.elements[childId]!
+      if (child.type === 'connector') continue
+      expect(child.position.y).toBeGreaterThan(oldElement.position.y + oldElement.size.height)
+    }
+    expect(store.getSnapshot().transactions).toHaveLength(2)
   })
 
-  it('create_scene 入参 schema 的 template enum 包含五类结构模板且拒绝海报入参', async () => {
+  it('create_scene 入参 schema 声明支持的结构模板且拒绝海报入参', async () => {
     const { registry, store, ctx } = setup()
     const toolDef = registry.list().find((tool) => tool.name === 'create_scene')
     const templateProp = (
@@ -126,6 +137,7 @@ describe('create_scene × 真实 CanvasStore', () => {
       'mindmap',
       'product-mindmap',
       'timeline',
+      'gantt',
       'comparison-table',
       'sequence',
     ])
@@ -138,6 +150,42 @@ describe('create_scene × 真实 CanvasStore', () => {
         expect(result.code).toBe('invalid_params')
       }
       expect(store.getDocument()).toBe(before)
+    }
+  })
+
+  it('create_scene 创建带周刻度和泳道归属的甘特场景', async () => {
+    const { registry, store, ctx } = setup()
+    const gantt = {
+      template: 'gantt',
+      title: '客户端发布计划',
+      weeks: 4,
+      lanes: [
+        {
+          label: '客户端',
+          tasks: [
+            { label: '交互原型', start: 1, end: 2 },
+            { label: '开发完成', start: 3, end: 3, milestone: true },
+          ],
+        },
+        { label: '质量保障', tasks: [{ label: '回归测试', start: 3, end: 4 }] },
+      ],
+    }
+    const created = await registry.execute(call(gantt), ctx)
+    expect(created.ok).toBe(true)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene' && element.template === 'gantt',
+    )
+    expect(scene?.type).toBe('scene')
+    if (scene?.type === 'scene') {
+      const children = Object.values(store.getDocument().elements).filter(
+        (element) => element.sceneId === scene.id,
+      )
+      expect(children.some((element) => element.type === 'text' && element.text === 'W01')).toBe(
+        true,
+      )
+      expect(
+        children.some((element) => element.type === 'shape' && element.shapeKind === 'diamond'),
+      ).toBe(true)
     }
   })
 

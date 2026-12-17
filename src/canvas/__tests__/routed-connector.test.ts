@@ -1,6 +1,7 @@
 import { collectContentBox, computeCanvasSurfaceBounds } from '../canvasBounds'
 import { spatialWarnings } from '../../tools/insights/spatialWarnings'
 import { createEmptyCanvasDocument } from '../../shared/element'
+import { computeConnectorPathPoints } from '../../shared/geometry'
 import { expect, it } from 'vitest'
 import type { ShapeElement, ConnectorElement } from '../../shared/element'
 import { buildShapeElement, buildConnectorElement } from '../interactions/userTransactions'
@@ -381,5 +382,123 @@ it('超长条件标签的内容范围、画板和远近景几何命中保持一�
     const point = { x, y: box.y + box.height / 2 }
     expect(findConnectorAtPoint(map, [line], point)?.id).toBe('ab')
     expect(findConnectorAtPoint(map, [line], point, 10, false)).toBeNull()
+  }
+})
+
+it('跨域容器中的组织树连线保留锚点语义并避开非端点卡片', () => {
+  const frame = (id: string, x: number, width: number): ShapeElement => ({
+    ...card(id, x, 0),
+    size: { width, height: 300 },
+    style: { fill: '#f8fafc', stroke: '#cbd5e1' },
+  })
+  const leftFrame = frame('left-domain', 0, 280)
+  const rightFrame = frame('right-domain', 520, 280)
+  const ceo = card('ceo', 100, 36)
+  const product = card('product', 24, 146)
+  const platform = card('platform', 164, 146)
+  const service = card('service', 544, 146)
+  const database = card('database', 684, 146)
+  const unrelated = { ...card('unrelated', 352, 30), size: { width: 92, height: 72 } }
+  const edges = [
+    edge('ceo-product', ceo, product, '产品团队'),
+    edge('ceo-platform', ceo, platform, '平台团队'),
+    edge('platform-service', platform, service, '跨域协作'),
+    edge('service-database', service, database, '数据负责'),
+    edge('service-platform', service, platform, '故障反馈'),
+  ]
+  const nodes = [leftFrame, rightFrame, ceo, product, platform, service, database, unrelated]
+  const map = Object.fromEntries([...nodes, ...edges].map((item) => [item.id, item]))
+
+  for (const link of edges) {
+    const path = routeEdge(link, map)
+    const expected = computeConnectorPathPoints(
+      map[link.fromId]!,
+      map[link.toId]!,
+      link.fromAnchor,
+      link.toAnchor,
+    )
+    expect(path[0], link.id).toEqual(expected[0])
+    expect(path.at(-1), link.id).toEqual(expected.at(-1))
+    const labelGeometry = resolveConnectorPath(link, path)
+    const labelBox = connectorLabelBox(labelGeometry.mid, link.text!)
+    const label = { position: { x: labelBox.x, y: labelBox.y }, size: labelBox }
+    const endpoints = new Set([link.fromId, link.toId])
+    for (const node of nodes) {
+      if (node.type === 'shape' && (node.id === leftFrame.id || node.id === rightFrame.id)) continue
+      if (endpoints.has(node.id)) continue
+      expect(
+        path.slice(1).some((point, index) => crosses(path[index]!, point, node)),
+        link.id,
+      ).toBe(false)
+      expect(overlaps(label, node), link.id).toBe(false)
+    }
+  }
+})
+
+it('密集分层图中的直连与回边不穿过非端点节点且标签互不遮挡', () => {
+  const nodes = [
+    card('root', 320, 0),
+    card('left', 0, 150),
+    card('center-left', 220, 150),
+    card('center-right', 420, 150),
+    card('right', 640, 150),
+    card('leaf-left', 100, 320),
+    card('leaf-center', 320, 320),
+    card('leaf-right', 540, 320),
+  ]
+  const transitions = [
+    ['root', 'left'],
+    ['root', 'center-left'],
+    ['root', 'center-right'],
+    ['root', 'right'],
+    ['left', 'leaf-left'],
+    ['center-left', 'leaf-left'],
+    ['center-left', 'leaf-center'],
+    ['center-right', 'leaf-center'],
+    ['center-right', 'leaf-right'],
+    ['right', 'leaf-right'],
+    ['leaf-right', 'root'],
+    ['leaf-center', 'center-left'],
+  ] as const
+  const edges = transitions.map(([from, to], index) =>
+    edge(
+      `dense-${index}`,
+      nodes.find((node) => node.id === from)!,
+      nodes.find((node) => node.id === to)!,
+      `T${index + 1}`,
+    ),
+  )
+  const map = Object.fromEntries([...nodes, ...edges].map((item) => [item.id, item]))
+  const labels: Pick<ShapeElement, 'position' | 'size'>[] = []
+
+  for (const link of edges) {
+    const path = routeEdge(link, map)
+    const expected = computeConnectorPathPoints(
+      map[link.fromId]!,
+      map[link.toId]!,
+      link.fromAnchor,
+      link.toAnchor,
+    )
+    expect(path[0], link.id).toEqual(expected[0])
+    expect(path.at(-1), link.id).toEqual(expected.at(-1))
+    const { mid } = resolveConnectorPath(link, path)
+    const box = connectorLabelBox(mid, link.text!)
+    const label = {
+      position: { x: box.x, y: box.y },
+      size: { width: box.width, height: box.height },
+    }
+    for (const node of nodes) {
+      if (node.id === link.fromId || node.id === link.toId) continue
+      expect(
+        path.slice(1).some((point, index) => crosses(path[index]!, point, node)),
+        link.id,
+      ).toBe(false)
+      expect(overlaps(label, node), link.id).toBe(false)
+    }
+    expect(
+      labels.some((previous) => overlaps(label, previous)),
+      link.id,
+    ).toBe(false)
+    labels.push(label)
   }
 })

@@ -181,8 +181,8 @@ it('同向自动边与带标签的边复用为插单前后两段，撤回时恢�
 })
 
 /** 复原折行工具的三列坐标，避免测试依赖创建时选择的列数。 */
-function foldedRoadmap() {
-  const steps = ['W0 立项', ...weeks].map((text, i) => {
+function foldedRoadmap(labels = ['W0 立项', ...weeks]) {
+  const steps = labels.map((text, i) => {
     const row = Math.floor(i / 3)
     const column = row % 2 ? 2 - (i % 3) : i % 3
     return {
@@ -216,6 +216,45 @@ function foldedRoadmap() {
   })
   return setup({ elements: [...steps, ...notes, ...edges] })
 }
+
+it('跨行 W7 插单顺延原双周阶段与批注，替换旧依赖并可整笔撤销', async () => {
+  const session = await foldedRoadmap(weeks)
+  const { ids } = session
+  const { elements, applied } = await insertAndRevert(
+    session,
+    call({
+      insertMode: 'roadmap',
+      elements: [
+        { kind: 'shape', text: 'W7｜大客户私有化部署 PoC', tempId: 'tmp-poc', anchorId: ids[2] },
+      ],
+    }),
+  )
+  const chain = [...ids.slice(0, 3), applied.affectedIds[0]!, ...ids.slice(3, 6)]
+  const nodes = chain.map((id) => elements[id]!)
+  expect(nodes.map((n) => ('text' in n ? n.text : undefined))).toEqual([
+    ...weeks.slice(0, 3),
+    'W7｜大客户私有化部署 PoC',
+    'W9-10 发布',
+    'W11-12 增长',
+    'W13-14 复盘',
+  ])
+  expect(new Set(nodes.map((n) => n.position.y)).size).toBe(1)
+  const edges = Object.values(elements).filter((n) => n.type === 'connector')
+  expect(edges).toHaveLength(6)
+  for (const [i, id] of chain.slice(1).entries()) {
+    expect(nodes[i + 1]!.position.x).toBeGreaterThan(nodes[i]!.position.x + nodes[i]!.size.width)
+    expect(edges).toContainEqual(
+      expect.objectContaining({
+        fromId: chain[i],
+        toId: id,
+        fromAnchor: 'right',
+        toAnchor: 'left',
+      }),
+    )
+  }
+  for (let i = 0; i < 6; i++)
+    expect(elements[ids[6 + i]!]!.position.x).toBe(elements[ids[i]!]!.position.x)
+})
 
 it.each([1, 2, 3, 4, 5])(
   '折行后按主线方向插入第 %i 段，附注随列移动且其他行原位',
@@ -489,4 +528,59 @@ it('普通自由布局插入同高的卡片不拆分已有连线', async () => {
   expect(result.affectedIds).toHaveLength(1)
   expect(overlaps(target, elements[result.affectedIds[0]!]!)).toBe(false)
   for (const id of ids) expect(elements[id]).toEqual(before.elements[id])
+})
+
+it('branch 插入将新增分支放在父节点附近，不移动原图并验证撤销', async () => {
+  const session = await setup({
+    elements: [
+      {
+        kind: 'shape',
+        tempId: 'tmp-parent',
+        text: 'runBeforeToolCallWaterfall',
+        position: { x: 560, y: 360 },
+        size: { width: 280, height: 96 },
+      },
+      {
+        kind: 'shape',
+        tempId: 'tmp-sibling',
+        text: 'runAfterToolCallWaterfall',
+        position: { x: 560, y: 500 },
+        size: { width: 280, height: 96 },
+      },
+      {
+        kind: 'shape',
+        tempId: 'tmp-neighbor',
+        text: '插件结果映射',
+        position: { x: 888, y: 360 },
+        size: { width: 220, height: 96 },
+      },
+    ],
+  })
+  const { before, ids, registry, ctx } = session
+  const input = call({
+    insertMode: 'branch',
+    elements: [
+      {
+        kind: 'shape',
+        tempId: 'tmp-before-error',
+        text: 'beforeToolCall 瀑布抛异常，进入失败汇合',
+        anchorId: ids[0],
+      },
+    ],
+  })
+  const preview = await registry.dryRun(input, ctx)
+  if (preview.kind !== 'plan') throw new Error(preview.error.message)
+  const { elements, applied } = await insertAndRevert(session, input)
+  const inserted = elements[applied.affectedIds[0]!]!
+  const parent = elements[ids[0]!]!
+  const distance = Math.hypot(
+    inserted.position.x + inserted.size.width / 2 - (parent.position.x + parent.size.width / 2),
+    inserted.position.y + inserted.size.height / 2 - (parent.position.y + parent.size.height / 2),
+  )
+  expect(distance).toBeLessThan(200)
+  for (const siblingId of ids.slice(1)) {
+    expect(overlaps(inserted, elements[siblingId]!)).toBe(false)
+  }
+  expect(elements[ids[1]!]).toEqual(before.elements[ids[1]!])
+  expect(inserted.position).toEqual(preview.plan.creates[0]!.data?.position)
 })

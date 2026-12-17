@@ -43,6 +43,7 @@ export const createSceneTool: ToolDefinition = {
   name: 'create_scene',
   description:
     '用确定性版式创建结构化场景。mindmap 适合通用思维导图/脑图/知识图谱/信息架构（支持多层级 children 分支与左右双翼放射布局，无需 specs 参数卡）；' +
+    '甘特图用 gantt，组织树和鱼骨图用 mindmap 的 tree 和 fishbone 布局；修改排期和汇报关系用 reflow_scene 提交完整 spec。' +
     'product-mindmap 适合带硬件/产品规格参数卡的产品结构说明；' +
     'comparison-table 适合多产品横评/参数对比；timeline 适合历史、赛事、人物或产品演进时间线。' +
     'sequence 用于时序交互图，提供 participants 和 messages，自动绘制垂直生命线和横向消息箭头。' +
@@ -54,9 +55,9 @@ export const createSceneTool: ToolDefinition = {
     properties: {
       template: {
         type: 'string',
-        enum: ['mindmap', 'product-mindmap', 'timeline', 'comparison-table', 'sequence'],
+        enum: ['mindmap', 'product-mindmap', 'timeline', 'gantt', 'comparison-table', 'sequence'],
         description:
-          '场景模板:通用思维导图 mindmap;产品结构+参数卡 product-mindmap;时间线 timeline;对比表 comparison-table;时序图 sequence',
+          '场景模板:思维导图 mindmap;甘特排期 gantt;产品结构 product-mindmap;时间线 timeline;对比表 comparison-table;时序图 sequence',
       },
       title: { type: 'string', description: '标题,不超过 80 字' },
       participants: {
@@ -73,8 +74,9 @@ export const createSceneTool: ToolDefinition = {
       root: { type: 'string', description: '中心主题/根节点,如「计算机网络」或「智能画布」' },
       layout: {
         type: 'string',
-        enum: ['balanced', 'right'],
-        description: 'mindmap 布局方向:balanced（默认，左右双翼放射）或 right（向右层级展开）',
+        enum: ['balanced', 'right', 'fishbone', 'tree'],
+        description:
+          'mindmap 布局方向:balanced（左右双翼）、right（向右树形）、fishbone（鱼骨归因）、tree（组织架构）',
       },
       branches: {
         type: 'array',
@@ -85,6 +87,10 @@ export const createSceneTool: ToolDefinition = {
           properties: {
             label: { type: 'string', description: '分支名称' },
             detail: { type: 'string', description: '可选简短说明' },
+            highlight: {
+              type: 'boolean',
+              description: '突出强调该根因或团队，例如鱼骨图中的最可能原因',
+            },
             children: {
               type: 'array',
               description: 'mindmap 可选二级子节点（每节点最多 6 项）',
@@ -93,6 +99,7 @@ export const createSceneTool: ToolDefinition = {
                 properties: {
                   label: { type: 'string', description: '子节点名称' },
                   detail: { type: 'string', description: '可选简短说明' },
+                  highlight: { type: 'boolean', description: '突出强调该原因或团队' },
                   children: {
                     type: 'array',
                     description: 'mindmap 可选三级子节点（每节点最多 6 项）',
@@ -101,6 +108,7 @@ export const createSceneTool: ToolDefinition = {
                       properties: {
                         label: { type: 'string', description: '三级节点名称' },
                         detail: { type: 'string', description: '可选简短说明' },
+                        highlight: { type: 'boolean', description: '突出强调该说明节点' },
                       },
                       required: ['label'],
                       additionalProperties: false,
@@ -141,15 +149,43 @@ export const createSceneTool: ToolDefinition = {
       },
       events: {
         type: 'array',
-        description: 'timeline 的 2-6 个事件;每项含 year、detail,可选 title',
+        description: 'timeline 的 2-24 个事件，每项含 year、detail，可选 title。分段时每项给 phase',
         items: {
           type: 'object',
           properties: {
             year: { type: 'string', description: '年份或时间' },
+            phase: { type: 'string', description: '所属阶段，相邻同名事件共用色带' },
             title: { type: 'string', description: '事件标题,可选' },
             detail: { type: 'string', description: '事件说明' },
           },
           required: ['year', 'detail'],
+          additionalProperties: false,
+        },
+      },
+      weeks: { type: 'integer', description: 'gantt 的总周数，1 到 24' },
+      lanes: {
+        type: 'array',
+        description: '甘特图泳道数组，每条含 label 和任务数组',
+        items: {
+          type: 'object',
+          properties: {
+            label: { type: 'string' },
+            tasks: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  label: { type: 'string' },
+                  start: { type: 'integer' },
+                  end: { type: 'integer' },
+                  milestone: { type: 'boolean' },
+                },
+                required: ['label', 'start', 'end'],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ['label', 'tasks'],
           additionalProperties: false,
         },
       },
@@ -245,25 +281,22 @@ function buildScene(
   if (!validation.ok) {
     return invalid(call, validation.issue.path, validation.issue.message)
   }
-  // 已有画布不做静默覆盖:场景矩形与现有非连线元素重叠时整场拒绝
-  const existingNodes = Object.values(existing).filter((element) => element.type !== 'connector')
-  // 时序图的消息标签和生命线位于端点之间，逐个检查角色和圆点会漏掉中间的卡片。
-  const plannedNodes =
-    spec.template === 'sequence'
-      ? [buildSceneElement(spec, '', layout.elements)]
-      : layout.elements.filter((element) => element.type !== 'connector')
-  for (const planned of plannedNodes) {
-    for (const current of existingNodes) {
-      if (boxesOverlap(planned, current)) {
-        return invalid(
-          call,
-          '/scene',
-          `场景区域与现有元素 '${current.id}' 重叠;请先新建画布或清空目标区域,不要覆盖已有内容`,
-        )
-      }
-    }
+  // 用整框检测，包含消息标签、连线及场景内留白。
+  const frame = buildSceneElement(spec, '', layout.elements)
+  const nodes = Object.values(existing).filter((element) => element.type !== 'connector')
+  const conflict = nodes.find((current) => boxesOverlap(frame, current))
+  if (!conflict) return { elements: layout.elements }
+  if (spec.template === 'sequence') {
+    return invalid(call, '/scene', '时序图区域与已有元素重叠，请移开元素 ' + conflict.id)
   }
-  return { elements: layout.elements }
+  const bottom = nodes.reduce((y, node) => Math.max(y, node.position.y + node.size.height), 0)
+  const offsetY = bottom + 80 - frame.position.y
+  return {
+    elements: layout.elements.map((element) => ({
+      ...element,
+      position: { ...element.position, y: element.position.y + offsetY },
+    })),
+  }
 }
 
 function transactionFor(
