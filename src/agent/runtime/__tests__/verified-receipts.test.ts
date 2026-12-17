@@ -306,3 +306,128 @@ it.each([
   expect(result.calls).toBe(3)
   expect(result.text).toContain(gap)
 })
+
+it('两次声称完成但无工具调用时，不展示虚构的改图结果', async () => {
+  const result = await run('增加保险支出，在图上改出来', ['已修改预算', '已完成全部调整'])
+  expect(result.calls).toBe(2)
+  expect(result.transactions).toBe(0)
+  expect(result.text).toContain('本轮未改变画布')
+  expect(result.text).not.toMatch(/已修改预算|已完成全部调整/)
+})
+
+it('同轮一笔提交后另一笔工具失败，保留真实成功项并提示未完成', async () => {
+  const result = await run('增加预算和保险，在图上改出来', [
+    {
+      elements: [
+        {
+          kind: 'text',
+          text: '保险',
+          tempId: 'tmp-ins',
+          position: { x: 0, y: 0 },
+          size: { width: 150, height: 60 },
+        },
+      ],
+    },
+    { elements: [{ kind: 'invalid', text: '预算' }] },
+    '全部完成',
+  ])
+  expect(result.transactions).toBe(1)
+  expect(result.text).toContain('新增「保险」')
+  expect(result.text).toContain('有工具未成功')
+  expect(result.text).not.toMatch(/新增「预算」|全部完成/)
+})
+
+it('真实删除和同名重建区分旧 ID 与新 ID，保留另两个手绘框', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  const create = (callId: string, names: string[], episode: string) =>
+    panelDeps.executeTool(
+      {
+        callId,
+        toolName: 'create_elements',
+        input: {
+          elements: names.map((text, i) => ({
+            kind: 'text',
+            tempId: 'tmp-' + i,
+            text,
+            position: { x: i * 220, y: 0 },
+            size: { width: 160, height: 60 },
+          })),
+        },
+      },
+      episode,
+    )
+  const seed = await create('initial', ['开发', '设计', '需求'], 'seed')
+  if (!seed.ok) throw new Error(seed.message)
+  const [old, ...retained] = seed.affectedIds
+  const before = store.getDocument()
+  const receipt = new EditReceipt('替换开发节点', () => store.getDocument(), 'replace')
+  const deletion = await panelDeps.executeTool(
+    { callId: 'remove', toolName: 'delete_elements', input: { elementIds: [old] } },
+    'replace',
+  )
+  if (!deletion.ok) throw new Error(deletion.message)
+  receipt.record(deletion)
+  const fresh = await create('new', ['开发'], 'replace')
+  if (!fresh.ok) throw new Error(fresh.message)
+  receipt.record(fresh)
+  const after = store.getDocument()
+  expect(fresh.affectedIds[0]).not.toBe(old)
+  expect(after.elements[old!]).toBeUndefined()
+  expect(after.elements[fresh.affectedIds[0]!]).toMatchObject({ text: '开发' })
+  for (const id of retained) expect(after.elements[id]).toEqual(before.elements[id])
+  expect(store.getSnapshot().transactions).toHaveLength(3)
+  const { text } = receipt.finish('原件均保留')
+  expect(text).toContain('删除原件「开发」')
+  expect(text).toContain('新增「开发」')
+  expect(text).not.toMatch(/原位修改|均保留|设计|需求/)
+})
+
+it('V3新增08 CEO 单列、部门已含团队人数时不重复累加，异常小计仍可见', () => {
+  const tree = [
+    card('title', '组织架构 总计 40 人'),
+    card('ceo', 'CEO · 1 人'),
+    card('a', 'CTO · 16 人'),
+    card('b', 'CPO · 23 人'),
+    card('c', '后端 15 人'),
+    card('d', '产品 22 人'),
+    edge('1', 'ceo', 'a'),
+    edge('2', 'ceo', 'b'),
+    edge('3', 'a', 'c'),
+    edge('4', 'b', 'd'),
+  ]
+  expect(verify('组织架构', [], tree)).not.toContain('未完成或未核实')
+  expect(verify('组织架构', [], [...tree, card('e', '设计 5 人'), edge('5', 'b', 'e')])).toContain(
+    '下属合计 27 人',
+  )
+})
+it('V2日常25 同列标题紧贴例句且口诀含三种英文形式，跨列不可借用', () => {
+  const nodes = ['一般过去时', '现在完成时', '过去完成时'].flatMap((tense, i) => [
+    { ...card('header' + i, tense), position: { x: i * 200, y: 20 } },
+    { ...card('body' + i, '例句：I lost my keys. 我丢了钥匙。'), position: { x: i * 200, y: 90 } },
+  ])
+  const prompt = '一般过去时、现在完成时、过去完成时例句和口诀'
+  const note = card('note', '口诀：did 过去就完，have done 连到现在，had done 过去的过去')
+  expect(verify(prompt, [], [...nodes, note])).not.toContain('未完成或未核实')
+  expect(verify(prompt, [], [...nodes.filter((el) => el.id !== 'body1'), note])).toContain(
+    '现在完成时的中英短例句',
+  )
+})
+
+it('CEO 自身与公司总人数共用一张卡时，不把主管的 1 人当成公司总人数', () => {
+  const team = [
+    card('ceo', 'CEO · 1 人（全公司 40 人）'),
+    card('a', 'CTO · 1 人｜团队合计 16 人'),
+    card('b', 'CPO · 1 人｜团队合计 23 人'),
+    card('c', '后端 15 人'),
+    card('d', '产品 22 人'),
+    edge('1', 'ceo', 'a'),
+    edge('2', 'ceo', 'b'),
+    edge('3', 'a', 'c'),
+    edge('4', 'b', 'd'),
+  ]
+  expect(verify('组织架构', [], team)).not.toContain('未完成或未核实')
+  expect(verify('组织架构', [], [...team, card('e', '设计 5 人'), edge('5', 'b', 'e')])).toContain(
+    '主管及下属合计 28 人',
+  )
+})

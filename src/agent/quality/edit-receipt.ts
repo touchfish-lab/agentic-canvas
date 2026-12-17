@@ -90,7 +90,7 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
       (tense) => texts.some((t) => t.includes(tense)) || input.includes(tense),
     )
   ) {
-    // 分卡时只合并显式相连的正文，不把远处无关文字算作翻译。
+    // 同一时态的标题和例句可能分卡。除显式连线外，只接受同列紧贴的唯一例句正文。
     const groups = touched.flatMap((node) => {
       if (node.type !== 'shape' && node.type !== 'text') return []
       const nearby = all.flatMap((edge) => {
@@ -101,7 +101,18 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
           ]
         return other?.type === 'shape' || other?.type === 'text' ? [other.text] : []
       })
-      return [[node.text, ...nearby].join('\n')]
+      const below = touched.flatMap((el) => {
+        if ((el.type !== 'shape' && el.type !== 'text') || el.id === node.id) return []
+        const gap = el.position.y - node.position.y - node.size.height
+        return Math.abs(el.position.x - node.position.x) <= 1 &&
+          Math.abs(el.size.width - node.size.width) <= 1 &&
+          gap >= -1 &&
+          gap <= 4 &&
+          /例句[：:]/u.test(el.text)
+          ? [el.text]
+          : []
+      })
+      return [[node.text, ...nearby, ...(below.length === 1 ? below : [])].join('\n')]
     })
     for (const tense of ['一般过去时', '现在完成时', '过去完成时']) {
       if (
@@ -117,19 +128,76 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
     const note = groups.find((t) => /口诀|一句话记/u.test(t))
     if (
       (note || input.includes('口诀')) &&
-      !['一般过去', '现在完成', '过去完成'].every((t) => note?.includes(t))
+      !['一般过去', '现在完成', '过去完成'].every((t) => note?.includes(t)) &&
+      ![/\bdid\b/iu, /\bhave done\b/iu, /\bhad done\b/iu].every((pattern) =>
+        pattern.test(note ?? ''),
+      )
     )
       gaps.push('三时态口诀')
   }
   if (/组织架构|汇报线|团队人数/u.test(input)) {
-    const total = texts.find((t) => /架构|总计|共计|合计/u.test(t) && /\d+\s*人/u.test(t))
-    const count = Number(total?.match(/(\d+)\s*人/u)?.[1])
-    const parts = texts
-      .filter((t) => t !== total)
-      .map((t) => Number(t.match(/(\d+)\s*人/u)?.[1] ?? 0))
-    const sum = parts.reduce((x, y) => x + y, 0)
-    if (count && parts.filter(Boolean).length >= 2 && sum !== count)
-      gaps.push('人数不符，标题 ' + count + ' 人，卡片合计 ' + sum + ' 人')
+    // 公司总数可以与 CEO 自身人数同卡。部门小计不能作为公司总数。
+    const company = texts
+      .map((t) => t.match(/(?:全公司|公司总计|公司共计)\s*(\d+)\s*人/u)?.[1])
+      .find(Boolean)
+    const total = texts.find(
+      (t) =>
+        /架构|^\s*(?:总计|合计|共计)/u.test(t) &&
+        /\d+\s*人/u.test(t) &&
+        !/\bCEO\b.*全公司/iu.test(t),
+    )
+    const count = Number(company ?? total?.match(/(\d+)\s*人/u)?.[1])
+    const declared = new Map<string, number>()
+    const people = new Map<string, number>()
+    for (const el of touched) {
+      if ((el.type !== 'shape' && el.type !== 'text') || el.text === total) continue
+      const n = el.text.match(/(\d+)\s*人/u)
+      if (n) people.set(el.id, Number(n[1]))
+      const subtotal = el.text.match(/团队合计\s*(\d+)\s*人/u)
+      if (subtotal && n && n.index! < subtotal.index!) declared.set(el.id, Number(subtotal[1]))
+    }
+    if (count && people.size >= 2) {
+      // CEO 单列一人，部门卡片已含下属。只有整棵树的层级可确认时才采用该口径。
+      const links = all
+        .filter((e) => e.type === 'connector')
+        .filter((e) => people.has(e.fromId) && people.has(e.toId))
+      const children = new Set(links.map((e) => e.toId))
+      const roots = [...people.keys()].filter((id) => !children.has(id))
+      const root = roots[0]
+      let sum = [...people.values()].reduce((a, b) => a + b, 0)
+      if (
+        root &&
+        roots.length === 1 &&
+        people.get(root) === 1 &&
+        children.size === links.length &&
+        /\bCEO\b|首席执行官/iu.test(label(doc.elements[root]!))
+      ) {
+        const reports = new Map<string, string[]>()
+        for (const edge of links) {
+          const group = reports.get(edge.fromId) ?? []
+          group.push(edge.toId)
+          reports.set(edge.fromId, group)
+        }
+        const visited = new Set([root])
+        for (const id of visited) for (const child of reports.get(id) ?? []) visited.add(child)
+        if (visited.size === people.size) {
+          const totals = new Map(people)
+          // 从叶子往上汇总。单人主管加其直属团队；部门小计已含下属，不重复累加。
+          for (const id of [...visited].reverse()) {
+            const n = (reports.get(id) ?? []).reduce((acc, child) => acc + totals.get(child)!, 0)
+            const head = people.get(id)!
+            if (head === 1) {
+              totals.set(id, n + 1)
+              if (declared.has(id) && declared.get(id) !== n + 1)
+                gaps.push(label(doc.elements[id]!) + '与主管及下属合计 ' + (n + 1) + ' 人不符')
+            } else if (n > head)
+              gaps.push(label(doc.elements[id]!) + '的下属合计 ' + n + ' 人，超过部门人数')
+          }
+          sum = totals.get(root)!
+        }
+      }
+      if (sum !== count) gaps.push('人数不符，标题 ' + count + ' 人，卡片合计 ' + sum + ' 人')
+    }
   }
   if (/晚间|早睡|健身|时段/u.test(input)) {
     const intervals = texts
