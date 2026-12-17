@@ -257,6 +257,7 @@ export function useAgentHarness(
 
   const buildHarnessInstance = useCallback(() => {
     const drafts = new TurnDrafts()
+    let selected: ReadonlyMap<string, string> = new Map()
     const executeWithDeleteGuard = async (
       call: ToolCall,
       episode: string,
@@ -306,28 +307,73 @@ export function useAgentHarness(
           }
         }
 
-        if (plan !== null && drafts.requiresApproval(currentDeps, call, episode, plan)) {
+        const names =
+          plan?.deletes.flatMap(({ id }) => (selected.has(id) ? [selected.get(id)!] : [])) ?? []
+        if (
+          plan !== null &&
+          (names.length > 0 || drafts.requiresApproval(currentDeps, call, episode, plan))
+        ) {
           const approvalPlan = plan
           const decision = await new Promise<{ approved: boolean; reason?: string }>((resolve) => {
-            approvalResolverRef.current = resolve
+            const timer = window.setTimeout(
+              () =>
+                resolve({
+                  approved: false,
+                  reason: '等待确认超时，已保留原件。可重新发送“保留原框，只补缺失的连线”',
+                }),
+              30000,
+            )
+            approvalResolverRef.current = (decision) => {
+              window.clearTimeout(timer)
+              resolve(decision)
+            }
             setPendingApproval({
               call,
               episode,
               plan: approvalPlan,
               reason: 'destructive-delete',
               reasonLabel: `批量删除保护：即将删除 ${approvalPlan.deletes.length} 个画布元素`,
+              selectionWarning: names.length
+                ? '涉及已选原件：' +
+                  names.slice(0, 3).join('、') +
+                  (names.length > 3 ? '等' : '') +
+                  '，30 秒未确认将取消'
+                : undefined,
             })
           })
           approvalResolverRef.current = null
           setPendingApproval(null)
+          if (decision.approved && currentDeps.dryRunTool) {
+            // 审批期间可能出现协作写入，不能将授权扩展到新出现的级联边。
+            const fresh = await currentDeps.dryRunTool(call, episode)
+            if (fresh.kind === 'error') return fresh.error
+            const ids = new Set(approvalPlan.deletes.map((item) => item.id))
+            if (
+              stopRequestedRef.current ||
+              !lock.snapshot().owned ||
+              fresh.plan.deletes.length !== ids.size ||
+              fresh.plan.deletes.some((item) => !ids.has(item.id))
+            ) {
+              return {
+                ok: false,
+                toolName: call.toolName,
+                callId: call.callId,
+                code: 'execution_failed',
+                message: '删除范围或画布状态已改变，未执行删除。请重新核对选区。',
+              }
+            }
+          }
           if (!decision.approved) {
             return {
               ok: false,
               toolName: call.toolName,
               callId: call.callId,
               code: 'execution_failed',
-              message:
-                decision.reason && decision.reason.trim() !== ''
+              message: names.length
+                ? '用户拒绝执行该画布改动。' +
+                  (decision.reason ?? '已取消删除') +
+                  '。请保留原件，仅补缺少的节点和连线。'
+                : decision.reason && decision.reason.trim() !== ''
                   ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
                   : '用户拒绝执行该画布改动，请重新规划方案',
             }
@@ -346,6 +392,7 @@ export function useAgentHarness(
     const currentDeps = depsRef.current
     return new AgentHarness({
       runtime: currentDeps.runtime,
+      localPlan: currentDeps.localPlan,
       executeTool: executeWithDeleteGuard,
       ...(lastUser === undefined
         ? {}
@@ -375,7 +422,9 @@ export function useAgentHarness(
           name: 'composer-submission',
           onEvent(event) {
             // 与用户消息写入同步，避免首轮抽屉晚于画布进入运行态才接管输入。
-            if (event.kind !== 'turn-started' || event.retry) return
+            if (event.kind !== 'turn-started') return
+            selected = currentDeps.selectionLabels?.() ?? new Map()
+            if (event.retry) return
             const started = onStartedRef.current
             onStartedRef.current = undefined
             started?.()

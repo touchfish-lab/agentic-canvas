@@ -10,6 +10,7 @@
  * - 引用定位:onHighlight → 画布 store 的 highlight/focus 瞬态(D13)。
  */
 
+import { selectedFlow } from '../agent/runtime/selectedFlow'
 import { CanvasStoreError } from '../canvas/errors'
 import { resolveCanvasContextBudget, sequenceTarget } from '../agent/context/build'
 import { createContextSnapshot } from '../agent/context/snapshot'
@@ -228,6 +229,24 @@ export function createAppAssembly(
   return {
     panelDeps: {
       runtime,
+      localPlan(input) {
+        const planTurn = selectedFlow(store, input)
+        if (planTurn)
+          return createMockRuntimeProvider({ planTurn }).createRuntime({ registry, config: {} })
+      },
+      selectionLabels() {
+        const { selectedIds, document } = store.getSnapshot()
+        return new Map(
+          selectedIds.map((id) => {
+            const el = document.elements[id]
+            return [
+              id,
+              (el && 'text' in el && el.text?.trim().slice(0, 16)) ||
+                (el?.type === 'connector' ? '连线' : '未命名元素'),
+            ]
+          }),
+        )
+      },
       plugins: [mentionPlugin],
       executeTool,
       dryRunTool,

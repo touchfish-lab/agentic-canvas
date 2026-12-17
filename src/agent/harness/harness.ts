@@ -84,6 +84,7 @@ interface ActiveTurn {
 }
 
 export class AgentHarness {
+  private readonly localPlan: AgentHarnessDeps['localPlan']
   private readonly runtime: AgentHarnessDeps['runtime']
   private readonly executeTool: AgentHarnessDeps['executeTool']
   private readonly guardToolCall: AgentHarnessDeps['guardToolCall']
@@ -112,6 +113,7 @@ export class AgentHarness {
 
   constructor(deps: AgentHarnessDeps) {
     this.runtime = deps.runtime
+    this.localPlan = deps.localPlan
     this.executeTool = deps.executeTool
     this.guardToolCall = deps.guardToolCall
     this.plugins = deps.plugins ?? []
@@ -450,7 +452,12 @@ export class AgentHarness {
           }, this.maxTurnDurationMs)
 
     try {
-      if (isSteppableRuntime(this.runtime)) {
+      // 选区顺序明确时复用相同工具执行、事务和回执路径，不交给模型重新造框。
+      const runtime =
+        !images.length && !mentionedIds?.length
+          ? (this.localPlan?.(input) ?? this.runtime)
+          : this.runtime
+      if (isSteppableRuntime(runtime)) {
         yield* this.runStepTurn(turn, input, images, priorHistory, turnContext)
         return
       }
@@ -462,7 +469,7 @@ export class AgentHarness {
       let consecutiveErrorCount = 0
       const convergence = turnConvergence()
 
-      for await (const event of this.runtime.converse({
+      for await (const event of runtime.converse({
         message: input,
         ...(images.length === 0 ? {} : { images }),
         ...(priorHistory === undefined ? {} : { history: priorHistory }),
@@ -483,7 +490,7 @@ export class AgentHarness {
         switch (event.kind) {
           case 'episode-started': {
             yield this.emit({ kind: 'episode-started', turnId, episode: event.episode })
-            const preludeHost = this.runtime as unknown as {
+            const preludeHost = runtime as unknown as {
               getThinkingPrelude?: (text: string) => string | undefined
             }
             const thinkingText = preludeHost.getThinkingPrelude?.(input)
@@ -632,7 +639,7 @@ export class AgentHarness {
             const nextContext = this.context?.(mentionedIds)
             if (nextContext !== undefined) {
               yield this.emit({ kind: 'context-snapshot', turnId, context: nextContext })
-              this.runtime.updateContext?.(nextContext.text, nextContext.hash)
+              runtime.updateContext?.(nextContext.text, nextContext.hash)
             }
             for (const steerEvent of this.drainPendingSteers(
               turnId,
@@ -643,7 +650,7 @@ export class AgentHarness {
               yield steerEvent
             }
 
-            this.runtime.resume(event.call.callId, decision.result)
+            runtime.resume(event.call.callId, decision.result)
             break
           }
 

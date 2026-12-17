@@ -164,6 +164,8 @@ test('@F4.7 混选删除节点时保留无关连线，刷新后可以撤回', as
   await expect(page.locator('.selbar-count')).toContainText('已选 4')
   await expect(page.locator('[data-role="connector-selection-overlay"]')).toHaveCount(3)
   await sendPromptInRightAgent(page, '删除选中的节点，并补齐连线')
+  await expect(page.getByTestId('delete-guard')).toContainText('涉及已选原件：阶段3')
+  await page.getByTestId('delete-guard-confirm').click()
   await expect(page.getByTestId('right-workbench')).toContainText('未执行补线')
   await expect(page.getByTestId('delete-guard')).toHaveCount(0)
   const remaining = Object.fromEntries(
@@ -264,4 +266,53 @@ test('@F4.7 提及名称里的冒号与清空命令不触发删除，显式删�
     card3: elements.card3,
     edge2: elements.edge2,
   })
+})
+
+test('@F4.7 手绘框按原 ID 补全、整轮撤回和单框取消', async ({ page }) => {
+  const cards = ['设计', '开发', '需求'].map((title, i) => ({
+    ...buildShapeElement({ x: i * 240 + 100, y: 180 }, 'rectangle', title),
+    id: 'manual' + i,
+  }))
+  const elements = Object.fromEntries(cards.map((c) => [c.id, c]))
+  await openSeededCanvasWorkspace(page, {
+    document: { ...createEmptyCanvasDocument({ id: 'manual-' + crypto.randomUUID() }), elements },
+    transactions: [buildUserCreateTransaction(cards)],
+  })
+  const stored = () =>
+    page.evaluate((key) => {
+      const state = JSON.parse(localStorage.getItem(key)!) as {
+        activeId: string
+        sessions: { id: string; document: CanvasDocument }[]
+      }
+      return state.sessions.find((s) => s.id === state.activeId)?.document.elements
+    }, SESSIONS_STORAGE_KEY)
+  const rendered = page.locator('.canvas-frame svg g[data-element-id]')
+  await expect(rendered).toHaveCount(3)
+  await page.keyboard.press('Control+a')
+  await expect(page.locator('.selbar-count')).toContainText('已选 3')
+  await sendPromptInRightAgent(
+    page,
+    '把我画的这三个框按『需求 → 设计 → 开发』的顺序连起来，统一成同一种样式，并在前后各补一个『开始』『上线』节点',
+  )
+  await expect(rendered).toHaveCount(9)
+  await expect(page.getByTestId('right-workbench')).toContainText('原位保留 3 个原框')
+  await expect(page.getByTestId('delete-guard')).toHaveCount(0)
+  const current = await stored()
+  for (const card of cards)
+    expect(current?.[card.id]).toMatchObject({ position: card.position, text: card.text })
+  await page
+    .getByTestId('exec-episode-summary')
+    .last()
+    .getByRole('button', { name: '撤回此轮' })
+    .click()
+  await expect.poll(stored).toEqual(elements)
+  await page.getByTestId('drawer-close-btn').click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.selbar-count')).toHaveCount(0)
+  await page.locator('.canvas-frame svg g[data-element-id="manual1"]').click()
+  await sendPromptInRightAgent(page, '删除选中的节点')
+  await expect(page.getByTestId('delete-guard')).toContainText('涉及已选原件：开发')
+  await page.getByTestId('delete-guard-cancel').click()
+  await expect(page.getByTestId('right-workbench')).toContainText('请保留原件', { timeout: 2000 })
+  await expect.poll(stored).toEqual(elements)
 })
