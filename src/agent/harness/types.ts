@@ -120,6 +120,7 @@ export type HarnessEvent =
     }
   | {
       readonly kind: 'request'
+      readonly repair?: string
       readonly turnId: string
       readonly provider: string
       readonly model: string

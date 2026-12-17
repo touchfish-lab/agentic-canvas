@@ -144,12 +144,13 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     readonly request: RequestAssembly
     readonly plan: CompactionPlan
   } {
-    const system =
+    const base =
       this.recoveryUsed === 'tool-arguments'
         ? [this.systemContext, retryToolCall && RETRY_TOOL_CALL, SPLIT_BATCHES]
             .filter(Boolean)
             .join('\n')
         : this.systemContext
+    const system = this.repair ? [base, this.repair].filter(Boolean).join('\n') : base
     const planned = this.planner({
       provider: this.adapter.id,
       model: this.model,
@@ -211,6 +212,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
 
   private readCanvas?: () => CanvasDocument
   private receipt?: EditReceipt
+  private repair?: string
   setCanvasReader(read: () => CanvasDocument) {
     this.readCanvas = read
   }
@@ -219,10 +221,13 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     if (this.active) throw new Error('上一轮 Agent 仍在执行')
     this.active = true
     this.stepMode = true
-    this.receipt = this.readCanvas ? new EditReceipt(input.message, this.readCanvas) : undefined
+    this.repair = undefined
     const episode = createEpisodeId()
     this.recoveryUsed = undefined
     this.turnEpisode = episode
+    this.receipt = this.readCanvas
+      ? new EditReceipt(input.message, this.readCanvas, episode)
+      : undefined
     this.systemContext = input.context
     this.contextHash = input.contextHash
     this.compactionSignature = undefined
@@ -351,6 +356,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         for await (const event of this.streamResponse(prepared.request)) {
           if (event.kind === 'request') {
             calls.length = 0
+            if (verification) textChunks.length = 0
             if (thinkingOpen) yield { kind: 'thinking-done' }
             thinkingOpen = false
             yield event
@@ -485,21 +491,24 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         return
       }
 
-      let text = verification ? '' : textChunks.join('')
+      let text = textChunks.join('')
+      // 已知是工具混排步骤后，保留原有分片、正文与历史配对。
+      if (verification && calls.length)
+        for (const chunk of textChunks) yield { kind: 'text-delta', text: chunk }
+      this.repair = undefined
       if (calls.length === 0) {
         if (verification) {
           const verdict = verification.finish(textChunks.join(''))
           if (verdict.repair) {
-            // 只允许一次补做，沿用正常的上下文预算、审批和工具执行路径。
-            this.messages.push({ role: 'user', content: verdict.repair })
-            const next = await this.prepareStep(this.planner)
-            if (!next.compaction.overBudget) {
-              yield { kind: 'request', request: next.request }
-              this.signal?.throwIfAborted()
-              continue
+            this.repair = verdict.repair
+            yield {
+              kind: 'step-done',
+              hasToolCalls: false,
+              repair: { instruction: verdict.repair, fallback: verdict.text },
             }
-            text = verification.finish('').text ?? '本轮未完成。'
-          } else text = verdict.text ?? '本轮未完成。'
+            return
+          }
+          text = verdict.text
           yield { kind: 'text-delta', text }
         }
         if (text !== '') {
@@ -532,6 +541,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     this.active = false
     this.stepMode = false
     this.receipt = undefined
+    this.repair = undefined
     this.preparedStep = undefined
     this.buffered.clear()
   }

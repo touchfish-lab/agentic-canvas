@@ -38,7 +38,10 @@ function differences(before: CanvasDocument, after: CanvasDocument, ids: Set<str
 
 function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument, ids: Set<string>) {
   const all = Object.values(doc.elements)
-  const texts = all.flatMap((el) => (el.type === 'shape' || el.type === 'text' ? [el.text] : []))
+  const touched = all.filter((el) => ids.has(el.id))
+  const texts = touched.flatMap((el) =>
+    el.type === 'shape' || el.type === 'text' ? [el.text] : [],
+  )
   const gaps: string[] = []
   if (/插入|right before|insert .*before/iu.test(input)) {
     const edges = all.filter((e) => e.type === 'connector')
@@ -87,9 +90,22 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
       (tense) => texts.some((t) => t.includes(tense)) || input.includes(tense),
     )
   ) {
+    // 分卡时只合并显式相连的正文，不把远处无关文字算作翻译。
+    const groups = touched.flatMap((node) => {
+      if (node.type !== 'shape' && node.type !== 'text') return []
+      const nearby = all.flatMap((edge) => {
+        if (edge.type !== 'connector') return []
+        const other =
+          doc.elements[
+            edge.fromId === node.id ? edge.toId : edge.toId === node.id ? edge.fromId : ''
+          ]
+        return other?.type === 'shape' || other?.type === 'text' ? [other.text] : []
+      })
+      return [[node.text, ...nearby].join('\n')]
+    })
     for (const tense of ['一般过去时', '现在完成时', '过去完成时']) {
       if (
-        !texts.some(
+        !groups.some(
           (t) =>
             t.includes(tense) &&
             /\b[A-Za-z]+(?:[ ,']+[A-Za-z]+){2,}[.!?]/u.test(t) &&
@@ -98,7 +114,7 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
       )
         gaps.push(tense + '的中英短例句')
     }
-    const note = texts.find((t) => /口诀|一句话记/u.test(t))
+    const note = groups.find((t) => /口诀|一句话记/u.test(t))
     if (
       (note || input.includes('口诀')) &&
       !['一般过去', '现在完成', '过去完成'].every((t) => note?.includes(t))
@@ -112,7 +128,7 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
       .filter((t) => t !== total)
       .map((t) => Number(t.match(/(\d+)\s*人/u)?.[1] ?? 0))
     const sum = parts.reduce((x, y) => x + y, 0)
-    if (count && sum && sum !== count)
+    if (count && parts.filter(Boolean).length >= 2 && sum !== count)
       gaps.push('人数不符，标题 ' + count + ' 人，卡片合计 ' + sum + ' 人')
   }
   if (/晚间|早睡|健身|时段/u.test(input)) {
@@ -137,6 +153,8 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
 export class EditReceipt {
   private readonly ids = new Set<string>()
   private failed = false
+  private replayed = false
+  private readonly committed = new Map<string, CanvasElement | undefined>()
   private corrected = false
   private readonly input: string
   private readonly before: CanvasDocument
@@ -145,72 +163,104 @@ export class EditReceipt {
   constructor(
     input: string,
     private readonly read: () => CanvasDocument,
+    private readonly episode?: string,
   ) {
     this.input = instructionWithoutReference(input)
     this.before = read()
+    const intent = this.input.replace(
+      /不要只(?:给)?建议|无需(?:再)?问(?:我)?确认|不用(?:再)?确认/gu,
+      '',
+    )
     const question =
-      /如何|怎么(?:样)?在|教程|能否|可以吗|只(?:说|分析|解释|建议)|不要|无需|别改|do not|how (?:to|can|do)/iu.test(
-        this.input,
+      /如何|怎么(?:样)?在|教程|能否|可以吗|只(?:说|分析|解释|建议)|不要(?:改|画|操作|动)|无需(?:改|画|操作)|别改|do not|how (?:to|can|do)/iu.test(
+        intent,
       )
     this.editing =
       !question &&
-      Object.keys(this.before.elements).length > 0 &&
-      /^(?:请|帮我)?(?:添加|新增|插入|删除|调整|修改|重连|替换|add |insert |delete |replace )/iu.test(
-        this.input.trim(),
+      /添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
+        intent,
       )
     this.explicit =
-      !question && /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图/u.test(this.input)
+      !question &&
+      /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图|落实到(?:画布|图)上/u.test(intent)
   }
   get verify() {
-    return this.explicit || this.editing || this.ids.size > 0 || this.failed
+    return this.explicit || this.editing || this.ids.size > 0 || this.replayed
   }
   record(result: ToolExecutionResult) {
     if (!result.ok) {
-      if (!/search|read|inspect|list|analyze|get_/u.test(result.toolName)) this.failed = true
+      this.failed = true
       return
     }
+    const output = result.output
+    if (
+      output &&
+      typeof output === 'object' &&
+      'replayedIds' in output &&
+      Array.isArray(output.replayedIds)
+    ) {
+      this.replayed = true
+      if (!result.transaction) return
+    }
+    const tx = result.transaction
+    if (
+      tx &&
+      (tx.origin !== 'agent' || tx.reverts || (this.episode && tx.episode !== this.episode))
+    )
+      return
+    if (!tx && !/^(?:create|update|delete|connect|arrange|reflow|move)_/u.test(result.toolName))
+      return
+    const affected = new Set(result.affectedIds)
     for (const op of result.transaction?.operations ?? []) {
       const id = op.kind === 'create' ? op.element.id : op.elementId
-      if (typeof id === 'string') this.ids.add(id)
+      if (typeof id === 'string') affected.add(id)
+    }
+    const current = this.read()
+    for (const id of affected) {
+      this.ids.add(id)
+      this.committed.set(id, current.elements[id])
     }
   }
   finish(reply: string) {
     const after = this.read()
     if (after.id !== this.before.id) return { text: '画布已切换，未核实本轮改动。' }
-    const changes = differences(this.before, after, this.ids)
-    const gaps = contentGaps(this.input, after, this.before, this.ids)
+    // 外部改写、撤回后不再归功于本轮。没有净改动时不从整张画布猜测内容缺口。
+    const live = new Set(
+      [...this.ids].filter((id) => this.committed.get(id) === after.elements[id]),
+    )
+    const changes = differences(this.before, after, live)
+    const gaps = changes.length ? contentGaps(this.input, after, this.before, live) : []
+    if (live.size < this.ids.size) gaps.push('部分对象随后发生变化')
     if (this.ids.size && !changes.length) gaps.push('没有保留可核实的净改动')
-    const needsDetail =
-      !changes.length &&
-      /(?:哪一|哪个|哪些|多少|具体|请提供|请指定|缺少|which|what amount).*[?？]/iu.test(reply) &&
-      !/已(?:完成|修改|删除|更新)/u.test(reply)
-    if (!changes.length && (this.explicit || this.editing)) gaps.push('尚未在画布上落实修改')
+    const detail = reply
+      .split(/(?<=[。！？?])|\n/u)
+      .find(
+        (s) =>
+          /(?:哪一|哪个|哪些|多少|具体|请提供|请指定|缺少|请明确|which|what amount)/iu.test(s) &&
+          !/已(?:经|完成|修改|添加|删除|更新|调整)/u.test(s),
+      )
+    if (!changes.length && !this.replayed && (this.explicit || this.editing))
+      gaps.push('尚未在画布上落实修改')
+    if (this.failed) gaps.push('有工具未成功，详见执行记录')
+    let repair: string | undefined
     if (
       !this.corrected &&
       !this.failed &&
-      !needsDetail &&
-      (this.explicit || changes.length > 0) &&
+      !this.replayed &&
+      !detail &&
+      live.size === this.ids.size &&
       gaps.length &&
-      (changes.length || !this.ids.size) &&
-      !/不要|无需|只说|只解释|do not/iu.test(this.input)
+      ((this.explicit && !this.ids.size) || changes.length > 0)
     ) {
       this.corrected = true
-      return {
-        repair:
-          '请对照当前画布和用户原指令，只在原有授权范围内用画布工具补齐缺项，保留已完成的修改。若信息不足，只明确询问缺少的具体信息。核查项包括' +
-          gaps
-            .slice(0, 8)
-            .map((g) => (g.startsWith('原连线') ? '插入前后的原有连线是否需要改接' : g))
-            .join('、'),
-      }
+      repair =
+        '请对照当前画布和用户原指令，只在原有授权范围内用画布工具补齐缺项，保留已完成的修改。若信息不足，只明确询问缺少的具体信息。核查项包括' +
+        gaps
+          .slice(0, 8)
+          .map((g) => (g.startsWith('原连线') ? '插入前后的原有连线是否需要改接' : g))
+          .join('、')
     }
-    if (this.failed) gaps.push('有工具未成功，详见执行记录')
-    const clarification =
-      !changes.length &&
-      /[?？]/u.test(reply) &&
-      !/已(?:经|完成|修改|添加|删除|更新|调整)/u.test(reply)
-        ? '\n' + reply
-        : ''
+    const clarification = detail ? '\n' + detail : ''
     const summary = changes.length
       ? '本轮实际改动\n' +
         changes
@@ -220,9 +270,16 @@ export class EditReceipt {
         (changes.length > 16 ? '\n另有 ' + (changes.length - 16) + ' 项，详见执行记录。' : '')
       : '本轮未改变画布。'
     return {
+      repair,
       text:
+        (this.replayed ? '已复用上轮提交结果。' : '') +
         summary +
-        (gaps.length ? '\n未完成或未核实的项目包括' + gaps.join('、') + '。' : '') +
+        (gaps.length
+          ? '\n未完成或未核实的项目包括' +
+            gaps.slice(0, 16).join('、') +
+            '。' +
+            (gaps.length > 16 ? '另有 ' + (gaps.length - 16) + ' 项待核实。' : '')
+          : '') +
         clarification,
     }
   }

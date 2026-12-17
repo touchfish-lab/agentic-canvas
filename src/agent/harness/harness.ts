@@ -755,6 +755,7 @@ export class AgentHarness {
       let consecutiveErrorSig: string | null = null
       let consecutiveErrorCount = 0
       const convergence = turnConvergence()
+      let repair: { instruction: string; fallback: string } | undefined
       let latestContext = turnContext
 
       while (true) {
@@ -803,6 +804,7 @@ export class AgentHarness {
         yield this.emit({
           kind: 'request',
           turnId,
+          ...(repair ? { repair: repair.instruction } : {}),
           provider: prepared.request.provider,
           model: prepared.request.model,
           toolNames: prepared.request.toolNames,
@@ -815,6 +817,10 @@ export class AgentHarness {
           step,
         })
         if (prepared.compaction.overBudget) {
+          if (repair) {
+            yield this.emit({ kind: 'text-delta', turnId, text: repair.fallback })
+            yield this.emit({ kind: 'text-done', turnId })
+          }
           yield this.emit({
             kind: 'error',
             turnId,
@@ -828,6 +834,7 @@ export class AgentHarness {
           return
         }
 
+        repair = undefined
         let hasTools = false
         let stepHadError = false
         let loopDetectedMessage: string | null = null
@@ -1009,6 +1016,7 @@ export class AgentHarness {
               break
             }
             case 'step-done':
+              repair = event.repair
               break
           }
         }
@@ -1042,7 +1050,12 @@ export class AgentHarness {
           return
         }
         const reachedMaxSteps = this.maxSteps !== null && step >= this.maxSteps
-        if (!hasTools) {
+        if (repair) {
+          if (!reachedMaxSteps) continue
+          yield this.emit({ kind: 'text-delta', turnId, text: repair.fallback })
+          yield this.emit({ kind: 'text-done', turnId })
+        }
+        if (!hasTools && !repair) {
           // 若在纯文本输出期间收到了用户的实时 Steering 且仍在预算内，则继续下一步响应纠偏
           if (this.steerQueue.length > 0 && !reachedMaxSteps && !this.hasTurnTimedOut(turn)) {
             continue

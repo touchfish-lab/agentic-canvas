@@ -55,6 +55,7 @@ export type AgentSessionEvent =
     })
   | (BaseEvent & {
       readonly kind: 'request'
+      readonly repair?: string
       readonly provider: string
       readonly model: string
       readonly toolNames: readonly string[]
@@ -142,6 +143,7 @@ export type AgentSessionEventInput =
     }
   | {
       readonly kind: 'request'
+      readonly repair?: string
       readonly turnId: string
       readonly provider: string
       readonly model: string

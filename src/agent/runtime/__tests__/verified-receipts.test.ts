@@ -93,18 +93,21 @@ it.each([
     ),
   ).toContain(gap)
 })
-async function run(input: string, replies: (string | object)[]) {
+async function run(input: string, replies: (string | object)[], maxSteps = 10) {
   const store = createCanvasStore()
   let calls = 0
   const { panelDeps } = createAppAssembly(store, {
     runtimeProvider: createOpenAICompatibleProvider({
-      fetchImpl: async () => {
+      fetchImpl: async (_, init) => {
+        const messages = JSON.parse(String(init?.body)).messages as { role: string }[]
+        expect(messages.filter((m) => m.role === 'user')).toHaveLength(1)
         const reply = replies[calls++]
         if (!reply) throw new Error('请求越界')
         const delta =
           typeof reply === 'string'
             ? { content: reply }
             : {
+                content: '正在核对修改。',
                 tool_calls: [
                   {
                     id: 'test',
@@ -121,7 +124,7 @@ async function run(input: string, replies: (string | object)[]) {
     }),
   })
   let text = ''
-  for await (const event of new AgentHarness(panelDeps).send(input))
+  for await (const event of new AgentHarness({ ...panelDeps, maxSteps }).send(input))
     if (event.kind === 'text-delta') text += event.text
   return { calls, text, transactions: store.getSnapshot().transactions.length }
 }
@@ -141,7 +144,11 @@ it('在图上改出来触发一次补做并只汇报实际提交', async () => {
     },
     '全部完成，已删除旧预算',
   ])
-  expect(result).toEqual({ calls: 3, text: '本轮实际改动\n• 新增「保险 2000」', transactions: 1 })
+  expect(result).toEqual({
+    calls: 3,
+    text: '正在核对修改。本轮实际改动\n• 新增「保险 2000」',
+    transactions: 1,
+  })
 })
 it('纯文本不触发补做，明确要求仍无写入时保留具体追问', async () => {
   expect(await run('解释预算', ['请给出金额？'])).toEqual({
@@ -164,4 +171,138 @@ it('询问改图方法或具体缺失信息时不自动发起修改', async () =
   const result = await run('在图上改预算', ['请指定要改哪个金额？'])
   expect(result.calls).toBe(1)
   expect(result.text).toContain('请指定要改哪个金额？')
+})
+
+it.each([
+  '每个时态只留 1 个中英短例句',
+  '接下来把汇报线调整到产品部',
+  '计划有变，在第六周插入里程碑',
+])('无工具不能自报完成 %s', async (input) => {
+  const result = await run(input, ['已全部完成'])
+  expect(result.text).toContain('本轮未改变画布')
+  expect(result.text).not.toContain('已全部完成')
+})
+it.each(['不要只给建议，落实到图上', '无需问确认，在图上改出来'])(
+  '补做计入步数 %s',
+  async (input) => {
+    const capped = await run(input, ['已完成'], 1)
+    expect(capped.calls).toBe(1)
+    expect(capped.text).toContain('未改变画布')
+    const next = await run(input, ['已完成', '请提供预算金额'])
+    expect(next.calls).toBe(2)
+    expect(next.text).toContain('请提供预算金额')
+  },
+)
+it('无关工具失败不覆盖问答，复用结果不重复补做', () => {
+  const doc = createEmptyCanvasDocument()
+  const question = new EditReceipt('解释一下图里的角色', () => doc)
+  const failed = {
+    ok: false,
+    toolName: 'other',
+    callId: 'x',
+    code: 'execution_failed',
+    message: '失败',
+  } as const
+  question.record(failed)
+  expect(question.verify).toBe(false)
+  const edit = new EditReceipt('在图上改预算', () => doc)
+  edit.record({
+    ok: true,
+    toolName: 'create_elements',
+    callId: 'r',
+    affectedIds: ['a'],
+    output: { replayedIds: ['a'] },
+  })
+  expect(edit.finish('')).toEqual(
+    expect.objectContaining({ text: expect.stringContaining('复用上轮') }),
+  )
+  expect(edit.finish('').repair).toBeUndefined()
+  const err = new EditReceipt('在图上改预算', () => doc)
+  err.record(failed)
+  expect(err.finish('已完成')).toMatchObject({
+    repair: undefined,
+    text: expect.stringContaining('有工具未成功'),
+  })
+})
+it('真实工具连接两条边后删除其中一条，只确认最终保留的边', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  const seed = await panelDeps.executeTool(
+    {
+      callId: 'c',
+      toolName: 'create_elements',
+      input: {
+        elements: ['users', 'tenants', 'audit_logs'].map((text, i) => ({
+          kind: 'text',
+          text,
+          tempId: 'tmp-' + i,
+          position: { x: 250 * i, y: 100 * i },
+          size: { width: 130, height: 60 },
+        })),
+      },
+    },
+    'seed',
+  )
+  if (!seed.ok) throw new Error(seed.message)
+  const [a, b, c] = seed.affectedIds
+  const receipt = new EditReceipt(
+    '新增一张 audit_logs 审计日志表关联 tenants 与 users',
+    () => store.getDocument(),
+    'edit',
+  )
+  const links = await panelDeps.executeTool(
+    {
+      callId: 'edges',
+      toolName: 'connect_elements',
+      input: {
+        connections: [
+          { fromId: a, toId: c },
+          { fromId: b, toId: c },
+        ],
+      },
+    },
+    'edit',
+  )
+  if (!links.ok) throw new Error(links.message)
+  receipt.record(links)
+  const deletion = await panelDeps.executeTool(
+    {
+      callId: 'delete',
+      toolName: 'delete_elements',
+      input: { elementIds: [links.affectedIds[0]] },
+    },
+    'edit',
+  )
+  expect(deletion.ok).toBe(true)
+  receipt.record(deletion)
+  expect(store.getSnapshot().transactions).toHaveLength(3)
+  const { text } = receipt.finish('已连接两条边')
+  expect(text).toContain('新增「tenants → audit_logs」')
+  expect(text).not.toContain('新增「users → audit_logs」')
+  expect(text).toContain('users → audit_logs 关联')
+})
+it.each([
+  ['组织架构', ['架构图 40 人', '研发 38 人', '管理 5 人'], '卡片合计 43 人'],
+  [
+    '时态例句和口诀',
+    ['一般过去时', '现在完成时', '过去完成时', '口诀 一般过去'],
+    '现在完成时的中英短例句',
+  ],
+] as const)('真实提交后仍有%s缺口时只补做一次', async (input, labels, gap) => {
+  const result = await run(input, [
+    {
+      elements: labels.map((text, i) => ({
+        kind: 'text',
+        text,
+        tempId: 'tmp-' + i,
+        position: { x: i * 250, y: 0 },
+        size: { width: 170, height: 50 },
+      })),
+    },
+    '完成',
+    '完成',
+  ])
+  expect(result.transactions).toBe(1)
+  expect(result.calls).toBe(3)
+  expect(result.text).toContain(gap)
 })

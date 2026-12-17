@@ -3,9 +3,10 @@ import {
   openBlankCanvasWorkspace,
   sendPromptInRightAgent,
   ensureRightDrawerOpen,
+  SESSIONS_STORAGE_KEY,
 } from '../helpers/workbench'
 
-test('@F4.9 #358 明确改图时仅补做一次，真实事务和回复在刷新后仍对应', async ({ page }) => {
+test('#358 明确改图时仅补做一次，真实事务和回复在刷新后仍对应', async ({ page }) => {
   await page.route('**/api/settings/providers', (route) =>
     route.fulfill({
       json: {
@@ -24,13 +25,22 @@ test('@F4.9 #358 明确改图时仅补做一次，真实事务和回复在刷新
       },
     }),
   )
-  let calls = 0
-  await page.route('**/api/openai/**', async (route) => {
+  let calls = 0,
+    repairs = 0,
+    sentFalseClaim = false
+  await page.route('**/api/openai/chat/completions', async (route) => {
     calls++
+    const { messages } = route.request().postDataJSON() as {
+      messages: { role: string; content: string }[]
+    }
+    const repair = messages.some((m) => m.role === 'system' && m.content.includes('核查项包括'))
+    if (repair) repairs++
+    const executed = messages.some((m) => m.role === 'tool')
+    if (executed) sentFalseClaim = true
     const delta =
-      calls === 1
+      !repair && !executed
         ? { content: '建议调整，需要确认吗？' }
-        : calls === 2
+        : !executed
           ? {
               tool_calls: [
                 {
@@ -70,11 +80,27 @@ test('@F4.9 #358 明确改图时仅补做一次，真实事务和回复在刷新
   const panel = page.getByTestId('right-workbench')
   await expect(panel).toContainText('新增「年度保险 2000」')
   expect(calls).toBe(3)
+  expect(repairs).toBe(1)
+  expect(sentFalseClaim).toBe(true)
   await expect(panel).not.toContainText('已删除旧预算')
   await page.reload()
   await ensureRightDrawerOpen(page)
   await page.getByTestId('right-tab-agent').click()
   await expect(panel).toContainText('新增「年度保险 2000」')
   await expect(panel).not.toContainText('已删除旧预算')
+  await expect(panel.locator('.agent-text').last()).toHaveText(
+    /本轮实际改动\s*• 新增「年度保险 2000」/u,
+  )
+  const saved = await page.evaluate((key) => {
+    const value = JSON.parse(localStorage.getItem(key)!)
+    return value.sessions.find((item: { id: string }) => item.id === value.activeId)
+  }, SESSIONS_STORAGE_KEY)
+  expect(saved.transactions).toHaveLength(1)
+  expect(saved.transactions[0].operations).toMatchObject([
+    {
+      kind: 'create',
+      element: { id: Object.keys(saved.document.elements)[0], text: '年度保险 2000' },
+    },
+  ])
   await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(1)
 })

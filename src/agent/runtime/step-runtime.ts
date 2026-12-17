@@ -34,7 +34,11 @@ export type StepStreamEvent =
       readonly tokensAfter: number
     }
   | { readonly kind: 'request'; readonly request: RequestAssembly }
-  | { readonly kind: 'step-done'; readonly hasToolCalls: boolean }
+  | {
+      readonly kind: 'step-done'
+      readonly hasToolCalls: boolean
+      readonly repair?: { instruction: string; fallback: string }
+    }
 
 export interface SteppableRuntime {
   beginTurn(input: ConversationInput): string
