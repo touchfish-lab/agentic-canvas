@@ -8,6 +8,7 @@ import { createTempIdScope } from '../../../tools/temp-id'
 import { handleEmbeddings } from '../../../server/embeddings'
 import {
   cosineSimilarity,
+  createEmbeddingSession,
   createHttpEmbeddingProvider,
   createHybridElementSearcher,
   createKeywordElementSearcher,
@@ -408,13 +409,15 @@ it('连续两次裸 404 后抑制第三次请求，退避期间可取消，到�
               : Response.json({ data: [{ embedding: [1, 0] }] }),
         }),
     })
-    for (let i = 0; i < 3; i++)
+    for (let i = 0; i < 3; i++) {
+      if (i === 2) now.mockReturnValue(3100)
       await expect(provider.embed(['private prompt'])).rejects.toThrow('暂时不可用')
+    }
     expect(calls).toBe(2)
     expect(info.mock.calls).toEqual(
-      [0, 60000].map((backoffMs) => [
+      [0, 60000, 57000].map((backoffMs, i) => [
         '[embeddings]',
-        { reason: 'temporary', upstreamStatus: 404, backoffMs },
+        { reason: 'temporary', upstreamStatus: 404, backoffMs, skipped: i === 2 },
       ]),
     )
     await expect(provider.embed(['取消'], AbortSignal.abort())).rejects.toMatchObject({
@@ -426,5 +429,56 @@ it('连续两次裸 404 后抑制第三次请求，退避期间可取消，到�
   } finally {
     now.mockRestore()
     info.mockRestore()
+  }
+})
+
+it.each(['unsupported', 'unconfigured'])(
+  '重建实例后沿用 %s，另一个端点、向量模型、配置或会话独立',
+  async (reason) => {
+    const session = createEmbeddingSession()
+    const fetchImpl = vi.fn(async () => Response.json({ fallback: 'keyword', reason }))
+    const params = { session, scope: 'a', fetchImpl }
+    const run = (overrides: Partial<typeof params> & { model?: string; endpoint?: string } = {}) =>
+      createHttpEmbeddingProvider({ ...params, ...overrides }).embed(['敏感查询'])
+    await expect(run()).rejects.toThrow('本地检索')
+    await expect(run()).rejects.toThrow('本地检索')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    for (const config of [
+      { scope: 'b' },
+      { model: 'other' },
+      { endpoint: '/custom' },
+      { session: createEmbeddingSession() },
+    ]) {
+      await expect(run(config)).rejects.toThrow('本地检索')
+    }
+    await expect(run()).rejects.toThrow('本地检索')
+    expect(fetchImpl).toHaveBeenCalledTimes(5)
+  },
+)
+
+it('不同实例累计连续 404，取消不消耗探测，恢复后重新计算连续次数', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(200)
+  try {
+    const session = createEmbeddingSession()
+    let calls = 0
+    const fetchImpl = async () =>
+      ++calls === 3
+        ? Response.json({ embeddings: [[1, 0]] })
+        : Response.json({ fallback: 'keyword', reason: 'temporary', upstreamStatus: 404 })
+    const run = (signal?: AbortSignal) =>
+      createHttpEmbeddingProvider({ session, fetchImpl }).embed(['内容'], signal)
+    await expect(run()).rejects.toThrow('暂时不可用')
+    await expect(run(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(run()).rejects.toThrow('暂时不可用')
+    now.mockReturnValue(60199)
+    await expect(run()).rejects.toThrow('暂时不可用')
+    expect(calls).toBe(2)
+    now.mockReturnValue(60200)
+    await expect(run()).resolves.toEqual([[1, 0]])
+    await expect(run()).rejects.toThrow('暂时不可用')
+    await expect(run()).rejects.toThrow('暂时不可用')
+    expect(calls).toBe(5)
+  } finally {
+    now.mockRestore()
   }
 })

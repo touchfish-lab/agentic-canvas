@@ -4,6 +4,6 @@
 定义向量故障类型，隔离不支持的端点，保留临时错误恢复和关键词检索。
 ## Capabilities
 ### Modified Capabilities
-- element-retrieval: 向量降级分类与实例缓存。
+- element-retrieval: 向量降级分类与会话内按配置缓存。
 ## Impact
-仅同源代理和客户端检索，不改共享类型、聊天生成或凭据选择。
+仅同源代理、客户端检索与 App 的检索器装配，不改共享类型、聊天生成或凭据选择。

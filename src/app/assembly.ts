@@ -17,7 +17,7 @@ import { createId } from '../shared/id'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
 import { checkFollowupEdit } from '../agent/quality/followup-edit'
 import type { CanvasDocument } from '../shared/element'
-import type { SearchMode } from '../agent/search'
+import type { CanvasElementSearcher, SearchMode } from '../agent/search'
 import type { AgentPanelDeps } from '../agent/panel'
 import {
   createMockRuntimeProvider,
@@ -48,6 +48,7 @@ export interface AppAssemblyOptions {
   /** 默认 Mock;真实 provider 由外层注入,避免把 key 或 provider 细节带进面板。 */
   readonly runtimeProvider?: AgentRuntimeProvider
   readonly runtimeConfig?: RuntimeConfig
+  readonly searcher?: CanvasElementSearcher
   readonly defaultSearchMode?: SearchMode
   readonly getLocalActorIds?: () => string | ReadonlySet<string> | undefined
   readonly getPeerNames?: () => Readonly<Record<string, string>> | undefined
@@ -115,6 +116,7 @@ export function createAppAssembly(
   }
   const registry = createBuiltinToolRegistry({
     getMentionScope: (episode) => episodes.get(episode)?.scope,
+    searcher: options.searcher,
     defaultSearchMode: resolveDefaultSearchMode(options.defaultSearchMode),
     getStoreSnapshot: () => store.getSnapshot(),
     getLocalActorIds: options.getLocalActorIds,

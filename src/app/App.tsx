@@ -146,6 +146,12 @@ import {
 } from './remotePersistence'
 import { copyRemoteAgentEvents } from '../agent/session/remote'
 import { createAppAssembly as createPanelAssembly } from './assembly'
+import {
+  createEmbeddingSession,
+  createHttpEmbeddingProvider,
+  createHybridElementSearcher,
+  type CanvasElementSearcher,
+} from '../agent/search'
 import { useCanvasUndo } from './useCanvasUndo'
 import {
   DEFAULT_SHAPE_SIZE,
@@ -638,12 +644,14 @@ function createPanelDepsFor(
   runtime: ReturnType<typeof configuredRuntime>,
   effectiveModel: string | undefined,
   thinkingEffort: ThinkingEffort,
+  searcher: CanvasElementSearcher,
   collabIdentity?: CollabIdentityProviders,
   getMentionedIds?: () => readonly string[],
 ): ReturnType<typeof createPanelAssembly>['panelDeps'] {
   const useReal = resolveAgentMode(mode, runtime.runtimeProvider !== undefined) === 'real'
   const mockStreamToolArgs = useReal ? undefined : resolveBrowserMockStreamToolArgs()
   return createPanelAssembly(store, {
+    searcher,
     ...(useReal && runtime.runtimeProvider !== undefined
       ? { runtimeProvider: runtime.runtimeProvider }
       : {}),
@@ -1684,6 +1692,14 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     )
   }, [collabIdentity, collabStatus.peers, selfPeer.actorId, workbenchPrefs.userName])
 
+  // 工具注册表会随聊天模型、思考强度等重建，向量路由未变化时沿用故障记录。
+  const [embeddingSession] = useState(createEmbeddingSession)
+  const embeddingScope = JSON.stringify([
+    serverProviderSettings?.activeProfileId,
+    serverProviderSettings?.activePreset,
+    serverProviderSettings?.baseURL,
+    serverProviderSettings?.hasApiKey,
+  ])
   const basePanelDeps = useMemo(
     () =>
       createPanelDepsFor(
@@ -1692,6 +1708,12 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         activeRuntime,
         effectiveModel,
         workbenchPrefs.thinkingEffort,
+        createHybridElementSearcher({
+          embeddingProvider: createHttpEmbeddingProvider({
+            session: embeddingSession,
+            scope: embeddingScope,
+          }),
+        }),
         collabIdentity,
         mentionHolder.get,
       ),
@@ -1701,6 +1723,8 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       activeRuntime,
       effectiveModel,
       workbenchPrefs.thinkingEffort,
+      embeddingSession,
+      embeddingScope,
       collabIdentity,
       mentionHolder,
     ],
