@@ -6,4 +6,4 @@
 ### Modified Capabilities
 - session-recovery: 中止回执和重试去重。
 ## Impact
-AgentSession、面板及其测试，不修改共享类型或画布数据格式。
+AgentSession、面板、错误条目中的可选事务数和中断恢复测试，不修改共享类型或画布数据格式。

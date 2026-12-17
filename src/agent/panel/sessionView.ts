@@ -398,6 +398,7 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
           turnId: event.turnId,
           message: event.message,
           retryable: event.retryable,
+          appliedTransactions: event.appliedTransactions,
         })
         break
       case 'episode': {

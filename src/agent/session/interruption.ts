@@ -31,14 +31,18 @@ function signature(call: ToolCall): string {
   })
 }
 
-export function stopMessage(events: readonly AgentSessionEvent[], turnId: string, reason: string) {
+export function appliedTransactions(events: readonly AgentSessionEvent[], turnId: string) {
   const ids = new Set<string>()
   for (const event of events) {
     if (event.turnId !== turnId || event.kind !== 'tool-result' || !event.result.ok) continue
     const tx = event.result.transaction
-    if (tx?.id) ids.add(tx.id)
+    if (tx?.id && tx.origin === 'agent' && tx.operations?.length) ids.add(tx.id)
   }
-  return reason + '，本轮已应用 ' + ids.size + ' 个事务。'
+  return ids.size
+}
+
+export function stopMessage(events: readonly AgentSessionEvent[], turnId: string, reason: string) {
+  return reason + '，本轮已应用 ' + appliedTransactions(events, turnId) + ' 个事务。'
 }
 
 // 无依赖的创建和更新可按项复用；连线、场景、路径或带布局选项的批次保留原子性。

@@ -193,6 +193,7 @@ test.describe('F9 体验巡查修复回归 · issue #165 供应商请求失败�
     expect(copied[0]).toContain(AUTH_HEADLINE)
     expect(copied[0]).toContain('状态码：HTTP 401')
     expect(copied[0]).toContain(`原始错误文本：${SERVER_DETAIL}`)
+    expect(copied[0]).not.toContain('本轮已应用')
 
     // 打开设置：抽屉出现，供应商配置卡片与 API Key 输入框都在抽屉可视区内，键盘焦点落在 API Key 输入框
     await bubble.getByRole('button', { name: '打开设置' }).click()
@@ -367,7 +368,7 @@ test.describe('F9 体验巡查修复回归 · issue #165 供应商请求失败�
   })
 })
 
-test('#363 请求开始 5 秒后切换画布，切回后可重试且目标无写入', async ({ page }) => {
+test('@F4.5 #363 请求开始 5 秒后切换画布，切回后可重试且目标无写入', async ({ page }) => {
   await stubProviderAsConfigured(page)
   let requests = 0
   let release!: () => void
@@ -467,7 +468,7 @@ async function turnStatus(page: Page, id: string) {
 }
 
 for (const mode of ['网络中止', '服务端超时', '主动取消'] as const) {
-  test('#363 ' + mode + ' 后退出运行并保留重试', async ({ page }) => {
+  test('@F4.5 #363 ' + mode + ' 后退出运行并保留重试', async ({ page }) => {
     await stubProviderAsConfigured(page)
     let release!: () => void
     const hold = new Promise<void>((resolve) => {
@@ -492,6 +493,7 @@ for (const mode of ['网络中止', '服务端超时', '主动取消'] as const)
       .poll(() => turnStatus(page, id!), { timeout: 15000 })
       .toBe(mode === '主动取消' ? 'aborted' : 'failed')
     await expect(page.getByTestId('exec-live-status')).toHaveCount(0)
+    await expect(page.getByTestId('agent-error-bubble')).toContainText('本轮已应用 0 个事务')
     await expect(
       page.getByTestId('agent-error-bubble').getByRole('button', { name: '重试' }),
     ).toBeVisible()
@@ -499,7 +501,7 @@ for (const mode of ['网络中止', '服务端超时', '主动取消'] as const)
   })
 }
 
-test('#363 部分写入后断网，重试复用真实 ID 且只提交新元素', async ({ page }) => {
+test('@F4.5 #363 部分写入后断网，重试复用真实 ID 且只提交新元素', async ({ page }) => {
   await stubProviderAsConfigured(page)
   let step = 0
   let replay = ''
@@ -547,6 +549,15 @@ test('#363 部分写入后断网，重试复用真实 ID 且只提交新元素',
   await expect(rendered).toHaveCount(1)
   const id = await rendered.getAttribute('data-element-id')
   expect(id).toBeTruthy()
+  const bubble = page.getByTestId('agent-error-bubble')
+  await expect(bubble).toContainText('本轮已应用 1 个事务')
+  await expect(bubble.getByTestId('error-copy-details')).toBeVisible()
+  await page.reload()
+  await ensureRightDrawerOpen(page)
+  await page.getByTestId('right-tab-agent').click()
+  await expect(bubble).toContainText('本轮已应用 1 个事务')
+  await expect(bubble.getByTestId('error-copy-details')).toBeVisible()
+  await expect(page.getByTestId('model-config-trigger')).toContainText('gpt-4o-mini')
   await retry.click()
   const canvasId = await page.locator('.recent-item.active').getAttribute('data-canvas-id')
   await expect.poll(() => turnStatus(page, canvasId!)).toBe('finished')

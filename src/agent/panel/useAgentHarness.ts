@@ -24,7 +24,7 @@ import {
 import { CanvasAgentLock, getTabOwner } from '../session/canvasLock'
 import { describeAgentImages } from '../../canvas/visual/attachments'
 import { disposeSharedOcrProvider } from '../../canvas/visual/ocr'
-import { retryOutputs, stopMessage } from '../session/interruption'
+import { appliedTransactions, retryOutputs, stopMessage } from '../session/interruption'
 import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
@@ -690,6 +690,7 @@ export function useAgentHarness(
               id: nextViewId('error'),
               turnId: event.turnId,
               message: event.error.message,
+              appliedTransactions: appliedTransactions(session.events(), event.turnId),
               retryable: event.error.retryable,
             },
           ])
@@ -704,6 +705,7 @@ export function useAgentHarness(
               id: nextViewId('error'),
               turnId: event.turnId,
               message: event.message,
+              appliedTransactions: appliedTransactions(session.events(), event.turnId),
               retryable: true,
             },
           ])

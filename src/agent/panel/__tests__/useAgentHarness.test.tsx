@@ -645,6 +645,14 @@ it('部分重发 A+B 中的 A 并新增 C，真实 store 只增加一笔创建 C
   const view = renderHook(() => useAgentHarness(deps, CANVAS_ID))
   await act(() => view.result.current.send('补充卡片'))
   expect(store.getSnapshot().transactions).toHaveLength(1)
+  expect(view.result.current.entries.at(-1)).toMatchObject({
+    kind: 'error',
+    appliedTransactions: 1,
+  })
+  const saved = new AgentSession(CANVAS_ID).events()
+  expect(saved.filter((e) => e.kind === 'error')).toEqual([
+    expect.objectContaining({ appliedTransactions: 1 }),
+  ])
   await act(() => view.result.current.retry())
   expect(store.getSnapshot().transactions).toHaveLength(2)
   expect(store.getSnapshot().transactions[1]?.operations).toHaveLength(1)
@@ -653,4 +661,61 @@ it('部分重发 A+B 中的 A 并新增 C，真实 store 只增加一笔创建 C
       .map((el) => ('text' in el ? el.text : ''))
       .sort(),
   ).toEqual(['A', 'B', 'C'])
+})
+
+it('#363 重试只回传已有结果再断网时，本轮不累计旧事务', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  let attempt = 0
+  const runtime: AgentRuntime = {
+    async *converse() {
+      const episode = 'try-' + ++attempt
+      yield { kind: 'episode-started', episode }
+      const call = {
+        toolName: 'create_elements',
+        callId: episode,
+        input: {
+          elements: [
+            {
+              tempId: 'tmp-' + attempt,
+              kind: 'text',
+              text: '只写一次',
+              position: { x: 0, y: 0 },
+              size: { width: 160, height: 60 },
+            },
+          ],
+        },
+      }
+      yield { kind: 'tool-call', episode, call }
+      yield {
+        kind: 'error',
+        error: { code: 'network_error', message: '网络中断', retryable: true },
+      }
+      yield { kind: 'turn-done' }
+    },
+    resume: () => {},
+    tools: () => [],
+  }
+  const deps = { ...panelDeps, runtime }
+  const view = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  await act(() => view.result.current.send('画出一步'))
+  await act(() => view.result.current.retry())
+  await act(() => view.result.current.retry())
+  expect(store.getSnapshot().transactions).toHaveLength(1)
+  const events = new AgentSession(CANVAS_ID).events()
+  expect(events.filter((e) => e.kind === 'turn').map((e) => e.status)).toEqual([
+    'failed',
+    'failed',
+    'failed',
+  ])
+  expect(events.filter((e) => e.kind === 'error').map((e) => e.appliedTransactions)).toEqual([
+    1, 0, 0,
+  ])
+  view.unmount()
+  const restored = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  expect(
+    restored.result.current.entries
+      .filter((e) => e.kind === 'error')
+      .map((e) => e.appliedTransactions),
+  ).toEqual([1, 0, 0])
 })

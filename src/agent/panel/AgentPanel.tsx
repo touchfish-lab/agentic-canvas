@@ -340,6 +340,9 @@ const ErrorEntry = memo(function ErrorEntry({
               <span className="error-detail">{failure.detailLine}</span>
             </>
           )}
+          {entry.appliedTransactions !== undefined && (
+            <span>本轮已应用 {entry.appliedTransactions} 个事务。</span>
+          )}
           {(showSettings || failure !== null || showRetry) && (
             <div className="error-actions">
               {showSettings && (

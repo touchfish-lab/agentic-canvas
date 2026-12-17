@@ -2,7 +2,7 @@
 
 import type { HarnessEvent, HarnessPlugin } from '../harness/types'
 import { LIVE_STEER_PREFIX } from '../runtime/providers/runtime'
-import { stopMessage } from './interruption'
+import { appliedTransactions, stopMessage } from './interruption'
 import { visibleReply } from './visibleReply'
 import type { AgentSession } from './session'
 
@@ -54,6 +54,11 @@ export class SessionRecorder implements HarnessPlugin {
   }
 
   private endEarly(turnId: string, reason: string, status: 'aborted' | 'interrupted' | 'failed') {
+    // 仅仍挂载的会话提交已展示的文本，切换画布时不把未完成的片段存成最终回复。
+    if (!this.detached) {
+      this.flushThinking(turnId)
+      this.flushText(turnId)
+    }
     this.session.append({
       kind: 'error',
       turnId,
@@ -202,17 +207,18 @@ export class SessionRecorder implements HarnessPlugin {
           kind: 'error',
           turnId: event.turnId,
           message: event.error.message,
+          appliedTransactions: appliedTransactions(this.session.events(), event.turnId),
           retryable: event.error.retryable,
         })
         this.session.flush()
         break
       case 'turn-finished':
-        this.flushThinking(event.turnId)
-        this.flushText(event.turnId)
         if (event.stopReason === 'max_duration') {
           this.endEarly(event.turnId, '生成超时，已停止', 'failed')
           break
         }
+        this.flushThinking(event.turnId)
+        this.flushText(event.turnId)
         this.session.append({
           kind: 'turn',
           turnId: event.turnId,
@@ -227,14 +233,13 @@ export class SessionRecorder implements HarnessPlugin {
           kind: 'error',
           turnId: event.turnId,
           message: event.message,
+          appliedTransactions: appliedTransactions(this.session.events(), event.turnId),
           retryable: true,
         })
         this.session.append({ kind: 'turn', turnId: event.turnId, status: 'failed' })
         this.session.flush()
         break
       case 'turn-aborted':
-        this.flushThinking(event.turnId)
-        this.flushText(event.turnId)
         this.endEarly(event.turnId, '本轮已取消', 'aborted')
         break
       case 'steer-applied':
