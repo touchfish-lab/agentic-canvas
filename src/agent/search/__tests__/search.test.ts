@@ -302,13 +302,16 @@ it.each([
   [429, '暂时不可用', 2],
   [404, '暂时不可用', 2],
   [-1, '暂时不可用', 2],
-] as const)('分类降级 %i %s 并限制失败请求次数', async (status, message, count) => {
-  let calls = 0
+] as const)('分类降级 %i %s 并限制失败请求次数', async (status, _message, count) => {
+  let calls = 0,
+    upstream = 0
+  const bodies: unknown[] = []
   const fetchImpl: typeof fetch = async (_, init) => {
     calls++
     const response = await handleEmbeddings(new Request('http://localhost/api/embeddings', init), {
       apiKey: status === 0 ? '' : 'test',
       fetchImpl: async () => {
+        upstream++
         if (status <= 0) throw new TypeError('private-detail')
         return Response.json(
           {
@@ -321,8 +324,7 @@ it.each([
         )
       },
     })
-    expect(response.status).toBe(200)
-    expect(await response.clone().text()).not.toContain('private-detail')
+    bodies.push(await response.clone().json())
     return response
   }
   const searcher = createHybridElementSearcher({
@@ -331,12 +333,62 @@ it.each([
   for (let i = 0; i < 2; i++) {
     const result = await searcher.search(makeElements(), { mode: 'hybrid', query: '限流方案' })
     expect(result.effectiveProvider).toBe('keyword')
-    expect(result.degradedReason).toContain(message)
+    expect(result.degradedReason).toBe(
+      (status === 0
+        ? '未配置 EMBEDDING_API_KEY'
+        : count === 1
+          ? '服务商不支持向量接口'
+          : '向量服务暂时不可用') + '，已使用本地检索',
+    )
     expect(result.matches[0]?.id).toBe('el-rate-limit')
   }
   expect(calls).toBe(count)
-  await expect(createHttpEmbeddingProvider({ fetchImpl }).embed(['新实例'])).rejects.toThrow(
-    message,
+  expect(upstream).toBe(status === 0 ? 0 : count)
+  expect(bodies).toEqual(
+    Array(count).fill({
+      fallback: 'keyword',
+      reason: status === 0 ? 'unconfigured' : count === 1 ? 'unsupported' : 'temporary',
+      ...(status > 0 ? { upstreamStatus: status } : {}),
+    }),
   )
-  expect(calls).toBe(count + 1)
+  const fresh = createHttpEmbeddingProvider({
+    fetchImpl: async (_, init) =>
+      handleEmbeddings(new Request('http://localhost/api/embeddings', init), {
+        apiKey: 'new',
+        fetchImpl: async () => Response.json({ data: [{ embedding: [1, 0] }] }),
+      }),
+  })
+  await expect(fresh.embed(['新配置'])).resolves.toEqual([[1, 0]])
+})
+
+it.each([
+  [500, 'error'],
+  [404, '<html>not found</html>'],
+  [404, ''],
+  [404, '{"error":{}}'],
+] as const)('临时 %i %s 后同一实例可恢复', async (status, body) => {
+  let count = 0
+  const provider = createHttpEmbeddingProvider({
+    fetchImpl: async (_, init) =>
+      handleEmbeddings(new Request('http://localhost/api/embeddings', init), {
+        apiKey: 'test',
+        fetchImpl: async (_, opts) => {
+          if (++count === 1) return new Response(body, { status })
+          const { input } = JSON.parse(String(opts?.body)) as { input: string[] }
+          return Response.json({
+            data: input.map((text) => ({ embedding: encodeConceptVector(text) })),
+          })
+        },
+      }),
+  })
+  const searcher = createHybridElementSearcher({ embeddingProvider: provider })
+  const run = () => searcher.search(makeElements(), { mode: 'hybrid', query: '限流方案' })
+  expect(await run()).toMatchObject({
+    effectiveProvider: 'keyword',
+    degradedReason: '向量服务暂时不可用，已使用本地检索',
+  })
+  const next = await run()
+  expect(next.effectiveProvider).toBe('hybrid')
+  expect(next.degradedReason).toBeUndefined()
+  expect(count).toBe(2)
 })

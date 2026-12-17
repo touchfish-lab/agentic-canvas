@@ -177,6 +177,7 @@ export async function handleEmbeddings(
         signal,
       })
 
+    request.signal.throwIfAborted()
     let upstream = await fetchEmbeddings()
     while (upstream.status === 502 || upstream.status === 503) {
       await upstream.body?.cancel().catch(() => {})
@@ -197,7 +198,9 @@ export async function handleEmbeddings(
           const body = (await upstream.json().catch(() => null)) as {
             error?: { code?: unknown }
           } | null
-          unsupported = body?.error?.code !== 'model_not_found'
+          request.signal.throwIfAborted()
+          unsupported =
+            body?.error?.code === 'unsupported' || body?.error?.code === 'unsupported_endpoint'
         } else {
           await upstream.body?.cancel().catch(() => {})
         }
@@ -210,6 +213,7 @@ export async function handleEmbeddings(
     const normalized = parseUpstreamEmbeddings(await upstream.json(), parsed.inputs.length, model)
     return json(200, normalized)
   } catch (error) {
+    request.signal.throwIfAborted()
     if (classified) return fallback('temporary')
     // fetch 在连接被重置时抛出 TypeError。只对已收到网关错误的重试降级。
     if (

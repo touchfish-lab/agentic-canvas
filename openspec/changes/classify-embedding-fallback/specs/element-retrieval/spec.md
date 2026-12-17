@@ -1,9 +1,12 @@
-## ADDED Requirements
-### Requirement: 向量故障按能力降级
-向量检索 MUST 区分未配置、不支持及暂时故障，返回安全的诊断信息并回退本地检索。
-#### Scenario: 接口不支持
-- **WHEN** 未知兼容服务商的向量端点返回方法不支持
-- **THEN** 同一个检索实例后续请求直接使用关键词，不再访问失败端点
-#### Scenario: 临时不可用
-- **WHEN** 网络中断或上游返回服务错误
-- **THEN** 本次回退关键词且不回显上游详情，下次可继续使用向量
+## MODIFIED Requirements
+### Requirement: 向量接口返回 501/503 未配置时实例级熔断
+客户端 MUST 仅对明确的能力缺失或未配置按实例缓存。分类响应以 HTTP 200 和 keyword 回退标志携带 reason，保留可用的上游状态码。旧接口的 501 和明确缺少密钥的 503 继续兼容。
+#### Scenario: 不支持或未配置
+- **WHEN** 返回 unsupported 或 unconfigured
+- **THEN** 同实例后续检索不再请求，换配置新实例可重新尝试
+#### Scenario: 临时异常
+- **WHEN** 返回 temporary，包括没有明确能力码的 404
+- **THEN** 仅本次回退，下次仍可使用向量，用户取消不转成故障
+#### Scenario: 连续两次语义检索遭遇 503 未配置
+- **WHEN** 旧代理首次返回 503 并注明缺少 EMBEDDING_API_KEY，同实例再次调用
+- **THEN** 底层 fetch 仅调用一次

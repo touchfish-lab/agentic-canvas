@@ -6,6 +6,7 @@ import { createServer } from 'node:http'
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { handleEmbeddings } from '../embeddings.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ProviderConfigValidationError,
@@ -1262,4 +1263,47 @@ describe('createProviderConfigStore 持久化、热更新与连通性探测', ()
     )
     expect(envStore.getWebSearchOptions()).toEqual({ engine: 'auto' })
   })
+})
+
+it('#367 自定义兼容聊天网关复用时无能力码的 404 可重试，取消不会降级', async () => {
+  const store = createProviderConfigStore({}, { configPath: makeTempConfigPath() })
+  store.update({
+    activePreset: 'custom-openai',
+    baseURL: 'https://custom.example/v1',
+    model: 'deepseek-v4.1-flash',
+    apiKey: 'test-key',
+  })
+  const controller = new AbortController()
+  const urls: string[] = []
+  const run = (input: string) =>
+    handleEmbeddings(
+      new Request('http://localhost/api/embeddings', {
+        method: 'POST',
+        headers: { 'x-embedding-fallback': 'keyword' },
+        body: JSON.stringify({ input }),
+        signal: controller.signal,
+      }),
+      {
+        ...store.getEmbeddingsOptions(),
+        fetchImpl: async (url) => {
+          urls.push(String(url))
+          if (urls.length === 3) {
+            controller.abort()
+            throw controller.signal.reason
+          }
+          return new Response('', { status: 404 })
+        },
+      },
+    )
+  for (const prompt of ['AI 播客剪辑工具', '咖啡科普分镜']) {
+    const r = await run(prompt)
+    expect(r.status).toBe(200)
+    expect(await r.json()).toEqual({
+      fallback: 'keyword',
+      reason: 'temporary',
+      upstreamStatus: 404,
+    })
+  }
+  await expect(run('取消')).rejects.toMatchObject({ name: 'AbortError' })
+  expect(urls).toEqual(Array(3).fill('https://custom.example/v1/embeddings'))
 })

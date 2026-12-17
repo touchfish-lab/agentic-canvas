@@ -94,9 +94,13 @@ export function createHttpEmbeddingProvider(
       const payload = (await response.json().catch(() => null)) as {
         embeddings?: unknown
         fallback?: unknown
+        upstreamStatus?: unknown
         reason?: unknown
         error?: unknown
       } | null
+      signal?.throwIfAborted()
+      const status =
+        typeof payload?.upstreamStatus === 'number' ? payload.upstreamStatus : undefined
       // 老代理用 503 表示缺少密钥，网关返回的普通 503 仍需允许恢复。
       const missing =
         response.status === 503 &&
@@ -112,13 +116,13 @@ export function createHttpEmbeddingProvider(
         latchedUnavailable =
           missing || reason === 'unconfigured'
             ? { status: 503, message: '未配置 EMBEDDING_API_KEY，已使用本地检索' }
-            : { status: 501, message: '服务商不支持向量接口，已使用本地检索' }
+            : { status: status ?? 501, message: '服务商不支持向量接口，已使用本地检索' }
         throw new EmbeddingUnavailableError(latchedUnavailable.message, latchedUnavailable.status)
       }
       if (!response.ok)
         throw new EmbeddingUnavailableError(`向量服务 HTTP ${response.status}`, response.status)
       if (!payload || payload.fallback === 'keyword') {
-        throw new EmbeddingUnavailableError('向量服务暂时不可用，已使用本地检索')
+        throw new EmbeddingUnavailableError('向量服务暂时不可用，已使用本地检索', status)
       }
       if (!Array.isArray(payload.embeddings) || payload.embeddings.length !== texts.length) {
         throw new EmbeddingUnavailableError('向量服务返回条目数量不匹配')
