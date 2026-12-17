@@ -10,6 +10,7 @@ type Moves = Map<CanvasElement, Point>
 export interface InsertionPlan {
   issue: SchemaIssue | null
   updates: { id: string; type: string; data: Record<string, unknown> }[]
+  branches?: { fromId: string; target: Draft }[]
   split?: {
     edge: ConnectorElement
     continuation?: ConnectorElement
@@ -61,7 +62,7 @@ function finish(
 /** 将追加分支放在锚点附近最先可用的方向，保留已有图元坐标。 */
 function insertBranches(all: CanvasElement[], drafts: Draft[], anchors: unknown[]): InsertionPlan {
   if (drafts.some((draft) => draft.kind === 'connector'))
-    return reject('分支插入只放置节点，连线请在创建后用 connect_elements 建立。')
+    return reject('分支插入会自动连接父节点，请只提供新节点。')
   const nodes = all.filter(
     (node): node is ShapeElement | Extract<CanvasElement, { type: 'text' }> =>
       node.type === 'shape' || node.type === 'text',
@@ -70,7 +71,7 @@ function insertBranches(all: CanvasElement[], drafts: Draft[], anchors: unknown[
     return reject('每个追加节点都需用 anchorId 指定所属父节点。', '/elements')
 
   const moves: Moves = new Map()
-  const placements: Draft[] = []
+  const branches: NonNullable<InsertionPlan['branches']> = []
   for (const [index, draft] of drafts.entries()) {
     const anchor = nodes.find((node) => node.id === anchors[index])
     if (!anchor)
@@ -91,7 +92,10 @@ function insertBranches(all: CanvasElement[], drafts: Draft[], anchors: unknown[
       { x: anchor.position.x - draft.size.width - 48, y: anchor.position.y },
       { x: anchor.position.x, y: anchor.position.y - draft.size.height - 36 },
     ]
-    const occupied: Node[] = [...nodes.filter((node) => node !== anchor), ...placements]
+    const occupied: Node[] = [
+      ...nodes.filter((node) => node !== anchor),
+      ...branches.map((branch) => branch.target),
+    ]
     const position = candidates
       .sort(
         (a, b) =>
@@ -107,9 +111,9 @@ function insertBranches(all: CanvasElement[], drafts: Draft[], anchors: unknown[
         '/elements/' + index + '/anchorId',
       )
     draft.position = position
-    placements.push(draft)
+    branches.push({ fromId: anchor.id, target: draft })
   }
-  return finish(all, placements, moves)
+  return { ...finish(all, drafts, moves), branches }
 }
 
 // 仅改写开头的周次，保留交付说明、版本号与原有分隔符。

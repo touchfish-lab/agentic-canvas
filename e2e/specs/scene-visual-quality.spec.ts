@@ -5,10 +5,14 @@ import { createTempIdScope } from '../../src/tools/temp-id'
 import { ganttFixture } from '../../src/canvas/layout/__tests__/ganttFixture'
 import { ensureRightDrawerOpen, openSeededCanvasWorkspace } from '../helpers/workbench'
 
+test.use({ reducedMotion: 'reduce' })
+
 async function render(
   page: Page,
   input: Record<string, unknown>,
-  revised?: Record<string, unknown>,
+  revised?:
+    | Record<string, unknown>
+    | ((ids: readonly string[]) => { toolName: string; input: Record<string, unknown> }),
 ) {
   const store = createCanvasStore()
   const registry = createBuiltinToolRegistry()
@@ -25,14 +29,14 @@ async function render(
   )
   if (!result.ok) throw new Error(result.message)
   if (revised) {
-    const update = await registry.execute(
-      {
-        callId: 'revise',
-        toolName: 'reflow_scene',
-        input: { sceneId: result.affectedIds.at(-1), spec: revised },
-      },
-      ctx,
-    )
+    const revision =
+      typeof revised === 'function'
+        ? revised(result.affectedIds)
+        : {
+            toolName: 'reflow_scene',
+            input: { sceneId: result.affectedIds.at(-1), spec: revised },
+          }
+    const update = await registry.execute({ callId: 'revise', ...revision }, ctx)
     if (!update.ok) throw new Error(update.message)
   }
   await openSeededCanvasWorkspace(page, store.getSnapshot())
@@ -182,9 +186,14 @@ test('@F2.13 调岗后增长团队只归属 CPO，同级节点对齐', async ({ 
     .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().top))
   expect(heights).toHaveLength(9)
   expect(new Set(heights).size).toBe(1)
-  const cpo = await labels.filter({ hasText: 'CPO' }).boundingBox()
-  const design = await labels.filter({ hasText: '设计' }).boundingBox()
-  expect(design!.x + design!.width / 2).toBeCloseTo(cpo!.x + cpo!.width / 2, 0)
+  const centers = await labels.filter({ hasText: /CPO|设计/ }).evaluateAll((items) =>
+    items.map((item) => {
+      const box = item.getBoundingClientRect()
+      return box.x + box.width / 2
+    }),
+  )
+  expect(centers).toHaveLength(2)
+  expect(centers[0]).toBeCloseTo(centers[1]!, 0)
   await inspect(page, info, 'tree')
 })
 
@@ -215,13 +224,18 @@ test('@F2.13 十二个事件按实际阶段分栏，脚注与标题不相交', a
     note: '资料来源 · 历年公开论文与研究记录',
   })
   await expect(labels).toHaveCount(30)
-  for (const [i, phase] of ['符号主义', '连接主义复兴', '大模型时代'].entries()) {
-    const header = await labels.filter({ hasText: phase }).boundingBox()
-    for (const { year } of events.slice(i * 4, i * 4 + 4)) {
-      const box = await labels.filter({ hasText: new RegExp('^' + year + '$') }).boundingBox()
-      expect(box!.x).toBeGreaterThan(header!.x)
-      expect(box!.x + box!.width).toBeLessThan(header!.x + header!.width)
-    }
+  // 在同一动画帧内读取全部边界，避免适应视图时跨帧取样产生偏差。
+  const bounds = await labels.evaluateAll((items) =>
+    Object.fromEntries(
+      items.map((item) => {
+        const { left, right } = item.getBoundingClientRect()
+        return [item.textContent!, { left, right }]
+      }),
+    ),
+  )
+  for (const { phase, year } of events) {
+    expect(bounds[year!]!.left).toBeGreaterThan(bounds[phase!]!.left)
+    expect(bounds[year!]!.right).toBeLessThan(bounds[phase!]!.right)
   }
   await inspect(page, info, 'timeline')
 })
@@ -364,4 +378,152 @@ test('@F4.1 咖啡店 SWOT 与策略矩阵各自保留四个象限', async ({ pa
   })
   await expect(labels).toHaveCount(8)
   await inspect(page, info, 'swot')
+})
+
+test('@F4.1 路线图插入 W7 后下游阶段按主线顺延', async ({ page }, info) => {
+  const weeks = [
+    'W1-2 调研',
+    'W3-4 开发',
+    'W5-6 公开 Beta',
+    'W7-8 发布',
+    'W9-10 增长',
+    'W11-12 复盘',
+  ]
+  const labels = await render(
+    page,
+    {
+      layout: 'roadmap',
+      elements: weeks.map((text, i) => ({ kind: 'shape', text, tempId: 'tmp-week-' + i })),
+    },
+    (ids) => ({
+      toolName: 'create_elements',
+      input: {
+        insertMode: 'roadmap',
+        elements: [
+          { kind: 'shape', tempId: 'tmp-poc', anchorId: ids[2], text: 'W7 私有化部署 PoC' },
+        ],
+      },
+    }),
+  )
+  await expect(labels.filter({ hasText: 'W13-14 复盘' })).toHaveCount(1)
+  await expect(page.locator('.canvas-frame [data-role="connector-line"]')).toHaveCount(6)
+  await inspect(page, info, 'roadmap')
+})
+
+test('@F4.1 P0 排障分支靠近所属模块', async ({ page }, info) => {
+  const labels = await render(
+    page,
+    {
+      layout: 'layered-lr',
+      elements: [
+        { kind: 'shape', tempId: 'tmp-alert', text: '支付接口告警' },
+        { kind: 'shape', tempId: 'tmp-release', text: '检查最近发布' },
+        { kind: 'connector', tempId: 'tmp-edge', fromTempId: 'tmp-alert', toTempId: 'tmp-release' },
+      ],
+    },
+    (ids) => ({
+      toolName: 'create_elements',
+      input: {
+        insertMode: 'branch',
+        elements: [
+          { kind: 'shape', tempId: 'tmp-failure', anchorId: ids[1], text: '无变更 · 检查连接池' },
+        ],
+      },
+    }),
+  )
+  const parent = await labels.filter({ hasText: '检查最近发布' }).boundingBox()
+  const child = await labels.filter({ hasText: '检查连接池' }).boundingBox()
+  expect(Math.hypot(child!.x - parent!.x, child!.y - parent!.y)).toBeLessThan(350)
+  await expect(page.locator('.canvas-frame [data-role="connector-line"]')).toHaveCount(2)
+  await inspect(page, info, 'sop')
+})
+
+test('@F2.13 在网络导图下续画组成原理，两张场景框分离', async ({ page }, info) => {
+  const input = {
+    template: 'mindmap',
+    title: '计算机网络',
+    branches: [{ label: '传输层' }, { label: '网络层' }],
+  }
+  await render(page, input, () => ({
+    toolName: 'create_scene',
+    input: {
+      template: 'mindmap',
+      title: '计算机组成原理',
+      branches: [{ label: '处理器' }, { label: '存储器' }],
+    },
+  }))
+  const bounds = await page
+    .locator('[data-role="scene-frame-border"]')
+    .evaluateAll((nodes) =>
+      nodes.map((node) => node.getBoundingClientRect()).sort((a, b) => a.top - b.top),
+    )
+  expect(bounds).toHaveLength(2)
+  expect(bounds[1]!.top).toBeGreaterThan(bounds[0]!.bottom)
+  await inspect(page, info, 'continuation')
+})
+
+test('@F4.1 五个子域的标题和三十张服务卡片分别归位', async ({ page }, info) => {
+  const elements = ['用户', '商品', '交易', '支付', '履约'].flatMap((name, i) => {
+    const x = 48 + (i % 3) * 500
+    const y = 48 + Math.floor(i / 3) * 400
+    return [
+      {
+        kind: 'shape',
+        shapeKind: 'rectangle',
+        text: name + '域',
+        tempId: 'tmp-domain-' + i,
+        position: { x, y },
+        size: { width: 460, height: 340 },
+      },
+      ...['查询', '校验', '事件', '记录', '通知', '同步'].map((action, j) => ({
+        kind: 'shape',
+        tempId: 'tmp-service-' + i + '-' + j,
+        text: name + action,
+        position: { x: x + 20 + (j % 2) * 220, y: y + 20 + Math.floor(j / 2) * 90 },
+        size: { width: 200, height: 68 },
+      })),
+    ]
+  })
+  const labels = await render(page, { elements, autoSize: true })
+  await expect(labels).toHaveCount(35)
+  await inspect(page, info, 'domains')
+})
+
+test('@F4.1 横向分镜保留五个镜头的首尾文字', async ({ page }, info) => {
+  const labels = await render(page, {
+    layout: 'roadmap',
+    elements: [
+      '开场 · 咖啡越喝越困？',
+      '镜头一 · 腺苷累积',
+      '镜头二 · 短时清醒',
+      '镜头三 · 困意回归',
+      '结尾 · 你几点喝咖啡？',
+    ].map((text, i) => ({ kind: 'shape', text, tempId: 'tmp-shot-' + i })),
+  })
+  const rows = await labels.evaluateAll((items) =>
+    items.map((item) => item.getBoundingClientRect().top),
+  )
+  expect(new Set(rows).size).toBe(1)
+  await inspect(page, info, 'storyboard')
+})
+
+test('@F4.1 赛程的标题、副标题与各阶段说明互不相交', async ({ page }, info) => {
+  const labels = await render(page, {
+    layout: 'swimlane',
+    elements: [
+      ...['全球总决赛\n晋级路径与阶段说明', '入围赛', '瑞士轮', '八强', '四强', '决赛'].map(
+        (text, i) => ({
+          kind: 'text',
+          tempId: 'tmp-stage-' + i,
+          style: { fontSize: i === 0 ? 24 : 16 },
+          text,
+        }),
+      ),
+      ...['阶段说明', '争夺正赛名额', '按战绩匹配对手', '单败淘汰', '半决赛', '冠军争夺战'].map(
+        (text, i) => ({ kind: 'shape', tempId: 'tmp-match-' + i, text }),
+      ),
+    ],
+  })
+  await expect(labels).toHaveCount(12)
+  await inspect(page, info, 'tournament')
 })

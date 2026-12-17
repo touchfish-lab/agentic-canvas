@@ -573,6 +573,11 @@ it('branch 插入将新增分支放在父节点附近，不移动原图并验证
   const { elements, applied } = await insertAndRevert(session, input)
   const inserted = elements[applied.affectedIds[0]!]!
   const parent = elements[ids[0]!]!
+  expect(elements[applied.affectedIds[1]!]).toMatchObject({
+    type: 'connector',
+    fromId: parent.id,
+    toId: inserted.id,
+  })
   const distance = Math.hypot(
     inserted.position.x + inserted.size.width / 2 - (parent.position.x + parent.size.width / 2),
     inserted.position.y + inserted.size.height / 2 - (parent.position.y + parent.size.height / 2),

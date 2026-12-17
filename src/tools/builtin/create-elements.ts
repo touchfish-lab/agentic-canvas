@@ -112,7 +112,7 @@ export const createElementsTool: ToolDefinition = {
         type: 'string',
         enum: ['roadmap', 'swimlane', 'branch'],
         description:
-          '在已有图上插入，省略 layout、position 和 size。roadmap 提供一个 shape 和可选的一条 text 批注，自动拆分主线，插入周与后继起始周相同时按插入区间顺延后续周次，单周标记沿用后继周期。swimlane 按原单元格分别向下展开详情并顺延后续行。branch 为每个节点提供所属父节点 anchorId，系统在父节点附近寻找无碰撞位置。',
+          '在已有图上插入，省略 layout、position 和 size。roadmap 提供一个 shape 和可选的一条 text 批注，自动拆分主线，插入周与后继起始周相同时按插入区间顺延后续周次，单周标记沿用后继周期。swimlane 按原单元格分别向下展开详情并顺延后续行。branch 为每个节点提供所属父节点 anchorId，系统在父节点附近寻找无碰撞位置，并自动连接父节点与新分支。',
       },
       elements: {
         type: 'array',
@@ -798,7 +798,11 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
   const { drafts } = parsed.data
   const reused = findReusedTempId(drafts, ctx)
   if (reused) return { issue: reused }
-  const { issue, updates, scopeWarnings, split, anchors } = prepareBatch(parsed.data, call, ctx)
+  const { issue, updates, scopeWarnings, split, anchors, branches } = prepareBatch(
+    parsed.data,
+    call,
+    ctx,
+  )
   if (issue) return { issue }
 
   const realIdOf = allocateRealIds(drafts, ctx)
@@ -810,6 +814,21 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
         : undefined
     return { id, type: draft.kind, data: buildElementData(draft, endpoints) }
   })
+  for (const { fromId, target } of branches ?? []) {
+    creates.push({
+      id: ctx.tempIds.allocateRealId(),
+      type: 'connector',
+      data: {
+        fromId,
+        toId: realIdOf.get(target.tempId)!,
+        fromAnchor: 'auto',
+        toAnchor: 'auto',
+        style: { arrowEnd: true },
+        position: { x: 0, y: 0 },
+        size: { width: 0, height: 0 },
+      },
+    })
+  }
   let roadmapLinks
   if (split) {
     const { edge, continuation, milestone, reversed, turnsDown } = split
