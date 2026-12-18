@@ -461,6 +461,7 @@ test('@F4.5 #363 请求开始 5 秒后切换画布，切回后可重试且目标
 })
 
 async function assertStopped(page: Page, id: string) {
+  await expect(page.locator('[data-role="streaming-ghost"], .streaming-cursor')).toHaveCount(0)
   await expect(page.getByTestId('exec-live-status')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '停止', exact: true })).toHaveCount(0)
   await expect(page.locator('.agent-text')).toHaveCount(0)
