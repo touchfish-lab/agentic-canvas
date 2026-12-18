@@ -183,6 +183,8 @@ export interface AgentHarnessDeps {
   readonly maxTurnDurationMs?: number
   /** 同一工具连续返回相同错误时的熔断阈值，默认 3。 */
   readonly maxConsecutiveToolErrors?: number
+  /** 两次成功写入之间允许的参数错误次数，默认 8。 */
+  readonly maxInvalidParameterErrors?: number
 }
 
 export interface HarnessState {

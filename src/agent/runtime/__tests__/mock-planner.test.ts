@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { inspectCanvasDocument } from '../../../tools/insights/rule-engine'
 import { createCanvasStore } from '../../../canvas/store'
 import { createAppAssembly } from '../../../app/assembly'
 import { AgentHarness } from '../../harness'
@@ -526,10 +527,12 @@ describe('离线智能动态规划 Mock Runtime', () => {
     // 预设选区锁定在集群一的两个已连通节点，验证 preferSelection = false 仍联通选区外孤立图形
     store.setSelection(['cluster-a', 'cluster-b'])
 
-    const turn = await runTurn(
-      harness,
-      '请结合业务前后关系调用 connect_elements 为 「孤立节点 E」 补充连线，或确认是否需清理冗余节点。',
+    const finding = inspectCanvasDocument(store.getDocument()).findings.find(
+      (f) => f.kind === 'isolated-node',
     )
+    if (!finding) throw new Error('缺少孤立节点诊断')
+    const turn = await runTurn(harness, finding.suggestion)
+    expect(turn.tools).toContain('inspect_canvas')
     expect(turn.tools).toContain('connect_elements')
 
     const edges = Object.values(store.getDocument().elements)

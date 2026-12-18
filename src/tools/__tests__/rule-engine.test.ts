@@ -153,6 +153,146 @@ describe('inspectCanvasDocument 纯规则引擎', () => {
     expect(report.findings.some((finding) => finding.kind === 'overlapping-elements')).toBe(false)
   })
 
+  it.each(['恢复', '申诉', '退回', '审批成功', '复核成功', '退款成功', '恢复成功', ''])(
+    '普通逆向边「%s」与合法回边并行时只报告错连',
+    (text) => {
+      const nodes = ['申请', '复核', '结案'].map((label, i) =>
+        makeShape(String(i), label, 80 + i * 260, 80),
+      )
+      const edges = [
+        makeConnector('a', '0', '1'),
+        makeConnector('b', '1', '2'),
+        { ...makeConnector('bad', '2', '0'), text },
+        { ...makeConnector('retry', '2', '0'), text: '重试' },
+      ]
+      const report = inspectCanvasDocument(makeDoc([...nodes, ...edges]))
+      expect(report.findings.find((f) => f.kind === 'hierarchy-disorder')?.elementIds).toEqual([
+        '2',
+        '0',
+        'bad',
+      ])
+    },
+  )
+
+  it('普通 2×2 业务卡没有表头时，不能视为表格', () => {
+    const cards = ['创建订单', '审批', '付款', '发货'].map((text, i) =>
+      makeShape(String(i), text, 80 + (i % 2) * 200, 100 + Math.floor(i / 2) * 120),
+    )
+    expect(
+      inspectCanvasDocument(makeDoc(cards)).findings.find((f) => f.kind === 'isolated-node')
+        ?.elementIds,
+    ).toEqual(['0', '1', '2', '3'])
+  })
+
+  // #362 证据分支 evidence/szzk-regression-20261216 的场景文字重建，坐标用于固定规则边界。
+  describe('六个场景逐项核对告警与元素 ID', () => {
+    const inspect = (items: CanvasElement[]) =>
+      inspectCanvasDocument(makeDoc(items)).findings.map(({ kind, elementIds }) => [
+        kind,
+        elementIds,
+      ])
+    const edge = (a: number, b: number, text = '') => ({
+      ...makeConnector(a + '-' + b, String(a), String(b)),
+      text,
+    })
+    const row = (labels: string[]) =>
+      labels.map((label, i) => makeShape(String(i), label, 60 + i * 250, 100))
+
+    it('V2拓展17 会员状态机六状态十条跃迁', () => {
+      const nodes = row(['试用中', '已生效', '扣款宽限期', '已冻结', '已取消', '退款吊销'])
+      expect(
+        inspect([
+          ...nodes,
+          edge(0, 1, '首次扣款成功'),
+          edge(0, 4, '主动取消'),
+          edge(1, 2, '扣款失败'),
+          edge(2, 1, '补扣成功'),
+          edge(2, 3, '宽限到期'),
+          edge(3, 1, '续费解冻'),
+          edge(1, 4, '取消续费'),
+          edge(4, 1, '重新订阅'),
+          edge(1, 5, '退款成功'),
+          edge(3, 4, '冻结超时'),
+        ]),
+      ).toEqual([])
+    })
+    it('V3新增04 验证码校验失败回发送步骤', () => {
+      const nodes = row(['输入手机号', '发送验证码', '校验验证码', '设置密码', '注册成功'])
+      expect(
+        inspect([
+          ...nodes,
+          { ...nodes[2]!, shapeKind: 'diamond' },
+          edge(0, 1),
+          edge(1, 2),
+          edge(2, 1, '校验失败'),
+          edge(2, 3, '校验通过'),
+          edge(3, 4),
+        ]),
+      ).toEqual([])
+    })
+    it('V3新增12 Mermaid 判断分支与重试回环', () => {
+      const nodes = [
+        '打开 App',
+        '已登录?',
+        '输入手机号',
+        '输入验证码',
+        '校验通过?',
+        '进入首页',
+      ].map((t, i) => makeShape(String(i), t, 200, 50 + 130 * i))
+      for (const text of ['否', '最多重试 5 次']) {
+        expect(
+          inspect([
+            ...nodes,
+            { ...nodes[4]!, shapeKind: 'diamond' },
+            edge(0, 1),
+            edge(1, 5, '是'),
+            edge(1, 2, '否'),
+            edge(2, 3),
+            edge(3, 4),
+            edge(4, 5, '是'),
+            edge(4, 3, text),
+          ]),
+        ).toEqual([])
+      }
+    })
+    it('V3新增11 三个阶段包含十二张时间轴卡片', () => {
+      const items = ['符号主义', '连接主义复兴', '大模型时代'].flatMap((name, i) => {
+        const x = 40 + i * 820
+        return [
+          { ...makeShape('frame' + i, name, x, 40), size: { width: 800, height: 200 } },
+          ...Array.from({ length: 4 }, (_, j) =>
+            makeShape(i + '-' + j, '里程碑' + (i * 4 + j), x + 30 + j * 190, 120),
+          ),
+        ]
+      })
+      expect(inspect(items)).toEqual([])
+    })
+    it('V2日常20 砂锅牛腩左侧参考卡与右侧步骤', () => {
+      expect(
+        inspect([
+          makeShape('food', '食材：番茄、牛腩', 20, 50),
+          makeShape('spice', '调料：盐、生抽', 20, 180),
+          makeShape('0', '牛腩焯水', 260, 50),
+          makeShape('1', '砂锅小火慢炖', 260, 180),
+          edge(0, 1),
+        ]),
+      ).toEqual([])
+    })
+    it('V2日常28 待办表内的阻塞连线不影响表头归属', () => {
+      const nodes = ['任务', '负责人', '催法务拿 Logo 授权', '小张', '落地页发布', '小王'].map(
+        (label, i) => makeShape(String(i), label, 60 + (i % 2) * 240, 40 + Math.floor(i / 2) * 140),
+      )
+      expect(inspect([...nodes, edge(2, 4, '阻塞')])).toEqual([])
+    })
+    it('V2回归03 申诉线绕过卡片不告警，锚点被卡片遮挡时定位穿卡', () => {
+      const items = [...row(['商家申诉', '人工仲裁']), edge(0, 1), edge(1, 0, '补充证据后重新申诉')]
+      const hit = makeText('evidence', 'AI 凭证图像初审', 190, 110)
+      expect(inspect(items)).toEqual([])
+      const findings = inspect([...items, { ...hit, size: { width: 60, height: 60 } }])
+      expect(findings).toEqual([['overlapping-elements', ['0', 'evidence', '0-1', '1-0']]])
+    })
+  })
+
   it('同时检出孤立节点、重叠遮挡、层级流向混乱、重复内容与空白图形五类问题', () => {
     const doc = makeDoc([
       makeShape('s1', '网关服务', 100, 160),

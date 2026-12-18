@@ -36,6 +36,25 @@ describe('AgentSession', () => {
     storage = new TestStorage()
   })
 
+  it('参数纠错停止原因在刷新后仍可见且可重试', () => {
+    const session = new AgentSession('guard', storage)
+    const recorder = new SessionRecorder(session)
+    const turnId = 'stop'
+    recorder.onEvent({ kind: 'turn-started', turnId, input: '建图' })
+    recorder.onEvent({
+      kind: 'guard-triggered',
+      turnId,
+      step: 2,
+      reason: 'loop_detected',
+      message: '请精简分支',
+    })
+    recorder.onEvent({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
+    const view = deriveSessionView(new AgentSession('guard', storage).events())
+    expect(view.entries).toContainEqual(
+      expect.objectContaining({ kind: 'error', turnId, message: '请精简分支', retryable: true }),
+    )
+  })
+
   it('跨片段过滤助手内部回执，刷新后不重现且保留用户原文和技术示例', () => {
     const session = new AgentSession('clean', storage)
     const recorder = new SessionRecorder(session)

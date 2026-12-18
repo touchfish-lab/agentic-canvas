@@ -1,7 +1,9 @@
 ## MODIFIED Requirements
 
 ### Requirement: 离线纯规则画布结构体检
-规则引擎 `inspectCanvasDocument` MUST 仅依赖画布文档与几何纯函数离线运行，检测孤立节点、重复内容、真实层级/流向异常、实际重叠遮挡与空白图形。合法业务返工/重试回边以及模板容器内的背景包含关系 MUST NOT 被报告为异常。自由节点形成稳定表格式网格时，表头和单元格未连线 MUST NOT 单独构成孤立节点告警。普通自由节点仍按原规则检测，且实际穿卡/非容器重叠 MUST 继续告警。
+规则引擎 `inspectCanvasDocument` 必须（MUST）仅依赖 `CanvasDocument` 与几何纯函数即可在本地离线运行，能够检测孤立节点（`isolated-node`）、重复内容（`duplicate-content`）、层级与流向混乱（`hierarchy-disorder`）、重叠遮挡（`overlapping-elements`）与空白图形（`unnamed-shape`），全部五项规则必须（MUST）严格隔离 `sceneId` 不为空的受控模板子元素与场景内部连线，确保 `comparison-table` 多列同值单元格、`editorial-poster` 背景图叠加与模板卡片零误报；检出 `hierarchy-disorder` 时返回 `elementIds` 包含涉及的自由节点 ID 与异常连线 ID。
+
+规则引擎 `inspectCanvasDocument` MUST 仅依赖画布文档与几何纯函数离线运行，检测孤立节点、重复内容、真实层级/流向异常、实际重叠遮挡与空白图形。合法业务返工/重试回边以及模板容器内的背景包含关系 MUST NOT 被报告为异常。自由节点有明确表头并形成至少两列的完整表格行时，表头和单元格未连线 MUST NOT 单独构成孤立节点告警。普通自由节点仍按原规则检测，且实际穿卡/非容器重叠 MUST 继续告警。
 
 #### Scenario: 合法申诉或重试回边不触发层级告警
 - **WHEN** 主流程包含有明确返工、申诉或重试语义且回到既有节点的业务边
@@ -25,4 +27,4 @@
 
 #### Scenario: 实际穿卡仍告警
 - **WHEN** 连线几何路径穿过流程节点，或两个非包含的自由节点明显重叠
-- **THEN** 体检仍报告相应异常
+- **THEN** 体检以 overlapping-elements 返回异常节点或穿卡连线与受遮挡节点 ID，按实际路由判断，不以端点直线代替

@@ -174,11 +174,13 @@ export const createElementsTool: ToolDefinition = {
             },
             fromTempId: {
               type: 'string',
-              description: '连线起点:引用本批已声明节点的 tempId，已有节点请用 connect_elements',
+              description:
+                '连线起点:引用同批节点的 tempId，同批允许前向引用，已有节点请用 connect_elements',
             },
             toTempId: {
               type: 'string',
-              description: '连线终点:引用本批已声明节点的 tempId，已有节点请用 connect_elements',
+              description:
+                '连线终点:引用同批节点的 tempId，同批允许前向引用，已有节点请用 connect_elements',
             },
             fromAnchor: {
               type: 'string',
@@ -519,7 +521,7 @@ function parseAndValidate(
   }
 
   const isFlow = rawElements.some((item) => isPlainObject(item) && item.flowRole !== undefined)
-  // 连线端点引用:先声明节点，再引用同批非连线元素
+  // 连线端点引用:先收集整批定义，再解析引用，兼容先收到入边的流式预览
   for (let index = 0; index < drafts.length; index += 1) {
     const draft = drafts[index]
     if (draft.kind !== 'connector') {
@@ -534,24 +536,13 @@ function parseAndValidate(
       if (ref === undefined) {
         continue
       }
-      const targetIndex = drafts.findIndex((candidate) => candidate.tempId === ref)
-      const target = drafts[targetIndex]
+      const target = drafts.find((candidate) => candidate.tempId === ref)
       if (target === undefined) {
         return {
           ok: false,
           issue: {
             path: `/elements/${index}/${field}`,
             message: `第 ${index + 1} 个元素的 ${field} '${ref}' 未在本批 elements 中定义:连线端点必须引用同批创建的 tempId(引用既有元素属于 connect_elements 工具的职责)`,
-          },
-        }
-      }
-      // 分层布局的流式预览会先收到入边，再收到目标节点，整批端点就绪后才解析。
-      if (targetIndex > index && layout !== 'layered-lr' && layout !== 'layered-tb') {
-        return {
-          ok: false,
-          issue: {
-            path: `/elements/${index}/${field}`,
-            message: `请先声明端点 '${ref}'，再将连线放在两个端点之后`,
           },
         }
       }

@@ -147,7 +147,7 @@ describe('create_elements · 成功路径(任务 2.1/2.2,m1 spec 批量创建场
     })
   })
 
-  it('连线引用尚未声明的节点时整批拒绝并提示调整顺序', async () => {
+  it('同批连线可先于端点，重复提交不会写入第二份或修改绑定', async () => {
     const registry = createBuiltinToolRegistry()
     const { ctx, store } = setup()
     const result = await registry.execute(
@@ -179,14 +179,20 @@ describe('create_elements · 成功路径(任务 2.1/2.2,m1 spec 批量创建场
       }),
       ctx,
     )
-    expect(result).toMatchObject({
+    expect(result.ok).toBe(true)
+    expect(store.getElements().size).toBe(3)
+    const before = ctx.tempIds.bindings()
+    const duplicate = await registry.execute(
+      call({ elements: [textElement({ tempId: 'tmp-first' })] }, 'duplicate'),
+      ctx,
+    )
+    expect(duplicate).toMatchObject({
       ok: false,
       code: 'invalid_params',
-      path: '/elements/0/fromTempId',
-      message: expect.stringContaining('先声明'),
+      path: '/elements/0/tempId',
     })
-    expect(store.getElements().size).toBe(0)
-    expect(ctx.tempIds.bindings().size).toBe(0)
+    expect(store.getElements().size).toBe(3)
+    expect(ctx.tempIds.bindings()).toEqual(before)
   })
 })
 

@@ -337,41 +337,45 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
     expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'loop_detected' })
   })
 
-  it('相同的超预算导图只允许纠正一次，停止时保留降级建议', async () => {
-    let seq = 0
-    const adapter: ProviderAdapter = {
-      id: 'openai-compatible',
-      async *stream() {
-        seq++
-        yield {
-          kind: 'tool-call' as const,
-          call: makeCall('map-' + seq, 'create_scene', {
-            template: 'mindmap',
-            branches: [{ label: '分支' }],
-          }),
-        }
-        yield { kind: 'done' as const }
-      },
-    }
+  it('普通模式只读成功不重置预算，最后一个失败结果仍配对回传', async () => {
+    const resume = vi.fn()
     const harness = new AgentHarness({
-      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
-      executeTool: async (call) => ({
-        ok: false,
-        toolName: call.toolName,
-        callId: call.callId,
-        code: 'invalid_params',
-        path: '/branches',
-        message: '超过 48 个上限，请精简',
-      }),
+      runtime: {
+        resume,
+        tools: () => [],
+        async *converse() {
+          yield { kind: 'episode-started' as const, episode: 'ep' }
+          for (const [index, name] of [
+            'create_elements',
+            'inspect_canvas',
+            'web_search',
+            'create_elements',
+            'create_elements',
+          ].entries()) {
+            yield { kind: 'tool-call' as const, episode: 'ep', call: makeCall(String(index), name) }
+          }
+        },
+      },
+      maxInvalidParameterErrors: 2,
+      executeTool: async ({ toolName, callId }) =>
+        toolName === 'create_elements'
+          ? {
+              ok: false,
+              toolName,
+              callId,
+              code: 'invalid_params',
+              path: '/elements',
+              message: callId,
+            }
+          : { ok: true, toolName, callId, affectedIds: [] },
     })
-    const events = await collect(harness.send('创建思维导图'))
-    expect(seq).toBe(2)
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        kind: 'guard-triggered',
-        message: expect.stringContaining('请精简'),
-      }),
+    const events = await collect(harness.send('建图'))
+    expect(resume).toHaveBeenCalledTimes(4)
+    expect(resume).toHaveBeenLastCalledWith(
+      '3',
+      expect.objectContaining({ callId: '3', code: 'invalid_params' }),
     )
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'loop_detected' })
   })
 
   it('不同 invalid_params 错误累计到预算后停止，避免无效自纠长期循环', async () => {

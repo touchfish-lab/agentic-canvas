@@ -161,22 +161,25 @@ function editKey({ toolName, input }: ToolCall) {
 
 const MAX_INVALID_PARAMETER_ERRORS = 8
 
-export function turnConvergence() {
+export function turnConvergence(limit = MAX_INVALID_PARAMETER_ERRORS) {
+  const budget = Number.isFinite(limit)
+    ? Math.max(1, Math.floor(limit))
+    : MAX_INVALID_PARAMETER_ERRORS
   let invalidParams = 0
   const rejectedMindmaps = new Set<string>()
   const repeats = new Map<string, number>()
   let edits = 0
   return (call: ToolCall, result: ToolExecutionResult) => {
     if (result.ok) {
-      invalidParams = 0
-      rejectedMindmaps.clear()
+      // 查询成功并未修复写入参数；同一导图的失败记录保留到本轮结束。
+      if (result.transaction) invalidParams = 0
     } else if (result.code === 'invalid_params') {
       invalidParams++
       // 给模型一次纠正机会。相同导图仍超出分支约束时，保留原始建议并交还用户决定。
       if (
         call.toolName === 'create_scene' &&
         call.input.template === 'mindmap' &&
-        result.path === '/branches'
+        /^\/branches\/\d+(?:\/children\/\d+)*$/.test(result.path ?? '')
       ) {
         const key = JSON.stringify(call.input.branches)
         if (rejectedMindmaps.has(key)) {
@@ -184,7 +187,7 @@ export function turnConvergence() {
         }
         rejectedMindmaps.add(key)
       }
-      if (invalidParams >= MAX_INVALID_PARAMETER_ERRORS) {
+      if (invalidParams >= budget) {
         return {
           stop: true,
           result,

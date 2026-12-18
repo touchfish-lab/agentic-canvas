@@ -365,6 +365,9 @@ export function useAgentHarness(
       ...(currentDeps.maxTurnDurationMs === undefined
         ? {}
         : { maxTurnDurationMs: currentDeps.maxTurnDurationMs }),
+      ...(currentDeps.maxInvalidParameterErrors === undefined
+        ? {}
+        : { maxInvalidParameterErrors: currentDeps.maxInvalidParameterErrors }),
       ...(currentDeps.maxConsecutiveToolErrors === undefined
         ? {}
         : { maxConsecutiveToolErrors: currentDeps.maxConsecutiveToolErrors }),
@@ -674,7 +677,18 @@ export function useAgentHarness(
           setPendingSteers([])
           break
         case 'guard-triggered':
-          setNotice(event.message)
+          if (event.reason === 'loop_detected') {
+            setEntries((prev) => [
+              ...prev,
+              {
+                kind: 'error',
+                id: nextViewId('error'),
+                turnId: event.turnId,
+                message: event.message,
+                retryable: true,
+              },
+            ])
+          } else setNotice(event.message)
           break
         case 'steer-queued':
           break

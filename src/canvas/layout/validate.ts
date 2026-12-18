@@ -463,14 +463,15 @@ function validateComparisonTable(raw: Record<string, unknown>): SceneSpecValidat
 }
 
 const MAX_MINDMAP_DEPTH = 3
-const MAX_MINDMAP_CHILDREN = 6
+export const MAX_MINDMAP_CHILDREN = 6
+export const MAX_MINDMAP_BRANCHES = 10
 export const MAX_MINDMAP_TOTAL_NODES = 48
 
 function validateMindmapNodes(
   rawList: unknown,
   basePath: string,
   depth: number,
-  counter: { count: number },
+  counter: { count: number; overflow?: string },
   minCount: number,
   maxCount: number,
 ): SceneValidationIssue | MindmapNode[] {
@@ -499,6 +500,7 @@ function validateMindmapNodes(
     }
     siblingLabels.add(label)
     counter.count += 1
+    if (counter.count === MAX_MINDMAP_TOTAL_NODES + 1) counter.overflow = itemPath
     let detail: string | undefined
     if (record.detail !== undefined && record.detail !== '') {
       const parsedDetail = nonEmpty(record.detail, `${itemPath}/detail`, '分支说明', 120)
@@ -566,17 +568,24 @@ function validateMindmap(raw: Record<string, unknown>): SceneSpecValidation {
     layout = raw.layout
   }
 
-  const counter = { count: 0 }
-  const branches = validateMindmapNodes(raw.branches, '/branches', 1, counter, 2, 10)
+  const counter: { count: number; overflow?: string } = { count: 0 }
+  const branches = validateMindmapNodes(
+    raw.branches,
+    '/branches',
+    1,
+    counter,
+    2,
+    MAX_MINDMAP_BRANCHES,
+  )
   if (isIssue(branches)) return { ok: false, issue: branches }
 
   const requestedNodes = counter.count
-  if (requestedNodes > MAX_MINDMAP_TOTAL_NODES) {
+  if (counter.overflow) {
     return {
       ok: false,
       issue: {
-        path: '/branches',
-        message: `当前请求 ${requestedNodes} 个分支节点，超过 mindmap 的 ${MAX_MINDMAP_TOTAL_NODES} 个上限。当前未写入画布。请先询问用户是否精简至少 ${requestedNodes - MAX_MINDMAP_TOTAL_NODES} 个分支节点，或分批创建到不同画布。不要重复提交原参数。`,
+        path: counter.overflow,
+        message: `当前请求 ${requestedNodes} 个分支节点，超过 mindmap 的 ${MAX_MINDMAP_TOTAL_NODES} 个上限。未写入画布。是否同意精简至少 ${requestedNodes - MAX_MINDMAP_TOTAL_NODES} 个分支节点？请先确认，勿重复提交原参数。`,
       },
     }
   }

@@ -190,9 +190,11 @@ describe('reflow_scene', () => {
       ...spec,
       branches: spec.branches.map((branch) => ({
         ...branch,
-        children: branch.children.map((child) => ({
+        children: branch.children.map((child, index) => ({
           ...child,
-          children: [{ label: child.label + '资料' }, { label: child.label + '练习' }],
+          children: Array.from({ length: index === 2 ? 2 : 3 }, (_, k) => ({
+            label: child.label + '资料' + k,
+          })),
         })),
       })),
     }
@@ -201,8 +203,8 @@ describe('reflow_scene', () => {
     const before = Object.values(store.getDocument().elements)
     const scene = before.find((e) => e.type === 'scene')
     if (!scene) throw new Error('missing scene')
-    expect(before.filter((e) => e.type === 'shape')).toHaveLength(41)
-    expect(before.filter((e) => e.type === 'connector')).toHaveLength(40)
+    expect(before.filter((e) => e.type === 'shape')).toHaveLength(49)
+    expect(before.filter((e) => e.type === 'connector')).toHaveLength(48)
     const result = await registry.execute(call('reflow_scene', { sceneId: scene.id, spec }), ctx)
     if (!result.ok) throw new Error(result.message)
     const elements = store.getDocument().elements

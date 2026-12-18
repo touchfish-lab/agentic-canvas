@@ -20,6 +20,8 @@ import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import {
+  MAX_MINDMAP_BRANCHES,
+  MAX_MINDMAP_CHILDREN,
   MAX_MINDMAP_TOTAL_NODES,
   validateSceneLayout,
   validateSceneSpec,
@@ -82,7 +84,9 @@ export const createSceneTool: ToolDefinition = {
       },
       branches: {
         type: 'array',
-        description: `mindmap 支持 2-10 个一级分支、最多 3 级且分支节点总数不超过 ${MAX_MINDMAP_TOTAL_NODES}（不含根节点，每个分支最多 6 个子节点，超限先询问用户是否精简或拆到不同画布）。 product-mindmap 支持 2-8 个分支`,
+        minItems: 2,
+        maxItems: MAX_MINDMAP_BRANCHES,
+        description: `mindmap 支持 2-${MAX_MINDMAP_BRANCHES} 个一级分支、最多 3 级且分支节点总数不超过 ${MAX_MINDMAP_TOTAL_NODES}（不含根节点，每个分支最多 ${MAX_MINDMAP_CHILDREN} 个子节点，超限先询问用户是否精简）。 product-mindmap 支持 2-8 个分支`,
         items: {
           type: 'object',
           properties: {
@@ -90,7 +94,8 @@ export const createSceneTool: ToolDefinition = {
             detail: { type: 'string', description: '可选简短说明' },
             children: {
               type: 'array',
-              description: 'mindmap 可选二级子节点（每节点最多 6 项）',
+              maxItems: MAX_MINDMAP_CHILDREN,
+              description: `mindmap 可选二级子节点（每节点最多 ${MAX_MINDMAP_CHILDREN} 项）`,
               items: {
                 type: 'object',
                 properties: {
@@ -98,7 +103,8 @@ export const createSceneTool: ToolDefinition = {
                   detail: { type: 'string', description: '可选简短说明' },
                   children: {
                     type: 'array',
-                    description: 'mindmap 可选三级子节点（每节点最多 6 项）',
+                    maxItems: MAX_MINDMAP_CHILDREN,
+                    description: `mindmap 可选三级子节点（每节点最多 ${MAX_MINDMAP_CHILDREN} 项）`,
                     items: {
                       type: 'object',
                       properties: {
