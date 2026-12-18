@@ -91,10 +91,10 @@ export class AgentHarness {
   private readonly history?: () => readonly AgentHistoryMessage[]
   private readonly context: AgentHarnessDeps['context']
   private readonly stepPlanner: StepPlanner
+  private readonly maxInvalidParameterErrors: number | undefined
   private readonly maxSteps: number | null
   private readonly maxTurnDurationMs: number | null
   private readonly maxConsecutiveToolErrors: number
-  private readonly maxInvalidParameterErrors: number | undefined
   /** Runtime 若支持注入取消信号,stop() 才能中断卡住的上游请求。 */
   private readonly abortable:
     | {
@@ -612,8 +612,6 @@ export class AgentHarness {
             }
 
             if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
-              // 回传最后一条结果，再终止事件流，不再请求下一步。
-              this.runtime.resume(event.call.callId, decision.result)
               const errMessage = result.ok ? '' : result.message
               const reasonMsg = decision.stop
                 ? decision.reason
@@ -625,6 +623,8 @@ export class AgentHarness {
                 message: reasonMsg,
                 step: this.currentStep,
               })
+              // 回传最后一条结果，再终止事件流，不再请求下一步。
+              this.runtime.resume(event.call.callId, decision.result)
               const dropped = this.flushDroppedSteers(turnId, 'loop_detected')
               if (dropped !== null) yield dropped
               controller.abort()

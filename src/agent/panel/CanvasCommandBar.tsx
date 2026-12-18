@@ -1,3 +1,4 @@
+import { mindmapRecoveryDraft } from './mindmapRecovery'
 import { normalizeUserInput } from '../userInput'
 import { editScope } from '../quality/edit-scope'
 import { useTextAttachment } from './TextAttachment'
@@ -701,6 +702,7 @@ export function CanvasCommandBar({
 
   const activeError =
     latestError !== null && dismissedErrorId !== latestError.id ? latestError : null
+  const recoveryDraft = !input ? mindmapRecoveryDraft(activeError ?? undefined, records) : undefined
   const activeErrorFailure = useMemo(
     () => (activeError === null ? null : parseProviderFailureMessage(activeError.message)),
     [activeError],
@@ -814,10 +816,13 @@ export function CanvasCommandBar({
                 data-testid="command-bar-error-retry"
                 onClick={() => {
                   setDismissedErrorId(activeError.id)
-                  void retry()
+                  if (recoveryDraft) {
+                    setInput(recoveryDraft)
+                    composerInputRef.current?.focus()
+                  } else void retry()
                 }}
               >
-                重试
+                {recoveryDraft ? '起草精简请求' : '重试'}
               </button>
             )}
             {onOpenSidebar !== undefined && (

@@ -118,6 +118,26 @@ beforeEach(() => {
 })
 
 describe('AgentPanel(M1 任务 4.1~4.4)', () => {
+  it('超限停止后先起草精简方案，用户发送前不再提交', async () => {
+    const input = {
+      template: 'mindmap',
+      title: '知识管理',
+      branches: Array.from({ length: 11 }, (_, i) => ({ label: String(i) })),
+    }
+    const { send, executeTool } = await renderPanel(
+      ['m1', 'm2', 'm3'].map((callId) => ({
+        kind: 'call' as const,
+        call: { callId, toolName: 'create_scene', input },
+      })),
+      (call) => ({ ...makeFailure(call), path: '/branches', message: '最多允许 10 项' }),
+    )
+    await send('创建知识管理导图')
+    fireEvent.click(await screen.findByRole('button', { name: '起草精简请求' }))
+    const field = screen.getByRole('textbox', { name: '指令输入' }) as HTMLTextAreaElement
+    expect(field.value).toContain('知识管理')
+    expect(field.value).toContain('48 个节点')
+    expect(executeTool).toHaveBeenCalledTimes(2)
+  })
   it('发送指令:消息流出现用户消息与 Mock 流式回复(拼接完整)', async () => {
     const reply =
       '你好,我是 Mock Agent,这是一段超过单个分片粒度的流式回复,验证 text-delta 追加渲染与 text-done 定型。'

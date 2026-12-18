@@ -1,3 +1,4 @@
+import { original } from './fixtures/v3-new13'
 import { describe, expect, it } from 'vitest'
 import { AgentHarness } from '../../agent/harness'
 import { ProviderRuntime } from '../../agent/runtime/providers/runtime'
@@ -253,19 +254,52 @@ describe('create_scene × 真实 CanvasStore', () => {
     expect(store.getSnapshot().transactions).toHaveLength(0)
   })
 
+  it.each([
+    ['mindmap', 10, true],
+    ['mindmap', 11, false],
+    ['mindmap', 1, false],
+    ['product-mindmap', 8, true],
+    ['product-mindmap', 9, false],
+  ] as const)('%s 一级数组 %i 项，预检和执行一致', async (template, count, allowed) => {
+    const { registry, store, ctx } = setup()
+    const branches = Array.from({ length: count }, (_, i) => ({ label: '节点' + i }))
+    const request = call(
+      template === 'mindmap' ? { template, title: '图', branches } : { ...input, branches },
+    )
+    const dry = await registry.dryRun(request, ctx)
+    const result = await registry.execute(request, ctx)
+    expect(result.ok).toBe(allowed)
+    expect(store.getSnapshot().transactions).toHaveLength(allowed ? 1 : 0)
+    if (!allowed) {
+      expect(result).toMatchObject({ code: 'invalid_params', path: '/branches' })
+      expect(dry).toEqual({ kind: 'error', error: result })
+    } else expect(dry.kind).toBe('plan')
+  })
+
+  it.each([6, 7])('嵌套数组 %i 项在 schema 层按相同路径拒绝或通过', async (count) => {
+    const { registry, store, ctx } = setup()
+    const children = Array.from({ length: count }, (_, i) => ({ label: '节点' + i }))
+    const request = call({
+      template: 'mindmap',
+      title: '图',
+      branches: [{ label: '甲', children: [{ label: '中间', children }] }, { label: '乙' }],
+    })
+    const dry = await registry.dryRun(request, ctx)
+    const result = await registry.execute(request, ctx)
+    expect(result.ok).toBe(count === 6)
+    if (count === 7) {
+      expect(result).toMatchObject({
+        path: '/branches/0/children/0/children',
+        message: expect.stringContaining('最多允许 6 项'),
+      })
+      expect(dry).toEqual({ kind: 'error', error: result })
+      expect(store.getSnapshot().transactions).toHaveLength(0)
+    }
+  })
+
   it('V3新增13 原始 51 节点请求在查询后再次超限，保留真实校验结果且不执行第三次创建', async () => {
     const { registry, store, ctx } = setup()
-    const input = {
-      template: 'mindmap',
-      title: '个人知识管理体系',
-      branches: Array.from({ length: 5 }, (_, i) => ({
-        label: '分支' + i,
-        children: Array.from({ length: 3 }, (_, j) => ({
-          label: '二级' + j,
-          children: [{ label: '资料' }, { label: '练习' }],
-        })),
-      })),
-    }
+    const input = original
     const calls: string[] = []
     const adapter: ProviderAdapter = {
       id: 'openai-compatible',
@@ -305,7 +339,7 @@ describe('create_scene × 真实 CanvasStore', () => {
     expect(events).toContainEqual(
       expect.objectContaining({
         kind: 'guard-triggered',
-        message: expect.stringContaining('是否同意精简至少 2 个'),
+        message: expect.stringContaining('是否精简至少 2 个'),
       }),
     )
     expect(store.getSnapshot().transactions).toHaveLength(0)
@@ -332,7 +366,7 @@ describe('create_scene × 真实 CanvasStore', () => {
       code: 'invalid_params',
       path: nodeCount === 49 ? '/branches/9' : '/branches/7',
     })
-    expect(result.message).toContain(`是否同意精简至少 ${nodeCount - 48} 个`)
+    expect(result.message).toContain(`是否精简至少 ${nodeCount - 48} 个`)
     expect(await registry.dryRun(call(makeMindmap(nodeCount)), ctx)).toEqual({
       kind: 'error',
       error: result,

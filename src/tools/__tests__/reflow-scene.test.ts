@@ -1,3 +1,4 @@
+import { full, reduced as spec } from './fixtures/v3-new13'
 import { describe, expect, it } from 'vitest'
 import { createCanvasStore } from '../../canvas/store'
 import { createBuiltinToolRegistry } from '../builtin'
@@ -177,27 +178,6 @@ describe('reflow_scene', () => {
 
   it('V3新增13：从三层导图批量移除第三级，保留原场景并居中，无悬挂连线', async () => {
     const { registry, store, ctx } = setup()
-    const spec = {
-      template: 'mindmap',
-      title: '个人知识管理体系',
-      root: '知识管理',
-      branches: Array.from({ length: 4 }, (_, i) => ({
-        label: '分支' + i,
-        children: Array.from({ length: 3 }, (_, j) => ({ label: `主题${i}-${j}` })),
-      })),
-    }
-    const full = {
-      ...spec,
-      branches: spec.branches.map((branch) => ({
-        ...branch,
-        children: branch.children.map((child, index) => ({
-          ...child,
-          children: Array.from({ length: index === 2 ? 2 : 3 }, (_, k) => ({
-            label: child.label + '资料' + k,
-          })),
-        })),
-      })),
-    }
     const created = await registry.execute(call('create_scene', full), ctx)
     if (!created.ok) throw new Error(created.message)
     const before = Object.values(store.getDocument().elements)

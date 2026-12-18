@@ -159,6 +159,11 @@ function editKey({ toolName, input }: ToolCall) {
   return ids.length ? JSON.stringify(ids) : ''
 }
 
+/** 数组长度或节点总量的错误位置，排除 label、detail 等字段。 */
+export function isMindmapBranchPath(path: string | undefined) {
+  return /^\/branches(?:\/\d+(?:\/children\/\d+)*(?:\/children)?)?$/.test(path ?? '')
+}
+
 const MAX_INVALID_PARAMETER_ERRORS = 8
 
 export function turnConvergence(limit = MAX_INVALID_PARAMETER_ERRORS) {
@@ -179,7 +184,7 @@ export function turnConvergence(limit = MAX_INVALID_PARAMETER_ERRORS) {
       if (
         call.toolName === 'create_scene' &&
         call.input.template === 'mindmap' &&
-        /^\/branches\/\d+(?:\/children\/\d+)*$/.test(result.path ?? '')
+        isMindmapBranchPath(result.path)
       ) {
         const key = JSON.stringify(call.input.branches)
         if (rejectedMindmaps.has(key)) {

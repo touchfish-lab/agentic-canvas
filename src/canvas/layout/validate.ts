@@ -462,16 +462,24 @@ function validateComparisonTable(raw: Record<string, unknown>): SceneSpecValidat
   return { ok: true, spec }
 }
 
-const MAX_MINDMAP_DEPTH = 3
-export const MAX_MINDMAP_CHILDREN = 6
+interface MindmapBudget {
+  count: number
+  overflow?: string
+}
+
+/** 分支约束也用于工具声明。 */
+export { MAX_MINDMAP_CHILDREN }
+export const MAX_PRODUCT_BRANCHES = 8
 export const MAX_MINDMAP_BRANCHES = 10
+const MAX_MINDMAP_DEPTH = 3
+const MAX_MINDMAP_CHILDREN = 6
 export const MAX_MINDMAP_TOTAL_NODES = 48
 
 function validateMindmapNodes(
   rawList: unknown,
   basePath: string,
   depth: number,
-  counter: { count: number; overflow?: string },
+  counter: MindmapBudget,
   minCount: number,
   maxCount: number,
 ): SceneValidationIssue | MindmapNode[] {
@@ -498,9 +506,9 @@ function validateMindmapNodes(
     if (siblingLabels.has(label)) {
       return { path: `${itemPath}/label`, message: `同层分支名称 '${label}' 重复` }
     }
+    if (counter.count === MAX_MINDMAP_TOTAL_NODES) counter.overflow = itemPath
     siblingLabels.add(label)
     counter.count += 1
-    if (counter.count === MAX_MINDMAP_TOTAL_NODES + 1) counter.overflow = itemPath
     let detail: string | undefined
     if (record.detail !== undefined && record.detail !== '') {
       const parsedDetail = nonEmpty(record.detail, `${itemPath}/detail`, '分支说明', 120)
@@ -543,7 +551,10 @@ function validateMindmapNodes(
 }
 
 /** mindmap:通用多层级思维导图校验（不强制 specs 参数卡）。 */
-function validateMindmap(raw: Record<string, unknown>): SceneSpecValidation {
+function validateMindmap(
+  raw: Record<string, unknown>,
+  counter: MindmapBudget,
+): SceneSpecValidation {
   const title = nonEmpty(raw.title, '/title', '标题', 80)
   if (isIssue(title)) return { ok: false, issue: title }
   const subtitle =
@@ -568,7 +579,6 @@ function validateMindmap(raw: Record<string, unknown>): SceneSpecValidation {
     layout = raw.layout
   }
 
-  const counter: { count: number; overflow?: string } = { count: 0 }
   const branches = validateMindmapNodes(
     raw.branches,
     '/branches',
@@ -580,12 +590,12 @@ function validateMindmap(raw: Record<string, unknown>): SceneSpecValidation {
   if (isIssue(branches)) return { ok: false, issue: branches }
 
   const requestedNodes = counter.count
-  if (counter.overflow) {
+  if (requestedNodes > MAX_MINDMAP_TOTAL_NODES) {
     return {
       ok: false,
       issue: {
-        path: counter.overflow,
-        message: `当前请求 ${requestedNodes} 个分支节点，超过 mindmap 的 ${MAX_MINDMAP_TOTAL_NODES} 个上限。未写入画布。是否同意精简至少 ${requestedNodes - MAX_MINDMAP_TOTAL_NODES} 个分支节点？请先确认，勿重复提交原参数。`,
+        path: '/branches',
+        message: `当前请求 ${requestedNodes} 个分支节点，超过 mindmap 的 ${MAX_MINDMAP_TOTAL_NODES} 个上限。当前未写入画布。请先询问用户是否精简至少 ${requestedNodes - MAX_MINDMAP_TOTAL_NODES} 个分支节点，或分批创建到不同画布。不要重复提交原参数。`,
       },
     }
   }
@@ -688,7 +698,13 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
   }
   const template = raw.template
   if (template === 'mindmap') {
-    return validateMindmap(raw)
+    const budget: MindmapBudget = { count: 0 }
+    const result = validateMindmap(raw, budget)
+    // 总量是树级约束。仅在整棵树通过结构校验后，才把错误定位到第一个超限节点。
+    if (!result.ok && result.issue.path === '/branches' && budget.overflow) {
+      return { ok: false, issue: { ...result.issue, path: budget.overflow } }
+    }
+    return result
   }
   if (template === 'comparison-table') {
     return validateComparisonTable(raw)
@@ -730,7 +746,7 @@ export function validateSceneSpec(input: unknown): SceneSpecValidation {
   if (isIssue(conclusion)) return { ok: false, issue: conclusion }
 
   const branches = raw.branches
-  const maxBranches = template === 'product-poster' ? 4 : 8
+  const maxBranches = template === 'product-poster' ? 4 : MAX_PRODUCT_BRANCHES
   if (!Array.isArray(branches) || branches.length < 2 || branches.length > maxBranches) {
     return {
       ok: false,

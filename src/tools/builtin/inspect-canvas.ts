@@ -106,7 +106,7 @@ export const inspectCanvasHandler: BuiltinToolHandler = {
     const affectedIds = [...new Set(report.findings.flatMap((finding) => finding.elementIds))]
     const detailLines = report.findings.map(
       (finding) =>
-        `- [${finding.kind}] ${finding.title}：${finding.detail}（建议工具：${finding.recommendedTool}；元素：${finding.elementIds.join(', ')}）`,
+        `- [${finding.kind}] ${finding.title}：${finding.detail}（建议工具：${finding.recommendedTool}；定位元素：${finding.elementIds.join(', ')}${finding.repairElementIds ? `；整理节点：${finding.repairElementIds.join(', ')}` : ''}）`,
     )
     const summary = [overview, ...detailLines].join('\n')
 

@@ -850,7 +850,18 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
 
       const report = inspectResult.output as InspectCanvasOutput | undefined
-      const findingKinds = new Set(report?.findings.map((finding) => finding.kind) ?? [])
+      // 单项修复不能顺带补线或移动未选中的其他流程。
+      const scoped = new Set(mentionedIds)
+      const crossing = report?.findings.find((f) => f.crossings?.length && message === f.suggestion)
+      const findings = (report?.findings ?? []).filter((finding) => {
+        if (
+          scoped.size &&
+          !(finding.repairElementIds ?? finding.elementIds).some((id) => scoped.has(id))
+        )
+          return false
+        return !crossing || finding === crossing
+      })
+      const findingKinds = new Set(findings.map((finding) => finding.kind))
       const fixNotes: string[] = []
       const fixedIds: string[] = []
 
@@ -859,9 +870,10 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         // 各自连通的集群在交界处桥接起来。这里只保留至少一端是规则引擎判定为
         // 孤立的图形,确保「孤立节点联通」不会改动既有拓扑。
         const isolatedIds = new Set(
-          (report?.findings ?? [])
+          findings
             .filter((finding) => finding.kind === 'isolated-node')
-            .flatMap((finding) => finding.elementIds),
+            .flatMap((finding) => finding.elementIds)
+            .filter((id) => !scoped.size || scoped.has(id)),
         )
         const { pairs } = computeMissingConnections(deps.getSnapshot(), false)
         const isolatedPairs = pairs.filter(
@@ -881,12 +893,12 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       if (findingKinds.has('overlapping-elements') || findingKinds.has('hierarchy-disorder')) {
         // 未涉及布局告警的旁注保留原位，也不占用批量排版的名额。
         const involved = new Set(
-          report?.findings
+          findings
             .filter((f) => f.kind === 'overlapping-elements' || f.kind === 'hierarchy-disorder')
-            .flatMap((f) => f.elementIds),
+            .flatMap((f) => f.repairElementIds ?? f.elementIds),
         )
         const targets = layoutCards(visibleFreeNodes(deps.getSnapshot()))
-          .filter((item) => item.type !== 'text' || involved.has(item.id))
+          .filter((item) => involved.has(item.id) && (!scoped.size || scoped.has(item.id)))
           .slice(0, 50)
         if (targets.length >= 2) {
           const layout = targets.length >= 5 ? 'grid' : pickArrangeLayout(intentMessage, targets)
@@ -913,7 +925,10 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
 
       if (findingKinds.has('unnamed-shape')) {
         const emptyShapes = visibleFreeNodes(deps.getSnapshot()).filter(
-          (item): item is ShapeElement => item.type === 'shape' && item.text.trim() === '',
+          (item): item is ShapeElement =>
+            item.type === 'shape' &&
+            item.text.trim() === '' &&
+            (!scoped.size || scoped.has(item.id)),
         )
         if (emptyShapes.length > 0) {
           const updateRes = await ctx.callTool(
@@ -960,7 +975,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
           let branchIndex = 2
           for (let idx = 1; idx < group.length; idx += 1) {
             const target = group[idx]
-            if (target === undefined) continue
+            if (target === undefined || (scoped.size && !scoped.has(target.id))) continue
             let nextText = `${baseText}（分支 ${branchIndex}）`
             while (occupied.has(nextText)) {
               branchIndex += 1

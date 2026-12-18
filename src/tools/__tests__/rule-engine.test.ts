@@ -1,62 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import { createCanvasStore } from '../../canvas/store'
 import {
-  createEmptyCanvasDocument,
-  type CanvasDocument,
   type CanvasElement,
   type ConnectorElement,
   type ImageElement,
   type SceneElement,
   type ShapeElement,
-  type TextElement,
 } from '../../shared/element'
 import { createBuiltinToolRegistry } from '../builtin'
-import { inspectCanvasDocument } from '../insights/rule-engine'
+import { inspectCanvasDocument, withoutBusinessReturns } from '../insights/rule-engine'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
 import { createTempIdScope } from '../temp-id'
 
-function makeShape(id: string, text: string, x: number, y: number, sceneId?: string): ShapeElement {
-  return {
-    id,
-    type: 'shape',
-    shapeKind: 'rectangle',
-    position: { x, y },
-    size: { width: 160, height: 80 },
-    text,
-    style: {},
-    ...(sceneId === undefined ? {} : { sceneId }),
-  }
-}
-
-function makeText(id: string, text: string, x: number, y: number, sceneId?: string): TextElement {
-  return {
-    id,
-    type: 'text',
-    position: { x, y },
-    size: { width: 320, height: 60 },
-    text,
-    style: {},
-    ...(sceneId === undefined ? {} : { sceneId }),
-  }
-}
-
-function makeConnector(id: string, fromId: string, toId: string): ConnectorElement {
-  return {
-    id,
-    type: 'connector',
-    fromId,
-    toId,
-    position: { x: 0, y: 0 },
-    size: { width: 1, height: 1 },
-    style: { arrowEnd: true },
-  }
-}
-
-function makeDoc(elements: readonly CanvasElement[]): CanvasDocument {
-  const dict: Record<string, CanvasElement> = {}
-  for (const element of elements) dict[element.id] = element
-  return { ...createEmptyCanvasDocument(), elements: dict }
-}
+import {
+  makeShape,
+  makeConnector,
+  makeText,
+  makeDoc,
+  regressions,
+  loginFlow,
+} from './fixtures/health-regressions'
+import { analyzeCanvasHealth } from '../insights/diagnostics'
 
 describe('inspectCanvasDocument 纯规则引擎', () => {
   it('结构连通且无异常的画布返回 100 分与空 findings', () => {
@@ -184,8 +148,113 @@ describe('inspectCanvasDocument 纯规则引擎', () => {
     ).toEqual(['0', '1', '2', '3'])
   })
 
-  // #362 证据分支 evidence/szzk-regression-20261216 的场景文字重建，坐标用于固定规则边界。
-  describe('六个场景逐项核对告警与元素 ID', () => {
+  it.each(regressions)('$name 按截图布局复核告警和定位清单', ({ elements, expected }) => {
+    const findings = inspectCanvasDocument(makeDoc(elements)).findings
+    expect(findings.map(({ kind, elementIds }) => [kind, elementIds])).toEqual(expected)
+  })
+
+  it('判断节点共享终点，第一轮否分支也构成回环', () => {
+    expect(inspectCanvasDocument(makeDoc(loginFlow('否'))).findings).toEqual([])
+  })
+
+  it('多轴回环不掩盖其他普通逆向边', () => {
+    const scene = regressions.find((item) => item.name === 'V2拓展17')!
+    const items = [
+      ...scene.elements,
+      makeShape('p', '新建', 20, 820),
+      makeShape('q', '待办', 340, 820),
+      makeShape('r', '完成', 660, 820),
+      makeConnector('pq', 'p', 'q'),
+      makeConnector('qr', 'q', 'r'),
+      makeConnector('rp', 'r', 'p'),
+      { ...makeConnector('retry', 'r', 'p'), text: '重试' },
+    ]
+    expect(
+      inspectCanvasDocument(makeDoc(items)).findings.find((f) => f.kind === 'hierarchy-disorder')
+        ?.elementIds,
+    ).toEqual(['r', 'p', 'rp'])
+  })
+  it('保留并列参考栏和两列待办表', () => {
+    const cards = ['甲：说明', '步骤一', '乙：提示', '步骤二'].map((text, i) =>
+      makeShape(String(i), text, (i % 2) * 240, Math.floor(i / 2) * 130),
+    )
+    expect(
+      inspectCanvasDocument(makeDoc([...cards, makeConnector('e', '1', '3')])).findings,
+    ).toEqual([])
+    const cells = ['Task', 'Owner', 'Audit', 'Alex', 'Publish', 'Sam'].map((text, i) =>
+      makeShape(String(i), text, (i % 2) * 240, Math.floor(i / 2) * 140),
+    )
+    expect(
+      inspectCanvasDocument(makeDoc([...cells, makeConnector('e', '2', '4')])).findings,
+    ).toEqual([])
+  })
+
+  it('没有前向路径的重试文案不能删除真实布局边', () => {
+    const forward = makeConnector('a', 'start', 'end')
+    const retry = { ...makeConnector('b', 'end', 'start'), text: '重试' }
+    const unrelated = { ...makeConnector('c', 'end', 'other'), text: '重试' }
+    expect(withoutBusinessReturns([forward, retry, unrelated])).toEqual([forward, unrelated])
+  })
+
+  it('非中文表格可识别，缺角、远处延长线和单张备注卡仍告警', () => {
+    const grid = ['Phase', 'Owner', 'Build', 'Pat'].map((label, i) =>
+      makeShape(String(i), label, 60 + (i % 2) * 180, 50 + Math.floor(i / 2) * 96),
+    )
+    const extra = makeShape('note', '备注：待审批', 60, 590)
+    const isolated = (nodes: ShapeElement[]) =>
+      inspectCanvasDocument(makeDoc(nodes)).findings.find((f) => f.kind === 'isolated-node')
+        ?.elementIds
+    expect(isolated([...grid, extra])).toEqual(['note'])
+    expect(isolated(grid.slice(0, 3))).toEqual(['0', '1', '2'])
+    expect(
+      isolated([...grid.slice(0, 2), extra, makeShape('extra', '备注：待确认', 240, 590)]),
+    ).toHaveLength(4)
+  })
+
+  it('判断回边依据正负出口与前向路径，目标叫验证码也不能替代正向出口', () => {
+    const nodes = ['提交', '补充资料', '审核', '完成'].map((label, i) =>
+      makeShape(String(i), label, 60 + i * 240, 60),
+    )
+    const check = (ok: string, label: string) => {
+      const items = [
+        ...nodes,
+        { ...nodes[1]!, text: label },
+        { ...nodes[2]!, shapeKind: 'diamond' as const },
+        makeConnector('a', '0', '1'),
+        makeConnector('b', '1', '2'),
+        { ...makeConnector('c', '2', '3'), text: ok },
+        { ...makeConnector('d', '2', '1'), text: '否' },
+      ]
+      return inspectCanvasDocument(makeDoc(items)).findings.find(
+        (f) => f.kind === 'hierarchy-disorder',
+      )
+    }
+    expect(check('是', '补充资料')).toBeUndefined()
+    expect(check('继续', '验证码')?.elementIds).toContain('d')
+  })
+
+  it('保留三条穿卡证据和定位连线，修复集合不含连线', () => {
+    const nodes = [
+      makeShape('a', '提交', 60, 100),
+      makeShape('b', '批准', 310, 100),
+      { ...makeText('card', '流程提示', 190, 110), size: { width: 60, height: 60 } },
+    ]
+    const lines = ['x', 'y', 'z'].map((id) => makeConnector(id, 'a', 'b'))
+    const doc = makeDoc([...nodes, ...lines])
+    const issue = inspectCanvasDocument(doc).findings.find(
+      (f) => f.kind === 'overlapping-elements',
+    )!
+    expect(issue.crossings).toEqual(
+      lines.map((e) => ({ edgeId: e.id, fromId: 'a', toId: 'b', cardId: 'card' })),
+    )
+    expect(issue.detail.match(/连线穿过/g)).toHaveLength(3)
+    expect(issue.elementIds).toEqual(expect.arrayContaining(['x', 'y', 'z', 'card']))
+    const health = analyzeCanvasHealth(doc).issues.find((f) => f.kind === 'overlapping-nodes')!
+    expect(health.repairElementIds?.slice().sort()).toEqual(['a', 'b', 'card'])
+    expect(health.overlapNodeIds).toEqual(['a', 'card'])
+  })
+
+  describe('真实穿卡', () => {
     const inspect = (items: CanvasElement[]) =>
       inspectCanvasDocument(makeDoc(items)).findings.map(({ kind, elementIds }) => [
         kind,
@@ -198,92 +267,6 @@ describe('inspectCanvasDocument 纯规则引擎', () => {
     const row = (labels: string[]) =>
       labels.map((label, i) => makeShape(String(i), label, 60 + i * 250, 100))
 
-    it('V2拓展17 会员状态机六状态十条跃迁', () => {
-      const nodes = row(['试用中', '已生效', '扣款宽限期', '已冻结', '已取消', '退款吊销'])
-      expect(
-        inspect([
-          ...nodes,
-          edge(0, 1, '首次扣款成功'),
-          edge(0, 4, '主动取消'),
-          edge(1, 2, '扣款失败'),
-          edge(2, 1, '补扣成功'),
-          edge(2, 3, '宽限到期'),
-          edge(3, 1, '续费解冻'),
-          edge(1, 4, '取消续费'),
-          edge(4, 1, '重新订阅'),
-          edge(1, 5, '退款成功'),
-          edge(3, 4, '冻结超时'),
-        ]),
-      ).toEqual([])
-    })
-    it('V3新增04 验证码校验失败回发送步骤', () => {
-      const nodes = row(['输入手机号', '发送验证码', '校验验证码', '设置密码', '注册成功'])
-      expect(
-        inspect([
-          ...nodes,
-          { ...nodes[2]!, shapeKind: 'diamond' },
-          edge(0, 1),
-          edge(1, 2),
-          edge(2, 1, '校验失败'),
-          edge(2, 3, '校验通过'),
-          edge(3, 4),
-        ]),
-      ).toEqual([])
-    })
-    it('V3新增12 Mermaid 判断分支与重试回环', () => {
-      const nodes = [
-        '打开 App',
-        '已登录?',
-        '输入手机号',
-        '输入验证码',
-        '校验通过?',
-        '进入首页',
-      ].map((t, i) => makeShape(String(i), t, 200, 50 + 130 * i))
-      for (const text of ['否', '最多重试 5 次']) {
-        expect(
-          inspect([
-            ...nodes,
-            { ...nodes[4]!, shapeKind: 'diamond' },
-            edge(0, 1),
-            edge(1, 5, '是'),
-            edge(1, 2, '否'),
-            edge(2, 3),
-            edge(3, 4),
-            edge(4, 5, '是'),
-            edge(4, 3, text),
-          ]),
-        ).toEqual([])
-      }
-    })
-    it('V3新增11 三个阶段包含十二张时间轴卡片', () => {
-      const items = ['符号主义', '连接主义复兴', '大模型时代'].flatMap((name, i) => {
-        const x = 40 + i * 820
-        return [
-          { ...makeShape('frame' + i, name, x, 40), size: { width: 800, height: 200 } },
-          ...Array.from({ length: 4 }, (_, j) =>
-            makeShape(i + '-' + j, '里程碑' + (i * 4 + j), x + 30 + j * 190, 120),
-          ),
-        ]
-      })
-      expect(inspect(items)).toEqual([])
-    })
-    it('V2日常20 砂锅牛腩左侧参考卡与右侧步骤', () => {
-      expect(
-        inspect([
-          makeShape('food', '食材：番茄、牛腩', 20, 50),
-          makeShape('spice', '调料：盐、生抽', 20, 180),
-          makeShape('0', '牛腩焯水', 260, 50),
-          makeShape('1', '砂锅小火慢炖', 260, 180),
-          edge(0, 1),
-        ]),
-      ).toEqual([])
-    })
-    it('V2日常28 待办表内的阻塞连线不影响表头归属', () => {
-      const nodes = ['任务', '负责人', '催法务拿 Logo 授权', '小张', '落地页发布', '小王'].map(
-        (label, i) => makeShape(String(i), label, 60 + (i % 2) * 240, 40 + Math.floor(i / 2) * 140),
-      )
-      expect(inspect([...nodes, edge(2, 4, '阻塞')])).toEqual([])
-    })
     it('V2回归03 申诉线绕过卡片不告警，锚点被卡片遮挡时定位穿卡', () => {
       const items = [...row(['商家申诉', '人工仲裁']), edge(0, 1), edge(1, 0, '补充证据后重新申诉')]
       const hit = makeText('evidence', 'AI 凭证图像初审', 190, 110)
