@@ -11,14 +11,18 @@ import {
 type Box = Pick<CanvasElement, 'position' | 'size'>
 const right = (a: Box) => a.position.x + a.size.width
 const bottom = (a: Box) => a.position.y + a.size.height
-export function encloses(a: Box, b: Box) {
+/** 面积比用于识别底框。已知底框的子项按实际边界判定，不能漏掉占比大的嵌套内框。 */
+export function containsChild(a: Box, b: Box) {
   return (
     a.position.x <= b.position.x &&
     a.position.y <= b.position.y &&
     right(a) >= right(b) &&
     bottom(a) >= bottom(b) &&
-    a.size.width * a.size.height >= 1.8 * b.size.width * b.size.height
+    (a.size.width > b.size.width || a.size.height > b.size.height)
   )
+}
+export function encloses(a: Box, b: Box) {
+  return containsChild(a, b) && a.size.width * a.size.height >= 1.8 * b.size.width * b.size.height
 }
 export function containers(nodes: readonly CanvasElement[]) {
   return new Set(

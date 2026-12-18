@@ -1,4 +1,4 @@
-import { encloses, groupsExistingCards, reserveRows } from '../../canvas/layout/spatial'
+import { containsChild, groupsExistingCards, reserveRows } from '../../canvas/layout/spatial'
 import { partitionTitleBox } from '../../canvas/layout/partitionGrid'
 import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
@@ -906,7 +906,7 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
       !frame.text.trim()
     )
       continue
-    if (!changed.has(frame.id) && !changedCards.some((card) => encloses(frame, card))) continue
+    if (!changed.has(frame.id) && !changedCards.some((card) => containsChild(frame, card))) continue
     if (partitionTitleBox(frame, frame.text, frame.style.fontSize ?? 14, placed) === null) {
       const index = creates.findIndex((n) => n.id === frame.id)
       return {

@@ -9,6 +9,7 @@ import type { CanvasElement, ConnectorElement } from '../../shared/element'
 import type { ToolCall } from '../protocol'
 import { createBuiltinToolRegistry } from '../builtin'
 import { createCanvasStore } from '../../canvas/store'
+import { partitionContentTop, partitionTitleBox } from '../../canvas/layout/partitionGrid'
 import { routeEdge, overlaps } from '../../canvas/layout/spatial'
 import { resolveConnectorPath, connectorLabelBox } from '../../canvas/renderer/connectorPath'
 import { createTempIdScope } from '../temp-id'
@@ -132,6 +133,39 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
       expect(note.size.height).toBeGreaterThan(200)
       expect(note.text.endsWith('复核记录：逐项确认输出与约束。')).toBe(true)
     }
+  })
+
+  it('两层底框按大内框的实际边界为外层多行标题留白，保留组内相对位置', async () => {
+    const { store, registry, ctx } = setup()
+    const elements = [
+      {
+        text: '微习惯与身份认同\n每天进步 1%',
+        position: { x: 40, y: 40 },
+        size: { width: 540, height: 240 },
+      },
+      { text: '环境设计', position: { x: 60, y: 60 }, size: { width: 500, height: 180 } },
+      { text: '睡前收起手机', position: { x: 84, y: 72 }, size: { width: 200, height: 56 } },
+      { text: '摆好跑鞋', position: { x: 84, y: 150 }, size: { width: 200, height: 56 } },
+    ].map((n, i) => ({ ...n, kind: 'shape', tempId: 'tmp-nested-' + i }))
+    const result = await registry.execute(call({ elements, autoSize: true }), ctx)
+    if (!result.ok) throw new Error(result.message)
+    const map = store.getDocument().elements
+    const [outer, inner, first, second] = result.affectedIds.map((id) => map[id]!)
+    if (outer?.type !== 'shape' || inner?.type !== 'shape' || !first || !second)
+      throw new Error('缺少嵌套卡片')
+    for (const [frame, child] of [
+      [outer, inner],
+      [inner, first],
+      [inner, second],
+    ] as const) {
+      const title = partitionTitleBox(frame, frame.text, 14, Object.values(map))
+      expect(title?.side).toBe('top')
+      expect(child.position.y).toBeGreaterThanOrEqual(partitionContentTop(frame, frame.text, 14))
+      expect(child.position.y + child.size.height).toBeLessThanOrEqual(
+        frame.position.y + frame.size.height,
+      )
+    }
+    expect(second.position.y - first.position.y).toBe(78)
   })
 
   it('带标题的背景容器把内部卡片放在标题带下方并包住全部内容', async () => {

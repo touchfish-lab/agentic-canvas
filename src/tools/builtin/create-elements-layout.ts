@@ -3,7 +3,7 @@ import {
   partitionContentTop,
   partitionTitleBox,
 } from '../../canvas/layout/partitionGrid'
-import { encloses } from '../../canvas/layout/spatial'
+import { containsChild, encloses } from '../../canvas/layout/spatial'
 import { domainLayout, isDomain, type DomainLayout } from '../../canvas/layout/domain'
 import {
   compactColumns,
@@ -891,7 +891,7 @@ function layoutContainerTitles(nodes: readonly MutableLayoutDraft[]): void {
   for (const child of nodes) {
     if (child.kind === 'connector') continue
     const parent = candidates
-      .filter((candidate) => candidate !== child && encloses(candidate, child))
+      .filter((candidate) => containsChild(candidate, child))
       .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)[0]
     if (parent) directChildren.set(parent, [...(directChildren.get(parent) ?? []), child])
   }
@@ -1175,7 +1175,7 @@ export function applyCreateElementsLayout(
       .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)
     for (const child of nonConnectors) {
       if (!child.hasExplicitPosition) continue
-      const frame = containers.find((el) => encloses(el, child))
+      const frame = containers.find((el) => containsChild(el, child))
       if (frame?.type !== 'shape') continue
       // 原说明在侧边或下方时不强制腾出顶部，待全部子卡定位后统一复核净空。
       const font = frame.style.fontSize ?? 14

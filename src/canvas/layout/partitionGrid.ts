@@ -1,6 +1,6 @@
 import type { CanvasElement, Point, ShapeElement } from '../../shared/element'
 import { containerTitleHeight, estimateBlockHeight } from './measure'
-import { encloses, overlaps } from './spatial'
+import { containers, containsChild, encloses, overlaps } from './spatial'
 
 type PartitionNode = Pick<CanvasElement, 'position' | 'size'> & {
   readonly type: string
@@ -49,9 +49,9 @@ export function partitionTitleBox(
   nodes: readonly CanvasElement[],
 ) {
   const children = nodes.filter(
-    (n) => n.type !== 'connector' && n.type !== 'scene' && encloses(frame, n),
+    (n) => n.type !== 'connector' && n.type !== 'scene' && containsChild(frame, n),
   )
-  if (!children.length) return undefined
+  if (!children.some((n) => encloses(frame, n))) return undefined
   const x = frame.position.x + 4
   const y = frame.position.y + 4
   const width = frame.size.width - 8
@@ -163,16 +163,15 @@ export function keepGridInFrames(
   const fixed = nodes.filter(
     (n) => n.type !== 'connector' && n.type !== 'scene' && !selected.has(n.id),
   )
+  const backgrounds = containers(nodes)
   const frames = fixed
-    .filter(
-      (n): n is ShapeElement => n.type === 'shape' && n.shapeKind === 'rectangle' && !n.sceneId,
-    )
+    .filter((n): n is ShapeElement => n.type === 'shape' && backgrounds.has(n.id))
     .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)
   if (!frames.length) return
   const groups = new Map<ShapeElement, CanvasElement[]>()
   const free: CanvasElement[] = []
   for (const n of cards) {
-    const frame = frames.find((f) => encloses(f, n))
+    const frame = frames.find((f) => containsChild(f, n))
     if (!frame) {
       free.push(n)
       continue
@@ -189,7 +188,7 @@ export function keepGridInFrames(
       fixed.some(
         (other) =>
           other !== frame &&
-          !encloses(other, frame) &&
+          !containsChild(other, frame) &&
           overlaps({ position, size: node.size }, other),
       ),
     )
