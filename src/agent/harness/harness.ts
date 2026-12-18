@@ -375,7 +375,23 @@ export class AgentHarness {
     const dropped = this.flushDroppedSteers(turn.id, 'max_duration')
     if (dropped !== null) yield dropped
     if (!turn.controller.signal.aborted) turn.controller.abort()
-    yield this.emit({ kind: 'turn-finished', turnId: turn.id, stopReason: 'max_duration' })
+    yield* this.endStep({ kind: 'turn-finished', turnId: turn.id, stopReason: 'max_duration' })
+  }
+
+  private *settleReceipt(turnId: string): Iterable<HarnessEvent> {
+    if (!isSteppableRuntime(this.runtime)) return
+    const text = this.runtime.settleReceipt?.()
+    if (!text) return
+    yield this.emit({ kind: 'text-delta', turnId, text })
+    yield this.emit({ kind: 'text-done', turnId })
+  }
+
+  // 先向 UI 与会话记录发布已生效的事务，再报告原始停止原因。
+  private *endStep(
+    event: Extract<HarnessEvent, { kind: 'turn-aborted' | 'turn-finished' }>,
+  ): Iterable<HarnessEvent> {
+    yield* this.settleReceipt(event.turnId)
+    yield this.emit(event)
   }
 
   private emit(event: HarnessEvent): HarnessEvent {
@@ -405,6 +421,7 @@ export class AgentHarness {
     if (!this.supportsSteering()) return false
     const text = normalizeUserInput(raw)
     if (text === '') return false
+    if (isSteppableRuntime(this.runtime)) this.runtime.onSteerQueued?.(text)
     this.steerQueue.push(text)
     this.emit({ kind: 'steer-queued', turnId: this.activeTurn.id, text })
     return true
@@ -833,6 +850,7 @@ export class AgentHarness {
       const loopGuard = createLoopGuard(this.maxConsecutiveToolErrors)
       const convergence = turnConvergence()
       let latestContext = turnContext
+      let repair: string | undefined
 
       while (true) {
         if (this.hasTurnTimedOut(turn)) {
@@ -844,6 +862,7 @@ export class AgentHarness {
 
         // 每步 prepareStep 前排空用户运行中发送的实时 Steering 纠偏指令
         for (const steerEvent of this.drainPendingSteers(turnId, step, runtime, latestContext)) {
+          repair = undefined
           yield steerEvent
         }
 
@@ -855,7 +874,7 @@ export class AgentHarness {
           }
           const dropped = this.flushDroppedSteers(turnId, 'aborted')
           if (dropped !== null) yield dropped
-          yield this.emit({ kind: 'turn-aborted', turnId })
+          yield* this.endStep({ kind: 'turn-aborted', turnId })
           return
         }
         const prefix =
@@ -880,6 +899,7 @@ export class AgentHarness {
         yield this.emit({
           kind: 'request',
           turnId,
+          ...(repair ? { repair } : {}),
           provider: prepared.request.provider,
           model: prepared.request.model,
           toolNames: prepared.request.toolNames,
@@ -901,10 +921,11 @@ export class AgentHarness {
               retryable: false,
             },
           })
-          yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'error' })
+          yield* this.endStep({ kind: 'turn-finished', turnId, stopReason: 'error' })
           return
         }
 
+        repair = undefined
         let hasTools = false
         let stepHadError = false
         let loopDetectedMessage: string | null = null
@@ -917,7 +938,7 @@ export class AgentHarness {
             }
             const dropped = this.flushDroppedSteers(turnId, 'aborted')
             if (dropped !== null) yield dropped
-            yield this.emit({ kind: 'turn-aborted', turnId })
+            yield* this.endStep({ kind: 'turn-aborted', turnId })
             return
           }
           switch (event.kind) {
@@ -1031,7 +1052,7 @@ export class AgentHarness {
                 }
                 const dropped = this.flushDroppedSteers(turnId, 'aborted')
                 if (dropped !== null) yield dropped
-                yield this.emit({ kind: 'turn-aborted', turnId })
+                yield* this.endStep({ kind: 'turn-aborted', turnId })
                 return
               }
 
@@ -1060,7 +1081,7 @@ export class AgentHarness {
                 }
                 const dropped = this.flushDroppedSteers(turnId, 'aborted')
                 if (dropped !== null) yield dropped
-                yield this.emit({ kind: 'turn-aborted', turnId })
+                yield* this.endStep({ kind: 'turn-aborted', turnId })
                 return
               }
 
@@ -1077,6 +1098,7 @@ export class AgentHarness {
               break
             }
             case 'step-done':
+              repair = event.repair
               break
           }
         }
@@ -1087,7 +1109,7 @@ export class AgentHarness {
           }
           const dropped = this.flushDroppedSteers(turnId, 'aborted')
           if (dropped !== null) yield dropped
-          yield this.emit({ kind: 'turn-aborted', turnId })
+          yield* this.endStep({ kind: 'turn-aborted', turnId })
           return
         }
         // 同一步同时触发熔断时，先回报已作出的审批决定。
@@ -1105,17 +1127,18 @@ export class AgentHarness {
           })
           const dropped = this.flushDroppedSteers(turnId, 'loop_detected')
           if (dropped !== null) yield dropped
-          yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
+          yield* this.endStep({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
           return
         }
         if (stepHadError) {
           const dropped = this.flushDroppedSteers(turnId, 'error')
           if (dropped !== null) yield dropped
-          yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'error' })
+          yield* this.endStep({ kind: 'turn-finished', turnId, stopReason: 'error' })
           return
         }
         const reachedMaxSteps = this.maxSteps !== null && step >= this.maxSteps
-        if (!hasTools) {
+        if (repair && !reachedMaxSteps) continue
+        if (!hasTools && !repair) {
           // 若在纯文本输出期间收到了用户的实时 Steering 且仍在预算内，则继续下一步响应纠偏
           if (this.steerQueue.length > 0 && !reachedMaxSteps && !this.hasTurnTimedOut(turn)) {
             continue
@@ -1137,7 +1160,7 @@ export class AgentHarness {
                 : 'turn_ended',
           )
           if (dropped !== null) yield dropped
-          yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'completed' })
+          yield* this.endStep({ kind: 'turn-finished', turnId, stopReason: 'completed' })
           return
         }
         if (this.hasTurnTimedOut(turn)) {
@@ -1155,10 +1178,13 @@ export class AgentHarness {
           })
           const dropped = this.flushDroppedSteers(turnId, 'max_steps')
           if (dropped !== null) yield dropped
-          yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'max_steps' })
+          yield* this.endStep({ kind: 'turn-finished', turnId, stopReason: 'max_steps' })
           return
         }
       }
+    } catch (error) {
+      yield* this.settleReceipt(turnId)
+      throw error
     } finally {
       runtime.endTurn()
     }

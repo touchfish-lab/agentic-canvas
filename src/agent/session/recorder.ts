@@ -140,6 +140,7 @@ export class SessionRecorder implements HarnessPlugin {
       case 'request':
         this.session.append({
           kind: 'request',
+          ...(event.repair ? { repair: event.repair } : {}),
           turnId: event.turnId,
           provider: event.provider,
           model: event.model,

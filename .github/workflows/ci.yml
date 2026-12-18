@@ -57,5 +57,16 @@ jobs:
       - name: 安装 Playwright Chromium 浏览器
         run: npx playwright install --with-deps chromium
 
+      - name: 本地回执专项及断网 Chromium 回放
+        run: |
+          change=openspec/changes/verify-canvas-edit-receipts
+          if [ ! -d "$change" ]; then
+            archived=(openspec/changes/archive/*-verify-canvas-edit-receipts)
+            test "${#archived[@]}" -eq 1
+            change=${archived[0]}
+          fi
+          node "$change/check-samples.mjs"
+          node "$change/check-browser.mjs"
+
       - name: 真机全功能端到端测试(Playwright)
         run: npx playwright test
