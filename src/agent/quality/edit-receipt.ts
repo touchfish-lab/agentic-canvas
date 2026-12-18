@@ -306,8 +306,8 @@ function claimsEdit(text: string) {
 
 export class EditReceipt {
   private readonly readOnly: boolean
+  private readonly plainText: boolean
   private unverified = false
-  private inspected = false
   progress(text: string) {
     return text
       .split(/(?<=[。！？?])|(?<=\n)/u)
@@ -323,7 +323,6 @@ export class EditReceipt {
   private readonly input: string
   private readonly before: CanvasDocument
   private readonly explicit: boolean
-  private readonly editing: boolean
   constructor(
     input: string,
     private readonly read: () => CanvasDocument,
@@ -335,26 +334,34 @@ export class EditReceipt {
       /不要只(?:给)?建议|无需(?:再)?问(?:我)?确认|不用(?:再)?确认/gu,
       '',
     )
-    const consultation =
-      /^(?:请问|请|帮我)?(?:如何|怎么(?:样)?在|只(?:说|分析|解释|建议)|不要(?:改|画|操作|动)|无需(?:改|画|操作)|别改|do not|how (?:to|can|do))/iu.test(
-        intent.trim(),
-      ) ||
-      /(?:不要|无需|别)(?:在(?:画布|图)上(?:直接)?(?:修改|改|画|操作|标|补|写)|改图|改画布|操作画布)/u.test(
-        intent,
-      )
-    this.explicit =
-      !consultation &&
-      /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图|落实到(?:画布|图)上/u.test(intent)
-    this.editing =
-      !consultation &&
-      /添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|标成重点|标出|调到|连起来|统一成同一种样式|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
+    // 先排除方法咨询和被否定的分句，不能把局部禁令当成整轮禁止编辑。
+    const clauses = intent
+      .split(/[，,。；;！!？?\n]/u)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const restricted =
+      /^(?:请问|请|帮我)?(?:如何|怎么(?:样)?在|只(?:说|分析|解释|建议)|do not|how (?:to|can|do))|(?:不要|无需|别)(?:在(?:画布|图)上(?:直接)?)?(?:修改|改|画|操作|标|补|写|动)/iu
+    const actionable = clauses.filter((s) => !restricted.test(s))
+    this.explicit = actionable.some((s) =>
+      /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图|落实到(?:画布|图)上/u.test(s),
+    )
+    const editing = actionable.some((s) =>
+      /添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|改出来|补上|补充|补全|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|标成重点|标出|调到|连起来|统一成同一种样式|绘制|(?:帮我|给我|请)画|(?:把|将).+(?:放进|移到|写入)|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
+        s,
+      ),
+    )
+    // 没有编辑指令时，保留普通对话。画布领域的省略句仍走事务核验。
+    this.plainText =
+      !editing &&
+      !this.explicit &&
+      !/画|图|白板|卡片|分支|节点|便签|元素|连线|流程|布局|矩阵|清单|排布|标成|连到|转成|整理|改一下|加进|上色|排一张|\b(?:canvas|draw|diagram)\b/iu.test(
         intent,
       )
     this.readOnly =
-      consultation ||
-      (!this.explicit &&
-        !this.editing &&
-        /^(?:请问|请|帮我)?(?:能否|解释|分析|查找|查询|汇总|等待)|(?:有什么|有哪些|有几个|有多少|是什么|为什么|在哪里|怎么用|可以吗)[^，。！？?]{0,16}[?？]?$/u.test(
+      !this.explicit &&
+      !editing &&
+      (actionable.length < clauses.length ||
+        /^(?:请问|请|帮我)?(?:能否|解释|分析|查找|查询|汇总|等待)|(?:有什么|有哪些|有几|有多少|是什么|为什么|在哪里|怎么用|可以吗)[^，。！？?]{0,16}[?？]?$/u.test(
           intent.trim(),
         ))
   }
@@ -364,8 +371,6 @@ export class EditReceipt {
     )
   }
   record(result: ToolExecutionResult) {
-    if (result.toolName === 'inspect_canvas' || result.toolName === 'search_elements')
-      this.inspected = true
     if (!result.ok) {
       this.failed = true
       if (/^(?:create|update|delete|connect|arrange|reflow|move)_/u.test(result.toolName))
@@ -407,13 +412,13 @@ export class EditReceipt {
   }
   finish(reply: string) {
     if (
-      !this.explicit &&
-      !this.editing &&
-      !this.ids.size &&
-      !this.replayed &&
-      !this.unverified &&
-      !this.writeFailed &&
-      (this.readOnly || (!this.inspected && !claimsEdit(reply)))
+      !this.verify ||
+      (this.plainText &&
+        !this.ids.size &&
+        !this.writeFailed &&
+        !this.unverified &&
+        !this.replayed &&
+        !claimsEdit(reply))
     )
       return { text: reply }
     const after = this.read()
@@ -435,12 +440,7 @@ export class EditReceipt {
           (/请(?:给出|告诉|补充|提供|指定|明确).{2,}/u.test(s) ||
             /(?:哪一|哪个|哪些|多少|which|what amount).*[？?]/iu.test(s)),
       )
-    if (
-      !changes.length &&
-      !this.replayed &&
-      (this.explicit || this.editing || this.inspected || claimsEdit(reply))
-    )
-      gaps.push('尚未在画布上落实修改')
+    if (!changes.length && !this.replayed) gaps.push('尚未在画布上落实修改')
     if (this.unverified) gaps.push('缺少本轮有效写入凭据')
     if (this.failed) gaps.push('有工具未成功，详见执行记录')
     let repair: string | undefined

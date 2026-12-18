@@ -97,3 +97,20 @@ it.each([
   expect(out.text).toContain('本轮未改变画布')
   expect(out.text).not.toContain('现在是')
 })
+
+it.each(['图上有几条连线？', '请分析画布里哪些卡片缺例句', '如何在图上改预算？'])(
+  '只读计数或方法咨询保留答复 %s',
+  async (input) => {
+    const reply = '画布上共有 14 个元素。'
+    expect(await run(input, reply)).toEqual({ requests: 2, text: reply })
+  },
+)
+it.each([
+  '请解释图上的关系，另外帮我把预算改出来',
+  '能否把三条连线补上',
+  '不要改图的标题，只把预算调到 2000',
+])('混合请求需要核验 %s', async (input) => {
+  const out = await run(input, '预算现在是 2000。', '正在查看画布。')
+  expect(out.text).toContain('本轮未改变画布')
+  expect(out.text).not.toContain('预算现在')
+})

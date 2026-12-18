@@ -592,3 +592,29 @@ it('局部人数证据不足时仍核查本轮时段之间的缺口', () => {
   expect(out).not.toContain('人数不符')
   expect(out).toContain('21:30–22:30')
 })
+
+it.each(['帮我画三张卡片', '请把例句放进卡片里'])(
+  '无工具时不能回显未经验证的陈述 %s',
+  async (input) => {
+    const out = await run(input, ['画布上已经有了三张卡片的例句和口诀。'])
+    expect(out.text).toContain('本轮未改变画布')
+  },
+)
+
+it('其他只读工具后按请求核验，无需识别模型的完成用语', () => {
+  const doc = createEmptyCanvasDocument()
+  const receipt = new EditReceipt('把客户需求转成一张图', () => doc)
+  receipt.record({
+    ok: true,
+    toolName: 'web_search',
+    callId: 'search',
+    affectedIds: [],
+    output: {},
+  })
+  expect(receipt.finish('这里就是你要的结果。').text).toContain('本轮未改变画布')
+})
+it('普通问候保留原始答复', async () => {
+  expect((await run('你好，你能帮我做什么？', ['可以帮你整理想法。'])).text).toBe(
+    '可以帮你整理想法。',
+  )
+})
