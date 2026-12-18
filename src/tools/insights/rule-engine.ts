@@ -1,3 +1,4 @@
+import { directedConnectors } from '../../canvas/layout/connectorDirection'
 import {
   routeEdge,
   crosses,
@@ -381,11 +382,7 @@ function detectHierarchyDisorder(
     readonly to: CanvasElement
   }
   const vectors: FlowVector[] = []
-  for (const link of connectors) {
-    // 与分层重排、前插步骤一致，按可见箭头判断依赖。双向和无向连线仍参与其他几何检查。
-    const { arrowStart = false, arrowEnd = true } = link.style
-    if (arrowStart === arrowEnd) continue
-    const connector = arrowStart ? { ...link, fromId: link.toId, toId: link.fromId } : link
+  for (const connector of directedConnectors(connectors)) {
     const from = elements[connector.fromId]
     const to = elements[connector.toId]
     if (

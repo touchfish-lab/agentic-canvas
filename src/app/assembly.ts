@@ -13,6 +13,7 @@
 import { selectedFlow, providerFlow } from '../agent/runtime/selectedFlow'
 import { buildEpisodeRevertPlan } from './useCanvasUndo'
 import { createHlc } from '../shared/transaction'
+import { connectorLabel } from '../canvas/layout/connectorDirection'
 import { CanvasStoreError } from '../canvas/errors'
 import { resolveCanvasContextBudget, sequenceTarget } from '../agent/context/build'
 import { createContextSnapshot } from '../agent/context/snapshot'
@@ -331,7 +332,7 @@ export function createAppAssembly(
         const edges = new Map<string, string>()
         for (const el of Object.values(document.elements)) {
           if (el.type === 'connector' && (ids.has(el.fromId) || ids.has(el.toId)))
-            edges.set(el.id, name(el.fromId) + ' → ' + name(el.toId))
+            edges.set(el.id, connectorLabel(el, name))
         }
         return edges
       },

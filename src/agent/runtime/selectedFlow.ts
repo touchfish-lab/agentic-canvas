@@ -1,3 +1,4 @@
+import { directedConnectors, directedConnector } from '../../canvas/layout/connectorDirection'
 import type { CanvasStore } from '../../shared/store'
 import type { ToolCall } from '../../shared/tool-protocol'
 import type { ShapeElement } from '../../shared/element'
@@ -42,12 +43,10 @@ export function selectedFlow(
         // 只复用选中的首尾或已接入本链的首尾，避免串联无关流程。
         return (
           !targets.includes(endpoint.id) &&
-          !all.some(
-            (el) =>
-              el.type === 'connector' &&
-              (i
-                ? el.fromId === nodes.at(-1)?.id && el.toId === endpoint.id
-                : el.fromId === endpoint.id && el.toId === nodes[0]?.id),
+          !directedConnectors(all).some((el) =>
+            i
+              ? el.fromId === nodes.at(-1)?.id && el.toId === endpoint.id
+              : el.fromId === endpoint.id && el.toId === nodes[0]?.id,
           )
         )
       })
@@ -129,9 +128,7 @@ export function selectedFlow(
       return
     }
     const missing = () => {
-      const edges = Object.values(store.getDocument().elements).filter(
-        (el) => el.type === 'connector',
-      )
+      const edges = directedConnectors(Object.values(store.getDocument().elements))
       return chain
         .slice(1)
         .map((node, i) => ({ fromId: chain[i]!.id, toId: node.id }))
@@ -247,12 +244,10 @@ export function providerFlow(store: CanvasStore, input: string, ids: readonly st
       candidates.length > 1 ||
       (!!end &&
         !ids.includes(end.id) &&
-        !Object.values(before.elements).some(
-          (el) =>
-            el.type === 'connector' &&
-            (i
-              ? el.fromId === nodes.at(-1)?.id && el.toId === end.id
-              : el.fromId === end.id && el.toId === nodes[0]?.id),
+        !directedConnectors(Object.values(before.elements)).some((el) =>
+          i
+            ? el.fromId === nodes.at(-1)?.id && el.toId === end.id
+            : el.fromId === end.id && el.toId === nodes[0]?.id,
         ))
     )
   })
@@ -299,23 +294,23 @@ export function providerFlow(store: CanvasStore, input: string, ids: readonly st
     } else if (toolName === 'connect_elements' && Array.isArray(input.connections)) {
       const chain = [shapes(first)[0], ...nodes, shapes(last)[0]]
       const pairs = new Set(
-        Object.values(store.getDocument().elements)
-          .filter((el) => el.type === 'connector')
-          .map((el) => JSON.stringify([el.fromId, el.toId])),
+        directedConnectors(Object.values(store.getDocument().elements)).map((el) =>
+          JSON.stringify([el.fromId, el.toId]),
+        ),
       )
       for (const connection of input.connections) {
-        const key = JSON.stringify([connection?.fromId, connection?.toId])
+        const edge = connection && directedConnector(connection)
+        if (
+          !edge ||
+          !chain.some(
+            (node, i) => node && node.id === edge.fromId && chain[i + 1]?.id === edge.toId,
+          )
+        )
+          return instruction + '请按指定方向创建单向箭头。'
+        const key = JSON.stringify([edge.fromId, edge.toId])
         if (pairs.has(key)) return '已有相同连线，请只添加缺失的连线。'
         pairs.add(key)
       }
-      if (
-        input.connections.some(
-          (c) =>
-            !c ||
-            !chain.some((node, i) => node && node.id === c.fromId && chain[i + 1]?.id === c.toId),
-        )
-      )
-        return instruction
     } else if (/^(create|delete|update|move|reflow|arrange|connect)_/u.test(toolName))
       return instruction
   }
@@ -337,7 +332,7 @@ export function providerFlow(store: CanvasStore, input: string, ids: readonly st
       )
     })
     const chain = [shapes(first)[0], ...nodes, shapes(last)[0]]
-    const edges = Object.values(document.elements).filter((el) => el.type === 'connector')
+    const edges = directedConnectors(Object.values(document.elements))
     const styles = nodes.map((n) => JSON.stringify(document.elements[n.id]?.style))
     const complete =
       !invalid &&

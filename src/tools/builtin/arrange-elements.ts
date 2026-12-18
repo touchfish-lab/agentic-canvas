@@ -1,5 +1,6 @@
 /** arrange_elements 按网格、行列或有向依赖整理选定元素，一条事务只改位置。 */
 
+import { directedConnectors } from '../../canvas/layout/connectorDirection'
 import { computeFlowLayoutUpdates } from '../../canvas/layout/dagArrange'
 import { keepGridInFrames } from '../../canvas/layout/partitionGrid'
 import { overlaps } from '../../canvas/layout/spatial'
@@ -92,14 +93,9 @@ function flowColumns(cards: readonly CanvasElement[], width: number, height: num
 
 /** 仅起点有箭头时，实际依赖从 toId 指向 fromId。无向、双向边仍参与几何检查。 */
 function directedGraph(links: readonly ConnectorElement[]) {
-  const directed: ConnectorElement[] = []
+  const directed = directedConnectors(links)
   const outgoing = new Map<string, string[]>()
-  for (const link of links) {
-    // 旧文档可能省略 arrowEnd，沿用检查器和工具协议的默认终点箭头。
-    const { arrowStart = false, arrowEnd = true } = link.style
-    if (arrowStart === arrowEnd) continue
-    const edge = arrowStart ? { ...link, fromId: link.toId, toId: link.fromId } : link
-    directed.push(edge)
+  for (const edge of directed) {
     const next = outgoing.get(edge.fromId) ?? []
     next.push(edge.toId)
     outgoing.set(edge.fromId, next)

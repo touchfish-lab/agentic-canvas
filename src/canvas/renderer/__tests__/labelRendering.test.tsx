@@ -5,6 +5,7 @@ import { createBuiltinToolRegistry } from '../../../tools/builtin'
 import type { ToolExecutionContext } from '../../../tools/registry'
 import { createTempIdScope } from '../../../tools/temp-id'
 import { decodeHtmlEntities, normalizeLabel } from '../../layout/measure'
+import { buildConnectorElement, buildShapeElement } from '../../interactions/userTransactions'
 import { createCanvasStore } from '../../store'
 import { ElementView } from '../ElementView'
 import { resolveLod } from '../lod'
@@ -154,4 +155,29 @@ it('来源与象限标签中的 HTML 字符引用按文字语义渲染', () => {
     rerender(make(scale))
     expect(label.textContent).toBe('来源 A > B `&gt;`')
   }
+})
+
+it.each([
+  [{}, false, true],
+  [{ arrowStart: true, arrowEnd: false }, true, false],
+  [{ arrowStart: true, arrowEnd: true }, true, true],
+  [{ arrowEnd: false }, false, false],
+] as const)('渲染方向与属性栏和删除审批一致 %j', (style, start, end) => {
+  const a = buildShapeElement({ x: 0, y: 0 }, 'rectangle')
+  const b = buildShapeElement({ x: 260, y: 0 }, 'rectangle')
+  const edge = { ...buildConnectorElement(a, b, 'right', 'left'), style }
+  const { container } = render(
+    <svg>
+      <ElementView
+        element={edge}
+        elements={{ [a.id]: a, [b.id]: b, [edge.id]: edge }}
+        highlighted={false}
+        focused={false}
+        lod={resolveLod(1)}
+        viewportScale={1}
+      />
+    </svg>,
+  )
+  expect(Boolean(container.querySelector('path[marker-start]'))).toBe(start)
+  expect(Boolean(container.querySelector('path[marker-end]'))).toBe(end)
 })

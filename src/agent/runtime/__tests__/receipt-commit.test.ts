@@ -192,3 +192,77 @@ it.each(['nested', 'independent'] as const)(
     } else expect(text).toBe('本轮实际改动\n• 新增「真实提交」')
   },
 )
+
+it.each([false, true])('审批删除时同一回执保留先前已经提交的补线，确认=%s', async (approve) => {
+  const store = createCanvasStore()
+  store.applyTransaction(
+    userEdit(
+      'seed',
+      { kind: 'create', element: node('a', '需求') },
+      { kind: 'create', element: { ...node('b', '设计'), position: { x: 240, y: 0 } } },
+      { kind: 'create', element: { ...node('c', '草稿'), position: { x: 480, y: 0 } } },
+    ),
+  )
+  store.setSelection(['c'])
+  const tools = [
+    ['connect_elements', { connections: [{ fromId: 'a', toId: 'b' }] }],
+    ['delete_elements', { elementIds: ['c'] }],
+    ['delete_elements', { elementIds: ['a'] }],
+  ] as const
+  const delta = {
+    tool_calls: tools.map(([name, input], index) => ({
+      index,
+      id: 'call-' + index,
+      type: 'function',
+      function: { name, arguments: JSON.stringify(input) },
+    })),
+  }
+  let requests = 0
+  const { panelDeps } = createAppAssembly(store, {
+    runtimeProvider: createOpenAICompatibleProvider({
+      fetchImpl: async () => {
+        requests++
+        return new Response(
+          'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\ndata: [DONE]\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        )
+      },
+    }),
+  })
+  const harness = new AgentHarness({
+    ...panelDeps,
+    maxSteps: 2,
+    approvalResolved: (id) => id === 'call-1',
+    executeTool: async (call, episode, signal) =>
+      call.callId === 'call-1' && !approve
+        ? {
+            ok: false,
+            code: 'execution_failed',
+            callId: call.callId,
+            toolName: call.toolName,
+            message: '已取消删除。',
+          }
+        : panelDeps.executeTool(call, episode, signal),
+  })
+  const events = []
+  for await (const e of harness.send('删除选中的草稿，并补齐连线')) events.push(e)
+  expect(requests).toBe(1)
+  const { elements } = store.getDocument()
+  expect(elements.a).toBeDefined()
+  expect(Boolean(elements.c)).toBe(!approve)
+  expect(Object.values(elements).filter((e) => e.type === 'connector')).toMatchObject([
+    { fromId: 'a', toId: 'b' },
+  ])
+  const text = events
+    .filter((e) => e.kind === 'text-delta')
+    .map((e) => e.text)
+    .join('')
+  expect(events.filter((e) => e.kind === 'text-done')).toHaveLength(1)
+  expect(text).toContain(approve ? '已按确认删除' : '已取消删除')
+  expect(text).toContain('新增「需求 → 设计」')
+  expect(text).not.toContain('本轮未执行补线')
+  expect(events.at(-1)).toMatchObject({
+    kind: 'turn-finished',
+    stopReason: approve ? 'completed' : 'error',
+  })
+})

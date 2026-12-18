@@ -1,3 +1,8 @@
+import {
+  directedConnectors,
+  directedConnector,
+  connectorLabel,
+} from '../../canvas/layout/connectorDirection'
 import type { CanvasDocument, CanvasElement } from '../../shared/element'
 import { checkInsertion, checkTransfer, type Evidence } from './receipt-graph'
 import { amountGaps } from './receipt-language'
@@ -10,9 +15,14 @@ function label(el?: CanvasElement): string {
   )
 }
 function name(doc: CanvasDocument, el: CanvasElement) {
-  return el.type === 'connector'
-    ? label(doc.elements[el.fromId]) + ' → ' + label(doc.elements[el.toId])
-    : label(el)
+  if (el.type !== 'connector') return label(el)
+  // 导图分支虽没有箭头，但层级确实由父节点指向子节点。
+  const scene = el.sceneId ? doc.elements[el.sceneId] : undefined
+  return connectorLabel(
+    el,
+    (id) => label(doc.elements[id]),
+    scene?.type === 'scene' && scene.template === 'mindmap',
+  )
 }
 export function differences(before: CanvasDocument, after: CanvasDocument, ids: Set<string>) {
   const changes: string[] = []
@@ -72,9 +82,7 @@ function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>, unknow
       return gaps
     }
     // CEO 单列一人，部门卡片已含下属。只有整棵树的层级可确认时才采用该口径。
-    const links = all
-      .filter((e) => e.type === 'connector')
-      .filter((e) => people.has(e.fromId) && people.has(e.toId))
+    const links = directedConnectors(all).filter((e) => people.has(e.fromId) && people.has(e.toId))
     const children = new Set(links.map((e) => e.toId))
     const roots = [...people.keys()].filter((id) => !children.has(id))
     const root = roots[0]
@@ -205,12 +213,16 @@ export function contentGaps(
     for (const source of link.slice(2)) {
       const origins = table(source)
       if (
-        !all.some(
-          (e) =>
-            e.type === 'connector' &&
-            origins.some((o) => o.id === e.fromId) &&
-            targets.some((t) => t.id === e.toId),
-        )
+        !all.some((e) => {
+          if (e.type !== 'connector') return false
+          const edge = directedConnector(e)
+          const matches = (from: string, to: string) =>
+            origins.some((o) => o.id === from) && targets.some((t) => t.id === to)
+          // 表关联可使用无向或双向边，明确指定了箭头时须与引用方向一致。
+          return edge
+            ? matches(edge.fromId, edge.toId)
+            : matches(e.fromId, e.toId) || matches(e.toId, e.fromId)
+        })
       )
         gaps.push(source + ' → ' + link[1] + ' 关联')
     }

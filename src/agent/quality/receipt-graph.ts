@@ -1,6 +1,6 @@
+import { directedConnectors } from '../../canvas/layout/connectorDirection'
 import type { CanvasDocument, CanvasElement } from '../../shared/element'
 
-type Edge = Extract<CanvasElement, { type: 'connector' }>
 type Node = Extract<CanvasElement, { type: 'text' | 'shape' }>
 export interface Evidence {
   missing: string[]
@@ -14,7 +14,7 @@ function nodes(doc: CanvasDocument) {
 }
 
 function edges(doc: CanvasDocument) {
-  return Object.values(doc.elements).filter((e): e is Edge => e.type === 'connector')
+  return directedConnectors(Object.values(doc.elements))
 }
 
 function unique(candidates: Node[]) {

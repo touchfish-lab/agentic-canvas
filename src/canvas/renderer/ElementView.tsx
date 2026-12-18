@@ -576,6 +576,8 @@ function ConnectorElementView({
   readonly lod: CanvasLod
 }) {
   const style = element.style
+  // 与属性栏、工具和导出保持一致，旧文档只有显式 false 才隐藏终点箭头。
+  const arrowEnd = style.arrowEnd !== false
   const stroke = style.stroke ?? canvasTheme.connectorStroke
   const strokeWidth = lod === 'far' ? LOD_FAR_CONNECTOR_STROKE_WIDTH : (style.strokeWidth ?? 2)
   const { d, mid } = resolveConnectorPath(element, points)
@@ -602,7 +604,7 @@ function ConnectorElementView({
 
   return (
     <g>
-      {(style.arrowStart || style.arrowEnd) && (
+      {(style.arrowStart || arrowEnd) && (
         <defs>
           {style.arrowStart && (
             <marker
@@ -617,7 +619,7 @@ function ConnectorElementView({
               <path d="M 10 0 L 0 5 L 10 10 z" fill={stroke} />
             </marker>
           )}
-          {style.arrowEnd && (
+          {arrowEnd && (
             <marker
               id={endMarkerId}
               viewBox="0 0 10 10"
@@ -653,7 +655,7 @@ function ConnectorElementView({
         strokeLinejoin="round"
         strokeDasharray={style.strokeStyle === 'dashed' ? '8 6' : undefined}
         markerStart={style.arrowStart ? `url(#${startMarkerId})` : undefined}
-        markerEnd={style.arrowEnd ? `url(#${endMarkerId})` : undefined}
+        markerEnd={arrowEnd ? `url(#${endMarkerId})` : undefined}
         style={{ pointerEvents: 'none' }}
         {...farConnectorMetadata}
       />

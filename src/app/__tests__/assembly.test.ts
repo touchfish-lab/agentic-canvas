@@ -9,6 +9,11 @@ import { describe, expect, it } from 'vitest'
 import { retryOutputs } from '../../agent/session/interruption'
 import { createAppAssembly } from '../assembly'
 import { createCanvasStore } from '../../canvas/store'
+import {
+  buildConnectorElement,
+  buildShapeElement,
+  buildUserCreateTransaction,
+} from '../../canvas/interactions/userTransactions'
 import { StoreInvariantError } from '../../canvas/errors'
 import type { ToolCall } from '../../shared/tool-protocol'
 
@@ -60,6 +65,22 @@ describe('createAppAssembly(#27)', () => {
       expect(retry.affectedIds).toHaveLength(1)
     }
     expect(Object.keys(store.getDocument().elements)).toHaveLength(1)
+  })
+
+  it.each([
+    [{}, '需求 → 设计'],
+    [{ arrowStart: true, arrowEnd: false }, '设计 → 需求'],
+    [{ arrowStart: true, arrowEnd: true }, '需求 ↔ 设计'],
+    [{ arrowEnd: false }, '需求 — 设计'],
+  ] as const)('删除审批显示与画布一致的连线方向 %j', (style, label) => {
+    const store = createCanvasStore()
+    const a = buildShapeElement({ x: 0, y: 0 }, 'rectangle', '需求')
+    const b = buildShapeElement({ x: 240, y: 0 }, 'rectangle', '设计')
+    const edge = { ...buildConnectorElement(a, b, 'auto', 'auto'), style }
+    store.applyTransaction(buildUserCreateTransaction([a, b, edge]))
+    store.setSelection([a.id])
+    const { panelDeps } = createAppAssembly(store)
+    expect(panelDeps.selectionEdges?.()?.get(edge.id)).toBe(label)
   })
 
   it('panelDeps.context 从真实 store 生成画布上下文', () => {

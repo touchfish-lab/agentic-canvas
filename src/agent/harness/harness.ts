@@ -335,13 +335,17 @@ export class AgentHarness {
       : result.ok
         ? '未核实删除事务，请检查画布。'
         : result.message
-    const followUp = /(?:补齐|补充)连线/u.test(this.lastInput?.text ?? '')
-      ? '本轮未执行补线，请选中需连接的节点后发送「补齐连线」。'
-      : ''
+    // 审批可能排在已提交的工具之后。合并同一轮的核实结果，只发一个最终气泡。
+    const receipt = isSteppableRuntime(this.runtime) ? this.runtime.settleReceipt?.() : undefined
+    const followUp =
+      !receipt && /(?:补齐|补充)连线/u.test(this.lastInput?.text ?? '')
+        ? '审批后未执行补线，请选中需连接的节点后发送「补齐连线」。'
+        : ''
     yield this.emit({
       kind: 'text-delta',
       turnId,
-      text: reply + followUp + '本轮已停止，其他待执行操作未继续。',
+      text:
+        reply + followUp + '本轮已停止，其他待执行操作未继续。' + (receipt ? '\n' + receipt : ''),
     })
     yield this.emit({ kind: 'text-done', turnId })
     if (guard !== null) {
