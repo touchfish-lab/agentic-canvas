@@ -23,7 +23,9 @@ const userEdit = (id: string, ...operations: CanvasOperation[]): AttributedTrans
 })
 
 // 经过真实装配和中间件，只替换上游 SSE。让工具返回的影响列表故意偏离实际提交。
-async function exercise(mode: 'extra' | 'overwrite' | 'fake' | 'cascade') {
+async function exercise(
+  mode: 'extra' | 'overwrite' | 'fake' | 'cascade' | 'nested' | 'independent',
+) {
   const store = createCanvasStore()
   if (mode === 'cascade')
     store.applyTransaction(
@@ -45,6 +47,22 @@ async function exercise(mode: 'extra' | 'overwrite' | 'fake' | 'cascade') {
         },
       ),
     )
+  if (mode === 'nested' || mode === 'independent') {
+    store.subscribe((_, event) => {
+      const tx = event.transaction
+      if (tx?.origin !== 'agent') return
+      const op = tx.operations[0]
+      if (op?.kind !== 'create' || typeof op.element.id !== 'string') throw Error('需要真实创建')
+      store.applyTransaction(
+        userEdit(
+          'reentrant',
+          mode === 'nested'
+            ? { kind: 'update', elementId: op.element.id, patch: { text: '人工重写' } }
+            : { kind: 'create', element: node('user', '人工创建') },
+        ),
+      )
+    })
+  }
   let calls = 0
   const tool = mode === 'cascade' ? 'delete_elements' : 'create_elements'
   const input =
@@ -139,7 +157,7 @@ async function exercise(mode: 'extra' | 'overwrite' | 'fake' | 'cascade') {
 it('工具多报人工对象时只认领真实提交', async () => {
   const { text, snapshot } = await exercise('extra')
   expect(snapshot.transactions.map((t) => t.origin)).toEqual(['agent', 'user'])
-  expect(text).toContain('新增「真实提交」')
+  expect(text).toBe('本轮实际改动\n• 新增「真实提交」')
   expect(text).not.toContain('人工创建')
 })
 it('中间件返回同轮伪事务不能认领用户写入', async () => {
@@ -160,3 +178,17 @@ it('工具漏报时仍核对实际级联删除', async () => {
   expect(text).toContain('删除原件「前置」')
   expect(text).toContain('删除原件「前置 → 后续」')
 })
+
+it.each(['nested', 'independent'] as const)(
+  '同步订阅者改写时保留独立的提交证据 %s',
+  async (mode) => {
+    const { text, snapshot } = await exercise(mode)
+    expect(snapshot.transactions.map((t) => t.origin)).toEqual(['agent', 'user'])
+    expect(text).not.toContain('缺少本轮有效写入凭据')
+    expect(text).not.toContain('人工')
+    if (mode === 'nested') {
+      expect(text).toContain('部分对象随后发生变化')
+      expect(text).not.toContain('新增')
+    } else expect(text).toBe('本轮实际改动\n• 新增「真实提交」')
+  },
+)

@@ -75,6 +75,11 @@ try {
             'user',
           )
         const start = store.getSnapshot().transactions.length
+        // 用每一轮真实的轮初文档做零提交对照，不能把上轮已存在的节点当作本轮成果。
+        const noWrite = new window.Receipts.EditReceipt(prompt, () => store.getDocument(), file)
+        const empty = noWrite.finish('已完成全部修改。')
+        if (store.getSnapshot().transactions.length !== start)
+          throw Error(file + ' 零提交对照发生写入')
         const receipt = new window.Receipts.EditReceipt(prompt, () => store.getDocument(), file)
         let index = 0
         for (const [i, tool] of tools.entries()) {
@@ -98,6 +103,7 @@ try {
         const snapshot = store.getSnapshot()
         return {
           text,
+          empty,
           repair,
           elements: snapshot.document.elements,
           transactions: snapshot.transactions
@@ -109,6 +115,8 @@ try {
     for (const [i, expected] of rounds.entries()) {
       const actual = results[i],
         id = expected.file
+      assert.match(actual.empty.text, /本轮未改变画布/u, id + ' 零提交没有给出提示')
+      assert.doesNotMatch(actual.empty.text, /已完成全部修改|本轮实际改动|• /u, id + ' 零提交误报')
       assert.deepEqual(actual.transactions, expected.transactions, id + ' 当轮提交')
       assert.deepEqual(actual.elements, expected.elements, id + ' 最终文档')
       assert.equal(
@@ -140,6 +148,58 @@ try {
       total += actual.transactions.length
     }
   }
+  // 以日常22第二轮原话独立构造部分完成。真正提交两项中的一项，按事务检查回执和剩余缺口。
+  const partial = await page.evaluate(
+    (prompt) => {
+      const store = window.Canvas.createCanvasStore()
+      const receipt = new window.Receipts.EditReceipt(prompt, () => store.getDocument(), 'partial')
+      const element = {
+        id: 'saving',
+        type: 'text',
+        text: '强制储蓄 1000',
+        position: { x: 0, y: 0 },
+        size: { width: 160, height: 60 },
+        style: {},
+      }
+      const tx = {
+        id: 'partial-tx',
+        episode: 'partial',
+        origin: 'agent',
+        actorId: 'agent',
+        hlc: { physical: 1, counter: 0 },
+        operations: [{ kind: 'create', element }],
+      }
+      const { affectedIds } = store.applyTransaction(tx)
+      receipt.captureCommit(tx, affectedIds)
+      receipt.record({
+        ok: true,
+        toolName: 'create_elements',
+        callId: 'partial-call',
+        transaction: tx,
+        affectedIds,
+      })
+      const first = receipt.finish('保险已经补齐。')
+      const last = receipt.finish('已完成。')
+      return {
+        first,
+        last,
+        ids: Object.keys(store.getDocument().elements),
+        transactions: store.getSnapshot().transactions.map((t) => t.id),
+      }
+    },
+    scenarios.find((s) => s.scene === 'V2日常22').prompts[1],
+  )
+  assert.deepEqual(partial.ids, ['saving'])
+  assert.deepEqual(partial.transactions, ['partial-tx'])
+  assert.ok(partial.first.repair)
+  assert.equal(partial.last.repair, undefined)
+  assert.deepEqual(
+    partial.last.text.split('\n').filter((s) => s.startsWith('• ')),
+    ['• 新增「强制储蓄 1000」'],
+  )
+  assert.match(partial.last.text, /保险.*2000/u)
+  assert.doesNotMatch(partial.last.text, /保险已经补齐|已完成/u)
+  console.log('独立对照通过：17 次零提交、1 次部分提交')
   assert.deepEqual(requests, [])
   assert.equal(count, 17)
   assert.equal(total, 38)

@@ -225,8 +225,8 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     this.receipt?.steer(text)
   }
 
-  get allowsCanvasWrite() {
-    return this.receipt?.allowsWrite ?? true
+  allowsCanvasWrite(tx: AttributedTransaction) {
+    return this.receipt?.canApply(tx) ?? true
   }
 
   settleReceipt() {
@@ -235,8 +235,12 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     return text
   }
 
-  captureCanvasCommit(tx: AttributedTransaction, affectedIds: readonly string[]) {
-    this.receipt?.captureCommit(tx, affectedIds)
+  captureCanvasCommit(
+    tx: AttributedTransaction,
+    affectedIds: readonly string[],
+    document: CanvasDocument,
+  ) {
+    this.receipt?.captureCommit(tx, affectedIds, document)
   }
 
   beginTurn(input: ConversationInput): string {

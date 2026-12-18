@@ -4,12 +4,7 @@ import type { AttributedTransaction } from '../../shared/transaction'
 import { instructionWithoutReference } from '../referenceAttachment'
 
 import { contentGaps, differences } from './receipt-facts'
-import {
-  claimsEdit,
-  classifyRequest,
-  isClarification,
-  type ReceiptIntent,
-} from './receipt-language'
+import { claimsEdit, planRequest, isClarification, type ReceiptIntent } from './receipt-language'
 
 function matchesCount(s: string, doc: CanvasDocument) {
   const count = s.trim().match(/^画布(?:目前|上)?(?:共)?有\s*(\d+)\s*个元素[。.]?$/u)
@@ -18,6 +13,12 @@ function matchesCount(s: string, doc: CanvasDocument) {
 
 export class EditReceipt {
   private intent: ReceiptIntent
+  private readonly protectedSubjects = new Set<string>()
+  private parseRequest(input: string) {
+    const plan = planRequest(input)
+    for (const subject of plan.protectedSubjects) this.protectedSubjects.add(subject)
+    return plan.intent
+  }
   private unverified = false
   private retry: 'available' | 'sent' | 'revoked' = 'available'
   private pending = false
@@ -33,14 +34,54 @@ export class EditReceipt {
 
   steer(text: string) {
     this.retry = 'revoked'
-    const next = classifyRequest(instructionWithoutReference(text))
+    const next = this.parseRequest(instructionWithoutReference(text))
     // 既有修改仍须结算。撤回是本轮的终止约束，普通补充说明不能重新授权。
-    if (next === 'query' || next === 'hold') this.intent = 'hold'
-    else if (this.intent !== 'hold' && (next === 'command' || next === 'edit')) this.intent = 'edit'
+    if (next === 'query' || next === 'guidance' || next === 'hold') this.intent = 'hold'
+    else if (this.allowsWrite && next === 'append') this.intent = 'append'
+    else if (
+      this.allowsWrite &&
+      this.intent !== 'append' &&
+      (next === 'command' || next === 'edit' || next === 'revision')
+    )
+      this.intent = 'edit'
   }
 
   get allowsWrite() {
-    return this.intent !== 'hold' && this.intent !== 'query'
+    return this.intent !== 'hold' && this.intent !== 'query' && this.intent !== 'guidance'
+  }
+
+  // 整笔事务通过后才交给 store。不能混入受保护对象，或把新图接到原图上。
+  canApply(tx: AttributedTransaction) {
+    if (!this.allowsWrite) return false
+    if (this.intent !== 'append' && !this.protectedSubjects.size) return true
+    const current = this.read()
+    const existing = (id: unknown) =>
+      typeof id === 'string' &&
+      (Object.hasOwn(this.before.elements, id) ||
+        (Object.hasOwn(current.elements, id) && !this.committed.has(id)))
+    const protectedObject = (id: unknown, text: unknown) => {
+      for (const subject of this.protectedSubjects) {
+        if (id === subject || (typeof text === 'string' && text.split('\n')[0]!.includes(subject)))
+          return true
+      }
+      return false
+    }
+    return tx.operations.every((op) => {
+      if (op.kind !== 'create') {
+        const original = current.elements[op.elementId]
+        return (
+          this.intent !== 'append' &&
+          !protectedObject(op.elementId, original && 'text' in original ? original.text : undefined)
+        )
+      }
+      const element = op.element
+      if (protectedObject(element.id, 'text' in element ? element.text : undefined)) return false
+      return (
+        this.intent !== 'append' ||
+        (!existing(element.id) &&
+          (element.type !== 'connector' || (!existing(element.fromId) && !existing(element.toId))))
+      )
+    })
   }
 
   settle() {
@@ -63,7 +104,7 @@ export class EditReceipt {
   ) {
     this.input = instructionWithoutReference(input)
     this.before = read()
-    this.intent = classifyRequest(this.input)
+    this.intent = this.parseRequest(this.input)
   }
   get verify() {
     return (
@@ -77,7 +118,7 @@ export class EditReceipt {
   private readonly observed = new Map<AttributedTransaction, ReadonlySet<string>>()
 
   // 由真实 store 的提交点同步调用，先于工具结果中间件及随后的人工改写。
-  captureCommit(tx: AttributedTransaction, affectedIds: readonly string[]) {
+  captureCommit(tx: AttributedTransaction, affectedIds: readonly string[], current = this.read()) {
     if (
       !tx.id ||
       tx.origin !== 'agent' ||
@@ -88,7 +129,6 @@ export class EditReceipt {
       return
     this.pending = true
     this.observed.set(tx, new Set(affectedIds))
-    const current = this.read()
     for (const id of affectedIds) {
       this.committed.set(id, current.elements[id])
     }
@@ -112,6 +152,8 @@ export class EditReceipt {
       if (!result.transaction) return
     }
     const tx = result.transaction
+    // 整理工具在所有对象已经位于目标位置时明确返回空影响列表和零事务。
+    if (!tx && result.toolName === 'arrange_elements' && result.affectedIds.length === 0) return
     const actual = tx && this.observed.get(tx)
     if (!actual) {
       if (tx || /^(?:create|update|delete|connect|arrange|reflow|move)_/u.test(result.toolName))
@@ -128,7 +170,7 @@ export class EditReceipt {
     for (const id of this.committed.keys()) this.ids.add(id)
     if (
       !this.verify ||
-      (this.intent === 'conversation' &&
+      ((this.intent === 'conversation' || this.intent === 'guidance') &&
         !this.ids.size &&
         !this.writeFailed &&
         !this.unverified &&
@@ -178,7 +220,11 @@ export class EditReceipt {
       live.size === this.ids.size &&
       !unknown.length &&
       gaps.length &&
-      ((this.intent === 'command' && unchanged) || changes.length > 0)
+      ((unchanged &&
+        (this.intent === 'command' ||
+          this.intent === 'append' ||
+          (this.intent === 'revision' && existingGaps.length > 0))) ||
+        changes.length > 0)
     ) {
       this.retry = 'sent'
       this.pending = true

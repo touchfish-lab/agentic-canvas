@@ -150,23 +150,25 @@ export function createAppAssembly(
   const storePortFor = (episode: string): ToolStorePort => ({
     apply: (transaction) => {
       // 即使模型或审批中的工具在用户撤回之后返回，也不能落库。
-      if (runtime instanceof ProviderRuntime && !runtime.allowsCanvasWrite)
-        throw new ToolExecutionAbort('当前指令只允许查看，未提交画布修改')
+      if (runtime instanceof ProviderRuntime && !runtime.allowsCanvasWrite(transaction))
+        throw new ToolExecutionAbort('本次操作超出当前指令的写入范围，未提交画布修改')
       const current = store.getDocument()
       const anchor = episodeDocuments.get(episode)
       if (anchor !== undefined && anchor !== current) {
         throw new ToolExecutionAbort('画布已切换或已被重置,本轮工具执行已中止')
       }
       if (anchor === undefined) episodeDocuments.set(episode, current)
+      // 订阅者可以同步发起下一笔写入。只用本笔事件携带的不可变版本，不能取返回时的全局尾项。
+      let committed: typeof current | undefined
+      const unsubscribe = store.subscribe((snapshot, event) => {
+        if (event.type === 'transaction_applied' && event.transaction === transaction)
+          committed = snapshot.document
+      })
       try {
         const applied = store.applyTransaction(transaction)
-        // 同步订阅者可能在 apply 返回前再次写入，不能把其结果当作本次工具快照。
-        if (
-          runtime instanceof ProviderRuntime &&
-          store.getSnapshot().transactions.at(-1) === transaction
-        )
-          runtime.captureCanvasCommit(transaction, applied.affectedIds)
-        episodeDocuments.set(episode, store.getDocument())
+        if (runtime instanceof ProviderRuntime && committed)
+          runtime.captureCanvasCommit(transaction, applied.affectedIds, committed)
+        episodeDocuments.set(episode, committed ?? store.getDocument())
         if (episodeDocuments.size > MAX_TEMP_ID_SCOPES) {
           const oldestEpisode = episodeDocuments.keys().next().value
           if (oldestEpisode !== undefined) episodeDocuments.delete(oldestEpisode)
@@ -177,6 +179,8 @@ export function createAppAssembly(
           throw new ToolExecutionAbort(error.message)
         }
         throw error
+      } finally {
+        unsubscribe()
       }
     },
     getDocument: () => store.getDocument(),

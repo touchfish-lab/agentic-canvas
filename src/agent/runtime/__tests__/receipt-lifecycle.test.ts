@@ -129,3 +129,18 @@ it('超时保留已提交证据和原停止原因，不追加请求', async () =
     vi.restoreAllMocks()
   }
 })
+
+it.each(['不要同时在图上改预算', '不要再擅自修改预算', '严禁又并且改预算', '不要另外动预算'])(
+  '连接词不能使同一对象的禁令失效 %s',
+  async (ban) => {
+    const out = await exercise('在图上改预算，' + ban)
+    expect(out.transactions).toBe(0)
+  },
+)
+it.each(['暂时先别画了', '先不要改预算', '等我确认', '请先别动'])(
+  '撤回优先于追加独立绘图 %s',
+  async (ban) => {
+    const out = await exercise('不要改图，另外生成一张流程图，' + ban)
+    expect(out.transactions).toBe(0)
+  },
+)

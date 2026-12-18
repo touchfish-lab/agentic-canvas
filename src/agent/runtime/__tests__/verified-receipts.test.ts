@@ -645,7 +645,7 @@ it('普通问候保留原始答复', async () => {
 })
 
 it.each([
-  ['别在图上改出来，另外生成一张流程图', 1],
+  ['别在图上改出来，另外生成一张流程图', 2],
   ['只解释原图，另外画一张新图', 2],
 ] as const)('局部禁令保留独立生成任务 %s', async (input, calls) => {
   const out = await run(input, ['结果都在这里了。', '已完成。'])
@@ -692,7 +692,7 @@ it('进度只保留可复核的当前数量', () => {
 })
 
 it.each([
-  ['不要改图但另外生成一张流程图', 1],
+  ['不要改图但另外生成一张流程图', 2],
   ['别动旧卡片同时帮我画一个新图', 2],
 ] as const)('分开同句中的局部禁令与生成请求 %s', async (input, calls) => {
   const out = await run(input, ['新的内容都在这里了。', '已完成。'])
@@ -1221,4 +1221,133 @@ it('穷举两条原依赖和可选旁路的 4096 种有向图', () => {
     if (ok) accepted++
   }
   expect(accepted).toBe(68)
+})
+
+it.each([
+  '如何在图上改标题并且在图上改预算',
+  '请教我如何使用工具同时在图上标出几个重点',
+  '能讲讲怎么改预算并直接落图吗？',
+])('咨询不授权也不能让完成声明绕过核实 %s', async (input) => {
+  const out = await run(input, ['已完成。', '越界'])
+  expect(out.calls).toBe(1)
+  expect(out.text).toContain('本轮未改变画布')
+  expect(out.text).not.toContain('已完成')
+})
+it.each(['把预算调到 2000 不要改标题', '在图上改预算不要动旧卡片', '在图上改预算 别改标题'])(
+  '后置局部限制不吞掉独立的编辑请求 %s',
+  async (input) => {
+    const out = await run(input, ['已完成。', '请指定预算卡片。'])
+    expect(out.calls).toBe(2)
+    expect(out.text).toContain('请指定预算卡片')
+  },
+)
+it.each([
+  '严禁又并且把预算调到 2000',
+  '不要再擅自同时在图上改预算',
+  '在图上改预算，暂时先别画了',
+  '在图上改预算，先等我确认',
+])('连接词不制造新授权 %s', (input) => {
+  const doc = createEmptyCanvasDocument()
+  const receipt = new EditReceipt(input, () => doc)
+  expect(receipt.allowsWrite).toBe(false)
+  expect(receipt.finish('已完成').repair).toBeUndefined()
+})
+it.each(['改好了几个？', '请问调整好了几张？', '已决定放到哪个分组？'])(
+  '数量和去向追问保留 %s',
+  async (question) => {
+    const out = await run('在图上改预算', [question, '错误补做'])
+    expect(out.calls).toBe(1)
+    expect(out.text).toContain(question)
+  },
+)
+it('整理无移动是空操作，不能误报凭据丢失或吞掉其他明确任务', () => {
+  const doc = createEmptyCanvasDocument()
+  const r = new EditReceipt('在图上改预算', () => doc)
+  r.record({ ok: true, toolName: 'arrange_elements', callId: 'arr', affectedIds: [] })
+  const verdict = r.finish('已完成')
+  expect(verdict.text).not.toContain('缺少本轮有效写入凭据')
+  expect(verdict.repair).toBeDefined()
+})
+it('既有卡片上的具体修订有一次补做机会，空画布不推测目标', () => {
+  const input = '文案再精简口语化一点，每个时态只留最典型的 1 个中英对照短例句，别像教科书那么死板'
+  const doc = {
+    ...createEmptyCanvasDocument(),
+    elements: elements([card('a', '一般过去时'), card('b', '现在完成时'), card('c', '过去完成时')]),
+  }
+  const r = new EditReceipt(input, () => doc)
+  const first = r.finish('已完成')
+  expect(first.text).toContain('现有画布待核实')
+  expect(first.repair).toBeDefined()
+  expect(r.finish('已完成').repair).toBeUndefined()
+  const empty = createEmptyCanvasDocument()
+  expect(new EditReceipt(input, () => empty).finish('完成了').repair).toBeUndefined()
+})
+
+it('单独生成时拒绝混入原图更新、删除或跨图连线，纠偏不能扩大权限', () => {
+  const doc = { ...createEmptyCanvasDocument(), elements: elements([card('old', '原件')]) }
+  const r = new EditReceipt('不要改图但另外生成一张流程图', () => doc)
+  const create = { kind: 'create' as const, element: card('new', '新增') }
+  const tx = {
+    id: 'tx',
+    origin: 'agent' as const,
+    episode: 'ep',
+    actorId: 'agent',
+    hlc: { physical: 1, counter: 0 },
+    operations: [create],
+  }
+  expect(r.canApply(tx)).toBe(true)
+  for (const op of [
+    { kind: 'update' as const, elementId: 'old', patch: { text: '越界' } },
+    { kind: 'delete' as const, elementId: 'old' },
+    { kind: 'create' as const, element: edge('link', 'old', 'new') },
+  ]) {
+    expect(r.canApply({ ...tx, operations: [create, op] })).toBe(false)
+  }
+  r.steer('请改预算')
+  expect(r.canApply({ ...tx, operations: [{ kind: 'delete', elementId: 'old' }] })).toBe(false)
+  r.steer('先别动')
+  expect(r.canApply(tx)).toBe(false)
+})
+
+it('局部禁令在提交点按对象生效且覆盖同批事务', () => {
+  const doc = {
+    ...createEmptyCanvasDocument(),
+    elements: elements([card('title', '标题'), card('budget', '预算 1000')]),
+  }
+  const r = new EditReceipt('把预算调到 2000 不要改标题', () => doc)
+  const change = { kind: 'update' as const, elementId: 'budget', patch: { text: '预算 2000' } }
+  const tx = {
+    id: 'tx',
+    origin: 'agent' as const,
+    episode: 'ep',
+    actorId: 'agent',
+    hlc: { physical: 1, counter: 0 },
+    operations: [change],
+  }
+  expect(r.canApply(tx)).toBe(true)
+  expect(r.canApply({ ...tx, operations: [change, { kind: 'delete', elementId: 'title' }] })).toBe(
+    false,
+  )
+  expect(
+    r.canApply({
+      ...tx,
+      operations: [{ kind: 'update', elementId: 'title', patch: { text: '改名' } }],
+    }),
+  ).toBe(false)
+})
+
+it('取消局部标注与撤销整轮授权分别处理', () => {
+  const doc = createEmptyCanvasDocument()
+  const local = new EditReceipt('取消旧标注，另外画一张流程图', () => doc)
+  expect(local.finish('完成了').repair).toBeDefined()
+  const cancelled = new EditReceipt('取消这次修改，另外画一张流程图', () => doc)
+  expect(cancelled.allowsWrite).toBe(false)
+  expect(cancelled.finish('完成了').repair).toBeUndefined()
+})
+it('轮初要求等待时普通纠偏不能绕过写入限制', () => {
+  const doc = createEmptyCanvasDocument()
+  const r = new EditReceipt('等我确认', () => doc)
+  r.steer('把预算改为 2000')
+  expect(r.allowsWrite).toBe(false)
+  expect(r.finish('完成了').repair).toBeUndefined()
 })
