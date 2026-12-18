@@ -114,7 +114,10 @@ test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 �
   })
   await expect(page.getByTestId('model-config-trigger')).toContainText(settings.model)
   const card = page.locator('.canvas-frame svg g[data-element-id="fixture"]')
+  const start = Date.now()
   for (const [i, prompt] of prompts.entries()) {
+    // 只固定页面日期，保留浏览器定时器和网络回调。
+    await page.clock.setFixedTime(new Date(start + i * 10000))
     if (i === 1 || i === 3) {
       // 思考强度的变更会重装 Runtime，分别检查计数与已开始的退避能否延续。
       const panel = page.getByTestId('right-workbench')
@@ -170,13 +173,9 @@ test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 �
       reason: 'temporary',
       upstreamStatus: 404,
       skipped: i >= 2,
-      backoffMs: i === 0 ? 0 : i === 1 ? 60000 : expect.any(Number),
+      backoffMs: [0, 60000, 50000, 40000, 30000][i],
     })
-    if (i >= 2) {
-      const { backoffMs } = entries[i] as { backoffMs: number }
-      expect(backoffMs).toBeGreaterThan(0)
-      expect(backoffMs).toBeLessThanOrEqual(60000)
-    }
+    expect(upstream).toHaveLength(Math.min(i + 1, 2))
     expect(results[i]).toContain('已回退 keyword')
     expect(results[i]).toContain('fixture')
     expect(results[i]).not.toContain('private upstream')
