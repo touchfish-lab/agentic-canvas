@@ -243,24 +243,45 @@ describe('create_scene × 真实 CanvasStore', () => {
     }
   })
 
-  it.each(['tree', 'fishbone'])('%s 明示分支上限，超限时预览与执行均不写入场景', async (layout) => {
+  it.each(
+    ['tree', 'fishbone'].flatMap((layout) => [47, 48, 49, 51].map((count) => ({ layout, count }))),
+  )('$layout 的 $count 个分支在预览与提交时使用同一预算', async ({ layout, count }) => {
     const { registry, ctx, store } = setup()
     const tool = registry.list().find((item) => item.name === 'create_scene')!
     const properties = tool.inputSchema.properties as Record<string, { description?: string }>
     expect(properties.branches?.description).toMatch(/48.*不含根节点/)
     const before = store.getDocument()
-    const branches = Array.from({ length: 7 }, (_, i) => ({
+    const branches = Array.from({ length: 8 }, (_, i) => ({
       label: '分支' + i,
-      children: Array.from({ length: 6 }, (_, j) => ({ label: '成员' + i + '-' + j })),
+      children: Array.from({ length: Math.floor((count - 8 + i) / 8) }, (_, j) => ({
+        label: '成员' + i + '-' + j,
+      })),
     }))
-    branches.push({ label: '补充分支', children: [{ label: '补充成员' }] })
     const request = call({ template: 'mindmap', layout, title: '结构', root: '总览', branches })
     const preview = await registry.dryRun(request, ctx)
     const result = await registry.execute(request, ctx)
+    if (count <= 48) {
+      if (preview.kind !== 'plan' || !result.ok)
+        throw new Error(result.ok ? '缺少场景计划' : result.message)
+      const created = Object.values(store.getDocument().elements)
+      expect(created).toHaveLength(preview.plan.creates.length)
+      // 鱼骨脊柱的空白关节不计入模型的分支预算，逐个核对实际落库文案。
+      const actual = created.flatMap((n) => (n.type === 'shape' && n.text ? [n.text] : []))
+      const expected = [
+        '总览',
+        ...branches.flatMap((b) => [b.label, ...b.children.map((child) => child.label)]),
+      ]
+      expect(actual).toHaveLength(count + 1)
+      expect(actual.sort()).toEqual(expected.sort())
+      expect(created.filter((n) => n.type === 'scene')).toHaveLength(1)
+      expect(store.getSnapshot().transactions).toHaveLength(1)
+      return
+    }
     expect(result).toMatchObject({
       ok: false,
-      message: expect.stringMatching(/51.*48.*精简至少 3/),
+      message: expect.stringContaining('当前请求 ' + count + ' 个分支节点'),
     })
+    if (!result.ok) expect(result.message).toContain('精简至少 ' + (count - 48))
     expect(preview).toEqual({ kind: 'error', error: result })
     expect(store.getDocument()).toBe(before)
   })

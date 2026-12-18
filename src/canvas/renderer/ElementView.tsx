@@ -584,7 +584,7 @@ function ConnectorElementView({
   const endMarkerId = `connector-arrow-end-${element.id}`
   const hasLabel = lod !== 'far' && element.text !== undefined && element.text !== ''
   const labelText = decodeHtmlEntities(element.text ?? '')
-  const labelBox = connectorLabelBox(mid, labelText)
+  const labelBox = connectorLabelBox(mid, element.text ?? '')
   // 远景导出近景化元数据:连线自身记录线宽与标签几何 / 主题色,标签组不渲染但仍可重建
   const farConnectorMetadata =
     lod === 'far'

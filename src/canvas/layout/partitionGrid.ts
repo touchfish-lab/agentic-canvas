@@ -28,6 +28,19 @@ export function duplicatePartitionTitle(nodes: readonly PartitionNode[]): number
   }
 }
 
+const inset = 12
+export function partitionContentTop(
+  frame: Pick<ShapeElement, 'position' | 'size'>,
+  text: string,
+  fontSize: number,
+) {
+  return (
+    frame.position.y +
+    inset +
+    (text.trim() ? containerTitleHeight(fontSize, text, frame.size.width) : 0)
+  )
+}
+
 /** 后加底框和旧图的子卡位置已确定。无子卡时返回 undefined，空间不足时返回 null。 */
 export function partitionTitleBox(
   frame: Pick<ShapeElement, 'position' | 'size'>,
@@ -47,34 +60,61 @@ export function partitionTitleBox(
   const left = Math.min(...children.map((n) => n.position.x))
   const right = Math.max(...children.map((n) => n.position.x + n.size.width))
   const bottom = Math.max(...children.map((n) => n.position.y + n.size.height))
+  // 优先保留顶部标题带。其余空白按排版后剩余高度、可用宽度择优，避免挤进狭窄的侧栏。
   const bands = [
-    { x, y, width, height: Math.min(height, top - y) },
-    { x, y, width: left - x, height },
-    { x: right, y, width: x + width - right, height },
-    { x, y: bottom, width, height: y + height - bottom },
-  ]
+    { side: 'top', x, y, width, height: Math.min(height, top - y) },
+    { side: 'left', x, y, width: left - x, height },
+    { side: 'right', x: right, y, width: x + width - right, height },
+    { side: 'bottom', x, y: bottom, width, height: y + height - bottom },
+  ] as const
+  let best: (typeof bands)[number] | null = null
+  let spare = -1
   for (const band of bands) {
     if (band.width < fontSize + 16 || band.height < fontSize) continue
-    const titleHeight = containerTitleHeight(fontSize, text, band.width + 8)
-    if (titleHeight <= band.height) return { ...band, height: titleHeight }
+    let titleHeight = containerTitleHeight(fontSize, text, band.width + 8)
     // 紧凑标题在渲染时只需上下各 2px 内边距。
     if (
+      titleHeight > band.height &&
       band.height <= 42 &&
       estimateBlockHeight(text, band.width - 16, fontSize) + 4 <= band.height
     )
-      return band
+      titleHeight = band.height
+    const remaining = band.height - titleHeight
+    if (remaining < 0) continue
+    if (band.side === 'top') return { ...band, height: titleHeight }
+    if (!best || remaining > spare || (remaining === spare && band.width > best.width)) {
+      best = { ...band, height: titleHeight }
+      spare = remaining
+    }
   }
-  return null
+  return best
 }
 
 /** 在原底框内选取最接近方阵、且能容纳所有原尺寸卡片的行列数。 */
-function sectionGrid(frame: ShapeElement, cards: CanvasElement[], gapX: number, gapY: number) {
-  const inset = 12
-  const top = frame.text.trim()
-    ? inset + containerTitleHeight(frame.style.fontSize ?? 14, frame.text, frame.size.width)
-    : inset
-  const width = frame.size.width - 2 * inset
-  const height = frame.size.height - top - inset
+function sectionGrid(
+  frame: ShapeElement,
+  cards: CanvasElement[],
+  gapX: number,
+  gapY: number,
+  nodes: readonly CanvasElement[],
+) {
+  const fontSize = frame.style.fontSize ?? 14
+  const title = frame.text.trim()
+    ? partitionTitleBox(frame, frame.text, fontSize, nodes)
+    : undefined
+  if (title === null) return
+  let left = frame.position.x + inset
+  let right = frame.position.x + frame.size.width - inset
+  let top = frame.position.y + inset
+  let bottom = frame.position.y + frame.size.height - inset
+  if (title) {
+    if (title.side === 'right') right = Math.min(right, title.x)
+    else if (title.side === 'left') left = Math.max(left, title.x + title.width)
+    else if (title.side === 'bottom') bottom = Math.min(bottom, title.y)
+    else top = partitionContentTop(frame, frame.text, fontSize)
+  }
+  const width = right - left
+  const height = bottom - top
   const cellWidth = Math.max(...cards.map((n) => n.size.width))
   const cellHeight = Math.max(...cards.map((n) => n.size.height))
   const capacity = (available: number, cell: number, gap: number) => {
@@ -92,16 +132,23 @@ function sectionGrid(frame: ShapeElement, cards: CanvasElement[], gapX: number, 
   const rows = Math.ceil(cards.length / cols)
   const dx = cols === 1 ? 0 : Math.min(gapX, Math.floor((width - cellWidth * cols) / (cols - 1)))
   const dy = rows === 1 ? 0 : Math.min(gapY, Math.floor((height - cellHeight * rows) / (rows - 1)))
-  const start = frame.position.x + (frame.size.width - cellWidth * cols - dx * (cols - 1)) / 2
-  return [...cards]
+  const start = left + (width - cellWidth * cols - dx * (cols - 1)) / 2
+  const grid = [...cards]
     .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
     .map((n, i) => ({
       node: n,
       position: {
         x: Math.round(start + (i % cols) * (cellWidth + dx) + (cellWidth - n.size.width) / 2),
-        y: Math.round(frame.position.y + top + Math.floor(i / cols) * (cellHeight + dy)),
+        y: Math.round(top + Math.floor(i / cols) * (cellHeight + dy)),
       },
     }))
+  if (title) {
+    const next = new Map(grid.map(({ node, position }) => [node.id, { ...node, position }]))
+    if ([...next.values()].some((n) => overlaps(n, { position: title, size: title }))) return
+    const projected = nodes.map((n) => next.get(n.id) ?? n)
+    if (!partitionTitleBox(frame, frame.text, fontSize, projected)) return
+  }
+  return grid
 }
 
 /** 调整本次网格计划。不能丢弃原始底框信息，否则第二次整理会把空出来的底框当作普通节点。 */
@@ -136,7 +183,7 @@ export function keepGridInFrames(
   }
   if (!groups.size) return
   for (const [frame, group] of groups) {
-    const grid = sectionGrid(frame, group, gapX, gapY)
+    const grid = sectionGrid(frame, group, gapX, gapY, nodes)
     // 仅选中部分便签时，未选中的同层内容仍占位。回退整个分区，避免只回退一张引入新碰撞。
     const blocked = grid?.some(({ node, position }) =>
       fixed.some(

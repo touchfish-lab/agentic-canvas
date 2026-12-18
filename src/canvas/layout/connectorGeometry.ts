@@ -1,6 +1,6 @@
 import type { AnchorPosition, Point } from '../../shared/element'
 import type { BoundingBox } from '../../shared/geometry'
-import { estimateTextWidth } from './measure'
+import { decodeHtmlEntities, estimateTextWidth } from './measure'
 
 interface CubicBezierPoints {
   readonly start: Point
@@ -175,7 +175,7 @@ function measureLabel(text: string) {
 
 /** 标签位于连线中点上方，渲染与视口适配共用同一包围盒。 */
 export function connectorLabelBox(mid: Point, text: string): BoundingBox {
-  const width = measureLabel(text)
+  const width = measureLabel(decodeHtmlEntities(text))
   return { x: mid.x - width / 2, y: mid.y - 20, width, height: 20 }
 }
 

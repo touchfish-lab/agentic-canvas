@@ -574,6 +574,53 @@ test('V2回归07 后加的风险说明底框避开原有行动卡', async ({ pag
   await inspect(page, info, 'risk')
 })
 
+test('手动改宽后再次适应使用最新范围，连线标签随远景和中景切换', async ({ page }) => {
+  const source = {
+    id: 'source',
+    type: 'shape' as const,
+    shapeKind: 'rectangle' as const,
+    position: { x: -1700, y: 260 },
+    size: { width: 220, height: 90 },
+    text: '检索',
+    style: {},
+  }
+  const target = { ...source, id: 'target', text: '生成', position: { x: 1300, y: 260 } }
+  const edge = {
+    id: 'edge',
+    type: 'connector' as const,
+    fromId: 'source',
+    toId: 'target',
+    position: { x: 0, y: 0 },
+    size: { width: 0, height: 0 },
+    style: { arrowEnd: true },
+    text: '根据召回结果 &amp; 来源时间复核上下文和引文',
+  }
+  await openSeededCanvasWorkspace(page, {
+    document: { ...createCanvasStore().getDocument(), elements: { source, target, edge } },
+  })
+  await page.getByTestId('shortcuts-hint-close').click()
+  await ensureRightDrawerOpen(page)
+  await page.getByTestId('zoom-fit-btn').click()
+  const label = page.locator('.canvas-frame [data-role="connector-label"]')
+  await expect(label).toHaveText('根据召回结果 & 来源时间复核上下文和引文')
+  await expectUnobstructed(page, '.workbench-drawer')
+  await page.locator('.canvas-frame [data-element-id="target"]').click()
+  await page.getByTestId('right-tab-inspector').click()
+  const width = page.getByLabel('宽度', { exact: true })
+  await width.fill('540')
+  await width.press('Enter')
+  await expect(width).toHaveValue('540')
+  await width.blur()
+  await page.keyboard.press('Escape')
+  // 不再按适应按钮，由舞台和可用区域变化触发重新测量。
+  await page.setViewportSize({ width: 1024, height: 800 })
+  await expect(label).toHaveCount(0)
+  await expectUnobstructed(page, '.workbench-drawer')
+  await page.setViewportSize({ width: 1920, height: 980 })
+  await expect(label).toHaveText('根据召回结果 & 来源时间复核上下文和引文')
+  await expectUnobstructed(page, '.workbench-drawer')
+})
+
 test('V2日常23 远景下独立脚注放大后仍避开右抽屉', async ({ page }) => {
   const initial = createCanvasStore().getDocument()
   const footer = {

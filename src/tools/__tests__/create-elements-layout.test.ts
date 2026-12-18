@@ -311,12 +311,39 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
       }))
       const input = { layout, elements: [...nodes, ...edges] }
       const ghosts = parseStreamingToolGhosts('create_elements', JSON.stringify(input), 'chain')
+      expect(ghosts).toHaveLength(nodes.length + edges.length)
+      const preview = await registry.dryRun(call(input), ctx)
+      if (preview.kind !== 'plan') throw new Error('缺少完整长链预览')
+      expect(preview.plan.creates).toHaveLength(nodes.length + edges.length)
+      expect(store.getSnapshot().transactions).toHaveLength(0)
       const result = await registry.execute(call(input), ctx)
       if (!result.ok) throw new Error(result.message)
       const elements = store.getDocument().elements
       const axis = layout === 'layered-lr' ? 'x' : 'y'
-      for (const node of nodes) {
-        const actual = elements[ctx.tempIds.bindings().get(node.tempId)!]!
+      expect(Object.values(elements).filter((n) => n.type === 'connector')).toHaveLength(
+        edges.length,
+      )
+      const bindings = ctx.tempIds.bindings()
+      for (const [i, edge] of edges.entries()) {
+        const fromId = bindings.get(edge.fromTempId)!
+        const toId = bindings.get(edge.toTempId)!
+        expect(ghosts[nodes.length + i]).toMatchObject({
+          kind: 'connector',
+          fromKey: 'chain:el:' + edge.fromTempId,
+          toKey: 'chain:el:' + edge.toTempId,
+        })
+        expect(elements[bindings.get(edge.tempId)!]).toMatchObject({ fromId, toId })
+        expect(preview.plan.creates[nodes.length + i]?.data).toMatchObject({
+          fromId: preview.plan.creates[i]?.id,
+          toId: preview.plan.creates[i + 1]?.id,
+        })
+      }
+      for (const [i, node] of nodes.entries()) {
+        const actual = elements[bindings.get(node.tempId)!]!
+        expect(preview.plan.creates[i]?.data).toMatchObject({
+          text: node.text,
+          position: actual.position,
+        })
         expect(ghosts).toContainEqual(
           expect.objectContaining({ text: node.text, position: actual.position }),
         )
@@ -899,6 +926,37 @@ it('后加底框没有空间放置说明时拒绝写入，不覆盖旧卡', asyn
   expect(result).toMatchObject({ ok: false, message: expect.stringContaining('底框') })
   expect(preview).toEqual({ kind: 'error', error: result })
   expect(store.getDocument()).toBe(before)
+})
+
+it('新底框与下方新卡同批时按新旧子卡合并后的净空试算，禁止遮挡顶部旧卡', async () => {
+  const { registry, ctx, store } = setup()
+  const top = {
+    kind: 'shape',
+    text: '旧行动项',
+    tempId: 'tmp-top',
+    position: { x: 54, y: 54 },
+    size: { width: 392, height: 92 },
+  }
+  expect((await registry.execute(call({ elements: [top] }), ctx)).ok).toBe(true)
+  const before = store.getDocument()
+  const frame = {
+    kind: 'shape',
+    text: '扩容风险\n长期迁移说明',
+    tempId: 'tmp-cover',
+    position: { x: 50, y: 50 },
+    size: { width: 400, height: 224 },
+  }
+  const bottom = { ...top, text: '新行动项', tempId: 'tmp-bottom', position: { x: 54, y: 166 } }
+  const request = call({ elements: [frame, bottom] })
+  const preview = await registry.dryRun(request, ctx)
+  const result = await registry.execute(request, ctx)
+  expect(result).toMatchObject({ ok: false, message: expect.stringContaining('底框') })
+  expect(preview).toEqual({ kind: 'error', error: result })
+  expect(store.getDocument()).toBe(before)
+  expect((await registry.execute(call({ elements: [frame] }), ctx)).ok).toBe(true)
+  const after = store.getDocument()
+  expect((await registry.execute(call({ elements: [bottom] }), ctx)).ok).toBe(false)
+  expect(store.getDocument()).toBe(after)
 })
 
 it('跨批次新增子卡避开已有容器标题，空间不足时整批拒绝', async () => {

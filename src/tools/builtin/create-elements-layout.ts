@@ -1,4 +1,9 @@
-import { duplicatePartitionTitle } from '../../canvas/layout/partitionGrid'
+import {
+  duplicatePartitionTitle,
+  partitionContentTop,
+  partitionTitleBox,
+} from '../../canvas/layout/partitionGrid'
+import { encloses } from '../../canvas/layout/spatial'
 import { domainLayout, isDomain, type DomainLayout } from '../../canvas/layout/domain'
 import {
   compactColumns,
@@ -6,7 +11,7 @@ import {
   foldedCell,
   WORKSPACE_RATIO,
 } from '../../canvas/layout/compactGrid'
-import { containerTitleHeight, fitCard } from '../../canvas/layout/measure'
+import { fitCard } from '../../canvas/layout/measure'
 /**
  * create_elements 自由建图护航引擎：
  * 1. 按文本与图形种类自动测算可读节点尺寸（autoSize）；
@@ -880,28 +885,13 @@ function layoutContainerTitles(nodes: readonly MutableLayoutDraft[]): void {
       node.kind === 'shape' &&
       node.shapeKind === 'rectangle' &&
       Boolean(node.text?.trim()) &&
-      nodes.some(
-        (child) =>
-          child !== node &&
-          child.kind !== 'connector' &&
-          strictlyContains(
-            { ...node.position, ...node.size },
-            { ...child.position, ...child.size },
-          ),
-      ),
+      nodes.some((child) => child !== node && child.kind !== 'connector' && encloses(node, child)),
   )
   const directChildren = new Map<MutableLayoutDraft, MutableLayoutDraft[]>()
   for (const child of nodes) {
     if (child.kind === 'connector') continue
     const parent = candidates
-      .filter(
-        (candidate) =>
-          candidate !== child &&
-          strictlyContains(
-            { ...candidate.position, ...candidate.size },
-            { ...child.position, ...child.size },
-          ),
-      )
+      .filter((candidate) => candidate !== child && encloses(candidate, child))
       .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)[0]
     if (parent) directChildren.set(parent, [...(directChildren.get(parent) ?? []), child])
   }
@@ -915,8 +905,7 @@ function layoutContainerTitles(nodes: readonly MutableLayoutDraft[]): void {
   )
   for (const frame of frames) {
     const fontSize = Number(frame.style.fontSize) || 14
-    const contentTop =
-      frame.position.y + 12 + containerTitleHeight(fontSize, frame.text ?? '', frame.size.width)
+    const contentTop = partitionContentTop(frame, frame.text ?? '', fontSize)
     const children = directChildren.get(frame)!
     const dy = contentTop - Math.min(...children.map((child) => child.position.y))
     if (dy > 0) for (const child of children) shiftGroup(child, dy)
@@ -1186,14 +1175,13 @@ export function applyCreateElementsLayout(
       .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)
     for (const child of nonConnectors) {
       if (!child.hasExplicitPosition) continue
-      const frame = containers.find((el) =>
-        strictlyContains({ ...el.position, ...el.size }, { ...child.position, ...child.size }),
-      )
+      const frame = containers.find((el) => encloses(el, child))
       if (frame?.type !== 'shape') continue
-      const top =
-        frame.position.y +
-        12 +
-        containerTitleHeight(frame.style.fontSize ?? 14, frame.text, frame.size.width)
+      // 原说明在侧边或下方时不强制腾出顶部，待全部子卡定位后统一复核净空。
+      const font = frame.style.fontSize ?? 14
+      const title = partitionTitleBox(frame, frame.text, font, existing)
+      if (title && title.side !== 'top') continue
+      const top = partitionContentTop(frame, frame.text, font)
       if (child.position.y >= top) continue
       const box = { x: child.position.x, y: top, ...child.size }
       const occupied = existing.some(

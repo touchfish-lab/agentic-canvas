@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { partitionTitleBox } from '../../canvas/layout/partitionGrid'
+import { overlaps } from '../../canvas/layout/spatial'
 import { buildConnectorElement } from '../../canvas/interactions/userTransactions'
 import { createCanvasStore } from '../../canvas/store'
 import { createBuiltinToolRegistry } from '../builtin'
@@ -256,6 +258,36 @@ describe('arrange_elements', () => {
     const doc = store.getDocument().elements
     expect(doc.huge!.position.x).toBe(64)
     expect(doc.other!.position.x).toBe(64 + 1200 + 28)
+  })
+
+  it('默认网格为后加底框保留完整侧栏，重排后说明仍能显示', async () => {
+    const frame = {
+      ...shape('frame', 0, 0),
+      size: { width: 520, height: 300 },
+      text: '长期迁移风险\n先双写再切换\n确认索引容量\n抽样校验读写',
+    }
+    const { registry, store, ctx } = setup([frame, shape('a', 292, 4), shape('b', 368, 214)])
+    const title = () =>
+      partitionTitleBox(frame, frame.text, 14, Object.values(store.getDocument().elements))
+    const original = title()
+    if (!original) throw new Error('缺少侧栏说明')
+    expect(original.x + original.width).toBe(292)
+    const grid = call('grid', { elementIds: ['a', 'b'] })
+    const preview = await registry.dryRun(grid, ctx)
+    if (preview.kind !== 'plan') throw new Error('未生成重排预览')
+    const result = await registry.execute(grid, ctx)
+    expect(result).toMatchObject({ ok: true })
+    expect(preview.plan.updates.length).toBeGreaterThan(0)
+    const updated = title()
+    if (!updated) throw new Error('重排后说明被挤占')
+    expect(updated.side).toBe('left')
+    for (const id of ['a', 'b']) {
+      const card = store.getDocument().elements[id]!
+      expect(card.position.x).toBeGreaterThanOrEqual(original.x + original.width)
+      expect(overlaps({ position: original, size: original }, card)).toBe(false)
+      expect(overlaps({ position: updated, size: updated }, card)).toBe(false)
+      expect(preview.plan.updates.find((n) => n.id === id)?.data?.position).toEqual(card.position)
+    }
   })
 
   it.each(['空间不足', '未选中便签占位'])(

@@ -1,4 +1,4 @@
-import { groupsExistingCards, reserveRows } from '../../canvas/layout/spatial'
+import { encloses, groupsExistingCards, reserveRows } from '../../canvas/layout/spatial'
 import { partitionTitleBox } from '../../canvas/layout/partitionGrid'
 import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
@@ -116,7 +116,7 @@ export const createElementsTool: ToolDefinition = {
         type: 'string',
         enum: ['roadmap', 'swimlane', 'branch', 'before'],
         description:
-          '在已有图上插入，省略 layout、position 和 size。before 在流程图已有步骤之前插入一个 shape，anchorId 指向该步骤，自动改接全部正向入边并顺移后继。roadmap 提供一个 shape 和可选的一条 text 批注，自动拆分主线，插入周与后继起始周相同时按插入区间顺延后续周次，单周标记沿用后继周期。swimlane 按原单元格分别向下展开详情并顺延后续行。branch 为每个节点提供所属父节点 anchorId，系统在父节点附近寻找无碰撞位置，并自动连接父节点与新分支。',
+          '在已有图上插入，省略 layout 和 position，size 可选。before 禁止指定 position，在流程图已有步骤之前插入一个 shape，anchorId 指向该步骤，自动改接全部正向入边并顺移后继。roadmap 提供一个 shape 和可选的一条 text 批注，自动拆分主线，插入周与后继起始周相同时按插入区间顺延后续周次，单周标记沿用后继周期。swimlane 按原单元格分别向下展开详情并顺延后续行。branch 为每个节点提供所属父节点 anchorId，系统在父节点附近寻找无碰撞位置，并自动连接父节点与新分支。',
       },
       elements: {
         type: 'array',
@@ -764,18 +764,6 @@ function prepareBatch(
       positioned,
     )
   }
-  const placed = updates.length ? Object.values(positioned) : nodes
-  for (const frame of added) {
-    if (frame.shapeKind !== 'rectangle' || !frame.text?.trim()) continue
-    if (partitionTitleBox(frame, frame.text, Number(frame.style.fontSize) || 14, placed) === null)
-      return {
-        issue: {
-          path: '/elements/' + drafts.indexOf(frame),
-          message: '底框内的旧卡片占用了标题和说明区域，请扩大底框或把说明放到卡片下方。',
-        },
-        updates: [],
-      }
-  }
   return { issue: null, updates }
 }
 
@@ -825,8 +813,8 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
   }))
   if (before) {
     const stepId = creates[0]!.id
-    for (const edge of before.incoming) {
-      updates.push({ id: edge.id, type: 'connector', data: { toId: stepId } })
+    for (const { id, ...anchors } of before.incoming) {
+      updates.push({ id, type: 'connector', data: { toId: stepId, ...anchors } })
     }
     links.push({
       fromId: stepId,
@@ -846,31 +834,6 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
         size: { width: 0, height: 0 },
       },
     })
-  }
-  if (before) {
-    const projected = { ...existing }
-    const changed = new Set<string>()
-    for (const { id, type, data } of [...creates, ...updates]) {
-      projected[id] = { ...existing[id], id, type, ...data } as CanvasElement
-      changed.add(id)
-    }
-    const conflict = flowConnectorConflict(projected, changed)
-    if (conflict)
-      return {
-        issue: {
-          path: '/insertMode',
-          message: '插入后连线或标签与卡片冲突，请核对 ' + conflict.id,
-        },
-      }
-  }
-  if (extraLinks) {
-    if (preview) {
-      previews.set(
-        key,
-        creates.map((el) => el.id),
-      )
-      insertionPreviews.set(ctx.tempIds, previews)
-    } else previews.delete(key)
   }
   let roadmapLinks
   if (split) {
@@ -910,6 +873,58 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
           size: { width: 0, height: 0 },
         },
       })
+  }
+  // 连线、说明和渲染均以整批变更后的文档为准，包括同批新卡和本次顺移的旧卡。
+  const projected = { ...existing }
+  const changed = new Set<string>()
+  for (const { id, type, data } of [...creates, ...updates]) {
+    projected[id] = { ...existing[id], id, type, ...data } as CanvasElement
+    changed.add(id)
+  }
+  if (before) {
+    const conflict = flowConnectorConflict(projected, changed, {
+      id: creates[0]!.id,
+      axis: before.horizontal ? 'x' : 'y',
+    })
+    if (conflict)
+      return {
+        issue: {
+          path: '/insertMode',
+          message: '插入后路径折返、连线或标签与卡片冲突，请核对 ' + conflict.id,
+        },
+      }
+  }
+  const placed = Object.values(projected)
+  const changedCards = placed.filter(
+    (n) => changed.has(n.id) && n.type !== 'connector' && n.type !== 'scene',
+  )
+  for (const frame of placed) {
+    if (
+      frame.type !== 'shape' ||
+      frame.sceneId ||
+      frame.shapeKind !== 'rectangle' ||
+      !frame.text.trim()
+    )
+      continue
+    if (!changed.has(frame.id) && !changedCards.some((card) => encloses(frame, card))) continue
+    if (partitionTitleBox(frame, frame.text, frame.style.fontSize ?? 14, placed) === null) {
+      const index = creates.findIndex((n) => n.id === frame.id)
+      return {
+        issue: {
+          path: index < 0 ? '/elements' : '/elements/' + index,
+          message: '底框内的卡片占用了标题和说明区域，请扩大底框或把说明放到卡片下方。',
+        },
+      }
+    }
+  }
+  if (extraLinks) {
+    if (preview) {
+      previews.set(
+        key,
+        creates.map((el) => el.id),
+      )
+      insertionPreviews.set(ctx.tempIds, previews)
+    } else previews.delete(key)
   }
   const plan = {
     toolName: createElementsTool.name,

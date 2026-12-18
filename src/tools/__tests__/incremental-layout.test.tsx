@@ -110,6 +110,135 @@ it.each(['layered-lr', 'layered-tb'])(
   },
 )
 
+it('前插显式坐标与计算位置冲突时拒绝，保留临时 ID 可重试', async () => {
+  const { registry, ctx, ids, before, store } = await setup({ ...pipeline, layout: 'layered-lr' })
+  const step = { kind: 'shape', text: 'Scan', tempId: 'tmp-scan', anchorId: ids[2] }
+  const request = call({
+    insertMode: 'before',
+    elements: [{ ...step, position: { x: -80, y: 500 } }],
+  })
+  const preview = await registry.dryRun(request, ctx)
+  const result = await registry.execute(request, ctx)
+  expect(result).toMatchObject({ ok: false, path: '/elements/0/position' })
+  expect(preview).toEqual({ kind: 'error', error: result })
+  expect(store.getDocument()).toBe(before)
+  expect((await registry.execute(call({ insertMode: 'before', elements: [step] }), ctx)).ok).toBe(
+    true,
+  )
+})
+
+it('从下游返回的边即使和主线使用相同锚点也保留旧目标', async () => {
+  const elements = pipeline.elements.map((item) =>
+    item.tempId === 'tmp-link-4' ? { ...item, fromAnchor: 'right', toAnchor: 'left' } : item,
+  )
+  const session = await setup({ elements, layout: 'layered-lr' })
+  const { ids, before } = session
+  const request = call({
+    insertMode: 'before',
+    elements: [{ kind: 'shape', text: 'Scan', tempId: 'tmp-scan', anchorId: ids[2] }],
+  })
+  const { elements: after } = await insertAndRevert(session, request)
+  expect(after[ids[9]!]).toEqual(before.elements[ids[9]!])
+  for (const id of ids.slice(5, 7))
+    expect(after[id]).toMatchObject({ toId: session.ctx.tempIds.bindings().get('tmp-scan') })
+})
+
+it('前插窄步骤后按最终中心重算偏置的显式锚点，路径沿主轴前进', async () => {
+  const elements = [
+    {
+      kind: 'shape',
+      tempId: 'tmp-a',
+      text: 'Lint',
+      position: { x: 0, y: 0 },
+      size: { width: 120, height: 60 },
+    },
+    {
+      kind: 'shape',
+      tempId: 'tmp-b',
+      text: 'Build',
+      position: { x: 240, y: 310 },
+      size: { width: 420, height: 60 },
+    },
+    {
+      kind: 'connector',
+      tempId: 'tmp-link',
+      fromTempId: 'tmp-a',
+      toTempId: 'tmp-b',
+      fromAnchor: 'right',
+      toAnchor: 'left',
+      style: { arrowEnd: true },
+    },
+  ]
+  const session = await setup({ elements })
+  const { ids } = session
+  const request = call({
+    insertMode: 'before',
+    elements: [
+      {
+        kind: 'shape',
+        text: 'Scan',
+        tempId: 'tmp-scan',
+        anchorId: ids[1],
+        size: { width: 100, height: 60 },
+      },
+    ],
+  })
+  const { elements: after } = await insertAndRevert(session, request)
+  const edge = after[ids[2]!]!
+  expect(edge).toMatchObject({ fromAnchor: 'bottom', toAnchor: 'top' })
+  if (edge.type !== 'connector') throw new Error('缺少前驱连线')
+  const path = routeEdge(edge, after)
+  expect(path.every((p, i) => i === 0 || p.x >= path[i - 1]!.x)).toBe(true)
+})
+
+it('前插后两端中心仍然向右但锚点路径折返时整笔拒绝', async () => {
+  const { registry, ctx, ids, store, before } = await setup({
+    elements: [
+      {
+        kind: 'shape',
+        tempId: 'tmp-a',
+        text: 'Lint',
+        position: { x: 0, y: 0 },
+        size: { width: 320, height: 60 },
+      },
+      {
+        kind: 'shape',
+        tempId: 'tmp-b',
+        text: 'Build',
+        position: { x: 212, y: 90 },
+        size: { width: 420, height: 60 },
+      },
+      {
+        kind: 'connector',
+        tempId: 'tmp-link',
+        fromTempId: 'tmp-a',
+        toTempId: 'tmp-b',
+        fromAnchor: 'right',
+        toAnchor: 'left',
+        style: { arrowEnd: true },
+      },
+    ],
+  })
+  // 新中心 x=264 仍大于原前驱中心 160，但入口 x=212 位于出口 320 的左侧。
+  const request = call({
+    insertMode: 'before',
+    elements: [
+      {
+        kind: 'shape',
+        text: 'Scan',
+        tempId: 'tmp-scan',
+        anchorId: ids[1],
+        size: { width: 104, height: 60 },
+      },
+    ],
+  })
+  const preview = await registry.dryRun(request, ctx)
+  const result = await registry.execute(request, ctx)
+  expect(result).toMatchObject({ ok: false, message: expect.stringContaining('折返') })
+  expect(preview).toEqual({ kind: 'error', error: result })
+  expect(store.getDocument()).toBe(before)
+})
+
 it('手写坐标的汇合点兼容省略与自动锚点，保留原回边和标签', async () => {
   const positions = [
     { x: 800, y: 240 },

@@ -707,21 +707,25 @@ function useCanvasScale(
 /**
  * 「适应」进入内容适配态(画布非空)后, 随舞台尺寸变化重新计算缩放与平移并经 applyFit 写回视图,
  * 与原先按画板自适应跟随舞台尺寸的行为一致(窗口缩放、右侧舱折叠等)。
- * 仅在打开画布、轮次完成或主动适配时确定目标，手动编辑不跟随。
+ * 手动编辑只更新待测范围，不移动视图。下次窗口或浮层变化时读取最新文档。
  */
 function useContentFit(
   stageRef: RefObject<HTMLDivElement | null>,
-  contentBox: FitTarget | null,
+  target: FitTarget | null,
   enabled: boolean,
   applyFit: (fit: ContentFitResult) => void,
   overlayKey: string,
 ): void {
+  const latestTarget = useRef(target)
   useLayoutEffect(() => {
-    if (!enabled || contentBox === null) return
+    latestTarget.current = target
+  }, [target])
+  useLayoutEffect(() => {
+    if (!enabled) return
     const element = stageRef.current
     if (element === null) return
     const update = () => {
-      const fit = measureContentFit(element, contentBox)
+      const fit = measureContentFit(element, latestTarget.current)
       if (fit !== null) applyFit(fit)
     }
     update()
@@ -777,7 +781,7 @@ function useContentFit(
       shell.removeEventListener('animationend', settle)
       window.removeEventListener('resize', update)
     }
-  }, [stageRef, contentBox, enabled, applyFit, overlayKey])
+  }, [stageRef, enabled, applyFit, overlayKey])
 }
 
 /** 自下而上累加 offsetLeft / offsetTop, 得到元素相对祖先的未变换布局位置; 链路不通时返回 null */
@@ -996,6 +1000,7 @@ interface FitTarget {
 const MIN_FIT_SCALE = 0.01
 
 function buildFitTarget(elements: readonly CanvasElement[]): FitTarget | null {
+  // 中近景的连线标签已按渲染尺寸计入范围，远景不绘制标签，无需再放大连线。
   const bounds = collectContentBox(elements)
   if (!bounds) return null
   // 进入远景后，进一步缩小还可能增大补偿倍数。按其上限预留，避免反复缩放。
@@ -2704,8 +2709,8 @@ function WorkspaceShell({
   const layoutElements = useLayoutElements(snapshot.document.elements)
   const fitTarget = useMemo(() => buildFitTarget(Object.values(layoutElements)), [layoutElements])
   const contentBox = fitTarget?.bounds ?? null
-  // 切换会话时工作台按会话重新挂载，初始内容只在挂载时取一次。
-  const [fitContentBox, setFitContentBox] = useState(fitTarget)
+  // 会话只保留是否正在适配。画布内容和语义缩放范围由当前文档决定。
+  const [fitContentActive, setFitContentActive] = useState(fitTarget !== null)
   const canvasSurface = useMemo(() => canvasSurfaceFromBox(contentBox), [contentBox])
   // 默认自动缩放始终以标准首屏画幅为基准：画布表面向外扩张时不突然改变当前缩放比例，由「适应」或视野跟随平滑响应
   const autoFitScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, view === 'canvas')
@@ -2747,7 +2752,7 @@ function WorkspaceShell({
         receiptTimerRef.current = null
         if (prevBusyRef.current) {
           setPendingFit(null)
-          setFitContentBox(null)
+          setFitContentActive(false)
           setHoveredReceiptDeletedBox(null)
           setActiveReceipt(null)
         }
@@ -2943,7 +2948,7 @@ function WorkspaceShell({
   const leaveContentFit = useCallback(() => {
     manualViewRef.current = true
     setPendingFit(null)
-    setFitContentBox(null)
+    setFitContentActive(false)
   }, [])
 
   /** 舞台上按下指针(拖拽元素、平移画布、框选、拖控制点)期间记为「正在操作」 */
@@ -2985,7 +2990,7 @@ function WorkspaceShell({
         !isContentVisible(layout, transform, visibleBounds, measureFitArea(stage), FIT_MARGIN)
       ) {
         startMotion()
-        setFitContentBox(fitTarget)
+        setFitContentActive(true)
       }
     }
     const frame = window.requestAnimationFrame(apply)
@@ -3216,8 +3221,8 @@ function WorkspaceShell({
   const healthCapsuleVisible = !healthCapsuleSuppressed && healthIdle
   useContentFit(
     stageRef,
-    fitContentBox,
-    view === 'canvas' && !harness.busy && pendingFit === null,
+    fitTarget,
+    fitContentActive && view === 'canvas' && !harness.busy && pendingFit === null,
     applyContentFit,
     `${rightCollapsed}-${rightWidth}-${shortcutsHintVisible}-${healthCapsuleVisible}`,
   )
@@ -3900,7 +3905,7 @@ function WorkspaceShell({
     const stage = stageRef.current
     const fit = stage === null ? null : measureContentFit(stage, fitTarget)
     const fitsContent = fit !== null
-    setFitContentBox(fitsContent ? fitTarget : null)
+    setFitContentActive(fitsContent)
     startMotion()
     setManualScale(fitsContent ? fit.scale : null)
     setPanOffset(fitsContent ? fit.pan : { x: 0, y: 0 })
@@ -6188,7 +6193,7 @@ function WorkspaceShell({
               <ViewportZoomBar
                 effectiveScale={effectiveScale}
                 isFitActive={
-                  fitContentBox !== null ||
+                  fitContentActive ||
                   (manualScale === null && panOffset.x === 0 && panOffset.y === 0)
                 }
                 onZoomOut={() => adjustZoom(-0.1)}

@@ -17,7 +17,11 @@ export interface InsertionPlan {
   issue: SchemaIssue | null
   updates: { id: string; type: string; data: Record<string, unknown> }[]
   branches?: { fromId: string; target: Draft }[]
-  before?: { target: ShapeElement; incoming: ConnectorElement[]; horizontal: boolean }
+  before?: {
+    target: ShapeElement
+    incoming: Pick<ConnectorElement, 'id' | 'fromAnchor' | 'toAnchor'>[]
+    horizontal: boolean
+  }
   split?: {
     edge: ConnectorElement
     continuation?: ConnectorElement
@@ -70,6 +74,8 @@ function finish(
 function insertBefore(all: CanvasElement[], drafts: Draft[], anchorId: unknown): InsertionPlan {
   const step = drafts[0]
   if (drafts.length !== 1 || step?.kind !== 'shape') return reject('请只提供一个新增步骤 shape。')
+  if (step.hasExplicitPosition)
+    return reject('before 按目标步骤计算位置，请省略 position。', '/elements/0/position')
   const nodes = new Map(all.filter((n) => n.type === 'shape' && !n.sceneId).map((n) => [n.id, n]))
   const target = typeof anchorId === 'string' && nodes.get(anchorId)
   if (!target || target.type !== 'shape') return reject('请用 anchorId 指定要在其前插入的原步骤。')
@@ -87,6 +93,7 @@ function insertBefore(all: CanvasElement[], drafts: Draft[], anchorId: unknown):
       incoming.push({
         edge,
         from,
+        fromCenter,
         fromSide: resolveConnectorSide(from, edge.fromAnchor ?? 'auto', targetCenter),
         toSide: resolveConnectorSide(target, edge.toAnchor ?? 'auto', fromCenter),
       })
@@ -97,8 +104,8 @@ function insertBefore(all: CanvasElement[], drafts: Draft[], anchorId: unknown):
   }
   const first = incoming.find(
     (e) =>
-      (e.fromSide === 'right' && e.toSide === 'left') ||
-      (e.fromSide === 'bottom' && e.toSide === 'top'),
+      (e.fromSide === 'right' && e.toSide === 'left' && e.fromCenter.x < targetCenter.x) ||
+      (e.fromSide === 'bottom' && e.toSide === 'top' && e.fromCenter.y < targetCenter.y),
   )
   if (!first) return reject('找不到明确的正向前驱，请核对流程方向和插入位置。')
   const horizontal = first.fromSide === 'right'
@@ -112,19 +119,32 @@ function insertBefore(all: CanvasElement[], drafts: Draft[], anchorId: unknown):
       if (next && center(next) > center(target)) downstream.add(next.id)
     }
   }
-  const forward: ConnectorElement[] = []
-  for (const { edge, from, fromSide, toSide } of incoming) {
-    const sameDirection = fromSide === first.fromSide && toSide === first.toSide
-    const reversed = fromSide === first.toSide && toSide === first.fromSide
-    if (sameDirection && center(from) < center(target)) forward.push(edge)
-    else if (!reversed || !downstream.has(from.id) || from === target)
-      return reject('入边方向存在歧义，请核对主线与回边。')
-  }
   const across = horizontal ? 'y' : 'x'
   const breadth = horizontal ? 'height' : 'width'
   step.position = {
     ...target.position,
     [across]: target.position[across] + (target.size[breadth] - step.size[breadth]) / 2,
+  }
+  const newTarget = { ...target, position: step.position, size: step.size }
+  const newCenter = boundingBoxCenter(computeElementBoundingBox(newTarget))
+  const forward = []
+  for (const { edge, from, fromCenter, fromSide, toSide } of incoming) {
+    const sameDirection = fromSide === first.fromSide && toSide === first.toSide
+    const reversed = fromSide === first.toSide && toSide === first.fromSide
+    // 下游返回边可能沿用主线的显式锚点，仍须保留其原目标和样式。
+    if (from !== target && downstream.has(from.id) && (sameDirection || reversed)) continue
+    if (!sameDirection || center(from) >= center(target))
+      return reject('入边方向存在歧义，请核对主线与回边。')
+    // 仅更新固定侧。省略或自动锚点继续由渲染器随端点移动计算。
+    const fixed = (anchor: ConnectorElement['fromAnchor']) =>
+      anchor && anchor !== 'auto' && anchor !== 'center'
+    forward.push({
+      id: edge.id,
+      ...(fixed(edge.fromAnchor) && { fromAnchor: resolveConnectorSide(from, 'auto', newCenter) }),
+      ...(fixed(edge.toAnchor) && {
+        toAnchor: resolveConnectorSide(newTarget, 'auto', fromCenter),
+      }),
+    })
   }
   const moves: Moves = new Map()
   for (const id of downstream) {
@@ -138,6 +158,7 @@ function insertBefore(all: CanvasElement[], drafts: Draft[], anchorId: unknown):
 export function flowConnectorConflict(
   map: Readonly<Record<string, CanvasElement>>,
   changed: ReadonlySet<string>,
+  step?: { id: string; axis: 'x' | 'y' },
 ) {
   const all = Object.values(map)
   const cards = all.filter((n) => n.type !== 'connector' && n.type !== 'scene')
@@ -148,6 +169,12 @@ export function flowConnectorConflict(
     const affected = changed.has(edge.id) || changed.has(edge.fromId) || changed.has(edge.toId)
     if (!from || !to) return affected
     const path = routeEdge(edge, map)
+    if (step && (step.id === edge.fromId || step.id === edge.toId)) {
+      const { axis } = step
+      const center = (n: CanvasElement) => boundingBoxCenter(computeElementBoundingBox(n))[axis]
+      if (center(from) >= center(to) || path.some((p, i) => i > 0 && p[axis] < path[i - 1]![axis]))
+        return true
+    }
     const label = edge.text
       ? connectorLabelBox(resolveConnectorPath(edge, path).mid, edge.text)
       : null
