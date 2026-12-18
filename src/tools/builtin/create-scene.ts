@@ -21,7 +21,11 @@ import { connectorHitsCard, crosses, overlaps, routeEdge } from '../../canvas/la
 import { connectorLabelBox, resolveConnectorPath } from '../../canvas/renderer/connectorPath'
 import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
-import { validateSceneLayout, validateSceneSpec } from '../../canvas/layout/validate'
+import {
+  MAX_MINDMAP_TOTAL_NODES,
+  validateSceneLayout,
+  validateSceneSpec,
+} from '../../canvas/layout/validate'
 import type { SceneSpec } from '../../canvas/layout/types'
 
 export const sequenceMessages = {
@@ -87,8 +91,7 @@ export const createSceneTool: ToolDefinition = {
       },
       branches: {
         type: 'array',
-        description:
-          'mindmap 支持 2-10 个一级分支（推荐附带 children 二级子节点，最多 3 级）; product-mindmap 支持 2-8 个分支',
+        description: `mindmap 支持 2-10 个一级分支、最多 3 级且分支节点总数不超过 ${MAX_MINDMAP_TOTAL_NODES}（不含根节点，每个分支最多 6 个子节点，超限先询问用户是否精简或拆到不同画布）。 product-mindmap 支持 2-8 个分支`,
         items: {
           type: 'object',
           properties: {
@@ -237,12 +240,11 @@ function invalid(call: ToolCall, path: string, message: string): ToolExecutionFa
 export function sceneConflict(
   frame: CanvasElement,
   document: Readonly<Record<string, CanvasElement>>,
-  region = frame,
 ) {
   const elements = Object.values(document)
   return elements.find((el) => {
     if (el.type === 'scene' || el.sceneId === frame.id) return false
-    if (el.type !== 'connector') return overlaps(region, el)
+    if (el.type !== 'connector') return overlaps(frame, el)
     const from = document[el.fromId]
     const to = document[el.toId]
     if (!from || !to) return true
@@ -251,11 +253,11 @@ export function sceneConflict(
     const labelBox = label && { position: label, size: label }
     const fromInside = from.sceneId === frame.id
     const toInside = to.sceneId === frame.id
-    // 追加消息时，无关元素只需避开新增区域及首行标签的净空。
+    // 追加消息也需检查整个扩展框，原有留白中可能出现了新的外部卡片或连线。
     if (!fromInside && !toInside) {
       return (
-        (labelBox && overlaps(region, labelBox)) ||
-        points.some((point, i) => i > 0 && crosses(points[i - 1]!, point, region))
+        (labelBox && overlaps(frame, labelBox)) ||
+        points.some((point, i) => i > 0 && crosses(points[i - 1]!, point, frame))
       )
     }
     if (fromInside !== toInside) {

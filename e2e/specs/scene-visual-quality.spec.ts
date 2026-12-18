@@ -499,10 +499,18 @@ async function expectUnobstructed(page: Page, ...required: string[]) {
               a.bottom > stage.bottom
             )
               errors.push(id + ' 超出舞台')
-            // 直接比较边界，宽或高为零的水平、垂直 SVG 线也能检出遮挡。
-            for (const { node: overlay, box: b } of overlays)
-              if (a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom)
-                errors.push(id + ' 与 ' + overlay.className + ' 相交')
+            for (const { node: overlay, box: b } of overlays) {
+              const width = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
+              const height = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
+              const area = width * height
+              if (area > 0) errors.push(id + ' 与 ' + overlay.className + ' 交集 ' + area + ' px²')
+              // 水平或垂直 SVG 线的外框面积恒为零，单独检查是否穿过浮层内部。
+              if (
+                (a.width === 0 && height > 0 && a.x > b.left && a.x < b.right) ||
+                (a.height === 0 && width > 0 && a.y > b.top && a.y < b.bottom)
+              )
+                errors.push(id + ' 连线穿过 ' + overlay.className)
+            }
           }
           return errors
         },
@@ -703,6 +711,9 @@ test('适应中展开与收起改动回执，图表避开独立定位的详情�
   // 首次生成自动进入内容适应。点击舞台上的缩放按钮会主动关闭回执。
   await expectUnobstructed(page, '.change-receipt-bar')
   await toggle.click()
+  await expect(page.getByTestId('change-receipt-review-panel')).toHaveClass(/is-drop-up/)
+  await expectUnobstructed(page, '.change-receipt-bar', '.change-receipt-review-panel')
+  await page.setViewportSize({ width: 1024, height: 800 })
   await expectUnobstructed(page, '.change-receipt-bar', '.change-receipt-review-panel')
   await toggle.click()
   await expect(page.getByTestId('change-receipt-review-panel')).toBeHidden()

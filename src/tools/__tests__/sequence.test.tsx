@@ -269,6 +269,21 @@ describe('时序场景的真实事务', () => {
     expect(store.getDocument()).toBe(before)
   })
 
+  it('追加时按扩展后的整框复核原有行内的独立卡片', async () => {
+    const { store, scene, panelDeps, append } = await setup()
+    const card = buildTextElement(
+      { x: scene.position.x + 48, y: scene.position.y + 48 },
+      '原框便签',
+    )
+    store.applyTransaction(buildUserCreateTransaction([card]))
+    const before = store.getDocument()
+    const preview = await panelDeps.dryRunTool!(append, 'append')
+    if (preview.kind !== 'error') throw new Error('原框有独立卡片，应拒绝追加')
+    expect(preview.error.message).toContain(card.id)
+    expect(await panelDeps.executeTool(append, 'append')).toEqual(preview.error)
+    expect(store.getDocument()).toBe(before)
+  })
+
   it('追加消息时检查新增区域内的外部连线，冲突时保留原消息与生命线', async () => {
     const { store, scene, panelDeps, append } = await setup()
     const y = scene.position.y + scene.size.height + 40

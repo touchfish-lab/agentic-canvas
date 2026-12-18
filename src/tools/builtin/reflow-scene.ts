@@ -141,27 +141,17 @@ function appendSequence(
       { id: previous.id, type: previous.type, data: { size: line.size } },
     )
   }
-  // 首条新增消息落在原生命线尾端，标签在箭头上方，预留半行净空。
-  const clearance = sequenceRowHeight / 2
-  const region = {
-    ...sceneElement,
-    position: {
-      x: sceneElement.position.x,
-      y: sceneElement.position.y + sceneElement.size.height - height - clearance,
-    },
-    size: { ...sceneElement.size, height: height + clearance },
-  }
   const children = layout.rows
     .slice(-extra.length)
     .flat()
     .map((el) => ({ ...el, sceneId: scene.id, position: shifted(el) }))
   for (const el of children) projected[el.id] = el
-  const collision = sceneConflict(sceneElement, projected, region)
+  const collision = sceneConflict(sceneElement, projected)
   if (collision)
     return invalid(
       call,
       '/appendMessages',
-      '时序图下方与已有元素重叠，请先移开冲突元素 ' + collision.id,
+      '追加后的时序图与已有元素重叠，请先移开冲突元素 ' + collision.id,
     )
   return { spec, sceneElement, children, oldChildren: [], updates }
 }

@@ -734,10 +734,9 @@ function useContentFit(
       movement.disconnect()
       observer?.observe(element)
       shell.querySelectorAll(FIT_OVERLAYS).forEach((el) => observer?.observe(el))
-      const movable =
-        '.change-receipt,.canvas-minimap,.minimap-collapsed-btn,.selection-toolbar-wrap,.selbar-layout-popover'
+      const movable = FIT_OVERLAYS + ',.change-receipt,.selection-toolbar-wrap'
       shell.querySelectorAll(movable).forEach((el) => {
-        movement.observe(el, { attributes: true, attributeFilter: ['style'] })
+        movement.observe(el, { attributes: true, attributeFilter: ['style', 'class'] })
       })
     }
     observe()

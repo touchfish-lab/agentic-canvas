@@ -474,7 +474,7 @@ function validateComparisonTable(raw: Record<string, unknown>): SceneSpecValidat
 
 const MAX_MINDMAP_DEPTH = 3
 const MAX_MINDMAP_CHILDREN = 6
-const MAX_MINDMAP_TOTAL_NODES = 48
+export const MAX_MINDMAP_TOTAL_NODES = 48
 
 function validateMindmapNodes(
   rawList: unknown,

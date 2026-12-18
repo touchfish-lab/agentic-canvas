@@ -12,6 +12,7 @@ import {
   centerViewportOnBox,
   collectContentBox,
   containsBox,
+  FIT_OVERLAY_GROUPS,
   fitViewportToContent,
   isContentVisible,
   resolveSafeArea,
@@ -226,6 +227,26 @@ describe('安全区: resolveSafeArea', () => {
 })
 
 describe('适应区域: resolveViewportFitArea', () => {
+  it.each([
+    [
+      { x: 50, y: 115, width: 320, height: 550 },
+      { x: 370, y: 60, width: 630, height: 660 },
+    ],
+    [
+      { x: 330, y: 60, width: 320, height: 170 },
+      { x: 0, y: 230, width: 1000, height: 490 },
+    ],
+    [
+      { x: 330, y: 545, width: 320, height: 175 },
+      { x: 0, y: 60, width: 1000, height: 485 },
+    ],
+  ])('按回执详情的实际边界 %j 保留最大可用区域', (bounds, expected) => {
+    const { edge } = FIT_OVERLAY_GROUPS.find((group) =>
+      group.selector.includes('.change-receipt-review-panel'),
+    )!
+    expect(resolveViewportFitArea(LAYOUT.stageRect, 60, 80, [{ bounds, edge }])).toEqual(expected)
+  })
+
   it('展开胶囊优先保留左侧可用区，抽屉已避开胶囊时不再扣减', () => {
     const stage = { x: 0, y: 0, width: 1000, height: 800 }
     const corner = {

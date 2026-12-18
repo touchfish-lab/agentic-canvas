@@ -195,7 +195,7 @@ export function resolveSafeArea(
   }
 }
 
-export type ViewportFitOverlayEdge = 'left' | 'right' | 'top' | 'bottom' | 'top-right'
+export type ViewportFitOverlayEdge = 'left' | 'right' | 'top' | 'bottom' | 'top-right' | 'floating'
 
 /** 面板可能相对按钮绝对定位，按各自的实际边界参与适应和尺寸监听。 */
 export const FIT_OVERLAY_GROUPS = [
@@ -203,13 +203,13 @@ export const FIT_OVERLAY_GROUPS = [
   { edge: 'right', selector: '.workbench-drawer' },
   { edge: 'top', selector: '.shortcuts-hint-toast,.zoom-pill,.selection-toolbar' },
   {
-    edge: 'top-right',
-    selector: '.health-capsule,.health-panel,.selbar-layout-popover,.selbar-more-popover',
+    edge: 'floating',
+    selector:
+      '.health-capsule,.health-panel,.selbar-layout-popover,.selbar-more-popover,.change-receipt-bar,.change-receipt-review-panel',
   },
   {
     edge: 'bottom',
-    selector:
-      '.canvas-command-bar,.canvas-minimap,.minimap-collapsed-btn,.change-receipt-bar,.change-receipt-review-panel',
+    selector: '.canvas-command-bar,.canvas-minimap,.minimap-collapsed-btn',
   },
 ] as const
 export const FIT_OVERLAYS = FIT_OVERLAY_GROUPS.map(({ selector }) => selector).join(',')
@@ -232,7 +232,7 @@ export function resolveViewportFitArea(
   let bottom =
     boxBottom(stageRect) - (Number.isFinite(paddingBottom) ? Math.max(0, paddingBottom) : 0)
 
-  const corners: BoundingBox[] = []
+  const panels: BoundingBox[] = []
   for (const overlay of overlays) {
     const box = overlay.bounds
     if (
@@ -249,25 +249,43 @@ export function resolveViewportFitArea(
     if (overlay.edge === 'left') left = Math.max(left, boxRight(box))
     else if (overlay.edge === 'right') right = Math.min(right, box.x)
     else if (overlay.edge === 'top') top = Math.max(top, boxBottom(box))
-    else if (overlay.edge === 'top-right') corners.push(box)
-    else bottom = Math.min(bottom, box.y)
+    else if (overlay.edge === 'bottom') bottom = Math.min(bottom, box.y)
+    else panels.push(box)
   }
-  // 抽屉和工具栏先确定可用边界，右上角胶囊只避让与剩余区域相交的部分。
-  for (const box of corners) {
-    if (box.x >= right || boxRight(box) <= left || box.y >= bottom || boxBottom(box) <= top)
-      continue
-    const leftArea = (box.x - left) * (bottom - top)
-    const lowerArea = (right - left) * (bottom - boxBottom(box))
-    if (leftArea > lowerArea) right = box.x
-    else top = boxBottom(box)
-  }
-
-  return {
+  const area = {
     x: left,
     y: top,
     width: Math.max(1, right - left),
     height: Math.max(1, bottom - top),
   }
+  if (!panels.length) return area
+
+  // 最大空矩形的左右边界必然贴着舞台或某个面板。逐个横向区间扫描纵向空隙，
+  // 让向上、向下或贴边弹出的回执都按最终位置避让，避免依赖浮层的 DOM 顺序。
+  const starts = [left, ...panels.map(boxRight).filter((x) => x > left && x < right)]
+  const ends = [right, ...panels.map((box) => box.x).filter((x) => x > left && x < right)]
+  panels.sort((a, b) => a.y - b.y)
+  let best: BoundingBox | undefined
+  for (const x of starts) {
+    for (const end of ends) {
+      if (x >= end) continue
+      let y = top
+      const consider = (limit: number) => {
+        const width = end - x
+        const height = limit - y
+        if (height > 0 && (!best || width * height > best.width * best.height))
+          best = { x, y, width, height }
+      }
+      for (const panel of panels) {
+        if (panel.y >= bottom) break
+        if (panel.x >= end || boxRight(panel) <= x) continue
+        consider(panel.y)
+        y = Math.max(y, boxBottom(panel))
+      }
+      consider(bottom)
+    }
+  }
+  return best ?? { ...area, width: 1, height: 1 }
 }
 
 /** 按画板适配的缩放下限保底值，与原 useCanvasScale 实现一致 */

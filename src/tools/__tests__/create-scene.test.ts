@@ -243,6 +243,24 @@ describe('create_scene × 真实 CanvasStore', () => {
     }
   })
 
+  it.each(['tree', 'fishbone'])('%s 明示分支上限，超限时预览与执行均不写入场景', async (layout) => {
+    const { registry, ctx, store } = setup()
+    const tool = registry.list().find((item) => item.name === 'create_scene')!
+    const properties = tool.inputSchema.properties as Record<string, { description?: string }>
+    expect(properties.branches?.description).toMatch(/48.*不含根节点/)
+    const before = store.getDocument()
+    const branches = Array.from({ length: 7 }, (_, i) => ({
+      label: '分支' + i,
+      children: Array.from({ length: 6 }, (_, j) => ({ label: '成员' + i + '-' + j })),
+    }))
+    const request = call({ template: 'mindmap', layout, title: '结构', root: '总览', branches })
+    const preview = await registry.dryRun(request, ctx)
+    const result = await registry.execute(request, ctx)
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining('48') })
+    expect(preview).toEqual({ kind: 'error', error: result })
+    expect(store.getDocument()).toBe(before)
+  })
+
   it('mindmap 模板无需 specs 参数卡，一条事务写入多层级思维导图', async () => {
     const { registry, store, ctx } = setup()
     const mindmapInput = {

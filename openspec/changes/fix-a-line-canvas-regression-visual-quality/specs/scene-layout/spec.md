@@ -67,6 +67,11 @@
 - **WHEN** 同模板重排改变了外部连线端点的位置
 - **THEN** MUST 按新位置计算路径和标签，允许连线经过端点所属容器，若穿过非端点卡片或标签遮挡内容，预览和提交均返回冲突且原文档不变
 
+#### Scenario: 时序追加时原框内有独立卡片
+
+- **WHEN** 追加消息前有人把独立卡片放入时序图的原有区域
+- **THEN** MUST 按扩展后整框复核外部图元，预览与提交返回相同冲突 ID，原有生命线和消息不变
+
 #### Scenario: 跨场景连线经过框内留白
 
 - **WHEN** 重排或追加时序消息后，场景一端连接到框外节点
@@ -99,6 +104,11 @@
 
 ### Requirement: 通用思维导图模板
 系统必须（MUST）支持 `mindmap` 场景模板，接受 `title`、可选 `subtitle`、`root`、可选 `layout`（`'balanced' | 'right' | 'tree' | 'fishbone'`）与 2–10 个支持递归 `children`（总深度不超过 3 级）的 `branches`，不得（MUST NOT）强制要求提供产品规格 `specs`。布局引擎必须（MUST）根据文本长度与层级动态计算节点尺寸与位置，通过边界、ID 唯一、连线引用和零重叠校验，并在双翼、向右布局输出平滑贝塞尔曲线连线（`pathStyle: 'bezier'`）。
+
+#### Scenario: 组织树和鱼骨图的分支预算
+
+- **WHEN** 使用 tree 或 fishbone 创建思维导图
+- **THEN** 工具 MUST 明示根节点另计的 48 个分支节点上限，沿用 validateSceneSpec 的集中校验。超过上限时预览和提交均拒绝写入
 
 #### Scenario: 多层级双翼思维导图
 - **WHEN** 调用 `create_scene` 传入 `template: 'mindmap'`、中心主题 `root` 与含多级 `children` 的 6–8 个分支

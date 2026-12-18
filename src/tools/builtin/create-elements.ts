@@ -518,7 +518,7 @@ function parseAndValidate(
     })
   }
 
-  const isFlow = drafts.some((item) => item.isFlowStep)
+  const isFlow = rawElements.some((item) => isPlainObject(item) && item.flowRole !== undefined)
   // 连线端点引用:同批存在且指向非连线元素(顺序无关,允许引用同批中更晚出现的元素)
   for (let index = 0; index < drafts.length; index += 1) {
     const draft = drafts[index]
