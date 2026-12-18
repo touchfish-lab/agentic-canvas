@@ -53,7 +53,12 @@ export class SessionRecorder implements HarnessPlugin {
     this.endEarly(turnId, '切换画布，生成已中断', 'interrupted')
   }
 
-  private endEarly(turnId: string, reason: string, status: 'aborted' | 'interrupted' | 'failed') {
+  private endEarly(
+    turnId: string,
+    reason: string,
+    status: 'aborted' | 'interrupted' | 'failed',
+    stopReason?: 'max_duration' | 'aborted',
+  ) {
     // 仅仍挂载的会话提交已展示的文本，切换画布时不把未完成的片段存成最终回复。
     if (!this.detached) {
       this.flushThinking(turnId)
@@ -65,7 +70,7 @@ export class SessionRecorder implements HarnessPlugin {
       message: stopMessage(this.session.events(), turnId, reason),
       retryable: true,
     })
-    this.session.append({ kind: 'turn', turnId, status })
+    this.session.append({ kind: 'turn', turnId, status, ...(stopReason ? { stopReason } : {}) })
     this.session.flush()
   }
 
@@ -214,7 +219,7 @@ export class SessionRecorder implements HarnessPlugin {
         break
       case 'turn-finished':
         if (event.stopReason === 'max_duration') {
-          this.endEarly(event.turnId, '生成超时，已停止', 'failed')
+          this.endEarly(event.turnId, '生成超时，已停止', 'failed', 'max_duration')
           break
         }
         this.flushThinking(event.turnId)
@@ -222,7 +227,11 @@ export class SessionRecorder implements HarnessPlugin {
         this.session.append({
           kind: 'turn',
           turnId: event.turnId,
-          status: event.stopReason === 'error' ? 'failed' : 'finished',
+          status:
+            event.stopReason === 'error' || event.stopReason === 'loop_detected'
+              ? 'failed'
+              : 'finished',
+          ...(event.stopReason === undefined ? {} : { stopReason: event.stopReason }),
         })
         this.session.flush()
         break
@@ -236,11 +245,16 @@ export class SessionRecorder implements HarnessPlugin {
           appliedTransactions: appliedTransactions(this.session.events(), event.turnId),
           retryable: true,
         })
-        this.session.append({ kind: 'turn', turnId: event.turnId, status: 'failed' })
+        this.session.append({
+          kind: 'turn',
+          turnId: event.turnId,
+          status: 'failed',
+          stopReason: 'error',
+        })
         this.session.flush()
         break
       case 'turn-aborted':
-        this.endEarly(event.turnId, '本轮已取消', 'aborted')
+        this.endEarly(event.turnId, '本轮已取消', 'aborted', 'aborted')
         break
       case 'steer-applied':
         this.session.append({

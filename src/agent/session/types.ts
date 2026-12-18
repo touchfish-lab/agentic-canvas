@@ -1,5 +1,6 @@
 /** per-canvas agent session: append-only typed event log。 */
 
+import type { HarnessStopReason } from '../harness/types'
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 
@@ -83,6 +84,7 @@ export type AgentSessionEvent =
     })
   | (BaseEvent & {
       readonly kind: 'turn'
+      readonly stopReason?: HarnessStopReason
       readonly status: 'finished' | 'failed' | 'aborted' | 'interrupted'
     })
 
@@ -175,6 +177,7 @@ export type AgentSessionEventInput =
     }
   | {
       readonly kind: 'turn'
+      readonly stopReason?: HarnessStopReason
       readonly turnId: string
       readonly status: 'finished' | 'failed' | 'aborted' | 'interrupted'
     }

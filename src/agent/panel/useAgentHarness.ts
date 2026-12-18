@@ -811,6 +811,7 @@ export function useAgentHarness(
           if (
             finishedEp !== undefined &&
             event.stopReason !== 'max_duration' &&
+            event.stopReason !== 'loop_detected' &&
             event.stopReason !== 'error'
           ) {
             setLastCompletedTurn({ turnId: event.turnId, episode: finishedEp })

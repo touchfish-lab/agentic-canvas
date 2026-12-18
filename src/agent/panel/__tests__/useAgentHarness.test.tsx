@@ -580,8 +580,20 @@ describe('#363 中止后的恢复', () => {
       resume: () => {},
       tools: () => [],
     }
-    const deps = {
+    const eventsAtDeadline: string[] = []
+    const deps: AgentPanelDeps = {
       ...createDeps(runtime, neverCalledTool()),
+      plugins: [
+        {
+          name: 'observe-deadline',
+          onEvent(event) {
+            if (event.kind === 'guard-triggered') eventsAtDeadline.push('guard-' + event.reason)
+            if (event.kind === 'turn-finished') eventsAtDeadline.push('finish-' + event.stopReason)
+            if (event.kind === 'turn-aborted' || event.kind === 'turn-failed')
+              eventsAtDeadline.push(event.kind)
+          },
+        },
+      ],
       maxTurnDurationMs: reason === '超时' ? 10 : 10000,
     }
     const view = renderHook(() => useAgentHarness(deps, CANVAS_ID))
@@ -593,6 +605,7 @@ describe('#363 中止后的恢复', () => {
     if (reason === '超时') {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(9)
+        expect(eventsAtDeadline).toEqual([])
       })
       expect(view.result.current.busy).toBe(true)
       expect(new AgentSession(CANVAS_ID).events().filter((e) => e.kind === 'turn')).toHaveLength(0)
@@ -606,9 +619,12 @@ describe('#363 中止后的恢复', () => {
       await pending
     })
     if (reason === '超时') {
+      expect(eventsAtDeadline).toEqual(['guard-max_duration', 'finish-max_duration'])
       expect(view.result.current.lastStopReason).toBe('max_duration')
       const events = new AgentSession(CANVAS_ID).events()
-      expect(events.filter((e) => e.kind === 'turn').map((e) => e.status)).toEqual(['failed'])
+      expect(events.filter((e) => e.kind === 'turn')).toMatchObject([
+        { status: 'failed', stopReason: 'max_duration' },
+      ])
       expect(events.filter((e) => e.kind === 'error')).toMatchObject([
         {
           message: expect.stringContaining('生成超时，已停止，本轮已应用 0 个事务'),
