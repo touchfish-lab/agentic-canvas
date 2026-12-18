@@ -185,6 +185,8 @@ import {
   resolveViewportFitArea,
   centerViewportOnBox,
   collectContentBox,
+  FIT_OVERLAY_GROUPS,
+  FIT_OVERLAYS,
   fitArtboardScale,
   fitViewportToContent,
   isContentVisible,
@@ -194,7 +196,7 @@ import {
   type ContentFitResult,
   type StageLayout,
   type PanLimits,
-  type ViewportFitOverlayEdge,
+  type ViewportFitOverlay,
 } from './viewportFit'
 import { READABLE_SCALE_FLOOR } from './viewportLayout'
 import { loadDrawerOpen, saveDrawerOpen } from './drawerPreference'
@@ -732,16 +734,21 @@ function useContentFit(
       movement.disconnect()
       observer?.observe(element)
       shell.querySelectorAll(FIT_OVERLAYS).forEach((el) => observer?.observe(el))
-      const movable = '.change-receipt,.canvas-minimap,.minimap-collapsed-btn'
+      const movable =
+        '.change-receipt,.canvas-minimap,.minimap-collapsed-btn,.selection-toolbar-wrap,.selbar-layout-popover'
       shell.querySelectorAll(movable).forEach((el) => {
         movement.observe(el, { attributes: true, attributeFilter: ['style'] })
       })
     }
     observe()
-    const mapChange = new MutationObserver((changes) => {
+    // 体检详情、回执详情和小地图可独立挂载或移除，外层尺寸不一定随之改变。
+    const overlayChange = new MutationObserver((changes) => {
       for (const change of changes) {
-        for (const node of change.addedNodes) {
-          if (node instanceof Element && node.matches('.canvas-minimap,.minimap-collapsed-btn')) {
+        for (const node of [...change.addedNodes, ...change.removedNodes]) {
+          if (
+            node instanceof Element &&
+            (node.matches(FIT_OVERLAYS) || node.querySelector(FIT_OVERLAYS))
+          ) {
             observe()
             update()
             return
@@ -749,10 +756,15 @@ function useContentFit(
         }
       }
     })
-    mapChange.observe(element, { childList: true })
+    overlayChange.observe(shell, { childList: true, subtree: true })
     // 抽屉入场时视觉坐标仍在变化，结束后按最终布局复核。
     const settle = (e: Event) => {
-      if (e.target instanceof Element && e.target.matches('.workbench-drawer,.canvas-command-bar'))
+      if (
+        e.target instanceof Element &&
+        e.target.matches(
+          FIT_OVERLAYS + ',.workbench-slot-health-capsule,.workbench-slot-command-bar',
+        )
+      )
         update()
     }
     shell.addEventListener('transitionend', settle)
@@ -761,7 +773,7 @@ function useContentFit(
     return () => {
       observer?.disconnect()
       movement.disconnect()
-      mapChange.disconnect()
+      overlayChange.disconnect()
       shell.removeEventListener('transitionend', settle)
       shell.removeEventListener('animationend', settle)
       window.removeEventListener('resize', update)
@@ -956,41 +968,18 @@ function collectStageOccluders(stage: HTMLElement): BoundingBox[] {
   })
 }
 
-const FIT_OVERLAYS =
-  '.shortcuts-hint-toast,.canvas-minimap,.minimap-collapsed-btn,.floating-toolbar,.zoom-pill,.workbench-drawer,.canvas-command-bar,.change-receipt-bar,.selection-toolbar,.health-capsule'
 const FIT_MARGIN = 14
 
 function measureFitArea(stage: HTMLElement): BoundingBox {
   const rect = stage.getBoundingClientRect()
   const style = window.getComputedStyle(stage)
   const shell = stage.closest('.workspace-body') ?? stage
-  const overlays: { readonly bounds: BoundingBox; readonly edge: ViewportFitOverlayEdge }[] = []
-  for (const node of shell.querySelectorAll(FIT_OVERLAYS)) {
-    const box = node.getBoundingClientRect()
-    if (
-      !box.width ||
-      !box.height ||
-      box.left >= rect.right ||
-      box.right <= rect.left ||
-      box.top >= rect.bottom ||
-      box.bottom <= rect.top
-    )
-      continue
-    const edge: ViewportFitOverlayEdge = node.matches('.health-capsule')
-      ? 'top-right'
-      : node.matches('.floating-toolbar')
-        ? 'left'
-        : node.matches('.workbench-drawer')
-          ? 'right'
-          : node.matches(
-                '.canvas-command-bar,.canvas-minimap,.minimap-collapsed-btn,.change-receipt-bar',
-              )
-            ? 'bottom'
-            : 'top'
-    overlays.push({
-      bounds: { x: box.left, y: box.top, width: box.width, height: box.height },
-      edge,
-    })
+  const overlays: ViewportFitOverlay[] = []
+  for (const { selector, edge } of FIT_OVERLAY_GROUPS) {
+    for (const node of shell.querySelectorAll(selector)) {
+      const { x, y, width, height } = node.getBoundingClientRect()
+      overlays.push({ bounds: { x, y, width, height }, edge })
+    }
   }
   return resolveViewportFitArea(
     { x: rect.left, y: rect.top, width: rect.width, height: rect.height },

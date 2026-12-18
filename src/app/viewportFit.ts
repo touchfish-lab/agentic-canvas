@@ -197,6 +197,23 @@ export function resolveSafeArea(
 
 export type ViewportFitOverlayEdge = 'left' | 'right' | 'top' | 'bottom' | 'top-right'
 
+/** 面板可能相对按钮绝对定位，按各自的实际边界参与适应和尺寸监听。 */
+export const FIT_OVERLAY_GROUPS = [
+  { edge: 'left', selector: '.floating-toolbar' },
+  { edge: 'right', selector: '.workbench-drawer' },
+  { edge: 'top', selector: '.shortcuts-hint-toast,.zoom-pill,.selection-toolbar' },
+  {
+    edge: 'top-right',
+    selector: '.health-capsule,.health-panel,.selbar-layout-popover,.selbar-more-popover',
+  },
+  {
+    edge: 'bottom',
+    selector:
+      '.canvas-command-bar,.canvas-minimap,.minimap-collapsed-btn,.change-receipt-bar,.change-receipt-review-panel',
+  },
+] as const
+export const FIT_OVERLAYS = FIT_OVERLAY_GROUPS.map(({ selector }) => selector).join(',')
+
 export interface ViewportFitOverlay {
   readonly bounds: BoundingBox
   readonly edge: ViewportFitOverlayEdge

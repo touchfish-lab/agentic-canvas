@@ -11,7 +11,6 @@ import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
 import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
-import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasElement, ConnectorElement, SceneElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import { validateSceneLayout, validateSceneSpec } from '../../canvas/layout/validate'
@@ -47,17 +46,6 @@ function invalid(call: ToolCall, path: string, message: string): ToolExecutionFa
     message,
     path,
   }
-}
-
-function boxesOverlap(a: CanvasElement, b: CanvasElement): boolean {
-  const boxA = computeBoundingBox(a.position, a.size)
-  const boxB = computeBoundingBox(b.position, b.size)
-  return (
-    boxA.x < boxB.x + boxB.width &&
-    boxA.x + boxA.width > boxB.x &&
-    boxA.y < boxB.y + boxB.height &&
-    boxA.y + boxA.height > boxB.y
-  )
 }
 
 interface ScenePlan {
@@ -119,6 +107,7 @@ function appendSequence(
   const dy = lines[0].position.y - layout.lanes[0].line.position.y
   const shifted = (el: CanvasElement) => ({ x: el.position.x + dx, y: el.position.y + dy })
   const sceneElement = { ...bounds, position: shifted(bounds) }
+  const projected = { ...document, [scene.id]: sceneElement }
   const updates = []
   const height = extra.length * sequenceRowHeight
   // 非整数缩放后整框拖动会产生亚像素偏移。
@@ -144,8 +133,11 @@ function appendSequence(
       !aligned(end, tail, height)
     )
       return invalid(call, '/sceneId', '角色列或生命线已变动，请先重排时序图')
+    const position = shifted(tail)
+    projected[end.id] = { ...end, position }
+    projected[previous.id] = { ...previous, size: line.size }
     updates.push(
-      { id: end.id, type: end.type, data: { position: shifted(tail) } },
+      { id: end.id, type: end.type, data: { position } },
       { id: previous.id, type: previous.type, data: { size: line.size } },
     )
   }
@@ -159,23 +151,18 @@ function appendSequence(
     },
     size: { ...sceneElement.size, height: height + clearance },
   }
-  const collision = all.find(
-    (el) =>
-      el.id !== scene.id &&
-      el.sceneId !== scene.id &&
-      el.type !== 'connector' &&
-      boxesOverlap(region, el),
-  )
+  const children = layout.rows
+    .slice(-extra.length)
+    .flat()
+    .map((el) => ({ ...el, sceneId: scene.id, position: shifted(el) }))
+  for (const el of children) projected[el.id] = el
+  const collision = sceneConflict(sceneElement, projected, region)
   if (collision)
     return invalid(
       call,
       '/appendMessages',
       '时序图下方与已有元素重叠，请先移开冲突元素 ' + collision.id,
     )
-  const children = layout.rows
-    .slice(-extra.length)
-    .flat()
-    .map((el) => ({ ...el, sceneId: scene.id, position: shifted(el) }))
   return { spec, sceneElement, children, oldChildren: [], updates }
 }
 

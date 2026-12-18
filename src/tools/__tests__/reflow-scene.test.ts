@@ -205,6 +205,67 @@ describe('reflow_scene', () => {
     expect(sceneConflict(frame, { ...document, [edge.id]: labeled })).toBe(labeled)
   })
 
+  it.each(['出框', '入框'])('%s连线允许直达端点，拒绝从框外折返穿过场景留白', (direction) => {
+    const frame = {
+      ...buildShapeElement({ x: 0, y: 0 }, 'rectangle'),
+      size: { width: 400, height: 300 },
+    }
+    const inner = { ...buildShapeElement(frame.position, 'rectangle'), sceneId: frame.id }
+    const outer = buildShapeElement({ x: 50, y: 410 }, 'rectangle')
+    const check = (edge: ReturnType<typeof buildConnectorElement>) =>
+      sceneConflict(frame, { [inner.id]: inner, [outer.id]: outer, [edge.id]: edge })
+    const outgoing = direction === '出框'
+    const direct = outgoing
+      ? buildConnectorElement(inner, outer, 'bottom', 'top')
+      : buildConnectorElement(outer, inner, 'top', 'bottom')
+    expect(check(direct)).toBeUndefined()
+    // 左锚点位于框边。线从左边离开后又穿过下方留白，没有触碰任何卡片。
+    const detour = outgoing
+      ? buildConnectorElement(inner, outer, 'left', 'right')
+      : buildConnectorElement(outer, inner, 'right', 'left')
+    expect(check(detour)).toBe(detour)
+  })
+
+  it('框外无关连线允许沿边通过，向内平移一像素就要拒绝', () => {
+    const frame = buildShapeElement({ x: 0, y: 0 }, 'rectangle')
+    const check = (y: number) => {
+      const left = buildShapeElement({ x: -300, y }, 'rectangle')
+      const right = buildShapeElement({ x: 300, y }, 'rectangle')
+      const edge = buildConnectorElement(left, right, 'right', 'left')
+      return sceneConflict(frame, { [left.id]: left, [right.id]: right, [edge.id]: edge })
+    }
+    expect(check(frame.size.height / 2)).toBeUndefined()
+    expect(check(frame.size.height / 2 - 1)?.type).toBe('connector')
+  })
+
+  it('左栏增高后框内留白盖住右栏的外部标签，预览和提交均拒绝', async () => {
+    const { registry, store, ctx } = setup()
+    const design = { phase: '设计', year: '2024', detail: '草图' }
+    const deliver = { phase: '交付', year: '2025', detail: '投产' }
+    const spec = { template: 'timeline', title: '计划', events: [design, deliver] }
+    const created = await registry.execute(call('create_scene', spec), ctx)
+    if (!created.ok) throw new Error(created.message)
+    const child = Object.values(store.getDocument().elements).find(
+      (el) => el.type === 'text' && el.text === deliver.detail,
+    )!
+    const outside = buildShapeElement({ x: 811, y: 520 }, 'rectangle', '跟进')
+    const edge = buildConnectorElement(child, outside, 'bottom', 'top', '投产跟进')
+    store.applyTransaction(buildUserCreateTransaction([outside, edge]))
+    const reflow = (events: typeof spec.events) =>
+      call('reflow_scene', { sceneId: child.sceneId, spec: { ...spec, events } })
+    expect((await registry.dryRun(reflow(spec.events), ctx)).kind).toBe('plan')
+    const before = store.getDocument()
+    const request = reflow([design, { ...design, year: '2024.6', detail: '打样' }, deliver])
+    const preview = await registry.dryRun(request, ctx)
+    expect(preview).toMatchObject({
+      kind: 'error',
+      error: { message: expect.stringContaining(edge.id) },
+    })
+    if (preview.kind !== 'error') throw new Error('应拒绝遮挡外部标签')
+    expect(await registry.execute(request, ctx)).toEqual(preview.error)
+    expect(store.getDocument()).toBe(before)
+  })
+
   it('分期时间线保留具名端点，重排后外部路径穿过新增阶段则拒绝', async () => {
     const { registry, store, ctx } = setup()
     const events = [

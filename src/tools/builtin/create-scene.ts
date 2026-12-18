@@ -237,24 +237,47 @@ function invalid(call: ToolCall, path: string, message: string): ToolExecutionFa
 export function sceneConflict(
   frame: CanvasElement,
   document: Readonly<Record<string, CanvasElement>>,
+  region = frame,
 ) {
   const elements = Object.values(document)
   return elements.find((el) => {
     if (el.type === 'scene' || el.sceneId === frame.id) return false
-    if (el.type !== 'connector') return overlaps(frame, el)
+    if (el.type !== 'connector') return overlaps(region, el)
     const from = document[el.fromId]
     const to = document[el.toId]
     if (!from || !to) return true
     const points = routeEdge(el, document)
     const label = el.text ? connectorLabelBox(resolveConnectorPath(el, points).mid, el.text) : null
-    // 跨场景的线必须能进出端点所在的框，只检查实际卡片。无关的线仍需避开整个场景。
-    const connected = from.sceneId === frame.id || to.sceneId === frame.id
-    const obstacles = connected ? elements : [frame]
-    return obstacles.some((node) => {
-      if (connected && (node.type === 'scene' || node.type === 'connector')) return false
+    const labelBox = label && { position: label, size: label }
+    const fromInside = from.sceneId === frame.id
+    const toInside = to.sceneId === frame.id
+    // 追加消息时，无关元素只需避开新增区域及首行标签的净空。
+    if (!fromInside && !toInside) {
+      return (
+        (labelBox && overlaps(region, labelBox)) ||
+        points.some((point, i) => i > 0 && crosses(points[i - 1]!, point, region))
+      )
+    }
+    if (fromInside !== toInside) {
+      if (labelBox && overlaps(frame, labelBox)) return true
+      // 从框内端点向外检查，只允许连续的出框路径。出框后即使只穿过留白也算冲突。
+      const outward = fromInside ? points : [...points].reverse()
+      const { position, size } = frame
+      const exit = outward.findIndex(
+        (p) =>
+          p.x < position.x ||
+          p.x > position.x + size.width ||
+          p.y < position.y ||
+          p.y > position.y + size.height,
+      )
+      if (exit >= 0 && outward.some((p, i) => i > exit && crosses(outward[i - 1]!, p, frame)))
+        return true
+    }
+    return elements.some((node) => {
+      if (node.type === 'scene' || node.type === 'connector') return false
       const endpoint = node === from || node === to
-      if (connected && !endpoint && (encloses(node, from) || encloses(node, to))) return false
-      if (label && overlaps(node, { position: label, size: label })) return true
+      if (!endpoint && (encloses(node, from) || encloses(node, to))) return false
+      if (labelBox && overlaps(node, labelBox)) return true
       return !endpoint && points.some((point, i) => i > 0 && crosses(points[i - 1]!, point, node))
     })
   })

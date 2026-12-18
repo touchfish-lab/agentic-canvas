@@ -1,10 +1,17 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { FIT_OVERLAYS } from '../../src/app/viewportFit'
 import { crosses, routeEdge, encloses } from '../../src/canvas/layout/spatial'
 import { createCanvasStore } from '../../src/canvas/store'
+import { boundingBoxCenter, computeElementBoundingBox } from '../../src/shared/geometry'
 import { createBuiltinToolRegistry } from '../../src/tools/builtin'
 import { createTempIdScope } from '../../src/tools/temp-id'
 import { ganttFixture } from '../../src/canvas/layout/__tests__/ganttFixture'
-import { ensureRightDrawerOpen, openSeededCanvasWorkspace } from '../helpers/workbench'
+import {
+  ensureRightDrawerOpen,
+  openBlankCanvasWorkspace,
+  openSeededCanvasWorkspace,
+  sendPromptInRightAgent,
+} from '../helpers/workbench'
 
 test.use({ reducedMotion: 'reduce' })
 
@@ -14,7 +21,7 @@ async function render(
   revised?:
     | Record<string, unknown>
     | ((ids: readonly string[]) => { toolName: string; input: Record<string, unknown> }),
-  options: { keepHint?: boolean; returnEdge?: string } = {},
+  options: { keepHint?: boolean; returnEdges?: readonly (readonly [string, string])[] } = {},
 ) {
   const store = createCanvasStore()
   const registry = createBuiltinToolRegistry()
@@ -45,21 +52,36 @@ async function render(
   const nodes = Object.values(map)
   const edges = nodes.filter((el) => el.type === 'connector')
   const layered = input.layout === 'layered-lr' || input.layout === 'layered-tb'
-  const flowEdges = new Set<string>()
-  const returnId = options.returnEdge && ctx.tempIds.bindings().get(options.returnEdge)
-  if (options.returnEdge) expect(returnId).toBeDefined()
   if (layered) {
     const supplied = (
-      input.elements as { kind: string; fromTempId: string; toTempId: string }[]
+      input.elements as { kind: string; tempId: string; fromTempId: string; toTempId: string }[]
     ).filter((el) => el.kind === 'connector')
+    expect(supplied.length).toBeGreaterThan(0)
+    if (!revised) expect(edges).toHaveLength(supplied.length)
     const bindings = ctx.tempIds.bindings()
+    const axis = input.layout === 'layered-lr' ? 'x' : 'y'
+    const backwards: [string, string][] = []
     for (const link of supplied) {
-      const fromId = bindings.get(link.fromTempId)!
-      const toId = bindings.get(link.toTempId)!
-      const edge = edges.find((edge) => edge.fromId === fromId && edge.toId === toId)
-      if (!edge) throw new Error('缺少数据流连线 ' + fromId + ' → ' + toId)
-      flowEdges.add(edge.id)
+      const id = bindings.get(link.tempId)
+      const edge = id && map[id]
+      if (!edge || edge.type !== 'connector') throw new Error('缺少数据流连线 ' + link.tempId)
+      expect(edge, link.tempId).toMatchObject({
+        id,
+        fromId: bindings.get(link.fromTempId),
+        toId: bindings.get(link.toTempId),
+      })
+      const from = map[edge.fromId]
+      const to = map[edge.toId]
+      if (from?.type !== 'shape' || to?.type !== 'shape')
+        throw new Error('数据流缺少端点卡片 ' + link.tempId)
+      // 文档中的业务方向由节点中心确定。折线出入锚点和浏览器视口都不参与判定。
+      const start = boundingBoxCenter(computeElementBoundingBox(from))
+      const end = boundingBoxCenter(computeElementBoundingBox(to))
+      const delta = end[axis] - start[axis]
+      if (delta < 0) backwards.push([from.text, to.text])
+      else expect(delta, from.text + ' → ' + to.text + ' 主轴未前进').toBeGreaterThan(0)
     }
+    expect(backwards, '仅允许指定的有向回边，且必须返回上游').toEqual(options.returnEdges ?? [])
   }
   if (
     input.layout === 'fishbone' ||
@@ -97,7 +119,7 @@ async function render(
       edges.length,
     )
     const issues = await page.evaluate(
-      ({ links, layout, returnId }) => {
+      (links) => {
         const cards = Array.from(
           document.querySelectorAll('.canvas-frame [data-layer="nodes"] [data-element-id]'),
           (el) => ({ id: el.getAttribute('data-element-id'), box: el.getBoundingClientRect() }),
@@ -111,12 +133,9 @@ async function render(
           const length = line.getTotalLength()
           const start = line.getPointAtLength(0).matrixTransform(matrix)
           const end = line.getPointAtLength(length).matrixTransform(matrix)
-          if (edge.checkDirection) {
-            const axis = layout === 'layered-lr' ? 'x' : 'y'
-            const delta = end[axis] - start[axis]
-            if (edge.id === returnId ? delta >= 0 : delta <= 0)
-              errors.push(edge.id + ' 主轴方向错误')
-          }
+          for (const endpoint of [edge.fromId, edge.toId])
+            if (!cards.some(({ id, box }) => id === endpoint && box.width > 0 && box.height > 0))
+              errors.push(edge.id + ' 端点未渲染 ' + endpoint)
           for (const { id, box } of cards) {
             if (id === edge.fromId || id === edge.toId) {
               const point = id === edge.fromId ? start : end
@@ -145,16 +164,7 @@ async function render(
         }
         return errors
       },
-      {
-        links: edges.map(({ id, fromId, toId }) => ({
-          id,
-          fromId,
-          toId,
-          checkDirection: flowEdges.has(id),
-        })),
-        layout: input.layout,
-        returnId,
-      },
+      edges.map(({ id, fromId, toId }) => ({ id, fromId, toId })),
     )
     expect(issues).toEqual([])
   }
@@ -406,42 +416,104 @@ test('V3新增11 十二个事件按实际阶段分栏，脚注与标题不相交
     expect(bounds[year!]!.left).toBeGreaterThan(bounds[phase!]!.left)
     expect(bounds[year!]!.right).toBeLessThan(bounds[phase!]!.right)
   }
-  await expectUnobstructed(page)
+  await expectUnobstructed(page, '.canvas-minimap', '.canvas-command-bar.is-docked')
+  await page.keyboard.press('Control+a')
+  await expectUnobstructed(page, '.selection-toolbar')
+  await page.getByTestId('selection-layout-toggle').click()
+  await expectUnobstructed(page, '.selection-toolbar', '.selbar-layout-popover')
+  await page.getByTestId('selection-layout-toggle').click()
   await page.setViewportSize({ width: 1024, height: 800 })
   await ensureRightDrawerOpen(page)
-  await expectUnobstructed(page)
+  await expectUnobstructed(page, '.workbench-drawer', '.canvas-minimap')
+  await page.getByTestId('selection-more-toggle').click()
+  await expectUnobstructed(page, '.workbench-drawer', '.selection-toolbar', '.selbar-more-popover')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('selection-toolbar')).toBeHidden()
+  await page.getByTestId('minimap-toggle-btn').click()
+  await expectUnobstructed(
+    page,
+    '.workbench-drawer',
+    '.minimap-collapsed-btn',
+    '.canvas-command-bar.is-collapsed',
+  )
+  // 助手抽屉与指令栏共用输入区，展开底部输入时会收起抽屉。
+  await page.getByTestId('command-bar-expand-pill').click()
+  await expect(page.getByTestId('right-workbench')).toBeHidden()
+  const multiline = page.getByTestId('command-bar-expand-btn')
+  await multiline.click()
+  await expect(multiline).toHaveAttribute('aria-pressed', 'true')
+  await expectUnobstructed(page, '.minimap-collapsed-btn', '.canvas-command-bar.is-docked')
+  await page.getByTestId('minimap-toggle-btn').click()
+  await expectUnobstructed(page, '.canvas-minimap', '.canvas-command-bar.is-docked')
+  await multiline.click()
+  await page.getByTestId('command-bar-collapse-btn').click()
+  await expectUnobstructed(page, '.canvas-minimap', '.canvas-command-bar.is-collapsed')
+  await ensureRightDrawerOpen(page)
+  await expectUnobstructed(page, '.workbench-drawer', '.canvas-minimap')
   await inspect(page, info, 'timeline')
 })
 
-async function expectUnobstructed(page: Page) {
+async function expectUnobstructed(page: Page, ...required: string[]) {
+  await expect(page.getByTestId('zoom-fit-btn')).toHaveClass(/active/)
   await expect
     .poll(() =>
-      page.evaluate(() => {
-        const overlays = Array.from(
-          document.querySelectorAll(
-            '.shortcuts-hint-toast,.health-capsule,.canvas-minimap,.minimap-collapsed-btn,.workbench-drawer,.floating-toolbar,.zoom-pill,.canvas-command-bar,.selection-toolbar,.change-receipt-bar',
-          ),
-          (node) => node.getBoundingClientRect(),
-        )
-        const content = document.querySelectorAll(
-          '.canvas-frame [data-element-id],.canvas-frame [data-role="connector-label-group"],.canvas-frame [data-role="connector-line"]',
-        )
-        if (!content.length) return -1
-        let area = 0
-        for (const node of content) {
-          const a = node.getBoundingClientRect()
-          for (const b of overlays)
-            area +=
-              Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
-              Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
-        }
-        return area
-      }),
+      page.evaluate(
+        ({ selectors, required }) => {
+          const moving = document.querySelectorAll(
+            selectors + ',.workbench-slot,.canvas-frame,.canvas-reveal',
+          )
+          for (const node of moving)
+            if (
+              node
+                .getAnimations()
+                .some(
+                  (animation) =>
+                    animation.playState === 'running' &&
+                    animation.effect?.getTiming().iterations !== Infinity,
+                )
+            )
+              return ['等待适应和浮层动画结束']
+          const stage = document.querySelector('.canvas-stage')!.getBoundingClientRect()
+          const overlays = Array.from(document.querySelectorAll(selectors), (node) => ({
+            node,
+            box: node.getBoundingClientRect(),
+          })).filter(({ box }) => box.width > 0 && box.height > 0)
+          // 独立指定本步应出现的控件，防止浮层选择器漏项或面板未展开时空跑。
+          const errors: string[] = []
+          for (const selector of ['.floating-toolbar', '.zoom-pill', ...required]) {
+            if (!overlays.some(({ node }) => node.matches(selector) && node.checkVisibility()))
+              errors.push('未测到可见浮层 ' + selector)
+          }
+          const content = document.querySelectorAll(
+            '.canvas-frame [data-element-id],.canvas-frame [data-role="element-label"],.canvas-frame [data-role="connector-label-group"],.canvas-frame [data-role="connector-line"]',
+          )
+          if (!content.length) errors.push('缺少图表内容')
+          for (const node of content) {
+            const a = node.getBoundingClientRect()
+            const id = node.closest('[data-element-id]')?.getAttribute('data-element-id')
+            if (
+              a.left < stage.left ||
+              a.right > stage.right ||
+              a.top < stage.top ||
+              a.bottom > stage.bottom
+            )
+              errors.push(id + ' 超出舞台')
+            // 直接比较边界，宽或高为零的水平、垂直 SVG 线也能检出遮挡。
+            for (const { node: overlay, box: b } of overlays)
+              if (a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom)
+                errors.push(id + ' 与 ' + overlay.className + ' 相交')
+          }
+          return errors
+        },
+        { selectors: FIT_OVERLAYS, required },
+      ),
     )
-    .toBe(0)
+    .toEqual([])
 }
 
 test('V3新增12 登录回环适应后避开延迟出现、展开和关闭的体检胶囊', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.setViewportSize({ width: 1024, height: 800 })
   const labels = await render(
     page,
@@ -482,22 +554,56 @@ test('V3新增12 登录回环适应后避开延迟出现、展开和关闭的体
   const capsule = page.getByTestId('health-capsule')
   await expect(capsule).toBeHidden()
   await expect(page.getByTestId('shortcuts-hint-toast')).toBeVisible()
-  await expectUnobstructed(page)
+  await expect(page.locator('.canvas-frame [data-role="connector-line"]')).toHaveCount(7)
+  await expect(page.locator('.canvas-frame [data-role="connector-label-group"]')).toHaveCount(4)
+  await expectUnobstructed(page, '.shortcuts-hint-toast')
   await page.getByTestId('shortcuts-hint-close').click()
   await expect(capsule).toBeVisible()
-  await expectUnobstructed(page)
-  await page.getByTestId('health-capsule-expand').click()
-  await expect(page.getByTestId('health-panel')).toBeVisible()
-  await expectUnobstructed(page)
+  const toggle = page.getByTestId('health-capsule-expand')
+  await expectUnobstructed(page, '.health-capsule:not(.is-expanded)')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expectUnobstructed(page, '.health-capsule.is-expanded', '.health-panel')
   await page.screenshot({ path: info.outputPath('capsule-expanded.png') })
-  await page.getByTestId('health-capsule-expand').click()
+  await toggle.click()
+  await expect(page.getByTestId('health-panel')).toBeHidden()
+  await expectUnobstructed(page, '.health-capsule:not(.is-expanded)')
   await ensureRightDrawerOpen(page)
-  await expect(capsule).toBeVisible()
-  await expectUnobstructed(page)
+  await expectUnobstructed(page, '.workbench-drawer', '.health-capsule:not(.is-expanded)')
+  await toggle.click()
+  await expectUnobstructed(
+    page,
+    '.workbench-drawer',
+    '.health-capsule.is-expanded',
+    '.health-panel',
+  )
+  const panel = await capsule.boundingBox()
+  const drawer = await page.getByTestId('right-workbench').boundingBox()
+  expect(panel!.x + panel!.width).toBeLessThanOrEqual(drawer!.x)
+  await page.screenshot({ path: info.outputPath('capsule-expanded-drawer.png') })
   await page.getByTestId('health-capsule-dismiss').click()
   await expect(capsule).toBeHidden()
+  await expectUnobstructed(page, '.workbench-drawer')
+  await page.getByTestId('drawer-close-btn').click()
+  await expect(page.getByTestId('right-workbench')).toBeHidden()
   await expectUnobstructed(page)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await inspect(page, info, 'login')
+})
+
+test('适应中展开与收起改动回执，图表避开独立定位的详情面板', async ({ page }) => {
+  await openBlankCanvasWorkspace(page)
+  await page.getByTestId('shortcuts-hint-close').click()
+  await sendPromptInRightAgent(page, '生成示例流程图')
+  const toggle = page.getByTestId('change-receipt-review-toggle')
+  await expect(toggle).toBeVisible()
+  // 首次生成自动进入内容适应。点击舞台上的缩放按钮会主动关闭回执。
+  await expectUnobstructed(page, '.change-receipt-bar')
+  await toggle.click()
+  await expectUnobstructed(page, '.change-receipt-bar', '.change-receipt-review-panel')
+  await toggle.click()
+  await expect(page.getByTestId('change-receipt-review-panel')).toBeHidden()
+  await expectUnobstructed(page, '.change-receipt-bar')
 })
 
 test('V2回归01 长二级节点保留多行行动与首月指标', async ({ page }, info) => {
@@ -844,7 +950,7 @@ const flows = [
       [7, 9, 'degrade'],
       [9, 4, 'rebuild'],
     ],
-    returnEdge: 'tmp-link-10',
+    returnEdges: [['Rollback', 'Build Docker image']] as const,
   },
 ]
 for (const flow of flows) {
@@ -866,7 +972,7 @@ for (const flow of flows) {
         ],
       },
       undefined,
-      { returnEdge: flow.returnEdge },
+      { returnEdges: flow.returnEdges },
     )
     await expect(labels).toHaveCount(flow.nodes.length)
     if (flow.name.startsWith('V2拓展16'))

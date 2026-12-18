@@ -269,6 +269,21 @@ describe('时序场景的真实事务', () => {
     expect(store.getDocument()).toBe(before)
   })
 
+  it('追加消息时检查新增区域内的外部连线，冲突时保留原消息与生命线', async () => {
+    const { store, scene, panelDeps, append } = await setup()
+    const y = scene.position.y + scene.size.height + 40
+    const left = buildTextElement({ x: -400, y }, '来源')
+    const right = buildTextElement({ x: scene.position.x + scene.size.width + 100, y }, '去向')
+    const edge = buildConnectorElement(left, right, 'right', 'left')
+    store.applyTransaction(buildUserCreateTransaction([left, right, edge]))
+    const before = store.getDocument()
+    const plan = await panelDeps.dryRunTool!(append, 'append')
+    if (plan.kind !== 'error') throw new Error('应拒绝穿过新增消息区的连线')
+    expect(plan.error.message).toContain(edge.id)
+    expect(await panelDeps.executeTool(append, 'append')).toEqual(plan.error)
+    expect(store.getDocument()).toBe(before)
+  })
+
   it('二轮仅延伸生命线和新增步骤，保留首轮及外部引用，支持整轮撤销和重做', async () => {
     const { store, scene, panelDeps, append } = await setup()
     const initial = Object.values(store.getDocument().elements)
