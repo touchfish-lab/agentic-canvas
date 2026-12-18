@@ -645,3 +645,273 @@ describe('useAgentHarness 租约接线', () => {
     expect(resumed[1]?.result).toMatchObject({ ok: true, summary: 'inspect_canvas 已执行' })
   })
 })
+
+describe('#363 中止后的恢复', () => {
+  it('切换时同步保存一笔事务，旧响应不能继续写，重新打开重试只补缺失操作', async () => {
+    let release!: () => void
+    const block = new Promise<void>((r) => {
+      release = r
+    })
+    let attempts = 0
+    const runtime: AgentRuntime = {
+      async *converse() {
+        const n = ++attempts
+        const episode = 'ep' + n
+        yield { kind: 'episode-started', episode }
+        yield {
+          kind: 'tool-call',
+          episode,
+          call: {
+            toolName: 'create_elements',
+            callId: 'first' + n,
+            input: n === 1 ? { a: 1, b: 2 } : { b: 2, a: 1 },
+          },
+        }
+        if (n === 1) await block
+        yield {
+          kind: 'tool-call',
+          episode,
+          call: { toolName: 'create_elements', callId: 'next' + n, input: { a: 3 } },
+        }
+        yield { kind: 'turn-done' }
+      },
+      resume: () => {},
+      tools: () => [],
+    }
+    const execute = vi.fn(
+      async (call: ToolCall, episode: string): Promise<ToolExecutionResult> => ({
+        ok: true,
+        toolName: call.toolName,
+        callId: call.callId,
+        affectedIds: [call.callId],
+        transaction: {
+          id: 'tx' + call.callId,
+          episode,
+          origin: 'agent',
+          actorId: 'agent',
+          hlc: { physical: 1, counter: 0 },
+          operations: [{ kind: 'delete', elementId: call.callId }],
+        },
+      }),
+    )
+    const deps = createDeps(runtime, execute)
+    const first = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    let running!: Promise<void>
+    await act(async () => {
+      running = first.result.current.send('接着画图')
+    })
+    await waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
+    first.unmount()
+    const view = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    expect(view.result.current.entries.at(-1)).toMatchObject({
+      kind: 'error',
+      message: expect.stringContaining('已应用 1 个事务'),
+      retryable: true,
+    })
+    expect(view.result.current.canRetry).toBe(true)
+    await act(async () => {
+      release()
+      await running
+      await view.result.current.retry()
+    })
+    expect(execute.mock.calls.map(([call]) => call.callId)).toEqual(['first1', 'next2'])
+    const events = new AgentSession(CANVAS_ID).events()
+    expect(events.filter((e) => e.kind === 'turn').map((e) => e.status)).toEqual([
+      'interrupted',
+      'finished',
+    ])
+    expect(
+      events.filter((e) => e.kind === 'tool-result' && e.result.ok && e.result.transaction),
+    ).toHaveLength(2)
+    await act(() => view.result.current.send('新要求'))
+    expect(execute).toHaveBeenCalledTimes(4)
+  })
+  it.each(['请求中止', '主动取消', '超时'])('%s 后终态可重开', async (reason) => {
+    if (reason === '超时') vi.useFakeTimers()
+    let release!: () => void
+    const block = new Promise<void>((r) => {
+      release = r
+    })
+    const runtime: AgentRuntime = {
+      async *converse() {
+        yield { kind: 'episode-started', episode: 'e' }
+        if (reason === '请求中止') throw new DOMException('请求中止', 'AbortError')
+        await block
+        yield { kind: 'turn-done' }
+      },
+      resume: () => {},
+      tools: () => [],
+    }
+    const eventsAtDeadline: string[] = []
+    const deps: AgentPanelDeps = {
+      ...createDeps(runtime, neverCalledTool()),
+      plugins: [
+        {
+          name: 'observe-deadline',
+          onEvent(event) {
+            if (event.kind === 'guard-triggered') eventsAtDeadline.push('guard-' + event.reason)
+            if (event.kind === 'turn-finished') eventsAtDeadline.push('finish-' + event.stopReason)
+            if (event.kind === 'turn-aborted' || event.kind === 'turn-failed')
+              eventsAtDeadline.push(event.kind)
+          },
+        },
+      ],
+      maxTurnDurationMs: reason === '超时' ? 10 : 10000,
+    }
+    const view = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    let pending!: Promise<void>
+    await act(async () => {
+      pending = view.result.current.send('继续画图')
+    })
+    if (reason === '主动取消') act(() => view.result.current.stop())
+    if (reason === '超时') {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9)
+        expect(eventsAtDeadline).toEqual([])
+      })
+      expect(view.result.current.busy).toBe(true)
+      expect(new AgentSession(CANVAS_ID).events().filter((e) => e.kind === 'turn')).toHaveLength(0)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      vi.useRealTimers()
+    }
+    await act(async () => {
+      release()
+      await pending
+    })
+    if (reason === '超时') {
+      expect(eventsAtDeadline).toEqual(['guard-max_duration', 'finish-max_duration'])
+      expect(view.result.current.lastStopReason).toBe('max_duration')
+      const events = new AgentSession(CANVAS_ID).events()
+      expect(events.filter((e) => e.kind === 'turn')).toMatchObject([
+        { status: 'failed', stopReason: 'max_duration' },
+      ])
+      expect(events.filter((e) => e.kind === 'error')).toMatchObject([
+        {
+          message: expect.stringContaining('生成超时，已停止，本轮已应用 0 个事务'),
+          retryable: true,
+        },
+      ])
+    }
+    view.unmount()
+    const restored = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    expect(restored.result.current.entries.at(-1)).toMatchObject({
+      kind: 'error',
+      retryable: true,
+      message: expect.stringContaining(reason === '主动取消' ? '已取消' : reason),
+    })
+    expect(restored.result.current.canRetry).toBe(true)
+  })
+})
+
+it('部分重发 A+B 中的 A 并新增 C，真实 store 只增加一笔创建 C 的事务', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  let attempt = 0
+  const runtime: AgentRuntime = {
+    async *converse() {
+      const n = ++attempt
+      const episode = 'episode' + n
+      yield { kind: 'episode-started', episode }
+      yield {
+        kind: 'tool-call',
+        episode,
+        call: {
+          toolName: 'create_elements',
+          callId: 'call' + n,
+          input: {
+            elements: (n === 1 ? ['A', 'B'] : ['A', 'C']).map((text, i) => ({
+              tempId: 'tmp-' + n + '-' + i,
+              text,
+              kind: 'text',
+              size: { width: 100, height: 60 },
+              position: { x: text === 'A' ? 0 : 200 * n, y: 100 },
+            })),
+          },
+        },
+      }
+      if (n === 1) throw new Error('连接中断')
+      yield { kind: 'turn-done' }
+    },
+    resume: () => {},
+    tools: () => [],
+  }
+  const deps = { ...panelDeps, runtime }
+  const view = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  await act(() => view.result.current.send('补充卡片'))
+  expect(store.getSnapshot().transactions).toHaveLength(1)
+  expect(view.result.current.entries.at(-1)).toMatchObject({
+    kind: 'error',
+    appliedTransactions: 1,
+  })
+  const saved = new AgentSession(CANVAS_ID).events()
+  expect(saved.filter((e) => e.kind === 'error')).toEqual([
+    expect.objectContaining({ appliedTransactions: 1 }),
+  ])
+  await act(() => view.result.current.retry())
+  expect(store.getSnapshot().transactions).toHaveLength(2)
+  expect(store.getSnapshot().transactions[1]?.operations).toHaveLength(1)
+  expect(
+    Object.values(store.getDocument().elements)
+      .map((el) => ('text' in el ? el.text : ''))
+      .sort(),
+  ).toEqual(['A', 'B', 'C'])
+})
+
+it('#363 重试只回传已有结果再断网时，本轮不累计旧事务', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  let attempt = 0
+  const runtime: AgentRuntime = {
+    async *converse() {
+      const episode = 'try-' + ++attempt
+      yield { kind: 'episode-started', episode }
+      const call = {
+        toolName: 'create_elements',
+        callId: episode,
+        input: {
+          elements: [
+            {
+              tempId: 'tmp-' + attempt,
+              kind: 'text',
+              text: '只写一次',
+              position: { x: 0, y: 0 },
+              size: { width: 160, height: 60 },
+            },
+          ],
+        },
+      }
+      yield { kind: 'tool-call', episode, call }
+      yield {
+        kind: 'error',
+        error: { code: 'network_error', message: '网络中断', retryable: true },
+      }
+      yield { kind: 'turn-done' }
+    },
+    resume: () => {},
+    tools: () => [],
+  }
+  const deps = { ...panelDeps, runtime }
+  const view = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  await act(() => view.result.current.send('画出一步'))
+  await act(() => view.result.current.retry())
+  await act(() => view.result.current.retry())
+  expect(store.getSnapshot().transactions).toHaveLength(1)
+  const events = new AgentSession(CANVAS_ID).events()
+  expect(events.filter((e) => e.kind === 'turn').map((e) => e.status)).toEqual([
+    'failed',
+    'failed',
+    'failed',
+  ])
+  expect(events.filter((e) => e.kind === 'error').map((e) => e.appliedTransactions)).toEqual([
+    1, 0, 0,
+  ])
+  view.unmount()
+  const restored = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  expect(
+    restored.result.current.entries
+      .filter((e) => e.kind === 'error')
+      .map((e) => e.appliedTransactions),
+  ).toEqual([1, 0, 0])
+})

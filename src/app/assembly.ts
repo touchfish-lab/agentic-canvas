@@ -114,7 +114,15 @@ export function createAppAssembly(
         turns.set(event.turnId, { flow, before: store.getDocument(), scope, mentionedIds: ids })
       } else if (event.kind === 'episode-started') {
         const turn = turns.get(event.turnId)
-        if (turn) episodes.set(event.episode, turn)
+        if (turn) {
+          episodes.set(event.episode, turn)
+          // 即使第一个工具尚未到达，也要用开工文档拦住切换后的迟到调用。
+          if (!episodeDocuments.has(event.episode)) {
+            episodeDocuments.set(event.episode, turn.before)
+            if (episodeDocuments.size > MAX_TEMP_ID_SCOPES)
+              episodeDocuments.delete(episodeDocuments.keys().next().value!)
+          }
+        }
       } else if (
         event.kind === 'turn-finished' ||
         event.kind === 'turn-aborted' ||
@@ -158,11 +166,11 @@ export function createAppAssembly(
    * (切换/关闭画布、撤销),后续工具调用直接中止——否则会把 A 画布的工具事务写进 B。
    */
   const episodeDocuments = new Map<string, ReturnType<CanvasStore['getDocument']>>()
-  const storePortFor = (episode: string): ToolStorePort => ({
+  const storePortFor = (episode: string, initial = store.getDocument()): ToolStorePort => ({
     apply: (transaction) => {
       const current = store.getDocument()
       const anchor = episodeDocuments.get(episode)
-      if (anchor !== undefined && anchor !== current) {
+      if ((anchor ?? initial) !== current) {
         throw new ToolExecutionAbort('画布已切换或已被重置,本轮工具执行已中止')
       }
       if (anchor === undefined) episodeDocuments.set(episode, current)
@@ -202,23 +210,37 @@ export function createAppAssembly(
     return scope
   }
 
+  const stale = (episode: string) =>
+    episodeDocuments.has(episode) && episodeDocuments.get(episode) !== store.getDocument()
+  const rejected = (call: Parameters<AgentPanelDeps['executeTool']>[0]) =>
+    ({
+      ok: false,
+      code: 'execution_failed',
+      callId: call.callId,
+      toolName: call.toolName,
+      message: '画布已切换或已被重置,本轮工具执行已中止',
+    }) as const
   /** 面板只依赖这个回调:执行一次工具调用,并把结果交回面板 resume。 */
   const executeTool: AgentPanelDeps['executeTool'] = (call, episode) =>
-    registry.execute(call, {
-      actorId: AGENT_ACTOR_ID,
-      episode,
-      store: storePortFor(episode),
-      tempIds: tempIdsFor(episode),
-    })
+    stale(episode)
+      ? Promise.resolve(rejected(call))
+      : registry.execute(call, {
+          actorId: AGENT_ACTOR_ID,
+          episode,
+          store: storePortFor(episode),
+          tempIds: tempIdsFor(episode),
+        })
 
   /** 试算路径:在 Dry-Run 确认模式下产出计划变更清单而不写 store。 */
   const dryRunTool: AgentPanelDeps['dryRunTool'] = (call, episode) =>
-    registry.dryRun(call, {
-      actorId: AGENT_ACTOR_ID,
-      episode,
-      store: storePortFor(episode),
-      tempIds: tempIdsFor(episode),
-    })
+    stale(episode)
+      ? Promise.resolve({ kind: 'error' as const, error: rejected(call) })
+      : registry.dryRun(call, {
+          actorId: AGENT_ACTOR_ID,
+          episode,
+          store: storePortFor(episode),
+          tempIds: tempIdsFor(episode),
+        })
 
   // 引用定位 → 画布 highlight/focus 瞬态(D13:不入持久化,渲染层消费)
   const onHighlight: AgentPanelDeps['onHighlight'] = (ids) => {

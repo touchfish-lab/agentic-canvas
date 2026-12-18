@@ -340,6 +340,9 @@ const ErrorEntry = memo(function ErrorEntry({
               <span className="error-detail">{failure.detailLine}</span>
             </>
           )}
+          {entry.appliedTransactions !== undefined && (
+            <span>本轮已应用 {entry.appliedTransactions} 个事务。</span>
+          )}
           {(showSettings || failure !== null || showRetry) && (
             <div className="error-actions">
               {showSettings && (
@@ -842,8 +845,7 @@ function AgentPanelView({
     // 放到下一拍,避免在 effect 同步 setState 触发级联渲染
     const timer = window.setTimeout(() => {
       setThreadOpen(true)
-      void send(externalPrompt.text, externalPrompt.images ?? [])
-      onExternalPromptConsumed?.()
+      void send(externalPrompt.text, externalPrompt.images ?? [], onExternalPromptConsumed)
     }, 0)
     return () => window.clearTimeout(timer)
   }, [externalPrompt, queueBlocked, send, onExternalPromptConsumed])

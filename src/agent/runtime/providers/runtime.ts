@@ -81,6 +81,12 @@ function toolResultContent(result: ToolExecutionResult): string {
   const summary = result.summary ?? '已完成'
   if (!output || typeof output !== 'object') return summary
   // 同轮下一步需要看到实际改动和纠偏结果，才能对照原指令确认范围。
+  if ('replayedIds' in output)
+    return (
+      summary +
+      '\n' +
+      JSON.stringify({ affectedIds: result.affectedIds, replayedIds: output.replayedIds })
+    )
   if ('actualNonMentionedElements' in output || 'roadmapLinks' in output) {
     return summary + '\n' + JSON.stringify({ affectedIds: result.affectedIds, ...output })
   }

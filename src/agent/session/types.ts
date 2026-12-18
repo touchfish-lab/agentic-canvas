@@ -38,6 +38,7 @@ export type AgentSessionEvent =
       readonly kind: 'error'
       readonly message: string
       readonly retryable: boolean
+      readonly appliedTransactions?: number
     })
   | (BaseEvent & { readonly kind: 'episode'; readonly episode: string })
   | (BaseEvent & {
@@ -124,6 +125,7 @@ export type AgentSessionEventInput =
       readonly turnId: string
       readonly message: string
       readonly retryable: boolean
+      readonly appliedTransactions?: number
     }
   | { readonly kind: 'episode'; readonly turnId: string; readonly episode: string }
   | {

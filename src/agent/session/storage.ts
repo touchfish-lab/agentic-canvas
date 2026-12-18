@@ -70,7 +70,14 @@ function isEvent(value: unknown): value is AgentSessionEvent {
         isToolCall(value.call) && isRecord(value.result) && typeof value.result.ok === 'boolean'
       )
     case 'error':
-      return typeof value.message === 'string' && typeof value.retryable === 'boolean'
+      return (
+        typeof value.message === 'string' &&
+        typeof value.retryable === 'boolean' &&
+        (value.appliedTransactions === undefined ||
+          (typeof value.appliedTransactions === 'number' &&
+            Number.isSafeInteger(value.appliedTransactions) &&
+            value.appliedTransactions >= 0))
+      )
     case 'episode':
       return typeof value.episode === 'string'
     case 'context':

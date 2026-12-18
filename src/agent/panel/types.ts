@@ -99,6 +99,7 @@ export type ChatEntry =
       readonly turnId?: string
       readonly message: string
       readonly retryable: boolean
+      readonly appliedTransactions?: number
     }
 
 /** 执行记录条目(视图模型,渲染时按 episode 分组)。 */
