@@ -556,7 +556,9 @@ for (const action of ['确认', '取消', '超时']) {
       Object.entries(elements).filter(([id]) => !approve || id !== 'edge0'),
     )
     const reply = page.getByTestId('right-workbench').locator('.agent-text').last()
-    // 从作出决定起，共用一个真实时间预算检查持久化、提示和输入恢复。
+    // 触发动作消耗真实预算，耗尽时不得再试一次。
+    const remaining = 2000 - (performance.now() - started)
+    expect(remaining).toBeGreaterThan(0)
     await expect
       .poll(
         async () => ({
@@ -565,7 +567,7 @@ for (const action of ['确认', '取消', '超时']) {
               .filter((k) => k.startsWith('ac::agent::session::'))
               .flatMap((k) => JSON.parse(localStorage.getItem(k)!))
               .filter((e) => e.kind === 'turn')
-              .map((e) => e.status),
+              .map((e) => [e.status, e.stopReason]),
           ),
           guard: await guard.count(),
           reply: await reply.allTextContents(),
@@ -575,10 +577,10 @@ for (const action of ['确认', '取消', '超时']) {
             .evaluateAll((fields) => fields.some((el) => !el.matches(':disabled,[readonly]'))),
           elements: await stored(),
         }),
-        { intervals: [30, 60, 100], timeout: Math.max(1, 2000 - (performance.now() - started)) },
+        { intervals: [30, 60, 100], timeout: remaining },
       )
       .toEqual({
-        turns: [approve ? 'finished' : 'failed'],
+        turns: [approve ? ['finished', 'completed'] : ['failed', 'error']],
         guard: 0,
         stop: 0,
         editable: true,

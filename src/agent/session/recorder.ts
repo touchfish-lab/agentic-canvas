@@ -180,7 +180,11 @@ export class SessionRecorder implements HarnessPlugin {
         this.session.append({
           kind: 'turn',
           turnId: event.turnId,
-          status: event.stopReason === 'error' ? 'failed' : 'finished',
+          status:
+            event.stopReason === 'error' || event.stopReason === 'loop_detected'
+              ? 'failed'
+              : 'finished',
+          ...(event.stopReason === undefined ? {} : { stopReason: event.stopReason }),
         })
         this.session.flush()
         break

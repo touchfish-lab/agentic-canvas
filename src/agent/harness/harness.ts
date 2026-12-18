@@ -32,6 +32,24 @@ async function* emptyEvents(): AsyncIterable<HarnessEvent> {
   // 空输入不产生任何事件
 }
 
+// 每轮独立计数。两个执行入口共用同一判定，成功、错误变化均结束之前的连续序列。
+function createLoopGuard(limit: number) {
+  let previous: string | null = null
+  let count = 0
+  return (
+    call: ToolCall,
+    result: ToolExecutionResult,
+    decision: ReturnType<ReturnType<typeof turnConvergence>>,
+  ): string | null => {
+    const signature = toolErrorSignature(call, result)
+    count = signature === null ? 0 : signature === previous ? count + 1 : 1
+    previous = signature
+    if (decision.stop) return decision.reason
+    if (count < limit || result.ok) return null
+    return `连续 ${count} 次触发相同工具错误（${call.toolName}: ${result.message}），已自动熔断并停止本轮执行`
+  }
+}
+
 let turnSeq = 0
 
 function createTurnId(): string {
@@ -521,8 +539,7 @@ export class AgentHarness {
       let requestSteps = 0
       let toolCallsCount = 0
       let converseHadError = false
-      let consecutiveErrorSig: string | null = null
-      let consecutiveErrorCount = 0
+      const loopGuard = createLoopGuard(this.maxConsecutiveToolErrors)
       const convergence = turnConvergence()
 
       for await (const event of runtime.converse({
@@ -661,24 +678,7 @@ export class AgentHarness {
               return
             }
 
-            const errorSig = toolErrorSignature(effectiveCall, result)
-            if (errorSig === null) {
-              consecutiveErrorSig = null
-              consecutiveErrorCount = 0
-            } else if (errorSig === consecutiveErrorSig) {
-              consecutiveErrorCount += 1
-            } else {
-              consecutiveErrorSig = errorSig
-              consecutiveErrorCount = 1
-            }
-
-            let reasonMsg: string | null = null
-            if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
-              const errMessage = result.ok ? '' : result.message
-              reasonMsg = decision.stop
-                ? decision.reason
-                : `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
-            }
+            const reasonMsg = loopGuard(effectiveCall, result, decision)
             if (this.isSelectionApproval(effectiveCall)) {
               runtime.resume(event.call.callId, decision.result)
               yield* this.finishWithApproval(
@@ -830,8 +830,7 @@ export class AgentHarness {
       const verifyFlow = this.flowReceipt?.(episode) !== undefined
       let compactionSignature: string | undefined
       let step = 0
-      let consecutiveErrorSig: string | null = null
-      let consecutiveErrorCount = 0
+      const loopGuard = createLoopGuard(this.maxConsecutiveToolErrors)
       const convergence = turnConvergence()
       let latestContext = turnContext
 
@@ -1065,17 +1064,6 @@ export class AgentHarness {
                 return
               }
 
-              const errorSig = toolErrorSignature(effectiveCall, result)
-              if (errorSig === null) {
-                consecutiveErrorSig = null
-                consecutiveErrorCount = 0
-              } else if (errorSig === consecutiveErrorSig) {
-                consecutiveErrorCount += 1
-              } else {
-                consecutiveErrorSig = errorSig
-                consecutiveErrorCount = 1
-              }
-
               const nextContext = this.context?.(this.lastInput?.mentionedIds)
               if (nextContext !== undefined) {
                 latestContext = nextContext
@@ -1085,12 +1073,7 @@ export class AgentHarness {
               runtime.resume(event.call.callId, decision.result)
               if (this.isSelectionApproval(effectiveCall)) approval = result
 
-              if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
-                const errMessage = result.ok ? '' : result.message
-                loopDetectedMessage = decision.stop
-                  ? decision.reason
-                  : `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
-              }
+              loopDetectedMessage = loopGuard(effectiveCall, result, decision)
               break
             }
             case 'step-done':

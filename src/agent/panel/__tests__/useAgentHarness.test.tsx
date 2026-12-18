@@ -66,7 +66,7 @@ afterEach(() => {
 })
 
 describe.each(['converse', 'step'])('%s 选区审批结束', (kind) => {
-  it.each(['timeout', 'late', 'changed', 'cancel', 'approved', 'unverified'])(
+  it.each(['timeout', 'late', 'changed', 'cancel', 'approved', 'unverified', 'guard'])(
     '%s 在决定后立即返回且不继续后续写入',
     async (mode) => {
       let fingerprint = 'before'
@@ -125,14 +125,20 @@ describe.each(['converse', 'step'])('%s 选区审批结束', (kind) => {
             : {}),
         }))
       }
+      const guarded = mode === 'guard'
+      const order: string[] = []
       const stops: string[] = []
       let reply = ''
       const deps: AgentPanelDeps = {
         ...createDeps(runtime, executeTool),
+        ...(guarded ? { maxConsecutiveToolErrors: 1 } : {}),
         plugins: [
           {
             name: 'observe-approval',
             onEvent(event) {
+              if (event.kind === 'guard-triggered') order.push(event.reason)
+              if (event.kind === 'text-done' || event.kind === 'turn-finished')
+                order.push(event.kind)
               if (event.kind === 'turn-finished') stops.push(event.stopReason ?? '')
               if (event.kind === 'text-delta') reply += event.text
             },
@@ -170,7 +176,7 @@ describe.each(['converse', 'step'])('%s 选区审批结束', (kind) => {
           } else if (mode === 'late') {
             vi.setSystemTime(Date.now() + 30_001)
             result.current.approvePendingTool()
-          } else if (mode === 'cancel') result.current.rejectPendingTool()
+          } else if (mode === 'cancel' || guarded) result.current.rejectPendingTool()
           else {
             if (mode === 'changed') fingerprint = 'after'
             result.current.approvePendingTool()
@@ -180,7 +186,18 @@ describe.each(['converse', 'step'])('%s 选区审批结束', (kind) => {
         expect(result.current.busy).toBe(false)
         const approved = mode === 'approved'
         expect(result.current.pendingApproval).toBeNull()
-        expect(stops).toEqual([approved ? 'completed' : 'error'])
+        expect(stops).toEqual([guarded ? 'loop_detected' : approved ? 'completed' : 'error'])
+        expect(order).toEqual(
+          guarded
+            ? ['text-done', 'loop_detected', 'turn-finished']
+            : ['text-done', 'turn-finished'],
+        )
+        expect(resume.mock.calls.map(([id]) => id)).toEqual(
+          kind === 'step' ? ['c', 'later'] : ['c'],
+        )
+        if (kind === 'step')
+          expect(resume.mock.calls[1]?.[1]).toMatchObject({ ok: false, callId: 'later' })
+        if (guarded) expect(reply).toContain('请保留原件')
         expect(result.current.lastStopReason).toBe(stops[0])
         expect(executeTool).toHaveBeenCalledTimes(approved || mode === 'unverified' ? 1 : 0)
         expect(resume).toHaveBeenCalledWith(
@@ -195,7 +212,10 @@ describe.each(['converse', 'step'])('%s 选区审批结束', (kind) => {
         if (mode === 'timeout' || mode === 'late') expect(reply).toContain('等待确认超时')
         const terminal = new AgentSession(CANVAS_ID).events().filter((e) => e.kind === 'turn')
         expect(terminal).toEqual([
-          expect.objectContaining({ status: approved ? 'finished' : 'failed' }),
+          expect.objectContaining({
+            status: approved ? 'finished' : 'failed',
+            stopReason: stops[0],
+          }),
         ])
         if (!approved) expect(result.current.lastCompletedTurn).toBeNull()
         if (mode === 'cancel') expect(reply).toContain('保留原件')

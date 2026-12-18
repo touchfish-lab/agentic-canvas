@@ -1,5 +1,6 @@
 /** AgentSession 的 localStorage 持久化:按 canvasId 分键,只保存一条 append-only 日志。 */
 
+import { HARNESS_STOP_REASONS } from '../harness/types'
 import type { AgentSessionEvent } from './types'
 
 export const AGENT_SESSION_STORAGE_PREFIX = 'ac::agent::session::v1::'
@@ -86,6 +87,11 @@ function isEvent(value: unknown): value is AgentSessionEvent {
         Array.isArray(value.shadowedEventIds)
       )
     case 'turn':
+      if (
+        value.stopReason !== undefined &&
+        !HARNESS_STOP_REASONS.some((reason) => reason === value.stopReason)
+      )
+        return false
       return (
         value.status === 'finished' ||
         value.status === 'failed' ||

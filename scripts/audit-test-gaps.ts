@@ -118,11 +118,17 @@ const MUTATION_PROBES: readonly MutationProbe[] = [
     id: 'M8-harness-loop-circuit-breaker',
     description: 'AgentHarness 连续相同工具错误死循环熔断器',
     file: 'src/agent/harness/harness.ts',
-    target:
-      "if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {\n                const errMessage = result.ok ? '' : result.message\n                loopDetectedMessage =",
-    replacement:
-      "if (decision.stop) {\n                const errMessage = result.ok ? '' : result.message\n                loopDetectedMessage =",
+    target: 'if (count < limit || result.ok) return null',
+    replacement: 'return null',
     testFiles: ['src/agent/harness/__tests__/middleware-steering-guards.test.ts'],
+  },
+  {
+    id: 'M9-converse-approval-loop',
+    description: '对话入口向审批收尾传递同一步的熔断原因',
+    file: 'src/agent/harness/harness.ts',
+    target: 'const reasonMsg = loopGuard(effectiveCall, result, decision)',
+    replacement: 'const reasonMsg = null',
+    testFiles: ['src/agent/panel/__tests__/useAgentHarness.test.tsx'],
   },
 ]
 
