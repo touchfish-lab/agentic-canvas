@@ -525,7 +525,7 @@ async function turnStatus(page: Page, id: string) {
   }, agentSessionStorageKey(id))
 }
 
-for (const mode of ['网络中止', '服务端超时', '主动取消'] as const) {
+for (const mode of ['网络中止', '网关 HTTP 504', '主动取消'] as const) {
   test('@F4.5 #363 ' + mode + ' 后退出运行并保留重试', async ({ page }) => {
     await stubProviderAsConfigured(page)
     let release!: () => void
@@ -533,7 +533,7 @@ for (const mode of ['网络中止', '服务端超时', '主动取消'] as const)
       release = resolve
     })
     await page.route('**/api/openai/**', async (route) => {
-      if (mode === '服务端超时') return route.fulfill({ status: 504, body: 'Gateway Timeout' })
+      if (mode === '网关 HTTP 504') return route.fulfill({ status: 504, body: 'Gateway Timeout' })
       if (mode === '主动取消') await hold
       await route.abort('aborted').catch(() => {})
     })
@@ -687,3 +687,67 @@ for (const suspended of [false, true]) {
     },
   )
 }
+
+test('@F4.5 #363 工具参数流中断后移除已显示的虚影且不提交事务', async ({ page }) => {
+  await stubProviderAsConfigured(page)
+  await page.addInitScript(() => {
+    let interrupted = false
+    const original = window.fetch.bind(window)
+    window.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (!url.includes('/api/openai/')) return original(input, init)
+      // 第一项完整但整个工具参数仍未闭合，等待测试确认预览出现后再断流。
+      const item = {
+        kind: 'shape',
+        shapeKind: 'rectangle',
+        tempId: 'tmp-1',
+        position: { x: 80, y: 120 },
+        size: { width: 160, height: 72 },
+        text: '未提交',
+      }
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const part of ['{"elements":[', JSON.stringify(item) + ',']) {
+            const delta = {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'partial',
+                  type: 'function',
+                  function: { name: 'create_elements', arguments: part },
+                },
+              ],
+            }
+            controller.enqueue(
+              new TextEncoder().encode(
+                'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n',
+              ),
+            )
+          }
+          // 自动重试也模拟断流，避免测试制造一个永久挂起的新连接。
+          if (interrupted) controller.close()
+          else
+            window.addEventListener(
+              'cut-response',
+              () => {
+                interrupted = true
+                controller.close()
+              },
+              { once: true },
+            )
+        },
+      })
+      return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+  })
+  await openBlankCanvasWorkspace(page)
+  await switchToRealModel(page)
+  const id = await page.locator('.recent-item.active').getAttribute('data-canvas-id')
+  await sendPromptInRightAgent(page, '画两个步骤框')
+  await expect(page.locator('[data-role="streaming-ghost"]').first()).toBeVisible()
+  await page.evaluate(() => window.dispatchEvent(new Event('cut-response')))
+  await expect.poll(() => turnStatus(page, id!)).toBe('failed')
+  await assertStopped(page, id!)
+  expect((await ledger(page, id!)).ids).toEqual([])
+  await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(0)
+})
