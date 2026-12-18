@@ -49,6 +49,7 @@ export function computeFlowLayoutUpdates(
   connectors: readonly { readonly fromId: string; readonly toId: string }[],
   direction: FlowArrangeDirection,
   fixed: readonly CanvasElement[] = [],
+  longChain: 'fold' | 'straight' = 'fold',
 ): FlowLayoutUpdate[] {
   const movable = nodes.filter(
     (element) => element.type !== 'connector' && element.type !== 'scene',
@@ -79,7 +80,8 @@ export function computeFlowLayoutUpdates(
   const placed = placeLayers(flowNodes, ordered, direction)
   // 每层一个节点且仅有相邻层的边才是单链，分叉、跨层连线和回路仍按原方向排布。
   const singleChain = layers.length === flowNodes.length && edges.length === flowNodes.length - 1
-  const arrangement = singleChain ? foldLongChain(placed, direction) : placed
+  const arrangement =
+    singleChain && longChain === 'fold' ? foldLongChain(placed, direction) : placed
   const fitted = centerGroup(arrangement, flowNodes, fixed)
 
   const origin = new Map(flowNodes.map((node) => [node.id, node]))

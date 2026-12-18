@@ -3,7 +3,11 @@ import { partitionTitleBox } from '../../canvas/layout/partitionGrid'
 import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 import { placeLocalNotes } from '../insights/localNotes'
-import { insertionConflict, planInsertion, type InsertionPlan } from './create-elements-insertion'
+import {
+  flowConnectorConflict,
+  planInsertion,
+  type InsertionPlan,
+} from './create-elements-insertion'
 /**
  * 内置工具 create_elements(任务 2.1~2.3,m1 spec「内置工具 create_elements」)。
  *
@@ -850,7 +854,7 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
       projected[id] = { ...existing[id], id, type, ...data } as CanvasElement
       changed.add(id)
     }
-    const conflict = insertionConflict(projected, changed)
+    const conflict = flowConnectorConflict(projected, changed)
     if (conflict)
       return {
         issue: {

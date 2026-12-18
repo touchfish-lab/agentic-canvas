@@ -134,8 +134,8 @@ function insertBefore(all: CanvasElement[], drafts: Draft[], anchorId: unknown):
   return { ...finish(all, drafts, moves), before: { target, incoming: forward, horizontal } }
 }
 
-/** 新步骤也可能挡住另一条路径。按最终端点、避障路由和标签位置检查本次变化。 */
-export function insertionConflict(
+/** 新增或移动的步骤也可能挡住另一条路径。按最终端点、避障路由和标签位置检查本次变化。 */
+export function flowConnectorConflict(
   map: Readonly<Record<string, CanvasElement>>,
   changed: ReadonlySet<string>,
 ) {

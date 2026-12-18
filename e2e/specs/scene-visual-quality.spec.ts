@@ -37,6 +37,7 @@ async function render(
     ctx,
   )
   if (!result.ok) throw new Error(result.message)
+  let flowLayout = input.layout
   if (revised) {
     const revision =
       typeof revised === 'function'
@@ -47,19 +48,20 @@ async function render(
           }
     const update = await registry.execute({ callId: 'revise', ...revision }, ctx)
     if (!update.ok) throw new Error(update.message)
+    if (revision.toolName === 'arrange_elements') flowLayout = revision.input.layout
   }
   const map = store.getDocument().elements
   const nodes = Object.values(map)
   const edges = nodes.filter((el) => el.type === 'connector')
-  const layered = input.layout === 'layered-lr' || input.layout === 'layered-tb'
+  const layered = flowLayout === 'layered-lr' || flowLayout === 'layered-tb'
   if (layered) {
     const supplied = (
       input.elements as { kind: string; tempId: string; fromTempId: string; toTempId: string }[]
     ).filter((el) => el.kind === 'connector')
     expect(supplied.length).toBeGreaterThan(0)
-    if (!revised) expect(edges).toHaveLength(supplied.length)
+    if (!revised || flowLayout !== input.layout) expect(edges).toHaveLength(supplied.length)
     const bindings = ctx.tempIds.bindings()
-    const axis = input.layout === 'layered-lr' ? 'x' : 'y'
+    const axis = flowLayout === 'layered-lr' ? 'x' : 'y'
     const backwards: [string, string][] = []
     for (const link of supplied) {
       const id = bindings.get(link.tempId)
@@ -993,6 +995,61 @@ test('V2回归06 赛程的标题、副标题与各阶段说明互不相交', asy
   })
   await expect(labels).toHaveCount(12)
   await inspect(page, info, 'tournament')
+})
+
+test('V2回归02 已有计算流的缓存读取边折返后沿主轴重排', async ({ page }, info) => {
+  const steps = [
+    ['输入 Embedding', 40, 399],
+    ['位置编码', 568, 399],
+    ['线性投影 Q/K/V', 879, 399],
+    ['缩放点积注意力', 1180, 399],
+    ['多头拼接', 1504, 388],
+    ['残差与 LayerNorm', 1781, 388],
+    ['前馈网络', 2075, 388],
+    ['历史 KV Cache', 1300, 150],
+    ['读取历史 K/V', 1640, 150],
+    ['写入当前 K/V', 1920, 150],
+  ] as const
+  const links = [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 4],
+    [4, 5],
+    [5, 6],
+    [7, 8, '读取'],
+    [8, 3, '历史 KV'],
+    [3, 9, '计算后写回'],
+    [7, 9, '更新'],
+  ] as const
+  const labels = await render(
+    page,
+    {
+      elements: [
+        ...steps.map(([text, x, y], i) => ({
+          kind: 'shape',
+          tempId: 'tmp-node-' + i,
+          text,
+          position: { x, y },
+          size: { width: 220, height: 72 },
+        })),
+        ...links.map(([from, to, text], i) => ({
+          kind: 'connector',
+          tempId: 'tmp-link-' + i,
+          fromTempId: 'tmp-node-' + from,
+          toTempId: 'tmp-node-' + to,
+          ...(text && { text }),
+          style: { arrowEnd: true },
+        })),
+      ],
+    },
+    (ids) => ({
+      toolName: 'arrange_elements',
+      input: { elementIds: ids.slice(0, steps.length), layout: 'layered-lr' },
+    }),
+  )
+  await expect(labels).toHaveCount(steps.length)
+  await inspect(page, info, 'V2回归02-增量重排')
 })
 
 const flows = [

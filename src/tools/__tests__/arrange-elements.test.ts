@@ -61,6 +61,83 @@ const call = (layout: string, extra: Record<string, unknown> = {}) => ({
 })
 
 describe('arrange_elements', () => {
+  it.each(['layered-lr', 'layered-tb'])('%s 修正 KV 旁路逆向，保留原端点和标题', async (layout) => {
+    const nodes = [
+      shape('投影', 120, 240),
+      shape('注意力', 320, 240),
+      shape('输出', 520, 240),
+      shape('缓存', 560, 100),
+    ]
+    const title = shape('标题', 320, 0)
+    const edges = [
+      buildConnectorElement(nodes[0]!, nodes[1]!, 'auto', 'auto'),
+      buildConnectorElement(nodes[1]!, nodes[2]!, 'auto', 'auto'),
+      buildConnectorElement(nodes[0]!, nodes[3]!, 'auto', 'auto'),
+      buildConnectorElement(nodes[3]!, nodes[1]!, 'auto', 'auto'),
+    ]
+    const { registry, store, ctx } = setup([...nodes, ...edges, title])
+    const request = call(layout, { elementIds: nodes.map((n) => n.id) })
+    const before = store.getDocument()
+    const preview = await registry.dryRun(request, ctx)
+    expect(store.getDocument()).toBe(before)
+    if (preview.kind !== 'plan') throw new Error('应当能重排有向分支')
+    const result = await registry.execute(request, ctx)
+    if (!result.ok) throw new Error(result.message)
+    const { elements } = store.getDocument()
+    expect(result.transaction?.operations).toHaveLength(preview.plan.updates.length)
+    for (const update of preview.plan.updates)
+      expect(elements[update.id]).toEqual({ ...before.elements[update.id], ...update.data })
+    expect(elements[title.id]).toEqual(title)
+    const axis = layout === 'layered-lr' ? 'x' : 'y'
+    for (const edge of edges) {
+      expect(elements[edge.id]).toEqual(edge)
+      expect(elements[edge.toId]!.position[axis]).toBeGreaterThan(
+        elements[edge.fromId]!.position[axis],
+      )
+    }
+    expect(result.output).toMatchObject({ layoutWarnings: [] })
+    const next = await registry.execute(request, ctx)
+    expect(next).toMatchObject({ ok: true, affectedIds: [] })
+    expect(store.getSnapshot().transactions).toHaveLength(2)
+  })
+
+  it('显式向右重排的长链保持主轴方向', async () => {
+    const nodes = Array.from({ length: 16 }, (_, i) => ({
+      ...shape('card-' + i, 20, i * 96),
+      size: { width: 240, height: 64 },
+    }))
+    const edges = nodes.slice(1).map((n, i) => buildConnectorElement(nodes[i]!, n, 'auto', 'auto'))
+    const { registry, store, ctx } = setup([...nodes, ...edges])
+    const request = call('layered-lr', { elementIds: nodes.map((n) => n.id) })
+    const result = await registry.execute(request, ctx)
+    if (!result.ok) throw new Error(result.message)
+    const { elements } = store.getDocument()
+    for (const edge of edges)
+      expect(elements[edge.toId]!.position.x).toBeGreaterThan(elements[edge.fromId]!.position.x)
+  })
+
+  it.each(['环路', '孤立节点', '双向边', '其他卡片'])(
+    '分层重排遇到%s时预览与执行同时拒绝',
+    async (reason) => {
+      const a = shape('a', 0, 100)
+      const b = shape('b', 600, 100)
+      const ab = buildConnectorElement(a, b, 'auto', 'auto')
+      const seed: CanvasElement[] = [a, b]
+      if (reason !== '孤立节点') seed.push(ab)
+      if (reason === '环路') seed.push(buildConnectorElement(b, a, 'auto', 'auto'))
+      if (reason === '双向边') seed[2] = { ...ab, style: { arrowStart: true, arrowEnd: true } }
+      if (reason === '其他卡片') seed.push(shape('障碍', 220, 100))
+      const { registry, store, ctx } = setup(seed)
+      const before = store.getDocument()
+      const request = call('layered-lr', { elementIds: ['a', 'b'] })
+      const preview = await registry.dryRun(request, ctx)
+      const result = await registry.execute(request, ctx)
+      expect(result).toMatchObject({ ok: false, path: '/elementIds' })
+      expect(preview).toEqual({ kind: 'error', error: result })
+      expect(store.getDocument()).toBe(before)
+    },
+  )
+
   it('2x2 grid 产生不重叠位置且一条事务', async () => {
     const { registry, store, ctx } = setup()
     const result = await registry.execute(call('grid', { columns: 2, gap: 24 }), ctx)
