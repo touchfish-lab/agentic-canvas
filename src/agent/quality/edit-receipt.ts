@@ -299,13 +299,14 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
 }
 
 function claimsEdit(text: string) {
-  return /(?:已|都|已经).{0,30}(?:写入|接入|补上|画出|连好|放到)|已(?:经)?(?:全部|成功|为你|帮你)?(?:完成|修改|改好|改为|改成|更新|删除|添加|画好|连接|调整|落实|创建|新增|插入|补齐)|全部完成|(?:修改|调整|更新|绘制|编辑)完毕|^(?:完成了?|搞定|done)[！!。.]?$|\b(?:added|updated|deleted|edited|created)\b/iu.test(
+  return /(?:已|都|已经).{0,30}(?:写入|接入|补上|画出|连好|放到(?!哪))|已(?:经)?(?:全部|成功|为你|帮你)?(?:完成|修改|改好|改为|改成|更新|删除|添加|画好|连接|调整|落实|创建|新增|插入|补齐)|全部完成|(?:改好|调整好|更新好|画好)了|(?:修改|调整|更新|绘制|编辑)完毕|^(?:完成了?|搞定|done)[！!。.]?$|\b(?:added|updated|deleted|edited|created)\b/iu.test(
     text.trim(),
   )
 }
 
 function isClarification(s: string) {
   // 要求选择具体参数时可以含有「都放到」等动词，不能把完成声明一起复述。
+  if (claimsEdit(s)) return false
   if (
     /^请(?:确认|明确)/u.test(s) &&
     !/已|完成|搞定/u.test(s) &&
@@ -313,9 +314,8 @@ function isClarification(s: string) {
   )
     return true
   return (
-    !claimsEdit(s) &&
-    (/请(?:给出|告诉|补充|提供|指定|明确).{2,}/u.test(s) ||
-      /(?:哪一|哪个|哪些|多少|which|what amount).*[？?]/iu.test(s))
+    /请(?:给出|告诉|补充|提供|指定|明确).{2,}/u.test(s) ||
+    /(?:哪一|哪个|哪些|多少|which|what amount).*[？?]/iu.test(s)
   )
 }
 
@@ -361,18 +361,19 @@ export class EditReceipt {
       .split(/[，,。；;！!？?\n]/u)
       .map((s) => s.trim())
       .filter(Boolean)
-    // 转折只用于决定是否核验；不能把「不要同时把…」拆成自动补做授权。
-    const clauses = sentences.flatMap((s) =>
-      s.split(
-        /(?:但是?|另外|同时|并且|而是)(?=(?:另外)?(?:请|帮我|再|生成|绘制|画一|画个|创建|新增|把|在图上))/u,
-      ),
+    // 强转折可引出独立授权。保留「不要同时把…」等并列禁令的作用域。
+    const requests = sentences.flatMap((s) =>
+      s.split(/(?<!不)但是?|而是|(?<!不要|别|禁止|无需)另外/u).map((part) => part.trim()),
+    )
+    const clauses = requests.flatMap((s) =>
+      s.split(/(?:同时|并且)(?=(?:请|帮我|再|生成|绘制|画一|画个|创建|新增|把|在图上))/u),
     )
     const restricted =
-      /^(?:请问|请|帮我)?(?:如何|怎么(?:样)?在|只(?:说|分析|解释|建议)|do not|how (?:to|can|do))|(?:不要|无需|别)(?:在(?:画布|图)上(?:直接)?)?(?:修改|改|画|操作|标|补|写|动)/iu
+      /^(?:请问|请|帮我)?(?:如何|怎样|怎么(?:样)?(?:在|修改|调整|添加|删除)|只(?:说|分析|解释|建议)|do not|how (?:to|can|do))|(?:不要|无需|别)(?:在(?:画布|图)上(?:直接)?)?(?:修改|改|画|操作|标|补|写|动)/iu
     const inquiry =
-      /(?:怎么理解|怎么用|代表什么|是什么意思|怎样操作|如何操作)(?:呢|吗)?$|^(?:请问|请|帮我)?(?:能否?讲讲|介绍一下|讲解)/u
+      /(?:怎么理解|怎么用|代表什么|是什么意思|怎样操作|如何操作)(?:呢|吗)?$|^(?:请问|请|帮我)?(?:能否?讲讲|介绍一下|讲解|解读|说明一下)/u
     const actionable = clauses.filter((s) => !restricted.test(s) && !inquiry.test(s))
-    this.explicit = sentences
+    this.explicit = requests
       .filter((s) => !restricted.test(s) && !inquiry.test(s) && !/(?:不要|无需|别|禁止)/u.test(s))
       .some(
         (s) =>
@@ -398,7 +399,8 @@ export class EditReceipt {
       !this.explicit &&
       !editing &&
       (actionable.length < clauses.length ||
-        (!this.plainText && /[？?]$/u.test(intent.trim())) ||
+        (!this.plainText &&
+          /[？?]$|谁|哪(?:个|条|些|里|一)|是啥|什么含义|有何作用/u.test(intent.trim())) ||
         /^(?:请问|请|帮我)?(?:能否|解释|分析|查找|查询|汇总|等待)|(?:有什么|有哪些|有几|有多少|是什么|为什么|在哪里|怎么用|可以吗)[^，。！？?]{0,16}[?？]?$/u.test(
           intent.trim(),
         ))

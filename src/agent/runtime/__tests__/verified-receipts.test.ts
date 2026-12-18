@@ -692,6 +692,7 @@ it('明确改值识别千位分隔，咨询和禁止操作不补做', () => {
   expect(finish('把预算改为 2,000 元').repair).toBeDefined()
   expect(finish('把预算改为 2,000 元可以吗？').repair).toBeUndefined()
   expect(finish('别把预算改为 2,000 元').repair).toBeUndefined()
+  expect(finish('不要另外在图上改预算').repair).toBeUndefined()
   expect(finish('不要同时把预算改为 2000').repair).toBeUndefined()
 })
 
@@ -704,4 +705,40 @@ it('旧卡片缺口只用于提示，不增加补做目标', () => {
   expect(out.text).toContain('现有画布待核实')
   expect(out.repair).toContain('尚未在画布上落实修改')
   expect(out.repair).not.toContain('过去完成时')
+})
+
+it.each([
+  '能否把预算调到 2000，并在图上改出来？',
+  '别动标题但请在图上改预算？',
+  '不要改标题但请直接落图',
+])('独立落图请求即使含问号或局部禁令也核验并补做 %s', (input) => {
+  const doc = createEmptyCanvasDocument()
+  const receipt = new EditReceipt(input, () => doc)
+  expect(receipt.verify).toBe(true)
+  const result = receipt.finish('已完成，预算已改成 2000。')
+  expect(result.text).toContain('本轮未改变画布')
+  expect(result.repair).toBeDefined()
+  expect(receipt.finish('已完成').repair).toBeUndefined()
+})
+
+it.each([
+  '这张图里谁负责验收',
+  '画布上哪条连线有问题',
+  '这个节点的作用是啥',
+  '帮我解读一下这张流程图',
+  '怎样修改图上的预算',
+])('无问号咨询保留原答 %s', async (input) => {
+  expect((await run(input, ['这里表示依赖关系。'])).text).toBe('这里表示依赖关系。')
+})
+
+it.each([
+  '请确认预算金额调整完毕。',
+  '请明确哪个节点都写入了？',
+  '请确认预算金额改好了。',
+  '预算已改好还需要多少？',
+])('夹带完成声明的分句不能停止补做 %s', (reply) => {
+  const doc = createEmptyCanvasDocument()
+  const result = new EditReceipt('在图上改预算', () => doc).finish(reply)
+  expect(result.text).not.toContain(reply)
+  expect(result.repair).toBeDefined()
 })
