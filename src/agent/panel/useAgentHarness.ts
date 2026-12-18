@@ -496,7 +496,7 @@ export function useAgentHarness(
         return
       }
       if (lock.tryAcquire()) {
-        session.recoverInterruptedTurns()
+        if (!busyRef.current) session.recoverInterruptedTurns()
         setLocked(false)
       } else {
         setLocked(true)

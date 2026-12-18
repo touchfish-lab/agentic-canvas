@@ -651,3 +651,39 @@ test('@F4.5 #363 部分写入后断网，重试复用真实 ID 且只提交新�
     )
     .toBe(2)
 })
+
+for (const suspended of [false, true]) {
+  test(
+    '@F4.5 #363 默认十分钟时限仅记录一次失败 ' + (suspended ? '休眠恢复' : '持续续租'),
+    async ({ page }) => {
+      await page.clock.install()
+      await stubProviderAsConfigured(page)
+      let release!: () => void
+      const hold = new Promise<void>((ok) => {
+        release = ok
+      })
+      await page.route('**/api/openai/**', async (route) => {
+        await hold
+        await route.abort('aborted').catch(() => {})
+      })
+      await openBlankCanvasWorkspace(page)
+      await switchToRealModel(page)
+      const id = await page.locator('.recent-item.active').getAttribute('data-canvas-id')
+      const started = page.waitForRequest('**/api/openai/**')
+      await sendPromptInRightAgent(page, '画一张流程图')
+      await started
+      try {
+        // 大步快进模拟页面休眠，小步推进允许租约定时器持续续期。
+        if (suspended) await page.clock.fastForward(590000)
+        else for (let i = 0; i < 295; i++) await page.clock.fastForward(2000)
+        await expect(page.getByRole('button', { name: '停止', exact: true }).first()).toBeVisible()
+        for (let i = 0; i < 6; i++) await page.clock.fastForward(2000)
+        await expect(page.getByTestId('agent-error-bubble')).toContainText('生成超时')
+        await assertStopped(page, id!)
+        expect(await turnStatus(page, id!)).toBe('failed')
+      } finally {
+        release()
+      }
+    },
+  )
+}
