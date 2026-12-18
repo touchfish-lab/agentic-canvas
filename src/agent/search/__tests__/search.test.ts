@@ -394,6 +394,55 @@ it.each([
   expect(count).toBe(2)
 })
 
+it.each(['hybrid', 'semantic'] as const)(
+  '同一 %s 检索实例在退避边界恢复且不再降级',
+  async (mode) => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(100)
+    const upstream = vi.fn(async (_: unknown, init?: RequestInit) => {
+      if (upstream.mock.calls.length <= 2) return new Response('missing', { status: 404 })
+      const { input } = JSON.parse(String(init?.body)) as { input: string[] }
+      return Response.json({
+        data: input.map((text) => ({ embedding: encodeConceptVector(text) })),
+      })
+    })
+    try {
+      const embeddingProvider = createHttpEmbeddingProvider({
+        fetchImpl: async (_, init) =>
+          handleEmbeddings(new Request('http://localhost/api/embeddings', init), {
+            apiKey: 'test',
+            fetchImpl: upstream,
+          }),
+      })
+      const searcher = createHybridElementSearcher({ embeddingProvider })
+      const run = (query = '限流方案') => searcher.search(makeElements(), { mode, query })
+      for (const [at, calls] of [
+        [100, 1],
+        [200, 2],
+        [60199, 2],
+      ] as const) {
+        now.mockReturnValue(at)
+        const result = await run()
+        expect(result.effectiveProvider).toBe('keyword')
+        expect(result.degradedReason).toContain('暂时不可用')
+        expect(upstream).toHaveBeenCalledTimes(calls)
+      }
+      for (const [at, query, calls] of [
+        [60200, '限流方案', 3],
+        [60201, '并发控制', 4],
+      ] as const) {
+        now.mockReturnValue(at)
+        const result = await run(query)
+        expect(result.effectiveProvider).toBe(mode === 'hybrid' ? 'hybrid' : 'embedding')
+        expect(result.degradedReason).toBeUndefined()
+        expect(result.matches.length).toBeGreaterThan(0)
+        expect(upstream).toHaveBeenCalledTimes(calls)
+      }
+    } finally {
+      now.mockRestore()
+    }
+  },
+)
+
 it('连续两次裸 404 后抑制第三次请求，退避期间可取消，到期探测恢复', async () => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(100)
   const info = vi.spyOn(console, 'info').mockImplementation(() => {})

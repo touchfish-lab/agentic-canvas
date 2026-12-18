@@ -14,10 +14,11 @@ const prompts = [
   '前 3 秒钩子不够抓人，帮我换成更有反差感的开场台词，并给每张卡加上预计秒数',
 ]
 
+const recovery = '请把钩子卡片更新为恢复后的检索结果'
 const queries = ['AI 播客', '获客渠道', '首月', '咖啡', '钩子']
 const label = queries.join(' · ')
 
-test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 仅触达上游两次', async ({
+test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 后在退避到期时恢复向量检索', async ({
   page,
 }, testInfo) => {
   const store = createProviderConfigStore({}, { configPath: testInfo.outputPath('settings.json') })
@@ -44,7 +45,8 @@ test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 �
         fetchImpl: async (url, init) => {
           const { model, input } = JSON.parse(String(init?.body))
           upstream.push([String(url), model, input[0]])
-          return new Response('private upstream details', { status: 404 })
+          if (upstream.length <= 2) return new Response('private upstream details', { status: 404 })
+          return Response.json({ data: input.map(() => ({ embedding: [1, 0] })) })
         },
       },
     )
@@ -80,7 +82,7 @@ test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 �
       delta = { content: '本地检索结束 ' + ++turn }
     } else {
       delta = call('search_elements', {
-        query: queries[turn],
+        query: queries[turn] ?? '恢复探测',
         mode: turn % 2 ? 'semantic' : 'hybrid',
       })
     }
@@ -115,9 +117,10 @@ test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 �
   await expect(page.getByTestId('model-config-trigger')).toContainText(settings.model)
   const card = page.locator('.canvas-frame svg g[data-element-id="fixture"]')
   const start = Date.now()
-  for (const [i, prompt] of prompts.entries()) {
+  const rounds = [...prompts, recovery]
+  for (const [i, prompt] of rounds.entries()) {
     // 只固定页面日期，保留浏览器定时器和网络回调。
-    await page.clock.setFixedTime(new Date(start + i * 10000))
+    await page.clock.setFixedTime(new Date(start + (i === prompts.length ? 70000 : i * 10000)))
     if (i === 1 || i === 3) {
       // 思考强度的变更会重装 Runtime，分别检查计数与已开始的退避能否延续。
       const panel = page.getByTestId('right-workbench')
@@ -156,7 +159,7 @@ test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 �
         }),
       )
       .toEqual(
-        prompts.slice(0, i + 1).map((input) => ({
+        rounds.slice(0, i + 1).map((input) => ({
           input,
           terminal: ['finished'],
           errors: 0,
@@ -168,6 +171,25 @@ test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 �
       )
     expect(turn).toBe(i + 1)
     const entries = await Promise.all(diagnostics)
+    await expect(card).toContainText('· ' + (i + 1))
+    if (i === prompts.length) {
+      expect(entries).toHaveLength(prompts.length)
+      expect(results[i]).toContain('[embedding]')
+      expect(results[i]).not.toContain('已回退')
+      expect(results[i]).toContain('fixture')
+      const output = await page.evaluate(() => {
+        const events = JSON.parse(
+          localStorage.getItem('ac::agent::session::v1::embedding-test') ?? '[]',
+        ) as AgentSessionEvent[]
+        const last = events
+          .reverse()
+          .find((e) => e.kind === 'tool-result' && e.call.toolName === 'search_elements')
+        return last?.kind === 'tool-result' && last.result.ok ? last.result.output : null
+      })
+      expect(output).toMatchObject({ effectiveProvider: 'embedding', query: '恢复探测' })
+      expect(output).not.toHaveProperty('degradedReason')
+      continue
+    }
     expect(entries).toHaveLength(i + 1)
     expect(entries[i]).toEqual({
       reason: 'temporary',
@@ -179,14 +201,17 @@ test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 �
     expect(results[i]).toContain('已回退 keyword')
     expect(results[i]).toContain('fixture')
     expect(results[i]).not.toContain('private upstream')
-    await expect(card).toContainText('· ' + (i + 1))
   }
   expect(upstream).toEqual(
-    queries
-      .slice(0, 2)
-      .map((q) => ['https://custom.example/v1/embeddings', 'text-embedding-3-small', q]),
+    [...queries.slice(0, 2), '恢复探测'].map((q) => [
+      'https://custom.example/v1/embeddings',
+      'text-embedding-3-small',
+      q,
+    ]),
   )
-  expect(replies).toEqual(
+  expect(replies).toHaveLength(3)
+  expect(replies[2]).toMatchObject([200, { embeddings: expect.any(Array) }])
+  expect(replies.slice(0, 2)).toEqual(
     Array(2).fill([200, { fallback: 'keyword', reason: 'temporary', upstreamStatus: 404 }]),
   )
 })
