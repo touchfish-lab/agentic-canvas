@@ -25,40 +25,55 @@ function transformLabel(text: string, transform: (part: string) => string): stri
 }
 
 export function normalizeLabel(text: string): string {
-  return transformLabel(text, (part) =>
-    decodeEntities(part.replace(/(?<!\\)(?:\\n|<[bB][rR][ \t]*\/?>)/g, '\n')),
+  const decoded = decodeHtmlEntities(text)
+  // 解码后可能出现换行标签、引号或路径，按最终文字重新判定保护范围。
+  return transformLabel(decoded, (part) =>
+    part.replace(/(?<!\\)(?:\\n|<[bB][rR][ \t]*\/?>)/g, '\n'),
   )
 }
 
 /** 将用户提供的 HTML 字符引用还原为画布中应显示的文字。 */
 export function decodeHtmlEntities(text: string): string {
-  return transformLabel(text, decodeEntities)
+  return text.includes('&') && text.includes(';') ? transformLabel(text, decodeEntities) : text
+}
+
+const namedEntities = new Map([
+  ['amp', '&'],
+  ['lt', '<'],
+  ['gt', '>'],
+  ['quot', '"'],
+  ['apos', "'"],
+  ['nbsp', '\u00a0'],
+])
+
+function entityValue(name: string): string | undefined {
+  if (!name.startsWith('#')) return namedEntities.get(name.toLowerCase())
+  if (!/^#(?:x[\da-f]+|\d+)$/i.test(name)) return undefined
+  const codePoint = Number(name.slice(1).replace(/^x/i, '0x'))
+  if (codePoint <= 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff))
+    return undefined
+  return String.fromCodePoint(codePoint)
 }
 
 function decodeEntities(text: string): string {
-  return text.replace(/&(?:amp|lt|gt|quot|apos|nbsp|#(?:x[\da-f]+|\d+));/gi, (entity) => {
-    const named: Readonly<Record<string, string>> = {
-      '&amp;': '&',
-      '&lt;': '<',
-      '&gt;': '>',
-      '&quot;': '"',
-      '&apos;': "'",
-      '&nbsp;': '\u00a0',
+  // 解出的 & 或分号仍可能组成引用。只回看待闭合的片段，避免深层转义反复扫描全文。
+  const chars: string[] = []
+  const starts: number[] = []
+  for (let char of text) {
+    while (char === ';' && starts.length) {
+      const start = starts.pop()!
+      const value = entityValue(chars.slice(start + 1).join(''))
+      if (value === undefined) {
+        starts.length = 0
+        break
+      }
+      chars.length = start
+      char = value
     }
-    const value = named[entity.toLowerCase()]
-    if (value !== undefined) return value
-    const numeric = entity.slice(2, -1)
-    const codePoint =
-      numeric[0]?.toLowerCase() === 'x'
-        ? Number.parseInt(numeric.slice(1), 16)
-        : Number.parseInt(numeric, 10)
-    return Number.isFinite(codePoint) &&
-      codePoint > 0 &&
-      codePoint <= 0x10ffff &&
-      !(codePoint >= 0xd800 && codePoint <= 0xdfff)
-      ? String.fromCodePoint(codePoint)
-      : entity
-  })
+    if (char === '&') starts.push(chars.length)
+    chars.push(char)
+  }
+  return chars.join('')
 }
 
 // 方括号内的维度与短函数式优先整体换行，点乘的后缀属于同一公式。

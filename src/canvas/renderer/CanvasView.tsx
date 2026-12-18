@@ -1,5 +1,5 @@
 import { useLayoutElements } from './useLayoutElements'
-import { routeEdge, containers, connectorPaintOrder } from '../layout/spatial'
+import { routeEdge, containers, containsChild, connectorPaintOrder } from '../layout/spatial'
 /**
  * 画布 SVG 视图(任务 6.1, M1-F, M2 交互增强与视觉打磨)
  *
@@ -776,28 +776,6 @@ export function CanvasView({
       case 'right':
         return 'left'
     }
-  }
-
-  const nodeAtPoint = (point: Point, ignoreId: string): CanvasElement | undefined => {
-    const candidates = Object.values(snapshot.document.elements).filter(
-      (element) =>
-        element.type !== 'connector' && element.type !== 'scene' && element.id !== ignoreId,
-    )
-    // 后绘制的节点覆盖前面的;倒序命中
-    for (let index = candidates.length - 1; index >= 0; index -= 1) {
-      const element = candidates[index]
-      if (element === undefined) continue
-      const box = computeBoundingBox(element.position, element.size)
-      if (
-        point.x >= box.x &&
-        point.x <= box.x + box.width &&
-        point.y >= box.y &&
-        point.y <= box.y + box.height
-      ) {
-        return element
-      }
-    }
-    return undefined
   }
 
   const beginConnect = (
@@ -1786,10 +1764,18 @@ export function CanvasView({
       displayMap,
     )
     const backgrounds = containers(elements)
+    // 外框先画，内框随后画。按被包含的层数稳定排序，同层保留文档顺序。
+    const panels = elements.filter((element) => backgrounds.has(element.id))
+    const depth = new Map(
+      panels.map((panel) => [
+        panel.id,
+        panels.filter((outer) => containsChild(outer, panel)).length,
+      ]),
+    )
     const nodeLayer = (element: CanvasElement): number => {
-      if (element.type === 'image') return 0
-      if (element.type === 'shape') return backgrounds.has(element.id) ? 0.5 : 1
-      return 2
+      if (element.type === 'image') return panels.length
+      if (element.type === 'shape') return depth.get(element.id) ?? panels.length + 1
+      return panels.length + 2
     }
     // 显式分层:背景图片永远在形状/文本之下,避免文档插入顺序导致标题被盖住
     const nodes = elements
@@ -1798,6 +1784,27 @@ export function CanvasView({
     return { displayMap, connectors, nodes, backgrounds, frames: collectSceneFrames(displayMap) }
   }, [layoutElements, drag, frameDrag])
   const elementMap = displayMap
+  // 指针捕获后的几何命中按实际绘制顺序反查，后创建的外框不能抢走内框和子卡的双击。
+  const elementAtCanvasPoint = (point: Point): string | undefined => {
+    let backgroundId: string | undefined
+    for (let index = nodes.length - 1; index >= 0; index -= 1) {
+      const element = nodes[index]!
+      const box = computeBoundingBox(element.position, element.size)
+      if (
+        point.x >= box.x &&
+        point.x <= box.x + box.width &&
+        point.y >= box.y &&
+        point.y <= box.y + box.height
+      ) {
+        if (!backgrounds.has(element.id)) return element.id
+        backgroundId = element.id
+        break
+      }
+    }
+    return (
+      findConnectorAtPoint(elementMap, connectors, point, 10, lod !== 'far')?.id ?? backgroundId
+    )
+  }
   const highlightedSet = useMemo(() => new Set(snapshot.highlightedIds), [snapshot.highlightedIds])
   const focusedId = snapshot.focusedId
   const selectedSet = useMemo(() => new Set(snapshot.selectedIds), [snapshot.selectedIds])
@@ -1949,11 +1956,7 @@ export function CanvasView({
     // 真实浏览器中指针捕获或选中覆盖层可能使双击落在非 [data-element-id] 节点上，回退到几何坐标命中节点/连线
     const hitId =
       group?.getAttribute('data-element-id') ??
-      (!isZeroLayoutBackground
-        ? (nodeAtPoint(point, '')?.id ??
-          findConnectorAtPoint(elementMap, connectors, point, 10, lod !== 'far')?.id ??
-          null)
-        : null)
+      (!isZeroLayoutBackground ? (elementAtCanvasPoint(point) ?? null) : null)
     if (hitId !== null) {
       onElementDoubleClick?.(hitId)
       return
@@ -2897,9 +2900,8 @@ export function CanvasView({
             )
           })()}
       </svg>
-      {originX === 0 && originY === 0 ? (
-        children
-      ) : (
+      {/* 原点变化时只移动容器，避免重挂载编辑器丢失焦点和未提交的草稿。 */}
+      {children != null && (
         <div
           style={{
             position: 'absolute',

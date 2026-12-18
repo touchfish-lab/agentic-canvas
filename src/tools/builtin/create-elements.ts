@@ -1,4 +1,9 @@
-import { containsChild, groupsExistingCards, reserveRows } from '../../canvas/layout/spatial'
+import {
+  containsChild,
+  groupsExistingCards,
+  overlaps,
+  reserveRows,
+} from '../../canvas/layout/spatial'
 import { partitionTitleBox } from '../../canvas/layout/partitionGrid'
 import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
@@ -6,6 +11,7 @@ import { placeLocalNotes } from '../insights/localNotes'
 import {
   flowConnectorConflict,
   planInsertion,
+  storedLinkPatch,
   type InsertionPlan,
 } from './create-elements-insertion'
 /**
@@ -40,6 +46,7 @@ import type { AnchorPosition, CanvasElement, ShapeKind } from '../../shared/elem
 import {
   applyCreateElementsLayout,
   resolveOverlaps,
+  shiftForExistingTitles,
   CREATE_ELEMENTS_LAYOUT_MODES,
   type CreateElementsLayoutMode,
   type MutableLayoutDraft,
@@ -750,19 +757,44 @@ function prepareBatch(
   })
   if (issue) return { issue, updates: [] }
   if (layout !== 'none') return { issue: null, updates: [] }
-  const added = drafts.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
   const fixed = call.input.avoidOverlap === false
   const insertion = fixed ? undefined : planInsertion(drafts, call.input, nodes)
   if (insertion) return insertion
+  // 已经为标题整体平移的子卡不能再按单张卡推挤或整批搬出容器。
+  const shifted = shiftForExistingTitles(drafts, nodes, avoidOverlap)
+  const free = drafts.filter((d) => !shifted.has(d))
+  const added = free.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
   const updates = fixed ? [] : reserveRows(nodes, added)
   const positioned = { ...existing }
   for (const u of updates) positioned[u.id] = { ...existing[u.id]!, position: u.data.position }
   if (avoidOverlap) {
     // 主动添加的分区覆盖旧卡片属于预期包含关系，不能把底框整体搬到画布下方。
     resolveOverlaps(
-      drafts.filter((d) => d.kind !== 'shape' || !groupsExistingCards(d, nodes)),
+      free.filter((d) => d.kind !== 'shape' || !groupsExistingCards(d, nodes)),
       positioned,
     )
+  }
+  const obstacles = Object.values(positioned).filter(
+    (el) => el.type !== 'scene' && el.type !== 'connector',
+  )
+  for (const [child, frameId] of shifted) {
+    const frame = positioned[frameId]!
+    const occupied = obstacles.some(
+      (el) => el !== frame && !containsChild(el, frame) && overlaps(child, el),
+    )
+    const collision = drafts.some((other) => {
+      if (other === child || other.kind === 'connector' || !overlaps(child, other)) return false
+      if (shifted.get(other) !== frameId) return !containsChild(other, frame)
+      return avoidOverlap && !containsChild(other, child) && !containsChild(child, other)
+    })
+    if (occupied || collision || !containsChild(frame, child))
+      return {
+        issue: {
+          path: '/elements/' + drafts.indexOf(child),
+          message: '已有容器标题下方空间不足，请先扩大容器或调整子卡位置。',
+        },
+        updates: [],
+      }
   }
   return { issue: null, updates }
 }
@@ -787,10 +819,11 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
   if (issue) return { issue }
 
   // 插入试算只预留 ID，不提前绑定临时引用。提交时仍重新检查当前文档、锚点和碰撞。
-  const extraLinks = before ? 1 : (branches?.length ?? 0)
-  const key = extraLinks ? JSON.stringify([call.callId, call.input]) : ''
+  const extraLinks = before || (split && !split.continuation) ? 1 : (branches?.length ?? 0)
+  const reserveIds = extraLinks > 0 || split !== undefined
+  const key = reserveIds ? JSON.stringify([call.callId, call.input]) : ''
   const previews = insertionPreviews.get(ctx.tempIds) ?? new Map<string, string[]>()
-  const reserved = extraLinks ? previews.get(key) : undefined
+  const reserved = reserveIds ? previews.get(key) : undefined
   const existing = ctx.store.getDocument().elements
   const ids =
     reserved?.length === drafts.length + extraLinks && reserved.every((id) => !existing[id])
@@ -813,8 +846,12 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
   }))
   if (before) {
     const stepId = creates[0]!.id
-    for (const { id, ...anchors } of before.incoming) {
-      updates.push({ id, type: 'connector', data: { toId: stepId, ...anchors } })
+    for (const { id, pointsToStart, ...anchors } of before.incoming) {
+      updates.push({
+        id,
+        type: 'connector',
+        data: storedLinkPatch(pointsToStart, { toId: stepId, ...anchors }),
+      })
     }
     links.push({
       fromId: stepId,
@@ -840,11 +877,11 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
     const { edge, continuation, milestone, reversed, turnsDown } = split
     const fromAnchor = reversed ? 'left' : 'right'
     const toAnchor = reversed ? 'right' : 'left'
-    const outgoing = turnsDown
+    const outgoing: { fromAnchor: AnchorPosition; toAnchor: AnchorPosition } = turnsDown
       ? { fromAnchor: 'bottom', toAnchor: 'top' }
       : { fromAnchor, toAnchor }
     const insertedId = realIdOf.get(milestone.tempId)!
-    const secondId = continuation?.id ?? ctx.tempIds.allocateRealId()
+    const secondId = continuation?.id ?? ids?.[creates.length] ?? ctx.tempIds.allocateRealId()
     roadmapLinks = [
       { id: edge.id, fromId: edge.fromId, toId: insertedId, text: edge.text ?? '' },
       { id: secondId, fromId: insertedId, toId: edge.toId, text: continuation?.text ?? '' },
@@ -852,22 +889,24 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
     updates.push({
       id: edge.id,
       type: 'connector',
-      data: { toId: insertedId, fromAnchor, toAnchor },
+      data: storedLinkPatch(edge.pointsToStart, { toId: insertedId, fromAnchor, toAnchor }),
     })
     if (continuation) {
       updates.push({
         id: continuation.id,
         type: 'connector',
-        data: { fromId: insertedId, ...outgoing },
+        data: storedLinkPatch(continuation.pointsToStart, { fromId: insertedId, ...outgoing }),
       })
     } else
       creates.push({
         id: secondId,
         type: 'connector',
         data: {
-          fromId: insertedId,
-          toId: edge.toId,
-          ...outgoing,
+          ...storedLinkPatch(edge.pointsToStart, {
+            fromId: insertedId,
+            toId: edge.toId,
+            ...outgoing,
+          }),
           style: { ...edge.style },
           position: { x: 0, y: 0 },
           size: { width: 0, height: 0 },
@@ -881,11 +920,12 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
     projected[id] = { ...existing[id], id, type, ...data } as CanvasElement
     changed.add(id)
   }
-  if (before) {
-    const conflict = flowConnectorConflict(projected, changed, {
-      id: creates[0]!.id,
-      axis: before.horizontal ? 'x' : 'y',
-    })
+  if (before || split) {
+    const conflict = flowConnectorConflict(
+      projected,
+      changed,
+      before ? { id: creates[0]!.id, axis: before.horizontal ? 'x' : 'y' } : undefined,
+    )
     if (conflict)
       return {
         issue: {
@@ -917,7 +957,7 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
       }
     }
   }
-  if (extraLinks) {
+  if (reserveIds) {
     if (preview) {
       previews.set(
         key,

@@ -1026,6 +1026,120 @@ it('跨批次新增子卡避开已有容器标题，空间不足时整批拒绝'
   expect(store.getDocument()).toBe(before)
 })
 
+describe('向已有容器补画多张卡片', () => {
+  const frame = {
+    kind: 'shape',
+    tempId: 'tmp-frame',
+    text: '计划',
+    position: { x: 100, y: 100 },
+    size: { width: 500, height: 400 },
+  }
+  const card = (text: string, y: number) => ({
+    kind: 'shape',
+    tempId: 'tmp-' + text,
+    text,
+    position: { x: 140, y },
+    size: { width: 250, height: 40 },
+  })
+
+  it.each([undefined, false, true])(
+    '标题下按整组位移保留原间距，avoidOverlap=%s',
+    async (avoidOverlap) => {
+      const { registry, ctx, store } = setup()
+      const seed = await registry.execute(call({ elements: [frame] }), ctx)
+      if (!seed.ok) throw new Error(seed.message)
+      const request = call({
+        ...(avoidOverlap === undefined ? {} : { avoidOverlap }),
+        elements: [card('lower', 155), card('upper', 105)],
+      })
+      const preview = await registry.dryRun(request, ctx)
+      if (preview.kind !== 'plan') throw new Error('子卡预览失败')
+      expect(preview.plan.updates).toEqual([])
+      const result = await registry.execute(request, ctx)
+      if (!result.ok) throw new Error(result.message)
+      const map = store.getDocument().elements
+      const top = partitionContentTop(frame, frame.text, 14)
+      const positions = result.affectedIds.map((id) => map[id]!.position)
+      expect(positions).toEqual([
+        { x: 140, y: top + 50 },
+        { x: 140, y: top },
+      ])
+      expect(preview.plan.creates.map((item) => item.data?.position)).toEqual(positions)
+      expect(hasAnyOverlap(Object.values(map))).toBe(false)
+    },
+  )
+
+  it('显式开启避让时先排开同组原有重叠，再整组移到标题下方', async () => {
+    const { registry, ctx, store } = setup()
+    const seed = await registry.execute(call({ elements: [frame] }), ctx)
+    if (!seed.ok) throw new Error(seed.message)
+    const result = await registry.execute(
+      call({ avoidOverlap: true, elements: [card('upper', 105), card('lower', 110)] }),
+      ctx,
+    )
+    if (!result.ok) throw new Error(result.message)
+    const [first, second] = result.affectedIds.map((id) => store.getDocument().elements[id]!)
+    expect(first!.position.y).toBe(partitionContentTop(frame, frame.text, 14))
+    expect(second!.position.y).toBeGreaterThanOrEqual(first!.position.y + first!.size.height)
+    expect(second!.position.y + second!.size.height).toBeLessThanOrEqual(500)
+  })
+
+  it.each(['越过底边', '覆盖原卡片'])('整组下移将使末张子卡%s时拒绝整批', async (failure) => {
+    const { registry, ctx, store } = setup()
+    const occupied = failure === '覆盖原卡片'
+    const seed = await registry.execute(
+      call({ elements: occupied ? [frame, card('old', 215)] : [frame] }),
+      ctx,
+    )
+    if (!seed.ok) throw new Error(seed.message)
+    const before = store.getDocument()
+    const request = call({ elements: [card('upper', 105), card('lower', occupied ? 155 : 440)] })
+    const preview = await registry.dryRun(request, ctx)
+    const result = await registry.execute(request, ctx)
+    expect(result).toMatchObject({
+      ok: false,
+      path: '/elements/1',
+      message: expect.stringContaining('标题'),
+    })
+    expect(preview).toEqual({ kind: 'error', error: result })
+    expect(store.getDocument()).toBe(before)
+    expect(ctx.tempIds.resolve('tmp-upper').kind).toBe('unbound')
+  })
+
+  it('嵌套中的两组新增内容分别避开直属容器的标题，已有同列卡片保持原位', async () => {
+    const { registry, ctx, store } = setup()
+    const inner = {
+      ...frame,
+      tempId: 'tmp-inner',
+      text: '明细',
+      position: { x: 120, y: 190 },
+      size: { width: 300, height: 280 },
+    }
+    const seed = await registry.execute(call({ elements: [frame, inner, card('old', 385)] }), ctx)
+    if (!seed.ok) throw new Error(seed.message)
+    const before = store.getDocument()
+    const label = {
+      ...card('outer', 115),
+      kind: 'text',
+      position: { x: 430, y: 115 },
+      size: { width: 120, height: 36 },
+    }
+    const result = await registry.execute(
+      call({ elements: [card('upper', 195), card('lower', 245), label] }),
+      ctx,
+    )
+    if (!result.ok) throw new Error(result.message)
+    const map = store.getDocument().elements
+    const innerTop = partitionContentTop(inner, inner.text, 14)
+    expect(result.affectedIds.map((id) => map[id]!.position.y)).toEqual([
+      innerTop,
+      innerTop + 50,
+      partitionContentTop(frame, frame.text, 14),
+    ])
+    for (const id of seed.affectedIds) expect(map[id]).toEqual(before.elements[id])
+  })
+})
+
 it('HTML 引用在工具写入、旧文档检索和 JSON 导出中与显示文字一致', async () => {
   const { registry, ctx, store } = setup()
   const text = 'A &gt; B &amp; &#x4e2d;文'

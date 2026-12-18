@@ -42,7 +42,7 @@ import {
 import { lodLabelBox, lodLabelScale, resolveLod } from '../canvas/renderer/lod'
 import { sceneChildrenBox } from '../canvas/renderer/sceneFrame'
 import { useLayoutElements } from '../canvas/renderer/useLayoutElements'
-import { connectorLabelFont } from '../canvas/layout/connectorGeometry'
+import { connectorFontReady, connectorLabelFont } from '../canvas/layout/connectorGeometry'
 import { connectorLabelBox, resolveConnectorPath } from '../canvas/renderer/connectorPath'
 import { useCanvasSnapshot } from '../canvas/renderer/useCanvasSnapshot'
 import { InlineTextEditor } from '../canvas/interactions/InlineTextEditor'
@@ -704,8 +704,45 @@ function useCanvasScale(
   return scale
 }
 
-// 首击可能收起体检胶囊或回执。给画布双击留出时间，避免第二击命中移动后的空白处。
-const CANVAS_DOUBLE_CLICK_GRACE_MS = 500
+/** 首击会收起胶囊。视图跟随和内容适配共用双击保护，移开指针、进入编辑或画布空闲后释放。 */
+function useCanvasClickGuard(stageRef: RefObject<HTMLDivElement | null>) {
+  const [point, setPoint] = useState<Point | null>(null)
+  const finishClick = useCallback(() => setPoint(null), [])
+  // 在 useIdle 隐藏胶囊前记录首击。双击事件由浏览器识别，不猜测系统双击时限。
+  useLayoutEffect(() => {
+    const begin = (event: PointerEvent) => {
+      const svg = event.target instanceof Element && event.target.closest('.canvas-frame svg')
+      setPoint(
+        event.button === 0 && svg && stageRef.current?.contains(svg)
+          ? { x: event.clientX, y: event.clientY }
+          : null,
+      )
+    }
+    window.addEventListener('pointerdown', begin, true)
+    return () => window.removeEventListener('pointerdown', begin, true)
+  }, [stageRef])
+  useLayoutEffect(() => {
+    if (!point) return
+    const move = (event: PointerEvent) => {
+      if (Math.hypot(event.clientX - point.x, event.clientY - point.y) > 5) finishClick()
+    }
+    window.addEventListener('pointermove', move, true)
+    window.addEventListener('pointerup', move, true)
+    window.addEventListener('pointercancel', finishClick, true)
+    window.addEventListener('dblclick', finishClick)
+    window.addEventListener('keydown', finishClick)
+    window.addEventListener('blur', finishClick)
+    return () => {
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('pointerup', move, true)
+      window.removeEventListener('pointercancel', finishClick, true)
+      window.removeEventListener('dblclick', finishClick)
+      window.removeEventListener('keydown', finishClick)
+      window.removeEventListener('blur', finishClick)
+    }
+  }, [point, finishClick])
+  return { waitingForClick: point !== null, finishClick }
+}
 
 /**
  * 「适应」进入内容适配态(画布非空)后, 随舞台尺寸变化重新计算缩放与平移并经 applyFit 写回视图,
@@ -716,64 +753,49 @@ function useContentFit(
   stageRef: RefObject<HTMLDivElement | null>,
   target: FitTarget | null,
   enabled: boolean,
+  paused: boolean,
   applyFit: (fit: ContentFitResult) => void,
-  overlayKey: string,
-): void {
-  const latestTarget = useRef(target)
-  const gesture = useRef<{ pointerId: number | null; resumeAt: number } | null>(null)
-  // useIdle 在 window 捕获阶段就会收起胶囊。先于它注册，避免事件到达舞台前同步适配。
+) {
+  const fontReady = connectorFontReady()
+  const latest = useRef({ target, paused, fontReady })
+  const pending = useRef(false)
+  const resume = useRef<(() => void) | null>(null)
+  const reset = useCallback(() => {
+    pending.current = false
+  }, [])
+  // 受控输入提交或清空可能不派发原生 input，提交后用同一份最新文档重试。
   useLayoutEffect(() => {
-    const begin = (event: PointerEvent) => {
-      if (!gesture.current || event.button !== 0 || !(event.target instanceof Element)) return
-      const svg = event.target.closest('.canvas-frame svg')
-      if (svg && stageRef.current?.contains(svg)) gesture.current.pointerId = event.pointerId
-    }
-    window.addEventListener('pointerdown', begin, true)
-    return () => window.removeEventListener('pointerdown', begin, true)
-  }, [stageRef])
-  useLayoutEffect(() => {
-    latestTarget.current = target
-  }, [target])
+    // useLayoutElements 在字体就绪后重建布局，标签范围也可能随之扩大。
+    if (enabled && fontReady !== latest.current.fontReady) pending.current = true
+    latest.current = { target, paused, fontReady }
+    resume.current?.()
+  })
   useLayoutEffect(() => {
     const element = stageRef.current
-    if (!enabled || !element) {
-      gesture.current = null
-      return
-    }
-    // 浮层显隐会重建观察器，保留尚未结束的手势。
-    const active = (gesture.current ??= { pointerId: null, resumeAt: 0 })
-    let deferred = false
-    let timer: number | undefined
-    const update = () => {
-      window.clearTimeout(timer)
-      deferred = true
-      if (active.pointerId !== null) return
-      // 编辑器清空后草稿已经结束，即使仍聚焦也应允许新生成的内容进入视野。
-      const editor = element.querySelector<HTMLTextAreaElement>('.inline-text-editor')
-      if (editor?.value.trim()) return
-      const delay = active.resumeAt - performance.now()
-      if (delay > 0) {
-        timer = window.setTimeout(update, Math.ceil(delay))
-        return
-      }
-      deferred = false
-      const fit = measureContentFit(element, latestTarget.current)
+    if (!enabled || !element) return
+    const flush = () => {
+      if (!pending.current || latest.current.paused || isEditableDraftActive()) return
+      pending.current = false
+      const fit = measureContentFit(element, latest.current.target)
       if (fit !== null) applyFit(fit)
     }
-    const release = (event: Event) => {
-      const pointerId = active.pointerId
-      if (pointerId === null || ('pointerId' in event && event.pointerId !== pointerId)) return
-      active.pointerId = null
-      active.resumeAt = performance.now() + CANVAS_DOUBLE_CLICK_GRACE_MS
-      if (deferred) update()
+    resume.current = flush
+    const update = () => {
+      pending.current = true
+      flush()
     }
-    const resumeAfterInput = () => {
-      if (deferred) update()
+    // 等焦点切换和 React 提交结束后再检查输入状态。
+    let frame: number | undefined
+    const afterEvent = () => {
+      if (!pending.current || frame !== undefined) return
+      frame = window.requestAnimationFrame(() => {
+        frame = undefined
+        flush()
+      })
     }
-    element.addEventListener('input', resumeAfterInput)
-    window.addEventListener('pointerup', release, true)
-    window.addEventListener('pointercancel', release, true)
-    window.addEventListener('blur', release)
+    document.addEventListener('input', afterEvent, true)
+    document.addEventListener('change', afterEvent, true)
+    document.addEventListener('focusout', afterEvent, true)
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
     const shell = element.closest('.workspace-body') ?? element
@@ -783,6 +805,11 @@ function useContentFit(
       observer?.disconnect()
       movement.disconnect()
       observer?.observe(element)
+      // WorkbenchShell 在缩放档位或抽屉变化后用 CSS 变量移动胶囊，胶囊自身尺寸可能不变。
+      movement.observe(shell, {
+        attributes: true,
+        attributeFilter: ['style', 'data-drawer-covers-stage', 'data-drawer-open'],
+      })
       shell.querySelectorAll(FIT_OVERLAYS).forEach((el) => observer?.observe(el))
       const movable = FIT_OVERLAYS + ',.change-receipt,.selection-toolbar-wrap'
       shell.querySelectorAll(movable).forEach((el) => {
@@ -793,13 +820,6 @@ function useContentFit(
     // 体检详情、回执详情和小地图可独立挂载或移除，外层尺寸不一定随之改变。
     const overlayChange = new MutationObserver((changes) => {
       for (const change of changes) {
-        if (
-          deferred &&
-          [...change.removedNodes].some(
-            (n) => n instanceof Element && n.matches('.inline-text-editor'),
-          )
-        )
-          update()
         for (const node of [...change.addedNodes, ...change.removedNodes]) {
           if (
             node instanceof Element &&
@@ -827,19 +847,21 @@ function useContentFit(
     shell.addEventListener('animationend', settle)
     window.addEventListener('resize', update)
     return () => {
+      resume.current = null
+      reset()
       observer?.disconnect()
       movement.disconnect()
       overlayChange.disconnect()
-      window.clearTimeout(timer)
-      element.removeEventListener('input', resumeAfterInput)
-      window.removeEventListener('pointerup', release, true)
-      window.removeEventListener('pointercancel', release, true)
-      window.removeEventListener('blur', release)
+      if (frame !== undefined) window.cancelAnimationFrame(frame)
+      document.removeEventListener('input', afterEvent, true)
+      document.removeEventListener('change', afterEvent, true)
+      document.removeEventListener('focusout', afterEvent, true)
       shell.removeEventListener('transitionend', settle)
       shell.removeEventListener('animationend', settle)
       window.removeEventListener('resize', update)
     }
-  }, [stageRef, enabled, applyFit, overlayKey])
+  }, [stageRef, enabled, applyFit, reset])
+  return reset
 }
 
 /** 自下而上累加 offsetLeft / offsetTop, 得到元素相对祖先的未变换布局位置; 链路不通时返回 null */
@@ -2716,6 +2738,8 @@ function WorkspaceShell({
     deleteCanvasId === null ? undefined : sessions.find((session) => session.id === deleteCanvasId)
 
   const [editorPoint, setEditorPoint] = useState<Point | null>(null)
+  const [editorCleared, setEditorCleared] = useState(false)
+  const editingInline = editorPoint !== null && !editorCleared
   const [editorTargetId, setEditorTargetId] = useState<string | null>(null)
   const [editorInitialText, setEditorInitialText] = useState('')
   const [editorSize, setEditorSize] = useState<{ width: number; height: number } | undefined>()
@@ -2767,11 +2791,28 @@ function WorkspaceShell({
   const layoutElements = useLayoutElements(snapshot.document.elements)
   const fitTarget = useMemo(() => buildFitTarget(Object.values(layoutElements)), [layoutElements])
   const contentBox = fitTarget?.bounds ?? null
-  // 会话只保留是否正在适配。画布内容和语义缩放范围由当前文档决定。
-  const [fitContentActive, setFitContentActive] = useState(fitTarget !== null)
+  // 首次渲染时独立文档缓存可能为空，会话随后才写入 store。按选中会话决定是否进入适配。
+  const [fitContentActive, setFitContentActive] = useState(() =>
+    Object.values(activeSession?.document.elements ?? snapshot.document.elements).some(
+      (element) => element.type !== 'scene',
+    ),
+  )
   const canvasSurface = useMemo(() => canvasSurfaceFromBox(contentBox), [contentBox])
+  const [stagePointerActive, setStagePointerActive] = useState(false)
+  const stagePointerActiveRef = useRef(false)
+  const { waitingForClick, finishClick } = useCanvasClickGuard(stageRef)
+  const fitPaused = stagePointerActive || editingInline || waitingForClick
+  // 画板以顶部中心缩放。扩张画幅也会移动原有节点，手势和编辑期间只固定显示用的画幅。
+  const [heldSurface, setHeldSurface] = useState<BoundingBox | null>(null)
+  if (fitPaused !== (heldSurface !== null)) setHeldSurface(fitPaused ? canvasSurface : null)
+  const frameSurface = heldSurface ?? canvasSurface
   // 默认自动缩放始终以标准首屏画幅为基准：画布表面向外扩张时不突然改变当前缩放比例，由「适应」或视野跟随平滑响应
-  const autoFitScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, view === 'canvas')
+  const autoFitScale = useCanvasScale(
+    stageRef,
+    CANVAS_WIDTH,
+    CANVAS_HEIGHT,
+    view === 'canvas' && (!fitPaused || manualScale !== null),
+  )
   const effectiveScale = manualScale ?? autoFitScale
   const needsStageLayout =
     view === 'canvas' &&
@@ -2781,7 +2822,7 @@ function WorkspaceShell({
   const stageLayout = useStageLayoutSnapshot(
     stageRef,
     needsStageLayout,
-    `${rightCollapsed}-${rightWidth}-${activeReceipt?.episode ?? ''}-${harness.pendingApproval?.call.callId ?? ''}-${canvasSurface.x}-${canvasSurface.y}-${canvasSurface.width}-${canvasSurface.height}`,
+    `${rightCollapsed}-${rightWidth}-${activeReceipt?.episode ?? ''}-${harness.pendingApproval?.call.callId ?? ''}-${frameSurface.x}-${frameSurface.y}-${frameSurface.width}-${frameSurface.height}`,
   )
   const mapViewport =
     stageLayout && buildSpawnViewport({ ...stageLayout, pan: panOffset, scale: effectiveScale })
@@ -2810,7 +2851,6 @@ function WorkspaceShell({
         receiptTimerRef.current = null
         if (prevBusyRef.current) {
           setPendingFit(null)
-          setFitContentActive(false)
           setHoveredReceiptDeletedBox(null)
           setActiveReceipt(null)
         }
@@ -2991,23 +3031,28 @@ function WorkspaceShell({
       height: Math.max(CANVAS_HEIGHT, (box?.y ?? 0) + (box?.height ?? 0)) - y,
     }
   }, [contentBox])
-  const [stagePointerActive, setStagePointerActive] = useState(false)
-  const stagePointerActiveRef = useRef(false)
 
   // 内容适配态下舞台尺寸变化(窗口缩放、右侧舱折叠)时重新适配, 与原先按画板自适应一致
   const applyContentFit = useCallback((fit: ContentFitResult) => {
-    // 指针按下会收起回执，尺寸观察器可能在下一次渲染前收到通知。
-    if (stagePointerActiveRef.current || isEditableDraftActive()) return
     setManualScale(fit.scale)
     setPanOffset(fit.pan)
   }, [])
+  const resetContentFit = useContentFit(
+    stageRef,
+    fitTarget,
+    fitContentActive && fitTarget !== null && view === 'canvas' && pendingFit === null,
+    fitPaused || harness.busy,
+    applyContentFit,
+  )
 
   /** 用户主动缩放 / 平移视图后退出内容适配态(缩放与平移已是当前值, 视图不会跳动) */
   const leaveContentFit = useCallback(() => {
+    finishClick()
+    resetContentFit()
     manualViewRef.current = true
     setPendingFit(null)
     setFitContentActive(false)
-  }, [])
+  }, [finishClick, resetContentFit])
 
   /** 舞台上按下指针(拖拽元素、平移画布、框选、拖控制点)期间记为「正在操作」 */
   const markStagePointerActive = (active: boolean) => {
@@ -3032,7 +3077,7 @@ function WorkspaceShell({
 
   // 在回执挂载后检查全部节点和连线。拖动或正在编辑时，等操作结束再读取最新内容。
   useEffect(() => {
-    if (!pendingFit || harness.busy || stagePointerActive || view !== 'canvas') return
+    if (!pendingFit || harness.busy || fitPaused || view !== 'canvas') return
     const apply = () => {
       if (manualViewRef.current || stagePointerActiveRef.current || isEditableDraftActive()) return
       const stage = stageRef.current
@@ -3064,16 +3109,7 @@ function WorkspaceShell({
       document.removeEventListener('focusout', apply, true)
       window.clearInterval(timer)
     }
-  }, [
-    pendingFit,
-    harness.busy,
-    stagePointerActive,
-    view,
-    fitTarget,
-    effectiveScale,
-    panOffset,
-    startMotion,
-  ])
+  }, [pendingFit, harness.busy, fitPaused, view, fitTarget, effectiveScale, panOffset, startMotion])
 
   // 元素的用户可读名称（元素 ID → 名称）：类型 + 名称，同名或无标题时以画布方位与序号区分。
   // 图层列表、@ 提及选择器、命令面板与操作日志统一用它指代元素，界面不再出现元素 ID。
@@ -3247,10 +3283,10 @@ function WorkspaceShell({
     harness.pendingApproval !== null ||
     isPanning ||
     stagePointerActive ||
-    editorPoint !== null ||
-    elementCount === 0
+    editorPoint !== null
   const healthCapsuleSuppressed =
     healthPaused ||
+    elementCount === 0 ||
     healthReport.issues.length === 0 ||
     (dismissedHealthSignature !== null && dismissedHealthSignature === healthIssueSignature)
   const hasBlankDraft = draftElementIds.some((id) => {
@@ -3272,18 +3308,12 @@ function WorkspaceShell({
   // 提示等待与创作宽限并行，定稿后直接显示体检结果。
   const healthIdle = useIdle(2500, {
     activitySignal: docActivityVersion,
-    paused: healthPaused || (healthCapsuleSuppressed && !hasBlankDraft),
+    paused: healthPaused || (healthCapsuleSuppressed && !hasBlankDraft && !waitingForClick),
     ignoreSelector: '[data-testid="health-capsule"]',
+    onIdle: finishClick,
   })
 
   const healthCapsuleVisible = !healthCapsuleSuppressed && healthIdle
-  useContentFit(
-    stageRef,
-    fitTarget,
-    fitContentActive && view === 'canvas' && !harness.busy && pendingFit === null,
-    applyContentFit,
-    `${rightCollapsed}-${rightWidth}-${shortcutsHintVisible}-${healthCapsuleVisible}`,
-  )
 
   const centerViewportOnElements = useCallback(
     (ids: readonly string[]) => {
@@ -3840,6 +3870,7 @@ function WorkspaceShell({
 
   const resetEditorState = () => {
     setEditorPoint(null)
+    setEditorCleared(false)
     setEditorTargetId(null)
     setEditorInitialText('')
     setEditorSize(undefined)
@@ -3958,6 +3989,8 @@ function WorkspaceShell({
 
   // 空画布按画板适配，其余按可用区域居中显示全部内容。
   const handleFitViewport = () => {
+    finishClick()
+    resetContentFit()
     manualViewRef.current = true
     setPendingFit(null)
     const stage = stageRef.current
@@ -6104,11 +6137,17 @@ function WorkspaceShell({
               onFocusCapture={() => markNavSurface('canvas')}
               onContextMenu={handleStageContextMenu}
               onPointerDown={handleStagePointerDown}
-              onPointerDownCapture={() => {
+              onPointerDownCapture={(event) => {
                 markNavSurface('canvas')
-                // SVG 拖动会阻止默认聚焦，切回画布时显式释放输入焦点，恢复画布快捷键。
+                // SVG 拖动会阻止默认聚焦。转向别的图元时先按失焦规则提交，保留编辑框内的选字操作。
                 const active = document.activeElement
-                if (active instanceof HTMLTextAreaElement && active.matches('[data-agent-input]'))
+                if (
+                  active instanceof HTMLTextAreaElement &&
+                  (active.matches('[data-agent-input]') ||
+                    (active.matches('.inline-text-editor') &&
+                      event.target instanceof Element &&
+                      event.target.closest('.canvas-frame svg')))
+                )
                   active.blur()
                 markStagePointerActive(true)
                 clearGlowTimer()
@@ -6124,21 +6163,21 @@ function WorkspaceShell({
                 <div
                   ref={frameRef}
                   className="canvas-frame"
-                  data-origin-x={canvasSurface.x}
-                  data-origin-y={canvasSurface.y}
+                  data-origin-x={frameSurface.x}
+                  data-origin-y={frameSurface.y}
                   style={{
-                    width: canvasSurface.width,
-                    height: canvasSurface.height,
+                    width: frameSurface.width,
+                    height: frameSurface.height,
                     transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${effectiveScale})`,
                     transition: isPanning ? 'none' : undefined,
                   }}
                 >
                   <MemoCanvasView
                     store={store}
-                    originX={canvasSurface.x}
-                    originY={canvasSurface.y}
-                    width={canvasSurface.width}
-                    height={canvasSurface.height}
+                    originX={frameSurface.x}
+                    originY={frameSurface.y}
+                    width={frameSurface.width}
+                    height={frameSurface.height}
                     canvasTheme={activePreset.canvas}
                     svgRefCallback={canvas_svgRefCallback}
                     interactionDisabled={spacePressed || isPanning || activeCreateTool === 'pan'}
@@ -6194,6 +6233,7 @@ function WorkspaceShell({
                           ? connectorLabelFont
                           : {})}
                         allowEmpty={editorAllowEmpty}
+                        onDraftChange={(text) => setEditorCleared(text.length === 0)}
                         canvasTheme={activePreset.canvas}
                         {...(editorSize === undefined
                           ? {}

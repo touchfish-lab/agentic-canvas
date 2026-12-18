@@ -210,7 +210,8 @@ describe('时序场景的真实事务', () => {
     )
     const note = buildTextElement({ x: 1900, y: 400 }, '外部引用')
     const edge = buildConnectorElement(note, store.getDocument().elements[role.id], 'right', 'left')
-    store.applyTransaction(buildUserCreateTransaction([note, edge]))
+    // 重新接线后旧 sceneId 仍在，撤销重排时也要恢复这份原始归属。
+    store.applyTransaction(buildUserCreateTransaction([note, { ...edge, sceneId: scene.id }]))
     const saved = deserializeCanvasDocument(serializeCanvasDocument(store.getDocument()))
     if (!saved.ok) throw new Error(saved.error)
     store.reset(saved.document)
@@ -222,6 +223,11 @@ describe('时序场景的真实事务', () => {
     const plan = await panelDeps.dryRunTool!(call, 'save')
     if (plan.kind !== 'plan') throw new Error(plan.error.message)
     expect(plan.plan.deletes.map((el) => el.id)).not.toContain(role.id)
+    expect(plan.plan.updates).toContainEqual({
+      id: edge.id,
+      type: 'connector',
+      data: { sceneId: '' },
+    })
     expect(store.getDocument()).toBe(before)
     const { result } = renderHook(() => useCanvasUndo(store))
     await act(async () => {

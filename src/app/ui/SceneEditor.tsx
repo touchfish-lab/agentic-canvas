@@ -1,7 +1,7 @@
 /** 场景内容编辑器:直接修改持久化 SceneSpec,保存后由 reflow_scene 一条事务重排。 */
 
 import { EditorFocusScope } from './ConfirmDialog'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { SceneElement } from '../../shared/element'
 import type {
   ComparisonTableSpec,
@@ -28,17 +28,29 @@ interface SceneEditorProps {
   readonly onSave: (spec: SceneSpec) => Promise<void>
 }
 
-function parseSpec(scene: SceneElement): SceneSpec {
-  const checked = validateSceneSpec(scene.spec)
-  if (checked.ok) return checked.spec
-  return {
-    template: 'timeline',
-    title: scene.title,
-    events: [
-      { year: '第 1 年', detail: '请补充事件' },
-      { year: '第 2 年', detail: '请补充事件' },
-    ],
+/** 保存会替换全部子元素，旧内容校验失败时不能用默认模板代替。 */
+function parseSpec(scene: SceneElement) {
+  if (!SUPPORTED_SCENE_TEMPLATES.has(scene.template)) {
+    return {
+      spec: null,
+      retired: true,
+      reason: '该场景模板已下线，当前仅支持只读查看，无法通过编辑器保存或重排。',
+    }
   }
+  const checked = validateSceneSpec(scene.spec)
+  if (!checked.ok) {
+    return {
+      spec: null,
+      reason: `场景内容校验失败（${checked.issue.path}）${checked.issue.message}`,
+    }
+  }
+  if (checked.spec.template !== scene.template) {
+    return {
+      spec: null,
+      reason: `场景模板 ${scene.template} 与内容模板 ${checked.spec.template} 不一致。`,
+    }
+  }
+  return { spec: checked.spec }
 }
 
 const inputClass = 'scene-editor-input'
@@ -92,16 +104,25 @@ function TextAreaField({
 }
 
 export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
-  const retiredTemplate = !SUPPORTED_SCENE_TEMPLATES.has(scene.template)
-  const [spec, setSpec] = useState<SceneSpec>(() => parseSpec(scene))
+  const saved = useMemo(() => parseSpec(scene), [scene])
+  const [draft, setDraft] = useState<{ source: SceneElement; spec: SceneSpec }>()
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
-  const update = (patch: Record<string, unknown>) =>
-    setSpec((current) => ({ ...current, ...patch }) as SceneSpec)
+  // 协同编辑可能在弹窗打开后更新场景，不能将旧草稿提交到新版本。
+  const stale =
+    draft &&
+    (draft.source.id !== scene.id ||
+      (draft.source.spec !== scene.spec &&
+        JSON.stringify(draft.source.spec) !== JSON.stringify(scene.spec)))
+  const spec = saved.spec && !stale ? (draft?.spec ?? saved.spec) : null
+  const setSpec = (next: SceneSpec) => setDraft({ source: scene, spec: next })
+  const update = (patch: Record<string, unknown>) => {
+    if (spec) setSpec({ ...spec, ...patch } as SceneSpec)
+  }
 
   const save = async () => {
-    if (retiredTemplate) return
+    if (!spec || saving) return
     const checked = validateSceneSpec(spec)
     if (!checked.ok) {
       setError(`${checked.issue.path}: ${checked.issue.message}`)
@@ -135,7 +156,7 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
           <header className="scene-editor-header">
             <div>
               <div className="scene-editor-kicker">场景内容</div>
-              <h2>{retiredTemplate ? `只读查看 · ${scene.title}` : `编辑 · ${spec.title}`}</h2>
+              <h2>{spec ? `编辑 · ${spec.title}` : `只读查看 · ${scene.title}`}</h2>
             </div>
             <button
               type="button"
@@ -148,9 +169,13 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
           </header>
 
           <div className="scene-editor-body">
-            {retiredTemplate ? (
-              <div className="scene-editor-error" data-testid="scene-editor-retired-notice">
-                该场景模板已下线，当前仅支持只读查看，无法通过编辑器保存或重排。
+            {!spec ? (
+              <div
+                className="scene-editor-error"
+                role="alert"
+                data-testid={saved.retired ? 'scene-editor-retired-notice' : undefined}
+              >
+                {saved.reason ?? '场景内容已更新，请重新打开编辑器。'}
               </div>
             ) : (
               <>
@@ -316,7 +341,7 @@ export function SceneEditor({ scene, onClose, onSave }: SceneEditorProps) {
           </div>
 
           <footer className="scene-editor-footer">
-            {retiredTemplate ? (
+            {!spec ? (
               <button type="button" className="scene-editor-cancel" onClick={onClose}>
                 关闭
               </button>

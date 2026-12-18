@@ -1,11 +1,16 @@
 import { expect, it } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import { useCanvasUndo } from '../../app/useCanvasUndo'
+import {
+  buildShapeElement,
+  buildUserCreateTransaction,
+} from '../../canvas/interactions/userTransactions'
 import { createCanvasStore } from '../../canvas/store'
 import { overlaps, routeEdge } from '../../canvas/layout/spatial'
 import { createBuiltinToolRegistry } from '../builtin'
 import { createMentionScope } from '../mention-scope'
 import { createTempIdScope } from '../temp-id'
+import type { ConnectorElementStyle } from '../../shared/element'
 
 function call(input: Record<string, unknown>) {
   return { toolName: 'create_elements', input, callId: 'insert' }
@@ -48,6 +53,19 @@ async function insertAndRevert(
   expect(store.getDocument().elements).toEqual(before.elements)
   unmount()
   return { elements, applied }
+}
+
+async function expectRejectedInsertion(
+  session: Awaited<ReturnType<typeof setup>>,
+  request: ReturnType<typeof call>,
+) {
+  const { registry, ctx, store, before } = session
+  const preview = await registry.dryRun(request, ctx)
+  const result = await registry.execute(request, ctx)
+  expect(result).toMatchObject({ ok: false, path: '/insertMode', code: 'invalid_params' })
+  expect(preview).toEqual({ kind: 'error', error: result })
+  expect(store.getDocument()).toBe(before)
+  expect(ctx.tempIds.resolve('tmp-new').kind).toBe('unbound')
 }
 
 const weeks = ['W1-2 调研', 'W3-4 开发', 'W5-6 公开 Beta', 'W7-8 发布', 'W9-10 增长', 'W11-12 复盘']
@@ -190,6 +208,187 @@ it('从下游返回的边即使和主线使用相同锚点也保留旧目标', a
   expect(after[ids[9]!]).toEqual(before.elements[ids[9]!])
   for (const id of ids.slice(5, 7))
     expect(after[id]).toMatchObject({ toId: session.ctx.tempIds.bindings().get('tmp-scan') })
+})
+
+/** 回滚卡折回到构建的左侧或上方；回边排在正常前驱前面，且与它使用相同锚点。 */
+function foldedPipeline(vertical: boolean) {
+  const steps = [
+    { text: 'Lint', x: 60, y: 110 },
+    { text: 'Build', x: 460, y: 110 },
+    { text: 'Deploy', x: 860, y: 110 },
+    { text: 'Rollback', x: 60, y: 420 },
+  ].map(({ text, x, y }) => ({
+    kind: 'shape',
+    text,
+    tempId: 'tmp-' + text,
+    position: vertical ? { x: y, y: x } : { x, y },
+    size: { width: 140, height: 64 },
+  }))
+  const links = [
+    ['Rollback', 'Build'],
+    ['Build', 'Deploy'],
+    ['Deploy', 'Rollback'],
+    ['Lint', 'Build'],
+  ].map(([from, to]) => ({
+    kind: 'connector',
+    tempId: 'tmp-from-' + from,
+    fromTempId: 'tmp-' + from,
+    toTempId: 'tmp-' + to,
+    fromAnchor: vertical ? 'bottom' : 'right',
+    toAnchor: vertical ? 'top' : 'left',
+    text: from === 'Rollback' ? '重试' : '',
+    style: { arrowEnd: true },
+  }))
+  return [...steps, ...links]
+}
+
+it.each(['x', 'y'])('前插沿 %s 轴仅改接真实前驱，折回上游的回边保留原目标', async (axis) => {
+  const session = await setup({ elements: foldedPipeline(axis === 'y') })
+  const { ids, before, registry, ctx } = session
+  const request = call({
+    insertMode: 'before',
+    elements: [{ kind: 'shape', text: 'Scan', tempId: 'tmp-scan', anchorId: ids[1] }],
+  })
+  const preview = await registry.dryRun(request, ctx)
+  if (preview.kind !== 'plan') throw new Error('前插预览失败')
+  const scan = preview.plan.creates[0]!.id
+  expect(preview.plan.updates.filter((update) => update.type === 'connector')).toMatchObject([
+    { id: ids[7], data: { toId: scan } },
+  ])
+  const { elements } = await insertAndRevert(session, request)
+  expect(elements[ids[7]!]).toMatchObject({ fromId: ids[0], toId: scan })
+  expect(elements[preview.plan.creates[1]!.id]).toMatchObject({ fromId: scan, toId: ids[1] })
+  for (const id of ids.slice(3, 7)) expect(elements[id]).toEqual(before.elements[id])
+})
+
+it('目标只有折回的入边时前插整笔拒绝，不占用临时 ID', async () => {
+  const { registry, ctx, store, before, ids } = await setup({
+    elements: foldedPipeline(false).slice(0, -1),
+  })
+  const request = call({
+    insertMode: 'before',
+    elements: [{ kind: 'shape', text: 'Scan', tempId: 'tmp-scan', anchorId: ids[1] }],
+  })
+  const preview = await registry.dryRun(request, ctx)
+  const result = await registry.execute(request, ctx)
+  expect(result).toMatchObject({
+    ok: false,
+    path: '/insertMode',
+    message: expect.stringContaining('前驱'),
+  })
+  expect(preview).toEqual({ kind: 'error', error: result })
+  expect(store.getDocument()).toBe(before)
+  expect(ctx.tempIds.resolve('tmp-scan').kind).toBe('unbound')
+})
+
+it.each([{ arrowEnd: false }, { arrowStart: true, arrowEnd: true }])(
+  '无向或双向关系 %o 不能把前驱误判为下游',
+  async (style) => {
+    const seed = foldedPipeline(false).map((item) =>
+      item.tempId === 'tmp-from-Deploy' ? { ...item, style } : item,
+    )
+    const session = await setup({ elements: seed })
+    const { ids } = session
+    const { elements, applied } = await insertAndRevert(
+      session,
+      call({
+        insertMode: 'before',
+        elements: [{ kind: 'shape', text: 'Scan', tempId: 'tmp-scan', anchorId: ids[1] }],
+      }),
+    )
+    for (const id of [ids[4]!, ids[7]!])
+      expect(elements[id]).toMatchObject({ toId: applied.affectedIds[0] })
+  },
+)
+
+const startArrow = { arrowStart: true, arrowEnd: false }
+
+async function mixedArrows(style: ConnectorElementStyle) {
+  const steps = [
+    { text: 'Lint', x: 60, y: 120 },
+    { text: 'Unit', x: 60, y: 520 },
+    { text: 'Build', x: 520, y: 300 },
+    { text: 'Deploy', x: 960, y: 300 },
+  ].map(({ text, x, y }) => ({
+    kind: 'shape',
+    text,
+    tempId: 'tmp-' + text,
+    position: { x, y },
+    size: { width: 120, height: 62 },
+  }))
+  const session = await setup({
+    elements: [
+      ...steps,
+      { kind: 'connector', tempId: 'tmp-lint-ok', fromTempId: 'tmp-Lint', toTempId: 'tmp-Build' },
+      {
+        kind: 'connector',
+        tempId: 'tmp-unit-ok',
+        fromTempId: 'tmp-Build',
+        toTempId: 'tmp-Unit',
+        style,
+        text: '通过',
+      },
+      { kind: 'connector', tempId: 'tmp-deploy', fromTempId: 'tmp-Build', toTempId: 'tmp-Deploy' },
+    ],
+  })
+  const request = call({
+    insertMode: 'before',
+    elements: [{ kind: 'shape', text: 'Scan', tempId: 'tmp-new', anchorId: session.ids[2] }],
+  })
+  return { session, request }
+}
+
+it('前插同时改接终点和起点箭头所指的 Build，原样保留箭头、标签和出边', async () => {
+  const { session, request } = await mixedArrows(startArrow)
+  const { registry, ctx, before, ids } = session
+  const preview = await registry.dryRun(request, ctx)
+  if (preview.kind !== 'plan') throw new Error(preview.error.message)
+  const scan = preview.plan.creates[0]!.id
+  expect(preview.plan.updates.filter((item) => item.type === 'connector')).toMatchObject([
+    { id: ids[4], data: { toId: scan } },
+    { id: ids[5], data: { fromId: scan } },
+  ])
+  const { elements } = await insertAndRevert(session, request)
+  expect(elements[ids[4]!]).toEqual({ ...before.elements[ids[4]!], toId: scan })
+  expect(elements[ids[5]!]).toEqual({ ...before.elements[ids[5]!], fromId: scan })
+  expect(elements[ids[6]!]).toEqual(before.elements[ids[6]!])
+  expect(elements[preview.plan.creates[1]!.id]).toMatchObject({ fromId: scan, toId: ids[2] })
+})
+
+it.each([{ arrowEnd: false }, { arrowStart: true, arrowEnd: true }])(
+  '汇合点存在方向不明的关系 %o 时禁止只改接部分前驱',
+  async (style) => {
+    const { session, request } = await mixedArrows(style)
+    await expectRejectedInsertion(session, request)
+  },
+)
+
+it('仅起点箭头构成的下游依赖仍可识别回边', async () => {
+  const seed = foldedPipeline(false).map((item) =>
+    item.tempId === 'tmp-from-Deploy'
+      ? {
+          ...item,
+          fromTempId: 'tmp-Rollback',
+          toTempId: 'tmp-Deploy',
+          style: startArrow,
+          fromAnchor: 'left',
+          toAnchor: 'right',
+        }
+      : item,
+  )
+  const session = await setup({ elements: seed })
+  const { registry, ids, ctx, before } = session
+  const request = call({
+    insertMode: 'before',
+    elements: [{ kind: 'shape', text: 'Scan', tempId: 'tmp-new', anchorId: ids[1] }],
+  })
+  const preview = await registry.dryRun(request, ctx)
+  if (preview.kind !== 'plan') throw new Error(preview.error.message)
+  expect(preview.plan.updates.filter((u) => u.type === 'connector').map((u) => u.id)).toEqual([
+    ids[7],
+  ])
+  const { elements } = await insertAndRevert(session, request)
+  for (const id of ids.slice(4, 7)) expect(elements[id]).toEqual(before.elements[id])
 })
 
 it('前插窄步骤后按最终中心重算偏置的显式锚点，路径沿主轴前进', async () => {
@@ -435,6 +634,8 @@ it.each([true, false])(
     expect(inserted.position.x + inserted.size.width).toBeLessThan(elements[next.id]!.position.x)
     const originalEdge = ids[14]!
     const newEdge = preview.plan.creates.find((n) => n.type === 'connector')!
+    expect(inserted.id).toBe(preview.plan.creates[0]!.id)
+    expect(elements[newEdge.id]).toMatchObject(newEdge.data!)
     expect(preview.plan.updates.find((u) => u.id === originalEdge)?.data?.toId).toBe(
       preview.plan.creates[0]!.id,
     )
@@ -459,6 +660,210 @@ it.each([true, false])(
     }
   },
 )
+
+function weeklyChain(last: string, reversed = false) {
+  const stages = [
+    { text: 'W5-6 开发', x: 100, y: 120 },
+    { text: 'W7-8 上线', x: 460, y: 120 },
+    { text: last, x: 1100, y: 500 },
+  ].map(({ text, x, y }, i) => ({
+    kind: 'shape',
+    text,
+    tempId: 'tmp-stage-' + i,
+    position: { x, y },
+    size: { width: 160, height: 72 },
+  }))
+  const links = stages.slice(1).map((to, i) => ({
+    kind: 'connector',
+    tempId: 'tmp-edge-' + i,
+    fromTempId: reversed ? to.tempId : stages[i]!.tempId,
+    toTempId: reversed ? stages[i]!.tempId : to.tempId,
+    style: reversed ? startArrow : { arrowEnd: true },
+  }))
+  return [...stages, ...links]
+}
+
+function weekRequest(anchorId: string, text = 'W7-8 PoC') {
+  return call({
+    insertMode: 'roadmap',
+    elements: [{ kind: 'shape', tempId: 'tmp-new', text, anchorId }],
+  })
+}
+
+it.each(['W3C 标准', 'W12X 规格', 'W9-10A 版', 'W9-W10C 规范', 'W9～10A 版', 'W9 - W 10C 规范'])(
+  '周次识别不回退到前缀数字，%s 的原文和位置不变',
+  async (label) => {
+    const session = await setup({ elements: weeklyChain(label) })
+    const { registry, ctx, ids, before } = session
+    const request = weekRequest(ids[0]!)
+    const preview = await registry.dryRun(request, ctx)
+    if (preview.kind !== 'plan') throw new Error(preview.error.message)
+    expect(preview.plan.updates.map((item) => item.id)).not.toContain(ids[2])
+    const { elements } = await insertAndRevert(session, request)
+    expect(elements[ids[1]!]).toMatchObject({ text: 'W9-10 上线' })
+    for (const id of [ids[2]!, ids[4]!]) expect(elements[id]).toEqual(before.elements[id])
+  },
+)
+
+it.each([
+  ['W9～10 测试', 'W11～12 测试'],
+  ['W9－10 测试', 'W11－12 测试'],
+  ['W9 - W 10 测试', 'W11 - W 12 测试'],
+])('顺延 %s 时保留区间格式，起止周同步更新', async (label, shifted) => {
+  const session = await setup({ elements: weeklyChain(label) })
+  const { registry, ctx, ids } = session
+  const request = weekRequest(ids[0]!)
+  const preview = await registry.dryRun(request, ctx)
+  if (preview.kind !== 'plan') throw new Error(preview.error.message)
+  expect(preview.plan.updates.find((u) => u.id === ids[2])?.data).toMatchObject({ text: shifted })
+  const { elements } = await insertAndRevert(session, request)
+  expect(elements[ids[2]!]).toMatchObject({ text: shifted })
+})
+
+it.each([
+  ['tmp-stage-0', 'W6-5 开发'],
+  ['tmp-stage-1', 'W7－6 上线'],
+  ['tmp-stage-1', 'W1-2 另一计划'],
+  ['tmp-stage-2', 'W10～9 测试'],
+  ['tmp-stage-2', 'W1-2 另一计划'],
+  ['tmp-new', 'W7 - W 6 PoC'],
+  ['tmp-new', 'W8-7 评审'],
+])('周计划 %s 的区间逆序或周次倒退（%s）时整笔拒绝', async (id, label) => {
+  const elements = weeklyChain('W9-10 测试').map((item) =>
+    item.tempId === id ? { ...item, text: label } : item,
+  )
+  const session = await setup({ elements })
+  const request = weekRequest(session.ids[0]!, id === 'tmp-new' ? label : undefined)
+  await expectRejectedInsertion(session, request)
+})
+
+it('周计划仅指向 W3C 说明时拒绝将说明当作后继拆边', async () => {
+  const seed = weeklyChain('W3C 标准').map((item) =>
+    item.tempId === 'tmp-stage-2' ? { ...item, position: { x: 820, y: 120 } } : item,
+  )
+  const session = await setup({ elements: seed })
+  await expectRejectedInsertion(session, weekRequest(session.ids[1]!, 'W9 评审'))
+})
+
+it.each([
+  ['tmp-edge-0', { arrowEnd: false }],
+  ['tmp-edge-0', { arrowStart: true, arrowEnd: true }],
+  ['tmp-edge-0', startArrow],
+  ['tmp-edge-1', { arrowEnd: false }],
+  ['tmp-edge-1', { arrowStart: true, arrowEnd: true }],
+  ['tmp-edge-1', startArrow],
+] as const)('周计划 %s 存在歧义或反向依赖 %j 时整笔拒绝', async (edge, style) => {
+  const seed = weeklyChain('W9-10 独立测试计划').map((item) =>
+    item.tempId === edge ? { ...item, style } : item,
+  )
+  const session = await setup({ elements: seed })
+  await expectRejectedInsertion(session, weekRequest(session.ids[0]!))
+})
+
+it.each(['W7｜插单', 'W7中文', 'W7-W8 PoC'])(
+  '%s 沿仅起点箭头拆边并顺延真实后继，保持原存储方向',
+  async (label) => {
+    const session = await setup({ elements: weeklyChain('W9-W10测试', true) })
+    const { registry, ctx, ids, before } = session
+    const request = weekRequest(ids[0]!, label)
+    const preview = await registry.dryRun(request, ctx)
+    if (preview.kind !== 'plan') throw new Error(preview.error.message)
+    expect(preview.plan.updates.find((u) => u.id === ids[3])?.data).toMatchObject({
+      fromId: preview.plan.creates[0]!.id,
+    })
+    expect(preview.plan.updates.find((u) => u.id === ids[2])?.data).toMatchObject({
+      text: 'W11-W12测试',
+    })
+    const { elements, applied } = await insertAndRevert(session, request)
+    const [inserted, second] = applied.affectedIds
+    expect([inserted, second]).toEqual(preview.plan.creates.map((element) => element.id))
+    expect(elements[ids[1]!]).toMatchObject({ text: 'W9-10 上线' })
+    expect(elements[ids[2]!]).toMatchObject({ text: 'W11-W12测试', position: { y: 120 } })
+    expect(elements[ids[2]!]).not.toEqual(before.elements[ids[2]!])
+    const chain = [ids[0], inserted, ids[1], ids[2]]
+    for (const [i, id] of [ids[3]!, second!, ids[4]!].entries()) {
+      expect(elements[id]).toMatchObject({
+        fromId: chain[i + 1],
+        toId: chain[i],
+        fromAnchor: 'left',
+        toAnchor: 'right',
+        style: startArrow,
+      })
+    }
+  },
+)
+
+it('拆边预览后出现挡住标签的卡片，提交重新检查并保留原路线图', async () => {
+  const session = await setup({
+    elements: weeklyChain('W9-10 复盘').map((item) =>
+      item.tempId === 'tmp-edge-0' ? { ...item, text: '交付' } : item,
+    ),
+  })
+  const { registry, ctx, ids, store } = session
+  const request = weekRequest(ids[0]!)
+  const preview = await registry.dryRun(request, ctx)
+  if (preview.kind !== 'plan') throw new Error(preview.error.message)
+  // 主线在 y=156，场景成员只挡住上方标签，并未碰到两侧的阶段卡片。
+  const obstacle = {
+    ...buildShapeElement({ x: 282, y: 138 }, 'rectangle'),
+    size: { width: 12, height: 12 },
+    sceneId: 'nearby',
+  }
+  store.applyTransaction(
+    buildUserCreateTransaction([
+      {
+        type: 'scene',
+        id: 'nearby',
+        template: 'timeline',
+        title: '标记',
+        spec: { template: 'timeline' },
+        style: {},
+        position: obstacle.position,
+        size: obstacle.size,
+      },
+      obstacle,
+    ]),
+  )
+  const before = store.getDocument()
+  const result = await registry.execute(request, ctx)
+  expect(result).toMatchObject({
+    ok: false,
+    path: '/insertMode',
+    message: expect.stringContaining(ids[3]!),
+  })
+  expect(store.getDocument()).toBe(before)
+  expect(ctx.tempIds.resolve('tmp-new').kind).toBe('unbound')
+})
+
+it('正向带标签边与反向存储的起点箭头复用为两段，回执按实际箭头排序', async () => {
+  const session = await setup({
+    elements: [
+      ...weeklyChain('W9-10 培训', true),
+      {
+        kind: 'connector',
+        tempId: 'tmp-labeled',
+        fromTempId: 'tmp-stage-0',
+        toTempId: 'tmp-stage-1',
+        text: '通过',
+      },
+    ],
+  })
+  const { ids } = session
+  const request = weekRequest(ids[0]!)
+  const preview = await session.registry.dryRun(request, session.ctx)
+  if (preview.kind !== 'plan') throw new Error(preview.error.message)
+  const { elements, applied } = await insertAndRevert(session, request)
+  const inserted = applied.affectedIds[0]
+  expect(inserted).toBe(preview.plan.creates[0]!.id)
+  expect(elements[ids[5]!]).toMatchObject({ fromId: ids[0], toId: inserted, text: '通过' })
+  expect(elements[ids[3]!]).toMatchObject({ fromId: ids[1], toId: inserted, style: startArrow })
+  expect(applied.output).toMatchObject({
+    roadmapLinks: [
+      { id: ids[5], fromId: ids[0], toId: inserted, text: '通过' },
+      { id: ids[3], fromId: inserted, toId: ids[1], text: '' },
+    ],
+  })
+})
 
 it('同向自动边与带标签的边复用为插单前后两段，撤回时恢复两条旧边', async () => {
   const link = {
@@ -540,6 +945,30 @@ function foldedRoadmap(labels = ['W0 立项', ...weeks]) {
   })
   return setup({ elements: [...steps, ...notes, ...edges] })
 }
+
+it('折行后向左插入同周里程碑，批注、主线和后继沿原方向顺延', async () => {
+  const session = await foldedRoadmap(weeks)
+  const { ids, before } = session
+  const request = weekRequest(ids[4]!, 'W11-12 PoC')
+  const { elements, applied } = await insertAndRevert(session, request)
+  const inserted = applied.affectedIds[0]!
+  expect(elements[ids[3]!]).toEqual(before.elements[ids[3]!])
+  expect(elements[ids[4]!]).toEqual(before.elements[ids[4]!])
+  expect(elements[ids[5]!]).toMatchObject({ text: 'W13-14 复盘' })
+  expect(elements[ids[11]!]!.position.x).toBe(elements[ids[5]!]!.position.x)
+  for (const [fromId, toId] of [
+    [ids[4]!, inserted],
+    [inserted, ids[5]!],
+  ] as const) {
+    const from = elements[fromId]!
+    const to = elements[toId]!
+    expect(from.position.y).toBe(to.position.y)
+    expect(to.position.x + to.size.width).toBeLessThan(from.position.x)
+    expect(Object.values(elements)).toContainEqual(
+      expect.objectContaining({ fromId, toId, fromAnchor: 'left', toAnchor: 'right' }),
+    )
+  }
+})
 
 it('跨行 W7 插单顺延原双周阶段与批注，替换旧依赖并可整笔撤销', async () => {
   const session = await foldedRoadmap(weeks)
@@ -918,7 +1347,51 @@ it('branch 插入将新增分支放在父节点附近，不移动原图并验证
   expect(inserted.position).toEqual(preview.plan.creates[0]!.data?.position)
 })
 
-it('插入双周阶段时同步总周数、上下批注和依赖边周次', async () => {
+it.each([false, true])(
+  'roadmap 插单同步首列短标题和末周批注，存在歧义时保留原题：%s',
+  async (ambiguous) => {
+    const heading = {
+      kind: 'text',
+      tempId: 'tmp-title',
+      text: '商业化 12 周路线图',
+      style: { fontSize: 22 },
+    }
+    const headers = ambiguous
+      ? [heading, { ...heading, tempId: 'tmp-another', text: '渠道 12 周路线图' }]
+      : [heading]
+    const session = await setup({
+      layout: 'roadmap',
+      elements: [
+        ...headers,
+        ...roadmap.elements.map((item) =>
+          item.tempId === 'tmp-note-5' ? { ...item, text: 'W12 复盘说明' } : item,
+        ),
+      ],
+    })
+    const { registry, ctx, ids, before } = session
+    const first = headers.length
+    const request = call({
+      insertMode: 'roadmap',
+      elements: [{ kind: 'shape', tempId: 'tmp-poc', text: 'W7-8 PoC', anchorId: ids[first + 2] }],
+    })
+    const preview = await registry.dryRun(request, ctx)
+    if (preview.kind !== 'plan') throw new Error('插单预览失败')
+    const { elements } = await insertAndRevert(session, request)
+    expect(elements[ids[first + 5]!]).toMatchObject({ text: 'W13-14 复盘' })
+    expect(elements[ids[first + 11]!]).toMatchObject({ text: 'W14 复盘说明' })
+    if (ambiguous) {
+      for (const id of ids.slice(0, first)) expect(elements[id]).toEqual(before.elements[id])
+    } else {
+      const titleId = ids[0]!
+      expect(preview.plan.updates.find((item) => item.id === titleId)?.data?.text).toBe(
+        '商业化 14 周路线图',
+      )
+      expect(elements[titleId]).toEqual({ ...before.elements[titleId], text: '商业化 14 周路线图' })
+    }
+  },
+)
+
+function manualRoadmap() {
   const cards = weeks.map((text, i) => ({
     kind: 'shape',
     text,
@@ -933,10 +1406,45 @@ it('插入双周阶段时同步总周数、上下批注和依赖边周次', asyn
     toTempId: card.tempId,
     text: i === 3 ? 'W9 验收' : '',
   }))
+  return [...cards, ...edges]
+}
+
+it.each(['其他计划', '普通说明'])('插单不改写首列上方的%s中的周数', async (source) => {
+  const otherPlan = source === '其他计划'
+  const title = {
+    kind: 'text',
+    tempId: 'tmp-title',
+    text: '参考 12 周路线图',
+    position: { x: 0, y: 40 },
+    size: { width: 240, height: 46 },
+    style: { fontSize: otherPlan ? 22 : 14 },
+  }
+  const unrelated = {
+    kind: 'shape',
+    tempId: 'tmp-other',
+    text: 'W1-2 另一项目',
+    position: { x: 0, y: 100 },
+    size: { width: 180, height: 56 },
+  }
+  const session = await setup({
+    elements: [title, ...manualRoadmap(), ...(otherPlan ? [unrelated] : [])],
+  })
+  const { elements } = await insertAndRevert(
+    session,
+    call({
+      insertMode: 'roadmap',
+      elements: [{ kind: 'shape', tempId: 'tmp-new', text: 'W7 PoC', anchorId: session.ids[3] }],
+    }),
+  )
+  const titleId = session.ids[0]!
+  expect(elements[titleId]).toEqual(session.before.elements[titleId])
+  expect(elements[session.ids[6]!]).toMatchObject({ text: 'W13-14 复盘' })
+})
+
+it('插入双周阶段时同步总周数、上下批注和依赖边周次', async () => {
   const session = await setup({
     elements: [
-      ...cards,
-      ...edges,
+      ...manualRoadmap(),
       {
         kind: 'text',
         tempId: 'tmp-title',

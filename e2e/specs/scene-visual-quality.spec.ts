@@ -1,9 +1,12 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { FIT_OVERLAYS } from '../../src/app/viewportFit'
+import { buildShapeElement } from '../../src/canvas/interactions/userTransactions'
 import { crosses, routeEdge, encloses } from '../../src/canvas/layout/spatial'
 import { createCanvasStore } from '../../src/canvas/store'
+import type { CanvasDocument } from '../../src/shared/element'
 import { boundingBoxCenter, computeElementBoundingBox } from '../../src/shared/geometry'
 import { createBuiltinToolRegistry } from '../../src/tools/builtin'
+import { inspectCanvasDocument } from '../../src/tools/insights/rule-engine'
 import { createTempIdScope } from '../../src/tools/temp-id'
 import { ganttFixture } from '../../src/canvas/layout/__tests__/ganttFixture'
 import {
@@ -11,9 +14,33 @@ import {
   openBlankCanvasWorkspace,
   openSeededCanvasWorkspace,
   sendPromptInRightAgent,
+  SESSIONS_STORAGE_KEY,
 } from '../helpers/workbench'
 
 test.use({ reducedMotion: 'reduce' })
+
+/** 在浏览器中从原图执行体检建议，逐项核对落盘文档和一次撤销、重做的结果。 */
+async function verifyArrangement(page: Page, before: CanvasDocument, after: CanvasDocument) {
+  const finding = inspectCanvasDocument(before).findings.find(
+    (f) => f.kind === 'hierarchy-disorder',
+  )
+  if (!finding) throw new Error('测试原图应存在逆向依赖')
+  const readElements = () =>
+    page.evaluate((key) => {
+      const data = JSON.parse(localStorage.getItem(key)!) as {
+        activeId: string
+        sessions: { id: string; document: CanvasDocument }[]
+      }
+      return data.sessions.find((s) => s.id === data.activeId)?.document.elements
+    }, SESSIONS_STORAGE_KEY)
+  await sendPromptInRightAgent(page, finding.suggestion)
+  await expect.poll(readElements).toEqual(after.elements)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect.poll(readElements).toEqual(before.elements)
+  await page.getByRole('button', { name: '重做', exact: true }).click()
+  await expect.poll(readElements).toEqual(after.elements)
+  await page.getByTestId('drawer-close-btn').click()
+}
 
 async function render(
   page: Page,
@@ -37,6 +64,8 @@ async function render(
     ctx,
   )
   if (!result.ok) throw new Error(result.message)
+  const initial = store.getSnapshot()
+  let arrangeInBrowser = false
   let flowLayout = input.layout
   if (revised) {
     const revision =
@@ -46,19 +75,25 @@ async function render(
             toolName: 'reflow_scene',
             input: { sceneId: result.affectedIds.at(-1), spec: revised },
           }
-    const before = store.getDocument().elements
-    const update = await registry.execute({ callId: 'revise', ...revision }, ctx)
+    const request = { callId: 'revise', ...revision }
+    arrangeInBrowser = revision.toolName === 'arrange_elements'
+    const preview = arrangeInBrowser ? await registry.dryRun(request, ctx) : undefined
+    const update = await registry.execute(request, ctx)
     if (!update.ok) throw new Error(update.message)
-    if (revision.toolName === 'arrange_elements') {
+    if (arrangeInBrowser) {
+      if (preview?.kind !== 'plan') throw new Error('分层整理缺少预览')
       flowLayout = revision.input.layout
-      const moved = new Set(revision.input.elementIds as string[])
-      const after = store.getDocument().elements
-      expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort())
-      for (const [id, prior] of Object.entries(before)) {
-        expect(after[id]).toEqual(
-          moved.has(id) ? { ...prior, position: after[id]!.position } : prior,
-        )
+      const selected = new Set(revision.input.elementIds as string[])
+      const expected = { ...initial.document.elements }
+      expect(preview.plan.updates.length).toBeGreaterThan(0)
+      for (const { id, data } of preview.plan.updates) {
+        expect(selected.has(id)).toBe(true)
+        if (!data) throw new Error('预览缺少节点位置 ' + id)
+        expect(Object.keys(data)).toEqual(['position'])
+        expect(data.position).not.toEqual(expected[id]!.position)
+        expected[id] = { ...expected[id]!, position: data.position as { x: number; y: number } }
       }
+      expect(store.getDocument().elements).toEqual(expected)
     }
   }
   const map = store.getDocument().elements
@@ -123,8 +158,9 @@ async function render(
     }
     if (input.layout === 'fishbone') expect(diagonals).toBeGreaterThanOrEqual(6)
   }
-  await openSeededCanvasWorkspace(page, store.getSnapshot())
+  await openSeededCanvasWorkspace(page, arrangeInBrowser ? initial : store.getSnapshot())
   if (!options.keepHint) await page.getByTestId('shortcuts-hint-close').click()
+  if (arrangeInBrowser) await verifyArrangement(page, initial.document, store.getDocument())
   await page.getByTestId('zoom-fit-btn').click()
   await page.evaluate(() => document.fonts.ready.then(() => {}))
   if (input.layout === 'tree' || input.layout === 'fishbone' || layered) {
@@ -184,7 +220,7 @@ async function render(
   return page.locator('.canvas-frame [data-role="element-label"]')
 }
 
-async function inspect(page: Page, info: TestInfo, name: string) {
+async function inspect(page: Page, info: TestInfo, name: string, captions?: string[]) {
   for (const mode of ['fit', '100', '50', '25']) {
     if (mode === '100') {
       await page.getByTestId('zoom-reset-btn').click()
@@ -195,17 +231,28 @@ async function inspect(page: Page, info: TestInfo, name: string) {
       for (let i = 0; i < clicks; i++) await page.getByTestId('zoom-out-btn').click()
       await expect(page.getByTestId('zoom-reset-btn')).toHaveText(mode + '%')
     }
+    if (captions) {
+      const visible = page.locator('.canvas-frame [data-role="connector-label"]')
+      await expect(visible).toHaveCount(captions.length)
+      expect((await visible.allTextContents()).sort()).toEqual([...captions].sort())
+    }
     await page.screenshot({ path: info.outputPath(name + '-' + mode + '.png') })
     const issues = await page
-      .locator('.canvas-frame [data-role="element-label"]')
+      .locator(
+        '.canvas-frame [data-role="element-label"], .canvas-frame [data-role="connector-label"]',
+      )
       .evaluateAll((labels) => {
         const errors: string[] = []
         const rects = labels.map((label) => {
           const range = document.createRange()
           range.selectNodeContents(label)
-          const ink = range.getBoundingClientRect()
-          const box = label.getBoundingClientRect()
+          const connector = label.matches('[data-role="connector-label"]')
+          const ink = connector ? label.getBoundingClientRect() : range.getBoundingClientRect()
+          const box = (
+            connector ? label.parentElement!.querySelector('rect')! : label
+          ).getBoundingClientRect()
           if (
+            (connector && (ink.width <= 0 || ink.height <= 0)) ||
             ink.left < box.left - 1 ||
             ink.right > box.right + 1 ||
             ink.top < box.top - 1 ||
@@ -683,6 +730,26 @@ test('V2日常23 远景下独立脚注放大后仍避开右抽屉', async ({ pag
   await expectUnobstructed(page, '.workbench-drawer')
 })
 
+test('单击停留后恢复适配，空闲时新出现的胶囊避开右上卡片', async ({ page }) => {
+  const cards = [40, 1040].flatMap((y) =>
+    [100, 950].map((x) => ({
+      ...buildShapeElement({ x, y }, 'rectangle', y === 40 ? '' : '步骤' + x),
+      size: { width: 180, height: 80 },
+    })),
+  )
+  await openSeededCanvasWorkspace(page, {
+    document: {
+      ...createCanvasStore().getDocument(),
+      elements: Object.fromEntries(cards.map((card) => [card.id, card])),
+    },
+  })
+  await page.getByTestId('shortcuts-hint-close').click()
+  await page.getByTestId('zoom-fit-btn').click()
+  await page.locator('.canvas-frame g[data-type="shape"]').first().click()
+  await expect(page.getByTestId('health-capsule')).toBeVisible()
+  await expectUnobstructed(page, '.health-capsule', '.selection-toolbar')
+})
+
 test('V3新增12 登录回环适应后避开延迟出现、展开和关闭的体检胶囊', async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.setViewportSize({ width: 1024, height: 800 })
@@ -1090,7 +1157,7 @@ for (const layout of ['layered-lr', 'layered-tb']) {
             kind: 'shape',
             tempId: 'tmp-node-' + i,
             text,
-            position: { x, y },
+            position: layout === 'layered-lr' ? { x, y } : { x: y, y: x + 72 },
             size: { width: 220, height: 72 },
           })),
           ...links.map(([from, to, text], i) => ({
@@ -1117,29 +1184,12 @@ for (const layout of ['layered-lr', 'layered-tb']) {
     )
     await expect(labels).toHaveCount(steps.length + 1)
     await expect(labels.filter({ hasText: title })).toHaveCount(1)
-    const groups = page.locator('.canvas-frame [data-role="connector-label-group"]')
-    await expect(groups).toHaveCount(4)
-    const captions = await groups.evaluateAll((items) =>
-      items.map((item) => {
-        const text = item.querySelector('text')!
-        const ink = text.getBoundingClientRect()
-        const box = item.querySelector('rect')!.getBoundingClientRect()
-        const inside =
-          ink.width > 0 &&
-          ink.height > 0 &&
-          ink.left >= box.left - 1 &&
-          ink.right <= box.right + 1 &&
-          ink.top >= box.top - 1 &&
-          ink.bottom <= box.bottom + 1
-        return { text: text.textContent, inside }
-      }),
-    )
-    expect(captions).toEqual(
-      expect.arrayContaining(
-        ['读取', '历史 KV', '计算后写回', '更新'].map((text) => ({ text, inside: true })),
-      ),
-    )
-    await inspect(page, info, 'V2回归02-增量重排-' + layout)
+    await inspect(page, info, 'V2回归02-增量重排-' + layout, [
+      '读取',
+      '历史 KV',
+      '计算后写回',
+      '更新',
+    ])
   })
 }
 

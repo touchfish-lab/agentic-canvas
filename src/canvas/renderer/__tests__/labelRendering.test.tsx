@@ -31,6 +31,17 @@ it('画布标签保留代码、路径、转义文字和带属性的标签', () =
   expect(normalizeLabel('甲<BR>乙<br/>丙<Br />丁\\n戊')).toBe('甲\n乙\n丙\n丁\n戊')
 })
 
+it('多层字符引用一次还原，受保护片段、无效码位和重复处理保持稳定', () => {
+  const literal = '`&amp;gt;` C:\\new\\&amp;gt; &#0; &#xD800; &#1114112;'
+  const text = 'A &amp;gt; B&#38;lt;br&#x26;gt;C&#92;nD &amp;#x1F34E; '
+  const expected = 'A > B\nC\nD 🍎 ' + literal
+  expect(normalizeLabel(text + literal)).toBe(expected)
+  expect(normalizeLabel(expected)).toBe(expected)
+  expect(normalizeLabel('&quot;&lt;br&gt;&quot;')).toBe('"<br>"')
+  expect(decodeHtmlEntities('A &amp;#62; B &lt;br&gt;')).toBe('A > B <br>')
+  expect(decodeHtmlEntities('&' + 'amp;'.repeat(10_000) + 'gt;')).toBe('>')
+})
+
 it('创建与更新写入真实换行，拒绝只有换行的更新', async () => {
   const store = createCanvasStore()
   const registry = createBuiltinToolRegistry()

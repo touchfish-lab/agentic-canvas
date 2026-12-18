@@ -14,14 +14,16 @@
 - 点击「适应」时把健康提示胶囊等会遮挡图表的舞台浮层计入安全区。
 - 为 #359 与 #360 的代表性真实失败场景增加定向回归测试。
 - 已有数据流追加旁路时，允许按有向连线重新排列指定节点，保留节点、连线、标题和其他分区。
+- 从层级体检建议触发离线修复时，沿无环流程原主轴整理。双击及输入期间保持画布位置，结束后恢复等待中的适配。
 - 扩展现有场景内容参数与编辑器，支持甘特图、鱼骨图、组织树和时间线分期。路线图按相邻周次插单，普通分支按指定父节点放置。
 
 ## 非目标
 
-- 不修改 `src/shared/` 公共类型、Agent 运行时、通用工具调用信封或体检告警分类规则。
+- 保留 `src/shared/` 公共类型、Agent 运行时接口、通用工具调用信封和体检告警分类规则。
 - 不以缩小到不可读字号或无条件放开溢出掩盖内容几何错误。
 
 ## 影响范围
 
 - `src/canvas/layout/measure.ts`、场景布局模块、`src/tools/builtin/create-elements-layout.ts`、`src/canvas/renderer/ElementView.tsx`。
 - `src/app/viewportFit.ts`、`src/app/App.tsx` 及相关画布/视口回归测试。
+- `src/tools/builtin/arrange-elements.ts`、`src/agent/runtime/mock-planner.ts` 及分层排布、离线修复回归测试。

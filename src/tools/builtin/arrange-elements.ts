@@ -7,7 +7,6 @@ import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
 import type { CanvasElement, ConnectorElement } from '../../shared/element'
 import { flowConnectorConflict } from './create-elements-insertion'
-import { withoutBusinessReturns } from '../insights/rule-engine'
 import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import type {
   DryRunResult,
@@ -33,7 +32,7 @@ export const arrangeElementsTool: ToolDefinition = {
     properties: {
       elementIds: {
         type: 'array',
-        description: '要整理的元素 ID,2-50 个;不能包含 connector/scene',
+        description: '要整理的真实元素 ID，先去重，2-50 个;不能包含 connector/scene',
         items: { type: 'string' },
       },
       layout: {
@@ -88,6 +87,39 @@ function flowColumns(cards: readonly CanvasElement[], width: number, height: num
   return best
 }
 
+/** 仅起点有箭头时，实际依赖从 toId 指向 fromId。无向、双向边仍参与几何检查。 */
+function directedGraph(links: readonly ConnectorElement[]) {
+  const directed: ConnectorElement[] = []
+  const outgoing = new Map<string, string[]>()
+  for (const link of links) {
+    // 旧文档可能省略 arrowEnd，沿用检查器和工具协议的默认终点箭头。
+    const { arrowStart = false, arrowEnd = true } = link.style
+    if (arrowStart === arrowEnd) continue
+    const edge = arrowStart ? { ...link, fromId: link.toId, toId: link.fromId } : link
+    directed.push(edge)
+    const next = outgoing.get(edge.fromId) ?? []
+    next.push(edge.toId)
+    outgoing.set(edge.fromId, next)
+  }
+  return { directed, outgoing }
+}
+
+/** 回边只豁免主轴判定，必须能从目标沿有向路径返回来源。 */
+function isRetryLoop(edge: ConnectorElement, outgoing: ReadonlyMap<string, readonly string[]>) {
+  if (
+    !/(?:重新|再次)(?:提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|重试|重审|返工|退回补充|回到上一步|\b(?:retry|resubmit|reapply|recheck)\b/i.test(
+      edge.text ?? '',
+    )
+  )
+    return false
+  const reachable = new Set([edge.toId])
+  for (const id of reachable) {
+    if (id === edge.fromId) return true
+    for (const next of outgoing.get(id) ?? []) reachable.add(next)
+  }
+  return false
+}
+
 /** 对明确要求的主轴逐边复验，避免循环拆边或同层折返改变原有流向。 */
 function arrangeFlow(
   call: ToolCall,
@@ -110,15 +142,19 @@ function arrangeFlow(
   const fixed = all.filter(
     (node) => node.type !== 'connector' && node.type !== 'scene' && !selected.has(node.id),
   )
+  // 场景成员和有连线的外部步骤只按真实位置避障，不作为独立标题占住整行。
+  const attached = new Set(links.flatMap((edge) => [edge.fromId, edge.toId]))
+  const fixedRows = fixed.filter((node) => !node.sceneId && !attached.has(node.id))
   const horizontal = layout === 'layered-lr'
   const updates = computeFlowLayoutUpdates(
     targets,
     edges,
     horizontal ? 'LR' : 'TB',
-    fixed,
+    fixedRows,
     'straight',
     SAFE,
   )
+  if (!updates) return reject('安全起点与固定标题行之间留白不足，请先腾出空间。')
   const projected = { ...elements }
   const positions = new Map<string, { x: number; y: number }>()
   for (const { elementId, patch } of updates) {
@@ -135,17 +171,18 @@ function arrangeFlow(
   }
   if (edges.some((edge) => center(projected[edge.fromId]!) >= center(projected[edge.toId]!)))
     return reject('选定节点含回路，请只整理无环的主线与分支。')
-  // 外部端点保持原位，不能为了整理选区把跨界依赖翻转。只豁免体检也能确认的业务回边。
-  const directed = links.filter((edge) => !edge.style.arrowStart && edge.style.arrowEnd !== false)
-  for (const edge of withoutBusinessReturns(directed)) {
+  // 外部端点保持原位，不能为了整理选区把跨界依赖翻转。
+  const { directed, outgoing } = directedGraph(links)
+  for (const edge of directed) {
     if (selected.has(edge.fromId) === selected.has(edge.toId)) continue
     const from = elements[edge.fromId]
     const to = elements[edge.toId]
     if (!from || !to) return reject('跨选区连线端点缺失，请核对 ' + edge.id)
     const before = center(to) - center(from)
     const after = center(projected[to.id]!) - center(projected[from.id]!)
-    if ((before !== 0 && before * after <= 0) || (before === 0 && after < 0))
-      return reject('重排会改变跨选区依赖方向，请一并选择关联节点并核对 ' + edge.id)
+    if (before < 0 ? after < 0 : after > 0) continue
+    if (after < 0 && isRetryLoop(edge, outgoing)) continue
+    return reject('重排会改变跨选区依赖方向，请一并选择关联节点并核对 ' + edge.id)
   }
   const conflict = flowConnectorConflict(projected, selected)
   if (conflict) return reject('重排后连线或标签与卡片冲突，请核对 ' + conflict.id)

@@ -22,14 +22,6 @@ async function dragBy(page: Page, target: Locator, dx: number, dy: number): Prom
   await page.mouse.up()
 }
 
-async function typeInto(page: Page, target: Locator, text: string): Promise<void> {
-  await target.dblclick()
-  const editor = page.getByTestId('inline-text-editor')
-  await expect(editor).toBeVisible()
-  await editor.fill(text)
-  await editor.press('Enter')
-}
-
 async function elementIds(page: Page): Promise<string[]> {
   return page
     .locator(ALL_ELEMENTS)
@@ -66,6 +58,7 @@ test.describe('F9 体验巡查修复回归 · issue #160 体检创作宽限与�
     // 2. 用户拖动文本框，空白矩形失焦定稿，停手 2.5s 后右下角检出 2 处问题（孤立 + 空白）
     await freshText.click()
     await dragBy(page, freshText, 320, 260)
+    await page.getByTestId('zoom-fit-btn').click()
     await expect(capsule).toBeVisible({ timeout: 5_000 })
     await expect(capsule).toContainText('检出 2 处问题')
     await expect(capsule).toContainText('孤立 1')
@@ -77,7 +70,33 @@ test.describe('F9 体验巡查修复回归 · issue #160 体检创作宽限与�
 
     // 3. 给矩形输入文字：不再算空白，但仍孤立，停手后检出 1 处问题
     const beforeEdit = await elementIds(page)
-    await typeInto(page, freshRect, '人工补充')
+    const frame = page.locator('.canvas-frame')
+    const transform = () => frame.evaluate((node) => getComputedStyle(node).transform)
+    await expect(frame).not.toContainClass('is-smooth-zoom')
+    const baseline = await transform()
+    const box = (await freshRect.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.click(x, y)
+    await expect(capsule).toHaveCount(0)
+    // 旧实现会在松手 500ms 后移动目标。第二击沿用首击的屏幕坐标。
+    await page.waitForTimeout(650)
+    expect(await transform()).toBe(baseline)
+    await page.mouse.click(x, y, { clickCount: 2 })
+    const editor = page.getByTestId('inline-text-editor')
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveValue('')
+    await page.waitForTimeout(650)
+    expect(await transform()).toBe(baseline)
+    const editorBox = (await editor.boundingBox())!
+    expect(Math.abs(editorBox.x + editorBox.width / 2 - x)).toBeLessThanOrEqual(3)
+    expect(Math.abs(editorBox.y + editorBox.height / 2 - y)).toBeLessThanOrEqual(3)
+    await editor.fill('人工补充')
+    await page.setViewportSize({ width: 1220, height: 760 })
+    await expect(editor).toBeFocused()
+    expect(await transform()).toBe(baseline)
+    await editor.press('Enter')
+    await expect.poll(transform).not.toBe(baseline)
     await expect(freshRect).toContainText('人工补充')
     // 首击会隐藏胶囊，第二击仍应编辑原矩形，不能在原坐标新建文本。
     expect((await elementIds(page)).sort()).toEqual(beforeEdit.sort())

@@ -55,6 +55,35 @@ const call = (value: unknown): ToolCall => ({
 })
 
 describe('create_scene × 真实 CanvasStore', () => {
+  it('创建时按最终可见分支名去重，含多层字符引用的场景反复重排不改变原文', async () => {
+    const { registry, store, ctx } = setup()
+    const mindmap = {
+      template: 'mindmap',
+      title: '结构',
+      root: '总览',
+      branches: [{ label: 'A &amp;gt; B' }, { label: 'A > B' }],
+    }
+    const before = store.getDocument()
+    expect((await registry.dryRun(call(mindmap), ctx)).kind).toBe('error')
+    expect(await registry.execute(call(mindmap), ctx)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('重复'),
+    })
+    expect(store.getDocument()).toBe(before)
+    const valid = { ...mindmap, branches: [mindmap.branches[0], { label: 'C &lt;br&gt; D' }] }
+    const created = await registry.execute(call(valid), ctx)
+    if (!created.ok) throw new Error(created.message)
+    const scene = Object.values(store.getDocument().elements).find((el) => el.type === 'scene')!
+    expect(scene.spec).toMatchObject({ branches: [{ label: 'A > B' }, { label: 'C \n D' }] })
+    for (const callId of ['first', 'again']) {
+      const request = { callId, toolName: 'reflow_scene', input: { sceneId: scene.id } }
+      expect((await registry.dryRun(request, ctx)).kind).toBe('plan')
+      const result = await registry.execute(request, ctx)
+      if (!result.ok) throw new Error(result.message)
+      expect(store.getDocument().elements[scene.id]).toMatchObject({ spec: scene.spec })
+    }
+  })
+
   it('dryRun 不写 store, execute 一条事务写入完整场景', async () => {
     const { registry, store, ctx } = setup()
     const plan = await registry.dryRun(call(input), ctx)
@@ -279,6 +308,7 @@ describe('create_scene × 真实 CanvasStore', () => {
     }
     expect(result).toMatchObject({
       ok: false,
+      path: count === 49 ? '/branches/7/children/5' : '/branches/7/children/3',
       message: expect.stringContaining('当前请求 ' + count + ' 个分支节点'),
     })
     if (!result.ok) expect(result.message).toContain('精简至少 ' + (count - 48))

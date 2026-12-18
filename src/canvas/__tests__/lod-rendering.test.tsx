@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type {
   CanvasElement,
   TextElement,
@@ -628,4 +628,34 @@ it('后创建的不透明分区底框绘制在内部连线与卡片之前', () =
       g.getAttribute('data-element-id'),
     ),
   ).toEqual(['frame', 'c1', 's1', 't1'])
+})
+
+it('后加的不透明外框绘制在两个内框下方，同层保留原顺序，双击命中内框标题', () => {
+  const frame = (id: string, x: number, y: number, width: number, height: number) => ({
+    ...shapeElement(),
+    id,
+    text: id,
+    position: { x, y },
+    size: { width, height },
+    style: { fill: '#fff' },
+  })
+  const store = seedElements([
+    frame('inner', 120, 170, 300, 260),
+    frame('card', 145, 230, 120, 60),
+    frame('sibling', 450, 170, 360, 260),
+    frame('peer', 475, 230, 120, 60),
+    frame('outer', 100, 100, 730, 400),
+  ])
+  store.setSelection(['inner'])
+  const edit = vi.fn()
+  const { container } = render(<CanvasView store={store} onElementDoubleClick={edit} />)
+  const frames = container.querySelectorAll('[data-layer="backgrounds"] [data-element-id]')
+  expect([...frames].map((el) => el.getAttribute('data-element-id'))).toEqual([
+    'outer',
+    'inner',
+    'sibling',
+  ])
+  const overlay = container.querySelector('[data-role="selection-overlay"]')!
+  fireEvent.doubleClick(overlay, { clientX: 270, clientY: 190 })
+  expect(edit).toHaveBeenCalledWith('inner')
 })

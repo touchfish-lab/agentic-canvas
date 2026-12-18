@@ -19,7 +19,7 @@ import { fitCard } from '../../canvas/layout/measure'
  * 3. 写入前批内与存量元素防重叠推开（avoidOverlap），保留刻意包裹子节点的背景容器框。
  */
 
-import type { AnchorPosition, CanvasElement, ShapeKind } from '../../shared/element'
+import type { AnchorPosition, CanvasElement, ShapeElement, ShapeKind } from '../../shared/element'
 
 export type CreateElementsLayoutMode =
   DomainLayout | 'none' | 'layered-lr' | 'layered-tb' | 'radial' | 'grid'
@@ -917,6 +917,46 @@ function layoutContainerTitles(nodes: readonly MutableLayoutDraft[]): void {
   }
 }
 
+/** 后续批次按最内层旧框归组，给标题腾出空间时保留组内间距和嵌套关系。 */
+export function shiftForExistingTitles(
+  drafts: readonly MutableLayoutDraft[],
+  existing: readonly CanvasElement[],
+  avoidOverlap: boolean,
+) {
+  const frames = existing
+    .filter(
+      (el): el is ShapeElement =>
+        el.type === 'shape' && el.shapeKind === 'rectangle' && !el.sceneId && !!el.text.trim(),
+    )
+    .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)
+  const groups = new Map<ShapeElement, MutableLayoutDraft[]>()
+  for (const child of drafts) {
+    if (!child.hasExplicitPosition || child.kind === 'connector') continue
+    const frame = frames.find((el) => containsChild(el, child))
+    if (!frame) continue
+    const children = groups.get(frame) ?? []
+    children.push(child)
+    groups.set(frame, children)
+  }
+  const shifted = new Map<MutableLayoutDraft, string>()
+  for (const [frame, children] of groups) {
+    const font = frame.style.fontSize ?? 14
+    const top = partitionContentTop(frame, frame.text, font)
+    if (children.every((child) => child.position.y >= top)) continue
+    // 原说明在侧边或下方时不强制腾出顶部，待全部子卡定位后统一复核净空。
+    const title = partitionTitleBox(frame, frame.text, font, existing)
+    if (title && title.side !== 'top') continue
+    // 显式请求避让时，先排开原本就重叠的同组草稿，再为标题移动整组。
+    if (avoidOverlap && hasAnyNodeOverlap(children, [])) resolveOverlaps(children, {})
+    const dy = Math.max(0, top - Math.min(...children.map((child) => child.position.y)))
+    for (const child of children) {
+      child.position = { x: child.position.x, y: child.position.y + dy }
+      shifted.set(child, frame.id)
+    }
+  }
+  return shifted
+}
+
 function hasAnyNodeOverlap(
   nodes: readonly MutableLayoutDraft[],
   existingBoxes: readonly Box[],
@@ -1166,40 +1206,6 @@ export function applyCreateElementsLayout(
       message: '分区底框与顶部文字标题重复，请只保留一个标题并保留说明。',
     }
   layoutContainerTitles(nonConnectors)
-  if (options.layout === 'none') {
-    const containers = existing
-      .filter(
-        (el) =>
-          el.type === 'shape' && el.shapeKind === 'rectangle' && !el.sceneId && el.text.trim(),
-      )
-      .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)
-    for (const child of nonConnectors) {
-      if (!child.hasExplicitPosition) continue
-      const frame = containers.find((el) => containsChild(el, child))
-      if (frame?.type !== 'shape') continue
-      // 原说明在侧边或下方时不强制腾出顶部，待全部子卡定位后统一复核净空。
-      const font = frame.style.fontSize ?? 14
-      const title = partitionTitleBox(frame, frame.text, font, existing)
-      if (title && title.side !== 'top') continue
-      const top = partitionContentTop(frame, frame.text, font)
-      if (child.position.y >= top) continue
-      const box = { x: child.position.x, y: top, ...child.size }
-      const occupied = existing.some(
-        (el) =>
-          el !== frame &&
-          el.type !== 'scene' &&
-          el.type !== 'connector' &&
-          !strictlyContains({ ...el.position, ...el.size }, { ...frame.position, ...frame.size }) &&
-          boxesOverlapWithPad(box, { ...el.position, ...el.size }, 0),
-      )
-      if (occupied || top + child.size.height > frame.position.y + frame.size.height)
-        return {
-          path: '/elements/' + drafts.indexOf(child),
-          message: '已有容器标题下方空间不足，请先扩大容器或调整子卡位置。',
-        }
-      child.position = { x: box.x, y: top }
-    }
-  }
 
   // 3. 防重叠推开（自然向无限画布下方/外侧舒展，绝不硬夹反撞）
   if (options.avoidOverlap) {

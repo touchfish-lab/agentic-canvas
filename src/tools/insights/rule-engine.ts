@@ -177,7 +177,7 @@ function detectDuplicateContent(
 }
 
 // 只有明确表达重试且确实构成回环的边可豁免，普通逆向边仍参加主轴判断。
-export function withoutBusinessReturns(edges: readonly ConnectorElement[]) {
+function withoutBusinessReturns(edges: readonly ConnectorElement[]) {
   const outgoing = new Map<string, string[]>()
   for (const edge of edges) {
     const next = outgoing.get(edge.fromId) ?? []

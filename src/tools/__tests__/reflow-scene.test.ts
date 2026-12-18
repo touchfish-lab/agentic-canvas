@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createCanvasStore } from '../../canvas/store'
 import { createBuiltinToolRegistry } from '../builtin'
 import { sceneConflict } from '../builtin/create-scene'
+import { createMentionScope } from '../mention-scope'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
 import { createTempIdScope } from '../temp-id'
 import type { ToolCall } from '../protocol'
@@ -9,7 +10,9 @@ import {
   buildConnectorElement,
   buildShapeElement,
   buildUserCreateTransaction,
+  buildUserUpdateTransaction,
 } from '../../canvas/interactions/userTransactions'
+import { sceneChildrenBox } from '../../canvas/renderer/sceneFrame'
 
 const sceneInput = {
   template: 'timeline',
@@ -249,7 +252,10 @@ describe('reflow_scene', () => {
       (el) => el.type === 'text' && el.text === deliver.detail,
     )!
     const outside = buildShapeElement({ x: 811, y: 520 }, 'rectangle', '跟进')
-    const edge = buildConnectorElement(child, outside, 'bottom', 'top', '投产跟进')
+    const edge = {
+      ...buildConnectorElement(child, outside, 'bottom', 'top', '投产跟进'),
+      sceneId: child.sceneId,
+    }
     store.applyTransaction(buildUserCreateTransaction([outside, edge]))
     const reflow = (events: typeof spec.events) =>
       call('reflow_scene', { sceneId: child.sceneId, spec: { ...spec, events } })
@@ -297,6 +303,62 @@ describe('reflow_scene', () => {
       message: expect.stringContaining(edge.id),
     })
     expect(store.getDocument()).toBe(before)
+  })
+
+  it('拖出框的子节点仍有旧场景连线，重排只解除连线归属，歧义和局部编辑都拒绝', async () => {
+    const { registry, store, ctx } = setup()
+    const tree = {
+      template: 'mindmap',
+      layout: 'tree',
+      title: '组织',
+      root: 'CEO',
+      branches: [{ label: 'CTO' }, { label: 'CPO' }],
+    }
+    const created = await registry.execute(call('create_scene', tree), ctx)
+    if (!created.ok) throw new Error(created.message)
+    const { elements } = store.getDocument()
+    const cto = Object.values(elements).find((el) => el.type === 'shape' && el.text === 'CTO')!
+    const edge = Object.values(elements).find((el) => el.type === 'connector' && el.toId === cto.id)
+    if (edge?.type !== 'connector' || !cto.sceneId) throw new Error('缺少 CTO 或上级连线')
+    const sceneId = cto.sceneId
+    store.applyTransaction(
+      buildUserUpdateTransaction([
+        { elementId: cto.id, patch: { sceneId: '', position: { x: 1400, y: 110 } } },
+        { elementId: sceneId, patch: sceneChildrenBox(elements, sceneId, cto.id) },
+      ]),
+    )
+    const before = store.getDocument()
+    for (const spec of [
+      { ...tree, root: '新 CEO' },
+      { ...tree, branches: [{ label: 'CEO' }, { label: 'CPO' }] },
+    ]) {
+      const request = call('reflow_scene', { sceneId, spec })
+      const preview = await registry.dryRun(request, ctx)
+      if (preview.kind !== 'error') throw new Error('应保护外部连线')
+      expect(preview.error.message).toContain(edge.id)
+      expect(await registry.execute(request, ctx)).toEqual(preview.error)
+      expect(store.getDocument()).toBe(before)
+    }
+    const request = call('reflow_scene', { sceneId })
+    const restricted = { ...ctx, mentionScope: createMentionScope('只改这个节点', [cto.id]) }
+    expect((await registry.dryRun(request, restricted)).kind).toBe('error')
+    expect((await registry.execute(request, restricted)).ok).toBe(false)
+    const preview = await registry.dryRun(request, ctx)
+    if (preview.kind !== 'plan') throw new Error(preview.error.message)
+    expect(store.getDocument()).toBe(before)
+    expect(preview.plan.deletes.map((item) => item.id)).not.toContain(edge.id)
+    expect(preview.plan.updates).toContainEqual({
+      id: edge.id,
+      type: 'connector',
+      data: { sceneId: '' },
+    })
+    const applied = await registry.execute(request, ctx)
+    if (!applied.ok) throw new Error(applied.message)
+    expect(applied.affectedIds).toContain(edge.id)
+    const after = store.getDocument().elements
+    expect(after[edge.id]).toEqual({ ...edge, sceneId: undefined })
+    expect(after[edge.fromId]).toMatchObject({ text: 'CEO', sceneId })
+    expect(after[edge.toId]).toEqual(before.elements[cto.id])
   })
 
   it('组织树调岗保留原外部端点，重名与移除都整笔拒绝', async () => {

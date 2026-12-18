@@ -279,6 +279,33 @@ function plan(
   if (scene === undefined || scene.type !== 'scene') {
     return invalid(call, '/sceneId', `sceneId '${sceneId}' 不存在或不是场景元素`)
   }
+  // 拖出节点或手动重新接线后，连线可能仍带旧 sceneId。先按实际端点还原归属，
+  // 保证端点复用、路径避障和最终事务看到的是同一组外部连线。
+  const unbound = Object.values(document).filter(
+    (el) =>
+      el.type === 'connector' &&
+      el.sceneId === sceneId &&
+      (document[el.fromId]?.sceneId !== sceneId || document[el.toId]?.sceneId !== sceneId),
+  )
+  if (!unbound.length) return planScene(call, scene, document)
+  const projected = { ...document }
+  for (const edge of unbound) projected[edge.id] = { ...edge, sceneId: undefined }
+  const result = planScene(call, scene, projected)
+  if ('ok' in result) return result
+  return {
+    ...result,
+    updates: [
+      ...(result.updates ?? []),
+      ...unbound.map((edge) => ({ id: edge.id, type: edge.type, data: { sceneId: '' } })),
+    ],
+  }
+}
+
+function planScene(
+  call: ToolCall,
+  scene: SceneElement,
+  document: Readonly<Record<string, CanvasElement>>,
+): ScenePlan | ToolExecutionFailure {
   if (call.input.appendMessages !== undefined) return appendSequence(call, scene, document)
   const parsed = validateSceneSpec(call.input.spec ?? scene.spec)
   if (!parsed.ok) return invalid(call, parsed.issue.path, parsed.issue.message)
@@ -297,7 +324,7 @@ function plan(
   const children = attachSceneId(layout.elements, scene.id)
   const sceneElement = buildSceneElement(parsed.spec, scene.id, children)
   const oldChildren = Object.values(document).filter(
-    (element) => element.sceneId === sceneId && element.type !== 'scene',
+    (element) => element.sceneId === scene.id && element.type !== 'scene',
   )
   return reflowAtCurrentPosition(call, scene, document, {
     spec: parsed.spec,
