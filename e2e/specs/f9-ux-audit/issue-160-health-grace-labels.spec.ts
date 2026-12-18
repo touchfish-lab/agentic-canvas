@@ -76,8 +76,11 @@ test.describe('F9 体验巡查修复回归 · issue #160 体检创作宽限与�
     await expect(freshRect).toHaveAttribute('data-highlighted', 'true')
 
     // 3. 给矩形输入文字：不再算空白，但仍孤立，停手后检出 1 处问题
+    const beforeEdit = await elementIds(page)
     await typeInto(page, freshRect, '人工补充')
     await expect(freshRect).toContainText('人工补充')
+    // 首击会隐藏胶囊，第二击仍应编辑原矩形，不能在原坐标新建文本。
+    expect((await elementIds(page)).sort()).toEqual(beforeEdit.sort())
     await expect(capsule).toBeVisible({ timeout: 5_000 })
     await expect(capsule).toContainText('检出 1 处问题')
     await expect(capsule).toContainText('孤立 1')

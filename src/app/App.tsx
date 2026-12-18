@@ -704,6 +704,9 @@ function useCanvasScale(
   return scale
 }
 
+// 首击可能收起体检胶囊或回执。给画布双击留出时间，避免第二击命中移动后的空白处。
+const CANVAS_DOUBLE_CLICK_GRACE_MS = 500
+
 /**
  * 「适应」进入内容适配态(画布非空)后, 随舞台尺寸变化重新计算缩放与平移并经 applyFit 写回视图,
  * 与原先按画板自适应跟随舞台尺寸的行为一致(窗口缩放、右侧舱折叠等)。
@@ -717,17 +720,60 @@ function useContentFit(
   overlayKey: string,
 ): void {
   const latestTarget = useRef(target)
+  const gesture = useRef<{ pointerId: number | null; resumeAt: number } | null>(null)
+  // useIdle 在 window 捕获阶段就会收起胶囊。先于它注册，避免事件到达舞台前同步适配。
+  useLayoutEffect(() => {
+    const begin = (event: PointerEvent) => {
+      if (!gesture.current || event.button !== 0 || !(event.target instanceof Element)) return
+      const svg = event.target.closest('.canvas-frame svg')
+      if (svg && stageRef.current?.contains(svg)) gesture.current.pointerId = event.pointerId
+    }
+    window.addEventListener('pointerdown', begin, true)
+    return () => window.removeEventListener('pointerdown', begin, true)
+  }, [stageRef])
   useLayoutEffect(() => {
     latestTarget.current = target
   }, [target])
   useLayoutEffect(() => {
-    if (!enabled) return
     const element = stageRef.current
-    if (element === null) return
+    if (!enabled || !element) {
+      gesture.current = null
+      return
+    }
+    // 浮层显隐会重建观察器，保留尚未结束的手势。
+    const active = (gesture.current ??= { pointerId: null, resumeAt: 0 })
+    let deferred = false
+    let timer: number | undefined
     const update = () => {
+      window.clearTimeout(timer)
+      deferred = true
+      if (active.pointerId !== null) return
+      // 编辑器清空后草稿已经结束，即使仍聚焦也应允许新生成的内容进入视野。
+      const editor = element.querySelector<HTMLTextAreaElement>('.inline-text-editor')
+      if (editor?.value.trim()) return
+      const delay = active.resumeAt - performance.now()
+      if (delay > 0) {
+        timer = window.setTimeout(update, Math.ceil(delay))
+        return
+      }
+      deferred = false
       const fit = measureContentFit(element, latestTarget.current)
       if (fit !== null) applyFit(fit)
     }
+    const release = (event: Event) => {
+      const pointerId = active.pointerId
+      if (pointerId === null || ('pointerId' in event && event.pointerId !== pointerId)) return
+      active.pointerId = null
+      active.resumeAt = performance.now() + CANVAS_DOUBLE_CLICK_GRACE_MS
+      if (deferred) update()
+    }
+    const resumeAfterInput = () => {
+      if (deferred) update()
+    }
+    element.addEventListener('input', resumeAfterInput)
+    window.addEventListener('pointerup', release, true)
+    window.addEventListener('pointercancel', release, true)
+    window.addEventListener('blur', release)
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
     const shell = element.closest('.workspace-body') ?? element
@@ -747,6 +793,13 @@ function useContentFit(
     // 体检详情、回执详情和小地图可独立挂载或移除，外层尺寸不一定随之改变。
     const overlayChange = new MutationObserver((changes) => {
       for (const change of changes) {
+        if (
+          deferred &&
+          [...change.removedNodes].some(
+            (n) => n instanceof Element && n.matches('.inline-text-editor'),
+          )
+        )
+          update()
         for (const node of [...change.addedNodes, ...change.removedNodes]) {
           if (
             node instanceof Element &&
@@ -777,6 +830,11 @@ function useContentFit(
       observer?.disconnect()
       movement.disconnect()
       overlayChange.disconnect()
+      window.clearTimeout(timer)
+      element.removeEventListener('input', resumeAfterInput)
+      window.removeEventListener('pointerup', release, true)
+      window.removeEventListener('pointercancel', release, true)
+      window.removeEventListener('blur', release)
       shell.removeEventListener('transitionend', settle)
       shell.removeEventListener('animationend', settle)
       window.removeEventListener('resize', update)
