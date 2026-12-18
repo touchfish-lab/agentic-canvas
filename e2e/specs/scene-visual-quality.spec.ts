@@ -46,9 +46,20 @@ async function render(
             toolName: 'reflow_scene',
             input: { sceneId: result.affectedIds.at(-1), spec: revised },
           }
+    const before = store.getDocument().elements
     const update = await registry.execute({ callId: 'revise', ...revision }, ctx)
     if (!update.ok) throw new Error(update.message)
-    if (revision.toolName === 'arrange_elements') flowLayout = revision.input.layout
+    if (revision.toolName === 'arrange_elements') {
+      flowLayout = revision.input.layout
+      const moved = new Set(revision.input.elementIds as string[])
+      const after = store.getDocument().elements
+      expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort())
+      for (const [id, prior] of Object.entries(before)) {
+        expect(after[id]).toEqual(
+          moved.has(id) ? { ...prior, position: after[id]!.position } : prior,
+        )
+      }
+    }
   }
   const map = store.getDocument().elements
   const nodes = Object.values(map)
@@ -1044,60 +1055,93 @@ test('V2回归06 赛程的标题、副标题与各阶段说明互不相交', asy
   await inspect(page, info, 'tournament')
 })
 
-test('V2回归02 已有计算流的缓存读取边折返后沿主轴重排', async ({ page }, info) => {
-  const steps = [
-    ['输入 Embedding', 40, 399],
-    ['位置编码', 568, 399],
-    ['线性投影 Q/K/V', 879, 399],
-    ['缩放点积注意力', 1180, 399],
-    ['多头拼接', 1504, 388],
-    ['残差与 LayerNorm', 1781, 388],
-    ['前馈网络', 2075, 388],
-    ['历史 KV Cache', 1300, 150],
-    ['读取历史 K/V', 1640, 150],
-    ['写入当前 K/V', 1920, 150],
-  ] as const
-  const links = [
-    [0, 1],
-    [1, 2],
-    [2, 3],
-    [3, 4],
-    [4, 5],
-    [5, 6],
-    [7, 8, '读取'],
-    [8, 3, '历史 KV'],
-    [3, 9, '计算后写回'],
-    [7, 9, '更新'],
-  ] as const
-  const labels = await render(
-    page,
-    {
-      elements: [
-        ...steps.map(([text, x, y], i) => ({
-          kind: 'shape',
-          tempId: 'tmp-node-' + i,
-          text,
-          position: { x, y },
-          size: { width: 220, height: 72 },
-        })),
-        ...links.map(([from, to, text], i) => ({
-          kind: 'connector',
-          tempId: 'tmp-link-' + i,
-          fromTempId: 'tmp-node-' + from,
-          toTempId: 'tmp-node-' + to,
-          ...(text && { text }),
-          style: { arrowEnd: true },
-        })),
-      ],
-    },
-    (ids) => ({
-      toolName: 'arrange_elements',
-      input: { elementIds: ids.slice(0, steps.length), layout: 'layered-lr' },
-    }),
-  )
-  await expect(labels).toHaveCount(steps.length)
-  await inspect(page, info, 'V2回归02-增量重排')
-})
+for (const layout of ['layered-lr', 'layered-tb']) {
+  test('V2回归02 已有计算流的缓存读取边折返后沿主轴重排 ' + layout, async ({ page }, info) => {
+    const steps = [
+      ['输入 Embedding', 40, 399],
+      ['位置编码', 568, 399],
+      ['线性投影 Q/K/V', 879, 399],
+      ['缩放点积注意力', 1180, 399],
+      ['多头拼接', 1504, 388],
+      ['残差与 LayerNorm', 1781, 388],
+      ['前馈网络', 2075, 388],
+      ['历史 KV Cache', 1300, 150],
+      ['读取历史 K/V', 1640, 150],
+      ['写入当前 K/V', 1920, 150],
+    ] as const
+    const links = [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 4],
+      [4, 5],
+      [5, 6],
+      [7, 8, '读取'],
+      [8, 3, '历史 KV'],
+      [3, 9, '计算后写回'],
+      [7, 9, '更新'],
+    ] as const
+    const title = '计算流与 KV Cache 旁路'
+    const labels = await render(
+      page,
+      {
+        elements: [
+          ...steps.map(([text, x, y], i) => ({
+            kind: 'shape',
+            tempId: 'tmp-node-' + i,
+            text,
+            position: { x, y },
+            size: { width: 220, height: 72 },
+          })),
+          ...links.map(([from, to, text], i) => ({
+            kind: 'connector',
+            tempId: 'tmp-link-' + i,
+            fromTempId: 'tmp-node-' + from,
+            toTempId: 'tmp-node-' + to,
+            ...(text && { text }),
+            style: { arrowEnd: true },
+          })),
+          {
+            kind: 'text',
+            tempId: 'tmp-caption',
+            text: title,
+            position: { x: 64, y: 12 },
+            size: { width: 520, height: 42 },
+          },
+        ],
+      },
+      (ids) => ({
+        toolName: 'arrange_elements',
+        input: { elementIds: ids.slice(0, steps.length), layout },
+      }),
+    )
+    await expect(labels).toHaveCount(steps.length + 1)
+    await expect(labels.filter({ hasText: title })).toHaveCount(1)
+    const groups = page.locator('.canvas-frame [data-role="connector-label-group"]')
+    await expect(groups).toHaveCount(4)
+    const captions = await groups.evaluateAll((items) =>
+      items.map((item) => {
+        const text = item.querySelector('text')!
+        const ink = text.getBoundingClientRect()
+        const box = item.querySelector('rect')!.getBoundingClientRect()
+        const inside =
+          ink.width > 0 &&
+          ink.height > 0 &&
+          ink.left >= box.left - 1 &&
+          ink.right <= box.right + 1 &&
+          ink.top >= box.top - 1 &&
+          ink.bottom <= box.bottom + 1
+        return { text: text.textContent, inside }
+      }),
+    )
+    expect(captions).toEqual(
+      expect.arrayContaining(
+        ['读取', '历史 KV', '计算后写回', '更新'].map((text) => ({ text, inside: true })),
+      ),
+    )
+    await inspect(page, info, 'V2回归02-增量重排-' + layout)
+  })
+}
 
 const flows = [
   {

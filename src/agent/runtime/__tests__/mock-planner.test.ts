@@ -12,6 +12,7 @@ import { AgentSession, SessionRecorder } from '../../session'
 import { buildSessionHistory } from '../../session/history'
 import type { AgentEvent, ScriptedRuntime, ToolRegistryFacade } from '../../../shared/agent-runtime'
 import { createBuiltinToolRegistry } from '../../../tools/builtin'
+import { inspectCanvasDocument } from '../../../tools/insights/rule-engine'
 import { createMockRuntimeProvider } from '../mock'
 import { createSmartMockPlanner } from '../mock-planner'
 import { appendReference } from '../../referenceAttachment'
@@ -402,10 +403,11 @@ describe('离线智能动态规划 Mock Runtime', () => {
     // 模拟顶栏「交由 AI 修复」先行将选区锁定为环路问题子集
     store.setSelection(['el-dup-1', 'el-dup-2'])
 
-    const ruleTurn = await runTurn(
-      harness,
-      '建议调用 arrange_elements 按 row/column/grid 重新梳理上下游坐标，保持层级流向一致。',
+    const finding = inspectCanvasDocument(store.getDocument()).findings.find(
+      (f) => f.kind === 'hierarchy-disorder',
     )
+    if (!finding) throw new Error('未检出双向环路')
+    const ruleTurn = await runTurn(harness, finding.suggestion)
     expect(ruleTurn.tools).toContain('inspect_canvas')
     expect(ruleTurn.tools).toContain('connect_elements')
     expect(ruleTurn.tools).toContain('arrange_elements')

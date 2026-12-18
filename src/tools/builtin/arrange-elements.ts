@@ -7,6 +7,7 @@ import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
 import type { CanvasElement, ConnectorElement } from '../../shared/element'
 import { flowConnectorConflict } from './create-elements-insertion'
+import { withoutBusinessReturns } from '../insights/rule-engine'
 import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import type {
   DryRunResult,
@@ -96,20 +97,19 @@ function arrangeFlow(
   elements: Readonly<Record<string, CanvasElement>>,
 ): Arrangement | ToolExecutionFailure {
   const reject = (message: string) => invalid(call, message, '/elementIds')
-  if (call.input.columns !== undefined || call.input.gap !== undefined)
-    return invalid(call, '分层间距按节点尺寸计算，请省略 columns 和 gap。', '/layout')
   if (targets.some((node) => node.sceneId)) return reject('场景内节点请用 reflow_scene 重排。')
   const all = Object.values(elements)
-  const edges = all.filter(
-    (edge): edge is ConnectorElement =>
-      edge.type === 'connector' && selected.has(edge.fromId) && selected.has(edge.toId),
-  )
+  const links = all.filter((edge): edge is ConnectorElement => edge.type === 'connector')
+  const edges = links.filter((edge) => selected.has(edge.fromId) && selected.has(edge.toId))
   if (edges.some((edge) => edge.style.arrowStart || edge.style.arrowEnd === false))
     return reject('存在方向不明确的连线，请选择单向流程。')
   const connected = new Set(edges.flatMap((edge) => [edge.fromId, edge.toId]))
   if (connected.size !== selected.size)
     return reject('请仅选择已有连线相连的节点，移除孤立标题和注释。')
-  const fixed = all.filter((node) => node.type !== 'connector' && !selected.has(node.id))
+  // scene 是不可见的场景句柄，实际子卡仍逐张参与避障。
+  const fixed = all.filter(
+    (node) => node.type !== 'connector' && node.type !== 'scene' && !selected.has(node.id),
+  )
   const horizontal = layout === 'layered-lr'
   const updates = computeFlowLayoutUpdates(
     targets,
@@ -117,22 +117,36 @@ function arrangeFlow(
     horizontal ? 'LR' : 'TB',
     fixed,
     'straight',
+    SAFE,
   )
   const projected = { ...elements }
   const positions = new Map<string, { x: number; y: number }>()
   for (const { elementId, patch } of updates) {
     const node = { ...elements[elementId]!, ...patch }
-    if (fixed.some((other) => overlaps(node, other)))
-      return reject('重排会覆盖未选内容，请先留出空间。')
     projected[elementId] = node
     positions.set(elementId, patch.position)
   }
-  const center = (id: string) => {
-    const { position, size } = projected[id]!
+  for (const { id } of targets) {
+    if (fixed.some((other) => overlaps(projected[id]!, other)))
+      return reject('重排会覆盖未选内容，请先留出空间。')
+  }
+  const center = ({ position, size }: CanvasElement) => {
     return horizontal ? position.x + size.width / 2 : position.y + size.height / 2
   }
-  if (edges.some((edge) => center(edge.fromId) >= center(edge.toId)))
+  if (edges.some((edge) => center(projected[edge.fromId]!) >= center(projected[edge.toId]!)))
     return reject('选定节点含回路，请只整理无环的主线与分支。')
+  // 外部端点保持原位，不能为了整理选区把跨界依赖翻转。只豁免体检也能确认的业务回边。
+  const directed = links.filter((edge) => !edge.style.arrowStart && edge.style.arrowEnd !== false)
+  for (const edge of withoutBusinessReturns(directed)) {
+    if (selected.has(edge.fromId) === selected.has(edge.toId)) continue
+    const from = elements[edge.fromId]
+    const to = elements[edge.toId]
+    if (!from || !to) return reject('跨选区连线端点缺失，请核对 ' + edge.id)
+    const before = center(to) - center(from)
+    const after = center(projected[to.id]!) - center(projected[from.id]!)
+    if ((before !== 0 && before * after <= 0) || (before === 0 && after < 0))
+      return reject('重排会改变跨选区依赖方向，请一并选择关联节点并核对 ' + edge.id)
+  }
   const conflict = flowConnectorConflict(projected, selected)
   if (conflict) return reject('重排后连线或标签与卡片冲突，请核对 ' + conflict.id)
   return { targets: targets.filter((n) => positions.has(n.id)), positions, layout }
@@ -145,6 +159,9 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
   }
   const layout = LAYOUTS.find((mode) => mode === call.input.layout)
   if (!layout) return invalid(call, 'layout 必须是 ' + LAYOUTS.join(' / '), '/layout')
+  const layered = layout === 'layered-lr' || layout === 'layered-tb'
+  if (layered && (call.input.columns !== undefined || call.input.gap !== undefined))
+    return invalid(call, '分层间距按节点尺寸计算，请省略 columns 和 gap。', '/layout')
   const rawGap = call.input.gap
   const gap = rawGap === undefined ? DEFAULT_GAP : typeof rawGap === 'number' ? rawGap : NaN
   if (!Number.isFinite(gap) || gap < 8 || gap > MAX_GAP) {
@@ -173,8 +190,7 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
     }
     targets.push(element)
   }
-  if (layout === 'layered-lr' || layout === 'layered-tb')
-    return arrangeFlow(call, layout, targets, seen, document.elements)
+  if (layered) return arrangeFlow(call, layout, targets, seen, document.elements)
   targets.sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
 
   const cellWidth = Math.max(...targets.map((element) => element.size.width))

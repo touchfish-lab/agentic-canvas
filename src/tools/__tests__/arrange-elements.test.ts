@@ -103,19 +103,143 @@ describe('arrange_elements', () => {
     expect(store.getSnapshot().transactions).toHaveLength(2)
   })
 
-  it('显式向右重排的长链保持主轴方向', async () => {
-    const nodes = Array.from({ length: 16 }, (_, i) => ({
-      ...shape('card-' + i, 20, i * 96),
-      size: { width: 240, height: 64 },
-    }))
-    const edges = nodes.slice(1).map((n, i) => buildConnectorElement(nodes[i]!, n, 'auto', 'auto'))
-    const { registry, store, ctx } = setup([...nodes, ...edges])
-    const request = call('layered-lr', { elementIds: nodes.map((n) => n.id) })
+  it.each(['layered-lr', 'layered-tb'])(
+    '%s 长链自安全区向右或向下扩张，保持主轴方向',
+    async (layout) => {
+      const nodes = Array.from({ length: 16 }, (_, i) => ({
+        ...shape('card-' + i, 20, i * 96),
+        size: { width: 240, height: 64 },
+      }))
+      const edges = nodes
+        .slice(1)
+        .map((n, i) => buildConnectorElement(nodes[i]!, n, 'auto', 'auto'))
+      const { registry, store, ctx } = setup([...nodes, ...edges])
+      const request = call(layout, { elementIds: nodes.map((n) => n.id) })
+      const result = await registry.execute(request, ctx)
+      if (!result.ok) throw new Error(result.message)
+      const { elements } = store.getDocument()
+      const axis = layout === 'layered-lr' ? 'x' : 'y'
+      for (const { id } of nodes) {
+        const { position: p, size } = elements[id]!
+        expect(p.x).toBeGreaterThanOrEqual(64)
+        expect(p.y).toBeGreaterThanOrEqual(96)
+        if (axis === 'x') expect(p.y + size.height).toBeLessThanOrEqual(736)
+        else expect(p.x + size.width).toBeLessThanOrEqual(1136)
+      }
+      for (const edge of edges) {
+        const a = elements[edge.fromId]!
+        const b = elements[edge.toId]!
+        expect(b.position[axis]).toBeGreaterThan(
+          a.position[axis] + (axis === 'x' ? a.size.width : a.size.height),
+        )
+      }
+      const next = await registry.execute(request, ctx)
+      expect(next).toMatchObject({ ok: true, affectedIds: [] })
+    },
+  )
+
+  it.each(['layered-lr', 'layered-tb'])(
+    '%s 跨选区边翻转时拒绝，外部卡片在下游时可正常排版',
+    async (layout) => {
+      const horizontal = layout === 'layered-lr'
+      const card = (id: string, axis: number, cross: number) =>
+        horizontal ? shape(id, axis, cross) : shape(id, cross, axis)
+      const nodes = Array.from({ length: 6 }, (_, i) => card('f' + i, 100, 100 + i * 128))
+      const edges = nodes
+        .slice(1)
+        .map((n, i) => buildConnectorElement(nodes[i]!, n, 'auto', 'auto'))
+      const request = call(layout, { elementIds: nodes.map((n) => n.id) })
+      for (const axis of [240, 1600]) {
+        const other = card('external', axis, 950)
+        const link = buildConnectorElement(nodes.at(-1)!, other, 'auto', 'auto')
+        const { registry, store, ctx } = setup([...nodes, other, ...edges, link])
+        const before = store.getDocument()
+        const dry = await registry.dryRun(request, ctx)
+        const result = await registry.execute(request, ctx)
+        if (axis === 240) {
+          expect(result).toMatchObject({
+            ok: false,
+            path: '/elementIds',
+            message: expect.stringContaining('跨选区'),
+          })
+          expect(dry).toEqual({ kind: 'error', error: result })
+          expect(store.getDocument()).toBe(before)
+        } else {
+          if (!result.ok) throw new Error(result.message)
+          expect(dry.kind).toBe('plan')
+          expect(store.getDocument().elements[link.id]).toEqual(link)
+          expect(store.getDocument().elements[other.id]).toEqual(other)
+        }
+      }
+    },
+  )
+
+  it.each([true, false])('跨选区重试边按实际回路判定，前向路径存在=%s', async (connected) => {
+    const a = shape('a', 100, 100),
+      b = shape('b', 100, 260),
+      external = shape('other', 170, 520)
+    const links = [
+      buildConnectorElement(a, b, 'auto', 'auto'),
+      buildConnectorElement(b, external, 'auto', 'auto', '重新提交'),
+    ]
+    if (connected) links.push(buildConnectorElement(external, a, 'auto', 'auto'))
+    const { registry, store, ctx } = setup([a, b, external, ...links])
+    const before = store.getDocument()
+    const request = call('layered-lr', { elementIds: ['a', 'b'] })
+    const preview = await registry.dryRun(request, ctx)
     const result = await registry.execute(request, ctx)
-    if (!result.ok) throw new Error(result.message)
-    const { elements } = store.getDocument()
-    for (const edge of edges)
-      expect(elements[edge.toId]!.position.x).toBeGreaterThan(elements[edge.fromId]!.position.x)
+    expect(preview.kind).toBe(connected ? 'plan' : 'error')
+    expect(result.ok).toBe(connected)
+    if (!connected) expect(store.getDocument()).toBe(before)
+    for (const link of links) expect(store.getDocument().elements[link.id]).toEqual(link)
+  })
+
+  it.each([{ gap: 24 }, { columns: 2 }, { gap: 0 }])(
+    '分层参数冲突统一定位到 /layout，拒绝 %j',
+    async (extra) => {
+      const { registry, store, ctx } = setup()
+      const before = store.getDocument()
+      const input = call('layered-tb', extra)
+      const dry = await registry.dryRun(input, ctx)
+      const result = await registry.execute(input, ctx)
+      expect(result).toMatchObject({ ok: false, path: '/layout' })
+      expect(dry).toEqual({ kind: 'error', error: result })
+      expect(store.getDocument()).toBe(before)
+    },
+  )
+
+  it('分层避开真实场景卡片，忽略不绘制的 scene 句柄', async () => {
+    const a = shape('a', 0, 100),
+      b = shape('b', 600, 100)
+    const handle: CanvasElement = {
+      type: 'scene',
+      template: 'timeline',
+      style: {},
+      spec: { template: 'timeline' },
+      title: '时间线',
+      id: 'scene',
+      position: { x: 0, y: 0 },
+      size: { width: 1100, height: 550 },
+    }
+    const request = call('layered-lr', { elementIds: ['a', 'b'] })
+    for (const blocked of [false, true]) {
+      const member = { ...shape('child', blocked ? 220 : 920, 100), sceneId: handle.id }
+      const { registry, store, ctx } = setup([
+        a,
+        b,
+        handle,
+        member,
+        buildConnectorElement(a, b, 'auto', 'auto'),
+      ])
+      const before = store.getDocument()
+      const dry = await registry.dryRun(request, ctx)
+      const result = await registry.execute(request, ctx)
+      expect(dry.kind).toBe(blocked ? 'error' : 'plan')
+      expect(result.ok).toBe(!blocked)
+      if (blocked) expect(store.getDocument()).toBe(before)
+      expect(store.getDocument().elements[member.id]).toEqual(member)
+      expect(store.getDocument().elements[handle.id]).toEqual(handle)
+    }
   })
 
   it.each(['环路', '孤立节点', '双向边', '其他卡片'])(

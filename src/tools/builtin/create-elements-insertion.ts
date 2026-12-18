@@ -163,7 +163,7 @@ export function flowConnectorConflict(
   const all = Object.values(map)
   const cards = all.filter((n) => n.type !== 'connector' && n.type !== 'scene')
   return all.find((edge) => {
-    if (edge.type !== 'connector' || edge.sceneId) return false
+    if (edge.type !== 'connector') return false
     const from = map[edge.fromId]
     const to = map[edge.toId]
     const affected = changed.has(edge.id) || changed.has(edge.fromId) || changed.has(edge.toId)

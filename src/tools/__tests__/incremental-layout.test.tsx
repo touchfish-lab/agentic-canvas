@@ -84,6 +84,55 @@ const pipeline = {
 }
 
 it.each(['layered-lr', 'layered-tb'])(
+  '%s 分层整理只改坐标，整笔撤销、重做和回退原轮次',
+  async (layout) => {
+    const session = await setup({
+      elements: [
+        {
+          kind: 'shape',
+          tempId: 'tmp-start',
+          text: '起点',
+          position: { x: 520, y: 400 },
+          size: { width: 160, height: 64 },
+        },
+        {
+          kind: 'shape',
+          tempId: 'tmp-end',
+          text: '终点',
+          position: { x: 260, y: 240 },
+          size: { width: 160, height: 64 },
+        },
+        {
+          kind: 'connector',
+          tempId: 'tmp-path',
+          fromTempId: 'tmp-start',
+          toTempId: 'tmp-end',
+          text: '处理',
+          style: { arrowEnd: true },
+        },
+        {
+          kind: 'text',
+          tempId: 'tmp-title',
+          text: '标题',
+          position: { x: 40, y: 20 },
+          size: { width: 140, height: 32 },
+        },
+      ],
+    })
+    const { ids, before } = session
+    const { elements } = await insertAndRevert(session, {
+      ...call({ elementIds: ids.slice(0, 2), layout }),
+      toolName: 'arrange_elements',
+    })
+    for (const id of ids)
+      expect(elements[id]).toEqual({
+        ...before.elements[id],
+        ...(ids.slice(0, 2).includes(id) ? { position: elements[id]!.position } : {}),
+      })
+  },
+)
+
+it.each(['layered-lr', 'layered-tb'])(
   '%s 在并行汇合点前插入扫描，保留构建出边和回滚路径',
   async (layout) => {
     const session = await setup({ ...pipeline, layout })

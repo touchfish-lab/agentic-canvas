@@ -40,6 +40,13 @@ interface FlowEdge {
   readonly toId: string
 }
 
+interface FlowArea {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
+
 /**
  * 计算流向分层后的位置补丁。
  * 位置没有变化的元素不会出现在结果里；连线与场景元素不会被移动。
@@ -50,6 +57,7 @@ export function computeFlowLayoutUpdates(
   direction: FlowArrangeDirection,
   fixed: readonly CanvasElement[] = [],
   longChain: 'fold' | 'straight' = 'fold',
+  area?: FlowArea,
 ): FlowLayoutUpdate[] {
   const movable = nodes.filter(
     (element) => element.type !== 'connector' && element.type !== 'scene',
@@ -82,7 +90,7 @@ export function computeFlowLayoutUpdates(
   const singleChain = layers.length === flowNodes.length && edges.length === flowNodes.length - 1
   const arrangement =
     singleChain && longChain === 'fold' ? foldLongChain(placed, direction) : placed
-  const fitted = centerGroup(arrangement, flowNodes, fixed)
+  const fitted = centerGroup(arrangement, flowNodes, fixed, area)
 
   const origin = new Map(flowNodes.map((node) => [node.id, node]))
   const updates: FlowLayoutUpdate[] = []
@@ -319,6 +327,7 @@ function centerGroup(
   placed: readonly FlowNode[],
   originals: readonly FlowNode[],
   fixed: readonly CanvasElement[],
+  area?: FlowArea,
 ): FlowNode[] {
   const center = (nodes: readonly FlowNode[], axis: 'x' | 'y', size: 'width' | 'height') => {
     let min = Infinity
@@ -329,7 +338,7 @@ function centerGroup(
     }
     return (min + max) / 2
   }
-  const dx = Math.round(center(originals, 'x', 'width') - center(placed, 'x', 'width'))
+  let dx = Math.round(center(originals, 'x', 'width') - center(placed, 'x', 'width'))
   let dy = Math.round(center(originals, 'y', 'height') - center(placed, 'y', 'height'))
   // 折行会改变整组高度，给原先独占首行或末行的标题留出间距。
   const top = Math.min(...originals.map((node) => node.y))
@@ -342,6 +351,13 @@ function centerGroup(
     const end = y + element.size.height
     if (end <= top) dy = Math.max(dy, Math.ceil(end + FLOW_NODE_GAP - newTop))
     if (y >= bottom) dy = Math.min(dy, Math.floor(y - FLOW_NODE_GAP - newBottom))
+  }
+  // 工具按整组对齐安全区，过长的链从起始边向右或向下展开。画布选区命令仍围绕原中心排版。
+  if (area) {
+    const left = Math.min(...placed.map((node) => node.x))
+    const right = Math.max(...placed.map((node) => node.x + node.width))
+    dx = Math.max(area.left - left, Math.min(dx, area.right - right))
+    dy = Math.max(area.top - newTop, Math.min(dy, area.bottom - newBottom))
   }
   return placed.map((node) => ({ ...node, x: node.x + dx, y: node.y + dy }))
 }

@@ -177,7 +177,7 @@ function detectDuplicateContent(
 }
 
 // 只有明确表达重试且确实构成回环的边可豁免，普通逆向边仍参加主轴判断。
-function withoutBusinessReturns(edges: readonly ConnectorElement[]) {
+export function withoutBusinessReturns(edges: readonly ConnectorElement[]) {
   const outgoing = new Map<string, string[]>()
   for (const edge of edges) {
     const next = outgoing.get(edge.fromId) ?? []
@@ -320,7 +320,7 @@ function detectHierarchyDisorder(
     elementIds: [...relatedNodeIds, ...disorderedConnectorIds],
     recommendedTool: 'arrange_elements',
     suggestion:
-      '请核对有向端点。无环数据流用 arrange_elements 的 layered-lr 或 layered-tb 整理主线和分支节点，保留标题、分区与业务回路。',
+      '请核对有向端点。对于无环数据流，建议调用 arrange_elements 的 layered-lr 或 layered-tb 整理主线和分支节点，保留标题、分区与业务回路。',
   }
 }
 
