@@ -266,6 +266,9 @@ describe('create_scene × 真实 CanvasStore', () => {
   it('导图和产品导图的模型参数与入口采用同一组一级上限', async () => {
     const { registry, ctx, store } = setup()
     const schema = registry.list().find((tool) => tool.name === 'create_scene')!.inputSchema
+    const guidance = schema.properties.branches?.description
+    expect(guidance).toMatch(/48.*不含根节点.*询问用户是否精简/)
+    expect(guidance).not.toContain('不同画布')
     expect(schema).toMatchObject({
       properties: { branches: { minItems: 2, maxItems: 10 } },
       if: { required: ['template'], properties: { template: { enum: ['product-mindmap'] } } },
@@ -562,6 +565,7 @@ describe('create_scene × 真实 CanvasStore', () => {
       path: nodeCount === 49 ? '/branches/9' : '/branches/7',
     })
     expect(result.message).toContain(`是否精简至少 ${nodeCount - 48} 个`)
+    expect(result.message).not.toContain('不同画布')
     expect(await registry.dryRun(call(makeMindmap(nodeCount)), ctx)).toEqual({
       kind: 'error',
       error: result,

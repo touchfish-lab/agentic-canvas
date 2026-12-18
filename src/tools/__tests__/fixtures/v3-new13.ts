@@ -1,5 +1,6 @@
-/** #365 V3新增13。原题 5×3×2 加根共 51 个节点，超限单独回归。
- * 删减题先建 4×(1+3+8) 个分支和根，再删 32 个三级叶子，应保留 17 个节点和 16 条边。
+/** #365 V3新增13。原题 1 + 5 + 15 + 30 共 51 个节点，超限单独回归。
+ * 删减题含根共 47、48、49 个节点。最大用例恰好用完 48 个分支的预算。
+ * 删去 30、31、32 个三级叶子后，均应保留 1 + 4 + 12 个节点和 16 条边。
  */
 export const original = {
   template: 'mindmap' as const,
@@ -21,19 +22,26 @@ export const reduced = {
     children: Array.from({ length: 3 }, (_, j) => ({ label: `主题${i}-${j}` })),
   })),
 }
-export const full = {
-  ...reduced,
-  branches: reduced.branches.map((branch) => ({
-    ...branch,
-    children: branch.children.map((child, index) => ({
-      ...child,
-      children: Array.from({ length: index === 2 ? 2 : 3 }, (_, k) => ({
-        label: child.label + '资料' + k,
+export const deletionCases = [47, 48, 49].map((nodeCount) => {
+  // 为每个二级节点分配两个叶子，多出的按列轮流分给各一级分支。
+  const extra = nodeCount - 17 - 12 * 2
+  const full = {
+    ...reduced,
+    branches: reduced.branches.map((branch, i) => ({
+      ...branch,
+      children: branch.children.map((child, j) => ({
+        ...child,
+        children: Array.from(
+          { length: j * reduced.branches.length + i < extra ? 3 : 2 },
+          (_, k) => ({
+            label: child.label + '资料' + k,
+          }),
+        ),
       })),
     })),
-  })),
-}
-
-export const thirdLevel = new Set(
-  full.branches.flatMap((b) => b.children.flatMap((c) => c.children.map((leaf) => leaf.label))),
-)
+  }
+  const thirdLevel = new Set(
+    full.branches.flatMap((b) => b.children.flatMap((c) => c.children.map((leaf) => leaf.label))),
+  )
+  return { nodeCount, full, thirdLevel }
+})

@@ -63,6 +63,42 @@ const batchInput = {
 }
 
 describe('create_elements × 真实 CanvasStore(M1 首工具契约)', () => {
+  it('同批自环与重复连线在预检时整批拒绝，修正后可提交不同标签和反向连线', async () => {
+    const registry = createBuiltinToolRegistry()
+    const store = createCanvasStore()
+    const ctx: ToolExecutionContext = {
+      actorId: 'agent-main',
+      episode: 'ep-links',
+      store: createStorePort(store),
+      tempIds: createTempIdScope(createSequentialIds()),
+    }
+    const extra = { ...batchInput.elements[2], tempId: 'tmp-extra' }
+    for (const [edge, path] of [
+      [{ ...extra, toTempId: 'tmp-title' }, '/elements/3/toTempId'],
+      [{ ...extra, text: ' ' }, '/elements/3'],
+    ] as const) {
+      const request = makeCall({ elements: [...batchInput.elements, edge] })
+      const preview = await registry.dryRun(request, ctx)
+      expect(preview).toMatchObject({ kind: 'error', error: { code: 'invalid_params', path } })
+      expect(preview).toEqual({ kind: 'error', error: await registry.execute(request, ctx) })
+      expect(store.getSnapshot().transactions).toHaveLength(0)
+      expect(ctx.tempIds.bindings().size).toBe(0)
+    }
+    const corrected = makeCall({
+      elements: [
+        ...batchInput.elements,
+        { ...extra, text: '另一路径' },
+        { ...extra, tempId: 'tmp-return', fromTempId: 'tmp-box', toTempId: 'tmp-title' },
+      ],
+    })
+    expect((await registry.dryRun(corrected, ctx)).kind).toBe('plan')
+    expect((await registry.execute(corrected, ctx)).ok).toBe(true)
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+    expect(
+      Object.values(store.getDocument().elements).filter((e) => e.type === 'connector'),
+    ).toHaveLength(3)
+  })
+
   it('试算和提交均拒绝重复分区标题，保留独立的说明文字', async () => {
     const registry = createBuiltinToolRegistry()
     const store = createCanvasStore()

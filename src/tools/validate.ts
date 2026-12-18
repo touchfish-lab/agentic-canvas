@@ -3,7 +3,7 @@
  *
  * 选型说明:M1-E 首选 ajv,收敛会未批准新增依赖,本文件为降级方案——手写子集校验器,
  * 仅支持 type(object/array/string/number/integer/boolean/null)、properties、required、
- * items(单 schema 形态)、minItems/maxItems、if/then、enum、additionalProperties(仅 false 时拒绝未知字段);
+ * items(单 schema 形态)、minItems/maxItems、if/then/else、enum、additionalProperties(仅 false 时拒绝未知字段);
  * description 等其余关键字一律忽略。收敛会若批准 ajv,直接替换 validateSchema 内部实现,
  * 对外签名(SchemaIssue / SchemaIssues)保持不变,调用方(registry / builtin)零改动。
  *
@@ -177,15 +177,6 @@ function validateNode(
     return
   }
 
-  // 仅在条件匹配时附加校验，不把条件本身的诊断当成参数错误。
-  const condition = asSchemaNode(schema.if)
-  const consequent = asSchemaNode(schema.then)
-  if (condition && consequent) {
-    const mismatches: SchemaIssue[] = []
-    validateNode(value, condition, path, mismatches)
-    if (mismatches.length === 0) validateNode(value, consequent, path, issues)
-  }
-
   // ③ object 关键字:required → additionalProperties(false) → properties
   if (isPlainObject(value)) {
     const required = schema.required
@@ -246,5 +237,14 @@ function validateNode(
         validateNode(item, items, childPointer(path, index), issues)
       })
     }
+  }
+
+  // 先呈现基本字段错误（例如缺少 kind），再校验对应分支。条件本身的诊断不返回。
+  const condition = asSchemaNode(schema.if)
+  if (condition) {
+    const mismatches: SchemaIssue[] = []
+    validateNode(value, condition, path, mismatches)
+    const branch = asSchemaNode(mismatches.length === 0 ? schema.then : schema.else)
+    if (branch) validateNode(value, branch, path, issues)
   }
 }

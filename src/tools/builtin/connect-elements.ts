@@ -62,6 +62,8 @@ export const connectElementsTool: ToolDefinition = {
     properties: {
       connections: {
         type: 'array',
+        minItems: 1,
+        maxItems: MAX_CONNECTIONS,
         description: `待建立的连接清单，1-${MAX_CONNECTIONS} 项`,
         items: {
           type: 'object',
@@ -122,8 +124,9 @@ function isConnectableElement(element: CanvasElement): boolean {
   return element.type === 'text' || element.type === 'shape' || element.type === 'image'
 }
 
-function connectionSignature(fromId: string, toId: string, text?: string): string {
-  return `${fromId}=>${toId}::${(text ?? '').trim()}`
+/** 同一有向边可以有不同的业务标签。ID 与标签内的标点不参与分隔。 */
+export function connectionSignature(fromId: string, toId: string, text?: string): string {
+  return JSON.stringify([fromId, toId, (text ?? '').trim()])
 }
 
 function parseAnchor(

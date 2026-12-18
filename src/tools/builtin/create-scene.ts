@@ -23,6 +23,7 @@ import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import {
   MAX_MINDMAP_TOTAL_NODES,
+  MAX_PRODUCT_BRANCHES,
   validateSceneLayout,
   validateSceneSpec,
 } from '../../canvas/layout/validate'
@@ -56,7 +57,7 @@ export const createSceneTool: ToolDefinition = {
     'sequence 用于时序交互图，提供 participants 和 messages，自动绘制垂直生命线和横向消息箭头。' +
     '不要自己计算坐标,也不要传 position/size;只提供标题、根节点、分支、参数、图片和结论。' +
     '适合人群/参数必须来自用户提供或可靠上下文,不确定的数值不要编造。' +
-    '创建前先看 elementIndex;已有内容请用 update_elements,不要重复创建同一场景。',
+    '创建前先看 elementIndex。已有场景增删分支时请用 reflow_scene 传入原 sceneId 与完整新 spec，不要重复创建同一场景。',
   inputSchema: {
     type: 'object',
     ...productBranchConstraint,
@@ -94,7 +95,7 @@ export const createSceneTool: ToolDefinition = {
       branches: {
         ...branchLimits,
         type: 'array',
-        description: `mindmap 支持 2-10 个一级分支、最多 3 级且分支节点总数不超过 ${MAX_MINDMAP_TOTAL_NODES}（不含根节点，每个分支最多 6 个子节点，超限先询问用户是否精简或拆到不同画布）。 product-mindmap 支持 2-8 个分支`,
+        description: `mindmap 支持 ${branchLimits.minItems}-${branchLimits.maxItems} 个一级分支、最多 3 级且分支节点总数不超过 ${MAX_MINDMAP_TOTAL_NODES}（不含根节点，每个分支最多 ${childLimits.maxItems} 个子节点）。超限时先询问用户是否精简，确认后再提交调整后的完整导图。product-mindmap 支持 ${branchLimits.minItems}-${MAX_PRODUCT_BRANCHES} 个分支。`,
         items: {
           type: 'object',
           properties: {

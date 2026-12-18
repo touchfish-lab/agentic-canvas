@@ -22,6 +22,7 @@ type ArrangeLayout = (typeof LAYOUTS)[number]
 const SAFE = { left: 64, top: 96, right: 1136, bottom: 736 }
 const DEFAULT_GAP = 28
 const MAX_GAP = 120
+const MAX_ELEMENTS = 50
 
 export const arrangeElementsTool: ToolDefinition = {
   name: 'arrange_elements',
@@ -32,7 +33,9 @@ export const arrangeElementsTool: ToolDefinition = {
     properties: {
       elementIds: {
         type: 'array',
-        description: '要整理的真实元素 ID，先去重，2-50 个;不能包含 connector/scene',
+        minItems: 2,
+        maxItems: MAX_ELEMENTS,
+        description: `要整理的真实元素 ID，先去重，2-${MAX_ELEMENTS} 个，不能包含 connector/scene`,
         items: { type: 'string' },
       },
       layout: {
@@ -40,7 +43,7 @@ export const arrangeElementsTool: ToolDefinition = {
         enum: LAYOUTS,
         description: '分层按有向无环依赖排列，自动计算间距，省略 columns 和 gap。',
       },
-      columns: { type: 'number', description: 'grid 列数,可选' },
+      columns: { type: 'integer', description: 'grid 列数,可选' },
       gap: { type: 'number', description: `间距 8-${MAX_GAP},可选` },
     },
     required: ['elementIds', 'layout'],
@@ -191,8 +194,8 @@ function arrangeFlow(
 
 function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolExecutionFailure {
   const rawIds = call.input.elementIds
-  if (!Array.isArray(rawIds) || rawIds.length < 2 || rawIds.length > 50) {
-    return invalid(call, 'elementIds 必须是 2-50 项数组', '/elementIds')
+  if (!Array.isArray(rawIds) || rawIds.length < 2 || rawIds.length > MAX_ELEMENTS) {
+    return invalid(call, `elementIds 必须是 2-${MAX_ELEMENTS} 项数组`, '/elementIds')
   }
   const layout = LAYOUTS.find((mode) => mode === call.input.layout)
   if (!layout) return invalid(call, 'layout 必须是 ' + LAYOUTS.join(' / '), '/layout')

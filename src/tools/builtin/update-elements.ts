@@ -102,6 +102,9 @@ export const updateElementsTool: ToolDefinition = {
       },
     },
     required: ['updates'],
+    // 未传高亮路径或路径为空时，必须至少提交一项修改。
+    if: { properties: { highlightPath: { maxItems: 0 } } },
+    then: { properties: { updates: { minItems: 1 } } },
     additionalProperties: false,
   },
 }

@@ -615,7 +615,7 @@ function validateMindmap(
       ok: false,
       issue: {
         path: '/branches',
-        message: `当前请求 ${requestedNodes} 个分支节点，超过 mindmap 的 ${MAX_MINDMAP_TOTAL_NODES} 个上限。当前未写入画布。请先询问用户是否精简至少 ${requestedNodes - MAX_MINDMAP_TOTAL_NODES} 个分支节点，或分批创建到不同画布。不要重复提交原参数。`,
+        message: `当前请求 ${requestedNodes} 个分支节点，超过 mindmap 的 ${MAX_MINDMAP_TOTAL_NODES} 个上限。当前未写入画布。请先询问用户是否精简至少 ${requestedNodes - MAX_MINDMAP_TOTAL_NODES} 个分支节点。不要重复提交原参数。`,
       },
     }
   }

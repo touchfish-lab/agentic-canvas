@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createBuiltinToolRegistry } from '../builtin'
+import { validateSchema } from '../validate'
 import type { ToolCall, ToolDefinition } from '../protocol'
 import {
   ToolExecutionAbort,
@@ -51,6 +53,42 @@ const call = (input: Record<string, unknown>, toolName = 'echo'): ToolCall => ({
   callId: 'call-1',
   toolName,
   input,
+})
+
+describe('内置写工具的模型声明、预检和提交一致', () => {
+  it.each([
+    ['create_elements', { elements: [] }, '/elements'],
+    ['create_elements', { elements: [{ kind: 'shape', tempId: 'tmp-a' }] }, '/elements/0/text'],
+    [
+      'create_elements',
+      { elements: [{ kind: 'connector', tempId: 'tmp-c', fromTempId: 'tmp-a' }] },
+      '/elements/0/toTempId',
+    ],
+    ['update_elements', { updates: [] }, '/updates'],
+    ['update_elements', { updates: [], highlightPath: [] }, '/updates'],
+    ['connect_elements', { connections: [] }, '/connections'],
+    [
+      'connect_elements',
+      { connections: Array(51).fill({ fromId: 'a', toId: 'b' }) },
+      '/connections',
+    ],
+    ['arrange_elements', { layout: 'grid', elementIds: ['a'] }, '/elementIds'],
+    ['arrange_elements', { layout: 'grid', elementIds: Array(51).fill('a') }, '/elementIds'],
+    ['arrange_elements', { layout: 'grid', elementIds: ['a', 'b'], columns: 1.5 }, '/columns'],
+    ['delete_elements', { elementIds: [] }, '/elementIds'],
+  ] as const)('%s 拒绝 %j 并定位 %s', async (toolName, input, path) => {
+    const registry = createBuiltinToolRegistry()
+    const { ctx, store } = makeCtx()
+    const schema = registry.list().find((item) => item.name === toolName)!.inputSchema
+    const request = call(input, toolName)
+    const first = validateSchema(input, schema)[0]
+    expect(first?.path).toBe(path)
+    const result = await registry.execute(request, ctx)
+    expect(result).toMatchObject({ ok: false, code: 'invalid_params', ...first })
+    expect(await registry.dryRun(request, ctx)).toEqual({ kind: 'error', error: result })
+    expect(store.getTransactions()).toHaveLength(0)
+    expect(ctx.tempIds.bindings().size).toBe(0)
+  })
 })
 
 describe('注册管理(任务 1.1)', () => {

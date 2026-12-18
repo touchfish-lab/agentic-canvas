@@ -8,6 +8,7 @@ import { partitionTitleBox } from '../../canvas/layout/partitionGrid'
 import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 import { placeLocalNotes } from '../insights/localNotes'
+import { connectionSignature } from './connect-elements'
 import {
   flowConnectorConflict,
   planInsertion,
@@ -88,6 +89,7 @@ export const createElementsTool: ToolDefinition = {
   description:
     '自由批量创建画布元素(文本、图形、连线)，支持任意混合形状、自定义配色、跨分支关联与连线标签。' +
     '每个元素以 tempId(必须 tmp- 前缀、同一用户指令内唯一)作为调用内临时引用；连线用 fromTempId/toTempId 引用同批非连线元素，并支持可选 text 边标签与 style.pathStyle="bezier" 平滑曲线。' +
+    '连线须指向不同节点，同向同标签的连线只提交一次。' +
     '推荐在绘制多节点流程图/架构图/自由导图/关系图时传 layout("layered-lr" | "layered-tb" | "radial" | "grid")，' +
     '此时可省略 position/size，由本地引擎自动按文本测算尺寸、留足边标签间距并防重叠排布（画布随内容无限自动扩张，无需挤在 1200×800 内）；' +
     '手写坐标时也可传 autoSize:true / avoidOverlap:true 自动撑开文字与推开重叠。' +
@@ -102,7 +104,7 @@ export const createElementsTool: ToolDefinition = {
           '可选声明式自动布局：none(手写坐标，默认) / layered-lr(左到右分层流程与架构) / layered-tb(上到下分层架构) / radial(中心放射自由导图) / grid(卡片网格) / bracket(按轮次列出 8+4+2+1 个 shape) / roadmap(按时间给 shape，text 为对应批注) / swimlane(text 为阶段列头，shape 每行先给行头再给各列卡片)；非 none 时可省略元素 position/size',
       },
       columns: {
-        type: 'number',
+        type: 'integer',
         description:
           '仅 grid：指定每行 shape 的列数。表头也用 shape 并按行列出，标题和提示用独立 text，不占单元格。',
       },
@@ -127,6 +129,7 @@ export const createElementsTool: ToolDefinition = {
       },
       elements: {
         type: 'array',
+        minItems: 1,
         description: '待创建元素清单,不能为空',
         items: {
           type: 'object',
@@ -210,6 +213,9 @@ export const createElementsTool: ToolDefinition = {
             },
           },
           required: ['kind', 'tempId'],
+          if: { properties: { kind: { enum: ['connector'] } } },
+          then: { required: ['fromTempId', 'toTempId'] },
+          else: { required: ['text'] },
           additionalProperties: false,
         },
       },
@@ -393,7 +399,10 @@ function parseAndValidate(
         if (layout === 'none' && !inserting && !local) {
           return {
             ok: false,
-            issue: { path: `${base}/position`, message: `${label} 缺少 position 对象` },
+            issue: {
+              path: `${base}/position`,
+              message: `${label} 缺少 position 对象，请提供 x、y 坐标或启用自动布局 layout`,
+            },
           }
         }
       } else {
@@ -422,7 +431,10 @@ function parseAndValidate(
         if (layout === 'none' && !autoSize && !local) {
           return {
             ok: false,
-            issue: { path: `${base}/size`, message: `${label} 缺少 size 对象` },
+            issue: {
+              path: `${base}/size`,
+              message: `${label} 缺少 size 对象，请提供正数 width、height 或设置 autoSize: true`,
+            },
           }
         }
       } else {
@@ -534,6 +546,8 @@ function parseAndValidate(
 
   const isFlow = rawElements.some((item) => isPlainObject(item) && item.flowRole !== undefined)
   // 连线端点引用:先收集整批定义，再解析引用，兼容先收到入边的流式预览
+  const byTempId = new Map(drafts.map((draft) => [draft.tempId, draft]))
+  const connections = new Set<string>()
   for (let index = 0; index < drafts.length; index += 1) {
     const draft = drafts[index]
     if (draft.kind !== 'connector') {
@@ -548,7 +562,7 @@ function parseAndValidate(
       if (ref === undefined) {
         continue
       }
-      const target = drafts.find((candidate) => candidate.tempId === ref)
+      const target = byTempId.get(ref)
       if (target === undefined) {
         return {
           ok: false,
@@ -568,6 +582,26 @@ function parseAndValidate(
         }
       }
     }
+    if (draft.fromTempId === draft.toTempId) {
+      return {
+        ok: false,
+        issue: {
+          path: `/elements/${index}/toTempId`,
+          message: '禁止自环连线，请用不同节点的 tempId 指定起点与终点',
+        },
+      }
+    }
+    const signature = connectionSignature(draft.fromTempId!, draft.toTempId!, draft.text)
+    if (connections.has(signature)) {
+      return {
+        ok: false,
+        issue: {
+          path: `/elements/${index}`,
+          message: '同一批次已有相同起点、终点和标签的连线，请移除重复连线后重试',
+        },
+      }
+    }
+    connections.add(signature)
   }
 
   const columns = input.columns
