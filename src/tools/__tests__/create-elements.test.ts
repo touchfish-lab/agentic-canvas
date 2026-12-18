@@ -147,7 +147,7 @@ describe('create_elements · 成功路径(任务 2.1/2.2,m1 spec 批量创建场
     })
   })
 
-  it('连线可引用同批中更晚出现的元素(顺序无关)', async () => {
+  it('同批连线可先于端点，重复提交不会写入第二份或修改绑定', async () => {
     const registry = createBuiltinToolRegistry()
     const { ctx, store } = setup()
     const result = await registry.execute(
@@ -181,6 +181,18 @@ describe('create_elements · 成功路径(任务 2.1/2.2,m1 spec 批量创建场
     )
     expect(result.ok).toBe(true)
     expect(store.getElements().size).toBe(3)
+    const before = ctx.tempIds.bindings()
+    const duplicate = await registry.execute(
+      call({ elements: [textElement({ tempId: 'tmp-first' })] }, 'duplicate'),
+      ctx,
+    )
+    expect(duplicate).toMatchObject({
+      ok: false,
+      code: 'invalid_params',
+      path: '/elements/0/tempId',
+    })
+    expect(store.getElements().size).toBe(3)
+    expect(ctx.tempIds.bindings()).toEqual(before)
   })
 })
 

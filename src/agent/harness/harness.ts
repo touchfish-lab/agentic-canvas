@@ -121,6 +121,7 @@ export class AgentHarness {
   private readonly history?: () => readonly AgentHistoryMessage[]
   private readonly context: AgentHarnessDeps['context']
   private readonly stepPlanner: StepPlanner
+  private readonly maxInvalidParameterErrors: number | undefined
   private readonly maxSteps: number | null
   private readonly maxTurnDurationMs: number | null
   private readonly maxConsecutiveToolErrors: number
@@ -160,6 +161,7 @@ export class AgentHarness {
                 : DEFAULT_MAX_TURN_DURATION_MS,
             ),
           )
+    this.maxInvalidParameterErrors = deps.maxInvalidParameterErrors
     this.maxConsecutiveToolErrors = Math.max(
       1,
       Math.floor(
@@ -557,7 +559,7 @@ export class AgentHarness {
       let toolCallsCount = 0
       let converseHadError = false
       const loopGuard = createLoopGuard(this.maxConsecutiveToolErrors)
-      const convergence = turnConvergence()
+      const convergence = turnConvergence(this.maxInvalidParameterErrors)
 
       for await (const event of runtime.converse({
         message: input,
@@ -715,6 +717,8 @@ export class AgentHarness {
                 message: reasonMsg,
                 step: this.currentStep,
               })
+              // 回传最后一条结果，再终止事件流，不再请求下一步。
+              this.runtime.resume(event.call.callId, decision.result)
               const dropped = this.flushDroppedSteers(turnId, 'loop_detected')
               if (dropped !== null) yield dropped
               controller.abort()
@@ -848,7 +852,7 @@ export class AgentHarness {
       let compactionSignature: string | undefined
       let step = 0
       const loopGuard = createLoopGuard(this.maxConsecutiveToolErrors)
-      const convergence = turnConvergence()
+      const convergence = turnConvergence(this.maxInvalidParameterErrors)
       let latestContext = turnContext
       let repair: string | undefined
 

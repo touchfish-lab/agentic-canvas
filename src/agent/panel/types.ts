@@ -55,6 +55,8 @@ export interface AgentPanelDeps {
   readonly maxTurnDurationMs?: number
   /** 可选连续相同工具报错熔断阈值覆盖。 */
   readonly maxConsecutiveToolErrors?: number
+  /** 两次成功写入之间允许的参数错误次数，默认 8。 */
+  readonly maxInvalidParameterErrors?: number
 }
 
 /** 待用户确认的批量删除保护状态 */

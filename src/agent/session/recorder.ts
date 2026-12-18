@@ -268,7 +268,19 @@ export class SessionRecorder implements HarnessPlugin {
         break
       case 'steer-queued':
       case 'steer-dropped':
+        break
       case 'guard-triggered':
+        if (event.reason === 'loop_detected') {
+          this.flushThinking(event.turnId)
+          this.flushText(event.turnId)
+          this.session.append({
+            kind: 'error',
+            turnId: event.turnId,
+            message: event.message,
+            retryable: true,
+          })
+          this.session.flush()
+        }
         break
     }
   }

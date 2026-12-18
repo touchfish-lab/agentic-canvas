@@ -1,4 +1,8 @@
+import { original } from './fixtures/v3-new13'
 import { describe, expect, it } from 'vitest'
+import { AgentHarness } from '../../agent/harness'
+import { ProviderRuntime } from '../../agent/runtime/providers/runtime'
+import type { ProviderAdapter } from '../../agent/runtime/providers/types'
 import { createCanvasStore } from '../../canvas/store'
 import { createBuiltinToolRegistry } from '../builtin'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
@@ -53,6 +57,29 @@ const call = (value: unknown): ToolCall => ({
   toolName: 'create_scene',
   input: value as Record<string, unknown>,
 })
+
+function makeMindmap(nodeCount: number) {
+  let remainingChildren = nodeCount - 10
+  return {
+    template: 'mindmap',
+    title: '节点预算测试',
+    root: '主题',
+    branches: Array.from({ length: 10 }, (_, branchIndex) => {
+      const childCount = Math.min(6, Math.max(0, remainingChildren))
+      remainingChildren -= childCount
+      return {
+        label: `分支${branchIndex + 1}`,
+        ...(childCount === 0
+          ? {}
+          : {
+              children: Array.from({ length: childCount }, (_, childIndex) => ({
+                label: `分支${branchIndex + 1}子项${childIndex + 1}`,
+              })),
+            }),
+      }
+    }),
+  }
+}
 
 describe('create_scene × 真实 CanvasStore', () => {
   it('创建时按最终可见分支名去重，含多层字符引用的场景反复重排不改变原文', async () => {
@@ -418,6 +445,127 @@ describe('create_scene × 真实 CanvasStore', () => {
     const invalid = { ...input, branches: [] }
     const result = await registry.execute(call(invalid), ctx)
     expect(result.ok).toBe(false)
+    expect(store.getDocument().elements).toEqual({})
+    expect(store.getSnapshot().transactions).toHaveLength(0)
+  })
+
+  it.each([
+    ['mindmap', 10, true],
+    ['mindmap', 11, false],
+    ['mindmap', 1, false],
+    ['product-mindmap', 8, true],
+    ['product-mindmap', 9, false],
+  ] as const)('%s 一级数组 %i 项，预检和执行一致', async (template, count, allowed) => {
+    const { registry, store, ctx } = setup()
+    const branches = Array.from({ length: count }, (_, i) => ({ label: '节点' + i }))
+    const request = call(
+      template === 'mindmap' ? { template, title: '图', branches } : { ...input, branches },
+    )
+    const dry = await registry.dryRun(request, ctx)
+    const result = await registry.execute(request, ctx)
+    expect(result.ok).toBe(allowed)
+    expect(store.getSnapshot().transactions).toHaveLength(allowed ? 1 : 0)
+    if (!allowed) {
+      expect(result).toMatchObject({ code: 'invalid_params', path: '/branches' })
+      expect(dry).toEqual({ kind: 'error', error: result })
+    } else expect(dry.kind).toBe('plan')
+  })
+
+  it.each([6, 7])('嵌套数组 %i 项在 schema 层按相同路径拒绝或通过', async (count) => {
+    const { registry, store, ctx } = setup()
+    const children = Array.from({ length: count }, (_, i) => ({ label: '节点' + i }))
+    const request = call({
+      template: 'mindmap',
+      title: '图',
+      branches: [{ label: '甲', children: [{ label: '中间', children }] }, { label: '乙' }],
+    })
+    const dry = await registry.dryRun(request, ctx)
+    const result = await registry.execute(request, ctx)
+    expect(result.ok).toBe(count === 6)
+    if (count === 7) {
+      expect(result).toMatchObject({
+        path: '/branches/0/children/0/children',
+        message: expect.stringContaining('最多允许 6 项'),
+      })
+      expect(dry).toEqual({ kind: 'error', error: result })
+      expect(store.getSnapshot().transactions).toHaveLength(0)
+    }
+  })
+
+  it('V3新增13 原始 51 节点请求在查询后再次超限，保留真实校验结果且不执行第三次创建', async () => {
+    const { registry, store, ctx } = setup()
+    const input = original
+    const calls: string[] = []
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        const n = calls.length + 1
+        if (n <= 4)
+          yield {
+            kind: 'tool-call' as const,
+            call:
+              n === 2
+                ? { toolName: 'inspect_canvas', callId: 'read', input: {} }
+                : { ...call(input), callId: 'scene-' + n },
+          }
+        yield { kind: 'done' as const }
+      },
+    }
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', registry),
+      executeTool: async (tool) => {
+        calls.push(tool.toolName)
+        return registry.execute(tool, ctx)
+      },
+    })
+    const events = []
+    for await (const event of harness.send('创建思维导图')) events.push(event)
+    expect(calls).toEqual(['create_scene', 'inspect_canvas', 'create_scene'])
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: 'tool-finished',
+        result: expect.objectContaining({
+          code: 'invalid_params',
+          callId: 'scene-3',
+          path: '/branches/4/children/2/children/0',
+        }),
+      }),
+    )
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: 'guard-triggered',
+        message: expect.stringContaining('是否精简至少 2 个'),
+      }),
+    )
+    expect(store.getSnapshot().transactions).toHaveLength(0)
+  })
+
+  it.each([47, 48])('mindmap 请求 %i 个节点时一次写入完整导图', async (nodeCount) => {
+    const { registry, store, ctx } = setup()
+    const result = await registry.execute(call(makeMindmap(nodeCount)), ctx)
+    if (!result.ok) throw new Error(result.message)
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+    expect(
+      Object.values(store.getDocument().elements).filter((e) => e.type === 'connector'),
+    ).toHaveLength(nodeCount)
+  })
+
+  it.each([49, 51])('mindmap 请求 %i 个节点时说明上限且不写入', async (nodeCount) => {
+    const { registry, store, ctx } = setup()
+    const result = await registry.execute(call(makeMindmap(nodeCount)), ctx)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.message).toContain(`${nodeCount} 个`)
+    expect(result.message).toContain('48 个上限')
+    expect(result).toMatchObject({
+      code: 'invalid_params',
+      path: nodeCount === 49 ? '/branches/9' : '/branches/7',
+    })
+    expect(result.message).toContain(`是否精简至少 ${nodeCount - 48} 个`)
+    expect(await registry.dryRun(call(makeMindmap(nodeCount)), ctx)).toEqual({
+      kind: 'error',
+      error: result,
+    })
     expect(store.getDocument().elements).toEqual({})
     expect(store.getSnapshot().transactions).toHaveLength(0)
   })

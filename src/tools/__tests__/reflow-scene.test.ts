@@ -1,3 +1,4 @@
+import { full, reduced as spec } from './fixtures/v3-new13'
 import { describe, expect, it } from 'vitest'
 import { createCanvasStore } from '../../canvas/store'
 import { createBuiltinToolRegistry } from '../builtin'
@@ -448,6 +449,36 @@ describe('reflow_scene', () => {
         .filter((element) => element.sceneId === scene.id && element.type === 'text')
         .some((element) => (element as { text: string }).text.includes('2018')),
     ).toBe(true)
+  })
+
+  it('V3新增13：从三层导图批量移除第三级，保留原场景并居中，无悬挂连线', async () => {
+    const { registry, store, ctx } = setup()
+    const created = await registry.execute(call('create_scene', full), ctx)
+    if (!created.ok) throw new Error(created.message)
+    const before = Object.values(store.getDocument().elements)
+    const scene = before.find((e) => e.type === 'scene')
+    if (!scene) throw new Error('missing scene')
+    expect(before.filter((e) => e.type === 'shape')).toHaveLength(49)
+    expect(before.filter((e) => e.type === 'connector')).toHaveLength(48)
+    const result = await registry.execute(call('reflow_scene', { sceneId: scene.id, spec }), ctx)
+    if (!result.ok) throw new Error(result.message)
+    const elements = store.getDocument().elements
+    expect(elements[scene.id]).toMatchObject({ type: 'scene', spec })
+    const shapes = Object.values(elements).filter((e) => e.type === 'shape')
+    expect(shapes).toHaveLength(17)
+    expect(shapes.some((e) => /资料|练习/.test(e.text))).toBe(false)
+    const root = shapes.find((e) => e.text === spec.root)
+    if (!root) throw new Error('missing root')
+    const frame = elements[scene.id]!
+    expect(root.position.x + root.size.width / 2).toBeCloseTo(
+      frame.position.x + frame.size.width / 2,
+    )
+    const edges = Object.values(elements).filter((e) => e.type === 'connector')
+    expect(edges).toHaveLength(16)
+    for (const edge of edges) {
+      expect(elements[edge.fromId]?.sceneId).toBe(scene.id)
+      expect(elements[edge.toId]?.sceneId).toBe(scene.id)
+    }
   })
 
   it('update_elements 写入非法 scene.spec 时拒绝且 store 不变', async () => {

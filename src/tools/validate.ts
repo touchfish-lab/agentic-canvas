@@ -3,7 +3,7 @@
  *
  * 选型说明:M1-E 首选 ajv,收敛会未批准新增依赖,本文件为降级方案——手写子集校验器,
  * 仅支持 type(object/array/string/number/integer/boolean/null)、properties、required、
- * items(单 schema 形态)、enum、additionalProperties(仅 false 时拒绝未知字段);
+ * items(单 schema 形态)、minItems/maxItems、if/then、enum、additionalProperties(仅 false 时拒绝未知字段);
  * description 等其余关键字一律忽略。收敛会若批准 ajv,直接替换 validateSchema 内部实现,
  * 对外签名(SchemaIssue / SchemaIssues)保持不变,调用方(registry / builtin)零改动。
  *
@@ -177,6 +177,15 @@ function validateNode(
     return
   }
 
+  // 仅在条件匹配时附加校验，不把条件本身的诊断当成参数错误。
+  const condition = asSchemaNode(schema.if)
+  const consequent = asSchemaNode(schema.then)
+  if (condition && consequent) {
+    const mismatches: SchemaIssue[] = []
+    validateNode(value, condition, path, mismatches)
+    if (mismatches.length === 0) validateNode(value, consequent, path, issues)
+  }
+
   // ③ object 关键字:required → additionalProperties(false) → properties
   if (isPlainObject(value)) {
     const required = schema.required
@@ -218,6 +227,19 @@ function validateNode(
 
   // ④ array 关键字:items(单 schema,对每个元素递归;数组形态的 tuple 校验不在子集内,忽略)
   if (Array.isArray(value)) {
+    const { minItems, maxItems } = schema
+    if (typeof minItems === 'number' && value.length < minItems) {
+      issues.push({
+        path,
+        message: `字段 ${path} 至少需要 ${minItems} 项，当前 ${value.length} 项`,
+      })
+    }
+    if (typeof maxItems === 'number' && value.length > maxItems) {
+      issues.push({
+        path,
+        message: `字段 ${path} 最多允许 ${maxItems} 项，当前 ${value.length} 项，请先确认精简后再提交`,
+      })
+    }
     const items = asSchemaNode(schema.items)
     if (items !== undefined) {
       value.forEach((item, index) => {

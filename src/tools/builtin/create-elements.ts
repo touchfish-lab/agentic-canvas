@@ -87,7 +87,7 @@ export const createElementsTool: ToolDefinition = {
   name: 'create_elements',
   description:
     '自由批量创建画布元素(文本、图形、连线)，支持任意混合形状、自定义配色、跨分支关联与连线标签。' +
-    '每个元素以 tempId(必须 tmp- 前缀、批内唯一)作为调用内临时引用；连线用 fromTempId/toTempId 引用同批非连线元素，并支持可选 text 边标签与 style.pathStyle="bezier" 平滑曲线。' +
+    '每个元素以 tempId(必须 tmp- 前缀、同一用户指令内唯一)作为调用内临时引用；连线用 fromTempId/toTempId 引用同批非连线元素，并支持可选 text 边标签与 style.pathStyle="bezier" 平滑曲线。' +
     '推荐在绘制多节点流程图/架构图/自由导图/关系图时传 layout("layered-lr" | "layered-tb" | "radial" | "grid")，' +
     '此时可省略 position/size，由本地引擎自动按文本测算尺寸、留足边标签间距并防重叠排布（画布随内容无限自动扩张，无需挤在 1200×800 内）；' +
     '手写坐标时也可传 autoSize:true / avoidOverlap:true 自动撑开文字与推开重叠。' +
@@ -149,7 +149,8 @@ export const createElementsTool: ToolDefinition = {
             },
             tempId: {
               type: 'string',
-              description: "调用内临时引用,必须以 'tmp-' 开头且批内唯一",
+              description:
+                "调用内临时引用,必须以 'tmp-' 开头且同一用户指令内唯一，重试时不要复用已成功创建的 ID",
             },
             anchorId: {
               type: 'string',
@@ -184,11 +185,13 @@ export const createElementsTool: ToolDefinition = {
             },
             fromTempId: {
               type: 'string',
-              description: '连线起点:引用同批元素的 tempId(仅 connector)',
+              description:
+                '连线起点:引用同批节点的 tempId，同批允许前向引用，已有节点请用 connect_elements',
             },
             toTempId: {
               type: 'string',
-              description: '连线终点:引用同批元素的 tempId(仅 connector)',
+              description:
+                '连线终点:引用同批节点的 tempId，同批允许前向引用，已有节点请用 connect_elements',
             },
             fromAnchor: {
               type: 'string',
@@ -530,7 +533,7 @@ function parseAndValidate(
   }
 
   const isFlow = rawElements.some((item) => isPlainObject(item) && item.flowRole !== undefined)
-  // 连线端点引用:同批存在且指向非连线元素(顺序无关,允许引用同批中更晚出现的元素)
+  // 连线端点引用:先收集整批定义，再解析引用，兼容先收到入边的流式预览
   for (let index = 0; index < drafts.length; index += 1) {
     const draft = drafts[index]
     if (draft.kind !== 'connector') {

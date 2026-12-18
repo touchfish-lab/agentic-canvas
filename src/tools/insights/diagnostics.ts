@@ -23,6 +23,8 @@ export interface CanvasHealthIssue {
   readonly title: string
   readonly description: string
   readonly elementIds: readonly string[]
+  readonly repairElementIds?: readonly string[]
+  readonly overlapNodeIds?: readonly string[]
   readonly suggestedPrompt: string
 }
 
@@ -50,6 +52,8 @@ function toHealthIssue(finding: CanvasRuleFinding): CanvasHealthIssue {
     title: finding.title,
     description: finding.detail,
     elementIds: finding.elementIds,
+    ...(finding.repairElementIds && { repairElementIds: finding.repairElementIds }),
+    ...(finding.overlapNodeIds && { overlapNodeIds: finding.overlapNodeIds }),
     suggestedPrompt: finding.suggestion,
   }
 }

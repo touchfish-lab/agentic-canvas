@@ -88,6 +88,23 @@ describe('人机混编、connect_elements / arrange_elements 与撤销恢复集�
     store.applyTransaction(buildUserCreateTransaction([userNote], 'ep-user-note'))
 
     // 3. Agent 调用 connect_elements 连接既有三个节点
+    const connectCtx = ctxFor('ep-agent-connect')
+    const beforeCorrection = store.getDocument()
+    const failed = await registry.execute(
+      {
+        callId: 'bad-connection',
+        toolName: 'connect_elements',
+        input: {
+          connections: [
+            { fromId: step1Id, toId: step2Id },
+            { fromId: step2Id, toId: 'tmp-missing' },
+          ],
+        },
+      },
+      connectCtx,
+    )
+    expect(failed.ok).toBe(false)
+    expect(store.getDocument()).toBe(beforeCorrection)
     const connectRes = await registry.execute(
       {
         callId: 'c2',
@@ -99,7 +116,7 @@ describe('人机混编、connect_elements / arrange_elements 与撤销恢复集�
           ],
         },
       },
-      ctxFor('ep-agent-connect'),
+      connectCtx,
     )
     expect(connectRes.ok).toBe(true)
     if (!connectRes.ok) return

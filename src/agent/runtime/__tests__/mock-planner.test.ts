@@ -88,6 +88,59 @@ function makeHarnessSetup(localActorId = 'local-user-1', mentionedIds: readonly 
 }
 
 describe('离线智能动态规划 Mock Runtime', () => {
+  it('穿卡原始建议触发 Mock 排版，只整理两端和卡片，保留旁注与无关节点', async () => {
+    const { store, harness } = makeHarnessSetup()
+    const node = (id: string, x: number, y = 100) => ({
+      id,
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x, y },
+      size: { width: 160, height: 80 },
+      style: {},
+      text: id,
+    })
+    const edge = {
+      id: 'line',
+      type: 'connector' as const,
+      fromId: 'start',
+      toId: 'end',
+      position: { x: 0, y: 0 },
+      size: { width: 1, height: 1 },
+      style: { arrowEnd: true },
+    }
+    const nodes = [
+      node('start', 60),
+      node('end', 310),
+      { ...node('blocked', 190, 110), size: { width: 60, height: 60 } },
+      node('other', 860, 320),
+      edge,
+    ]
+    store.applyTransaction({
+      id: 'board',
+      actorId: 'local-user-1',
+      origin: 'user',
+      episode: 'setup',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: nodes.map((element) => ({ kind: 'create', element })),
+    })
+    const before = store.getDocument().elements
+    const issue = inspectCanvasDocument(store.getDocument()).findings.find(
+      (f) => f.kind === 'overlapping-elements',
+    )!
+    expect(issue.crossings).toHaveLength(1)
+    const tools = []
+    for await (const event of harness.send(issue.suggestion)) {
+      if (event.kind === 'tool-started') {
+        tools.push(event.call.toolName)
+        if (event.call.toolName === 'arrange_elements')
+          expect(event.call.input.elementIds).toEqual(['start', 'end', 'blocked'])
+      }
+    }
+    expect(tools).toEqual(['inspect_canvas', 'arrange_elements', 'inspect_canvas'])
+    expect(store.getDocument().elements.other).toEqual(before.other)
+    expect(store.getDocument().elements.line).toEqual(before.line)
+  })
+
   it('空白画布生成示例流程图与非空画布追加创建互不重叠', async () => {
     const { store, harness } = makeHarnessSetup()
 
@@ -797,10 +850,12 @@ describe('离线智能动态规划 Mock Runtime', () => {
     // 预设选区锁定在集群一的两个已连通节点，验证 preferSelection = false 仍联通选区外孤立图形
     store.setSelection(['cluster-a', 'cluster-b'])
 
-    const turn = await runTurn(
-      harness,
-      '请结合业务前后关系调用 connect_elements 为 「孤立节点 E」 补充连线，或确认是否需清理冗余节点。',
+    const finding = inspectCanvasDocument(store.getDocument()).findings.find(
+      (f) => f.kind === 'isolated-node',
     )
+    if (!finding) throw new Error('缺少孤立节点诊断')
+    const turn = await runTurn(harness, finding.suggestion)
+    expect(turn.tools).toContain('inspect_canvas')
     expect(turn.tools).toContain('connect_elements')
 
     const edges = Object.values(store.getDocument().elements)

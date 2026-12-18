@@ -1,3 +1,4 @@
+import { mindmapRecoveryDraft } from './mindmapRecovery'
 import { UserBubble } from './UserBubble'
 import { useTextAttachment } from './TextAttachment'
 import { visibleReply } from './sessionView'
@@ -293,6 +294,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 }
 
 interface ErrorEntryProps {
+  readonly onSimplify?: (() => void) | undefined
   readonly entry: Extract<ChatEntry, { kind: 'error' }>
   readonly retry: () => Promise<void>
   readonly canRetry: boolean
@@ -307,6 +309,7 @@ interface ErrorEntryProps {
  */
 const ErrorEntry = memo(function ErrorEntry({
   entry,
+  onSimplify,
   retry,
   canRetry,
   onOpenProviderSettings,
@@ -365,7 +368,12 @@ const ErrorEntry = memo(function ErrorEntry({
                   复制错误详情
                 </button>
               )}
-              {showRetry && (
+              {showRetry && onSimplify && (
+                <button type="button" className="error-retry-btn" onClick={onSimplify}>
+                  起草精简请求
+                </button>
+              )}
+              {showRetry && !onSimplify && (
                 <>
                   <span className="error-retry">(可重试)</span>
                   <button
@@ -425,6 +433,7 @@ function renderEntryNode(
   canRetry: boolean,
   replyTexts?: ReadonlyMap<string, string>,
   onOpenProviderSettings?: () => void,
+  onSimplify?: () => void,
 ): ReactNode {
   if (entry.kind === 'user') {
     return (
@@ -469,6 +478,7 @@ function renderEntryNode(
         <div className="message-meta">Agent</div>
         <ErrorEntry
           entry={entry}
+          onSimplify={onSimplify}
           retry={retry}
           canRetry={canRetry}
           onOpenProviderSettings={onOpenProviderSettings}
@@ -922,6 +932,9 @@ function AgentPanelView({
     return byEpisode?.key ?? null
   }, [isSidebar, liveStatus, sidebarTurns])
 
+  const latest = entries.at(-1)
+  const draft = !busy && !input ? mindmapRecoveryDraft(latest, records) : undefined
+  const simplify = draft ? () => setInput(draft) : undefined
   const isEmpty = entries.length === 0 && records.length === 0
   const isMock = modeLabel.toLowerCase().includes('mock')
 
@@ -1009,6 +1022,7 @@ function AgentPanelView({
                               canRetry,
                               replyTexts,
                               onOpenProviderSettings,
+                              entry === latest ? simplify : undefined,
                             ),
                           )}
                         </ol>
@@ -1065,6 +1079,7 @@ function AgentPanelView({
                               canRetry,
                               replyTexts,
                               onOpenProviderSettings,
+                              entry === latest ? simplify : undefined,
                             ),
                           )}
                         </ol>
@@ -1094,6 +1109,7 @@ function AgentPanelView({
                         canRetry,
                         replyTexts,
                         onOpenProviderSettings,
+                        entry === latest ? simplify : undefined,
                       ),
                     )}
                     {busy && (

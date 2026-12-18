@@ -85,7 +85,7 @@ export function HealthCapsule({
   const panelId = useId()
   const toggleRef = useRef<HTMLButtonElement>(null)
 
-  const { problemIds, signature, breakdownText, total } = useMemo(() => {
+  const { problemIds, repairIds, signature, breakdownText, total } = useMemo(() => {
     const idSet = new Set<string>()
     const counts = new Map<CanvasHealthIssueKind, number>()
     for (const issue of issues) {
@@ -103,6 +103,9 @@ export function HealthCapsule({
     }
     return {
       problemIds: sortedIds,
+      repairIds: [
+        ...new Set(issues.flatMap((issue) => issue.repairElementIds ?? issue.elementIds)),
+      ].sort(),
       signature: sortedIds.join(','),
       breakdownText: parts.join(' · '),
       total: [...counts.values()].reduce((sum, count) => sum + count, 0),
@@ -185,7 +188,7 @@ export function HealthCapsule({
           type="button"
           className="health-capsule-fix-btn"
           data-testid="health-capsule-fix"
-          onClick={() => onFixIssues(problemIds)}
+          onClick={() => onFixIssues(repairIds)}
         >
           交给 AI 修复
         </button>
@@ -217,6 +220,7 @@ export function HealthCapsule({
           <ul className="health-panel-list">
             {issues.map((issue) => {
               const issueIds = [...issue.elementIds].sort()
+              const overlapIds = issue.overlapNodeIds ?? issue.elementIds
               // 同一类问题的 ID 不变，协作中新出现的空白图形需要另行确认。
               const confirmedIds =
                 pendingClear?.issueId === issue.id
@@ -290,24 +294,26 @@ export function HealthCapsule({
                           定位
                         </button>
                       )}
-                      {issue.kind === 'overlapping-nodes' && onResolveOverlaps !== undefined && (
-                        <button
-                          type="button"
-                          className="health-issue-btn is-primary"
-                          data-testid="health-issue-quickfix"
-                          title="在附近为重叠元素找到互不遮挡的位置，可一步撤销"
-                          onClick={() => {
-                            const outcome = onResolveOverlaps(issue.elementIds)
-                            setFailure(
-                              outcome.ok
-                                ? null
-                                : { issueId: issue.id, text: outcome.message ?? '暂时无法错开' },
-                            )
-                          }}
-                        >
-                          一键错开
-                        </button>
-                      )}
+                      {issue.kind === 'overlapping-nodes' &&
+                        overlapIds.length > 0 &&
+                        onResolveOverlaps !== undefined && (
+                          <button
+                            type="button"
+                            className="health-issue-btn is-primary"
+                            data-testid="health-issue-quickfix"
+                            title="在附近为重叠元素找到互不遮挡的位置，可一步撤销"
+                            onClick={() => {
+                              const outcome = onResolveOverlaps(overlapIds)
+                              setFailure(
+                                outcome.ok
+                                  ? null
+                                  : { issueId: issue.id, text: outcome.message ?? '暂时无法错开' },
+                              )
+                            }}
+                          >
+                            一键错开
+                          </button>
+                        )}
                       {issue.kind === 'empty-shape' && onClearEmptyShapes !== undefined && (
                         <button
                           type="button"
@@ -325,7 +331,11 @@ export function HealthCapsule({
                         type="button"
                         className="health-issue-btn"
                         data-testid="health-issue-ai"
-                        onClick={() => onFixIssues(issueIds)}
+                        onClick={() =>
+                          onFixIssues(
+                            issue.repairElementIds ? [...issue.repairElementIds].sort() : issueIds,
+                          )
+                        }
                       >
                         AI 修复
                       </button>

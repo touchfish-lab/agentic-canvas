@@ -159,10 +159,47 @@ function editKey({ toolName, input }: ToolCall) {
   return ids.length ? JSON.stringify(ids) : ''
 }
 
-export function turnConvergence() {
+/** 数组长度或节点总量的错误位置，排除 label、detail 等字段。 */
+export function isMindmapBranchPath(path: string | undefined) {
+  return /^\/branches(?:\/\d+(?:\/children\/\d+)*(?:\/children)?)?$/.test(path ?? '')
+}
+
+const MAX_INVALID_PARAMETER_ERRORS = 8
+
+export function turnConvergence(limit = MAX_INVALID_PARAMETER_ERRORS) {
+  const budget = Number.isFinite(limit)
+    ? Math.max(1, Math.floor(limit))
+    : MAX_INVALID_PARAMETER_ERRORS
+  let invalidParams = 0
+  const rejectedMindmaps = new Set<string>()
   const repeats = new Map<string, number>()
   let edits = 0
   return (call: ToolCall, result: ToolExecutionResult) => {
+    if (result.ok) {
+      // 查询成功并未修复写入参数；同一导图的失败记录保留到本轮结束。
+      if (result.transaction) invalidParams = 0
+    } else if (result.code === 'invalid_params') {
+      invalidParams++
+      // 给模型一次纠正机会。相同导图仍超出分支约束时，保留原始建议并交还用户决定。
+      if (
+        call.toolName === 'create_scene' &&
+        call.input.template === 'mindmap' &&
+        isMindmapBranchPath(result.path)
+      ) {
+        const key = JSON.stringify(call.input.branches)
+        if (rejectedMindmaps.has(key)) {
+          return { stop: true, result, reason: '未创建思维导图。' + result.message }
+        }
+        rejectedMindmaps.add(key)
+      }
+      if (invalidParams >= budget) {
+        return {
+          stop: true,
+          result,
+          reason: `本轮已有 ${invalidParams} 次工具参数无效，已停止重复尝试。请检查 ${call.toolName}${result.path ?? ''} 后重试。${result.message}`,
+        }
+      }
+    }
     const key = editKey(call)
     if (key === null) return { stop: false, result, reason: '' }
     edits++
