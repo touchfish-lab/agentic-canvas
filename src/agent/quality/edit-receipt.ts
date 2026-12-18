@@ -304,6 +304,21 @@ function claimsEdit(text: string) {
   )
 }
 
+function isClarification(s: string) {
+  // 要求选择具体参数时可以含有「都放到」等动词，不能把完成声明一起复述。
+  if (
+    /^请(?:确认|明确)/u.test(s) &&
+    !/已|完成|搞定/u.test(s) &&
+    /哪|多少|是否|还是|金额|日期|位置|名称|时间|对象|内容/u.test(s)
+  )
+    return true
+  return (
+    !claimsEdit(s) &&
+    (/请(?:给出|告诉|补充|提供|指定|明确).{2,}/u.test(s) ||
+      /(?:哪一|哪个|哪些|多少|which|what amount).*[？?]/iu.test(s))
+  )
+}
+
 export class EditReceipt {
   private readonly readOnly: boolean
   private readonly plainText: boolean
@@ -341,21 +356,32 @@ export class EditReceipt {
       '',
     )
     // 先排除方法咨询和被否定的分句，不能把局部禁令当成整轮禁止编辑。
-    const clauses = intent
+    const sentences = intent
+      .replace(/(?<=\d),(?=\d{3}(?:\D|$))/gu, '')
       .split(/[，,。；;！!？?\n]/u)
       .map((s) => s.trim())
       .filter(Boolean)
+    // 转折只用于决定是否核验；不能把「不要同时把…」拆成自动补做授权。
+    const clauses = sentences.flatMap((s) =>
+      s.split(
+        /(?:但是?|另外|同时|并且|而是)(?=(?:另外)?(?:请|帮我|再|生成|绘制|画一|画个|创建|新增|把|在图上))/u,
+      ),
+    )
     const restricted =
       /^(?:请问|请|帮我)?(?:如何|怎么(?:样)?在|只(?:说|分析|解释|建议)|do not|how (?:to|can|do))|(?:不要|无需|别)(?:在(?:画布|图)上(?:直接)?)?(?:修改|改|画|操作|标|补|写|动)/iu
     const inquiry =
       /(?:怎么理解|怎么用|代表什么|是什么意思|怎样操作|如何操作)(?:呢|吗)?$|^(?:请问|请|帮我)?(?:能否?讲讲|介绍一下|讲解)/u
     const actionable = clauses.filter((s) => !restricted.test(s) && !inquiry.test(s))
-    this.explicit = actionable.some(
-      (s) =>
-        /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图|落实到(?:画布|图)上/u.test(s) ||
-        (/^(?:请|帮我|请帮我)?把[^？?]+(?:调到|改成|改为)\s*\d+(?:元)?$/u.test(s) &&
-          !/[？?]/u.test(intent)),
-    )
+    this.explicit = sentences
+      .filter((s) => !restricted.test(s) && !inquiry.test(s) && !/(?:不要|无需|别|禁止)/u.test(s))
+      .some(
+        (s) =>
+          /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图|落实到(?:画布|图)上/u.test(
+            s,
+          ) ||
+          (/^(?:请|帮我|请帮我)?把[^？?]+(?:调到|改成|改为)\s*\d+\s*(?:元)?$/u.test(s) &&
+            !/[？?]/u.test(intent)),
+      )
     const editing = actionable.some((s) =>
       /添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|改出来|补上|补充|补全|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|标成重点|标出|调到|连起来|统一成同一种样式|绘制|生成|画一|画个|(?:帮我|给我|请)画|(?:把|将).+(?:放进|移到|写入)|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
         s,
@@ -372,6 +398,7 @@ export class EditReceipt {
       !this.explicit &&
       !editing &&
       (actionable.length < clauses.length ||
+        (!this.plainText && /[？?]$/u.test(intent.trim())) ||
         /^(?:请问|请|帮我)?(?:能否|解释|分析|查找|查询|汇总|等待)|(?:有什么|有哪些|有几|有多少|是什么|为什么|在哪里|怎么用|可以吗)[^，。！？?]{0,16}[?？]?$/u.test(
           intent.trim(),
         ))
@@ -456,14 +483,9 @@ export class EditReceipt {
     const detail = reply
       .split(/(?<=[。！？?，,])|\n/u)
       .map((s) => s.trim())
-      .find(
-        (s) =>
-          (/^请(?:确认|明确).*(?:哪个|哪一|哪张|多少|哪里|是否).*[？?]$/u.test(s) &&
-            !/已(?:经)?/u.test(s)) ||
-          (!claimsEdit(s) &&
-            (/请(?:给出|告诉|补充|提供|指定|明确).{2,}/u.test(s) ||
-              /(?:哪一|哪个|哪些|多少|which|what amount).*[？?]/iu.test(s))),
-      )
+      .find(isClarification)
+    // 旧文档缺口只作提示，不能成为重试时新增的编辑目标。
+    const existingGaps = unchanged ? gaps.splice(0) : []
     if (!changes.length && !this.replayed) gaps.push('尚未在画布上落实修改')
     if (this.unverified) gaps.push('缺少本轮有效写入凭据')
     if (this.failed) gaps.push('有工具未成功，详见执行记录')
@@ -487,6 +509,7 @@ export class EditReceipt {
           .map((g) => (g.startsWith('原连线') ? '插入前后的原有连线是否需要改接' : g))
           .join('、')
     }
+    gaps.push(...existingGaps.map((g) => '现有画布待核实：' + g))
     const clarification = detail ? '\n' + detail : ''
     const summary = changes.length
       ? '本轮实际改动\n' +

@@ -663,3 +663,45 @@ it('进度只保留可复核的当前数量', () => {
     '画布目前有 1 个元素。',
   )
 })
+
+it.each(['不要改图但另外生成一张流程图', '别动旧卡片同时帮我画一个新图'])(
+  '分开同句中的局部禁令与生成请求 %s',
+  async (input) => {
+    const out = await run(input, ['新的内容都在这里了。'])
+    expect(out.text).toContain('本轮未改变画布')
+  },
+)
+it.each(['这张图里谁负责验收？', '画布上哪条连线有问题？', '这个节点的作用是啥？'])(
+  '不以领域词代替编辑意图 %s',
+  async (input) => {
+    const out = await run(input, ['请参考说明。'])
+    expect(out.text).toBe('请参考说明。')
+  },
+)
+it.each(['请确认预算金额是按月还是按年？', '请确认要写入的日期。'])(
+  '需要补充参数时不再请求模型 %s',
+  async (question) => {
+    const out = await run('在图上改预算', [question])
+    expect(out.calls).toBe(1)
+    expect(out.text).toContain(question)
+  },
+)
+it('明确改值识别千位分隔，咨询和禁止操作不补做', () => {
+  const doc = createEmptyCanvasDocument()
+  const finish = (input: string) => new EditReceipt(input, () => doc).finish('完成了')
+  expect(finish('把预算改为 2,000 元').repair).toBeDefined()
+  expect(finish('把预算改为 2,000 元可以吗？').repair).toBeUndefined()
+  expect(finish('别把预算改为 2,000 元').repair).toBeUndefined()
+  expect(finish('不要同时把预算改为 2000').repair).toBeUndefined()
+})
+
+it('旧卡片缺口只用于提示，不增加补做目标', () => {
+  const doc = {
+    ...createEmptyCanvasDocument(),
+    elements: elements([card('a', '一般过去时'), card('b', '现在完成时'), card('c', '过去完成时')]),
+  }
+  const out = new EditReceipt('在图上改例句', () => doc).finish('完成了')
+  expect(out.text).toContain('现有画布待核实')
+  expect(out.repair).toContain('尚未在画布上落实修改')
+  expect(out.repair).not.toContain('过去完成时')
+})
