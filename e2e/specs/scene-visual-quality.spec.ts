@@ -767,6 +767,15 @@ test('V3新增12 登录回环适应后避开延迟出现、展开和关闭的体
             size: { width: 180, height: 90 },
           }),
         ),
+        // 业务重试回环本身是合法的。用真正漏接的节点触发胶囊并验证右上角避让。
+        {
+          kind: 'shape',
+          tempId: 'tmp-isolated',
+          text: '找回账号',
+          shapeKind: 'rectangle',
+          position: { x: 460, y: 40 },
+          size: { width: 180, height: 90 },
+        },
         ...[
           [0, 1],
           [1, 5],
@@ -797,6 +806,7 @@ test('V3新增12 登录回环适应后避开延迟出现、展开和关闭的体
   await expectUnobstructed(page, '.shortcuts-hint-toast')
   await page.getByTestId('shortcuts-hint-close').click()
   await expect(capsule).toBeVisible()
+  await expect(capsule).toContainText('孤立 1')
   const toggle = page.getByTestId('health-capsule-expand')
   await expectUnobstructed(page, '.health-capsule:not(.is-expanded)')
   await toggle.click()

@@ -274,8 +274,23 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
       y: Math.round(startY + row * (cellHeight + effectiveGapY)),
     })
   })
-  if (layout === 'grid' && columnsInput === undefined) {
+  const adaptiveGrid = layout === 'grid' && columnsInput === undefined
+  if (adaptiveGrid) {
     keepGridInFrames(Object.values(document.elements), targets, positions, gap, gap)
+  }
+  // 受限提及由注册表先核对权限，再校验位置。其余整理也要按最终落点保护未选内容。
+  if (!ctx.mentionScope?.restricted) {
+    const fixed = Object.values(document.elements).filter(
+      (node) => node.type !== 'connector' && node.type !== 'scene' && !seen.has(node.id),
+    )
+    for (const node of targets) {
+      const next = { position: positions.get(node.id)!, size: node.size }
+      if (fixed.some((other) => !overlaps(node, other) && overlaps(next, other))) {
+        return invalid(call, '重排会覆盖未选内容，请先留出空间。', '/elementIds')
+      }
+    }
+  }
+  if (adaptiveGrid) {
     // 未移动的分区不应被标为 AI 改动。预览与写入使用同一份实际目标。
     const moved = targets.filter(({ id, position }) => {
       const next = positions.get(id)!

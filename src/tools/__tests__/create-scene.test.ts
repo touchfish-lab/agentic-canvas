@@ -236,6 +236,26 @@ describe('create_scene × 真实 CanvasStore', () => {
     }
   })
 
+  it('导图和产品导图的模型参数与入口采用同一组一级上限', async () => {
+    const { registry, ctx, store } = setup()
+    const schema = registry.list().find((tool) => tool.name === 'create_scene')!.inputSchema
+    expect(schema).toMatchObject({
+      properties: { branches: { minItems: 2, maxItems: 10 } },
+      if: { required: ['template'], properties: { template: { enum: ['product-mindmap'] } } },
+      then: { properties: { branches: { maxItems: 8 } } },
+    })
+    const branches = Array.from({ length: 9 }, (_, i) => ({ label: '分支' + i }))
+    const request = call({ ...input, branches })
+    const preview = await registry.dryRun(request, ctx)
+    const result = await registry.execute(request, ctx)
+    expect(result).toMatchObject({ ok: false, path: '/branches' })
+    expect(preview).toEqual({ kind: 'error', error: result })
+    expect(store.getSnapshot().transactions).toHaveLength(0)
+    const regular = call({ template: 'mindmap', layout: 'tree', title: '组织树', branches })
+    expect((await registry.dryRun(regular, ctx)).kind).toBe('plan')
+    expect((await registry.execute(regular, ctx)).ok).toBe(true)
+  })
+
   it('create_scene 创建带周刻度和泳道归属的甘特场景', async () => {
     const { registry, store, ctx } = setup()
     const gantt = {

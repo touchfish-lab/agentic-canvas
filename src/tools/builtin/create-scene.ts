@@ -22,13 +22,12 @@ import { connectorLabelBox, resolveConnectorPath } from '../../canvas/renderer/c
 import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import {
-  MAX_MINDMAP_BRANCHES,
-  MAX_MINDMAP_CHILDREN,
   MAX_MINDMAP_TOTAL_NODES,
   validateSceneLayout,
   validateSceneSpec,
 } from '../../canvas/layout/validate'
 import type { SceneSpec } from '../../canvas/layout/types'
+import { productBranchConstraint, branchLimits, childLimits } from './mindmap-schema'
 
 export const sequenceMessages = {
   type: 'array',
@@ -60,6 +59,7 @@ export const createSceneTool: ToolDefinition = {
     '创建前先看 elementIndex;已有内容请用 update_elements,不要重复创建同一场景。',
   inputSchema: {
     type: 'object',
+    ...productBranchConstraint,
     properties: {
       template: {
         type: 'string',
@@ -92,10 +92,9 @@ export const createSceneTool: ToolDefinition = {
           'mindmap 布局方向:balanced（左右双翼）、right（向右树形）、fishbone（鱼骨归因）、tree（组织架构）',
       },
       branches: {
+        ...branchLimits,
         type: 'array',
-        minItems: 2,
-        maxItems: MAX_MINDMAP_BRANCHES,
-        description: `mindmap 支持 2-${MAX_MINDMAP_BRANCHES} 个一级分支、最多 3 级且分支节点总数不超过 ${MAX_MINDMAP_TOTAL_NODES}（不含根节点，每个分支最多 ${MAX_MINDMAP_CHILDREN} 个子节点，超限先询问用户是否精简）。 product-mindmap 支持 2-8 个分支`,
+        description: `mindmap 支持 2-10 个一级分支、最多 3 级且分支节点总数不超过 ${MAX_MINDMAP_TOTAL_NODES}（不含根节点，每个分支最多 6 个子节点，超限先询问用户是否精简或拆到不同画布）。 product-mindmap 支持 2-8 个分支`,
         items: {
           type: 'object',
           properties: {
@@ -107,8 +106,8 @@ export const createSceneTool: ToolDefinition = {
             },
             children: {
               type: 'array',
-              maxItems: MAX_MINDMAP_CHILDREN,
-              description: `mindmap 可选二级子节点（每节点最多 ${MAX_MINDMAP_CHILDREN} 项）`,
+              ...childLimits,
+              description: `mindmap 可选二级子节点（每节点最多 ${childLimits.maxItems} 项）`,
               items: {
                 type: 'object',
                 properties: {
@@ -117,8 +116,8 @@ export const createSceneTool: ToolDefinition = {
                   highlight: { type: 'boolean', description: '突出强调该原因或团队' },
                   children: {
                     type: 'array',
-                    maxItems: MAX_MINDMAP_CHILDREN,
-                    description: `mindmap 可选三级子节点（每节点最多 ${MAX_MINDMAP_CHILDREN} 项）`,
+                    ...childLimits,
+                    description: `mindmap 可选三级子节点（每节点最多 ${childLimits.maxItems} 项）`,
                     items: {
                       type: 'object',
                       properties: {

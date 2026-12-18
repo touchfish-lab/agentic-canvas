@@ -465,6 +465,24 @@ describe('arrange_elements', () => {
     },
   )
 
+  it.each(['row', 'column', 'grid'])('%s 局部整理不得覆盖未选卡片', async (layout) => {
+    const a = shape('a', 100, 100)
+    const b = shape('b', 120, 100)
+    const fixed = layout === 'column' ? shape('c', 550, 338) : shape('c', 482, 386)
+    const { registry, store, ctx } = setup([a, b, fixed])
+    const before = store.getDocument()
+    const request = call(layout, { elementIds: ['a', 'b'], gap: 36 })
+    const preview = await registry.dryRun(request, ctx)
+    const result = await registry.execute(request, ctx)
+    expect(result).toMatchObject({
+      ok: false,
+      path: '/elementIds',
+      message: expect.stringContaining('未选'),
+    })
+    expect(preview).toEqual({ kind: 'error', error: result })
+    expect(store.getDocument()).toBe(before)
+  })
+
   it('2x2 grid 产生不重叠位置且一条事务', async () => {
     const { registry, store, ctx } = setup()
     const result = await registry.execute(call('grid', { columns: 2, gap: 24 }), ctx)

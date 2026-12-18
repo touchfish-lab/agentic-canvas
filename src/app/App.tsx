@@ -201,7 +201,7 @@ import {
 import { READABLE_SCALE_FLOOR } from './viewportLayout'
 import { loadDrawerOpen, saveDrawerOpen } from './drawerPreference'
 import { useNarrowViewport } from './useNarrowViewport'
-import type { MentionedElementRef } from '../agent/skills/catalog'
+import { CAPSULE_REPAIR_INPUT, type MentionedElementRef } from '../agent/skills/catalog'
 import { Sidebar } from './ui/Sidebar'
 import { WorkbenchShell } from './ui/WorkbenchShell'
 import { WorkbenchDrawer } from './ui/WorkbenchDrawer'
@@ -5847,7 +5847,11 @@ function WorkspaceShell({
               onFixIssues={(ids) => {
                 basePanelDeps.onHighlight([])
                 store.setSelection([])
-                commandBarRef.current?.submitWithSkillAndMentions('audit-and-fix', ids)
+                commandBarRef.current?.submitWithSkillAndMentions(
+                  'audit-and-fix',
+                  ids,
+                  CAPSULE_REPAIR_INPUT,
+                )
               }}
               onDismiss={(sig) => {
                 basePanelDeps.onHighlight([])
