@@ -176,6 +176,21 @@ export function crosses(a: Point, b: Point, n: Box) {
   }
   return lo < hi
 }
+
+/** 允许连线进出所属容器和端点，标签仍需避开端点正文。 */
+export function connectorHitsCard(
+  card: CanvasElement,
+  from: CanvasElement,
+  to: CanvasElement,
+  points: readonly Point[],
+  labelBox: Box | null,
+) {
+  const endpoint = card === from || card === to
+  if (!endpoint && (encloses(card, from) || encloses(card, to))) return false
+  if (labelBox && overlaps(card, labelBox)) return true
+  return !endpoint && points.some((point, i) => i > 0 && crosses(points[i - 1]!, point, card))
+}
+
 // 仅在直接绕行都受阻时使用。按障碍物边界之间的缝隙建网格，与画布像素尺寸无关。
 function gapRoute(
   start: Point,

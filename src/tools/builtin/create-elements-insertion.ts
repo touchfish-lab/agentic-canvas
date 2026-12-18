@@ -3,7 +3,8 @@ import type { MutableLayoutDraft as Draft } from './create-elements-layout'
 import type { SchemaIssue } from '../validate'
 import { fitCard } from '../../canvas/layout/measure'
 import { connectorLabelBox } from '../../canvas/layout/connectorGeometry'
-import { layoutCards, overlaps } from '../../canvas/layout/spatial'
+import { connectorHitsCard, layoutCards, overlaps, routeEdge } from '../../canvas/layout/spatial'
+import { resolveConnectorPath } from '../../canvas/renderer/connectorPath'
 
 type Node = Pick<CanvasElement, 'position' | 'size'>
 type Moves = Map<CanvasElement, Point>
@@ -11,6 +12,7 @@ export interface InsertionPlan {
   issue: SchemaIssue | null
   updates: { id: string; type: string; data: Record<string, unknown> }[]
   branches?: { fromId: string; target: Draft }[]
+  before?: { target: ShapeElement; incoming: ConnectorElement[]; horizontal: boolean }
   split?: {
     edge: ConnectorElement
     continuation?: ConnectorElement
@@ -57,6 +59,89 @@ function finish(
     occupied.push(box)
   }
   return { issue: null, updates, split }
+}
+
+/** 沿分层图的正向入边插入一步。下游返回锚点的回边仍指向原步骤。 */
+function insertBefore(all: CanvasElement[], drafts: Draft[], anchorId: unknown): InsertionPlan {
+  const step = drafts[0]
+  if (drafts.length !== 1 || step?.kind !== 'shape') return reject('请只提供一个新增步骤 shape。')
+  const nodes = new Map(all.filter((n) => n.type === 'shape' && !n.sceneId).map((n) => [n.id, n]))
+  const target = typeof anchorId === 'string' && nodes.get(anchorId)
+  if (!target || target.type !== 'shape') return reject('请用 anchorId 指定要在其前插入的原步骤。')
+  const incoming: ConnectorElement[] = []
+  const outgoing = new Map<string, ConnectorElement[]>()
+  for (const edge of all) {
+    if (edge.type !== 'connector' || edge.sceneId) continue
+    if (edge.toId === target.id) incoming.push(edge)
+    const links = outgoing.get(edge.fromId) ?? []
+    links.push(edge)
+    outgoing.set(edge.fromId, links)
+  }
+  const first = incoming.find(
+    (e) =>
+      (e.fromAnchor === 'right' && e.toAnchor === 'left') ||
+      (e.fromAnchor === 'bottom' && e.toAnchor === 'top'),
+  )
+  if (!first) return reject('找不到明确的正向前驱，请核对流程方向和插入位置。')
+  const horizontal = first.fromAnchor === 'right'
+  const axis = horizontal ? 'x' : 'y'
+  const size = horizontal ? 'width' : 'height'
+  const center = (node: Node) => node.position[axis] + node.size[size] / 2
+  const downstream = new Set([target.id])
+  for (const id of downstream) {
+    for (const edge of outgoing.get(id) ?? []) {
+      const next = nodes.get(edge.toId)
+      if (next && center(next) > center(target)) downstream.add(next.id)
+    }
+  }
+  const forward: ConnectorElement[] = []
+  for (const edge of incoming) {
+    const from = nodes.get(edge.fromId)
+    if (!from || edge.style.arrowStart || edge.style.arrowEnd === false)
+      return reject('前驱端点缺失或连线方向不明确，请核对主线。')
+    const sameDirection = edge.fromAnchor === first.fromAnchor && edge.toAnchor === first.toAnchor
+    const reversed = edge.fromAnchor === first.toAnchor && edge.toAnchor === first.fromAnchor
+    if (sameDirection && center(from) < center(target)) forward.push(edge)
+    else if (!reversed || !downstream.has(from.id) || from === target)
+      return reject('入边方向存在歧义，请核对主线与回边。')
+  }
+  const across = horizontal ? 'y' : 'x'
+  const breadth = horizontal ? 'height' : 'width'
+  step.position = {
+    ...target.position,
+    [across]: target.position[across] + (target.size[breadth] - step.size[breadth]) / 2,
+  }
+  const moves: Moves = new Map()
+  for (const id of downstream) {
+    const node = nodes.get(id)!
+    moves.set(node, { ...node.position, [axis]: node.position[axis] + step.size[size] + 64 })
+  }
+  return { ...finish(all, drafts, moves), before: { target, incoming: forward, horizontal } }
+}
+
+/** 新步骤也可能挡住另一条路径。按最终端点、避障路由和标签位置检查本次变化。 */
+export function insertionConflict(
+  map: Readonly<Record<string, CanvasElement>>,
+  changed: ReadonlySet<string>,
+) {
+  const all = Object.values(map)
+  const cards = all.filter((n) => n.type !== 'connector' && n.type !== 'scene')
+  return all.find((edge) => {
+    if (edge.type !== 'connector' || edge.sceneId) return false
+    const from = map[edge.fromId]
+    const to = map[edge.toId]
+    const affected = changed.has(edge.id) || changed.has(edge.fromId) || changed.has(edge.toId)
+    if (!from || !to) return affected
+    const path = routeEdge(edge, map)
+    const label = edge.text
+      ? connectorLabelBox(resolveConnectorPath(edge, path).mid, edge.text)
+      : null
+    const labelBox = label && { position: label, size: label }
+    return cards.some((card) => {
+      if (!affected && !changed.has(card.id)) return false
+      return connectorHitsCard(card, from, to, path, labelBox)
+    })
+  })
 }
 
 /** 将追加分支放在锚点附近最先可用的方向，保留已有图元坐标。 */
@@ -513,6 +598,7 @@ export function planInsertion(
   if (!mode && (drafts.length !== 1 || drafts[0]!.kind !== 'shape' || !timed(drafts[0]!))) return
   const cards = layoutCards(all.filter((n) => !n.sceneId))
   const anchors = Array.isArray(input.elements) ? input.elements.map((item) => item.anchorId) : []
+  if (mode === 'before') return insertBefore(all, drafts, anchors[0])
   if (mode === 'branch') return insertBranches(all, drafts, anchors)
   if (mode === 'swimlane') return expandLanes(all, cards, drafts, anchors)
   // 一对里程碑和附注共用一个前驱，允许提供在任一项上。

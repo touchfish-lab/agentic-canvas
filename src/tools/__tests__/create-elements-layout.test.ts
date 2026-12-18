@@ -293,6 +293,43 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
     expect(httpsConn?.toAnchor).toBe('left')
   })
 
+  it.each(['layered-lr', 'layered-tb'])(
+    '%s 显式流程的 11 步计算链在预览与提交时沿主轴前进',
+    async (layout) => {
+      const { registry, ctx, store } = setup()
+      const nodes = Array.from({ length: 11 }, (_, i) => ({
+        kind: 'shape',
+        flowRole: 'process',
+        tempId: 'tmp-step-' + i,
+        text: '计算步骤 ' + i,
+      }))
+      const edges = nodes.slice(1).map((node, i) => ({
+        kind: 'connector',
+        tempId: 'tmp-edge-' + i,
+        fromTempId: nodes[i]!.tempId,
+        toTempId: node.tempId,
+      }))
+      const input = { layout, elements: [...nodes, ...edges] }
+      const ghosts = parseStreamingToolGhosts('create_elements', JSON.stringify(input), 'chain')
+      const result = await registry.execute(call(input), ctx)
+      if (!result.ok) throw new Error(result.message)
+      const elements = store.getDocument().elements
+      const axis = layout === 'layered-lr' ? 'x' : 'y'
+      for (const node of nodes) {
+        const actual = elements[ctx.tempIds.bindings().get(node.tempId)!]!
+        expect(ghosts).toContainEqual(
+          expect.objectContaining({ text: node.text, position: actual.position }),
+        )
+      }
+      for (const edge of Object.values(elements)) {
+        if (edge.type !== 'connector') continue
+        expect(elements[edge.toId]!.position[axis]).toBeGreaterThan(
+          elements[edge.fromId]!.position[axis],
+        )
+      }
+    },
+  )
+
   it('10 层带边标签的长链路在 layered-lr 下自动蛇形折行，零重叠且为边标签留出水平间距', async () => {
     const { store, registry, ctx } = setup()
     const nodeDefs = Array.from({ length: 10 }, (_, i) => ({
@@ -836,6 +873,32 @@ it.each(['layered-lr', 'layered-tb'])('语义分支 %s · 无坐标虚影和提�
     ['是', true],
     ['否', false],
   ])
+})
+
+it('后加底框没有空间放置说明时拒绝写入，不覆盖旧卡', async () => {
+  const { registry, ctx, store } = setup()
+  const cards = [0, 1].map((index) => ({
+    kind: 'shape',
+    text: '旧卡片',
+    tempId: 'tmp-old-' + index,
+    position: { x: 54, y: 54 + index * 96 },
+    size: { width: 392, height: 92 },
+  }))
+  expect((await registry.execute(call({ elements: cards }), ctx)).ok).toBe(true)
+  const before = store.getDocument()
+  const frame = {
+    kind: 'shape',
+    text: '扩容风险\n迁移说明',
+    tempId: 'tmp-cover',
+    position: { x: 50, y: 50 },
+    size: { width: 400, height: 200 },
+  }
+  const input = call({ elements: [frame] })
+  const preview = await registry.dryRun(input, ctx)
+  const result = await registry.execute(input, ctx)
+  expect(result).toMatchObject({ ok: false, message: expect.stringContaining('底框') })
+  expect(preview).toEqual({ kind: 'error', error: result })
+  expect(store.getDocument()).toBe(before)
 })
 
 it('跨批次新增子卡避开已有容器标题，空间不足时整批拒绝', async () => {

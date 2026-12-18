@@ -1,4 +1,5 @@
 import type { CanvasElement, Point, ShapeElement } from '../../shared/element'
+import { containerTitleHeight, estimateBlockHeight } from './measure'
 import { encloses, overlaps } from './spatial'
 
 type PartitionNode = Pick<CanvasElement, 'position' | 'size'> & {
@@ -27,10 +28,51 @@ export function duplicatePartitionTitle(nodes: readonly PartitionNode[]): number
   }
 }
 
+/** 后加底框和旧图的子卡位置已确定。无子卡时返回 undefined，空间不足时返回 null。 */
+export function partitionTitleBox(
+  frame: Pick<ShapeElement, 'position' | 'size'>,
+  text: string,
+  fontSize: number,
+  nodes: readonly CanvasElement[],
+) {
+  const children = nodes.filter(
+    (n) => n.type !== 'connector' && n.type !== 'scene' && encloses(frame, n),
+  )
+  if (!children.length) return undefined
+  const x = frame.position.x + 4
+  const y = frame.position.y + 4
+  const width = frame.size.width - 8
+  const height = frame.size.height - 8
+  const top = Math.min(...children.map((n) => n.position.y))
+  const left = Math.min(...children.map((n) => n.position.x))
+  const right = Math.max(...children.map((n) => n.position.x + n.size.width))
+  const bottom = Math.max(...children.map((n) => n.position.y + n.size.height))
+  const bands = [
+    { x, y, width, height: Math.min(height, top - y) },
+    { x, y, width: left - x, height },
+    { x: right, y, width: x + width - right, height },
+    { x, y: bottom, width, height: y + height - bottom },
+  ]
+  for (const band of bands) {
+    if (band.width < fontSize + 16 || band.height < fontSize) continue
+    const titleHeight = containerTitleHeight(fontSize, text, band.width + 8)
+    if (titleHeight <= band.height) return { ...band, height: titleHeight }
+    // 紧凑标题在渲染时只需上下各 2px 内边距。
+    if (
+      band.height <= 42 &&
+      estimateBlockHeight(text, band.width - 16, fontSize) + 4 <= band.height
+    )
+      return band
+  }
+  return null
+}
+
 /** 在原底框内选取最接近方阵、且能容纳所有原尺寸卡片的行列数。 */
 function sectionGrid(frame: ShapeElement, cards: CanvasElement[], gapX: number, gapY: number) {
   const inset = 12
-  const top = frame.text.trim() ? 44 : inset
+  const top = frame.text.trim()
+    ? inset + containerTitleHeight(frame.style.fontSize ?? 14, frame.text, frame.size.width)
+    : inset
   const width = frame.size.width - 2 * inset
   const height = frame.size.height - top - inset
   const cellWidth = Math.max(...cards.map((n) => n.size.width))

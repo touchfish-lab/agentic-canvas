@@ -37,6 +37,7 @@ export interface MutableLayoutDraft {
   size: { width: number; height: number }
   readonly hasExplicitPosition: boolean
   readonly hasExplicitSize: boolean
+  readonly isFlowStep?: boolean
   readonly text?: string
   readonly style: Record<string, unknown>
   readonly shapeKind?: ShapeKind
@@ -289,8 +290,14 @@ function layoutLayered(
   const hasEdgeLabels = connectors.some((c) => c.text !== undefined && c.text.trim() !== '')
   if (nodes.length > 6 && ranks.length === 1) return layoutGrid(nodes, topY)
 
-  // 单链按拓扑次序折行，转折处两节点共享同一列或同一行。
-  if (nodes.length > 6 && ranks.length === nodes.length && connectors.length === nodes.length - 1) {
+  // 显式流程沿指定主轴展开。通用长链按拓扑次序折行，转折处共享列或行。
+  const canFold = !nodes.some((node) => node.isFlowStep)
+  if (
+    canFold &&
+    nodes.length > 6 &&
+    ranks.length === nodes.length &&
+    connectors.length === nodes.length - 1
+  ) {
     const ordered = ranks.flat()
     const width = Math.max(...nodes.map((node) => node.size.width))
     const height = Math.max(...nodes.map((node) => node.size.height))
@@ -332,7 +339,7 @@ function layoutLayered(
     const gapX = hasEdgeLabels ? 92 : 60
     const gapY = 26
 
-    if (layers.length > maxColsPerRow) {
+    if (canFold && layers.length > maxColsPerRow) {
       const rowBands = Math.ceil(layers.length / maxColsPerRow)
       const colsPerBand = Math.ceil(layers.length / rowBands)
       const bandGapY = hasEdgeLabels ? 96 : 72

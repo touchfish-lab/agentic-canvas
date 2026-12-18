@@ -59,6 +59,122 @@ const roadmap = {
   ],
 }
 
+const pipeline = {
+  elements: [
+    ...['Lint', 'Unit tests', 'Build', 'Deploy', 'Rollback'].map((text, i) => ({
+      kind: 'shape',
+      tempId: 'tmp-step-' + i,
+      text,
+    })),
+    ...[
+      [0, 2],
+      [1, 2],
+      [2, 3],
+      [3, 4],
+      [4, 2],
+    ].map(([from, to], i) => ({
+      kind: 'connector',
+      tempId: 'tmp-link-' + i,
+      fromTempId: 'tmp-step-' + from,
+      toTempId: 'tmp-step-' + to,
+      text: i === 0 ? '通过' : '',
+      style: { arrowEnd: true },
+    })),
+  ],
+}
+
+it.each(['layered-lr', 'layered-tb'])(
+  '%s 在并行汇合点前插入扫描，保留构建出边和回滚路径',
+  async (layout) => {
+    const session = await setup({ ...pipeline, layout })
+    const { registry, ctx, ids, before } = session
+    const build = ids[2]!
+    const input = call({
+      insertMode: 'before',
+      elements: [{ kind: 'shape', text: 'Container scan', tempId: 'tmp-scan', anchorId: build }],
+    })
+    const preview = await registry.dryRun(input, ctx)
+    if (preview.kind !== 'plan') throw new Error('扫描插入预览失败')
+    const { elements, applied } = await insertAndRevert(session, input)
+    const [scan, link] = preview.plan.creates.map((item) => item.id)
+    expect(applied.affectedIds.slice(0, 2)).toEqual([scan, link])
+    expect(elements[link!]).toMatchObject({ type: 'connector', fromId: scan, toId: build })
+    for (const id of ids.slice(5, 7))
+      expect(elements[id]).toEqual({ ...before.elements[id], toId: scan })
+    for (const id of ids.slice(7)) expect(elements[id]).toEqual(before.elements[id])
+    const axis = layout === 'layered-lr' ? 'x' : 'y'
+    expect(elements[build]!.position[axis]).toBeGreaterThan(elements[scan!]!.position[axis])
+    expect(elements[ids[3]!]!.position[axis]).toBeGreaterThan(elements[build]!.position[axis])
+    expect(elements[build]).toMatchObject({ text: 'Build' })
+    expect(applied.output).toMatchObject({ layoutWarnings: [] })
+  },
+)
+
+it('汇合点的两条入边只要有一端不符合主轴就整笔拒绝', async () => {
+  const elements = pipeline.elements.map((element) =>
+    element.tempId === 'tmp-link-1' ? { ...element, toAnchor: 'bottom' } : element,
+  )
+  const { registry, ctx, ids, store, before } = await setup({ elements, layout: 'layered-lr' })
+  const input = call({
+    insertMode: 'before',
+    elements: [{ kind: 'shape', text: 'Scan', tempId: 'tmp-scan', anchorId: ids[2] }],
+  })
+  const preview = await registry.dryRun(input, ctx)
+  const result = await registry.execute(input, ctx)
+  expect(result).toMatchObject({ ok: false, message: expect.stringContaining('方向') })
+  expect(preview).toEqual({ kind: 'error', error: result })
+  expect(store.getDocument()).toBe(before)
+})
+
+it('预览后新增障碍时重新检查后继位置，撤销障碍后可用原临时 ID 重试', async () => {
+  const { registry, ctx, ids, store } = await setup({ ...pipeline, layout: 'layered-lr' })
+  const input = call({
+    insertMode: 'before',
+    elements: [{ kind: 'shape', text: 'Scan', tempId: 'tmp-scan', anchorId: ids[2] }],
+  })
+  const preview = await registry.dryRun(input, ctx)
+  if (preview.kind !== 'plan') throw new Error('预览应成功')
+  const position = preview.plan.updates.find((update) => update.id === ids[4])?.data?.position
+  expect(position).toBeDefined()
+  const blocker = call({
+    avoidOverlap: false,
+    elements: [
+      {
+        kind: 'shape',
+        tempId: 'tmp-block',
+        text: '其他内容',
+        position,
+        size: { width: 120, height: 60 },
+      },
+    ],
+  })
+  const { result, unmount } = renderHook(() => useCanvasUndo(store))
+  const created = await act(async () => registry.execute(blocker, ctx))
+  expect(created.ok).toBe(true)
+  const blocked = store.getDocument()
+  expect(await registry.execute(input, ctx)).toMatchObject({ ok: false, code: 'invalid_params' })
+  expect(store.getDocument()).toBe(blocked)
+  expect(ctx.tempIds.bindings().has('tmp-scan')).toBe(false)
+  act(() => result.current.undo())
+  unmount()
+  const retry = await registry.execute(input, ctx)
+  expect(retry).toMatchObject({ ok: true })
+  expect(ctx.tempIds.bindings().get('tmp-scan')).toBe(preview.plan.creates[0]!.id)
+})
+
+it('缺少正向前驱时拒绝插入，预览和提交均保留原图', async () => {
+  const { registry, ctx, ids, store, before } = await setup({ ...pipeline, layout: 'layered-lr' })
+  const input = call({
+    insertMode: 'before',
+    elements: [{ kind: 'shape', text: 'Scan', tempId: 'tmp-scan', anchorId: ids[0] }],
+  })
+  const preview = await registry.dryRun(input, ctx)
+  if (preview.kind !== 'error') throw new Error('应提示缺少正向前驱')
+  expect(preview.error.message).toContain('前驱')
+  expect(await registry.execute(input, ctx)).toEqual(preview.error)
+  expect(store.getDocument()).toBe(before)
+})
+
 it('原位修改连线标签与锚点，保留端点、旧 ID 和撤销记录', async () => {
   const session = await setup(roadmap)
   const { registry, ctx, before } = session

@@ -512,6 +512,109 @@ async function expectUnobstructed(page: Page, ...required: string[]) {
     .toEqual([])
 }
 
+test('V2回归07 后加的风险说明底框避开原有行动卡', async ({ page }, info) => {
+  const labels = await render(
+    page,
+    {
+      elements: ['先跑真实数据做召回与 P95 实测', '验证过滤后的召回率'].map((text, i) => ({
+        kind: 'shape',
+        text,
+        tempId: 'tmp-task-' + i,
+        position: { x: 464, y: 1625 + 91 * i },
+        size: { width: 272, height: 65 },
+      })),
+    },
+    () => ({
+      toolName: 'create_elements',
+      input: {
+        elements: [
+          {
+            kind: 'shape',
+            tempId: 'tmp-risk',
+            text: [
+              '后期扩容与迁移风险提示',
+              '索引内存占用达到上限前做好扩容准备',
+              '分批建索引并验证读写延迟',
+              '迁移全量数据前演练回滚',
+              '双写期间定期比对召回率',
+              '验证冷数据归档策略',
+              '保留审计记录',
+            ].join('\n'),
+            position: { x: 48, y: 1560 },
+            size: { width: 1120, height: 330 },
+          },
+        ],
+      },
+    }),
+  )
+  await expect(labels).toHaveCount(3)
+  const note = await labels.filter({ hasText: '后期扩容' }).boundingBox()
+  const cards = await page
+    .locator('.canvas-frame [data-layer="nodes"] [data-element-id]')
+    .evaluateAll((items) =>
+      items.map((item) => {
+        const { left, right } = item.getBoundingClientRect()
+        return { left, right }
+      }),
+    )
+  expect(cards).toHaveLength(2)
+  if (!note) throw new Error('缺少风险说明')
+  for (const card of cards)
+    expect(note.x + note.width <= card.left || note.x >= card.right).toBe(true)
+  await inspect(page, info, 'risk')
+})
+
+test('V2日常23 远景下独立脚注放大后仍避开右抽屉', async ({ page }) => {
+  const initial = createCanvasStore().getDocument()
+  const footer = {
+    id: 'footer',
+    type: 'text' as const,
+    text: '小提示 · 价格为公开资料，机型与配置会更新，最终以购买时为准。',
+    position: { x: 2392, y: 2302 },
+    size: { width: 1100, height: 33 },
+    style: { fontSize: 13 },
+  }
+  const title = { ...footer, id: 'title', text: '笔记本选型', position: { x: 48, y: 34 } }
+  const card = {
+    id: 'long-card',
+    type: 'shape' as const,
+    shapeKind: 'rectangle' as const,
+    text: '预算其实够买 Pro，但用途不变：钱花在内存（24GB）和存储（1TB）上，收益远大于换芯片',
+    position: { x: 702, y: 2147 },
+    size: { width: 600, height: 78 },
+    style: { fontSize: 15 },
+  }
+  await openSeededCanvasWorkspace(page, {
+    document: { ...initial, elements: { title, footer, [card.id]: card } },
+  })
+  await page.getByTestId('shortcuts-hint-close').click()
+  await ensureRightDrawerOpen(page)
+  await page.getByTestId('zoom-fit-btn').click()
+  const label = page.locator('.canvas-frame [data-element-id="footer"] foreignObject')
+  await expect
+    .poll(async () => Number(await label.getAttribute('data-lod-scale')))
+    .toBeGreaterThan(1)
+  await expectUnobstructed(page, '.workbench-drawer')
+  const text = page.locator('[data-element-id="long-card"] [data-role="element-label"]')
+  await expect(text).toHaveText(card.text)
+  expect(
+    await text.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const ink = range.getBoundingClientRect()
+      const box = el.getBoundingClientRect()
+      return (
+        ink.left >= box.left - 1 &&
+        ink.right <= box.right + 1 &&
+        ink.bottom <= box.bottom + 1 &&
+        ink.top >= box.top - 1
+      )
+    }),
+  ).toBe(true)
+  await page.setViewportSize({ width: 1024, height: 800 })
+  await expectUnobstructed(page, '.workbench-drawer')
+})
+
 test('V3新增12 登录回环适应后避开延迟出现、展开和关闭的体检胶囊', async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.setViewportSize({ width: 1024, height: 800 })

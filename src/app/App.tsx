@@ -39,7 +39,7 @@ import {
   type ChangeReceiptGlowState,
   type ElementMoveItem,
 } from '../canvas/renderer/CanvasView'
-import { resolveLod } from '../canvas/renderer/lod'
+import { lodLabelBox, lodLabelScale, resolveLod } from '../canvas/renderer/lod'
 import { sceneChildrenBox } from '../canvas/renderer/sceneFrame'
 import { useLayoutElements } from '../canvas/renderer/useLayoutElements'
 import { connectorLabelFont } from '../canvas/layout/connectorGeometry'
@@ -711,7 +711,7 @@ function useCanvasScale(
  */
 function useContentFit(
   stageRef: RefObject<HTMLDivElement | null>,
-  contentBox: BoundingBox | null,
+  contentBox: FitTarget | null,
   enabled: boolean,
   applyFit: (fit: ContentFitResult) => void,
   overlayKey: string,
@@ -989,23 +989,52 @@ function measureFitArea(stage: HTMLElement): BoundingBox {
   )
 }
 
+interface FitTarget {
+  readonly bounds: BoundingBox
+  readonly farBounds: BoundingBox
+}
+
+const MIN_FIT_SCALE = 0.01
+
+function buildFitTarget(elements: readonly CanvasElement[]): FitTarget | null {
+  const bounds = collectContentBox(elements)
+  if (!bounds) return null
+  // 进入远景后，进一步缩小还可能增大补偿倍数。按其上限预留，避免反复缩放。
+  const boxes = [bounds]
+  for (const element of elements) {
+    if (element.type !== 'text' || element.sceneId !== undefined) continue
+    const scale = lodLabelScale(element.style.fontSize ?? 14, MIN_FIT_SCALE, 'far')
+    boxes.push(
+      lodLabelBox(
+        { ...element.position, ...element.size },
+        element.style.textAlign ?? 'left',
+        scale,
+      ),
+    )
+  }
+  return { bounds, farBounds: boxes.length === 1 ? bounds : unionBoxes(boxes)! }
+}
+
 function measureContentFit(
   stage: HTMLElement,
-  contentBox: BoundingBox | null,
+  target: FitTarget | null,
   fixedScale?: number,
 ): ContentFitResult | null {
   const layout = measureStageLayout(stage)
-  if (layout === null) return null
+  if (layout === null || target === null) return null
   const safeArea = measureFitArea(stage)
-  return fitViewportToContent({
+  const request = {
     layout,
     safeArea,
     margin: FIT_MARGIN,
-    contentBox,
     canvasSize: CANVAS_SIZE,
-    minScale: fixedScale ?? 0.01,
+    minScale: fixedScale ?? MIN_FIT_SCALE,
     maxScale: fixedScale ?? 1,
-  })
+  }
+  const fit = fitViewportToContent({ ...request, contentBox: target.bounds })
+  if (fit && resolveLod(fit.scale) === 'far' && target.farBounds !== target.bounds)
+    return fitViewportToContent({ ...request, contentBox: target.farBounds })
+  return fit
 }
 
 /**
@@ -2674,12 +2703,10 @@ function WorkspaceShell({
   const elements = Object.values(snapshot.document.elements)
   // 画布扩张、视口适应与滚轮平移共享同一份内容范围（含绕行连线及标签）。
   const layoutElements = useLayoutElements(snapshot.document.elements)
-  const contentBox = useMemo(
-    () => collectContentBox(Object.values(layoutElements)),
-    [layoutElements],
-  )
+  const fitTarget = useMemo(() => buildFitTarget(Object.values(layoutElements)), [layoutElements])
+  const contentBox = fitTarget?.bounds ?? null
   // 切换会话时工作台按会话重新挂载，初始内容只在挂载时取一次。
-  const [fitContentBox, setFitContentBox] = useState(contentBox)
+  const [fitContentBox, setFitContentBox] = useState(fitTarget)
   const canvasSurface = useMemo(() => canvasSurfaceFromBox(contentBox), [contentBox])
   // 默认自动缩放始终以标准首屏画幅为基准：画布表面向外扩张时不突然改变当前缩放比例，由「适应」或视野跟随平滑响应
   const autoFitScale = useCanvasScale(stageRef, CANVAS_WIDTH, CANVAS_HEIGHT, view === 'canvas')
@@ -2950,14 +2977,16 @@ function WorkspaceShell({
       const layout = measureStageLayout(stage)
       if (!stage || !layout) return
       setPendingFit(null)
-      if (!contentBox) return
+      if (!fitTarget) return
       const transform = { pan: panOffset, scale: effectiveScale }
+      const visibleBounds =
+        resolveLod(effectiveScale) === 'far' ? fitTarget.farBounds : fitTarget.bounds
       if (
         pendingFit === 'first' ||
-        !isContentVisible(layout, transform, contentBox, measureFitArea(stage), FIT_MARGIN)
+        !isContentVisible(layout, transform, visibleBounds, measureFitArea(stage), FIT_MARGIN)
       ) {
         startMotion()
-        setFitContentBox(contentBox)
+        setFitContentBox(fitTarget)
       }
     }
     const frame = window.requestAnimationFrame(apply)
@@ -2978,7 +3007,7 @@ function WorkspaceShell({
     harness.busy,
     stagePointerActive,
     view,
-    contentBox,
+    fitTarget,
     effectiveScale,
     panOffset,
     startMotion,
@@ -3819,7 +3848,7 @@ function WorkspaceShell({
     leaveContentFit()
     startMotion()
     const stage = stageRef.current
-    const fit = stage && contentBox && measureContentFit(stage, contentBox, 1)
+    const fit = stage && measureContentFit(stage, fitTarget, 1)
     setManualScale(1)
     setPanOffset(fit?.pan ?? { x: 0, y: 0 })
   }
@@ -3870,9 +3899,9 @@ function WorkspaceShell({
     manualViewRef.current = true
     setPendingFit(null)
     const stage = stageRef.current
-    const fit = stage === null ? null : measureContentFit(stage, contentBox)
-    const fitsContent = fit !== null && contentBox !== null
-    setFitContentBox(fitsContent ? contentBox : null)
+    const fit = stage === null ? null : measureContentFit(stage, fitTarget)
+    const fitsContent = fit !== null
+    setFitContentBox(fitsContent ? fitTarget : null)
     startMotion()
     setManualScale(fitsContent ? fit.scale : null)
     setPanOffset(fitsContent ? fit.pan : { x: 0, y: 0 })

@@ -1,4 +1,5 @@
 import { normalizeLabel } from '../layout/measure'
+import type { BoundingBox } from '../../shared/geometry'
 /**
  * 三级语义缩放常量与纯函数（issue #200）。
  *
@@ -84,4 +85,21 @@ export function lodLabelScale(base: number, scale: number, lod: CanvasLod): numb
   if (lod !== 'far') return 1
   const cap = Math.max(base, LOD_FAR_FONT_SIZE_MAX)
   return Math.max(1, Math.min(cap / Math.max(1, base), Math.max(1, 1 / Math.max(0.01, scale))))
+}
+
+/** 独立文字远景补偿时固定对齐边，视口适应与 SVG 使用同一个外框。 */
+export function lodLabelBox(
+  box: BoundingBox,
+  align: 'left' | 'center' | 'right',
+  scale: number,
+): BoundingBox {
+  const width = Math.max(1, box.width * scale)
+  const height = Math.max(1, box.height * scale)
+  const anchor = align === 'left' ? 0 : align === 'right' ? 1 : 0.5
+  return {
+    x: box.x - (width - box.width) * anchor,
+    y: box.y - (height - box.height) / 2,
+    width,
+    height,
+  }
 }

@@ -17,7 +17,7 @@ import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
 import { collectContentBox } from '../../canvas/canvasBounds'
-import { crosses, encloses, overlaps, routeEdge } from '../../canvas/layout/spatial'
+import { connectorHitsCard, crosses, overlaps, routeEdge } from '../../canvas/layout/spatial'
 import { connectorLabelBox, resolveConnectorPath } from '../../canvas/renderer/connectorPath'
 import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
@@ -275,10 +275,7 @@ export function sceneConflict(
     }
     return elements.some((node) => {
       if (node.type === 'scene' || node.type === 'connector') return false
-      const endpoint = node === from || node === to
-      if (!endpoint && (encloses(node, from) || encloses(node, to))) return false
-      if (labelBox && overlaps(node, labelBox)) return true
-      return !endpoint && points.some((point, i) => i > 0 && crosses(points[i - 1]!, point, node))
+      return connectorHitsCard(node, from, to, points, labelBox)
     })
   })
 }
