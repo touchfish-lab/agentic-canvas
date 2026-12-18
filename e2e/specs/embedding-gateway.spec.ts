@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import type { AgentSessionEvent } from '../../src/agent/session/types'
 import { createProviderConfigStore } from '../../src/server/provider-config'
 import { handleEmbeddings } from '../../src/server/embeddings'
 
@@ -27,6 +28,11 @@ test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 �
     apiKey: 'test-key',
   })
   await page.route('**/api/settings/providers', (route) => route.fulfill({ json: settings }))
+  const diagnostics: Promise<unknown>[] = []
+  page.on('console', (msg) => {
+    if (msg.type() === 'info' && msg.text().startsWith('[embeddings]'))
+      diagnostics.push(msg.args()[1]!.jsonValue())
+  })
   const upstream: unknown[] = []
   const replies: unknown[] = []
   await page.route('**/api/embeddings', async (route) => {
@@ -130,11 +136,47 @@ test('#366 切换画布后五轮原话均可检索并继续写入，连续 404 �
         page.evaluate(() => {
           const events = JSON.parse(
             localStorage.getItem('ac::agent::session::v1::embedding-test') ?? '[]',
-          ) as { kind: string; status?: string }[]
-          return events.filter((e) => e.kind === 'turn').map((e) => e.status)
+          ) as AgentSessionEvent[]
+          return events
+            .filter((e) => e.kind === 'user')
+            .map((user) => {
+              const own = events.filter((e) => e.turnId === user.turnId)
+              return {
+                input: user.text,
+                terminal: own.filter((e) => e.kind === 'turn').map((e) => e.status),
+                errors: own.filter((e) => e.kind === 'error').length,
+                tools: own
+                  .filter((e) => e.kind === 'tool-result')
+                  .map((e) => [e.call.toolName, e.result.ok]),
+              }
+            })
         }),
       )
-      .toEqual(Array(i + 1).fill('finished'))
+      .toEqual(
+        prompts.slice(0, i + 1).map((input) => ({
+          input,
+          terminal: ['finished'],
+          errors: 0,
+          tools: [
+            ['search_elements', true],
+            ['update_elements', true],
+          ],
+        })),
+      )
+    expect(turn).toBe(i + 1)
+    const entries = await Promise.all(diagnostics)
+    expect(entries).toHaveLength(i + 1)
+    expect(entries[i]).toEqual({
+      reason: 'temporary',
+      upstreamStatus: 404,
+      skipped: i >= 2,
+      backoffMs: i === 0 ? 0 : i === 1 ? 60000 : expect.any(Number),
+    })
+    if (i >= 2) {
+      const { backoffMs } = entries[i] as { backoffMs: number }
+      expect(backoffMs).toBeGreaterThan(0)
+      expect(backoffMs).toBeLessThanOrEqual(60000)
+    }
     expect(results[i]).toContain('已回退 keyword')
     expect(results[i]).toContain('fixture')
     expect(results[i]).not.toContain('private upstream')
