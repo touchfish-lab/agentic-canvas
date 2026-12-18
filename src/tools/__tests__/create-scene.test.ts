@@ -253,10 +253,14 @@ describe('create_scene × 真实 CanvasStore', () => {
       label: '分支' + i,
       children: Array.from({ length: 6 }, (_, j) => ({ label: '成员' + i + '-' + j })),
     }))
+    branches.push({ label: '补充分支', children: [{ label: '补充成员' }] })
     const request = call({ template: 'mindmap', layout, title: '结构', root: '总览', branches })
     const preview = await registry.dryRun(request, ctx)
     const result = await registry.execute(request, ctx)
-    expect(result).toMatchObject({ ok: false, message: expect.stringContaining('48') })
+    expect(result).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/51.*48.*精简至少 3/),
+    })
     expect(preview).toEqual({ kind: 'error', error: result })
     expect(store.getDocument()).toBe(before)
   })

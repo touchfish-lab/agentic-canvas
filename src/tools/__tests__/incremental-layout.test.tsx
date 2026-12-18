@@ -110,6 +110,36 @@ it.each(['layered-lr', 'layered-tb'])(
   },
 )
 
+it('手写坐标的汇合点兼容省略与自动锚点，保留原回边和标签', async () => {
+  const positions = [
+    { x: 800, y: 240 },
+    { x: 800, y: 420 },
+    { x: 1100, y: 330 },
+    { x: 1400, y: 330 },
+    { x: 1700, y: 520 },
+  ]
+  const elements = pipeline.elements.map((item, i) => {
+    if (item.kind === 'shape')
+      return { ...item, position: positions[i], size: { width: 220, height: 72 } }
+    if (item.tempId === 'tmp-link-1') return { ...item, fromAnchor: 'auto', toAnchor: 'auto' }
+    return item
+  })
+  const session = await setup({ elements })
+  const { registry, ctx, ids, before } = session
+  const request = call({
+    insertMode: 'before',
+    elements: [{ kind: 'shape', text: 'Scan', tempId: 'tmp-scan', anchorId: ids[2] }],
+  })
+  const preview = await registry.dryRun(request, ctx)
+  if (preview.kind !== 'plan') throw new Error('自动锚点插入预览失败')
+  const [scan, link] = preview.plan.creates.map((item) => item.id)
+  const { elements: after } = await insertAndRevert(session, request)
+  for (const id of ids.slice(5, 7))
+    expect(after[id]).toEqual({ ...before.elements[id], toId: scan })
+  expect(after[link!]).toMatchObject({ fromId: scan, toId: ids[2], fromAnchor: 'right' })
+  expect(after[ids[9]!]).toEqual(before.elements[ids[9]!])
+})
+
 it('汇合点的两条入边只要有一端不符合主轴就整笔拒绝', async () => {
   const elements = pipeline.elements.map((element) =>
     element.tempId === 'tmp-link-1' ? { ...element, toAnchor: 'bottom' } : element,

@@ -509,13 +509,6 @@ function validateMindmapNodes(
     }
     siblingLabels.add(label)
     counter.count += 1
-    if (counter.count > MAX_MINDMAP_TOTAL_NODES) {
-      return {
-        path: itemPath,
-        message: `思维导图节点总数不能超过 ${MAX_MINDMAP_TOTAL_NODES} 个`,
-      }
-    }
-
     let detail: string | undefined
     if (record.detail !== undefined && record.detail !== '') {
       const parsedDetail = nonEmpty(record.detail, `${itemPath}/detail`, '分支说明', 120)
@@ -596,6 +589,17 @@ function validateMindmap(raw: Record<string, unknown>): SceneSpecValidation {
   const counter = { count: 0 }
   const branches = validateMindmapNodes(raw.branches, '/branches', 1, counter, 2, 10)
   if (isIssue(branches)) return { ok: false, issue: branches }
+
+  const requestedNodes = counter.count
+  if (requestedNodes > MAX_MINDMAP_TOTAL_NODES) {
+    return {
+      ok: false,
+      issue: {
+        path: '/branches',
+        message: `当前请求 ${requestedNodes} 个分支节点，超过 mindmap 的 ${MAX_MINDMAP_TOTAL_NODES} 个上限。当前未写入画布。请先询问用户是否精简至少 ${requestedNodes - MAX_MINDMAP_TOTAL_NODES} 个分支节点，或分批创建到不同画布。不要重复提交原参数。`,
+      },
+    }
+  }
 
   const spec: MindmapSpec = {
     template: 'mindmap',

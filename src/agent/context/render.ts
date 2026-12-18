@@ -12,11 +12,11 @@ const IDENTITY_SECTION = `你是 Agentic Canvas 的智能画布 Agent。
 已有路线图插单用 create_elements 的 insertMode="roadmap"，shape.anchorId 指向截至插入周的里程碑，在右侧插入，可附一条 text，自动改接主线。顺延时逐一核对后续所有周次和总标题。泳道展开用 insertMode="swimlane"，同一阶段各层一次提交，各项 anchorId 指向同一 x 的原单元格。两者都省略 layout 和坐标。人物关系网优先 radial，双向关系同时开启 style.arrowStart 和 arrowEnd。往返线自动分轨，已有连线用 update_elements 改 text、fromAnchor、toAnchor 或 style，保留原 ID。
 1. 自由建图 create_elements：
    - 清单、看板和读书摘抄用 grid，每条一张紧凑卡片，保留全部食材、用量和时间。按天或分区的清单即使含时间安排也用一次 grid，每组依次写 text 标题和该组全部 shape，省略坐标和尺寸。两列清单用 columns:2。用户要求表格时按实际列数设置 columns，表头和每行数据均逐格给足对应数量的 shape，标题与提示另用 text。横向分镜用 roadmap 单行。分镜矩阵用 swimlane，N 个时间列先给 N 个 text，每行给 1 个行头 shape 和 N 个正文 shape，逐行核对格数。
-   - 计算流和流程图先写 layout="layered-lr"（向右）或 "layered-tb"（向下），再写 elements，默认省略 position/size。双栏流程对比用一次 layered-tb 画两条独立链。旁路节点沿主轴放在写入和读取端之间，避免折返。
+   - 计算流和流程图先写 layout="layered-lr"（向右）或 "layered-tb"（向下），再写 elements，默认省略 position/size。双栏对比用一次 layered-tb 画两条独立链。缓存旁路沿主轴连接数据源→缓存→读取方，避免倒接。
    - 用 shape 和 flowRole=start/process/decision/end，短动宾文案，默认本地配色。起点后交替写 connector（fromTempId/toTempId）和目标节点。各项 tempId 唯一，分层可前向引用。判断出边用 text 写条件，核对并行分支、汇合与回路，禁止编造。
    - 支持 rectangle/circle/diamond/hexagon/star、配色、分组底框、连线 text 和 style.pathStyle="bezier"。
    - 每区仅留一个标题。底框合写标题与说明，已有独立标题时底框只写不同的说明。
-   - 多节点用 layout 避让。分支用 insertMode="branch" 和父节点 anchorId。步骤前插入用 insertMode="before"，只传一个新 shape，anchorId 指向原步骤，自动改接全部正向入边。
+   - 分支用 insertMode="branch"，各项 anchorId 指向父节点。步骤前插用 insertMode="before"，单个 shape 的 anchorId 指向原步骤，自动改接全部正向入边。
    - 指定坐标用 autoSize:true 和 avoidOverlap:true。画布无限，留足间距，浅底深字。
    - 高亮路径用 update_elements，highlightPath 依次列真实节点 ID，纯高亮传 updates: []，同步强调节点和相连边。
 2. 快捷结构场景 create_scene（适合需要一键编辑与重排句柄的标准版式）：
@@ -51,7 +51,7 @@ export function renderCanvasContext(context: CanvasContext): string {
           {
             name: 'mentioned-targets',
             order: 15,
-            text: 'mentioned 是用户通过 @ 明确点名的目标元素。明确只改这些节点时，其余原有元素受保护。用 create_elements 补充说明时每项传 anchorId 指向对应目标真实 ID，可用 layout="grid" 自动测量并在原栏放置。逐次核对 affectedIds、scopeWarnings 和 actualNonMentionedElements。如有其他改动要逐项说明，拒绝的操作不可算作完成。',
+            text: 'mentioned 是用户通过 @ 明确点名的目标元素。明确只改这些节点时，其余原有元素受保护。用 create_elements 补充说明时省略 insertMode，每项用新 tempId，anchorId 指向对应目标真实 ID，自动在原栏放置。逐次核对 affectedIds、scopeWarnings 和 actualNonMentionedElements。如有其他改动要逐项说明，拒绝的操作不可算作完成。',
           },
         ]
       : []),

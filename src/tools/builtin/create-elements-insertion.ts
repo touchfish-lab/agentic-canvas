@@ -1,4 +1,9 @@
 import type { CanvasElement, ConnectorElement, Point, ShapeElement } from '../../shared/element'
+import {
+  boundingBoxCenter,
+  computeElementBoundingBox,
+  resolveConnectorSide,
+} from '../../shared/geometry'
 import type { MutableLayoutDraft as Draft } from './create-elements-layout'
 import type { SchemaIssue } from '../validate'
 import { fitCard } from '../../canvas/layout/measure'
@@ -68,22 +73,35 @@ function insertBefore(all: CanvasElement[], drafts: Draft[], anchorId: unknown):
   const nodes = new Map(all.filter((n) => n.type === 'shape' && !n.sceneId).map((n) => [n.id, n]))
   const target = typeof anchorId === 'string' && nodes.get(anchorId)
   if (!target || target.type !== 'shape') return reject('请用 anchorId 指定要在其前插入的原步骤。')
-  const incoming: ConnectorElement[] = []
+  const targetCenter = boundingBoxCenter(computeElementBoundingBox(target))
+  const incoming = []
   const outgoing = new Map<string, ConnectorElement[]>()
   for (const edge of all) {
     if (edge.type !== 'connector' || edge.sceneId) continue
-    if (edge.toId === target.id) incoming.push(edge)
+    if (edge.toId === target.id) {
+      const from = nodes.get(edge.fromId)
+      if (!from || edge.style.arrowStart || edge.style.arrowEnd === false)
+        return reject('前驱端点缺失或连线方向不明确，请核对主线。')
+      // 手写坐标或旧文档可以省略锚点，沿用画布对自动锚点的判向，原连线配置保留。
+      const fromCenter = boundingBoxCenter(computeElementBoundingBox(from))
+      incoming.push({
+        edge,
+        from,
+        fromSide: resolveConnectorSide(from, edge.fromAnchor ?? 'auto', targetCenter),
+        toSide: resolveConnectorSide(target, edge.toAnchor ?? 'auto', fromCenter),
+      })
+    }
     const links = outgoing.get(edge.fromId) ?? []
     links.push(edge)
     outgoing.set(edge.fromId, links)
   }
   const first = incoming.find(
     (e) =>
-      (e.fromAnchor === 'right' && e.toAnchor === 'left') ||
-      (e.fromAnchor === 'bottom' && e.toAnchor === 'top'),
+      (e.fromSide === 'right' && e.toSide === 'left') ||
+      (e.fromSide === 'bottom' && e.toSide === 'top'),
   )
   if (!first) return reject('找不到明确的正向前驱，请核对流程方向和插入位置。')
-  const horizontal = first.fromAnchor === 'right'
+  const horizontal = first.fromSide === 'right'
   const axis = horizontal ? 'x' : 'y'
   const size = horizontal ? 'width' : 'height'
   const center = (node: Node) => node.position[axis] + node.size[size] / 2
@@ -95,12 +113,9 @@ function insertBefore(all: CanvasElement[], drafts: Draft[], anchorId: unknown):
     }
   }
   const forward: ConnectorElement[] = []
-  for (const edge of incoming) {
-    const from = nodes.get(edge.fromId)
-    if (!from || edge.style.arrowStart || edge.style.arrowEnd === false)
-      return reject('前驱端点缺失或连线方向不明确，请核对主线。')
-    const sameDirection = edge.fromAnchor === first.fromAnchor && edge.toAnchor === first.toAnchor
-    const reversed = edge.fromAnchor === first.toAnchor && edge.toAnchor === first.fromAnchor
+  for (const { edge, from, fromSide, toSide } of incoming) {
+    const sameDirection = fromSide === first.fromSide && toSide === first.toSide
+    const reversed = fromSide === first.toSide && toSide === first.fromSide
     if (sameDirection && center(from) < center(target)) forward.push(edge)
     else if (!reversed || !downstream.has(from.id) || from === target)
       return reject('入边方向存在歧义，请核对主线与回边。')
