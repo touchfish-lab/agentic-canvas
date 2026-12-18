@@ -7,6 +7,7 @@
  * - 未显式指定锚点时自动推导四向正交锚点，单条归因事务写入，dryRun 零副作用。
  */
 
+import { directedConnector } from '../../canvas/layout/connectorDirection'
 import { normalizeLabel } from '../../canvas/layout/measure'
 import type {
   AnchorPosition,
@@ -125,8 +126,17 @@ function isConnectableElement(element: CanvasElement): boolean {
 }
 
 /** 同一有向边可以有不同的业务标签。ID 与标签内的标点不参与分隔。 */
-export function connectionSignature(fromId: string, toId: string, text?: string): string {
-  return JSON.stringify([fromId, toId, (text ?? '').trim()])
+export function connectionSignature(
+  fromId: string,
+  toId: string,
+  text: string | undefined,
+  style: ConnectorElementStyle,
+): string {
+  const edge = directedConnector({ fromId, toId, style })
+  const label = (text ?? '').trim()
+  if (edge) return JSON.stringify(['directed', edge.fromId, edge.toId, label])
+  // 无向和双向连线均不受存储顺序影响，但二者表达的关系不同。
+  return JSON.stringify([style.arrowStart ? 'both' : 'none', [fromId, toId].sort(), label])
 }
 
 function parseAnchor(
@@ -241,7 +251,9 @@ function validateAndPlan(
   const existingSignatures = new Set<string>()
   for (const element of Object.values(document.elements)) {
     if (element.type === 'connector') {
-      existingSignatures.add(connectionSignature(element.fromId, element.toId, element.text))
+      existingSignatures.add(
+        connectionSignature(element.fromId, element.toId, element.text, element.style),
+      )
     }
   }
 
@@ -326,7 +338,12 @@ function validateAndPlan(
       text = normalizeLabel(item.text as string).trim()
     }
 
-    const signature = connectionSignature(fromId, toId, text)
+    const parsedStyle = parseStyle(item.style, basePath)
+    if (!parsedStyle.ok) {
+      return { ok: false, error: invalid(call, parsedStyle.issue) }
+    }
+
+    const signature = connectionSignature(fromId, toId, text, parsedStyle.style)
     if (existingSignatures.has(signature)) {
       return {
         ok: false,
@@ -351,11 +368,6 @@ function validateAndPlan(
     const parsedToAnchor = parseAnchor(item.toAnchor, `${basePath}/toAnchor`, defaultToAnchor)
     if (!parsedToAnchor.ok) {
       return { ok: false, error: invalid(call, parsedToAnchor.issue) }
-    }
-
-    const parsedStyle = parseStyle(item.style, basePath)
-    if (!parsedStyle.ok) {
-      return { ok: false, error: invalid(call, parsedStyle.issue) }
     }
 
     drafts.push({

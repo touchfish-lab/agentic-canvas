@@ -14,6 +14,7 @@
 
 - `agent-harness` 在组合功能下统一停止边界及结果证据。
 - `canvas-rule-engine` 对齐可见方向、表格证据与单项修复范围。
+- `canvas-tools` 按实际箭头和业务标签检查重复连线。
 - `scene-layout` 核对背景边界和字体加载后的布局测量。
 
 ## Impact

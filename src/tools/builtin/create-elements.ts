@@ -591,7 +591,12 @@ function parseAndValidate(
         },
       }
     }
-    const signature = connectionSignature(draft.fromTempId!, draft.toTempId!, draft.text)
+    const signature = connectionSignature(
+      draft.fromTempId!,
+      draft.toTempId!,
+      draft.text,
+      draft.style,
+    )
     if (connections.has(signature)) {
       return {
         ok: false,

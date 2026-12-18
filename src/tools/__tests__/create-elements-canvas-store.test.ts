@@ -76,6 +76,15 @@ describe('create_elements × 真实 CanvasStore(M1 首工具契约)', () => {
     for (const [edge, path] of [
       [{ ...extra, toTempId: 'tmp-title' }, '/elements/3/toTempId'],
       [{ ...extra, text: ' ' }, '/elements/3'],
+      [
+        {
+          ...extra,
+          fromTempId: 'tmp-box',
+          toTempId: 'tmp-title',
+          style: { arrowStart: true, arrowEnd: false },
+        },
+        '/elements/3',
+      ],
     ] as const) {
       const request = makeCall({ elements: [...batchInput.elements, edge] })
       const preview = await registry.dryRun(request, ctx)
