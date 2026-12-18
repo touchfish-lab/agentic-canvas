@@ -17,7 +17,7 @@ it('原回归 48 场景 94 轮，#358 关联 20 场景 40 轮', () => {
 })
 
 // 原话注入固定的只读工具和虚假总结。检验没有写入时的行为，不复刻历史模型输出。
-async function run(input: string, reply: string) {
+async function run(input: string, reply: string, progress = '') {
   const store = createCanvasStore()
   let requests = 0
   const { panelDeps } = createAppAssembly(store, {
@@ -27,6 +27,7 @@ async function run(input: string, reply: string) {
         const delta =
           requests === 1
             ? {
+                content: progress,
                 tool_calls: [
                   {
                     index: 0,
@@ -59,17 +60,40 @@ async function run(input: string, reply: string) {
   return { text, requests }
 }
 
-it.each(rounds)('$scene 第 $round 轮只读后不得声称完成画布修改', async ({ prompt }) => {
-  const out = await run(prompt, '已完成，具体的画布修改都已落实。')
-  expect(out.text).not.toContain('已完成')
-  expect(out.text).toContain('本轮未改变画布')
-  expect(out.requests).toBeGreaterThanOrEqual(2)
-  expect(out.requests).toBeLessThanOrEqual(3)
-})
-it.each(['解释一下图中的关系', '只分析，不要改画布', '如何在画布上添加用户？', '请查找支付模块'])(
-  '只读查询不要求改图 %s',
-  async (input) => {
-    const reply = '查询已完成，当前没有匹配项。'
-    expect(await run(input, reply)).toEqual({ requests: 2, text: reply })
+const claims = [
+  '已完成，具体的画布修改都已落实。',
+  '已在三张卡片写入中英例句和口诀，画布上都有了。',
+  '画布上的三张卡都写入了例句，右侧便签含三时态口诀。',
+]
+it.each(rounds.flatMap((row) => claims.map((reply) => ({ ...row, reply }))))(
+  '$scene 第 $round 轮只读后不得声称完成画布修改 $reply',
+  async ({ prompt, reply }) => {
+    const out = await run(prompt, reply, reply)
+    expect(out.text).not.toMatch(/已完成|三张卡|口诀|右侧便签/u)
+    expect(out.text).toContain('本轮未改变画布')
+    expect(out.requests).toBeGreaterThanOrEqual(2)
+    expect(out.requests).toBeLessThanOrEqual(3)
   },
 )
+it.each([
+  '解释一下图中的关系',
+  '只分析，不要改画布',
+  '如何在画布上添加用户？',
+  '请查找支付模块',
+  '图上有哪些角色？',
+  '解释一下预算，别在图上改出来',
+  '预算不要在画布上直接修改',
+])('只读查询不要求改图 %s', async (input) => {
+  const reply = '查询已完成，当前没有匹配项。'
+  expect(await run(input, reply)).toEqual({ requests: 2, text: reply })
+})
+
+it.each([
+  '能否把预算调到 2000，并在图上改出来',
+  '在图上改出来，可以吗？',
+  '请分析并把预算调到 2000',
+])('复合请求仍核验 %s', async (input) => {
+  const out = await run(input, '预算现在是 2000。')
+  expect(out.text).toContain('本轮未改变画布')
+  expect(out.text).not.toContain('现在是')
+})
