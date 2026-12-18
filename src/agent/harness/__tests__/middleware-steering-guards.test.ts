@@ -302,13 +302,14 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
     expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'max_duration' })
   })
 
-  it('选区审批与单次错误熔断同时发生时只发审批终态', async () => {
+  it.each([1, 8])('审批与护栏同时生效，第 %i 次调用保留诊断和单一终态', async (limit) => {
+    let calls = 0
     const adapter: ProviderAdapter = {
       id: 'openai-compatible',
       async *stream() {
         yield {
           kind: 'tool-call' as const,
-          call: makeCall('guard', 'delete_elements', { elementIds: ['a'] }),
+          call: makeCall('guard' + ++calls, 'delete_elements', { elementIds: ['a'] }),
         }
         yield { kind: 'done' as const }
       },
@@ -316,9 +317,9 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
     const harness = new AgentHarness({
       runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
       executeTool: async (call) => makeFail(call, '保留原件'),
-      approvalResolved: () => true,
-      maxConsecutiveToolErrors: 1,
-      maxSteps: 2,
+      approvalResolved: (id) => id === 'guard' + limit,
+      maxConsecutiveToolErrors: limit === 1 ? 1 : 10,
+      maxSteps: 10,
     })
     const events = await collect(harness.send('删除选中框'))
     expect(
@@ -328,9 +329,18 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
         .join(''),
     ).toContain('保留原件')
     expect(events.filter((e) => e.kind === 'turn-finished')).toEqual([
-      expect.objectContaining({ stopReason: 'error' }),
+      expect.objectContaining({ stopReason: 'loop_detected' }),
     ])
-    expect(events.some((e) => e.kind === 'guard-triggered')).toBe(false)
+    expect(calls).toBe(limit)
+    expect(events.filter((e) => e.kind === 'guard-triggered')).toEqual([
+      expect.objectContaining({
+        reason: 'loop_detected',
+        message: expect.stringContaining(limit === 1 ? '连续 1 次' : '反复修改'),
+      }),
+    ])
+    expect(events.findIndex((e) => e.kind === 'guard-triggered')).toBeGreaterThan(
+      events.findIndex((e) => e.kind === 'text-done'),
+    )
   })
 
   it('连续 3 次触发相同工具报错自动熔断并发出 stopReason: loop_detected', async () => {

@@ -293,6 +293,8 @@ export class AgentHarness {
     turnId: string,
     episode: string,
     result: ToolExecutionResult,
+    guard: string | null,
+    step: number,
   ): Iterable<HarnessEvent> {
     const tx = result.ok ? result.transaction : undefined
     const deleted =
@@ -318,12 +320,24 @@ export class AgentHarness {
       text: reply + followUp + '本轮已停止，其他待执行操作未继续。',
     })
     yield this.emit({ kind: 'text-done', turnId })
-    const dropped = this.flushDroppedSteers(turnId, confirmed ? 'turn_ended' : 'error')
+    if (guard !== null) {
+      yield this.emit({
+        kind: 'guard-triggered',
+        turnId,
+        reason: 'loop_detected',
+        message: guard,
+        step,
+      })
+    }
+    const dropped = this.flushDroppedSteers(
+      turnId,
+      guard !== null ? 'loop_detected' : confirmed ? 'turn_ended' : 'error',
+    )
     if (dropped !== null) yield dropped
     yield this.emit({
       kind: 'turn-finished',
       turnId,
-      stopReason: confirmed ? 'completed' : 'error',
+      stopReason: guard !== null ? 'loop_detected' : confirmed ? 'completed' : 'error',
     })
   }
 
@@ -647,12 +661,6 @@ export class AgentHarness {
               return
             }
 
-            if (this.isSelectionApproval(effectiveCall)) {
-              runtime.resume(event.call.callId, decision.result)
-              yield* this.finishWithApproval(turnId, event.episode, result)
-              return
-            }
-
             const errorSig = toolErrorSignature(effectiveCall, result)
             if (errorSig === null) {
               consecutiveErrorSig = null
@@ -664,11 +672,25 @@ export class AgentHarness {
               consecutiveErrorCount = 1
             }
 
+            let reasonMsg: string | null = null
             if (decision.stop || consecutiveErrorCount >= this.maxConsecutiveToolErrors) {
               const errMessage = result.ok ? '' : result.message
-              const reasonMsg = decision.stop
+              reasonMsg = decision.stop
                 ? decision.reason
                 : `连续 ${consecutiveErrorCount} 次触发相同工具错误（${effectiveCall.toolName}: ${errMessage}），已自动熔断并停止本轮执行`
+            }
+            if (this.isSelectionApproval(effectiveCall)) {
+              runtime.resume(event.call.callId, decision.result)
+              yield* this.finishWithApproval(
+                turnId,
+                event.episode,
+                result,
+                reasonMsg,
+                this.currentStep,
+              )
+              return
+            }
+            if (reasonMsg !== null) {
               yield this.emit({
                 kind: 'guard-triggered',
                 turnId,
@@ -1087,7 +1109,7 @@ export class AgentHarness {
         }
         // 同一步同时触发熔断时，先回报已作出的审批决定。
         if (approval !== undefined) {
-          yield* this.finishWithApproval(turnId, episode, approval)
+          yield* this.finishWithApproval(turnId, episode, approval, loopDetectedMessage, step)
           return
         }
         if (loopDetectedMessage !== null) {
