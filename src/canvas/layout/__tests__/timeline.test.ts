@@ -74,6 +74,26 @@ describe('timeline 布局', () => {
     ).toBe(true)
   })
 
+  it('带背景图时，所有允许的事件数量下遮罩都完整覆盖时间轴卡片', () => {
+    for (let length = 2; length <= 24; length++) {
+      const timeline: TimelineSpec = {
+        template: 'timeline',
+        title: '历史',
+        image: { url: 'https://example.com/cover.jpg' },
+        events: Array.from({ length }, (_, i) => ({ year: String(2000 + i), detail: '进展' })),
+      }
+      const layout = layoutTimeline(timeline)
+      const [image, mask, ...contents] = layout.elements
+      const bottom = Math.max(...contents.map((e) => e.position.y + e.size.height))
+      expect(image?.type).toBe('image')
+      expect(mask?.type).toBe('shape')
+      for (const layer of [image!, mask!]) {
+        expect(layer.position.y + layer.size.height, String(length)).toBeGreaterThanOrEqual(bottom)
+      }
+      expect(validateSceneLayout(layout)).toEqual({ ok: true })
+    }
+  })
+
   it('6 个长事件仍保持在左侧卡片内', () => {
     const dense: TimelineSpec = {
       ...spec,

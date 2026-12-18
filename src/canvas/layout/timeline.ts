@@ -419,12 +419,14 @@ export function layoutTimeline(spec: TimelineSpec): SceneLayout {
   const contentBottom = Math.max(
     ...elements.map((element) => element.position.y + element.size.height),
   )
-  const height = Math.max(HEIGHT, Math.ceil((contentBottom + 32) / 40) * 40)
+  // 背景上下各内缩 40px。取整前需预留完整下边距，避免时间轴卡片部分伸出遮罩。
+  const inset = 40
+  const height = Math.max(HEIGHT, Math.ceil((contentBottom + (spec.image ? inset : 32)) / 40) * 40)
   if (spec.image !== undefined) {
     // 背景图与遮罩在节点下方铺满扩展后的场景尺寸。
     elements.unshift(
-      image(40, 40, WIDTH - 80, height - 80, spec.image),
-      shape(40, 40, WIDTH - 80, height - 80, '', {
+      image(inset, inset, WIDTH - 2 * inset, height - 2 * inset, spec.image),
+      shape(inset, inset, WIDTH - 2 * inset, height - 2 * inset, '', {
         fill: 'rgba(248, 250, 252, 0.84)',
         stroke: 'rgba(248, 250, 252, 0)',
         strokeWidth: 0,

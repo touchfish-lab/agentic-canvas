@@ -155,16 +155,31 @@ const labelFont = fontWeight + ' ' + fontSize + 'px ' + fontFamily
 let labelContext: CanvasRenderingContext2D | null | undefined
 let labelFace: FontFace | undefined
 
-export function connectorFontReady() {
-  if (typeof document === 'undefined' || !document.fonts) return true
+function connectorFontFace(fonts: FontFaceSet) {
   // 安装了同名系统字体时，check 在 Web 字体尚未加载时也可能为真。跟踪样式表中的实际字重。
-  if (!labelFace || !document.fonts.has(labelFace)) {
-    labelFace = Array.from(document.fonts).find(
+  if (!labelFace || !fonts.has(labelFace)) {
+    labelFace = Array.from(fonts).find(
       (face) =>
         face.family.replace(/["']/g, '') === labelTypeface && face.weight === String(fontWeight),
     )
   }
-  return labelFace ? labelFace.status === 'loaded' : document.fonts.check(labelFont)
+  return labelFace
+}
+
+export function connectorFontReady() {
+  if (typeof document === 'undefined' || !document.fonts) return true
+  const face = connectorFontFace(document.fonts)
+  // Web 字体失败后浏览器将稳定使用备用字体，也要让暂存的布局按最终字形重测。
+  return face
+    ? face.status === 'loaded' || face.status === 'error'
+    : document.fonts.check(labelFont)
+}
+
+export function loadConnectorFont() {
+  if (typeof document === 'undefined' || !document.fonts) return
+  const face = connectorFontFace(document.fonts)
+  // 远景下 SVG 隐藏连线文字，浏览器可能不会主动加载；失败由 loadingerror 通知订阅者。
+  if (face?.status === 'unloaded') void face.load().catch(() => undefined)
 }
 
 /** SVG 默认折叠空白。浏览器按实际字体测量，离线评测和无布局环境按中英文字宽估算。 */
