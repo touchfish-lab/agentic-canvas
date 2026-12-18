@@ -548,6 +548,8 @@ for (const action of ['确认', '取消', '超时']) {
     await expect(guard).toContainText('阶段0 → 阶段1')
     await expect(guard).not.toContainText('阶段1 → 阶段2')
     expect(await stored()).toEqual(elements)
+    // 宿主时钟不受页面快进影响，触发动作和读取终态都计入预算。
+    const started = performance.now()
     if (action === '超时') await page.clock.fastForward(30000)
     else await page.getByTestId(approve ? 'delete-guard-confirm' : 'delete-guard-cancel').click()
     const expected = Object.fromEntries(
@@ -587,6 +589,7 @@ for (const action of ['确认', '取消', '超时']) {
           ),
         ],
       })
+    expect(performance.now() - started).toBeLessThanOrEqual(2000)
     expect(calls).toBe(1)
   })
 }
