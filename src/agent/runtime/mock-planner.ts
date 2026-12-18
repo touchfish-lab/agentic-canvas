@@ -21,9 +21,14 @@ import type {
 import { boundingBoxCenter, computeBoundingBox, findNearestElement } from '../../shared/geometry'
 import type { CanvasStoreSnapshot } from '../../shared/store'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
-import type { InspectCanvasOutput as BaseInspection } from '../../tools/builtin/inspect-canvas'
+import type { InspectCanvasOutput } from '../../tools/builtin/inspect-canvas'
 import { instructionWithoutReference } from '../referenceAttachment'
-import { CAPSULE_REPAIR_INPUT, composePromptWithContext, findCanvasSkill } from '../skills/catalog'
+import {
+  CAPSULE_OVERLAP_INPUT,
+  CAPSULE_REPAIR_INPUT,
+  composePromptWithContext,
+  findCanvasSkill,
+} from '../skills/catalog'
 import { matchInlineQuickAction } from '../skills/inlineQuickActions'
 import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mock'
 import {
@@ -44,6 +49,10 @@ type SceneTemplateChoice = 'mindmap' | 'product-mindmap' | 'comparison-table' | 
 
 const MAX_SAFE_ROW_WIDTH = 960
 const MAX_ARRANGE_NODES = 50
+const CAPSULE_OVERLAP_PROMPT = composePromptWithContext({
+  text: CAPSULE_OVERLAP_INPUT,
+  skill: findCanvasSkill('audit-and-fix'),
+})
 const CAPSULE_REPAIR_PROMPT = composePromptWithContext({
   text: CAPSULE_REPAIR_INPUT,
   skill: findCanvasSkill('audit-and-fix'),
@@ -618,18 +627,9 @@ function diagnosedLayout(elements: CanvasDocument['elements'], edges: readonly C
   return balance >= 0 ? 'layered-lr' : 'layered-tb'
 }
 
-// 兼容只提供定位元素的体检结果。单独列出的修复对象优先，穿卡提示仅用于选择对应诊断。
-type RepairFinding = BaseInspection['findings'][number] & {
-  readonly repairElementIds?: readonly string[]
-  readonly crossings?: readonly unknown[]
-}
-interface InspectCanvasOutput extends BaseInspection {
-  readonly findings: readonly RepairFinding[]
-}
-
 function planHierarchyRepairs(
   snapshot: CanvasStoreSnapshot,
-  hierarchy: RepairFinding,
+  hierarchy: InspectCanvasOutput['findings'][number],
   scoped: ReadonlySet<string>,
   fromCapsule: boolean,
 ) {
@@ -1002,20 +1002,24 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       }
 
       const fromCapsule = intentMessage === CAPSULE_REPAIR_PROMPT
-      if (!mentionedIds.length && (fromCapsule || original !== instruction)) {
+      const overlapOnly = intentMessage === CAPSULE_OVERLAP_PROMPT
+      if (!mentionedIds.length && (fromCapsule || overlapOnly || original !== instruction)) {
         yield { kind: 'say', text: '未找到提及的元素，请重新选择要修复的节点。' }
         return
       }
       const report = inspectResult.output as InspectCanvasOutput | undefined
       // 单项修复不能顺带补线或移动未选中的其他流程。
       const scoped = new Set(mentionedIds)
-      const crossing = report?.findings.find((f) => f.crossings?.length && message === f.suggestion)
+      const crossing = report?.findings.find(
+        (f) => f.crossings?.length && intentMessage === f.suggestion,
+      )
       const findings = (report?.findings ?? []).filter((finding) => {
         if (
           scoped.size &&
           !(finding.repairElementIds ?? finding.elementIds).some((id) => scoped.has(id))
         )
           return false
+        if (overlapOnly) return finding.kind === 'overlapping-elements'
         return !crossing || finding === crossing
       })
       const findingKinds = new Set(findings.map((finding) => finding.kind))
@@ -1081,12 +1085,12 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
             .filter((f) => f.kind === 'overlapping-elements' || f.kind === 'hierarchy-disorder')
             .flatMap((f) => f.repairElementIds ?? f.elementIds),
         )
-        const targets = layoutCards(visibleFreeNodes(deps.getSnapshot()))
-          .filter((item) => involved.has(item.id) && (!scoped.size || scoped.has(item.id)))
-          .slice(0, 50)
+        const targets = layoutCards(visibleFreeNodes(deps.getSnapshot())).filter(
+          (item) => involved.has(item.id) && (!scoped.size || scoped.has(item.id)),
+        )
         const cards = fromCapsule ? includeOverlappingCycles(deps.getSnapshot(), targets) : targets
         if (cards.length > MAX_ARRANGE_NODES) {
-          layoutNotes += '回环流程超过排版上限，请分段整理。'
+          layoutNotes += '待整理节点超过排版上限（' + MAX_ARRANGE_NODES + ' 个），请分段整理。'
         } else if (cards.length >= 2) {
           const layout = cards.length >= 5 ? 'grid' : pickArrangeLayout(intentMessage, cards)
           const ids = new Set(cards.map((n) => n.id))

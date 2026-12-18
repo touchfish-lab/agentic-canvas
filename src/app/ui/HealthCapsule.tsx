@@ -28,7 +28,7 @@ export interface HealthCapsuleProps {
   readonly visible: boolean
   readonly dismissedSignature: string | null
   readonly onHoverIssues: (elementIds: readonly string[]) => void
-  readonly onFixIssues: (elementIds: readonly string[]) => void
+  readonly onFixIssues: (elementIds: readonly string[], kind?: CanvasHealthIssueKind) => void
   readonly onDismiss: (signature: string) => void
   /** 画布健康度（0-100），用于诊断面板头部展示 */
   readonly score?: number
@@ -334,6 +334,7 @@ export function HealthCapsule({
                         onClick={() =>
                           onFixIssues(
                             issue.repairElementIds ? [...issue.repairElementIds].sort() : issueIds,
+                            issue.kind,
                           )
                         }
                       >

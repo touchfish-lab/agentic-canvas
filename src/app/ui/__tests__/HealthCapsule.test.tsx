@@ -86,7 +86,10 @@ describe('HealthCapsule 单元测试（#196）', () => {
     expect(screen.queryByTestId('health-issue-quickfix')).toBeNull()
     fireEvent.click(screen.getByTestId('health-issue-ai'))
     fireEvent.click(screen.getByTestId('health-capsule-fix'))
-    expect(fix.mock.calls).toEqual([[['card', 'dst', 'src']], [['card', 'dst', 'src']]])
+    expect(fix.mock.calls).toEqual([
+      [['card', 'dst', 'src'], 'overlapping-nodes'],
+      [['card', 'dst', 'src']],
+    ])
   })
 
   it('零问题或未空闲时不渲染任何 DOM', () => {
@@ -292,7 +295,7 @@ describe('HealthCapsule 可展开诊断面板（#293）', () => {
     fireEvent.click(within(dupCard).getByTestId('health-issue-locate'))
     expect(props.onLocateIssue).toHaveBeenCalledWith(['el-a', 'el-d'])
     fireEvent.click(within(dupCard).getByTestId('health-issue-ai'))
-    expect(props.onFixIssues).toHaveBeenCalledWith(['el-a', 'el-d'])
+    expect(props.onFixIssues).toHaveBeenCalledWith(['el-a', 'el-d'], 'duplicate-text')
   })
 
   it('一键错开只出现在重叠问题上；失败时就地展示原因', () => {

@@ -27,6 +27,9 @@ export interface MentionedElementRef {
 export const CAPSULE_REPAIR_INPUT =
   '处理标记的问题，孤立节点可就近补线，层级异常和回环重叠按所在的完整流程整理。'
 
+export const CAPSULE_OVERLAP_INPUT =
+  '仅调整提及的节点，修复重叠或连线穿卡，保留文字及原有连线关系。'
+
 export const CANVAS_SKILLS: readonly CanvasSkill[] = [
   {
     id: 'structured-scene',

@@ -156,6 +156,9 @@ function groupedCards(cards: readonly ShapeElement[], connectors: readonly Conne
   // 紧凑表格按相邻单元格逐个核对四角，远处同列的单张卡不属于表格。
   const compact = (a: ShapeElement, b: ShapeElement) =>
     gap(a, b) >= 0 && gap(a, b) <= Math.min(24, a.size.width / 5, b.size.width / 5)
+  type Block = readonly [ShapeElement, ShapeElement, ShapeElement, ShapeElement]
+  const blocks: Block[] = []
+  const appearances = new Map<string, number>()
   for (let i = 0; i < rows.length - 1; i++) {
     const top = rows[i]!,
       bottom = rows[i + 1]!
@@ -176,8 +179,29 @@ function groupedCards(cards: readonly ShapeElement[], connectors: readonly Conne
         aligned(left.size.width, a.size.width) &&
         aligned(right.size.width, b.size.width)
       ) {
-        grouped.add(a.id).add(b.id).add(left.id).add(right.id)
+        const block = [a, b, left, right] as const
+        blocks.push(block)
+        for (const cell of block) appearances.set(cell.id, (appearances.get(cell.id) ?? 0) + 1)
       }
+    }
+  }
+  // 相邻四格共用单元格时有连续行列。孤立的 2×2 也可能是普通流程卡，须另有表头证据。
+  const field =
+    /^(?:阶段|负责人|事项|任务|时间|日期|名称|状态|备注|类别|数量|金额|优先级|phase|owner|task|date|name|status|notes?|category|quantity|priority)$/i
+  const bold = (header: ShapeElement, body: ShapeElement) =>
+    Number(header.style.fontWeight ?? 400) > Number(body.style.fontWeight ?? 400)
+  for (const block of blocks) {
+    const [a, b, left, right] = block
+    const fill = a.style.fill
+    const styled =
+      (fill && fill === b.style.fill && fill !== left.style.fill && fill !== right.style.fill) ||
+      (bold(a, left) && bold(b, right))
+    if (
+      block.filter((cell) => appearances.get(cell.id)! > 1).length >= 2 ||
+      styled ||
+      (field.test(a.text.trim()) && field.test(b.text.trim()))
+    ) {
+      for (const cell of block) grouped.add(cell.id)
     }
   }
   // 松散卡片表需至少三行、等行距、逐列居中，且有同列事项之间的真实依赖。
@@ -357,7 +381,11 @@ function detectHierarchyDisorder(
     readonly to: CanvasElement
   }
   const vectors: FlowVector[] = []
-  for (const connector of connectors) {
+  for (const link of connectors) {
+    // 与分层重排、前插步骤一致，按可见箭头判断依赖。双向和无向连线仍参与其他几何检查。
+    const { arrowStart = false, arrowEnd = true } = link.style
+    if (arrowStart === arrowEnd) continue
+    const connector = arrowStart ? { ...link, fromId: link.toId, toId: link.fromId } : link
     const from = elements[connector.fromId]
     const to = elements[connector.toId]
     if (

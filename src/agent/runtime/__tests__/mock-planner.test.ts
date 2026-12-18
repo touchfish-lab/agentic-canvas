@@ -14,6 +14,7 @@ import {
 import { createAppAssembly } from '../../../app/assembly'
 import { AgentHarness } from '../../harness'
 import {
+  CAPSULE_OVERLAP_INPUT,
   CAPSULE_REPAIR_INPUT,
   composePromptWithContext,
   findCanvasSkill,
@@ -88,8 +89,9 @@ function makeHarnessSetup(localActorId = 'local-user-1', mentionedIds: readonly 
 }
 
 describe('离线智能动态规划 Mock Runtime', () => {
-  it('穿卡原始建议触发 Mock 排版，只整理两端和卡片，保留旁注与无关节点', async () => {
-    const { store, harness } = makeHarnessSetup()
+  it.each(['原始建议', '体检胶囊'])('穿卡%s只整理两端和卡片，保留旁注与无关节点', async (entry) => {
+    const mentions = entry === '体检胶囊' ? ['blocked', 'end', 'start'] : []
+    const { store, harness } = makeHarnessSetup(undefined, mentions)
     const node = (id: string, x: number, y = 100) => ({
       id,
       type: 'shape' as const,
@@ -129,7 +131,14 @@ describe('离线智能动态规划 Mock Runtime', () => {
     )!
     expect(issue.crossings).toHaveLength(1)
     const tools = []
-    for await (const event of harness.send(issue.suggestion)) {
+    const input = mentions.length
+      ? composePromptWithContext({
+          skill: findCanvasSkill('audit-and-fix'),
+          text: CAPSULE_OVERLAP_INPUT,
+          mentionedElements: mentions.map((id) => ({ id, label: id, type: 'shape' })),
+        })
+      : issue.suggestion
+    for await (const event of harness.send(input)) {
       if (event.kind === 'tool-started') {
         tools.push(event.call.toolName)
         if (event.call.toolName === 'arrange_elements')
