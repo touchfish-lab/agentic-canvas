@@ -17,11 +17,63 @@ export function estimateTextWidth(text: string, fontSize: number): number {
 const protectedLabelParts =
   /(```[\s\S]*?```|~~~[\s\S]*?~~~|``[^`]*``|`[^`]*`|[A-Za-z]:\\[^\s]+|"[^"\n]*<br[ \t]*\/?>[^"\n]*"|'[^'\n]*<br[ \t]*\/?>[^'\n]*')/gi
 
-export function normalizeLabel(text: string): string {
+function transformLabel(text: string, transform: (part: string) => string): string {
   return text
     .split(protectedLabelParts)
-    .map((part, i) => (i % 2 ? part : part.replace(/(?<!\\)(?:\\n|<[bB][rR][ \t]*\/?>)/g, '\n')))
+    .map((part, i) => (i % 2 ? part : transform(part)))
     .join('')
+}
+
+export function normalizeLabel(text: string): string {
+  const decoded = decodeHtmlEntities(text)
+  // 解码后可能出现换行标签、引号或路径，按最终文字重新判定保护范围。
+  return transformLabel(decoded, (part) =>
+    part.replace(/(?<!\\)(?:\\n|<[bB][rR][ \t]*\/?>)/g, '\n'),
+  )
+}
+
+/** 将用户提供的 HTML 字符引用还原为画布中应显示的文字。 */
+export function decodeHtmlEntities(text: string): string {
+  return text.includes('&') && text.includes(';') ? transformLabel(text, decodeEntities) : text
+}
+
+const namedEntities = new Map([
+  ['amp', '&'],
+  ['lt', '<'],
+  ['gt', '>'],
+  ['quot', '"'],
+  ['apos', "'"],
+  ['nbsp', '\u00a0'],
+])
+
+function entityValue(name: string): string | undefined {
+  if (!name.startsWith('#')) return namedEntities.get(name.toLowerCase())
+  if (!/^#(?:x[\da-f]+|\d+)$/i.test(name)) return undefined
+  const codePoint = Number(name.slice(1).replace(/^x/i, '0x'))
+  if (codePoint <= 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff))
+    return undefined
+  return String.fromCodePoint(codePoint)
+}
+
+function decodeEntities(text: string): string {
+  // 解出的 & 或分号仍可能组成引用。只回看待闭合的片段，避免深层转义反复扫描全文。
+  const chars: string[] = []
+  const starts: number[] = []
+  for (let char of text) {
+    while (char === ';' && starts.length) {
+      const start = starts.pop()!
+      const value = entityValue(chars.slice(start + 1).join(''))
+      if (value === undefined) {
+        starts.length = 0
+        break
+      }
+      chars.length = start
+      char = value
+    }
+    if (char === '&') starts.push(chars.length)
+    chars.push(char)
+  }
+  return chars.join('')
 }
 
 // 方括号内的维度与短函数式优先整体换行，点乘的后缀属于同一公式。
@@ -96,11 +148,24 @@ export function fitCard(
   return { width: diamond ? Math.max(width, Math.ceil(height * 1.35)) : width, height }
 }
 
+export function containerTitleHeight(fontSize: number, text: string, width: number): number {
+  const size = Number.isFinite(fontSize) && fontSize > 0 ? fontSize : 14
+  return Math.max(
+    32,
+    Math.ceil(estimateBlockHeight(text, Math.max(size, width - 24), size, 1.5) + 12),
+  )
+}
+
 export function estimateBlockHeight(
   text: string,
   maxWidth: number,
   fontSize: number,
   lineHeight = 1.35,
 ): number {
-  return Math.max(1, wrapText(text, maxWidth, fontSize).length) * fontSize * lineHeight
+  const lines = wrapText(normalizeLabel(text), maxWidth, fontSize).reduce(
+    (count, line) =>
+      count + Math.max(1, Math.ceil(estimateTextWidth(line, fontSize) / Math.max(1, maxWidth))),
+    0,
+  )
+  return lines * fontSize * lineHeight
 }

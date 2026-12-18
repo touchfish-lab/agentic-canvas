@@ -1,6 +1,7 @@
-import { splitLabelExpressions } from '../layout/measure'
+import { containerTitleHeight, decodeHtmlEntities, splitLabelExpressions } from '../layout/measure'
 import { connectorLabelFont } from '../layout/connectorGeometry'
 import { readableInk } from '../layout/domain'
+import { partitionTitleBox } from '../layout/partitionGrid'
 import { routeEdge } from '../layout/spatial'
 /**
  * 画布元素的 SVG 渲染组件(任务 6.1, M1-F, M2 交互与归因增强)
@@ -31,6 +32,7 @@ import { computeBoundingBox } from '../../shared/geometry'
 import { displayImageSrc } from './imageSrc'
 import {
   lodDisplayText,
+  lodLabelBox,
   lodLabelFontSize,
   lodLabelScale,
   LOD_FAR_CONNECTOR_STROKE_WIDTH,
@@ -102,8 +104,8 @@ function fitConstrainedFarFontSize(
   width: number,
   base: number,
   compensated: number,
-): number {
-  if (title === '' || compensated <= base) return compensated
+): number | undefined {
+  if (title === '') return compensated
   const usableWidth = Math.max(1, width - 16)
   const visualEms = Array.from(title).reduce(
     (sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.04 : 0.6),
@@ -111,7 +113,7 @@ function fitConstrainedFarFontSize(
   )
   if (visualEms <= 0) return compensated
   const maxWithoutChop = Math.floor(usableWidth / visualEms)
-  return Math.max(base, Math.min(compensated, maxWithoutChop))
+  return maxWithoutChop < base ? undefined : Math.min(compensated, maxWithoutChop)
 }
 
 // 远景卡片按每行原文计算字号，确保放大后的正文仍可留在原框内。
@@ -199,29 +201,28 @@ function ElementLabel({
   const bodySize = constrained
     ? farBodyFontSize(fullText, width, height, fontSize, farCompensated)
     : undefined
-  const singleLine = constrained && bodySize === undefined
   const display = lod === 'near' || bodySize !== undefined ? fullText : lodDisplayText(text, lod)
+  const singleLineSize =
+    constrained && bodySize === undefined
+      ? fitConstrainedFarFontSize(display, width, fontSize, farCompensated)
+      : undefined
+  const singleLine = singleLineSize !== undefined
   const content = singleLine ? display : labelContent(display)
   // 近景的表达式行内盒也属于屏上排版。沿用导出器的全文还原机制，三个档位都保留原始纯文本。
   const restoreText = lod !== 'near' || typeof content !== 'string'
-  const labelFontSize = isFar
-    ? singleLine
-      ? fitConstrainedFarFontSize(display, width, fontSize, farCompensated)
-      : (bodySize ?? farCompensated)
-    : fitFontSize(display, width, height, fontSize)
+  // 原字号也放不下一行的标题保留自然折行，避免强制单行裁掉末字。
+  const labelFontSize =
+    singleLineSize ??
+    bodySize ??
+    (isFar && !constrained ? farCompensated : fitFontSize(display, width, height, fontSize))
   const labelScale = constrained ? 1 : lodLabelScale(fontSize, viewportScale, lod)
-  const labelWidth = Math.max(1, width * labelScale)
-  const labelHeight = Math.max(1, height * labelScale)
-  // 远景放大以对齐边为锚点: 左对齐固定左边缘、右对齐固定右边缘, 仅居中时向两侧扩展
-  const labelX =
-    align === 'left' ? x : align === 'right' ? x + width - labelWidth : x - (labelWidth - width) / 2
-  const labelY = y - (labelHeight - height) / 2
+  const label = lodLabelBox({ x, y, width, height }, align, labelScale)
   return (
     <foreignObject
-      x={labelX}
-      y={labelY}
-      width={labelWidth}
-      height={labelHeight}
+      x={label.x}
+      y={label.y}
+      width={label.width}
+      height={label.height}
       // 远景放大层只负责视觉, 点击/拖拽交回按真实 element.size 渲染的图形或文本命中层
       pointerEvents={isFar ? 'none' : undefined}
       data-lod-scale={isFar ? labelScale : undefined}
@@ -365,12 +366,14 @@ function TextElementView({
 /** 图形元素: 按 shapeKind 渲染矩形/椭圆/菱形/三角形/六边形/星形, 标签居中 */
 function ShapeElementView({
   backdrop,
+  elements,
   element,
   canvasTheme,
   lod,
   viewportScale,
 }: {
   readonly backdrop?: boolean
+  readonly elements: Readonly<Record<string, CanvasElement>>
   readonly element: ShapeElement
   readonly canvasTheme: CanvasVisualTheme
   readonly lod: CanvasLod
@@ -483,6 +486,10 @@ function ShapeElementView({
 
   const diamond = element.shapeKind === 'diamond'
   const insetY = diamond ? height * 0.25 : height <= 42 ? 2 : 4
+  const titleBox =
+    backdrop && element.text
+      ? partitionTitleBox(element, element.text, style.fontSize ?? 14, Object.values(elements))
+      : null
   const shapeAlign =
     style.textAlign === 'left' || style.textAlign === 'right' || style.textAlign === 'center'
       ? style.textAlign
@@ -497,10 +504,18 @@ function ShapeElementView({
       {element.text !== '' && (
         <ElementLabel
           text={element.text}
-          x={x + (diamond ? width * 0.25 : 4)}
-          y={y + insetY}
-          width={diamond ? width * 0.5 : width - 8}
-          height={backdrop ? Math.min(32, height - 8) : height - insetY * 2}
+          x={titleBox?.x ?? x + (diamond ? width * 0.25 : 4)}
+          y={titleBox?.y ?? y + insetY}
+          width={titleBox?.width ?? (diamond ? width * 0.5 : width - 8)}
+          height={
+            titleBox?.height ??
+            (backdrop
+              ? Math.min(
+                  containerTitleHeight(style.fontSize ?? 14, element.text, width),
+                  height - 8,
+                )
+              : height - insetY * 2)
+          }
           fontSize={style.fontSize ?? 14}
           fontWeight={shapeWeight}
           color={textColor}
@@ -568,8 +583,8 @@ function ConnectorElementView({
   const startMarkerId = `connector-arrow-start-${element.id}`
   const endMarkerId = `connector-arrow-end-${element.id}`
   const hasLabel = lod !== 'far' && element.text !== undefined && element.text !== ''
-  const labelText = element.text ?? ''
-  const labelBox = connectorLabelBox(mid, labelText)
+  const labelText = decodeHtmlEntities(element.text ?? '')
+  const labelBox = connectorLabelBox(mid, element.text ?? '')
   // 远景导出近景化元数据:连线自身记录线宽与标签几何 / 主题色,标签组不渲染但仍可重建
   const farConnectorMetadata =
     lod === 'far'
@@ -660,7 +675,7 @@ function ConnectorElementView({
             {...connectorLabelFont}
             fill={canvasTheme.connectorLabelText}
           >
-            {element.text}
+            {labelText}
           </text>
         </g>
       )}
@@ -771,6 +786,7 @@ function ElementViewBase({
     content = (
       <ShapeElementView
         backdrop={backdrop}
+        elements={elements}
         element={editing ? { ...element, text: '' } : element}
         canvasTheme={canvasTheme}
         lod={lod}
@@ -892,6 +908,7 @@ function ElementViewBase({
 function areElementViewPropsEqual(prev: ElementViewProps, next: ElementViewProps): boolean {
   if (
     prev.backdrop !== next.backdrop ||
+    (prev.backdrop && prev.elements !== next.elements) ||
     prev.element !== next.element ||
     prev.lod !== next.lod ||
     prev.viewportScale !== next.viewportScale ||

@@ -23,6 +23,10 @@ export interface MentionedElementRef {
   readonly type: string
 }
 
+/** 胶囊只提及诊断对象，指令显式说明允许使用的相邻节点和流程。 */
+export const CAPSULE_REPAIR_INPUT =
+  '处理标记的问题，孤立节点可就近补线，层级异常和回环重叠按所在的完整流程整理。'
+
 export const CANVAS_SKILLS: readonly CanvasSkill[] = [
   {
     id: 'structured-scene',

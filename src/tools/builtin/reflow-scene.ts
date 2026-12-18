@@ -11,14 +11,13 @@ import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
 import type { AttributedTransaction, CanvasOperation } from '../transaction'
 import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
-import { computeBoundingBox } from '../../shared/geometry'
 import type { CanvasElement, ConnectorElement, SceneElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import { validateSceneLayout, validateSceneSpec } from '../../canvas/layout/validate'
 import type { SceneSpec, SequenceSpec } from '../../canvas/layout/types'
 import { layoutSequence, sequenceRowHeight } from '../../canvas/layout/sequence'
 import { sceneChildrenBox } from '../../canvas/renderer/sceneFrame'
-import { sequenceMessages } from './create-scene'
+import { sceneConflict, sequenceMessages } from './create-scene'
 
 export const reflowSceneTool: ToolDefinition = {
   name: 'reflow_scene',
@@ -47,17 +46,6 @@ function invalid(call: ToolCall, path: string, message: string): ToolExecutionFa
     message,
     path,
   }
-}
-
-function boxesOverlap(a: CanvasElement, b: CanvasElement): boolean {
-  const boxA = computeBoundingBox(a.position, a.size)
-  const boxB = computeBoundingBox(b.position, b.size)
-  return (
-    boxA.x < boxB.x + boxB.width &&
-    boxA.x + boxA.width > boxB.x &&
-    boxA.y < boxB.y + boxB.height &&
-    boxA.y + boxA.height > boxB.y
-  )
 }
 
 interface ScenePlan {
@@ -119,6 +107,7 @@ function appendSequence(
   const dy = lines[0].position.y - layout.lanes[0].line.position.y
   const shifted = (el: CanvasElement) => ({ x: el.position.x + dx, y: el.position.y + dy })
   const sceneElement = { ...bounds, position: shifted(bounds) }
+  const projected = { ...document, [scene.id]: sceneElement }
   const updates = []
   const height = extra.length * sequenceRowHeight
   // 非整数缩放后整框拖动会产生亚像素偏移。
@@ -144,38 +133,26 @@ function appendSequence(
       !aligned(end, tail, height)
     )
       return invalid(call, '/sceneId', '角色列或生命线已变动，请先重排时序图')
+    const position = shifted(tail)
+    projected[end.id] = { ...end, position }
+    projected[previous.id] = { ...previous, size: line.size }
     updates.push(
-      { id: end.id, type: end.type, data: { position: shifted(tail) } },
+      { id: end.id, type: end.type, data: { position } },
       { id: previous.id, type: previous.type, data: { size: line.size } },
     )
   }
-  // 首条新增消息落在原生命线尾端，标签在箭头上方，预留半行净空。
-  const clearance = sequenceRowHeight / 2
-  const region = {
-    ...sceneElement,
-    position: {
-      x: sceneElement.position.x,
-      y: sceneElement.position.y + sceneElement.size.height - height - clearance,
-    },
-    size: { ...sceneElement.size, height: height + clearance },
-  }
-  const collision = all.find(
-    (el) =>
-      el.id !== scene.id &&
-      el.sceneId !== scene.id &&
-      el.type !== 'connector' &&
-      boxesOverlap(region, el),
-  )
-  if (collision)
-    return invalid(
-      call,
-      '/appendMessages',
-      '时序图下方与已有元素重叠，请先移开冲突元素 ' + collision.id,
-    )
   const children = layout.rows
     .slice(-extra.length)
     .flat()
     .map((el) => ({ ...el, sceneId: scene.id, position: shifted(el) }))
+  for (const el of children) projected[el.id] = el
+  const collision = sceneConflict(sceneElement, projected)
+  if (collision)
+    return invalid(
+      call,
+      '/appendMessages',
+      '追加后的时序图与已有元素重叠，请先移开冲突元素 ' + collision.id,
+    )
   return { spec, sceneElement, children, oldChildren: [], updates }
 }
 
@@ -205,14 +182,26 @@ function sequenceEndpoints(elements: readonly CanvasElement[], spec: SequenceSpe
   return endpoints
 }
 
-function reflowSequence(
+/** 同一模板内仅复用前后均唯一的具名端点，重名或删除时由外部引用检查拒绝整笔操作。 */
+function uniqueEndpoints(elements: readonly CanvasElement[]) {
+  const ids = new Map<string, string | null>()
+  for (const el of elements) {
+    if (el.type === 'scene' || el.type === 'connector') continue
+    const name = el.type === 'image' ? el.src : el.text
+    if (!name.trim()) continue
+    const key = JSON.stringify([el.type, el.type === 'shape' ? el.shapeKind : null, name])
+    ids.set(key, ids.has(key) ? null : el.id)
+  }
+  return ids
+}
+
+function reflowAtCurrentPosition(
   call: ToolCall,
   scene: SceneElement,
   document: Readonly<Record<string, CanvasElement>>,
   plan: ScenePlan,
 ): ScenePlan | ToolExecutionFailure {
   const { position } = sceneChildrenBox(document, scene.id)
-  const sceneElement = { ...plan.sceneElement, position }
   const dx = position.x - plan.sceneElement.position.x
   const dy = position.y - plan.sceneElement.position.y
   const retained = new Map<string, string>()
@@ -223,7 +212,25 @@ function reflowSequence(
       const oldId = previous.get(key)
       if (oldId) retained.set(id, oldId)
     }
+  } else if (original.ok && original.spec.template === plan.spec.template) {
+    const referenced = new Set<string>()
+    for (const el of Object.values(document)) {
+      if (el.type === 'connector' && el.sceneId !== scene.id) {
+        referenced.add(el.fromId)
+        referenced.add(el.toId)
+      }
+    }
+    const previous = uniqueEndpoints(plan.oldChildren)
+    for (const [key, id] of uniqueEndpoints(plan.children)) {
+      const oldId = previous.get(key)
+      if (id && oldId && referenced.has(oldId)) retained.set(id, oldId)
+    }
   }
+  const translated = plan.children.map((el) => ({
+    ...el,
+    position: { x: el.position.x + dx, y: el.position.y + dy },
+  }))
+  const sceneElement = buildSceneElement(plan.spec, scene.id, translated)
   const retainedIds = new Set(retained.values())
   const oldChildren = plan.oldChildren.filter((el) => !retainedIds.has(el.id))
   const removedIds = new Set(oldChildren.map((el) => el.id))
@@ -232,28 +239,34 @@ function reflowSequence(
     if (el.type === 'connector') {
       if (removedIds.has(el.fromId) || removedIds.has(el.toId))
         return invalid(call, '/sceneId', '重排会移除外部连线的端点，请先调整连线 ' + el.id)
-    } else if (boxesOverlap(sceneElement, el)) {
-      return invalid(call, '/sceneId', '重排后的场景与已有元素重叠，请先移开冲突元素 ' + el.id)
     }
   }
+  // 用事务落地后的快照路由，避免旧节点和旧端点位置参与避障。
+  const projected = { ...document, [scene.id]: sceneElement }
+  for (const id of removedIds) delete projected[id]
   const children: CanvasElement[] = []
   const updates = []
-  for (const el of plan.children) {
-    const position = { x: el.position.x + dx, y: el.position.y + dy }
+  for (const el of translated) {
     const id = retained.get(el.id)
     if (el.type === 'connector') {
       children.push({
         ...el,
-        position,
         fromId: retained.get(el.fromId) ?? el.fromId,
         toId: retained.get(el.toId) ?? el.toId,
       })
-    } else if (id && (el.type === 'text' || el.type === 'shape')) {
-      updates.push({ id, type: el.type, data: { position, size: el.size, text: el.text } })
+    } else if (id && el.type !== 'scene') {
+      const { position, size, style } = el
+      const content = el.type === 'image' ? { alt: el.alt } : { text: el.text }
+      updates.push({ id, type: el.type, data: { position, size, style, ...content } })
+      projected[id] = { ...el, id }
     } else {
-      children.push({ ...el, position })
+      children.push(el)
     }
   }
+  for (const el of children) projected[el.id] = el
+  const conflict = sceneConflict(sceneElement, projected)
+  if (conflict)
+    return invalid(call, '/sceneId', '重排后的场景与已有元素重叠，请先移开冲突元素 ' + conflict.id)
   return { spec: plan.spec, sceneElement, children, updates, oldChildren }
 }
 
@@ -266,6 +279,33 @@ function plan(
   if (scene === undefined || scene.type !== 'scene') {
     return invalid(call, '/sceneId', `sceneId '${sceneId}' 不存在或不是场景元素`)
   }
+  // 拖出节点或手动重新接线后，连线可能仍带旧 sceneId。先按实际端点还原归属，
+  // 保证端点复用、路径避障和最终事务看到的是同一组外部连线。
+  const unbound = Object.values(document).filter(
+    (el) =>
+      el.type === 'connector' &&
+      el.sceneId === sceneId &&
+      (document[el.fromId]?.sceneId !== sceneId || document[el.toId]?.sceneId !== sceneId),
+  )
+  if (!unbound.length) return planScene(call, scene, document)
+  const projected = { ...document }
+  for (const edge of unbound) projected[edge.id] = { ...edge, sceneId: undefined }
+  const result = planScene(call, scene, projected)
+  if ('ok' in result) return result
+  return {
+    ...result,
+    updates: [
+      ...(result.updates ?? []),
+      ...unbound.map((edge) => ({ id: edge.id, type: edge.type, data: { sceneId: '' } })),
+    ],
+  }
+}
+
+function planScene(
+  call: ToolCall,
+  scene: SceneElement,
+  document: Readonly<Record<string, CanvasElement>>,
+): ScenePlan | ToolExecutionFailure {
   if (call.input.appendMessages !== undefined) return appendSequence(call, scene, document)
   const parsed = validateSceneSpec(call.input.spec ?? scene.spec)
   if (!parsed.ok) return invalid(call, parsed.issue.path, parsed.issue.message)
@@ -284,31 +324,14 @@ function plan(
   const children = attachSceneId(layout.elements, scene.id)
   const sceneElement = buildSceneElement(parsed.spec, scene.id, children)
   const oldChildren = Object.values(document).filter(
-    (element) => element.sceneId === sceneId && element.type !== 'scene',
+    (element) => element.sceneId === scene.id && element.type !== 'scene',
   )
-  if (scene.template === 'sequence' || parsed.spec.template === 'sequence') {
-    return reflowSequence(call, scene, document, {
-      spec: parsed.spec,
-      sceneElement,
-      children,
-      oldChildren,
-    })
-  }
-  const unrelated = Object.values(document).filter(
-    (element) => element.id !== sceneId && element.sceneId !== sceneId && element.type !== 'scene',
-  )
-  for (const child of children) {
-    for (const other of unrelated) {
-      if (boxesOverlap(child, other)) {
-        return invalid(
-          call,
-          '/sceneId',
-          `重排后的场景与现有元素 '${other.id}' 重叠;请先移动或删除冲突元素`,
-        )
-      }
-    }
-  }
-  return { spec: parsed.spec, oldChildren, children, sceneElement }
+  return reflowAtCurrentPosition(call, scene, document, {
+    spec: parsed.spec,
+    sceneElement,
+    children,
+    oldChildren,
+  })
 }
 
 function transactionFor(ctx: ToolExecutionContext, result: ScenePlan): AttributedTransaction {

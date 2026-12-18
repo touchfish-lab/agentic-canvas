@@ -320,7 +320,7 @@ function detectHierarchyDisorder(
     elementIds: [...relatedNodeIds, ...disorderedConnectorIds],
     recommendedTool: 'arrange_elements',
     suggestion:
-      '建议调用 arrange_elements 优先用紧凑 grid，保护标题和分区，禁止将分支图排成长行或补造关联， 重新梳理上下游坐标，保持层级流向一致。',
+      '请核对有向端点。对于无环数据流，建议调用 arrange_elements 的 layered-lr 或 layered-tb 整理主线和分支节点，保留标题、分区与业务回路。',
   }
 }
 

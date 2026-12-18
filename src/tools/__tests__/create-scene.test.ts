@@ -55,6 +55,35 @@ const call = (value: unknown): ToolCall => ({
 })
 
 describe('create_scene × 真实 CanvasStore', () => {
+  it('创建时按最终可见分支名去重，含多层字符引用的场景反复重排不改变原文', async () => {
+    const { registry, store, ctx } = setup()
+    const mindmap = {
+      template: 'mindmap',
+      title: '结构',
+      root: '总览',
+      branches: [{ label: 'A &amp;gt; B' }, { label: 'A > B' }],
+    }
+    const before = store.getDocument()
+    expect((await registry.dryRun(call(mindmap), ctx)).kind).toBe('error')
+    expect(await registry.execute(call(mindmap), ctx)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('重复'),
+    })
+    expect(store.getDocument()).toBe(before)
+    const valid = { ...mindmap, branches: [mindmap.branches[0], { label: 'C &lt;br&gt; D' }] }
+    const created = await registry.execute(call(valid), ctx)
+    if (!created.ok) throw new Error(created.message)
+    const scene = Object.values(store.getDocument().elements).find((el) => el.type === 'scene')!
+    expect(scene.spec).toMatchObject({ branches: [{ label: 'A > B' }, { label: 'C \n D' }] })
+    for (const callId of ['first', 'again']) {
+      const request = { callId, toolName: 'reflow_scene', input: { sceneId: scene.id } }
+      expect((await registry.dryRun(request, ctx)).kind).toBe('plan')
+      const result = await registry.execute(request, ctx)
+      if (!result.ok) throw new Error(result.message)
+      expect(store.getDocument().elements[scene.id]).toMatchObject({ spec: scene.spec })
+    }
+  })
+
   it('dryRun 不写 store, execute 一条事务写入完整场景', async () => {
     const { registry, store, ctx } = setup()
     const plan = await registry.dryRun(call(input), ctx)
@@ -86,7 +115,68 @@ describe('create_scene × 真实 CanvasStore', () => {
     expect(registry.list().map((tool) => tool.name)).toContain('create_scene')
   })
 
-  it('已有元素与场景区域重叠时拒绝, 不覆盖旧内容', async () => {
+  it('显式续画按已有内容底边放置，预览和落盘一致', async () => {
+    const { registry, store, ctx } = setup()
+    expect((await registry.execute(call(input), ctx)).ok).toBe(true)
+    const first = Object.values(store.getDocument().elements).find((el) => el.type === 'scene')!
+    const next = call({ ...input, title: '第二张', placement: 'below' })
+    const preview = await registry.dryRun(next, ctx)
+    if (preview.kind !== 'plan') throw new Error('预览失败')
+    const position = preview.plan.creates.find((el) => el.type === 'scene')!.data!.position
+    expect((await registry.execute(next, ctx)).ok).toBe(true)
+    const second = Object.values(store.getDocument().elements).find(
+      (el) => el.type === 'scene' && el.id !== first.id,
+    )!
+    expect(second.position).toEqual(position)
+    expect(second.position.y).toBeGreaterThanOrEqual(first.position.y + first.size.height + 80)
+    expect((await registry.execute(call({ ...input, placement: 'invalid' }), ctx)).ok).toBe(false)
+    expect(store.getSnapshot().transactions).toHaveLength(2)
+  })
+
+  it('外部连线跨过默认区域时拒绝，显式续画同时避开负坐标节点和下方标签', async () => {
+    const { registry, store, ctx } = setup()
+    const result = await registry.execute(
+      {
+        callId: 'line',
+        toolName: 'create_elements',
+        input: {
+          elements: [
+            ...[-400, 1800].map((x, i) => ({
+              kind: 'shape',
+              tempId: 'tmp-' + i,
+              text: '端点' + i,
+              position: { x, y: 180 },
+              size: { width: 140, height: 80 },
+            })),
+            {
+              kind: 'connector',
+              tempId: 'tmp-line',
+              fromTempId: 'tmp-0',
+              toTempId: 'tmp-1',
+              text: '跨区连接',
+            },
+            {
+              kind: 'shape',
+              tempId: 'tmp-low',
+              text: '底部',
+              position: { x: -300, y: 900 },
+              size: { width: 120, height: 60 },
+            },
+          ],
+        },
+      },
+      ctx,
+    )
+    expect(result.ok).toBe(true)
+    const before = store.getDocument()
+    expect((await registry.execute(call(input), ctx)).ok).toBe(false)
+    expect(store.getDocument()).toBe(before)
+    expect((await registry.execute(call({ ...input, placement: 'below' }), ctx)).ok).toBe(true)
+    const frame = Object.values(store.getDocument().elements).find((el) => el.type === 'scene')!
+    expect(frame.position.y).toBeGreaterThanOrEqual(1040)
+  })
+
+  it('已有元素与场景重叠时拒绝整场且不写入 store', async () => {
     const { registry, store, ctx } = setup()
     const create = await registry.execute(
       {
@@ -109,14 +199,18 @@ describe('create_scene × 真实 CanvasStore', () => {
     expect(create.ok).toBe(true)
     const before = store.getDocument()
 
+    const preview = await registry.dryRun(call(input), ctx)
+    expect(preview.kind).toBe('error')
     const result = await registry.execute(call(input), ctx)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.message).toContain('重叠')
-    expect(store.getDocument()).toBe(before)
+    expect(result).toMatchObject({ ok: false, code: 'invalid_params' })
+    const after = store.getDocument()
+    const oldElement = after.elements[Object.keys(before.elements)[0]!]!
+    expect(oldElement).toEqual(before.elements[oldElement.id])
+    expect(Object.keys(after.elements)).toEqual(Object.keys(before.elements))
+    expect(store.getSnapshot().transactions).toHaveLength(1)
   })
 
-  it('create_scene 入参 schema 的 template enum 包含五类结构模板且拒绝海报入参', async () => {
+  it('create_scene 入参 schema 声明支持的结构模板且拒绝海报入参', async () => {
     const { registry, store, ctx } = setup()
     const toolDef = registry.list().find((tool) => tool.name === 'create_scene')
     const templateProp = (
@@ -126,6 +220,7 @@ describe('create_scene × 真实 CanvasStore', () => {
       'mindmap',
       'product-mindmap',
       'timeline',
+      'gantt',
       'comparison-table',
       'sequence',
     ])
@@ -139,6 +234,106 @@ describe('create_scene × 真实 CanvasStore', () => {
       }
       expect(store.getDocument()).toBe(before)
     }
+  })
+
+  it('导图和产品导图的模型参数与入口采用同一组一级上限', async () => {
+    const { registry, ctx, store } = setup()
+    const schema = registry.list().find((tool) => tool.name === 'create_scene')!.inputSchema
+    expect(schema).toMatchObject({
+      properties: { branches: { minItems: 2, maxItems: 10 } },
+      if: { required: ['template'], properties: { template: { enum: ['product-mindmap'] } } },
+      then: { properties: { branches: { maxItems: 8 } } },
+    })
+    const branches = Array.from({ length: 9 }, (_, i) => ({ label: '分支' + i }))
+    const request = call({ ...input, branches })
+    const preview = await registry.dryRun(request, ctx)
+    const result = await registry.execute(request, ctx)
+    expect(result).toMatchObject({ ok: false, path: '/branches' })
+    expect(preview).toEqual({ kind: 'error', error: result })
+    expect(store.getSnapshot().transactions).toHaveLength(0)
+    const regular = call({ template: 'mindmap', layout: 'tree', title: '组织树', branches })
+    expect((await registry.dryRun(regular, ctx)).kind).toBe('plan')
+    expect((await registry.execute(regular, ctx)).ok).toBe(true)
+  })
+
+  it('create_scene 创建带周刻度和泳道归属的甘特场景', async () => {
+    const { registry, store, ctx } = setup()
+    const gantt = {
+      template: 'gantt',
+      title: '客户端发布计划',
+      weeks: 4,
+      lanes: [
+        {
+          label: '客户端',
+          tasks: [
+            { label: '交互原型', start: 1, end: 2 },
+            { label: '开发完成', start: 3, end: 3, milestone: true },
+          ],
+        },
+        { label: '质量保障', tasks: [{ label: '回归测试', start: 3, end: 4 }] },
+      ],
+    }
+    const created = await registry.execute(call(gantt), ctx)
+    expect(created.ok).toBe(true)
+    const scene = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'scene' && element.template === 'gantt',
+    )
+    expect(scene?.type).toBe('scene')
+    if (scene?.type === 'scene') {
+      const children = Object.values(store.getDocument().elements).filter(
+        (element) => element.sceneId === scene.id,
+      )
+      expect(children.some((element) => element.type === 'text' && element.text === 'W01')).toBe(
+        true,
+      )
+      expect(
+        children.some((element) => element.type === 'shape' && element.shapeKind === 'diamond'),
+      ).toBe(true)
+    }
+  })
+
+  it.each(
+    ['tree', 'fishbone'].flatMap((layout) => [47, 48, 49, 51].map((count) => ({ layout, count }))),
+  )('$layout 的 $count 个分支在预览与提交时使用同一预算', async ({ layout, count }) => {
+    const { registry, ctx, store } = setup()
+    const tool = registry.list().find((item) => item.name === 'create_scene')!
+    const properties = tool.inputSchema.properties as Record<string, { description?: string }>
+    expect(properties.branches?.description).toMatch(/48.*不含根节点/)
+    const before = store.getDocument()
+    const branches = Array.from({ length: 8 }, (_, i) => ({
+      label: '分支' + i,
+      children: Array.from({ length: Math.floor((count - 8 + i) / 8) }, (_, j) => ({
+        label: '成员' + i + '-' + j,
+      })),
+    }))
+    const request = call({ template: 'mindmap', layout, title: '结构', root: '总览', branches })
+    const preview = await registry.dryRun(request, ctx)
+    const result = await registry.execute(request, ctx)
+    if (count <= 48) {
+      if (preview.kind !== 'plan' || !result.ok)
+        throw new Error(result.ok ? '缺少场景计划' : result.message)
+      const created = Object.values(store.getDocument().elements)
+      expect(created).toHaveLength(preview.plan.creates.length)
+      // 鱼骨脊柱的空白关节不计入模型的分支预算，逐个核对实际落库文案。
+      const actual = created.flatMap((n) => (n.type === 'shape' && n.text ? [n.text] : []))
+      const expected = [
+        '总览',
+        ...branches.flatMap((b) => [b.label, ...b.children.map((child) => child.label)]),
+      ]
+      expect(actual).toHaveLength(count + 1)
+      expect(actual.sort()).toEqual(expected.sort())
+      expect(created.filter((n) => n.type === 'scene')).toHaveLength(1)
+      expect(store.getSnapshot().transactions).toHaveLength(1)
+      return
+    }
+    expect(result).toMatchObject({
+      ok: false,
+      path: count === 49 ? '/branches/7/children/5' : '/branches/7/children/3',
+      message: expect.stringContaining('当前请求 ' + count + ' 个分支节点'),
+    })
+    if (!result.ok) expect(result.message).toContain('精简至少 ' + (count - 48))
+    expect(preview).toEqual({ kind: 'error', error: result })
+    expect(store.getDocument()).toBe(before)
   })
 
   it('mindmap 模板无需 specs 参数卡，一条事务写入多层级思维导图', async () => {

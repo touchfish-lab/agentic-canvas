@@ -187,7 +187,15 @@ for (const [kind, value] of [
       if (kind === '英文') {
         await page.route('**/noto-sans-sc-chinese-simplified-500-normal-*.woff2', async (route) => {
           await group.waitFor({ state: 'attached' })
-          delayed = await group.evaluate(() => !document.fonts.check('500 12px "Noto Sans SC"'))
+          // 安装了同名系统字体时 check 可提前返回 true，直接核实请求中的 Web 字体。
+          delayed = await group.evaluate(() =>
+            Array.from(document.fonts).some(
+              (face) =>
+                face.family.includes('Noto Sans SC') &&
+                face.weight === '500' &&
+                face.status === 'loading',
+            ),
+          )
           await route.continue()
         })
       }
@@ -211,6 +219,7 @@ for (const [kind, value] of [
           ),
         )
         .toBeGreaterThanOrEqual(12)
+      await expect(group).toBeInViewport({ ratio: 1 })
       await page.getByTestId('zoom-fit-btn').click()
       await expect(group).toBeInViewport({ ratio: 1 })
       const geometry = await group.evaluate((node) => {

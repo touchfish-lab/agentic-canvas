@@ -1,9 +1,19 @@
-import { groupsExistingCards, reserveRows } from '../../canvas/layout/spatial'
-import { duplicatePartitionTitle } from '../../canvas/layout/partitionGrid'
+import {
+  containsChild,
+  groupsExistingCards,
+  overlaps,
+  reserveRows,
+} from '../../canvas/layout/spatial'
+import { partitionTitleBox } from '../../canvas/layout/partitionGrid'
 import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 import { placeLocalNotes } from '../insights/localNotes'
-import { planInsertion, type InsertionPlan } from './create-elements-insertion'
+import {
+  flowConnectorConflict,
+  planInsertion,
+  storedLinkPatch,
+  type InsertionPlan,
+} from './create-elements-insertion'
 /**
  * 内置工具 create_elements(任务 2.1~2.3,m1 spec「内置工具 create_elements」)。
  *
@@ -32,10 +42,11 @@ import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
 import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
-import type { AnchorPosition, ShapeKind } from '../../shared/element'
+import type { AnchorPosition, CanvasElement, ShapeKind } from '../../shared/element'
 import {
   applyCreateElementsLayout,
   resolveOverlaps,
+  shiftForExistingTitles,
   CREATE_ELEMENTS_LAYOUT_MODES,
   type CreateElementsLayoutMode,
   type MutableLayoutDraft,
@@ -110,9 +121,9 @@ export const createElementsTool: ToolDefinition = {
       },
       insertMode: {
         type: 'string',
-        enum: ['roadmap', 'swimlane'],
+        enum: ['roadmap', 'swimlane', 'branch', 'before'],
         description:
-          '在已有图上插入，省略 layout、position 和 size。roadmap 提供一个 shape 和可选的一条 text 批注，自动拆分主线并顺延后续列。swimlane 按原单元格分别向下展开详情并顺延后续行。',
+          '在已有图上插入，省略 layout 和 position，size 可选。before 禁止指定 position，在流程图已有步骤之前插入一个 shape，anchorId 指向该步骤，自动改接全部正向入边并顺移后继。roadmap 提供一个 shape 和可选的一条 text 批注，自动拆分主线，插入周与后继起始周相同时按插入区间顺延后续周次，单周标记沿用后继周期。swimlane 按原单元格分别向下展开详情并顺延后续行。branch 为每个节点提供所属父节点 anchorId，系统在父节点附近寻找无碰撞位置，并自动连接父节点与新分支。',
       },
       elements: {
         type: 'array',
@@ -129,7 +140,7 @@ export const createElementsTool: ToolDefinition = {
               type: 'string',
               enum: Object.keys(FLOW_STYLES),
               description:
-                '流程图 shape 的语义角色，自动提供形状与样式。显式 shapeKind 和 style 优先。',
+                '流程图 shape 的语义角色，计算流和流水线请逐步设置，分层布局沿主轴展开。自动提供形状与样式，显式 shapeKind 和 style 优先。',
             },
             shapeKind: {
               type: 'string',
@@ -143,7 +154,7 @@ export const createElementsTool: ToolDefinition = {
             anchorId: {
               type: 'string',
               description:
-                '真实 ID。局部编辑指定附注所对应的 @ 节点。roadmap 在锚点右侧插入，锚点保持原位。如第 6 周结束时插单，选覆盖该周的 W5-6。swimlane 各行指定同一阶段列的原单元格，整列一次提交。',
+                '真实 ID。局部编辑指定附注所对应的 @ 节点。before 指定要在其前面插入的原步骤。roadmap 在锚点右侧插入，锚点保持原位。如第 6 周结束时插单，选覆盖该周的 W5-6。swimlane 各行指定同一阶段列的原单元格，整列一次提交。branch 指定新增分支的所属父节点。',
             },
             position: {
               type: 'object',
@@ -485,7 +496,7 @@ function parseAndValidate(
             ...FLOW_STYLES[role as keyof typeof FLOW_STYLES],
           }
     const effectiveStyle: Record<string, unknown> = { ...defaults, ...style }
-    if (kind === 'shape' && hasExplicitSize && typeof text === 'string')
+    if (kind !== 'connector' && hasExplicitSize && typeof text === 'string')
       size = fitCard(
         size,
         text,
@@ -500,6 +511,7 @@ function parseAndValidate(
       hasExplicitPosition,
       hasExplicitSize,
       style: effectiveStyle,
+      isFlowStep: role !== undefined,
       ...(kind === 'text' || kind === 'shape'
         ? { text: text as string }
         : typeof text === 'string' && text.trim() !== ''
@@ -697,10 +709,11 @@ function findReusedTempId(
 function allocateRealIds(
   drafts: readonly MutableLayoutDraft[],
   ctx: ToolExecutionContext,
+  reserved?: readonly string[],
 ): ReadonlyMap<string, string> {
   const realIdOf = new Map<string, string>()
   for (const draft of drafts) {
-    realIdOf.set(draft.tempId, ctx.tempIds.allocateRealId())
+    realIdOf.set(draft.tempId, reserved?.[realIdOf.size] ?? ctx.tempIds.allocateRealId())
   }
   return realIdOf
 }
@@ -733,6 +746,7 @@ function prepareBatch(
     const placement = placeLocalNotes(drafts, call.input.elements, existing, ctx.mentionScope)
     return { ...placement, updates: [] }
   }
+  const nodes = Object.values(existing)
   // 手写坐标先测量再为旧行预留空间，最后才做显式请求的整批避让。
   const issue = applyCreateElementsLayout(drafts, {
     layout,
@@ -741,44 +755,53 @@ function prepareBatch(
     avoidOverlap: layout !== 'none' && avoidOverlap,
     existingElements: existing,
   })
-  if (issue || layout !== 'none') return { issue, updates: [] }
-  const nodes = Object.values(existing)
-  const duplicate = duplicatePartitionTitle([
-    ...nodes.filter((n) => !n.sceneId && (n.type === 'shape' || n.type === 'text')),
-    ...drafts.flatMap((draft, draftIndex) =>
-      draft.kind === 'connector'
-        ? []
-        : [{ ...draft, type: draft.kind, shapeKind: draft.shapeKind ?? 'rectangle', draftIndex }],
-    ),
-  ])
-  if (duplicate !== undefined) {
-    return {
-      issue: {
-        path: `/elements/${duplicate}/text`,
-        message: '分区底框与顶部文字标题重复，请只保留一个标题并保留说明。',
-      },
-      updates: [],
-    }
-  }
-  if (call.input.avoidOverlap === false) return { issue: null, updates: [] }
-  const added = drafts.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
-  const insertion = planInsertion(drafts, call.input, nodes)
+  if (issue) return { issue, updates: [] }
+  if (layout !== 'none') return { issue: null, updates: [] }
+  const fixed = call.input.avoidOverlap === false
+  const insertion = fixed ? undefined : planInsertion(drafts, call.input, nodes)
   if (insertion) return insertion
-  const updates = reserveRows(nodes, added)
+  // 已经为标题整体平移的子卡不能再按单张卡推挤或整批搬出容器。
+  const shifted = shiftForExistingTitles(drafts, nodes, avoidOverlap)
+  const free = drafts.filter((d) => !shifted.has(d))
+  const added = free.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
+  const updates = fixed ? [] : reserveRows(nodes, added)
+  const positioned = { ...existing }
+  for (const u of updates) positioned[u.id] = { ...existing[u.id]!, position: u.data.position }
   if (avoidOverlap) {
-    const positioned = { ...existing }
-    for (const u of updates) positioned[u.id] = { ...existing[u.id]!, position: u.data.position }
     // 主动添加的分区覆盖旧卡片属于预期包含关系，不能把底框整体搬到画布下方。
     resolveOverlaps(
-      drafts.filter((d) => d.kind !== 'shape' || !groupsExistingCards(d, nodes)),
+      free.filter((d) => d.kind !== 'shape' || !groupsExistingCards(d, nodes)),
       positioned,
     )
+  }
+  const obstacles = Object.values(positioned).filter(
+    (el) => el.type !== 'scene' && el.type !== 'connector',
+  )
+  for (const [child, frameId] of shifted) {
+    const frame = positioned[frameId]!
+    const occupied = obstacles.some(
+      (el) => el !== frame && !containsChild(el, frame) && overlaps(child, el),
+    )
+    const collision = drafts.some((other) => {
+      if (other === child || other.kind === 'connector' || !overlaps(child, other)) return false
+      if (shifted.get(other) !== frameId) return !containsChild(other, frame)
+      return avoidOverlap && !containsChild(other, child) && !containsChild(child, other)
+    })
+    if (occupied || collision || !containsChild(frame, child))
+      return {
+        issue: {
+          path: '/elements/' + drafts.indexOf(child),
+          message: '已有容器标题下方空间不足，请先扩大容器或调整子卡位置。',
+        },
+        updates: [],
+      }
   }
   return { issue: null, updates }
 }
 
 /** 试算与提交共用一份计划。拆分旧边时保留旧边 ID 及标签，追加一条无标签的后半段。 */
-function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
+const insertionPreviews = new WeakMap<ToolExecutionContext['tempIds'], Map<string, string[]>>()
+function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
   const parsed = parseAndValidate(
     call.input,
     ctx.tempIds.bindings().keys(),
@@ -788,10 +811,25 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
   const { drafts } = parsed.data
   const reused = findReusedTempId(drafts, ctx)
   if (reused) return { issue: reused }
-  const { issue, updates, scopeWarnings, split, anchors } = prepareBatch(parsed.data, call, ctx)
+  const { issue, updates, scopeWarnings, split, anchors, branches, before } = prepareBatch(
+    parsed.data,
+    call,
+    ctx,
+  )
   if (issue) return { issue }
 
-  const realIdOf = allocateRealIds(drafts, ctx)
+  // 插入试算只预留 ID，不提前绑定临时引用。提交时仍重新检查当前文档、锚点和碰撞。
+  const extraLinks = before || (split && !split.continuation) ? 1 : (branches?.length ?? 0)
+  const reserveIds = extraLinks > 0 || split !== undefined
+  const key = reserveIds ? JSON.stringify([call.callId, call.input]) : ''
+  const previews = insertionPreviews.get(ctx.tempIds) ?? new Map<string, string[]>()
+  const reserved = reserveIds ? previews.get(key) : undefined
+  const existing = ctx.store.getDocument().elements
+  const ids =
+    reserved?.length === drafts.length + extraLinks && reserved.every((id) => !existing[id])
+      ? reserved
+      : undefined
+  const realIdOf = allocateRealIds(drafts, ctx, ids)
   const creates = drafts.map((draft) => {
     const id = realIdOf.get(draft.tempId)!
     const endpoints =
@@ -800,16 +838,50 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
         : undefined
     return { id, type: draft.kind, data: buildElementData(draft, endpoints) }
   })
+  const links = (branches ?? []).map(({ fromId, target }) => ({
+    fromId,
+    toId: realIdOf.get(target.tempId)!,
+    fromAnchor: 'auto',
+    toAnchor: 'auto',
+  }))
+  if (before) {
+    const stepId = creates[0]!.id
+    for (const { id, pointsToStart, ...anchors } of before.incoming) {
+      updates.push({
+        id,
+        type: 'connector',
+        data: storedLinkPatch(pointsToStart, { toId: stepId, ...anchors }),
+      })
+    }
+    links.push({
+      fromId: stepId,
+      toId: before.target.id,
+      fromAnchor: before.horizontal ? 'right' : 'bottom',
+      toAnchor: before.horizontal ? 'left' : 'top',
+    })
+  }
+  for (const link of links) {
+    creates.push({
+      id: ids?.[creates.length] ?? ctx.tempIds.allocateRealId(),
+      type: 'connector',
+      data: {
+        ...link,
+        style: { arrowEnd: true },
+        position: { x: 0, y: 0 },
+        size: { width: 0, height: 0 },
+      },
+    })
+  }
   let roadmapLinks
   if (split) {
     const { edge, continuation, milestone, reversed, turnsDown } = split
     const fromAnchor = reversed ? 'left' : 'right'
     const toAnchor = reversed ? 'right' : 'left'
-    const outgoing = turnsDown
+    const outgoing: { fromAnchor: AnchorPosition; toAnchor: AnchorPosition } = turnsDown
       ? { fromAnchor: 'bottom', toAnchor: 'top' }
       : { fromAnchor, toAnchor }
     const insertedId = realIdOf.get(milestone.tempId)!
-    const secondId = continuation?.id ?? ctx.tempIds.allocateRealId()
+    const secondId = continuation?.id ?? ids?.[creates.length] ?? ctx.tempIds.allocateRealId()
     roadmapLinks = [
       { id: edge.id, fromId: edge.fromId, toId: insertedId, text: edge.text ?? '' },
       { id: secondId, fromId: insertedId, toId: edge.toId, text: continuation?.text ?? '' },
@@ -817,27 +889,82 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
     updates.push({
       id: edge.id,
       type: 'connector',
-      data: { toId: insertedId, fromAnchor, toAnchor },
+      data: storedLinkPatch(edge.pointsToStart, { toId: insertedId, fromAnchor, toAnchor }),
     })
     if (continuation) {
       updates.push({
         id: continuation.id,
         type: 'connector',
-        data: { fromId: insertedId, ...outgoing },
+        data: storedLinkPatch(continuation.pointsToStart, { fromId: insertedId, ...outgoing }),
       })
     } else
       creates.push({
         id: secondId,
         type: 'connector',
         data: {
-          fromId: insertedId,
-          toId: edge.toId,
-          ...outgoing,
+          ...storedLinkPatch(edge.pointsToStart, {
+            fromId: insertedId,
+            toId: edge.toId,
+            ...outgoing,
+          }),
           style: { ...edge.style },
           position: { x: 0, y: 0 },
           size: { width: 0, height: 0 },
         },
       })
+  }
+  // 连线、说明和渲染均以整批变更后的文档为准，包括同批新卡和本次顺移的旧卡。
+  const projected = { ...existing }
+  const changed = new Set<string>()
+  for (const { id, type, data } of [...creates, ...updates]) {
+    projected[id] = { ...existing[id], id, type, ...data } as CanvasElement
+    changed.add(id)
+  }
+  if (before || split) {
+    const conflict = flowConnectorConflict(
+      projected,
+      changed,
+      before ? { id: creates[0]!.id, axis: before.horizontal ? 'x' : 'y' } : undefined,
+    )
+    if (conflict)
+      return {
+        issue: {
+          path: '/insertMode',
+          message: '插入后路径折返、连线或标签与卡片冲突，请核对 ' + conflict.id,
+        },
+      }
+  }
+  const placed = Object.values(projected)
+  const changedCards = placed.filter(
+    (n) => changed.has(n.id) && n.type !== 'connector' && n.type !== 'scene',
+  )
+  for (const frame of placed) {
+    if (
+      frame.type !== 'shape' ||
+      frame.sceneId ||
+      frame.shapeKind !== 'rectangle' ||
+      !frame.text.trim()
+    )
+      continue
+    if (!changed.has(frame.id) && !changedCards.some((card) => containsChild(frame, card))) continue
+    if (partitionTitleBox(frame, frame.text, frame.style.fontSize ?? 14, placed) === null) {
+      const index = creates.findIndex((n) => n.id === frame.id)
+      return {
+        issue: {
+          path: index < 0 ? '/elements' : '/elements/' + index,
+          message: '底框内的卡片占用了标题和说明区域，请扩大底框或把说明放到卡片下方。',
+        },
+      }
+    }
+  }
+  if (reserveIds) {
+    if (preview) {
+      previews.set(
+        key,
+        creates.map((el) => el.id),
+      )
+      insertionPreviews.set(ctx.tempIds, previews)
+    } else previews.delete(key)
   }
   const plan = {
     toolName: createElementsTool.name,
@@ -846,7 +973,7 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
     updates,
     deletes: [],
   }
-  return { issue: null, plan, realIdOf, scopeWarnings, anchors, roadmapLinks }
+  return { issue: null, plan, realIdOf, scopeWarnings, anchors, roadmapLinks, before }
 }
 
 /** create_elements 处理器:execute 写 store,dryRun 只产出计划(M1-C 流程)。 */
@@ -895,16 +1022,22 @@ export const createElementsHandler: BuiltinToolHandler = {
       callId: call.callId,
       affectedIds,
       transaction,
-      summary: roadmapLinks
-        ? '里程碑已插入，前后两段主线均已接通'
-        : `已创建 ${creates.length} 个元素`,
+      summary: batch.before
+        ? '已在「' +
+          batch.before.target.text +
+          '」前插入步骤，改接 ' +
+          batch.before.incoming.length +
+          ' 条正向入边，已接回原步骤'
+        : roadmapLinks
+          ? '里程碑已插入，前后两段主线均已接通'
+          : `已创建 ${creates.length} 个元素`,
       ...(roadmapLinks && { output: { roadmapLinks } }),
       ...(scopeWarnings && { output: { scopeWarnings } }),
     }
   },
 
   async dryRun(call: ToolCall, ctx: ToolExecutionContext): Promise<DryRunResult> {
-    const batch = planBatch(call, ctx)
+    const batch = planBatch(call, ctx, true)
     if (batch.issue) return { kind: 'error', error: invalidParams(call, batch.issue) }
     return { kind: 'plan', plan: batch.plan }
   },

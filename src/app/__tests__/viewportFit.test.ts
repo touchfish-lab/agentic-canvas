@@ -12,9 +12,11 @@ import {
   centerViewportOnBox,
   collectContentBox,
   containsBox,
+  FIT_OVERLAY_GROUPS,
   fitViewportToContent,
   isContentVisible,
   resolveSafeArea,
+  resolveViewportFitArea,
   resolveViewportReveal,
   resolveWheelPanLimits,
   unionBoxes,
@@ -37,16 +39,21 @@ const LAYOUT: StageLayout = {
 const SAFE: BoundingBox = { x: 0, y: 60, width: 1000, height: 660 }
 
 /** 与实现约定的正向映射: 画板点 → 页面点 */
-function toPage(scale: number, pan: Point, point: Point): Point {
+function toPage(scale: number, pan: Point, point: Point, layout: StageLayout = LAYOUT): Point {
   return {
-    x: LAYOUT.canvasOrigin.x + pan.x + scale * point.x + (1 - scale) * LAYOUT.transformOrigin.x,
-    y: LAYOUT.canvasOrigin.y + pan.y + scale * point.y + (1 - scale) * LAYOUT.transformOrigin.y,
+    x: layout.canvasOrigin.x + pan.x + scale * point.x + (1 - scale) * layout.transformOrigin.x,
+    y: layout.canvasOrigin.y + pan.y + scale * point.y + (1 - scale) * layout.transformOrigin.y,
   }
 }
 
 /** 包围盒经给定视图状态映射到页面后的矩形 */
-function screenBox(scale: number, pan: Point, box: BoundingBox): BoundingBox {
-  const topLeft = toPage(scale, pan, box)
+function screenBox(
+  scale: number,
+  pan: Point,
+  box: BoundingBox,
+  layout: StageLayout = LAYOUT,
+): BoundingBox {
+  const topLeft = toPage(scale, pan, box, layout)
   return {
     x: topLeft.x,
     y: topLeft.y,
@@ -216,6 +223,97 @@ describe('安全区: resolveSafeArea', () => {
   it('与安全区不相交的遮挡物不产生影响', () => {
     expect(resolveSafeArea(LAYOUT, [{ x: 0, y: 0, width: 300, height: 60 }])).toEqual(SAFE)
     expect(resolveSafeArea(LAYOUT, [{ x: 0, y: 720, width: 300, height: 80 }])).toEqual(SAFE)
+  })
+})
+
+describe('适应区域: resolveViewportFitArea', () => {
+  it.each([
+    [
+      { x: 50, y: 115, width: 320, height: 550 },
+      { x: 370, y: 60, width: 630, height: 660 },
+    ],
+    [
+      { x: 330, y: 60, width: 320, height: 170 },
+      { x: 0, y: 230, width: 1000, height: 490 },
+    ],
+    [
+      { x: 330, y: 545, width: 320, height: 175 },
+      { x: 0, y: 60, width: 1000, height: 485 },
+    ],
+  ])('按回执详情的实际边界 %j 保留最大可用区域', (bounds, expected) => {
+    const { edge } = FIT_OVERLAY_GROUPS.find((group) =>
+      group.selector.includes('.change-receipt-review-panel'),
+    )!
+    expect(resolveViewportFitArea(LAYOUT.stageRect, 60, 80, [{ bounds, edge }])).toEqual(expected)
+  })
+
+  it('展开胶囊优先保留左侧可用区，抽屉已避开胶囊时不再扣减', () => {
+    const stage = { x: 0, y: 0, width: 1000, height: 800 }
+    const corner = {
+      edge: 'top-right' as const,
+      bounds: { x: 740, y: 40, width: 240, height: 430 },
+    }
+    expect(resolveViewportFitArea(stage, 0, 0, [corner])).toEqual({ ...stage, width: 740 })
+    expect(
+      resolveViewportFitArea(stage, 0, 0, [
+        corner,
+        { edge: 'right', bounds: { ...stage, x: 700, width: 300 } },
+      ]),
+    ).toEqual({ ...stage, width: 700 })
+  })
+  it('顶部健康胶囊出现时把整张图表移入未遮挡区域', () => {
+    const capsule = { x: 780, y: 72, width: 190, height: 44 }
+    const area = resolveViewportFitArea(LAYOUT.stageRect, 60, 80, [
+      { bounds: capsule, edge: 'top' },
+    ])
+    expect(area).toEqual({ x: 0, y: 116, width: 1000, height: 604 })
+
+    const result = fitViewportToContent({
+      ...LIMITS,
+      layout: LAYOUT,
+      canvasSize: CANVAS,
+      contentBox: { x: 0, y: 0, width: 1200, height: 700 },
+      safeArea: area,
+      margin: 14,
+    })!
+    const projected = screenBox(result.scale, result.pan, result.fitBox)
+    expect(projected.y).toBeGreaterThanOrEqual(area.y + 14)
+    expect(projected.y + projected.height).toBeLessThanOrEqual(area.y + area.height - 14)
+    expect(projected.y).toBeGreaterThanOrEqual(capsule.y + capsule.height)
+  })
+
+  it('窄视口的健康胶囊、展开抽屉和底部工具条共同缩小适应区域', () => {
+    const stage = { x: 0, y: 0, width: 360, height: 640 }
+    const area = resolveViewportFitArea(stage, 12, 12, [
+      { bounds: { x: 126, y: 18, width: 218, height: 48 }, edge: 'top' },
+      { bounds: { x: 208, y: 96, width: 152, height: 420 }, edge: 'right' },
+      { bounds: { x: 12, y: 548, width: 336, height: 78 }, edge: 'bottom' },
+    ])
+    expect(area).toEqual({ x: 0, y: 66, width: 208, height: 482 })
+
+    const layout: StageLayout = {
+      ...LAYOUT,
+      stageRect: stage,
+      paddingTop: 12,
+      paddingBottom: 12,
+      canvasOrigin: { x: -419, y: 17 },
+      transformOrigin: { x: 179, y: -1 },
+    }
+    const content = { x: 0, y: 0, width: 1200, height: 800 }
+    const result = fitViewportToContent({
+      minScale: 0.01,
+      maxScale: 1,
+      layout,
+      canvasSize: CANVAS,
+      contentBox: content,
+      safeArea: area,
+      margin: 14,
+    })!
+    const projected = screenBox(result.scale, result.pan, result.fitBox, layout)
+    expectInside(projected, area, 1)
+    expect(projected.x + projected.width).toBeLessThanOrEqual(208)
+    expect(projected.y).toBeGreaterThanOrEqual(66)
+    expect(projected.y + projected.height).toBeLessThanOrEqual(536)
   })
 })
 
