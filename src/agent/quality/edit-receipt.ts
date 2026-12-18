@@ -309,9 +309,15 @@ export class EditReceipt {
   private readonly plainText: boolean
   private unverified = false
   progress(text: string) {
+    // 仅放行能从当前快照直接核对的数量陈述，不能混入未提交的改动。
+    const safeProgress = (s: string) => {
+      const count = s.trim().match(/^画布(?:目前|上)?(?:共)?有\s*(\d+)\s*个元素[。.]?$/u)
+      if (count) return Number(count[1]) === Object.keys(this.read().elements).length
+      return /^\s*(?:正在|我先|接下来|准备|稍等|checking\b)/iu.test(s) && !claimsEdit(s)
+    }
     return text
       .split(/(?<=[。！？?])|(?<=\n)/u)
-      .filter((s) => /^\s*(?:正在|我先|接下来|准备|稍等|checking\b)/iu.test(s) && !claimsEdit(s))
+      .filter(safeProgress)
       .join('')
   }
   private readonly ids = new Set<string>()
@@ -341,12 +347,17 @@ export class EditReceipt {
       .filter(Boolean)
     const restricted =
       /^(?:请问|请|帮我)?(?:如何|怎么(?:样)?在|只(?:说|分析|解释|建议)|do not|how (?:to|can|do))|(?:不要|无需|别)(?:在(?:画布|图)上(?:直接)?)?(?:修改|改|画|操作|标|补|写|动)/iu
-    const actionable = clauses.filter((s) => !restricted.test(s))
-    this.explicit = actionable.some((s) =>
-      /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图|落实到(?:画布|图)上/u.test(s),
+    const inquiry =
+      /(?:怎么理解|怎么用|代表什么|是什么意思|怎样操作|如何操作)(?:呢|吗)?$|^(?:请问|请|帮我)?(?:能否?讲讲|介绍一下|讲解)/u
+    const actionable = clauses.filter((s) => !restricted.test(s) && !inquiry.test(s))
+    this.explicit = actionable.some(
+      (s) =>
+        /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图|落实到(?:画布|图)上/u.test(s) ||
+        (/^(?:请|帮我|请帮我)?把[^？?]+(?:调到|改成|改为)\s*\d+(?:元)?$/u.test(s) &&
+          !/[？?]/u.test(intent)),
     )
     const editing = actionable.some((s) =>
-      /添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|改出来|补上|补充|补全|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|标成重点|标出|调到|连起来|统一成同一种样式|绘制|(?:帮我|给我|请)画|(?:把|将).+(?:放进|移到|写入)|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
+      /添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|改出来|补上|补充|补全|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|标成重点|标出|调到|连起来|统一成同一种样式|绘制|生成|画一|画个|(?:帮我|给我|请)画|(?:把|将).+(?:放进|移到|写入)|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
         s,
       ),
     )
@@ -423,12 +434,23 @@ export class EditReceipt {
       return { text: reply }
     const after = this.read()
     if (after.id !== this.before.id) return { text: '画布已切换，未核实本轮改动。' }
-    // 外部改写、撤回后不再归功于本轮。没有净改动时不从整张画布猜测内容缺口。
+    // 外部改写、撤回后不再归功于本轮。稳定快照可以核对内容，但不作为本轮变更。
     const live = new Set(
       [...this.ids].filter((id) => this.committed.get(id) === after.elements[id]),
     )
     const changes = differences(this.before, after, live)
-    const gaps = changes.length ? contentGaps(this.input, after, this.before, live) : []
+    const unchanged =
+      !this.ids.size &&
+      !this.replayed &&
+      !this.unverified &&
+      !this.failed &&
+      !this.plainText &&
+      after.elements === this.before.elements
+    const scope = unchanged ? new Set(Object.keys(after.elements)) : live
+    const gaps =
+      changes.length || (unchanged && scope.size > 0)
+        ? contentGaps(this.input, after, this.before, scope)
+        : []
     if (live.size < this.ids.size) gaps.push('部分对象随后发生变化')
     if (this.ids.size && !changes.length) gaps.push('没有保留可核实的净改动')
     const detail = reply
@@ -436,9 +458,11 @@ export class EditReceipt {
       .map((s) => s.trim())
       .find(
         (s) =>
-          !claimsEdit(s) &&
-          (/请(?:给出|告诉|补充|提供|指定|明确).{2,}/u.test(s) ||
-            /(?:哪一|哪个|哪些|多少|which|what amount).*[？?]/iu.test(s)),
+          (/^请(?:确认|明确).*(?:哪个|哪一|哪张|多少|哪里|是否).*[？?]$/u.test(s) &&
+            !/已(?:经)?/u.test(s)) ||
+          (!claimsEdit(s) &&
+            (/请(?:给出|告诉|补充|提供|指定|明确).{2,}/u.test(s) ||
+              /(?:哪一|哪个|哪些|多少|which|what amount).*[？?]/iu.test(s))),
       )
     if (!changes.length && !this.replayed) gaps.push('尚未在画布上落实修改')
     if (this.unverified) gaps.push('缺少本轮有效写入凭据')
@@ -453,7 +477,7 @@ export class EditReceipt {
       !detail &&
       live.size === this.ids.size &&
       gaps.length &&
-      ((this.explicit && !this.ids.size) || changes.length > 0)
+      ((this.explicit && unchanged) || changes.length > 0)
     ) {
       this.corrected = true
       repair =

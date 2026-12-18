@@ -618,3 +618,48 @@ it('普通问候保留原始答复', async () => {
     '可以帮你整理想法。',
   )
 })
+
+it.each(['别在图上改出来，另外生成一张流程图', '只解释原图，另外画一张新图'])(
+  '局部禁令保留独立生成任务 %s',
+  async (input) => {
+    const out = await run(input, ['结果都在这里了。'])
+    expect(out.text).toContain('本轮未改变画布')
+  },
+)
+it.each(['画布上的连线代表什么？', '这张图怎么理解？', '能讲讲这个流程图吗？'])(
+  '普通咨询保留原答 %s',
+  async (input) => {
+    const out = await run(input, ['表示依赖关系。'])
+    expect(out.text).toBe('表示依赖关系。')
+  },
+)
+it('追问目标位置不被当成已写入声明', async () => {
+  const question = '请确认要把卡片都放到哪个分组？'
+  const out = await run('在图上改分组', [question])
+  expect(out.calls).toBe(1)
+  expect(out.text).toContain(question)
+})
+it('有明确目标的直接改值指令允许一次补做', async () => {
+  const out = await run('把预算改成 2000', ['处理好了。', '请指定预算卡片。'])
+  expect(out.calls).toBe(2)
+  expect(out.text).toContain('请指定预算卡片')
+})
+it('没有写入也能指出例句缺口，但旧卡片不能算作本轮新增', () => {
+  const doc = {
+    ...createEmptyCanvasDocument(),
+    elements: elements([card('a', '一般过去时'), card('b', '现在完成时'), card('c', '过去完成时')]),
+  }
+  const r = new EditReceipt('补充三张卡片的中英例句', () => doc)
+  const out = r.finish('都补好了。')
+  expect(out.text).toContain('本轮未改变画布')
+  expect(out.text).toContain('现在完成时的中英短例句')
+  expect(out.text).not.toContain('新增「')
+})
+
+it('进度只保留可复核的当前数量', () => {
+  const doc = { ...createEmptyCanvasDocument(), elements: elements([card('a', '例子')]) }
+  const receipt = new EditReceipt('生成一张图', () => doc)
+  expect(receipt.progress('画布目前有 1 个元素。画布目前有 14 个元素。已完成。')).toBe(
+    '画布目前有 1 个元素。',
+  )
+})
