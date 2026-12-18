@@ -19,6 +19,7 @@ import { READABLE_SCALE_PERCENT, isBelowReadableScale } from '../viewportLayout'
 import { MinimizeIcon } from './icons'
 
 export interface DeleteGuardCardProps {
+  readonly reason?: string
   readonly nodesCount: number
   readonly connectorsCount: number
   readonly anchorRect: StageViewportBox | null
@@ -29,6 +30,7 @@ export interface DeleteGuardCardProps {
 }
 
 export function DeleteGuardCard({
+  reason,
   nodesCount,
   connectorsCount,
   anchorRect,
@@ -96,6 +98,7 @@ export function DeleteGuardCard({
     >
       <span className="delete-guard-label">
         {formatDeletionCounts({ nodesCount, connectorsCount })}
+        {reason && <small style={{ display: 'block', overflowWrap: 'anywhere' }}>{reason}</small>}
       </span>
       <div className="delete-guard-actions">
         <button

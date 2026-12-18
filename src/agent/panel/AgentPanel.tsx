@@ -1136,9 +1136,16 @@ function AgentPanelView({
 
       {pendingApproval && (
         <div className="inline-delete" role="group" aria-label="待执行改动">
-          {pendingApproval.plan.deletes.length > 0
-            ? formatDeletionCounts(countDeletions(pendingApproval.plan.deletes))
-            : (pendingApproval.reasonLabel ?? '请确认待执行的改动')}
+          <span>
+            {pendingApproval.plan.deletes.length > 0
+              ? formatDeletionCounts(countDeletions(pendingApproval.plan.deletes))
+              : (pendingApproval.reasonLabel ?? '请确认待执行的改动')}
+            {pendingApproval.plan.deletes.length > 0 && pendingApproval.selectionWarning && (
+              <small style={{ display: 'block', overflowWrap: 'anywhere' }}>
+                {pendingApproval.selectionWarning}
+              </small>
+            )}
+          </span>
           <button type="button" onClick={() => harness.rejectPendingTool()}>
             取消
           </button>

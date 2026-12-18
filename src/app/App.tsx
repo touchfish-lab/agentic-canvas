@@ -6144,6 +6144,7 @@ function WorkspaceShell({
                   return (
                     <DeleteGuardCard
                       {...countDeletions(plan.deletes)}
+                      reason={harness.pendingApproval.selectionWarning}
                       anchorRect={projected.rect}
                       stageSize={projected.stageSize}
                       drawerInset={rightCollapsed ? 0 : rightWidth}

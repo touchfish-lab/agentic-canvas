@@ -257,6 +257,9 @@ export function useAgentHarness(
 
   const buildHarnessInstance = useCallback(() => {
     const drafts = new TurnDrafts()
+    let decidedCall: string | undefined
+    let selectedEdges: ReadonlyMap<string, string> = new Map()
+    let selected: ReadonlyMap<string, string> = new Map()
     const executeWithDeleteGuard = async (
       call: ToolCall,
       episode: string,
@@ -306,20 +309,77 @@ export function useAgentHarness(
           }
         }
 
-        if (plan !== null && drafts.requiresApproval(currentDeps, call, episode, plan)) {
+        const names =
+          plan?.deletes.flatMap(({ id }) => (selected.has(id) ? [selected.get(id)!] : [])) ?? []
+        const edges =
+          plan?.deletes.flatMap(({ id }) =>
+            selectedEdges.has(id) ? [selectedEdges.get(id)!] : [],
+          ) ?? []
+        const protectedTargets = names.length > 0 || edges.length > 0
+        if (
+          plan !== null &&
+          (protectedTargets || drafts.requiresApproval(currentDeps, call, episode, plan))
+        ) {
           const approvalPlan = plan
+          const targets = approvalPlan.deletes.map((item) => item.id)
+          const fingerprint = currentDeps.deletionFingerprint?.(targets)
+          const timeout = { approved: false, reason: '等待确认超时，已取消删除' }
           const decision = await new Promise<{ approved: boolean; reason?: string }>((resolve) => {
-            approvalResolverRef.current = resolve
+            const wait = 30_000
+            const deadline = Date.now() + wait
+            const timer = window.setTimeout(() => resolve(timeout), wait)
+            approvalResolverRef.current = (decision) => {
+              window.clearTimeout(timer)
+              // 标签页暂停会延后定时器，逾期点击也必须拒绝。
+              resolve(Date.now() >= deadline ? timeout : decision)
+            }
             setPendingApproval({
               call,
               episode,
               plan: approvalPlan,
               reason: 'destructive-delete',
               reasonLabel: `批量删除保护：即将删除 ${approvalPlan.deletes.length} 个画布元素`,
+              selectionWarning: protectedTargets
+                ? (names.length
+                    ? '涉及已选原件：' +
+                      names.join('、') +
+                      '。当前删除计划会移除这些原件' +
+                      (edges.length ? '及相关连线' : '') +
+                      '。'
+                    : '') +
+                  (edges.length
+                    ? '涉及选区关联线 ' + edges.length + ' 条：' + edges.join('、') + '。'
+                    : '') +
+                  '删除会改变原选区或断开已有连接，需先确认。30 秒未确认将取消'
+                : undefined,
             })
           })
+          if (protectedTargets) decidedCall = call.callId
           approvalResolverRef.current = null
           setPendingApproval(null)
+          if (decision.approved && currentDeps.dryRunTool) {
+            // 审批期间可能出现协作写入，不能将授权扩展到新出现的级联边。
+            const fresh = await currentDeps.dryRunTool(call, episode)
+            if (fresh.kind === 'error') return fresh.error
+            const ids = new Set(approvalPlan.deletes.map((item) => item.id))
+            if (
+              stopRequestedRef.current ||
+              !sessionActive.current ||
+              currentDeps.deletionFingerprint?.(targets) !== fingerprint ||
+              !lock.snapshot().owned ||
+              fresh.plan.deletes.length !== ids.size ||
+              fresh.plan.deletes.some((item) => !ids.has(item.id))
+            ) {
+              return {
+                ok: false,
+                toolName: call.toolName,
+                callId: call.callId,
+                code: 'execution_failed',
+                message:
+                  '删除范围或画布状态已改变，未执行删除。请保留原件，重新核对选区和删除范围后再提交。',
+              }
+            }
+          }
           if (!decision.approved) {
             return {
               ok: false,
@@ -327,9 +387,16 @@ export function useAgentHarness(
               callId: call.callId,
               code: 'execution_failed',
               message:
-                decision.reason && decision.reason.trim() !== ''
-                  ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
-                  : '用户拒绝执行该画布改动，请重新规划方案',
+                decision === timeout
+                  ? '等待确认超时，未执行本次删除。请保留原件，重新核对选区后重试。'
+                  : protectedTargets
+                    ? (decision.reason?.trim().replace(/[。！]+$/u, '') || '已取消删除') +
+                      (/租约|已停止/u.test(decision.reason ?? '')
+                        ? '。请在恢复编辑后保留原件并重新核对选区。'
+                        : '。请保留原件，仅补缺少的节点和连线。')
+                    : decision.reason && decision.reason.trim() !== ''
+                      ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
+                      : '用户拒绝执行该画布改动，请重新规划方案',
             }
           }
         }
@@ -346,6 +413,9 @@ export function useAgentHarness(
     const currentDeps = depsRef.current
     return new AgentHarness({
       runtime: currentDeps.runtime,
+      localPlan: currentDeps.localPlan,
+      flowReceipt: currentDeps.flowReceipt,
+      approvalResolved: (callId) => decidedCall === callId,
       executeTool: executeWithDeleteGuard,
       ...(lastUser === undefined
         ? {}
@@ -375,7 +445,11 @@ export function useAgentHarness(
           name: 'composer-submission',
           onEvent(event) {
             // 与用户消息写入同步，避免首轮抽屉晚于画布进入运行态才接管输入。
-            if (event.kind !== 'turn-started' || event.retry) return
+            if (event.kind !== 'turn-started') return
+            decidedCall = undefined
+            selectedEdges = currentDeps.selectionEdges?.() ?? new Map()
+            selected = currentDeps.selectionLabels?.() ?? new Map()
+            if (event.retry) return
             const started = onStartedRef.current
             onStartedRef.current = undefined
             started?.()
@@ -408,10 +482,10 @@ export function useAgentHarness(
     const ghostParser = ghostParserRef.current
     return () => {
       sessionActive.current = false
+      approvalResolverRef.current?.({ approved: false, reason: '已停止当前会话' })
+      approvalResolverRef.current = null
       session.flush()
       cleanupTimerRef.current = window.setTimeout(() => {
-        approvalResolverRef.current?.({ approved: false, reason: '已停止当前会话' })
-        approvalResolverRef.current = null
         setPendingApproval(null)
         ghostsByCall.clear()
         ghostParser.clear()
@@ -449,8 +523,10 @@ export function useAgentHarness(
         if (!lock.renew()) setLocked(true)
         return
       }
+      // 休眠后续租和审批到期可能同时触发，不把活跃轮次误当成崩溃遗留。
+      approvalResolverRef.current?.({ approved: false, reason: '画布租约已失效，未执行删除' })
       if (lock.tryAcquire()) {
-        session.recoverInterruptedTurns()
+        if (!busyRef.current) session.recoverInterruptedTurns()
         setLocked(false)
       } else {
         setLocked(true)
@@ -740,7 +816,12 @@ export function useAgentHarness(
           }
           setLastStopReason(event.stopReason ?? 'completed')
           const finishedEp = episodeByTurnRef.current.get(event.turnId)
-          if (finishedEp !== undefined) {
+          if (
+            finishedEp !== undefined &&
+            event.stopReason !== 'max_duration' &&
+            event.stopReason !== 'loop_detected' &&
+            event.stopReason !== 'error'
+          ) {
             setLastCompletedTurn({ turnId: event.turnId, episode: finishedEp })
           }
 

@@ -10,6 +10,9 @@
  * - 引用定位:onHighlight → 画布 store 的 highlight/focus 瞬态(D13)。
  */
 
+import { selectedFlow, providerFlow } from '../agent/runtime/selectedFlow'
+import { buildEpisodeRevertPlan } from './useCanvasUndo'
+import { createHlc } from '../shared/transaction'
 import { CanvasStoreError } from '../canvas/errors'
 import { resolveCanvasContextBudget, sequenceTarget } from '../agent/context/build'
 import { createContextSnapshot } from '../agent/context/snapshot'
@@ -71,7 +74,12 @@ export function createAppAssembly(
 ): {
   readonly panelDeps: AgentPanelDeps
 } {
-  type EditTurn = { before: CanvasDocument; scope?: MentionScope; mentionedIds: readonly string[] }
+  type EditTurn = {
+    flow?: ReturnType<typeof providerFlow>
+    before: CanvasDocument
+    scope?: MentionScope
+    mentionedIds: readonly string[]
+  }
   const turns = new Map<string, EditTurn>()
   const episodes = new Map<string, EditTurn>()
   const mentionPlugin: HarnessPlugin = {
@@ -79,7 +87,7 @@ export function createAppAssembly(
     beforeToolCall({ input, turnId, call }) {
       const turn = turns.get(turnId)
       if (!turn) return
-      const message = checkFollowupEdit(input, turn.before, call)
+      const message = turn.flow?.guard(call) ?? checkFollowupEdit(input, turn.before, call)
       if (message) {
         return {
           kind: 'block',
@@ -98,7 +106,11 @@ export function createAppAssembly(
         // 重试由 Harness 恢复原提及。空快照也不能回退到正在编辑的草稿。
         const ids = event.mentionedIds ?? [...(options.getMentionedIds?.() ?? [])]
         const scope = ids.length ? createMentionScope(event.input, ids) : undefined
-        turns.set(event.turnId, { before: store.getDocument(), scope, mentionedIds: ids })
+        const flow =
+          runtimeProvider.id === 'mock'
+            ? undefined
+            : providerFlow(store, event.input, ids.length ? ids : store.getSnapshot().selectedIds)
+        turns.set(event.turnId, { flow, before: store.getDocument(), scope, mentionedIds: ids })
       } else if (event.kind === 'episode-started') {
         const turn = turns.get(event.turnId)
         if (turn) episodes.set(event.episode, turn)
@@ -228,6 +240,61 @@ export function createAppAssembly(
   return {
     panelDeps: {
       runtime,
+      deletionFingerprint(ids) {
+        const doc = store.getDocument()
+        return JSON.stringify([doc.id, ids.map((id) => doc.elements[id])])
+      },
+      flowReceipt(episode) {
+        return episodes.get(episode)?.flow?.receipt(episode)
+      },
+      localPlan(input, retryIds) {
+        if (runtimeProvider.id !== 'mock') return
+        const refs = retryIds ?? options.getMentionedIds?.() ?? []
+        const planTurn = selectedFlow(store, input, refs, (episode) => {
+          const snap = store.getSnapshot()
+          const plan = buildEpisodeRevertPlan(snap.transactions, snap.document, episode)
+          if (!plan.preview.canRevert || !plan.operations.length) return false
+          store.applyTransaction({
+            id: createId('txn'),
+            origin: 'agent',
+            actorId: AGENT_ACTOR_ID,
+            hlc: createHlc(),
+            episode: 'rollback:' + episode,
+            operations: plan.operations,
+            reverts: plan.targetTxIds,
+          })
+          return true
+        })
+        if (planTurn)
+          return createMockRuntimeProvider({ planTurn }).createRuntime({ registry, config: {} })
+      },
+      selectionEdges() {
+        const { document, selectedIds } = store.getSnapshot()
+        const ids = new Set(selectedIds)
+        const name = (id: string) => {
+          const el = document.elements[id]
+          return (el && 'text' in el && el.text?.trim().slice(0, 16)) || id
+        }
+        const edges = new Map<string, string>()
+        for (const el of Object.values(document.elements)) {
+          if (el.type === 'connector' && (ids.has(el.fromId) || ids.has(el.toId)))
+            edges.set(el.id, name(el.fromId) + ' → ' + name(el.toId))
+        }
+        return edges
+      },
+      selectionLabels() {
+        const { selectedIds, document } = store.getSnapshot()
+        return new Map(
+          selectedIds.map((id) => {
+            const el = document.elements[id]
+            return [
+              id,
+              (el && 'text' in el && el.text?.trim().slice(0, 16)) ||
+                (el?.type === 'connector' ? '连线' : '未命名元素'),
+            ]
+          }),
+        )
+      },
       plugins: [mentionPlugin],
       executeTool,
       dryRunTool,

@@ -177,7 +177,15 @@ export class SessionRecorder implements HarnessPlugin {
       case 'turn-finished':
         this.flushThinking(event.turnId)
         this.flushText(event.turnId)
-        this.session.append({ kind: 'turn', turnId: event.turnId, status: 'finished' })
+        this.session.append({
+          kind: 'turn',
+          turnId: event.turnId,
+          status:
+            event.stopReason === 'error' || event.stopReason === 'loop_detected'
+              ? 'failed'
+              : 'finished',
+          ...(event.stopReason === undefined ? {} : { stopReason: event.stopReason }),
+        })
         this.session.flush()
         break
       case 'turn-failed':

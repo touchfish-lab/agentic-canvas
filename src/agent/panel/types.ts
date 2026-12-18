@@ -25,6 +25,11 @@ import type { HarnessPlugin } from '../harness/types'
 /** 对话面板的装配依赖(组装层注入,面板自身零实现知识)。 */
 export interface AgentPanelDeps {
   readonly runtime: AgentRuntime
+  readonly localPlan?: (input: string, retryIds?: readonly string[]) => AgentRuntime | undefined
+  readonly deletionFingerprint?: (ids: readonly string[]) => string
+  readonly selectionEdges?: () => ReadonlyMap<string, string>
+  readonly flowReceipt?: (episode: string) => string | undefined
+  readonly selectionLabels?: () => ReadonlyMap<string, string>
   /**
    * 执行一次工具调用。episode 由面板从 tool-call 事件透传
    * (D14:episode 由 Runtime 生成,执行层只引用不生成)。
@@ -59,6 +64,7 @@ export interface PendingToolApproval {
   readonly plan: PlannedChanges
   readonly reason?: 'destructive-delete'
   readonly reasonLabel?: string
+  readonly selectionWarning?: string
 }
 
 /** 消息流条目(视图模型):用户指令 / Agent 思考过程 / Agent 流式文本 / Runtime 错误。 */

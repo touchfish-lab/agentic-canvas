@@ -12,8 +12,15 @@ import type { ToolGuardResult } from '../quality/scene-routing'
 import type { StepPlanner } from '../runtime/step-planner'
 
 /** Turn 结束原因（参考 DeepSeek Harness 明确区分正常结束、时长/步数上限停止与死循环熔断）。 */
-export type HarnessStopReason =
-  'completed' | 'aborted' | 'max_steps' | 'max_duration' | 'loop_detected' | 'error'
+export const HARNESS_STOP_REASONS = [
+  'completed',
+  'aborted',
+  'max_steps',
+  'max_duration',
+  'loop_detected',
+  'error',
+] as const
+export type HarnessStopReason = (typeof HARNESS_STOP_REASONS)[number]
 
 /** beforeToolCall 中间件入参。 */
 export interface BeforeToolCallContext {
@@ -155,6 +162,9 @@ export interface HarnessPlugin {
 
 export interface AgentHarnessDeps {
   readonly runtime: AgentRuntime
+  readonly approvalResolved?: (callId: string) => boolean
+  readonly flowReceipt?: (episode: string) => string | undefined
+  readonly localPlan?: (input: string, retryIds?: readonly string[]) => AgentRuntime | undefined
   /** 工具执行桥接:与现有 AgentPanelDeps 同形,由组装层注入。 */
   readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
   /** 刷新/重挂载后恢复上一轮输入,让错误气泡的重试仍然可用。 */
