@@ -14,6 +14,7 @@ import {
   buildUserCreateTransaction,
 } from '../../../src/canvas/interactions/userTransactions'
 import { createEmptyCanvasDocument } from '../../../src/shared/element'
+import type { AgentSessionEvent } from '../../../src/agent/session/types'
 import { agentSessionStorageKey } from '../../../src/agent/session/storage'
 import { THEME_PRESETS } from '../../../src/app/themePresets'
 import {
@@ -429,10 +430,12 @@ test('@F4.5 #363 请求开始 5 秒后切换画布，切回后可重试且目标
   await ensureRightDrawerOpen(page)
   const bubble = page.getByTestId('right-workbench').getByTestId('agent-error-bubble')
   await expect(bubble).toContainText('切换画布，生成已中断，本轮已应用 0 个事务')
+  await assertStopped(page, source!)
   await page.reload()
   await ensureRightDrawerOpen(page)
   await page.getByTestId('right-tab-agent').click()
   await expect(bubble).toContainText('切换画布，生成已中断，本轮已应用 0 个事务')
+  await assertStopped(page, source!)
   await expect(page.getByTestId('exec-live-status')).toHaveCount(0)
   await expect(page.locator('.agent-text')).toHaveCount(0)
   await expect(rendered).toHaveCount(0)
@@ -456,6 +459,51 @@ test('@F4.5 #363 请求开始 5 秒后切换画布，切回后可重试且目标
   expect(other?.document.elements).toEqual(elements)
   expect(other?.transactions).toEqual(transactions)
 })
+
+async function assertStopped(page: Page, id: string) {
+  await expect(page.getByTestId('exec-live-status')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '停止', exact: true })).toHaveCount(0)
+  await expect(page.locator('.agent-text')).toHaveCount(0)
+  await expect(page.getByTestId('exec-timeline-node')).toHaveCount(0)
+  await expect(
+    page.getByTestId('agent-error-bubble').getByRole('button', { name: '重试' }),
+  ).toBeVisible()
+  const history = await page.evaluate(
+    (key) => JSON.parse(localStorage.getItem(key) ?? '[]') as AgentSessionEvent[],
+    agentSessionStorageKey(id),
+  )
+  expect(history.filter((e) => e.kind === 'assistant' || e.kind === 'tool-call')).toHaveLength(0)
+  expect(history.filter((e) => e.kind === 'turn')).toHaveLength(1)
+}
+
+async function ledger(page: Page, id: string) {
+  return page.evaluate(
+    ([key, storeKey]) => {
+      const events = JSON.parse(localStorage.getItem(key!) ?? '[]') as AgentSessionEvent[]
+      const state = JSON.parse(localStorage.getItem(storeKey!)!)
+      const txs = state.sessions.find((s: { id: string }) => s.id === state.activeId)
+        .transactions as { id: string }[]
+      return {
+        ids: txs.map((t) => t.id),
+        turns: events
+          .filter((e) => e.kind === 'turn')
+          .map((turn) => {
+            const own = events.filter((e) => e.turnId === turn.turnId)
+            return {
+              status: turn.status,
+              errors: own.filter((e) => e.kind === 'error').map((e) => e.appliedTransactions),
+              writes: own.flatMap((e) =>
+                e.kind === 'tool-result' && e.result.ok && e.result.transaction
+                  ? [e.result.transaction.id]
+                  : [],
+              ),
+            }
+          }),
+      }
+    },
+    [agentSessionStorageKey(id), SESSIONS_STORAGE_KEY],
+  )
+}
 
 async function turnStatus(page: Page, id: string) {
   return page.evaluate((key) => {
@@ -494,6 +542,11 @@ for (const mode of ['网络中止', '服务端超时', '主动取消'] as const)
       .toBe(mode === '主动取消' ? 'aborted' : 'failed')
     await expect(page.getByTestId('exec-live-status')).toHaveCount(0)
     await expect(page.getByTestId('agent-error-bubble')).toContainText('本轮已应用 0 个事务')
+    await assertStopped(page, id!)
+    await page.reload()
+    await ensureRightDrawerOpen(page)
+    await page.getByTestId('right-tab-agent').click()
+    await assertStopped(page, id!)
     await expect(
       page.getByTestId('agent-error-bubble').getByRole('button', { name: '重试' }),
     ).toBeVisible()
@@ -558,10 +611,20 @@ test('@F4.5 #363 部分写入后断网，重试复用真实 ID 且只提交新�
   await expect(bubble).toContainText('本轮已应用 1 个事务')
   await expect(bubble.getByTestId('error-copy-details')).toBeVisible()
   await expect(page.getByTestId('model-config-trigger')).toContainText('gpt-4o-mini')
-  await retry.click()
   const canvasId = await page.locator('.recent-item.active').getAttribute('data-canvas-id')
+  const before = await ledger(page, canvasId!)
+  expect(before.ids).toHaveLength(1)
+  expect(before.turns).toEqual([{ status: 'failed', errors: [1], writes: before.ids }])
+  await retry.click()
   await expect.poll(() => turnStatus(page, canvasId!)).toBe('finished')
   await expect(page.getByTestId('exec-live-status')).toHaveCount(0)
+  const after = await ledger(page, canvasId!)
+  expect(after.ids).toEqual([before.ids[0], expect.any(String)])
+  expect(after.ids[1]).not.toBe(before.ids[0])
+  expect(after.turns).toEqual([
+    ...before.turns,
+    { status: 'finished', errors: [], writes: [after.ids[1]] },
+  ])
   expect(step).toBe(5)
   expect(replay).toContain('replayedIds')
   expect(replay).toContain(id!)

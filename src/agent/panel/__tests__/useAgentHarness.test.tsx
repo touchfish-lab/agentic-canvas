@@ -591,13 +591,31 @@ describe('#363 中止后的恢复', () => {
     })
     if (reason === '主动取消') act(() => view.result.current.stop())
     if (reason === '超时') {
-      await vi.advanceTimersByTimeAsync(11)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9)
+      })
+      expect(view.result.current.busy).toBe(true)
+      expect(new AgentSession(CANVAS_ID).events().filter((e) => e.kind === 'turn')).toHaveLength(0)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
       vi.useRealTimers()
     }
     await act(async () => {
       release()
       await pending
     })
+    if (reason === '超时') {
+      expect(view.result.current.lastStopReason).toBe('max_duration')
+      const events = new AgentSession(CANVAS_ID).events()
+      expect(events.filter((e) => e.kind === 'turn').map((e) => e.status)).toEqual(['failed'])
+      expect(events.filter((e) => e.kind === 'error')).toMatchObject([
+        {
+          message: expect.stringContaining('生成超时，已停止，本轮已应用 0 个事务'),
+          retryable: true,
+        },
+      ])
+    }
     view.unmount()
     const restored = renderHook(() => useAgentHarness(deps, CANVAS_ID))
     expect(restored.result.current.entries.at(-1)).toMatchObject({
