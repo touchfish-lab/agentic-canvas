@@ -371,21 +371,28 @@ test.describe('F9 体验巡查修复回归 · issue #165 供应商请求失败�
 
 test('@F4.5 #363 请求开始 5 秒后切换画布，切回后可重试且目标无写入', async ({ page }) => {
   await stubProviderAsConfigured(page)
-  let requests = 0
+  const prompt = '画一张 10 个节点的双十一大促备战流程图，带 2 个判断分支'
+  const requests: { prompt: string | undefined; repair: boolean }[] = []
   let release!: () => void
   const paused = new Promise<void>((resolve) => {
     release = resolve
   })
   await page.route('**/api/openai/**', async (route) => {
-    requests++
-    if (requests === 1) await paused
+    const { messages } = route.request().postDataJSON() as {
+      messages: { role: string; content: string }[]
+    }
+    const attempt = requests.push({
+      prompt: messages.filter((m) => m.role === 'user').at(-1)?.content,
+      repair: messages.some((m) => m.role === 'system' && m.content.includes('核查项包括')),
+    })
+    if (attempt === 1) await paused
     await route
       .fulfill({
         contentType: 'text/event-stream',
         body:
           'data: ' +
           JSON.stringify({
-            choices: [{ delta: { content: requests === 1 ? '过期响应' : '重试请求已恢复' } }],
+            choices: [{ delta: { content: attempt === 1 ? '过期响应' : '重试请求已恢复' } }],
           }) +
           '\n\ndata: [DONE]\n\n',
       })
@@ -414,8 +421,8 @@ test('@F4.5 #363 请求开始 5 秒后切换画布，切回后可重试且目标
   await expect(active).not.toHaveAttribute('data-canvas-id', target!)
   const source = await active.getAttribute('data-canvas-id')
   await switchToRealModel(page)
-  await sendPromptInRightAgent(page, '画一张 10 个节点的双十一大促备战流程图，带 2 个判断分支')
-  await expect.poll(() => requests).toBe(1)
+  await sendPromptInRightAgent(page, prompt)
+  await expect.poll(() => requests.length).toBe(1)
   // 复现 V3新增15 指定时序，保持首个请求未返回。
   await page.waitForTimeout(5000)
   await page.locator(`.recent-item[data-canvas-id="${target}"] .recent-name`).click()
@@ -440,8 +447,9 @@ test('@F4.5 #363 请求开始 5 秒后切换画布，切回后可重试且目标
   await expect(page.locator('.agent-text')).toHaveCount(0)
   await expect(rendered).toHaveCount(0)
   expect(await turnStatus(page, source!)).toBe('interrupted')
+  expect(requests).toEqual([{ prompt, repair: false }])
   await bubble.getByRole('button', { name: '重试' }).click()
-  // 零写入时回执可能替换原文，按持久化轮次判定重试，不能把旧轮的提示算作成功。
+  // #371 对只返回文本的绘图请求在同一轮内补救一次，不能把补救误当作重复重试。
   await expect.poll(() => turnStatus(page, source!)).toBe('finished')
   const retried = await ledger(page, source!)
   expect(retried.ids).toEqual([])
@@ -450,9 +458,14 @@ test('@F4.5 #363 请求开始 5 秒后切换画布，切回后可重试且目标
     { status: 'finished', errors: [], writes: [] },
   ])
   await expect(page.locator('.agent-text')).toHaveCount(1)
-  await expect(page.locator('.agent-text')).toContainText(/重试请求已恢复|本轮未改变画布/u)
+  await expect(page.locator('.agent-text')).toContainText('本轮未改变画布')
+  await expect(page.locator('.agent-text')).toContainText('尚未在画布上落实修改')
   await expect(page.getByTestId('right-workbench')).not.toContainText('过期响应')
-  expect(requests).toBe(2)
+  expect(requests).toEqual([
+    { prompt, repair: false },
+    { prompt, repair: false },
+    { prompt, repair: true },
+  ])
   const saved = await page.evaluate(
     (key) =>
       JSON.parse(localStorage.getItem(key)!).sessions as {
