@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCanvasStore } from '../../../canvas/store'
 import type { CanvasElement } from '../../../shared/element'
 import { createBuiltinToolRegistry } from '../../../tools/builtin'
@@ -8,6 +8,7 @@ import { createTempIdScope } from '../../../tools/temp-id'
 import { handleEmbeddings } from '../../../server/embeddings'
 import {
   cosineSimilarity,
+  createEmbeddingSession,
   createHttpEmbeddingProvider,
   createHybridElementSearcher,
   createKeywordElementSearcher,
@@ -291,4 +292,242 @@ describe('agent/search 可插拔元素检索', () => {
     await expect(provider.embed(['支付'])).rejects.toThrow('未配置 EMBEDDING_API_KEY')
     expect(calls).toBe(1)
   })
+})
+
+it.each([
+  [0, '未配置', 1],
+  [404, '不支持', 1],
+  [405, '不支持', 1],
+  [501, '不支持', 1],
+  [500, '暂时不可用', 2],
+  [429, '暂时不可用', 2],
+  [404, '暂时不可用', 2],
+  [-1, '暂时不可用', 2],
+] as const)('分类降级 %i %s 并限制失败请求次数', async (status, _message, count) => {
+  let calls = 0,
+    upstream = 0
+  const bodies: unknown[] = []
+  const fetchImpl: typeof fetch = async (_, init) => {
+    calls++
+    const response = await handleEmbeddings(new Request('http://localhost/api/embeddings', init), {
+      apiKey: status === 0 ? '' : 'test',
+      fetchImpl: async () => {
+        upstream++
+        if (status <= 0) throw new TypeError('private-detail')
+        return Response.json(
+          {
+            error: {
+              message: 'private-detail',
+              code: count === 2 ? 'model_not_found' : 'unsupported',
+            },
+          },
+          { status },
+        )
+      },
+    })
+    bodies.push(await response.clone().json())
+    return response
+  }
+  const searcher = createHybridElementSearcher({
+    embeddingProvider: createHttpEmbeddingProvider({ fetchImpl }),
+  })
+  for (let i = 0; i < 2; i++) {
+    const result = await searcher.search(makeElements(), { mode: 'hybrid', query: '限流方案' })
+    expect(result.effectiveProvider).toBe('keyword')
+    expect(result.degradedReason).toBe(
+      (status === 0
+        ? '未配置 EMBEDDING_API_KEY'
+        : count === 1
+          ? '服务商不支持向量接口'
+          : '向量服务暂时不可用') + '，已使用本地检索',
+    )
+    expect(result.matches[0]?.id).toBe('el-rate-limit')
+  }
+  expect(calls).toBe(count)
+  expect(upstream).toBe(status === 0 ? 0 : count)
+  expect(bodies).toEqual(
+    Array(count).fill({
+      fallback: 'keyword',
+      reason: status === 0 ? 'unconfigured' : count === 1 ? 'unsupported' : 'temporary',
+      ...(status > 0 ? { upstreamStatus: status } : {}),
+    }),
+  )
+  const fresh = createHttpEmbeddingProvider({
+    fetchImpl: async (_, init) =>
+      handleEmbeddings(new Request('http://localhost/api/embeddings', init), {
+        apiKey: 'new',
+        fetchImpl: async () => Response.json({ data: [{ embedding: [1, 0] }] }),
+      }),
+  })
+  await expect(fresh.embed(['新配置'])).resolves.toEqual([[1, 0]])
+})
+
+it.each([
+  [500, 'error'],
+  [404, '<html>not found</html>'],
+  [404, ''],
+  [404, '{"error":{}}'],
+] as const)('临时 %i %s 后同一实例可恢复', async (status, body) => {
+  let count = 0
+  const provider = createHttpEmbeddingProvider({
+    fetchImpl: async (_, init) =>
+      handleEmbeddings(new Request('http://localhost/api/embeddings', init), {
+        apiKey: 'test',
+        fetchImpl: async (_, opts) => {
+          if (++count === 1) return new Response(body, { status })
+          const { input } = JSON.parse(String(opts?.body)) as { input: string[] }
+          return Response.json({
+            data: input.map((text) => ({ embedding: encodeConceptVector(text) })),
+          })
+        },
+      }),
+  })
+  const searcher = createHybridElementSearcher({ embeddingProvider: provider })
+  const run = () => searcher.search(makeElements(), { mode: 'hybrid', query: '限流方案' })
+  expect(await run()).toMatchObject({
+    effectiveProvider: 'keyword',
+    degradedReason: '向量服务暂时不可用，已使用本地检索',
+  })
+  const next = await run()
+  expect(next.effectiveProvider).toBe('hybrid')
+  expect(next.degradedReason).toBeUndefined()
+  expect(count).toBe(2)
+})
+
+it.each(['hybrid', 'semantic'] as const)(
+  '同一 %s 检索实例在退避边界恢复且不再降级',
+  async (mode) => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(100)
+    const upstream = vi.fn(async (_: unknown, init?: RequestInit) => {
+      if (upstream.mock.calls.length <= 2) return new Response('missing', { status: 404 })
+      const { input } = JSON.parse(String(init?.body)) as { input: string[] }
+      return Response.json({
+        data: input.map((text) => ({ embedding: encodeConceptVector(text) })),
+      })
+    })
+    try {
+      const embeddingProvider = createHttpEmbeddingProvider({
+        fetchImpl: async (_, init) =>
+          handleEmbeddings(new Request('http://localhost/api/embeddings', init), {
+            apiKey: 'test',
+            fetchImpl: upstream,
+          }),
+      })
+      const searcher = createHybridElementSearcher({ embeddingProvider })
+      const run = (query = '限流方案') => searcher.search(makeElements(), { mode, query })
+      for (const [at, calls] of [
+        [100, 1],
+        [200, 2],
+        [60199, 2],
+      ] as const) {
+        now.mockReturnValue(at)
+        const result = await run()
+        expect(result.effectiveProvider).toBe('keyword')
+        expect(result.degradedReason).toContain('暂时不可用')
+        expect(upstream).toHaveBeenCalledTimes(calls)
+      }
+      for (const [at, query, calls] of [
+        [60200, '限流方案', 3],
+        [60201, '并发控制', 4],
+      ] as const) {
+        now.mockReturnValue(at)
+        const result = await run(query)
+        expect(result.effectiveProvider).toBe(mode === 'hybrid' ? 'hybrid' : 'embedding')
+        expect(result.degradedReason).toBeUndefined()
+        expect(result.matches.length).toBeGreaterThan(0)
+        expect(upstream).toHaveBeenCalledTimes(calls)
+      }
+    } finally {
+      now.mockRestore()
+    }
+  },
+)
+
+it('连续两次裸 404 后抑制第三次请求，退避期间可取消，到期探测恢复', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(100)
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+  try {
+    let calls = 0
+    const provider = createHttpEmbeddingProvider({
+      fetchImpl: async (_, init) =>
+        handleEmbeddings(new Request('http://localhost/api/embeddings', init), {
+          apiKey: 'test',
+          fetchImpl: async () =>
+            ++calls <= 2
+              ? new Response('private upstream', { status: 404 })
+              : Response.json({ data: [{ embedding: [1, 0] }] }),
+        }),
+    })
+    for (let i = 0; i < 3; i++) {
+      if (i === 2) now.mockReturnValue(3100)
+      await expect(provider.embed(['private prompt'])).rejects.toThrow('暂时不可用')
+    }
+    expect(calls).toBe(2)
+    expect(info.mock.calls).toEqual(
+      [0, 60000, 57000].map((backoffMs, i) => [
+        '[embeddings]',
+        { reason: 'temporary', upstreamStatus: 404, backoffMs, skipped: i === 2 },
+      ]),
+    )
+    await expect(provider.embed(['取消'], AbortSignal.abort())).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    now.mockReturnValue(60100)
+    await expect(provider.embed(['恢复'])).resolves.toEqual([[1, 0]])
+    expect(calls).toBe(3)
+  } finally {
+    now.mockRestore()
+    info.mockRestore()
+  }
+})
+
+it.each(['unsupported', 'unconfigured'])(
+  '重建实例后沿用 %s，另一个端点、向量模型、配置或会话独立',
+  async (reason) => {
+    const session = createEmbeddingSession()
+    const fetchImpl = vi.fn(async () => Response.json({ fallback: 'keyword', reason }))
+    const params = { session, scope: 'a', fetchImpl }
+    const run = (overrides: Partial<typeof params> & { model?: string; endpoint?: string } = {}) =>
+      createHttpEmbeddingProvider({ ...params, ...overrides }).embed(['敏感查询'])
+    await expect(run()).rejects.toThrow('本地检索')
+    await expect(run()).rejects.toThrow('本地检索')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    for (const config of [
+      { scope: 'b' },
+      { model: 'other' },
+      { endpoint: '/custom' },
+      { session: createEmbeddingSession() },
+    ]) {
+      await expect(run(config)).rejects.toThrow('本地检索')
+    }
+    await expect(run()).rejects.toThrow('本地检索')
+    expect(fetchImpl).toHaveBeenCalledTimes(5)
+  },
+)
+
+it('不同实例累计连续 404，取消不消耗探测，恢复后重新计算连续次数', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(200)
+  try {
+    const session = createEmbeddingSession()
+    let calls = 0
+    const fetchImpl = async () =>
+      ++calls === 3
+        ? Response.json({ embeddings: [[1, 0]] })
+        : Response.json({ fallback: 'keyword', reason: 'temporary', upstreamStatus: 404 })
+    const run = (signal?: AbortSignal) =>
+      createHttpEmbeddingProvider({ session, fetchImpl }).embed(['内容'], signal)
+    await expect(run()).rejects.toThrow('暂时不可用')
+    await expect(run(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(run()).rejects.toThrow('暂时不可用')
+    now.mockReturnValue(60199)
+    await expect(run()).rejects.toThrow('暂时不可用')
+    expect(calls).toBe(2)
+    now.mockReturnValue(60200)
+    await expect(run()).resolves.toEqual([[1, 0]])
+    await expect(run()).rejects.toThrow('暂时不可用')
+    await expect(run()).rejects.toThrow('暂时不可用')
+    expect(calls).toBe(5)
+  } finally {
+    now.mockRestore()
+  }
 })
