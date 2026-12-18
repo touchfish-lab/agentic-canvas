@@ -156,6 +156,7 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
         input: expect.objectContaining({ audited: true }),
       }),
       expect.any(String),
+      expect.any(AbortSignal),
     )
 
     const finishedEvents = events.filter((e) => e.kind === 'tool-finished')
@@ -169,6 +170,38 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
     expect(receivedToolMessages.some((m) => m.includes('原摘要 [已审计]'))).toBe(true)
     expect(receivedToolMessages.some((m) => m.includes('策略禁止直接删除核心节点'))).toBe(true)
     expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'completed' })
+  })
+
+  it('中间件等待中停止时，不能再执行迟到的删除', async () => {
+    const call = makeCall('late', 'delete_elements', { elementIds: ['el-1'] })
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        yield { kind: 'tool-call', call }
+        yield { kind: 'done' }
+      },
+    }
+    const executeTool = vi.fn(async () => makeOk(call))
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool,
+      plugins: [
+        {
+          name: 'stop-before-delete',
+          async beforeToolCall() {
+            await Promise.resolve()
+            harness.stop()
+          },
+        },
+      ],
+    })
+    const events = await collect(harness.send('删除该节点'))
+    expect(events.find((e) => e.kind === 'tool-finished')).toMatchObject({
+      call,
+      result: { ok: false, code: 'execution_failed' },
+    })
+    expect(executeTool).not.toHaveBeenCalled()
+    expect(events.at(-1)?.kind).toBe('turn-aborted')
   })
 
   it('超过 maxSteps 上限时自动安全停止并发出 stopReason: max_steps', async () => {

@@ -169,9 +169,14 @@ export function createAppAssembly(
    * (切换/关闭画布、撤销),后续工具调用直接中止——否则会把 A 画布的工具事务写进 B。
    */
   const episodeDocuments = new Map<string, ReturnType<CanvasStore['getDocument']>>()
-  const storePortFor = (episode: string, initial = store.getDocument()): ToolStorePort => ({
+  const storePortFor = (
+    episode: string,
+    signal?: AbortSignal,
+    initial = store.getDocument(),
+  ): ToolStorePort => ({
     apply: (transaction) => {
       // 即使模型或审批中的工具在用户撤回之后返回，也不能落库。
+      if (signal?.aborted) throw new ToolExecutionAbort('本轮已停止，未提交画布修改')
       if (runtime instanceof ProviderRuntime && !runtime.allowsCanvasWrite(transaction))
         throw new ToolExecutionAbort('本次操作超出当前指令的写入范围，未提交画布修改')
       const current = store.getDocument()
@@ -237,13 +242,13 @@ export function createAppAssembly(
       message: '画布已切换或已被重置,本轮工具执行已中止',
     }) as const
   /** 面板只依赖这个回调:执行一次工具调用,并把结果交回面板 resume。 */
-  const executeTool: AgentPanelDeps['executeTool'] = (call, episode) =>
+  const executeTool: AgentPanelDeps['executeTool'] = (call, episode, signal) =>
     stale(episode)
       ? Promise.resolve(rejected(call))
       : registry.execute(call, {
           actorId: AGENT_ACTOR_ID,
           episode,
-          store: storePortFor(episode),
+          store: storePortFor(episode, signal),
           tempIds: tempIdsFor(episode),
         })
 
@@ -277,6 +282,15 @@ export function createAppAssembly(
     mentionedIds: [...mentionedIds],
   })
 
+  // 重试保留原先受保护的选区，同时保护当前选中项。跳过已经删除的对象。
+  const protectedSelection = (protectedIds: readonly string[] = []) => {
+    const { document, selectedIds } = store.getSnapshot()
+    const ids = new Set(
+      [...selectedIds, ...protectedIds].filter((id) => Object.hasOwn(document.elements, id)),
+    )
+    return { document, ids }
+  }
+
   return {
     panelDeps: {
       runtime,
@@ -308,9 +322,8 @@ export function createAppAssembly(
         if (planTurn)
           return createMockRuntimeProvider({ planTurn }).createRuntime({ registry, config: {} })
       },
-      selectionEdges() {
-        const { document, selectedIds } = store.getSnapshot()
-        const ids = new Set(selectedIds)
+      selectionEdges(protectedIds) {
+        const { document, ids } = protectedSelection(protectedIds)
         const name = (id: string) => {
           const el = document.elements[id]
           return (el && 'text' in el && el.text?.trim().slice(0, 16)) || id
@@ -322,10 +335,10 @@ export function createAppAssembly(
         }
         return edges
       },
-      selectionLabels() {
-        const { selectedIds, document } = store.getSnapshot()
+      selectionLabels(protectedIds) {
+        const { ids, document } = protectedSelection(protectedIds)
         return new Map(
-          selectedIds.map((id) => {
+          [...ids].map((id) => {
             const el = document.elements[id]
             return [
               id,

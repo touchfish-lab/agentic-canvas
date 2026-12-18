@@ -5,6 +5,7 @@
  */
 
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import { orderedFields } from '../toolInput'
 import type { AfterToolCallContext, BeforeToolCallContext, HarnessPlugin } from './types'
 
 /** 默认不限制单轮步数（改由 DEFAULT_MAX_TURN_DURATION_MS 兜底）；仅在显式传入有限 maxSteps 时生效。 */
@@ -186,7 +187,7 @@ export function turnConvergence(limit = MAX_INVALID_PARAMETER_ERRORS) {
         call.input.template === 'mindmap' &&
         isMindmapBranchPath(result.path)
       ) {
-        const key = JSON.stringify(call.input.branches)
+        const key = JSON.stringify(call.input.branches, (_, value: unknown) => orderedFields(value))
         if (rejectedMindmaps.has(key)) {
           return { stop: true, result, reason: '未创建思维导图。' + result.message }
         }

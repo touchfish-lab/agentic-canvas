@@ -14,7 +14,10 @@ import { AgentPanel } from '../AgentPanel'
 import { CANVAS_AGENT_LOCK_PREFIX, CANVAS_AGENT_LOCK_TTL_MS } from '../../session/canvasLock'
 import { agentSessionStorageKey } from '../../session/storage'
 import type { AgentPanelDeps } from '../types'
-import { createMockRuntimeProvider } from '../../runtime'
+import { createMockRuntimeProvider, createOpenAICompatibleProvider } from '../../runtime'
+import { createAppAssembly } from '../../../app/assembly'
+import { createCanvasStore } from '../../../canvas/store'
+import { original as oversizedMindmap } from '../../../tools/__tests__/fixtures/v3-new13'
 import type {
   MockScript,
   RuntimeDeps,
@@ -137,6 +140,66 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
     expect(field.value).toContain('知识管理')
     expect(field.value).toContain('48 个节点')
     expect(executeTool).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+  })
+  it('同一批写入后导图超限时，后续跳过记录和回执不会遮掉精简入口', async () => {
+    const store = createCanvasStore()
+    const note = {
+      elements: [
+        {
+          kind: 'text',
+          tempId: 'tmp-note',
+          text: '先写入的说明',
+          position: { x: 0, y: 0 },
+          size: { width: 160, height: 60 },
+        },
+      ],
+    }
+    const calls = [note, oversizedMindmap, oversizedMindmap, note].map((args, index) => ({
+      index,
+      id: 'step-' + index,
+      type: 'function',
+      function: {
+        name: 'elements' in args ? 'create_elements' : 'create_scene',
+        arguments: JSON.stringify(args),
+      },
+    }))
+    const fetchImpl = vi.fn(async () => {
+      const data = { choices: [{ delta: { tool_calls: calls }, finish_reason: 'tool_calls' }] }
+      return new Response('data: ' + JSON.stringify(data) + '\n\ndata: [DONE]\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+    const { panelDeps } = createAppAssembly(store, {
+      runtimeProvider: createOpenAICompatibleProvider({ fetchImpl }),
+    })
+    render(<AgentPanel deps={{ ...panelDeps, maxSteps: 2 }} />)
+    fireEvent.change(screen.getByRole('textbox', { name: '指令输入' }), {
+      target: { value: '添加说明并创建知识管理导图' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    const draft = await screen.findByRole('button', { name: '起草精简请求' })
+    expect(screen.getByText(/本轮实际改动/)).toBeInTheDocument()
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+    fireEvent.click(draft)
+    const field = screen.getByRole('textbox', { name: '指令输入' }) as HTMLTextAreaElement
+    expect(field.value).toContain(oversizedMindmap.title)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+  it('历史错误不能触发最近一次用户输入，重试入口只属于最近一轮', async () => {
+    const { runtime, send } = await renderPanel([
+      { kind: 'fail', error: { code: 'provider_error', message: '第一轮中断', retryable: true } },
+    ])
+    await send('第一条指令')
+    const old = await screen.findByRole('alert')
+    expect(within(old).getByRole('button', { name: '重试' })).toBeInTheDocument()
+    runtime.load([
+      { kind: 'fail', error: { code: 'provider_error', message: '第二轮中断', retryable: true } },
+    ])
+    await send('另一条指令')
+    expect(await screen.findByText('第二轮中断')).toBeInTheDocument()
+    expect(within(old).queryByRole('button', { name: '重试' })).toBeNull()
+    expect(screen.getAllByRole('button', { name: '重试' })).toHaveLength(1)
   })
   it('发送指令:消息流出现用户消息与 Mock 流式回复(拼接完整)', async () => {
     const reply =
@@ -164,7 +227,11 @@ describe('AgentPanel(M1 任务 4.1~4.4)', () => {
 
     // executeTool 以 tool-call 事件的 call 与 episode(UUID)被调用
     expect(executeTool).toHaveBeenCalledTimes(1)
-    expect(executeTool).toHaveBeenCalledWith(callA, expect.stringMatching(UUID_V4))
+    expect(executeTool).toHaveBeenCalledWith(
+      callA,
+      expect.stringMatching(UUID_V4),
+      expect.any(AbortSignal),
+    )
 
     // 执行记录:默认折叠为单行摘要，展开后可见工具名 + 成功摘要（#197）
     const log = screen.getByLabelText('执行记录')

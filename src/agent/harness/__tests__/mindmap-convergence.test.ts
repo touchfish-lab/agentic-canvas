@@ -39,3 +39,20 @@ it.each([
   const check = turnConvergence()
   for (let i = 0; i < 2; i++) expect(check(call, { ...failure, path }).stop).toBe(false)
 })
+
+it('嵌套分支键序变化仍是同一请求，实际更改分支内容允许再试', () => {
+  const check = turnConvergence()
+  const result = { ...failure, path: '/branches/0/children' }
+  const request = (children: unknown[]) => ({
+    ...call,
+    input: { ...call.input, branches: [{ label: '同一分支', children }] },
+  })
+  const labels = Array.from({ length: 7 }, (_, i) => String(i))
+  expect(check(request(labels.map((label) => ({ label, detail: '说明' }))), result).stop).toBe(
+    false,
+  )
+  expect(check(request(labels.map((label) => ({ label, detail: '更新' }))), result).stop).toBe(
+    false,
+  )
+  expect(check(request(labels.map((label) => ({ detail: '说明', label }))), result).stop).toBe(true)
+})

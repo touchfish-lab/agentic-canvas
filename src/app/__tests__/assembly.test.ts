@@ -271,3 +271,14 @@ it('路径和连线临时引用换名只复用一次，保留真实 ID', async (
   expect(replay(next)?.output).toEqual({ replayedIds: result.affectedIds })
   expect(replay(next)).toBeUndefined()
 })
+
+it('轮次已被中止时，未落库的工具不能继续提交事务', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  const controller = new AbortController()
+  controller.abort()
+  const result = await panelDeps.executeTool(call, 'stopped', controller.signal)
+  expect(result).toMatchObject({ ok: false, code: 'execution_failed' })
+  expect(store.getSnapshot().transactions).toHaveLength(0)
+  expect(store.getDocument().elements).toEqual({})
+})

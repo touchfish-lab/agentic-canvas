@@ -36,6 +36,24 @@ import type { HarnessEvent, HarnessStopReason } from '../harness/types'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry, PendingToolApproval } from './types'
 
 const INPUT_SUMMARY_LIMIT = 120
+type ApprovalDecision = { approved: boolean; reason?: string }
+
+// 画布重开后选区可能清空。重试沿用同一条用户指令，之前各次尝试的原始选区仍需保护。
+function retrySelection(session: AgentSession): string[] {
+  const ids = new Set<string>()
+  const turns = new Set<string>()
+  for (const event of session.events()) {
+    if (event.kind === 'user' && !event.isSteer) {
+      ids.clear()
+      turns.clear()
+    } else if (event.kind === 'context' && !turns.has(event.turnId)) {
+      turns.add(event.turnId)
+      if (Array.isArray(event.selectedIds))
+        for (const id of event.selectedIds) if (typeof id === 'string') ids.add(id)
+    }
+  }
+  return [...ids]
+}
 
 function summarizeInput(input: Readonly<Record<string, unknown>>): string {
   const json = JSON.stringify(input) ?? '{}'
@@ -252,9 +270,7 @@ export function useAgentHarness(
   const promptByTurnRef = useRef(new Map<string, string>())
   const modelByTurnRef = useRef(new Map<string, string>())
   const episodeByTurnRef = useRef(new Map<string, string>())
-  const approvalResolverRef = useRef<
-    ((decision: { approved: boolean; reason?: string }) => void) | null
-  >(null)
+  const approvalResolverRef = useRef<((decision: ApprovalDecision) => void) | null>(null)
 
   const recorderRef = useRef<SessionRecorder | null>(null)
   const buildHarnessInstance = useCallback(() => {
@@ -268,7 +284,13 @@ export function useAgentHarness(
     const executeWithDeleteGuard = async (
       call: ToolCall,
       episode: string,
+      signal?: AbortSignal,
     ): Promise<ToolExecutionResult> => {
+      // 页面冻结会推迟超时回调。审批返回和写入前也要按本轮截止时间核对。
+      const stopped = () =>
+        !sessionActive.current ||
+        stopRequestedRef.current ||
+        (signal !== undefined && !harnessRef.current?.canExecute(signal))
       const cancelled = (): ToolExecutionResult => ({
         ok: false,
         toolName: call.toolName,
@@ -276,7 +298,7 @@ export function useAgentHarness(
         code: 'execution_failed',
         message: '本轮已停止，未执行工具',
       })
-      if (!sessionActive.current || stopRequestedRef.current) return cancelled()
+      if (stopped()) return cancelled()
       // 后台标签页 timer 被节流时 lease 可能已过期;每次工具写入前再验一次。
       // StrictMode cleanup 也会短暂释放 lease,所以无其他 owner 时先尝试重取。
       if (!lock.snapshot().owned && !lock.tryAcquire()) {
@@ -292,7 +314,7 @@ export function useAgentHarness(
       const currentDeps = depsRef.current
       const prior = replay?.(call)
       if (prior?.remaining) {
-        const fresh = await drafts.execute(currentDeps, prior.remaining, episode, null)
+        const fresh = await drafts.execute(currentDeps, prior.remaining, episode, null, signal)
         if (!fresh.ok) return fresh
         return {
           ...fresh,
@@ -309,20 +331,16 @@ export function useAgentHarness(
         if (currentDeps.dryRunTool !== undefined) {
           const dry = await currentDeps.dryRunTool(call, episode)
           // await 期间用户可能已点击停止：绝不继续弹出孤立确认导致 busy 永久挂死
-          if (stopRequestedRef.current) {
-            return {
-              ok: false,
-              toolName: call.toolName,
-              callId: call.callId,
-              code: 'execution_failed',
-              message: '已取消本轮生成,工具未执行',
-            }
-          }
+          if (stopped()) return cancelled()
           if (dry.kind === 'error') {
             return dry.error
           }
           plan = dry.plan
-        } else if (shouldRequireDestructiveDeleteConfirm(call)) {
+        } else if (
+          selected.size ||
+          selectedEdges.size ||
+          shouldRequireDestructiveDeleteConfirm(call)
+        ) {
           const ids = extractDeleteTargetIds(call)
           plan = {
             toolName: call.toolName,
@@ -351,15 +369,20 @@ export function useAgentHarness(
           const targets = approvalPlan.deletes.map((item) => item.id)
           const fingerprint = currentDeps.deletionFingerprint?.(targets)
           const timeout = { approved: false, reason: '等待确认超时，已取消删除' }
-          const decision = await new Promise<{ approved: boolean; reason?: string }>((resolve) => {
+          const decision = await new Promise<ApprovalDecision>((resolve) => {
             const wait = 30_000
             const deadline = Date.now() + wait
-            const timer = window.setTimeout(() => resolve(timeout), wait)
-            approvalResolverRef.current = (decision) => {
+            const timer = window.setTimeout(() => settle(timeout), wait)
+            const abort = () => settle({ approved: false, reason: '本轮已停止' })
+            function settle(decision: ApprovalDecision) {
               window.clearTimeout(timer)
+              signal?.removeEventListener('abort', abort)
               // 标签页暂停会延后定时器，逾期点击也必须拒绝。
               resolve(Date.now() >= deadline ? timeout : decision)
             }
+            if (stopped()) return abort()
+            signal?.addEventListener('abort', abort, { once: true })
+            approvalResolverRef.current = settle
             setPendingApproval({
               call,
               episode,
@@ -384,14 +407,14 @@ export function useAgentHarness(
           if (protectedTargets) decidedCall = call.callId
           approvalResolverRef.current = null
           setPendingApproval(null)
+          if (stopped()) return cancelled()
           if (decision.approved && currentDeps.dryRunTool) {
             // 审批期间可能出现协作写入，不能将授权扩展到新出现的级联边。
             const fresh = await currentDeps.dryRunTool(call, episode)
             if (fresh.kind === 'error') return fresh.error
             const ids = new Set(approvalPlan.deletes.map((item) => item.id))
             if (
-              stopRequestedRef.current ||
-              !sessionActive.current ||
+              stopped() ||
               currentDeps.deletionFingerprint?.(targets) !== fingerprint ||
               !lock.snapshot().owned ||
               fresh.plan.deletes.length !== ids.size ||
@@ -428,8 +451,8 @@ export function useAgentHarness(
           }
         }
       }
-      if (!sessionActive.current || stopRequestedRef.current) return cancelled()
-      return drafts.execute(currentDeps, call, episode, plan)
+      if (stopped()) return cancelled()
+      return drafts.execute(currentDeps, call, episode, plan, signal)
     }
 
     const lastUser = [...session.events()]
@@ -485,8 +508,9 @@ export function useAgentHarness(
             // 与用户消息写入同步，避免首轮抽屉晚于画布进入运行态才接管输入。
             if (event.kind !== 'turn-started') return
             decidedCall = undefined
-            selectedEdges = currentDeps.selectionEdges?.() ?? new Map()
-            selected = currentDeps.selectionLabels?.() ?? new Map()
+            const protectedIds = event.retry ? retrySelection(session) : undefined
+            selectedEdges = currentDeps.selectionEdges?.(protectedIds) ?? new Map()
+            selected = currentDeps.selectionLabels?.(protectedIds) ?? new Map()
             if (event.retry) return
             const started = onStartedRef.current
             onStartedRef.current = undefined
@@ -746,6 +770,8 @@ export function useAgentHarness(
           }
           setRecords((prev) =>
             prev.map((record) =>
+              record.status === 'running' &&
+              record.turnId === event.turnId &&
               record.callId === event.call.callId
                 ? {
                     ...record,

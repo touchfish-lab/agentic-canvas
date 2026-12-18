@@ -27,14 +27,18 @@ export interface AgentPanelDeps {
   readonly runtime: AgentRuntime
   readonly localPlan?: (input: string, retryIds?: readonly string[]) => AgentRuntime | undefined
   readonly deletionFingerprint?: (ids: readonly string[]) => string
-  readonly selectionEdges?: () => ReadonlyMap<string, string>
+  readonly selectionEdges?: (protectedIds?: readonly string[]) => ReadonlyMap<string, string>
   readonly flowReceipt?: (episode: string) => string | undefined
-  readonly selectionLabels?: () => ReadonlyMap<string, string>
+  readonly selectionLabels?: (protectedIds?: readonly string[]) => ReadonlyMap<string, string>
   /**
    * 执行一次工具调用。episode 由面板从 tool-call 事件透传
    * (D14:episode 由 Runtime 生成,执行层只引用不生成)。
    */
-  readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
+  readonly executeTool: (
+    call: ToolCall,
+    episode: string,
+    signal?: AbortSignal,
+  ) => Promise<ToolExecutionResult>
   /** 可选 dry-run 试算回调:用于批量删除保护估算级联删除数量。 */
   readonly dryRunTool?: (call: ToolCall, episode: string) => Promise<DryRunResult>
   /** 工具执行前的策略门禁;只拒绝结构化请求回退成散元素,不改变普通工具语义。 */

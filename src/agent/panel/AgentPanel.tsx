@@ -22,7 +22,12 @@ import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFil
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { ThinkingEffort } from '../runtime/providers/types'
 import { EpisodeExecutionGroup, ExecutionLog, LiveExecutionStatusRow } from './ExecutionLog'
-import { deriveActiveTurnId, deriveLiveExecutionStatus, findLatestLiveFailure } from './sessionView'
+import {
+  deriveActiveTurnId,
+  deriveLiveExecutionStatus,
+  findLatestLiveFailure,
+  latestTurnError,
+} from './sessionView'
 import type { AttributionKind } from '../../canvas/attribution'
 import { ModeSelect } from './ModeSelect'
 import { replyDisplayTexts } from './toolResultEcho'
@@ -305,7 +310,7 @@ interface ErrorEntryProps {
  * 消息流里的错误条目(issue #165)。
  * 供应商请求失败时 message 是 Runtime 编排好的固定格式,这里还原成「发生了什么 / 建议动作 / 服务端原文与状态码」,
  * 并提供「打开设置」(仅 401 / 403)、「复制错误详情」;其它 Runtime 错误仍按原文展示。
- * 「重试」按钮的出现条件与行为保持不变。
+ * 仅最近一轮的错误可操作，已知超限的导图通过草稿精简。
  */
 const ErrorEntry = memo(function ErrorEntry({
   entry,
@@ -932,8 +937,9 @@ function AgentPanelView({
     return byEpisode?.key ?? null
   }, [isSidebar, liveStatus, sidebarTurns])
 
-  const latest = entries.at(-1)
-  const draft = !busy && !input ? mindmapRecoveryDraft(latest, records) : undefined
+  const latest = !busy && canRetry ? latestTurnError(entries) : null
+  const draft = mindmapRecoveryDraft(latest ?? undefined, records)
+  const retryTarget = draft && input ? null : latest
   const simplify = draft ? () => setInput(draft) : undefined
   const isEmpty = entries.length === 0 && records.length === 0
   const isMock = modeLabel.toLowerCase().includes('mock')
@@ -1016,14 +1022,7 @@ function AgentPanelView({
                       {userAndThinking.length > 0 && (
                         <ol className="message-list">
                           {userAndThinking.map((entry) =>
-                            renderEntryNode(
-                              entry,
-                              handleRetryWithMentions,
-                              canRetry,
-                              replyTexts,
-                              onOpenProviderSettings,
-                              entry === latest ? simplify : undefined,
-                            ),
+                            renderEntryNode(entry, handleRetryWithMentions, false, replyTexts),
                           )}
                         </ol>
                       )}
@@ -1076,7 +1075,7 @@ function AgentPanelView({
                             renderEntryNode(
                               entry,
                               handleRetryWithMentions,
-                              canRetry,
+                              entry === retryTarget,
                               replyTexts,
                               onOpenProviderSettings,
                               entry === latest ? simplify : undefined,
@@ -1106,7 +1105,7 @@ function AgentPanelView({
                       renderEntryNode(
                         entry,
                         handleRetryWithMentions,
-                        canRetry,
+                        entry === retryTarget,
                         replyTexts,
                         onOpenProviderSettings,
                         entry === latest ? simplify : undefined,

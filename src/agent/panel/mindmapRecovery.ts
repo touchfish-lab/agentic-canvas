@@ -12,7 +12,20 @@ export function mindmapRecoveryDraft(
   records: readonly ExecutionRecordEntry[],
 ) {
   if (error?.kind !== 'error' || !error.turnId || !error.retryable) return
-  const record = records.at(-1)
+  // 同一步已有熔断时，后续工具仍会补齐 execution_failed 配对。定位实际触发熔断的参数错误。
+  let index = records.length - 1
+  while (index >= 0) {
+    const item = records[index]!
+    if (
+      item.turnId !== error.turnId ||
+      !item.result ||
+      item.result.ok ||
+      item.result.code !== 'execution_failed'
+    )
+      break
+    index--
+  }
+  const record = records[index]
   if (
     record?.turnId !== error.turnId ||
     record.toolName !== 'create_scene' ||

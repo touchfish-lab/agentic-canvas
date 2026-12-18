@@ -180,7 +180,7 @@ describe('tool-call-args-delta 共享事件契约', () => {
     await consumePromise
 
     expect(executeTool).toHaveBeenCalledTimes(1)
-    expect(executeTool).toHaveBeenCalledWith(call, episode)
+    expect(executeTool).toHaveBeenCalledWith(call, episode, expect.any(AbortSignal))
     await expect(executeTool.mock.results[0]?.value).resolves.toMatchObject({ ok: true })
     // 真实 ToolRegistryFacade → create_elements → CanvasStore 写入路径确实生效
     const snapshotAfter = store.getSnapshot()

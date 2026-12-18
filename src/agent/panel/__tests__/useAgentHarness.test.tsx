@@ -20,6 +20,11 @@ import {
 import { useAgentHarness } from '../useAgentHarness'
 import { createAppAssembly } from '../../../app/assembly'
 import { createCanvasStore } from '../../../canvas/store'
+import {
+  buildConnectorElement,
+  buildShapeElement,
+  buildUserCreateTransaction,
+} from '../../../canvas/interactions/userTransactions'
 import { createOpenAICompatibleProvider } from '../../runtime'
 import type { AgentEvent, AgentRuntime } from '../../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
@@ -66,7 +71,8 @@ afterEach(() => {
 })
 
 describe.each(['converse', 'step'])('%s 选区审批结束', (kind) => {
-  it.each(['timeout', 'late', 'changed', 'cancel', 'approved', 'unverified', 'guard'])(
+  const timeoutModes = ['timeout', 'late', 'turnDeadline', 'lateTurn']
+  it.each([...timeoutModes, 'changed', 'cancel', 'approved', 'unverified', 'guard'])(
     '%s 在决定后立即返回且不继续后续写入',
     async (mode) => {
       let fingerprint = 'before'
@@ -132,6 +138,7 @@ describe.each(['converse', 'step'])('%s 选区审批结束', (kind) => {
       const deps: AgentPanelDeps = {
         ...createDeps(runtime, executeTool),
         ...(guarded ? { maxConsecutiveToolErrors: 1 } : {}),
+        ...(mode === 'turnDeadline' || mode === 'lateTurn' ? { maxTurnDurationMs: 20 } : {}),
         plugins: [
           {
             name: 'observe-approval',
@@ -168,6 +175,26 @@ describe.each(['converse', 'step'])('%s 选区审批结束', (kind) => {
           promise = result.current.send('删除选中框')
         })
         expect(result.current.pendingApproval?.selectionWarning).toContain('选中原件')
+        if (mode === 'turnDeadline' || mode === 'lateTurn') {
+          await act(async () => {
+            if (mode === 'turnDeadline') await vi.advanceTimersByTimeAsync(20)
+            else {
+              vi.setSystemTime(Date.now() + 20)
+              result.current.approvePendingTool()
+            }
+          })
+          expect(result.current.pendingApproval).toBeNull()
+          expect(result.current.busy).toBe(false)
+          act(() => result.current.approvePendingTool())
+          await promise
+          expect(executeTool).not.toHaveBeenCalled()
+          expect(stops).toEqual(['max_duration'])
+          expect(result.current.entries.at(-1)).toMatchObject({
+            kind: 'error',
+            message: expect.stringContaining('生成超时，已停止，本轮已应用 0 个事务'),
+          })
+          return
+        }
         await act(async () => {
           if (mode === 'timeout') {
             await vi.advanceTimersByTimeAsync(29999)
@@ -226,6 +253,56 @@ describe.each(['converse', 'step'])('%s 选区审批结束', (kind) => {
     },
   )
 })
+
+it.each(['原件', '关联连线'])(
+  '切换画布中断审批，重开后选区为空也须再次确认删除%s',
+  async (target) => {
+    const store = createCanvasStore()
+    const a = buildShapeElement({ x: 0, y: 0 }, 'rectangle', '需求')
+    const b = buildShapeElement({ x: 250, y: 0 }, 'rectangle', '设计')
+    const edge = buildConnectorElement(a, b, 'right', 'left')
+    store.applyTransaction(buildUserCreateTransaction([a, b, edge]))
+    store.setSelection([a.id])
+    const id = target === '原件' ? a.id : edge.id
+    const call = { toolName: 'delete_elements', callId: 'repeat', input: { elementIds: [id] } }
+    const mount = (episode: string) => {
+      const deps = {
+        ...createAppAssembly(store).panelDeps,
+        runtime: createRuntime([
+          { kind: 'episode-started', episode },
+          { kind: 'tool-call', episode, call },
+          { kind: 'turn-done' },
+        ]),
+      }
+      return renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    }
+    const first = mount('before')
+    let running!: Promise<void>
+    await act(async () => {
+      running = first.result.current.send('删除指定对象')
+    })
+    expect(first.result.current.pendingApproval?.selectionWarning).toContain('需求')
+    first.unmount()
+    await running
+    store.setSelection([])
+    const second = mount('after')
+    await act(async () => {
+      running = second.result.current.retry()
+    })
+    expect(second.result.current.pendingApproval?.selectionWarning).toContain('需求')
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+    await act(async () => {
+      second.result.current.approvePendingTool()
+      await running
+    })
+    expect(store.getSnapshot().transactions).toHaveLength(2)
+    expect(store.getDocument().elements[id]).toBeUndefined()
+    expect(second.result.current.records.map((r) => r.status)).toEqual(['failure', 'success'])
+    second.unmount()
+    const restored = mount('restored')
+    expect(restored.result.current.records.map((r) => r.status)).toEqual(['failure', 'success'])
+  },
+)
 
 describe('useAgentHarness 租约接线', () => {
   it('请求失败后重试和重开画布都使用原始引用，保留最新卡片内容', async () => {

@@ -1,4 +1,5 @@
 import type { ToolCall, ToolExecutionSuccess } from '../../shared/tool-protocol'
+import { orderedFields } from '../toolInput'
 import type { AgentSessionEvent } from './types'
 
 // 工具参数来自 JSON。对象键顺序和调用编号可变，数组顺序必须保留。
@@ -25,9 +26,7 @@ function signature(call: ToolCall): string {
       ['tempId', 'fromTempId', 'toTempId'].includes(key)
     )
       return { ref: refs.get(value) }
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : value
+    return orderedFields(value)
   })
 }
 

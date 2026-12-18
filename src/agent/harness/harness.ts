@@ -192,7 +192,7 @@ export class AgentHarness {
   }
 
   private async executeToolWithMiddleware(
-    turnId: string,
+    turn: ActiveTurn,
     call: ToolCall,
     episode: string,
     step: number,
@@ -203,6 +203,7 @@ export class AgentHarness {
     readonly durationMs: number
   }> {
     const startedAt = Date.now()
+    const { id: turnId, controller } = turn
     let effectiveCall = call
     let result: ToolExecutionResult
 
@@ -218,11 +219,14 @@ export class AgentHarness {
         call,
       })
       effectiveCall = before.call
-      if (before.kind === 'block') {
+      // 异步中间件返回时可能已经切换画布、超时或停止，不能再进入审批或写入。
+      if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
+        result = abortedToolResult(effectiveCall)
+      } else if (before.kind === 'block') {
         result = before.result
       } else {
         try {
-          result = await this.executeTool(effectiveCall, episode)
+          result = await this.executeTool(effectiveCall, episode, controller.signal)
         } catch (error) {
           result = normalizeToolFailure(effectiveCall, error)
         }
@@ -427,6 +431,17 @@ export class AgentHarness {
     this.steerQueue.push(text)
     this.emit({ kind: 'steer-queued', turnId: this.activeTurn.id, text })
     return true
+  }
+
+  /** 后台页面可能延迟触发定时器，审批后还需核对轮次身份和实际截止时间。 */
+  canExecute(signal: AbortSignal): boolean {
+    const turn = this.activeTurn
+    return (
+      turn !== null &&
+      turn.controller.signal === signal &&
+      !signal.aborted &&
+      !this.hasTurnTimedOut(turn)
+    )
   }
 
   /** 取消当前 turn;未完成的工具调用不会再 resume。 */
@@ -669,7 +684,7 @@ export class AgentHarness {
             }
 
             const { effectiveCall, result, durationMs } = await this.executeToolWithMiddleware(
-              turnId,
+              turn,
               event.call,
               event.episode,
               this.currentStep,
@@ -1061,7 +1076,7 @@ export class AgentHarness {
               }
 
               const { effectiveCall, result, durationMs } = await this.executeToolWithMiddleware(
-                turnId,
+                turn,
                 event.call,
                 event.episode,
                 step,
