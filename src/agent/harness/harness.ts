@@ -755,8 +755,8 @@ export class AgentHarness {
       let consecutiveErrorSig: string | null = null
       let consecutiveErrorCount = 0
       const convergence = turnConvergence()
-      let repair: { instruction: string; fallback: string } | undefined
       let latestContext = turnContext
+      let repair: { instruction: string; fallback: string } | undefined
 
       while (true) {
         if (this.hasTurnTimedOut(turn)) {

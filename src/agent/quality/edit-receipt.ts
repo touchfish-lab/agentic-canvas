@@ -298,14 +298,93 @@ function contentGaps(input: string, doc: CanvasDocument, before: CanvasDocument,
   return gaps
 }
 
+// 分句后先排除禁令和咨询，再分别判断哪些请求需要核验、哪些允许零写入补做。
+const prohibition =
+  /不要|不用|无需|不必|不想|不希望|不需要|勿|不许|不准|不得|不允许|(?<!能)不能|不可|禁止|严禁|(?<!特|识|分|区|级|类)别|\b(?:do not|don't)\b/iu
+
+// 先消去紧接否定词的连接词，防止「禁止同时…」「不要另外…」被拆出肯定请求。
+const negatedJoin = new RegExp(
+  String.raw`(${prohibition.source})\s*(?:(?:再|去|擅自|帮我)\s*)?(?:另外|同时|并且)`,
+  'giu',
+)
+
+function requestClauses(input: string) {
+  const intent = input
+    .replace(/「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"/gu, '内容')
+    .replace(/不要只(?:给)?建议|无需(?:再)?问(?:我)?确认|不用(?:再)?确认/gu, '')
+    .replace(/(?<=\d),(?=\d{3}(?:\D|$))/gu, '')
+
+  return intent
+    .replace(negatedJoin, '$1')
+    .split(/[，,。；;！!？?\n]|(?<!不)但是?|而是|另外|同时|并且|并(?=请|帮我|把|在图上|直接落图)/u)
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
+
+function consultation(clause: string) {
+  const subject = clause.replace(/^(?:请问|请)?(?:能不能|能否|可以|能)?(?:帮我|给我)?/u, '')
+  if (/^(?:把|将).+(?:写[入进在到]|标红|移到|放进)/u.test(subject)) return false
+  return (
+    /^(?:只(?:说|分析|解释|建议)|讲讲|说说|介绍|讲解|解读|说明|解释|分析|概括|梳理|看看|查找|查询|汇总|等待|how (?:to|can|do))/iu.test(
+      subject,
+    ) ||
+    /如何|怎样|怎么(?:样)?(?:在|修改|调整|添加|删除|理解|用|操作|改|画)|(?:代表什么|是什么意思)(?:呢|吗)?$/u.test(
+      subject,
+    )
+  )
+}
+
+function classifyRequest(input: string) {
+  const clauses = requestClauses(input)
+  // 禁令出现在操作对象中（如「添加禁止访问的示意」）时仍需核实，但不放宽补做。
+  const actionable = clauses.filter(
+    (s) =>
+      !consultation(s) &&
+      (!prohibition.test(s) ||
+        /^(?:请|帮我)?(?:在(?:画布|图)上)?(?:加上|添加|标出|画一|绘制|生成)/u.test(s)),
+  )
+  const explicit = actionable.some(
+    (s) =>
+      !prohibition.test(s) &&
+      (/(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图|落实到(?:画布|图)上/u.test(s) ||
+        (/^(?:请|帮我|请帮我)?把[^？?]+(?:调到|改成|改为)\s*\d+\s*(?:元)?$/u.test(s) &&
+          !/[？?]/u.test(input))),
+  )
+  // 疑问词可能是待写入的正文或卡片标识，不能覆盖同句的编辑谓语。
+  const editing = actionable.some((s) =>
+    /加上|添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|改出来|补上|补充|补全|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|加进|转成|排一张|标成重点|标出|标红|调到|连起来|统一成同一种样式|绘制|生成|画一|画个|(?:帮我|给我|请)画|(?:把|将).+(?:放进|移到|写[入进在到])|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
+      s,
+    ),
+  )
+  const canvasTerm =
+    /画|图|白板|卡片|分支|节点|便签|元素|连线|流程|布局|矩阵|清单|排布|标成|连到|转成|整理|改一下|加进|上色|排一张|\b(?:canvas|draw|diagram)\b/iu
+  const canvas = canvasTerm.test(input)
+  const plainText = !editing && !explicit && !canvas
+  const readOnly =
+    !explicit &&
+    !editing &&
+    ((actionable.length < clauses.length && !actionable.some((s) => canvasTerm.test(s))) ||
+      (canvas && /[？?]$|谁|哪(?:个|条|些|里|一)|是啥|什么含义|有何作用/u.test(input.trim())) ||
+      /^(?:请问|请|帮我)?能否|(?:有什么|有哪些|有几|有多少|是什么|为什么|在哪里|怎么用|可以吗)[^，。！？?]{0,16}[?？]?$/u.test(
+        input.trim(),
+      ))
+  return { explicit, plainText, readOnly }
+}
+
+function matchesCount(s: string, doc: CanvasDocument) {
+  const count = s.trim().match(/^画布(?:目前|上)?(?:共)?有\s*(\d+)\s*个元素[。.]?$/u)
+  return !!count && Number(count[1]) === Object.keys(doc.elements).length
+}
+
 function claimsEdit(text: string) {
-  return /(?:已|都|已经).{0,30}(?:写入|接入|补上|画出|连好|放到(?!哪))|已(?:经)?(?:全部|成功|为你|帮你)?(?:完成|修改|改好|改为|改成|更新|删除|添加|画好|连接|调整|落实|创建|新增|插入|补齐)|全部完成|(?:改好|调整好|更新好|画好)了|(?:修改|调整|更新|绘制|编辑)完毕|^(?:完成了?|搞定|done)[！!。.]?$|\b(?:added|updated|deleted|edited|created)\b/iu.test(
+  return /已.{0,30}放到|都放到(?!哪)|(?:已|都).{0,30}(?:写入|接入|补上|画出|连好)|已(?:经)?(?:全部|成功|为你|帮你)?(?:完成|修改|改好|改为|改成|更新|删除|添加|画好|连接|调整|落实|创建|新增|插入|补齐)|全部完成|(?:改好|调整好|更新好|画好)了|(?:修改|调整|更新|绘制|编辑)完毕|^(?:完成了?|搞定|done)[！!。.]?$|\b(?:added|updated|deleted|edited|created)\b/iu.test(
     text.trim(),
   )
 }
 
 function isClarification(s: string) {
   // 要求选择具体参数时可以含有「都放到」等动词，不能把完成声明一起复述。
+  if (/^(?:请问)?(?:改好|调整好|更新好|画好)了多少[？?]$/u.test(s)) return true
   if (claimsEdit(s)) return false
   if (
     /^请(?:确认|明确)/u.test(s) &&
@@ -326,8 +405,7 @@ export class EditReceipt {
   progress(text: string) {
     // 仅放行能从当前快照直接核对的数量陈述，不能混入未提交的改动。
     const safeProgress = (s: string) => {
-      const count = s.trim().match(/^画布(?:目前|上)?(?:共)?有\s*(\d+)\s*个元素[。.]?$/u)
-      if (count) return Number(count[1]) === Object.keys(this.read().elements).length
+      if (matchesCount(s, this.read())) return true
       return /^\s*(?:正在|我先|接下来|准备|稍等|checking\b)/iu.test(s) && !claimsEdit(s)
     }
     return text
@@ -351,59 +429,10 @@ export class EditReceipt {
   ) {
     this.input = instructionWithoutReference(input)
     this.before = read()
-    const intent = this.input.replace(
-      /不要只(?:给)?建议|无需(?:再)?问(?:我)?确认|不用(?:再)?确认/gu,
-      '',
-    )
-    // 先排除方法咨询和被否定的分句，不能把局部禁令当成整轮禁止编辑。
-    const sentences = intent
-      .replace(/(?<=\d),(?=\d{3}(?:\D|$))/gu, '')
-      .split(/[，,。；;！!？?\n]/u)
-      .map((s) => s.trim())
-      .filter(Boolean)
-    // 强转折可引出独立授权。保留「不要同时把…」等并列禁令的作用域。
-    const requests = sentences.flatMap((s) =>
-      s.split(/(?<!不)但是?|而是|(?<!不要|别|禁止|无需)另外/u).map((part) => part.trim()),
-    )
-    const clauses = requests.flatMap((s) =>
-      s.split(/(?:同时|并且)(?=(?:请|帮我|再|生成|绘制|画一|画个|创建|新增|把|在图上))/u),
-    )
-    const restricted =
-      /^(?:请问|请|帮我)?(?:如何|怎样|怎么(?:样)?(?:在|修改|调整|添加|删除)|只(?:说|分析|解释|建议)|do not|how (?:to|can|do))|(?:不要|无需|别)(?:在(?:画布|图)上(?:直接)?)?(?:修改|改|画|操作|标|补|写|动)/iu
-    const inquiry =
-      /(?:怎么理解|怎么用|代表什么|是什么意思|怎样操作|如何操作)(?:呢|吗)?$|^(?:请问|请|帮我)?(?:能否?讲讲|介绍一下|讲解|解读|说明一下)/u
-    const actionable = clauses.filter((s) => !restricted.test(s) && !inquiry.test(s))
-    this.explicit = requests
-      .filter((s) => !restricted.test(s) && !inquiry.test(s) && !/(?:不要|无需|别|禁止)/u.test(s))
-      .some(
-        (s) =>
-          /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写)|直接落图|落实到(?:画布|图)上/u.test(
-            s,
-          ) ||
-          (/^(?:请|帮我|请帮我)?把[^？?]+(?:调到|改成|改为)\s*\d+\s*(?:元)?$/u.test(s) &&
-            !/[？?]/u.test(intent)),
-      )
-    const editing = actionable.some((s) =>
-      /添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|改出来|补上|补充|补全|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|标成重点|标出|调到|连起来|统一成同一种样式|绘制|生成|画一|画个|(?:帮我|给我|请)画|(?:把|将).+(?:放进|移到|写入)|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
-        s,
-      ),
-    )
-    // 没有编辑指令时，保留普通对话。画布领域的省略句仍走事务核验。
-    this.plainText =
-      !editing &&
-      !this.explicit &&
-      !/画|图|白板|卡片|分支|节点|便签|元素|连线|流程|布局|矩阵|清单|排布|标成|连到|转成|整理|改一下|加进|上色|排一张|\b(?:canvas|draw|diagram)\b/iu.test(
-        intent,
-      )
-    this.readOnly =
-      !this.explicit &&
-      !editing &&
-      (actionable.length < clauses.length ||
-        (!this.plainText &&
-          /[？?]$|谁|哪(?:个|条|些|里|一)|是啥|什么含义|有何作用/u.test(intent.trim())) ||
-        /^(?:请问|请|帮我)?(?:能否|解释|分析|查找|查询|汇总|等待)|(?:有什么|有哪些|有几|有多少|是什么|为什么|在哪里|怎么用|可以吗)[^，。！？?]{0,16}[?？]?$/u.test(
-          intent.trim(),
-        ))
+    const intent = classifyRequest(this.input)
+    this.explicit = intent.explicit
+    this.plainText = intent.plainText
+    this.readOnly = intent.readOnly
   }
   get verify() {
     return (
@@ -482,10 +511,11 @@ export class EditReceipt {
         : []
     if (live.size < this.ids.size) gaps.push('部分对象随后发生变化')
     if (this.ids.size && !changes.length) gaps.push('没有保留可核实的净改动')
-    const detail = reply
-      .split(/(?<=[。！？?，,])|\n/u)
-      .map((s) => s.trim())
-      .find(isClarification)
+    const parts = reply.split(/(?<=[。！？?，,])|\n/u).map((s) => s.trim())
+    const detail = parts.find(isClarification)
+    const answer = /有几|有多少/u.test(this.input)
+      ? parts.find((s) => matchesCount(s, after))
+      : undefined
     // 旧文档缺口只作提示，不能成为重试时新增的编辑目标。
     const existingGaps = unchanged ? gaps.splice(0) : []
     if (!changes.length && !this.replayed) gaps.push('尚未在画布上落实修改')
@@ -525,6 +555,7 @@ export class EditReceipt {
       repair,
       text:
         (this.replayed ? '已复用上轮提交结果。' : '') +
+        (answer ? answer + '\n' : '') +
         summary +
         (gaps.length
           ? '\n未完成或未核实的项目包括' +

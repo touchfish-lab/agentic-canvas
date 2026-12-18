@@ -23,13 +23,23 @@ const load = (file: string) => JSON.parse(readFileSync(join(samples, file), 'utf
 
 // 原样本保存了事务 ID 与 operations。仅为回放补齐 actor、episode、时钟和工具调用号。
 function replay(file: string) {
+  // 每个用例从独立 store 开始，逐轮应用原事务，不用前轮快照伪造用户写入。
+  const store = createCanvasStore()
+  const [scene, round] = file.split(/[-.]/)
+  for (let i = 1; i < Number(round); i++) {
+    const previous = replayRound(scene + '-' + i + '.json', store)
+    expect(previous.finish().text).toContain('本轮实际改动')
+  }
+  return replayRound(file, store)
+}
+
+function replayRound(file: string, store: ReturnType<typeof createCanvasStore>) {
   const sample = load(file)
   const [scene, round] = file.split(/[-.]/)
   const prompt = scenarios.find((item) => item.scene === scene)?.prompts[Number(round) - 1]
   expect(sample.prompt.replace(/^针对元素 [^：]+：/u, '')).toBe(prompt)
-  const store = createCanvasStore()
-  const before = round === '1' ? (sample.initial ?? {}) : load(scene + '-1.json').elements
-  let order = 0
+  const before = sample.initial ?? {}
+  let order = store.getSnapshot().transactions.length
   function apply(
     id: string,
     operations: readonly CanvasOperation[],
@@ -46,12 +56,15 @@ function replay(file: string) {
     store.applyTransaction(tx)
     return tx
   }
-  if (Object.keys(before).length)
+  if (Object.keys(before).length) {
+    expect(round).toBe('1')
     apply(
       'seed',
       Object.values(before).map((element) => ({ kind: 'create', element })),
       'user',
     )
+  }
+  const start = store.getSnapshot().transactions.length
   const receipt = new EditReceipt(sample.prompt, () => store.getDocument(), file)
   const txs = [...sample.transactions]
   for (const [i, tool] of sample.tools.entries()) {
@@ -67,6 +80,9 @@ function replay(file: string) {
     receipt.record({ ...call, ok: true, affectedIds: tool.affectedIds, transaction })
   }
   expect(txs).toHaveLength(0)
+  const committed = store.getSnapshot().transactions.slice(start)
+  expect(committed.map(({ id, operations }) => ({ id, operations }))).toEqual(sample.transactions)
+  expect(committed.every((tx) => tx.episode === file && tx.origin === 'agent')).toBe(true)
   expect(store.getDocument().elements).toEqual(sample.elements)
   // 对照试验增加一笔明确的破坏性变更，只影响内存 store，保留原始样本不变。
   function damage(match: RegExp, replace?: (text: string) => string) {
@@ -91,7 +107,26 @@ function replay(file: string) {
   return { sample, damage, finish }
 }
 
-it('回放清单共 17 轮', () => expect(files).toHaveLength(17))
+it('回放清单含 #358 指定的八组原话全部轮次和额外的 V2回归08', () => {
+  const required = [
+    'V2日常22',
+    'V2日常25',
+    'V2日常31',
+    'V2拓展12',
+    'V2拓展15',
+    'V3新增05',
+    'V3新增08',
+    'V3新增14',
+    'V2回归08',
+  ]
+  const expected = required.flatMap((scene) => {
+    const entry = scenarios.find((s) => s.scene === scene)
+    if (!entry) throw Error('缺少场景原话 ' + scene)
+    return entry.prompts.map((_, i) => scene + '-' + (i + 1) + '.json')
+  })
+  expect(expected).toHaveLength(17)
+  expect(files).toEqual(expected.sort())
+})
 it.each(files)('%s 逐笔重建终态并重新计算可见的改动清单', (file) => {
   const { sample, finish } = replay(file)
   const { text } = finish()

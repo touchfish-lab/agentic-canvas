@@ -742,3 +742,95 @@ it.each([
   expect(result.text).not.toContain(reply)
   expect(result.repair).toBeDefined()
 })
+
+it.each([
+  '帮我把谁负责验收写进画布',
+  '把如何验收写进画布',
+  '能不能把哪一项有问题写到便签上？',
+  '把图里谁负责验收的那张卡标红',
+  '把哪个部门负责写在便签上',
+  '把「这张图里谁负责验收？」写到画布上',
+  '把写着哪个节点的卡片移到右侧',
+])('疑问词属于编辑内容或目标时仍核验 %s', async (input) => {
+  const result = await run(input, ['新内容都在这里了。'])
+  expect(result.text).toContain('本轮未改变画布')
+  expect(result.text).not.toContain('新内容')
+  expect(result.calls).toBe(1)
+})
+
+it.each([
+  '帮我梳理一下图里的依赖关系',
+  '讲讲这张图的含义',
+  '说说画布上的风险',
+  '请帮我概括这张流程图',
+  '能不能解释一下图里的汇报线',
+  '帮我看看这张图有什么问题',
+  '预算怎么在图上改',
+  '讲讲“直接落图”是什么意思',
+])('无标点咨询不触发编辑回执或补做 %s', async (input) => {
+  const answer = '节点之间存在依赖。'
+  expect(await run(input, [answer])).toEqual({ text: answer, calls: 1, transactions: 0 })
+})
+
+it.each([
+  '不要改标题并且请在图上改预算',
+  '别动旧节点同时直接落图',
+  '不要改标题同时能否在图上改预算？',
+  '解释图中依赖并且帮我直接落图',
+  '不要改标题并且把预算改为 2000',
+])('并列的独立落图请求只补做一次 %s', async (input) => {
+  const result = await run(input, ['已修改。', '已完成。'])
+  expect(result.calls).toBe(2)
+  expect(result.text).toContain('本轮未改变画布')
+  expect(result.text).not.toMatch(/已修改|已完成/u)
+})
+
+it.each([
+  '只解释标题但严禁在图上改预算',
+  '保留原图但是不可直接落图',
+  '严禁同时在图上改预算',
+  '禁止另外直接落图',
+  '请不要 同时把预算改为 2000',
+  '不要再同时在图上改标题',
+  '请别擅自另外在图上改预算',
+  '不允许在画布上修改预算',
+  '请勿直接落图',
+  '不用改标题也不需要在图上改预算',
+  '我不想在画布上修改预算',
+  '切勿同时在图上改预算',
+  '只分析并且不得直接落图',
+  '不可以把预算改成 2000',
+  '别帮我直接落图',
+  '解释一下「在图上改预算」',
+])('禁令及引用不产生补做授权 %s', async (input) => {
+  const out = await run(input, ['保留现状。', '越界。'])
+  expect(out.calls).toBe(1)
+  expect(out.transactions).toBe(0)
+})
+
+it.each(['预算已放到哪个节点？', '已经放到哪一组？', '请确认已放到哪个分组？'])(
+  '已然陈述不能冒充目标追问 %s',
+  async (claim) => {
+    const out = await run('在图上改预算', [claim, claim])
+    expect(out.calls).toBe(2)
+    expect(out.text).not.toContain(claim)
+  },
+)
+
+it.each(['改好了多少？', '预算要放到哪个节点？', '请问要把这些卡片都放到哪一组？'])(
+  '数量或目标追问不被完成措辞吞掉 %s',
+  async (question) => {
+    const out = await run('在图上改预算', [question, '越界。'])
+    expect(out.calls).toBe(1)
+    expect(out.text).toContain(question)
+  },
+)
+
+it('混合请求只保留符合快照的数量，不能放行虚假完成或错误计数', async () => {
+  const out = await run('画布有几个元素？同时把标题标红', [
+    '画布上有 0 个元素。画布上有 8 个元素。标题已标红。',
+  ])
+  expect(out.text).toContain('画布上有 0 个元素。')
+  expect(out.text).toContain('本轮未改变画布')
+  expect(out.text).not.toMatch(/8 个元素|已标红/u)
+})
