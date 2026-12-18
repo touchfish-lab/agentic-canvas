@@ -575,7 +575,7 @@ for (const action of ['确认', '取消', '超时']) {
             .evaluateAll((fields) => fields.some((el) => !el.matches(':disabled,[readonly]'))),
           elements: await stored(),
         }),
-        { intervals: [30, 60, 100], timeout: 2000 },
+        { intervals: [30, 60, 100], timeout: Math.max(1, 2000 - (performance.now() - started)) },
       )
       .toEqual({
         turns: [approve ? 'finished' : 'failed'],

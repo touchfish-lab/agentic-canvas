@@ -302,7 +302,12 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
     expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'max_duration' })
   })
 
-  it.each([1, 8])('审批与护栏同时生效，第 %i 次调用保留诊断和单一终态', async (limit) => {
+  it.each([
+    ['converse', 1],
+    ['converse', 8],
+    ['step', 1],
+    ['step', 8],
+  ] as const)('%s 审批与护栏同时生效，第 %i 次调用保留诊断和单一终态', async (mode, limit) => {
     let calls = 0
     const adapter: ProviderAdapter = {
       id: 'openai-compatible',
@@ -314,8 +319,18 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
         yield { kind: 'done' as const }
       },
     }
+    const provider = new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY)
+    const resume = vi.spyOn(provider, 'resume')
+    // 仅暴露对话接口，防止 Harness 优先选择分步路径。
     const harness = new AgentHarness({
-      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      runtime:
+        mode === 'step'
+          ? provider
+          : {
+              tools: provider.tools.bind(provider),
+              converse: provider.converse.bind(provider),
+              resume: provider.resume.bind(provider),
+            },
       executeTool: async (call) => makeFail(call, '保留原件'),
       approvalResolved: (id) => id === 'guard' + limit,
       maxConsecutiveToolErrors: limit === 1 ? 1 : 10,
@@ -332,6 +347,9 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
       expect.objectContaining({ stopReason: 'loop_detected' }),
     ])
     expect(calls).toBe(limit)
+    expect(resume.mock.calls.map(([id]) => id)).toEqual(
+      Array.from({ length: limit }, (_, i) => 'guard' + (i + 1)),
+    )
     expect(events.filter((e) => e.kind === 'guard-triggered')).toEqual([
       expect.objectContaining({
         reason: 'loop_detected',

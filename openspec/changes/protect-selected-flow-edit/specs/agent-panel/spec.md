@@ -61,3 +61,7 @@
 #### Scenario: 审批决定与循环护栏同一步生效
 - **WHEN** 删除审批已经作出决定，同时达到连续错误或重复编辑上限
 - **THEN** 先显示审批结果，再发出一次 guard-triggered，唯一 turn-finished 的 stopReason 为 loop_detected
+
+#### Scenario: 不支持分步的对话入口也保留审批诊断
+- **WHEN** 通过 converse 执行的删除审批与重复编辑或错误阈值同时触发
+- **THEN** 每次调用只回传一次对应结果，审批回执之后出现唯一的护栏诊断和一个 loop_detected 终态。
