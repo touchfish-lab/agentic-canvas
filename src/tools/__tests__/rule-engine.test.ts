@@ -151,6 +151,13 @@ describe('inspectCanvasDocument 纯规则引擎', () => {
   it.each(regressions)('$name 按截图布局复核告警和定位清单', ({ elements, expected }) => {
     const findings = inspectCanvasDocument(makeDoc(elements)).findings
     expect(findings.map(({ kind, elementIds }) => [kind, elementIds])).toEqual(expected)
+    // 同一组场景加入真正孤立的卡片，避免禁用规则也能通过空告警断言。
+    const extra = makeShape('outside', '未分配的任务', 4000, 2400)
+    const control = inspectCanvasDocument(makeDoc([...elements, extra])).findings
+    expect(control.map(({ kind, elementIds }) => [kind, elementIds])).toEqual([
+      ...expected,
+      ['isolated-node', [extra.id]],
+    ])
   })
 
   it('判断节点共享终点，第一轮否分支也构成回环', () => {

@@ -132,16 +132,24 @@ export const regressions: {
   { name: 'V3新增12', elements: loginFlow('最多重试 5 次'), expected: [] },
   {
     name: 'V3新增11',
-    elements: ['符号主义', '连接主义复兴', '大模型时代'].flatMap((name, i) => {
-      const x = 40 + i * 820
+    elements: [
+      { name: '符号主义', years: [1956, 1958, 1972, 1986, 1997], x: 40 },
+      { name: '连接主义复兴', years: [2006, 2012, 2016], x: 1050 },
+      { name: '大模型时代', years: [2017, 2020, 2022, 2025], x: 1680 },
+    ].flatMap(({ name, years, x }, i) => {
       return [
         {
           ...makeShape('frame' + i, name, x, 40),
-          size: { width: 800, height: 200 },
+          size: { width: 40 + years.length * 190, height: 200 },
           style: { fill: ['#dce7ff', '#dbf8f5', '#ffeec9'][i]! },
         },
-        ...Array.from({ length: 4 }, (_, j) =>
-          makeShape(i + '-' + j, '里程碑' + (i * 4 + j + 1), x + 30 + j * 190, 120),
+        ...years.map((year, j) =>
+          makeShape(
+            i + '-' + j,
+            year + (year === 1997 ? ' 深蓝取胜' : ' 里程碑'),
+            x + 30 + j * 190,
+            120,
+          ),
         ),
       ]
     }),
@@ -166,7 +174,7 @@ export const regressions: {
         ['时点', '事项', '责任人'],
         ['今天下班前', '催法务拿客户 Logo 授权', '小张'],
         ['周五前', '完成首页首屏视觉稿', '小王'],
-        ['周末前', '确认服务条款', '老李'],
+        ['周末前', '调通报名表单接口', '老李'],
         ['周一', '介入联调', '测试'],
         ['下周三', '发布新版落地页', '团队'],
       ].flatMap((row, i) =>

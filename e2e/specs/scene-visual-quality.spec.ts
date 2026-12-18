@@ -440,12 +440,12 @@ test('V3新增11 十二个事件按实际阶段分栏，脚注与标题不相交
   const events = [
     ['1956', '达特茅斯会议提出人工智能研究议程'],
     ['1958', 'LISP 语言诞生'],
-    ['1966', 'ELIZA 模拟人机对话'],
     ['1972', '专家系统 MYCIN 开始研发'],
     ['1986', '反向传播推动多层网络训练'],
-    ['1997', '长短期记忆网络问世'],
+    ['1997', '深蓝击败国际象棋世界冠军'],
     ['2006', '深度信念网络推动深度学习复兴'],
     ['2012', 'AlexNet 刷新图像识别纪录'],
+    ['2016', 'AlphaGo 战胜李世石'],
     ['2017', 'Transformer 引入自注意力架构'],
     ['2020', 'GPT-3 展示少样本学习能力'],
     ['2022', '对话式模型进入大众视野'],
@@ -453,7 +453,8 @@ test('V3新增11 十二个事件按实际阶段分栏，脚注与标题不相交
   ].map(([year, detail], i) => ({
     year,
     detail,
-    phase: ['符号主义', '连接主义复兴', '大模型时代'][Math.floor(i / 4)],
+    // 原场景分组为 5/3/4，按事件均分会把 1997 年错误地放在第二组。
+    phase: i < 5 ? '符号主义' : i < 8 ? '连接主义复兴' : '大模型时代',
   }))
   const labels = await render(page, {
     template: 'timeline',
@@ -472,9 +473,11 @@ test('V3新增11 十二个事件按实际阶段分栏，脚注与标题不相交
       }),
     ),
   )
-  for (const { phase, year } of events) {
-    expect(bounds[year!]!.left).toBeGreaterThan(bounds[phase!]!.left)
-    expect(bounds[year!]!.right).toBeLessThan(bounds[phase!]!.right)
+  for (const { phase, year, detail } of events) {
+    for (const label of [year, detail]) {
+      expect(bounds[label!]!.left).toBeGreaterThan(bounds[phase]!.left)
+      expect(bounds[label!]!.right).toBeLessThan(bounds[phase]!.right)
+    }
   }
   await expectUnobstructed(page, '.canvas-minimap', '.canvas-command-bar.is-docked')
   await page.keyboard.press('Control+a')
