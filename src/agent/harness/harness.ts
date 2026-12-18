@@ -1085,6 +1085,11 @@ export class AgentHarness {
           yield this.emit({ kind: 'turn-aborted', turnId })
           return
         }
+        // 同一步同时触发熔断时，先回报已作出的审批决定。
+        if (approval !== undefined) {
+          yield* this.finishWithApproval(turnId, episode, approval)
+          return
+        }
         if (loopDetectedMessage !== null) {
           yield this.emit({
             kind: 'guard-triggered',
@@ -1096,10 +1101,6 @@ export class AgentHarness {
           const dropped = this.flushDroppedSteers(turnId, 'loop_detected')
           if (dropped !== null) yield dropped
           yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
-          return
-        }
-        if (approval !== undefined) {
-          yield* this.finishWithApproval(turnId, episode, approval)
           return
         }
         if (stepHadError) {

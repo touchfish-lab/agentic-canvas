@@ -548,36 +548,45 @@ for (const action of ['确认', '取消', '超时']) {
     await expect(guard).toContainText('阶段0 → 阶段1')
     await expect(guard).not.toContainText('阶段1 → 阶段2')
     expect(await stored()).toEqual(elements)
-    const start = Date.now()
-    if (action === '超时') {
-      await page.clock.fastForward(30000)
-    } else {
-      await page.getByTestId(approve ? 'delete-guard-confirm' : 'delete-guard-cancel').click()
-    }
-    await expect
-      .poll(
-        () =>
-          page.evaluate(() => {
-            const events = Object.keys(localStorage)
-              .filter((k) => k.startsWith('ac::agent::session::'))
-              .flatMap((k) => JSON.parse(localStorage.getItem(k)!))
-            return events.filter((e) => e.kind === 'turn').map((e) => e.status)
-          }),
-        { intervals: [30, 60, 100], timeout: 2000 },
-      )
-      .toEqual([approve ? 'finished' : 'failed'])
-    await expect(guard).toHaveCount(0)
-    const reply = page.getByTestId('right-workbench').locator('.agent-text').last()
-    await expect(reply).toContainText(
-      approve ? '已按确认删除' : action === '超时' ? '等待确认超时' : '请保留原件',
-    )
-    await expect(page.getByRole('button', { name: '停止', exact: true })).toHaveCount(0)
-    await expect(page.locator('textarea[data-agent-input]')).toBeEditable()
-    expect(Date.now() - start).toBeLessThanOrEqual(2000)
-    expect(calls).toBe(1)
+    if (action === '超时') await page.clock.fastForward(30000)
+    else await page.getByTestId(approve ? 'delete-guard-confirm' : 'delete-guard-cancel').click()
     const expected = Object.fromEntries(
       Object.entries(elements).filter(([id]) => !approve || id !== 'edge0'),
     )
-    await expect.poll(stored).toEqual(expected)
+    const reply = page.getByTestId('right-workbench').locator('.agent-text').last()
+    // 从作出决定起，共用一个真实时间预算检查持久化、提示和输入恢复。
+    await expect
+      .poll(
+        async () => ({
+          turns: await page.evaluate(() =>
+            Object.keys(localStorage)
+              .filter((k) => k.startsWith('ac::agent::session::'))
+              .flatMap((k) => JSON.parse(localStorage.getItem(k)!))
+              .filter((e) => e.kind === 'turn')
+              .map((e) => e.status),
+          ),
+          guard: await guard.count(),
+          reply: await reply.allTextContents(),
+          stop: await page.getByRole('button', { name: '停止', exact: true }).count(),
+          editable: await page
+            .locator('textarea[data-agent-input]')
+            .evaluateAll((fields) => fields.some((el) => !el.matches(':disabled,[readonly]'))),
+          elements: await stored(),
+        }),
+        { intervals: [30, 60, 100], timeout: 2000 },
+      )
+      .toEqual({
+        turns: [approve ? 'finished' : 'failed'],
+        guard: 0,
+        stop: 0,
+        editable: true,
+        elements: expected,
+        reply: [
+          expect.stringContaining(
+            approve ? '已按确认删除' : action === '超时' ? '等待确认超时' : '请保留原件',
+          ),
+        ],
+      })
+    expect(calls).toBe(1)
   })
 }

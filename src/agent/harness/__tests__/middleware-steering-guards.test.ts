@@ -302,6 +302,37 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
     expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'max_duration' })
   })
 
+  it('选区审批与单次错误熔断同时发生时只发审批终态', async () => {
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        yield {
+          kind: 'tool-call' as const,
+          call: makeCall('guard', 'delete_elements', { elementIds: ['a'] }),
+        }
+        yield { kind: 'done' as const }
+      },
+    }
+    const harness = new AgentHarness({
+      runtime: new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY),
+      executeTool: async (call) => makeFail(call, '保留原件'),
+      approvalResolved: () => true,
+      maxConsecutiveToolErrors: 1,
+      maxSteps: 2,
+    })
+    const events = await collect(harness.send('删除选中框'))
+    expect(
+      events
+        .filter((e) => e.kind === 'text-delta')
+        .map((e) => e.text)
+        .join(''),
+    ).toContain('保留原件')
+    expect(events.filter((e) => e.kind === 'turn-finished')).toEqual([
+      expect.objectContaining({ stopReason: 'error' }),
+    ])
+    expect(events.some((e) => e.kind === 'guard-triggered')).toBe(false)
+  })
+
   it('连续 3 次触发相同工具报错自动熔断并发出 stopReason: loop_detected', async () => {
     let seq = 0
     const adapter: ProviderAdapter = {

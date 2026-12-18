@@ -375,7 +375,8 @@ export function useAgentHarness(
                 toolName: call.toolName,
                 callId: call.callId,
                 code: 'execution_failed',
-                message: '删除范围或画布状态已改变，未执行删除。请重新核对选区。',
+                message:
+                  '删除范围或画布状态已改变，未执行删除。请保留原件，重新核对选区和删除范围后再提交。',
               }
             }
           }
@@ -387,10 +388,12 @@ export function useAgentHarness(
               code: 'execution_failed',
               message:
                 decision === timeout
-                  ? '等待确认超时，未执行本次删除。请重新核对选区后重试。'
+                  ? '等待确认超时，未执行本次删除。请保留原件，重新核对选区后重试。'
                   : protectedTargets
                     ? (decision.reason?.trim().replace(/[。！]+$/u, '') || '已取消删除') +
-                      '。请保留原件，仅补缺少的节点和连线。'
+                      (/租约|已停止/u.test(decision.reason ?? '')
+                        ? '。请在恢复编辑后保留原件并重新核对选区。'
+                        : '。请保留原件，仅补缺少的节点和连线。')
                     : decision.reason && decision.reason.trim() !== ''
                       ? `用户拒绝执行该画布改动：${decision.reason.trim()}`
                       : '用户拒绝执行该画布改动，请重新规划方案',
