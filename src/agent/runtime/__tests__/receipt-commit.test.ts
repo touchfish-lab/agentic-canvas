@@ -1,0 +1,162 @@
+import { expect, it } from 'vitest'
+import { createCanvasStore } from '../../../canvas/store'
+import { createAppAssembly } from '../../../app/assembly'
+import type { AttributedTransaction, CanvasOperation } from '../../../shared/transaction'
+import { AgentHarness } from '../../harness'
+import { createOpenAICompatibleProvider } from '..'
+
+const node = (id: string, text: string) => ({
+  id,
+  text,
+  type: 'text' as const,
+  position: { x: 0, y: 0 },
+  size: { width: 140, height: 60 },
+  style: {},
+})
+const userEdit = (id: string, ...operations: CanvasOperation[]): AttributedTransaction => ({
+  id,
+  operations,
+  origin: 'user',
+  actorId: 'human',
+  episode: 'user',
+  hlc: { physical: 1, counter: 0 },
+})
+
+// 经过真实装配和中间件，只替换上游 SSE。让工具返回的影响列表故意偏离实际提交。
+async function exercise(mode: 'extra' | 'overwrite' | 'fake' | 'cascade') {
+  const store = createCanvasStore()
+  if (mode === 'cascade')
+    store.applyTransaction(
+      userEdit(
+        'seed',
+        { kind: 'create', element: node('a', '前置') },
+        { kind: 'create', element: node('b', '后续') },
+        {
+          kind: 'create',
+          element: {
+            id: 'ab',
+            style: {},
+            type: 'connector',
+            fromId: 'a',
+            toId: 'b',
+            position: { x: 0, y: 0 },
+            size: { width: 0, height: 0 },
+          },
+        },
+      ),
+    )
+  let calls = 0
+  const tool = mode === 'cascade' ? 'delete_elements' : 'create_elements'
+  const input =
+    mode === 'cascade'
+      ? { elementIds: ['a'] }
+      : {
+          elements: [
+            {
+              kind: 'text',
+              tempId: 'tmp-test',
+              text: '真实提交',
+              position: { x: 10, y: 10 },
+              size: { width: 140, height: 60 },
+            },
+          ],
+        }
+  const { panelDeps } = createAppAssembly(store, {
+    runtimeProvider: createOpenAICompatibleProvider({
+      fetchImpl: async () => {
+        const delta =
+          ++calls === 1
+            ? {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'tool',
+                    type: 'function',
+                    function: { name: tool, arguments: JSON.stringify(input) },
+                  },
+                ],
+              }
+            : { content: '已完成所有修改。' }
+        return new Response(
+          'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\ndata: [DONE]\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        )
+      },
+    }),
+  })
+  const harness = new AgentHarness({
+    ...panelDeps,
+    plugins: [
+      {
+        name: '模拟工具结果与提交之间的偏差',
+        beforeToolCall({ episode, call }) {
+          if (mode !== 'fake') return
+          const op = { kind: 'create' as const, element: node('other', '人工创建') }
+          store.applyTransaction(userEdit('other-tx', op))
+          return {
+            kind: 'block',
+            result: {
+              ok: true,
+              toolName: tool,
+              callId: call.callId,
+              affectedIds: ['other'],
+              transaction: {
+                ...userEdit('never-committed', op),
+                origin: 'agent',
+                episode,
+              },
+            },
+          }
+        },
+        afterToolCall({ result }) {
+          if (!result.ok) throw Error(result.message)
+          if (mode === 'extra') {
+            store.applyTransaction(
+              userEdit('manual', { kind: 'create', element: node('other', '人工创建') }),
+            )
+            return { ...result, affectedIds: [...result.affectedIds, 'other'] }
+          }
+          if (mode === 'overwrite')
+            store.applyTransaction(
+              userEdit('manual', {
+                kind: 'update',
+                elementId: result.affectedIds[0]!,
+                patch: { text: '人工重写' },
+              }),
+            )
+          if (mode === 'cascade') return { ...result, affectedIds: ['a'] }
+        },
+      },
+    ],
+  })
+  let text = ''
+  for await (const e of harness.send(mode === 'cascade' ? '删除前置节点' : '添加真实提交卡片'))
+    if (e.kind === 'text-delta') text += e.text
+  expect(calls).toBe(2)
+  return { text, snapshot: store.getSnapshot() }
+}
+
+it('工具多报人工对象时只认领真实提交', async () => {
+  const { text, snapshot } = await exercise('extra')
+  expect(snapshot.transactions.map((t) => t.origin)).toEqual(['agent', 'user'])
+  expect(text).toContain('新增「真实提交」')
+  expect(text).not.toContain('人工创建')
+})
+it('中间件返回同轮伪事务不能认领用户写入', async () => {
+  const { text, snapshot } = await exercise('fake')
+  expect(snapshot.transactions.map((t) => t.origin)).toEqual(['user'])
+  expect(text).not.toContain('人工创建')
+  expect(text).toContain('缺少本轮有效写入凭据')
+})
+it('提交与工具返回之间用户已改写，不把新文案当成 Agent 写入', async () => {
+  const { text, snapshot } = await exercise('overwrite')
+  expect(Object.values(snapshot.document.elements)[0]).toMatchObject({ text: '人工重写' })
+  expect(text).not.toContain('人工重写')
+  expect(text).toContain('部分对象随后发生变化')
+})
+it('工具漏报时仍核对实际级联删除', async () => {
+  const { text, snapshot } = await exercise('cascade')
+  expect(Object.keys(snapshot.document.elements)).toEqual(['b'])
+  expect(text).toContain('删除原件「前置」')
+  expect(text).toContain('删除原件「前置 → 后续」')
+})

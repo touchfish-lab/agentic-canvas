@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import type { ToolExecutionResult } from '../../../shared/tool-protocol'
 import { createCanvasStore } from '../../../canvas/store'
 import { createAppAssembly } from '../../../app/assembly'
 import { AgentHarness } from '../../harness'
@@ -30,7 +31,7 @@ function verify(input: string, start: CanvasElement[], end: CanvasElement[]) {
   let doc = before
   const receipt = new EditReceipt(input, () => doc)
   doc = { ...before, elements: elements(end) }
-  receipt.record({
+  const result: ToolExecutionResult = {
     ok: true,
     toolName: 'create_elements',
     callId: 'call',
@@ -48,9 +49,18 @@ function verify(input: string, start: CanvasElement[], end: CanvasElement[]) {
         ...end
           .filter((item) => !before.elements[item.id])
           .map((element) => ({ kind: 'create' as const, element })),
+        ...end
+          .filter((el) => before.elements[el.id] && before.elements[el.id] !== el)
+          .map((el) => ({ kind: 'update' as const, elementId: el.id, patch: el })),
       ],
     },
-  })
+  }
+  const tx = result.transaction!
+  receipt.captureCommit(
+    tx,
+    tx.operations.map((op) => (op.kind === 'create' ? String(op.element.id) : op.elementId)),
+  )
+  receipt.record(result)
   const first = receipt.finish('全部完成')
   return first.repair ? receipt.finish('全部完成').text : first.text
 }
@@ -264,6 +274,9 @@ it('真实工具连接两条边后删除其中一条，只确认最终保留的�
     'edit',
   )
   if (!links.ok) throw new Error(links.message)
+  if (!links.ok || !links.transaction) throw Error('缺少实际事务')
+  expect(store.getSnapshot().transactions.at(-1)).toBe(links.transaction)
+  receipt.captureCommit(links.transaction, links.affectedIds)
   receipt.record(links)
   const deletion = await panelDeps.executeTool(
     {
@@ -274,6 +287,9 @@ it('真实工具连接两条边后删除其中一条，只确认最终保留的�
     'edit',
   )
   expect(deletion.ok).toBe(true)
+  if (!deletion.ok || !deletion.transaction) throw Error('缺少实际事务')
+  expect(store.getSnapshot().transactions.at(-1)).toBe(deletion.transaction)
+  receipt.captureCommit(deletion.transaction, deletion.affectedIds)
   receipt.record(deletion)
   expect(store.getSnapshot().transactions).toHaveLength(3)
   const { text } = receipt.finish('已连接两条边')
@@ -367,9 +383,15 @@ it('真实删除和同名重建区分旧 ID 与新 ID，保留另两个手绘框
     'replace',
   )
   if (!deletion.ok) throw new Error(deletion.message)
+  if (!deletion.ok || !deletion.transaction) throw Error('缺少实际事务')
+  expect(store.getSnapshot().transactions.at(-1)).toBe(deletion.transaction)
+  receipt.captureCommit(deletion.transaction, deletion.affectedIds)
   receipt.record(deletion)
   const fresh = await create('new', ['开发'], 'replace')
   if (!fresh.ok) throw new Error(fresh.message)
+  if (!fresh.ok || !fresh.transaction) throw Error('缺少实际事务')
+  expect(store.getSnapshot().transactions.at(-1)).toBe(fresh.transaction)
+  receipt.captureCommit(fresh.transaction, fresh.affectedIds)
   receipt.record(fresh)
   const after = store.getDocument()
   expect(fresh.affectedIds[0]).not.toBe(old)
@@ -482,6 +504,9 @@ it('真实工具只更新 CEO 和一个部门时不会触发人数补做', async
     'edit',
   )
   if (!update.ok) throw new Error(update.message)
+  if (!update.ok || !update.transaction) throw Error('缺少实际事务')
+  expect(store.getSnapshot().transactions.at(-1)).toBe(update.transaction)
+  receipt.captureCommit(update.transaction, update.affectedIds)
   receipt.record(update)
   expect(store.getSnapshot().transactions).toHaveLength(3)
   const out = receipt.finish('已调整')
@@ -619,13 +644,15 @@ it('普通问候保留原始答复', async () => {
   )
 })
 
-it.each(['别在图上改出来，另外生成一张流程图', '只解释原图，另外画一张新图'])(
-  '局部禁令保留独立生成任务 %s',
-  async (input) => {
-    const out = await run(input, ['结果都在这里了。'])
-    expect(out.text).toContain('本轮未改变画布')
-  },
-)
+it.each([
+  ['别在图上改出来，另外生成一张流程图', 1],
+  ['只解释原图，另外画一张新图', 2],
+] as const)('局部禁令保留独立生成任务 %s', async (input, calls) => {
+  const out = await run(input, ['结果都在这里了。', '已完成。'])
+  expect(out.calls).toBe(calls)
+  expect(out.text).not.toContain('已完成')
+  expect(out.text).toContain('本轮未改变画布')
+})
 it.each(['画布上的连线代表什么？', '这张图怎么理解？', '能讲讲这个流程图吗？'])(
   '普通咨询保留原答 %s',
   async (input) => {
@@ -664,13 +691,15 @@ it('进度只保留可复核的当前数量', () => {
   )
 })
 
-it.each(['不要改图但另外生成一张流程图', '别动旧卡片同时帮我画一个新图'])(
-  '分开同句中的局部禁令与生成请求 %s',
-  async (input) => {
-    const out = await run(input, ['新的内容都在这里了。'])
-    expect(out.text).toContain('本轮未改变画布')
-  },
-)
+it.each([
+  ['不要改图但另外生成一张流程图', 1],
+  ['别动旧卡片同时帮我画一个新图', 2],
+] as const)('分开同句中的局部禁令与生成请求 %s', async (input, calls) => {
+  const out = await run(input, ['新的内容都在这里了。', '已完成。'])
+  expect(out.calls).toBe(calls)
+  expect(out.text).not.toContain('已完成')
+  expect(out.text).toContain('本轮未改变画布')
+})
 it.each(['这张图里谁负责验收？', '画布上哪条连线有问题？', '这个节点的作用是啥？'])(
   '不以领域词代替编辑意图 %s',
   async (input) => {
@@ -833,4 +862,125 @@ it('混合请求只保留符合快照的数量，不能放行虚假完成或错�
   expect(out.text).toContain('画布上有 0 个元素。')
   expect(out.text).toContain('本轮未改变画布')
   expect(out.text).not.toMatch(/8 个元素|已标红/u)
+})
+
+it.each([
+  '金额用 2000 还是 3000？',
+  '要写到哪里？',
+  '请问目标日期是什么？',
+  '哪个节点需要改',
+  '要调整的具体金额是多少',
+])('缺少明确参数时保留问题并停止补做 %s', async (question) => {
+  const result = await run('在图上改预算', [question, '已处理'])
+  expect(result.calls).toBe(1)
+  expect(result.text).toContain(question)
+})
+
+it('已有其他写入也不能用不相关的数字抵消预算缺口', () => {
+  expect(
+    verify('把预算改为 2000', [], [card('a', '预算 12000'), card('b', '票数 2000')]),
+  ).toContain('预算金额 2000')
+  expect(verify('把预算改为 2000', [], [card('a', '预算 2,000 元')])).not.toContain('未完成')
+})
+
+it.each([
+  '如何在图上改标题并且在图上改预算',
+  '请教我如何使用工具同时在图上标出几个重点',
+  '能讲讲怎么改预算并直接落图吗？',
+])('方法咨询中的连接词不引出改图授权 %s', async (input) => {
+  const answer = '先选择预算卡片，再编辑其中的数字。'
+  expect(await run(input, [answer, '越界'])).toEqual({ calls: 1, text: answer, transactions: 0 })
+})
+it.each([
+  '预算已经被改成 2000，确认吗？',
+  '请提供哪个节点已经被改成 2000？',
+  '请确认预算已被调整为多少？',
+])('被动式完成声明不能当作澄清 %s', async (reply) => {
+  const result = await run('在图上改预算', [reply, reply])
+  expect(result.calls).toBe(2)
+  expect(result.text).not.toMatch(/已被|已经被/u)
+})
+it('调整一个部门后按完整的总裁汇报树核对人数，不漏未写入部门', () => {
+  const before = [
+    card('title', '组织架构 40 人'),
+    card('ceo', 'CEO 1 人'),
+    card('a', '产品 16 人'),
+    card('b', '研发 23 人'),
+    edge('ac', 'ceo', 'a'),
+    edge('bc', 'ceo', 'b'),
+  ]
+  const after = [...before.filter((el) => el.id !== 'a'), card('a', '产品 18 人')]
+  expect(verify('调整组织架构', before, after)).toContain('卡片合计 42 人')
+})
+
+it('同一行的旧值和其他科目不能为错误的新预算作证', () => {
+  for (const text of ['预算 2000 → 1200，储蓄 2000', '预算 1200，保险 2000', '预算 2000 万']) {
+    expect(verify('把预算改为 2000', [], [card('a', text)])).toContain('预算金额 2000')
+  }
+})
+
+it('明确绘制流程图时补做进入真实工具，新增对象只报告一次', async () => {
+  const out = await run('请绘制一个注册流程图', [
+    '已完成。',
+    {
+      elements: [
+        {
+          kind: 'text',
+          tempId: 'tmp-start',
+          text: '开始注册',
+          position: { x: 0, y: 0 },
+          size: { width: 140, height: 60 },
+        },
+      ],
+    },
+    '已经添加了六个步骤。',
+  ])
+  expect(out.calls).toBe(3)
+  expect(out.transactions).toBe(1)
+  expect(out.text.match(/新增「开始注册」/gu)).toHaveLength(1)
+  expect(out.text).not.toContain('六个步骤')
+})
+
+it.each([
+  '先不要画一张流程图',
+  '“画一张架构图”是什么意思',
+  '用户说要画一张思维导图',
+  '画一张流程图需要几个步骤？',
+  '怎么画一个流程图',
+  '绘制一张流程图的方法是什么',
+  '画一张流程图，只要文字方案',
+  '在图上改预算，暂时不要动手',
+  '在图上改预算，先不要修改画布',
+  '帮我画个活动流程图，先不要画',
+  '请直接落图，算了先别画了',
+  '我只是想了解在图上改预算的方法',
+  '不在图上改预算，只给建议',
+  'Draw a pipeline diagram, but do not edit the canvas',
+  'How do I draw a pipeline diagram?',
+])('方法、转述或取消不产生额外绘图请求 %s', async (input) => {
+  const out = await run(input, ['可以先列出步骤。', '不应调用'])
+  expect(out.calls).toBe(1)
+  expect(out.transactions).toBe(0)
+})
+
+it.each([
+  [['3-1'], '周三 20:00'],
+  [['2-0'], '星期列缺失'],
+  [['0-0'], '时段表头缺失'],
+  [Array.from({ length: 8 }, (_, i) => i + '-1'), '时间段缺失 20:00'],
+] as const)('计划挪动健身但仅删除周表对象 %j', (removed, expected) => {
+  const weekly = ['时段', '周一', '周二', '周三', '周四', '周五', '周六', '周日'].flatMap(
+    (title, x) =>
+      [title, x === 0 ? '20:00 晚间' : '健身', x === 0 ? '21:00 休息' : '休息'].map((text, y) => ({
+        ...card(x + '-' + y, text),
+        position: { x: x * 180, y: y * 80 },
+      })),
+  )
+  const missing = new Set<string>(removed)
+  const after = weekly.filter((c) => !missing.has(c.id))
+  const input = '把周三的健身挪到周四'
+  expect(verify(input, weekly, after)).toContain(expected)
+  expect(
+    verify(input, [...after, { ...card('extra', '表外'), position: { x: -500, y: 80 } }], after),
+  ).not.toContain(expected)
 })

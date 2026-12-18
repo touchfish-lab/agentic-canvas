@@ -114,3 +114,19 @@ it.each([
   expect(out.text).toContain('本轮未改变画布')
   expect(out.text).not.toContain('预算现在')
 })
+
+it.each([
+  'V2回归01',
+  'V2拓展12',
+  'V2拓展15',
+  'V2日常22',
+  'V2日常25',
+  'V2日常31',
+  'V3新增05',
+  'V3新增08',
+])('%s 原始绘制命令只读后有一次补做机会', async (scene) => {
+  const prompt = scenarios.find((s) => s.scene === scene)!.prompts[0]!
+  const out = await run(prompt, '已完成。')
+  expect(out.requests).toBe(3)
+  expect(out.text).toContain('本轮未改变画布')
+})

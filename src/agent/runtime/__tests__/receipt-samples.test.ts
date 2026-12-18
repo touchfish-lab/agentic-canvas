@@ -53,7 +53,8 @@ function replayRound(file: string, store: ReturnType<typeof createCanvasStore>) 
       episode: file,
       hlc: { physical: 1, counter: ++order },
     }
-    store.applyTransaction(tx)
+    const applied = store.applyTransaction(tx)
+    if (origin === 'agent') receipt.captureCommit(tx, applied.affectedIds)
     return tx
   }
   if (Object.keys(before).length) {
@@ -104,7 +105,20 @@ function replayRound(file: string, store: ReturnType<typeof createCanvasStore>) 
     })
   }
   const finish = () => receipt.finish(sample.reply)
-  return { sample, damage, finish }
+  function remove(ids: string[]) {
+    const transaction = apply(
+      'remove-' + order,
+      ids.map((elementId) => ({ kind: 'delete', elementId })),
+    )
+    receipt.record({
+      toolName: 'delete_elements',
+      callId: transaction.id,
+      ok: true,
+      affectedIds: ids,
+      transaction,
+    })
+  }
+  return { sample, damage, finish, remove }
 }
 
 it('回放清单含 #358 指定的八组原话全部轮次和额外的 V2回归08', () => {
@@ -172,4 +186,55 @@ it.each([1, 2])('第 %i 轮组织图核对公司人数而不重复累计部门',
   const { damage, finish } = replay('V3新增08-' + n + '.json')
   damage(/创业公司组织架构/u, (t) => t.replaceAll('40', '44'))
   expect(finish().text).toContain('卡片合计 40 人')
+})
+
+it.each([
+  ['V3新增05-2.json', /^Lint/u, /Container security scan/u],
+  ['V3新增05-2.json', /Container security scan/u, /Build Docker/u],
+  ['V2回归08-2.json', /^W5/u, /^W7/u],
+  ['V2回归08-2.json', /^W7/u, /^W9/u],
+  ['V2拓展12-2.json', /^users/u, /^audit_logs/u],
+])('%s 从存档删除 %s → %s 不能报链路完整', (file, source, target) => {
+  const { sample, remove, finish } = replay(file)
+  const label = (id: string) => {
+    const e = sample.elements[id]
+    return e && 'text' in e ? (e.text ?? '') : ''
+  }
+  const edge = Object.values(sample.elements).find(
+    (e) => e.type === 'connector' && source.test(label(e.fromId)) && target.test(label(e.toId)),
+  )
+  if (!edge) throw Error('未找到待破坏的真实连线')
+  remove([edge.id])
+  const result = finish()
+  expect(result.text).toMatch(/插入节点.*缺少|users → audit_logs 关联/u)
+  if (sample.tools.some((t) => !t.ok)) expect(result.repair).toBeUndefined()
+})
+
+it('V2日常22 多笔提交中保险数字有误，不能靠其他预算数字证明落实', () => {
+  const { sample, damage, finish } = replay('V2日常22-2.json')
+  const labels = Object.values(sample.elements).filter(
+    (e) => 'text' in e && /保险.*(?<!\d)2,000/u.test(e.text ?? ''),
+  )
+  expect(labels.length).toBeGreaterThan(0)
+  for (let i = 0; i < labels.length; i++)
+    damage(/保险.*(?<!\d)2,000/u, (t) => t.replaceAll('2,000', '12,000'))
+  expect(finish().text).toContain('保险金额 2000')
+})
+
+it('V2日常25 整列标题消失也要指出具体缺失的时态', () => {
+  const { damage, finish } = replay('V2日常25-2.json')
+  damage(/^🟡 一般过去时/u)
+  expect(finish().text).toContain('一般过去时的中英短例句')
+})
+it('V2日常31 整行包括七个活动一起丢失时比较原排期', () => {
+  const { sample, remove, finish } = replay('V2日常31-2.json')
+  const cells = Object.values(sample.elements)
+  const axis = cells.find((e) => 'text' in e && e.text?.startsWith('20:00 主课'))
+  if (!axis) throw Error('没有 20:00 行')
+  const row = cells.filter(
+    (e) => Math.abs(e.position.y + e.size.height / 2 - axis.position.y - axis.size.height / 2) < 4,
+  )
+  expect(row).toHaveLength(8)
+  remove(row.map((e) => e.id))
+  expect(finish().text).toContain('时间段缺失 20:00')
 })

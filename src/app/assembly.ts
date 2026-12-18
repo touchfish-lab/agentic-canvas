@@ -157,6 +157,12 @@ export function createAppAssembly(
       if (anchor === undefined) episodeDocuments.set(episode, current)
       try {
         const applied = store.applyTransaction(transaction)
+        // 同步订阅者可能在 apply 返回前再次写入，不能把其结果当作本次工具快照。
+        if (
+          runtime instanceof ProviderRuntime &&
+          store.getSnapshot().transactions.at(-1) === transaction
+        )
+          runtime.captureCanvasCommit(transaction, applied.affectedIds)
         episodeDocuments.set(episode, store.getDocument())
         if (episodeDocuments.size > MAX_TEMP_ID_SCOPES) {
           const oldestEpisode = episodeDocuments.keys().next().value

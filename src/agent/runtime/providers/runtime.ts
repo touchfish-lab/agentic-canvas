@@ -1,6 +1,7 @@
 /** 通用 provider Runtime:在 adapter 之上实现 tool-call ↔ resume 循环和多轮消息。 */
 
 import { EditReceipt } from '../../quality/edit-receipt'
+import type { AttributedTransaction } from '../../../shared/transaction'
 import type { CanvasDocument } from '../../../shared/element'
 import { normalizeUserInput } from '../../userInput'
 import type {
@@ -215,6 +216,10 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private repair?: string
   setCanvasReader(read: () => CanvasDocument) {
     this.readCanvas = read
+  }
+
+  captureCanvasCommit(tx: AttributedTransaction, affectedIds: readonly string[]) {
+    this.receipt?.captureCommit(tx, affectedIds)
   }
 
   beginTurn(input: ConversationInput): string {

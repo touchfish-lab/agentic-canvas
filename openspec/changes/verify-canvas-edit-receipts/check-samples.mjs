@@ -5,6 +5,7 @@ import {resolve} from 'node:path'
 execFileSync(process.execPath, [
   resolve('node_modules/vitest/vitest.mjs'), 'run',
   'src/agent/runtime/__tests__/receipt-samples.test.ts',
+  'src/agent/runtime/__tests__/receipt-commit.test.ts',
   'src/agent/runtime/__tests__/receipt-prompts.test.ts',
   'src/agent/runtime/__tests__/verified-receipts.test.ts',
 ],{stdio:'inherit'})
