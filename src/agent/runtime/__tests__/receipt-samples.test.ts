@@ -238,3 +238,42 @@ it('V2日常31 整行包括七个活动一起丢失时比较原排期', () => {
   remove(row.map((e) => e.id))
   expect(finish().text).toContain('时间段缺失 20:00')
 })
+it('复核：V3新增08增长组断联且总数不符', () => {
+  const { sample, damage, remove, finish } = replay('V3新增08-2.json')
+  damage(/^CFO · 6 人/u, () => 'CFO · 16 人')
+  const growth = Object.values(sample.elements).find(
+    (e) => 'text' in e && e.text?.startsWith('增长与市场组'),
+  )
+  const link = Object.values(sample.elements).find(
+    (e) => e.type === 'connector' && e.toId === growth!.id,
+  )
+  remove([link!.id])
+  const result = finish()
+  expect(result.text).toContain('未核实')
+})
+it('复核：V2日常25只留下三时态名称', () => {
+  const { damage, finish } = replay('V2日常25-2.json')
+  damage(/记一句：/u, () => '口诀：一般过去、现在完成、过去完成（待补充）')
+  const result = finish()
+  expect(result.text).toContain('三时态口诀')
+})
+
+it('复核：只修改 CFO 人数而保持组织连线', () => {
+  const { damage, finish } = replay('V3新增08-2.json')
+  damage(/^CFO · 6 人/u, () => 'CFO · 16 人')
+  expect(finish().text).toContain('卡片合计 50 人')
+})
+it.each([
+  '口诀：一般过去时 did，过去完成时 had done，现在完成时 have done',
+  '口诀：did 待补内容，have done 待补内容，had done 待补内容',
+])('重复形式和占位不能替代释义 %s', (note) => {
+  const { damage, finish } = replay('V2日常25-2.json')
+  damage(/记一句：/u, () => note)
+  expect(finish().text).toContain('三时态口诀')
+})
+it('保留汇报树但调错部门时报告目标缺失', () => {
+  const { damage, finish } = replay('V3新增08-2.json')
+  damage(/^CPO · 11 人/u, () => '临时部门 · 11 人')
+  const result = finish()
+  expect(result.text).toContain('汇报')
+})

@@ -28,7 +28,7 @@ function requestClauses(input: string) {
 }
 
 function consultation(clause: string) {
-  const subject = clause.replace(/^(?:请问|请)?(?:能不能|能否|可以|能)?(?:帮我|给我)?/u, '')
+  const subject = subjectOf(clause)
   if (/^(?:把|将).+(?:写[入进在到]|标红|移到|放进)/u.test(subject)) return false
   return (
     /^(?:只(?:说|分析|解释|建议)|讲讲|说说|介绍|讲解|解读|说明|解释|分析|概括|梳理|看看|查找|查询|汇总|等待|how (?:to|can|do))/iu.test(
@@ -52,54 +52,136 @@ function drawCommand(clause: string) {
   )
 }
 
-// 后置撤回也生效。局部禁令（如“不要改标题”）仍按分句处理。
-function cancelsDrawing(clause: string) {
-  return /^(?:请)?(?:暂时|暂|先)?(?:算了|取消|只(?:要|给|提供)(?:文字|建议|方案)|(?:不要|别|不用|无需|禁止|严禁)(?:再)?(?:动手|操作|执行|落图|直接落图|画(?:图)?了?$|(?:改|修改|改动)(?:图|画布)了?$))|\b(?:do not|don't) (?:edit|draw|modify)\b/iu.test(
-    clause,
+// 语言层只负责把输入归入一种请求。后续是否可以重试、提交、结算由轮次状态决定。
+export type ReceiptIntent = 'hold' | 'query' | 'command' | 'edit' | 'conversation'
+
+function subjectOf(clause: string) {
+  return clause.replace(/^(?:并)?(?:请问|请)?(?:能不能|能否|可以|能)?(?:帮我|给我)?/u, '')
+}
+
+const canvasTerm =
+  /画|图|白板|卡片|分支|节点|便签|元素|连线|流程|布局|矩阵|清单|排布|标成|连到|转成|整理|改一下|加进|上色|排一张|\b(?:canvas|draw|diagram)\b/iu
+const instruction =
+  /^(?:把|将)|加上|添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|改出来|补上|补充|补全|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|加进|转成|排一张|标成重点|标出|标红|调到|连起来|统一成同一种样式|绘制|生成|画一|画个|(?:帮我|给我|请)画|\b(?:add|insert|delete|replace|move|reconnect)\b/iu
+
+type Clause =
+  | { kind: 'wait' | 'query' | 'description' }
+  | { kind: 'forbid'; subject: string }
+  | { kind: 'command'; subject: string }
+  | { kind: 'edit'; subject: string }
+
+// 否定约束作用于对象。没有局部对象时禁止整轮提交，不能从另外一句推断已获同意。
+function restriction(body: string): Clause {
+  const denial = body.match(prohibition)!
+  const action = body
+    .slice(denial.index! + denial[0].length)
+    .trim()
+    .replace(/^(?:再|擅自|帮我)?(?:在(?:图|画布)上)?(?:直接)?/u, '')
+  const verb = [
+    '修改',
+    '改动',
+    '改',
+    '移动',
+    '动手',
+    '动',
+    '删除',
+    '编辑',
+    '画图',
+    '画',
+    '落图',
+    '执行',
+    '操作',
+    'edit',
+    'draw',
+    'modify',
+  ].find((v) => action.toLowerCase().startsWith(v))
+  // 描述内容或排版的局部限制不撤回其他独立的任务。
+  if (!verb) return { kind: 'forbid', subject: action }
+  const subject = action.slice(verb.length).replace(/了$/u, '').trim()
+  if (
+    !subject ||
+    ['图', '画布', '白板'].includes(subject) ||
+    ['执行', '操作', 'edit', 'draw', 'modify'].includes(verb)
+  )
+    return { kind: 'wait' }
+  return { kind: 'forbid', subject }
+}
+
+// 仅识别作用在当前请求上的条件，引用内容已在分句时移除。
+function requiresConfirmation(body: string) {
+  const gates = ['确认', '同意', '审核', '批准', '许可']
+  const conditional = [
+    '等我',
+    '待我',
+    '我说',
+    '经过我',
+    '让我',
+    '向我',
+    '给我',
+    '先',
+    '之后',
+    '后再',
+    '之前',
+    '前先',
+  ]
+  return (
+    body.startsWith('等我') ||
+    body.startsWith('待我') ||
+    (body.includes('我说') && body.includes('再')) ||
+    (gates.some((g) => body.includes(g)) && conditional.some((c) => body.includes(c)))
   )
 }
 
-export function classifyRequest(input: string) {
-  const clauses = requestClauses(input)
-  // 禁令出现在操作对象中（如「添加禁止访问的示意」）时仍需核实，但不放宽补做。
-  const actionable = clauses.filter(
-    (s) =>
-      !consultation(s) &&
-      (!prohibition.test(s) ||
-        /^(?:请|帮我)?(?:在(?:画布|图)上)?(?:加上|添加|标出|画一|绘制|生成)/u.test(s)),
-  )
-  const cancelled = clauses.some(cancelsDrawing)
-  const explicit =
-    !cancelled &&
-    actionable.some(
-      (s) =>
-        !prohibition.test(s) &&
-        ((drawCommand(s) && !/[?？]/u.test(input)) ||
-          /(?:在|到)(?:画布|图)上(?:直接)?(?:改|画|标|补|写|圈出|高亮)|直接落图|落实到(?:画布|图)上/u.test(
-            s,
-          ) ||
-          (/^(?:请|帮我|请帮我)?把[^？?]+(?:调到|改成|改为)\s*\d+\s*(?:元)?$/u.test(s) &&
-            !/[？?]/u.test(input))),
+function classifyClause(clause: string, question: boolean): Clause {
+  const body = subjectOf(clause)
+  if (requiresConfirmation(body)) return { kind: 'wait' }
+  if (consultation(clause) || body.startsWith('先告诉我')) return { kind: 'query' }
+  if (prohibition.test(body)) {
+    // 禁令是要绘制的内容时仍核验，不能仅凭它发起补写。
+    if (/^(?:在(?:画布|图)上)?(?:加上|添加|标出|画一|绘制|生成)/u.test(body))
+      return { kind: 'edit', subject: body }
+    return restriction(body)
+  }
+  const head = body.replace(/^(?:暂时|暂|先)/u, '')
+  if (
+    ['取消', '算了', '暂停', '停止', '只要文字', '只给建议', '只给方案'].some((word) =>
+      head.startsWith(word),
     )
-  // 疑问词可能是待写入的正文或卡片标识，不能覆盖同句的编辑谓语。
-  const editing = actionable.some((s) =>
-    /加上|添加|新增|增加|插入|删除|调整|修改|重连|替换|改接|改为|改成|改出来|补上|补充|补全|挪到|只留|精简|换成|顺延|汇报线|重新理顺|统一样式|加进|转成|排一张|标成重点|标出|标红|调到|连起来|统一成同一种样式|绘制|生成|画一|画个|(?:帮我|给我|请)画|(?:把|将).+(?:放进|移到|写[入进在到])|\b(?:add|insert|delete|replace|move|reconnect)\b/iu.test(
-      s,
-    ),
   )
-  const canvasTerm =
-    /画|图|白板|卡片|分支|节点|便签|元素|连线|流程|布局|矩阵|清单|排布|标成|连到|转成|整理|改一下|加进|上色|排一张|\b(?:canvas|draw|diagram)\b/iu
-  const canvas = canvasTerm.test(input)
-  const plainText = !editing && !explicit && !canvas
-  const readOnly =
-    !explicit &&
-    !editing &&
-    ((actionable.length < clauses.length && !actionable.some((s) => canvasTerm.test(s))) ||
-      (canvas && /[？?]$|谁|哪(?:个|条|些|里|一)|是啥|什么含义|有何作用/u.test(input.trim())) ||
-      /^(?:请问|请|帮我)?能否|(?:有什么|有哪些|有几|有多少|是什么|为什么|在哪里|怎么用|可以吗)[^，。！？?]{0,16}[?？]?$/u.test(
-        input.trim(),
-      ))
-  return { explicit, plainText, readOnly, cancelled }
+    return { kind: 'wait' }
+  const placement = body.match(
+    /^(?:在(?:画布|图)上(?:直接)?(?:改|画|标|补|写|圈出|高亮)|直接落图|落实到(?:画布|图)上)/u,
+  )
+  if (placement) {
+    if (clause.startsWith('请问')) return { kind: 'query' }
+    const subject = body.slice(placement[0].length)
+    if (['什么', '几步', '是否', '为什么', '需要', '之前'].some((key) => subject.includes(key)))
+      return { kind: 'query' }
+    return { kind: subject.endsWith('吗') || subject.endsWith('呢') ? 'edit' : 'command', subject }
+  }
+  if (!question && (drawCommand(clause) || /^把.+(?:调到|改成|改为)\s*\d+\s*(?:元)?$/u.test(body)))
+    return { kind: 'command', subject: body }
+  if (instruction.test(body)) return { kind: 'edit', subject: body }
+  if (
+    /谁|哪(?:个|条|些|里|一)|是啥|什么含义|有何作用|有什么|有哪些|有几|有多少|是什么|为什么|在哪里|怎么用|代表什么/u.test(
+      body,
+    )
+  )
+    return { kind: 'query' }
+  return canvasTerm.test(body) ? { kind: 'edit', subject: body } : { kind: 'description' }
+}
+
+export function classifyRequest(input: string): ReceiptIntent {
+  const question = /[?？]/u.test(input)
+  const clauses = requestClauses(input).map((s) => classifyClause(s, question))
+  const edits = clauses.filter((c) => c.kind === 'command' || c.kind === 'edit')
+  const bans = clauses.filter((c) => c.kind === 'forbid')
+  const waiting = clauses.some((c) => c.kind === 'wait')
+  const query = clauses.some((c) => c.kind === 'query')
+  if (!edits.length) return query || waiting || bans.length ? 'query' : 'conversation'
+  const conflicts = bans.some((b) => b.subject && edits.some((e) => e.subject.includes(b.subject)))
+  if (waiting || conflicts) return 'hold'
+  return edits.some((c) => c.kind === 'command') ? 'command' : 'edit'
 }
 
 export function claimsEdit(text: string) {
@@ -111,7 +193,7 @@ export function claimsEdit(text: string) {
 export function isClarification(s: string) {
   // 要求选择具体参数时可以含有「都放到」等动词，不能把完成声明一起复述。
   if (/^(?:请问)?(?:改好|调整好|更新好|画好)了多少[？?]$/u.test(s)) return true
-  if (claimsEdit(s) || /已(?:经)?被/u.test(s)) return false
+  if (s.includes('已') || claimsEdit(s)) return false
   if (
     /^(?:请问)?(?:要|需要|应该|请|将|把|目标|具体|预算|金额|哪个|哪条|哪些|哪一)/u.test(s) &&
     /哪里|哪[个条些一组]|多少|什么|何时|还是.+/u.test(s) &&

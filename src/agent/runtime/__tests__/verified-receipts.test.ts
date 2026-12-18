@@ -984,3 +984,241 @@ it.each([
     verify(input, [...after, { ...card('extra', '表外'), position: { x: -500, y: 80 } }], after),
   ).not.toContain(expected)
 })
+const creation = {
+  elements: [
+    {
+      kind: 'text',
+      tempId: 'tmp-check',
+      text: '预算 2000',
+      position: { x: 10, y: 10 },
+      size: { width: 120, height: 60 },
+    },
+  ],
+}
+it.each([
+  ['能把图里的旧节点删掉吗？', '已删除旧节点。'],
+  ['请把图里的这个框变成蓝色，可以吗？', '已把框改为蓝色。'],
+  ['可以帮我把这张便签移到右边吗？', '已移到右边。'],
+])('复核：编辑零写入 %s', async (prompt, reply) => {
+  const out = await run(prompt, [reply, reply])
+  expect(out.transactions).toBe(0)
+  expect(out.text).not.toContain(reply)
+})
+it.each([
+  '在图上改预算，先别动',
+  '直接落图，先别动手，等我确认',
+  '在图上改预算，等我确认后再改',
+  '先告诉我在图上改预算需要什么权限？',
+])('复核：没有立即执行授权 %s', async (prompt) => {
+  const out = await run(prompt, ['好的，我会等你确认。', creation, '已完成'])
+  expect(out).toMatchObject({ calls: 1, transactions: 0 })
+})
+it('复核：最后一步已经写入但无总结', async () => {
+  const out = await run('在图上改预算', ['已完成。', creation], 2)
+  expect(out.transactions).toBe(1)
+  expect(out.text).toContain('新增「预算 2000」')
+})
+it('复核：运行中撤回授权', async () => {
+  const store = createCanvasStore()
+  const requests: { steered: boolean; repair: boolean }[] = []
+  let steered = false
+  const { panelDeps } = createAppAssembly(store, {
+    runtimeProvider: createOpenAICompatibleProvider({
+      fetchImpl: async (_, init) => {
+        const m = JSON.parse(String(init?.body)).messages as { role: string; content: string }[]
+        requests.push({
+          steered: JSON.stringify(m).includes('不要再修改画布'),
+          repair: m.some((x) => x.role === 'system' && x.content.includes('核查项包括')),
+        })
+        const delta =
+          requests.length === 1
+            ? {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'q',
+                    type: 'function',
+                    function: { name: 'inspect_canvas', arguments: '{}' },
+                  },
+                ],
+              }
+            : { content: '已经停止，等待确认。' }
+        return new Response(
+          'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\ndata: [DONE]\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        )
+      },
+    }),
+  })
+  const harness = new AgentHarness({ ...panelDeps, maxSteps: 5 })
+  for await (const event of harness.send('在图上改预算')) {
+    if (event.kind === 'request' && !steered) {
+      steered = harness.steer('不要再修改画布，只解释预算。')
+    }
+  }
+
+  expect(steered).toBe(true)
+  expect(requests.some((r) => r.steered)).toBe(true)
+  expect(requests.some((x) => x.steered && x.repair)).toBe(false)
+})
+it('复核：插入错误目标', () => {
+  const a = card('a', 'Lint'),
+    b = card('b', 'Build Docker image'),
+    c = card('c', 'Deploy'),
+    old = edge('ab', 'a', 'b')
+  const text = verify(
+    'Add a container security scan stage right before the Docker build, and keep everything aligned.',
+    [a, b, c, old, edge('bc', 'b', 'c')],
+    [
+      a,
+      b,
+      c,
+      old,
+      card('scan', 'Container security scan'),
+      edge('bs', 'b', 'scan'),
+      edge('sc', 'scan', 'c'),
+    ],
+  )
+  expect(text).toContain('未核实')
+})
+
+it('复核：预算足够时保留补做后的真实回执', async () => {
+  const out = await run('在图上改预算', ['已完成。', creation, '已完成。'], 3)
+  expect(out.transactions).toBe(1)
+  expect(out.text).toContain('新增「预算 2000」')
+})
+
+it('复核：扫描确实落在构建前', () => {
+  const a = card('a', 'Lint'),
+    b = card('b', 'Build Docker image'),
+    c = card('c', 'Deploy'),
+    next = edge('bc', 'b', 'c')
+  const text = verify(
+    'Add a container security scan stage right before the Docker build, and keep everything aligned.',
+    [a, b, c, edge('ab', 'a', 'b'), next],
+    [
+      a,
+      b,
+      c,
+      next,
+      card('scan', 'Container security scan'),
+      edge('as', 'a', 'scan'),
+      edge('sb', 'scan', 'b'),
+    ],
+  )
+  expect(text).not.toContain('未核实')
+})
+
+it('复核：已有提交后补做服务失败也要留下回执', async () => {
+  const out = await run('把预算改成 3000', [creation, '已完成。'])
+  expect(out.calls).toBe(3)
+  expect(out.transactions).toBe(1)
+  expect(out.text).toContain('新增「预算 2000」')
+})
+
+it.each([
+  '请问能不能把图上的旧节点删掉？',
+  '请问可以把这张卡改成蓝色吗？',
+  '能否把这个框挪到最右边？',
+])('礼貌问句不改变操作核验 %s', async (input) => {
+  const result = await run(input, ['已按要求处理好了。'])
+  expect(result.transactions).toBe(0)
+  expect(result.text).toContain('本轮未改变画布')
+})
+it.each(['我已经将预算调整到多少元？', '请告诉我已将预算移到哪个节点？'])(
+  '有已然陈述时不复述未经核实的整句 %s',
+  async (reply) => {
+    const result = await run('在图上改预算', [reply, reply])
+    expect(result.text).not.toContain(reply)
+  },
+)
+it('目标歧义不凭任意同名构建节点发起补做', () => {
+  const before = [
+    card('lint', 'Lint'),
+    card('build', 'Build'),
+    card('build2', 'Build'),
+    edge('lb', 'lint', 'build'),
+  ]
+  const doc = { ...createEmptyCanvasDocument(), elements: elements(before) }
+  const r = new EditReceipt('Add a scan stage right before build', () => doc)
+  const verdict = r.finish('完成了。')
+  expect(verdict.text).toContain('无法唯一定位')
+  expect(verdict.repair).toBeUndefined()
+})
+it('在指定节点之间插入时，即使别处有正确的新路径也不能充数', () => {
+  const original = [card('a', '甲'), card('b', '乙'), card('c', '丙'), edge('ab', 'a', 'b')]
+  const text = verify(
+    '在「甲」和「乙」之间插入「校验」',
+    [...original, edge('bc', 'b', 'c')],
+    [...original, card('x', '校验'), edge('bx', 'b', 'x'), edge('xc', 'x', 'c')],
+  )
+  expect(text).toContain('绕过插入节点')
+})
+it('组织图失去声明总数时不能把证据不足视为通过', () => {
+  const nodes = [
+    card('t', '组织架构 40 人'),
+    card('a', 'CEO 1 人'),
+    card('b', '团队 39 人'),
+    edge('ab', 'a', 'b'),
+  ]
+  const result = verify('调整组织架构', nodes, nodes.slice(1))
+  expect(result).toContain('无法核实人数')
+})
+
+it('指定扫描是构建的直接前置节点，任何新建旁路均不能跳过扫描', () => {
+  const a = card('a', 'Lint'),
+    b = card('b', 'Build Docker image'),
+    scan = card('scan', 'Container security scan')
+  const input =
+    'Add a container security scan stage right before the Docker build, and keep everything aligned.'
+  const base = [a, b, edge('old', 'a', 'b')]
+  const inserted = [a, b, scan, edge('as', 'a', 'scan'), edge('sb', 'scan', 'b')]
+  expect(verify(input, base, inserted)).not.toContain('未核实')
+  const bypass = [
+    ...inserted,
+    card('other', 'Cache'),
+    edge('ao', 'a', 'other'),
+    edge('ob', 'other', 'b'),
+  ]
+  expect(verify(input, base, bypass)).toContain('绕过')
+})
+
+it('校验插入位置不能沿用已改名且失去原业务含义的目标 ID', () => {
+  const a = card('a', 'Lint'),
+    b = card('b', 'Build Docker image')
+  const result = verify(
+    'Add a scan stage right before build',
+    [a, b, edge('ab', 'a', 'b')],
+    [a, card('b', 'Deploy'), card('s', 'Scan'), edge('as', 'a', 's'), edge('sb', 's', 'b')],
+  )
+  expect(result).toContain('未核实')
+})
+
+// a、b 为原前驱，s 为扫描，c 为构建。x、y 可形成旁路和回环，z 仅有无关自环。
+// 预期由这个固定拓扑的布尔条件给出，不复用被测代码的路径搜索。
+it('穷举两条原依赖和可选旁路的 4096 种有向图', () => {
+  const old = [card('a', 'Lint'), card('b', 'Unit tests'), card('c', 'Build Docker image')]
+  const start = [...old, edge('ac', 'a', 'c'), edge('bc', 'b', 'c')]
+  const nodes = [
+    ...old,
+    card('s', 'Container security scan'),
+    card('x', 'Cache'),
+    card('y', 'Test'),
+    card('z', 'Log'),
+  ]
+  const pairs = ['as', 'bs', 'sc', 'ac', 'bc', 'ax', 'bx', 'xy', 'yx', 'xc', 'yc', 'zz']
+  const input =
+    'Add a container security scan stage right before the Docker build, and keep everything aligned.'
+  let accepted = 0
+  for (let mask = 0; mask < 2 ** pairs.length; mask++) {
+    const links = pairs.filter((_, n) => mask & (1 << n))
+    const has = (id: string) => links.includes(id)
+    const viaCache = (has('ax') || has('bx')) && (has('xc') || (has('xy') && has('yc')))
+    const expected = has('as') && has('bs') && has('sc') && !has('ac') && !has('bc') && !viaCache
+    const end = [...nodes, ...links.map((id) => edge(id, id[0]!, id[1]!))]
+    const ok = !verify(input, start, end).includes('未完成或未核实')
+    if (ok !== expected) throw Error('判定与拓扑不符，边为 ' + links.join('、'))
+    if (ok) accepted++
+  }
+  expect(accepted).toBe(68)
+})

@@ -185,6 +185,8 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   injectSteer(text: string): void {
     const content = normalizeUserInput(text)
     if (!this.active || content === '') return
+    // turn-started 也可以排队，此时 beginTurn 还未创建回执。
+    this.onSteerQueued(content)
     const formatted = `${LIVE_STEER_PREFIX} ${content}`
     // 连续多条实时纠偏合并为单条 user 消息，避免严格交替协议（如 deepseek-reasoner / Anthropic）报 400
     const last = this.messages.at(-1)
@@ -216,6 +218,21 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private repair?: string
   setCanvasReader(read: () => CanvasDocument) {
     this.readCanvas = read
+  }
+
+  onSteerQueued(text: string) {
+    this.repair = undefined
+    this.receipt?.steer(text)
+  }
+
+  get allowsCanvasWrite() {
+    return this.receipt?.allowsWrite ?? true
+  }
+
+  settleReceipt() {
+    const text = this.receipt?.settle()
+    if (text) this.messages.push({ role: 'assistant', content: text })
+    return text
   }
 
   captureCanvasCommit(tx: AttributedTransaction, affectedIds: readonly string[]) {
@@ -497,13 +514,10 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
       }
 
       let text = textChunks.join('')
-      // 已知是工具混排步骤后，保留原有分片、正文与历史配对。
       if (verification && calls.length) {
-        const progress = verification.progress(text)
-        for (const chunk of progress === text ? textChunks : [progress]) {
-          if (chunk) yield { kind: 'text-delta', text: chunk }
-        }
-        text = progress
+        const count = verification.progress(text)
+        text = count || (text && verification.allowsWrite ? '正在核对修改。' : '')
+        if (text) yield { kind: 'text-delta', text }
       }
       this.repair = undefined
       if (calls.length === 0) {
@@ -514,7 +528,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
             yield {
               kind: 'step-done',
               hasToolCalls: false,
-              repair: { instruction: verdict.repair, fallback: verdict.text },
+              repair: verdict.repair,
             }
             return
           }

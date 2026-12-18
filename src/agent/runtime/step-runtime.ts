@@ -37,7 +37,7 @@ export type StepStreamEvent =
   | {
       readonly kind: 'step-done'
       readonly hasToolCalls: boolean
-      readonly repair?: { instruction: string; fallback: string }
+      readonly repair?: string
     }
 
 export interface SteppableRuntime {
@@ -47,5 +47,9 @@ export interface SteppableRuntime {
   resume(callId: string, result: ToolExecutionResult): void
   /** 可选实时纠偏注入：在下一步 prepareStep 前将用户中途补充说明追加到推理消息流。 */
   injectSteer?(text: string): void
+  /** 排队时立即让旧请求的写入约束生效，不必等下一次模型调用。 */
+  onSteerQueued?(text: string): void
+  /** 终止时只消费尚未展示的回执，不调用模型。 */
+  settleReceipt?(): string | undefined
   endTurn(): void
 }

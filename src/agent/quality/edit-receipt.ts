@@ -4,7 +4,12 @@ import type { AttributedTransaction } from '../../shared/transaction'
 import { instructionWithoutReference } from '../referenceAttachment'
 
 import { contentGaps, differences } from './receipt-facts'
-import { claimsEdit, classifyRequest, isClarification } from './receipt-language'
+import {
+  claimsEdit,
+  classifyRequest,
+  isClarification,
+  type ReceiptIntent,
+} from './receipt-language'
 
 function matchesCount(s: string, doc: CanvasDocument) {
   const count = s.trim().match(/^画布(?:目前|上)?(?:共)?有\s*(\d+)\s*个元素[。.]?$/u)
@@ -12,30 +17,45 @@ function matchesCount(s: string, doc: CanvasDocument) {
 }
 
 export class EditReceipt {
-  private readonly readOnly: boolean
-  private readonly plainText: boolean
+  private intent: ReceiptIntent
   private unverified = false
+  private retry: 'available' | 'sent' | 'revoked' = 'available'
+  private pending = false
+
+  // 工具混排只允许可复算的完整计数。一般进度由应用自己生成，不转述模型正文。
   progress(text: string) {
-    // 仅放行能从当前快照直接核对的数量陈述，不能混入未提交的改动。
-    const safeProgress = (s: string) => {
-      if (matchesCount(s, this.read())) return true
-      return /^\s*(?:正在|我先|接下来|准备|稍等|checking\b)/iu.test(s) && !claimsEdit(s)
-    }
+    const doc = this.read()
     return text
       .split(/(?<=[。！？?])|(?<=\n)/u)
-      .filter(safeProgress)
+      .filter((s) => matchesCount(s, doc))
       .join('')
   }
+
+  steer(text: string) {
+    this.retry = 'revoked'
+    const next = classifyRequest(instructionWithoutReference(text))
+    // 既有修改仍须结算。撤回是本轮的终止约束，普通补充说明不能重新授权。
+    if (next === 'query' || next === 'hold') this.intent = 'hold'
+    else if (this.intent !== 'hold' && (next === 'command' || next === 'edit')) this.intent = 'edit'
+  }
+
+  get allowsWrite() {
+    return this.intent !== 'hold' && this.intent !== 'query'
+  }
+
+  settle() {
+    if (!this.pending) return
+    this.retry = 'revoked'
+    return this.finish('').text
+  }
+
   private readonly ids = new Set<string>()
   private failed = false
   private writeFailed = false
   private replayed = false
   private readonly committed = new Map<string, CanvasElement | undefined>()
-  private corrected = false
   private readonly input: string
   private readonly before: CanvasDocument
-  private readonly explicit: boolean
-  private readonly cancelled: boolean
   constructor(
     input: string,
     private readonly read: () => CanvasDocument,
@@ -43,15 +63,11 @@ export class EditReceipt {
   ) {
     this.input = instructionWithoutReference(input)
     this.before = read()
-    const intent = classifyRequest(this.input)
-    this.explicit = intent.explicit
-    this.cancelled = intent.cancelled
-    this.plainText = intent.plainText
-    this.readOnly = intent.readOnly
+    this.intent = classifyRequest(this.input)
   }
   get verify() {
     return (
-      !this.readOnly ||
+      this.intent !== 'query' ||
       this.unverified ||
       this.writeFailed ||
       this.committed.size > 0 ||
@@ -70,6 +86,7 @@ export class EditReceipt {
       (this.episode && tx.episode !== this.episode)
     )
       return
+    this.pending = true
     this.observed.set(tx, new Set(affectedIds))
     const current = this.read()
     for (const id of affectedIds) {
@@ -106,11 +123,12 @@ export class EditReceipt {
     for (const id of actual) this.ids.add(id)
   }
   finish(reply: string) {
+    this.pending = false
     // 提交后工具或插件仍可能失败。既不能漏掉已经落库的操作，也不能假定整个请求成功。
     for (const id of this.committed.keys()) this.ids.add(id)
     if (
       !this.verify ||
-      (this.plainText &&
+      (this.intent === 'conversation' &&
         !this.ids.size &&
         !this.writeFailed &&
         !this.unverified &&
@@ -130,13 +148,13 @@ export class EditReceipt {
       !this.replayed &&
       !this.unverified &&
       !this.failed &&
-      !this.plainText &&
+      this.intent !== 'conversation' &&
       after.elements === this.before.elements
     const scope = unchanged ? new Set(Object.keys(after.elements)) : live
-    const gaps =
+    const { missing: gaps, unknown } =
       changes.length || (unchanged && scope.size > 0)
         ? contentGaps(this.input, after, this.before, scope)
-        : []
+        : { missing: [], unknown: [] }
     if (live.size < this.ids.size) gaps.push('部分对象随后发生变化')
     if (this.ids.size && !changes.length) gaps.push('没有保留可核实的净改动')
     const parts = reply.split(/(?<=[。！？?，,])|\n/u).map((s) => s.trim())
@@ -151,26 +169,26 @@ export class EditReceipt {
     if (this.failed) gaps.push('有工具未成功，详见执行记录')
     let repair: string | undefined
     if (
-      !this.corrected &&
-      !this.cancelled &&
+      this.retry === 'available' &&
+      this.allowsWrite &&
       !this.failed &&
       !this.unverified &&
-      !this.readOnly &&
       !this.replayed &&
       !detail &&
       live.size === this.ids.size &&
+      !unknown.length &&
       gaps.length &&
-      ((this.explicit && unchanged) || changes.length > 0)
+      ((this.intent === 'command' && unchanged) || changes.length > 0)
     ) {
-      this.corrected = true
+      this.retry = 'sent'
+      this.pending = true
       repair =
         '请对照当前画布和用户原指令，只在原有授权范围内用画布工具补齐缺项，保留已完成的修改。若信息不足，只明确询问缺少的具体信息。核查项包括' +
-        gaps
-          .slice(0, 8)
-          .map((g) => (g.startsWith('原连线') ? '插入前后的原有连线是否需要改接' : g))
-          .join('、')
+        (unchanged
+          ? '尚未在画布上落实修改'
+          : '已写入内容与原要求不完全一致，请核对相关对象、数值与连接')
     }
-    gaps.push(...existingGaps.map((g) => '现有画布待核实：' + g))
+    gaps.push(...unknown, ...existingGaps.map((g) => '现有画布待核实：' + g))
     const clarification = detail ? '\n' + detail : ''
     const summary = changes.length
       ? '本轮实际改动\n' +

@@ -149,6 +149,9 @@ export function createAppAssembly(
   const episodeDocuments = new Map<string, ReturnType<CanvasStore['getDocument']>>()
   const storePortFor = (episode: string): ToolStorePort => ({
     apply: (transaction) => {
+      // 即使模型或审批中的工具在用户撤回之后返回，也不能落库。
+      if (runtime instanceof ProviderRuntime && !runtime.allowsCanvasWrite)
+        throw new ToolExecutionAbort('当前指令只允许查看，未提交画布修改')
       const current = store.getDocument()
       const anchor = episodeDocuments.get(episode)
       if (anchor !== undefined && anchor !== current) {

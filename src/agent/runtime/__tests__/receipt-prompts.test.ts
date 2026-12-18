@@ -130,3 +130,12 @@ it.each([
   expect(out.requests).toBe(3)
   expect(out.text).toContain('本轮未改变画布')
 })
+
+it.each(['正在核对，预算已被调整为 2000。', '正在查询，保险已经安排好了。'])(
+  '复核：只读工具混排进度不能发布完成声明 %s',
+  async (progress) => {
+    const out = await run('在图上改预算', '请提供预算金额。', progress)
+    expect(out.text).not.toContain(progress)
+    expect(out.text).toContain('请提供预算金额')
+  },
+)

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { agentSessionStorageKey } from '../../src/agent/session/storage'
 import { scenarios } from '../../src/agent/runtime/__tests__/receipt-fixtures'
 import type { CanvasDocument } from '../../src/shared/element'
 import type { AttributedTransaction } from '../../src/shared/transaction'
@@ -93,16 +94,18 @@ test('#358 明确改图时仅补做一次，真实事务和回复在刷新后仍
   expect(calls).toBe(3)
   expect(repairs).toBe(1)
   expect(sentFalseClaim).toBe(true)
+  // 刷新前后只展示应用生成的进度，模型夹带的未经核实的陈述也不能写进会话。
+  const unverified = /已删除旧预算|已完成删除|具体的改图|正在核对金额/u
   await expect(panel).toContainText('要改哪一组金额？')
-  await expect(panel).toContainText('正在核对金额。')
-  await expect(panel).not.toHaveText(/已删除旧预算|已完成删除|具体的改图/u)
+  await expect(panel).toContainText('正在核对修改。')
+  await expect(panel).not.toHaveText(unverified)
   await page.reload()
   await ensureRightDrawerOpen(page)
   await page.getByTestId('right-tab-agent').click()
   await expect(panel).toContainText('新增「年度保险 2000」')
   await expect(panel).toContainText('要改哪一组金额？')
-  await expect(panel).toContainText('正在核对金额。')
-  await expect(panel).not.toHaveText(/已删除旧预算|已完成删除|具体的改图/u)
+  await expect(panel).toContainText('正在核对修改。')
+  await expect(panel).not.toHaveText(unverified)
   await expect(panel.locator('.agent-text').last()).toHaveText(
     /本轮实际改动\s*• 新增「年度保险 2000」/u,
   )
@@ -110,7 +113,14 @@ test('#358 明确改图时仅补做一次，真实事务和回复在刷新后仍
     const value = JSON.parse(localStorage.getItem(key)!)
     return value.sessions.find((item: { id: string }) => item.id === value.activeId)
   }, SESSIONS_STORAGE_KEY)
-  expect(JSON.stringify(saved)).not.toMatch(/已删除旧预算|已完成删除|具体的改图/u)
+  const events = await page.evaluate(
+    (key) => localStorage.getItem(key),
+    agentSessionStorageKey(saved.id),
+  )
+  expect(events).toContain('正在核对修改。')
+  expect(events).toContain('新增「年度保险 2000」')
+  expect(events).not.toMatch(unverified)
+  expect(JSON.stringify(saved)).not.toMatch(unverified)
   expect(saved.transactions).toHaveLength(1)
   expect(saved.transactions[0].operations).toMatchObject([
     {
