@@ -1420,9 +1420,48 @@ it('同名纠正结果改名仍然有效，撤销后重新提示超限', async (
   receipt.record(rename)
   expect(store.getDocument().elements[scene.id]).toMatchObject({ title: '个人知识管理' })
   expect(receipt.hasRejectedMindmap).toBe(false)
+  store.applyTransaction({
+    id: 'manual-rename',
+    episode: 'manual',
+    origin: 'user',
+    actorId: 'user-local',
+    hlc: { physical: 10, counter: 0 },
+    operations: [{ kind: 'update', elementId: scene.id, patch: { title: '用户手动改名' } }],
+  })
+  expect(store.getDocument().elements[scene.id]).toMatchObject({ title: '用户手动改名' })
+  expect(receipt.hasRejectedMindmap).toBe(false)
+  const afterManual = receipt.finish('配色还需要调整吗？').text
+  expect(afterManual).toContain('配色还需要调整吗？')
+  expect(afterManual).toContain('部分对象随后发生变化')
+  expect(afterManual).not.toMatch(/用户手动改名|精简/u)
   store.reset(initial)
   expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
   expect(receipt.finish('完成').text).toContain('至少精简 2 个')
+})
+
+it.each(['请问标题字号要多大？', '请问预算是否调整？', '是否继续？', '配色还需要调整吗？'])(
+  '直接询问确认时等待答复，不自动补写 %s',
+  async (question) => {
+    const out = await run('画一张项目时间轴', [question])
+    expect(out).toMatchObject({ calls: 1, transactions: 0 })
+    expect(out.text).toContain(question)
+  },
+)
+
+it.each(['请问？', '？', '请告诉我，确认吗？', '请确认？'])('空问题不能取代补做 %s', (reply) => {
+  const doc = createEmptyCanvasDocument()
+  const out = new EditReceipt('在图上改预算', () => doc).finish(reply)
+  expect(out.repair).toBeDefined()
+  expect(out.text).not.toContain('？')
+})
+
+it('含问号的历史改动和引用标题不会抢占真实问题', () => {
+  const doc = createEmptyCanvasDocument()
+  const out = new EditReceipt('在图上改预算', () => doc).finish(
+    '• 原位修改「Canary metrics healthy?」\n卡片「是否上线？」\n标题字号要多大？',
+  )
+  expect(out.text).toContain('标题字号要多大？')
+  expect(out.text).not.toMatch(/Canary|是否上线/u)
 })
 
 it('工具回复中孤立的澄清前缀不能作为问题单独显示', () => {
@@ -1512,14 +1551,19 @@ function mismatchedTeam(question: string) {
   ])
 }
 
-it.each(['项目开始日期是哪天？', '项目什么时候开始？', '研发部门的项目什么时候开始？'])(
-  '人数冲突时保留与人数无关的具体日期问题 %s',
-  async (question) => {
-    const out = await mismatchedTeam('请告诉我，' + question)
-    expect(out.text).toContain('卡片合计 38 人')
-    expect(out.text).toContain(question)
-  },
-)
+it.each([
+  '项目开始日期是哪天？',
+  '项目什么时候开始？',
+  '研发部门的项目什么时候开始？',
+  '请问配色方案选哪个？',
+  '预算要调整到多少？',
+  '把标题放在哪里？',
+  '要修改哪张卡片？',
+])('人数冲突时保留独立的具体问题 %s', async (question) => {
+  const out = await mismatchedTeam('请告诉我，' + question)
+  expect(out.text).toContain('卡片合计 38 人')
+  expect(out.text).toContain(question)
+})
 
 it.each(['应当删掉两人吗？', '请问要再加两名员工吗？'])(
   '人数方向未确认时保留中性问题，不自动补写 %s',

@@ -390,10 +390,10 @@ function hasAffirmedAction(text: string, actions: RegExp, accept?: (after: strin
     const before = text.slice(0, match.index).trimEnd()
     const after = text.slice(match.index + match[0].length).trimStart()
     if (
-      /(?:禁止|禁用|不得|不能|不可|不许|不准|不允许|不再|无法|无需|不要|不|未|勿)(?:\s*(?:自动|手动|再次|继续|再|短信|验证码))*$/.test(
+      /(?:禁止|禁用|拒绝|停用|暂停|不得|不能|不可|不会|不许|不准|不允许|不再|无法|无需|不要|不|未|勿)(?:\s*(?:自动|手动|再次|继续|再|短信|验证码))*$/.test(
         before,
       ) ||
-      /\b(?:not(?: (?:allowed|permitted) to)?|never|no(?: more)?|disabled?|cannot|(?:do|ca)n['’]t|failed to)(?:\s+automatic(?:ally)?)?$/i.test(
+      /\b(?:not(?: (?:allowed|permitted) to)?|never|no(?: more)?|disabled?|reject|suspend|cannot|(?:do|ca)n['’]t|failed to)(?:\s+automatic(?:ally)?)?$/i.test(
         before,
       )
     )
@@ -404,12 +404,15 @@ function hasAffirmedAction(text: string, actions: RegExp, accept?: (after: strin
       '',
     )
     if (
-      /^(?:(?:均|都|全部|仍|已)?(?:失败|未成功)|次数(?:已)?耗尽|已?被?(?:禁止|禁用)|后(?:无需|禁止|不得|不再)再?(?:重试|重发|发送|提交))/.test(
+      /^(?:均|都|全部|仍|已)?(?:失败|未成功|未执行|未生效|(?:不可|无法|不能|不会)(?:执行|成功))/.test(
         status,
       ) ||
-      /^(?:(?:is|was|has been|has)\s+)?(?:disabled|failed|forbidden|prohibited|not (?:allowed|permitted|enabled))\b/i.test(
+      /^已?被?(?:禁止|禁用|拒绝|停用|暂停)/.test(status) ||
+      /^(?:次数(?:已)?耗尽|后(?:无需|禁止|不得|不再)再?(?:重试|重发|发送|提交))/.test(status) ||
+      /^(?:(?:is|was|has been|has)\s+)?(?:disabled|failed|forbidden|prohibited|rejected|suspended|denied|unsuccessful|not (?:allowed|permitted|enabled|successful))\b/i.test(
         status,
-      )
+      ) ||
+      /^(?:did not|didn['’]t)\s+succeed\b/i.test(status)
     )
       continue
     if (!accept || accept(after)) return true

@@ -123,6 +123,8 @@ it.each([
   '只修改场景配置，说明写「然后重排」',
   '只改配置，等需要时再重排',
   '只改配置，是否再重排',
+  '只改配置，随后重新布局，可以吗？',
+  '只改配置，然后重排，可以吗',
   '只改配置，重排先放一放',
   '仅更新规格并重新布局，但禁止重排',
 ])('配置写入后不自动要求重排 %s', async (prompt) => {
@@ -181,8 +183,80 @@ it.each([
   expectConfigOnly()
 })
 
+async function setupBudget(mock = false) {
+  const scene = await sceneSetup(mock)
+  const card = {
+    kind: 'text',
+    tempId: 'tmp-budget',
+    text: '预算 1000',
+    position: { x: -600, y: -600 },
+    size: { width: 180, height: 60 },
+  }
+  const seed = await scene.deps.executeTool(
+    { toolName: 'create_elements', callId: 'budget', input: { elements: [card] } },
+    'manual',
+  )
+  if (!seed.ok) throw new Error(seed.message)
+  const elementId = seed.affectedIds[0]!
+  const budget = {
+    toolName: 'update_elements',
+    callId: 'amount',
+    input: { updates: [{ elementId, text: '预算 2000' }] },
+  }
+  return { ...scene, elementId, budget }
+}
+
+it.each([true, false])('独立预算不能授权夹带子卡更新（对话入口 %s）', async (mock) => {
+  const { store, deps, run, update, editChild, budget, elementId } = await setupBudget(mock)
+  const prompt = '只改配置，另外把预算改为 2000'
+  const mixed = {
+    ...update,
+    callId: 'mixed',
+    input: {
+      updates: [...update.input.updates, ...budget.input.updates, ...editChild.input.updates],
+    },
+  }
+  const calls = [mixed, update, editChild, budget]
+  const results: ToolExecutionResult[] = []
+  if (mock) {
+    const runtime = deps.runtime as ScriptedRuntime
+    runtime.load(calls.map((call) => ({ kind: 'call', call })))
+    for await (const event of new AgentHarness(deps).send(prompt))
+      if (event.kind === 'tool-finished') results.push(event.result)
+  } else results.push(...(await run(prompt, [...calls, '完成。'])).results)
+  expect(results.map((r) => r.ok)).toEqual([false, true, false, true])
+  expect(store.getDocument().elements[elementId]).toMatchObject({ text: '预算 2000' })
+  expect(store.getSnapshot().transactions).toHaveLength(4)
+})
+
+it('额外授权只绑定原有目标，不能把无关卡片改成预算', async () => {
+  const { run, deps, update, budget, elementId } = await setupBudget()
+  const other = await deps.executeTool(
+    { ...budget, input: { updates: [{ elementId, text: '开支 1000' }] } },
+    'manual',
+  )
+  expect(other.ok).toBe(true)
+  const out = await run('只改配置，另外修改预算', [update, budget, '完成。'])
+  expect(out.results.map((r) => r.ok)).toEqual([true, false])
+})
+
+it.each(['不要改知识管理，修改场景配置', '不要改原图，另外画一张流程图'])(
+  '对话入口也要拒绝受保护对象的更新 %s',
+  async (prompt) => {
+    const { deps, store, editChild } = await sceneSetup(true)
+    const runtime = deps.runtime as ScriptedRuntime
+    runtime.load([{ kind: 'call', call: editChild }])
+    const results = []
+    for await (const event of new AgentHarness(deps).send(prompt))
+      if (event.kind === 'tool-finished') results.push(event.result)
+    expect(results).toMatchObject([{ ok: false }])
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+  },
+)
+
 it.each([
   ['修改场景配置，把预算改为 2000', '暂时不要重排', true],
+  ['修改场景配置，另外修改预算', '暂时不要重排', true],
   ['修改场景配置', '暂时不要重排，把预算改为 2000', true],
   ['把预算改为 2000，暂时不要重排', '另外修改场景配置', true],
   ['把预算改为 2000', '修改场景配置，暂时不要重排', true],
@@ -190,27 +264,9 @@ it.each([
 ] as const)(
   '配置编辑与重排禁令按本轮授权决定预算能否修改 %s → %s',
   async (prompt, steer, allowed) => {
-    const { store, deps, run, update, reflow } = await sceneSetup()
-    const card = {
-      kind: 'text',
-      tempId: 'tmp-budget',
-      text: '预算 1000',
-      position: { x: -600, y: -600 },
-      size: { width: 180, height: 60 },
-    }
-    const seed = await deps.executeTool(
-      { toolName: 'create_elements', callId: 'budget', input: { elements: [card] } },
-      'manual',
-    )
-    if (!seed.ok) throw new Error(seed.message)
-    const elementId = seed.affectedIds[0]!
-    const budget = {
-      toolName: 'update_elements',
-      callId: 'amount',
-      input: { updates: [{ elementId, text: '预算 2000' }] },
-    }
-    const out = await run(prompt, [update, budget, reflow, '完成。'], 'beforeUpdate', steer)
-    expect(out.results).toMatchObject([{ ok: true }, { ok: allowed }, { ok: false }])
+    const { store, run, update, reflow, budget, mixed, elementId } = await setupBudget()
+    const out = await run(prompt, [mixed, update, budget, reflow, '完成。'], 'beforeUpdate', steer)
+    expect(out.results.map((r) => r.ok)).toEqual([false, true, allowed, false])
     expect(store.getDocument().elements[elementId]).toMatchObject({
       text: allowed ? '预算 2000' : '预算 1000',
     })
@@ -240,7 +296,7 @@ it.each([false, true])('对话入口超限且未提交也结算一次（有结�
   expect(text.match(/至少精简 2 个/gu)).toHaveLength(1)
 })
 
-it.each(['先只改配置，然后重排', '仅更新场景规格并重新布局'])(
+it.each(['先只改配置，然后重排', '仅更新场景规格并重新布局', '只改配置，随后重新布局'])(
   '明确要求的后续重排仍可执行 %s',
   async (prompt) => {
     const { run, update, reflow } = await sceneSetup()

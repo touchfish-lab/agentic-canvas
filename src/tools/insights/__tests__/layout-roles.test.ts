@@ -93,6 +93,7 @@ describe('在线画布的业务回路与分栏待办', () => {
       link('已生效', '退款吊销'),
     ]
     expect(check([...flow, link('已冻结', '已取消', '冻结超 90 天自动取消')])).toEqual([])
+    expect(check([...flow, link('已冻结', '已取消', '超时不会取消，改为关闭')])).toEqual([])
     for (const label of [
       '提交付款',
       '超时不可取消',
@@ -101,6 +102,9 @@ describe('在线画布的业务回路与分栏待办', () => {
       '禁止超时自动取消',
       '未到期取消',
       '超时取消已失败',
+      '超时不会取消',
+      '超时取消不可执行',
+      '超时取消已停用',
     ]) {
       expect(check([...flow, link('已冻结', '已取消', label)]), label).toContain('已冻结-已取消')
     }
@@ -165,6 +169,24 @@ describe('在线画布的业务回路与分栏待办', () => {
 
   it.each(['验证码重发', '重发验证码 3 次', '重发多次失败，退回上一步'])(
     '正常重发或另有有效回退动作（%s）',
+    (label) => expect(check(loginFlow(label))).toEqual([]),
+  )
+
+  it.each([
+    '重试：失败',
+    '重发被拒绝',
+    '拒绝自动重发',
+    '重试已停用',
+    '重试被暂停',
+    '暂停重试',
+    'retry did not succeed',
+    'retry was rejected',
+  ])('否定或失败状态不能单独作为回退依据（%s）', (label) => {
+    expect(check(loginFlow(label))).toContain('4-3')
+  })
+
+  it.each(['重发被拒绝，退回上一步', '重试被暂停后重新申请', 'retry did not succeed, resubmit'])(
+    '前一个动作未生效，仍识别后续回退（%s）',
     (label) => expect(check(loginFlow(label))).toEqual([]),
   )
 

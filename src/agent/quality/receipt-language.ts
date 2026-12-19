@@ -268,7 +268,7 @@ function requestsReflow(part: string) {
     .replace(/^(?:请)?(?:帮我|给我)?(?:先)?/u, '')
     .replace(configEdit, '')
     .trimStart()
-    .replace(/^(?:然后|之后|并且|并|再)?\s*(?:请)?(?:帮我|给我)?/u, '')
+    .replace(/^(?:然后|之后|随后|接着|并且|并|再)?\s*(?:请)?(?:帮我|给我)?/u, '')
   const action = step.match(reflowAction)
   if (!action) return false
   return /^(?:一下)?(?:(?:当前|这个|该|整张)?(?:场景|画布|思维导图|导图|时间轴|图面))?(?:吧)?$/u.test(
@@ -285,25 +285,28 @@ export function planRequest(input: string) {
   )
   const edits = clauses.filter((c) => c.kind === 'edit' || c.kind === 'command')
   const editsConfig = edits.some((c) => configEdit.test(c.subject))
-  const independentEdit = edits.some((c) => {
-    if (configEdit.test(c.subject)) return false
-    if (c.kind === 'command') return true
-    // “把图面保持不变”等分句也能命中宽泛的编辑动词，不能借此扩大配置授权。
-    return !c.implicit && !/(?:保持|维持).*(?:不变|原样|原状)/u.test(c.subject)
+  // 额外授权绑定具体目标。提到“保持图面不变”或询问是否重排不授权编辑其他卡片。
+  const consult = question || /(?:可以|行|好)吗\s*$/u.test(input)
+  const independentTargets = edits.flatMap((c) => {
+    if (consult || configEdit.test(c.subject) || (c.kind === 'edit' && c.implicit)) return []
+    const target =
+      c.subject.match(/^(?:把|将)?([^\s:：]+?)(?:调到|改成|改为)/u) ??
+      c.subject.match(/^(?:修改|更新|调整)([^\s:：]+)$/u)
+    return target ? [target[1]!] : []
   })
   // “先只改配置，然后重排”限定的是第一步。引用、咨询和等待确认均不能授权下一步。
   const limited = clauses.findIndex(
     (c) => c.kind === 'edit' && /^[只仅]/u.test(c.subject) && configEdit.test(c.subject),
   )
-  const explicitReflow = limited >= 0 && !question && raw.slice(limited).some(requestsReflow)
+  const explicitReflow = limited >= 0 && !consult && raw.slice(limited).some(requestsReflow)
   const forbidReflow = clauses.some(bansReflow) || (limited >= 0 && !explicitReflow)
   return {
     intent: resolveIntent(clauses),
     protectedSubjects,
     forbidReflow,
     editsConfig,
-    restrictToConfig: limited >= 0 && !explicitReflow && !independentEdit,
-    independentEdit,
+    restrictToConfig: limited >= 0 && !explicitReflow && !independentTargets.length,
+    independentTargets,
     onlyReflowBan: forbidReflow && clauses.every(bansReflow),
   }
 }
@@ -345,33 +348,10 @@ function claimsAction(text: string) {
 
 const clarificationPrefix = /^请(?:问|告诉我|确认|提供|补充|说明|给出|指定|明确)[，,。]?$/u
 
-// “项目什么时候完成？”问的是时间。已然声明由 isClarification 单独排除。
-function dateQuestion(s: string) {
-  if (!/[？?]$/u.test(s)) return false
-  if (
-    /哪[天日年月]|几[年月日号点]|何[时日年月]|什么时候|什么(?:日期|时间)|(?:日期|时间)是/u.test(s)
-  )
-    return true
-  // 模型给出了候选日期，仍需等用户确认。
-  return (
-    /日期|时间|[今明后]天|\d{1,2}月\d{1,2}[日号]|\d{4}[-/]\d{1,2}[-/]\d{1,2}/u.test(s) &&
-    /(?:吗|么|可否|合适|可以|行)[？?]$/u.test(s)
-  )
-}
-
-// 人数矛盾时不转述未经证实的增减方向，独立的时间、金额、位置等问题仍需用户回答。
+// 人数冲突时只去除人员数量和变动建议，不按主题限制其他独立问题。
 export function independentQuestion(s: string) {
-  if (
-    /人数|名额|员工|[增减裁删]|移除|调离|调出|缩编|人[？?]|[\d零一二两三四五六七八九十百千万几多]\s*[个名位]?\s*人/u.test(
-      s,
-    )
-  )
-    return false
-  return (
-    dateQuestion(s) ||
-    /^(?:请问|请确认)?(?:项目)?(?:预算|金额|时间|日期|位置|开始日期|截止日期)(?:是|要|改|定|放|设|为|在|应|有)/u.test(
-      s,
-    )
+  return !/人数|名额|员工|[增减裁删]|移除|调离|调出|缩编|人[？?]|[\d零一二两三四五六七八九十百千万几多]\s*[个名位]?\s*人/u.test(
+    s,
   )
 }
 
@@ -381,7 +361,14 @@ export function isClarification(s: string) {
   // 要求选择具体参数时可以含有「都放到」等动词，不能把完成声明一起复述。
   const question = s.endsWith('？') || s.endsWith('?')
   if (question) {
-    const stem = s.slice(0, -1).replace(/^请问/u, '')
+    const stem = s.slice(0, -1).replace(/^请问/u, '').trim()
+    // 拆句后留下的“确认吗？”不含待确认内容，不能替前面的完成声明作证。
+    if (
+      !/[\p{L}\p{N}]/u.test(stem) ||
+      clarificationPrefix.test(stem) ||
+      /^(?:请)?确认吗$/u.test(stem)
+    )
+      return false
     const quantity = ['多少', '几个', '几张', '几项', '几条']
     if (
       quantity.some((q) => ['改好', '调整好', '更新好', '画好'].some((v) => stem === v + '了' + q))
@@ -391,10 +378,8 @@ export function isClarification(s: string) {
     if (stem.startsWith('已决定')) s = stem.slice('已决定'.length) + '？'
   }
   if (s.includes('已') || claimsEdit(s)) return false
-  if (dateQuestion(s)) return true
-  // 具体的参数疑问独立成句即可，不依赖前一个分句的引导语。
-  if (question && /哪|几[个位名人张项条组]|谁|何人|多少|什么|还是.+|which|what amount/iu.test(s))
-    return true
+  // 疑问句默认等待答复，避免因字号、配色等措辞未列举就自动补写。
+  if (question) return true
   if (
     /^(?:请问)?(?:要|需要|应该|请|将|把|目标|具体|预算|金额|哪个|哪条|哪些|哪一)/u.test(s) &&
     /哪里|哪[个条些一组]|多少|什么|何时|还是.+/u.test(s) &&

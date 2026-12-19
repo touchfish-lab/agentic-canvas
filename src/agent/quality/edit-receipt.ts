@@ -21,16 +21,17 @@ function matchesCount(s: string, doc: CanvasDocument) {
 export class EditReceipt {
   private intent: ReceiptIntent
   private reflowForbidden = false
-  private editScope: 'unspecified' | 'config' | 'independent' = 'unspecified'
+  private editsConfig = false
+  private readonly independentTargets = new Set<string>()
   private readonly protectedSubjects = new Set<string>()
   private parseRequest(input: string) {
     const plan = planRequest(input)
     // 追加配置编辑不撤销已有的独立目标，明确要求“只改配置”才收窄范围。
     // 已禁止重排且只允许配置写入时，后续补充也不能解除限制。
-    if (plan.restrictToConfig) this.editScope = 'config'
-    else if (plan.independentEdit && !(this.reflowForbidden && this.editScope === 'config'))
-      this.editScope = 'independent'
-    else if (plan.editsConfig && this.editScope === 'unspecified') this.editScope = 'config'
+    if (plan.restrictToConfig) this.independentTargets.clear()
+    else if (!(this.reflowForbidden && this.editsConfig && !this.independentTargets.size))
+      for (const target of plan.independentTargets) this.independentTargets.add(target)
+    this.editsConfig ||= plan.editsConfig
     this.reflowForbidden ||= plan.forbidReflow
     for (const subject of plan.protectedSubjects) this.protectedSubjects.add(subject)
     return plan
@@ -73,18 +74,25 @@ export class EditReceipt {
   }
 
   // 两个入口在提交时再核对一次，覆盖工具分派后收到的纠偏。手动编辑有独立的 episode。
-  allowsSceneOperations(tx: AttributedTransaction) {
+  private allowsSceneOperations(tx: AttributedTransaction) {
     if (this.allowsReflow || tx.origin !== 'agent' || (this.episode && tx.episode !== this.episode))
       return true
     const { elements } = this.read()
     return tx.operations.every((op) => {
       // 只改配置时逐项核对，避免混入子节点更新，或在同一事务中删除再重建。
-      if (this.editScope === 'config')
-        return (
-          op.kind === 'update' &&
-          elements[op.elementId]?.type === 'scene' &&
-          Object.keys(op.patch).every((key) => key === 'spec' || key === 'title')
-        )
+      if (this.editsConfig) {
+        if (op.kind !== 'update') return false
+        const element = elements[op.elementId]
+        if (element?.type === 'scene')
+          return Object.keys(op.patch).every((key) => key === 'spec' || key === 'title')
+        // 从原卡识别独立目标，不能通过改写后的文字把场景子卡或无关卡片伪装成预算。
+        if (element?.sceneId || (element?.type !== 'text' && element?.type !== 'shape'))
+          return false
+        if (!('text' in op.patch) || Object.keys(op.patch).some((key) => key !== 'text'))
+          return false
+        const label = element.text.trim().split(/[\s:：￥¥\d]/u)[0]!
+        return this.independentTargets.has(label)
+      }
       // 单独禁止重排仍允许原位改文案，禁止把布局变化拆成多个子节点操作。
       if (op.kind === 'create')
         return typeof op.element.sceneId !== 'string' || !elements[op.element.sceneId]
@@ -166,13 +174,12 @@ export class EditReceipt {
   private readonly rejectedMindmaps = new Map<string, { count: number; createdIds: Set<string> }>()
   // 只接受拒绝后由本轮成功创建且仍在画布上的纠正结果。后续撤销不能永久抹掉提示。
   private unresolvedMindmaps(doc: CanvasDocument) {
-    // 创建时已按同名登记，后续重排可以改名，按场景 ID 核验同一份纠正结果。
+    // 创建时已按同名登记。后续重排、手动编辑不影响留存判定，归因另按提交版本核验。
     return [...this.rejectedMindmaps].filter(([, { createdIds }]) => {
       for (const id of createdIds) {
         const scene = doc.elements[id]
         if (
           scene?.type === 'scene' &&
-          scene === this.committed.get(id) &&
           scene.template === 'mindmap' &&
           scene.spec.template === 'mindmap' &&
           validateSceneSpec(scene.spec).ok
@@ -343,7 +350,12 @@ export class EditReceipt {
       : { missing: [], unknown: [], pendingScenes: [], peopleMismatch: undefined }
     if (live.size < this.ids.size) gaps.push('部分对象随后发生变化')
     if (this.ids.size && !changes.length) gaps.push('没有保留可核实的净改动')
-    const parts = reply.split(/(?<=[。！？?，,])|\n/u).map((s) => s.trim())
+    // 历史回执会包含带问号的节点标题，不能把改动明细或引号内的标点当成新追问。
+    const parts = reply
+      .split('\n')
+      .filter((line) => !/^\s*• (?:原位修改|删除原件|新增)/u.test(line))
+      .flatMap((line) => line.split(/(?<=[。！？?，,])(?![」』”’"])/u))
+      .map((s) => s.trim())
     const unresolved = this.unresolvedMindmaps(after)
     const questions = parts.filter(isClarification)
     const detail = unresolved.length
