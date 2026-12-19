@@ -240,14 +240,17 @@ function groupedCards(cards: readonly ShapeElement[], connectors: readonly Conne
     /^[^\n]{1,30}[｜|][^\n]*(?:今天|明天|周[一二三四五六日天末]|星期[一二三四五六日天]|\d+月\d+日)[^\n]*\n\s*\S/.test(
       c.text.trim(),
     )
-  for (const heading of cells.filter((c) => /^(?:责任人|负责人)?待办/.test(c.text))) {
-    const summary = cells.find(
-      (c) =>
-        /^(?:会议)?(?:结论|摘要|概览)$/.test(c.text.trim()) &&
-        aligned(c.position.y + c.size.height / 2, heading.position.y + heading.size.height / 2) &&
-        gap(c, heading) >= 0,
-    )
-    if (!summary) continue
+  for (const heading of cells.filter((c) => /^(?:责任人|负责人)?待办/.test(c.text.trim()))) {
+    // 多组并排时只看同排左邻，不能跨过另一组标题或大片空白借用结论列。
+    let summary: ShapeElement | undefined
+    for (const c of cells) {
+      const distance = gap(c, heading)
+      if (distance < 0 || distance > heading.size.width * 1.6) continue
+      if (!aligned(c.position.y + c.size.height / 2, heading.position.y + heading.size.height / 2))
+        continue
+      if (!summary || distance < gap(summary, heading)) summary = c
+    }
+    if (!summary || !/^(?:会议)?(?:结论|摘要|概览)$/.test(summary.text.trim())) continue
     const columns = [summary, heading]
     const tasks = cells.filter(
       (c) =>
@@ -381,18 +384,44 @@ function detectDuplicateContent(
   }
 }
 
-function isRetry(text: string) {
-  // “重试均失败”描述预算耗尽后的正向转移，不能从可达路径中移除。
-  if (/重试(?:均|全部|仍)?失败|重试次数(?:已)?耗尽/.test(text)) return false
-  if (
-    /\b(?:not|never|no|disable[d]?)\s+(?:roll\s*back|shift traffic back)|\broll\s*back\s+(?:disabled|failed)\b/i.test(
-      text,
+// 只否决当前动作。“重试均失败”不是回边，但“重试失败后重新提交”仍有明确回退。
+function hasAffirmedAction(text: string, actions: RegExp) {
+  for (const match of text.matchAll(actions)) {
+    const before = text.slice(0, match.index).trimEnd()
+    const after = text.slice(match.index + match[0].length).trimStart()
+    if (
+      /(?:禁止|禁用|不得|不能|不可|不允许|不再|无法|无需|不要|不|未|勿)(?:自动|手动)?$/.test(
+        before,
+      ) ||
+      /\b(?:not(?: (?:allowed|permitted) to)?|never|no|disabled?|cannot|(?:do|ca)n['’]t|failed to)(?:\s+automatic(?:ally)?)?$/i.test(
+        before,
+      )
     )
-  )
-    return false
-  return /(?:重新|再次)(?:订阅|发送|提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|补扣成功|续费解冻|解冻成功|重试|重审|返工|退回(?:补充|修改|上一步)|回到(?:上一步|初始|前一状态)|\b(?:retry|resend|resubmit|reapply|recheck|roll\s*back|shift traffic back)\b/i.test(
+      continue
+    if (
+      /^(?:(?:均|全部|仍)?失败|次数(?:已)?耗尽|(?:已|被)?(?:禁止|禁用))/.test(after) ||
+      /^(?:(?:is|was|has been|has)\s+)?(?:disabled|failed|forbidden|prohibited|not (?:allowed|permitted|enabled))\b/i.test(
+        after,
+      )
+    )
+      continue
+    return true
+  }
+  return false
+}
+
+function isRetry(text: string) {
+  return hasAffirmedAction(
     text,
+    /(?:重新|再次)(?:订阅|发送(?:短信验证码|验证码|短信)?|提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|补扣成功|续费解冻|解冻成功|重试|重审|返工|退回(?:补充|修改|上一步)|回到(?:上一步|初始|前一状态)|\b(?:retry|resend(?: (?:the )?(?:code|otp))?|resubmit|reapply|recheck|roll\s*back|shift traffic back)\b/gi,
   )
+}
+
+function isTimeoutExit(text: string, tied: boolean) {
+  // 票数相等的并列状态也接受“冻结超时”这样的简写。
+  if (tied && /(?:超时|到期)$/.test(text.trim())) return true
+  const timeout = text.search(/超时|到期|超(?:过)?\s*\d+/)
+  return timeout >= 0 && hasAffirmedAction(text.slice(timeout), /取消|终止|关闭|失效/g)
 }
 
 function hasPath(outgoing: ReadonlyMap<string, string[]>, start: string, end: string) {
@@ -465,7 +494,9 @@ function detectHierarchyDisorder(
   const sign = Math.sign(balance) || 1
   const outgoing = new Map<string, string[]>()
   for (const v of vectors) {
-    if (v[axis] * sign < -24 || isRetry(v.connector.text ?? '')) continue
+    // 明确顺向的“重新发送成功”仍然可以到达校验节点，只有同层边需要排除重试。
+    const advance = v[axis] * sign
+    if (advance < -24 || (advance <= 24 && isRetry(v.connector.text ?? ''))) continue
     const next = outgoing.get(v.from.id) ?? []
     next.push(v.to.id)
     outgoing.set(v.from.id, next)
@@ -549,13 +580,9 @@ function detectHierarchyDisorder(
       const right = returnTargets.get(vector.to.id)
       if (
         // 共享恢复目标的并列状态允许显式超时退出，其他转移仍按主轴判定。
-        (!balance ||
-          /(?:超时|到期|超(?:过)?\s*\d+).*(?:取消|终止|关闭|失效)/.test(
-            vector.connector.text ?? '',
-          )) &&
         left &&
         right &&
-        vector.connector.text?.trim() &&
+        isTimeoutExit(vector.connector.text ?? '', balance === 0) &&
         [...left].some((id) => right.has(id)) &&
         !hasPath(outgoing, vector.to.id, vector.from.id)
       )

@@ -174,7 +174,9 @@ export interface AgentHarnessDeps {
   /** 两个入口共用的真实提交凭据，分步入口仍由 Runtime 结算。 */
   readonly editReceipt?: (
     turnId: string,
-  ) => Pick<EditReceipt, 'settle' | 'hasNewConnector' | 'deletedIds'> | undefined
+  ) =>
+    | Pick<EditReceipt, 'settle' | 'hasNewConnector' | 'deletedIds' | 'allowsReflow' | 'steer'>
+    | undefined
   readonly localPlan?: (input: string, retryIds?: readonly string[]) => AgentRuntime | undefined
   /** 工具执行桥接:与现有 AgentPanelDeps 同形,由组装层注入。 */
   readonly executeTool: (

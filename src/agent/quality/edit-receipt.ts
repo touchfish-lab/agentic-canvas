@@ -4,7 +4,7 @@ import type { ToolExecutionResult } from '../../shared/tool-protocol'
 import type { AttributedTransaction } from '../../shared/transaction'
 import { instructionWithoutReference } from '../referenceAttachment'
 
-import { contentGaps, differences } from './receipt-facts'
+import { contentGaps, differences, sceneChanged, sceneLabel } from './receipt-facts'
 import { claimsEdit, planRequest, isClarification, type ReceiptIntent } from './receipt-language'
 
 function matchesCount(s: string, doc: CanvasDocument) {
@@ -14,11 +14,13 @@ function matchesCount(s: string, doc: CanvasDocument) {
 
 export class EditReceipt {
   private intent: ReceiptIntent
+  private reflowForbidden = false
   private readonly protectedSubjects = new Set<string>()
   private parseRequest(input: string) {
     const plan = planRequest(input)
+    this.reflowForbidden ||= plan.forbidReflow
     for (const subject of plan.protectedSubjects) this.protectedSubjects.add(subject)
-    return plan.intent
+    return plan
   }
   private unverified = false
   private retry: 'available' | 'sent' | 'revoked' = 'available'
@@ -35,7 +37,9 @@ export class EditReceipt {
 
   steer(text: string) {
     this.retry = 'revoked'
-    const next = this.parseRequest(instructionWithoutReference(text))
+    const { intent: next, onlyReflowBan } = this.parseRequest(instructionWithoutReference(text))
+    // 单独撤回重排不撤回先前授权的配置写入。
+    if (onlyReflowBan) return
     // 既有修改仍须结算。撤回是本轮的终止约束，普通补充说明不能重新授权。
     if (next === 'query' || next === 'guidance' || next === 'hold') this.intent = 'hold'
     else if (this.allowsWrite && next === 'append') this.intent = 'append'
@@ -51,9 +55,24 @@ export class EditReceipt {
     return this.intent !== 'hold' && this.intent !== 'query' && this.intent !== 'guidance'
   }
 
+  get allowsReflow() {
+    return !this.reflowForbidden
+  }
+
   // 整笔事务通过后才交给 store。不能混入受保护对象，或把新图接到原图上。
   canApply(tx: AttributedTransaction) {
     if (!this.allowsWrite) return false
+    // 审批或异步工具返回前可能收到纠偏。重排会一并写入 template 和 spec，
+    // 单独更新 spec 不受限，手动场景编辑使用独立的 episode。
+    if (
+      !this.allowsReflow &&
+      tx.origin === 'agent' &&
+      (!this.episode || tx.episode === this.episode) &&
+      tx.operations.some(
+        (op) => op.kind === 'update' && 'template' in op.patch && 'spec' in op.patch,
+      )
+    )
+      return false
     if (this.intent !== 'append' && !this.protectedSubjects.size) return true
     const current = this.read()
     const existing = (id: unknown) =>
@@ -125,6 +144,8 @@ export class EditReceipt {
   private readonly committed = new Map<string, CanvasElement | undefined>()
   private readonly input: string
   private readonly before: CanvasDocument
+  private previousElements: CanvasDocument['elements']
+  private readonly sceneBases = new Map<string, CanvasDocument['elements']>()
   constructor(
     input: string,
     private readonly read: () => CanvasDocument,
@@ -132,7 +153,8 @@ export class EditReceipt {
   ) {
     this.input = instructionWithoutReference(input)
     this.before = read()
-    this.intent = this.parseRequest(this.input)
+    this.previousElements = this.before.elements
+    this.intent = this.parseRequest(this.input).intent
   }
   get verify() {
     return (
@@ -158,8 +180,22 @@ export class EditReceipt {
     this.pending = true
     this.observed.set(tx, new Set(affectedIds))
     for (const id of affectedIds) {
-      this.committed.set(id, current.elements[id])
+      const prior = this.previousElements[id]
+      const next = current.elements[id]
+      // 每张图从最近一次改规格之前的快照开始核对。同笔重排有效，先前的旧布局不能抵扣。
+      if (
+        prior?.type === 'scene' &&
+        next?.type === 'scene' &&
+        JSON.stringify(prior.spec) !== JSON.stringify(next.spec)
+      ) {
+        const baseline = this.sceneBases.get(id)
+        // 连续改规格而一直未重排时，图面仍对应最初的规格。回退到它不需要再次重排。
+        if (!baseline || sceneChanged(id, baseline, this.previousElements, this.committed.keys()))
+          this.sceneBases.set(id, this.previousElements)
+      }
+      this.committed.set(id, next)
     }
+    this.previousElements = current.elements
   }
 
   record(result: ToolExecutionResult) {
@@ -253,7 +289,7 @@ export class EditReceipt {
       pendingScenes,
       peopleMismatch,
     } = changes.length || (unchanged && scope.size > 0)
-      ? contentGaps(this.input, after, this.before, scope)
+      ? contentGaps(this.input, after, this.before, scope, this.sceneBases)
       : { missing: [], unknown: [], pendingScenes: [], peopleMismatch: false }
     if (live.size < this.ids.size) gaps.push('部分对象随后发生变化')
     if (this.ids.size && !changes.length) gaps.push('没有保留可核实的净改动')
@@ -261,11 +297,11 @@ export class EditReceipt {
     const detail = this.rejectedMindmaps.size
       ? [...this.rejectedMindmaps]
           .map(
-            ([title, count]) =>
-              `思维导图「${title}」需要 ${count} 个分支节点，最多支持 ${MAX_MINDMAP_TOTAL_NODES} 个分支节点（不含根节点）。是否至少精简 ${count - MAX_MINDMAP_TOTAL_NODES} 个分支节点后再创建？`,
+            ([title, count], i) =>
+              `思维导图「${sceneLabel(title, '未创建的导图 ' + (i + 1))}」需要 ${count} 个分支节点，最多支持 ${MAX_MINDMAP_TOTAL_NODES} 个分支节点（不含根节点）。是否至少精简 ${count - MAX_MINDMAP_TOTAL_NODES} 个分支节点后再创建？`,
           )
           .join('\n')
-      : parts.find(isClarification)
+      : parts.find((part, i) => isClarification(part, parts[i - 1]))
     const answer = /有几|有多少/u.test(this.input)
       ? parts.find((s) => matchesCount(s, after))
       : undefined
@@ -278,6 +314,7 @@ export class EditReceipt {
     if (
       this.retry === 'available' &&
       this.allowsWrite &&
+      (this.allowsReflow || !pendingScenes.length) &&
       !this.failed &&
       !this.unverified &&
       !this.replayed &&
@@ -304,11 +341,14 @@ export class EditReceipt {
           JSON.stringify(pendingScenes)
     }
     gaps.push(...unknown, ...existingGaps.map((g) => '现有画布待核实：' + g))
+    // 明细与总数不一致时，无法凭模型措辞判断该调哪一项或增减多少人。
     const clarification =
       detail &&
       peopleMismatch &&
       !this.rejectedMindmaps.size &&
-      /名额|人数|增员|减员|裁减|(?:多少|几|\d+)\s*(?:个)?人/u.test(detail)
+      !/^(?:请问|请确认)?(?:项目)?(?:预算|金额|时间|日期|位置|开始日期|截止日期)(?:是|要|改|定|放|设|为|在|应|有)/u.test(
+        detail,
+      )
         ? '\n请确认团队人数应以标题还是卡片明细为准？'
         : detail
           ? '\n' + detail

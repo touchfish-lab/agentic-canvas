@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { makeConnector, makeDoc, makeShape } from '../../__tests__/fixtures/health-regressions'
+import {
+  loginFlow,
+  makeConnector,
+  makeDoc,
+  makeShape,
+} from '../../__tests__/fixtures/health-regressions'
 import { inspectCanvasDocument } from '../rule-engine'
 
 describe('画布体检与实际布局一致', () => {
@@ -88,7 +93,31 @@ describe('在线画布的业务回路与分栏待办', () => {
       link('已生效', '退款吊销'),
     ]
     expect(check([...flow, link('已冻结', '已取消', '冻结超 90 天自动取消')])).toEqual([])
-    expect(check([...flow, link('已冻结', '已取消', '提交付款')])).toContain('已冻结-已取消')
+    for (const label of ['提交付款', '超时不可取消', '超时，取消失败', '冻结超过90天不自动取消']) {
+      expect(check([...flow, link('已冻结', '已取消', label)]), label).toContain('已冻结-已取消')
+    }
+    // 移除向右的退款分支，主轴票数相等时仍然需要核对实际退出动作。
+    expect(check([...flow.slice(0, -1), link('已冻结', '已取消', '到期禁止关闭')])).toContain(
+      '已冻结-已取消',
+    )
+  })
+
+  it.each(['重试失败，退回上一步', '重试次数耗尽，重新申请', '重试失败后重新提交'])(
+    '耗尽后仍有明确的回退动作（%s）',
+    (label) => expect(check(loginFlow(label))).toEqual([]),
+  )
+
+  it('重发被禁止或失败时仍检查逆向边，失败后重新发送则构成回路', () => {
+    expect(check(loginFlow('失败：重新发送'))).toEqual([])
+    for (const label of [
+      '禁止重新发送',
+      '重新发送失败',
+      '重新发送验证码失败',
+      'resend disabled',
+      '重试均失败',
+    ]) {
+      expect(check(loginFlow(label)), label).toContain('4-3')
+    }
   })
 
   it('V3新增04 重发分支与正向校验同时保留，未知反向关系仍告警', () => {
@@ -101,12 +130,16 @@ describe('在线画布的业务回路与分栏待办', () => {
       card('成功', 1185, 377, 124, 46),
       link('开始', '手机'),
       link('手机', '发送'),
-      link('发送', '校验'),
       link('校验', '密码', '通过'),
       link('密码', '成功'),
     ]
-    expect(check([...items, link('校验', '发送', '失败：重新发送')])).toEqual([])
-    expect(check([...items, link('校验', '发送', '失败：继续付款')])).toContain('校验-发送')
+    for (const forward of ['', '首次发送或重新发送成功']) {
+      const flow = [...items, link('发送', '校验', forward)]
+      expect(check([...flow, link('校验', '发送', '失败：重新发送')]), forward).toEqual([])
+      expect(check([...flow, link('校验', '发送', '失败：继续付款')]), forward).toContain(
+        '校验-发送',
+      )
+    }
   })
 
   it('V3新增05 英文回滚须存在正向路径，不能屏蔽无关逆序', () => {
@@ -120,8 +153,20 @@ describe('在线画布的业务回路与分栏待办', () => {
       link('metrics', 'rollback', 'degraded'),
     ]
     expect(check([...items, link('rollback', 'canary', 'shift traffic back')])).toEqual([])
-    for (const label of ['do not roll back', 'rollback disabled', 'no rollback']) {
-      expect(check([...items, link('rollback', 'canary', label)])).toContain('rollback-canary')
+    for (const label of [
+      'do not roll back',
+      'rollback disabled',
+      'no rollback',
+      'rollback is disabled',
+      'rollback not allowed',
+      'not allowed to roll back',
+      "don't roll back",
+      'no automatic rollback',
+      'shift traffic back failed',
+    ]) {
+      expect(check([...items, link('rollback', 'canary', label)]), label).toContain(
+        'rollback-canary',
+      )
     }
     expect(
       check([...items.slice(0, -1), link('rollback', 'canary', 'shift traffic back')]),
@@ -148,6 +193,19 @@ describe('在线画布的业务回路与分栏待办', () => {
     }
     expect(
       check([...headings, ...tasks.map((n) => ({ ...n, text: n.id }))], 'isolated-node'),
+    ).toHaveLength(7)
+    const board = [...headings, ...tasks]
+    const right = board.map((c) => ({
+      ...c,
+      id: '右' + c.id,
+      position: { ...c.position, x: c.position.x + 1600 },
+    }))
+    expect(check([...board, ...right], 'isolated-node')).toEqual([])
+    // 左侧仅余一列，不能借用另一组的待办标题。
+    const left = board.filter((c) => c.position.x < 800)
+    expect(check([...left, ...right], 'isolated-node')).toEqual(left.map((c) => c.id))
+    expect(
+      check([...left, ...right.filter((c) => c.position.x > 2400)], 'isolated-node'),
     ).toHaveLength(7)
   })
 })

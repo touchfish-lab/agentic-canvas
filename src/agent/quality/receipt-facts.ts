@@ -5,11 +5,18 @@ import {
 } from '../../canvas/layout/connectorDirection'
 import type { CanvasDocument, CanvasElement } from '../../shared/element'
 import { checkInsertion, checkTransfer, type Evidence } from './receipt-graph'
-import { amountGaps } from './receipt-language'
+import { amountGaps, claimsEdit } from './receipt-language'
+
+// 标题仅用于标识场景，原始标题仍用于匹配同轮纠正。避免生成新的回执段落或结论。
+export function sceneLabel(title: string, fallback = '未命名场景') {
+  const value = title.trim()
+  if (!value || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}「」•]/u.test(value) || claimsEdit(value)) return fallback
+  return value.slice(0, 40)
+}
 
 function label(el?: CanvasElement): string {
   if (!el) return '缺失节点'
-  if (el.type === 'scene') return el.title.trim().slice(0, 40) || '未命名场景'
+  if (el.type === 'scene') return sceneLabel(el.title)
   return (
     ('text' in el && el.text?.trim().split('\n')[0]?.slice(0, 40)) ||
     (el.type === 'image' ? '图片' : '未命名节点')
@@ -186,11 +193,58 @@ function weeklyGrid(doc: CanvasDocument, ids: Set<string>) {
   return { days, rows, entries, touched }
 }
 
+// 与 ElementView 读取的样式字段一致。style 可带任意扩展元数据，不能以此证明已经改图。
+const sceneStyleKeys = {
+  text: [
+    'fontSize',
+    'fontFamily',
+    'fontWeight',
+    'fontStyle',
+    'letterSpacing',
+    'textTransform',
+    'textStroke',
+    'textStrokeWidth',
+    'textShadow',
+    'textFill',
+    'color',
+    'textAlign',
+  ],
+  shape: ['fill', 'stroke', 'strokeWidth', 'color', 'fontSize', 'borderRadius'],
+  image: ['fit', 'filter', 'borderRadius'],
+  connector: ['stroke', 'strokeWidth', 'strokeStyle', 'arrowStart', 'arrowEnd'],
+}
+
+function childAppearance(child: CanvasElement | undefined) {
+  if (!child || child.type === 'scene') return
+  const { style, ...element } = child
+  return JSON.stringify([
+    element,
+    style.opacity,
+    ...sceneStyleKeys[child.type].map((key) => style[key]),
+  ])
+}
+
+export function sceneChanged(
+  sceneId: string,
+  before: CanvasDocument['elements'],
+  after: CanvasDocument['elements'],
+  ids: Iterable<string>,
+) {
+  for (const id of ids) {
+    const a = before[id]
+    const b = after[id]
+    if (a === b || (a?.sceneId !== sceneId && b?.sceneId !== sceneId)) continue
+    if (childAppearance(a) !== childAppearance(b)) return true
+  }
+  return false
+}
+
 export function contentGaps(
   input: string,
   doc: CanvasDocument,
   before: CanvasDocument,
   ids: Set<string>,
+  sceneBases?: ReadonlyMap<string, CanvasDocument['elements']>,
 ) {
   const all = Object.values(doc.elements)
   const touched = all.filter((el) => ids.has(el.id))
@@ -203,18 +257,11 @@ export function contentGaps(
   const pendingScenes: string[] = []
   for (const scene of touched) {
     if (scene.type !== 'scene') continue
-    const previous = before.elements[scene.id]
+    const baseline = sceneBases?.get(scene.id) ?? before.elements
+    const previous = baseline[scene.id]
     if (previous?.type !== 'scene' || JSON.stringify(previous.spec) === JSON.stringify(scene.spec))
       continue
-    const changed = [...ids].some((id) => {
-      const a = before.elements[id]
-      const b = doc.elements[id]
-      return (
-        (a?.sceneId === scene.id || b?.sceneId === scene.id) &&
-        JSON.stringify(a) !== JSON.stringify(b)
-      )
-    })
-    if (!changed) {
+    if (!sceneChanged(scene.id, baseline, doc.elements, ids)) {
       gaps.push('「' + label(scene) + '」仅更新了场景配置，图面未更新')
       pendingScenes.push(scene.id)
     }
