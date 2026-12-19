@@ -22,6 +22,7 @@ import { connectorLabelBox, resolveConnectorPath } from '../../canvas/renderer/c
 import type { CanvasElement } from '../../shared/element'
 import { attachSceneId, buildSceneElement, layoutScene } from '../../canvas/layout/scene'
 import {
+  type SceneValidationIssue,
   MAX_MINDMAP_TOTAL_NODES,
   MAX_PRODUCT_BRANCHES,
   validateSceneLayout,
@@ -231,15 +232,18 @@ export const createSceneTool: ToolDefinition = {
   },
 }
 
-function invalid(call: ToolCall, path: string, message: string): ToolExecutionFailure {
+function invalidSpec(call: ToolCall, issue: SceneValidationIssue): ToolExecutionFailure {
   return {
     ok: false,
     toolName: createSceneTool.name,
     callId: call.callId,
     code: 'invalid_params',
-    message,
-    path,
+    ...issue,
   }
+}
+
+function invalid(call: ToolCall, path: string, message: string): ToolExecutionFailure {
+  return invalidSpec(call, { path, message })
 }
 
 /** 以实际路径和标签检测穿过场景留白的外部连线，忽略隐藏句柄及场景自身的连接。 */
@@ -381,7 +385,7 @@ function transactionFor(
 export const createSceneHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
     const parsed = validateSceneSpec(call.input)
-    if (!parsed.ok) return invalid(call, parsed.issue.path, parsed.issue.message)
+    if (!parsed.ok) return invalidSpec(call, parsed.issue)
 
     const scene = buildScene(call, parsed.spec, ctx.store.getDocument().elements)
     if ('ok' in scene) return scene
@@ -404,8 +408,7 @@ export const createSceneHandler: BuiltinToolHandler = {
 
   async dryRun(call: ToolCall, ctx: ToolExecutionContext): Promise<DryRunResult> {
     const parsed = validateSceneSpec(call.input)
-    if (!parsed.ok)
-      return { kind: 'error', error: invalid(call, parsed.issue.path, parsed.issue.message) }
+    if (!parsed.ok) return { kind: 'error', error: invalidSpec(call, parsed.issue) }
 
     const scene = buildScene(call, parsed.spec, ctx.store.getDocument().elements)
     if ('ok' in scene) return { kind: 'error', error: scene }

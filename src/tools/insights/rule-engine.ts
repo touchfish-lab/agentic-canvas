@@ -235,6 +235,54 @@ function groupedCards(cards: readonly ShapeElement[], connectors: readonly Conne
       start = end - 1
     }
   }
+  // 分栏待办的标题可能高度不同。只接纳标题下有两整行、两列均有负责人和期限的卡组。
+  const task = (c: ShapeElement) =>
+    /^[^\n]{1,30}[｜|][^\n]*(?:今天|明天|周[一二三四五六日天末]|星期[一二三四五六日天]|\d+月\d+日)[^\n]*\n\s*\S/.test(
+      c.text.trim(),
+    )
+  for (const heading of cells.filter((c) => /^(?:责任人|负责人)?待办/.test(c.text.trim()))) {
+    // 多组并排时只看同排左邻，不能跨过另一组标题或大片空白借用结论列。
+    let summary: ShapeElement | undefined
+    for (const c of cells) {
+      const distance = gap(c, heading)
+      if (distance < 0 || distance > heading.size.width * 1.6) continue
+      if (!aligned(c.position.y + c.size.height / 2, heading.position.y + heading.size.height / 2))
+        continue
+      if (!summary || distance < gap(summary, heading)) summary = c
+    }
+    if (!summary || !/^(?:会议)?(?:结论|摘要|概览)$/.test(summary.text.trim())) continue
+    const columns = [summary, heading]
+    const tasks = cells.filter(
+      (c) =>
+        task(c) &&
+        columns.some(
+          (h) => aligned(center(c), center(h)) && c.position.y >= h.position.y + h.size.height,
+        ),
+    )
+    const first = tasks[0]
+    if (!first || first.position.y - summary.position.y - summary.size.height > first.size.height)
+      continue
+    const second = tasks.find((c) => c.position.y >= first.position.y + first.size.height)
+    if (!second) continue
+    const stride = second.position.y - first.position.y
+    if (stride > 2 * first.size.height) continue
+    const rowAt = (y: number) =>
+      tasks.filter((c) => aligned(c.position.y, y) && aligned(c.size.height, first.size.height))
+    // 首两行必须完整。允许末行仅有一个待办，行距中断后不再跨区吸收卡片。
+    if (stride <= 8) continue
+    const body: ShapeElement[] = []
+    for (let y = first.position.y; body.length < tasks.length; y += stride) {
+      const row = rowAt(y)
+      if (row.length === 1 && body.length >= 4) {
+        body.push(...row)
+        break
+      }
+      if (row.length !== 2 || !columns.every((h) => row.some((c) => aligned(center(c), center(h)))))
+        break
+      body.push(...row)
+    }
+    if (body.length >= 4) for (const c of [...columns, ...body]) grouped.add(c.id)
+  }
   // 说明卡必须成组且贴近流程。支持步骤旁并列的参考栏和首步上方的资料栏。
   const linked = new Set(connectors.flatMap((e) => [e.fromId, e.toId]))
   const notes = cells.filter(
@@ -336,9 +384,58 @@ function detectDuplicateContent(
   }
 }
 
+// 只否决当前动作。“重试均失败”不是回边，但“重试失败后重新提交”仍有明确回退。
+function hasAffirmedAction(text: string, actions: RegExp, accept?: (after: string) => boolean) {
+  for (const match of text.matchAll(actions)) {
+    const before = text.slice(0, match.index).trimEnd()
+    const after = text.slice(match.index + match[0].length).trimStart()
+    if (
+      /(?:禁止|禁用|拒绝|停用|暂停|不得|不能|不可|不会|不许|不准|不允许|不再|无法|无需|不要|不|未|勿)(?:\s*(?:自动|手动|再次|继续|再|短信|验证码))*$/.test(
+        before,
+      ) ||
+      /\b(?:not(?: (?:allowed|permitted) to)?|never|no(?: more)?|disabled?|reject|suspend|cannot|(?:do|ca)n['’]t|failed to)(?:\s+automatic(?:ally)?)?$/i.test(
+        before,
+      )
+    )
+      continue
+    // “重发 3 次均失败”和“重发按钮已禁用”都要核对动作结果，次数本身不代表失败。
+    const status = after.replace(
+      /^(?:按钮|功能|请求|操作|(?:\d+|[一二三四五六七八九十百两多]+)\s*次(?:后)?)?\s*[:：]?\s*/u,
+      '',
+    )
+    if (
+      /^(?:均|都|全部|仍|已)?(?:失败|未成功|未执行|未生效|(?:不可|无法|不能|不会)(?:执行|成功))/.test(
+        status,
+      ) ||
+      /^已?被?(?:禁止|禁用|拒绝|停用|暂停)/.test(status) ||
+      /^(?:次数(?:已)?耗尽|后(?:无需|禁止|不得|不再)再?(?:重试|重发|发送|提交))/.test(status) ||
+      /^(?:(?:is|was|has been|has)\s+)?(?:disabled|failed|forbidden|prohibited|rejected|suspended|denied|unsuccessful|not (?:allowed|permitted|enabled|successful))\b/i.test(
+        status,
+      ) ||
+      /^(?:did not|didn['’]t)\s+succeed\b/i.test(status)
+    )
+      continue
+    if (!accept || accept(after)) return true
+  }
+  return false
+}
+
 function isRetry(text: string) {
-  return /(?:重新|再次)(?:订阅|提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|补扣成功|续费解冻|解冻成功|重试|重审|返工|退回(?:补充|修改|上一步)|回到(?:上一步|初始|前一状态)|\b(?:retry|resubmit|reapply|recheck)\b/i.test(
+  return hasAffirmedAction(
     text,
+    /(?:重新|再次)(?:订阅|提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|(?:(?:重新|再次)发送|重发)(?:\s*(?:短信验证码|验证码|短信))?|补扣成功|续费解冻|解冻成功|重试|重审|返工|退回(?:补充|修改|上一步)|回到(?:上一步|初始|前一状态)|\b(?:retry|resend(?: (?:the )?(?:code|otp))?|resubmit|reapply|recheck|roll\s*back|shift traffic back)\b/gi,
+  )
+}
+
+function isTimeoutExit(text: string, allowShortExit: boolean) {
+  // 条件和退出动作都要成立，避免截掉“禁止超时取消”的否定词。
+  // 票数相等且目标为退出状态时才接受“冻结超时”这样的简写。
+  return hasAffirmedAction(
+    text,
+    /超时|到期|超(?:过)?\s*\d+/g,
+    (after) =>
+      (allowShortExit && !after && /(?:超时|到期)$/.test(text.trim())) ||
+      hasAffirmedAction(after, /取消|终止|关闭|失效/g),
   )
 }
 
@@ -412,7 +509,9 @@ function detectHierarchyDisorder(
   const sign = Math.sign(balance) || 1
   const outgoing = new Map<string, string[]>()
   for (const v of vectors) {
-    if (v[axis] * sign < -24 || isRetry(v.connector.text ?? '')) continue
+    // 明确顺向的“重新发送成功”仍然可以到达校验节点，只有同层边需要排除重试。
+    const advance = v[axis] * sign
+    if (advance < -24 || (advance <= 24 && isRetry(v.connector.text ?? ''))) continue
     const next = outgoing.get(v.from.id) ?? []
     next.push(v.to.id)
     outgoing.set(v.from.id, next)
@@ -495,10 +594,15 @@ function detectHierarchyDisorder(
       const left = returnTargets.get(vector.from.id)
       const right = returnTargets.get(vector.to.id)
       if (
-        !balance &&
+        // 共享恢复目标的并列状态允许显式超时退出，其他转移仍按主轴判定。
         left &&
         right &&
-        vector.connector.text?.trim() &&
+        isTimeoutExit(
+          vector.connector.text ?? '',
+          balance === 0 &&
+            'text' in vector.to &&
+            /^已?(?:取消|终止|关闭|失效)(?:[\s（(]|$)/u.test(vector.to.text?.trim() ?? ''),
+        ) &&
         [...left].some((id) => right.has(id)) &&
         !hasPath(outgoing, vector.to.id, vector.from.id)
       )

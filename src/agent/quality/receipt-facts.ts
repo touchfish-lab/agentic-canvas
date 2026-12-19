@@ -5,10 +5,18 @@ import {
 } from '../../canvas/layout/connectorDirection'
 import type { CanvasDocument, CanvasElement } from '../../shared/element'
 import { checkInsertion, checkTransfer, type Evidence } from './receipt-graph'
-import { amountGaps } from './receipt-language'
+import { amountGaps, claimsEdit } from './receipt-language'
+
+// 标题仅用于标识场景，原始标题仍用于匹配同轮纠正。避免生成新的回执段落或结论。
+export function sceneLabel(title: string, fallback = '未命名场景') {
+  const value = title.trim()
+  if (!value || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}「」•]/u.test(value) || claimsEdit(value)) return fallback
+  return value.slice(0, 40)
+}
 
 function label(el?: CanvasElement): string {
   if (!el) return '缺失节点'
+  if (el.type === 'scene') return sceneLabel(el.title)
   return (
     ('text' in el && el.text?.trim().split('\n')[0]?.slice(0, 40)) ||
     (el.type === 'image' ? '图片' : '未命名节点')
@@ -46,9 +54,10 @@ export function differences(before: CanvasDocument, after: CanvasDocument, ids: 
   return changes
 }
 
-function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>, unknown: string[]) {
+function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>, evidence: Evidence) {
   const all = Object.values(doc.elements)
-  const gaps: string[] = []
+  const { missing: gaps, unknown } = evidence
+  const initial = gaps.length
   if (/组织架构|汇报线|团队人数|团队.{0,25}调到/u.test(input)) {
     // 局部调整不能只加总写过的卡片。仅在整张图形成单棵 CEO 汇报树时使用未改动的人数。
     const cards = all.filter((el) => el.type === 'shape' || el.type === 'text')
@@ -79,7 +88,7 @@ function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>, unknow
     }
     if (!count || people.size < 2) {
       unknown.push('缺少总人数或明细，无法核实人数合计')
-      return gaps
+      return
     }
     // CEO 单列一人，部门卡片已含下属。只有整棵树的层级可确认时才采用该口径。
     const links = directedConnectors(all).filter((e) => people.has(e.fromId) && people.has(e.toId))
@@ -109,7 +118,7 @@ function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>, unknow
       for (const id of visited) for (const child of reports.get(id) ?? []) visited.add(child)
       if (visited.size !== people.size) {
         unknown.push('汇报树存在不可达节点，无法核实人数合计')
-        return gaps
+        return
       }
       const totals = new Map(people)
       // 从叶子往上汇总。单人主管加其直属团队；部门小计已含下属，不重复累加。
@@ -126,11 +135,14 @@ function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>, unknow
       sum = totals.get(root)!
     } else if (links.length || partial) {
       unknown.push('汇报树不完整或不唯一，无法核实人数合计')
-      return gaps
+      return
     }
-    if (sum !== count) gaps.push('人数不符，标题 ' + count + ' 人，卡片合计 ' + sum + ' 人')
+    if (sum !== count) {
+      gaps.push('人数不符，标题 ' + count + ' 人，卡片合计 ' + sum + ' 人')
+      return 'total'
+    }
+    if (gaps.length > initial) return 'subtotal'
   }
-  return gaps
 }
 
 // 每种时态都需要一条独立的解释，标题列表、重复形式和占位不计。
@@ -185,11 +197,59 @@ function weeklyGrid(doc: CanvasDocument, ids: Set<string>) {
   return { days, rows, entries, touched }
 }
 
+// 与 ElementView 读取的样式字段一致。style 可带任意扩展元数据，不能以此证明已经改图。
+const shapeStyleKeys = ['fill', 'stroke', 'strokeWidth', 'borderRadius']
+const sceneStyleKeys = {
+  text: [
+    'fontSize',
+    'fontFamily',
+    'fontWeight',
+    'fontStyle',
+    'letterSpacing',
+    'textTransform',
+    'textStroke',
+    'textStrokeWidth',
+    'textShadow',
+    'textFill',
+    'color',
+    'textAlign',
+    'opacity',
+  ],
+  shape: [...shapeStyleKeys, 'color', 'fontSize', 'fontWeight', 'textAlign'],
+  image: ['fit', 'filter'],
+  connector: ['stroke', 'strokeWidth', 'strokeStyle', 'pathStyle', 'arrowStart', 'arrowEnd'],
+}
+
+function childAppearance(child: CanvasElement | undefined) {
+  if (!child || child.type === 'scene') return
+  const { style, ...element } = child
+  // 空白图形不渲染标签，改字形样式不会改变图面。
+  const keys =
+    child.type === 'shape' && child.text === '' ? shapeStyleKeys : sceneStyleKeys[child.type]
+  return JSON.stringify([element, ...keys.map((key) => style[key])])
+}
+
+export function sceneChanged(
+  sceneId: string,
+  before: CanvasDocument['elements'],
+  after: CanvasDocument['elements'],
+  ids: Iterable<string>,
+) {
+  for (const id of ids) {
+    const a = before[id]
+    const b = after[id]
+    if (a === b || (a?.sceneId !== sceneId && b?.sceneId !== sceneId)) continue
+    if (childAppearance(a) !== childAppearance(b)) return true
+  }
+  return false
+}
+
 export function contentGaps(
   input: string,
   doc: CanvasDocument,
   before: CanvasDocument,
   ids: Set<string>,
+  sceneBases?: ReadonlyMap<string, CanvasDocument['elements']>,
 ) {
   const all = Object.values(doc.elements)
   const touched = all.filter((el) => ids.has(el.id))
@@ -198,6 +258,19 @@ export function contentGaps(
   )
   const evidence: Evidence = { missing: amountGaps(input, texts), unknown: [] }
   const gaps = evidence.missing
+  // scene 本身不渲染。修改 spec 后，必须看到该场景的子元素实际变化才能确认图面已更新。
+  const pendingScenes: string[] = []
+  for (const scene of touched) {
+    if (scene.type !== 'scene') continue
+    const baseline = sceneBases?.get(scene.id) ?? before.elements
+    const previous = baseline[scene.id]
+    if (previous?.type !== 'scene' || JSON.stringify(previous.spec) === JSON.stringify(scene.spec))
+      continue
+    if (!sceneChanged(scene.id, baseline, doc.elements, ids)) {
+      gaps.push('「' + label(scene) + '」仅更新了场景配置，图面未更新')
+      pendingScenes.push(scene.id)
+    }
+  }
   checkInsertion(input, before, doc, ids, evidence)
   checkTransfer(input, before, doc, evidence)
   // 仅校验明确声明的表关联，不推断任意图的边方向。
@@ -277,7 +350,7 @@ export function contentGaps(
       Object.values(before.elements).some((c) => 'text' in c && notePattern.test(c.text ?? ''))
     if (expectsNote && !notes.some(({ text }) => hasMnemonic(text))) gaps.push('三时态口诀')
   }
-  gaps.push(...peopleGaps(input, doc, ids, evidence.unknown))
+  const peopleMismatch = peopleGaps(input, doc, ids, evidence)
   if (/晚间|早睡|健身|时段/u.test(input)) {
     // 只有删除操作时，终态已没有受影响的格子，需从轮初周表确定核查范围。
     const moving = /挪到|调到|换到|改到/u.test(input) && !/删除|删掉|去掉|合并|取消/u.test(input)
@@ -335,5 +408,5 @@ export function contentGaps(
       if (b > end) end = b
     }
   }
-  return evidence
+  return { ...evidence, pendingScenes, peopleMismatch }
 }

@@ -35,15 +35,30 @@ async function requestApproval(page: Page, target: 'all' | 'edges' | 'middle' = 
   if (target === 'edges') {
     // 显式选中三条连线，独立于离线规划器对全图指令的识别。
     await page.keyboard.down('Shift')
-    for (const edge of edges) {
+    for (const [index, edge] of edges.entries()) {
       const path = page.locator('[data-element-id="' + edge.id + '"] [data-role="connector-hit"]')
-      const point = await path.evaluate((line: SVGPathElement) => {
+      const midpoint = (line: SVGPathElement) => {
         const p = line
           .getPointAtLength(line.getTotalLength() / 2)
           .matrixTransform(line.getScreenCTM()!)
         return { x: p.x, y: p.y }
-      })
+      }
+      // 移开指针会解除双击保护，触发暂缓的内容适配。等视口重新布局后再取屏幕中点。
+      const start = await path.evaluate(midpoint)
+      await page.mouse.move(start.x, start.y)
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      )
+      const point = await path.evaluate(midpoint)
       await page.mouse.click(point.x, point.y)
+      const overlays = page.locator('[data-role="connector-selection-overlay"]')
+      await expect(overlays).toHaveCount(index + 1)
+      // 按当前连线的实际路径核对，避免错选另一条线时仅凭总数通过。
+      const d = await path.getAttribute('d')
+      await expect(overlays.locator('path:first-child[d="' + d + '"]')).toHaveCount(1)
     }
     await page.keyboard.up('Shift')
   }

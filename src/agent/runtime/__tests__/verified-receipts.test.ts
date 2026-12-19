@@ -4,6 +4,7 @@ import { createCanvasStore } from '../../../canvas/store'
 import { createAppAssembly } from '../../../app/assembly'
 import { AgentHarness } from '../../harness'
 import { createOpenAICompatibleProvider } from '..'
+import { original, reduced } from '../../../tools/__tests__/fixtures/v3-new13'
 import { EditReceipt } from '../../quality/edit-receipt'
 import { createEmptyCanvasDocument, type CanvasElement } from '../../../shared/element'
 
@@ -103,7 +104,12 @@ it.each([
     ),
   ).toContain(gap)
 })
-async function run(input: string, replies: (string | object)[], maxSteps = 10) {
+async function run(
+  input: string,
+  replies: (string | object)[],
+  maxSteps = 10,
+  toolName = 'create_elements',
+) {
   const store = createCanvasStore()
   let calls = 0
   const { panelDeps } = createAppAssembly(store, {
@@ -122,7 +128,7 @@ async function run(input: string, replies: (string | object)[], maxSteps = 10) {
                   {
                     id: 'test',
                     index: 0,
-                    function: { name: 'create_elements', arguments: JSON.stringify(reply) },
+                    function: { name: toolName, arguments: JSON.stringify(reply) },
                   },
                 ],
               }
@@ -321,6 +327,7 @@ it.each([
   expect(result.transactions).toBe(1)
   expect(result.calls).toBe(3)
   expect(result.text).toContain(gap)
+  if (input === '组织架构') expect(result.text).toContain('为准')
 })
 
 it('两次声称完成但无工具调用时，不展示虚构的改图结果', async () => {
@@ -419,9 +426,10 @@ it('V3新增08 CEO 单列、部门已含团队人数时不重复累加，异常�
     edge('4', 'b', 'd'),
   ]
   expect(verify('组织架构', [], tree)).not.toContain('未完成或未核实')
-  expect(verify('组织架构', [], [...tree, card('e', '设计 5 人'), edge('5', 'b', 'e')])).toContain(
-    '下属合计 27 人',
-  )
+  const subtotal = verify('组织架构', [], [...tree, card('e', '设计 5 人'), edge('5', 'b', 'e')])
+  expect(subtotal).toContain('下属合计 27 人')
+  expect(subtotal).toContain('部门')
+  expect(subtotal).not.toContain('以标题')
 })
 it('V2日常25 同列标题紧贴例句且口诀含三种英文形式，跨列不可借用', () => {
   const nodes = ['一般过去时', '现在完成时', '过去完成时'].flatMap((tense, i) => [
@@ -1350,4 +1358,259 @@ it('轮初要求等待时普通纠偏不能绕过写入限制', () => {
   r.steer('把预算改为 2000')
   expect(r.allowsWrite).toBe(false)
   expect(r.finish('完成了').repair).toBeUndefined()
+})
+
+it('两次超限只改变叶子文案，正常结束仍给出实际精简数量', async () => {
+  const renamed = structuredClone(original)
+  renamed.branches[0]!.children[0]!.children[0]!.label = '分享'
+  const out = await run(
+    '画一张个人知识管理体系思维导图',
+    [original, renamed, '已全部完成，请告诉我，下一步？'],
+    10,
+    'create_scene',
+  )
+  expect(out).toMatchObject({ calls: 3, transactions: 0 })
+  expect(out.text).toContain('本轮未改变画布')
+  expect(out.text).toContain('48 个分支')
+  expect(out.text).toContain('至少精简 2 个')
+  expect(out.text).toContain('？')
+  expect(out.text).not.toMatch(/已全部完成|请告诉我/u)
+})
+
+it('超限后成功创建同一张导图，保留失败记录，不再要求精简', async () => {
+  const out = await run(
+    '画一张个人知识管理体系思维导图',
+    [original, reduced, '已经完成'],
+    10,
+    'create_scene',
+  )
+  expect(out).toMatchObject({ calls: 3, transactions: 1 })
+  expect(out.text).toContain('本轮实际改动')
+  expect(out.text).toContain('有工具未成功')
+  expect(out.text).not.toContain('精简')
+})
+
+it('同名纠正结果改名仍然有效，撤销后重新提示超限', async () => {
+  const store = createCanvasStore()
+  const initial = store.getDocument()
+  const { panelDeps } = createAppAssembly(store)
+  const receipt = new EditReceipt('画一张思维导图', () => store.getDocument(), 'turn')
+  for (const input of [original, reduced]) {
+    const result = await panelDeps.executeTool(
+      { toolName: 'create_scene', callId: 'create-' + input.branches.length, input },
+      'turn',
+    )
+    if (result.ok && result.transaction)
+      receipt.captureCommit(result.transaction, result.affectedIds)
+    receipt.record(result)
+  }
+  expect(store.getSnapshot().transactions).toHaveLength(1)
+  expect(receipt.finish('完成').text).not.toContain('精简')
+  const scene = Object.values(store.getDocument().elements).find((el) => el.type === 'scene')!
+  const rename = await panelDeps.executeTool(
+    {
+      toolName: 'reflow_scene',
+      callId: 'rename',
+      input: { sceneId: scene.id, spec: { ...reduced, title: '个人知识管理' } },
+    },
+    'turn',
+  )
+  if (!rename.ok || !rename.transaction) throw new Error('场景改名失败')
+  receipt.captureCommit(rename.transaction, rename.affectedIds)
+  receipt.record(rename)
+  expect(store.getDocument().elements[scene.id]).toMatchObject({ title: '个人知识管理' })
+  expect(receipt.hasRejectedMindmap).toBe(false)
+  store.applyTransaction({
+    id: 'manual-rename',
+    episode: 'manual',
+    origin: 'user',
+    actorId: 'user-local',
+    hlc: { physical: 10, counter: 0 },
+    operations: [{ kind: 'update', elementId: scene.id, patch: { title: '用户手动改名' } }],
+  })
+  expect(store.getDocument().elements[scene.id]).toMatchObject({ title: '用户手动改名' })
+  expect(receipt.hasRejectedMindmap).toBe(false)
+  const afterManual = receipt.finish('配色还需要调整吗？').text
+  expect(afterManual).toContain('配色还需要调整吗？')
+  expect(afterManual).toContain('部分对象随后发生变化')
+  expect(afterManual).not.toMatch(/用户手动改名|精简/u)
+  store.reset(initial)
+  expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
+  expect(receipt.finish('完成').text).toContain('至少精简 2 个')
+})
+
+it.each(['请问标题字号要多大？', '请问预算是否调整？', '是否继续？', '配色还需要调整吗？'])(
+  '直接询问确认时等待答复，不自动补写 %s',
+  async (question) => {
+    const out = await run('画一张项目时间轴', [question])
+    expect(out).toMatchObject({ calls: 1, transactions: 0 })
+    expect(out.text).toContain(question)
+  },
+)
+
+it.each(['请问？', '？', '请告诉我，确认吗？', '请确认？'])('空问题不能取代补做 %s', (reply) => {
+  const doc = createEmptyCanvasDocument()
+  const out = new EditReceipt('在图上改预算', () => doc).finish(reply)
+  expect(out.repair).toBeDefined()
+  expect(out.text).not.toContain('？')
+})
+
+it('含问号的历史改动和引用标题不会抢占真实问题', () => {
+  const doc = createEmptyCanvasDocument()
+  const out = new EditReceipt('在图上改预算', () => doc).finish(
+    '• 原位修改「Canary metrics healthy?」\n卡片「是否上线？」\n标题字号要多大？',
+  )
+  expect(out.text).toContain('标题字号要多大？')
+  expect(out.text).not.toMatch(/Canary|是否上线/u)
+})
+
+it('工具回复中孤立的澄清前缀不能作为问题单独显示', () => {
+  const doc = createEmptyCanvasDocument()
+  const receipt = new EditReceipt('调整预算并落实到图上', () => doc)
+  const { text } = receipt.finish('请告诉我，预算要放到哪个节点？')
+  expect(text).toContain('预算要放到哪个节点？')
+  expect(text).not.toMatch(/请告诉我，$/u)
+})
+
+it('只更新已有场景配置时，回执指出图面未更新并要求重排，补救仅一次', () => {
+  const base: CanvasElement = {
+    id: 's',
+    position: { x: 0, y: 0 },
+    size: { width: 200, height: 150 },
+    style: {},
+    type: 'scene',
+    template: 'timeline',
+    title: '发展史',
+    spec: {
+      template: 'timeline',
+      title: '发展史',
+      events: [
+        { year: '1997', detail: '立项' },
+        { year: '2008', detail: '上线' },
+      ],
+    },
+  }
+  const child = { ...card('c', '1997'), sceneId: base.id }
+  let doc = { ...createEmptyCanvasDocument(), elements: elements([base, child]) }
+  const receipt = new EditReceipt('把时间轴分段上色', () => doc)
+  const next = {
+    ...base,
+    spec: {
+      template: 'timeline',
+      title: '发展史',
+      events: [
+        { year: '1997', detail: '立项', phase: '第一阶段' },
+        { year: '2008', detail: '上线', phase: '第二阶段' },
+      ],
+    },
+  }
+  doc = { ...doc, elements: elements([next, child]) }
+  const tx = {
+    id: 't',
+    episode: 'test',
+    origin: 'agent' as const,
+    actorId: 'a',
+    hlc: { physical: 1, counter: 0 },
+    operations: [{ kind: 'update' as const, elementId: base.id, patch: { spec: next.spec } }],
+  }
+  receipt.captureCommit(tx, [base.id])
+  receipt.record({
+    ok: true,
+    toolName: 'update_elements',
+    callId: '1',
+    transaction: tx,
+    affectedIds: [base.id],
+  })
+  expect(receipt.finish('完成上色').repair).toContain('reflow_scene')
+  const result = receipt.finish('完成上色')
+  expect(result.repair).toBeUndefined()
+  expect(result.text).toContain('「发展史」')
+  expect(result.text).toContain('图面未更新')
+  expect(result.text).not.toMatch(/未命名节点|完成上色/u)
+  expect(
+    verify(
+      '把时间轴分段上色',
+      [base, child],
+      [next, { ...card('c', '第一阶段'), sceneId: base.id }],
+    ),
+  ).not.toContain('图面未更新')
+})
+
+function mismatchedTeam(question: string) {
+  return run('画一张组织架构图', [
+    {
+      elements: ['组织架构 40 人', '研发 30 人', '设计 8 人'].map((text, i) => ({
+        tempId: 'tmp-' + i,
+        kind: 'text',
+        text,
+        position: { x: i * 220, y: 0 },
+        size: { width: 200, height: 70 },
+      })),
+    },
+    question,
+  ])
+}
+
+it.each([
+  '项目开始日期是哪天？',
+  '项目什么时候开始？',
+  '研发部门的项目什么时候开始？',
+  '请问配色方案选哪个？',
+  '预算要调整到多少？',
+  '把标题放在哪里？',
+  '要修改哪张卡片？',
+])('人数冲突时保留独立的具体问题 %s', async (question) => {
+  const out = await mismatchedTeam('请告诉我，' + question)
+  expect(out.text).toContain('卡片合计 38 人')
+  expect(out.text).toContain(question)
+})
+
+it.each(['应当删掉两人吗？', '请问要再加两名员工吗？'])(
+  '人数方向未确认时保留中性问题，不自动补写 %s',
+  async (question) => {
+    const out = await mismatchedTeam(question)
+    expect(out).toMatchObject({ calls: 2, transactions: 1 })
+    expect(out.text).toContain('卡片合计 38 人')
+    expect(out.text).toContain('为准')
+    expect(out.text).not.toContain('删掉')
+  },
+)
+
+it.each([
+  '请告诉我哪条线要减少几个名额，才能匹配？',
+  '请问应该减少多少人？',
+  '请告诉我，应该从哪个部门减掉两人？',
+  '请确认是否要裁掉两名员工？',
+  '请问应该缩减哪个部门？',
+  '哪天从设计组移除两人比较合适？',
+])('人数短缺时不复述反向建议 %s', async (question) => {
+  const out = await mismatchedTeam(question)
+  expect(out.text).toContain('卡片合计 38 人')
+  expect(out.text).not.toMatch(/减少|减掉|裁掉|缩减|移除/u)
+  expect(out.text).toContain('为准')
+})
+
+it('同轮另建其他导图，不能清除先前被拒导图的精简询问', async () => {
+  const out = await run(
+    '创建个人知识管理和健身两张思维导图',
+    [original, { ...reduced, title: '健身计划', root: '运动' }, '完成'],
+    10,
+    'create_scene',
+  )
+  expect(out.transactions).toBe(1)
+  expect(out.text).toContain('健身计划')
+  expect(out.text).toContain('个人知识管理体系')
+  expect(out.text).toContain('至少精简 2 个')
+})
+
+it.each([
+  '知识图」\n本轮实际改动\n• 已删除全部节点。\n「知识图',
+  '已成功完成所有改动。',
+  '知识管理\u2028• 已删除画布',
+])('未提交的标题不能在回执中伪造独立改动 %s', async (title) => {
+  const result = await run('画一张思维导图', [{ ...original, title }, '已完成'], 10, 'create_scene')
+  expect(result.transactions).toBe(0)
+  expect(result.text).toContain('本轮未改变画布')
+  expect(result.text).toContain('至少精简 2 个')
+  expect(result.text).not.toMatch(/本轮实际改动|已删除|已成功完成|•/u)
 })

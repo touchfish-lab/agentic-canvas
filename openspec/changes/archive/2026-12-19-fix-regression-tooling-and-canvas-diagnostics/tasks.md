@@ -26,7 +26,7 @@
 - [x] 5.1 防止读取重置错误预算，回传停止前的结果并记录会话原因，测试纠正与撤销
 - [x] 5.2 修正回边、表格、穿卡与离线建议，按六个原始场景建立规则用例
 - [x] 5.3 对齐同批引用顺序和导图预检，验证 48 分支删减及超限错误
-- [ ] 5.4 按 issue 原始提示词复跑在线模型并对照截图与调用统计
+- [x] 5.4 按 issue 原始提示词复跑在线模型并对照截图与调用统计。已执行 48 组 94 轮，[复验记录](../2026-12-19-integrate-canvas-regressions/verification.md)中的体检误报和超限回执问题由 [#375](https://github.com/touchfish-lab/agentic-canvas/issues/375) 的 [close-canvas-regression-gaps](../../close-canvas-regression-gaps/proposal.md) 跟进。
 
 ## 6. 增量复核
 - [x] 6.1 恢复回边过滤接口，验证审批与停止回执，检查 #368、#372 组合
