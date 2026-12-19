@@ -19,6 +19,8 @@ import type {
 } from './types'
 
 export interface SceneValidationIssue {
+  /** 仅总预算校验失败时提供，不含根节点。 */
+  readonly mindmapOverflow?: { readonly title: string; readonly count: number }
   readonly path: string
   readonly message: string
 }
@@ -615,6 +617,7 @@ function validateMindmap(
       ok: false,
       issue: {
         path: '/branches',
+        mindmapOverflow: { title, count: requestedNodes },
         message: `当前请求 ${requestedNodes} 个分支节点，超过 mindmap 的 ${MAX_MINDMAP_TOTAL_NODES} 个上限。当前未写入画布。请先询问用户是否精简至少 ${requestedNodes - MAX_MINDMAP_TOTAL_NODES} 个分支节点。不要重复提交原参数。`,
       },
     }
