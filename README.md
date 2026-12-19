@@ -2,9 +2,9 @@
 
 在同一张可编辑画布上和 AI 一起画图。输入“画一张火箭发射流程图”，再选中其中一步让 AI 改名、上色。每轮改动都能查到对应的工具记录，也能单独撤回。
 
-[![观看 72 秒产品演示，包含真实模型实录、鱼骨图、思维导图与八套主题](docs/media/cover.jpg)](docs/media/showcase.mp4)
+[![观看 90 秒产品演示，包含真实模型实录、鱼骨图、思维导图与八套主题](docs/media/cover.jpg)](docs/media/showcase.mp4)
 
-[产品演示 · 72 秒](docs/media/showcase.mp4) · [连续实录 · 25 秒](docs/media/live.mp4) · [演示说明](docs/DEMO.md) · [六项验收](docs/ACCEPTANCE.md) · [全部文档](docs/README.md)
+[产品演示 · 90 秒](docs/media/showcase.mp4) · [连续实录 · 25 秒](docs/media/live.mp4) · [演示说明](docs/DEMO.md) · [六项验收](docs/ACCEPTANCE.md) · [全部文档](docs/README.md)
 
 ## 本地运行
 
