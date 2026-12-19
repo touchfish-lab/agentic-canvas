@@ -235,6 +235,51 @@ function groupedCards(cards: readonly ShapeElement[], connectors: readonly Conne
       start = end - 1
     }
   }
+  // 分栏待办的标题可能高度不同。只接纳标题下有两整行、两列均有负责人和期限的卡组。
+  const task = (c: ShapeElement) =>
+    /^[^\n]{1,30}[｜|][^\n]*(?:今天|明天|周[一二三四五六日天末]|星期[一二三四五六日天]|\d+月\d+日)[^\n]*\n\s*\S/.test(
+      c.text.trim(),
+    )
+  for (const heading of cells.filter((c) => /^(?:责任人|负责人)?待办/.test(c.text))) {
+    const summary = cells.find(
+      (c) =>
+        /^(?:会议)?(?:结论|摘要|概览)$/.test(c.text.trim()) &&
+        aligned(c.position.y + c.size.height / 2, heading.position.y + heading.size.height / 2) &&
+        gap(c, heading) >= 0,
+    )
+    if (!summary) continue
+    const columns = [summary, heading]
+    const tasks = cells.filter(
+      (c) =>
+        task(c) &&
+        columns.some(
+          (h) => aligned(center(c), center(h)) && c.position.y >= h.position.y + h.size.height,
+        ),
+    )
+    const first = tasks[0]
+    if (!first || first.position.y - summary.position.y - summary.size.height > first.size.height)
+      continue
+    const second = tasks.find((c) => c.position.y >= first.position.y + first.size.height)
+    if (!second) continue
+    const stride = second.position.y - first.position.y
+    if (stride > 2 * first.size.height) continue
+    const rowAt = (y: number) =>
+      tasks.filter((c) => aligned(c.position.y, y) && aligned(c.size.height, first.size.height))
+    // 首两行必须完整。允许末行仅有一个待办，行距中断后不再跨区吸收卡片。
+    if (stride <= 8) continue
+    const body: ShapeElement[] = []
+    for (let y = first.position.y; body.length < tasks.length; y += stride) {
+      const row = rowAt(y)
+      if (row.length === 1 && body.length >= 4) {
+        body.push(...row)
+        break
+      }
+      if (row.length !== 2 || !columns.every((h) => row.some((c) => aligned(center(c), center(h)))))
+        break
+      body.push(...row)
+    }
+    if (body.length >= 4) for (const c of [...columns, ...body]) grouped.add(c.id)
+  }
   // 说明卡必须成组且贴近流程。支持步骤旁并列的参考栏和首步上方的资料栏。
   const linked = new Set(connectors.flatMap((e) => [e.fromId, e.toId]))
   const notes = cells.filter(
@@ -337,7 +382,15 @@ function detectDuplicateContent(
 }
 
 function isRetry(text: string) {
-  return /(?:重新|再次)(?:订阅|提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|补扣成功|续费解冻|解冻成功|重试|重审|返工|退回(?:补充|修改|上一步)|回到(?:上一步|初始|前一状态)|\b(?:retry|resubmit|reapply|recheck)\b/i.test(
+  // “重试均失败”描述预算耗尽后的正向转移，不能从可达路径中移除。
+  if (/重试(?:均|全部|仍)?失败|重试次数(?:已)?耗尽/.test(text)) return false
+  if (
+    /\b(?:not|never|no|disable[d]?)\s+(?:roll\s*back|shift traffic back)|\broll\s*back\s+(?:disabled|failed)\b/i.test(
+      text,
+    )
+  )
+    return false
+  return /(?:重新|再次)(?:订阅|发送|提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|补扣成功|续费解冻|解冻成功|重试|重审|返工|退回(?:补充|修改|上一步)|回到(?:上一步|初始|前一状态)|\b(?:retry|resend|resubmit|reapply|recheck|roll\s*back|shift traffic back)\b/i.test(
     text,
   )
 }
@@ -495,7 +548,11 @@ function detectHierarchyDisorder(
       const left = returnTargets.get(vector.from.id)
       const right = returnTargets.get(vector.to.id)
       if (
-        !balance &&
+        // 共享恢复目标的并列状态允许显式超时退出，其他转移仍按主轴判定。
+        (!balance ||
+          /(?:超时|到期|超(?:过)?\s*\d+).*(?:取消|终止|关闭|失效)/.test(
+            vector.connector.text ?? '',
+          )) &&
         left &&
         right &&
         vector.connector.text?.trim() &&

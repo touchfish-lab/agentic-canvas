@@ -1,3 +1,4 @@
+import { MAX_MINDMAP_TOTAL_NODES } from '../../canvas/layout/validate'
 import type { CanvasDocument, CanvasElement } from '../../shared/element'
 import type { ToolExecutionResult } from '../../shared/tool-protocol'
 import type { AttributedTransaction } from '../../shared/transaction'
@@ -119,6 +120,7 @@ export class EditReceipt {
   private readonly ids = new Set<string>()
   private failed = false
   private writeFailed = false
+  private readonly rejectedMindmaps = new Map<string, number>()
   private replayed = false
   private readonly committed = new Map<string, CanvasElement | undefined>()
   private readonly input: string
@@ -163,6 +165,25 @@ export class EditReceipt {
   record(result: ToolExecutionResult) {
     if (!result.ok) {
       this.failed = true
+      // 只用本地校验器核实的数量，避免把模型回复或工具异常原文放入回执。
+      if (
+        result.toolName === 'create_scene' &&
+        result.code === 'invalid_params' &&
+        'mindmapOverflow' in result
+      ) {
+        const info = result.mindmapOverflow
+        if (
+          typeof info === 'object' &&
+          info &&
+          'title' in info &&
+          typeof info.title === 'string' &&
+          'count' in info &&
+          typeof info.count === 'number' &&
+          Number.isSafeInteger(info.count) &&
+          info.count > MAX_MINDMAP_TOTAL_NODES
+        )
+          this.rejectedMindmaps.set(info.title, info.count)
+      }
       if (/^(?:create|update|delete|connect|arrange|reflow|move)_/u.test(result.toolName))
         this.writeFailed = true
       return
@@ -185,6 +206,13 @@ export class EditReceipt {
       if (tx || /^(?:create|update|delete|connect|arrange|reflow|move)_/u.test(result.toolName))
         this.unverified = true
       return
+    }
+    if (this.rejectedMindmaps.size && result.toolName === 'create_scene') {
+      for (const id of actual) {
+        const element = this.committed.get(id)
+        if (element?.type === 'scene' && element.template === 'mindmap')
+          this.rejectedMindmaps.delete(element.title)
+      }
     }
     // 工具只决定展示顺序，例如重建场景时优先列新卡。集合及对象版本均以 store 为准。
     for (const id of result.affectedIds) if (actual.has(id)) this.ids.add(id)
@@ -219,14 +247,25 @@ export class EditReceipt {
       this.intent !== 'conversation' &&
       after.elements === this.before.elements
     const scope = unchanged ? new Set(Object.keys(after.elements)) : live
-    const { missing: gaps, unknown } =
-      changes.length || (unchanged && scope.size > 0)
-        ? contentGaps(this.input, after, this.before, scope)
-        : { missing: [], unknown: [] }
+    const {
+      missing: gaps,
+      unknown,
+      pendingScenes,
+      peopleMismatch,
+    } = changes.length || (unchanged && scope.size > 0)
+      ? contentGaps(this.input, after, this.before, scope)
+      : { missing: [], unknown: [], pendingScenes: [], peopleMismatch: false }
     if (live.size < this.ids.size) gaps.push('部分对象随后发生变化')
     if (this.ids.size && !changes.length) gaps.push('没有保留可核实的净改动')
     const parts = reply.split(/(?<=[。！？?，,])|\n/u).map((s) => s.trim())
-    const detail = parts.find(isClarification)
+    const detail = this.rejectedMindmaps.size
+      ? [...this.rejectedMindmaps]
+          .map(
+            ([title, count]) =>
+              `思维导图「${title}」需要 ${count} 个分支节点，最多支持 ${MAX_MINDMAP_TOTAL_NODES} 个分支节点（不含根节点）。是否至少精简 ${count - MAX_MINDMAP_TOTAL_NODES} 个分支节点后再创建？`,
+          )
+          .join('\n')
+      : parts.find(isClarification)
     const answer = /有几|有多少/u.test(this.input)
       ? parts.find((s) => matchesCount(s, after))
       : undefined
@@ -259,9 +298,21 @@ export class EditReceipt {
         (unchanged
           ? '尚未在画布上落实修改'
           : '已写入内容与原要求不完全一致，请核对相关对象、数值与连接')
+      if (pendingScenes.length)
+        repair +=
+          '。场景配置尚未反映到图面，请用 reflow_scene 重排这些已有场景：' +
+          JSON.stringify(pendingScenes)
     }
     gaps.push(...unknown, ...existingGaps.map((g) => '现有画布待核实：' + g))
-    const clarification = detail ? '\n' + detail : ''
+    const clarification =
+      detail &&
+      peopleMismatch &&
+      !this.rejectedMindmaps.size &&
+      /名额|人数|增员|减员|裁减|(?:多少|几|\d+)\s*(?:个)?人/u.test(detail)
+        ? '\n请确认团队人数应以标题还是卡片明细为准？'
+        : detail
+          ? '\n' + detail
+          : ''
     const summary = changes.length
       ? '本轮实际改动\n' +
         changes

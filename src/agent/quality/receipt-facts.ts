@@ -9,6 +9,7 @@ import { amountGaps } from './receipt-language'
 
 function label(el?: CanvasElement): string {
   if (!el) return '缺失节点'
+  if (el.type === 'scene') return el.title.trim().slice(0, 40) || '未命名场景'
   return (
     ('text' in el && el.text?.trim().split('\n')[0]?.slice(0, 40)) ||
     (el.type === 'image' ? '图片' : '未命名节点')
@@ -198,6 +199,26 @@ export function contentGaps(
   )
   const evidence: Evidence = { missing: amountGaps(input, texts), unknown: [] }
   const gaps = evidence.missing
+  // scene 本身不渲染。修改 spec 后，必须看到该场景的子元素实际变化才能确认图面已更新。
+  const pendingScenes: string[] = []
+  for (const scene of touched) {
+    if (scene.type !== 'scene') continue
+    const previous = before.elements[scene.id]
+    if (previous?.type !== 'scene' || JSON.stringify(previous.spec) === JSON.stringify(scene.spec))
+      continue
+    const changed = [...ids].some((id) => {
+      const a = before.elements[id]
+      const b = doc.elements[id]
+      return (
+        (a?.sceneId === scene.id || b?.sceneId === scene.id) &&
+        JSON.stringify(a) !== JSON.stringify(b)
+      )
+    })
+    if (!changed) {
+      gaps.push('「' + label(scene) + '」仅更新了场景配置，图面未更新')
+      pendingScenes.push(scene.id)
+    }
+  }
   checkInsertion(input, before, doc, ids, evidence)
   checkTransfer(input, before, doc, evidence)
   // 仅校验明确声明的表关联，不推断任意图的边方向。
@@ -277,7 +298,8 @@ export function contentGaps(
       Object.values(before.elements).some((c) => 'text' in c && notePattern.test(c.text ?? ''))
     if (expectsNote && !notes.some(({ text }) => hasMnemonic(text))) gaps.push('三时态口诀')
   }
-  gaps.push(...peopleGaps(input, doc, ids, evidence.unknown))
+  const people = peopleGaps(input, doc, ids, evidence.unknown)
+  gaps.push(...people)
   if (/晚间|早睡|健身|时段/u.test(input)) {
     // 只有删除操作时，终态已没有受影响的格子，需从轮初周表确定核查范围。
     const moving = /挪到|调到|换到|改到/u.test(input) && !/删除|删掉|去掉|合并|取消/u.test(input)
@@ -335,5 +357,5 @@ export function contentGaps(
       if (b > end) end = b
     }
   }
-  return evidence
+  return { ...evidence, pendingScenes, peopleMismatch: people.length > 0 }
 }

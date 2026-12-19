@@ -282,6 +282,8 @@ function claimsAction(text: string) {
 }
 
 export function isClarification(s: string) {
+  // 回执按逗号切句，单独的引导语不能抢占后面的具体问题。
+  if (/^请(?:告诉我|确认|提供|补充|说明|给出|指定|明确)[，,。]?$/u.test(s)) return false
   // 要求选择具体参数时可以含有「都放到」等动词，不能把完成声明一起复述。
   const question = s.endsWith('？') || s.endsWith('?')
   if (question) {
