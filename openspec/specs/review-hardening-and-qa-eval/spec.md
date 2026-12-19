@@ -1,7 +1,7 @@
 # review-hardening-and-qa-eval Specification
 
 ## Purpose
-沉淀对抗性自审加固后的质量保障能力基线：以 70 项 100% 追踪的功能矩阵 E2E、35 题无头 AI 评测（含 105 题扰动压测）与 8 项定向变异探针构成三层质量底座，约束统一上下文输入键盘导航、安全画布导入、批量删除保护等关键交互与守卫行为，防止回归。
+沉淀对抗性自审加固后的质量保障能力基线：以 70 项 100% 追踪的功能矩阵 E2E、35 题无头 AI 评测（含 105 题扰动压测）与 9 项定向变异探针构成三层质量底座，约束统一上下文输入键盘导航、安全画布导入、批量删除保护等关键交互与守卫行为，防止回归。
 
 ## Requirements
 
@@ -37,14 +37,18 @@
 
 #### Scenario: 级联删除达到阈值触发自动确认保护与并行熔断配对
 - **WHEN** Agent 发起 `delete_elements` 删除 1 个场景（含多个子元素）或 1 个连接 3 条以上连线的枢纽节点，或同 step 并行多个工具调用中途触发 `loop_detected`
-- **THEN** 前端先执行含场景子元素与连线级联统计的 `dryRunTool`，当实际删除元素数 `>= 3` 时强制弹出「批量删除保护」确认卡片；并行熔断时为剩余未执行工具补齐 `resume` 配对后再结束本轮。
+- **THEN** 前端先执行含场景子元素与连线级联统计的 `dryRunTool`，当历史目标数量 `>= 3` 时强制弹出「批量删除保护」确认卡片；并行熔断时为剩余未执行工具补齐 `resume` 配对后再结束本轮。
+
+#### Scenario: 仅更新过的既有元素仍受保护
+- **WHEN** 本轮更新 3 个历史元素后删除这些元素
+- **THEN** 仍须确认，只有本轮成功事务中的创建操作能证明草稿来源
 
 ### Requirement: 供应商配置中心与 Harness 中间件核心安全分支须具备高覆盖率单元验证
 `src/server/provider-config.ts` 的 SSRF/CSRF/配置恢复/上游诊断/子服务隔离分支与 `src/agent/harness/middleware.ts` 的插件瀑布流及批量删除过滤分支 MUST 由确定性离线单元测试覆盖，`middleware.ts` 分支覆盖率达到 `100%`，`provider-config.ts` 分支覆盖率不低于 `85%`。
 
-#### Scenario: 运行 test:gaps 验证覆盖率与 8 项定向变异探针
+#### Scenario: 运行 test:gaps 验证覆盖率与 9 项定向变异探针
 - **WHEN** 在本地或 CI 运行 `npm run test:gaps`
-- **THEN** `src/agent/harness/middleware.ts` 分支覆盖率为 `100.0%`，`src/server/provider-config.ts` 分支覆盖率不低于 `85.0%`，且 8/8 定向变异探针全部击杀
+- **THEN** `src/agent/harness/middleware.ts` 分支覆盖率为 `100.0%`，`src/server/provider-config.ts` 分支覆盖率不低于 `85.0%`，且 9/9 定向变异探针全部击杀
 
 ### Requirement: 真机 E2E 断言必须与按轮折叠交互契约一致
 
@@ -75,7 +79,7 @@
 
 #### Scenario: 全量矩阵核验、无头评测与变异探针通过
 - **WHEN** 运行 `npm run test:matrix`、`npm run test:e2e`、`npm run eval:mock`、`npm run eval:perturb` 与 `npx tsx scripts/audit-test-gaps.ts --mutate`
-- **THEN** 功能矩阵覆盖达到 70/70（100%）、Chromium E2E 全部通过、35 题 Golden 与扰动评测全绿且零误伤率 100%、8 个变异探针 100% 击杀。
+- **THEN** 功能矩阵覆盖达到 70/70（100%）、Chromium E2E 全部通过、35 题 Golden 与扰动评测全绿且零误伤率 100%、9 个变异探针 100% 击杀。
 
 ### Requirement: 工作台主题与服务商设置真机回归
 

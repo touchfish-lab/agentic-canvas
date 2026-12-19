@@ -1,21 +1,14 @@
-# CI 合并门禁(project-scaffold 规格):
-# 每个 PR 执行 lint 与 vitest,未通过不得合并;main 分支保护在组织当前套餐下不可配置(见 issue #15),评审要求由 PR 记录承载。
+# 合并前需要独立评审和 CI 通过。
 name: CI
 
 on:
   pull_request:
     branches: [main]
-    # edited: PR 改基/标题/正文变更也触发 CI。
-    # 背景: 堆叠 PR 改基到 main 时默认类型不含 edited, CI 不会自动运行(审查整改 5.1);
-    # 且本 PR 分支上的 workflow 定义同样生效于自身事件, 堆叠 PR 携带本修复后改基即可自动触发。
+    # 改基或修改 PR 描述后重新验证。
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
-  # 手动触发兜底通道(修复 issue #128):
-  # 2026-11-20 起平台侧 pull_request 事件(opened/synchronize/reopened/edited)对本仓库均不触发 CI,
-  # 仅 push 到 main 正常。合并本 PR 后可用 `gh workflow run CI --ref <分支>` 对任意分支补跑全量门禁,
-  # run 记录(head_branch=目标分支)作为该 PR 的 CI 通过证据,同时在 run 页可追溯。
-  # workflow_dispatch 触发器必须定义在默认分支上才可调用,故以独立小 PR 合入。
+  # PR 事件未触发时允许在对应分支补跑。
   workflow_dispatch:
 
 jobs:
@@ -39,13 +32,16 @@ jobs:
       - name: 格式检查
         run: npm run format:check
 
-      - name: 类型检查(前端 + server)
+      - name: 类型检查(前端、服务端与 QA)
         run: npm run typecheck
+
+      - name: 文档链接与命令
+        run: npm run test:docs
 
       - name: 单元测试与混沌属性测试(vitest)
         run: npm test
 
-      - name: 无头 AI 工作流基线评测(36 题)
+      - name: 无头 AI 工作流基线评测(35 题)
         run: npm run eval:mock
 
       - name: 构建前端与独立服务端宿主
@@ -58,19 +54,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: 本地回执专项及断网 Chromium 回放
-        run: |
-          change=openspec/changes/verify-canvas-edit-receipts
-          if [ ! -d "$change" ]; then
-            shopt -s nullglob
-            archived=(openspec/changes/archive/*-verify-canvas-edit-receipts)
-            if (( ${#archived[@]} != 1 )) || [[ ! -d "${archived[0]}" ]]; then
-              echo "::error::回执专项需要唯一的归档目录，实际匹配 ${#archived[@]} 项"
-              exit 1
-            fi
-            change=${archived[0]}
-          fi
-          node "$change/check-samples.mjs"
-          node "$change/check-browser.mjs"
+        run: npm run test:receipts
 
       - name: 真机全功能端到端测试(Playwright)
         run: npx playwright test
