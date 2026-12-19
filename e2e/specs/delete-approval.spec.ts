@@ -54,7 +54,11 @@ async function requestApproval(page: Page, target: 'all' | 'edges' | 'middle' = 
       )
       const point = await path.evaluate(midpoint)
       await page.mouse.click(point.x, point.y)
-      await expect(page.locator('[data-role="connector-selection-overlay"]')).toHaveCount(index + 1)
+      const overlays = page.locator('[data-role="connector-selection-overlay"]')
+      await expect(overlays).toHaveCount(index + 1)
+      // 按当前连线的实际路径核对，避免错选另一条线时仅凭总数通过。
+      const d = await path.getAttribute('d')
+      await expect(overlays.locator('path:first-child[d="' + d + '"]')).toHaveCount(1)
     }
     await page.keyboard.up('Shift')
   }

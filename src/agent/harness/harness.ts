@@ -652,11 +652,14 @@ export class AgentHarness {
           }
 
           case 'text-delta':
+            // 对话入口没有分步核验。导图仍超限时只在收尾展示本地结算结果。
+            if (this.editReceipt?.(turnId)?.hasRejectedMindmap) break
             if (event.text.trim()) turn.answered = true
             yield this.emit({ kind: 'text-delta', turnId, text: event.text })
             break
 
           case 'text-done':
+            if (this.editReceipt?.(turnId)?.hasRejectedMindmap) break
             yield this.emit({ kind: 'text-done', turnId })
             break
 

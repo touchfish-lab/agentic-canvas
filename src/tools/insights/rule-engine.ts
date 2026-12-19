@@ -385,27 +385,29 @@ function detectDuplicateContent(
 }
 
 // 只否决当前动作。“重试均失败”不是回边，但“重试失败后重新提交”仍有明确回退。
-function hasAffirmedAction(text: string, actions: RegExp) {
+function hasAffirmedAction(text: string, actions: RegExp, accept?: (after: string) => boolean) {
   for (const match of text.matchAll(actions)) {
     const before = text.slice(0, match.index).trimEnd()
     const after = text.slice(match.index + match[0].length).trimStart()
     if (
-      /(?:禁止|禁用|不得|不能|不可|不允许|不再|无法|无需|不要|不|未|勿)(?:自动|手动)?$/.test(
+      /(?:禁止|禁用|不得|不能|不可|不许|不准|不允许|不再|无法|无需|不要|不|未|勿)(?:自动|手动|再次|继续|再)*$/.test(
         before,
       ) ||
-      /\b(?:not(?: (?:allowed|permitted) to)?|never|no|disabled?|cannot|(?:do|ca)n['’]t|failed to)(?:\s+automatic(?:ally)?)?$/i.test(
+      /\b(?:not(?: (?:allowed|permitted) to)?|never|no(?: more)?|disabled?|cannot|(?:do|ca)n['’]t|failed to)(?:\s+automatic(?:ally)?)?$/i.test(
         before,
       )
     )
       continue
     if (
-      /^(?:(?:均|全部|仍)?失败|次数(?:已)?耗尽|(?:已|被)?(?:禁止|禁用))/.test(after) ||
+      /^(?:(?:均|全部|仍|已)?(?:失败|未成功)|次数(?:已)?耗尽|已?被?(?:禁止|禁用)|后(?:无需|禁止|不得|不再)再?(?:重试|重发|发送|提交))/.test(
+        after,
+      ) ||
       /^(?:(?:is|was|has been|has)\s+)?(?:disabled|failed|forbidden|prohibited|not (?:allowed|permitted|enabled))\b/i.test(
         after,
       )
     )
       continue
-    return true
+    if (!accept || accept(after)) return true
   }
   return false
 }
@@ -413,15 +415,20 @@ function hasAffirmedAction(text: string, actions: RegExp) {
 function isRetry(text: string) {
   return hasAffirmedAction(
     text,
-    /(?:重新|再次)(?:订阅|发送(?:短信验证码|验证码|短信)?|提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|补扣成功|续费解冻|解冻成功|重试|重审|返工|退回(?:补充|修改|上一步)|回到(?:上一步|初始|前一状态)|\b(?:retry|resend(?: (?:the )?(?:code|otp))?|resubmit|reapply|recheck|roll\s*back|shift traffic back)\b/gi,
+    /(?:重新|再次)(?:订阅|发送(?:短信验证码|验证码|短信)?|提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|重发(?:短信验证码|验证码|短信)?|补扣成功|续费解冻|解冻成功|重试|重审|返工|退回(?:补充|修改|上一步)|回到(?:上一步|初始|前一状态)|\b(?:retry|resend(?: (?:the )?(?:code|otp))?|resubmit|reapply|recheck|roll\s*back|shift traffic back)\b/gi,
   )
 }
 
-function isTimeoutExit(text: string, tied: boolean) {
-  // 票数相等的并列状态也接受“冻结超时”这样的简写。
-  if (tied && /(?:超时|到期)$/.test(text.trim())) return true
-  const timeout = text.search(/超时|到期|超(?:过)?\s*\d+/)
-  return timeout >= 0 && hasAffirmedAction(text.slice(timeout), /取消|终止|关闭|失效/g)
+function isTimeoutExit(text: string, allowShortExit: boolean) {
+  // 条件和退出动作都要成立，避免截掉“禁止超时取消”的否定词。
+  // 票数相等且目标为退出状态时才接受“冻结超时”这样的简写。
+  return hasAffirmedAction(
+    text,
+    /超时|到期|超(?:过)?\s*\d+/g,
+    (after) =>
+      (allowShortExit && !after && /(?:超时|到期)$/.test(text.trim())) ||
+      hasAffirmedAction(after, /取消|终止|关闭|失效/g),
+  )
 }
 
 function hasPath(outgoing: ReadonlyMap<string, string[]>, start: string, end: string) {
@@ -582,7 +589,12 @@ function detectHierarchyDisorder(
         // 共享恢复目标的并列状态允许显式超时退出，其他转移仍按主轴判定。
         left &&
         right &&
-        isTimeoutExit(vector.connector.text ?? '', balance === 0) &&
+        isTimeoutExit(
+          vector.connector.text ?? '',
+          balance === 0 &&
+            'text' in vector.to &&
+            /^已?(?:取消|终止|关闭|失效)(?:\s|$)/u.test(vector.to.text?.trim() ?? ''),
+        ) &&
         [...left].some((id) => right.has(id)) &&
         !hasPath(outgoing, vector.to.id, vector.from.id)
       )

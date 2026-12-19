@@ -1,11 +1,17 @@
-import { MAX_MINDMAP_TOTAL_NODES } from '../../canvas/layout/validate'
+import { MAX_MINDMAP_TOTAL_NODES, validateSceneSpec } from '../../canvas/layout/validate'
 import type { CanvasDocument, CanvasElement } from '../../shared/element'
 import type { ToolExecutionResult } from '../../shared/tool-protocol'
 import type { AttributedTransaction } from '../../shared/transaction'
 import { instructionWithoutReference } from '../referenceAttachment'
 
 import { contentGaps, differences, sceneChanged, sceneLabel } from './receipt-facts'
-import { claimsEdit, planRequest, isClarification, type ReceiptIntent } from './receipt-language'
+import {
+  claimsEdit,
+  planRequest,
+  isClarification,
+  independentQuestion,
+  type ReceiptIntent,
+} from './receipt-language'
 
 function matchesCount(s: string, doc: CanvasDocument) {
   const count = s.trim().match(/^画布(?:目前|上)?(?:共)?有\s*(\d+)\s*个元素[。.]?$/u)
@@ -15,10 +21,12 @@ function matchesCount(s: string, doc: CanvasDocument) {
 export class EditReceipt {
   private intent: ReceiptIntent
   private reflowForbidden = false
+  private configOnly = false
   private readonly protectedSubjects = new Set<string>()
   private parseRequest(input: string) {
     const plan = planRequest(input)
     this.reflowForbidden ||= plan.forbidReflow
+    this.configOnly ||= plan.configOnly
     for (const subject of plan.protectedSubjects) this.protectedSubjects.add(subject)
     return plan
   }
@@ -59,20 +67,31 @@ export class EditReceipt {
     return !this.reflowForbidden
   }
 
+  // 两个入口在提交时再核对一次，覆盖工具分派后收到的纠偏。手动编辑有独立的 episode。
+  allowsSceneOperations(tx: AttributedTransaction) {
+    if (this.allowsReflow || tx.origin !== 'agent' || (this.episode && tx.episode !== this.episode))
+      return true
+    const { elements } = this.read()
+    return tx.operations.every((op) => {
+      // 只改配置时逐项核对，避免混入子节点更新，或在同一事务中删除再重建。
+      if (this.configOnly)
+        return (
+          op.kind === 'update' &&
+          elements[op.elementId]?.type === 'scene' &&
+          Object.keys(op.patch).every((key) => key === 'spec' || key === 'title')
+        )
+      // 单独禁止重排仍允许原位改文案，禁止把布局变化拆成多个子节点操作。
+      if (op.kind === 'create')
+        return typeof op.element.sceneId !== 'string' || !elements[op.element.sceneId]
+      const element = elements[op.elementId]
+      if (!element?.sceneId && element?.type !== 'scene') return true
+      return op.kind === 'update' && !('template' in op.patch || 'position' in op.patch)
+    })
+  }
+
   // 整笔事务通过后才交给 store。不能混入受保护对象，或把新图接到原图上。
   canApply(tx: AttributedTransaction) {
-    if (!this.allowsWrite) return false
-    // 审批或异步工具返回前可能收到纠偏。重排会一并写入 template 和 spec，
-    // 单独更新 spec 不受限，手动场景编辑使用独立的 episode。
-    if (
-      !this.allowsReflow &&
-      tx.origin === 'agent' &&
-      (!this.episode || tx.episode === this.episode) &&
-      tx.operations.some(
-        (op) => op.kind === 'update' && 'template' in op.patch && 'spec' in op.patch,
-      )
-    )
-      return false
+    if (!this.allowsWrite || !this.allowsSceneOperations(tx)) return false
     if (this.intent !== 'append' && !this.protectedSubjects.size) return true
     const current = this.read()
     const existing = (id: unknown) =>
@@ -139,7 +158,28 @@ export class EditReceipt {
   private readonly ids = new Set<string>()
   private failed = false
   private writeFailed = false
-  private readonly rejectedMindmaps = new Map<string, number>()
+  private readonly rejectedMindmaps = new Map<string, { count: number; createdIds: Set<string> }>()
+  // 只接受拒绝后由本轮成功创建且仍在画布上的纠正结果。后续撤销不能永久抹掉提示。
+  private unresolvedMindmaps(doc: CanvasDocument) {
+    return [...this.rejectedMindmaps].filter(([title, { createdIds }]) => {
+      for (const id of createdIds) {
+        const scene = doc.elements[id]
+        if (
+          scene?.type === 'scene' &&
+          scene === this.committed.get(id) &&
+          scene.title === title &&
+          scene.template === 'mindmap' &&
+          scene.spec.template === 'mindmap' &&
+          validateSceneSpec(scene.spec).ok
+        )
+          return false
+      }
+      return true
+    })
+  }
+  get hasRejectedMindmap() {
+    return this.rejectedMindmaps.size > 0 && this.unresolvedMindmaps(this.read()).length > 0
+  }
   private replayed = false
   private readonly committed = new Map<string, CanvasElement | undefined>()
   private readonly input: string
@@ -217,8 +257,11 @@ export class EditReceipt {
           typeof info.count === 'number' &&
           Number.isSafeInteger(info.count) &&
           info.count > MAX_MINDMAP_TOTAL_NODES
-        )
-          this.rejectedMindmaps.set(info.title, info.count)
+        ) {
+          this.rejectedMindmaps.set(info.title, { count: info.count, createdIds: new Set() })
+          // 没有成功事务时也要结算，避免对话入口丢掉预算提示。
+          this.pending = true
+        }
       }
       if (/^(?:create|update|delete|connect|arrange|reflow|move)_/u.test(result.toolName))
         this.writeFailed = true
@@ -243,11 +286,13 @@ export class EditReceipt {
         this.unverified = true
       return
     }
-    if (this.rejectedMindmaps.size && result.toolName === 'create_scene') {
-      for (const id of actual) {
-        const element = this.committed.get(id)
-        if (element?.type === 'scene' && element.template === 'mindmap')
-          this.rejectedMindmaps.delete(element.title)
+    if (this.rejectedMindmaps.size && result.toolName === 'create_scene' && tx) {
+      for (const op of tx.operations) {
+        if (op.kind !== 'create' || typeof op.element.id !== 'string' || !actual.has(op.element.id))
+          continue
+        const scene = this.committed.get(op.element.id)
+        if (scene?.type === 'scene' && scene.template === 'mindmap')
+          this.rejectedMindmaps.get(scene.title)?.createdIds.add(scene.id)
       }
     }
     // 工具只决定展示顺序，例如重建场景时优先列新卡。集合及对象版本均以 store 为准。
@@ -290,18 +335,26 @@ export class EditReceipt {
       peopleMismatch,
     } = changes.length || (unchanged && scope.size > 0)
       ? contentGaps(this.input, after, this.before, scope, this.sceneBases)
-      : { missing: [], unknown: [], pendingScenes: [], peopleMismatch: false }
+      : { missing: [], unknown: [], pendingScenes: [], peopleMismatch: undefined }
     if (live.size < this.ids.size) gaps.push('部分对象随后发生变化')
     if (this.ids.size && !changes.length) gaps.push('没有保留可核实的净改动')
     const parts = reply.split(/(?<=[。！？?，,])|\n/u).map((s) => s.trim())
-    const detail = this.rejectedMindmaps.size
-      ? [...this.rejectedMindmaps]
+    const unresolved = this.unresolvedMindmaps(after)
+    const questions = parts.filter(isClarification)
+    const detail = unresolved.length
+      ? unresolved
           .map(
-            ([title, count], i) =>
+            ([title, { count }], i) =>
               `思维导图「${sceneLabel(title, '未创建的导图 ' + (i + 1))}」需要 ${count} 个分支节点，最多支持 ${MAX_MINDMAP_TOTAL_NODES} 个分支节点（不含根节点）。是否至少精简 ${count - MAX_MINDMAP_TOTAL_NODES} 个分支节点后再创建？`,
           )
           .join('\n')
-      : parts.find((part, i) => isClarification(part, parts[i - 1]))
+      : peopleMismatch
+        ? questions.find(independentQuestion)
+        : questions[0]
+    const asksAboutPeople =
+      peopleMismatch &&
+      (questions.length ||
+        parts.some((part) => /(?:人数|名额|员工|部门|人|增|减|裁|删).*[？?]$/u.test(part)))
     const answer = /有几|有多少/u.test(this.input)
       ? parts.find((s) => matchesCount(s, after))
       : undefined
@@ -314,14 +367,15 @@ export class EditReceipt {
     if (
       this.retry === 'available' &&
       this.allowsWrite &&
-      (this.allowsReflow || !pendingScenes.length) &&
       !this.failed &&
       !this.unverified &&
       !this.replayed &&
       !detail &&
+      !asksAboutPeople &&
       live.size === this.ids.size &&
       !unknown.length &&
-      gaps.length &&
+      // 禁止重排时，每个仅更新规格的场景只提示一次，不阻断其他授权缺项。
+      gaps.length > (this.allowsReflow ? 0 : pendingScenes.length) &&
       ((unchanged &&
         (this.intent === 'command' ||
           this.intent === 'append' ||
@@ -335,24 +389,18 @@ export class EditReceipt {
         (unchanged
           ? '尚未在画布上落实修改'
           : '已写入内容与原要求不完全一致，请核对相关对象、数值与连接')
-      if (pendingScenes.length)
+      if (this.allowsReflow && pendingScenes.length)
         repair +=
           '。场景配置尚未反映到图面，请用 reflow_scene 重排这些已有场景：' +
           JSON.stringify(pendingScenes)
     }
     gaps.push(...unknown, ...existingGaps.map((g) => '现有画布待核实：' + g))
     // 明细与总数不一致时，无法凭模型措辞判断该调哪一项或增减多少人。
-    const clarification =
-      detail &&
-      peopleMismatch &&
-      !this.rejectedMindmaps.size &&
-      !/^(?:请问|请确认)?(?:项目)?(?:预算|金额|时间|日期|位置|开始日期|截止日期)(?:是|要|改|定|放|设|为|在|应|有)/u.test(
-        detail,
-      )
-        ? '\n请确认团队人数应以标题还是卡片明细为准？'
-        : detail
-          ? '\n' + detail
-          : ''
+    const clarification = []
+    if (peopleMismatch === 'total') clarification.push('请确认团队人数应以标题还是卡片明细为准？')
+    if (peopleMismatch === 'subtotal')
+      clarification.push('请确认部门人数应以部门小计还是下属明细为准？')
+    if (detail) clarification.push(detail)
     const summary = changes.length
       ? '本轮实际改动\n' +
         changes
@@ -373,7 +421,7 @@ export class EditReceipt {
             '。' +
             (gaps.length > 16 ? '另有 ' + (gaps.length - 16) + ' 项待核实。' : '')
           : '') +
-        clarification,
+        clarification.map((question) => '\n' + question).join(''),
     }
   }
 }

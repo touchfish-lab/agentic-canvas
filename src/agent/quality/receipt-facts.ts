@@ -54,9 +54,10 @@ export function differences(before: CanvasDocument, after: CanvasDocument, ids: 
   return changes
 }
 
-function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>, unknown: string[]) {
+function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>, evidence: Evidence) {
   const all = Object.values(doc.elements)
-  const gaps: string[] = []
+  const { missing: gaps, unknown } = evidence
+  const initial = gaps.length
   if (/组织架构|汇报线|团队人数|团队.{0,25}调到/u.test(input)) {
     // 局部调整不能只加总写过的卡片。仅在整张图形成单棵 CEO 汇报树时使用未改动的人数。
     const cards = all.filter((el) => el.type === 'shape' || el.type === 'text')
@@ -87,7 +88,7 @@ function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>, unknow
     }
     if (!count || people.size < 2) {
       unknown.push('缺少总人数或明细，无法核实人数合计')
-      return gaps
+      return
     }
     // CEO 单列一人，部门卡片已含下属。只有整棵树的层级可确认时才采用该口径。
     const links = directedConnectors(all).filter((e) => people.has(e.fromId) && people.has(e.toId))
@@ -117,7 +118,7 @@ function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>, unknow
       for (const id of visited) for (const child of reports.get(id) ?? []) visited.add(child)
       if (visited.size !== people.size) {
         unknown.push('汇报树存在不可达节点，无法核实人数合计')
-        return gaps
+        return
       }
       const totals = new Map(people)
       // 从叶子往上汇总。单人主管加其直属团队；部门小计已含下属，不重复累加。
@@ -134,11 +135,14 @@ function peopleGaps(input: string, doc: CanvasDocument, ids: Set<string>, unknow
       sum = totals.get(root)!
     } else if (links.length || partial) {
       unknown.push('汇报树不完整或不唯一，无法核实人数合计')
-      return gaps
+      return
     }
-    if (sum !== count) gaps.push('人数不符，标题 ' + count + ' 人，卡片合计 ' + sum + ' 人')
+    if (sum !== count) {
+      gaps.push('人数不符，标题 ' + count + ' 人，卡片合计 ' + sum + ' 人')
+      return 'total'
+    }
+    if (gaps.length > initial) return 'subtotal'
   }
-  return gaps
 }
 
 // 每种时态都需要一条独立的解释，标题列表、重复形式和占位不计。
@@ -208,20 +212,26 @@ const sceneStyleKeys = {
     'textFill',
     'color',
     'textAlign',
+    'opacity',
   ],
-  shape: ['fill', 'stroke', 'strokeWidth', 'color', 'fontSize', 'borderRadius'],
-  image: ['fit', 'filter', 'borderRadius'],
-  connector: ['stroke', 'strokeWidth', 'strokeStyle', 'arrowStart', 'arrowEnd'],
+  shape: [
+    'fill',
+    'stroke',
+    'strokeWidth',
+    'color',
+    'fontSize',
+    'fontWeight',
+    'textAlign',
+    'borderRadius',
+  ],
+  image: ['fit', 'filter'],
+  connector: ['stroke', 'strokeWidth', 'strokeStyle', 'pathStyle', 'arrowStart', 'arrowEnd'],
 }
 
 function childAppearance(child: CanvasElement | undefined) {
   if (!child || child.type === 'scene') return
   const { style, ...element } = child
-  return JSON.stringify([
-    element,
-    style.opacity,
-    ...sceneStyleKeys[child.type].map((key) => style[key]),
-  ])
+  return JSON.stringify([element, ...sceneStyleKeys[child.type].map((key) => style[key])])
 }
 
 export function sceneChanged(
@@ -345,8 +355,7 @@ export function contentGaps(
       Object.values(before.elements).some((c) => 'text' in c && notePattern.test(c.text ?? ''))
     if (expectsNote && !notes.some(({ text }) => hasMnemonic(text))) gaps.push('三时态口诀')
   }
-  const people = peopleGaps(input, doc, ids, evidence.unknown)
-  gaps.push(...people)
+  const peopleMismatch = peopleGaps(input, doc, ids, evidence)
   if (/晚间|早睡|健身|时段/u.test(input)) {
     // 只有删除操作时，终态已没有受影响的格子，需从轮初周表确定核查范围。
     const moving = /挪到|调到|换到|改到/u.test(input) && !/删除|删掉|去掉|合并|取消/u.test(input)
@@ -404,5 +413,5 @@ export function contentGaps(
       if (b > end) end = b
     }
   }
-  return { ...evidence, pendingScenes, peopleMismatch: people.length > 0 }
+  return { ...evidence, pendingScenes, peopleMismatch }
 }

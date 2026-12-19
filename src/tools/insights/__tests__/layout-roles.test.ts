@@ -93,13 +93,28 @@ describe('在线画布的业务回路与分栏待办', () => {
       link('已生效', '退款吊销'),
     ]
     expect(check([...flow, link('已冻结', '已取消', '冻结超 90 天自动取消')])).toEqual([])
-    for (const label of ['提交付款', '超时不可取消', '超时，取消失败', '冻结超过90天不自动取消']) {
+    for (const label of [
+      '提交付款',
+      '超时不可取消',
+      '超时，取消失败',
+      '冻结超过90天不自动取消',
+      '禁止超时自动取消',
+      '未到期取消',
+      '超时取消已失败',
+    ]) {
       expect(check([...flow, link('已冻结', '已取消', label)]), label).toContain('已冻结-已取消')
     }
     // 移除向右的退款分支，主轴票数相等时仍然需要核对实际退出动作。
     expect(check([...flow.slice(0, -1), link('已冻结', '已取消', '到期禁止关闭')])).toContain(
       '已冻结-已取消',
     )
+    expect(check([...flow.slice(0, -1), link('已冻结', '已取消', '未超时')])).toContain(
+      '已冻结-已取消',
+    )
+    const regular = flow
+      .slice(0, -1)
+      .map((item) => (item.id === '已取消' ? { ...item, text: '普通业务' } : item))
+    expect(check([...regular, link('已冻结', '已取消', '超时')])).toContain('已冻结-已取消')
   })
 
   it.each(['重试失败，退回上一步', '重试次数耗尽，重新申请', '重试失败后重新提交'])(
@@ -109,12 +124,21 @@ describe('在线画布的业务回路与分栏待办', () => {
 
   it('重发被禁止或失败时仍检查逆向边，失败后重新发送则构成回路', () => {
     expect(check(loginFlow('失败：重新发送'))).toEqual([])
+    expect(check(loginFlow('失败后重发验证码'))).toEqual([])
     for (const label of [
       '禁止重新发送',
       '重新发送失败',
       '重新发送验证码失败',
       'resend disabled',
       '重试均失败',
+      '重试已失败',
+      '重试未成功',
+      '禁止再次重试',
+      '重试已被禁用',
+      '已明确不许重试',
+      '重试后无需再发送',
+      '禁止自动重发，转人工',
+      'no more retries',
     ]) {
       expect(check(loginFlow(label)), label).toContain('4-3')
     }
@@ -195,6 +219,12 @@ describe('在线画布的业务回路与分栏待办', () => {
       check([...headings, ...tasks.map((n) => ({ ...n, text: n.id }))], 'isolated-node'),
     ).toHaveLength(7)
     const board = [...headings, ...tasks]
+    // 标题左右反置，右邻的结论列不能被当作左邻。
+    const swapped = headings.map((heading, i) => ({
+      ...heading,
+      text: headings[1 - i]!.text,
+    }))
+    expect(check([...swapped, ...tasks], 'isolated-node')).toHaveLength(7)
     const right = board.map((c) => ({
       ...c,
       id: '右' + c.id,

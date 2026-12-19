@@ -175,7 +175,15 @@ export interface AgentHarnessDeps {
   readonly editReceipt?: (
     turnId: string,
   ) =>
-    | Pick<EditReceipt, 'settle' | 'hasNewConnector' | 'deletedIds' | 'allowsReflow' | 'steer'>
+    | Pick<
+        EditReceipt,
+        | 'settle'
+        | 'hasNewConnector'
+        | 'deletedIds'
+        | 'allowsReflow'
+        | 'steer'
+        | 'hasRejectedMindmap'
+      >
     | undefined
   readonly localPlan?: (input: string, retryIds?: readonly string[]) => AgentRuntime | undefined
   /** 工具执行桥接:与现有 AgentPanelDeps 同形,由组装层注入。 */

@@ -327,6 +327,7 @@ it.each([
   expect(result.transactions).toBe(1)
   expect(result.calls).toBe(3)
   expect(result.text).toContain(gap)
+  if (input === '组织架构') expect(result.text).toContain('为准')
 })
 
 it('两次声称完成但无工具调用时，不展示虚构的改图结果', async () => {
@@ -425,9 +426,10 @@ it('V3新增08 CEO 单列、部门已含团队人数时不重复累加，异常�
     edge('4', 'b', 'd'),
   ]
   expect(verify('组织架构', [], tree)).not.toContain('未完成或未核实')
-  expect(verify('组织架构', [], [...tree, card('e', '设计 5 人'), edge('5', 'b', 'e')])).toContain(
-    '下属合计 27 人',
-  )
+  const subtotal = verify('组织架构', [], [...tree, card('e', '设计 5 人'), edge('5', 'b', 'e')])
+  expect(subtotal).toContain('下属合计 27 人')
+  expect(subtotal).toContain('部门')
+  expect(subtotal).not.toContain('以标题')
 })
 it('V2日常25 同列标题紧贴例句且口诀含三种英文形式，跨列不可借用', () => {
   const nodes = ['一般过去时', '现在完成时', '过去完成时'].flatMap((tense, i) => [
@@ -1388,6 +1390,27 @@ it('超限后成功创建同一张导图，保留失败记录，不再要求精�
   expect(out.text).not.toContain('精简')
 })
 
+it('同名纠正结果被撤销后不能视为仍然保留的导图', async () => {
+  const store = createCanvasStore()
+  const initial = store.getDocument()
+  const { panelDeps } = createAppAssembly(store)
+  const receipt = new EditReceipt('画一张思维导图', () => store.getDocument(), 'turn')
+  for (const input of [original, reduced]) {
+    const result = await panelDeps.executeTool(
+      { toolName: 'create_scene', callId: 'create-' + input.branches.length, input },
+      'turn',
+    )
+    if (result.ok && result.transaction)
+      receipt.captureCommit(result.transaction, result.affectedIds)
+    receipt.record(result)
+  }
+  expect(store.getSnapshot().transactions).toHaveLength(1)
+  expect(receipt.finish('完成').text).not.toContain('精简')
+  store.reset(initial)
+  expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
+  expect(receipt.finish('完成').text).toContain('至少精简 2 个')
+})
+
 it('工具回复中孤立的澄清前缀不能作为问题单独显示', () => {
   const doc = createEmptyCanvasDocument()
   const receipt = new EditReceipt('调整预算并落实到图上', () => doc)
@@ -1475,12 +1498,25 @@ function mismatchedTeam(question: string) {
   ])
 }
 
-it('人数冲突时保留与人数无关的具体日期问题', async () => {
-  const question = '请告诉我，项目开始日期是哪天？'
-  const out = await mismatchedTeam(question)
-  expect(out.text).toContain('卡片合计 38 人')
-  expect(out.text).toContain('项目开始日期是哪天？')
-})
+it.each(['项目开始日期是哪天？', '项目什么时候开始？'])(
+  '人数冲突时保留与人数无关的具体日期问题 %s',
+  async (question) => {
+    const out = await mismatchedTeam('请告诉我，' + question)
+    expect(out.text).toContain('卡片合计 38 人')
+    expect(out.text).toContain(question)
+  },
+)
+
+it.each(['应当删掉两人吗？', '请问要再加两名员工吗？'])(
+  '人数方向未确认时保留中性问题，不自动补写 %s',
+  async (question) => {
+    const out = await mismatchedTeam(question)
+    expect(out).toMatchObject({ calls: 2, transactions: 1 })
+    expect(out.text).toContain('卡片合计 38 人')
+    expect(out.text).toContain('为准')
+    expect(out.text).not.toContain('删掉')
+  },
+)
 
 it.each([
   '请告诉我哪条线要减少几个名额，才能匹配？',

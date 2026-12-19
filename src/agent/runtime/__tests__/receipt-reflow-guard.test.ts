@@ -3,7 +3,7 @@ import { createAppAssembly } from '../../../app/assembly'
 import { createCanvasStore } from '../../../canvas/store'
 import type { ScriptedRuntime } from '../../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../../shared/tool-protocol'
-import { reduced } from '../../../tools/__tests__/fixtures/v3-new13'
+import { original, reduced } from '../../../tools/__tests__/fixtures/v3-new13'
 import { AgentHarness } from '../../harness'
 import { appendReference } from '../../referenceAttachment'
 import { createMockRuntimeProvider, createOpenAICompatibleProvider } from '..'
@@ -91,7 +91,14 @@ async function sceneSetup(mock = false) {
     expect(visible()).toEqual(children)
     expect(store.getSnapshot().transactions).toHaveLength(2)
   }
-  return { run, deps, update, reflow, expectConfigOnly }
+  const editChild = {
+    toolName: 'update_elements',
+    callId: 'child',
+    input: {
+      updates: [{ elementId: children.find((c) => c.type === 'shape')!.id, text: '越界改图' }],
+    },
+  }
+  return { run, deps, update, reflow, editChild, expectConfigOnly }
 }
 
 it.each([
@@ -101,6 +108,17 @@ it.each([
   '修改场景配置，不用重排',
   '修改场景配置，不要对导图重新布局',
   '修改场景配置，不要把已有场景重排',
+  '修改场景配置，暂时不重新布局',
+  '修改场景配置，不重新排版',
+  '修改场景配置，别动布局',
+  '修改场景配置，不要执行 reflow_scene',
+  '仅限更新场景配置',
+  '仅更新场景配置，请问是否需要重排？',
+  '只修改场景配置，说明写「然后重排」',
+  '只改配置，等需要时再重排',
+  '只改配置，是否再重排',
+  '只改配置，重排先放一放',
+  '仅更新规格并重新布局，但禁止重排',
 ])('配置写入后不自动要求重排 %s', async (prompt) => {
   const { run, update, expectConfigOnly } = await sceneSetup()
   const out = await run(prompt, [update, '已经更新。'])
@@ -121,19 +139,70 @@ it.each(['initial', 'beforeUpdate', 'duringReflow'] as const)(
 )
 
 it('非分步入口遵守禁令，手动重排仍然可用', async () => {
-  const { deps, update, reflow, expectConfigOnly } = await sceneSetup(true)
+  const { deps, update, reflow, editChild, expectConfigOnly } = await sceneSetup(true)
   const runtime = deps.runtime as ScriptedRuntime
   runtime.load([
     { kind: 'call', call: update },
+    { kind: 'call', call: editChild },
     { kind: 'call', call: reflow },
   ])
   const results = []
   for await (const event of new AgentHarness(deps).send('只修改场景配置'))
     if (event.kind === 'tool-finished') results.push(event.result)
-  expect(results).toMatchObject([{ ok: true }, { ok: false, toolName: 'reflow_scene' }])
+  expect(results).toMatchObject([
+    { ok: true },
+    { ok: false, toolName: 'update_elements' },
+    { ok: false, toolName: 'reflow_scene' },
+  ])
   expectConfigOnly()
   expect((await deps.executeTool(reflow, 'manual')).ok).toBe(true)
 })
+
+it('只改配置时拒绝直接更新子节点，混合事务也不能部分写入', async () => {
+  const { run, update, editChild, expectConfigOnly } = await sceneSetup()
+  const mixed = {
+    ...update,
+    callId: 'mixed',
+    input: { updates: [...update.input.updates, ...editChild.input.updates] },
+  }
+  const out = await run('只更新场景配置', [mixed, update, editChild, '完成。'])
+  expect(out.results).toMatchObject([{ ok: false }, { ok: true }, { ok: false }])
+  expect(out.text).toContain('图面未更新')
+  expectConfigOnly()
+})
+
+it('仅禁止重排时仍可按要求原位修改卡片文字', async () => {
+  const { run, editChild } = await sceneSetup()
+  const out = await run('修改这张卡片的文字，不要重排', [editChild, '完成。'])
+  expect(out.results).toMatchObject([{ ok: true }])
+  expect(out.transactions).toBe(2)
+})
+
+it.each([false, true])('对话入口超限且未提交也结算一次（有结束语 %s）', async (answered) => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store, { runtimeProvider: createMockRuntimeProvider() })
+  const runtime = panelDeps.runtime as ScriptedRuntime
+  runtime.load([
+    { kind: 'call', call: { toolName: 'create_scene', callId: 'large', input: original } },
+    ...(answered ? [{ kind: 'say' as const, text: '已全部完成。' }] : []),
+  ])
+  let text = ''
+  for await (const event of new AgentHarness(panelDeps).send('画一张思维导图'))
+    if (event.kind === 'text-delta') text += event.text
+  expect(store.getSnapshot().transactions).toHaveLength(0)
+  expect(text).not.toContain('已全部完成')
+  expect(text.match(/至少精简 2 个/gu)).toHaveLength(1)
+})
+
+it.each(['先只改配置，然后重排', '仅更新场景规格并重新布局'])(
+  '明确要求的后续重排仍可执行 %s',
+  async (prompt) => {
+    const { run, update, reflow } = await sceneSetup()
+    const out = await run(prompt, [update, reflow, '完成。'])
+    expect(out.results).toMatchObject([{ ok: true }, { ok: true }])
+    expect(out.transactions).toBe(3)
+  },
+)
 
 it('附件和引号内的禁令不能阻止指令要求的重排', async () => {
   const { run, update, reflow } = await sceneSetup()
@@ -146,15 +215,25 @@ it('附件和引号内的禁令不能阻止指令要求的重排', async () => {
   expect(out.transactions).toBe(3)
 })
 
-it.each(['请告诉我，项目开始日期是哪天？', '请确认, 项目什么时候开始？'])(
-  '保留引导语后的具体日期问题，等待答复 %s',
-  async (reply) => {
-    const out = await setup().run('画一张项目时间轴', [reply])
-    expect(out).toMatchObject({ requests: 1, transactions: 0 })
-    expect(out.text).toContain(reply.split(/[，,]/u)[1]!.trim())
-    expect(out.text).not.toMatch(/请告诉我|请确认/u)
-  },
-)
+it.each([
+  '请告诉我，项目开始日期是哪天？',
+  '请确认, 项目什么时候开始？',
+  '请问，项目开始日期是哪天？',
+  '项目开始日期是哪天？',
+  '请问项目哪天开始？',
+  '请问项目什么时候完成？',
+  '请问需要哪几个人？',
+  '需要几名负责人？',
+  '项目计划何日启动？',
+  '请问项目开始时间是？',
+  '项目由谁负责？',
+  '项目要放在哪里？',
+])('保留具体追问，等待答复 %s', async (reply) => {
+  const out = await setup().run('画一张项目时间轴', [reply])
+  expect(out).toMatchObject({ requests: 1, transactions: 0 })
+  expect(out.text).toContain(reply.split(/[，,]/u).at(-1)!.trim())
+  expect(out.text).not.toMatch(/请告诉我|请确认/u)
+})
 
 it('孤立引导语和完成声明不能替代具体问题', async () => {
   const out = await setup().run('画一张项目时间轴', ['请告诉我，已写入哪天？', '请告诉我，'])

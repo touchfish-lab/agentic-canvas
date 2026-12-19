@@ -3,6 +3,8 @@ import { createCanvasStore } from '../../../canvas/store'
 import { createBuiltinToolRegistry } from '../../../tools/builtin'
 import { createTempIdScope } from '../../../tools/temp-id'
 import { EditReceipt } from '../../quality/edit-receipt'
+import { sceneChanged } from '../../quality/receipt-facts'
+import { makeShape, makeConnector } from '../../../tools/__tests__/fixtures/health-regressions'
 
 const timeline = {
   template: 'timeline',
@@ -17,7 +19,7 @@ const phased = {
   events: timeline.events.map((event, i) => ({ ...event, phase: i ? '运营期' : '筹备期' })),
 }
 
-async function setup() {
+async function setup(prompt = '把时间轴分段上色') {
   const store = createCanvasStore()
   const registry = createBuiltinToolRegistry()
   const read = () => store.getDocument()
@@ -47,7 +49,7 @@ async function setup() {
 
   const sceneId = await call('create_scene', timeline)
   if (!sceneId) throw new Error('未创建时间轴')
-  const receipt = new EditReceipt('把时间轴分段上色', read, 'edit')
+  const receipt = new EditReceipt(prompt, read, 'edit')
   return {
     receipt,
     sceneId,
@@ -98,6 +100,29 @@ it('先按旧配置重排再改规格，早先重建的子元素不能抵消缺�
   await scene.update()
   expect(scene.visible()).not.toContain('筹备期')
   expectPending(scene)
+})
+
+it('禁止重排不能阻断独立的预算缺项补做', async () => {
+  const scene = await setup('修改场景配置，不要重排，把预算改为 2000')
+  await scene.update()
+  const { repair } = scene.receipt.finish('已完成')
+  expect(repair).toBeDefined()
+  expect(repair).not.toContain('reflow_scene')
+  expect(scene.receipt.finish('已完成').repair).toBeUndefined()
+})
+
+it('按图形文字和连线路径的实际渲染字段判断图面变化', () => {
+  const shape = makeShape('item', '卡片', 0, 0, 'scene')
+  const connector = { ...makeConnector('item', 'a', 'b'), sceneId: 'scene' }
+  const changed = (item: typeof shape | typeof connector, style: Record<string, unknown>) =>
+    sceneChanged('scene', { item }, { item: { ...item, style: { ...item.style, ...style } } }, [
+      'item',
+    ])
+  expect(changed(shape, { fontWeight: 700 })).toBe(true)
+  expect(changed(shape, { textAlign: 'right' })).toBe(true)
+  expect(changed(connector, { pathStyle: 'bezier' })).toBe(true)
+  expect(changed(shape, { opacity: 0.5 })).toBe(false)
+  expect(changed(connector, { opacity: 0.5 })).toBe(false)
 })
 
 it.each([false, true])('更新规格并重排后不再提示补做（同一事务 %s）', async (atomic) => {

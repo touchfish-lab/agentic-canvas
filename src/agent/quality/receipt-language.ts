@@ -1,20 +1,22 @@
 // 分句后先排除禁令和咨询，再分别判断哪些请求需要核验、哪些允许零写入补做。
 const prohibition =
-  /不(?=在(?:图|画布)上|直接落图|重排)|不要|不用|无需|不必|不想|不希望|不需要|勿|不许|不准|不得|不允许|(?<!能)不能|不可|禁止|严禁|(?<!特|识|分|区|级|类)别|\b(?:do not|don't)\b/iu
+  /不(?=在(?:图|画布)上|直接落图|重排|重新(?:排版|布局|排列))|不要|不用|无需|不必|不想|不希望|不需要|勿|不许|不准|不得|不允许|(?<!能)不能|不可|禁止|严禁|(?<!特|识|分|区|级|类)别|\b(?:do not|don't)\b/iu
 
 // 引号和附件中的措辞不产生约束。只认指令分句里的配置编辑或明确的重排禁令。
 const configEdit =
-  /^(?:(?:只|仅)(?:需要?|要|能|允许|想)?)?\s*(?:修改|更新|编辑|调整|更改|改动?|保存)\s*(?:(?:当前|已有|这个|该|原有)?(?:场景|导图|思维导图|时间轴|scene)\s*的?)?\s*(?:配置|规格|(?:scene)?spec)/iu
+  /^(?:(?:只|仅)(?:需要?|要|能|允许|想|限)?)?\s*(?:修改|更新|编辑|调整|更改|改动?|保存)\s*(?:(?:当前|已有|这个|该|原有)?(?:场景|导图|思维导图|时间轴|scene)\s*的?)?\s*(?:配置|规格|(?:scene)?spec)(?!表|文件|节点|卡片|清单|说明)/iu
+
+const reflowAction =
+  /^(?:自动|直接|擅自|调用|使用)?\s*(?:重排|重新(?:排版|布局|排列)|reflow(?:_scene)?\b)/iu
 
 function bansReflow(clause: Clause) {
-  if (clause.kind !== 'forbid' || clause.protect) return false
+  if (clause.kind !== 'forbid') return false
+  if (clause.protect) return /^(?:(?:场景|导图|画布)的?)?(?:布局|排版)$/u.test(clause.subject)
   const action = clause.subject.replace(
     /^(?:对|把|将)(?:当前|已有|现有|这个|这张|原有|整个|该)?(?:场景|画布|思维导图|导图|时间轴|原图|图面)(?:进行)?\s*/u,
     '',
   )
-  return /^(?:自动|直接|擅自|调用|使用)?\s*(?:重排|重新(?:排版|布局|排列)|reflow(?:_scene)?\b)/iu.test(
-    action,
-  )
+  return reflowAction.test(action)
 }
 
 // 连接词只有在左侧已有独立谓语时才结束禁令。方法咨询中的并列动作仍然受咨询约束。
@@ -163,7 +165,7 @@ function deniedAction(body: string) {
 
 function restriction(body: string): Clause {
   const { verb, subject } = deniedAction(body)
-  if (!verb) return { kind: 'forbid', subject }
+  if (!verb || (verb === '执行' && reflowAction.test(subject))) return { kind: 'forbid', subject }
   if (['改', '修改', '改动'].includes(verb) && ['图', '原图', '旧图', '出来'].includes(subject))
     return { kind: 'protect' }
   if (
@@ -256,21 +258,41 @@ function classifyClause(raw: string, question: boolean): Clause {
   return canvasTerm.test(body) ? { kind: 'edit', subject: body } : { kind: 'description' }
 }
 
+// 只把紧接配置编辑或独立成句的重排动作视为授权，不能从“等需要时再重排”中截取动词。
+function requestsReflow(part: string) {
+  if (prohibition.test(part) || consultation(part) || requiresConfirmation(part)) return false
+  const step = part
+    .replace(/^(?:请)?(?:帮我|给我)?(?:先)?/u, '')
+    .replace(configEdit, '')
+    .trimStart()
+    .replace(/^(?:然后|之后|并且|并|再)?\s*(?:请)?(?:帮我|给我)?/u, '')
+  const action = step.match(reflowAction)
+  if (!action) return false
+  return /^(?:一下)?(?:(?:当前|这个|该|整张)?(?:场景|画布|思维导图|导图|时间轴|图面))?(?:吧)?$/u.test(
+    step.slice(action[0].length).trim(),
+  )
+}
+
 export function planRequest(input: string) {
   const question = /[?？]/u.test(input)
-  const clauses = requestClauses(input).map((s) => classifyClause(s, question))
+  const raw = requestClauses(input)
+  const clauses = raw.map((s) => classifyClause(s, question))
   const protectedSubjects = clauses.flatMap((c) =>
     c.kind === 'forbid' && c.protect && c.subject ? [c.subject] : [],
   )
-  const forbidReflow = clauses.some(
-    (c) =>
-      bansReflow(c) ||
-      (c.kind === 'edit' && /^[只仅]/u.test(c.subject) && configEdit.test(c.subject)),
+  const edits = clauses.filter((c) => c.kind === 'edit' || c.kind === 'command')
+  const configs = edits.filter((c) => configEdit.test(c.subject))
+  // “先只改配置，然后重排”限定的是第一步。引用、咨询和等待确认均不能授权下一步。
+  const limited = clauses.findIndex(
+    (c) => c.kind === 'edit' && /^[只仅]/u.test(c.subject) && configEdit.test(c.subject),
   )
+  const explicitReflow = limited >= 0 && !question && raw.slice(limited).some(requestsReflow)
+  const forbidReflow = clauses.some(bansReflow) || (limited >= 0 && !explicitReflow)
   return {
     intent: resolveIntent(clauses),
     protectedSubjects,
     forbidReflow,
+    configOnly: forbidReflow && configs.length > 0 && configs.length === edits.length,
     onlyReflowBan: forbidReflow && clauses.every(bansReflow),
   }
 }
@@ -310,9 +332,24 @@ function claimsAction(text: string) {
   )
 }
 
-const clarificationPrefix = /^请(?:告诉我|确认|提供|补充|说明|给出|指定|明确)[，,。]?$/u
+const clarificationPrefix = /^请(?:问|告诉我|确认|提供|补充|说明|给出|指定|明确)[，,。]?$/u
 
-export function isClarification(s: string, previous = '') {
+// “项目什么时候完成？”问的是时间。已然声明由 isClarification 单独排除。
+const dateQuestion =
+  /(?:哪[天日年月]|几[年月日号点]|何[时日年月]|什么时候|什么(?:日期|时间)|(?:日期|时间)是).*[？?]$/u
+
+// 人数矛盾时不转述未经证实的增减方向，独立的时间、金额、位置等问题仍需用户回答。
+export function independentQuestion(s: string) {
+  if (/人数|名额|部门|员工|[增减裁删]|人[？?]/u.test(s)) return false
+  return (
+    dateQuestion.test(s) ||
+    /^(?:请问|请确认)?(?:项目)?(?:预算|金额|时间|日期|位置|开始日期|截止日期)(?:是|要|改|定|放|设|为|在|应|有)/u.test(
+      s,
+    )
+  )
+}
+
+export function isClarification(s: string) {
   // 回执按逗号切句，单独的引导语不能抢占后面的具体问题。
   if (clarificationPrefix.test(s)) return false
   // 要求选择具体参数时可以含有「都放到」等动词，不能把完成声明一起复述。
@@ -328,15 +365,9 @@ export function isClarification(s: string, previous = '') {
     if (stem.startsWith('已决定')) s = stem.slice('已决定'.length) + '？'
   }
   if (s.includes('已') || claimsEdit(s)) return false
-  // 引导语后常先说对象再问参数，例如“请告诉我，项目开始日期是哪天？”。
-  if (
-    question &&
-    clarificationPrefix.test(previous) &&
-    /哪天|哪日|哪年|哪月|几[年月日号点]|何时|什么时候|哪里|哪儿|什么(?:日期|时间|位置|金额|名称)/u.test(
-      s,
-    ) &&
-    !/完成|搞定|成功|完毕/u.test(s)
-  )
+  if (dateQuestion.test(s)) return true
+  // 具体的参数疑问独立成句即可，不依赖前一个分句的引导语。
+  if (question && /哪|几[个位名人张项条组]|谁|何人|多少|什么|还是.+|which|what amount/iu.test(s))
     return true
   if (
     /^(?:请问)?(?:要|需要|应该|请|将|把|目标|具体|预算|金额|哪个|哪条|哪些|哪一)/u.test(s) &&
@@ -351,10 +382,7 @@ export function isClarification(s: string, previous = '') {
     /哪|多少|是否|还是|金额|日期|位置|名称|时间|对象|内容/u.test(s)
   )
     return true
-  return (
-    /请(?:给出|告诉|补充|提供|指定|明确).{2,}/u.test(s) ||
-    /(?:哪一|哪个|哪些|多少|which|what amount).*[？?]/iu.test(s)
-  )
+  return /请(?:给出|告诉|补充|提供|指定|明确).{2,}/u.test(s)
 }
 
 export function amountGaps(input: string, texts: string[]) {

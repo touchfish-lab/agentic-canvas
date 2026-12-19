@@ -193,7 +193,11 @@ export function createAppAssembly(
     apply: (transaction) => {
       // 即使模型或审批中的工具在用户撤回之后返回，也不能落库。
       if (signal?.aborted) throw new ToolExecutionAbort('本轮已停止，未提交画布修改')
-      if (runtime instanceof ProviderRuntime && !runtime.allowsCanvasWrite(transaction))
+      const allowed =
+        runtime instanceof ProviderRuntime
+          ? runtime.allowsCanvasWrite(transaction)
+          : episodes.get(episode)?.receipt?.allowsSceneOperations(transaction)
+      if (allowed === false)
         throw new ToolExecutionAbort('本次操作超出当前指令的写入范围，未提交画布修改')
       const current = store.getDocument()
       const anchor = episodeDocuments.get(episode)
