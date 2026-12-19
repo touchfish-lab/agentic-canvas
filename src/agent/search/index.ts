@@ -16,6 +16,7 @@ export {
 export {
   EmbeddingUnavailableError,
   cosineSimilarity,
+  createEmbeddingSession,
   createHttpEmbeddingProvider,
   createSemanticElementSearcher,
   type HttpEmbeddingProviderOptions,

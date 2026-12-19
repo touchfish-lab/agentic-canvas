@@ -127,7 +127,7 @@ export const FEATURE_MATRIX: readonly FeatureSpecItem[] = [
   {
     id: 'F4.5',
     domain: 'F4 Agent 协作交互',
-    title: '未闭合中断轮次在刷新后自动收口恢复并保持面板可继续对话',
+    title: '中断轮次刷新后可恢复，切换画布隔离旧写入，展示原因、已提交事务数并支持重试去重',
   },
   {
     id: 'F4.6',

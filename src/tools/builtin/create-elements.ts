@@ -1,9 +1,21 @@
-import { groupsExistingCards, reserveRows } from '../../canvas/layout/spatial'
-import { duplicatePartitionTitle } from '../../canvas/layout/partitionGrid'
-import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
+import {
+  containsChild,
+  groupsExistingCards,
+  overlaps,
+  reserveRows,
+} from '../../canvas/layout/spatial'
+import { partitionTitleBox } from '../../canvas/layout/partitionGrid'
+import { connectorOnPath } from '../../canvas/layout/connectorDirection'
+import { domainEndArrow, domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 import { placeLocalNotes } from '../insights/localNotes'
-import { planInsertion, type InsertionPlan } from './create-elements-insertion'
+import { arrowProperties, connectionSignature } from './connect-elements'
+import {
+  flowConnectorConflict,
+  planInsertion,
+  storedLinkPatch,
+  type InsertionPlan,
+} from './create-elements-insertion'
 /**
  * 内置工具 create_elements(任务 2.1~2.3,m1 spec「内置工具 create_elements」)。
  *
@@ -14,7 +26,7 @@ import { planInsertion, type InsertionPlan } from './create-elements-insertion'
  * 后续真实执行会重新分配,两者不保证一致)。
  *
  * 元素负载对齐 A 线 CanvasElement(id/type/position/size/text/style/shapeKind/fromId/toId),
- * 其中 style 始终写入(缺省空对象),shape 始终写入 shapeKind(缺省 rectangle);
+ * 其中 style 始终写入，连线补齐默认方向，shape 始终写入 shapeKind(缺省 rectangle)；
  * HLC 使用 shared/transaction 的标准实现。
  */
 
@@ -32,10 +44,11 @@ import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
 import { createHlc } from '../../shared/transaction'
 import { createId } from '../../shared/id'
-import type { AnchorPosition, ShapeKind } from '../../shared/element'
+import type { AnchorPosition, CanvasElement, ShapeKind } from '../../shared/element'
 import {
   applyCreateElementsLayout,
   resolveOverlaps,
+  shiftForExistingTitles,
   CREATE_ELEMENTS_LAYOUT_MODES,
   type CreateElementsLayoutMode,
   type MutableLayoutDraft,
@@ -76,7 +89,8 @@ export const createElementsTool: ToolDefinition = {
   name: 'create_elements',
   description:
     '自由批量创建画布元素(文本、图形、连线)，支持任意混合形状、自定义配色、跨分支关联与连线标签。' +
-    '每个元素以 tempId(必须 tmp- 前缀、批内唯一)作为调用内临时引用；连线用 fromTempId/toTempId 引用同批非连线元素，并支持可选 text 边标签与 style.pathStyle="bezier" 平滑曲线。' +
+    '每个元素以 tempId(必须 tmp- 前缀、同一用户指令内唯一)作为调用内临时引用；连线用 fromTempId/toTempId 引用同批非连线元素，并支持可选 text 边标签与 style.pathStyle="bezier" 平滑曲线。' +
+    '连线须指向不同节点，同向同标签的连线只提交一次。' +
     '推荐在绘制多节点流程图/架构图/自由导图/关系图时传 layout("layered-lr" | "layered-tb" | "radial" | "grid")，' +
     '此时可省略 position/size，由本地引擎自动按文本测算尺寸、留足边标签间距并防重叠排布（画布随内容无限自动扩张，无需挤在 1200×800 内）；' +
     '手写坐标时也可传 autoSize:true / avoidOverlap:true 自动撑开文字与推开重叠。' +
@@ -91,7 +105,7 @@ export const createElementsTool: ToolDefinition = {
           '可选声明式自动布局：none(手写坐标，默认) / layered-lr(左到右分层流程与架构) / layered-tb(上到下分层架构) / radial(中心放射自由导图) / grid(卡片网格) / bracket(按轮次列出 8+4+2+1 个 shape) / roadmap(按时间给 shape，text 为对应批注) / swimlane(text 为阶段列头，shape 每行先给行头再给各列卡片)；非 none 时可省略元素 position/size',
       },
       columns: {
-        type: 'number',
+        type: 'integer',
         description:
           '仅 grid：指定每行 shape 的列数。表头也用 shape 并按行列出，标题和提示用独立 text，不占单元格。',
       },
@@ -110,12 +124,13 @@ export const createElementsTool: ToolDefinition = {
       },
       insertMode: {
         type: 'string',
-        enum: ['roadmap', 'swimlane'],
+        enum: ['roadmap', 'swimlane', 'branch', 'before'],
         description:
-          '在已有图上插入，省略 layout、position 和 size。roadmap 提供一个 shape 和可选的一条 text 批注，自动拆分主线并顺延后续列。swimlane 按原单元格分别向下展开详情并顺延后续行。',
+          '在已有图上插入，省略 layout 和 position，size 可选。before 禁止指定 position，在流程图已有步骤之前插入一个 shape，anchorId 指向该步骤，自动改接全部正向入边并顺移后继。roadmap 提供一个 shape 和可选的一条 text 批注，自动拆分主线，插入周与后继起始周相同时按插入区间顺延后续周次，单周标记沿用后继周期。swimlane 按原单元格分别向下展开详情并顺延后续行。branch 为每个节点提供所属父节点 anchorId，系统在父节点附近寻找无碰撞位置，并自动连接父节点与新分支。',
       },
       elements: {
         type: 'array',
+        minItems: 1,
         description: '待创建元素清单,不能为空',
         items: {
           type: 'object',
@@ -129,7 +144,7 @@ export const createElementsTool: ToolDefinition = {
               type: 'string',
               enum: Object.keys(FLOW_STYLES),
               description:
-                '流程图 shape 的语义角色，自动提供形状与样式。显式 shapeKind 和 style 优先。',
+                '流程图 shape 的语义角色，计算流和流水线请逐步设置，分层布局沿主轴展开。自动提供形状与样式，显式 shapeKind 和 style 优先。',
             },
             shapeKind: {
               type: 'string',
@@ -138,12 +153,13 @@ export const createElementsTool: ToolDefinition = {
             },
             tempId: {
               type: 'string',
-              description: "调用内临时引用,必须以 'tmp-' 开头且批内唯一",
+              description:
+                "调用内临时引用,必须以 'tmp-' 开头且同一用户指令内唯一，重试时不要复用已成功创建的 ID",
             },
             anchorId: {
               type: 'string',
               description:
-                '真实 ID。局部编辑指定附注所对应的 @ 节点。roadmap 在锚点右侧插入，锚点保持原位。如第 6 周结束时插单，选覆盖该周的 W5-6。swimlane 各行指定同一阶段列的原单元格，整列一次提交。',
+                '真实 ID。局部编辑指定附注所对应的 @ 节点。before 指定要在其前面插入的原步骤。roadmap 在锚点右侧插入，锚点保持原位。如第 6 周结束时插单，选覆盖该周的 W5-6。swimlane 各行指定同一阶段列的原单元格，整列一次提交。branch 指定新增分支的所属父节点。',
             },
             position: {
               type: 'object',
@@ -173,11 +189,13 @@ export const createElementsTool: ToolDefinition = {
             },
             fromTempId: {
               type: 'string',
-              description: '连线起点:引用同批元素的 tempId(仅 connector)',
+              description:
+                '连线起点:引用同批节点的 tempId，同批允许前向引用，已有节点请用 connect_elements',
             },
             toTempId: {
               type: 'string',
-              description: '连线终点:引用同批元素的 tempId(仅 connector)',
+              description:
+                '连线终点:引用同批节点的 tempId，同批允许前向引用，已有节点请用 connect_elements',
             },
             fromAnchor: {
               type: 'string',
@@ -191,11 +209,15 @@ export const createElementsTool: ToolDefinition = {
             },
             style: {
               type: 'object',
+              properties: arrowProperties,
               description:
-                '可选样式键值(如 fill/stroke/color/fontSize/fontWeight/borderRadius/pathStyle:"bezier"/arrowEnd 等；缺省为空对象)',
+                '可选样式键值，如 fill/stroke/color/fontSize/fontWeight/borderRadius/pathStyle:"bezier"。连线默认 arrowEnd=true（非流程的 bracket、swimlane 默认 false），反向需设置 arrowStart=true、arrowEnd=false。',
             },
           },
           required: ['kind', 'tempId'],
+          if: { required: ['kind'], properties: { kind: { enum: ['connector'] } } },
+          then: { required: ['fromTempId', 'toTempId'] },
+          else: { required: ['text'] },
           additionalProperties: false,
         },
       },
@@ -379,7 +401,10 @@ function parseAndValidate(
         if (layout === 'none' && !inserting && !local) {
           return {
             ok: false,
-            issue: { path: `${base}/position`, message: `${label} 缺少 position 对象` },
+            issue: {
+              path: `${base}/position`,
+              message: `${label} 缺少 position 对象，请提供 x、y 坐标或启用自动布局 layout`,
+            },
           }
         }
       } else {
@@ -408,7 +433,10 @@ function parseAndValidate(
         if (layout === 'none' && !autoSize && !local) {
           return {
             ok: false,
-            issue: { path: `${base}/size`, message: `${label} 缺少 size 对象` },
+            issue: {
+              path: `${base}/size`,
+              message: `${label} 缺少 size 对象，请提供正数 width、height 或设置 autoSize: true`,
+            },
           }
         }
       } else {
@@ -485,7 +513,7 @@ function parseAndValidate(
             ...FLOW_STYLES[role as keyof typeof FLOW_STYLES],
           }
     const effectiveStyle: Record<string, unknown> = { ...defaults, ...style }
-    if (kind === 'shape' && hasExplicitSize && typeof text === 'string')
+    if (kind !== 'connector' && hasExplicitSize && typeof text === 'string')
       size = fitCard(
         size,
         text,
@@ -500,6 +528,7 @@ function parseAndValidate(
       hasExplicitPosition,
       hasExplicitSize,
       style: effectiveStyle,
+      isFlowStep: role !== undefined,
       ...(kind === 'text' || kind === 'shape'
         ? { text: text as string }
         : typeof text === 'string' && text.trim() !== ''
@@ -518,22 +547,23 @@ function parseAndValidate(
   }
 
   const isFlow = rawElements.some((item) => isPlainObject(item) && item.flowRole !== undefined)
-  // 连线端点引用:同批存在且指向非连线元素(顺序无关,允许引用同批中更晚出现的元素)
+  const domainDefault = !isDomain(layout) || domainEndArrow(layout)
+  // 连线端点引用:先收集整批定义，再解析引用，兼容先收到入边的流式预览
+  const byTempId = new Map(drafts.map((draft) => [draft.tempId, draft]))
+  const connections = new Set<string>()
   for (let index = 0; index < drafts.length; index += 1) {
     const draft = drafts[index]
     if (draft.kind !== 'connector') {
       continue
     }
-    if (isFlow) {
-      draft.style.arrowEnd ??= true
-      draft.style.stroke ??= '#607D99'
-    }
+    draft.style.arrowEnd ??= isFlow || domainDefault
+    if (isFlow) draft.style.stroke ??= '#607D99'
     for (const field of ['fromTempId', 'toTempId'] as const) {
       const ref = draft[field]
       if (ref === undefined) {
         continue
       }
-      const target = drafts.find((candidate) => candidate.tempId === ref)
+      const target = byTempId.get(ref)
       if (target === undefined) {
         return {
           ok: false,
@@ -553,6 +583,31 @@ function parseAndValidate(
         }
       }
     }
+    if (draft.fromTempId === draft.toTempId) {
+      return {
+        ok: false,
+        issue: {
+          path: `/elements/${index}/toTempId`,
+          message: '禁止自环连线，请用不同节点的 tempId 指定起点与终点',
+        },
+      }
+    }
+    const signature = connectionSignature(
+      draft.fromTempId!,
+      draft.toTempId!,
+      draft.text,
+      draft.style,
+    )
+    if (connections.has(signature)) {
+      return {
+        ok: false,
+        issue: {
+          path: `/elements/${index}`,
+          message: '同一批次已有相同起点、终点和标签的连线，请移除重复连线后重试',
+        },
+      }
+    }
+    connections.add(signature)
   }
 
   const columns = input.columns
@@ -606,7 +661,11 @@ function parseAndValidate(
     for (const d of drafts) {
       if (
         d.kind === 'connector'
-          ? path.some((id, i) => id === d.fromTempId && path[i + 1] === d.toTempId)
+          ? connectorOnPath(path, {
+              fromId: d.fromTempId!,
+              toId: d.toTempId!,
+              style: { arrowEnd: domainDefault, ...d.style },
+            })
           : path.includes(d.tempId)
       )
         Object.assign(d.style, emphasis)
@@ -697,10 +756,11 @@ function findReusedTempId(
 function allocateRealIds(
   drafts: readonly MutableLayoutDraft[],
   ctx: ToolExecutionContext,
+  reserved?: readonly string[],
 ): ReadonlyMap<string, string> {
   const realIdOf = new Map<string, string>()
   for (const draft of drafts) {
-    realIdOf.set(draft.tempId, ctx.tempIds.allocateRealId())
+    realIdOf.set(draft.tempId, reserved?.[realIdOf.size] ?? ctx.tempIds.allocateRealId())
   }
   return realIdOf
 }
@@ -733,6 +793,7 @@ function prepareBatch(
     const placement = placeLocalNotes(drafts, call.input.elements, existing, ctx.mentionScope)
     return { ...placement, updates: [] }
   }
+  const nodes = Object.values(existing)
   // 手写坐标先测量再为旧行预留空间，最后才做显式请求的整批避让。
   const issue = applyCreateElementsLayout(drafts, {
     layout,
@@ -741,44 +802,53 @@ function prepareBatch(
     avoidOverlap: layout !== 'none' && avoidOverlap,
     existingElements: existing,
   })
-  if (issue || layout !== 'none') return { issue, updates: [] }
-  const nodes = Object.values(existing)
-  const duplicate = duplicatePartitionTitle([
-    ...nodes.filter((n) => !n.sceneId && (n.type === 'shape' || n.type === 'text')),
-    ...drafts.flatMap((draft, draftIndex) =>
-      draft.kind === 'connector'
-        ? []
-        : [{ ...draft, type: draft.kind, shapeKind: draft.shapeKind ?? 'rectangle', draftIndex }],
-    ),
-  ])
-  if (duplicate !== undefined) {
-    return {
-      issue: {
-        path: `/elements/${duplicate}/text`,
-        message: '分区底框与顶部文字标题重复，请只保留一个标题并保留说明。',
-      },
-      updates: [],
-    }
-  }
-  if (call.input.avoidOverlap === false) return { issue: null, updates: [] }
-  const added = drafts.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
-  const insertion = planInsertion(drafts, call.input, nodes)
+  if (issue) return { issue, updates: [] }
+  if (layout !== 'none') return { issue: null, updates: [] }
+  const fixed = call.input.avoidOverlap === false
+  const insertion = fixed ? undefined : planInsertion(drafts, call.input, nodes)
   if (insertion) return insertion
-  const updates = reserveRows(nodes, added)
+  // 已经为标题整体平移的子卡不能再按单张卡推挤或整批搬出容器。
+  const shifted = shiftForExistingTitles(drafts, nodes, avoidOverlap)
+  const free = drafts.filter((d) => !shifted.has(d))
+  const added = free.filter((d) => d.kind === 'shape' && d.hasExplicitPosition)
+  const updates = fixed ? [] : reserveRows(nodes, added)
+  const positioned = { ...existing }
+  for (const u of updates) positioned[u.id] = { ...existing[u.id]!, position: u.data.position }
   if (avoidOverlap) {
-    const positioned = { ...existing }
-    for (const u of updates) positioned[u.id] = { ...existing[u.id]!, position: u.data.position }
     // 主动添加的分区覆盖旧卡片属于预期包含关系，不能把底框整体搬到画布下方。
     resolveOverlaps(
-      drafts.filter((d) => d.kind !== 'shape' || !groupsExistingCards(d, nodes)),
+      free.filter((d) => d.kind !== 'shape' || !groupsExistingCards(d, nodes)),
       positioned,
     )
+  }
+  const obstacles = Object.values(positioned).filter(
+    (el) => el.type !== 'scene' && el.type !== 'connector',
+  )
+  for (const [child, frameId] of shifted) {
+    const frame = positioned[frameId]!
+    const occupied = obstacles.some(
+      (el) => el !== frame && !containsChild(el, frame) && overlaps(child, el),
+    )
+    const collision = drafts.some((other) => {
+      if (other === child || other.kind === 'connector' || !overlaps(child, other)) return false
+      if (shifted.get(other) !== frameId) return !containsChild(other, frame)
+      return avoidOverlap && !containsChild(other, child) && !containsChild(child, other)
+    })
+    if (occupied || collision || !containsChild(frame, child))
+      return {
+        issue: {
+          path: '/elements/' + drafts.indexOf(child),
+          message: '已有容器标题下方空间不足，请先扩大容器或调整子卡位置。',
+        },
+        updates: [],
+      }
   }
   return { issue: null, updates }
 }
 
 /** 试算与提交共用一份计划。拆分旧边时保留旧边 ID 及标签，追加一条无标签的后半段。 */
-function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
+const insertionPreviews = new WeakMap<ToolExecutionContext['tempIds'], Map<string, string[]>>()
+function planBatch(call: ToolCall, ctx: ToolExecutionContext, preview = false) {
   const parsed = parseAndValidate(
     call.input,
     ctx.tempIds.bindings().keys(),
@@ -788,10 +858,25 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
   const { drafts } = parsed.data
   const reused = findReusedTempId(drafts, ctx)
   if (reused) return { issue: reused }
-  const { issue, updates, scopeWarnings, split, anchors } = prepareBatch(parsed.data, call, ctx)
+  const { issue, updates, scopeWarnings, split, anchors, branches, before } = prepareBatch(
+    parsed.data,
+    call,
+    ctx,
+  )
   if (issue) return { issue }
 
-  const realIdOf = allocateRealIds(drafts, ctx)
+  // 插入试算只预留 ID，不提前绑定临时引用。提交时仍重新检查当前文档、锚点和碰撞。
+  const extraLinks = before || (split && !split.continuation) ? 1 : (branches?.length ?? 0)
+  const reserveIds = extraLinks > 0 || split !== undefined
+  const key = reserveIds ? JSON.stringify([call.callId, call.input]) : ''
+  const previews = insertionPreviews.get(ctx.tempIds) ?? new Map<string, string[]>()
+  const reserved = reserveIds ? previews.get(key) : undefined
+  const existing = ctx.store.getDocument().elements
+  const ids =
+    reserved?.length === drafts.length + extraLinks && reserved.every((id) => !existing[id])
+      ? reserved
+      : undefined
+  const realIdOf = allocateRealIds(drafts, ctx, ids)
   const creates = drafts.map((draft) => {
     const id = realIdOf.get(draft.tempId)!
     const endpoints =
@@ -800,16 +885,50 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
         : undefined
     return { id, type: draft.kind, data: buildElementData(draft, endpoints) }
   })
+  const links = (branches ?? []).map(({ fromId, target }) => ({
+    fromId,
+    toId: realIdOf.get(target.tempId)!,
+    fromAnchor: 'auto',
+    toAnchor: 'auto',
+  }))
+  if (before) {
+    const stepId = creates[0]!.id
+    for (const { id, pointsToStart, ...anchors } of before.incoming) {
+      updates.push({
+        id,
+        type: 'connector',
+        data: storedLinkPatch(pointsToStart, { toId: stepId, ...anchors }),
+      })
+    }
+    links.push({
+      fromId: stepId,
+      toId: before.target.id,
+      fromAnchor: before.horizontal ? 'right' : 'bottom',
+      toAnchor: before.horizontal ? 'left' : 'top',
+    })
+  }
+  for (const link of links) {
+    creates.push({
+      id: ids?.[creates.length] ?? ctx.tempIds.allocateRealId(),
+      type: 'connector',
+      data: {
+        ...link,
+        style: { arrowEnd: true },
+        position: { x: 0, y: 0 },
+        size: { width: 0, height: 0 },
+      },
+    })
+  }
   let roadmapLinks
   if (split) {
     const { edge, continuation, milestone, reversed, turnsDown } = split
     const fromAnchor = reversed ? 'left' : 'right'
     const toAnchor = reversed ? 'right' : 'left'
-    const outgoing = turnsDown
+    const outgoing: { fromAnchor: AnchorPosition; toAnchor: AnchorPosition } = turnsDown
       ? { fromAnchor: 'bottom', toAnchor: 'top' }
       : { fromAnchor, toAnchor }
     const insertedId = realIdOf.get(milestone.tempId)!
-    const secondId = continuation?.id ?? ctx.tempIds.allocateRealId()
+    const secondId = continuation?.id ?? ids?.[creates.length] ?? ctx.tempIds.allocateRealId()
     roadmapLinks = [
       { id: edge.id, fromId: edge.fromId, toId: insertedId, text: edge.text ?? '' },
       { id: secondId, fromId: insertedId, toId: edge.toId, text: continuation?.text ?? '' },
@@ -817,27 +936,82 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
     updates.push({
       id: edge.id,
       type: 'connector',
-      data: { toId: insertedId, fromAnchor, toAnchor },
+      data: storedLinkPatch(edge.pointsToStart, { toId: insertedId, fromAnchor, toAnchor }),
     })
     if (continuation) {
       updates.push({
         id: continuation.id,
         type: 'connector',
-        data: { fromId: insertedId, ...outgoing },
+        data: storedLinkPatch(continuation.pointsToStart, { fromId: insertedId, ...outgoing }),
       })
     } else
       creates.push({
         id: secondId,
         type: 'connector',
         data: {
-          fromId: insertedId,
-          toId: edge.toId,
-          ...outgoing,
+          ...storedLinkPatch(edge.pointsToStart, {
+            fromId: insertedId,
+            toId: edge.toId,
+            ...outgoing,
+          }),
           style: { ...edge.style },
           position: { x: 0, y: 0 },
           size: { width: 0, height: 0 },
         },
       })
+  }
+  // 连线、说明和渲染均以整批变更后的文档为准，包括同批新卡和本次顺移的旧卡。
+  const projected = { ...existing }
+  const changed = new Set<string>()
+  for (const { id, type, data } of [...creates, ...updates]) {
+    projected[id] = { ...existing[id], id, type, ...data } as CanvasElement
+    changed.add(id)
+  }
+  if (before || split) {
+    const conflict = flowConnectorConflict(
+      projected,
+      changed,
+      before ? { id: creates[0]!.id, axis: before.horizontal ? 'x' : 'y' } : undefined,
+    )
+    if (conflict)
+      return {
+        issue: {
+          path: '/insertMode',
+          message: '插入后路径折返、连线或标签与卡片冲突，请核对 ' + conflict.id,
+        },
+      }
+  }
+  const placed = Object.values(projected)
+  const changedCards = placed.filter(
+    (n) => changed.has(n.id) && n.type !== 'connector' && n.type !== 'scene',
+  )
+  for (const frame of placed) {
+    if (
+      frame.type !== 'shape' ||
+      frame.sceneId ||
+      frame.shapeKind !== 'rectangle' ||
+      !frame.text.trim()
+    )
+      continue
+    if (!changed.has(frame.id) && !changedCards.some((card) => containsChild(frame, card))) continue
+    if (partitionTitleBox(frame, frame.text, frame.style.fontSize ?? 14, placed) === null) {
+      const index = creates.findIndex((n) => n.id === frame.id)
+      return {
+        issue: {
+          path: index < 0 ? '/elements' : '/elements/' + index,
+          message: '底框内的卡片占用了标题和说明区域，请扩大底框或把说明放到卡片下方。',
+        },
+      }
+    }
+  }
+  if (reserveIds) {
+    if (preview) {
+      previews.set(
+        key,
+        creates.map((el) => el.id),
+      )
+      insertionPreviews.set(ctx.tempIds, previews)
+    } else previews.delete(key)
   }
   const plan = {
     toolName: createElementsTool.name,
@@ -846,7 +1020,7 @@ function planBatch(call: ToolCall, ctx: ToolExecutionContext) {
     updates,
     deletes: [],
   }
-  return { issue: null, plan, realIdOf, scopeWarnings, anchors, roadmapLinks }
+  return { issue: null, plan, realIdOf, scopeWarnings, anchors, roadmapLinks, before }
 }
 
 /** create_elements 处理器:execute 写 store,dryRun 只产出计划(M1-C 流程)。 */
@@ -895,16 +1069,22 @@ export const createElementsHandler: BuiltinToolHandler = {
       callId: call.callId,
       affectedIds,
       transaction,
-      summary: roadmapLinks
-        ? '里程碑已插入，前后两段主线均已接通'
-        : `已创建 ${creates.length} 个元素`,
+      summary: batch.before
+        ? '已在「' +
+          batch.before.target.text +
+          '」前插入步骤，改接 ' +
+          batch.before.incoming.length +
+          ' 条正向入边，已接回原步骤'
+        : roadmapLinks
+          ? '里程碑已插入，前后两段主线均已接通'
+          : `已创建 ${creates.length} 个元素`,
       ...(roadmapLinks && { output: { roadmapLinks } }),
       ...(scopeWarnings && { output: { scopeWarnings } }),
     }
   },
 
   async dryRun(call: ToolCall, ctx: ToolExecutionContext): Promise<DryRunResult> {
-    const batch = planBatch(call, ctx)
+    const batch = planBatch(call, ctx, true)
     if (batch.issue) return { kind: 'error', error: invalidParams(call, batch.issue) }
     return { kind: 'plan', plan: batch.plan }
   },

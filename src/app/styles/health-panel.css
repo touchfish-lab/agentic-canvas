@@ -38,7 +38,7 @@
   align-items: stretch;
   gap: 10px;
   width: min(420px, calc(100vw - 48px));
-  max-width: min(420px, calc(100vw - 48px));
+  max-width: 100%;
   padding: 12px;
   border-radius: 14px;
 }

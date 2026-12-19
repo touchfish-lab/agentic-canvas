@@ -6,15 +6,17 @@ export type SceneTemplate =
   | 'product-poster'
   | 'comparison-table'
   | 'timeline'
+  | 'gantt'
   | 'sequence'
   | 'editorial-poster'
 
-export type MindmapLayoutMode = 'balanced' | 'right'
+export type MindmapLayoutMode = 'balanced' | 'right' | 'fishbone' | 'tree'
 
 export interface MindmapNode {
   readonly label: string
   readonly detail?: string
   readonly children?: readonly MindmapNode[]
+  readonly highlight?: boolean
 }
 
 export interface MindmapSpec {
@@ -23,7 +25,7 @@ export interface MindmapSpec {
   readonly subtitle?: string
   /** 中心主题节点文案 */
   readonly root: string
-  /** 布局方向：balanced（左右双翼放射，默认）或 right（向右层级展开） */
+  /** 布局方向：balanced（默认）、right、tree（组织树）、fishbone（鱼骨图） */
   readonly layout?: MindmapLayoutMode
   readonly branches: readonly MindmapNode[]
 }
@@ -80,6 +82,7 @@ export interface ComparisonTableSpec {
 }
 
 export interface TimelineEvent {
+  readonly phase?: string
   readonly year: string
   readonly title?: string
   readonly detail: string
@@ -114,6 +117,26 @@ export interface TimelineSpec {
   readonly suitableFor?: string
   readonly conclusion?: string
   readonly note?: string
+}
+
+export interface GanttTask {
+  readonly label: string
+  readonly start: number
+  readonly end: number
+  readonly milestone?: boolean
+}
+
+export interface GanttLane {
+  readonly label: string
+  readonly tasks: readonly GanttTask[]
+}
+
+export interface GanttSpec {
+  readonly template: 'gantt'
+  readonly title: string
+  readonly subtitle?: string
+  readonly weeks: number
+  readonly lanes: readonly GanttLane[]
 }
 
 export type EditorialTypography =
@@ -155,6 +178,7 @@ export type SceneSpec =
   | ProductPosterSpec
   | ComparisonTableSpec
   | TimelineSpec
+  | GanttSpec
   | SequenceSpec
   | EditorialPosterSpec
 

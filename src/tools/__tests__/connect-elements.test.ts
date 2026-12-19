@@ -187,6 +187,36 @@ describe('connect_elements 工具', () => {
     expect(store.getSnapshot().transactions).toHaveLength(beforeTxCount)
   })
 
+  it.each([
+    [{ arrowEnd: true }, { arrowStart: true, arrowEnd: false }],
+    [{ arrowEnd: false }, { arrowEnd: false }],
+    [
+      { arrowStart: true, arrowEnd: true },
+      { arrowStart: true, arrowEnd: true },
+    ],
+  ])('反向存储的同一关系不重复提交 %j', async (style, reversed) => {
+    const { registry, store, ctx } = setup()
+    const link = { fromId: 'node-left', toId: 'node-right', style }
+    const reverse = { fromId: link.toId, toId: link.fromId, style: reversed }
+    const submit = (connections: unknown[]) =>
+      registry.execute(
+        {
+          callId: crypto.randomUUID(),
+          toolName: 'connect_elements',
+          input: { connections },
+        },
+        ctx,
+      )
+    expect(await submit([link, reverse])).toMatchObject({ ok: false, path: '/connections/1' })
+    expect((await submit([link])).ok).toBe(true)
+    const before = store.getDocument()
+    expect(await submit([reverse])).toMatchObject({ ok: false, path: '/connections/0' })
+    expect(store.getDocument()).toBe(before)
+    expect((await submit([{ ...reverse, text: '另一路径' }])).ok).toBe(true)
+    if (style.arrowEnd && !('arrowStart' in style))
+      expect((await submit([{ ...link, style: reversed }])).ok).toBe(true)
+  })
+
   it('拒绝自环、悬挂 ID、指向 connector 或 scene、重复连线与非法样式', async () => {
     const { registry, store, ctx } = setup()
     const first = await registry.execute(

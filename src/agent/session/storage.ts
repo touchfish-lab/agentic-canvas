@@ -1,5 +1,6 @@
 /** AgentSession 的 localStorage 持久化:按 canvasId 分键,只保存一条 append-only 日志。 */
 
+import { HARNESS_STOP_REASONS } from '../harness/types'
 import type { AgentSessionEvent } from './types'
 
 export const AGENT_SESSION_STORAGE_PREFIX = 'ac::agent::session::v1::'
@@ -11,6 +12,10 @@ export function agentSessionStorageKey(canvasId: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+export function isElementIdList(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((id) => typeof id === 'string' && id.trim() !== '')
 }
 
 function isToolCall(value: unknown): boolean {
@@ -40,9 +45,7 @@ function isEvent(value: unknown): value is AgentSessionEvent {
     case 'user':
       return (
         typeof value.text === 'string' &&
-        (value.mentionedIds === undefined ||
-          (Array.isArray(value.mentionedIds) &&
-            value.mentionedIds.every((id) => typeof id === 'string' && id.trim() !== ''))) &&
+        (value.mentionedIds === undefined || isElementIdList(value.mentionedIds)) &&
         (value.images === undefined ||
           (Array.isArray(value.images) &&
             value.images.every(
@@ -69,9 +72,18 @@ function isEvent(value: unknown): value is AgentSessionEvent {
         isToolCall(value.call) && isRecord(value.result) && typeof value.result.ok === 'boolean'
       )
     case 'error':
-      return typeof value.message === 'string' && typeof value.retryable === 'boolean'
+      return (
+        typeof value.message === 'string' &&
+        typeof value.retryable === 'boolean' &&
+        (value.appliedTransactions === undefined ||
+          (typeof value.appliedTransactions === 'number' &&
+            Number.isSafeInteger(value.appliedTransactions) &&
+            value.appliedTransactions >= 0))
+      )
     case 'episode':
       return typeof value.episode === 'string'
+    case 'selection':
+      return isElementIdList(value.selectedIds)
     case 'context':
       return typeof value.text === 'string'
     case 'request':
@@ -86,6 +98,11 @@ function isEvent(value: unknown): value is AgentSessionEvent {
         Array.isArray(value.shadowedEventIds)
       )
     case 'turn':
+      if (
+        value.stopReason !== undefined &&
+        !HARNESS_STOP_REASONS.some((reason) => reason === value.stopReason)
+      )
+        return false
       return (
         value.status === 'finished' ||
         value.status === 'failed' ||

@@ -6,12 +6,25 @@
 
 import { describe, expect, it } from 'vitest'
 import { createCanvasStore } from '../../../canvas/store'
+import { describeElements } from '../../../canvas/elementDisplayName'
+import {
+  buildConnectorElement,
+  buildUserCreateTransaction,
+} from '../../../canvas/interactions/userTransactions'
 import { createAppAssembly } from '../../../app/assembly'
 import { AgentHarness } from '../../harness'
+import {
+  CAPSULE_OVERLAP_INPUT,
+  CAPSULE_REPAIR_INPUT,
+  composePromptWithContext,
+  findCanvasSkill,
+} from '../../skills/catalog'
 import { AgentSession, SessionRecorder } from '../../session'
 import { buildSessionHistory } from '../../session/history'
 import type { AgentEvent, ScriptedRuntime, ToolRegistryFacade } from '../../../shared/agent-runtime'
+import type { ToolCall } from '../../../shared/tool-protocol'
 import { createBuiltinToolRegistry } from '../../../tools/builtin'
+import { inspectCanvasDocument } from '../../../tools/insights/rule-engine'
 import { createMockRuntimeProvider } from '../mock'
 import { createSmartMockPlanner } from '../mock-planner'
 import { appendReference } from '../../referenceAttachment'
@@ -44,22 +57,24 @@ async function runTurn(
 ): Promise<{
   readonly text: string
   readonly tools: readonly string[]
+  readonly calls: readonly ToolCall[]
 }> {
   const chunks: string[] = []
-  const tools: string[] = []
+  const calls: ToolCall[] = []
   for await (const event of harness.send(message)) {
     if (event.kind === 'text-delta') chunks.push(event.text)
-    if (event.kind === 'tool-started') tools.push(event.call.toolName)
+    if (event.kind === 'tool-started') calls.push(event.call)
   }
-  return { text: chunks.join(''), tools }
+  return { text: chunks.join(''), tools: calls.map((call) => call.toolName), calls }
 }
 
-function makeHarnessSetup(localActorId = 'local-user-1') {
+function makeHarnessSetup(localActorId = 'local-user-1', mentionedIds: readonly string[] = []) {
   const store = createCanvasStore()
   const session = new AgentSession('canvas-mock-test', new MemoryStorage())
   const recorder = new SessionRecorder(session)
   const { panelDeps } = createAppAssembly(store, {
     getLocalActorIds: () => localActorId,
+    getMentionedIds: () => mentionedIds,
     getPeerNames: () => ({ 'peer-alice': '产品经理 Alice' }),
   })
   const harness = new AgentHarness({
@@ -68,12 +83,73 @@ function makeHarnessSetup(localActorId = 'local-user-1') {
     guardToolCall: panelDeps.guardToolCall,
     context: panelDeps.context,
     history: () => buildSessionHistory(session.surfaceEvents()),
-    plugins: [recorder],
+    plugins: [...(panelDeps.plugins ?? []), recorder],
   })
   return { store, session, harness }
 }
 
 describe('离线智能动态规划 Mock Runtime', () => {
+  it.each(['原始建议', '体检胶囊'])('穿卡%s只整理两端和卡片，保留旁注与无关节点', async (entry) => {
+    const mentions = entry === '体检胶囊' ? ['blocked', 'end', 'start'] : []
+    const { store, harness } = makeHarnessSetup(undefined, mentions)
+    const node = (id: string, x: number, y = 100) => ({
+      id,
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      position: { x, y },
+      size: { width: 160, height: 80 },
+      style: {},
+      text: id,
+    })
+    const edge = {
+      id: 'line',
+      type: 'connector' as const,
+      fromId: 'start',
+      toId: 'end',
+      position: { x: 0, y: 0 },
+      size: { width: 1, height: 1 },
+      style: { arrowEnd: true },
+    }
+    const nodes = [
+      node('start', 60),
+      node('end', 310),
+      { ...node('blocked', 190, 110), size: { width: 60, height: 60 } },
+      node('other', 860, 320),
+      edge,
+    ]
+    store.applyTransaction({
+      id: 'board',
+      actorId: 'local-user-1',
+      origin: 'user',
+      episode: 'setup',
+      hlc: { physical: Date.now(), counter: 1 },
+      operations: nodes.map((element) => ({ kind: 'create', element })),
+    })
+    const before = store.getDocument().elements
+    const issue = inspectCanvasDocument(store.getDocument()).findings.find(
+      (f) => f.kind === 'overlapping-elements',
+    )!
+    expect(issue.crossings).toHaveLength(1)
+    const tools = []
+    const input = mentions.length
+      ? composePromptWithContext({
+          skill: findCanvasSkill('audit-and-fix'),
+          text: CAPSULE_OVERLAP_INPUT,
+          mentionedElements: mentions.map((id) => ({ id, label: id, type: 'shape' })),
+        })
+      : issue.suggestion
+    for await (const event of harness.send(input)) {
+      if (event.kind === 'tool-started') {
+        tools.push(event.call.toolName)
+        if (event.call.toolName === 'arrange_elements')
+          expect(event.call.input.elementIds).toEqual(['start', 'end', 'blocked'])
+      }
+    }
+    expect(tools).toEqual(['inspect_canvas', 'arrange_elements', 'inspect_canvas'])
+    expect(store.getDocument().elements.other).toEqual(before.other)
+    expect(store.getDocument().elements.line).toEqual(before.line)
+  })
+
   it('空白画布生成示例流程图与非空画布追加创建互不重叠', async () => {
     const { store, harness } = makeHarnessSetup()
 
@@ -327,6 +403,267 @@ describe('离线智能动态规划 Mock Runtime', () => {
     expect(connectors.length).toBeGreaterThanOrEqual(2)
   })
 
+  it.each([
+    ['layered-lr', '原始建议'],
+    ['layered-tb', '原始建议'],
+    ['layered-tb', '体检胶囊'],
+    ['layered-lr', '仅传端点的体检胶囊'],
+    ['layered-lr', '混合告警'],
+    ['layered-lr', '反向存储的主线'],
+  ])('%s 由%s触发，修复完整的缓存旁路并保留其他流程', async (layout, source) => {
+    const horizontal = layout === 'layered-lr'
+    const card = (id: string, along: number, across = 300) => ({
+      id,
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      text: id,
+      position: horizontal ? { x: along, y: across } : { x: across, y: along },
+      size: { width: 100, height: 60 },
+      style: {},
+    })
+    const projection = card('投影', 120)
+    const attention = card('注意力', 320)
+    const cache = card('汇报缓存', 560, 120)
+    const output = card('输出', 520)
+    const nodes = [projection, attention, output, cache]
+    const flow = [
+      buildConnectorElement(projection, attention, 'auto', 'auto'),
+      buildConnectorElement(attention, output, 'auto', 'auto'),
+      buildConnectorElement(projection, cache, 'auto', 'auto'),
+      buildConnectorElement(cache, attention, 'auto', 'auto'),
+    ]
+    // 依赖仍为投影到注意力。若按存储顺序检测，会误判为经过缓存的回路。
+    const edges = [...flow]
+    if (source === '反向存储的主线')
+      edges[0] = {
+        ...buildConnectorElement(attention, projection, 'auto', 'auto'),
+        style: { arrowStart: true, arrowEnd: false },
+      }
+    const other = card('其他流程', 120, 1400)
+    const end = card('其他终点', source === '混合告警' ? 160 : 320, 1400)
+    const fixed = [
+      { ...card('标题', 0, 0), type: 'text' as const },
+      { ...card('独立分区', 64, 1300), size: { width: 460, height: 440 } },
+      other,
+      end,
+      buildConnectorElement(other, end, 'auto', 'auto'),
+    ]
+    const mentions = source.endsWith('体检胶囊') ? [cache.id, attention.id] : []
+    if (source === '体检胶囊') mentions.push(edges[3]!.id)
+    const { store, harness } = makeHarnessSetup(undefined, mentions)
+    store.applyTransaction(buildUserCreateTransaction([...nodes, ...edges, ...fixed]))
+    const finding = inspectCanvasDocument(store.getDocument()).findings.find(
+      (f) => f.kind === 'hierarchy-disorder',
+    )
+    if (!finding) throw new Error('未检出逆向的缓存读取')
+    let prompt = finding.suggestion
+    if (mentions.length) {
+      const labels = describeElements(store.getDocument(), mentions)
+      prompt = composePromptWithContext({
+        text: CAPSULE_REPAIR_INPUT,
+        skill: findCanvasSkill('audit-and-fix'),
+        mentionedElements: mentions.map((id, i) => ({
+          id,
+          label: labels[i]!,
+          type: store.getDocument().elements[id]!.type,
+        })),
+      })
+    } else store.setSelection(finding.elementIds)
+    const turn = await runTurn(harness, prompt)
+    expect(turn.tools).toEqual(['inspect_canvas', 'arrange_elements', 'inspect_canvas'])
+    expect(turn.calls[1]?.input).toEqual({ layout, elementIds: expect.any(Array) })
+    expect(new Set(turn.calls[1]!.input.elementIds as string[])).toEqual(
+      new Set(nodes.map((n) => n.id)),
+    )
+    const after = store.getDocument()
+    const axis = horizontal ? 'x' : 'y'
+    for (const edge of flow) {
+      expect(after.elements[edge.fromId]!.position[axis]).toBeLessThan(
+        after.elements[edge.toId]!.position[axis],
+      )
+    }
+    for (const item of [...edges, ...fixed]) expect(after.elements[item.id]).toEqual(item)
+    const remaining = inspectCanvasDocument(after).findings.map((f) => f.kind)
+    if (source === '混合告警') {
+      expect(remaining).toEqual(['overlapping-elements'])
+      expect(turn.text).toContain('重叠')
+    } else {
+      expect(remaining).toEqual([])
+      expect(turn.text).toContain('复检健康评分：100 分')
+    }
+  })
+
+  function reversedFlow(length: number) {
+    const nodes = Array.from({ length }, (_, i) => ({
+      id: 'step-' + i,
+      type: 'shape' as const,
+      shapeKind: 'rectangle' as const,
+      text: '步骤' + i,
+      position: { x: 100 + i * 160, y: 120 },
+      size: { width: 100, height: 60 },
+      style: {},
+    }))
+    nodes[length - 2]!.position.x += 160
+    nodes[length - 1]!.position.x -= 160
+    const edges = nodes
+      .slice(1)
+      .map((node, i) => buildConnectorElement(nodes[i]!, node, 'auto', 'auto'))
+    return { nodes, edges }
+  }
+
+  it.each([
+    [true, 'shape'],
+    [true, 'text'],
+    [false, 'shape'],
+  ] as const)(
+    '单个孤立节点使用胶囊=%s，只有明确要求就近补线时才接入一条 %s 流程',
+    async (capsule, type) => {
+      const { nodes } = reversedFlow(5)
+      const isolated = nodes[2]!
+      isolated.position.x = 390
+      const { store, harness } = makeHarnessSetup(undefined, [isolated.id])
+      const fixed = [
+        ...nodes.map((node) => (node === isolated ? node : { ...node, type })),
+        buildConnectorElement(nodes[0]!, nodes[1]!, 'auto', 'auto'),
+        buildConnectorElement(nodes[4]!, nodes[3]!, 'auto', 'auto'),
+      ]
+      store.applyTransaction(buildUserCreateTransaction(fixed))
+      const prompt = composePromptWithContext({
+        text: capsule ? CAPSULE_REPAIR_INPUT : '',
+        skill: findCanvasSkill('audit-and-fix'),
+        mentionedElements: [{ id: isolated.id, label: isolated.text, type: isolated.type }],
+      })
+      const turn = await runTurn(harness, prompt)
+      const after = store.getDocument()
+      for (const node of fixed) expect(after.elements[node.id]).toEqual(node)
+      if (!capsule) {
+        expect(turn.tools).toEqual(['inspect_canvas'])
+        expect(Object.keys(after.elements)).toHaveLength(fixed.length)
+        return
+      }
+      expect(turn.tools).toEqual(['inspect_canvas', 'connect_elements', 'inspect_canvas'])
+      expect(turn.calls[1]!.input.connections).toEqual([
+        { fromId: nodes[1]!.id, toId: isolated.id },
+      ])
+      expect(inspectCanvasDocument(after).findings).toEqual([])
+    },
+  )
+
+  it.each([true, false])('显式体检范围包含完整流程=%s，只能整理选定流程', async (complete) => {
+    const { nodes, edges } = reversedFlow(5)
+    const others = nodes.map((node) => ({
+      ...node,
+      id: 'other-' + node.id,
+      text: '其他' + node.text,
+      position: { ...node.position, y: 920 },
+    }))
+    const otherEdges = others
+      .slice(1)
+      .map((node, i) => buildConnectorElement(others[i]!, node, 'auto', 'auto'))
+    const unrelated = { ...nodes[0]!, id: 'empty', text: '', position: { x: 1600, y: 1200 } }
+    const fixed = [...others, ...otherEdges, unrelated]
+    const mentions = (complete ? nodes : nodes.slice(-2)).map((node) => node.id)
+    const { store, harness } = makeHarnessSetup(undefined, mentions)
+    store.applyTransaction(buildUserCreateTransaction([...nodes, ...edges, ...fixed]))
+    const before = store.getDocument()
+    const turn = await runTurn(
+      harness,
+      composePromptWithContext({
+        text: '',
+        skill: findCanvasSkill('audit-and-fix'),
+        mentionedElements: mentions.map((id) => ({ id, label: id, type: 'shape' })),
+      }),
+    )
+    if (!complete) {
+      expect(turn.tools).toEqual(['inspect_canvas'])
+      expect(turn.text).toContain('完整流程')
+      expect(store.getDocument()).toBe(before)
+      return
+    }
+    expect(turn.tools).toEqual(['inspect_canvas', 'arrange_elements', 'inspect_canvas'])
+    expect(new Set(turn.calls[1]!.input.elementIds as string[])).toEqual(new Set(mentions))
+    expect(turn.calls[1]!.input.layout).toBe('layered-lr')
+    for (const node of fixed) expect(store.getDocument().elements[node.id]).toEqual(node)
+  })
+
+  it('只修复所提及的重叠卡片，不改写或连接其他节点', async () => {
+    const { nodes } = reversedFlow(5)
+    nodes[1]!.position.x = nodes[0]!.position.x + 20
+    nodes[3]!.position.x = nodes[2]!.position.x + 20
+    nodes[4]!.text = ''
+    const mentions = nodes.slice(0, 2).map((node) => node.id)
+    const { store, harness } = makeHarnessSetup(undefined, mentions)
+    store.applyTransaction(buildUserCreateTransaction(nodes))
+    const turn = await runTurn(harness, '帮我体检画布并自动修复问题')
+    expect(turn.calls.find((c) => c.toolName === 'arrange_elements')?.input.elementIds).toEqual(
+      mentions,
+    )
+    for (const node of nodes.slice(2)) expect(store.getDocument().elements[node.id]).toEqual(node)
+    for (const edge of Object.values(store.getDocument().elements)) {
+      if (edge.type !== 'connector') continue
+      expect(mentions).toContain(edge.fromId)
+      expect(mentions).toContain(edge.toId)
+    }
+  })
+
+  it.each([50, 51])('%i 个节点按完整逆向流程判定，不截取部分节点重排', async (length) => {
+    const { store, harness } = makeHarnessSetup()
+    const { nodes, edges } = reversedFlow(length)
+    store.applyTransaction(buildUserCreateTransaction([...nodes, ...edges]))
+    const before = store.getDocument()
+    const turn = await runTurn(harness, '帮我体检画布并自动修复问题')
+    if (length === 50) {
+      expect(turn.tools).toEqual(['inspect_canvas', 'arrange_elements', 'inspect_canvas'])
+      expect(turn.calls[1]?.input.elementIds).toHaveLength(50)
+      expect(inspectCanvasDocument(store.getDocument()).findings).toEqual([])
+      return
+    }
+    expect(turn.tools).toEqual(['inspect_canvas'])
+    expect(turn.text).toContain('50')
+    expect(store.getDocument()).toBe(before)
+  })
+
+  it('分层遇到未选注释而被拒绝时保留全图，不用网格覆盖', async () => {
+    const { store, harness } = makeHarnessSetup()
+    const { nodes, edges } = reversedFlow(5)
+    const note = {
+      ...nodes[0]!,
+      type: 'text' as const,
+      id: 'note',
+      text: '固定注释',
+      position: { x: 196, y: 120 },
+    }
+    store.applyTransaction(buildUserCreateTransaction([...nodes, ...edges, note]))
+    const before = store.getDocument()
+    const turn = await runTurn(harness, '帮我体检画布并自动修复问题')
+    expect(turn.tools).toEqual(['inspect_canvas', 'arrange_elements'])
+    expect(turn.calls[1]?.input.layout).toBe('layered-lr')
+    expect(turn.text).toContain('无法自动整理')
+    expect(store.getDocument()).toBe(before)
+  })
+
+  it.each(['回路', '分区', '箭头'])('涉及%s问题时保留原位并说明原因', async (cause) => {
+    const { store, harness } = makeHarnessSetup()
+    const { nodes, edges } = reversedFlow(5)
+    const first = nodes[0]!
+    if (cause === '回路') edges.push(buildConnectorElement(nodes[4]!, first, 'auto', 'auto'))
+    if (cause === '箭头') edges[0] = { ...edges[0]!, style: { arrowStart: true, arrowEnd: true } }
+    if (cause === '分区')
+      nodes.push({
+        ...first,
+        id: 'frame',
+        text: '分区',
+        position: { x: 20, y: 20 },
+        size: { width: 920, height: 260 },
+      })
+    store.applyTransaction(buildUserCreateTransaction([...nodes, ...edges]))
+    const before = store.getDocument()
+    const turn = await runTurn(harness, '帮我体检画布并自动修复问题')
+    expect(turn.tools).toEqual(['inspect_canvas'])
+    expect(turn.text).toContain(cause)
+    expect(store.getDocument()).toBe(before)
+  })
+
   it('响应单源规则引擎 hierarchy-disorder 与 duplicate-content 修复提示词并原位重排去重、联通选区外孤立图形', async () => {
     const { store, harness } = makeHarnessSetup()
     store.applyTransaction({
@@ -402,13 +739,17 @@ describe('离线智能动态规划 Mock Runtime', () => {
     // 模拟顶栏「交由 AI 修复」先行将选区锁定为环路问题子集
     store.setSelection(['el-dup-1', 'el-dup-2'])
 
-    const ruleTurn = await runTurn(
-      harness,
-      '建议调用 arrange_elements 按 row/column/grid 重新梳理上下游坐标，保持层级流向一致。',
+    const finding = inspectCanvasDocument(store.getDocument()).findings.find(
+      (f) => f.kind === 'hierarchy-disorder',
     )
+    if (!finding) throw new Error('未检出双向环路')
+    const ruleTurn = await runTurn(harness, finding.suggestion)
     expect(ruleTurn.tools).toContain('inspect_canvas')
     expect(ruleTurn.tools).toContain('connect_elements')
     expect(ruleTurn.tools).toContain('arrange_elements')
+    expect(ruleTurn.calls.find((c) => c.toolName === 'arrange_elements')?.input.layout).toBe('row')
+    expect(ruleTurn.tools.at(-1)).toBe('inspect_canvas')
+    expect(ruleTurn.text).toContain('层级')
     expect(ruleTurn.tools).toContain('update_elements')
     expect(ruleTurn.text).toContain('已完成体检并执行自动修复')
 
@@ -526,10 +867,12 @@ describe('离线智能动态规划 Mock Runtime', () => {
     // 预设选区锁定在集群一的两个已连通节点，验证 preferSelection = false 仍联通选区外孤立图形
     store.setSelection(['cluster-a', 'cluster-b'])
 
-    const turn = await runTurn(
-      harness,
-      '请结合业务前后关系调用 connect_elements 为 「孤立节点 E」 补充连线，或确认是否需清理冗余节点。',
+    const finding = inspectCanvasDocument(store.getDocument()).findings.find(
+      (f) => f.kind === 'isolated-node',
     )
+    if (!finding) throw new Error('缺少孤立节点诊断')
+    const turn = await runTurn(harness, finding.suggestion)
+    expect(turn.tools).toContain('inspect_canvas')
     expect(turn.tools).toContain('connect_elements')
 
     const edges = Object.values(store.getDocument().elements)

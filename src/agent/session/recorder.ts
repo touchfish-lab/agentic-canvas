@@ -2,6 +2,7 @@
 
 import type { HarnessEvent, HarnessPlugin } from '../harness/types'
 import { LIVE_STEER_PREFIX } from '../runtime/providers/runtime'
+import { appliedTransactions, stopMessage } from './interruption'
 import { visibleReply } from './visibleReply'
 import type { AgentSession } from './session'
 
@@ -12,7 +13,10 @@ export class SessionRecorder implements HarnessPlugin {
   private readonly thinkingByTurn = new Map<string, string>()
   private readonly thinkingStartedAtByTurn = new Map<string, number>()
 
-  constructor(session: AgentSession) {
+  constructor(
+    session: AgentSession,
+    private readonly selection?: () => readonly string[],
+  ) {
     this.session = session
   }
 
@@ -40,9 +44,50 @@ export class SessionRecorder implements HarnessPlugin {
     this.textByTurn.delete(turnId)
   }
 
+  private active?: string
+  private detached = false
+
+  // 切走画布时不能等待上游响应，也不能让迟到的取消/成功事件覆盖已落盘的终态。
+  detach(): void {
+    const turnId = this.active
+    if (!turnId) return
+    this.detached = true
+    this.active = undefined
+    this.endEarly(turnId, '切换画布，生成已中断', 'interrupted')
+  }
+
+  private endEarly(
+    turnId: string,
+    reason: string,
+    status: 'aborted' | 'interrupted' | 'failed',
+    stopReason?: 'max_duration' | 'aborted',
+  ) {
+    // 仅仍挂载的会话提交已展示的文本，切换画布时不把未完成的片段存成最终回复。
+    if (!this.detached) {
+      this.flushThinking(turnId)
+      this.flushText(turnId)
+    }
+    this.session.append({
+      kind: 'error',
+      turnId,
+      message: stopMessage(this.session.events(), turnId, reason),
+      retryable: true,
+    })
+    this.session.append({ kind: 'turn', turnId, status, ...(stopReason ? { stopReason } : {}) })
+    this.session.flush()
+  }
+
   onEvent(event: HarnessEvent): void {
+    if (this.detached) return
+    if (event.kind === 'turn-started') this.active = event.turnId
+    if (
+      event.kind === 'turn-aborted' ||
+      event.kind === 'turn-finished' ||
+      event.kind === 'turn-failed'
+    )
+      this.active = undefined
     switch (event.kind) {
-      case 'turn-started':
+      case 'turn-started': {
         // 重试沿用上一轮输入:再写一条 user 会让界面与 provider 历史都出现重复用户消息
         if (event.retry !== true) {
           this.session.append({
@@ -52,10 +97,18 @@ export class SessionRecorder implements HarnessPlugin {
             ...(event.mentionedIds === undefined ? {} : { mentionedIds: event.mentionedIds }),
             ...(event.images === undefined ? {} : { images: event.images }),
           })
-          // durable user message:刷新后仍能看到本轮用户意图
-          this.session.flush()
         }
+        // 与用户消息一起落盘。重试没有新消息，也要在首个上下文或工具事件前保存选区。
+        if (this.selection) {
+          this.session.append({
+            kind: 'selection',
+            turnId: event.turnId,
+            selectedIds: this.selection(),
+          })
+        }
+        this.session.flush()
         break
+      }
       case 'episode-started':
         this.session.append({
           kind: 'episode',
@@ -98,6 +151,7 @@ export class SessionRecorder implements HarnessPlugin {
       case 'request':
         this.session.append({
           kind: 'request',
+          ...(event.repair ? { repair: event.repair } : {}),
           turnId: event.turnId,
           provider: event.provider,
           model: event.model,
@@ -170,14 +224,27 @@ export class SessionRecorder implements HarnessPlugin {
           kind: 'error',
           turnId: event.turnId,
           message: event.error.message,
+          appliedTransactions: appliedTransactions(this.session.events(), event.turnId),
           retryable: event.error.retryable,
         })
         this.session.flush()
         break
       case 'turn-finished':
+        if (event.stopReason === 'max_duration') {
+          this.endEarly(event.turnId, '生成超时，已停止', 'failed', 'max_duration')
+          break
+        }
         this.flushThinking(event.turnId)
         this.flushText(event.turnId)
-        this.session.append({ kind: 'turn', turnId: event.turnId, status: 'finished' })
+        this.session.append({
+          kind: 'turn',
+          turnId: event.turnId,
+          status:
+            event.stopReason === 'error' || event.stopReason === 'loop_detected'
+              ? 'failed'
+              : 'finished',
+          ...(event.stopReason === undefined ? {} : { stopReason: event.stopReason }),
+        })
         this.session.flush()
         break
       case 'turn-failed':
@@ -187,16 +254,19 @@ export class SessionRecorder implements HarnessPlugin {
           kind: 'error',
           turnId: event.turnId,
           message: event.message,
-          retryable: true,
+          appliedTransactions: appliedTransactions(this.session.events(), event.turnId),
+          retryable: event.retryable ?? true,
         })
-        this.session.append({ kind: 'turn', turnId: event.turnId, status: 'failed' })
+        this.session.append({
+          kind: 'turn',
+          turnId: event.turnId,
+          status: 'failed',
+          stopReason: 'error',
+        })
         this.session.flush()
         break
       case 'turn-aborted':
-        this.flushThinking(event.turnId)
-        this.flushText(event.turnId)
-        this.session.append({ kind: 'turn', turnId: event.turnId, status: 'aborted' })
-        this.session.flush()
+        this.endEarly(event.turnId, '本轮已取消', 'aborted', 'aborted')
         break
       case 'steer-applied':
         this.session.append({
@@ -209,7 +279,19 @@ export class SessionRecorder implements HarnessPlugin {
         break
       case 'steer-queued':
       case 'steer-dropped':
+        break
       case 'guard-triggered':
+        if (event.reason === 'loop_detected') {
+          this.flushThinking(event.turnId)
+          this.flushText(event.turnId)
+          this.session.append({
+            kind: 'error',
+            turnId: event.turnId,
+            message: event.message,
+            retryable: true,
+          })
+          this.session.flush()
+        }
         break
     }
   }

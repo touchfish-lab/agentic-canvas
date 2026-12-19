@@ -1,3 +1,5 @@
+import { extractSearchableElementText } from '../../agent/search/keyword'
+import { serializeCanvasDocumentJson } from '../../canvas/export'
 import {
   createIncrementalStreamingGhostParser,
   parseStreamingToolGhosts,
@@ -7,10 +9,12 @@ import type { CanvasElement, ConnectorElement } from '../../shared/element'
 import type { ToolCall } from '../protocol'
 import { createBuiltinToolRegistry } from '../builtin'
 import { createCanvasStore } from '../../canvas/store'
+import { partitionContentTop, partitionTitleBox } from '../../canvas/layout/partitionGrid'
 import { routeEdge, overlaps } from '../../canvas/layout/spatial'
 import { resolveConnectorPath, connectorLabelBox } from '../../canvas/renderer/connectorPath'
 import { createTempIdScope } from '../temp-id'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
+import { measureAutoSize } from '../builtin/create-elements-layout'
 
 function setup() {
   const store = createCanvasStore()
@@ -77,6 +81,180 @@ function allInSafeBounds(elements: readonly CanvasElement[]): boolean {
 }
 
 describe('create_elements · 自由创作声明式布局、自适应尺寸与防重叠', () => {
+  it('长文本按自然行数增长，不因固定高度上限裁切', () => {
+    const body = '阶段目标与检查动作：验证上线后每一轮反馈都完整进入复盘清单。'.repeat(48)
+    const text = measureAutoSize(
+      'text',
+      body,
+      undefined,
+      { fontSize: 16 },
+      { width: 220, height: 48 },
+    )
+    const shape = measureAutoSize(
+      'shape',
+      body,
+      'rectangle',
+      { fontSize: 16 },
+      { width: 220, height: 48 },
+    )
+    expect(text.width).toBe(380)
+    expect(text.height).toBeGreaterThan(200)
+    expect(shape.width).toBeGreaterThanOrEqual(220)
+    expect(shape.height).toBeGreaterThan(200)
+  })
+
+  it('纯文本元素创建后尺寸能容纳显式多行正文', async () => {
+    const { store, registry, ctx } = setup()
+    const body = '节点说明包含执行动作、完成标准与风险回退。'.repeat(18)
+    const result = await registry.execute(
+      call({
+        autoSize: true,
+        elements: [
+          {
+            kind: 'text',
+            tempId: 'tmp-long-note',
+            position: { x: 80, y: 100 },
+            size: { width: 220, height: 48 },
+            text: `${body}\n复核记录：逐项确认输出与约束。`,
+            style: { fontSize: 16, textAlign: 'left' },
+          },
+        ],
+      }),
+      ctx,
+    )
+
+    expect(result.ok).toBe(true)
+    const note = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'text' && element.text.includes('节点说明'),
+    )
+    expect(note?.type).toBe('text')
+    if (note?.type === 'text') {
+      expect(note.size.width).toBeGreaterThanOrEqual(220)
+      expect(note.size.height).toBeGreaterThan(200)
+      expect(note.text.endsWith('复核记录：逐项确认输出与约束。')).toBe(true)
+    }
+  })
+
+  it('两层底框按大内框的实际边界为外层多行标题留白，保留组内相对位置', async () => {
+    const { store, registry, ctx } = setup()
+    const elements = [
+      {
+        text: '微习惯与身份认同\n每天进步 1%',
+        position: { x: 40, y: 40 },
+        size: { width: 540, height: 240 },
+      },
+      { text: '环境设计', position: { x: 60, y: 60 }, size: { width: 500, height: 180 } },
+      { text: '睡前收起手机', position: { x: 84, y: 72 }, size: { width: 200, height: 56 } },
+      { text: '摆好跑鞋', position: { x: 84, y: 150 }, size: { width: 200, height: 56 } },
+    ].map((n, i) => ({ ...n, kind: 'shape', tempId: 'tmp-nested-' + i }))
+    const result = await registry.execute(call({ elements, autoSize: true }), ctx)
+    if (!result.ok) throw new Error(result.message)
+    const map = store.getDocument().elements
+    const [outer, inner, first, second] = result.affectedIds.map((id) => map[id]!)
+    if (outer?.type !== 'shape' || inner?.type !== 'shape' || !first || !second)
+      throw new Error('缺少嵌套卡片')
+    for (const [frame, child] of [
+      [outer, inner],
+      [inner, first],
+      [inner, second],
+    ] as const) {
+      const title = partitionTitleBox(frame, frame.text, 14, Object.values(map))
+      expect(title?.side).toBe('top')
+      expect(child.position.y).toBeGreaterThanOrEqual(partitionContentTop(frame, frame.text, 14))
+      expect(child.position.y + child.size.height).toBeLessThanOrEqual(
+        frame.position.y + frame.size.height,
+      )
+    }
+    expect(second.position.y - first.position.y).toBe(78)
+  })
+
+  it('带标题的背景容器把内部卡片放在标题带下方并包住全部内容', async () => {
+    const { store, registry, ctx } = setup()
+    const result = await registry.execute(
+      call({
+        autoSize: true,
+        avoidOverlap: false,
+        elements: [
+          {
+            kind: 'shape',
+            shapeKind: 'rectangle',
+            tempId: 'tmp-container',
+            position: { x: 100, y: 100 },
+            size: { width: 500, height: 140 },
+            text: '今晚就能落地 · 对应环境设计分支',
+            style: { fill: '#e8f2ec', stroke: '#49765d' },
+          },
+          {
+            kind: 'shape',
+            tempId: 'tmp-card-a',
+            position: { x: 112, y: 110 },
+            size: { width: 220, height: 58 },
+            text: '睡前开启手机灰阶',
+          },
+          {
+            kind: 'shape',
+            tempId: 'tmp-card-b',
+            position: { x: 344, y: 110 },
+            size: { width: 220, height: 58 },
+            text: '手机放在卧室门外',
+          },
+        ],
+      }),
+      ctx,
+    )
+    expect(result.ok).toBe(true)
+    const elements = Object.values(store.getDocument().elements)
+    const frame = elements.find(
+      (element) =>
+        element.id.startsWith('el-') && element.type === 'shape' && element.text.includes('今晚'),
+    )!
+    const children = elements.filter((element) => element !== frame)
+    expect(children.every((child) => child.position.y >= frame.position.y + 44)).toBe(true)
+    expect(
+      children.every(
+        (child) => child.position.y + child.size.height <= frame.position.y + frame.size.height - 8,
+      ),
+    ).toBe(true)
+  })
+
+  it('update_elements 改成长正文时同步扩展节点高度', async () => {
+    const { store, registry, ctx } = setup()
+    const created = await registry.execute(
+      call({
+        elements: [
+          {
+            kind: 'shape',
+            tempId: 'tmp-growing-card',
+            position: { x: 100, y: 100 },
+            size: { width: 180, height: 68 },
+            text: '阶段一',
+            style: { fontSize: 14 },
+          },
+        ],
+      }),
+      ctx,
+    )
+    expect(created.ok).toBe(true)
+    const card = Object.values(store.getDocument().elements).find(
+      (element) => element.type === 'shape' && element.text === '阶段一',
+    )!
+    const originalHeight = card.size.height
+    const body = '阶段目标、执行动作与上线检查：完整记录每一轮反馈，避免信息遗漏。'.repeat(24)
+    const updated = await registry.execute(
+      {
+        callId: 'call-update-long-text',
+        toolName: 'update_elements',
+        input: { updates: [{ elementId: card.id, text: body }] },
+      },
+      ctx,
+    )
+    expect(updated.ok).toBe(true)
+    const next = store.getDocument().elements[card.id]!
+    expect(next.size.height).toBeGreaterThan(originalHeight)
+    expect(next.size.height).toBeGreaterThan(200)
+    if (next.type === 'shape' || next.type === 'text') expect(next.text).toBe(body)
+  })
+
   it('layered-lr 支持省略 position/size、混合图形与连线标签，自动分层且零重叠', async () => {
     const { store, registry, ctx } = setup()
     const input = {
@@ -148,6 +326,118 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
     expect(httpsConn?.fromAnchor).toBe('right')
     expect(httpsConn?.toAnchor).toBe('left')
   })
+
+  it.each(['layered-lr', 'layered-tb', 'radial'])(
+    '%s 仅起点有箭头时按可见方向建图，流式预览、试算、提交保留原始端点',
+    async (layout) => {
+      const { registry, ctx, store } = setup()
+      const nodes = ['B', 'A', 'C'].map((text) => ({ kind: 'shape', tempId: 'tmp-' + text, text }))
+      const reverse = {
+        kind: 'connector',
+        tempId: 'tmp-AB',
+        fromTempId: 'tmp-B',
+        toTempId: 'tmp-A',
+        style: { arrowStart: true, arrowEnd: false },
+      }
+      const branch = { kind: 'connector', tempId: 'tmp-AC', fromTempId: 'tmp-A', toTempId: 'tmp-C' }
+      const input = { layout, elements: [...nodes, reverse, branch] }
+      const preview = await registry.dryRun(call(input), ctx)
+      if (preview.kind !== 'plan') throw new Error('缺少反向分支预览')
+      const result = await registry.execute(call(input), ctx)
+      if (!result.ok) throw new Error(result.message)
+      const bindings = ctx.tempIds.bindings()
+      const byId = (id: string) => store.getDocument().elements[bindings.get('tmp-' + id)!]!
+      const axis = layout === 'layered-tb' ? 'y' : 'x'
+      expect(byId('A').position[axis]).toBeLessThan(byId('B').position[axis])
+      if (layout === 'radial') {
+        expect(byId('C').position.x).toBeLessThan(byId('A').position.x)
+      } else {
+        expect(byId('C').position[axis]).toEqual(byId('B').position[axis])
+        const ghosts = parseStreamingToolGhosts('create_elements', JSON.stringify(input), 'flow')
+        for (const { text } of nodes)
+          expect(ghosts).toContainEqual(
+            expect.objectContaining({ text, position: byId(text).position }),
+          )
+      }
+      for (const [i, { text }] of nodes.entries())
+        expect(preview.plan.creates[i]!.data?.position).toEqual(byId(text).position)
+      const anchors = {
+        fromAnchor: axis === 'x' ? 'left' : 'top',
+        toAnchor: axis === 'x' ? 'right' : 'bottom',
+      }
+      expect(preview.plan.creates[3]!.data).toMatchObject({ ...anchors, style: reverse.style })
+      expect(byId('AB')).toMatchObject({
+        ...anchors,
+        fromId: byId('B').id,
+        toId: byId('A').id,
+        style: reverse.style,
+      })
+    },
+  )
+
+  it.each(['layered-lr', 'layered-tb'])(
+    '%s 显式流程的 11 步计算链在预览与提交时沿主轴前进',
+    async (layout) => {
+      const { registry, ctx, store } = setup()
+      const nodes = Array.from({ length: 11 }, (_, i) => ({
+        kind: 'shape',
+        flowRole: 'process',
+        tempId: 'tmp-step-' + i,
+        text: '计算步骤 ' + i,
+      }))
+      const edges = nodes.slice(1).map((node, i) => ({
+        kind: 'connector',
+        tempId: 'tmp-edge-' + i,
+        fromTempId: nodes[i]!.tempId,
+        toTempId: node.tempId,
+      }))
+      const input = { layout, elements: [...nodes, ...edges] }
+      const ghosts = parseStreamingToolGhosts('create_elements', JSON.stringify(input), 'chain')
+      expect(ghosts).toHaveLength(nodes.length + edges.length)
+      const preview = await registry.dryRun(call(input), ctx)
+      if (preview.kind !== 'plan') throw new Error('缺少完整长链预览')
+      expect(preview.plan.creates).toHaveLength(nodes.length + edges.length)
+      expect(store.getSnapshot().transactions).toHaveLength(0)
+      const result = await registry.execute(call(input), ctx)
+      if (!result.ok) throw new Error(result.message)
+      const elements = store.getDocument().elements
+      const axis = layout === 'layered-lr' ? 'x' : 'y'
+      expect(Object.values(elements).filter((n) => n.type === 'connector')).toHaveLength(
+        edges.length,
+      )
+      const bindings = ctx.tempIds.bindings()
+      for (const [i, edge] of edges.entries()) {
+        const fromId = bindings.get(edge.fromTempId)!
+        const toId = bindings.get(edge.toTempId)!
+        expect(ghosts[nodes.length + i]).toMatchObject({
+          kind: 'connector',
+          fromKey: 'chain:el:' + edge.fromTempId,
+          toKey: 'chain:el:' + edge.toTempId,
+        })
+        expect(elements[bindings.get(edge.tempId)!]).toMatchObject({ fromId, toId })
+        expect(preview.plan.creates[nodes.length + i]?.data).toMatchObject({
+          fromId: preview.plan.creates[i]?.id,
+          toId: preview.plan.creates[i + 1]?.id,
+        })
+      }
+      for (const [i, node] of nodes.entries()) {
+        const actual = elements[bindings.get(node.tempId)!]!
+        expect(preview.plan.creates[i]?.data).toMatchObject({
+          text: node.text,
+          position: actual.position,
+        })
+        expect(ghosts).toContainEqual(
+          expect.objectContaining({ text: node.text, position: actual.position }),
+        )
+      }
+      for (const edge of Object.values(elements)) {
+        if (edge.type !== 'connector') continue
+        expect(elements[edge.toId]!.position[axis]).toBeGreaterThan(
+          elements[edge.fromId]!.position[axis],
+        )
+      }
+    },
+  )
 
   it('10 层带边标签的长链路在 layered-lr 下自动蛇形折行，零重叠且为边标签留出水平间距', async () => {
     const { store, registry, ctx } = setup()
@@ -676,6 +966,9 @@ it.each(['layered-lr', 'layered-tb'])('语义分支 %s · 无坐标虚影和提�
   const nodes = all.filter((el) => el.type === 'shape')
   expect(hasAnyOverlap(nodes)).toBe(false)
   expect(nodes[1]!.style.fill).toBe('#123456')
+  // 显式隐藏箭头的「否」分支仍按声明顺序排在决策节点之后。
+  const axis = layout === 'layered-lr' ? 'x' : 'y'
+  expect(nodes[2]!.position[axis]).toBeGreaterThan(nodes[0]!.position[axis])
   for (const node of nodes) {
     expect(ghosts).toContainEqual(
       expect.objectContaining({
@@ -692,4 +985,224 @@ it.each(['layered-lr', 'layered-tb'])('语义分支 %s · 无坐标虚影和提�
     ['是', true],
     ['否', false],
   ])
+})
+
+it('后加底框没有空间放置说明时拒绝写入，不覆盖旧卡', async () => {
+  const { registry, ctx, store } = setup()
+  const cards = [0, 1].map((index) => ({
+    kind: 'shape',
+    text: '旧卡片',
+    tempId: 'tmp-old-' + index,
+    position: { x: 54, y: 54 + index * 96 },
+    size: { width: 392, height: 92 },
+  }))
+  expect((await registry.execute(call({ elements: cards }), ctx)).ok).toBe(true)
+  const before = store.getDocument()
+  const frame = {
+    kind: 'shape',
+    text: '扩容风险\n迁移说明',
+    tempId: 'tmp-cover',
+    position: { x: 50, y: 50 },
+    size: { width: 400, height: 200 },
+  }
+  const input = call({ elements: [frame] })
+  const preview = await registry.dryRun(input, ctx)
+  const result = await registry.execute(input, ctx)
+  expect(result).toMatchObject({ ok: false, message: expect.stringContaining('底框') })
+  expect(preview).toEqual({ kind: 'error', error: result })
+  expect(store.getDocument()).toBe(before)
+})
+
+it('新底框与下方新卡同批时按新旧子卡合并后的净空试算，禁止遮挡顶部旧卡', async () => {
+  const { registry, ctx, store } = setup()
+  const top = {
+    kind: 'shape',
+    text: '旧行动项',
+    tempId: 'tmp-top',
+    position: { x: 54, y: 54 },
+    size: { width: 392, height: 92 },
+  }
+  expect((await registry.execute(call({ elements: [top] }), ctx)).ok).toBe(true)
+  const before = store.getDocument()
+  const frame = {
+    kind: 'shape',
+    text: '扩容风险\n长期迁移说明',
+    tempId: 'tmp-cover',
+    position: { x: 50, y: 50 },
+    size: { width: 400, height: 224 },
+  }
+  const bottom = { ...top, text: '新行动项', tempId: 'tmp-bottom', position: { x: 54, y: 166 } }
+  const request = call({ elements: [frame, bottom] })
+  const preview = await registry.dryRun(request, ctx)
+  const result = await registry.execute(request, ctx)
+  expect(result).toMatchObject({ ok: false, message: expect.stringContaining('底框') })
+  expect(preview).toEqual({ kind: 'error', error: result })
+  expect(store.getDocument()).toBe(before)
+  expect((await registry.execute(call({ elements: [frame] }), ctx)).ok).toBe(true)
+  const after = store.getDocument()
+  expect((await registry.execute(call({ elements: [bottom] }), ctx)).ok).toBe(false)
+  expect(store.getDocument()).toBe(after)
+})
+
+it('跨批次新增子卡避开已有容器标题，空间不足时整批拒绝', async () => {
+  const { registry, ctx, store } = setup()
+  const frame = {
+    kind: 'shape',
+    tempId: 'tmp-box',
+    text: '系统架构',
+    position: { x: 20, y: 20 },
+    size: { width: 400, height: 250 },
+  }
+  expect((await registry.execute(call({ elements: [frame] }), ctx)).ok).toBe(true)
+  const child = {
+    kind: 'shape',
+    tempId: 'tmp-inner',
+    text: '客户端',
+    position: { x: 32, y: 25 },
+    size: { width: 150, height: 80 },
+  }
+  const result = await registry.execute(call({ elements: [child] }), ctx)
+  if (!result.ok) throw new Error(result.message)
+  const before = store.getDocument()
+  const card = before.elements[result.affectedIds[0]!]!
+  expect(card.position.y).toBeGreaterThanOrEqual(64)
+  expect(card.position.y + card.size.height).toBeLessThanOrEqual(270)
+  const oversized = {
+    ...child,
+    tempId: 'tmp-too-tall',
+    position: { x: 210, y: 25 },
+    size: { width: 140, height: 230 },
+  }
+  expect((await registry.execute(call({ elements: [oversized] }), ctx)).ok).toBe(false)
+  expect(store.getDocument()).toBe(before)
+})
+
+describe('向已有容器补画多张卡片', () => {
+  const frame = {
+    kind: 'shape',
+    tempId: 'tmp-frame',
+    text: '计划',
+    position: { x: 100, y: 100 },
+    size: { width: 500, height: 400 },
+  }
+  const card = (text: string, y: number) => ({
+    kind: 'shape',
+    tempId: 'tmp-' + text,
+    text,
+    position: { x: 140, y },
+    size: { width: 250, height: 40 },
+  })
+
+  it.each([undefined, false, true])(
+    '标题下按整组位移保留原间距，avoidOverlap=%s',
+    async (avoidOverlap) => {
+      const { registry, ctx, store } = setup()
+      const seed = await registry.execute(call({ elements: [frame] }), ctx)
+      if (!seed.ok) throw new Error(seed.message)
+      const request = call({
+        ...(avoidOverlap === undefined ? {} : { avoidOverlap }),
+        elements: [card('lower', 155), card('upper', 105)],
+      })
+      const preview = await registry.dryRun(request, ctx)
+      if (preview.kind !== 'plan') throw new Error('子卡预览失败')
+      expect(preview.plan.updates).toEqual([])
+      const result = await registry.execute(request, ctx)
+      if (!result.ok) throw new Error(result.message)
+      const map = store.getDocument().elements
+      const top = partitionContentTop(frame, frame.text, 14)
+      const positions = result.affectedIds.map((id) => map[id]!.position)
+      expect(positions).toEqual([
+        { x: 140, y: top + 50 },
+        { x: 140, y: top },
+      ])
+      expect(preview.plan.creates.map((item) => item.data?.position)).toEqual(positions)
+      expect(hasAnyOverlap(Object.values(map))).toBe(false)
+    },
+  )
+
+  it('显式开启避让时先排开同组原有重叠，再整组移到标题下方', async () => {
+    const { registry, ctx, store } = setup()
+    const seed = await registry.execute(call({ elements: [frame] }), ctx)
+    if (!seed.ok) throw new Error(seed.message)
+    const result = await registry.execute(
+      call({ avoidOverlap: true, elements: [card('upper', 105), card('lower', 110)] }),
+      ctx,
+    )
+    if (!result.ok) throw new Error(result.message)
+    const [first, second] = result.affectedIds.map((id) => store.getDocument().elements[id]!)
+    expect(first!.position.y).toBe(partitionContentTop(frame, frame.text, 14))
+    expect(second!.position.y).toBeGreaterThanOrEqual(first!.position.y + first!.size.height)
+    expect(second!.position.y + second!.size.height).toBeLessThanOrEqual(500)
+  })
+
+  it.each(['越过底边', '覆盖原卡片'])('整组下移将使末张子卡%s时拒绝整批', async (failure) => {
+    const { registry, ctx, store } = setup()
+    const occupied = failure === '覆盖原卡片'
+    const seed = await registry.execute(
+      call({ elements: occupied ? [frame, card('old', 215)] : [frame] }),
+      ctx,
+    )
+    if (!seed.ok) throw new Error(seed.message)
+    const before = store.getDocument()
+    const request = call({ elements: [card('upper', 105), card('lower', occupied ? 155 : 440)] })
+    const preview = await registry.dryRun(request, ctx)
+    const result = await registry.execute(request, ctx)
+    expect(result).toMatchObject({
+      ok: false,
+      path: '/elements/1',
+      message: expect.stringContaining('标题'),
+    })
+    expect(preview).toEqual({ kind: 'error', error: result })
+    expect(store.getDocument()).toBe(before)
+    expect(ctx.tempIds.resolve('tmp-upper').kind).toBe('unbound')
+  })
+
+  it('嵌套中的两组新增内容分别避开直属容器的标题，已有同列卡片保持原位', async () => {
+    const { registry, ctx, store } = setup()
+    const inner = {
+      ...frame,
+      tempId: 'tmp-inner',
+      text: '明细',
+      position: { x: 120, y: 190 },
+      size: { width: 300, height: 280 },
+    }
+    const seed = await registry.execute(call({ elements: [frame, inner, card('old', 385)] }), ctx)
+    if (!seed.ok) throw new Error(seed.message)
+    const before = store.getDocument()
+    const label = {
+      ...card('outer', 115),
+      kind: 'text',
+      position: { x: 430, y: 115 },
+      size: { width: 120, height: 36 },
+    }
+    const result = await registry.execute(
+      call({ elements: [card('upper', 195), card('lower', 245), label] }),
+      ctx,
+    )
+    if (!result.ok) throw new Error(result.message)
+    const map = store.getDocument().elements
+    const innerTop = partitionContentTop(inner, inner.text, 14)
+    expect(result.affectedIds.map((id) => map[id]!.position.y)).toEqual([
+      innerTop,
+      innerTop + 50,
+      partitionContentTop(frame, frame.text, 14),
+    ])
+    for (const id of seed.affectedIds) expect(map[id]).toEqual(before.elements[id])
+  })
+})
+
+it('HTML 引用在工具写入、旧文档检索和 JSON 导出中与显示文字一致', async () => {
+  const { registry, ctx, store } = setup()
+  const text = 'A &gt; B &amp; &#x4e2d;文'
+  const result = await registry.execute(
+    call({ layout: 'grid', elements: [{ kind: 'shape', tempId: 'tmp-text', text }] }),
+    ctx,
+  )
+  if (!result.ok) throw new Error(result.message)
+  const doc = store.getDocument()
+  const node = doc.elements[result.affectedIds[0]!]!
+  if (node.type !== 'shape') throw new Error('缺少形状')
+  expect(node.text).toBe('A > B & 中文')
+  expect(extractSearchableElementText({ ...node, text }).searchDocument).toContain(node.text)
+  expect(serializeCanvasDocumentJson(doc)).toContain(node.text)
 })

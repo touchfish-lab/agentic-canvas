@@ -52,7 +52,45 @@ function fnv1aHash(text: string): string {
   return (hash >>> 0).toString(16).padStart(8, '0')
 }
 
+interface EndpointState {
+  misses: number
+  retryAt: number
+  unavailable?: 'unsupported' | 'unconfigured'
+  status?: number
+}
+
+/** 由 App 持有，跨工具注册表仅共享故障状态，不保留向量、请求文本或 fetch。 */
+export function createEmbeddingSession() {
+  const states = new Map<string, EndpointState>()
+  return (key: string): EndpointState => {
+    let state = states.get(key)
+    if (!state) {
+      state = { misses: 0, retryAt: 0 }
+      states.set(key, state)
+    }
+    return state
+  }
+}
+
+type FallbackReason = 'unsupported' | 'unconfigured' | 'temporary'
+
+function fallbackError(
+  reason: FallbackReason,
+  status: number | undefined,
+  skipped: boolean,
+  backoffMs = 0,
+) {
+  console.info('[embeddings]', { reason, upstreamStatus: status, skipped, backoffMs })
+  if (reason === 'unconfigured')
+    return new EmbeddingUnavailableError('未配置 EMBEDDING_API_KEY，已使用本地检索', 503)
+  if (reason === 'unsupported')
+    return new EmbeddingUnavailableError('服务商不支持向量接口，已使用本地检索', status ?? 501)
+  return new EmbeddingUnavailableError('向量服务暂时不可用，已使用本地检索', status)
+}
+
 export interface HttpEmbeddingProviderOptions {
+  readonly session?: ReturnType<typeof createEmbeddingSession>
+  readonly scope?: string
   readonly endpoint?: string
   readonly model?: string
   readonly fetchImpl?: typeof fetch
@@ -65,53 +103,68 @@ export function createHttpEmbeddingProvider(
   const endpoint = options.endpoint ?? DEFAULT_ENDPOINT
   const model = options.model ?? DEFAULT_MODEL
   const fetchImpl = options.fetchImpl ?? fetch
-  // 服务端明确返回 501/503（未配置向量密钥）时在实例内熔断，避免每轮检索重复产生 503 网络噪声
-  let latchedUnavailable: { readonly status: number; readonly message: string } | null = null
-
+  const session = options.session ?? createEmbeddingSession()
+  const key = JSON.stringify([options.scope, endpoint, model])
   return {
     id: 'http-embeddings',
     model,
     async embed(texts, signal) {
       if (texts.length === 0) return []
-      if (latchedUnavailable !== null) {
-        throw new EmbeddingUnavailableError(latchedUnavailable.message, latchedUnavailable.status)
-      }
+      signal?.throwIfAborted()
+      const state = session(key)
+      if (state.unavailable) throw fallbackError(state.unavailable, state.status, true)
+      const remaining = state.retryAt - Date.now()
+      if (remaining > 0) throw fallbackError('temporary', 404, true, remaining)
       let response: Response
       try {
         response = await fetchImpl(endpoint, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'x-embedding-fallback': 'keyword' },
           body: JSON.stringify({ model, input: [...texts] }),
           signal,
         })
       } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-          throw error
-        }
-        throw new EmbeddingUnavailableError(
-          `向量请求失败: ${error instanceof Error ? error.message : String(error)}`,
-        )
+        signal?.throwIfAborted()
+        if (error instanceof DOMException && error.name === 'AbortError') throw error
+        state.misses = 0
+        throw fallbackError('temporary', undefined, false)
       }
 
-      if (!response.ok) {
-        let message = `HTTP ${response.status}`
-        try {
-          const payload = (await response.json()) as { error?: unknown }
-          if (typeof payload.error === 'string' && payload.error.trim() !== '') {
-            message = payload.error.trim()
-          }
-        } catch {
-          // 忽略非 JSON 错误体
-        }
-        if (response.status === 501 || response.status === 503) {
-          latchedUnavailable = { status: response.status, message }
-        }
-        throw new EmbeddingUnavailableError(message, response.status)
+      const payload = (await response.json().catch(() => null)) as {
+        embeddings?: unknown
+        fallback?: unknown
+        upstreamStatus?: unknown
+        reason?: unknown
+        error?: unknown
+      } | null
+      signal?.throwIfAborted()
+      const status =
+        typeof payload?.upstreamStatus === 'number' ? payload.upstreamStatus : undefined
+      // 老代理用 503 表示缺少密钥，网关返回的普通 503 仍需允许恢复。
+      const missing =
+        response.status === 503 &&
+        typeof payload?.error === 'string' &&
+        payload.error.includes('EMBEDDING_API_KEY')
+      const reason = response.ok && payload?.fallback === 'keyword' ? payload.reason : undefined
+      // 单次 404 可能是瞬态路由故障，只有连续复现才短暂退避。
+      state.misses = reason === 'temporary' && status === 404 ? state.misses + 1 : 0
+      const wait = state.misses >= 2 ? 60_000 : 0
+      state.retryAt = wait ? Date.now() + wait : 0
+      if (
+        missing ||
+        reason === 'unconfigured' ||
+        reason === 'unsupported' ||
+        response.status === 501
+      ) {
+        state.unavailable = missing || reason === 'unconfigured' ? 'unconfigured' : 'unsupported'
+        state.status = status
+        throw fallbackError(state.unavailable, status, false)
       }
-
-      const payload = (await response.json()) as { embeddings?: unknown; fallback?: unknown }
-      if (payload.fallback === 'keyword') {
-        throw new EmbeddingUnavailableError('向量服务暂时不可用，已使用本地检索')
+      if (reason === 'temporary') throw fallbackError(reason, status, false, wait)
+      if (!response.ok)
+        throw new EmbeddingUnavailableError(`向量服务 HTTP ${response.status}`, response.status)
+      if (!payload || payload.fallback === 'keyword') {
+        throw new EmbeddingUnavailableError('向量服务暂时不可用，已使用本地检索', status)
       }
       if (!Array.isArray(payload.embeddings) || payload.embeddings.length !== texts.length) {
         throw new EmbeddingUnavailableError('向量服务返回条目数量不匹配')

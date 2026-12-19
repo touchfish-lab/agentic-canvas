@@ -1,4 +1,6 @@
-import { layoutCards } from '../../canvas/layout/spatial'
+import { hasFlowCycle } from '../../canvas/layout/dagArrange'
+import { directedConnectors } from '../../canvas/layout/connectorDirection'
+import { containers, containsChild, layoutCards } from '../../canvas/layout/spatial'
 /**
  * 离线智能动态规划器：为默认 Mock Runtime 提供真实画布感知、工具联动与避让排布能力。
  *
@@ -11,12 +13,23 @@ import { layoutCards } from '../../canvas/layout/spatial'
 
 import { describeElements, formatElementNameList } from '../../canvas/elementDisplayName'
 import { CANVAS_COLOR_PRESETS } from '../../canvas/renderer/theme'
-import type { CanvasDocument, CanvasElement, ShapeElement } from '../../shared/element'
-import { computeBoundingBox } from '../../shared/geometry'
+import type {
+  CanvasDocument,
+  CanvasElement,
+  ConnectorElement,
+  ShapeElement,
+} from '../../shared/element'
+import { boundingBoxCenter, computeBoundingBox, findNearestElement } from '../../shared/geometry'
 import type { CanvasStoreSnapshot } from '../../shared/store'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { InspectCanvasOutput } from '../../tools/builtin/inspect-canvas'
 import { instructionWithoutReference } from '../referenceAttachment'
+import {
+  CAPSULE_OVERLAP_INPUT,
+  CAPSULE_REPAIR_INPUT,
+  composePromptWithContext,
+  findCanvasSkill,
+} from '../skills/catalog'
 import { matchInlineQuickAction } from '../skills/inlineQuickActions'
 import type { MockDynamicStep, MockTurnPlanContext, MockTurnPlanner } from './mock'
 import {
@@ -36,6 +49,15 @@ export interface SmartMockPlannerDeps {
 type SceneTemplateChoice = 'mindmap' | 'product-mindmap' | 'comparison-table' | 'timeline'
 
 const MAX_SAFE_ROW_WIDTH = 960
+const MAX_ARRANGE_NODES = 50
+const CAPSULE_OVERLAP_PROMPT = composePromptWithContext({
+  text: CAPSULE_OVERLAP_INPUT,
+  skill: findCanvasSkill('audit-and-fix'),
+})
+const CAPSULE_REPAIR_PROMPT = composePromptWithContext({
+  text: CAPSULE_REPAIR_INPUT,
+  skill: findCanvasSkill('audit-and-fix'),
+})
 
 /** 离线演示支持的指令范围：未命中规则的回复与起始页说明共用这一份措辞 */
 export const MOCK_DEMO_SCOPE = '示例流程、时间线、对比表、思维导图，以及整理 / 体检 / 解释类指令'
@@ -524,6 +546,136 @@ function pickArrangeLayout(
   return 'row'
 }
 
+/** 诊断只列出异常边及其端点，重排必须同时带上同一条流程的主线和旁路。 */
+function* diagnosedFlows(
+  nodes: readonly CanvasElement[],
+  links: readonly ConnectorElement[],
+  affected: readonly string[],
+) {
+  const incident = new Map<string, ConnectorElement[]>(nodes.map((node) => [node.id, []]))
+  for (const edge of links) {
+    if (edge.sceneId || !incident.has(edge.fromId) || !incident.has(edge.toId)) continue
+    incident.get(edge.fromId)!.push(edge)
+    incident.get(edge.toId)!.push(edge)
+  }
+  for (const id of affected) {
+    if (!incident.has(id)) continue
+    const ids = new Set([id])
+    const edges: ConnectorElement[] = []
+    for (const current of ids) {
+      for (const edge of incident.get(current)!) {
+        ids.add(edge.fromId).add(edge.toId)
+        if (edge.fromId === current) edges.push(edge)
+      }
+      incident.delete(current)
+    }
+    yield { elementIds: [...ids], edges }
+  }
+}
+
+function center(node: CanvasElement) {
+  return boundingBoxCenter(computeBoundingBox(node.position, node.size))
+}
+
+/** 胶囊每个孤立节点只接入一个已连通的相邻节点，避免把两条独立流程串起来。 */
+function attachIsolatedNodes(snapshot: CanvasStoreSnapshot, isolated: ReadonlySet<string>) {
+  const linked = new Set<string>()
+  for (const edge of Object.values(snapshot.document.elements)) {
+    if (edge.type === 'connector' && !edge.sceneId) linked.add(edge.fromId).add(edge.toId)
+  }
+  const cards = layoutCards(visibleFreeNodes(snapshot))
+  const anchors = cards.filter((node) => linked.has(node.id))
+  if (!anchors.length) return undefined
+  const pairs = []
+  for (const node of cards) {
+    if (node.type !== 'shape' || !isolated.has(node.id) || linked.has(node.id)) continue
+    const point = center(node)
+    const nearest = findNearestElement(point, anchors)!.element
+    const anchor = center(nearest)
+    pairs.push(
+      anchor.x < point.x || (anchor.x === point.x && anchor.y < point.y)
+        ? { fromId: nearest.id, toId: node.id }
+        : { fromId: node.id, toId: nearest.id },
+    )
+  }
+  return pairs
+}
+
+/** 回环中可能只有几张卡重叠，单独整理这些卡会把其余分支留在网格中间。 */
+function includeOverlappingCycles(snapshot: CanvasStoreSnapshot, targets: CanvasElement[]) {
+  const ids = new Set(targets.map((node) => node.id))
+  const cards = layoutCards(visibleFreeNodes(snapshot))
+  const links = directedConnectors(Object.values(snapshot.document.elements))
+  for (const { elementIds, edges } of diagnosedFlows(cards, links, [...ids])) {
+    if (!hasFlowCycle(elementIds, edges)) continue
+    for (const id of elementIds) ids.add(id)
+  }
+  return cards.filter((card) => ids.has(card.id))
+}
+
+/** 与体检一致，每条有效中心向量投一票，避免超长折返决定整个主轴。 */
+function diagnosedLayout(elements: CanvasDocument['elements'], edges: readonly ConnectorElement[]) {
+  let balance = 0
+  for (const edge of edges) {
+    const from = center(elements[edge.fromId]!)
+    const to = center(elements[edge.toId]!)
+    const dx = Math.abs(to.x - from.x)
+    const dy = Math.abs(to.y - from.y)
+    if (Math.max(dx, dy) > 24) balance += dx >= dy ? 1 : -1
+  }
+  return balance >= 0 ? 'layered-lr' : 'layered-tb'
+}
+
+function planHierarchyRepairs(
+  snapshot: CanvasStoreSnapshot,
+  hierarchy: InspectCanvasOutput['findings'][number],
+  scoped: ReadonlySet<string>,
+  fromCapsule: boolean,
+) {
+  const plans: Array<{ elementIds: string[]; layout: string }> = []
+  const pending = new Set<string>()
+  const nodes = visibleFreeNodes(snapshot)
+  const { elements } = snapshot.document
+  const links = Object.values(elements).filter((n) => n.type === 'connector')
+  const frames = [...containers(nodes)].map((id) => elements[id]!)
+  const affected = hierarchy.repairElementIds ?? hierarchy.elementIds
+  const seeds = affected.filter((id) => !scoped.size || scoped.has(id))
+  // 胶囊传的是异常端点，旧版还会带上异常边。手动 @ 的局部指令不能扩大到未指定节点。
+  const completeDiagnosis =
+    fromCapsule && affected.every((id) => scoped.has(id) || elements[id]?.type === 'connector')
+  let wholeFlowCycle = false
+  for (const { elementIds, edges } of diagnosedFlows(nodes, links, seeds)) {
+    if (scoped.size && !completeDiagnosis && elementIds.some((id) => !scoped.has(id))) {
+      pending.add('请指定完整流程后再修复层级。')
+      continue
+    }
+    if (elementIds.length > MAX_ARRANGE_NODES) {
+      pending.add('流程超过 ' + MAX_ARRANGE_NODES + ' 个节点，请分段整理。')
+      continue
+    }
+    const directed = directedConnectors(edges)
+    if (directed.length !== edges.length) {
+      pending.add('流程方向不明确，请核对连线箭头。')
+      continue
+    }
+    if (
+      elementIds.some((id) =>
+        frames.some((frame) => frame.id === id || containsChild(frame, elements[id]!)),
+      )
+    ) {
+      pending.add('流程涉及分区，请核对分区内的布局。')
+      continue
+    }
+    if (hasFlowCycle(elementIds, directed)) {
+      wholeFlowCycle = elementIds.length === nodes.length
+      pending.add('层级中存在回路，请核对连线方向。')
+      continue
+    }
+    plans.push({ elementIds, layout: diagnosedLayout(elements, directed) })
+  }
+  return { plans, pending, wholeFlowCycle }
+}
+
 /** 创建离线智能动态规划器，注入 createMockRuntimeProvider({ planTurn }) 使用。 */
 export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlanner {
   return async function* smartMockPlan(
@@ -793,11 +945,11 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
 
     // 1. 版本总结、多人归因与汇报文案（避免拦截「历史时间线」创作请求）
     const asksHistorySummary =
-      /总结|汇报|谁改|归因|变更|改动|进版|(?:版本|修改|编辑)历史/.test(message) &&
+      /总结|汇报|谁改|归因|变更|改动|进版|(?:版本|修改|编辑)历史/.test(intentMessage) &&
       sceneTemplate === undefined
     if (asksHistorySummary) {
       const result = await ctx.callTool(
-        nextCall('summarize_canvas_history', { focus: summarizeHistoryFocus(message) }),
+        nextCall('summarize_canvas_history', { focus: summarizeHistoryFocus(intentMessage) }),
       )
       if (!result.ok) {
         yield { kind: 'say', text: `历史总结调用未成功：${result.message}` }
@@ -815,12 +967,12 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
     }
 
     // 2. 结构体检与可选一键修复（兼容单源规则引擎五类建议提示词，不劫持普通连线/排布选区指令）
-    const isRuleSuggestion = RULE_ENGINE_SUGGESTION_RE.test(message)
+    const isRuleSuggestion = RULE_ENGINE_SUGGESTION_RE.test(intentMessage)
     if (
       !readDomain &&
       (isRuleSuggestion ||
         /体检|诊断|健康|孤立|重叠|遮挡|层级混乱|流向混乱|双向.*环路|重复文案|重复文本|重复节点|空白图形/.test(
-          message,
+          intentMessage,
         ))
     ) {
       const inspectResult = await ctx.callTool(nextCall('inspect_canvas', {}))
@@ -832,7 +984,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       const wantsAutoFix =
         isRuleSuggestion ||
         /修复|解决|补充连线|补线|拉开间距|重新规划|重新梳理|重新计算|补充清晰|补充明确|具体区分名称|清理重复|补齐/.test(
-          message,
+          intentMessage,
         )
       if (!wantsAutoFix) {
         const report = inspectResult.output as InspectCanvasOutput | undefined
@@ -849,8 +1001,28 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         return
       }
 
+      const fromCapsule = intentMessage === CAPSULE_REPAIR_PROMPT
+      const overlapOnly = intentMessage === CAPSULE_OVERLAP_PROMPT
+      if (!mentionedIds.length && (fromCapsule || overlapOnly || original !== instruction)) {
+        yield { kind: 'say', text: '未找到提及的元素，请重新选择要修复的节点。' }
+        return
+      }
       const report = inspectResult.output as InspectCanvasOutput | undefined
-      const findingKinds = new Set(report?.findings.map((finding) => finding.kind) ?? [])
+      // 单项修复不能顺带补线或移动未选中的其他流程。
+      const scoped = new Set(mentionedIds)
+      const crossing = report?.findings.find(
+        (f) => f.crossings?.length && intentMessage === f.suggestion,
+      )
+      const findings = (report?.findings ?? []).filter((finding) => {
+        if (
+          scoped.size &&
+          !(finding.repairElementIds ?? finding.elementIds).some((id) => scoped.has(id))
+        )
+          return false
+        if (overlapOnly) return finding.kind === 'overlapping-elements'
+        return !crossing || finding === crossing
+      })
+      const findingKinds = new Set(findings.map((finding) => finding.kind))
       const fixNotes: string[] = []
       const fixedIds: string[] = []
 
@@ -859,38 +1031,69 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
         // 各自连通的集群在交界处桥接起来。这里只保留至少一端是规则引擎判定为
         // 孤立的图形,确保「孤立节点联通」不会改动既有拓扑。
         const isolatedIds = new Set(
-          (report?.findings ?? [])
+          findings
             .filter((finding) => finding.kind === 'isolated-node')
-            .flatMap((finding) => finding.elementIds),
+            .flatMap((finding) => finding.elementIds)
+            .filter((id) => !scoped.size || scoped.has(id)),
         )
         const { pairs } = computeMissingConnections(deps.getSnapshot(), false)
         const isolatedPairs = pairs.filter(
-          (pair) => isolatedIds.has(pair.fromId) || isolatedIds.has(pair.toId),
+          (pair) =>
+            (!scoped.size || (scoped.has(pair.fromId) && scoped.has(pair.toId))) &&
+            (isolatedIds.has(pair.fromId) || isolatedIds.has(pair.toId)),
         )
-        if (isolatedPairs.length > 0) {
-          const connectRes = await ctx.callTool(
-            nextCall('connect_elements', { connections: isolatedPairs }),
-          )
+        const connections = fromCapsule
+          ? (attachIsolatedNodes(deps.getSnapshot(), isolatedIds) ?? isolatedPairs)
+          : isolatedPairs
+        if (connections.length > 0) {
+          const connectRes = await ctx.callTool(nextCall('connect_elements', { connections }))
           if (connectRes.ok) {
-            fixNotes.push(`已补充 ${isolatedPairs.length} 条流程连线`)
+            fixNotes.push(`已补充 ${connections.length} 条流程连线`)
             fixedIds.push(...connectRes.affectedIds)
           }
         }
       }
 
-      if (findingKinds.has('overlapping-elements') || findingKinds.has('hierarchy-disorder')) {
+      let layoutNotes = ''
+      const hierarchy = findings.find((finding) => finding.kind === 'hierarchy-disorder')
+      let needsSpacing = findingKinds.has('overlapping-elements')
+      if (hierarchy) {
+        const { plans, pending, wholeFlowCycle } = planHierarchyRepairs(
+          deps.getSnapshot(),
+          hierarchy,
+          scoped,
+          fromCapsule,
+        )
+        // 网格会覆盖刚修好的流程。仅全图联通成环且还要处理孤立或重叠时沿用普通间距整理。
+        needsSpacing = wholeFlowCycle && (needsSpacing || findingKinds.has('isolated-node'))
+        for (const plan of plans) {
+          const arrangeRes = await ctx.callTool(nextCall('arrange_elements', plan))
+          if (!arrangeRes.ok) {
+            pending.add('部分布局无法自动整理，请核对连线方向与可用空间。')
+          } else if (arrangeRes.affectedIds.length > 0) {
+            fixNotes.push(`已按 ${plan.layout} 重新排布 ${arrangeRes.affectedIds.length} 个元素`)
+            fixedIds.push(...arrangeRes.affectedIds)
+          }
+        }
+        layoutNotes = [...pending].join('')
+      }
+
+      if (needsSpacing) {
         // 未涉及布局告警的旁注保留原位，也不占用批量排版的名额。
         const involved = new Set(
-          report?.findings
+          findings
             .filter((f) => f.kind === 'overlapping-elements' || f.kind === 'hierarchy-disorder')
-            .flatMap((f) => f.elementIds),
+            .flatMap((f) => f.repairElementIds ?? f.elementIds),
         )
-        const targets = layoutCards(visibleFreeNodes(deps.getSnapshot()))
-          .filter((item) => item.type !== 'text' || involved.has(item.id))
-          .slice(0, 50)
-        if (targets.length >= 2) {
-          const layout = targets.length >= 5 ? 'grid' : pickArrangeLayout(intentMessage, targets)
-          const ids = new Set(targets.map((n) => n.id))
+        const targets = layoutCards(visibleFreeNodes(deps.getSnapshot())).filter(
+          (item) => involved.has(item.id) && (!scoped.size || scoped.has(item.id)),
+        )
+        const cards = fromCapsule ? includeOverlappingCycles(deps.getSnapshot(), targets) : targets
+        if (cards.length > MAX_ARRANGE_NODES) {
+          layoutNotes += '待整理节点超过排版上限（' + MAX_ARRANGE_NODES + ' 个），请分段整理。'
+        } else if (cards.length >= 2) {
+          const layout = cards.length >= 5 ? 'grid' : pickArrangeLayout(intentMessage, cards)
+          const ids = new Set(cards.map((n) => n.id))
           const hasBranches =
             layout === 'grid' &&
             Object.values(deps.getSnapshot().document.elements).some(
@@ -904,7 +1107,9 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
               gap: hasBranches ? 72 : 36,
             }),
           )
-          if (arrangeRes.ok && arrangeRes.affectedIds.length > 0) {
+          if (!arrangeRes.ok) {
+            layoutNotes += arrangeRes.message
+          } else if (arrangeRes.affectedIds.length > 0) {
             fixNotes.push(`已按 ${layout} 重新排布 ${arrangeRes.affectedIds.length} 个元素`)
             fixedIds.push(...arrangeRes.affectedIds)
           }
@@ -913,7 +1118,10 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
 
       if (findingKinds.has('unnamed-shape')) {
         const emptyShapes = visibleFreeNodes(deps.getSnapshot()).filter(
-          (item): item is ShapeElement => item.type === 'shape' && item.text.trim() === '',
+          (item): item is ShapeElement =>
+            item.type === 'shape' &&
+            item.text.trim() === '' &&
+            (!scoped.size || scoped.has(item.id)),
         )
         if (emptyShapes.length > 0) {
           const updateRes = await ctx.callTool(
@@ -960,7 +1168,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
           let branchIndex = 2
           for (let idx = 1; idx < group.length; idx += 1) {
             const target = group[idx]
-            if (target === undefined) continue
+            if (target === undefined || (scoped.size && !scoped.has(target.id))) continue
             let nextText = `${baseText}（分支 ${branchIndex}）`
             while (occupied.has(nextText)) {
               branchIndex += 1
@@ -986,7 +1194,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       if (fixNotes.length === 0) {
         yield {
           kind: 'say',
-          text: inspectResult.summary ?? '画布暂无需自动修复的结构异常。',
+          text: (report?.summary ?? '画布暂无需自动修复的结构异常。') + layoutNotes,
         }
         return
       }
@@ -998,6 +1206,7 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
       let verification = ''
       if (after?.layoutWarnings?.length) verification = after.summary
       else if (after?.score !== undefined) verification = `复检健康评分：${after.score} 分。`
+      verification += layoutNotes
       const uniqueIds = [...new Set(fixedIds)]
       yield {
         kind: 'say',
@@ -1150,7 +1359,10 @@ export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlan
             item.type !== 'scene' &&
             item.sceneId === undefined,
         )
-      const targets = (selected.length >= 2 ? selected : visibleFreeNodes(snapshot)).slice(0, 50)
+      const targets = (selected.length >= 2 ? selected : visibleFreeNodes(snapshot)).slice(
+        0,
+        MAX_ARRANGE_NODES,
+      )
       if (targets.length < 2) {
         yield {
           kind: 'say',

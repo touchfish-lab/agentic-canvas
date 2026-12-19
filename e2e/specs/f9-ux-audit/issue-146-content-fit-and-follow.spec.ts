@@ -9,9 +9,12 @@
  */
 
 import { expect, test, type Page } from '@playwright/test'
+import { buildShapeElement } from '../../../src/canvas/interactions/userTransactions'
+import { createEmptyCanvasDocument } from '../../../src/shared/element'
 import {
   ensureRightDrawerOpen,
   openBlankCanvasWorkspace,
+  openSeededCanvasWorkspace,
   sendPromptInRightAgent,
 } from '../../helpers/workbench'
 
@@ -239,6 +242,8 @@ async function armPendingGeneration(
   page: Page,
 ): Promise<{ before: Set<string>; baselineViewport: Viewport }> {
   await openBlankCanvasWorkspace(page)
+  // 固定测量基准，避免首次使用提示在两次视口读数之间定时收起并触发重新适配。
+  await page.getByTestId('shortcuts-hint-close').click()
   await waitForCanvasSettled(page)
   await generateOnce(page, 6)
   await generateOnce(page, 12)
@@ -482,6 +487,109 @@ test.describe('F9.4 生成内容视野跟随与「适应」按内容缩放（iss
     )
     expect(newNodes).toHaveLength(4)
     await expectNodesFullyVisible(page, newNodes, '延迟跟随后的最新一组')
+  })
+
+  test('@F9.4 空编辑器阻止浮层和窗口适配，清空后按最新宽度恢复，手动缩放取消下一次等待', async ({
+    page,
+  }) => {
+    const cards = [100, 600, 1120].map((x, i) =>
+      buildShapeElement({ x, y: 200 }, 'rectangle', i === 0 ? '初稿' : ''),
+    )
+    await openSeededCanvasWorkspace(page, {
+      document: {
+        ...createEmptyCanvasDocument(),
+        elements: Object.fromEntries(cards.map((card) => [card.id, card])),
+      },
+    })
+    await page.getByTestId('shortcuts-hint-close').click()
+    await page.getByTestId('zoom-fit-btn').click()
+    await waitForCanvasSettled(page)
+    const stage = await readVisibleArea(page)
+    const shapes = page.locator('.canvas-frame g[data-type="shape"]')
+    const editor = page.getByTestId('inline-text-editor')
+    // SVG 捕获会阻止默认失焦。直接转向下一张卡时，原草稿仍应提交。
+    await shapes.nth(0).dblclick()
+    await editor.fill('已编辑')
+    await shapes.nth(1).dblclick()
+    await expect(shapes.nth(0)).toContainText('已编辑')
+    await editor.fill('测试清空')
+    await editor.fill('')
+    await shapes.nth(2).dblclick()
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveValue('')
+    const baseline = await readViewport(page)
+    await page.setViewportSize({ width: 1300, height: 820 })
+    await page.waitForTimeout(650)
+    expect(await readViewport(page)).toEqual(baseline)
+    await editor.fill('暂存')
+    await page.setViewportSize({ width: 1120, height: 780 })
+    await waitForCanvasSettled(page)
+    expect(await readViewport(page)).toEqual(baseline)
+    await editor.fill('')
+    await expect.poll(async () => (await readViewport(page)).scale).toBeLessThan(baseline.scale)
+    await waitForCanvasSettled(page)
+    const resumed = await readViewport(page)
+    await editor.fill('再次输入')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await waitForCanvasSettled(page)
+    expect(await readViewport(page)).toEqual(resumed)
+    await page.mouse.move(stage.x + 100, stage.y + 110)
+    await page.keyboard.down('Control')
+    await page.mouse.wheel(0, -120)
+    await page.keyboard.up('Control')
+    await expect.poll(async () => (await readViewport(page)).scale).toBeGreaterThan(resumed.scale)
+    const manual = await readViewport(page)
+    await editor.press('Escape')
+    await waitForCanvasSettled(page)
+    expect(await readViewport(page)).toEqual(manual)
+    await page.getByTestId('zoom-fit-btn').click()
+    await waitForCanvasSettled(page)
+    expect(await readViewport(page)).toEqual(baseline)
+  })
+
+  test('@F9.4 协作者把节点拖到负坐标时，正在编辑的卡片保留屏幕位置和草稿', async ({
+    page,
+    browser,
+  }) => {
+    const room = '/?room=fit-draft-' + crypto.randomUUID()
+    const peer = await browser.newPage()
+    try {
+      await page.goto(room)
+      await peer.goto(room)
+      await expect(page.getByTestId('collab-menu-btn')).toContainText('协作 · 2')
+      await generateOnce(peer, 6)
+      const shapes = ALL_GROUPS + '[data-type="shape"]'
+      await expect(page.locator(shapes)).toHaveCount(3)
+      await page.getByTestId('zoom-fit-btn').click()
+      await waitForCanvasSettled(page)
+      await page.locator(shapes).nth(1).dblclick()
+      const editor = page.getByTestId('inline-text-editor')
+      await editor.fill('本地未提交草稿')
+      const before = await editor.boundingBox()
+      expect(before).not.toBeNull()
+
+      const first = peer.locator(shapes).first()
+      const start = centerOf((await first.boundingBox())!)
+      await peer.mouse.move(start.x, start.y)
+      await peer.mouse.down()
+      await peer.mouse.move(30, start.y, { steps: 6 })
+      await peer.mouse.up()
+      await expect
+        .poll(async () =>
+          Number(await page.locator(shapes).first().locator('rect').first().getAttribute('x')),
+        )
+        .toBeLessThan(0)
+      await expect(editor).toBeFocused()
+      await expect(editor).toHaveValue('本地未提交草稿')
+      expect(await editor.boundingBox()).toEqual(before)
+      await editor.press('Enter')
+      await expect(peer.locator(shapes).nth(1)).toContainText('本地未提交草稿')
+      await expect
+        .poll(async () => Number(await page.locator('.canvas-frame').getAttribute('data-origin-x')))
+        .toBeLessThan(0)
+    } finally {
+      await peer.close()
+    }
   })
 
   test('@F9.4 等待输入结束时手动平移会取消该轮适配', async ({ page }) => {

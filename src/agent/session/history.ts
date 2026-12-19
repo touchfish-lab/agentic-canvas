@@ -86,6 +86,7 @@ export function buildSessionHistory(
       case 'compaction-start':
       case 'compaction-end':
       case 'request':
+      case 'selection':
       case 'context':
       case 'error':
       case 'episode':

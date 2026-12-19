@@ -142,7 +142,7 @@ export const W3_MESSY_AUTOFIX_CASES: readonly EvalCaseSpec[] = [
       {
         // 与体检卡片「交由 AI 修复」发出的孤立图形建议逐字一致（元素用可定位名称指代）
         prompt:
-          '请结合业务前后关系调用 connect_elements 为 矩形「孤立对账节点 E」 补充连线，或确认是否需清理冗余节点。',
+          '请结合业务前后关系调用 connect_elements 为 矩形「孤立对账节点 E」 补充连线，保留表头、注释和背景。',
       },
     ],
     expectations: {

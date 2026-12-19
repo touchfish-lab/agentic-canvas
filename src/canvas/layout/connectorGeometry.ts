@@ -1,6 +1,6 @@
 import type { AnchorPosition, Point } from '../../shared/element'
 import type { BoundingBox } from '../../shared/geometry'
-import { estimateTextWidth } from './measure'
+import { decodeHtmlEntities, estimateTextWidth } from './measure'
 
 interface CubicBezierPoints {
   readonly start: Point
@@ -143,18 +143,43 @@ export function polylineMidpoint(points: readonly Point[]): Point {
   return points.at(-1) ?? { x: 0, y: 0 }
 }
 
+const labelTypeface = 'Noto Sans SC'
 export const connectorLabelFont = {
   fontSize: 12,
-  fontFamily: "'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+  fontFamily: `'${labelTypeface}', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`,
   fontWeight: 500,
 } as const
 
 const { fontFamily, fontSize, fontWeight } = connectorLabelFont
 const labelFont = fontWeight + ' ' + fontSize + 'px ' + fontFamily
 let labelContext: CanvasRenderingContext2D | null | undefined
+let labelFace: FontFace | undefined
+
+function connectorFontFace(fonts: FontFaceSet) {
+  // 安装了同名系统字体时，check 在 Web 字体尚未加载时也可能为真。跟踪样式表中的实际字重。
+  if (!labelFace || !fonts.has(labelFace)) {
+    labelFace = Array.from(fonts).find(
+      (face) =>
+        face.family.replace(/["']/g, '') === labelTypeface && face.weight === String(fontWeight),
+    )
+  }
+  return labelFace
+}
 
 export function connectorFontReady() {
-  return typeof document === 'undefined' || !document.fonts || document.fonts.check(labelFont)
+  if (typeof document === 'undefined' || !document.fonts) return true
+  const face = connectorFontFace(document.fonts)
+  // Web 字体失败后浏览器将稳定使用备用字体，也要让暂存的布局按最终字形重测。
+  return face
+    ? face.status === 'loaded' || face.status === 'error'
+    : document.fonts.check(labelFont)
+}
+
+export function loadConnectorFont() {
+  if (typeof document === 'undefined' || !document.fonts) return
+  const face = connectorFontFace(document.fonts)
+  // 远景下 SVG 隐藏连线文字，浏览器可能不会主动加载；失败由 loadingerror 通知订阅者。
+  if (face?.status === 'unloaded') void face.load().catch(() => undefined)
 }
 
 /** SVG 默认折叠空白。浏览器按实际字体测量，离线评测和无布局环境按中英文字宽估算。 */
@@ -175,7 +200,7 @@ function measureLabel(text: string) {
 
 /** 标签位于连线中点上方，渲染与视口适配共用同一包围盒。 */
 export function connectorLabelBox(mid: Point, text: string): BoundingBox {
-  const width = measureLabel(text)
+  const width = measureLabel(decodeHtmlEntities(text))
   return { x: mid.x - width / 2, y: mid.y - 20, width, height: 20 }
 }
 

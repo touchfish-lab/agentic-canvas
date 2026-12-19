@@ -25,7 +25,9 @@ export const deleteElementsTool: ToolDefinition = {
     properties: {
       elementIds: {
         type: 'array',
-        description: '待删除的真实元素 ID 列表,不能为空',
+        minItems: 1,
+        uniqueItems: true,
+        description: '待删除的真实元素 ID 列表，不能为空，先去重',
         items: { type: 'string' },
       },
     },

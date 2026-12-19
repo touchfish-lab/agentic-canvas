@@ -279,6 +279,17 @@ describe('视图跟随(#146)', () => {
     await expectView(expectedFit(1110))
   })
 
+  it('首击期间新一轮生成完成，直到指针离开才按最新节点重新适配', async () => {
+    await armPendingGeneration()
+    const pointer = { button: 0, pointerId: 1, clientX: 300, clientY: 300 }
+    fireEvent.pointerDown(elementGroups()[0]!, pointer)
+    fireEvent.pointerUp(window, pointer)
+    await approveAndSettle()
+    await expectView(expectedFit(594))
+    fireEvent.pointerMove(window, { ...pointer, clientX: 380 })
+    await expectView(expectedFit(1110))
+  })
+
   it('生成过程中按住指针时, 跟随延迟到松开', async () => {
     await armPendingGeneration()
     const stage = document.querySelector<HTMLElement>('.canvas-stage')!
@@ -295,6 +306,106 @@ describe('视图跟随(#146)', () => {
 })
 
 describe('「适应」按内容缩放(#146)', () => {
+  function resizeStage(width: number): void {
+    const stage = document.querySelector<HTMLElement>('.canvas-stage')!
+    stage.getBoundingClientRect = () => rectOf({ ...STAGE, width })
+    fireEvent(window, new Event('resize'))
+  }
+
+  it('空画板输入期间也保持缩放，取消后再适应最新宽度', async () => {
+    await openWorkspace()
+    fireEvent.dblClick(document.querySelector('[data-role="canvas-background"]')!, {
+      clientX: 300,
+      clientY: 260,
+    })
+    const editor = screen.getByTestId('inline-text-editor')
+    resizeStage(680)
+    fireEvent.change(editor, { target: { value: '继续输入' } })
+    resizeStage(560)
+    expect(readView().scale).toBeCloseTo(ARTBOARD_SCALE, 10)
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    await waitFor(() => expect(readView().scale).toBe(0.5))
+  })
+
+  it('新打开的空行内编辑器保持原位，清空草稿和结束编辑都能恢复最后一次适配', async () => {
+    await openWorkspace()
+    await generateOnce(6)
+    await expectView(expectedFit(284))
+    const before = readView()
+    fireEvent.dblClick(document.querySelector('[data-role="canvas-background"]')!, {
+      clientX: 300,
+      clientY: 260,
+    })
+    const editor = screen.getByTestId('inline-text-editor')
+    expect(editor).toHaveValue('')
+    resizeStage(680)
+    expect(readView()).toEqual(before)
+    fireEvent.change(editor, { target: { value: '输入中' } })
+    resizeStage(560)
+    expect(readView()).toEqual(before)
+    fireEvent.change(editor, { target: { value: '' } })
+    await waitFor(() => expect(readView().scale).toBeCloseTo((560 - 28) / 880, 10))
+    fireEvent.change(editor, { target: { value: '继续编辑' } })
+    resizeStage(STAGE.width)
+    expect(readView().scale).toBeCloseTo((560 - 28) / 880, 10)
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    await expectView(before)
+  })
+
+  it('指令框草稿延后舞台适配，清空后无需再次调整窗口', async () => {
+    await openWorkspace()
+    await generateOnce(6)
+    await expectView(expectedFit(284))
+    const input = composerInput()
+    input.focus()
+    fireEvent.change(input, { target: { value: '还未发送' } })
+    resizeStage(560)
+    expect(readView().scale).toBeCloseTo(expectedFit(284).scale, 10)
+    fireEvent.change(input, { target: { value: '' } })
+    await waitFor(() => expect(readView().scale).toBeCloseTo((560 - 28) / 880, 10))
+  })
+
+  it('指令框草稿提交为只读轮次后，恢复并保持舞台适配', async () => {
+    await openWorkspace()
+    await generateOnce(6)
+    await expectView(expectedFit(284))
+    const input = composerInput()
+    input.focus()
+    fireEvent.change(input, { target: { value: '总结一下当前谁改了什么' } })
+    resizeStage(560)
+    expect(readView().scale).toBeCloseTo(expectedFit(284).scale, 10)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitForTurnEnd()
+    expect(elementGroups()).toHaveLength(6)
+    await waitFor(() => expect(readView().scale).toBeCloseTo((560 - 28) / 880, 10))
+    resizeStage(660)
+    expect(readView().scale).toBeCloseTo((660 - 28) / 880, 10)
+  })
+
+  it.each(['平移', '缩放'])('画布首击后手动%s取消等待，重新适应不继承旧的手势', async (action) => {
+    await openWorkspace()
+    await generateOnce(6)
+    await expectView(expectedFit(284))
+    const node = elementGroups()[0]!
+    const pointer = { button: 0, pointerId: 1, clientX: 300, clientY: 300 }
+    const before = readView()
+    fireEvent.pointerDown(node, pointer)
+    resizeStage(560)
+    fireEvent.pointerUp(window, pointer)
+    expect(readView()).toEqual(before)
+    if (action === '缩放') fireEvent.click(screen.getByTestId('zoom-in-btn'))
+    else fireEvent.wheel(document.querySelector('.canvas-stage')!, { deltaY: 120 })
+    await waitFor(() => expect(readView()).not.toEqual(before))
+    const manual = readView()
+    fireEvent.pointerMove(window, { ...pointer, clientX: 420 })
+    resizeStage(660)
+    expect(readView()).toEqual(manual)
+    fireEvent.click(screen.getByTestId('zoom-fit-btn'))
+    expect(readView().scale).toBeCloseTo((660 - 28) / 880, 10)
+    resizeStage(760)
+    expect(readView().scale).toBeCloseTo((760 - 28) / 880, 10)
+  })
+
   it('画布为空时与原先一致: 放大并平移后点「适应」, 回到按画板适配、平移归零', async () => {
     await openWorkspace()
 

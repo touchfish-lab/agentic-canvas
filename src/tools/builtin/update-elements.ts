@@ -1,4 +1,5 @@
 import { emphasis } from '../../canvas/layout/domain'
+import { connectorOnPath } from '../../canvas/layout/connectorDirection'
 import { pushDownstream } from '../../canvas/layout/spatial'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 /** 内置工具 update_elements:按真实元素 ID 修改已有元素,避免重复创建。 */
@@ -19,6 +20,7 @@ import type { BuiltinToolHandler, ToolExecutionContext } from '../registry'
 import type { SchemaIssue } from '../validate'
 import { requireFiniteNumber, requireNonBlankText, requirePositiveNumber } from '../validate'
 import { ANCHOR_POSITIONS, isPlainObject } from './create-elements'
+import { arrowProperties } from './connect-elements'
 import { validateSceneSpec } from '../../canvas/layout/validate'
 
 const SHAPE_KINDS: readonly ShapeKind[] = [
@@ -52,7 +54,7 @@ export const updateElementsTool: ToolDefinition = {
       },
       updates: {
         type: 'array',
-        description: '待修改元素清单，仅在提供非空 highlightPath 时可传空数组',
+        description: '每项提供 elementId 和要修改的字段，仅在提供非空 highlightPath 时可传空数组',
         items: {
           type: 'object',
           properties: {
@@ -85,6 +87,7 @@ export const updateElementsTool: ToolDefinition = {
             },
             style: {
               type: 'object',
+              properties: arrowProperties,
               description: '样式 patch;会与已有 style 合并',
             },
             spec: {
@@ -102,6 +105,12 @@ export const updateElementsTool: ToolDefinition = {
       },
     },
     required: ['updates'],
+    // 只有显式传入非空路径的高亮操作可以省去修改项。
+    if: {
+      required: ['highlightPath'],
+      properties: { highlightPath: { type: 'array', minItems: 1 } },
+    },
+    else: { properties: { updates: { minItems: 1, items: { minProperties: 2 } } } },
     additionalProperties: false,
   },
 }
@@ -132,16 +141,19 @@ function validate(call: ToolCall, ctx: ToolExecutionContext): UpdateDraft[] | To
         message: '高亮路径只能引用已有文本或图形的真实 ID，请更正第 ' + (index + 1) + ' 项',
       })
     const updates = [...rawUpdates]
+    const indexById = new Map(updates.map((entry, i) => [entry?.elementId, i]))
     for (const n of Object.values(nodes)) {
+      const updateIndex = indexById.get(n.id)
+      const entry = updateIndex === undefined ? undefined : updates[updateIndex]
+      // 同批修改箭头时，按修改后的方向匹配路径。
       const matched =
         n.type === 'connector'
-          ? path.some((id, i) => id === n.fromId && path[i + 1] === n.toId)
+          ? connectorOnPath(path, { ...n, style: { ...n.style, ...entry?.style } })
           : path.includes(n.id)
       if (!matched) continue
-      const entry = updates.find((u) => u?.elementId === n.id)
-      if (!entry) updates.push({ elementId: n.id, style: emphasis })
+      if (updateIndex === undefined) updates.push({ elementId: n.id, style: emphasis })
       else if (entry.style === undefined || isPlainObject(entry.style))
-        updates[updates.indexOf(entry)] = { ...entry, style: { ...entry.style, ...emphasis } }
+        updates[updateIndex] = { ...entry, style: { ...entry.style, ...emphasis } }
     }
     rawUpdates = updates
   }

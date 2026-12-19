@@ -7,6 +7,8 @@
  * - 未显式指定锚点时自动推导四向正交锚点，单条归因事务写入，dryRun 零副作用。
  */
 
+import { directedConnector } from '../../canvas/layout/connectorDirection'
+import { normalizeLabel } from '../../canvas/layout/measure'
 import type {
   AnchorPosition,
   CanvasElement,
@@ -41,6 +43,11 @@ const VALID_ANCHORS: ReadonlySet<AnchorPosition> = new Set([
 
 const VALID_STROKE_STYLES = new Set(['solid', 'dashed'])
 
+export const arrowProperties = {
+  arrowStart: { type: 'boolean' },
+  arrowEnd: { type: 'boolean' },
+}
+
 interface ConnectionDraft {
   readonly fromElement: CanvasElement
   readonly toElement: CanvasElement
@@ -61,6 +68,8 @@ export const connectElementsTool: ToolDefinition = {
     properties: {
       connections: {
         type: 'array',
+        minItems: 1,
+        maxItems: MAX_CONNECTIONS,
         description: `待建立的连接清单，1-${MAX_CONNECTIONS} 项`,
         items: {
           type: 'object',
@@ -81,7 +90,14 @@ export const connectElementsTool: ToolDefinition = {
             style: {
               type: 'object',
               description:
-                '可选连线样式（stroke/strokeWidth/strokeStyle/arrowStart/arrowEnd/opacity）',
+                '可选连线样式。默认 arrowEnd=true，反向需设置 arrowStart=true、arrowEnd=false。',
+              properties: {
+                stroke: { type: 'string' },
+                strokeWidth: { type: 'number', description: '线宽，必须为正数' },
+                strokeStyle: { type: 'string', enum: [...VALID_STROKE_STYLES] },
+                ...arrowProperties,
+                opacity: { type: 'number', description: '不透明度，取值 0 到 1' },
+              },
               additionalProperties: true,
             },
           },
@@ -121,8 +137,18 @@ function isConnectableElement(element: CanvasElement): boolean {
   return element.type === 'text' || element.type === 'shape' || element.type === 'image'
 }
 
-function connectionSignature(fromId: string, toId: string, text?: string): string {
-  return `${fromId}=>${toId}::${(text ?? '').trim()}`
+/** 同一有向边可以有不同的业务标签。ID 与标签内的标点不参与分隔。 */
+export function connectionSignature(
+  fromId: string,
+  toId: string,
+  text: string | undefined,
+  style: ConnectorElementStyle,
+): string {
+  const edge = directedConnector({ fromId, toId, style })
+  const label = (text ?? '').trim()
+  if (edge) return JSON.stringify(['directed', edge.fromId, edge.toId, label])
+  // 无向和双向连线均不受存储顺序影响，但二者表达的关系不同。
+  return JSON.stringify([style.arrowStart ? 'both' : 'none', [fromId, toId].sort(), label])
 }
 
 function parseAnchor(
@@ -237,7 +263,9 @@ function validateAndPlan(
   const existingSignatures = new Set<string>()
   for (const element of Object.values(document.elements)) {
     if (element.type === 'connector') {
-      existingSignatures.add(connectionSignature(element.fromId, element.toId, element.text))
+      existingSignatures.add(
+        connectionSignature(element.fromId, element.toId, element.text, element.style),
+      )
     }
   }
 
@@ -319,10 +347,15 @@ function validateAndPlan(
       if (issue !== undefined) {
         return { ok: false, error: invalid(call, issue) }
       }
-      text = (item.text as string).trim()
+      text = normalizeLabel(item.text as string).trim()
     }
 
-    const signature = connectionSignature(fromId, toId, text)
+    const parsedStyle = parseStyle(item.style, basePath)
+    if (!parsedStyle.ok) {
+      return { ok: false, error: invalid(call, parsedStyle.issue) }
+    }
+
+    const signature = connectionSignature(fromId, toId, text, parsedStyle.style)
     if (existingSignatures.has(signature)) {
       return {
         ok: false,
@@ -347,11 +380,6 @@ function validateAndPlan(
     const parsedToAnchor = parseAnchor(item.toAnchor, `${basePath}/toAnchor`, defaultToAnchor)
     if (!parsedToAnchor.ok) {
       return { ok: false, error: invalid(call, parsedToAnchor.issue) }
-    }
-
-    const parsedStyle = parseStyle(item.style, basePath)
-    if (!parsedStyle.ok) {
-      return { ok: false, error: invalid(call, parsedStyle.issue) }
     }
 
     drafts.push({

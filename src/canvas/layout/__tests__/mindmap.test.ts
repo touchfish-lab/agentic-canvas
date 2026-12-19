@@ -114,6 +114,27 @@ describe('mindmap 通用思维导图布局', () => {
     expect(branchShapes.every((el) => el.size.width >= 360)).toBe(true)
   })
 
+  it('长二级正文不截断并推动导图画布自然增高', () => {
+    const detail = '阶段目标与检查动作：验证上线后每一轮反馈都完整进入复盘清单。'.repeat(76)
+    const long: MindmapSpec = {
+      template: 'mindmap',
+      title: '长正文布局',
+      root: '增长复盘',
+      branches: [
+        { label: '获客渠道', children: [{ label: '开发者社区', detail }] },
+        { label: '转化策略', children: [{ label: '产品试用' }] },
+      ],
+    }
+    const layout = layoutMindmap(long)
+    const leaf = layout.elements.find(
+      (element) => element.type === 'shape' && element.text.includes('阶段目标'),
+    )
+    expect(leaf).toBeDefined()
+    expect(leaf!.size.height).toBeGreaterThan(68)
+    expect(layout.height).toBeGreaterThan(800)
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+  })
+
   it('支持 3 级递归 children 向右展开布局并通过校验', () => {
     const deep: MindmapSpec = {
       template: 'mindmap',

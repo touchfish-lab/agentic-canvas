@@ -1,5 +1,6 @@
 /** per-canvas agent session: append-only typed event log。 */
 
+import type { HarnessStopReason } from '../harness/types'
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 
@@ -37,8 +38,11 @@ export type AgentSessionEvent =
       readonly kind: 'error'
       readonly message: string
       readonly retryable: boolean
+      readonly appliedTransactions?: number
     })
   | (BaseEvent & { readonly kind: 'episode'; readonly episode: string })
+  /** 每次尝试开始时的受保护选区。空数组表示确认没有选区，旧会话可能没有记录。 */
+  | (BaseEvent & { readonly kind: 'selection'; readonly selectedIds: readonly string[] })
   | (BaseEvent & {
       readonly kind: 'canvas'
       readonly action: 'undo' | 'redo'
@@ -55,6 +59,7 @@ export type AgentSessionEvent =
     })
   | (BaseEvent & {
       readonly kind: 'request'
+      readonly repair?: string
       readonly provider: string
       readonly model: string
       readonly toolNames: readonly string[]
@@ -82,6 +87,7 @@ export type AgentSessionEvent =
     })
   | (BaseEvent & {
       readonly kind: 'turn'
+      readonly stopReason?: HarnessStopReason
       readonly status: 'finished' | 'failed' | 'aborted' | 'interrupted'
     })
 
@@ -122,8 +128,10 @@ export type AgentSessionEventInput =
       readonly turnId: string
       readonly message: string
       readonly retryable: boolean
+      readonly appliedTransactions?: number
     }
   | { readonly kind: 'episode'; readonly turnId: string; readonly episode: string }
+  | { readonly kind: 'selection'; readonly turnId: string; readonly selectedIds: readonly string[] }
   | {
       readonly kind: 'canvas'
       readonly turnId: string
@@ -142,6 +150,7 @@ export type AgentSessionEventInput =
     }
   | {
       readonly kind: 'request'
+      readonly repair?: string
       readonly turnId: string
       readonly provider: string
       readonly model: string
@@ -173,6 +182,7 @@ export type AgentSessionEventInput =
     }
   | {
       readonly kind: 'turn'
+      readonly stopReason?: HarnessStopReason
       readonly turnId: string
       readonly status: 'finished' | 'failed' | 'aborted' | 'interrupted'
     }

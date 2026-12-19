@@ -1,4 +1,7 @@
+import Ajv from 'ajv'
 import { describe, expect, it, vi } from 'vitest'
+import { createBuiltinToolRegistry } from '../builtin'
+import { validateSchema } from '../validate'
 import type { ToolCall, ToolDefinition } from '../protocol'
 import {
   ToolExecutionAbort,
@@ -51,6 +54,135 @@ const call = (input: Record<string, unknown>, toolName = 'echo'): ToolCall => ({
   callId: 'call-1',
   toolName,
   input,
+})
+
+describe('内置写工具的模型声明、预检和提交一致', () => {
+  // 用独立的标准实现校验 registry.list() 输出，避免两端共用同一处校验缺陷。
+  const standard = new Ajv({ ownProperties: true })
+
+  it('从创建无标签连线到路径高亮、普通更新、连接、排版和删除均接受有效输入', async () => {
+    const registry = createBuiltinToolRegistry()
+    const { ctx } = makeCtx()
+    const tools = registry.list()
+    async function submit(name: string, input: Record<string, unknown>) {
+      const schema = tools.find((tool) => tool.name === name)!.inputSchema
+      expect(standard.validate(schema, input)).toBe(true)
+      expect(validateSchema(input, schema)).toEqual([])
+      const request = call(input, name)
+      expect((await registry.dryRun(request, ctx)).kind).toBe('plan')
+      const result = await registry.execute(request, ctx)
+      if (!result.ok) throw new Error(result.message)
+      return result.affectedIds
+    }
+
+    const [fromId, toId] = await submit('create_elements', {
+      layout: 'layered-lr',
+      elements: [
+        { kind: 'text', tempId: 'tmp-a', text: '甲' },
+        { kind: 'shape', tempId: 'tmp-b', text: '乙' },
+        { kind: 'connector', tempId: 'tmp-line', fromTempId: 'tmp-a', toTempId: 'tmp-b' },
+      ],
+    })
+    await submit('update_elements', { updates: [], highlightPath: [fromId, toId] })
+    await submit('update_elements', { updates: [{ elementId: fromId, text: '丙' }] })
+    await submit('connect_elements', { connections: [{ fromId, toId, text: '新关系' }] })
+    await submit('arrange_elements', { layout: 'row', elementIds: [fromId, toId] })
+    await submit('delete_elements', { elementIds: [fromId, toId] })
+  })
+
+  it.each([
+    ['create_elements', { elements: [] }, '/elements'],
+    ['create_elements', { elements: [{ tempId: 'tmp-a', text: '甲' }] }, '/elements/0/kind'],
+    ['create_elements', { elements: [{ kind: 'text', tempId: 'tmp-a' }] }, '/elements/0/text'],
+    ['create_elements', { elements: [{ kind: 'shape', tempId: 'tmp-a' }] }, '/elements/0/text'],
+    [
+      'create_elements',
+      {
+        elements: [
+          {
+            kind: 'connector',
+            tempId: 'tmp-c',
+            fromTempId: 'tmp-a',
+            toTempId: 'tmp-b',
+            style: { arrowEnd: 'false' },
+          },
+        ],
+      },
+      '/elements/0/style/arrowEnd',
+    ],
+    [
+      'create_elements',
+      { elements: [{ kind: 'connector', tempId: 'tmp-c', text: '关系', toTempId: 'tmp-a' }] },
+      '/elements/0/fromTempId',
+    ],
+    [
+      'create_elements',
+      { elements: [{ kind: 'connector', tempId: 'tmp-c', fromTempId: 'tmp-a' }] },
+      '/elements/0/toTempId',
+    ],
+    ['update_elements', { updates: [] }, '/updates'],
+    ['update_elements', { highlightPath: ['a'] }, '/updates'],
+    ['update_elements', { updates: [], highlightPath: [] }, '/updates'],
+    ['update_elements', { updates: [{ text: '甲' }] }, '/updates/0/elementId'],
+    ['update_elements', { updates: [{ elementId: 'a' }] }, '/updates/0'],
+    [
+      'update_elements',
+      { updates: [{ elementId: 'a', style: { arrowStart: 1 } }] },
+      '/updates/0/style/arrowStart',
+    ],
+    ['connect_elements', { connections: [] }, '/connections'],
+    ['connect_elements', { connections: [{ fromId: 'a' }] }, '/connections/0/toId'],
+    [
+      'connect_elements',
+      { connections: [{ fromId: 'a', toId: 'b', style: { arrowStart: 'true' } }] },
+      '/connections/0/style/arrowStart',
+    ],
+    [
+      'connect_elements',
+      { connections: Array(51).fill({ fromId: 'a', toId: 'b' }) },
+      '/connections',
+    ],
+    ['arrange_elements', { layout: 'grid', elementIds: ['a'] }, '/elementIds'],
+    ['arrange_elements', { layout: 'grid', elementIds: ['a', 'a'] }, '/elementIds/1'],
+    ['arrange_elements', { layout: 'grid', elementIds: Array(51).fill('a') }, '/elementIds'],
+    ['arrange_elements', { layout: 'grid', elementIds: ['a', 'b'], columns: 1.5 }, '/columns'],
+    ['delete_elements', { elementIds: [] }, '/elementIds'],
+    ['delete_elements', { elementIds: ['a', 'a'] }, '/elementIds/1'],
+    ['delete_elements', { elementIds: ['a'], constructor: '意外字段' }, '/constructor'],
+    ['create_scene', { template: 'mindmap', title: '导图' }, '/branches'],
+    [
+      'create_scene',
+      {
+        template: 'product-mindmap',
+        title: '产品图',
+        branches: [{ label: '甲' }, { label: '乙' }],
+      },
+      '/root',
+    ],
+    [
+      'create_scene',
+      {
+        template: 'product-mindmap',
+        title: '产品图',
+        root: '产品',
+        branches: [{ label: '甲' }, { label: '乙' }],
+      },
+      '/specs',
+    ],
+  ] as const)('%s 拒绝 %j 并定位 %s', async (toolName, input, path) => {
+    const registry = createBuiltinToolRegistry()
+    const { ctx, store } = makeCtx()
+    const schema = registry.list().find((item) => item.name === toolName)!.inputSchema
+    const request = call(input, toolName)
+    expect(standard.validate(schema, input)).toBe(false)
+    const first = validateSchema(input, schema)[0]
+    expect(first?.path).toBe(path)
+    const result = await registry.execute(request, ctx)
+    expect(result).toMatchObject({ ok: false, code: 'invalid_params', ...first })
+    expect(await registry.dryRun(request, ctx)).toEqual({ kind: 'error', error: result })
+    expect(store.getTransactions()).toHaveLength(0)
+    expect(ctx.tempIds.bindings().size).toBe(0)
+  })
 })
 
 describe('注册管理(任务 1.1)', () => {

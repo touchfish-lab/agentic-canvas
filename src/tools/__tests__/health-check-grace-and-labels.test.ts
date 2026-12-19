@@ -243,7 +243,7 @@ describe('体检建议使用可定位的元素名称', () => {
     }
     // 修复提示词保留工具引导语，仍能被 Mock 规划器的体检分支识别
     expect(isolated?.suggestion).toBe(
-      '请结合业务前后关系调用 connect_elements 为 左上角的矩形、右下角的矩形 补充连线，或确认是否需清理冗余节点。',
+      '请结合业务前后关系调用 connect_elements 为 左上角的矩形、右下角的矩形 补充连线，保留表头、注释和背景。',
     )
     expect(unnamed?.suggestion).toBe(
       '建议调用 update_elements 为 左上角的矩形、右下角的矩形 补充明确的业务说明文本。',

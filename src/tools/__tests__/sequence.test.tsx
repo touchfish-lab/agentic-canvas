@@ -210,7 +210,8 @@ describe('时序场景的真实事务', () => {
     )
     const note = buildTextElement({ x: 1900, y: 400 }, '外部引用')
     const edge = buildConnectorElement(note, store.getDocument().elements[role.id], 'right', 'left')
-    store.applyTransaction(buildUserCreateTransaction([note, edge]))
+    // 重新接线后旧 sceneId 仍在，撤销重排时也要恢复这份原始归属。
+    store.applyTransaction(buildUserCreateTransaction([note, { ...edge, sceneId: scene.id }]))
     const saved = deserializeCanvasDocument(serializeCanvasDocument(store.getDocument()))
     if (!saved.ok) throw new Error(saved.error)
     store.reset(saved.document)
@@ -222,6 +223,11 @@ describe('时序场景的真实事务', () => {
     const plan = await panelDeps.dryRunTool!(call, 'save')
     if (plan.kind !== 'plan') throw new Error(plan.error.message)
     expect(plan.plan.deletes.map((el) => el.id)).not.toContain(role.id)
+    expect(plan.plan.updates).toContainEqual({
+      id: edge.id,
+      type: 'connector',
+      data: { sceneId: '' },
+    })
     expect(store.getDocument()).toBe(before)
     const { result } = renderHook(() => useCanvasUndo(store))
     await act(async () => {
@@ -266,6 +272,36 @@ describe('时序场景的真实事务', () => {
     if (plan.kind !== 'error') throw new Error('应保护外部连线')
     expect(plan.error.message).toContain(edge.id)
     expect(await panelDeps.executeTool(call, 'remove')).toEqual(plan.error)
+    expect(store.getDocument()).toBe(before)
+  })
+
+  it('追加时按扩展后的整框复核原有行内的独立卡片', async () => {
+    const { store, scene, panelDeps, append } = await setup()
+    const card = buildTextElement(
+      { x: scene.position.x + 48, y: scene.position.y + 48 },
+      '原框便签',
+    )
+    store.applyTransaction(buildUserCreateTransaction([card]))
+    const before = store.getDocument()
+    const preview = await panelDeps.dryRunTool!(append, 'append')
+    if (preview.kind !== 'error') throw new Error('原框有独立卡片，应拒绝追加')
+    expect(preview.error.message).toContain(card.id)
+    expect(await panelDeps.executeTool(append, 'append')).toEqual(preview.error)
+    expect(store.getDocument()).toBe(before)
+  })
+
+  it('追加消息时检查新增区域内的外部连线，冲突时保留原消息与生命线', async () => {
+    const { store, scene, panelDeps, append } = await setup()
+    const y = scene.position.y + scene.size.height + 40
+    const left = buildTextElement({ x: -400, y }, '来源')
+    const right = buildTextElement({ x: scene.position.x + scene.size.width + 100, y }, '去向')
+    const edge = buildConnectorElement(left, right, 'right', 'left')
+    store.applyTransaction(buildUserCreateTransaction([left, right, edge]))
+    const before = store.getDocument()
+    const plan = await panelDeps.dryRunTool!(append, 'append')
+    if (plan.kind !== 'error') throw new Error('应拒绝穿过新增消息区的连线')
+    expect(plan.error.message).toContain(edge.id)
+    expect(await panelDeps.executeTool(append, 'append')).toEqual(plan.error)
     expect(store.getDocument()).toBe(before)
   })
 

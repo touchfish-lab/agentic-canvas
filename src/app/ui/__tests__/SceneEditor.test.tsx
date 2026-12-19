@@ -65,6 +65,53 @@ describe('SceneEditor', () => {
     expect(screen.queryByText('保存并重排')).toBeNull()
   })
 
+  it.each([
+    {
+      name: '旧导图中的字符引用还原后同层重名',
+      spec: {
+        template: 'mindmap',
+        title: '转义对照',
+        branches: [{ label: 'A &gt; B' }, { label: 'A > B' }],
+      },
+      reason: /\/branches\/1\/label.*重复/,
+    },
+    {
+      name: '句柄模板和有效内容模板不符',
+      spec: scene.spec,
+      reason: /mindmap.*timeline/,
+    },
+  ])('$name 时显示具体原因并禁止提交占位内容', ({ spec, reason }) => {
+    const onSave = vi.fn()
+    const onClose = vi.fn()
+    const original = { ...scene, template: 'mindmap', title: '原始导图', spec }
+    render(<SceneEditor scene={original} onSave={onSave} onClose={onClose} />)
+    expect(screen.getByRole('heading')).toHaveTextContent('只读查看 · 原始导图')
+    expect(screen.getByRole('alert')).toHaveTextContent(reason)
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByText('保存并重排')).toBeNull()
+    fireEvent.click(screen.getByText('关闭'))
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { change: { events: [] }, reason: '/events' },
+    { change: { title: '协作者修改的标题' }, reason: '场景内容已更新' },
+  ])('编辑过程中场景更新时阻止用旧草稿覆盖新版本 $reason', ({ change, reason }) => {
+    const onSave = vi.fn()
+    const onClose = vi.fn()
+    const view = render(<SceneEditor scene={scene} onSave={onSave} onClose={onClose} />)
+    fireEvent.change(screen.getByLabelText('标题'), { target: { value: '尚未保存' } })
+    const copied = { ...scene, spec: { ...scene.spec } }
+    view.rerender(<SceneEditor scene={copied} onSave={onSave} onClose={onClose} />)
+    expect(screen.getByLabelText('标题')).toHaveValue('尚未保存')
+    const changed = { ...scene, spec: { ...scene.spec, ...change } }
+    view.rerender(<SceneEditor scene={changed} onSave={onSave} onClose={onClose} />)
+    expect(screen.getByRole('alert')).toHaveTextContent(reason)
+    expect(screen.queryByText('保存并重排')).toBeNull()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
   it('mindmap 场景支持切换向右展开版式、编辑分支并保存完整 spec', async () => {
     const mindmapScene: SceneElement = {
       id: 'scene-mm',

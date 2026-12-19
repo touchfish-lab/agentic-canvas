@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import type { CanvasElement } from '../../shared/element'
 import { createHlc } from '../../shared/transaction'
 import {
@@ -9,6 +9,7 @@ import {
 } from '../canvasBounds'
 import { createCanvasStore } from '../store'
 import { CanvasView } from '../renderer/CanvasView'
+import { InlineTextEditor } from '../interactions/InlineTextEditor'
 
 afterEach(() => {
   cleanup()
@@ -88,5 +89,35 @@ describe('computeCanvasSurfaceBounds · 自适应无限扩张画布边界（#310
     expect(Number(bg?.getAttribute('y'))).toBe(surface.y)
     expect(Number(bg?.getAttribute('width'))).toBe(surface.width)
     expect(Number(bg?.getAttribute('height'))).toBe(surface.height)
+  })
+
+  it('画板向负坐标扩张再收回时，原编辑器保持焦点、草稿和选区', () => {
+    const store = createCanvasStore()
+    const view = (originX: number, originY: number) => (
+      <CanvasView store={store} originX={originX} originY={originY}>
+        <InlineTextEditor
+          point={{ x: 120, y: 90 }}
+          initialValue="原文"
+          onCommit={() => {}}
+          onCancel={() => {}}
+        />
+      </CanvasView>
+    )
+    const { rerender, getByTestId } = render(view(0, 0))
+    const editor = getByTestId('inline-text-editor') as HTMLTextAreaElement
+    fireEvent.change(editor, { target: { value: '未提交的草稿' } })
+    editor.setSelectionRange(1, 4)
+    for (const [x, y] of [
+      [-240, 0],
+      [-240, -160],
+      [0, 0],
+    ]) {
+      rerender(view(x, y))
+      expect(getByTestId('inline-text-editor')).toBe(editor)
+      expect(editor).toHaveFocus()
+      expect(editor).toHaveValue('未提交的草稿')
+      expect([editor.selectionStart, editor.selectionEnd]).toEqual([1, 4])
+      expect(editor.parentElement).toHaveStyle({ left: -x + 'px', top: -y + 'px' })
+    }
   })
 })

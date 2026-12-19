@@ -32,6 +32,8 @@ export interface InlineTextEditorProps {
   readonly canvasTheme?: CanvasVisualTheme
   /** 是否允许提交空字符串(用于清空图形或连线已有标签;新建文本时默认不允许) */
   readonly allowEmpty?: boolean
+  /** 区分刚打开的空编辑器和用户主动清空的草稿。 */
+  readonly onDraftChange?: (text: string) => void
   /** 提交文本 */
   readonly onCommit: (text: string) => void
   /** 取消编辑 */
@@ -50,6 +52,7 @@ export function InlineTextEditor({
   color,
   canvasTheme = DEFAULT_CANVAS_VISUAL_THEME,
   allowEmpty = false,
+  onDraftChange,
   onCommit,
   onCancel,
 }: InlineTextEditorProps) {
@@ -115,6 +118,7 @@ export function InlineTextEditor({
     <textarea
       ref={editorRef}
       onInput={(event) => resizeEditor(event.currentTarget)}
+      onChange={(event) => onDraftChange?.(event.currentTarget.value)}
       data-testid="inline-text-editor"
       className="inline-text-editor"
       autoFocus

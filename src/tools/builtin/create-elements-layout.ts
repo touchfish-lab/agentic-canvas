@@ -1,3 +1,10 @@
+import {
+  duplicatePartitionTitle,
+  partitionContentTop,
+  partitionTitleBox,
+} from '../../canvas/layout/partitionGrid'
+import { containsChild, encloses } from '../../canvas/layout/spatial'
+import { directedConnector } from '../../canvas/layout/connectorDirection'
 import { domainLayout, isDomain, type DomainLayout } from '../../canvas/layout/domain'
 import {
   compactColumns,
@@ -13,7 +20,7 @@ import { fitCard } from '../../canvas/layout/measure'
  * 3. 写入前批内与存量元素防重叠推开（avoidOverlap），保留刻意包裹子节点的背景容器框。
  */
 
-import type { AnchorPosition, CanvasElement, ShapeKind } from '../../shared/element'
+import type { AnchorPosition, CanvasElement, ShapeElement, ShapeKind } from '../../shared/element'
 
 export type CreateElementsLayoutMode =
   DomainLayout | 'none' | 'layered-lr' | 'layered-tb' | 'radial' | 'grid'
@@ -36,6 +43,7 @@ export interface MutableLayoutDraft {
   size: { width: number; height: number }
   readonly hasExplicitPosition: boolean
   readonly hasExplicitSize: boolean
+  readonly isFlowStep?: boolean
   readonly text?: string
   readonly style: Record<string, unknown>
   readonly shapeKind?: ShapeKind
@@ -85,33 +93,35 @@ export function measureAutoSize(
     width = isHeader
       ? clamp(Math.ceil(maxParagraphPx + 36), 160, 960)
       : clamp(Math.ceil(maxParagraphPx + 28), 110, 380)
+    if (explicitSize !== undefined) width = Math.max(width, explicitSize.width)
     const usable = Math.max(40, width - 16)
     const lines = paragraphs.reduce(
       (sum, line) => sum + Math.max(1, Math.ceil((visualEmWidth(line) * fontSize) / usable)),
       0,
     )
-    height = clamp(Math.ceil(lines * fontSize * 1.45 + 14), 30, 200)
+    height = Math.max(30, Math.ceil(lines * fontSize * 1.45 + 14))
   } else {
-    const baseW = clamp(Math.ceil(maxParagraphPx + 36), 124, 272)
-    const usable = Math.max(40, baseW - 20)
+    const measuredWidth = clamp(Math.ceil(maxParagraphPx + 36), 124, 272)
+    width = Math.max(measuredWidth, explicitSize?.width ?? 0)
+    const usable = Math.max(40, width - 20)
     const lines = paragraphs.reduce(
       (sum, line) => sum + Math.max(1, Math.ceil((visualEmWidth(line) * fontSize) / usable)),
       0,
     )
-    const baseH = clamp(Math.ceil(lines * fontSize * 1.42 + 22), 46, 156)
+    const baseH = Math.max(46, Math.ceil(lines * fontSize * 1.42 + 22))
 
     if (shapeKind === 'diamond') {
       // 菱形内接矩形在上下 1/4 处宽度减半，需留足外扩比例避免文字贴边
-      width = clamp(Math.ceil(baseW * 1.52), 148, 280)
-      height = clamp(Math.ceil(baseH * 1.46), 82, 160)
+      width = Math.max(clamp(Math.ceil(measuredWidth * 1.52), 148, 280), width)
+      height = Math.max(82, Math.ceil(baseH * 1.46))
     } else if (shapeKind === 'circle') {
-      width = clamp(Math.ceil(baseW * 1.12), 112, 230)
-      height = clamp(Math.ceil(baseH * 1.18), 64, 150)
+      width = Math.max(clamp(Math.ceil(measuredWidth * 1.12), 112, 230), width)
+      height = Math.max(64, Math.ceil(baseH * 1.18))
     } else if (shapeKind === 'triangle' || shapeKind === 'star') {
-      width = clamp(Math.ceil(baseW * 1.22), 124, 240)
-      height = clamp(Math.ceil(baseH * 1.25), 72, 150)
+      width = Math.max(clamp(Math.ceil(measuredWidth * 1.22), 124, 240), width)
+      height = Math.max(72, Math.ceil(baseH * 1.25))
     } else {
-      width = baseW
+      width = Math.max(measuredWidth, width)
       height = baseH
     }
   }
@@ -138,9 +148,11 @@ function buildGraph(
     inc.set(node.tempId, [])
   }
   for (const conn of connectors) {
-    const from = conn.fromTempId
-    const to = conn.toTempId
-    if (from === undefined || to === undefined || from === to) continue
+    const { fromTempId, toTempId, style } = conn
+    if (fromTempId === undefined || toTempId === undefined || fromTempId === toTempId) continue
+    // 仅调整图的遍历方向。无向关系沿用声明顺序建树，锚点仍按原始端点计算。
+    const link = { fromId: fromTempId, toId: toTempId, style }
+    const { fromId: from, toId: to } = directedConnector(link) ?? link
     if (!byId.has(from) || !byId.has(to)) continue
     out.get(from)!.push(to)
     inc.get(to)!.push(from)
@@ -286,8 +298,14 @@ function layoutLayered(
   const hasEdgeLabels = connectors.some((c) => c.text !== undefined && c.text.trim() !== '')
   if (nodes.length > 6 && ranks.length === 1) return layoutGrid(nodes, topY)
 
-  // 单链按拓扑次序折行，转折处两节点共享同一列或同一行。
-  if (nodes.length > 6 && ranks.length === nodes.length) {
+  // 显式流程沿指定主轴展开。通用长链按拓扑次序折行，转折处共享列或行。
+  const canFold = !nodes.some((node) => node.isFlowStep)
+  if (
+    canFold &&
+    nodes.length > 6 &&
+    ranks.length === nodes.length &&
+    connectors.length === nodes.length - 1
+  ) {
     const ordered = ranks.flat()
     const width = Math.max(...nodes.map((node) => node.size.width))
     const height = Math.max(...nodes.map((node) => node.size.height))
@@ -329,7 +347,7 @@ function layoutLayered(
     const gapX = hasEdgeLabels ? 92 : 60
     const gapY = 26
 
-    if (layers.length > maxColsPerRow) {
+    if (canFold && layers.length > maxColsPerRow) {
       const rowBands = Math.ceil(layers.length / maxColsPerRow)
       const colsPerBand = Math.ceil(layers.length / rowBands)
       const bandGapY = hasEdgeLabels ? 96 : 72
@@ -863,6 +881,85 @@ function strictlyContains(outer: Box, inner: Box): boolean {
   )
 }
 
+/** 把带标题的背景容器与内部内容分层，避免子卡覆盖容器标题。 */
+function layoutContainerTitles(nodes: readonly MutableLayoutDraft[]): void {
+  const candidates = nodes.filter(
+    (node) =>
+      node.kind === 'shape' &&
+      node.shapeKind === 'rectangle' &&
+      Boolean(node.text?.trim()) &&
+      nodes.some((child) => child !== node && child.kind !== 'connector' && encloses(node, child)),
+  )
+  const directChildren = new Map<MutableLayoutDraft, MutableLayoutDraft[]>()
+  for (const child of nodes) {
+    if (child.kind === 'connector') continue
+    const parent = candidates
+      .filter((candidate) => containsChild(candidate, child))
+      .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)[0]
+    if (parent) directChildren.set(parent, [...(directChildren.get(parent) ?? []), child])
+  }
+  function shiftGroup(node: MutableLayoutDraft, dy: number) {
+    node.position = { ...node.position, y: node.position.y + dy }
+    for (const child of directChildren.get(node) ?? []) shiftGroup(child, dy)
+  }
+  // 先扩内层，再把同一容器内的内容一起下移，保留原来的行间距。
+  const frames = [...directChildren.keys()].sort(
+    (a, b) => a.size.width * a.size.height - b.size.width * b.size.height,
+  )
+  for (const frame of frames) {
+    const fontSize = Number(frame.style.fontSize) || 14
+    const contentTop = partitionContentTop(frame, frame.text ?? '', fontSize)
+    const children = directChildren.get(frame)!
+    const dy = contentTop - Math.min(...children.map((child) => child.position.y))
+    if (dy > 0) for (const child of children) shiftGroup(child, dy)
+    const contentBottom = Math.max(
+      frame.position.y + frame.size.height,
+      ...children.map((child) => child.position.y + child.size.height + 12),
+    )
+    frame.size = { ...frame.size, height: contentBottom - frame.position.y }
+  }
+}
+
+/** 后续批次按最内层旧框归组，给标题腾出空间时保留组内间距和嵌套关系。 */
+export function shiftForExistingTitles(
+  drafts: readonly MutableLayoutDraft[],
+  existing: readonly CanvasElement[],
+  avoidOverlap: boolean,
+) {
+  const frames = existing
+    .filter(
+      (el): el is ShapeElement =>
+        el.type === 'shape' && el.shapeKind === 'rectangle' && !el.sceneId && !!el.text.trim(),
+    )
+    .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)
+  const groups = new Map<ShapeElement, MutableLayoutDraft[]>()
+  for (const child of drafts) {
+    if (!child.hasExplicitPosition || child.kind === 'connector') continue
+    const frame = frames.find((el) => containsChild(el, child))
+    if (!frame) continue
+    const children = groups.get(frame) ?? []
+    children.push(child)
+    groups.set(frame, children)
+  }
+  const shifted = new Map<MutableLayoutDraft, string>()
+  for (const [frame, children] of groups) {
+    const font = frame.style.fontSize ?? 14
+    const top = partitionContentTop(frame, frame.text, font)
+    if (children.every((child) => child.position.y >= top)) continue
+    // 原说明在侧边或下方时不强制腾出顶部，待全部子卡定位后统一复核净空。
+    const title = partitionTitleBox(frame, frame.text, font, existing)
+    if (title && title.side !== 'top') continue
+    // 显式请求避让时，先排开原本就重叠的同组草稿，再为标题移动整组。
+    if (avoidOverlap && hasAnyNodeOverlap(children, [])) resolveOverlaps(children, {})
+    const dy = Math.max(0, top - Math.min(...children.map((child) => child.position.y)))
+    for (const child of children) {
+      child.position = { x: child.position.x, y: child.position.y + dy }
+      shifted.set(child, frame.id)
+    }
+  }
+  return shifted
+}
+
 function hasAnyNodeOverlap(
   nodes: readonly MutableLayoutDraft[],
   existingBoxes: readonly Box[],
@@ -928,7 +1025,8 @@ export function resolveOverlaps(
   const nodes = drafts.filter((d) => d.kind !== 'connector')
   if (nodes.length === 0) return true
 
-  const existingBoxes: Box[] = Object.values(existingElements)
+  const existing = Object.values(existingElements)
+  const existingBoxes: Box[] = existing
     .filter((el) => el.type !== 'connector' && el.type !== 'scene')
     .map((el) => ({
       x: el.position.x,
@@ -976,12 +1074,23 @@ export function resolveOverlaps(
   if (existingBoxes.length > 0) {
     const batchMinY = Math.min(...nodes.map((n) => n.position.y))
     const hitsExisting = nodes.some((n) =>
-      existingBoxes.some((ex) =>
-        boxesOverlapWithPad(
-          { x: n.position.x, y: n.position.y, width: n.size.width, height: n.size.height },
-          ex,
-          4,
-        ),
+      existingBoxes.some(
+        (ex) =>
+          !(
+            n.hasExplicitPosition &&
+            strictlyContains(ex, { ...n.position, ...n.size }) &&
+            existing.some(
+              (child) =>
+                child.type !== 'connector' &&
+                child.type !== 'scene' &&
+                strictlyContains(ex, { ...child.position, ...child.size }),
+            )
+          ) &&
+          boxesOverlapWithPad(
+            { x: n.position.x, y: n.position.y, width: n.size.width, height: n.size.height },
+            ex,
+            4,
+          ),
       ),
     )
     if (hitsExisting) {
@@ -1077,6 +1186,29 @@ export function applyCreateElementsLayout(
       if (headers.length > 0) placeHeaders(headers, stageW)
     }
   }
+
+  const existing = Object.values(options.existingElements)
+  const duplicate = duplicatePartitionTitle([
+    ...existing.filter((n) => !n.sceneId && (n.type === 'shape' || n.type === 'text')),
+    ...drafts.flatMap((draft, draftIndex) =>
+      draft.kind === 'connector'
+        ? []
+        : [
+            {
+              ...draft,
+              type: draft.kind,
+              shapeKind: draft.shapeKind ?? 'rectangle',
+              draftIndex,
+            },
+          ],
+    ),
+  ])
+  if (duplicate !== undefined)
+    return {
+      path: '/elements/' + duplicate + '/text',
+      message: '分区底框与顶部文字标题重复，请只保留一个标题并保留说明。',
+    }
+  layoutContainerTitles(nonConnectors)
 
   // 3. 防重叠推开（自然向无限画布下方/外侧舒展，绝不硬夹反撞）
   if (options.avoidOverlap) {

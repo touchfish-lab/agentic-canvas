@@ -20,16 +20,26 @@ import type {
   ToolExecutionResult,
 } from '../../shared/tool-protocol'
 import type { ToolGuardResult } from '../quality/scene-routing'
-import type { HarnessPlugin } from '../harness/types'
+import type { AgentHarnessDeps, HarnessPlugin } from '../harness/types'
 
 /** 对话面板的装配依赖(组装层注入,面板自身零实现知识)。 */
 export interface AgentPanelDeps {
   readonly runtime: AgentRuntime
+  readonly localPlan?: (input: string, retryIds?: readonly string[]) => AgentRuntime | undefined
+  readonly deletionFingerprint?: (ids: readonly string[]) => string
+  readonly selectionEdges?: (protectedIds?: readonly string[]) => ReadonlyMap<string, string>
+  readonly flowReceipt?: (episode: string) => string | undefined
+  readonly editReceipt?: AgentHarnessDeps['editReceipt']
+  readonly selectionLabels?: (protectedIds?: readonly string[]) => ReadonlyMap<string, string>
   /**
    * 执行一次工具调用。episode 由面板从 tool-call 事件透传
    * (D14:episode 由 Runtime 生成,执行层只引用不生成)。
    */
-  readonly executeTool: (call: ToolCall, episode: string) => Promise<ToolExecutionResult>
+  readonly executeTool: (
+    call: ToolCall,
+    episode: string,
+    signal?: AbortSignal,
+  ) => Promise<ToolExecutionResult>
   /** 可选 dry-run 试算回调:用于批量删除保护估算级联删除数量。 */
   readonly dryRunTool?: (call: ToolCall, episode: string) => Promise<DryRunResult>
   /** 工具执行前的策略门禁;只拒绝结构化请求回退成散元素,不改变普通工具语义。 */
@@ -50,6 +60,8 @@ export interface AgentPanelDeps {
   readonly maxTurnDurationMs?: number
   /** 可选连续相同工具报错熔断阈值覆盖。 */
   readonly maxConsecutiveToolErrors?: number
+  /** 两次成功写入之间允许的参数错误次数，默认 8。 */
+  readonly maxInvalidParameterErrors?: number
 }
 
 /** 待用户确认的批量删除保护状态 */
@@ -59,6 +71,7 @@ export interface PendingToolApproval {
   readonly plan: PlannedChanges
   readonly reason?: 'destructive-delete'
   readonly reasonLabel?: string
+  readonly selectionWarning?: string
 }
 
 /** 消息流条目(视图模型):用户指令 / Agent 思考过程 / Agent 流式文本 / Runtime 错误。 */
@@ -93,6 +106,7 @@ export type ChatEntry =
       readonly turnId?: string
       readonly message: string
       readonly retryable: boolean
+      readonly appliedTransactions?: number
     }
 
 /** 执行记录条目(视图模型,渲染时按 episode 分组)。 */

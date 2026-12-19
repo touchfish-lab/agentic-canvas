@@ -10,14 +10,20 @@
  * - 引用定位:onHighlight → 画布 store 的 highlight/focus 瞬态(D13)。
  */
 
+import { selectedFlow, providerFlow } from '../agent/runtime/selectedFlow'
+import { buildEpisodeRevertPlan } from './useCanvasUndo'
+import { createHlc } from '../shared/transaction'
+import { connectorLabel } from '../canvas/layout/connectorDirection'
 import { CanvasStoreError } from '../canvas/errors'
 import { resolveCanvasContextBudget, sequenceTarget } from '../agent/context/build'
 import { createContextSnapshot } from '../agent/context/snapshot'
 import { createId } from '../shared/id'
+import { ProviderRuntime } from '../agent/runtime/providers/runtime'
+import { EditReceipt } from '../agent/quality/edit-receipt'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
 import { checkFollowupEdit } from '../agent/quality/followup-edit'
 import type { CanvasDocument } from '../shared/element'
-import type { SearchMode } from '../agent/search'
+import type { CanvasElementSearcher, SearchMode } from '../agent/search'
 import type { AgentPanelDeps } from '../agent/panel'
 import {
   createMockRuntimeProvider,
@@ -48,6 +54,7 @@ export interface AppAssemblyOptions {
   /** 默认 Mock;真实 provider 由外层注入,避免把 key 或 provider 细节带进面板。 */
   readonly runtimeProvider?: AgentRuntimeProvider
   readonly runtimeConfig?: RuntimeConfig
+  readonly searcher?: CanvasElementSearcher
   readonly defaultSearchMode?: SearchMode
   readonly getLocalActorIds?: () => string | ReadonlySet<string> | undefined
   readonly getPeerNames?: () => Readonly<Record<string, string>> | undefined
@@ -71,7 +78,13 @@ export function createAppAssembly(
 ): {
   readonly panelDeps: AgentPanelDeps
 } {
-  type EditTurn = { before: CanvasDocument; scope?: MentionScope; mentionedIds: readonly string[] }
+  type EditTurn = {
+    flow?: ReturnType<typeof providerFlow>
+    receipt?: EditReceipt
+    before: CanvasDocument
+    scope?: MentionScope
+    mentionedIds: readonly string[]
+  }
   const turns = new Map<string, EditTurn>()
   const episodes = new Map<string, EditTurn>()
   const mentionPlugin: HarnessPlugin = {
@@ -79,7 +92,7 @@ export function createAppAssembly(
     beforeToolCall({ input, turnId, call }) {
       const turn = turns.get(turnId)
       if (!turn) return
-      const message = checkFollowupEdit(input, turn.before, call)
+      const message = turn.flow?.guard(call) ?? checkFollowupEdit(input, turn.before, call)
       if (message) {
         return {
           kind: 'block',
@@ -98,10 +111,35 @@ export function createAppAssembly(
         // 重试由 Harness 恢复原提及。空快照也不能回退到正在编辑的草稿。
         const ids = event.mentionedIds ?? [...(options.getMentionedIds?.() ?? [])]
         const scope = ids.length ? createMentionScope(event.input, ids) : undefined
-        turns.set(event.turnId, { before: store.getDocument(), scope, mentionedIds: ids })
+        const flow =
+          runtimeProvider.id === 'mock'
+            ? undefined
+            : providerFlow(store, event.input, ids.length ? ids : store.getSnapshot().selectedIds)
+        // 本地规划和对话入口没有分步 Runtime，在同一提交点收集回执，避免相信工具自报的事务。
+        const receipt =
+          runtime instanceof ProviderRuntime
+            ? undefined
+            : new EditReceipt(event.input, () => store.getDocument())
+        turns.set(event.turnId, {
+          flow,
+          receipt,
+          before: store.getDocument(),
+          scope,
+          mentionedIds: ids,
+        })
+      } else if (event.kind === 'tool-finished') {
+        turns.get(event.turnId)?.receipt?.record(event.result)
       } else if (event.kind === 'episode-started') {
         const turn = turns.get(event.turnId)
-        if (turn) episodes.set(event.episode, turn)
+        if (turn) {
+          episodes.set(event.episode, turn)
+          // 即使第一个工具尚未到达，也要用开工文档拦住切换后的迟到调用。
+          if (!episodeDocuments.has(event.episode)) {
+            episodeDocuments.set(event.episode, turn.before)
+            if (episodeDocuments.size > MAX_TEMP_ID_SCOPES)
+              episodeDocuments.delete(episodeDocuments.keys().next().value!)
+          }
+        }
       } else if (
         event.kind === 'turn-finished' ||
         event.kind === 'turn-aborted' ||
@@ -115,6 +153,7 @@ export function createAppAssembly(
   }
   const registry = createBuiltinToolRegistry({
     getMentionScope: (episode) => episodes.get(episode)?.scope,
+    searcher: options.searcher,
     defaultSearchMode: resolveDefaultSearchMode(options.defaultSearchMode),
     getStoreSnapshot: () => store.getSnapshot(),
     getLocalActorIds: options.getLocalActorIds,
@@ -135,6 +174,8 @@ export function createAppAssembly(
     registry,
   })
 
+  if (runtime instanceof ProviderRuntime) runtime.setCanvasReader(() => store.getDocument())
+
   /**
    * A 的 CanvasStore → C 的 ToolStorePort。
    * applyTransaction 返回 { transactionId, affectedIds },与 ToolStorePort 对齐;
@@ -144,17 +185,39 @@ export function createAppAssembly(
    * (切换/关闭画布、撤销),后续工具调用直接中止——否则会把 A 画布的工具事务写进 B。
    */
   const episodeDocuments = new Map<string, ReturnType<CanvasStore['getDocument']>>()
-  const storePortFor = (episode: string): ToolStorePort => ({
+  const storePortFor = (
+    episode: string,
+    signal?: AbortSignal,
+    initial = store.getDocument(),
+  ): ToolStorePort => ({
     apply: (transaction) => {
+      // 即使模型或审批中的工具在用户撤回之后返回，也不能落库。
+      if (signal?.aborted) throw new ToolExecutionAbort('本轮已停止，未提交画布修改')
+      if (runtime instanceof ProviderRuntime && !runtime.allowsCanvasWrite(transaction))
+        throw new ToolExecutionAbort('本次操作超出当前指令的写入范围，未提交画布修改')
       const current = store.getDocument()
       const anchor = episodeDocuments.get(episode)
-      if (anchor !== undefined && anchor !== current) {
+      if ((anchor ?? initial) !== current) {
         throw new ToolExecutionAbort('画布已切换或已被重置,本轮工具执行已中止')
       }
       if (anchor === undefined) episodeDocuments.set(episode, current)
+      // 订阅者可以同步发起下一笔写入。只用本笔事件携带的不可变版本，不能取返回时的全局尾项。
+      let committed: typeof current | undefined
+      const unsubscribe = store.subscribe((snapshot, event) => {
+        if (event.type === 'transaction_applied' && event.transaction === transaction)
+          committed = snapshot.document
+      })
       try {
         const applied = store.applyTransaction(transaction)
-        episodeDocuments.set(episode, store.getDocument())
+        if (committed) {
+          if (runtime instanceof ProviderRuntime)
+            runtime.captureCanvasCommit(transaction, applied.affectedIds, committed)
+          else if (transaction.episode === episode)
+            episodes
+              .get(episode)
+              ?.receipt?.captureCommit(transaction, applied.affectedIds, committed)
+        }
+        episodeDocuments.set(episode, committed ?? store.getDocument())
         if (episodeDocuments.size > MAX_TEMP_ID_SCOPES) {
           const oldestEpisode = episodeDocuments.keys().next().value
           if (oldestEpisode !== undefined) episodeDocuments.delete(oldestEpisode)
@@ -165,6 +228,8 @@ export function createAppAssembly(
           throw new ToolExecutionAbort(error.message)
         }
         throw error
+      } finally {
+        unsubscribe()
       }
     },
     getDocument: () => store.getDocument(),
@@ -188,23 +253,37 @@ export function createAppAssembly(
     return scope
   }
 
+  const stale = (episode: string) =>
+    episodeDocuments.has(episode) && episodeDocuments.get(episode) !== store.getDocument()
+  const rejected = (call: Parameters<AgentPanelDeps['executeTool']>[0]) =>
+    ({
+      ok: false,
+      code: 'execution_failed',
+      callId: call.callId,
+      toolName: call.toolName,
+      message: '画布已切换或已被重置,本轮工具执行已中止',
+    }) as const
   /** 面板只依赖这个回调:执行一次工具调用,并把结果交回面板 resume。 */
-  const executeTool: AgentPanelDeps['executeTool'] = (call, episode) =>
-    registry.execute(call, {
-      actorId: AGENT_ACTOR_ID,
-      episode,
-      store: storePortFor(episode),
-      tempIds: tempIdsFor(episode),
-    })
+  const executeTool: AgentPanelDeps['executeTool'] = (call, episode, signal) =>
+    stale(episode)
+      ? Promise.resolve(rejected(call))
+      : registry.execute(call, {
+          actorId: AGENT_ACTOR_ID,
+          episode,
+          store: storePortFor(episode, signal),
+          tempIds: tempIdsFor(episode),
+        })
 
   /** 试算路径:在 Dry-Run 确认模式下产出计划变更清单而不写 store。 */
   const dryRunTool: AgentPanelDeps['dryRunTool'] = (call, episode) =>
-    registry.dryRun(call, {
-      actorId: AGENT_ACTOR_ID,
-      episode,
-      store: storePortFor(episode),
-      tempIds: tempIdsFor(episode),
-    })
+    stale(episode)
+      ? Promise.resolve({ kind: 'error' as const, error: rejected(call) })
+      : registry.dryRun(call, {
+          actorId: AGENT_ACTOR_ID,
+          episode,
+          store: storePortFor(episode),
+          tempIds: tempIdsFor(episode),
+        })
 
   // 引用定位 → 画布 highlight/focus 瞬态(D13:不入持久化,渲染层消费)
   const onHighlight: AgentPanelDeps['onHighlight'] = (ids) => {
@@ -225,9 +304,74 @@ export function createAppAssembly(
     mentionedIds: [...mentionedIds],
   })
 
+  // 重试保留原先受保护的选区，同时保护当前选中项。跳过已经删除的对象。
+  const protectedSelection = (protectedIds: readonly string[] = []) => {
+    const { document, selectedIds } = store.getSnapshot()
+    const ids = new Set(
+      [...selectedIds, ...protectedIds].filter((id) => Object.hasOwn(document.elements, id)),
+    )
+    return { document, ids }
+  }
+
   return {
     panelDeps: {
       runtime,
+      deletionFingerprint(ids) {
+        const doc = store.getDocument()
+        return JSON.stringify([doc.id, ids.map((id) => doc.elements[id])])
+      },
+      flowReceipt(episode) {
+        return episodes.get(episode)?.flow?.receipt(episode)
+      },
+      editReceipt: (turnId) =>
+        runtime instanceof ProviderRuntime ? runtime.currentReceipt : turns.get(turnId)?.receipt,
+      localPlan(input, retryIds) {
+        if (runtimeProvider.id !== 'mock') return
+        const refs = retryIds ?? options.getMentionedIds?.() ?? []
+        const planTurn = selectedFlow(store, input, refs, (episode) => {
+          const snap = store.getSnapshot()
+          const plan = buildEpisodeRevertPlan(snap.transactions, snap.document, episode)
+          if (!plan.preview.canRevert || !plan.operations.length) return false
+          store.applyTransaction({
+            id: createId('txn'),
+            origin: 'agent',
+            actorId: AGENT_ACTOR_ID,
+            hlc: createHlc(),
+            episode: 'rollback:' + episode,
+            operations: plan.operations,
+            reverts: plan.targetTxIds,
+          })
+          return true
+        })
+        if (planTurn)
+          return createMockRuntimeProvider({ planTurn }).createRuntime({ registry, config: {} })
+      },
+      selectionEdges(protectedIds) {
+        const { document, ids } = protectedSelection(protectedIds)
+        const name = (id: string) => {
+          const el = document.elements[id]
+          return (el && 'text' in el && el.text?.trim().slice(0, 16)) || id
+        }
+        const edges = new Map<string, string>()
+        for (const el of Object.values(document.elements)) {
+          if (el.type === 'connector' && (ids.has(el.fromId) || ids.has(el.toId)))
+            edges.set(el.id, connectorLabel(el, name))
+        }
+        return edges
+      },
+      selectionLabels(protectedIds) {
+        const { ids, document } = protectedSelection(protectedIds)
+        return new Map(
+          [...ids].map((id) => {
+            const el = document.elements[id]
+            return [
+              id,
+              (el && 'text' in el && el.text?.trim().slice(0, 16)) ||
+                (el?.type === 'connector' ? '连线' : '未命名元素'),
+            ]
+          }),
+        )
+      },
       plugins: [mentionPlugin],
       executeTool,
       dryRunTool,

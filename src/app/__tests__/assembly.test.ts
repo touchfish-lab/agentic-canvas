@@ -6,8 +6,14 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { retryOutputs } from '../../agent/session/interruption'
 import { createAppAssembly } from '../assembly'
 import { createCanvasStore } from '../../canvas/store'
+import {
+  buildConnectorElement,
+  buildShapeElement,
+  buildUserCreateTransaction,
+} from '../../canvas/interactions/userTransactions'
 import { StoreInvariantError } from '../../canvas/errors'
 import type { ToolCall } from '../../shared/tool-protocol'
 
@@ -59,6 +65,22 @@ describe('createAppAssembly(#27)', () => {
       expect(retry.affectedIds).toHaveLength(1)
     }
     expect(Object.keys(store.getDocument().elements)).toHaveLength(1)
+  })
+
+  it.each([
+    [{}, '需求 → 设计'],
+    [{ arrowStart: true, arrowEnd: false }, '设计 → 需求'],
+    [{ arrowStart: true, arrowEnd: true }, '需求 ↔ 设计'],
+    [{ arrowEnd: false }, '需求 — 设计'],
+  ] as const)('删除审批显示与画布一致的连线方向 %j', (style, label) => {
+    const store = createCanvasStore()
+    const a = buildShapeElement({ x: 0, y: 0 }, 'rectangle', '需求')
+    const b = buildShapeElement({ x: 240, y: 0 }, 'rectangle', '设计')
+    const edge = { ...buildConnectorElement(a, b, 'auto', 'auto'), style }
+    store.applyTransaction(buildUserCreateTransaction([a, b, edge]))
+    store.setSelection([a.id])
+    const { panelDeps } = createAppAssembly(store)
+    expect(panelDeps.selectionEdges?.()?.get(edge.id)).toBe(label)
   })
 
   it('panelDeps.context 从真实 store 生成画布上下文', () => {
@@ -186,4 +208,98 @@ describe('createAppAssembly(#27)', () => {
       expect(result.affectedIds).toContain('bob-node')
     }
   })
+})
+
+it('重试不重复创建时，新 episode 可用已提交结果的真实 ID更新同一元素', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  const first = await panelDeps.executeTool(call, 'before')
+  if (!first.ok) throw new Error(first.message)
+  const replay = retryOutputs([
+    { id: 'result', at: 1, turnId: 'first', kind: 'tool-result', call, result: first },
+  ])
+  const prior = replay({
+    ...call,
+    callId: 'retried',
+    input: JSON.parse(
+      JSON.stringify(call.input).replace('tmp-assembly-retry', 'tmp-new'),
+    ) as ToolCall['input'],
+  })?.result
+  expect(prior?.transaction).toBeUndefined()
+  expect(prior?.affectedIds).toEqual(first.affectedIds)
+  const second = await panelDeps.executeTool(
+    {
+      toolName: 'update_elements',
+      callId: 'edit',
+      input: { updates: [{ elementId: prior?.affectedIds[0], text: '已接续' }] },
+    },
+    'after',
+  )
+  expect(second.ok).toBe(true)
+  expect(Object.values(store.getDocument().elements)).toMatchObject([
+    { id: first.affectedIds[0], text: '已接续' },
+  ])
+})
+
+it('切换后拒绝旧轮首个工具与只读试算，新画布没有事务', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  for (const plugin of panelDeps.plugins ?? []) {
+    plugin.onEvent?.({ kind: 'turn-started', turnId: 'old', input: '创建元素' })
+    plugin.onEvent?.({ kind: 'episode-started', turnId: 'old', episode: 'late' })
+  }
+  store.reset()
+  expect(await panelDeps.executeTool(call, 'late')).toMatchObject({ ok: false })
+  expect(await panelDeps.dryRunTool?.(call, 'late')).toMatchObject({ kind: 'error' })
+  expect(
+    await panelDeps.executeTool(
+      { toolName: 'search_elements', callId: 'read', input: { query: 'x' } },
+      'late',
+    ),
+  ).toMatchObject({ ok: false })
+  expect(store.getSnapshot().transactions).toHaveLength(0)
+  expect(store.getDocument().elements).toEqual({})
+})
+
+it('路径和连线临时引用换名只复用一次，保留真实 ID', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  const original = {
+    ...call,
+    input: {
+      elements: ['a', 'b'].map((name, i) => ({
+        tempId: 'tmp-' + name,
+        kind: 'text',
+        text: name,
+        position: { x: i * 200, y: 0 },
+        size: { width: 150, height: 50 },
+      })) as unknown[],
+      highlightPath: ['tmp-a', 'tmp-b'],
+    },
+  }
+  original.input.elements.push({
+    kind: 'connector',
+    tempId: 'tmp-edge',
+    fromTempId: 'tmp-a',
+    toTempId: 'tmp-b',
+  })
+  const result = await panelDeps.executeTool(original, 'first')
+  if (!result.ok) throw new Error(result.message)
+  const replay = retryOutputs([
+    { id: 'entry', at: 1, kind: 'tool-result', turnId: 'old', call: original, result },
+  ])
+  const next = JSON.parse(JSON.stringify(original).replaceAll('tmp-', 'tmp-new-')) as ToolCall
+  expect(replay(next)?.result.output).toEqual({ replayedIds: result.affectedIds })
+  expect(replay(next)).toBeUndefined()
+})
+
+it('轮次已被中止时，未落库的工具不能继续提交事务', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  const controller = new AbortController()
+  controller.abort()
+  const result = await panelDeps.executeTool(call, 'stopped', controller.signal)
+  expect(result).toMatchObject({ ok: false, code: 'execution_failed' })
+  expect(store.getSnapshot().transactions).toHaveLength(0)
+  expect(store.getDocument().elements).toEqual({})
 })

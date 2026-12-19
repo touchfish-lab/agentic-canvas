@@ -147,6 +147,7 @@ export class AgentSession {
         event.kind === 'tool-result' ||
         event.kind === 'error' ||
         event.kind === 'episode' ||
+        event.kind === 'selection' ||
         event.kind === 'context' ||
         event.kind === 'request'
       ) {

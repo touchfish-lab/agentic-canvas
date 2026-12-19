@@ -11,14 +11,18 @@ import {
 type Box = Pick<CanvasElement, 'position' | 'size'>
 const right = (a: Box) => a.position.x + a.size.width
 const bottom = (a: Box) => a.position.y + a.size.height
-export function encloses(a: Box, b: Box) {
+/** 面积比用于识别底框。已知底框的子项按实际边界判定，不能漏掉占比大的嵌套内框。 */
+export function containsChild(a: Box, b: Box) {
   return (
     a.position.x <= b.position.x &&
     a.position.y <= b.position.y &&
     right(a) >= right(b) &&
     bottom(a) >= bottom(b) &&
-    a.size.width * a.size.height >= 1.8 * b.size.width * b.size.height
+    (a.size.width > b.size.width || a.size.height > b.size.height)
   )
+}
+export function encloses(a: Box, b: Box) {
+  return containsChild(a, b) && a.size.width * a.size.height >= 1.8 * b.size.width * b.size.height
 }
 export function containers(nodes: readonly CanvasElement[]) {
   return new Set(
@@ -176,6 +180,21 @@ export function crosses(a: Point, b: Point, n: Box) {
   }
   return lo < hi
 }
+
+/** 允许连线进出所属容器和端点，标签仍需避开端点正文。 */
+export function connectorHitsCard(
+  card: CanvasElement,
+  from: CanvasElement,
+  to: CanvasElement,
+  points: readonly Point[],
+  labelBox: Box | null,
+) {
+  const endpoint = card === from || card === to
+  if (!endpoint && (encloses(card, from) || encloses(card, to))) return false
+  if (labelBox && overlaps(card, labelBox)) return true
+  return !endpoint && points.some((point, i) => i > 0 && crosses(points[i - 1]!, point, card))
+}
+
 // 仅在直接绕行都受阻时使用。按障碍物边界之间的缝隙建网格，与画布像素尺寸无关。
 function gapRoute(
   start: Point,
@@ -359,7 +378,10 @@ function separateChannels(
   all: CanvasElement[],
 ) {
   const reserved = new Map<string, Channel[]>()
-  const nodes = all.filter((n) => n.type !== 'connector' && n.type !== 'scene' && !n.sceneId)
+  const nodes = all.filter(
+    (n) =>
+      n.type !== 'connector' && n.type !== 'scene' && (!n.sceneId || isBranchScene(map[n.sceneId])),
+  )
   for (const [edge, path] of paths) {
     if (path.length < 4 || (edge.style.pathStyle === 'bezier' && !isDetour(path))) continue
     const from = map[edge.fromId]!
@@ -479,16 +501,29 @@ function placeLabels(
   return foreground
 }
 
+function isBranchScene(frame: CanvasElement | undefined) {
+  return (
+    frame?.type === 'scene' &&
+    frame.spec.template === 'mindmap' &&
+    (frame.spec.layout === 'fishbone' || frame.spec.layout === 'tree')
+  )
+}
+
 function computeRoute(edge: ConnectorElement, map: ElementMap) {
   const from = map[edge.fromId]!,
     to = map[edge.toId]!
   const base = computeConnectorPathPoints(from, to, edge.fromAnchor, edge.toAnchor)
   const a = base[0]!,
     b = base.at(-1)!
+  const frame = edge.sceneId ? map[edge.sceneId] : undefined
   const points =
-    edge.style.pathStyle === 'bezier'
-      ? sampleCubicBezier(a, b, edge.fromAnchor, edge.toAnchor)
-      : base
+    frame?.type === 'scene' &&
+    frame.spec.layout === 'fishbone' &&
+    edge.style.pathStyle === 'straight'
+      ? [a, b]
+      : edge.style.pathStyle === 'bezier'
+        ? sampleCubicBezier(a, b, edge.fromAnchor, edge.toAnchor)
+        : base
   const all = Object.values(map)
   const peers = all.filter(
     (n): n is ConnectorElement =>
@@ -504,7 +539,7 @@ function computeRoute(edge: ConnectorElement, map: ElementMap) {
       n !== to &&
       n.type !== 'connector' &&
       n.type !== 'scene' &&
-      !n.sceneId &&
+      (!n.sceneId || isBranchScene(map[n.sceneId])) &&
       !encloses(n, from) &&
       !encloses(n, to),
   )

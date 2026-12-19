@@ -1,3 +1,4 @@
+import { mindmapRecoveryDraft } from './mindmapRecovery'
 import { UserBubble } from './UserBubble'
 import { useTextAttachment } from './TextAttachment'
 import { visibleReply } from './sessionView'
@@ -21,7 +22,12 @@ import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFil
 import type { AgentImage } from '../../shared/agent-runtime'
 import type { ThinkingEffort } from '../runtime/providers/types'
 import { EpisodeExecutionGroup, ExecutionLog, LiveExecutionStatusRow } from './ExecutionLog'
-import { deriveActiveTurnId, deriveLiveExecutionStatus, findLatestLiveFailure } from './sessionView'
+import {
+  deriveActiveTurnId,
+  deriveLiveExecutionStatus,
+  findLatestLiveFailure,
+  latestTurnError,
+} from './sessionView'
 import type { AttributionKind } from '../../canvas/attribution'
 import { ModeSelect } from './ModeSelect'
 import { replyDisplayTexts } from './toolResultEcho'
@@ -293,6 +299,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 }
 
 interface ErrorEntryProps {
+  readonly onSimplify?: (() => void) | undefined
   readonly entry: Extract<ChatEntry, { kind: 'error' }>
   readonly retry: () => Promise<void>
   readonly canRetry: boolean
@@ -303,10 +310,11 @@ interface ErrorEntryProps {
  * 消息流里的错误条目(issue #165)。
  * 供应商请求失败时 message 是 Runtime 编排好的固定格式,这里还原成「发生了什么 / 建议动作 / 服务端原文与状态码」,
  * 并提供「打开设置」(仅 401 / 403)、「复制错误详情」;其它 Runtime 错误仍按原文展示。
- * 「重试」按钮的出现条件与行为保持不变。
+ * 仅最近一轮的错误可操作，已知超限的导图通过草稿精简。
  */
 const ErrorEntry = memo(function ErrorEntry({
   entry,
+  onSimplify,
   retry,
   canRetry,
   onOpenProviderSettings,
@@ -340,6 +348,9 @@ const ErrorEntry = memo(function ErrorEntry({
               <span className="error-detail">{failure.detailLine}</span>
             </>
           )}
+          {entry.appliedTransactions !== undefined && (
+            <span>本轮已应用 {entry.appliedTransactions} 个事务。</span>
+          )}
           {(showSettings || failure !== null || showRetry) && (
             <div className="error-actions">
               {showSettings && (
@@ -362,7 +373,12 @@ const ErrorEntry = memo(function ErrorEntry({
                   复制错误详情
                 </button>
               )}
-              {showRetry && (
+              {showRetry && onSimplify && (
+                <button type="button" className="error-retry-btn" onClick={onSimplify}>
+                  起草精简请求
+                </button>
+              )}
+              {showRetry && !onSimplify && (
                 <>
                   <span className="error-retry">(可重试)</span>
                   <button
@@ -422,6 +438,7 @@ function renderEntryNode(
   canRetry: boolean,
   replyTexts?: ReadonlyMap<string, string>,
   onOpenProviderSettings?: () => void,
+  onSimplify?: () => void,
 ): ReactNode {
   if (entry.kind === 'user') {
     return (
@@ -466,6 +483,7 @@ function renderEntryNode(
         <div className="message-meta">Agent</div>
         <ErrorEntry
           entry={entry}
+          onSimplify={onSimplify}
           retry={retry}
           canRetry={canRetry}
           onOpenProviderSettings={onOpenProviderSettings}
@@ -842,8 +860,7 @@ function AgentPanelView({
     // 放到下一拍,避免在 effect 同步 setState 触发级联渲染
     const timer = window.setTimeout(() => {
       setThreadOpen(true)
-      void send(externalPrompt.text, externalPrompt.images ?? [])
-      onExternalPromptConsumed?.()
+      void send(externalPrompt.text, externalPrompt.images ?? [], onExternalPromptConsumed)
     }, 0)
     return () => window.clearTimeout(timer)
   }, [externalPrompt, queueBlocked, send, onExternalPromptConsumed])
@@ -920,6 +937,10 @@ function AgentPanelView({
     return byEpisode?.key ?? null
   }, [isSidebar, liveStatus, sidebarTurns])
 
+  const latest = !busy && canRetry ? latestTurnError(entries) : null
+  const draft = mindmapRecoveryDraft(latest ?? undefined, records)
+  const retryTarget = draft && input ? null : latest
+  const simplify = draft ? () => setInput(draft) : undefined
   const isEmpty = entries.length === 0 && records.length === 0
   const isMock = modeLabel.toLowerCase().includes('mock')
 
@@ -1001,13 +1022,7 @@ function AgentPanelView({
                       {userAndThinking.length > 0 && (
                         <ol className="message-list">
                           {userAndThinking.map((entry) =>
-                            renderEntryNode(
-                              entry,
-                              handleRetryWithMentions,
-                              canRetry,
-                              replyTexts,
-                              onOpenProviderSettings,
-                            ),
+                            renderEntryNode(entry, handleRetryWithMentions, false, replyTexts),
                           )}
                         </ol>
                       )}
@@ -1060,9 +1075,10 @@ function AgentPanelView({
                             renderEntryNode(
                               entry,
                               handleRetryWithMentions,
-                              canRetry,
+                              entry === retryTarget,
                               replyTexts,
                               onOpenProviderSettings,
+                              entry === latest ? simplify : undefined,
                             ),
                           )}
                         </ol>
@@ -1089,9 +1105,10 @@ function AgentPanelView({
                       renderEntryNode(
                         entry,
                         handleRetryWithMentions,
-                        canRetry,
+                        entry === retryTarget,
                         replyTexts,
                         onOpenProviderSettings,
+                        entry === latest ? simplify : undefined,
                       ),
                     )}
                     {busy && (
@@ -1136,9 +1153,16 @@ function AgentPanelView({
 
       {pendingApproval && (
         <div className="inline-delete" role="group" aria-label="待执行改动">
-          {pendingApproval.plan.deletes.length > 0
-            ? formatDeletionCounts(countDeletions(pendingApproval.plan.deletes))
-            : (pendingApproval.reasonLabel ?? '请确认待执行的改动')}
+          <span>
+            {pendingApproval.plan.deletes.length > 0
+              ? formatDeletionCounts(countDeletions(pendingApproval.plan.deletes))
+              : (pendingApproval.reasonLabel ?? '请确认待执行的改动')}
+            {pendingApproval.plan.deletes.length > 0 && pendingApproval.selectionWarning && (
+              <small style={{ display: 'block', overflowWrap: 'anywhere' }}>
+                {pendingApproval.selectionWarning}
+              </small>
+            )}
+          </span>
           <button type="button" onClick={() => harness.rejectPendingTool()}>
             取消
           </button>

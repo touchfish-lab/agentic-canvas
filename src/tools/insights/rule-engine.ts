@@ -1,4 +1,12 @@
-import { layoutCards, containers, encloses, groupsExistingCards } from '../../canvas/layout/spatial'
+import { directedConnectors } from '../../canvas/layout/connectorDirection'
+import {
+  routeEdge,
+  crosses,
+  layoutCards,
+  containers,
+  encloses,
+  groupsExistingCards,
+} from '../../canvas/layout/spatial'
 /**
  * 画布结构健康体检纯规则引擎（成员 C · 组 4 主动发现画布问题并提出建议）。
  *
@@ -6,7 +14,7 @@ import { layoutCards, containers, encloses, groupsExistingCards } from '../../ca
  * - isolated-node：自由图形节点未接入任何自由连线（隔离 scene 内部受控卡片）；
  * - duplicate-content：同类型自由可见节点存在完全一致的非空文本内容（隔离表格等模板单元格）；
  * - hierarchy-disorder：自由有向连线存在双向直接互连环路，或主轴流向明确的图谱出现逆向折返连线；
- * - overlapping-elements：自由可见节点包围盒交集面积超过较小节点面积 30%（隔离同一 scene 内部设计层叠）；
+ * - overlapping-elements：自由节点实际重叠或路由穿过非端点卡片（隔离同一 scene 内部设计层叠）；
  * - unnamed-shape：未填写说明文案的空白自由图形节点。
  *
  * 建议文案里提到的元素一律用 elementDisplayName 的可定位名称指代（类型 + 名称，或方位 + 类型），
@@ -14,7 +22,12 @@ import { layoutCards, containers, encloses, groupsExistingCards } from '../../ca
  * （用户刚手工新建、还没来得及输入文字），这些元素暂不参与任何规则，避免刚落笔就被判定有问题。
  */
 
-import type { CanvasDocument, CanvasElement, ConnectorElement } from '../../shared/element'
+import type {
+  CanvasDocument,
+  CanvasElement,
+  ConnectorElement,
+  ShapeElement,
+} from '../../shared/element'
 import {
   type BoundingBox,
   boundingBoxCenter,
@@ -40,6 +53,13 @@ export const ALL_CANVAS_RULE_CATEGORIES: readonly CanvasRuleCategory[] = [
 
 export type CanvasRuleSeverity = 'warning' | 'info'
 
+export interface CardCrossing {
+  readonly edgeId: string
+  readonly fromId: string
+  readonly toId: string
+  readonly cardId: string
+}
+
 export interface CanvasRuleFinding {
   readonly id: string
   readonly kind: CanvasRuleCategory
@@ -47,6 +67,10 @@ export interface CanvasRuleFinding {
   readonly title: string
   readonly detail: string
   readonly elementIds: readonly string[]
+  /** 定位包含连线；整理仅接收可移动节点，局部错开仅接收实际相交的节点。 */
+  readonly repairElementIds?: readonly string[]
+  readonly overlapNodeIds?: readonly string[]
+  readonly crossings?: readonly CardCrossing[]
   readonly recommendedTool:
     'connect_elements' | 'update_elements' | 'delete_elements' | 'arrange_elements' | 'reflow_scene'
   readonly suggestion: string
@@ -109,6 +133,135 @@ function intersectionArea(left: BoundingBox, right: BoundingBox): number {
   return overlapX * overlapY
 }
 
+/** 表格可以按内容改变列宽。以列中心核对连续完整行，单独对齐的卡片仍需体检。 */
+function groupedCards(cards: readonly ShapeElement[], connectors: readonly ConnectorElement[]) {
+  const grouped = new Set<string>()
+  const center = (c: ShapeElement) => c.position.x + c.size.width / 2
+  const aligned = (a: number, b: number) => Math.abs(a - b) <= 8
+  const cells = cards
+    .filter((c) => c.shapeKind === 'rectangle' && c.text.trim())
+    .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
+  const rows: ShapeElement[][] = []
+  for (const cell of cells) {
+    const row = rows.at(-1)
+    if (
+      row &&
+      aligned(row[0]!.position.y, cell.position.y) &&
+      aligned(row[0]!.size.height, cell.size.height)
+    )
+      row.push(cell)
+    else rows.push([cell])
+  }
+  const gap = (a: ShapeElement, b: ShapeElement) => b.position.x - a.position.x - a.size.width
+  for (const row of rows) row.sort((a, b) => center(a) - center(b))
+  // 紧凑表格按相邻单元格逐个核对四角，远处同列的单张卡不属于表格。
+  const compact = (a: ShapeElement, b: ShapeElement) =>
+    gap(a, b) >= 0 && gap(a, b) <= Math.min(24, a.size.width / 5, b.size.width / 5)
+  type Block = readonly [ShapeElement, ShapeElement, ShapeElement, ShapeElement]
+  const blocks: Block[] = []
+  const appearances = new Map<string, number>()
+  for (let i = 0; i < rows.length - 1; i++) {
+    const top = rows[i]!,
+      bottom = rows[i + 1]!
+    const dy = bottom[0]!.position.y - top[0]!.position.y - top[0]!.size.height
+    if (dy < 0 || dy > Math.min(24, top[0]!.size.height / 4)) continue
+    for (let j = 1; j < top.length; j++) {
+      const a = top[j - 1]!,
+        b = top[j]!
+      if (!compact(a, b)) continue
+      const k = bottom.findIndex((c) => aligned(center(c), center(a)))
+      const left = bottom[k],
+        right = bottom[k + 1]
+      if (
+        left &&
+        right &&
+        compact(left, right) &&
+        aligned(center(right), center(b)) &&
+        aligned(left.size.width, a.size.width) &&
+        aligned(right.size.width, b.size.width)
+      ) {
+        const block = [a, b, left, right] as const
+        blocks.push(block)
+        for (const cell of block) appearances.set(cell.id, (appearances.get(cell.id) ?? 0) + 1)
+      }
+    }
+  }
+  // 相邻四格共用单元格时有连续行列。孤立的 2×2 也可能是普通流程卡，须另有表头证据。
+  const field =
+    /^(?:阶段|负责人|事项|任务|时间|日期|名称|状态|备注|类别|数量|金额|优先级|phase|owner|task|date|name|status|notes?|category|quantity|priority)$/i
+  const bold = (header: ShapeElement, body: ShapeElement) =>
+    Number(header.style.fontWeight ?? 400) > Number(body.style.fontWeight ?? 400)
+  for (const block of blocks) {
+    const [a, b, left, right] = block
+    const fill = a.style.fill
+    const styled =
+      (fill && fill === b.style.fill && fill !== left.style.fill && fill !== right.style.fill) ||
+      (bold(a, left) && bold(b, right))
+    if (
+      block.filter((cell) => appearances.get(cell.id)! > 1).length >= 2 ||
+      styled ||
+      (field.test(a.text.trim()) && field.test(b.text.trim()))
+    ) {
+      for (const cell of block) grouped.add(cell.id)
+    }
+  }
+  // 松散卡片表需至少三行、等行距、逐列居中，且有同列事项之间的真实依赖。
+  const sameColumns = (a: ShapeElement[], b: ShapeElement[]) =>
+    a.length >= 2 &&
+    a.length === b.length &&
+    a.every(
+      (cell, i) =>
+        aligned(center(cell), center(b[i]!)) &&
+        (!i || (gap(a[i - 1]!, cell) >= 0 && gap(a[i - 1]!, cell) <= cell.size.width * 1.6)),
+    )
+  for (let start = 0; start + 2 < rows.length; start++) {
+    const header = rows[start]!
+    const stride = rows[start + 1]![0]!.position.y - header[0]!.position.y
+    if (stride < header[0]!.size.height || stride > header[0]!.size.height * 2) continue
+    let end = start + 1
+    while (
+      end < rows.length &&
+      sameColumns(header, rows[end]!) &&
+      aligned(rows[end]![0]!.position.y - rows[end - 1]![0]!.position.y, stride)
+    )
+      end++
+    if (end - start < 3) continue
+    const columns = new Map<string, number>()
+    for (const row of rows.slice(start + 1, end)) row.forEach((cell, i) => columns.set(cell.id, i))
+    if (
+      connectors.some((e) => columns.has(e.fromId) && columns.get(e.fromId) === columns.get(e.toId))
+    ) {
+      for (const row of rows.slice(start, end)) for (const cell of row) grouped.add(cell.id)
+      start = end - 1
+    }
+  }
+  // 说明卡必须成组且贴近流程。支持步骤旁并列的参考栏和首步上方的资料栏。
+  const linked = new Set(connectors.flatMap((e) => [e.fromId, e.toId]))
+  const notes = cells.filter(
+    (c) => !linked.has(c.id) && /^[^：:\n]{1,16}[：:\n]\s*\S/.test(c.text.trim()),
+  )
+  for (const a of notes) {
+    const b = notes.find(
+      (c) =>
+        c.position.y >= a.position.y + a.size.height &&
+        Math.abs(center(c) - center(a)) <= a.size.width / 5,
+    )
+    if (!b || b.position.y - a.position.y > 2 * a.size.height) continue
+    if (
+      cells.some(
+        (c) =>
+          linked.has(c.id) &&
+          ((Math.abs(center(c) - center(b)) <= b.size.width / 5 &&
+            c.position.y >= b.position.y + b.size.height &&
+            c.position.y - b.position.y <= 2 * b.size.height) ||
+            (aligned(c.position.y, b.position.y) && gap(b, c) >= 0 && gap(b, c) <= b.size.width)),
+      )
+    )
+      grouped.add(a.id).add(b.id)
+  }
+  return grouped
+}
+
 function detectIsolatedNodes(
   document: CanvasDocument,
   freeNodes: readonly CanvasElement[],
@@ -121,8 +274,15 @@ function detectIsolatedNodes(
     connectedIds.add(connector.fromId)
     connectedIds.add(connector.toId)
   }
-  const isolated = freeShapes.filter((shape) => !connectedIds.has(shape.id))
-  if (!connectors.length && (freeShapes.length >= 6 || containers(freeNodes).size)) return undefined
+  const frames = containers(freeNodes)
+  const backgrounds = freeNodes.filter((node) => frames.has(node.id))
+  const grouped = groupedCards(freeShapes, connectors)
+  const isolated = freeShapes.filter(
+    (shape) =>
+      !connectedIds.has(shape.id) &&
+      !grouped.has(shape.id) &&
+      !backgrounds.some((frame) => encloses(frame, shape)),
+  )
   if (isolated.length === 0) return undefined
   // 若整个画布尚未创建任何连线，至少存在 3 个自由图形节点再提示缺少关联
   if (connectors.length === 0 && freeShapes.length < 3) return undefined
@@ -139,7 +299,7 @@ function detectIsolatedNodes(
     detail: `${names} 尚未与其余节点建立连线，流程结构可能存在断点。`,
     elementIds: isolated.map((item) => item.id),
     recommendedTool: 'connect_elements',
-    suggestion: `请结合业务前后关系调用 connect_elements 为 ${names} 补充连线，或确认是否需清理冗余节点。`,
+    suggestion: `请结合业务前后关系调用 connect_elements 为 ${names} 补充连线，保留表头、注释和背景。`,
   }
 }
 
@@ -176,28 +336,35 @@ function detectDuplicateContent(
   }
 }
 
+function isRetry(text: string) {
+  return /(?:重新|再次)(?:订阅|提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|补扣成功|续费解冻|解冻成功|重试|重审|返工|退回(?:补充|修改|上一步)|回到(?:上一步|初始|前一状态)|\b(?:retry|resubmit|reapply|recheck)\b/i.test(
+    text,
+  )
+}
+
+function hasPath(outgoing: ReadonlyMap<string, string[]>, start: string, end: string) {
+  const reachable = new Set([start])
+  for (const id of reachable) {
+    if (id === end) return true
+    for (const next of outgoing.get(id) ?? []) reachable.add(next)
+  }
+  return false
+}
+
 // 只有明确表达重试且确实构成回环的边可豁免，普通逆向边仍参加主轴判断。
-function withoutBusinessReturns(edges: readonly ConnectorElement[]) {
+export function withoutBusinessReturns(edges: readonly ConnectorElement[]) {
   const outgoing = new Map<string, string[]>()
   for (const edge of edges) {
     const next = outgoing.get(edge.fromId) ?? []
     next.push(edge.toId)
     outgoing.set(edge.fromId, next)
   }
-  return edges.filter((edge) => {
-    if (
-      !/(?:重新|再次)(?:提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|重试|重审|返工|退回补充|回到上一步|\b(?:retry|resubmit|reapply|recheck)\b/i.test(
-        edge.text ?? '',
-      )
-    )
-      return true
-    const reachable = new Set([edge.toId])
-    for (const id of reachable) {
-      if (id === edge.fromId) return false
-      for (const next of outgoing.get(id) ?? []) reachable.add(next)
-    }
-    return true
-  })
+  return edges.filter(
+    (edge) =>
+      !isRetry(edge.text ?? '') ||
+      edge.fromId === edge.toId ||
+      !hasPath(outgoing, edge.toId, edge.fromId),
+  )
 }
 
 function detectHierarchyDisorder(
@@ -205,10 +372,80 @@ function detectHierarchyDisorder(
   connectors: readonly ConnectorElement[],
 ): CanvasRuleFinding | undefined {
   if (connectors.length < 2) return undefined
-  const freeConnectors = withoutBusinessReturns(connectors)
-  if (freeConnectors.length < 2) return undefined
   const elements = document.elements
+  // 主轴流向逆序检测（当自由连线多数按同向流转时，逆向折返视为层级流向错乱）
+  interface FlowVector {
+    readonly connector: ConnectorElement
+    readonly dx: number
+    readonly dy: number
+    readonly from: CanvasElement
+    readonly to: CanvasElement
+  }
+  const vectors: FlowVector[] = []
+  for (const connector of directedConnectors(connectors)) {
+    const from = elements[connector.fromId]
+    const to = elements[connector.toId]
+    if (
+      from === undefined ||
+      to === undefined ||
+      from.sceneId !== undefined ||
+      to.sceneId !== undefined
+    ) {
+      continue
+    }
+    const cFrom = boundingBoxCenter(computeBoundingBox(from.position, from.size))
+    const cTo = boundingBoxCenter(computeBoundingBox(to.position, to.size))
+    vectors.push({ connector, dx: cTo.x - cFrom.x, dy: cTo.y - cFrom.y, from, to })
+  }
 
+  const horizontalCount = vectors.filter(
+    (v) => Math.abs(v.dx) >= Math.abs(v.dy) && Math.abs(v.dx) > 24,
+  ).length
+  const verticalCount = vectors.filter(
+    (v) => Math.abs(v.dy) > Math.abs(v.dx) && Math.abs(v.dy) > 24,
+  ).length
+
+  const axis = horizontalCount >= verticalCount ? 'dx' : 'dy'
+  const votes = vectors.filter((v) => Math.abs(v[axis]) > 24)
+  const balance = votes.reduce((sum, v) => sum + Math.sign(v[axis]), 0)
+  // 双向票数相等时，使用标准从左到右、从上到下顺序核实回边；不据此判定普通逆序。
+  const sign = Math.sign(balance) || 1
+  const outgoing = new Map<string, string[]>()
+  for (const v of vectors) {
+    if (v[axis] * sign < -24 || isRetry(v.connector.text ?? '')) continue
+    const next = outgoing.get(v.from.id) ?? []
+    next.push(v.to.id)
+    outgoing.set(v.from.id, next)
+  }
+  const decision = (v: FlowVector) => v.from.type === 'shape' && v.from.shapeKind === 'diamond'
+  const positive = (v: FlowVector) =>
+    decision(v) &&
+    /^(是|(?:校验|验证|审核)?通过|成功|yes|true)$/i.test(v.connector.text?.trim() ?? '')
+  // 两次判断均可成功进入同一终点。后一次的成功出口可能回到画面中部。
+  const joinsExit = (v: FlowVector) =>
+    positive(v) &&
+    !vectors.some((e) => e.from === v.to) &&
+    vectors.some(
+      (e) =>
+        e.from !== v.from &&
+        positive(e) &&
+        e.to === v.to &&
+        e[axis] * sign > 24 &&
+        hasPath(outgoing, e.from.id, v.from.id),
+    )
+  const isReturn = (v: FlowVector) => {
+    if (v[axis] * sign > 24 || v.from === v.to) return false
+    if (joinsExit(v)) return true
+    const text = v.connector.text?.trim() ?? ''
+    const negativeBranch =
+      decision(v) &&
+      /^(否|不通过|(?:校验|验证|审核)?失败|no|false)$/i.test(text) &&
+      vectors.some((e) => e.from === v.from && positive(e) && (e[axis] * sign > 24 || joinsExit(e)))
+    return (negativeBranch || isRetry(text)) && hasPath(outgoing, v.to.id, v.from.id)
+  }
+  const returns = new Set(vectors.filter(isReturn))
+  const candidates = vectors.filter((v) => !returns.has(v))
+  const freeConnectors = candidates.map((v) => v.connector)
   const directedPairs = new Map<string, ConnectorElement>()
   const disorderedConnectorIds = new Set<string>()
   const reasons: string[] = []
@@ -238,66 +475,38 @@ function detectHierarchyDisorder(
     }
   }
 
-  // 2. 主轴流向逆序检测（当自由连线多数按同向流转时，逆向折返视为层级流向错乱）
-  interface FlowVector {
-    readonly connector: ConnectorElement
-    readonly dx: number
-    readonly dy: number
-    readonly from: CanvasElement
-    readonly to: CanvasElement
+  // 票数相等时仅用非回边打破平局，保留与合法回边并行的普通错连。
+  const majoritySign = Math.sign(
+    balance ||
+      candidates.reduce((sum, v) => sum + (Math.abs(v[axis]) > 24 ? Math.sign(v[axis]) : 0), 0),
+  )
+  // 两个并列状态均能返回同一上游，彼此间的横向跃迁不代表整图流向。
+  // 只排除这对状态间有标注的边，不能让一处回环掩盖其他逆序。
+  const returnTargets = new Map<string, Set<string>>()
+  for (const v of returns) {
+    if (!isRetry(v.connector.text ?? '')) continue
+    const targets = returnTargets.get(v.from.id) ?? new Set<string>()
+    targets.add(v.to.id)
+    returnTargets.set(v.from.id, targets)
   }
-  const vectors: FlowVector[] = []
-  for (const connector of freeConnectors) {
-    const from = elements[connector.fromId]
-    const to = elements[connector.toId]
-    if (
-      from === undefined ||
-      to === undefined ||
-      from.sceneId !== undefined ||
-      to.sceneId !== undefined
-    ) {
-      continue
-    }
-    const cFrom = boundingBoxCenter(computeBoundingBox(from.position, from.size))
-    const cTo = boundingBoxCenter(computeBoundingBox(to.position, to.size))
-    vectors.push({ connector, dx: cTo.x - cFrom.x, dy: cTo.y - cFrom.y, from, to })
-  }
-
-  const horizontalCount = vectors.filter(
-    (v) => Math.abs(v.dx) >= Math.abs(v.dy) && Math.abs(v.dx) > 24,
-  ).length
-  const verticalCount = vectors.filter(
-    (v) => Math.abs(v.dy) > Math.abs(v.dx) && Math.abs(v.dy) > 24,
-  ).length
-
-  if (horizontalCount >= 2 && horizontalCount >= verticalCount) {
-    const forward = vectors.filter((v) => v.dx > 24).length
-    const backward = vectors.filter((v) => v.dx < -24).length
-    const majoritySign = forward > backward ? 1 : backward > forward ? -1 : 0
-    if (majoritySign !== 0 && Math.max(forward, backward) >= 2) {
-      for (const vector of vectors) {
-        if (vector.dx * majoritySign < -24) {
-          disorderedConnectorIds.add(vector.connector.id)
-          if (reasons.length < 2) {
-            const [fromName, toName] = describeElements(document, [vector.from.id, vector.to.id])
-            reasons.push(`${fromName} → ${toName} 流向与主轴相反`)
-          }
-        }
-      }
-    }
-  } else if (verticalCount >= 2) {
-    const downward = vectors.filter((v) => v.dy > 24).length
-    const upward = vectors.filter((v) => v.dy < -24).length
-    const majoritySign = downward > upward ? 1 : upward > downward ? -1 : 0
-    if (majoritySign !== 0 && Math.max(downward, upward) >= 2) {
-      for (const vector of vectors) {
-        if (vector.dy * majoritySign < -24) {
-          disorderedConnectorIds.add(vector.connector.id)
-          if (reasons.length < 2) {
-            const [fromName, toName] = describeElements(document, [vector.from.id, vector.to.id])
-            reasons.push(`${fromName} → ${toName} 纵向层级逆序`)
-          }
-        }
+  if (votes.filter((v) => v[axis] * majoritySign > 24).length >= 2) {
+    for (const vector of candidates) {
+      if (vector[axis] * majoritySign >= -24) continue
+      const left = returnTargets.get(vector.from.id)
+      const right = returnTargets.get(vector.to.id)
+      if (
+        !balance &&
+        left &&
+        right &&
+        vector.connector.text?.trim() &&
+        [...left].some((id) => right.has(id)) &&
+        !hasPath(outgoing, vector.to.id, vector.from.id)
+      )
+        continue
+      disorderedConnectorIds.add(vector.connector.id)
+      if (reasons.length < 2) {
+        const [fromName, toName] = describeElements(document, [vector.from.id, vector.to.id])
+        reasons.push(`${fromName} → ${toName} ${axis === 'dx' ? '流向与主轴相反' : '纵向层级逆序'}`)
       }
     }
   }
@@ -318,15 +527,17 @@ function detectHierarchyDisorder(
     title: `发现 ${disorderedConnectorIds.size} 条连线存在层级或流向混乱`,
     detail: reasons.join('；'),
     elementIds: [...relatedNodeIds, ...disorderedConnectorIds],
+    repairElementIds: [...relatedNodeIds],
     recommendedTool: 'arrange_elements',
     suggestion:
-      '建议调用 arrange_elements 优先用紧凑 grid，保护标题和分区，禁止将分支图排成长行或补造关联， 重新梳理上下游坐标，保持层级流向一致。',
+      '请核对有向端点。对于无环数据流，建议调用 arrange_elements 的 layered-lr 或 layered-tb 整理主线和分支节点，保留标题、分区与业务回路。',
   }
 }
 
 function detectOverlappingElements(
   document: CanvasDocument,
   freeNodes: readonly CanvasElement[],
+  edges: readonly ConnectorElement[],
   ratioThreshold: number,
 ): CanvasRuleFinding | undefined {
   const overlapIds = new Set<string>()
@@ -335,7 +546,11 @@ function detectOverlappingElements(
     for (let j = i + 1; j < freeNodes.length; j += 1) {
       const left = freeNodes[i]!
       const right = freeNodes[j]!
-      if (encloses(left, right) || encloses(right, left)) continue
+      if (
+        (left.type === 'shape' && encloses(left, right)) ||
+        (right.type === 'shape' && encloses(right, left))
+      )
+        continue
       const boxA = computeBoundingBox(left.position, left.size)
       const boxB = computeBoundingBox(right.position, right.size)
       const inter = intersectionArea(boxA, boxB)
@@ -353,10 +568,29 @@ function detectOverlappingElements(
       }
     }
   }
+  // 使用渲染器实际选择的路径。已绕开的障碍、端点和背景不算穿卡。
+  const frames = containers(freeNodes)
+  const cards = freeNodes.filter((n) => !frames.has(n.id))
+  const overlapNodeIds = [...overlapIds]
+  const repairIds = new Set(overlapNodeIds)
+  const crossings: CardCrossing[] = []
+  for (const edge of edges) {
+    const from = document.elements[edge.fromId],
+      to = document.elements[edge.toId]
+    if (!from || !to || from.sceneId || to.sceneId) continue
+    const path = routeEdge(edge, document.elements)
+    for (const card of cards) {
+      if (card === from || card === to) continue
+      if (!path.some((point, i) => i > 0 && crosses(path[i - 1]!, point, card))) continue
+      overlapIds.add(edge.id).add(card.id)
+      repairIds.add(from.id).add(to.id).add(card.id)
+      crossings.push({ edgeId: edge.id, fromId: from.id, toId: to.id, cardId: card.id })
+    }
+  }
   if (overlapIds.size === 0) return undefined
 
   // 点名的几组重叠元素放在一起取名：同方位的无名元素按序号区分，组与组之间不会重名
-  const namedIds = [...new Set(reportedPairs.flat())]
+  const namedIds = [...repairIds]
   const nameById = new Map(
     describeElements(document, namedIds).map((name, index) => [namedIds[index]!, name]),
   )
@@ -369,10 +603,25 @@ function detectOverlappingElements(
     kind: 'overlapping-elements',
     severity: 'warning',
     title: `${overlapIds.size} 个自由元素存在明显重叠遮挡`,
-    detail: `${pairs.join('、')} 交集面积占比超过 ${Math.round(ratioThreshold * 100)}%，影响元素可读性。`,
+    detail: [
+      pairs.length
+        ? `${pairs.join('、')} 交集面积占比超过 ${Math.round(ratioThreshold * 100)}%，影响元素可读性。`
+        : '',
+      ...crossings.map(
+        ({ fromId, toId, cardId }) =>
+          `${nameById.get(fromId)} → ${nameById.get(toId)} 的连线穿过${nameById.get(cardId)}`,
+      ),
+    ]
+      .filter(Boolean)
+      .join('；'),
     elementIds: [...overlapIds],
+    repairElementIds: [...repairIds],
+    overlapNodeIds,
+    crossings,
     recommendedTool: 'arrange_elements',
-    suggestion: '建议调用 arrange_elements 为重叠元素重新计算互不重叠的安全坐标。',
+    suggestion: crossings.length
+      ? '建议调用 arrange_elements 仅整理被遮挡的卡片和连线端点，保留原有业务关系。'
+      : '建议调用 arrange_elements 为重叠元素重新计算互不重叠的安全坐标。',
   }
 }
 
@@ -441,7 +690,12 @@ export function inspectCanvasDocument(
     if (finding !== undefined) findings.push(finding)
   }
   if (activeCategories.has('overlapping-elements')) {
-    const finding = detectOverlappingElements(document, settledNodes, overlapThreshold)
+    const finding = detectOverlappingElements(
+      document,
+      settledNodes,
+      settledConnectors,
+      overlapThreshold,
+    )
     if (finding !== undefined) findings.push(finding)
   }
   if (activeCategories.has('hierarchy-disorder')) {

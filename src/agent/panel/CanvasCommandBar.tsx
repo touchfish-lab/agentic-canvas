@@ -1,3 +1,4 @@
+import { mindmapRecoveryDraft } from './mindmapRecovery'
 import { normalizeUserInput } from '../userInput'
 import { editScope } from '../quality/edit-scope'
 import { useTextAttachment } from './TextAttachment'
@@ -59,6 +60,7 @@ import {
   deriveLiveExecutionStatus,
   findLatestLiveFailure,
   formatLiveExecutionStatus,
+  latestTurnError,
 } from './sessionView'
 import type { UseAgentHarnessResult } from './useAgentHarness'
 
@@ -695,12 +697,12 @@ export function CanvasCommandBar({
 
   const latestError = useMemo(() => {
     if (busy || liveStatusMirroredInDrawer || entries.length === 0) return null
-    const last = entries[entries.length - 1]
-    return last?.kind === 'error' ? last : null
+    return latestTurnError(entries)
   }, [busy, entries, liveStatusMirroredInDrawer])
 
   const activeError =
     latestError !== null && dismissedErrorId !== latestError.id ? latestError : null
+  const recoveryDraft = mindmapRecoveryDraft(activeError ?? undefined, records)
   const activeErrorFailure = useMemo(
     () => (activeError === null ? null : parseProviderFailureMessage(activeError.message)),
     [activeError],
@@ -807,17 +809,20 @@ export function CanvasCommandBar({
               : ''}
           </span>
           <div className="command-bar-error-actions">
-            {activeError.retryable && canRetry && (
+            {activeError.retryable && canRetry && !(recoveryDraft && input) && (
               <button
                 type="button"
                 className="command-bar-error-btn is-primary"
                 data-testid="command-bar-error-retry"
                 onClick={() => {
                   setDismissedErrorId(activeError.id)
-                  void retry()
+                  if (recoveryDraft) {
+                    setInput(recoveryDraft)
+                    composerInputRef.current?.focus()
+                  } else void retry()
                 }}
               >
-                重试
+                {recoveryDraft ? '起草精简请求' : '重试'}
               </button>
             )}
             {onOpenSidebar !== undefined && (

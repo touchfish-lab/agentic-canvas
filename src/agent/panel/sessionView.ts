@@ -1,6 +1,7 @@
 /** 从 AgentSession event log 派生 AgentPanel 视图;UI 不再持有第二份快照。 */
 
 import type { ToolExecutionResult } from '../../shared/tool-protocol'
+import { stopMessage } from '../session/interruption'
 import type { AgentSessionEvent } from '../session/types'
 import type { ChatEntry, ExecutionRecordEntry } from './types'
 
@@ -169,6 +170,19 @@ export function summarizeEpisodeRecords(
     totalDurationMs,
     maxStepDurationMs,
   }
+}
+
+/** 错误后可能还有同轮的已提交改动回执。重试入口只对应最后一轮，不能挂在旧指令上。 */
+export function latestTurnError(entries: readonly ChatEntry[]) {
+  const last = entries.at(-1)
+  if (last?.kind === 'error') return last
+  if (!last?.turnId) return null
+  for (let i = entries.length - 2; i >= 0; i--) {
+    const entry = entries[i]!
+    if (entry.turnId !== last.turnId) break
+    if (entry.kind === 'error') return entry
+  }
+  return null
 }
 
 /** 推导当前活跃轮次的 turnId：优先取最新消息的 turnId，缺省回退到运行中记录的 turnId。 */
@@ -357,8 +371,10 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
   const promptByTurn = new Map<string, string>()
   const modelByTurn = new Map<string, string>()
   const episodeByTurn = new Map<string, string>()
-  // tool-call 本身不记 turnId 之外的信息,turn 事件收尾时需要靠它反查
-  const turnOfCall = new Map<string, string>()
+  // 恢复时可能为多个历史轮次补写终态。重试只属于最近一次真实尝试。
+  const latestAttempt = [...events]
+    .reverse()
+    .find((event) => event.kind !== 'turn' && event.kind !== 'canvas')
 
   for (const event of events) {
     switch (event.kind) {
@@ -398,6 +414,7 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
           turnId: event.turnId,
           message: event.message,
           retryable: event.retryable,
+          appliedTransactions: event.appliedTransactions,
         })
         break
       case 'episode': {
@@ -414,7 +431,6 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
         break
       }
       case 'tool-call':
-        turnOfCall.set(event.call.callId, event.turnId)
         records.push({
           callId: event.call.callId,
           toolName: event.call.toolName,
@@ -426,7 +442,13 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
         })
         break
       case 'tool-result': {
-        const index = records.findIndex((record) => record.callId === event.call.callId)
+        // 服务商可在重试时复用 callId，原轮失败或中断记录必须保留。
+        const index = records.findIndex(
+          (record) =>
+            record.status === 'running' &&
+            record.turnId === event.turnId &&
+            record.callId === event.call.callId,
+        )
         if (index >= 0) {
           records[index] = {
             ...records[index]!,
@@ -453,10 +475,26 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
       case 'compaction':
       case 'compaction-start':
       case 'compaction-end':
+      case 'selection':
       case 'context':
         // context/compaction 不直接生成 UI 条目;保留用于 replay/compaction
         break
       case 'turn': {
+        // 页面刷新可能早于 recorder 的卸载回调。旧日志也可能只有 interrupted 终态。
+        if (
+          event.status === 'interrupted' &&
+          event.turnId === latestAttempt?.turnId &&
+          event.turnId !== 'legacy' &&
+          !entries.some((entry) => entry.turnId === event.turnId && entry.kind === 'error')
+        ) {
+          entries.push({
+            kind: 'error',
+            id: event.id,
+            turnId: event.turnId,
+            message: stopMessage(events, event.turnId, '上次生成已中断'),
+            retryable: true,
+          })
+        }
         // 没有 tool-result 的调用必须在这里收尾,否则刷新后永远显示「运行中」
         const message =
           event.status === 'aborted'
@@ -467,7 +505,7 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
         for (let index = 0; index < records.length; index += 1) {
           const record = records[index]!
           if (record.status !== 'running') continue
-          if (turnOfCall.get(record.callId) !== event.turnId) continue
+          if (record.turnId !== event.turnId) continue
           records[index] = closeRunningRecords([record], message)[0]!
         }
         break

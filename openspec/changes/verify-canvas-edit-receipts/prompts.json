@@ -1,0 +1,387 @@
+{
+  "source": "92986d45d16c65fd5ce6cb02c71c666c514702d8",
+  "scenarios": [
+    {
+      "scene": "V2回归01",
+      "linked": true,
+      "prompts": [
+        "帮我画一张思维导图：独立开发者做一款 AI 播客剪辑工具的冷启动全案，包含产品定位、核心功能（WebSocket 实时协作、Whisper 语音转写、FFmpeg 自动去气口）、获客渠道、变现模式四大分支，每分支下给 3~4 个具体二级节点",
+        "针对『获客渠道』分支，进一步向下展开 4 个具体冷启动动作和对应首月转化指标，保持导图清晰不重叠",
+        "给首月最关键的 3 个动作做视觉重点标记，并优化整张导图的布局间距"
+      ]
+    },
+    {
+      "scene": "V2回归02",
+      "linked": false,
+      "prompts": [
+        "把 Transformer 核心计算链路（输入 Embedding + 位置编码 → 自注意力 Q/K/V 缩放点积 → 多头注意力拼接 → 残差连接 & LayerNorm → FFN 前馈网络）梳理成一张清晰直观的概念与计算流向图",
+        "在自注意力旁边补充推理阶段的 KV Cache 缓存加速介入位置与读写流向，同时优化整张图消除文字拥挤和连线交叉"
+      ]
+    },
+    {
+      "scene": "V2回归03",
+      "linked": false,
+      "prompts": [
+        "绘制外卖异常订单退款与风控人工仲裁全流程图：用户发起退款 → 系统校验订单与金额（菱形判断）→ 高风险转风控审核（菱形判断：通过/驳回）→ 超时未处理自动退款 → 商家申诉（驳回后可补充证据重新申诉的回环连线）→ 最终结案",
+        "在『风控审核』和『人工仲裁』之间插入一个新的菱形判断环节『AI 凭证图像初审』（证据清晰直接秒退，存疑才转人工仲裁），请顺畅更新连线并理顺整图排版\n\n发送前点画布空白处，再按 Meta+A 全选画布元素，并确认输入框显示已选数量。",
+        "帮我体检画布并自动修复所有结构问题"
+      ]
+    },
+    {
+      "scene": "V2回归04",
+      "linked": true,
+      "prompts": [
+        "import { normalizeUserInput } from '../userInput'\nimport { turnConvergence } from './middleware'\n/**\n * AgentHarness(M2 任务 1.1~1.4 + PR-C DSH 架构升级)。\n *\n * 职责边界:\n * - 拥有一次 turn 的完整 Runtime 消费与 tool-call/resume 循环;\n * - 支持 DSH 风格 beforeToolCall / afterToolCall 插件中间件瀑布流;\n * - 内置单轮默认 10 分钟运行时长上限（maxTurnDurationMs）、可选 maxSteps 步数上限与连续相同工具报错死循环熔断器，明确产出 stopReason;\n * - 支持运行中实时 Steering（harness.steer），无需强行中止即可在下一步注入纠偏指令;\n * - UI 只消费 HarnessEvent,不直接 for-await Runtime;\n * - session/记忆由插件观察事件后写入,harness 本身不持有 UI 状态。\n */\n\nimport type { AgentError, AgentHistoryMessage, AgentImage } from '../../shared/agent-runtime'\nimport type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'\nimport type { ContextSnapshot } from '../context/types'\nimport { planStep, type StepPlanner } from '../runtime/step-planner'\nimport type { SteppableRuntime } from '../runtime/step-runtime'\nimport {\n  DEFAULT_MAX_CONSECUTIVE_TOOL_ERRORS,\n  DEFAULT_MAX_TURN_DURATION_MS,\n  formatTurnDurationLabel,\n  runAfterToolCallWaterfall,\n  runBeforeToolCallWaterfall,\n  toolErrorSignature,\n} from './middleware'\nimport type { AgentHarnessDeps, HarnessEvent, HarnessPlugin, HarnessState } from './types'\n\nasync function* emptyEvents(): AsyncIterable<HarnessEvent> {\n  // 空输入不产生任何事件\n}\n\nlet turnSeq = 0\n\nfunction createTurnId(): string {\n  turnSeq += 1\n  return `turn-${Date.now()}-${turnSeq}`\n}\n\nfunction isSteppableRuntime(\n  runtime: AgentHarnessDeps['runtime'],\n): runtime is AgentHarnessDeps['runtime'] & SteppableRuntime {\n  const candidate = runtime as unknown as Partial<SteppableRuntime>\n  return (\n    typeof candidate.beginTurn === 'function' &&\n    typeof candidate.prepareStep === 'function' &&\n    typeof candidate.streamStep === 'function' &&\n    typeof candidate.resume === 'function' &&\n    typeof candidate.endTurn === 'function'\n  )\n}\n\nfunction normalizeToolFailure(call: ToolCall, error: unknown): ToolExecutionResult {\n  return {\n    ok: false,\n    toolName: call.toolName,\n    callId: call.callId,\n    code: 'execution_failed',\n    message: `工具桥接执行异常:${error instanceof Error ? error.message : String(error)}`,\n  }\n}\n\n/**\n * 已被取消的 tool-call:返回失败结果而不是静默丢弃,\n * 保证 session 里 tool-call 与 tool-result 仍然配对(否则后续 turn 会被 provider 拒收)。\n */\nfunction abortedToolResult(call: ToolCall): ToolExecutionResult {\n  return {\n    ok: false,\n    toolName: call.toolName,\n    callId: call.callId,\n    code: 'execution_failed',\n    message: '已取消本轮生成,工具未执行',\n  }\n}\n\ninterface ActiveTurn {\n  readonly id: string\n  readonly controller: AbortController\n  readonly startedAt: number\n  timedOut: boolean\n}\n\nexport class AgentHarness {\n  private readonly runtime: AgentHarnessDeps['runtime']\n  private readonly executeTool: AgentHarnessDeps['executeTool']\n  private readonly guardToolCall: AgentHarnessDeps['guardToolCall']\n  private readonly plugins: readonly HarnessPlugin[]\n  private readonly history?: () => readonly AgentHistoryMessage[]\n  private readonly context?: () => ContextSnapshot | undefined\n  private readonly stepPlanner: StepPlanner\n  private readonly maxSteps: number | null\n  private readonly maxTurnDurationMs: number | null\n  private readonly maxConsecutiveToolErrors: number\n  /** Runtime 若支持注入取消信号,stop() 才能中断卡住的上游请求。 */\n  private readonly abortable:\n    | {\n        setAbortSignal(signal: AbortSignal | undefined): void\n        clearAbortSignal?(signal: AbortSignal | undefined): void\n      }\n    | undefined\n  private activeTurn: ActiveTurn | null = null\n  private lastInput: { readonly text: string; readonly images?: readonly AgentImage[] } | null =\n    null\n  /** 本轮 create_elements 已尝试创建的散元素数(含被门禁拒绝的调用)。 */\n  private createdElementsInTurn = 0\n  /** 当前 turn 内的第几次模型 step;用于执行记录与 DSH 风格追踪。 */\n  private currentStep = 0\n  /** 运行中实时 Steering 队列：按入队顺序在下一步模型请求前注入。 */\n  private steerQueue: string[] = []\n\n  constructor(deps: AgentHarnessDeps) {\n    this.runtime = deps.runtime\n    this.executeTool = deps.executeTool\n\n分析这段 AgentHarness 代码的状态流转、工具调用拦截瀑布流与超时熔断机制，画出清晰的模块调用与状态流转图",
+        "补全 runBeforeToolCallWaterfall 和 runAfterToolCallWaterfall 拦截失败时的分支走向，并优化包含长英文函数名与常量名（如 DEFAULT_MAX_TURN_DURATION_MS）的卡片宽度与换行"
+      ]
+    },
+    {
+      "scene": "V2回归05",
+      "linked": true,
+      "prompts": [
+        "请基于本仓库 src/ 六大模块真实职责（src/shared 元素/事务/持久化公共契约、src/canvas Store/不变量/2D渲染/布局/协同、src/tools Tool Registry/内置工具/诊断、src/agent Harness/Adapter/压缩/面板、src/app 装配/多画布/主题/工具栏、src/server SQLite/代理/搜索/WS中继），绘制完整的代码库分层架构、核心数据流（User/Agent -> Transaction -> Store -> Renderer / SQLite / WS Collab）与依赖关系图",
+        "用清晰视觉层次标出最容易耦合的 3 处跨层边界，并让同层模块对齐更工整"
+      ]
+    },
+    {
+      "scene": "V2回归06",
+      "linked": false,
+      "prompts": [
+        "联网搜索 2026 英雄联盟 S16 全球总决赛（Worlds 2026）最新赛制、举办城市与完整赛程时间安排，在画布上画出一张清晰美观的 LOL S16 赛程晋级图（包含入围赛、瑞士轮、淘汰赛八强/四强/冠亚军决赛的时间阶段与晋级走向）",
+        "把瑞士轮 3 胜晋级、3 负淘汰（常规 BO1、晋级/淘汰生死战 BO3）的分流晋级路径细化补充进赛程图里，做出真正有层次感的赛程对阵视觉，不要堆大段文字",
+        "重新优化整张赛程图的布局间距、对齐各阶段卡片并突出冠亚军决赛的视觉重心"
+      ]
+    },
+    {
+      "scene": "V2回归07",
+      "linked": false,
+      "prompts": [
+        "联网搜索主流向量数据库（pgvector / Qdrant / Milvus）在底层架构、适用数据量级、运维复杂度与混合检索上的核心差异，在画布上画出多维横评对比与选型决策路径图",
+        "假如我们是一个已有成熟 PostgreSQL 运维团队、初期千万级向量的中型 SaaS 产品，请在图上高亮推荐路径并补充后期扩容迁移的风险提示卡，保持整图对齐不重叠"
+      ]
+    },
+    {
+      "scene": "V2回归08",
+      "linked": true,
+      "prompts": [
+        "规划一款 AI 智能协作画布从内测到正式商业化上线的 12 周双周里程碑路线图（每 2 周一个阶段，包含核心交付物、前后依赖连线与关键风险卡点）",
+        "计划有变：需要在第 6 周紧急插入一个『大客户私有化部署 PoC 交付』里程碑，把后续阶段顺延 2 周并重新理顺依赖连线、对齐整条时间线"
+      ]
+    },
+    {
+      "scene": "V2回归09",
+      "linked": true,
+      "prompts": [
+        "绘制新用户从看到推广链接 → 首次打开画布 → 发第一句 AI 指令 → 多轮修改微调 → 导出分享的全链路体验旅程图，请按横向三层泳道（第 1 层：用户行为；第 2 层：系统触点与反馈；第 3 层：情绪痛点与优化机会）一一上下对应排布",
+        "重点展开『多轮修改微调』阶段的用户痛点与系统反馈细节，确保三层泳道严格按阶段列垂直对齐不错位"
+      ]
+    },
+    {
+      "scene": "V2回归10",
+      "linked": false,
+      "prompts": [
+        "头脑风暴 15 个能让『下一代 AI 白板』让人惊艳的产品创意点子，先用便签卡片形式散落在画布上",
+        "帮我把这张乱掉的脑暴白板彻底整理：清理无效空白元素、消除所有重叠，并按『交互手感 / 视觉审美 / AI 默契度 / 协同与性能』四个分区重新聚类归整排布美观"
+      ]
+    },
+    {
+      "scene": "V2拓展11",
+      "linked": true,
+      "prompts": [
+        "绘制电商核心支付接口 P0 级 5xx 告警的线上应急排障 SOP 决策树：告警触发（1 分钟响应）→ 判定影响面（全量/局部）→ 查最近发布（有变更直接回滚 / 无变更查 DB 连接池与 Redis 限流降级）→ 止血恢复验证（指标回落→公告解除 / 仍异常→拉通架构师与 DBA 升级应急指挥部）",
+        "在『止血恢复验证』之后补充事后复盘（Postmortem）闭环分支（24h 内时间线归档 → 根因 5-Why → 防再发 Action Items 追踪），并确保全图清晰易读"
+      ]
+    },
+    {
+      "scene": "V2拓展12",
+      "linked": true,
+      "prompts": [
+        "绘制多租户 SaaS 协作平台的核心数据库 ER 实体关系图，包含 6 张表（tenants、users、workspaces、documents、permissions、subscriptions），每张表列出 4~5 个关键字段及类型（如 id UUID PK、tenant_id UUID FK、role VARCHAR、created_at TIMESTAMPTZ），并标明 1:N / N:M 关系连线",
+        "新增一张 audit_logs 审计日志表关联 tenants 与 users，并在旁边补一张按 tenant_id 分库分表的路由说明卡片，确保字段行不溢出、连线不穿表"
+      ]
+    },
+    {
+      "scene": "V2拓展13",
+      "linked": false,
+      "prompts": [
+        "绘制 Web 应用 OAuth2 + Passkey（WebAuthn）无密码登录的 5 角色时序交互图（Browser 浏览器 / WebAuthn 认证器 / App Server / Redis Session / IdP 身份中心），清晰标出 1~8 步挑战码生成、签名校验与 Token 签发顺序",
+        "补充并发请求时 Access Token 过期触发 Refresh Token 刷新锁竞争（单飞 Single-Flight 合并刷新）的异常处理分支，保持各角色纵列对齐清晰"
+      ]
+    },
+    {
+      "scene": "V2拓展14",
+      "linked": true,
+      "prompts": [
+        "联网调研主流开源大模型推理引擎（vLLM、SGLang、TensorRT-LLM、llama.cpp）的核心吞吐优势、多卡扩展性与硬件生态，画一张『场景定位四象限 + 选型决策路径』图",
+        "补充『Mac Apple Silicon 本地开发 / 国产算力卡轻量部署』的选型分支建议，保持页面简洁不拥挤"
+      ]
+    },
+    {
+      "scene": "V2拓展15",
+      "linked": true,
+      "prompts": [
+        "绘制科技公司年度战略 OKR 四级拆解图：1 个北极星年度目标 → 3 个公司级 O（增长/留存/商业化）→ 共 9 个量化 KR → 产研/市场/客户成功对应支撑举措及关键跨部门依赖虚线",
+        "Q2 复盘将『企业版年框 ARR』权重调高标成重点，标出『产研私有化交付延期』对销售 KR 的阻塞连线，并框选同级 KR 卡片测试多选对齐"
+      ]
+    },
+    {
+      "scene": "V2拓展16",
+      "linked": true,
+      "prompts": [
+        "在同一画布上分左右两栏画『大促秒杀系统瓶颈改造前后对比架构图』：左侧『改造前』展示客户端 → 网关 → 订单服务 → 单库 MySQL 行锁竞争（标红瓶颈）；右侧『改造后』展示客户端 → 网关限流 → Redis Lua 预扣库存 → Kafka 削峰 → 订单服务异步落库\n\n发送前输入 @ 并从提及菜单选择：「Redis Lua 预扣库存」、「Kafka 削峰」。",
+        "只针对提及的这两个节点，补充『库存防超卖对账补偿任务』与『死信队列降级告警』细节，绝不要动左侧改造前区域和其他无关节点"
+      ]
+    },
+    {
+      "scene": "V2拓展17",
+      "linked": false,
+      "prompts": [
+        "把以下内容转成结构图（流程 / 架构 / 导图择优），优先使用 create_scene 或 create_elements：【PRD】SaaS 会员订阅生命周期状态机 v1.3\n文档负责人：会员增长组 / 产品经理 Lily\n更新日期：2026-12-10\n适用范围：Web / iOS / Android 三端统一订阅系统\n\n一、背景\n1. 当前订阅状态散落在支付、账号、权益三个服务里，客服经常无法判断用户到底处于什么状态。\n2. 扣款失败后用户被直接降级，投诉率高，且挽回率只有 8%。\n3. 退款后权益没有及时回收，存在白嫖风险。\n4. 本 PRD 统一定义 6 个订阅状态与 10 条状态跃迁规则，作为三端与后端的唯一口径。\n\n二、名词解释\n- 订阅周期：按月或按年计费的一个账单周期。\n- 自动续费：周期结束前 24 小时自动发起扣款。\n- 宽限期：扣款失败后保留权益、继续重试扣款的缓冲期，默认 7 天。\n- 冻结：权益暂停但数据保留，用户可随时续费解冻。\n- 终态：进入后不可再跃迁的状态。\n\n三、状态定义（共 6 个）\nS1 试用中 Trialing\n  - 新用户首次开通，享受 14 天全功能免费试用。\n  - 试用期内已绑定支付方式，但尚未产生扣款。\nS2 已生效 Active\n  - 已成功扣款，处于正常付费周期内，享受全部会员权益。\nS3 扣款宽限期 Grace Period\n  - 自动续费扣款失败，进入 7 天宽限期。\n  - 宽限期内保留全部权益，每 24 小时重试扣款一次，并推送提醒。\nS4 已冻结 Suspended\n  - 宽限期到期仍未扣款成功，权益冻结。\n  - 用户数据保留 90 天，可随时续费解冻。\nS5 已取消 Canceled\n  - 用户主动取消订阅，或冻结超过 90 天被系统自动取消。\n  - 当前周期剩余权益保留到周期结束，到期后不再续费。\n  - 已取消用户仍可重新订阅。\nS6 退款吊销 Revoked\n  - 用户在首次扣款 7 天内申请无理由退款并审核通过。\n  - 立即回收全部权益，订单作废，账号打上退款标记。\n  - 该状态为不可逆终态，同一账号不能再次享受试用。\n\n四、状态跃迁规则（共 10 条，含双向跳转）\nT1 试用中 → 已生效\n  触发：14 天试用到期，首次自动扣款成功。\nT2 试用中 → 已取消\n  触发：用户在试用期内主动取消订阅。\nT3 已生效 → 扣款宽限期\n  触发：续费日自动扣款失败（余额不足 / 卡过期 / 风控拦截）。\nT4 扣款宽限期 → 已生效\n  触发：宽限期内补扣成功，或用户手动更换支付方式后支付成功。\nT5 扣款宽限期 → 已冻结\n  触发：7 天宽限期到期，累计 7 次重试均失败。\nT6 已冻结 → 已生效\n  触发：用户在冻结期内主动续费解冻，支付成功即恢复。\nT7 已生效 → 已取消\n  触发：用户在设置页点击「取消自动续费」并确认挽留弹窗。\nT8 已取消 → 已生效\n  触发：用户重新订阅并支付成功（不再享受试用）。\nT9 已生效 → 退款吊销\n  触发：首次扣款后 7 天内申请退款，客服或自动审核通过。\nT10 已冻结 → 已取消\n  触发：冻结超过 90 天仍未续费，系统自动取消。\n\n五、双向跳转说明\n- 已生效 ⇄ 扣款宽限期：扣款失败进入宽限，补扣成功回到生效。\n- 已生效 ⇄ 已取消：用户取消后可重新订阅回到生效。\n- 已生效 → 已冻结 不允许直接跳转，必须先经过宽限期。\n- 已冻结 ⇄ 已生效：通过 T5 + T6 形成回路。\n\n六、终态与不可逆规则\n1. 退款吊销 Revoked 是唯一的不可逆终态，不允许任何出边。\n2. 已取消 Canceled 不是终态，可以通过重新订阅回到已生效。\n3. 试用中 Trialing 只能进入一次，任何状态都不能回到试用中。\n\n七、通知与触达\n- 进入宽限期：立即推送 + 邮件，第 3 天、第 6 天再提醒。\n- 进入冻结：短信 + 邮件，附一键续费链接。\n- 取消订阅：展示挽留优惠券（下月 7 折）。\n- 退款吊销：邮件告知权益已回收。\n\n八、埋点需求\n- subscription_state_change：from_state、to_state、trigger、channel。\n- grace_retry：retry_index、result、fail_reason。\n- unfreeze_pay：freeze_days、pay_amount。\n\n九、非目标\n- 本期不做家庭共享订阅。\n- 本期不做跨平台订阅迁移（App Store 与 Web 互转）。\n- 本期不做暂停订阅功能。\n\n十、验收标准\n1. 6 个状态在三端展示文案与本文一致。\n2. 10 条跃迁全部有自动化测试覆盖。\n3. 退款吊销后 5 分钟内权益回收完成。\n4. 宽限期挽回率提升到 25% 以上。\n\n请根据以上 PRD，在画布上画一张清晰的「会员订阅生命周期状态机有向环图」：6 个状态作为节点，10 条跃迁作为带箭头的连线，体现双向回路和终态。",
+        "把双向状态流转的往返箭头明显分开不重合，给每条状态跃迁连线补齐清晰短标签，标出不可逆终态"
+      ]
+    },
+    {
+      "scene": "V2拓展18",
+      "linked": false,
+      "prompts": [
+        "先画一个 6 步产品需求评审小流程，再在旁边散放 6 张评审意见便签",
+        "这张白板被我搞得一团糟，帮我删掉没用的空框，把主流程和旁边评审意见便签清清楚楚分两块排整齐，零重叠零穿线"
+      ]
+    },
+    {
+      "scene": "V2日常19",
+      "linked": false,
+      "prompts": [
+        "周末和朋友去成都玩两天一夜，帮我排个顺路的吃玩路线图（周六上午到、周日晚上走，别太赶）",
+        "朋友不能吃太辣，把周六晚上的重辣火锅换成地道不辣的川菜或汤锅，再顺手标一下每顿大概人均多少钱"
+      ]
+    },
+    {
+      "scene": "V2日常20",
+      "linked": false,
+      "prompts": [
+        "画个新手也能看懂的番茄牛腩做法步骤图，左边列要买啥菜和调料，右边按先后顺序写清楚几步做好",
+        "家里没有高压锅只有普通砂锅，帮我把炖肉那一步的时间和火候改一下"
+      ]
+    },
+    {
+      "scene": "V2日常21",
+      "linked": false,
+      "prompts": [
+        "月底要搬家退租了，帮我整理一张搬家待办和打包分类清单（证件贵重物品 / 卧室衣物 / 厨房杂物 / 退租水电交接）",
+        "加两条容易忘的：宽带移机注销、拍水电表底数留证，把今天必须先办的标出来"
+      ]
+    },
+    {
+      "scene": "V2日常22",
+      "linked": true,
+      "prompts": [
+        "月薪到手 1 万 2，帮我画个清爽的每月花销分配和存钱计划图（房租水电 3500、吃饭日常 3000、交通话费 500、社交娱乐 1000、剩下强制储蓄和备用金）",
+        "下个月要交年度保险 2000，帮我看看从哪两项临时挤一挤最合理，在图上改出来"
+      ]
+    },
+    {
+      "scene": "V2日常23",
+      "linked": true,
+      "prompts": [
+        "平时主要写文档、偶尔剪 10 分钟 4K Vlog 和写点前端代码，纠结买 MacBook Air 15 寸还是 MacBook Pro 14 寸，帮我画个直观的优缺点对比和购买建议",
+        "如果经常要背着出门跑咖啡馆、对重量特别敏感，帮我在图上直接圈出最终选哪款最不后悔"
+      ]
+    },
+    {
+      "scene": "V2日常24",
+      "linked": true,
+      "prompts": [
+        "看中两套出租房拿不定主意：A 套离地铁近通勤 20 分钟但老小区步梯 5 楼 3800 元；B 套电梯次新房环境好 3300 元但通勤要 55 分钟还得转车。帮我画张一目了然的利弊对比图",
+        "再加一个考量点：夏天经常网购买大件快递和桶装水，把这点加进去看看天平偏向哪边"
+      ]
+    },
+    {
+      "scene": "V2日常25",
+      "linked": true,
+      "prompts": [
+        "总分不清英语的『一般过去时、现在完成时、过去完成时』，帮我画一张像手账速记卡一样好懂的时间轴+例句对比图，一眼看明白区别",
+        "文案再精简口语化一点，每个时态只留最典型的 1 个中英对照短例句，别像教科书那么死板"
+      ]
+    },
+    {
+      "scene": "V2日常26",
+      "linked": true,
+      "prompts": [
+        "帮我画一张《西游记》取经团队（唐僧、孙悟空、猪八戒、沙僧）加上观音菩萨、玉皇大帝、牛魔王、铁扇公主、红孩儿这 9 个角色的人物关系网图，连线上写清楚师徒、夫妻、父子、上下级/求助关系",
+        "再把孙悟空和二郎神『亦敌亦友/结义死对头』加进去，别压住原来的线"
+      ]
+    },
+    {
+      "scene": "V2日常27",
+      "linked": true,
+      "prompts": [
+        "把以下内容转成结构图（流程 / 架构 / 导图择优），优先使用 create_scene 或 create_elements：微习惯每天进步1%一年复利37倍；别只盯目标要建立身份认同（我是个爱跑步的人）；习惯四步回路：提示-渴求-反应-奖赏；环境设计最重要：让好习惯顺手、坏习惯费劲；两分钟法则克服拖延，先穿上跑鞋就行；习惯叠加：刷完牙立刻做5个俯卧撑；连续打卡不中断别连续漏两天\n\n这是我刚看《原子习惯》随手记的几句零散笔记，帮我理成一张逻辑清楚、好看好记的核心脉络图",
+        "在最底下加一张『我今晚就能落地的 2 个微动作』小卡片（睡前把跑鞋放床边、手机充电线放客厅）"
+      ]
+    },
+    {
+      "scene": "V2日常28",
+      "linked": false,
+      "prompts": [
+        "刚开完小组短会，随手贴几句聊天记录：『下周三发新版落地页；小王周五前出完首屏视觉稿；老李周末前调通报名表单接口；测试周一介入；目前缺客户 Logo 授权，小张今天下班前去催法务』，帮我转成一张清爽的会议结论+责任人待办卡",
+        "把『催法务拿 Logo 授权』标成阻塞急事，连到落地页发布上提醒大家"
+      ]
+    },
+    {
+      "scene": "V2日常29",
+      "linked": false,
+      "prompts": [
+        "画个最清爽的『新同事入职第一天 5 步指引』：前台领工牌电脑 → 连公司 Wi-Fi 激活企微邮箱 → 装开发环境拉代码 → 中午导师带队吃迎新饭 → 下午看新人手册跑通第一个本地页面",
+        "在第 2 步旁边补个小贴士便签：『Wi-Fi 密码贴在工位显示器底座上，遇到权限报错找 IT 服务台』"
+      ]
+    },
+    {
+      "scene": "V2日常30",
+      "linked": false,
+      "prompts": [
+        "想拍一条 60 秒科普短视频『为什么喝完咖啡反而更困』，帮我按『前 3 秒黄金钩子 → 3 个通俗解释画面 → 结尾互动提问』画成横向分镜脚本卡",
+        "前 3 秒钩子不够抓人，帮我换成更有反差感的开场台词，并给每张卡加上预计秒数"
+      ]
+    },
+    {
+      "scene": "V2日常31",
+      "linked": true,
+      "prompts": [
+        "帮我排一张打工人『周一到周日下班后充电+一周三练+11点半早睡』的轻量晚间时间安排表，别排得太满像坐牢，要留休息日",
+        "周三晚上固定要开跨国晚会没法运动，把周三的健身挪到周四，顺便对齐一下整张表"
+      ]
+    },
+    {
+      "scene": "V2日常32",
+      "linked": false,
+      "prompts": [
+        "画个简单的原因拆解+对策小图：剖析一下『为什么明明很困却每天熬夜刷手机到凌晨两点』（白天报复性补偿心理 / 床头伸手就能拿到手机 / 睡前刷短视频多巴胺停不下来），右边对应给出好执行的不痛苦改法"
+      ]
+    },
+    {
+      "scene": "V3新增01",
+      "linked": false,
+      "prompts": [
+        "画一个计算机网络的思维导图",
+        "再画一个计算机组成原理的思维导图放在下面，不要压住上面那张"
+      ]
+    },
+    {
+      "scene": "V3新增02",
+      "linked": false,
+      "prompts": [
+        "分 5 批依次画出一个电商系统的 5 个子域架构（用户域 / 商品域 / 交易域 / 支付域 / 履约域），每个子域单独一个分组框、各 6 个核心服务节点，全部画完后把子域之间的关键依赖连起来，最后体检并修复所有布局问题"
+      ]
+    },
+    {
+      "scene": "V3新增03",
+      "linked": false,
+      "prompts": [
+        "画一张包含 12 个步骤的软件发布流程图：需求冻结→分支切出→开发自测→代码评审→CI 构建→单测→集成测试→预发部署→回归测试→灰度 5%→全量发布→发布复盘"
+      ]
+    },
+    {
+      "scene": "V3新增04",
+      "linked": false,
+      "prompts": [
+        "画一个用户注册登录流程图：输入手机号→发送验证码→校验验证码（菱形）→设置密码→注册成功；校验失败回到发送验证码",
+        "画一个用户注册登录流程图：输入手机号→发送验证码→校验验证码（菱形）→设置密码→注册成功；校验失败回到发送验证码"
+      ]
+    },
+    {
+      "scene": "V3新增05",
+      "linked": true,
+      "prompts": [
+        "Draw a CI/CD pipeline diagram for a monorepo: commit → lint and unit tests in parallel → build Docker image → deploy to staging → manual approval → canary 10% → full rollout, with an automatic rollback path if canary metrics degrade.",
+        "Add a container security scan stage right before the Docker build, and keep everything aligned."
+      ]
+    },
+    {
+      "scene": "V3新增06",
+      "linked": false,
+      "prompts": [
+        "用鱼骨图分析『App 次日留存率从 40% 掉到 28%』的原因，按 人 / 机 / 料 / 法 / 环 / 测 6 根大骨展开，每根 2~3 个小骨",
+        "在你认为最可能的 2 个根因上标红，并各加一张『如何验证』便签"
+      ]
+    },
+    {
+      "scene": "V3新增07",
+      "linked": false,
+      "prompts": [
+        "画一个 6 周的移动端 App 改版甘特图，包含 设计 / 前端 / 后端 / 测试 / 上线 5 条泳道，标出任务条与关键里程碑",
+        "后端开发延期一周，把依赖后端的联调、测试、上线任务全部顺延一周并保持对齐"
+      ]
+    },
+    {
+      "scene": "V3新增08",
+      "linked": true,
+      "prompts": [
+        "画一个 40 人创业公司的组织架构图：CEO 下面是 CTO / CPO / COO / CFO，各自带 2~3 个团队并标注人数",
+        "把『增长团队』从 COO 下面调到 CPO 下面，连线和布局一起理顺"
+      ]
+    },
+    {
+      "scene": "V3新增09",
+      "linked": false,
+      "prompts": [
+        "给一家社区咖啡店做 SWOT 分析四象限图，每个象限 4 条",
+        "基于这个 SWOT，在右边再补一个 SO / WO / ST / WT 策略矩阵，每格 2 条策略"
+      ]
+    },
+    {
+      "scene": "V3新增10",
+      "linked": false,
+      "prompts": [
+        "画一个中小企业办公网络拓扑：光猫 → 防火墙 → 核心交换机 → 三个 VLAN（办公 / 访客 / 服务器），办公区接 AP 和打印机，服务器区接 NAS 和监控录像机",
+        "访客 VLAN 必须和内网隔离，在图上加上 ACL 隔离标注和禁止访问的示意"
+      ]
+    },
+    {
+      "scene": "V3新增11",
+      "linked": false,
+      "prompts": [
+        "画一条从 1956 年达特茅斯会议到 2025 年的人工智能发展关键里程碑时间轴，12 个节点，每个节点一句话",
+        "把时间轴按『符号主义 / 连接主义复兴 / 大模型时代』三个阶段分段上色并加阶段标题"
+      ]
+    },
+    {
+      "scene": "V3新增12",
+      "linked": false,
+      "prompts": [
+        "把下面这段 Mermaid 转成画布上的流程图：\ngraph TD\nA[打开 App] --> B{已登录?}\nB -- 是 --> F[进入首页]\nB -- 否 --> C[输入手机号]\nC --> D[输入验证码]\nD --> E{校验通过?}\nE -- 是 --> F\nE -- 否 --> D",
+        "把『校验通过? 否』那条回环连线改成虚线，并标注『最多重试 5 次』"
+      ]
+    },
+    {
+      "scene": "V3新增13",
+      "linked": false,
+      "prompts": [
+        "画一张『个人知识管理体系』思维导图：中心主题 + 5 个一级分支，每个一级分支 3 个二级节点，每个二级节点再挂 2 个三级节点",
+        "删掉所有三级节点，只保留中心主题、一级和二级，并重新居中排版"
+      ]
+    },
+    {
+      "scene": "V3新增14",
+      "linked": true,
+      "prompts": [
+        "把我画的这三个框按『需求 → 设计 → 开发』的顺序连起来，统一成同一种样式，并在前后各补一个『开始』『上线』节点"
+      ]
+    },
+    {
+      "scene": "V3新增15",
+      "linked": false,
+      "prompts": [
+        "画一张 10 个节点的双十一大促备战流程图，带 2 个判断分支"
+      ]
+    },
+    {
+      "scene": "V3新增16",
+      "linked": false,
+      "prompts": [
+        "你好，你能帮我做什么？",
+        "那帮我画个最简单的三步泡面流程"
+      ]
+    }
+  ]
+}

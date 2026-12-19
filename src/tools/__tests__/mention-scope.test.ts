@@ -301,7 +301,7 @@ describe('场景 16 真实画布事务的 @ 局部编辑范围', () => {
     })
   })
 
-  it('重排场景时回执包含级联删除的外部连线，同名草稿按 ID 排除', async () => {
+  it('重排场景拒绝删除引用场景节点的外部连线', async () => {
     const child = { ...card('redis', '初版', -300, 100), sceneId: 'kafka' }
     const scene = buildSceneElement(
       {
@@ -331,18 +331,12 @@ describe('场景 16 真实画布事务的 @ 局部编辑范围', () => {
     })
     if (!draft.ok) throw new Error(draft.message)
     const draftId = draft.affectedIds[0]!
+    const before = store.getDocument()
     const result = await execute(reflow)
-    expect(result).toMatchObject({
-      ok: true,
-      affectedIds: expect.arrayContaining(['edge', draftId]),
-      output: {
-        actualNonMentionedIds: ['edge'],
-        actualNonMentionedElements: [{ id: 'edge', name: '原连线' }],
-        scopeWarnings: [expect.stringContaining('原连线')],
-      },
-    })
-    expect(store.getDocument().elements.edge).toBeUndefined()
-    expect(store.getDocument().elements[draftId]).toBeUndefined()
+    expect(result).toMatchObject({ ok: false, code: 'invalid_params' })
+    expect(store.getDocument()).toBe(before)
+    expect(store.getDocument().elements.edge).toEqual(edge)
+    expect(store.getDocument().elements[draftId]).toBeDefined()
   })
 
   it('无提及、仅供参考、元素名带限制词时继续允许普通编辑', () => {

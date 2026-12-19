@@ -40,16 +40,41 @@ interface FlowEdge {
   readonly toId: string
 }
 
+interface FlowArea {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
+
 /**
  * 计算流向分层后的位置补丁。
  * 位置没有变化的元素不会出现在结果里；连线与场景元素不会被移动。
+ * 传入安全区时，上下固定行净空不足返回 null，区别于位置无变化的空补丁。
  */
 export function computeFlowLayoutUpdates(
   nodes: readonly CanvasElement[],
-  connectors: readonly { readonly fromId: string; readonly toId: string }[],
+  connectors: readonly FlowEdge[],
+  direction: FlowArrangeDirection,
+  fixed?: readonly CanvasElement[],
+  longChain?: 'fold' | 'straight',
+): FlowLayoutUpdate[]
+export function computeFlowLayoutUpdates(
+  nodes: readonly CanvasElement[],
+  connectors: readonly FlowEdge[],
+  direction: FlowArrangeDirection,
+  fixed: readonly CanvasElement[],
+  longChain: 'fold' | 'straight',
+  area: FlowArea,
+): FlowLayoutUpdate[] | null
+export function computeFlowLayoutUpdates(
+  nodes: readonly CanvasElement[],
+  connectors: readonly FlowEdge[],
   direction: FlowArrangeDirection,
   fixed: readonly CanvasElement[] = [],
-): FlowLayoutUpdate[] {
+  longChain: 'fold' | 'straight' = 'fold',
+  area?: FlowArea,
+): FlowLayoutUpdate[] | null {
   const movable = nodes.filter(
     (element) => element.type !== 'connector' && element.type !== 'scene',
   )
@@ -79,8 +104,10 @@ export function computeFlowLayoutUpdates(
   const placed = placeLayers(flowNodes, ordered, direction)
   // 每层一个节点且仅有相邻层的边才是单链，分叉、跨层连线和回路仍按原方向排布。
   const singleChain = layers.length === flowNodes.length && edges.length === flowNodes.length - 1
-  const arrangement = singleChain ? foldLongChain(placed, direction) : placed
-  const fitted = centerGroup(arrangement, flowNodes, fixed)
+  const arrangement =
+    singleChain && longChain === 'fold' ? foldLongChain(placed, direction) : placed
+  const fitted = centerGroup(arrangement, flowNodes, fixed, area)
+  if (!fitted) return null
 
   const origin = new Map(flowNodes.map((node) => [node.id, node]))
   const updates: FlowLayoutUpdate[] = []
@@ -119,10 +146,7 @@ function foldLongChain(chain: FlowNode[], direction: FlowArrangeDirection): Flow
   })
 }
 
-function uniqueEdges(
-  connectors: readonly { readonly fromId: string; readonly toId: string }[],
-  nodeIds: ReadonlySet<string>,
-): FlowEdge[] {
+function uniqueEdges(connectors: readonly FlowEdge[], nodeIds: ReadonlySet<string>): FlowEdge[] {
   const seen = new Set<string>()
   const edges: FlowEdge[] = []
   const sorted = [...connectors].sort((a, b) => {
@@ -141,9 +165,14 @@ function uniqueEdges(
   return edges
 }
 
+/** 离线修复只对无环分量执行分层。保留自环参与判断。 */
+export function hasFlowCycle(nodeIds: readonly string[], edges: readonly FlowEdge[]): boolean {
+  return breakCycles(nodeIds, edges).length !== edges.length
+}
+
 /**
  * 按节点 id、出边终点 id 的固定顺序做 DFS。
- * 指向灰节点的回边被拆掉，自环在入图前已经丢掉。
+ * 指向灰节点的回边被拆掉。排版入口提前移除自环，检测入口将其视为回路。
  */
 function breakCycles(nodeIds: readonly string[], edges: readonly FlowEdge[]): FlowEdge[] {
   const outgoing = new Map<string, FlowEdge[]>()
@@ -317,7 +346,8 @@ function centerGroup(
   placed: readonly FlowNode[],
   originals: readonly FlowNode[],
   fixed: readonly CanvasElement[],
-): FlowNode[] {
+  area?: FlowArea,
+): FlowNode[] | null {
   const center = (nodes: readonly FlowNode[], axis: 'x' | 'y', size: 'width' | 'height') => {
     let min = Infinity
     let max = -Infinity
@@ -327,20 +357,38 @@ function centerGroup(
     }
     return (min + max) / 2
   }
-  const dx = Math.round(center(originals, 'x', 'width') - center(placed, 'x', 'width'))
-  let dy = Math.round(center(originals, 'y', 'height') - center(placed, 'y', 'height'))
+  let dx = Math.round(center(originals, 'x', 'width') - center(placed, 'x', 'width'))
+  const centeredY = Math.round(center(originals, 'y', 'height') - center(placed, 'y', 'height'))
+  const left = Math.min(...placed.map((node) => node.x))
+  const right = Math.max(...placed.map((node) => node.x + node.width))
+  if (area) dx = Math.max(area.left - left, Math.min(dx, area.right - right))
   // 折行会改变整组高度，给原先独占首行或末行的标题留出间距。
   const top = Math.min(...originals.map((node) => node.y))
   const bottom = Math.max(...originals.map((node) => node.y + node.height))
   const newTop = Math.min(...placed.map((node) => node.y))
   const newBottom = Math.max(...placed.map((node) => node.y + node.height))
+  let minY = area ? area.top - newTop : -Infinity
+  let maxY = Infinity
+  // 独立标题所属行覆盖安全区和正向扩展部分，避免列宽收窄后再次整理丢失左对齐标题。
+  const rowLeft = area ? area.left - FLOW_NODE_GAP : -Infinity
+  const rowRight = area ? Math.max(area.right, dx + right) + FLOW_NODE_GAP : Infinity
   for (const element of fixed) {
     if (element.type !== 'text' && element.type !== 'shape') continue
+    if (element.position.x > rowRight || element.position.x + element.size.width < rowLeft) continue
     const y = element.position.y
     const end = y + element.size.height
-    if (end <= top) dy = Math.max(dy, Math.ceil(end + FLOW_NODE_GAP - newTop))
-    if (y >= bottom) dy = Math.min(dy, Math.floor(y - FLOW_NODE_GAP - newBottom))
+    if (end <= top) minY = Math.max(minY, end + FLOW_NODE_GAP - newTop)
+    if (y >= bottom) maxY = Math.min(maxY, y - FLOW_NODE_GAP - newBottom)
   }
+  // 固定行和安全起点是硬边界，画板底边仅在剩余空间足够时生效。
+  if (area) {
+    if (minY > maxY) return null
+    maxY = Math.min(maxY, area.bottom - newBottom)
+  }
+  // 画布选区命令继续沿用整像素平移，工具保留固定行与安全区的实际小数边界。
+  const dy = area
+    ? Math.max(minY, Math.min(centeredY, maxY))
+    : Math.max(Math.ceil(minY), Math.min(centeredY, Math.floor(maxY)))
   return placed.map((node) => ({ ...node, x: node.x + dx, y: node.y + dy }))
 }
 

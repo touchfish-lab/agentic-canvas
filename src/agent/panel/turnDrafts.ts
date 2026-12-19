@@ -30,13 +30,14 @@ export class TurnDrafts implements HarnessPlugin {
     call: ToolCall,
     episode: string,
     plan: PlannedChanges | null,
+    signal?: AbortSignal,
   ) {
     if (this.scope?.episode !== episode || this.scope.executeTool !== deps.executeTool) {
       this.scope = { episode, executeTool: deps.executeTool, ids: new Set() }
     }
     // 保留调用时的记录引用，跨轮返回的事务不能写入新一轮。
     const { ids } = this.scope
-    const result = await deps.executeTool(call, episode)
+    const result = await deps.executeTool(call, episode, signal)
     if (!result.ok) return result
     const tx = result.transaction
     if (tx?.origin !== 'agent' || tx.episode !== episode || tx.reverts) return result
