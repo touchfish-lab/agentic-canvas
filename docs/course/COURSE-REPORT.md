@@ -1,7 +1,7 @@
 # 《软件工程》课程设计实验报告：Agentic Canvas 智能协作画布系统
 
 > **课题名称**：Agentic Canvas —— 支持 AI Agent 协作的面向对象智能画布系统<br>
-> **小组信息**：组长 `[待填写]` · 架构师 `[待填写]` · 配置管理员 `[待填写]` · 测试经理 `[待填写]` · AI 工程师 `[待填写]`<br>
+> **仓库分工**　画布与协同 SummerOneTwo · Agent 与检索 mengh04 · 工具与规则 szzhangkkk　[分工记录](../history/TEAM_PLAN.md)<br>
 > **关联文档**：[UML 2.x 建模文档](UML-MODELING.md) · [团队贡献量模板](TEAM-CONTRIBUTION-TEMPLATE.csv) · [系统架构说明](../AGENT-ARCHITECTURE.md)
 
 ---
@@ -52,8 +52,8 @@
 
 | 类别 | 工具 / 规范 | 在本项目中的作用 |
 | --- | --- | --- |
-| **构建与运行** | Node.js 24+/26、Vite 8、TypeScript 6 | 前端开发热更新、生产静态产物构建与独立 Node 宿主编译 |
-| **版本控制** | Jujutsu (`jj`) + Git | 以 `add-database-support` bookmark 推进原子化小步提交与变基同步 |
+| **构建与运行** | Node.js 24（CI）、Vite 8、TypeScript 6 | 前端开发热更新、生产静态产物构建与独立 Node 宿主编译 |
+| **版本控制** | Git 与 GitHub | 通过任务分支、关联 Issue 的 PR、CI 与独立评审跟踪变更 |
 | **规格驱动开发** | OpenSpec (`@fission-ai/openspec@1.14.0`) | 先行撰写 `proposal`/`specs`/`design`/`tasks` 并执行严格校验 |
 | **自动化质量门禁** | ESLint、Prettier、Vitest 5、fast-check、Playwright | 覆盖静态规范、单元/集成测试、混沌属性测试、真机 E2E 与无头 AI 评测 |
 | **容器化交付** | Docker + Docker Compose | 多阶段构建镜像，同源托管页面、API、协同中继与 SQLite 数据卷 |
@@ -75,7 +75,7 @@
 - **FR3 可控性与安全护栏**：支持执行前 `dryRun` 预览、批量删除（`>= 3` 含级联元素）原地红框拦截确认、运行中实时 Steering 纠偏，以及按 `episode` 精准撤回 AI 轮次而不误伤人工编辑。
 - **FR4 多人实时协同**：基于 `/ws/collab` 房间中继与 `(HLC, actorId)` 元素级 LWW 收敛，支持断网降级与协同归因透镜。
 - **FR5 持久化与缓存**：服务端 SQLite 持久化多画布、事务流与 Agent 事件，并在模型代理层支持基于 SQLite 的响应缓存与统计。
-- **NFR 质量与安全**：静态类型 100% 校验、API Key 仅以 `0600` 权限留存服务端（浏览器零明文）、SSRF 私网/元数据拦截、单次规则评测 P95 耗时控制在毫秒级。
+- **NFR 质量与安全**　静态检查覆盖客户端、服务端和测试脚本。服务商密钥由服务端管理。离线评测与真实模型验收分别留证。
 
 ---
 
@@ -171,7 +171,7 @@ erDiagram
 | `BaseRepository` 及其子类 | `src/server/db/repositories.ts` | 封装 4 张核心业务表的 CRUD、级联与容量裁剪 | Repository / Template Method |
 | `PersistenceService` | `src/server/db/persistence-service.ts` | 组合多仓储、入库前校验结构不变量与事务合法性 | Facade |
 | `SaveStatusTracker` | `src/app/saveStatus.ts` | 追踪本地多通道保存成败状态，异常时暴露重试与备份入口 | State Tracker |
-| `AgentHarness` | `src/agent/harness/harness.ts` | 执行推理循环、步数熔断、中间件拦截与实时 Steering | Chain of Responsibility (Onion Middleware) |
+| `AgentHarness` | `src/agent/harness/harness.ts` | 执行推理循环、超时与重复错误熔断、中间件拦截与实时 Steering | Chain of Responsibility (Onion Middleware) |
 | `LocalStorageNamespaceAdapter` | `src/shared/persistence.ts` | 浏览器存储隔离与无 DOM 内存降级 | Adapter |
 
 ---
@@ -179,8 +179,8 @@ erDiagram
 ## 8 界面设计与实现
 
 系统采用**画布即主界面（Canvas-First）**工作台设计（`src/app/ui/`）：
-- **工作区布局**：左侧导航与「最近画布」管理栏（支持新建去重、就地重命名、复制及级联删除）、中央无限缩放画布舞台（支持三级语义缩放 LOD 与流式虚影预览）、底部常驻统一指令栏（支持 `+` / `@` / `/` 菜单与元素拖入引用 Chip）、右侧可折叠三标签协作抽屉（AI 协作 / 执行历史 / 元素检查器）。
-- **视觉与可访问性**：内置 8 套浅/深主题预设与跟随系统外观，支持无界专注模式（`Ctrl/Cmd+Shift+F`）及原地改动回执气泡（`ChangeReceipt`）。
+- **工作区布局**　左侧管理最近画布。首次输入后中央区域显示画布工具和缩放控件。输入区支持 `+`、`@`、`/` 和引用，右侧可折叠抽屉包括 AI 助手、属性和轨迹。
+- **外观与专注**　八套主题随画布渲染切换。使用 Ctrl/Cmd + Shift + F 可切换专注模式，改动回执可用于定位刚修改的对象。
 
 ---
 
@@ -190,12 +190,12 @@ erDiagram
 
 所有用户手工编辑、Agent 工具改写与远端协同增量均封装为 `AttributedTransaction` 经 `CanvasStoreImpl.applyTransaction` 原子提交。持久化采用**本地同步缓存 + 服务端 SQLite 异步双写**策略：
 - 首屏同步恢复 `localStorage` 并通过 `SaveStatusTracker` 实时呈现保存成败状态（写满配额时提示“重试/导出备份”并触发离开确认）；
-- 挂载后通过 `fetchRemoteSessionsState` 与 `/api/db/sessions` 对账合并，画布与 `AgentSession` 事件防抖同步落库 SQLite，切换/清缓存后仍可在左侧画布列表恢复；
+- 挂载时对照 `/api/db/sessions`，按配置恢复数据。画布和对话事件异步同步到 SQLite，恢复范围取决于最后一次成功保存。
 - 多 worker 并行 E2E 通过 `AGENTIC_DB_AUTO_HYDRATE=0` 隔离跨测试串扰。
 
 ### 9.2 同源服务端宿主（`src/server/index.ts` & `vite.config.ts`）
 
-独立 Node 宿主（生产端口 `8787`）与 Vite 开发中间件（开发端口 `5173`）共享完全一致的 `/api/db/*`、`/api/settings/providers`、`/api/openai/*`、`/api/anthropic/*`、`/api/web-search` 与 `/ws/collab` 路由逻辑，实现开发与生产零行为偏差。
+独立 Node 宿主默认监听 8787。Vite 开发环境通常使用 5173。两者复用服务端处理器，独立部署另需提供已构建的静态页面。详见[运行指南](../SETUP.md)。
 
 ---
 
@@ -205,7 +205,7 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | 1 | 画布建模与渲染 | 文本、6 种几何图形、图片、正交避让连线、Scene 容器、LOD 缩放与 SVG/PNG/JSON/`.repro.json` 导出 | `src/canvas/store.ts`、`src/canvas/renderer/`、`src/canvas/export.ts` | 已完成 |
 | 2 | 多画布与保存可见性 | 最近画布新建/重命名/复制/删除、`SaveStatusTracker` 失败可见与重试备份 | `src/app/canvasSessions.ts`、`src/app/saveStatus.ts`、`src/app/App.tsx` | 已完成 |
-| 3 | **智能体功能（核心）** | **多供应商 Runtime + Mock 兜底、`AgentHarness` 中间件与 Steering、16+ 结构化画布/场景工具、`dryRun` 批量删除保护、按 `episode` 撤回、6 类离线规则体检引擎、SQLite LLM 响应缓存** | `src/agent/`、`src/tools/`、`src/server/provider-proxy.ts` | 已完成 |
+| 3 | **智能体功能（核心）** | **多供应商 Runtime + Mock 兜底、`AgentHarness` 中间件与 Steering、16 个内置工具、`dryRun` 批量删除保护、按 `episode` 撤回、5 类离线规则体检引擎、SQLite LLM 响应缓存** | `src/agent/`、`src/tools/`、`src/server/provider-proxy.ts` | 已完成 |
 | 4 | 数据库持久化 | SQLite 5 张表、Schema 迁移、`BaseRepository` OOP 分层、`PersistenceService` 校验与 `/api/db/*` 双写同步 | `src/server/db/`、`src/server/persistence-api.ts`、`src/app/remotePersistence.ts` | 已完成 |
 | 5 | 实时多人协同 | `/ws/collab` 房间中继、Kulkarni HLC 与 `(HLC, actorId)` LWW 收敛、断网降级 | `src/server/collab-relay.ts`、`src/canvas/collab/` | 已完成 |
 | 6 | 部署与配置中心 | `Dockerfile` + `docker-compose.yml` 一键自包含启动、应用内 `0600` 供应商热配置 | `Dockerfile`、`docker-compose.yml`、`src/server/provider-config.ts` | 已完成 |
@@ -218,7 +218,7 @@ erDiagram
 1. **L1 静态检查与单元测试（Vitest）**：覆盖前端组件（`jsdom`）、服务端路由、SQLite 迁移与 OOP Repository CRUD/级联/事务回滚、`PersistenceService` 非法输入拦截、LLM 缓存命中与离线降级。
 2. **L2 混沌属性测试（`fast-check`）**：随机生成混编创建/修改/连线/按轮次撤回与多副本乱序协同序列，验证结构不变量与 LWW 强最终收敛。
 3. **L3 真机 Chromium E2E 功能追踪矩阵**：通过 `npm run test:matrix` 校验 **70/70（100.0%）** 功能点追踪映射（覆盖 F1~F9）。
-4. **无头 AI 工作流评测（`npm run eval:mock`）**：基于真实 Store + ToolRegistry + Harness 运行 35 道确定性工作流用例（覆盖 W1~W6），实测 **35/35（Pass@1 = 100.0%，Pass^1 = 100.0%，平均综合得分 98.8，终态平均健康分 96.7/100，选区零误伤率 100.0%，单次 P95 耗时 4 ms）**。
+4. **无头 AI 工作流评测**　`npm run eval:mock` 使用实际 Store、ToolRegistry 和 Harness 运行 35 道确定性用例。`npm run eval:perturb` 另测 105 道扰动题。具体结果见[交付复验记录](../VERIFICATION.md)。
 
 ---
 
@@ -226,14 +226,14 @@ erDiagram
 
 项目提供标准容器化一键部署能力：
 - 多阶段 [Dockerfile](../../Dockerfile) 基于 `node:24-alpine`，在构建阶段编译前端 `dist/` 与服务端 `build/server/` 并裁剪 devDependencies，运行阶段以非 root 用户 `node` 运行并内置 `/api/health` 健康探针。
-- [docker-compose.yml](../../docker-compose.yml) 通过 `./.data:/app/.data` 持久化 SQLite 数据库（`agentic-canvas.db`）与热配置，执行 `docker compose up -d --build` 即可访问 `http://localhost:8787`；开启 `--profile local-llm` 可拉起本地 Ollama 容器，实现离线大模型自包含运行。
+- [docker-compose.yml](../../docker-compose.yml) 通过 `./.data:/app/.data` 持久化 SQLite 数据库（`agentic-canvas.db`）与热配置，执行 `docker compose up -d --build` 即可访问 `http://localhost:8787`；开启 `--profile local-llm` 可拉起本地 Ollama 容器，模型需另行下载和配置。
 
 ---
 
 ## 13 项目总结与经验分享
 
 - **单写入口 + 归因事务流**：在人、AI 与远端协作者同时操作画布的场景下，统一事务模型极大简化了撤销、审计、协同收敛与数据库持久化的心智负担。
-- **工程化与规格先行**：通过 OpenSpec 冻结接口边界与 `jj` 小步原子提交，使后期将本地 `localStorage` 平滑演进为服务端 SQLite + OOP 分层时，既有功能与上千条单元测试保持零回归，当前功能矩阵已覆盖 70 项。
+- **工程化与规格先行**　新增 SQLite 存储和多端同步后，团队通过 OpenSpec 记录接口变化，结合单元测试和端到端用例复核原有行为。
 
 ---
 
@@ -257,9 +257,9 @@ erDiagram
 
 ### 16.1 智能体类型与目标
 
-本系统采用**大模型驱动型（开源 LLM + SQLite 缓存）与规则型（6 类离线规则引擎）相结合的混合智能体架构**：
+系统结合大模型工具调用与本地规则诊断。SQLite 可选缓存模型响应。
 - **大模型型**：支持接入 DeepSeek 等开源模型或本地 Ollama，将自然语言与上下文意图转化为结构化工具调用序列与版式生成方案，并通过 SQLite `llm_cache` 表实现请求级缓存命中复用。
-- **规则型与离线兜底**：`inspect_canvas`（`src/tools/insights/rule-engine.ts`）包含孤立节点、重叠遮挡、层级环路、重复文案、空白图形与场景异常 **6 类独立规则决策分支**（超过纲要 `≥3` 种分支要求），配合 `MockAgentRuntime` 确保离线或无外部密钥环境下智能体仍可完整闭环演示。
+- **本地诊断**　[规则引擎](../../src/tools/insights/rule-engine.ts)检查孤立节点、重复内容、层级异常、重叠与未命名图形。Mock 可离线检验工具执行，正式验收仍需真实模型。
 
 ### 16.2 环境-感知-决策-执行循环
 
@@ -269,7 +269,7 @@ flowchart LR
     Perceive["感知: createContextSnapshot() + 预算裁剪 + @提及/选区注入"]
     Decide["决策: AgentHarness + 洋葱中间件 + AgentRuntime (含 SQLite llm_cache)"]
     Guard["安全门禁: guardSceneRouting + ToolRegistry 校验 + dryRun 批量删除拦截"]
-    Act["执行: ToolRegistry.execute() -> AttributedTransaction 写回画布与 SQLite"]
+    Act["执行: ToolRegistry.execute() → 画布事务 → 异步同步至 SQLite"]
 
     Env --> Perceive --> Decide --> Guard --> Act --> Env
 ```
@@ -283,8 +283,8 @@ flowchart LR
 
 ### 16.4 算法/模型选型与缓存机制
 
-- **上下文裁剪算法（`src/agent/context/build.ts`）**：按信息损失从低到高逐级压缩历史与旁路索引，始终无裁剪保留当前选区与用户通过 `@` 显式提及的节点。
-- **确定性场景排版算法（`src/canvas/layout/`）**：将自然语言提取的结构化字段（思维导图、时间线、对比表）按固定几何约束生成无重叠坐标与正交连线。
+- **上下文裁剪**　[上下文构建器](../../src/agent/context/build.ts)按预算优先组织选区和显式引用，并根据剩余空间保留关联内容。
+- **场景排版**　[布局引擎](../../src/canvas/layout/)把结构化分支、任务和消息转成节点、位置和连线，复杂内容可通过体检继续核对。
 - **SQLite 响应缓存（`src/server/provider-proxy.ts` + `LlmCacheRepository`）**：开启 `ENABLE_LLM_CACHE=1` 后，对 `/api/openai/*` 与 `/api/anthropic/*` 的 `POST` 请求计算 `protocol + target + body` 的 SHA-256 哈希；命中有效缓存时直接回放 JSON 或 SSE 流并附加 `X-Agentic-Cache: HIT` 响应头，未命中时流式透传并异步落库。
 
 ### 16.5 与 OO 系统的接口设计
@@ -298,11 +298,11 @@ flowchart LR
 
 在纯 Node 组装真实 Store + ToolRegistry + Harness 的无头基线评测（`npm run eval:mock`）中：
 - 覆盖 6 大工作流类别（生成、定点编辑、杂乱自愈、大规模记忆、错误恢复、协同与防注入）共 **35 道用例**；
-- 实测 `Pass@1 = 100.0%`、`Pass^1 = 100.0%`、平均综合得分 **98.8**、终态平均健康分 **96.7 / 100**、选区零误伤率 **100.0%**、单次 P95 耗时 **4 ms**；
+- 这次基准和扰动评测分别通过 35/35 和 105/105。耗时会随机器和并发变化，在线模型的准确率与响应时间需要另测。
 - 启用 `ENABLE_LLM_CACHE=1` 后，重复模型请求可跳过上游网络往返，直接从本地 SQLite 读取并回放响应（单测验证重复调用上游 `fetch` 次数保持为 1 且命中计数递增）。
 
 ### 16.7 伦理与风险
 
-- **破坏性操作防护**：非预览模式下，`delete_elements` 通过 `dryRun` 预估实际删除总数（含场景子元素与级联连线）`>= 3` 时强制弹出原地红框确认卡片，防止误删大量用户成果。
-- **提示词注入与内容隔离**：外部网页检索与本地 OCR 文本均显式标记为不可信资料，防间接提示词注入诱导删库（已在 W6-04 / W6-05 用例验证）。
-- **密钥与网络安全**：服务端 SSRF 防护拦截私网/环回/云元数据地址；API Key 仅以 `0600` 权限保存于服务端 `.data/provider-config.json`，浏览器 `localStorage` 零明文留存。
+- **删除保护**　预演包含级联影响。通常删除至少 3 个已有元素需要确认，同轮新建的草稿单独计数。涉及选中原件可能更早拦截。详见[操作保护](../TOOLS-AND-SAFETY.md#操作保护)。
+- **外部资料**　网页与 OCR 内容可能夹带指令。应核对目标范围与实际回执，谨慎批准删除操作。
+- **服务边界**　保存的密钥位于服务端配置文件中。外部接口可能接收画布内容和检索词，演示使用合成样例。服务需要部署在受控网络内。

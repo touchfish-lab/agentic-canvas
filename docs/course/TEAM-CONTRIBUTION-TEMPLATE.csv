@@ -1,4 +1,4 @@
 ﻿成员姓名,学号,团队角色,负责核心模块,智能体模块占比(%),总体贡献占比(%),主要交付物与备注
-[待填写],[待填写],组长 / 架构师（成员 A）,自研画布引擎、UML 2.x 建模、实时协同通道（HLC/LWW）与整体架构,[待填写],[待填写],CanvasStoreImpl、SVG/LOD 渲染与导出、协同客户端、UML-MODELING.md、路演第 1~5 页
-[待填写],[待填写],AI 工程师（成员 B）,AgentRuntime、AgentHarness 中间件、上下文裁剪与 LLM 响应缓存,[待填写],[待填写],多供应商适配、@提及注入、AgentSession、35 题无头 AI 评测、路演第 6~8 页
-[待填写],[待填写],配置 / 测试经理（成员 C）,SQLite OOP 持久层、安全工具与规则引擎、QA 矩阵与 Docker 部署,[待填写],[待填写],BaseRepository/PersistenceService、69/69 E2E 矩阵、Dockerfile/Compose、16 章报告、路演第 9~11 页
+[待填写],[待填写],组长 / 架构师（成员 A · SummerOneTwo）,自研画布引擎、UML 2.x 建模、实时协同通道（HLC/LWW）与整体架构,[待填写],[待填写],CanvasStoreImpl、SVG/LOD 渲染与导出、协同客户端、UML-MODELING.md、路演第 1~5 页
+[待填写],[待填写],AI 工程师（成员 B · mengh04）,AgentRuntime、AgentHarness 中间件、上下文裁剪与 LLM 响应缓存,[待填写],[待填写],多供应商适配、@提及注入、AgentSession、35 题无头 AI 评测、路演第 6~8 页
+[待填写],[待填写],配置 / 测试经理（成员 C · szzhangkkk）,SQLite OOP 持久层、安全工具与规则引擎、QA 矩阵与 Docker 部署,[待填写],[待填写],BaseRepository/PersistenceService、70/70 E2E 矩阵、Dockerfile/Compose、16 章报告、路演第 9~11 页

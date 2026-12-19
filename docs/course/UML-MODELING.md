@@ -1,6 +1,6 @@
 # Agentic Canvas · UML 2.x 系统建模文档
 
-> 本文档对应《软件工程》课程设计纲要技术底线 ②（UML 2.x 用例图、类图、顺序图缺一不可）与实验报告第 5 章、第 16.5 节，所有类、接口与方法签名均与本仓库实际源码严格一致。
+> 本文档对应《软件工程》课程设计纲要技术底线 ②（UML 2.x 用例图、类图、顺序图缺一不可）与实验报告第 5 章、第 16.5 节，图中省略部分参数、分支和适配层，完整接口见[源代码地图](../README.md)。
 
 ---
 
@@ -52,7 +52,7 @@ flowchart LR
 | UC2 | 多画布会话管理与导出 | 本地创作者 | 存在至少一个活跃 `CanvasSession` | 支持新建/重命名/复制/删除与 PNG/SVG/JSON/`.repro.json` 导出，变更同步至 SQLite |
 | UC3 | 自然语言驱动智能体协同 | 本地创作者、LLM | 已选择 Mock 或真实模型供应商 | `AgentHarness` 完成感知-决策-执行闭环，生成归因事务并记录 `AgentSession` |
 | UC4 | 批量删除保护与按轮次撤回 | 本地创作者 | 删除 `>= 3` 元素或存在 AI 轮次事务 | 批量删除先过 `dryRun` 原地确认；按 `episode` 逆向撤回不误伤人工编辑 |
-| UC5 | 离线规则体检与一键自愈 | 本地创作者 | 画布存在元素 | 规则引擎检出孤立、重叠、环路、重名、空白 5 类病灶，并可交由 Agent 修复 |
+| UC5 | 离线规则体检与一键自愈 | 本地创作者 | 画布存在元素 | 检查孤立、重复、层级异常、重叠、未命名图形，可交由 Agent 调整 |
 | UC6 | 房间实时协同与 LWW 收敛 | 本地创作者、远端协作者 | 开启协同模式并加入相同 `roomId` | 通过 `/ws/collab` 中继广播增量事务，按 `(HLC, actorId)` 最终一致收敛 |
 | UC7 | SQLite 持久化与 LLM 缓存 | 系统内部 | SQLite 数据库已迁移就绪 | 会话、事务、Agent 事件落库 `.data/agentic-canvas.db`，`llm_cache` 命中返回 `HIT` |
 | UC8 | 模型供应商热配置与测试 | 本地创作者 | 本机回环地址访问 | 配置以 `0600` 写入 `.data/provider-config.json` 并热生效 |
@@ -325,7 +325,7 @@ sequenceDiagram
     DB-->>UI: HTTP 200 (WAL 事务落库)
 ```
 
-### 3.2 批量删除原地红框拦截（`dryRun`）与按轮次撤回
+### 3.2 批量删除确认（`dryRun`）与按轮次撤回
 
 ```mermaid
 sequenceDiagram
@@ -338,13 +338,14 @@ sequenceDiagram
 
     Harness->>Registry: dryRun(delete_elements, episode)
     Registry->>Store: 读取当前快照计算级联删除（含 Scene 子元素与连线）
-    Registry-->>Harness: PlannedChanges (affectedCount >= 3)
-    Harness-->>User: 弹出原地红框拦截确认卡 (PendingToolApproval)
-    alt 用户拒绝删除
+    Registry-->>Harness: 预演删除范围，含级联影响
+    Harness-->>User: 已有元素至少 3 项或涉及受保护目标时请求确认
+    alt 用户拒绝删除或等待超时
         User->>Harness: reject()
         Harness-->>Store: 零写入，画布保持原状
     else 用户确认删除
         User->>Harness: approve()
+        Harness->>Harness: 复核删除目标与确认时一致
         Harness->>Registry: execute(delete_elements, episode)
         Registry->>Store: applyTransaction(deleteTx)
         Store-->>User: 画布原子删除并生成撤销锚点

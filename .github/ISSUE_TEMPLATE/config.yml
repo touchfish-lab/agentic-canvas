@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 课题原文、三人分工与里程碑计划
+  - name: 课题、验收、源代码与分工记录
     url: https://github.com/touchfish-lab/agentic-canvas/tree/main/docs
-    about: 提 issue 前先看课题范围与分工,确认这块是否属于自己负责的子系统线
+    about: 先查现行文档和负责人，历史分工见文档索引中的项目记录

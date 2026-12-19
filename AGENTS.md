@@ -1,7 +1,7 @@
 # AGENTS.md · AI 协作工作指引
 
 > 适用于在本仓库工作的所有 AI Agent 与团队成员。
-> 项目简介见 [README.md](README.md);课题原文见 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md);三人分工、里程碑与协作计划见 [docs/TEAM_PLAN.md](docs/TEAM_PLAN.md)。
+> 项目简介见 [README.md](README.md);课题原文见 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md);三人分工、里程碑与协作计划见 [docs/history/TEAM_PLAN.md](docs/history/TEAM_PLAN.md)。
 > 仓库:https://github.com/touchfish-lab/agentic-canvas (Issues 与 Projects 看板均在仓库内)。
 
 ## 一、协作四则(每次开工都要走一遍)
@@ -51,7 +51,7 @@ issue 必须具体到验收细节,不接受「优化一下 XX」「完善相关�
 任何改动要进入 main,都要走完这条链路,缺一不可:
 
 1. **openspec 先行**:先建 change(`/opsx:propose`),写清 proposal / specs / design / tasks,并运行 `openspec validate <change-name>` 通过;实现过程按 tasks 逐项勾选,合并入 main 后 `/opsx:archive` 归档。
-2. **提交 PR**:从 feature 分支提 PR 到 main(main 已保护,禁止直接推送);PR 描述中关联 issue 编号与 change 名称,说明验证方式与验证结果;openspec 工件与代码在同一个 PR 内提交。
+2. **提交 PR**:从 feature 分支提 PR 到 main(禁止直接推送 main);PR 描述中关联 issue 编号与 change 名称,说明验证方式与验证结果;openspec 工件与代码在同一个 PR 内提交。
 3. **必须 review**:PR 必须由另外两人中至少一人 review 通过后才能合并;`src/shared/` 的改动需三人同意,单独走小 PR 并在群里说明。
 4. **必须过 CI**:PR 需通过 CI 门禁(`npm run lint`、`npm run format:check`、`npm run typecheck`、`npm test`、`npm run build`,配置见 `.github/workflows/ci.yml`),未通过不得合并。
 5. **随 PR 带测试**:功能性 PR 必带对应测试;代码注释用中文,术语与标识符保留英文。
@@ -70,31 +70,26 @@ issue 必须具体到验收细节,不接受「优化一下 XX」「完善相关�
 - change 创建后先运行 `openspec validate <change-name>`,通过后才进入 PR。
 - Claude Code 使用 `.claude/` 下的命令与技能;其他 AI 工具直接操作 `openspec` CLI,成员可用 `openspec init --tools <tool>` 为自己使用的工具生成指引。
 
-## 三、本地校验命令
+## 三、本地验证与交付
 
-提交 PR 前先在本地跑一遍 CI 会执行的全部检查:
+Node.js 版本见 [package.json](package.json)，CI 使用 Node.js 24。安装依赖和 Chromium 后，在仓库根目录执行以下命令。
 
-| 命令                                                         | 作用                                                                                                                              |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run lint`                                               | ESLint 检查,零错误为通过标准                                                                                                      |
-| `npm run format:check`                                       | Prettier 格式检查(`npm run format` 直接改写,`openspec/`、`docs/`、`.claude/` 已在 `.prettierignore` 中排除)                       |
-| `npm run typecheck`                                          | 前端、服务端与 QA（`tsconfig.qa.json`）全量类型检查                                                                               |
-| `npm test`                                                   | vitest 单次运行（含 `fast-check` 混沌属性测试,`npm run test:watch` 为监听模式）                                                   |
-| `npm run build` / `npm run build:server`                     | 前端类型检查与生产构建 / 独立 Node 服务端编译                                                                                     |
-| `npm run eval:mock` / `npm run test:matrix`                  | 35 题离线无头 AI 评测门禁 / 70 项 E2E 功能追踪矩阵覆盖校验（`#193` 下线 `F9.16`，含 `F4.12` 流式生长虚影 / #201，均为 CI 必过项） |
-| `npm run test:e2e` / `npm run test:gaps`                     | 真机 Playwright Chromium E2E 全量回归 / 覆盖率与 8 项定向变异探针审计                                                             |
-| `npx -y @fission-ai/openspec@1.14.0 validate --all --strict` | OpenSpec 全量规格与变更严格校验                                                                                                   |
+```sh
+npm ci
+npx playwright install chromium
+npm run verify
+npx -y @fission-ai/openspec@1.14.0 validate --all --strict
+```
 
-CI 还会执行 `eval:mock`、`build:server`、`test:matrix` 与 Playwright E2E(完整顺序见 `.github/workflows/ci.yml`)。若平台 `pull_request` 事件异常导致 PR 没有 CI 记录,可用 `gh workflow run CI --ref <分支>` 手动补跑,run 的 `head_branch` 即目标分支。
+- `npm run verify` 包含 lint、格式、类型、文档、单测、离线评测、前端和服务端构建、功能矩阵、回执复验及 Playwright。命令拆分、扩展检查和失败排查见[测试与评测](docs/QA-AND-EVAL-FRAMEWORK.md)。
+- CI 以[工作流](.github/workflows/ci.yml)为准。PR 事件没有触发时，可用 `gh workflow run CI --ref <分支>` 补跑，核对分支与提交。通过检查后仍须按第一节完成评审。
+- 联网评测前核对授权、服务商和调用范围。不得提交密钥、个人数据、运行时数据库或含敏感信息的日志。
 
-Node 版本要求见 `package.json` 的 `engines`。
+## 四、资料维护
 
-## 四、当前状态
+现行资料从[仓库导览](docs/README.md)进入。变更影响菜单、工具、配置或验收步骤时，在同一个 PR 中更新指南，运行 `npm run test:docs` 检查链接与命令。课题要求以[原文](docs/PROJECT_BRIEF.md)为准。
 
-M0 ~ M4 核心里程碑及后续全部体验、安全与质量工程增强均已完成并合入 `main`，对应 OpenSpec 规格均已归档至 `openspec/specs/`：
+- [验收与复演](docs/ACCEPTANCE.md) · [演示说明](docs/DEMO.md) · [课程材料](docs/course/README.md)
+- [主规格](openspec/specs/) · [当前变更与归档](openspec/changes/) · [历史里程碑与截图](docs/history/README.md)
 
-- **M0 ~ M4 基础与协同里程碑**：仓库脚手架、自研画布与归因事务引擎、多供应商 Runtime 与上下文压缩、结构化场景与离线规则体检、轻量多人协同与独立 Node 服务端同源托管；
-- **全功能测试与无头 AI 评测体系（`#112` / `#113` / `#126` / `#141`）**：70/70 真机 Playwright E2E 功能追踪矩阵（`#193` 下线 `F9.16`，含 `F4.12` / #201 流式生长虚影）、`fast-check` 混沌测试、35 题 Golden / 105 题抗饱和扰动无头评测与 8 项定向变异探针（详见 [docs/QA-AND-EVAL-FRAMEWORK.md](docs/QA-AND-EVAL-FRAMEWORK.md)）；
-- **UX、主题系统、应用内配置与 Harness 加固（`#120` ~ `#139`）**：8 套声明式耐看主题系统（默认 2A/2B）与画布渲染联动、独立设置弹窗与多服务商模型菜单、专注无界模式（`Ctrl/Cmd+Shift+F`）与节点就地 AI 微调气泡、可折叠右侧协作舱、统一 `+` / `@` / `/` 上下文输入闭环、应用内供应商热配置与安全护栏、DSH 风格中间件/步数死循环熔断/运行中实时 Steering/批量删除自动保护。
-
-验收核查与彩排流程见 [docs/M4-ACCEPTANCE-AND-DEMO.md](docs/M4-ACCEPTANCE-AND-DEMO.md)。
+保留历史验收证据。旧路径、里程碑数字和过去的分工计划仅反映当时状态，当前任务请核对实际代码、Issues 和 PR。

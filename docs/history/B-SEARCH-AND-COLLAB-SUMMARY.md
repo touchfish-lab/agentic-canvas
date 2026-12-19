@@ -1,6 +1,6 @@
 # B 线能力说明：可插拔语义检索与多人协同版本总结
 
-> 对应课题：[PROJECT_BRIEF.md](./PROJECT_BRIEF.md) · 分工：[TEAM_PLAN.md](./TEAM_PLAN.md)（B5 / B2 / P1 组 2 与组 3）  
+> 对应课题：[PROJECT_BRIEF.md](../PROJECT_BRIEF.md) · 分工：[TEAM_PLAN.md](./TEAM_PLAN.md)（B5 / B2 / P1 组 2 与组 3）
 > 关联 Issue：#84 · OpenSpec Change：`b-semantic-search-and-collab-summary`
 
 ## 1. 可插拔元素检索（B5 / 组 2）

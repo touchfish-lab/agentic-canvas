@@ -1,6 +1,6 @@
 # 智能画布课题 · 三人分工与协作计划
 
-> 依据:[PROJECT_BRIEF.md](./PROJECT_BRIEF.md)(课题原文)、[dev-process.html](./dev-process.html)(研发流程)
+> 依据:[PROJECT_BRIEF.md](../PROJECT_BRIEF.md)(课题原文)、[dev-process.html](./dev-process.html)(研发流程)
 > 状态:执行基准 · 2026-10-02
 > 范围:P0 全部条目 + P1 全部挑战项。成员按 A / B / C 代号书写,M0 收敛会上按兴趣与熟悉度认领。
 
