@@ -2,8 +2,8 @@
  * 无头 AI 工作流评测 CLI 入口（evals/cli.ts）。
  *
  * 支持：
- * - npm run eval:mock                     // 确定性 Mock 36 题零成本基线门禁
- * - npm run eval:perturb                  // 抗饱和扰动扩题压测（108 题）
+ * - npm run eval:mock                     // 确定性 Mock 35 题零成本基线门禁
+ * - npm run eval:perturb                  // 抗饱和扰动扩题压测（105 题）
  * - EVAL_PROVIDER=openai-compatible npm run eval -- --trials 3 --judge
  */
 
